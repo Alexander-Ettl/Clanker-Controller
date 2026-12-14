@@ -20,7 +20,7 @@ import { readPdfjsPackageInfo, syncPdfjs } from './sync-pdfjs.mjs';
 import { bundleStagedChatExtension } from './bundle-extension.mjs';
 
 const require = createRequire(import.meta.url);
-const { buildVendorManifest } = require('../extensions/chat/lib/vendor-asset-cache.js');
+const { buildVendorManifest } = require('../extensions/chat/lib/vendor-asset-cache.ts');
 const PLATFORM_KEY_RE = /^(linux|win32|darwin)-(x64|arm64)$/;
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');

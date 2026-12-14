@@ -87,7 +87,7 @@ test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, b
     assert.equal(typeof ext.deactivate, 'function');
 
     const shared = require(path.join(staged, 'lib', '_shared.bundle.js'));
-    const pathsMod = shared['paths.js']();
+    const pathsMod = shared['paths.ts']();
     assert.equal(pathsMod.extensionRoot(), staged, 'paths.extensionRoot() must resolve staged root');
 
     const rustEngine = shared['rust-engine.js']();

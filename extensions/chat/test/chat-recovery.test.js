@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { ChatStore, recoverInterruptedChat, ownedByAnotherHost } = require('../lib/chat-store');
+const { ChatStore, recoverInterruptedChat, ownedByAnotherHost } = require('../lib/chat-store.ts');
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-recovery-'));

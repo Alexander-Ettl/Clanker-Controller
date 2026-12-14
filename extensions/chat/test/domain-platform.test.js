@@ -893,7 +893,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 require('./model-fixture').seedModels();
 const { StreamEngine, normalizeEvent } = require('../lib/stream-engine');
-const { describeContextReset, isContextDrop } = require('../lib/context-reset');
+const { describeContextReset, isContextDrop } = require('../lib/context-reset.ts');
 
 test("Claude's own compaction is announced with its size, not as a plain notice", () => {
   const raw = { type: 'system', subtype: 'compact_boundary', compact_metadata: { trigger: 'auto', pre_tokens: 962000 } };
@@ -3591,10 +3591,10 @@ const { execFileSync } = require('node:child_process');
 
 const turnDiff = require('../lib/turn-diff');
 const localReview = require('../lib/local-review');
-const lifecycleHooks = require('../lib/lifecycle-hooks');
+const lifecycleHooks = require('../lib/lifecycle-hooks.ts');
 const customAgents = require('../lib/custom-agents');
 const projectMemory = require('../lib/project-memory');
-const repoTrust = require('../lib/repo-trust');
+const repoTrust = require('../lib/repo-trust.ts');
 const { StreamEngine } = require('../lib/stream-engine');
 
 function git(args, cwd) {

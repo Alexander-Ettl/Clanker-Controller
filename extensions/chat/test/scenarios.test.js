@@ -45,7 +45,7 @@ test('a waiting scheduled prompt keeps its image through a storage sweep and a w
 });
 
 test('a briefing for another CLI points into the transcript ChatStore wrote, and each pointer lands on the omitted text', t => {
-  const { ChatStore } = require('../lib/chat-store.js');
+  const { ChatStore } = require('../lib/chat-store.ts');
   const { buildHandoff } = require('../lib/chat-handoff.js');
   const { sweepStorage } = require('../lib/storage-gc.js');
   const dir = tempDir(t, 'scenario-briefing-');

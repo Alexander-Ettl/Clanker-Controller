@@ -7,7 +7,7 @@
 const { spawn } = require('node:child_process');
 const path = require('node:path');
 const { parse } = require('../media/voice-hotkey.js');
-const { extensionRoot } = require('./paths');
+const { extensionRoot } = require('./paths.ts');
 
 const MIN_HOLD_MS = 350; // a shorter hold is a slip of the finger: the recording is thrown away
 

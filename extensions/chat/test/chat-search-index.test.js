@@ -7,8 +7,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { performance } = require('node:perf_hooks');
 
-const { ChatStore } = require('../lib/chat-store.js');
-const { ChatSearchIndex, matchMessages, tokenizeQuery } = require('../lib/chat-search-index.js');
+const { ChatStore } = require('../lib/chat-store.ts');
+const { ChatSearchIndex, matchMessages, tokenizeQuery } = require('../lib/chat-search-index.ts');
 
 function makeTempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-search-idx-'));

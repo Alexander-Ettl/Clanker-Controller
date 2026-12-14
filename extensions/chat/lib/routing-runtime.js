@@ -6,7 +6,7 @@ const { Router, config, redact, windowOf, privateProject } = require('./routing'
 const { NeuronLedger, WorkContextClassifier } = require('./work-context');
 const { SOURCES: BENCHMARK_SOURCES, VERIFIED: BENCHMARKS_VERIFIED, FEED_MAX_AGE_MS, loadOverrideFile } = require('./model-benchmarks');
 const { catalogFamilies, feedModels, mergeFeeds, refreshFeeds } = require('./benchmark-feeds');
-const { extensionRoot } = require('./paths');
+const { extensionRoot } = require('./paths.ts');
 
 // The image types every vision CLI reads. Any of them marks a turn as needing vision, for live chats and scheduled tasks alike.
 const IMAGE_FILE=/\.(png|jpe?g|webp|gif)$/i;

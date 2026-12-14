@@ -7,7 +7,7 @@
 const { spawn } = require('node:child_process');
 const os = require('node:os');
 const path = require('node:path');
-const { extensionRoot } = require('./paths');
+const { extensionRoot } = require('./paths.ts');
 
 const SOUND = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), 'Nextcloud', 'ClaudeConfig'), 'sounds', 'universfield-new-notification-07-210334.mp3');
 const NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };

@@ -1,4 +1,3 @@
-// @ts-check
 'use strict';
 
 // Unified Git + Conversation Tree engine (Onshape "Versions and history" model).
@@ -6,30 +5,67 @@
 // - Mutations are serialized per repoRoot and synced with VS Code's built-in `vscode.git` API v1 when present,
 //   while still working seamlessly when VS Code has no workspace folder open.
 
-const fs = require('node:fs');
-const path = require('node:path');
-const { execFile } = require('node:child_process');
-const { repairGitConfigEnv } = require('./git-env.js');
-const chatWorktree = require('./chat-worktree.js');
+const fs = require('node:fs') as typeof import('node:fs');
+const path = require('node:path') as typeof import('node:path');
+const { execFile } = require('node:child_process') as typeof import('node:child_process');
+const { repairGitConfigEnv } = require('./git-env.js') as {
+  repairGitConfigEnv: (env: NodeJS.ProcessEnv) => void;
+};
+const chatWorktree = require('./chat-worktree.js') as {
+  managedRoot: (env?: NodeJS.ProcessEnv) => string;
+  isUnder: (target: string, root: string) => boolean;
+  worktreeStatusAsync: (opts: { path: string }) => Promise<{ dirty: number }>;
+};
 
 const DEFAULT_PAGE_SIZE = 250;
 const MAX_BUFFER = 16 * 1024 * 1024;
-const repoLocks = new Map();
+const repoLocks = new Map<string, Promise<unknown>>();
 
-function gitEnv(baseEnv = process.env, { readOnly = true } = {}) {
-  const env = { ...baseEnv };
+interface WorktreeInfo {
+  path: string;
+  head: string;
+  branch: string | null;
+  detached: boolean;
+  bare: boolean;
+  locked: boolean;
+  prunable: boolean;
+  isMain: boolean;
+  missing: boolean;
+  managed: boolean;
+}
+
+interface LaneEdge {
+  fromLane: number;
+  toLane: number;
+  colorIndex: number;
+}
+
+interface PassingLane {
+  lane: number;
+  colorIndex: number;
+}
+
+interface CommitLaneRow {
+  sha: string;
+  lane: number;
+  colorIndex: number;
+  inEdges: LaneEdge[];
+  outEdges: LaneEdge[];
+  passingLanes: PassingLane[];
+}
+
+function gitEnv(baseEnv: NodeJS.ProcessEnv = process.env, { readOnly = true }: { readOnly?: boolean } = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...baseEnv };
   repairGitConfigEnv(env);
   if (readOnly) env.GIT_OPTIONAL_LOCKS = '0';
   return env;
 }
 
-/**
- * @param {string} cwd
- * @param {string[]} args
- * @param {{ readOnly?: boolean, timeout?: number, env?: NodeJS.ProcessEnv }} [opts]
- * @returns {Promise<string>}
- */
-function execGit(cwd, args, { readOnly = true, timeout = 15000, env = process.env } = {}) {
+function execGit(
+  cwd: string,
+  args: string[],
+  { readOnly = true, timeout = 15000, env = process.env }: { readOnly?: boolean; timeout?: number; env?: NodeJS.ProcessEnv } = {},
+): Promise<string> {
   return new Promise((resolve, reject) => {
     execFile(
       'git',
@@ -38,9 +74,9 @@ function execGit(cwd, args, { readOnly = true, timeout = 15000, env = process.en
       (error, stdout, stderr) => {
         if (error) {
           const detail = String(stderr || stdout || error.message || '').trim();
-          const wrapped = new Error(detail || `git ${args[0]} failed`);
-          /** @type {any} */ (wrapped).code = /** @type {any} */ (error).code;
-          /** @type {any} */ (wrapped).stderr = stderr;
+          const wrapped = new Error(detail || `git ${args[0]} failed`) as Error & { code?: unknown; stderr?: string };
+          wrapped.code = (error as any).code;
+          wrapped.stderr = stderr;
           reject(wrapped);
           return;
         }
@@ -50,14 +86,8 @@ function execGit(cwd, args, { readOnly = true, timeout = 15000, env = process.en
   });
 }
 
-/**
- * Per-repository async mutex keyed by canonical git common dir (serializes across linked worktrees too).
- * @template T
- * @param {string} repoRoot
- * @param {() => Promise<T>} fn
- * @returns {Promise<T>}
- */
-function withRepoLock(repoRoot, fn) {
+/** Per-repository async mutex keyed by canonical git common dir (serializes across linked worktrees too). */
+function withRepoLock<T>(repoRoot: string, fn: () => Promise<T>): Promise<T> {
   const key = canonicalCommonDir(repoRoot);
   const previous = repoLocks.get(key) || Promise.resolve();
   const next = previous.catch(() => {}).then(fn);
@@ -66,14 +96,12 @@ function withRepoLock(repoRoot, fn) {
   return next;
 }
 
-/** @param {string | null | undefined} dir */
-function canonicalPath(dir) {
+function canonicalPath(dir: string | null | undefined): string {
   if (!dir) return '';
   try { return fs.realpathSync(dir); } catch { return path.resolve(dir); }
 }
 
-/** @param {string | null | undefined} dir */
-function canonicalCommonDir(dir) {
+function canonicalCommonDir(dir: string | null | undefined): string {
   const base = canonicalPath(dir);
   if (!base) return '';
   try {
@@ -94,12 +122,8 @@ function canonicalCommonDir(dir) {
   return base;
 }
 
-/**
- * Soft-binds VS Code's built-in `vscode.git` API v1 (no extensionDependencies required).
- * @param {any} vscode
- * @returns {Promise<any>}
- */
-async function getVscodeGitApi(vscode) {
+/** Soft-binds VS Code's built-in `vscode.git` API v1 (no extensionDependencies required). */
+async function getVscodeGitApi(vscode: any): Promise<any> {
   try {
     const ext = vscode?.extensions?.getExtension?.('vscode.git');
     if (!ext) return null;
@@ -109,23 +133,15 @@ async function getVscodeGitApi(vscode) {
   } catch { return null; }
 }
 
-/**
- * @param {any} vscode
- * @param {string} repoRoot
- */
-async function findVscodeRepo(vscode, repoRoot) {
+async function findVscodeRepo(vscode: any, repoRoot: string): Promise<{ api: any; repo: any }> {
   const api = await getVscodeGitApi(vscode);
   if (!api || !Array.isArray(api.repositories)) return { api, repo: null };
   const target = canonicalPath(repoRoot);
-  const repo = api.repositories.find((/** @type {any} */ r) => canonicalPath(r?.rootUri?.fsPath) === target) || null;
+  const repo = api.repositories.find((r: any) => canonicalPath(r?.rootUri?.fsPath) === target) || null;
   return { api, repo };
 }
 
-/**
- * @param {any} vscode
- * @param {string} repoRoot
- */
-async function refreshVscodeRepo(vscode, repoRoot) {
+async function refreshVscodeRepo(vscode: any, repoRoot: string): Promise<boolean> {
   const { repo } = await findVscodeRepo(vscode, repoRoot);
   if (repo && typeof repo.status === 'function') {
     try { await repo.status(); } catch { /* best effort */ }
@@ -133,18 +149,21 @@ async function refreshVscodeRepo(vscode, repoRoot) {
   return Boolean(repo);
 }
 
-/**
- * Fast async HEAD/repo probe for tagging new chat forks and turns.
- * @param {string | null | undefined} cwd
- */
-async function readHead(cwd) {
+/** Fast async HEAD/repo probe for tagging new chat forks and turns. */
+async function readHead(cwd: string | null | undefined): Promise<{
+  isGit: boolean;
+  repoRoot: string | null;
+  branch: string | null;
+  sha: string | null;
+  detached: boolean;
+}> {
   if (!cwd || !fs.existsSync(cwd)) return { isGit: false, repoRoot: null, branch: null, sha: null, detached: false };
   try {
     const rootOut = await execGit(cwd, ['rev-parse', '--show-toplevel']);
     const repoRoot = rootOut.trim();
     if (!repoRoot) return { isGit: false, repoRoot: null, branch: null, sha: null, detached: false };
-    let branch = null;
-    let sha = null;
+    let branch: string | null = null;
+    let sha: string | null = null;
     let detached = false;
     try {
       const ref = (await execGit(repoRoot, ['rev-parse', '--abbrev-ref', 'HEAD'])).trim();
@@ -166,12 +185,9 @@ async function readHead(cwd) {
   }
 }
 
-/**
- * Parses `git status --porcelain=v1 -z` into [{ status, staged, unstaged, path }].
- * @param {string} out
- */
-function parsePorcelainZ(out) {
-  const entries = [];
+/** Parses `git status --porcelain=v1 -z` into [{ status, staged, unstaged, path }]. */
+function parsePorcelainZ(out: string): Array<{ status: string; staged: boolean; unstaged: boolean; path: string }> {
+  const entries: Array<{ status: string; staged: boolean; unstaged: boolean; path: string }> = [];
   const parts = String(out || '').split('\0');
   for (let i = 0; i < parts.length; i++) {
     const item = parts[i];
@@ -186,18 +202,20 @@ function parsePorcelainZ(out) {
   return entries;
 }
 
-/**
- * Parses `git worktree list --porcelain` output including locked, prunable, bare, missing, managed, and isMain flags.
- * @param {string} out
- * @param {NodeJS.ProcessEnv} [env]
- */
-function parseWorktrees(out, env = process.env) {
-  let root = null;
+/** Parses `git worktree list --porcelain` output including locked, prunable, bare, missing, managed, and isMain flags. */
+function parseWorktrees(out: string, env: NodeJS.ProcessEnv = process.env): WorktreeInfo[] {
+  let root: string | null = null;
   try { root = chatWorktree.managedRoot(env); } catch { /* synced env */ }
-  /** @type {Array<{ path: string, head: string, branch: string | null, detached: boolean, bare: boolean, locked: boolean, prunable: boolean, isMain: boolean, missing: boolean, managed: boolean }>} */
-  const result = [];
-  /** @type {{ path: string, head: string, branch: string | null, detached: boolean, bare: boolean, locked: boolean, prunable: boolean } | null} */
-  let current = null;
+  const result: WorktreeInfo[] = [];
+  let current: {
+    path: string;
+    head: string;
+    branch: string | null;
+    detached: boolean;
+    bare: boolean;
+    locked: boolean;
+    prunable: boolean;
+  } | null = null;
   const finish = () => {
     if (!current) return;
     const isMain = result.length === 0;
@@ -235,41 +253,40 @@ function parseWorktrees(out, env = process.env) {
  * - Pins the active/primary first-parent spine (`headSha` or `mainSha`) to lane 0.
  * - Compacts dead lanes immediately so parallel branches stay narrow and readable.
  * - Returns per-row `{ lane, colorIndex, edges, passingLanes, maxLane }`.
- * @param {Array<{ sha: string, parents?: string[] }>} commits
- * @param {{ headSha?: string | null, mainSha?: string | null }} [opts]
  */
-function computeLanes(commits, { headSha = null, mainSha = null } = {}) {
+function computeLanes(
+  commits: Array<{ sha: string; parents?: string[] }>,
+  { headSha = null, mainSha = null }: { headSha?: string | null; mainSha?: string | null } = {},
+): { rows: CommitLaneRow[]; maxLane: number } {
   const bySha = new Map(commits.map((c) => [c.sha, c]));
   // Precompute lane-0 spine along first-parent pointers from headSha (or mainSha, or commits[0]).
-  const spine = new Set();
-  let cur = headSha && bySha.has(headSha) ? headSha : (mainSha && bySha.has(mainSha) ? mainSha : commits[0]?.sha || null);
+  const spine = new Set<string>();
+  let cur: string | null = headSha && bySha.has(headSha) ? headSha : (mainSha && bySha.has(mainSha) ? mainSha : commits[0]?.sha || null);
   while (cur && !spine.has(cur)) {
     spine.add(cur);
     cur = bySha.get(cur)?.parents?.[0] || null;
   }
 
-  /** @type {(string | null)[]} */
-  const lanes = [];
-  /** @type {number[]} */
-  const laneColors = [];
+  const lanes: (string | null)[] = [];
+  const laneColors: number[] = [];
   let nextColor = 1; // 0 is reserved for lane 0 (primary accent)
   let maxLane = 0;
 
-  const findFreeLane = (minIndex = 1) => {
+  const findFreeLane = (minIndex: number = 1): number => {
     for (let i = minIndex; i < lanes.length; i++) if (lanes[i] === null) return i;
     lanes.push(null);
     laneColors.push(0);
     return lanes.length - 1;
   };
 
-  const layout = [];
+  const layout: CommitLaneRow[] = [];
   for (const commit of commits) {
     let lane = -1;
     let colorIndex = 0;
     const isSpine = spine.has(commit.sha);
 
     // Collect every active lane currently pointing to this commit (incoming branches converging here).
-    const incoming = [];
+    const incoming: PassingLane[] = [];
     for (let i = 0; i < lanes.length; i++) {
       if (lanes[i] === commit.sha) incoming.push({ lane: i, colorIndex: laneColors[i] });
     }
@@ -288,7 +305,7 @@ function computeLanes(commits, { headSha = null, mainSha = null } = {}) {
     }
 
     // Snapshot passing-through lanes (lanes active BEFORE this row that do not terminate here).
-    const passingLanes = [];
+    const passingLanes: PassingLane[] = [];
     for (let i = 0; i < lanes.length; i++) {
       if (lanes[i] && lanes[i] !== commit.sha && i !== lane) {
         passingLanes.push({ lane: i, colorIndex: laneColors[i] });
@@ -296,7 +313,7 @@ function computeLanes(commits, { headSha = null, mainSha = null } = {}) {
     }
 
     // Edges arriving from above into this node (if multiple lanes expected this commit, they merge/converge here).
-    const inEdges = [];
+    const inEdges: LaneEdge[] = [];
     for (const src of incoming) {
       inEdges.push({ fromLane: src.lane, toLane: lane, colorIndex: src.colorIndex });
       if (src.lane !== lane) { lanes[src.lane] = null; laneColors[src.lane] = 0; }
@@ -306,14 +323,14 @@ function computeLanes(commits, { headSha = null, mainSha = null } = {}) {
     lanes[lane] = null;
 
     // Assign outgoing edges to parents (first parent keeps lane unless parent is already expected elsewhere).
-    const outEdges = [];
+    const outEdges: LaneEdge[] = [];
     const parents = commit.parents || [];
     for (let pIdx = 0; pIdx < parents.length; pIdx++) {
       const pSha = parents[pIdx];
       const parentIsSpine = spine.has(pSha);
       const existingLane = lanes.indexOf(pSha);
-      let targetLane;
-      let edgeColor;
+      let targetLane: number;
+      let edgeColor: number;
 
       if (parentIsSpine) {
         targetLane = 0;
@@ -362,9 +379,22 @@ function computeLanes(commits, { headSha = null, mainSha = null } = {}) {
 /**
  * Loads the unified Git + Conversation Tree payload for a project directory.
  * Always async; caps commits per page to stay instant on 5,000+ commit repos.
- * @param {{ workspaceDir?: string, chats?: Array<any>, currentChatId?: string | null, branchFilter?: string, limit?: number, skip?: number }} [opts]
  */
-async function loadTree({ workspaceDir, chats = [], currentChatId = null, branchFilter = 'all', limit = DEFAULT_PAGE_SIZE, skip = 0 } = {}) {
+async function loadTree({
+  workspaceDir,
+  chats = [],
+  currentChatId = null,
+  branchFilter = 'all',
+  limit = DEFAULT_PAGE_SIZE,
+  skip = 0,
+}: {
+  workspaceDir?: string;
+  chats?: Array<any>;
+  currentChatId?: string | null;
+  branchFilter?: string;
+  limit?: number;
+  skip?: number;
+} = {}) {
   const normalizedChats = (chats || []).map((c) => ({
     id: c.id,
     title: c.title || 'Untitled chat',
@@ -415,23 +445,22 @@ async function loadTree({ workspaceDir, chats = [], currentChatId = null, branch
 
   const dirtyFiles = parsePorcelainZ(statusOut);
   const rawWorktrees = parseWorktrees(wtOut);
-  /** @param {string} p */
-  const normKey = (p) => (process.platform === 'win32' ? canonicalPath(p).toLowerCase() : canonicalPath(p));
+  const normKey = (p: string): string => (process.platform === 'win32' ? canonicalPath(p).toLowerCase() : canonicalPath(p));
   const currentWorktreeKey = normKey(repoRoot);
   const mainWorktree = rawWorktrees.find((wt) => wt.isMain && !wt.bare) || null;
   const mergeTargetName = mainWorktree?.branch || head.branch || null;
   const mergeTargetSha = mainWorktree?.head || head.sha || null;
-  const chatsByWt = new Map();
+  const chatsByWt = new Map<string, string[]>();
   for (const c of normalizedChats) {
     if (!c.worktreePath) continue;
     const key = normKey(c.worktreePath);
     if (!chatsByWt.has(key)) chatsByWt.set(key, []);
-    chatsByWt.get(key).push(c.id);
+    chatsByWt.get(key)!.push(c.id);
   }
   const worktrees = await Promise.all(rawWorktrees.map(async (wt, index) => {
     const key = normKey(wt.path);
     const isCurrentCheckout = key === currentWorktreeKey;
-    let dirtyCount = isCurrentCheckout ? dirtyFiles.length : null;
+    let dirtyCount: number | null = isCurrentCheckout ? dirtyFiles.length : null;
     let merged = false;
     if (!isCurrentCheckout && !wt.missing && !wt.bare && !wt.prunable && index < 12) {
       try {
@@ -455,7 +484,19 @@ async function loadTree({ workspaceDir, chats = [], currentChatId = null, branch
     };
   }));
   const worktreeByKey = new Map(worktrees.map((wt) => [normKey(wt.path), wt]));
-  const branches = [];
+  const branches: Array<{
+    refname: string;
+    name: string;
+    sha: string;
+    isRemote: boolean;
+    isCurrent: boolean;
+    committedAt: number;
+    worktreePath: string | null;
+    worktreeManaged: boolean;
+    worktreeDirty: number | null;
+    worktreeIsMain: boolean;
+    worktreeChatIds: string[];
+  }> = [];
   for (const line of refsOut.split(/\r?\n/)) {
     if (!line) continue;
     const [refname, shortName, sha, headMark, ts, wtPath] = line.split('\0');
@@ -498,11 +539,10 @@ async function loadTree({ workspaceDir, chats = [], currentChatId = null, branch
   const hasMore = rawCommits.length > pageLimit;
   const pageRaw = hasMore ? rawCommits.slice(0, pageLimit) : rawCommits;
 
-  /** @type {Map<string, any[]>} */
-  const refsBySha = new Map();
+  const refsBySha = new Map<string, typeof branches>();
   for (const b of branches) {
     if (!refsBySha.has(b.sha)) refsBySha.set(b.sha, []);
-    /** @type {any[]} */ (refsBySha.get(b.sha)).push(b);
+    refsBySha.get(b.sha)!.push(b);
   }
 
   const commits = pageRaw.map((entry) => {
@@ -516,7 +556,7 @@ async function loadTree({ workspaceDir, chats = [], currentChatId = null, branch
       at: Number(ts) ? Number(ts) * 1000 : 0,
       subject: subject || '(no message)',
       isHead: sha === head.sha,
-      refs: (refsBySha.get(sha) || []).map((/** @type {any} */ b) => ({
+      refs: (refsBySha.get(sha) || []).map((b) => ({
         name: b.name,
         isRemote: b.isRemote,
         isCurrent: b.isCurrent,
@@ -549,23 +589,19 @@ async function loadTree({ workspaceDir, chats = [], currentChatId = null, branch
   };
 }
 
-/**
- * Lazy per-commit file list (`> Show changes...`): [{ status, path, add, del }].
- * @param {string} repoRoot
- * @param {string} sha
- */
-async function getCommitChanges(repoRoot, sha) {
+/** Lazy per-commit file list (`> Show changes...`): [{ status, path, add, del }]. */
+async function getCommitChanges(repoRoot: string, sha: string): Promise<Array<{ status: string; path: string; add: number | null; del: number | null }>> {
   if (!repoRoot || !/^[a-f0-9]{7,40}$/i.test(String(sha || ''))) return [];
   const [statusOut, numstatOut] = await Promise.all([
     execGit(repoRoot, ['diff-tree', '--no-commit-id', '--name-status', '--no-renames', '-r', '--root', '-z', sha]).catch(() => ''),
     execGit(repoRoot, ['diff-tree', '--no-commit-id', '--numstat', '--no-renames', '-r', '--root', '-z', sha]).catch(() => ''),
   ]);
-  const counts = new Map();
+  const counts = new Map<string, { add: number | null; del: number | null }>();
   for (const part of numstatOut.split('\0')) {
     const m = /^(-|\d+)\t(-|\d+)\t(.*)$/.exec(part);
     if (m) counts.set(m[3], { add: m[1] === '-' ? null : Number(m[1]), del: m[2] === '-' ? null : Number(m[2]) });
   }
-  const files = [];
+  const files: Array<{ status: string; path: string; add: number | null; del: number | null }> = [];
   const tokens = statusOut.split('\0').filter(Boolean);
   for (let i = 0; i + 1 < tokens.length; i += 2) {
     const status = tokens[i][0] || 'M';
@@ -575,12 +611,8 @@ async function getCommitChanges(repoRoot, sha) {
   return files;
 }
 
-/**
- * Initializes a new Git repo and opens it in VS Code Source Control when available.
- * @param {any} vscode
- * @param {string} dir
- */
-async function initRepo(vscode, dir) {
+/** Initializes a new Git repo and opens it in VS Code Source Control when available. */
+async function initRepo(vscode: any, dir: string) {
   if (!dir || !fs.existsSync(dir)) throw new Error('Select a project folder first.');
   return withRepoLock(dir, async () => {
     await execGit(dir, ['init'], { readOnly: false });
@@ -592,13 +624,8 @@ async function initRepo(vscode, dir) {
   });
 }
 
-/**
- * Creates a commit ("version") and immediately syncs VS Code Source Control.
- * @param {any} vscode
- * @param {string} repoRoot
- * @param {{ message?: string, stageAll?: boolean }} [opts]
- */
-async function createCommit(vscode, repoRoot, { message, stageAll = true } = {}) {
+/** Creates a commit ("version") and immediately syncs VS Code Source Control. */
+async function createCommit(vscode: any, repoRoot: string, { message, stageAll = true }: { message?: string; stageAll?: boolean } = {}) {
   const cleanMsg = String(message || '').trim();
   if (!cleanMsg) throw new Error('Enter a commit message.');
   return withRepoLock(repoRoot, async () => {
@@ -618,13 +645,12 @@ async function createCommit(vscode, repoRoot, { message, stageAll = true } = {})
   });
 }
 
-/**
- * Creates a new branch at `startPoint` (optionally checking it out) and syncs VS Code Source Control.
- * @param {any} vscode
- * @param {string} repoRoot
- * @param {{ name?: string, startPoint?: string, checkout?: boolean }} [opts]
- */
-async function createBranch(vscode, repoRoot, { name, startPoint = 'HEAD', checkout = true } = {}) {
+/** Creates a new branch at `startPoint` (optionally checking it out) and syncs VS Code Source Control. */
+async function createBranch(
+  vscode: any,
+  repoRoot: string,
+  { name, startPoint = 'HEAD', checkout = true }: { name?: string; startPoint?: string; checkout?: boolean } = {},
+) {
   const cleanName = String(name || '').trim();
   if (!cleanName) throw new Error('Enter a branch name.');
   await execGit(repoRoot, ['check-ref-format', '--branch', cleanName], { readOnly: true });
@@ -642,13 +668,12 @@ async function createBranch(vscode, repoRoot, { name, startPoint = 'HEAD', check
   });
 }
 
-/**
- * Switches to an existing branch safely (never uses --force / reset --hard) and syncs VS Code Source Control.
- * @param {any} vscode
- * @param {string} repoRoot
- * @param {{ branch?: string, stashFirst?: boolean }} [opts]
- */
-async function checkoutBranch(vscode, repoRoot, { branch, stashFirst = false } = {}) {
+/** Switches to an existing branch safely (never uses --force / reset --hard) and syncs VS Code Source Control. */
+async function checkoutBranch(
+  vscode: any,
+  repoRoot: string,
+  { branch, stashFirst = false }: { branch?: string; stashFirst?: boolean } = {},
+) {
   const target = String(branch || '').trim();
   if (!target) throw new Error('Branch name is required.');
   return withRepoLock(repoRoot, async () => {
@@ -668,13 +693,8 @@ async function checkoutBranch(vscode, repoRoot, { branch, stashFirst = false } =
   });
 }
 
-/**
- * Merges `branch` into the current HEAD without auto-clobbering conflicts, and syncs VS Code Source Control.
- * @param {any} vscode
- * @param {string} repoRoot
- * @param {{ branch?: string }} [opts]
- */
-async function mergeBranch(vscode, repoRoot, { branch } = {}) {
+/** Merges `branch` into the current HEAD without auto-clobbering conflicts, and syncs VS Code Source Control. */
+async function mergeBranch(vscode: any, repoRoot: string, { branch }: { branch?: string } = {}) {
   const target = String(branch || '').trim();
   if (!target) throw new Error('Branch name is required.');
   return withRepoLock(repoRoot, async () => {
@@ -682,7 +702,7 @@ async function mergeBranch(vscode, repoRoot, { branch } = {}) {
       const out = await execGit(repoRoot, ['merge', '--no-edit', target], { readOnly: false });
       await refreshVscodeRepo(vscode, repoRoot);
       return { ok: true, output: out.trim(), ...(await readHead(repoRoot)) };
-    } catch (/** @type {any} */ error) {
+    } catch (error: any) {
       await refreshVscodeRepo(vscode, repoRoot);
       const msg = String(error?.message || '');
       if (/CONFLICT|Automatic merge failed/i.test(msg)) {
@@ -693,13 +713,12 @@ async function mergeBranch(vscode, repoRoot, { branch } = {}) {
   });
 }
 
-/**
- * Deletes a branch safely (`-d` by default, `-D` only when explicitly forced) and syncs VS Code Source Control.
- * @param {any} vscode
- * @param {string} repoRoot
- * @param {{ branch?: string, force?: boolean }} [opts]
- */
-async function deleteBranch(vscode, repoRoot, { branch, force = false } = {}) {
+/** Deletes a branch safely (`-d` by default, `-D` only when explicitly forced) and syncs VS Code Source Control. */
+async function deleteBranch(
+  vscode: any,
+  repoRoot: string,
+  { branch, force = false }: { branch?: string; force?: boolean } = {},
+): Promise<{ deleted: string }> {
   const target = String(branch || '').trim();
   if (!target) throw new Error('Branch name is required.');
   return withRepoLock(repoRoot, async () => {
@@ -712,17 +731,16 @@ async function deleteBranch(vscode, repoRoot, { branch, force = false } = {}) {
 /**
  * Watches a Git repo for external changes (VS Code Source Control commits/checkouts, terminal git commands)
  * and invokes `onChange` (debounced). Returns a `{ dispose() }` handle.
- * @param {any} vscode
- * @param {string} repoRoot
- * @param {() => void} onChange
- * @param {{ debounceMs?: number }} [opts]
  */
-function watchRepo(vscode, repoRoot, onChange, { debounceMs = 300 } = {}) {
+function watchRepo(
+  vscode: any,
+  repoRoot: string,
+  onChange: () => void,
+  { debounceMs = 300 }: { debounceMs?: number } = {},
+): { dispose: () => void } {
   let disposed = false;
-  /** @type {ReturnType<typeof setTimeout> | null} */
-  let timer = null;
-  /** @type {Array<{ dispose: () => void }>} */
-  const disposables = [];
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const disposables: Array<{ dispose: () => void }> = [];
   const trigger = () => {
     if (disposed) return;
     if (timer) clearTimeout(timer);
@@ -736,7 +754,7 @@ function watchRepo(vscode, repoRoot, onChange, { debounceMs = 300 } = {}) {
     if (disposed) return;
     if (repo?.state?.onDidChange) disposables.push(repo.state.onDidChange(trigger));
     if (api?.onDidOpenRepository) {
-      disposables.push(api.onDidOpenRepository((/** @type {any} */ opened) => {
+      disposables.push(api.onDidOpenRepository((opened: any) => {
         if (canonicalPath(opened?.rootUri?.fsPath) === canonicalPath(repoRoot)) {
           if (opened.state?.onDidChange) disposables.push(opened.state.onDidChange(trigger));
           trigger();

@@ -146,7 +146,7 @@ function historyFixture(turns = 60) {
 }
 
 async function measureHostOps() {
-  const { ChatStore } = require(path.join(root, 'extensions/chat/lib/chat-store.js'));
+  const { ChatStore } = require(path.join(root, 'extensions/chat/lib/chat-store.ts'));
   const { SchedulerQueue } = require(path.join(root, 'extensions/chat/lib/scheduler-queue.js'));
   const editorIcons = require(path.join(root, 'extensions/chat/lib/editor-file-icons.js'));
   const { schemaFrom } = require(path.join(root, 'extensions/chat/lib/settings-file.js'));

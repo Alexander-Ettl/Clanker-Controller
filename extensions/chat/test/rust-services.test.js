@@ -20,7 +20,7 @@ const {
   CoreSidecarClient,
 } = require('../lib/rust-engine.js');
 const { UsageHistoryAggregator } = require('../lib/usage-history.js');
-const { ChatStore } = require('../lib/chat-store.js');
+const { ChatStore } = require('../lib/chat-store.ts');
 const { ChatRecovery } = require('../lib/chat-recovery.js');
 const { ProjectRegistry } = require('../lib/projects.js');
 const { turnCost } = require('../lib/api-cost.js');

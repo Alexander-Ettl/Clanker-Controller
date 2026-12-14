@@ -12,7 +12,7 @@ const {
   findGeminiSpendCapBudget,
   syncGoogleSpendCap,
   readGoogleSpendCapStatus,
-} = require('../lib/google-spend-cap.js');
+} = require('../lib/google-spend-cap.ts');
 const { GeminiApiKeys } = require('../lib/gemini-api-keys.js');
 
 const SAMPLE_GOOGLE_HTML = `

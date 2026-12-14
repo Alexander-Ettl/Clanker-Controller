@@ -1,4 +1,3 @@
-// @ts-check
 'use strict';
 
 // SECRET-01 · Secret Drop vault, output scrubber, audited process runner, and metadata store.
@@ -8,11 +7,13 @@
 //   3. Every process execution requires explicit per-use editor approval and injects env[NAME] ONLY into that child.
 //   4. stdout, stderr, and error text are scrubbed of the raw value + encoded variants + generic secret patterns before returning.
 
-const { spawn: nodeSpawn } = require('node:child_process');
-const crypto = require('node:crypto');
-const fs = require('node:fs');
-const path = require('node:path');
-const { redactSecrets } = require('./share-redact');
+const { spawn: nodeSpawn } = require('node:child_process') as typeof import('node:child_process');
+const crypto = require('node:crypto') as typeof import('node:crypto');
+const fs = require('node:fs') as typeof import('node:fs');
+const path = require('node:path') as typeof import('node:path');
+const { redactSecrets } = require('./share-redact') as {
+  redactSecrets: (text: string) => string;
+};
 
 const SECRET_KEY_PREFIX = 'clanker.secretDrop.v1.';
 const SECRET_NAME_RE = /^[A-Z][A-Z0-9_]{1,63}$/;
@@ -42,87 +43,67 @@ const RESERVED_ENV_NAMES = new Set([
 
 const RESERVED_ENV_PREFIXES = ['DYLD_'];
 
-/**
- * @typedef {{
- *   get: (key: string) => Promise<string | undefined> | string | undefined,
- *   store: (key: string, value: string) => Promise<void> | void,
- *   delete: (key: string) => Promise<void> | void,
- * }} SecretStorageLike
- */
+interface SecretStorageLike {
+  get: (key: string) => Promise<string | undefined> | string | undefined;
+  store: (key: string, value: string) => Promise<void> | void;
+  delete: (key: string) => Promise<void> | void;
+}
 
-/**
- * @typedef {{
- *   name: string,
- *   description?: string,
- *   createdAt: number,
- *   lastUsedAt?: number,
- *   useCount: number,
- * }} SecretMeta
- */
+interface SecretMeta {
+  name: string;
+  description?: string;
+  createdAt: number;
+  lastUsedAt?: number;
+  useCount: number;
+}
 
-/**
- * @typedef {'approved' | 'denied' | 'revoked' | 'error'} AuditOutcome
- */
+type AuditOutcome = 'approved' | 'denied' | 'revoked' | 'error';
 
-/**
- * @typedef {{
- *   at: number,
- *   name: string,
- *   command: string,
- *   outcome: AuditOutcome,
- *   exitCode?: number,
- *   chatId?: string,
- * }} AuditEntry
- */
+interface AuditEntry {
+  at: number;
+  name: string;
+  command: string;
+  outcome: AuditOutcome;
+  exitCode?: number;
+  chatId?: string;
+}
 
-/**
- * @typedef {{
- *   version: number,
- *   secrets: Record<string, SecretMeta>,
- *   audit: AuditEntry[],
- * }} MetaStoreData
- */
+interface MetaStoreData {
+  version: number;
+  secrets: Record<string, SecretMeta>;
+  audit: AuditEntry[];
+}
 
-/**
- * @typedef {{
- *   name: string,
- *   command: string,
- *   argv: string[],
- *   cwd: string,
- * }} ApprovalRequest
- */
+interface ApprovalRequest {
+  name: string;
+  command: string;
+  argv: string[];
+  cwd: string;
+}
 
-/**
- * @typedef {{
- *   ok: boolean,
- *   outcome: AuditOutcome,
- *   exitCode: number,
- *   stdout: string,
- *   stderr: string,
- *   error?: string,
- *   auditEntry: AuditEntry,
- * }} RunSecretResult
- */
+interface RunSecretResult {
+  ok: boolean;
+  outcome: AuditOutcome;
+  exitCode: number;
+  stdout: string;
+  stderr: string;
+  error?: string;
+  auditEntry: AuditEntry;
+}
 
 /**
  * Normalizes user input into a candidate uppercase secret name (for UI inputs).
  * Does not bypass `validateSecretName`.
- * @param {unknown} raw
- * @returns {string}
  */
-function normalizeSecretName(raw) {
+function normalizeSecretName(raw: unknown): string {
   return String(raw ?? '')
     .trim()
     .toUpperCase()
     .replace(/[\s-]+/g, '_');
 }
 
-/**
- * Checks whether a secret name is reserved / dangerous as an env var.
- * @param {string} name
- * @returns {boolean}
- */
-function isReservedEnvName(name) {
+/** Checks whether a secret name is reserved / dangerous as an env var. */
+function isReservedEnvName(name: string): boolean {
   if (RESERVED_ENV_NAMES.has(name)) return true;
   for (const prefix of RESERVED_ENV_PREFIXES) {
     if (name.startsWith(prefix)) return true;
@@ -130,12 +111,8 @@ function isReservedEnvName(name) {
   return false;
 }
 
-/**
- * Strictly validates a Secret Drop name (`/^[A-Z][A-Z0-9_]{1,63}$/`, non-reserved).
- * @param {unknown} raw
- * @returns {{ ok: true, name: string } | { ok: false, error: string }}
- */
-function validateSecretName(raw) {
+/** Strictly validates a Secret Drop name (`/^[A-Z][A-Z0-9_]{1,63}$/`, non-reserved). */
+function validateSecretName(raw: unknown): { ok: true; name: string } | { ok: false; error: string } {
   if (typeof raw !== 'string') {
     return { ok: false, error: 'Secret name must be a string.' };
   }
@@ -154,46 +131,31 @@ function validateSecretName(raw) {
   return { ok: true, name: raw };
 }
 
-/**
- * Returns the namespaced VS Code SecretStorage key for a validated secret name.
- * @param {string} name
- * @returns {string}
- */
-function secretStorageKey(name) {
+/** Returns the namespaced VS Code SecretStorage key for a validated secret name. */
+function secretStorageKey(name: string): string {
   const check = validateSecretName(name);
   if (!check.ok) throw new Error(check.error);
   return `${SECRET_KEY_PREFIX}${check.name}`;
 }
 
-/**
- * Resolves the metadata JSON path from either `metaFile` or `sessionDir`.
- * @param {{ sessionDir?: string | null, metaFile?: string | null }} opts
- * @returns {string}
- */
-function metaFilePath({ sessionDir, metaFile } = {}) {
+/** Resolves the metadata JSON path from either `metaFile` or `sessionDir`. */
+function metaFilePath({ sessionDir, metaFile }: { sessionDir?: string | null; metaFile?: string | null } = {}): string {
   if (metaFile && typeof metaFile === 'string') return path.resolve(metaFile);
   if (sessionDir && typeof sessionDir === 'string') return path.join(path.resolve(sessionDir), META_FILENAME);
   throw new Error('Secret Drop requires sessionDir or metaFile.');
 }
 
-/** @returns {MetaStoreData} */
-function emptyStore() {
+function emptyStore(): MetaStoreData {
   return { version: 1, secrets: {}, audit: [] };
 }
 
-/**
- * Sanitizes a secret metadata entry so only safe non-secret fields are ever kept.
- * @param {string} key
- * @param {any} raw
- * @returns {SecretMeta | null}
- */
-function sanitizeMetaEntry(key, raw) {
+/** Sanitizes a secret metadata entry so only safe non-secret fields are ever kept. */
+function sanitizeMetaEntry(key: string, raw: any): SecretMeta | null {
   const check = validateSecretName(raw?.name ?? key);
   if (!check.ok) return null;
   const createdAt = Number.isFinite(Number(raw?.createdAt)) ? Number(raw.createdAt) : Date.now();
   const useCount = Number.isFinite(Number(raw?.useCount)) && Number(raw.useCount) >= 0 ? Math.floor(Number(raw.useCount)) : 0;
-  /** @type {SecretMeta} */
-  const clean = {
+  const clean: SecretMeta = {
     name: check.name,
     createdAt,
     useCount,
@@ -206,12 +168,8 @@ function sanitizeMetaEntry(key, raw) {
   return clean;
 }
 
-/**
- * Sanitizes an audit entry so only allowed fields are ever persisted.
- * @param {any} raw
- * @returns {AuditEntry | null}
- */
-function sanitizeAuditEntry(raw) {
+/** Sanitizes an audit entry so only allowed fields are ever persisted. */
+function sanitizeAuditEntry(raw: any): AuditEntry | null {
   if (!raw || typeof raw !== 'object') return null;
   const outcome = raw.outcome;
   if (outcome !== 'approved' && outcome !== 'denied' && outcome !== 'revoked' && outcome !== 'error') {
@@ -223,8 +181,7 @@ function sanitizeAuditEntry(raw) {
   const command = typeof raw.command === 'string'
     ? redactSecrets(raw.command).slice(0, MAX_COMMAND_CHARS)
     : '';
-  /** @type {AuditEntry} */
-  const clean = { at, name, command, outcome };
+  const clean: AuditEntry = { at, name, command, outcome };
   if (typeof raw.exitCode === 'number' && Number.isFinite(raw.exitCode)) {
     clean.exitCode = Math.trunc(raw.exitCode);
   }
@@ -234,26 +191,20 @@ function sanitizeAuditEntry(raw) {
   return clean;
 }
 
-/**
- * Reads and sanitizes `<sessionDir>/secret-drop-meta.json`.
- * @param {string} filePath
- * @returns {MetaStoreData}
- */
-function readMetaStore(filePath) {
+/** Reads and sanitizes `<sessionDir>/secret-drop-meta.json`. */
+function readMetaStore(filePath: string): MetaStoreData {
   try {
     if (!fs.existsSync(filePath)) return emptyStore();
     const raw = JSON.parse(fs.readFileSync(filePath, 'utf8'));
     if (!raw || typeof raw !== 'object') return emptyStore();
-    /** @type {Record<string, SecretMeta>} */
-    const secrets = {};
+    const secrets: Record<string, SecretMeta> = {};
     if (raw.secrets && typeof raw.secrets === 'object' && !Array.isArray(raw.secrets)) {
       for (const [k, v] of Object.entries(raw.secrets)) {
         const clean = sanitizeMetaEntry(k, v);
         if (clean) secrets[clean.name] = clean;
       }
     }
-    /** @type {AuditEntry[]} */
-    const audit = [];
+    const audit: AuditEntry[] = [];
     if (Array.isArray(raw.audit)) {
       for (const item of raw.audit) {
         const clean = sanitizeAuditEntry(item);
@@ -270,12 +221,8 @@ function readMetaStore(filePath) {
   }
 }
 
-/**
- * Atomically writes `<sessionDir>/secret-drop-meta.json` with `0o600` permissions on POSIX.
- * @param {string} filePath
- * @param {MetaStoreData} data
- */
-function writeMetaStore(filePath, data) {
+/** Atomically writes `<sessionDir>/secret-drop-meta.json` with `0o600` permissions on POSIX. */
+function writeMetaStore(filePath: string, data: MetaStoreData): void {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
   const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
@@ -294,13 +241,8 @@ function writeMetaStore(filePath, data) {
   }
 }
 
-/**
- * Appends one sanitized audit entry to the bounded audit log on disk.
- * @param {string} filePath
- * @param {AuditEntry} entry
- * @returns {AuditEntry}
- */
-function appendAuditEntry(filePath, entry) {
+/** Appends one sanitized audit entry to the bounded audit log on disk. */
+function appendAuditEntry(filePath: string, entry: AuditEntry): AuditEntry {
   const store = readMetaStore(filePath);
   const clean = sanitizeAuditEntry(entry);
   if (!clean) throw new Error('Invalid Secret Drop audit entry.');
@@ -312,12 +254,8 @@ function appendAuditEntry(filePath, entry) {
   return clean;
 }
 
-/**
- * Formats an argv array into a compact display command string (for approval & audit).
- * @param {string[]} argv
- * @returns {string}
- */
-function formatCommandForDisplay(argv) {
+/** Formats an argv array into a compact display command string (for approval & audit). */
+function formatCommandForDisplay(argv: string[]): string {
   return argv
     .map((part) => {
       const s = String(part);
@@ -328,26 +266,19 @@ function formatCommandForDisplay(argv) {
     .slice(0, MAX_COMMAND_CHARS);
 }
 
-/**
- * Escapes a literal string for use in a RegExp.
- * @param {string} value
- * @returns {string}
- */
-function escapeRegExp(value) {
+/** Escapes a literal string for use in a RegExp. */
+function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /**
  * Builds candidate secret representations (raw, trimmed, multiline segments, base64, base64url, URL-encoded)
  * sorted longest-first so replacements never leave fragments behind.
- * @param {string} secretValue
- * @returns {string[]}
  */
-function buildSecretVariants(secretValue) {
+function buildSecretVariants(secretValue: string): string[] {
   if (typeof secretValue !== 'string' || !secretValue.length) return [];
-  const candidates = new Set();
-  /** @param {string} variant @param {number} [minLen] */
-  const add = (variant, minLen = 1) => {
+  const candidates = new Set<string>();
+  const add = (variant: string, minLen: number = 1) => {
     if (typeof variant === 'string' && variant.length >= minLen) {
       candidates.add(variant);
     }
@@ -404,13 +335,13 @@ function buildSecretVariants(secretValue) {
 /**
  * Scrubs every occurrence of a secret value (raw, trimmed, URL-encoded, base64, JSON-escaped)
  * replacing it with `[REDACTED:<NAME>]`, and also runs `share-redact.js` secret pattern redaction.
- * @param {string} text
- * @param {string} secretValue
- * @param {string} secretName
- * @param {{ useShareRedact?: boolean }} [options]
- * @returns {string}
  */
-function scrubSecretOutput(text, secretValue, secretName, { useShareRedact = true } = {}) {
+function scrubSecretOutput(
+  text: string,
+  secretValue: string,
+  secretName: string,
+  { useShareRedact = true }: { useShareRedact?: boolean } = {},
+): string {
   let out = String(text ?? '');
   if (!out) return '';
   const tag = `[REDACTED:${secretName}]`;
@@ -428,17 +359,22 @@ function scrubSecretOutput(text, secretValue, secretName, { useShareRedact = tru
 /**
  * Stores a secret value in VS Code SecretStorage and updates non-secret metadata on disk.
  * Never writes the secret value to disk or returns it.
- * @param {{
- *   secrets: SecretStorageLike,
- *   sessionDir?: string | null,
- *   metaFile?: string | null,
- *   name: string,
- *   value: string,
- *   description?: string,
- * }} opts
- * @returns {Promise<SecretMeta>}
  */
-async function setSecret({ secrets, sessionDir, metaFile, name, value, description = '' }) {
+async function setSecret({
+  secrets,
+  sessionDir,
+  metaFile,
+  name,
+  value,
+  description = '',
+}: {
+  secrets: SecretStorageLike;
+  sessionDir?: string | null;
+  metaFile?: string | null;
+  name: string;
+  value: string;
+  description?: string;
+}): Promise<SecretMeta> {
   if (!secrets || typeof secrets.store !== 'function') {
     throw new Error('VS Code SecretStorage is unavailable.');
   }
@@ -457,8 +393,7 @@ async function setSecret({ secrets, sessionDir, metaFile, name, value, descripti
   const store = readMetaStore(filePath);
   const existing = store.secrets[check.name];
   const cleanDesc = typeof description === 'string' ? description.trim().slice(0, MAX_DESCRIPTION_CHARS) : '';
-  /** @type {SecretMeta} */
-  const meta = {
+  const meta: SecretMeta = {
     name: check.name,
     createdAt: existing?.createdAt || Date.now(),
     useCount: existing?.useCount || 0,
@@ -472,12 +407,8 @@ async function setSecret({ secrets, sessionDir, metaFile, name, value, descripti
   return { ...meta };
 }
 
-/**
- * Lists stored Secret Drop metadata entries (never reads or returns secret values).
- * @param {{ sessionDir?: string | null, metaFile?: string | null }} opts
- * @returns {SecretMeta[]}
- */
-function listSecrets({ sessionDir, metaFile } = {}) {
+/** Lists stored Secret Drop metadata entries (never reads or returns secret values). */
+function listSecrets({ sessionDir, metaFile }: { sessionDir?: string | null; metaFile?: string | null } = {}): SecretMeta[] {
   const filePath = metaFilePath({ sessionDir, metaFile });
   const store = readMetaStore(filePath);
   return Object.values(store.secrets)
@@ -485,19 +416,22 @@ function listSecrets({ sessionDir, metaFile } = {}) {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/**
- * Revokes a secret from VS Code SecretStorage, removes its metadata, and appends a `'revoked'` audit entry.
- * @param {{
- *   secrets: SecretStorageLike,
- *   sessionDir?: string | null,
- *   metaFile?: string | null,
- *   name: string,
- *   chatId?: string,
- *   onAudit?: (entry: AuditEntry) => void,
- * }} opts
- * @returns {Promise<{ revoked: boolean, name: string, auditEntry: AuditEntry }>}
- */
-async function revokeSecret({ secrets, sessionDir, metaFile, name, chatId, onAudit }) {
+/** Revokes a secret from VS Code SecretStorage, removes its metadata, and appends a `'revoked'` audit entry. */
+async function revokeSecret({
+  secrets,
+  sessionDir,
+  metaFile,
+  name,
+  chatId,
+  onAudit,
+}: {
+  secrets: SecretStorageLike;
+  sessionDir?: string | null;
+  metaFile?: string | null;
+  name: string;
+  chatId?: string;
+  onAudit?: (entry: AuditEntry) => void;
+}): Promise<{ revoked: boolean; name: string; auditEntry: AuditEntry }> {
   if (!secrets || typeof secrets.delete !== 'function') {
     throw new Error('VS Code SecretStorage is unavailable.');
   }
@@ -510,8 +444,7 @@ async function revokeSecret({ secrets, sessionDir, metaFile, name, chatId, onAud
   const store = readMetaStore(filePath);
   const existed = Boolean(store.secrets[check.name]);
   delete store.secrets[check.name];
-  /** @type {AuditEntry} */
-  const entry = {
+  const entry: AuditEntry = {
     at: Date.now(),
     name: check.name,
     command: '',
@@ -527,12 +460,8 @@ async function revokeSecret({ secrets, sessionDir, metaFile, name, chatId, onAud
   return { revoked: existed, name: check.name, auditEntry: entry };
 }
 
-/**
- * Returns the bounded append-only audit log (oldest to newest; pass `limit` to take the latest N).
- * @param {{ sessionDir?: string | null, metaFile?: string | null, limit?: number }} opts
- * @returns {AuditEntry[]}
- */
-function getAuditLog({ sessionDir, metaFile, limit } = {}) {
+/** Returns the bounded append-only audit log (oldest to newest; pass `limit` to take the latest N). */
+function getAuditLog({ sessionDir, metaFile, limit }: { sessionDir?: string | null; metaFile?: string | null; limit?: number } = {}): AuditEntry[] {
   const filePath = metaFilePath({ sessionDir, metaFile });
   const store = readMetaStore(filePath);
   const list = store.audit.map((e) => ({ ...e }));
@@ -545,20 +474,6 @@ function getAuditLog({ sessionDir, metaFile, limit } = {}) {
 /**
  * Runs a single child command with the requested secret injected ONLY into that child's `env[name]`.
  * Enforces strict name validation, per-use approval, timeout, output scrubbing, and audit logging.
- * @param {{
- *   secrets: SecretStorageLike,
- *   sessionDir?: string | null,
- *   metaFile?: string | null,
- *   name: string,
- *   argv: string[],
- *   cwd?: string,
- *   approve: (req: ApprovalRequest) => Promise<boolean> | boolean,
- *   spawnImpl?: typeof nodeSpawn,
- *   timeoutMs?: number,
- *   chatId?: string,
- *   onAudit?: (entry: AuditEntry) => void,
- * }} opts
- * @returns {Promise<RunSecretResult>}
  */
 async function runWithSecret({
   secrets,
@@ -572,7 +487,19 @@ async function runWithSecret({
   timeoutMs = DEFAULT_TIMEOUT_MS,
   chatId,
   onAudit,
-}) {
+}: {
+  secrets: SecretStorageLike;
+  sessionDir?: string | null;
+  metaFile?: string | null;
+  name: string;
+  argv: string[];
+  cwd?: string;
+  approve: (req: ApprovalRequest) => Promise<boolean> | boolean;
+  spawnImpl?: typeof nodeSpawn;
+  timeoutMs?: number;
+  chatId?: string;
+  onAudit?: (entry: AuditEntry) => void;
+}): Promise<RunSecretResult> {
   const check = validateSecretName(name);
   if (!check.ok) {
     throw new Error(check.error);
@@ -651,8 +578,15 @@ async function runWithSecret({
   const childEnv = { ...process.env, [check.name]: value };
   const [bin, ...args] = argv;
 
-  /** @type {{ stdout: string, stderr: string, exitCode: number, spawnError: string, timedOut: boolean }} */
-  const execResult = await new Promise((resolve) => {
+  interface ExecOutcome {
+    stdout: string;
+    stderr: string;
+    exitCode: number;
+    spawnError: string;
+    timedOut: boolean;
+  }
+
+  const execResult = await new Promise<ExecOutcome>((resolve) => {
     let stdoutChunks = '';
     let stderrChunks = '';
     let stdoutTruncated = false;
@@ -660,15 +594,14 @@ async function runWithSecret({
     let timedOut = false;
     let settled = false;
 
-    /** @param {{ stdout: string, stderr: string, exitCode: number, spawnError: string, timedOut: boolean }} result */
-    const finish = (result) => {
+    const finish = (result: ExecOutcome) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       resolve(result);
     };
 
-    let child;
+    let child: ReturnType<typeof nodeSpawn>;
     try {
       child = spawnImpl(bin, args, {
         cwd: resolvedCwd,
@@ -694,7 +627,7 @@ async function runWithSecret({
     }, safeTimeout);
     timer.unref?.();
 
-    child.stdout?.on('data', (chunk) => {
+    child.stdout?.on('data', (chunk: Buffer | string) => {
       if (stdoutTruncated) return;
       const text = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
       if (Buffer.byteLength(stdoutChunks, 'utf8') + Buffer.byteLength(text, 'utf8') > MAX_OUTPUT_BYTES) {
@@ -705,7 +638,7 @@ async function runWithSecret({
       stdoutChunks += text;
     });
 
-    child.stderr?.on('data', (chunk) => {
+    child.stderr?.on('data', (chunk: Buffer | string) => {
       if (stderrTruncated) return;
       const text = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk);
       if (Buffer.byteLength(stderrChunks, 'utf8') + Buffer.byteLength(text, 'utf8') > MAX_OUTPUT_BYTES) {
@@ -716,7 +649,7 @@ async function runWithSecret({
       stderrChunks += text;
     });
 
-    child.on('error', (err) => {
+    child.on('error', (err: Error) => {
       finish({
         stdout: stdoutChunks,
         stderr: stderrChunks,
@@ -726,7 +659,7 @@ async function runWithSecret({
       });
     });
 
-    child.on('close', (code, signal) => {
+    child.on('close', (code: number | null, signal: NodeJS.Signals | null) => {
       const exitCode = typeof code === 'number' ? code : (timedOut ? 124 : (signal ? 128 : 1));
       finish({
         stdout: stdoutChunks,
@@ -744,8 +677,7 @@ async function runWithSecret({
   const scrubbedError = execResult.spawnError ? scrubSecretOutput(execResult.spawnError, value, check.name) : '';
 
   const hadExecError = Boolean(execResult.spawnError || execResult.timedOut);
-  /** @type {AuditOutcome} */
-  const outcome = hadExecError ? 'error' : 'approved';
+  const outcome: AuditOutcome = hadExecError ? 'error' : 'approved';
 
   const store = readMetaStore(filePath);
   const now = Date.now();
@@ -756,8 +688,7 @@ async function runWithSecret({
     lastUsedAt: now,
     useCount: (prevMeta.useCount || 0) + 1,
   };
-  /** @type {AuditEntry} */
-  const auditEntry = {
+  const auditEntry: AuditEntry = {
     at: now,
     name: check.name,
     command,
@@ -783,12 +714,8 @@ async function runWithSecret({
   };
 }
 
-/**
- * Formats the safe composer reference string containing ONLY the secret name (never the value).
- * @param {string} name
- * @returns {string}
- */
-function formatSafeChatReference(name) {
+/** Formats the safe composer reference string containing ONLY the secret name (never the value). */
+function formatSafeChatReference(name: string): string {
   const check = validateSecretName(name);
   if (!check.ok) throw new Error(check.error);
   return `Secret \`${check.name}\` stored in Secret Drop (use \`clanker-secret run ${check.name} -- <command>\`)`;

@@ -17,7 +17,7 @@ const {
   validateUiBlockSpec,
   validatePostPassOutput,
   runVisualPostPass,
-} = require('../lib/genui-postpass');
+} = require('../lib/genui-postpass.ts');
 
 const PKG = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
 
@@ -424,7 +424,7 @@ test('buildPostPassPrompt includes suggested block type and stays compact', () =
 });
 
 test('end-to-end ChatRun: deterministic targeted UI hint (no cloud LLM), 0-token on code prompts, opt-out respected, and opt-in post-pass wiring', async (t) => {
-  const { ChatStore } = require('../lib/chat-store');
+  const { ChatStore } = require('../lib/chat-store.ts');
   const { ProjectRegistry } = require('../lib/projects');
   require('./model-fixture').seedModels();
   process.env.GROQ_API_KEY = '';

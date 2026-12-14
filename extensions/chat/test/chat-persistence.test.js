@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { ChatStore } = require('../lib/chat-store');
-const { CACHE_BYTES } = require('../lib/tool-output-store');
+const { ChatStore } = require('../lib/chat-store.ts');
+const { CACHE_BYTES } = require('../lib/tool-output-store.ts');
 const { historyPage } = require('../lib/chat-history');
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 function fixture(t) {

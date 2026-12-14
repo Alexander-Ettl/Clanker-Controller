@@ -6,10 +6,10 @@ import { chromium } from 'playwright';
 import { openChat } from './ui-tester/boot.mjs';
 
 const require = createRequire(import.meta.url);
-const { ACP_STARTER_PRESETS, resolveAcpIcon, resolveAcpPreset } = require('../lib/acp-presets.js');
-const { buildUnifiedProviderCatalog } = require('../lib/provider-catalog.js');
-const { formatAcpModelEntries } = require('../lib/acp-models.js');
-const { DEFAULT_UNAVAILABLE_REASON } = require('../lib/acp-quota.js');
+const { ACP_STARTER_PRESETS, resolveAcpIcon, resolveAcpPreset } = require('../lib/acp-presets.ts');
+const { buildUnifiedProviderCatalog } = require('../lib/provider-catalog.ts');
+const { formatAcpModelEntries } = require('../lib/acp-models.ts');
+const { DEFAULT_UNAVAILABLE_REASON } = require('../lib/acp-quota.ts');
 
 const outDir = path.resolve(process.env.ACP_UNIFIED_OUT || 'out/ui-review/acp-unified');
 fs.mkdirSync(outDir, { recursive: true });

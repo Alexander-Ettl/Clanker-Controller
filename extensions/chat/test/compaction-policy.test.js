@@ -11,7 +11,7 @@ const {
   compactThresholdRatio,
   shouldAutoCompact,
   buildCompactDirective,
-} = require('../lib/compaction-policy.js');
+} = require('../lib/compaction-policy.ts');
 
 test('CONTEXT-03: normalizeCompactThresholdPercent clamps 50..95 and defaults to 90', () => {
   assert.equal(normalizeCompactThresholdPercent(undefined), DEFAULT_COMPACT_THRESHOLD_PERCENT);

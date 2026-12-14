@@ -1,4 +1,3 @@
-// @ts-check
 'use strict';
 
 // Optional early compaction policy (CONTEXT-03):
@@ -10,57 +9,42 @@ const MIN_COMPACT_THRESHOLD_PERCENT = 50;
 const MAX_COMPACT_THRESHOLD_PERCENT = 95;
 const MAX_FOCUS_CHARS = 400;
 
-/**
- * Clamps a configured compaction threshold percentage into `50..95` (default `90`).
- * @param {unknown} value
- * @returns {number}
- */
-function normalizeCompactThresholdPercent(value) {
+interface ShouldAutoCompactInput {
+  tokens?: number;
+  limit?: number;
+  thresholdPercent?: unknown;
+  nativeAutoCompacts?: boolean;
+  interrupted?: boolean;
+}
+
+/** Clamps a configured compaction threshold percentage into `50..95` (default `90`). */
+function normalizeCompactThresholdPercent(value: unknown): number {
   if (value === undefined || value === null || value === '') return DEFAULT_COMPACT_THRESHOLD_PERCENT;
   const num = Number(value);
   if (!Number.isFinite(num)) return DEFAULT_COMPACT_THRESHOLD_PERCENT;
   return Math.max(MIN_COMPACT_THRESHOLD_PERCENT, Math.min(MAX_COMPACT_THRESHOLD_PERCENT, Math.round(num)));
 }
 
-/**
- * Converts a threshold percentage into a `0.50..0.95` ratio.
- * @param {unknown} value
- * @returns {number}
- */
-function compactThresholdRatio(value) {
+/** Converts a threshold percentage into a `0.50..0.95` ratio. */
+function compactThresholdRatio(value: unknown): number {
   return normalizeCompactThresholdPercent(value) / 100;
 }
 
-/**
- * Determines whether a completed turn should trigger automatic context compaction.
- * @param {{
- *   tokens?: number,
- *   limit?: number,
- *   thresholdPercent?: unknown,
- *   nativeAutoCompacts?: boolean,
- *   interrupted?: boolean,
- * }} input
- * @returns {boolean}
- */
+/** Determines whether a completed turn should trigger automatic context compaction. */
 function shouldAutoCompact({
   tokens = 0,
   limit = 0,
   thresholdPercent = DEFAULT_COMPACT_THRESHOLD_PERCENT,
   nativeAutoCompacts = false,
   interrupted = false,
-} = {}) {
+}: ShouldAutoCompactInput = {}): boolean {
   if (interrupted || nativeAutoCompacts) return false;
   if (!Number.isFinite(tokens) || !Number.isFinite(limit) || limit <= 0 || tokens <= 0) return false;
   return tokens >= limit * compactThresholdRatio(thresholdPercent);
 }
 
-/**
- * Formats the compaction directive, appending an optional user focus note for manual `/compact <focus>`.
- * @param {string} baseDirective
- * @param {unknown} focus
- * @returns {string}
- */
-function buildCompactDirective(baseDirective, focus = '') {
+/** Formats the compaction directive, appending an optional user focus note for manual `/compact <focus>`. */
+function buildCompactDirective(baseDirective: string, focus: unknown = ''): string {
   const base = String(baseDirective || '').trim();
   const cleanFocus = typeof focus === 'string'
     ? focus.replace(/[\r\n\t]+/g, ' ').trim().slice(0, MAX_FOCUS_CHARS)

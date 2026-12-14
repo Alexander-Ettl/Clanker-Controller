@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-const { extensionRoot } = require('./paths');
+const { extensionRoot } = require('./paths.ts');
 
 function socketPath(env = process.env) {
   if (env.CLANKER_DICTATE_SOCKET) return env.CLANKER_DICTATE_SOCKET;

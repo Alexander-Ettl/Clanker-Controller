@@ -14,7 +14,7 @@ const net = require('node:net');
 const http = require('node:http');
 const path = require('node:path');
 const { run, nodeCommand, npmCommand, sleep } = require('./loop-exec');
-const { extensionRoot } = require('./paths');
+const { extensionRoot } = require('./paths.ts');
 
 const EXTENSION_ROOT = extensionRoot();
 const SITE_SCRIPT = path.join(EXTENSION_ROOT, 'test', 'ui-tester', 'site.mjs');

@@ -9,7 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { toXdgTrigger } = require('../media/voice-hotkey.js');
-const { extensionRoot } = require('./paths');
+const { extensionRoot } = require('./paths.ts');
 
 const APP_ID = 'dev.clanker.Controller';
 

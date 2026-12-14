@@ -8,7 +8,7 @@ const { run, shimmed } = require('./loop-exec');
 const { cheapestModel } = require('./session-warmup');
 const { defaults, plan, estimate, credential, SUPPORTED } = require('./cloud-warmup-plan');
 const { bucketStore } = require('../cloud-warmup/runner');
-const { extensionRoot } = require('./paths');
+const { extensionRoot } = require('./paths.ts');
 
 const ID = 'clanker-warmup';
 const REGION = 'us-central1';

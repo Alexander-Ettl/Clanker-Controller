@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { ctlRequest } = require('./clanker-ctl');
-const { validateSecretName } = require('./secret-drop');
+const { validateSecretName } = require('./secret-drop.ts');
 
 const HOME_DIR = () => path.join(os.homedir(), '.clanker');
 

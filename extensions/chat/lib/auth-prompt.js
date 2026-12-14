@@ -5,7 +5,7 @@
 
 const { spawn } = require('node:child_process');
 const path = require('node:path');
-const { extensionRoot } = require('./paths');
+const { extensionRoot } = require('./paths.ts');
 
 const SCRIPT = path.join(extensionRoot(), 'lib', 'auth-prompt.ps1');
 const ICON = path.join(extensionRoot(), 'media', 'icon-toast.png');

@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { isLoopbackHttpUrl, redactPreviewUrl, renderLivePreviewHtml } = require('./live-preview.js');
 const { fetchGithubImageDataUrl } = require('./github-refs.js');
-const { extensionRoot } = require('./paths.js');
+const { extensionRoot } = require('./paths.ts');
 
 const MEDIA_DIR = path.join(extensionRoot(), 'media');
 let cachedGithubViewAssets = null;

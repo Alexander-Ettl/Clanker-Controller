@@ -1,23 +1,44 @@
-// @ts-check
 'use strict';
 
 // Host-side message & IPC glue for SECRET-01 · Secret Drop.
 // Keeps extension.js additions minimal while enforcing zero secret transit to webviews or logs.
 
-const path = require('node:path');
+const path = require('node:path') as typeof import('node:path');
+
+interface SecretMetaLike {
+  name: string;
+  description?: string;
+  createdAt: number;
+  lastUsedAt?: number;
+  useCount: number;
+}
+
 const {
   listSecrets,
   revokeSecret,
   getAuditLog,
   runWithSecret,
   formatSafeChatReference,
-} = require('./secret-drop');
+} = require('./secret-drop.ts') as {
+  listSecrets: (opts?: { sessionDir?: string | null; metaFile?: string | null }) => SecretMetaLike[];
+  revokeSecret: (opts: { secrets: any; sessionDir?: string | null; name: string; onAudit?: (entry: any) => void }) => Promise<{ revoked: boolean; name: string; auditEntry: any }>;
+  getAuditLog: (opts?: { sessionDir?: string | null; metaFile?: string | null; limit?: number }) => any[];
+  runWithSecret: (opts: {
+    secrets: any;
+    sessionDir?: string | null;
+    name: string;
+    argv: string[];
+    cwd?: string;
+    timeoutMs?: number;
+    chatId?: string;
+    approve: (req: { name: string; command: string; argv: string[]; cwd: string }) => Promise<boolean> | boolean;
+    onAudit?: (entry: any) => void;
+  }) => Promise<any>;
+  formatSafeChatReference: (name: string) => string;
+};
 
-/**
- * Builds the non-secret state snapshot pushed to Settings → Safety & Privacy → Secret Drop.
- * @param {{ sessionDir: string | null | undefined, auditLimit?: number }} opts
- */
-function buildSecretDropState({ sessionDir, auditLimit = 40 }) {
+/** Builds the non-secret state snapshot pushed to Settings → Safety & Privacy → Secret Drop. */
+function buildSecretDropState({ sessionDir, auditLimit = 40 }: { sessionDir: string | null | undefined; auditLimit?: number }) {
   return {
     type: 'secretDropState',
     secrets: listSecrets({ sessionDir }),
@@ -25,22 +46,23 @@ function buildSecretDropState({ sessionDir, auditLimit = 40 }) {
   };
 }
 
-/**
- * Handles Settings webview messages (`secretDropList`, `secretDropRevoke`).
- * @param {{
- *   secrets: any,
- *   webview: { postMessage: (msg: any) => any },
- *   broadcast?: (msg: any) => void,
- *   sessionDir: string | null | undefined,
- *   message: Record<string, any>,
- * }} ctx
- * @returns {Promise<boolean>}
- */
-async function handleSecretDropMessage({ secrets, webview, broadcast, sessionDir, message }) {
+/** Handles Settings webview messages (`secretDropList`, `secretDropRevoke`). */
+async function handleSecretDropMessage({
+  secrets,
+  webview,
+  broadcast,
+  sessionDir,
+  message,
+}: {
+  secrets: any;
+  webview: { postMessage: (msg: any) => any };
+  broadcast?: (msg: any) => void;
+  sessionDir: string | null | undefined;
+  message: Record<string, any>;
+}): Promise<boolean> {
   const type = message?.type;
   const requestId = typeof message?.requestId === 'string' ? message.requestId.slice(0, 64) : undefined;
-  /** @param {Record<string, any>} payload */
-  const push = (payload) => {
+  const push = (payload: Record<string, any>) => {
     if (typeof broadcast === 'function') broadcast(payload);
     else webview.postMessage(payload);
   };
@@ -80,20 +102,7 @@ async function handleSecretDropMessage({ secrets, webview, broadcast, sessionDir
   }
 }
 
-/**
- * Handles `secret.list` and `secret.run` operations from the local authenticated `clanker-ctl` IPC server.
- * @param {{
- *   op: string,
- *   params: Record<string, any>,
- *   ctx: Record<string, any>,
- *   vscode: any,
- *   secrets: any,
- *   sessionDir: string,
- *   defaultCwd?: string,
- *   onAudit?: (entry: any) => void,
- *   onStateChanged?: () => void,
- * }} opts
- */
+/** Handles `secret.list` and `secret.run` operations from the local authenticated `clanker-ctl` IPC server. */
 async function handleSecretCtlOp({
   op,
   params,
@@ -104,6 +113,16 @@ async function handleSecretCtlOp({
   defaultCwd,
   onAudit,
   onStateChanged,
+}: {
+  op: string;
+  params: Record<string, any>;
+  ctx: Record<string, any>;
+  vscode: any;
+  secrets: any;
+  sessionDir: string;
+  defaultCwd?: string;
+  onAudit?: (entry: any) => void;
+  onStateChanged?: () => void;
 }) {
   if (op === 'secret.list') {
     const items = listSecrets({ sessionDir });

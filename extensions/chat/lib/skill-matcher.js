@@ -11,7 +11,7 @@ const { config: routingConfig, redact, privateProject, splitQuote } = require('.
 const { isSubstantive } = require('./work-context');
 const { extractAttachedSkillNames } = require('./skills-catalog');
 const { isSkillAutoEnabled } = require('./skill-prefs');
-const { UI_SKILL_NAME, detectUiIntent, matchUiBlocksIntent, formatUiBlockHint, resolveUiBlockHint } = require('./ui-intent');
+const { UI_SKILL_NAME, detectUiIntent, matchUiBlocksIntent, formatUiBlockHint, resolveUiBlockHint } = require('./ui-intent.ts');
 
 const NONE_ID = 'none';
 

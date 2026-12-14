@@ -1,4 +1,3 @@
-// @ts-check
 'use strict';
 
 // Opt-in visual UI post-processing pass (GENUI-02).
@@ -18,14 +17,28 @@
 //    `{ applied: false, text: originalReply, reason, latencyMs, blockTypes: [] }`
 //    so the user always receives the exact original reply unharmed.
 
-const { detectUiIntent } = require('./ui-intent.js');
+const { detectUiIntent } = require('./ui-intent.ts') as {
+  detectUiIntent: (prompt: string) => {
+    matched: boolean;
+    confidence: number;
+    blockType: string | null;
+    ambiguous: boolean;
+    reason: string;
+  };
+};
 const {
   MAX_JSON_BYTES,
   utf8ByteLength,
   compileMath,
   parseSpec,
   prepareSpec,
-} = require('../media/clanker-ui-blocks.js');
+} = require('../media/clanker-ui-blocks.js') as {
+  MAX_JSON_BYTES: number;
+  utf8ByteLength: (text: string) => number;
+  compileMath: (expr: string) => (vars: Record<string, number>) => number;
+  parseSpec: (raw: string) => { ok: boolean; spec?: any; error?: string };
+  prepareSpec: (spec: any, opts?: { allowGroup?: boolean }) => { ok: boolean; skipped: number; warnings?: string[]; normalized?: any; error?: string };
+};
 
 const DEFAULT_POSTPASS_MODEL = 'openai/gpt-oss-120b';
 const DEFAULT_TIMEOUT_MS = 8000;
@@ -35,7 +48,7 @@ const MAX_POSTPASS_BLOCKS = 4;
 
 /** Allowed visual block types for post-pass (`secure` is explicitly forbidden). */
 const ALLOWED_POSTPASS_TYPES = Object.freeze(['chart', 'plot', 'calc', 'metric', 'compare', 'map', 'group']);
-const ALLOWED_POSTPASS_TYPE_SET = new Set(ALLOWED_POSTPASS_TYPES);
+const ALLOWED_POSTPASS_TYPE_SET = new Set<string>(ALLOWED_POSTPASS_TYPES);
 
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const RE_FORBIDDEN_RAW_KEY = /["'](?:__proto__|constructor|prototype)["']\s*:/;
@@ -82,9 +95,8 @@ const POSTPASS_SYSTEM_PROMPT = [
 /**
  * Counts characters inside fenced code blocks and checks for unified diff patterns.
  * Carefully distinguishes Markdown bullet lists (`- item`) from real unified diffs.
- * @param {string} text
  */
-function analyzeCodeDensity(text) {
+function analyzeCodeDensity(text: string): { fencedChars: number; fencedRatio: number; hasCodeFence: boolean; isDiff: boolean } {
   const lines = text.split(/\r?\n/);
   let inFence = false;
   let fenceLen = 0;
@@ -132,15 +144,12 @@ function analyzeCodeDensity(text) {
   };
 }
 
-/**
- * Fast (<1ms) trigger gate deciding whether an opt-in visual UI post-pass should run.
- *
- * @param {string} prompt
- * @param {string} reply
- * @param {{ interrupted?: boolean, error?: boolean, compact?: boolean }} [opts]
- * @returns {{ run: boolean, reason: string, suggestedType: string | null }}
- */
-function shouldRunVisualPostPass(prompt, reply, { interrupted = false, error = false, compact = false } = {}) {
+/** Fast (<1ms) trigger gate deciding whether an opt-in visual UI post-pass should run. */
+function shouldRunVisualPostPass(
+  prompt: string,
+  reply: string,
+  { interrupted = false, error = false, compact = false }: { interrupted?: boolean; error?: boolean; compact?: boolean } = {},
+): { run: boolean; reason: string; suggestedType: string | null } {
   if (interrupted || error || compact) {
     return { run: false, reason: 'interrupted_or_error', suggestedType: null };
   }
@@ -203,15 +212,12 @@ function shouldRunVisualPostPass(prompt, reply, { interrupted = false, error = f
   return { run: false, reason: 'no_structured_visual_data', suggestedType: null };
 }
 
-/**
- * Builds the compact chat-completion messages for the visual UI post-pass.
- *
- * @param {string} prompt
- * @param {string} reply
- * @param {{ suggestedType?: string | null }} [opts]
- * @returns {{ messages: Array<{ role: 'system'|'user', content: string }> }}
- */
-function buildPostPassPrompt(prompt, reply, { suggestedType = null } = {}) {
+/** Builds the compact chat-completion messages for the visual UI post-pass. */
+function buildPostPassPrompt(
+  prompt: string,
+  reply: string,
+  { suggestedType = null }: { suggestedType?: string | null } = {},
+): { messages: Array<{ role: 'system' | 'user'; content: string }> } {
   const clippedPrompt = String(prompt || '').trim().slice(0, 600);
   const hint = suggestedType && ALLOWED_POSTPASS_TYPE_SET.has(suggestedType)
     ? `Suggested block type (if appropriate): "${suggestedType}".\n`
@@ -229,13 +235,8 @@ function buildPostPassPrompt(prompt, reply, { suggestedType = null } = {}) {
   };
 }
 
-/**
- * Recursively checks a parsed JSON structure for forbidden prototype keys or non-finite numbers.
- * @param {any} value
- * @param {number} [depth]
- * @returns {string | null}
- */
-function findUnsafeJsonValue(value, depth = 0) {
+/** Recursively checks a parsed JSON structure for forbidden prototype keys or non-finite numbers. */
+function findUnsafeJsonValue(value: any, depth: number = 0): string | null {
   if (depth > 32) return 'max_depth_exceeded';
   if (typeof value === 'number') {
     return Number.isFinite(value) ? null : 'non_finite_number';
@@ -256,12 +257,8 @@ function findUnsafeJsonValue(value, depth = 0) {
   return null;
 }
 
-/**
- * Checks whether a value is a strict finite number (or finite numeric string; rejects booleans/null/empty/NaN).
- * @param {any} v
- * @returns {boolean}
- */
-function isStrictFiniteNumber(v) {
+/** Checks whether a value is a strict finite number (or finite numeric string; rejects booleans/null/empty/NaN). */
+function isStrictFiniteNumber(v: any): boolean {
   if (typeof v === 'number') return Number.isFinite(v);
   if (typeof v === 'string' && v.trim() !== '') return Number.isFinite(Number(v));
   return false;
@@ -271,12 +268,11 @@ function isStrictFiniteNumber(v) {
  * Strictly validates a single `clanker-ui` block spec object for post-pass safety.
  * Rejects `secure`, prototype keys, malformed/skipped entries, non-finite numbers,
  * and broken math expressions.
- *
- * @param {any} spec
- * @param {{ allowGroup?: boolean, rawJson?: string }} [opts]
- * @returns {{ ok: boolean, type?: string, error?: string }}
  */
-function validateUiBlockSpec(spec, { allowGroup = true, rawJson = '' } = {}) {
+function validateUiBlockSpec(
+  spec: any,
+  { allowGroup = true, rawJson = '' }: { allowGroup?: boolean; rawJson?: string } = {},
+): { ok: boolean; type?: string; error?: string } {
   if (rawJson && RE_FORBIDDEN_RAW_KEY.test(rawJson)) {
     return { ok: false, error: 'forbidden_prototype_key' };
   }
@@ -335,8 +331,7 @@ function validateUiBlockSpec(spec, { allowGroup = true, rawJson = '' } = {}) {
 
   if (type === 'plot') {
     const norm = prepared.normalized;
-    /** @type {Record<string, number>} */
-    const vars = Object.create(null);
+    const vars: Record<string, number> = Object.create(null);
     for (const p of norm.params || []) {
       vars[p.name] = p.value;
     }
@@ -355,8 +350,7 @@ function validateUiBlockSpec(spec, { allowGroup = true, rawJson = '' } = {}) {
 
   if (type === 'calc') {
     const norm = prepared.normalized;
-    /** @type {Record<string, number>} */
-    const vars = Object.create(null);
+    const vars: Record<string, number> = Object.create(null);
     for (const inp of norm.inputs || []) {
       vars[inp.name] = inp.value;
     }
@@ -376,7 +370,7 @@ function validateUiBlockSpec(spec, { allowGroup = true, rawJson = '' } = {}) {
       if (!item || typeof item !== 'object' || !String(item.label || '').trim()) {
         return { ok: false, error: 'metric_missing_label' };
       }
-      if (Array.isArray(item.sparkline) && item.sparkline.some((/** @type {any} */ v) => !isStrictFiniteNumber(v))) {
+      if (Array.isArray(item.sparkline) && item.sparkline.some((v: any) => !isStrictFiniteNumber(v))) {
         return { ok: false, error: 'metric_non_finite_sparkline' };
       }
     }
@@ -423,23 +417,15 @@ function validateUiBlockSpec(spec, { allowGroup = true, rawJson = '' } = {}) {
   return { ok: true, type };
 }
 
-/**
- * Extracts all fenced ```clanker-ui blocks from a Markdown string and strips them for prose checks.
- *
- * @param {string} markdown
- * @returns {{ ok: boolean, blocks: Array<{ raw: string }>, proseWithoutBlocks: string, error?: string }}
- */
-function extractClankerUiBlocks(markdown) {
+/** Extracts all fenced ```clanker-ui blocks from a Markdown string and strips them for prose checks. */
+function extractClankerUiBlocks(markdown: string): { ok: boolean; blocks: Array<{ raw: string }>; proseWithoutBlocks: string; error?: string } {
   const lines = String(markdown || '').split(/\r?\n/);
-  /** @type {Array<{ raw: string }>} */
-  const blocks = [];
-  /** @type {string[]} */
-  const proseLines = [];
+  const blocks: Array<{ raw: string }> = [];
+  const proseLines: string[] = [];
 
   let inUiBlock = false;
   let uiFenceLen = 0;
-  /** @type {string[]} */
-  let uiBuf = [];
+  let uiBuf: string[] = [];
 
   for (const line of lines) {
     if (!inUiBlock) {
@@ -471,14 +457,10 @@ function extractClankerUiBlocks(markdown) {
   return { ok: true, blocks, proseWithoutBlocks: proseLines.join('\n') };
 }
 
-/**
- * Extracts unique `https://`, `http://`, and `file://` URLs from text, stripping trailing punctuation.
- * @param {string} text
- * @returns {string[]}
- */
-function extractUrls(text) {
+/** Extracts unique `https://`, `http://`, and `file://` URLs from text, stripping trailing punctuation. */
+function extractUrls(text: string): string[] {
   const matches = String(text || '').match(RE_URL_LINK) || [];
-  const seen = new Set();
+  const seen = new Set<string>();
   for (const raw of matches) {
     const clean = raw.replace(/[.,;:!?)\]}'"*]+$/, '');
     if (clean) seen.add(clean);
@@ -489,14 +471,12 @@ function extractUrls(text) {
 /**
  * Extracts normalized significant numeric values from text for factual preservation checks.
  * Ignores trivial single-digit list indices (1, 2, 3) unless paired with units/currency/decimals.
- * @param {string} text
- * @returns {Set<string>}
  */
-function extractSignificantNumbers(text) {
+function extractSignificantNumbers(text: string): Set<string> {
   const stripped = String(text || '').replace(RE_URL_LINK, ' ');
-  const out = new Set();
+  const out = new Set<string>();
   const re = /(?:[$€£¥])?\b\d{1,3}(?:,\d{3})+(?:\.\d+)?|\b\d+\.\d+|\b\d{2,}\b|\b\d+(?=%|\s*(?:ms|s|k|m|b|gb|mb|kb)\b)/gi;
-  let m;
+  let m: RegExpExecArray | null;
   while ((m = re.exec(stripped)) !== null) {
     const raw = m[0].replace(/^[$€£¥]/, '').replace(/,/g, '');
     const num = Number(raw);
@@ -507,15 +487,11 @@ function extractSignificantNumbers(text) {
   return out;
 }
 
-/**
- * Extracts lowercase caveat keywords present in text.
- * @param {string} text
- * @returns {Set<string>}
- */
-function extractCaveatMarkers(text) {
-  const out = new Set();
+/** Extracts lowercase caveat keywords present in text. */
+function extractCaveatMarkers(text: string): Set<string> {
+  const out = new Set<string>();
   RE_CAVEAT_MARKERS.lastIndex = 0;
-  let m;
+  let m: RegExpExecArray | null;
   while ((m = RE_CAVEAT_MARKERS.exec(String(text || ''))) !== null) {
     out.add(m[1].toLowerCase().replace(/[:.]$/, ''));
   }
@@ -528,12 +504,11 @@ function extractCaveatMarkers(text) {
  *    finite numeric, safe math AST, prototype-key, and no-`secure` checks.
  * 2. Every `https://`, `http://`, and `file://` link from `originalReply` is preserved verbatim.
  * 3. Significant numbers, caveat qualifications, and non-table prose are preserved.
- *
- * @param {string} originalReply
- * @param {string} candidateReply
- * @returns {{ ok: boolean, reason: string, blocks?: Array<{ type: string, spec: any }>, error?: string }}
  */
-function validatePostPassOutput(originalReply, candidateReply) {
+function validatePostPassOutput(
+  originalReply: string,
+  candidateReply: string,
+): { ok: boolean; reason: string; blocks?: Array<{ type: string; spec: any }>; error?: string } {
   if (typeof originalReply !== 'string' || typeof candidateReply !== 'string' || !candidateReply.trim()) {
     return { ok: false, reason: 'empty_candidate', error: 'Candidate reply is empty.' };
   }
@@ -549,8 +524,7 @@ function validatePostPassOutput(originalReply, candidateReply) {
     return { ok: false, reason: 'too_many_ui_blocks', error: `Exceeds max ${MAX_POSTPASS_BLOCKS} blocks.` };
   }
 
-  /** @type {Array<{ type: string, spec: any }>} */
-  const validatedBlocks = [];
+  const validatedBlocks: Array<{ type: string; spec: any }> = [];
   for (const block of extracted.blocks) {
     if (!block.raw) {
       return { ok: false, reason: 'empty_ui_block', error: 'Empty clanker-ui JSON block.' };
@@ -621,12 +595,8 @@ function validatePostPassOutput(originalReply, candidateReply) {
   return { ok: true, reason: 'valid', blocks: validatedBlocks };
 }
 
-/**
- * Parses the raw response returned by the fast post-pass model.
- * @param {any} raw
- * @returns {{ ok: boolean, obj?: any, rawText?: string, error?: string }}
- */
-function parsePostPassResponse(raw) {
+/** Parses the raw response returned by the fast post-pass model. */
+function parsePostPassResponse(raw: any): { ok: boolean; obj?: any; rawText?: string; error?: string } {
   if (raw === null || raw === undefined) return { ok: false, error: 'empty_response' };
   if (typeof raw === 'object') {
     if (typeof raw.content === 'string') return parsePostPassResponse(raw.content);
@@ -653,23 +623,19 @@ function parsePostPassResponse(raw) {
   }
 }
 
-/**
- * Runs a promise-returning function under a hard timeout with abort propagation.
- * @template T
- * @param {(signal: AbortSignal) => T | Promise<T>} fn
- * @param {number} timeoutMs
- * @param {AbortSignal | null} externalSignal
- * @returns {Promise<T>}
- */
-async function withTimeout(fn, timeoutMs, externalSignal) {
+/** Runs a promise-returning function under a hard timeout with abort propagation. */
+async function withTimeout<T>(
+  fn: (signal: AbortSignal) => T | Promise<T>,
+  timeoutMs: number,
+  externalSignal: AbortSignal | null,
+): Promise<T> {
   const controller = new AbortController();
   const ms = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_TIMEOUT_MS;
   const combinedSignal = externalSignal && typeof AbortSignal?.any === 'function'
     ? AbortSignal.any([externalSignal, controller.signal])
     : controller.signal;
-  /** @type {ReturnType<typeof setTimeout> | null} */
-  let timer = null;
-  const timeoutPromise = new Promise((_, reject) => {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       const err = Object.assign(new Error('Visual UI post-pass timed out'), { code: 'POSTPASS_TIMEOUT' });
       controller.abort(err);
@@ -687,22 +653,18 @@ async function withTimeout(fn, timeoutMs, externalSignal) {
   }
 }
 
+type PostPassCompleter = (payload: {
+  model: string;
+  messages: Array<{ role: 'system' | 'user'; content: string }>;
+  max_tokens: number;
+  temperature: number;
+  timeout_ms: number;
+  signal: AbortSignal;
+}) => any;
+
 /**
  * Executes the opt-in visual UI post-processing pass on a completed reply.
  * Strictly no-op when `enabled !== true`. Never throws; always falls back verbatim to `reply`.
- *
- * @param {object} [opts]
- * @param {string} [opts.prompt]
- * @param {string} [opts.reply]
- * @param {boolean} [opts.enabled]
- * @param {string} [opts.model]
- * @param {((payload: { model: string, messages: Array<{ role: 'system'|'user', content: string }>, max_tokens: number, temperature: number, timeout_ms: number, signal: AbortSignal }) => any) | null} [opts.complete]
- * @param {number} [opts.timeoutMs]
- * @param {AbortSignal | null} [opts.signal]
- * @param {boolean} [opts.interrupted]
- * @param {boolean} [opts.error]
- * @param {boolean} [opts.compact]
- * @returns {Promise<{ applied: boolean, text: string, reason: string, latencyMs: number, blockTypes: string[] }>}
  */
 async function runVisualPostPass({
   prompt = '',
@@ -715,16 +677,21 @@ async function runVisualPostPass({
   interrupted = false,
   error = false,
   compact = false,
-} = {}) {
+}: {
+  prompt?: string;
+  reply?: string;
+  enabled?: boolean;
+  model?: string;
+  complete?: PostPassCompleter | null;
+  timeoutMs?: number;
+  signal?: AbortSignal | null;
+  interrupted?: boolean;
+  error?: boolean;
+  compact?: boolean;
+} = {}): Promise<{ applied: boolean; text: string; reason: string; latencyMs: number; blockTypes: string[] }> {
   const startedAt = performance.now();
   const originalReply = typeof reply === 'string' ? reply : '';
-  /**
-   * @param {boolean} applied
-   * @param {string} text
-   * @param {string} reason
-   * @param {string[]} [blockTypes]
-   */
-  const done = (applied, text, reason, blockTypes = []) => ({
+  const done = (applied: boolean, text: string, reason: string, blockTypes: string[] = []) => ({
     applied,
     text,
     reason,
@@ -751,7 +718,7 @@ async function runVisualPostPass({
   const { messages } = buildPostPassPrompt(prompt, originalReply, { suggestedType: gate.suggestedType });
   const chosenModel = typeof model === 'string' && model.trim() ? model.trim() : DEFAULT_POSTPASS_MODEL;
 
-  let rawResponse;
+  let rawResponse: any;
   try {
     rawResponse = await withTimeout(
       (combinedSignal) => complete({
@@ -765,8 +732,8 @@ async function runVisualPostPass({
       timeoutMs,
       signal,
     );
-  } catch (err) {
-    const isTimeout = Boolean(err && (/** @type {any} */ (err).code === 'POSTPASS_TIMEOUT' || /timed?\s*out|abort/i.test(String(/** @type {any} */ (err).message || ''))));
+  } catch (err: any) {
+    const isTimeout = Boolean(err && (err.code === 'POSTPASS_TIMEOUT' || /timed?\s*out|abort/i.test(String(err.message || ''))));
     return done(false, originalReply, isTimeout ? 'timeout' : 'completion_error');
   }
 
@@ -788,7 +755,7 @@ async function runVisualPostPass({
     if (payload.blocks.length > MAX_POSTPASS_BLOCKS) {
       return done(false, originalReply, 'too_many_ui_blocks');
     }
-    const fenced = payload.blocks.map((/** @type {any} */ block) => `\`\`\`clanker-ui\n${JSON.stringify(block, null, 2)}\n\`\`\``).join('\n\n');
+    const fenced = payload.blocks.map((block: any) => `\`\`\`clanker-ui\n${JSON.stringify(block, null, 2)}\n\`\`\``).join('\n\n');
     candidateReply = payload.position === 'prepend'
       ? `${fenced}\n\n${originalReply}`
       : `${originalReply}\n\n${fenced}`;

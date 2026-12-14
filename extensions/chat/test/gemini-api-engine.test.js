@@ -435,7 +435,7 @@ test('step_update error_message post-error silence watchdog terminates hung agy 
 });
 
 test('silent error_message + empty result on resumed API-key turn probes AI Studio error, emits api_cap, and bills $0', async (t) => {
-  const { probeGeminiApiKeyHealth } = require('../lib/google-spend-cap.js');
+  const { probeGeminiApiKeyHealth } = require('../lib/google-spend-cap.ts');
   // Unit-check probeGeminiApiKeyHealth directly with a mocked 429 response.
   const probed = await probeGeminiApiKeyHealth(KEY_A, {
     fetchImpl: async () => ({

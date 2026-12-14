@@ -1,85 +1,81 @@
-// @ts-check
 'use strict';
 
-const fs = require('node:fs');
-const path = require('node:path');
-const crypto = require('node:crypto');
-const zlib = require('node:zlib');
+import type { Chat, ChatMessage, ToolEvent, ToolOutputRef } from '../types/chat';
 
-/** @typedef {import('../types/chat').Chat} Chat */
-/** @typedef {import('../types/chat').ToolEvent} ToolEvent */
-/** @typedef {import('../types/chat').ToolOutputRef} ToolOutputRef */
-/** @typedef {{ ref: ToolOutputRef, text?: string, get?: () => string }} KnownOutput */
+const fs = require('node:fs') as typeof import('node:fs');
+const path = require('node:path') as typeof import('node:path');
+const crypto = require('node:crypto') as typeof import('node:crypto');
+const zlib = require('node:zlib') as typeof import('node:zlib');
+
+interface KnownOutput {
+  ref: ToolOutputRef;
+  text?: string;
+  get?: () => string;
+}
 
 const FORMAT = 'clanker-tool-output-v1';
 const THRESHOLD = 16 * 1024;
 const CACHE_BYTES = 4 * 1024 * 1024;
 const LAZY_REF = Symbol('clankerToolOutputRef');
-/** @param {string} text */
-const hash = text => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+const hash = (text: string): string => crypto.createHash('sha256').update(text, 'utf8').digest('hex');
 
-/**
- * Returns the blob reference for an unloaded lazy tool output without reading disk, else null.
- * @param {ToolEvent | undefined} event
- * @returns {ToolOutputRef | null}
- */
-function lazyOutputRef(event) {
+/** Returns the blob reference for an unloaded lazy tool output without reading disk, else null. */
+function lazyOutputRef(event: ToolEvent | undefined): ToolOutputRef | null {
   if (!event || typeof event !== 'object') return null;
   const getter = Object.getOwnPropertyDescriptor(event, 'output')?.get;
-  return getter && LAZY_REF in getter ? /** @type {ToolOutputRef} */ (/** @type {any} */ (getter)[LAZY_REF]) : null;
+  return getter && LAZY_REF in getter ? ((getter as any)[LAZY_REF] as ToolOutputRef) : null;
 }
 
 // Snapshots and backups share immutable, lossless blobs. Never garbage-collect them
 // without tracing backups, forks and all other conversation references first.
 class ToolOutputStore {
-  /** @param {string} chatDir */
-  constructor(chatDir) {
+  dir: string;
+  references: WeakMap<ToolEvent, KnownOutput>;
+  cache: Map<string, string>;
+  verified: Set<string>;
+  bytes: number;
+
+  constructor(chatDir: string) {
     this.dir = path.join(chatDir, 'tool-output');
-    /** @type {WeakMap<ToolEvent, KnownOutput>} */
     this.references = new WeakMap();
-    /** @type {Map<string, string>} */
     this.cache = new Map();
-    /** @type {Set<string>} */
     this.verified = new Set(); // immutable blob hashes already confirmed on disk
     this.bytes = 0;
   }
 
   /** Drops cached decompressed tool outputs to reclaim RAM under memory pressure. */
-  clearCache() {
+  clearCache(): void {
     this.cache.clear();
     this.verified.clear();
     this.bytes = 0;
   }
 
-  /** @param {ToolOutputRef} ref */
-  hasBlob(ref) {
+  hasBlob(ref: ToolOutputRef): boolean {
     if (this.verified.has(ref.sha256)) return true;
     if (!fs.existsSync(this.file(ref))) return false;
     this.verified.add(ref.sha256);
     return true;
   }
 
-  /** Returns already-cached text for `ref` without touching disk, or null. @param {ToolOutputRef} ref @returns {string | null} */
-  peek(ref) {
+  /** Returns already-cached text for `ref` without touching disk, or null. */
+  peek(ref: ToolOutputRef): string | null {
     const cached = this.cache.get(ref.sha256);
     return cached !== undefined ? cached : null;
   }
 
-  /** @param {ToolOutputRef | undefined} ref */
-  file(ref) {
+  file(ref: ToolOutputRef | undefined): string {
     if (!ref || !/^[a-f0-9]{64}$/.test(ref.sha256) || !Number.isSafeInteger(ref.bytes) || ref.bytes < 0) throw new Error('Invalid tool output reference');
     return path.join(this.dir, `${ref.sha256}.gz`);
   }
 
-  /** @param {ToolOutputRef} ref @returns {string} */
-  read(ref) {
+  read(ref: ToolOutputRef): string {
     const file = this.file(ref);
     const cached = this.cache.get(ref.sha256);
     if (cached !== undefined) {
       this.cache.delete(ref.sha256); this.cache.set(ref.sha256, cached);
       return cached;
     }
-    let text;
+    let text: string;
     try {
       text = zlib.gunzipSync(fs.readFileSync(file)).toString('utf8');
     } catch (error) {
@@ -93,7 +89,7 @@ class ToolOutputStore {
     const bytes = text.length * 2;
     if (bytes <= CACHE_BYTES) {
       while (this.bytes + bytes > CACHE_BYTES && this.cache.size) {
-        const oldest = /** @type {string} */ (this.cache.keys().next().value);
+        const oldest = this.cache.keys().next().value as string;
         this.bytes -= (this.cache.get(oldest) || '').length * 2; this.cache.delete(oldest);
       }
       this.cache.set(ref.sha256, text); this.bytes += bytes;
@@ -101,9 +97,8 @@ class ToolOutputStore {
     return text;
   }
 
-  /** @param {string} text @returns {ToolOutputRef} */
-  write(text) {
-    const ref = { sha256: hash(text), bytes: Buffer.byteLength(text) };
+  write(text: string): ToolOutputRef {
+    const ref: ToolOutputRef = { sha256: hash(text), bytes: Buffer.byteLength(text) };
     const file = this.file(ref);
     if (fs.existsSync(file)) { this.verified.add(ref.sha256); this.read(ref); return ref; }
     fs.mkdirSync(this.dir, { recursive: true });
@@ -118,14 +113,13 @@ class ToolOutputStore {
     return ref;
   }
 
-  /** The chat with large tool output moved to blobs; the chat itself is not changed. @param {Chat} chat @returns {Chat} */
-  encode(chat) {
-    return { ...chat, storageFormat: FORMAT, messages: chat.messages.map(/** @param {import('../types/chat').ChatMessage} message */ message => {
+  /** The chat with large tool output moved to blobs; the chat itself is not changed. */
+  encode(chat: Chat): Chat {
+    return { ...chat, storageFormat: FORMAT, messages: chat.messages.map((message: ChatMessage) => {
       if (message.role !== 'tool' || !message.event) return message;
       const event = message.event;
       const known = this.references.get(event);
-      /** @type {ToolOutputRef} */
-      let ref;
+      let ref: ToolOutputRef;
       if (known?.get && Object.getOwnPropertyDescriptor(event, 'output')?.get === known.get) ref = known.ref;
       else {
         const text = event.output;
@@ -140,15 +134,13 @@ class ToolOutputStore {
       }
       if (!this.hasBlob(ref)) throw new Error('Missing tool output: ' + ref.sha256);
       const { output, ...rest } = Object.getOwnPropertyDescriptors(event);
-      /** @type {ToolEvent} */
-      const stored = Object.defineProperties({}, rest);
+      const stored: ToolEvent = Object.defineProperties({}, rest);
       stored.outputBlob = ref;
       return { ...message, event: stored };
     }) };
   }
 
-  /** @param {Chat} chat @returns {Chat} */
-  decode(chat) {
+  decode(chat: Chat): Chat {
     if (chat.storageFormat !== FORMAT) return chat;
     delete chat.storageFormat;
     for (const message of chat.messages) {
@@ -162,17 +154,15 @@ class ToolOutputStore {
     return chat;
   }
 
-  /** @param {ToolEvent} event @param {ToolOutputRef} ref */
-  attach(event, ref) {
-    const get = () => this.read(ref);
+  attach(event: ToolEvent, ref: ToolOutputRef): void {
+    const get = (): string => this.read(ref);
     Object.defineProperty(get, LAZY_REF, { value: ref });
     Object.defineProperty(event, 'output', { enumerable: true, configurable: true, get,
-      set(value) { Object.defineProperty(this, 'output', { value, enumerable: true, configurable: true, writable: true }); } });
+      set(value: unknown) { Object.defineProperty(this, 'output', { value, enumerable: true, configurable: true, writable: true }); } });
     this.references.set(event, { ref, get });
   }
 
-  /** @param {Chat} chat */
-  release(chat) {
+  release(chat: Chat): void {
     // Only release text after the referencing snapshot is durable. A tool may
     // have changed while an asynchronous checkpoint was writing its older value.
     for (const message of chat.messages) {

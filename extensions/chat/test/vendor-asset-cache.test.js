@@ -12,7 +12,7 @@ const {
   sha256Buffer,
   buildVendorManifest,
   createVendorAssetCache,
-} = require('../lib/vendor-asset-cache.js');
+} = require('../lib/vendor-asset-cache.ts');
 
 /**
  * Builds a valid POSIX ustar `.tar.gz` buffer from `{ name, content }` entries.

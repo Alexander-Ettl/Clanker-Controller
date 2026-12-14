@@ -11,7 +11,7 @@ const { createCadLiveTracker, detectCadActivityStart, detectCadArtifact } = requ
 const { resolveFileRef, isInsideRoot, clearFileListCache } = require('../lib/file-links.js');
 const { publishLauncher } = require('../lib/clanker-ctl.js');
 const { describeAppUpdate } = require('../lib/desktop-apps.js');
-const { checkWorkspaceTrustForAgentRun } = require('../lib/repo-trust.js');
+const { checkWorkspaceTrustForAgentRun } = require('../lib/repo-trust.ts');
 
 test('LIVE3D-01: detectCadArtifact finds Blender 5.x basename-only .blend saves inside subfolders and silent script saves', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-live3d-'));

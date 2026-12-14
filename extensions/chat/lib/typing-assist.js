@@ -6,7 +6,7 @@ const { Worker } = require('node:worker_threads');
 const { LocalDecisionManager, resolveLocalDecisionDir } = require('./local-decision');
 const { mask, words, fold, seed, predictionTarget } = require('../media/prose-mask');
 const { buildAllowedSet, isKnownWord, suggestFromVocabulary } = require('./tech-dictionary');
-const { extensionRoot } = require('./paths');
+const { extensionRoot } = require('./paths.ts');
 
 const DEFAULTS = Object.freeze({ spelling: false, suggestions: false, prediction: 'off', model: 'off', fallback: 'off', grammar: false, grammarLanguage: 'auto' });
 const GRAMMAR_RETRY_MS = 60_000;

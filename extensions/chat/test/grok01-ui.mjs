@@ -11,7 +11,7 @@ import { chromium } from 'playwright';
 import { openChat } from './ui-tester/boot.mjs';
 
 const require = createRequire(import.meta.url);
-const { parseGrokUsageJson, parseGrokUsageText } = require('../lib/grok-usage.js');
+const { parseGrokUsageJson, parseGrokUsageText } = require('../lib/grok-usage.ts');
 const { shapeQuotas } = require('../lib/quota-bridge.js');
 const { models } = require('./model-fixture.js');
 

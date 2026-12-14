@@ -1,4 +1,3 @@
-// @ts-check
 'use strict';
 
 // Fast (<1ms), zero-external-dependency local UI-Intent classifier and skill router
@@ -13,14 +12,32 @@
 //    can optionally escalate them to `local-decision.js` with a tight bounded JSON prompt,
 //    always failing open (`null`) on timeout or unavailable model.
 
+type UiBlockType = 'chart' | 'plot' | 'calc' | 'metric' | 'compare' | 'map';
+
+interface UiIntentDetection {
+  matched: boolean;
+  confidence: number;
+  blockType: UiBlockType | null;
+  ambiguous: boolean;
+  reason: string;
+}
+
+interface UiSkillMatchResult {
+  name: string;
+  confidence: number;
+  blockType: string | null;
+  source: 'heuristic' | 'local-decision';
+  reason: string;
+}
+
 const UI_SKILL_NAME = 'clanker-ui-blocks';
-const UI_BLOCK_TYPES = Object.freeze(['chart', 'plot', 'calc', 'metric', 'compare', 'map']);
-const UI_BLOCK_TYPE_SET = new Set(UI_BLOCK_TYPES);
+const UI_BLOCK_TYPES: readonly UiBlockType[] = Object.freeze(['chart', 'plot', 'calc', 'metric', 'compare', 'map'] as const);
+const UI_BLOCK_TYPE_SET = new Set<string>(UI_BLOCK_TYPES);
 
 // Ultra-compact (~45-55 token) per-block inline directives injected ONLY when UI intent fires.
 // Gives every provider (Claude, Codex, Gemini, Copilot, Grok) the exact required JSON keys
 // immediately without wasting a tool call reading the full 196-line SKILL.md.
-const UI_BLOCK_HINTS = Object.freeze({
+const UI_BLOCK_HINTS: Readonly<Record<UiBlockType, string>> = Object.freeze({
   chart: 'Visual UI hint: reply with a fenced ```clanker-ui JSON block (type "chart") + 1-2 sentence takeaway. Keys: {"type":"chart","variant":"bar|hbar|line|area|donut","title":"...","data":[{"label":"...","value":1}]} (or "labels":[...],"series":[{"name":"...","values":[...]}]). Use skill clanker-ui-blocks for multi-block groups.',
   plot: 'Visual UI hint: reply with a fenced ```clanker-ui JSON block (type "plot") + 1-2 sentence takeaway. Keys: {"type":"plot","title":"...","domain":[min,max],"curves":[{"label":"...","expr":"sin(x)"}],"params":[{"name":"a","min":0,"max":5,"step":0.1,"value":1}]}. Safe math expr only. Skill clanker-ui-blocks for groups.',
   calc: 'Visual UI hint: reply with a fenced ```clanker-ui JSON block (type "calc") + 1-2 sentence takeaway. Keys: {"type":"calc","title":"...","inputs":[{"name":"x","label":"...","min":0,"max":100,"step":1,"value":10}],"outputs":[{"label":"...","expr":"x*12","highlight":true}]}. Skill clanker-ui-blocks for groups.',
@@ -136,19 +153,15 @@ const RE_AMBIG_CALC = /\b(?:play\s+around\s+with\b[^.?!]{0,50}\b(?:rate|price|bu
 const RE_AMBIG_PLOT = /\b(?:what\s+does\b[^.?!]{1,40}\b(?:look\s+like|behave)|show\s+(?:me\s+)?how\b[^.?!]{1,40}\bbehaves?|wie\s+sieht\s+die\s+kurve\s+von)\b/i;
 const RE_AMBIG_MAP = /\b(?:how\s+far\s+(?:apart\s+are|is\s+it\s+from)|distance\s+between\b[^.?!]{1,50}\band\b|road\s+trip\s+(?:stops|from)|wie\s+weit\s+ist\s+es\s+(?:von|zwischen))\b/i;
 
-/** @typedef {'chart'|'plot'|'calc'|'metric'|'compare'|'map'} UiBlockType */
-
-/** @param {number} n */
-function round3(n) {
+function round3(n: number): number {
   return Math.round(n * 1000) / 1000;
 }
 
 /**
  * Strips leading Markdown blockquote lines (`> ...`) so quoted assistant replies
  * do not trigger UI-intent detection on a short user follow-up.
- * @param {string} text
  */
-function stripLeadingQuote(text) {
+function stripLeadingQuote(text: string): string {
   const raw = String(text || '');
   const lines = raw.split(/\r?\n/);
   let i = 0;
@@ -165,8 +178,7 @@ function stripLeadingQuote(text) {
   return rest || raw;
 }
 
-/** @param {string} text */
-function hasLeadingManualSkill(text) {
+function hasLeadingManualSkill(text: string): boolean {
   const lines = String(text || '').split(/\r?\n/);
   for (const line of lines) {
     const trimmed = line.trim();
@@ -176,11 +188,10 @@ function hasLeadingManualSkill(text) {
   return false;
 }
 
-/** @param {string} text */
-function hasSourceFileReference(text) {
+function hasSourceFileReference(text: string): boolean {
   if (RE_REPO_PATH.test(text)) return true;
   RE_FILE_TOKEN.lastIndex = 0;
-  let match;
+  let match: RegExpExecArray | null;
   while ((match = RE_FILE_TOKEN.exec(text)) !== null) {
     const token = match[1].toLowerCase();
     if (!KNOWN_JS_BRANDS.has(token)) return true;
@@ -188,11 +199,7 @@ function hasSourceFileReference(text) {
   return false;
 }
 
-/**
- * @param {string} reason
- * @returns {{ matched: false, confidence: 0, blockType: null, ambiguous: false, reason: string }}
- */
-function makeNoMatch(reason) {
+function makeNoMatch(reason: string): { matched: false; confidence: 0; blockType: null; ambiguous: false; reason: string } {
   return {
     matched: false,
     confidence: 0,
@@ -202,13 +209,8 @@ function makeNoMatch(reason) {
   };
 }
 
-/**
- * Fast (<1ms), zero-dependency, high-precision UI-intent classifier.
- *
- * @param {string} prompt
- * @returns {{ matched: boolean, confidence: number, blockType: 'chart'|'plot'|'calc'|'metric'|'compare'|'map'|null, ambiguous: boolean, reason: string }}
- */
-function detectUiIntent(prompt) {
+/** Fast (<1ms), zero-dependency, high-precision UI-intent classifier. */
+function detectUiIntent(prompt: string): UiIntentDetection {
   if (typeof prompt !== 'string') return makeNoMatch('empty');
   const trimmed = prompt.trim();
   if (!trimmed) return makeNoMatch('empty');
@@ -231,10 +233,8 @@ function detectUiIntent(prompt) {
   if (RE_PURE_DEFINITION.test(own) && !RE_ACTION_OVERRIDE.test(own)) return makeNoMatch('definition_question');
 
   // --- Score all 6 block types (highest specificity wins) ---
-  /** @type {Array<{ blockType: UiBlockType, confidence: number, reason: string }>} */
-  const candidates = [];
-  /** @param {UiBlockType} blockType @param {number} confidence @param {string} reason */
-  const push = (blockType, confidence, reason) => {
+  const candidates: Array<{ blockType: UiBlockType; confidence: number; reason: string }> = [];
+  const push = (blockType: UiBlockType, confidence: number, reason: string) => {
     candidates.push({ blockType, confidence, reason });
   };
 
@@ -338,12 +338,8 @@ function detectUiIntent(prompt) {
   return makeNoMatch('no_ui_intent');
 }
 
-/**
- * Builds a tight, bounded JSON classification prompt for local-decision escalation.
- * @param {string} prompt
- * @param {UiBlockType | string | null} [candidateBlockType]
- */
-function buildLocalUiPrompt(prompt, candidateBlockType = null) {
+/** Builds a tight, bounded JSON classification prompt for local-decision escalation. */
+function buildLocalUiPrompt(prompt: string, candidateBlockType: UiBlockType | string | null = null): string {
   const clipped = String(prompt || '').replace(/\s+/g, ' ').trim().slice(0, 400);
   const hint = candidateBlockType && UI_BLOCK_TYPE_SET.has(candidateBlockType)
     ? ` Candidate blockType: "${candidateBlockType}".`
@@ -361,10 +357,8 @@ function buildLocalUiPrompt(prompt, candidateBlockType = null) {
 /**
  * Builds the System-One payload compatible with `LocalDecisionManager.decide()`
  * while also carrying the tight bounded `prompt` string for direct JSON classifiers.
- * @param {string} prompt
- * @param {UiBlockType | string | null} [candidateBlockType]
  */
-function buildLocalDecisionPayload(prompt, candidateBlockType = null) {
+function buildLocalDecisionPayload(prompt: string, candidateBlockType: UiBlockType | string | null = null) {
   const clipped = String(prompt || '').replace(/\s+/g, ' ').trim().slice(0, 600);
   return {
     prompt: buildLocalUiPrompt(clipped, candidateBlockType),
@@ -393,11 +387,11 @@ function buildLocalDecisionPayload(prompt, candidateBlockType = null) {
 /**
  * Parses either a direct JSON response (`{"useUi": true|false, "blockType": "..."}`)
  * or a System-One `answers.ui_block` response from `local-decision.js`.
- * @param {any} raw
- * @param {UiBlockType | string | null} [fallbackBlockType]
- * @returns {{ name: string, confidence: number, blockType: string | null, source: 'local-decision', reason: string } | null}
  */
-function parseLocalUiDecision(raw, fallbackBlockType = null) {
+function parseLocalUiDecision(
+  raw: any,
+  fallbackBlockType: UiBlockType | string | null = null,
+): { name: string; confidence: number; blockType: string | null; source: 'local-decision'; reason: string } | null {
   if (!raw) return null;
 
   let obj = raw;
@@ -443,13 +437,13 @@ function parseLocalUiDecision(raw, fallbackBlockType = null) {
   const answer = obj.answers?.ui_block || obj.result?.answers?.ui_block || (obj.choice || obj.probabilities ? obj : null);
   if (!answer || typeof answer !== 'object') return null;
 
-  const allowed = new Set(['none', ...UI_BLOCK_TYPES]);
+  const allowed = new Set<string>(['none', ...UI_BLOCK_TYPES]);
   const table = [answer.probabilities, answer.probs, answer].find(
     (c) => c && typeof c === 'object' && Object.values(c).some((v) => typeof v === 'number'),
-  );
+  ) as Record<string, unknown> | undefined;
   if (table) {
     const odds = Object.entries(table).filter(
-      ([id, v]) => allowed.has(id) && typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 1,
+      (entry): entry is [string, number] => allowed.has(entry[0]) && typeof entry[1] === 'number' && Number.isFinite(entry[1]) && entry[1] >= 0 && entry[1] <= 1,
     );
     if (!odds.length) return null;
     odds.sort((a, b) => b[1] - a[1]);
@@ -483,11 +477,7 @@ function parseLocalUiDecision(raw, fallbackBlockType = null) {
   };
 }
 
-/**
- * @param {Array<any>} skills
- * @returns {{ name: string, disableModelInvocation?: boolean } | null}
- */
-function hasUiSkillAvailable(skills) {
+function hasUiSkillAvailable(skills: Array<any>): { name: string; disableModelInvocation?: boolean } | null {
   if (!Array.isArray(skills) || !skills.length) return null;
   for (const item of skills) {
     if (typeof item === 'string' && item.trim().toLowerCase() === UI_SKILL_NAME) {
@@ -500,8 +490,7 @@ function hasUiSkillAvailable(skills) {
   return null;
 }
 
-/** @param {Set<string> | string[] | null} usedSkills */
-function isSkillAlreadyUsed(usedSkills) {
+function isSkillAlreadyUsed(usedSkills: Set<string> | string[] | null): boolean {
   if (!usedSkills) return false;
   if (usedSkills instanceof Set) {
     for (const name of usedSkills) {
@@ -515,11 +504,10 @@ function isSkillAlreadyUsed(usedSkills) {
   return false;
 }
 
-/**
- * @param {{ disableModelInvocation?: boolean } | null} skill
- * @param {Record<string, boolean>} autoMatch
- */
-function isAutoMatchOptedOut(skill, autoMatch) {
+function isAutoMatchOptedOut(
+  skill: { disableModelInvocation?: boolean } | null,
+  autoMatch: Record<string, boolean>,
+): boolean {
   if (autoMatch && typeof autoMatch === 'object') {
     if (autoMatch[UI_SKILL_NAME] === false) return true;
     if (autoMatch[UI_SKILL_NAME] === true) return false;
@@ -527,22 +515,19 @@ function isAutoMatchOptedOut(skill, autoMatch) {
   return skill?.disableModelInvocation === true;
 }
 
-/**
- * @template T
- * @param {(signal: AbortSignal) => T | Promise<T>} taskFn
- * @param {number} timeoutMs
- * @param {AbortSignal | null} externalSignal
- * @returns {Promise<T>}
- */
-async function runWithTimeout(taskFn, timeoutMs, externalSignal) {
+async function runWithTimeout<T>(
+  taskFn: (signal: AbortSignal) => T | Promise<T>,
+  timeoutMs: number,
+  externalSignal: AbortSignal | null,
+): Promise<T> {
   const controller = new AbortController();
   const ms = Number.isFinite(timeoutMs) && timeoutMs > 0 ? timeoutMs : DEFAULT_LOCAL_TIMEOUT_MS;
   const combinedSignal = externalSignal && typeof AbortSignal?.any === 'function'
     ? AbortSignal.any([externalSignal, controller.signal])
     : controller.signal;
 
-  let timer = null;
-  const timeoutPromise = new Promise((_, reject) => {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const timeoutPromise = new Promise<never>((_, reject) => {
     timer = setTimeout(() => {
       controller.abort(new Error('UI intent local decision timed out'));
       reject(new Error('UI intent local decision timed out'));
@@ -568,18 +553,6 @@ async function runWithTimeout(taskFn, timeoutMs, externalSignal) {
  * - Returns immediately (0ms, no model call) on high-confidence `detectUiIntent` hits.
  * - On `ambiguous: true` with `allowLocalModel && localDecision`, escalates via a
  *   tight bounded JSON prompt and always fails open (`null`) on timeout or error.
- *
- * @param {object} [opts]
- * @param {string} [opts.prompt]
- * @param {Array<object|string>} [opts.skills]
- * @param {Record<string, boolean>} [opts.autoMatch]
- * @param {Set<string>|Array<string>|null} [opts.usedSkills]
- * @param {any} [opts.localDecision]
- * @param {boolean} [opts.allowLocalModel]
- * @param {string} [opts.modelId]
- * @param {AbortSignal|null} [opts.signal]
- * @param {number} [opts.timeoutMs]
- * @returns {Promise<{ name: string, confidence: number, blockType: string|null, source: 'heuristic'|'local-decision', reason: string } | null>}
  */
 async function matchUiBlocksIntent({
   prompt = '',
@@ -591,7 +564,17 @@ async function matchUiBlocksIntent({
   modelId = undefined,
   signal = null,
   timeoutMs = DEFAULT_LOCAL_TIMEOUT_MS,
-} = {}) {
+}: {
+  prompt?: string;
+  skills?: Array<object | string>;
+  autoMatch?: Record<string, boolean>;
+  usedSkills?: Set<string> | Array<string> | null;
+  localDecision?: any;
+  allowLocalModel?: boolean;
+  modelId?: string;
+  signal?: AbortSignal | null;
+  timeoutMs?: number;
+} = {}): Promise<UiSkillMatchResult | null> {
   if (typeof prompt !== 'string' || !prompt.trim()) return null;
   const raw = prompt.trim();
   if (RE_SLASH_CMD.test(raw) || hasLeadingManualSkill(raw)) return null;
@@ -644,15 +627,14 @@ async function matchUiBlocksIntent({
 /**
  * Returns an ultra-compact (~45-55 token) inline directive for the matched UI block type
  * so agents can emit a valid fenced ```clanker-ui block immediately without reading SKILL.md.
- *
- * @param {UiBlockType | string | null | undefined} blockType
- * @param {{ allowGeneric?: boolean }} [opts]
- * @returns {string}
  */
-function formatUiBlockHint(blockType, { allowGeneric = false } = {}) {
+function formatUiBlockHint(
+  blockType: UiBlockType | string | null | undefined,
+  { allowGeneric = false }: { allowGeneric?: boolean } = {},
+): string {
   const key = typeof blockType === 'string' ? blockType.trim().toLowerCase() : '';
   if (key && Object.prototype.hasOwnProperty.call(UI_BLOCK_HINTS, key)) {
-    return UI_BLOCK_HINTS[/** @type {UiBlockType} */ (key)];
+    return UI_BLOCK_HINTS[key as UiBlockType];
   }
   return allowGeneric ? UI_BLOCK_GENERIC_HINT : '';
 }
@@ -664,15 +646,18 @@ function formatUiBlockHint(blockType, { allowGeneric = false } = {}) {
  *
  * Also handles follow-up visual prompts in a resumed session after `clanker-ui-blocks`
  * was already attached once (when `usedSkills` suppresses duplicate skill chips).
- *
- * @param {object} [opts]
- * @param {string} [opts.prompt]
- * @param {{ name?: string, blockType?: string | null } | null} [opts.autoSkill]
- * @param {Array<object|string>|null} [opts.skills]
- * @param {Record<string, boolean>} [opts.autoMatch]
- * @returns {string}
  */
-function resolveUiBlockHint({ prompt = '', autoSkill = null, skills = null, autoMatch = {} } = {}) {
+function resolveUiBlockHint({
+  prompt = '',
+  autoSkill = null,
+  skills = null,
+  autoMatch = {},
+}: {
+  prompt?: string;
+  autoSkill?: { name?: string; blockType?: string | null } | null;
+  skills?: Array<object | string> | null;
+  autoMatch?: Record<string, boolean>;
+} = {}): string {
   const skill = Array.isArray(skills) ? hasUiSkillAvailable(skills) : null;
   if (isAutoMatchOptedOut(skill, autoMatch)) return '';
 

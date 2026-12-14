@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { SUFFIX, readMarkup } = require('./markup.js');
-const { lazyOutputRef } = require('./tool-output-store.js');
+const { lazyOutputRef } = require('./tool-output-store.ts');
 
 const SEAL = Buffer.from(',"_clankerSeal":"');
 const END = Buffer.from('"}');

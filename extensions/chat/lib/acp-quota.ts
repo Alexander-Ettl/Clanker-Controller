@@ -1,4 +1,3 @@
-// @ts-check
 'use strict';
 
 /**
@@ -15,115 +14,90 @@
  * and rate-limit status.
  */
 
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
+const fs = require('node:fs') as typeof import('node:fs');
+const os = require('node:os') as typeof import('node:os');
+const path = require('node:path') as typeof import('node:path');
 
 const DEFAULT_UNAVAILABLE_REASON = 'Quota not reported by provider';
 const DEFAULT_RATE_LIMIT_HOLD_MS = 15 * 60 * 1000;
 
-/**
- * @typedef {{
- *   used: number | null,
- *   size: number | null,
- *   percent: number | null,
- *   model?: string | null,
- *   sessionId?: string | null,
- *   updatedAt: number,
- * }} AcpContextUsage
- */
+interface AcpContextUsage {
+  used: number | null;
+  size: number | null;
+  percent: number | null;
+  model?: string | null;
+  sessionId?: string | null;
+  updatedAt: number;
+}
 
-/**
- * @typedef {{
- *   amount: number,
- *   currency: string,
- *   formatted: string,
- *   updatedAt: number,
- * }} AcpSessionCost
- */
+interface AcpSessionCost {
+  amount: number;
+  currency: string;
+  formatted: string;
+  updatedAt: number;
+}
 
-/**
- * @typedef {{
- *   remaining: number,
- *   used: number,
- *   resetsAt: number | null,
- *   windowMinutes: number | null,
- *   windowLabel: string,
- *   plan?: string | null,
- *   source?: string | null,
- *   updatedAt: number,
- * }} AcpReportedQuotaWindow
- */
+interface AcpReportedQuotaWindow {
+  remaining: number;
+  used: number;
+  resetsAt: number | null;
+  windowMinutes: number | null;
+  windowLabel: string;
+  plan?: string | null;
+  source?: string | null;
+  updatedAt: number;
+}
 
-/**
- * @typedef {{
- *   limited: boolean,
- *   detail: string | null,
- *   resetsAt: number | null,
- *   updatedAt: number,
- * }} AcpRateLimitState
- */
+interface AcpRateLimitState {
+  limited: boolean;
+  detail: string | null;
+  resetsAt: number | null;
+  updatedAt: number;
+}
 
-/**
- * @typedef {{
- *   agent: string,
- *   context: AcpContextUsage | null,
- *   sessionCost: AcpSessionCost | null,
- *   quota: AcpReportedQuotaWindow | null,
- *   rateLimit: AcpRateLimitState | null,
- * }} AcpAgentTelemetry
- */
+interface AcpAgentTelemetry {
+  agent: string;
+  context: AcpContextUsage | null;
+  sessionCost: AcpSessionCost | null;
+  quota: AcpReportedQuotaWindow | null;
+  rateLimit: AcpRateLimitState | null;
+}
 
-/**
- * @typedef {{
- *   agent: string,
- *   isAcp: true,
- *   available: boolean,
- *   reason: string | null,
- *   remaining: number | null,
- *   used: number | null,
- *   resetsAt: number | null,
- *   windowMinutes: number | null,
- *   windowLabel: string | null,
- *   plan?: string | null,
- *   source?: string | null,
- *   context: AcpContextUsage | null,
- *   sessionCost: AcpSessionCost | null,
- *   rateLimited: boolean,
- *   rateLimitDetail: string | null,
- *   rateLimitResetsAt: number | null,
- * }} AcpQuotaReading
- */
+interface AcpQuotaReading {
+  agent: string;
+  isAcp: true;
+  available: boolean;
+  reason: string | null;
+  remaining: number | null;
+  used: number | null;
+  resetsAt: number | null;
+  windowMinutes: number | null;
+  windowLabel: string | null;
+  plan?: string | null;
+  source?: string | null;
+  context: AcpContextUsage | null;
+  sessionCost: AcpSessionCost | null;
+  rateLimited: boolean;
+  rateLimitDetail: string | null;
+  rateLimitResetsAt: number | null;
+}
 
-/** @type {Map<string, AcpAgentTelemetry>} */
-const telemetryByAgent = new Map();
+const telemetryByAgent = new Map<string, AcpAgentTelemetry>();
 
-/**
- * @param {unknown} value
- * @returns {number | null}
- */
-function finiteNum(value) {
+function finiteNum(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null;
   const n = Number(value);
   return Number.isFinite(n) ? n : null;
 }
 
-/**
- * @param {unknown} value
- * @returns {number | null}
- */
-function clampPercent(value) {
+function clampPercent(value: unknown): number | null {
   const n = finiteNum(value);
   if (n === null) return null;
   return Math.round(Math.min(100, Math.max(0, n)));
 }
 
-/**
- * Normalize epoch timestamp (seconds, ms, or ISO string) into epoch seconds.
- * @param {unknown} value
- * @returns {number | null}
- */
-function normalizeEpochSeconds(value) {
+/** Normalize epoch timestamp (seconds, ms, or ISO string) into epoch seconds. */
+function normalizeEpochSeconds(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null;
   if (typeof value === 'number' && Number.isFinite(value)) {
     return value > 1e12 ? value / 1000 : value;
@@ -137,12 +111,8 @@ function normalizeEpochSeconds(value) {
   return null;
 }
 
-/**
- * Format an ACP `{ amount, currency }` cost object for compact UI display.
- * @param {{ amount?: unknown, currency?: unknown } | null | undefined} cost
- * @returns {string}
- */
-function formatSessionCost(cost) {
+/** Format an ACP `{ amount, currency }` cost object for compact UI display. */
+function formatSessionCost(cost: { amount?: unknown; currency?: unknown } | null | undefined): string {
   const amount = finiteNum(cost?.amount);
   if (amount === null || amount < 0) return '';
   const currency = String(cost?.currency || 'USD').trim().toUpperCase();
@@ -152,12 +122,8 @@ function formatSessionCost(cost) {
   return `${symbol}${amount.toFixed(2)}`;
 }
 
-/**
- * Format token counts compactly (e.g. `24k`, `1.2M`).
- * @param {number | null | undefined} tokens
- * @returns {string}
- */
-function formatCompactTokens(tokens) {
+/** Format token counts compactly (e.g. `24k`, `1.2M`). */
+function formatCompactTokens(tokens: number | null | undefined): string {
   const n = finiteNum(tokens);
   if (n === null || n <= 0) return '0';
   if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M`;
@@ -168,16 +134,15 @@ function formatCompactTokens(tokens) {
 /**
  * Parse a quota object reported by an ACP event or local OpenCode quota file.
  * Supports `remainingPercent` / `remaining` / `remainingFraction` / `usedPercent` / `used`+`limit`.
- * @param {unknown} raw
- * @param {{ source?: string | null, nowMs?: number }} [opts]
- * @returns {AcpReportedQuotaWindow | null}
  */
-function normalizeAcpQuotaWindow(raw, { source = null, nowMs = Date.now() } = {}) {
+function normalizeAcpQuotaWindow(
+  raw: unknown,
+  { source = null, nowMs = Date.now() }: { source?: string | null; nowMs?: number } = {},
+): AcpReportedQuotaWindow | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const obj = /** @type {Record<string, any>} */ (raw);
+  const obj = raw as Record<string, any>;
 
-  /** @type {number | null} */
-  let remaining = clampPercent(obj.remainingPercent ?? obj.remaining_percent ?? obj.remaining);
+  let remaining: number | null = clampPercent(obj.remainingPercent ?? obj.remaining_percent ?? obj.remaining);
   if (remaining === null) {
     const frac = finiteNum(obj.remainingFraction ?? obj.remaining_fraction);
     if (frac !== null) remaining = clampPercent(frac * 100);
@@ -227,18 +192,16 @@ function normalizeAcpQuotaWindow(raw, { source = null, nowMs = Date.now() } = {}
   };
 }
 
-/**
- * Record an ACP `usage_update` (or normalized `usage` event) for an ACP provider.
- * @param {string} agentId
- * @param {Record<string, any> | null | undefined} usage
- * @param {{ sessionId?: string | null, model?: string | null, nowMs?: number }} [meta]
- * @returns {AcpAgentTelemetry | null}
- */
-function recordAcpUsage(agentId, usage, { sessionId = null, model = null, nowMs = Date.now() } = {}) {
+/** Record an ACP `usage_update` (or normalized `usage` event) for an ACP provider. */
+function recordAcpUsage(
+  agentId: string,
+  usage: Record<string, any> | null | undefined,
+  { sessionId = null, model = null, nowMs = Date.now() }: { sessionId?: string | null; model?: string | null; nowMs?: number } = {},
+): AcpAgentTelemetry | null {
   const id = String(agentId || '').trim().toLowerCase();
   if (!id || !usage || typeof usage !== 'object') return null;
 
-  const existing = telemetryByAgent.get(id) || {
+  const existing: AcpAgentTelemetry = telemetryByAgent.get(id) || {
     agent: id,
     context: null,
     sessionCost: null,
@@ -297,17 +260,15 @@ function recordAcpUsage(agentId, usage, { sessionId = null, model = null, nowMs 
   return existing;
 }
 
-/**
- * Record a rate-limit condition on an ACP provider (e.g. HTTP 429 / provider throttle error).
- * @param {string} agentId
- * @param {string} [detail]
- * @param {{ resetsAt?: number | string | null, retryAfterMs?: number | null, nowMs?: number }} [opts]
- * @returns {AcpAgentTelemetry | null}
- */
-function recordAcpRateLimit(agentId, detail = 'Rate limit reached', { resetsAt = null, retryAfterMs = null, nowMs = Date.now() } = {}) {
+/** Record a rate-limit condition on an ACP provider (e.g. HTTP 429 / provider throttle error). */
+function recordAcpRateLimit(
+  agentId: string,
+  detail: string = 'Rate limit reached',
+  { resetsAt = null, retryAfterMs = null, nowMs = Date.now() }: { resetsAt?: number | string | null; retryAfterMs?: number | null; nowMs?: number } = {},
+): AcpAgentTelemetry | null {
   const id = String(agentId || '').trim().toLowerCase();
   if (!id) return null;
-  const existing = telemetryByAgent.get(id) || {
+  const existing: AcpAgentTelemetry = telemetryByAgent.get(id) || {
     agent: id,
     context: null,
     sessionCost: null,
@@ -329,32 +290,24 @@ function recordAcpRateLimit(agentId, detail = 'Rate limit reached', { resetsAt =
   return existing;
 }
 
-/**
- * Clear stored ACP telemetry (all agents or one agent).
- * @param {string} [agentId]
- */
-function clearAcpTelemetry(agentId) {
+/** Clear stored ACP telemetry (all agents or one agent). */
+function clearAcpTelemetry(agentId?: string): void {
   if (agentId) telemetryByAgent.delete(String(agentId).trim().toLowerCase());
   else telemetryByAgent.clear();
 }
 
-/**
- * Get the raw in-memory telemetry for an ACP agent.
- * @param {string} agentId
- * @returns {AcpAgentTelemetry | null}
- */
-function getAcpTelemetry(agentId) {
+/** Get the raw in-memory telemetry for an ACP agent. */
+function getAcpTelemetry(agentId: string): AcpAgentTelemetry | null {
   return telemetryByAgent.get(String(agentId || '').trim().toLowerCase()) || null;
 }
 
 /**
  * Read optional local OpenCode quota file (`~/.local/share/opencode/quota.json` or `$XDG_DATA_HOME/opencode/quota.json`).
  * Returns null if no local quota file exists or does not contain remaining quota data.
- *
- * @param {{ home?: string, env?: NodeJS.ProcessEnv, nowMs?: number }} [opts]
- * @returns {AcpReportedQuotaWindow | null}
  */
-function readOpenCodeLocalQuota({ home = os.homedir(), env = process.env, nowMs = Date.now() } = {}) {
+function readOpenCodeLocalQuota(
+  { home = os.homedir(), env = process.env, nowMs = Date.now() }: { home?: string; env?: NodeJS.ProcessEnv; nowMs?: number } = {},
+): AcpReportedQuotaWindow | null {
   const xdgData = env.XDG_DATA_HOME || path.join(home, '.local', 'share');
   const candidates = [
     path.join(xdgData, 'opencode', 'quota.json'),
@@ -377,18 +330,17 @@ function readOpenCodeLocalQuota({ home = os.homedir(), env = process.env, nowMs 
  * Compute the unified quota & usage snapshot for an ACP provider.
  * Uses reported quota metadata when available, and otherwise returns an honest
  * `{ available: false, reason: 'Quota not reported by provider', context, sessionCost, rateLimited }`.
- *
- * @param {string} agentId
- * @param {{
- *   telemetry?: AcpAgentTelemetry | null,
- *   reportedQuota?: unknown,
- *   home?: string,
- *   env?: NodeJS.ProcessEnv,
- *   nowMs?: number,
- * }} [opts]
- * @returns {AcpQuotaReading}
  */
-function readAcpQuota(agentId, { telemetry = null, reportedQuota = null, home = os.homedir(), env = process.env, nowMs = Date.now() } = {}) {
+function readAcpQuota(
+  agentId: string,
+  { telemetry = null, reportedQuota = null, home = os.homedir(), env = process.env, nowMs = Date.now() }: {
+    telemetry?: AcpAgentTelemetry | null;
+    reportedQuota?: unknown;
+    home?: string;
+    env?: NodeJS.ProcessEnv;
+    nowMs?: number;
+  } = {},
+): AcpQuotaReading {
   const id = String(agentId || '').trim().toLowerCase();
   const data = telemetry || telemetryByAgent.get(id) || null;
 
@@ -448,15 +400,12 @@ function readAcpQuota(agentId, { telemetry = null, reportedQuota = null, home = 
   };
 }
 
-/**
- * Read quota snapshots for every registered ACP provider ID.
- * @param {ReadonlyArray<string>} acpAgentIds
- * @param {{ home?: string, env?: NodeJS.ProcessEnv, nowMs?: number }} [opts]
- * @returns {Record<string, AcpQuotaReading>}
- */
-function readAllAcpQuotas(acpAgentIds, opts = {}) {
-  /** @type {Record<string, AcpQuotaReading>} */
-  const out = {};
+/** Read quota snapshots for every registered ACP provider ID. */
+function readAllAcpQuotas(
+  acpAgentIds: ReadonlyArray<string>,
+  opts: { home?: string; env?: NodeJS.ProcessEnv; nowMs?: number } = {},
+): Record<string, AcpQuotaReading> {
+  const out: Record<string, AcpQuotaReading> = {};
   for (const id of acpAgentIds || []) {
     if (!id) continue;
     out[id] = readAcpQuota(id, opts);
@@ -464,16 +413,11 @@ function readAllAcpQuotas(acpAgentIds, opts = {}) {
   return out;
 }
 
-/**
- * Build a clear, honest tooltip description for an ACP provider's usage ring / status.
- * @param {string} agentName
- * @param {AcpQuotaReading | null | undefined} reading
- * @returns {string}
- */
-function formatAcpQuotaTooltip(agentName, reading) {
+/** Build a clear, honest tooltip description for an ACP provider's usage ring / status. */
+function formatAcpQuotaTooltip(agentName: string, reading: AcpQuotaReading | null | undefined): string {
   const who = agentName || reading?.agent || 'ACP Agent';
   if (!reading) return `${who}: Quota unavailable`;
-  const lines = [];
+  const lines: string[] = [];
   if (reading.available && typeof reading.remaining === 'number') {
     const win = reading.windowLabel ? ` (${reading.windowLabel})` : '';
     lines.push(`${who}: ${Math.round(reading.remaining)}% remaining${win}`);

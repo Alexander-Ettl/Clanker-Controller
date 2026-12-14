@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const { CodexAppServer } = require('./codex-app-server');
-const { deriveFallbackTitle } = require('./chat-store');
+const { deriveFallbackTitle } = require('./chat-store.ts');
 
 function codexThreadTitle(chat, project) {
   const clean = value => String(value || '').replace(/\s+/g, ' ').trim();

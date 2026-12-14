@@ -19,7 +19,7 @@ const {
   buildPostTurnBouncePrompt,
   planPostTurnAction,
   postTurnPillLabel,
-} = require('../lib/post-turn-checks.js');
+} = require('../lib/post-turn-checks.ts');
 
 function makeTempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-post-turn-'));

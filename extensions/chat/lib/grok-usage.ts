@@ -1,4 +1,3 @@
-// @ts-check
 'use strict';
 
 // Grok Build (`@xai-official/grok`) plan usage reader.
@@ -8,63 +7,61 @@
 //   - `unlimited`   — plan explicitly reports unlimited usage (`hideRing: true` hides the ring entirely)
 //   - `unavailable` — CLI missing, signed out, unsupported plan message, timeout, or unparseable output
 
-const { execFile } = require('node:child_process');
-const { stripVTControlCharacters } = require('node:util');
-const { locate, resolveShim, headlessEnv } = require('./binary-locator.js');
-const { accountEnv } = require('./provider-accounts.js');
-const { cliTelemetry } = require('./cli-telemetry.js');
+const { execFile } = require('node:child_process') as typeof import('node:child_process');
+const { stripVTControlCharacters } = require('node:util') as typeof import('node:util');
+const { locate, resolveShim, headlessEnv } = require('./binary-locator.js') as {
+  locate: (agent: string) => { path: string | null };
+  resolveShim: (cmdFile: string) => { command: string; args: string[] } | null;
+  headlessEnv: (file: string) => Record<string, string | undefined>;
+};
+const { accountEnv } = require('./provider-accounts.js') as {
+  accountEnv: (agent: string) => Record<string, string | undefined>;
+};
+const { cliTelemetry } = require('./cli-telemetry.js') as {
+  cliTelemetry: (agent: string) => { args: string[]; env: Record<string, string | undefined> };
+};
 
 const FRESH_MS = 5 * 60 * 1000;
 const RETRY_MS = 2 * 60 * 1000;
 const TIMEOUT_MS = 8000;
 
-/**
- * @typedef {{
- *   plan: string | null,
- *   what?: string | null,
- *   entitlement?: number | null,
- *   used?: number | null,
- *   remaining?: number | null,
- * }} GrokUsageDetail
- */
+interface GrokUsageDetail {
+  plan: string | null;
+  what?: string | null;
+  entitlement?: number | null;
+  used?: number | null;
+  remaining?: number | null;
+}
 
-/**
- * @typedef {{
- *   state: 'finite' | 'unlimited' | 'unavailable',
- *   unlimited: boolean,
- *   unavailable: boolean,
- *   exhausted: boolean,
- *   hideRing: boolean,
- *   remaining: number | null,
- *   used: number | null,
- *   remainingPercent: number | null,
- *   remainingFraction: number | null,
- *   resetsAt: number | null,
- *   windowMinutes: number | null,
- *   windowLabel: string | null,
- *   plan: string | null,
- *   reason: string | null,
- *   detail?: GrokUsageDetail,
- *   secondary?: GrokUsageReading | null,
- * }} GrokUsageReading
- */
+interface GrokUsageReading {
+  state: 'finite' | 'unlimited' | 'unavailable';
+  unlimited: boolean;
+  unavailable: boolean;
+  exhausted: boolean;
+  hideRing: boolean;
+  remaining: number | null;
+  used: number | null;
+  remainingPercent: number | null;
+  remainingFraction: number | null;
+  resetsAt: number | null;
+  windowMinutes: number | null;
+  windowLabel: string | null;
+  plan: string | null;
+  reason: string | null;
+  detail?: GrokUsageDetail;
+  secondary?: GrokUsageReading | null;
+}
 
-/**
- * @typedef {{
- *   ok: boolean,
- *   code: number | null,
- *   stdout: string,
- *   stderr: string,
- *   timedOut?: boolean,
- *   spawnError?: string | null,
- * }} CliRunResult
- */
+interface CliRunResult {
+  ok: boolean;
+  code: number | null;
+  stdout: string;
+  stderr: string;
+  timedOut?: boolean;
+  spawnError?: string | null;
+}
 
-/**
- * @param {unknown} value
- * @returns {number | null}
- */
-function finiteNum(value) {
+function finiteNum(value: unknown): number | null {
   if (typeof value === 'number') return Number.isFinite(value) ? value : null;
   if (typeof value === 'string' && value.trim() !== '') {
     const parsed = Number(value.trim());
@@ -73,38 +70,22 @@ function finiteNum(value) {
   return null;
 }
 
-/**
- * @param {unknown} value
- * @returns {string}
- */
-function textOf(value) {
+function textOf(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-/**
- * @param {unknown} value
- * @returns {Record<string, unknown> | null}
- */
-function asRecord(value) {
+function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === 'object' && !Array.isArray(value)
-    ? /** @type {Record<string, unknown>} */ (value)
+    ? (value as Record<string, unknown>)
     : null;
 }
 
-/**
- * @param {number} nowMs
- * @returns {number}
- */
-function monthMinutesFor(nowMs) {
+function monthMinutesFor(nowMs: number): number {
   const start = new Date(nowMs);
   return new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate() * 1440;
 }
 
-/**
- * @param {string | null} [plan]
- * @returns {GrokUsageReading}
- */
-function unlimitedReading(plan = null) {
+function unlimitedReading(plan: string | null = null): GrokUsageReading {
   return {
     state: 'unlimited',
     unlimited: true,
@@ -123,12 +104,7 @@ function unlimitedReading(plan = null) {
   };
 }
 
-/**
- * @param {string} reason
- * @param {string | null} [plan]
- * @returns {GrokUsageReading}
- */
-function unavailableReading(reason, plan = null) {
+function unavailableReading(reason: string, plan: string | null = null): GrokUsageReading {
   return {
     state: 'unavailable',
     unlimited: false,
@@ -147,20 +123,16 @@ function unavailableReading(reason, plan = null) {
   };
 }
 
-/**
- * @param {{
- *   remainingFraction: number,
- *   forceExhausted?: boolean,
- *   resetsAt?: number | null,
- *   windowMinutes?: number | null,
- *   windowLabel?: string | null,
- *   plan?: string | null,
- *   detail?: GrokUsageDetail | null,
- *   secondary?: GrokUsageReading | null,
- * }} input
- * @returns {GrokUsageReading}
- */
-function finiteReading(input) {
+function finiteReading(input: {
+  remainingFraction: number;
+  forceExhausted?: boolean;
+  resetsAt?: number | null;
+  windowMinutes?: number | null;
+  windowLabel?: string | null;
+  plan?: string | null;
+  detail?: GrokUsageDetail | null;
+  secondary?: GrokUsageReading | null;
+}): GrokUsageReading {
   const rawFrac = Number.isFinite(input.remainingFraction)
     ? Math.max(0, Math.min(1, input.remainingFraction))
     : 0;
@@ -169,8 +141,7 @@ function finiteReading(input) {
   const rounded = Math.round(remainingFraction * 100);
   const remainingPercent = isExhausted ? 0 : (remainingFraction > 0 && rounded === 0 ? 1 : Math.max(0, Math.min(100, rounded)));
   const used = 100 - remainingPercent;
-  /** @type {GrokUsageReading} */
-  const reading = {
+  const reading: GrokUsageReading = {
     state: 'finite',
     unlimited: false,
     unavailable: false,
@@ -191,12 +162,7 @@ function finiteReading(input) {
   return reading;
 }
 
-/**
- * @param {unknown} value
- * @param {number} nowMs
- * @returns {number | null}
- */
-function parseResetTimestamp(value, nowMs) {
+function parseResetTimestamp(value: unknown, nowMs: number): number | null {
   if (value == null || value === '') return null;
   if (typeof value === 'number' && Number.isFinite(value)) {
     if (value <= 0) return null;
@@ -216,11 +182,7 @@ function parseResetTimestamp(value, nowMs) {
   return null;
 }
 
-/**
- * @param {string} text
- * @returns {number | null}
- */
-function parseRelativeDurationSeconds(text) {
+function parseRelativeDurationSeconds(text: string): number | null {
   const match = text.match(/(?:(\d+)\s*d(?:ays?)?)?\s*(?:(\d+)\s*h(?:ours?|rs?)?)?\s*(?:(\d+)\s*m(?:in(?:utes?|s)?)?)?\s*(?:(\d+)\s*s(?:ec(?:onds?|s)?)?)?/i);
   if (!match) return null;
   const d = Number(match[1] || 0);
@@ -231,13 +193,11 @@ function parseRelativeDurationSeconds(text) {
   return total > 0 ? total : null;
 }
 
-/**
- * @param {Record<string, unknown> | null} node
- * @param {string} textHint
- * @param {number} nowMs
- * @returns {{ windowMinutes: number | null, windowLabel: string }}
- */
-function resolveWindowMeta(node, textHint, nowMs) {
+function resolveWindowMeta(
+  node: Record<string, unknown> | null,
+  textHint: string,
+  nowMs: number,
+): { windowMinutes: number | null; windowLabel: string } {
   const explicitMinutes = finiteNum(
     node?.windowMinutes ?? node?.window_minutes ?? node?.windowDurationMins ?? node?.window_duration_mins,
   );
@@ -283,11 +243,7 @@ function resolveWindowMeta(node, textHint, nowMs) {
   return { windowMinutes: minutes, windowLabel: label };
 }
 
-/**
- * @param {Record<string, unknown> | null} root
- * @returns {string | null}
- */
-function extractPlan(root) {
+function extractPlan(root: Record<string, unknown> | null): string | null {
   if (!root) return null;
   const direct = textOf(root.plan)
     || textOf(root.planName)
@@ -302,11 +258,7 @@ function extractPlan(root) {
   return null;
 }
 
-/**
- * @param {Record<string, unknown> | null} node
- * @returns {boolean}
- */
-function isExplicitlyUnlimitedObject(node) {
+function isExplicitlyUnlimitedObject(node: Record<string, unknown> | null): boolean {
   if (!node) return false;
   if (node.unlimited === true || node.isUnlimited === true || node.is_unlimited === true) return true;
   if (node.hasLimit === false || node.has_limit === false) return true;
@@ -338,11 +290,7 @@ function isExplicitlyUnlimitedObject(node) {
   return false;
 }
 
-/**
- * @param {Record<string, unknown> | null} node
- * @returns {string | null}
- */
-function extractUnavailableReason(node) {
+function extractUnavailableReason(node: Record<string, unknown> | null): string | null {
   if (!node) return null;
   const errText = textOf(node.error)
     || textOf(asRecord(node.error)?.message)
@@ -359,11 +307,7 @@ function extractUnavailableReason(node) {
   return null;
 }
 
-/**
- * @param {string} raw
- * @returns {boolean}
- */
-function isUnavailableMessage(raw) {
+function isUnavailableMessage(raw: string): boolean {
   return /(?:can['’]?t|cannot|unable\s+to)\s+(?:show|display|fetch|get|load|retrieve|check)\b.*(?:usage|quota|limit)/i.test(raw)
     || /(?:usage|quota)\b.*(?:not\s+available|unavailable|not\s+supported|here\s+yet|coming\s+soon)/i.test(raw)
     || /not\s+authenticated|not\s+logged\s+in|please\s+log\s+in|authentication\s+required|run\s+["'`]?grok\s+login/i.test(raw)
@@ -373,13 +317,8 @@ function isUnavailableMessage(raw) {
 /**
  * Attempts to parse a single window object as a finite allowance reading.
  * Returns null if the object does not contain finite numeric allowance data.
- *
- * @param {Record<string, unknown> | null} node
- * @param {string | null} plan
- * @param {number} nowMs
- * @returns {GrokUsageReading | null}
  */
-function parseFiniteNode(node, plan, nowMs) {
+function parseFiniteNode(node: Record<string, unknown> | null, plan: string | null, nowMs: number): GrokUsageReading | null {
   if (!node) return null;
 
   const remainingPctRaw = finiteNum(
@@ -410,8 +349,7 @@ function parseFiniteNode(node, plan, nowMs) {
   const unit = textOf(node.unit ?? node.what ?? node.metric) || null;
   const effectivePlan = extractPlan(node) || plan;
 
-  /** @type {number | null} */
-  let remainingFraction = null;
+  let remainingFraction: number | null = null;
   let forceExhausted = false;
 
   if (limitCount !== null && limitCount > 0 && remainingCount !== null) {
@@ -439,8 +377,7 @@ function parseFiniteNode(node, plan, nowMs) {
 
   if (remainingFraction === null) return null;
 
-  /** @type {GrokUsageDetail | null} */
-  const detail = (effectivePlan || limitCount !== null || usedCount !== null || remainingCount !== null || unit)
+  const detail: GrokUsageDetail | null = (effectivePlan || limitCount !== null || usedCount !== null || remainingCount !== null || unit)
     ? {
         plan: effectivePlan,
         ...(unit ? { what: unit } : {}),
@@ -464,12 +401,8 @@ function parseFiniteNode(node, plan, nowMs) {
 /**
  * Parses a JSON object (or JSON string) returned by `grok usage --json`.
  * Always returns one of the three explicit states: `finite`, `unlimited`, or `unavailable`.
- *
- * @param {unknown} input
- * @param {number} [nowMs]
- * @returns {GrokUsageReading}
  */
-function parseGrokUsageJson(input, nowMs = Date.now()) {
+function parseGrokUsageJson(input: unknown, nowMs: number = Date.now()): GrokUsageReading {
   let payload = input;
   if (typeof payload === 'string') {
     const cleaned = stripVTControlCharacters(payload).trim();
@@ -507,11 +440,11 @@ function parseGrokUsageJson(input, nowMs = Date.now()) {
   ];
   for (const list of listCandidates) {
     if (!Array.isArray(list) || !list.length) continue;
-    const records = list.map(asRecord).filter(/** @returns {v is Record<string, unknown>} */ (v) => v !== null);
+    const records = list.map(asRecord).filter((v): v is Record<string, unknown> => v !== null);
     if (!records.length) continue;
     const finiteWindows = records
       .map((item) => parseFiniteNode(item, plan, nowMs))
-      .filter(/** @returns {v is GrokUsageReading} */ (v) => v !== null);
+      .filter((v): v is GrokUsageReading => v !== null);
     if (finiteWindows.length) {
       const sorted = [...finiteWindows].sort((a, b) => (a.windowMinutes ?? Infinity) - (b.windowMinutes ?? Infinity));
       const primary = sorted[0];
@@ -552,12 +485,8 @@ function parseGrokUsageJson(input, nowMs = Date.now()) {
 /**
  * Parses plain-text output from `grok usage`.
  * Always returns one of the three explicit states: `finite`, `unlimited`, or `unavailable`.
- *
- * @param {string} rawText
- * @param {number} [nowMs]
- * @returns {GrokUsageReading}
  */
-function parseGrokUsageText(rawText, nowMs = Date.now()) {
+function parseGrokUsageText(rawText: string, nowMs: number = Date.now()): GrokUsageReading {
   const cleaned = stripVTControlCharacters(String(rawText || '')).trim();
   if (!cleaned) return unavailableReading('Grok usage returned no output.');
 
@@ -572,7 +501,7 @@ function parseGrokUsageText(rawText, nowMs = Date.now()) {
   }
 
   // Extract reset time if mentioned
-  let resetsAt = null;
+  let resetsAt: number | null = null;
   const isoReset = cleaned.match(/resets?\s*(?:at|on)?\s*[:=-]?\s*(\d{4}-\d{2}-\d{2}T[\d:.+-]+(?:Z|[+-]\d{2}:?\d{2})?)/i);
   if (isoReset) {
     resetsAt = parseResetTimestamp(isoReset[1], nowMs);
@@ -664,15 +593,8 @@ function parseGrokUsageText(rawText, nowMs = Date.now()) {
   return unavailableReading(firstLine, plan);
 }
 
-/**
- * Parses combined CLI output (JSON preferred, falling back to plain text).
- *
- * @param {string} stdout
- * @param {string} [stderr]
- * @param {{ nowMs?: number }} [opts]
- * @returns {GrokUsageReading}
- */
-function parseGrokUsage(stdout, stderr = '', opts = {}) {
+/** Parses combined CLI output (JSON preferred, falling back to plain text). */
+function parseGrokUsage(stdout: string, stderr: string = '', opts: { nowMs?: number } = {}): GrokUsageReading {
   const nowMs = opts.nowMs ?? Date.now();
   const cleanOut = stripVTControlCharacters(String(stdout || '')).trim();
   const cleanErr = stripVTControlCharacters(String(stderr || '')).trim();
@@ -692,13 +614,12 @@ function parseGrokUsage(stdout, stderr = '', opts = {}) {
 /**
  * Resolves a Grok binary + args safely, unwrapping Windows `.cmd` npm shims directly
  * via `resolveShim` so no cmd.exe console window is opened.
- *
- * @param {string} file
- * @param {string[]} args
- * @param {(cmdFile: string) => { command: string, args: string[] } | null} [resolveShimImpl]
- * @returns {{ command: string, args: string[], shell: boolean }}
  */
-function resolveGrokSpawn(file, args, resolveShimImpl = resolveShim) {
+function resolveGrokSpawn(
+  file: string,
+  args: string[],
+  resolveShimImpl: (cmdFile: string) => { command: string; args: string[] } | null = resolveShim,
+): { command: string; args: string[]; shell: boolean } {
   const isCmd = /\.(?:cmd|bat)$/i.test(file);
   const shim = isCmd ? resolveShimImpl(file) : null;
   const shell = isCmd && !shim;
@@ -709,15 +630,12 @@ function resolveGrokSpawn(file, args, resolveShimImpl = resolveShim) {
   };
 }
 
-/**
- * Runs a single `grok` subcommand (never sends prompts).
- *
- * @param {string} file
- * @param {string[]} args
- * @param {{ env?: Record<string, string | undefined> | null, timeoutMs?: number }} [opts]
- * @returns {Promise<CliRunResult>}
- */
-function runGrokCli(file, args, opts = {}) {
+/** Runs a single `grok` subcommand (never sends prompts). */
+function runGrokCli(
+  file: string,
+  args: string[],
+  opts: { env?: Record<string, string | undefined> | null; timeoutMs?: number } = {},
+): Promise<CliRunResult> {
   const timeoutMs = opts.timeoutMs ?? TIMEOUT_MS;
   const telemetry = cliTelemetry('grok');
   const spec = resolveGrokSpawn(file, [...telemetry.args, ...args]);
@@ -733,7 +651,7 @@ function runGrokCli(file, args, opts = {}) {
       spec.args,
       { windowsHide: true, timeout: timeoutMs, shell: spec.shell, maxBuffer: 1024 * 1024, env: mergedEnv },
       (error, stdout, stderr) => {
-        const errObj = /** @type {(Error & { code?: number | string, killed?: boolean }) | null} */ (error);
+        const errObj = error as (Error & { code?: number | string; killed?: boolean }) | null;
         resolve({
           ok: !errObj,
           code: errObj ? (typeof errObj.code === 'number' ? errObj.code : null) : 0,
@@ -749,29 +667,22 @@ function runGrokCli(file, args, opts = {}) {
   });
 }
 
-/**
- * @param {CliRunResult} result
- * @returns {boolean}
- */
-function jsonFlagRejected(result) {
+function jsonFlagRejected(result: CliRunResult): boolean {
   const combined = stripVTControlCharacters(`${result.stdout || ''}\n${result.stderr || ''}`);
   return !result.ok && /(?:unknown|unexpected|unrecognized|invalid)\s+(?:option|flag|argument)\b.*--json|--json\b.*(?:unknown|unexpected|unrecognized|not\s+supported)/i.test(combined);
 }
 
-/**
- * One uncached read of Grok plan usage (tries `grok usage --json`, falling back cleanly to `grok usage`).
- *
- * @param {{
- *   binary?: string | null,
- *   locateImpl?: (agent: string) => { path: string | null },
- *   runCliImpl?: (file: string, args: string[], opts: { env?: Record<string, string | undefined> | null, timeoutMs?: number }) => Promise<CliRunResult>,
- *   env?: Record<string, string | undefined> | null,
- *   timeoutMs?: number,
- *   now?: number,
- * }} [opts]
- * @returns {Promise<GrokUsageReading>}
- */
-async function fetchGrokUsage(opts = {}) {
+interface FetchGrokUsageOptions {
+  binary?: string | null;
+  locateImpl?: (agent: string) => { path: string | null };
+  runCliImpl?: (file: string, args: string[], opts: { env?: Record<string, string | undefined> | null; timeoutMs?: number }) => Promise<CliRunResult>;
+  env?: Record<string, string | undefined> | null;
+  timeoutMs?: number;
+  now?: number;
+}
+
+/** One uncached read of Grok plan usage (tries `grok usage --json`, falling back cleanly to `grok usage`). */
+async function fetchGrokUsage(opts: FetchGrokUsageOptions = {}): Promise<GrokUsageReading> {
   const now = opts.now ?? Date.now();
   const locateImpl = opts.locateImpl || locate;
   const runCliImpl = opts.runCliImpl || runGrokCli;
@@ -804,26 +715,11 @@ async function fetchGrokUsage(opts = {}) {
   return parsed;
 }
 
-/** @type {Map<string, { at: number, value: GrokUsageReading }>} */
-const cacheByKey = new Map();
-/** @type {Map<string, Promise<GrokUsageReading>>} */
-const inflightByKey = new Map();
+const cacheByKey = new Map<string, { at: number; value: GrokUsageReading }>();
+const inflightByKey = new Map<string, Promise<GrokUsageReading>>();
 
-/**
- * Cached active-account Grok usage reader for the shared quota poll.
- *
- * @param {{
- *   binary?: string | null,
- *   locateImpl?: (agent: string) => { path: string | null },
- *   runCliImpl?: (file: string, args: string[], opts: { env?: Record<string, string | undefined> | null, timeoutMs?: number }) => Promise<CliRunResult>,
- *   env?: Record<string, string | undefined> | null,
- *   timeoutMs?: number,
- *   now?: number,
- *   force?: boolean,
- * }} [opts]
- * @returns {Promise<GrokUsageReading>}
- */
-async function readGrokUsage(opts = {}) {
+/** Cached active-account Grok usage reader for the shared quota poll. */
+async function readGrokUsage(opts: FetchGrokUsageOptions & { force?: boolean } = {}): Promise<GrokUsageReading> {
   const now = opts.now ?? Date.now();
   const effectiveEnv = opts.env || accountEnv('grok');
   const key = String(effectiveEnv?.GROK_HOME || process.env.GROK_HOME || 'default');
@@ -835,7 +731,7 @@ async function readGrokUsage(opts = {}) {
   let pending = inflightByKey.get(key);
   if (!pending) {
     pending = fetchGrokUsage({ ...opts, env: effectiveEnv, now })
-      .catch((error) => unavailableReading(String(error?.message || error || 'Grok usage check failed.')))
+      .catch((error: any) => unavailableReading(String(error?.message || error || 'Grok usage check failed.')))
       .then((value) => {
         cacheByKey.set(key, { at: now, value });
         return value;
@@ -848,7 +744,7 @@ async function readGrokUsage(opts = {}) {
   return pending;
 }
 
-function resetGrokUsageCache() {
+function resetGrokUsageCache(): void {
   cacheByKey.clear();
   inflightByKey.clear();
 }

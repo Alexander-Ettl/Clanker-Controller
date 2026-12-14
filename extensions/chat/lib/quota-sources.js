@@ -13,8 +13,8 @@ const accountEnv = (...args) => require('./provider-accounts.js').accountEnv(...
 const fetchQuotaSummary = (...args) => require('./antigravity-quota.js').fetchQuotaSummary(...args);
 const readCopilotUsage = (...args) => require('./copilot-usage.js').readCopilotUsage(...args);
 const readCodexLiveUsage = (...args) => require('./codex-live-usage.js').readCodexLiveUsage(...args);
-const readGrokUsage = (...args) => require('./grok-usage.js').readGrokUsage(...args);
-const readAllAcpQuotas = (...args) => require('./acp-quota.js').readAllAcpQuotas(...args);
+const readGrokUsage = (...args) => require('./grok-usage.ts').readGrokUsage(...args);
+const readAllAcpQuotas = (...args) => require('./acp-quota.ts').readAllAcpQuotas(...args);
 const getProviders = () => require('./providers');
 
 const POLL_INTERVAL_MS = 5_000;

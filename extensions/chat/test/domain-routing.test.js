@@ -649,7 +649,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { Router } = require('../lib/routing');
-const { ChatStore } = require('../lib/chat-store');
+const { ChatStore } = require('../lib/chat-store.ts');
 const wc = require('../lib/work-context');
 
 const ACCOUNT = 'a'.repeat(32);

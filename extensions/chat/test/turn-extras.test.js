@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { verifyInstruction, buildInstruction, parseArchitect } = require('../lib/turn-extras.js');
+const { verifyInstruction, buildInstruction, parseArchitect } = require('../lib/turn-extras.ts');
 
 test('verifyInstruction: names the configured command, or asks for the project\'s own', () => {
   assert.match(verifyInstruction('npm test'), /run `npm test` before you finish/);
