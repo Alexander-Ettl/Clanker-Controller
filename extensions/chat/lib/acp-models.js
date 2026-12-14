@@ -20,6 +20,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
+const { resolveShim } = require('./binary-locator.js');
 const { resolveAcpPreset } = require('./acp-catalog.js');
 const { resolveCommandPath, AcpClient } = require('./acp-bridge.js');
 const { acpModelEntry, defaultAcpLabel } = require('./acp-presets.js');
@@ -627,12 +628,26 @@ function formatAcpModelEntries(rawModels, { id, spec, defaultModelId = null }) {
 function runCommandCapture(command, args, { cwd, env, timeoutMs = DEFAULT_DISCOVERY_TIMEOUT_MS } = {}) {
   return new Promise((resolve) => {
     try {
-      execFile(command, args, {
+      let execBin = command;
+      let execArgs = args;
+      let useShell = false;
+      if (process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(command)) {
+        const shim = resolveShim(command);
+        if (shim) {
+          execBin = shim.command;
+          execArgs = [...shim.args, ...args];
+        } else {
+          execBin = `"${command}"`;
+          useShell = true;
+        }
+      }
+      execFile(execBin, execArgs, {
         cwd: cwd || process.cwd(),
         env: env || process.env,
         timeout: timeoutMs,
         maxBuffer: 2 * 1024 * 1024,
         windowsHide: true,
+        ...(useShell ? { shell: true } : {}),
       }, (error, stdout, stderr) => {
         resolve({
           ok: !error,
