@@ -23,6 +23,7 @@ const BUNDLED_STANDALONES = [
   'clanker-agent.js',
   'clanker-ctl.js',
   'clanker-preview.js',
+  'clanker-secret.js',
   'loop-workspace.js',
   'reaction-mcp.js',
   'run-due-cli.js',

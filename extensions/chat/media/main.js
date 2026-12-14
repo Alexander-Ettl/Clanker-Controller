@@ -4349,13 +4349,13 @@
       'syncSidebarControls', 'chatCost', 'fleet', 'cliStatus', 'cliConnections',
       'typingPrefs', 'voice', 'resets', 'apiValue', 'usageHistory', 'micDevices',
       'projectIcons', 'postTurnSettings', 'remoteGateway', 'acpAgents', 'skills',
-      'videoPresets', 'voiceDictionary', 'hotkeyConflicts', 'localDecision', 'secureRecipientsList',
+      'videoPresets', 'voiceDictionary', 'hotkeyConflicts', 'localDecision', 'secureRecipientsList', 'secretDropState',
     ]);
     const eagerMount = new Set([
       'showTab', 'openSkill', 'focusSkills', 'focusPostTurn', 'prefillSharedSkill',
       'mountModelPicker', 'mountAuxiliaryModels',
     ]);
-    const noopWhenUnmounted = new Set(['stopMicTest', 'clearSecureDialogs', 'secureKeygenResult', 'secureDecryptFilePicked', 'secureDecryptResult']);
+    const noopWhenUnmounted = new Set(['stopMicTest', 'clearSecureDialogs', 'secureKeygenResult', 'secureDecryptFilePicked', 'secureDecryptResult', 'secretDropError']);
     const earlyWindowMessages = [];
     const onEarlyMessage = (event) => {
       const msg = event?.data;
@@ -7718,6 +7718,7 @@
 
   const PLUS_ICONS = {
     lock: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5"/><path d="M5 7V5a3 3 0 0 1 6 0v2m-3 3v1.5"/></svg>',
+    key: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5.5" cy="10.5" r="2.5"/><path d="m7.3 8.7 6.2-6.2M11 5l1.8 1.8M9.5 6.5l1.5 1.5"/></svg>',
     skill: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2 9.4 6.6 13.8 8 9.4 9.4 8 13.8 6.6 9.4 2.2 8 6.6 6.6z"/></svg>',
     file: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5H4.8A1.3 1.3 0 0 0 3.5 3.8v8.4a1.3 1.3 0 0 0 1.3 1.3h6.4a1.3 1.3 0 0 0 1.3-1.3V5.5z"/><path d="M9.5 2.5v3h3"/></svg>',
     sketch: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.6 10.6c1.5-3.4 3.4-6.4 4.3-5.9.9.5-.5 4.9.5 5.4s2.7-4.2 3.7-3.7c.9.5-.1 3.7.9 4.1.7.3 1.6-.6 2.2-1.5"/></svg>',
@@ -7987,11 +7988,18 @@
       if (agent) row.querySelector('.plus-option-icon').dataset.agent = agent;
     }
     const actions = PLUS_ACTIONS.map((item) => makeRow({ pin: item.id, icon: pinKind(item.id) ? kindTile(pinKind(item.id), item.icon) : item.icon, label: item.label, sub: item.sub?.() || '', data: { plusAction: item.id }, onPick: item.run }));
-    actions.splice(1, 0, makeRow({
-      icon: PLUS_ICONS.lock, label: 'Secure Text Transfer…', sub: 'Encrypt to a file',
-      localOnly: true, data: { plusAction: 'secureTransfer' },
-      onPick: () => vscode.postMessage({ type: 'openSecureTransfer' }),
-    }));
+    actions.splice(1, 0,
+      makeRow({
+        icon: PLUS_ICONS.lock, label: 'Secure Text Transfer…', sub: 'Encrypt to a file',
+        localOnly: true, data: { plusAction: 'secureTransfer' },
+        onPick: () => vscode.postMessage({ type: 'openSecureTransfer' }),
+      }),
+      makeRow({
+        icon: PLUS_ICONS.key, label: 'Secret Drop…', sub: 'Keychain secret',
+        localOnly: true, data: { plusAction: 'secretDrop' },
+        onPick: () => vscode.postMessage({ type: 'openSecretDrop' }),
+      }),
+    );
 
     // Pinned skills first, in the bar's order, then the rest as the catalogue lists them.
     const pinnedNames = [...composerLayout.pins, ...composerLayout.pinsRight].filter((id) => id.startsWith('skill:')).map((id) => id.slice(6));
@@ -24239,6 +24247,30 @@
         }
         break;
       }
+      case 'secretDropAudit': {
+        const e = message.entry || {};
+        if (e.name) {
+          const cmd = e.command ? ` (${e.command})` : '';
+          const outcome = e.outcome === 'approved'
+            ? `approved · exit ${typeof e.exitCode === 'number' ? e.exitCode : 0}`
+            : (e.outcome || 'error');
+          appendNotice(`Secret Drop: ${e.name}${cmd} — ${outcome}`, null, { kind: e.outcome === 'approved' || e.outcome === 'revoked' ? 'info' : 'warn' });
+        }
+        break;
+      }
+      case 'insertSecretDropRef': {
+        const name = typeof message.name === 'string' ? message.name.trim() : '';
+        if (/^[A-Z][A-Z0-9_]{1,63}$/.test(name)) {
+          const ref = `Secret \`${name}\` stored in Secret Drop (use \`clanker-secret run ${name} -- <command>\`)`;
+          const cur = promptInput.value || '';
+          promptInput.value = cur.trim() ? `${cur.replace(/\s+$/, '')}\n${ref}` : ref;
+          autoGrow();
+          renderComposerState();
+          promptInput.selectionStart = promptInput.selectionEnd = promptInput.value.length;
+          promptInput.focus();
+        }
+        break;
+      }
       case 'editorTheme': editorTheme = message.theme; void applyEditorTheme().catch(() => {}); break;
       case 'editorFileIconTheme': deferCodeHighlighting(); applyEditorIconTheme(message.theme); break;
       // A chat switch has started: the old thread goes, shimmering placeholders stand in until chatLoaded renders the new one.
@@ -25044,6 +25076,8 @@
       case 'secureKeygenResult': chatSettings.secureKeygenResult?.(message); break;
       case 'secureDecryptFilePicked': chatSettings.secureDecryptFilePicked?.(message); break;
       case 'secureDecryptResult': chatSettings.secureDecryptResult?.(message); break;
+      case 'secretDropState': chatSettings.secretDropState?.(message); break;
+      case 'secretDropError': chatSettings.secretDropError?.(message); break;
       case 'detailLevel': applyDetailLevel(message.level, { persist: false }); break;
       case 'statusWording':
         statusWordingMode = normalizeStatusWording(message.mode);

@@ -40,6 +40,7 @@ test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, b
     'clanker-agent.js',
     'clanker-ctl.js',
     'clanker-preview.js',
+    'clanker-secret.js',
     'cloud-warmup-plan.js',
     'loop-workspace.js',
     'reaction-mcp.js',
@@ -113,6 +114,7 @@ test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, b
     ['clanker-ctl.js', /clanker-ctl/i],
     ['clanker-agent.js', /clanker-agent/i],
     ['clanker-preview.js', /clanker-preview/i],
+    ['clanker-secret.js', /clanker-secret/i],
   ]) {
     const out = execFileSync(process.execPath, [path.join(staged, 'lib', script), '--help'], { encoding: 'utf8' });
     assert.match(out, expected, `expected ${script} --help output`);

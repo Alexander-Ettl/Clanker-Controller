@@ -117,4 +117,4 @@ function scrub(value, options) {
   return scrubWithStats(value, options).text;
 }
 
-module.exports = { scrub, scrubWithStats, redactPersonalData, validIban, TEST_PATH };
+module.exports = { scrub, scrubWithStats, redactPersonalData, redactSecrets, validIban, TEST_PATH };
