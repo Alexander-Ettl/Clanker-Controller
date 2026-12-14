@@ -2,6 +2,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { fileURLToPath } = require('node:url');
 
 /**
  * agy starts a subagent with `invoke_subagent` and returns at once; the subagent is its own conversation that
@@ -14,6 +15,13 @@ const FIND_MS = 90000; // how long to look for a transcript that never shows up
 const IDLE_MS = 10 * 60000; // a transcript that stops growing this long is treated as ended
 const ROOT_DIRS = ['antigravity-cli', 'antigravity-ide'];
 const at = (x) => (typeof x === 'string' ? x : '');
+
+function fileUriToPath(raw) {
+  const trimmed = at(raw).trim();
+  if (!trimmed) return null;
+  if (!trimmed.startsWith('file://')) return trimmed;
+  try { return fileURLToPath(trimmed); } catch { return null; }
+}
 
 /** Tool arguments arrive JSON-encoded a second time ("\"C:\\\\x\""): undo that so the card shows the plain value. */
 function plainArgs(args = {}) {
@@ -70,9 +78,9 @@ class AgySubagents {
   }
 
   /** A subagent was launched: `id` names it in the viewer, `parentId` is the conversation that started it. */
-  launch({ id, parentId, conversationId, role, typeName, prompt }) {
+  launch({ id, parentId, conversationId, logPath = null, role, typeName, prompt }) {
     if (this.watchers.has(id)) return;
-    const watcher = { id, parentId, conversationId, prompt: at(prompt), file: null, offset: 0, partial: '', state: { pending: [] }, startedAt: this.now(), lastGrowth: this.now(), timer: null };
+    const watcher = { id, parentId, conversationId, logPath: logPath ? fileUriToPath(logPath) : null, prompt: at(prompt), file: null, offset: 0, partial: '', state: { pending: [] }, startedAt: this.now(), lastGrowth: this.now(), timer: null };
     this.watchers.set(id, watcher);
     this.emit({ type: 'subagent_start', id, description: at(role), subagentType: at(typeName) || 'self', prompt: at(prompt), background: true });
     watcher.timer = setInterval(() => this.poll(watcher), this.pollMs);
@@ -81,11 +89,22 @@ class AgySubagents {
   }
 
   /** The launch call came back: the subagent keeps working after it. */
-  launched(id, conversationId) {
+  launched(id, conversationId, logPath = null) {
     const watcher = this.watchers.get(id);
     if (!watcher) return; // it already finished (or was stopped) before its launch call reported back
     if (conversationId && !watcher.conversationId) watcher.conversationId = conversationId;
+    if (logPath && !watcher.logPath) watcher.logPath = fileUriToPath(logPath);
     this.emit({ type: 'subagent_end', id, output: '', error: false, launched: true });
+    this.poll(watcher);
+  }
+
+  stopByConversationId(conversationId, status = 'stopped') {
+    if (!conversationId) return;
+    for (const watcher of [...this.watchers.values()]) {
+      if (watcher.conversationId !== conversationId) continue;
+      if (status !== 'stopped') this.poll(watcher);
+      if (this.watchers.has(watcher.id)) this.finish(watcher, status);
+    }
   }
 
   failed(id, output) {
@@ -93,8 +112,9 @@ class AgySubagents {
     this.emit({ type: 'subagent_end', id, output: at(output), error: true, launched: false });
   }
 
-  /** The transcript that belongs to this launch: named by its conversation id, else the newest one whose first message is from the parent with this prompt. */
+  /** The transcript that belongs to this launch: direct logPath, else by conversation id, else the newest one whose first message is from the parent with this prompt. */
   findTranscript(watcher) {
+    if (watcher.logPath && fs.existsSync(watcher.logPath)) return watcher.logPath;
     const suffix = path.join('.system_generated', 'logs', 'transcript.jsonl');
     if (watcher.conversationId) {
       for (const root of this.roots) { const file = path.join(root, watcher.conversationId, suffix); if (fs.existsSync(file)) return file; }

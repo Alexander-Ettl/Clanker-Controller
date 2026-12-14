@@ -1188,7 +1188,7 @@ impl<W: Write> Multiplexer<W> {
             let active_chats: Vec<String> = self
                 .sessions
                 .iter()
-                .filter(|(_, s)| s.driver.is_active())
+                .filter(|(_, s)| s.driver.is_active() || s.warm_state.is_some())
                 .map(|(cid, _)| cid.clone())
                 .collect();
             for cid in active_chats {

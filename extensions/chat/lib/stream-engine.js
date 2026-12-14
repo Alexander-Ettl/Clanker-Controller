@@ -2201,8 +2201,8 @@ class StreamEngine extends EventEmitter {
       }
       if (step?.step_type === 'tool') line = this.enrichAgyStep(child, raw, step) ?? line;
       // Gemini's thinking summary for the step that is about to run lives only in agy's trajectory file.
-      // Read it when a tool starts or the reply begins, so it shows ahead of the step it explains.
-      const begins = step && ((step.step_type === 'tool' && step.state === 'ACTIVE') || (step.text_delta && !child.agyTextSteps?.has(step.step_index)));
+      // Read it when a tool/subagent starts or the reply begins, so it shows ahead of the step it explains.
+      const begins = step && (((step.step_type === 'tool' || step.step_type === 'subagent') && step.state === 'ACTIVE') || (step.text_delta && !child.agyTextSteps?.has(step.step_index)));
       if (begins && Number.isSafeInteger(step.step_index)) {
         if (step.text_delta) (child.agyTextSteps ||= new Set()).add(step.step_index);
         this.emitAgyThoughts(child, step);
@@ -2547,7 +2547,20 @@ class StreamEngine extends EventEmitter {
   consumeSubagentLine(raw, agent) {
     if (!raw || typeof raw !== 'object') return false;
     if (agent === 'copilot') return this.consumeCopilotSubagentLine(raw);
-    if (agent === 'gemini' && raw.event === 'step_update' && raw.step_update?.tool_name === 'invoke_subagent') this.consumeAgySubagentStep(raw.step_update);
+    if (agent === 'gemini' && raw.event === 'step_update' && raw.step_update) {
+      const su = raw.step_update;
+      const normTool = at(su.tool_name).toLowerCase().replace(/[-_]/g, '');
+      if (su.step_type === 'subagent' || su.subagent_info || normTool === 'invokesubagent') {
+        this.sawOutput = true;
+        this.consumeAgySubagentStep(su);
+      } else if (normTool === 'managesubagents' && su.state === 'DONE') {
+        const params = su.tool_info?.parameters || {};
+        if (params.Action === 'kill_all') this.agySubagents.endAll('stopped');
+        else if (params.Action === 'kill' && Array.isArray(params.ConversationIds)) {
+          for (const cid of params.ConversationIds) this.agySubagents.stopByConversationId(at(cid), 'stopped');
+        }
+      }
+    }
     const parentId = typeof raw.parent_tool_use_id === 'string' ? raw.parent_tool_use_id : null;
     if (parentId && (raw.type === 'assistant' || raw.type === 'user')) {
       const model = raw.type === 'assistant' ? at(raw.message?.model) : '';
@@ -2644,18 +2657,32 @@ class StreamEngine extends EventEmitter {
     return true;
   }
 
-  /** agy's `invoke_subagent` step: a robot-chip entry that follows the subagent's own transcript (see agy-subagents.js). The tool card stays in the reply as before. */
+  /** agy's `invoke_subagent` / `step_type: "subagent"` step: mounts inline subagent cards and follows its transcript (see agy-subagents.js). */
   consumeAgySubagentStep(step) {
     const parentId = step.conversation_id || this.child?.agyConversationId || '';
     const id = `agy-${parentId}-${step.step_index}`;
+    const info = step.subagent_info || null;
     const params = step.tool_info?.parameters || {};
+    const role = at(info?.role) || at(params.Role) || at(params.role);
+    const typeName = at(info?.type_name) || at(params.TypeName) || at(params.type_name);
+    const prompt = at(info?.initial_prompt) || at(info?.prompt) || at(params.Prompt) || at(params.prompt);
+    const childConvId = at(info?.conversation_id) || /conversationId[\\"]*\s*:\s*[\\"]*([0-9a-f-]{36})/i.exec(JSON.stringify(step))?.[1] || '';
+    const logPath = at(info?.log_uri) || null;
     if (!this.agySubagentIds.has(id)) {
-      if (!params.Prompt && !params.Role) return; // a step that names nothing to follow
+      if (!prompt && !role && !childConvId && !logPath) return; // a step that names nothing to follow
       this.agySubagentIds.add(id);
-      this.agySubagents.launch({ id, parentId, role: at(params.Role), typeName: at(params.TypeName), prompt: at(params.Prompt) });
+      this.agySubagents.launch({
+        id,
+        parentId,
+        conversationId: childConvId || undefined,
+        logPath,
+        role: role || typeName,
+        typeName,
+        prompt,
+      });
     }
-    if (step.state === 'ERROR') this.agySubagents.failed(id, at(step.tool_info?.error?.message));
-    else if (step.state !== 'ACTIVE') this.agySubagents.launched(id, /conversationId[\\"]*\s*:\s*[\\"]*([0-9a-f-]{36})/i.exec(JSON.stringify(step))?.[1]);
+    if (step.state === 'ERROR') this.agySubagents.failed(id, at(step.tool_info?.error?.message) || at(step.error) || at(step.error_message));
+    else if (step.state !== 'ACTIVE') this.agySubagents.launched(id, childConvId || undefined, logPath);
   }
 
   /** The turn is over but Claude's background agents are still working in the kept-open process. */

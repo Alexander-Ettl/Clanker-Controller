@@ -517,6 +517,70 @@ test('an invoke_subagent that errors, and the flat Role parameters, read sensibl
   assert.equal(geminiToolTarget('invoke_subagent', { Role: 'Transcriber', TypeName: 'self', Prompt: 'x' }), 'Transcriber');
 });
 
+test('agy 1.5.30 step_type: subagent with subagent_info + log_uri launches, tails immediately, and settles on manage_subagents kill', () => {
+  const { home, file } = fixture();
+  const { pathToFileURL } = require('node:url');
+  const e = new StreamEngine({ cwd: os.tmpdir(), interactive: true });
+  const events = [];
+  e.on('event', (ev) => events.push(ev));
+  // Point agySubagents at an unrelated home so we prove log_uri resolves directly without home matching.
+  e.agySubagents = new AgySubagents({ emit: (event) => e.emit('event', { ...event, agent: 'gemini' }), describe: geminiToolTarget, home: path.join(home, 'unrelated'), pollMs: 3600000 });
+  const line = (raw) => e.consumeLine(JSON.stringify(raw), 'gemini');
+
+  line({
+    event: 'step_update',
+    step_update: {
+      conversation_id: PARENT,
+      step_index: 357,
+      state: 'ACTIVE',
+      step_type: 'subagent',
+      subagent_info: {
+        type_name: 'self',
+        role: 'Webview Critical-Path Lazy-Loader',
+        initial_prompt: PROMPT,
+      },
+    },
+  });
+  const start = events.find((ev) => ev.type === 'subagent_start');
+  assert.deepEqual([start.id, start.description, start.subagentType, start.prompt], [`agy-${PARENT}-357`, 'Webview Critical-Path Lazy-Loader', 'self', PROMPT]);
+
+  fs.appendFileSync(file, step(1, { type: 'PLANNER_RESPONSE', thinking: 'Checking scripts', tool_calls: [{ name: 'read_file', args: { Path: '"a.js"' } }] }));
+  line({
+    event: 'step_update',
+    step_update: {
+      conversation_id: PARENT,
+      step_index: 357,
+      state: 'DONE',
+      step_type: 'subagent',
+      subagent_info: {
+        type_name: 'self',
+        role: 'Webview Critical-Path Lazy-Loader',
+        initial_prompt: PROMPT,
+        conversation_id: CHILD,
+        log_uri: pathToFileURL(file).href,
+      },
+    },
+  });
+  assert.equal(events.find((ev) => ev.type === 'subagent_end')?.launched, true);
+  assert.ok(events.some((ev) => ev.type === 'subagent_event' && ev.id === `agy-${PARENT}-357` && ev.event.type === 'thought'));
+  assert.ok(events.some((ev) => ev.type === 'subagent_event' && ev.id === `agy-${PARENT}-357` && ev.event.type === 'tool_start'));
+
+  line({
+    event: 'step_update',
+    step_update: {
+      conversation_id: PARENT,
+      step_index: 384,
+      state: 'DONE',
+      step_type: 'tool',
+      tool_name: 'manage_subagents',
+      tool_info: { parameters: { Action: 'kill', ConversationIds: [CHILD] } },
+    },
+  });
+  assert.ok(events.some((ev) => ev.type === 'subagent_status' && ev.id === `agy-${PARENT}-357` && ev.status === 'stopped'));
+  assert.equal(e.agySubagents.watchers.size, 0);
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
 })();
 
 // === Consolidated from auth-gate.test.js ===

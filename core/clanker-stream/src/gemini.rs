@@ -44,8 +44,8 @@ pub use step_output::{
     read_step_result, read_task_log, short_task_id, task_label, BackgroundTask, StepResult,
 };
 pub use subagents::{
-    plain_args, step_output as subagent_step_output, transcript_events, AgySubagentTracker,
-    SubagentLaunch, SubagentWatcher, TranscriptState, TranscriptStepResult,
+    file_uri_to_path, plain_args, step_output as subagent_step_output, transcript_events,
+    AgySubagentTracker, SubagentLaunch, SubagentWatcher, TranscriptState, TranscriptStepResult,
 };
 
 const AGENT_ID: &str = "gemini";
@@ -80,6 +80,30 @@ fn text_ext_re() -> &'static Regex {
     RE.get_or_init(|| {
         Regex::new(r"(?i)\.(jsonl?|md|markdown|txt|csv|tsv|log|ya?ml|toml|xml|html?|svg|css|scss|[cm]?js|jsx|ts|tsx|py|ps1|sh|sql|ini|cfg|conf|env)$").unwrap()
     })
+}
+
+fn first_non_empty<'a>(candidates: &[&'a str]) -> &'a str {
+    candidates
+        .iter()
+        .copied()
+        .find(|s| !s.is_empty())
+        .unwrap_or("")
+}
+
+fn is_agy_subagent_step(step: &Value) -> bool {
+    if field_str(Some(step), "step_type") == "subagent" || step.get("subagent_info").is_some() {
+        return true;
+    }
+    let tool = field_str(Some(step), "tool_name");
+    if tool.is_empty() {
+        return false;
+    }
+    let norm: String = tool
+        .chars()
+        .filter(|&c| c != '-' && c != '_')
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    norm == "invokesubagent"
 }
 
 /// Default permission mode for Gemini (`fullAccess` unless explicitly overridden).
@@ -803,10 +827,10 @@ impl GeminiDriver {
                 self.enrich_agy_step(&mut raw, &conv_id);
             }
 
-            // Request thoughts/context via Host capability when a tool starts or text begins.
+            // Request thoughts/context via Host capability when a tool/subagent starts or text begins.
             let step_ref = raw.get("step_update");
             let has_text_delta = !field_str(step_ref, "text_delta").is_empty();
-            let begins = (step_type == "tool" && state == "ACTIVE")
+            let begins = ((step_type == "tool" || step_type == "subagent") && state == "ACTIVE")
                 || (has_text_delta
                     && step_index.is_some_and(|idx| !self.agy_text_steps.contains(&idx)));
             if begins {
@@ -836,11 +860,17 @@ impl GeminiDriver {
             }
         }
 
-        // Subagent tracking for `invoke_subagent` (tool card still emits below).
+        // Subagent tracking for both `step_type: "subagent"` (`subagent_info`, agy 1.5.30+)
+        // and legacy `step_type: "tool"` with `tool_name: "invoke_subagent"`.
         if event_kind == "step_update" {
             if let Some(step) = raw.get("step_update") {
-                if field_str(Some(step), "tool_name") == "invoke_subagent" {
+                if is_agy_subagent_step(step) {
+                    self.saw_output = true;
                     self.consume_agy_subagent_step(step, actions);
+                } else if field_str(Some(step), "tool_name") == "manage_subagents"
+                    && field_str(Some(step), "state") == "DONE"
+                {
+                    self.consume_manage_subagents_done(step, actions);
                 }
             }
         }
@@ -994,21 +1024,64 @@ impl GeminiDriver {
         };
         let step_index = step.get("step_index").and_then(Value::as_i64).unwrap_or(0);
         let id = format!("agy-{parent_id}-{step_index}");
+        let info = step.get("subagent_info");
         let params = step.pointer("/tool_info/parameters");
+
+        let role = first_non_empty(&[
+            field_str(info, "role"),
+            field_str(params, "Role"),
+            field_str(params, "role"),
+        ]);
+        let type_name = first_non_empty(&[
+            field_str(info, "type_name"),
+            field_str(params, "TypeName"),
+            field_str(params, "type_name"),
+        ]);
+        let prompt = first_non_empty(&[
+            field_str(info, "initial_prompt"),
+            field_str(info, "prompt"),
+            field_str(params, "Prompt"),
+            field_str(params, "prompt"),
+        ]);
+        let child_conv_id = {
+            let direct = field_str(info, "conversation_id");
+            if !direct.is_empty() {
+                Some(direct.to_owned())
+            } else {
+                serde_json::to_string(step).ok().and_then(|s| {
+                    subagent_conv_id_re()
+                        .captures(&s)
+                        .and_then(|c| c.get(1))
+                        .map(|m| m.as_str().to_owned())
+                })
+            }
+        };
+        let log_path = {
+            let uri = field_str(info, "log_uri");
+            if !uri.is_empty() {
+                file_uri_to_path(uri)
+            } else {
+                None
+            }
+        };
+
         if !self.agy_subagent_ids.contains(&id) {
-            let prompt = field_str(params, "Prompt");
-            let role = field_str(params, "Role");
-            if prompt.is_empty() && role.is_empty() {
+            if prompt.is_empty() && role.is_empty() && child_conv_id.is_none() && log_path.is_none()
+            {
                 return;
             }
             self.agy_subagent_ids.insert(id.clone());
-            let type_name = field_str(params, "TypeName");
             let launched_events = self.subagents.launch(
                 SubagentLaunch {
                     id: id.clone(),
                     parent_id,
-                    conversation_id: None,
-                    role: role.to_owned(),
+                    conversation_id: child_conv_id.clone(),
+                    log_path: log_path.clone(),
+                    role: if role.is_empty() {
+                        type_name.to_owned()
+                    } else {
+                        role.to_owned()
+                    },
                     type_name: type_name.to_owned(),
                     prompt: prompt.to_owned(),
                 },
@@ -1020,19 +1093,38 @@ impl GeminiDriver {
         }
         let state = field_str(Some(step), "state");
         if state == "ERROR" {
-            let msg = field_str(step.pointer("/tool_info/error"), "message");
+            let msg = first_non_empty(&[
+                field_str(step.pointer("/tool_info/error"), "message"),
+                field_str(Some(step), "error"),
+                field_str(Some(step), "error_message"),
+            ]);
             for ev in self.subagents.failed(&id, msg) {
                 actions.push(DriverAction::Emit(ev));
             }
         } else if state != "ACTIVE" {
-            let conv_id = serde_json::to_string(step).ok().and_then(|s| {
-                subagent_conv_id_re()
-                    .captures(&s)
-                    .and_then(|c| c.get(1))
-                    .map(|m| m.as_str().to_owned())
-            });
-            for ev in self.subagents.launched(&id, conv_id) {
+            for ev in self.subagents.launched(&id, child_conv_id, log_path) {
                 actions.push(DriverAction::Emit(ev));
+            }
+        }
+    }
+
+    fn consume_manage_subagents_done(&mut self, step: &Value, actions: &mut Vec<DriverAction>) {
+        let Some(params) = step.pointer("/tool_info/parameters") else {
+            return;
+        };
+        let action = field_str(Some(params), "Action");
+        let now = SystemTime::now();
+        if action == "kill_all" {
+            for ev in self.subagents.end_all("stopped", now) {
+                actions.push(DriverAction::Emit(ev));
+            }
+        } else if action == "kill" {
+            if let Some(ids) = params.get("ConversationIds").and_then(Value::as_array) {
+                for cid in ids.iter().filter_map(Value::as_str) {
+                    for ev in self.subagents.stop_by_conversation_id(cid, "stopped", now) {
+                        actions.push(DriverAction::Emit(ev));
+                    }
+                }
             }
         }
     }
@@ -2169,6 +2261,7 @@ mod tests {
                 id: "sub-1".to_owned(),
                 parent_id: PARENT.to_owned(),
                 conversation_id: None,
+                log_path: None,
                 role: "Transcriber".to_owned(),
                 type_name: "self".to_owned(),
                 prompt: "Transcribe pages".to_owned(),
@@ -2463,5 +2556,165 @@ mod tests {
         assert!(fin
             .iter()
             .any(|a| matches!(a, DriverAction::Emit(StreamEvent::TurnComplete(_)))));
+    }
+
+    #[test]
+    fn agy_subagent_step_type_with_subagent_info_launches_tails_and_handles_kill() {
+        const PARENT: &str = "00000000-0000-4000-8000-0000000000aa";
+        const CHILD_A: &str = "00000000-0000-4000-8000-0000000000a1";
+        const CHILD_B: &str = "00000000-0000-4000-8000-0000000000b2";
+        let root = std::env::temp_dir().join(format!(
+            "clanker-rs-agy-subinfo-{}",
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let log_dir_a = root.join(CHILD_A).join(".system_generated/logs");
+        fs::create_dir_all(&log_dir_a).unwrap();
+        let log_file_a = log_dir_a.join("transcript.jsonl");
+        let log_uri_a = format!("file://{}", log_file_a.display());
+
+        let mut driver = GeminiDriver::new();
+        let mut cmd = base_turn_cmd("/work");
+        cmd.agy_home = Some(root.join("unrelated-home").to_string_lossy().into_owned());
+        let req = DriverTurnRequest {
+            chat_id: "c-sub".to_owned(),
+            turn_id: Some("t1".to_owned()),
+            cmd,
+        };
+        let _ = driver.start_turn(&req).unwrap();
+        let _ = driver.feed_stdout(&json!({"event":"init","conversation_id":PARENT}).to_string());
+
+        // 1. agy 1.5.30 `step_type: "subagent"` ACTIVE (role + initial_prompt, before log_uri arrives)
+        let active_a = driver.feed_stdout(
+            &json!({
+                "event": "step_update",
+                "step_update": {
+                    "conversation_id": PARENT,
+                    "step_index": 357,
+                    "state": "ACTIVE",
+                    "step_type": "subagent",
+                    "subagent_info": {
+                        "type_name": "self",
+                        "role": "Webview Critical-Path Lazy-Loader",
+                        "initial_prompt": "Lazy-load heavy webview scripts"
+                    }
+                }
+            })
+            .to_string(),
+        );
+        assert!(active_a.iter().any(|a| matches!(
+            a,
+            DriverAction::Emit(StreamEvent::SubagentStart { id, description, subagent_type, prompt, .. })
+                if id == &format!("agy-{PARENT}-357")
+                    && description.as_deref() == Some("Webview Critical-Path Lazy-Loader")
+                    && subagent_type.as_deref() == Some("self")
+                    && prompt.as_deref() == Some("Lazy-load heavy webview scripts")
+        )));
+
+        // Write transcript lines before DONE arrives to verify direct `log_uri` immediate tailing.
+        fs::write(
+            &log_file_a,
+            format!(
+                "{}\n{}\n",
+                json!({"step_index": 1, "source": "MODEL", "status": "DONE", "type": "PLANNER_RESPONSE", "thinking": "Auditing scripts", "tool_calls": [{"name": "read_file", "args": {"Path": "\"/work/a.js\""}}]}),
+                json!({"step_index": 2, "source": "MODEL", "status": "DONE", "type": "GENERIC", "content": "ok"})
+            ),
+        )
+        .unwrap();
+
+        // 2. DONE carries conversation_id + log_uri -> emits subagent_end(launched: true) and tails immediately.
+        let done_a = driver.feed_stdout(
+            &json!({
+                "event": "step_update",
+                "step_update": {
+                    "conversation_id": PARENT,
+                    "step_index": 357,
+                    "state": "DONE",
+                    "step_type": "subagent",
+                    "subagent_info": {
+                        "type_name": "self",
+                        "role": "Webview Critical-Path Lazy-Loader",
+                        "initial_prompt": "Lazy-load heavy webview scripts",
+                        "conversation_id": CHILD_A,
+                        "log_uri": log_uri_a
+                    }
+                }
+            })
+            .to_string(),
+        );
+        assert!(done_a.iter().any(|a| matches!(
+            a,
+            DriverAction::Emit(StreamEvent::SubagentEnd { id, launched: Some(true), .. })
+                if id == &format!("agy-{PARENT}-357")
+        )));
+        assert!(done_a.iter().any(|a| matches!(
+            a,
+            DriverAction::Emit(StreamEvent::SubagentEvent { id, event, .. })
+                if id == &format!("agy-{PARENT}-357") && event["type"] == "thought"
+        )));
+        assert!(done_a.iter().any(|a| matches!(
+            a,
+            DriverAction::Emit(StreamEvent::SubagentEvent { id, event, .. })
+                if id == &format!("agy-{PARENT}-357") && event["type"] == "tool_start"
+        )));
+
+        // 3. Second subagent arrives directly as DONE (no prior ACTIVE) and is later killed via `manage_subagents`.
+        let done_b = driver.feed_stdout(
+            &json!({
+                "event": "step_update",
+                "step_update": {
+                    "conversation_id": PARENT,
+                    "step_index": 358,
+                    "state": "DONE",
+                    "step_type": "subagent",
+                    "subagent_info": {
+                        "type_name": "self",
+                        "role": "VSIX Deduplication Optimizer",
+                        "initial_prompt": "Deduplicate bundle",
+                        "conversation_id": CHILD_B
+                    }
+                }
+            })
+            .to_string(),
+        );
+        assert!(done_b.iter().any(|a| matches!(
+            a,
+            DriverAction::Emit(StreamEvent::SubagentStart { id, .. })
+                if id == &format!("agy-{PARENT}-358")
+        )));
+        assert!(done_b.iter().any(|a| matches!(
+            a,
+            DriverAction::Emit(StreamEvent::SubagentEnd { id, launched: Some(true), .. })
+                if id == &format!("agy-{PARENT}-358")
+        )));
+
+        let killed = driver.feed_stdout(
+            &json!({
+                "event": "step_update",
+                "step_update": {
+                    "conversation_id": PARENT,
+                    "step_index": 384,
+                    "state": "DONE",
+                    "step_type": "tool",
+                    "tool_name": "manage_subagents",
+                    "tool_info": {
+                        "parameters": {
+                            "Action": "kill",
+                            "ConversationIds": [CHILD_B]
+                        }
+                    }
+                }
+            })
+            .to_string(),
+        );
+        assert!(killed.iter().any(|a| matches!(
+            a,
+            DriverAction::Emit(StreamEvent::SubagentStatus { id, status, .. })
+                if id == &format!("agy-{PARENT}-358") && status == "stopped"
+        )));
+
+        let _ = fs::remove_dir_all(&root);
     }
 }

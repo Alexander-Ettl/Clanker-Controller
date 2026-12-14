@@ -158,12 +158,57 @@ pub fn transcript_events(entry: &Value, state: &mut TranscriptState) -> Transcri
     TranscriptStepResult { events, finished }
 }
 
+/// Converts a `file://` URI (or raw local path) into a `PathBuf`.
+pub fn file_uri_to_path(raw: &str) -> Option<PathBuf> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let Some(rest) = trimmed.strip_prefix("file://") else {
+        return Some(PathBuf::from(trimmed));
+    };
+    let path_part = rest.strip_prefix("localhost").unwrap_or(rest);
+    let mut bytes = Vec::with_capacity(path_part.len());
+    let raw_bytes = path_part.as_bytes();
+    let mut i = 0;
+    while i < raw_bytes.len() {
+        if raw_bytes[i] == b'%' && i + 2 < raw_bytes.len() {
+            if let Ok(hex_str) = std::str::from_utf8(&raw_bytes[i + 1..i + 3]) {
+                if let Ok(val) = u8::from_str_radix(hex_str, 16) {
+                    bytes.push(val);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        bytes.push(raw_bytes[i]);
+        i += 1;
+    }
+    let decoded = String::from_utf8_lossy(&bytes);
+    // Windows `file:///C:/...` -> `C:/...`
+    let normalized = if decoded.len() >= 3
+        && decoded.as_bytes()[0] == b'/'
+        && decoded.as_bytes()[1].is_ascii_alphabetic()
+        && decoded.as_bytes()[2] == b':'
+    {
+        &decoded[1..]
+    } else {
+        decoded.as_ref()
+    };
+    if normalized.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(normalized))
+    }
+}
+
 /// Incremental file cursor tracking one `agy` subagent's `transcript.jsonl`.
 #[derive(Debug, Clone)]
 pub struct SubagentWatcher {
     pub id: String,
     pub parent_id: String,
     pub conversation_id: Option<String>,
+    pub log_path: Option<PathBuf>,
     pub prompt: String,
     pub file: Option<PathBuf>,
     pub offset: u64,
@@ -195,6 +240,7 @@ pub struct SubagentLaunch {
     pub id: String,
     pub parent_id: String,
     pub conversation_id: Option<String>,
+    pub log_path: Option<PathBuf>,
     pub role: String,
     pub type_name: String,
     pub prompt: String,
@@ -256,6 +302,7 @@ impl AgySubagentTracker {
             id: launch.id,
             parent_id: launch.parent_id,
             conversation_id: launch.conversation_id,
+            log_path: launch.log_path,
             prompt: launch.prompt.clone(),
             file: None,
             offset: 0,
@@ -284,7 +331,12 @@ impl AgySubagentTracker {
     }
 
     /// Records that `invoke_subagent` returned (subagent continues running in the background).
-    pub fn launched(&mut self, id: &str, conversation_id: Option<String>) -> Vec<StreamEvent> {
+    pub fn launched(
+        &mut self,
+        id: &str,
+        conversation_id: Option<String>,
+        log_path: Option<PathBuf>,
+    ) -> Vec<StreamEvent> {
         let Some(watcher) = self.watchers.get_mut(id) else {
             return Vec::new();
         };
@@ -293,7 +345,12 @@ impl AgySubagentTracker {
                 watcher.conversation_id = Some(cid);
             }
         }
-        vec![StreamEvent::SubagentEnd {
+        if watcher.log_path.is_none() {
+            if let Some(lp) = log_path {
+                watcher.log_path = Some(lp);
+            }
+        }
+        let mut out = vec![StreamEvent::SubagentEnd {
             id: id.to_owned(),
             output: Some(String::new()),
             error: Some(false),
@@ -301,7 +358,34 @@ impl AgySubagentTracker {
             model: None,
             agent: Some("gemini".to_owned()),
             extra: BTreeMap::new(),
-        }]
+        }];
+        out.extend(self.poll_one(id, SystemTime::now()));
+        out
+    }
+
+    /// Settles any active watcher matching a child `conversation_id` (e.g. after `manage_subagents` kill).
+    pub fn stop_by_conversation_id(
+        &mut self,
+        conversation_id: &str,
+        status: &str,
+        now: SystemTime,
+    ) -> Vec<StreamEvent> {
+        let target_ids: Vec<String> = self
+            .watchers
+            .iter()
+            .filter(|(_, w)| w.conversation_id.as_deref() == Some(conversation_id))
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut out = Vec::new();
+        for id in target_ids {
+            if status != "stopped" {
+                out.extend(self.poll_one(&id, now));
+            }
+            if self.watchers.remove(&id).is_some() {
+                out.push(subagent_status_event(&id, status));
+            }
+        }
+        out
     }
 
     /// Records that `invoke_subagent` failed to launch.
@@ -319,6 +403,11 @@ impl AgySubagentTracker {
     }
 
     fn find_transcript(&self, watcher: &SubagentWatcher) -> Option<PathBuf> {
+        if let Some(ref lp) = watcher.log_path {
+            if lp.exists() {
+                return Some(lp.clone());
+            }
+        }
         let suffix = Path::new(".system_generated")
             .join("logs")
             .join("transcript.jsonl");
