@@ -22,7 +22,17 @@ Module._load = function (request, parent, isMain) {
 };
 const { ChatWindowHost } = require(path.join(panel, 'extension'));
 const host = Object.assign(Object.create(ChatWindowHost.prototype), { extensionUri: '/panel', panel: { sidebar: true }, deps: { getModels: () => ({}) }, run: null, activeModelId: 'auto', activeAgent: 'auto', lastRoutedAgent: 'codex' });
-let html = host.renderHtml({ cspSource: '', asWebviewUri: value => '/real-ui/' + path.relative('/panel/media', value.fsPath).replaceAll('\\', '/') });
+const extraCopies = new Map();
+let html = host.renderHtml({
+  cspSource: '',
+  asWebviewUri: value => {
+    const rel = path.relative('/panel/media', value.fsPath).replaceAll('\\', '/');
+    if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) return '/real-ui/' + rel;
+    const base = path.basename(value.fsPath);
+    if (fs.existsSync(value.fsPath)) extraCopies.set(base, value.fsPath);
+    return '/real-ui/' + base;
+  },
+});
 Module._load = originalLoad;
 
 html = html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, ''); // the deck is a normal web page
@@ -31,6 +41,7 @@ html = html.replace('<head>', '<head>\n<script src="/real-ui/deck-host.js"></scr
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 fs.cpSync(path.join(panel, 'media'), out, { recursive: true, filter: src => !src.includes(`${path.sep}vendor${path.sep}pdfjs`) && !src.endsWith('.test.js') });
+for (const [base, src] of extraCopies) fs.copyFileSync(src, path.join(out, base));
 fs.copyFileSync(path.join(root, 'scripts', 'deck-host.js'), path.join(out, 'deck-host.js'));
 fs.writeFileSync(path.join(out, 'index.html'), html);
 console.log('real-ui written:', path.relative(root, out), `(${Math.round(html.length / 1024)} KB html)`);

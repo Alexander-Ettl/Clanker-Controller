@@ -89,7 +89,7 @@ const STYLE_SYSTEM = [
   ['Motion curve', 'Spring-like cubic-bezier(0.16, 1, 0.3, 1). Reduced-motion settings turn tab gliding and pane slides off.'],
   ['Typography', 'System SF Pro Text and SF Mono / Cascadia Code, 13.5px body.'],
   ['Composer', 'Dynamic Island with attached menus and a two-ended taskbar of pinned tools and skills.'],
-  ['Information density', 'Flat step rows with output on a recessed surface, a one-line strip for folded steps at detail 3, and a hover card that previews a closed step.'],
+  ['Information density', 'Flat step rows with active editor file icons, inline click-to-collapse thoughts, calm breathing checklist rings, a one-line strip for folded steps at detail 3, and a hover card that previews closed steps.'],
 ];
 
 const COMPETITOR_STATUSES = [
@@ -205,8 +205,9 @@ const COMPETITOR_MATRIX = [
   },
   {
     id: 'subagents-ui', name: 'Subagent activity & job recovery', category: 'Planning & Review', status: 'have', priority: '',
-    clanker: 'Agents → activity and transcripts',
-    verdict: 'Inspect emitted subagent activity from the chat. Detached Clanker jobs can restore their status and result under the originating chat.',
+    clanker: 'Inline parallel splines · Agents modal · agy subagent_info',
+    providers: { claude: ['yes', 'Native Agent/Task streams'], gemini: ['yes', 'subagent_info + log_uri tailing'], copilot: ['yes', 'Native subagent events'] },
+    verdict: 'Inspect live Claude, Antigravity (step_type: subagent + log_uri direct tailing) and Copilot subagents inline with G3 fork/merge splines and in the Agents panel. Detached Clanker jobs restore status and results under the originating chat.',
   },
   {
     id: 'permission-modes', name: 'Provider permissions, approval cards & questions', category: 'Workflow & Safety', status: 'have', priority: '',
@@ -253,9 +254,9 @@ const COMPETITOR_MATRIX = [
   },
   {
     id: 'inline-media-markup', name: 'Inline media, StageManager CAD & markup sketch', category: 'Editor & Chat', status: 'edge', priority: '',
-    clanker: 'StageManager CAD · 50-program auto-orient · dashed/dotted markup',
+    clanker: 'StageManager CAD · 50-program auto-orient · per-style Iso/Persp · dashed/dotted markup',
     providers: { codex: ['yes', 'Image generation events'], gemini: ['yes', 'Image generation events'] },
-    verdict: 'Open big-screen CAD Stage or Native GitHub Stage, auto-orient STEP/STL/3MF/OBJ/GLB models from a 50-program CAD library, and annotate images/PDFs/sketches with solid, dashed and dotted lines, arrows and shapes.',
+    verdict: 'Open big-screen CAD Stage or Native GitHub Stage, auto-orient STEP/STL/3MF/OBJ/GLB models from a 50-program CAD library, toggle Isometric vs. Perspective per render style, and annotate images/PDFs/sketches with solid, dashed and dotted lines, arrows and shapes.',
   },
   {
     id: 'cross-vendor-orchestration', name: 'Multi-lane Routines, Councils & investigations', category: 'Providers & Routing', status: 'edge', priority: '',
@@ -329,6 +330,16 @@ const COMPETITOR_MATRIX = [
     id: 'queue-pause-barrier', name: 'Queue Pause-before barriers, account-switch release & scheduling', category: 'Workflow & Safety', status: 'edge', priority: '',
     clanker: 'Pause before · inline 3-mode schedule · instant switch release',
     verdict: 'Place one-shot pause barriers, switch between queue and 3-mode scheduling inline, and automatically release quota-held prompts as soon as you switch to an account with available headroom.',
+  },
+  {
+    id: 'editor-file-icons', name: 'Editor-native VS Code file icons everywhere', category: 'Editor & Chat', status: 'edge', priority: '',
+    clanker: 'workbench.iconTheme (Seti font & SVG themes)',
+    verdict: 'Mirrors the active VS Code file icon theme across dark, light and high-contrast themes on the suggested open-file chip, @ mentions, attachment chips, inline file badges, tool cards and Stage.',
+  },
+  {
+    id: 'vscode-command-bridge', name: 'Allowlisted VS Code command bridge', category: 'Workflow & Safety', status: 'edge', priority: '',
+    clanker: 'allowedVscodeCommands · immutable hard-deny · audit log',
+    verdict: 'Lets agents inspect and run explicitly allowlisted editor commands (such as arduino.closeSerialMonitor) via clanker_apply or clanker-ctl while hard-denying shell, file delete, settings write, task and debug commands and blocking Restricted Mode.',
   },
 ].map(row => ({
   ...row,
