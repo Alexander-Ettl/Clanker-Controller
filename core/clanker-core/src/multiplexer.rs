@@ -29,6 +29,7 @@ use crate::process::{
 const LOOP_TICK: Duration = Duration::from_millis(50);
 const POLL_INTERVAL: Duration = Duration::from_millis(500);
 const CAPABILITY_TIMEOUT: Duration = Duration::from_secs(10);
+const TERMINAL_WAIT_CAPABILITY_TIMEOUT: Duration = Duration::from_secs(300);
 
 fn now_ms() -> u64 {
     SystemTime::now()
@@ -83,6 +84,7 @@ struct InFlightCap {
     chat_id: String,
     driver_cap_id: String,
     started_at: Instant,
+    timeout: Duration,
 }
 
 struct ChatSession {
@@ -965,12 +967,18 @@ impl<W: Write> Multiplexer<W> {
                     } else {
                         continue;
                     };
+                    let cap_timeout = if method == "terminal/wait_for_exit" {
+                        TERMINAL_WAIT_CAPABILITY_TIMEOUT
+                    } else {
+                        CAPABILITY_TIMEOUT
+                    };
                     self.cap_owners.insert(
                         wire_id.clone(),
                         InFlightCap {
                             chat_id: chat_id.to_owned(),
                             driver_cap_id: id,
                             started_at: Instant::now(),
+                            timeout: cap_timeout,
                         },
                     );
                     self.write_envelope(&Envelope::req(
@@ -1167,7 +1175,7 @@ impl<W: Write> Multiplexer<W> {
         let expired_caps: Vec<String> = self
             .cap_owners
             .iter()
-            .filter(|(_, cap)| now.saturating_duration_since(cap.started_at) >= CAPABILITY_TIMEOUT)
+            .filter(|(_, cap)| now.saturating_duration_since(cap.started_at) >= cap.timeout)
             .map(|(id, _)| id.clone())
             .collect();
         for wire_id in expired_caps {
@@ -1576,6 +1584,7 @@ mod tests {
             codex_command_args: Vec::new(),
             acp_command: None,
             acp_command_args: Vec::new(),
+            acp_client_capabilities: None,
             attempt: None,
             account_id: None,
             env: BTreeMap::new(),

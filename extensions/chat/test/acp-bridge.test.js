@@ -1245,5 +1245,205 @@ test('probeAcpAgent succeeds against a real spawned mock ACP server and reports 
   assert.equal(missingRes.ok, false);
   assert.equal(missingRes.commandFound, false);
   assert.equal(missingRes.resolvedPath, null);
-  assert.ok(missingRes.error.includes('Command not found'));
+  assert.equal(missingRes.error.includes('Command not found'), true);
+});
+
+test('RustStreamEngine _handleHostCapability shares workspace-confined fs/*, -32602 path-escape, and terminal/* with cleanup on dispose', async (t) => {
+  const { RustStreamEngine } = require('../lib/rust-engine.js');
+  const { ERR_INVALID_PARAMS } = require('../lib/acp-host-capabilities.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-rust-acp-cap-'));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-rust-acp-out-'));
+  t.after(() => {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  });
+
+  const engine = new RustStreamEngine({ cwd: tmp });
+  t.after(() => engine.dispose());
+
+  // 1. fs/write_text_file + fs/read_text_file (with line/limit)
+  await engine._handleHostCapability('fs/write_text_file', {
+    path: 'nested/hello.txt',
+    content: 'line1\nline2\nline3\n',
+  });
+  const readRes = await engine._handleHostCapability('fs/read_text_file', {
+    path: 'nested/hello.txt',
+    line: 2,
+    limit: 1,
+  });
+  assert.equal(readRes.content, 'line2');
+
+  // 2. Path traversal and symlink escape throw JSON-RPC -32602
+  await assert.rejects(
+    () => engine._handleHostCapability('fs/read_text_file', { path: '../outside.txt' }),
+    (err) => err && err.code === ERR_INVALID_PARAMS && /escapes workspace root/i.test(err.message),
+  );
+  const outsideFile = path.join(outside, 'secret.txt');
+  fs.writeFileSync(outsideFile, 'secret', 'utf8');
+  const linkPath = path.join(tmp, 'escape-link.txt');
+  try {
+    fs.symlinkSync(outsideFile, linkPath);
+    await assert.rejects(
+      () => engine._handleHostCapability('fs/read_text_file', { path: 'escape-link.txt' }),
+      (err) => err && err.code === ERR_INVALID_PARAMS && /symlink|escapes workspace root/i.test(err.message),
+    );
+  } catch (err) {
+    if (err?.code !== 'EPERM' && err?.code !== 'EACCES') throw err;
+  }
+
+  // 3. terminal/create -> wait_for_exit -> output -> release
+  const created = await engine._handleHostCapability('terminal/create', {
+    command: process.execPath,
+    args: ['-e', 'process.stdout.write("rust-cap-term-ok\\n")'],
+  });
+  assert.ok(created.terminalId);
+  const exitStatus = await engine._handleHostCapability('terminal/wait_for_exit', {
+    terminalId: created.terminalId,
+  });
+  assert.equal(exitStatus.exitCode, 0);
+  const out = await engine._handleHostCapability('terminal/output', {
+    terminalId: created.terminalId,
+  });
+  assert.match(out.output, /rust-cap-term-ok/);
+  await engine._handleHostCapability('terminal/release', { terminalId: created.terminalId });
+
+  // 4. Long-lived terminal is killed cleanly on engine.dispose()
+  const sleeper = await engine._handleHostCapability('terminal/create', {
+    command: process.execPath,
+    args: ['-e', 'setTimeout(() => {}, 60000)'],
+  });
+  assert.equal(engine._acpHostCapabilities._terminals.has(sleeper.terminalId), true);
+  engine.dispose();
+  assert.equal(engine._acpHostCapabilities, null);
+});
+
+test('E2E Rust clanker-core AcpDriver round-trips fs/*, -32602 path-escape, and terminal/* through RustStreamEngine', async (t) => {
+  const { RustStreamEngine, resolveCoreBinary, verifyCoreHandshake, shutdownSharedCore } = require('../lib/rust-engine.js');
+  const binName = process.platform === 'win32' ? 'clanker-core.exe' : 'clanker-core';
+  const candidates = [
+    process.env.CARGO_TARGET_DIR ? path.join(process.env.CARGO_TARGET_DIR, 'debug', binName) : '',
+    process.env.CARGO_TARGET_DIR ? path.join(process.env.CARGO_TARGET_DIR, 'release', binName) : '',
+    resolveCoreBinary({ allowDevTarget: true }) || '',
+  ].filter((p) => p && fs.existsSync(p));
+  const coreBin = candidates.find((p) => {
+    try { return verifyCoreHandshake(p).capabilities?.acpClient === true; } catch { return false; }
+  }) || null;
+  if (!coreBin) {
+    t.skip('acpClient-capable clanker-core binary not built in CARGO_TARGET_DIR');
+    return;
+  }
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-rust-acp-e2e-'));
+  fs.writeFileSync(path.join(tmp, 'input.txt'), 'alpha\nbeta\ngamma\n', 'utf8');
+  t.after(() => {
+    shutdownSharedCore();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  const agentScript = path.join(tmp, 'mock-rust-acp-agent.js');
+  fs.writeFileSync(agentScript, `
+    const rl = require('node:readline').createInterface({ input: process.stdin });
+    let nextId = 100;
+    const pending = new Map();
+    const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...obj }) + '\\n');
+    const callHost = (method, params) => new Promise((resolve, reject) => {
+      const id = nextId++;
+      pending.set(String(id), { resolve, reject });
+      send({ id, method, params });
+    });
+
+    rl.on('line', async (line) => {
+      if (!line.trim()) return;
+      const m = JSON.parse(line);
+      if (m.id !== undefined && !m.method) {
+        const p = pending.get(String(m.id));
+        if (!p) return;
+        pending.delete(String(m.id));
+        if (m.error) p.reject(m.error);
+        else p.resolve(m.result);
+        return;
+      }
+      if (m.method === 'initialize') {
+        send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: { loadSession: false } } });
+      } else if (m.method === 'session/new') {
+        send({ id: m.id, result: { sessionId: 'rust-acp-sess-1' } });
+      } else if (m.method === 'session/prompt') {
+        try {
+          const read1 = await callHost('fs/read_text_file', { path: 'input.txt', line: 2, limit: 1 });
+          await callHost('fs/write_text_file', { path: 'out/written.txt', content: 'from-rust-acp:' + read1.content });
+          let escapeCode = null;
+          try {
+            await callHost('fs/read_text_file', { path: '../../etc/passwd' });
+          } catch (err) {
+            escapeCode = err.code;
+          }
+          const term = await callHost('terminal/create', {
+            command: process.execPath,
+            args: ['-e', 'console.log("rust-acp-term-42")'],
+          });
+          const exit = await callHost('terminal/wait_for_exit', { terminalId: term.terminalId });
+          const out = await callHost('terminal/output', { terminalId: term.terminalId });
+          await callHost('terminal/release', { terminalId: term.terminalId });
+
+          send({
+            method: 'session/update',
+            params: {
+              sessionId: 'rust-acp-sess-1',
+              update: {
+                sessionUpdate: 'agent_message_chunk',
+                content: {
+                  type: 'text',
+                  text: JSON.stringify({
+                    readContent: read1.content,
+                    escapeCode,
+                    exitCode: exit.exitCode,
+                    termOut: out.output.trim(),
+                  }),
+                },
+              },
+            },
+          });
+          send({ id: m.id, result: { stopReason: 'end_turn' } });
+        } catch (err) {
+          send({ id: m.id, error: { code: -32603, message: String(err && err.message || err) } });
+        }
+      }
+    });
+  `, 'utf8');
+
+  const engine = new RustStreamEngine({
+    cwd: tmp,
+    coreBinaryPath: coreBin,
+    requireRustCore: true,
+    isolatedSidecar: true,
+  });
+  t.after(() => engine.dispose());
+
+  const events = [];
+  const done = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Timed out; saw: ${JSON.stringify(events)}`)), 10000);
+    engine.on('event', (ev) => {
+      events.push(ev);
+      if (ev.type === 'turn_complete') {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+  });
+
+  engine.start({
+    agent: 'acp:mock-rust',
+    prompt: 'Exercise host callbacks',
+    acpCommand: process.execPath,
+    acpCommandArgs: [agentScript],
+  });
+  await done;
+
+  const deltaText = events.filter((e) => e.type === 'delta').map((e) => e.text).join('');
+  const summary = JSON.parse(deltaText);
+  assert.equal(summary.readContent, 'beta');
+  assert.equal(summary.escapeCode, -32602);
+  assert.equal(summary.exitCode, 0);
+  assert.equal(summary.termOut, 'rust-acp-term-42');
+  assert.equal(fs.readFileSync(path.join(tmp, 'out', 'written.txt'), 'utf8'), 'from-rust-acp:beta');
 });

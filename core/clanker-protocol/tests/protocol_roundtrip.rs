@@ -168,6 +168,7 @@ fn commands_capabilities_responses_and_handshake_roundtrip() {
                 codex_command_args: vec![],
                 acp_command: None,
                 acp_command_args: vec![],
+                acp_client_capabilities: None,
                 attempt: Some(0),
                 account_id: None,
                 env: BTreeMap::new(),
@@ -329,7 +330,11 @@ fn commands_capabilities_responses_and_handshake_roundtrip() {
     assert_eq!(hs_val["name"], "clanker-core");
     assert_eq!(hs_val["protocolVersion"], 1);
     assert_eq!(hs_val["capabilities"]["acpEvents"], true);
-    assert_eq!(hs_val["capabilities"]["acpClient"], false);
+    assert_eq!(hs_val["capabilities"]["acpClient"], true);
+    assert_eq!(
+        hs_val["providers"],
+        json!(["claude", "codex", "copilot", "gemini", "grok"])
+    );
     assert_eq!(serde_json::from_value::<Handshake>(hs_val).unwrap(), hs);
 }
 

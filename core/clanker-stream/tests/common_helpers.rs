@@ -13,19 +13,21 @@ use clanker_stream::common::usage::{
 };
 use clanker_stream::copilot::CopilotDriver;
 use clanker_stream::gemini::GeminiDriver;
+use clanker_stream::grok::GrokDriver;
 use clanker_stream::ProviderDriver;
 use serde_json::json;
 
 #[test]
-fn provider_driver_trait_is_object_safe_for_all_four_stubs() {
+fn provider_driver_trait_is_object_safe_for_all_five_cli_drivers() {
     let drivers: Vec<Box<dyn ProviderDriver>> = vec![
         Box::new(ClaudeDriver),
         Box::new(CopilotDriver),
         Box::new(CodexDriver),
         Box::new(GeminiDriver),
+        Box::new(GrokDriver),
     ];
     let ids: Vec<&str> = drivers.iter().map(|d| d.id()).collect();
-    assert_eq!(ids, vec!["claude", "copilot", "codex", "gemini"]);
+    assert_eq!(ids, vec!["claude", "copilot", "codex", "gemini", "grok"]);
 }
 
 #[test]

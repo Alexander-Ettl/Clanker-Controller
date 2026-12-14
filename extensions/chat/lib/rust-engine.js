@@ -1,9 +1,9 @@
 'use strict';
 
-// Drop-in EventEmitter facade over the pure-Rust `clanker-core` stdio NDJSON sidecar.
+// Drop-in EventEmitter facade over the pure-Rust `clanker-core` stdio NDJSON sidecar / `clankerd`.
 // Matches `StreamEngine`'s public interface, events, and synchronous inspection helpers while
-// routing v0.4 Node-only turns (Gemini API-key turns, Claude Remote Control `live`, Groq/Ollama,
-// Grok) cleanly to an internal `StreamEngine`.
+// routing Node-only turns (Gemini API-key turns, Claude Remote Control `live`, Groq/Ollama)
+// cleanly to an internal `StreamEngine`.
 
 const { EventEmitter } = require('node:events');
 const { spawn, execFile, execFileSync } = require('node:child_process');
@@ -48,10 +48,16 @@ const {
   connectWithFallback,
 } = require('./clankerd-client.js');
 const { coreTargetDirs } = require('./paths.js');
+const {
+  AcpHostCapabilities,
+  ERR_METHOD_NOT_FOUND,
+  formatCapabilityRpcError,
+  rpcError,
+} = require('./acp-host-capabilities.js');
 
 const PROTOCOL_VERSION = 1;
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
-const RUST_PROVIDERS = new Set(['claude', 'codex', 'copilot', 'gemini']);
+const RUST_PROVIDERS = new Set(['claude', 'codex', 'copilot', 'gemini', 'grok']);
 const AGY_IDLE_MS = 3 * 60 * 1000;
 const CODEX_IDLE_MS = 5 * 60 * 1000;
 const SETTLED_SUBAGENT = new Set(['completed', 'failed', 'stopped', 'killed', 'ended']);
@@ -556,7 +562,9 @@ class CoreSidecarClient {
 
   async _handleCapabilityRequest(frame) {
     const { id, chatId, method, params } = frame;
-    if (method !== 'agy_trajectory_read') {
+    const acpCapsEnabled = this.handshake?.capabilities?.acpClient !== false;
+    const isAcpCap = acpCapsEnabled && AcpHostCapabilities.isCapabilityMethod(method);
+    if (method !== 'agy_trajectory_read' && !isAcpCap) {
       this.sendCapabilityResponse(id, false, {
         code: 'METHOD_NOT_IMPLEMENTED',
         message: `${method} is not implemented in protocol v${PROTOCOL_VERSION}`,
@@ -574,13 +582,14 @@ class CoreSidecarClient {
     }
 
     try {
-      const result = await engine._handleAgyTrajectoryRead(params || {});
+      const result = typeof engine._handleHostCapability === 'function'
+        ? await engine._handleHostCapability(method, params || {})
+        : (method === 'agy_trajectory_read'
+            ? await engine._handleAgyTrajectoryRead(params || {})
+            : (() => { throw rpcError(ERR_METHOD_NOT_FOUND, `${method} is not implemented`); })());
       this.sendCapabilityResponse(id, true, result);
     } catch (error) {
-      this.sendCapabilityResponse(id, false, {
-        code: 'CAPABILITY_ERROR',
-        message: error?.message || String(error),
-      });
+      this.sendCapabilityResponse(id, false, formatCapabilityRpcError(error));
     }
   }
 
@@ -702,10 +711,12 @@ class RustStreamEngine extends EventEmitter {
       requireRustCore = false,
       isolatedSidecar = false,
       acpAgents = null,
+      workspaceRoots = null,
     } = options;
 
     this._rawOptions = options;
     this.cwd = cwd || process.cwd();
+    this.workspaceRoots = Array.isArray(workspaceRoots) && workspaceRoots.length > 0 ? [...workspaceRoots] : null;
     this.attachmentsDir = attachmentsDir || null;
     this.knowledgeDirs = [];
     this.models = models;
@@ -754,6 +765,7 @@ class RustStreamEngine extends EventEmitter {
     this._nodeEngine = null;
     this._acpClients = new Map(); // agent -> AcpClient
     this._acpSpecs = new Map(); // agent -> fingerprint
+    this._acpHostCapabilities = null;
     this._activeAcpClient = null;
     this._acpPermissionMode = null;
     this._activeBackend = null; // 'rust' | 'acp' | 'node' | null
@@ -1157,10 +1169,16 @@ class RustStreamEngine extends EventEmitter {
     return true;
   }
 
+  _isRustAcpTurn(agent, opts = {}) {
+    const isAcpId = agent === 'acp' || (typeof agent === 'string' && agent.startsWith('acp:') && agent.length > 4);
+    return isAcpId && Boolean(typeof opts?.acpCommand === 'string' && opts.acpCommand.trim());
+  }
+
   _shouldRouteToNode(opts) {
     const { agent, model, live = false, compact = false, autoCompact = false, billing = null } = opts;
-    if (agent === 'groq' || agent === 'grok') return true;
+    if (agent === 'groq') return true;
     if (live || this._nodeEngine?.live) return true;
+    if (this._isRustAcpTurn(agent, opts)) return this._crashedFallbackToNode;
     if (!RUST_PROVIDERS.has(agent)) return true;
     if (agent === 'gemini') {
       const effModel = model || this.models.gemini || defaultModel('gemini')?.model;
@@ -1190,6 +1208,9 @@ class RustStreamEngine extends EventEmitter {
       freshPrompt = null,
       codexCommand = null,
       codexCommandArgs = [],
+      acpCommand = null,
+      acpCommandArgs = [],
+      acpClientCapabilities = null,
       attempt = 0,
       live = false,
       permissionMode = null,
@@ -1242,7 +1263,11 @@ class RustStreamEngine extends EventEmitter {
       return res;
     }
 
-    if (!client.providers.has(agent)) {
+    const rustAcpTurn = this._isRustAcpTurn(agent, opts);
+    const providerSupported = rustAcpTurn
+      ? (Boolean(client.handshake?.capabilities?.acpClient) || client.providers.has('acp'))
+      : client.providers.has(agent);
+    if (!providerSupported) {
       if (this.requireRustCore) {
         throw new Error(`clanker-core handshake does not advertise provider "${agent}". Refusing silent fallback to Node.`);
       }
@@ -1261,15 +1286,20 @@ class RustStreamEngine extends EventEmitter {
     }
 
     // Resolve CLI binary path (same `locateImpl` contract as Node StreamEngine).
-    const located = this.locate(agent);
-    const binaryPath = located?.path || this.binaryPaths?.[agent] || null;
-    if (!binaryPath) {
-      const checked = located?.checked || [];
-      queueMicrotask(() => {
-        this.emit('event', { type: 'binary_missing', agent, checked });
-        this.emit('event', { type: 'turn_complete', agent });
-      });
-      return null;
+    let binaryPath = null;
+    if (rustAcpTurn) {
+      binaryPath = acpCommand;
+    } else {
+      const located = this.locate(agent);
+      binaryPath = located?.path || this.binaryPaths?.[agent] || null;
+      if (!binaryPath) {
+        const checked = located?.checked || [];
+        queueMicrotask(() => {
+          this.emit('event', { type: 'binary_missing', agent, checked });
+          this.emit('event', { type: 'turn_complete', agent });
+        });
+        return null;
+      }
     }
 
     // Rust `clanker-core` computes git repo snapshots off-thread and emits `turn_bases`.
@@ -1333,6 +1363,9 @@ class RustStreamEngine extends EventEmitter {
       promptReactions: useReactions,
       ...(codexCommand ? { codexCommand } : {}),
       ...(codexCommandArgs?.length ? { codexCommandArgs: [...codexCommandArgs] } : {}),
+      ...(acpCommand ? { acpCommand } : {}),
+      ...(acpCommandArgs?.length ? { acpCommandArgs: [...acpCommandArgs] } : {}),
+      ...(acpClientCapabilities && typeof acpClientCapabilities === 'object' ? { acpClientCapabilities } : {}),
       attempt: Number(attempt) || 0,
       ...(activeAccountId ? { accountId: String(activeAccountId) } : {}),
       ...(Object.keys(env).length ? { env } : {}),
@@ -1416,6 +1449,7 @@ class RustStreamEngine extends EventEmitter {
     this._turnDispatched = false;
     this._pendingApprovals.clear();
     this._pendingQuestions.clear();
+    this._acpHostCapabilities?.cleanupTerminals();
     this._hasIdleWarm = false;
     if (this._client && !this._client.dead) {
       this._client.sendCommand(
@@ -1444,6 +1478,7 @@ class RustStreamEngine extends EventEmitter {
     this._turnDispatched = false;
     this._pendingApprovals.clear();
     this._pendingQuestions.clear();
+    this._acpHostCapabilities?.cleanupTerminals();
     this._hasIdleWarm = false;
     if (this._client && !this._client.dead) {
       this._client.sendCommand(
@@ -1477,6 +1512,9 @@ class RustStreamEngine extends EventEmitter {
     }
     for (const acp of this._acpClients.values()) {
       if (acp.pid && isPidAlive(acp.pid)) pids.add(acp.pid);
+    }
+    for (const pid of this._acpHostCapabilities?.activeTerminalPids?.() || []) {
+      if (isPidAlive(pid)) pids.add(pid);
     }
     for (const pid of this._nodeEngine?.activeChildPids?.() || []) {
       if (isPidAlive(pid)) pids.add(pid);
@@ -1529,6 +1567,8 @@ class RustStreamEngine extends EventEmitter {
     this._pendingApprovals.clear();
     this._pendingQuestions.clear();
     this._runningSubagents.clear();
+    this._acpHostCapabilities?.cleanupTerminals();
+    this._acpHostCapabilities = null;
     for (const acp of this._acpClients.values()) {
       acp.dispose();
     }
@@ -1620,12 +1660,35 @@ class RustStreamEngine extends EventEmitter {
       this._turnDispatched = false;
       this._pendingApprovals.clear();
       this._pendingQuestions.clear();
+      this._acpHostCapabilities?.cleanupTerminals();
       if (!this._hasIdleWarm) {
         this._cachedPids = [];
       }
     }
 
     this.emit('event', event);
+  }
+
+  _getAcpHostCapabilities() {
+    if (!this._acpHostCapabilities) {
+      this._acpHostCapabilities = new AcpHostCapabilities({
+        getCwd: () => this.cwd,
+        getWorkspaceRoots: () => this.workspaceRoots,
+        getEnv: () => ({ ...process.env, ...(this.chatEnv || {}) }),
+        spawnImpl: this.spawn,
+      });
+    }
+    return this._acpHostCapabilities;
+  }
+
+  async _handleHostCapability(method, params = {}) {
+    if (method === 'agy_trajectory_read') {
+      return this._handleAgyTrajectoryRead(params || {});
+    }
+    if (AcpHostCapabilities.isCapabilityMethod(method)) {
+      return this._getAcpHostCapabilities().handleRequest(method, params || {});
+    }
+    throw rpcError(ERR_METHOD_NOT_FOUND, `${method} is not implemented in protocol v${PROTOCOL_VERSION}`);
   }
 
   async _handleAgyTrajectoryRead(params) {
@@ -1672,6 +1735,7 @@ class RustStreamEngine extends EventEmitter {
     this._pendingApprovals.clear();
     this._pendingQuestions.clear();
     this._runningSubagents.clear();
+    this._acpHostCapabilities?.cleanupTerminals();
     this._crashedFallbackToNode = true;
 
     if (wasDispatched) {

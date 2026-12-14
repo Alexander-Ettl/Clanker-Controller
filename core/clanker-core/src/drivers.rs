@@ -8,13 +8,14 @@ use std::collections::BTreeMap;
 use clanker_stream::claude::ClaudeDriver;
 use clanker_stream::copilot::CopilotDriver;
 use clanker_stream::gemini::GeminiDriver;
+use clanker_stream::grok::GrokDriver;
 use clanker_stream::{AcpDriver, ProviderDriver};
 
 use crate::codex_server::CodexAppServerDriver;
 
 pub type DriverFactory = Box<dyn Fn() -> Box<dyn ProviderDriver> + Send + Sync>;
 
-/// Registry of provider factories keyed by provider ID (`"claude"`, `"codex"`, `"copilot"`, `"gemini"`).
+/// Registry of provider factories keyed by provider ID (`"claude"`, `"codex"`, `"copilot"`, `"gemini"`, `"grok"`).
 #[derive(Default)]
 pub struct DriverRegistry {
     factories: BTreeMap<String, DriverFactory>,
@@ -50,13 +51,14 @@ impl DriverRegistry {
         self.factories.keys().cloned().collect()
     }
 
-    /// Returns the default v0.4 registry containing the four built-in CLI providers.
+    /// Returns the default registry containing the built-in CLI providers and ACP driver.
     pub fn default_v04() -> Self {
         let mut reg = Self::new();
         reg.register("claude", || Box::new(ClaudeDriver::new()));
         reg.register("codex", || Box::new(CodexAppServerDriver::default()));
         reg.register("copilot", || Box::new(CopilotDriver::new()));
         reg.register("gemini", || Box::new(GeminiDriver::new()));
+        reg.register("grok", || Box::new(GrokDriver::new()));
         reg.register("acp", || Box::new(AcpDriver::default()));
         reg
     }
@@ -69,6 +71,8 @@ mod tests {
     #[test]
     fn resolves_builtin_and_dynamic_acp_drivers() {
         let reg = DriverRegistry::default_v04();
+        let grok = reg.create("grok").expect("built-in grok driver");
+        assert_eq!(grok.id(), "grok");
         let acp = reg.create("acp").expect("built-in acp driver");
         assert_eq!(acp.id(), "acp");
         let custom = reg.create("acp:opencode").expect("dynamic acp driver");

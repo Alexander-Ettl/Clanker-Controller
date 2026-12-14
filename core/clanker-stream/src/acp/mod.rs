@@ -11,10 +11,11 @@ use clanker_protocol::events::{
     TurnCompletePayload,
 };
 use clanker_protocol::{
-    ApprovalOption, ApprovalOptionKind, AvailableCommand, CommandInput, JsonRpcId, JsonRpcMessage,
-    ModeInfo, PlanEntry, PlanPriority, PlanStatus, ResolvedApproval, RespondApprovalCommand,
-    StopReason, StreamEvent, ToolContentBlock, ToolInnerContent, ToolKind, ToolLocation,
-    ToolStatus,
+    AcpClientCapabilities, ApprovalOption, ApprovalOptionKind, AvailableCommand, CapabilityRequest,
+    CommandInput, JsonRpcError, JsonRpcId, JsonRpcMessage, ModeInfo, PlanEntry, PlanPriority,
+    PlanStatus, ResolvedApproval, RespondApprovalCommand, StopReason, StreamEvent,
+    ToolContentBlock, ToolInnerContent, ToolKind, ToolLocation, ToolStatus, ERR_INTERNAL_ERROR,
+    ERR_INVALID_PARAMS, ERR_METHOD_NOT_FOUND,
 };
 use serde_json::{json, Value};
 
@@ -25,7 +26,6 @@ use crate::common::events;
 
 const ACP_PROTOCOL_VERSION: u64 = 1;
 const ACP_WARM_IDLE_MS: u64 = 120_000;
-const ERR_METHOD_NOT_FOUND: i64 = -32601;
 
 #[derive(Debug, Clone)]
 struct PendingTurn {
@@ -44,6 +44,11 @@ struct PendingApproval {
     options: Vec<ApprovalOption>,
 }
 
+#[derive(Debug, Clone)]
+struct PendingCapability {
+    rpc_id: JsonRpcId,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum PendingRpcKind {
     Initialize,
@@ -57,6 +62,7 @@ enum PendingRpcKind {
 /// Native Rust ACP v1 stdio JSON-RPC 2.0 driver.
 pub struct AcpDriver {
     agent_id: String,
+    host_capabilities: AcpClientCapabilities,
     spawned: bool,
     initialized: bool,
     can_load_session: bool,
@@ -68,15 +74,25 @@ pub struct AcpDriver {
     in_flight_model: Option<String>,
     active: bool,
     next_id: i64,
+    next_cap_seq: u64,
     pending_turn: Option<PendingTurn>,
     pending_rpcs: BTreeMap<String, PendingRpcKind>,
     pending_approvals: BTreeMap<String, PendingApproval>,
+    pending_capabilities: BTreeMap<String, PendingCapability>,
 }
 
 impl AcpDriver {
     pub fn new(agent_id: impl Into<String>) -> Self {
+        Self::with_host_capabilities(agent_id, AcpClientCapabilities::all_enabled())
+    }
+
+    pub fn with_host_capabilities(
+        agent_id: impl Into<String>,
+        host_capabilities: AcpClientCapabilities,
+    ) -> Self {
         Self {
             agent_id: agent_id.into(),
+            host_capabilities,
             spawned: false,
             initialized: false,
             can_load_session: false,
@@ -88,9 +104,11 @@ impl AcpDriver {
             in_flight_model: None,
             active: false,
             next_id: 1,
+            next_cap_seq: 0,
             pending_turn: None,
             pending_rpcs: BTreeMap::new(),
             pending_approvals: BTreeMap::new(),
+            pending_capabilities: BTreeMap::new(),
         }
     }
 
@@ -542,6 +560,9 @@ impl ProviderDriver for AcpDriver {
 
         let mut actions = Vec::new();
         if !self.spawned {
+            if let Some(caps) = req.cmd.acp_client_capabilities {
+                self.host_capabilities = caps;
+            }
             self.spawned = true;
             actions.push(DriverAction::Spawn(SpawnSpec {
                 command,
@@ -556,8 +577,11 @@ impl ProviderDriver for AcpDriver {
                 json!({
                     "protocolVersion": ACP_PROTOCOL_VERSION,
                     "clientCapabilities": {
-                        "fs": { "readTextFile": false, "writeTextFile": false },
-                        "terminal": false,
+                        "fs": {
+                            "readTextFile": self.host_capabilities.fs.read_text_file,
+                            "writeTextFile": self.host_capabilities.fs.write_text_file,
+                        },
+                        "terminal": self.host_capabilities.terminal,
                     },
                     "clientInfo": {
                         "name": "clanker-controller",
@@ -610,9 +634,22 @@ impl ProviderDriver for AcpDriver {
                 if method == "session/request_permission" {
                     return self.handle_permission_request(id, &params.unwrap_or(Value::Null));
                 }
+                if CapabilityRequest::is_acp_capability(&method)
+                    && self.host_capabilities.supports(&method)
+                {
+                    self.next_cap_seq += 1;
+                    let cap_id = format!("acp-cap-{}", self.next_cap_seq);
+                    self.pending_capabilities
+                        .insert(cap_id.clone(), PendingCapability { rpc_id: id });
+                    return vec![DriverAction::RequestCapability {
+                        id: cap_id,
+                        method,
+                        params: params.unwrap_or_else(|| json!({})),
+                    }];
+                }
                 vec![DriverAction::SendJsonRpc(JsonRpcMessage::ErrorResponse {
                     id,
-                    error: clanker_protocol::JsonRpcError {
+                    error: JsonRpcError {
                         code: ERR_METHOD_NOT_FOUND,
                         message: format!("Host capability not enabled: {method}"),
                         data: None,
@@ -780,6 +817,38 @@ impl ProviderDriver for AcpDriver {
         }
     }
 
+    fn feed_capability_response(
+        &mut self,
+        id: &str,
+        ok: bool,
+        payload: Value,
+    ) -> Vec<DriverAction> {
+        let Some(pending) = self.pending_capabilities.remove(id) else {
+            return Vec::new();
+        };
+        if ok {
+            return vec![DriverAction::SendJsonRpc(JsonRpcMessage::Response {
+                id: pending.rpc_id,
+                result: payload,
+            })];
+        }
+        let message = payload
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("Host capability failed")
+            .to_owned();
+        let code = resolve_capability_error_code(&payload);
+        let data = extract_capability_error_data(&payload);
+        vec![DriverAction::SendJsonRpc(JsonRpcMessage::ErrorResponse {
+            id: pending.rpc_id,
+            error: JsonRpcError {
+                code,
+                message,
+                data,
+            },
+        })]
+    }
+
     fn respond_approval(
         &mut self,
         cmd: &RespondApprovalCommand,
@@ -873,6 +942,7 @@ impl ProviderDriver for AcpDriver {
         self.active = false;
         self.pending_turn = None;
         self.pending_approvals.clear();
+        self.pending_capabilities.clear();
 
         let mut actions = Vec::new();
         if let Some(sid) = self.session_id.clone() {
@@ -913,6 +983,7 @@ impl ProviderDriver for AcpDriver {
         self.pending_turn = None;
         self.pending_rpcs.clear();
         self.pending_approvals.clear();
+        self.pending_capabilities.clear();
 
         if !was_active {
             return Vec::new();
@@ -1332,6 +1403,42 @@ fn find_option_id(options: &[ApprovalOption], preferred: &[ApprovalOptionKind]) 
     None
 }
 
+fn resolve_capability_error_code(payload: &Value) -> i64 {
+    if let Some(rpc_code) = payload.pointer("/data/rpcCode").and_then(Value::as_i64) {
+        return rpc_code;
+    }
+    if let Some(code_num) = payload.get("code").and_then(Value::as_i64) {
+        return code_num;
+    }
+    if let Some(code_str) = payload.get("code").and_then(Value::as_str) {
+        match code_str {
+            "INVALID_PARAMS" | "PATH_ESCAPE" | "-32602" => return ERR_INVALID_PARAMS,
+            "METHOD_NOT_IMPLEMENTED" | "METHOD_NOT_FOUND" | "-32601" => {
+                return ERR_METHOD_NOT_FOUND;
+            }
+            other => {
+                if let Ok(parsed) = other.parse::<i64>() {
+                    return parsed;
+                }
+            }
+        }
+    }
+    ERR_INTERNAL_ERROR
+}
+
+fn extract_capability_error_data(payload: &Value) -> Option<Value> {
+    let data = payload.get("data")?;
+    if let Some(obj) = data.as_object() {
+        if let Some(detail) = obj.get("detail") {
+            return Some(detail.clone());
+        }
+        if obj.len() == 1 && obj.contains_key("rpcCode") {
+            return None;
+        }
+    }
+    Some(data.clone())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1366,6 +1473,7 @@ mod tests {
                 codex_command_args: Vec::new(),
                 acp_command: Some("opencode".to_owned()),
                 acp_command_args: vec!["acp".to_owned()],
+                acp_client_capabilities: None,
                 attempt: None,
                 account_id: None,
                 env: BTreeMap::new(),
@@ -1528,7 +1636,8 @@ mod tests {
 
     #[test]
     fn unsupported_host_capability_returns_method_not_found_and_cancel_notifies() {
-        let mut drv = AcpDriver::new("acp:goose");
+        let mut drv =
+            AcpDriver::with_host_capabilities("acp:goose", AcpClientCapabilities::disabled());
         let _ = drv.start_turn(&sample_req("Hello", None)).unwrap();
         let reject = drv.feed_stdout(
             &json!({
@@ -1550,6 +1659,204 @@ mod tests {
             .iter()
             .any(|a| matches!(a, DriverAction::KillChild)));
         assert!(cancelled.iter().any(|a| matches!(a, DriverAction::Emit(StreamEvent::TurnComplete(p)) if p.interrupted == Some(true))));
+    }
+
+    #[test]
+    fn forwards_fs_and_terminal_host_capabilities_and_preserves_invalid_params_code() {
+        let mut drv = AcpDriver::new("acp:cline");
+        let start = drv.start_turn(&sample_req("Inspect files", None)).unwrap();
+
+        // initialize advertises fs.readTextFile, fs.writeTextFile, and terminal = true
+        match &start[1] {
+            DriverAction::SendJsonRpc(JsonRpcMessage::Request { method, params, .. }) => {
+                assert_eq!(method, "initialize");
+                let caps = params
+                    .as_ref()
+                    .and_then(|p| p.get("clientCapabilities"))
+                    .expect("clientCapabilities");
+                assert_eq!(caps.pointer("/fs/readTextFile"), Some(&json!(true)));
+                assert_eq!(caps.pointer("/fs/writeTextFile"), Some(&json!(true)));
+                assert_eq!(caps.get("terminal"), Some(&json!(true)));
+            }
+            other => panic!("expected initialize request, got {other:?}"),
+        }
+
+        // 1. fs/read_text_file -> RequestCapability -> ok response -> JSON-RPC Response
+        let read_req = drv.feed_stdout(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": "fs-read-1",
+                "method": "fs/read_text_file",
+                "params": { "path": "README.md", "line": 1, "limit": 10 }
+            })
+            .to_string(),
+        );
+        let cap_id = match &read_req[0] {
+            DriverAction::RequestCapability { id, method, params } => {
+                assert_eq!(method, "fs/read_text_file");
+                assert_eq!(params["path"], "README.md");
+                id.clone()
+            }
+            other => panic!("expected RequestCapability, got {other:?}"),
+        };
+        let read_res = drv.feed_capability_response(&cap_id, true, json!({ "content": "hello\n" }));
+        assert!(matches!(
+            &read_res[0],
+            DriverAction::SendJsonRpc(JsonRpcMessage::Response {
+                id: JsonRpcId::String(s),
+                result
+            }) if s == "fs-read-1" && result["content"] == "hello\n"
+        ));
+
+        // 2. fs/write_text_file path-escape error preserves JSON-RPC -32602
+        let escape_req = drv.feed_stdout(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 77,
+                "method": "fs/write_text_file",
+                "params": { "path": "../../etc/passwd", "content": "nope" }
+            })
+            .to_string(),
+        );
+        let escape_cap_id = match &escape_req[0] {
+            DriverAction::RequestCapability { id, method, .. } => {
+                assert_eq!(method, "fs/write_text_file");
+                id.clone()
+            }
+            other => panic!("expected RequestCapability, got {other:?}"),
+        };
+        let escape_res = drv.feed_capability_response(
+            &escape_cap_id,
+            false,
+            json!({
+                "code": "INVALID_PARAMS",
+                "message": "Path escapes workspace root: ../../etc/passwd",
+                "data": { "rpcCode": -32602 }
+            }),
+        );
+        assert!(matches!(
+            &escape_res[0],
+            DriverAction::SendJsonRpc(JsonRpcMessage::ErrorResponse {
+                id: JsonRpcId::Number(77),
+                error
+            }) if error.code == ERR_INVALID_PARAMS
+                && error.message.contains("Path escapes workspace root")
+                && error.data.is_none()
+        ));
+
+        // 3. All 5 terminal/* methods forward and roundtrip
+        for (idx, (method, params, reply)) in [
+            (
+                "terminal/create",
+                json!({ "command": "echo hi" }),
+                json!({ "terminalId": "term-1" }),
+            ),
+            (
+                "terminal/output",
+                json!({ "terminalId": "term-1" }),
+                json!({ "output": "hi\n", "truncated": false }),
+            ),
+            (
+                "terminal/wait_for_exit",
+                json!({ "terminalId": "term-1" }),
+                json!({ "exitCode": 0, "signal": null }),
+            ),
+            (
+                "terminal/kill",
+                json!({ "terminalId": "term-1" }),
+                json!({}),
+            ),
+            (
+                "terminal/release",
+                json!({ "terminalId": "term-1" }),
+                json!({}),
+            ),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let rpc_id = (200 + idx) as i64;
+            let req_acts = drv.feed_stdout(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "method": method,
+                    "params": params,
+                })
+                .to_string(),
+            );
+            let cid = match &req_acts[0] {
+                DriverAction::RequestCapability { id, method: m, .. } => {
+                    assert_eq!(m, method);
+                    id.clone()
+                }
+                other => panic!("expected RequestCapability for {method}, got {other:?}"),
+            };
+            let res_acts = drv.feed_capability_response(&cid, true, reply.clone());
+            assert!(matches!(
+                &res_acts[0],
+                DriverAction::SendJsonRpc(JsonRpcMessage::Response {
+                    id: JsonRpcId::Number(n),
+                    result
+                }) if *n == rpc_id && *result == reply
+            ));
+        }
+    }
+
+    #[test]
+    fn respects_partial_acp_client_capabilities_override_on_start_turn() {
+        let mut drv = AcpDriver::new("acp:readonly");
+        let mut req = sample_req("Read only", None);
+        req.cmd.acp_client_capabilities = Some(AcpClientCapabilities {
+            fs: clanker_protocol::AcpFsCapabilities {
+                read_text_file: true,
+                write_text_file: false,
+            },
+            terminal: false,
+        });
+        let start = drv.start_turn(&req).unwrap();
+        match &start[1] {
+            DriverAction::SendJsonRpc(JsonRpcMessage::Request { params, .. }) => {
+                let caps = params.as_ref().unwrap().get("clientCapabilities").unwrap();
+                assert_eq!(caps.pointer("/fs/readTextFile"), Some(&json!(true)));
+                assert_eq!(caps.pointer("/fs/writeTextFile"), Some(&json!(false)));
+                assert_eq!(caps.get("terminal"), Some(&json!(false)));
+            }
+            other => panic!("expected initialize request, got {other:?}"),
+        }
+
+        // Read is forwarded
+        let read = drv.feed_stdout(
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "fs/read_text_file",
+                "params": { "path": "a.txt" }
+            })
+            .to_string(),
+        );
+        assert!(matches!(
+            &read[0],
+            DriverAction::RequestCapability { method, .. } if method == "fs/read_text_file"
+        ));
+
+        // Write and terminal are rejected with -32601
+        for method in ["fs/write_text_file", "terminal/create"] {
+            let rej = drv.feed_stdout(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": method,
+                    "params": {}
+                })
+                .to_string(),
+            );
+            assert!(matches!(
+                &rej[0],
+                DriverAction::SendJsonRpc(JsonRpcMessage::ErrorResponse { error, .. })
+                if error.code == ERR_METHOD_NOT_FOUND
+            ));
+        }
     }
 
     #[test]

@@ -2,9 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://clanker-controller.local/schemas/v1/capabilities.schema.json",
   "title": "Clanker Core Host Capability RPC Contract (v1)",
-  "description": "Generic named RPC `{method, params}` sent from Core -> Host (`kind: \"req\"`) and answered by Host -> Core (`kind: \"res\"`). v0.4 implements `agy_trajectory_read` so `clanker-core` needs zero SQLite/C dependencies. ACP host capability names (`fs/read_text_file`, `fs/write_text_file`, `terminal/*`) are reserved for v0.5 and return `METHOD_NOT_IMPLEMENTED` in v0.4.",
+  "description": "Generic named RPC `{method, params}` sent from Core -> Host (`kind: \"req\"`) and answered by Host -> Core (`kind: \"res\"`). Implements `agy_trajectory_read` plus ACP v1 workspace-confined host capability callbacks (`fs/read_text_file`, `fs/write_text_file`, `terminal/*`).",
   "x-implemented-methods": [
-    "agy_trajectory_read"
+    "agy_trajectory_read",
+    "fs/read_text_file",
+    "fs/write_text_file",
+    "terminal/create",
+    "terminal/output",
+    "terminal/wait_for_exit",
+    "terminal/kill",
+    "terminal/release"
   ],
   "x-reserved-v05-methods": [
     "fs/read_text_file",
@@ -200,7 +207,7 @@
     },
     "ReservedAcpCapabilityRequest": {
       "type": "object",
-      "description": "ACP v1 host-proxied filesystem and terminal RPC names reserved for v0.5. Not implemented in v0.4 (`ok: false`, `error.code: \"METHOD_NOT_IMPLEMENTED\"`).",
+      "description": "ACP v1 host-proxied filesystem and terminal RPC requests forwarded by Rust `AcpDriver` to the Host.",
       "required": ["method", "params"],
       "additionalProperties": false,
       "properties": {

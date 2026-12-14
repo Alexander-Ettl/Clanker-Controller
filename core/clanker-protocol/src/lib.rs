@@ -14,9 +14,10 @@ pub const PROTOCOL_VERSION: u32 = 1;
 pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
 
 pub use capabilities::{
-    AgyCallUsage, AgyCallUsageResult, AgyContext, AgyContextResult, AgyLatestIdxResult,
-    AgyQuestionResult, AgyThought, AgyThoughtsResult, AgyTrajectoryReadParams, CapabilityRequest,
-    METHOD_AGY_TRAJECTORY_READ, RESERVED_ACP_CAPABILITIES,
+    AcpClientCapabilities, AcpFsCapabilities, AgyCallUsage, AgyCallUsageResult, AgyContext,
+    AgyContextResult, AgyLatestIdxResult, AgyQuestionResult, AgyThought, AgyThoughtsResult,
+    AgyTrajectoryReadParams, CapabilityRequest, ACP_HOST_CAPABILITIES, METHOD_AGY_TRAJECTORY_READ,
+    RESERVED_ACP_CAPABILITIES,
 };
 pub use commands::{
     ActivePidsResult, AnswerValue, ApprovalOutcome, Command, DisposeChatResult, PermissionMode,

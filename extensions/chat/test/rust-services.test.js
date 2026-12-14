@@ -527,3 +527,161 @@ test('ProjectRegistry caches list() in memory and invalidates on write or extern
   assert.equal(reg.list().length, 1);
   assert.equal(reg.get(p1.id).name, 'ExternalAlpha');
 });
+
+test('Phase 4B: live clankerd advertises grok + acpClient and runs native GrokDriver & AcpDriver host callbacks end-to-end', async (t) => {
+  const bin = findBuiltClankerd();
+  if (!bin) {
+    t.skip('clankerd binary not built in CARGO_TARGET_DIR');
+    return;
+  }
+
+  const { RustStreamEngine } = require('../lib/rust-engine.js');
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-phase4b-daemon-'));
+  fs.writeFileSync(path.join(tmp, 'hello.txt'), 'daemon-fs-ok\n', 'utf8');
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const daemon = await spawnLocalDaemon({ daemonBinaryPath: bin, idleTimeoutMs: 30000 });
+  t.after(async () => {
+    await daemon.stop().catch(() => {});
+  });
+
+  // 1. Handshake advertises grok + acpClient + all 7 ACP host capability RPCs
+  const probeClient = new ClankerdClient({ endpoint: daemon.endpoint, token: daemon.token });
+  const hs = await probeClient.connect();
+  assert.ok(hs.providers.includes('grok'), 'clankerd must advertise grok provider');
+  assert.equal(hs.capabilities.acpClient, true, 'clankerd must advertise acpClient: true');
+  assert.ok(hs.capabilities.hostRpc.includes('fs/read_text_file'));
+  assert.ok(hs.capabilities.hostRpc.includes('terminal/create'));
+  probeClient.shutdownNow({ shutdownDaemon: false });
+
+  // 2. Native Rust GrokDriver through RustStreamEngine -> clankerd
+  const fakeGrok = path.join(tmp, process.platform === 'win32' ? 'fake-grok.cmd' : 'fake-grok.sh');
+  const fakeGrokJs = path.join(tmp, 'fake-grok.js');
+  fs.writeFileSync(fakeGrokJs, `
+    let input = '';
+    process.stdin.on('data', (c) => { input += c; });
+    process.stdin.on('end', () => {
+      const write = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n');
+      write({ type: 'thought', data: 'Reading prompt' });
+      write({ type: 'tool_call', toolCallId: 'g1', toolName: 'run_terminal_command', rawInput: { command: 'echo ok' } });
+      write({ type: 'tool_call_update', toolCallId: 'g1', status: 'completed', content: [{ type: 'content', content: { type: 'text', text: 'ok\\n' } }], rawOutput: { exit_code: 0 } });
+      write({ type: 'text', data: 'Grok reply to: ' + input.trim() });
+      write({ type: 'usage', messageId: 'gm1', usage: { input_tokens: 100, cache_read_input_tokens: 50, cache_creation_input_tokens: 0, output_tokens: 25 } });
+      write({ type: 'end', stopReason: 'end_turn', sessionId: 'grok-sess-42', total_cost_usd: 0.0125, usage: { input_tokens: 100, cache_read_input_tokens: 50, cache_creation_input_tokens: 0, output_tokens: 25 } });
+    });
+  `, 'utf8');
+  if (process.platform === 'win32') {
+    fs.writeFileSync(fakeGrok, `@echo off\r\n"${process.execPath}" "${fakeGrokJs}" %*\r\n`, 'utf8');
+  } else {
+    fs.writeFileSync(fakeGrok, `#!/bin/sh\nexec "${process.execPath}" "${fakeGrokJs}" "$@"\n`, 'utf8');
+    fs.chmodSync(fakeGrok, 0o755);
+  }
+
+  const grokEngine = new RustStreamEngine({
+    cwd: tmp,
+    transport: 'daemon',
+    clankerd: { endpoint: daemon.endpoint, token: daemon.token, requireDaemon: true },
+    isolatedSidecar: true,
+    locateImpl: (agent) => ({ agent, path: agent === 'grok' ? fakeGrok : null, checked: [] }),
+  });
+  t.after(() => grokEngine.dispose());
+  await grokEngine.connectDaemon();
+
+  const grokEvents = [];
+  const grokDone = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Grok turn timed out; saw: ${JSON.stringify(grokEvents)}`)), 10000);
+    grokEngine.on('event', (ev) => {
+      grokEvents.push(ev);
+      if (ev.type === 'turn_complete') {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+  });
+  grokEngine.start({ agent: 'grok', prompt: 'Hello Rust Grok', model: 'grok-4.7', permissionMode: 'fullAccess' });
+  await grokDone;
+
+  assert.equal(grokEngine._activeBackend, 'rust');
+  assert.ok(grokEvents.some((e) => e.type === 'thought' && e.text === 'Reading prompt'));
+  assert.ok(grokEvents.some((e) => e.type === 'tool_start' && e.name === 'bash' && e.command === 'echo ok'));
+  assert.ok(grokEvents.some((e) => e.type === 'tool_end' && e.toolId === 'g1' && e.error === false));
+  assert.ok(grokEvents.some((e) => e.type === 'delta' && e.text.includes('Grok reply to: Hello Rust Grok')));
+  assert.ok(grokEvents.some((e) => e.type === 'session' && e.sessionId === 'grok-sess-42'));
+  const tc = grokEvents.find((e) => e.type === 'turn_complete');
+  assert.equal(tc.costUsd, 0.0125);
+  assert.equal(tc.totalTokens, 175);
+
+  // 3. Native Rust AcpDriver host callbacks through clankerd daemon transport
+  const acpScript = path.join(tmp, 'mock-daemon-acp.js');
+  fs.writeFileSync(acpScript, `
+    const rl = require('node:readline').createInterface({ input: process.stdin });
+    let nextId = 1;
+    const pending = new Map();
+    const send = (obj) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...obj }) + '\\n');
+    const callHost = (method, params) => new Promise((resolve, reject) => {
+      const id = nextId++;
+      pending.set(String(id), { resolve, reject });
+      send({ id, method, params });
+    });
+    rl.on('line', async (line) => {
+      if (!line.trim()) return;
+      const m = JSON.parse(line);
+      if (m.id !== undefined && !m.method) {
+        const p = pending.get(String(m.id));
+        if (!p) return;
+        pending.delete(String(m.id));
+        if (m.error) p.reject(m.error);
+        else p.resolve(m.result);
+        return;
+      }
+      if (m.method === 'initialize') {
+        send({ id: m.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+      } else if (m.method === 'session/new') {
+        send({ id: m.id, result: { sessionId: 'daemon-acp-1' } });
+      } else if (m.method === 'session/prompt') {
+        const file = await callHost('fs/read_text_file', { path: 'hello.txt' });
+        let blockedCode = null;
+        try { await callHost('fs/write_text_file', { path: '../nope.txt', content: 'x' }); } catch (e) { blockedCode = e.code; }
+        send({
+          method: 'session/update',
+          params: {
+            sessionId: 'daemon-acp-1',
+            update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: file.content.trim() + ':' + blockedCode } },
+          },
+        });
+        send({ id: m.id, result: { stopReason: 'end_turn' } });
+      }
+    });
+  `, 'utf8');
+
+  const acpEngine = new RustStreamEngine({
+    cwd: tmp,
+    transport: 'daemon',
+    clankerd: { endpoint: daemon.endpoint, token: daemon.token, requireDaemon: true },
+    isolatedSidecar: true,
+  });
+  t.after(() => acpEngine.dispose());
+  await acpEngine.connectDaemon();
+
+  const acpEvents = [];
+  const acpDone = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`Daemon ACP turn timed out; saw: ${JSON.stringify(acpEvents)}`)), 10000);
+    acpEngine.on('event', (ev) => {
+      acpEvents.push(ev);
+      if (ev.type === 'turn_complete') {
+        clearTimeout(timer);
+        resolve();
+      }
+    });
+  });
+  acpEngine.start({
+    agent: 'acp:daemon-test',
+    prompt: 'Check daemon fs callbacks',
+    acpCommand: process.execPath,
+    acpCommandArgs: [acpScript],
+  });
+  await acpDone;
+
+  const acpText = acpEvents.filter((e) => e.type === 'delta').map((e) => e.text).join('');
+  assert.equal(acpText, 'daemon-fs-ok:-32602');
+});

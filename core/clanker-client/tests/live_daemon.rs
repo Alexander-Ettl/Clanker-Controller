@@ -385,6 +385,7 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"s1","is_error
                 codex_command_args: Vec::new(),
                 acp_command: None,
                 acp_command_args: Vec::new(),
+                acp_client_capabilities: None,
                 attempt: None,
                 account_id: None,
                 env: Default::default(),

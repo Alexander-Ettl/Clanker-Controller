@@ -1209,7 +1209,7 @@ fn silent_turn_message(
     ))
 }
 
-fn format_attachment_prompt(prompt: &str, attachments: &[String]) -> String {
+pub(crate) fn format_attachment_prompt(prompt: &str, attachments: &[String]) -> String {
     if attachments.is_empty() {
         return prompt.to_owned();
     }
@@ -1296,7 +1296,7 @@ fn format_attachment_prompt(prompt: &str, attachments: &[String]) -> String {
     parts.join("\n\n")
 }
 
-fn iso_timestamp_now() -> String {
+pub(crate) fn iso_timestamp_now() -> String {
     let dur = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
@@ -1380,6 +1380,7 @@ mod tests {
             codex_command_args: Vec::new(),
             acp_command: None,
             acp_command_args: Vec::new(),
+            acp_client_capabilities: None,
             attempt: None,
             account_id: None,
             env: BTreeMap::new(),

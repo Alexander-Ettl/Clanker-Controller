@@ -3,7 +3,7 @@ use serde_json::Value;
 
 pub const METHOD_AGY_TRAJECTORY_READ: &str = "agy_trajectory_read";
 
-/// ACP v1 host-proxied filesystem and terminal RPC names reserved for v0.5.
+/// ACP v1 host-proxied filesystem and terminal RPC names (implemented in v0.5+; constant name kept for v1 compat).
 pub const RESERVED_ACP_CAPABILITIES: &[&str] = &[
     "fs/read_text_file",
     "fs/write_text_file",
@@ -14,7 +14,84 @@ pub const RESERVED_ACP_CAPABILITIES: &[&str] = &[
     "terminal/release",
 ];
 
-/// Generic named Host Capability RPC payload matching `rust/protocol/schema/capabilities.schema.json`.
+/// Alias for the 7 ACP v1 host-proxied filesystem & terminal capability RPC methods.
+pub const ACP_HOST_CAPABILITIES: &[&str] = RESERVED_ACP_CAPABILITIES;
+
+/// Filesystem flags advertised by the host during ACP `initialize`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpFsCapabilities {
+    #[serde(default = "default_true")]
+    pub read_text_file: bool,
+    #[serde(default = "default_true")]
+    pub write_text_file: bool,
+}
+
+impl Default for AcpFsCapabilities {
+    fn default() -> Self {
+        Self {
+            read_text_file: true,
+            write_text_file: true,
+        }
+    }
+}
+
+/// Optional ACP host capability flags forwarded in `start_turn` and advertised during `initialize`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AcpClientCapabilities {
+    #[serde(default)]
+    pub fs: AcpFsCapabilities,
+    #[serde(default = "default_true")]
+    pub terminal: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+impl AcpClientCapabilities {
+    pub const fn all_enabled() -> Self {
+        Self {
+            fs: AcpFsCapabilities {
+                read_text_file: true,
+                write_text_file: true,
+            },
+            terminal: true,
+        }
+    }
+
+    pub const fn disabled() -> Self {
+        Self {
+            fs: AcpFsCapabilities {
+                read_text_file: false,
+                write_text_file: false,
+            },
+            terminal: false,
+        }
+    }
+
+    pub fn supports(&self, method: &str) -> bool {
+        match method {
+            "fs/read_text_file" => self.fs.read_text_file,
+            "fs/write_text_file" => self.fs.write_text_file,
+            "terminal/create"
+            | "terminal/output"
+            | "terminal/wait_for_exit"
+            | "terminal/kill"
+            | "terminal/release" => self.terminal,
+            _ => false,
+        }
+    }
+}
+
+impl Default for AcpClientCapabilities {
+    fn default() -> Self {
+        Self::all_enabled()
+    }
+}
+
+/// Generic named Host Capability RPC payload matching `core/protocol/schema/capabilities.schema.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CapabilityRequest {
     pub method: String,
@@ -33,6 +110,10 @@ impl CapabilityRequest {
 
     pub fn is_reserved_v05(method: &str) -> bool {
         RESERVED_ACP_CAPABILITIES.contains(&method)
+    }
+
+    pub fn is_acp_capability(method: &str) -> bool {
+        ACP_HOST_CAPABILITIES.contains(&method)
     }
 }
 

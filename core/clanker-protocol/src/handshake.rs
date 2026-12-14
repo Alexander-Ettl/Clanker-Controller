@@ -25,6 +25,8 @@ pub struct Handshake {
 
 impl Handshake {
     pub fn v04_default(version: impl Into<String>) -> Self {
+        let mut host_rpc = vec![METHOD_AGY_TRAJECTORY_READ.to_owned()];
+        host_rpc.extend(RESERVED_ACP_CAPABILITIES.iter().map(|s| (*s).to_owned()));
         Self {
             name: "clanker-core".to_owned(),
             version: version.into(),
@@ -34,15 +36,16 @@ impl Handshake {
                 "codex".to_owned(),
                 "copilot".to_owned(),
                 "gemini".to_owned(),
+                "grok".to_owned(),
             ],
             capabilities: HandshakeCapabilities {
-                host_rpc: vec![METHOD_AGY_TRAJECTORY_READ.to_owned()],
+                host_rpc,
                 reserved_host_rpc: RESERVED_ACP_CAPABILITIES
                     .iter()
                     .map(|s| (*s).to_owned())
                     .collect(),
                 acp_events: true,
-                acp_client: false,
+                acp_client: true,
             },
         }
     }

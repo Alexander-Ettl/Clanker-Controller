@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use crate::capabilities::AcpClientCapabilities;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum PermissionMode {
     #[serde(rename = "ask")]
@@ -98,6 +100,8 @@ pub struct StartTurnCommand {
     pub acp_command: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub acp_command_args: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub acp_client_capabilities: Option<AcpClientCapabilities>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attempt: Option<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
