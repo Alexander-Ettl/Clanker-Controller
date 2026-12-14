@@ -106,34 +106,155 @@ function resolveTarget(query, catalog, options = {}) {
   throw new Error(`"${text}" fits ${found.length} models: ${found.slice(0, 6).map((entry) => `${entry.agent}:${entry.id.replace(/^\w+:/, '')}`).join(', ')}. Say which, with the effort (low/medium/high) or an agent: prefix.`);
 }
 
+const SAFE_ACCOUNT_ENV_KEYS = new Set([
+  'HOME',
+  'USERPROFILE',
+  'AGY_CLI_FORCE_FILE_TOKEN_STORAGE',
+  'CODEX_HOME',
+  'COPILOT_HOME',
+  'GROK_HOME',
+]);
+const ISOLATED_GEMINI_HOME_RE = /[\\/]gemini-accounts[\\/][^\\/]+[\\/]home(?:[\\/]|$)/i;
+
+function sanitizeAccountEnvs(raw) {
+  if (!raw || typeof raw !== 'object') return {};
+  const out = {};
+  for (const agent of AGENTS) {
+    const entry = raw[agent];
+    if (!entry || typeof entry !== 'object') continue;
+    const clean = {};
+    for (const [k, v] of Object.entries(entry)) {
+      if (SAFE_ACCOUNT_ENV_KEYS.has(k) && typeof v === 'string' && v.trim()) clean[k] = v;
+    }
+    if (Object.keys(clean).length) out[agent] = clean;
+  }
+  return out;
+}
+
+function realUserHome(publishedDefaultHome) {
+  if (typeof publishedDefaultHome === 'string' && publishedDefaultHome.trim() && !ISOLATED_GEMINI_HOME_RE.test(publishedDefaultHome)) {
+    return publishedDefaultHome;
+  }
+  try {
+    const fromPasswd = os.userInfo()?.homedir;
+    if (fromPasswd && !ISOLATED_GEMINI_HOME_RE.test(fromPasswd)) return fromPasswd;
+  } catch { /* container/Windows fallback */ }
+  return '';
+}
+
+/**
+ * Resolves the provider account env for a standalone `clanker-agent` worker so multi-account
+ * profiles (e.g. isolated Gemini `HOME` + `AGY_CLI_FORCE_FILE_TOKEN_STORAGE`, `CODEX_HOME`,
+ * `COPILOT_HOME`, `GROK_HOME`) follow Clanker's active account rather than the caller's shell,
+ * and cross-vendor calls from an isolated Gemini shell never leak Gemini's `HOME` to other CLIs.
+ */
+function resolveWorkerAccountEnv(agent, home = homeDir(), baseEnv = process.env) {
+  const published = readJson(path.join(home, 'agent-bridge.json')) || {};
+  const inProcess = (() => {
+    try { return require('./provider-accounts').accountEnv(agent) || {}; } catch { return {}; }
+  })();
+  const fromBridge = published.accountEnvs?.[agent] && typeof published.accountEnvs[agent] === 'object'
+    ? published.accountEnvs[agent]
+    : {};
+  const active = Object.keys(inProcess).length ? inProcess : fromBridge;
+  const result = {};
+
+  const callerHome = String(baseEnv?.HOME || baseEnv?.USERPROFILE || '');
+  const callerIsIsolatedGemini = ISOLATED_GEMINI_HOME_RE.test(callerHome) || baseEnv?.AGY_CLI_FORCE_FILE_TOKEN_STORAGE === '1';
+
+  if (agent !== 'gemini' && callerIsIsolatedGemini) {
+    const realHome = realUserHome(published.defaultHome);
+    if (realHome) {
+      result.HOME = realHome;
+      if (baseEnv?.USERPROFILE || process.platform === 'win32') result.USERPROFILE = realHome;
+    }
+    result.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = undefined;
+  }
+
+  for (const [k, v] of Object.entries(active)) {
+    if (!SAFE_ACCOUNT_ENV_KEYS.has(k) || typeof v !== 'string' || !v.trim()) continue;
+    if ((k === 'HOME' || k === 'USERPROFILE' || k.endsWith('_HOME')) && !fs.existsSync(v)) continue;
+    result[k] = v;
+  }
+
+  // If Gemini is on its default account (no isolated accountEnv published) while the caller was
+  // running inside an isolated Gemini account home, keep the caller's working home unless the
+  // bridge explicitly published accountEnvs with gemini omitted AND defaultHome is different.
+  if (agent === 'gemini' && !result.HOME && published.accountEnvs && Object.prototype.hasOwnProperty.call(published.accountEnvs, 'gemini') === false && published.defaultHome && callerIsIsolatedGemini) {
+    // Only reset if the default home actually has a signed-in Antigravity token; otherwise preserve caller's working home.
+    const defaultToken = path.join(published.defaultHome, '.gemini', 'antigravity-cli', 'antigravity-oauth-token');
+    if (fs.existsSync(defaultToken)) {
+      result.HOME = published.defaultHome;
+      if (baseEnv?.USERPROFILE || process.platform === 'win32') result.USERPROFILE = published.defaultHome;
+      result.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = undefined;
+    }
+  }
+
+  return result;
+}
+
 /** The picker as the extension last published it; without that, whatever the CLIs can list quickly (Codex's cache, `agy models`). */
 function readCatalog(home = homeDir()) {
   const published = readJson(path.join(home, 'agent-bridge.json'));
   if (Array.isArray(published?.models) && published.models.length) return Object.assign(published.models, { published: true });
   const providers = require('./providers');
   const { locate } = require('./binary-locator');
+  const { prepareCliEnv } = require('./cli-env');
   const found = [];
   try {
-    const codexHome = require('./provider-accounts').accountEnv('codex').CODEX_HOME || process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
+    const codexEnv = resolveWorkerAccountEnv('codex', home);
+    const codexHome = codexEnv.CODEX_HOME || process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
     found.push(...providers.get('codex').parseModels(fs.readFileSync(path.join(codexHome, 'models_cache.json'), 'utf8')));
   } catch { /* no cache */ }
   const agy = locate('gemini').path;
-  if (agy) { const out = spawnSync(agy, ['models'], { encoding: 'utf8', timeout: 30000, windowsHide: true, env: { ...process.env, ...require('./gemini-accounts').accountEnv('gemini') } }); if (out.status === 0) found.push(...providers.get('gemini').parseModels(out.stdout)); }
+  if (agy) {
+    const agyEnv = prepareCliEnv(process.env);
+    for (const [k, v] of Object.entries(resolveWorkerAccountEnv('gemini', home))) {
+      if (v === undefined || v === null) delete agyEnv[k];
+      else agyEnv[k] = v;
+    }
+    const out = spawnSync(agy, ['models'], { encoding: 'utf8', timeout: 30000, windowsHide: true, env: agyEnv });
+    if (out.status === 0) found.push(...providers.get('gemini').parseModels(out.stdout));
+  }
   return found;
 }
 
 // ---- the extension's side -------------------------------------------------------------------------------------------------
 
 /** Called by the extension whenever its model list changes: the catalog for `--to`, and a fixed-path launcher that survives folder moves. */
-function publish({ models = [], faults = {}, home = homeDir(), script = __filename } = {}) {
+function publish({ models = [], faults = {}, accountEnvs = null, defaultHome = '', home = homeDir(), script = __filename } = {}) {
   fs.mkdirSync(home, { recursive: true });
   const target = fs.realpathSync(script);
+  const scriptBase = path.basename(target);
   const launcher = [
     '// Written by Clanker Controller; it rewrites this file at every start. Run with: node <this file> <command>',
     "'use strict';",
+    'const fs = require("node:fs");',
+    'const os = require("node:os");',
+    'const path = require("node:path");',
     `const target = ${JSON.stringify(target)};`,
+    `const scriptBase = ${JSON.stringify(scriptBase)};`,
+    'function findFallback() {',
+    '  const h = os.homedir();',
+    '  const hits = [];',
+    '  for (const root of [path.join(h, ".vscode", "extensions"), path.join(h, ".vscode-insiders", "extensions"), path.join(h, ".antigravity", "extensions"), path.join(h, ".cursor", "extensions")]) {',
+    '    let entries; try { entries = fs.readdirSync(root); } catch { continue; }',
+    '    for (const name of entries) {',
+    '      if (!name.startsWith("clanker-controller.ai-chat-panel-")) continue;',
+    '      const cand = path.join(root, name, "lib", scriptBase);',
+    '      try { const st = fs.statSync(cand); if (st.isFile()) hits.push({ cand, mtime: st.mtimeMs, name }); } catch {}',
+    '    }',
+    '  }',
+    '  hits.sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name, undefined, { numeric: true }));',
+    '  return hits[0]?.cand || "";',
+    '}',
     'let cli;',
-    "try { cli = require(target); } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; console.error(`Clanker Controller is not at ${target} any more. Open the IDE once so it rewrites this file.`); process.exit(3); }",
+    'try { cli = require(target); } catch (error) {',
+    "  if (error.code !== 'MODULE_NOT_FOUND') throw error;",
+    '  const fallback = findFallback();',
+    '  if (fallback) { cli = require(fallback); }',
+    '  else { console.error(`Clanker Controller is not at ${target} any more. Open the IDE once so it rewrites this file.`); process.exit(3); }',
+    '}',
     'cli.main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (error) => { console.error(error.message); process.exitCode = 1; });',
     '',
   ].join('\n');
@@ -142,11 +263,21 @@ function publish({ models = [], faults = {}, home = homeDir(), script = __filena
   write('clanker-agent.js', launcher);
   // `faults`: agent -> { title, detail } for a CLI the sidebar shows as unusable (signed out, plan ended). `start` refuses these at once.
   const known = Object.fromEntries(Object.entries(faults).filter(([, f]) => f).map(([agent, f]) => [agent, { title: String(f.title || '').slice(0, 200), detail: String(f.detail || '').slice(0, 300) }]));
+  const cleanAccountEnvs = sanitizeAccountEnvs(accountEnvs);
+  const cleanDefaultHome = typeof defaultHome === 'string' && defaultHome.trim() ? defaultHome.trim() : '';
   // The timestamp only moves when the content does or after 10 minutes, so an unchanged republish leaves the file alone.
   const bridgeFile = path.join(home, 'agent-bridge.json');
   const before = readJson(bridgeFile);
-  const same = before && JSON.stringify([before.models, before.faults]) === JSON.stringify([catalog, known]) && Date.now() - Date.parse(before.publishedAt) < 10 * 60 * 1000;
-  if (!same) writeJson(bridgeFile, { models: catalog, faults: known, publishedAt: now() });
+  const payload = {
+    models: catalog,
+    faults: known,
+    ...(Object.keys(cleanAccountEnvs).length || accountEnvs !== null ? { accountEnvs: cleanAccountEnvs } : {}),
+    ...(cleanDefaultHome ? { defaultHome: cleanDefaultHome } : {}),
+  };
+  const beforeComparable = before ? [before.models, before.faults, before.accountEnvs || null, before.defaultHome || ''] : null;
+  const nextComparable = [payload.models, payload.faults, payload.accountEnvs || null, payload.defaultHome || ''];
+  const same = before && JSON.stringify(beforeComparable) === JSON.stringify(nextComparable) && Date.now() - Date.parse(before.publishedAt) < 10 * 60 * 1000;
+  if (!same) writeJson(bridgeFile, { ...payload, publishedAt: now() });
   return path.join(home, 'clanker-agent.js');
 }
 
@@ -247,8 +378,10 @@ async function start(options, deps = {}) {
   }
   try {
     const { nodeCommand } = require('./loop-exec');
+    const { stripNestedAgentEnv } = require('./cli-env');
     const node = nodeCommand();
-    const child = spawn(node.command, [__filename, '_worker', dir], { detached: true, stdio: 'ignore', windowsHide: true, env: { ...process.env, ...node.env } });
+    const workerEnv = stripNestedAgentEnv({ ...process.env, ...node.env });
+    const child = spawn(node.command, [__filename, '_worker', dir], { detached: true, stdio: 'ignore', windowsHide: true, env: workerEnv });
     await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
     child.unref();
   } catch (error) {
@@ -314,7 +447,8 @@ async function runJob(dir, deps = {}) {
     fs.writeFileSync(path.join(dir, 'result.partial.md'), written);
     patchStatus(dir, { lastActivityAt: now(), partialChars: written.length });
   };
-  const args = { agent: request.agent, model: request.model, effort: request.effort, cwd: request.cwd, prompt };
+  const workerAccountEnv = resolveWorkerAccountEnv(request.agent, deps.home);
+  const args = { agent: request.agent, model: request.model, effort: request.effort, cwd: request.cwd, prompt, env: workerAccountEnv };
   try {
     let state;
     for (let attempt = 0; ; attempt++) {
@@ -506,6 +640,6 @@ async function main(argv, io = {}) {
   }
 }
 
-module.exports = { AGENTS, publishedFault, indexedJobs, readJobMetadata, main, start, runJob, readStatus, cancel, resolveTarget, readCatalog, publish, wrapPrompt, parseArgs, jobDir, describe };
+module.exports = { AGENTS, publishedFault, resolveWorkerAccountEnv, indexedJobs, readJobMetadata, main, start, runJob, readStatus, cancel, resolveTarget, readCatalog, publish, wrapPrompt, parseArgs, jobDir, describe };
 
 if (require.main === module) main(process.argv.slice(2)).then((code) => { process.exitCode = code; });

@@ -43,7 +43,8 @@ function createCadLiveTracker() {
     hasSession: false,
     engine: '',
     revision: 0,
-    activeTools: new Map(), // toolId -> { engine, stepLabel, isCadTool }
+    sessionStartedAt: 0,
+    activeTools: new Map(), // toolId -> { engine, stepLabel, isCadTool, startedAt, scriptPath }
     seenFiles: new Map(), // resolvedPath -> { mtimeMs, size }
     lastModelPath: '',
     lastRenderPath: '',
@@ -388,11 +389,77 @@ function detectCadActivityStart(event, tracker = null) {
 
   if (!match) return null;
   if (tracker) {
+    const now = Date.now();
     tracker.hasSession = true;
+    if (!tracker.sessionStartedAt) tracker.sessionStartedAt = now;
     tracker.engine = match.engine || tracker.engine || 'cad';
-    if (toolId) tracker.activeTools.set(toolId, { engine: match.engine, stepLabel: match.stepLabel, isCadTool: true });
+    if (toolId) {
+      tracker.activeTools.set(toolId, {
+        engine: match.engine,
+        stepLabel: match.stepLabel,
+        isCadTool: true,
+        startedAt: now,
+        targetFile: match.targetFile || '',
+      });
+    }
   }
   return match;
+}
+
+const RECENT_SCAN_SKIP = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', 'target', 'dist', '_work']);
+const RECENT_SCAN_MAX_DEPTH = 4;
+const RECENT_SCAN_MAX_ENTRIES = 600;
+
+/**
+ * Blender 5.x often logs only the basename (`Info: Saved as "scene.blend"`) even when saving into a
+ * subfolder, and Python scripts invoked via `blender -b --python build.py` may save `.blend`/`.glb`
+ * files whose paths never appear in stdout. Walk `baseDirs` (bounded) to locate either matching
+ * bare filenames or freshly written 3D/render artifacts from the current tool step.
+ */
+function scanRecentCadFiles(baseDirs, { wantedNames = null, sinceMs = 0, includeImages = false } = {}) {
+  const hits = [];
+  const seen = new Set();
+  const wantedLower = wantedNames && wantedNames.size
+    ? new Set([...wantedNames].map((n) => String(n || '').toLowerCase()).filter(Boolean))
+    : null;
+  let visited = 0;
+
+  for (const rawDir of baseDirs) {
+    if (!rawDir || visited >= RECENT_SCAN_MAX_ENTRIES) continue;
+    const root = path.resolve(rawDir);
+    const queue = [{ dir: root, depth: 0 }];
+    while (queue.length && visited < RECENT_SCAN_MAX_ENTRIES) {
+      const { dir, depth } = queue.shift();
+      let entries;
+      try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+      for (const entry of entries) {
+        if (visited >= RECENT_SCAN_MAX_ENTRIES) break;
+        visited += 1;
+        const name = entry.name;
+        if (entry.isDirectory()) {
+          if (depth < RECENT_SCAN_MAX_DEPTH && !RECENT_SCAN_SKIP.has(name) && !name.startsWith('.')) {
+            queue.push({ dir: path.join(dir, name), depth: depth + 1 });
+          }
+          continue;
+        }
+        if (!entry.isFile()) continue;
+        const ext = path.extname(name).toLowerCase();
+        const isModel = LIVE_CAD_MODEL_EXTS.has(ext);
+        const isImg = includeImages && LIVE_CAD_IMAGE_EXTS.has(ext);
+        if (!isModel && !isImg) continue;
+        if (wantedLower && !wantedLower.has(name.toLowerCase())) continue;
+        const full = path.join(dir, name);
+        if (seen.has(full)) continue;
+        let stat;
+        try { stat = fs.statSync(full); } catch { continue; }
+        if (!stat.isFile() || stat.size <= 0) continue;
+        if (!wantedLower && sinceMs > 0 && stat.mtimeMs + 1500 < sinceMs) continue;
+        seen.add(full);
+        hits.push({ resolved: full, ext, stat, isModel });
+      }
+    }
+  }
+  return hits;
 }
 
 function resolveCandidatePath(raw, baseDirs) {
@@ -480,18 +547,43 @@ function detectCadArtifact(event, tracker = null, workspaceDir = '') {
   const seenResolved = new Set();
   const models = [];
   const images = [];
-  for (const raw of rawCandidates) {
-    const resolved = resolveCandidatePath(raw, baseDirs);
-    if (!resolved || seenResolved.has(resolved)) continue;
+  const unresolvedBareNames = new Set();
+  const pushResolved = (resolved, ext, stat) => {
+    if (!resolved || seenResolved.has(resolved)) return;
     seenResolved.add(resolved);
-    const ext = path.extname(resolved).toLowerCase();
-    let stat;
-    try { stat = fs.statSync(resolved); } catch { continue; }
-    if (!stat.isFile() || stat.size <= 0) continue;
     if (LIVE_CAD_MODEL_EXTS.has(ext)) {
       models.push({ resolved, ext, stat, changed: hasFileChanged(resolved, stat, tracker) });
     } else if (isCadTool && LIVE_CAD_IMAGE_EXTS.has(ext)) {
       images.push({ resolved, ext, stat, changed: hasFileChanged(resolved, stat, tracker) });
+    }
+  };
+  for (const raw of rawCandidates) {
+    const resolved = resolveCandidatePath(raw, baseDirs);
+    if (!resolved) {
+      const cleanRaw = String(raw || '').trim().replace(/[.,;:)\]]+$/, '');
+      if (cleanRaw && !/[\\/]/.test(cleanRaw) && (LIVE_CAD_MODEL_EXTS.has(path.extname(cleanRaw).toLowerCase()) || (isCadTool && LIVE_CAD_IMAGE_EXTS.has(path.extname(cleanRaw).toLowerCase())))) {
+        unresolvedBareNames.add(cleanRaw);
+      }
+      continue;
+    }
+    const ext = path.extname(resolved).toLowerCase();
+    let stat;
+    try { stat = fs.statSync(resolved); } catch { continue; }
+    if (!stat.isFile() || stat.size <= 0) continue;
+    pushResolved(resolved, ext, stat);
+  }
+
+  // Fallback 1: resolve bare filenames logged by Blender 5.x (`Info: Saved as "scene.blend"`) inside project subfolders.
+  if (isCadTool && unresolvedBareNames.size && !models.some((m) => m.changed)) {
+    for (const hit of scanRecentCadFiles(baseDirs, { wantedNames: unresolvedBareNames, includeImages: true })) {
+      pushResolved(hit.resolved, hit.ext, hit.stat);
+    }
+  }
+  // Fallback 2: if a CAD/Blender tool ran without printing the saved file path, pick up newly written 3D files from this step.
+  const sinceMs = Number(started?.startedAt) || Number(tracker?.sessionStartedAt) || 0;
+  if (isCadTool && sinceMs > 0 && !models.some((m) => m.changed) && !images.some((m) => m.changed)) {
+    for (const hit of scanRecentCadFiles(baseDirs, { sinceMs, includeImages: false })) {
+      pushResolved(hit.resolved, hit.ext, hit.stat);
     }
   }
 

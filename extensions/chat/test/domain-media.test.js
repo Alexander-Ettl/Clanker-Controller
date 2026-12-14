@@ -682,7 +682,7 @@ test('right-clicking a thought fold offers Answer first and Copy thought', () =>
   const turn = node('', {}, {});
   turn.querySelector = (sel) => (sel.includes('.msg-agent-label') ? node('Gemini 4 Neon High · 12:10') : null);
   const entries = targetsAt(node('Checking', { '.thought-fold': thought, '.turn': turn }));
-  assert.deepEqual(labels(entries), ['Answer', 'Copy thought']);
+  assert.deepEqual(labels(entries), ['Answer', 'Copy thought', 'Expand']);
   assert.equal(entries[0].kind, 'answer');
   assert.equal(entries[0].quoteKind, 'thought');
   assert.equal(entries[0].source, 'Gemini 4 Neon High · Thought');

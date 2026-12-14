@@ -317,6 +317,30 @@ async function runCli(argv, { env = process.env, stdout = process.stdout, stderr
       stderr.write(`Unknown supervisor verb "${sub}".\n`);
       return 2;
     }
+  } else if (group === 'vscode') {
+    if (sub === 'commands' || sub === 'list' || !sub) {
+      op = 'vscode.commands';
+      params = {
+        ...(flags.prefix || arg1 ? { prefix: String(flags.prefix || arg1) } : {}),
+        ...(flags.limit ? { limit: Number(flags.limit) } : {}),
+      };
+    } else if (sub === 'run' || sub === 'command') {
+      op = 'vscode.command';
+      let parsedArgs;
+      if (flags.args) {
+        try { parsedArgs = JSON.parse(String(flags.args)); }
+        catch (err) { stderr.write(`Invalid --args JSON: ${err.message}\n`); return 2; }
+      }
+      params = {
+        id: String(arg1 || flags.id || ''),
+        ...(parsedArgs !== undefined ? { args: parsedArgs } : {}),
+        ...(flags.timeout ? { timeoutMs: Number(flags.timeout) } : {}),
+        ...(flags.settle ? { settleMs: Number(flags.settle) } : {}),
+      };
+    } else {
+      stderr.write(`Unknown vscode verb "${sub}". Use "vscode commands" or "vscode run <id>".\n`);
+      return 2;
+    }
   } else {
     stderr.write(`Unknown command "${group}". Run "clanker-ctl help".\n`);
     return 2;
@@ -343,7 +367,58 @@ function writeIfChanged(filePath, content, mode = null) {
 
 /** Publishes ~/.clanker/clanker-ctl (+ .js + .cmd) so every CLI agent can invoke it reliably. */
 function publishLauncher({ home = HOME_DIR(), sourceFile = __filename } = {}) {
-  const jsContent = `#!/usr/bin/env node\n'use strict';\nrequire(${JSON.stringify(path.resolve(sourceFile))}).main();\n`;
+  let target = path.resolve(sourceFile);
+  try { target = fs.realpathSync(sourceFile); } catch { /* keep resolved */ }
+  const scriptBase = path.basename(target);
+  const jsContent = [
+    '#!/usr/bin/env node',
+    '// Written by Clanker Controller; it rewrites this file at every start.',
+    "'use strict';",
+    'const fs = require("node:fs");',
+    'const os = require("node:os");',
+    'const path = require("node:path");',
+    `const target = ${JSON.stringify(target)};`,
+    `const scriptBase = ${JSON.stringify(scriptBase)};`,
+    'function findFallback() {',
+    '  const h = os.homedir();',
+    '  const roots = [',
+    '    path.join(h, ".vscode", "extensions"),',
+    '    path.join(h, ".vscode-insiders", "extensions"),',
+    '    path.join(h, ".antigravity", "extensions"),',
+    '    path.join(h, ".cursor", "extensions"),',
+    '  ];',
+    '  const hits = [];',
+    '  for (const root of roots) {',
+    '    let entries;',
+    '    try { entries = fs.readdirSync(root); } catch { continue; }',
+    '    for (const name of entries) {',
+    '      if (!name.startsWith("clanker-controller.ai-chat-panel-")) continue;',
+    '      const cand = path.join(root, name, "lib", scriptBase);',
+    '      try {',
+    '        const st = fs.statSync(cand);',
+    '        if (st.isFile()) hits.push({ cand, mtime: st.mtimeMs, name });',
+    '      } catch {}',
+    '    }',
+    '  }',
+    '  hits.sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name, undefined, { numeric: true }));',
+    '  return hits[0]?.cand || "";',
+    '}',
+    'let cli;',
+    'try {',
+    '  cli = require(target);',
+    '} catch (error) {',
+    '  if (error?.code !== "MODULE_NOT_FOUND") throw error;',
+    '  const fallback = findFallback();',
+    '  if (fallback) {',
+    '    cli = require(fallback);',
+    '  } else {',
+    '    process.stderr.write(`Clanker Controller is not at ${target} any more. Reload the editor window once so it rewrites this launcher.\\n`);',
+    '    process.exit(3);',
+    '  }',
+    '}',
+    'cli.main();',
+    '',
+  ].join('\n');
   writeIfChanged(path.join(home, 'clanker-ctl.js'), jsContent, 0o755);
 
   const posix = [

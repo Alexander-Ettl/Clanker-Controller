@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 const { resolveShim, headlessEnv } = require('./binary-locator');
+const { prepareCliEnv } = require('./cli-env');
 const { killTree } = require('./stream-engine');
 
 /** The real node.exe when there is one; inside the IDE `process.execPath` is Electron and needs ELECTRON_RUN_AS_NODE to behave as node. */
@@ -45,10 +46,20 @@ function npmCommand() {
  * Runs a child and resolves `{code, output, stderr}`. Rejects on abort, on `timeoutMs` (hard cap) and on `idleMs` of silence.
  * `onActivity` fires on every chunk, which is how callers show liveness and reset their own clocks.
  */
-function run(command, args, { cwd, signal, input = '', env, onLine, onActivity, timeoutMs = 600000, idleMs = 0, maxBytes = 4 * 1024 * 1024, onSpawn } = {}) {
+function buildChildEnv(overrides, baseEnv = process.env) {
+  const merged = prepareCliEnv(baseEnv);
+  if (!overrides) return merged;
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value === undefined || value === null) delete merged[key];
+    else merged[key] = String(value);
+  }
+  return merged;
+}
+
+function run(command, args, { cwd, signal, input = '', env, baseEnv, onLine, onActivity, timeoutMs = 600000, idleMs = 0, maxBytes = 4 * 1024 * 1024, onSpawn } = {}) {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) return reject(signal.reason);
-    const child = spawn(command, args, { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], shell: false, env: env ? { ...process.env, ...env } : process.env });
+    const child = spawn(command, args, { cwd, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], shell: false, env: buildChildEnv(env, baseEnv) });
     onSpawn?.(child.pid, path.basename(command));
     let output = '', stderr = '', pending = '', failure = null, bytes = 0, idle = null;
     const stop = error => { failure ||= error; killTree(child); };

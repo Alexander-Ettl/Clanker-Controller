@@ -669,6 +669,29 @@ test('Slice 1: isPathWord blocks Unix/file paths while allowing real slash comma
   assert.equal(CM.isPathWord('/'), false);
 });
 
+test('@sonnet offers the same model from every provider, not only the first five efforts', () => {
+  const efforts = ['Low', 'Medium', 'High', 'Xhigh', 'Max'];
+  const models = [
+    ...efforts.map((e) => ({ id: `claude-sonnet-5-5-${e.toLowerCase()}`, agent: 'claude', model: 'claude-sonnet-5-5', effort: e.toLowerCase(), label: `Claude Sonnet ${e}` })),
+    ...['Low', 'Medium', 'High'].map((e) => ({ id: `gemini:claude-sonnet-5-5-${e.toLowerCase()}`, agent: 'gemini', model: `claude-sonnet-5-5-${e.toLowerCase()}`, effort: null, label: `Claude Sonnet 5.5 ${e}` })),
+    { id: 'gpt-6.2-sol-high', agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', label: 'GPT 6.2 Sol High' },
+  ];
+  const hits = CM.matchModels('sonne', models);
+  assert.equal(hits.length, 8);
+  assert.equal(hits.slice(0, 5).every((m) => m.agent === 'claude'), true, 'the old slice(0, 5) saw only Claude Code');
+  const shown = CM.limitModelMatches(hits);
+  assert.deepEqual([...new Set(shown.map((m) => m.agent))].sort(), ['claude', 'gemini']);
+  assert.equal(shown.length, 8);
+  // One provider with many hits cannot crowd the others out, and the whole list stays bounded.
+  const many = Array.from({ length: 9 }, (_, i) => ({ id: `a${i}`, agent: 'claude' })).concat([{ id: 'b0', agent: 'gemini' }]);
+  const capped = CM.limitModelMatches(many);
+  assert.equal(capped.filter((m) => m.agent === 'claude').length, 5);
+  assert.equal(capped.some((m) => m.agent === 'gemini'), true);
+  assert.ok(CM.limitModelMatches(Array.from({ length: 40 }, (_, i) => ({ id: String(i), agent: `p${i}` }))).length <= 12);
+  // The two providers keep distinct tokens, so a typed or picked @mention resolves to the provider you meant.
+  assert.notEqual(CM.modelTokenFor(models[2]), CM.modelTokenFor(models[7]));
+});
+
 test('Slice 1: MentionStore tracks typed spans across edits and atomic Backspace', () => {
   const store = CM.createMentionStore();
   store.add({ kind: 'file', token: '@src/app.js', label: 'app.js', meta: { path: 'src/app.js' } });
@@ -708,6 +731,22 @@ test('Slice 1: buildMentionDirectives compiles single @model, multi-model fan-ou
 
   const council = CM.buildMentionDirectives({ text: 'Run @council on this design', entities: [], models: SAMPLE_MODELS });
   assert.match(council, /MULTI-MODEL COUNCIL DIRECTIVE/);
+  assert.match(council, /Claude, Codex, and Gemini defaults/);
+  assert.doesNotMatch(council, /selected these council seats/);
+
+  const override = CM.buildMentionDirectives({
+    text: 'use skill council\n\nReview this with @Claude-Opus-5.5-High and @GPT-6.2-Sol-High',
+    entities: [{ kind: 'model', token: '@Claude-Opus-5.5-High', label: 'Claude Opus 5.5 High', meta: { agent: 'claude', model: 'claude-opus-5-5', effort: 'high' } }],
+    models: SAMPLE_MODELS,
+  });
+  assert.match(override, /selected these council seats: .*claude:claude-opus-5-5.*codex:gpt-6.2-sol/);
+  assert.match(override, /Use only that roster/);
+  assert.doesNotMatch(override, /PARALLEL MODEL DELEGATION DIRECTIVE/);
+
+  const oneSeat = CM.buildMentionDirectives({
+    text: '@council with @Claude-Opus-5.5-High', entities: [], models: SAMPLE_MODELS,
+  });
+  assert.match(oneSeat, /selected these council seats: "claude:claude-opus-5-5"/);
 });
 
 test('Slice 2: GithubRefService supports gh lookup, SWR disk cache, offline local git fallback, and PR inspect', async () => {

@@ -211,4 +211,18 @@ async function updateApp(agent, { exec = run, onLine, onProgress, platform, sour
   return { ok: true, message: after && after.version !== app.version ? `Updated to ${after.version}. Restart ${app.name} to finish.` : 'Already up to date', version: after?.version };
 }
 
-module.exports = { APPS, isNewer, parsePolicy, parsePackagesIndex, findSourceFile, detectApp, latestAppVersion, checkApps, isBundledBinary, parseAptStatus, extractAptError, updateApp, run };
+/** Plain-language explanation shown in-editor before the OS password prompt appears (AUTH-01). */
+function describeAppUpdate(app) {
+  if (!app || typeof app !== 'object') return null;
+  const name = String(app.name || 'the desktop app').trim();
+  const versions = app.version && app.latest && app.version !== app.latest
+    ? ` from ${app.version} to ${app.latest}`
+    : '';
+  const source = app.repo?.uri ? `Source: ${app.repo.uri}` : '';
+  return {
+    title: `Clanker wants to update ${name}${versions}.`,
+    detail: ['Your system will ask for your password to do this. Clanker never sees your password.', source].filter(Boolean).join('\n'),
+  };
+}
+
+module.exports = { APPS, isNewer, parsePolicy, parsePackagesIndex, findSourceFile, detectApp, latestAppVersion, checkApps, isBundledBinary, parseAptStatus, extractAptError, updateApp, describeAppUpdate, run };

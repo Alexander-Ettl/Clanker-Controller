@@ -266,7 +266,9 @@ class Router {
     const model = this.getLocalModel();
     if (!explicitCloud && model && tier !== 'deterministic') {
       if (tier === 'local' && payload.model && payload.model !== model) throw Error('The configured Ollama model has changed');
-      return localChat(this.fetchImpl, model, payload, config(this.getConfig()).prompts.groq);
+      const result = await localChat(this.fetchImpl, model, payload, config(this.getConfig()).prompts.groq);
+      payload.onModel?.(model);
+      return result;
     }
     if (tier === 'local') throw Error('Ollama model is no longer configured');
     payload.signal?.throwIfAborted();
@@ -352,6 +354,7 @@ class Router {
       this.store.set(u);
       if (result.choices?.[0]?.finish_reason === 'length') throw Error('Cloudflare chat reached its output limit');
       if (typeof content !== 'string' || !content.trim()) throw Error('Cloudflare returned no content');
+      payload.onModel?.(result.model || body.model);
       return payload.messages ? content : JSON.parse(content.replace(/^\s*```(?:json)?\s*|\s*```\s*$/g, ''));
     }
     if (tier === 'groq') {
@@ -365,6 +368,7 @@ class Router {
       if (data.choices?.[0]?.finish_reason === 'length') throw Error('Groq chat reached its output limit');
       const content = data.choices?.[0]?.message?.content;
       if (typeof content !== 'string' || !content.trim()) throw Error('Groq returned no content');
+      payload.onModel?.(data.model || body.model);
       return payload.messages ? content : JSON.parse(content);
     }
     const reportedUsage=(data.result || data).usage;

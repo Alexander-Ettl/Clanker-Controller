@@ -88,17 +88,38 @@ function normalizeHit(file) {
   return norm.length > 1 && !/^[a-zA-Z]:[\\/]$/.test(norm) ? norm.replace(/[\\/]+$/, '') : norm;
 }
 
-async function resolveSingleFileRef(ref, root, { list = projectFiles, exists = fs.existsSync, mtime = (file) => fs.statSync(file).mtimeMs } = {}) {
+function isInsideRoot(candidate, root) {
+  if (!candidate || !root) return false;
+  let realRoot;
+  let realCandidate;
+  try { realRoot = fs.realpathSync.native(root); } catch { realRoot = path.resolve(root); }
+  try { realCandidate = fs.realpathSync.native(candidate); } catch { realCandidate = path.resolve(candidate); }
+  const normRoot = process.platform === 'win32' ? realRoot.toLowerCase() : realRoot;
+  const normCand = process.platform === 'win32' ? realCandidate.toLowerCase() : realCandidate;
+  const rel = path.relative(normRoot, normCand);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+async function resolveSingleFileRef(ref, root, { list = projectFiles, exists = fs.existsSync, mtime = (file) => fs.statSync(file).mtimeMs, withinRootOnly = false } = {}) {
   const target = clean(ref);
   if (!target) return null;
-  if (path.isAbsolute(target)) return exists(target) ? normalizeHit(target) : null;
+  const accept = (hit) => {
+    if (!hit) return null;
+    const norm = normalizeHit(hit);
+    if (withinRootOnly && !isInsideRoot(norm, root)) return null;
+    return norm;
+  };
+  if (path.isAbsolute(target)) return exists(target) ? accept(target) : null;
   const normalized = process.platform !== 'win32' ? target.replaceAll('\\', '/') : target;
   if (root) {
     const direct = path.join(root, normalized);
-    if (exists(direct)) return normalizeHit(direct);
+    if (exists(direct)) {
+      const ok = accept(direct);
+      if (ok) return ok;
+    }
   }
   // Recover POSIX absolute paths whose leading '/' was omitted (e.g. "home/user/project/file.html").
-  if (process.platform !== 'win32' && !normalized.startsWith('.') && exists('/' + normalized)) return normalizeHit('/' + normalized);
+  if (!withinRootOnly && process.platform !== 'win32' && !normalized.startsWith('.') && exists('/' + normalized)) return accept('/' + normalized);
   const wanted = target.split(/[\\/]+/).filter((part) => part && part !== '.');
   if (!wanted.length || wanted.includes('..') || !root) return null;
   const rootPrefix = path.resolve(root).split(/[\\/]+/).filter(Boolean).join('/').toLowerCase();
@@ -108,7 +129,10 @@ async function resolveSingleFileRef(ref, root, { list = projectFiles, exists = f
       const suffix = rootParts.slice(i);
       if (wanted.length > suffix.length && suffix.every((part, j) => wanted[j].toLowerCase() === part)) {
         const candidate = path.join(root, ...wanted.slice(suffix.length));
-        if (exists(candidate)) return normalizeHit(candidate);
+        if (exists(candidate)) {
+          const ok = accept(candidate);
+          if (ok) return ok;
+        }
       }
     }
   }
@@ -134,25 +158,41 @@ async function resolveSingleFileRef(ref, root, { list = projectFiles, exists = f
     }
   }
   if (!matches.length) return null;
-  const stamped = matches.map((file) => { const full = path.join(root, file); let at = 0; try { at = mtime(full); } catch { /* vanished since the listing */ } return { full, at }; });
+  const stamped = matches
+    .map((file) => {
+      const full = accept(path.join(root, file));
+      if (!full) return null;
+      let at = 0;
+      try { at = mtime(full); } catch { /* vanished since the listing */ }
+      return { full, at };
+    })
+    .filter(Boolean);
+  if (!stamped.length) return null;
   stamped.sort((a, b) => b.at - a.at || a.full.length - b.full.length || (a.full < b.full ? -1 : 1));
   return stamped[0].full;
 }
 
 async function resolveFileRef(ref, root, opts = {}) {
-  const { fallbackRefs, ...rest } = opts || {};
-  const primary = await resolveSingleFileRef(ref, root, rest);
-  if (primary) return primary;
+  const { fallbackRefs, dirHint, ...rest } = opts || {};
+  const candidates = [];
+  const cleanDir = typeof dirHint === 'string' ? clean(dirHint).replace(/[\\/]+$/, '') : '';
+  const cleanRef = clean(ref);
+  if (cleanDir && cleanRef && !path.isAbsolute(cleanRef) && !cleanRef.startsWith('..') && !cleanRef.toLowerCase().startsWith(`${cleanDir.toLowerCase()}/`)) {
+    candidates.push(`${cleanDir}/${cleanRef.replace(/^\.\//, '')}`);
+  }
+  if (typeof ref === 'string' && ref) candidates.push(ref);
   if (Array.isArray(fallbackRefs)) {
-    const tried = new Set([clean(ref)]);
     for (const candidate of fallbackRefs) {
-      if (typeof candidate !== 'string' || !candidate) continue;
-      const key = clean(candidate);
-      if (!key || tried.has(key)) continue;
-      tried.add(key);
-      const hit = await resolveSingleFileRef(candidate, root, rest);
-      if (hit) return hit;
+      if (typeof candidate === 'string' && candidate) candidates.push(candidate);
     }
+  }
+  const tried = new Set();
+  for (const candidate of candidates) {
+    const key = clean(candidate);
+    if (!key || tried.has(key)) continue;
+    tried.add(key);
+    const hit = await resolveSingleFileRef(candidate, root, rest);
+    if (hit) return hit;
   }
   return null;
 }
@@ -160,4 +200,4 @@ async function resolveFileRef(ref, root, opts = {}) {
 /** Forget remembered file lists (tests, or after the project folder changed). */
 function clearFileListCache() { lists.clear(); deepLists.clear(); }
 
-module.exports = { resolveFileRef, clearFileListCache };
+module.exports = { resolveFileRef, isInsideRoot, clearFileListCache };

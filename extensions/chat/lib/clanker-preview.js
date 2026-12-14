@@ -51,12 +51,36 @@ function writeIfChanged(file, content, mode = null) {
 function publish({ home = homeDir(), script = __filename, nodeBin = process.execPath } = {}) {
   fs.mkdirSync(home, { recursive: true });
   const target = fs.realpathSync(script);
+  const scriptBase = path.basename(target);
   const launcher = [
     '// Written by Clanker Controller; it rewrites this file at every start. Run with: node <this file> <command>',
     "'use strict';",
+    'const fs = require("node:fs");',
+    'const os = require("node:os");',
+    'const path = require("node:path");',
     `const target = ${JSON.stringify(target)};`,
+    `const scriptBase = ${JSON.stringify(scriptBase)};`,
+    'function findFallback() {',
+    '  const h = os.homedir();',
+    '  const hits = [];',
+    '  for (const root of [path.join(h, ".vscode", "extensions"), path.join(h, ".vscode-insiders", "extensions"), path.join(h, ".antigravity", "extensions"), path.join(h, ".cursor", "extensions")]) {',
+    '    let entries; try { entries = fs.readdirSync(root); } catch { continue; }',
+    '    for (const name of entries) {',
+    '      if (!name.startsWith("clanker-controller.ai-chat-panel-")) continue;',
+    '      const cand = path.join(root, name, "lib", scriptBase);',
+    '      try { const st = fs.statSync(cand); if (st.isFile()) hits.push({ cand, mtime: st.mtimeMs, name }); } catch {}',
+    '    }',
+    '  }',
+    '  hits.sort((a, b) => b.mtime - a.mtime || b.name.localeCompare(a.name, undefined, { numeric: true }));',
+    '  return hits[0]?.cand || "";',
+    '}',
     'let cli;',
-    "try { cli = require(target); } catch (error) { if (error.code !== 'MODULE_NOT_FOUND') throw error; console.error(`Clanker Controller is not at ${target} any more. Open the IDE once so it rewrites this file.`); process.exit(3); }",
+    'try { cli = require(target); } catch (error) {',
+    "  if (error.code !== 'MODULE_NOT_FOUND') throw error;",
+    '  const fallback = findFallback();',
+    '  if (fallback) { cli = require(fallback); }',
+    '  else { console.error(`Clanker Controller is not at ${target} any more. Open the IDE once so it rewrites this file.`); process.exit(3); }',
+    '}',
     'cli.main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (error) => { console.error(error?.message || String(error)); process.exitCode = 1; });',
     '',
   ].join('\n');

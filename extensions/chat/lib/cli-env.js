@@ -121,13 +121,44 @@ function findBundledRipgrepDir({ appRoot = configuredAppRoot, platform = process
   return found;
 }
 
+const NESTED_AGENT_ENV_KEYS = new Set([
+  'CLAUDECODE',
+  'CLAUDE_CODE_ENTRYPOINT',
+  'CLAUDE_CODE_SSE_PORT',
+  'CODEX_THREAD_ID',
+  'CODEX_SANDBOX_NETWORK_DISABLED',
+  'CODEX_MANAGED_BY_NPM',
+]);
+const PRESERVED_ANTIGRAVITY_KEYS = new Set(['ANTIGRAVITY_NO_CHIME']);
+
 /**
- * Returns a clean child-process environment clone with broken `GIT_CONFIG_*` variables repaired
- * and a fallback `rg` directory appended to the end of PATH if `rg` is not already on PATH.
+ * Strips parent agent session-binding environment variables (ANTIGRAVITY_*, CLAUDECODE,
+ * CODEX_THREAD_ID, etc.) so a nested CLI spawned from inside an active agent shell authenticates
+ * and binds its own language server / session cleanly instead of colliding with its parent.
+ */
+function stripNestedAgentEnv(env) {
+  if (!env || typeof env !== 'object') return env;
+  for (const key of Object.keys(env)) {
+    if (NESTED_AGENT_ENV_KEYS.has(key)) {
+      delete env[key];
+      continue;
+    }
+    if (key.startsWith('ANTIGRAVITY_') && !PRESERVED_ANTIGRAVITY_KEYS.has(key)) {
+      delete env[key];
+    }
+  }
+  return env;
+}
+
+/**
+ * Returns a clean child-process environment clone with broken `GIT_CONFIG_*` variables repaired,
+ * nested parent agent session variables stripped, and a fallback `rg` directory appended to the
+ * end of PATH if `rg` is not already on PATH.
  */
 function prepareCliEnv(baseEnv = process.env, { appRoot = configuredAppRoot, rgDir, platform = process.platform, arch = process.arch } = {}) {
   const env = { ...(baseEnv || {}) };
   repairGitConfigEnv(env);
+  stripNestedAgentEnv(env);
   if (!hasOnPath('rg', env, { platform })) {
     const dir = rgDir !== undefined ? rgDir : findBundledRipgrepDir({ appRoot, platform, arch, env });
     if (dir) {
@@ -141,4 +172,4 @@ function prepareCliEnv(baseEnv = process.env, { appRoot = configuredAppRoot, rgD
   return env;
 }
 
-module.exports = { configureAppRoot, findBundledRipgrepDir, hasOnPath, prepareCliEnv };
+module.exports = { configureAppRoot, findBundledRipgrepDir, hasOnPath, prepareCliEnv, stripNestedAgentEnv };

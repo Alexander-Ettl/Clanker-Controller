@@ -267,6 +267,28 @@ test('resumed manual turns send no obsolete role reset and retain input fingerpr
   assert.ok(run.chat.messages[0].codexInputHashes.includes(inputHash(request.prompt)));
 });
 
+test('a new session gets the Clanker capability index once; a resumed one and a turned-off setting are not', async t => {
+  const f = fixture(t), run = f.chat();
+  await run.startTurn({ text: 'Compare two databases', modelId: 'gpt-6.1-sol-high' });
+  const first = run.streamEngine.runs[0].prompt;
+  assert.match(first, /```clanker-ui/);
+  assert.match(first, /skills[\\/]clanker-controller[\\/]SKILL\.md/);
+  assert.ok(first.endsWith('Compare two databases'), 'the user text still ends the prompt');
+  assert.equal(run.chat.messages[0].text, 'Compare two databases', 'the hint is not part of the visible message');
+
+  const resumed = f.chat();
+  resumed.chat.sessions = { codex: { id: 'existing-thread', seen: 0 } };
+  await resumed.startTurn({ text: 'And a third', modelId: 'gpt-6.1-sol-high' });
+  assert.doesNotMatch(resumed.streamEngine.runs[0].prompt, /clanker-ui/);
+
+  const was = vscodeStub.workspace.getConfiguration;
+  t.after(() => { vscodeStub.workspace.getConfiguration = was; });
+  vscodeStub.workspace.getConfiguration = () => ({ get: (key, fallback) => (key === 'capabilitiesHint' ? false : was().get(key, fallback)) });
+  const off = f.chat();
+  await off.startTurn({ text: 'Plain question', modelId: 'gpt-6.1-sol-high' });
+  assert.doesNotMatch(off.streamEngine.runs[0].prompt, /clanker-ui/);
+});
+
 test('opening a saved chat repairs legacy imported prompt bubbles durably', t => {
   const f = fixture(t);
   const stored = f.deps.chatStore.save({ ...f.deps.chatStore.create(), messages: [{ role: 'user', agent: 'codex', codexItemId: 'native-user', text: "The model was selected manually. Earlier Auto-mode role restrictions no longer apply. Follow the user's current request.\n\nPROJECT: Wittmann Website\n\ncommit" }] });

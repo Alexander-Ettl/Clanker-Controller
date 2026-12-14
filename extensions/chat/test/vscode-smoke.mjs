@@ -37,6 +37,8 @@ const sandbox = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-vscode-smoke-'));
 const userDataDir = path.join(sandbox, 'user-data');
 const extensionsDir = path.join(sandbox, 'extensions');
 const workspace = path.resolve(arg('workspace', path.join(sandbox, 'workspace')));
+const sandboxHome = path.join(sandbox, 'home');
+fs.mkdirSync(sandboxHome, { recursive: true });
 fs.mkdirSync(path.join(userDataDir, 'User'), { recursive: true });
 fs.mkdirSync(workspace, { recursive: true });
 if (!fs.readdirSync(workspace).length) fs.writeFileSync(path.join(workspace, 'README.md'), '# smoke\n');
@@ -53,6 +55,10 @@ fs.writeFileSync(path.join(userDataDir, 'User', 'settings.json'), JSON.stringify
 const cleanEnv = () => {
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (key === 'ELECTRON_RUN_AS_NODE' || key.startsWith('VSCODE_') || key === 'ELECTRON_NO_ATTACH_CONSOLE') delete env[key];
+  // The extension writes launchers into ~/.clanker and skill links into the agents' skills folders at every start. A smoke run must
+  // not do that to the real home (it left ~/.clanker/clanker-ctl.js pointing into this run's deleted temporary install).
+  env.HOME = sandboxHome;
+  env.USERPROFILE = sandboxHome;
   return env;
 };
 const log = (...parts) => console.log('[vscode-smoke]', ...parts);

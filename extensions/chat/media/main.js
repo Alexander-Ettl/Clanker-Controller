@@ -78,35 +78,70 @@
   worktreeChip.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="6" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.6c0 2.6-3 2.2-7 3.6"/></svg><span></span>';
   worktreeChip.addEventListener('click', (e) => {
     e.stopPropagation();
-    if (!worktreePopover.hidden && worktreePopoverAnchor === worktreeChip) { closeWorktreePopover({ returnFocus: false }); return; }
+    if (isWorktreePopoverOpen() && worktreePopoverAnchor === worktreeChip) { closeWorktreePopover({ returnFocus: false }); return; }
     worktreePopoverAnchor = worktreeChip;
     vscode.postMessage({ type: 'worktreeMenu' });
   });
   projectBar.append(worktreeChip);
 
-  // In-webview Liquid Glass Worktree Popover (anchored to .worktree-chip or .project-anchor-wt).
+  // In-webview Liquid Glass Worktree Popover (native Popover API + CSS Anchor Positioning).
   const WT_POP_BRANCH_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="6" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.6c0 2.6-3 2.2-7 3.6"/></svg>';
   const worktreePopover = document.createElement('div');
   worktreePopover.id = 'worktreePopover';
   worktreePopover.className = 'worktree-popover';
   worktreePopover.setAttribute('role', 'dialog');
   worktreePopover.setAttribute('aria-label', 'Git worktrees');
-  worktreePopover.hidden = true;
+  const HAS_NATIVE_POPOVER = typeof worktreePopover.showPopover === 'function';
+  const HAS_CSS_ANCHOR = typeof CSS !== 'undefined' && Boolean(CSS.supports?.('position-area', 'block-end'));
+  if (HAS_NATIVE_POPOVER) worktreePopover.popover = 'auto';
+  else worktreePopover.hidden = true;
   document.body.appendChild(worktreePopover);
   let worktreePopoverAnchor = null;
+  let activeWtAnchorEl = null;
 
+  const isWorktreePopoverOpen = () => (HAS_NATIVE_POPOVER ? worktreePopover.matches(':popover-open') : !worktreePopover.hidden);
+  function clearWtAnchorName() {
+    if (activeWtAnchorEl) {
+      activeWtAnchorEl.style.removeProperty('anchor-name');
+      activeWtAnchorEl = null;
+    }
+  }
   function closeWorktreePopover({ returnFocus = false } = {}) {
-    if (worktreePopover.hidden) return;
-    worktreePopover.hidden = true;
+    if (!isWorktreePopoverOpen()) return;
     const prev = worktreePopoverAnchor;
     worktreePopoverAnchor = null;
+    clearWtAnchorName();
+    if (HAS_NATIVE_POPOVER) {
+      try { worktreePopover.hidePopover(); } catch {}
+    } else {
+      worktreePopover.hidden = true;
+    }
     if (returnFocus && prev?.isConnected) prev.focus({ preventScroll: true });
+  }
+  if (HAS_NATIVE_POPOVER) {
+    worktreePopover.addEventListener('toggle', (e) => {
+      if (e.newState === 'closed') {
+        clearWtAnchorName();
+        worktreePopoverAnchor = null;
+      }
+    });
   }
 
   function positionWorktreePopover() {
     const anchor = worktreePopoverAnchor?.isConnected && worktreePopoverAnchor.offsetParent !== null
       ? worktreePopoverAnchor
       : (projectAnchorWt.isConnected && !projectAnchorWt.hidden ? projectAnchorWt : (worktreeChip.isConnected && !worktreeChip.hidden ? worktreeChip : null));
+    clearWtAnchorName();
+    if (HAS_CSS_ANCHOR && anchor) {
+      anchor.style.setProperty('anchor-name', '--wt-anchor');
+      activeWtAnchorEl = anchor;
+      worktreePopover.classList.add('is-css-anchored');
+      worktreePopover.style.removeProperty('left');
+      worktreePopover.style.removeProperty('top');
+      worktreePopover.style.removeProperty('width');
+      return;
+    }
+    worktreePopover.classList.remove('is-css-anchored');
     const pad = 10;
     const rect = anchor ? anchor.getBoundingClientRect() : { left: 12, right: 180, top: 40, bottom: 44 };
     const popW = Math.min(316, Math.max(240, window.innerWidth - pad * 2));
@@ -122,6 +157,25 @@
   }
 
   function renderWorktreePopover(payload) {
+    if (!payload) return;
+    if (window.ClankerUi?.worktreePopover?.mount) {
+      window.ClankerUi.worktreePopover.mount(worktreePopover, payload, {
+        close: () => closeWorktreePopover(),
+        postMessage: (msg) => vscode.postMessage(msg),
+        openTree: () => document.getElementById('treeBtn')?.click(),
+      });
+      positionWorktreePopover();
+      if (HAS_NATIVE_POPOVER) {
+        if (!worktreePopover.matches(':popover-open')) {
+          try { worktreePopover.showPopover(); } catch {}
+        }
+      } else {
+        worktreePopover.hidden = false;
+      }
+      const firstFocusable = worktreePopover.querySelector('input, button:not(:disabled)');
+      firstFocusable?.focus({ preventScroll: true });
+      return;
+    }
     worktreePopover.replaceChildren();
     const current = payload.current || null;
     const worktrees = Array.isArray(payload.worktrees) ? payload.worktrees : [];
@@ -292,25 +346,35 @@
     }
     worktreePopover.appendChild(list);
 
-    worktreePopover.hidden = false;
     positionWorktreePopover();
+    if (HAS_NATIVE_POPOVER) {
+      if (!worktreePopover.matches(':popover-open')) {
+        try { worktreePopover.showPopover(); } catch {}
+      }
+    } else {
+      worktreePopover.hidden = false;
+    }
     const firstBtn = worktreePopover.querySelector('button:not(:disabled)');
     firstBtn?.focus({ preventScroll: true });
   }
 
-  document.addEventListener('pointerdown', (e) => {
-    if (worktreePopover.hidden) return;
-    if (worktreePopover.contains(e.target) || worktreeChip.contains(e.target) || projectAnchorWt.contains(e.target)) return;
-    closeWorktreePopover();
-  });
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !worktreePopover.hidden) {
-      e.preventDefault();
-      e.stopPropagation();
-      closeWorktreePopover({ returnFocus: true });
-    }
-  });
-  window.addEventListener('resize', () => { if (!worktreePopover.hidden) positionWorktreePopover(); });
+  if (!HAS_NATIVE_POPOVER) {
+    document.addEventListener('pointerdown', (e) => {
+      if (worktreePopover.hidden) return;
+      if (worktreePopover.contains(e.target) || worktreeChip.contains(e.target) || projectAnchorWt.contains(e.target)) return;
+      closeWorktreePopover();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !worktreePopover.hidden) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeWorktreePopover({ returnFocus: true });
+      }
+    });
+  }
+  if (!HAS_CSS_ANCHOR) {
+    window.addEventListener('resize', () => { if (isWorktreePopoverOpen()) positionWorktreePopover(); });
+  }
   // The right rail is one unified Projects tree: Project Folders -> Projects -> Chats dropdowns.
   // Clicking a project toggles its chats dropdown; clicking a folder toggles its projects; clicking a chat restores it.
   // Each chat sits beneath its project, so individual chat bubbles lead with their provider logo instead of repeating the project icon.
@@ -2887,7 +2951,7 @@
         openChatAttachmentGallery(badge);
       } else {
         const fallbackPaths = parseFallbackPaths(badge.dataset.fallbackPaths);
-        vscode.postMessage({ type: 'openFile', path: badge.dataset.path, ...(fallbackPaths.length ? { fallbackPaths } : {}), line: Number(badge.dataset.line) || null });
+        vscode.postMessage({ type: 'openFile', path: badge.dataset.path, ...(fallbackPaths.length ? { fallbackPaths } : {}), ...(badge.dataset.bare === '1' ? { bare: true } : {}), line: Number(badge.dataset.line) || null });
       }
       return;
     }
@@ -3677,7 +3741,12 @@
     const area = document.createElement('textarea');
     area.className = 'queue-edit';
     area.value = task.prompt;
-    const grow = () => { area.style.height = 'auto'; area.style.height = `${area.scrollHeight}px`; };
+    const nativeFieldSizing = typeof CSS !== 'undefined' && Boolean(CSS.supports?.('field-sizing', 'content'));
+    const grow = () => {
+      if (nativeFieldSizing) return;
+      area.style.height = 'auto';
+      area.style.height = `${area.scrollHeight}px`;
+    };
     let done = false;
     const finish = (save) => {
       if (done) return;
@@ -3687,7 +3756,7 @@
       promptEl.textContent = task.prompt;
       area.replaceWith(promptEl);
     };
-    area.addEventListener('input', grow);
+    if (!nativeFieldSizing) area.addEventListener('input', grow);
     area.addEventListener('blur', () => finish(true));
     area.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); finish(false); }
@@ -4313,6 +4382,16 @@
     window.dispatchEvent(new CustomEvent('cad-program-orientations-changed', { detail: { orientations: next } }));
     vscode.postMessage({ type: 'deleteCadProgramOrientation', programId });
   });
+  window.addEventListener('cad-style-projection-save', (ev) => {
+    const d = ev.detail || {};
+    const style = String(d.style || '').toLowerCase().replace(/[^a-z0-9_:-]/g, '').slice(0, 48);
+    const projection = d.projection === 'isometric' || d.projection === 'perspective' ? d.projection : '';
+    if (!style || !projection) return;
+    const next = { ...(window.CAD_STYLE_PROJECTIONS || {}), [style]: projection };
+    window.CAD_STYLE_PROJECTIONS = next;
+    window.dispatchEvent(new CustomEvent('cad-style-projections-changed', { detail: { projections: next } }));
+    vscode.postMessage({ type: 'setCadStyleProjection', style, projection });
+  });
   vscode.postMessage({ type: 'requestApiValue' });
   // ---------- Send feedback: report a bug or request a feature (media/feedback.js, lib/feedback.js) ----------
   const feedbackModal = createModal('feedbackModal', 'Send feedback');
@@ -4914,16 +4993,16 @@
   window.showClankerContextMenu = showContextMenu;
 
   let closeConfirmDialog = null;
-  function showConfirmDialog({ title, body, confirmText = 'Confirm', cancelText = 'Cancel', danger = false, choices = null } = {}) {
+  function showConfirmDialog(options = {}) {
+    if (window.ClankerUi?.dialog?.showConfirmDialog) {
+      return window.ClankerUi.dialog.showConfirmDialog(options);
+    }
+    const { title, body, confirmText = 'Confirm', cancelText = 'Cancel', danger = false, choices = null } = options;
     closeConfirmDialog?.(false);
     return new Promise((resolve) => {
       const priorFocus = document.activeElement;
-      const backdrop = document.createElement('div');
-      backdrop.className = 'clanker-confirm-backdrop';
-      const dialog = document.createElement('div');
+      const dialog = document.createElement('dialog');
       dialog.className = 'clanker-confirm-dialog';
-      dialog.setAttribute('role', 'alertdialog');
-      dialog.setAttribute('aria-modal', 'true');
       const titleId = `clanker-confirm-title-${Date.now()}`;
       const bodyId = `clanker-confirm-body-${Date.now()}`;
       dialog.setAttribute('aria-labelledby', titleId);
@@ -4950,7 +5029,6 @@
       cancelBtn.className = 'clanker-confirm-btn';
       cancelBtn.dataset.action = 'cancel';
       cancelBtn.textContent = cancelText;
-      const focusable = [cancelBtn];
       actions.append(cancelBtn);
 
       let settled = false;
@@ -4958,8 +5036,10 @@
         if (settled) return;
         settled = true;
         closeConfirmDialog = null;
-        document.removeEventListener('keydown', onKeyDown, true);
-        backdrop.remove();
+        if (dialog.open) {
+          try { dialog.close(); } catch {}
+        }
+        dialog.remove();
         if (priorFocus && document.contains(priorFocus)) priorFocus.focus({ preventScroll: true });
         resolve(result);
       };
@@ -4972,7 +5052,6 @@
           btn.dataset.action = String(choice.value);
           btn.textContent = choice.label;
           btn.addEventListener('click', () => finish(choice.value));
-          focusable.push(btn);
           actions.append(btn);
         }
       } else {
@@ -4982,30 +5061,24 @@
         confirmBtn.dataset.action = 'confirm';
         confirmBtn.textContent = confirmText;
         confirmBtn.addEventListener('click', () => finish(true));
-        focusable.push(confirmBtn);
         actions.append(confirmBtn);
       }
       dialog.append(actions);
-      backdrop.append(dialog);
 
-      const onKeyDown = (event) => {
-        if (event.key === 'Escape') {
-          event.preventDefault();
-          event.stopPropagation();
-          event.stopImmediatePropagation();
-          finish(false);
-        } else if (event.key === 'Tab') {
-          event.preventDefault();
-          const idx = focusable.indexOf(document.activeElement);
-          const next = focusable[(idx + (event.shiftKey ? focusable.length - 1 : 1)) % focusable.length];
-          next.focus();
-        }
-      };
       cancelBtn.addEventListener('click', () => finish(false));
-      backdrop.addEventListener('pointerdown', (event) => { if (event.target === backdrop) finish(false); });
+      dialog.addEventListener('cancel', (event) => {
+        event.preventDefault();
+        finish(false);
+      });
+      dialog.addEventListener('pointerdown', (event) => {
+        if (event.target !== dialog) return;
+        const rect = dialog.getBoundingClientRect();
+        const outside = event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom;
+        if (outside) finish(false);
+      });
       closeConfirmDialog = finish;
-      document.addEventListener('keydown', onKeyDown, true);
-      document.body.append(backdrop);
+      document.body.append(dialog);
+      dialog.showModal();
       cancelBtn.focus({ preventScroll: true });
     });
   }
@@ -5564,7 +5637,10 @@
         if (closed || currentVisit !== visit) return;
         render(...gallery.preview(item, reply, close));
       };
-      if (item.kind === 'chip' || !item.file || item.reply || previewCache.has(item.file)) show(item.reply || previewCache.get(item.file));
+      if (item.kind === 'chat' && item.file && isWatchedPreviewExt(item.ext)) {
+        show({ loading: true });
+        void loadPreview(item.file, { fallbackPaths: item.fallbackPaths, fresh: true }).then(show);
+      } else if (item.kind === 'chip' || !item.file || item.reply || previewCache.has(item.file)) show(item.reply || previewCache.get(item.file));
       else {
         show({ loading: true });
         void loadPreview(item.file, { fallbackPaths: item.fallbackPaths }).then(show);
@@ -5733,10 +5809,24 @@
     }
     if (passive && !isImage) {
       const icon = document.createElement('span');
-      icon.className = 'attachment-preview-placeholder';
-      const extension = /\.([^.]+)$/.exec(attachment.name || '')?.[1];
-      icon.textContent = extension?.slice(0, 4).toUpperCase() || 'FILE';
+      const editorIcon = resolveEditorFileIcon(attachment.name || attachment.path || '', { isDir: false });
+      if (editorIcon) {
+        icon.className = 'attachment-preview-placeholder has-editor-icon';
+        icon.innerHTML = editorFileIconHtml(editorIcon);
+      } else {
+        icon.className = 'attachment-preview-placeholder';
+        const extension = /\.([^.]+)$/.exec(attachment.name || '')?.[1];
+        icon.textContent = extension?.slice(0, 4).toUpperCase() || 'FILE';
+      }
       chip.append(icon);
+    } else if (!isImage && !isPdf && !docKind && !passive) {
+      const editorIcon = resolveEditorFileIcon(attachment.name || attachment.path || '', { isDir: false });
+      if (editorIcon) {
+        const icon = document.createElement('span');
+        icon.className = 'attachment-preview-placeholder has-editor-icon';
+        icon.innerHTML = editorFileIconHtml(editorIcon);
+        chip.append(icon);
+      }
     }
     if (!passive && (attachment.name || attachment.uri || attachment.path)) {
       chip._previewAttachment = (close) => {
@@ -6039,6 +6129,13 @@
     const merged = (num && githubRefByNumber.get(num)) ? { ...ref, ...githubRefByNumber.get(num) } : ref;
     ghHoverActiveRef = merged;
     ghHoverAnchorRect = anchorRect;
+    if (!GHV && window.clankerLazy?.ensureGithubView) {
+      void window.clankerLazy.ensureGithubView().then(() => {
+        if (ghHoverActiveRef === merged && ghHoverAnchorRect && ghHoverCard.matches(':popover-open')) {
+          showGhHover(merged, ghHoverAnchorRect, { preservePosition: true });
+        }
+      }).catch(() => {});
+    }
 
     // Quietly fetch full body/comments/labels once per chip if not already hydrated
     if (num && !merged.body && !merged.fetchedAt && !ghHoverFetchedNums.has(num)) {
@@ -6249,6 +6346,16 @@
       ctrl?.hydrateMedia?.();
       return;
     }
+    if (window.clankerLazy?.ensureGithubView) {
+      const loadingNote = document.createElement('div');
+      loadingNote.className = 'ref-inspect-loading';
+      loadingNote.textContent = 'Loading GitHub view…';
+      refInspectModal.body.appendChild(loadingNote);
+      void window.clankerLazy.ensureGithubView().then(() => {
+        if (activeInspectDetail === detail && !refInspectModal.el.hidden) renderRefInspectContent(detail, false, error);
+      }).catch(() => {});
+      return;
+    }
     const fallback = document.createElement('div');
     fallback.className = 'ref-inspect-loading';
     fallback.textContent = detail?.title || `#${detail?.number || ''}`;
@@ -6346,7 +6453,7 @@
     plus.innerHTML = SUGGESTED_PLUS_ICON;
     const icon = document.createElement('span');
     icon.className = 'suggested-file-icon';
-    icon.innerHTML = FILE_ICONS[kind] || FILE_ICONS.doc;
+    icon.innerHTML = fileIconHtmlForPath(file.name || file.relPath || '', { fallbackHtml: FILE_ICONS[kind] || FILE_ICONS.doc });
     const name = document.createElement('span');
     name.className = 'suggested-file-name';
     name.textContent = file.name;
@@ -6643,7 +6750,7 @@
           label: file.slice(slash + 1),
           sub: slash > 0 ? file.slice(0, slash) : '',
           ext,
-          icon: FILE_ICONS[FILE_KIND[ext] || 'doc'],
+          icon: fileIconHtmlForPath(file, { fallbackHtml: FILE_ICONS[FILE_KIND[ext] || 'doc'] }),
           meta: { path: file },
         };
       });
@@ -6662,7 +6769,8 @@
           meta: { council: true },
         });
       }
-      const matchedModels = CM?.matchModels?.(q, availableModels || [])?.slice(0, 5) || [];
+      const allMatches = CM?.matchModels?.(q, availableModels || []) || [];
+      const matchedModels = CM?.limitModelMatches?.(allMatches) || allMatches.slice(0, 5);
       for (const m of matchedModels) {
         modelItems.push({
           kind: 'model',
@@ -8628,25 +8736,6 @@
     body.dataset.fadeTop = body.scrollTop > 4 ? '1' : '0';
     body.dataset.fadeBottom = body.scrollHeight - body.scrollTop - body.clientHeight > 6 ? '1' : '0';
   }
-  const THOUGHT_COPY_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.5"/><path d="M10.5 5.5V3.5A1.5 1.5 0 0 0 9 2H3.5A1.5 1.5 0 0 0 2 3.5V9a1.5 1.5 0 0 0 1.5 1.5h2"/></svg>';
-  function makeThoughtCopyButton(getText) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'thought-copy';
-    btn.title = 'Copy thought';
-    btn.setAttribute('aria-label', 'Copy thought');
-    btn.innerHTML = THOUGHT_COPY_ICON;
-    btn.addEventListener('click', (event) => {
-      event.preventDefault();
-      event.stopPropagation();
-      const text = String(getText() || '').trim();
-      if (!text) return;
-      navigator.clipboard?.writeText(text).catch(() => {});
-      btn.classList.add('is-copied');
-      setTimeout(() => btn.classList.remove('is-copied'), 1200);
-    });
-    return btn;
-  }
   const splitThoughtHeading = (raw) => {
     const text = String(raw || '').replace(/\r\n?/g, '\n').trim();
     if (!text) return { title: '', body: '' };
@@ -8708,8 +8797,7 @@
     const state = { fold, summary, body: null, titleEl, preview, time, text, startedAt, pinned: live };
     const { title, body: bodyText } = syncThoughtHeading(state);
     if (!live && text && !title) preview.textContent = thoughtPreview(text);
-    const copyBtn = makeThoughtCopyButton(() => state.text);
-    summary.append(icon, label, titleEl, preview, copyBtn, time);
+    summary.append(icon, label, titleEl, preview, time);
     const body = document.createElement('div');
     body.className = 'thought-body';
     state.body = body;
@@ -8722,6 +8810,13 @@
       if (bodyText) body.append(document.createTextNode(bodyText));
     }
     fold.append(summary, body);
+    // An open untitled thought has no header row of its own: its text sits beside the icon, so clicking the text folds it.
+    body.addEventListener('click', (event) => {
+      if (!fold.open || event.defaultPrevented || event.button !== 0) return;
+      if (event.target.closest('a, button, .code-block, input, textarea')) return;
+      if (String(window.getSelection?.() || '').trim()) return;
+      summary.click();
+    });
     body.addEventListener('scroll', () => {
       if (liveThought && liveThought.body === body) liveThought.pinned = body.scrollHeight - body.scrollTop - body.clientHeight < 8;
       syncThoughtFade(body);
@@ -12386,6 +12481,7 @@
   const FOLDER_ICON = fileSvg('<path d="M2 4.5A1.5 1.5 0 0 1 3.5 3h2.8l1.3 1.5h4.9A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z"/>');
   const FILE_ICONS = {
     doc: fileSvg('<path d="M9.5 1.75H4.25a1 1 0 0 0-1 1v10.5a1 1 0 0 0 1 1h7.5a1 1 0 0 0 1-1V4.75z"/><path d="M9.5 1.75v3h3M5.5 8.5h5M5.5 11h3.5"/>'),
+    pdf: fileSvg('<path d="M9.5 1.75H4.25a1 1 0 0 0-1 1v10.5a1 1 0 0 0 1 1h7.5a1 1 0 0 0 1-1V4.75z"/><path d="M9.5 1.75v3h3"/><path d="M5.25 11.25V8h1.35a1.1 1.1 0 0 1 0 2.2H5.25M9 11.25V8h.9a1.45 1.45 0 0 1 0 3.25z"/>'),
     code: fileSvg('<path d="M9.5 1.75H4.25a1 1 0 0 0-1 1v10.5a1 1 0 0 0 1 1h7.5a1 1 0 0 0 1-1V4.75z"/><path d="M9.5 1.75v3h3M6.75 8 5.5 9.5l1.25 1.5M9.25 8l1.25 1.5-1.25 1.5"/>'),
     image: fileSvg('<rect x="2.25" y="2.75" width="11.5" height="10.5" rx="1.5"/><circle cx="6" cy="6.5" r="1.1"/><path d="m13.75 10.5-3.5-3.25-6.5 6"/>'),
     audio: fileSvg('<path d="M3 6.25h2.5L9 3.25v9.5l-3.5-3H3z"/><path d="M11.5 5.5a3.5 3.5 0 0 1 0 5M13.25 4a5.5 5.5 0 0 1 0 8"/>'),
@@ -12394,9 +12490,133 @@
     cad: fileSvg('<path d="M8 2.1 13.4 5.2v5.6L8 13.9 2.6 10.8V5.2z"/><path d="M2.6 5.2 8 8.3l5.4-3.1M8 8.3v5.6"/>'),
     folder: FOLDER_ICON,
   };
+
+  // Active VS Code file icon theme (`workbench.iconTheme`), pushed by the extension host (ICON-01).
+  let editorIconTheme = null;
+  const editorIconCache = new Map();
+
+  function applyEditorIconTheme(theme) {
+    editorIconTheme = theme && typeof theme === 'object' && theme.definitions ? theme : null;
+    editorIconCache.clear();
+    let styleEl = document.getElementById('clankerEditorIconThemeCss');
+    if (editorIconTheme && Array.isArray(editorIconTheme.fonts) && editorIconTheme.fonts.length) {
+      if (!styleEl) {
+        styleEl = document.createElement('style');
+        styleEl.id = 'clankerEditorIconThemeCss';
+        document.head.append(styleEl);
+      }
+      styleEl.textContent = editorIconTheme.fonts.map((f) => {
+        const srcs = (f.src || []).map((s) => `url("${String(s.url).replace(/"/g, '%22')}") format("${String(s.format || 'woff').replace(/"/g, '')}")`).join(', ');
+        return `@font-face{font-family:"${f.family}";src:${srcs};font-weight:${f.weight || 'normal'};font-style:${f.style || 'normal'};font-display:swap;}`;
+      }).join('\n');
+    } else if (styleEl) {
+      styleEl.textContent = '';
+    }
+    refreshRenderedEditorFileIcons();
+  }
+
+  function resolveEditorFileIcon(rawPath, { isDir = false } = {}) {
+    if (!editorIconTheme || !rawPath) return null;
+    const clean = String(rawPath).replace(/[\\/]+$/, '');
+    const slash = Math.max(clean.lastIndexOf('/'), clean.lastIndexOf('\\'));
+    const base = (slash >= 0 ? clean.slice(slash + 1) : clean).toLowerCase();
+    if (!base) return null;
+    const cacheKey = `${isDir ? 'd:' : 'f:'}${base}`;
+    if (editorIconCache.has(cacheKey)) return editorIconCache.get(cacheKey);
+
+    let defId = '';
+    if (isDir) {
+      defId = editorIconTheme.folderNames?.[base] || editorIconTheme.defaultFolder || '';
+    } else {
+      defId = editorIconTheme.fileNames?.[base] || '';
+      if (!defId) {
+        let dot = base.indexOf('.');
+        while (dot >= 0 && dot < base.length - 1) {
+          const cand = base.slice(dot + 1);
+          if (editorIconTheme.fileExtensions?.[cand]) { defId = editorIconTheme.fileExtensions[cand]; break; }
+          dot = base.indexOf('.', dot + 1);
+        }
+      }
+      if (!defId && editorIconTheme.languageIds) {
+        let langId = editorIconTheme.fileNameToLang?.[base] || '';
+        if (!langId) {
+          let dot = base.indexOf('.');
+          while (dot >= 0 && dot < base.length - 1) {
+            const cand = base.slice(dot + 1);
+            if (editorIconTheme.extToLang?.[cand]) { langId = editorIconTheme.extToLang[cand]; break; }
+            dot = base.indexOf('.', dot + 1);
+          }
+        }
+        if (langId && editorIconTheme.languageIds[langId]) defId = editorIconTheme.languageIds[langId];
+      }
+    }
+    const resolved = (defId && editorIconTheme.definitions?.[defId]) || null;
+    if (editorIconCache.size > 600) editorIconCache.clear();
+    editorIconCache.set(cacheKey, resolved);
+    return resolved;
+  }
+
+  function editorFileIconHtml(icon) {
+    if (!icon) return '';
+    if (icon.type === 'glyph') {
+      const fam = String(icon.fontFamily || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      const style = `font-family:'${fam}';${icon.color ? `color:${escapeHtml(icon.color)};` : ''}`;
+      return `<i class="editor-file-icon is-glyph" style="${style}" aria-hidden="true">${escapeHtml(icon.char)}</i>`;
+    }
+    if (icon.type === 'image' && icon.src) {
+      const cls = `editor-file-icon is-img${icon.usesCurrentColor ? ' is-monochrome' : ''}`;
+      return `<img class="${cls}" src="${escapeHtml(icon.src)}" alt="" aria-hidden="true" draggable="false">`;
+    }
+    return '';
+  }
+
+  function fileIconHtmlForPath(rawPath, { isDir = false, fallbackHtml = FILE_ICONS.doc } = {}) {
+    const resolved = resolveEditorFileIcon(rawPath, { isDir });
+    return resolved ? editorFileIconHtml(resolved) : fallbackHtml;
+  }
+
+  function refreshRenderedEditorFileIcons() {
+    renderSuggestedFile?.();
+    document.querySelectorAll('.file-badge[data-path]').forEach((badge) => {
+      const p = badge.dataset.path || '';
+      const isDir = badge.dataset.dir === '1';
+      const kind = badge.dataset.kind || 'doc';
+      const fallback = isDir ? FILE_ICONS.folder : (FILE_ICONS[kind] || FILE_ICONS.doc);
+      const html = fileIconHtmlForPath(p, { isDir, fallbackHtml: fallback });
+      const first = badge.firstElementChild;
+      if (first && (first.tagName === 'SVG' || first.tagName === 'svg' || first.classList.contains('editor-file-icon'))) {
+        const tmp = document.createElement('span');
+        tmp.innerHTML = html;
+        if (tmp.firstElementChild) first.replaceWith(tmp.firstElementChild);
+      }
+    });
+    document.querySelectorAll('.tool-file[data-file-name]').forEach((el) => {
+      const fname = el.dataset.fileName || '';
+      const existing = el.querySelector('.tool-file-icon');
+      const resolved = resolveEditorFileIcon(fname, { isDir: false });
+      if (resolved) {
+        const span = existing || document.createElement('span');
+        span.className = 'tool-file-icon';
+        span.innerHTML = editorFileIconHtml(resolved);
+        if (!existing) el.prepend(span);
+      } else if (existing) {
+        existing.remove();
+      }
+    });
+  }
   const CHAT_IMAGE_EXTS = new Set(['png', 'apng', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'avif', 'bmp', 'ico']);
+  const BARE_PREVIEW_EXTS = [
+    ...CHAT_IMAGE_EXTS,
+    'pdf',
+    'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'pages', 'numbers', 'key',
+    'csv', 'tsv',
+    'mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac', 'aiff', 'aif', 'wma',
+    'mp4', 'm4v', 'webm', 'mov', 'ogv', 'mkv', 'avi', 'otio',
+    'stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'blend', 'dxf', 'dwg',
+  ];
   // Which FILE_ICONS glyph an extension gets; anything unlisted is a plain doc.
   const FILE_KIND = Object.fromEntries([
+    ['pdf', 'pdf'],
     ...['js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'astro', 'css', 'scss', 'sass', 'less', 'html', 'htm', 'json', 'jsonc', 'jsonl', 'py', 'ps1', 'psm1', 'psd1', 'sh', 'bash', 'zsh', 'fish', 'bat', 'cmd', 'yml', 'yaml', 'toml', 'rs', 'go', 'c', 'h', 'cpp', 'cc', 'cxx', 'hpp', 'hxx', 'ino', 'java', 'kt', 'kts', 'swift', 'rb', 'php', 'sql', 'xml', 'vue', 'svelte', 'qml', 'qrc', 'ui', 'cmake', 'mk', 'gradle', 'dart', 'zig', 'nim', 'lua', 'r', 'ipynb', 'proto', 'graphql', 'gql', 'prisma', 'tf', 'hcl', 'nix', 'glsl', 'wgsl', 'hlsl', 'cs', 'fs', 'vb', 'ex', 'exs', 'erl', 'hs', 'ml', 'clj', 'scala', 'groovy', 'pl', 'awk', 'sed', 'ini', 'cfg', 'conf', 'service', 'socket', 'timer', 'desktop', 'rules', 'gitignore', 'gitattributes', 'gitmodules', 'editorconfig', 'dockerignore', 'npmrc', 'nvmrc', 'eslintrc', 'prettierrc', 'makefile', 'gnumakefile', 'dockerfile', 'containerfile', 'justfile', 'env'].map((ext) => [ext, 'code']),
     ...[...CHAT_IMAGE_EXTS, 'tif', 'tiff', 'heic', 'psd'].map((ext) => [ext, 'image']),
     ...['wav', 'mp3', 'ogg', 'flac', 'm4a', 'aac', 'opus', 'wma', 'aiff'].map((ext) => [ext, 'audio']),
@@ -12437,7 +12657,7 @@
       : '';
     return `<figure class="chat-image-card is-loading${ext === 'svg' ? ' is-svg' : ''}" data-path="${escapeHtml(file)}" data-label="${escapeHtml(shown)}" data-ext="${escapeHtml(ext)}" data-explicit="${explicit ? '1' : '0'}" aria-busy="true"><div class="chat-image-head"><figcaption class="chat-image-caption" title="${escapeHtml(shown)}">${escapeHtml(shown)}</figcaption><div class="chat-image-actions">${markBtn}<button type="button" class="chat-image-download" title="Download" aria-label="Download ${escapeHtml(shown)}">${DOWNLOAD_ICON}</button><button type="button" class="chat-image-popout" title="Open in VS Code" aria-label="Open ${escapeHtml(shown)} in VS Code">${OPEN_ICON}</button></div></div><button type="button" class="chat-image-stage" aria-label="Preview ${escapeHtml(shown)}"><span class="chat-image-skeleton" aria-hidden="true">${IMAGE_SKEL_ICON}</span></button></figure>`;
   }
-  function fileBadge(ref, label, { explicit = false } = {}) {
+  function fileBadge(ref, label, { explicit = false, bare = false } = {}) {
     if (!ref || /^(https?|mailto|javascript|data):|^#/i.test(String(ref).trim())) return null;
     const hadScheme = /^file:\/\//i.test(String(ref).trim());
     const cleaned = stripFileUri(ref);
@@ -12453,7 +12673,8 @@
       const trimmed = file.replace(/[\\/]+$/, '');
       const base = `${trimmed.split(/[\\/]/).pop() || trimmed}/`;
       const shown = file.replace(/^\/?[a-z]:\//i, '');
-      return `<button type="button" class="file-badge is-folder" data-ext="dir" data-dir="1" data-path="${escapeHtml(file)}" data-line="" title="${escapeHtml(`Open folder: ${shown}`)}">${FILE_ICONS.folder}<span>${escapeHtml(label || base)}</span></button>`;
+      const folderIconHtml = fileIconHtmlForPath(trimmed, { isDir: true, fallbackHtml: FILE_ICONS.folder });
+      return `<button type="button" class="file-badge is-folder" data-ext="dir" data-dir="1" data-path="${escapeHtml(file)}" data-line="" title="${escapeHtml(`Open folder: ${shown}`)}">${folderIconHtml}<span class="file-badge-label">${escapeHtml(label || base)}</span></button>`;
     }
     let ext = '';
     if (ENV_FILE.test(file)) ext = 'env';
@@ -12472,7 +12693,9 @@
     const calendar = ext === 'ics' && !line;
     const kind = FILE_KIND[ext] || 'doc';
     const action = !line && CHAT_IMAGE_EXTS.has(ext) ? 'Preview: ' : ext === 'pdf' ? 'Open in editor: ' : browser ? 'Open in browser: ' : calendar ? 'Open in calendar: ' : '';
-    return `<button type="button" class="file-badge" data-ext="${escapeHtml(ext)}" data-kind="${escapeHtml(kind)}" data-path="${escapeHtml(file)}" data-line="${line}" title="${escapeHtml(action + shown + (line ? `:${line}` : ''))}">${FILE_ICONS[kind]}<span>${escapeHtml(label || base)}${line ? `<small>:${line}</small>` : ''}</span></button>`;
+    const bareAttr = bare ? ' data-bare="1"' : '';
+    const badgeIconHtml = fileIconHtmlForPath(file, { isDir: false, fallbackHtml: FILE_ICONS[kind] });
+    return `<button type="button" class="file-badge" data-ext="${escapeHtml(ext)}" data-kind="${escapeHtml(kind)}" data-path="${escapeHtml(file)}" data-line="${line}"${bareAttr} title="${escapeHtml(action + shown + (line ? `:${line}` : ''))}">${badgeIconHtml}<span class="file-badge-label">${escapeHtml(label || base)}${line ? `<small>:${line}</small>` : ''}</span></button>`;
   }
   function parseFallbackPaths(raw) {
     if (!raw) return [];
@@ -12506,13 +12729,31 @@
       }
       return true;
     });
+    const looksLikeFolderToken = (raw) => {
+      const s = String(raw || '').trim().replace(/^file:\/\//i, '');
+      if (!s || /\s/.test(s) || /^(?:https?|mailto|data):/i.test(s) || s.includes('..')) return false;
+      if (!/[\\/]/.test(s)) return false;
+      if (FILE_REF.test(s) || DOTFILE_RE.test(s) || EXTENSIONLESS_FILE.test(s)) return false;
+      return /^[A-Za-z0-9._~\\/:-]+$/.test(s);
+    };
     const folderFromIntro = (el) => {
       const badges = directBadges(el);
       const dirs = badges.filter((b) => b.dataset.dir === '1' && (b.dataset.path || b.dataset.rawPath));
-      if (!dirs.length) return '';
       const hasFiles = badges.some((b) => b.dataset.dir !== '1');
       const tailText = (el.textContent || '').trim();
-      if (!hasFiles || /:\s*$/.test(tailText)) return dirs.at(-1).dataset.path || dirs.at(-1).dataset.rawPath || '';
+      if (dirs.length && (!hasFiles || /:\s*$/.test(tailText))) {
+        return dirs.at(-1).dataset.path || dirs.at(-1).dataset.rawPath || '';
+      }
+      // Also recognize folder paths written without a trailing slash in inline code (e.g. "Files are in `Projekt/05_Zeichnungen`").
+      if (!hasFiles || /:\s*$/.test(tailText)) {
+        const codes = [...el.querySelectorAll('code')].filter((c) => !c.closest('ul, ol'));
+        for (let i = codes.length - 1; i >= 0; i--) {
+          const text = (codes[i].textContent || '').trim();
+          if (looksLikeFolderToken(text)) return text.replace(/[\\/]+$/, '') + '/';
+        }
+        const plainMatch = /(?:^|[\s(])(?:in|under|folder|directory|dir|aus|unter)\s+([A-Za-z0-9._-]+(?:[\\/][A-Za-z0-9._-]+)+)[\\/]?(?=[\s.:,;)]|$)/i.exec(tailText);
+        if (plainMatch && looksLikeFolderToken(plainMatch[1])) return plainMatch[1].replace(/[\\/]+$/, '') + '/';
+      }
       return '';
     };
     const applyScope = (badge, candidateBases) => {
@@ -12650,7 +12891,7 @@
     }
     const links = [...body.querySelectorAll('.file-badge:not([data-dir])')].filter(badge => !Number(badge.dataset.line)).map(badge => ({
       file: badge.dataset.path, ext: badge.dataset.ext,
-      label: badge.querySelector('span')?.textContent?.trim() || baseName(badge.dataset.path),
+      label: badge.querySelector('.file-badge-label, span:not(.editor-file-icon)')?.textContent?.trim() || baseName(badge.dataset.path),
       fallbackPaths: parseFallbackPaths(badge.dataset.fallbackPaths),
     }));
     for (const item of links.filter(item => CHAT_IMAGE_EXTS.has(item.ext))) push(item);
@@ -12739,7 +12980,7 @@
 
   // Where a link may start after emphasis marks, brackets or quotes (the text is already HTML-escaped when these run).
   const LINK_LEAD = String.raw`(^|[\s(*_~]|&quot;|&#39;|&gt;|&lt;)`;
-  const BARE_IMAGE_REF = new RegExp(`${LINK_LEAD}([\\w.-]+\\.(?:${[...CHAT_IMAGE_EXTS].join('|')}))(?=$|[\\s),;!?*_~]|\\.(?=\\s|$|[*_~])|&(?:quot|#39|gt);)`, 'gi');
+  const BARE_IMAGE_REF = new RegExp(`${LINK_LEAD}([\\w.-]+\\.(?:${BARE_PREVIEW_EXTS.join('|')}))(?=$|[\\s),;!?*_~]|\\.(?=\\s|$|[*_~])|&(?:quot|#39|gt);)`, 'gi');
   const LINK_CHAR = String.raw`(?:(?!&(?:quot|#39|lt|gt);)[^\s<\u0000])`;
   const HOST_PORT = String.raw`(?:localhost|\d{1,3}(?:\.\d{1,3}){3}|\[::1\]):\d{2,5}(?:\/${LINK_CHAR}*)?`;
   const LOCAL_ADDRESS_RE = /^(?:localhost|\d{1,3}(?:\.\d{1,3}){3}):\d{2,5}(?:\/\S*)?$/i;
@@ -12816,7 +13057,7 @@
         const badge = fileBadge(ref);
         return badge ? pre + hold(badge) : whole;
       })
-      .replace(BARE_IMAGE_REF, (_, pre, file) => pre + hold(fileBadge(file)))
+      .replace(BARE_IMAGE_REF, (_, pre, file) => pre + hold(fileBadge(file, undefined, { bare: true })))
       .replace(new RegExp(`${LINK_LEAD}([\\w.-]+\\.ics)(?=$|[\\s),;!?*_~]|\\.(?=\\s|$|[*_~])|&(?:quot|#39|gt);)`, 'gi'), (_, pre, file) => pre + hold(fileBadge(file)))
       .replace(/(^|[\s(])(@(?:selection|problems|diff|terminal|view|council)\b|@(?:wt|lane|project|chat):[^\s<)\u0000.,;!?]+|#[1-9]\d{0,5}\b|\$[a-z0-9][a-z0-9_-]{1,40}\b|@[A-Za-z][A-Za-z0-9._-]{2,44}\b)/gi, (whole, pre, tok) => {
         const low = tok.toLowerCase();
@@ -13179,11 +13420,23 @@
     document.querySelectorAll('.code-block code[data-lang]').forEach(queueCode);
   });
 
+  // Inline Secure Text Transfer: the text goes to the extension host only, which encrypts it and replies with where the file is.
+  const secureSaves = new Map();
+  function requestSecureSave({ recipient, text }) {
+    const id = `st-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => { secureSaves.delete(id); resolve({ ok: false, error: 'No answer from the editor. Try again.' }); }, 20000);
+      secureSaves.set(id, (result) => { clearTimeout(timer); resolve(result); });
+      vscode.postMessage({ type: 'secureTransferSave', id, recipient, text });
+    });
+  }
+
   function buildCodeBlock(lang, code, complete = true, final = false) {
     if (String(lang || '').toLowerCase() === 'clanker-ui' && window.ClankerUiBlocks && typeof window.ClankerUiBlocks.render === 'function') {
       const rendered = window.ClankerUiBlocks.render(code, {
         complete: complete || final,
         openExternal: (url) => vscode.postMessage({ type: 'openUrl', url }),
+        onSecureSave: requestSecureSave,
         onPrefillPrompt: (text) => {
           if (!text || composerEl.classList.contains('is-voice')) return;
           promptInput.value = text;
@@ -15637,6 +15890,7 @@
         case 'answer': return { icon: REPLY_ICON, text: target.label, action: 'answer', run: () => addReplyQuote(target.text, target.source, { kind: target.quoteKind || '', bubble: event.target.closest('.msg') }) };
         case 'answerTool': return { icon: REPLY_ICON, text: target.label, action: 'answer', run: () => answerToolCard({ card: target.card, selection: target.selection, rowLine: target.rowLine, rowPath: target.rowPath }) };
         case 'answerPreview': return { icon: REPLY_ICON, text: target.label, action: 'answer', run: () => answerPreview({ path: target.path, name: target.name, mediaKind: target.mediaKind, ext: target.ext, line: target.line, bubble: event.target.closest('.msg') }) };
+        case 'toggleThought': return { icon: OPEN_ICON, text: target.label, action: 'toggle-thought', run: () => { target.fold.open = !target.fold.open; } };
         case 'markupImage': return { icon: MARKUP_ICON, text: target.label, action: 'markup-image', run: () => openChatImageMarkup(target.path, target.labelText) };
         case 'openFile': return { icon: OPEN_ICON, text: target.label, action: 'open', run: () => vscode.postMessage({ type: 'openFile', path: target.path, line: target.line, ...fbOpt }) };
         case 'editFile': return { icon: MARKUP_ICON, text: target.label, action: 'edit', run: () => vscode.postMessage({ type: 'openFile', path: target.path, line: target.line, edit: true, ...fbOpt }) };
@@ -16837,6 +17091,7 @@
     return cut;
   }
   function stableCut(text, from) {
+    if (window.ClankerUi?.markdown?.stableCut) return window.ClankerUi.markdown.stableCut(text, from);
     let cut = from;
     let start = from;
     let pos = from;
@@ -17025,6 +17280,29 @@
     grid?._resizeTiles?.();
   }
 
+  function syncResolvedFileBadges(bubble, filePath, reply) {
+    const body = bubble?.querySelector?.('.msg-body');
+    if (!body || !filePath) return;
+    const key = normImageKey(filePath);
+    const notFound = reply?.error === 'File not found';
+    for (const badge of [...body.querySelectorAll('.file-badge')]) {
+      if (normImageKey(badge.dataset.path) !== key) continue;
+      if (notFound && badge.dataset.bare === '1') {
+        const label = badge.querySelector('.file-badge-label, span:not(.editor-file-icon)')?.textContent || badge.dataset.rawPath || baseName(filePath);
+        badge.replaceWith(document.createTextNode(label));
+        continue;
+      }
+      if (reply && !reply.error && (reply.relativePath || reply.path)) {
+        const shown = reply.relativePath || String(reply.path).replace(/^\/?[a-z]:\//i, '');
+        const ext = (badge.dataset.ext || '').toLowerCase();
+        const line = badge.dataset.line || '';
+        const action = !line && CHAT_IMAGE_EXTS.has(ext) ? 'Preview: ' : ext === 'pdf' ? 'Open in editor: ' : /^html?$/.test(ext) && !line ? 'Open in browser: ' : ext === 'ics' && !line ? 'Open in calendar: ' : '';
+        badge.title = action + shown + (line ? `:${line}` : '');
+        if (reply.path) badge.dataset.path = reply.path;
+      }
+    }
+  }
+
   function hydrateSingleChatImage(card) {
     if (!card || !card.isConnected || card.dataset.hydrated) return;
     card.dataset.hydrated = '1';
@@ -17039,6 +17317,8 @@
         const tmp = document.createElement('div');
         tmp.innerHTML = chatImageCardHtml({ file: next.file, ext: next.ext, label: next.label, explicit: false });
         const nextCard = tmp.firstElementChild;
+        if (next.bare) nextCard.dataset.bare = '1';
+        if (next.fallbackPaths?.length) nextCard.dataset.fallbackPaths = JSON.stringify(next.fallbackPaths);
         grid.append(nextCard);
         observeChatImage(nextCard);
         syncChatImageMoreButton(gallery);
@@ -17046,9 +17326,11 @@
     };
     void loadPreview(file, {
       fallbackPaths: parseFallbackPaths(card.dataset.fallbackPaths),
+      bare: card.dataset.bare === '1',
       onImageSize: ({ width, height }) => setChatImageSize(card, width, height),
     }).then(async (reply) => {
       if (!card.isConnected) return;
+      syncResolvedFileBadges(bubble, file, reply);
       if (!reply || reply.error || !reply.uri) {
         card.classList.remove('is-loading');
         card.removeAttribute('aria-busy');
@@ -17453,7 +17735,9 @@
       : liveCadBadgeLabel(current?.ext || entry.model?.ext || '', entry.engine);
     entry.badgeEl.textContent = badgeText;
     const title = current?.name
-      || (entry.engine === 'blender' ? 'Building 3D scene…' : 'Building CAD model…');
+      || (entry.error && activeTab === 'none'
+        ? (entry.errorTitle || (entry.engine === 'blender' ? '3D scene preview failed' : '3D model preview failed'))
+        : (entry.engine === 'blender' ? 'Building 3D scene…' : 'Building CAD model…'));
     entry.titleEl.textContent = title;
     entry.titleEl.title = current?.filePath || title;
     if (entry.revision > 0) {
@@ -17468,20 +17752,28 @@
       entry.tab3dBtn.setAttribute('aria-pressed', String(activeTab === '3d'));
       entry.tabRenderBtn.setAttribute('aria-pressed', String(activeTab === 'render'));
     }
-    const targetPath = current?.filePath || entry.model?.filePath || entry.render?.filePath || '';
+    const targetPath = current?.filePath || entry.model?.filePath || entry.render?.filePath || entry.lastFailedUpdate?.filePath || '';
     const canExpand = Boolean((activeTab === '3d' && entry.model?.reply) || (activeTab === 'render' && (entry.render?.uri || entry.render?.reply?.uri)));
     if (entry.stageBtn) entry.stageBtn.hidden = !(entry.model?.filePath);
     entry.expandBtn.hidden = !canExpand;
     entry.openBtn.hidden = !targetPath;
+    const showError = Boolean(entry.error && activeTab === 'none');
     entry.card.classList.toggle('is-busy', Boolean(entry.busy && !entry.settled));
     entry.card.classList.toggle('has-content', activeTab !== 'none');
-    entry.card.classList.toggle('is-error', Boolean(entry.error && activeTab === 'none'));
+    entry.card.classList.toggle('is-error', showError);
     entry.pillEl.hidden = !entry.busy || entry.settled;
     if (entry.busy && !entry.settled) {
       entry.statusEl.textContent = entry.stepLabel || 'Modeling…';
     }
     entry.stageEl.setAttribute('aria-busy', String(Boolean(entry.busy && !entry.settled)));
-    entry.canvasEl.hidden = activeTab !== 'none';
+    entry.canvasEl.hidden = activeTab !== 'none' || showError;
+    if (entry.errorEl) {
+      entry.errorEl.hidden = !showError;
+      if (showError) {
+        entry.errorMsgEl.textContent = entry.errorText || 'Could not load 3D scene preview. Check the build output or open the file directly.';
+        if (entry.retryBtn) entry.retryBtn.hidden = !entry.lastFailedUpdate;
+      }
+    }
     entry.viewportWrapEl.hidden = activeTab !== '3d';
     entry.renderWrapEl.hidden = activeTab !== 'render';
     if (activeTab === '3d') entry.viewport?.resize?.();
@@ -17531,6 +17823,12 @@
             </svg>
           </div>
         </div>
+        <div class="live-cad-error" role="alert" hidden>
+          <p class="live-cad-error-msg"></p>
+          <div class="live-cad-error-actions">
+            <button type="button" class="live-cad-retry-btn" data-action="retry" hidden>Retry preview</button>
+          </div>
+        </div>
         <div class="live-cad-viewport-wrap" hidden></div>
         <div class="live-cad-render-wrap" hidden>
           <button type="button" class="live-cad-render-btn" aria-label="Inspect rendered preview">
@@ -17556,6 +17854,9 @@
       busy: true,
       settled: false,
       error: false,
+      errorTitle: '',
+      errorText: '',
+      lastFailedUpdate: null,
       revision: 0,
       loadSeq: 0,
       stepStartedAt: Date.now(),
@@ -17576,6 +17877,9 @@
       collapseBtn: card.querySelector('[data-action="collapse"]'),
       stageEl: card.querySelector('.live-cad-stage'),
       canvasEl: card.querySelector('.live-cad-canvas'),
+      errorEl: card.querySelector('.live-cad-error'),
+      errorMsgEl: card.querySelector('.live-cad-error-msg'),
+      retryBtn: card.querySelector('[data-action="retry"]'),
       viewportWrapEl: card.querySelector('.live-cad-viewport-wrap'),
       renderWrapEl: card.querySelector('.live-cad-render-wrap'),
       renderBtnEl: card.querySelector('.live-cad-render-btn'),
@@ -17614,8 +17918,17 @@
       });
     });
     entry.openBtn.addEventListener('click', () => {
-      const target = (entry.viewMode === 'render' ? entry.render?.filePath : entry.model?.filePath) || entry.model?.filePath || entry.render?.filePath;
+      const target = (entry.viewMode === 'render' ? entry.render?.filePath : entry.model?.filePath) || entry.model?.filePath || entry.render?.filePath || entry.lastFailedUpdate?.filePath;
       if (target) vscode.postMessage({ type: 'openFile', path: target });
+    });
+    entry.retryBtn?.addEventListener('click', () => {
+      const failed = entry.lastFailedUpdate;
+      if (!failed) return;
+      entry.error = false;
+      entry.errorTitle = '';
+      entry.errorText = '';
+      if (failed.kind === 'image') void mountLiveCadRender(entry, failed);
+      else void mountLiveCadModel(entry, failed);
     });
     entry.expandBtn.addEventListener('click', () => {
       if (entry.viewMode === 'render' && entry.render) {
@@ -17656,6 +17969,8 @@
       entry.busy = true;
       entry.settled = false;
       entry.error = false;
+      entry.errorTitle = '';
+      entry.errorText = '';
       entry.stepStartedAt = Date.now();
       entry.timeEl.textContent = '';
       syncLiveCadHeader(entry);
@@ -17674,19 +17989,44 @@
       }
     } else if (message.error && !entry.model && !entry.render) {
       entry.error = true;
+      entry.errorTitle = entry.engine === 'blender' ? 'Blender build failed' : '3D build failed';
+      entry.errorText = message.errorText || 'The 3D build command exited with an error. Check the tool output above.';
       entry.stepLabel = 'Build failed';
     }
     syncLiveCadHeader(entry);
   }
   async function mountLiveCadModel(entry, update) {
-    if (!window.cadViewer?.createViewport || !update.filePath) return;
+    if (!window.cadViewer?.createViewport && window.clankerLazy?.ensureCadViewer) {
+      try { await window.clankerLazy.ensureCadViewer(); } catch { /* handled below */ }
+    }
+    if (!window.cadViewer?.createViewport || !update.filePath) {
+      entry.busy = false;
+      entry.error = true;
+      entry.errorTitle = '3D viewer unavailable';
+      entry.errorText = 'The interactive 3D viewer could not be initialized for this file.';
+      syncLiveCadHeader(entry);
+      return;
+    }
     const seq = ++entry.loadSeq;
     const prevCamera = entry.viewport && entry.model?.filePath === update.filePath
       ? entry.viewport.getCamera?.()
       : null;
+    entry.busy = true;
+    entry.error = false;
+    entry.stepLabel = String(update.ext || '').toLowerCase() === 'blend' ? 'Converting .blend to 3D preview…' : 'Loading 3D preview…';
+    syncLiveCadHeader(entry);
+    ensureLiveCadTimer();
     const reply = await loadPreview(update.filePath, { fresh: true });
     if (!entry.card.isConnected || seq !== entry.loadSeq) return;
-    if (!reply || reply.error || !reply.uri) return;
+    if (!reply || reply.error || !reply.uri) {
+      entry.busy = false;
+      entry.error = true;
+      entry.lastFailedUpdate = update;
+      entry.errorTitle = update.name ? `Could not preview ${update.name}` : '3D scene preview failed';
+      entry.errorText = reply?.error || 'Could not convert or load the 3D scene for interactive preview.';
+      syncLiveCadHeader(entry);
+      return;
+    }
 
     const ext = update.ext || reply.convertedFormat || '';
     const name = update.name || reply.name || baseName(update.filePath) || 'Model';
@@ -17709,6 +18049,9 @@
     entry.viewportWrapEl.replaceChildren(nextViewport.element);
     entry.viewport = nextViewport;
     try { prevViewport?.dispose?.(); } catch {}
+    entry.busy = false;
+    entry.error = false;
+    entry.lastFailedUpdate = null;
     entry.model = { filePath, name, ext, size: reply.size || update.size, mtimeMs: update.mtimeMs, reply };
     if (!entry.userLockedMode || !entry.render) entry.viewMode = '3d';
     syncLiveCadHeader(entry);
@@ -17720,12 +18063,27 @@
     let reply = null;
     if (!uri && update.filePath) {
       const seq = ++entry.loadSeq;
+      entry.busy = true;
+      entry.error = false;
+      entry.stepLabel = 'Loading render preview…';
+      syncLiveCadHeader(entry);
       reply = await loadPreview(update.filePath, { fresh: true });
       if (!entry.card.isConnected || seq !== entry.loadSeq) return;
-      if (!reply || reply.error || !reply.uri) return;
+      if (!reply || reply.error || !reply.uri) {
+        entry.busy = false;
+        entry.error = true;
+        entry.lastFailedUpdate = update;
+        entry.errorTitle = update.name ? `Could not preview ${update.name}` : 'Render preview failed';
+        entry.errorText = reply?.error || 'Could not load the rendered image preview.';
+        syncLiveCadHeader(entry);
+        return;
+      }
       uri = reply.uri;
     }
     if (!uri || !entry.card.isConnected) return;
+    entry.busy = false;
+    entry.error = false;
+    entry.lastFailedUpdate = null;
     entry.renderImgEl.classList.remove('is-revealing');
     void entry.renderImgEl.offsetWidth;
     entry.renderImgEl.src = uri;
@@ -17808,8 +18166,8 @@
       const key = normImageKey(file);
       if (!key || seen.has(key) || hasResolvedLiveImageGen(bubble, file)) continue;
       seen.add(key);
-      const label = badge.querySelector('span')?.textContent?.trim() || baseName(file);
-      autoCandidates.push({ file, ext, label, fallbackPaths: parseFallbackPaths(badge.dataset.fallbackPaths) });
+      const label = badge.querySelector('.file-badge-label, span:not(.editor-file-icon)')?.textContent?.trim() || baseName(file);
+      autoCandidates.push({ file, ext, label, bare: badge.dataset.bare === '1', fallbackPaths: parseFallbackPaths(badge.dataset.fallbackPaths) });
     }
 
     const totalAutoSig = autoCandidates.map((item) => item.file).join('\n') + '|' + explicitOverflow.length;
@@ -17841,6 +18199,7 @@
           const tmp = document.createElement('div');
           tmp.innerHTML = chatImageCardHtml({ file: item.file, ext: item.ext, label: item.label, explicit: false });
           const card = tmp.firstElementChild;
+          if (item.bare) card.dataset.bare = '1';
           if (item.fallbackPaths?.length) card.dataset.fallbackPaths = JSON.stringify(item.fallbackPaths);
           grid.append(card);
           observeChatImage(card);
@@ -18038,13 +18397,16 @@
       if (shelf?._overflow?.length && list) {
         const next = shelf._overflow.shift();
         const nextCard = window.inlineMedia.buildCard(next);
+        if (next.bare) nextCard.dataset.bare = '1';
+        if (next.fallbackPaths?.length) nextCard.dataset.fallbackPaths = JSON.stringify(next.fallbackPaths);
         list.append(nextCard);
         observeChatMedia(nextCard);
         syncChatMediaMoreButton(shelf);
       }
     };
-    void loadPreview(file, { fallbackPaths: parseFallbackPaths(card.dataset.fallbackPaths) }).then((reply) => {
+    void loadPreview(file, { fallbackPaths: parseFallbackPaths(card.dataset.fallbackPaths), bare: card.dataset.bare === '1' }).then((reply) => {
       if (!card.isConnected) return;
+      syncResolvedFileBadges(bubble, file, reply);
       if (reply && !reply.error && reply.uri && claimPreviewDedup(bubble, card, reply)) {
         if (shelf) (shelf._dedupedPaths ||= new Set()).add(normImageKey(file));
         card.remove();
@@ -18104,8 +18466,8 @@
       const key = normImageKey(file);
       if (!key || seen.has(key)) continue;
       seen.add(key);
-      const label = badge.querySelector('span')?.textContent?.trim() || baseName(file);
-      candidates.push({ file, ext, label, kind, fallbackPaths: parseFallbackPaths(badge.dataset.fallbackPaths) });
+      const label = badge.querySelector('.file-badge-label, span:not(.editor-file-icon)')?.textContent?.trim() || baseName(file);
+      candidates.push({ file, ext, label, kind, bare: badge.dataset.bare === '1', fallbackPaths: parseFallbackPaths(badge.dataset.fallbackPaths) });
     }
     const sig = candidates.map((item) => item.file).join('\n');
     let shelf = bubble.querySelector('.attachment-tile-shelf > .chat-media-shelf');
@@ -18132,6 +18494,7 @@
       if (slots > 0) {
         slots -= 1;
         const card = window.inlineMedia.buildCard(item);
+        if (item.bare) card.dataset.bare = '1';
         if (item.fallbackPaths?.length) card.dataset.fallbackPaths = JSON.stringify(item.fallbackPaths);
         list.append(card);
         observeChatMedia(card);
@@ -18790,12 +19153,42 @@
     }
     window.dispatchEvent(new CustomEvent('clanker-svg-preview', { detail: update }));
   }
+  const isWatchedPreviewExt = ext => ext === 'pdf' || (ext !== 'svg' && CHAT_IMAGE_EXTS.has(ext));
+  const documentPreviewRefreshes = new Map();
+  async function refreshDocumentPreview(file) {
+    for (const [key, reply] of previewCache) if (reply.path === file) previewCache.delete(key);
+    const cards = [...transcriptEl.querySelectorAll('.chat-image-card.is-ready, .chat-media-card[data-ext="pdf"].is-ready')]
+      .filter(card => card._preview?.path === file);
+    if (!cards.length) return;
+    const ticket = {};
+    documentPreviewRefreshes.set(file, ticket);
+    try {
+      const reply = await loadPreview(file, { fresh: true, imageSize: cards.some(card => card.classList.contains('chat-image-card')) });
+      if (documentPreviewRefreshes.get(file) !== ticket || reply.error || !reply.uri) return;
+      for (const card of cards) {
+        if (!card.isConnected || card._preview.uri === reply.uri) continue;
+        if (reply.kind === 'pdf') {
+          window.inlineMedia.hydrateCard(card, reply, mediaHooks(card, reply));
+        } else {
+          const image = card.querySelector('.chat-image-stage img');
+          if (!image) continue;
+          card._preview = reply;
+          if (reply.width && reply.height) setChatImageSize(card, reply.width, reply.height);
+          setPreviewImageSource(image, reply);
+        }
+      }
+    } finally {
+      if (documentPreviewRefreshes.get(file) === ticket) documentPreviewRefreshes.delete(file);
+    }
+  }
   function loadPreview(file, opts = false) {
     const officeLayout = typeof opts === 'object' ? Boolean(opts?.officeLayout) : Boolean(opts);
     const transcodeAudio = typeof opts === 'object' ? Boolean(opts?.transcodeAudio) : false;
     const fresh = typeof opts === 'object' ? Boolean(opts?.fresh) : false;
     const fallbackPaths = typeof opts === 'object' && Array.isArray(opts?.fallbackPaths) ? opts.fallbackPaths.filter((v) => typeof v === 'string' && v) : [];
-    if (!officeLayout && !transcodeAudio && !fresh && previewCache.has(file)) return Promise.resolve(previewCache.get(file));
+    const cached = previewCache.get(file);
+    const watched = cached && (cached.kind === 'pdf' || (cached.kind === 'image' && cached.mime !== 'image/svg+xml'));
+    if (!officeLayout && !transcodeAudio && !fresh && cached && !watched) return Promise.resolve(cached);
     return new Promise((resolve) => {
       const chatId = currentChatId;
       const requestId = `peek-${++previewSeq}`;
@@ -18808,14 +19201,14 @@
         onImageSize,
         finish(reply) {
           clearTimeout(timer);
-          if (!reply.error && !officeLayout && (reply.mime !== 'image/svg+xml' || chatId === currentChatId)) {
+          if (!reply.error && !officeLayout && chatId === currentChatId) {
             previewCache.set(file, reply);
             if (previewCache.size > 20) previewCache.delete(previewCache.keys().next().value);
           }
           resolve(reply);
         },
       });
-      vscode.postMessage({ type: 'previewFile', path: file, requestId, ...(onImageSize ? { imageSize: true } : {}), ...(fallbackPaths.length ? { fallbackPaths } : {}), ...(officeLayout ? { officeLayout: true } : {}), ...(transcodeAudio ? { transcodeAudio: true } : {}) });
+      vscode.postMessage({ type: 'previewFile', path: file, requestId, ...(onImageSize || opts?.imageSize ? { imageSize: true } : {}), ...(fallbackPaths.length ? { fallbackPaths } : {}), ...(opts?.bare ? { bare: true } : {}), ...(officeLayout ? { officeLayout: true } : {}), ...(transcodeAudio ? { transcodeAudio: true } : {}) });
     });
   }
   const blenderRenderWaiting = new Map();
@@ -19152,12 +19545,14 @@
     return tvFrame({ left: [tvLabel(plural(parsed.items.length, 'item'))], content: list, copy, wrap: true, expand: big ? null : expand });
   }
 
+  const TODO_CHECK_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.85 8.15l2.1 2.1 4.4-4.7"/></svg>';
+  const TODO_ACTIVE_SVG = '<svg class="todo-step-active" viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle class="todo-step-halo" cx="8" cy="8" r="5.15" fill="currentColor"/><circle class="todo-step-ring" cx="8" cy="8" r="5.9" stroke="currentColor" stroke-width="1.55"/><circle class="todo-step-core" cx="8" cy="8" r="2.65" fill="currentColor"/></svg>';
+  const TODO_PENDING_SVG = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="8" cy="8" r="5.9" stroke="currentColor" stroke-width="1.55" stroke-dasharray="2.45 2.2" stroke-linecap="round"/></svg>';
+
   function viewChecklist(text) {
     const lines = String(text || '').split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
     if (!lines.length) return null;
-    const list = document.createElement('ul');
-    list.className = 'todo-steps';
-    lines.forEach((raw) => {
+    const parsed = lines.map((raw) => {
       let state = 'pending';
       let title = raw;
       if (/^(?:✓|✔|☑|\[x\]|-\s*\[x\])\s*/i.test(raw)) {
@@ -19170,18 +19565,55 @@
         state = 'pending';
         title = raw.replace(/^(?:○|◯|☐|\[ \]|-\s*\[ \])\s*/, '');
       }
+      return { state, title: title || raw };
+    });
+    const doneCount = parsed.filter((entry) => entry.state === 'done').length;
+    const total = parsed.length;
+    const pct = total ? Math.round((doneCount / total) * 100) : 0;
+
+    const wrap = document.createElement('div');
+    wrap.className = `todo-checklist${doneCount === total ? ' is-complete' : ''}`;
+
+    const head = document.createElement('div');
+    head.className = 'todo-head';
+    const headTitle = document.createElement('span');
+    headTitle.className = 'todo-head-title';
+    headTitle.textContent = 'Tasks';
+    const headCount = document.createElement('span');
+    headCount.className = 'todo-head-count';
+    headCount.textContent = `${doneCount} / ${total}`;
+    const bar = document.createElement('span');
+    bar.className = 'todo-head-bar';
+    bar.setAttribute('role', 'progressbar');
+    bar.setAttribute('aria-label', 'Task progress');
+    bar.setAttribute('aria-valuenow', String(doneCount));
+    bar.setAttribute('aria-valuemin', '0');
+    bar.setAttribute('aria-valuemax', String(total));
+    const fill = document.createElement('span');
+    fill.className = 'todo-head-bar-fill';
+    fill.style.width = `${pct}%`;
+    bar.append(fill);
+    head.append(headTitle, headCount, bar);
+
+    const list = document.createElement('ul');
+    list.className = 'todo-steps';
+    parsed.forEach(({ state, title }) => {
       const item = document.createElement('li');
       item.className = `todo-step is-${state}`;
-      const dot = document.createElement('span');
-      dot.className = 'todo-step-dot';
-      dot.setAttribute('aria-hidden', 'true');
+      const ico = document.createElement('span');
+      ico.className = 'todo-step-ico';
+      ico.setAttribute('aria-hidden', 'true');
+      if (state === 'done') ico.innerHTML = TODO_CHECK_SVG;
+      else if (state === 'active') ico.innerHTML = TODO_ACTIVE_SVG;
+      else ico.innerHTML = TODO_PENDING_SVG;
       const label = document.createElement('span');
       label.className = 'todo-step-text';
-      label.textContent = title || raw;
-      item.append(dot, label);
+      label.textContent = title;
+      item.append(ico, label);
       list.append(item);
     });
-    return list;
+    wrap.append(head, list);
+    return wrap;
   }
 
   // The view for one card, or null to leave its plain text. `big` is the expanded copy in the viewer.
@@ -19704,7 +20136,15 @@
       label.classList.add('is-path');
       const file = document.createElement('span');
       file.className = 'tool-file';
-      file.textContent = path[2];
+      file.dataset.fileName = path[2];
+      const editorIcon = resolveEditorFileIcon(path[2], { isDir: false });
+      if (editorIcon) {
+        const ico = document.createElement('span');
+        ico.className = 'tool-file-icon';
+        ico.innerHTML = editorFileIconHtml(editorIcon);
+        file.append(ico);
+      }
+      file.append(document.createTextNode(path[2]));
       const dir = document.createElement('span');
       dir.className = 'tool-dir';
       dir.textContent = (path[1] || '').replace(/[\\/]$/, '');
@@ -23083,7 +23523,22 @@
         window.cadViewer?.setProgramOrientations?.(window.CAD_PROGRAM_ORIENTATIONS);
         window.dispatchEvent(new CustomEvent('cad-program-orientations-changed', { detail: { orientations: window.CAD_PROGRAM_ORIENTATIONS } }));
         break;
+      case 'cadStyleProjections':
+        window.CAD_STYLE_PROJECTIONS = message.projections && typeof message.projections === 'object' ? message.projections : {};
+        window.cadViewer?.setStyleProjections?.(window.CAD_STYLE_PROJECTIONS);
+        window.dispatchEvent(new CustomEvent('cad-style-projections-changed', { detail: { projections: window.CAD_STYLE_PROJECTIONS } }));
+        break;
+      case 'vscodeCommandAudit': {
+        const e = message.entry || {};
+        if (e.id) {
+          const status = e.ok ? `ok · ${e.durationMs || 0}ms` : (e.error || 'refused');
+          const argsTxt = e.argsSummary ? ` ${e.argsSummary}` : '';
+          appendNotice(`VS Code command: ${e.id}${argsTxt} (${e.agent || 'agent'} · ${status})`, null, { kind: e.ok ? 'info' : 'warn' });
+        }
+        break;
+      }
       case 'editorTheme': editorTheme = message.theme; void applyEditorTheme().catch(() => {}); break;
+      case 'editorFileIconTheme': applyEditorIconTheme(message.theme); break;
       // A chat switch has started: the old thread goes, shimmering placeholders stand in until chatLoaded renders the new one.
       case 'chatLoading': {
         closeWorktreePopover();
@@ -23111,7 +23566,7 @@
         if (message.type === 'chatSynced' && message.chat?.id !== currentChatId) break;
         isChatSwitching = false;
         if (message.chat?.id !== currentChatId) {
-          for (const [file, reply] of previewCache) if (reply.mime === 'image/svg+xml') previewCache.delete(file);
+          previewCache.clear();
           Object.values(startWaits).forEach(clearStartWait);
           refreshStartWait();
           resetVoiceCorrections(); lastVoiceDraft = null; voiceSource = ''; dismissedVoiceTerms.clear();
@@ -23187,6 +23642,7 @@
         break;
       }
       case 'svgPreviewChanged': refreshSvgPreview(message); break;
+      case 'documentPreviewChanged': void refreshDocumentPreview(message.path); break;
       case 'startWaiting': {
         if (isChatSwitching || (message.chatId && message.chatId !== currentChatId)) break;
         showStartWait(message);
@@ -23871,6 +24327,7 @@
       case 'hotkeyProbeHit': chatSettings.hotkeyProbeHit?.(message); break;
       case 'hotkeyProbeEnded': chatSettings.hotkeyProbeEnded?.(message); break;
       case 'toolPrefs': TOOL_PREFS.openFailed = message.openFailed === true; break;
+      case 'secureTransferResult': { const done = secureSaves.get(message.id); secureSaves.delete(message.id); done?.({ ok: message.ok === true, file: message.file, error: message.error }); break; }
       case 'detailLevel': applyDetailLevel(message.level, { persist: false }); break;
       case 'statusWording':
         statusWordingMode = normalizeStatusWording(message.mode);

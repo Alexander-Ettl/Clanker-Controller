@@ -180,6 +180,14 @@ Any block or `group` can also declare up to 4 `"actions"` buttons (`{ "label", "
 }
 ```
 
+### 8. `secure` — Secure Text Transfer box (top level only)
+
+Shows an inline box where the user pastes a recipient's `age1…` public key and some private text. Clanker encrypts it on the user's machine and saves only the ciphertext to `~/Clanker Secure Transfer/`. The text never enters the chat or your context, and you cannot read it. Use it whenever the user needs to hand someone a token, password or note securely. Never ask for the secret in chat instead. Optional: `"recipient"` (a public key you know), `"note"` (one short line). It takes no actions and cannot sit inside a `group`.
+
+```clanker-ui
+{ "type": "secure" }
+```
+
 ## Safe Math Expression Syntax (`plot` & `calc`)
 
 Expressions are parsed by a strict recursive-descent AST evaluator (no `eval`).

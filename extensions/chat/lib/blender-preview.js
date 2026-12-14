@@ -396,7 +396,13 @@ function normalizeRenderOptions(filePath, opts = {}) {
   const fovDeg = Number.isFinite(Number(cam.fovDeg))
     ? Math.max(5, Math.min(120, Math.round(Number(cam.fovDeg) * 100) / 100))
     : null;
-  const viewportCam = relEye && relTarget && fovDeg ? { relEye, relTarget, up: up || [0, 0, 1], fovDeg } : null;
+  const projection = cam.projection === 'isometric' ? 'isometric' : 'perspective';
+  const orthoScale = Number.isFinite(Number(cam.orthoScale)) && Number(cam.orthoScale) > 0
+    ? Math.max(0.05, Math.min(100, Math.round(Number(cam.orthoScale) * 10000) / 10000))
+    : null;
+  const viewportCam = relEye && relTarget && fovDeg
+    ? { relEye, relTarget, up: up || [0, 0, 1], fovDeg, projection, ...(orthoScale ? { orthoScale } : {}) }
+    : null;
   return { ext, isBlend, style, quality, width, height, samples, azimuthDeg, elevationDeg, zoom, margin, lens, viewportCam };
 }
 
@@ -530,10 +536,14 @@ else:
                 (x_axis.z, y_axis.z, z_axis.z, eye.z),
                 (0.0, 0.0, 0.0, 1.0),
             ))
-            cam_obj.data.type = "PERSP"
-            cam_obj.data.sensor_fit = "VERTICAL"
-            cam_obj.data.sensor_height = 24.0
-            cam_obj.data.angle_y = math.radians(float(vcam["fovDeg"]))
+            if vcam.get("projection") == "isometric" and float(vcam.get("orthoScale") or 0) > 0:
+                cam_obj.data.type = "ORTHO"
+                cam_obj.data.ortho_scale = float(vcam["orthoScale"]) * r_norm
+            else:
+                cam_obj.data.type = "PERSP"
+                cam_obj.data.sensor_fit = "VERTICAL"
+                cam_obj.data.sensor_height = 24.0
+                cam_obj.data.angle_y = math.radians(float(vcam["fovDeg"]))
             cam_obj.data.clip_start = max(1e-4, r_norm * 0.005)
             cam_obj.data.clip_end = max(100.0, (eye - target).length + r_norm * 40.0)
             cam_obj.data.dof.use_dof = False

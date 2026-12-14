@@ -142,6 +142,43 @@ test('detectUiIntent enforces strict false-positive guardrails (0 false positive
   }
 });
 
+test('detectUiIntent matches two-way comparisons that name criteria, and quantity what-ifs, in English and German', () => {
+  const positives = [
+    ['Compare Claude Opus and GPT-6 for coding: price, context window, speed', 'compare'],
+    ['Vergleiche Claude und Codex nach Preis und Geschwindigkeit', 'compare'],
+    ['Postgres vs MySQL: features and performance', 'compare'],
+    ['Wie viel kostet das pro Monat bei 10M Tokens am Tag? Rechner', 'calc'],
+    ['how much would it cost per month at 10M tokens a day with Sonnet?', 'calc'],
+    ['Berechne die monatlichen Kosten bei 200 Anfragen', 'calc'],
+  ];
+  for (const [prompt, blockType] of positives) {
+    const res = detectUiIntent(prompt);
+    assert.equal(res.matched, true, `expected a match for "${prompt}": ${JSON.stringify(res)}`);
+    assert.equal(res.blockType, blockType, `wrong block for "${prompt}": ${JSON.stringify(res)}`);
+  }
+});
+
+test('the broader comparison and what-if rules keep plain-text prompts plain', () => {
+  const negatives = [
+    'compare these two files',
+    'compare the two branches on price',
+    'Postgres vs MySQL',
+    'What is 15% of 240?',
+    'Ich brauche einen Rechner mit 8GB RAM',
+    'compare foo.js and bar.js for speed',
+    'Fix the pricing bug in the checkout',
+    'how much does this repo weigh',
+    'Why is my laptop slow vs yesterday',
+    'compare the performance of these two functions in my code',
+    'explain the difference between let and const',
+    'Wie viel kostet ein Kaffee?',
+  ];
+  for (const prompt of negatives) {
+    const res = detectUiIntent(prompt);
+    assert.equal(res.matched, false, `false positive for "${prompt}": ${JSON.stringify(res)}`);
+  }
+});
+
 test('detectUiIntent marks borderline prompts as ambiguous without falsely matching', () => {
   const ambiguousCases = [
     ['help me decide between Postgres, SQLite, and DuckDB', 'compare'],

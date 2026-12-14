@@ -312,3 +312,82 @@ test('a worker waits for connectivity and retries after a network drop, logging 
   assert.match(log, /clanker_notice.*waiting for Wi-Fi or internet connection/);
   assert.match(log, /Connection restored/);
 });
+
+test('nested ANTIGRAVITY_* and CLAUDECODE session vars are stripped while preserving ANTIGRAVITY_NO_CHIME', async () => {
+  const { stripNestedAgentEnv, prepareCliEnv } = require('../lib/cli-env.js');
+  const { run: execRun } = require('../lib/loop-exec.js');
+  const cleaned = prepareCliEnv({
+    PATH: process.env.PATH,
+    ANTIGRAVITY_LS_ADDRESS: 'localhost:33155',
+    ANTIGRAVITY_CSRF_TOKEN: 'csrf-parent',
+    ANTIGRAVITY_CONVERSATION_ID: 'conv-parent',
+    ANTIGRAVITY_AGENT: '1',
+    ANTIGRAVITY_APP_DATA_DIR: '/tmp/parent-agy',
+    ANTIGRAVITY_NO_CHIME: '1',
+    CLAUDECODE: '1',
+    CLAUDE_CODE_ENTRYPOINT: 'cli',
+    CODEX_THREAD_ID: 'thr-123',
+  });
+  assert.equal(cleaned.ANTIGRAVITY_LS_ADDRESS, undefined);
+  assert.equal(cleaned.ANTIGRAVITY_CSRF_TOKEN, undefined);
+  assert.equal(cleaned.ANTIGRAVITY_CONVERSATION_ID, undefined);
+  assert.equal(cleaned.ANTIGRAVITY_AGENT, undefined);
+  assert.equal(cleaned.ANTIGRAVITY_APP_DATA_DIR, undefined);
+  assert.equal(cleaned.ANTIGRAVITY_NO_CHIME, '1');
+  assert.equal(cleaned.CLAUDECODE, undefined);
+  assert.equal(cleaned.CLAUDE_CODE_ENTRYPOINT, undefined);
+  assert.equal(cleaned.CODEX_THREAD_ID, undefined);
+  assert.equal(stripNestedAgentEnv({ ANTIGRAVITY_LS_VERSION: '1.5.30', KEEP_ME: 'ok' }).KEEP_ME, 'ok');
+
+  // Verify loop-exec.run genuinely strips inherited parent session vars and deletes undefined overrides.
+  const probe = await execRun(process.execPath, ['-e', 'console.log(JSON.stringify({ ls: process.env.ANTIGRAVITY_LS_ADDRESS || null, chime: process.env.ANTIGRAVITY_NO_CHIME || null, claude: process.env.CLAUDECODE || null, force: process.env.AGY_CLI_FORCE_FILE_TOKEN_STORAGE || null }))'], {
+    cwd: tmp(),
+    baseEnv: {
+      PATH: process.env.PATH,
+      ANTIGRAVITY_LS_ADDRESS: 'localhost:9999',
+      ANTIGRAVITY_NO_CHIME: '1',
+      CLAUDECODE: '1',
+      AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1',
+    },
+    env: { AGY_CLI_FORCE_FILE_TOKEN_STORAGE: undefined },
+  });
+  assert.equal(probe.code, 0);
+  const seen = JSON.parse(probe.output.trim());
+  assert.deepEqual(seen, { ls: null, chime: '1', claude: null, force: null });
+});
+
+test('published accountEnvs propagate active isolated accounts to standalone workers and shield cross-vendor calls', () => {
+  const home = tmp();
+  const realHome = tmp();
+  const geminiHome = path.join(tmp(), 'gemini-accounts', 'a8e8702d4', 'home');
+  const codexHome = path.join(tmp(), 'codex-accounts', 'c1234', 'codex-home');
+  fs.mkdirSync(geminiHome, { recursive: true });
+  fs.mkdirSync(codexHome, { recursive: true });
+
+  agent.publish({
+    models: CATALOG,
+    home,
+    defaultHome: realHome,
+    accountEnvs: {
+      gemini: { HOME: geminiHome, USERPROFILE: geminiHome, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1', SECRET_TOKEN: 'must-be-dropped' },
+      codex: { CODEX_HOME: codexHome },
+    },
+  });
+
+  const bridge = JSON.parse(fs.readFileSync(path.join(home, 'agent-bridge.json'), 'utf8'));
+  assert.equal(bridge.accountEnvs.gemini.SECRET_TOKEN, undefined, 'only whitelisted account env keys are written');
+  assert.equal(bridge.accountEnvs.gemini.HOME, geminiHome);
+  assert.equal(bridge.defaultHome, realHome);
+
+  // Caller is Claude/Codex (real HOME) spawning Gemini -> gets Clanker's active isolated Gemini home.
+  const forGemini = agent.resolveWorkerAccountEnv('gemini', home, { HOME: realHome });
+  assert.equal(forGemini.HOME, geminiHome);
+  assert.equal(forGemini.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, '1');
+
+  // Caller is isolated Gemini spawning Codex -> restores real HOME, clears AGY flag, applies CODEX_HOME.
+  const forCodex = agent.resolveWorkerAccountEnv('codex', home, { HOME: geminiHome, AGY_CLI_FORCE_FILE_TOKEN_STORAGE: '1' });
+  assert.equal(forCodex.HOME, realHome);
+  assert.equal(forCodex.AGY_CLI_FORCE_FILE_TOKEN_STORAGE, undefined);
+  assert.equal('AGY_CLI_FORCE_FILE_TOKEN_STORAGE' in forCodex, true);
+  assert.equal(forCodex.CODEX_HOME, codexHome);
+});

@@ -75,6 +75,10 @@ const RE_CALC_DOMAIN = /\b(?:loan|mortgage|compound\s+interest|savings|retiremen
 const RE_CALC_ACTION = /\b(?:build|make|create|give\s+me|show|open|erstelle|baue|mach(?:e)?(?:\s+mir)?|gib\s+mir|zeige)\b[^.?!]{0,45}\b(?:calculator|estimator|kalkulator)\b/i;
 const RE_CALC_SLIDERS = /\b(?:with\s+(?:interactive\s+)?sliders?\b[^.?!]{0,50}\b(?:calculate|compute|estimate|explore|adjust|tweak|change|rate|term|payment|spend|cost)|(?:mortgage|compound\s+interest|loan|savings|roi|runway|pricing)\b[^.?!]{0,40}\bsliders?|(?:rechner|kalkulator)\s+mit\s+schieberegler(?:n)?|schieberegler(?:n)?\s+(?:für|zum)\s+(?:berechnen|simulieren|anpassen|kosten|zins|kredit|budget))\b/i;
 const RE_CALC_DE_COMPOUND = /\b(?:zins(?:eszins)?|kredit|hypotheken?|tilgungs?|brutto[- ]?netto[- ]?|kosten|budget|steuer|gehalts?|spar|rendite|bmi[- ]?|stromkosten|taschen|formel|preis|laufzeit|währungs?|einheiten|prozent|miet|leasing|kfz[- ]?|kalorien|trinkgeld|umsatz|gewinn|margen?)[- ]?rechner\b/i;
+// "How much would X cost per month at 10M tokens a day?" is a what-if with numbers in it: sliders beat a single sentence.
+const RE_CALC_HOWMUCH_EN = /\b(?:how\s+much\s+(?:would|will|does|do|is|are)\b[^.?!]{0,80}\b(?:cost|spend|pay|save|earn|come\s+to)\b[^.?!]{0,70}\b(?:per|a|each|every)\s+(?:day|week|month|year)|(?:monthly|yearly|annual|daily)\s+(?:cost|spend|payment|savings|total)\s+(?:if|when|for|at|with))\b/i;
+const RE_CALC_HOWMUCH_DE = /\b(?:wie\s+viel|was)\s+(?:kostet|kosten|würde|würden|zahle|zahlt|spare|spart)\b[^.?!]{0,90}\b(?:pro|im|je|am|jeden)\s+(?:tag|woche|monat|jahr)\b/i;
+const RE_CALC_BERECHNE = /\b(?:berechne|kalkuliere|calculate|estimate)\b[^.?!]{0,60}\b(?:monatlich\w*|jährlich\w*|monthly|yearly|annual)\b[^.?!]{0,40}\b(?:kosten|ausgaben|rate|zahlung|cost|spend|payment|savings)\b/i;
 const RE_CALC_DE_ACTION_RECHNER = /\b(?:erstelle|baue|mach(?:e)?(?:\s+mir)?|gib\s+mir|zeige(?:\s+mir)?)\b[^.?!]{0,40}\brechner\b/i;
 
 // 3. chart: bar, line, area, pie/donut charts & data visualizations
@@ -90,6 +94,12 @@ const RE_COMPARE_VS = /\b(?:compare|vergleiche)\b[^.?!]{1,90}\b(?:vs\.?|versus)\
 const RE_COMPARE_LIST_EN = /\bcompare\s+[\w.+#-]+(?:\s*,\s*[\w.+#-]+)+\s*,?\s*(?:and|&)\s+[\w.+#-]+/i;
 const RE_COMPARE_LIST_DE = /\bvergleiche\s+[\wäöüß.+#-]+(?:\s*,\s*[\wäöüß.+#-]+)+\s+(?:und|&)\s+[\wäöüß.+#-]+/i;
 const RE_COMPARE_TABLE_DE = /\bvergleiche\b[^.?!]{1,80}\b(?:in\s+einer\s+tabelle|als\s+tabelle|gegenüber)\b/i;
+
+// Two-way comparisons ("compare A and B on price and speed", "A vs B: features") only count when the prompt also names
+// what to compare, so "compare these two files" or "A vs B" in a code question stay plain text.
+const RE_COMPARE_TWO_WAY = /\b(?:compare|contrast|vergleiche|gegenüberstellung\s+(?:von|der))\s+(?:[\wäöüß.+#-]+\s+){1,5}?(?:and|with|to|against|&|und|mit|vs\.?|versus|gegen)\s+[\wäöüß.+#-]+/i;
+const RE_COMPARE_VS_PLAIN = /\b[\wäöüß.+#-]+\s+(?:vs\.?|versus|gegen)\s+[\wäöüß.+#-]+/i;
+const RE_COMPARE_CRITERIA = /\b(?:price|prices|pricing|cost|costs|speed|latency|features?|performance|quality|context(?:\s+window)?|limits?|pros?|cons?|specs?|benchmarks?|accuracy|preis|preise|kosten|geschwindigkeit|leistung|funktionen|merkmale|vor-?\s*und\s*nachteile)\b/i;
 
 // 5. metric: KPI cards, dashboard metrics, scorecards, sparkline summaries
 const RE_METRIC_EXPLICIT = /\b(?:kpi\s+(?:cards?|dashboard|summary|overview|tiles?|metrics?|scorecard)|dashboard\s+(?:metrics?|cards?|kpis?|scorecard|summary)|metric\s+(?:cards?|tiles?|grid|summary)|sparkline\s+(?:summary|cards?|metrics?|kpis?)|health\s+scorecard|release\s+health\s+(?:cards?|metrics?|dashboard)|kpi[- ]?(?:karten|dashboard|übersicht|kacheln|kennzahlen)|kennzahlen[- ]?(?:karten|dashboard|übersicht|kacheln|scorecard)|metrik[- ]?(?:karten|übersicht)|sparkline[- ]?(?:übersicht|karten))\b/i;
@@ -247,6 +257,8 @@ function detectUiIntent(prompt) {
     push('calc', 0.89, 'calculator_action_request');
   } else if (!dePcRechner && RE_CALC_DE_ACTION_RECHNER.test(own)) {
     push('calc', 0.88, 'german_calculator_request');
+  } else if (/\d/.test(own) && (RE_CALC_HOWMUCH_EN.test(own) || RE_CALC_HOWMUCH_DE.test(own) || RE_CALC_BERECHNE.test(own))) {
+    push('calc', 0.86, 'quantity_what_if');
   }
 
   // 4. chart (bar, line, area, pie/donut charts & data visualizations)
@@ -267,6 +279,8 @@ function detectUiIntent(prompt) {
     push('compare', 0.9, 'compare_vs');
   } else if (RE_COMPARE_LIST_EN.test(own) || RE_COMPARE_LIST_DE.test(own) || RE_COMPARE_TABLE_DE.test(own)) {
     push('compare', 0.89, 'compare_multiple_options');
+  } else if ((RE_COMPARE_TWO_WAY.test(own) || RE_COMPARE_VS_PLAIN.test(own)) && RE_COMPARE_CRITERIA.test(own)) {
+    push('compare', 0.87, 'two_way_comparison_with_criteria');
   }
 
   // 6. metric (KPI cards, dashboard metrics, scorecards, sparkline summaries)

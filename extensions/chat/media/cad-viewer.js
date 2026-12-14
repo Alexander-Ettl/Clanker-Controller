@@ -20,6 +20,8 @@
     xray: cadSvg('<path d="M8 2.2 13.2 5v6L8 13.8 2.8 11V5z" stroke-dasharray="2 1.5"/><path d="M8 2.2v11.6M2.8 5 8 7.8 13.2 5" opacity="0.55"/>'),
     wireframe: cadSvg('<path d="M8 2.2 13.2 5v6L8 13.8 2.8 11V5z"/><path d="M2.8 5 8 7.8 13.2 5M8 7.8v6"/>'),
     hairline: cadSvg('<path d="M8 2.2 13.2 5v6L8 13.8 2.8 11V5z" fill="currentColor" fill-opacity="0.08" stroke-width="1.25"/><path d="M2.8 5 8 7.8 13.2 5M8 7.8v6" stroke-width="1.05"/>'),
+    isometric: cadSvg('<path d="M8 2.2 13 5v6l-5 2.8L3 11V5z"/><path d="M3 5 8 7.8 13 5M8 7.8v6" opacity="0.7"/>'),
+    perspective: cadSvg('<path d="M4.2 3.2h7.6l1.8 9.6H2.4z"/><path d="M5.6 3.2 4.6 12.8M10.4 3.2l1 9.6M3.4 7.8h9.2" opacity="0.65"/>'),
     cartoon: cadSvg('<path d="M8 2.2 13.2 5v6L8 13.8 2.8 11V5z" fill="currentColor" fill-opacity="0.08" stroke-width="2.15"/><path d="M2.8 5 8 7.8 13.2 5M8 7.8v6" stroke-width="1.0"/>'),
     orbit: cadSvg('<ellipse cx="8" cy="8" rx="6" ry="2.6" transform="rotate(-24 8 8)"/><circle cx="8" cy="8" r="1.6" fill="currentColor" stroke="none"/><path d="M12.2 4.8 13.5 6l-1.5.7"/>'),
     brush: cadSvg('<path d="M11.8 2.4a1.5 1.5 0 0 1 2.1 2.1l-6 6-2.8.7.7-2.8z"/><path d="M5.4 10.9c-1.4.2-2.2 1-2.4 2.4 1.6.2 2.9-.3 3.4-1.5"/>'),
@@ -218,6 +220,17 @@
     return m;
   }
 
+  function orthographic(halfW, halfH, near, far) {
+    const nf = 1 / (near - far);
+    const m = new Float32Array(16);
+    m[0] = 1 / Math.max(1e-6, halfW);
+    m[5] = 1 / Math.max(1e-6, halfH);
+    m[10] = 2 * nf;
+    m[14] = (far + near) * nf;
+    m[15] = 1;
+    return m;
+  }
+
   function lookAt(eye, target, up) {
     const z = norm3(sub3(eye, target));
     const x = norm3(cross3(up, z));
@@ -237,6 +250,13 @@
   const defaultUpAxis = () => normUpAxis(window.CAD_UP_AXIS);
   const autoOrientEnabled = () => window.CAD_AUTO_ORIENT !== false;
   const programOrientationsMap = () => (window.CAD_PROGRAM_ORIENTATIONS && typeof window.CAD_PROGRAM_ORIENTATIONS === 'object' ? window.CAD_PROGRAM_ORIENTATIONS : {});
+  const normProjection = (p) => (p === 'isometric' || p === 'ortho' ? 'isometric' : p === 'perspective' || p === 'persp' ? 'perspective' : null);
+  const defaultProjectionForStyle = (style) => (isLineMode(style) ? 'isometric' : 'perspective');
+  const styleProjectionsMap = () => (window.CAD_STYLE_PROJECTIONS && typeof window.CAD_STYLE_PROJECTIONS === 'object' ? window.CAD_STYLE_PROJECTIONS : {});
+  const savedProjectionForStyle = (style) => {
+    const key = String(style || '').toLowerCase();
+    return normProjection(styleProjectionsMap()[key]) || defaultProjectionForStyle(key);
+  };
   const FALLBACK_PROGRAM_PRESET_CHOICES = [
     ['blender', 'Blender', 'z'],
     ['solidcraft', 'SolidCraft', 'z'],
@@ -514,23 +534,24 @@
     const frame = state.frame;
     const upAxis = normUpAxis(state.upAxis);
     const R = Math.max(1e-4, frame?.radius || scene.bounds.radius);
-    const isHairline = isLineMode(state.renderMode);
+    const projection = normProjection(state.projection) || savedProjectionForStyle(state.renderMode);
+    const isOrtho = projection === 'isometric';
     const zoom = Math.max(0.1, state.zoom);
     const baseFov = (34 * Math.PI) / 180;
-    const hairFov = (6 * Math.PI) / 180;
     const fullW = tile ? tile.fullW : cssW;
     const fullH = tile ? tile.fullH : cssH;
     const aspect = Math.max(0.2, fullW / Math.max(1, fullH));
     const fitAspect = aspect < 1 ? 1 / aspect : 1;
     const useCustomDist = Number.isFinite(frame?.customDist) && frame.customDist > 0;
-    const fov = isHairline
-      ? (useCustomDist ? hairFov : 2 * Math.atan(Math.tan(hairFov / 2) / zoom))
-      : baseFov;
-    const dist = useCustomDist
-      ? frame.customDist / zoom
-      : isHairline
-        ? R * 3.38 * fitAspect * (Math.tan(baseFov / 2) / Math.tan(hairFov / 2))
-        : (R * 3.38 * fitAspect) / zoom;
+    const fov = baseFov;
+    const depthPad = Math.max(R * 6, frame?.halfDepth ? frame.halfDepth * 3 : 0);
+    const orthoHalfH = isOrtho
+      ? Math.max(1e-4, ((useCustomDist ? frame.customDist : R * 3.38 * fitAspect) * Math.tan(baseFov / 2)) / zoom)
+      : 0;
+    const orthoHalfW = orthoHalfH * aspect;
+    const dist = isOrtho
+      ? Math.max(R * 8, depthPad * 1.5)
+      : (useCustomDist ? frame.customDist / zoom : (R * 3.38 * fitAspect) / zoom);
     const cosY = Math.cos(state.yaw), sinY = Math.sin(state.yaw);
     const cosP = Math.cos(state.pitch), sinP = Math.sin(state.pitch);
     const dirD = [sinY * cosP, -cosY * cosP, sinP];
@@ -539,7 +560,9 @@
     const baseEye = [baseTarget[0] + dir[0] * dist, baseTarget[1] + dir[1] * dist, baseTarget[2] + dir[2] * dist];
     const worldUp = displayToModel(Math.abs(dirD[2]) > 0.995 ? [-sinY, cosY, 0] : [0, 0, 1], upAxis);
     const basis = lookAt(baseEye, baseTarget, worldUp);
-    const worldPerPx = (2 * dist * Math.tan(fov / 2)) / Math.max(1, fullH);
+    const worldPerPx = isOrtho
+      ? (2 * orthoHalfH) / Math.max(1, fullH)
+      : (2 * dist * Math.tan(fov / 2)) / Math.max(1, fullH);
     const target = [
       baseTarget[0] - basis.right[0] * state.panX * worldPerPx + basis.up[0] * state.panY * worldPerPx,
       baseTarget[1] - basis.right[1] * state.panX * worldPerPx + basis.up[1] * state.panY * worldPerPx,
@@ -547,10 +570,9 @@
     ];
     const eye = [target[0] + dir[0] * dist, target[1] + dir[1] * dist, target[2] + dir[2] * dist];
     const view = lookAt(eye, target, worldUp);
-    const depthPad = Math.max(R * 6, frame?.halfDepth ? frame.halfDepth * 3 : 0);
     const near = Math.max(R * 0.005, dist - depthPad);
     const far = dist + Math.max(R * 12, depthPad * 2);
-    const proj = perspective(fov, aspect, near, far);
+    const proj = isOrtho ? orthographic(orthoHalfW, orthoHalfH, near, far) : perspective(fov, aspect, near, far);
     if (tile) {
       const nx0 = (tile.x / tile.fullW) * 2 - 1;
       const nx1 = ((tile.x + tile.w) / tile.fullW) * 2 - 1;
@@ -561,12 +583,17 @@
       const sy = 2 / Math.max(1e-6, ny1 - ny0);
       const ty = -(ny1 + ny0) / Math.max(1e-6, ny1 - ny0);
       proj[0] *= sx;
-      proj[8] = proj[8] * sx + tx * proj[11];
       proj[5] *= sy;
-      proj[9] = proj[9] * sy + ty * proj[11];
+      if (isOrtho) {
+        proj[12] = proj[12] * sx + tx;
+        proj[13] = proj[13] * sy + ty;
+      } else {
+        proj[8] = proj[8] * sx + tx * proj[11];
+        proj[9] = proj[9] * sy + ty * proj[11];
+      }
     }
     const vp = mul4(proj, view.mat);
-    return { eye, target, dist, fov, aspect, near, far, view: view.mat, proj, vp, right: view.right, up: view.up, forward: view.forward, worldPerPx };
+    return { eye, target, dist, fov, aspect, near, far, isOrtho, projection, orthoHalfW, orthoHalfH, view: view.mat, proj, vp, right: view.right, up: view.up, forward: view.forward, worldPerPx };
   }
 
   function projectToScreen(pt, cam, cssW, cssH) {
@@ -583,6 +610,16 @@
   function screenRay(cam, lx, ly, cssW, cssH) {
     const ndcX = (lx / cssW) * 2 - 1;
     const ndcY = 1 - (ly / cssH) * 2;
+    if (cam.isOrtho) {
+      return {
+        origin: [
+          cam.eye[0] + cam.right[0] * ndcX * cam.orthoHalfW + cam.up[0] * ndcY * cam.orthoHalfH,
+          cam.eye[1] + cam.right[1] * ndcX * cam.orthoHalfW + cam.up[1] * ndcY * cam.orthoHalfH,
+          cam.eye[2] + cam.right[2] * ndcX * cam.orthoHalfW + cam.up[2] * ndcY * cam.orthoHalfH,
+        ],
+        dir: cam.forward,
+      };
+    }
     const tanHalf = Math.tan(cam.fov / 2);
     const dir = norm3([
       cam.forward[0] + cam.right[0] * ndcX * tanHalf * cam.aspect + cam.up[0] * ndcY * tanHalf,
@@ -921,22 +958,22 @@
       c0[1] + R[1] * midU + U[1] * midV + F[1] * midW,
       c0[2] + R[2] * midU + U[2] * midV + F[2] * midW,
     ];
-    const isHairline = isLineMode(state.renderMode);
-    const fov = isHairline ? (6 * Math.PI) / 180 : (34 * Math.PI) / 180;
+    const isOrtho = (normProjection(state.projection) || savedProjectionForStyle(state.renderMode)) === 'isometric';
+    const fov = (34 * Math.PI) / 180;
     const tanHalf = Math.tan(fov / 2);
     const aspect = Math.max(0.2, cssW / Math.max(1, cssH));
     const safeMargin = Math.max(0, Math.min(0.45, Number.isFinite(margin) ? margin : 0.08));
     const fill = Math.max(0.1, 1 - 2 * safeMargin);
     const halfDepth = Math.max(1e-4, (maxW - minW) / 2);
 
-    let reqDist = halfDepth * 1.15;
+    let reqDist = isOrtho ? 0 : halfDepth * 1.15;
     forEachVisiblePt((px, py, pz) => {
       const dx = px - center[0], dy = py - center[1], dz = pz - center[2];
       const u = Math.abs(dx * R[0] + dy * R[1] + dz * R[2]);
       const v = Math.abs(dx * U[0] + dy * U[1] + dz * U[2]);
       const w = dx * F[0] + dy * F[1] + dz * F[2];
-      const du = w + u / (fill * tanHalf * aspect);
-      const dv = w + v / (fill * tanHalf);
+      const du = (isOrtho ? 0 : w) + u / (fill * tanHalf * aspect);
+      const dv = (isOrtho ? 0 : w) + v / (fill * tanHalf);
       if (du > reqDist) reqDist = du;
       if (dv > reqDist) reqDist = dv;
     });
@@ -6392,13 +6429,15 @@
     root.addEventListener('pointerdown', () => { activeKeyboardViewport = root; }, true);
     root.addEventListener('focusin', () => { activeKeyboardViewport = root; });
 
+    const initRenderMode = typeof initialCamera?.renderMode === 'string' && initialCamera.renderMode ? initialCamera.renderMode : 'studio';
     const state = {
       yaw: Number.isFinite(initialCamera?.yaw) ? initialCamera.yaw : PRESET_VIEWS.iso.yaw,
       pitch: Number.isFinite(initialCamera?.pitch) ? initialCamera.pitch : PRESET_VIEWS.iso.pitch,
       zoom: Number.isFinite(initialCamera?.zoom) && initialCamera.zoom > 0 ? initialCamera.zoom : 1,
       panX: Number.isFinite(initialCamera?.panX) ? initialCamera.panX : 0,
       panY: Number.isFinite(initialCamera?.panY) ? initialCamera.panY : 0,
-      renderMode: typeof initialCamera?.renderMode === 'string' && initialCamera.renderMode ? initialCamera.renderMode : 'studio',
+      renderMode: initRenderMode,
+      projection: normProjection(initialCamera?.projection) || savedProjectionForStyle(initRenderMode),
       upAxis: initialCamera?.upAxis ? normUpAxis(initialCamera.upAxis) : defaultUpAxis(),
       orientation: { source: 'global-default', program: null, reason: '', confidence: 0 },
       userOrbited: false,
@@ -7013,21 +7052,51 @@
       }
       if (cfg) {
         cfg.setAttribute('aria-pressed', String(state.panel === 'settings'));
-        const tip = `Viewer settings — ${MODE_LABELS[state.renderMode] || 'Studio'} · ${state.upAxis.toUpperCase()} up`;
+        const projLabel = state.projection === 'isometric' ? 'Isometric' : 'Perspective';
+        const tip = `Viewer settings — ${MODE_LABELS[state.renderMode] || 'Studio'} · ${projLabel} · ${state.upAxis.toUpperCase()} up`;
         cfg.title = tip; cfg.setAttribute('aria-label', tip);
       }
       if (viewBtns.renderMode) {
         const b = viewBtns.renderMode;
-        const tip = `Shading: ${MODE_LABELS[state.renderMode]} (click to cycle Studio / Clay / X-Ray / Wireframe / Hairline)`;
+        const tip = `Shading: ${MODE_LABELS[state.renderMode]} (click to cycle Studio / Clay / X-Ray / Wireframe / Hairline / Cartoon)`;
         b.innerHTML = CAD_ICONS[state.renderMode];
+        b.title = tip;
+        b.setAttribute('aria-label', tip);
+      }
+      if (viewBtns.projection) {
+        const b = viewBtns.projection;
+        const isIso = state.projection === 'isometric';
+        const tip = isIso
+          ? `Projection: Isometric (${MODE_LABELS[state.renderMode] || 'Studio'}) — click for Perspective`
+          : `Projection: Perspective (${MODE_LABELS[state.renderMode] || 'Studio'}) — click for Isometric`;
+        b.innerHTML = isIso ? CAD_ICONS.isometric : CAD_ICONS.perspective;
+        b.setAttribute('aria-pressed', String(isIso));
+        b.dataset.projection = state.projection;
         b.title = tip;
         b.setAttribute('aria-label', tip);
       }
     };
 
+    const activeProjectionStyleKey = () => (state.panel === 'blender' ? `blender:${state.blender.style}` : state.renderMode);
+
+    const setProjection = (proj, { persist = true, styleKey = null } = {}) => {
+      const next = normProjection(proj);
+      if (!next) return;
+      const key = String(styleKey || activeProjectionStyleKey()).toLowerCase();
+      state.projection = next;
+      if (persist && key) {
+        window.CAD_STYLE_PROJECTIONS = { ...styleProjectionsMap(), [key]: next };
+        window.dispatchEvent(new CustomEvent('cad-style-projection-save', { detail: { style: key, projection: next } }));
+      }
+      syncViewButtons();
+      if (state.panel === 'settings' || state.panel === 'blender') buildToolDrawer();
+      schedule();
+    };
+
     const setRenderMode = (mode) => {
       if (!RENDER_MODES.includes(mode)) return;
       state.renderMode = mode;
+      state.projection = savedProjectionForStyle(mode);
       syncViewButtons();
       if (state.panel === 'settings') buildToolDrawer();
       schedule();
@@ -7390,6 +7459,8 @@
         elevationDeg: (state.pitch * 180) / Math.PI,
         zoom: state.zoom,
         upAxis: state.upAxis,
+        projection: state.projection,
+        ...(cam.isOrtho ? { orthoScale: (2 * Math.max(cam.orthoHalfW, cam.orthoHalfH)) / rNorm } : {}),
         lens: 110,
         fovDeg: (cam.fov * 180) / Math.PI,
         relEye: [
@@ -7485,7 +7556,10 @@
         for (const [id, label] of styles) {
           const b = drawerPill(label, `${label} studio lighting`, () => {
             state.blender.style = id;
+            state.projection = savedProjectionForStyle(`blender:${id}`);
+            syncViewButtons();
             buildToolDrawer();
+            schedule();
             toolDrawer.querySelector(`[data-blender-style="${id}"]`)?.focus();
           });
           b.dataset.blenderStyle = id;
@@ -7493,6 +7567,25 @@
           styleGrid.append(b);
         }
         toolDrawer.append(styleGrid);
+        toolDrawer.append(el('div', 'cad-drawer-label', 'Projection'));
+        const blProjGrid = el('div', 'cad-drawer-pills');
+        blProjGrid.setAttribute('role', 'group');
+        blProjGrid.setAttribute('aria-label', 'Blender camera projection');
+        const blProjKey = `blender:${state.blender.style}`;
+        const blActiveProj = normProjection(styleProjectionsMap()[blProjKey]) || state.projection;
+        for (const [id, label, tip] of [
+          ['isometric', 'Isometric', 'Parallel orthographic camera (no perspective distortion)'],
+          ['perspective', 'Perspective', 'Natural 3D perspective camera'],
+        ]) {
+          const b = drawerPill(label, tip, () => {
+            setProjection(id, { styleKey: blProjKey });
+            toolDrawer.querySelector(`[data-projection="${id}"]`)?.focus();
+          });
+          b.dataset.projection = id;
+          b.setAttribute('aria-pressed', String(blActiveProj === id));
+          blProjGrid.append(b);
+        }
+        toolDrawer.append(blProjGrid);
         toolDrawer.append(el('div', 'cad-drawer-label', 'Quality'));
         const qGrid = el('div', 'cad-drawer-pills');
         qGrid.setAttribute('role', 'group');
@@ -7570,6 +7663,29 @@
           modeGrid.append(b);
         }
         toolDrawer.append(modeGrid);
+
+        const projHead = el('div', 'cad-drawer-row');
+        projHead.append(el('div', 'cad-drawer-label', 'Projection'));
+        const projBadge = el('span', 'cad-orient-badge', MODE_LABELS[state.renderMode] || 'Studio');
+        projBadge.title = `Remembered per rendering style (${MODE_LABELS[state.renderMode] || state.renderMode})`;
+        projHead.append(projBadge);
+        toolDrawer.append(projHead);
+        const projGrid = el('div', 'cad-drawer-pills');
+        projGrid.setAttribute('role', 'group');
+        projGrid.setAttribute('aria-label', 'Projection');
+        for (const [id, label, tip] of [
+          ['isometric', 'Isometric', 'Parallel orthographic projection (remembered for this style)'],
+          ['perspective', 'Perspective', '3D perspective projection (remembered for this style)'],
+        ]) {
+          const b = drawerPill(label, tip, () => {
+            setProjection(id, { styleKey: state.renderMode });
+            toolDrawer.querySelector(`[data-projection="${id}"]`)?.focus();
+          });
+          b.dataset.projection = id;
+          b.setAttribute('aria-pressed', String(state.projection === id));
+          projGrid.append(b);
+        }
+        toolDrawer.append(projGrid);
 
         const axisHead = el('div', 'cad-drawer-row');
         axisHead.append(el('div', 'cad-drawer-label', 'Height axis (up)'));
@@ -7978,7 +8094,15 @@
         });
         modeBtn.dataset.action = 'render-mode';
         viewBtns.renderMode = modeBtn;
-        hudRight.append(modeBtn);
+
+        const projBtn = hudBtn(state.projection === 'isometric' ? CAD_ICONS.isometric : CAD_ICONS.perspective, 'Projection', () => {
+          setProjection(state.projection === 'isometric' ? 'perspective' : 'isometric', { styleKey: state.renderMode });
+        });
+        projBtn.dataset.action = 'projection';
+        viewBtns.projection = projBtn;
+        const styleSeg = el('div', 'cad-hud-group cad-hud-seg');
+        styleSeg.append(modeBtn, projBtn);
+        hudRight.append(styleSeg);
 
         const toolSeg = el('div', 'cad-hud-group cad-hud-seg');
         for (const [id, tip] of [
@@ -9306,8 +9430,19 @@
       panX: state.panX,
       panY: state.panY,
       renderMode: state.renderMode,
+      projection: state.projection,
       upAxis: state.upAxis,
     });
+    const syncStyleProjections = () => {
+      if (!scene || scene.mode !== '3d') return;
+      const next = savedProjectionForStyle(activeProjectionStyleKey());
+      if (state.projection !== next) {
+        state.projection = next;
+        syncViewButtons();
+        schedule();
+      }
+      if (state.panel === 'settings' || state.panel === 'blender') buildToolDrawer();
+    };
     const syncProgramOrientations = () => {
       if (!scene || scene.mode !== '3d') return;
       const prog = state.orientation?.program || scene.sourceProgram;
@@ -9329,7 +9464,7 @@
     const api = {
       element: root, ready, captureView, metadata, dispose, isDisposed: () => disposed,
       pickReviewPoint, clearReviewPoint,
-      setTool, animateView, setSection, setExplode, setUpAxis, applyAutoOrient, syncProgramOrientations, setRenderMode, setCompact, setHooks, resize: schedule,
+      setTool, animateView, setSection, setExplode, setUpAxis, applyAutoOrient, syncProgramOrientations, syncStyleProjections, setRenderMode, setProjection, setCompact, setHooks, resize: schedule,
       undo: performUndo, redo: performRedo,
       getVisibleBounds, getAutoView, getCamera,
       get2DStats, state,
@@ -9348,6 +9483,11 @@
   function setProgramOrientations(map) {
     window.CAD_PROGRAM_ORIENTATIONS = map && typeof map === 'object' ? { ...map } : {};
     for (const vp of activeViewports) vp.syncProgramOrientations?.();
+  }
+
+  function setStyleProjections(map) {
+    window.CAD_STYLE_PROJECTIONS = map && typeof map === 'object' ? { ...map } : {};
+    for (const vp of activeViewports) vp.syncStyleProjections?.();
   }
 
   function setAutoOrient(enabled) {
@@ -9403,9 +9543,9 @@
   }
 
   window.cadViewer = {
-    createViewport, thumbnail, formatBounds, setDefaultUpAxis, setProgramOrientations, setAutoOrient, PROGRAM_PRESET_CHOICES,
+    createViewport, thumbnail, formatBounds, setDefaultUpAxis, setProgramOrientations, setStyleProjections, setAutoOrient, PROGRAM_PRESET_CHOICES,
     _internal: {
-      buildTopology, analyzeFeature, computeSingleMeasurement, computePairMeasurement, smartFillTriangles, fitCircle2D, raycastMesh, explodeGroups, explodePlan, explodeOffsetsFor, autoExplodeAxis, upFrame, displayToModel,
+      buildTopology, analyzeFeature, computeSingleMeasurement, computePairMeasurement, smartFillTriangles, fitCircle2D, raycastMesh, explodeGroups, explodePlan, explodeOffsetsFor, autoExplodeAxis, upFrame, displayToModel, computeCamera, orthographic, savedProjectionForStyle,
       compile2DScene, get2DSpatialIndex, pick2DPartAt, find2DSnap, render2DStatic, render2DOverlay, render2DScene, compute2DView,
     },
   };

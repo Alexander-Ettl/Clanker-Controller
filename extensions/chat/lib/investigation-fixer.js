@@ -12,36 +12,36 @@ const { accountEnv } = require('./gemini-accounts.js');
 const { processOutput, usageTotal, extractJson, cliHelp } = require('./investigation-runner');
 const { shimmed } = require('./loop-exec');
 
-function withShim(agent, found, args, input) {
+function withShim(agent, found, args, input, extraEnv = null) {
   const telemetry = cliTelemetry(agent);
   const spec = shimmed(found, [...telemetry.args, ...args]);
-  return { ...spec, env: { ...spec.env, ...telemetry.env, ...accountEnv(agent) }, input };
+  return { ...spec, env: { ...spec.env, ...telemetry.env, ...accountEnv(agent), ...(extraEnv || {}) }, input };
 }
 
 // Claude takes the level as a flag and Codex as a config key; Antigravity has it in the model id.
 const claudeModel = (model, effort) => [...(model && model !== 'claude' ? ['--model', model] : []), ...(effort ? ['--effort', effort] : [])];
 const codexModel = (model, effort) => [...(model ? ['-m', model] : []), ...(effort ? ['-c', `model_reasoning_effort="${effort}"`] : [])];
 
-function copilotTask(found, { cwd, model, prompt }, edit) {
+function copilotTask(found, { cwd, model, prompt, env }, edit) {
   const { commandFor } = require('./providers/copilot.js');
   const { args, input } = commandFor({ fullPrompt: prompt, model, cwd });
   const tools = edit ? 'view,glob,grep,edit,create,apply_patch' : 'view,glob,grep,web_fetch,web_search';
   return withShim('copilot', found, [...args, '--no-ask-user', '--disable-builtin-mcps', `--available-tools=${tools}`,
-    ...(edit ? ['--allow-tool=read,write'] : ['--allow-tool=read', '--deny-tool=write,shell', '--allow-all-urls'])], input);
+    ...(edit ? ['--allow-tool=read,write'] : ['--allow-tool=read', '--deny-tool=write,shell', '--allow-all-urls'])], input, env);
 }
 
-function grokTask(found, { cwd, model, effort, prompt }, edit) {
+function grokTask(found, { cwd, model, effort, prompt, env }, edit) {
   const { commandFor } = require('./providers/grok.js');
   const { args, input } = commandFor({ fullPrompt: prompt, model, effort, cwd, permissionMode: 'fullAccess' });
   const tools = edit ? 'read_file,list_dir,grep,search_replace,write' : 'read_file,list_dir,grep,web_search,web_fetch';
-  return withShim('grok', found, [...args, '--tools', tools, '--no-subagents'], input);
+  return withShim('grok', found, [...args, '--tools', tools, '--no-subagents'], input, env);
 }
 
-function fixerSpec(agent, { model, effort, cwd, prompt }) {
+function fixerSpec(agent, { model, effort, cwd, prompt, env }) {
   const found = locate(agent).path;
   if (!found) throw new Error(`The ${agent} CLI is not installed.`);
-  if (agent === 'copilot') return copilotTask(found, { cwd, model, prompt }, true);
-  if (agent === 'grok') return grokTask(found, { cwd, model, effort, prompt }, true);
+  if (agent === 'copilot') return copilotTask(found, { cwd, model, prompt, env }, true);
+  if (agent === 'grok') return grokTask(found, { cwd, model, effort, prompt, env }, true);
   let args, input = `${prompt}\n`;
   if (agent === 'claude') {
     args = ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'acceptEdits', '--no-session-persistence', ...claudeModel(model, effort)];
@@ -52,11 +52,11 @@ function fixerSpec(agent, { model, effort, cwd, prompt }) {
     args = ['--model', model, '--mode', 'accept-edits', '--sandbox', '--disable-slash-commands', '--add-dir', cwd, '--input-format', 'stream-json', '--output-format', 'stream-json'];
     input = `${JSON.stringify({ event: 'user', message: { content: prompt } })}\n`;
   } else throw new Error(`No unattended editor recipe for ${agent}.`);
-  return withShim(agent, found, args, input);
+  return withShim(agent, found, args, input, env);
 }
 
 /** A reader: same CLIs, no edit rights and no tools. The task goes in the prompt; the reply must be one JSON object. */
-function readerSpec(agent, { model, cwd, prompt }) {
+function readerSpec(agent, { model, cwd, prompt, env }) {
   const found = locate(agent).path;
   if (!found) throw new Error(`The ${agent} CLI is not installed.`);
   let args;
@@ -68,7 +68,7 @@ function readerSpec(agent, { model, cwd, prompt }) {
   } else if (agent === 'codex') {
     args = ['exec', '--json', '--sandbox', 'read-only', '-c', 'approval_policy="never"', '--skip-git-repo-check', '--ephemeral', '-C', cwd, ...(model ? ['-m', model] : []), '-'];
   } else throw new Error(`No reader recipe for ${agent}.`);
-  return withShim(agent, found, args, `${prompt}\n`);
+  return withShim(agent, found, args, `${prompt}\n`, env);
 }
 
 /**
@@ -76,11 +76,11 @@ function readerSpec(agent, { model, cwd, prompt }) {
  * is denied, not asked), Codex runs in its read-only sandbox with live web search, Antigravity in plan mode inside its sandbox.
  * The answer is plain text (the caller saves it), unlike a reader, which must return one JSON object.
  */
-function researchSpec(agent, { model, effort, cwd, prompt }) {
+function researchSpec(agent, { model, effort, cwd, prompt, env }) {
   const found = locate(agent).path;
   if (!found) throw new Error(`The ${agent} CLI is not installed.`);
-  if (agent === 'copilot') return copilotTask(found, { cwd, model, prompt }, false);
-  if (agent === 'grok') return grokTask(found, { cwd, model, effort, prompt }, false);
+  if (agent === 'copilot') return copilotTask(found, { cwd, model, prompt, env }, false);
+  if (agent === 'grok') return grokTask(found, { cwd, model, effort, prompt, env }, false);
   let args, input = `${prompt}\n`;
   if (agent === 'claude') {
     let safe = []; // keeps the user's hooks (completion chimes), CLAUDE.md and MCP servers out of a delegated run, when this CLI has it
@@ -94,7 +94,7 @@ function researchSpec(agent, { model, effort, cwd, prompt }) {
     const readOnly = 'This is a read-only research run. Terminal commands are unavailable: do not call run_command, command_status or send_command_input (including curl, PowerShell, Python or shell commands). Use the available file-reading tools for files, search_web for searches, and a read-only URL/browser tool for original pages if one is declared in your toolset. Do not assume a URL-reading tool is available. If a source cannot be opened with the available read tools, mark it [BLOCKED] and continue. Never attempt a denied action again or work around its denial. Always return your findings in a final text reply; do not write a result file yourself.';
     input = `${JSON.stringify({ event: 'user', message: { content: `${readOnly}\n\n${prompt}` } })}\n`;
   } else throw new Error(`No research recipe for ${agent}.`);
-  return withShim(agent, found, args, input);
+  return withShim(agent, found, args, input, env);
 }
 
 function parseLine(line, state, agent) {

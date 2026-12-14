@@ -22,6 +22,16 @@ const unrenderedTracker = require('./lib/unrendered-tracker.js');
 const { repairGitConfigEnv } = require('./lib/git-env.js');
 const { configureAppRoot } = require('./lib/cli-env.js');
 const cliTelemetryEnabled = () => vscode.workspace.getConfiguration('aiChatPanel').get('cliTelemetry', true) !== false;
+const formattingLogEnabled = () => vscode.workspace.getConfiguration('aiChatPanel').get('formattingLog', false);
+const formattingLogFile = sessionDir => path.join(sessionDir, 'formatting-log.jsonl');
+async function recordFormatting(sessionDir, entry) {
+  if (!formattingLogEnabled()) return;
+  try {
+    await fs.promises.appendFile(formattingLogFile(sessionDir), JSON.stringify({ at: new Date().toISOString(), ...entry }) + '\n', { mode: 0o600 });
+  } catch (error) {
+    log.warn('formatting', 'Could not save local formatting diagnostics:', error.code);
+  }
+}
 const flagUnrenderedEventsEnabled = () => vscode.workspace.getConfiguration('aiChatPanel').get('flagUnrenderedEvents', false);
 
 // Claude's real usage after a restart or a quiet spell: `claude -p /usage` is a local command
@@ -428,6 +438,8 @@ const { connectCompare } = require('./lib/atlas-compare');
 const { discoverCliExtensions, addMcpServer } = require('./lib/cli-extensions.js');
 const { CostMeter, chatTotal, chatCost, turnCost, agyTurnUsage, LEDGER_VERSION } = require('./lib/api-cost.js');
 const { isLimitNotice, LIMIT_RE, resetsInMs } = require('./media/limit-notice.js');
+const { capabilitiesHint } = require('./lib/capabilities-hint.js');
+const { linkBundledSkills } = require('./lib/skills-link.js');
 /** "RESOURCE_EXHAUSTED: <pool> quota reached. Resets in 3h21m." when this Antigravity model's pool is empty by the usage gauge; else null. */
 function spentPoolNotice(agent, modelId) {
   if (agent !== 'gemini') return null;
@@ -556,6 +568,20 @@ const sanitizeCadProgramOrientations = (raw) => {
 };
 const cadProgramOrientations = () => sanitizeCadProgramOrientations(
   vscode.workspace.getConfiguration('aiChatPanel').get('cadProgramOrientations', {}),
+);
+const CAD_PROJECTIONS = ['isometric', 'perspective'];
+const sanitizeCadStyleProjections = (raw) => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out = {};
+  for (const [key, val] of Object.entries(raw)) {
+    const id = String(key || '').toLowerCase().replace(/[^a-z0-9_:-]/g, '').slice(0, 48);
+    const proj = String(val || '').toLowerCase();
+    if (id && CAD_PROJECTIONS.includes(proj)) out[id] = proj;
+  }
+  return out;
+};
+const cadStyleProjections = () => sanitizeCadStyleProjections(
+  vscode.workspace.getConfiguration('aiChatPanel').get('cadStyleProjections', {}),
 );
 // Native titles come first in both automatic modes.
 const CHAT_NAME_SOURCES = ['agent', 'groq', 'local'];
@@ -1017,6 +1043,14 @@ function getVoiceRouterDir() {
   return voiceRouterDir({ fromDir: __dirname });
 }
 const VOICE_ROUTER_DIR = getVoiceRouterDir();
+const { DEFAULT_FORMATTING_PROMPT, cleanFormattingPrompt } = require(path.join(VOICE_ROUTER_DIR, 'lib', 'formatting-prompt.cjs'));
+const formattingPromptConfig = () => {
+  const cfg = vscode.workspace.getConfiguration('aiChatPanel');
+  return {
+    text: cleanFormattingPrompt(cfg.get('formattingPrompt', '')),
+    defaultText: DEFAULT_FORMATTING_PROMPT,
+  };
+};
 const POLISH_MAX_CHARS = 12000; // what the composer's Polish button sends to the cleanup model in one go
 
 // The AI bridge's version and what this provider implements (docs/ai-bridge-interface.md).
@@ -1175,6 +1209,7 @@ function safeAttachmentPaths(deps, paths) {
 
 // Types the chat can preview itself; the CLI always receives the original file. Text and tables are recognised by extension in the webview.
 const { officePdf, formats: officeFormats, iworkFormats, packIworkBundle } = require('./lib/office-preview');
+const { resolveWebviewBundle } = require('./lib/webview-assets.js');
 const { blendToGlb, renderBlenderPreview, BLENDER_RENDER_EXTS } = require('./lib/blender-preview');
 const ATTACHMENT_TYPES = {
   '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.png': 'image/png', '.apng': 'image/apng', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp', '.avif': 'image/avif', '.ico': 'image/x-icon',
@@ -1420,7 +1455,10 @@ async function planTurn(run, message, deps) {
   const skillNotes = !slashAgent ? resolveAttachedSkillNotes(promptText, dispatch.agent, { workspaceDir: deps.workspaceDir, bundledDir: path.join(__dirname, 'skills'), teamSkillRoots: deps.knowledge?.skillRootsFor?.(run.chat.projectId) }) : '';
   // Knowledge bases linked to this project (lib/knowledge.js): their paths each turn, their top level when the session is new.
   const knowledgeNote = !slashAgent ? deps.knowledge?.promptNote(run.chat.projectId, { fresh: routingDecision?.action === 'new' || !run.chat.sessions?.[dispatch.agent]?.id }) || '' : '';
-  const combinedPrefix = [message.promptPrefix, skillNotes, knowledgeNote].filter(Boolean).join('\n\n');
+  // A new session gets a ~100-word capability index (visual blocks, renders, Secure Text Transfer, ...) and resumes with that memory afterwards; turned off by aiChatPanel.capabilitiesHint.
+  const uiBlocksNote = !slashAgent && vscode.workspace.getConfiguration('aiChatPanel').get('capabilitiesHint', true) && (routingDecision?.action === 'new' || !run.chat.sessions?.[dispatch.agent]?.id)
+    ? capabilitiesHint(path.join(__dirname, 'skills', 'clanker-controller', 'SKILL.md')) : '';
+  const combinedPrefix = [message.promptPrefix, skillNotes, knowledgeNote, uiBlocksNote].filter(Boolean).join('\n\n');
   if (!slashAgent && (combinedPrefix || message.promptSuffix || systemPrompt || modelPrompt)) promptText = [combinedPrefix, appendInstructions(promptText, { systemPrompt, modelPrompt, verify: message.promptSuffix })].filter(Boolean).join('\n\n');
   // Memory across turns and agents: the agent resumes its own session in this
   // chat (it remembers its turns), and is briefed on the turns it missed while
@@ -2722,6 +2760,21 @@ class ChatRun {
     if (message.promptTitle) message = { ...message, promptTitle: cleanPromptTitle(message.promptTitle) };
     const text = String(message.text || '').trim();
     if (!text) return;
+    if (vscode.workspace?.isTrusted === false) {
+      const trustVerdict = await repoTrust.checkWorkspaceTrustForAgentRun({
+        isTrusted: false,
+        queued: Boolean(queued),
+        workspaceDir: this.deps.workspaceDir,
+        showWarningMessage: typeof vscode.window?.showWarningMessage === 'function' ? vscode.window.showWarningMessage.bind(vscode.window) : null,
+        executeCommand: typeof vscode.commands?.executeCommand === 'function' ? vscode.commands.executeCommand.bind(vscode.commands) : null,
+        recheckTrusted: () => vscode.workspace?.isTrusted,
+      });
+      if (!trustVerdict.allowed) {
+        if (trustVerdict.notice) this.post({ type: 'notice', text: trustVerdict.notice });
+        this.post({ type: 'turn_complete' });
+        return false;
+      }
+    }
     if (this.deps.codexChatSync && this.chat.sessions?.codex?.id) {
       const readVersion = ++this.startVersion;
       await this.gate('sync', 'Syncing Codex chat…', this.deps.codexChatSync.sync(this));
@@ -3355,9 +3408,15 @@ class ChatRun {
       const cadArtifact = detectCadArtifact(mergedTool, this.cadLiveTracker, cwd);
       if (cadArtifact) {
         this.post({ type: 'liveCadUpdate', chatId: this.chat.id, ...cadArtifact });
-        if (cadArtifact.kind === 'model') void this.deps.stageManager?.updateCadIfOpen?.(cadArtifact);
+        if (cadArtifact.kind === '3d') void this.deps.stageManager?.updateCadIfOpen?.(cadArtifact);
       } else if (this.cadLiveTracker?.hasSession && this.cadLiveTracker.activeTools.size === 0) {
-        this.post({ type: 'liveCadProgress', chatId: this.chat.id, active: false, error: Boolean(event.error) });
+        const rawErr = event.error
+          ? (typeof event.error === 'string' && event.error.trim()
+            ? event.error.trim()
+            : String(mergedTool.output || '').trim().split(/\r?\n/).filter(Boolean).slice(-2).join(' '))
+          : '';
+        const errorText = rawErr ? rawErr.slice(0, 220) : '';
+        this.post({ type: 'liveCadProgress', chatId: this.chat.id, active: false, error: Boolean(event.error), ...(errorText ? { errorText } : {}) });
       }
     }
     if (event.type === 'turn_complete') {
@@ -3894,9 +3953,15 @@ class ChatWindowHost {
     }
 
     panel.iconPath = { light: vscode.Uri.joinPath(extensionUri, 'media', 'clanker.svg'), dark: vscode.Uri.joinPath(extensionUri, 'media', 'clanker-dark.svg') };
+    const webviewBundle = resolveWebviewBundle();
+    this._baseResourceRoots = [
+      vscode.Uri.joinPath(extensionUri, 'media'),
+      vscode.Uri.file(deps.sessionDir),
+      ...(webviewBundle && !webviewBundle.packaged ? [vscode.Uri.file(webviewBundle.dir)] : []),
+    ];
     panel.webview.options = {
       enableScripts: true,
-      localResourceRoots: [vscode.Uri.joinPath(extensionUri, 'media'), vscode.Uri.file(deps.sessionDir)],
+      localResourceRoots: [...this._baseResourceRoots],
     };
     this.logsOpen = false; // whether this window's Logs popup is showing, and so wants each new entry
     panel.webview.onDidReceiveMessage((message) => this.receive(message));
@@ -3908,6 +3973,7 @@ class ChatWindowHost {
     this.postHistory();
     this.attach(run);
     panel.webview.postMessage({ type: 'editorTheme', theme: deps.getEditorTheme?.() || null });
+    this.pushEditorFileIcons();
     panel.webview.postMessage({ type: 'modelPrompts', models: AVAILABLE_MODELS.filter((option) => promptFor(launcherDeps?.cliHub?.prompts, option)).map((option) => option.id) });
     const meter = deps.getCostMeter?.();
     if (meter) panel.webview.postMessage(meter.message());
@@ -3928,6 +3994,8 @@ class ChatWindowHost {
     void this.deps.chatWindowManager?.launcherDeps?.stopMicTest?.({ view: this.settingsPane?.view, reason: 'closed' });
     this.panelDisposed = true;
     this.closeSvgPreviews();
+    for (const [file, onChange] of this.documentPreviewWatches || []) fs.unwatchFile(file, onChange);
+    this.documentPreviewWatches?.clear();
     const previewCleanup = this.previewDir && Promise.allSettled(this.previewCopies.values()).then(() => this.previewDir)
       .then(dir => fs.promises.rm(dir, { recursive: true, force: true }))
       .catch(error => log.debug('preview', 'Could not remove preview files:', error));
@@ -4435,6 +4503,14 @@ class ChatWindowHost {
       case 'setFolderChats': await this.deps.chatWindowManager.setFolderChats(message.id, message.chatIds); break;
       case 'setChatCategory': await this.deps.chatWindowManager.pickChatCategory(message.id); break;
       case 'pickAttachments': await this.pickAttachments(message); break;
+      case 'secureTransferSave': {
+        // The inline box: encrypt to the given public key and save under ~/Clanker Secure Transfer. The text is never logged or kept.
+        const reply = (result) => this.panel.webview.postMessage({ type: 'secureTransferResult', id: String(message.id || '').slice(0, 64), ...result });
+        if (vscode.env.remoteName) { await reply({ ok: false, error: 'Secure Text Transfer is available in local editor windows.' }); break; }
+        if (typeof message.recipient !== 'string' || typeof message.text !== 'string') { await reply({ ok: false, error: 'Could not save the encrypted file.' }); break; }
+        await reply(await require('./lib/secure-transfer.js').saveToTransferFolder({ recipient: message.recipient, text: message.text }));
+        break;
+      }
       case 'openSecureTransfer':
         if (this.panel.active) await openSecureTransfer(vscode, this.panel.viewColumn);
         break;
@@ -4624,9 +4700,9 @@ class ChatWindowHost {
         break;
       }
       case 'openClankerKeybindings': await vscode.commands.executeCommand('workbench.action.openGlobalKeybindings', 'Clanker'); break;
-      case 'openFile': await this.openFile(message.path, message.line, { edit: message.edit === true, fallbackPaths: message.fallbackPaths }); break;
+      case 'openFile': await this.openFile(message.path, message.line, { edit: message.edit === true, fallbackPaths: message.fallbackPaths, withinRootOnly: message.bare === true }); break;
       case 'revealFile': await this.revealFile(message.path, message.fallbackPaths); break;
-      case 'previewFile': await this.previewFile(message.path, message.requestId, message.officeLayout === true, message.transcodeAudio === true, message.fallbackPaths, message.imageSize === true); break;
+      case 'previewFile': await this.previewFile(message.path, message.requestId, message.officeLayout === true, message.transcodeAudio === true, message.fallbackPaths, message.imageSize === true, message.bare === true); break;
       case 'blenderRender': await this.handleBlenderRender(message); break;
       case 'cancelBlenderRender': this.cancelBlenderRender(message.requestId); break;
       case 'copyFilePath': await this.copyFileRef(message.path, message.mode, message.fallbackPaths); break;
@@ -5554,6 +5630,7 @@ class ChatWindowHost {
       this.selectModel(modelId);
       this.panel.webview.postMessage({ type: 'setActive', modelId });
     }
+    this.pushEditorFileIcons();
     this.panel.webview.postMessage({ type: synced ? 'chatSynced' : 'chatLoaded', chat: this.webviewChat(run.chat), running: run.turn || (run.externalCodexTurn ? { agentId: 'codex' } : null) });
     if (run.chat.capHold) this.panel.webview.postMessage({ type: 'apiCapHold', chatId: run.chat.id, ...run.chat.capHold });
     this.postProject();
@@ -7139,6 +7216,28 @@ class ChatWindowHost {
     if (this.chat.id !== chatId) return;
     this.panel.webview.postMessage({ type: 'workspaceFiles', root: root.split(path.sep).join('/'), files });
   }
+  pushEditorFileIcons() {
+    if (this.panelDisposed) return;
+    try {
+      const editorIcons = require('./lib/editor-file-icons');
+      const themeId = vscode.workspace.getConfiguration('workbench').get('iconTheme', 'vs-seti');
+      const kind = editorIcons.themeKindName(vscode.window.activeColorTheme?.kind);
+      const { payload, resourceDirs } = editorIcons.loadIconThemePayload({
+        themeId,
+        themeKind: kind,
+        extensions: vscode.extensions?.all || [],
+        mapResourceUri: (absPath) => this.panel.webview.asWebviewUri(vscode.Uri.file(absPath)).toString(),
+      });
+      if (resourceDirs.length && this._baseResourceRoots) {
+        const merged = [
+          ...this._baseResourceRoots,
+          ...resourceDirs.map((dir) => vscode.Uri.file(dir)),
+        ];
+        this.panel.webview.options = { ...this.panel.webview.options, localResourceRoots: merged };
+      }
+      this.panel.webview.postMessage({ type: 'editorFileIconTheme', theme: payload });
+    } catch { /* fallback to built-in glyphs */ }
+  }
   /** Pushes the currently active VS Code editor file (or null when none / disabled) for the composer's attach suggestion chip. */
   postActiveEditorFile({ force = false } = {}) {
     if (this.panelDisposed) return;
@@ -7271,10 +7370,10 @@ class ChatWindowHost {
     }
   }
   /** File links: PDFs use the editor's registered viewer, HTML opens in the browser, source opens at the line. */
-  async openFile(file, line, { edit = false, fallbackPaths = null } = {}) {
+  async openFile(file, line, { edit = false, fallbackPaths = null, withinRootOnly = false } = {}) {
     if (typeof file !== 'string' || !file) return;
     // Relative references resolve against this chat's project, searching its folders when the root alone misses.
-    const resolved = await resolveFileRef(file, this.deps.workspaceDir, { fallbackRefs: fallbackPaths });
+    const resolved = await resolveFileRef(file, this.deps.workspaceDir, { fallbackRefs: fallbackPaths, withinRootOnly: Boolean(withinRootOnly) });
     if (!resolved) {
       const project = this.deps.projects?.get(this.chat?.projectId)?.name;
       vscode.window.showWarningMessage(`File not found${project ? ` in ${project}` : ''}: ${file}`);
@@ -7322,18 +7421,20 @@ class ChatWindowHost {
       await vscode.commands.executeCommand('vscode.open', uri, vscode.ViewColumn.One); // images and other binaries
     }
   }
-  async previewUri(file, stat) {
+  async previewUri(file, stat, versioned = false) {
     const webview = this.panel?.webview;
     if (this.panelDisposed || typeof webview?.asWebviewUri !== 'function') return null;
     const realFile = await fs.promises.realpath(file);
     const sessionDir = this.deps.sessionDir;
     const relative = path.relative(sessionDir, realFile);
     if (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
-      return webview.asWebviewUri(vscode.Uri.file(realFile)).toString();
+      const uri = vscode.Uri.file(realFile);
+      const version = `preview=${stat.ino}-${stat.mtimeMs}-${stat.ctimeMs}-${stat.size}`;
+      return webview.asWebviewUri(versioned ? uri.with({ query: version }) : uri).toString();
     }
     if (this.panelDisposed) return null;
     // Adding a resource root to an open VS Code webview reloads its contents.
-    const key = crypto.createHash('sha256').update(JSON.stringify([realFile, stat.size, stat.mtimeMs, stat.ctimeMs])).digest('hex');
+    const key = crypto.createHash('sha256').update(JSON.stringify([realFile, stat.ino, stat.size, stat.mtimeMs, stat.ctimeMs])).digest('hex');
     this.previewCopies ||= new Map();
     this.previewDir ||= fs.promises.mkdtemp(path.join(sessionDir, 'preview-'));
     if (!this.previewCopies.has(key)) {
@@ -7351,6 +7452,19 @@ class ChatWindowHost {
   closeSvgPreviews() {
     for (const [file, { onChange }] of this.svgPreviews || []) fs.unwatchFile(file, onChange);
     this.svgPreviews?.clear();
+  }
+
+  watchDocumentPreview(file) {
+    if (this.panelDisposed) return;
+    const watches = this.documentPreviewWatches ||= new Map();
+    if (watches.has(file)) return;
+    const onChange = (stat, previous) => {
+      if (this.panelDisposed || !stat.isFile()) return;
+      if (stat.size === previous.size && stat.mtimeMs === previous.mtimeMs && stat.ctimeMs === previous.ctimeMs && stat.ino === previous.ino) return;
+      this.panel?.webview.postMessage({ type: 'documentPreviewChanged', path: file });
+    };
+    fs.watchFile(file, { persistent: false, interval: 500 }, onChange);
+    watches.set(file, onChange);
   }
 
   readSvgPreview(file, publish) {
@@ -7428,11 +7542,26 @@ class ChatWindowHost {
   }
 
   /** A picture, audio/video clip, PDF, or CSV/TSV table named in chat or a tool card: resolves and serves a preview URI. */
-  async previewFile(file, requestId, officeLayout = false, transcodeAudio = false, fallbackPaths = null, imageSize = false) {
-    const reply = (data) => this.panel?.webview.postMessage({ type: 'filePreview', requestId, path: file, ...data });
+  async previewFile(file, requestId, officeLayout = false, transcodeAudio = false, fallbackPaths = null, imageSize = false, withinRootOnly = false) {
+    let resolvedRelativePath = '';
+    const reply = (data) => this.panel?.webview.postMessage({
+      type: 'filePreview',
+      requestId,
+      path: file,
+      ...(resolvedRelativePath ? { relativePath: resolvedRelativePath } : {}),
+      ...data,
+    });
     try {
-      const resolved = typeof file === 'string' && file ? await resolveFileRef(file, this.deps.workspaceDir, { fallbackRefs: fallbackPaths }) : null;
+      const resolved = typeof file === 'string' && file
+        ? await resolveFileRef(file, this.deps.workspaceDir, { fallbackRefs: fallbackPaths, withinRootOnly: Boolean(withinRootOnly) })
+        : null;
       if (!resolved) return reply({ error: 'File not found' });
+      if (this.deps.workspaceDir) {
+        const rel = path.relative(this.deps.workspaceDir, resolved);
+        if (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) {
+          resolvedRelativePath = rel.split(path.sep).join('/');
+        }
+      }
       const ext = path.extname(resolved).toLowerCase();
       const mime = ext === '.csv' ? 'text/csv'
         : ext === '.tsv' ? 'text/tab-separated-values'
@@ -7469,6 +7598,7 @@ class ChatWindowHost {
         });
       }
       if (mime.startsWith('image/') && !CAD_PREVIEW_EXTS.has(ext)) {
+        this.watchDocumentPreview(resolved);
         if (stat.size > PREVIEW_MAX_BYTES) return reply({ error: `Too large to preview (${Math.round(stat.size / 1048576)} MB)`, path: resolved });
         const dimensions = imageSize
           ? await readPreviewImageSize(resolved, ext).catch(() => null)
@@ -7506,6 +7636,7 @@ class ChatWindowHost {
       const tooLarge = () => reply({ error: `Too large to preview (${Math.round(stat.size / 1048576)} MB)`, path: resolved });
       const previewLimit = ext === '.obj' ? LARGE_OBJ_LIMIT_MIB * 1048576 : CAD_PREVIEW_EXTS.has(ext) ? MAX_ATTACHMENT_BYTES : PREVIEW_MAX_BYTES;
       if ((officeFormats.has(ext) || CAD_PREVIEW_EXTS.has(ext)) && stat.size > previewLimit) return tooLarge();
+      if (kind === 'pdf') this.watchDocumentPreview(resolved);
       let servePath = resolved;
       let serveMime = mime;
       let convertedFormat = '';
@@ -7595,7 +7726,7 @@ class ChatWindowHost {
         } catch {}
       }
       const serveStat = servePath === resolved ? stat : await fs.promises.stat(servePath).catch(() => stat);
-      const uri = await this.previewUri(servePath, serveStat);
+      const uri = await this.previewUri(servePath, serveStat, kind === 'pdf');
       const revision = kind === 'pdf' ? { revision: `${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}` } : {};
       if (uri) {
         return reply({ uri, mime: serveMime, kind, name, size: stat.size, path: resolved, ...revision, ...(videoMeta || {}), ...(hash ? { hash } : {}), ...(convertedFormat ? { convertedFormat } : {}), ...(needsFfmpeg ? { needsFfmpeg } : {}) });
@@ -8132,7 +8263,9 @@ class ChatWindowHost {
     const clean = (provider === 'local' && !canClean)
       ? async (text) => text
       : (text, { number, multi }, signal) => {
-        const context = { signal, projectName, aliases, dictionaryTerms, ...(multi ? { number } : {}) };
+        const customPrompt = formattingPromptConfig().text;
+        const context = { signal, projectName, aliases, dictionaryTerms, ...(customPrompt ? { customPrompt } : {}), ...(multi ? { number } : {}) };
+        if (formattingLogEnabled()) context.recordCleanup = entry => recordFormatting(this.deps.sessionDir, entry);
         return !multi && cfg.get('promptTitlePilot', false) ? cleanDictationWithTitle(text, context) : cleanDictationPart(text, context);
       };
     return new voiceArchive.DictationPipeline(dir, {
@@ -8183,7 +8316,9 @@ class ChatWindowHost {
       const projectName = this.deps.projects?.get(this.chat.projectId)?.name || voiceProjectName(this.chat.projectId);
       const terms = (await voiceVocabulary(this.chat.projectId, projectName)).slice(0, voiceDictionary.LIMITS.cleanupTerms);
       const aliases = voiceDictionary.learnedAliases(voicePaths(), this.chat.projectId || '');
-      const context = { projectName, aliases, dictionaryTerms: terms, written: true };
+      const customPrompt = formattingPromptConfig().text;
+      const context = { projectName, aliases, dictionaryTerms: terms, written: true, ...(customPrompt ? { customPrompt } : {}) };
+      if (formattingLogEnabled()) context.recordCleanup = entry => recordFormatting(this.deps.sessionDir, entry);
       const result = vscode.workspace.getConfiguration('aiChatPanel').get('promptTitlePilot', false)
         ? await cleanDictationWithTitle(draft, context)
         : { cleanedText: await cleanDictation(draft, context) };
@@ -8425,6 +8560,7 @@ class ChatWindowHost {
       void host.pushRoutingMode();
       void host.pushSchedulerQueue();
       host.panel.webview.postMessage({ type: 'editorTheme', theme });
+      host.pushEditorFileIcons();
       if (meter) host.panel.webview.postMessage(meter.message());
     }
     void this.deps.cliAccounts?.check?.();
@@ -8467,6 +8603,12 @@ class ChatWindowHost {
     const composerMentionsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'composer-mentions.js'));
     const proseMaskUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'prose-mask.js'));
     const typingAssistUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'typing-assist.js'));
+    const webviewBundle = resolveWebviewBundle();
+    const webviewUiUri = webviewBundle
+      ? webview.asWebviewUri(webviewBundle.packaged
+        ? vscode.Uri.joinPath(this.extensionUri, 'media', path.basename(webviewBundle.file))
+        : vscode.Uri.file(webviewBundle.file))
+      : null;
     const scriptUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'main.js'));
     const errorReportUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'error-report.js'));
     const logViewerUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'log-viewer.js'));
@@ -8530,7 +8672,7 @@ class ChatWindowHost {
 <html lang="en" data-ui-loading${reducedEffects() ? ' data-reduced-effects' : ''}>
 <head>
 <meta charset="UTF-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource} 'nonce-${nonce}' 'wasm-unsafe-eval'; worker-src ${webview.cspSource} blob:; frame-src data: blob: http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:*; connect-src ${webview.cspSource} data: blob:; font-src ${webview.cspSource} blob:; img-src ${webview.cspSource} https://github.com https://*.githubusercontent.com data: blob:; media-src ${webview.cspSource} data: blob:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource} 'nonce-${nonce}' 'wasm-unsafe-eval'; worker-src ${webview.cspSource} blob:; frame-src data: blob: http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:*; connect-src ${webview.cspSource} data: blob:; font-src ${webview.cspSource} data: blob:; img-src ${webview.cspSource} https://github.com https://*.githubusercontent.com data: blob:; media-src ${webview.cspSource} data: blob:;">
 <style>html[data-ui-loading] { background: var(--vscode-editor-background, #111216); } html[data-ui-loading] body { opacity: 0; pointer-events: none; } .startup-error { padding: 16px; font: 13px var(--vscode-font-family, sans-serif); color: var(--vscode-editor-foreground, #ddd); }</style>
 <link rel="stylesheet" href="${katexCssUri}">
 <link rel="stylesheet" href="${styleUri}">
@@ -8606,7 +8748,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   </div>
 
   <script nonce="${nonce}" src="${errorReportUri}"></script>
-  <script nonce="${nonce}">window.CLANKER_MARK = ${JSON.stringify(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-dark.svg')).toString())}; window.MODEL_CATALOG = ${JSON.stringify(MODEL_CATALOG)}; window.AVAILABLE_MODELS = ${JSON.stringify(AVAILABLE_MODELS.filter((entry) => this.deps.cliAccounts?.isEnabled(entry.agent) !== false))}; window.TIME_PREFS = ${timePrefs()}; window.TOOL_PREFS = ${JSON.stringify({ openFailed: openFailedToolCards() })}; window.SUGGEST_ACTIVE_FILE = ${JSON.stringify(suggestActiveFileEnabled())}; window.DETAIL_LEVEL = ${detailLevel()}; window.CLANKER_VOLUME = ${mediaVolume()}; window.CHAT_FOLDERS_ENABLED = ${JSON.stringify(chatFoldersEnabled())}; window.RAIL_LIMITS = ${JSON.stringify(railLimits())}; window.SIDEBAR_CONTROLS = ${JSON.stringify(SIDEBAR_CONTROLS)}; window.SIDEBAR_ENABLED = ${JSON.stringify(sidebarControls())}; window.ANTIGRAVITY_RING = ${JSON.stringify(antigravityRing())}; window.CAD_UP_AXIS = ${JSON.stringify(cadUpAxis())}; window.CAD_AUTO_ORIENT = ${JSON.stringify(cadAutoOrient())}; window.CAD_PROGRAM_ORIENTATIONS = ${JSON.stringify(cadProgramOrientations()).replace(/</g, '\\u003c')}; window.CAD_DETECTED_PROGRAMS = ${JSON.stringify(detectedCadPrograms()).replace(/</g, '\\u003c')}; window.CAD_PROGRAM_LIBRARY = ${JSON.stringify(listCadProgramDefaults()).replace(/</g, '\\u003c')}; window.SCHEDULE_MODE = ${JSON.stringify(this.deps.getScheduleMode?.() || 'reset')}; window.VOICE_SILENCE_MS = ${Math.max(0, Number(vscode.workspace.getConfiguration('aiChatPanel').get('voiceAutoStopSeconds', 0)) || 0) * 1000}; window.VOICE_HOTKEY_STATE = ${JSON.stringify({ hotkey: String(vscode.workspace.getConfiguration('aiChatPanel').get('voiceHotkey', '') || '').trim() || 'F9', mode: vscode.workspace.getConfiguration('aiChatPanel').get('voiceHotkeyMode', 'toggle') === 'hold' ? 'hold' : 'toggle' }).replace(/</g, '\\u003c')}; window.INITIAL_QUEUE_LOADING = ${JSON.stringify(initialQueueLoading)}; window.FILE_MANAGER_LABEL = ${JSON.stringify(fileManagerLabel())}; window.COMPOSER_LAYOUT = ${JSON.stringify(this.settingsPane?.getComposerLayout() || null).replace(/</g, '\\u003c')}; window.QUEUE_HEIGHT = ${JSON.stringify(this.settingsPane?.getQueueHeight() ?? null)};</script>
+  <script nonce="${nonce}">window.CLANKER_MARK = ${JSON.stringify(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-dark.svg')).toString())}; window.MODEL_CATALOG = ${JSON.stringify(MODEL_CATALOG)}; window.AVAILABLE_MODELS = ${JSON.stringify(AVAILABLE_MODELS.filter((entry) => this.deps.cliAccounts?.isEnabled(entry.agent) !== false))}; window.TIME_PREFS = ${timePrefs()}; window.TOOL_PREFS = ${JSON.stringify({ openFailed: openFailedToolCards() })}; window.SUGGEST_ACTIVE_FILE = ${JSON.stringify(suggestActiveFileEnabled())}; window.DETAIL_LEVEL = ${detailLevel()}; window.CLANKER_VOLUME = ${mediaVolume()}; window.CHAT_FOLDERS_ENABLED = ${JSON.stringify(chatFoldersEnabled())}; window.RAIL_LIMITS = ${JSON.stringify(railLimits())}; window.SIDEBAR_CONTROLS = ${JSON.stringify(SIDEBAR_CONTROLS)}; window.SIDEBAR_ENABLED = ${JSON.stringify(sidebarControls())}; window.ANTIGRAVITY_RING = ${JSON.stringify(antigravityRing())}; window.CAD_UP_AXIS = ${JSON.stringify(cadUpAxis())}; window.CAD_AUTO_ORIENT = ${JSON.stringify(cadAutoOrient())}; window.CAD_PROGRAM_ORIENTATIONS = ${JSON.stringify(cadProgramOrientations()).replace(/</g, '\\u003c')}; window.CAD_STYLE_PROJECTIONS = ${JSON.stringify(cadStyleProjections()).replace(/</g, '\\u003c')}; window.CAD_DETECTED_PROGRAMS = ${JSON.stringify(detectedCadPrograms()).replace(/</g, '\\u003c')}; window.CAD_PROGRAM_LIBRARY = ${JSON.stringify(listCadProgramDefaults()).replace(/</g, '\\u003c')}; window.SCHEDULE_MODE = ${JSON.stringify(this.deps.getScheduleMode?.() || 'reset')}; window.VOICE_SILENCE_MS = ${Math.max(0, Number(vscode.workspace.getConfiguration('aiChatPanel').get('voiceAutoStopSeconds', 0)) || 0) * 1000}; window.VOICE_HOTKEY_STATE = ${JSON.stringify({ hotkey: String(vscode.workspace.getConfiguration('aiChatPanel').get('voiceHotkey', '') || '').trim() || 'F9', mode: vscode.workspace.getConfiguration('aiChatPanel').get('voiceHotkeyMode', 'toggle') === 'hold' ? 'hold' : 'toggle' }).replace(/</g, '\\u003c')}; window.INITIAL_QUEUE_LOADING = ${JSON.stringify(initialQueueLoading)}; window.FILE_MANAGER_LABEL = ${JSON.stringify(fileManagerLabel())}; window.COMPOSER_LAYOUT = ${JSON.stringify(this.settingsPane?.getComposerLayout() || null).replace(/</g, '\\u003c')}; window.QUEUE_HEIGHT = ${JSON.stringify(this.settingsPane?.getQueueHeight() ?? null)};</script>
   <script nonce="${nonce}">window.PROVIDERS = ${JSON.stringify(providers.displayList()).replace(/</g, '\\u003c')}; window.ACP_AGENTS = ${JSON.stringify(listAcpAgentsForUi(readAcpAgentsSetting())).replace(/</g, '\\u003c')}; window.ACP_PRESETS = ${JSON.stringify(ACP_STARTER_PRESETS).replace(/</g, '\\u003c')};</script>
   <script defer nonce="${nonce}" src="${themePaletteUri}"></script>
   <script nonce="${nonce}">window.CLANKER_GLASS_RENDERING = ${JSON.stringify(vscode.workspace.getConfiguration('aiChatPanel').get('glassRendering') || 'auto').replace(/</g, '\\u003c')}; window.STATUS_WORDING = ${JSON.stringify(statusWording())};</script>
@@ -8624,7 +8766,8 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   <script defer nonce="${nonce}" src="${settingsUri}"></script>
   <script defer nonce="${nonce}" src="${feedbackUri}"></script>
   <script defer nonce="${nonce}" src="${timerUri}"></script>
-  ${rail ? `<script nonce="${nonce}">{ const api = acquireVsCodeApi(); window.acquireVsCodeApi = () => api; } /* a webview may acquire the API once; the chat and the rail share it */</script>` : ''}
+  <script nonce="${nonce}">{ if (typeof acquireVsCodeApi === 'function') { const api = acquireVsCodeApi(); window.acquireVsCodeApi = () => api; } } /* a webview may acquire the API once; TS foundation, chat and rail share it */</script>
+  ${webviewUiUri ? `<script defer nonce="${nonce}" src="${webviewUiUri}"></script>` : ''}
   <script defer nonce="${nonce}" src="${chatTimeUri}"></script>
   <script defer nonce="${nonce}" src="${burnRateUri}"></script>
   <script defer nonce="${nonce}" src="${ringSegmentsUri}"></script>
@@ -8635,10 +8778,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   <script defer nonce="${nonce}" src="${mascotUri}"></script>
   <script defer nonce="${nonce}" src="${statusWordsUri}"></script>
 <script defer nonce="${nonce}" src="${attachmentPreviewUri}"></script>
-  <script nonce="${nonce}">window.ATTACHMENT_UPLOAD_LIMIT = ${MAX_ATTACHMENT_BYTES}; window.OBJ_PREVIEW_LIMIT = ${LARGE_OBJ_LIMIT_MIB * 1048576};</script>
-  <script defer nonce="${nonce}" src="${cadParsersUri}"></script>
-<script defer nonce="${nonce}" src="${cadViewerUri}"></script>
-<script defer nonce="${nonce}" src="${officeParsersUri}"></script>
+  <script nonce="${nonce}">window.ATTACHMENT_UPLOAD_LIMIT = ${MAX_ATTACHMENT_BYTES}; window.OBJ_PREVIEW_LIMIT = ${LARGE_OBJ_LIMIT_MIB * 1048576}; window.CLANKER_LAZY_ASSETS = ${JSON.stringify({ cadParsers: cadParsersUri.toString(), cadViewer: cadViewerUri.toString(), officeParsers: officeParsersUri.toString(), githubView: githubViewUri.toString() }).replace(/</g, '\\u003c')};</script>
 <script defer nonce="${nonce}" src="${attachmentDocsUri}"></script>
 <script defer nonce="${nonce}" src="${attachmentMarkupUri}"></script>
 <script defer nonce="${nonce}" src="${inlineMediaUri}"></script>
@@ -8646,7 +8786,6 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
 <script defer nonce="${nonce}" src="${chatFindUri}"></script>
 <script defer nonce="${nonce}" src="${composerFeaturesUri}"></script>
 <script defer nonce="${nonce}" src="${composerMentionsUri}"></script>
-<script defer nonce="${nonce}" src="${githubViewUri}"></script>
 <script defer nonce="${nonce}" src="${gitTreeUri}"></script>
 <script defer nonce="${nonce}" src="${routineUri}"></script>
 <script defer nonce="${nonce}" src="${uiBlocksUri}"></script>
@@ -8716,6 +8855,8 @@ class ChatWindowManager {
     this.recentSelections = new Map(); // sidebar chats left in the last five minutes
     this.routines = null;
     this.ctlServer = null;
+    this.vscodeCmdSessionPatterns = new Set();
+    this.vscodeCmdAudit = require('./lib/vscode-command-bridge').createAuditStore();
   }
 
   /** Starts the authenticated local clanker-ctl socket + mailbox server once per extension host. */
@@ -9054,6 +9195,58 @@ class ChatWindowManager {
             const runId = params.runId || routines?.activeRunForChat(ctx.chatId)?.runId || routines?.list({ parentChatId: ctx.chatId })[0]?.runId;
             if (!runId || !sup) return { enabled: false, status: 'idle' };
             return sup.status(runId);
+          }
+          case 'vscode.commands': {
+            const bridge = require('./lib/vscode-command-bridge');
+            const inspected = vscode.workspace.getConfiguration('aiChatPanel').inspect?.('allowedVscodeCommands');
+            const allowlist = inspected ? (inspected.globalValue ?? bridge.DEFAULT_ALLOWED_VSCODE_COMMANDS) : bridge.DEFAULT_ALLOWED_VSCODE_COMMANDS;
+            const all = await vscode.commands.getCommands(true);
+            return bridge.filterAllowedCommands(all, allowlist, {
+              prefix: params.prefix || '',
+              limit: params.limit,
+            });
+          }
+          case 'vscode.command': {
+            const bridge = require('./lib/vscode-command-bridge');
+            if (vscode.workspace?.isTrusted === false) {
+              return { ok: false, error: 'Refused VS Code command in an untrusted workspace (Restricted Mode).', durationMs: 0 };
+            }
+            const inspected = vscode.workspace.getConfiguration('aiChatPanel').inspect?.('allowedVscodeCommands');
+            const allowlist = inspected ? (inspected.globalValue ?? bridge.DEFAULT_ALLOWED_VSCODE_COMMANDS) : bridge.DEFAULT_ALLOWED_VSCODE_COMMANDS;
+            const permissionMode = manager.deps.getPermissionMode?.() || vscode.workspace.getConfiguration('aiChatPanel').get('permissionMode', 'fullAccess');
+            const chatRun = manager.runs.get(ctx.chatId);
+            const callerAgent = chatRun?.currentAgent || ctx.agent || 'agent';
+            const res = await bridge.executeAllowedCommand({
+              id: params.id,
+              args: params.args,
+              timeoutMs: params.timeoutMs,
+              settleMs: params.settleMs,
+              allowlist,
+              permissionMode,
+              sessionPatterns: manager.vscodeCmdSessionPatterns,
+              confirmFn: async ({ id, matchedPattern, argsSummary, agent }) => {
+                const patLabel = matchedPattern ? `Allow "${matchedPattern}" this session` : 'Allow this session';
+                const detail = argsSummary ? `\nArgs: ${argsSummary}` : '';
+                const pick = await vscode.window.showWarningMessage(
+                  `Allow ${agent} to run VS Code command "${id}"?${detail}`,
+                  { modal: true },
+                  'Allow once',
+                  patLabel,
+                );
+                if (pick === 'Allow once') return 'once';
+                if (pick === patLabel) return 'pattern';
+                return 'deny';
+              },
+              executeCommand: (cmdId, ...cmdArgs) => vscode.commands.executeCommand(cmdId, ...cmdArgs),
+              auditStore: manager.vscodeCmdAudit,
+              onAudit: (entry) => {
+                const host = manager.hostFor(ctx.chatId) || manager.activeHost;
+                host?.panel?.webview?.postMessage({ type: 'vscodeCommandAudit', entry });
+              },
+              agent: callerAgent,
+              chatId: ctx.chatId || '',
+            });
+            return { ok: res.ok, ...(res.ok ? { result: res.result } : { error: res.error }), durationMs: res.durationMs };
           }
           default:
             throw new Error(`Unknown operation "${op}".`);
@@ -10312,7 +10505,15 @@ class ChatWindowManager {
   }
 
   webviewOptions() {
-    return { enableScripts: true, localResourceRoots: [vscode.Uri.joinPath(this.extensionUri, 'media'), vscode.Uri.file(this.deps.sessionDir)] };
+    const webviewBundle = resolveWebviewBundle();
+    return {
+      enableScripts: true,
+      localResourceRoots: [
+        vscode.Uri.joinPath(this.extensionUri, 'media'),
+        vscode.Uri.file(this.deps.sessionDir),
+        ...(webviewBundle && !webviewBundle.packaged ? [vscode.Uri.file(webviewBundle.dir)] : []),
+      ],
+    };
   }
 
   /** A chat window VS Code restored after a restart, in the tab spot it had: shows the chat it was showing. */
@@ -10894,7 +11095,23 @@ class LauncherViewProvider {
       case 'completeCliSetup': void this.deps.cliAccounts.complete(); break;
       case 'checkCliUpdates': void this.deps.cliHub.check(); break;
       case 'updateCli': void this.deps.cliHub.update(message.agent); break;
-      case 'updateApp': void this.deps.cliHub.updateApp(message.agent); break;
+      case 'updateApp': {
+        const appInfo = this.deps.cliHub?.apps?.[message.agent];
+        const runUpdate = () => void this.deps.cliHub.updateApp(message.agent);
+        if (process.platform === 'linux' && appInfo && typeof vscode.window?.showInformationMessage === 'function') {
+          const prompt = require('./lib/desktop-apps.js').describeAppUpdate(appInfo);
+          if (prompt) {
+            void Promise.resolve(vscode.window.showInformationMessage(
+              prompt.title,
+              { modal: true, detail: prompt.detail },
+              'Continue',
+            )).then((choice) => { if (choice === 'Continue') runUpdate(); });
+            break;
+          }
+        }
+        runUpdate();
+        break;
+      }
       case 'updateAllClis': void this.deps.cliHub.updateAll(); break;
       case 'refreshModels': void this.deps.cliHub.refreshModels(); break;
       case 'toggleFavoriteModel': this.deps.cliHub.toggleFavorite(message.id); break;
@@ -10907,6 +11124,13 @@ class LauncherViewProvider {
           const cleaned = cleanPrompt(message.text);
           const stored = cleaned === DEFAULT_SYSTEM_PROMPT ? '' : cleaned;
           void vscode.workspace.getConfiguration('aiChatPanel').update('systemPrompt', stored, vscode.ConfigurationTarget.Global);
+        }
+        break;
+      case 'setFormattingPrompt':
+        if (typeof message.text === 'string') {
+          const cleaned = cleanFormattingPrompt(message.text);
+          const stored = cleaned === DEFAULT_FORMATTING_PROMPT ? '' : cleaned;
+          void vscode.workspace.getConfiguration('aiChatPanel').update('formattingPrompt', stored, vscode.ConfigurationTarget.Global);
         }
         break;
       case 'discoverSkills':
@@ -11109,6 +11333,8 @@ class LauncherViewProvider {
         setMediaVolumeEverywhere(this.deps.chatWindowManager.hosts, message.volume);
         break;
       }
+      case 'setFormattingLog': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('formattingLog', message.enabled, vscode.ConfigurationTarget.Global); break;
+      case 'openFormattingLog': void this.openFormattingLog(); break;
       case 'setFlagUnrenderedEvents': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('flagUnrenderedEvents', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setWorkContextIcons': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('workContextIcons', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setChatFolders': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('chatFolders', message.enabled, vscode.ConfigurationTarget.Global); break;
@@ -11241,6 +11467,15 @@ class LauncherViewProvider {
             delete next[id];
             void vscode.workspace.getConfiguration('aiChatPanel').update('cadProgramOrientations', next, vscode.ConfigurationTarget.Global);
           }
+        }
+        break;
+      }
+      case 'setCadStyleProjection': {
+        const styleId = String(message.style || '').toLowerCase().replace(/[^a-z0-9_:-]/g, '').slice(0, 48);
+        const proj = String(message.projection || '').toLowerCase();
+        if (styleId && CAD_PROJECTIONS.includes(proj)) {
+          const next = { ...cadStyleProjections(), [styleId]: proj };
+          void vscode.workspace.getConfiguration('aiChatPanel').update('cadStyleProjections', next, vscode.ConfigurationTarget.Global);
         }
         break;
       }
@@ -11493,9 +11728,11 @@ class LauncherViewProvider {
       openFailedToolCards: openFailedToolCards(),
       suggestActiveFile: suggestActiveFileEnabled(),
       systemPrompt: systemPromptConfig(),
+      formattingPrompt: formattingPromptConfig(),
       detailLevel: detailLevel(),
       statusWording: statusWording(),
       flagUnrenderedEvents: flagUnrenderedEventsEnabled(),
+      formattingLog: formattingLogEnabled(),
       rail: railLimits(),
       sessionWarmup: this.deps.getSessionWarmup?.(),
       cloudWarmup: this.deps.cloudWarmup?.snapshot(),
@@ -11558,6 +11795,17 @@ class LauncherViewProvider {
       await fs.promises.writeFile(target.fsPath, settingsFile.text());
       this.settingsFileResult({ action: 'export', ok: true, path: target.fsPath });
     } catch (error) { this.settingsFileResult({ action: 'export', ok: false, errors: [`Could not save the file: ${error.message}`] }); }
+  }
+
+  async openFormattingLog() {
+    try {
+      const file = formattingLogFile(this.deps.sessionDir);
+      await fs.promises.access(file);
+      await vscode.window.showTextDocument(vscode.Uri.file(file), { preview: true });
+    } catch (error) {
+      if (error.code === 'ENOENT') vscode.window.showInformationMessage('No formatting samples recorded yet.');
+      else vscode.window.showErrorMessage('Could not open the formatting log.');
+    }
   }
 
   /** Edit: the live file opens in the editor; saving it applies the change. */
@@ -12223,6 +12471,10 @@ function activate(context) {
   });
   context.subscriptions.push({ dispose: () => feedbackService?.dispose() });
   try { clankerCtl.publishLauncher(); } catch (error) { log.warn('ctl', 'Could not publish clanker-ctl launcher:', error?.message || error); }
+  // Every agent CLI sees the bundled skills (clanker-ui-blocks, clanker-orchestrate, ...); a stale link from an older install is repaired.
+  try {
+    if (vscode.workspace.getConfiguration('aiChatPanel').get('linkBundledSkills', true)) linkBundledSkills({ bundledDir: path.join(__dirname, 'skills'), log: line => log.info('skills-link', line) });
+  } catch (error) { log.warn('skills-link', 'Could not link bundled skills:', error?.message || error); }
   feedbackService.watchReplies();
   const recovery = new ChatRecovery(SESSION_DIR);
   const chatStore = new ChatStore(SESSION_DIR, recovery);
@@ -12237,11 +12489,13 @@ function activate(context) {
     onSignOut: async (account) => { before(account); await cliAccounts.signOut(agent); refreshQuotas(); },
     onSignIn: (account) => cliAccounts.connect(agent, { force: true, accountId: account }),
   });
+  let publishAgentModels = () => {};
+  const notifyProviderAccountsChanged = () => { cliAccounts?.push(); try { publishAgentModels(); } catch { /* not initialized yet */ } };
   const geminiAccounts = new GeminiAccounts({
     ...signHooks('gemini', (account) => resetQuotaConnection(account)),
     store: { get: () => context.globalState.get('geminiAccounts'), set: (value) => context.globalState.update('geminiAccounts', value) },
     root: path.join(context.globalStorageUri.fsPath, 'gemini-accounts'),
-    onChange: () => cliAccounts?.push(),
+    onChange: notifyProviderAccountsChanged,
     onSwitch: async (kind, account) => {
       resetQuotaConnection(account);
       if (kind === 'add') {
@@ -12281,7 +12535,7 @@ function activate(context) {
     ...signHooks('codex', () => disposeIdleCodexServers()),
     store: { get: () => context.globalState.get('codexAccounts'), set: (value) => context.globalState.update('codexAccounts', value) },
     root: path.join(context.globalStorageUri.fsPath, 'codex-accounts'),
-    onChange: () => cliAccounts?.push(),
+    onChange: notifyProviderAccountsChanged,
     onSwitch: async (kind, account) => {
       disposeIdleCodexServers();
       refreshQuotas();
@@ -12294,7 +12548,7 @@ function activate(context) {
     ...signHooks('copilot', () => resetCopilotUsageCache()),
     store: { get: () => context.globalState.get('copilotAccounts'), set: (value) => context.globalState.update('copilotAccounts', value) },
     root: path.join(context.globalStorageUri.fsPath, 'copilot-accounts'),
-    onChange: () => cliAccounts?.push(),
+    onChange: notifyProviderAccountsChanged,
     onSwitch: async (kind, account) => {
       resetCopilotUsageCache();
       refreshQuotas();
@@ -12307,7 +12561,7 @@ function activate(context) {
     ...signHooks('grok'),
     store: { get: () => context.globalState.get('grokAccounts'), set: (value) => context.globalState.update('grokAccounts', value) },
     root: path.join(context.globalStorageUri.fsPath, 'grok-accounts'),
-    onChange: () => cliAccounts?.push(),
+    onChange: notifyProviderAccountsChanged,
     onSwitch: async (kind, account) => {
       refreshQuotas();
       await cliAccounts.accountChanged('grok');
@@ -12819,12 +13073,18 @@ function activate(context) {
       }
       void launcher?.pushFleet();
     }
+    if (event.affectsConfiguration('aiChatPanel.cadStyleProjections')) {
+      const projections = cadStyleProjections();
+      for (const host of chatWindowManager?.hosts || []) {
+        host.panel.webview.postMessage({ type: 'cadStyleProjections', projections });
+      }
+    }
     if (event.affectsConfiguration('aiChatPanel.sessionWarmup')) {
       void sessionWarmup.tick();
       void launcher?.pushFleet();
       for (const host of chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet();
     }
-    if (event.affectsConfiguration('aiChatPanel.syncWorkspaceFolders') || event.affectsConfiguration('aiChatPanel.enableEditorShortcuts') || event.affectsConfiguration('aiChatPanel.openChatOnStartup') || event.affectsConfiguration('aiChatPanel.autoContinueOnLimit') || event.affectsConfiguration('aiChatPanel.autoUpdateClis') || event.affectsConfiguration('aiChatPanel.autoUpdateApps') || event.affectsConfiguration('aiChatPanel.cliTelemetry') || event.affectsConfiguration('aiChatPanel.confirmExternalLinks') || event.affectsConfiguration('aiChatPanel.flagUnrenderedEvents')) {
+    if (event.affectsConfiguration('aiChatPanel.syncWorkspaceFolders') || event.affectsConfiguration('aiChatPanel.enableEditorShortcuts') || event.affectsConfiguration('aiChatPanel.openChatOnStartup') || event.affectsConfiguration('aiChatPanel.autoContinueOnLimit') || event.affectsConfiguration('aiChatPanel.autoUpdateClis') || event.affectsConfiguration('aiChatPanel.autoUpdateApps') || event.affectsConfiguration('aiChatPanel.cliTelemetry') || event.affectsConfiguration('aiChatPanel.confirmExternalLinks') || event.affectsConfiguration('aiChatPanel.flagUnrenderedEvents') || event.affectsConfiguration('aiChatPanel.formattingLog')) {
       void launcher?.pushFleet();
       for (const host of chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet();
     }
@@ -12844,14 +13104,22 @@ function activate(context) {
   let editorTheme = resolveEditorTheme(vscode);
   function pushEditorTheme() {
     editorTheme = resolveEditorTheme(vscode);
-    for (const host of chatWindowManager?.hosts || []) host.panel.webview.postMessage({ type: 'editorTheme', theme: editorTheme });
+    for (const host of chatWindowManager?.hosts || []) {
+      host.panel.webview.postMessage({ type: 'editorTheme', theme: editorTheme });
+      host.pushEditorFileIcons();
+    }
   }
   const pushActiveEditorFile = () => {
     for (const host of chatWindowManager?.hosts || []) host.postActiveEditorFile();
   };
   context.subscriptions.push(
     vscode.window.onDidChangeActiveColorTheme(pushEditorTheme),
-    vscode.workspace.onDidChangeConfiguration((event) => { if (event.affectsConfiguration('editor.tokenColorCustomizations')) pushEditorTheme(); }),
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (event.affectsConfiguration('editor.tokenColorCustomizations')) pushEditorTheme();
+      if (event.affectsConfiguration('workbench.iconTheme')) {
+        for (const host of chatWindowManager?.hosts || []) host.pushEditorFileIcons();
+      }
+    }),
     vscode.window.onDidChangeActiveTextEditor(pushActiveEditorFile),
     ...(vscode.window.tabGroups?.onDidChangeTabs ? [vscode.window.tabGroups.onDidChangeTabs(pushActiveEditorFile)] : []),
     ...(vscode.window.tabGroups?.onDidChangeTabGroups ? [vscode.window.tabGroups.onDidChangeTabGroups(pushActiveEditorFile)] : []),
@@ -13275,7 +13543,16 @@ function activate(context) {
   // CLI versions, the update icon and the starred models (Settings > Models) share one hub; every chat window hears it.
   // The `clanker-agent` command (skill clanker-load-agent) lets any agent hand a task to another vendor's model. It reads the picker's
   // models and starts through a launcher at ~/.clanker/clanker-agent.js, both written here whenever the model list changes.
-  const publishAgentModels = () => { try { clankerAgent.publish({ models: AVAILABLE_MODELS.filter(entry => cliAccounts.isEnabled(entry.agent) !== false), faults: Object.fromEntries(clankerAgent.AGENTS.map(agent => [agent, cliAccounts.fault(agent)])) }); } catch { /* the helper is optional */ } };
+  publishAgentModels = () => {
+    try {
+      clankerAgent.publish({
+        models: AVAILABLE_MODELS.filter(entry => cliAccounts.isEnabled(entry.agent) !== false),
+        faults: Object.fromEntries(clankerAgent.AGENTS.map(agent => [agent, cliAccounts.fault(agent)])),
+        accountEnvs: Object.fromEntries(Object.keys(providerAccounts).map(agent => [agent, accountEnv(agent)])),
+        defaultHome: os.homedir(),
+      });
+    } catch { /* the helper is optional */ }
+  };
   const initialAcpSync = syncAcpProviders(readAcpAgentsSetting(), providers);
   const cliHub = new CliHub({
     accounts: cliAccounts,
@@ -13779,11 +14056,11 @@ function activate(context) {
     log: (message) => log.info('settings file', message),
   });
   settingsFile.start();
-  settingsFileHint = `Clanker settings: ${settingsFile.file} holds Clanker Controller's settings as JSON ("aiChatPanel.*" keys; allowed values in ${path.join(SESSION_DIR, SETTINGS_SCHEMA_FILE)}). When a user reports a problem that one of these settings fixes, edit the value there: it applies at once, no reload. A null value resets a key. permissionMode and verifyCommand can only be changed by the user.`;
+  settingsFileHint = `Clanker settings: ${settingsFile.file} holds Clanker Controller's settings as JSON ("aiChatPanel.*" keys; allowed values in ${path.join(SESSION_DIR, SETTINGS_SCHEMA_FILE)}). When a user reports a problem that one of these settings fixes, edit the value there: it applies at once, no reload. A null value resets a key. permissionMode, verifyCommand, and allowedVscodeCommands can only be changed by the user.`;
   try {
     const previewLauncher = clankerPreview.publish();
     const previewWrapper = path.join(path.dirname(previewLauncher), clankerPreview.WRAPPER);
-    previewToolHint = `Clanker 2D/3D preview: run \`"${previewWrapper}" render|sheet|inspect|validate <file>\` (or \`node "${previewLauncher}" ...\`) to screenshot (--view auto|iso|front|top|right|..., --mode studio|clay|xray|wireframe|hairline|cartoon, --line-width, --fit selection|all, --margin, --zoom, --crop-to-content, --no-overlay, --section x|y|z:0.5, --section-plane nx,ny,nz:mm, --explode 0.6, --only/--hide, --size, --scale, --out) or validate (--require-watertight, --expect-size WxDxH, --json) 3D CAD (STL/STEP/IGES/3MF/OBJ/GLB/PLY) and 2D drawings/PCBs (DXF/DWG/Gerber/Excellon/SVG).`;
+    previewToolHint = `Clanker 2D/3D preview: run \`"${previewWrapper}" render|sheet|inspect|validate <file>\` (or \`node "${previewLauncher}" ...\`) to screenshot or validate 3D CAD (STL/STEP/IGES/3MF/OBJ/GLB/PLY) and 2D drawings/PCBs (DXF/DWG/Gerber/Excellon/SVG). --mode studio|clay|xray|wireframe|hairline|cartoon, --view, --section, --explode, --crop-to-content, --out; \`--help\` lists every flag.`;
   } catch { /* the preview helper is optional */ }
   let settingsFileTimer;
   context.subscriptions.push(

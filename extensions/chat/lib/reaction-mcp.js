@@ -15,12 +15,13 @@ const QUALIFIED_TOOL = `mcp__${SERVER_NAME}__${TOOL_NAME}`;
 
 const INSPECT_TOOL = {
   name: INSPECT_TOOL_NAME,
-  description: 'Inspect Clanker Controller routine status, prompt queue, git worktrees, or branch tree (terse JSON).',
+  description: 'Inspect Clanker Controller routine status, prompt queue, git worktrees, branch tree, or allowlisted VS Code commands (terse JSON).',
   inputSchema: {
     type: 'object',
     properties: {
-      target: { type: 'string', enum: ['routine', 'queue', 'wt', 'tree'] },
+      target: { type: 'string', enum: ['routine', 'queue', 'wt', 'tree', 'vscode.commands'] },
       runId: { type: 'string' },
+      prefix: { type: 'string', description: 'Optional command ID prefix filter when target is "vscode.commands".' },
     },
     required: ['target'],
     additionalProperties: false,
@@ -30,11 +31,11 @@ const INSPECT_TOOL = {
 
 const APPLY_TOOL = {
   name: APPLY_TOOL_NAME,
-  description: 'Control Clanker routines, parallel queue splits, or worktrees (updates live in-chat UI automatically).',
+  description: 'Control Clanker routines, parallel queue splits, worktrees, or run allowlisted VS Code commands (updates live in-chat UI automatically).',
   inputSchema: {
     type: 'object',
     properties: {
-      op: { type: 'string', enum: ['routine.start', 'routine.wait', 'routine.control', 'queue.split', 'wt.create'] },
+      op: { type: 'string', enum: ['routine.start', 'routine.wait', 'routine.control', 'queue.split', 'wt.create', 'vscode.command'] },
       params: { type: 'object' },
     },
     required: ['op'],
@@ -96,10 +97,10 @@ function handle(message, env = process.env) {
       const { ctlRequest } = require('./clanker-ctl.js');
       const args = params?.arguments || {};
       const op = name === INSPECT_TOOL_NAME
-        ? ({ routine: 'routine.status', queue: 'queue.inspect', wt: 'wt.list', tree: 'tree.summary' }[args.target] || '')
+        ? ({ routine: 'routine.status', queue: 'queue.inspect', wt: 'wt.list', tree: 'tree.summary', 'vscode.commands': 'vscode.commands' }[args.target] || '')
         : String(args.op || '');
       const opParams = name === INSPECT_TOOL_NAME
-        ? (args.runId ? { runId: args.runId } : {})
+        ? { ...(args.runId ? { runId: args.runId } : {}), ...(args.prefix ? { prefix: args.prefix } : {}) }
         : (args.params && typeof args.params === 'object' ? args.params : {});
       if (!op) return { content: [{ type: 'text', text: 'Invalid target or op.' }], isError: true };
       return ctlRequest(op, opParams, { env }).then((res) => ({

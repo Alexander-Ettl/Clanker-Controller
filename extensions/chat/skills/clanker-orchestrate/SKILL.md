@@ -23,7 +23,13 @@ Use Clanker Controller's host engine instead of manually juggling parallel branc
 
 ## Claude MCP (`clanker` server)
 
-Prefer `clanker_inspect` (`target: routine|queue|wt|tree`) and `clanker_apply` (`op: routine.start|routine.wait|routine.control|queue.split|wt.new`) when available — identical responses, zero shell overhead.
+Prefer `clanker_inspect` (`target: routine|queue|wt|tree|vscode.commands`) and `clanker_apply` (`op: routine.start|routine.wait|routine.control|queue.split|wt.create|vscode.command`) when available — identical responses, zero shell overhead.
+
+## Allowlisted VS Code Commands (`vscode.command`)
+
+- Discover allowed IDs: `clanker_inspect` with `target: "vscode.commands"` (optional `prefix`, e.g. `"arduino."`) or `clanker-ctl vscode commands --prefix arduino.`.
+- Run a command: `clanker_apply` with `op: "vscode.command"`, `params: { id: "arduino.closeSerialMonitor", args?: [], timeoutMs?: 15000, settleMs?: 0 }` or `clanker-ctl vscode run arduino.closeSerialMonitor`.
+- Security model: default-deny glob allowlist in user-only setting `aiChatPanel.allowedVscodeCommands` (agents cannot edit it in `clanker-settings.json`), immutable hard-deny list for terminal input/shell/delete/extension/settings commands, respects `permissionMode` (prompts in asking modes), and logs every call to the chat audit trail.
 
 ## Rules
 

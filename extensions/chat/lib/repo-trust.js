@@ -115,4 +115,54 @@ function revokeRepoTrust(storeFile, workspaceDir) {
   return true;
 }
 
-module.exports = { SENSITIVE_REL_PATHS, inspectRepoConfigs, checkRepoTrust, trustRepo, revokeRepoTrust };
+/**
+ * Workspace Trust gate for agent runs (TRUST-01).
+ * The chat panel may load in Restricted Mode (`capabilities.untrustedWorkspaces: limited`),
+ * but running an AI agent executes tools and edits files, so agent runs are blocked until the
+ * workspace is trusted (`vscode.workspace.isTrusted === true`).
+ * @param {{
+ *   isTrusted?: boolean | undefined,
+ *   queued?: boolean,
+ *   workspaceDir?: string,
+ *   showWarningMessage?: ((msg: string, opts: { modal: boolean, detail: string }, ...items: string[]) => PromiseLike<string | undefined>) | null,
+ *   executeCommand?: ((cmd: string) => PromiseLike<unknown>) | null,
+ *   recheckTrusted?: () => boolean | undefined,
+ * }} [options]
+ * @returns {Promise<{ allowed: boolean, notice?: string }>}
+ */
+async function checkWorkspaceTrustForAgentRun(options = {}) {
+  const {
+    isTrusted,
+    queued = false,
+    workspaceDir = '',
+    showWarningMessage = null,
+    executeCommand = null,
+    recheckTrusted = () => isTrusted,
+  } = options;
+  if (isTrusted !== false) return { allowed: true };
+  const folder = workspaceDir ? path.basename(workspaceDir) : 'this folder';
+  if (queued || !showWarningMessage) {
+    return {
+      allowed: false,
+      notice: `Agent run blocked: ${folder} is open in Restricted Mode. Trust the workspace in VS Code before running agents.`,
+    };
+  }
+  const choice = await showWarningMessage(
+    `Trust ${folder} before running an agent?`,
+    {
+      modal: true,
+      detail: 'This workspace is in Restricted Mode. Agents can run commands and edit files, so Clanker Controller will not start a run until you trust this workspace.',
+    },
+    'Manage Workspace Trust',
+  );
+  if (choice === 'Manage Workspace Trust' && executeCommand) {
+    try { await executeCommand('workbench.trust.manage'); } catch { /* editor closed or command unavailable */ }
+    if (recheckTrusted() === true) return { allowed: true };
+  }
+  return {
+    allowed: false,
+    notice: `Workspace is still in Restricted Mode. Trust ${folder} in VS Code to run agents.`,
+  };
+}
+
+module.exports = { SENSITIVE_REL_PATHS, inspectRepoConfigs, checkRepoTrust, trustRepo, revokeRepoTrust, checkWorkspaceTrustForAgentRun };

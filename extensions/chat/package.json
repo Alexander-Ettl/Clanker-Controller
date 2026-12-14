@@ -2,7 +2,7 @@
     "name": "ai-chat-panel",
     "displayName": "Clanker Controller",
     "description": "One chat for Claude Code, Codex, Gemini, GitHub Copilot, Grok and any ACP agent in VS Code and Antigravity IDE. Usage-aware scheduling, parallel worktrees, Routines, undo, CAD and GitHub Stage, and voice.",
-    "version": "0.5.7",
+    "version": "0.5.8",
     "publisher": "local",
     "license": "MPL-2.0",
     "repository": {
@@ -340,6 +340,23 @@
                     "default": {},
                     "markdownDescription": "Saved 3D orientation profiles keyed by source program ID (for example `blender`, `solidcraft`, `stepcraft`, `solidworks`, `bambu-studio`). Each entry stores `{ upAxis, yaw?, pitch?, label? }` and is recalled automatically whenever a model from that program opens."
                 },
+                "aiChatPanel.cadStyleProjections": {
+                    "type": "object",
+                    "default": {},
+                    "markdownDescription": "Remembered 3D camera projection (`isometric` or `perspective`) per rendering style (for example `studio`, `hairline`, `cartoon`, `clay`, `xray`, `wireframe`, or `blender:<style>`). Updated automatically when toggling projection in the 3D viewer."
+                },
+                "aiChatPanel.allowedVscodeCommands": {
+                    "type": "array",
+                    "scope": "application",
+                    "items": { "type": "string" },
+                    "default": [
+                        "arduino.*",
+                        "vscode-serial-monitor.*",
+                        "workbench.action.problems.focus",
+                        "workbench.action.terminal.focus"
+                    ],
+                    "markdownDescription": "User-only glob allowlist of VS Code command IDs that agents may inspect and run through `clanker_inspect` (`vscode.commands`) and `clanker_apply` (`vscode.command`) / `clanker-ctl vscode`. High-risk commands (terminal input, file deletion, extension install/uninstall, settings writes) are always hard-denied. Cannot be edited by agents via `clanker-settings.json`."
+                },
                 "aiChatPanel.antigravityRing": {
                     "type": "string",
                     "enum": ["split", "argon", "gemini", "claude-gpt"],
@@ -560,6 +577,18 @@
                     "default": true,
                     "markdownDescription": "On (default) respects each CLI's own telemetry settings. Turn off to block Codex and Claude Code telemetry and Agy feedback surveys. Reload the editor to apply changes to running processes. Agy's account-level telemetry has no headless CLI flag and is controlled via Enable Telemetry in its /config menu."
                 },
+                "aiChatPanel.formattingLog": {
+                    "type": "boolean",
+                    "scope": "application",
+                    "default": false,
+                    "description": "Keep a local log of the full text sent to and returned by the dictation and Polish formatter. Settings > Developer can open the log."
+                },
+                "aiChatPanel.formattingPrompt": {
+                    "type": "string",
+                    "scope": "application",
+                    "default": "",
+                    "description": "Custom system prompt for voice dictation and composer Polish text cleanup. Leave empty to use Clanker Controller's built-in pass-through cleanup prompt."
+                },
                 "aiChatPanel.flagUnrenderedEvents": {
                     "type": "boolean",
                     "scope": "application",
@@ -679,6 +708,18 @@
                     "default": false,
                     "scope": "application",
                     "markdownDescription": "Automatically attach at most one matching skill on send using your configured decision model (Cloudflare Clef, Local decision model, or Ollama). Manage per-skill opt-out in Settings > Skills."
+                },
+                "aiChatPanel.linkBundledSkills": {
+                    "type": "boolean",
+                    "default": true,
+                    "scope": "application",
+                    "markdownDescription": "Link the skills bundled with Clanker Controller (`clanker-controller`, `clanker-ui-blocks`, `clanker-orchestrate`, ...) into the skills folders of Claude Code, Codex, Antigravity, Copilot and Grok at every start, so each agent knows them. Existing skills are never replaced."
+                },
+                "aiChatPanel.capabilitiesHint": {
+                    "type": "boolean",
+                    "default": true,
+                    "scope": "application",
+                    "markdownDescription": "Tell every new agent session, in about 100 words, what Clanker Controller can do beyond text (visual `clanker-ui` blocks, 3D/2D and cartoon renders, file previews, Secure Text Transfer, worktrees, cross-vendor agents) and point it at the `clanker-controller` skill for details."
                 },
                 "aiChatPanel.decisionBackend": {
                     "type": "string",
