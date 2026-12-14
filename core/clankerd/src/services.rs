@@ -1,0 +1,434 @@
+//! Bounded std-thread worker pool for `clanker/*` daemon service RPCs (CORE-01 Tier 1 & Tier 2).
+//!
+//! Executing bulk CPU/file work (cross-chat search, usage history aggregation, batch costing,
+//! durable chat snapshots, scheduler evaluation, and Tokio HTTP remote gateway lifecycle)
+//! off the connection's reader loop guarantees that streaming events, `stop_turn`, and
+//! `respond_approval` are never delayed behind heavy queries.
+
+use std::path::Path;
+use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::UNIX_EPOCH;
+
+use clanker_core::chat_store::DaemonChatStore;
+use clanker_core::cost::{parse_usage_input, turn_cost};
+use clanker_core::scheduler::{evaluate_file, list_tasks, remove_task, upsert_task};
+use clanker_core::search::DaemonSearchIndex;
+use clanker_core::usage_history::DaemonUsageCache;
+use clanker_protocol::{
+    ChatDeleteParams, ChatDeleteResult, ChatLoadParams, ChatLoadResult, ChatSaveParams,
+    ChatSaveResult, ChatsListParams, CostBatchEntry, CostBatchParams, CostBatchResult, Envelope,
+    GatewayStartParams, RpcError, SchedulerEvaluateParams, SchedulerListParams,
+    SchedulerRemoveParams, SchedulerUpsertParams, SearchMessagesParams, ServiceCapabilities,
+    ServicePingResult, UsageSummarizeParams, METHOD_CHATS_DELETE, METHOD_CHATS_LIST,
+    METHOD_CHATS_LOAD, METHOD_CHATS_SAVE, METHOD_COST_BATCH, METHOD_GATEWAY_START,
+    METHOD_GATEWAY_STATUS, METHOD_GATEWAY_STOP, METHOD_SCHEDULER_EVALUATE, METHOD_SCHEDULER_LIST,
+    METHOD_SCHEDULER_REMOVE, METHOD_SCHEDULER_UPSERT, METHOD_SEARCH_MESSAGES, METHOD_SERVICE_PING,
+    METHOD_USAGE_SUMMARIZE,
+};
+use serde_json::{json, Value};
+
+use crate::frames::ERR_INVALID_PARAMS;
+use crate::remote_gateway::{GatewayManager, GatewayShared};
+
+const WORKER_COUNT: usize = 4;
+const QUEUE_CAPACITY: usize = 64;
+const ERR_SERVICE_BUSY: &str = "SERVICE_BUSY";
+const ERR_SERVICE_IO: &str = "SERVICE_IO";
+
+struct ServiceJob {
+    id: String,
+    method: String,
+    params: Value,
+    reply_to: SyncSender<Vec<u8>>,
+}
+
+struct SharedServices {
+    data: Arc<GatewayShared>,
+    gateway: Mutex<GatewayManager>,
+}
+
+impl Default for SharedServices {
+    fn default() -> Self {
+        Self {
+            data: Arc::new(GatewayShared {
+                search: Mutex::new(DaemonSearchIndex::default()),
+                usage: Mutex::new(DaemonUsageCache::default()),
+                chats: Mutex::new(DaemonChatStore::default()),
+            }),
+            gateway: Mutex::new(GatewayManager::default()),
+        }
+    }
+}
+
+/// Bounded multi-threaded pool serving `clanker/*` RPC calls inside `clankerd`.
+pub struct ServicePool {
+    tx: Option<SyncSender<ServiceJob>>,
+    workers: Vec<JoinHandle<()>>,
+    state: Arc<SharedServices>,
+}
+
+impl ServicePool {
+    pub fn start() -> Self {
+        let (tx, rx) = mpsc::sync_channel::<ServiceJob>(QUEUE_CAPACITY);
+        let shared_rx = Arc::new(Mutex::new(rx));
+        let state = Arc::new(SharedServices::default());
+        let mut workers = Vec::with_capacity(WORKER_COUNT);
+        for idx in 0..WORKER_COUNT {
+            let rx = Arc::clone(&shared_rx);
+            let state = Arc::clone(&state);
+            if let Ok(handle) = thread::Builder::new()
+                .name(format!("clankerd-svc-{idx}"))
+                .spawn(move || loop {
+                    let job = {
+                        let guard = rx.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+                        guard.recv()
+                    };
+                    let Ok(job) = job else { break };
+                    let response = execute_service_job(&state, &job.id, &job.method, job.params);
+                    let mut bytes = serde_json::to_vec(&response)
+                        .expect("serializing service Envelope cannot fail");
+                    bytes.push(b'\n');
+                    // Worker runs off the reader loop, so blocking briefly on a full client
+                    // outbound buffer preserves the RPC reply instead of dropping it silently.
+                    let _ = job.reply_to.send(bytes);
+                })
+            {
+                workers.push(handle);
+            }
+        }
+        Self {
+            tx: Some(tx),
+            workers,
+            state,
+        }
+    }
+
+    /// Enqueues a service RPC onto the worker pool without blocking the connection reader thread.
+    /// Returns `false` only if the client's outbound queue is already closed/full on an immediate rejection.
+    pub fn submit(
+        &self,
+        id: String,
+        method: String,
+        params: Value,
+        reply_to: SyncSender<Vec<u8>>,
+    ) -> bool {
+        let Some(tx) = self.tx.as_ref() else {
+            return send_err(
+                &reply_to,
+                id,
+                RpcError::new(ERR_SERVICE_BUSY, "daemon service pool is shutting down"),
+            );
+        };
+        match tx.try_send(ServiceJob {
+            id,
+            method,
+            params,
+            reply_to: reply_to.clone(),
+        }) {
+            Ok(()) => true,
+            Err(TrySendError::Full(job)) => send_err(
+                &job.reply_to,
+                job.id,
+                RpcError::new(ERR_SERVICE_BUSY, "daemon service queue is full"),
+            ),
+            Err(TrySendError::Disconnected(job)) => send_err(
+                &job.reply_to,
+                job.id,
+                RpcError::new(ERR_SERVICE_BUSY, "daemon service pool is unavailable"),
+            ),
+        }
+    }
+
+    pub fn shutdown(&mut self) {
+        self.tx.take();
+        for handle in self.workers.drain(..) {
+            let _ = handle.join();
+        }
+        let mut gw = self
+            .state
+            .gateway
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        gw.stop();
+    }
+}
+
+impl Drop for ServicePool {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn send_err(reply_to: &SyncSender<Vec<u8>>, id: String, error: RpcError) -> bool {
+    let mut bytes =
+        serde_json::to_vec(&Envelope::err_res(id, error)).expect("serializing Envelope");
+    bytes.push(b'\n');
+    reply_to.try_send(bytes).is_ok()
+}
+
+fn ok_json<T: serde::Serialize>(id: &str, payload: &T) -> Envelope {
+    Envelope::ok_res(id, serde_json::to_value(payload).unwrap_or_else(|_| json!({})))
+}
+
+fn execute_service_job(
+    state: &SharedServices,
+    id: &str,
+    method: &str,
+    params: Value,
+) -> Envelope {
+    match method {
+        METHOD_SERVICE_PING => {
+            let payload = ServicePingResult {
+                pong: true,
+                services: ServiceCapabilities::current(),
+            };
+            ok_json(id, &payload)
+        }
+        METHOD_SEARCH_MESSAGES => {
+            let parsed: SearchMessagesParams = match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid search params: {err}")),
+                    );
+                }
+            };
+            let mut idx = state
+                .data
+                .search
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let result = idx.search(&parsed);
+            ok_json(id, &result)
+        }
+        METHOD_USAGE_SUMMARIZE => {
+            let parsed: UsageSummarizeParams = match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid usage params: {err}")),
+                    );
+                }
+            };
+            let mut cache = state
+                .data
+                .usage
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let summary = cache.summarize(&parsed);
+            Envelope::ok_res(id, summary)
+        }
+        METHOD_COST_BATCH => {
+            let parsed: CostBatchParams = match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid cost params: {err}")),
+                    );
+                }
+            };
+            let default_now = parsed.now.unwrap_or_else(|| {
+                std::time::SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .map(|d| d.as_millis() as i64)
+                    .unwrap_or(0)
+            });
+            let results = parsed
+                .items
+                .iter()
+                .map(|item| {
+                    let usage_input = parse_usage_input(item.usage.as_ref(), None);
+                    turn_cost(
+                        &item.model,
+                        item.reported_usd,
+                        usage_input.as_ref(),
+                        &parsed.live_prices,
+                        item.now.unwrap_or(default_now),
+                    )
+                    .map(|r| CostBatchEntry {
+                        usd: r.usd,
+                        source: r.source,
+                    })
+                })
+                .collect();
+            ok_json(id, &CostBatchResult { results })
+        }
+        METHOD_CHATS_LIST => {
+            let parsed: ChatsListParams = match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid chats.list params: {err}")),
+                    );
+                }
+            };
+            let mut store = state
+                .data
+                .chats
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            let res = store.list(&parsed);
+            ok_json(id, &res)
+        }
+        METHOD_CHATS_LOAD => {
+            let parsed: ChatLoadParams = match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid chats.load params: {err}")),
+                    );
+                }
+            };
+            let store = state
+                .data
+                .chats
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match store.load(&parsed.session_dir, &parsed.chat_id) {
+                Ok(chat) => ok_json(id, &ChatLoadResult { chat }),
+                Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err.to_string())),
+            }
+        }
+        METHOD_CHATS_SAVE => {
+            let parsed: ChatSaveParams = match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid chats.save params: {err}")),
+                    );
+                }
+            };
+            let mut store = state
+                .data
+                .chats
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match store.save(&parsed.session_dir, &parsed.chat) {
+                Ok(summary) => ok_json(id, &ChatSaveResult { saved: true, summary }),
+                Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err.to_string())),
+            }
+        }
+        METHOD_CHATS_DELETE => {
+            let parsed: ChatDeleteParams = match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid chats.delete params: {err}")),
+                    );
+                }
+            };
+            let mut store = state
+                .data
+                .chats
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match store.delete(&parsed.session_dir, &parsed.chat_id) {
+                Ok(deleted) => ok_json(id, &ChatDeleteResult { deleted }),
+                Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err.to_string())),
+            }
+        }
+        METHOD_SCHEDULER_LIST => {
+            let parsed: SchedulerListParams = match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid scheduler.list params: {err}")),
+                    );
+                }
+            };
+            match list_tasks(Path::new(&parsed.file)) {
+                Ok(res) => ok_json(id, &res),
+                Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err.to_string())),
+            }
+        }
+        METHOD_SCHEDULER_UPSERT => {
+            let parsed: SchedulerUpsertParams = match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid scheduler.upsert params: {err}")),
+                    );
+                }
+            };
+            match upsert_task(Path::new(&parsed.file), parsed.task) {
+                Ok(res) => ok_json(id, &res),
+                Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err.to_string())),
+            }
+        }
+        METHOD_SCHEDULER_REMOVE => {
+            let parsed: SchedulerRemoveParams = match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid scheduler.remove params: {err}")),
+                    );
+                }
+            };
+            match remove_task(Path::new(&parsed.file), &parsed.id) {
+                Ok(res) => ok_json(id, &res),
+                Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err.to_string())),
+            }
+        }
+        METHOD_SCHEDULER_EVALUATE => {
+            let parsed: SchedulerEvaluateParams = match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid scheduler.evaluate params: {err}")),
+                    );
+                }
+            };
+            match evaluate_file(&parsed) {
+                Ok(res) => ok_json(id, &res),
+                Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err.to_string())),
+            }
+        }
+        METHOD_GATEWAY_START => {
+            let parsed: GatewayStartParams = match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid gateway.start params: {err}")),
+                    );
+                }
+            };
+            let mut gw = state
+                .gateway
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match gw.start(&parsed, Arc::clone(&state.data)) {
+                Ok(status) => ok_json(id, &status),
+                Err(err) => Envelope::err_res(id, RpcError::new(ERR_INVALID_PARAMS, err)),
+            }
+        }
+        METHOD_GATEWAY_STATUS => {
+            let gw = state
+                .gateway
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            ok_json(id, &gw.status())
+        }
+        METHOD_GATEWAY_STOP => {
+            let mut gw = state
+                .gateway
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            ok_json(id, &gw.stop())
+        }
+        _ => Envelope::err_res(id, RpcError::method_not_implemented(method)),
+    }
+}

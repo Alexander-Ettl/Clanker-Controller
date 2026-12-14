@@ -14,7 +14,8 @@ use std::time::{Duration, Instant};
 
 use clanker_core::{DriverRegistry, Multiplexer};
 use clanker_protocol::{
-    Command, Envelope, FramingError, Handshake, NdjsonReader, RpcError, PROTOCOL_VERSION,
+    Command, Envelope, FramingError, Handshake, NdjsonReader, RpcError, ServiceCapabilities,
+    PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
 use thiserror::Error;
@@ -29,6 +30,7 @@ use crate::hub::{
     lock, ApprovalDisposition, ChannelReader, Hub, IdlePoll, MuxInput, RouterWriter,
     CLIENT_QUEUE_FRAMES,
 };
+use crate::services::ServicePool;
 use crate::signals;
 use crate::state::{self, SharedDaemonState};
 use crate::transport::{self, Conn, Listener};
@@ -124,6 +126,7 @@ impl Drop for RemoveOnDrop {
 struct ConnCtx {
     token: Token,
     hub: Arc<Hub>,
+    services: Arc<ServicePool>,
     mux_tx: Sender<MuxInput>,
     auth_timeout: Duration,
     welcome: serde_json::Value,
@@ -188,9 +191,11 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
     }
 
     let token_for_state = token.expose().to_owned();
+    let services = Arc::new(ServicePool::start());
     let ctx = Arc::new(ConnCtx {
         token,
         hub: Arc::clone(&hub),
+        services: Arc::clone(&services),
         mux_tx: mux_tx.clone(),
         auth_timeout: config.auth_timeout,
         welcome: json!({
@@ -200,6 +205,7 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
             "pid": std::process::id(),
             "shared": config.shared,
             "core": Handshake::v04_default(env!("CARGO_PKG_VERSION")),
+            "services": ServiceCapabilities::current(),
         }),
     });
     let stop_accept = Arc::new(AtomicBool::new(false));
@@ -497,6 +503,14 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
     while let Ok(event) = lines.recv() {
         let rejection = match event {
             ReadEvent::Line(line) => match frames::classify(&line) {
+                Inbound::ServiceReq { id, method, params } => {
+                    rejects = 0;
+                    ctx.hub.touch();
+                    if !ctx.services.submit(id, method, params, out.clone()) {
+                        break;
+                    }
+                    continue;
+                }
                 Inbound::DaemonReq {
                     id,
                     chat_id,

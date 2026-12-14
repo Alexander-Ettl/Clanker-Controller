@@ -1,0 +1,275 @@
+'use strict';
+
+// JS <-> Rust differential & live-daemon integration tests for CORE-01 services:
+//   - clanker/ping
+//   - clanker/search.messages (via ChatStore.searchMessages + direct RPC)
+//   - clanker/usage.summarize (via UsageHistoryAggregator.computeFromStoreAsync + direct RPC)
+//   - clanker/cost.batch (exact differential parity against api-cost.js)
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const { spawnLocalDaemon, ClankerdClient, resolveDaemonBinary } = require('../lib/clankerd-client.js');
+const { UsageHistoryAggregator } = require('../lib/usage-history.js');
+const { ChatStore } = require('../lib/chat-store.js');
+const { turnCost } = require('../lib/api-cost.js');
+
+function findBuiltClankerd() {
+  const binName = process.platform === 'win32' ? 'clankerd.exe' : 'clankerd';
+  const candidates = [
+    process.env.CARGO_TARGET_DIR ? path.join(process.env.CARGO_TARGET_DIR, 'debug', binName) : '',
+    process.env.CARGO_TARGET_DIR ? path.join(process.env.CARGO_TARGET_DIR, 'release', binName) : '',
+    path.join(os.homedir(), 'dev', 'clanker-cargo-target', 'debug', binName),
+    path.join(os.homedir(), 'dev', 'clanker-cargo-target', 'release', binName),
+    path.join(os.homedir(), 'dev', 'clanker-target', 'debug', binName),
+    resolveDaemonBinary(),
+  ].filter(Boolean);
+  return candidates.find((p) => fs.existsSync(p)) || null;
+}
+
+test('CORE-01: live clankerd Rust services match JS usage-history, api-cost, and chat-search-index', async (t) => {
+  const bin = findBuiltClankerd();
+  if (!bin) {
+    t.skip('clankerd binary not built in CARGO_TARGET_DIR');
+    return;
+  }
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-rust-svc-'));
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const daemon = await spawnLocalDaemon({ daemonBinaryPath: bin, idleTimeoutMs: 30000 });
+  const client = new ClankerdClient({ endpoint: daemon.endpoint, token: daemon.token });
+  t.after(async () => {
+    client.shutdownNow({ shutdownDaemon: true });
+    await daemon.stop().catch(() => {});
+  });
+  await client.connect();
+
+  // 1. Welcome & ping advertise all v1 services
+  assert.equal(client.supportsService('ping', 1), true);
+  assert.equal(client.supportsService('search', 1), true);
+  assert.equal(client.supportsService('usage', 1), true);
+  assert.equal(client.supportsService('cost', 1), true);
+  assert.equal(client.supportsService('chats', 1), true);
+  assert.equal(client.supportsService('scheduler', 1), true);
+  assert.equal(client.supportsService('gateway', 1), true);
+  const ping = await client.servicePing();
+  assert.equal(ping.pong, true);
+
+  // 2. Differential parity: clanker/cost.batch vs JS turnCost
+  const now = Date.parse('2026-12-10T12:00:00.000Z');
+  const items = [
+    { model: 'claude-opus-5-5-high', usage: { fresh: 100000, cachedInput: 900000, cacheWrite: 50000, output: 20000 }, now },
+    { model: 'gpt-6.1-sol-medium', usage: { fresh: 300000, cachedInput: 100000, output: 10000, peakPrompt: 300000 }, now },
+    { model: 'gemini-4-argon', usage: { fresh: 500000, cachedInput: 0, output: 50000 }, now },
+    { model: 'gemini-3.8-flash-high', usage: 1000000, now },
+    { model: 'claude-sonnet-5-5', reportedUsd: 2.0, now },
+    { model: 'unknown-model-xyz', usage: { fresh: 1000, output: 100 }, now },
+  ];
+  const batchRes = await client.costBatch({ items, livePrices: {}, now });
+  assert.equal(batchRes.results.length, items.length);
+  for (let i = 0; i < items.length; i++) {
+    const jsRes = turnCost({ ...items[i], live: {} });
+    const rsRes = batchRes.results[i];
+    if (jsRes === null) {
+      assert.equal(rsRes, null, `item ${i} must be null in both`);
+    } else {
+      assert.ok(rsRes, `item ${i} must be priced in Rust`);
+      assert.equal(rsRes.source, jsRes.source, `item ${i} source mismatch`);
+      assert.ok(Math.abs(rsRes.usd - jsRes.usd) < 1e-9, `item ${i} usd mismatch: js=${jsRes.usd} rs=${rsRes.usd}`);
+    }
+  }
+
+  // 3. Differential parity: UsageHistoryAggregator via Rust daemon vs JS fallback
+  const sessionDir = path.join(tmp, 'sessions');
+  const store = new ChatStore(sessionDir);
+  store.save({
+    id: 'chat-a',
+    agent: 'claude',
+    projectId: 'p1',
+    workContext: 'backend',
+    updatedAt: '2026-12-10T10:00:00.000Z',
+    messages: [
+      { role: 'user', text: 'Build Rust service worker pool for Clanker' },
+      {
+        role: 'assistant',
+        agent: 'claude',
+        model: 'claude-opus-5-5-high',
+        at: '2026-12-10T10:00:00.000Z',
+        text: 'Wired bounded worker pool and clanker/usage.summarize RPC.',
+        usage: { fresh: 100000, cachedInput: 900000, cacheWrite: 50000, output: 20000 },
+      },
+    ],
+  });
+  store.save({
+    id: 'chat-b',
+    agent: 'gemini',
+    projectId: 'p2',
+    workContext: 'cad',
+    updatedAt: '2026-12-09T09:00:00.000Z',
+    messages: [
+      { role: 'user', text: 'Erkläre Übersicht der Konstruktionsreferenz' },
+      {
+        role: 'assistant',
+        agent: 'gemini',
+        model: 'gemini-4-neon-high',
+        at: '2026-12-09T09:00:00.000Z',
+        text: 'Turn 1 cumulative tokens.',
+        usage: { fresh: 10000, cachedInput: 40000, output: 2000 },
+      },
+      {
+        role: 'assistant',
+        agent: 'gemini',
+        model: 'gemini-4-neon-high',
+        at: '2026-12-09T09:05:00.000Z',
+        text: 'Turn 2 cumulative tokens (delta only).',
+        usage: { fresh: 25000, cachedInput: 90000, output: 5000 },
+      },
+    ],
+  });
+
+  const projects = [
+    { id: 'p1', name: 'Clanker Core' },
+    { id: 'p2', name: 'CAD Bench' },
+    { id: 'p3', name: 'Idle Project' },
+  ];
+  const jsAgg = new UsageHistoryAggregator();
+  const rsAgg = new UsageHistoryAggregator();
+  const jsSummary = jsAgg.computeFromStore({ chatStore: store, projects, livePrices: {}, range: '7d', now });
+  const rsSummary = await rsAgg.computeFromStoreAsync({ chatStore: store, projects, livePrices: {}, range: '7d', now, daemonClient: client });
+
+  assert.equal(rsSummary.totals.turns, jsSummary.totals.turns);
+  assert.equal(rsSummary.totals.chats, jsSummary.totals.chats);
+  assert.equal(rsSummary.totals.total, jsSummary.totals.total);
+  assert.equal(rsSummary.totals.input, jsSummary.totals.input);
+  assert.equal(rsSummary.totals.output, jsSummary.totals.output);
+  assert.equal(rsSummary.totals.cacheRead, jsSummary.totals.cacheRead);
+  assert.equal(rsSummary.totals.cacheWrite, jsSummary.totals.cacheWrite);
+  assert.ok(Math.abs(rsSummary.totals.usd - jsSummary.totals.usd) < 1e-9, `usd mismatch: rs=${rsSummary.totals.usd} js=${jsSummary.totals.usd}`);
+  assert.ok(Math.abs(rsSummary.totals.cacheSavingsUsd - jsSummary.totals.cacheSavingsUsd) < 1e-9);
+  assert.deepEqual(rsSummary.idleProjects, jsSummary.idleProjects);
+  assert.equal(rsSummary.byProvider.length, jsSummary.byProvider.length);
+  assert.equal(rsSummary.byProject.length, jsSummary.byProject.length);
+  assert.equal(rsSummary.series.length, jsSummary.series.length);
+
+  // 4. Differential parity: ChatStore.searchMessages via Rust daemon vs JS inverted index
+  const rsSearch = await store.searchMessages('worker pool', { daemonClient: client });
+  const jsSearch = await store.searchMessages('worker pool', { daemonClient: null });
+  assert.deepEqual([...rsSearch.keys()], ['chat-a']);
+  assert.deepEqual([...rsSearch.keys()], [...jsSearch.keys()]);
+  assert.equal(rsSearch.get('chat-a').matchCount, jsSearch.get('chat-a').matchCount);
+
+  // Unicode German search + live chat overlay
+  const liveChats = new Map([['live-1', { id: 'live-1', messages: [{ role: 'user', text: 'Erkläre Übersicht live' }] }]]);
+  const rsUni = await store.searchMessages('erkläre übersicht', { liveChats, daemonClient: client });
+  assert.equal(rsUni.has('chat-b'), true);
+  assert.equal(rsUni.has('live-1'), true);
+
+  // 5. Tier 2: Durable Rust ChatStore RPCs (save, list, load, private project filter, delete)
+  const saved = await client.chatsSave({
+    sessionDir: store.dir,
+    chat: {
+      id: 'chat-secret',
+      title: 'Private Project',
+      projectId: 'p-private',
+      updatedAt: '2026-12-10T11:30:00.000Z',
+      messages: [{ role: 'user', text: 'Hidden worker pool secret' }],
+    },
+  });
+  assert.equal(saved.saved, true);
+  assert.equal(saved.summary.id, 'chat-secret');
+  const listed = await client.chatsList({ sessionDir: store.dir, excludeProjectIds: ['p-private'] });
+  assert.equal(listed.chats.some((c) => c.id === 'chat-secret'), false);
+  assert.equal(listed.chats.some((c) => c.id === 'chat-a'), true);
+  const loaded = await client.chatsLoad({ sessionDir: store.dir, chatId: 'chat-secret' });
+  assert.equal(loaded.chat.title, 'Private Project');
+
+  // 6. Tier 2: Durable Rust Scheduler RPCs (upsert, list, evaluate, remove)
+  const schedFile = path.join(tmp, 'scheduler-queue.json');
+  const up = await client.schedulerUpsert({
+    file: schedFile,
+    task: {
+      id: 'sched-tier2',
+      model: 'claude',
+      prompt: 'Overnight check',
+      dispatchTrigger: 'fixed-time',
+      dispatchTime: '2026-12-10T11:00:00.000Z',
+      status: 'pending',
+    },
+  });
+  assert.equal(up.total, 1);
+  const evalRes = await client.schedulerEvaluate({ file: schedFile, now });
+  assert.equal(evalRes.due.length, 1);
+  assert.equal(evalRes.due[0].id, 'sched-tier2');
+
+  // 7. Tier 2: Tokio HTTP Remote Gateway (loopback default, LAN guard, bearer auth, private isolation)
+  await assert.rejects(() => client.gatewayStart({
+    bind: '0.0.0.0',
+    port: 0,
+    allowLan: false,
+    sessionDir: store.dir,
+    schedulerFile: schedFile,
+    privateProjectIds: ['p-private'],
+  }));
+  const gw = await client.gatewayStart({
+    bind: '127.0.0.1',
+    port: 0,
+    allowLan: false,
+    sessionDir: store.dir,
+    schedulerFile: schedFile,
+    privateProjectIds: ['p-private'],
+  });
+  assert.equal(gw.running, true);
+  assert.ok(gw.url && gw.token);
+
+  const health = await fetch(`${gw.url}/api/health`);
+  assert.equal(health.status, 200);
+  assert.equal((await health.json()).engine, 'clankerd-tokio');
+
+  const unauth = await fetch(`${gw.url}/api/chats`);
+  assert.equal(unauth.status, 401);
+
+  const authHeaders = { Authorization: `Bearer ${gw.token}` };
+  const chatsResp = await fetch(`${gw.url}/api/chats`, { headers: authHeaders });
+  assert.equal(chatsResp.status, 200);
+  const chatsJson = await chatsResp.json();
+  assert.equal(chatsJson.chats.some((c) => c.id === 'chat-a'), true);
+  assert.equal(chatsJson.chats.some((c) => c.id === 'chat-secret'), false);
+
+  const privResp = await fetch(`${gw.url}/api/chats/chat-secret`, { headers: authHeaders });
+  assert.equal(privResp.status, 404);
+
+  const schedResp = await fetch(`${gw.url}/api/scheduler`, { headers: authHeaders });
+  assert.equal(schedResp.status, 200);
+  assert.equal((await schedResp.json()).total, 1);
+
+  const stopped = await client.gatewayStop();
+  assert.equal(stopped.running, false);
+
+  // 8. Tier 3: Host-facing ChatStore, SchedulerQueue, and Gateway bridge helpers
+  const viaStoreList = await store.listSummariesViaDaemon({ excludeProjectIds: ['p-private'], daemonClient: client });
+  assert.equal(viaStoreList.source, 'clankerd');
+  assert.equal(viaStoreList.chats.some((c) => c.id === 'chat-secret'), false);
+  const viaStoreLoad = await store.loadViaDaemon('chat-secret', { daemonClient: client });
+  assert.equal(viaStoreLoad.source, 'clankerd');
+  assert.equal(viaStoreLoad.chat.title, 'Private Project');
+
+  const { SchedulerQueue } = require('../lib/scheduler-queue.js');
+  const sq = new SchedulerQueue({ sessionDir: tmp });
+  const viaSchedEval = await sq.evaluateDueViaDaemon({ now, daemonClient: client });
+  assert.equal(viaSchedEval.source, 'clankerd');
+  assert.equal(viaSchedEval.due.length, 1);
+  assert.equal(viaSchedEval.due[0].id, 'sched-tier2');
+  sq.dispose();
+
+  const { getDaemonGatewayBridge } = require('../lib/clankerd-client.js');
+  const gwBridge = getDaemonGatewayBridge(client);
+  assert.ok(gwBridge);
+  assert.equal((await gwBridge.status()).running, false);
+
+  assert.equal((await client.schedulerRemove({ file: schedFile, id: 'sched-tier2' })).removed, true);
+  assert.equal((await client.chatsDelete({ sessionDir: store.dir, chatId: 'chat-secret' })).deleted, true);
+});

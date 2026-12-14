@@ -15,8 +15,18 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime};
 
 use clanker_protocol::{
-    ActivePidsResult, Command, Envelope, FramingError, Handshake, NdjsonReader, NdjsonWriter,
-    RpcError, ShutdownResult, MAX_FRAME_BYTES, PROTOCOL_VERSION,
+    ActivePidsResult, ChatDeleteParams, ChatDeleteResult, ChatLoadParams, ChatLoadResult,
+    ChatSaveParams, ChatSaveResult, ChatsListParams, ChatsListResult, Command, CostBatchParams,
+    CostBatchResult, Envelope, FramingError, GatewayStartParams, GatewayStatusResult, Handshake,
+    NdjsonReader, NdjsonWriter, RpcError, SchedulerEvaluateParams, SchedulerEvaluateResult,
+    SchedulerListParams, SchedulerListResult, SchedulerRemoveParams, SchedulerRemoveResult,
+    SchedulerUpsertParams, SchedulerUpsertResult, SearchMessagesParams, SearchMessagesResult,
+    ServiceCapabilities, ServicePingResult, ShutdownResult, UsageSummarizeParams, MAX_FRAME_BYTES,
+    METHOD_CHATS_DELETE, METHOD_CHATS_LIST, METHOD_CHATS_LOAD, METHOD_CHATS_SAVE,
+    METHOD_COST_BATCH, METHOD_GATEWAY_START, METHOD_GATEWAY_STATUS, METHOD_GATEWAY_STOP,
+    METHOD_SCHEDULER_EVALUATE, METHOD_SCHEDULER_LIST, METHOD_SCHEDULER_REMOVE,
+    METHOD_SCHEDULER_UPSERT, METHOD_SEARCH_MESSAGES, METHOD_SERVICE_PING, METHOD_USAGE_SUMMARIZE,
+    PROTOCOL_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -198,6 +208,8 @@ pub struct Welcome {
     #[serde(default)]
     pub shared: bool,
     pub core: Handshake,
+    #[serde(default)]
+    pub services: ServiceCapabilities,
 }
 
 /// Summary of one live/buffered chat session returned by `clankerd/list_sessions`.
@@ -533,6 +545,144 @@ impl ClankerdClient {
         let (val, _) = self.request_rpc(DETACH_SESSION_METHOD, json!({ "chatId": chat_id }))?;
         serde_json::from_value(val)
             .map_err(|e| ClientError::Protocol(format!("invalid detach_session result: {e}")))
+    }
+
+    /// Probes the daemon's service worker pool (`clanker/ping`).
+    pub fn service_ping(&mut self) -> Result<ServicePingResult, ClientError> {
+        let (val, _) = self.request_rpc(METHOD_SERVICE_PING, json!({}))?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid service_ping result: {e}")))
+    }
+
+    /// Executes native Rust cross-chat message search (`clanker/search.messages`).
+    pub fn search_messages(
+        &mut self,
+        params: &SearchMessagesParams,
+    ) -> Result<SearchMessagesResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode search_messages params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_SEARCH_MESSAGES, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid search_messages result: {e}")))
+    }
+
+    /// Executes native Rust historical usage & cost aggregation (`clanker/usage.summarize`).
+    pub fn usage_summarize(&mut self, params: &UsageSummarizeParams) -> Result<Value, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode usage_summarize params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_USAGE_SUMMARIZE, raw)?;
+        Ok(val)
+    }
+
+    /// Executes native Rust batch turn costing (`clanker/cost.batch`).
+    pub fn cost_batch(&mut self, params: &CostBatchParams) -> Result<CostBatchResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode cost_batch params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_COST_BATCH, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid cost_batch result: {e}")))
+    }
+
+    pub fn chats_list(&mut self, params: &ChatsListParams) -> Result<ChatsListResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode chats_list params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_CHATS_LIST, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid chats_list result: {e}")))
+    }
+
+    pub fn chats_load(&mut self, params: &ChatLoadParams) -> Result<ChatLoadResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode chats_load params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_CHATS_LOAD, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid chats_load result: {e}")))
+    }
+
+    pub fn chats_save(&mut self, params: &ChatSaveParams) -> Result<ChatSaveResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode chats_save params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_CHATS_SAVE, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid chats_save result: {e}")))
+    }
+
+    pub fn chats_delete(
+        &mut self,
+        params: &ChatDeleteParams,
+    ) -> Result<ChatDeleteResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode chats_delete params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_CHATS_DELETE, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid chats_delete result: {e}")))
+    }
+
+    pub fn scheduler_list(
+        &mut self,
+        params: &SchedulerListParams,
+    ) -> Result<SchedulerListResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode scheduler_list params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_SCHEDULER_LIST, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid scheduler_list result: {e}")))
+    }
+
+    pub fn scheduler_upsert(
+        &mut self,
+        params: &SchedulerUpsertParams,
+    ) -> Result<SchedulerUpsertResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode scheduler_upsert params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_SCHEDULER_UPSERT, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid scheduler_upsert result: {e}")))
+    }
+
+    pub fn scheduler_remove(
+        &mut self,
+        params: &SchedulerRemoveParams,
+    ) -> Result<SchedulerRemoveResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode scheduler_remove params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_SCHEDULER_REMOVE, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid scheduler_remove result: {e}")))
+    }
+
+    pub fn scheduler_evaluate(
+        &mut self,
+        params: &SchedulerEvaluateParams,
+    ) -> Result<SchedulerEvaluateResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode scheduler_evaluate params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_SCHEDULER_EVALUATE, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid scheduler_evaluate result: {e}")))
+    }
+
+    pub fn gateway_start(
+        &mut self,
+        params: &GatewayStartParams,
+    ) -> Result<GatewayStatusResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode gateway_start params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_GATEWAY_START, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid gateway_start result: {e}")))
+    }
+
+    pub fn gateway_status(&mut self) -> Result<GatewayStatusResult, ClientError> {
+        let (val, _) = self.request_rpc(METHOD_GATEWAY_STATUS, json!({}))?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid gateway_status result: {e}")))
+    }
+
+    pub fn gateway_stop(&mut self) -> Result<GatewayStatusResult, ClientError> {
+        let (val, _) = self.request_rpc(METHOD_GATEWAY_STOP, json!({}))?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid gateway_stop result: {e}")))
     }
 
     /// Requests a clean daemon shutdown (reaping all managed CLI process trees).

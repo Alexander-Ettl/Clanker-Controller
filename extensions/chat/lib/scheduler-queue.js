@@ -506,6 +506,54 @@ class SchedulerQueue {
     else if (!needed && this.awake) { this.awake.release(); this.awake = null; }
   }
 
+  /**
+   * CORE-01 Tier 3: Delegates deterministic due-task evaluation to `clankerd`'s Rust scheduler
+   * service when active, with automatic fallback to in-process JS evaluation.
+   */
+  async evaluateDueViaDaemon({ now = Date.now(), resetAgents = [], exhaustedAgents = [], daemonClient = null } = {}) {
+    await this.load();
+    const svc = daemonClient || (() => {
+      try { return require('./clankerd-client.js').getActiveServiceClient('scheduler', 1); } catch { return null; }
+    })();
+    if (svc && typeof svc.schedulerEvaluate === 'function') {
+      try {
+        const res = await svc.schedulerEvaluate({
+          file: path.resolve(this.filePath),
+          now,
+          resetAgents,
+          exhaustedAgents,
+        });
+        if (res && Array.isArray(res.due)) {
+          return {
+            source: 'clankerd',
+            due: res.due,
+            waiting: Array.isArray(res.waiting) ? res.waiting : [],
+            activeCount: Number(res.activeCount) || 0,
+            interruptedCount: Number(res.interruptedCount) || 0,
+          };
+        }
+      } catch { /* fall back to local JS evaluator */ }
+    }
+    const resetSet = new Set(resetAgents);
+    const exhaustedSet = new Set(exhaustedAgents);
+    const due = [];
+    const waiting = [];
+    let activeCount = 0;
+    let interruptedCount = 0;
+    for (const task of this.tasks) {
+      if (ACTIVE.has(task.status)) activeCount++;
+      if (task.status === 'interrupted') interruptedCount++;
+      if (task.status !== 'pending') continue;
+      const agent = task.resetAgent || task.model || '';
+      const ok = task.dispatchTrigger === 'quota-reset'
+        ? (!exhaustedSet.has(agent) && (resetSet.has(agent) || (task.notBefore && Date.parse(task.notBefore) <= now)) && (!task.retryAfter || Date.parse(task.retryAfter) <= now) && !task.editing)
+        : isDue(task, now);
+      if (ok) due.push(copyTask(task));
+      else waiting.push(copyTask(task));
+    }
+    return { source: 'js', due, waiting, activeCount, interruptedCount };
+  }
+
   dispose() { this.disposed = true; this.syncAwake(); }
 }
 

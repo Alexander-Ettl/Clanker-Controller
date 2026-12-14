@@ -1,11 +1,11 @@
 use std::fs;
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
-use std::os::unix::fs::{FileTypeExt, MetadataExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, PermissionsExt};
 use std::os::unix::io::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -34,16 +34,12 @@ impl Listener {
         let path = PathBuf::from(endpoint);
         remove_stale_socket(&path)?;
 
-        // Create the socket inode as 0600 from the start (no chmod race), then
-        // re-apply the mode explicitly in case the filesystem ignored the umask.
-        // SAFETY: umask only swaps the process file-mode mask; this runs before
-        // the daemon spawns any thread.
-        let previous = unsafe { libc::umask(0o177) };
-        let bound = UnixListener::bind(&path);
-        // SAFETY: restores the mask saved above.
-        unsafe { libc::umask(previous) };
-        let inner = bound?;
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+        // Create the socket inside a private 0700 staging directory, chmod it
+        // to 0600, then atomically rename it into place. This avoids mutating
+        // the process-wide umask (which races with concurrent threads creating
+        // directories in tests or embedded daemons) while still guaranteeing
+        // zero chmod race on the final socket path.
+        let inner = bind_private_0600(&path)?;
         inner.set_nonblocking(true)?;
 
         let meta = fs::symlink_metadata(&path)?;
@@ -118,6 +114,37 @@ fn remove_stale_socket(path: &Path) -> io::Result<()> {
         ));
     }
     fs::remove_file(path)
+}
+
+static STAGE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Binds a Unix socket with mode 0600 without mutating process-wide `umask`.
+/// When the staged path fits comfortably inside `sun_path` (<= 96 bytes), the
+/// socket is created inside a private 0700 sibling directory, chmod'd to 0600,
+/// and atomically renamed into `path` before removing the staging directory.
+fn bind_private_0600(path: &Path) -> io::Result<UnixListener> {
+    if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        let seq = STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+        let stage_dir = parent.join(format!(".ckd-{}-{seq}", std::process::id()));
+        let stage_sock = stage_dir.join("s");
+        if stage_sock.as_os_str().len() <= 96 {
+            let created = fs::DirBuilder::new().mode(0o700).create(&stage_dir);
+            if created.is_ok() {
+                let res = (|| {
+                    let listener = UnixListener::bind(&stage_sock)?;
+                    fs::set_permissions(&stage_sock, fs::Permissions::from_mode(0o600))?;
+                    fs::rename(&stage_sock, path)?;
+                    Ok(listener)
+                })();
+                let _ = fs::remove_file(&stage_sock);
+                let _ = fs::remove_dir(&stage_dir);
+                return res;
+            }
+        }
+    }
+    let listener = UnixListener::bind(path)?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    Ok(listener)
 }
 
 #[cfg(any(target_os = "linux", target_os = "android"))]

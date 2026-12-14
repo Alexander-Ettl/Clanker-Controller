@@ -20,6 +20,8 @@ pub mod daemon;
 pub mod frames;
 pub mod hub;
 pub mod hub_core;
+pub mod remote_gateway;
+pub mod services;
 pub mod signals;
 pub mod state;
 pub mod transport;

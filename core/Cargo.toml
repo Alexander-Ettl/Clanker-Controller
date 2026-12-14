@@ -21,6 +21,7 @@ serde_json = "1.0"
 thiserror = "2.0"
 regex = { version = "1.11", default-features = false, features = ["std", "perf-cache", "perf-literal", "perf-inline", "perf-onepass", "unicode-case", "unicode-perl"] }
 subtle = "2.6"
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "net", "io-util", "sync", "time", "macros"] }
 proptest = "1.6"
 stateright = "0.31"
 libc = "0.2"

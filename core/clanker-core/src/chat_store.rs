@@ -1,0 +1,496 @@
+//! Durable, atomic `ChatStore` backed by JSON snapshots + incremental summary cache (CORE-01 Tier 2).
+//!
+//! Shared between the VS Code extension host, `clankerd`'s Tokio remote gateway, and the GPUI
+//! desktop client. Writes go through temp-file + `sync_all` + atomic `rename` with mode `0600` on
+//! Unix so crashes or power loss never leave truncated chat snapshots.
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use clanker_protocol::{ChatSummaryRecord, ChatsListParams, ChatsListResult};
+use serde_json::Value;
+
+use crate::cost::parse_iso_timestamp_ms;
+use crate::search::is_chat_snapshot_file;
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Validates a chat ID so it can never escape `session_dir` via path separators or `..`.
+pub fn is_valid_chat_id(id: &str) -> bool {
+    let trimmed = id.trim();
+    id == trimmed
+        && !trimmed.is_empty()
+        && trimmed.len() <= 128
+        && !trimmed.contains('/')
+        && !trimmed.contains('\\')
+        && !trimmed.contains("..")
+        && !trimmed.starts_with('.')
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+}
+
+/// Atomically writes `bytes` to `target` (temp sibling + `sync_all` + `rename`, `0600` on Unix).
+pub fn write_atomic(target: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let parent = target.parent().unwrap_or_else(|| Path::new("."));
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(".clanker-tmp-{}-{seq}.json", std::process::id()));
+
+    let write_res = (|| -> io::Result<()> {
+        #[cfg(unix)]
+        let mut file = {
+            use std::os::unix::fs::OpenOptionsExt;
+            fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&tmp)?
+        };
+        #[cfg(not(unix))]
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&tmp)?;
+
+        file.write_all(bytes)?;
+        file.sync_all()?;
+        drop(file);
+        fs::rename(&tmp, target)?;
+        Ok(())
+    })();
+
+    if write_res.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    write_res
+}
+
+pub fn write_json_atomic(target: &Path, value: &Value) -> io::Result<()> {
+    let bytes = serde_json::to_vec(value)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+    write_atomic(target, &bytes)
+}
+
+fn file_stamp(meta: &fs::Metadata) -> String {
+    let mtime_ms = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    format!("{}:{mtime_ms}", meta.len())
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+fn preview_text(s: &str, max_chars: usize) -> String {
+    let mut out = String::new();
+    let mut prev_ws = false;
+    let mut count = 0usize;
+    for ch in s.trim().chars() {
+        if ch.is_whitespace() {
+            if !prev_ws {
+                out.push(' ');
+                prev_ws = true;
+                count += 1;
+            }
+        } else {
+            prev_ws = false;
+            out.push(ch);
+            count += 1;
+        }
+        if count >= max_chars {
+            out.push('…');
+            break;
+        }
+    }
+    out
+}
+
+/// Extracts a lightweight `ChatSummaryRecord` from a full chat JSON document.
+pub fn summarize_chat_json(chat: &Value, fallback_mtime_ms: i64) -> Option<ChatSummaryRecord> {
+    let id = chat.get("id").and_then(Value::as_str)?.trim().to_owned();
+    if !is_valid_chat_id(&id) {
+        return None;
+    }
+    let title = chat
+        .get("title")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    let project_id = chat
+        .get("projectId")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    let worktree = chat
+        .get("worktree")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    let agent = chat
+        .get("agent")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let model_id = chat
+        .get("modelId")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let created_at = chat
+        .get("createdAt")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let updated_at = chat
+        .get("updatedAt")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+
+    let updated_ms = updated_at
+        .as_deref()
+        .and_then(parse_iso_timestamp_ms)
+        .or_else(|| created_at.as_deref().and_then(parse_iso_timestamp_ms))
+        .unwrap_or(fallback_mtime_ms);
+
+    let messages = chat.get("messages").and_then(Value::as_array);
+    let message_count = messages.map_or(0, Vec::len);
+    let preview = messages
+        .and_then(|arr| {
+            arr.iter().rev().find_map(|m| {
+                let role = m.get("role").and_then(Value::as_str)?;
+                if role != "user" && role != "assistant" {
+                    return None;
+                }
+                let text = m.get("text").and_then(Value::as_str)?;
+                if text.trim().is_empty() {
+                    return None;
+                }
+                Some(preview_text(text, 120))
+            })
+        })
+        .unwrap_or_default();
+
+    let archived = chat
+        .get("archived")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let pinned = chat.get("pinned").and_then(Value::as_bool).unwrap_or(false);
+
+    Some(ChatSummaryRecord {
+        id,
+        title,
+        project_id,
+        worktree,
+        agent,
+        model_id,
+        created_at,
+        updated_at,
+        updated_ms,
+        message_count,
+        preview,
+        archived,
+        pinned,
+    })
+}
+
+#[derive(Debug, Clone)]
+struct CachedSummary {
+    stamp: String,
+    summary: ChatSummaryRecord,
+}
+
+/// Incremental in-memory summary index owned by `clankerd`, backed by durable atomic JSON files.
+#[derive(Debug, Default)]
+pub struct DaemonChatStore {
+    cache: HashMap<PathBuf, CachedSummary>,
+}
+
+impl DaemonChatStore {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn list(&mut self, params: &ChatsListParams) -> ChatsListResult {
+        let dir = Path::new(&params.session_dir);
+        if !dir.is_absolute() || !dir.is_dir() {
+            return ChatsListResult::default();
+        }
+        let Ok(entries) = fs::read_dir(dir) else {
+            return ChatsListResult::default();
+        };
+
+        let mut present = HashSet::new();
+        let mut quarantined = 0usize;
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !is_chat_snapshot_file(&path) {
+                continue;
+            }
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if !meta.is_file() {
+                continue;
+            }
+            let stamp = file_stamp(&meta);
+            present.insert(path.clone());
+            if self.cache.get(&path).is_some_and(|c| c.stamp == stamp) {
+                continue;
+            }
+            let Ok(raw) = fs::read_to_string(&path) else {
+                continue;
+            };
+            match serde_json::from_str::<Value>(&raw) {
+                Ok(val) => {
+                    let fallback_ms = meta
+                        .modified()
+                        .ok()
+                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                        .map(|d| d.as_millis() as i64)
+                        .unwrap_or(0);
+                    if let Some(summary) = summarize_chat_json(&val, fallback_ms) {
+                        self.cache
+                            .insert(path, CachedSummary { stamp, summary });
+                    }
+                }
+                Err(_) => {
+                    // Quarantine corrupt chat JSON so one truncated snapshot never breaks list().
+                    let stem = path
+                        .file_stem()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("chat");
+                    let dest = dir.join(format!("{stem}.corrupt.{}.json", now_ms()));
+                    if fs::rename(&path, &dest).is_ok() {
+                        present.remove(&path);
+                        self.cache.remove(&path);
+                        quarantined += 1;
+                    }
+                }
+            }
+        }
+
+        self.cache
+            .retain(|p, _| p.parent() != Some(dir) || present.contains(p));
+
+        let excluded: HashSet<&str> = params
+            .exclude_project_ids
+            .iter()
+            .map(String::as_str)
+            .collect();
+
+        let mut chats: Vec<ChatSummaryRecord> = self
+            .cache
+            .iter()
+            .filter(|(p, _)| p.parent() == Some(dir))
+            .map(|(_, c)| c.summary.clone())
+            .filter(|c| {
+                if let Some(want_proj) = params.project_id.as_deref() {
+                    if c.project_id.as_deref() != Some(want_proj) {
+                        return false;
+                    }
+                }
+                if let Some(pid) = c.project_id.as_deref() {
+                    if excluded.contains(pid) {
+                        return false;
+                    }
+                }
+                true
+            })
+            .collect();
+
+        chats.sort_by(|a, b| {
+            b.pinned
+                .cmp(&a.pinned)
+                .then_with(|| b.updated_ms.cmp(&a.updated_ms))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+
+        if let Some(limit) = params.limit {
+            chats.truncate(limit);
+        }
+
+        ChatsListResult { chats, quarantined }
+    }
+
+    pub fn load(&self, session_dir: &str, chat_id: &str) -> io::Result<Option<Value>> {
+        if !is_valid_chat_id(chat_id) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid chat_id",
+            ));
+        }
+        let dir = Path::new(session_dir);
+        if !dir.is_absolute() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "session_dir must be absolute",
+            ));
+        }
+        let path = dir.join(format!("{chat_id}.json"));
+        let raw = match fs::read_to_string(&path) {
+            Ok(r) => r,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(err) => return Err(err),
+        };
+        let val: Value = serde_json::from_str(&raw)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+        Ok(Some(val))
+    }
+
+    pub fn save(&mut self, session_dir: &str, chat: &Value) -> io::Result<ChatSummaryRecord> {
+        let dir = Path::new(session_dir);
+        if !dir.is_absolute() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "session_dir must be absolute",
+            ));
+        }
+        let summary = summarize_chat_json(chat, now_ms()).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "chat JSON must contain a valid `id`",
+            )
+        })?;
+        let path = dir.join(format!("{}.json", summary.id));
+        write_json_atomic(&path, chat)?;
+        if let Ok(meta) = fs::metadata(&path) {
+            self.cache.insert(
+                path,
+                CachedSummary {
+                    stamp: file_stamp(&meta),
+                    summary: summary.clone(),
+                },
+            );
+        }
+        Ok(summary)
+    }
+
+    pub fn delete(&mut self, session_dir: &str, chat_id: &str) -> io::Result<bool> {
+        if !is_valid_chat_id(chat_id) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid chat_id",
+            ));
+        }
+        let dir = Path::new(session_dir);
+        if !dir.is_absolute() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "session_dir must be absolute",
+            ));
+        }
+        let path = dir.join(format!("{chat_id}.json"));
+        self.cache.remove(&path);
+        match fs::remove_file(&path) {
+            Ok(()) => Ok(true),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(err) => Err(err),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn rejects_traversal_chat_ids() {
+        assert!(is_valid_chat_id("chat-123_abc.v1"));
+        assert!(!is_valid_chat_id(""));
+        assert!(!is_valid_chat_id("../etc/passwd"));
+        assert!(!is_valid_chat_id("a/b"));
+        assert!(!is_valid_chat_id("a\\b"));
+        assert!(!is_valid_chat_id(".hidden"));
+        assert!(!is_valid_chat_id(" c-alpha "));
+    }
+
+    #[test]
+    fn atomic_save_list_load_delete_and_quarantine() {
+        let dir = std::env::temp_dir().join(format!(
+            "clanker-chat-store-test-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let dir_str = dir.to_string_lossy().into_owned();
+
+        let mut store = DaemonChatStore::new();
+        let c1 = json!({
+            "id": "c-alpha",
+            "title": "Alpha",
+            "projectId": "p1",
+            "updatedAt": "2026-12-10T10:00:00Z",
+            "messages": [{ "role": "user", "text": "Hello Rust store" }]
+        });
+        let c2 = json!({
+            "id": "c-beta",
+            "title": "Beta",
+            "projectId": "p2",
+            "pinned": true,
+            "updatedAt": "2026-12-10T09:00:00Z",
+            "messages": [{ "role": "assistant", "text": "Pinned response" }]
+        });
+
+        let s1 = store.save(&dir_str, &c1).unwrap();
+        assert_eq!(s1.id, "c-alpha");
+        assert_eq!(s1.preview, "Hello Rust store");
+        store.save(&dir_str, &c2).unwrap();
+
+        // Write a corrupt snapshot to confirm quarantine keeps list() healthy.
+        fs::write(dir.join("broken.json"), "{not-valid-json").unwrap();
+
+        let listed = store.list(&ChatsListParams {
+            session_dir: dir_str.clone(),
+            project_id: None,
+            exclude_project_ids: vec![],
+            limit: None,
+        });
+        assert_eq!(listed.quarantined, 1);
+        assert_eq!(listed.chats.len(), 2);
+        // Second list() must not re-quarantine the already-quarantined *.corrupt.*.json file.
+        let listed_again = store.list(&ChatsListParams {
+            session_dir: dir_str.clone(),
+            project_id: None,
+            exclude_project_ids: vec![],
+            limit: None,
+        });
+        assert_eq!(listed_again.quarantined, 0);
+        assert_eq!(listed_again.chats.len(), 2);
+        // Pinned comes first even with earlier updatedAt
+        assert_eq!(listed.chats[0].id, "c-beta");
+        assert_eq!(listed.chats[1].id, "c-alpha");
+
+        // Exclude private project p2
+        let filtered = store.list(&ChatsListParams {
+            session_dir: dir_str.clone(),
+            project_id: None,
+            exclude_project_ids: vec!["p2".into()],
+            limit: None,
+        });
+        assert_eq!(filtered.chats.len(), 1);
+        assert_eq!(filtered.chats[0].id, "c-alpha");
+
+        // Load & delete
+        let loaded = store.load(&dir_str, "c-alpha").unwrap().unwrap();
+        assert_eq!(loaded["title"], "Alpha");
+        assert!(store.delete(&dir_str, "c-alpha").unwrap());
+        assert!(store.load(&dir_str, "c-alpha").unwrap().is_none());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

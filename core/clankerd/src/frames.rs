@@ -6,7 +6,9 @@
 //! Everything else is answered with an error `res` without touching the
 //! multiplexer, and the connection stays open.
 
-use clanker_protocol::{Envelope, FramingError, RpcError, PROTOCOL_VERSION};
+use clanker_protocol::{
+    is_service_rpc_method, Envelope, FramingError, RpcError, PROTOCOL_VERSION,
+};
 use serde_json::Value;
 
 use crate::INTERNAL_ID_PREFIX;
@@ -33,6 +35,12 @@ pub enum Inbound {
     DaemonReq {
         id: String,
         chat_id: Option<String>,
+        method: String,
+        params: Value,
+    },
+    /// Valid daemon service RPC `req` frame (`clanker/*`, executed off-loop on worker pool).
+    ServiceReq {
+        id: String,
         method: String,
         params: Value,
     },
@@ -113,10 +121,32 @@ pub fn classify(line: &str) -> Inbound {
                 }
             }
         }
+        Envelope::Req {
+            id: req_id,
+            method,
+            params,
+            ..
+        } if is_service_rpc_method(&method) => {
+            if req_id.starts_with(INTERNAL_ID_PREFIX) {
+                reject(
+                    &id,
+                    ERR_RESERVED_ID,
+                    &format!(
+                        "ids starting with `{INTERNAL_ID_PREFIX}` are reserved for the daemon"
+                    ),
+                )
+            } else {
+                Inbound::ServiceReq {
+                    id: req_id,
+                    method,
+                    params,
+                }
+            }
+        }
         Envelope::Event { .. } | Envelope::Req { .. } => reject(
             &id,
             ERR_INVALID_FRAME,
-            "clients may only send `cmd`, `res`, and `clankerd/*` session RPC `req` frames",
+            "clients may only send `cmd`, `res`, `clankerd/*` session RPC, and `clanker/*` service RPC frames",
         ),
     }
 }
@@ -146,7 +176,10 @@ mod tests {
 
     fn code(line: &str) -> Option<(String, String)> {
         match classify(line) {
-            Inbound::Command(_) | Inbound::Response | Inbound::DaemonReq { .. } => None,
+            Inbound::Command(_)
+            | Inbound::Response
+            | Inbound::DaemonReq { .. }
+            | Inbound::ServiceReq { .. } => None,
             Inbound::Reject { id, error } => Some((id, error.code)),
         }
     }

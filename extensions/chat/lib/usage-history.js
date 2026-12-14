@@ -548,8 +548,29 @@ class UsageHistoryAggregator {
     return summarizeRecords(allRecords, { range, now, liveAt, projects });
   }
 
-  /** Non-blocking counterpart to computeFromStore: loads uncached chats asynchronously and yields between disk reads. */
-  async computeFromStoreAsync({ chatStore, projects = [], livePrices = {}, liveAt = null, range = '30d', now = Date.now(), isCancelled = () => false }) {
+  /** Non-blocking counterpart to computeFromStore: delegates to Rust `clankerd` when connected, else loads asynchronously in JS. */
+  async computeFromStoreAsync({ chatStore, projects = [], livePrices = {}, liveAt = null, range = '30d', now = Date.now(), isCancelled = () => false, daemonClient = null }) {
+    const svc = daemonClient || (() => {
+      try { return require('./clankerd-client.js').getActiveServiceClient('usage', 1); } catch { return null; }
+    })();
+    if (svc && typeof svc.usageSummarize === 'function' && chatStore?.dir && !chatStore.recovery?.list?.().length) {
+      try {
+        const res = await svc.usageSummarize({
+          sessionDir: path.resolve(chatStore.dir),
+          projects: (Array.isArray(projects) ? projects : []).map((p) => ({
+            id: String(p?.id || ''),
+            name: p?.name ? String(p.name) : null,
+            root: p?.root ? String(p.root) : null,
+          })).filter((p) => p.id),
+          livePrices: livePrices || {},
+          liveAt: Number.isFinite(liveAt) ? liveAt : null,
+          range,
+          now,
+        });
+        if (isCancelled()) return null;
+        if (res && typeof res === 'object' && res.totals) return res;
+      } catch { /* fall back to JS aggregator */ }
+    }
     const priceStamp = `${liveAt || 0}:${Object.keys(livePrices || {}).length}`;
     if (priceStamp !== this.lastPriceStamp) {
       this.cache.clear();

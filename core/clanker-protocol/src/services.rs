@@ -1,0 +1,401 @@
+//! Typed daemon service RPC payloads (`clanker/*` methods) shared by `clankerd`,
+//! `clanker-client` (GPUI desktop app), and the VS Code extension host.
+
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+pub const METHOD_SERVICE_PING: &str = "clanker/ping";
+pub const METHOD_SEARCH_MESSAGES: &str = "clanker/search.messages";
+pub const METHOD_USAGE_SUMMARIZE: &str = "clanker/usage.summarize";
+pub const METHOD_COST_BATCH: &str = "clanker/cost.batch";
+pub const METHOD_CHATS_LIST: &str = "clanker/chats.list";
+pub const METHOD_CHATS_LOAD: &str = "clanker/chats.load";
+pub const METHOD_CHATS_SAVE: &str = "clanker/chats.save";
+pub const METHOD_CHATS_DELETE: &str = "clanker/chats.delete";
+pub const METHOD_SCHEDULER_LIST: &str = "clanker/scheduler.list";
+pub const METHOD_SCHEDULER_UPSERT: &str = "clanker/scheduler.upsert";
+pub const METHOD_SCHEDULER_REMOVE: &str = "clanker/scheduler.remove";
+pub const METHOD_SCHEDULER_EVALUATE: &str = "clanker/scheduler.evaluate";
+pub const METHOD_GATEWAY_START: &str = "clanker/gateway.start";
+pub const METHOD_GATEWAY_STATUS: &str = "clanker/gateway.status";
+pub const METHOD_GATEWAY_STOP: &str = "clanker/gateway.stop";
+
+pub const SERVICE_PREFIX: &str = "clanker/";
+
+pub fn is_service_rpc_method(method: &str) -> bool {
+    method.starts_with(SERVICE_PREFIX)
+}
+
+/// Versioned service capabilities advertised in `clankerd`'s authentication welcome payload.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceCapabilities {
+    #[serde(default)]
+    pub ping: u32,
+    #[serde(default)]
+    pub search: u32,
+    #[serde(default)]
+    pub usage: u32,
+    #[serde(default)]
+    pub cost: u32,
+    #[serde(default)]
+    pub chats: u32,
+    #[serde(default)]
+    pub scheduler: u32,
+    #[serde(default)]
+    pub gateway: u32,
+}
+
+impl ServiceCapabilities {
+    pub fn current() -> Self {
+        Self {
+            ping: 1,
+            search: 1,
+            usage: 1,
+            cost: 1,
+            chats: 1,
+            scheduler: 1,
+            gateway: 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServicePingResult {
+    pub pong: bool,
+    pub services: ServiceCapabilities,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchMessageInput {
+    pub role: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default)]
+    pub compact: bool,
+    #[serde(default)]
+    pub text: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchChatInput {
+    pub id: String,
+    #[serde(default)]
+    pub messages: Vec<SearchMessageInput>,
+}
+
+/// Request for `clanker/search.messages`.
+/// Searches `session_dir` (direct `*.json` chat files, cached incrementally in `clankerd`
+/// by file size + mtime) plus optional `live_chats` overlays (whose ids take precedence).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchMessagesParams {
+    pub query: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub live_chats: Vec<SearchChatInput>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchHit {
+    pub role: String,
+    pub agent: Option<String>,
+    pub snippet: String,
+    pub match_count: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchMessagesResult {
+    pub matches: BTreeMap<String, SearchHit>,
+    pub candidate_files: usize,
+    pub indexed_files: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectRef {
+    pub id: String,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub root: Option<String>,
+}
+
+/// Request for `clanker/usage.summarize`.
+/// Either supplies `chats` directly (already verified by the caller) or a `session_dir`
+/// to scan/cache chat snapshots in parallel on the Rust service worker pool.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UsageSummarizeParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub chats: Vec<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub projects: Vec<ProjectRef>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub live_prices: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live_at: Option<u64>,
+    #[serde(default = "default_usage_range")]
+    pub range: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<i64>,
+}
+
+fn default_usage_range() -> String {
+    "30d".to_owned()
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CostBatchItem {
+    #[serde(default)]
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<i64>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CostBatchParams {
+    pub items: Vec<CostBatchItem>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub live_prices: BTreeMap<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CostBatchEntry {
+    pub usd: f64,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CostBatchResult {
+    pub results: Vec<Option<CostBatchEntry>>,
+}
+
+// ---- Durable ChatStore RPC payloads (CORE-01 Tier 2) ----
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatsListParams {
+    pub session_dir: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exclude_project_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSummaryRecord {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub worktree: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<String>,
+    #[serde(default)]
+    pub updated_ms: i64,
+    #[serde(default)]
+    pub message_count: usize,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub preview: String,
+    #[serde(default)]
+    pub archived: bool,
+    #[serde(default)]
+    pub pinned: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatsListResult {
+    pub chats: Vec<ChatSummaryRecord>,
+    pub quarantined: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatLoadParams {
+    pub session_dir: String,
+    pub chat_id: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatLoadResult {
+    pub chat: Option<Value>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSaveParams {
+    pub session_dir: String,
+    pub chat: Value,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatSaveResult {
+    pub saved: bool,
+    pub summary: ChatSummaryRecord,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatDeleteParams {
+    pub session_dir: String,
+    pub chat_id: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatDeleteResult {
+    pub deleted: bool,
+}
+
+// ---- Durable Scheduler RPC payloads (CORE-01 Tier 2) ----
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchedulerListParams {
+    pub file: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchedulerListResult {
+    pub tasks: Vec<Value>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchedulerUpsertParams {
+    pub file: String,
+    pub task: Value,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchedulerUpsertResult {
+    pub task: Value,
+    pub total: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchedulerRemoveParams {
+    pub file: String,
+    pub id: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchedulerRemoveResult {
+    pub removed: bool,
+    pub total: usize,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchedulerEvaluateParams {
+    pub file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub now: Option<i64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reset_agents: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub exhausted_agents: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SchedulerEvaluateResult {
+    pub due: Vec<Value>,
+    pub waiting: Vec<Value>,
+    pub active_count: usize,
+    pub interrupted_count: usize,
+}
+
+// ---- Tokio HTTP Remote Gateway RPC payloads (CORE-01 Tier 2) ----
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayStartParams {
+    #[serde(default)]
+    pub bind: Option<String>,
+    #[serde(default)]
+    pub port: Option<u16>,
+    #[serde(default)]
+    pub allow_lan: bool,
+    pub session_dir: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scheduler_file: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub private_project_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GatewayStatusResult {
+    pub running: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bind: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub token: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn service_methods_and_capabilities_round_trip() {
+        assert!(is_service_rpc_method(METHOD_SERVICE_PING));
+        assert!(is_service_rpc_method(METHOD_SEARCH_MESSAGES));
+        assert!(is_service_rpc_method(METHOD_USAGE_SUMMARIZE));
+        assert!(is_service_rpc_method(METHOD_COST_BATCH));
+        assert!(!is_service_rpc_method("clankerd/list_sessions"));
+
+        let caps = ServiceCapabilities::current();
+        let json = serde_json::to_string(&caps).unwrap();
+        let back: ServiceCapabilities = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, caps);
+    }
+}

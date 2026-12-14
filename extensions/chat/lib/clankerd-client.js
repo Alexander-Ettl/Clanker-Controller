@@ -557,6 +557,73 @@ class ClankerdClient extends EventEmitter {
     return this.sendRpc('clankerd/detach_session', { chatId });
   }
 
+  /** Returns true when the connected `clankerd` advertised `services.<name> >= minVersion` in its welcome payload. */
+  supportsService(name, minVersion = 1) {
+    if (!this.isReady || this.dead || this.state === 'closed') return false;
+    const version = Number(this.welcome?.services?.[name] || 0);
+    return Number.isFinite(version) && version >= minVersion;
+  }
+
+  servicePing() {
+    return this.sendRpc('clanker/ping', {});
+  }
+
+  searchMessages(params) {
+    return this.sendRpc('clanker/search.messages', params || {});
+  }
+
+  usageSummarize(params) {
+    return this.sendRpc('clanker/usage.summarize', params || {});
+  }
+
+  costBatch(params) {
+    return this.sendRpc('clanker/cost.batch', params || {});
+  }
+
+  chatsList(params) {
+    return this.sendRpc('clanker/chats.list', params || {});
+  }
+
+  chatsLoad(params) {
+    return this.sendRpc('clanker/chats.load', params || {});
+  }
+
+  chatsSave(params) {
+    return this.sendRpc('clanker/chats.save', params || {});
+  }
+
+  chatsDelete(params) {
+    return this.sendRpc('clanker/chats.delete', params || {});
+  }
+
+  schedulerList(params) {
+    return this.sendRpc('clanker/scheduler.list', params || {});
+  }
+
+  schedulerUpsert(params) {
+    return this.sendRpc('clanker/scheduler.upsert', params || {});
+  }
+
+  schedulerRemove(params) {
+    return this.sendRpc('clanker/scheduler.remove', params || {});
+  }
+
+  schedulerEvaluate(params) {
+    return this.sendRpc('clanker/scheduler.evaluate', params || {});
+  }
+
+  gatewayStart(params) {
+    return this.sendRpc('clanker/gateway.start', params || {});
+  }
+
+  gatewayStatus() {
+    return this.sendRpc('clanker/gateway.status', {});
+  }
+
+  gatewayStop() {
+    return this.sendRpc('clanker/gateway.stop', {});
+  }
+
   sendCapabilityResponse(id, ok, resultOrError) {
     if (!this.isReady || !this.socket?.writable) return;
     const frame = ok
@@ -744,6 +811,7 @@ class ClankerdClient extends EventEmitter {
     }
 
     const result = (frame.result && typeof frame.result === 'object') ? frame.result : frame;
+    this.welcome = result;
     const hs = (result.core && typeof result.core === 'object')
       ? result.core
       : ((result.handshake && typeof result.handshake === 'object') ? result.handshake : result);
@@ -1227,6 +1295,20 @@ function getLocalDaemon() {
   return hostDaemonHandle;
 }
 
+/**
+ * Returns an already-connected, ready `ClankerdClient` that advertises the requested
+ * `clanker/*` service (e.g. `'search'`, `'usage'`, `'cost'`), or `null` if none is active.
+ * @param {string | null} [serviceName]
+ * @param {number} [minVersion]
+ */
+function getActiveServiceClient(serviceName = null, minVersion = 1) {
+  for (const client of sharedDaemonClients.values()) {
+    if (!client || client.dead || !client.isReady) continue;
+    if (!serviceName || client.supportsService(serviceName, minVersion)) return client;
+  }
+  return null;
+}
+
 /** Ensures a single shared local `clankerd` daemon is running for this extension host. */
 function ensureLocalDaemon(options = {}) {
   const existing = getLocalDaemon();
@@ -1267,6 +1349,20 @@ function ensureLocalDaemon(options = {}) {
   return hostDaemonPromise;
 }
 
+/**
+ * CORE-01 Tier 3: Returns a lightweight controller for `clankerd`'s embedded Tokio HTTP
+ * remote gateway when the daemon advertises the `gateway` service (or `null` if unavailable).
+ */
+function getDaemonGatewayBridge(daemonClient = null) {
+  const svc = daemonClient || getActiveServiceClient('gateway', 1);
+  if (!svc || typeof svc.gatewayStart !== 'function') return null;
+  return {
+    start: (params) => svc.gatewayStart(params),
+    status: () => svc.gatewayStatus(),
+    stop: () => svc.gatewayStop(),
+  };
+}
+
 /** Stops the host-managed local `clankerd` daemon and disconnects shared clients. */
 async function stopLocalDaemon() {
   const pending = hostDaemonPromise;
@@ -1303,6 +1399,8 @@ module.exports = {
   spawnLocalDaemon,
   ensureLocalDaemon,
   getLocalDaemon,
+  getActiveServiceClient,
+  getDaemonGatewayBridge,
   stopLocalDaemon,
   getSharedDaemonClient,
   shutdownSharedDaemons,

@@ -8,6 +8,7 @@ pub mod events;
 pub mod framing;
 pub mod handshake;
 pub mod jsonrpc;
+pub mod services;
 
 pub const PROTOCOL_VERSION: u32 = 1;
 pub const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
@@ -36,4 +37,18 @@ pub use jsonrpc::{
     IncomingRpc, JsonRpcError, JsonRpcId, JsonRpcMessage, JsonRpcPeer, WireDialect,
     ERR_INTERNAL_ERROR, ERR_INVALID_PARAMS, ERR_INVALID_REQUEST, ERR_METHOD_NOT_FOUND,
     ERR_PARSE_ERROR, ERR_REQUEST_CANCELLED,
+};
+pub use services::{
+    is_service_rpc_method, ChatDeleteParams, ChatDeleteResult, ChatLoadParams, ChatLoadResult,
+    ChatSaveParams, ChatSaveResult, ChatSummaryRecord, ChatsListParams, ChatsListResult,
+    CostBatchEntry, CostBatchItem, CostBatchParams, CostBatchResult, GatewayStartParams,
+    GatewayStatusResult, ProjectRef, SchedulerEvaluateParams, SchedulerEvaluateResult,
+    SchedulerListParams, SchedulerListResult, SchedulerRemoveParams, SchedulerRemoveResult,
+    SchedulerUpsertParams, SchedulerUpsertResult, SearchChatInput, SearchHit, SearchMessageInput,
+    SearchMessagesParams, SearchMessagesResult, ServiceCapabilities, ServicePingResult,
+    UsageSummarizeParams, METHOD_CHATS_DELETE, METHOD_CHATS_LIST, METHOD_CHATS_LOAD,
+    METHOD_CHATS_SAVE, METHOD_COST_BATCH, METHOD_GATEWAY_START, METHOD_GATEWAY_STATUS,
+    METHOD_GATEWAY_STOP, METHOD_SCHEDULER_EVALUATE, METHOD_SCHEDULER_LIST,
+    METHOD_SCHEDULER_REMOVE, METHOD_SCHEDULER_UPSERT, METHOD_SEARCH_MESSAGES,
+    METHOD_SERVICE_PING, METHOD_USAGE_SUMMARIZE, SERVICE_PREFIX,
 };
