@@ -29,6 +29,7 @@
     "extensions/chat/lib/compaction-policy.js",
     "extensions/chat/lib/context-reset.js",
     "extensions/chat/lib/git-tree.js",
+    "extensions/chat/lib/genui-postpass.js",
     "extensions/chat/lib/google-spend-cap.js",
     "extensions/chat/lib/grok-usage.js",
     "extensions/chat/lib/lifecycle-hooks.js",

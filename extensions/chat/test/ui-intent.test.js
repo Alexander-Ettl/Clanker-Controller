@@ -5,8 +5,11 @@ const assert = require('node:assert/strict');
 const {
   UI_SKILL_NAME,
   UI_BLOCK_TYPES,
+  UI_BLOCK_HINTS,
   detectUiIntent,
   matchUiBlocksIntent,
+  formatUiBlockHint,
+  resolveUiBlockHint,
   buildLocalUiPrompt,
   parseLocalUiDecision,
 } = require('../lib/ui-intent');
@@ -519,4 +522,67 @@ test('skill-matcher.matchSkillStandalone escalates borderline UI intents to rout
   assert.equal(hit?.name, UI_SKILL_NAME);
   assert.equal(hit?.blockType, 'chart');
   assert.equal(hit?.source, 'local-decision');
+});
+
+test('formatUiBlockHint returns ultra-compact (~40-60 token) inline directives for all 6 block types', () => {
+  for (const type of UI_BLOCK_TYPES) {
+    const hint = formatUiBlockHint(type);
+    assert.ok(hint.includes(`type "${type}"`), `hint for ${type} should name the matched blockType`);
+    assert.ok(hint.includes('```clanker-ui'), `hint for ${type} should mention fenced clanker-ui`);
+    assert.ok(hint.includes('clanker-ui-blocks'), `hint for ${type} should mention clanker-ui-blocks for groups`);
+    assert.ok(hint.length <= 340, `hint for ${type} should stay compact (~40-60 tokens), got ${hint.length} chars`);
+    assert.equal(hint, UI_BLOCK_HINTS[type]);
+  }
+  assert.equal(formatUiBlockHint(null), '');
+  assert.ok(formatUiBlockHint(null, { allowGeneric: true }).includes('```clanker-ui'));
+});
+
+test('resolveUiBlockHint fires deterministically for visual prompts, respects opt-out and non-UI skills, and adds 0 tokens on code prompts', () => {
+  // 1. Direct match via autoSkill
+  const chartHint = resolveUiBlockHint({
+    prompt: 'show a bar chart of Q1: 10, Q2: 20',
+    autoSkill: { name: UI_SKILL_NAME, blockType: 'chart' },
+    skills: SAMPLE_SKILLS,
+    autoMatch: {},
+  });
+  assert.match(chartHint, /type "chart"/);
+
+  // 2. Follow-up visual prompt when autoSkill is null (e.g., usedSkills suppressed duplicate skill chip)
+  const followUpPlot = resolveUiBlockHint({
+    prompt: 'plot sin(x)',
+    autoSkill: null,
+    skills: SAMPLE_SKILLS,
+    autoMatch: {},
+  });
+  assert.match(followUpPlot, /type "plot"/);
+
+  // 3. Leading chart / coordinate-pair map deterministic detection
+  assert.equal(detectUiIntent('chart Q1: 120, Q2: 145, Q3: 162, Q4: 190').blockType, 'chart');
+  assert.equal(detectUiIntent('map Munich (48.1371, 11.5754) and Berlin (52.5200, 13.4050)').blockType, 'map');
+
+  // 4. Ordinary code/debugging/prose prompts -> 0 tokens
+  assert.equal(resolveUiBlockHint({ prompt: 'fix the chart component CSS', autoSkill: null, skills: SAMPLE_SKILLS, autoMatch: {} }), '');
+  assert.equal(resolveUiBlockHint({ prompt: 'explain async/await in JavaScript', autoSkill: null, skills: SAMPLE_SKILLS, autoMatch: {} }), '');
+
+  // 5. Explicit user opt-out (autoMatch['clanker-ui-blocks'] === false) -> strictly 0 tokens
+  assert.equal(
+    resolveUiBlockHint({
+      prompt: 'plot sin(x) from -pi to pi',
+      autoSkill: { name: UI_SKILL_NAME, blockType: 'plot' },
+      skills: SAMPLE_SKILLS,
+      autoMatch: { [UI_SKILL_NAME]: false },
+    }),
+    '',
+  );
+
+  // 6. Another matched skill takes precedence -> 0 tokens
+  assert.equal(
+    resolveUiBlockHint({
+      prompt: 'compare layout A vs layout B on spacing and contrast',
+      autoSkill: { name: '2d-visual-design' },
+      skills: SAMPLE_SKILLS,
+      autoMatch: {},
+    }),
+    '',
+  );
 });

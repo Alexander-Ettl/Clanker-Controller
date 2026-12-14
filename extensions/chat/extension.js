@@ -609,6 +609,9 @@ const alreadyUsedSkillsInSession = lazyFn(getSkillMatcherMod, 'alreadyUsedSkills
 const resolvePiggybackedSkill = lazyFn(getSkillMatcherMod, 'resolvePiggybackedSkill');
 const matchSkillStandalone = lazyFn(getSkillMatcherMod, 'matchSkillStandalone');
 const matchUiBlocksIntent = lazyFn(getSkillMatcherMod, 'matchUiBlocksIntent');
+const detectUiIntent = lazyFn(getSkillMatcherMod, 'detectUiIntent');
+const resolveUiBlockHint = lazyFn(getSkillMatcherMod, 'resolveUiBlockHint');
+const getGenUiPostPassMod = lazyMod(() => require('./lib/genui-postpass.js'));
 const getComposerLayoutMod = lazyMod(() => require('./lib/composer-layout.js'));
 const normalizeComposerLayout = lazyFn(getComposerLayoutMod, 'normalizeComposerLayout');
 const togglePin = lazyFn(getComposerLayoutMod, 'togglePin');
@@ -1623,11 +1626,12 @@ async function planTurn(run, message, deps) {
   let activeSkillPrefs = null;
   if (!slashAgent && !codexCommand && !message.restartRecovery && !message.questionAnswer) {
     const check = shouldMatchSkills(text, { restartRecovery: Boolean(message.restartRecovery), slashCommand: Boolean(slashAgent || codexCommand) });
-    if (!check.skip) {
+    const shortUiHit = check.skip && check.reason === 'short_or_ack' && detectUiIntent(text).matched;
+    if (!check.skip || shortUiHit) {
       const skillCatalog = discoverSkills({ workspaceDir: deps.workspaceDir, bundledDir: path.join(__dirname, 'skills'), teamSkillRoots: deps.knowledge?.skillRootsFor?.(run.chat.projectId) });
       discoveredSkillList = skillCatalog.skills;
       activeSkillPrefs = deps.getSkillPrefs ? deps.getSkillPrefs() : normalizeSkillPrefs();
-      if (autoSkillOn && deps.routing) {
+      if (!check.skip && autoSkillOn && deps.routing) {
         eligibleAutoSkills = eligibleSkills(discoveredSkillList, activeSkillPrefs);
         skillQuestion = buildSkillQuestion(eligibleAutoSkills);
       }
@@ -1739,7 +1743,17 @@ async function planTurn(run, message, deps) {
   // A new session gets a ~100-word capability index (visual blocks, renders, Secure Text Transfer, ...) and resumes with that memory afterwards; turned off by aiChatPanel.capabilitiesHint.
   const uiBlocksNote = !slashAgent && vscode.workspace.getConfiguration('aiChatPanel').get('capabilitiesHint', true) && (routingDecision?.action === 'new' || !run.chat.sessions?.[dispatch.agent]?.id)
     ? capabilitiesHint(path.join(__dirname, 'skills', 'clanker-controller', 'SKILL.md')) : '';
-  const combinedPrefix = [message.promptPrefix, skillNotes, knowledgeNote, uiBlocksNote].filter(Boolean).join('\n\n');
+  // GENUI-02: Ultra-compact (~45-55 token) inline schema hint when deterministic UI intent or clanker-ui-blocks matched.
+  // Zero tokens on ordinary code/debugging/prose prompts; strictly respects autoMatch['clanker-ui-blocks'] === false.
+  const targetedUiHint = !slashAgent && !codexCommand && !message.restartRecovery && !message.questionAnswer && discoveredSkillList?.length
+    ? resolveUiBlockHint({
+        prompt: text,
+        autoSkill,
+        skills: discoveredSkillList,
+        autoMatch: activeSkillPrefs?.autoMatch || {},
+      })
+    : '';
+  const combinedPrefix = [message.promptPrefix, skillNotes, knowledgeNote, uiBlocksNote, targetedUiHint].filter(Boolean).join('\n\n');
   if (!slashAgent && (combinedPrefix || message.promptSuffix || systemPrompt || modelPrompt)) promptText = [combinedPrefix, appendInstructions(promptText, { systemPrompt, modelPrompt, verify: message.promptSuffix })].filter(Boolean).join('\n\n');
   // Memory across turns and agents: the agent resumes its own session in this
   // chat (it remembers its turns), and is briefed on the turns it missed while
@@ -4088,6 +4102,16 @@ class ChatRun {
           modelId: finishedModelId,
         });
       }
+      const visualPostPassOn = typeof this.deps.visualUiPostPassEnabled === 'function'
+        ? Boolean(this.deps.visualUiPostPassEnabled())
+        : Boolean(vscode.workspace.getConfiguration('aiChatPanel').get('visualUiPostPass', false));
+      if (visualPostPassOn && !event.interrupted && !event.error && reply && !reply.compact && !outage && !limitNotice && !connectionError && !spilledToApi && finishedReplyText.trim()) {
+        this.runVisualUiPostPass({
+          reply,
+          promptText: replyUser?.text || '',
+          originalText: finishedReplyText,
+        });
+      }
     }
     // Session IDs and tool boundaries are saved within moments, text and context during the turn even when no window shows it.
     // All go through the throttled, off-thread checkpoint: a full synchronous save of a long chat (stringify, fsync, parse of
@@ -4123,6 +4147,60 @@ class ChatRun {
       // Drops out of Active Chats once the five minutes are up.
       setTimeout(() => this.deps.notifyHistory(), ACTIVE_WINDOW_MS + 1000).unref?.();
     }
+  }
+
+  /** Opt-in GENUI-02 visual UI post-pass: never runs unless aiChatPanel.visualUiPostPass is true. */
+  runVisualUiPostPass({ reply, promptText, originalText }) {
+    const mod = getGenUiPostPassMod();
+    const gate = mod.shouldRunVisualPostPass(promptText, originalText);
+    if (!gate.run) {
+      log.info('genui-postpass', `skipped (${gate.reason}) latencyMs=0`);
+      return;
+    }
+    const cfg = vscode.workspace.getConfiguration('aiChatPanel');
+    const model = typeof this.deps.visualUiPostPassModel === 'function'
+      ? String(this.deps.visualUiPostPassModel() || mod.DEFAULT_POSTPASS_MODEL)
+      : String(cfg.get('visualUiPostPassModel', mod.DEFAULT_POSTPASS_MODEL) || mod.DEFAULT_POSTPASS_MODEL);
+    let complete = typeof this.deps.visualUiPostPassComplete === 'function' ? this.deps.visualUiPostPassComplete : null;
+    if (!complete && this.deps.routing?.router) {
+      const router = this.deps.routing.router;
+      const { config: routingConfig, privateProject } = getRoutingMod();
+      const useLocal = Boolean(router.getLocalModel?.());
+      const projectMeta = {
+        project: this.chat.projectId || this.deps.workspaceDir,
+        project_aliases: [this.deps.workspaceDir, this.deps.projects?.get(this.chat.projectId)?.name].filter(Boolean),
+      };
+      if (!useLocal && privateProject(projectMeta, routingConfig(router.getConfig()))) {
+        log.info('genui-postpass', 'skipped (private_project) latencyMs=0');
+        return;
+      }
+      complete = (payload) => router.call('groq', payload);
+    }
+    if (!complete) {
+      log.info('genui-postpass', 'skipped (no_completer) latencyMs=0');
+      return;
+    }
+    void mod.runVisualPostPass({
+      prompt: promptText,
+      reply: originalText,
+      enabled: true,
+      model,
+      complete,
+    }).then((result) => {
+      log.info('genui-postpass', `applied=${result.applied} reason=${result.reason} latencyMs=${result.latencyMs}${result.blockTypes.length ? ` types=${result.blockTypes.join(',')}` : ''}`);
+      if (!result.applied || this.disposed || reply.text !== originalText) return;
+      reply.text = result.text;
+      reply.visualUiPostPass = {
+        applied: true,
+        latencyMs: result.latencyMs,
+        reason: result.reason,
+        blockTypes: result.blockTypes,
+      };
+      this.save();
+      this.post({ type: 'visualUiPostPass', chatId: this.chat.id, text: result.text, originalText });
+    }).catch((err) => {
+      log.warn('genui-postpass', `failed: ${err?.message || err}`);
+    });
   }
 
   /** Evaluates and runs per-project POSTTURN-01 checks (Command with bounded auto-fix, or Skill with zero self-recursion). */

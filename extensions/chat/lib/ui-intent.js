@@ -17,6 +17,20 @@ const UI_SKILL_NAME = 'clanker-ui-blocks';
 const UI_BLOCK_TYPES = Object.freeze(['chart', 'plot', 'calc', 'metric', 'compare', 'map']);
 const UI_BLOCK_TYPE_SET = new Set(UI_BLOCK_TYPES);
 
+// Ultra-compact (~45-55 token) per-block inline directives injected ONLY when UI intent fires.
+// Gives every provider (Claude, Codex, Gemini, Copilot, Grok) the exact required JSON keys
+// immediately without wasting a tool call reading the full 196-line SKILL.md.
+const UI_BLOCK_HINTS = Object.freeze({
+  chart: 'Visual UI hint: reply with a fenced ```clanker-ui JSON block (type "chart") + 1-2 sentence takeaway. Keys: {"type":"chart","variant":"bar|hbar|line|area|donut","title":"...","data":[{"label":"...","value":1}]} (or "labels":[...],"series":[{"name":"...","values":[...]}]). Use skill clanker-ui-blocks for multi-block groups.',
+  plot: 'Visual UI hint: reply with a fenced ```clanker-ui JSON block (type "plot") + 1-2 sentence takeaway. Keys: {"type":"plot","title":"...","domain":[min,max],"curves":[{"label":"...","expr":"sin(x)"}],"params":[{"name":"a","min":0,"max":5,"step":0.1,"value":1}]}. Safe math expr only. Skill clanker-ui-blocks for groups.',
+  calc: 'Visual UI hint: reply with a fenced ```clanker-ui JSON block (type "calc") + 1-2 sentence takeaway. Keys: {"type":"calc","title":"...","inputs":[{"name":"x","label":"...","min":0,"max":100,"step":1,"value":10}],"outputs":[{"label":"...","expr":"x*12","highlight":true}]}. Skill clanker-ui-blocks for groups.',
+  metric: 'Visual UI hint: reply with a fenced ```clanker-ui JSON block (type "metric") + 1-2 sentence takeaway. Keys: {"type":"metric","title":"...","items":[{"label":"...","value":"...","delta":"+5%","trend":"up","sparkline":[1,2,3]}]}. Skill clanker-ui-blocks for multi-block groups.',
+  compare: 'Visual UI hint: reply with a fenced ```clanker-ui JSON block (type "compare") + 1-2 sentence takeaway. Keys: {"type":"compare","title":"...","columns":[{"label":"A","highlight":true},{"label":"B"}],"rows":[{"feature":"...","values":[true,"..."]}]}. Skill clanker-ui-blocks for groups.',
+  map: 'Visual UI hint: reply with a fenced ```clanker-ui JSON block (type "map") + 1-2 sentence takeaway. Keys: {"type":"map","title":"...","route":true,"pins":[{"label":"...","lat":48.137,"lng":11.575,"note":"..."}]}. Offline SVG, zero API key. Skill clanker-ui-blocks for multi-block groups.',
+});
+
+const UI_BLOCK_GENERIC_HINT = 'Visual UI hint: reply with a fenced ```clanker-ui JSON block (type "chart"|"plot"|"calc"|"metric"|"compare"|"map") + 1-2 sentence takeaway. Read skill clanker-ui-blocks for full schemas or multi-block groups.';
+
 const MAX_ANALYZE_CHARS = 4000;
 const DEFAULT_LOCAL_TIMEOUT_MS = 3500;
 
@@ -86,6 +100,7 @@ const RE_CHART_EXPLICIT = /\b(?:bar\s+chart|horizontal\s+bar\s+chart|stacked\s+b
 const RE_CHART_ACTION = /\b(?:show|create|make|draw|generate|build|render|plot|visualize|display|turn\s+(?:this|these|the\s+data)\s+into|erstelle|zeichne|zeige|mach(?:e)?|visualisiere|stelle\b[^.?!]{0,30}\bals)\b[^.?!]{0,45}\b(?:charts?|diagramm(?:e|en)?)\b/i;
 const RE_CHART_VISUALIZE_DATA = /\b(?:visualize|chart|graph|visualisiere)\s+(?:these|this|our|my|the|diese|unsere|meine|die)\s+(?:numbers|data|stats|metrics|revenue|sales|growth|breakdown|distribution|trend|trends|results|figures|spending|expenses|costs|zahlen|daten|umsätze|ausgaben|kosten|werte|verteilung|entwicklung)\b/i;
 const RE_CHART_AS = /\b(?:als\s+(?:balken|säulen|linien|flächen|kreis|torten|ring|donut)?diagramm|as\s+a\s+(?:bar|line|area|pie|donut|doughnut)?\s*chart|diagramm\s+(?:für|von|zu|über|der))\b/i;
+const RE_CHART_LEAD = /^(?:chart|graph|diagramm)\s+(?:our|my|the|these|this|monthly|weekly|quarterly|annual|yearly|daily|q[1-4]\b|[\w-]+\s*[:=]?\s*\d)/i;
 
 // 4. compare: structured comparison tables/matrices & multi-option comparisons
 const RE_COMPARE_EXPLICIT = /\b(?:comparison\s+(?:table|matrix|chart|grid|card)|side[- ]by[- ]side\s+(?:comparison|table|matrix|breakdown)|pros?\s+(?:and|&|\/)\s+cons?\s+(?:table|matrix|comparison|grid)|feature\s+(?:comparison|matrix)|decision\s+matrix|vergleichstabelle|vergleichsmatrix|pro(?:\s*-\s*|\s+)(?:und|&|\/)(?:\s*-\s*|\s+)contra(?:\s*-\s*|\s+)(?:tabelle|matrix|vergleich)|entscheidungsmatrix|merkmalstabelle|gegenüberstellung\s+(?:als\s+tabelle|in\s+einer\s+tabelle))\b/i;
@@ -110,6 +125,7 @@ const RE_MAP_EXPLICIT = /\b(?:show|display|plot|pin|mark|put|view|render|zeig(?:
 const RE_MAP_ROUTE = /\b(?:route\s+(?:from|between)\b[^.?!]{1,60}\b(?:to|and)\b|(?:driving|cycling|walking|flight|trip|travel|sprint)\s+route|itinerary\s+map|coordinate\s+map|pin\s+map|location\s+map|(?:route|strecke)\s+von\b[^.?!]{1,45}\bnach\b)\b/i;
 const RE_MAP_DISTANCE = /\b(?:distance\s+between\b[^.?!]{1,65}\b(?:on\s+(?:a|the)\s+map|with\s+a\s+map|map)|(?:entfernung|distanz)\s+(?:zwischen|von)\b[^.?!]{1,60}\b(?:karte|route|luftlinie))\b/i;
 const RE_MAP_COORDS = /(?:lat(?:itude)?\s*[:=]?\s*-?\d{1,2}\.\d+\s*[,;\s]+(?:lng|lon(?:gitude)?)\s*[:=]?\s*-?\d{1,3}\.\d+|\d{1,2}\.\d+\s*°?\s*[NS]\s*[,;\s]+\d{1,3}\.\d+\s*°?\s*[EW])/i;
+const RE_MAP_COORD_PAIR = /-?\d{1,2}\.\d{2,}\s*,\s*-?\d{1,3}\.\d{2,}/;
 const RE_MAP_GEO_KARTE = /\b(?:landkarte|stadtkarte|routenkarte|weltkarte|karte\s+(?:von|mit|für)\s+(?:den\s+)?(?:standorten|städten|orten|koordinaten|route|adressen|sehenswürdigkeiten))\b/i;
 
 // --- Borderline / ambiguous signals (for optional local-decision escalation) ---
@@ -229,7 +245,7 @@ function detectUiIntent(prompt) {
     else if (RE_MAP_DISTANCE.test(own)) push('map', 0.93, 'map_distance_request');
     else if (RE_MAP_ROUTE.test(own)) push('map', 0.91, 'map_route_request');
     else if (RE_MAP_GEO_KARTE.test(own)) push('map', 0.91, 'explicit_geo_map_de');
-    else if (RE_MAP_COORDS.test(own) && /\b(?:map|karte|show|plot|pin|route|where|wo)\b/i.test(own)) {
+    else if ((RE_MAP_COORDS.test(own) || RE_MAP_COORD_PAIR.test(own)) && /\b(?:map|karte|show|plot|pin|pins|route|coords?|coordinates|koordinaten|where|wo)\b/i.test(own)) {
       push('map', 0.9, 'map_coordinates');
     }
   }
@@ -266,7 +282,7 @@ function detectUiIntent(prompt) {
     push('chart', 0.95, 'explicit_chart_type');
   } else if (RE_CHART_VISUALIZE_DATA.test(own)) {
     push('chart', 0.9, 'visualize_numbers');
-  } else if (RE_CHART_ACTION.test(own) || RE_CHART_AS.test(own)) {
+  } else if (RE_CHART_ACTION.test(own) || RE_CHART_AS.test(own) || RE_CHART_LEAD.test(own)) {
     push('chart', 0.89, 'chart_request');
   }
 
@@ -625,12 +641,66 @@ async function matchUiBlocksIntent({
   }
 }
 
+/**
+ * Returns an ultra-compact (~45-55 token) inline directive for the matched UI block type
+ * so agents can emit a valid fenced ```clanker-ui block immediately without reading SKILL.md.
+ *
+ * @param {UiBlockType | string | null | undefined} blockType
+ * @param {{ allowGeneric?: boolean }} [opts]
+ * @returns {string}
+ */
+function formatUiBlockHint(blockType, { allowGeneric = false } = {}) {
+  const key = typeof blockType === 'string' ? blockType.trim().toLowerCase() : '';
+  if (key && Object.prototype.hasOwnProperty.call(UI_BLOCK_HINTS, key)) {
+    return UI_BLOCK_HINTS[/** @type {UiBlockType} */ (key)];
+  }
+  return allowGeneric ? UI_BLOCK_GENERIC_HINT : '';
+}
+
+/**
+ * Resolves the targeted inline UI block hint for a turn, strictly respecting
+ * `autoMatch['clanker-ui-blocks'] === false`, non-UI skill precedence, and zero-token
+ * passthrough on ordinary coding, debugging, and prose prompts.
+ *
+ * Also handles follow-up visual prompts in a resumed session after `clanker-ui-blocks`
+ * was already attached once (when `usedSkills` suppresses duplicate skill chips).
+ *
+ * @param {object} [opts]
+ * @param {string} [opts.prompt]
+ * @param {{ name?: string, blockType?: string | null } | null} [opts.autoSkill]
+ * @param {Array<object|string>|null} [opts.skills]
+ * @param {Record<string, boolean>} [opts.autoMatch]
+ * @returns {string}
+ */
+function resolveUiBlockHint({ prompt = '', autoSkill = null, skills = null, autoMatch = {} } = {}) {
+  const skill = Array.isArray(skills) ? hasUiSkillAvailable(skills) : null;
+  if (isAutoMatchOptedOut(skill, autoMatch)) return '';
+
+  const autoName = String(autoSkill?.name || '').trim().toLowerCase();
+  if (autoName && autoName !== UI_SKILL_NAME) return '';
+
+  if (autoName === UI_SKILL_NAME) {
+    const inferred = autoSkill?.blockType || detectUiIntent(prompt).blockType;
+    return formatUiBlockHint(inferred, { allowGeneric: true });
+  }
+
+  // No autoSkill attached (e.g. follow-up turn where `usedSkills` already contains clanker-ui-blocks):
+  // emit ONLY the compact inline cue if deterministic high-confidence UI intent matches.
+  if (Array.isArray(skills) && skills.length > 0 && !skill) return '';
+  const detection = detectUiIntent(prompt);
+  if (!detection.matched) return '';
+  return formatUiBlockHint(detection.blockType, { allowGeneric: false });
+}
+
 module.exports = {
   UI_SKILL_NAME,
   UI_BLOCK_TYPES,
+  UI_BLOCK_HINTS,
   DEFAULT_LOCAL_TIMEOUT_MS,
   detectUiIntent,
   matchUiBlocksIntent,
+  formatUiBlockHint,
+  resolveUiBlockHint,
   buildLocalUiPrompt,
   buildLocalDecisionPayload,
   parseLocalUiDecision,
