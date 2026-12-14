@@ -9,11 +9,13 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { extensionRoot } = require('./paths');
 
 const BUNDLE_FILE = 'chat-ui.js';
 const PACKAGED_FILE = 'webview-bundle.js';
 
-function realExtensionRoot(baseDir = __dirname) {
+function realExtensionRoot(baseDir) {
+  if (baseDir === undefined) return extensionRoot();
   let dir = baseDir;
   try { dir = fs.realpathSync(baseDir); } catch { /* keep lexical */ }
   return path.resolve(dir, '..');

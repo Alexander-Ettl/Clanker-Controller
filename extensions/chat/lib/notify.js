@@ -7,12 +7,13 @@
 const { spawn } = require('node:child_process');
 const os = require('node:os');
 const path = require('node:path');
+const { extensionRoot } = require('./paths');
 
 const SOUND = path.join(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), 'Nextcloud', 'ClaudeConfig'), 'sounds', 'universfield-new-notification-07-210334.mp3');
 const NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
 // The Clanker Controller logo (Clanker_Controller_logo.svg in the website repo's root) in its orange on a dark rounded
 // tile, 256x256, which Windows shows beside "Clanker Controller". Rendered from that SVG by hand: redo it if the logo changes.
-const TOAST_ICON = path.join(__dirname, '..', 'media', 'icon-toast.png');
+const TOAST_ICON = path.join(extensionRoot(), 'media', 'icon-toast.png');
 
 /** Plain first sentence (or first ~140 chars) of a Markdown reply. */
 function firstSentence(markdown) {
@@ -96,7 +97,7 @@ function notifyReply({ toast = null, appName = '', chime = true, volume = 1, pla
   }
   try {
     // P17-O: no `detached` -- on Windows that gives the child its own console window, which flashes.
-    const child = spawnImpl('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', path.join(__dirname, 'notify.ps1')], { env, windowsHide: true, stdio: 'ignore' });
+    const child = spawnImpl('powershell.exe', ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-ExecutionPolicy', 'Bypass', '-File', path.join(extensionRoot(), 'lib', 'notify.ps1')], { env, windowsHide: true, stdio: 'ignore' });
     child.on('error', () => {});
     child.unref();
   } catch { /* a chime is never worth an error */ }

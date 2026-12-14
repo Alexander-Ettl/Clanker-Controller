@@ -13,11 +13,18 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { spawnLocalDaemon, ClankerdClient, resolveDaemonBinary } = require('../lib/clankerd-client.js');
+const {
+  locateCoreBinary,
+  verifyCoreHandshake,
+  verifyCoreHandshakeAsync,
+  CoreSidecarClient,
+} = require('../lib/rust-engine.js');
 const { UsageHistoryAggregator } = require('../lib/usage-history.js');
 const { ChatStore } = require('../lib/chat-store.js');
 const { ChatRecovery } = require('../lib/chat-recovery.js');
 const { ProjectRegistry } = require('../lib/projects.js');
 const { turnCost } = require('../lib/api-cost.js');
+const { createRunState, reduceRoutine, reduceRoutineViaDaemon } = require('../lib/routine-reducer.js');
 
 function findBuiltClankerd() {
   const binName = process.platform === 'win32' ? 'clankerd.exe' : 'clankerd';
@@ -58,8 +65,10 @@ test('CORE-01: live clankerd Rust services match JS usage-history, api-cost, and
   assert.equal(client.supportsService('chats', 1), true);
   assert.equal(client.supportsService('scheduler', 1), true);
   assert.equal(client.supportsService('gateway', 1), true);
+  assert.equal(client.supportsService('routine', 1), true);
   const ping = await client.servicePing();
   assert.equal(ping.pong, true);
+  assert.equal(ping.services.routine, 1);
 
   // 2. Differential parity: clanker/cost.batch vs JS turnCost
   const now = Date.parse('2026-12-10T12:00:00.000Z');
@@ -274,6 +283,104 @@ test('CORE-01: live clankerd Rust services match JS usage-history, api-cost, and
 
   assert.equal((await client.schedulerRemove({ file: schedFile, id: 'sched-tier2' })).removed, true);
   assert.equal((await client.chatsDelete({ sessionDir: store.dir, chatId: 'chat-secret' })).deleted, true);
+
+  // 9. Differential parity: clanker/routine.reduce via live clankerd vs JS reduceRoutine
+  const routineDef = {
+    version: 1,
+    id: 'routine-rpc-test',
+    title: 'RPC Parity Routine',
+    sourcePath: null,
+    baseBranch: null,
+    stagingBranch: null,
+    defaults: { model: 'claude' },
+    schedule: null,
+    steps: [
+      {
+        kind: 'turn',
+        id: 'step-1',
+        title: 'Inspect',
+        model: 'claude',
+        retries: null,
+        timeoutMinutes: null,
+        prompt: 'Inspect repository.',
+        promptFile: null,
+      },
+    ],
+  };
+  const initRun = createRunState({
+    runId: 'run-parity-1',
+    routine: routineDef,
+    parentChatId: 'chat-a',
+    now: now - 5000,
+  });
+  const startEvent = { type: 'START', now };
+  const jsStep1 = reduceRoutine(initRun, startEvent);
+  const rsStep1 = await reduceRoutineViaDaemon(initRun, startEvent, { daemonClient: client });
+  assert.equal(rsStep1.source, 'clankerd');
+  assert.deepEqual(rsStep1.effects, jsStep1.effects);
+  assert.equal(rsStep1.state.status, jsStep1.state.status);
+  assert.equal(rsStep1.state.counters.turnsDispatched, jsStep1.state.counters.turnsDispatched);
+
+  const doneEvent = { type: 'LANE_TURN_DONE', laneId: 'step-1', summary: 'Clean', attempt: 1, now: now + 1000 };
+  const jsStep2 = reduceRoutine(jsStep1.state, doneEvent);
+  const rsStep2 = await reduceRoutineViaDaemon(rsStep1.state, doneEvent, { daemonClient: client });
+  assert.equal(rsStep2.source, 'clankerd');
+  assert.deepEqual(rsStep2.effects, jsStep2.effects);
+  assert.equal(rsStep2.state.lanes['step-1'].status, 'verifying');
+});
+
+test('Multi-call clankerd core binary resolution, handshake, and stdio NDJSON command', async (t) => {
+  const bin = findBuiltClankerd();
+  if (!bin) {
+    t.skip('clankerd binary not built in CARGO_TARGET_DIR');
+    return;
+  }
+
+  // 1. Explicit missing coreBinaryPath must NOT silently fall back to clankerd.
+  assert.equal(
+    locateCoreBinary({ coreBinaryPath: path.join(os.tmpdir(), 'definitely-missing-clanker-core-xyz'), daemonBinaryPath: bin }),
+    null,
+  );
+
+  // 2. When standalone clanker-core is absent, locateCoreBinary falls back to `{ binary: clankerd, prefixArgs: ['core'] }`.
+  const prevCoreEnv = process.env.CLANKER_CORE_BIN;
+  const prevTargetEnv = process.env.CARGO_TARGET_DIR;
+  const prevRustEnv = process.env.CLANKER_RUST_CORE;
+  const prevTestEng = process.env.CLANKER_TEST_ENGINE;
+  const emptyDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-multicall-'));
+  t.after(() => {
+    if (prevCoreEnv === undefined) delete process.env.CLANKER_CORE_BIN; else process.env.CLANKER_CORE_BIN = prevCoreEnv;
+    if (prevTargetEnv === undefined) delete process.env.CARGO_TARGET_DIR; else process.env.CARGO_TARGET_DIR = prevTargetEnv;
+    if (prevRustEnv === undefined) delete process.env.CLANKER_RUST_CORE; else process.env.CLANKER_RUST_CORE = prevRustEnv;
+    if (prevTestEng === undefined) delete process.env.CLANKER_TEST_ENGINE; else process.env.CLANKER_TEST_ENGINE = prevTestEng;
+    fs.rmSync(emptyDir, { recursive: true, force: true });
+  });
+  delete process.env.CLANKER_CORE_BIN;
+  process.env.CARGO_TARGET_DIR = emptyDir;
+  delete process.env.CLANKER_RUST_CORE;
+  delete process.env.CLANKER_TEST_ENGINE;
+
+  const fallbackTarget = locateCoreBinary({ daemonBinaryPath: bin });
+  if (fallbackTarget && fallbackTarget.prefixArgs.length === 1) {
+    assert.equal(fallbackTarget.binary, path.resolve(bin));
+    assert.deepEqual(fallbackTarget.prefixArgs, ['core']);
+  }
+
+  // 3. Direct multi-call target `{ binary: clankerd, prefixArgs: ['core'] }` passes sync & async handshakes.
+  const multiTarget = { binary: bin, prefixArgs: ['core'] };
+  const hsSync = verifyCoreHandshake(multiTarget);
+  assert.equal(hsSync.protocolVersion, 1);
+  assert.ok(Array.isArray(hsSync.providers) && hsSync.providers.includes('claude'));
+
+  const hsAsync = await verifyCoreHandshakeAsync(multiTarget);
+  assert.deepEqual(hsAsync, hsSync);
+
+  // 4. CoreSidecarClient spawns `clankerd core` over stdio NDJSON and answers `active_pids`.
+  const sidecar = new CoreSidecarClient(multiTarget, hsSync, { sharedKey: null });
+  t.after(() => sidecar.shutdownNow());
+  sidecar.ensureStarted();
+  const res = await sidecar.sendCommand(null, null, { type: 'active_pids' }, { expectReply: true });
+  assert.ok(Array.isArray(res.pids));
 });
 
 test('Rust clankerd RPCs stay active when ChatRecovery has normal mirrored backups, and fall back only for recovery-only snapshots', async (t) => {

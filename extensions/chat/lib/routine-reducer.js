@@ -784,9 +784,69 @@ function reduceRoutine(prevState, event) {
   return { state, effects };
 }
 
+const JS_ONLY_ROUTINE_EVENTS = new Set([
+  'LANE_PREVIEW_UPDATE',
+  'LANE_STEERED',
+  'LANE_HANDOFF',
+  'SUPERVISOR_UPDATE',
+]);
+
+function stripUiExtrasForRust(state) {
+  const clean = clone(state);
+  const savedSupervisor = Object.hasOwn(clean, 'supervisor') ? clean.supervisor : undefined;
+  delete clean.supervisor;
+  const savedLaneExtras = {};
+  for (const [laneId, lane] of Object.entries(clean.lanes || {})) {
+    const extras = {};
+    for (const key of ['preview', 'steers', 'handoffs']) {
+      if (Object.hasOwn(lane, key)) {
+        extras[key] = lane[key];
+        delete lane[key];
+      }
+    }
+    if (Object.keys(extras).length > 0) savedLaneExtras[laneId] = extras;
+  }
+  return { clean, savedSupervisor, savedLaneExtras };
+}
+
+function restoreUiExtrasFromRust(state, savedSupervisor, savedLaneExtras) {
+  if (savedSupervisor !== undefined) state.supervisor = savedSupervisor;
+  for (const [laneId, extras] of Object.entries(savedLaneExtras || {})) {
+    if (state.lanes && state.lanes[laneId]) Object.assign(state.lanes[laneId], extras);
+  }
+  return state;
+}
+
+/**
+ * Executes a deterministic Routine v1 transition via Rust `clankerd` (`clanker/routine.reduce`)
+ * when available, falling back transparently to local JS `reduceRoutine`.
+ */
+async function reduceRoutineViaDaemon(prevState, event, { daemonClient = null } = {}) {
+  const type = event && typeof event.type === 'string' ? event.type : '';
+  const svc = daemonClient || (() => {
+    try { return require('./clankerd-client.js').getActiveServiceClient('routine', 1); } catch { return null; }
+  })();
+  if (svc && typeof svc.routineReduce === 'function' && !JS_ONLY_ROUTINE_EVENTS.has(type)) {
+    try {
+      const { clean, savedSupervisor, savedLaneExtras } = stripUiExtrasForRust(prevState);
+      const res = await svc.routineReduce({ state: clean, event });
+      if (res && res.state && Array.isArray(res.effects)) {
+        return {
+          source: 'clankerd',
+          state: restoreUiExtrasFromRust(res.state, savedSupervisor, savedLaneExtras),
+          effects: res.effects,
+        };
+      }
+    } catch { /* fall back to local JS reducer */ }
+  }
+  const local = reduceRoutine(prevState, event);
+  return { source: 'js', ...local };
+}
+
 module.exports = {
   TERMINAL_RUN_STATUSES,
   ACTIVE_LANE_STATUSES,
   createRunState,
   reduceRoutine,
+  reduceRoutineViaDaemon,
 };

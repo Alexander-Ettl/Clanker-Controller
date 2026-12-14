@@ -39,16 +39,185 @@
   const polishBtn = document.getElementById('polishBtn');
   polishBtn.disabled = !promptInput.value.trim();
   const transcriptEl = document.getElementById('transcript');
-  const routineUI = typeof window.createRoutineUI === 'function'
-    ? window.createRoutineUI({
+  // Fallback lazy loader when a standalone harness skips chat-ui.js; in production delegates straight to window.clankerLazy.
+  const lazyFallback = (() => {
+    const scripts = new Map(), styles = new Map();
+    const nonce = () => document.querySelector('script[nonce]')?.nonce || document.querySelector('script[nonce]')?.getAttribute('nonce') || '';
+    const loadScriptOnce = (key, explicitUrl) => {
+      if (window.clankerLazy?.loadScriptOnce) return window.clankerLazy.loadScriptOnce(key, explicitUrl);
+      if (scripts.has(key)) return scripts.get(key);
+      const url = explicitUrl || window.CLANKER_LAZY_ASSETS?.[key];
+      if (!url) return Promise.resolve();
+      const p = new Promise((resolve, reject) => {
+        const s = document.createElement('script');
+        s.async = true;
+        const n = nonce();
+        if (n) s.nonce = n;
+        s.src = url;
+        s.onload = () => resolve();
+        s.onerror = () => { scripts.delete(key); s.remove(); reject(new Error(`Failed to load ${key}`)); };
+        document.head.append(s);
+      });
+      scripts.set(key, p);
+      return p;
+    };
+    const loadStylesheetOnce = (key, explicitUrl) => {
+      if (window.clankerLazy?.loadStylesheetOnce) return window.clankerLazy.loadStylesheetOnce(key, explicitUrl);
+      if (styles.has(key)) return styles.get(key);
+      const url = explicitUrl || window.CLANKER_LAZY_ASSETS?.[key];
+      if (!url) return Promise.resolve();
+      if ([...document.querySelectorAll('link[rel="stylesheet"]')].some((l) => l.getAttribute('href') === url || l.href === url || l.dataset.lazyKey === key)) {
+        const done = Promise.resolve(); styles.set(key, done); return done;
+      }
+      const p = new Promise((resolve, reject) => {
+        const l = document.createElement('link');
+        l.rel = 'stylesheet'; l.dataset.lazyKey = key; l.href = url;
+        l.onload = () => resolve();
+        l.onerror = () => { styles.delete(key); l.remove(); reject(new Error(`Failed to load ${key}`)); };
+        const glass = document.querySelector('link[rel="stylesheet"][data-clanker-glass], link[rel="stylesheet"][href*="glass-ui.css"]');
+        if (glass) glass.before(l); else document.head.append(l);
+      });
+      styles.set(key, p);
+      return p;
+    };
+    const group = (js = [], css = []) => Promise.all([
+      ...css.filter((k) => window.CLANKER_LAZY_ASSETS?.[k]).map((k) => loadStylesheetOnce(k)),
+      ...js.filter((k) => window.CLANKER_LAZY_ASSETS?.[k]).map((k) => loadScriptOnce(k)),
+    ]);
+    return {
+      loadScriptOnce,
+      loadStylesheetOnce,
+      ensureSettings: () => window.clankerLazy?.ensureSettings ? window.clankerLazy.ensureSettings() : group(['apiValue', 'modelPrompts', 'voiceHotkey', 'settings'], ['settingsCss']),
+      ensureKatex: () => window.clankerLazy?.ensureKatex ? window.clankerLazy.ensureKatex() : group(['katex'], ['katexCss']),
+      ensureFeedback: () => window.clankerLazy?.ensureFeedback ? window.clankerLazy.ensureFeedback() : group(['feedback'], ['settingsCss', 'feedbackCss']),
+      ensureGitTree: () => window.clankerLazy?.ensureGitTree ? window.clankerLazy.ensureGitTree() : group(['gitTree'], ['gitTreeCss']),
+      ensureInvestigations: () => window.clankerLazy?.ensureInvestigations ? window.clankerLazy.ensureInvestigations() : group(['investigations'], ['settingsCss', 'investigationsCss']),
+      ensureScheduleTimer: () => window.clankerLazy?.ensureScheduleTimer ? window.clankerLazy.ensureScheduleTimer() : group(['scheduleTimer'], ['scheduleTimerCss']),
+      ensureLogViewer: () => window.clankerLazy?.ensureLogViewer ? window.clankerLazy.ensureLogViewer() : group(['logViewer'], ['settingsCss']),
+      ensureChatFind: () => window.clankerLazy?.ensureChatFind ? window.clankerLazy.ensureChatFind() : group(['chatFind'], []),
+      ensureUiBlocks: () => window.clankerLazy?.ensureUiBlocks ? window.clankerLazy.ensureUiBlocks() : group(['uiBlocks'], ['uiBlocksCss']),
+      ensureRoutineCard: () => window.clankerLazy?.ensureRoutineCard ? window.clankerLazy.ensureRoutineCard() : group(['routine'], ['routineCss']),
+      ensureRichMedia: () => window.clankerLazy?.ensureRichMedia ? window.clankerLazy.ensureRichMedia() : group(['attachmentPreview', 'attachmentDocs', 'attachmentMarkup', 'inlineMedia'], ['attachmentDocsCss']),
+    };
+  })();
+
+  // Lightweight synchronous extension detectors so main.js knows when to lazy-load the ~450 KB rich-media bundle.
+  const INLINE_AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'm4b', 'm4r', 'aac', 'flac', 'aiff', 'aif', 'wma', 'weba', 'mka', 'amr', 'caf', 'alac', 'mp2', 'ac3']);
+  const INLINE_VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov', 'ogv', 'mkv', 'avi', 'mts', 'm2ts']);
+  const INLINE_CAD_EXTS = new Set(['stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'blend', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos']);
+  const DOC_TEXT_RE = /\.(jsonl?|md|markdown|txt|log|ya?ml|toml|xml|html?|css|scss|[cm]?js|jsx|tsx?|py|ps1|sh|bat|cmd|sql|ini|cfg|conf|env|rs|go|java|kt|cs|c|h|cpp|hpp|rb|php|lua|swift|vue|svelte|astro)$/i;
+  function inlineMediaKindForExt(ext) {
+    if (window.inlineMedia?.kindForExt) return window.inlineMedia.kindForExt(ext);
+    const clean = String(ext || '').replace(/^\./, '').toLowerCase();
+    if (INLINE_AUDIO_EXTS.has(clean)) return 'audio';
+    if (INLINE_VIDEO_EXTS.has(clean)) return 'video';
+    if (clean === 'otio') return 'otio';
+    if (clean === 'pdf') return 'pdf';
+    if (/^(?:docx?|xlsx?|pptx|pages|numbers|key)$/.test(clean)) return 'office';
+    if (clean === 'csv' || clean === 'tsv') return 'table';
+    if (INLINE_CAD_EXTS.has(clean)) return 'cad';
+    return null;
+  }
+  function attachmentDocKind(attachment, { requireUri = true } = {}) {
+    if (window.attachmentDocs?.kind) return window.attachmentDocs.kind(attachment);
+    if (requireUri && !attachment?.uri) return null;
+    const name = String(attachment?.name || ''), mime = attachment?.mime || '';
+    const ext = (/\.([^.]+)$/.exec(name)?.[1] || '').toLowerCase();
+    if (INLINE_CAD_EXTS.has(ext) || attachment?.kind === 'cad') return 'cad';
+    if (ext === 'sldprt' || ext === 'x_t') return 'native-cad';
+    if (ext === 'zip' || ext === 'rar') return 'archive';
+    if (ext === 'csv' || ext === 'tsv') return 'table';
+    if (/^(?:docx?|xlsx?|pptx|pages|numbers|key)$/.test(ext)) return ext;
+    if (mime.startsWith('video/')) return 'video';
+    if (mime.startsWith('audio/')) return 'audio';
+    return DOC_TEXT_RE.test(name) ? 'text' : null;
+  }
+  let richMediaWired = false;
+  let richMediaPromise = null;
+  function wireRichMediaGlobals() {
+    if (richMediaWired || !window.attachmentDocs) return;
+    richMediaWired = true;
+    window.attachmentDocs.renderMarkdown = (text) => buildMessageBody(text);
+    window.attachmentDocs.setPlayableResolver?.((file) => loadPreview(file).then((reply) => reply?.uri || null));
+  }
+  function richMediaReady() {
+    return Boolean(window.inlineMedia && window.attachmentDocs && window.attachmentMarkup && window.attachmentPdf);
+  }
+  function ensureRichMedia() {
+    if (richMediaReady()) { wireRichMediaGlobals(); return Promise.resolve(window.inlineMedia); }
+    if (!richMediaPromise) {
+      richMediaPromise = Promise.resolve(lazyFallback.ensureRichMedia())
+        .then(() => { wireRichMediaGlobals(); return window.inlineMedia || null; })
+        .catch(() => { richMediaPromise = null; return null; });
+    }
+    return richMediaPromise;
+  }
+
+  const ROUTINE_WORKTREE_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="6" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.6c0 2.6-3 2.2-7 3.6"/></svg>';
+  const ROUTINE_SPLIT_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V8.5M8 8.5 4 4.5M8 8.5l4-4M4 7V4.5h2.5M12 7V4.5H9.5"/></svg>';
+  const routineUI = (() => {
+    let instance = null;
+    let loading = null;
+    let chatId = null;
+    const pendingSnapshots = [];
+    const create = () => {
+      if (instance) return instance;
+      if (typeof window.createRoutineUI !== 'function') return null;
+      instance = window.createRoutineUI({
         vscode,
         transcriptEl,
         onActiveChange: () => { if (typeof renderTurnQueue === 'function') renderTurnQueue(); },
         onRunSnapshot: (run) => { if (typeof syncRoutineToAgents === 'function') syncRoutineToAgents(run); },
         onOpenAgents: (runId, laneId) => { if (typeof openAgentsForRoutine === 'function') openAgentsForRoutine(runId, laneId); },
         isChatBusy: () => Boolean(busy || turnQueue.length),
-      })
-    : null;
+      });
+      if (chatId != null) instance.setChatId(chatId);
+      const queued = pendingSnapshots.splice(0, pendingSnapshots.length);
+      for (const { run, opts } of queued) instance.onSnapshot(run, opts);
+      return instance;
+    };
+    const ensure = () => {
+      const ready = create();
+      if (ready) return Promise.resolve(ready);
+      if (!loading) {
+        loading = Promise.resolve(lazyFallback.ensureRoutineCard())
+          .then(() => create())
+          .catch(() => { loading = null; return null; });
+      }
+      return loading;
+    };
+    return {
+      WORKTREE_SVG: ROUTINE_WORKTREE_SVG,
+      SPLIT_SVG: ROUTINE_SPLIT_SVG,
+      setChatId(id) { chatId = id; instance?.setChatId(id); },
+      getRun(id) { return instance?.getRun?.(id) || null; },
+      getRunsForChat(id) { return instance?.getRunsForChat?.(id) || []; },
+      onSnapshot(run, opts) {
+        const ready = create();
+        if (ready) { ready.onSnapshot(run, opts); return; }
+        pendingSnapshots.push({ run, opts });
+        void ensure();
+      },
+      renderStoredPointer(message) {
+        const ready = create();
+        if (ready) return ready.renderStoredPointer(message);
+        const slot = document.createElement('div');
+        slot.className = 'rtn-loading-slot';
+        void ensure().then((ui) => {
+          if (!ui || !slot.isConnected) return;
+          const card = ui.renderStoredPointer(message);
+          if (card) slot.replaceWith(card);
+          else slot.remove();
+        });
+        return slot;
+      },
+      openSplitPopover(anchor, seeds) {
+        const ready = create();
+        if (ready) { ready.openSplitPopover(anchor, seeds); return; }
+        void ensure().then((ui) => { ui?.openSplitPopover(anchor, seeds); });
+      },
+    };
+  })();
 
   let activeModelId = 'auto';
   let activeAgent = 'auto';
@@ -2215,7 +2384,7 @@
       const more = event.target.closest?.('.chat-image-more');
       if (more) { expandChatImageOverflow(more); return; }
       const badge = event.target.closest?.('.file-badge');
-      if (badge && !badge.dataset.line && (CHAT_IMAGE_EXTS.has(badge.dataset.ext) || badge.dataset.ext === 'pdf' || Boolean(window.inlineMedia?.kindForExt(badge.dataset.ext)))) {
+      if (badge && !badge.dataset.line && (CHAT_IMAGE_EXTS.has(badge.dataset.ext) || badge.dataset.ext === 'pdf' || Boolean(inlineMediaKindForExt(badge.dataset.ext)))) {
         openChatAttachmentGallery(badge);
       } else if (badge) {
         const fallbackPaths = parseFallbackPaths(badge.dataset.fallbackPaths);
@@ -2445,7 +2614,7 @@
     const shown = shownName(name) || baseName(filePath) || 'preview';
     const ref = `${filePath || shown}${Number(line) > 0 ? `:${Number(line)}` : ''}`;
     const cleanExt = String(ext || (ref.includes('.') ? ref.split('.').pop() : '')).replace(/^\./, '').toLowerCase();
-    const kind = mediaKind || (window.inlineMedia?.kindForExt?.(cleanExt)) || (CHAT_IMAGE_EXTS.has(cleanExt) ? 'image' : 'file');
+    const kind = mediaKind || inlineMediaKindForExt(cleanExt) || (CHAT_IMAGE_EXTS.has(cleanExt) ? 'image' : 'file');
     if (kind === 'cad') {
       const fmt = (cleanExt || 'CAD').toUpperCase();
       addReplyQuote(`CAD model (${fmt}): ${ref}`, shown, { kind: 'cad', path: filePath, bubble });
@@ -2769,7 +2938,7 @@
     const badge = event.target.closest?.('.file-badge');
     if (badge) {
       event.stopPropagation();
-      if (!badge.dataset.line && (CHAT_IMAGE_EXTS.has(badge.dataset.ext) || badge.dataset.ext === 'pdf' || Boolean(window.inlineMedia?.kindForExt(badge.dataset.ext)))) {
+      if (!badge.dataset.line && (CHAT_IMAGE_EXTS.has(badge.dataset.ext) || badge.dataset.ext === 'pdf' || Boolean(inlineMediaKindForExt(badge.dataset.ext)))) {
         openChatAttachmentGallery(badge);
       } else {
         const fallbackPaths = parseFallbackPaths(badge.dataset.fallbackPaths);
@@ -2908,6 +3077,9 @@
     document.getElementById('agentsBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'agentsModal'));
     document.getElementById('allProjectsBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'projectsModal'));
     if (modal === settingsModal) chatSettings.mountModelPicker();
+    if (modal === projectModal || modal === shortcutsModal || modal === historyModal) {
+      void lazyFallback.loadStylesheetOnce('settingsCss').catch(() => {});
+    }
     modal.el.hidden = false;
     setSidebarPreview(modal === settingsModal && modal.el.classList.contains('is-sidebar-settings'));
     syncModalBackgroundInert();
@@ -3266,6 +3438,12 @@
   let voiceHotkeyState = (window.VOICE_HOTKEY_STATE && typeof window.VOICE_HOTKEY_STATE === 'object')
     ? { hotkey: String(window.VOICE_HOTKEY_STATE.hotkey || 'F9').trim() || 'F9', mode: window.VOICE_HOTKEY_STATE.mode === 'hold' ? 'hold' : 'toggle' }
     : { hotkey: 'F9', mode: 'toggle' };
+  const ensureVoiceHotkeyIfHold = () => {
+    if (voiceHotkeyState.mode === 'hold' && !window.voiceHotkey && window.CLANKER_LAZY_ASSETS?.voiceHotkey) {
+      void lazyFallback.loadScriptOnce('voiceHotkey').catch(() => {});
+    }
+  };
+  ensureVoiceHotkeyIfHold();
   let activeVoiceHold = null;
   const releaseActiveVoiceHold = () => {
     if (!activeVoiceHold) return;
@@ -3930,7 +4108,28 @@
   // Logs: what went wrong (lib/log.js). Opened from Settings > General, or the "Show Logs" command. Its page is log-viewer.js.
   const logsModal = createModal('logsModal', 'Logs');
   var logViewer = window.initLogViewer ? window.initLogViewer({ vscode, modal: logsModal }) : null;
-  function openLogs(level) { if (!logViewer) return; openModal(logsModal); logViewer.show(level); }
+  let logViewerPromise = null;
+  function ensureLogViewer() {
+    if (logViewer) return Promise.resolve(logViewer);
+    if (window.initLogViewer) {
+      logViewer = window.initLogViewer({ vscode, modal: logsModal });
+      return Promise.resolve(logViewer);
+    }
+    if (!logViewerPromise) {
+      logViewerPromise = Promise.resolve(lazyFallback.ensureLogViewer())
+        .then(() => {
+          if (!logViewer && window.initLogViewer) logViewer = window.initLogViewer({ vscode, modal: logsModal });
+          return logViewer;
+        })
+        .catch(() => { logViewerPromise = null; return null; });
+    }
+    return logViewerPromise;
+  }
+  function openLogs(level) {
+    openModal(logsModal);
+    if (logViewer) { logViewer.show(level); return; }
+    void ensureLogViewer().then((lv) => { if (lv && !logsModal.el.hidden) lv.show(level); });
+  }
   let enabledSidebarControls = new Set(window.SIDEBAR_ENABLED || []);
   function setSidebarPin(id, enabled, before) {
     const next = [...enabledSidebarControls].filter(key => key !== id);
@@ -4144,6 +4343,7 @@
   }
   function createLazyChatSettings(options) {
     let instance = null;
+    let loading = null;
     const pendingOps = [];
     const latestOnly = new Set([
       'syncSidebarControls', 'chatCost', 'fleet', 'cliStatus', 'cliConnections',
@@ -4173,8 +4373,9 @@
       pendingOps.push({ prop, args });
     };
 
-    const ensure = () => {
+    const mountSync = () => {
       if (instance) return instance;
+      if (typeof window.initChatSettings !== 'function') return null;
       window.removeEventListener('message', onEarlyMessage);
       instance = window.initChatSettings(options);
       const ops = pendingOps.splice(0, pendingOps.length);
@@ -4188,16 +4389,35 @@
       return instance;
     };
 
+    const ensureAsync = () => {
+      const ready = mountSync();
+      if (ready) return Promise.resolve(ready);
+      if (!loading) {
+        loading = Promise.resolve(lazyFallback.ensureSettings())
+          .then(() => {
+            loading = null;
+            if (settingsModal.el.hidden && cliSetupModal.el.hidden) return null;
+            return mountSync();
+          })
+          .catch(() => { loading = null; return null; });
+      }
+      return loading;
+    };
+
     return new Proxy({}, {
       get(_target, prop) {
-        if (prop === 'ensureMounted') return ensure;
+        if (prop === 'ensureMounted') return mountSync;
+        if (prop === 'whenReady') return ensureAsync;
         if (prop === 'isMounted') return () => Boolean(instance);
         if (instance) return instance[prop];
         if (noopWhenUnmounted.has(prop)) return () => {};
         if (eagerMount.has(prop)) {
           return (...args) => {
-            const api = ensure();
-            return typeof api[prop] === 'function' ? api[prop](...args) : undefined;
+            const api = mountSync();
+            if (api) return typeof api[prop] === 'function' ? api[prop](...args) : undefined;
+            recordPending(prop, args);
+            void ensureAsync();
+            return undefined;
           };
         }
         return (...args) => recordPending(prop, args);
@@ -4227,14 +4447,18 @@
     vscode.postMessage({ type: 'requestFleet' });
     chatSettings.showTab(tab);
     if (selector) {
-      const row = settingsModal.body.querySelector(selector)?.closest('.cs-row');
-      if (row) {
-        row.scrollIntoView({ block: 'center', behavior: REDUCED_MOTION.matches ? 'instant' : 'smooth' });
-        row.classList.remove('cs-search-target');
-        void row.offsetWidth;
-        row.classList.add('cs-search-target');
-        setTimeout(() => row.classList.remove('cs-search-target'), 2200);
-      }
+      const revealRow = () => {
+        const row = settingsModal.body.querySelector(selector)?.closest('.cs-row');
+        if (row) {
+          row.scrollIntoView({ block: 'center', behavior: REDUCED_MOTION.matches ? 'instant' : 'smooth' });
+          row.classList.remove('cs-search-target');
+          void row.offsetWidth;
+          row.classList.add('cs-search-target');
+          setTimeout(() => row.classList.remove('cs-search-target'), 2200);
+        }
+      };
+      if (chatSettings.isMounted()) revealRow();
+      else void chatSettings.whenReady().then(revealRow);
     }
   };
   window.addEventListener('cad-up-axis-save', (ev) => {
@@ -4280,13 +4504,58 @@
   vscode.postMessage({ type: 'requestApiValue' });
   // ---------- Send feedback: report a bug or request a feature (media/feedback.js, lib/feedback.js) ----------
   const feedbackModal = createModal('feedbackModal', 'Send feedback');
-  const feedback = window.initFeedback({
-    vscode,
-    body: feedbackModal.body,
-    modal: feedbackModal.el,
-    hideForCapture: () => { closeModal(feedbackModal.el); },
-    restoreAfterCapture: () => { openModal(feedbackModal); },
-  });
+  const feedback = (() => {
+    let instance = null;
+    let loading = null;
+    const pending = [];
+    const latestOnly = new Set(['state', 'inbox']);
+    const opts = {
+      vscode,
+      body: feedbackModal.body,
+      modal: feedbackModal.el,
+      hideForCapture: () => { closeModal(feedbackModal.el); },
+      restoreAfterCapture: () => { openModal(feedbackModal); },
+    };
+    const mount = () => {
+      if (instance) return instance;
+      if (typeof window.initFeedback !== 'function') return null;
+      instance = window.initFeedback(opts);
+      for (const { method, args } of pending.splice(0, pending.length)) {
+        if (typeof instance[method] === 'function') instance[method](...args);
+      }
+      return instance;
+    };
+    const ensure = () => {
+      const ready = mount();
+      if (ready) return Promise.resolve(ready);
+      if (!loading) {
+        loading = Promise.resolve(lazyFallback.ensureFeedback())
+          .then(() => mount())
+          .catch(() => { loading = null; return null; });
+      }
+      return loading;
+    };
+    const record = (method, args) => {
+      if (latestOnly.has(method)) {
+        const idx = pending.findIndex((op) => op.method === method);
+        if (idx >= 0) pending.splice(idx, 1);
+      }
+      pending.push({ method, args });
+    };
+    return {
+      state(msg) { if (mount()) instance.state(msg); else record('state', [msg]); },
+      done(msg) { if (mount()) instance.done(msg); else record('done', [msg]); },
+      inbox(msg) { if (mount()) instance.inbox(msg); else record('inbox', [msg]); },
+      show(kind) {
+        if (mount()) { instance.show(kind); return; }
+        void ensure().then((fb) => { if (fb && !feedbackModal.el.hidden) fb.show(kind); });
+      },
+      captureCurrentView() {
+        if (mount()) { instance.captureCurrentView(); return; }
+        void ensure().then((fb) => { fb?.captureCurrentView(); });
+      },
+    };
+  })();
   const feedbackBtn = document.getElementById('feedbackBtn');
   const feedbackBadge = document.createElement('span');
   feedbackBadge.className = 'rail-reply-badge';
@@ -4340,10 +4609,53 @@
     loopsBtn.classList.toggle('is-finished', !active && Boolean(loopElapsed.textContent));
     if (!active && !loopElapsed.textContent) { clearInterval(loopTick); loopTick = null; }
   }
-  const investigations = window.initInvestigations({ vscode, root: loopsModal.body, onState: state => {
+  const onLoopState = (state) => {
     loopState = state; tickLoopElapsed();
     if ((loopWasActive || loopFinishedUntil > Date.now()) && !loopTick) loopTick = setInterval(tickLoopElapsed, 1000);
-  } });
+  };
+  const investigations = (() => {
+    let instance = null;
+    let loading = null;
+    let lastStateMsg = null;
+    const mount = () => {
+      if (instance) return instance;
+      if (typeof window.initInvestigations !== 'function') return null;
+      instance = window.initInvestigations({ vscode, root: loopsModal.body, onState: onLoopState });
+      if (lastStateMsg) { instance.message(lastStateMsg); lastStateMsg = null; }
+      return instance;
+    };
+    const ensure = () => {
+      const ready = mount();
+      if (ready) return Promise.resolve(ready);
+      if (!loading) {
+        loading = Promise.resolve(lazyFallback.ensureInvestigations())
+          .then(() => mount())
+          .catch(() => { loading = null; return null; });
+      }
+      return loading;
+    };
+    return {
+      watch() {
+        if (mount()) { instance.watch(); return; }
+        // Subscribe to loop state without eagerly loading investigations.js; updates #loopsBtn pill until modal opens.
+        vscode.postMessage({ type: 'investigations', requestId: `inv-watch-${Date.now().toString(36)}`, request: { action: 'list' } });
+      },
+      message(data) {
+        if (mount()) { instance.message(data); return; }
+        if (data?.type === 'investigationsState' && data.available !== false && data.state) {
+          lastStateMsg = data;
+          if (Array.isArray(data.state.jobs) && Array.isArray(data.state.runs)) onLoopState(data.state);
+        } else if (data?.type === 'investigationsResult' && data.state && Array.isArray(data.state.jobs) && Array.isArray(data.state.runs)) {
+          lastStateMsg = { type: 'investigationsState', state: data.state };
+          onLoopState(data.state);
+        }
+      },
+      show() {
+        if (mount()) { instance.show(); return; }
+        void ensure().then((inv) => { if (inv && !loopsModal.el.hidden) inv.show(); });
+      },
+    };
+  })();
   function openLoops() { openModal(loopsModal); investigations.show(); }
   loopsBtn.addEventListener('click', () => { if (toggleModal(loopsModal)) investigations.show(); });
   investigations.watch();
@@ -4365,53 +4677,119 @@
       if (tip) tip.textContent = n > 1 ? `Tree (${n})` : 'Tree';
     }
   }
-  const gitTree = window.initGitTree ? window.initGitTree({
-    vscode,
-    root: treeModal.body,
-    onClose: () => closeModal(treeModal.el),
-    onSummary: (label) => { treeModal.count.textContent = label || ''; },
-  }) : null;
+  const gitTree = (() => {
+    let instance = null;
+    let loading = null;
+    const pendingMsgs = [];
+    const mount = () => {
+      if (instance) return instance;
+      if (typeof window.initGitTree !== 'function') return null;
+      instance = window.initGitTree({
+        vscode,
+        root: treeModal.body,
+        onClose: () => closeModal(treeModal.el),
+        onSummary: (label) => { treeModal.count.textContent = label || ''; },
+      });
+      for (const msg of pendingMsgs.splice(0, pendingMsgs.length)) instance.onMessage(msg);
+      return instance;
+    };
+    const ensure = () => {
+      const ready = mount();
+      if (ready) return Promise.resolve(ready);
+      if (!loading) {
+        loading = Promise.resolve(lazyFallback.ensureGitTree())
+          .then(() => mount())
+          .catch(() => { loading = null; return null; });
+      }
+      return loading;
+    };
+    return {
+      show(opts) {
+        if (mount()) { instance.show(opts); return; }
+        void ensure().then((gt) => { if (gt && !treeModal.el.hidden) gt.show(opts); });
+      },
+      refresh() {
+        if (mount()) { instance.refresh(); return; }
+        void ensure().then((gt) => { if (gt && !treeModal.el.hidden) gt.refresh(); });
+      },
+      onMessage(msg) {
+        if (mount()) { instance.onMessage(msg); return; }
+        if (loading) pendingMsgs.push(msg);
+      },
+    };
+  })();
   function openBranchTree(chatId = currentChatId) {
-    if (!gitTree) return;
     if (treeModal.el.hidden) openModal(treeModal);
     gitTree.show({ tab: 'family', focusChatId: chatId || currentChatId });
   }
   window.openClankerBranchTree = openBranchTree;
-  if (treeBtn && gitTree) {
+  if (treeBtn) {
     treeBtn.addEventListener('click', () => {
       if (toggleModal(treeModal)) {
         gitTree.show(currentChatBranchCount > 1 ? { tab: 'family', focusChatId: currentChatId } : { tab: 'all' });
       }
     });
   }
-  const cliSetup = window.initCliSetup({
-    vscode,
-    body: cliSetupModal.body,
-    onModelsStep: container => chatSettings.mountModelPicker(container),
-    onServicesStep: container => chatSettings.mountAuxiliaryModels(container),
-    renderMessage: buildMessageBody,
-    renderExampleEdit(host) {
-      return appendToolCard({
-        host, name: 'Edit', command: 'welcome.md', done: true, previewOnly: true,
-        diff: '-Your project starts here.\n+A little hello from your new workspace.',
-      });
-    },
-    onClose: () => closeModal(cliSetupModal.el),
-    onOpenSettings: (tab) => {
-      closeModal(cliSetupModal.el);
-      openModal(settingsModal);
-      vscode.postMessage({ type: 'requestFleet' });
-      if (tab) chatSettings.showTab(tab);
-    },
-    onStartOnboardingChat: () => {
-      closeModal(cliSetupModal.el);
-      const guidePrompt = 'Help me finish setting up Clanker Controller for my machine. Walk me through checking my connected CLIs (including GitHub Copilot in `extensions/chat/lib/providers/copilot.js` and `docs/adding-a-provider.md`), favorite models, projects, scheduling, voice dictation, and Auto routing. Explain optional editor integration and CLI background settings, and ask before enabling them.';
-      promptInput.value = guidePrompt;
-      autoGrow();
-      renderComposerState();
-      promptInput.focus();
-    },
-  });
+  const cliSetup = (() => {
+    let instance = null;
+    let loading = null;
+    let lastPrefs = null, hasPrefs = false;
+    let lastUpdate = null, hasUpdate = false;
+    const opts = {
+      vscode,
+      body: cliSetupModal.body,
+      onModelsStep: container => chatSettings.mountModelPicker(container),
+      onServicesStep: container => chatSettings.mountAuxiliaryModels(container),
+      renderMessage: buildMessageBody,
+      renderExampleEdit(host) {
+        return appendToolCard({
+          host, name: 'Edit', command: 'welcome.md', done: true, previewOnly: true,
+          diff: '-Your project starts here.\n+A little hello from your new workspace.',
+        });
+      },
+      onClose: () => closeModal(cliSetupModal.el),
+      onOpenSettings: (tab) => {
+        closeModal(cliSetupModal.el);
+        openModal(settingsModal);
+        vscode.postMessage({ type: 'requestFleet' });
+        if (tab) chatSettings.showTab(tab);
+      },
+      onStartOnboardingChat: () => {
+        closeModal(cliSetupModal.el);
+        const guidePrompt = 'Help me finish setting up Clanker Controller for my machine. Walk me through checking my connected CLIs (including GitHub Copilot in `extensions/chat/lib/providers/copilot.js` and `docs/adding-a-provider.md`), favorite models, projects, scheduling, voice dictation, and Auto routing. Explain optional editor integration and CLI background settings, and ask before enabling them.';
+        promptInput.value = guidePrompt;
+        autoGrow();
+        renderComposerState();
+        promptInput.focus();
+      },
+    };
+    const mount = () => {
+      if (instance) return instance;
+      if (typeof window.initCliSetup !== 'function') return null;
+      instance = window.initCliSetup(opts);
+      if (hasPrefs) instance.preferences(lastPrefs);
+      if (hasUpdate) instance.update(lastUpdate);
+      return instance;
+    };
+    const ensure = () => {
+      const ready = mount();
+      if (ready) return Promise.resolve(ready);
+      if (!loading) {
+        loading = Promise.resolve(lazyFallback.ensureSettings())
+          .then(() => mount())
+          .catch(() => { loading = null; return null; });
+      }
+      return loading;
+    };
+    return {
+      preferences(services) { lastPrefs = services; hasPrefs = true; if (mount()) instance.preferences(services); },
+      update(msg) { lastUpdate = msg; hasUpdate = true; if (mount()) instance.update(msg); },
+      show() {
+        if (mount()) { instance.show(); return; }
+        void ensure().then((cs) => { if (cs && !cliSetupModal.el.hidden) cs.show(); });
+      },
+    };
+  })();
   let cliSetupSeen = false;
   let currentChatId = null;
 
@@ -4458,33 +4836,131 @@
   scheduleBtn.append(scheduleTime);
   const scheduleMenu = createIslandMenu('schedule-menu', 'Schedule');
   scheduleMenu.setAttribute('role', 'dialog');
-  const scheduleTimer = window.initScheduleTimer({
-    button: scheduleBtn,
-    composer: document.querySelector('.composer'),
-    // The picker is a menu on the composer's upper glass slab, like the model and permission menus (createIslandMenu).
-    menu: scheduleMenu,
-    placeMenu: (centerX) => placeIslandMenu(scheduleMenu, centerX, 248, { align: 'right' }),
-    setMenuOpen: (open) => {
-      if (open) { closeMentionMenu(); closeSlashMenu(); closeModelMenu(); closePermMenu(); closePlusMenu(); }
-      setIslandMenuOpen(scheduleMenu, open);
-    },
-    preferred: window.SCHEDULE_MODE, // the mode the last scheduled prompt used (saved by the host)
-    // The chosen model's two limits, for the usage-reset mode: what it waits for and when that comes.
-    usage: () => {
-      const quota = quotaForEntry(activeAgent === 'auto' ? null : optionFor(activeModelId), scheduleModel());
-      return { windows: [
-        { key: '5h', name: '5h', remaining: quota?.remaining ?? null, resetsAt: quota?.resetsAt ?? null },
-        { key: '7d', name: '7d', remaining: quota?.secondary?.remaining ?? null, resetsAt: quota?.secondary?.resetsAt ?? null },
-      ] };
-    },
-    onChange: (nextMode = scheduleTimer.mode) => {
-      scheduleChoice = nextMode !== null;
-      if (editingQueue) editingQueue.scheduleTouched = true;
-      refreshScheduleDefault();
-      renderComposerState();
-      if (nextMode === null) promptInput.focus();
-    },
-  });
+  const scheduleTimer = (() => {
+    const MODES = ['reset', 'timer', 'calendar'];
+    let instance = null;
+    let loading = null;
+    let mode = null;
+    let preferred = MODES.includes(window.SCHEDULE_MODE) ? window.SCHEDULE_MODE : 'reset';
+    let resetKey = '5h';
+    let pendingLoad = null;
+    let hovered = false;
+    const order = () => [preferred, ...MODES.filter((m) => m !== preferred)];
+    const mount = () => {
+      if (instance) return instance;
+      if (typeof window.initScheduleTimer !== 'function') return null;
+      instance = window.initScheduleTimer({
+        button: scheduleBtn,
+        composer: document.querySelector('.composer'),
+        menu: scheduleMenu,
+        placeMenu: (centerX) => placeIslandMenu(scheduleMenu, centerX, 248, { align: 'right' }),
+        setMenuOpen: (open) => {
+          if (open) { closeMentionMenu(); closeSlashMenu(); closeModelMenu(); closePermMenu(); closePlusMenu(); }
+          setIslandMenuOpen(scheduleMenu, open);
+        },
+        preferred,
+        usage: () => {
+          const quota = quotaForEntry(activeAgent === 'auto' ? null : optionFor(activeModelId), scheduleModel());
+          return { windows: [
+            { key: '5h', name: '5h', remaining: quota?.remaining ?? null, resetsAt: quota?.resetsAt ?? null },
+            { key: '7d', name: '7d', remaining: quota?.secondary?.remaining ?? null, resetsAt: quota?.secondary?.resetsAt ?? null },
+          ] };
+        },
+        onChange: (nextMode = scheduleTimer.mode) => {
+          scheduleChoice = nextMode !== null;
+          if (editingQueue) editingQueue.scheduleTouched = true;
+          refreshScheduleDefault();
+          renderComposerState();
+          if (nextMode === null) promptInput.focus();
+        },
+      });
+      if (pendingLoad) {
+        const saved = pendingLoad;
+        pendingLoad = null;
+        instance.load(saved);
+      } else if (mode) {
+        instance.select(mode);
+      }
+      if (hovered && instance.mode) scheduleBtn.dispatchEvent(new MouseEvent('mouseenter'));
+      if (typeof renderScheduleTime === 'function') renderScheduleTime();
+      return instance;
+    };
+    const ensure = () => {
+      const ready = mount();
+      if (ready) return Promise.resolve(ready);
+      if (!loading) {
+        loading = Promise.resolve(lazyFallback.ensureScheduleTimer())
+          .then(() => mount())
+          .catch(() => { loading = null; return null; });
+      }
+      return loading;
+    };
+    scheduleBtn.addEventListener('mouseenter', () => { hovered = true; if (!instance) void ensure(); });
+    scheduleBtn.addEventListener('mouseleave', () => { hovered = false; });
+    scheduleBtn.addEventListener('focus', () => { if (!instance) void ensure(); });
+    return {
+      get mode() { return instance ? instance.mode : mode; },
+      get resetWindow() { return instance ? instance.resetWindow : resetKey; },
+      advance() {
+        if (mount()) return instance.advance();
+        const seq = order();
+        const i = mode ? seq.indexOf(mode) : -1;
+        mode = i < seq.length - 1 ? seq[i + 1] : null;
+        pendingLoad = null;
+        scheduleBtn.dataset.mode = mode || 'off';
+        void ensure();
+        return mode;
+      },
+      select(next) {
+        if (mount()) return instance.select(next);
+        mode = MODES.includes(next) ? next : null;
+        pendingLoad = null;
+        scheduleBtn.dataset.mode = mode || 'off';
+        if (mode) void ensure();
+        return mode;
+      },
+      load(schedule, now = Date.now()) {
+        if (mount()) return instance.load(schedule, now);
+        if (schedule?.dispatchTrigger === 'quota-reset') {
+          resetKey = schedule.resetWindow === '7d' ? '7d' : '5h';
+          mode = 'reset';
+          pendingLoad = schedule;
+          scheduleBtn.dataset.mode = 'reset';
+          void ensure();
+          return true;
+        }
+        const atMs = Date.parse(schedule?.dispatchTime || '');
+        if (schedule?.dispatchTrigger === 'fixed-time' && Number.isFinite(atMs) && atMs > now) {
+          mode = 'calendar';
+          pendingLoad = schedule;
+          scheduleBtn.dataset.mode = 'calendar';
+          void ensure();
+          return true;
+        }
+        mode = null;
+        pendingLoad = null;
+        scheduleBtn.dataset.mode = 'off';
+        return false;
+      },
+      setPreferred(next) {
+        if (MODES.includes(next)) preferred = next;
+        instance?.setPreferred(next);
+      },
+      short(now) { return instance ? instance.short(now) : ''; },
+      describe() {
+        if (instance) return instance.describe();
+        if (mode === 'reset') return resetKey === '7d' ? 'when its weekly limit resets' : '';
+        return '';
+      },
+      resolve(now) { return instance ? instance.resolve(now) : null; },
+      clear() {
+        if (instance) { instance.clear(); return; }
+        mode = null;
+        pendingLoad = null;
+        scheduleBtn.dataset.mode = 'off';
+      },
+    };
+  })();
   const countdownClock = (ms) => {
     const s = Math.max(0, Math.ceil(ms / 1000));
     const pad = (n) => String(n).padStart(2, '0');
@@ -5030,7 +5506,11 @@
   }
   // Marks are drawn on the untouched original; the host keeps both files and tells the agents where the marks are.
   function openMarkup(attachment, initialView) {
-    if (!attachment?.path || !window.attachmentMarkup) return;
+    if (!attachment?.path) return;
+    if (!window.attachmentMarkup) {
+      if (window.CLANKER_LAZY_ASSETS?.attachmentMarkup) void ensureRichMedia().then(() => { if (window.attachmentMarkup) openMarkup(attachment, initialView); });
+      return;
+    }
     void window.attachmentMarkup.open({
       initialView, sketch: Boolean(attachment.markup?.sketch), src: attachment.markup?.originalUri || attachment.uri, name: shownName(attachment.name) || 'image', items: attachment.markup?.items || [],
       confirmLabel: attachment.markup?.sketch ? 'Save Sketch' : 'Attach to Message',
@@ -5039,7 +5519,10 @@
     });
   }
   function openSketch() {
-    if (!window.attachmentMarkup) return;
+    if (!window.attachmentMarkup) {
+      if (window.CLANKER_LAZY_ASSETS?.attachmentMarkup) void ensureRichMedia().then(() => { if (window.attachmentMarkup) openSketch(); });
+      return;
+    }
     void window.attachmentMarkup.open({
       sketch: true,
       name: 'sketch.png',
@@ -5121,6 +5604,10 @@
   }
 
   function openLightbox(src, caption = '', pdf = false, attachment = null, onChipRenamed = null, extra = {}) {
+    if (!richMediaReady() && window.CLANKER_LAZY_ASSETS?.attachmentMarkup) {
+      void ensureRichMedia().then(() => openLightbox(src, caption, pdf, attachment, onChipRenamed, extra));
+      return;
+    }
     const { gallery } = extra;
     const previousFocus = document.activeElement;
     const box = document.createElement('div');
@@ -5554,10 +6041,10 @@
     const chip = document.createElement('div'); chip.className = 'attachment-chip';
     const isPdf = !passive && Boolean(attachment.uri && (attachment.mime === 'application/pdf' || /\.pdf$/i.test(attachment.name)));
     const isSvg = isSvgAttachment(attachment);
-    const docKind = window.attachmentDocs?.kind(attachment);
+    const docKind = attachmentDocKind(attachment);
     const isImage = attachment.uri && docKind !== 'cad' && (attachment.mime?.startsWith('image/') || isSvg);
     // Only still, drawable images can be marked up, and only before they are sent.
-    const canMark = Boolean(onRemove && isImage && !isSvg && !/^image\/(?:gif|apng|x-icon)$/.test(attachment.mime) && attachment.path && window.attachmentMarkup);
+    const canMark = Boolean(onRemove && isImage && !isSvg && !/^image\/(?:gif|apng|x-icon)$/.test(attachment.mime) && attachment.path && (window.attachmentMarkup || window.CLANKER_LAZY_ASSETS?.attachmentMarkup));
     const label = document.createElement('span'); label.className = 'attachment-label';
     const name = document.createElement('span'); name.className = 'attachment-name'; name.textContent = shownName(attachment.name);
     const meta = document.createElement('span'); meta.className = 'attachment-meta';
@@ -5596,7 +6083,8 @@
         image.classList.add('attachment-pdf'); image.hidden = true;
         const placeholder = document.createElement('span'); placeholder.className = 'attachment-preview-placeholder'; placeholder.textContent = 'PDF'; chip.append(placeholder);
         meta.textContent = 'Loading preview…';
-        void window.attachmentPdf.thumbnail(attachment.uri).then(result => {
+        void ensureRichMedia().then(() => window.attachmentPdf?.thumbnail(attachment.uri)).then(result => {
+          if (!result) throw new Error('PDF thumbnail unavailable');
           image.src = result.uri; image.hidden = false; placeholder.remove();
           meta.textContent = `${result.pages} ${result.pages === 1 ? 'page' : 'pages'} · ${formatSize(attachment.size)}`;
         }).catch(() => { meta.textContent = `${formatSize(attachment.size)} · Preview unavailable`; });
@@ -5604,9 +6092,22 @@
       if (!isPdf && !attachment.dims) image.addEventListener('load', () => { attachment.dims = `${image.naturalWidth}×${image.naturalHeight}`; if (!attachment.pending) meta.textContent = imageMeta(); }, { once: true });
       chip.appendChild(image);
     } else if (docKind && !passive) {
-      const tile = window.attachmentDocs.thumbnail(attachment, formatSize);
-      chip.append(tile.element);
-      void tile.ready.then((text) => { if (text && chip.isConnected !== false) meta.textContent = text; });
+      if (window.attachmentDocs) {
+        const tile = window.attachmentDocs.thumbnail(attachment, formatSize);
+        chip.append(tile.element);
+        void tile.ready.then((text) => { if (text && chip.isConnected !== false) meta.textContent = text; });
+      } else {
+        const placeholder = document.createElement('span');
+        placeholder.className = 'attachment-preview-placeholder';
+        placeholder.textContent = (attachment.name?.split('.').pop() || docKind).slice(0, 4).toUpperCase();
+        chip.append(placeholder);
+        void ensureRichMedia().then(() => {
+          if (!window.attachmentDocs || !placeholder.isConnected) return;
+          const tile = window.attachmentDocs.thumbnail(attachment, formatSize);
+          placeholder.replaceWith(tile.element);
+          void tile.ready.then((text) => { if (text && chip.isConnected !== false) meta.textContent = text; });
+        });
+      }
     }
     if (passive && !isImage) {
       const icon = document.createElement('span');
@@ -7974,7 +8475,7 @@
   const pinElement = (id) => BAR_CONTROLS[id] || [...composerBar.querySelectorAll('.composer-pin')].find((el) => el.dataset.pin === id);
   // Once the skill catalogue is loaded, deleted or unknown skill pins stay off the bar instead of leaving ghost monograms.
   const isAvailablePin = (id) => !id.startsWith('skill:') || !plusCatalogLoaded || plusCatalog.skills.some((skill) => skill.name === id.slice(6));
-  function applyComposerLayout() {
+  function applyComposerLayout({ deferFit = false } = {}) {
     const { pins, pinsRight } = composerLayout;
     const all = [...pins, ...pinsRight];
     for (const el of composerBar.querySelectorAll('.composer-pin')) if (!all.includes(el.dataset.pin) || !isAvailablePin(el.dataset.pin)) el.remove();
@@ -7996,7 +8497,8 @@
     composerEl.classList.toggle('has-end-pins', pinsRight.some(isAvailablePin));
     syncSkillPins();
     for (const pin of plusMenu.querySelectorAll('.plus-pin')) pin.syncPin?.();
-    fitComposerBar();
+    if (deferFit) scheduleFitComposerBar();
+    else fitComposerBar();
   }
   function saveComposerLayout() {
     vscode.postMessage({ type: 'setComposerLayout', layout: composerLayout });
@@ -8165,7 +8667,7 @@
     fitWatch.observe(composerEl, { attributes: true, attributeFilter: ['class'] });
   }
   document.fonts?.ready.then(fitComposerBar);
-  applyComposerLayout();
+  applyComposerLayout({ deferFit: true });
 
   // ---------- P17-F: Stop, in-session turn queue, Steer Now ----------
   // Idle: send arrow. Busy + empty composer: the arrow gives way to a crimson
@@ -12292,13 +12794,37 @@
 
   // Everything is escaped first; only the constructs below turn back into
   // markup, so agent output can never inject arbitrary HTML into the webview.
-  // Math goes through the bundled KaTeX (media/vendor/katex).
-
+  // Math goes through the bundled KaTeX (media/vendor/katex), lazy-loaded on first math delimiter.
+  let katexHydrating = null;
+  function hydratePendingMath() {
+    if (!window.katex) return;
+    for (const node of document.querySelectorAll('code.math-fallback[data-math-tex]')) {
+      const tex = node.dataset.mathTex || '';
+      const display = node.dataset.mathDisplay === '1';
+      try {
+        const html = window.katex.renderToString(tex, { displayMode: display, throwOnError: false, strict: 'ignore', output: 'html' });
+        const tpl = document.createElement('template');
+        tpl.innerHTML = html;
+        node.replaceWith(tpl.content);
+      } catch {
+        delete node.dataset.mathTex;
+      }
+    }
+  }
+  function scheduleKatexHydrate() {
+    if (window.katex) { queueMicrotask(hydratePendingMath); return; }
+    if (katexHydrating) return;
+    katexHydrating = Promise.resolve(lazyFallback.ensureKatex())
+      .then(() => { katexHydrating = null; hydratePendingMath(); })
+      .catch(() => { katexHydrating = null; });
+  }
   function renderMath(tex, display) {
+    const trimmed = tex.trim();
     try {
-      if (window.katex) return window.katex.renderToString(tex.trim(), { displayMode: display, throwOnError: false, strict: 'ignore', output: 'html' });
+      if (window.katex) return window.katex.renderToString(trimmed, { displayMode: display, throwOnError: false, strict: 'ignore', output: 'html' });
     } catch { /* fall through to the raw source */ }
-    return `<code class="math-fallback">${escapeHtml(tex.trim())}</code>`;
+    if (window.CLANKER_LAZY_ASSETS?.katex) scheduleKatexHydrate();
+    return `<code class="math-fallback" data-math-tex="${escapeHtml(trimmed)}" data-math-display="${display ? '1' : '0'}">${escapeHtml(trimmed)}</code>`;
   }
 
   function renderEmphasis(s) {
@@ -12785,7 +13311,11 @@
     }
   }
   function openChatImageMarkup(path, label, previewReply = null, initialView) {
-    if (!path || !window.attachmentMarkup) return;
+    if (!path) return;
+    if (!window.attachmentMarkup) {
+      if (window.CLANKER_LAZY_ASSETS?.attachmentMarkup) void ensureRichMedia().then(() => { if (window.attachmentMarkup) openChatImageMarkup(path, label, previewReply, initialView); });
+      return;
+    }
     const launch = (reply) => {
       if (!reply || reply.error || !reply.uri) { showToast(`${reply?.error || 'Could not open image for markup'}: ${baseName(path)}`, { error: true }); return; }
       const shown = label || reply.name || baseName(path);
@@ -12817,7 +13347,7 @@
     const attachment = { ...reply, path: reply?.path || file, name: reply?.name || baseName(file) };
     const options = { openPath: attachment.path };
     if (attachment.uri && reply.kind !== 'cad' && (reply.kind === 'image' || attachment.mime?.startsWith('image/') || CHAT_IMAGE_EXTS.has(ext))) {
-      if (canMarkupChatImage(ext) && window.attachmentMarkup) options.markup = view => openChatImageMarkup(file, label, reply, view);
+      if (canMarkupChatImage(ext) && (window.attachmentMarkup || window.CLANKER_LAZY_ASSETS?.attachmentMarkup)) options.markup = view => openChatImageMarkup(file, label, reply, view);
       return [attachment.uri, label, false, attachment, null, options];
     }
     if (attachment.uri && (reply.kind === 'pdf' || ext === 'pdf') && window.attachmentPdf?.viewer) {
@@ -12867,7 +13397,7 @@
       fallbackPaths: parseFallbackPaths(badge.dataset.fallbackPaths),
     }));
     for (const item of links.filter(item => CHAT_IMAGE_EXTS.has(item.ext))) push(item);
-    for (const item of links.filter(item => window.inlineMedia?.kindForExt(item.ext))) push(item);
+    for (const item of links.filter(item => inlineMediaKindForExt(item.ext))) push(item);
     for (const mc of body.querySelectorAll('.chat-media-card')) {
       push({ file: mc.dataset.path, ext: mc.dataset.ext, label: mc.dataset.label || baseName(mc.dataset.path), reply: mc._preview, card: mc, fallbackPaths: parseFallbackPaths(mc.dataset.fallbackPaths) });
     }
@@ -13279,10 +13809,20 @@
   const pendingHighlightQueue = new Set();
   let highlightDrainFrame = 0;
   let coldHighlightTimer = 0;
+  let coldHighlightIdle = 0;
+  function deferCodeHighlighting() {
+    if (coldHighlightTimer) { clearTimeout(coldHighlightTimer); coldHighlightTimer = 0; }
+    if (coldHighlightIdle) {
+      if (typeof cancelIdleCallback === 'function') cancelIdleCallback(coldHighlightIdle);
+      else clearTimeout(coldHighlightIdle);
+      coldHighlightIdle = 0;
+    }
+    if (highlightDrainFrame) { cancelAnimationFrame(highlightDrainFrame); highlightDrainFrame = 0; }
+  }
   function drainHighlightQueue() {
     highlightDrainFrame = 0;
     if (document.hidden || !highlighter || !editorThemeName) return;
-    const deadline = performance.now() + 6;
+    const deadline = performance.now() + 4;
     let done = 0;
     for (const el of pendingHighlightQueue) {
       pendingHighlightQueue.delete(el);
@@ -13298,19 +13838,24 @@
       if (!highlightDrainFrame) highlightDrainFrame = requestAnimationFrame(drainHighlightQueue);
       return;
     }
-    // Never trigger cold Shiki bundle load/compilation mid-stream; wait until idle or turn end.
+    // Never trigger cold Shiki bundle load/compilation mid-stream or during rapid chat switches/Ctrl+F.
     if (busy || pendingAssistantBodies.size) return;
-    if (coldHighlightTimer) return;
+    if (coldHighlightTimer || coldHighlightIdle) return;
     const start = () => {
       coldHighlightTimer = 0;
+      coldHighlightIdle = 0;
       if (document.hidden || !pendingHighlightQueue.size || busy || pendingAssistantBodies.size) return;
       void ensureHighlighter().then(() => {
         if (!document.hidden && pendingHighlightQueue.size && !highlightDrainFrame) {
-          highlightDrainFrame = requestAnimationFrame(drainHighlightQueue);
+          drainHighlightQueue();
         }
       });
     };
-    coldHighlightTimer = setTimeout(start, 0);
+    if (typeof window.createCodeHighlighter === 'function') {
+      queueMicrotask(start);
+    } else {
+      coldHighlightTimer = setTimeout(start, 65);
+    }
   }
   const codeVisibility = new IntersectionObserver(entries => {
     let added = false;
@@ -13441,22 +13986,37 @@
     });
   }
 
+  function renderClankerUiBlock(code, complete) {
+    if (!window.ClankerUiBlocks || typeof window.ClankerUiBlocks.render !== 'function') return null;
+    return window.ClankerUiBlocks.render(code, {
+      complete,
+      openExternal: (url) => vscode.postMessage({ type: 'openUrl', url }),
+      onSecureSave: requestSecureSave,
+      onPrefillPrompt: (text) => {
+        if (!text || composerEl.classList.contains('is-voice')) return;
+        promptInput.value = text;
+        autoGrow();
+        renderComposerState();
+        promptInput.focus();
+        promptInput.setSelectionRange?.(promptInput.value.length, promptInput.value.length);
+      },
+    });
+  }
+
   function buildCodeBlock(lang, code, complete = true, final = false) {
-    if (String(lang || '').toLowerCase() === 'clanker-ui' && window.ClankerUiBlocks && typeof window.ClankerUiBlocks.render === 'function') {
-      const rendered = window.ClankerUiBlocks.render(code, {
-        complete: complete || final,
-        openExternal: (url) => vscode.postMessage({ type: 'openUrl', url }),
-        onSecureSave: requestSecureSave,
-        onPrefillPrompt: (text) => {
-          if (!text || composerEl.classList.contains('is-voice')) return;
-          promptInput.value = text;
-          autoGrow();
-          renderComposerState();
-          promptInput.focus();
-          promptInput.setSelectionRange?.(promptInput.value.length, promptInput.value.length);
-        },
-      });
+    if (String(lang || '').toLowerCase() === 'clanker-ui') {
+      const rendered = renderClankerUiBlock(code, complete || final);
       if (rendered) return rendered;
+      if (!window.ClankerUiBlocks && window.CLANKER_LAZY_ASSETS?.uiBlocks) {
+        const slot = document.createElement('div');
+        slot.className = 'cui-loading-slot';
+        void Promise.resolve(lazyFallback.ensureUiBlocks()).then(() => {
+          if (!slot.isConnected) return;
+          const hydrated = renderClankerUiBlock(code, complete || final);
+          if (hydrated) slot.replaceWith(hydrated);
+        }).catch(() => {});
+        return slot;
+      }
     }
 
     const block = document.createElement('div');
@@ -13540,7 +14100,7 @@
     }
     return frag;
   }
-  if (window.attachmentDocs) window.attachmentDocs.renderMarkdown = (text) => buildMessageBody(text);
+  wireRichMediaGlobals();
 
   // ---------- Agents viewer: Claude's subagents, apart from the reply ----------
   // The engine tags every subagent message with the call that spawned it; they collect here
@@ -15914,7 +16474,7 @@
       }
     });
     if (badge && !badge.dataset.line && (badge.dataset.ext === 'pdf'
-      || ['text', 'doc', 'docx'].includes(window.attachmentDocs?.kind({ name: badge.dataset.path })))) {
+      || ['text', 'doc', 'docx'].includes(attachmentDocKind({ name: badge.dataset.path }, { requireUri: false })))) {
       entries.unshift({ icon: MARKUP_ICON, text: 'Review in preview', action: 'review-preview', run: () => openChatAttachmentGallery(badge) });
     }
     const quoteCard = event.target.closest('.msg-quotes > .quote-card');
@@ -18030,7 +18590,7 @@
       compact: true,
       initialCamera: prevCamera,
       sourceHint: update.engine || entry.engine || '',
-      onMarkup: window.attachmentMarkup ? (snap) => openCadMarkup({ path: filePath, name, snap, source: 'chat' }) : null,
+      onMarkup: (window.attachmentMarkup || window.CLANKER_LAZY_ASSETS?.attachmentMarkup) ? (snap) => openCadMarkup({ path: filePath, name, snap, source: 'chat' }) : null,
       onAttachView: (snap) => attachCadView({ path: filePath, name, snap, source: 'chat' }),
       onAnswerSelection: (cad) => answerCadSelection({ path: filePath, name, cad }),
       onBlenderRender: (opts) => requestBlenderRender({ ...opts, path: filePath, name }),
@@ -18249,7 +18809,15 @@
   }
 
   function openPdfPageMarkup({ path: filePath, name, uri, pageNumber = 1, dataUrl = null } = {}) {
-    if (!filePath || !window.attachmentMarkup) return;
+    if (!filePath) return;
+    if (!window.attachmentMarkup || (!dataUrl && !window.attachmentPdf?.renderPage)) {
+      if (window.CLANKER_LAZY_ASSETS?.attachmentMarkup) {
+        void ensureRichMedia().then(() => {
+          if (window.attachmentMarkup) openPdfPageMarkup({ path: filePath, name, uri, pageNumber, dataUrl });
+        });
+      }
+      return;
+    }
     const launch = (snap) => {
       if (!snap?.dataUrl) { showToast(`Could not render PDF page for markup: ${baseName(filePath)}`, { error: true }); return; }
       const pNo = snap.pageNumber || pageNumber || 1;
@@ -18273,7 +18841,11 @@
     });
   }
   function openCadMarkup({ path: filePath, name, snap, source = 'chat' } = {}) {
-    if (!filePath || !snap?.dataUrl || !window.attachmentMarkup) return;
+    if (!filePath || !snap?.dataUrl) return;
+    if (!window.attachmentMarkup) {
+      if (window.CLANKER_LAZY_ASSETS?.attachmentMarkup) void ensureRichMedia().then(() => { if (window.attachmentMarkup) openCadMarkup({ path: filePath, name, snap, source }); });
+      return;
+    }
     const shown = `${shownName(name) || baseName(filePath)} (${snap.cad?.format || 'CAD'})`;
     void window.attachmentMarkup.open({
       src: snap.dataUrl,
@@ -18322,14 +18894,18 @@
         close?.({ restoreFocus: false });
         attachCadView({ path: filePath, name, snap, source });
       },
-      onMarkup: window.attachmentMarkup ? (snap) => {
+      onMarkup: (window.attachmentMarkup || window.CLANKER_LAZY_ASSETS?.attachmentMarkup) ? (snap) => {
         close?.({ restoreFocus: false });
         openCadMarkup({ path: filePath, name, snap, source });
       } : null,
     };
   }
   function openVideoMarkup({ path: filePath, name, snap, source = 'chat' } = {}) {
-    if (!filePath || !snap?.dataUrl || !window.attachmentMarkup) return;
+    if (!filePath || !snap?.dataUrl) return;
+    if (!window.attachmentMarkup) {
+      if (window.CLANKER_LAZY_ASSETS?.attachmentMarkup) void ensureRichMedia().then(() => { if (window.attachmentMarkup) openVideoMarkup({ path: filePath, name, snap, source }); });
+      return;
+    }
     const tc = snap.video?.timecode ? ` @ ${snap.video.timecode}` : '';
     const shown = `${shownName(name) || baseName(filePath)}${tc}`;
     void window.attachmentMarkup.open({
@@ -18451,7 +19027,7 @@
   }
 
   function hydrateChatMedia(bubble, preCollectedBadges = null) {
-    if (!bubble?.isConnected || !window.inlineMedia) return;
+    if (!bubble?.isConnected) return;
     const body = preCollectedBadges ? null : bubble.querySelector('.msg-body');
     if (!preCollectedBadges && !body) return;
     const badges = preCollectedBadges || body.querySelectorAll('.file-badge');
@@ -18463,7 +19039,7 @@
     const candidates = [];
     for (const badge of badges) {
       const ext = (badge.dataset.ext || '').toLowerCase();
-      const kind = window.inlineMedia.kindForExt(ext);
+      const kind = inlineMediaKindForExt(ext);
       if (!kind) continue;
       const file = badge.dataset.path;
       const key = normImageKey(file);
@@ -18475,6 +19051,12 @@
     const sig = candidates.map((item) => item.file).join('\n');
     let shelf = bubble.querySelector('.attachment-tile-shelf > .chat-media-shelf');
     if (!candidates.length) { shelf?.remove(); return; }
+    if (!window.inlineMedia) {
+      if (window.CLANKER_LAZY_ASSETS?.inlineMedia) {
+        void ensureRichMedia().then(() => { if (bubble.isConnected && window.inlineMedia) hydrateChatMedia(bubble); });
+      }
+      return;
+    }
     if (shelf && shelf.dataset.sig === sig) return;
     if (!shelf) {
       shelf = document.createElement('div');
@@ -19260,13 +19842,16 @@
     });
   }
   // Composer attachments point at the original file; a clip the editor cannot decode gets the host's playable copy.
-  window.attachmentDocs?.setPlayableResolver?.((file) => loadPreview(file).then((reply) => reply?.uri || null));
+  wireRichMediaGlobals();
   function peek(target, trigger = null) {
     if (!target) return;
     if (target.type === 'url') { vscode.postMessage({ type: 'openUrl', url: target.value }); return; }
     if (target.type === 'file') { vscode.postMessage({ type: 'openFile', path: target.value, line: target.line }); return; }
     trigger?.classList.add('is-loading');
-    void loadPreview(target.value).then((reply) => {
+    const ready = (target.type === 'audio' || target.type === 'video') && !window.attachmentDocs
+      ? Promise.all([loadPreview(target.value), ensureRichMedia()]).then(([reply]) => reply)
+      : loadPreview(target.value);
+    void ready.then((reply) => {
       trigger?.classList.remove('is-loading');
       if (reply.error) { showToast(`${reply.error}: ${baseName(target.value)}`, { error: true }); return; }
       const label = reply.name || baseName(target.value);
@@ -20092,18 +20677,23 @@
       });
       return thumb;
     }
-    if ((target?.type === 'audio' || target?.type === 'video') && window.inlineMedia) {
+    if ((target?.type === 'audio' || target?.type === 'video') && (window.inlineMedia || window.CLANKER_LAZY_ASSETS?.inlineMedia)) {
       const wrap = document.createElement('div');
       wrap.className = 'tool-media-wrap';
       const ext = target.value.split('.').pop()?.toLowerCase() || '';
-      const card = window.inlineMedia.buildCard({ file: target.value, ext, label: baseName(target.value), kind: target.type });
-      wrap.append(card);
-      void loadPreview(target.value).then((reply) => {
-        if (!wrap.isConnected) return;
-        if (!window.inlineMedia.hydrateCard(card, reply, mediaHooks(card, reply))) {
-          wrap.replaceWith(Object.assign(document.createElement('div'), { className: 'tool-thumb-note', textContent: reply?.error || 'Preview unavailable' }));
-        }
-      });
+      const mountMedia = () => {
+        if (!wrap.isConnected || !window.inlineMedia) return;
+        const card = window.inlineMedia.buildCard({ file: target.value, ext, label: baseName(target.value), kind: target.type });
+        wrap.append(card);
+        void loadPreview(target.value).then((reply) => {
+          if (!wrap.isConnected) return;
+          if (!window.inlineMedia.hydrateCard(card, reply, mediaHooks(card, reply))) {
+            wrap.replaceWith(Object.assign(document.createElement('div'), { className: 'tool-thumb-note', textContent: reply?.error || 'Preview unavailable' }));
+          }
+        });
+      };
+      if (window.inlineMedia) mountMedia();
+      else void ensureRichMedia().then(mountMedia);
       return wrap;
     }
     return null;
@@ -21898,20 +22488,65 @@
       vscode.postMessage({ type: 'requestChatHistory', chatId: currentChatId, after: region.after, before: region.before, fromTurn: turn, requestId: ++historyRequest });
     });
   }
-  const chatFind = window.createChatFind?.({
-    transcript: transcriptEl,
-    post: (message) => vscode.postMessage({ ...message, chatId: currentChatId }),
-    releaseStick: () => { stickToEnd = false; },
-    loadFromTurn: loadHistoryFrom,
-    toolRecord: (card) => lazyToolOutputs.get(card)?.index,
-    toolSource: (card) => toolRawOutput.get(card),
-    revealElement: (element) => {
-      const image = element?.closest('.chat-image-card[hidden]');
-      const more = image?.closest('.msg-assistant')?.querySelector('.chat-image-gallery .chat-image-more');
-      if (more) expandChatImageOverflow(more);
-    },
-  });
-  document.getElementById('findBtn')?.addEventListener('click', () => chatFind?.open());
+  const chatFind = (() => {
+    let instance = null;
+    let loading = null;
+    const opts = {
+      transcript: transcriptEl,
+      post: (message) => vscode.postMessage({ ...message, chatId: currentChatId }),
+      releaseStick: () => { stickToEnd = false; },
+      loadFromTurn: loadHistoryFrom,
+      toolRecord: (card) => lazyToolOutputs.get(card)?.index,
+      toolSource: (card) => toolRawOutput.get(card),
+      revealElement: (element) => {
+        const image = element?.closest('.chat-image-card[hidden]');
+        const more = image?.closest('.msg-assistant')?.querySelector('.chat-image-gallery .chat-image-more');
+        if (more) expandChatImageOverflow(more);
+      },
+    };
+    const mount = () => {
+      if (instance) return instance;
+      if (typeof window.createChatFind !== 'function') return null;
+      instance = window.createChatFind(opts);
+      return instance;
+    };
+    const ensure = () => {
+      const ready = mount();
+      if (ready) return Promise.resolve(ready);
+      if (!loading) {
+        loading = Promise.resolve(lazyFallback.ensureChatFind())
+          .then(() => mount())
+          .catch(() => { loading = null; return null; });
+      }
+      return loading;
+    };
+    // Intercept Ctrl/Cmd+F before chat-find.js is loaded so opening Find hydrates on demand.
+    const onFindShortcut = (event) => {
+      const mod = event.ctrlKey || event.metaKey;
+      if (!mod || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'f') return;
+      deferCodeHighlighting();
+      if (instance) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (mount()) { instance.open(); return; }
+      void ensure().then((cf) => { cf?.open(); });
+    };
+    window.addEventListener('keydown', onFindShortcut, true);
+    return {
+      open() {
+        deferCodeHighlighting();
+        if (mount()) { instance.open(); return; }
+        void ensure().then((cf) => { cf?.open(); });
+      },
+      close() { instance?.close(); },
+      reset() { instance?.reset(); },
+      onResults(msg) { instance?.onResults(msg); },
+      get isOpen() { return Boolean(instance?.isOpen); },
+      get isJumping() { return Boolean(instance?.isJumping); },
+      get state() { return instance?.state || { hits: 0, current: -1, pending: false, loading: false, repliesOnly: false }; },
+    };
+  })();
+  document.getElementById('findBtn')?.addEventListener('click', () => chatFind.open());
 
   // Renders stored records off-DOM into a DocumentFragment so the live tail, observers, and layout stay untouched.
   function renderHistoryFragment(records, userStart, start) {
@@ -23605,9 +24240,10 @@
         break;
       }
       case 'editorTheme': editorTheme = message.theme; void applyEditorTheme().catch(() => {}); break;
-      case 'editorFileIconTheme': applyEditorIconTheme(message.theme); break;
+      case 'editorFileIconTheme': deferCodeHighlighting(); applyEditorIconTheme(message.theme); break;
       // A chat switch has started: the old thread goes, shimmering placeholders stand in until chatLoaded renders the new one.
       case 'chatLoading': {
+        deferCodeHighlighting();
         closeWorktreePopover();
         historyStart = 0; historyUserStart = 0; loadingHistory = false; historyRequest++;
         settleFindLoad(false);
@@ -23631,6 +24267,7 @@
       case 'chatSynced':
       case 'chatLoaded': {
         if (message.type === 'chatSynced' && message.chat?.id !== currentChatId) break;
+        deferCodeHighlighting();
         isChatSwitching = false;
         if (message.chat?.id !== currentChatId) {
           previewCache.clear();
@@ -24312,6 +24949,7 @@
         break;
       }
       case 'turn_complete': {
+        deferCodeHighlighting();
         if (Number.isFinite(message.chatCostUsd)) renderChatCost(message.chatCostUsd); // every turn, compactions too: the same chat goes on
         settleAgents(Boolean(message.interrupted));
         if (awaitingInterruptAck) { awaitingInterruptAck = false; isCompacting = false; break; } // already closed out by Stop / Steer Now
@@ -24358,6 +24996,7 @@
       case 'openHistory': if (toggleModal(historyModal)) vscode.postMessage({ type: 'requestHistory' }); break;
       case 'openBranchTree': openBranchTree(message.chatId || currentChatId); break;
       case 'openSettings':
+        deferCodeHighlighting();
         if (message.tab === 'loops') { openLoops(); break; } // older commands still reach the moved popup
         if (message.updateAll) {
           openModal(settingsModal);
@@ -24387,6 +25026,7 @@
             hotkey: String(v.hotkey || v.layers?.editor?.key || 'F9').trim() || 'F9',
             mode: v.mode === 'hold' ? 'hold' : 'toggle',
           };
+          ensureVoiceHotkeyIfHold();
         }
         break;
       }

@@ -13,17 +13,19 @@ use std::time::UNIX_EPOCH;
 
 use clanker_core::chat_store::DaemonChatStore;
 use clanker_core::cost::{parse_usage_input, turn_cost};
+use clanker_core::routine_reducer::{reduce_routine, RoutineEvent, RoutineRun};
 use clanker_core::scheduler::{evaluate_file, list_tasks, remove_task, upsert_task};
 use clanker_core::search::DaemonSearchIndex;
 use clanker_core::usage_history::DaemonUsageCache;
 use clanker_protocol::{
     ChatDeleteParams, ChatDeleteResult, ChatLoadParams, ChatLoadResult, ChatSaveParams,
     ChatSaveResult, ChatsListParams, CostBatchEntry, CostBatchParams, CostBatchResult, Envelope,
-    GatewayStartParams, RpcError, SchedulerEvaluateParams, SchedulerListParams,
-    SchedulerRemoveParams, SchedulerUpsertParams, SearchMessagesParams, ServiceCapabilities,
-    ServicePingResult, UsageSummarizeParams, METHOD_CHATS_DELETE, METHOD_CHATS_LIST,
-    METHOD_CHATS_LOAD, METHOD_CHATS_SAVE, METHOD_COST_BATCH, METHOD_GATEWAY_START,
-    METHOD_GATEWAY_STATUS, METHOD_GATEWAY_STOP, METHOD_SCHEDULER_EVALUATE, METHOD_SCHEDULER_LIST,
+    GatewayStartParams, RoutineReduceParams, RoutineReduceResult, RpcError,
+    SchedulerEvaluateParams, SchedulerListParams, SchedulerRemoveParams, SchedulerUpsertParams,
+    SearchMessagesParams, ServiceCapabilities, ServicePingResult, UsageSummarizeParams,
+    METHOD_CHATS_DELETE, METHOD_CHATS_LIST, METHOD_CHATS_LOAD, METHOD_CHATS_SAVE,
+    METHOD_COST_BATCH, METHOD_GATEWAY_START, METHOD_GATEWAY_STATUS, METHOD_GATEWAY_STOP,
+    METHOD_ROUTINE_REDUCE, METHOD_SCHEDULER_EVALUATE, METHOD_SCHEDULER_LIST,
     METHOD_SCHEDULER_REMOVE, METHOD_SCHEDULER_UPSERT, METHOD_SEARCH_MESSAGES, METHOD_SERVICE_PING,
     METHOD_USAGE_SUMMARIZE,
 };
@@ -459,6 +461,58 @@ fn execute_service_job(state: &SharedServices, id: &str, method: &str, params: V
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             ok_json(id, &gw.stop())
+        }
+        METHOD_ROUTINE_REDUCE => {
+            let parsed: RoutineReduceParams = match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(
+                            ERR_INVALID_PARAMS,
+                            format!("invalid routine.reduce params: {err}"),
+                        ),
+                    );
+                }
+            };
+            let run: RoutineRun = match serde_json::from_value(parsed.state) {
+                Ok(r) => r,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(
+                            ERR_INVALID_PARAMS,
+                            format!("invalid routine.reduce state: {err}"),
+                        ),
+                    );
+                }
+            };
+            let event: RoutineEvent = match serde_json::from_value(parsed.event) {
+                Ok(e) => e,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(
+                            ERR_INVALID_PARAMS,
+                            format!("invalid routine.reduce event: {err}"),
+                        ),
+                    );
+                }
+            };
+            let transition = reduce_routine(&run, event);
+            let next_state = serde_json::to_value(&transition.state).unwrap_or(Value::Null);
+            let effects = transition
+                .effects
+                .iter()
+                .map(|eff| serde_json::to_value(eff).unwrap_or(Value::Null))
+                .collect();
+            ok_json(
+                id,
+                &RoutineReduceResult {
+                    state: next_state,
+                    effects,
+                },
+            )
         }
         _ => Envelope::err_res(id, RpcError::method_not_implemented(method)),
     }

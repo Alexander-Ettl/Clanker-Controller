@@ -19,23 +19,48 @@ try {
   const { page, problems } = await openChat(browser, { width: 900, height: 820, realTime: true });
   const emit = (data) => page.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
 
-  // 1. Verify TypeScript + Preact/@preact/signals runtime + Phase 3 lazy-loader loaded cleanly under real CSP
-  const runtimeInfo = await page.evaluate(() => ({
-    version: window.ClankerUi?.version,
-    framework: window.ClankerUi?.framework,
-    features: window.ClankerUi?.features,
-    hasStableCut: typeof window.ClankerUi?.markdown?.stableCut === 'function',
-    hasDialog: typeof window.ClankerUi?.dialog?.showConfirmDialog === 'function',
-    hasWorktreeIsland: typeof window.ClankerUi?.worktreePopover?.mount === 'function',
-    hasSettingsPromptsIsland: typeof window.ClankerUi?.settingsPrompts?.mount === 'function',
-    hasLazy: typeof window.clankerLazy?.ensureCadViewer === 'function',
-    hasLazyCss: typeof window.clankerLazy?.loadStylesheetOnce === 'function',
-    hasLazyGroup: typeof window.clankerLazy?.loadAssetGroup === 'function',
-    settingsBodyChildrenAtStartup: document.querySelector('#settingsModal .fs-modal-body')?.childElementCount ?? -1,
-    cadEager: Boolean(window.cadViewer),
-    officeEager: Boolean(window.officeParsers),
-    githubEager: Boolean(window.ClankerGithubView),
-  }));
+  // 1. Verify TypeScript + Preact/@preact/signals runtime + Phase 2/3 lazy-loader loaded cleanly under real CSP
+  const runtimeInfo = await page.evaluate(() => {
+    let cssRules = 0;
+    for (const s of document.styleSheets) {
+      try { cssRules += s.cssRules.length; } catch {}
+    }
+    return {
+      version: window.ClankerUi?.version,
+      framework: window.ClankerUi?.framework,
+      features: window.ClankerUi?.features,
+      hasStableCut: typeof window.ClankerUi?.markdown?.stableCut === 'function',
+      hasDialog: typeof window.ClankerUi?.dialog?.showConfirmDialog === 'function',
+      hasWorktreeIsland: typeof window.ClankerUi?.worktreePopover?.mount === 'function',
+      hasSettingsPromptsIsland: typeof window.ClankerUi?.settingsPrompts?.mount === 'function',
+      hasLazy: typeof window.clankerLazy?.ensureCadViewer === 'function',
+      hasLazyCss: typeof window.clankerLazy?.loadStylesheetOnce === 'function',
+      hasLazyGroup: typeof window.clankerLazy?.loadAssetGroup === 'function',
+      settingsBodyChildrenAtStartup: document.querySelector('#settingsModal .fs-modal-body')?.childElementCount ?? -1,
+      eagerScripts: document.querySelectorAll('script[src]').length,
+      eagerStyles: document.querySelectorAll('link[rel="stylesheet"]').length,
+      cssRules,
+      cadEager: Boolean(window.cadViewer),
+      officeEager: Boolean(window.officeParsers),
+      githubEager: Boolean(window.ClankerGithubView),
+      settingsEager: Boolean(window.initChatSettings),
+      katexEager: Boolean(window.katex),
+      feedbackEager: Boolean(window.initFeedback),
+      gitTreeEager: Boolean(window.initGitTree),
+      investigationsEager: Boolean(window.initInvestigations),
+      scheduleTimerEager: Boolean(window.initScheduleTimer),
+      logViewerEager: Boolean(window.initLogViewer),
+      chatFindEager: Boolean(window.createChatFind),
+      uiBlocksEager: Boolean(window.ClankerUiBlocks),
+      routineEager: Boolean(window.createRoutineUI),
+      inlineMediaEager: Boolean(window.inlineMedia),
+      attachmentDocsEager: Boolean(window.attachmentDocs),
+      attachmentMarkupEager: Boolean(window.attachmentMarkup),
+      attachmentPdfEager: Boolean(window.attachmentPdf),
+      burnRateEager: Boolean(window.burnRate),
+      ringSegmentsEager: Boolean(window.ringSegments),
+    };
+  });
   assert.equal(runtimeInfo.version, 3, 'window.ClankerUi Phase 3 Preact + lazy-loader runtime must be loaded');
   assert.equal(runtimeInfo.framework, 'preact+signals');
   assert.equal(runtimeInfo.hasStableCut, true);
@@ -46,14 +71,38 @@ try {
   assert.equal(runtimeInfo.hasLazyCss, true, 'clankerLazy.loadStylesheetOnce must be exposed');
   assert.equal(runtimeInfo.hasLazyGroup, true, 'clankerLazy.loadAssetGroup must be exposed');
   assert.equal(runtimeInfo.settingsBodyChildrenAtStartup, 0, 'Settings DOM must be deferred lazily until first open');
-  assert.equal(runtimeInfo.cadEager, false, 'cad-viewer.js must be lazy-loaded, not parsed eagerly on startup');
-  assert.equal(runtimeInfo.officeEager, false, 'office-parsers.js must be lazy-loaded, not parsed eagerly on startup');
-  assert.equal(runtimeInfo.githubEager, false, 'github-view.js must be lazy-loaded, not parsed eagerly on startup');
+  assert.ok(runtimeInfo.eagerScripts <= 20, `expected <= 20 eager scripts, got ${runtimeInfo.eagerScripts}`);
+  assert.ok(runtimeInfo.eagerStyles <= 3, `expected <= 3 eager stylesheets, got ${runtimeInfo.eagerStyles}`);
+  assert.ok(runtimeInfo.cssRules <= 3800, `expected <= 3800 eager CSS rules, got ${runtimeInfo.cssRules}`);
+  for (const [k, label] of [
+    ['cadEager', 'cad-viewer.js'],
+    ['officeEager', 'office-parsers.js'],
+    ['githubEager', 'github-view.js'],
+    ['settingsEager', 'settings.js'],
+    ['katexEager', 'katex.min.js'],
+    ['feedbackEager', 'feedback.js'],
+    ['gitTreeEager', 'git-tree.js'],
+    ['investigationsEager', 'investigations.js'],
+    ['scheduleTimerEager', 'schedule-timer.js'],
+    ['logViewerEager', 'log-viewer.js'],
+    ['chatFindEager', 'chat-find.js'],
+    ['uiBlocksEager', 'clanker-ui-blocks.js'],
+    ['routineEager', 'routine-card.js'],
+    ['inlineMediaEager', 'inline-media.js'],
+    ['attachmentDocsEager', 'attachment-docs.js'],
+    ['attachmentMarkupEager', 'attachment-markup.js'],
+    ['attachmentPdfEager', 'attachment-preview.js'],
+    ['burnRateEager', 'burn-rate.js (non-rail)'],
+    ['ringSegmentsEager', 'ring-segments.js (non-rail)'],
+  ]) {
+    assert.equal(runtimeInfo[k], false, `${label} must be lazy-loaded, not parsed eagerly on startup`);
+  }
   assert.equal(runtimeInfo.features?.nativeDialog, true);
   assert.equal(runtimeInfo.features?.nativePopover, true);
 
-  // 1b. Verify inline CAD card lazy-hydration path (hydrateCard -> ensureCadViewer -> hydrateCard) works before cadViewer is loaded
+  // 1b. Verify inline CAD card lazy-hydration path (ensureRichMedia -> hydrateCard -> ensureCadViewer -> hydrateCard)
   const inlineCadHydrated = await page.evaluate(async () => {
+    await window.clankerLazy.ensureRichMedia();
     const card = window.inlineMedia.buildCard({ file: '/tmp/cube.stl', ext: 'stl', label: 'cube.stl', kind: 'cad' });
     document.body.append(card);
     const stl = 'solid c\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid c\n';
@@ -67,22 +116,53 @@ try {
     card.remove();
     return { started, ready, hasCad: typeof window.cadViewer?.createViewport === 'function' };
   });
-  assert.deepEqual(inlineCadHydrated, { started: true, ready: true, hasCad: true }, 'inline CAD card must lazy-load cadViewer and finish hydrating');
+  assert.deepEqual(inlineCadHydrated, { started: true, ready: true, hasCad: true }, 'inline CAD card must lazy-load rich media + cadViewer and finish hydrating');
 
-  // 1c. Verify on-demand lazy loading hydrates officeParsers and ClankerGithubView cleanly
+  // 1c. Verify on-demand lazy loading hydrates officeParsers and ClankerGithubView (+ github-view.css before glass-ui.css) cleanly
   const lazyLoaded = await page.evaluate(async () => {
     const [office, gh, cad] = await Promise.all([
       window.clankerLazy.ensureOfficeParsers(),
       window.clankerLazy.ensureGithubView(),
       window.clankerLazy.ensureCadViewer(),
     ]);
+    const links = [...document.querySelectorAll('link[rel="stylesheet"]')];
+    const ghCssIdx = links.findIndex((l) => l.dataset.lazyKey === 'githubViewCss');
+    const glassCssIdx = links.findIndex((l) => l.dataset.clankerGlass === '1' || (l.getAttribute('href') || '').includes('glass-ui.css'));
     return {
       hasOffice: typeof office?.parseDoc === 'function',
       hasGithub: typeof gh?.renderDetailHtml === 'function',
       hasCad: typeof cad?.createViewport === 'function',
+      ghCssBeforeGlass: ghCssIdx >= 0 && glassCssIdx > ghCssIdx,
     };
   });
-  assert.deepEqual(lazyLoaded, { hasOffice: true, hasGithub: true, hasCad: true });
+  assert.deepEqual(lazyLoaded, { hasOffice: true, hasGithub: true, hasCad: true, ghCssBeforeGlass: true });
+
+  // 1e. Verify KaTeX lazy-loads and hydrates math nodes automatically when a message contains math delimiters
+  await emit({
+    type: 'chatLoaded',
+    chat: {
+      id: 'katex-lazy-test',
+      messages: [
+        { role: 'user', text: 'Write Euler identity' },
+        { role: 'assistant', text: 'Here it is: $$e^{i\\pi} + 1 = 0$$ and inline \\(E = mc^2\\).', agent: 'codex' },
+      ],
+    },
+  });
+  await page.locator('.katex').first().waitFor({ state: 'visible', timeout: 5000 });
+  const katexCheck = await page.evaluate(() => ({
+    loaded: Boolean(window.katex),
+    renderedNodes: document.querySelectorAll('.katex').length,
+    remainingFallback: document.querySelectorAll('code.math-fallback[data-math-tex]').length,
+  }));
+  assert.equal(katexCheck.loaded, true, 'KaTeX must lazy-load when math delimiters appear');
+  assert.ok(katexCheck.renderedNodes >= 2, 'Both block and inline math must hydrate into .katex nodes');
+  assert.equal(katexCheck.remainingFallback, 0, 'No pending math fallbacks should remain after hydration');
+
+  // 1f. Verify Chat Find lazy-loads cleanly on Find button click
+  await page.locator('#findBtn').click();
+  await page.locator('.chat-find-input').waitFor({ state: 'visible', timeout: 5000 });
+  assert.equal(await page.evaluate(() => typeof window.createChatFind === 'function'), true);
+  await page.keyboard.press('Escape');
 
   // 1d. Verify loadStylesheetOnce & loadAssetGroup reuse already-loaded stylesheets without duplicating <link> tags
   const lazyCssCheck = await page.evaluate(async () => {

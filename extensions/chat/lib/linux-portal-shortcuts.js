@@ -9,6 +9,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { toXdgTrigger } = require('../media/voice-hotkey.js');
+const { extensionRoot } = require('./paths');
 
 const APP_ID = 'dev.clanker.Controller';
 
@@ -26,7 +27,7 @@ function desktopEntryPath(env = process.env, homedir = os.homedir()) {
 /** Publishes `clanker-shortcuts.py` to ~/.clanker/ so Marketplace installs have a fixed helper path. */
 function publishPortalHelper({ home = process.env.CLANKER_HOME || path.join(os.homedir(), '.clanker'), platform = process.platform } = {}) {
   if (platform !== 'linux') return null;
-  const source = fs.readFileSync(path.join(__dirname, 'clanker-shortcuts.py'));
+  const source = fs.readFileSync(path.join(extensionRoot(), 'lib', 'clanker-shortcuts.py'));
   const target = path.join(home, 'clanker-shortcuts.py');
   fs.mkdirSync(home, { recursive: true });
   let current = null;

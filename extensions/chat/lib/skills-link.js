@@ -13,6 +13,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { skillHomes } = require('./skills-catalog.js');
+const { extensionRoot } = require('./paths.js');
 
 /** @param {string} file */
 function lstat(file) {
@@ -23,7 +24,7 @@ function lstat(file) {
  * @param {{ bundledDir?: string, home?: string, env?: NodeJS.ProcessEnv, dryRun?: boolean, log?: (line: string) => void }} [options]
  * @returns {{ linked: string[], repaired: string[], kept: string[] }}
  */
-function linkBundledSkills({ bundledDir = path.resolve(__dirname, '..', 'skills'), home = os.homedir(), env = process.env, dryRun = false, log = () => {} } = {}) {
+function linkBundledSkills({ bundledDir = path.join(extensionRoot(), 'skills'), home = os.homedir(), env = process.env, dryRun = false, log = () => {} } = {}) {
   const result = { linked: [], repaired: [], kept: [] };
   let bundled;
   try { bundled = fs.realpathSync(bundledDir); } catch { return result; }

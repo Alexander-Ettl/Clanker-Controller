@@ -31,7 +31,7 @@ function pickFixer({ area }, { reservePercent = 50 } = {}, { visualAgent = 'clau
 
 /** The sibling Visor checkout, when there is one: its content scan names the pages of a Visor-wired Astro site. */
 function findVisor() {
-  return visorDir({ env: process.env, fromDir: __dirname });
+  return visorDir({ env: process.env });
 }
 
 /**

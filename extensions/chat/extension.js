@@ -4198,6 +4198,89 @@ class ChatRun {
 /** Webview messages sent too often (each keystroke, each scroll) to be worth a debug line each. */
 const QUIET_MESSAGES = new Set(['composerActivity', 'saveDraft', 'saveScroll', 'requestQuotas', 'requestFleet', 'requestApiValue', 'requestSkills', 'readSkillEntry', 'windowActive']);
 
+/**
+ * Shared dispatcher for webview messages handled identically (modulo reply target / fork
+ * navigation) by both `ChatWindowHost` and `LauncherViewProvider`.
+ * Returns `{ handled: false }` when `message.type` is host-specific, or `{ handled: true, pending }`.
+ */
+function handleSharedHistoryAndSettingsMessage(message, ctx) {
+  const { owner, deps } = ctx;
+  const mgr = deps?.chatWindowManager;
+  switch (message.type) {
+    case 'stopChat': mgr.runs.get(message.id)?.stop(); return { handled: true };
+    case 'requestHistory': ctx.postHistory(); return { handled: true };
+    case 'searchHistory': {
+      const query = typeof message.query === 'string' ? message.query.slice(0, 500) : '';
+      const requestId = message.requestId;
+      owner.historySearchAbort?.abort();
+      if (!query.trim()) {
+        owner.historySearchAbort = null;
+        ctx.postMessage({ type: 'historySearchResults', requestId, query: '', matches: {} });
+        return { handled: true };
+      }
+      const controller = new AbortController();
+      owner.historySearchAbort = controller;
+      void mgr.searchHistory(query, { signal: controller.signal }).then((matches) => {
+        if (controller.signal.aborted || owner.historySearchAbort !== controller) return;
+        ctx.postMessage({ type: 'historySearchResults', requestId, query, matches });
+      }).catch(() => {});
+      return { handled: true };
+    }
+    case 'chatShare': return { handled: true, pending: ctx.activeChatHost().handleChatShare(message) };
+    case 'popOutChat': if (typeof message.id === 'string' && message.id) mgr.open(message.id, { detached: true }); return { handled: true };
+    case 'deleteChat': return { handled: true, pending: mgr.deleteChat(message.id, { scope: message.scope }) };
+    case 'restoreDeletedChat': mgr.restoreDeletedChat(message.id); return { handled: true };
+    case 'purgeDeletedChat': mgr.purgeDeletedChat(message.id); return { handled: true };
+    case 'emptyDeletedChats': mgr.emptyDeletedChats(); return { handled: true };
+    case 'renameChat': deps.renameChat(message.id, message.title); return { handled: true };
+    case 'pinChat': return { handled: true, pending: mgr.pinChat(message.id, message.pinned) };
+    case 'renameChatFolder': return { handled: true, pending: mgr.renameChatFolder(message.id, message.name) };
+    case 'deleteChatFolder': return { handled: true, pending: mgr.deleteChatFolder(message.id) };
+    case 'pinChatFolder': return { handled: true, pending: mgr.pinChatFolder(message.id, message.pinned) };
+    case 'setChatFolder': return { handled: true, pending: mgr.setChatFolder(message.chatId, message.folderId) };
+    case 'setChatCategory': return { handled: true, pending: mgr.pickChatCategory(message.id) };
+    case 'setDetailLevel': setDetailLevelEverywhere(mgr.hosts, message.level); return { handled: true };
+    case 'setMediaVolume': setMediaVolumeEverywhere(mgr.hosts, message.volume); return { handled: true };
+    case 'requestQuotas': return { handled: true, pending: ctx.requestQuotas() };
+    case 'requestSchedulerQueue': return { handled: true, pending: ctx.pushSchedulerQueue() };
+    case 'cancelScheduledTask':
+      return message.taskId
+        ? { handled: true, pending: Promise.resolve(deps.schedulerQueue.dequeue(message.taskId)).then(() => ctx.afterCancelScheduledTask()) }
+        : { handled: true };
+    case 'unscheduleToComposer': return { handled: true, pending: ctx.activeChatHost().takeScheduledTask(message.taskId, false, message.chooseModel === true) };
+    case 'dispatchNowWithAutoRoute': return { handled: true, pending: ctx.activeChatHost().takeScheduledTask(message.taskId, true) };
+    case 'forkChat': {
+      const source = (ctx.preferLiveRun ? mgr.runs.get(message.id)?.chat : null) || deps.chatStore.load(message.id);
+      if (!source) return { handled: true };
+      const saveAndOpen = async (head = null) => {
+        const fork = deps.chatStore.save({
+          ...deps.chatStore.create(), projectId: source.projectId, forkedFrom: source.id,
+          ...(head?.isGit && head.sha ? { forkedAtCommit: head.sha, gitCommit: head.sha } : {}),
+          ...(head?.isGit && head.branch ? { gitBranch: head.branch } : {}),
+          messages: (source.messages || []).map((entry) => ({ ...entry })),
+        });
+        await ctx.openForkedChat(fork.id);
+        ctx.postHistory();
+      };
+      if (ctx.forkWorkspaceDir !== undefined) void gitTree.readHead(ctx.forkWorkspaceDir).then(saveAndOpen);
+      else void saveAndOpen(null);
+      return { handled: true };
+    }
+    default: return { handled: false };
+  }
+}
+
+const LAUNCHER_STRICT_BOOL_SETTINGS = Object.freeze({
+  setSystemPromptEnabled: 'systemPromptEnabled', setSessionWarmup: 'sessionWarmup', setAutoContinueOnLimit: 'autoContinueOnLimit',
+  setWorkspaceSync: 'syncWorkspaceFolders', setEditorShortcuts: 'enableEditorShortcuts', setOpenChatOnStartup: 'openChatOnStartup',
+  setOomGuard: 'oomGuard', setAutoUpdateClis: 'autoUpdateClis', setAutoUpdateApps: 'autoUpdateApps',
+  setResetNotifications: 'resetNotifications', setCompletionSound: 'completionSound', setReducedEffects: 'reducedEffects',
+  setOpenFailedToolCards: 'openFailedToolCards', setSuggestActiveFile: 'suggestActiveFile', setFormattingLog: 'formattingLog',
+  setFlagUnrenderedEvents: 'flagUnrenderedEvents', setWorkContextIcons: 'workContextIcons', setChatFolders: 'chatFolders',
+  setRailProjectFolders: 'railProjectFolders', setCadAutoOrient: 'cadAutoOrient',
+});
+const LAUNCHER_COERCED_BOOL_SETTINGS = Object.freeze({ setStatusBar: 'showStatusBar', setVoiceSounds: 'voiceSounds', setVoicePauseMedia: 'voicePauseMedia' });
+
 class ChatWindowHost {
   constructor({ panel, extensionUri, run, deps }) {
     this.panel = panel;
@@ -4561,6 +4644,22 @@ class ChatWindowHost {
   }
 
   async handleMessage(message) {
+    const shared = handleSharedHistoryAndSettingsMessage(message, {
+      owner: this,
+      deps: this.deps,
+      postMessage: (payload) => this.panel.webview.postMessage(payload),
+      postHistory: () => this.postHistory(),
+      requestQuotas: () => this.pushQuotas({ force: true }),
+      pushSchedulerQueue: () => this.pushSchedulerQueue(),
+      afterCancelScheduledTask: () => { this.deps?.notifySchedulerQueue?.(); },
+      activeChatHost: () => this,
+      forkWorkspaceDir: this.deps?.workspaceDir,
+      openForkedChat: (id) => this.restoreChat(id),
+    });
+    if (shared.handled) {
+      if (shared.pending) await shared.pending;
+      return;
+    }
     switch (message.type) {
       // Initial postMessage calls can precede the webview's message listener,
       // especially when several editor/pop-out windows restore together.
@@ -4636,7 +4735,6 @@ class ChatWindowHost {
         break;
       }
       case 'stop': this.run.stop(); break;
-      case 'stopChat': this.deps.chatWindowManager.runs.get(message.id)?.stop(); break;
       case 'cancelConnectionRetry': this.run.clearConnectionRetry({ reason: 'cancelled' }); break;
       case 'retryConnectionNow': void this.run.retryConnectionNow(); break;
       case 'focusTerminal': {
@@ -4738,40 +4836,9 @@ class ChatWindowHost {
         break;
       }
       case 'manageProjects': await this.manageProjects(); break;
-      case 'requestHistory': this.postHistory(); break;
-      case 'searchHistory': {
-        const query = typeof message.query === 'string' ? message.query.slice(0, 500) : '';
-        const requestId = message.requestId;
-        this.historySearchAbort?.abort();
-        if (!query.trim()) {
-          this.historySearchAbort = null;
-          this.panel.webview.postMessage({ type: 'historySearchResults', requestId, query: '', matches: {} });
-          break;
-        }
-        const controller = new AbortController();
-        this.historySearchAbort = controller;
-        void this.deps.chatWindowManager.searchHistory(query, { signal: controller.signal }).then((matches) => {
-          if (controller.signal.aborted || this.historySearchAbort !== controller) return;
-          this.panel.webview.postMessage({ type: 'historySearchResults', requestId, query, matches });
-        }).catch(() => {});
-        break;
-      }
-      case 'chatShare': await this.handleChatShare(message); break;
       case 'restoreChat': this.restoreChat(message.id); break;
-      case 'popOutChat': if (typeof message.id === 'string' && message.id) this.deps.chatWindowManager.open(message.id, { detached: true }); break;
-      case 'deleteChat': await this.deps.chatWindowManager.deleteChat(message.id, { scope: message.scope }); break;
-      case 'restoreDeletedChat': this.deps.chatWindowManager.restoreDeletedChat(message.id); break;
-      case 'purgeDeletedChat': this.deps.chatWindowManager.purgeDeletedChat(message.id); break;
-      case 'emptyDeletedChats': this.deps.chatWindowManager.emptyDeletedChats(); break;
-      case 'renameChat': this.deps.renameChat(message.id, message.title); break;
-      case 'pinChat': await this.deps.chatWindowManager.pinChat(message.id, message.pinned); break;
       case 'createChatFolder': await this.deps.chatWindowManager.createChatFolder(message.name, message.chatIds); break;
-      case 'renameChatFolder': await this.deps.chatWindowManager.renameChatFolder(message.id, message.name); break;
-      case 'deleteChatFolder': await this.deps.chatWindowManager.deleteChatFolder(message.id); break;
-      case 'pinChatFolder': await this.deps.chatWindowManager.pinChatFolder(message.id, message.pinned); break;
-      case 'setChatFolder': await this.deps.chatWindowManager.setChatFolder(message.chatId, message.folderId); break;
       case 'setFolderChats': await this.deps.chatWindowManager.setFolderChats(message.id, message.chatIds); break;
-      case 'setChatCategory': await this.deps.chatWindowManager.pickChatCategory(message.id); break;
       case 'pickAttachments': await this.pickAttachments(message); break;
       case 'secureTransferSave': {
         // The inline box: encrypt to the given public key and save under ~/Clanker Secure Transfer. The text is never logged or kept.
@@ -4853,14 +4920,6 @@ class ChatWindowHost {
         } catch (err) {
           this.panel?.webview.postMessage({ type: 'videoRoutineInstalled', id: message.id, error: err?.message || 'Could not install routine template.' });
         }
-        break;
-      }
-      case 'setDetailLevel': {
-        setDetailLevelEverywhere(this.deps.chatWindowManager.hosts, message.level);
-        break;
-      }
-      case 'setMediaVolume': {
-        setMediaVolumeEverywhere(this.deps.chatWindowManager.hosts, message.volume);
         break;
       }
       case 'downloadAttachment': await this.downloadAttachment(message.path, message.name, message.dataUrl); break;
@@ -5193,7 +5252,6 @@ class ChatWindowHost {
         if (this.run === run) this.panel.webview.postMessage({ type: 'slashCommands', commands });
         break;
       }
-      case 'requestQuotas': await this.pushQuotas({ force: true }); break;
       case 'refreshSidebar': await this.refreshSidebar(); break;
       case 'windowActive': this.deps.chatWindowManager.setActive(this); break;
       case 'micToggle': await this.handleMicToggle(); break;
@@ -5363,8 +5421,6 @@ class ChatWindowHost {
         }
         break;
       }
-      case 'requestSchedulerQueue': await this.pushSchedulerQueue(); break;
-      case 'cancelScheduledTask': if (message.taskId) { await this.deps.schedulerQueue.dequeue(message.taskId); this.deps.notifySchedulerQueue?.(); } break;
       case 'restoreScheduledTask': if (message.taskId) {
         if (await this.deps.schedulerQueue.restore(message.taskId)) {
           if (Array.isArray(message.order)) this.deps.chatWindowManager.runFor(message.chatId)?.setQueueOrder(message.order);
@@ -5439,31 +5495,12 @@ class ChatWindowHost {
         break;
       }
       case 'reorderScheduledTasks': await this.deps.schedulerQueue.reorder(message.ids); this.deps.notifySchedulerQueue?.(); break;
-      case 'unscheduleToComposer': await this.takeScheduledTask(message.taskId, false, message.chooseModel === true); break;
-      case 'dispatchNowWithAutoRoute': await this.takeScheduledTask(message.taskId, true); break;
       case 'requestChatDetail': this.panel.webview.postMessage({ type: 'chatDetail', chat: this.deps.chatStore.load(message.id) }); break;
       case 'revertToMessage': return this.revertToMessage(message.index);
       case 'requestGitTree': void this.sendGitTree(message); break;
       case 'closeGitTree': this.gitTreeWatcher?.dispose(); this.gitTreeWatcher = null; this.gitTreeOpen = false; break;
       case 'requestCommitChanges': void this.sendCommitChanges(message.sha); break;
       case 'gitTreeAction': void this.handleGitTreeAction(message); break;
-      case 'forkChat': {
-        const source = this.deps.chatStore.load(message.id);
-        if (!source) break;
-        void gitTree.readHead(this.deps.workspaceDir).then(async (head) => {
-          const fork = this.deps.chatStore.save({
-            ...this.deps.chatStore.create(),
-            projectId: source.projectId,
-            forkedFrom: source.id,
-            ...(head.isGit && head.sha ? { forkedAtCommit: head.sha, gitCommit: head.sha } : {}),
-            ...(head.isGit && head.branch ? { gitBranch: head.branch } : {}),
-            messages: (source.messages || []).map((entry) => ({ ...entry })),
-          });
-          await this.restoreChat(fork.id);
-          this.postHistory();
-        });
-        break;
-      }
       case 'locateBinaries': {
         refreshBinaries();
         this.deps.codexCommands.refresh();
@@ -8872,7 +8909,6 @@ class ChatWindowHost {
     const initialQueueLoading = this.pendingQueueCount(run);
     const composerFeaturesUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'composer-features.js'));
     const composerMentionsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'composer-mentions.js'));
-    const proseMaskUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'prose-mask.js'));
     const typingAssistUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'typing-assist.js'));
     const webviewBundle = resolveWebviewBundle();
     const webviewUiUri = webviewBundle
@@ -8893,7 +8929,7 @@ class ChatWindowHost {
     const cadViewerUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'cad-viewer.js'));
     const attachmentMarkupUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'attachment-markup.js'));
     const inlineMediaUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'inline-media.js'));
-    const mascotUri =webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-mascot.js'));
+    const mascotUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-mascot.js'));
     const statusWordsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'status-words.js'));
     const iconsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'agent-icons.js'));
     const styleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'style.css'));
@@ -8928,7 +8964,7 @@ class ChatWindowHost {
     const limitNoticeUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'limit-notice.js'));
     const dropZoneUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'drop-zone.js'));
     const modelPromptsUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'model-prompts.js'));
-    const timerUri =webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'schedule-timer.js'));
+    const timerUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'schedule-timer.js'));
     const katexUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'vendor', 'katex', 'katex.min.js'));
     const katexCssUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'vendor', 'katex', 'katex.min.css'));
     const shikiUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'vendor', 'shiki', 'shiki.bundle.js'));
@@ -8938,25 +8974,48 @@ class ChatWindowHost {
     const railStyleUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'launcher.css'));
     const railScriptUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'launcher.js'));
     const railDragUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'rail-drag.js'));
+    const lazyAssets = {
+      cadParsers: cadParsersUri.toString(),
+      cadViewer: cadViewerUri.toString(),
+      officeParsers: officeParsersUri.toString(),
+      githubView: githubViewUri.toString(),
+      githubViewCss: githubViewStyleUri.toString(),
+      settings: settingsUri.toString(),
+      settingsCss: settingsStyleUri.toString(),
+      apiValue: apiValueUri.toString(),
+      modelPrompts: modelPromptsUri.toString(),
+      voiceHotkey: voiceHotkeyUri.toString(),
+      katex: katexUri.toString(),
+      katexCss: katexCssUri.toString(),
+      feedback: feedbackUri.toString(),
+      feedbackCss: feedbackStyleUri.toString(),
+      gitTree: gitTreeUri.toString(),
+      gitTreeCss: gitTreeStyleUri.toString(),
+      investigations: loopsUri.toString(),
+      investigationsCss: loopsStyleUri.toString(),
+      scheduleTimer: timerUri.toString(),
+      scheduleTimerCss: timerStyleUri.toString(),
+      logViewer: logViewerUri.toString(),
+      chatFind: chatFindUri.toString(),
+      uiBlocks: uiBlocksUri.toString(),
+      uiBlocksCss: uiBlocksStyleUri.toString(),
+      routine: routineUri.toString(),
+      routineCss: routineStyleUri.toString(),
+      attachmentDocs: attachmentDocsUri.toString(),
+      attachmentDocsCss: attachmentDocsStyleUri.toString(),
+      attachmentMarkup: attachmentMarkupUri.toString(),
+      attachmentPreview: attachmentPreviewUri.toString(),
+      inlineMedia: inlineMediaUri.toString(),
+    };
 
     return `<!DOCTYPE html>
 <html lang="en" data-ui-loading${reducedEffects() ? ' data-reduced-effects' : ''}>
 <head>
 <meta charset="UTF-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${webview.cspSource} 'unsafe-inline'; script-src ${webview.cspSource} 'nonce-${nonce}' 'wasm-unsafe-eval'; worker-src ${webview.cspSource} blob:; frame-src data: blob: http://127.0.0.1:* http://localhost:* https://127.0.0.1:* https://localhost:*; connect-src ${webview.cspSource} data: blob:; font-src ${webview.cspSource} data: blob:; img-src ${webview.cspSource} https://github.com https://*.githubusercontent.com data: blob:; media-src ${webview.cspSource} data: blob:;">
-<style>html[data-ui-loading] { background: var(--vscode-editor-background, #111216); } html[data-ui-loading] body { opacity: 0; pointer-events: none; } .startup-error { padding: 16px; font: 13px var(--vscode-font-family, sans-serif); color: var(--vscode-editor-foreground, #ddd); }</style>
-<link rel="stylesheet" href="${katexCssUri}">
+<style>html[data-ui-loading] { background: var(--vscode-editor-background, #111216); } html[data-ui-loading] body { opacity: 0; pointer-events: none; } .startup-error { padding: 16px; font: 13px var(--vscode-font-family, sans-serif); color: var(--vscode-editor-foreground, #ddd); } .schedule-toggle svg.sc-ico, .schedule-toggle .schedule-time { display: none; } .schedule-toggle[data-mode='off'] .sc-ico-off, .schedule-toggle[data-mode='reset'] .sc-ico-reset, .schedule-toggle[data-mode='timer'] .sc-ico-timer, .schedule-toggle[data-mode='calendar'] .sc-ico-calendar { display: block; }</style>
 <link rel="stylesheet" href="${styleUri}">
-<link rel="stylesheet" href="${settingsStyleUri}">
-<link rel="stylesheet" href="${feedbackStyleUri}">
-<link rel="stylesheet" href="${loopsStyleUri}">
-<link rel="stylesheet" href="${gitTreeStyleUri}">
-<link rel="stylesheet" href="${routineStyleUri}">
-<link rel="stylesheet" href="${uiBlocksStyleUri}">
-<link rel="stylesheet" href="${githubViewStyleUri}">
-<link rel="stylesheet" href="${timerStyleUri}">
-<link rel="stylesheet" href="${attachmentDocsStyleUri}">
-<link rel="stylesheet" href="${glassUiStyleUri}">
+<link rel="stylesheet" href="${glassUiStyleUri}" data-clanker-glass="1">
 <style>${providers.accentCss()}</style>
 ${rail ? `<link rel="stylesheet" href="${railStyleUri}">` : ''}
 <title>Clanker Controller</title>
@@ -9018,7 +9077,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
     </div>
   </div>
 
-  <script nonce="${nonce}" src="${errorReportUri}"></script>
+  <script defer nonce="${nonce}" src="${errorReportUri}"></script>
   <script nonce="${nonce}">window.CLANKER_MARK = ${JSON.stringify(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-dark.svg')).toString())}; window.MODEL_CATALOG = ${JSON.stringify(MODEL_CATALOG)}; window.AVAILABLE_MODELS = ${JSON.stringify(AVAILABLE_MODELS.filter((entry) => this.deps.cliAccounts?.isEnabled(entry.agent) !== false))}; window.TIME_PREFS = ${timePrefs()}; window.TOOL_PREFS = ${JSON.stringify({ openFailed: openFailedToolCards() })}; window.SUGGEST_ACTIVE_FILE = ${JSON.stringify(suggestActiveFileEnabled())}; window.DETAIL_LEVEL = ${detailLevel()}; window.CLANKER_VOLUME = ${mediaVolume()}; window.CHAT_FOLDERS_ENABLED = ${JSON.stringify(chatFoldersEnabled())}; window.RAIL_LIMITS = ${JSON.stringify(railLimits())}; window.SIDEBAR_CONTROLS = ${JSON.stringify(SIDEBAR_CONTROLS)}; window.SIDEBAR_ENABLED = ${JSON.stringify(sidebarControls())}; window.ANTIGRAVITY_RING = ${JSON.stringify(antigravityRing())}; window.CAD_UP_AXIS = ${JSON.stringify(cadUpAxis())}; window.CAD_AUTO_ORIENT = ${JSON.stringify(cadAutoOrient())}; window.CAD_PROGRAM_ORIENTATIONS = ${JSON.stringify(cadProgramOrientations()).replace(/</g, '\\u003c')}; window.CAD_STYLE_PROJECTIONS = ${JSON.stringify(cadStyleProjections()).replace(/</g, '\\u003c')}; window.CAD_DETECTED_PROGRAMS = ${JSON.stringify(detectedCadPrograms()).replace(/</g, '\\u003c')}; window.CAD_PROGRAM_LIBRARY = ${JSON.stringify(listCadProgramDefaults()).replace(/</g, '\\u003c')}; window.SCHEDULE_MODE = ${JSON.stringify(this.deps.getScheduleMode?.() || 'reset')}; window.VOICE_SILENCE_MS = ${Math.max(0, Number(vscode.workspace.getConfiguration('aiChatPanel').get('voiceAutoStopSeconds', 0)) || 0) * 1000}; window.VOICE_HOTKEY_STATE = ${JSON.stringify({ hotkey: String(vscode.workspace.getConfiguration('aiChatPanel').get('voiceHotkey', '') || '').trim() || 'F9', mode: vscode.workspace.getConfiguration('aiChatPanel').get('voiceHotkeyMode', 'toggle') === 'hold' ? 'hold' : 'toggle' }).replace(/</g, '\\u003c')}; window.INITIAL_QUEUE_LOADING = ${JSON.stringify(initialQueueLoading)}; window.FILE_MANAGER_LABEL = ${JSON.stringify(fileManagerLabel())}; window.COMPOSER_LAYOUT = ${JSON.stringify(this.settingsPane?.getComposerLayout() || null).replace(/</g, '\\u003c')}; window.QUEUE_HEIGHT = ${JSON.stringify(this.settingsPane?.getQueueHeight() ?? null)};</script>
   <script nonce="${nonce}">window.PROVIDERS = ${JSON.stringify(providers.displayList()).replace(/</g, '\\u003c')}; window.ACP_AGENTS = ${JSON.stringify(listAcpAgentsForUi(readAcpAgentsSetting())).replace(/</g, '\\u003c')}; window.ACP_PRESETS = ${JSON.stringify(getAcpPresetsMod().ACP_STARTER_PRESETS).replace(/</g, '\\u003c')};</script>
   <script defer nonce="${nonce}" src="${themePaletteUri}"></script>
@@ -9030,40 +9089,22 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   <script defer nonce="${nonce}" src="${toolTargetsUri}"></script>
   <script defer nonce="${nonce}" src="${toolFormatUri}"></script>
   <script defer nonce="${nonce}" src="${iconsUri}"></script>
-  <script defer nonce="${nonce}" src="${katexUri}"></script>
-  <script defer nonce="${nonce}" src="${modelPromptsUri}"></script>
-  <script defer nonce="${nonce}" src="${voiceHotkeyUri}"></script>
-  <script defer nonce="${nonce}" src="${loopsUri}"></script>
-  <script defer nonce="${nonce}" src="${settingsUri}"></script>
-  <script defer nonce="${nonce}" src="${feedbackUri}"></script>
-  <script defer nonce="${nonce}" src="${timerUri}"></script>
   <script nonce="${nonce}">{ if (typeof acquireVsCodeApi === 'function') { const api = acquireVsCodeApi(); window.acquireVsCodeApi = () => api; } } /* a webview may acquire the API once; TS foundation, chat and rail share it */</script>
   ${webviewUiUri ? `<script defer nonce="${nonce}" src="${webviewUiUri}"></script>` : ''}
   <script defer nonce="${nonce}" src="${chatTimeUri}"></script>
-  <script defer nonce="${nonce}" src="${burnRateUri}"></script>
-  <script defer nonce="${nonce}" src="${ringSegmentsUri}"></script>
-  <script defer nonce="${nonce}" src="${apiValueUri}"></script>
+  ${rail ? `<script defer nonce="${nonce}" src="${burnRateUri}"></script>` : ''}
+  ${rail ? `<script defer nonce="${nonce}" src="${ringSegmentsUri}"></script>` : ''}
   <script defer nonce="${nonce}" src="${limitNoticeUri}"></script>
   <script defer nonce="${nonce}" src="${dropZoneUri}"></script>
   <script defer nonce="${nonce}" src="${bubbleUri}"></script>
   <script defer nonce="${nonce}" src="${mascotUri}"></script>
   <script defer nonce="${nonce}" src="${statusWordsUri}"></script>
-<script defer nonce="${nonce}" src="${attachmentPreviewUri}"></script>
-  <script nonce="${nonce}">window.ATTACHMENT_UPLOAD_LIMIT = ${MAX_ATTACHMENT_BYTES}; window.OBJ_PREVIEW_LIMIT = ${LARGE_OBJ_LIMIT_MIB * 1048576}; window.CLANKER_LAZY_ASSETS = ${JSON.stringify({ cadParsers: cadParsersUri.toString(), cadViewer: cadViewerUri.toString(), officeParsers: officeParsersUri.toString(), githubView: githubViewUri.toString() }).replace(/</g, '\\u003c')};</script>
-<script defer nonce="${nonce}" src="${attachmentDocsUri}"></script>
-<script defer nonce="${nonce}" src="${attachmentMarkupUri}"></script>
-<script defer nonce="${nonce}" src="${inlineMediaUri}"></script>
-<script defer nonce="${nonce}" src="${logViewerUri}"></script>
-<script defer nonce="${nonce}" src="${chatFindUri}"></script>
-<script defer nonce="${nonce}" src="${composerFeaturesUri}"></script>
-<script defer nonce="${nonce}" src="${composerMentionsUri}"></script>
-<script defer nonce="${nonce}" src="${gitTreeUri}"></script>
-<script defer nonce="${nonce}" src="${routineUri}"></script>
-<script defer nonce="${nonce}" src="${uiBlocksUri}"></script>
-<script defer nonce="${nonce}" src="${proseMaskUri}"></script>
-<script defer nonce="${nonce}" src="${typingAssistUri}"></script>
-${rail ? `<script defer nonce="${nonce}" src="${railDragUri}"></script>` : ''}
-<script defer nonce="${nonce}" src="${scriptUri}"></script>
+  <script nonce="${nonce}">window.ATTACHMENT_UPLOAD_LIMIT = ${MAX_ATTACHMENT_BYTES}; window.OBJ_PREVIEW_LIMIT = ${LARGE_OBJ_LIMIT_MIB * 1048576}; window.CLANKER_LAZY_ASSETS = ${JSON.stringify(lazyAssets).replace(/</g, '\\u003c')};</script>
+  <script defer nonce="${nonce}" src="${composerFeaturesUri}"></script>
+  <script defer nonce="${nonce}" src="${composerMentionsUri}"></script>
+  <script defer nonce="${nonce}" src="${typingAssistUri}"></script>
+  ${rail ? `<script defer nonce="${nonce}" src="${railDragUri}"></script>` : ''}
+  <script defer nonce="${nonce}" src="${scriptUri}"></script>
   ${rail ? `<script nonce="${nonce}">window.CONTEXT_ASSETS = ${(contextAssetsJson ||= JSON.stringify(contextAssets(path.join(__dirname, 'media')))).replace(/</g, '\\u003c')};</script>` : ''}
   ${rail ? `<script defer nonce="${nonce}" src="${railScriptUri}"></script>` : ''}
   <script nonce="${nonce}">window.SHIKI_URI = ${JSON.stringify(shikiUri.toString())};</script>
@@ -11221,6 +11262,32 @@ class LauncherViewProvider {
       }).catch(error => this.view?.webview.postMessage({ type: 'routingResult', ok: false, error: error.message }));
       return;
     }
+    const shared = handleSharedHistoryAndSettingsMessage(message, {
+      owner: this,
+      deps: this.deps,
+      postMessage: (payload) => this.view?.webview.postMessage(payload),
+      postHistory: () => this.postHistory(),
+      requestQuotas: () => this.pushQuotas(),
+      pushSchedulerQueue: () => this.pushSchedulerQueue(),
+      afterCancelScheduledTask: () => this.pushSchedulerQueue(),
+      activeChatHost: () => this.deps.chatWindowManager.getOrCreateActive(),
+      preferLiveRun: true,
+      openForkedChat: (id) => this.deps.chatWindowManager.open(id),
+    });
+    if (shared.handled) {
+      if (shared.pending) void shared.pending;
+      return;
+    }
+    if (Object.hasOwn(LAUNCHER_STRICT_BOOL_SETTINGS, message.type)) {
+      if (typeof message.enabled === 'boolean') {
+        void vscode.workspace.getConfiguration('aiChatPanel').update(LAUNCHER_STRICT_BOOL_SETTINGS[message.type], message.enabled, vscode.ConfigurationTarget.Global);
+      }
+      return;
+    }
+    if (Object.hasOwn(LAUNCHER_COERCED_BOOL_SETTINGS, message.type)) {
+      void vscode.workspace.getConfiguration('aiChatPanel').update(LAUNCHER_COERCED_BOOL_SETTINGS[message.type], Boolean(message.enabled), vscode.ConfigurationTarget.Global);
+      return;
+    }
     switch (message.type) {
       case 'openRoutingConfig':
         void vscode.window.showTextDocument(vscode.Uri.file(this.deps.routing.configFile)).then(undefined,error=>vscode.window.showErrorMessage(error.message)); break;
@@ -11231,59 +11298,14 @@ class LauncherViewProvider {
       case 'openHistory': this.showInChat('openHistory'); break;
       case 'openSettings': this.showInChat('openSettings'); break;
       case 'openChat': this.deps.chatWindowManager.open(message.id); break;
-      case 'popOutChat': if (typeof message.id === 'string' && message.id) this.deps.chatWindowManager.open(message.id, { detached: true }); break;
-      case 'chatShare': void this.deps.chatWindowManager.getOrCreateActive().handleChatShare(message); break;
-      case 'setChatCategory': void this.deps.chatWindowManager.pickChatCategory(message.id); break;
-      case 'setChatFolder': void this.deps.chatWindowManager.setChatFolder(message.chatId, message.folderId); break;
       case 'openBranchTree': this.showInChat('openBranchTree', { chatId: message.chatId }); break;
-      case 'deleteChat': void this.deps.chatWindowManager.deleteChat(message.id, { scope: message.scope }); break;
-      case 'restoreDeletedChat': this.deps.chatWindowManager.restoreDeletedChat(message.id); break;
-      case 'purgeDeletedChat': this.deps.chatWindowManager.purgeDeletedChat(message.id); break;
-      case 'emptyDeletedChats': this.deps.chatWindowManager.emptyDeletedChats(); break;
-      case 'renameChat': this.deps.renameChat(message.id, message.title); break;
-      case 'pinChat': void this.deps.chatWindowManager.pinChat(message.id, message.pinned); break;
-      case 'forkChat': {
-        const source = this.deps.chatWindowManager.runs.get(message.id)?.chat || this.deps.chatStore.load(message.id);
-        if (!source) break;
-        const fork = this.deps.chatStore.save({ ...this.deps.chatStore.create(), projectId: source.projectId, forkedFrom: source.id, messages: (source.messages || []).map((entry) => ({ ...entry })) });
-        this.deps.chatWindowManager.open(fork.id);
-        this.postHistory();
-        break;
-      }
-      case 'stopChat': this.deps.chatWindowManager.runs.get(message.id)?.stop(); break;
-      case 'renameChatFolder': void this.deps.chatWindowManager.renameChatFolder(message.id, message.name); break;
-      case 'deleteChatFolder': void this.deps.chatWindowManager.deleteChatFolder(message.id); break;
-      case 'pinChatFolder': void this.deps.chatWindowManager.pinChatFolder(message.id, message.pinned); break;
-      case 'requestHistory': this.postHistory(); break;
-      case 'searchHistory': {
-        const query = typeof message.query === 'string' ? message.query.slice(0, 500) : '';
-        const requestId = message.requestId;
-        this.historySearchAbort?.abort();
-        if (!query.trim()) {
-          this.historySearchAbort = null;
-          this.view?.webview.postMessage({ type: 'historySearchResults', requestId, query: '', matches: {} });
-          break;
-        }
-        const controller = new AbortController();
-        this.historySearchAbort = controller;
-        void this.deps.chatWindowManager.searchHistory(query, { signal: controller.signal }).then((matches) => {
-          if (controller.signal.aborted || this.historySearchAbort !== controller) return;
-          this.view?.webview.postMessage({ type: 'historySearchResults', requestId, query, matches });
-        }).catch(() => {});
-        break;
-      }
-      case 'requestQuotas': void this.pushQuotas(); break;
       case 'requestApiValue': {
         const meter = this.deps.getCostMeter?.();
         if (meter) this.view?.webview.postMessage(meter.message());
         break;
       }
-      case 'requestSchedulerQueue': void this.pushSchedulerQueue(); break;
-      case 'cancelScheduledTask': void this.cancelScheduledTask(message.taskId); break;
       case 'rescheduleTask': void this.deps.schedulerQueue.reschedule(message.taskId).then(() => this.deps.notifySchedulerQueue()); break;
       case 'dispatchInterruptedTask': void this.runInterrupted(message.taskId); break;
-      case 'unscheduleToComposer': void this.deps.chatWindowManager.getOrCreateActive().takeScheduledTask(message.taskId, false); break;
-      case 'dispatchNowWithAutoRoute': void this.deps.chatWindowManager.getOrCreateActive().takeScheduledTask(message.taskId, true); break;
       case 'requestFleet': {
         void this.pushFleet();
         void this.deps.cliHub.refreshInstalled();
@@ -11387,9 +11409,6 @@ class LauncherViewProvider {
       case 'refreshModels': void this.deps.cliHub.refreshModels(); break;
       case 'toggleFavoriteModel': this.deps.cliHub.toggleFavorite(message.id); break;
       case 'setModelPrompt': this.deps.cliHub.setPrompt(message.model, message.label, message.text); break;
-      case 'setSystemPromptEnabled':
-        if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('systemPromptEnabled', message.enabled, vscode.ConfigurationTarget.Global);
-        break;
       case 'setSystemPrompt':
         if (typeof message.text === 'string') {
           const cleaned = cleanPrompt(message.text);
@@ -11510,38 +11529,16 @@ class LauncherViewProvider {
         break;
       }
       case 'stopTunnel': void this.deps.stopTunnel?.().then(() => this.pushFleet()); break;
-      case 'setStatusBar': void vscode.workspace.getConfiguration('aiChatPanel').update('showStatusBar', Boolean(message.enabled), vscode.ConfigurationTarget.Global); break;
-      case 'setSessionWarmup': {
-        const config = vscode.workspace.getConfiguration('aiChatPanel');
-        if (typeof message.enabled === 'boolean') void config.update('sessionWarmup', message.enabled, vscode.ConfigurationTarget.Global);
-        break;
-      }
       case 'cloudWarmup': void this.deps.cloudWarmup?.handle(message); break;
-      case 'setAutoContinueOnLimit': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('autoContinueOnLimit', message.enabled, vscode.ConfigurationTarget.Global); break;
-      case 'setWorkspaceSync':
-      case 'setEditorShortcuts':
-      case 'setOpenChatOnStartup':
-      case 'setOomGuard': {
-        const key = { setWorkspaceSync: 'syncWorkspaceFolders', setEditorShortcuts: 'enableEditorShortcuts', setOpenChatOnStartup: 'openChatOnStartup', setOomGuard: 'oomGuard' }[message.type];
-        if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update(key, message.enabled, vscode.ConfigurationTarget.Global);
-        break;
-      }
-      case 'setAutoUpdateClis': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('autoUpdateClis', message.enabled, vscode.ConfigurationTarget.Global); break;
-      case 'setAutoUpdateApps': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('autoUpdateApps', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setConfirmExternalLinks':
-        if (typeof message.enabled === 'boolean') {
-          void vscode.workspace.getConfiguration('aiChatPanel').update('confirmExternalLinks', message.enabled, vscode.ConfigurationTarget.Global).catch((error) => {
-            log.error('Settings', 'Could not save external link confirmation', error);
-            void vscode.window.showErrorMessage('Clanker could not save the external link confirmation setting.');
-            void this.pushFleet();
-          });
-        }
-        break;
       case 'setCliTelemetry': {
         if (typeof message.enabled === 'boolean') {
-          void vscode.workspace.getConfiguration('aiChatPanel').update('cliTelemetry', message.enabled, vscode.ConfigurationTarget.Global).then(undefined, (error) => {
-            log.error('Settings', 'Could not save CLI telemetry', error);
-            void vscode.window.showErrorMessage('Clanker could not save the CLI telemetry setting.');
+          const isLinks = message.type === 'setConfirmExternalLinks';
+          const key = isLinks ? 'confirmExternalLinks' : 'cliTelemetry';
+          const label = isLinks ? 'external link confirmation' : 'CLI telemetry';
+          void vscode.workspace.getConfiguration('aiChatPanel').update(key, message.enabled, vscode.ConfigurationTarget.Global).catch((error) => {
+            log.error('Settings', `Could not save ${label}`, error);
+            void vscode.window.showErrorMessage(`Clanker could not save the ${label} setting.`);
             void this.pushFleet();
           });
         }
@@ -11590,25 +11587,8 @@ class LauncherViewProvider {
       }
       case 'addReset': this.deps.resetCredits.addManual({ provider: String(message.provider), title: message.title, expiresAt: Number(message.expiresAt) }); this.deps.broadcastResets(); break;
       case 'removeReset': if (this.deps.resetCredits.remove(String(message.id))) this.deps.broadcastResets(); break;
-      case 'setResetNotifications': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('resetNotifications', message.enabled, vscode.ConfigurationTarget.Global); break;
-      case 'setCompletionSound': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('completionSound', message.enabled, vscode.ConfigurationTarget.Global); break;
-      case 'setReducedEffects': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('reducedEffects', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setStatusWording': if (STATUS_WORDING_MODES.has(message.mode)) void vscode.workspace.getConfiguration('aiChatPanel').update('statusWording', message.mode, vscode.ConfigurationTarget.Global); break;
-      case 'setOpenFailedToolCards': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('openFailedToolCards', message.enabled, vscode.ConfigurationTarget.Global); break;
-      case 'setSuggestActiveFile': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('suggestActiveFile', message.enabled, vscode.ConfigurationTarget.Global); break;
-      case 'setDetailLevel': {
-        setDetailLevelEverywhere(this.deps.chatWindowManager.hosts, message.level);
-        break;
-      }
-      case 'setMediaVolume': {
-        setMediaVolumeEverywhere(this.deps.chatWindowManager.hosts, message.volume);
-        break;
-      }
-      case 'setFormattingLog': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('formattingLog', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'openFormattingLog': void this.openFormattingLog(); break;
-      case 'setFlagUnrenderedEvents': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('flagUnrenderedEvents', message.enabled, vscode.ConfigurationTarget.Global); break;
-      case 'setWorkContextIcons': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('workContextIcons', message.enabled, vscode.ConfigurationTarget.Global); break;
-      case 'setChatFolders': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('chatFolders', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setCompliance': if (COMPLIANCE_SETTINGS[message.key]) void vscode.workspace.getConfiguration('aiChatPanel').update(COMPLIANCE_SETTINGS[message.key], Boolean(message.value), vscode.ConfigurationTarget.Global); break;
       case 'setSidebarControl': {
         if (!SIDEBAR_CONTROLS.some(item => item.id === message.id) || typeof message.enabled !== 'boolean') break;
@@ -11625,7 +11605,6 @@ class LauncherViewProvider {
         });
         return sidebarControlWrites;
       }
-      case 'setRailProjectFolders': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('railProjectFolders', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setRailLimit': if (Object.hasOwn(RAIL_LIMIT_DEFAULTS, message.key) && Number.isInteger(message.value) && message.value >= 0) void vscode.workspace.getConfiguration('aiChatPanel').update(message.key, railLimit(message.key, message.value), vscode.ConfigurationTarget.Global); break;
       case 'setChatNames': if (CHAT_NAME_SOURCES.includes(message.value)) void vscode.workspace.getConfiguration('aiChatPanel').update('chatNames', message.value, vscode.ConfigurationTarget.Global); break;
       case 'setAntigravityRing': if (ANTIGRAVITY_RINGS.includes(message.value)) void vscode.workspace.getConfiguration('aiChatPanel').update('antigravityRing', message.value, vscode.ConfigurationTarget.Global); break;
@@ -11715,7 +11694,6 @@ class LauncherViewProvider {
         break;
       }
       case 'setCadUpAxis': if (CAD_UP_AXES.includes(message.axis)) void vscode.workspace.getConfiguration('aiChatPanel').update('cadUpAxis', message.axis, vscode.ConfigurationTarget.Global); break;
-      case 'setCadAutoOrient': if (typeof message.enabled === 'boolean') void vscode.workspace.getConfiguration('aiChatPanel').update('cadAutoOrient', message.enabled, vscode.ConfigurationTarget.Global); break;
       case 'setCadProgramOrientation': {
         const id = String(message.programId || '').toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 48);
         const upAxis = String(message.upAxis || '').toLowerCase();
@@ -11759,8 +11737,6 @@ class LauncherViewProvider {
       // Settings > Voice. The configuration listener in activate() restarts the hotkey and tells every window.
       case 'setVoiceHotkey': void vscode.workspace.getConfiguration('aiChatPanel').update('voiceHotkey', String(message.hotkey || ''), vscode.ConfigurationTarget.Global); break;
       case 'setVoiceMode': void vscode.workspace.getConfiguration('aiChatPanel').update('voiceHotkeyMode', message.mode === 'hold' ? 'hold' : 'toggle', vscode.ConfigurationTarget.Global); break;
-      case 'setVoiceSounds': void vscode.workspace.getConfiguration('aiChatPanel').update('voiceSounds', Boolean(message.enabled), vscode.ConfigurationTarget.Global); break;
-      case 'setVoicePauseMedia': void vscode.workspace.getConfiguration('aiChatPanel').update('voicePauseMedia', Boolean(message.enabled), vscode.ConfigurationTarget.Global); break;
       case 'checkHotkeyConflicts': {
         const result = this.deps.checkHotkeyConflicts?.(String(message.hotkey || '')) || { chord: null, conflicts: [], editorKey: null, uncheckedSources: [] };
         void this.view?.webview.postMessage({ type: 'hotkeyConflicts', hotkey: String(message.hotkey || ''), ...result });
@@ -11793,53 +11769,31 @@ class LauncherViewProvider {
         void vscode.workspace.getConfiguration('aiChatPanel').update('voiceGroqModel', model, vscode.ConfigurationTarget.Global);
         break;
       }
-      case 'setVoiceLocalModel': {
-        const { LOCAL_STT_MODELS, DEFAULT_LOCAL_MODEL } = getLocalSttMod();
-        const valid = LOCAL_STT_MODELS.some((entry) => entry.id === message.model) ? message.model : DEFAULT_LOCAL_MODEL;
-        void vscode.workspace.getConfiguration('aiChatPanel').update('voiceLocalModel', valid, vscode.ConfigurationTarget.Global);
-        break;
-      }
-      case 'installLocalStt': {
-        const { LOCAL_STT_MODELS, DEFAULT_LOCAL_MODEL } = getLocalSttMod();
-        const model = LOCAL_STT_MODELS.some((entry) => entry.id === message.model)
-          ? message.model
-          : vscode.workspace.getConfiguration('aiChatPanel').get('voiceLocalModel', DEFAULT_LOCAL_MODEL);
-        void this.deps.localStt?.install(model);
-        break;
-      }
-      case 'removeLocalSttModel': {
-        const { LOCAL_STT_MODELS, DEFAULT_LOCAL_MODEL } = getLocalSttMod();
-        const model = LOCAL_STT_MODELS.some((entry) => entry.id === message.model)
-          ? message.model
-          : vscode.workspace.getConfiguration('aiChatPanel').get('voiceLocalModel', DEFAULT_LOCAL_MODEL);
-        this.deps.localStt?.removeModel(model);
+      case 'setVoiceLocalModel':
+      case 'installLocalStt':
+      case 'removeLocalSttModel':
+      case 'setLocalDecisionModel':
+      case 'installLocalDecision':
+      case 'removeLocalDecisionModel': {
+        const isStt = message.type.includes('Stt') || message.type === 'setVoiceLocalModel';
+        const mod = isStt ? getLocalSttMod() : getLocalDecisionMod();
+        const models = isStt ? mod.LOCAL_STT_MODELS : mod.LOCAL_DECISION_MODELS;
+        const fallback = isStt ? mod.DEFAULT_LOCAL_MODEL : mod.DEFAULT_DECISION_MODEL;
+        const cfgKey = isStt ? 'voiceLocalModel' : 'localDecisionModel';
+        const svc = isStt ? this.deps.localStt : this.deps.localDecision;
+        const matched = models.some((entry) => entry.id === message.model) ? message.model : null;
+        if (message.type === 'setVoiceLocalModel' || message.type === 'setLocalDecisionModel') {
+          void vscode.workspace.getConfiguration('aiChatPanel').update(cfgKey, matched || fallback, vscode.ConfigurationTarget.Global);
+        } else {
+          const model = matched || vscode.workspace.getConfiguration('aiChatPanel').get(cfgKey, fallback);
+          if (message.type.startsWith('install')) void svc?.install(model);
+          else svc?.removeModel(model);
+        }
         break;
       }
       case 'setDecisionBackend': {
         const backend = message.backend === 'local' ? 'local' : 'cloudflare';
         void vscode.workspace.getConfiguration('aiChatPanel').update('decisionBackend', backend, vscode.ConfigurationTarget.Global);
-        break;
-      }
-      case 'setLocalDecisionModel': {
-        const { LOCAL_DECISION_MODELS, DEFAULT_DECISION_MODEL } = getLocalDecisionMod();
-        const valid = LOCAL_DECISION_MODELS.some((entry) => entry.id === message.model) ? message.model : DEFAULT_DECISION_MODEL;
-        void vscode.workspace.getConfiguration('aiChatPanel').update('localDecisionModel', valid, vscode.ConfigurationTarget.Global);
-        break;
-      }
-      case 'installLocalDecision': {
-        const { LOCAL_DECISION_MODELS, DEFAULT_DECISION_MODEL } = getLocalDecisionMod();
-        const model = LOCAL_DECISION_MODELS.some((entry) => entry.id === message.model)
-          ? message.model
-          : vscode.workspace.getConfiguration('aiChatPanel').get('localDecisionModel', DEFAULT_DECISION_MODEL);
-        void this.deps.localDecision?.install(model);
-        break;
-      }
-      case 'removeLocalDecisionModel': {
-        const { LOCAL_DECISION_MODELS, DEFAULT_DECISION_MODEL } = getLocalDecisionMod();
-        const model = LOCAL_DECISION_MODELS.some((entry) => entry.id === message.model)
-          ? message.model
-          : vscode.workspace.getConfiguration('aiChatPanel').get('localDecisionModel', DEFAULT_DECISION_MODEL);
-        this.deps.localDecision?.removeModel(model);
         break;
       }
       case 'stopLocalDecision': {

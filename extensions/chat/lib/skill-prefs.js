@@ -2,9 +2,10 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { extensionRoot } = require('./paths');
 
-const ICONS_FILE = path.resolve(__dirname, '..', 'media', 'context-icons.json');
-const ICONS_DIR = path.resolve(__dirname, '..', 'media', 'context-icons');
+const ICONS_FILE = path.join(extensionRoot(), 'media', 'context-icons.json');
+const ICONS_DIR = path.join(extensionRoot(), 'media', 'context-icons');
 
 const PRESET_LIST = [
   ['frontend', 'Frontend'],

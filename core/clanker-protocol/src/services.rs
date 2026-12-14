@@ -21,6 +21,7 @@ pub const METHOD_SCHEDULER_EVALUATE: &str = "clanker/scheduler.evaluate";
 pub const METHOD_GATEWAY_START: &str = "clanker/gateway.start";
 pub const METHOD_GATEWAY_STATUS: &str = "clanker/gateway.status";
 pub const METHOD_GATEWAY_STOP: &str = "clanker/gateway.stop";
+pub const METHOD_ROUTINE_REDUCE: &str = "clanker/routine.reduce";
 
 pub const SERVICE_PREFIX: &str = "clanker/";
 
@@ -46,6 +47,8 @@ pub struct ServiceCapabilities {
     pub scheduler: u32,
     #[serde(default)]
     pub gateway: u32,
+    #[serde(default)]
+    pub routine: u32,
 }
 
 impl ServiceCapabilities {
@@ -58,6 +61,7 @@ impl ServiceCapabilities {
             chats: 1,
             scheduler: 1,
             gateway: 1,
+            routine: 1,
         }
     }
 }
@@ -381,6 +385,24 @@ pub struct GatewayStatusResult {
     pub token: Option<String>,
 }
 
+// ---- Routine Reducer RPC payloads (LOOP-05 / CORE-01) ----
+
+/// Request for `clanker/routine.reduce`: pure deterministic Routine v1 state transition.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineReduceParams {
+    pub state: Value,
+    pub event: Value,
+}
+
+/// Result payload of `clanker/routine.reduce`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineReduceResult {
+    pub state: Value,
+    pub effects: Vec<Value>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -391,9 +413,11 @@ mod tests {
         assert!(is_service_rpc_method(METHOD_SEARCH_MESSAGES));
         assert!(is_service_rpc_method(METHOD_USAGE_SUMMARIZE));
         assert!(is_service_rpc_method(METHOD_COST_BATCH));
+        assert!(is_service_rpc_method(METHOD_ROUTINE_REDUCE));
         assert!(!is_service_rpc_method("clankerd/list_sessions"));
 
         let caps = ServiceCapabilities::current();
+        assert_eq!(caps.routine, 1);
         let json = serde_json::to_string(&caps).unwrap();
         let back: ServiceCapabilities = serde_json::from_str(&json).unwrap();
         assert_eq!(back, caps);

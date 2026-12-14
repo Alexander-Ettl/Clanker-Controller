@@ -7,6 +7,33 @@ export interface LazyAssetMap {
   cadViewer?: string;
   officeParsers?: string;
   githubView?: string;
+  githubViewCss?: string;
+  settings?: string;
+  settingsCss?: string;
+  apiValue?: string;
+  modelPrompts?: string;
+  voiceHotkey?: string;
+  katex?: string;
+  katexCss?: string;
+  feedback?: string;
+  feedbackCss?: string;
+  gitTree?: string;
+  gitTreeCss?: string;
+  investigations?: string;
+  investigationsCss?: string;
+  scheduleTimer?: string;
+  scheduleTimerCss?: string;
+  logViewer?: string;
+  chatFind?: string;
+  uiBlocks?: string;
+  uiBlocksCss?: string;
+  routine?: string;
+  routineCss?: string;
+  attachmentDocs?: string;
+  attachmentDocsCss?: string;
+  attachmentMarkup?: string;
+  attachmentPreview?: string;
+  inlineMedia?: string;
   [key: string]: string | undefined;
 }
 
@@ -27,16 +54,42 @@ declare global {
     cadViewer?: Record<string, unknown>;
     officeParsers?: Record<string, unknown>;
     ClankerGithubView?: Record<string, unknown>;
+    initChatSettings?: (...args: unknown[]) => Record<string, unknown>;
+    initCliSetup?: (...args: unknown[]) => Record<string, unknown>;
+    katex?: Record<string, unknown>;
+    initFeedback?: (...args: unknown[]) => Record<string, unknown>;
+    initGitTree?: (...args: unknown[]) => Record<string, unknown>;
+    initInvestigations?: (...args: unknown[]) => Record<string, unknown>;
+    initScheduleTimer?: (...args: unknown[]) => Record<string, unknown>;
+    initLogViewer?: (...args: unknown[]) => Record<string, unknown>;
+    createChatFind?: (...args: unknown[]) => Record<string, unknown>;
+    ClankerUiBlocks?: Record<string, unknown>;
+    createRoutineUI?: (...args: unknown[]) => Record<string, unknown>;
+    attachmentPdf?: Record<string, unknown>;
+    attachmentDocs?: Record<string, unknown>;
+    attachmentMarkup?: Record<string, unknown>;
+    inlineMedia?: Record<string, unknown>;
   }
 }
 
 export interface LazyLoaderApi {
   loadScriptOnce: (key: LazyAssetKey, explicitUrl?: string) => Promise<void>;
   loadStylesheetOnce: (key: LazyAssetKey, explicitUrl?: string) => Promise<void>;
-  loadAssetGroup: (scripts?: LazyAssetSpec[], styles?: LazyAssetSpec[]) => Promise<void>;
+  loadAssetGroup: (scripts?: LazyAssetSpec[], styles?: LazyAssetSpec[], opts?: { parallel?: boolean }) => Promise<void>;
   ensureCadViewer: () => Promise<Record<string, unknown> | null>;
   ensureOfficeParsers: () => Promise<Record<string, unknown> | null>;
   ensureGithubView: () => Promise<Record<string, unknown> | null>;
+  ensureSettings: () => Promise<unknown>;
+  ensureKatex: () => Promise<Record<string, unknown> | null>;
+  ensureFeedback: () => Promise<unknown>;
+  ensureGitTree: () => Promise<unknown>;
+  ensureInvestigations: () => Promise<unknown>;
+  ensureScheduleTimer: () => Promise<unknown>;
+  ensureLogViewer: () => Promise<unknown>;
+  ensureChatFind: () => Promise<unknown>;
+  ensureUiBlocks: () => Promise<Record<string, unknown> | null>;
+  ensureRoutineCard: () => Promise<unknown>;
+  ensureRichMedia: () => Promise<Record<string, unknown> | null>;
   isLoaded: (key: LazyAssetKey) => boolean;
 }
 
@@ -120,7 +173,11 @@ export function loadStylesheetOnce(key: LazyAssetKey, explicitUrl?: string): Pro
       link.remove();
       reject(new Error(`Failed to load lazy stylesheet "${key}".`));
     };
-    document.head.append(link);
+    const glassLink = document.querySelector<HTMLLinkElement>(
+      'link[rel="stylesheet"][data-clanker-glass], link[rel="stylesheet"][href*="glass-ui.css"]',
+    );
+    if (glassLink) glassLink.before(link);
+    else document.head.append(link);
   });
 
   inflightStyles.set(key, promise);
@@ -130,11 +187,20 @@ export function loadStylesheetOnce(key: LazyAssetKey, explicitUrl?: string): Pro
 export async function loadAssetGroup(
   scripts: LazyAssetSpec[] = [],
   styles: LazyAssetSpec[] = [],
+  opts: { parallel?: boolean } = {},
 ): Promise<void> {
   const stylePromises = styles.map((spec) => {
     const { key, url } = resolveAssetSpec(spec);
     return loadStylesheetOnce(key, url);
   });
+  if (opts.parallel) {
+    const scriptPromises = scripts.map((spec) => {
+      const { key, url } = resolveAssetSpec(spec);
+      return loadScriptOnce(key, url);
+    });
+    await Promise.all([...stylePromises, ...scriptPromises]);
+    return;
+  }
   const scriptRunner = (async () => {
     for (const spec of scripts) {
       const { key, url } = resolveAssetSpec(spec);
@@ -142,6 +208,29 @@ export async function loadAssetGroup(
     }
   })();
   await Promise.all([...stylePromises, scriptRunner]);
+}
+
+async function ensureBundle<T>(
+  getGlobal: () => T | undefined,
+  scripts: LazyAssetKey[],
+  styles: LazyAssetKey[] = [],
+  { awaitStyles = true }: { awaitStyles?: boolean } = {},
+): Promise<T | null> {
+  const assets = window.CLANKER_LAZY_ASSETS;
+  const needStyles = styles.filter((k) => assets?.[k] && !loadedStyles.has(k));
+  const existing = getGlobal();
+  if (existing && !needStyles.length) {
+    for (const k of scripts) loadedScripts.add(k);
+    return existing;
+  }
+  const needScripts = existing ? [] : scripts.filter((k) => assets?.[k] && !loadedScripts.has(k));
+  if (!awaitStyles && needStyles.length) {
+    for (const k of needStyles) void loadStylesheetOnce(k).catch(() => {});
+    if (needScripts.length) await loadAssetGroup(needScripts, [], { parallel: true });
+  } else if (needScripts.length || needStyles.length) {
+    await loadAssetGroup(needScripts, needStyles, { parallel: true });
+  }
+  return getGlobal() || null;
 }
 
 export async function ensureCadViewer(): Promise<Record<string, unknown> | null> {
@@ -159,35 +248,48 @@ export async function ensureCadViewer(): Promise<Record<string, unknown> | null>
   return window.cadViewer || null;
 }
 
-export async function ensureOfficeParsers(): Promise<Record<string, unknown> | null> {
-  if (window.officeParsers) {
-    loadedScripts.add('officeParsers');
-    return window.officeParsers;
-  }
-  if (window.CLANKER_LAZY_ASSETS?.officeParsers) {
-    await loadScriptOnce('officeParsers');
-  }
-  return window.officeParsers || null;
-}
+export const ensureOfficeParsers = () => ensureBundle(() => window.officeParsers, ['officeParsers']);
+export const ensureGithubView = () => ensureBundle(() => window.ClankerGithubView, ['githubView'], ['githubViewCss']);
+export const ensureSettings = () => ensureBundle(() => window.initChatSettings, ['apiValue', 'modelPrompts', 'voiceHotkey', 'settings'], ['settingsCss'], { awaitStyles: false });
+export const ensureKatex = () => ensureBundle(() => window.katex, ['katex'], ['katexCss']);
+export const ensureFeedback = () => ensureBundle(() => window.initFeedback, ['feedback'], ['settingsCss', 'feedbackCss']);
+export const ensureGitTree = () => ensureBundle(() => window.initGitTree, ['gitTree'], ['gitTreeCss']);
+export const ensureInvestigations = () => ensureBundle(() => window.initInvestigations, ['investigations'], ['settingsCss', 'investigationsCss']);
+export const ensureScheduleTimer = () => ensureBundle(() => window.initScheduleTimer, ['scheduleTimer'], ['scheduleTimerCss']);
+export const ensureLogViewer = () => ensureBundle(() => window.initLogViewer, ['logViewer'], ['settingsCss']);
+export const ensureChatFind = () => ensureBundle(() => window.createChatFind, ['chatFind']);
+export const ensureUiBlocks = () => ensureBundle(() => window.ClankerUiBlocks, ['uiBlocks'], ['uiBlocksCss']);
+export const ensureRoutineCard = () => ensureBundle(() => window.createRoutineUI, ['routine'], ['routineCss']);
+export const ensureRichMedia = () => ensureBundle(
+  () => (window.inlineMedia && window.attachmentDocs && window.attachmentMarkup && window.attachmentPdf ? window.inlineMedia : undefined),
+  ['attachmentPreview', 'attachmentDocs', 'attachmentMarkup', 'inlineMedia'],
+  ['attachmentDocsCss'],
+);
 
-export async function ensureGithubView(): Promise<Record<string, unknown> | null> {
-  if (window.ClankerGithubView) {
-    loadedScripts.add('githubView');
-    return window.ClankerGithubView;
-  }
-  if (window.CLANKER_LAZY_ASSETS?.githubView) {
-    await loadScriptOnce('githubView');
-  }
-  return window.ClankerGithubView || null;
-}
+const GLOBAL_CHECKS: Record<string, () => unknown> = {
+  cadParsers: () => window.cadParsers,
+  cadViewer: () => window.cadViewer,
+  officeParsers: () => window.officeParsers,
+  githubView: () => window.ClankerGithubView,
+  settings: () => window.initChatSettings,
+  katex: () => window.katex,
+  feedback: () => window.initFeedback,
+  gitTree: () => window.initGitTree,
+  investigations: () => window.initInvestigations,
+  scheduleTimer: () => window.initScheduleTimer,
+  logViewer: () => window.initLogViewer,
+  chatFind: () => window.createChatFind,
+  uiBlocks: () => window.ClankerUiBlocks,
+  routine: () => window.createRoutineUI,
+  attachmentPreview: () => window.attachmentPdf,
+  attachmentDocs: () => window.attachmentDocs,
+  attachmentMarkup: () => window.attachmentMarkup,
+  inlineMedia: () => window.inlineMedia,
+};
 
 export function isLoaded(key: LazyAssetKey): boolean {
   if (loadedScripts.has(key) || loadedStyles.has(key)) return true;
-  if (key === 'cadParsers') return Boolean(window.cadParsers);
-  if (key === 'cadViewer') return Boolean(window.cadViewer);
-  if (key === 'officeParsers') return Boolean(window.officeParsers);
-  if (key === 'githubView') return Boolean(window.ClankerGithubView);
-  return false;
+  return Boolean(GLOBAL_CHECKS[key]?.());
 }
 
 export const lazyLoader: LazyLoaderApi = {
@@ -197,5 +299,16 @@ export const lazyLoader: LazyLoaderApi = {
   ensureCadViewer,
   ensureOfficeParsers,
   ensureGithubView,
+  ensureSettings,
+  ensureKatex,
+  ensureFeedback,
+  ensureGitTree,
+  ensureInvestigations,
+  ensureScheduleTimer,
+  ensureLogViewer,
+  ensureChatFind,
+  ensureUiBlocks,
+  ensureRoutineCard,
+  ensureRichMedia,
   isLoaded,
 };

@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { extensionRoot } = require('./paths');
 
 const ALL_PROVIDERS = ['claude', 'codex', 'gemini', 'copilot', 'grok'];
 const PROVIDER_LABELS = {
@@ -379,7 +380,7 @@ function skillRoots({
   workspaceDir = '',
   home = os.homedir(),
   env = process.env,
-  bundledDir = path.resolve(__dirname, '..', 'skills'),
+  bundledDir = path.join(extensionRoot(), 'skills'),
 } = {}) {
   const { claude: claudeHome, codex: codexHome, gemini: geminiHome, copilot: copilotHome, grok: grokHome } = skillHomes(home, env);
   return [
@@ -404,7 +405,7 @@ function skillRoots({
 }
 
 /** Existing skill directories (plus real directories of pinned skills) worth watching for live add/rename/delete updates. */
-function skillWatchDirs({ workspaceDir = '', home = os.homedir(), env = process.env, bundledDir = path.resolve(__dirname, '..', 'skills'), pinnedFiles = [] } = {}) {
+function skillWatchDirs({ workspaceDir = '', home = os.homedir(), env = process.env, bundledDir = path.join(extensionRoot(), 'skills'), pinnedFiles = [] } = {}) {
   const dirs = new Set();
   const addDir = (dir) => {
     if (!dir) return;
@@ -437,7 +438,7 @@ function discoverSkills({
   teamSkillRoots = [],
   home = os.homedir(),
   env = process.env,
-  bundledDir = path.resolve(__dirname, '..', 'skills'),
+  bundledDir = path.join(extensionRoot(), 'skills'),
 } = {}) {
   const roots = skillRoots({ workspaceDir, home, env, bundledDir });
   roots.push(...teamSkillRoots.map(dir => ({ dir, origin: 'team', shared: true })));

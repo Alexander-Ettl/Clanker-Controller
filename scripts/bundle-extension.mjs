@@ -1,18 +1,39 @@
 #!/usr/bin/env node
-// Bundles a staged copy of `extensions/chat/` with esbuild into a single `extension.bundle.js`
-// at the extension root so VS Code activation parses one file instead of ~200 loose lib/*.js modules.
+// Bundles a staged copy of `extensions/chat/` with esbuild into:
+//   - `extension.bundle.js` (extension-only code at the extension root)
+//   - `lib/_shared.bundle.js` (lazy CJS module table shared by the extension and standalone CLIs,
+//     placed in `lib/` so any top-level `lib/*.js` using `__dirname` keeps `__dirname === <ext>/lib`)
+//   - In-place bundled standalone CLI / worker entrypoints under `lib/` (preserving exact `__filename`
+//     and `require.main === module` behavior)
+//   - Untouched verbatim assets (`cloud-warmup-plan.js`, pre-minified `vendor/` bundles)
 //
-// Safety rule: any module under `lib/` that references `__dirname` or `__filename` (for resolving
-// sibling scripts, `bin/`, `media/`, `skills/`, or spawning itself as a child worker) is kept
-// external in `lib/` along with its transitive `require()` closure, so its runtime paths remain
-// identical to unbundled dev execution.
+// Zero `lib/` modules are duplicated between `extension.bundle.js` and `lib/`.
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
 import * as esbuild from 'esbuild';
 
-const PATH_SENSITIVE_RE = /\b__(?:dirname|filename)\b/;
+const DIRNAME_RE = /\b__dirname\b/;
+const FILENAME_RE = /\b__filename\b/;
 const REQUIRE_RE = /\brequire\s*\(\s*(['"])(\.[^'"]+)\1\s*\)/g;
+const REQUIRE_RESOLVE_RE = /\brequire\.resolve\s*\(\s*(['"])(\.[^'"]+)\1\s*\)/g;
+
+const SHARED_BUNDLE_NAME = '_shared.bundle.js';
+const BUNDLED_STANDALONES = [
+  'clanker-agent.js',
+  'clanker-ctl.js',
+  'clanker-preview.js',
+  'loop-workspace.js',
+  'reaction-mcp.js',
+  'run-due-cli.js',
+  'spell-worker.js',
+];
+const VERBATIM_LIB_FILES = [
+  'cloud-warmup-plan.js',
+  path.join('vendor', 'hunspell', 'index.js'),
+  path.join('vendor', 'pdf-lib', 'pdf-lib.min.js'),
+];
+const EXTERNAL_ASSET_DIRS = ['media', 'cloud-warmup'];
 
 function walkFiles(dir) {
   if (!fs.existsSync(dir)) return [];
@@ -25,6 +46,20 @@ function walkFiles(dir) {
   return out;
 }
 
+function pruneEmptyDirs(dir, stopAt) {
+  if (!fs.existsSync(dir)) return;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const child = path.join(dir, entry.name);
+    pruneEmptyDirs(child, stopAt);
+    try {
+      if (child !== stopAt && fs.readdirSync(child).length === 0) {
+        fs.rmdirSync(child);
+      }
+    } catch { /* ignore */ }
+  }
+}
+
 function resolveLocalModule(fromFile, spec) {
   const base = path.resolve(path.dirname(fromFile), spec);
   const candidates = [base, `${base}.js`, `${base}.cjs`, `${base}.json`, path.join(base, 'index.js'), path.join(base, 'index.cjs')];
@@ -34,46 +69,14 @@ function resolveLocalModule(fromFile, spec) {
   return null;
 }
 
-/**
- * Bundles `extension.js` inside a staged `dest` folder into `extension.bundle.js`,
- * updates `dest/package.json`'s `main`, and prunes pure bundled `lib/*.js` files
- * that are not required by any external/path-sensitive file.
- *
- * @param {string} dest
- * @returns {Promise<{ bundleFile: string, bundleBytes: number, beforeJsCount: number, afterJsCount: number, prunedCount: number, keptExternalCount: number }>}
- */
-export async function bundleStagedChatExtension(dest) {
-  const rootDir = path.resolve(dest);
-  const entryFile = path.join(rootDir, 'extension.js');
-  const libDir = path.join(rootDir, 'lib');
-  const bundleFile = path.join(rootDir, 'extension.bundle.js');
-  if (!fs.existsSync(entryFile)) {
-    throw new Error(`Missing staged entry file: ${entryFile}`);
-  }
+function toRelImport(fromDir, targetFile) {
+  const rel = path.relative(fromDir, targetFile).split(path.sep).join('/');
+  return rel.startsWith('.') ? rel : `./${rel}`;
+}
 
-  const allLibFiles = walkFiles(libDir);
-  const allLibJs = allLibFiles.filter((f) => /\.(?:c?js)$/.test(f));
-  const beforeJsCount = allLibJs.length + 1;
-
-  // 1. Identify path-sensitive lib files (those using __dirname or __filename) plus any
-  //    files referenced outside `extension.js` (e.g. cloud-warmup-plan.js copied by cloud-warmup.js).
-  const externalLibSet = new Set();
-  for (const file of allLibJs) {
-    const src = fs.readFileSync(file, 'utf8');
-    if (PATH_SENSITIVE_RE.test(src)) {
-      externalLibSet.add(file);
-    }
-  }
-  // Keep explicit runtime assets copied by name from lib/
-  for (const extra of ['cloud-warmup-plan.js']) {
-    const p = path.join(libDir, extra);
-    if (fs.existsSync(p)) externalLibSet.add(p);
-  }
-
-  // 2. Compute transitive closure of local require()s from all external lib files
-  //    so none of their runtime dependencies are pruned from `lib/`.
-  const keepOnDisk = new Set(externalLibSet);
-  const queue = [...externalLibSet];
+function collectLibReachable(startFile, libDir, stopSet) {
+  const seen = new Set();
+  const queue = [startFile];
   while (queue.length) {
     const cur = queue.pop();
     if (!/\.(?:c?js)$/.test(cur)) continue;
@@ -83,32 +86,227 @@ export async function bundleStagedChatExtension(dest) {
     let m;
     while ((m = REQUIRE_RE.exec(src)) !== null) {
       const resolved = resolveLocalModule(cur, m[2]);
-      if (resolved && resolved.startsWith(libDir + path.sep) && !keepOnDisk.has(resolved)) {
-        keepOnDisk.add(resolved);
-        queue.push(resolved);
+      if (!resolved || !/\.(?:c?js)$/.test(resolved)) continue;
+      if (!resolved.startsWith(libDir + path.sep)) continue;
+      if (stopSet.has(resolved) || seen.has(resolved)) continue;
+      seen.add(resolved);
+      queue.push(resolved);
+    }
+  }
+  return seen;
+}
+
+/**
+ * Bundles `extension.js` inside a staged `dest` folder into `extension.bundle.js` plus a
+ * deduplicated `lib/_shared.bundle.js` and thin bundled standalone entrypoints under `lib/`,
+ * updates `dest/package.json`'s `main`, and prunes all absorbed `lib/*.js` files.
+ *
+ * @param {string} dest
+ * @returns {Promise<{ bundleFile: string, bundleBytes: number, sharedBundleFile: string | null, sharedBundleBytes: number, sharedModuleCount: number, beforeJsCount: number, afterJsCount: number, prunedCount: number, keptExternalCount: number }>}
+ */
+export async function bundleStagedChatExtension(dest) {
+  const rootDir = path.resolve(dest);
+  const entryFile = path.join(rootDir, 'extension.js');
+  const libDir = path.join(rootDir, 'lib');
+  const bundleFile = path.join(rootDir, 'extension.bundle.js');
+  const sharedBundleFile = path.join(libDir, SHARED_BUNDLE_NAME);
+  if (!fs.existsSync(entryFile)) {
+    throw new Error(`Missing staged entry file: ${entryFile}`);
+  }
+
+  const allLibFiles = walkFiles(libDir);
+  const allLibJs = allLibFiles.filter((f) => /\.(?:c?js)$/.test(f));
+  const beforeJsCount = allLibJs.length + 1;
+
+  // 1. Classify files that must remain at their exact path under `lib/`.
+  const bundledStandaloneSet = new Set();
+  for (const rel of BUNDLED_STANDALONES) {
+    const p = path.join(libDir, rel);
+    if (fs.existsSync(p)) bundledStandaloneSet.add(p);
+  }
+  const verbatimSet = new Set();
+  for (const rel of VERBATIM_LIB_FILES) {
+    const p = path.join(libDir, rel);
+    if (fs.existsSync(p)) verbatimSet.add(p);
+  }
+
+  // Any `lib/` target referenced via `require.resolve('./...')` (e.g. `rust-engine.js` probing
+  // `require.cache[require.resolve('./stream-engine.js')]`) is kept at its exact path as a
+  // bundled in-place module so `require.resolve()` never throws MODULE_NOT_FOUND.
+  for (const file of [entryFile, ...allLibJs]) {
+    const src = fs.readFileSync(file, 'utf8');
+    REQUIRE_RESOLVE_RE.lastIndex = 0;
+    let rm;
+    while ((rm = REQUIRE_RESOLVE_RE.exec(src)) !== null) {
+      const target = resolveLocalModule(file, rm[2]);
+      if (target && /\.(?:c?js)$/.test(target) && target.startsWith(libDir + path.sep) && !verbatimSet.has(target)) {
+        bundledStandaloneSet.add(target);
       }
     }
   }
 
-  // 3. Bundle extension.js at the extension root with a plugin that keeps path-sensitive
-  //    lib modules external using their exact `./lib/...` relative path.
-  const externalPlugin = {
-    name: 'clanker-keep-path-sensitive-external',
-    setup(build) {
-      build.onResolve({ filter: /^\./ }, (args) => {
-        if (!args.importer) return null;
-        const resolved = resolveLocalModule(args.importer, args.path);
-        if (!resolved) return null;
-        if (externalLibSet.has(resolved)) {
-          const rel = `./${path.relative(rootDir, resolved).split(path.sep).join('/')}`;
-          return { path: rel, external: true };
-        }
-        return null;
-      });
-    },
+  // Safety net: any additional lib file referencing `__filename`, or any nested `lib/sub/*.js`
+  // referencing `__dirname`, stays verbatim at its exact path so its runtime paths never shift.
+  const dirnameTopLevelSet = new Set();
+  const pathsHelperFile = path.join(libDir, 'paths.js');
+  for (const file of allLibJs) {
+    if (bundledStandaloneSet.has(file) || verbatimSet.has(file)) continue;
+    const src = fs.readFileSync(file, 'utf8');
+    if (FILENAME_RE.test(src)) {
+      verbatimSet.add(file);
+    } else if (DIRNAME_RE.test(src)) {
+      if (path.dirname(file) !== libDir) {
+        verbatimSet.add(file);
+      } else if (file !== pathsHelperFile) {
+        dirnameTopLevelSet.add(file);
+      }
+    }
+  }
+
+  // Transitive closure of verbatim files (in case any verbatim file requires sibling lib files).
+  const verbatimClosure = new Set(verbatimSet);
+  for (const file of verbatimSet) {
+    for (const dep of collectLibReachable(file, libDir, verbatimClosure)) {
+      verbatimClosure.add(dep);
+    }
+  }
+
+  const keepExactFileSet = new Set([...bundledStandaloneSet, ...verbatimClosure]);
+
+  // 2. Compute reachability from `extension.js` and every bundled standalone entrypoint
+  //    (stopping at `keepExactFileSet`, which remain external across entrypoints).
+  const entrypoints = [entryFile, ...bundledStandaloneSet];
+  const reachCount = new Map();
+  for (const ep of entrypoints) {
+    for (const dep of collectLibReachable(ep, libDir, keepExactFileSet)) {
+      let owners = reachCount.get(dep);
+      if (!owners) { owners = new Set(); reachCount.set(dep, owners); }
+      owners.add(ep);
+    }
+  }
+
+  // 3. Build `sharedSet`: every `lib/` module needed by 2+ entrypoints, plus top-level `lib/*.js`
+  //    modules using `__dirname` (which need `__dirname === <ext>/lib`), closed under local requires.
+  const sharedSet = new Set();
+  const sharedQueue = [];
+  const addShared = (file) => {
+    if (keepExactFileSet.has(file) || sharedSet.has(file)) return;
+    sharedSet.add(file);
+    sharedQueue.push(file);
+  };
+  for (const [file, owners] of reachCount) {
+    if (owners.size >= 2) addShared(file);
+  }
+  for (const file of dirnameTopLevelSet) {
+    addShared(file);
+  }
+  while (sharedQueue.length) {
+    const cur = sharedQueue.pop();
+    for (const dep of collectLibReachable(cur, libDir, keepExactFileSet)) {
+      addShared(dep);
+    }
+  }
+
+  const sharedIdOf = (file) => path.relative(libDir, file).split(path.sep).join('/');
+  const externalAssetPrefixes = EXTERNAL_ASSET_DIRS.map((d) => path.join(rootDir, d) + path.sep);
+
+  const resolveExternalAsset = (importer, spec) => {
+    const base = path.resolve(path.dirname(importer), spec);
+    if (!externalAssetPrefixes.some((prefix) => base.startsWith(prefix))) return null;
+    const resolved = resolveLocalModule(importer, spec);
+    if (resolved) return resolved;
+    return /\.[a-z0-9]+$/i.test(base) ? base : `${base}.js`;
   };
 
-  const result = await esbuild.build({
+  const bundledInputs = new Set();
+
+  // 4. Build `lib/_shared.bundle.js` once with lazy __commonJS getters per shared module.
+  let sharedBundleBytes = 0;
+  if (sharedSet.size > 0) {
+    const sharedIds = [...sharedSet].map(sharedIdOf).sort();
+    const entryLines = [
+      "'use strict';",
+      'module.exports = {',
+      ...sharedIds.map((id) => `  ${JSON.stringify(id)}: () => require(${JSON.stringify(`./${id}`)}),`),
+      '};',
+    ];
+    const sharedPlugin = {
+      name: 'clanker-shared-externals',
+      setup(build) {
+        build.onResolve({ filter: /^\./ }, (args) => {
+          if (!args.importer) return null;
+          const asset = resolveExternalAsset(args.importer, args.path);
+          if (asset) return { path: toRelImport(libDir, asset), external: true };
+          const resolved = resolveLocalModule(args.importer, args.path);
+          if (!resolved) return null;
+          if (keepExactFileSet.has(resolved)) {
+            return { path: toRelImport(libDir, resolved), external: true };
+          }
+          return null;
+        });
+      },
+    };
+    const sharedResult = await esbuild.build({
+      stdin: {
+        contents: entryLines.join('\n'),
+        resolveDir: libDir,
+        sourcefile: '_shared-entry.js',
+        loader: 'js',
+      },
+      bundle: true,
+      minify: true,
+      platform: 'node',
+      format: 'cjs',
+      target: 'node20',
+      outfile: sharedBundleFile,
+      metafile: true,
+      external: ['vscode'],
+      plugins: [sharedPlugin],
+      logLevel: 'warning',
+    });
+    const sharedCode = fs.readFileSync(sharedBundleFile, 'utf8');
+    new vm.Script(sharedCode, { filename: SHARED_BUNDLE_NAME });
+    sharedBundleBytes = Buffer.byteLength(sharedCode, 'utf8');
+    for (const input of Object.keys(sharedResult.metafile?.inputs || {})) {
+      if (!input.startsWith('<')) bundledInputs.add(path.resolve(input));
+    }
+  }
+
+  // Helper plugin for `extension.bundle.js` and every bundled standalone CLI:
+  // routes `sharedSet` imports through `lib/_shared.bundle.js` and keeps exact-path files & sibling assets external.
+  const createConsumerPlugin = ({ outDir, selfEntry }) => {
+    const sharedRel = toRelImport(outDir, sharedBundleFile);
+    return {
+      name: 'clanker-consumer-externals',
+      setup(build) {
+        build.onResolve({ filter: /^\./ }, (args) => {
+          if (args.namespace === 'clanker-shared-shim') {
+            return { path: args.path, external: true };
+          }
+          if (!args.importer) return null;
+          const asset = resolveExternalAsset(args.importer, args.path);
+          if (asset) return { path: toRelImport(outDir, asset), external: true };
+          const resolved = resolveLocalModule(args.importer, args.path);
+          if (!resolved || resolved === selfEntry) return null;
+          if (keepExactFileSet.has(resolved)) {
+            return { path: toRelImport(outDir, resolved), external: true };
+          }
+          if (sharedSet.has(resolved)) {
+            return { path: sharedIdOf(resolved), namespace: 'clanker-shared-shim' };
+          }
+          return null;
+        });
+        build.onLoad({ filter: /.*/, namespace: 'clanker-shared-shim' }, (args) => ({
+          contents: `module.exports = require(${JSON.stringify(sharedRel)})[${JSON.stringify(args.path)}]();`,
+          loader: 'js',
+          resolveDir: outDir,
+        }));
+      },
+    };
+  };
+
+  // 5. Bundle `extension.js` -> `extension.bundle.js`.
+  const extResult = await esbuild.build({
     entryPoints: [entryFile],
     bundle: true,
     minify: true,
@@ -118,28 +316,60 @@ export async function bundleStagedChatExtension(dest) {
     outfile: bundleFile,
     metafile: true,
     external: ['vscode'],
-    plugins: [externalPlugin],
+    plugins: [createConsumerPlugin({ outDir: rootDir, selfEntry: entryFile })],
     logLevel: 'warning',
   });
-
-  // Sanity-check syntax of the generated bundle before pruning anything.
   const bundleCode = fs.readFileSync(bundleFile, 'utf8');
   new vm.Script(bundleCode, { filename: 'extension.bundle.js' });
+  for (const input of Object.keys(extResult.metafile?.inputs || {})) {
+    if (!input.startsWith('<')) bundledInputs.add(path.resolve(input));
+  }
 
-  // 4. Prune pure bundled lib/*.js files that are neither external nor required by an external lib file.
-  const bundledInputs = new Set(
-    Object.keys(result.metafile?.inputs || {}).map((p) => path.resolve(p)),
-  );
+  // 6. Bundle standalone CLI / worker entrypoints in-place under `lib/` (preserving exact filenames,
+  //    shebangs, permissions, `__filename`, and `require.main === module`).
+  const standaloneOutputs = [];
+  for (const file of bundledStandaloneSet) {
+    const outDir = path.dirname(file);
+    const mode = fs.statSync(file).mode;
+    const saResult = await esbuild.build({
+      entryPoints: [file],
+      bundle: true,
+      minify: true,
+      platform: 'node',
+      format: 'cjs',
+      target: 'node20',
+      write: false,
+      metafile: true,
+      external: ['vscode'],
+      plugins: [createConsumerPlugin({ outDir, selfEntry: file })],
+      logLevel: 'warning',
+    });
+    const code = saResult.outputFiles[0].text;
+    new vm.Script(code, { filename: path.basename(file) });
+    standaloneOutputs.push({ file, code, mode });
+    for (const input of Object.keys(saResult.metafile?.inputs || {})) {
+      if (!input.startsWith('<')) bundledInputs.add(path.resolve(input));
+    }
+  }
+  for (const { file, code, mode } of standaloneOutputs) {
+    fs.writeFileSync(file, code, 'utf8');
+    if (process.platform !== 'win32') {
+      try { fs.chmodSync(file, mode); } catch { /* ignore */ }
+    }
+  }
+
+  // 7. Prune absorbed `lib/*.js` files that are not exact-path externals or `_shared.bundle.js`.
   let prunedCount = 0;
   for (const file of allLibJs) {
-    if (bundledInputs.has(file) && !keepOnDisk.has(file)) {
+    if (bundledInputs.has(file) && !keepExactFileSet.has(file) && file !== sharedBundleFile) {
       fs.rmSync(file, { force: true });
       prunedCount++;
     }
   }
   fs.rmSync(entryFile, { force: true });
+  pruneEmptyDirs(libDir, libDir);
 
-  // 5. Point staged package.json `main` to `./extension.bundle.js`.
+  // 8. Point staged package.json `main` to `./extension.bundle.js`.
   const manifestPath = path.join(rootDir, 'package.json');
   if (fs.existsSync(manifestPath)) {
     const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
@@ -151,9 +381,12 @@ export async function bundleStagedChatExtension(dest) {
   return {
     bundleFile,
     bundleBytes: Buffer.byteLength(bundleCode, 'utf8'),
+    sharedBundleFile: sharedSet.size > 0 ? sharedBundleFile : null,
+    sharedBundleBytes,
+    sharedModuleCount: sharedSet.size,
     beforeJsCount,
     afterJsCount,
     prunedCount,
-    keptExternalCount: keepOnDisk.size,
+    keptExternalCount: keepExactFileSet.size + (sharedSet.size > 0 ? 1 : 0),
   };
 }

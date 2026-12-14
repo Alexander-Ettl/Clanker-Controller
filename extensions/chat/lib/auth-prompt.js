@@ -5,9 +5,10 @@
 
 const { spawn } = require('node:child_process');
 const path = require('node:path');
+const { extensionRoot } = require('./paths');
 
-const SCRIPT = path.join(__dirname, 'auth-prompt.ps1');
-const ICON = path.join(__dirname, '..', 'media', 'icon-toast.png');
+const SCRIPT = path.join(extensionRoot(), 'lib', 'auth-prompt.ps1');
+const ICON = path.join(extensionRoot(), 'media', 'icon-toast.png');
 
 /** Linux: a desktop notification with the fix as its action button; `--wait` holds until it is clicked or closed and prints the action. */
 function showLinuxPrompt(block, spawnImpl) {

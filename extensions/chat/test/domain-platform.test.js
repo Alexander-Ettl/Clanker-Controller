@@ -1089,9 +1089,13 @@ test('glass-ui.css adds no backdrop blur on small controls (paint only, see the 
 
 test('the webview HTML links glass-ui.css after the other stylesheets', () => {
   const ext = fs.readFileSync(path.join(__dirname, '../extension.js'), 'utf8');
-  const order = ['${styleUri}', '${settingsStyleUri}', '${attachmentDocsStyleUri}', '${glassUiStyleUri}'].map((s) => ext.indexOf(`<link rel="stylesheet" href="${s}">`));
-  assert.ok(order.every((i) => i > 0), 'a stylesheet link is missing');
-  assert.deepEqual([...order].sort((a, b) => a - b), order, 'glass-ui.css must come last so it wins');
+  const styleIdx = ext.indexOf('<link rel="stylesheet" href="${styleUri}">');
+  const glassIdx = ext.indexOf('<link rel="stylesheet" href="${glassUiStyleUri}"');
+  assert.ok(styleIdx > 0 && glassIdx > styleIdx, 'glass-ui.css must come after style.css so it wins');
+  assert.match(ext, /settingsCss:\s*settingsStyleUri\.toString\(\)/, 'settings.css must be registered in CLANKER_LAZY_ASSETS');
+  assert.match(ext, /attachmentDocsCss:\s*attachmentDocsStyleUri\.toString\(\)/, 'attachment-docs.css must be registered in CLANKER_LAZY_ASSETS');
+  const lazySrc = fs.readFileSync(path.join(__dirname, '../webview-src/platform/lazy-loader.ts'), 'utf8');
+  assert.match(lazySrc, /glassLink\.before\(link\)/, 'lazy stylesheets must insert before glass-ui.css so glass-ui.css keeps winning');
   assert.ok(fs.existsSync(path.join(__dirname, '../media/glass-ui.css')));
 });
 

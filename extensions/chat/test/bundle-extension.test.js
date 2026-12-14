@@ -2,12 +2,13 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
-test('bundleStagedChatExtension bundles pure lib modules, updates package.json main, and preserves path-sensitive externals', async (t) => {
+test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, bundles standalones, and preserves runtime behavior', async (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-bundle-test-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }));
 
@@ -19,20 +20,101 @@ test('bundleStagedChatExtension bundles pure lib modules, updates package.json m
   fs.copyFileSync(path.join(chatSrc, 'package.json'), path.join(staged, 'package.json'));
   fs.cpSync(path.join(chatSrc, 'lib'), path.join(staged, 'lib'), { recursive: true });
   fs.cpSync(path.join(chatSrc, 'media'), path.join(staged, 'media'), { recursive: true });
+  fs.cpSync(path.join(chatSrc, 'skills'), path.join(staged, 'skills'), { recursive: true });
 
   const { bundleStagedChatExtension } = await import(pathToFileURL(path.join(repoRoot, 'scripts', 'bundle-extension.mjs')).href);
   const stats = await bundleStagedChatExtension(staged);
 
   assert.ok(fs.existsSync(stats.bundleFile), 'extension.bundle.js must exist');
+  assert.ok(stats.sharedBundleFile && fs.existsSync(stats.sharedBundleFile), 'lib/_shared.bundle.js must exist');
   assert.ok(!fs.existsSync(path.join(staged, 'extension.js')), 'unbundled extension.js should be removed');
-  assert.ok(stats.prunedCount >= 40, `expected >= 40 pure lib modules pruned, got ${stats.prunedCount}`);
-  assert.ok(stats.afterJsCount < stats.beforeJsCount, 'JS file count must drop');
+  assert.ok(stats.prunedCount >= 180, `expected >= 180 lib modules pruned, got ${stats.prunedCount}`);
+  assert.ok(stats.afterJsCount <= 20, `expected <= 20 JS files remaining across root+lib, got ${stats.afterJsCount}`);
 
   const manifest = JSON.parse(fs.readFileSync(path.join(staged, 'package.json'), 'utf8'));
   assert.equal(manifest.main, './extension.bundle.js');
 
-  // Path-sensitive / self-spawning scripts must remain intact on disk under lib/.
-  for (const rel of ['rust-engine.js', 'clankerd-client.js', 'clanker-agent.js', 'clanker-ctl.js', 'notify.js']) {
-    assert.ok(fs.existsSync(path.join(staged, 'lib', rel)), `expected path-sensitive lib/${rel} preserved`);
+  // Standalone CLIs, worker, copied runtime files, require.resolve targets, and vendor bundles must remain intact on disk.
+  for (const rel of [
+    '_shared.bundle.js',
+    'clanker-agent.js',
+    'clanker-ctl.js',
+    'clanker-preview.js',
+    'cloud-warmup-plan.js',
+    'loop-workspace.js',
+    'reaction-mcp.js',
+    'run-due-cli.js',
+    'spell-worker.js',
+    'stream-engine.js',
+    path.join('vendor', 'hunspell', 'index.js'),
+    path.join('vendor', 'pdf-lib', 'pdf-lib.min.js'),
+  ]) {
+    assert.ok(fs.existsSync(path.join(staged, 'lib', rel)), `expected lib/${rel} preserved`);
+  }
+
+  // Path-lookup modules refactored to paths.js must be absorbed and pruned (no loose duplicates on disk).
+  for (const rel of ['notify.js', 'auth-prompt.js', 'skills-catalog.js', 'skills-link.js', 'skill-prefs.js', 'stage-manager.js', 'typing-assist.js']) {
+    assert.ok(!fs.existsSync(path.join(staged, 'lib', rel)), `expected refactored lib/${rel} pruned`);
+  }
+
+  // Smoke-import the bundled extension.bundle.js and lib/_shared.bundle.js in a clean child Node process.
+  const smokeScript = `
+    'use strict';
+    const assert = require('node:assert/strict');
+    const fs = require('node:fs');
+    const Module = require('node:module');
+    const path = require('node:path');
+    const staged = fs.realpathSync(process.argv[1]);
+
+    const origLoad = Module._load;
+    Module._load = function (req, parent, isMain) {
+      if (req === 'vscode') {
+        return {
+          version: '1.99.0',
+          env: { appName: 'VS Code', uriScheme: 'vscode' },
+          workspace: { getConfiguration: () => ({ get: (_, d) => d }), workspaceFolders: [] },
+          window: { createOutputChannel: () => ({ appendLine() {}, show() {}, dispose() {} }) },
+          commands: { registerCommand: () => ({ dispose() {} }) },
+          Uri: { file: (p) => ({ fsPath: p }), joinPath: (...p) => ({ fsPath: path.join(...p.map(String)) }) },
+        };
+      }
+      return origLoad.apply(this, arguments);
+    };
+
+    const ext = require(path.join(staged, 'extension.bundle.js'));
+    assert.equal(typeof ext.activate, 'function');
+    assert.equal(typeof ext.deactivate, 'function');
+
+    const shared = require(path.join(staged, 'lib', '_shared.bundle.js'));
+    const pathsMod = shared['paths.js']();
+    assert.equal(pathsMod.extensionRoot(), staged, 'paths.extensionRoot() must resolve staged root');
+
+    const rustEngine = shared['rust-engine.js']();
+    const { StreamEngine } = require(path.join(staged, 'lib', 'stream-engine.js'));
+    assert.equal(typeof rustEngine.resolveCoreBinary, 'function');
+    assert.equal(typeof StreamEngine, 'function');
+
+    const reactionMcp = require(path.join(staged, 'lib', 'reaction-mcp.js'));
+    const mcpCfg = JSON.parse(reactionMcp.reactionMcpConfig());
+    const mcpScript = Object.values(mcpCfg.mcpServers)[0].args[0];
+    assert.equal(fs.realpathSync(mcpScript), path.join(staged, 'lib', 'reaction-mcp.js'));
+
+    const runDue = require(path.join(staged, 'lib', 'run-due-cli.js'));
+    let helpOut = '';
+    runDue.main(['--help'], { out: (s) => { helpOut += s; } }).then((code) => {
+      assert.equal(code, 0);
+      assert.match(helpOut, /Usage: clanker-run-due/);
+    });
+  `;
+  execFileSync(process.execPath, ['-e', smokeScript, staged], { stdio: 'pipe' });
+
+  // Smoke-run standalone CLI entrypoints directly from staged lib/.
+  for (const [script, expected] of [
+    ['clanker-ctl.js', /clanker-ctl/i],
+    ['clanker-agent.js', /clanker-agent/i],
+    ['clanker-preview.js', /clanker-preview/i],
+  ]) {
+    const out = execFileSync(process.execPath, [path.join(staged, 'lib', script), '--help'], { encoding: 'utf8' });
+    assert.match(out, expected, `expected ${script} --help output`);
   }
 });

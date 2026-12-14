@@ -11,7 +11,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { stripVTControlCharacters } = require('node:util');
-const skillsDir = path.resolve(__dirname, '..', '..', 'skills');
+const { extensionRoot } = require('../paths.js');
+const skillsDir = path.join(extensionRoot(), 'skills');
 
 const entry = (model, title, isDefault = false) => ({
   id: `copilot-${String(model).replace(/[^a-z0-9.-]+/gi, '-')}`,

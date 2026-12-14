@@ -18,15 +18,15 @@ use clanker_protocol::{
     ActivePidsResult, ChatDeleteParams, ChatDeleteResult, ChatLoadParams, ChatLoadResult,
     ChatSaveParams, ChatSaveResult, ChatsListParams, ChatsListResult, Command, CostBatchParams,
     CostBatchResult, Envelope, FramingError, GatewayStartParams, GatewayStatusResult, Handshake,
-    NdjsonReader, NdjsonWriter, RpcError, SchedulerEvaluateParams, SchedulerEvaluateResult,
-    SchedulerListParams, SchedulerListResult, SchedulerRemoveParams, SchedulerRemoveResult,
-    SchedulerUpsertParams, SchedulerUpsertResult, SearchMessagesParams, SearchMessagesResult,
-    ServiceCapabilities, ServicePingResult, ShutdownResult, UsageSummarizeParams, MAX_FRAME_BYTES,
-    METHOD_CHATS_DELETE, METHOD_CHATS_LIST, METHOD_CHATS_LOAD, METHOD_CHATS_SAVE,
-    METHOD_COST_BATCH, METHOD_GATEWAY_START, METHOD_GATEWAY_STATUS, METHOD_GATEWAY_STOP,
-    METHOD_SCHEDULER_EVALUATE, METHOD_SCHEDULER_LIST, METHOD_SCHEDULER_REMOVE,
-    METHOD_SCHEDULER_UPSERT, METHOD_SEARCH_MESSAGES, METHOD_SERVICE_PING, METHOD_USAGE_SUMMARIZE,
-    PROTOCOL_VERSION,
+    NdjsonReader, NdjsonWriter, RoutineReduceParams, RoutineReduceResult, RpcError,
+    SchedulerEvaluateParams, SchedulerEvaluateResult, SchedulerListParams, SchedulerListResult,
+    SchedulerRemoveParams, SchedulerRemoveResult, SchedulerUpsertParams, SchedulerUpsertResult,
+    SearchMessagesParams, SearchMessagesResult, ServiceCapabilities, ServicePingResult,
+    ShutdownResult, UsageSummarizeParams, MAX_FRAME_BYTES, METHOD_CHATS_DELETE, METHOD_CHATS_LIST,
+    METHOD_CHATS_LOAD, METHOD_CHATS_SAVE, METHOD_COST_BATCH, METHOD_GATEWAY_START,
+    METHOD_GATEWAY_STATUS, METHOD_GATEWAY_STOP, METHOD_ROUTINE_REDUCE, METHOD_SCHEDULER_EVALUATE,
+    METHOD_SCHEDULER_LIST, METHOD_SCHEDULER_REMOVE, METHOD_SCHEDULER_UPSERT,
+    METHOD_SEARCH_MESSAGES, METHOD_SERVICE_PING, METHOD_USAGE_SUMMARIZE, PROTOCOL_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -683,6 +683,18 @@ impl ClankerdClient {
         let (val, _) = self.request_rpc(METHOD_GATEWAY_STOP, json!({}))?;
         serde_json::from_value(val)
             .map_err(|e| ClientError::Protocol(format!("invalid gateway_stop result: {e}")))
+    }
+
+    /// Executes a pure deterministic Routine v1 transition on `clankerd` (`clanker/routine.reduce`).
+    pub fn routine_reduce(
+        &mut self,
+        params: &RoutineReduceParams,
+    ) -> Result<RoutineReduceResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode routine_reduce params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_ROUTINE_REDUCE, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid routine_reduce result: {e}")))
     }
 
     /// Requests a clean daemon shutdown (reaping all managed CLI process trees).

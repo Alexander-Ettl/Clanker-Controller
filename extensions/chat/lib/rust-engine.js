@@ -206,13 +206,54 @@ function resolveCoreBinary({ coreBinaryPath = null, allowDevTarget = false } = {
   return null;
 }
 
+/**
+ * Resolves the `clanker-core` stdio sidecar target, preferring a standalone `clanker-core`
+ * binary when present and falling back to multi-call `clankerd core` when only `clankerd`
+ * is installed/built. Respects explicit `coreBinaryPath` / `CLANKER_CORE_BIN` overrides
+ * without silently falling back to `clankerd`.
+ * Returns `{ binary: string, prefixArgs: string[] }` or `null`.
+ */
+function locateCoreBinary({ coreBinaryPath = null, allowDevTarget = false, daemonBinaryPath = null } = {}) {
+  const explicitOverride = (coreBinaryPath && typeof coreBinaryPath === 'string')
+    ? coreBinaryPath
+    : (process.env.CLANKER_CORE_BIN || null);
+  const standalone = resolveCoreBinary({ coreBinaryPath, allowDevTarget });
+  if (standalone) return { binary: standalone, prefixArgs: [] };
+  if (explicitOverride) return null;
+
+  const daemonBin = resolveDaemonBinary({ daemonBinaryPath, allowDevTarget });
+  if (daemonBin) return { binary: daemonBin, prefixArgs: ['core'] };
+  return null;
+}
+
+function normalizeCoreTarget(target, prefixArgs = null) {
+  if (target && typeof target === 'object' && typeof target.binary === 'string') {
+    const args = Array.isArray(prefixArgs)
+      ? prefixArgs
+      : (Array.isArray(target.prefixArgs) ? target.prefixArgs : []);
+    return { binary: target.binary, prefixArgs: args.map(String) };
+  }
+  return {
+    binary: String(target),
+    prefixArgs: Array.isArray(prefixArgs) ? prefixArgs.map(String) : [],
+  };
+}
+
+function coreTargetCacheKey(target) {
+  return target.prefixArgs.length > 0
+    ? `${target.binary}\0${target.prefixArgs.join('\0')}`
+    : target.binary;
+}
+
 /** Resolves `.cmd`/`.bat` sidecar shims on Windows so Node 24 never raises `EINVAL` without a shell. */
-function resolveCoreSpawn(binPath, args = []) {
+function resolveCoreSpawn(target, args = []) {
+  const { binary: binPath, prefixArgs } = normalizeCoreTarget(target);
+  const fullArgs = prefixArgs.length > 0 ? [...prefixArgs, ...args] : args;
   const isCmd = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(binPath);
-  if (!isCmd) return { command: binPath, args, shell: false };
+  if (!isCmd) return { command: binPath, args: fullArgs, shell: false };
   const shim = resolveShim(binPath);
-  if (shim) return { command: shim.command, args: [...shim.args, ...args], shell: false };
-  return { command: `"${binPath}"`, args, shell: true };
+  if (shim) return { command: shim.command, args: [...shim.args, ...fullArgs], shell: false };
+  return { command: `"${binPath}"`, args: fullArgs, shell: true };
 }
 
 function parseCoreHandshake(binPath, raw) {
@@ -228,13 +269,15 @@ function parseCoreHandshake(binPath, raw) {
   return handshake;
 }
 
-/** Verifies the `clanker-core --version` handshake and caches it per binary path + mtime. */
-function verifyCoreHandshake(binPath) {
-  const stat = fs.statSync(binPath);
-  const cached = handshakeCache.get(binPath);
+/** Verifies the `clanker-core --version` (or multi-call `clankerd core --version`) handshake and caches it per target + mtime. */
+function verifyCoreHandshake(target, { prefixArgs = null } = {}) {
+  const resolved = normalizeCoreTarget(target, prefixArgs);
+  const cacheKey = coreTargetCacheKey(resolved);
+  const stat = fs.statSync(resolved.binary);
+  const cached = handshakeCache.get(cacheKey);
   if (cached && cached.mtimeMs === stat.mtimeMs) return cached.handshake;
 
-  const spec = resolveCoreSpawn(binPath, ['--version']);
+  const spec = resolveCoreSpawn(resolved, ['--version']);
   const raw = execFileSync(spec.command, spec.args, {
     encoding: 'utf8',
     timeout: 4000,
@@ -242,21 +285,23 @@ function verifyCoreHandshake(binPath) {
     shell: spec.shell,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  const handshake = parseCoreHandshake(binPath, raw);
-  handshakeCache.set(binPath, { mtimeMs: stat.mtimeMs, handshake });
+  const handshake = parseCoreHandshake(resolved.binary, raw);
+  handshakeCache.set(cacheKey, { mtimeMs: stat.mtimeMs, handshake });
   return handshake;
 }
 
 /** Non-blocking `clanker-core --version` handshake verifier sharing `handshakeCache` with sync callers. */
-async function verifyCoreHandshakeAsync(binPath) {
-  const stat = await fs.promises.stat(binPath);
-  const cached = handshakeCache.get(binPath);
+async function verifyCoreHandshakeAsync(target, { prefixArgs = null } = {}) {
+  const resolved = normalizeCoreTarget(target, prefixArgs);
+  const cacheKey = coreTargetCacheKey(resolved);
+  const stat = await fs.promises.stat(resolved.binary);
+  const cached = handshakeCache.get(cacheKey);
   if (cached && cached.mtimeMs === stat.mtimeMs) return cached.handshake;
 
-  const existing = handshakeInFlight.get(binPath);
+  const existing = handshakeInFlight.get(cacheKey);
   if (existing) return existing;
 
-  const spec = resolveCoreSpawn(binPath, ['--version']);
+  const spec = resolveCoreSpawn(resolved, ['--version']);
   const pending = new Promise((resolve, reject) => {
     execFile(spec.command, spec.args, {
       encoding: 'utf8',
@@ -266,25 +311,27 @@ async function verifyCoreHandshakeAsync(binPath) {
     }, (error, stdout) => {
       if (error) return reject(error);
       try {
-        const handshake = parseCoreHandshake(binPath, stdout);
-        handshakeCache.set(binPath, { mtimeMs: stat.mtimeMs, handshake });
+        const handshake = parseCoreHandshake(resolved.binary, stdout);
+        handshakeCache.set(cacheKey, { mtimeMs: stat.mtimeMs, handshake });
         resolve(handshake);
       } catch (parseError) {
         reject(parseError);
       }
     });
   }).finally(() => {
-    if (handshakeInFlight.get(binPath) === pending) handshakeInFlight.delete(binPath);
+    if (handshakeInFlight.get(cacheKey) === pending) handshakeInFlight.delete(cacheKey);
   });
-  handshakeInFlight.set(binPath, pending);
+  handshakeInFlight.set(cacheKey, pending);
   return pending;
 }
 
-/** Shared stdio NDJSON client managing one `clanker-core` sidecar process across chats. */
+/** Shared stdio NDJSON client managing one `clanker-core` (or `clankerd core`) sidecar process across chats. */
 class CoreSidecarClient {
-  constructor(binPath, handshake, { sharedKey = null } = {}) {
+  constructor(target, handshake, { sharedKey = null, prefixArgs = null } = {}) {
+    const resolved = normalizeCoreTarget(target, prefixArgs);
     this.transport = 'stdio';
-    this.binPath = binPath;
+    this.binPath = resolved.binary;
+    this.prefixArgs = resolved.prefixArgs;
     this.handshake = handshake;
     this.providers = new Set(handshake.providers || []);
     this.sharedKey = sharedKey;
@@ -309,7 +356,7 @@ class CoreSidecarClient {
     this.dead = false;
     this.framer = new NdjsonByteFramer(MAX_FRAME_BYTES);
 
-    const spec = resolveCoreSpawn(this.binPath, []);
+    const spec = resolveCoreSpawn({ binary: this.binPath, prefixArgs: this.prefixArgs }, []);
     const child = spawn(spec.command, spec.args, {
       windowsHide: true,
       shell: spec.shell,
@@ -584,17 +631,19 @@ class CoreSidecarClient {
   }
 }
 
-function getSharedCoreClient(binPath, { isolatedSidecar = false } = {}) {
-  const handshake = verifyCoreHandshake(binPath);
+function getSharedCoreClient(target, { isolatedSidecar = false, prefixArgs = null } = {}) {
+  const resolved = normalizeCoreTarget(target, prefixArgs);
+  const cacheKey = coreTargetCacheKey(resolved);
+  const handshake = verifyCoreHandshake(resolved);
   if (isolatedSidecar) {
-    const client = new CoreSidecarClient(binPath, handshake, { sharedKey: null });
+    const client = new CoreSidecarClient(resolved, handshake, { sharedKey: null });
     client.ensureStarted();
     return client;
   }
-  let client = sharedClients.get(binPath);
+  let client = sharedClients.get(cacheKey);
   if (!client || client.dead) {
-    client = new CoreSidecarClient(binPath, handshake, { sharedKey: binPath });
-    sharedClients.set(binPath, client);
+    client = new CoreSidecarClient(resolved, handshake, { sharedKey: cacheKey });
+    sharedClients.set(cacheKey, client);
   }
   client.ensureStarted();
   return client;
@@ -795,25 +844,28 @@ class RustStreamEngine extends EventEmitter {
 
   _ensureStdioClient() {
     if (this._client && this._client.transport === 'stdio' && !this._client.dead) return this._client;
-    const binPath = resolveCoreBinary({
+    const coreTarget = locateCoreBinary({
       coreBinaryPath: this.coreBinaryPath,
       allowDevTarget: this.requireRustCore,
     });
-    if (!binPath) {
+    if (!coreTarget) {
       if (this.requireRustCore) {
         throw new Error('clanker-core binary not found. Refusing silent fallback to Node.');
       }
       return null;
     }
     try {
-      const client = getSharedCoreClient(binPath, { isolatedSidecar: this.isolatedSidecar });
+      const client = getSharedCoreClient(coreTarget, { isolatedSidecar: this.isolatedSidecar });
       client.registerEngine(this.chatId, this);
       this._client = client;
       this._transport = 'stdio';
       return client;
     } catch (error) {
       if (this.requireRustCore) {
-        throw new Error(`Failed to launch clanker-core (${binPath}): ${error.message}. Refusing silent fallback to Node.`);
+        const label = coreTarget.prefixArgs.length
+          ? `${coreTarget.binary} ${coreTarget.prefixArgs.join(' ')}`
+          : coreTarget.binary;
+        throw new Error(`Failed to launch clanker-core (${label}): ${error.message}. Refusing silent fallback to Node.`);
       }
       return null;
     }
@@ -1664,6 +1716,7 @@ module.exports = {
   ClankerdClient,
   NdjsonByteFramer,
   resolveCoreBinary,
+  locateCoreBinary,
   verifyCoreHandshake,
   verifyCoreHandshakeAsync,
   resolveDaemonBinary,

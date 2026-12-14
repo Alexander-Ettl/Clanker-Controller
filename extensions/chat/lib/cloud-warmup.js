@@ -8,6 +8,7 @@ const { run, shimmed } = require('./loop-exec');
 const { cheapestModel } = require('./session-warmup');
 const { defaults, plan, estimate, credential, SUPPORTED } = require('./cloud-warmup-plan');
 const { bucketStore } = require('../cloud-warmup/runner');
+const { extensionRoot } = require('./paths');
 
 const ID = 'clanker-warmup';
 const REGION = 'us-central1';
@@ -140,10 +141,11 @@ class CloudWarmup {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-build-'));
     const image = `${REGION}-docker.pkg.dev/${project}/${ID}/runner:${crypto.randomBytes(6).toString('hex')}`;
     try {
-      let docker = fs.readFileSync(path.join(__dirname, '../cloud-warmup/Dockerfile'), 'utf8');
+      const extRoot = extensionRoot();
+      let docker = fs.readFileSync(path.join(extRoot, 'cloud-warmup', 'Dockerfile'), 'utf8');
       docker = docker.replace('ARG CODEX_VERSION', `ARG CODEX_VERSION=${version}`);
       fs.writeFileSync(path.join(dir, 'Dockerfile'), docker);
-      for (const [source, target] of [[path.join(__dirname, 'cloud-warmup-plan.js'), 'cloud-warmup-plan.js'], [path.join(__dirname, '../cloud-warmup/runner.js'), 'runner.js']]) fs.copyFileSync(source, path.join(dir, target));
+      for (const [source, target] of [[path.join(extRoot, 'lib', 'cloud-warmup-plan.js'), 'cloud-warmup-plan.js'], [path.join(extRoot, 'cloud-warmup', 'runner.js'), 'runner.js']]) fs.copyFileSync(source, path.join(dir, target));
       fs.writeFileSync(path.join(dir, 'build.json'), JSON.stringify({ steps: [{ name: 'gcr.io/cloud-builders/docker', args: ['build', '-t', image, '.'] }], images: [image], options: { logging: 'GCS_ONLY' }, timeout: '900s' }));
       await cmd(['builds', 'submit', dir, `--config=${path.join(dir, 'build.json')}`, `--service-account=projects/${project}/serviceAccounts/${builder}`, `--gcs-source-staging-dir=gs://${buildBucket}/source`, `--gcs-log-dir=gs://${buildBucket}/logs`, `--region=${REGION}`, '--suppress-logs'], { timeoutMs: 1000000, cwd: dir });
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }

@@ -6,6 +6,7 @@ const fsp = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { extensionRoot } = require('./paths');
 
 const BLENDER_RENDER_EXTS = new Set([
   '.blend', '.glb', '.gltf', '.stl', '.obj', '.ply', '.fbx', '.usd', '.usda', '.usdc', '.usdz',
@@ -39,7 +40,7 @@ async function ensureDriverScript(prefix, content) {
 }
 
 function blenderKitScriptsDir() {
-  return fs.realpathSync(__dirname);
+  return path.join(extensionRoot(), 'lib');
 }
 
 function candidateBlenderBinaries() {

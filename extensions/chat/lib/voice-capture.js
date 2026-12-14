@@ -5,4 +5,4 @@
 const path = require('node:path');
 const { voiceRouterDir } = require('./paths');
 
-module.exports = require(path.join(voiceRouterDir({ fromDir: __dirname }), 'lib', 'native-capture.cjs'));
+module.exports = require(path.join(voiceRouterDir(), 'lib', 'native-capture.cjs'));

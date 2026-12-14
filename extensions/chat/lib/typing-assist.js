@@ -6,6 +6,7 @@ const { Worker } = require('node:worker_threads');
 const { LocalDecisionManager, resolveLocalDecisionDir } = require('./local-decision');
 const { mask, words, fold, seed, predictionTarget } = require('../media/prose-mask');
 const { buildAllowedSet, isKnownWord, suggestFromVocabulary } = require('./tech-dictionary');
+const { extensionRoot } = require('./paths');
 
 const DEFAULTS = Object.freeze({ spelling: false, suggestions: false, prediction: 'off', model: 'off', fallback: 'off', grammar: false, grammarLanguage: 'auto' });
 const GRAMMAR_RETRY_MS = 60_000;
@@ -99,7 +100,7 @@ class TypingAssist {
   spell(payload, signal) {
     signal?.throwIfAborted();
     if (!this.worker) {
-      this.worker = new Worker(path.join(__dirname, 'spell-worker.js'), { workerData: this.cache });
+      this.worker = new Worker(path.join(extensionRoot(), 'lib', 'spell-worker.js'), { workerData: this.cache });
       this.worker.on('message', ({ id, result, error }) => {
         const finish = this.pending.get(id);
         this.pending.delete(id);

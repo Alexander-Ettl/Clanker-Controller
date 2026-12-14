@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
+const { extensionRoot } = require('./paths');
 
 function socketPath(env = process.env) {
   if (env.CLANKER_DICTATE_SOCKET) return env.CLANKER_DICTATE_SOCKET;
@@ -88,7 +89,7 @@ class DictateSocket {
 /** Copies the shortcut script to ~/.clanker/clanker-dictate so a Marketplace install has it at a fixed path. Returns that path (null off Linux). */
 function publishScript({ home = process.env.CLANKER_HOME || path.join(os.homedir(), '.clanker'), platform = process.platform } = {}) {
   if (platform !== 'linux') return null;
-  const source = fs.readFileSync(path.join(__dirname, 'clanker-dictate'));
+  const source = fs.readFileSync(path.join(extensionRoot(), 'lib', 'clanker-dictate'));
   const target = path.join(home, 'clanker-dictate');
   fs.mkdirSync(home, { recursive: true });
   let current = null;

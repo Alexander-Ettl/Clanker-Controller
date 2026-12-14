@@ -8,9 +8,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use clanker_client::{ClankerdClient, ClientError, ReadyLine};
 use clanker_protocol::{
     ChatDeleteParams, ChatLoadParams, ChatSaveParams, ChatsListParams, CostBatchItem,
-    CostBatchParams, GatewayStartParams, ProjectRef, SchedulerEvaluateParams, SchedulerListParams,
-    SchedulerRemoveParams, SchedulerUpsertParams, SearchChatInput, SearchMessageInput,
-    SearchMessagesParams, ServiceCapabilities, UsageSummarizeParams,
+    CostBatchParams, GatewayStartParams, ProjectRef, RoutineReduceParams, SchedulerEvaluateParams,
+    SchedulerListParams, SchedulerRemoveParams, SchedulerUpsertParams, SearchChatInput,
+    SearchMessageInput, SearchMessagesParams, ServiceCapabilities, UsageSummarizeParams,
 };
 use clankerd::auth::Token;
 use clankerd::config::Config;
@@ -110,6 +110,7 @@ fn daemon_service_rpcs_work_end_to_end_and_reject_unknown_cleanly() {
     assert_eq!(ping.services.search, 1);
     assert_eq!(ping.services.usage, 1);
     assert_eq!(ping.services.cost, 1);
+    assert_eq!(ping.services.routine, 1);
 
     // 3. clanker/search.messages searches both session_dir and live_chats overlay.
     let search = client
@@ -374,6 +375,109 @@ fn daemon_service_rpcs_work_end_to_end_and_reject_unknown_cleanly() {
             .expect("chats_delete")
             .deleted
     );
+
+    // 8b. clanker/routine.reduce executes pure deterministic Routine v1 transitions.
+    let initial_routine_state = json!({
+        "version": 1,
+        "runId": "run-rpc-1",
+        "routineId": "r-smoke",
+        "title": "Smoke Routine",
+        "parentChatId": "chat-one",
+        "projectId": null,
+        "repoRoot": null,
+        "sourcePath": null,
+        "sourceHash": null,
+        "status": "pending",
+        "stagingBranch": null,
+        "stagingWorktree": null,
+        "gateTrustHash": null,
+        "gateTrustApproved": true,
+        "currentStepIndex": 0,
+        "routine": {
+            "version": 1,
+            "id": "r-smoke",
+            "title": "Smoke Routine",
+            "sourcePath": null,
+            "baseBranch": null,
+            "stagingBranch": null,
+            "defaults": {},
+            "schedule": null,
+            "steps": [
+                {
+                    "kind": "turn",
+                    "id": "step-1",
+                    "title": "Analyze",
+                    "model": "claude",
+                    "retries": null,
+                    "timeoutMinutes": null,
+                    "prompt": "Check repository health.",
+                    "promptFile": null
+                }
+            ]
+        },
+        "stepStates": {
+            "step-1": {
+                "id": "step-1",
+                "kind": "turn",
+                "status": "pending",
+                "attempts": 0,
+                "startedAt": null,
+                "endedAt": null,
+                "summary": null,
+                "error": null
+            }
+        },
+        "lanes": {
+            "step-1": {
+                "id": "step-1",
+                "stepId": "step-1",
+                "title": "Analyze",
+                "model": "claude",
+                "chatId": null,
+                "status": "pending",
+                "attempts": 0,
+                "worktree": null,
+                "headCommit": null,
+                "changedFiles": [],
+                "violations": [],
+                "currentTool": null,
+                "summary": null,
+                "error": null,
+                "startedAt": null,
+                "endedAt": null
+            }
+        },
+        "caps": { "maxParallel": 3, "maxTurns": 24, "maxWallMinutes": 120, "maxRetries": 2 },
+        "counters": { "turnsDispatched": 0, "retriesUsed": 0, "gatesRun": 0 },
+        "createdAt": "2026-12-10T10:00:00.000Z",
+        "startedAt": null,
+        "updatedAt": "2026-12-10T10:00:00.000Z",
+        "endedAt": null,
+        "endReason": null,
+        "error": null,
+        "conflict": null,
+        "quotaHold": null
+    });
+    let reduced = client
+        .routine_reduce(&RoutineReduceParams {
+            state: initial_routine_state,
+            event: json!({ "type": "START", "now": 1_796_904_000_000_i64 }),
+        })
+        .expect("routine_reduce START");
+    assert_eq!(reduced.state["status"], "running");
+    assert_eq!(reduced.state["counters"]["turnsDispatched"], 1);
+    assert_eq!(reduced.effects[0]["type"], "DISPATCH_TURN");
+    assert_eq!(reduced.effects[0]["laneId"], "step-1");
+    assert_eq!(reduced.effects[1]["type"], "PERSIST");
+    assert_eq!(reduced.effects[2]["type"], "NOTIFY_UI");
+
+    let bad_routine = client
+        .routine_reduce(&RoutineReduceParams {
+            state: json!({ "not": "a routine run" }),
+            event: json!({ "type": "START", "now": 0 }),
+        })
+        .expect_err("invalid routine state must return INVALID_PARAMS");
+    assert!(matches!(bad_routine, ClientError::Rpc { ref code, .. } if code == "INVALID_PARAMS"));
 
     // 9. Unknown clanker/* method returns METHOD_NOT_IMPLEMENTED without closing the connection.
     let err = client

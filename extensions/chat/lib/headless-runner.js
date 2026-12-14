@@ -24,6 +24,7 @@ const { KnowledgeStore } = require('./knowledge.js');
 const { accessFailure } = require('./provider-access.js');
 const { providerBriefing } = require('./chat-handoff.js');
 const { route, favoriteAgents } = require('./auto-router.js');
+const { extensionRoot } = require('./paths.js');
 
 const homeDir = () => process.env.CLANKER_HOME || path.join(os.homedir(), '.clanker');
 /** Where the editor leaves what the runner cannot read from VS Code's settings: the session folder, models, prompts. */
@@ -214,7 +215,7 @@ async function runTask({ task, queue, chatStore, projects, knowledge, settings, 
   chat = chatStore.save(chat);
   // The turn the agent sees: its own session when the chat has one; otherwise the chat so far, so it still knows what "continue" means.
   const systemPrompt = resolveSystemPrompt({ enabled: settings?.systemPromptEnabled !== false, text: settings?.systemPrompt || '' });
-  const skillNotes = resolveAttachedSkillNotes(task.prompt, agent, { workspaceDir: task.workspaceDir || workspaceDir, bundledDir: path.resolve(__dirname, '..', 'skills'), teamSkillRoots: knowledge?.skillRootsFor(projectId) });
+  const skillNotes = resolveAttachedSkillNotes(task.prompt, agent, { workspaceDir: task.workspaceDir || workspaceDir, bundledDir: path.join(extensionRoot(), 'skills'), teamSkillRoots: knowledge?.skillRootsFor(projectId) });
   const knowledgeNote = knowledge?.promptNote(projectId, { fresh: !session?.id });
   const text = [skillNotes, knowledgeNote, appendInstructions(task.prompt, { systemPrompt, modelPrompt: promptFor(settings?.modelPrompts, option) })].filter(Boolean).join('\n\n');
   let transcript;

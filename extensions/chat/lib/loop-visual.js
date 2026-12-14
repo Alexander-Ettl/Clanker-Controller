@@ -14,8 +14,9 @@ const net = require('node:net');
 const http = require('node:http');
 const path = require('node:path');
 const { run, nodeCommand, npmCommand, sleep } = require('./loop-exec');
+const { extensionRoot } = require('./paths');
 
-const EXTENSION_ROOT = path.resolve(__dirname, '..');
+const EXTENSION_ROOT = extensionRoot();
 const SITE_SCRIPT = path.join(EXTENSION_ROOT, 'test', 'ui-tester', 'site.mjs');
 const MAX_ROUTES = 8;
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.gif': 'image/gif', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.woff': 'font/woff', '.txt': 'text/plain' };

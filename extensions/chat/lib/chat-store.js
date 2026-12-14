@@ -20,6 +20,7 @@ const { findHistoryMatch, normalize } = require('./chat-find');
 /** @typedef {{ count: number, first: ChatMessage | undefined, last: ChatMessage | undefined, at: number, bytes: Buffer }} SettledHead */
 /** @typedef {{ stamp: string, summary: ChatSummary, files: string[] }} CachedSummary */
 /** @typedef {{ stamp: string, id: string, messages: Array<{ role: 'user' | 'assistant', agent: string | null, text: string }> }} CachedSearchMessages */
+/** @typedef {{ stamp: string, id: string, flat: string, meta: string[] }} CachedPackedSearch */
 
 /** @param {unknown} error @returns {string | undefined} */
 const codeOf = (error) => (error && typeof error === 'object' && 'code' in error && typeof error.code === 'string' ? error.code : undefined);
@@ -119,6 +120,12 @@ const HEAD_MAX_ENTRIES = 2; // bound in-memory serialised head buffers so multi-
 // their serialised size, so keeping its bytes costs little; the OOM guard's trimMemory() drops them under pressure.
 const HEAD_MAX_BYTES = 256 * 1024 * 1024;
 const SUMMARY_SCHEMA = 3; // bump when the shape of a cached summary changes, so an older index is ignored
+const SEARCH_TEXT_SCHEMA = 1;
+const SEARCH_TEXT_SEP = '\x1e';
+const SEARCH_TEXT_MAX_CHAT_CHARS = 512 * 1024;
+const SEARCH_TEXT_MAX_ENTRIES = 600;
+const SEARCH_SNIPPET_RADIUS = 56;
+const SEARCH_SNIPPET_MAX = 140;
 const INDEX_WRITE_DELAY_MS = 2000;
 const MESSAGES_TOKEN = `__clanker_messages_${crypto.randomUUID()}__`;
 /** @param {string} file @param {string} temporary @param {CommitOptions} [options] */
@@ -263,12 +270,123 @@ function findLastMessage(messages) {
   return null;
 }
 
-/** @param {string} file */
-function snapshotStamp(file) {
-  return [file, file + '.bak'].map(target => {
-    try { const stat = fs.statSync(target); return `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`; }
-    catch (error) { if (codeOf(error) === 'ENOENT') return '-'; throw error; }
-  }).join('|');
+/** @param {string} file @param {Set<string> | null} [dirEntries] */
+function snapshotStamp(file, dirEntries = null) {
+  const base = dirEntries ? path.basename(file) : '';
+  let primary = '-';
+  if (!dirEntries || dirEntries.has(base)) {
+    try {
+      const stat = fs.statSync(file);
+      primary = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+    } catch (error) {
+      if (codeOf(error) !== 'ENOENT') throw error;
+    }
+  }
+  let backup = '-';
+  if (!dirEntries || dirEntries.has(`${base}.bak`)) {
+    try {
+      const stat = fs.statSync(`${file}.bak`);
+      backup = `${stat.ino}:${stat.size}:${stat.mtimeMs}:${stat.ctimeMs}`;
+    } catch (error) {
+      if (codeOf(error) !== 'ENOENT') throw error;
+    }
+  }
+  return `${primary}|${backup}`;
+}
+
+/**
+ * Packs non-compact user/assistant messages into a compact whitespace-normalized string
+ * separated by `\x1e`, paired with per-message role/agent tags. Returns `null` when any
+ * message contains `\x1e` or exceeds the per-chat cache cap (falls back to full snapshot).
+ * @param {ChatMessage[] | Array<{ role?: string, compact?: boolean, agent?: string | null, text?: unknown }> | null | undefined} messages
+ * @returns {{ flat: string, meta: string[] } | null}
+ */
+function packSearchableMessages(messages) {
+  /** @type {string[]} */
+  const parts = [];
+  /** @type {string[]} */
+  const meta = [];
+  let totalChars = 0;
+  if (Array.isArray(messages)) {
+    for (let i = 0; i < messages.length; i++) {
+      const m = messages[i];
+      if (!m || m.compact) continue;
+      if ((m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string' && m.text.trim()) {
+        if (m.text.includes(SEARCH_TEXT_SEP)) return null;
+        const collapsed = m.text.replace(/\s+/g, ' ');
+        totalChars += collapsed.length + 1;
+        if (totalChars > SEARCH_TEXT_MAX_CHAT_CHARS) return null;
+        parts.push(collapsed);
+        meta.push(m.role === 'user' ? 'u' : (typeof m.agent === 'string' && m.agent ? `a:${m.agent}` : 'a'));
+      }
+    }
+  }
+  return { flat: parts.join(SEARCH_TEXT_SEP), meta };
+}
+
+/** @param {string} tag @returns {{ role: 'user' | 'assistant', agent: string | null }} */
+function decodePackedMeta(tag) {
+  if (tag === 'u') return { role: 'user', agent: null };
+  return { role: 'assistant', agent: tag.length > 2 && tag.startsWith('a:') ? tag.slice(2) : null };
+}
+
+/** @param {string} flatText @param {number} index @param {number} matchLen */
+function buildPackedSnippet(flatText, index, matchLen) {
+  const flat = flatText.trim();
+  if (!flat) return '';
+  const start = Math.max(0, index - SEARCH_SNIPPET_RADIUS);
+  const end = Math.min(flat.length, index + matchLen + SEARCH_SNIPPET_RADIUS);
+  let slice = flat.slice(start, end).trim();
+  if (start > 0) slice = `…${slice}`;
+  if (end < flat.length) slice = `${slice}…`;
+  return slice.length > SEARCH_SNIPPET_MAX ? `${slice.slice(0, SEARCH_SNIPPET_MAX - 1)}…` : slice;
+}
+
+/**
+ * Matches a normalized query against a packed chat record with exact parity to `matchMessages`.
+ * @param {{ flat: string, meta: string[] }} packed
+ * @param {string} needle
+ * @returns {{ role: 'user' | 'assistant', agent: string | null, snippet: string, matchCount: number } | null}
+ */
+function matchPackedMessages(packed, needle) {
+  if (!packed.flat || !needle) return null;
+  const lower = packed.flat.toLowerCase();
+  if (lower.length !== packed.flat.length || needle.includes(SEARCH_TEXT_SEP)) {
+    const texts = packed.flat.split(SEARCH_TEXT_SEP);
+    const unpacked = texts.map((text, idx) => ({ ...decodePackedMeta(packed.meta[idx] || 'u'), text }));
+    return matchMessages(unpacked, needle);
+  }
+  let at = lower.indexOf(needle);
+  if (at >= 0) {
+    let matchCount = 0;
+    let lastAt = at;
+    while (at >= 0) {
+      matchCount++;
+      lastAt = at;
+      at = lower.indexOf(needle, at + needle.length);
+    }
+    const msgStart = packed.flat.lastIndexOf(SEARCH_TEXT_SEP, lastAt) + 1;
+    let msgEnd = packed.flat.indexOf(SEARCH_TEXT_SEP, lastAt);
+    if (msgEnd < 0) msgEnd = packed.flat.length;
+    const firstInMsg = lower.indexOf(needle, msgStart);
+    let msgIdx = 0;
+    let sepPos = packed.flat.indexOf(SEARCH_TEXT_SEP);
+    while (sepPos >= 0 && sepPos < msgStart) {
+      msgIdx++;
+      sepPos = packed.flat.indexOf(SEARCH_TEXT_SEP, sepPos + 1);
+    }
+    const { role, agent } = decodePackedMeta(packed.meta[msgIdx] || 'u');
+    const msgText = packed.flat.slice(msgStart, msgEnd);
+    return {
+      role,
+      agent,
+      snippet: buildPackedSnippet(msgText, firstInMsg - msgStart, needle.length),
+      matchCount,
+    };
+  }
+  const texts = packed.flat.split(SEARCH_TEXT_SEP);
+  const unpacked = texts.map((text, idx) => ({ ...decodePackedMeta(packed.meta[idx] || 'u'), text }));
+  return matchMessages(unpacked, needle);
 }
 
 class ChatStore {
@@ -294,6 +412,11 @@ class ChatStore {
     this.summaries = new Map(); // metadata only; never retain full transcripts or tool output
     /** @type {Map<string, CachedSearchMessages>} */
     this.searchCache = new Map(); // lightweight user/assistant text only (no tool outputs), keyed by snapshot file
+    /** @type {Map<string, CachedPackedSearch>} */
+    this.searchTexts = new Map(); // compact stamp-validated searchable text cache, persisted beside chat-search-index.json
+    this.searchTextFile = path.join(sessionDir, 'chat-search-texts.json');
+    this.searchTextsLoaded = false;
+    this.searchTextsDirty = false;
     this.searchIndex = new ChatSearchIndex(path.join(sessionDir, 'chat-search-index.json'));
     /** @type {Map<string, { stamp: string, held: boolean, projectId: string | null, worktree: Chat['worktree'] | null, turnQueue: { paused?: boolean, order?: string[], turns?: { id: string }[] } }>} */
     this.scheduleStates = new Map(); // lightweight scheduler gate state, keyed by chat id + file stamp
@@ -327,6 +450,27 @@ class ChatStore {
     this.indexTimer.unref?.();
   }
 
+  /** Writes the summaries synchronously (atomic cache write, no fsync) after a cold rebuild. */
+  writeIndexSync() {
+    if (this.indexTimer) {
+      clearTimeout(this.indexTimer);
+      this.indexTimer = null;
+    }
+    this.indexDirty = false;
+    /** @type {Record<string, CachedSummary>} */
+    const entries = {};
+    for (const [file, cached] of this.summaries) entries[path.basename(file)] = cached;
+    const temporary = `${this.indexFile}.${crypto.randomUUID()}.tmp`;
+    try {
+      fs.writeFileSync(temporary, JSON.stringify({ v: SUMMARY_SCHEMA, entries }), 'utf8');
+      fs.renameSync(temporary, this.indexFile);
+    } catch (error) {
+      this.indexDirty = true;
+      try { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); } catch { /* ignore */ }
+      require('./log.js').error('chat store', 'Could not write the chat summary index:', error);
+    }
+  }
+
   /** Writes the summaries (a cache: no fsync, and a failure costs only the next cold listing). */
   async writeIndex() {
     this.indexDirty = false;
@@ -342,6 +486,56 @@ class ChatStore {
       await fs.promises.unlink(temporary).catch(() => {});
       require('./log.js').error('chat store', 'Could not write the chat summary index:', error);
     }
+  }
+
+  loadSearchTexts() {
+    if (this.searchTextsLoaded) return;
+    this.searchTextsLoaded = true;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.searchTextFile, 'utf8'));
+      if (raw?.v !== SEARCH_TEXT_SCHEMA || !raw.entries || typeof raw.entries !== 'object') return;
+      for (const [name, entry] of Object.entries(raw.entries)) {
+        if (Array.isArray(entry) && entry.length === 4 && typeof entry[0] === 'string' && typeof entry[1] === 'string' && typeof entry[2] === 'string' && Array.isArray(entry[3])) {
+          this.searchTexts.set(path.join(this.dir, name), { stamp: entry[0], id: entry[1], flat: entry[2], meta: entry[3] });
+        }
+      }
+    } catch { /* missing or damaged cache: rebuilt lazily from snapshots */ }
+  }
+
+  /** Persists the compact searchable-text cache atomically (no fsync; regenerable from snapshots). */
+  writeSearchTextsSync() {
+    if (!this.searchTextsDirty) return;
+    this.searchTextsDirty = false;
+    /** @type {Record<string, [string, string, string, string[]]>} */
+    const entries = {};
+    for (const [file, cached] of this.searchTexts) {
+      entries[path.basename(file)] = [cached.stamp, cached.id, cached.flat, cached.meta];
+    }
+    const temporary = `${this.searchTextFile}.${crypto.randomUUID()}.tmp`;
+    try {
+      fs.writeFileSync(temporary, JSON.stringify({ v: SEARCH_TEXT_SCHEMA, entries }), 'utf8');
+      fs.renameSync(temporary, this.searchTextFile);
+    } catch {
+      this.searchTextsDirty = true;
+      try { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); } catch { /* ignore */ }
+    }
+  }
+
+  /** @param {string} file @param {string} stamp @param {string} id @param {ChatMessage[] | Array<{ role?: string, compact?: boolean, agent?: string | null, text?: unknown }>} messages */
+  setPackedSearchText(file, stamp, id, messages) {
+    const packed = packSearchableMessages(messages);
+    if (!packed) {
+      if (this.searchTexts.delete(file)) this.searchTextsDirty = true;
+      return null;
+    }
+    if (!this.searchTexts.has(file) && this.searchTexts.size >= SEARCH_TEXT_MAX_ENTRIES) {
+      const oldest = this.searchTexts.keys().next().value;
+      if (oldest) this.searchTexts.delete(oldest);
+    }
+    const entry = { stamp, id, flat: packed.flat, meta: packed.meta };
+    this.searchTexts.set(file, entry);
+    this.searchTextsDirty = true;
+    return entry;
   }
 
   /**
@@ -584,6 +778,9 @@ class ChatStore {
   trimMemory({ critical = true } = {}) {
     if (critical) this.heads.clear();
     this.searchCache.clear();
+    this.searchTexts.clear();
+    this.searchTextsLoaded = false;
+    this.searchTextsDirty = false;
     this.searchIndex.clear();
     this.outputs.clearCache();
   }
@@ -629,8 +826,8 @@ class ChatStore {
     for (const { chat, settled } of dirty.values()) if (id === null || chat.id === id) this.save(chat, { settled });
   }
 
-  /** @param {string} file @param {Chat} chat @param {string} [stamp] @returns {CachedSummary} */
-  cacheSummary(file, chat, stamp = snapshotStamp(file)) {
+  /** @param {string} file @param {Chat} chat @param {string} [stamp] @param {{ indexSearch?: boolean }} [options] @returns {CachedSummary} */
+  cacheSummary(file, chat, stamp = snapshotStamp(file), { indexSearch = true } = {}) {
     const messages = chat.messages || [];
     const title = chat.title || deriveFallbackTitle(messages);
     // Single pass over `messages` instead of 7 separate scans/array allocations per checkpoint.
@@ -703,7 +900,8 @@ class ChatStore {
     this.summaries.set(file, cached);
     this.scheduleStates.set(chat.id, { stamp, ...extractScheduleState(chat) });
     this.searchCache.delete(file);
-    this.searchIndex.upsert(file, { stamp, id: chat.id, messages: chat.messages });
+    this.searchTexts.delete(file);
+    if (indexSearch) this.searchIndex.upsert(file, { stamp, id: chat.id, messages: chat.messages });
     this.indexDirty = true;
     return cached;
   }
@@ -715,27 +913,34 @@ class ChatStore {
   list(projectOf = null) {
     this.loadIndex();
     if (!fs.existsSync(this.dir)) fs.mkdirSync(this.dir, { recursive: true });
-    const live = fs.readdirSync(this.dir).filter((name) => /\.json(?:\.bak)?$/.test(name)).map((name) => name.replace(/\.bak$/, ''));
+    const rawEntries = fs.readdirSync(this.dir);
+    const dirEntries = new Set(rawEntries);
+    const live = rawEntries.filter((name) => /\.json(?:\.bak)?$/.test(name)).map((name) => name.replace(/\.bak$/, ''));
     const names = [...new Set([...live, ...(this.recovery?.list() || [])])];
     const present = new Set(names.map(name => path.join(this.dir, name)));
     for (const file of this.summaries.keys()) if (!present.has(file)) { this.summaries.delete(file); this.indexDirty = true; }
+    let rebuilt = 0;
     const listed = names.map((name) => {
       try {
         const file = path.join(this.dir, name);
         if (this.recovery?.deleted(file)) return null;
-        const stamp = snapshotStamp(file);
+        const stamp = snapshotStamp(file, dirEntries);
         let cached = this.summaries.get(file);
         if (!cached || cached.stamp !== stamp) {
           const chat = this.readSnapshot(file);
           if (!chat) return null;
-          cached = this.cacheSummary(file, chat, snapshotStamp(file));
+          // Recovery may have recreated a missing primary file; re-stat only when primary wasn't present on disk.
+          const finalStamp = dirEntries.has(name) ? stamp : snapshotStamp(file);
+          cached = this.cacheSummary(file, chat, finalStamp, { indexSearch: false });
+          rebuilt++;
         }
         const { summary, files } = cached;
         return { ...summary, lastMessage: summary.lastMessage && { ...summary.lastMessage }, models: [...summary.models], workContext: summary.workContext && { ...summary.workContext },
           touchedProjectIds: projectOf ? [...new Set(files.map(projectOf).filter(Boolean))] : [] };
       } catch { return null; }
     }).filter(/** @template T @param {T | null} entry @returns {entry is T} */ (entry) => entry !== null).sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
-    this.scheduleIndex();
+    if (rebuilt > 0) this.writeIndexSync();
+    else this.scheduleIndex();
     return listed;
   }
 
@@ -846,23 +1051,31 @@ class ChatStore {
     }
     if (!fs.existsSync(this.dir)) return results;
     this.searchIndex.load();
-    const live = fs.readdirSync(this.dir).filter((name) => /\.json(?:\.bak)?$/.test(name)).map((name) => name.replace(/\.bak$/, ''));
+    this.loadSearchTexts();
+    const rawEntries = fs.readdirSync(this.dir);
+    const dirEntries = new Set(rawEntries);
+    const live = rawEntries.filter((name) => /\.json(?:\.bak)?$/.test(name)).map((name) => name.replace(/\.bak$/, ''));
     const names = [...new Set([...live, ...(this.recovery?.list() || [])])];
     const present = new Set(names.map(name => path.join(this.dir, name)));
     for (const file of this.searchCache.keys()) if (!present.has(file)) this.searchCache.delete(file);
+    for (const file of this.searchTexts.keys()) if (!present.has(file)) { this.searchTexts.delete(file); this.searchTextsDirty = true; }
     this.searchIndex.prune(present);
 
+    /** @type {Map<string, string>} */
+    const fileStamps = new Map();
     const staleFiles = [];
     for (const name of names) {
       const file = path.join(this.dir, name);
       if (this.recovery?.deleted(file)) continue;
-      const stamp = snapshotStamp(file);
+      const stamp = snapshotStamp(file, dirEntries);
       if (!stamp) continue;
+      fileStamps.set(file, stamp);
       const indexedId = this.searchIndex.idFor(file);
       if (indexedId && checkedIds.has(indexedId)) continue;
       if (!this.searchIndex.isFresh(file, stamp)) staleFiles.push(file);
     }
     const BATCH = 16;
+    let reindexed = 0;
     for (let i = 0; i < staleFiles.length; i += BATCH) {
       if (signal?.aborted) return results;
       await Promise.all(staleFiles.slice(i, i + BATCH).map(async (file) => {
@@ -870,14 +1083,17 @@ class ChatStore {
         try {
           const loaded = await this.readSnapshotAsync(file);
           if (!loaded?.chat || signal?.aborted) return;
-          const stamp = snapshotStamp(file);
+          const stamp = loaded.recovered ? snapshotStamp(file) : (fileStamps.get(file) || snapshotStamp(file, dirEntries));
+          fileStamps.set(file, stamp);
           const slim = extractSearchableMessages(loaded.chat.messages || []);
           this.searchIndex.upsert(file, { stamp, id: loaded.chat.id, messages: slim });
+          this.setPackedSearchText(file, stamp, loaded.chat.id, slim);
           if (this.searchCache.size >= 600) {
             const oldest = this.searchCache.keys().next().value;
             if (oldest) this.searchCache.delete(oldest);
           }
           this.searchCache.set(file, { stamp, id: loaded.chat.id, messages: slim });
+          reindexed++;
         } catch { /* skip unreadable snapshot */ }
       }));
     }
@@ -895,18 +1111,31 @@ class ChatStore {
         try {
           const indexedId = this.searchIndex.idFor(file);
           if (indexedId && checkedIds.has(indexedId)) return;
-          const stamp = snapshotStamp(file);
+          const stamp = fileStamps.get(file) || snapshotStamp(file, dirEntries);
+          const packed = this.searchTexts.get(file);
+          if (packed && packed.stamp === stamp) {
+            if (checkedIds.has(packed.id)) return;
+            const hit = matchPackedMessages(packed, needle);
+            if (hit) results.set(packed.id, hit);
+            return;
+          }
           let entry = this.searchCache.get(file);
           if (!entry || entry.stamp !== stamp) {
             const loaded = await this.readSnapshotAsync(file);
             if (!loaded?.chat || signal?.aborted) return;
+            const finalStamp = loaded.recovered ? snapshotStamp(file) : stamp;
             const slim = extractSearchableMessages(loaded.chat.messages || []);
-            entry = { stamp: snapshotStamp(file), id: loaded.chat.id, messages: slim };
+            const nextPacked = this.setPackedSearchText(file, finalStamp, loaded.chat.id, slim);
+            entry = { stamp: finalStamp, id: loaded.chat.id, messages: slim };
             if (this.searchCache.size >= 600) {
               const oldest = this.searchCache.keys().next().value;
               if (oldest) this.searchCache.delete(oldest);
             }
             this.searchCache.set(file, entry);
+            if (checkedIds.has(entry.id)) return;
+            const hit = nextPacked ? matchPackedMessages(nextPacked, needle) : matchMessages(entry.messages, needle);
+            if (hit) results.set(entry.id, hit);
+            return;
           }
           if (checkedIds.has(entry.id)) return;
           const hit = matchMessages(entry.messages, needle);
@@ -914,6 +1143,8 @@ class ChatStore {
         } catch { /* skip unreadable snapshot */ }
       }));
     }
+    if (reindexed > 0) this.searchIndex.flushSync();
+    if (this.searchTextsDirty) this.writeSearchTextsSync();
     return results;
   }
 
@@ -1023,6 +1254,7 @@ class ChatStore {
     for (const target of [file, file + '.bak', this.transcriptFile(id)]) if (fs.existsSync(target)) fs.unlinkSync(target);
     this.summaries.delete(file);
     this.searchCache.delete(file);
+    if (this.searchTexts.delete(file)) this.searchTextsDirty = true;
     this.searchIndex.remove(file);
     this.scheduleStates.delete(id);
     this.transcripts.delete(id);
