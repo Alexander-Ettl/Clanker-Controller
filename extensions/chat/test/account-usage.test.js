@@ -43,7 +43,7 @@ test('Codex reads the other account through its own CODEX_HOME; failures become 
   assert.deepEqual(ok, { windows: [{ group: 'Codex', span: '5-hour', remaining: 40, resetsAt: 1 }, { group: 'Codex', span: 'Weekly', remaining: 70, resetsAt: 2 }], plan: 'plus' });
   const failed = await readAccountUsage({ agent: 'gemini', manager: manager(), id: 'a2' }, { quotaOnce: async () => { throw new Error('This account is not signed in.'); } });
   assert.deepEqual(failed, { error: 'This account is not signed in.' });
-  assert.match((await readAccountUsage({ agent: 'grok', manager: manager(), id: 'a2' })).error, /does not report/);
+  assert.match((await readAccountUsage({ agent: 'claude', manager: manager(), id: 'a2' })).error, /does not report/);
   assert.match((await readAccountUsage({ agent: 'codex', manager: manager(), id: 'gone' })).error, /no longer/);
 });
 

@@ -13,6 +13,7 @@ const accountEnv = (...args) => require('./provider-accounts.js').accountEnv(...
 const fetchQuotaSummary = (...args) => require('./antigravity-quota.js').fetchQuotaSummary(...args);
 const readCopilotUsage = (...args) => require('./copilot-usage.js').readCopilotUsage(...args);
 const readCodexLiveUsage = (...args) => require('./codex-live-usage.js').readCodexLiveUsage(...args);
+const readGrokUsage = (...args) => require('./grok-usage.js').readGrokUsage(...args);
 const readAllAcpQuotas = (...args) => require('./acp-quota.js').readAllAcpQuotas(...args);
 const getProviders = () => require('./providers');
 
@@ -350,9 +351,9 @@ function withRefills(usage, nowMs) {
 
 let inFlightQuotas = null;
 
-async function readAllQuotas({ readAntigravity = readAntigravityUsage, readGemini, readCopilot = readGemini ? async () => null : readCopilotUsage, readCodexLive = readGemini ? async () => null : readCodexLiveUsage, readAcp = null } = {}) {
-  const [antigravity, claudeState, codexLogged, codexLive, copilotUsage] = await Promise.all([
-    readGemini ? readGemini().then(gemini => ({ gemini })) : readAntigravity(), readClaudeState(), readCodexUsage(), readCodexLive().catch(() => null), readCopilot().catch(() => null),
+async function readAllQuotas({ readAntigravity = readAntigravityUsage, readGemini, readCopilot = readGemini ? async () => null : readCopilotUsage, readCodexLive = readGemini ? async () => null : readCodexLiveUsage, readGrok = readGemini ? async () => null : readGrokUsage, readAcp = null } = {}) {
+  const [antigravity, claudeState, codexLogged, codexLive, copilotUsage, grokUsage] = await Promise.all([
+    readGemini ? readGemini().then(gemini => ({ gemini })) : readAntigravity(), readClaudeState(), readCodexUsage(), readCodexLive().catch(() => null), readCopilot().catch(() => null), readGrok().catch(() => null),
   ]);
   // The logs only move while a turn runs; the live read sees a reset redeemed elsewhere. The newer reading wins.
   const codexUsage = codexLive && !((codexLogged?.observedAtMs || 0) > codexLive.observedAtMs) ? codexLive : codexLogged;
@@ -377,6 +378,7 @@ async function readAllQuotas({ readAntigravity = readAntigravityUsage, readGemin
     claudeOpus: weekly('seven_day_opus'),
     codex: withRefills(codexUsage, now),
     copilot: copilotUsage,
+    grok: grokUsage,
     acp: acpQuotas,
     resetCredits: { codex: codexLive ? codexLive.resetCredits : null, antigravity: antigravity.resets ?? null },
   };

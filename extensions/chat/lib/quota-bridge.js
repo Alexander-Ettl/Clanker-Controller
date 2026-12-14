@@ -94,8 +94,8 @@ function recordAntigravityLimit(pool, detail) {
  * trying it again. Held until the reset the notice or the reading names, else UNKNOWN_RESET_HOLD_MS, then re-read.
  */
 const UNKNOWN_RESET_HOLD_MS = 30 * 60 * 1000;
-const AGENT_OF_POOL = { claude: 'claude', opus: 'claude', codex: 'codex', copilot: 'copilot' };
-const limitKey = (pool) => (Object.hasOwn(AGENT_OF_POOL, pool) ? `usageLimit:${scopedKey(pool, pool === 'codex' || pool === 'copilot' ? accountId(pool) : DEFAULT_ACCOUNT)}` : `agyLimit:${agyKey(pool)}`);
+const AGENT_OF_POOL = { claude: 'claude', opus: 'claude', codex: 'codex', copilot: 'copilot', grok: 'grok' };
+const limitKey = (pool) => (Object.hasOwn(AGENT_OF_POOL, pool) ? `usageLimit:${scopedKey(pool, pool === 'codex' || pool === 'copilot' || pool === 'grok' ? accountId(pool) : DEFAULT_ACCOUNT)}` : `agyLimit:${agyKey(pool)}`);
 function recordUsageLimit(pool, { resetsAtMs = null, weekly = false } = {}) {
   if (!Object.hasOwn(AGENT_OF_POOL, pool) && !['gemini', 'antigravityClaudeGpt', 'antigravityArgon'].includes(pool)) return;
   const until = Number.isFinite(resetsAtMs) && resetsAtMs > Date.now() ? resetsAtMs : Date.now() + UNKNOWN_RESET_HOLD_MS;
@@ -140,6 +140,85 @@ function windowOf(raw, windowLabel, key) {
   return last && resetPassed(last) ? fresh(last) : last;
 }
 
+// Grok Build reports three distinct states (finite including 0% exhausted, unlimited with hidden ring,
+// and unavailable with an explicit reason); keep them cleanly separated instead of conflating null/0%.
+function shapeGrokQuota(rawGrok, key) {
+  if (rawGrok?.unlimited === true || rawGrok?.state === 'unlimited') {
+    return {
+      state: 'unlimited',
+      unlimited: true,
+      unavailable: false,
+      exhausted: false,
+      hideRing: true,
+      remaining: null,
+      used: null,
+      remainingPercent: null,
+      remainingFraction: null,
+      resetsAt: null,
+      windowMinutes: null,
+      windowLabel: null,
+      plan: rawGrok.plan || null,
+      reason: null,
+    };
+  }
+  if (rawGrok?.unavailable === true || rawGrok?.state === 'unavailable') {
+    const base = {
+      state: 'unavailable',
+      unlimited: false,
+      unavailable: true,
+      exhausted: false,
+      hideRing: false,
+      remaining: null,
+      used: null,
+      remainingPercent: null,
+      remainingFraction: null,
+      resetsAt: null,
+      windowMinutes: null,
+      windowLabel: null,
+      plan: rawGrok.plan || null,
+      reason: rawGrok.reason || 'Grok usage is unavailable.',
+    };
+    const limited = withUsageLimit('grok', base);
+    return limited?.fromNotice
+      ? { ...limited, state: 'finite', unlimited: false, unavailable: false, exhausted: true, hideRing: false, remainingPercent: 0, remainingFraction: 0 }
+      : base;
+  }
+  const rawFinite = rawGrok && typeof (rawGrok.remaining ?? rawGrok.remainingPercent) === 'number'
+    ? {
+        ...rawGrok,
+        remaining: typeof rawGrok.remaining === 'number' ? rawGrok.remaining : rawGrok.remainingPercent,
+        used: typeof rawGrok.used === 'number' ? rawGrok.used : (100 - (rawGrok.remaining ?? rawGrok.remainingPercent)),
+      }
+    : null;
+  const win = windowOf(rawFinite, rawFinite?.windowLabel || 'quota', key);
+  if (!win) {
+    const limited = withUsageLimit('grok', null);
+    return limited?.fromNotice
+      ? { ...limited, state: 'finite', unlimited: false, unavailable: false, exhausted: true, hideRing: false, remainingPercent: 0, remainingFraction: 0, plan: null, reason: null }
+      : null;
+  }
+  const secondary = rawGrok?.secondary ? windowOf(rawGrok.secondary, rawGrok.secondary.windowLabel || '7d') : null;
+  const withLimit = withUsageLimit('grok', secondary ? { ...win, secondary } : win);
+  const rem = typeof withLimit.remaining === 'number' ? withLimit.remaining : 0;
+  const exhausted = rem <= 0 && !withLimit.assumedReset;
+  return {
+    ...withLimit,
+    state: 'finite',
+    unlimited: false,
+    unavailable: false,
+    exhausted,
+    hideRing: false,
+    remainingPercent: rem,
+    remainingFraction: exhausted
+      ? 0
+      : (typeof rawGrok?.remainingFraction === 'number' && !withLimit.assumedReset && !withLimit.fromNotice
+          ? rawGrok.remainingFraction
+          : Number((rem / 100).toFixed(4))),
+    plan: rawGrok?.plan || withLimit.detail?.plan || null,
+    reason: null,
+  };
+}
+
 // P17-B: Opus runs on the same Anthropic account, so its 5h window is
 // Claude's; its 7d gauge is the account's Opus-only weekly cap when one is
 // reported, else the all-models week.
@@ -155,10 +234,11 @@ function shapeQuotas(raw) {
   const codex = windowOf(quotas.codex, '5h', scopedKey('codex', accountId('codex')));
   const gemini = windowOf(quotas.gemini, '5h', agyKey('gemini', account));
   const copilot = windowOf(quotas.copilot, 'month', scopedKey('copilot', accountId('copilot')));
+  const grok = shapeGrokQuota(quotas.grok, scopedKey('grok', accountId('grok')));
   const antigravityClaudeGpt = windowOf(quotas.antigravityClaudeGpt, quotas.antigravityClaudeGpt?.windowMinutes === 10080 ? '7d' : '5h', agyKey('antigravityClaudeGpt', account));
   const antigravityArgon = windowOf(quotas.antigravityArgon, quotas.antigravityArgon?.windowMinutes === 10080 ? '7d' : '5h');
   const RESERVED_QUOTA_KEYS = new Set([
-    'claude', 'claudeWeekly', 'claudeOpus', 'opus', 'codex', 'gemini', 'copilot',
+    'claude', 'claudeWeekly', 'claudeOpus', 'opus', 'codex', 'gemini', 'copilot', 'grok',
     'antigravityClaudeGpt', 'antigravityArgon', 'antigravityAccount', 'resetCredits', 'acp',
   ]);
   const shapedAcp = {};
@@ -212,6 +292,7 @@ function shapeQuotas(raw) {
     codex: withUsageLimit('codex', codex && { ...codex, secondary: windowOf(quotas.codex?.secondary, '7d') }),
     gemini: withAntigravityLimit('gemini', gemini, windowOf(quotas.gemini?.secondary, '7d')),
     copilot: withUsageLimit('copilot', copilot),
+    grok,
     antigravityClaudeGpt: withAntigravityLimit('antigravityClaudeGpt', antigravityClaudeGpt, windowOf(quotas.antigravityClaudeGpt?.secondary, '7d')),
     antigravityArgon: withAntigravityLimit('antigravityArgon', antigravityArgon, windowOf(quotas.antigravityArgon?.secondary, '7d')),
     ...acpTopLevel,

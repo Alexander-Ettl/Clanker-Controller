@@ -1312,8 +1312,9 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 }
 .ring-row[hidden] { display: none; } /* display:grid above would otherwise win over the attribute (Copilot hides its 7d row) */
 .ring-row-name { color: var(--text-tertiary); }
-/* Copilot has one monthly allowance: "Month" is wider than the 12px "5h"/"7d" column, so the column takes what the word needs. */
-.model-card-copilot .ring-row { grid-template-columns: max-content minmax(0, 1fr) 30px 36px; column-gap: 8px; }
+/* Copilot and Grok can use word labels ("Month", "24h", "Quota") wider than the 12px "5h"/"7d" column. */
+.model-card-copilot .ring-row,
+.model-card-grok .ring-row { grid-template-columns: max-content minmax(0, 1fr) 30px 36px; column-gap: 8px; }
 .ring-row-pct { text-align: right; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-primary); }
 .ring-row-eta { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--text-tertiary); }
 .ring-bar {
@@ -1497,6 +1498,16 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 
 .model-card-5h { font-size: 9.5px; line-height: 1.15; font-weight: 600; color: var(--text-primary); }
 .model-card.is-empty .model-card-5h { color: var(--text-tertiary); }
+.model-card.is-exhausted:not(.is-loading, .is-faulty) .model-card-5h { color: var(--fg-amber, var(--usage-low)); }
+.model-card.is-exhausted:not(.is-loading, .is-faulty) :is(.ring-track, .seg-track),
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .model-card.is-exhausted:not(.is-loading, .is-faulty) :is(.ring-track, .seg-track) {
+  stroke: color-mix(in srgb, var(--fg-amber, #ff9f0a) 44%, transparent);
+}
+.model-card.is-quota-unavailable:not(.is-loading, .is-faulty) :is(.ring-track, .seg-track),
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .model-card.is-quota-unavailable:not(.is-loading, .is-faulty) :is(.ring-track, .seg-track) {
+  stroke-dasharray: 3 3;
+  stroke: rgb(var(--ink) / 0.22);
+}
 .model-card-7d { display: none; }
 .model-card-reset { font-size: 8.5px; line-height: 1.15; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; color: var(--text-tertiary); white-space: nowrap; }
 .model-card-reset:empty { display: none; }
