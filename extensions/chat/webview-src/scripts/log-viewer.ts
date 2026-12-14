@@ -68,7 +68,7 @@
     function updateCount() {
       const errors = entries.filter(entry => entry.level === 'error').length;
       modal.count.textContent = errors ? String(errors) : '';
-      modal.count.title = errors ? `${errors} error${errors === 1 ? '' : 's'}` : '';
+      (modal.count as HTMLElement).title = errors ? `${errors} error${errors === 1 ? '' : 's'}` : '';
     }
 
     function row(entry: ClankerLogEntry): HTMLLIElement {
@@ -143,7 +143,7 @@
     return {
       show(level) {
         open = true;
-        if (level && RANK[level] !== undefined) setLevel(level);
+        if (level && RANK[level as LogLevel] !== undefined) setLevel(level as LogLevel);
         vscode.postMessage({ type: 'logsSubscribe' });
         requestAnimationFrame(() => { list.scrollTop = list.scrollHeight; });
       },

@@ -158,11 +158,11 @@
 
     const paint = (intent: ClankerRailDragIntent | null): void => {
       const marks = intent?.marks || [];
-      const marksKey = marks.map(([el, cls]) => `${cls}@${el.dataset?.id || el.dataset?.folderId || el.className}`).join('|');
+      const marksKey = marks.map(([el, cls]) => `${cls}@${(el as HTMLElement).dataset?.id || (el as HTMLElement).dataset?.folderId || el.className}`).join('|');
       if (marksKey !== drag.marksKey || marks.some(([el], i) => el !== drag.marks[i]?.[0])) {
         for (const [el, cls] of drag.marks) el.classList.remove(cls);
         for (const [el, cls] of marks) el.classList.add(cls);
-        drag.marks = marks; drag.marksKey = marksKey;
+        drag.marks = marks as Array<[HTMLElement, string]>; drag.marksKey = marksKey;
       }
       const tone = intent?.tone || 'none';
       const { caption } = drag;

@@ -104,22 +104,22 @@ interface ClankerLogEntry {
 }
 
 interface ClankerLogViewerModal {
-  body: HTMLElement;
-  count: HTMLElement;
+  body: Element;
+  count: Element;
 }
 
 interface ClankerLogViewerApi {
-  show: (level?: ClankerLogEntry['level']) => void;
+  show: (level?: string) => void;
   hide: () => void;
   handle: (message: { type?: string; entries?: ClankerLogEntry[]; entry?: ClankerLogEntry }) => boolean;
 }
 
 interface ClankerRailDragSource {
-  el: HTMLElement;
+  el: Element;
   key: string;
   kind?: string;
   mark?: Node;
-  refind?: () => HTMLElement | null;
+  refind?: () => Element | null;
   [key: string]: any;
 }
 
@@ -127,7 +127,7 @@ interface ClankerRailDragIntent {
   tone: 'into' | 'out' | 'group' | 'hold' | 'chat' | 'blocked' | 'none';
   text: string;
   note?: string;
-  marks?: Array<[HTMLElement, string]>;
+  marks?: Array<[Element, string]>;
   commit?: () => void;
   dwell?: {
     key: string;
@@ -137,12 +137,12 @@ interface ClankerRailDragIntent {
 }
 
 interface ClankerRailDragOptions {
-  root: HTMLElement;
-  scroller?: () => HTMLElement | null;
-  pick: (el: Element) => ClankerRailDragSource | null;
+  root: Element;
+  scroller?: () => Element | null;
+  pick: (el: any) => ClankerRailDragSource | null;
   resolve: (
     source: ClankerRailDragSource,
-    at: { x: number; y: number; el: Element | null; ready: (key: string) => boolean },
+    at: { x: number; y: number; el: any; ready: (key: string) => boolean },
   ) => ClankerRailDragIntent | null;
 }
 

@@ -1,16 +1,23 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import { chromium } from 'playwright';
+
+const { resolveMediaScriptPath } = createRequire(import.meta.url)('../extensions/chat/lib/webview-assets.js');
 
 const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
 try {
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', error => errors.push(error.message));
-  const read = name => fs.readFileSync(new URL(`../extensions/chat/media/${name}`, import.meta.url), 'utf8');
+  const read = name => {
+    const resolved = name.endsWith('.js') ? resolveMediaScriptPath(name) : null;
+    if (resolved && fs.existsSync(resolved.file)) return fs.readFileSync(resolved.file, 'utf8');
+    return fs.readFileSync(new URL(`../extensions/chat/media/${name}`, import.meta.url), 'utf8');
+  };
   await page.setContent(`<style>${read('style.css')}\n${read('settings.css')}</style><div id="settings"></div>`);
   for (const name of ['model-prompts.js', 'settings.js']) {
-    await page.addScriptTag({ content: fs.readFileSync(new URL(`../extensions/chat/media/${name}`, import.meta.url), 'utf8') });
+    await page.addScriptTag({ content: read(name) });
   }
   await page.evaluate(() => {
     const settings = window.initChatSettings({ body: document.querySelector('#settings'), vscode: { postMessage() {} } });
