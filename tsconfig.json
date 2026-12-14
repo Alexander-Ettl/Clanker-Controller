@@ -37,6 +37,7 @@
     "extensions/chat/lib/post-turn-checks.js",
     "extensions/chat/lib/project-folders.js",
     "extensions/chat/lib/repo-trust.js",
+    "extensions/chat/lib/run-telemetry.js",
     "extensions/chat/lib/secret-drop.js",
     "extensions/chat/lib/secret-drop-host.js",
     "extensions/chat/lib/tool-output-store.js",

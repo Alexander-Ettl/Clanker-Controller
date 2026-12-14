@@ -19323,6 +19323,301 @@
 
   let lastEndedAssistantBubble = null;
 
+  /** QUOTA-02 · Quiet flat per-run telemetry strip on completed turn footers. */
+  const RUN_TELEMETRY_LONG_MS = 15000;
+  const RUN_STOP_LABELS = {
+    completed: 'Completed',
+    interrupted: 'Stopped by user',
+    quota_limit: 'Quota limit reached',
+    timeout: 'Timed out',
+    max_turns: 'Max turns reached',
+    error: 'Failed',
+  };
+  const RUN_STOP_TONES = {
+    quota_limit: 'is-quota',
+    interrupted: 'is-interrupted',
+    timeout: 'is-timeout',
+    max_turns: 'is-max-turns',
+    error: 'is-error',
+  };
+  function rtFormatElapsed(ms) {
+    if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '';
+    if (ms === 0) return '0s';
+    if (ms < 1000) return '<1s';
+    const totalSec = Math.round(ms / 1000);
+    if (totalSec < 60) return `${totalSec}s`;
+    const hours = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    if (hours > 0) return `${hours}h ${String(mins).padStart(2, '0')}m`;
+    return `${mins}m ${String(secs).padStart(2, '0')}s`;
+  }
+  function rtFormatTokens(total) {
+    if (typeof total !== 'number' || !Number.isFinite(total) || total <= 0) return '';
+    if (total >= 1000000) return `${(total / 1000000).toFixed(1).replace(/\.0$/, '')}M tok`;
+    if (total >= 1000) return `${(total / 1000).toFixed(1).replace(/\.0$/, '')}k tok`;
+    return `${Math.round(total)} tok`;
+  }
+  function rtFormatUsd(usd) {
+    if (typeof usd !== 'number' || !Number.isFinite(usd) || usd <= 0) return '';
+    return usd < 0.01 ? '<$0.01' : `$${usd.toFixed(2)}`;
+  }
+  function rtToMs(ts) {
+    if (typeof ts === 'number' && Number.isFinite(ts) && ts > 0) return ts < 1e11 ? Math.round(ts * 1000) : Math.round(ts);
+    if (typeof ts === 'string' && ts.trim()) {
+      const parsed = Date.parse(ts);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+    return null;
+  }
+  function rtFormatReset(resetsAt, nowMs = Date.now()) {
+    const atMs = rtToMs(resetsAt);
+    if (!atMs) return '';
+    const diff = atMs - nowMs;
+    if (diff <= 0) return 'resetting';
+    if (diff < 60000) return 'resets in <1m';
+    const totalMin = Math.round(diff / 60000);
+    if (totalMin < 60) return `resets in ${totalMin}m`;
+    const totalHours = Math.floor(totalMin / 60);
+    const remMin = totalMin % 60;
+    if (totalHours < 24) return remMin > 0 ? `resets in ${totalHours}h ${remMin}m` : `resets in ${totalHours}h`;
+    const days = Math.floor(totalHours / 24);
+    const remHours = totalHours % 24;
+    return remHours > 0 ? `resets in ${days}d ${remHours}h` : `resets in ${days}d`;
+  }
+  function rtFormatClock(resetsAt) {
+    const atMs = rtToMs(resetsAt);
+    if (!atMs) return '';
+    try {
+      const prefs = window.TIME_PREFS || {};
+      const fmt = new Intl.DateTimeFormat(prefs.locale || undefined, {
+        hour: '2-digit',
+        minute: '2-digit',
+        ...(prefs.hourCycle ? { hourCycle: prefs.hourCycle } : {}),
+      });
+      return `resets ${fmt.format(new Date(atMs))}`;
+    } catch { return ''; }
+  }
+  function rtShouldShowInline(telemetry) {
+    if (!telemetry || typeof telemetry !== 'object') return false;
+    if (telemetry.stopReason && telemetry.stopReason !== 'completed') return true;
+    return typeof telemetry.elapsedMs === 'number' && Number.isFinite(telemetry.elapsedMs) && telemetry.elapsedMs >= RUN_TELEMETRY_LONG_MS;
+  }
+  function rtBuildDetails(telemetry, nowMs = Date.now()) {
+    const lines = [];
+    const statusLabel = telemetry.stopLabel || RUN_STOP_LABELS[telemetry.stopReason] || 'Completed';
+    lines.push(`Status: ${statusLabel}${telemetry.stopDetail ? ` — ${telemetry.stopDetail}` : ''}`);
+    const elapsed = rtFormatElapsed(telemetry.elapsedMs);
+    if (elapsed) lines.push(`Elapsed: ${elapsed}`);
+    const modelName = telemetry.modelLabel || telemetry.model || telemetry.agent || '';
+    const acctLabel = telemetry.accountLabel || '';
+    if (modelName || acctLabel) {
+      lines.push([modelName ? `Model: ${modelName}` : '', acctLabel ? `Account: ${acctLabel}` : ''].filter(Boolean).join(' · '));
+    }
+    if (telemetry.perRun?.attributable) {
+      const parts = [];
+      const t = telemetry.perRun.tokens;
+      if (t && t.total > 0) {
+        const bk = [];
+        if (t.input > 0) bk.push(`in ${rtFormatTokens(t.input).replace(/ tok$/, '')}`);
+        if (t.output > 0) bk.push(`out ${rtFormatTokens(t.output).replace(/ tok$/, '')}`);
+        if (t.cacheRead > 0) bk.push(`cache ${rtFormatTokens(t.cacheRead).replace(/ tok$/, '')}`);
+        if (t.cacheWrite > 0) bk.push(`write ${rtFormatTokens(t.cacheWrite).replace(/ tok$/, '')}`);
+        parts.push(bk.length ? `${rtFormatTokens(t.total)} (${bk.join(', ')})` : rtFormatTokens(t.total));
+      }
+      const usd = rtFormatUsd(telemetry.perRun.costUsd);
+      if (usd) parts.push(usd);
+      lines.push(`This run: ${parts.join(' · ')}`);
+    } else {
+      lines.push('This run: Per-run token/cost consumption not reported by provider');
+    }
+    const aq = telemetry.accountQuota;
+    if (aq) {
+      const scope = aq.sharedWithConcurrent
+        ? `Account-wide (shared across ${aq.concurrentRuns} concurrent runs)`
+        : 'Account-wide';
+      if (aq.unlimited) {
+        lines.push(`${scope}: Unlimited plan`);
+      } else if (aq.unavailable) {
+        lines.push(`${scope}: Quota unavailable${aq.unavailableReason ? ` (${aq.unavailableReason})` : ''}`);
+      } else {
+        const pct = typeof aq.remainingPercent === 'number' ? `${aq.remainingPercent}% left` : 'Quota reported';
+        const win = aq.windowLabel ? ` (${aq.windowLabel})` : '';
+        const rel = rtFormatReset(aq.resetsAt, nowMs);
+        const clk = rtFormatClock(aq.resetsAt);
+        const resetPart = rel && clk && rel !== clk ? `, ${rel} (${clk})` : (rel ? `, ${rel}` : '');
+        lines.push(`${scope}: ${pct}${win}${resetPart}`);
+        if (aq.secondary && typeof aq.secondary.remainingPercent === 'number') {
+          const secWin = aq.secondary.windowLabel || 'secondary';
+          const secRel = rtFormatReset(aq.secondary.resetsAt, nowMs);
+          lines.push(`Account-wide (${secWin}): ${aq.secondary.remainingPercent}% left${secRel ? `, ${secRel}` : ''}`);
+        }
+      }
+      lines.push(aq.sharedWithConcurrent
+        ? 'Note: Account-wide quota reflects all concurrent runs on this account, not solely this run.'
+        : 'Note: Account-wide quota reflects total account usage, not solely this run.');
+    }
+    return lines.join('\n');
+  }
+  function appendRunTelemetryBar(hostEl, telemetry) {
+    if (!hostEl || !telemetry || typeof telemetry !== 'object') return null;
+    hostEl.querySelector(':scope > .run-telemetry')?.remove();
+    hostEl.querySelector(':scope > .msg-actions .run-telemetry-toggle')?.remove();
+    const nowMs = Date.now();
+    const inlineVisible = rtShouldShowInline(telemetry);
+    const detailsText = rtBuildDetails(telemetry, nowMs);
+
+    const strip = document.createElement('div');
+    strip.className = 'run-telemetry';
+    strip.dataset.stopReason = telemetry.stopReason || 'completed';
+    strip.dataset.inline = inlineVisible ? 'true' : 'false';
+    if (!inlineVisible) strip.hidden = true;
+
+    const row = document.createElement('div');
+    row.className = 'run-telemetry-row';
+    let hasPrev = false;
+    const addSep = () => {
+      if (!hasPrev) return;
+      const sep = document.createElement('span');
+      sep.className = 'rt-sep';
+      sep.setAttribute('aria-hidden', 'true');
+      sep.textContent = '·';
+      row.append(sep);
+    };
+
+    if (telemetry.stopReason && telemetry.stopReason !== 'completed') {
+      const badge = document.createElement('span');
+      badge.className = `rt-stop ${RUN_STOP_TONES[telemetry.stopReason] || 'is-interrupted'}`;
+      badge.textContent = telemetry.stopLabel || RUN_STOP_LABELS[telemetry.stopReason] || telemetry.stopReason;
+      if (telemetry.stopDetail) badge.title = telemetry.stopDetail;
+      row.append(badge);
+      hasPrev = true;
+    }
+
+    const elapsed = rtFormatElapsed(telemetry.elapsedMs);
+    if (elapsed) {
+      if (hasPrev && !row.lastElementChild?.classList.contains('rt-stop')) addSep();
+      const el = document.createElement('span');
+      el.className = 'rt-elapsed';
+      el.textContent = elapsed;
+      row.append(el);
+      hasPrev = true;
+    }
+
+    const modelName = telemetry.modelLabel || telemetry.model || telemetry.agent || '';
+    if (modelName) {
+      addSep();
+      const el = document.createElement('span');
+      el.className = 'rt-model';
+      el.textContent = modelName;
+      row.append(el);
+      hasPrev = true;
+    }
+
+    if (telemetry.accountLabel) {
+      addSep();
+      const el = document.createElement('span');
+      el.className = 'rt-account';
+      el.textContent = telemetry.accountLabel;
+      row.append(el);
+      hasPrev = true;
+    }
+
+    if (telemetry.perRun?.attributable) {
+      const tokStr = rtFormatTokens(telemetry.perRun.tokens?.total);
+      const usdStr = rtFormatUsd(telemetry.perRun.costUsd);
+      const val = [tokStr, usdStr].filter(Boolean).join(' · ');
+      if (val) {
+        addSep();
+        const el = document.createElement('span');
+        el.className = 'rt-per-run';
+        const lbl = document.createElement('span');
+        lbl.className = 'rt-label';
+        lbl.textContent = 'This run: ';
+        el.append(lbl, document.createTextNode(val));
+        row.append(el);
+        hasPrev = true;
+      }
+    }
+
+    const aq = telemetry.accountQuota;
+    if (aq) {
+      const chip = document.createElement('span');
+      chip.className = `rt-account-quota${aq.exhausted ? ' is-exhausted' : ''}${aq.sharedWithConcurrent ? ' is-concurrent' : ''}${aq.unavailable ? ' is-unavailable' : ''}`;
+      chip.dataset.scope = 'account-wide';
+      chip.title = aq.sharedWithConcurrent
+        ? `Account-wide quota shared across ${aq.concurrentRuns} concurrent runs on this account — not solely this run.`
+        : 'Account-wide quota reflects total account usage — not solely this run.';
+      const scopeEl = document.createElement('span');
+      scopeEl.className = 'rt-quota-scope';
+      scopeEl.textContent = 'Account-wide';
+      chip.append(scopeEl);
+      if (aq.sharedWithConcurrent) {
+        const concEl = document.createElement('span');
+        concEl.className = 'rt-quota-concurrent';
+        concEl.textContent = ` (${aq.concurrentRuns} concurrent)`;
+        chip.append(concEl);
+      }
+      const valEl = document.createElement('span');
+      valEl.className = 'rt-quota-val';
+      if (aq.unlimited) {
+        valEl.textContent = ': Unlimited';
+      } else if (aq.unavailable) {
+        valEl.textContent = ': Quota unavailable';
+      } else {
+        const qParts = [];
+        if (typeof aq.remainingPercent === 'number') qParts.push(`${aq.remainingPercent}% left`);
+        const resetStr = rtFormatReset(aq.resetsAt, nowMs);
+        if (resetStr) qParts.push(resetStr);
+        valEl.textContent = qParts.length ? `: ${qParts.join(' · ')}` : ': Reported';
+      }
+      chip.append(valEl);
+      row.append(chip);
+      hasPrev = true;
+    }
+
+    const details = document.createElement('div');
+    details.className = 'run-telemetry-details';
+    details.hidden = true;
+    details.textContent = detailsText;
+
+    const moreBtn = document.createElement('button');
+    moreBtn.type = 'button';
+    moreBtn.className = 'rt-more';
+    moreBtn.setAttribute('aria-expanded', 'false');
+    moreBtn.title = detailsText;
+    moreBtn.textContent = 'Details';
+    moreBtn.addEventListener('click', () => {
+      const nextOpen = details.hidden;
+      details.hidden = !nextOpen;
+      moreBtn.setAttribute('aria-expanded', String(nextOpen));
+      moreBtn.textContent = nextOpen ? 'Hide' : 'Details';
+    });
+    row.append(moreBtn);
+    strip.append(row, details);
+
+    if (!inlineVisible) {
+      const actionsRow = hostEl.querySelector(':scope > .msg-actions');
+      if (actionsRow) {
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'run-telemetry-toggle';
+        toggle.setAttribute('aria-expanded', 'false');
+        toggle.title = detailsText;
+        toggle.textContent = elapsed || 'Run info';
+        toggle.addEventListener('click', () => {
+          const nextShow = strip.hidden;
+          strip.hidden = !nextShow;
+          toggle.setAttribute('aria-expanded', String(nextShow));
+        });
+        actionsRow.append(toggle);
+      }
+    }
+
+    hostEl.append(strip);
+    return strip;
+  }
+
   /** Phase 3 Follow-through bar: shows per-item status from a combined turn and 1-click Re-queue for partial/blocked items. */
   const OUTCOME_GLYPHS = {
     done: ['Done', '<circle cx="8" cy="8" r="6"/><path d="m5.5 8.2 1.7 1.7 3.3-3.6"/>'],
@@ -22496,6 +22791,7 @@
           if (message.interrupted) appendInterruptedPill(message.interruptionReason);
           endAssistantTurn(message.at || null);
           if (message.combinedOutcome?.items?.length && lastEndedAssistantBubble) appendCombinedOutcomeBar(lastEndedAssistantBubble, message.combinedOutcome);
+          if (message.runTelemetry) appendRunTelemetryBar(lastEndedAssistantBubble || currentTurnEl, message.runTelemetry);
           endedAt = message.at;
         }
         else if (message.role === 'tool' && !placed.has(index)) storedTool(message, index);
@@ -25096,7 +25392,12 @@
         deferCodeHighlighting();
         if (Number.isFinite(message.chatCostUsd)) renderChatCost(message.chatCostUsd); // every turn, compactions too: the same chat goes on
         settleAgents(Boolean(message.interrupted));
-        if (awaitingInterruptAck) { awaitingInterruptAck = false; isCompacting = false; break; } // already closed out by Stop / Steer Now
+        if (awaitingInterruptAck) {
+          if (message.runTelemetry && !isCompacting) appendRunTelemetryBar(lastEndedAssistantBubble || currentTurnEl, message.runTelemetry);
+          awaitingInterruptAck = false;
+          isCompacting = false;
+          break;
+        } // already closed out by Stop / Steer Now
         const completedCompaction = isCompacting;
         if (completedCompaction) finishCompactDivider(message.interrupted ? 'interrupted' : 'complete');
         isCompacting = false;
@@ -25110,6 +25411,7 @@
           foldThought({ immediate: true });
           if (message.interrupted) appendInterruptedPill(message.interruptionReason); // interrupted host-side (voice turn / API cap)
           endAssistantTurn(undefined);
+          if (message.runTelemetry) appendRunTelemetryBar(lastEndedAssistantBubble || currentTurnEl, message.runTelemetry);
           settleLiveImageGens(Boolean(message.interrupted));
           settleLiveCadCards(Boolean(message.interrupted));
           collapseTurn(turnAnchor, Date.now() - turnStartedAt);

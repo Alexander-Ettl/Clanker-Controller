@@ -13025,6 +13025,147 @@ button.turn-queue-combined-badge:focus-visible { outline: 1px solid var(--accent
 .combined-outcome-requeue:disabled { color: var(--text-secondary); cursor: default; }
 .combined-outcome-requeue:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
+/* QUOTA-02 · Quiet flat per-run telemetry strip on completed turn footers (no card or glass). */
+.run-telemetry {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent);
+  font: 400 11.5px/1.45 var(--font-text);
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.run-telemetry[hidden] { display: none; }
+.run-telemetry-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+}
+.rt-sep {
+  color: var(--text-tertiary);
+  opacity: 0.6;
+  user-select: none;
+}
+.rt-stop {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.01em;
+}
+.rt-stop.is-quota,
+.rt-stop.is-interrupted,
+.rt-stop.is-timeout,
+.rt-stop.is-max-turns {
+  color: var(--fg-amber);
+  background: color-mix(in srgb, var(--fg-amber) 14%, transparent);
+}
+.rt-stop.is-error {
+  color: var(--fg-red);
+  background: color-mix(in srgb, var(--fg-red) 14%, transparent);
+}
+.rt-elapsed {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.rt-model {
+  color: var(--text-secondary);
+}
+.rt-account {
+  color: var(--text-tertiary);
+}
+.rt-per-run {
+  color: var(--text-secondary);
+}
+.rt-label {
+  color: var(--text-tertiary);
+  font-weight: 500;
+}
+.rt-account-quota {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-secondary);
+  background: rgb(var(--ink) / 0.045);
+  border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+}
+.rt-quota-scope {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.rt-quota-concurrent {
+  margin-left: 3px;
+  font-weight: 500;
+  color: var(--fg-amber);
+}
+.rt-account-quota.is-exhausted {
+  border-color: color-mix(in srgb, var(--fg-red) 40%, transparent);
+  background: color-mix(in srgb, var(--fg-red) 10%, transparent);
+  color: var(--fg-red);
+}
+.rt-account-quota.is-exhausted .rt-quota-scope,
+.rt-account-quota.is-exhausted .rt-quota-concurrent {
+  color: var(--fg-red);
+}
+.rt-account-quota.is-unavailable {
+  color: var(--text-tertiary);
+}
+.rt-more {
+  margin-left: auto;
+  border: none;
+  background: transparent;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font: 500 11px/1.35 var(--font-text);
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+.rt-more:hover {
+  color: var(--text-primary);
+  background: rgb(var(--ink) / 0.06);
+}
+.rt-more:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.run-telemetry-details {
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgb(var(--ink) / 0.035);
+  border: 1px solid color-mix(in srgb, var(--border) 50%, transparent);
+  font: 400 11px/1.5 var(--font-text);
+  color: var(--text-secondary);
+  white-space: pre-line;
+}
+.run-telemetry-details[hidden] { display: none; }
+.run-telemetry-toggle {
+  border: none;
+  background: transparent;
+  padding: 2px 6px;
+  margin-left: 2px;
+  border-radius: 4px;
+  font: 500 10.5px/1.2 var(--font-text);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+.run-telemetry-toggle:hover {
+  color: var(--text-primary);
+  background: rgb(var(--ink) / 0.07);
+}
+.run-telemetry-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .qc-spinner { animation: none; }
   .qc-switch input, .qc-switch input::after, .qc-sources > summary::before, .qc-apply-btn { transition: none; }

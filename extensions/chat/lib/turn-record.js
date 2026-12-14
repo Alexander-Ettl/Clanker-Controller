@@ -112,4 +112,66 @@ function quotaAvailable(quotas, modelOrTask, enabledAgents = null) {
     : typeof quota?.remaining === 'number' && quota.remaining > 0;
 }
 
-module.exports = { recordProviderNotice, recordToolEnd, recordThought, finishThought, capThoughtText, THOUGHT_MAX_CHARS, quotaAvailable };
+/**
+ * Returns active runs sharing the same provider + account so account-wide quota telemetry
+ * explicitly flags concurrent runs and never misattributes account usage to one run.
+ */
+function activeAccountRuns(runs, { agent, accountId = 'default', includeRun = null } = {}) {
+  const targetAgent = String(agent || '').trim();
+  const targetAccount = String(accountId || 'default').trim() || 'default';
+  if (!targetAgent) return includeRun ? [includeRun] : [];
+  const matches = [];
+  const seen = new Set();
+  for (const run of runs || []) {
+    if (!run || seen.has(run)) continue;
+    const isSelf = includeRun && run === includeRun;
+    if (!isSelf && !run.turn && !run.starting) continue;
+    const runAgent = String(run.turnAgent || run.turn?.agentId || run.activeAssistantMessage?.agent || '').trim();
+    const runAccount = String(run.turnAccountId || 'default').trim() || 'default';
+    if (runAgent === targetAgent && runAccount === targetAccount) {
+      seen.add(run);
+      matches.push(run);
+    }
+  }
+  if (includeRun && !seen.has(includeRun)) matches.push(includeRun);
+  return matches;
+}
+
+/** Updates peak concurrent run count across all active runs sharing `(agent, accountId)`. */
+function noteConcurrentAccountRuns(runs, targetRun, { agent, accountId = 'default' } = {}) {
+  const matching = activeAccountRuns(runs, { agent, accountId, includeRun: targetRun });
+  const count = Math.max(1, matching.length);
+  for (const run of matching) {
+    if (run && typeof run === 'object') {
+      run.turnPeakConcurrentRuns = Math.max(Number(run.turnPeakConcurrentRuns) || 1, count);
+    }
+  }
+  return count;
+}
+
+/** Final concurrent run count for `targetRun`: max of peak overlap during the turn and live active peers. */
+function countConcurrentAccountRuns(runs, targetRun, { agent, accountId = 'default' } = {}) {
+  const live = activeAccountRuns(runs, { agent, accountId, includeRun: targetRun }).length;
+  return Math.max(1, Number(targetRun?.turnPeakConcurrentRuns) || 1, live);
+}
+
+/** Attaches persisted per-run telemetry to an assistant reply record. */
+function attachRunTelemetry(reply, telemetry) {
+  if (!reply || !telemetry || typeof telemetry !== 'object') return null;
+  reply.runTelemetry = telemetry;
+  return telemetry;
+}
+
+module.exports = {
+  recordProviderNotice,
+  recordToolEnd,
+  recordThought,
+  finishThought,
+  capThoughtText,
+  THOUGHT_MAX_CHARS,
+  quotaAvailable,
+  activeAccountRuns,
+  noteConcurrentAccountRuns,
+  countConcurrentAccountRuns,
+  attachRunTelemetry,
+};
