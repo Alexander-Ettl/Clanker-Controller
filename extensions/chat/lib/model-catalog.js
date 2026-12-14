@@ -34,11 +34,15 @@ function normalizeModels(entries) {
     // share their upstream id with a native route; keep both addressable.
     const owner = owners.find((provider) => [provider.id, provider.cli].some((prefix) => entry.model === prefix || entry.model.startsWith(`${prefix}-`)));
     const qualify = owner ? owner.id !== entry.agent : routes.get(entry.id).size > 1;
-    const id = qualify && !entry.id.startsWith(`${entry.agent}:`) ? `${entry.agent}:${entry.id}` : entry.id;
-    const label = displayName(entry.label || entry.model);
+    const alreadyQualified = entry.id.startsWith(`${entry.agent}:`) || entry.id.startsWith(`acp:${entry.agent}`);
+    const id = qualify && !alreadyQualified ? `${entry.agent}:${entry.id}` : entry.id;
+    const label = entry.isAcp && typeof entry.label === 'string' && entry.label.trim() ? entry.label.trim() : displayName(entry.label || entry.model);
     const base = label.replace(/\s+(none|minimal|low|medium|high|xhigh|max|ultra)$/i, '');
     const family = base.replace(/^(Claude\s+|(?:GPT|Gemini)\s+[\d.]+\s+)/i, '').split(' ')[0];
-    unique.set(id, { ...entry, ...(entry.vision == null && visionSupported(entry) ? { vision: true } : {}), id, company: owner?.company || entry.company || providers.get(entry.agent).company, label, shortLabel: /^(GPT|Gemini)$/.test(family) ? base : family, ...(/^opus$/i.test(family) ? { brand: 'opus' } : {}), ...(/argon/i.test(entry.model) ? { brand: 'antigravityArgon' } : {}) });
+    const shortLabel = entry.isAcp && typeof entry.shortLabel === 'string' && entry.shortLabel.trim()
+      ? entry.shortLabel.trim()
+      : (/^(GPT|Gemini)$/.test(family) ? base : family);
+    unique.set(id, { ...entry, ...(entry.vision == null && visionSupported(entry) ? { vision: true } : {}), id, company: owner?.company || entry.company || providers.get(entry.agent).company, label, shortLabel, ...(/^opus$/i.test(family) ? { brand: 'opus' } : {}), ...(/argon/i.test(entry.model) ? { brand: 'antigravityArgon' } : {}) });
   }
   const order = providers.ids();
   return [...unique.values()].sort((a, b) => order.indexOf(a.agent) - order.indexOf(b.agent)

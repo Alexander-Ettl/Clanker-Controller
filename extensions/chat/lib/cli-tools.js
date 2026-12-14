@@ -259,14 +259,31 @@ class CliHub {
     setModelCatalog(this.fetched);
 
     // Keep user-configured custom ACP agents directly selectable in the model picker:
-    // drop removed ACP entries, update renamed/edited entries, and auto-favorite newly added ones.
+    // drop removed ACP entries, update renamed/edited entries, and auto-favorite newly discovered ones.
+    // When an agent discovers many models (e.g. OpenCode), auto-favorite its default + up to 4 models
+    // on initial discovery so the picker stays focused while all models remain searchable in Settings > Models.
     const existingFavs = this.store.get();
     const keptFavs = existingFavs.filter((entry) => {
       if (entry.isAcp || String(entry.id || '').startsWith('acp:')) return nextAcpIds.has(entry.id);
       return true;
     }).map((entry) => normalizedAcp.find((m) => m.id === entry.id) || entry);
     const keptIds = new Set(keptFavs.map((entry) => entry.id));
-    const addedFavs = normalizedAcp.filter((entry) => !keptIds.has(entry.id) && !prevAcpIds.has(entry.id));
+    const agentsWithKeptFavs = new Set(keptFavs.filter((e) => e.isAcp).map((e) => e.agent));
+    const addedFavs = [];
+    const byAgent = new Map();
+    for (const entry of normalizedAcp) {
+      if (!byAgent.has(entry.agent)) byAgent.set(entry.agent, []);
+      byAgent.get(entry.agent).push(entry);
+    }
+    for (const [agent, agentModels] of byAgent.entries()) {
+      const freshModels = agentModels.filter((entry) => !keptIds.has(entry.id) && !prevAcpIds.has(entry.id));
+      if (!freshModels.length) continue;
+      if (agentsWithKeptFavs.has(agent)) continue;
+      const defaults = freshModels.filter((m) => m.isDefault);
+      const others = freshModels.filter((m) => !m.isDefault);
+      const picked = [...defaults, ...others].slice(0, 4);
+      addedFavs.push(...picked);
+    }
     const nextFavs = normalizeModels([...keptFavs, ...addedFavs]);
 
     this.store.set(nextFavs);

@@ -32,8 +32,21 @@
       ? providersList
       : [{ id: 'claude', name: 'Claude Code' }, { id: 'codex', name: 'Codex' }, { id: 'gemini', name: 'Antigravity' }];
     window.PROVIDERS = next;
-    window.PROVIDER_IDS = next.map((provider) => provider.id);
-    window.AGENT_NAMES = Object.fromEntries(next.map((provider) => [provider.id, provider.name]));
+    const nextIds = next.map((provider) => provider.id);
+    if (Array.isArray(window.PROVIDER_IDS)) {
+      window.PROVIDER_IDS.splice(0, window.PROVIDER_IDS.length, ...nextIds);
+    } else {
+      window.PROVIDER_IDS = nextIds;
+    }
+    if (!window.AGENT_NAMES || typeof window.AGENT_NAMES !== 'object') {
+      window.AGENT_NAMES = {};
+    }
+    for (const key of Object.keys(window.AGENT_NAMES)) {
+      if (!nextIds.includes(key)) delete window.AGENT_NAMES[key];
+    }
+    for (const provider of next) {
+      window.AGENT_NAMES[provider.id] = provider.name;
+    }
     for (const provider of next) {
       if (provider.id in LOGOS) continue;
       const svg = provider.icon || monogram(provider);

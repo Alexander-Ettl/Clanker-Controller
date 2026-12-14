@@ -426,10 +426,22 @@ const syncAcpProviders = lazyFn(getAcpPresetsMod, 'syncAcpProviders');
 const listAcpAgentsForUi = lazyFn(getAcpPresetsMod, 'listAcpAgentsForUi');
 const normalizeAcpAgentId = lazyFn(getAcpPresetsMod, 'normalizeAcpAgentId');
 const parseArgsString = lazyFn(getAcpPresetsMod, 'parseArgsString');
+const resolveAcpPreset = lazyFn(getAcpPresetsMod, 'resolveAcpPreset');
+const getAcpModelsMod = lazyMod(() => require('./lib/acp-models.js'));
+const discoverAcpAgentModels = lazyFn(getAcpModelsMod, 'discoverAcpAgentModels');
+const getAcpQuotaMod = lazyMod(() => require('./lib/acp-quota.js'));
+const recordAcpUsage = lazyFn(getAcpQuotaMod, 'recordAcpUsage');
+const recordAcpRateLimit = lazyFn(getAcpQuotaMod, 'recordAcpRateLimit');
+const getProviderCatalogMod = lazyMod(() => require('./lib/provider-catalog.js'));
+const buildUnifiedProviderCatalog = lazyFn(getProviderCatalogMod, 'buildUnifiedProviderCatalog');
+const getAcpAuthSpec = lazyFn(getProviderCatalogMod, 'getAcpAuthSpec');
+const buildInstallTerminalCommand = lazyFn(getProviderCatalogMod, 'buildInstallTerminalCommand');
 const getAcpBridgeMod = lazyMod(() => require('./lib/acp-bridge.js'));
 const probeAcpAgent = lazyFn(getAcpBridgeMod, 'probeAcpAgent');
 const getAcpToolsMod = lazyMod(() => require('./lib/acp-tools.js'));
 const formatAcpPlanAsTodo = lazyFn(getAcpToolsMod, 'formatAcpPlanAsTodo');
+const acpDiscoveredModelsByAgent = new Map();
+const acpProbeResultsByAgent = new Map();
 function readAcpAgentsSetting() {
   let raw;
   try { raw = vscode.workspace.getConfiguration('aiChatPanel').get('acpAgents', {}); } catch { return null; }
@@ -1760,8 +1772,8 @@ async function planTurn(run, message, deps) {
       contextReset: droppedContext,
       agent: dispatch.agent,
       user: { role: 'user', text, at: new Date().toISOString(), agent: dispatch.agent, modelId: message.modelId, attachments: Array.isArray(message.attachments) ? message.attachments : [], ...(autoSkill ? { autoSkill } : {}), ...(message.clientTurnId ? { clientTurnId: message.clientTurnId } : {}), ...(message.scheduled ? { scheduled: true } : {}), ...(message.queued ? { queued: true } : {}), ...(message.pipelineBuild ? { pipelineBuild: true } : {}), ...(message.questionAnswer ? { questionAnswer: message.questionAnswer } : {}) },
-      reply: { role: 'assistant', text: '', agent: dispatch.agent, modelId: used?.id, modelLabel: used?.label, roleName: session?.id ? undefined : dispatch.roleName, routing: routingDecision || (dispatch.split ? 'contract-lock' : undefined) },
-      routing: { agentId: dispatch.agent, modelLabel: used?.label, roleName: session?.id ? null : dispatch.roleName, auto, split: dispatch.split },
+      reply: { role: 'assistant', text: '', agent: dispatch.agent, modelId: used?.id, modelLabel: used?.label, ...(used?.harness ? { harness: used.harness } : {}), roleName: session?.id ? undefined : dispatch.roleName, routing: routingDecision || (dispatch.split ? 'contract-lock' : undefined) },
+      routing: { agentId: dispatch.agent, modelLabel: used?.label, ...(used?.harness ? { harness: used.harness } : {}), roleName: session?.id ? null : dispatch.roleName, auto, split: dispatch.split },
       run: { agent: dispatch.agent, prompt, freshPrompt, resume: session?.id || null, groqRouter: deps.routing?.router, contextWindow: used ? windowOf({ ...used, ...deps.routing?.getConfig().models[used.id] }, 0) || undefined : undefined, codexCommand: codexCommand?.name || null, codexCommandArgs: codexCommand?.args || [], attachments: safeAttachmentPaths(deps, message.attachments), model: used?.model, effort: used?.effort, permissionMode: permissionFor(deps.getModelSettings?.(), used, deps.getPermissionMode?.() || 'fullAccess'), planMode: Boolean(message.planMode), ...(message.singleAttempt ? { singleAttempt: true } : {}) },
     },
   };
@@ -3470,7 +3482,13 @@ class ChatRun {
         const spent = spentPoolNotice(event.agent, this.activeAssistantMessage?.modelId || this.chat.modelId);
         if (spent) event.detail = `${spent} (${String(event.detail || '').trim().slice(0, 160)})`;
       }
-      if (LIMIT_RE.test(event.detail || '')) this.limitNotice = event.detail;
+      if (LIMIT_RE.test(event.detail || '')) {
+        this.limitNotice = event.detail;
+        if (providers.get(event.agent)?.isAcp) {
+          recordAcpRateLimit(event.agent, event.detail);
+          republishQuotas();
+        }
+      }
       else {
         this.upstreamFailure = { agent: event.agent, kind: event.kind || 'upstream', retries: Number(event.retries) || 0, detail: String(event.detail || '').trim() };
         // During sustained every-5-min auto-retry probes, update the existing card's countdown instead of stacking duplicate cards overnight.
@@ -3506,8 +3524,13 @@ class ChatRun {
     if (event.type === 'usage' && this.turnAgent === event.agent) {
       // P17-R: saved with the turn. The window sticks across readings that do not repeat it.
       const limit = event.contextWindow || (this.chat.context?.agent === event.agent ? this.chat.context.limit : 0) || 0;
-      this.chat.context = { agent: event.agent, tokens: event.contextTokens, ...(limit ? { limit, model: this.turnModel } : {}) };
+      const cost = event.cost && typeof event.cost === 'object' ? event.cost : (this.chat.context?.agent === event.agent ? this.chat.context.cost : undefined);
+      this.chat.context = { agent: event.agent, tokens: event.contextTokens, ...(limit ? { limit, model: this.turnModel } : {}), ...(cost ? { cost } : {}) };
       if (limit) event.contextWindow = limit;
+      if (providers.get(event.agent)?.isAcp) {
+        recordAcpUsage(event.agent, event, { sessionId: this.chat.sessions?.[event.agent]?.id || null, model: this.turnModel || null });
+        republishQuotas();
+      }
     }
     if (event.type === 'api_key_spend') {
       this.turnPaidKeySpend = event;
@@ -11261,18 +11284,35 @@ class LauncherViewProvider {
       host.panel.webview.postMessage({ type: 'dictionaryChanged' });
     }
   }
-  postAcpAgents(extra = {}) {
-    this.view?.webview.postMessage({
-      type: 'acpAgents',
-      agents: listAcpAgentsForUi(readAcpAgentsSetting()),
-      presets: getAcpPresetsMod().ACP_STARTER_PRESETS,
-      ...extra,
+  buildAcpAgentsPayload(extra = {}) {
+    const rawAcp = readAcpAgentsSetting();
+    const connections = this.deps.cliAccounts?.snapshot?.()?.providers || null;
+    const probeResults = Object.fromEntries(acpProbeResultsByAgent.entries());
+    const catalog = buildUnifiedProviderCatalog({
+      builtins: providers.displayList().filter((p) => !p.isAcp),
+      acpAgents: rawAcp,
+      connections,
+      probeResults,
+      discoveredModels: this.deps.cliHub?.fetched || AVAILABLE_MODELS,
     });
+    return {
+      type: 'acpAgents',
+      agents: listAcpAgentsForUi(rawAcp),
+      presets: getAcpPresetsMod().ACP_STARTER_PRESETS,
+      catalog,
+      providers: providers.displayList(),
+      accentCss: providers.accentCss(),
+      ...extra,
+    };
+  }
+  postAcpAgents(extra = {}) {
+    this.view?.webview.postMessage(this.buildAcpAgentsPayload(extra));
   }
   broadcastAcpAgents(extra = {}) {
-    this.postAcpAgents(extra);
+    const payload = this.buildAcpAgentsPayload(extra);
+    this.view?.webview.postMessage(payload);
     for (const host of this.deps.chatWindowManager?.hosts || []) {
-      if (host.settingsPane && host.settingsPane !== this) host.settingsPane.postAcpAgents(extra);
+      if (host.settingsPane && host.settingsPane !== this) host.settingsPane.view?.webview.postMessage(payload);
     }
   }
   postRemoteGateway(extra = {}) {
@@ -11703,7 +11743,99 @@ class LauncherViewProvider {
       case 'setRailLimit': if (Object.hasOwn(RAIL_LIMIT_DEFAULTS, message.key) && Number.isInteger(message.value) && message.value >= 0) void vscode.workspace.getConfiguration('aiChatPanel').update(message.key, railLimit(message.key, message.value), vscode.ConfigurationTarget.Global); break;
       case 'setChatNames': if (CHAT_NAME_SOURCES.includes(message.value)) void vscode.workspace.getConfiguration('aiChatPanel').update('chatNames', message.value, vscode.ConfigurationTarget.Global); break;
       case 'setAntigravityRing': if (ANTIGRAVITY_RINGS.includes(message.value)) void vscode.workspace.getConfiguration('aiChatPanel').update('antigravityRing', message.value, vscode.ConfigurationTarget.Global); break;
-      case 'requestAcpAgents': this.postAcpAgents(); break;
+      case 'requestAcpAgents':
+      case 'detectAcpProviders':
+      case 'requestUnifiedProviders':
+        this.postAcpAgents();
+        break;
+      case 'quickAddAcpAgent': {
+        const id = normalizeAcpAgentId(message.id);
+        const preset = id ? resolveAcpPreset(id) : null;
+        const command = (typeof message.command === 'string' && message.command.trim()) || preset?.command || '';
+        const args = message.args !== undefined ? parseArgsString(message.args) : (preset?.args ? [...preset.args] : ['acp']);
+        const clean = sanitizeAcpAgentEntry(id, {
+          label: message.label || preset?.label || undefined,
+          command,
+          args,
+          color: message.color || preset?.color || undefined,
+          model: message.model || undefined,
+          mode: message.mode || undefined,
+        });
+        if (!clean) {
+          this.postAcpAgents({ error: 'Unable to add provider: missing command or invalid ID.' });
+          break;
+        }
+        const current = sanitizeAcpAgents(readAcpAgentsSetting());
+        if (current[clean.id]?.env) clean.spec.env = current[clean.id].env;
+        current[clean.id] = clean.spec;
+        const cwd = this.deps.workspaceDir || process.cwd();
+        void Promise.resolve(vscode.workspace.getConfiguration('aiChatPanel').update('acpAgents', current, vscode.ConfigurationTarget.Global))
+          .then(async () => {
+            this.deps.syncAcpAgents?.({ discover: false });
+            const result = await probeAcpAgent({ id: clean.id, command: clean.spec.command, args: clean.spec.args || [], env: clean.spec.env, cwd, timeoutMs: 9000 });
+            acpProbeResultsByAgent.set(clean.id, result);
+            if (result.ok) {
+              const disc = await discoverAcpAgentModels({ id: clean.id, spec: clean.spec, cwd, probeResult: result });
+              if (disc.models.length) acpDiscoveredModelsByAgent.set(clean.id, disc.models);
+              this.deps.syncAcpAgents?.({ discover: false });
+              this.view?.webview.postMessage({ type: 'acpProbeResult', id: clean.id, ...result, discoveredCount: disc.discoveredCount });
+            } else {
+              this.view?.webview.postMessage({ type: 'acpProbeResult', id: clean.id, ...result });
+            }
+            this.broadcastAcpAgents({ savedId: clean.id });
+          })
+          .catch((error) => this.postAcpAgents({ error: error?.message || String(error) }));
+        break;
+      }
+      case 'installAcpAgent': {
+        const id = normalizeAcpAgentId(message.id) || String(message.id || '').trim().toLowerCase();
+        const preset = id ? resolveAcpPreset(id) : null;
+        const plan = buildInstallTerminalCommand({
+          id,
+          name: message.label || preset?.label || id,
+          installCommand: message.installHint || preset?.installHint || '',
+          docsUrl: message.docsUrl || preset?.docsUrl || '',
+        });
+        if (plan.command) {
+          const term = vscode.window.createTerminal({ name: `Install ${preset?.label || id}` });
+          term.show(true);
+          term.sendText(plan.command, true);
+          const sub = vscode.window.onDidCloseTerminal((closed) => {
+            if (closed !== term) return;
+            sub.dispose();
+            this.deps.syncAcpAgents?.({ discover: true });
+            this.broadcastAcpAgents();
+          });
+        } else if (plan.docsUrl) {
+          void vscode.env.openExternal(vscode.Uri.parse(plan.docsUrl));
+        }
+        break;
+      }
+      case 'signInAcpAgent': {
+        const id = normalizeAcpAgentId(message.id) || String(message.id || '').trim().toLowerCase();
+        const configured = sanitizeAcpAgents(readAcpAgentsSetting())[id];
+        const preset = id ? resolveAcpPreset(id) : null;
+        const authSpec = getAcpAuthSpec(id, configured || (preset ? { command: preset.command } : null));
+        if (authSpec?.command) {
+          const term = vscode.window.createTerminal({ name: `Sign in · ${configured?.label || preset?.label || id}` });
+          term.show(true);
+          term.sendText([authSpec.command, ...authSpec.args].join(' '), true);
+          const sub = vscode.window.onDidCloseTerminal((closed) => {
+            if (closed !== term) return;
+            sub.dispose();
+            this.deps.syncAcpAgents?.({ discover: true, forceDiscoverId: id });
+            this.broadcastAcpAgents();
+          });
+        } else if (preset?.docsUrl) {
+          void vscode.env.openExternal(vscode.Uri.parse(preset.docsUrl));
+        }
+        break;
+      }
+      case 'refreshAcpModels': {
+        const targetId = normalizeAcpAgentId(message.id);
+        this.deps.syncAcpAgents?.({ discover: true, forceDiscoverId: targetId || null });
+        break;
+      }
       case 'saveAcpAgent': {
         const clean = sanitizeAcpAgentEntry(message.id, {
           label: message.label,
@@ -11722,12 +11854,14 @@ class LauncherViewProvider {
         const prevId = normalizeAcpAgentId(message.previousId);
         if (prevId && prevId !== clean.id && Object.hasOwn(current, prevId)) {
           delete current[prevId];
+          acpDiscoveredModelsByAgent.delete(prevId);
+          acpProbeResultsByAgent.delete(prevId);
         }
         if (!clean.spec.env && current[clean.id]?.env) clean.spec.env = current[clean.id].env;
         current[clean.id] = clean.spec;
         void Promise.resolve(vscode.workspace.getConfiguration('aiChatPanel').update('acpAgents', current, vscode.ConfigurationTarget.Global))
           .then(() => {
-            this.deps.syncAcpAgents?.();
+            this.deps.syncAcpAgents?.({ discover: true, forceDiscoverId: clean.id });
             this.broadcastAcpAgents({ savedId: clean.id });
           })
           .catch((error) => this.postAcpAgents({ error: error?.message || String(error) }));
@@ -11757,16 +11891,29 @@ class LauncherViewProvider {
         }
         const cwd = this.deps.workspaceDir || process.cwd();
         void probeAcpAgent({ id, command, args, env, cwd, timeoutMs: 9000 })
-          .then((result) => {
-            this.view?.webview.postMessage({ type: 'acpProbeResult', id, ...result });
+          .then(async (result) => {
+            acpProbeResultsByAgent.set(id, result);
+            let discoveredCount = 0;
+            if (result.ok && configured) {
+              try {
+                const disc = await discoverAcpAgentModels({ id, spec: { ...configured, command, args, ...(env ? { env } : {}) }, cwd, probeResult: result });
+                discoveredCount = disc.discoveredCount;
+                if (disc.models.length) {
+                  acpDiscoveredModelsByAgent.set(id, disc.models);
+                  this.deps.syncAcpAgents?.({ discover: false });
+                }
+              } catch { /* best effort */ }
+            }
+            this.view?.webview.postMessage({ type: 'acpProbeResult', id, ...result, discoveredCount });
+            this.broadcastAcpAgents();
           })
           .catch((error) => {
+            const errRes = { ok: false, commandFound: false, error: error?.message || String(error) };
+            acpProbeResultsByAgent.set(id, errRes);
             this.view?.webview.postMessage({
               type: 'acpProbeResult',
               id,
-              ok: false,
-              commandFound: false,
-              error: error?.message || String(error),
+              ...errRes,
             });
           });
         break;
@@ -11777,9 +11924,11 @@ class LauncherViewProvider {
         const current = sanitizeAcpAgents(readAcpAgentsSetting());
         if (Object.hasOwn(current, id)) {
           delete current[id];
+          acpDiscoveredModelsByAgent.delete(id);
+          acpProbeResultsByAgent.delete(id);
           void Promise.resolve(vscode.workspace.getConfiguration('aiChatPanel').update('acpAgents', current, vscode.ConfigurationTarget.Global))
             .then(() => {
-              this.deps.syncAcpAgents?.();
+              this.deps.syncAcpAgents?.({ discover: false });
               this.broadcastAcpAgents({ deletedId: id });
             })
             .catch((error) => this.postAcpAgents({ error: error?.message || String(error) }));
@@ -13930,19 +14079,28 @@ function activate(context) {
       if (message.type === 'modelCatalog') { sessionManager.refreshCommands?.(agentList()); publishAgentModels(); }
     },
   });
-  syncAcpAgentsState = () => {
+  syncAcpAgentsState = ({ discover = true, forceDiscoverId = null } = {}) => {
     const rawAcp = readAcpAgentsSetting();
-    const { models } = syncAcpProviders(rawAcp, providers);
+    const discoveredRecord = Object.fromEntries(acpDiscoveredModelsByAgent.entries());
+    const { agents, customIds, models } = syncAcpProviders(rawAcp, providers, discoveredRecord);
     for (const run of chatWindowManager?.runs?.values() || []) {
       if (run.streamEngine && 'acpAgents' in run.streamEngine) {
         run.streamEngine.acpAgents = rawAcp ? { ...rawAcp } : null;
       }
     }
     cliHub.syncAcpModels(models);
+    const catalog = buildUnifiedProviderCatalog({
+      builtins: providers.displayList().filter((p) => !p.isAcp),
+      acpAgents: rawAcp,
+      connections: cliAccounts.snapshot()?.providers || null,
+      probeResults: Object.fromEntries(acpProbeResultsByAgent.entries()),
+      discoveredModels: cliHub.fetched,
+    });
     const payload = {
       type: 'acpAgents',
       agents: listAcpAgentsForUi(rawAcp),
       presets: getAcpPresetsMod().ACP_STARTER_PRESETS,
+      catalog,
       providers: providers.displayList(),
       accentCss: providers.accentCss(),
     };
@@ -13950,10 +14108,31 @@ function activate(context) {
     for (const host of chatWindowManager?.hosts || []) {
       void host.panel.webview.postMessage(payload);
     }
+    republishQuotas();
+    if (discover && customIds.length) {
+      const targets = forceDiscoverId ? customIds.filter((id) => id === forceDiscoverId) : customIds;
+      void Promise.all(targets.map(async (id) => {
+        const spec = agents[id];
+        if (!spec) return false;
+        try {
+          const disc = await discoverAcpAgentModels({ id, spec, cwd: workspaceDir });
+          if (disc.models.length) {
+            acpDiscoveredModelsByAgent.set(id, disc.models);
+            return true;
+          }
+        } catch { /* best effort */ }
+        return false;
+      })).then((changed) => {
+        if (changed.some(Boolean)) syncAcpAgentsState({ discover: false });
+      });
+    }
   };
   if (launcher?.deps) launcher.deps.syncAcpAgents = syncAcpAgentsState;
   if (chatWindowManager?.launcherDeps) chatWindowManager.launcherDeps.syncAcpAgents = syncAcpAgentsState;
-  if (initialAcpSync.models.length) cliHub.syncAcpModels(initialAcpSync.models);
+  if (initialAcpSync.models.length) {
+    cliHub.syncAcpModels(initialAcpSync.models);
+    syncAcpAgentsState({ discover: true });
+  }
   publishAgentModels();
   const agentFaultTimer = setInterval(publishAgentModels, 10 * 60 * 1000); // keeps the sign-in state `clanker-agent start` trusts fresh
   agentFaultTimer.unref?.();

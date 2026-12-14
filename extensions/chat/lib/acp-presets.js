@@ -219,6 +219,9 @@ function acpModelEntry(id, spec) {
     model: modelId,
     label,
     company: preset?.vendor || 'ACP',
+    harness: label,
+    harnessId: id,
+    hint: `ACP · ${label}`,
     isDefault: true,
     isAcp: true,
     acpCommand: spec.command,
@@ -265,7 +268,16 @@ function buildAcpProviderDescriptor(id, spec) {
       },
     },
     latestVersion: async () => null,
-    discoverModels: async () => [acpModelEntry(id, spec)],
+    discoverModels: async () => {
+      try {
+        const { discoverAcpAgentModels } = require('./acp-models.js');
+        const res = await discoverAcpAgentModels({ id, spec });
+        if (Array.isArray(res?.models) && res.models.length) return res.models;
+      } catch {
+        // Fall back to default single ACP entry
+      }
+      return [acpModelEntry(id, spec)];
+    },
   };
 }
 
@@ -277,8 +289,9 @@ function buildAcpProviderDescriptor(id, spec) {
  *
  * @param {Record<string, AcpAgentSpec> | null | undefined} acpAgents
  * @param {{ all: () => Array<{ id: string, isAcp?: boolean }>, register: (p: any) => any, unregister: (id: string) => boolean }} providersMod
+ * @param {Record<string, ReadonlyArray<Record<string, any>>> | null} [discoveredByAgent]
  */
-function syncAcpProviders(acpAgents, providersMod) {
+function syncAcpProviders(acpAgents, providersMod, discoveredByAgent = null) {
   const clean = sanitizeAcpAgents(acpAgents);
   const customIds = Object.keys(clean).filter((id) => !BUILTIN_PROVIDER_IDS.has(id));
   const wanted = new Set(customIds);
@@ -289,12 +302,15 @@ function syncAcpProviders(acpAgents, providersMod) {
     }
   }
 
-  /** @type {Array<ReturnType<typeof acpModelEntry>>} */
+  /** @type {Array<Record<string, any>>} */
   const models = [];
   for (const id of customIds) {
     const spec = clean[id];
     providersMod.register(buildAcpProviderDescriptor(id, spec));
-    models.push(acpModelEntry(id, spec));
+    const discovered = discoveredByAgent && Array.isArray(discoveredByAgent[id]) && discoveredByAgent[id].length
+      ? discoveredByAgent[id]
+      : [acpModelEntry(id, spec)];
+    models.push(...discovered);
   }
 
   return { agents: clean, customIds, models };
@@ -309,7 +325,8 @@ function listAcpAgentsForUi(acpAgents) {
   return Object.entries(clean).map(([id, spec]) => {
     const preset = resolveAcpPreset(id);
     const presetColor = preset?.color && ACP_COLOR_RE.test(preset.color) ? preset.color : DEFAULT_ACP_COLOR;
-    const resolvedPath = resolveCommandPath(spec.command) || '';
+    const resolved = resolveCommandPath(spec.command, spec.env || null);
+    const resolvedPath = resolved?.resolvedPath || '';
     return {
       id,
       label: spec.label || preset?.label || defaultAcpLabel(id),
@@ -321,7 +338,7 @@ function listAcpAgentsForUi(acpAgents) {
       mode: spec.mode || '',
       color: spec.color || presetColor,
       icon: resolveAcpIcon(id, spec.command),
-      installed: Boolean(resolvedPath),
+      installed: Boolean(resolved?.found),
       resolvedPath,
       installHint: preset?.installHint || '',
       docsUrl: preset?.docsUrl || '',

@@ -157,6 +157,53 @@ function shapeQuotas(raw) {
   const copilot = windowOf(quotas.copilot, 'month', scopedKey('copilot', accountId('copilot')));
   const antigravityClaudeGpt = windowOf(quotas.antigravityClaudeGpt, quotas.antigravityClaudeGpt?.windowMinutes === 10080 ? '7d' : '5h', agyKey('antigravityClaudeGpt', account));
   const antigravityArgon = windowOf(quotas.antigravityArgon, quotas.antigravityArgon?.windowMinutes === 10080 ? '7d' : '5h');
+  const RESERVED_QUOTA_KEYS = new Set([
+    'claude', 'claudeWeekly', 'claudeOpus', 'opus', 'codex', 'gemini', 'copilot',
+    'antigravityClaudeGpt', 'antigravityArgon', 'antigravityAccount', 'resetCredits', 'acp',
+  ]);
+  const shapedAcp = {};
+  if (raw?.acp && typeof raw.acp === 'object') {
+    for (const [agentId, entry] of Object.entries(raw.acp)) {
+      if (!agentId || !entry || typeof entry !== 'object') continue;
+      if (entry.available && typeof entry.remaining === 'number') {
+        const win = windowOf(entry, entry.windowLabel || '5h');
+        shapedAcp[agentId] = {
+          ...(win || {}),
+          agent: agentId,
+          isAcp: true,
+          available: true,
+          reason: null,
+          plan: entry.plan || null,
+          source: entry.source || null,
+          context: entry.context || null,
+          sessionCost: entry.sessionCost || null,
+          rateLimited: Boolean(entry.rateLimited),
+          rateLimitDetail: entry.rateLimitDetail || null,
+          rateLimitResetsAt: entry.rateLimitResetsAt ?? null,
+        };
+      } else {
+        shapedAcp[agentId] = {
+          agent: agentId,
+          isAcp: true,
+          available: false,
+          reason: entry.reason || 'Quota not reported by provider',
+          remaining: null,
+          used: null,
+          resetsAt: null,
+          windowMinutes: null,
+          windowLabel: null,
+          context: entry.context || null,
+          sessionCost: entry.sessionCost || null,
+          rateLimited: Boolean(entry.rateLimited),
+          rateLimitDetail: entry.rateLimitDetail || null,
+          rateLimitResetsAt: entry.rateLimitResetsAt ?? null,
+        };
+      }
+    }
+  }
+  const acpTopLevel = Object.fromEntries(
+    Object.entries(shapedAcp).filter(([agentId]) => !RESERVED_QUOTA_KEYS.has(agentId))
+  );
   return {
     claude: withUsageLimit('claude', claude && { ...claude, secondary: claudeWeekly }),
     claudeWeekly,
@@ -167,6 +214,8 @@ function shapeQuotas(raw) {
     copilot: withUsageLimit('copilot', copilot),
     antigravityClaudeGpt: withAntigravityLimit('antigravityClaudeGpt', antigravityClaudeGpt, windowOf(quotas.antigravityClaudeGpt?.secondary, '7d')),
     antigravityArgon: withAntigravityLimit('antigravityArgon', antigravityArgon, windowOf(quotas.antigravityArgon?.secondary, '7d')),
+    ...acpTopLevel,
+    ...(Object.keys(shapedAcp).length ? { acp: shapedAcp } : {}),
     // Google refuses the quota summary of an unverified account: only the Gemini limit can be read, so the rings say why the rest is blank.
     antigravityAccount: { id: account, label: accountLabel(), needsVerify: require('./antigravity-quota.js').isBlocked(account) },
     ...(raw?.resetCredits ? { resetCredits: raw.resetCredits } : {}),

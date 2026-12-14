@@ -260,6 +260,13 @@
       <p class="cs-note">2 of 4 · Accounts</p>
       <div class="cs-setup-hero"><h2>Which assistant do you use?</h2><p>Connect an account you already use. One is enough to start.</p></div>
       <div class="cs-setup-providers" data-role="setupProviders"></div>
+      <div class="cs-setup-acp" data-role="setupAcpSection">
+        <div class="cs-setup-acp-head">
+          <span class="cs-title">Or connect an ACP v1 agent</span>
+          <label class="cs-model-search cs-setup-acp-search">${ICON.search}<input data-role="setupAcpSearch" type="search" placeholder="Search OpenCode, Goose, Kimi, 30+ ACP…" aria-label="Search ACP providers" autocomplete="off" spellcheck="false"></label>
+        </div>
+        <div class="cs-up-list" data-role="setupAcpList"></div>
+      </div>
       <div class="cs-setup-tools"><p class="cs-note cs-setup-note" role="status" data-role="setupProgress">Choose a provider to get started.</p><button class="cs-btn is-quiet" data-role="checkConnections" type="button">${ICON.refresh}<span>Check connections</span></button></div>
       <details class="cs-guide-details" data-role="setupExtras">
         <summary>More setup options</summary>
@@ -387,6 +394,7 @@
       heading.tabIndex = -1;
       heading.focus({ preventScroll: true });
       if (step === 'setupOptions' || step === 'setupStyle') vscode.postMessage({ type: 'requestFleet' });
+      if (step === 'setupConnections') vscode.postMessage({ type: 'requestAcpAgents' });
     }
     $('setupConnectionsBack').addEventListener('click', () => showStep('setupStyle'));
     $('setupContinue').addEventListener('click', () => showStep('setupModels'));
@@ -399,6 +407,101 @@
       // Switching one off in step 4 is the user's call: a later trip back to Custom must not touch it again.
       $(key).addEventListener('click', () => { appliedByRecommended.delete(key); renderMode(); });
     }
+    let setupLastSnapshot = null;
+    let setupAcpCatalog = [];
+    let setupAcpQuery = '';
+    const setupAcpProbes = new Map();
+    const renderSetupAcp = () => {
+      const listEl = $('setupAcpList');
+      if (!listEl) return;
+      const q = setupAcpQuery.trim().toLowerCase();
+      const acpItems = setupAcpCatalog.filter((entry) => entry.kind === 'acp' && entry.id !== 'custom-acp');
+      const matched = q
+        ? acpItems.filter((e) => `${e.name} ${e.id} ${e.vendor || ''} ${e.command || ''} ${e.description || ''} ${(e.tags || []).join(' ')}`.toLowerCase().includes(q))
+        : acpItems.filter((e) => e.configured || e.flagship || e.installed || ['opencode', 'goose', 'kimi', 'cline'].includes(e.id)).slice(0, 5);
+      if (!matched.length) {
+        const empty = document.createElement('p');
+        empty.className = 'cs-note';
+        empty.textContent = q ? `No providers match "${setupAcpQuery.trim()}".` : 'Search above to find OpenCode or 30+ ACP v1 agents.';
+        listEl.replaceChildren(empty);
+        return;
+      }
+      listEl.replaceChildren(...matched.map((entry) => {
+        const probe = setupAcpProbes.get(entry.id);
+        const verified = Boolean(probe?.ok || entry.verified);
+        const row = document.createElement('div');
+        row.className = 'cs-up-row';
+        row.dataset.providerId = entry.id;
+        row.innerHTML = `<span class="cs-up-logo" style="--acp-accent:${entry.color || '#14b8a6'}">${entry.icon || ICON.plug}</span><div class="cs-up-main"><div class="cs-up-top"><span class="cs-up-name"></span>${entry.flagship ? '<span class="cs-up-badge is-flagship">Recommended</span>' : ''}<span class="cs-up-tag"></span></div><div class="cs-up-desc"></div></div><div class="cs-actions"></div>`;
+        row.querySelector('.cs-up-name').textContent = entry.name;
+        const tag = row.querySelector('.cs-up-tag');
+        if (probe?.testing) { tag.textContent = 'Verifying…'; tag.classList.add('is-testing'); }
+        else if (verified) { tag.textContent = entry.modelCount ? `Connected · ${entry.modelCount} models` : 'Connected'; tag.classList.add('is-ok'); }
+        else if (probe && probe.ok === false) { tag.textContent = 'Verify failed'; tag.classList.add('is-err'); }
+        else if (entry.configured) { tag.textContent = entry.installed ? 'Added' : 'Not installed'; tag.classList.toggle('is-installed', entry.installed); }
+        else if (entry.installed) { tag.textContent = 'Installed'; tag.classList.add('is-installed'); }
+        else { tag.textContent = 'Not installed'; tag.classList.add('is-missing'); }
+        row.querySelector('.cs-up-desc').textContent = entry.description || '';
+        const acts = row.querySelector('.cs-actions');
+        if (!entry.installed) {
+          const instBtn = document.createElement('button');
+          instBtn.type = 'button'; instBtn.className = 'cs-btn is-small';
+          instBtn.textContent = 'Install';
+          instBtn.addEventListener('click', () => vscode.postMessage({ type: 'installAcpAgent', id: entry.id, label: entry.name, installHint: entry.installHint, docsUrl: entry.docsUrl }));
+          const detBtn = document.createElement('button');
+          detBtn.type = 'button'; detBtn.className = 'cs-btn is-small is-quiet';
+          detBtn.textContent = 'Detect';
+          detBtn.addEventListener('click', () => vscode.postMessage({ type: 'detectAcpProviders' }));
+          acts.append(instBtn, detBtn);
+        } else if (!entry.configured) {
+          const addBtn = document.createElement('button');
+          addBtn.type = 'button'; addBtn.className = 'cs-btn is-small is-primary';
+          addBtn.textContent = 'Add & verify';
+          addBtn.addEventListener('click', () => {
+            setupAcpProbes.set(entry.id, { testing: true });
+            renderSetupAcp();
+            vscode.postMessage({ type: 'quickAddAcpAgent', id: entry.id, label: entry.name, command: entry.command, args: entry.args, color: entry.color });
+          });
+          acts.append(addBtn);
+        } else {
+          if (entry.authCommand?.length) {
+            const signBtn = document.createElement('button');
+            signBtn.type = 'button'; signBtn.className = 'cs-btn is-small is-quiet';
+            signBtn.textContent = 'Sign in';
+            signBtn.addEventListener('click', () => vscode.postMessage({ type: 'signInAcpAgent', id: entry.id }));
+            acts.append(signBtn);
+          }
+          const verBtn = document.createElement('button');
+          verBtn.type = 'button'; verBtn.className = 'cs-btn is-small';
+          verBtn.textContent = probe?.testing ? 'Verifying…' : 'Verify';
+          verBtn.disabled = Boolean(probe?.testing);
+          verBtn.addEventListener('click', () => {
+            setupAcpProbes.set(entry.id, { testing: true });
+            renderSetupAcp();
+            vscode.postMessage({ type: 'testAcpAgent', id: entry.id, command: entry.command, args: entry.args });
+          });
+          acts.append(verBtn);
+        }
+        return row;
+      }));
+    };
+    const syncSetupReady = () => {
+      const snapshot = setupLastSnapshot || { providers: {}, checking: false };
+      const providers = snapshot.providers || {};
+      const readyBuiltin = PROVIDERS.filter(agent => providers[agent]?.enabled && connectionDetails(providers[agent]).ready).length;
+      const readyAcp = setupAcpCatalog.filter(entry => entry.kind === 'acp' && entry.configured && (entry.installed || entry.verified || setupAcpProbes.get(entry.id)?.ok)).length;
+      const ready = readyBuiltin + readyAcp;
+      const total = PROVIDERS.length + setupAcpCatalog.filter(e => e.kind === 'acp' && e.configured).length;
+      $('setupContinue').disabled = ready === 0 || Boolean(snapshot.checking);
+      $('connectAll').disabled = readyBuiltin === PROVIDERS.length || Boolean(snapshot.checking);
+      $('checkConnections').disabled = Boolean(snapshot.checking);
+      $('checkConnections').querySelector('span').textContent = snapshot.checking ? 'Checking…' : 'Check connections';
+      $('setupProgress').textContent = snapshot.checking ? 'Checking your connections…' : ready ? `${ready} of ${total} assistants ready` : 'After signing in or verifying an agent, check your connection.';
+    };
+    $('setupAcpSearch')?.addEventListener('input', (event) => {
+      setupAcpQuery = event.target.value || '';
+      renderSetupAcp();
+    });
     renderMode();
     return {
       show: showExample,
@@ -409,15 +512,29 @@
         }
         renderMode();
       },
+      acpAgents(payload = {}) {
+        if (Array.isArray(payload.catalog)) {
+          setupAcpCatalog = payload.catalog;
+        } else if (Array.isArray(payload.presets)) {
+          const byId = new Map((payload.agents || []).map((a) => [a.id, a]));
+          setupAcpCatalog = payload.presets.map((p) => {
+            const cfg = byId.get(p.id);
+            return { ...p, kind: 'acp', name: cfg?.label || p.label, flagship: p.id === 'opencode', configured: Boolean(cfg), installed: Boolean(cfg?.installed), verified: false, modelCount: 0, authCommand: p.id === 'opencode' ? ['auth', 'login'] : null };
+          });
+        }
+        renderSetupAcp();
+        syncSetupReady();
+      },
+      acpProbeResult(payload = {}) {
+        const id = String(payload.id || '').trim().toLowerCase();
+        if (id) setupAcpProbes.set(id, { testing: false, ...payload });
+        renderSetupAcp();
+        syncSetupReady();
+      },
       update(snapshot) {
+        setupLastSnapshot = snapshot;
         const providers = snapshot.providers || {};
-        const total = PROVIDERS.length;
-        const ready = PROVIDERS.filter(agent => providers[agent]?.enabled && connectionDetails(providers[agent]).ready).length;
-        $('setupContinue').disabled = ready === 0 || snapshot.checking;
-        $('connectAll').disabled = ready === total || snapshot.checking;
-        $('checkConnections').disabled = snapshot.checking;
-        $('checkConnections').querySelector('span').textContent = snapshot.checking ? 'Checking…' : 'Check connections';
-        $('setupProgress').textContent = snapshot.checking ? 'Checking your connections…' : ready ? `${ready} of ${total} assistants ready` : 'After signing in, check your connection.';
+        syncSetupReady();
         $('setupProviders').replaceChildren(...PROVIDERS.map(agent => {
           const connection = providers[agent] || {};
           const details = connectionDetails(connection);
@@ -2294,7 +2411,54 @@
         <option value="openai/gpt-oss-20b">GPT-OSS 20B</option>
       </select>`);
     apiGroup.append(localCard, apiProviders, hostedModel);
-    accountsSlot.append($('providers'), apiGroup, $('accountsUpdatesGrp'), body.querySelector('.cs-footer'));
+    const unifiedProvidersGroup = el('div', 'cs-grp cs-unified-providers', `
+      <div class="cs-grp-head">
+        <span class="cs-grp-title">Add &amp; manage providers</span>
+        <div class="cs-actions">
+          <button class="cs-btn is-small is-quiet" data-role="unifiedDetectBtn" type="button">${ICON.refresh}<span>Re-detect</span></button>
+        </div>
+      </div>
+      <section class="cs-card cs-up-card" data-role="unifiedProvidersCard">
+        <div class="cs-up-toolbar">
+          <label class="cs-model-search cs-up-search">${ICON.search}<input data-role="unifiedProviderSearch" type="search" placeholder="Search providers (OpenCode, Goose, Kimi, Cline, 30+ ACP)…" aria-label="Search providers" autocomplete="off" spellcheck="false"></label>
+          <div class="cs-up-filters" role="group" aria-label="Filter providers" data-role="unifiedProviderFilters">
+            <button class="cs-skill-chip" type="button" data-up-filter="all" aria-pressed="true">All</button>
+            <button class="cs-skill-chip" type="button" data-up-filter="configured" aria-pressed="false">Configured</button>
+            <button class="cs-skill-chip" type="button" data-up-filter="installed" aria-pressed="false">Installed</button>
+            <button class="cs-skill-chip" type="button" data-up-filter="acp" aria-pressed="false">ACP</button>
+          </div>
+        </div>
+        <div class="cs-up-list" data-role="unifiedProviderList"></div>
+        <div class="cs-up-more-row" data-role="unifiedMoreRow" hidden>
+          <button class="cs-btn is-small is-quiet" data-role="unifiedShowAllBtn" type="button">Show all providers</button>
+        </div>
+        <details class="cs-up-advanced" data-role="acpAdvancedDetails">
+          <summary>Advanced · Custom ACP transport, command &amp; args</summary>
+          <div class="cs-up-adv-body">
+            <p class="cs-note">Existing <code>aiChatPanel.acpAgents</code> entries are preserved automatically. Edit any transport command, flags, default model, or mode here.</p>
+            <form class="cs-acp-form cs-up-adv-form" data-role="unifiedAcpAdvForm">
+              <div class="cs-acp-grid">
+                <label class="cs-acp-field"><span>Agent ID</span><input class="cs-field" data-role="upAdvId" type="text" placeholder="opencode" autocomplete="off" spellcheck="false" required></label>
+                <label class="cs-acp-field"><span>Display name</span><input class="cs-field" data-role="upAdvLabel" type="text" placeholder="OpenCode" autocomplete="off" spellcheck="false"></label>
+                <label class="cs-acp-field"><span>Command</span><input class="cs-field" data-role="upAdvCmd" type="text" placeholder="opencode" autocomplete="off" spellcheck="false" required></label>
+                <label class="cs-acp-field"><span>Arguments</span><input class="cs-field" data-role="upAdvArgs" type="text" placeholder="acp" autocomplete="off" spellcheck="false"></label>
+                <label class="cs-acp-field"><span>Model <em class="cs-acp-opt">(optional)</em></span><input class="cs-field" data-role="upAdvModel" type="text" placeholder="Auto-discovered when empty" autocomplete="off" spellcheck="false"></label>
+                <label class="cs-acp-field"><span>Mode <em class="cs-acp-opt">(optional)</em></span><input class="cs-field" data-role="upAdvMode" type="text" placeholder="e.g. code" autocomplete="off" spellcheck="false"></label>
+              </div>
+              <div class="cs-acp-form-foot">
+                <span class="cs-status cs-acp-status" data-role="upAdvStatus" role="status"></span>
+                <div class="cs-actions">
+                  <button class="cs-btn is-quiet is-small" data-role="upAdvTestBtn" type="button">Verify</button>
+                  <button class="cs-btn is-primary is-small" data-role="upAdvSaveBtn" type="submit">${ICON.check}<span>Save provider</span></button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </details>
+      </section>
+    `);
+    unifiedProvidersGroup.dataset.role = 'unifiedProvidersGroup';
+    accountsSlot.append($('providers'), unifiedProvidersGroup, apiGroup, $('accountsUpdatesGrp'), body.querySelector('.cs-footer'));
     const apiHome = document.createComment('text and speech models');
     apiGroup.before(apiHome);
     const inModelSetup = () => apiGroup.parentElement?.dataset.role === 'setupAuxiliaryModels';
@@ -2727,7 +2891,7 @@
       }
       if (activeTab?.scrollIntoView) requestAnimationFrame(() => activeTab.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
       if ((target === 'accounts' || target === 'models') && !modelsRequested) { modelsRequested = true; vscode.postMessage({ type: 'refreshModels' }); }
-      if (target === 'models') vscode.postMessage({ type: 'requestAcpAgents' });
+      if (target === 'models' || target === 'accounts') vscode.postMessage({ type: 'requestAcpAgents' });
       if (target === 'accounts') vscode.postMessage({ type: 'requestCliConnections' });
       if (target === 'safety') {
         vscode.postMessage({ type: 'secureRecipientsList' });
@@ -3969,24 +4133,40 @@
 
     let company = 'all';
     let availableSignature = '';
-    // Group models by the CLI that serves them, including cross-provider models.
-    $('companyFilters').replaceChildren(...[{ id: 'all', label: 'All' }, ...REGISTRY.map((provider) => ({ id: provider.id, label: provider.id === 'gemini' ? 'Antigravity CLI' : provider.name }))].map(({ id, label }) => {
-      const button = document.createElement('button');
-      button.type = 'button'; button.className = 'cs-company'; button.dataset.company = id;
-      if (id !== 'all') button.dataset.agent = id;
-      button.innerHTML = `${id === 'all' ? '' : LOGO[id]}<span></span>`;
-      button.querySelector('span').textContent = label;
-      button.setAttribute('aria-pressed', String(id === 'all'));
-      return button;
-    }));
-    const companyPills = body.querySelectorAll('.cs-company');
+    const allProviderList = () => {
+      const base = [...REGISTRY];
+      const seen = new Set(base.map((p) => p.id));
+      for (const p of window.PROVIDERS || []) {
+        if (p?.id && !seen.has(p.id)) { seen.add(p.id); base.push(p); }
+      }
+      for (const entry of status.fetched || []) {
+        if (entry?.agent && !seen.has(entry.agent)) {
+          seen.add(entry.agent);
+          base.push({ id: entry.agent, name: entry.harness || window.AGENT_NAMES?.[entry.agent] || entry.agent, isAcp: Boolean(entry.isAcp) });
+        }
+      }
+      return base;
+    };
+    const renderCompanyFilters = () => {
+      const list = allProviderList();
+      $('companyFilters').replaceChildren(...[{ id: 'all', label: 'All' }, ...list.map((provider) => ({ id: provider.id, label: provider.id === 'gemini' ? 'Antigravity CLI' : provider.name }))].map(({ id, label }) => {
+        const button = document.createElement('button');
+        button.type = 'button'; button.className = 'cs-company'; button.dataset.company = id;
+        if (id !== 'all') button.dataset.agent = id;
+        button.innerHTML = `${id === 'all' ? '' : LOGO[id]}<span></span>`;
+        button.querySelector('span').textContent = label;
+        button.setAttribute('aria-pressed', String(id === company));
+        button.addEventListener('click', () => {
+          company = id;
+          $('companyFilters').querySelectorAll('.cs-company').forEach((btn) => btn.setAttribute('aria-pressed', String(btn.dataset.company === company)));
+          renderAvailable();
+          $('modelList').scrollTop = 0;
+        });
+        return button;
+      }));
+    };
+    renderCompanyFilters();
     $('modelSearch').addEventListener('input', () => { renderAvailable(); $('modelList').scrollTop = 0; });
-    companyPills.forEach((pill) => pill.addEventListener('click', () => {
-      company = pill.dataset.company;
-      companyPills.forEach((button) => button.setAttribute('aria-pressed', String(button === pill)));
-      renderAvailable();
-      $('modelList').scrollTop = 0;
-    }));
 
     // Keep existing rows on favorite updates: scroll, focus and the heart's motion survive host replies.
     // A provider's group heading in the model lists: its logo in its colour, its name, and how many models follow.
@@ -3995,28 +4175,30 @@
       head.className = 'cs-model-head';
       head.dataset.agent = agent;
       head.innerHTML = `<span class="cs-head-icon">${LOGO[agent]}</span><span class="cs-head-name"></span><span class="cs-head-count"></span>`;
-      head.querySelector('.cs-head-name').textContent = names[agent] || agent;
+      head.querySelector('.cs-head-name').textContent = window.AGENT_NAMES?.[agent] || names[agent] || agent;
       head.querySelector('.cs-head-count').textContent = count;
       return head;
     }
 
     function renderAvailable() {
+      renderCompanyFilters();
       const starred = new Set(status.favorites);
       setTabMeta('tabMetaModels', starred.size ? `${starred.size} fav${starred.size === 1 ? '' : 's'}` : '');
       const all = status.fetched;
       const query = $('modelSearch').value.trim().toLowerCase();
       const visible = all.filter((entry) => (company === 'all' || entry.agent === company)
-        && `${entry.label} ${entry.model} ${entry.effort || ''}`.toLowerCase().includes(query));
+        && `${entry.label} ${entry.model} ${entry.effort || ''} ${entry.harness || ''} ${entry.company || ''}`.toLowerCase().includes(query));
       const list = $('modelList');
       const errors = status.modelErrors || {};
-      const signature = JSON.stringify([visible, errors, company]);
+      const providerIds = allProviderList().map((p) => p.id);
+      const signature = JSON.stringify([visible, errors, company, providerIds]);
       $('modelCount').textContent = `${visible.length} of ${all.length} models`;
       $('refreshModels').disabled = status.modelsBusy;
       $('availableDesc').textContent = status.modelsBusy ? 'Asking the installed CLIs…' : all.length ? 'Favorite a model to add it to the chat\'s model picker.' : 'No model list yet. Refresh to ask the CLIs.';
       if (signature !== availableSignature) {
         availableSignature = signature;
         const scrollTop = list.scrollTop;
-        list.replaceChildren(...PROVIDERS.flatMap((agent) => {
+        list.replaceChildren(...providerIds.flatMap((agent) => {
           const entries = visible.filter((entry) => entry.agent === agent);
           if (errors[agent] && (company === 'all' || company === agent)) {
             const note = document.createElement('p');
@@ -4032,7 +4214,13 @@
             const label = document.createElement('span');
             label.className = 'cs-model-label';
             label.textContent = entry.label;
-            label.title = entry.model + (entry.effort ? ` · ${entry.effort}` : '');
+            label.title = [entry.model, entry.effort, entry.harness ? `via ${entry.harness}` : ''].filter(Boolean).join(' · ');
+            if (entry.isAcp && entry.harness && entry.harness.toLowerCase() !== String(entry.label || '').toLowerCase()) {
+              const sub = document.createElement('span');
+              sub.className = 'cs-model-harness';
+              sub.textContent = `via ${entry.harness}`;
+              label.append(sub);
+            }
             const heart = document.createElement('button');
             heart.type = 'button';
             heart.className = 'cs-heart';
@@ -4427,15 +4615,417 @@
       );
     }
 
+    // --- Unified Searchable Provider Catalog (Settings > Accounts, ACP-02..04) ---
+    let unifiedCatalogState = [];
+    let unifiedQuery = '';
+    let unifiedFilter = 'all';
+    let unifiedShowAll = false;
+    let latestQuotas = {};
+
+    function fallbackUnifiedCatalog() {
+      const configuredMap = new Map(acpAgentsState.map((a) => [a.id, a]));
+      const modelCounts = new Map();
+      for (const m of status.fetched || []) {
+        if (m?.agent) modelCounts.set(m.agent, (modelCounts.get(m.agent) || 0) + 1);
+      }
+      const builtins = REGISTRY.filter((p) => !p.isAcp).map((p) => {
+        const conn = connections?.providers?.[p.id] || {};
+        return {
+          id: p.id,
+          kind: 'builtin',
+          name: p.accountName || p.name,
+          vendor: p.company || '',
+          description: `Built-in ${p.company || ''} CLI (${p.cli || p.id})`.trim(),
+          tags: ['built-in', 'cli', p.id, (p.company || '').toLowerCase()],
+          featured: true,
+          flagship: true,
+          icon: window.AGENT_ICONS?.[p.id] || '',
+          color: p.color || '#14b8a6',
+          command: p.cli || p.id,
+          args: [],
+          configured: Boolean(conn.enabled),
+          installed: Boolean(conn.installed),
+          verified: Boolean(conn.enabled && ['connected', 'ready'].includes(conn.auth)),
+          modelCount: modelCounts.get(p.id) || 0,
+        };
+      });
+      const acpList = acpPresetsState.filter((p) => p.id !== 'custom-acp').map((p) => {
+        const cfg = configuredMap.get(p.id);
+        return {
+          id: p.id,
+          kind: 'acp',
+          name: cfg?.label || p.label,
+          vendor: p.vendor || 'ACP',
+          description: p.description || 'ACP v1 stdio coding agent',
+          tags: ['acp', p.id, (p.vendor || '').toLowerCase(), (p.command || '').toLowerCase()],
+          featured: Boolean(p.featured || cfg),
+          flagship: p.id === 'opencode',
+          icon: cfg?.icon || p.icon || '',
+          color: cfg?.color || p.color || '#14b8a6',
+          command: cfg?.command || p.command || '',
+          args: cfg?.args || p.args || [],
+          argsText: cfg?.argsText || (p.args || []).join(' '),
+          installHint: cfg?.installHint || p.installHint || '',
+          docsUrl: cfg?.docsUrl || p.docsUrl || '',
+          authCommand: p.id === 'opencode' ? ['auth', 'login'] : null,
+          configured: Boolean(cfg),
+          installed: Boolean(cfg?.installed),
+          verified: Boolean(acpProbeState.get(p.id)?.ok),
+          modelCount: modelCounts.get(p.id) || 0,
+          advanced: {
+            command: cfg?.command || p.command || '',
+            argsText: cfg?.argsText || (p.args || []).join(' '),
+            model: cfg?.model || '',
+            mode: cfg?.mode || '',
+          },
+        };
+      });
+      return [...builtins, ...acpList];
+    }
+
+    function openUnifiedAdvancedForm(entry) {
+      const details = $('acpAdvancedDetails');
+      if (details) details.open = true;
+      if ($('upAdvId')) $('upAdvId').value = entry?.id || '';
+      if ($('upAdvLabel')) $('upAdvLabel').value = entry?.name || entry?.label || '';
+      if ($('upAdvCmd')) $('upAdvCmd').value = entry?.advanced?.command || entry?.command || '';
+      if ($('upAdvArgs')) $('upAdvArgs').value = entry?.advanced?.argsText ?? entry?.argsText ?? (Array.isArray(entry?.args) ? entry.args.join(' ') : '');
+      if ($('upAdvModel')) $('upAdvModel').value = entry?.advanced?.model || entry?.model || '';
+      if ($('upAdvMode')) $('upAdvMode').value = entry?.advanced?.mode || entry?.mode || '';
+      setStatus($('upAdvStatus'), '', '');
+      requestAnimationFrame(() => $('upAdvCmd')?.focus());
+    }
+
+    function formatAcpQuotaLine(agentId) {
+      const q = latestQuotas?.[agentId];
+      if (!q || !q.isAcp) return null;
+      const parts = [];
+      let isUnavailable = false;
+      let isLimited = Boolean(q.rateLimited);
+      if (q.available && typeof q.remaining === 'number') {
+        parts.push(`${Math.round(q.remaining)}% quota left`);
+      } else {
+        isUnavailable = true;
+        parts.push('Quota unavailable');
+      }
+      if (q.context && Number.isFinite(q.context.used)) {
+        const kTok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : `${Math.max(1, Math.round(n / 1000))}k`);
+        parts.push(`${kTok(q.context.used)}${q.context.size ? `/${kTok(q.context.size)}` : ''} ctx`);
+      }
+      if (q.sessionCost?.formatted) parts.push(q.sessionCost.formatted);
+      if (isLimited) parts.push('Rate limited');
+      const tip = [
+        q.available && typeof q.remaining === 'number'
+          ? `Quota: ${Math.round(q.remaining)}% remaining${q.windowLabel ? ` (${q.windowLabel})` : ''}`
+          : `Quota unavailable — ${q.reason || 'Quota not reported by provider'}`,
+        q.context && Number.isFinite(q.context.used) ? `Context: ${q.context.used.toLocaleString()} tokens${q.context.size ? ` / ${q.context.size.toLocaleString()}` : ''}` : '',
+        q.sessionCost?.formatted ? `Session cost: ${q.sessionCost.formatted}` : '',
+        isLimited ? `Rate limited: ${q.rateLimitDetail || 'Provider rate limit active'}` : '',
+      ].filter(Boolean).join('\n');
+      return { text: parts.join(' · '), tip, isUnavailable, isLimited };
+    }
+
+    function renderUnifiedProviders() {
+      const listEl = $('unifiedProviderList');
+      const moreRow = $('unifiedMoreRow');
+      const moreBtn = $('unifiedShowAllBtn');
+      if (!listEl) return;
+
+      const source = unifiedCatalogState.length ? unifiedCatalogState : fallbackUnifiedCatalog();
+      const q = unifiedQuery.trim().toLowerCase();
+      const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+
+      let items = source.filter((entry) => entry.id !== 'custom-acp');
+      if (unifiedFilter === 'configured') items = items.filter((e) => e.configured);
+      else if (unifiedFilter === 'installed') items = items.filter((e) => e.installed);
+      else if (unifiedFilter === 'acp') items = items.filter((e) => e.kind === 'acp');
+      else if (!tokens.length) {
+        // Default Accounts view shows ACP providers below the built-in CLI cards so built-ins aren't duplicated;
+        // searching searches across BOTH built-in CLIs and all 32 ACP presets!
+        items = items.filter((e) => e.kind === 'acp');
+      }
+
+      if (tokens.length) {
+        items = items.filter((e) => {
+          const hay = `${e.id} ${e.name} ${e.vendor || ''} ${e.description || ''} ${e.command || ''} ${e.kind} ${(e.tags || []).join(' ')}`.toLowerCase();
+          return tokens.every((t) => hay.includes(t));
+        });
+      }
+
+      // Sort: configured first, then flagship (OpenCode), then installed, then featured
+      items = [...items].sort((a, b) => {
+        const rank = (e) => (e.configured ? 100 : 0) + (e.flagship ? 40 : 0) + (e.installed ? 20 : 0) + (e.featured ? 10 : 0);
+        return rank(b) - rank(a);
+      });
+
+      const collapsedLimit = 6;
+      const shouldTruncate = !tokens.length && !unifiedShowAll && items.length > collapsedLimit;
+      const visible = shouldTruncate ? items.slice(0, collapsedLimit) : items;
+
+      if (moreRow && moreBtn) {
+        moreRow.hidden = Boolean(tokens.length) || items.length <= collapsedLimit;
+        moreBtn.textContent = unifiedShowAll ? 'Show fewer providers' : `Show all ${items.length} providers`;
+      }
+
+      if (!visible.length) {
+        const empty = el('p', 'cs-acp-empty');
+        empty.textContent = tokens.length
+          ? `No providers match "${unifiedQuery.trim()}". Use Advanced below to add a custom ACP agent.`
+          : 'No providers in this filter yet.';
+        listEl.replaceChildren(empty);
+        return;
+      }
+
+      listEl.replaceChildren(...visible.map((entry) => {
+        const probe = acpProbeState.get(entry.id);
+        const verified = Boolean(probe?.ok || entry.verified);
+        const row = el('div', `cs-up-row${entry.configured ? ' is-configured' : ''}${entry.flagship ? ' is-flagship' : ''}`);
+        row.dataset.providerId = entry.id;
+        row.dataset.providerKind = entry.kind;
+
+        const logo = el('span', 'cs-up-logo');
+        logo.style.setProperty('--acp-accent', entry.color || '#14b8a6');
+        logo.innerHTML = entry.icon ? uniqueAcpSvg(entry.icon) : acpIconFor(entry);
+
+        const main = el('div', 'cs-up-main');
+        const top = el('div', 'cs-up-top');
+        const name = el('span', 'cs-up-name');
+        name.textContent = entry.name;
+        top.append(name);
+
+        if (entry.kind === 'builtin') {
+          const b = el('span', 'cs-up-badge');
+          b.textContent = 'Built-in';
+          top.append(b);
+        } else if (entry.flagship) {
+          const b = el('span', 'cs-up-badge is-flagship');
+          b.textContent = 'Recommended';
+          top.append(b);
+        } else {
+          const b = el('span', 'cs-up-badge');
+          b.textContent = 'ACP';
+          top.append(b);
+        }
+
+        const stateTag = el('span', 'cs-up-tag');
+        if (probe?.testing) {
+          stateTag.textContent = 'Verifying…';
+          stateTag.classList.add('is-testing');
+        } else if (verified) {
+          const ver = probe?.agentInfo?.version ? ` v${String(probe.agentInfo.version).replace(/^v/i, '')}` : '';
+          stateTag.textContent = `Connected${ver}`;
+          stateTag.classList.add('is-ok');
+        } else if (probe && probe.ok === false) {
+          stateTag.textContent = probe.commandFound === false ? 'Not on PATH' : 'Verify failed';
+          stateTag.classList.add('is-err');
+          if (probe.error) stateTag.title = probe.error;
+        } else if (entry.configured && entry.installed) {
+          stateTag.textContent = entry.authState === 'ready' ? 'Ready' : 'Configured';
+          stateTag.classList.add('is-installed');
+        } else if (entry.installed) {
+          stateTag.textContent = 'Installed';
+          stateTag.classList.add('is-installed');
+          if (entry.resolvedPath) stateTag.title = entry.resolvedPath;
+        } else {
+          stateTag.textContent = 'Not installed';
+          stateTag.classList.add('is-missing');
+          if (entry.installHint) stateTag.title = `Install: ${entry.installHint}`;
+        }
+        top.append(stateTag);
+
+        const fetchedCount = (status.fetched || []).filter((m) => m.agent === entry.id).length || entry.modelCount || 0;
+        if (entry.configured && fetchedCount > 0) {
+          const mc = el('span', 'cs-up-models');
+          mc.textContent = `${fetchedCount} model${fetchedCount === 1 ? '' : 's'}`;
+          top.append(mc);
+        }
+
+        const desc = el('div', 'cs-up-desc');
+        desc.textContent = entry.description || `${entry.vendor || 'ACP'} coding agent`;
+
+        const meta = el('div', 'cs-up-meta');
+        if (entry.vendor) {
+          const v = el('span', 'cs-up-meta-item');
+          v.textContent = entry.vendor;
+          meta.append(v);
+        }
+        const quotaInfo = entry.kind === 'acp' && entry.configured ? formatAcpQuotaLine(entry.id) : null;
+        if (quotaInfo) {
+          const qSpan = el('span', `cs-up-quota${quotaInfo.isUnavailable ? ' is-unavailable' : ''}${quotaInfo.isLimited ? ' is-limited' : ''}`);
+          qSpan.textContent = quotaInfo.text;
+          qSpan.title = quotaInfo.tip;
+          meta.append(qSpan);
+        } else if (entry.kind === 'acp' && entry.configured) {
+          const qSpan = el('span', 'cs-up-quota is-unavailable');
+          qSpan.textContent = 'Quota unavailable';
+          qSpan.title = 'Quota not reported by provider';
+          meta.append(qSpan);
+        }
+        if (probe && probe.ok === false && probe.error) {
+          const err = el('span', 'cs-acp-probe-err');
+          err.textContent = probe.error;
+          meta.append(err);
+        }
+        main.append(top, desc, meta);
+
+        const actions = el('div', 'cs-actions');
+        if (entry.kind === 'builtin') {
+          const jumpBtn = el('button', 'cs-btn is-small is-quiet');
+          jumpBtn.type = 'button';
+          jumpBtn.textContent = entry.configured ? 'Manage above' : 'Connect';
+          jumpBtn.addEventListener('click', () => {
+            if (!entry.configured) vscode.postMessage({ type: 'connectCli', agent: entry.id });
+            else $('providers')?.querySelector(`[data-agent="${entry.id}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          });
+          actions.append(jumpBtn);
+        } else if (!entry.installed && !entry.configured) {
+          const instBtn = el('button', 'cs-btn is-small');
+          instBtn.type = 'button';
+          instBtn.textContent = 'Install';
+          instBtn.title = entry.installHint || `Install ${entry.name}`;
+          instBtn.addEventListener('click', () => vscode.postMessage({
+            type: 'installAcpAgent',
+            id: entry.id,
+            label: entry.name,
+            installHint: entry.installHint,
+            docsUrl: entry.docsUrl,
+          }));
+          const advBtn = el('button', 'cs-btn is-small is-quiet');
+          advBtn.type = 'button';
+          advBtn.textContent = 'Custom…';
+          advBtn.addEventListener('click', () => openUnifiedAdvancedForm(entry));
+          actions.append(instBtn, advBtn);
+        } else if (!entry.configured) {
+          const addBtn = el('button', 'cs-btn is-small is-primary');
+          addBtn.type = 'button';
+          addBtn.textContent = 'Add & verify';
+          addBtn.addEventListener('click', () => {
+            acpProbeState.set(entry.id, { testing: true });
+            renderUnifiedProviders();
+            vscode.postMessage({
+              type: 'quickAddAcpAgent',
+              id: entry.id,
+              label: entry.name,
+              command: entry.command,
+              args: entry.args,
+              color: entry.color,
+            });
+          });
+          actions.append(addBtn);
+        } else {
+          if (entry.authCommand?.length) {
+            const signBtn = el('button', 'cs-btn is-small is-quiet');
+            signBtn.type = 'button';
+            signBtn.textContent = 'Sign in';
+            signBtn.title = entry.authHint || entry.authLabel || 'Sign in';
+            signBtn.addEventListener('click', () => vscode.postMessage({ type: 'signInAcpAgent', id: entry.id }));
+            actions.append(signBtn);
+          }
+          const verifyBtn = el('button', 'cs-btn is-small is-quiet');
+          verifyBtn.type = 'button';
+          verifyBtn.textContent = probe?.testing ? 'Verifying…' : 'Verify';
+          verifyBtn.disabled = Boolean(probe?.testing);
+          verifyBtn.title = 'Verify ACP handshake & discover models';
+          verifyBtn.addEventListener('click', () => triggerAcpProbe({ id: entry.id, command: entry.command, args: entry.argsText || entry.args }));
+
+          const modelsBtn = el('button', 'cs-btn is-small is-quiet');
+          modelsBtn.type = 'button';
+          modelsBtn.textContent = 'Models';
+          modelsBtn.title = `Choose ${entry.name} models`;
+          modelsBtn.addEventListener('click', () => {
+            company = entry.id;
+            showTab('models');
+            renderAvailable();
+          });
+
+          const rmBtn = el('button', 'cs-btn is-small is-quiet');
+          rmBtn.type = 'button';
+          rmBtn.textContent = 'Remove';
+          rmBtn.addEventListener('click', () => {
+            acpProbeState.delete(entry.id);
+            vscode.postMessage({ type: 'deleteAcpAgent', id: entry.id });
+          });
+          actions.append(verifyBtn, modelsBtn, rmBtn);
+        }
+
+        row.append(logo, main, actions);
+        return row;
+      }));
+    }
+
+    $('unifiedProviderSearch')?.addEventListener('input', (event) => {
+      unifiedQuery = event.target.value || '';
+      renderUnifiedProviders();
+    });
+    $('unifiedProviderFilters')?.addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-up-filter]');
+      if (!btn) return;
+      unifiedFilter = btn.dataset.upFilter || 'all';
+      $('unifiedProviderFilters').querySelectorAll('[data-up-filter]').forEach((b) => {
+        b.setAttribute('aria-pressed', String(b === btn));
+      });
+      renderUnifiedProviders();
+    });
+    $('unifiedShowAllBtn')?.addEventListener('click', () => {
+      unifiedShowAll = !unifiedShowAll;
+      renderUnifiedProviders();
+    });
+    $('unifiedDetectBtn')?.addEventListener('click', () => {
+      vscode.postMessage({ type: 'detectAcpProviders' });
+    });
+    $('upAdvTestBtn')?.addEventListener('click', () => {
+      const id = ($('upAdvId')?.value || '').trim().toLowerCase() || 'acp';
+      const command = ($('upAdvCmd')?.value || '').trim();
+      const args = ($('upAdvArgs')?.value || '').trim();
+      if (!command) {
+        setStatus($('upAdvStatus'), 'Enter a CLI command to verify.', 'error');
+        $('upAdvCmd')?.focus();
+        return;
+      }
+      setStatus($('upAdvStatus'), 'Verifying ACP v1 handshake…', '');
+      triggerAcpProbe({ id, command, args });
+    });
+    $('unifiedAcpAdvForm')?.addEventListener('submit', (event) => {
+      event.preventDefault();
+      const id = ($('upAdvId')?.value || '').trim().toLowerCase();
+      const label = ($('upAdvLabel')?.value || '').trim();
+      const command = ($('upAdvCmd')?.value || '').trim();
+      const args = ($('upAdvArgs')?.value || '').trim();
+      const model = ($('upAdvModel')?.value || '').trim();
+      const mode = ($('upAdvMode')?.value || '').trim();
+      if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(id)) {
+        setStatus($('upAdvStatus'), 'Agent ID must be lowercase letters, digits, or hyphens.', 'error');
+        $('upAdvId')?.focus();
+        return;
+      }
+      if (!command) {
+        setStatus($('upAdvStatus'), 'Enter the CLI command to launch this ACP agent.', 'error');
+        $('upAdvCmd')?.focus();
+        return;
+      }
+      setStatus($('upAdvStatus'), 'Saving…', '');
+      vscode.postMessage({ type: 'saveAcpAgent', id, label, command, args, model, mode });
+    });
+
+    function quotas(next) {
+      latestQuotas = next || {};
+      renderUnifiedProviders();
+    }
+
     function acpAgents(payload = {}) {
       if (Array.isArray(payload.agents)) acpAgentsState = payload.agents;
       if (Array.isArray(payload.presets) && payload.presets.length) acpPresetsState = payload.presets;
+      if (Array.isArray(payload.catalog)) unifiedCatalogState = payload.catalog;
       renderAcpAgents();
+      renderUnifiedProviders();
+      renderAvailable();
       if (payload.error) {
         if ($('acpForm')?.hidden) $('acpForm').hidden = false;
         setStatus($('acpStatus'), payload.error, 'error');
+        setStatus($('upAdvStatus'), payload.error, 'error');
       } else if (payload.savedId) {
         closeAcpForm();
+        setStatus($('upAdvStatus'), `Saved ${payload.savedId}.`, 'ok');
       }
     }
 
@@ -4443,6 +5033,18 @@
       const id = String(payload.id || '').trim().toLowerCase();
       if (id) acpProbeState.set(id, { testing: false, ...payload });
       renderAcpAgents();
+      renderUnifiedProviders();
+      const advId = ($('upAdvId')?.value || '').trim().toLowerCase();
+      if (advId && (!id || advId === id)) {
+        if (payload.ok) {
+          const who = payload.agentInfo?.name || id || 'Agent';
+          const ver = payload.agentInfo?.version ? ` v${String(payload.agentInfo.version).replace(/^v/i, '')}` : '';
+          const ms = Number.isFinite(payload.latencyMs) ? ` (${payload.latencyMs}ms)` : '';
+          setStatus($('upAdvStatus'), `Connected to ${who}${ver}${ms}`, 'ok');
+        } else {
+          setStatus($('upAdvStatus'), payload.error || 'ACP handshake failed.', 'error');
+        }
+      }
       const form = $('acpForm');
       if (form && !form.hidden) {
         const formId = ($('acpIdInput')?.value || '').trim().toLowerCase();
@@ -9421,7 +10023,7 @@
       if (msg?.error) probeState.error = msg.error;
       renderProbeUi();
     };
-    return { typingPrefs, fleet, resets, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory, secureRecipientsList, secureRecipientsError, secureKeygenResult, secureDecryptFilePicked, secureDecryptResult, clearSecureDialogs, secretDropState, secretDropError,
+    return { typingPrefs, fleet, resets, quotas, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory, secureRecipientsList, secureRecipientsError, secureKeygenResult, secureDecryptFilePicked, secureDecryptResult, clearSecureDialogs, secretDropState, secretDropError,
       localDecision(payload) {
         if (!payload) return;
         renderDecisionEngine({

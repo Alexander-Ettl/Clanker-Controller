@@ -14018,3 +14018,44 @@ body.vscode-light .gh-hover-del { color: #cf222e; }
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* ACP-03 & ACP-04: harness attribution & quota states in model picker and chat headers */
+.model-picker:has(.model-picker-harness) {
+  max-width: 296px;
+}
+.model-picker-harness,
+.msg-harness-badge {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  margin-left: 4px;
+  padding: 1px 6px;
+  border-radius: var(--pill);
+  font: 500 10.5px/1.35 var(--font-text);
+  letter-spacing: 0.01em;
+  color: var(--text-secondary);
+  background: rgb(var(--ink) / 0.07);
+  border: 1px solid rgb(var(--ink) / 0.1);
+  vertical-align: middle;
+  white-space: nowrap;
+}
+.model-group-acp {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 5px;
+  padding: 0 5px;
+  border-radius: var(--pill);
+  font: 600 9.5px/1.45 var(--font-text);
+  letter-spacing: 0.04em;
+  color: var(--text-tertiary);
+  background: rgb(var(--ink) / 0.06);
+  border: 1px solid rgb(var(--ink) / 0.1);
+}
+.model-group-quota.is-unavailable {
+  color: var(--text-tertiary);
+  font-style: italic;
+}
+.model-group-quota.is-limited {
+  color: var(--danger, #f87171);
+  font-weight: 560;
+}
