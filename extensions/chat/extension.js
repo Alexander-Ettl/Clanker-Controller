@@ -662,6 +662,11 @@ const recordToolEnd = lazyFn(getTurnRecordMod, 'recordToolEnd');
 const recordThought = lazyFn(getTurnRecordMod, 'recordThought');
 const finishThought = lazyFn(getTurnRecordMod, 'finishThought');
 const quotaAvailable = lazyFn(getTurnRecordMod, 'quotaAvailable');
+const noteConcurrentAccountRuns = lazyFn(getTurnRecordMod, 'noteConcurrentAccountRuns');
+const countConcurrentAccountRuns = lazyFn(getTurnRecordMod, 'countConcurrentAccountRuns');
+const attachRunTelemetry = lazyFn(getTurnRecordMod, 'attachRunTelemetry');
+const getRunTelemetryMod = lazyMod(() => require('./lib/run-telemetry.js'));
+const buildRunTelemetry = lazyFn(getRunTelemetryMod, 'buildRunTelemetry');
 const queueCompress = lazyProxy(() => require('./lib/queue-compress.js'));
 const getAuthGateMod = lazyMod(() => require('./lib/auth-gate.js'));
 const AuthGate = lazyCtor(getAuthGateMod, 'AuthGate');
@@ -1855,6 +1860,9 @@ class ChatRun {
     this.turnPostTurnMeta = null;
     this.turnBounceDepth = 0;
     this.turnModelId = null;
+    this.turnAccountId = null;
+    this.turnAccountLabel = null;
+    this.turnPeakConcurrentRuns = 1;
     this.runningPostTurnCheck = false;
     this.previewTracker = createPreviewTracker();
     this.cadLiveTracker = createCadLiveTracker();
@@ -2034,6 +2042,20 @@ class ChatRun {
       for (const host of this.hosts) host.panel.webview.postMessage({ type: 'userMessage', clientTurnId: user.clientTurnId, text: user.text, at: user.at, scheduled: Boolean(user.scheduled), files: host.webviewFiles(user.attachments), contextHandoff: user.contextHandoff, ...(user.billingSwitch ? { billingSwitch: user.billingSwitch } : {}), ...(user.autoSkill ? { autoSkill: user.autoSkill } : {}), ...(user.questionAnswer ? { questionAnswer: user.questionAnswer } : {}) });
     }
     this.turn = { ...routing, startedAt: Date.now() };
+    try {
+      const providerAccounts = require('./lib/provider-accounts.js');
+      const acctId = providerAccounts.accountId(agent);
+      const mgr = providerAccounts.getAccountManager(agent);
+      const explicitLabel = providerAccounts.accountLabel(agent);
+      const acctLabel = explicitLabel || (mgr && (mgr.list().length > 1 || mgr.defaultLabel !== 'Default') ? mgr.labelOf(acctId) : '');
+      this.turnAccountId = acctId || 'default';
+      this.turnAccountLabel = acctLabel || null;
+    } catch {
+      this.turnAccountId = 'default';
+      this.turnAccountLabel = null;
+    }
+    this.turnPeakConcurrentRuns = 1;
+    noteConcurrentAccountRuns(this.deps.chatWindowManager?.runs?.values() || [], this, { agent, accountId: this.turnAccountId });
     this.post({ type: 'routing', ...routing });
     if (contextReset && !reply.compact) this.recordContextReset(contextReset);
     if (contextEstimate) this.post(usageEventOf(contextEstimate));
@@ -3815,11 +3837,16 @@ class ChatRun {
       const meter = this.deps.getCostMeter?.();
       const paidKey = this.turnPaidKeySpend;
       this.turnPaidKeySpend = null;
+      const telemetryAgent = this.activeAssistantMessage?.agent || event.agent || this.turn?.agentId || this.turnAgent || null;
+      const measuredTurnUsage = (event.usage || event.totalTokens)
+        ? (telemetryAgent === 'gemini' ? agyTurnUsage(this.chat.messages, this.activeAssistantMessage, event.usage, event.totalTokens) : (event.usage || event.totalTokens))
+        : null;
+      let measuredTurnCostUsd = (Number.isFinite(event.costUsd) && event.costUsd > 0) ? event.costUsd : null;
       if (meter && (event.costUsd || event.usage || event.totalTokens || paidKey)) {
-        const turnAgent = this.activeAssistantMessage?.agent || event.agent || this.turnAgent || 'claude';
+        const turnAgent = telemetryAgent || 'claude';
         const turnModel = this.turnModel || defaultModel(turnAgent)?.model || this.chat.modelId;
         // Antigravity reports the conversation's running total: this turn is what rose since its previous reply.
-        const turnUsage = turnAgent === 'gemini' ? agyTurnUsage(this.chat.messages, this.activeAssistantMessage, event.usage, event.totalTokens) : (event.usage || event.totalTokens);
+        const turnUsage = measuredTurnUsage;
         const computed = (event.costUsd || event.usage || event.totalTokens) ? meter.turnCost({ model: turnModel, reportedUsd: event.costUsd, usage: turnUsage }) : null;
         const cost = paidKey
           ? (!paidKey.estimated && paidKey.usd > 0
@@ -3830,6 +3857,7 @@ class ChatRun {
         this.chat.apiCostUsd = (this.chat.apiCostUsd || 0) + (cost?.usd || 0);
         this.chat.apiCostV = getApiCostMod().LEDGER_VERSION;
         if (this.activeAssistantMessage && cost) this.activeAssistantMessage.apiCost = { usd: cost.usd, source: cost.source, model: turnModel, ...(paidKey ? { billing: 'apiKey', apiKeyId: paidKey.keyId } : {}) };
+        if (cost && cost.source !== 'estimated' && Number.isFinite(cost.usd) && cost.usd > 0) measuredTurnCostUsd = cost.usd;
         meter.record(turnAgent, cost, { billing });
         if (!cost && turnModel) void meter.refreshPrices([turnModel]); // a model the tables did not know yet
       }
@@ -4047,6 +4075,62 @@ class ChatRun {
           event.interruptionReason = 'api_cap';
         }
       }
+      if (this.activeAssistantMessage && !this.activeAssistantMessage.compact) {
+        const endedAt = Date.now();
+        const startedAt = this.turn?.startedAt ?? (replyUser?.at ? Date.parse(replyUser.at) : endedAt);
+        const runAgent = telemetryAgent || this.activeAssistantMessage.agent || null;
+        const runModelId = this.activeAssistantMessage.modelId || this.turnModelId || this.chat.modelId || null;
+        const runModelOpt = modelOption(runModelId) || AVAILABLE_MODELS.find((o) => o.agent === runAgent && o.label === this.activeAssistantMessage.modelLabel) || null;
+        const runModel = this.turnModel || runModelOpt?.model || runModelId || null;
+        const runModelLabel = this.activeAssistantMessage.modelLabel || this.turn?.modelLabel || runModelOpt?.label || runModel || null;
+        const runAccountId = this.turnAccountId || null;
+        const runAccountLabel = this.turnAccountLabel || null;
+        const quotaLimited = Boolean(limitNotice || event.limitError || event.capStop || event.capBlocked);
+        const timedOut = Boolean(event.timedOut || event.stopReason === 'timeout');
+        const maxTurns = Boolean(event.maxTurns || event.stopReason === 'max_turns');
+        const hasError = Boolean(event.error || outage || connectionError || (!event.interrupted && !quotaLimited && /\bexited with code [1-9]/i.test(this.activeAssistantMessage.text || '')));
+        const stopDetail = quotaLimited
+          ? (typeof limitNotice === 'string' ? limitNotice : (typeof event.limit === 'string' ? event.limit : null))
+          : (outage?.reason || outage?.detail || connectionError?.detail || (typeof event.error === 'string' ? event.error : (event.error?.message || null)) || null);
+        const latestQuotas = typeof cachedQuotas === 'function' ? cachedQuotas() : null;
+        let quotaSnapshot = latestQuotas && runAgent ? quotaFor(latestQuotas, runModelOpt || runModelId, runAgent) : null;
+        if (quotaLimited && typeof limitNotice === 'string') {
+          const delayMs = resetsInMs(limitNotice);
+          if (!quotaSnapshot || (typeof quotaSnapshot.remaining === 'number' && quotaSnapshot.remaining > 0)) {
+            quotaSnapshot = {
+              ...(quotaSnapshot || {}),
+              remaining: 0,
+              ...(Number.isFinite(delayMs) && delayMs > 0 ? { resetsAt: Math.round((endedAt + delayMs) / 1000) } : {}),
+            };
+          }
+        }
+        const concurrentRuns = countConcurrentAccountRuns(this.deps.chatWindowManager?.runs?.values() || [], this, {
+          agent: runAgent,
+          accountId: runAccountId || 'default',
+        });
+        const runTelemetry = buildRunTelemetry({
+          startedAt,
+          endedAt,
+          agent: runAgent,
+          model: runModel,
+          modelLabel: runModelLabel,
+          accountId: runAccountId,
+          accountLabel: runAccountLabel,
+          interrupted: Boolean(event.interrupted),
+          error: hasError,
+          quotaLimited,
+          timedOut,
+          maxTurns,
+          stopReason: event.stopReason || (event.capStop ? 'api_cap' : null),
+          stopDetail,
+          tokenUsage: measuredTurnUsage,
+          costUsd: measuredTurnCostUsd,
+          quotaSnapshot,
+          activeConcurrentRuns: concurrentRuns,
+        });
+        attachRunTelemetry(this.activeAssistantMessage, runTelemetry);
+        event.runTelemetry = runTelemetry;
+      }
       this.chat.lastRunAt = new Date().toISOString();
       this.chat.taskState = taskState(this.chat.messages);
       this.save({ settled: this.settledCount() });
@@ -4065,6 +4149,9 @@ class ChatRun {
       })();
       this.activeAssistantMessage = null;
       this.turn = null;
+      this.turnAccountId = null;
+      this.turnAccountLabel = null;
+      this.turnPeakConcurrentRuns = 1;
       this.pending.clear();
       if (finishedPlanMode) this.pendingPlanReview = true;
       if (finishedShareIntent && !event.interrupted && finishedReplyText.trim() && finishedUserIndex >= 0) {
