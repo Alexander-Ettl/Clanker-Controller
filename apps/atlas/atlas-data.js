@@ -232,9 +232,14 @@ const COMPETITOR_MATRIX = [
     verdict: 'Tune how much activity stays visible. Level 2 keeps the newest Update Steps checklist in each turn. Higher levels reveal earlier steps.',
   },
   {
-    id: 'secure-text-transfer', name: 'Secure Text Transfer (encrypted handoff)', category: 'Editor & Chat', status: 'edge', priority: '',
-    clanker: '+ menu → Secure Text Transfer',
-    verdict: 'Paste a token or multiline text into a separate panel, never the chat, and save it as an age-encrypted file. The text stays out of history, drafts and provider requests. The private key has to live outside the agent environment.',
+    id: 'secure-text-transfer', name: 'Secure Text Transfer & in-app age key manager', category: 'Workflow & Safety', status: 'edge', priority: '',
+    clanker: 'Settings → Safety & Privacy · + menu · inline secure block',
+    verdict: 'Pick saved public-key recipients or generate a one-time X25519 key pair in Settings → Safety & Privacy, encrypt secrets into .age files from the isolated panel or inline secure block, and decrypt .age files in memory without touching chat history, drafts, disk or provider requests.',
+  },
+  {
+    id: 'secret-drop', name: 'Secret Drop keychain vault & clanker-secret CLI', category: 'Workflow & Safety', status: 'edge', priority: '',
+    clanker: '+ → Secret Drop… · Settings → Safety & Privacy · clanker-secret run',
+    verdict: 'Stores agent credentials exclusively in VS Code SecretStorage (OS keychain) behind an isolated entry panel. Agents see only the env-var name and invoke clanker-secret run NAME -- <command> with per-use editor approval, single-process env injection, output scrubbing and an audit log.',
   },
   {
     id: 'resizable-rail', name: 'Resizable project & chat sidebar', category: 'Editor & Chat', status: 'edge', priority: '',
@@ -311,10 +316,10 @@ const COMPETITOR_MATRIX = [
     verdict: 'Aggregates input, cached, cache-write and output tokens plus equivalent API cost across 30+ projects with project distribution charts, top/least extremes, median, ranks, and provider/model/component breakdowns.',
   },
   {
-    id: 'acp-agents', name: 'Custom ACP v1 agents & universal tool rendering', category: 'Extensibility', status: 'edge', priority: '',
-    clanker: '32 ACP presets · real SVGs · fs/terminal · Rust AcpDriver',
+    id: 'acp-agents', name: 'Unified ACP v1 provider setup, model discovery & usage rings', category: 'Extensibility', status: 'edge', priority: '',
+    clanker: 'Settings → Accounts · OpenCode + 32 ACP presets · via OpenCode · Rust AcpDriver',
     providers: { claude: ['yes', 'claude-agent-acp'], codex: ['yes', 'codex-acp'], gemini: ['yes', 'gemini --acp'], copilot: ['yes', 'copilot --acp'] },
-    verdict: 'Add OpenCode, Goose, Kimi Code, Cline, Cursor Agent, Kiro, Qwen, Mistral Vibe and 20+ other ACP v1 stdio agents with official brand SVG icons, live handshake testing, workspace-confined fs/* & terminal/* host RPCs, 28-kind tool rendering and live plan checklists.',
+    verdict: 'Browse built-in CLIs, OpenCode and 32 ACP v1 presets in one searchable Accounts & onboarding flow with individual model discovery (explicit via OpenCode harness attribution), context/cost/quota rings, workspace-confined fs/* & terminal/* host callbacks in Rust and Node, 28-kind tool rendering and live plan checklists.',
   },
   {
     id: 'intelligent-ui', name: 'Intelligent UI blocks (charts, calcs, maps)', category: 'Editor & Chat', status: 'edge', priority: '',

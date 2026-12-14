@@ -223,6 +223,31 @@
           return;
         }
       }
+      if (m.type === 'secureRecipientsList' || m.type === 'listSecureRecipients') {
+        queueMicrotask(() => post({
+          type: 'secureRecipientsList',
+          recipients: [
+            { id: 'r-alex', name: 'Alex (Work Mac)', recipient: 'age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p', createdAt: Date.parse('2026-12-10T09:00:00Z') },
+          ],
+        }));
+        return;
+      }
+      if (m.type === 'secretDropList' || m.type === 'listSecretDrop' || m.type === 'requestSecretDropState') {
+        queueMicrotask(() => post({
+          type: 'secretDropState',
+          secrets: [
+            { name: 'WINDOWS_VM_PW', description: 'Local test VM password', createdAt: Date.parse('2026-12-14T16:10:00Z'), useCount: 2, lastUsedAt: Date.parse('2026-12-14T17:15:00Z') },
+          ],
+          audit: [
+            { at: Date.parse('2026-12-14T17:15:00Z'), name: 'WINDOWS_VM_PW', outcome: 'approved', command: 'ssh-copy-id dev@vm.local' },
+          ],
+        }));
+        return;
+      }
+      if (m.type === 'requestAcpAgents') {
+        queueMicrotask(() => post({ type: 'acpAgents', agents: buildAtlasAcpAgents(), presets: window.ACP_PRESETS || [] }));
+        return;
+      }
       if (m.type === 'pickAttachments') {
         post({
           type: 'attachmentSaved',
@@ -682,6 +707,28 @@
     if (activeState === 'settings-knowledge') {
       post({ type: 'openSettings', tab: 'knowledge' });
       queueMicrotask(sendKnowledgeSample);
+      return;
+    }
+
+    if (activeState === 'settings-safety') {
+      post({ type: 'openSettings', tab: 'safety' });
+      queueMicrotask(() => {
+        post({
+          type: 'secureRecipientsList',
+          recipients: [
+            { id: 'r-alex', name: 'Alex (Work Mac)', recipient: 'age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p', createdAt: Date.parse('2026-12-10T09:00:00Z') },
+          ],
+        });
+        post({
+          type: 'secretDropState',
+          secrets: [
+            { name: 'WINDOWS_VM_PW', description: 'Local test VM password', createdAt: Date.parse('2026-12-14T16:10:00Z'), useCount: 2, lastUsedAt: Date.parse('2026-12-14T17:15:00Z') },
+          ],
+          audit: [
+            { at: Date.parse('2026-12-14T17:15:00Z'), name: 'WINDOWS_VM_PW', outcome: 'approved', command: 'ssh-copy-id dev@vm.local' },
+          ],
+        });
+      });
       return;
     }
 
