@@ -1050,6 +1050,41 @@
         </section>
         <p class="cs-note">Only public keys (age1…) are stored locally. Keep private keys (AGE-SECRET-KEY-1…) in your password manager.</p>
       </div>
+      <div class="cs-grp" data-role="secretDropGroup">
+        <div class="cs-grp-head"><span class="cs-grp-title">Secret Drop</span></div>
+        <section class="cs-card cs-sd-card" data-role="secretDropCard">
+          <div class="cs-row cs-row-wrap">
+            <div class="cs-info">
+              <span class="cs-title">Agent secrets (OS keychain)</span>
+              <span class="cs-desc">Values stay in VS Code SecretStorage and never enter chat. Agents only see the name and must ask your approval before every run.</span>
+            </div>
+            <div class="cs-ractions cs-sd-actions">
+              <button class="cs-btn is-small is-primary" data-role="sdAddBtn" type="button">${ICON.plus}<span>Add secret…</span></button>
+            </div>
+          </div>
+          <div class="cs-row cs-sd-list-block">
+            <div class="cs-sd-subhead">
+              <div class="cs-info">
+                <span class="cs-title">Stored secrets</span>
+                <span class="cs-desc">Invoke from any agent turn with <code>clanker-secret run NAME -- &lt;command&gt;</code>.</span>
+              </div>
+              <span class="cs-sd-count" data-role="sdSecretCount"></span>
+            </div>
+            <div class="cs-sd-list" data-role="sdSecretsList" role="list"></div>
+            <p class="cs-sd-status" data-role="sdStatus" role="status" aria-live="polite"></p>
+          </div>
+          <div class="cs-row cs-sd-audit-block">
+            <details class="cs-sd-audit" data-role="sdAuditDetails">
+              <summary class="cs-sd-audit-summary">
+                <span class="cs-sd-audit-title">${ICON.chevron}<span>Recent audit log</span></span>
+                <span class="cs-sd-count" data-role="sdAuditCount"></span>
+              </summary>
+              <div class="cs-sd-audit-list" data-role="sdAuditList" role="list"></div>
+            </details>
+          </div>
+        </section>
+        <p class="cs-note">An approved run receives the secret only in that child process’s environment and output is scrubbed. A command you approve could still send it externally.</p>
+      </div>
       <div class="cs-grp">
         <div class="cs-grp-head"><span class="cs-grp-title">Telemetry</span></div>
         <section class="cs-card">
@@ -2694,7 +2729,10 @@
       if ((target === 'accounts' || target === 'models') && !modelsRequested) { modelsRequested = true; vscode.postMessage({ type: 'refreshModels' }); }
       if (target === 'models') vscode.postMessage({ type: 'requestAcpAgents' });
       if (target === 'accounts') vscode.postMessage({ type: 'requestCliConnections' });
-      if (target === 'safety') vscode.postMessage({ type: 'secureRecipientsList' });
+      if (target === 'safety') {
+        vscode.postMessage({ type: 'secureRecipientsList' });
+        vscode.postMessage({ type: 'secretDropList' });
+      }
       else clearSecureDialogs();
       settingsModal?.classList.toggle('is-sidebar-settings', target === 'sidebar');
       onSidebarTab?.(target === 'sidebar' && !settingsModal?.hidden);
@@ -9188,6 +9226,184 @@
     };
     renderStRecipients();
 
+    // --- Secret Drop (SECRET-01): OS keychain vault metadata & audit log (never values) ---
+    let sdSecrets = [];
+    let sdAudit = [];
+    const sdAddBtn = $('sdAddBtn');
+    const sdCountEl = $('sdSecretCount');
+    const sdListEl = $('sdSecretsList');
+    const sdStatusEl = $('sdStatus');
+    const sdAuditCountEl = $('sdAuditCount');
+    const sdAuditListEl = $('sdAuditList');
+
+    const setSdStatus = (text, kind = '') => {
+      if (!sdStatusEl) return;
+      sdStatusEl.textContent = text;
+      sdStatusEl.className = `cs-sd-status${kind ? ` is-${kind}` : ''}`;
+    };
+
+    const formatSdRelativeTime = (ts) => {
+      const n = Number(ts);
+      if (!Number.isFinite(n) || n <= 0) return 'Never used';
+      const diffSec = Math.max(0, Math.floor((Date.now() - n) / 1000));
+      if (diffSec < 60) return 'just now';
+      if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
+      if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
+      const d = new Date(n);
+      return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    };
+
+    const formatSdTimestamp = (ts) => {
+      const n = Number(ts);
+      if (!Number.isFinite(n) || n <= 0) return '';
+      const d = new Date(n);
+      return d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+    };
+
+    const renderSdSecrets = () => {
+      if (!sdListEl) return;
+      sdListEl.textContent = '';
+      if (sdCountEl) {
+        sdCountEl.textContent = sdSecrets.length ? `${sdSecrets.length} stored` : '';
+      }
+      if (!sdSecrets.length) {
+        const empty = document.createElement('p');
+        empty.className = 'cs-sd-empty';
+        empty.textContent = 'No secrets stored yet. Click Add secret… or use + → Secret Drop… in the composer.';
+        sdListEl.append(empty);
+        return;
+      }
+      for (const item of sdSecrets) {
+        const row = document.createElement('div');
+        row.className = 'cs-sd-item';
+        row.setAttribute('role', 'listitem');
+        row.dataset.secretName = item.name;
+
+        const meta = document.createElement('div');
+        meta.className = 'cs-sd-item-meta';
+
+        const top = document.createElement('div');
+        top.className = 'cs-sd-item-top';
+        const nameEl = document.createElement('code');
+        nameEl.className = 'cs-sd-item-name';
+        nameEl.textContent = item.name;
+        top.append(nameEl);
+        if (item.description) {
+          const descEl = document.createElement('span');
+          descEl.className = 'cs-sd-item-desc';
+          descEl.textContent = item.description;
+          top.append(descEl);
+        }
+
+        const sub = document.createElement('span');
+        sub.className = 'cs-sd-item-sub';
+        const count = Number(item.useCount) || 0;
+        const countLabel = count === 1 ? 'Used 1 time' : `Used ${count} times`;
+        const lastLabel = item.lastUsedAt ? `Last used ${formatSdRelativeTime(item.lastUsedAt)}` : 'Never used';
+        sub.textContent = count > 0 ? `${countLabel} · ${lastLabel}` : lastLabel;
+
+        meta.append(top, sub);
+
+        const actions = document.createElement('div');
+        actions.className = 'cs-sd-item-actions';
+
+        const revokeBtn = document.createElement('button');
+        revokeBtn.type = 'button';
+        revokeBtn.className = 'cs-btn is-small is-danger cs-sd-revoke';
+        revokeBtn.dataset.role = 'sdRevokeBtn';
+        revokeBtn.dataset.name = item.name;
+        revokeBtn.textContent = 'Revoke';
+        revokeBtn.title = `Revoke ${item.name} from OS keychain`;
+        revokeBtn.addEventListener('click', () => {
+          revokeBtn.disabled = true;
+          setSdStatus('', '');
+          vscode.postMessage({ type: 'secretDropRevoke', name: item.name, requestId: 'sd-revoke' });
+        });
+
+        actions.append(revokeBtn);
+        row.append(meta, actions);
+        sdListEl.append(row);
+      }
+    };
+
+    const renderSdAudit = () => {
+      if (!sdAuditListEl) return;
+      sdAuditListEl.textContent = '';
+      if (sdAuditCountEl) {
+        sdAuditCountEl.textContent = sdAudit.length ? `${sdAudit.length} recent` : 'No events';
+      }
+      if (!sdAudit.length) {
+        const empty = document.createElement('p');
+        empty.className = 'cs-sd-empty';
+        empty.textContent = 'No Secret Drop activity recorded yet.';
+        sdAuditListEl.append(empty);
+        return;
+      }
+      const newestFirst = [...sdAudit].reverse();
+      for (const entry of newestFirst) {
+        const row = document.createElement('div');
+        row.className = 'cs-sd-audit-row';
+        row.setAttribute('role', 'listitem');
+
+        const badge = document.createElement('span');
+        badge.className = `cs-sd-outcome is-${entry.outcome || 'error'}`;
+        badge.textContent = entry.outcome || 'error';
+
+        const body = document.createElement('div');
+        body.className = 'cs-sd-audit-body';
+
+        const head = document.createElement('div');
+        head.className = 'cs-sd-audit-head';
+        const nameEl = document.createElement('code');
+        nameEl.className = 'cs-sd-audit-name';
+        nameEl.textContent = entry.name || '';
+        head.append(nameEl);
+        if (entry.outcome === 'approved' && typeof entry.exitCode === 'number') {
+          const exitEl = document.createElement('span');
+          exitEl.className = 'cs-sd-audit-exit';
+          exitEl.textContent = `exit ${entry.exitCode}`;
+          head.append(exitEl);
+        }
+        const timeEl = document.createElement('span');
+        timeEl.className = 'cs-sd-audit-time';
+        timeEl.textContent = formatSdTimestamp(entry.at);
+        head.append(timeEl);
+        body.append(head);
+
+        if (entry.command) {
+          const cmdEl = document.createElement('code');
+          cmdEl.className = 'cs-sd-audit-cmd';
+          cmdEl.textContent = entry.command;
+          cmdEl.title = entry.command;
+          body.append(cmdEl);
+        }
+
+        row.append(badge, body);
+        sdAuditListEl.append(row);
+      }
+    };
+
+    sdAddBtn?.addEventListener('click', () => {
+      setSdStatus('', '');
+      vscode.postMessage({ type: 'openSecretDrop', fromSettings: true });
+    });
+
+    const secretDropState = (msg) => {
+      sdSecrets = Array.isArray(msg?.secrets) ? msg.secrets : [];
+      sdAudit = Array.isArray(msg?.audit) ? msg.audit : [];
+      renderSdSecrets();
+      renderSdAudit();
+      if (msg?.revokedName) {
+        setSdStatus(`Revoked "${msg.revokedName}" from Secret Drop.`, 'ok');
+      }
+    };
+    const secretDropError = (msg) => {
+      renderSdSecrets();
+      setSdStatus(msg?.error || 'Could not update Secret Drop.', 'error');
+    };
+    renderSdSecrets();
+    renderSdAudit();
+
     showTab('accounts');
     const hotkeyConflicts = (msg) => { hotkeyConflictsState = msg; renderVoice(); };
     const hotkeyProbeHit = (hit) => {
@@ -9205,7 +9421,7 @@
       if (msg?.error) probeState.error = msg.error;
       renderProbeUi();
     };
-    return { typingPrefs, fleet, resets, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory, secureRecipientsList, secureRecipientsError, secureKeygenResult, secureDecryptFilePicked, secureDecryptResult, clearSecureDialogs,
+    return { typingPrefs, fleet, resets, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory, secureRecipientsList, secureRecipientsError, secureKeygenResult, secureDecryptFilePicked, secureDecryptResult, clearSecureDialogs, secretDropState, secretDropError,
       localDecision(payload) {
         if (!payload) return;
         renderDecisionEngine({

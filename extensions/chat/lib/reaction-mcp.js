@@ -15,11 +15,11 @@ const QUALIFIED_TOOL = `mcp__${SERVER_NAME}__${TOOL_NAME}`;
 
 const INSPECT_TOOL = {
   name: INSPECT_TOOL_NAME,
-  description: 'Inspect Clanker Controller routine status, prompt queue, git worktrees, branch tree, or allowlisted VS Code commands (terse JSON).',
+  description: 'Inspect Clanker Controller routine status, prompt queue, git worktrees, branch tree, allowlisted VS Code commands, or Secret Drop names (terse JSON, never secret values).',
   inputSchema: {
     type: 'object',
     properties: {
-      target: { type: 'string', enum: ['routine', 'queue', 'wt', 'tree', 'vscode.commands'] },
+      target: { type: 'string', enum: ['routine', 'queue', 'wt', 'tree', 'vscode.commands', 'secrets'] },
       runId: { type: 'string' },
       prefix: { type: 'string', description: 'Optional command ID prefix filter when target is "vscode.commands".' },
     },
@@ -97,7 +97,7 @@ function handle(message, env = process.env) {
       const { ctlRequest } = require('./clanker-ctl.js');
       const args = params?.arguments || {};
       const op = name === INSPECT_TOOL_NAME
-        ? ({ routine: 'routine.status', queue: 'queue.inspect', wt: 'wt.list', tree: 'tree.summary', 'vscode.commands': 'vscode.commands' }[args.target] || '')
+        ? ({ routine: 'routine.status', queue: 'queue.inspect', wt: 'wt.list', tree: 'tree.summary', 'vscode.commands': 'vscode.commands', secrets: 'secret.list' }[args.target] || '')
         : String(args.op || '');
       const opParams = name === INSPECT_TOOL_NAME
         ? { ...(args.runId ? { runId: args.runId } : {}), ...(args.prefix ? { prefix: args.prefix } : {}) }

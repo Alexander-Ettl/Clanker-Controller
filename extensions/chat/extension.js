@@ -144,6 +144,8 @@ const resolveSessionDir = lazyFn(getSessionDirMod, 'resolveSessionDir');
 const openSecureTransfer = (...args) => require('./lib/secure-transfer-panel.js').openSecureTransfer(...args);
 const secureRecipientsStore = lazyProxy(() => require('./lib/secure-recipients.js'));
 const secureTransferHost = lazyProxy(() => require('./lib/secure-transfer-host.js'));
+const openSecretDrop = (...args) => require('./lib/secret-drop-panel.js').openSecretDrop(...args);
+const secretDropHost = lazyProxy(() => require('./lib/secret-drop-host.js'));
 const getChatRecoveryMod = lazyMod(() => require('./lib/chat-recovery.js'));
 const ChatRecovery = lazyCtor(getChatRecoveryMod, 'ChatRecovery');
 const writeMicroHandoff = (...args) => require('./lib/handoff.js').writeMicroHandoff(...args);
@@ -780,6 +782,7 @@ const RoutineRunner = lazyCtor(getRoutineRunnerMod, 'RoutineRunner');
 const getCtlSocketMod = lazyMod(() => require('./lib/ctl-socket.js'));
 const CtlSocketServer = lazyCtor(getCtlSocketMod, 'CtlSocketServer');
 const clankerCtl = lazyProxy(() => require('./lib/clanker-ctl.js'));
+const clankerSecret = lazyProxy(() => require('./lib/clanker-secret.js'));
 const getRemoteGatewayMod = lazyMod(() => require('./lib/remote-gateway.js'));
 const createRemoteGateway = lazyFn(getRemoteGatewayMod, 'createRemoteGateway');
 const detectBindTargets = lazyFn(getRemoteGatewayMod, 'detectBindTargets');
@@ -4864,6 +4867,41 @@ class ChatWindowHost {
         if (this.panel.active) {
           await openSecureTransfer(vscode, this.panel.viewColumn, { recipientsFile: secureRecipientsStore.recipientsFile(this.deps.sessionDir) });
         }
+        break;
+      case 'openSecretDrop':
+        if (this.panel.active) {
+          const broadcastSecretState = (payload) => {
+            for (const h of this.deps.chatWindowManager?.hosts || []) {
+              try { void h.panel?.webview?.postMessage(payload); } catch { /* ignore */ }
+            }
+          };
+          await openSecretDrop(vscode, this.panel.viewColumn, {
+            secrets: this.deps.secrets,
+            sessionDir: this.deps.sessionDir,
+            allowInsertRef: message.fromSettings !== true,
+            defaultInsertRef: message.fromSettings !== true,
+            onSaved: ({ meta, insertRef }) => {
+              broadcastSecretState(secretDropHost.buildSecretDropState({ sessionDir: this.deps.sessionDir }));
+              if (insertRef && meta?.name) {
+                void this.panel?.webview?.postMessage({ type: 'insertSecretDropRef', name: meta.name });
+              }
+            },
+          });
+        }
+        break;
+      case 'secretDropList':
+      case 'secretDropRevoke':
+        await secretDropHost.handleSecretDropMessage({
+          secrets: this.deps.secrets,
+          webview: this.panel.webview,
+          broadcast: (payload) => {
+            for (const h of this.deps.chatWindowManager?.hosts || []) {
+              try { void h.panel?.webview?.postMessage(payload); } catch { /* ignore */ }
+            }
+          },
+          sessionDir: this.deps.sessionDir,
+          message,
+        });
         break;
       case 'secureRecipientsList':
       case 'secureRecipientsAdd':
@@ -9594,6 +9632,28 @@ class ChatWindowManager {
             });
             return { ok: res.ok, ...(res.ok ? { result: res.result } : { error: res.error }), durationMs: res.durationMs };
           }
+          case 'secret.list':
+          case 'secret.run': {
+            return await secretDropHost.handleSecretCtlOp({
+              op,
+              params,
+              ctx,
+              vscode,
+              secrets: manager.deps.secrets,
+              sessionDir: manager.deps.sessionDir,
+              defaultCwd: ctx.workspaceDir || repoRoot || process.cwd(),
+              onAudit: (entry) => {
+                const host = manager.hostFor(ctx.chatId) || manager.activeHost;
+                host?.panel?.webview?.postMessage({ type: 'secretDropAudit', entry });
+              },
+              onStateChanged: () => {
+                const stateMsg = secretDropHost.buildSecretDropState({ sessionDir: manager.deps.sessionDir });
+                for (const h of manager.hosts || []) {
+                  try { void h.panel?.webview?.postMessage(stateMsg); } catch { /* ignore */ }
+                }
+              },
+            });
+          }
           default:
             throw new Error(`Unknown operation "${op}".`);
         }
@@ -12737,6 +12797,7 @@ function activate(context) {
   });
   context.subscriptions.push({ dispose: () => feedbackService?.dispose() });
   try { clankerCtl.publishLauncher(); } catch (error) { log.warn('ctl', 'Could not publish clanker-ctl launcher:', error?.message || error); }
+  try { clankerSecret.publishLauncher(); } catch (error) { log.warn('secret', 'Could not publish clanker-secret launcher:', error?.message || error); }
   // Every agent CLI sees the bundled skills (clanker-ui-blocks, clanker-orchestrate, ...); a stale link from an older install is repaired.
   try {
     if (vscode.workspace.getConfiguration('aiChatPanel').get('linkBundledSkills', true)) linkBundledSkills({ bundledDir: path.join(__dirname, 'skills'), log: line => log.info('skills-link', line) });
@@ -13149,6 +13210,7 @@ function activate(context) {
   const postTurnStore = postTurnChecks.createPostTurnStore(path.join(SESSION_DIR, 'post-turn-checks.json'));
   const activeEditorTracker = createActiveEditorTracker(vscode.window);
   chatWindowManager = new ChatWindowManager(context.extensionUri, {
+    secrets: context.secrets,
     sessionManager, chatStore, projects, postTurnStore, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, vendorAssetCache, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => syncActivityIndicators(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager,
     authGate, checkOnline,
     // Which scheduling mode (usage reset, timer, calendar) the clock starts with: the one used last, kept for good.
