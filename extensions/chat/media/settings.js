@@ -1042,6 +1042,13 @@
             <button class="cs-switch" data-role="flagUnrenderedEvents" role="switch" aria-checked="false" aria-label="Flag unrendered provider events" type="button"></button>
           </div>
           <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Formatting log</span><span class="cs-desc">Save formatter input and output for dictation and Polish on this computer.</span></div>
+            <div class="cs-ractions">
+              <button class="cs-btn is-small" data-role="openFormattingLog" type="button">Open log</button>
+              <button class="cs-switch" data-role="formattingLog" role="switch" aria-checked="false" aria-label="Record formatting samples" type="button"></button>
+            </div>
+          </div>
+          <div class="cs-row">
             <div class="cs-info"><span class="cs-title">Agent terminal</span><span class="cs-desc">Raw session output, for debugging.</span></div>
             <button class="cs-btn" data-role="openTerminal" type="button">Open</button>
           </div>
@@ -1117,6 +1124,10 @@
           <div class="cs-row">
             <div class="cs-info"><span class="cs-title">Dictionary</span><span class="cs-desc">Shared with dictation. Add names and project terms in Voice.</span></div>
             <button class="cs-btn is-small" data-role="typingOpenDictionary" type="button">Open</button>
+          </div>
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Formatting prompt</span><span class="cs-desc">Customize how Polish and voice dictation clean up your drafts.</span></div>
+            <button class="cs-btn is-small" data-role="typingOpenFormattingPrompt" type="button">Edit in Voice</button>
           </div>
         </section>
       </div>
@@ -1263,6 +1274,23 @@
             </div>
             <p class="cs-status" data-role="voiceLocalStatus" role="status"></p>
             <p class="cs-provider-note" data-role="voiceLocalNote">Downloads whisper.cpp and weights outside this workspace. Configure Ollama in Accounts to format dictation locally too.</p>
+          </div>
+        </section>
+      </div>
+
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Text Formatting</span></div>
+        <section class="cs-card cs-sysprompt" data-role="formattingPromptCard">
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Formatting prompt</span><span class="cs-desc">Cleans errors in voice dictation and composer Polish without executing instructions meant for the final LLM.</span></div>
+          </div>
+          <div class="cs-sysprompt-body" data-role="formattingPromptBody">
+            <textarea class="cs-prompt-text" data-role="formattingPromptText" rows="6" maxlength="4000" aria-label="Text formatting prompt for dictation and Polish"></textarea>
+            <div class="cs-prompt-actions cs-sysprompt-actions">
+              <button class="cs-btn is-primary" data-role="formattingPromptSave" type="button" disabled>${ICON.check}<span>Save</span></button>
+              <button class="cs-btn is-quiet" data-role="formattingPromptReset" type="button" hidden>${ICON.reset}<span>Reset default</span></button>
+              <span class="cs-desc cs-sysprompt-state" data-role="formattingPromptState">Default formatting prompt active.</span>
+            </div>
           </div>
         </section>
       </div>
@@ -2740,10 +2768,12 @@
       const match = searchMatches[index];
       if (!match?.target.isConnected) { renderSettingsSearch(); return; }
       showTab(match.tab);
-      if (match.target.matches('.cs-prompt-head[aria-expanded="false"]')) match.target.click();
+      if (match.target.matches('.cs-prompt-head')) {
+        const det = match.target.closest('details.cs-prompt-row');
+        if (det) det.open = true;
+      }
       for (let node = match.target; node && node !== body; node = node.parentElement) {
         if (node.tagName === 'DETAILS') node.open = true;
-        if (node.classList.contains('cs-prompt-editor') && node.hidden) node.parentElement.querySelector('.cs-prompt-head')?.click();
       }
       searchInput.value = ''; $('settingsSearchClear').hidden = true; closeSettingsSearch();
       if (searchHighlight) searchHighlight.classList.remove('cs-search-target');
@@ -3977,20 +4007,18 @@
 
     function promptRow(row, saved) {
       const key = row.id;
-      const wrap = document.createElement('div');
+      const wrap = document.createElement('details');
       wrap.dataset.modelId = key;
-      wrap.className = `cs-prompt-row${saved ? ' has-prompt' : ''}${openEditors.has(key) ? ' is-open' : ''}`;
-      const head = document.createElement('button');
-      head.type = 'button';
+      wrap.className = `cs-prompt-row${saved ? ' has-prompt' : ''}`;
+      wrap.open = openEditors.has(key);
+      const head = document.createElement('summary');
       head.className = 'cs-prompt-head';
-      head.setAttribute('aria-expanded', String(openEditors.has(key)));
       head.innerHTML = '<span class="cs-model-label"></span><span class="cs-prompt-state"></span><svg class="cs-prompt-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg>';
       head.querySelector('.cs-model-label').textContent = row.label;
       head.querySelector('.cs-prompt-state').textContent = saved ? firstLine(saved) : 'Configure';
 
       const editor = document.createElement('div');
       editor.className = 'cs-prompt-editor';
-      editor.hidden = !openEditors.has(key);
       const controls = document.createElement('div');
       controls.className = 'cs-model-controls';
       const field = (title, choices, value, change, icon = '') => {
@@ -4049,12 +4077,13 @@
       actions.append(save, remove, hint);
       editor.append(controls, area, actions, unfavorite);
 
-      head.addEventListener('click', () => {
-        const open = editor.hidden;
-        editor.hidden = !open;
-        head.setAttribute('aria-expanded', String(open));
-        wrap.classList.toggle('is-open', open);
-        if (open) { openEditors.add(key); area.focus(); } else openEditors.delete(key);
+      wrap.addEventListener('toggle', () => {
+        if (wrap.open) {
+          openEditors.add(key);
+          area.focus({ preventScroll: true });
+        } else {
+          openEditors.delete(key);
+        }
       });
       area.addEventListener('input', () => { drafts[key] = area.value; save.disabled = area.value.trim() === saved; });
       save.addEventListener('click', () => { delete drafts[key]; vscode.postMessage({ type: 'setModelPrompt', model: key, label: row.label, text: area.value }); });
@@ -4104,15 +4133,40 @@
       promptSignature = signature;
       const focused = $('promptList').contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : null;
       const rows = catalog;
-      $('promptList').replaceChildren(...PROVIDERS.flatMap((agent) => {
-        const list = rows.filter((row) => row.agent === agent);
-        if (!list.length) return [];
-        return [providerHead(agent, list.length), ...list.map((row) => promptRow(row, MP.promptFor(prompts, row)))];
-      }));
-      if (!rows.length) { const empty = document.createElement('p'); empty.className = 'cs-note'; empty.textContent = 'Favorite a model in Available Models to configure it here.'; $('promptList').append(empty); }
       const retired = MP.retiredPrompts(prompts, catalog);
       $('retired').hidden = !retired.length;
-      $('retiredList').replaceChildren(...retired.map(retiredRow));
+      if (window.ClankerUi?.settingsPrompts?.mount) {
+        const providerMeta = Object.fromEntries(PROVIDERS.map((agent) => [agent, { name: names[agent] || agent, iconHtml: LOGO[agent] || '' }]));
+        window.ClankerUi.settingsPrompts.mount($('promptList'), $('retiredList'), {
+          providers: PROVIDERS,
+          providerMeta,
+          catalog: rows,
+          fetched: status.fetched || [],
+          prompts,
+          modelSettings: status.modelSettings || {},
+          retired,
+          maxPromptLength: MP.MAX_PROMPT,
+          icons: {
+            sliders: ICON.sliders,
+            shield: ICON.shield,
+            check: ICON.check,
+            reset: ICON.reset,
+            heart: ICON.heart,
+            copy: ICON.copy,
+            trash: ICON.trash,
+          },
+          promptFor: (row) => MP.promptFor(prompts, row),
+          postMessage: (msg) => vscode.postMessage(msg),
+        });
+      } else {
+        $('promptList').replaceChildren(...PROVIDERS.flatMap((agent) => {
+          const list = rows.filter((row) => row.agent === agent);
+          if (!list.length) return [];
+          return [providerHead(agent, list.length), ...list.map((row) => promptRow(row, MP.promptFor(prompts, row)))];
+        }));
+        if (!rows.length) { const empty = document.createElement('p'); empty.className = 'cs-note'; empty.textContent = 'Favorite a model in Available Models to configure it here.'; $('promptList').append(empty); }
+        $('retiredList').replaceChildren(...retired.map(retiredRow));
+      }
       if (focused) [...$('promptList').querySelectorAll('[aria-label]')].find((element) => element.getAttribute('aria-label') === focused)?.focus({ preventScroll: true });
     }
 
@@ -4591,7 +4645,9 @@
       $('openFailedToolCards').setAttribute('aria-checked', String(services.openFailedToolCards === true));
       $('suggestActiveFile').setAttribute('aria-checked', String(services.suggestActiveFile !== false));
       $('flagUnrenderedEvents').setAttribute('aria-checked', String(services.flagUnrenderedEvents === true));
+      $('formattingLog').setAttribute('aria-checked', String(services.formattingLog === true));
       renderSystemPrompt(services.systemPrompt);
+      renderFormattingPrompt(services.formattingPrompt);
       syncDetailSetting(services.detailLevel ?? window.DETAIL_LEVEL ?? 3);
       $('railProjectFolders').setAttribute('aria-checked', String((services.rail ?? window.RAIL_LIMITS)?.projectFolders !== false));
       if (services.rail) for (const [key, value] of [['railProjects', services.rail.projects], ['railChats', services.rail.chats]]) setRailSelect($(key), value);
@@ -4908,6 +4964,12 @@
       $('suggestActiveFile').setAttribute('aria-checked', String(enabled));
       vscode.postMessage({ type: 'setSuggestActiveFile', enabled });
     });
+    $('formattingLog').addEventListener('click', () => {
+      const enabled = $('formattingLog').getAttribute('aria-checked') !== 'true';
+      $('formattingLog').setAttribute('aria-checked', String(enabled));
+      vscode.postMessage({ type: 'setFormattingLog', enabled });
+    });
+    $('openFormattingLog').addEventListener('click', () => vscode.postMessage({ type: 'openFormattingLog' }));
     $('flagUnrenderedEvents').addEventListener('click', () => {
       const enabled = $('flagUnrenderedEvents').getAttribute('aria-checked') !== 'true';
       $('flagUnrenderedEvents').setAttribute('aria-checked', String(enabled));
@@ -6190,6 +6252,11 @@
       });
     }
     $('typingOpenDictionary').addEventListener('click', () => showTab('voice'));
+    $('typingOpenFormattingPrompt').addEventListener('click', () => {
+      showTab('voice');
+      $('formattingPromptCard')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      $('formattingPromptText')?.focus({ preventScroll: true });
+    });
     $('typingInstall').addEventListener('click', () => vscode.postMessage({ type: 'typingInstall' }));
     function typingPrefs({ prefs, local }) {
       const suggestionsOn = typeof prefs.suggestions === 'boolean'
@@ -7380,6 +7447,51 @@
       $('systemPromptText').value = systemPromptState.defaultText;
       syncSystemPromptActions();
       vscode.postMessage({ type: 'setSystemPrompt', text: '' });
+    });
+
+    let formattingPromptState = { text: '', defaultText: '' };
+    let formattingPromptDraft = null;
+    function syncFormattingPromptActions() {
+      const defaultText = formattingPromptState.defaultText || '';
+      const savedText = formattingPromptState.text || defaultText;
+      const current = ($('formattingPromptText').value || '').replace(/\r\n/g, '\n').trim();
+      const custom = Boolean(formattingPromptState.text && formattingPromptState.text !== defaultText);
+      $('formattingPromptSave').disabled = current === savedText || !current;
+      $('formattingPromptReset').hidden = !custom;
+      $('formattingPromptState').textContent = custom
+        ? 'Custom prompt active for dictation and Polish.'
+        : 'Default prompt active for dictation and Polish.';
+    }
+    function renderFormattingPrompt(next) {
+      if (next && typeof next === 'object') {
+        formattingPromptState = {
+          text: String(next.text || '').replace(/\r\n/g, '\n').trim(),
+          defaultText: String(next.defaultText || '').replace(/\r\n/g, '\n').trim(),
+        };
+      }
+      if (formattingPromptDraft === null) {
+        $('formattingPromptText').value = formattingPromptState.text || formattingPromptState.defaultText;
+      }
+      syncFormattingPromptActions();
+    }
+    renderFormattingPrompt();
+    $('formattingPromptText').addEventListener('input', () => {
+      formattingPromptDraft = $('formattingPromptText').value;
+      syncFormattingPromptActions();
+    });
+    $('formattingPromptSave').addEventListener('click', () => {
+      const cleaned = ($('formattingPromptText').value || '').replace(/\r\n/g, '\n').trim().slice(0, 4000);
+      formattingPromptDraft = null;
+      formattingPromptState = { ...formattingPromptState, text: cleaned === formattingPromptState.defaultText ? '' : cleaned };
+      syncFormattingPromptActions();
+      vscode.postMessage({ type: 'setFormattingPrompt', text: cleaned });
+    });
+    $('formattingPromptReset').addEventListener('click', () => {
+      formattingPromptDraft = null;
+      formattingPromptState = { ...formattingPromptState, text: '' };
+      $('formattingPromptText').value = formattingPromptState.defaultText;
+      syncFormattingPromptActions();
+      vscode.postMessage({ type: 'setFormattingPrompt', text: '' });
     });
 
     const skillElement = (tag, text, className) => {

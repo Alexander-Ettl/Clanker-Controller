@@ -2,6 +2,7 @@
 .vscode/**
 test/**
 types/**
+webview-src/**
 out/**
 node_modules/**
 *.vsix

@@ -15,7 +15,9 @@
   const MAX_ACTIONS = 4;
   const MAX_ACTION_PROMPT = 1200;
   const MAX_STATE_KEYS = 16;
-  const SUPPORTED_TYPES = new Set(['chart', 'plot', 'calc', 'metric', 'compare', 'map', 'group']);
+  const SUPPORTED_TYPES = new Set(['chart', 'plot', 'calc', 'metric', 'compare', 'map', 'group', 'secure']);
+  const AGE_RECIPIENT = /^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$/;
+  const SECURE_MAX_BYTES = 1024 * 1024;
   const UTF8_ENCODER = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
 
   function utf8ByteLength(str) {
@@ -700,6 +702,7 @@
       const rawChildren = Array.isArray(spec.items) ? spec.items : (Array.isArray(spec.blocks) ? spec.blocks : []);
       const items = [];
       for (const [idx, child] of rawChildren.slice(0, MAX_GROUP_ITEMS).entries()) {
+        if (String(child?.type || '').toLowerCase() === 'secure') { skip(`Child ${idx + 1}: a secure box cannot sit inside a group`); continue; }
         const res = prepareSpec(child, { allowGroup: false });
         if (!res.ok) {
           skip(`Child ${idx + 1}: ${res.error}`);
@@ -898,6 +901,13 @@
       }
       if (!items.length) return { ok: false, error: 'Metric block requires at least one valid item.' };
       return { ok: true, skipped, warnings, normalized: { ...spec, type, items, actions } };
+    }
+
+    if (type === 'secure') {
+      // An empty or invalid recipient just leaves the field for the user to fill in; the page never picks a destination.
+      const recipient = typeof spec.recipient === 'string' && AGE_RECIPIENT.test(spec.recipient.trim()) ? spec.recipient.trim() : '';
+      const note = typeof spec.note === 'string' ? spec.note.trim().slice(0, 240) : '';
+      return { ok: true, skipped, warnings, normalized: { ...spec, type, title: String(spec.title || 'Secure Text Transfer').slice(0, 60), recipient, note, actions: [] } };
     }
 
     if (type === 'compare') {
@@ -1682,7 +1692,123 @@
     return bar;
   }
 
-  function renderLeafBody(spec, { openExternal, onPrefillPrompt, streaming = false, store = null } = {}) {
+  const SECURE_HOW = [
+    'Your text is encrypted on this computer with the recipient\u2019s public key (age). It is not sent anywhere.',
+    'Only the encrypted file is saved, in your home folder under \u201cClanker Secure Transfer\u201d. The text never enters the chat or its history, and the agent cannot read it.',
+    'Only the holder of the matching private key can open it, for example with age -d -i key.txt file.age.',
+  ];
+
+  function svgIcon(paths) {
+    const svg = document.createElementNS(SVG_NS, 'svg');
+    svg.setAttribute('viewBox', '0 0 16 16');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.4');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    for (const d of paths) {
+      const path = document.createElementNS(SVG_NS, 'path');
+      path.setAttribute('d', d);
+      svg.appendChild(path);
+    }
+    return svg;
+  }
+
+  /**
+   * The inline Secure Text Transfer box. It only collects a public key and some text and hands both to `onSecureSave`
+   * (the host encrypts and writes the file); the text is never put in the block, the chat or any state, and the field is
+   * emptied once saved. `body.cuiHeadTool` is the eye button that explains how it works, placed in the card header.
+   */
+  function renderSecure(spec, { onSecureSave, streaming = false } = {}) {
+    const wrap = el('div', 'cui-secure');
+    const eye = el('button', 'cui-secure-eye');
+    eye.type = 'button';
+    eye.title = 'How it works';
+    eye.setAttribute('aria-label', 'How Secure Text Transfer works');
+    eye.setAttribute('aria-expanded', 'false');
+    eye.appendChild(svgIcon(['M1.5 8s2.3-4.5 6.5-4.5S14.5 8 14.5 8s-2.3 4.5-6.5 4.5S1.5 8 1.5 8Z', 'M8 6.2a1.8 1.8 0 1 0 0 3.6 1.8 1.8 0 0 0 0-3.6Z']));
+    const how = el('ul', 'cui-secure-how');
+    how.hidden = true;
+    for (const line of SECURE_HOW) how.appendChild(el('li', '', line));
+    eye.addEventListener('click', () => {
+      how.hidden = !how.hidden;
+      eye.setAttribute('aria-expanded', String(!how.hidden));
+      eye.classList.toggle('is-open', !how.hidden);
+    });
+
+    const keyLabel = el('label', 'cui-secure-label', 'Recipient\u2019s age public key');
+    const key = el('input', 'cui-secure-input');
+    key.type = 'text';
+    key.placeholder = 'age1\u2026';
+    key.spellcheck = false;
+    key.autocomplete = 'off';
+    key.autocapitalize = 'off';
+    key.value = spec.recipient || '';
+    if (!key.value) { try { key.value = localStorage.getItem('clanker.secureTransfer.recipient') || ''; } catch { /* the key is public, remembering it is optional */ } }
+    keyLabel.appendChild(key);
+
+    const textLabel = el('label', 'cui-secure-label', 'Private text');
+    const text = el('textarea', 'cui-secure-input cui-secure-text is-masked');
+    text.rows = 3;
+    text.placeholder = 'Paste a token or multiline text';
+    text.spellcheck = false;
+    text.autocomplete = 'off';
+    text.autocapitalize = 'off';
+    textLabel.appendChild(text);
+
+    const note = spec.note ? el('div', 'cui-secure-note', spec.note) : null;
+    const status = el('div', 'cui-secure-status');
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-live', 'polite');
+    const reveal = el('button', 'cui-action-btn', 'Show');
+    reveal.type = 'button';
+    reveal.addEventListener('click', () => {
+      const masked = text.classList.toggle('is-masked');
+      reveal.textContent = masked ? 'Show' : 'Hide';
+    });
+    const save = el('button', 'cui-action-btn is-primary', 'Encrypt and save');
+    save.type = 'button';
+    const bar = el('div', 'cui-secure-bar');
+    bar.append(reveal, save);
+
+    const setStatus = (message, kind) => {
+      status.textContent = message;
+      status.className = `cui-secure-status${kind ? ` is-${kind}` : ''}`;
+    };
+    const busy = (on) => { key.disabled = text.disabled = save.disabled = reveal.disabled = on || streaming; };
+    busy(false);
+    if (streaming) setStatus('Waiting for the full message\u2026');
+    save.addEventListener('click', async (event) => {
+      if (!event.isTrusted || save.disabled) return;
+      const recipient = key.value.trim();
+      if (!AGE_RECIPIENT.test(recipient)) { setStatus('Enter a native age public key starting with age1.', 'error'); key.focus(); return; }
+      if (!text.value.length) { setStatus('Enter the text you want to encrypt.', 'error'); text.focus(); return; }
+      if (utf8ByteLength(text.value) > SECURE_MAX_BYTES) { setStatus('Secure transfers are limited to 1 MiB.', 'error'); return; }
+      if (typeof onSecureSave !== 'function') { setStatus('Secure Text Transfer is not available here.', 'error'); return; }
+      busy(true);
+      setStatus('Encrypting\u2026');
+      let result;
+      try { result = await onSecureSave({ recipient, text: text.value }); } catch { result = { ok: false, error: 'Could not save the encrypted file.' }; }
+      busy(false);
+      if (result && result.ok) {
+        text.value = '';
+        try { localStorage.setItem('clanker.secureTransfer.recipient', recipient); } catch { /* optional */ }
+        setStatus(`Saved encrypted file: ${result.file}`, 'ok');
+      } else {
+        setStatus((result && result.error) || 'Could not save the encrypted file.', 'error');
+      }
+    });
+
+    wrap.append(how, keyLabel, textLabel);
+    if (note) wrap.appendChild(note);
+    wrap.append(bar, status);
+    wrap.cuiHeadTool = eye;
+    return wrap;
+  }
+
+  function renderLeafBody(spec, { openExternal, onPrefillPrompt, onSecureSave, streaming = false, store = null } = {}) {
+    if (spec.type === 'secure') return renderSecure(spec, { onSecureSave, streaming });
     if (spec.type === 'chart') return renderChart(spec);
     if (spec.type === 'plot') return renderPlot(spec, { streaming, store });
     if (spec.type === 'calc') return renderCalc(spec, { streaming, store });
@@ -1792,7 +1918,7 @@
    * items arrive, falling back to an informative `.cui-pending` pill until enough data is present.
    * Returns a DOM node (or `null` when callers should fall back to a plain code block).
    */
-  function render(rawCode, { complete = true, openExternal = null, onPrefillPrompt = null, buildFallback = null } = {}) {
+  function render(rawCode, { complete = true, openExternal = null, onPrefillPrompt = null, onSecureSave = null, buildFallback = null } = {}) {
     const streaming = !complete;
     const parsed = streaming ? parsePartialSpec(rawCode) : parseSpec(rawCode);
     if (!parsed.ok) {
@@ -1823,7 +1949,7 @@
     let body;
     try {
       if (spec.type === 'group') body = renderGroup(spec, { openExternal, onPrefillPrompt, streaming, store: blockStore });
-      else body = renderLeafBody(spec, { openExternal, onPrefillPrompt, streaming, store: blockStore });
+      else body = renderLeafBody(spec, { openExternal, onPrefillPrompt, onSecureSave, streaming, store: blockStore });
       if (!body) return typeof buildFallback === 'function' ? buildFallback() : null;
     } catch {
       if (streaming) {
@@ -1852,6 +1978,7 @@
       warn.title = prepared.warnings.join('\n');
       tools.appendChild(warn);
     }
+    if (body.cuiHeadTool) tools.appendChild(body.cuiHeadTool);
     tools.appendChild(el('span', 'cui-badge', spec.type === 'group' ? spec.layout : spec.type));
 
     const actionsBar = renderActions(spec.actions, blockStore, { onPrefillPrompt, streaming });

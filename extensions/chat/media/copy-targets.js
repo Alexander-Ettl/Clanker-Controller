@@ -196,6 +196,7 @@
         out.unshift({ kind: 'answer', label: 'Answer', text: thoughtText, source: thoughtSource, quoteKind: 'thought' });
         copy('Copy thought', thoughtText, 'thought');
       }
+      out.push({ kind: 'toggleThought', label: thoughtCard.open ? 'Collapse' : 'Expand', fold: thoughtCard });
     }
 
     if (toolCard && !selection.trim()) {

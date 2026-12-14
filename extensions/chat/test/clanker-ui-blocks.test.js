@@ -83,7 +83,7 @@ test('compileMath: rejects forbidden identifiers, unknown functions, syntax erro
 });
 
 test('parseSpec: validates types, object shape, JSON syntax, and 64 KiB cap', () => {
-  assert.deepEqual([...SUPPORTED_TYPES].sort(), ['calc', 'chart', 'compare', 'group', 'map', 'metric', 'plot']);
+  assert.deepEqual([...SUPPORTED_TYPES].sort(), ['calc', 'chart', 'compare', 'group', 'map', 'metric', 'plot', 'secure']);
 
   const ok = parseSpec(JSON.stringify({ type: 'Chart', variant: 'bar', data: [{ label: 'A', value: 1 }] }));
   assert.equal(ok.ok, true);
@@ -282,4 +282,18 @@ test('Phase 2 helpers: numeric store pub/sub, template interpolation, and compar
   assert.ok(parseCompareSortKey('15 KB').num < parseCompareSortKey('2.3 MB').num);
   assert.ok(parseCompareSortKey('8 ms').num < parseCompareSortKey('125 ms').num);
   assert.ok(parseCompareSortKey('$12.50').num < parseCompareSortKey('$40').num);
+});
+
+test('prepareSpec: the secure box keeps only a valid public key, drops actions and cannot sit in a group', () => {
+  const key = 'age1' + 'q'.repeat(58);
+  const ok = prepareSpec({ type: 'secure', recipient: ` ${key} `, note: 'for Sam', actions: [{ label: 'x', prompt: 'y' }] });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.normalized.title, 'Secure Text Transfer');
+  assert.equal(ok.normalized.recipient, key);
+  assert.deepEqual(ok.normalized.actions, []);
+  assert.equal(prepareSpec({ type: 'secure', recipient: 'age1plugin1abc' }).normalized.recipient, '');
+  assert.equal(prepareSpec({ type: 'secure', recipient: 42, note: 7 }).normalized.recipient, '');
+  const grouped = prepareSpec({ type: 'group', items: [{ type: 'secure' }, { type: 'metric', items: [{ label: 'a', value: '1' }] }] });
+  assert.equal(grouped.normalized.items.length, 1);
+  assert.equal(grouped.skipped, 1);
 });

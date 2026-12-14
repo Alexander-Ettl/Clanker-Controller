@@ -78,6 +78,24 @@
     return scored.map(([entry]) => entry);
   }
 
+  /**
+   * Caps a ranked model list for the `@` menu without letting one provider crowd out the rest: the same model is offered by
+   * several providers (Claude Sonnet through Claude Code and through Antigravity), and five effort levels of the first one
+   * used to fill the whole list. Keeps the ranking order, at most `perAgent` per provider and `total` overall.
+   */
+  function limitModelMatches(hits, { perAgent = 5, total = 12 } = {}) {
+    const seen = new Map();
+    const out = [];
+    for (const entry of Array.isArray(hits) ? hits : []) {
+      const n = seen.get(entry.agent) || 0;
+      if (n >= perAgent) continue;
+      seen.set(entry.agent, n + 1);
+      out.push(entry);
+      if (out.length >= total) break;
+    }
+    return out;
+  }
+
   function modelTokenFor(entry) {
     if (!entry) return '';
     return `@${slugModelToken(entry.label || entry.id || entry.model)}`;
@@ -424,7 +442,8 @@
     // 1. @model & @council -> clanker-load-agent / parallel fan-out directives
     const modelEntities = [];
     const seenModelIds = new Set();
-    let wantsCouncil = /\B@council\b/i.test(text) || list.some((e) => e.kind === 'council');
+    const wantsCouncil = /(?:\B[@$]council\b|^use skill council[ \t]*$)/im.test(text)
+      || list.some(e => e.kind === 'council' || (e.kind === 'skill' && e.meta?.name === 'council'));
     for (const e of list) {
       if (e.kind !== 'model') continue;
       const target = e.meta?.agent && e.meta?.model
@@ -436,33 +455,35 @@
       seenModelIds.add(key);
       modelEntities.push(target);
     }
-    // Also detect typed @Model-Name tokens in text even if not clicked from the menu
-    if (!modelEntities.length) {
-      const tokenRe = /(^|[\s([{"'])@([A-Za-z][A-Za-z0-9._:-]{2,48})\b/g;
-      let m;
-      while ((m = tokenRe.exec(text))) {
-        const rawTok = m[2];
-        if (/^(?:selection|problems|diff|terminal|view|council|wt|lane|project|chat|clip|tc|shot)$/i.test(rawTok)) continue;
-        if (rawTok.includes('/')) continue;
-        const hits = matchModels(rawTok.replace(/-/g, ' '), models);
-        if (hits.length === 1 || (hits.length && slugModelToken(hits[0].label).toLowerCase() === rawTok.toLowerCase())) {
-          const target = hits[0];
-          const key = `${target.agent}:${target.model}:${target.effort || ''}`;
-          if (!seenModelIds.has(key)) {
-            seenModelIds.add(key);
-            modelEntities.push(target);
-          }
+    // Resolve typed model tokens alongside picker mentions without re-resolving a picked token.
+    const pickedTokens = new Set(list.filter(e => e.kind === 'model').map(e => String(e.token || '').toLowerCase()));
+    const tokenRe = /(^|[\s([{"'])@([A-Za-z][A-Za-z0-9._:-]{2,48})\b/g;
+    let m;
+    while ((m = tokenRe.exec(text))) {
+      const rawTok = m[2];
+      if (/^(?:selection|problems|diff|terminal|view|council|wt|lane|project|chat|clip|tc|shot)$/i.test(rawTok)) continue;
+      if (rawTok.includes('/') || pickedTokens.has(`@${rawTok.toLowerCase()}`)) continue;
+      const hits = matchModels(rawTok.replace(/-/g, ' '), models);
+      if (hits.length === 1 || (hits.length && slugModelToken(hits[0].label).toLowerCase() === rawTok.toLowerCase())) {
+        const target = hits[0];
+        const key = `${target.agent}:${target.model}:${target.effort || ''}`;
+        if (!seenModelIds.has(key)) {
+          seenModelIds.add(key);
+          modelEntities.push(target);
         }
       }
     }
 
-    if (wantsCouncil && modelEntities.length < 2) {
+    const targets = modelEntities.map((m) => `"${m.agent}:${m.model}"${m.effort ? ` (effort: ${m.effort})` : ''} [${m.label}]`).join(', ');
+    if (wantsCouncil) {
       sections.push(
-        'MULTI-MODEL COUNCIL DIRECTIVE (@council): The user requested a multi-vendor Council review. '
-        + 'Follow the `council` / `clanker-load-agent` skill: fan out the question in parallel to independent Claude, Codex, and Gemini reviewers via `clanker-agent start`, wait for all reviewers to finish, and synthesize agreements, disagreements, and a single recommendation.'
+        'MULTI-MODEL COUNCIL DIRECTIVE: Follow the `council` and `clanker-load-agent` skills. '
+        + (targets ? `The user selected these council seats: ${targets}. ` : '')
+        + 'Honor the user’s explicitly requested council models, including any named in the message. Use only that roster, with one independent seat per requested model and the requested effort. '
+        + 'When there is no explicit roster, use the skill’s trusted Claude, Codex, and Gemini defaults. Report any unavailable requested seat. '
+        + 'Start the reviewers in parallel, then synthesize their results.'
       );
     } else if (modelEntities.length >= 2) {
-      const targets = modelEntities.map((m) => `"${m.agent}:${m.model}"${m.effort ? ` (effort: ${m.effort})` : ''} [${m.label}]`).join(', ');
       sections.push(
         `PARALLEL MODEL DELEGATION DIRECTIVE: The user explicitly mentioned multiple models (${targets}). `
         + 'Use `clanker-agent start` (or `clanker-ctl agent delegate`) to query ALL of them in parallel with the user\'s question/context, wait for their results, and synthesize their responses clearly.'
@@ -542,6 +563,7 @@
     isPathWord,
     slugModelToken,
     matchModels,
+    limitModelMatches,
     modelTokenFor,
     triggerAtCaret,
     parseGitHubRefUrl,

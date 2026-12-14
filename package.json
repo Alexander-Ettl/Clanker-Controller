@@ -9,6 +9,8 @@
   "scripts": {
     "postinstall": "node scripts/sync-pdfjs.mjs",
     "sync:pdfjs": "node scripts/sync-pdfjs.mjs",
+    "build:webview": "node scripts/build-webview.mjs",
+    "watch:webview": "node scripts/build-webview.mjs --watch",
     "install:extension": "node scripts/install-extension.mjs",
     "check": "node extensions/chat/test/check.js",
     "typecheck": "node scripts/typecheck.mjs",
@@ -32,10 +34,12 @@
     "sync:dashboard": "node scripts/build-dev-dashboard.mjs"
   },
   "devDependencies": {
+    "@preact/signals": "^2.12.0",
     "@vscode/test-electron": "^3.1.0",
     "esbuild": "^0.28.2",
     "markdown-it": "^14.3.3",
     "pdfjs-dist": "6.4.299",
-    "playwright": "^1.55.0"
+    "playwright": "^1.55.0",
+    "preact": "^11.3.0"
   }
 }

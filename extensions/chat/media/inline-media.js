@@ -1498,7 +1498,18 @@
     else if (kind === 'video' && reply.uri) renderVideo(card, reply, hooks);
     else if (kind === 'otio' && reply.otio) { if (renderOtio(card, reply, hooks) === false) return false; }
     else if ((kind === 'pdf' || kind === 'office') && reply.uri) renderDocument(card, reply, hooks);
-    else if (kind === 'cad' && reply.uri) { if (renderCad(card, reply, hooks) === false) return false; }
+    else if (kind === 'cad' && reply.uri) {
+      if (!window.cadViewer?.createViewport && window.clankerLazy?.ensureCadViewer) {
+        void window.clankerLazy.ensureCadViewer().then(() => {
+          if (card.isConnected) hydrateCard(card, reply, hooks);
+        }).catch(() => {
+          card.classList.remove('is-loading');
+          card.removeAttribute('aria-busy');
+        });
+        return true;
+      }
+      if (renderCad(card, reply, hooks) === false) return false;
+    }
     else if (kind === 'table') { if (renderTable(card, reply, hooks) === false) return false; }
     else return false;
     card._preview = reply;

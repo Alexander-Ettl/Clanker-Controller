@@ -4,7 +4,7 @@ const { randomBytes } = require('node:crypto');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { MAX_BYTES, RECIPIENT, findAge, isAgeDestination, saveSecureTransfer } = require('./secure-transfer');
+const { MAX_BYTES, RECIPIENT, isAgeDestination, saveSecureTransfer } = require('./secure-transfer');
 
 const TITLE = 'Secure Text Transfer';
 let open = false;
@@ -18,18 +18,6 @@ async function openSecureTransfer(vscode, column) {
   open = true;
   let panel;
   try {
-    const age = await findAge();
-    if (!age) {
-      void vscode.window.showInformationMessage('Install age, add it to the editor’s PATH, then reopen Secure Text Transfer.');
-      return;
-    }
-    if (!age.systemProtected) {
-      const choice = await vscode.window.showWarningMessage('Use this age executable to encrypt your text?', {
-        modal: true,
-        detail: `${age.file}\n\nChoose Continue if this is your trusted age installation.`,
-      }, 'Continue');
-      if (choice !== 'Continue') return;
-    }
     const destination = await vscode.window.showSaveDialog({
       title: 'Choose a destination for the encrypted text',
       defaultUri: vscode.Uri.file(path.join(os.homedir(), 'secure-transfer.age')),
@@ -64,7 +52,7 @@ async function openSecureTransfer(vscode, column) {
       if (message?.type !== 'save') return;
       saving = true;
       const { recipient, text } = message;
-      const error = await saveSecureTransfer({ age: age.file, file, recipient, text, signal: lifetime.signal });
+      const error = await saveSecureTransfer({ file, recipient, text, signal: lifetime.signal });
       if (lifetime.signal.aborted) return;
       if (error) {
         saving = false;

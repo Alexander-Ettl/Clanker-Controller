@@ -17,5 +17,13 @@ if (!fs.existsSync(tsc)) {
   console[strict ? 'error' : 'log'](msg);
   process.exit(strict ? 1 : 0);
 }
-const run = spawnSync(process.execPath, [tsc, '-p', path.join(root, 'tsconfig.json'), '--typeRoots', path.join(tools, 'node_modules', '@types')], { cwd: root, stdio: 'inherit' });
-process.exit(run.status ?? 1);
+const configs = [
+  { label: 'host', file: path.join(root, 'tsconfig.json'), extraArgs: ['--typeRoots', path.join(tools, 'node_modules', '@types')] },
+  { label: 'webview', file: path.join(root, 'extensions', 'chat', 'webview-src', 'tsconfig.json'), extraArgs: [] },
+];
+for (const cfg of configs) {
+  if (!fs.existsSync(cfg.file)) continue;
+  const run = spawnSync(process.execPath, [tsc, '-p', cfg.file, ...cfg.extraArgs], { cwd: root, stdio: 'inherit' });
+  if ((run.status ?? 1) !== 0) process.exit(run.status ?? 1);
+}
+process.exit(0);

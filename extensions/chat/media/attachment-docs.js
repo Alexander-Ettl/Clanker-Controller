@@ -267,7 +267,12 @@
   const resolveRel = (basePart, target) => window.officeParsers?.resolveRelPath
     ? window.officeParsers.resolveRelPath(basePart, target)
     : (target && !/^(?:https?:|mailto:|#)/i.test(target) ? (target.startsWith('/') ? target.slice(1) : basePart.replace(/[^/]*$/, '') + target) : null);
-  const imageMime = (part) => window.officeParsers?.mimeForImage ? window.officeParsers.mimeForImage(part) : null;
+  const FALLBACK_IMAGE_MIMES = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', svg: 'image/svg+xml', bmp: 'image/bmp', tif: 'image/tiff', tiff: 'image/tiff', avif: 'image/avif' };
+  const imageMime = (part) => {
+    if (window.officeParsers?.mimeForImage) return window.officeParsers.mimeForImage(part);
+    const ext = (/\.([a-z0-9]+)$/i.exec(String(part || ''))?.[1] || '').toLowerCase();
+    return FALLBACK_IMAGE_MIMES[ext] || null;
+  };
 
   async function loadRels(zip, relsPart, basePart) {
     const rels = new Map();
@@ -418,7 +423,7 @@
     const view = frame(name, fmt(attachment.size)); view.status('Loading…');
     let disposed = false, delegate = null;
     (async () => {
-      const bytes = await readOfficeBytes(attachment);
+      const [bytes] = await Promise.all([readOfficeBytes(attachment), window.clankerLazy?.ensureOfficeParsers?.()]);
       if (disposed) return;
       if (!window.officeParsers?.parseDoc) throw new Error('Legacy Word parser unavailable');
       const parsed = window.officeParsers.parseDoc(bytes);
@@ -474,7 +479,7 @@
     const view = frame(name, fmt(attachment.size)); view.status('Loading…');
     let disposed = false, delegate = null;
     (async () => {
-      const bytes = await readOfficeBytes(attachment);
+      const [bytes] = await Promise.all([readOfficeBytes(attachment), window.clankerLazy?.ensureOfficeParsers?.()]);
       if (disposed) return;
       if (!window.officeParsers?.parseXls) throw new Error('Legacy Excel parser unavailable');
       const parsed = window.officeParsers.parseXls(bytes);
@@ -730,7 +735,7 @@
     const blobUrls = [];
 
     (async () => {
-      const zip = await officeFile(attachment);
+      const [zip] = await Promise.all([officeFile(attachment), window.clankerLazy?.ensureOfficeParsers?.()]);
       if (disposed) return;
       if (!window.officeParsers?.parseIworkZip) throw new Error('Apple iWork parser unavailable');
       const parsed = await window.officeParsers.parseIworkZip(zip, ext);
@@ -1043,6 +1048,18 @@
     const view = frame(name, fmt(attachment.size));
     const existing = hooks.cadViewport && !hooks.cadViewport.isDisposed?.() ? hooks.cadViewport : null;
     if (!existing && !window.cadViewer?.createViewport) {
+      if (window.clankerLazy?.ensureCadViewer) {
+        view.status('Loading 3D viewer…');
+        let disposed = false;
+        let lazySub = null;
+        void window.clankerLazy.ensureCadViewer().then((cv) => {
+          if (disposed) return;
+          if (!cv?.createViewport) { view.status('CAD viewer unavailable'); return; }
+          lazySub = cadViewerFrame(attachment, name, fmt, hooks);
+          view.root.replaceChildren(...lazySub.element.childNodes);
+        }).catch(() => { if (!disposed) view.status('CAD viewer unavailable'); });
+        return { element: view.root, dispose: () => { disposed = true; lazySub?.dispose?.(); } };
+      }
       view.status('CAD viewer unavailable');
       return { element: view.root, dispose: () => {} };
     }
@@ -1220,8 +1237,11 @@
       ready = inspectMedia(attachment, false).then(({ duration }) => `${clock(duration)} · ${fmt(attachment.size)}`);
     } else if (type === 'cad') {
       tile.classList.add('has-frame');
-      if (window.cadViewer?.thumbnail && !attachment.pending && !(attachment.size > LARGE_CAD_THUMBNAIL)) {
-        ready = window.cadViewer.thumbnail(attachment.uri, attachment.name, attachment.convertedFormat || '').then((shot) => {
+      if (!attachment.pending && !(attachment.size > LARGE_CAD_THUMBNAIL) && (window.cadViewer?.thumbnail || window.clankerLazy?.ensureCadViewer)) {
+        const loadThumb = window.cadViewer?.thumbnail
+          ? Promise.resolve(window.cadViewer)
+          : window.clankerLazy.ensureCadViewer();
+        ready = loadThumb.then((cv) => cv?.thumbnail?.(attachment.uri, attachment.name, attachment.convertedFormat || '')).then((shot) => {
           if (shot?.uri) tile.style.backgroundImage = `url("${shot.uri}")`;
           return `${shot?.meta || 'CAD'} · ${fmt(attachment.size)}`;
         });

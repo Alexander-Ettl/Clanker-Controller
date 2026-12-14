@@ -53,6 +53,15 @@ try {
     await thoughts.nth(0).locator(':scope > summary').click();
     await page.waitForTimeout(100);
     assert.equal(await thoughts.nth(0).locator('.thought-body strong').textContent(), 'Step 1:', 'Markdown hydrated on first open');
+    // Untitled open thought: no copy/chevron buttons, text sits beside the icon (no gap row), clicking the text folds it.
+    assert.equal(await thoughts.nth(0).locator('.thought-copy').count(), 0, 'no copy button');
+    const iconBox = await thoughts.nth(0).locator('.thought-icon').boundingBox();
+    const bodyBox = await thoughts.nth(0).locator('.thought-body').boundingBox();
+    assert.ok(iconBox && bodyBox && iconBox.x >= bodyBox.x && iconBox.x + iconBox.width <= bodyBox.x + 34 && Math.abs(iconBox.y - bodyBox.y) < 8, 'untitled open thought text is on the icon row');
+    await thoughts.nth(0).screenshot({ path: `${out}/untitled-thought-${theme}.png`, animations: 'disabled' });
+    await thoughts.nth(0).locator('.thought-body').click({ position: { x: 40, y: 8 } });
+    await page.waitForTimeout(100);
+    assert.equal(await thoughts.nth(0).evaluate((el) => el.open), false, 'clicking the thought text folds it');
     await thoughts.nth(1).locator(':scope > summary').click();
     await page.waitForTimeout(100);
     assert.equal(await thoughts.nth(1).locator('.thought-body strong').count(), 0, 'promoted heading is not duplicated inside body');

@@ -107,6 +107,11 @@ const EXTENSIONS = [
         const p = path.join(dest, 'media', 'vendor', 'pdfjs', reqFile);
         if (!fs.existsSync(p)) throw new Error(`Missing required PDF.js asset in staged package: ${p}`);
       }
+      const webviewOut = path.join(dest, 'media', 'webview-bundle.js');
+      const webviewBuild = spawnSync(process.execPath, [path.join(root, 'scripts', 'build-webview.mjs'), '--release', `--outfile=${webviewOut}`], { cwd: root, stdio: 'inherit' });
+      if (webviewBuild.status !== 0 || !fs.existsSync(webviewOut)) {
+        throw new Error(`Failed to build staged webview bundle: ${webviewOut}`);
+      }
       fs.writeFileSync(path.join(dest, 'README.md'), absolutise(fs.readFileSync(path.join(root, 'README.md'), 'utf8')));
       prepareRustBinaries(dest);
       if (!noBundle) {

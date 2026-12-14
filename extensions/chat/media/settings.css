@@ -1157,10 +1157,11 @@ body.vscode-light .cs-providers {
 /* Model prompts: one quiet row per model, opening into an editor. The row says whether a prompt is set (its first line) and
    a set prompt makes the row's name brighter, so a glance down the list shows which models carry one. */
 .cs-prompt-list { padding: 0 8px 8px; }
-.cs-prompt-row { border-radius: 12px; }
-.cs-prompt-row.is-open { background: rgb(var(--ink) / 0.04); }
+.cs-prompt-row { border-radius: 12px; interpolate-size: allow-keywords; }
+.cs-prompt-row[open], .cs-prompt-row.is-open { background: rgb(var(--ink) / 0.04); }
 .cs-prompt-head {
   width: 100%;
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -1170,9 +1171,11 @@ body.vscode-light .cs-providers {
   background: transparent;
   color: inherit;
   text-align: left;
+  list-style: none;
   cursor: pointer;
   transition: background 0.15s var(--eo-ease);
 }
+.cs-prompt-head::-webkit-details-marker { display: none; }
 .cs-prompt-head:hover { background: rgb(var(--ink) / 0.05); }
 .cs-prompt-head:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .cs-prompt-head .cs-model-label { flex: none; max-width: 52%; color: var(--text-secondary); }
@@ -1180,7 +1183,16 @@ body.vscode-light .cs-providers {
 .cs-prompt-state { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; font: 400 12px var(--font-text); color: var(--text-tertiary); }
 .cs-prompt-row.has-prompt .cs-prompt-state { color: var(--text-secondary); font-style: italic; }
 .cs-prompt-chevron { flex: none; width: 14px; height: 14px; color: var(--text-tertiary); transition: transform 0.2s var(--eo-ease); }
+.cs-prompt-row[open] > .cs-prompt-head .cs-prompt-chevron,
 .cs-prompt-row.is-open .cs-prompt-chevron { transform: rotate(180deg); }
+@supports (interpolate-size: allow-keywords) {
+  .cs-prompt-row::details-content {
+    block-size: 0;
+    overflow: hidden;
+    transition: block-size 0.2s var(--eo-ease), content-visibility 0.2s allow-discrete;
+  }
+  .cs-prompt-row[open]::details-content { block-size: auto; }
+}
 .cs-prompt-editor { display: flex; flex-direction: column; gap: 8px; padding: 2px 8px 10px; }
 .cs-prompt-editor[hidden] { display: none; }
 .cs-model-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

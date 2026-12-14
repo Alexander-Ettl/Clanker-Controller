@@ -10,6 +10,7 @@ const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const media = path.resolve(here, '..', '..', 'media');
 export const origin = 'http://127.0.0.1';
+const { resolveWebviewBundle } = require(path.join(here, '..', '..', 'lib', 'webview-assets.js'));
 const TYPES = { '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
 const cachedHtml = new Map();
@@ -26,7 +27,16 @@ function chatHtml(sidebar, glassRendering, reducedEffects) {
   try {
     const { ChatWindowHost } = require(path.join(here, '..', '..', 'extension'));
     const host = Object.assign(Object.create(ChatWindowHost.prototype), { extensionUri: '/panel', panel: { sidebar }, deps: { getModels: () => ({}) }, run: null, activeModelId: 'auto', activeAgent: 'auto', lastRoutedAgent: 'codex' });
-    cachedHtml.set(key, host.renderHtml({ cspSource: origin, asWebviewUri: value => origin + '/' + path.relative('/panel/media', value.fsPath).replaceAll('\\', '/') }));
+    const webviewBundle = resolveWebviewBundle();
+    cachedHtml.set(key, host.renderHtml({
+      cspSource: origin,
+      asWebviewUri(value) {
+        if (webviewBundle && !webviewBundle.packaged && path.resolve(value.fsPath) === path.resolve(webviewBundle.file)) {
+          return `${origin}/__webview_dist/${path.basename(webviewBundle.file)}`;
+        }
+        return origin + '/' + path.relative('/panel/media', value.fsPath).replaceAll('\\', '/');
+      },
+    }));
   } finally { Module._load = originalLoad; }
   return cachedHtml.get(key);
 }
@@ -42,6 +52,14 @@ export async function openChat(browser, { width, height, sidebar = false, scale 
     if (pathname === '/') {
       const html = chatHtml(sidebar, glassRendering, reducedEffects);
       return route.fulfill({ contentType: 'text/html', body: queueLoading === undefined ? html : html.replace(/window\.INITIAL_QUEUE_LOADING = [^;]*;/, `window.INITIAL_QUEUE_LOADING = ${JSON.stringify(queueLoading)};`) });
+    }
+    if (pathname.startsWith('/__webview_dist/')) {
+      const bundle = resolveWebviewBundle();
+      if (bundle && path.basename(bundle.file) === path.basename(pathname) && fs.existsSync(bundle.file)) {
+        return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(bundle.file) });
+      }
+      problems.push({ kind: 'request-failed', detail: `404 ${pathname}` });
+      return route.fulfill({ status: 404 });
     }
     const file = path.resolve(media, '.' + pathname);
     if (!file.startsWith(media + path.sep) || !fs.existsSync(file)) { problems.push({ kind: 'request-failed', detail: `404 ${pathname}` }); return route.fulfill({ status: 404 }); }

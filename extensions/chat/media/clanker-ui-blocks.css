@@ -707,3 +707,33 @@ body.vscode-light .cui-card {
 .cui-card.is-streaming .cui-actions {
   opacity: 0.62;
 }
+
+/* Secure Text Transfer box: a public key, some text, one button; the explanation sits behind the eye. */
+.cui-secure { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.cui-secure-eye {
+  appearance: none; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0;
+  border-radius: 7px; border: 1px solid transparent; background: transparent; color: var(--text-secondary, inherit); cursor: pointer;
+}
+.cui-secure-eye svg { width: 15px; height: 15px; }
+.cui-secure-eye:hover, .cui-secure-eye.is-open { background: rgb(var(--ink, 128 128 128) / 0.1); color: var(--text-primary); }
+.cui-secure-eye:focus-visible { outline: 2px solid var(--accent, #2563eb); outline-offset: 1px; }
+.cui-secure-how {
+  margin: 0; padding: 8px 10px 8px 26px; border-radius: 9px; font: 11.5px/1.5 var(--font-text);
+  border: 1px solid var(--eo-border, rgb(128 128 128 / 0.2)); background: rgb(var(--ink, 128 128 128) / 0.05); color: var(--text-secondary, inherit);
+}
+.cui-secure-how[hidden] { display: none; }
+.cui-secure-how li + li { margin-top: 3px; }
+.cui-secure-label { display: flex; flex-direction: column; gap: 4px; font: 600 11px/1.2 var(--font-text); color: var(--text-secondary, inherit); }
+.cui-secure-input {
+  box-sizing: border-box; width: 100%; padding: 7px 9px; border-radius: 8px; resize: vertical;
+  border: 1px solid var(--eo-border, rgb(128 128 128 / 0.28)); background: var(--chat-bg, transparent); color: var(--text-primary);
+  font: 12px/1.4 var(--font-mono, ui-monospace, monospace);
+}
+.cui-secure-input:focus-visible { outline: 2px solid var(--accent, #2563eb); outline-offset: 1px; }
+.cui-secure-text.is-masked { -webkit-text-security: disc; }
+.cui-secure-note { font: 11px/1.4 var(--font-text); color: var(--text-secondary, inherit); }
+.cui-secure-bar { display: flex; justify-content: flex-end; gap: 6px; }
+.cui-secure-status { min-height: 0; font: 11.5px/1.4 var(--font-text); overflow-wrap: anywhere; }
+.cui-secure-status:empty { display: none; }
+.cui-secure-status.is-error { color: var(--fg-red, #dc2626); }
+.cui-secure-status.is-ok { color: var(--fg-green, #16a34a); }
