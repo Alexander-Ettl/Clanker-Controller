@@ -33,6 +33,9 @@ try {
       hasDialog: typeof window.ClankerUi?.dialog?.showConfirmDialog === 'function',
       hasWorktreeIsland: typeof window.ClankerUi?.worktreePopover?.mount === 'function',
       hasSettingsPromptsIsland: typeof window.ClankerUi?.settingsPrompts?.mount === 'function',
+      hasSettingsRemoteIsland: typeof window.ClankerUi?.settingsRemote?.mount === 'function',
+      hasSettingsDeveloperIsland: typeof window.ClankerUi?.settingsDeveloper?.mount === 'function',
+      hasClankerWebviewAlias: window.clankerWebview === window.ClankerUi,
       hasLazy: typeof window.clankerLazy?.ensureCadViewer === 'function',
       hasLazyCss: typeof window.clankerLazy?.loadStylesheetOnce === 'function',
       hasLazyGroup: typeof window.clankerLazy?.loadAssetGroup === 'function',
@@ -67,6 +70,9 @@ try {
   assert.equal(runtimeInfo.hasDialog, true);
   assert.equal(runtimeInfo.hasWorktreeIsland, true);
   assert.equal(runtimeInfo.hasSettingsPromptsIsland, true);
+  assert.equal(runtimeInfo.hasSettingsRemoteIsland, true);
+  assert.equal(runtimeInfo.hasSettingsDeveloperIsland, true);
+  assert.equal(runtimeInfo.hasClankerWebviewAlias, true);
   assert.equal(runtimeInfo.hasLazy, true);
   assert.equal(runtimeInfo.hasLazyCss, true, 'clankerLazy.loadStylesheetOnce must be exposed');
   assert.equal(runtimeInfo.hasLazyGroup, true, 'clankerLazy.loadAssetGroup must be exposed');
@@ -262,6 +268,81 @@ try {
   await firstPromptRow.screenshot({ path: path.join(outDir, 'settings-prompt-details-dark.png') });
   await firstPromptRow.locator('summary.cs-prompt-head').click();
   assert.equal(await firstPromptRow.evaluate((el) => el.open), false, 'clicking <summary> again closes native <details>');
+
+  // 4b. Preact/@preact/signals Settings -> Remote (Mobile Continuity Local Gateway island) in dark + light
+  await page.locator('.cs-tab[data-tab="remote"]').click();
+  const rgCard = page.locator('[data-role="remoteGatewayCard"][data-island="settings-remote"]');
+  await rgCard.waitFor({ state: 'visible', timeout: 5000 });
+  assert.equal((await rgCard.locator('[data-role="rgTag"]').textContent())?.trim(), 'Off');
+  assert.equal(await rgCard.locator('[data-rg-scope="loopback"]').getAttribute('aria-checked'), 'true');
+  await emit({
+    type: 'remoteGateway',
+    targets: {
+      loopback: { available: true, host: '127.0.0.1' },
+      tailscale: { available: true, host: '100.64.0.12', interfaceName: 'tailscale0' },
+      lan: { available: true, host: '192.168.1.42', interfaceName: 'wlan0' },
+    },
+  });
+  await rgCard.locator('[data-rg-scope="lan"]').click();
+  assert.equal(await rgCard.locator('[data-rg-scope="lan"]').getAttribute('aria-checked'), 'true');
+  await emit({
+    type: 'remoteGateway',
+    status: {
+      running: true,
+      scope: 'tailscale',
+      url: 'http://100.64.0.12:41820',
+      pairUrl: 'http://100.64.0.12:41820/#pair=tok123',
+      qrSvg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 21 21"><rect width="21" height="21" fill="#fff"/><rect x="2" y="2" width="7" height="7" fill="#111"/><rect x="12" y="2" width="7" height="7" fill="#111"/><rect x="2" y="12" width="7" height="7" fill="#111"/></svg>',
+      activeSessions: 1,
+      expiresAt: Date.now() + 4 * 60_000,
+    },
+    notice: 'Gateway live on Tailscale.',
+  });
+  assert.equal((await rgCard.locator('[data-role="rgTag"]').textContent())?.trim(), 'Tailscale');
+  assert.equal(await rgCard.locator('[data-role="rgTag"]').evaluate((el) => el.classList.contains('is-ok')), true);
+  assert.equal((await rgCard.locator('[data-role="rgToggle"]').textContent())?.trim(), 'Stop gateway');
+  assert.equal(await rgCard.locator('[data-role="rgQrBox"] svg').count(), 1, 'QR SVG must render safely inside rgQrBox');
+  assert.equal((await rgCard.locator('[data-role="rgStatus"]').textContent())?.trim(), 'Gateway live on Tailscale.');
+  await rgCard.screenshot({ path: path.join(outDir, 'settings-remote-island-dark.png') });
+  await page.evaluate(() => { document.body.classList.add('vscode-light'); document.body.classList.remove('vscode-dark'); });
+  await page.waitForTimeout(80);
+  await rgCard.screenshot({ path: path.join(outDir, 'settings-remote-island-light.png') });
+  await page.evaluate(() => { document.body.classList.remove('vscode-light'); document.body.classList.add('vscode-dark'); });
+
+  // 4c. Preact/@preact/signals Settings -> Developer island (Diagnostics + Configuration & Recovery) in dark + light
+  await page.locator('.cs-tab[data-tab="developer"]').click();
+  const devIsland = page.locator('[data-pane="developer"][data-island="settings-developer"]');
+  await devIsland.waitFor({ state: 'visible', timeout: 5000 });
+  const flagSwitch = devIsland.locator('[data-role="flagUnrenderedEvents"]');
+  assert.equal(await flagSwitch.getAttribute('aria-checked'), 'false');
+  await flagSwitch.click();
+  assert.equal(await flagSwitch.getAttribute('aria-checked'), 'true');
+  assert.equal((await page.locator('[data-role="tabMetaDeveloper"]').textContent())?.trim(), 'Flagging on');
+  const fmtSwitch = devIsland.locator('[data-role="formattingLog"]');
+  await fmtSwitch.click();
+  assert.equal(await fmtSwitch.getAttribute('aria-checked'), 'true');
+
+  // Reset confirmation dialog renders reactively and dismisses cleanly on Escape with focus restore
+  const resetBtn = devIsland.locator('[data-role="resetClanker"]');
+  await resetBtn.click();
+  const resetConfirm = devIsland.locator('.cs-confirm[data-for="reset"][role="alertdialog"]');
+  await resetConfirm.waitFor({ state: 'visible', timeout: 3000 });
+  await page.keyboard.press('Escape');
+  assert.equal(await resetConfirm.count(), 0, 'Escape dismisses inline reset alertdialog');
+  assert.equal(await resetBtn.evaluate((el) => document.activeElement === el), true, 'Escape restores focus to resetClanker button');
+
+  await emit({ type: 'settingsFileResult', action: 'export', ok: true, path: '/tmp/clanker-settings.json' });
+  assert.equal((await devIsland.locator('[data-role="settingsFileStatus"]').textContent())?.trim(), 'Exported to clanker-settings.json.');
+  assert.equal(await devIsland.locator('[data-role="settingsFileStatus"]').evaluate((el) => el.classList.contains('is-ok')), true);
+  await emit({ type: 'repairResult', action: 'repair', ok: true, fixed: ['cleared 1 stale lock'] });
+  assert.match((await devIsland.locator('[data-role="repairStatus"]').textContent()) || '', /Repaired: cleared 1 stale lock/);
+  assert.equal(await devIsland.locator('[data-role="repairStatus"]').evaluate((el) => el.classList.contains('is-ok')), true);
+  await devIsland.screenshot({ path: path.join(outDir, 'settings-developer-island-dark.png') });
+  await page.evaluate(() => { document.body.classList.add('vscode-light'); document.body.classList.remove('vscode-dark'); });
+  await page.waitForTimeout(80);
+  await devIsland.screenshot({ path: path.join(outDir, 'settings-developer-island-light.png') });
+  await page.evaluate(() => { document.body.classList.remove('vscode-light'); document.body.classList.add('vscode-dark'); });
+
   await page.keyboard.press('Escape');
 
   // 5. Native popover="auto" + Preact/@preact/signals WorktreePopover island (including live filter)
@@ -298,7 +379,7 @@ try {
   assert.equal(await wtPop.evaluate((el) => el.matches(':popover-open')), false, 'native popover light-dismisses on Escape');
 
   assert.deepEqual(problems, []);
-  console.log('webview-ui-arch-ui: Preact/@preact/signals islands (WorktreePopover + SettingsModelPrompts), stableCut, native <dialog>, <details>, and popover="auto" passed.');
+  console.log('webview-ui-arch-ui: Preact/@preact/signals islands (WorktreePopover + SettingsModelPrompts + SettingsRemote + SettingsDeveloper), stableCut, native <dialog>, <details>, and popover="auto" passed.');
 } finally {
   await browser.close();
 }

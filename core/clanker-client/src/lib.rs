@@ -18,15 +18,17 @@ use clanker_protocol::{
     ActivePidsResult, ChatDeleteParams, ChatDeleteResult, ChatLoadParams, ChatLoadResult,
     ChatSaveParams, ChatSaveResult, ChatsListParams, ChatsListResult, Command, CostBatchParams,
     CostBatchResult, Envelope, FramingError, GatewayStartParams, GatewayStatusResult, Handshake,
-    NdjsonReader, NdjsonWriter, RoutineReduceParams, RoutineReduceResult, RpcError,
+    NdjsonReader, NdjsonWriter, ProjectsListParams, ProjectsListResult, ProjectsSaveParams,
+    ProjectsSaveResult, RoutineReduceParams, RoutineReduceResult, RpcError,
     SchedulerEvaluateParams, SchedulerEvaluateResult, SchedulerListParams, SchedulerListResult,
     SchedulerRemoveParams, SchedulerRemoveResult, SchedulerUpsertParams, SchedulerUpsertResult,
     SearchMessagesParams, SearchMessagesResult, ServiceCapabilities, ServicePingResult,
     ShutdownResult, UsageSummarizeParams, MAX_FRAME_BYTES, METHOD_CHATS_DELETE, METHOD_CHATS_LIST,
     METHOD_CHATS_LOAD, METHOD_CHATS_SAVE, METHOD_COST_BATCH, METHOD_GATEWAY_START,
-    METHOD_GATEWAY_STATUS, METHOD_GATEWAY_STOP, METHOD_ROUTINE_REDUCE, METHOD_SCHEDULER_EVALUATE,
-    METHOD_SCHEDULER_LIST, METHOD_SCHEDULER_REMOVE, METHOD_SCHEDULER_UPSERT,
-    METHOD_SEARCH_MESSAGES, METHOD_SERVICE_PING, METHOD_USAGE_SUMMARIZE, PROTOCOL_VERSION,
+    METHOD_GATEWAY_STATUS, METHOD_GATEWAY_STOP, METHOD_PROJECTS_LIST, METHOD_PROJECTS_SAVE,
+    METHOD_ROUTINE_REDUCE, METHOD_SCHEDULER_EVALUATE, METHOD_SCHEDULER_LIST,
+    METHOD_SCHEDULER_REMOVE, METHOD_SCHEDULER_UPSERT, METHOD_SEARCH_MESSAGES, METHOD_SERVICE_PING,
+    METHOD_USAGE_SUMMARIZE, PROTOCOL_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -695,6 +697,30 @@ impl ClankerdClient {
         let (val, _) = self.request_rpc(METHOD_ROUTINE_REDUCE, raw)?;
         serde_json::from_value(val)
             .map_err(|e| ClientError::Protocol(format!("invalid routine_reduce result: {e}")))
+    }
+
+    /// Reads, normalizes, and heals `projects.json` on `clankerd` (`clanker/projects.list`).
+    pub fn projects_list(
+        &mut self,
+        params: &ProjectsListParams,
+    ) -> Result<ProjectsListResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode projects_list params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_PROJECTS_LIST, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid projects_list result: {e}")))
+    }
+
+    /// Normalizes and atomically persists `projects.json` on `clankerd` (`clanker/projects.save`).
+    pub fn projects_save(
+        &mut self,
+        params: &ProjectsSaveParams,
+    ) -> Result<ProjectsSaveResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode projects_save params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_PROJECTS_SAVE, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid projects_save result: {e}")))
     }
 
     /// Requests a clean daemon shutdown (reaping all managed CLI process trees).

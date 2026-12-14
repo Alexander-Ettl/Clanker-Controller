@@ -8,6 +8,7 @@ pub mod cost;
 pub mod drivers;
 pub mod multiplexer;
 pub mod process;
+pub mod projects;
 pub mod routine_reducer;
 pub mod scheduler;
 pub mod search;

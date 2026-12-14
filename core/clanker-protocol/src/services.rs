@@ -22,6 +22,8 @@ pub const METHOD_GATEWAY_START: &str = "clanker/gateway.start";
 pub const METHOD_GATEWAY_STATUS: &str = "clanker/gateway.status";
 pub const METHOD_GATEWAY_STOP: &str = "clanker/gateway.stop";
 pub const METHOD_ROUTINE_REDUCE: &str = "clanker/routine.reduce";
+pub const METHOD_PROJECTS_LIST: &str = "clanker/projects.list";
+pub const METHOD_PROJECTS_SAVE: &str = "clanker/projects.save";
 
 pub const SERVICE_PREFIX: &str = "clanker/";
 
@@ -49,6 +51,8 @@ pub struct ServiceCapabilities {
     pub gateway: u32,
     #[serde(default)]
     pub routine: u32,
+    #[serde(default)]
+    pub projects: u32,
 }
 
 impl ServiceCapabilities {
@@ -62,6 +66,7 @@ impl ServiceCapabilities {
             scheduler: 1,
             gateway: 1,
             routine: 1,
+            projects: 1,
         }
     }
 }
@@ -403,6 +408,44 @@ pub struct RoutineReduceResult {
     pub effects: Vec<Value>,
 }
 
+// ---- Durable Projects Registry RPC payloads (CORE-01) ----
+
+/// Request for `clanker/projects.list`: reads, normalizes, and heals `projects.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectsListParams {
+    pub file: String,
+}
+
+/// Result payload of `clanker/projects.list`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectsListResult {
+    pub projects: Vec<Value>,
+    #[serde(default)]
+    pub quarantined: usize,
+    #[serde(default)]
+    pub recovered_from_backup: bool,
+}
+
+/// Request for `clanker/projects.save`: normalizes and atomically writes `projects.json`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectsSaveParams {
+    pub file: String,
+    #[serde(default)]
+    pub projects: Vec<Value>,
+}
+
+/// Result payload of `clanker/projects.save`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProjectsSaveResult {
+    pub saved: bool,
+    pub projects: Vec<Value>,
+    pub count: usize,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,10 +457,13 @@ mod tests {
         assert!(is_service_rpc_method(METHOD_USAGE_SUMMARIZE));
         assert!(is_service_rpc_method(METHOD_COST_BATCH));
         assert!(is_service_rpc_method(METHOD_ROUTINE_REDUCE));
+        assert!(is_service_rpc_method(METHOD_PROJECTS_LIST));
+        assert!(is_service_rpc_method(METHOD_PROJECTS_SAVE));
         assert!(!is_service_rpc_method("clankerd/list_sessions"));
 
         let caps = ServiceCapabilities::current();
         assert_eq!(caps.routine, 1);
+        assert_eq!(caps.projects, 1);
         let json = serde_json::to_string(&caps).unwrap();
         let back: ServiceCapabilities = serde_json::from_str(&json).unwrap();
         assert_eq!(back, caps);

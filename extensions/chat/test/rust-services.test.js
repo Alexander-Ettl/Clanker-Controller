@@ -25,6 +25,7 @@ const { ChatRecovery } = require('../lib/chat-recovery.js');
 const { ProjectRegistry } = require('../lib/projects.js');
 const { turnCost } = require('../lib/api-cost.js');
 const { createRunState, reduceRoutine, reduceRoutineViaDaemon } = require('../lib/routine-reducer.js');
+const { RoutineRunner } = require('../lib/routine-runner.js');
 
 function findBuiltClankerd() {
   const binName = process.platform === 'win32' ? 'clankerd.exe' : 'clankerd';
@@ -66,9 +67,11 @@ test('CORE-01: live clankerd Rust services match JS usage-history, api-cost, and
   assert.equal(client.supportsService('scheduler', 1), true);
   assert.equal(client.supportsService('gateway', 1), true);
   assert.equal(client.supportsService('routine', 1), true);
+  assert.equal(client.supportsService('projects', 1), true);
   const ping = await client.servicePing();
   assert.equal(ping.pong, true);
   assert.equal(ping.services.routine, 1);
+  assert.equal(ping.services.projects, 1);
 
   // 2. Differential parity: clanker/cost.batch vs JS turnCost
   const now = Date.parse('2026-12-10T12:00:00.000Z');
@@ -327,6 +330,85 @@ test('CORE-01: live clankerd Rust services match JS usage-history, api-cost, and
   assert.equal(rsStep2.source, 'clankerd');
   assert.deepEqual(rsStep2.effects, jsStep2.effects);
   assert.equal(rsStep2.state.lanes['step-1'].status, 'verifying');
+
+  // 10. CORE-01 Wrap-Up: ProjectRegistry daemon-first listViaDaemon / saveViaDaemon + corrupt quarantine & JS fallback
+  const projDir = path.join(tmp, 'projects-daemon');
+  fs.mkdirSync(projDir, { recursive: true });
+  const reg = new ProjectRegistry(projDir);
+  const savedProj = await reg.saveViaDaemon([
+    { id: 'proj-b', name: 'Beta', root: '/tmp/beta///', folders: ['/tmp/beta/sub/', '/tmp/beta/sub'], isPrivate: true, sortOrder: 20 },
+    { id: 'proj-a', name: 'Alpha', root: '/tmp/alpha/x/../', sortOrder: 5 },
+  ], { daemonClient: client });
+  assert.equal(savedProj.source, 'clankerd');
+  assert.equal(savedProj.saved, true);
+  assert.equal(savedProj.count, 2);
+  assert.equal(savedProj.projects[0].id, 'proj-a');
+  assert.equal(savedProj.projects[0].root, '/tmp/alpha');
+  assert.equal(savedProj.projects[1].id, 'proj-b');
+  assert.equal(savedProj.projects[1].private, true);
+  assert.deepEqual(savedProj.projects[1].folders, ['/tmp/beta/sub']);
+
+  // Second save creates .bak; corrupt primary -> clankerd quarantines and recovers from .bak
+  await reg.saveViaDaemon([{ id: 'proj-a', name: 'Alpha v2', root: '/tmp/alpha' }], { daemonClient: client });
+  fs.writeFileSync(reg.file, '{corrupt-projects', 'utf8');
+  const recoveredProj = await reg.listViaDaemon({ daemonClient: client });
+  assert.equal(recoveredProj.source, 'clankerd');
+  assert.equal(recoveredProj.quarantined, 1);
+  assert.equal(recoveredProj.recoveredFromBackup, true);
+  assert.equal(recoveredProj.projects.length, 2);
+
+  // Transparent JS fallback when daemon errors or is unavailable
+  const failingDaemon = {
+    listProjects: async () => { throw new Error('daemon disconnected'); },
+    saveProjects: async () => { throw new Error('daemon disconnected'); },
+  };
+  const fallbackList = await reg.listViaDaemon({ daemonClient: failingDaemon });
+  assert.equal(fallbackList.source, 'js');
+  assert.equal(fallbackList.projects.length, 2);
+  const fallbackSave = await reg.saveViaDaemon([{ id: 'proj-js', name: 'JS Fallback', root: null }], { daemonClient: failingDaemon });
+  assert.equal(fallbackSave.source, 'js');
+  assert.equal(fallbackSave.count, 1);
+  assert.equal(reg.get('proj-js')?.name, 'JS Fallback');
+
+  // 11. CORE-01 Wrap-Up: RoutineRunner live clankerd routine.reduce wiring + automatic JS fallback on error/disconnect
+  const runnerSessionDir = path.join(tmp, 'routine-daemon-sessions');
+  const runner = new RoutineRunner({
+    sessionDir: runnerSessionDir,
+    clankerdClient: client,
+    hostAdapter: {
+      async runTurn({ onStarted, onTool }) {
+        onStarted?.({ chatId: 'child-chat-1' });
+        onTool?.('read_file');
+        return { ok: true, summary: 'Daemon-reduced lane completed.' };
+      },
+    },
+  });
+  const startedRun = await runner.startAsync({
+    routine: routineDef,
+    parentChatId: 'chat-a',
+  });
+  const settledRun = await runner.waitForSettled(startedRun.runId, { timeoutMs: 10000 });
+  assert.equal(settledRun.status, 'done');
+  assert.equal(settledRun.lanes['step-1'].chatId, 'child-chat-1');
+  assert.ok(runner.reducerStats.clankerd >= 3, `expected >= 3 clankerd routine.reduce transitions, got ${runner.reducerStats.clankerd}`);
+  assert.equal(runner.reducerStats.js, 0);
+
+  // Swap in a failing/disconnecting client via setClankerdClient -> seamless automatic JS fallback
+  let rpcAttempts = 0;
+  runner.setClankerdClient({
+    routineReduce: async () => {
+      rpcAttempts += 1;
+      throw new Error('ECONNRESET: daemon disconnected');
+    },
+  });
+  const fallbackRun = await runner.startAsync({
+    routine: routineDef,
+    parentChatId: 'chat-a',
+  });
+  const settledFallback = await runner.waitForSettled(fallbackRun.runId, { timeoutMs: 10000 });
+  assert.equal(settledFallback.status, 'done');
+  assert.ok(rpcAttempts >= 1, 'RoutineRunner attempted daemon RPC before falling back');
+  assert.ok(runner.reducerStats.js >= 3, `expected >= 3 JS fallback transitions, got ${runner.reducerStats.js}`);
 });
 
 test('Multi-call clankerd core binary resolution, handshake, and stdio NDJSON command', async (t) => {

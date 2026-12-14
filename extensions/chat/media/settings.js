@@ -5134,6 +5134,16 @@
     $('connectAllClis').addEventListener('click', () => vscode.postMessage({ type: 'connectAllClis' }));
     $('checkCliConnections').addEventListener('click', () => vscode.postMessage({ type: 'checkCliConnections' }));
 
+    const devPaneEl = body.querySelector('[data-pane="developer"]');
+    const useDevIsland = Boolean(devPaneEl && window.ClankerUi?.settingsDeveloper?.mount);
+    if (useDevIsland) {
+      window.ClankerUi.settingsDeveloper.mount(devPaneEl, {
+        postMessage: (msg) => vscode.postMessage(msg),
+        onFlagUnrenderedChange: (enabled) => setTabMeta('tabMetaDeveloper', enabled ? 'Flagging on' : ''),
+        resetIconHtml: ICON.reset,
+      });
+    }
+
     function fleet({ models = [], clis = {}, services = {}, pinged = false }) {
       routing(services.routing);
       if (services.localTextModel !== undefined && services.localTextModel !== activeLocalModel) {
@@ -5192,8 +5202,15 @@
       $('chatFolders').setAttribute('aria-checked', String(services.chatFolders !== false));
       $('openFailedToolCards').setAttribute('aria-checked', String(services.openFailedToolCards === true));
       $('suggestActiveFile').setAttribute('aria-checked', String(services.suggestActiveFile !== false));
-      $('flagUnrenderedEvents').setAttribute('aria-checked', String(services.flagUnrenderedEvents === true));
-      $('formattingLog').setAttribute('aria-checked', String(services.formattingLog === true));
+      if (useDevIsland) {
+        window.ClankerUi.settingsDeveloper.setFlags({
+          flagUnrenderedEvents: services.flagUnrenderedEvents === true,
+          formattingLog: services.formattingLog === true,
+        });
+      } else {
+        $('flagUnrenderedEvents').setAttribute('aria-checked', String(services.flagUnrenderedEvents === true));
+        $('formattingLog').setAttribute('aria-checked', String(services.formattingLog === true));
+      }
       renderSystemPrompt(services.systemPrompt);
       renderFormattingPrompt(services.formattingPrompt);
       syncDetailSetting(services.detailLevel ?? window.DETAIL_LEVEL ?? 3);
@@ -5512,18 +5529,20 @@
       $('suggestActiveFile').setAttribute('aria-checked', String(enabled));
       vscode.postMessage({ type: 'setSuggestActiveFile', enabled });
     });
-    $('formattingLog').addEventListener('click', () => {
-      const enabled = $('formattingLog').getAttribute('aria-checked') !== 'true';
-      $('formattingLog').setAttribute('aria-checked', String(enabled));
-      vscode.postMessage({ type: 'setFormattingLog', enabled });
-    });
-    $('openFormattingLog').addEventListener('click', () => vscode.postMessage({ type: 'openFormattingLog' }));
-    $('flagUnrenderedEvents').addEventListener('click', () => {
-      const enabled = $('flagUnrenderedEvents').getAttribute('aria-checked') !== 'true';
-      $('flagUnrenderedEvents').setAttribute('aria-checked', String(enabled));
-      setTabMeta('tabMetaDeveloper', enabled ? 'Flagging on' : '');
-      vscode.postMessage({ type: 'setFlagUnrenderedEvents', enabled });
-    });
+    if (!useDevIsland) {
+      $('formattingLog').addEventListener('click', () => {
+        const enabled = $('formattingLog').getAttribute('aria-checked') !== 'true';
+        $('formattingLog').setAttribute('aria-checked', String(enabled));
+        vscode.postMessage({ type: 'setFormattingLog', enabled });
+      });
+      $('openFormattingLog').addEventListener('click', () => vscode.postMessage({ type: 'openFormattingLog' }));
+      $('flagUnrenderedEvents').addEventListener('click', () => {
+        const enabled = $('flagUnrenderedEvents').getAttribute('aria-checked') !== 'true';
+        $('flagUnrenderedEvents').setAttribute('aria-checked', String(enabled));
+        setTabMeta('tabMetaDeveloper', enabled ? 'Flagging on' : '');
+        vscode.postMessage({ type: 'setFlagUnrenderedEvents', enabled });
+      });
+    }
     for (const pill of chatIconPills) {
       pill.addEventListener('click', () => {
         const mode = pill.dataset.chatIcon === 'context' ? 'context' : 'agent';
@@ -5637,8 +5656,10 @@
       $('sessionWarmupStatus').textContent = parts.join(' · ');
       $('sessionWarmupStatusRow').hidden = !on || !parts.length;
     }
-    $('openTerminal').addEventListener('click', () => vscode.postMessage({ type: 'openTerminal' }));
-    for (const action of ['Export', 'Edit', 'Import']) $(`settingsFile${action}`).addEventListener('click', () => vscode.postMessage({ type: `settingsFile${action}` }));
+    if (!useDevIsland) {
+      $('openTerminal').addEventListener('click', () => vscode.postMessage({ type: 'openTerminal' }));
+      for (const action of ['Export', 'Edit', 'Import']) $(`settingsFile${action}`).addEventListener('click', () => vscode.postMessage({ type: `settingsFile${action}` }));
+    }
 
     // ---------- Loops: the two switches that change what a loop does with your project ----------
     function renderLoops(state = {}) {
@@ -6418,7 +6439,12 @@
       vscode.postMessage({ type: 'checkGroqUsage' });
     });
     // The settings file's outcome, in the status line under its row: what changed, what was held back, or what is wrong.
-    function settingsFileResult({ action, ok, applied = [], skipped = [], errors = [], path }) {
+    function settingsFileResult(payload) {
+      if (useDevIsland) {
+        window.ClankerUi.settingsDeveloper.setSettingsFileResult(payload);
+        return;
+      }
+      const { action, ok, applied = [], skipped = [], errors = [], path } = payload;
       if (action === 'recommend') {
         const button = $('applyRecommendedSettings');
         button.disabled = false;
@@ -6445,17 +6471,17 @@
       el.classList.toggle('is-ok', ok && !skipped.length);
       el.classList.toggle('is-error', !ok);
     }
-    $('applyRecommendedSettings').addEventListener('click', () => {
-      $('applyRecommendedSettings').disabled = true;
-      $('recommendedSettingsStatus').textContent = 'Applying recommendations…';
-      vscode.postMessage({ type: 'applyRecommendedSettings' });
-    });
     // Reset & repair: Repair runs at once (it only fixes); Reset asks first, in place, and says where the old settings went.
     const repairBusy = (busy) => {
       $('repairClanker').disabled = busy; $('resetClanker').disabled = busy;
       $('repairClanker').querySelector('span').textContent = busy ? 'Working…' : 'Repair';
     };
-    function repairResult({ action, ok, fixed = [], errors = [], backup }) {
+    function repairResult(payload) {
+      if (useDevIsland) {
+        window.ClankerUi.settingsDeveloper.setRepairResult(payload);
+        return;
+      }
+      const { action, ok, fixed = [], errors = [], backup } = payload;
       repairBusy(false);
       const el = $('repairStatus');
       const lines = [];
@@ -6466,28 +6492,35 @@
       el.classList.toggle('is-ok', ok);
       el.classList.toggle('is-error', !ok);
     }
-    $('repairClanker').addEventListener('click', () => {
-      repairBusy(true);
-      $('repairStatus').textContent = ''; $('repairStatus').classList.remove('is-ok', 'is-error');
-      vscode.postMessage({ type: 'repairClanker' });
-    });
-    $('resetClanker').addEventListener('click', () => {
-      const row = $('resetClanker').closest('.cs-card');
-      if (row.querySelector('.cs-confirm[data-for="reset"]')) return;
-      const panel = document.createElement('div');
-      panel.className = 'cs-confirm'; panel.dataset.for = 'reset'; panel.setAttribute('role', 'alertdialog');
-      panel.innerHTML = `<span class="cs-confirm-icon">${ICON.reset}</span><div class="cs-confirm-text"><b>Reset every Clanker setting?</b><span>Models, hotkeys, paths, composer pins and queue height return to their defaults. Chats, projects and accounts stay. The old settings are saved to a file first.</span></div><div class="cs-confirm-actions"><button class="cs-btn is-small" data-act="cancel" type="button">Cancel</button><button class="cs-btn is-small is-danger" data-act="reset" type="button">Reset</button></div>`;
-      const close = () => { panel.remove(); $('resetClanker').focus({ preventScroll: true }); };
-      panel.querySelector('[data-act="cancel"]').addEventListener('click', close);
-      panel.querySelector('[data-act="reset"]').addEventListener('click', () => {
-        panel.remove(); repairBusy(true);
-        $('repairStatus').textContent = 'Resetting…'; $('repairStatus').classList.remove('is-ok', 'is-error');
-        vscode.postMessage({ type: 'resetClanker' });
+    if (!useDevIsland) {
+      $('applyRecommendedSettings').addEventListener('click', () => {
+        $('applyRecommendedSettings').disabled = true;
+        $('recommendedSettingsStatus').textContent = 'Applying recommendations…';
+        vscode.postMessage({ type: 'applyRecommendedSettings' });
       });
-      panel.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.stopPropagation(); close(); } });
-      row.append(panel);
-      panel.querySelector('[data-act="cancel"]').focus({ preventScroll: true });
-    });
+      $('repairClanker').addEventListener('click', () => {
+        repairBusy(true);
+        $('repairStatus').textContent = ''; $('repairStatus').classList.remove('is-ok', 'is-error');
+        vscode.postMessage({ type: 'repairClanker' });
+      });
+      $('resetClanker').addEventListener('click', () => {
+        const row = $('resetClanker').closest('.cs-card');
+        if (row.querySelector('.cs-confirm[data-for="reset"]')) return;
+        const panel = document.createElement('div');
+        panel.className = 'cs-confirm'; panel.dataset.for = 'reset'; panel.setAttribute('role', 'alertdialog');
+        panel.innerHTML = `<span class="cs-confirm-icon">${ICON.reset}</span><div class="cs-confirm-text"><b>Reset every Clanker setting?</b><span>Models, hotkeys, paths, composer pins and queue height return to their defaults. Chats, projects and accounts stay. The old settings are saved to a file first.</span></div><div class="cs-confirm-actions"><button class="cs-btn is-small" data-act="cancel" type="button">Cancel</button><button class="cs-btn is-small is-danger" data-act="reset" type="button">Reset</button></div>`;
+        const close = () => { panel.remove(); $('resetClanker').focus({ preventScroll: true }); };
+        panel.querySelector('[data-act="cancel"]').addEventListener('click', close);
+        panel.querySelector('[data-act="reset"]').addEventListener('click', () => {
+          panel.remove(); repairBusy(true);
+          $('repairStatus').textContent = 'Resetting…'; $('repairStatus').classList.remove('is-ok', 'is-error');
+          vscode.postMessage({ type: 'resetClanker' });
+        });
+        panel.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.stopPropagation(); close(); } });
+        row.append(panel);
+        panel.querySelector('[data-act="cancel"]').focus({ preventScroll: true });
+      });
+    }
     function groqResult({ action, ok, error }) {
       if (action === 'save') {
         $('groqSave').disabled = false;
@@ -6831,6 +6864,13 @@
     $('dictClearScanned').addEventListener('click', () => vscode.postMessage({ type: 'voiceDictionaryClearScanned', ...(dictScope === SCOPE_ALL ? {} : { projectId: dictScope }) }));
 
     // ---------- Mobile Continuity Local Gateway (SERVER-01) ----------
+    const rgGroupEl = $('remoteGatewayGroup');
+    const useRemoteIsland = Boolean(rgGroupEl && window.ClankerUi?.settingsRemote?.mount);
+    if (useRemoteIsland) {
+      window.ClankerUi.settingsRemote.mount(rgGroupEl, {
+        postMessage: (msg) => vscode.postMessage(msg),
+      });
+    }
     let rgSelectedScope = 'loopback';
     let rgLastStatus = { running: false, scope: 'loopback', pairUrl: null, qrSvg: null, activeSessions: 0, expiresAt: null, url: null };
     let rgTargets = null;
@@ -6887,25 +6927,31 @@
       }
     }
 
-    rgScopeGroup.addEventListener('click', (event) => {
-      const btn = event.target.closest('.mode-pill');
-      if (!btn || btn.disabled) return;
-      rgSelectedScope = btn.dataset.rgScope || 'loopback';
-      renderRemoteGateway();
-    });
-    rgToggle.addEventListener('click', () => {
-      setStatus(rgStatus, '');
-      if (rgLastStatus?.running) vscode.postMessage({ type: 'stopRemoteGateway' });
-      else vscode.postMessage({ type: 'startRemoteGateway', scope: rgSelectedScope });
-    });
-    rgRotateQr.addEventListener('click', () => vscode.postMessage({ type: 'rotateRemoteGatewayQr' }));
-    rgRevokeAll.addEventListener('click', () => vscode.postMessage({ type: 'revokeRemoteGatewaySessions' }));
-    rgCopyUrl.addEventListener('click', () => {
-      if (rgLastStatus?.pairUrl) vscode.postMessage({ type: 'copyRemoteGatewayUrl', url: rgLastStatus.pairUrl });
-    });
+    if (!useRemoteIsland) {
+      rgScopeGroup.addEventListener('click', (event) => {
+        const btn = event.target.closest('.mode-pill');
+        if (!btn || btn.disabled) return;
+        rgSelectedScope = btn.dataset.rgScope || 'loopback';
+        renderRemoteGateway();
+      });
+      rgToggle.addEventListener('click', () => {
+        setStatus(rgStatus, '');
+        if (rgLastStatus?.running) vscode.postMessage({ type: 'stopRemoteGateway' });
+        else vscode.postMessage({ type: 'startRemoteGateway', scope: rgSelectedScope });
+      });
+      rgRotateQr.addEventListener('click', () => vscode.postMessage({ type: 'rotateRemoteGatewayQr' }));
+      rgRevokeAll.addEventListener('click', () => vscode.postMessage({ type: 'revokeRemoteGatewaySessions' }));
+      rgCopyUrl.addEventListener('click', () => {
+        if (rgLastStatus?.pairUrl) vscode.postMessage({ type: 'copyRemoteGatewayUrl', url: rgLastStatus.pairUrl });
+      });
+    }
 
     function remoteGateway(payload) {
       if (!payload) return;
+      if (useRemoteIsland) {
+        window.ClankerUi.settingsRemote.update(payload);
+        return;
+      }
       if (payload.targets) rgTargets = payload.targets;
       if (payload.status) {
         rgLastStatus = payload.status;

@@ -4,9 +4,21 @@
 
 import { getVsCodeApi, postHostMessage } from './bridge/vscode';
 import {
+  mountSettingsDeveloper,
+  setDeveloperFlags,
+  setDeveloperRepairResult,
+  setDeveloperSettingsFileResult,
+  type SettingsDeveloperCallbacks,
+} from './islands/settings-developer';
+import {
   mountSettingsModelPrompts,
   type SettingsPromptsProps,
 } from './islands/settings-model-prompts';
+import {
+  mountSettingsRemote,
+  updateSettingsRemote,
+  type SettingsRemoteCallbacks,
+} from './islands/settings-remote';
 import {
   mountWorktreePopover,
   unmountWorktreePopover,
@@ -41,12 +53,23 @@ export interface ClankerUiRuntime {
   readonly settingsPrompts: {
     mount: (promptListEl: HTMLElement, retiredListEl: HTMLElement | null, props: SettingsPromptsProps) => void;
   };
+  readonly settingsRemote: {
+    mount: (container: HTMLElement, callbacks: SettingsRemoteCallbacks) => void;
+    update: typeof updateSettingsRemote;
+  };
+  readonly settingsDeveloper: {
+    mount: (container: HTMLElement, callbacks: SettingsDeveloperCallbacks) => void;
+    setFlags: typeof setDeveloperFlags;
+    setSettingsFileResult: typeof setDeveloperSettingsFileResult;
+    setRepairResult: typeof setDeveloperRepairResult;
+  };
   readonly lazy: LazyLoaderApi;
 }
 
 declare global {
   interface Window {
     ClankerUi?: ClankerUiRuntime;
+    clankerWebview?: ClankerUiRuntime;
   }
 }
 
@@ -64,11 +87,22 @@ const runtime: ClankerUiRuntime = {
   settingsPrompts: {
     mount: mountSettingsModelPrompts,
   },
+  settingsRemote: {
+    mount: mountSettingsRemote,
+    update: updateSettingsRemote,
+  },
+  settingsDeveloper: {
+    mount: mountSettingsDeveloper,
+    setFlags: setDeveloperFlags,
+    setSettingsFileResult: setDeveloperSettingsFileResult,
+    setRepairResult: setDeveloperRepairResult,
+  },
   lazy: lazyLoader,
 };
 
 if (typeof window !== 'undefined') {
   window.ClankerUi = runtime;
+  window.clankerWebview = runtime;
   window.clankerLazy = lazyLoader;
 }
 

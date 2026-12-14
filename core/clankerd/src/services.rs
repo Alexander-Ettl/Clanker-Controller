@@ -13,6 +13,7 @@ use std::time::UNIX_EPOCH;
 
 use clanker_core::chat_store::DaemonChatStore;
 use clanker_core::cost::{parse_usage_input, turn_cost};
+use clanker_core::projects::{load_projects, save_projects};
 use clanker_core::routine_reducer::{reduce_routine, RoutineEvent, RoutineRun};
 use clanker_core::scheduler::{evaluate_file, list_tasks, remove_task, upsert_task};
 use clanker_core::search::DaemonSearchIndex;
@@ -20,11 +21,12 @@ use clanker_core::usage_history::DaemonUsageCache;
 use clanker_protocol::{
     ChatDeleteParams, ChatDeleteResult, ChatLoadParams, ChatLoadResult, ChatSaveParams,
     ChatSaveResult, ChatsListParams, CostBatchEntry, CostBatchParams, CostBatchResult, Envelope,
-    GatewayStartParams, RoutineReduceParams, RoutineReduceResult, RpcError,
-    SchedulerEvaluateParams, SchedulerListParams, SchedulerRemoveParams, SchedulerUpsertParams,
-    SearchMessagesParams, ServiceCapabilities, ServicePingResult, UsageSummarizeParams,
-    METHOD_CHATS_DELETE, METHOD_CHATS_LIST, METHOD_CHATS_LOAD, METHOD_CHATS_SAVE,
-    METHOD_COST_BATCH, METHOD_GATEWAY_START, METHOD_GATEWAY_STATUS, METHOD_GATEWAY_STOP,
+    GatewayStartParams, ProjectsListParams, ProjectsSaveParams, RoutineReduceParams,
+    RoutineReduceResult, RpcError, SchedulerEvaluateParams, SchedulerListParams,
+    SchedulerRemoveParams, SchedulerUpsertParams, SearchMessagesParams, ServiceCapabilities,
+    ServicePingResult, UsageSummarizeParams, METHOD_CHATS_DELETE, METHOD_CHATS_LIST,
+    METHOD_CHATS_LOAD, METHOD_CHATS_SAVE, METHOD_COST_BATCH, METHOD_GATEWAY_START,
+    METHOD_GATEWAY_STATUS, METHOD_GATEWAY_STOP, METHOD_PROJECTS_LIST, METHOD_PROJECTS_SAVE,
     METHOD_ROUTINE_REDUCE, METHOD_SCHEDULER_EVALUATE, METHOD_SCHEDULER_LIST,
     METHOD_SCHEDULER_REMOVE, METHOD_SCHEDULER_UPSERT, METHOD_SEARCH_MESSAGES, METHOD_SERVICE_PING,
     METHOD_USAGE_SUMMARIZE,
@@ -513,6 +515,48 @@ fn execute_service_job(state: &SharedServices, id: &str, method: &str, params: V
                     effects,
                 },
             )
+        }
+        METHOD_PROJECTS_LIST => {
+            let parsed: ProjectsListParams = match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(
+                            ERR_INVALID_PARAMS,
+                            format!("invalid projects.list params: {err}"),
+                        ),
+                    );
+                }
+            };
+            match load_projects(Path::new(&parsed.file)) {
+                Ok(res) => ok_json(id, &res),
+                Err(err) if err.kind() == std::io::ErrorKind::InvalidInput => {
+                    Envelope::err_res(id, RpcError::new(ERR_INVALID_PARAMS, err.to_string()))
+                }
+                Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err.to_string())),
+            }
+        }
+        METHOD_PROJECTS_SAVE => {
+            let parsed: ProjectsSaveParams = match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(
+                            ERR_INVALID_PARAMS,
+                            format!("invalid projects.save params: {err}"),
+                        ),
+                    );
+                }
+            };
+            match save_projects(Path::new(&parsed.file), &parsed.projects) {
+                Ok(res) => ok_json(id, &res),
+                Err(err) if err.kind() == std::io::ErrorKind::InvalidInput => {
+                    Envelope::err_res(id, RpcError::new(ERR_INVALID_PARAMS, err.to_string()))
+                }
+                Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err.to_string())),
+            }
         }
         _ => Envelope::err_res(id, RpcError::method_not_implemented(method)),
     }
