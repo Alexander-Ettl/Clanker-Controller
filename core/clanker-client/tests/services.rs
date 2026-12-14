@@ -8,9 +8,10 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use clanker_client::{ClankerdClient, ClientError, ReadyLine};
 use clanker_protocol::{
     ChatDeleteParams, ChatLoadParams, ChatSaveParams, ChatsListParams, CostBatchItem,
-    CostBatchParams, GatewayStartParams, ProjectRef, RoutineReduceParams, SchedulerEvaluateParams,
-    SchedulerListParams, SchedulerRemoveParams, SchedulerUpsertParams, SearchChatInput,
-    SearchMessageInput, SearchMessagesParams, ServiceCapabilities, UsageSummarizeParams,
+    CostBatchParams, GatewayStartParams, ProjectRef, ProjectsListParams, ProjectsSaveParams,
+    RoutineReduceParams, SchedulerEvaluateParams, SchedulerListParams, SchedulerRemoveParams,
+    SchedulerUpsertParams, SearchChatInput, SearchMessageInput, SearchMessagesParams,
+    ServiceCapabilities, UsageSummarizeParams,
 };
 use clankerd::auth::Token;
 use clankerd::config::Config;
@@ -111,6 +112,7 @@ fn daemon_service_rpcs_work_end_to_end_and_reject_unknown_cleanly() {
     assert_eq!(ping.services.usage, 1);
     assert_eq!(ping.services.cost, 1);
     assert_eq!(ping.services.routine, 1);
+    assert_eq!(ping.services.projects, 1);
 
     // 3. clanker/search.messages searches both session_dir and live_chats overlay.
     let search = client
@@ -478,6 +480,67 @@ fn daemon_service_rpcs_work_end_to_end_and_reject_unknown_cleanly() {
         })
         .expect_err("invalid routine state must return INVALID_PARAMS");
     assert!(matches!(bad_routine, ClientError::Rpc { ref code, .. } if code == "INVALID_PARAMS"));
+
+    // 8c. clanker/projects.save & clanker/projects.list normalize, persist atomically, and heal corrupt files.
+    let projects_file = base.join("projects.json").to_string_lossy().into_owned();
+    let saved_projects = client
+        .projects_save(&ProjectsSaveParams {
+            file: projects_file.clone(),
+            projects: vec![
+                json!({
+                    "id": "p-zeta",
+                    "name": "Zeta Private",
+                    "root": "/tmp/zeta///",
+                    "folders": ["/tmp/zeta/a/", "/tmp/zeta/a"],
+                    "isPrivate": true,
+                    "sortOrder": 20
+                }),
+                json!({
+                    "id": "p-alpha",
+                    "name": "Alpha",
+                    "root": "/tmp/alpha/sub/../",
+                    "sortOrder": 5
+                }),
+            ],
+        })
+        .expect("projects_save");
+    assert!(saved_projects.saved);
+    assert_eq!(saved_projects.count, 2);
+    assert_eq!(saved_projects.projects[0]["id"], "p-alpha");
+    assert_eq!(saved_projects.projects[0]["root"], "/tmp/alpha");
+    assert_eq!(saved_projects.projects[1]["id"], "p-zeta");
+    assert_eq!(saved_projects.projects[1]["private"], true);
+    assert_eq!(
+        saved_projects.projects[1]["folders"],
+        json!(["/tmp/zeta/a"])
+    );
+
+    // Save a second time to populate projects.json.bak, then corrupt primary and verify recovery.
+    client
+        .projects_save(&ProjectsSaveParams {
+            file: projects_file.clone(),
+            projects: vec![json!({ "id": "p-alpha", "name": "Alpha v2", "root": "/tmp/alpha" })],
+        })
+        .expect("projects_save v2");
+    std::fs::write(&projects_file, "{broken-projects-json").unwrap();
+    let recovered_projects = client
+        .projects_list(&ProjectsListParams {
+            file: projects_file.clone(),
+        })
+        .expect("projects_list recover");
+    assert_eq!(recovered_projects.quarantined, 1);
+    assert!(recovered_projects.recovered_from_backup);
+    assert_eq!(recovered_projects.projects.len(), 2);
+    assert_eq!(recovered_projects.projects[0]["id"], "p-alpha");
+
+    let bad_projects_path = client
+        .projects_list(&ProjectsListParams {
+            file: "relative/projects.json".into(),
+        })
+        .expect_err("relative projects file must return INVALID_PARAMS");
+    assert!(
+        matches!(bad_projects_path, ClientError::Rpc { ref code, .. } if code == "INVALID_PARAMS")
+    );
 
     // 9. Unknown clanker/* method returns METHOD_NOT_IMPLEMENTED without closing the connection.
     let err = client

@@ -52,9 +52,25 @@ if (watch) {
   const gz = zlib.gzipSync(raw);
   const kb = (raw.length / 1024).toFixed(2);
   const gzKb = (gz.length / 1024).toFixed(2);
-  console.log(`Built webview bundle: ${outfile} (${kb} KiB raw, ${gzKb} KiB gzip)`);
-  if (gz.length > GZIP_BUDGET_BYTES) {
-    console.error(`Webview foundation bundle exceeded 15 KiB gzip budget (${gzKb} KiB).`);
+  let releaseGzLen = gz.length;
+  if (!release) {
+    const minRes = await esbuild.build({
+      ...buildOptions,
+      outfile: undefined,
+      sourcemap: false,
+      minify: true,
+      write: false,
+    });
+    releaseGzLen = zlib.gzipSync(minRes.outputFiles[0].contents).length;
+  }
+  const releaseGzKb = (releaseGzLen / 1024).toFixed(2);
+  console.log(
+    release
+      ? `Built webview bundle: ${outfile} (${kb} KiB raw, ${gzKb} KiB gzip)`
+      : `Built webview bundle: ${outfile} (${kb} KiB raw, ${gzKb} KiB dev gzip, ${releaseGzKb} KiB release gzip)`,
+  );
+  if (releaseGzLen > GZIP_BUDGET_BYTES) {
+    console.error(`Webview foundation bundle exceeded 20 KiB release gzip budget (${releaseGzKb} KiB).`);
     process.exit(1);
   }
 }

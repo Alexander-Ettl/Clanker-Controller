@@ -644,6 +644,14 @@ class ClankerdClient extends EventEmitter {
     return this.sendRpc('clanker/routine.reduce', params || {});
   }
 
+  listProjects(params) {
+    return this.sendRpc('clanker/projects.list', params || {});
+  }
+
+  saveProjects(params) {
+    return this.sendRpc('clanker/projects.save', params || {});
+  }
+
   sendCapabilityResponse(id, ok, resultOrError) {
     if (!this.isReady || !this.socket?.writable) return;
     const frame = ok

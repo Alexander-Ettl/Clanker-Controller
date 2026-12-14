@@ -20,6 +20,7 @@ const {
   TERMINAL_RUN_STATUSES,
   createRunState,
   reduceRoutine,
+  reduceRoutineViaDaemon,
 } = require('./routine-reducer.js');
 const { evaluateQuotaBudgetGate } = require('./loop-routine-bridge.js');
 
@@ -140,8 +141,9 @@ class RoutineRunner {
    * @param {string} opts.sessionDir
    * @param {object} opts.hostAdapter - `{ runTurn, stopLane?, onUpdate?, gitEnv?, extensionPath? }`
    * @param {() => number} [opts.now]
+   * @param {object | null} [opts.clankerdClient]
    */
-  constructor({ sessionDir, hostAdapter, now = () => Date.now(), readQuotas = null, quotaGate = null } = {}) {
+  constructor({ sessionDir, hostAdapter, now = () => Date.now(), readQuotas = null, quotaGate = null, clankerdClient = null } = {}) {
     if (!sessionDir) throw new Error('RoutineRunner requires sessionDir.');
     if (!hostAdapter || typeof hostAdapter.runTurn !== 'function') {
       throw new Error('RoutineRunner requires hostAdapter.runTurn.');
@@ -157,11 +159,31 @@ class RoutineRunner {
     this.quotaGate = typeof quotaGate === 'function'
       ? quotaGate
       : (typeof hostAdapter.quotaGate === 'function' ? hostAdapter.quotaGate : null);
+    this.clankerdClient = clankerdClient || hostAdapter.clankerdClient || null;
+    this.lastReducerSource = null;
+    this.reducerStats = { clankerd: 0, js: 0 };
     this.runs = new Map();
     this.runHooks = new Map(); // runId -> { readQuotas?, quotaGate? }
     this.activeControllers = new Map(); // runId -> AbortController
     this.waiters = new Map(); // runId -> Array<() => void>
+    this._dispatchQueues = new Map(); // runId -> Promise
+    this._pendingDispatches = new Map(); // runId -> number
+    this._stateEpoch = new Map(); // runId -> number
     this.loadAndReconcile();
+  }
+
+  /** Attaches or detaches a live `ClankerdClient` for daemon-first `clanker/routine.reduce` transitions. */
+  setClankerdClient(client) {
+    this.clankerdClient = client || null;
+  }
+
+  _resolveDaemonClient() {
+    const client = this.clankerdClient;
+    if (!client) return null;
+    if (client.dead || client.state === 'closed') return null;
+    if (typeof client.supportsService === 'function' && !client.supportsService('routine', 1)) return null;
+    if (typeof client.routineReduce !== 'function') return null;
+    return client;
   }
 
   runFile(runId) {
@@ -222,8 +244,7 @@ class RoutineRunner {
     return null;
   }
 
-  /** Starts a new routine run and returns its initial persisted state. */
-  start({ routine, parentChatId, projectId = null, repoRoot = null, trustApproved = false, readQuotas = null, quotaGate = null } = {}) {
+  _prepareInitialRun({ routine, parentChatId, projectId = null, repoRoot = null, trustApproved = false, readQuotas = null, quotaGate = null } = {}) {
     if (!routine || routine.version !== 1) throw new Error('Invalid routine IR.');
     if (!parentChatId) throw new Error('parentChatId is required to start a routine.');
     if (routine.stagingBranch && PROTECTED_BRANCHES.has(routine.stagingBranch.toLowerCase())) {
@@ -249,7 +270,20 @@ class RoutineRunner {
       initial.gateTrustApproved = true;
     }
     this.runs.set(runId, initial);
+    return runId;
+  }
+
+  /** Starts a new routine run and returns its initial persisted state. */
+  start(opts = {}) {
+    const runId = this._prepareInitialRun(opts);
     this.dispatch(runId, { type: 'START' });
+    return this.runs.get(runId);
+  }
+
+  /** Starts a new routine run via `dispatchAsync` (using live `clankerd` `routine.reduce` when attached). */
+  async startAsync(opts = {}) {
+    const runId = this._prepareInitialRun(opts);
+    await this.dispatchAsync(runId, { type: 'START' });
     return this.runs.get(runId);
   }
 
@@ -279,7 +313,7 @@ class RoutineRunner {
 
   /** Resolves once the run reaches a non-running state (terminal, paused, waiting_conflict, waiting_quota, or awaiting_gate_trust). */
   waitForSettled(runId, { timeoutMs = 0 } = {}) {
-    const isSettled = (r) => !r || r.status !== 'running';
+    const isSettled = (r) => (!r || r.status !== 'running') && !(this._pendingDispatches.get(runId) > 0);
     const cur = this.runs.get(runId);
     if (isSettled(cur)) return Promise.resolve(cur || null);
     return new Promise((resolve, reject) => {
@@ -310,10 +344,11 @@ class RoutineRunner {
     else this.waiters.delete(runId);
   }
 
-  dispatch(runId, event) {
-    const prev = this.runs.get(runId);
-    if (!prev) return null;
-    const { state, effects } = reduceRoutine(prev, { ...event, now: this.now() });
+  _applyTransition(runId, state, effects, event, source = 'js') {
+    this._stateEpoch.set(runId, (this._stateEpoch.get(runId) || 0) + 1);
+    this.lastReducerSource = source;
+    if (source === 'clankerd') this.reducerStats.clankerd += 1;
+    else this.reducerStats.js += 1;
     this.runs.set(runId, state);
     for (const effect of effects) {
       if (effect.type === 'PERSIST') {
@@ -326,6 +361,61 @@ class RoutineRunner {
       }
     }
     return state;
+  }
+
+  dispatch(runId, event) {
+    const prev = this.runs.get(runId);
+    if (!prev) return null;
+    const { state, effects } = reduceRoutine(prev, { ...event, now: this.now() });
+    return this._applyTransition(runId, state, effects, event, 'js');
+  }
+
+  /**
+   * Executes a transition via `clankerd` (`clanker/routine.reduce`) when a live daemon client
+   * is attached, falling back transparently to local JS `reduceRoutine` on disconnect or error.
+   * Serializes concurrent async transitions per `runId` so lane events never race.
+   */
+  dispatchAsync(runId, event) {
+    const svc = this._resolveDaemonClient();
+    if (!svc) {
+      return Promise.resolve(this.dispatch(runId, event));
+    }
+    this._pendingDispatches.set(runId, (this._pendingDispatches.get(runId) || 0) + 1);
+    const tail = this._dispatchQueues.get(runId) || Promise.resolve();
+    const runTask = async () => {
+      const prev = this.runs.get(runId);
+      if (!prev) return null;
+      const stampedEvent = { ...event, now: this.now() };
+      const epochBefore = this._stateEpoch.get(runId) || 0;
+      const activeSvc = this._resolveDaemonClient();
+      let res = activeSvc
+        ? await reduceRoutineViaDaemon(prev, stampedEvent, { daemonClient: activeSvc })
+        : { source: 'js', ...reduceRoutine(prev, stampedEvent) };
+      if ((this._stateEpoch.get(runId) || 0) !== epochBefore) {
+        const latest = this.runs.get(runId);
+        if (!latest) return null;
+        const retrySvc = this._resolveDaemonClient();
+        res = retrySvc
+          ? await reduceRoutineViaDaemon(latest, stampedEvent, { daemonClient: retrySvc })
+          : { source: 'js', ...reduceRoutine(latest, stampedEvent) };
+      }
+      return this._applyTransition(runId, res.state, res.effects, event, res.source || 'js');
+    };
+    const next = tail.catch(() => {}).then(runTask).finally(() => {
+      const remaining = (this._pendingDispatches.get(runId) || 1) - 1;
+      if (remaining > 0) this._pendingDispatches.set(runId, remaining);
+      else this._pendingDispatches.delete(runId);
+      if (this._dispatchQueues.get(runId) === next) this._dispatchQueues.delete(runId);
+      this.notifyWaiters(runId);
+    });
+    this._dispatchQueues.set(runId, next);
+    return next;
+  }
+
+  _dispatchTransition(runId, event) {
+    return this._resolveDaemonClient()
+      ? this.dispatchAsync(runId, event)
+      : Promise.resolve(this.dispatch(runId, event));
   }
 
   gitEnv() {
@@ -404,19 +494,19 @@ class RoutineRunner {
       }
     } catch (error) {
       const msg = String(error?.message || error);
-      if (effect.type === 'CREATE_STAGING_WORKTREE') this.dispatch(runId, { type: 'STAGING_READY', error: msg });
-      else if (effect.type === 'CREATE_LANE_WORKTREE') this.dispatch(runId, { type: 'LANE_WORKTREE_READY', laneId: effect.laneId, error: msg });
-      else if (effect.type === 'DISPATCH_TURN') this.dispatch(runId, { type: 'LANE_TURN_FAILED', laneId: effect.laneId, error: msg });
-      else if (effect.type === 'VERIFY_LANE_FILES') this.dispatch(runId, { type: 'LANE_FILES_VERIFIED', laneId: effect.laneId, ok: false, error: msg });
-      else if (effect.type === 'MERGE_LANES') this.dispatch(runId, { type: 'MERGE_RESULT', stepId: effect.stepId, ok: false, error: msg });
-      else if (effect.type === 'RUN_GATE') this.dispatch(runId, { type: 'GATE_RESULT', stepId: effect.stepId, ok: false, results: [], error: msg });
+      if (effect.type === 'CREATE_STAGING_WORKTREE') await this._dispatchTransition(runId, { type: 'STAGING_READY', error: msg });
+      else if (effect.type === 'CREATE_LANE_WORKTREE') await this._dispatchTransition(runId, { type: 'LANE_WORKTREE_READY', laneId: effect.laneId, error: msg });
+      else if (effect.type === 'DISPATCH_TURN') await this._dispatchTransition(runId, { type: 'LANE_TURN_FAILED', laneId: effect.laneId, error: msg });
+      else if (effect.type === 'VERIFY_LANE_FILES') await this._dispatchTransition(runId, { type: 'LANE_FILES_VERIFIED', laneId: effect.laneId, ok: false, error: msg });
+      else if (effect.type === 'MERGE_LANES') await this._dispatchTransition(runId, { type: 'MERGE_RESULT', stepId: effect.stepId, ok: false, error: msg });
+      else if (effect.type === 'RUN_GATE') await this._dispatchTransition(runId, { type: 'GATE_RESULT', stepId: effect.stepId, ok: false, results: [], error: msg });
     }
   }
 
   async handleCreateStaging(runId) {
     const run = this.runs.get(runId);
     if (!run || !run.repoRoot) {
-      this.dispatch(runId, { type: 'STAGING_READY', worktree: null });
+      await this._dispatchTransition(runId, { type: 'STAGING_READY', worktree: null });
       return;
     }
     const base = run.routine.baseBranch || 'HEAD';
@@ -432,7 +522,7 @@ class RoutineRunner {
       branch: stagingBranch,
       env: this.gitEnv(),
     }));
-    this.dispatch(runId, {
+    await this._dispatchTransition(runId, {
       type: 'STAGING_READY',
       worktree: {
         path: made.path,
@@ -448,7 +538,7 @@ class RoutineRunner {
   async handleCreateLaneWorktree(runId, stepId, laneId) {
     const run = this.runs.get(runId);
     if (!run || !run.repoRoot) {
-      this.dispatch(runId, { type: 'LANE_WORKTREE_READY', laneId, worktree: null });
+      await this._dispatchTransition(runId, { type: 'LANE_WORKTREE_READY', laneId, worktree: null });
       return;
     }
     // Base each lane off the staging trunk HEAD so multi-step routines build sequentially on prior steps.
@@ -462,7 +552,7 @@ class RoutineRunner {
       branch: laneBranch,
       env: this.gitEnv(),
     }));
-    this.dispatch(runId, {
+    await this._dispatchTransition(runId, {
       type: 'LANE_WORKTREE_READY',
       laneId,
       worktree: {
@@ -512,14 +602,14 @@ class RoutineRunner {
       if (!stillRunning || stillRunning.status !== 'running') return;
       if (gate && gate.allow === false) {
         if (gate.waitForReset) {
-          this.dispatch(runId, {
+          await this._dispatchTransition(runId, {
             type: 'QUOTA_HOLD',
             agent: modelId,
             resetsAt: gate.resetsAt || null,
             reason: gate.reason || 'Provider quota below reserve floor.',
           });
         } else {
-          this.dispatch(runId, {
+          await this._dispatchTransition(runId, {
             type: 'LANE_TURN_FAILED',
             laneId,
             error: gate.reason || 'Routine budget exhausted.',
@@ -539,8 +629,8 @@ class RoutineRunner {
       modelId,
       prompt: laneDef.prompt,
       env,
-      onStarted: ({ chatId }) => this.dispatch(runId, { type: 'LANE_TURN_STARTED', laneId, chatId }),
-      onTool: (tool) => this.dispatch(runId, { type: 'LANE_TOOL_PROGRESS', laneId, tool }),
+      onStarted: ({ chatId }) => { void this._dispatchTransition(runId, { type: 'LANE_TURN_STARTED', laneId, chatId }); },
+      onTool: (tool) => { void this._dispatchTransition(runId, { type: 'LANE_TOOL_PROGRESS', laneId, tool }); },
     });
 
     const latest = this.runs.get(runId);
@@ -560,7 +650,7 @@ class RoutineRunner {
     }
 
     if (result?.quotaHold) {
-      this.dispatch(runId, {
+      await this._dispatchTransition(runId, {
         type: 'QUOTA_HOLD',
         agent: result.quotaHold.agent || modelId,
         resetsAt: result.quotaHold.resetsAt || null,
@@ -569,7 +659,7 @@ class RoutineRunner {
       return;
     }
     if (result && result.ok === false) {
-      this.dispatch(runId, {
+      await this._dispatchTransition(runId, {
         type: 'LANE_TURN_FAILED',
         laneId,
         error: result.error || 'Turn failed.',
@@ -584,7 +674,7 @@ class RoutineRunner {
         headCommit = (await gitTree.execGit(workspaceDir, ['rev-parse', 'HEAD'])).trim();
       } catch { /* non-git */ }
     }
-    this.dispatch(runId, {
+    await this._dispatchTransition(runId, {
       type: 'LANE_TURN_DONE',
       laneId,
       summary: result?.summary || 'Completed.',
@@ -602,7 +692,7 @@ class RoutineRunner {
 
     const wt = laneState.worktree || run.stagingWorktree;
     if (!wt?.path || !run.repoRoot) {
-      this.dispatch(runId, { type: 'LANE_FILES_VERIFIED', laneId, ok: true, changedFiles: [], violations: [] });
+      await this._dispatchTransition(runId, { type: 'LANE_FILES_VERIFIED', laneId, ok: true, changedFiles: [], violations: [] });
       return;
     }
 
@@ -611,7 +701,7 @@ class RoutineRunner {
     const changedFiles = changes.map((c) => c.file);
     const scope = verifyPathScope(changedFiles, { allow: laneDef.allow || [], deny: laneDef.deny || [] });
     if (!scope.ok) {
-      this.dispatch(runId, {
+      await this._dispatchTransition(runId, {
         type: 'LANE_FILES_VERIFIED',
         laneId,
         ok: false,
@@ -637,7 +727,7 @@ class RoutineRunner {
       headCommit = (await gitTree.execGit(wt.path, ['rev-parse', 'HEAD'])).trim();
     } catch { /* ignore */ }
 
-    this.dispatch(runId, {
+    await this._dispatchTransition(runId, {
       type: 'LANE_FILES_VERIFIED',
       laneId,
       ok: true,
@@ -656,7 +746,7 @@ class RoutineRunner {
 
     const staging = run.stagingWorktree;
     if (!staging?.path || !run.repoRoot) {
-      this.dispatch(runId, { type: 'MERGE_RESULT', stepId, ok: true, mergedLanes: laneIds });
+      await this._dispatchTransition(runId, { type: 'MERGE_RESULT', stepId, ok: true, mergedLanes: laneIds });
       return;
     }
 
@@ -699,7 +789,7 @@ class RoutineRunner {
 
       if (precheck.supported && !precheck.ok) {
         const files = parseMergeTreeConflicts(precheck.out);
-        this.dispatch(runId, {
+        await this._dispatchTransition(runId, {
           type: 'MERGE_RESULT',
           stepId,
           ok: false,
@@ -736,7 +826,7 @@ class RoutineRunner {
       });
 
       if (mergeErr) {
-        this.dispatch(runId, {
+        await this._dispatchTransition(runId, {
           type: 'MERGE_RESULT',
           stepId,
           ok: false,
@@ -764,7 +854,7 @@ class RoutineRunner {
       }
     }
 
-    this.dispatch(runId, { type: 'MERGE_RESULT', stepId, ok: true, mergedLanes: mergedNow });
+    await this._dispatchTransition(runId, { type: 'MERGE_RESULT', stepId, ok: true, mergedLanes: mergedNow });
   }
 
   async handleRunGate(runId, stepId) {
@@ -794,7 +884,7 @@ class RoutineRunner {
     this.activeControllers.delete(runId);
     const latest = this.runs.get(runId);
     if (!latest || latest.status !== 'running') return;
-    this.dispatch(runId, { type: 'GATE_RESULT', stepId, ok: allOk, results });
+    await this._dispatchTransition(runId, { type: 'GATE_RESULT', stepId, ok: allOk, results });
   }
 }
 

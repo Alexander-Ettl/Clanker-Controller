@@ -202,6 +202,70 @@ class ProjectRegistry {
     if (isolated && !fs.existsSync(isolated.path) && !allowMissing) throw new Error(`The worktree for this chat (${isolated.path}) is gone. Type /worktree remove to go back to the project folder.`);
     return { project, sessionDir, attachmentsDir, workspaceDir: isolated ? isolated.path : projectRoot, projectRoot, worktree: isolated };
   }
+  _hasRecoveryOnlyProjects() {
+    if (!this.recovery || typeof this.recovery.projectBackup !== 'function') return false;
+    try {
+      return !fs.existsSync(this.file) && fs.existsSync(this.recovery.projectBackup());
+    } catch {
+      return false;
+    }
+  }
+  /**
+   * CORE-01 Tier 3: Rust `clankerd` fast path for reading & normalizing `projects.json`
+   * with transparent JS fallback when the daemon is unavailable or recovery-only restore is needed.
+   */
+  async listViaDaemon({ daemonClient = null } = {}) {
+    const svc = daemonClient || (() => {
+      try { return require('./clankerd-client.js').getActiveServiceClient('projects', 1); } catch { return null; }
+    })();
+    if (svc && typeof svc.listProjects === 'function' && !this._hasRecoveryOnlyProjects()) {
+      try {
+        const res = await svc.listProjects({ file: path.resolve(this.file) });
+        if (res && Array.isArray(res.projects)) {
+          const frozen = res.projects.map(item => ({ ...item }));
+          this._listCache = { stamp: this._cacheStamp(), items: frozen };
+          return {
+            source: 'clankerd',
+            projects: frozen.map(item => ({ ...item })),
+            quarantined: Number(res.quarantined) || 0,
+            recoveredFromBackup: Boolean(res.recoveredFromBackup),
+          };
+        }
+      } catch { /* fall back to local JS registry */ }
+    }
+    const projects = this.list();
+    return { source: 'js', projects, quarantined: 0, recoveredFromBackup: false };
+  }
+  /**
+   * CORE-01 Tier 3: Rust `clankerd` atomic normalized save for `projects.json`
+   * with transparent JS fallback when the daemon is unavailable.
+   */
+  async saveViaDaemon(items, { daemonClient = null } = {}) {
+    const payload = Array.isArray(items) ? items : [];
+    const svc = daemonClient || (() => {
+      try { return require('./clankerd-client.js').getActiveServiceClient('projects', 1); } catch { return null; }
+    })();
+    if (svc && typeof svc.saveProjects === 'function') {
+      try {
+        this._listCache = null;
+        const res = await svc.saveProjects({ file: path.resolve(this.file), projects: payload });
+        if (res?.saved && Array.isArray(res.projects)) {
+          this.recovery?.saveProjects(res.projects);
+          const frozen = res.projects.map(item => ({ ...item }));
+          this._listCache = { stamp: this._cacheStamp(), items: frozen };
+          return {
+            source: 'clankerd',
+            saved: true,
+            projects: frozen.map(item => ({ ...item })),
+            count: Number.isFinite(res.count) ? res.count : frozen.length,
+          };
+        }
+      } catch { /* fall back to local JS registry */ }
+    }
+    this.write(payload);
+    const saved = this.list();
+    return { source: 'js', saved: true, projects: saved, count: saved.length };
+  }
 }
 
 // Registered folders can be outside the VS Code Explorer/workspace. Walk only this root, never symlinks.
