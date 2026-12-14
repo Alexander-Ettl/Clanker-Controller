@@ -6,7 +6,7 @@ const Module = require('node:module');
 const os = require('node:os');
 const path = require('node:path');
 require('./model-fixture').seedModels();
-const { ChatStore } = require('../lib/chat-store');
+const { ChatStore } = require('../lib/chat-store.ts');
 const { ChatRecovery } = require('../lib/chat-recovery');
 const { ChatFind } = require('../lib/chat-find');
 

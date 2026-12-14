@@ -23,7 +23,7 @@ const {
   formatAccountQuotaCompact,
   formatRunTelemetryCompact,
   formatRunTelemetryDetails,
-} = require('../lib/run-telemetry.js');
+} = require('../lib/run-telemetry.ts');
 
 const {
   noteConcurrentAccountRuns,
@@ -294,7 +294,7 @@ test('QUOTA-02: turn-record concurrent run tracking captures overlapping peers o
 
 test('QUOTA-02: ChatRun persists runTelemetry on chat.messages, emits on turn_complete, and flags concurrent runs', async (t) => {
   require('./model-fixture').seedModels();
-  const { ChatStore } = require('../lib/chat-store');
+  const { ChatStore } = require('../lib/chat-store.ts');
   const { ProjectRegistry } = require('../lib/projects');
   const { SchedulerQueue } = require('../lib/scheduler-queue');
   const { fakeAccounts } = require('./auth-fixture');

@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { stripVTControlCharacters } = require('node:util');
-const { extensionRoot } = require('../paths.js');
+const { extensionRoot } = require('../paths.ts');
 const skillsDir = path.join(extensionRoot(), 'skills');
 
 const entry = (model, title, isDefault = false) => ({

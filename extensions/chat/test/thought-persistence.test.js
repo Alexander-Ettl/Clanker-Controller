@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { recordThought, finishThought, THOUGHT_MAX_CHARS } = require('../lib/turn-record.js');
-const { ChatStore, recoverInterruptedChat } = require('../lib/chat-store.js');
+const { ChatStore, recoverInterruptedChat } = require('../lib/chat-store.ts');
 const { historyPage } = require('../lib/chat-history.js');
 const { turnsOf, renderTranscript } = require('../lib/chat-transcript.js');
 const { providerBriefing } = require('../lib/chat-handoff.js');

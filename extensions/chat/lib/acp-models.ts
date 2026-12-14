@@ -1,4 +1,3 @@
-// @ts-check
 'use strict';
 
 /**
@@ -16,14 +15,40 @@
  * and message headers show the actual active model while identifying the ACP harness.
  */
 
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { execFile } = require('node:child_process');
-const { resolveShim } = require('./binary-locator.js');
-const { resolveAcpPreset } = require('./acp-catalog.js');
-const { resolveCommandPath, AcpClient } = require('./acp-bridge.js');
-const { acpModelEntry, defaultAcpLabel } = require('./acp-presets.js');
+import type { AcpAgentSpec, AcpCatalogPreset } from './acp-types';
+
+const fs = require('node:fs') as typeof import('node:fs');
+const os = require('node:os') as typeof import('node:os');
+const path = require('node:path') as typeof import('node:path');
+const { execFile } = require('node:child_process') as typeof import('node:child_process');
+const { resolveShim } = require('./binary-locator.js') as {
+  resolveShim: (cmd: string) => { command: string; args: string[] } | null;
+};
+const { resolveAcpPreset } = require('./acp-catalog.ts') as {
+  resolveAcpPreset: (id: unknown) => AcpCatalogPreset | null;
+};
+const { resolveCommandPath, AcpClient } = require('./acp-bridge.js') as {
+  resolveCommandPath: (cmd: string, env?: any) => { found: boolean; resolvedPath: string | null };
+  AcpClient: new (opts: Record<string, any>) => any;
+};
+const { acpModelEntry, defaultAcpLabel } = require('./acp-presets.ts') as {
+  acpModelEntry: (id: string, spec: AcpAgentSpec) => {
+    id: string;
+    agent: string;
+    model: string;
+    label: string;
+    company: string;
+    harness: string;
+    harnessId: string;
+    hint: string;
+    isDefault: boolean;
+    isAcp: true;
+    acpCommand: string;
+    acpArgs?: string[];
+    acpMode?: string;
+  };
+  defaultAcpLabel: (id: string) => string;
+};
 
 const DEFAULT_DISCOVERY_TIMEOUT_MS = 6000;
 const ANSI_ESCAPE_RE = /\x1b\[[0-9;]*[A-Za-z]/g;
@@ -55,47 +80,35 @@ const UPSTREAM_PROVIDER_COMPANIES = Object.freeze({
   minimax: 'MiniMax',
 });
 
-/**
- * @typedef {{
- *   modelId: string,
- *   name?: string,
- *   description?: string,
- *   providerId?: string,
- *   isDefault?: boolean,
- * }} RawDiscoveredAcpModel
- */
+interface RawDiscoveredAcpModel {
+  modelId: string;
+  name?: string;
+  description?: string;
+  providerId?: string;
+  isDefault?: boolean;
+}
 
-/**
- * @typedef {{
- *   id: string,
- *   agent: string,
- *   model: string,
- *   label: string,
- *   shortLabel: string,
- *   company: string,
- *   harness: string,
- *   harnessId: string,
- *   hint: string,
- *   upstreamProvider?: string,
- *   description?: string,
- *   isDefault?: boolean,
- *   isAcp: true,
- *   acpCommand: string,
- *   acpArgs?: string[],
- *   acpMode?: string,
- * }} AcpCatalogModelEntry
- */
+interface AcpCatalogModelEntry {
+  id: string;
+  agent: string;
+  model: string;
+  label: string;
+  shortLabel: string;
+  company: string;
+  harness: string;
+  harnessId: string;
+  hint: string;
+  upstreamProvider?: string;
+  description?: string;
+  isDefault?: boolean;
+  isAcp: true;
+  acpCommand: string;
+  acpArgs?: string[];
+  acpMode?: string;
+}
 
-/**
- * @typedef {import('./acp-presets.js').AcpAgentSpec} AcpAgentSpec
- */
-
-/**
- * Extract the command basename without extension (lowercase).
- * @param {string | undefined | null} command
- * @returns {string}
- */
-function commandBasename(command) {
+/** Extract the command basename without extension (lowercase). */
+function commandBasename(command: string | undefined | null): string {
   const raw = String(command || '').trim();
   if (!raw) return '';
   const first = raw.replace(/^["']|["']$/g, '').split(/\s+/)[0] || '';
@@ -103,25 +116,16 @@ function commandBasename(command) {
   return base.replace(/\.(?:exe|cmd|bat|ps1|sh|mjs|cjs|js)$/i, '').toLowerCase();
 }
 
-/**
- * True when this ACP agent ID or command corresponds to OpenCode.
- * @param {string} id
- * @param {AcpAgentSpec | null | undefined} spec
- * @returns {boolean}
- */
-function isOpenCodeAgent(id, spec) {
+/** True when this ACP agent ID or command corresponds to OpenCode. */
+function isOpenCodeAgent(id: string, spec: AcpAgentSpec | null | undefined): boolean {
   const normId = String(id || '').trim().toLowerCase();
   if (normId === 'opencode' || normId.startsWith('opencode-')) return true;
   const base = commandBasename(spec?.command);
   return base === 'opencode';
 }
 
-/**
- * Strip `//` and `/* ... *\/` comments from JSONC safely without breaking URLs inside strings.
- * @param {string} raw
- * @returns {string}
- */
-function stripJsoncComments(raw) {
+/** Strip `//` and `/* ... *\/` comments from JSONC safely without breaking URLs inside strings. */
+function stripJsoncComments(raw: string): string {
   let out = '';
   let inString = false;
   let escaped = false;
@@ -163,17 +167,14 @@ function stripJsoncComments(raw) {
 /**
  * Turn a raw model slug (e.g. `anthropic/claude-sonnet-4-5` or `openai/gpt-5.1-codex`)
  * into a crisp human-readable model name (`Claude Sonnet 4.5`, `GPT-5.1 Codex`).
- * @param {string} modelId
- * @param {string} [explicitName]
- * @returns {{ label: string, shortLabel: string, upstreamProvider: string, company: string | null }}
  */
-function formatModelIdentity(modelId, explicitName) {
+function formatModelIdentity(modelId: string, explicitName?: string): { label: string; shortLabel: string; upstreamProvider: string; company: string | null } {
   const raw = String(modelId || '').trim();
   const slashIdx = raw.indexOf('/');
   const prefix = slashIdx > 0 ? raw.slice(0, slashIdx).toLowerCase() : '';
   const tail = slashIdx > 0 ? raw.slice(slashIdx + 1) : raw;
   const company = prefix && Object.prototype.hasOwnProperty.call(UPSTREAM_PROVIDER_COMPANIES, prefix)
-    ? UPSTREAM_PROVIDER_COMPANIES[/** @type {keyof typeof UPSTREAM_PROVIDER_COMPANIES} */ (prefix)]
+    ? UPSTREAM_PROVIDER_COMPANIES[prefix as keyof typeof UPSTREAM_PROVIDER_COMPANIES]
     : null;
 
   let label = typeof explicitName === 'string' && explicitName.trim() ? explicitName.trim() : '';
@@ -218,25 +219,16 @@ function formatModelIdentity(modelId, explicitName) {
  * Supports:
  *  - `configOptions` entries where `category === 'model'` or `id === 'model'` (flat and grouped `options`)
  *  - `models` object (`{ currentModelId, availableModels: [...] }`) or direct array
- *
- * @param {unknown} payload
- * @returns {{ models: RawDiscoveredAcpModel[], currentModelId: string | null }}
  */
-function extractModelsFromAcpResult(payload) {
+function extractModelsFromAcpResult(payload: unknown): { models: RawDiscoveredAcpModel[]; currentModelId: string | null } {
   if (!payload || typeof payload !== 'object') {
     return { models: [], currentModelId: null };
   }
-  const obj = /** @type {Record<string, any>} */ (payload);
-  /** @type {Map<string, RawDiscoveredAcpModel>} */
-  const byId = new Map();
-  /** @type {string | null} */
-  let currentModelId = null;
+  const obj = payload as Record<string, any>;
+  const byId = new Map<string, RawDiscoveredAcpModel>();
+  let currentModelId: string | null = null;
 
-  /**
-   * @param {string} rawId
-   * @param {{ name?: string, description?: string, isDefault?: boolean }} [meta]
-   */
-  const add = (rawId, meta = {}) => {
+  const add = (rawId: string, meta: { name?: string; description?: string; isDefault?: boolean } = {}) => {
     const modelId = String(rawId || '').trim();
     if (!modelId) return;
     const prev = byId.get(modelId);
@@ -361,22 +353,13 @@ function extractModelsFromAcpResult(payload) {
   return { models, currentModelId };
 }
 
-/**
- * Parse `opencode models` CLI output (plain `provider/model` lines, table lines, or JSON output).
- * @param {string} stdout
- * @returns {RawDiscoveredAcpModel[]}
- */
-function parseOpenCodeModelsOutput(stdout) {
+/** Parse `opencode models` CLI output (plain `provider/model` lines, table lines, or JSON output). */
+function parseOpenCodeModelsOutput(stdout: string): RawDiscoveredAcpModel[] {
   const cleaned = String(stdout || '').replace(ANSI_ESCAPE_RE, '').trim();
   if (!cleaned) return [];
 
-  /** @type {Map<string, RawDiscoveredAcpModel>} */
-  const byId = new Map();
-  /**
-   * @param {string} rawId
-   * @param {{ name?: string, description?: string }} [meta]
-   */
-  const add = (rawId, meta = {}) => {
+  const byId = new Map<string, RawDiscoveredAcpModel>();
+  const add = (rawId: string, meta: { name?: string; description?: string } = {}) => {
     const modelId = String(rawId || '').trim();
     if (!modelId || !/^[a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._:@/-]*$/i.test(modelId)) return;
     if (!byId.has(modelId)) {
@@ -404,7 +387,7 @@ function parseOpenCodeModelsOutput(stdout) {
         }
         if (byId.size > 0) return [...byId.values()];
       } else if (parsed && typeof parsed === 'object') {
-        for (const [providerKey, providerVal] of Object.entries(parsed)) {
+        for (const [providerKey, providerVal] of Object.entries(parsed as Record<string, any>)) {
           if (Array.isArray(providerVal)) {
             for (const item of providerVal) {
               if (typeof item === 'string') add(item.includes('/') ? item : `${providerKey}/${item}`);
@@ -415,7 +398,7 @@ function parseOpenCodeModelsOutput(stdout) {
               }
             }
           } else if (providerVal && typeof providerVal === 'object' && providerVal.models && typeof providerVal.models === 'object') {
-            for (const [mid, mobj] of Object.entries(providerVal.models)) {
+            for (const [mid, mobj] of Object.entries(providerVal.models as Record<string, any>)) {
               add(mid.includes('/') ? mid : `${providerKey}/${mid}`, {
                 name: mobj && typeof mobj === 'object' && typeof mobj.name === 'string' ? mobj.name : undefined,
               });
@@ -431,8 +414,7 @@ function parseOpenCodeModelsOutput(stdout) {
 
   // Standard `opencode models` emits one `provider/model` per line (or `provider/model  Display Name` / followed by indented JSON)
   const lines = cleaned.split(/\r?\n/);
-  /** @type {string | null} */
-  let currentLineModel = null;
+  let currentLineModel: string | null = null;
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
@@ -466,11 +448,17 @@ function parseOpenCodeModelsOutput(stdout) {
 /**
  * Read OpenCode local configuration (`opencode.json` / `opencode.jsonc`) from workspace or XDG config dir
  * to discover the default model, explicitly configured provider models, and enabled/disabled provider filters.
- *
- * @param {{ home?: string, cwd?: string, env?: NodeJS.ProcessEnv }} [opts]
- * @returns {{ defaultModel: string | null, smallModel: string | null, models: RawDiscoveredAcpModel[], enabledProviders: string[] | null, disabledProviders: string[], configPath: string | null }}
  */
-function readOpenCodeLocalConfig({ home = os.homedir(), cwd = '', env = process.env } = {}) {
+function readOpenCodeLocalConfig(
+  { home = os.homedir(), cwd = '', env = process.env }: { home?: string; cwd?: string; env?: NodeJS.ProcessEnv } = {},
+): {
+  defaultModel: string | null;
+  smallModel: string | null;
+  models: RawDiscoveredAcpModel[];
+  enabledProviders: string[] | null;
+  disabledProviders: string[];
+  configPath: string | null;
+} {
   const xdgConfig = env.XDG_CONFIG_HOME || path.join(home, '.config');
   const candidates = [
     ...(cwd ? [path.join(cwd, 'opencode.json'), path.join(cwd, 'opencode.jsonc')] : []),
@@ -479,18 +467,12 @@ function readOpenCodeLocalConfig({ home = os.homedir(), cwd = '', env = process.
     path.join(home, '.opencode', 'opencode.json'),
   ];
 
-  /** @type {string | null} */
-  let defaultModel = null;
-  /** @type {string | null} */
-  let smallModel = null;
-  /** @type {Map<string, RawDiscoveredAcpModel>} */
-  const byId = new Map();
-  /** @type {string[] | null} */
-  let enabledProviders = null;
-  /** @type {Set<string>} */
-  const disabledProviders = new Set();
-  /** @type {string | null} */
-  let configPath = null;
+  let defaultModel: string | null = null;
+  let smallModel: string | null = null;
+  const byId = new Map<string, RawDiscoveredAcpModel>();
+  let enabledProviders: string[] | null = null;
+  const disabledProviders = new Set<string>();
+  let configPath: string | null = null;
 
   for (const file of candidates) {
     try {
@@ -506,7 +488,7 @@ function readOpenCodeLocalConfig({ home = os.homedir(), cwd = '', env = process.
         smallModel = parsed.small_model.trim();
       }
       if (Array.isArray(parsed.enabled_providers) && !enabledProviders) {
-        enabledProviders = parsed.enabled_providers.map((/** @type {unknown} */ p) => String(p).toLowerCase()).filter(Boolean);
+        enabledProviders = parsed.enabled_providers.map((p: unknown) => String(p).toLowerCase()).filter(Boolean);
       }
       if (Array.isArray(parsed.disabled_providers)) {
         for (const p of parsed.disabled_providers) {
@@ -515,11 +497,11 @@ function readOpenCodeLocalConfig({ home = os.homedir(), cwd = '', env = process.
         }
       }
       if (parsed.provider && typeof parsed.provider === 'object') {
-        for (const [providerId, provCfg] of Object.entries(parsed.provider)) {
+        for (const [providerId, provCfg] of Object.entries(parsed.provider as Record<string, any>)) {
           if (!provCfg || typeof provCfg !== 'object') continue;
-          const modelsMap = /** @type {Record<string, any>} */ (provCfg).models;
+          const modelsMap = (provCfg as Record<string, any>).models;
           if (!modelsMap || typeof modelsMap !== 'object') continue;
-          for (const [mid, mcfg] of Object.entries(modelsMap)) {
+          for (const [mid, mcfg] of Object.entries(modelsMap as Record<string, any>)) {
             const fullId = mid.includes('/') ? mid : `${providerId}/${mid}`;
             if (!byId.has(fullId)) {
               byId.set(fullId, {
@@ -555,12 +537,11 @@ function readOpenCodeLocalConfig({ home = os.homedir(), cwd = '', env = process.
 /**
  * Convert raw discovered models into `MODEL_CATALOG`-ready entries with explicit harness attribution.
  * Falls back to the single default ACP entry (`acp:<id>`) if `rawModels` is empty.
- *
- * @param {ReadonlyArray<RawDiscoveredAcpModel>} rawModels
- * @param {{ id: string, spec: AcpAgentSpec, defaultModelId?: string | null }} opts
- * @returns {AcpCatalogModelEntry[]}
  */
-function formatAcpModelEntries(rawModels, { id, spec, defaultModelId = null }) {
+function formatAcpModelEntries(
+  rawModels: ReadonlyArray<RawDiscoveredAcpModel>,
+  { id, spec, defaultModelId = null }: { id: string; spec: AcpAgentSpec; defaultModelId?: string | null },
+): AcpCatalogModelEntry[] {
   const preset = resolveAcpPreset(id);
   const harness = spec.label || preset?.label || defaultAcpLabel(id);
   const fallbackVendor = preset?.vendor || 'ACP';
@@ -569,7 +550,7 @@ function formatAcpModelEntries(rawModels, { id, spec, defaultModelId = null }) {
     const base = acpModelEntry(id, spec);
     return [{
       ...base,
-      isAcp: /** @type {const} */ (true),
+      isAcp: true as const,
       shortLabel: base.label,
       harness,
       harnessId: id,
@@ -579,14 +560,13 @@ function formatAcpModelEntries(rawModels, { id, spec, defaultModelId = null }) {
 
   const preferredDefault = spec.model || defaultModelId || rawModels.find((m) => m.isDefault)?.modelId || rawModels[0].modelId;
 
-  /** @type {Map<string, AcpCatalogModelEntry>} */
-  const out = new Map();
+  const out = new Map<string, AcpCatalogModelEntry>();
   for (const raw of rawModels) {
     const modelId = String(raw?.modelId || '').trim();
     if (!modelId || out.has(modelId)) continue;
     const identity = formatModelIdentity(modelId, raw.name);
     const entryId = `acp:${id}/${modelId}`;
-    const hintParts = [];
+    const hintParts: string[] = [];
     if (identity.company && identity.company.toLowerCase() !== harness.toLowerCase()) {
       hintParts.push(identity.company);
     }
@@ -618,14 +598,12 @@ function formatAcpModelEntries(rawModels, { id, spec, defaultModelId = null }) {
   return list;
 }
 
-/**
- * Run a CLI command asynchronously and capture stdout/stderr without throwing on exit code.
- * @param {string} command
- * @param {string[]} args
- * @param {{ cwd?: string, env?: NodeJS.ProcessEnv, timeoutMs?: number }} opts
- * @returns {Promise<{ ok: boolean, stdout: string, stderr: string, error?: string }>}
- */
-function runCommandCapture(command, args, { cwd, env, timeoutMs = DEFAULT_DISCOVERY_TIMEOUT_MS } = {}) {
+/** Run a CLI command asynchronously and capture stdout/stderr without throwing on exit code. */
+function runCommandCapture(
+  command: string,
+  args: string[],
+  { cwd, env, timeoutMs = DEFAULT_DISCOVERY_TIMEOUT_MS }: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number } = {},
+): Promise<{ ok: boolean; stdout: string; stderr: string; error?: string }> {
   return new Promise((resolve) => {
     try {
       let execBin = command;
@@ -662,6 +640,33 @@ function runCommandCapture(command, args, { cwd, env, timeoutMs = DEFAULT_DISCOV
   });
 }
 
+type AcpDiscoverySource = 'acp-session' | 'opencode-cli' | 'opencode-config' | 'acp-initialize' | 'fallback';
+
+interface DiscoverAcpModelsOptions {
+  id: string;
+  spec: AcpAgentSpec;
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  home?: string;
+  timeoutMs?: number;
+  probeResult?: Record<string, any> | null;
+  skipAcpSession?: boolean;
+  runCommand?: (cmd: string, args: string[], opts: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs?: number }) => Promise<{ ok: boolean; stdout: string; stderr: string; error?: string }>;
+  createClient?: (opts: Record<string, any>) => any;
+  resolvePath?: (cmd: string, env?: any) => { found: boolean; resolvedPath: string | null };
+}
+
+interface DiscoverAcpModelsResult {
+  id: string;
+  models: AcpCatalogModelEntry[];
+  discoveredCount: number;
+  currentModelId: string | null;
+  source: AcpDiscoverySource;
+  authMethods: any[];
+  agentInfo: Record<string, any> | null;
+  error: string | null;
+}
+
 /**
  * Discover individual selectable models for an ACP agent without sending any LLM prompt.
  *
@@ -671,30 +676,6 @@ function runCommandCapture(command, args, { cwd, env, timeoutMs = DEFAULT_DISCOV
  *     `AcpClient`, run `initialize()` + `newSession({ cwd })`, extract `configOptions` (`category === 'model'`
  *     or `id === 'model'`) and `models.availableModels`, and dispose cleanly.
  *  3. Always fall back gracefully to the configured default model entry if discovery returns nothing.
- *
- * @param {{
- *   id: string,
- *   spec: AcpAgentSpec,
- *   cwd?: string,
- *   env?: NodeJS.ProcessEnv,
- *   home?: string,
- *   timeoutMs?: number,
- *   probeResult?: Record<string, any> | null,
- *   skipAcpSession?: boolean,
- *   runCommand?: (cmd: string, args: string[], opts: { cwd?: string, env?: NodeJS.ProcessEnv, timeoutMs?: number }) => Promise<{ ok: boolean, stdout: string, stderr: string, error?: string }>,
- *   createClient?: (opts: Record<string, any>) => any,
- *   resolvePath?: (cmd: string, env?: any) => { found: boolean, resolvedPath: string | null },
- * }} opts
- * @returns {Promise<{
- *   id: string,
- *   models: AcpCatalogModelEntry[],
- *   discoveredCount: number,
- *   currentModelId: string | null,
- *   source: 'acp-session' | 'opencode-cli' | 'opencode-config' | 'acp-initialize' | 'fallback',
- *   authMethods: any[],
- *   agentInfo: Record<string, any> | null,
- *   error: string | null,
- * }>}
  */
 async function discoverAcpAgentModels({
   id,
@@ -708,26 +689,19 @@ async function discoverAcpAgentModels({
   runCommand = runCommandCapture,
   createClient = (clientOpts) => new AcpClient(clientOpts),
   resolvePath = resolveCommandPath,
-}) {
+}: DiscoverAcpModelsOptions): Promise<DiscoverAcpModelsResult> {
   const mergedEnv = spec.env ? { ...env, ...spec.env } : env;
   const resolved = resolvePath(spec.command, mergedEnv);
   const execCmd = resolved.resolvedPath || spec.command;
 
-  /** @type {Map<string, RawDiscoveredAcpModel>} */
-  const collected = new Map();
-  /** @type {string | null} */
-  let currentModelId = spec.model || null;
-  /** @type {'acp-session' | 'opencode-cli' | 'opencode-config' | 'acp-initialize' | 'fallback'} */
-  let source = 'fallback';
-  /** @type {any[]} */
-  let authMethods = Array.isArray(probeResult?.authMethods) ? probeResult.authMethods : [];
-  /** @type {Record<string, any> | null} */
-  let agentInfo = probeResult?.agentInfo || null;
-  /** @type {string | null} */
-  let error = null;
+  const collected = new Map<string, RawDiscoveredAcpModel>();
+  let currentModelId: string | null = spec.model || null;
+  let source: AcpDiscoverySource = 'fallback';
+  let authMethods: any[] = Array.isArray(probeResult?.authMethods) ? probeResult.authMethods : [];
+  let agentInfo: Record<string, any> | null = probeResult?.agentInfo || null;
+  let error: string | null = null;
 
-  /** @param {ReadonlyArray<RawDiscoveredAcpModel>} list */
-  const mergeModels = (list) => {
+  const mergeModels = (list: ReadonlyArray<RawDiscoveredAcpModel>) => {
     for (const item of list) {
       if (!item?.modelId) continue;
       const prev = collected.get(item.modelId);

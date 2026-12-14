@@ -1,4 +1,3 @@
-// @ts-check
 'use strict';
 
 // Undo for the last turn, on plain git. Before a turn the engine records `git stash create` (see
@@ -7,52 +6,47 @@
 // A file the turn created has no snapshot copy; it is deleted only if it appeared after the turn began, which keeps
 // your own untracked files safe.
 
-const fs = require('node:fs');
-const path = require('node:path');
-const { execFileSync } = require('node:child_process');
+const fs = require('node:fs') as typeof import('node:fs');
+const path = require('node:path') as typeof import('node:path');
+const { execFileSync } = require('node:child_process') as typeof import('node:child_process');
 
-/**
- * @typedef {{ root: string, restore: string[], remove: string[], missing?: boolean }} RepoUndoPlan
- * @typedef {RepoUndoPlan & { snapshot: string }} SnapshotUndoPlan
- */
+interface RepoUndoPlan {
+  root: string;
+  restore: string[];
+  remove: string[];
+  missing?: boolean;
+}
 
-/**
- * @param {string[]} args
- * @param {string} cwd
- * @returns {string}
- */
-const git = (args, cwd) => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 20000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+interface SnapshotUndoPlan extends RepoUndoPlan {
+  snapshot: string;
+}
+
+interface ApplyUndoResult {
+  restored: number;
+  removed: number;
+  failed: string[];
+}
+
+const git = (args: string[], cwd: string): string => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 20000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
 const CHUNK = 40; // paths per command line: Windows caps it near 32k characters
 
-/**
- * `-z` name-status output as [status, file] pairs (no renames: a rename reads as a delete and an add).
- * @param {string} out
- * @returns {Array<[string, string]>}
- */
-function parseNameStatus(out) {
+/** `-z` name-status output as [status, file] pairs (no renames: a rename reads as a delete and an add). */
+function parseNameStatus(out: string): Array<[string, string]> {
   const parts = out.split('\0').filter(Boolean);
-  /** @type {Array<[string, string]>} */
-  const pairs = [];
+  const pairs: Array<[string, string]> = [];
   for (let i = 0; i + 1 < parts.length; i += 2) pairs.push([parts[i][0], parts[i + 1]]);
   return pairs;
 }
 
-/** @param {string} root @param {string} file */
-const inside = (root, file) => { const full = path.resolve(root, file); return full.startsWith(root + path.sep) ? full : ''; };
-/** @param {string} full @param {number} since */
-const bornSince = (full, since) => { try { return fs.statSync(full).birthtimeMs >= since; } catch { return false; } };
+const inside = (root: string, file: string): string => { const full = path.resolve(root, file); return full.startsWith(root + path.sep) ? full : ''; };
+const bornSince = (full: string, since: number): boolean => { try { return fs.statSync(full).birthtimeMs >= since; } catch { return false; } };
 
 /**
  * What undoing would do in one repo: `restore` (put the snapshot's copy back: edited or deleted files) and
  * `remove` (created during the turn). Empty when the snapshot object is gone (git pruned it).
- * @param {string} root
- * @param {string} snapshot
- * @param {number} startedAt
- * @returns {RepoUndoPlan}
  */
-function planRepo(root, snapshot, startedAt) {
-  /** @type {RepoUndoPlan} */
-  const plan = { root, restore: [], remove: [] };
+function planRepo(root: string, snapshot: string, startedAt: number): RepoUndoPlan {
+  const plan: RepoUndoPlan = { root, restore: [], remove: [] };
   try { git(['cat-file', '-e', `${snapshot}^{commit}`], root); } catch { return { ...plan, missing: true }; }
   for (const [status, file] of parseNameStatus(git(['diff', '--name-status', '--no-renames', '-z', snapshot], root))) {
     if (status === 'A') { const full = inside(root, file); if (full && bornSince(full, startedAt)) plan.remove.push(file); } // staged during the turn
@@ -66,14 +60,8 @@ function planRepo(root, snapshot, startedAt) {
   return plan;
 }
 
-/**
- * `bases`: [[repoRoot, snapshotHash], ...] as the engine took them.
- * @param {Array<[string, string]> | null | undefined} bases
- * @param {number} startedAt
- * @param {Iterable<string>} [remaining]
- * @returns {SnapshotUndoPlan[]}
- */
-function planUndo(bases, startedAt, remaining) {
+/** `bases`: [[repoRoot, snapshotHash], ...] as the engine took them. */
+function planUndo(bases: Array<[string, string]> | null | undefined, startedAt: number, remaining?: Iterable<string>): SnapshotUndoPlan[] {
   return (bases || []).filter(([root, snapshot]) => Boolean(root && snapshot)).map(([root, snapshot]) => {
     try {
       const plan = planRepo(root, snapshot, startedAt);
@@ -87,24 +75,14 @@ function planUndo(bases, startedAt, remaining) {
   });
 }
 
-/** @param {SnapshotUndoPlan[]} plans */
-const fileCount = (plans) => plans.reduce((sum, plan) => sum + plan.restore.length + plan.remove.length, 0);
-/**
- * Every affected file, relative to `base` (the workspace), for the confirmation.
- * @param {SnapshotUndoPlan[]} plans
- * @param {string} base
- * @returns {string[]}
- */
-const fileList = (plans, base) => plans.flatMap((plan) => [...plan.restore, ...plan.remove].map((file) => path.relative(base, path.join(plan.root, file)).split(path.sep).join('/')));
+const fileCount = (plans: SnapshotUndoPlan[]): number => plans.reduce((sum, plan) => sum + plan.restore.length + plan.remove.length, 0);
 
-/**
- * Applies a plan from planUndo. Returns how many files were restored and removed, and which failed.
- * @param {SnapshotUndoPlan[]} plans
- * @returns {{ restored: number, removed: number, failed: string[] }}
- */
-function applyUndo(plans) {
-  /** @type {{ restored: number, removed: number, failed: string[] }} */
-  const done = { restored: 0, removed: 0, failed: [] };
+/** Every affected file, relative to `base` (the workspace), for the confirmation. */
+const fileList = (plans: SnapshotUndoPlan[], base: string): string[] => plans.flatMap((plan) => [...plan.restore, ...plan.remove].map((file) => path.relative(base, path.join(plan.root, file)).split(path.sep).join('/')));
+
+/** Applies a plan from planUndo. Returns how many files were restored and removed, and which failed. */
+function applyUndo(plans: SnapshotUndoPlan[]): ApplyUndoResult {
+  const done: ApplyUndoResult = { restored: 0, removed: 0, failed: [] };
   for (const plan of plans) {
     for (let i = 0; i < plan.restore.length; i += CHUNK) {
       const files = plan.restore.slice(i, i + CHUNK);

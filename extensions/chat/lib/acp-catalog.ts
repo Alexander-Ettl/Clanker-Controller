@@ -1,5 +1,6 @@
-// @ts-check
 'use strict';
+
+import type { AcpCatalogPreset } from './acp-types';
 
 /**
  * Verified 2026 Agent Client Protocol (ACP v1) agent catalog and official brand SVGs.
@@ -12,24 +13,6 @@
  *
  * Every inline SVG is sanitized (no `<script>`, `<image>`, inline `style`, or external URLs),
  * unique-ID safe (`acp-<id>-*`), and legible in both dark and light VS Code themes.
- */
-
-/**
- * @typedef {{
- *   id: string,
- *   label: string,
- *   vendor: string,
- *   command: string,
- *   args: ReadonlyArray<string>,
- *   defaultModel?: string,
- *   defaultMode?: string,
- *   color: string,
- *   description: string,
- *   docsUrl: string,
- *   installHint: string,
- *   featured: boolean,
- *   icon: string,
- * }} AcpCatalogPreset
  */
 
 /** Canonical official brand SVGs keyed by preset ID. */
@@ -69,8 +52,7 @@ const CANONICAL_ICONS = Object.freeze({
   "custom-acp": "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 -49.5 160 160\" class=\"agent-logo\" aria-hidden=\"true\" focusable=\"false\"><path fill=\"currentColor\" d=\"M130.75 0c5.428 0 10.297 2.81 13.011 7.512l14.214 24.618-.013-.006c2.599 4.504 2.707 9.933.28 14.514-2.618 4.944-7.862 8.014-13.679 8.014h-31.811c-.452 0-.873-.242-1.103-.636a1.268 1.268 0 0 1 0-1.275l3.919-6.78c.223-.394.65-.636 1.102-.636h28.288a5.622 5.622 0 0 0 4.925-2.848 5.615 5.615 0 0 0 0-5.69L135.669 12.17a5.621 5.621 0 0 0-4.925-2.848 5.621 5.621 0 0 0-4.925 2.848l-14.214 24.618a6.269 6.269 0 0 0-.319.644c-.019.05-.044.096-.069.14l-9.493 16.445-.823 1.312-2.529 4.39a1.27 1.27 0 0 1-1.103.636h-7.83c-.452 0-.873-.241-1.102-.636-.23-.395-.23-.88 0-1.275l2.188-3.79H66.803c-3.32 0-6.454-1.122-8.818-3.168a17.141 17.141 0 0 1-3.394-3.96 1.261 1.261 0 0 1-.091-.136L34.2 12.189a5.622 5.622 0 0 0-4.925-2.85 5.621 5.621 0 0 0-4.924 2.85L10.137 36.806a5.615 5.615 0 0 0 0 5.69 5.63 5.63 0 0 0 4.925 2.84h29.862a1.276 1.276 0 0 1 1.102 1.912l-3.912 6.778a1.27 1.27 0 0 1-1.102.638H14.495c-3.32 0-6.454-1.128-8.817-3.173-5.906-5.103-7.36-12.883-3.62-19.362L16.267 7.505C18.872 3 23.517.198 28.697.007 28.88 0 29.052 0 29.23 0c5.378 0 10.45 3.007 13.246 7.85l12.986 22.373L68.58 7.506C71.186 3 75.83.198 81.01.006 81.196 0 81.369 0 81.547 0c4.453 0 8.71 2.04 11.672 5.588.337.408.388.981.127 1.446l-3.765 6.6a1.268 1.268 0 0 1-2.205.007l-.847-1.465a5.623 5.623 0 0 0-4.926-2.849 5.622 5.622 0 0 0-4.924 2.849L62.464 36.794a5.614 5.614 0 0 0 0 5.69 5.628 5.628 0 0 0 4.925 2.841H95.91L117.76 7.486C120.474 2.804 125.335 0 130.75 0Z\"/></svg>",
 });
 
-/** @type {Readonly<Record<string, string>>} */
-const ACP_ALIAS_MAP = Object.freeze({
+const ACP_ALIAS_MAP: Readonly<Record<string, string>> = Object.freeze({
   "claude": "claude-acp",
   "claude-code": "claude-acp",
   "claude-code-acp": "claude-acp",
@@ -120,11 +102,8 @@ const ACP_ALIAS_MAP = Object.freeze({
   "qodercli": "qoder",
 });
 
-/**
- * Official brand SVG map keyed by canonical agent IDs and common aliases.
- * @type {Readonly<Record<string, string>>}
- */
-const ACP_BRAND_ICONS = Object.freeze({
+/** Official brand SVG map keyed by canonical agent IDs and common aliases. */
+const ACP_BRAND_ICONS: Readonly<Record<string, string>> = Object.freeze({
   ...CANONICAL_ICONS,
   "claude": CANONICAL_ICONS["claude-acp"],
   "claude-code": CANONICAL_ICONS["claude-acp"],
@@ -178,9 +157,8 @@ const ACP_BRAND_ICONS = Object.freeze({
 /**
  * Verified ACP v1 starter presets ordered by tier (`featured: true` first,
  * expandable catalog next, `custom-acp` last).
- * @type {ReadonlyArray<AcpCatalogPreset>}
  */
-const ACP_CATALOG = Object.freeze([
+const ACP_CATALOG: ReadonlyArray<AcpCatalogPreset> = Object.freeze([
   Object.freeze({
     id: "opencode",
     label: "OpenCode",
@@ -599,8 +577,7 @@ const ACP_CATALOG = Object.freeze([
   }),
 ]);
 
-/** @type {ReadonlyMap<string, AcpCatalogPreset>} */
-const PRESET_BY_ID = new Map(ACP_CATALOG.map((preset) => [preset.id, preset]));
+const PRESET_BY_ID: ReadonlyMap<string, AcpCatalogPreset> = new Map(ACP_CATALOG.map((preset) => [preset.id, preset]));
 
 // Multi-character tokens sorted longest-first for fuzzy matching on custom IDs/commands.
 // Very short keys like "pi" or "amp" or "bob" or "duo" are only matched as exact hyphen/underscore segments.
@@ -610,21 +587,13 @@ const BRAND_MATCH_KEYS = Object.freeze(
     .sort((a, b) => b.length - a.length)
 );
 
-/**
- * Normalize an identifier or command string to a lowercase slug.
- * @param {unknown} value
- * @returns {string}
- */
-function normalizeKey(value) {
+/** Normalize an identifier or command string to a lowercase slug. */
+function normalizeKey(value: unknown): string {
   return String(value || '').trim().toLowerCase();
 }
 
-/**
- * Extract the lowercase executable basename without platform extensions (`.exe`, `.cmd`, `.bat`, `.sh`, `.mjs`, `.cjs`, `.js`).
- * @param {unknown} command
- * @returns {string}
- */
-function commandBasename(command) {
+/** Extract the lowercase executable basename without platform extensions (`.exe`, `.cmd`, `.bat`, `.sh`, `.mjs`, `.cjs`, `.js`). */
+function commandBasename(command: unknown): string {
   const raw = String(command || '').trim();
   if (!raw) return '';
   // Drop leading path segments on both POSIX and Windows, and ignore trailing args if a full line was passed.
@@ -633,12 +602,8 @@ function commandBasename(command) {
   return base.replace(/\.(?:exe|cmd|bat|ps1|sh|mjs|cjs|js)$/i, '').toLowerCase();
 }
 
-/**
- * Resolve a starter preset by canonical ID or known alias (case-insensitive).
- * @param {unknown} id
- * @returns {AcpCatalogPreset | null}
- */
-function resolveAcpPreset(id) {
+/** Resolve a starter preset by canonical ID or known alias (case-insensitive). */
+function resolveAcpPreset(id: unknown): AcpCatalogPreset | null {
   const key = normalizeKey(id);
   if (!key) return null;
   const direct = PRESET_BY_ID.get(key);
@@ -651,10 +616,8 @@ function resolveAcpPreset(id) {
 /**
  * Match a candidate slug (agent ID or command basename) against `ACP_BRAND_ICONS`
  * using exact lookup first, then whole-segment token matching (e.g. `my-goose` -> `goose`).
- * @param {string} slug
- * @returns {string | null}
  */
-function matchBrandIcon(slug) {
+function matchBrandIcon(slug: string): string | null {
   if (!slug) return null;
   if (Object.prototype.hasOwnProperty.call(ACP_BRAND_ICONS, slug)) {
     return ACP_BRAND_ICONS[slug];
@@ -692,12 +655,8 @@ function matchBrandIcon(slug) {
  * Handles custom IDs (e.g. `id: "my-goose", command: "goose"`), full binary paths
  * (`/usr/local/bin/kiro-cli`, `C:\bin\cursor-agent.exe`), and common aliases.
  * Returns `null` when no known brand matches (callers may fall back to `ACP_BRAND_ICONS["custom-acp"]` or a monogram).
- *
- * @param {unknown} id
- * @param {unknown} [command]
- * @returns {string | null}
  */
-function resolveAcpIcon(id, command) {
+function resolveAcpIcon(id: unknown, command?: unknown): string | null {
   const byId = matchBrandIcon(normalizeKey(id));
   if (byId) return byId;
   const base = commandBasename(command);

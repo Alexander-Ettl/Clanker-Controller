@@ -35,7 +35,7 @@ locator.locate = (agent) => ({ agent, path: FAKE, checked: [] });
 
 const { runDue } = require('../lib/headless-runner');
 const { SchedulerQueue } = require('../lib/scheduler-queue');
-const { ChatStore } = require('../lib/chat-store');
+const { ChatStore } = require('../lib/chat-store.ts');
 const { ProjectRegistry } = require('../lib/projects');
 const { IdePresence } = require('../lib/runner-lock');
 

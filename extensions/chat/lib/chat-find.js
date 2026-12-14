@@ -6,7 +6,7 @@
 // Cheap per keystroke: each message's searchable text is normalised once and cached against its length, so only a reply
 // that is still streaming is normalised again; a search is one indexOf pass per message.
 
-const { lazyOutputRef } = require('./tool-output-store.js');
+const { lazyOutputRef } = require('./tool-output-store.ts');
 
 const LINK = /!?\[([^\]\r\n]*)\]\((?:<([^<>\r\n]+)>|((?:[^()\r\n]|\([^()\r\n]*\))+?))\)/g;
 

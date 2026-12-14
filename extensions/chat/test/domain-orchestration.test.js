@@ -1401,7 +1401,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { summarizeTurn, publicSummary, parseNumstat, countLines, snapshotText, snapshotQuery, parseSnapshotQuery, numberHunkLines, formatDiffReviewComment, fileHunks } = require('../lib/turn-diff.js');
-const { planUndo, applyUndo, fileCount } = require('../lib/turn-undo.js');
+const { planUndo, applyUndo, fileCount } = require('../lib/turn-undo.ts');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const run = (args, cwd) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();

@@ -159,7 +159,7 @@ test('findHistoryMatch searches user prompts and AI replies only, preferring the
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const chatFolders = require('../lib/chat-folders');
+const chatFolders = require('../lib/chat-folders.ts');
 
 test('createFolder normalizes name, deduplicates chats, and keeps each chat in at most one folder', () => {
   const existing = new Set(['c1', 'c2', 'c3']);
@@ -260,7 +260,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { historyPage } = require('../lib/chat-history');
-const { ChatStore } = require('../lib/chat-store');
+const { ChatStore } = require('../lib/chat-store.ts');
 
 test('history pages cover the original transcript once, at whole-turn boundaries', () => {
   const messages = Array.from({ length: 100 }, (_, i) => [
@@ -390,7 +390,7 @@ test('session dir: Clanker keeps its own storage and copies a legacy session fol
 });
 
 test('P13-F: ChatStore persists, lists, reloads, and deletes a session', () => {
-  const { ChatStore } = require('../lib/chat-store.js');
+  const { ChatStore } = require('../lib/chat-store.ts');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-chat-panel-chat-'));
   const store = new ChatStore(root);
   const chat = store.create();
@@ -403,7 +403,7 @@ test('P13-F: ChatStore persists, lists, reloads, and deletes a session', () => {
 });
 
 test('a chat save retries a temporarily blocked atomic replacement', (t) => {
-  const { ChatStore } = require('../lib/chat-store');
+  const { ChatStore } = require('../lib/chat-store.ts');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-chat-rename-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const store = new ChatStore(root);
@@ -423,7 +423,7 @@ test('a chat save retries a temporarily blocked atomic replacement', (t) => {
 });
 
 test('Manage Chats: ChatStore provides separate title and lastMessage preview, tracking user/assistant', () => {
-  const { ChatStore, deriveFallbackTitle, findLastMessage } = require('../lib/chat-store.js');
+  const { ChatStore, deriveFallbackTitle, findLastMessage } = require('../lib/chat-store.ts');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-chat-panel-chat-preview-'));
   const store = new ChatStore(root);
 
@@ -473,7 +473,7 @@ test('Manage Chats: ChatStore provides separate title and lastMessage preview, t
 });
 
 test('Manage Chats: a chat is active while it runs or within five minutes of its last run', () => {
-  const { markActive, ACTIVE_WINDOW_MS } = require('../lib/chat-store.js');
+  const { markActive, ACTIVE_WINDOW_MS } = require('../lib/chat-store.ts');
   const now = Date.parse('2026-09-23T12:00:00Z');
   const ago = (ms) => new Date(now - ms).toISOString();
   const [running, recent, stale, never] = markActive(
@@ -488,7 +488,7 @@ test('Manage Chats: a chat is active while it runs or within five minutes of its
 });
 
 test('Manage Chats: ChatStore.searchMessages filters by user prompts and AI replies only (excluding tool output)', async () => {
-  const { ChatStore } = require('../lib/chat-store.js');
+  const { ChatStore } = require('../lib/chat-store.ts');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-chat-search-'));
   const store = new ChatStore(root);
 
@@ -539,7 +539,7 @@ test('Manage Chats: ChatStore.searchMessages filters by user prompts and AI repl
 });
 
 test('ChatStore.scheduleState caches hold/queue metadata by file stamp without re-reading unchanged chats', () => {
-  const { ChatStore } = require('../lib/chat-store.js');
+  const { ChatStore } = require('../lib/chat-store.ts');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-chat-schedule-state-'));
   const store = new ChatStore(root);
   const chat = store.create();
@@ -574,7 +574,7 @@ test('ChatStore.scheduleState caches hold/queue metadata by file stamp without r
 });
 
 test('ChatStore.trimMemory keeps scheduleStates and preserves settled heads on soft trim; save(settled) trusts loaded stamps', (t) => {
-  const { ChatStore } = require('../lib/chat-store.js');
+  const { ChatStore } = require('../lib/chat-store.ts');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-chat-trim-settled-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
 
@@ -718,7 +718,7 @@ test('messageTime: the clock today, then Yesterday, then the date', () => {
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { deriveFallbackTitle } = require('../lib/chat-store');
+const { deriveFallbackTitle } = require('../lib/chat-store.ts');
 
 test('fallback chat names use the first content line without Markdown or the next bullet', () => {
   assert.equal(deriveFallbackTitle([{ role: 'user', text: '**Feedback from Wittmann**\n\n- He liked the *Art Deco* mockup' }]), 'Feedback from Wittmann');
@@ -813,7 +813,7 @@ test('chat transcript: complete, readable, and its line index matches the file',
 });
 
 test('chat transcript: ChatStore writes it beside the chats, rewrites only on change, and the storage sweep leaves it alone', () => {
-  const { ChatStore } = require('../lib/chat-store.js');
+  const { ChatStore } = require('../lib/chat-store.ts');
   const { sweepStorage } = require('../lib/storage-gc.js');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-transcript-'));
   try {
@@ -851,7 +851,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { ChatRecovery } = require('../lib/chat-recovery.js');
-const { ChatStore, DELETED_RETENTION_MS } = require('../lib/chat-store.js');
+const { ChatStore, DELETED_RETENTION_MS } = require('../lib/chat-store.ts');
 const { sweepStorage } = require('../lib/storage-gc.js');
 
 function fixture(t) {
@@ -961,7 +961,7 @@ test('storage sweep keeps attachments referenced by recoverable trashed chats', 
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const projectFolders = require('../lib/project-folders.js');
+const projectFolders = require('../lib/project-folders.ts');
 
 test('createFolder normalizes name, moves claimed projects, and creates a folder', () => {
   const existing = new Set(['p1', 'p2', 'p3']);
@@ -1120,9 +1120,9 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const gitTree = require('../lib/git-tree');
+const gitTree = require('../lib/git-tree.ts');
 const { SchedulerQueue } = require('../lib/scheduler-queue');
-const { ChatStore } = require('../lib/chat-store');
+const { ChatStore } = require('../lib/chat-store.ts');
 
 function makeTempDir(prefix) {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix));

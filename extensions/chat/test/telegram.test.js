@@ -17,7 +17,7 @@ test('agent Markdown becomes Telegram HTML with everything else escaped', () => 
 });
 const { forwardRequest, bindTelegramControls } = require('../lib/telegram-control.js');
 const { configureTelegram } = require('../lib/telegram-setup.js');
-const { ChatStore } = require('../lib/chat-store.js');
+const { ChatStore } = require('../lib/chat-store.ts');
 
 function fixture() {
   const bridge = new TelegramBridge({ botToken: '123:fake-secret-token', chatId: '42' });

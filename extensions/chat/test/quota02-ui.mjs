@@ -16,7 +16,7 @@ import { chromium } from 'playwright';
 import { openChat } from './ui-tester/boot.mjs';
 
 const require = createRequire(import.meta.url);
-const { buildRunTelemetry } = require('../lib/run-telemetry.js');
+const { buildRunTelemetry } = require('../lib/run-telemetry.ts');
 const { models } = require('./model-fixture.js');
 
 const outDir = path.resolve('out/ui-review/quota02');

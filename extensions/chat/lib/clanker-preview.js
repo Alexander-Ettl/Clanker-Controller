@@ -15,7 +15,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { nodeModulesDirs } = require('./paths');
+const { nodeModulesDirs } = require('./paths.ts');
 
 const LAUNCHER = 'clanker-preview.js';
 const WRAPPER = process.platform === 'win32' ? 'clanker-preview.cmd' : 'clanker-preview';

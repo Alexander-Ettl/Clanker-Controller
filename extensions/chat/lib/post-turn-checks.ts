@@ -1,4 +1,3 @@
-// @ts-check
 'use strict';
 
 // Per-project post-turn checks (POSTTURN-01):
@@ -9,12 +8,12 @@
 //   - Skill mode: invokes a chosen skill (e.g. `ship-check`, `anti-ai-slop-writing`) after
 //     substantive turns, with zero self-recursion.
 
-const crypto = require('node:crypto');
-const fs = require('node:fs');
-const path = require('node:path');
-const { spawn } = require('node:child_process');
+const crypto = require('node:crypto') as typeof import('node:crypto');
+const fs = require('node:fs') as typeof import('node:fs');
+const path = require('node:path') as typeof import('node:path');
+const { spawn } = require('node:child_process') as typeof import('node:child_process');
 
-const MODES = Object.freeze(/** @type {const} */ (['off', 'command', 'skill']));
+const MODES = Object.freeze(['off', 'command', 'skill'] as const);
 const MAX_COMMAND_CHARS = 400;
 const MAX_SKILL_CHARS = 120;
 const MAX_BOUNCES_LIMIT = 3;
@@ -31,66 +30,64 @@ const PILL_VALUE_MAX_CHARS = 32;
 const POST_TURN_META_KIND = 'post-turn-check';
 const KILL_GRACE_MS = 500;
 
-/**
- * @typedef {'off' | 'command' | 'skill'} PostTurnMode
- * @typedef {{
- *   mode: PostTurnMode,
- *   command: string,
- *   autoFix: boolean,
- *   maxBounces: number,
- *   skill: string,
- *   onlySubstantive: boolean,
- * }} PostTurnConfig
- * @typedef {PostTurnConfig & {
- *   locked: boolean,
- *   source: 'admin' | 'project' | 'legacy' | 'default',
- *   lockReason?: string,
- * }} ResolvedPostTurnConfig
- * @typedef {{
- *   kind: 'post-turn-check',
- *   mode: 'command' | 'skill',
- *   bounceIndex: number,
- *   command?: string,
- *   skill?: string,
- * }} PostTurnMeta
- * @typedef {{
- *   ok: boolean,
- *   exitCode: number | null,
- *   timedOut: boolean,
- *   output: string,
- *   durationMs: number,
- * }} PostTurnCommandResult
- */
+type PostTurnMode = 'off' | 'command' | 'skill';
 
-/**
- * Clamps a bounce count into the strict integer range `0..3`.
- * @param {unknown} value
- * @param {number} [fallback]
- * @returns {number}
- */
-function clampMaxBounces(value, fallback = DEFAULT_MAX_BOUNCES) {
+interface PostTurnConfig {
+  mode: PostTurnMode;
+  command: string;
+  autoFix: boolean;
+  maxBounces: number;
+  skill: string;
+  onlySubstantive: boolean;
+}
+
+interface ResolvedPostTurnConfig extends PostTurnConfig {
+  locked: boolean;
+  source: 'admin' | 'project' | 'legacy' | 'default';
+  lockReason?: string;
+}
+
+interface PostTurnMeta {
+  kind: 'post-turn-check';
+  mode: 'command' | 'skill';
+  bounceIndex: number;
+  command?: string;
+  skill?: string;
+}
+
+interface PostTurnCommandResult {
+  ok: boolean;
+  exitCode: number | null;
+  timedOut: boolean;
+  output: string;
+  durationMs: number;
+}
+
+interface PostTurnActionPlan {
+  action: 'none' | 'run-command' | 'enqueue-fix' | 'enqueue-skill';
+  reason: string;
+  command?: string;
+  skill?: string;
+  prompt?: string;
+  meta?: PostTurnMeta;
+}
+
+/** Clamps a bounce count into the strict integer range `0..3`. */
+function clampMaxBounces(value: unknown, fallback: number = DEFAULT_MAX_BOUNCES): number {
   if (value === undefined || value === null || value === '') return fallback;
   const num = Number(value);
   if (!Number.isFinite(num)) return fallback;
   return Math.max(0, Math.min(MAX_BOUNCES_LIMIT, Math.trunc(num)));
 }
 
-/**
- * Trims and caps a command string.
- * @param {unknown} value
- * @returns {string}
- */
-function cleanCommand(value) {
+/** Trims and caps a command string. */
+function cleanCommand(value: unknown): string {
   if (typeof value !== 'string') return '';
   return value.trim().slice(0, MAX_COMMAND_CHARS);
 }
 
-/**
- * Trims a skill identifier to a single clean line.
- * @param {unknown} value
- * @returns {string}
- */
-function cleanSkill(value) {
+/** Trims a skill identifier to a single clean line. */
+function cleanSkill(value: unknown): string {
   if (typeof value !== 'string') return '';
   return value
     .replace(/[\r\n\t]+/g, ' ')
@@ -99,16 +96,11 @@ function cleanSkill(value) {
     .slice(0, MAX_SKILL_CHARS);
 }
 
-/**
- * Normalizes a raw per-project post-turn config into the canonical schema.
- * @param {unknown} raw
- * @returns {PostTurnConfig}
- */
-function normalizePostTurnConfig(raw) {
-  const src = raw && typeof raw === 'object' ? /** @type {Record<string, unknown>} */ (raw) : {};
+/** Normalizes a raw per-project post-turn config into the canonical schema. */
+function normalizePostTurnConfig(raw: unknown): PostTurnConfig {
+  const src = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
   const rawMode = typeof src.mode === 'string' ? src.mode.trim().toLowerCase() : 'off';
-  /** @type {PostTurnMode} */
-  const mode = rawMode === 'command' || rawMode === 'skill' ? rawMode : 'off';
+  const mode: PostTurnMode = rawMode === 'command' || rawMode === 'skill' ? rawMode : 'off';
   return {
     mode,
     command: cleanCommand(src.command),
@@ -119,30 +111,22 @@ function normalizePostTurnConfig(raw) {
   };
 }
 
-/**
- * Reads a JSON file safely, returning null on missing/corrupt files.
- * @param {string} filePath
- * @returns {Record<string, unknown> | null}
- */
-function readJsonSafe(filePath) {
+/** Reads a JSON file safely, returning null on missing/corrupt files. */
+function readJsonSafe(filePath: string): Record<string, unknown> | null {
   try {
     if (!fs.existsSync(filePath)) return null;
     const raw = fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, '');
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-      ? /** @type {Record<string, unknown>} */ (parsed)
+      ? (parsed as Record<string, unknown>)
       : null;
   } catch {
     return null;
   }
 }
 
-/**
- * Writes JSON atomically via temp file + rename in the same directory.
- * @param {string} filePath
- * @param {unknown} payload
- */
-function writeJsonAtomic(filePath, payload) {
+/** Writes JSON atomically via temp file + rename in the same directory. */
+function writeJsonAtomic(filePath: string, payload: unknown): void {
   const dir = path.dirname(filePath);
   fs.mkdirSync(dir, { recursive: true });
   const tmpFile = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
@@ -156,32 +140,23 @@ function writeJsonAtomic(filePath, payload) {
   }
 }
 
-/**
- * Normalizes a project ID key for store lookups.
- * @param {unknown} projectId
- * @returns {string}
- */
-function normalizeProjectId(projectId) {
+/** Normalizes a project ID key for store lookups. */
+function normalizeProjectId(projectId: unknown): string {
   return typeof projectId === 'string' ? projectId.trim() : '';
 }
 
-/**
- * Creates an atomic persistent JSON store for per-project post-turn configs.
- * @param {string} filePath
- */
-function createPostTurnStore(filePath) {
+/** Creates an atomic persistent JSON store for per-project post-turn configs. */
+function createPostTurnStore(filePath: string) {
   if (!filePath || typeof filePath !== 'string') {
     throw new TypeError('A non-empty filePath is required for createPostTurnStore.');
   }
 
-  /** @returns {Record<string, PostTurnConfig>} */
-  function readProjectsMap() {
+  function readProjectsMap(): Record<string, PostTurnConfig> {
     const doc = readJsonSafe(filePath);
     const rawProjects = doc && doc.projects && typeof doc.projects === 'object' && !Array.isArray(doc.projects)
-      ? /** @type {Record<string, unknown>} */ (doc.projects)
+      ? (doc.projects as Record<string, unknown>)
       : {};
-    /** @type {Record<string, PostTurnConfig>} */
-    const out = {};
+    const out: Record<string, PostTurnConfig> = {};
     for (const [id, entry] of Object.entries(rawProjects)) {
       const cleanId = normalizeProjectId(id);
       if (!cleanId) continue;
@@ -190,30 +165,20 @@ function createPostTurnStore(filePath) {
     return out;
   }
 
-  /** @param {Record<string, PostTurnConfig>} projects */
-  function writeProjectsMap(projects) {
+  function writeProjectsMap(projects: Record<string, PostTurnConfig>): void {
     writeJsonAtomic(filePath, { version: 1, projects });
   }
 
-  /**
-   * Returns the normalized config for a project, or defaults when unset.
-   * @param {string} projectId
-   * @returns {PostTurnConfig}
-   */
-  function get(projectId) {
+  /** Returns the normalized config for a project, or defaults when unset. */
+  function get(projectId: string): PostTurnConfig {
     const id = normalizeProjectId(projectId);
     if (!id) return normalizePostTurnConfig(null);
     const map = readProjectsMap();
     return map[id] ? { ...map[id] } : normalizePostTurnConfig(null);
   }
 
-  /**
-   * Persists a normalized config for `projectId` atomically.
-   * @param {string} projectId
-   * @param {unknown} cfg
-   * @returns {PostTurnConfig}
-   */
-  function set(projectId, cfg) {
+  /** Persists a normalized config for `projectId` atomically. */
+  function set(projectId: string, cfg: unknown): PostTurnConfig {
     const id = normalizeProjectId(projectId);
     if (!id) throw new TypeError('A non-empty projectId is required.');
     const normalized = normalizePostTurnConfig(cfg);
@@ -223,24 +188,16 @@ function createPostTurnStore(filePath) {
     return { ...normalized };
   }
 
-  /**
-   * Returns all stored per-project configs keyed by `projectId`.
-   * @returns {Record<string, PostTurnConfig>}
-   */
-  function getAll() {
+  /** Returns all stored per-project configs keyed by `projectId`. */
+  function getAll(): Record<string, PostTurnConfig> {
     const map = readProjectsMap();
-    /** @type {Record<string, PostTurnConfig>} */
-    const copy = {};
+    const copy: Record<string, PostTurnConfig> = {};
     for (const [id, cfg] of Object.entries(map)) copy[id] = { ...cfg };
     return copy;
   }
 
-  /**
-   * Removes a project's stored config. Returns true if an entry existed.
-   * @param {string} projectId
-   * @returns {boolean}
-   */
-  function remove(projectId) {
+  /** Removes a project's stored config. Returns true if an entry existed. */
+  function remove(projectId: string): boolean {
     const id = normalizeProjectId(projectId);
     if (!id) return false;
     const map = readProjectsMap();
@@ -256,25 +213,22 @@ function createPostTurnStore(filePath) {
    *   2. Stored per-project config
    *   3. `legacyVerifyCommand` fallback/prefill (stays `off` by default unless `legacyVerifyEnabled: true`)
    *   4. Defaults (`mode: 'off'`)
-   *
-   * @param {string} projectId
-   * @param {{
-   *   legacyVerifyCommand?: string,
-   *   legacyVerifyEnabled?: boolean,
-   *   adminPolicy?: Record<string, unknown> | null,
-   * }} [options]
-   * @returns {ResolvedPostTurnConfig}
    */
-  function resolveForProject(projectId, { legacyVerifyCommand = '', legacyVerifyEnabled = false, adminPolicy = null } = {}) {
+  function resolveForProject(
+    projectId: string,
+    { legacyVerifyCommand = '', legacyVerifyEnabled = false, adminPolicy = null }: {
+      legacyVerifyCommand?: string;
+      legacyVerifyEnabled?: boolean;
+      adminPolicy?: Record<string, unknown> | null;
+    } = {},
+  ): ResolvedPostTurnConfig {
     const id = normalizeProjectId(projectId);
     const map = id ? readProjectsMap() : {};
     const hasStored = Boolean(id && Object.prototype.hasOwnProperty.call(map, id));
     const legacyCmd = cleanCommand(legacyVerifyCommand);
 
-    /** @type {PostTurnConfig} */
-    let base;
-    /** @type {'admin' | 'project' | 'legacy' | 'default'} */
-    let source;
+    let base: PostTurnConfig;
+    let source: 'admin' | 'project' | 'legacy' | 'default';
 
     if (hasStored) {
       base = { ...map[id] };
@@ -294,9 +248,9 @@ function createPostTurnStore(filePath) {
     }
 
     if (adminPolicy && typeof adminPolicy === 'object') {
-      const policyObj = /** @type {Record<string, unknown>} */ (adminPolicy);
-      const inner = policyObj.config && typeof policyObj.config === 'object' && !Array.isArray(policyObj.config)
-        ? { ...policyObj, .../** @type {Record<string, unknown>} */ (policyObj.config) }
+      const policyObj = adminPolicy as Record<string, unknown>;
+      const inner: Record<string, unknown> = policyObj.config && typeof policyObj.config === 'object' && !Array.isArray(policyObj.config)
+        ? { ...policyObj, ...(policyObj.config as Record<string, unknown>) }
         : policyObj;
       const lockReason = typeof policyObj.reason === 'string' && policyObj.reason.trim()
         ? policyObj.reason.trim()
@@ -348,23 +302,15 @@ function createPostTurnStore(filePath) {
   return { filePath, get, set, getAll, remove, resolveForProject };
 }
 
-/**
- * Counts items from either an array or a finite non-negative number.
- * @param {unknown} value
- * @returns {number}
- */
-function countSignal(value) {
+/** Counts items from either an array or a finite non-negative number. */
+function countSignal(value: unknown): number {
   if (Array.isArray(value)) return value.length;
   if (typeof value === 'number' && Number.isFinite(value) && value > 0) return Math.trunc(value);
   return 0;
 }
 
-/**
- * Extracts a non-negative integer bounce depth from an unknown value.
- * @param {unknown} value
- * @returns {number}
- */
-function nonNegInt(value) {
+/** Extracts a non-negative integer bounce depth from an unknown value. */
+function nonNegInt(value: unknown): number {
   const num = Number(value);
   return Number.isFinite(num) && num > 0 ? Math.trunc(num) : 0;
 }
@@ -375,15 +321,12 @@ function nonNegInt(value) {
  * Always returns `false` if the turn itself is a post-turn check, has `bounceDepth > 0`,
  * was interrupted, or failed. When `onlySubstantive` is true (default), requires file edits,
  * tool/command executions, or substantial authored prose (in Skill mode or mode-agnostic checks).
- *
- * @param {Record<string, unknown> | null | undefined} summary
- * @returns {boolean}
  */
-function isSubstantiveTurn(summary) {
+function isSubstantiveTurn(summary: Record<string, unknown> | null | undefined): boolean {
   if (!summary || typeof summary !== 'object') return false;
 
   const postTurnMeta = summary.postTurnMeta && typeof summary.postTurnMeta === 'object'
-    ? /** @type {Record<string, unknown>} */ (summary.postTurnMeta)
+    ? (summary.postTurnMeta as Record<string, unknown>)
     : null;
 
   if (summary.isPostTurnCheck === true || postTurnMeta?.kind === POST_TURN_META_KIND) return false;
@@ -422,13 +365,8 @@ function isSubstantiveTurn(summary) {
   return replyChars >= SUBSTANTIVE_PROSE_MIN_CHARS;
 }
 
-/**
- * Resolves the platform shell and arguments matching `lifecycle-hooks.js` conventions.
- * @param {string} command
- * @param {NodeJS.Platform} [platform]
- * @returns {{ shell: string, args: string[] }}
- */
-function resolveShell(command, platform = process.platform) {
+/** Resolves the platform shell and arguments matching `lifecycle-hooks.ts` conventions. */
+function resolveShell(command: string, platform: NodeJS.Platform = process.platform): { shell: string; args: string[] } {
   if (platform === 'win32') {
     return {
       shell: process.env.COMSPEC || 'cmd.exe',
@@ -439,11 +377,8 @@ function resolveShell(command, platform = process.platform) {
   return { shell, args: ['-c', command] };
 }
 
-/**
- * Bounded head+tail output accumulator keeping memory strictly `O(maxChars)`.
- * @param {number} maxChars
- */
-function createBoundedOutputBuffer(maxChars) {
+/** Bounded head+tail output accumulator keeping memory strictly `O(maxChars)`. */
+function createBoundedOutputBuffer(maxChars: number) {
   const marker = '\n...[output truncated]...\n';
   const useMarker = maxChars >= marker.length + 16;
   const budget = useMarker ? maxChars - marker.length : maxChars;
@@ -455,8 +390,7 @@ function createBoundedOutputBuffer(maxChars) {
   let head = '';
   let tail = '';
 
-  /** @param {string | Buffer} chunk */
-  function append(chunk) {
+  function append(chunk: string | Buffer): void {
     const text = Buffer.isBuffer(chunk) ? chunk.toString('utf8') : String(chunk ?? '');
     if (!text) return;
 
@@ -480,8 +414,7 @@ function createBoundedOutputBuffer(maxChars) {
     }
   }
 
-  /** @returns {string} */
-  function finish() {
+  function finish(): string {
     if (!truncated) return full.trim();
     if (!useMarker) return head.slice(0, maxChars).trim();
     return `${head}${marker}${tail}`.slice(0, maxChars).trim();
@@ -490,28 +423,25 @@ function createBoundedOutputBuffer(maxChars) {
   return { append, finish };
 }
 
-/**
- * Runs a bounded shell check safely, killing the subprocess on timeout and capping output.
- *
- * @param {string} command
- * @param {{
- *   cwd?: string,
- *   timeoutMs?: number,
- *   maxOutputChars?: number,
- *   env?: NodeJS.ProcessEnv,
- *   spawnImpl?: typeof spawn,
- *   platform?: NodeJS.Platform,
- * }} [options]
- * @returns {Promise<PostTurnCommandResult>}
- */
-function runPostTurnCommand(command, {
-  cwd = process.cwd(),
-  timeoutMs = DEFAULT_TIMEOUT_MS,
-  maxOutputChars = DEFAULT_MAX_OUTPUT_CHARS,
-  env = process.env,
-  spawnImpl = spawn,
-  platform = process.platform,
-} = {}) {
+/** Runs a bounded shell check safely, killing the subprocess on timeout and capping output. */
+function runPostTurnCommand(
+  command: string,
+  {
+    cwd = process.cwd(),
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    maxOutputChars = DEFAULT_MAX_OUTPUT_CHARS,
+    env = process.env,
+    spawnImpl = spawn,
+    platform = process.platform,
+  }: {
+    cwd?: string;
+    timeoutMs?: number;
+    maxOutputChars?: number;
+    env?: NodeJS.ProcessEnv;
+    spawnImpl?: typeof spawn;
+    platform?: NodeJS.Platform;
+  } = {},
+): Promise<PostTurnCommandResult> {
   const cmd = cleanCommand(command);
   if (!cmd) {
     return Promise.resolve({
@@ -539,17 +469,16 @@ function runPostTurnCommand(command, {
   return new Promise((resolve) => {
     let settled = false;
     let timedOut = false;
-    /** @type {NodeJS.Timeout | null} */
-    let timeoutTimer = null;
-    /** @type {NodeJS.Timeout | null} */
-    let killTimer = null;
-    /** @type {ReturnType<typeof spawn> | null} */
-    let child = null;
+    let timeoutTimer: NodeJS.Timeout | null = null;
+    let killTimer: NodeJS.Timeout | null = null;
+    let child: ReturnType<typeof spawn> | null = null;
 
-    /**
-     * @param {{ ok: boolean, exitCode: number | null, timedOut: boolean, extraNote?: string }} result
-     */
-    function finalize({ ok, exitCode, timedOut: didTimeout, extraNote = '' }) {
+    function finalize({ ok, exitCode, timedOut: didTimeout, extraNote = '' }: {
+      ok: boolean;
+      exitCode: number | null;
+      timedOut: boolean;
+      extraNote?: string;
+    }) {
       if (settled) return;
       settled = true;
       if (timeoutTimer) { clearTimeout(timeoutTimer); timeoutTimer = null; }
@@ -564,10 +493,9 @@ function runPostTurnCommand(command, {
       });
     }
 
-    /** @param {NodeJS.Signals} signal */
-    function terminateChild(signal) {
+    function terminateChild(signal: NodeJS.Signals) {
       if (!child) return;
-      if (usingRealSpawn && platform === 'win32' && Number.isInteger(child.pid) && /** @type {number} */ (child.pid) > 0) {
+      if (usingRealSpawn && platform === 'win32' && Number.isInteger(child.pid) && (child.pid as number) > 0) {
         try {
           const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
             windowsHide: true,
@@ -576,8 +504,8 @@ function runPostTurnCommand(command, {
           killer.unref?.();
         } catch {}
       }
-      if (detached && Number.isInteger(child.pid) && /** @type {number} */ (child.pid) > 0) {
-        try { process.kill(-/** @type {number} */ (child.pid), signal); } catch {}
+      if (detached && Number.isInteger(child.pid) && (child.pid as number) > 0) {
+        try { process.kill(-(child.pid as number), signal); } catch {}
       }
       try { child.kill(signal); } catch {}
     }
@@ -597,8 +525,8 @@ function runPostTurnCommand(command, {
       return;
     }
 
-    child.stdout?.on('data', (chunk) => buffer.append(chunk));
-    child.stderr?.on('data', (chunk) => buffer.append(chunk));
+    child.stdout?.on('data', (chunk: Buffer | string) => buffer.append(chunk));
+    child.stderr?.on('data', (chunk: Buffer | string) => buffer.append(chunk));
 
     timeoutTimer = setTimeout(() => {
       if (settled) return;
@@ -618,12 +546,12 @@ function runPostTurnCommand(command, {
       killTimer.unref?.();
     }, effectiveTimeoutMs);
 
-    child.on('error', (error) => {
+    child.on('error', (error: Error) => {
       const msg = error instanceof Error ? error.message : String(error);
       finalize({ ok: false, exitCode: null, timedOut, extraNote: msg ? `\n${msg}` : '' });
     });
 
-    child.on('close', (code) => {
+    child.on('close', (code: number | null) => {
       const exitCode = typeof code === 'number' ? code : null;
       const ok = !timedOut && exitCode === 0;
       const note = timedOut ? `\nCommand timed out after ${effectiveTimeoutMs}ms.` : '';
@@ -632,13 +560,8 @@ function runPostTurnCommand(command, {
   });
 }
 
-/**
- * Truncates text for inclusion in a bounce prompt while keeping both start and end context.
- * @param {string} text
- * @param {number} maxChars
- * @returns {string}
- */
-function capPromptOutput(text, maxChars = MAX_PROMPT_OUTPUT_CHARS) {
+/** Truncates text for inclusion in a bounce prompt while keeping both start and end context. */
+function capPromptOutput(text: string, maxChars: number = MAX_PROMPT_OUTPUT_CHARS): string {
   const clean = String(text || '').trim();
   if (!clean || clean.length <= maxChars) return clean;
   const buf = createBoundedOutputBuffer(maxChars);
@@ -646,21 +569,7 @@ function capPromptOutput(text, maxChars = MAX_PROMPT_OUTPUT_CHARS) {
   return buf.finish();
 }
 
-/**
- * Builds a concise, bounded follow-up prompt tagged with `postTurnMeta`.
- *
- * @param {{
- *   mode: 'command' | 'skill',
- *   command?: string,
- *   output?: string,
- *   exitCode?: number | null,
- *   timedOut?: boolean,
- *   skill?: string,
- *   bounceIndex?: number,
- *   maxBounces?: number,
- * }} options
- * @returns {{ prompt: string, postTurnMeta: PostTurnMeta }}
- */
+/** Builds a concise, bounded follow-up prompt tagged with `postTurnMeta`. */
 function buildPostTurnBouncePrompt({
   mode,
   command = '',
@@ -670,7 +579,16 @@ function buildPostTurnBouncePrompt({
   skill = '',
   bounceIndex = 1,
   maxBounces = DEFAULT_MAX_BOUNCES,
-}) {
+}: {
+  mode: 'command' | 'skill';
+  command?: string;
+  output?: string;
+  exitCode?: number | null;
+  timedOut?: boolean;
+  skill?: string;
+  bounceIndex?: number;
+  maxBounces?: number;
+}): { prompt: string; postTurnMeta: PostTurnMeta } {
   const index = Math.max(1, nonNegInt(bounceIndex) || 1);
   const limit = Math.max(index, clampMaxBounces(maxBounces, DEFAULT_MAX_BOUNCES));
 
@@ -721,23 +639,15 @@ function buildPostTurnBouncePrompt({
  * Pure decision function determining the next post-turn action with ironclad loop protection:
  *   - Command mode: never bounces when `bounceDepth >= maxBounces`.
  *   - Skill mode: never runs when `bounceDepth >= 1` or when the completed turn was itself a post-turn check.
- *
- * @param {{
- *   config?: unknown,
- *   turnSummary?: Record<string, unknown> | null,
- *   bounceDepth?: number,
- *   commandResult?: PostTurnCommandResult | null,
- * }} [input]
- * @returns {{
- *   action: 'none' | 'run-command' | 'enqueue-fix' | 'enqueue-skill',
- *   reason: string,
- *   command?: string,
- *   skill?: string,
- *   prompt?: string,
- *   meta?: PostTurnMeta,
- * }}
  */
-function planPostTurnAction({ config, turnSummary = null, bounceDepth = 0, commandResult = null } = {}) {
+function planPostTurnAction(
+  { config, turnSummary = null, bounceDepth = 0, commandResult = null }: {
+    config?: unknown;
+    turnSummary?: Record<string, unknown> | null;
+    bounceDepth?: number;
+    commandResult?: PostTurnCommandResult | null;
+  } = {},
+): PostTurnActionPlan {
   const cfg = normalizePostTurnConfig(config);
   if (cfg.mode === 'off') {
     return { action: 'none', reason: 'disabled' };
@@ -752,7 +662,7 @@ function planPostTurnAction({ config, turnSummary = null, bounceDepth = 0, comma
   }
 
   const summaryMeta = summary?.postTurnMeta && typeof summary.postTurnMeta === 'object'
-    ? /** @type {Record<string, unknown>} */ (summary.postTurnMeta)
+    ? (summary.postTurnMeta as Record<string, unknown>)
     : null;
   const isPostTurnTurn = summary?.isPostTurnCheck === true || summaryMeta?.kind === POST_TURN_META_KIND;
   const effectiveDepth = Math.max(
@@ -852,13 +762,8 @@ function planPostTurnAction({ config, turnSummary = null, bounceDepth = 0, comma
   };
 }
 
-/**
- * Truncates a pill value cleanly to fit a compact composer chip.
- * @param {string} value
- * @param {number} [maxChars]
- * @returns {string}
- */
-function compactPillValue(value, maxChars = PILL_VALUE_MAX_CHARS) {
+/** Truncates a pill value cleanly to fit a compact composer chip. */
+function compactPillValue(value: string, maxChars: number = PILL_VALUE_MAX_CHARS): string {
   const collapsed = value.replace(/\s+/g, ' ').trim();
   if (collapsed.length <= maxChars) return collapsed;
   return `${collapsed.slice(0, maxChars - 1).trimEnd()}…`;
@@ -867,11 +772,8 @@ function compactPillValue(value, maxChars = PILL_VALUE_MAX_CHARS) {
 /**
  * Returns a concise composer pill label when a post-turn check is active, or `''` when off.
  * Examples: `"Check: npm test"`, `"After turn: ship-check"`.
- *
- * @param {unknown} config
- * @returns {string}
  */
-function postTurnPillLabel(config) {
+function postTurnPillLabel(config: unknown): string {
   const cfg = normalizePostTurnConfig(config);
   if (cfg.mode === 'command' && cfg.command) {
     return `Check: ${compactPillValue(cfg.command)}`;

@@ -1,4 +1,3 @@
-// @ts-check
 'use strict';
 
 /**
@@ -14,24 +13,42 @@
  * and Onboarding stay clean and accessible while preserving 100% of existing configurations.
  */
 
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { ACP_CATALOG, resolveAcpIcon, resolveAcpPreset } = require('./acp-catalog.js');
+import type { AcpAgentSpec, AcpCatalogPreset } from './acp-types';
+
+const fs = require('node:fs') as typeof import('node:fs');
+const os = require('node:os') as typeof import('node:os');
+const path = require('node:path') as typeof import('node:path');
+const { ACP_CATALOG, resolveAcpIcon, resolveAcpPreset } = require('./acp-catalog.ts') as {
+  ACP_CATALOG: ReadonlyArray<AcpCatalogPreset>;
+  resolveAcpIcon: (id: unknown, command?: unknown) => string | null;
+  resolveAcpPreset: (id: unknown) => AcpCatalogPreset | null;
+};
 const {
   BUILTIN_PROVIDER_IDS,
   DEFAULT_ACP_COLOR,
   defaultAcpLabel,
   formatArgsString,
   sanitizeAcpAgents,
-} = require('./acp-presets.js');
-const { resolveCommandPath } = require('./acp-bridge.js');
+} = require('./acp-presets.ts') as {
+  BUILTIN_PROVIDER_IDS: Set<string>;
+  DEFAULT_ACP_COLOR: string;
+  defaultAcpLabel: (id: string) => string;
+  formatArgsString: (args: unknown) => string;
+  sanitizeAcpAgents: (raw: unknown) => Record<string, AcpAgentSpec>;
+};
+const { resolveCommandPath } = require('./acp-bridge.js') as {
+  resolveCommandPath: (cmd: string, env?: any) => { found: boolean; resolvedPath: string | null };
+};
 
-/**
- * Provider-specific auth/sign-in metadata for ACP agents that expose native CLI auth flows.
- * @type {Readonly<Record<string, { args: readonly string[], label: string, envVars: readonly string[], authHint: string }>>}
- */
-const ACP_AUTH_SPECS = Object.freeze({
+interface AcpAuthSpecEntry {
+  args: readonly string[];
+  label: string;
+  envVars: readonly string[];
+  authHint: string;
+}
+
+/** Provider-specific auth/sign-in metadata for ACP agents that expose native CLI auth flows. */
+const ACP_AUTH_SPECS: Readonly<Record<string, AcpAuthSpecEntry>> = Object.freeze({
   opencode: Object.freeze({
     args: Object.freeze(['auth', 'login']),
     label: 'Sign in (opencode auth login)',
@@ -85,69 +102,63 @@ const ACP_AUTH_SPECS = Object.freeze({
   }),
 });
 
-/**
- * @typedef {'done' | 'action' | 'optional' | 'pending' | 'missing'} LifecycleStepState
- */
+type LifecycleStepState = 'done' | 'action' | 'optional' | 'pending' | 'missing';
 
-/**
- * @typedef {{
- *   discover: 'done',
- *   install: LifecycleStepState,
- *   signIn: LifecycleStepState,
- *   verify: LifecycleStepState,
- *   chooseModel: LifecycleStepState,
- *   nextAction: 'install' | 'detect' | 'add' | 'signin' | 'verify' | 'choose-model',
- * }} ProviderLifecycle
- */
+interface ProviderLifecycle {
+  discover: 'done';
+  install: LifecycleStepState;
+  signIn: LifecycleStepState;
+  verify: LifecycleStepState;
+  chooseModel: LifecycleStepState;
+  nextAction: 'install' | 'detect' | 'add' | 'signin' | 'verify' | 'choose-model';
+}
 
-/**
- * @typedef {{
- *   id: string,
- *   kind: 'builtin' | 'acp',
- *   name: string,
- *   vendor: string,
- *   description: string,
- *   tags: string[],
- *   featured: boolean,
- *   flagship: boolean,
- *   icon: string,
- *   color: string,
- *   command: string,
- *   args: string[],
- *   argsText: string,
- *   docsUrl: string,
- *   installCommand: string,
- *   installHint: string,
- *   authCommand: string[] | null,
- *   authLabel: string,
- *   authHint: string,
- *   configured: boolean,
- *   installed: boolean,
- *   resolvedPath: string,
- *   verified: boolean,
- *   authState: 'connected' | 'ready' | 'signin' | 'missing' | 'broken' | 'configured' | 'available' | 'unknown',
- *   modelCount: number,
- *   overridesBuiltin: boolean,
- *   lifecycle: ProviderLifecycle,
- *   advanced: {
- *     transport: 'builtin-cli' | 'acp-stdio',
- *     command: string,
- *     args: string[],
- *     argsText: string,
- *     model: string,
- *     mode: string,
- *     envKeys: string[],
- *   },
- * }} UnifiedProviderEntry
- */
+type ProviderAuthState = 'connected' | 'ready' | 'signin' | 'missing' | 'broken' | 'configured' | 'available' | 'unknown';
 
-/**
- * Return provider-specific sign-in/auth metadata for an ACP agent.
- * @param {string} id
- * @param {{ command?: string } | null | undefined} [spec]
- * @returns {{ command: string, args: string[], label: string, envVars: string[], authHint: string } | null}
- */
-function getAcpAuthSpec(id, spec = null) {
+interface UnifiedProviderEntry {
+  id: string;
+  kind: 'builtin' | 'acp';
+  name: string;
+  vendor: string;
+  description: string;
+  tags: string[];
+  featured: boolean;
+  flagship: boolean;
+  icon: string;
+  color: string;
+  command: string;
+  args: string[];
+  argsText: string;
+  docsUrl: string;
+  installCommand: string;
+  installHint: string;
+  authCommand: string[] | null;
+  authLabel: string;
+  authHint: string;
+  configured: boolean;
+  installed: boolean;
+  resolvedPath: string;
+  verified: boolean;
+  authState: ProviderAuthState;
+  modelCount: number;
+  overridesBuiltin: boolean;
+  lifecycle: ProviderLifecycle;
+  advanced: {
+    transport: 'builtin-cli' | 'acp-stdio';
+    command: string;
+    args: string[];
+    argsText: string;
+    model: string;
+    mode: string;
+    envKeys: string[];
+  };
+}
+
+/** Return provider-specific sign-in/auth metadata for an ACP agent. */
+function getAcpAuthSpec(
+  id: string,
+  spec: { command?: string } | null | undefined = null,
+): { command: string; args: string[]; label: string; envVars: string[]; authHint: string } | null {
   const key = String(id || '').trim().toLowerCase();
   const known = Object.prototype.hasOwnProperty.call(ACP_AUTH_SPECS, key)
     ? ACP_AUTH_SPECS[key]
@@ -166,15 +177,14 @@ function getAcpAuthSpec(id, spec = null) {
 /**
  * Check whether an ACP agent (especially OpenCode) has local credentials or provider API keys configured
  * without ever reading or returning secret values.
- *
- * @param {string} id
- * @param {{ env?: Record<string, string> } | null | undefined} [spec]
- * @param {{ env?: NodeJS.ProcessEnv, home?: string, probeResult?: Record<string, any> | null }} [opts]
- * @returns {{ configured: boolean, providers: string[], source: 'auth-file' | 'env' | 'probe' | 'none' }}
  */
-function detectAcpAuthState(id, spec = null, { env = process.env, home = os.homedir(), probeResult = null } = {}) {
+function detectAcpAuthState(
+  id: string,
+  spec: { env?: Record<string, string> } | null | undefined = null,
+  { env = process.env, home = os.homedir(), probeResult = null }: { env?: NodeJS.ProcessEnv; home?: string; probeResult?: Record<string, any> | null } = {},
+): { configured: boolean; providers: string[]; source: 'auth-file' | 'env' | 'probe' | 'none' } {
   const key = String(id || '').trim().toLowerCase();
-  const mergedEnv = spec?.env ? { ...env, ...spec.env } : env;
+  const mergedEnv: NodeJS.ProcessEnv = spec?.env ? { ...env, ...spec.env } : env;
 
   // 1. OpenCode stores auth credentials in `$XDG_DATA_HOME/opencode/auth.json` (or `~/.local/share/opencode/auth.json`)
   if (key === 'opencode' || key.startsWith('opencode-')) {
@@ -200,7 +210,7 @@ function detectAcpAuthState(id, spec = null, { env = process.env, home = os.home
   // 2. Check configured env var names (presence only; never read/return values)
   const authSpec = getAcpAuthSpec(key);
   if (authSpec?.envVars.length) {
-    const found = authSpec.envVars.filter((name) => typeof mergedEnv[name] === 'string' && mergedEnv[name].trim().length > 0);
+    const found = authSpec.envVars.filter((name) => typeof mergedEnv[name] === 'string' && mergedEnv[name]!.trim().length > 0);
     if (found.length) return { configured: true, providers: found, source: 'env' };
   }
 
@@ -212,37 +222,28 @@ function detectAcpAuthState(id, spec = null, { env = process.env, home = os.home
   return { configured: false, providers: [], source: 'none' };
 }
 
-/**
- * Compute the consistent 5-step lifecycle state and recommended next action for a unified provider entry.
- * @param {{
- *   kind: 'builtin' | 'acp',
- *   configured: boolean,
- *   installed: boolean,
- *   verified: boolean,
- *   authState: UnifiedProviderEntry['authState'],
- *   modelCount: number,
- *   hasAuthCommand: boolean,
- * }} state
- * @returns {ProviderLifecycle}
- */
-function getProviderLifecycle(state) {
-  /** @type {LifecycleStepState} */
-  const install = state.installed ? 'done' : 'missing';
-  /** @type {LifecycleStepState} */
-  const signIn = state.authState === 'connected' || state.authState === 'ready'
+/** Compute the consistent 5-step lifecycle state and recommended next action for a unified provider entry. */
+function getProviderLifecycle(state: {
+  kind: 'builtin' | 'acp';
+  configured: boolean;
+  installed: boolean;
+  verified: boolean;
+  authState: ProviderAuthState;
+  modelCount: number;
+  hasAuthCommand: boolean;
+}): ProviderLifecycle {
+  const install: LifecycleStepState = state.installed ? 'done' : 'missing';
+  const signIn: LifecycleStepState = state.authState === 'connected' || state.authState === 'ready'
     ? 'done'
     : (!state.installed ? 'pending' : (state.hasAuthCommand || state.kind === 'builtin' ? 'action' : 'optional'));
-  /** @type {LifecycleStepState} */
-  const verify = state.verified
+  const verify: LifecycleStepState = state.verified
     ? 'done'
     : (state.installed && state.configured ? 'action' : 'pending');
-  /** @type {LifecycleStepState} */
-  const chooseModel = state.modelCount > 0 && state.configured
+  const chooseModel: LifecycleStepState = state.modelCount > 0 && state.configured
     ? 'done'
     : (state.verified ? 'action' : 'pending');
 
-  /** @type {ProviderLifecycle['nextAction']} */
-  let nextAction = 'choose-model';
+  let nextAction: ProviderLifecycle['nextAction'] = 'choose-model';
   if (!state.installed) nextAction = 'install';
   else if (!state.configured) nextAction = 'add';
   else if (state.authState === 'signin' || state.authState === 'broken') nextAction = 'signin';
@@ -259,13 +260,11 @@ function getProviderLifecycle(state) {
   };
 }
 
-/**
- * Build a guided one-click terminal install command for a provider (without manual JSON editing).
- * @param {{ id: string, name?: string, kind?: string, installCommand?: string, installHint?: string, docsUrl?: string }} entry
- * @param {NodeJS.Platform} [platform]
- * @returns {{ command: string | null, docsUrl: string, description: string }}
- */
-function buildInstallTerminalCommand(entry, platform = process.platform) {
+/** Build a guided one-click terminal install command for a provider (without manual JSON editing). */
+function buildInstallTerminalCommand(
+  entry: { id: string; name?: string; kind?: string; installCommand?: string; installHint?: string; docsUrl?: string },
+  platform: NodeJS.Platform = process.platform,
+): { command: string | null; docsUrl: string; description: string } {
   const hint = String(entry.installCommand || entry.installHint || '').trim();
   const docsUrl = String(entry.docsUrl || '').trim();
   const looksRunnable = /^(?:curl\b|npm\b|npx\b|pnpm\b|brew\b|pip\b|uv\b|winget\b|irm\b|powershell\b|git\b)/i.test(hint);
@@ -301,19 +300,6 @@ function buildInstallTerminalCommand(entry, platform = process.platform) {
 /**
  * Build the unified searchable provider catalog combining built-in CLIs, OpenCode (flagship ACP),
  * all 32 ACP v1 presets, and any custom user entries in `aiChatPanel.acpAgents`.
- *
- * @param {{
- *   builtins?: ReadonlyArray<Record<string, any>>,
- *   acpAgents?: Record<string, import('./acp-presets.js').AcpAgentSpec> | null,
- *   connections?: Record<string, Record<string, any>> | null,
- *   probeResults?: Record<string, Record<string, any>> | null,
- *   discoveredModels?: ReadonlyArray<{ id?: string, agent?: string }> | null,
- *   env?: NodeJS.ProcessEnv,
- *   home?: string,
- *   platform?: NodeJS.Platform,
- *   resolvePath?: (cmd: string, env?: any) => { found: boolean, resolvedPath: string | null },
- * }} [opts]
- * @returns {UnifiedProviderEntry[]}
  */
 function buildUnifiedProviderCatalog({
   builtins = [],
@@ -325,19 +311,26 @@ function buildUnifiedProviderCatalog({
   home = os.homedir(),
   platform = process.platform,
   resolvePath = resolveCommandPath,
-} = {}) {
+}: {
+  builtins?: ReadonlyArray<Record<string, any>>;
+  acpAgents?: Record<string, AcpAgentSpec> | null;
+  connections?: Record<string, Record<string, any>> | null;
+  probeResults?: Record<string, Record<string, any>> | null;
+  discoveredModels?: ReadonlyArray<{ id?: string; agent?: string }> | null;
+  env?: NodeJS.ProcessEnv;
+  home?: string;
+  platform?: NodeJS.Platform;
+  resolvePath?: (cmd: string, env?: any) => { found: boolean; resolvedPath: string | null };
+} = {}): UnifiedProviderEntry[] {
   const cleanAcp = sanitizeAcpAgents(acpAgents);
-  /** @type {Map<string, number>} */
-  const modelCounts = new Map();
+  const modelCounts = new Map<string, number>();
   for (const m of discoveredModels || []) {
     if (!m?.agent) continue;
     modelCounts.set(m.agent, (modelCounts.get(m.agent) || 0) + 1);
   }
 
-  /** @type {UnifiedProviderEntry[]} */
-  const entries = [];
-  /** @type {Set<string>} */
-  const seenIds = new Set();
+  const entries: UnifiedProviderEntry[] = [];
+  const seenIds = new Set<string>();
 
   // 1. Built-in CLI providers
   for (const provider of builtins) {
@@ -349,7 +342,7 @@ function buildUnifiedProviderCatalog({
     const conn = connections?.[id] || {};
     const installed = Boolean(conn.installed);
     const configured = Boolean(conn.enabled);
-    const auth = /** @type {UnifiedProviderEntry['authState']} */ (conn.auth || (installed ? 'unknown' : 'missing'));
+    const auth = (conn.auth || (installed ? 'unknown' : 'missing')) as ProviderAuthState;
     const verified = configured && ['connected', 'ready'].includes(auth) && !conn.fault;
     const modelCount = modelCounts.get(id) || 0;
     const installCmd = platform === 'win32'
@@ -405,14 +398,8 @@ function buildUnifiedProviderCatalog({
     });
   }
 
-  /**
-   * Build one ACP catalog entry from a preset and/or configured `aiChatPanel.acpAgents` spec.
-   * @param {string} id
-   * @param {import('./acp-catalog.js').AcpCatalogPreset | null} preset
-   * @param {import('./acp-presets.js').AcpAgentSpec | null} spec
-   * @returns {UnifiedProviderEntry}
-   */
-  const buildAcpEntry = (id, preset, spec) => {
+  /** Build one ACP catalog entry from a preset and/or configured `aiChatPanel.acpAgents` spec. */
+  const buildAcpEntry = (id: string, preset: AcpCatalogPreset | null, spec: AcpAgentSpec | null): UnifiedProviderEntry => {
     const command = spec?.command || preset?.command || '';
     const args = spec?.args ? [...spec.args] : (preset?.args ? [...preset.args] : []);
     const argsText = formatArgsString(args);
@@ -426,8 +413,7 @@ function buildUnifiedProviderCatalog({
     const authDetect = detectAcpAuthState(id, spec, { env, home, probeResult: probe });
     const modelCount = modelCounts.get(id) || 0;
 
-    /** @type {UnifiedProviderEntry['authState']} */
-    let authState = 'available';
+    let authState: ProviderAuthState = 'available';
     if (!installed && command) authState = 'missing';
     else if (verified) authState = 'connected';
     else if (probe && probe.ok === false) authState = 'broken';
@@ -515,18 +501,17 @@ function buildUnifiedProviderCatalog({
 /**
  * Search and filter the unified provider catalog by text query and optional filters.
  * Ranks exact ID/name matches, flagship providers (OpenCode), configured, and installed providers higher.
- *
- * @param {ReadonlyArray<UnifiedProviderEntry>} catalog
- * @param {string} [query]
- * @param {{ kind?: 'all' | 'builtin' | 'acp', configuredOnly?: boolean, installedOnly?: boolean, includeCustomPlaceholder?: boolean }} [filters]
- * @returns {UnifiedProviderEntry[]}
  */
-function searchUnifiedProviders(catalog, query = '', {
-  kind = 'all',
-  configuredOnly = false,
-  installedOnly = false,
-  includeCustomPlaceholder = true,
-} = {}) {
+function searchUnifiedProviders(
+  catalog: ReadonlyArray<UnifiedProviderEntry>,
+  query: string = '',
+  {
+    kind = 'all',
+    configuredOnly = false,
+    installedOnly = false,
+    includeCustomPlaceholder = true,
+  }: { kind?: 'all' | 'builtin' | 'acp'; configuredOnly?: boolean; installedOnly?: boolean; includeCustomPlaceholder?: boolean } = {},
+): UnifiedProviderEntry[] {
   const tokens = String(query || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
 
   const filtered = (catalog || []).filter((entry) => {
@@ -553,8 +538,7 @@ function searchUnifiedProviders(catalog, query = '', {
 
   const fullQuery = tokens.join(' ');
   return [...filtered].sort((a, b) => {
-    /** @param {UnifiedProviderEntry} e */
-    const score = (e) => {
+    const score = (e: UnifiedProviderEntry): number => {
       let s = 0;
       if (e.id === fullQuery || e.name.toLowerCase() === fullQuery) s += 100;
       else if (e.id.startsWith(fullQuery) || e.name.toLowerCase().startsWith(fullQuery)) s += 50;

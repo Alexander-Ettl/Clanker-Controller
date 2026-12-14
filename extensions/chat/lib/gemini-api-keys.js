@@ -7,7 +7,7 @@
 // never process.env, so billing-mode.js keeps warm-up pings off.
 
 const crypto = require('node:crypto');
-const { computeCalibratedSpentUsd, readGoogleSpendCapStatus, syncGoogleSpendCap, probeGeminiApiKeyHealth } = require('./google-spend-cap.js');
+const { computeCalibratedSpentUsd, readGoogleSpendCapStatus, syncGoogleSpendCap, probeGeminiApiKeyHealth } = require('./google-spend-cap.ts');
 const KEY_HEALTH_TTL_MS = 60_000;
 
 const DEFAULT_CAP_USD = 8;

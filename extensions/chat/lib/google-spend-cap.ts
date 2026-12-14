@@ -1,4 +1,3 @@
-// @ts-check
 'use strict';
 
 // Dual-layer Google-side Spend Cap & billing reconciliation helpers for Gemini API keys.
@@ -11,7 +10,7 @@
 //      (`generativelanguage.googleapis.com`, Service ID `AEFD-7695-64FA`).
 //   3. Exact calibration from Google AI Studio's displayed credit balance (USD or EUR ratio).
 
-const { execFile } = require('node:child_process');
+const { execFile } = require('node:child_process') as typeof import('node:child_process');
 
 const GEMINI_API_SERVICE = 'services/AEFD-7695-64FA';
 const BILLING_BUDGETS_API = 'https://billingbudgets.googleapis.com/v1';
@@ -22,15 +21,13 @@ const AI_STUDIO_SPEND_URL = 'https://aistudio.google.com/spend';
 const GCP_BUDGETS_URL = 'https://console.cloud.google.com/billing/budgets';
 const DEFAULT_CREDIT_USD = 10;
 
-const round = (/** @type {number} */ n) => Math.round(n * 10000) / 10000;
+const round = (n: number): number => Math.round(n * 10000) / 10000;
 
 /**
  * Parses a numeric value from a number or user-typed/pasted string, accepting both dot and European comma decimals
  * plus optional currency symbols (e.g. "4,74 €" -> 4.74, "$5.35" -> 5.35).
- * @param {unknown} value
- * @returns {number}
  */
-function parseDecimal(value) {
+function parseDecimal(value: unknown): number {
   if (typeof value === 'number') return value;
   if (typeof value !== 'string') return NaN;
   const cleaned = value.trim().replace(/[€$£¥\s]/g, '');
@@ -47,12 +44,13 @@ function parseDecimal(value) {
   return Number(cleaned.replace(',', '.'));
 }
 
-/**
- * Parses a pasted snippet from Google AI Studio or Cloud Billing (e.g. "4,74 € / 9,11 €", "4.74 of 9.11", "$5.35").
- * @param {string} raw
- * @returns {{ mode: 'credit', remainingAmount: number, creditTotal: number, creditTotalUsd?: number } | { mode: 'spent', spentUsd: number } | null}
- */
-function parseGoogleSpendPaste(raw) {
+type ParsedGoogleSpendPaste =
+  | { mode: 'credit'; remainingAmount: number; creditTotal: number; creditTotalUsd?: number }
+  | { mode: 'spent'; spentUsd: number }
+  | null;
+
+/** Parses a pasted snippet from Google AI Studio or Cloud Billing (e.g. "4,74 € / 9,11 €", "4.74 of 9.11", "$5.35"). */
+function parseGoogleSpendPaste(raw: string): ParsedGoogleSpendPaste {
   const text = String(raw || '').trim();
   if (!text) return null;
   const pair = text.match(/([€$£]?\s*\d+(?:[.,]\d+)?)\s*(?:€|\$|£)?\s*(?:\/|\bof\b|\bvon\b|\bout of\b)\s*([€$£]?\s*\d+(?:[.,]\d+)?)\s*(€|\$|£)?(?:\s*=\s*\$?\s*(\d+(?:[.,]\d+)?))?/i);
@@ -77,10 +75,15 @@ function parseGoogleSpendPaste(raw) {
 /**
  * Converts either a direct USD spent amount OR a remaining-of-total credit pair (e.g. 4.74 € of 9.11 €
  * for a $10 Google Developer Program credit) into an exact USD spent figure without guessing FX rates.
- * @param {{ spentUsd?: number | string, remainingAmount?: number | string, creditTotal?: number | string, creditTotalUsd?: number | string }} input
- * @returns {number | null}
  */
-function computeCalibratedSpentUsd({ spentUsd, remainingAmount, creditTotal, creditTotalUsd = DEFAULT_CREDIT_USD } = {}) {
+function computeCalibratedSpentUsd(
+  { spentUsd, remainingAmount, creditTotal, creditTotalUsd = DEFAULT_CREDIT_USD }: {
+    spentUsd?: number | string;
+    remainingAmount?: number | string;
+    creditTotal?: number | string;
+    creditTotalUsd?: number | string;
+  } = {},
+): number | null {
   const direct = parseDecimal(spentUsd);
   if (Number.isFinite(direct) && direct >= 0) return round(direct);
   const rem = parseDecimal(remainingAmount);
@@ -92,20 +95,14 @@ function computeCalibratedSpentUsd({ spentUsd, remainingAmount, creditTotal, cre
   return null;
 }
 
-/**
- * Normalizes a billing account resource name (`billingAccounts/XXXXXX-XXXXXX-XXXXXX`).
- * @param {string} raw
- */
-function normalizeBillingAccount(raw) {
+/** Normalizes a billing account resource name (`billingAccounts/XXXXXX-XXXXXX-XXXXXX`). */
+function normalizeBillingAccount(raw: string): string | null {
   const clean = String(raw || '').trim().replace(/^billingAccounts\//i, '');
   return /^[A-Z0-9]{6}-[A-Z0-9]{6}-[A-Z0-9]{6}$/i.test(clean) ? `billingAccounts/${clean.toUpperCase()}` : null;
 }
 
-/**
- * Normalizes a GCP project resource name (`projects/<id-or-number>`).
- * @param {string} raw
- */
-function normalizeProject(raw) {
+/** Normalizes a GCP project resource name (`projects/<id-or-number>`). */
+function normalizeProject(raw: string): string | null {
   const clean = String(raw || '').trim().replace(/^projects\//i, '');
   return /^[a-z0-9][a-z0-9-]{2,62}$/i.test(clean) ? `projects/${clean}` : null;
 }
@@ -114,9 +111,8 @@ function normalizeProject(raw) {
  * Builds a Cloud Billing Budgets v1 Spend Cap payload scoped strictly to Gemini API (`generativelanguage.googleapis.com`).
  * Per Google Cloud Billing Budgets API rules, `spendCap` requires `calendarPeriod: 'MONTH'` and
  * `creditTypesTreatment: 'EXCLUDE_ALL_CREDITS'`.
- * @param {{ projectId: string, capUsd: number, displayName?: string }} opts
  */
-function buildSpendCapBudget({ projectId, capUsd, displayName = 'Clanker Controller Gemini API Spend Cap' }) {
+function buildSpendCapBudget({ projectId, capUsd, displayName = 'Clanker Controller Gemini API Spend Cap' }: { projectId: string; capUsd: number; displayName?: string }) {
   const project = normalizeProject(projectId);
   if (!project) throw new Error('Enter a valid Google Cloud project ID (for example my-gemini-project).');
   const amount = Number(capUsd);
@@ -148,12 +144,8 @@ function buildSpendCapBudget({ projectId, capUsd, displayName = 'Clanker Control
   };
 }
 
-/**
- * Finds an existing Gemini API spend-cap budget for `projectId` in a `budgets.list` response.
- * @param {Array<Record<string, any>>} budgets
- * @param {string} projectId
- */
-function findGeminiSpendCapBudget(budgets, projectId) {
+/** Finds an existing Gemini API spend-cap budget for `projectId` in a `budgets.list` response. */
+function findGeminiSpendCapBudget(budgets: Array<Record<string, any>>, projectId: string) {
   const project = normalizeProject(projectId);
   if (!project || !Array.isArray(budgets)) return null;
   for (const budget of budgets) {
@@ -177,13 +169,11 @@ function findGeminiSpendCapBudget(budgets, projectId) {
   return null;
 }
 
-/**
- * Runs a short non-interactive `gcloud` command, resolving stdout or null on error/timeout.
- * @param {string[]} args
- * @param {{ execImpl?: typeof execFile, timeoutMs?: number }} [opts]
- * @returns {Promise<string | null>}
- */
-function runGcloud(args, { execImpl = execFile, timeoutMs = 6000 } = {}) {
+/** Runs a short non-interactive `gcloud` command, resolving stdout or null on error/timeout. */
+function runGcloud(
+  args: string[],
+  { execImpl = execFile, timeoutMs = 6000 }: { execImpl?: typeof execFile; timeoutMs?: number } = {},
+): Promise<string | null> {
   const bin = process.platform === 'win32' ? 'gcloud.cmd' : 'gcloud';
   return new Promise((resolve) => {
     try {
@@ -197,16 +187,12 @@ function runGcloud(args, { execImpl = execFile, timeoutMs = 6000 } = {}) {
   });
 }
 
-/**
- * Checks whether `gcloud` CLI is installed and authenticated, plus default project/billing account if set.
- * Never throws.
- * @param {{ execImpl?: typeof execFile }} [opts]
- */
-async function probeGcloud({ execImpl = execFile } = {}) {
+/** Checks whether `gcloud` CLI is installed and authenticated, plus default project/billing account if set. Never throws. */
+async function probeGcloud({ execImpl = execFile }: { execImpl?: typeof execFile } = {}) {
   const account = await runGcloud(['auth', 'list', '--filter=status:ACTIVE', '--format=value(account)'], { execImpl });
   if (!account) return { available: false, account: null, projectId: null, billingAccount: null };
   const projectId = await runGcloud(['config', 'get-value', 'project'], { execImpl });
-  let billingAccount = null;
+  let billingAccount: string | null = null;
   if (projectId && projectId !== '(unset)') {
     const raw = await runGcloud(['billing', 'projects', 'describe', projectId, '--format=value(billingAccountName)'], { execImpl });
     if (raw) billingAccount = normalizeBillingAccount(raw);
@@ -219,20 +205,26 @@ async function probeGcloud({ execImpl = execFile } = {}) {
   };
 }
 
-/**
- * Fetches an OAuth access token from `gcloud auth print-access-token`.
- * @param {{ execImpl?: typeof execFile }} [opts]
- */
-async function gcloudAccessToken({ execImpl = execFile } = {}) {
+/** Fetches an OAuth access token from `gcloud auth print-access-token`. */
+async function gcloudAccessToken({ execImpl = execFile }: { execImpl?: typeof execFile } = {}): Promise<string | null> {
   const token = await runGcloud(['auth', 'print-access-token'], { execImpl });
   return token && token.length > 20 ? token : null;
 }
 
-/**
- * Lists budgets on `billingAccount` and returns the Gemini API Spend Cap status for `projectId`, if any.
- * @param {{ billingAccount: string, projectId: string, fetchImpl?: typeof fetch, tokenImpl?: () => Promise<string | null>, now?: () => number }} opts
- */
-async function readGoogleSpendCapStatus({ billingAccount, projectId, fetchImpl = (...a) => fetch(...a), tokenImpl = gcloudAccessToken, now = Date.now }) {
+/** Lists budgets on `billingAccount` and returns the Gemini API Spend Cap status for `projectId`, if any. */
+async function readGoogleSpendCapStatus({
+  billingAccount,
+  projectId,
+  fetchImpl = (...a: Parameters<typeof fetch>) => fetch(...a),
+  tokenImpl = gcloudAccessToken,
+  now = Date.now,
+}: {
+  billingAccount: string;
+  projectId: string;
+  fetchImpl?: typeof fetch;
+  tokenImpl?: () => Promise<string | null>;
+  now?: () => number;
+}) {
   const acct = normalizeBillingAccount(billingAccount);
   const project = normalizeProject(projectId);
   if (!acct || !project) return { ok: false, error: 'Billing account and project ID are required.' };
@@ -243,10 +235,10 @@ async function readGoogleSpendCapStatus({ billingAccount, projectId, fetchImpl =
     signal: AbortSignal.timeout(8000),
   });
   if (!res.ok) return { ok: false, error: `Google Cloud Billing Budgets API returned HTTP ${res.status}.` };
-  const data = /** @type {{ budgets?: Array<Record<string, any>> }} */ (await res.json());
+  const data = (await res.json()) as { budgets?: Array<Record<string, any>> };
   const found = findGeminiSpendCapBudget(data?.budgets || [], project);
   return {
-    ok: /** @type {const} */ (true),
+    ok: true as const,
     found: Boolean(found),
     ...(found || {}),
     billingAccount: acct,
@@ -258,9 +250,24 @@ async function readGoogleSpendCapStatus({ billingAccount, projectId, fetchImpl =
 /**
  * Creates or updates a real server-side Google Cloud Billing Spend Cap Budget for the Gemini API
  * so Google itself stops new API requests at `capUsd` even if Clanker is offline or outdated.
- * @param {{ billingAccount: string, projectId: string, capUsd: number, displayName?: string, fetchImpl?: typeof fetch, tokenImpl?: () => Promise<string | null>, now?: () => number }} opts
  */
-async function syncGoogleSpendCap({ billingAccount, projectId, capUsd, displayName, fetchImpl = (...a) => fetch(...a), tokenImpl = gcloudAccessToken, now = Date.now }) {
+async function syncGoogleSpendCap({
+  billingAccount,
+  projectId,
+  capUsd,
+  displayName,
+  fetchImpl = (...a: Parameters<typeof fetch>) => fetch(...a),
+  tokenImpl = gcloudAccessToken,
+  now = Date.now,
+}: {
+  billingAccount: string;
+  projectId: string;
+  capUsd: number;
+  displayName?: string;
+  fetchImpl?: typeof fetch;
+  tokenImpl?: () => Promise<string | null>;
+  now?: () => number;
+}) {
   const acct = normalizeBillingAccount(billingAccount);
   const project = normalizeProject(projectId);
   if (!acct) return { ok: false, error: 'Enter a Google Cloud billing account ID (XXXXXX-XXXXXX-XXXXXX).' };
@@ -268,9 +275,11 @@ async function syncGoogleSpendCap({ billingAccount, projectId, capUsd, displayNa
   const token = await tokenImpl();
   if (!token) return { ok: false, error: 'Run `gcloud auth login` first, or set the Spend Cap directly in Google AI Studio.' };
   const body = buildSpendCapBudget({ projectId: project, capUsd, displayName });
-  const existing = /** @type {{ ok: boolean, found?: boolean, name?: string }} */ (
-    await readGoogleSpendCapStatus({ billingAccount: acct, projectId: project, fetchImpl, tokenImpl: async () => token, now })
-  );
+  const existing = (await readGoogleSpendCapStatus({ billingAccount: acct, projectId: project, fetchImpl, tokenImpl: async () => token, now })) as {
+    ok: boolean;
+    found?: boolean;
+    name?: string;
+  };
   const existingName = existing.ok && existing.found && existing.name ? existing.name : '';
   const url = existingName
     ? `${BILLING_BUDGETS_API}/${existingName}?updateMask=amount,spendCap,budgetFilter`
@@ -285,12 +294,12 @@ async function syncGoogleSpendCap({ billingAccount, projectId, capUsd, displayNa
   if (!res.ok) {
     let detail = `HTTP ${res.status}`;
     try {
-      const err = /** @type {{ error?: { message?: string } }} */ (await res.json());
+      const err = (await res.json()) as { error?: { message?: string } };
       if (err?.error?.message) detail = err.error.message;
     } catch { /* ignore */ }
     return { ok: false, error: `Could not sync Google Spend Cap: ${detail}` };
   }
-  const saved = /** @type {{ name?: string, spendCap?: { outputState?: string, inputState?: string, reconciling?: boolean } }} */ (await res.json());
+  const saved = (await res.json()) as { name?: string; spendCap?: { outputState?: string; inputState?: string; reconciling?: boolean } };
   return {
     ok: true,
     budgetName: String(saved?.name || ''),
@@ -307,16 +316,16 @@ async function syncGoogleSpendCap({ billingAccount, projectId, capUsd, displayNa
  * Lightweight 1-token preflight against Google AI Studio (`generativelanguage.googleapis.com`) to verify
  * whether an API key's Google-side project spend cap, billing, or quota is already exhausted BEFORE handing
  * over from Antigravity CLI. Fails open on transient network/5xx errors so healthy keys are never blocked.
- * @param {string} apiKey
- * @param {{ fetchImpl?: typeof fetch, models?: string[], timeoutMs?: number }} [opts]
- * @returns {Promise<{ ok: boolean, exhausted?: boolean, capSource?: 'google', status?: number, reason?: string, skipped?: boolean }>}
  */
-async function probeGeminiApiKeyHealth(apiKey, { fetchImpl, models = PROBE_MODELS, timeoutMs = 4500 } = {}) {
+async function probeGeminiApiKeyHealth(
+  apiKey: string,
+  { fetchImpl, models = PROBE_MODELS, timeoutMs = 4500 }: { fetchImpl?: typeof fetch; models?: string[]; timeoutMs?: number } = {},
+): Promise<{ ok: boolean; exhausted?: boolean; capSource?: 'google'; status?: number; reason?: string; skipped?: boolean }> {
   const key = String(apiKey || '').trim();
   if (!key) return { ok: false, exhausted: true, capSource: 'google', reason: 'Gemini API key is missing.' };
   // Never hit Google's live endpoint from automated Node unit tests unless a mock fetchImpl is explicitly passed.
   if (!fetchImpl && process.env.NODE_TEST_CONTEXT) return { ok: true, skipped: true };
-  const doFetch = fetchImpl || ((...a) => fetch(...a));
+  const doFetch = fetchImpl || ((...a: Parameters<typeof fetch>) => fetch(...a));
   const payload = JSON.stringify({
     contents: [{ role: 'user', parts: [{ text: '.' }] }],
     generationConfig: { maxOutputTokens: 1 },
@@ -333,7 +342,7 @@ async function probeGeminiApiKeyHealth(apiKey, { fetchImpl, models = PROBE_MODEL
       let detail = '';
       let apiStatus = '';
       try {
-        const body = /** @type {{ error?: { message?: string, status?: string } }} */ (await res.json());
+        const body = (await res.json()) as { error?: { message?: string; status?: string } };
         detail = String(body?.error?.message || '').replace(/\s+/g, ' ').trim();
         apiStatus = String(body?.error?.status || '').trim();
       } catch { /* ignore non-JSON body */ }

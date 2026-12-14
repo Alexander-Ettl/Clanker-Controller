@@ -1,4 +1,3 @@
-// @ts-check
 'use strict';
 
 // On-demand SHA-256-verified cache for optional heavy vendor assets stripped from
@@ -11,14 +10,16 @@
 //   3. On-demand HTTPS download from pinned immutable URL(s) with atomic write, SHA-256
 //      verification (corrupt downloads are rejected and deleted), and single-flight dedup.
 
-const crypto = require('node:crypto');
-const fs = require('node:fs');
-const http = require('node:http');
-const https = require('node:https');
-const os = require('node:os');
-const path = require('node:path');
-const zlib = require('node:zlib');
-const { extensionRoot: resolveExtensionRoot } = require('./paths.js');
+const crypto = require('node:crypto') as typeof import('node:crypto');
+const fs = require('node:fs') as typeof import('node:fs');
+const http = require('node:http') as typeof import('node:http');
+const https = require('node:https') as typeof import('node:https');
+const os = require('node:os') as typeof import('node:os');
+const path = require('node:path') as typeof import('node:path');
+const zlib = require('node:zlib') as typeof import('node:zlib');
+const { extensionRoot: resolveExtensionRoot } = require('./paths.ts') as {
+  extensionRoot: (fromDir?: string) => string;
+};
 
 const VENDOR_MANIFEST_REL = path.join('media', 'vendor', 'vendor-manifest.json');
 const DEFAULT_OCCT_VERSION = '0.0.23';
@@ -42,57 +43,56 @@ const NETWORK_ERROR_CODES = new Set([
   'TIMEOUT',
 ]);
 
-/**
- * @typedef {{
- *   id: 'occt',
- *   label: string,
- *   kind: 'file',
- *   version: string,
- *   file: string,
- *   sha256: string,
- *   size?: number,
- *   urls: string[],
- * }} OcctAssetSpec
- *
- * @typedef {{
- *   id: 'pdfjs-extras',
- *   label: string,
- *   kind: 'tarball-extract',
- *   version: string,
- *   stripPrefix: string,
- *   includePrefixes: string[],
- *   urls: string[],
- *   tarballSha256?: string,
- *   fileCount?: number,
- *   files: Record<string, string>,
- * }} PdfjsExtrasAssetSpec
- *
- * @typedef {OcctAssetSpec | PdfjsExtrasAssetSpec} VendorAssetSpec
- *
- * @typedef {{
- *   schemaVersion: number,
- *   stripped?: boolean,
- *   generatedAt?: string,
- *   assets: {
- *     occt?: Partial<OcctAssetSpec>,
- *     'pdfjs-extras'?: Partial<PdfjsExtrasAssetSpec>,
- *   },
- * }} VendorManifest
- *
- * @typedef {{
- *   asset: 'occt' | 'pdfjs-extras',
- *   source: 'local' | 'cache' | 'downloaded',
- *   version: string,
- *   rootDir: string,
- *   filePath?: string,
- *   cmapsDir?: string,
- *   standardFontsDir?: string,
- *   files: Record<string, string>,
- * }} ResolvedVendorAsset
- */
+interface OcctAssetSpec {
+  id: 'occt';
+  label: string;
+  kind: 'file';
+  version: string;
+  file: string;
+  sha256: string;
+  size?: number;
+  urls: string[];
+}
 
-/** @returns {{ occt: OcctAssetSpec, 'pdfjs-extras': PdfjsExtrasAssetSpec }} */
-function defaultAssetSpecs() {
+interface PdfjsExtrasAssetSpec {
+  id: 'pdfjs-extras';
+  label: string;
+  kind: 'tarball-extract';
+  version: string;
+  stripPrefix: string;
+  includePrefixes: string[];
+  urls: string[];
+  tarballSha256?: string;
+  fileCount?: number;
+  files: Record<string, string>;
+}
+
+type VendorAssetSpec = OcctAssetSpec | PdfjsExtrasAssetSpec;
+
+interface VendorManifest {
+  schemaVersion: number;
+  stripped?: boolean;
+  generatedAt?: string;
+  assets: {
+    occt?: Partial<OcctAssetSpec>;
+    'pdfjs-extras'?: Partial<PdfjsExtrasAssetSpec>;
+  };
+}
+
+interface ResolvedVendorAsset {
+  asset: 'occt' | 'pdfjs-extras';
+  source: 'local' | 'cache' | 'downloaded';
+  version: string;
+  rootDir: string;
+  filePath?: string;
+  cmapsDir?: string;
+  standardFontsDir?: string;
+  files: Record<string, string>;
+}
+
+type CodedError = Error & { code: string; cause?: unknown };
+
+function defaultAssetSpecs(): { occt: OcctAssetSpec; 'pdfjs-extras': PdfjsExtrasAssetSpec } {
   return {
     occt: {
       id: 'occt',
@@ -121,32 +121,18 @@ function defaultAssetSpecs() {
   };
 }
 
-/**
- * @param {string} code
- * @param {string} message
- * @param {unknown} [cause]
- * @returns {Error & { code: string, cause?: unknown }}
- */
-function makeError(code, message, cause) {
-  const err = /** @type {Error & { code: string, cause?: unknown }} */ (new Error(message));
+function makeError(code: string, message: string, cause?: unknown): CodedError {
+  const err = new Error(message) as CodedError;
   err.code = code;
   if (cause !== undefined) err.cause = cause;
   return err;
 }
 
-/**
- * @param {Buffer | Uint8Array} buf
- * @returns {string}
- */
-function sha256Buffer(buf) {
+function sha256Buffer(buf: Buffer | Uint8Array): string {
   return crypto.createHash('sha256').update(buf).digest('hex');
 }
 
-/**
- * @param {string} filePath
- * @returns {Promise<string>}
- */
-function sha256File(filePath) {
+function sha256File(filePath: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const hash = crypto.createHash('sha256');
     const stream = fs.createReadStream(filePath);
@@ -156,19 +142,11 @@ function sha256File(filePath) {
   });
 }
 
-/**
- * @param {string} filePath
- * @returns {string}
- */
-function sha256FileSync(filePath) {
+function sha256FileSync(filePath: string): string {
   return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
 }
 
-/**
- * @param {string} dir
- * @returns {boolean}
- */
-function hasAnyFiles(dir) {
+function hasAnyFiles(dir: string): boolean {
   try {
     if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) return false;
     return fs.readdirSync(dir).length > 0;
@@ -177,11 +155,7 @@ function hasAnyFiles(dir) {
   }
 }
 
-/**
- * @param {string} relPath
- * @returns {boolean}
- */
-function isSafeRelativePath(relPath) {
+function isSafeRelativePath(relPath: string): boolean {
   if (!relPath || typeof relPath !== 'string') return false;
   const normalized = relPath.replace(/\\/g, '/');
   if (normalized.startsWith('/') || /^[a-zA-Z]:/.test(normalized)) return false;
@@ -189,12 +163,7 @@ function isSafeRelativePath(relPath) {
   return parts.every((seg) => seg !== '' && seg !== '.' && seg !== '..');
 }
 
-/**
- * @param {string} dir
- * @param {string} baseDir
- * @param {Record<string, string>} out
- */
-function walkHashFilesSync(dir, baseDir, out) {
+function walkHashFilesSync(dir: string, baseDir: string, out: Record<string, string>): void {
   if (!fs.existsSync(dir)) return;
   const entries = fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
@@ -208,18 +177,14 @@ function walkHashFilesSync(dir, baseDir, out) {
   }
 }
 
-/**
- * Reads `media/vendor/vendor-manifest.json` from an extension root if present.
- * @param {string} extRoot
- * @returns {VendorManifest | null}
- */
-function readVendorManifest(extRoot) {
+/** Reads `media/vendor/vendor-manifest.json` from an extension root if present. */
+function readVendorManifest(extRoot: string): VendorManifest | null {
   const manifestPath = path.join(extRoot, VENDOR_MANIFEST_REL);
   if (!fs.existsSync(manifestPath)) return null;
   try {
     const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
     if (parsed && typeof parsed === 'object' && parsed.assets && typeof parsed.assets === 'object') {
-      return /** @type {VendorManifest} */ (parsed);
+      return parsed as VendorManifest;
     }
   } catch { /* ignore malformed manifest */ }
   return null;
@@ -228,17 +193,17 @@ function readVendorManifest(extRoot) {
 /**
  * Generates `vendor-manifest.json` metadata directly from local vendor assets in `extRoot`.
  * Called by `scripts/package-marketplace.mjs` before stripping heavy files from the staged VSIX.
- * @param {string} extRoot
- * @param {{
- *   occtVersion?: string,
- *   occtUrls?: string[],
- *   pdfjsVersion?: string,
- *   pdfjsUrls?: string[],
- *   stripped?: boolean,
- * }} [options]
- * @returns {VendorManifest}
  */
-function buildVendorManifest(extRoot, options = {}) {
+function buildVendorManifest(
+  extRoot: string,
+  options: {
+    occtVersion?: string;
+    occtUrls?: string[];
+    pdfjsVersion?: string;
+    pdfjsUrls?: string[];
+    stripped?: boolean;
+  } = {},
+): VendorManifest {
   const occtDir = path.join(extRoot, 'media', 'vendor', 'occt');
   const occtWasm = path.join(occtDir, 'occt-import-js.wasm');
   let occtVersion = options.occtVersion || DEFAULT_OCCT_VERSION;
@@ -263,8 +228,7 @@ function buildVendorManifest(extRoot, options = {}) {
   }
   if (!pdfjsVersion) pdfjsVersion = DEFAULT_PDFJS_VERSION;
 
-  /** @type {Record<string, string>} */
-  const pdfFiles = {};
+  const pdfFiles: Record<string, string> = {};
   walkHashFilesSync(path.join(pdfjsDir, 'cmaps'), pdfjsDir, pdfFiles);
   walkHashFilesSync(path.join(pdfjsDir, 'standard_fonts'), pdfjsDir, pdfFiles);
   const pdfFileCount = Object.keys(pdfFiles).length;
@@ -307,25 +271,15 @@ function buildVendorManifest(extRoot, options = {}) {
   };
 }
 
-/**
- * Reads a null-terminated UTF-8 string slice from a tar header block.
- * @param {Buffer} buf
- * @param {number} start
- * @param {number} end
- * @returns {string}
- */
-function readTarString(buf, start, end) {
+/** Reads a null-terminated UTF-8 string slice from a tar header block. */
+function readTarString(buf: Buffer, start: number, end: number): string {
   let stop = start;
   while (stop < end && buf[stop] !== 0) stop += 1;
   return buf.subarray(start, stop).toString('utf8');
 }
 
-/**
- * Parses a PAX extended header payload and returns the `path` field if present.
- * @param {Buffer} data
- * @returns {string | null}
- */
-function parsePaxPath(data) {
+/** Parses a PAX extended header payload and returns the `path` field if present. */
+function parsePaxPath(data: Buffer): string | null {
   const text = data.toString('utf8');
   let offset = 0;
   while (offset < text.length) {
@@ -343,23 +297,21 @@ function parsePaxPath(data) {
 /**
  * Pure-Node POSIX ustar / GNU-longname / PAX `.tar.gz` extractor with strict path-traversal
  * checks and prefix filtering.
- * @param {Buffer} gzBuffer
- * @param {string} destDir
- * @param {{ stripPrefix?: string, includePrefixes?: string[] }} [options]
- * @returns {string[]} Extracted relative paths (POSIX separators)
  */
-function extractTarGz(gzBuffer, destDir, options = {}) {
+function extractTarGz(
+  gzBuffer: Buffer,
+  destDir: string,
+  options: { stripPrefix?: string; includePrefixes?: string[] } = {},
+): string[] {
   const tar = zlib.gunzipSync(gzBuffer);
   const stripPrefix = options.stripPrefix || '';
   const includePrefixes = Array.isArray(options.includePrefixes) ? options.includePrefixes : [];
   const absDest = path.resolve(destDir);
   fs.mkdirSync(absDest, { recursive: true });
 
-  /** @type {string[]} */
-  const extracted = [];
+  const extracted: string[] = [];
   let offset = 0;
-  /** @type {string | null} */
-  let nextLongName = null;
+  let nextLongName: string | null = null;
 
   while (offset + 512 <= tar.length) {
     const header = tar.subarray(offset, offset + 512);
@@ -433,22 +385,22 @@ function extractTarGz(gzBuffer, destDir, options = {}) {
  * Downloads a URL via pure Node `http`/`https`, following redirects up to `MAX_REDIRECTS`.
  * Either streams into `destFile` (returning `{ bytes, sha256 }`) or buffers in memory
  * (returning `{ buffer, bytes, sha256 }`).
- * @param {string} urlStr
- * @param {{
- *   destFile?: string,
- *   timeoutMs?: number,
- *   maxBytes?: number,
- *   redirectsLeft?: number,
- * }} [options]
- * @returns {Promise<{ buffer?: Buffer, bytes: number, sha256: string }>}
  */
-function downloadUrl(urlStr, options = {}) {
+function downloadUrl(
+  urlStr: string,
+  options: {
+    destFile?: string;
+    timeoutMs?: number;
+    maxBytes?: number;
+    redirectsLeft?: number;
+  } = {},
+): Promise<{ buffer?: Buffer; bytes: number; sha256: string }> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
   const redirectsLeft = options.redirectsLeft ?? MAX_REDIRECTS;
 
   return new Promise((resolve, reject) => {
-    let parsed;
+    let parsed: URL;
     try {
       parsed = new URL(urlStr);
     } catch (err) {
@@ -468,8 +420,7 @@ function downloadUrl(urlStr, options = {}) {
 
     const transport = parsed.protocol === 'https:' ? https : http;
     let settled = false;
-    /** @param {Error} err */
-    const fail = (err) => {
+    const fail = (err: Error) => {
       if (settled) return;
       settled = true;
       reject(err);
@@ -510,10 +461,8 @@ function downloadUrl(urlStr, options = {}) {
 
         const hash = crypto.createHash('sha256');
         let bytes = 0;
-        /** @type {Buffer[]} */
-        const chunks = [];
-        /** @type {fs.WriteStream | null} */
-        const outStream = options.destFile ? fs.createWriteStream(options.destFile) : null;
+        const chunks: Buffer[] = [];
+        const outStream: import('node:fs').WriteStream | null = options.destFile ? fs.createWriteStream(options.destFile) : null;
 
         if (outStream) {
           outStream.on('error', (err) => {
@@ -522,7 +471,7 @@ function downloadUrl(urlStr, options = {}) {
           });
         }
 
-        res.on('data', (chunk) => {
+        res.on('data', (chunk: Buffer | string) => {
           const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
           bytes += buf.length;
           if (bytes > maxBytes) {
@@ -567,13 +516,8 @@ function downloadUrl(urlStr, options = {}) {
   });
 }
 
-/**
- * @param {unknown} err
- * @param {string} urlStr
- * @returns {Error & { code: string, cause?: unknown }}
- */
-function classifyNetworkError(err, urlStr) {
-  const anyErr = /** @type {{ code?: string, message?: string } | null} */ (err && typeof err === 'object' ? err : null);
+function classifyNetworkError(err: unknown, urlStr: string): CodedError {
+  const anyErr = (err && typeof err === 'object' ? err : null) as { code?: string; message?: string } | null;
   const rawCode = typeof anyErr?.code === 'string' ? anyErr.code : '';
   const msg = anyErr?.message || String(err);
   if (rawCode === 'OFFLINE' || NETWORK_ERROR_CODES.has(rawCode) || /ENOTFOUND|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|offline/i.test(msg)) {
@@ -582,18 +526,17 @@ function classifyNetworkError(err, urlStr) {
   return makeError(rawCode || 'DOWNLOAD_FAILED', msg, err);
 }
 
-/**
- * Ensures `webview.options.localResourceRoots` includes `dirPath` without mutating frozen arrays.
- * @param {{ options?: { localResourceRoots?: readonly unknown[] } } | null | undefined} webview
- * @param {{ Uri?: { file?: (p: string) => unknown } } | null | undefined} vscodeApi
- * @param {string} dirPath
- */
-function ensureWebviewResourceRoot(webview, vscodeApi, dirPath) {
+/** Ensures `webview.options.localResourceRoots` includes `dirPath` without mutating frozen arrays. */
+function ensureWebviewResourceRoot(
+  webview: { options?: { localResourceRoots?: readonly unknown[] } } | null | undefined,
+  vscodeApi: { Uri?: { file?: (p: string) => unknown } } | null | undefined,
+  dirPath: string,
+): void {
   if (!webview || !vscodeApi?.Uri?.file || !dirPath) return;
   const target = path.resolve(dirPath);
   const current = Array.isArray(webview.options?.localResourceRoots) ? webview.options.localResourceRoots : [];
   const alreadyCovered = current.some((entry) => {
-    const fsPath = /** @type {{ fsPath?: string } | null} */ (entry)?.fsPath;
+    const fsPath = (entry as { fsPath?: string } | null)?.fsPath;
     if (!fsPath) return false;
     const root = path.resolve(fsPath);
     return target === root || target.startsWith(root + path.sep);
@@ -603,19 +546,16 @@ function ensureWebviewResourceRoot(webview, vscodeApi, dirPath) {
   webview.options = { ...(webview.options || {}), localResourceRoots: nextRoots };
 }
 
-/**
- * Creates a vendor asset cache manager bound to an extension root and globalStorage path.
- * @param {{
- *   extensionRoot?: string,
- *   globalStorageDir?: string,
- *   cacheRootDir?: string,
- *   manifest?: VendorManifest | null,
- *   requestTimeoutMs?: number,
- *   maxBytes?: number,
- *   logger?: { debug?: (...a: unknown[]) => void, warn?: (...a: unknown[]) => void },
- * }} [options]
- */
-function createVendorAssetCache(options = {}) {
+/** Creates a vendor asset cache manager bound to an extension root and globalStorage path. */
+function createVendorAssetCache(options: {
+  extensionRoot?: string;
+  globalStorageDir?: string;
+  cacheRootDir?: string;
+  manifest?: VendorManifest | null;
+  requestTimeoutMs?: number;
+  maxBytes?: number;
+  logger?: { debug?: (...a: unknown[]) => void; warn?: (...a: unknown[]) => void };
+} = {}) {
   const extRoot = path.resolve(options.extensionRoot || resolveExtensionRoot());
   const cacheRootDir = path.resolve(
     options.cacheRootDir
@@ -627,13 +567,10 @@ function createVendorAssetCache(options = {}) {
   const maxBytes = options.maxBytes ?? DEFAULT_MAX_BYTES;
   const logger = options.logger || null;
 
-  /** @type {Map<string, Promise<ResolvedVendorAsset>>} */
-  const inflight = new Map();
-  /** @type {Set<string>} */
-  const verifiedThisSession = new Set();
+  const inflight = new Map<string, Promise<ResolvedVendorAsset>>();
+  const verifiedThisSession = new Set<string>();
 
-  /** @returns {{ occt: OcctAssetSpec, 'pdfjs-extras': PdfjsExtrasAssetSpec }} */
-  function loadSpecs() {
+  function loadSpecs(): { occt: OcctAssetSpec; 'pdfjs-extras': PdfjsExtrasAssetSpec } {
     const defaults = defaultAssetSpecs();
     const manifest = options.manifest !== undefined ? options.manifest : readVendorManifest(extRoot);
     if (!manifest?.assets) return defaults;
@@ -663,16 +600,11 @@ function createVendorAssetCache(options = {}) {
     return defaults;
   }
 
-  /**
-   * Step 1: Local bundled/dev checkout check (zero network).
-   * @param {'occt' | 'pdfjs-extras'} assetId
-   * @param {VendorAssetSpec} spec
-   * @returns {ResolvedVendorAsset | null}
-   */
-  function getLocalAsset(assetId, spec) {
+  /** Step 1: Local bundled/dev checkout check (zero network). */
+  function getLocalAsset(assetId: 'occt' | 'pdfjs-extras', spec: VendorAssetSpec): ResolvedVendorAsset | null {
     if (assetId === 'occt') {
       const occtDir = path.join(extRoot, 'media', 'vendor', 'occt');
-      const wasmPath = path.join(occtDir, /** @type {OcctAssetSpec} */ (spec).file || 'occt-import-js.wasm');
+      const wasmPath = path.join(occtDir, (spec as OcctAssetSpec).file || 'occt-import-js.wasm');
       try {
         if (fs.existsSync(wasmPath) && fs.statSync(wasmPath).isFile() && fs.statSync(wasmPath).size > 0) {
           return {
@@ -709,13 +641,8 @@ function createVendorAssetCache(options = {}) {
     return null;
   }
 
-  /**
-   * Verifies every file listed in a `pdfjs-extras` manifest inside `dir`.
-   * @param {string} dir
-   * @param {PdfjsExtrasAssetSpec} spec
-   * @returns {Promise<{ ok: boolean, reason?: string }>}
-   */
-  async function verifyPdfjsDir(dir, spec) {
+  /** Verifies every file listed in a `pdfjs-extras` manifest inside `dir`. */
+  async function verifyPdfjsDir(dir: string, spec: PdfjsExtrasAssetSpec): Promise<{ ok: boolean; reason?: string }> {
     const cmapsDir = path.join(dir, 'cmaps');
     const standardFontsDir = path.join(dir, 'standard_fonts');
     if (!hasAnyFiles(cmapsDir) || !hasAnyFiles(standardFontsDir)) {
@@ -745,16 +672,13 @@ function createVendorAssetCache(options = {}) {
   /**
    * Step 2: Check `<globalStorage>/vendor-cache/<asset>/<version>/` and verify SHA-256.
    * Corrupt cached copies are purged so a clean download can recover.
-   * @param {'occt' | 'pdfjs-extras'} assetId
-   * @param {VendorAssetSpec} spec
-   * @returns {Promise<ResolvedVendorAsset | null>}
    */
-  async function getCachedAsset(assetId, spec) {
+  async function getCachedAsset(assetId: 'occt' | 'pdfjs-extras', spec: VendorAssetSpec): Promise<ResolvedVendorAsset | null> {
     const assetDir = path.join(cacheRootDir, assetId, spec.version);
     const sessionKey = `${assetId}@${spec.version}`;
 
     if (assetId === 'occt') {
-      const occtSpec = /** @type {OcctAssetSpec} */ (spec);
+      const occtSpec = spec as OcctAssetSpec;
       const cachedFile = path.join(assetDir, occtSpec.file);
       if (!fs.existsSync(cachedFile)) return null;
       if (!verifiedThisSession.has(sessionKey)) {
@@ -777,7 +701,7 @@ function createVendorAssetCache(options = {}) {
     }
 
     if (assetId === 'pdfjs-extras') {
-      const pdfSpec = /** @type {PdfjsExtrasAssetSpec} */ (spec);
+      const pdfSpec = spec as PdfjsExtrasAssetSpec;
       if (!fs.existsSync(assetDir)) return null;
       const cmapsDir = path.join(assetDir, 'cmaps');
       const standardFontsDir = path.join(assetDir, 'standard_fonts');
@@ -804,13 +728,8 @@ function createVendorAssetCache(options = {}) {
     return null;
   }
 
-  /**
-   * Step 3: Download from pinned URLs with atomic write + SHA-256 verification.
-   * @param {'occt' | 'pdfjs-extras'} assetId
-   * @param {VendorAssetSpec} spec
-   * @returns {Promise<ResolvedVendorAsset>}
-   */
-  async function downloadAndCache(assetId, spec) {
+  /** Step 3: Download from pinned URLs with atomic write + SHA-256 verification. */
+  async function downloadAndCache(assetId: 'occt' | 'pdfjs-extras', spec: VendorAssetSpec): Promise<ResolvedVendorAsset> {
     const assetDir = path.join(cacheRootDir, assetId, spec.version);
     fs.mkdirSync(path.dirname(assetDir), { recursive: true });
     const urls = Array.isArray(spec.urls) ? spec.urls.filter(Boolean) : [];
@@ -818,15 +737,14 @@ function createVendorAssetCache(options = {}) {
       throw makeError('NO_URLS', `No download URLs configured for optional ${spec.label}.`);
     }
 
-    /** @type {(Error & { code?: string }) | null} */
-    let lastError = null;
+    let lastError: (Error & { code?: string }) | null = null;
     let sawHashMismatch = false;
     let allOffline = true;
 
     for (const url of urls) {
       const nonce = `${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
       if (assetId === 'occt') {
-        const occtSpec = /** @type {OcctAssetSpec} */ (spec);
+        const occtSpec = spec as OcctAssetSpec;
         fs.mkdirSync(assetDir, { recursive: true });
         const tmpFile = path.join(assetDir, `.${occtSpec.file}.tmp-${nonce}`);
         const finalFile = path.join(assetDir, occtSpec.file);
@@ -858,12 +776,12 @@ function createVendorAssetCache(options = {}) {
           };
         } catch (err) {
           fs.rmSync(tmpFile, { force: true });
-          const typed = /** @type {Error & { code?: string }} */ (err);
+          const typed = err as Error & { code?: string };
           if (typed?.code !== 'OFFLINE') allOffline = false;
           lastError = typed;
         }
       } else if (assetId === 'pdfjs-extras') {
-        const pdfSpec = /** @type {PdfjsExtrasAssetSpec} */ (spec);
+        const pdfSpec = spec as PdfjsExtrasAssetSpec;
         const tmpDir = path.join(path.dirname(assetDir), `.${pdfSpec.version}.tmp-${nonce}`);
         try {
           const { buffer, sha256 } = await downloadUrl(url, { timeoutMs, maxBytes });
@@ -916,7 +834,7 @@ function createVendorAssetCache(options = {}) {
           };
         } catch (err) {
           fs.rmSync(tmpDir, { recursive: true, force: true });
-          const typed = /** @type {Error & { code?: string }} */ (err);
+          const typed = err as Error & { code?: string };
           if (typed?.code !== 'OFFLINE') allOffline = false;
           lastError = typed;
         }
@@ -943,10 +861,8 @@ function createVendorAssetCache(options = {}) {
   /**
    * Resolves a vendor asset using local -> verified cache -> on-demand download with
    * single-flight deduplication across concurrent callers.
-   * @param {'occt' | 'pdfjs-extras'} assetId
-   * @returns {Promise<ResolvedVendorAsset>}
    */
-  async function ensureAsset(assetId) {
+  async function ensureAsset(assetId: 'occt' | 'pdfjs-extras'): Promise<ResolvedVendorAsset> {
     const specs = loadSpecs();
     if (assetId !== 'occt' && assetId !== 'pdfjs-extras') {
       throw makeError('UNKNOWN_ASSET', `Unknown vendor asset "${String(assetId)}".`);
@@ -977,23 +893,23 @@ function createVendorAssetCache(options = {}) {
    * Handles `{ type: 'ensureVendorAsset', requestId, asset }` messages from a VS Code webview
    * (chat sidebar, detached chat tab, or CAD Stage), updating `localResourceRoots` as needed
    * and replying with `{ type: 'vendorAssetReady', ... }`.
-   * @param {unknown} message
-   * @param {{
-   *   webview: {
-   *     options?: { localResourceRoots?: readonly unknown[] },
-   *     asWebviewUri: (uri: unknown) => { toString: () => string },
-   *     postMessage: (msg: unknown) => unknown,
-   *   },
-   *   vscodeApi: { Uri: { file: (p: string) => unknown } },
-   * }} ctx
-   * @returns {boolean} True if message was handled
    */
-  function handleWebviewMessage(message, ctx) {
+  function handleWebviewMessage(
+    message: unknown,
+    ctx: {
+      webview: {
+        options?: { localResourceRoots?: readonly unknown[] };
+        asWebviewUri: (uri: unknown) => { toString: () => string };
+        postMessage: (msg: unknown) => unknown;
+      };
+      vscodeApi: { Uri: { file: (p: string) => unknown } };
+    },
+  ): boolean {
     if (!message || typeof message !== 'object') return false;
-    const msg = /** @type {{ type?: unknown, requestId?: unknown, asset?: unknown }} */ (message);
+    const msg = message as { type?: unknown; requestId?: unknown; asset?: unknown };
     if (msg.type !== 'ensureVendorAsset') return false;
     const requestId = typeof msg.requestId === 'string' || typeof msg.requestId === 'number' ? msg.requestId : '';
-    const asset = /** @type {'occt' | 'pdfjs-extras'} */ (msg.asset);
+    const asset = msg.asset as 'occt' | 'pdfjs-extras';
 
     void ensureAsset(asset).then(
       (resolved) => {
@@ -1025,7 +941,7 @@ function createVendorAssetCache(options = {}) {
         }
       },
       (err) => {
-        const typed = /** @type {{ message?: string, code?: string } | null} */ (err && typeof err === 'object' ? err : null);
+        const typed = (err && typeof err === 'object' ? err : null) as { message?: string; code?: string } | null;
         ctx.webview.postMessage({
           type: 'vendorAssetReady',
           requestId,
@@ -1042,8 +958,8 @@ function createVendorAssetCache(options = {}) {
   return {
     cacheRootDir,
     ensureAsset,
-    getLocalAsset: (/** @type {'occt' | 'pdfjs-extras'} */ assetId) => getLocalAsset(assetId, loadSpecs()[assetId]),
-    getCachedAsset: (/** @type {'occt' | 'pdfjs-extras'} */ assetId) => getCachedAsset(assetId, loadSpecs()[assetId]),
+    getLocalAsset: (assetId: 'occt' | 'pdfjs-extras') => getLocalAsset(assetId, loadSpecs()[assetId]),
+    getCachedAsset: (assetId: 'occt' | 'pdfjs-extras') => getCachedAsset(assetId, loadSpecs()[assetId]),
     handleWebviewMessage,
   };
 }

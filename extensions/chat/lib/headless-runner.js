@@ -11,7 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { StreamEngine } = require('./stream-engine.js');
 const { SchedulerQueue, isDue, resetObserved, firstPrompt } = require('./scheduler-queue.js');
-const { ChatStore, scheduledChatHeld } = require('./chat-store.js');
+const { ChatStore, scheduledChatHeld } = require('./chat-store.ts');
 const { ChatRecovery, recoveryDirectory } = require('./chat-recovery.js');
 const { ProjectRegistry } = require('./projects.js');
 const { RunnerLock } = require('./runner-lock.js');
@@ -24,7 +24,7 @@ const { KnowledgeStore } = require('./knowledge.js');
 const { accessFailure } = require('./provider-access.js');
 const { providerBriefing } = require('./chat-handoff.js');
 const { route, favoriteAgents } = require('./auto-router.js');
-const { extensionRoot } = require('./paths.js');
+const { extensionRoot } = require('./paths.ts');
 
 const homeDir = () => process.env.CLANKER_HOME || path.join(os.homedir(), '.clanker');
 /** Where the editor leaves what the runner cannot read from VS Code's settings: the session folder, models, prompts. */

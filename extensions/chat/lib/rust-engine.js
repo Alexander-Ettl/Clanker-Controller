@@ -47,7 +47,7 @@ const {
   shutdownSharedDaemons,
   connectWithFallback,
 } = require('./clankerd-client.js');
-const { coreTargetDirs } = require('./paths.js');
+const { coreTargetDirs } = require('./paths.ts');
 const {
   AcpHostCapabilities,
   ERR_METHOD_NOT_FOUND,

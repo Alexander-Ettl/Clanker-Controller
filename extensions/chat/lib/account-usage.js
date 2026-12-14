@@ -9,7 +9,7 @@ const { readQuotaOnce, fetchQuotaSummary } = require('./antigravity-quota.js');
 const { parseAntigravityQuota } = require('./quota-sources.js');
 const { readCodexLiveUsage, fetchLive } = require('./codex-live-usage.js');
 const { readCopilotUsage, fetchCopilotUsage, copilotLogin } = require('./copilot-usage.js');
-const { readGrokUsage, fetchGrokUsage } = require('./grok-usage.js');
+const { readGrokUsage, fetchGrokUsage } = require('./grok-usage.ts');
 
 const SUPPORTED = new Set(['gemini', 'codex', 'copilot', 'grok']);
 const span = (minutes) => (minutes >= 40000 ? 'This month' : minutes >= 7 * 1440 - 60 ? 'Weekly' : minutes >= 1440 ? `${Math.round(minutes / 1440)}-day` : `${Math.round(minutes / 60)}-hour`);

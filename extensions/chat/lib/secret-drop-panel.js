@@ -10,7 +10,7 @@ const {
   RESERVED_ENV_PREFIXES,
   SECRET_NAME_RE,
   setSecret,
-} = require('./secret-drop');
+} = require('./secret-drop.ts');
 
 const TITLE = 'Secret Drop';
 let open = false;

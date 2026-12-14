@@ -1,16 +1,42 @@
-// @ts-check
 'use strict';
 
-const crypto = require('node:crypto');
-const fs = require('node:fs');
-const path = require('node:path');
+const crypto = require('node:crypto') as typeof import('node:crypto');
+const fs = require('node:fs') as typeof import('node:fs');
+const path = require('node:path') as typeof import('node:path');
 
-/**
- * @typedef {{ root: string, files: string[], fingerprint: string }} RepoConfigInfo
- * @typedef {{ fingerprint: string, files: string[], trustedAt: number }} RepoTrustEntry
- * @typedef {Record<string, RepoTrustEntry>} RepoTrustLedger
- * @typedef {RepoConfigInfo & { needsTrust: boolean, trusted: boolean, changed: boolean }} RepoTrustStatus
- */
+interface RepoConfigInfo {
+  root: string;
+  files: string[];
+  fingerprint: string;
+}
+
+interface RepoTrustEntry {
+  fingerprint: string;
+  files: string[];
+  trustedAt: number;
+}
+
+type RepoTrustLedger = Record<string, RepoTrustEntry>;
+
+interface RepoTrustStatus extends RepoConfigInfo {
+  needsTrust: boolean;
+  trusted: boolean;
+  changed: boolean;
+}
+
+interface WorkspaceTrustGateOptions {
+  isTrusted?: boolean | undefined;
+  queued?: boolean;
+  workspaceDir?: string;
+  showWarningMessage?: ((msg: string, opts: { modal: boolean; detail: string }, ...items: string[]) => PromiseLike<string | undefined>) | null;
+  executeCommand?: ((cmd: string) => PromiseLike<unknown>) | null;
+  recheckTrusted?: () => boolean | undefined;
+}
+
+interface WorkspaceTrustGateResult {
+  allowed: boolean;
+  notice?: string;
+}
 
 const SENSITIVE_REL_PATHS = [
   '.mcp.json',
@@ -19,22 +45,16 @@ const SENSITIVE_REL_PATHS = [
   path.join('.clanker', 'hooks.json'),
 ];
 
-/** @param {string} [workspaceDir] */
-function canonicalRoot(workspaceDir) {
+function canonicalRoot(workspaceDir?: string): string {
   if (!workspaceDir) return '';
   try { return fs.realpathSync(workspaceDir); } catch { return path.resolve(workspaceDir); }
 }
 
-/**
- * Finds repo-local MCP/hook config files and hashes their contents so any tampering re-triggers trust.
- * @param {string} [workspaceDir]
- * @returns {RepoConfigInfo}
- */
-function inspectRepoConfigs(workspaceDir) {
+/** Finds repo-local MCP/hook config files and hashes their contents so any tampering re-triggers trust. */
+function inspectRepoConfigs(workspaceDir?: string): RepoConfigInfo {
   const root = canonicalRoot(workspaceDir);
   if (!root) return { root: '', files: [], fingerprint: '' };
-  /** @type {string[]} */
-  const files = [];
+  const files: string[] = [];
   const hash = crypto.createHash('sha256');
   for (const rel of SENSITIVE_REL_PATHS) {
     const full = path.join(root, rel);
@@ -50,35 +70,22 @@ function inspectRepoConfigs(workspaceDir) {
   return { root, files, fingerprint: files.length ? hash.digest('hex') : '' };
 }
 
-/**
- * @param {string} storeFile
- * @returns {RepoTrustLedger}
- */
-function readLedger(storeFile) {
+function readLedger(storeFile: string): RepoTrustLedger {
   try {
     const parsed = JSON.parse(fs.readFileSync(storeFile, 'utf8'));
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    return parsed && typeof parsed === 'object' ? (parsed as RepoTrustLedger) : {};
   } catch { return {}; }
 }
 
-/**
- * @param {string} storeFile
- * @param {RepoTrustLedger} ledger
- */
-function writeLedger(storeFile, ledger) {
+function writeLedger(storeFile: string, ledger: RepoTrustLedger): void {
   fs.mkdirSync(path.dirname(storeFile), { recursive: true });
   const tmp = `${storeFile}.${process.pid}.tmp`;
   fs.writeFileSync(tmp, `${JSON.stringify(ledger, null, 2)}\n`, 'utf8');
   fs.renameSync(tmp, storeFile);
 }
 
-/**
- * Checks whether the repo's local MCP/hook configs match a previously trusted fingerprint.
- * @param {string} storeFile
- * @param {string} [workspaceDir]
- * @returns {RepoTrustStatus}
- */
-function checkRepoTrust(storeFile, workspaceDir) {
+/** Checks whether the repo's local MCP/hook configs match a previously trusted fingerprint. */
+function checkRepoTrust(storeFile: string, workspaceDir?: string): RepoTrustStatus {
   const info = inspectRepoConfigs(workspaceDir);
   if (!info.files.length) return { ...info, needsTrust: false, trusted: true, changed: false };
   const record = readLedger(storeFile)[info.root];
@@ -86,12 +93,7 @@ function checkRepoTrust(storeFile, workspaceDir) {
   return { ...info, needsTrust: !trusted, trusted, changed: Boolean(record && record.fingerprint !== info.fingerprint) };
 }
 
-/**
- * @param {string} storeFile
- * @param {string} [workspaceDir]
- * @returns {RepoConfigInfo}
- */
-function trustRepo(storeFile, workspaceDir) {
+function trustRepo(storeFile: string, workspaceDir?: string): RepoConfigInfo {
   const info = inspectRepoConfigs(workspaceDir);
   if (!info.root || !info.fingerprint) return info;
   const ledger = readLedger(storeFile);
@@ -100,12 +102,7 @@ function trustRepo(storeFile, workspaceDir) {
   return info;
 }
 
-/**
- * @param {string} storeFile
- * @param {string} [workspaceDir]
- * @returns {boolean}
- */
-function revokeRepoTrust(storeFile, workspaceDir) {
+function revokeRepoTrust(storeFile: string, workspaceDir?: string): boolean {
   const root = canonicalRoot(workspaceDir);
   if (!root) return false;
   const ledger = readLedger(storeFile);
@@ -120,17 +117,8 @@ function revokeRepoTrust(storeFile, workspaceDir) {
  * The chat panel may load in Restricted Mode (`capabilities.untrustedWorkspaces: limited`),
  * but running an AI agent executes tools and edits files, so agent runs are blocked until the
  * workspace is trusted (`vscode.workspace.isTrusted === true`).
- * @param {{
- *   isTrusted?: boolean | undefined,
- *   queued?: boolean,
- *   workspaceDir?: string,
- *   showWarningMessage?: ((msg: string, opts: { modal: boolean, detail: string }, ...items: string[]) => PromiseLike<string | undefined>) | null,
- *   executeCommand?: ((cmd: string) => PromiseLike<unknown>) | null,
- *   recheckTrusted?: () => boolean | undefined,
- * }} [options]
- * @returns {Promise<{ allowed: boolean, notice?: string }>}
  */
-async function checkWorkspaceTrustForAgentRun(options = {}) {
+async function checkWorkspaceTrustForAgentRun(options: WorkspaceTrustGateOptions = {}): Promise<WorkspaceTrustGateResult> {
   const {
     isTrusted,
     queued = false,

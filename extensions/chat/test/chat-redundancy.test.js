@@ -6,7 +6,7 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { ChatRecovery } = require('../lib/chat-recovery.js');
-const { ChatStore } = require('../lib/chat-store.js');
+const { ChatStore } = require('../lib/chat-store.ts');
 const { readMarkup, writeMarkup } = require('../lib/markup.js');
 const { ProjectRegistry } = require('../lib/projects.js');
 

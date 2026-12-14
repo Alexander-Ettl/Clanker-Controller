@@ -160,7 +160,7 @@ export async function bundleStagedChatExtension(dest) {
   // Safety net: any additional lib file referencing `__filename`, or any nested `lib/sub/*.js`
   // referencing `__dirname`, stays verbatim at its exact path so its runtime paths never shift.
   const dirnameTopLevelSet = new Set();
-  const pathsHelperFile = path.join(libDir, 'paths.js');
+  const pathsHelperFile = path.join(libDir, 'paths.ts');
   for (const file of allLibJs) {
     if (bundledStandaloneSet.has(file) || verbatimSet.has(file)) continue;
     const src = fs.readFileSync(file, 'utf8');

@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { extensionRoot } = require('./paths');
+const { extensionRoot } = require('./paths.ts');
 
 const ICONS_FILE = path.join(extensionRoot(), 'media', 'context-icons.json');
 const ICONS_DIR = path.join(extensionRoot(), 'media', 'context-icons');

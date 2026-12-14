@@ -1,4 +1,3 @@
-// @ts-check
 'use strict';
 
 // Persistent incremental inverted token index for cross-chat message search (SEARCH-01).
@@ -6,9 +5,9 @@
 // (never tool outputs or thoughts) so Manage Chats search stays sub-millisecond across
 // hundreds of saved conversations without re-reading unchanged JSON snapshots on restart.
 
-const crypto = require('node:crypto');
-const fs = require('node:fs');
-const path = require('node:path');
+const crypto = require('node:crypto') as typeof import('node:crypto');
+const fs = require('node:fs') as typeof import('node:fs');
+const path = require('node:path') as typeof import('node:path');
 
 const INDEX_VERSION = 1;
 const MAX_TOKENS_PER_CHAT = 4000;
@@ -18,29 +17,39 @@ const MAX_TOKEN_LEN = 48;
 const SNIPPET_RADIUS = 56;
 const SNIPPET_MAX = 140;
 
-/**
- * @typedef {{ role: 'user' | 'assistant', agent: string | null, text: string }} SearchableMessage
- * @typedef {{ role: 'user' | 'assistant', agent: string | null, snippet: string, matchCount: number }} SearchHit
- * @typedef {{ stamp: string, id: string, tokens: string[] }} IndexedDoc
- */
+interface SearchableMessage {
+  role: 'user' | 'assistant';
+  agent: string | null;
+  text: string;
+}
 
-/**
- * Normalizes text for case-insensitive, whitespace-collapsed matching.
- * @param {unknown} text
- * @returns {string}
- */
-function normalizeSearchText(text) {
+interface SearchHit {
+  role: 'user' | 'assistant';
+  agent: string | null;
+  snippet: string;
+  matchCount: number;
+}
+
+interface IndexedDoc {
+  stamp: string;
+  id: string;
+  tokens: string[];
+}
+
+interface RawMessageLike {
+  role?: string;
+  compact?: boolean;
+  agent?: string | null;
+  text?: unknown;
+}
+
+/** Normalizes text for case-insensitive, whitespace-collapsed matching. */
+function normalizeSearchText(text: unknown): string {
   return String(text ?? '').toLowerCase().replace(/\s+/g, ' ');
 }
 
-/**
- * Extracts unique normalized word tokens (`2..48` chars) from text.
- * @param {string} text
- * @param {Set<string>} [into]
- * @param {number} [cap]
- * @returns {Set<string>}
- */
-function tokenizeInto(text, into = new Set(), cap = MAX_TOKENS_PER_CHAT) {
+/** Extracts unique normalized word tokens (`2..48` chars) from text. */
+function tokenizeInto(text: string, into: Set<string> = new Set(), cap: number = MAX_TOKENS_PER_CHAT): Set<string> {
   if (!text || into.size >= cap) return into;
   const lower = String(text).toLowerCase();
   const parts = lower.split(/[^\p{L}\p{N}_]+/u);
@@ -53,14 +62,10 @@ function tokenizeInto(text, into = new Set(), cap = MAX_TOKENS_PER_CHAT) {
   return into;
 }
 
-/**
- * Splits a search query into unique normalized tokens (up to `MAX_QUERY_TERMS`).
- * @param {string} query
- * @returns {string[]}
- */
-function tokenizeQuery(query) {
-  const seen = new Set();
-  const out = [];
+/** Splits a search query into unique normalized tokens (up to `MAX_QUERY_TERMS`). */
+function tokenizeQuery(query: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
   const parts = String(query || '').toLowerCase().split(/[^\p{L}\p{N}_]+/u);
   for (const part of parts) {
     if (part.length < MIN_TOKEN_LEN) continue;
@@ -74,14 +79,9 @@ function tokenizeQuery(query) {
   return out;
 }
 
-/**
- * Extracts only non-compact user prompts and assistant replies from raw chat messages.
- * @param {Array<{ role?: string, compact?: boolean, agent?: string | null, text?: unknown }> | null | undefined} messages
- * @returns {SearchableMessage[]}
- */
-function extractSearchableMessages(messages) {
-  /** @type {SearchableMessage[]} */
-  const out = [];
+/** Extracts only non-compact user prompts and assistant replies from raw chat messages. */
+function extractSearchableMessages(messages: RawMessageLike[] | null | undefined): SearchableMessage[] {
+  const out: SearchableMessage[] = [];
   if (!Array.isArray(messages)) return out;
   for (const m of messages) {
     if (!m || m.compact) continue;
@@ -96,14 +96,8 @@ function extractSearchableMessages(messages) {
   return out;
 }
 
-/**
- * Builds a concise centered snippet around `index` in `text`.
- * @param {string} text
- * @param {number} index
- * @param {number} matchLen
- * @returns {string}
- */
-function buildSnippet(text, index, matchLen) {
+/** Builds a concise centered snippet around `index` in `text`. */
+function buildSnippet(text: string, index: number, matchLen: number): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   if (!flat) return '';
   const start = Math.max(0, index - SNIPPET_RADIUS);
@@ -119,12 +113,8 @@ function buildSnippet(text, index, matchLen) {
  *   1. Exact normalized substring match (latest matching message wins snippet, full count returned).
  *   2. Multi-term AND fallback when query has >= 2 terms (every term must appear across the chat's
  *      user/assistant messages; the final term may match as a prefix for live search-as-you-type).
- *
- * @param {Array<{ role?: string, compact?: boolean, agent?: string | null, text?: unknown }>} messages
- * @param {string} query
- * @returns {SearchHit | null}
  */
-function matchMessages(messages, query) {
+function matchMessages(messages: RawMessageLike[], query: string): SearchHit | null {
   const needle = normalizeSearchText(query).trim();
   if (!needle) return null;
   const slim = extractSearchableMessages(messages);
@@ -132,8 +122,7 @@ function matchMessages(messages, query) {
 
   // Phase 1: exact substring match (preserves exact compatibility for phrases & symbols)
   let matchCount = 0;
-  /** @type {SearchHit | null} */
-  let best = null;
+  let best: SearchHit | null = null;
   for (let i = slim.length - 1; i >= 0; i--) {
     const msg = slim[i];
     const hay = normalizeSearchText(msg.text);
@@ -162,10 +151,9 @@ function matchMessages(messages, query) {
   const terms = tokenizeQuery(needle);
   if (terms.length < 2) return null;
 
-  const foundTerms = new Set();
+  const foundTerms = new Set<number>();
   let bestScore = 0;
-  /** @type {{ msg: SearchableMessage, at: number, len: number } | null} */
-  let bestMsg = null;
+  let bestMsg: { msg: SearchableMessage; at: number; len: number } | null = null;
   let totalTermHits = 0;
 
   for (let i = slim.length - 1; i >= 0; i--) {
@@ -202,36 +190,37 @@ function matchMessages(messages, query) {
   };
 }
 
-/**
- * Persistent incremental inverted index keyed by snapshot file path.
- */
+/** Persistent incremental inverted index keyed by snapshot file path. */
 class ChatSearchIndex {
-  /** @param {string} indexFile */
-  constructor(indexFile) {
+  indexFile: string;
+  docs: Map<string, IndexedDoc>;
+  postings: Map<string, Set<string>>;
+  loaded: boolean;
+  dirty: boolean;
+  saveTimer: NodeJS.Timeout | null;
+
+  constructor(indexFile: string) {
     this.indexFile = indexFile;
-    /** @type {Map<string, IndexedDoc>} */
     this.docs = new Map();
-    /** @type {Map<string, Set<string>>} */
     this.postings = new Map();
     this.loaded = false;
     this.dirty = false;
-    /** @type {NodeJS.Timeout | null} */
     this.saveTimer = null;
   }
 
-  load() {
+  load(): void {
     if (this.loaded) return;
     this.loaded = true;
     try {
       if (!fs.existsSync(this.indexFile)) return;
       const raw = JSON.parse(fs.readFileSync(this.indexFile, 'utf8'));
       if (!raw || raw.version !== INDEX_VERSION || !raw.docs || typeof raw.docs !== 'object') return;
-      for (const [file, doc] of Object.entries(raw.docs)) {
+      for (const [file, doc] of Object.entries(raw.docs as Record<string, any>)) {
         if (!doc || typeof doc !== 'object') continue;
         const stamp = typeof doc.stamp === 'string' ? doc.stamp : '';
         const id = typeof doc.id === 'string' ? doc.id : '';
-        const tokens = Array.isArray(doc.tokens)
-          ? doc.tokens.filter((/** @type {unknown} */ t) => typeof t === 'string' && t.length >= MIN_TOKEN_LEN)
+        const tokens: string[] = Array.isArray(doc.tokens)
+          ? doc.tokens.filter((t: unknown): t is string => typeof t === 'string' && t.length >= MIN_TOKEN_LEN)
           : [];
         if (!id || !stamp) continue;
         this.addDocInternal(file, { stamp, id, tokens });
@@ -241,11 +230,7 @@ class ChatSearchIndex {
     }
   }
 
-  /**
-   * @param {string} file
-   * @param {IndexedDoc} doc
-   */
-  addDocInternal(file, doc) {
+  addDocInternal(file: string, doc: IndexedDoc): void {
     this.removeDocInternal(file);
     this.docs.set(file, doc);
     for (const tok of doc.tokens) {
@@ -258,8 +243,7 @@ class ChatSearchIndex {
     }
   }
 
-  /** @param {string} file */
-  removeDocInternal(file) {
+  removeDocInternal(file: string): void {
     const prev = this.docs.get(file);
     if (!prev) return;
     this.docs.delete(file);
@@ -271,33 +255,20 @@ class ChatSearchIndex {
     }
   }
 
-  /**
-   * @param {string} file
-   * @param {string} stamp
-   * @returns {boolean}
-   */
-  isFresh(file, stamp) {
+  isFresh(file: string, stamp: string): boolean {
     const doc = this.docs.get(file);
     return Boolean(doc && doc.stamp === stamp);
   }
 
-  /**
-   * @param {string} file
-   * @returns {string | null}
-   */
-  idFor(file) {
+  idFor(file: string): string | null {
     return this.docs.get(file)?.id || null;
   }
 
-  /**
-   * Indexes a chat's non-compact user/assistant messages.
-   * @param {string} file
-   * @param {{ stamp: string, id: string, messages?: Array<{ role?: string, compact?: boolean, agent?: string | null, text?: unknown }> }} entry
-   */
-  upsert(file, { stamp, id, messages = [] }) {
+  /** Indexes a chat's non-compact user/assistant messages. */
+  upsert(file: string, { stamp, id, messages = [] }: { stamp: string; id: string; messages?: RawMessageLike[] }): void {
     this.load();
     if (!file || !id || !stamp) return;
-    const tokenSet = new Set();
+    const tokenSet = new Set<string>();
     const slim = extractSearchableMessages(messages);
     for (const msg of slim) {
       tokenizeInto(msg.text, tokenSet, MAX_TOKENS_PER_CHAT);
@@ -308,16 +279,14 @@ class ChatSearchIndex {
     this.scheduleSave();
   }
 
-  /** @param {string} file */
-  remove(file) {
+  remove(file: string): void {
     if (!this.docs.has(file)) return;
     this.removeDocInternal(file);
     this.dirty = true;
     this.scheduleSave();
   }
 
-  /** @param {Set<string>} presentFiles */
-  prune(presentFiles) {
+  prune(presentFiles: Set<string>): void {
     let removed = false;
     for (const file of [...this.docs.keys()]) {
       if (!presentFiles.has(file)) {
@@ -336,21 +305,16 @@ class ChatSearchIndex {
    * (with substring/prefix expansion on tokens so partial word typing hits accurately),
    * or `null` when the query has no indexable tokens (e.g. single-char or symbol-only)
    * and should fall back to scanning all chats.
-   *
-   * @param {string} query
-   * @returns {Set<string> | null}
    */
-  candidateFiles(query) {
+  candidateFiles(query: string): Set<string> | null {
     this.load();
     const terms = tokenizeQuery(query);
     if (!terms.length) return null;
 
-    /** @type {Set<string> | null} */
-    let acc = null;
+    let acc: Set<string> | null = null;
     for (let i = 0; i < terms.length; i++) {
       const term = terms[i];
-      /** @type {Set<string>} */
-      const termMatches = new Set();
+      const termMatches = new Set<string>();
       // Match exact token plus any token containing `term` (supports substring and live prefix typing
       // like "stater" -> "stateright" or "gateway" -> "remote_gateway" while still scanning only unique vocabulary).
       const exact = this.postings.get(term);
@@ -375,7 +339,7 @@ class ChatSearchIndex {
     return acc;
   }
 
-  scheduleSave() {
+  scheduleSave(): void {
     if (this.saveTimer) return;
     this.saveTimer = setTimeout(() => {
       this.saveTimer = null;
@@ -384,7 +348,7 @@ class ChatSearchIndex {
     this.saveTimer.unref?.();
   }
 
-  flushSync() {
+  flushSync(): void {
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;
@@ -393,8 +357,7 @@ class ChatSearchIndex {
     this.dirty = false;
     try {
       fs.mkdirSync(path.dirname(this.indexFile), { recursive: true });
-      /** @type {Record<string, IndexedDoc>} */
-      const docs = {};
+      const docs: Record<string, IndexedDoc> = {};
       for (const [file, doc] of this.docs.entries()) docs[file] = doc;
       const tmp = `${this.indexFile}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify({ version: INDEX_VERSION, docs }), 'utf8');
@@ -404,7 +367,7 @@ class ChatSearchIndex {
     }
   }
 
-  clear() {
+  clear(): void {
     if (this.saveTimer) {
       clearTimeout(this.saveTimer);
       this.saveTimer = null;

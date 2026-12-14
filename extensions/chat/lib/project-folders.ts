@@ -1,27 +1,23 @@
-// @ts-check
 'use strict';
 
-const crypto = require('node:crypto');
+const crypto = require('node:crypto') as typeof import('node:crypto');
 
 const MAX_NAME_LENGTH = 60;
 /** Folders may nest as deep as the user likes; this only stops a corrupt or runaway store from building an endless chain. */
 const MAX_DEPTH = 12;
 
-/**
- * @typedef {{
- *   id: string,
- *   name: string,
- *   projectIds: string[],
- *   parentId: string | null,
- *   pinned: boolean,
- *   pinnedAt: number | null,
- *   createdAt: string,
- *   updatedAt: string,
- * }} ProjectFolder
- */
+interface ProjectFolder {
+  id: string;
+  name: string;
+  projectIds: string[];
+  parentId: string | null;
+  pinned: boolean;
+  pinnedAt: number | null;
+  createdAt: string;
+  updatedAt: string;
+}
 
-/** @param {unknown} value @returns {string} */
-function normalizeName(value) {
+function normalizeName(value: unknown): string {
   const cleaned = String(value ?? '').replace(/\s+/g, ' ').trim();
   return cleaned.slice(0, MAX_NAME_LENGTH);
 }
@@ -29,25 +25,20 @@ function normalizeName(value) {
 /**
  * Normalizes a persisted project folder array: drops malformed records, deduplicates folder IDs,
  * enforces that each project belongs to at most one folder, and optionally drops removed project IDs.
- * @param {unknown} raw
- * @param {Set<string> | null} [existingProjectIds]
- * @returns {ProjectFolder[]}
  */
-function normalizeFolders(raw, existingProjectIds = null) {
+function normalizeFolders(raw: unknown, existingProjectIds: Set<string> | null = null): ProjectFolder[] {
   if (!Array.isArray(raw)) return [];
-  const seenFolders = new Set();
-  const claimedProjects = new Set();
-  /** @type {ProjectFolder[]} */
-  const folders = [];
+  const seenFolders = new Set<string>();
+  const claimedProjects = new Set<string>();
+  const folders: ProjectFolder[] = [];
   for (const entry of raw) {
     if (!entry || typeof entry !== 'object') continue;
-    const record = /** @type {Record<string, unknown>} */ (entry);
+    const record = entry as Record<string, unknown>;
     const id = typeof record.id === 'string' && record.id.trim() ? record.id.trim() : '';
     const name = normalizeName(record.name);
     if (!id || !name || seenFolders.has(id)) continue;
     seenFolders.add(id);
-    /** @type {string[]} */
-    const projectIds = [];
+    const projectIds: string[] = [];
     if (Array.isArray(record.projectIds)) {
       for (const projectId of record.projectIds) {
         if (typeof projectId !== 'string' || !projectId || claimedProjects.has(projectId)) continue;
@@ -69,13 +60,11 @@ function normalizeFolders(raw, existingProjectIds = null) {
 /**
  * Keeps only parent links that point at a real folder without forming a loop, and nothing deeper than MAX_DEPTH.
  * A folder whose link is rejected moves to the top level (its contents stay with it).
- * @param {ProjectFolder[]} folders
- * @returns {ProjectFolder[]}
  */
-function resolveParents(folders) {
+function resolveParents(folders: ProjectFolder[]): ProjectFolder[] {
   const ids = new Set(folders.map(folder => folder.id));
-  const parentOf = new Map(folders.map(folder => [folder.id, folder.parentId]));
-  const settled = new Set();
+  const parentOf = new Map<string, string | null>(folders.map(folder => [folder.id, folder.parentId]));
+  const settled = new Set<string>();
   for (const folder of folders) {
     let parent = parentOf.get(folder.id) ?? null;
     if (parent && (!ids.has(parent) || parent === folder.id)) parent = null;
@@ -99,8 +88,8 @@ function resolveParents(folders) {
   return folders.map(folder => (parentOf.get(folder.id) === folder.parentId ? folder : { ...folder, parentId: parentOf.get(folder.id) ?? null }));
 }
 
-/** @param {ProjectFolder[]} folders @param {string} id @returns {number} 1 for a top-level folder, 0 when unknown */
-function folderDepth(folders, id) {
+/** 1 for a top-level folder, 0 when unknown. */
+function folderDepth(folders: ProjectFolder[], id: string): number {
   const byId = new Map(folders.map(folder => [folder.id, folder]));
   if (!byId.has(id)) return 0;
   let depth = 1;
@@ -108,10 +97,9 @@ function folderDepth(folders, id) {
   return depth;
 }
 
-/** Every folder below `id`, at any depth. @param {ProjectFolder[]} folders @param {string} id @returns {string[]} */
-function descendantFolderIds(folders, id) {
-  /** @type {string[]} */
-  const out = [];
+/** Every folder below `id`, at any depth. */
+function descendantFolderIds(folders: ProjectFolder[], id: string): string[] {
+  const out: string[] = [];
   const queue = [id];
   while (queue.length) {
     const parent = queue.shift();
@@ -120,15 +108,15 @@ function descendantFolderIds(folders, id) {
   return out;
 }
 
-/** How many levels the subtree under `id` has, counting `id` itself. @param {ProjectFolder[]} folders @param {string} id @returns {number} */
-function subtreeHeight(folders, id) {
+/** How many levels the subtree under `id` has, counting `id` itself. */
+function subtreeHeight(folders: ProjectFolder[], id: string): number {
   let height = 1;
   for (const child of folders.filter(folder => folder.parentId === id)) height = Math.max(height, 1 + subtreeHeight(folders, child.id));
   return height;
 }
 
-/** Whether `id` may sit inside `parentId` (null = top level): no loop, and the whole subtree stays within MAX_DEPTH. @param {ProjectFolder[]} folders @param {string} id @param {string | null} parentId @returns {boolean} */
-function canMoveFolder(folders, id, parentId) {
+/** Whether `id` may sit inside `parentId` (null = top level): no loop, and the whole subtree stays within MAX_DEPTH. */
+function canMoveFolder(folders: ProjectFolder[], id: string, parentId: string | null): boolean {
   if (!folders.some(folder => folder.id === id)) return false;
   if (!parentId) return true;
   if (parentId === id || !folders.some(folder => folder.id === parentId)) return false;
@@ -136,23 +124,21 @@ function canMoveFolder(folders, id, parentId) {
   return folderDepth(folders, parentId) + subtreeHeight(folders, id) <= MAX_DEPTH;
 }
 
-/**
- * @param {ProjectFolder[]} folders
- * @param {string} name
- * @param {string[]} [projectIds]
- * @param {Set<string> | null} [existingProjectIds]
- * @param {number} [now]
- * @param {string | null} [parentId] folder to create this one inside (null = top level)
- * @returns {{ folders: ProjectFolder[], folder: ProjectFolder | null }}
- */
-function createFolder(folders, name, projectIds = [], existingProjectIds = null, now = Date.now(), parentId = null) {
+function createFolder(
+  folders: ProjectFolder[],
+  name: string,
+  projectIds: string[] = [],
+  existingProjectIds: Set<string> | null = null,
+  now: number = Date.now(),
+  parentId: string | null = null,
+): { folders: ProjectFolder[]; folder: ProjectFolder | null } {
   const cleanName = normalizeName(name);
   if (!cleanName) return { folders: normalizeFolders(folders, existingProjectIds), folder: null };
   const base = normalizeFolders(folders, existingProjectIds);
   const parent = typeof parentId === 'string' && parentId ? parentId : null;
   if (parent && (!base.some(folder => folder.id === parent) || folderDepth(base, parent) + 1 > MAX_DEPTH)) return { folders: base, folder: null };
-  const validAdds = [];
-  const addSet = new Set();
+  const validAdds: string[] = [];
+  const addSet = new Set<string>();
   for (const projectId of Array.isArray(projectIds) ? projectIds : []) {
     if (typeof projectId !== 'string' || !projectId || addSet.has(projectId)) continue;
     if (existingProjectIds && !existingProjectIds.has(projectId)) continue;
@@ -164,8 +150,7 @@ function createFolder(folders, name, projectIds = [], existingProjectIds = null,
     if (!addSet.size || !folder.projectIds.some(id => addSet.has(id))) return folder;
     return { ...folder, projectIds: folder.projectIds.filter(id => !addSet.has(id)), updatedAt: iso };
   });
-  /** @type {ProjectFolder} */
-  const folder = {
+  const folder: ProjectFolder = {
     id: crypto.randomUUID(),
     name: cleanName,
     projectIds: validAdds,
@@ -178,14 +163,7 @@ function createFolder(folders, name, projectIds = [], existingProjectIds = null,
   return { folders: [folder, ...cleaned], folder };
 }
 
-/**
- * @param {ProjectFolder[]} folders
- * @param {string} folderId
- * @param {string} name
- * @param {number} [now]
- * @returns {ProjectFolder[]}
- */
-function renameFolder(folders, folderId, name, now = Date.now()) {
+function renameFolder(folders: ProjectFolder[], folderId: string, name: string, now: number = Date.now()): ProjectFolder[] {
   const cleanName = normalizeName(name);
   if (!folderId || !cleanName) return normalizeFolders(folders);
   const iso = new Date(now).toISOString();
@@ -195,12 +173,8 @@ function renameFolder(folders, folderId, name, now = Date.now()) {
 /**
  * Deletes only the folder wrapper. What was inside moves up one level: subfolders and projects go into this folder's own parent,
  * or to the top level when it had none.
- * @param {ProjectFolder[]} folders
- * @param {string} folderId
- * @param {number} [now]
- * @returns {ProjectFolder[]}
  */
-function deleteFolder(folders, folderId, now = Date.now()) {
+function deleteFolder(folders: ProjectFolder[], folderId: string, now: number = Date.now()): ProjectFolder[] {
   const base = normalizeFolders(folders);
   const doomed = base.find(folder => folder.id === folderId);
   if (!doomed) return base;
@@ -217,13 +191,8 @@ function deleteFolder(folders, folderId, now = Date.now()) {
 /**
  * Moves a folder (with everything inside it) into `parentId`, or to the top level when that is null. A move that would put a
  * folder inside itself or one of its own subfolders, or nest deeper than MAX_DEPTH, changes nothing.
- * @param {ProjectFolder[]} folders
- * @param {string} folderId
- * @param {string | null} parentId
- * @param {number} [now]
- * @returns {ProjectFolder[]}
  */
-function setFolderParent(folders, folderId, parentId, now = Date.now()) {
+function setFolderParent(folders: ProjectFolder[], folderId: string, parentId: string | null, now: number = Date.now()): ProjectFolder[] {
   const base = normalizeFolders(folders);
   const parent = typeof parentId === 'string' && parentId ? parentId : null;
   const folder = base.find(item => item.id === folderId);
@@ -232,14 +201,7 @@ function setFolderParent(folders, folderId, parentId, now = Date.now()) {
   return base.map(item => (item.id === folderId ? { ...item, parentId: parent, updatedAt: iso } : item));
 }
 
-/**
- * @param {ProjectFolder[]} folders
- * @param {string} folderId
- * @param {boolean} pinned
- * @param {number} [now]
- * @returns {ProjectFolder[]}
- */
-function pinFolder(folders, folderId, pinned, now = Date.now()) {
+function pinFolder(folders: ProjectFolder[], folderId: string, pinned: boolean, now: number = Date.now()): ProjectFolder[] {
   const base = normalizeFolders(folders);
   return base.map(folder => {
     if (folder.id !== folderId) return folder;
@@ -248,16 +210,14 @@ function pinFolder(folders, folderId, pinned, now = Date.now()) {
   });
 }
 
-/**
- * Moves a project into `folderId`, or removes it from any folder when `folderId` is null/empty.
- * @param {ProjectFolder[]} folders
- * @param {string} projectId
- * @param {string | null} folderId
- * @param {Set<string> | null} [existingProjectIds]
- * @param {number} [now]
- * @returns {ProjectFolder[]}
- */
-function setProjectFolder(folders, projectId, folderId, existingProjectIds = null, now = Date.now()) {
+/** Moves a project into `folderId`, or removes it from any folder when `folderId` is null/empty. */
+function setProjectFolder(
+  folders: ProjectFolder[],
+  projectId: string,
+  folderId: string | null,
+  existingProjectIds: Set<string> | null = null,
+  now: number = Date.now(),
+): ProjectFolder[] {
   if (typeof projectId !== 'string' || !projectId) return normalizeFolders(folders, existingProjectIds);
   if (existingProjectIds && !existingProjectIds.has(projectId)) return normalizeFolders(folders, existingProjectIds);
   const base = normalizeFolders(folders, existingProjectIds);
@@ -272,22 +232,18 @@ function setProjectFolder(folders, projectId, folderId, existingProjectIds = nul
   });
 }
 
-/**
- * Bulk-updates the projects inside `folderId`. Any project added here is moved out of its previous folder.
- * @param {ProjectFolder[]} folders
- * @param {string} folderId
- * @param {string[]} projectIds
- * @param {Set<string> | null} [existingProjectIds]
- * @param {number} [now]
- * @returns {ProjectFolder[]}
- */
-function setFolderProjects(folders, folderId, projectIds, existingProjectIds = null, now = Date.now()) {
+/** Bulk-updates the projects inside `folderId`. Any project added here is moved out of its previous folder. */
+function setFolderProjects(
+  folders: ProjectFolder[],
+  folderId: string,
+  projectIds: string[],
+  existingProjectIds: Set<string> | null = null,
+  now: number = Date.now(),
+): ProjectFolder[] {
   const base = normalizeFolders(folders, existingProjectIds);
   if (!base.some(folder => folder.id === folderId)) return base;
-  /** @type {string[]} */
-  const nextIds = [];
-  /** @type {Set<string>} */
-  const nextSet = new Set();
+  const nextIds: string[] = [];
+  const nextSet = new Set<string>();
   for (const id of Array.isArray(projectIds) ? projectIds : []) {
     if (typeof id !== 'string' || !id || nextSet.has(id)) continue;
     if (existingProjectIds && !existingProjectIds.has(id)) continue;
@@ -305,25 +261,16 @@ function setFolderProjects(folders, folderId, projectIds, existingProjectIds = n
 /**
  * Removes a folder a drag has just left when nothing worth a folder stays in it: one project or none, no subfolders, and
  * not pinned. Its last project (if any) moves up to the folder's parent, as deleteFolder does.
- * @param {ProjectFolder[]} folders
- * @param {string | null} folderId
- * @param {number} [now]
- * @returns {ProjectFolder[]}
  */
-function dissolveIfLonely(folders, folderId, now = Date.now()) {
+function dissolveIfLonely(folders: ProjectFolder[], folderId: string | null, now: number = Date.now()): ProjectFolder[] {
   const base = normalizeFolders(folders);
   const folder = folderId ? base.find(entry => entry.id === folderId) : null;
   if (!folder || folder.pinned || folder.projectIds.length > 1 || base.some(entry => entry.parentId === folder.id)) return base;
   return deleteFolder(base, folder.id, now);
 }
 
-/**
- * Removes deleted project IDs from every folder.
- * @param {ProjectFolder[]} folders
- * @param {Set<string>} existingProjectIds
- * @returns {{ folders: ProjectFolder[], changed: boolean }}
- */
-function pruneDeletedProjects(folders, existingProjectIds) {
+/** Removes deleted project IDs from every folder. */
+function pruneDeletedProjects(folders: ProjectFolder[], existingProjectIds: Set<string>): { folders: ProjectFolder[]; changed: boolean } {
   const before = normalizeFolders(folders);
   const after = normalizeFolders(before, existingProjectIds);
   const changed = before.length !== after.length || before.some((folder, index) => folder.projectIds.length !== after[index].projectIds.length);

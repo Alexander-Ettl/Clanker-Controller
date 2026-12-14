@@ -12,7 +12,7 @@ const {
   resolveUiBlockHint,
   buildLocalUiPrompt,
   parseLocalUiDecision,
-} = require('../lib/ui-intent');
+} = require('../lib/ui-intent.ts');
 const skillMatcher = require('../lib/skill-matcher');
 
 const SAMPLE_SKILLS = [

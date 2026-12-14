@@ -6,8 +6,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const secretDrop = require('../lib/secret-drop');
-const { handleSecretDropMessage, handleSecretCtlOp } = require('../lib/secret-drop-host');
+const secretDrop = require('../lib/secret-drop.ts');
+const { handleSecretDropMessage, handleSecretCtlOp } = require('../lib/secret-drop-host.ts');
 const { renderSecretDrop } = require('../lib/secret-drop-panel');
 const clankerSecret = require('../lib/clanker-secret');
 const { CtlSocketServer } = require('../lib/ctl-socket');

@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { planUndo, applyUndo, fileCount, parseNameStatus } = require('../lib/turn-undo.js');
+const { planUndo, applyUndo, fileCount, parseNameStatus } = require('../lib/turn-undo.ts');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const read = (root, name) => fs.readFileSync(path.join(root, name), 'utf8').replace(/\r\n/g, '\n'); // git may check out CRLF on Windows

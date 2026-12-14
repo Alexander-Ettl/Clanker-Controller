@@ -82,7 +82,7 @@ test('ChatWindowManager.deleteChat supports branch-only deletion (re-parenting +
   const { ChatWindowManager } = require('../extension');
   Module._load = originalLoad;
 
-  const { ChatStore } = require('../lib/chat-store');
+  const { ChatStore } = require('../lib/chat-store.ts');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-families-'));
   try {
     const store = new ChatStore(tmp);

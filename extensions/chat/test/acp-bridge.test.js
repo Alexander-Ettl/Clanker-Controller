@@ -500,7 +500,7 @@ test('acp-presets sanitizes entries, registers dynamic providers, and syncs live
     sanitizeAcpAgents,
     syncAcpProviders,
     listAcpAgentsForUi,
-  } = require('../lib/acp-presets.js');
+  } = require('../lib/acp-presets.ts');
   const providers = require('../lib/providers');
   const { CliHub } = require('../lib/cli-tools.js');
   const { MODEL_CATALOG, AVAILABLE_MODELS, setModelCatalog, setFavoriteModels, setEnabledAgents } = require('../lib/model-catalog.js');

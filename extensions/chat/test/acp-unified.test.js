@@ -16,7 +16,7 @@ const {
   sanitizeAcpAgents,
   syncAcpProviders,
   listAcpAgentsForUi,
-} = require('../lib/acp-presets.js');
+} = require('../lib/acp-presets.ts');
 const {
   buildUnifiedProviderCatalog,
   searchUnifiedProviders,
@@ -24,14 +24,14 @@ const {
   detectAcpAuthState,
   buildInstallTerminalCommand,
   getAcpAuthSpec,
-} = require('../lib/provider-catalog.js');
+} = require('../lib/provider-catalog.ts');
 const {
   extractModelsFromAcpResult,
   parseOpenCodeModelsOutput,
   readOpenCodeLocalConfig,
   formatAcpModelEntries,
   discoverAcpAgentModels,
-} = require('../lib/acp-models.js');
+} = require('../lib/acp-models.ts');
 const {
   DEFAULT_UNAVAILABLE_REASON,
   recordAcpUsage,
@@ -41,7 +41,7 @@ const {
   readAllAcpQuotas,
   formatAcpQuotaTooltip,
   formatSessionCost,
-} = require('../lib/acp-quota.js');
+} = require('../lib/acp-quota.ts');
 const { probeAcpAgent } = require('../lib/acp-bridge.js');
 const { RustStreamEngine } = require('../lib/rust-engine.js');
 const { CliHub } = require('../lib/cli-tools.js');

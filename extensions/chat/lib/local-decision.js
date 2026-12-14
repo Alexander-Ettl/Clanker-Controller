@@ -12,7 +12,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { pipeline } = require('node:stream/promises');
-const { matchUiBlocksIntent } = require('./ui-intent.js');
+const { matchUiBlocksIntent } = require('./ui-intent.ts');
 
 const LLAMA_RELEASES_API = 'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=15';
 const DEFAULT_DECISION_MODEL = 'h2o-lightning-4b';

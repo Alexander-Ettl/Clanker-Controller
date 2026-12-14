@@ -20,7 +20,7 @@ const { cleanReview, annotatePdf, reviewPrompt } = require('../lib/pdf-review.js
 const { parseJsonc, loadThemeFile, customizationRules, resolveEditorTheme } = require('../lib/editor-theme.js');
 const { TerminalSessionManager, AgentSession } = require('../lib/pty-session.js');
 const { VERIFIED, PRICES, ALIASES } = require('../lib/api-prices.js');
-const paths = require('../lib/paths.js');
+const paths = require('../lib/paths.ts');
 
 function sendIpc(pipePath, payload) {
   return new Promise((resolve, reject) => {

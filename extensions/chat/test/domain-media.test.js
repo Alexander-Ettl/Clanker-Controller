@@ -510,7 +510,7 @@ test('CAD program orientation library ships 50+ doc-verified 2026 standards with
   assert.equal(cadParsers.detectSourceProgram('SolidCraft', { name: 'box.obj', format: 'OBJ' })?.defaultUpAxis, 'z');
 
   // Local CLI detection helper finds installed binaries without spawning processes
-  const { detectInstalledCadPrograms } = require('../lib/cad-programs.js');
+  const { detectInstalledCadPrograms } = require('../lib/cad-programs.ts');
   const fs = require('node:fs');
   const os = require('node:os');
   const path = require('node:path');

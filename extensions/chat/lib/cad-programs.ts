@@ -1,36 +1,49 @@
-// @ts-check
 'use strict';
 
 // Fast, non-spawning detection of locally installed CAD / 3D / slicer / DCC programs
 // mapped to the canonical orientation catalog in `media/cad-parsers.js`.
 
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { listCadProgramDefaults } = require('../media/cad-parsers.js');
+const fs = require('node:fs') as typeof import('node:fs');
+const os = require('node:os') as typeof import('node:os');
+const path = require('node:path') as typeof import('node:path');
 
-/**
- * @typedef {{
- *   id: string,
- *   bins?: string[],
- *   linuxPaths?: string[],
- *   macApps?: string[],
- *   winDirs?: string[],
- * }} CadProgramProbe
- *
- * @typedef {{
- *   id: string,
- *   label: string,
- *   category: string,
- *   defaultUpAxis: 'x' | 'y' | 'z',
- *   note: string,
- *   installed: boolean,
- *   source?: string,
- * }} DetectedCadProgram
- */
+interface CadProgramDefault {
+  id: string;
+  label: string;
+  category: string;
+  defaultUpAxis: string;
+  note: string;
+}
 
-/** @type {readonly CadProgramProbe[]} */
-const PROBES = Object.freeze([
+const { listCadProgramDefaults } = require('../media/cad-parsers.js') as {
+  listCadProgramDefaults: () => CadProgramDefault[];
+};
+
+interface CadProgramProbe {
+  id: string;
+  bins?: string[];
+  linuxPaths?: string[];
+  macApps?: string[];
+  winDirs?: string[];
+}
+
+interface DetectedCadProgram {
+  id: string;
+  label: string;
+  category: string;
+  defaultUpAxis: 'x' | 'y' | 'z';
+  note: string;
+  installed: boolean;
+  source?: string;
+}
+
+interface DetectCadProgramsOptions {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  homeDir?: string;
+}
+
+const PROBES: readonly CadProgramProbe[] = Object.freeze([
   { id: 'blender', bins: ['blender', 'blender.exe'], linuxPaths: ['/usr/bin/blender', '/usr/local/bin/blender', '/snap/bin/blender'], macApps: ['Blender.app'], winDirs: ['Blender Foundation'] },
   { id: 'solidcraft', bins: ['solidcraft-cli', 'solidcraft', 'solidcraft-cli.exe', 'solidcraft.exe'], macApps: ['SolidCraft.app'], winDirs: ['SolidCraft'] },
   { id: 'bambu-studio', bins: ['bambu-studio', 'BambuStudio', 'bambu-studio.exe'], macApps: ['BambuStudio.app'], winDirs: ['Bambu Studio'] },
@@ -65,18 +78,12 @@ const PROBES = Object.freeze([
   { id: 'lychee-slicer', bins: ['lycheeslicer', 'LycheeSlicer'], macApps: ['LycheeSlicer.app'], winDirs: ['LycheeSlicer'] },
 ]);
 
-/** @param {string} target */
-function exists(target) {
+function exists(target: string): boolean {
   try { return Boolean(target) && fs.existsSync(target); } catch { return false; }
 }
 
-/**
- * Checks whether a binary exists in PATH or common user bin dirs without spawning processes.
- * @param {string[]} bins
- * @param {string[]} searchDirs
- * @returns {string}
- */
-function findBinaryInDirs(bins, searchDirs) {
+/** Checks whether a binary exists in PATH or common user bin dirs without spawning processes. */
+function findBinaryInDirs(bins: string[], searchDirs: string[]): string {
   for (const dir of searchDirs) {
     if (!dir) continue;
     for (const bin of bins) {
@@ -90,15 +97,12 @@ function findBinaryInDirs(bins, searchDirs) {
 /**
  * Detects locally installed CAD / 3D modeling programs matching Clanker's standard catalog.
  * Never spawns subprocesses; uses only fast stat checks against PATH and standard install roots.
- *
- * @param {{ platform?: NodeJS.Platform, env?: NodeJS.ProcessEnv, homeDir?: string }} [opts]
- * @returns {DetectedCadProgram[]}
  */
 function detectInstalledCadPrograms({
   platform = process.platform,
   env = process.env,
   homeDir = os.homedir(),
-} = {}) {
+}: DetectCadProgramsOptions = {}): DetectedCadProgram[] {
   const catalog = new Map(listCadProgramDefaults().map((entry) => [entry.id, entry]));
   const pathSep = platform === 'win32' ? ';' : ':';
   const pathDirs = String(env.PATH || '').split(pathSep).filter(Boolean);
@@ -108,14 +112,13 @@ function detectInstalledCadPrograms({
   const searchDirs = [...new Set([...pathDirs, ...extraDirs])];
 
   const winRoots = platform === 'win32'
-    ? [...new Set([env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Programs')].filter(Boolean))]
+    ? [...new Set([env.ProgramFiles, env['ProgramFiles(x86)'], env.LOCALAPPDATA && path.join(env.LOCALAPPDATA, 'Programs')].filter((v): v is string => Boolean(v)))]
     : [];
   const macRoots = platform === 'darwin'
     ? ['/Applications', path.join(homeDir, 'Applications')]
     : [];
 
-  /** @type {DetectedCadProgram[]} */
-  const detected = [];
+  const detected: DetectedCadProgram[] = [];
   for (const probe of PROBES) {
     const info = catalog.get(probe.id);
     if (!info) continue;
@@ -152,7 +155,7 @@ function detectInstalledCadPrograms({
         id: info.id,
         label: info.label,
         category: info.category,
-        defaultUpAxis: /** @type {'x'|'y'|'z'} */ (info.defaultUpAxis),
+        defaultUpAxis: info.defaultUpAxis as 'x' | 'y' | 'z',
         note: info.note,
         installed: true,
         source: found,

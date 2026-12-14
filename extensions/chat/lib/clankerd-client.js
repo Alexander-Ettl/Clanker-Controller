@@ -14,7 +14,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { resolveShim } = require('./binary-locator.js');
-const { coreTargetDirs } = require('./paths.js');
+const { coreTargetDirs } = require('./paths.ts');
 const {
   AcpHostCapabilities,
   ERR_METHOD_NOT_FOUND,

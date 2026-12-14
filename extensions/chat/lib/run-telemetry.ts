@@ -1,4 +1,3 @@
-// @ts-check
 'use strict';
 
 /**
@@ -12,71 +11,76 @@
 /** Turns at or above this elapsed duration surface compact telemetry inline by default. */
 const LONG_RUN_THRESHOLD_MS = 15_000;
 
-/**
- * @typedef {'completed' | 'interrupted' | 'quota_limit' | 'timeout' | 'max_turns' | 'error'} StopReason
- *
- * @typedef {{
- *   reason: StopReason,
- *   label: string,
- *   abnormal: boolean,
- * }} NormalizedStopReason
- *
- * @typedef {{
- *   input: number,
- *   output: number,
- *   cacheRead: number,
- *   cacheWrite: number,
- *   total: number,
- * }} PerRunTokens
- *
- * @typedef {{
- *   attributable: boolean,
- *   tokens: PerRunTokens | null,
- *   costUsd: number | null,
- * }} PerRunConsumption
- *
- * @typedef {{
- *   windowLabel: string | null,
- *   remainingPercent: number | null,
- *   resetsAt: number | null,
- * }} AccountQuotaSecondary
- *
- * @typedef {{
- *   scope: 'account-wide',
- *   provider: string | null,
- *   accountLabel: string | null,
- *   windowLabel: string | null,
- *   remainingPercent: number | null,
- *   resetsAt: number | null,
- *   unlimited: boolean,
- *   unavailable: boolean,
- *   exhausted: boolean,
- *   unavailableReason: string | null,
- *   concurrentRuns: number,
- *   sharedWithConcurrent: boolean,
- *   secondary: AccountQuotaSecondary | null,
- * }} AccountQuotaTelemetry
- *
- * @typedef {{
- *   v: 1,
- *   startedAt: number | null,
- *   endedAt: number | null,
- *   elapsedMs: number | null,
- *   agent: string | null,
- *   model: string | null,
- *   modelLabel: string | null,
- *   accountId: string | null,
- *   accountLabel: string | null,
- *   stopReason: StopReason,
- *   stopLabel: string,
- *   stopDetail: string | null,
- *   perRun: PerRunConsumption,
- *   accountQuota: AccountQuotaTelemetry | null,
- * }} RunTelemetry
- */
+type StopReason = 'completed' | 'interrupted' | 'quota_limit' | 'timeout' | 'max_turns' | 'error';
 
-/** @type {Readonly<Record<StopReason, string>>} */
-const STOP_REASON_LABELS = Object.freeze({
+interface NormalizedStopReason {
+  reason: StopReason;
+  label: string;
+  abnormal: boolean;
+}
+
+interface PerRunTokens {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  total: number;
+}
+
+interface PerRunConsumption {
+  attributable: boolean;
+  tokens: PerRunTokens | null;
+  costUsd: number | null;
+}
+
+interface AccountQuotaSecondary {
+  windowLabel: string | null;
+  remainingPercent: number | null;
+  resetsAt: number | null;
+}
+
+interface AccountQuotaTelemetry {
+  scope: 'account-wide';
+  provider: string | null;
+  accountLabel: string | null;
+  windowLabel: string | null;
+  remainingPercent: number | null;
+  resetsAt: number | null;
+  unlimited: boolean;
+  unavailable: boolean;
+  exhausted: boolean;
+  unavailableReason: string | null;
+  concurrentRuns: number;
+  sharedWithConcurrent: boolean;
+  secondary: AccountQuotaSecondary | null;
+}
+
+interface RunTelemetry {
+  v: 1;
+  startedAt: number | null;
+  endedAt: number | null;
+  elapsedMs: number | null;
+  agent: string | null;
+  model: string | null;
+  modelLabel: string | null;
+  accountId: string | null;
+  accountLabel: string | null;
+  stopReason: StopReason;
+  stopLabel: string;
+  stopDetail: string | null;
+  perRun: PerRunConsumption;
+  accountQuota: AccountQuotaTelemetry | null;
+}
+
+interface FormatTimeOptions {
+  now?: number;
+  resetStyle?: 'relative' | 'clock';
+  locale?: string;
+  hourCycle?: 'h11' | 'h12' | 'h23' | 'h24';
+  timeZone?: string;
+}
+
+const STOP_REASON_LABELS: Readonly<Record<StopReason, string>> = Object.freeze({
   completed: 'Completed',
   interrupted: 'Stopped by user',
   quota_limit: 'Quota limit reached',
@@ -85,8 +89,7 @@ const STOP_REASON_LABELS = Object.freeze({
   error: 'Failed',
 });
 
-/** @type {Readonly<Record<StopReason, string>>} */
-const STOP_REASON_COMPACT_LABELS = Object.freeze({
+const STOP_REASON_COMPACT_LABELS: Readonly<Record<StopReason, string>> = Object.freeze({
   completed: '',
   interrupted: 'Stopped by user',
   quota_limit: 'Stopped (Quota limit)',
@@ -95,33 +98,21 @@ const STOP_REASON_COMPACT_LABELS = Object.freeze({
   error: 'Failed',
 });
 
-/**
- * @param {unknown} value
- * @returns {string | null}
- */
-function cleanString(value) {
+function cleanString(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   return trimmed ? trimmed : null;
 }
 
-/**
- * @param {unknown} value
- * @returns {string | null}
- */
-function cleanDetail(value) {
+function cleanDetail(value: unknown): string | null {
   if (typeof value !== 'string') return null;
   const normalized = value.replace(/\s+/g, ' ').trim();
   if (!normalized) return null;
   return normalized.length > 240 ? `${normalized.slice(0, 239)}…` : normalized;
 }
 
-/**
- * Normalizes epoch ms, Unix seconds, Date, or ISO timestamp to epoch ms.
- * @param {unknown} value
- * @returns {number | null}
- */
-function toEpochMs(value) {
+/** Normalizes epoch ms, Unix seconds, Date, or ISO timestamp to epoch ms. */
+function toEpochMs(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null;
   if (value instanceof Date) {
     const ms = value.getTime();
@@ -142,36 +133,28 @@ function toEpochMs(value) {
   return null;
 }
 
-/**
- * @param {unknown} value
- * @returns {number}
- */
-function nonNegNum(value) {
+function nonNegNum(value: unknown): number {
   const n = typeof value === 'number' ? value : Number(value);
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-/**
- * Canonicalizes turn stop signals into one canonical code and human label.
- *
- * @param {{
- *   interrupted?: boolean,
- *   error?: unknown,
- *   quotaLimited?: boolean,
- *   timedOut?: boolean,
- *   maxTurns?: boolean,
- *   stopReason?: string | null,
- * } | string | null | undefined} [input]
- * @returns {NormalizedStopReason}
- */
-function normalizeStopReason(input) {
+/** Canonicalizes turn stop signals into one canonical code and human label. */
+function normalizeStopReason(
+  input?: {
+    interrupted?: boolean;
+    error?: unknown;
+    quotaLimited?: boolean;
+    timedOut?: boolean;
+    maxTurns?: boolean;
+    stopReason?: string | null;
+  } | string | null,
+): NormalizedStopReason {
   const opts = typeof input === 'string'
     ? { stopReason: input }
     : (input && typeof input === 'object' ? input : {});
   const raw = String(opts.stopReason || '').trim().toLowerCase().replace(/[\s-]+/g, '_');
 
-  /** @type {StopReason} */
-  let reason = 'completed';
+  let reason: StopReason = 'completed';
   if (
     opts.quotaLimited === true
     || /^(?:quota_?limit|quota_?reached|quota_?exhausted|rate_?limit|limit_?reached|usage_?limit|api_?cap|cap_?stop|cap_?blocked|resource_exhausted)$/.test(raw)
@@ -209,13 +192,9 @@ function normalizeStopReason(input) {
 /**
  * Extracts directly measured per-run consumption. Never guesses from account quota deltas
  * or estimated counts.
- *
- * @param {{ tokenUsage?: unknown, costUsd?: unknown }} [input]
- * @returns {PerRunConsumption}
  */
-function normalizePerRunConsumption({ tokenUsage = null, costUsd = null } = {}) {
-  /** @type {PerRunTokens | null} */
-  let tokens = null;
+function normalizePerRunConsumption({ tokenUsage = null, costUsd = null }: { tokenUsage?: unknown; costUsd?: unknown } = {}): PerRunConsumption {
+  let tokens: PerRunTokens | null = null;
 
   if (typeof tokenUsage === 'number' && Number.isFinite(tokenUsage) && tokenUsage > 0) {
     tokens = {
@@ -226,7 +205,7 @@ function normalizePerRunConsumption({ tokenUsage = null, costUsd = null } = {}) 
       total: Math.round(tokenUsage),
     };
   } else if (tokenUsage && typeof tokenUsage === 'object') {
-    const u = /** @type {Record<string, unknown>} */ (tokenUsage);
+    const u = tokenUsage as Record<string, unknown>;
     const unattributable = u.estimated === true
       || u.inferred === true
       || u.fromAccountDelta === true
@@ -256,16 +235,13 @@ function normalizePerRunConsumption({ tokenUsage = null, costUsd = null } = {}) 
   };
 }
 
-/**
- * Shapes a provider-reported quota reading into an explicit `account-wide` telemetry block.
- *
- * @param {unknown} quotaSnapshot
- * @param {{ agent?: string | null, accountLabel?: string | null, activeConcurrentRuns?: number | null }} [opts]
- * @returns {AccountQuotaTelemetry | null}
- */
-function normalizeAccountQuota(quotaSnapshot, { agent = null, accountLabel = null, activeConcurrentRuns = 1 } = {}) {
+/** Shapes a provider-reported quota reading into an explicit `account-wide` telemetry block. */
+function normalizeAccountQuota(
+  quotaSnapshot: unknown,
+  { agent = null, accountLabel = null, activeConcurrentRuns = 1 }: { agent?: string | null; accountLabel?: string | null; activeConcurrentRuns?: number | null } = {},
+): AccountQuotaTelemetry | null {
   if (!quotaSnapshot || typeof quotaSnapshot !== 'object') return null;
-  const q = /** @type {Record<string, unknown>} */ (quotaSnapshot);
+  const q = quotaSnapshot as Record<string, unknown>;
 
   const rawConcurrent = Number(activeConcurrentRuns);
   const concurrentRuns = Number.isFinite(rawConcurrent) && rawConcurrent >= 1 ? Math.floor(rawConcurrent) : 1;
@@ -329,10 +305,9 @@ function normalizeAccountQuota(quotaSnapshot, { agent = null, accountLabel = nul
     : null;
   const exhausted = remainingPercent === 0 && q.assumedReset !== true;
 
-  /** @type {AccountQuotaSecondary | null} */
-  let secondary = null;
+  let secondary: AccountQuotaSecondary | null = null;
   if (q.secondary && typeof q.secondary === 'object') {
-    const sec = /** @type {Record<string, unknown>} */ (q.secondary);
+    const sec = q.secondary as Record<string, unknown>;
     const secRem = typeof sec.remainingPercent === 'number' && Number.isFinite(sec.remainingPercent)
       ? sec.remainingPercent
       : (typeof sec.remaining === 'number' && Number.isFinite(sec.remaining) ? sec.remaining : null);
@@ -363,39 +338,34 @@ function normalizeAccountQuota(quotaSnapshot, { agent = null, accountLabel = nul
   };
 }
 
-/**
- * Builds a persisted, serializable per-run telemetry snapshot for a finished turn.
- *
- * @param {{
- *   startedAt?: number | string | Date | null,
- *   endedAt?: number | string | Date | null,
- *   elapsedMs?: number | null,
- *   agent?: string | null,
- *   model?: string | null,
- *   modelLabel?: string | null,
- *   accountId?: string | null,
- *   accountLabel?: string | null,
- *   stopReason?: string | null,
- *   stopDetail?: string | null,
- *   interrupted?: boolean,
- *   error?: unknown,
- *   quotaLimited?: boolean,
- *   timedOut?: boolean,
- *   maxTurns?: boolean,
- *   tokenUsage?: unknown,
- *   costUsd?: number | null,
- *   quotaSnapshot?: unknown,
- *   activeConcurrentRuns?: number | null,
- *   now?: number,
- * }} [input]
- * @returns {RunTelemetry}
- */
-function buildRunTelemetry(input = {}) {
+/** Builds a persisted, serializable per-run telemetry snapshot for a finished turn. */
+function buildRunTelemetry(input: {
+  startedAt?: number | string | Date | null;
+  endedAt?: number | string | Date | null;
+  elapsedMs?: number | null;
+  agent?: string | null;
+  model?: string | null;
+  modelLabel?: string | null;
+  accountId?: string | null;
+  accountLabel?: string | null;
+  stopReason?: string | null;
+  stopDetail?: string | null;
+  interrupted?: boolean;
+  error?: unknown;
+  quotaLimited?: boolean;
+  timedOut?: boolean;
+  maxTurns?: boolean;
+  tokenUsage?: unknown;
+  costUsd?: number | null;
+  quotaSnapshot?: unknown;
+  activeConcurrentRuns?: number | null;
+  now?: number;
+} = {}): RunTelemetry {
   const startedAt = toEpochMs(input.startedAt);
   const endedAt = toEpochMs(input.endedAt)
     ?? (startedAt !== null ? (typeof input.now === 'number' && Number.isFinite(input.now) ? Math.round(input.now) : Date.now()) : null);
 
-  let elapsedMs = null;
+  let elapsedMs: number | null = null;
   if (typeof input.elapsedMs === 'number' && Number.isFinite(input.elapsedMs) && input.elapsedMs >= 0) {
     elapsedMs = Math.round(input.elapsedMs);
   } else if (startedAt !== null && endedAt !== null) {
@@ -449,11 +419,8 @@ function buildRunTelemetry(input = {}) {
 /**
  * True when telemetry should be rendered inline by default (long runs or abnormal stops);
  * short routine turns remain accessible via hover/expand details.
- *
- * @param {Partial<RunTelemetry> | null | undefined} telemetry
- * @returns {boolean}
  */
-function shouldShowRunTelemetryInline(telemetry) {
+function shouldShowRunTelemetryInline(telemetry: Partial<RunTelemetry> | null | undefined): boolean {
   if (!telemetry || typeof telemetry !== 'object') return false;
   if (telemetry.stopReason && telemetry.stopReason !== 'completed') return true;
   if (typeof telemetry.elapsedMs === 'number' && Number.isFinite(telemetry.elapsedMs) && telemetry.elapsedMs >= LONG_RUN_THRESHOLD_MS) {
@@ -462,11 +429,7 @@ function shouldShowRunTelemetryInline(telemetry) {
   return false;
 }
 
-/**
- * @param {number | null | undefined} elapsedMs
- * @returns {string}
- */
-function formatElapsedMs(elapsedMs) {
+function formatElapsedMs(elapsedMs: number | null | undefined): string {
   if (typeof elapsedMs !== 'number' || !Number.isFinite(elapsedMs) || elapsedMs < 0) return '';
   if (elapsedMs === 0) return '0s';
   if (elapsedMs < 1000) return '<1s';
@@ -481,11 +444,7 @@ function formatElapsedMs(elapsedMs) {
   return `${minutes}m ${String(seconds).padStart(2, '0')}s`;
 }
 
-/**
- * @param {number | null | undefined} total
- * @returns {string}
- */
-function formatTokenCount(total) {
+function formatTokenCount(total: number | null | undefined): string {
   if (typeof total !== 'number' || !Number.isFinite(total) || total <= 0) return '';
   if (total >= 1_000_000) {
     const val = (total / 1_000_000).toFixed(1).replace(/\.0$/, '');
@@ -498,22 +457,13 @@ function formatTokenCount(total) {
   return `${Math.round(total)} tok`;
 }
 
-/**
- * @param {number | null | undefined} costUsd
- * @returns {string}
- */
-function formatUsd(costUsd) {
+function formatUsd(costUsd: number | null | undefined): string {
   if (typeof costUsd !== 'number' || !Number.isFinite(costUsd) || costUsd <= 0) return '';
   if (costUsd < 0.01) return '<$0.01';
   return `$${costUsd.toFixed(2)}`;
 }
 
-/**
- * @param {number | null | undefined} resetsAtMs
- * @param {{ now?: number, resetStyle?: 'relative' | 'clock', locale?: string, hourCycle?: 'h11' | 'h12' | 'h23' | 'h24', timeZone?: string }} [options]
- * @returns {string}
- */
-function formatResetTime(resetsAtMs, options = {}) {
+function formatResetTime(resetsAtMs: number | null | undefined, options: FormatTimeOptions = {}): string {
   if (typeof resetsAtMs !== 'number' || !Number.isFinite(resetsAtMs) || resetsAtMs <= 0) return '';
   const nowMs = typeof options.now === 'number' && Number.isFinite(options.now) ? options.now : Date.now();
   const diffMs = resetsAtMs - nowMs;
@@ -546,14 +496,8 @@ function formatResetTime(resetsAtMs, options = {}) {
   return remHours > 0 ? `resets in ${days}d ${remHours}h` : `resets in ${days}d`;
 }
 
-/**
- * Formats the account-wide quota segment with explicit `Account-wide` prefix and concurrency note.
- *
- * @param {AccountQuotaTelemetry | null | undefined} accountQuota
- * @param {{ now?: number, resetStyle?: 'relative' | 'clock', locale?: string, hourCycle?: 'h11' | 'h12' | 'h23' | 'h24', timeZone?: string }} [options]
- * @returns {string}
- */
-function formatAccountQuotaCompact(accountQuota, options = {}) {
+/** Formats the account-wide quota segment with explicit `Account-wide` prefix and concurrency note. */
+function formatAccountQuotaCompact(accountQuota: AccountQuotaTelemetry | null | undefined, options: FormatTimeOptions = {}): string {
   if (!accountQuota || typeof accountQuota !== 'object') return '';
   const prefix = accountQuota.sharedWithConcurrent
     ? `Account-wide (${accountQuota.concurrentRuns} concurrent runs)`
@@ -562,8 +506,7 @@ function formatAccountQuotaCompact(accountQuota, options = {}) {
   if (accountQuota.unlimited) return `${prefix}: Unlimited`;
   if (accountQuota.unavailable) return `${prefix}: Quota unavailable`;
 
-  /** @type {string[]} */
-  const statusParts = [];
+  const statusParts: string[] = [];
   if (typeof accountQuota.remainingPercent === 'number' && Number.isFinite(accountQuota.remainingPercent)) {
     statusParts.push(`${accountQuota.remainingPercent}% left`);
   }
@@ -578,17 +521,10 @@ function formatAccountQuotaCompact(accountQuota, options = {}) {
   return `${prefix}: ${statusParts.join(', ')}`;
 }
 
-/**
- * Crisp single-line summary for a finished run.
- *
- * @param {Partial<RunTelemetry> | null | undefined} telemetry
- * @param {{ now?: number, resetStyle?: 'relative' | 'clock', locale?: string, hourCycle?: 'h11' | 'h12' | 'h23' | 'h24', timeZone?: string }} [options]
- * @returns {string}
- */
-function formatRunTelemetryCompact(telemetry, options = {}) {
+/** Crisp single-line summary for a finished run. */
+function formatRunTelemetryCompact(telemetry: Partial<RunTelemetry> | null | undefined, options: FormatTimeOptions = {}): string {
   if (!telemetry || typeof telemetry !== 'object') return '';
-  /** @type {string[]} */
-  const parts = [];
+  const parts: string[] = [];
 
   if (telemetry.stopReason && telemetry.stopReason !== 'completed') {
     const compactStop = STOP_REASON_COMPACT_LABELS[telemetry.stopReason] || telemetry.stopLabel || telemetry.stopReason;
@@ -620,15 +556,13 @@ function formatRunTelemetryCompact(telemetry, options = {}) {
 /**
  * Multi-line breakdown for hover tooltips and expandable details panels.
  * Explicitly separates per-run measurements from shared account-wide quota readings.
- *
- * @param {Partial<RunTelemetry> | null | undefined} telemetry
- * @param {{ now?: number, locale?: string, hourCycle?: 'h11' | 'h12' | 'h23' | 'h24', timeZone?: string }} [options]
- * @returns {string}
  */
-function formatRunTelemetryDetails(telemetry, options = {}) {
+function formatRunTelemetryDetails(
+  telemetry: Partial<RunTelemetry> | null | undefined,
+  options: Omit<FormatTimeOptions, 'resetStyle'> = {},
+): string {
   if (!telemetry || typeof telemetry !== 'object') return '';
-  /** @type {string[]} */
-  const lines = [];
+  const lines: string[] = [];
 
   const statusLabel = telemetry.stopLabel || (telemetry.stopReason ? STOP_REASON_LABELS[telemetry.stopReason] : 'Completed');
   lines.push(`Status: ${statusLabel}${telemetry.stopDetail ? ` — ${telemetry.stopDetail}` : ''}`);
@@ -644,12 +578,10 @@ function formatRunTelemetryDetails(telemetry, options = {}) {
   }
 
   if (telemetry.perRun?.attributable) {
-    /** @type {string[]} */
-    const runParts = [];
+    const runParts: string[] = [];
     const t = telemetry.perRun.tokens;
     if (t && t.total > 0) {
-      /** @type {string[]} */
-      const breakdown = [];
+      const breakdown: string[] = [];
       if (t.input > 0) breakdown.push(`in ${formatTokenCount(t.input).replace(/ tok$/, '')}`);
       if (t.output > 0) breakdown.push(`out ${formatTokenCount(t.output).replace(/ tok$/, '')}`);
       if (t.cacheRead > 0) breakdown.push(`cache ${formatTokenCount(t.cacheRead).replace(/ tok$/, '')}`);

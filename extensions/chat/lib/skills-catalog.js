@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { extensionRoot } = require('./paths');
+const { extensionRoot } = require('./paths.ts');
 
 const ALL_PROVIDERS = ['claude', 'codex', 'gemini', 'copilot', 'grok'];
 const PROVIDER_LABELS = {

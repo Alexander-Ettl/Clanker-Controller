@@ -8,7 +8,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { planUndo } = require('./turn-undo.js');
+const { planUndo } = require('./turn-undo.ts');
 
 const git = (args, cwd) => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 20000, maxBuffer: 64 * 1024 * 1024, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
 const MAX_FILES = 200; // the list under a reply; the count still covers every file

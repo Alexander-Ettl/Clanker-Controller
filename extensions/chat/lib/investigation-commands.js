@@ -10,7 +10,7 @@ const { parseAntigravityQuota } = require('./quota-sources');
 const { locate } = require('./binary-locator');
 const { ROLES, ROLE_NAMES, ROLE_HINTS, resolveRole, describeAuto, choicesFor } = require('./loop-roles');
 const { git, run } = require('./loop-exec');
-const { visorDir } = require('./paths');
+const { visorDir } = require('./paths.ts');
 
 const usable = (quota, reserve) => Boolean(quota) && [quota, quota.secondary].filter(Boolean).every(window => Number.isFinite(window.remaining) && window.remaining >= reserve);
 const RETRY_MS = 3000, RETRY_FOR_MS = 3 * 60000;

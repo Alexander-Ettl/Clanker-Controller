@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const grokProvider = require('../lib/providers/grok.js');
-const { ACP_CATALOG, ACP_BRAND_ICONS, resolveAcpIcon } = require('../lib/acp-catalog.js');
+const { ACP_CATALOG, ACP_BRAND_ICONS, resolveAcpIcon } = require('../lib/acp-catalog.ts');
 const {
   parseGrokUsageJson,
   parseGrokUsageText,
@@ -16,7 +16,7 @@ const {
   fetchGrokUsage,
   readGrokUsage,
   resetGrokUsageCache,
-} = require('../lib/grok-usage.js');
+} = require('../lib/grok-usage.ts');
 const { getQuotas } = require('../lib/quota-sources.js');
 const { shapeQuotas } = require('../lib/quota-bridge.js');
 const { readAccountUsage, SUPPORTED } = require('../lib/account-usage.js');
