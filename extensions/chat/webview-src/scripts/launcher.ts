@@ -82,7 +82,7 @@
   // The rail lives in the chat's own webview. New chat, Manage chats and the Scheduled timer pill are the chat's own
   // buttons (main.js finds them by id); Settings, and the "+N" chip below, open their popup with the same window
   // message the host used to send.
-  const openInChat = (type, extra) => window.postMessage({ type, ...extra }, '*');
+  const openInChat = (type: string, extra?: Record<string, any>) => window.postMessage({ type, ...extra }, '*');
   document.getElementById('settingsBtn').addEventListener('click', () => openInChat('openSettings'));
   // Pop out: a new, empty chat in an editor tab beside this one (no rail there, the same chat window otherwise), for
   // working on several chats at once. Never a second view of this chat.
@@ -120,8 +120,8 @@
   // Pending, running and completed updates share the same rows and pill.
   // No CLI reports its progress, so the bar is paced on how long that CLI's last update took (the host's estimate).
   const RESULT_HOLD_MS = 7000;
-  const updateRows = new Map();
-  let updateDue = new Map(), updateHold = null, updateTick = null, manualUpdate = false;
+  const updateRows = new Map<string, ClankerUpdateEntry>();
+  let updateDue = new Map<string, Omit<ClankerUpdateEntry, 'state'>>(), updateHold: ReturnType<typeof setTimeout> | null = null, updateTick: ReturnType<typeof setInterval> | null = null, manualUpdate = false;
   const statusLine = updatesBtn.querySelector('.upd-status');
   const rowsBox = updatesBtn.querySelector('.upd-rows');
   updatesBtn.addEventListener('click', () => {
@@ -178,7 +178,7 @@
     updatesBtn.classList.toggle('is-done', state === 'done');
     updatesBtn.classList.toggle('is-failed', state === 'failed');
     updatesBtn.classList.toggle('is-single', entries.length === 1);
-    updatesBtn.style.setProperty('--rows', entries.length);
+    updatesBtn.style.setProperty('--rows', String(entries.length));
     const noun = running.some(entry => entry.app) ? 'update' : 'CLI';
     statusLine.textContent = state === 'updating' ? `Updating ${running.length} ${noun}${running.length === 1 ? '' : 's'}…`
       : state === 'failed' ? (done.length ? 'Update finished with errors' : 'Update failed') : state === 'done' ? 'Update is done' : '';
@@ -224,17 +224,20 @@
     }, reduced ? 0 : 600);
   }
 
-  function updatesStatus({ updating = {}, notes = {}, versions = {}, updates = [], apps = {}, appUpdating = {}, appNotes = {}, bundled = [] }) {
-    const details = (agent, info, app = false) => ({ agent, app, name: app && info?.name || names[agent] || agent, from: info?.version, to: info?.latest });
-    updateDue = new Map(updates.flatMap(agent => [
-      ...(versions[agent]?.outdated && !bundled.includes(agent) ? [[agent, details(agent, versions[agent])]] : []),
-      ...(apps[agent]?.outdated ? [[`app:${agent}`, details(agent, apps[agent], true)]] : []),
-    ]));
+  function updatesStatus({ updating = {}, notes = {}, versions = {}, updates = [], apps = {}, appUpdating = {}, appNotes = {}, bundled = [] }: Record<string, any>) {
+    const details = (agent: string, info: any, app = false) => ({ agent, app, name: app && info?.name || names[agent] || agent, from: info?.version, to: info?.latest });
+    const dueEntries: Array<[string, Omit<ClankerUpdateEntry, 'state'>]> = [];
+    for (const agent of updates) {
+      if (versions[agent]?.outdated && !bundled.includes(agent)) dueEntries.push([agent, details(agent, versions[agent])]);
+      if (apps[agent]?.outdated) dueEntries.push([`app:${agent}`, details(agent, apps[agent], true)]);
+    }
+    updateDue = new Map(dueEntries);
     syncPendingUpdates();
-    const active = new Map([
-      ...Object.entries(updating).map(([agent, info]) => [agent, { ...details(agent, versions[agent]), ...info }]),
-      ...Object.entries(appUpdating).map(([agent, info]) => [`app:${agent}`, { ...details(agent, apps[agent], true), ...info }]),
-    ]);
+    const activeEntries: Array<[string, Partial<ClankerUpdateEntry> & { agent: string; name: string }]> = [
+      ...Object.entries<any>(updating).map(([agent, info]): [string, any] => [agent, { ...details(agent, versions[agent]), ...info }]),
+      ...Object.entries<any>(appUpdating).map(([agent, info]): [string, any] => [`app:${agent}`, { ...details(agent, apps[agent], true), ...info }]),
+    ];
+    const active = new Map(activeEntries);
     if (active.size) {
       clearTimeout(updateHold);
       updatesBtn.classList.remove('is-collapsing', 'is-exiting');
@@ -305,7 +308,7 @@
   const ringCircles = (r) => `<circle class="ring-track" cx="18" cy="18" r="${r}"/><circle class="ring-fill" cx="18" cy="18" r="${r}" pathLength="100"/>`;
   const pctOf = (window) => (typeof window?.remaining === 'number' ? Math.max(0, Math.min(100, Math.round(window.remaining))) : null);
   const isWeekly = (win) => win?.windowMinutes === 10080;
-  const blockingWeek = (first, second) => first && !isWeekly(first)
+  const blockingWeek = (first?: ClankerQuotaWindow | null, second?: ClankerQuotaWindow | null) => first && !isWeekly(first)
     && isWeekly(second) && second.remaining === 0 && !second.stale && !second.assumedReset ? second : null;
 
   // Split mode: the Gemini circle is cut into one arc per quota pool, each with its own percentage and reset underneath.
@@ -339,8 +342,8 @@
     return d ? `${d}d${h ? `${h}h` : ''}` : h ? `${h}h${m ? `${m}m` : ''}` : `${m}m`;
   }
 
-  function modelCard(agent, quota, extras, connection) {
-    const card = document.createElement('div');
+  function modelCard(agent: string, quota: ClankerQuotaWindow | null | undefined, extras: any, connection: ClankerProviderConnection | null | undefined): ClankerModelCardElement {
+    const card: ClankerModelCardElement = document.createElement('div');
     card.className = `model-card model-card-${agent}`;
     card.dataset.agent = agent;
     // Hovering the ring grows .ring-pill leftward out of it: both windows as bars with the exact % and reset (launcher.css).
@@ -351,12 +354,12 @@
       card.querySelector('.ring-rows').insertAdjacentHTML('afterend', `<span class="ring-rows ring-rows-claude-gpt"><span class="ring-group-name">Claude and GPT models</span>${pillRow('5h')}${pillRow('7d')}</span><span class="ring-rows ring-rows-argon"><span class="ring-group-name">Gemini 4 Argon</span>${pillRow('7d')}</span>`);
     }
     if (agent === 'copilot') { // one monthly allowance, not a 5h window and a week
-      const rows = card.querySelectorAll('.ring-row');
+      const rows = card.querySelectorAll<HTMLElement>('.ring-row');
       rows[0].querySelector('.ring-row-name').textContent = 'Month';
       rows[1].hidden = true;
     }
     card.querySelector('.ring-fault-btn').addEventListener('click', () => card._fault && vscode.postMessage({ type: card._fault.action, agent }));
-    const ring = card.querySelector('.ring');
+    const ring = card.querySelector<HTMLElement>('.ring');
     const fitPeek = () => {
       const room = ring.getBoundingClientRect().right - 8;
       ring.style.setProperty('--ring-room', `${room}px`);
@@ -368,9 +371,9 @@
   }
 
   // Draws the arcs (reusing the same nodes, so a change sweeps) and the label under each: its percentage, and when it resets.
-  function drawSegments(card, segments) {
+  function drawSegments(card: HTMLElement, segments: Array<{ id: string; label: string; windows: ClankerQuotaWindow[]; win?: ClankerQuotaWindow }>) {
     const { RINGS, layout, arcPath } = window.ringSegments;
-    const arcs = [...card.querySelectorAll('.ring-split path')];
+    const arcs = [...card.querySelectorAll<SVGPathElement>('.ring-split path')];
     for (let slot = 0; slot < SEGMENT_SLOTS; slot++) {
       const pool = segments[slot];
       // Two windows: 5h outside, week inside. One window: a single thick arc. None (no live quota): two empty tracks.
@@ -386,15 +389,15 @@
         if (track.getAttribute('d') !== d) { track.setAttribute('d', d); fill.setAttribute('d', d); }
         track.classList.toggle('is-thick', spec === RINGS.thick);
         fill.classList.toggle('is-thick', spec === RINGS.thick);
-        const pct = i === 0 && blockingWeek(...windows) ? 0 : pctOf(windows[i]);
-        fill.style.setProperty('--pct', pct ?? 0);
+        const pct = i === 0 && blockingWeek(windows[0], windows[1]) ? 0 : pctOf(windows[i]);
+        fill.style.setProperty('--pct', String(pct ?? 0));
         fill.style.visibility = pct > 0 ? 'visible' : 'hidden';
         fill.classList.toggle('is-low', pct !== null && pct <= 20);
       }
     }
-    const labels = card.querySelector('.model-card-split');
+    const labels = card.querySelector<HTMLElement>('.model-card-split');
     labels.classList.toggle('is-crowded', segments.length > 2); // three or four labels drop the % sign to fit the rail
-    if ([...labels.children].map((el) => el.dataset.pool).join() !== segments.map((pool) => pool.id).join()) {
+    if ([...labels.children].map((el) => (el as HTMLElement).dataset.pool).join() !== segments.map((pool) => pool.id).join()) {
       labels.replaceChildren(...segments.map((pool) => {
         const col = document.createElement('span');
         col.className = 'split-col';
@@ -404,8 +407,8 @@
       }));
     }
     segments.forEach((pool, i) => {
-      const col = labels.children[i];
-      const blocked = blockingWeek(...pool.windows);
+      const col = labels.children[i] as HTMLElement;
+      const blocked = blockingWeek(pool.windows[0], pool.windows[1]);
       const pct = blocked ? 0 : pctOf(pool.win);
       col.classList.toggle('is-low', pct !== null && pct <= 20);
       col.querySelector('.split-pct').textContent = pct === null ? '—' : String(pct);
@@ -417,7 +420,7 @@
   // What the Gemini circle draws: 'split' (default, one arc per pool), or one pool: 'argon', 'gemini' or 'claude-gpt' (aiChatPanel.antigravityRing).
   let ringSource = window.ANTIGRAVITY_RING || 'split';
 
-  function updateModelCard(card, quota, extras, connection) {
+  function updateModelCard(card: ClankerModelCardElement, quota: ClankerQuotaWindow | null | undefined, extras: any, connection: ClankerProviderConnection | null | undefined): ClankerModelCardElement {
     const agent = card.dataset.agent;
     const gemini = agent === 'gemini';
     // The circle is the quota's two windows (5h outside, week inside). Antigravity has three pools, so Settings picks which one
@@ -439,7 +442,7 @@
         segments = pools.filter((pool) => pool.win);
         if (!segments.length) segments = pools.slice(0, 1);
         first = window.ringSegments.binding(...segments.map(({ windows }) =>
-          blockingWeek(...windows) || window.ringSegments.binding(...windows))) || quota;
+          blockingWeek(windows[0], windows[1]) || window.ringSegments.binding(...windows))) || quota;
         second = null;
         single = false;
       } else if (ringSource === 'argon' && argonWeek) { first = week7d(argonWeek); second = null; single = true; }
@@ -454,15 +457,15 @@
     const five = blocked ? 0 : reported;
     const wait = blocked || first;
     const week = pctOf(second);
-    const circles = card.querySelectorAll('.ring-fill');
+    const circles = card.querySelectorAll<SVGElement>('.ring-fill');
     card.classList.toggle('ring-single', single);
-    card.querySelectorAll('.ring > svg > circle').forEach((circle, i) => {
+    card.querySelectorAll<SVGElement>('.ring > svg > circle').forEach((circle, i) => {
       if (i < 2) circle.style.display = single ? 'none' : '';
-      else circle.setAttribute('r', single ? 15 : 10);
+      else circle.setAttribute('r', single ? '15' : '10');
     });
     (single ? [null, five] : [five, week]).forEach((pct, i) => {
       const fill = circles[i];
-      fill.style.setProperty('--pct', pct ?? 0);
+      fill.style.setProperty('--pct', String(pct ?? 0));
       fill.style.visibility = pct > 0 ? 'visible' : 'hidden';
       fill.classList.toggle('is-low', pct !== null && pct <= 20);
     });
@@ -470,8 +473,8 @@
     if (segments) drawSegments(card, segments);
     const short = agent === 'grok' ? quota : (isWeekly(quota) ? null : quota);
     const long = agent === 'grok' ? quota?.secondary : (isWeekly(quota) ? quota : quota?.secondary);
-    const windows = [[pctOf(short), short], [pctOf(long), long]];
-    const rows = card.querySelectorAll('.ring-row');
+    const windows: Array<[number | null, ClankerQuotaWindow | null | undefined]> = [[pctOf(short), short], [pctOf(long), long]];
+    const rows = card.querySelectorAll<HTMLElement>('.ring-row');
     if (agent === 'grok') {
       const label = quota?.windowLabel === 'month' ? 'Month'
         : quota?.windowLabel === '24h' ? '24h'
@@ -487,12 +490,12 @@
       rows[2].hidden = isWeekly(extras?.claudeGpt);
       const { argon } = extras || {};
       // Ultra shares Argon with the Gemini pool, so the language server may not list it: then there is nothing to show.
-      card.querySelector('.ring-rows-argon').hidden = !argon;
+      (card.querySelector('.ring-rows-argon') as HTMLElement).hidden = !argon;
       card.classList.toggle('has-argon', Boolean(argon));
     }
     windows.forEach(([pct, win], i) => {
       const row = rows[i];
-      row.style.setProperty('--pct', pct ?? 0);
+      row.style.setProperty('--pct', String(pct ?? 0));
       row.classList.toggle('is-low', pct !== null && pct <= 20);
       row.querySelector('.ring-row-pct').textContent = pct === null ? '—' : `${pct}%`;
       row.querySelector('.ring-row-eta').textContent = resetShort(win?.resetsAt);
@@ -587,14 +590,14 @@
     const pill = card.querySelector('.ring-pill');
     if (fault) {
       pill.removeAttribute('aria-hidden'); // its button must be reachable
-      card.querySelectorAll('.ring-fill, .seg-fill').forEach((fill) => { fill.style.setProperty('--pct', 100); fill.style.visibility = 'visible'; fill.classList.remove('is-low'); });
+      card.querySelectorAll<SVGElement>('.ring-fill, .seg-fill').forEach((fill) => { fill.style.setProperty('--pct', '100'); fill.style.visibility = 'visible'; fill.classList.remove('is-low'); });
       card.querySelector('.model-card-5h').textContent = 'Not available';
       card.querySelector('.model-card-reset').textContent = '';
       card.querySelector('.ring-fault-title').textContent = fault.title;
-      const code = card.querySelector('.ring-fault-code');
+      const code = card.querySelector<HTMLElement>('.ring-fault-code');
       code.textContent = fault.code ? `Exit code ${fault.code}` : '';
       code.hidden = !fault.code;
-      const detail = card.querySelector('.ring-fault-detail');
+      const detail = card.querySelector<HTMLElement>('.ring-fault-detail');
       detail.textContent = fault.detail;
       detail.title = fault.detail;
       const button = card.querySelector('.ring-fault-btn');
@@ -608,8 +611,8 @@
   // Re-render in place (same nodes) so the rings sweep instead of popping.
   // No Opus card: it runs on the Claude account, so the Claude ring already shows its windows.
   // Only show enabled providers with favorites. Keep a favorited provider's fault card so it can be fixed from the rail.
-  let connections = null;
-  let profiles = null;
+  let connections: Record<string, ClankerProviderConnection> | null = null;
+  let profiles: Record<string, any> | null = null;
   // With more than one Antigravity account the ring says whose usage it shows: "Antigravity · Work".
   const activeAccount = () => { const p = profiles?.gemini; return p?.accounts?.length > 1 ? p.accounts.find((a) => a.id === p.active)?.label || '' : ''; };
   const ringName = (agent) => `${names[agent] || agent}${agent === 'gemini' && activeAccount() ? ` · ${activeAccount()}` : ''}`;
@@ -624,12 +627,12 @@
       && !(isUnlimitedQuota(quotas?.[agent]) && !connections?.[agent]?.fault));
   const poolsOf = (quotas) => ({ claudeGpt: quotas?.antigravityClaudeGpt, argon: quotas?.antigravityArgon, needsVerify: Boolean(quotas?.antigravityAccount?.needsVerify) });
   let countdownActive = false;
-  function renderModelCards(quotas) {
+  function renderModelCards(quotas?: Record<string, any> | null) {
     countdownActive = resetWithinMinute(quotas);
     syncQuotaSecTimer();
     const agents = usableAgents(quotas);
-    if ([...modelCards.children].map((card) => card.dataset.agent).join() !== agents.join()) modelCards.replaceChildren(...agents.map((agent) => modelCard(agent, quotas?.[agent], poolsOf(quotas), connections?.[agent])));
-    else agents.forEach((agent, i) => updateModelCard(modelCards.children[i], quotas?.[agent], poolsOf(quotas), connections?.[agent]));
+    if ([...modelCards.children].map((card) => (card as HTMLElement).dataset.agent).join() !== agents.join()) modelCards.replaceChildren(...agents.map((agent) => modelCard(agent, quotas?.[agent], poolsOf(quotas), connections?.[agent])));
+    else agents.forEach((agent, i) => updateModelCard(modelCards.children[i] as ClankerModelCardElement, quotas?.[agent], poolsOf(quotas), connections?.[agent]));
     markSwitching();
   }
   // While an Antigravity account switch is checked, its ring shows the loader instead of the old account's numbers.
@@ -647,10 +650,10 @@
     if (fault.kind === 'verify') return fault.title.replace(/\.$/, '');
     return `${ringName(agent)}: ${fault.title.replace(/\.$/, '')}`;
   }
-  function accountNotices() {
+  function accountNotices(): ClankerNoticeItem[] {
     const switching = Boolean(profiles?.gemini?.switching) && !connections?.gemini?.login;
-    const list = switching ? [{ tone: 'busy', title: `Switching to ${activeAccount() || 'Antigravity'}…`, detail: 'Checking sign-in, loading usage.' }] : [];
-    for (const [agent, connection] of Object.entries(connections || {})) {
+    const list: ClankerNoticeItem[] = switching ? [{ tone: 'busy', title: `Switching to ${activeAccount() || 'Antigravity'}…`, detail: 'Checking sign-in, loading usage.' }] : [];
+    for (const [agent, connection] of Object.entries<ClankerProviderConnection>(connections || {})) {
       const who = agent === 'gemini' && activeAccount() ? activeAccount() : names[agent] || agent;
       if (connection?.enabled && connection.login) {
         const stage = connection.login.stage;
@@ -715,7 +718,7 @@
     renderNotices();
   }
   noticeRows.addEventListener('click', (event) => {
-    const close = event.target.closest('.set-close');
+    const close = (event.target as HTMLElement | null)?.closest<HTMLElement>('.set-close');
     if (!close) return;
     event.preventDefault();
     event.stopPropagation();
@@ -724,7 +727,7 @@
   // Keyboard: Delete or Backspace on the focused Settings button dismisses every notice it shows.
   settingsBtn.addEventListener('keydown', (event) => {
     if (event.key !== 'Delete' && event.key !== 'Backspace') return;
-    const keys = [...noticeRows.querySelectorAll('.set-close')].map((close) => close.dataset.key);
+    const keys = [...noticeRows.querySelectorAll<HTMLElement>('.set-close')].map((close) => close.dataset.key);
     if (!keys.length) return;
     event.preventDefault();
     dismissNotices(keys);
@@ -732,7 +735,7 @@
 
   // A ring spins while its numbers are on the way: an account switch, a sign-in checking its code, a fresh sign-in's first reading.
   function markSwitching() {
-    for (const card of modelCards.querySelectorAll('.model-card[data-agent]')) {
+    for (const card of modelCards.querySelectorAll<HTMLElement>('.model-card[data-agent]')) {
       const agent = card.dataset.agent, connection = connections?.[agent];
       const busy = Boolean((agent === 'gemini' && profiles?.gemini?.switching) || connection?.usagePending || connection?.login?.stage === 'verifying');
       card.classList.toggle('is-loading', busy);
@@ -758,7 +761,7 @@
   document.addEventListener('clanker-webview-visibility', () => {
     if (isLauncherVisible()) {
       if (lastQuotas) renderModelCards(lastQuotas);
-      document.querySelectorAll('.rail .history-time[data-at]').forEach((label) => { label.textContent = railTime(label.dataset.at); });
+      document.querySelectorAll<HTMLElement>('.rail .history-time[data-at]').forEach((label) => { label.textContent = railTime(label.dataset.at); });
     }
     syncQuotaSecTimer();
   });
@@ -766,7 +769,7 @@
   modelCards.classList.add('is-loading');
   modelCards.setAttribute('aria-busy', 'true');
   renderModelCards();
-  modelCards.querySelectorAll('.model-card').forEach((card) => { card.title = 'Loading usage…'; });
+  modelCards.querySelectorAll<HTMLElement>('.model-card').forEach((card) => { card.title = 'Loading usage…'; });
 
   // P17-X: 24h unless the user picks '12h', or 'auto' (the editor language's own convention).
   const TIME_PREFS = window.TIME_PREFS || {};
@@ -787,7 +790,7 @@
   const railTime = (iso) => window.chatTime.chatTime(iso, { locale: TIME_PREFS.locale, hourCycle: HOUR_CYCLE, compact: true }).replace(/\s*min ago$/, 'm');
   setInterval(() => {
     if (!isLauncherVisible()) return;
-    document.querySelectorAll('.rail .history-time[data-at]').forEach((label) => { label.textContent = railTime(label.dataset.at); });
+    document.querySelectorAll<HTMLElement>('.rail .history-time[data-at]').forEach((label) => { label.textContent = railTime(label.dataset.at); });
   }, 30000);
 
   // Hovering a tile pulls its left edge out over the chat into a preview (launcher.css): the same bubble outline at the
@@ -835,7 +838,7 @@
     return slot;
   }
 
-  function historyPeek(session, rowClasses, agent, title, context, options = {}) {
+  function historyPeek(session: ClankerChatSessionSummary, rowClasses: string, agent: string | undefined, title: string, context: { id: string; label: string; svg: string } | null, options: ClankerHistoryPeekOptions = {}) {
     const id = ++peekCount;
     const peek = document.createElement('div');
     peek.className = `history-peek ${rowClasses.replace('history-row', '').trim()}`;
@@ -843,7 +846,7 @@
     peek.innerHTML = `<svg class="history-peek-shape"><defs><clipPath id="peek-clip-${id}"><path/></clipPath><linearGradient id="peek-sheen-${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff" stop-opacity=".045"/><stop offset=".4" stop-color="#fff" stop-opacity="0"/></linearGradient></defs><g clip-path="url(#peek-clip-${id})"><path class="history-peek-fill"/><path fill="url(#peek-sheen-${id})"/><path class="history-peek-rim"/></g></svg><div class="history-peek-text"><div class="history-peek-head"><div class="history-peek-title"></div><span class="history-peek-context" hidden></span></div><div class="history-peek-meta"><span class="history-peek-icons"></span><span class="history-peek-project"></span><span class="history-peek-last"></span></div></div><span class="history-peek-mark"></span>`;
     peek.querySelector('.history-peek-title').textContent = title;
     if (context) {
-      const chip = peek.querySelector('.history-peek-context');
+      const chip = peek.querySelector<HTMLElement>('.history-peek-context');
       chip.hidden = false;
       chip.textContent = context.label;
     }
@@ -1025,7 +1028,7 @@
     return peek;
   }
 
-  function renderChatItem(session, isRecent, options = {}) {
+  function renderChatItem(session: ClankerChatSessionSummary, isRecent: (s: ClankerChatSessionSummary) => boolean, options: ClankerHistoryPeekOptions = {}) {
     // A plain div, not a button: it hosts its own nested controls cleanly.
     const row = document.createElement('div');
     row.className = `history-row${session.state === 'waiting' ? ' is-waiting' : ''}${isRecent(session) ? ' is-recent' : ''}${session.selected ? ' is-selected' : ''}`;
@@ -1060,7 +1063,7 @@
     if (session.selected) item.setAttribute('aria-current', 'true');
     item.addEventListener('click', () => { if (!item.classList.contains('is-editing')) vscode.postMessage({ type: 'restoreChat', id: session.id }); });
     item.addEventListener('keydown', event => {
-      if (event.target.tagName === 'INPUT') return;
+      if ((event.target as HTMLElement | null)?.tagName === 'INPUT') return;
       if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); item.click(); }
     });
     item.addEventListener('contextmenu', (event) => {
@@ -1079,7 +1082,7 @@
       if (session.projectName) metaParts.push(session.projectName);
       if (currentFolder?.name) metaParts.push(currentFolder.name);
       if (session.worktreeBranch) metaParts.push(session.worktreeBranch.replace(/^clanker\//, ''));
-      const entries = [
+      const entries: ClankerContextMenuEntry[] = [
         {
           icon: MENU_ICONS.popout,
           text: 'Pop out',
@@ -1103,7 +1106,7 @@
           hint: currentFolder ? currentFolder.name : '',
           action: 'moveChatToFolder',
           run: () => {
-            const folderItems = activeFolders.map((folder) => ({
+            const folderItems: ClankerContextMenuEntry[] = activeFolders.map((folder) => ({
               icon: MENU_ICONS.folder,
               text: folder.name,
               selected: currentFolder?.id === folder.id,
@@ -1268,9 +1271,9 @@
     };
     item.addEventListener('click', () => { if (!item.classList.contains('is-editing')) toggle(); });
     item.addEventListener('keydown', event => {
-      if (event.target.tagName === 'INPUT') return;
+      if ((event.target as HTMLElement | null)?.tagName === 'INPUT') return;
       if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); toggle(); }
-      else if (event.key === 'Escape' && expanded) { event.preventDefault(); expandedFolderId = null; renderHistory(lastSessions, lastFolders); historyList.querySelector(`.history-item[data-folder-id="${CSS.escape(folder.id)}"]`)?.focus(); }
+      else if (event.key === 'Escape' && expanded) { event.preventDefault(); expandedFolderId = null; renderHistory(lastSessions, lastFolders); historyList.querySelector<HTMLElement>(`.history-item[data-folder-id="${CSS.escape(folder.id)}"]`)?.focus(); }
     });
     item.addEventListener('contextmenu', (event) => {
       event.preventDefault();
@@ -1456,7 +1459,7 @@
           event.preventDefault();
           expandedFolderId = null;
           renderHistory(lastSessions, lastFolders);
-          historyList.querySelector(`.history-item[data-folder-id="${CSS.escape(expandedEntry.id)}"]`)?.focus();
+          historyList.querySelector<HTMLElement>(`.history-item[data-folder-id="${CSS.escape(expandedEntry.id)}"]`)?.focus();
         }
       });
       group.appendChild(renderFolderItem(expandedEntry, true));
@@ -1495,11 +1498,11 @@
     return container.offsetHeight > 0 && container.getBoundingClientRect().height > 0;
   }
 
-  function measureGlidePositions(container = historyList) {
-    const positions = new Map();
+  function measureGlidePositions(container: HTMLElement | null = historyList): Map<string, number> {
+    const positions = new Map<string, number>();
     if (!canGlideContainer(container)) return positions;
     const base = layoutTop(container);
-    for (const el of container.querySelectorAll('.history-item[data-id], .project-item[data-id], .project-item[data-folder-id]')) {
+    for (const el of container.querySelectorAll<HTMLElement>('.history-item[data-id], .project-item[data-id], .project-item[data-folder-id]')) {
       if (el.offsetHeight < 1) continue;
       const key = el.dataset.folderId ? `f:${el.dataset.folderId}` : el.classList.contains('project-item') ? `p:${el.dataset.id}` : `c:${el.dataset.id}`;
       positions.set(key, layoutTop(el) - base);
@@ -1510,11 +1513,11 @@
   // A short, soft slide (FLIP): each tile that kept its chat but changed place starts at its old spot and eases to the new one.
   // The one travelling furthest up (the chat just opened) passes over the others. Skipped for reduced motion.
   const HISTORY_GLIDE_MS = 260;
-  function glideHistory(before, container = historyList) {
+  function glideHistory(before: Map<string, number> | null | undefined, container: HTMLElement | null = historyList) {
     if (!before?.size || !canGlideContainer(container)) return;
     const base = layoutTop(container);
-    let rising = null;
-    for (const item of container.querySelectorAll('.history-item[data-id], .project-item[data-id], .project-item[data-folder-id]')) {
+    let rising: { item: HTMLElement; glide: Animation; dy: number } | null = null;
+    for (const item of container.querySelectorAll<HTMLElement>('.history-item[data-id], .project-item[data-id], .project-item[data-folder-id]')) {
       if (item.offsetHeight < 1) continue;
       const key = item.dataset.folderId ? `f:${item.dataset.folderId}` : item.classList.contains('project-item') ? `p:${item.dataset.id}` : `c:${item.dataset.id}`;
       const from = before.get(key) ?? before.get(item.dataset.id);

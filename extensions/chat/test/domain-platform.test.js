@@ -1559,7 +1559,9 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { normalizeEvent } = require('../lib/stream-engine');
 
-const source = fs.readFileSync(path.join(__dirname, '../media/main.js'), 'utf8');
+const Module = require('node:module');
+const rawSource = fs.readFileSync(path.join(__dirname, '../webview-src/scripts/main.ts'), 'utf8');
+const source = typeof Module.stripTypeScriptTypes === 'function' ? Module.stripTypeScriptTypes(rawSource, { mode: 'strip' }) : rawSource;
 const helpers = source.match(/const SHELL_TOOLS[\s\S]*?function toolDisplayName\([\s\S]*?\n  \}/)[0];
 const context = vm.createContext({});
 vm.runInContext(`${helpers}; this.names = loadedSkillNames; this.kind = toolKind; this.label = toolDisplayName;`, context);
@@ -2830,7 +2832,9 @@ test('Stop cards name what was stopped from JSON, truncated JSON, plain text or 
 
 test('tool cards in main.js map Antigravity, Claude, and Codex tools to clean labels and icons', () => {
   const vm = require('node:vm');
-  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'media', 'main.js'), 'utf8');
+  const Module = require('node:module');
+  const rawMainSrc = fs.readFileSync(path.join(__dirname, '..', 'webview-src', 'scripts', 'main.ts'), 'utf8');
+  const mainSrc = typeof Module.stripTypeScriptTypes === 'function' ? Module.stripTypeScriptTypes(rawMainSrc, { mode: 'strip' }) : rawMainSrc;
   const match = mainSrc.match(/(const SHELL_TOOLS[\s\S]*?function toolDisplayName\([\s\S]*?\n  \})/);
   assert.ok(match, 'found toolKind and toolDisplayName in main.js');
   const context = vm.createContext({});

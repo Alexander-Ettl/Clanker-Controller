@@ -73,10 +73,10 @@
   };
 
   // A provider's logo (agent-icons.js) for headings and labels; '' for one without.
-  const LOGO = new Proxy({}, { get: (_, agent) => window.AGENT_ICONS?.[agent] || '' });
+  const LOGO: Record<string, string> = new Proxy({} as Record<string, string>, { get: (_, agent: string) => window.AGENT_ICONS?.[agent] || '' });
   const CLI_LABELS = Object.fromEntries(REGISTRY.map((provider) => [provider.id, provider.accountName || provider.name]));
   const COMPANIES = Object.fromEntries(REGISTRY.map((provider) => [provider.id, provider.company]));
-  function connectionDetails(connection = {}) {
+  function connectionDetails(connection: ClankerProviderConnection = {}) {
     const ready = ['connected', 'ready'].includes(connection.auth);
     return {
       ready,
@@ -106,7 +106,7 @@
     }[login.stage] || '';
     panel.innerHTML = `<p class="cs-login-text${busy ? ' is-busy' : ''}"></p>`;
     panel.querySelector('.cs-login-text').textContent = text;
-    const button = (label, className, onClick, type = 'button') => {
+    const button = (label: string, className: string, onClick?: (ev: MouseEvent) => void, type: 'button' | 'submit' | 'reset' = 'button') => {
       const el = document.createElement('button');
       el.type = type; el.className = className; el.textContent = label;
       if (onClick) el.addEventListener('click', onClick);
@@ -139,7 +139,7 @@
     links.className = 'cs-login-links';
     if (login.url && login.stage === 'waiting') {
       links.append(button('Open the page again', 'cs-link', () => vscode.postMessage({ type: 'openLoginLink', agent })));
-      links.append(button('Copy link', 'cs-link', (event) => { vscode.postMessage({ type: 'copyLoginLink', agent }); event.currentTarget.textContent = 'Copied'; }));
+      links.append(button('Copy link', 'cs-link', (event) => { vscode.postMessage({ type: 'copyLoginLink', agent }); (event.currentTarget as HTMLElement).textContent = 'Copied'; }));
     }
     if (login.stage === 'failed') {
       const retry = () => {
@@ -205,7 +205,7 @@
     },
   };
   const impactRow = ([key, , title]) => `<div class="cs-row cs-impact-row" data-impact="${key}"><span class="cs-impact-scope" data-scope="${SETUP_IMPACT[key][0].toLowerCase().replace(/\W/g, '')}">${SETUP_IMPACT[key][0]}</span><div class="cs-info"><span class="cs-title">${title}</span><span class="cs-desc">${SETUP_IMPACT[key][1]}</span></div><span class="cs-impact-state" aria-hidden="true"><i></i><span>On</span></span></div>`;
-  const optionRow = ([key, , title, description]) => `<div class="cs-row"><div class="cs-info"><span class="cs-title">${title}</span><span class="cs-desc">${description}</span></div><button class="cs-switch" data-role="${key}" role="switch" aria-checked="false" aria-label="${title}" type="button"></button></div>`;
+  const optionRow = ([key, , title, description]: readonly string[]) => `<div class="cs-row"><div class="cs-info"><span class="cs-title">${title}</span><span class="cs-desc">${description}</span></div><button class="cs-switch" data-role="${key}" role="switch" aria-checked="false" aria-label="${title}" type="button"></button></div>`;
   function bindOption(control, type, vscode) {
     control.addEventListener('click', () => {
       const enabled = control.getAttribute('aria-checked') !== 'true';
@@ -512,12 +512,12 @@
         }
         renderMode();
       },
-      acpAgents(payload = {}) {
+      acpAgents(payload: Record<string, any> = {}) {
         if (Array.isArray(payload.catalog)) {
           setupAcpCatalog = payload.catalog;
         } else if (Array.isArray(payload.presets)) {
-          const byId = new Map((payload.agents || []).map((a) => [a.id, a]));
-          setupAcpCatalog = payload.presets.map((p) => {
+          const byId = new Map<string, any>((payload.agents || []).map((a: any) => [a.id, a]));
+          setupAcpCatalog = payload.presets.map((p: any) => {
             const cfg = byId.get(p.id);
             return { ...p, kind: 'acp', name: cfg?.label || p.label, flagship: p.id === 'opencode', configured: Boolean(cfg), installed: Boolean(cfg?.installed), verified: false, modelCount: 0, authCommand: p.id === 'opencode' ? ['auth', 'login'] : null };
           });
@@ -525,7 +525,7 @@
         renderSetupAcp();
         syncSetupReady();
       },
-      acpProbeResult(payload = {}) {
+      acpProbeResult(payload: Record<string, any> = {}) {
         const id = String(payload.id || '').trim().toLowerCase();
         if (id) setupAcpProbes.set(id, { testing: false, ...payload });
         renderSetupAcp();
@@ -544,8 +544,9 @@
           const tag = card.querySelector('.cs-tag');
           tag.textContent = details.tag;
           tag.classList.toggle('is-ok', connection.enabled === true && details.ready);
-          card.querySelector('.cs-connection-note').textContent = details.description;
-          card.querySelector('.cs-connection-note').hidden = !details.description;
+          const noteEl = card.querySelector<HTMLElement>('.cs-connection-note');
+          noteEl.textContent = details.description;
+          noteEl.hidden = !details.description;
           card.querySelector('.cs-row').append(connectionActions(agent, connection, vscode));
           const login = loginPanel(agent, connection, vscode);
           if (login) card.append(login);
@@ -1830,16 +1831,16 @@
     routingPane.className = 'cs-pane'; routingPane.dataset.pane = 'routing'; routingPane.hidden = true; routingPane.setAttribute('role', 'tabpanel');
     body.append(routingPane);
     let routingSig = '', routingPending = null, routingAction = null;
-    const el = (tag, className, html) => { const node = document.createElement(tag); if (className) node.className = className; if (html != null) node.innerHTML = html; return node; };
+    const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, html?: string | null): HTMLElementTagNameMap[K] => { const node = document.createElement(tag); if (className) node.className = className; if (html != null) node.innerHTML = html; return node; };
     const routingStatus = el('p', 'cs-status cs-route-status'); routingStatus.setAttribute('role', 'status');
     const cloudflareStatus = el('p', 'cs-status'); cloudflareStatus.setAttribute('role', 'status');
-    const setStatus = (node, text, state) => {
+    const setStatus = (node: HTMLElement | null, text: string, state?: string) => {
       node.classList.toggle('is-error', state === 'error');
       node.classList.toggle('is-ok', state === 'ok');
       node.textContent = text;
     };
-    const setRoutingStatus = (text, state) => setStatus(routingStatus, text, state);
-    const setCloudflareStatus = (text, state) => setStatus(cloudflareStatus, text, state);
+    const setRoutingStatus = (text: string, state?: string) => setStatus(routingStatus, text, state);
+    const setCloudflareStatus = (text: string, state?: string) => setStatus(cloudflareStatus, text, state);
     const credField = (placeholder, label) => { const input = el('input', 'cs-field'); input.type = 'password'; input.placeholder = placeholder; input.autocomplete = 'off'; input.spellcheck = false; input.setAttribute('aria-label', label); return input; };
     // Credential inputs outlive every re-render, so a half-typed key survives a refresh of the page.
     const creds = { cloudflareAccount: credField('Account ID (32 characters)', 'Cloudflare Account ID'), cloudflareKey: credField('API token', 'Cloudflare API token') };
@@ -1886,7 +1887,7 @@
       cloudflare: 'Cloudflare Clef runs on Workers AI (free tier, 10k Neurons/day). Switch to Local to run 100% offline.',
       local: 'Runs a System-One decision model locally via llama.cpp for Auto-Routing and chat icons. Zero cloud calls.',
     };
-    let decisionState = { decisionBackend: 'cloudflare', localDecision: null };
+    let decisionState: ClankerDecisionEngineState = { decisionBackend: 'cloudflare', localDecision: null };
     const decisionCard = el('section', 'cs-card cs-decision-engine', `
       <div class="cs-row cs-row-wrap">
         <div class="cs-info"><span class="cs-title">Decision model</span><span class="cs-desc" data-role="decisionBackendDesc"></span></div>
@@ -1916,10 +1917,10 @@
         <p class="cs-status cs-status-flush" data-role="decisionLocalStatus" role="status"></p>
         <p class="cs-auxiliary-note">Downloads llama.cpp and GGUF weights outside this workspace. Pair with Ollama (Accounts) and local Whisper (Voice) for a 100% offline setup.</p>
       </div>`);
-    const decisionEl = (role) => decisionCard.querySelector(`[data-role="${role}"]`);
-    const decisionPills = [...decisionCard.querySelectorAll('.decision-backend-picker .provider-pill')];
+    const decisionEl = (role: string) => decisionCard.querySelector<any>(`[data-role="${role}"]`);
+    const decisionPills = [...decisionCard.querySelectorAll<HTMLElement>('.decision-backend-picker .provider-pill')];
     const formatSizeGb = (mb) => (mb >= 1000 ? `${(mb / 1000).toFixed(1)} GB` : `${mb} MB`);
-    function renderDecisionEngine(state = decisionState) {
+    function renderDecisionEngine(state: ClankerDecisionEngineState = decisionState) {
       decisionState = { ...decisionState, ...state };
       const backend = decisionState.decisionBackend === 'local' ? 'local' : 'cloudflare';
       for (const pill of decisionPills) pill.classList.toggle('active', pill.dataset.backend === backend);
@@ -2044,8 +2045,8 @@
     const flushRouting = () => setTimeout(() => { if (routingPending) routing(routingPending); }, 0);
     routingPane.addEventListener('focusout', flushRouting);
 
-    function renderRouting(snapshot) {
-      const before = new Map([...routingPane.querySelectorAll('details[data-key]')].map((node) => [node.dataset.key, node.open]));
+    function renderRouting(snapshot: Record<string, any>) {
+      const before = new Map([...routingPane.querySelectorAll<HTMLDetailsElement>('details[data-key]')].map((node) => [node.dataset.key, node.open]));
       const cfg = snapshot.config;
       const connected = snapshot.connected || {};
       if(snapshot.configError)setRoutingStatus(snapshot.configError,'error');
@@ -2058,7 +2059,7 @@
       const sw = (value, onChange, label) => { const node = el('button', 'cs-switch'); node.type = 'button'; node.setAttribute('role', 'switch'); node.setAttribute('aria-checked', String(!!value)); node.setAttribute('aria-label', label); node.addEventListener('click', () => { const next = node.getAttribute('aria-checked') !== 'true'; node.setAttribute('aria-checked', String(next)); onChange(next); }); return node; };
       const num = (value, name, onChange) => { const node = el('input', 'cs-num'); node.type = 'number'; node.min = '1'; if (TIER_CAPS[name]) node.max = String(TIER_CAPS[name]); node.value = value; node.addEventListener('change', () => onChange(Number(node.value))); return node; };
       const percent = (value, onChange) => {
-        const wrap = el('div', 'cs-slider'); const range = el('input'); range.type = 'range'; range.min = '0'; range.max = '100'; range.step = '1'; range.value = Math.round(value * 100);
+        const wrap = el('div', 'cs-slider'); const range = el('input'); range.type = 'range'; range.min = '0'; range.max = '100'; range.step = '1'; range.value = String(Math.round(value * 100));
         const out = el('output', '', `${range.value}%`); range.addEventListener('input', () => { out.textContent = `${range.value}%`; }); range.addEventListener('change', () => onChange(Number(range.value) / 100)); wrap.append(range, out); return wrap;
       };
       const pick = (choices, value, onChange, label) => { const node = el('select', 'cs-select'); node.setAttribute('aria-label', label); for (const [id, text] of choices) { const option = el('option'); option.value = id; option.textContent = text; node.append(option); } node.value = value; node.addEventListener('change', () => onChange(node.value)); return node; };
@@ -2137,7 +2138,7 @@
           inner.append(fields);
         } else {
           const steps = el('ol', 'cs-steps');
-          for (const [html, action] of info.steps) { const li = el('li', '', `<span>${html}</span>`); if (action) li.append(link(...action)); steps.append(li); }
+          for (const [html, action] of info.steps) { const li = el('li', '', `<span>${html}</span>`); if (action) li.append(link(action[0], action[1])); steps.append(li); }
           const keyField = creds.cloudflareKey;
           creds.cloudflareAccount.placeholder = ok ? 'Saved. Paste again to replace' : 'Account ID (32 characters)';
           keyField.placeholder = ok ? 'Saved. Paste again to replace' : 'API token';
@@ -2172,7 +2173,7 @@
           : `Applies only when you choose Auto in the model picker: a free AI then picks the model for each message. Mode: ${MODE_NAMES[cfg.router_mode]}.`;
       const serviceList = el('div', 'cs-svc-list'); serviceList.append(serviceRow('cloudflare'), serviceRow('groq'));
       routeCard.append(routeHead, serviceList);
-      const cloudflareCard = cloudflareSlot.firstElementChild;
+      const cloudflareCard = cloudflareSlot.firstElementChild as HTMLDetailsElement | null;
       const cloudflareConnected = String(Boolean(connected.cloudflare));
       const cloudflareSig = `${cloudflareConnected}:${Math.round(Number(usage?.neurons) || 0)}`;
       if (cloudflareCard?.dataset.sig !== cloudflareSig) {
@@ -2248,8 +2249,8 @@
         ]),
       ];
 
-      const profiles=cfg.task_profiles||{};
-      const profileRows=Object.entries(profiles).map(([id,p])=>{
+      const profiles: Record<string, any> = cfg.task_profiles || {};
+      const profileRows: HTMLElement[] = Object.entries<any>(profiles).map(([id, p]) => {
         const patch=(key,value)=>save(c=>{c.task_profiles[id]={...c.task_profiles[id],[key]:value};});
         const rows=[
           setting('Name','Shown to the classifier.',textField(p.label,'Profile name '+id,v=>patch('label',v))),
@@ -2264,7 +2265,7 @@
       profileRows.push(button('Add task profile',()=>{let id='custom';let n=1;while(profiles[id])id='custom_'+n++;save(c=>{c.task_profiles[id]={label:'Custom task',keywords:[],exclude_keywords:[],priority:0,complexity:.5};});}));
       groups.push(group('g:profiles',ICON.sliders,'Task profiles','Editable hints and fallback assignments',profileRows));
       const policyRows=Object.entries(cfg.policy||{}).map(([key,value])=>setting(key.replaceAll('_',' '),'Applied to routing decisions and request preparation.',textField(value,key,v=>save(c=>{c.policy[key]=Number(v);})))) ;
-      for(const agent of [...new Set(snapshot.models.map(m=>m.agent))])policyRows.push(setting(agent+' share weight','1 for each provider gives equal targets; 2 gives twice the target share.',textField(cfg.provider_weights?.[agent]||1,agent+' share weight',v=>save(c=>{c.provider_weights={...c.provider_weights,[agent]:Number(v)};}))));
+      for (const agent of [...new Set<string>(snapshot.models.map((m: any) => m.agent))]) policyRows.push(setting(agent + ' share weight', '1 for each provider gives equal targets; 2 gives twice the target share.', textField(cfg.provider_weights?.[agent] || 1, agent + ' share weight', (v: any) => save((c: any) => { c.provider_weights = { ...c.provider_weights, [agent]: Number(v) }; }))));
       policyRows.push(setting('Fallback order','Comma-separated: profiles, probabilities, capacity.',textField(cfg.fallback_order.join(', '),'Fallback order',v=>save(c=>{c.fallback_order=v.split(',').map(x=>x.trim()).filter(Boolean);})),true));
       groups.push(group('g:policy',ICON.gauge,'Routing policy','Balance margins, quota cutoff and input limits',policyRows));
       const json=el('textarea','cs-area');json.rows=12;json.value=JSON.stringify(cfg,null,2);json.setAttribute('aria-label','Routing configuration JSON');
@@ -2272,9 +2273,9 @@
 
       // Per-model capabilities, grouped by CLI.
       const modelRows = [];
-      const byAgent = {};
+      const byAgent: Record<string, any[]> = {};
       for (const model of snapshot.models) (byAgent[model.agent || 'other'] ||= []).push(model);
-      for (const [agent, list] of Object.entries(byAgent)) {
+      for (const [agent, list] of Object.entries<any[]>(byAgent)) {
         const head = el('div', 'cs-model-head', `<span class="cs-head-icon">${LOGO[agent] || ICON.cube}</span><span class="cs-head-name"></span><span class="cs-head-count">${list.length}</span>`);
         head.dataset.agent = agent; head.querySelector('.cs-head-name').textContent = CLI_LABELS[agent] || agent; modelRows.push(head);
         for (const model of list) {
@@ -2285,7 +2286,7 @@
           const text = el('input', 'cs-field'); text.value = own.description || model.description || ''; text.placeholder = 'Strengths, speed and cost'; text.addEventListener('change', () => patch('description', text.value));
           const ctx = el('input', 'cs-num'); ctx.type = 'number'; ctx.min = '1024'; ctx.value = own.context || model.context || model.contextWindow || cfg.policy?.default_context || 128000; ctx.addEventListener('change', () => patch('context', Number(ctx.value)));
           const assigned=el('div');
-          for(const [id,p] of Object.entries(profiles)){const label=el('label','cs-set');const check=el('input');check.type='checkbox';check.checked=(own.tasks||[]).includes(id);check.addEventListener('change',()=>patch('tasks',check.checked?[...new Set([...(own.tasks||[]),id])]:(own.tasks||[]).filter(x=>x!==id)));label.append(check,document.createTextNode(p.label));assigned.append(label);}
+          for (const [id, p] of Object.entries<any>(profiles)) { const label = el('label', 'cs-set'); const check = el('input'); check.type = 'checkbox'; check.checked = (own.tasks || []).includes(id); check.addEventListener('change', () => patch('tasks', check.checked ? [...new Set([...(own.tasks || []), id])] : (own.tasks || []).filter((x: any) => x !== id))); label.append(check, document.createTextNode(p.label)); assigned.append(label); }
           node.append(summary,
             setting('Preferred tasks','Breaks ties between equally priced good-enough models in Auto, and guides the offline fallback. No assignments means general capacity ranking.',assigned,true),
             setting('Avoid tasks','Comma-separated profile IDs.',textField((own.avoid_tasks||[]).join(', '),'Avoid tasks '+model.id,v=>patch('avoid_tasks',v.split(',').map(x=>x.trim()).filter(Boolean))),true),
@@ -2327,7 +2328,7 @@
       const setResultStatus = action.provider === 'cloudflare'
         ? setCloudflareStatus
         : action.provider === 'local-decision'
-          ? (text, state) => { delete localDecisionStatus.dataset.transient; setStatus(localDecisionStatus, text, state); }
+          ? (text: string, state?: string) => { delete localDecisionStatus.dataset.transient; setStatus(localDecisionStatus, text, state); }
           : setRoutingStatus;
       if (!result.ok) { setResultStatus(result.error, 'error'); routingSig = ''; vscode.postMessage({ type: 'requestFleet' }); return; }
       if (action.kind === 'connect') {
@@ -2657,7 +2658,7 @@
       }
     };
     populateCadProgramSelect();
-    const saveCadProgramOverride = (id, label, upAxis, extra = {}) => {
+    const saveCadProgramOverride = (id: string, label: string, upAxis: string, extra: ClankerCadOrientationExtra = {}) => {
       const next = {
         ...(window.CAD_PROGRAM_ORIENTATIONS || {}),
         [id]: {
@@ -2732,13 +2733,13 @@
       if (!cadProgListEl) return;
       if (cadProgAddSelect && cadProgAddSelect.options.length <= 1) populateCadProgramSelect();
       const savedMap = map && typeof map === 'object' ? map : {};
-      const savedEntries = Object.entries(savedMap)
+      const savedEntries = Object.entries<any>(savedMap)
         .filter(([, v]) => v && (v.upAxis === 'x' || v.upAxis === 'y' || v.upAxis === 'z'))
         .sort((a, b) => (a[1].label || a[0]).localeCompare(b[1].label || b[0]));
       const detected = Array.isArray(window.CAD_DETECTED_PROGRAMS) ? window.CAD_DETECTED_PROGRAMS : [];
       const installedDefaults = detected.filter((p) => p?.id && !Object.hasOwn(savedMap, p.id));
       cadProgListEl.innerHTML = '';
-      const appendChip = ({ id, label, upAxis, isDefault, note, yaw, pitch }) => {
+      const appendChip = ({ id, label, upAxis, isDefault, note, yaw, pitch }: { id: string; label: string; upAxis: string; isDefault: boolean; note?: string; yaw?: number; pitch?: number }) => {
         const chip = document.createElement('div');
         chip.className = `cad-prog-chip${isDefault ? ' is-default' : ''}`;
         chip.dataset.programId = id;
@@ -2853,7 +2854,7 @@
     }
 
     let lastFleet = null; // until the first fleet message the provider cards would all read "Missing"
-    let status = { versions: {}, updating: {}, notes: {}, fetched: [], modelErrors: {}, favorites: [], catalog: [], prompts: {}, modelsBusy: false };
+    let status: ClankerCliStatusState = { versions: {}, updating: {}, notes: {}, fetched: [], modelErrors: {}, favorites: [], catalog: [], prompts: {}, modelsBusy: false };
     let modelsRequested = false;
     let connections = null;
     let resetCreditsCount = 0;
@@ -3110,7 +3111,7 @@
       panel.querySelector('[data-act="remove"]').addEventListener('click', () => { confirming = null; vscode.postMessage({ type: 'removeCli', agent }); });
       panel.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.stopPropagation(); close(); } });
       card.append(panel);
-      panel.querySelector('[data-act="cancel"]').focus({ preventScroll: true });
+      panel.querySelector<HTMLElement>('[data-act="cancel"]').focus({ preventScroll: true });
     }
 
     // "Show usage" on an account: a small glass popover under the pill. It asks the extension (lib/account-usage.js), which
@@ -3166,11 +3167,11 @@
     }
     // Settings > Knowledge (lib/knowledge.js): GitHub repos agents read, cloned on this computer and kept up to date.
     const knowledgeUi = (() => {
-      let state = { sources: [], projects: [], syncMinutes: 30, root: '', currentProjectId: null };
+      let state: ClankerKnowledgeState = { sources: [], projects: [], syncMinutes: 30, root: '', currentProjectId: null };
       let addScope = 'all';
-      let addProjects = new Set();
-      const send = (payload) => vscode.postMessage({ type: 'knowledge', ...payload });
-      const el = (tag, className, text) => { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
+      let addProjects = new Set<string>();
+      const send = (payload: Record<string, any>) => vscode.postMessage({ type: 'knowledge', ...payload });
+      const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string | null): HTMLElementTagNameMap[K] => { const node = document.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node; };
       const bytes = (n) => (n == null ? '' : n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : n < 1024 ** 3 ? `${(n / 1024 ** 2).toFixed(n < 10 * 1024 ** 2 ? 1 : 0)} MB` : `${(n / 1024 ** 3).toFixed(1)} GB`);
       const ago = (iso) => {
         if (!iso) return '';
@@ -3187,7 +3188,7 @@
         pending: ['waiting', 'Waiting to download.'],
         offline: ['warn', ''], 'local-changes': ['warn', ''], auth: ['error', ''], missing: ['error', ''], error: ['error', ''],
       };
-      function chip(label, pressed, onClick, aria) {
+      function chip(label: string, pressed: boolean, onClick: (ev: MouseEvent) => void, aria?: string) {
         const button = el('button', 'cs-skill-chip', label);
         button.type = 'button';
         button.setAttribute('aria-pressed', String(Boolean(pressed)));
@@ -3343,8 +3344,9 @@
         list.replaceChildren();
         if (!state.sources.length) {
           const empty = el('div', 'cs-row cs-kb-empty');
-          empty.append(el('div', 'cs-info'));
-          empty.firstChild.append(el('span', 'cs-title', 'No repos yet'), el('span', 'cs-desc', 'Add one above. It downloads in the background and is ready for the next prompt.'));
+          const info = el('div', 'cs-info');
+          info.append(el('span', 'cs-title', 'No repos yet'), el('span', 'cs-desc', 'Add one above. It downloads in the background and is ready for the next prompt.'));
+          empty.append(info);
           list.append(empty);
         } else for (const source of state.sources) list.append(row(source));
         $('kbSyncAll').hidden = state.sources.length < 2;
@@ -3417,7 +3419,7 @@
         const [label, value] = item.querySelectorAll('.cs-usage-head span');
         label.textContent = window.span;
         value.textContent = `${left}% left`;
-        const bar = item.querySelector('.cs-usage-bar');
+        const bar = item.querySelector<HTMLElement>('.cs-usage-bar');
         bar.setAttribute('aria-valuenow', String(left));
         bar.setAttribute('aria-label', `${group} ${window.span}: ${left}% left`);
         bar.classList.add(left <= 15 ? 'is-low' : left <= 40 ? 'is-mid' : 'is-ok');
@@ -3531,7 +3533,7 @@
       const head = document.createElement('div');
       head.className = 'cs-apikeys-head';
       head.innerHTML = `<div class="cs-apikeys-head-info"><span class="cs-apikeys-title">Gemini 4 Neon API keys</span><span class="cs-apikeys-sum"></span></div><div class="cs-apikeys-head-actions"><button type="button" class="cs-icon-btn cs-apikeys-refresh" aria-label="Recalculate API spend" hidden>${ICON.refresh}</button><button type="button" class="cs-switch is-small" role="switch" aria-label="Use API keys for Gemini 4 Neon"></button></div>`;
-      const toggle = head.querySelector('.cs-switch');
+      const toggle = head.querySelector<HTMLButtonElement>('.cs-switch');
       toggle.setAttribute('aria-checked', String(Boolean(api.enabled)));
       toggle.disabled = !api.keys.length;
       const flipEnabled = () => {
@@ -3542,7 +3544,7 @@
       };
       toggle.addEventListener('click', flipEnabled);
       head.querySelector('.cs-apikeys-head-info').addEventListener('click', flipEnabled);
-      const refreshBtn = head.querySelector('.cs-apikeys-refresh');
+      const refreshBtn = head.querySelector<HTMLButtonElement>('.cs-apikeys-refresh');
       if (api.keys.length) {
         refreshBtn.hidden = false;
         const checkedTime = formatCheckTime(apiUi.checkedAt);
@@ -3618,7 +3620,7 @@
           const linkedName = key.accountId ? acctLabel(key.accountId) : '';
           const displayName = linkedName || 'Any account';
           const rowLabel = key.hint ? `${displayName} (…${key.hint})` : displayName;
-          const nameEl = row.querySelector('.cs-apikey-name');
+          const nameEl = row.querySelector<HTMLElement>('.cs-apikey-name');
           nameEl.textContent = displayName;
           if (!linkedName) { nameEl.classList.add('is-unlinked'); nameEl.title = 'Not linked to a specific profile'; }
           else nameEl.title = linkedName;
@@ -3626,8 +3628,8 @@
           const bar = row.querySelector('.cs-apikey-bar');
           bar.setAttribute('aria-valuenow', String(pct));
           bar.setAttribute('aria-label', `${rowLabel}: ${pct}% of fallback cap used`);
-          bar.firstElementChild.style.width = `${pct}%`;
-          const spentBtn = row.querySelector('.cs-apikey-spent');
+          (bar.firstElementChild as HTMLElement).style.width = `${pct}%`;
+          const spentBtn = row.querySelector<HTMLButtonElement>('.cs-apikey-spent');
           const capTag = key.state === 'capped' ? (key.capSource === 'google' ? ' · Google cap' : ' · capped') : '';
           spentBtn.textContent = `${money(key.spentUsd)} / ${money(key.capUsd)}${capTag}${key.inflightUsd > 0 ? ' · live' : ''}${key.estimated ? ' · est.' : ''}`;
           spentBtn.classList.toggle('is-open', apiUi.calibratingKeyId === key.id);
@@ -3666,9 +3668,9 @@
               </div>
               <div class="cs-apikey-cal-preview" aria-live="polite"></div>
             `;
-            const exprIn = cal.querySelector('[data-cal="expr"]');
+            const exprIn = cal.querySelector<HTMLInputElement>('[data-cal="expr"]');
             const previewEl = cal.querySelector('.cs-apikey-cal-preview');
-            const submitBtn = cal.querySelector('button[type="submit"]');
+            const submitBtn = cal.querySelector<HTMLButtonElement>('button[type="submit"]');
             exprIn.value = apiUi.calInput;
             const updatePreview = () => {
               const parsed = parseCalEntry(apiUi.calInput);
@@ -3752,7 +3754,7 @@
             acctSelect.addEventListener('change', () => { apiUi.accountId = acctSelect.value; });
             form.insertBefore(acctSelect, form.lastElementChild);
           }
-          const keyInput = form.querySelector('[data-field="key"]');
+          const keyInput = form.querySelector<HTMLInputElement>('[data-field="key"]');
           keyInput.value = apiUi.key;
           keyInput.addEventListener('input', () => { apiUi.key = keyInput.value; apiUi.error = ''; });
           keyInput.addEventListener('focus', () => { apiUi.focus = 'key'; });
@@ -3760,7 +3762,7 @@
           form.addEventListener('submit', (event) => {
             event.preventDefault();
             if (!apiUi.key.trim()) return;
-            const accountId = form.querySelector('.cs-apikeys-acct')?.value || '';
+            const accountId = form.querySelector<HTMLSelectElement>('.cs-apikeys-acct')?.value || '';
             const label = accountId ? acctLabel(accountId) : '';
             send({ op: 'add', label, key: apiUi.key, ...(accountId ? { accountId } : {}) });
             apiUi.key = ''; apiUi.focus = null; apiUi.adding = false;
@@ -3809,7 +3811,7 @@
           row.className = `cs-apikeys-auto${extraClass ? ` ${extraClass}` : ''}${api.enabled ? '' : ' is-disabled'}`;
           row.innerHTML = `<span class="cs-apikeys-auto-label"></span><button type="button" class="cs-switch is-small" role="switch"></button>`;
           row.querySelector('.cs-apikeys-auto-label').textContent = labelText;
-          const sw = row.querySelector('.cs-switch');
+          const sw = row.querySelector<HTMLButtonElement>('.cs-switch');
           sw.setAttribute('aria-label', labelText);
           sw.setAttribute('aria-checked', String(Boolean(checked)));
           sw.disabled = !api.enabled;
@@ -3833,7 +3835,7 @@
     }
 
     // One pill per account. Rename, Sign out / Sign in and Remove act on the chosen one; right-click any pill for the same on it.
-    function accountStrip(agent, { active, accounts, notice = '' }, connection = {}, geminiApi = null) {
+    function accountStrip(agent: string, { active, accounts, notice = '' }: any, connection: ClankerProviderConnection = {}, geminiApi: any = null) {
       const ui = uiFor(agent);
       if (ui.shown !== active) { ui.removeArmed = null; ui.renaming = null; ui.shown = active; }
       const signedIn = ['connected', 'ready'].includes(connection.auth);
@@ -3993,7 +3995,7 @@
       return strip;
     }
 
-    function providerCard(agent, models, cli = {}, pinged, currentPermMode = 'fullAccess') {
+    function providerCard(agent: string, models: any[], cli: Record<string, any> = {}, pinged?: boolean, currentPermMode = 'fullAccess') {
       const card = document.createElement('section');
       card.className = 'cs-card cs-provider';
       card.dataset.agent = agent;
@@ -4038,12 +4040,13 @@
       row.className = 'cs-row';
       row.innerHTML = `<span class="cs-icon">${ICONS[agent] || ''}<i class="cs-dot${tone ? ` is-${tone}` : ''}"></i></span><div class="cs-info"><span class="cs-title-line"><span class="cs-title"></span><code class="cs-ver"></code></span><span class="cs-models"></span></div><span class="cs-state${tone ? ` is-${tone}` : ''}"></span><div class="cs-ractions"></div>`;
       row.querySelector('.cs-title').textContent = names[agent] || agent;
-      const ver = row.querySelector('.cs-ver');
+      const ver = row.querySelector<HTMLElement>('.cs-ver');
       ver.textContent = version ? `v${version}` : '';
       ver.hidden = !version;
-      row.querySelector('.cs-state').textContent = text === 'Update available' ? '' : text; // the update button says it already
-      row.querySelector('.cs-state').title = info.error || '';
-      const modelLine = row.querySelector('.cs-models');
+      const stateEl = row.querySelector<HTMLElement>('.cs-state');
+      stateEl.textContent = text === 'Update available' ? '' : text; // the update button says it already
+      stateEl.title = info.error || '';
+      const modelLine = row.querySelector<HTMLElement>('.cs-models');
       modelLine.textContent = labels.join(' · ');
       modelLine.title = unavailable?.detail ? `${unavailable.reason}\n${unavailable.detail}` : labels.join('\n');
       card.append(row);
@@ -4061,13 +4064,13 @@
       };
       if (unavailable?.kind === 'verify') {
         pill(ICON.shield, 'Verify at Google', true, () => vscode.postMessage({ type: 'verifyAccount', agent }));
-        actions.lastElementChild.title = 'Opens Google\'s verification page for this account. Clanker checks again a minute later.';
+        (actions.lastElementChild as HTMLElement).title = 'Opens Google\'s verification page for this account. Clanker checks again a minute later.';
       } else if (unavailable) pill(ICON.refresh, 'Try again', true, () => vscode.postMessage({ type: 'restoreCli', agent }));
       else if (connection && !connected && !connection.login) pill(ICON.plug, details.action, true, () => vscode.postMessage({ type: 'connectCli', agent }));
       else if (cli.path && (info.outdated || updating) && !(viaApp && (app.outdated || appUpdating))) pill(ICON.up, updating ? 'Updating…' : info.latest, !updating, () => vscode.postMessage({ type: 'updateCli', agent }), Boolean(updating));
       if (app && !unavailable && (app.outdated || appUpdating)) {
         pill(ICON.up, appUpdating?.queued ? 'Queued…' : appUpdating ? `Updating ${app.name}…` : `${app.name} ${app.latest}`, !appUpdating, () => vscode.postMessage({ type: 'updateApp', agent }), Boolean(appUpdating));
-        actions.lastElementChild.title = `${app.name} ${app.version} → ${app.latest}. Asks for your system password; ${app.name} must be restarted afterwards.`;
+        (actions.lastElementChild as HTMLElement).title = `${app.name} ${app.version} → ${app.latest}. Asks for your system password; ${app.name} must be restarted afterwards.`;
       }
       if (connection?.enabled) {
         const trash = iconButton(ICON.trash, `Remove ${names[agent] || agent}`, 'is-danger');
@@ -4083,7 +4086,7 @@
         progress.innerHTML = '<div class="cs-progress-track"><i class="cs-progress-bar"></i></div><span class="cs-progress-time"></span><span class="cs-progress-line"></span>';
         progress.dataset.startedAt = updating.startedAt;
         progress.dataset.estimateMs = updating.estimateMs;
-        progress.querySelector('.cs-progress-bar').style.animation = `cs-progress ${updating.estimateMs}ms cubic-bezier(0.1, 0.6, 0.3, 1) ${-(Date.now() - updating.startedAt)}ms forwards`;
+        progress.querySelector<HTMLElement>('.cs-progress-bar').style.animation = `cs-progress ${updating.estimateMs}ms cubic-bezier(0.1, 0.6, 0.3, 1) ${-(Date.now() - updating.startedAt)}ms forwards`;
         progress.querySelector('.cs-progress-line').textContent = updating.line || 'Starting…';
         card.append(progress);
       } else if (cli.path && note && (!note.ok || Date.now() - note.completedAt < 5000)) {
@@ -4098,7 +4101,7 @@
         progress.innerHTML = '<div class="cs-progress-track"><i class="cs-progress-bar"></i></div><span class="cs-progress-time"></span><span class="cs-progress-line"></span>';
         progress.dataset.startedAt = appUpdating.startedAt;
         progress.dataset.estimateMs = appUpdating.estimateMs;
-        const bar = progress.querySelector('.cs-progress-bar');
+        const bar = progress.querySelector<HTMLElement>('.cs-progress-bar');
         if (appUpdating.queued) {
           progress.dataset.queued = '1';
           bar.style.animation = 'none';
@@ -5020,7 +5023,7 @@
       renderUnifiedProviders();
     }
 
-    function acpAgents(payload = {}) {
+    function acpAgents(payload: Record<string, any> = {}) {
       if (Array.isArray(payload.agents)) acpAgentsState = payload.agents;
       if (Array.isArray(payload.presets) && payload.presets.length) acpPresetsState = payload.presets;
       if (Array.isArray(payload.catalog)) unifiedCatalogState = payload.catalog;
@@ -5037,7 +5040,7 @@
       }
     }
 
-    function acpProbeResult(payload = {}) {
+    function acpProbeResult(payload: Record<string, any> = {}) {
       const id = String(payload.id || '').trim().toLowerCase();
       if (id) acpProbeState.set(id, { testing: false, ...payload });
       renderAcpAgents();
@@ -5144,7 +5147,7 @@
       });
     }
 
-    function fleet({ models = [], clis = {}, services = {}, pinged = false }) {
+    function fleet({ models = [], clis = {}, services = {}, pinged = false }: { models?: any[]; clis?: Record<string, any>; services?: Record<string, any>; pinged?: boolean }) {
       routing(services.routing);
       if (services.localTextModel !== undefined && services.localTextModel !== activeLocalModel) {
         activeLocalModel = services.localTextModel;
@@ -5570,14 +5573,14 @@
     const cloudPost = (action, extra = {}) => vscode.postMessage({ type: 'cloudWarmup', action, ...extra });
     const cloudDayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
     for (const day of [1, 2, 3, 4, 5, 6, 0]) {
-      const row = document.createElement('div'); row.className = 'cs-cloud-day'; row.dataset.day = day;
+      const row = document.createElement('div'); row.className = 'cs-cloud-day'; row.dataset.day = String(day);
       const label = document.createElement('label');
       const check = document.createElement('input'); check.type = 'checkbox'; check.dataset.field = 'enabled'; check.setAttribute('aria-label', `${cloudDayNames[day]} work day`);
       label.append(check, cloudDayNames[day].slice(0, 3)); row.append(label);
       for (const [field, title] of [['start', 'Start'], ['end', 'End']]) {
         const select = document.createElement('select'); select.className = 'cs-select'; select.dataset.field = field; select.setAttribute('aria-label', `${cloudDayNames[day]} work ${title.toLowerCase()}`);
         for (let hour = field === 'start' ? 0 : 1; hour <= (field === 'start' ? 23 : 24); hour++) {
-          const option = document.createElement('option'); option.value = hour; option.textContent = `${String(hour).padStart(2, '0')}:00`; select.append(option);
+          const option = document.createElement('option'); option.value = String(hour); option.textContent = `${String(hour).padStart(2, '0')}:00`; select.append(option);
         }
         const wrapper = document.createElement('label'); wrapper.append(title, select); row.append(wrapper);
       }
@@ -5651,7 +5654,7 @@
       $('sessionWarmup').setAttribute('aria-checked', String(on));
       if (!warmup) return;
       const clock = at => new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      const parts = Object.values(warmup.last || {}).filter(item => item?.at && Date.now() - item.at < 12 * 3600000).map(item => item.status === 'running' ? `${item.label}: window already running`
+      const parts = Object.values<any>(warmup.last || {}).filter(item => item?.at && Date.now() - item.at < 12 * 3600000).map(item => item.status === 'running' ? `${item.label}: window already running`
         : item.status === 'failed' ? `${item.label}: failed, ${item.error || 'no answer'}` : `${item.label} ${clock(item.at)}${item.tokens != null ? `, ${item.tokens.toLocaleString()} tokens` : ''}`);
       $('sessionWarmupStatus').textContent = parts.join(' · ');
       $('sessionWarmupStatusRow').hidden = !on || !parts.length;
@@ -5662,7 +5665,7 @@
     }
 
     // ---------- Loops: the two switches that change what a loop does with your project ----------
-    function renderLoops(state = {}) {
+    function renderLoops(state: { scout?: boolean; redact?: boolean } = {}) {
       $('complianceScout').setAttribute('aria-checked', String(state.scout !== false));
       $('complianceRedact').setAttribute('aria-checked', String(state.redact !== false));
     }
@@ -5740,8 +5743,8 @@
         const [name, left] = row.querySelectorAll('.cs-usage-head span');
         name.textContent = `${label} · ${used} / ${seen.limit}`;
         left.textContent = `${seen.remaining} left${seen.resetsAt ? ` · resets ${untilReset(seen.resetsAt)}` : ''}`;
-        const bar = row.querySelector('.cs-usage-bar');
-        bar.style.setProperty('--used', seen.limit ? Math.min(100, (used / seen.limit) * 100).toFixed(1) : 0);
+        const bar = row.querySelector<HTMLElement>('.cs-usage-bar');
+        bar.style.setProperty('--used', seen.limit ? Math.min(100, (used / seen.limit) * 100).toFixed(1) : '0');
         bar.classList.toggle('is-high', seen.limit > 0 && used / seen.limit >= 0.8);
         return row;
       }));
@@ -5767,7 +5770,7 @@
     let micTestAudio = null;
     let micTestGain = null;
     let micTestNextAt = 0;
-    const micTestSources = new Set();
+    const micTestSources = new Set<AudioBufferSourceNode>();
 
     function currentMicTestGain() {
       const n = Number(mediaVolInput ? mediaVolInput.value : (window.CLANKER_VOLUME ?? 100));
@@ -6518,7 +6521,7 @@
         });
         panel.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.stopPropagation(); close(); } });
         row.append(panel);
-        panel.querySelector('[data-act="cancel"]').focus({ preventScroll: true });
+        panel.querySelector<HTMLElement>('[data-act="cancel"]').focus({ preventScroll: true });
       });
     }
     function groqResult({ action, ok, error }) {
@@ -6872,7 +6875,7 @@
       });
     }
     let rgSelectedScope = 'loopback';
-    let rgLastStatus = { running: false, scope: 'loopback', pairUrl: null, qrSvg: null, activeSessions: 0, expiresAt: null, url: null };
+    let rgLastStatus: ClankerRemoteGatewayStatus = { running: false, scope: 'loopback', pairUrl: null, qrSvg: null, activeSessions: 0, expiresAt: null, url: null };
     let rgTargets = null;
     const rgTag = $('rgTag');
     const rgDesc = $('rgDesc');
@@ -6887,7 +6890,7 @@
     const rgStatus = $('rgStatus');
 
     function renderRemoteGateway() {
-      const st = rgLastStatus || { running: false };
+      const st: ClankerRemoteGatewayStatus = rgLastStatus || { running: false };
       const running = Boolean(st.running);
       const scope = running ? (st.scope || 'loopback') : rgSelectedScope;
       rgTag.textContent = running ? (scope === 'tailscale' ? 'Tailscale' : scope === 'lan' ? 'LAN' : 'Loopback') : 'Off';
@@ -7320,8 +7323,8 @@
         return;
       }
 
-      const activeProviders = [...new Set(series.flatMap((b) => Object.keys(b.byProvider || {})))]
-        .filter((p) => series.some((b) => (isCost ? b.byProvider?.[p]?.usd : b.byProvider?.[p]?.total) > 0));
+      const activeProviders = [...new Set<string>(series.flatMap((b: any) => Object.keys(b.byProvider || {})))]
+        .filter((p) => series.some((b: any) => (isCost ? b.byProvider?.[p]?.usd : b.byProvider?.[p]?.total) > 0));
       const keys = byType ? ['cache', 'input', 'output'] : activeProviders;
 
       const maxVal = Math.max(...series.map((b) => (isCost ? b.usd : b.total)), 1e-6);
@@ -7427,7 +7430,7 @@
       }
     }
 
-    function renderUhRows(container, rows, { emptyText, showProviderDot = true, showChats = false } = {}) {
+    function renderUhRows(container: HTMLElement, rows: any[], { emptyText, showProviderDot = true, showChats = false }: { emptyText?: string; showProviderDot?: boolean; showChats?: boolean } = {}) {
       container.replaceChildren();
       if (!rows?.length) {
         const empty = document.createElement('div');
@@ -7481,7 +7484,8 @@
         const inPct = (item.input / total) * widthPct;
         const outPct = (item.output / total) * widthPct;
         const cachePct = (item.cache / total) * widthPct;
-        for (const [pct, color] of [[inPct, UH_TYPE_COLORS.input], [outPct, UH_TYPE_COLORS.output], [cachePct, UH_TYPE_COLORS.cache]]) {
+        const barSegments: Array<[number, string]> = [[inPct, UH_TYPE_COLORS.input], [outPct, UH_TYPE_COLORS.output], [cachePct, UH_TYPE_COLORS.cache]];
+        for (const [pct, color] of barSegments) {
           if (pct <= 0) continue;
           const seg = document.createElement('span');
           seg.style.width = `${pct.toFixed(2)}%`;
@@ -8115,7 +8119,7 @@
         ? 'Off. No shared prompt is sent.'
         : custom ? 'Custom prompt active for every model.' : 'Default prompt active for every model.';
     }
-    function renderSystemPrompt(next) {
+    function renderSystemPrompt(next?: any) {
       if (next && typeof next === 'object') {
         systemPromptState = {
           enabled: next.enabled !== false,
@@ -8168,7 +8172,7 @@
         ? 'Custom prompt active for dictation and Polish.'
         : 'Default prompt active for dictation and Polish.';
     }
-    function renderFormattingPrompt(next) {
+    function renderFormattingPrompt(next?: any) {
       if (next && typeof next === 'object') {
         formattingPromptState = {
           text: String(next.text || '').replace(/\r\n/g, '\n').trim(),
@@ -8200,7 +8204,7 @@
       vscode.postMessage({ type: 'setFormattingPrompt', text: '' });
     });
 
-    const skillElement = (tag, text, className) => {
+    const skillElement = <K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string): HTMLElementTagNameMap[K] => {
       const element = document.createElement(tag);
       if (text) element.textContent = text;
       if (className) element.className = className;
@@ -8478,12 +8482,18 @@
       back.addEventListener('click', skillViewerBack);
       const crumbs = skillElement('nav', '', 'cs-sv-crumbs');
       crumbs.setAttribute('aria-label', 'Location in skill');
-      const crumb = (label, rel, last) => {
+      const crumb = (label: string, rel: string, last: boolean) => {
         if (crumbs.childNodes.length) crumbs.append(skillElement('span', '/', 'cs-sv-sep'));
-        const node = skillElement(last ? 'span' : 'button', label, 'cs-sv-crumb' + (last ? ' is-current' : ''));
-        if (last) node.setAttribute('aria-current', 'page');
-        else { node.type = 'button'; node.addEventListener('click', () => (skillView.flat && !rel ? skillViewerClose() : skillViewerGo(rel))); }
-        crumbs.append(node);
+        if (last) {
+          const node = skillElement('span', label, 'cs-sv-crumb is-current');
+          node.setAttribute('aria-current', 'page');
+          crumbs.append(node);
+        } else {
+          const node = skillElement('button', label, 'cs-sv-crumb');
+          node.type = 'button';
+          node.addEventListener('click', () => (skillView.flat && !rel ? skillViewerClose() : skillViewerGo(rel)));
+          crumbs.append(node);
+        }
       };
       crumb(skillView.name, '', !parts.length);
       parts.forEach((part, index) => crumb(part, parts.slice(0, index + 1).join('/'), index === parts.length - 1));
@@ -8569,7 +8579,7 @@
           const show = (source) => {
             skillView.source = source;
             content.replaceChildren(source ? code : page);
-            for (const button of toggle.children) button.setAttribute('aria-pressed', String((button.dataset.mode === 'source') === source));
+            for (const button of toggle.children) button.setAttribute('aria-pressed', String(((button as HTMLElement).dataset.mode === 'source') === source));
           };
           for (const [mode, label] of [['preview', 'Preview'], ['source', 'Source']]) {
             const button = skillElement('button', label, 'doc-md-btn');
@@ -8953,21 +8963,25 @@
       name.addEventListener('click', () => skillViewerOpen(skill.name));
       ident.append(iconBtn, name);
       if (skill.author) {
-        const authorEl = skill.authorUrl ? document.createElement('button') : document.createElement('span');
-        authorEl.className = 'cs-skill-author' + (skill.authorUrl ? ' is-link' : '');
-        authorEl.textContent = `by ${skill.author}`;
         if (skill.authorUrl) {
-          authorEl.type = 'button';
-          authorEl.title = `Source: ${skill.authorUrl}`;
-          authorEl.setAttribute('aria-label', `Open ${skill.name} source by ${skill.author}`);
-          authorEl.addEventListener('click', (event) => {
+          const authorBtn = document.createElement('button');
+          authorBtn.type = 'button';
+          authorBtn.className = 'cs-skill-author is-link';
+          authorBtn.textContent = `by ${skill.author}`;
+          authorBtn.title = `Source: ${skill.authorUrl}`;
+          authorBtn.setAttribute('aria-label', `Open ${skill.name} source by ${skill.author}`);
+          authorBtn.addEventListener('click', (event) => {
             event.stopPropagation();
             vscode.postMessage({ type: 'openUrl', url: skill.authorUrl });
           });
+          ident.append(authorBtn);
         } else {
-          authorEl.title = `Author: ${skill.author}`;
+          const authorSpan = document.createElement('span');
+          authorSpan.className = 'cs-skill-author';
+          authorSpan.textContent = `by ${skill.author}`;
+          authorSpan.title = `Author: ${skill.author}`;
+          ident.append(authorSpan);
         }
-        ident.append(authorEl);
       }
       const metaParts = [];
       if (ORIGIN_LABELS[skill.origin]) metaParts.push(ORIGIN_LABELS[skill.origin]);
@@ -9179,7 +9193,7 @@
 
       const favCount = all.filter((s) => s.favorite).length;
       const autoCount = all.filter((s) => s.autoMatch !== false).length;
-      const filterDefs = [{ id: 'all', label: `All (${all.length})` }];
+      const filterDefs: Array<{ id: string; label: string; agent?: string }> = [{ id: 'all', label: `All (${all.length})` }];
       if (favCount) filterDefs.push({ id: 'favorites', label: `Pinned (${favCount})` });
       if (all.length) filterDefs.push({ id: 'auto', label: `Auto (${autoCount})` });
       if (summary.global) filterDefs.push({ id: 'global', label: `Global (${summary.global})` });
@@ -9376,7 +9390,7 @@
       selectMenu.style.left = `${Math.round(left)}px`;
       selectMenu.style.top = `${Math.round(top)}px`;
       selectMenu.classList.toggle('is-above', placeAbove);
-      const active = selectMenu.querySelector('.cs-dd-option.is-selected') || selectMenu.querySelector('.cs-dd-option:not(:disabled)');
+      const active = selectMenu.querySelector<HTMLElement>('.cs-dd-option.is-selected') || selectMenu.querySelector<HTMLElement>('.cs-dd-option:not(:disabled)');
       active?.focus({ preventScroll: true });
       active?.scrollIntoView({ block: 'nearest' });
     };
@@ -9398,9 +9412,9 @@
       }
     });
     selectMenu.addEventListener('keydown', (event) => {
-      const options = [...selectMenu.querySelectorAll('.cs-dd-option:not(:disabled)')];
+      const options = [...selectMenu.querySelectorAll<HTMLElement>('.cs-dd-option:not(:disabled)')];
       if (!options.length) return;
-      const idx = options.indexOf(document.activeElement);
+      const idx = options.indexOf(document.activeElement as HTMLElement);
       if (event.key === 'Escape' || event.key === 'Tab') {
         event.preventDefault();
         closeSelectMenu(true);
@@ -9420,7 +9434,7 @@
     });
     document.addEventListener('mousedown', (event) => {
       if (!openSelect) return;
-      if (selectMenu.contains(event.target) || openSelect.contains(event.target)) return;
+      if (selectMenu.contains(event.target as Node) || openSelect.contains(event.target as Node)) return;
       closeSelectMenu(false);
     });
     window.addEventListener('resize', () => closeSelectMenu(false));
@@ -9680,15 +9694,15 @@
         </div>
       `;
 
-      const secretEl = dialog.querySelector('[data-role="stKeypairSecret"]');
-      const publicEl = dialog.querySelector('[data-role="stKeypairPublic"]');
-      const copyBtn = dialog.querySelector('[data-role="stKeypairCopy"]');
-      const copyStatus = dialog.querySelector('[data-role="stKeypairCopyStatus"]');
-      const confirmBox = dialog.querySelector('[data-role="stKeypairConfirm"]');
-      const statusEl = dialog.querySelector('[data-role="stKeypairStatus"]');
-      const saveBtn = dialog.querySelector('[data-role="stKeypairSave"]');
-      const cancelBtn = dialog.querySelector('[data-role="stKeypairCancel"]');
-      const closeBtn = dialog.querySelector('[data-role="stKeypairClose"]');
+      const secretEl = dialog.querySelector<HTMLElement>('[data-role="stKeypairSecret"]');
+      const publicEl = dialog.querySelector<HTMLElement>('[data-role="stKeypairPublic"]');
+      const copyBtn = dialog.querySelector<HTMLButtonElement>('[data-role="stKeypairCopy"]');
+      const copyStatus = dialog.querySelector<HTMLElement>('[data-role="stKeypairCopyStatus"]');
+      const confirmBox = dialog.querySelector<HTMLInputElement>('[data-role="stKeypairConfirm"]');
+      const statusEl = dialog.querySelector<HTMLElement>('[data-role="stKeypairStatus"]');
+      const saveBtn = dialog.querySelector<HTMLButtonElement>('[data-role="stKeypairSave"]');
+      const cancelBtn = dialog.querySelector<HTMLButtonElement>('[data-role="stKeypairCancel"]');
+      const closeBtn = dialog.querySelector<HTMLButtonElement>('[data-role="stKeypairClose"]');
 
       secretEl.textContent = currentSecret;
       publicEl.textContent = truncateAgePublicKey(currentPublic);
@@ -9813,18 +9827,18 @@
         </div>
       `;
 
-      const pickBtn = dialog.querySelector('[data-role="stPickFileBtn"]');
-      const pickedFileEl = dialog.querySelector('[data-role="stPickedFile"]');
-      const keyInput = dialog.querySelector('[data-role="stDecryptKeyInput"]');
-      const revealBtn = dialog.querySelector('[data-role="stDecryptReveal"]');
-      const statusEl = dialog.querySelector('[data-role="stDecryptStatus"]');
-      const outputWrap = dialog.querySelector('[data-role="stDecryptOutputWrap"]');
-      const outputArea = dialog.querySelector('[data-role="stDecryptOutput"]');
-      const copyBtn = dialog.querySelector('[data-role="stDecryptCopy"]');
-      const copyStatus = dialog.querySelector('[data-role="stDecryptCopyStatus"]');
-      const submitBtn = dialog.querySelector('[data-role="stDecryptSubmit"]');
-      const cancelBtn = dialog.querySelector('[data-role="stDecryptCancel"]');
-      const closeBtn = dialog.querySelector('[data-role="stDecryptClose"]');
+      const pickBtn = dialog.querySelector<HTMLButtonElement>('[data-role="stPickFileBtn"]');
+      const pickedFileEl = dialog.querySelector<HTMLElement>('[data-role="stPickedFile"]');
+      const keyInput = dialog.querySelector<HTMLInputElement>('[data-role="stDecryptKeyInput"]');
+      const revealBtn = dialog.querySelector<HTMLButtonElement>('[data-role="stDecryptReveal"]');
+      const statusEl = dialog.querySelector<HTMLElement>('[data-role="stDecryptStatus"]');
+      const outputWrap = dialog.querySelector<HTMLElement>('[data-role="stDecryptOutputWrap"]');
+      const outputArea = dialog.querySelector<HTMLTextAreaElement>('[data-role="stDecryptOutput"]');
+      const copyBtn = dialog.querySelector<HTMLButtonElement>('[data-role="stDecryptCopy"]');
+      const copyStatus = dialog.querySelector<HTMLElement>('[data-role="stDecryptCopyStatus"]');
+      const submitBtn = dialog.querySelector<HTMLButtonElement>('[data-role="stDecryptSubmit"]');
+      const cancelBtn = dialog.querySelector<HTMLButtonElement>('[data-role="stDecryptCancel"]');
+      const closeBtn = dialog.querySelector<HTMLButtonElement>('[data-role="stDecryptClose"]');
 
       const setDecryptStatus = (text, kind = '') => {
         statusEl.textContent = text;
