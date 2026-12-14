@@ -28,7 +28,7 @@
         "agent": {
           "type": "string",
           "minLength": 1,
-          "description": "Provider driver ID. v0.4 ships `claude`, `codex`, `copilot`, and `gemini`; open string so v0.5 ACP drivers negotiate without schema breaks."
+          "description": "Provider driver ID. Ships `claude`, `codex`, `copilot`, `gemini`, and `grok`; open string so ACP drivers (`acp`, `acp:<id>`) negotiate without schema breaks."
         },
         "prompt": { "type": "string" },
         "cwd": { "type": "string", "minLength": 1 },
@@ -70,6 +70,22 @@
           "type": "array",
           "items": { "type": "string" },
           "default": []
+        },
+        "acpClientCapabilities": {
+          "type": ["object", "null"],
+          "description": "Optional ACP clientCapabilities advertised during initialize (`fs.readTextFile`, `fs.writeTextFile`, `terminal`).",
+          "additionalProperties": false,
+          "properties": {
+            "fs": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "readTextFile": { "type": "boolean" },
+                "writeTextFile": { "type": "boolean" }
+              }
+            },
+            "terminal": { "type": "boolean" }
+          }
         },
         "attempt": { "type": "integer", "minimum": 0, "default": 0 },
         "accountId": { "type": ["string", "null"] },

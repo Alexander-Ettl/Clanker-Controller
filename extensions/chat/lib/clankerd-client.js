@@ -15,6 +15,12 @@ const path = require('node:path');
 
 const { resolveShim } = require('./binary-locator.js');
 const { coreTargetDirs } = require('./paths.js');
+const {
+  AcpHostCapabilities,
+  ERR_METHOD_NOT_FOUND,
+  formatCapabilityRpcError,
+  rpcError,
+} = require('./acp-host-capabilities.js');
 
 const PROTOCOL_VERSION = 1;
 const AUTH_METHOD = 'clankerd/authenticate';
@@ -24,7 +30,7 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 3000;
 const DEFAULT_AUTH_TIMEOUT_MS = 5000;
 const DEFAULT_STARTUP_TIMEOUT_MS = 5000;
 const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
-const DEFAULT_PROVIDERS = Object.freeze(['claude', 'codex', 'copilot', 'gemini']);
+const DEFAULT_PROVIDERS = Object.freeze(['claude', 'codex', 'copilot', 'gemini', 'grok']);
 
 const sharedDaemonClients = new Map(); // endpoint -> ClankerdClient
 const daemonHandshakeCache = new Map(); // binPath -> { mtimeMs, handshake }
@@ -253,7 +259,16 @@ class ClankerdClient extends EventEmitter {
       protocolVersion: PROTOCOL_VERSION,
       providers: [...DEFAULT_PROVIDERS],
       capabilities: {
-        hostRpc: ['agy_trajectory_read'],
+        hostRpc: [
+          'agy_trajectory_read',
+          'fs/read_text_file',
+          'fs/write_text_file',
+          'terminal/create',
+          'terminal/output',
+          'terminal/wait_for_exit',
+          'terminal/kill',
+          'terminal/release',
+        ],
         reservedHostRpc: [
           'fs/read_text_file',
           'fs/write_text_file',
@@ -863,7 +878,9 @@ class ClankerdClient extends EventEmitter {
 
   async _handleCapabilityRequest(frame) {
     const { id, chatId, method, params } = frame;
-    if (method !== 'agy_trajectory_read') {
+    const acpCapsEnabled = this.handshake?.capabilities?.acpClient !== false;
+    const isAcpCap = acpCapsEnabled && AcpHostCapabilities.isCapabilityMethod(method);
+    if (method !== 'agy_trajectory_read' && !isAcpCap) {
       this.sendCapabilityResponse(id, false, {
         code: 'METHOD_NOT_IMPLEMENTED',
         message: `${method} is not implemented in protocol v${PROTOCOL_VERSION}`,
@@ -881,13 +898,14 @@ class ClankerdClient extends EventEmitter {
     }
 
     try {
-      const result = await engine._handleAgyTrajectoryRead(params || {});
+      const result = typeof engine._handleHostCapability === 'function'
+        ? await engine._handleHostCapability(method, params || {})
+        : (method === 'agy_trajectory_read'
+            ? await engine._handleAgyTrajectoryRead(params || {})
+            : (() => { throw rpcError(ERR_METHOD_NOT_FOUND, `${method} is not implemented`); })());
       this.sendCapabilityResponse(id, true, result);
     } catch (error) {
-      this.sendCapabilityResponse(id, false, {
-        code: 'CAPABILITY_ERROR',
-        message: error?.message || String(error),
-      });
+      this.sendCapabilityResponse(id, false, formatCapabilityRpcError(error));
     }
   }
 

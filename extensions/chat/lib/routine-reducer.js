@@ -24,6 +24,45 @@ function nowMs(now) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function createLaneState({ id, stepId, title, model, includeSplitExtras = false }) {
+  return {
+    id,
+    stepId,
+    title,
+    model,
+    chatId: null,
+    status: 'pending',
+    attempts: 0,
+    worktree: null,
+    headCommit: null,
+    changedFiles: [],
+    violations: [],
+    currentTool: null,
+    ...(includeSplitExtras ? { preview: null, steers: [], handoffs: [] } : {}),
+    summary: null,
+    error: null,
+    startedAt: null,
+    endedAt: null,
+  };
+}
+
+function applyLaneFailure(state, lane, step, ts, endReason, effects, { stopOnPause = false } = {}) {
+  const ss = state.stepStates[lane.stepId];
+  if (step?.onFail === 'abort') {
+    state.status = 'failed';
+    if (ss) { ss.status = 'failed'; ss.error = lane.error; ss.endedAt = ts; }
+    state.endedAt = ts;
+    state.error = lane.error;
+    state.endReason = endReason;
+    effects.push({ type: 'STOP_ACTIVE_LANES', runId: state.runId });
+  } else {
+    state.status = 'paused';
+    if (ss) { ss.status = 'paused'; ss.error = lane.error; }
+    state.error = lane.error;
+    if (stopOnPause) effects.push({ type: 'STOP_ACTIVE_LANES', runId: state.runId });
+  }
+}
+
 /** Creates the initial RoutineRun state conforming to rust/protocol/schema/routine-run.schema.json. */
 function createRunState({
   runId,
@@ -52,47 +91,21 @@ function createRunState({
     };
     if (step.kind === 'split') {
       for (const lane of step.lanes) {
-        lanes[lane.id] = {
+        lanes[lane.id] = createLaneState({
           id: lane.id,
           stepId: step.id,
           title: lane.title,
           model: lane.model || routine.defaults?.model || 'auto',
-          chatId: null,
-          status: 'pending',
-          attempts: 0,
-          worktree: null,
-          headCommit: null,
-          changedFiles: [],
-          violations: [],
-          currentTool: null,
-          preview: null,
-          steers: [],
-          handoffs: [],
-          summary: null,
-          error: null,
-          startedAt: null,
-          endedAt: null,
-        };
+          includeSplitExtras: true,
+        });
       }
     } else if (step.kind === 'turn') {
-      lanes[step.id] = {
+      lanes[step.id] = createLaneState({
         id: step.id,
         stepId: step.id,
         title: step.title,
         model: step.model || routine.defaults?.model || 'auto',
-        chatId: null,
-        status: 'pending',
-        attempts: 0,
-        worktree: null,
-        headCommit: null,
-        changedFiles: [],
-        violations: [],
-        currentTool: null,
-        summary: null,
-        error: null,
-        startedAt: null,
-        endedAt: null,
-      };
+      });
     }
   }
 
@@ -364,19 +377,7 @@ function reduceRoutine(prevState, event) {
         lane.error = String(event.error);
         lane.endedAt = ts;
         const step = state.routine.steps[state.currentStepIndex];
-        const ss = state.stepStates[lane.stepId];
-        if (step?.onFail === 'abort') {
-          state.status = 'failed';
-          if (ss) { ss.status = 'failed'; ss.error = lane.error; ss.endedAt = ts; }
-          state.endedAt = ts;
-          state.error = lane.error;
-          state.endReason = `Lane "${lane.id}" worktree setup failed.`;
-          effects.push({ type: 'STOP_ACTIVE_LANES', runId: state.runId });
-        } else {
-          state.status = 'paused';
-          if (ss) { ss.status = 'paused'; ss.error = lane.error; }
-          state.error = lane.error;
-        }
+        applyLaneFailure(state, lane, step, ts, `Lane "${lane.id}" worktree setup failed.`, effects);
         break;
       }
       lane.worktree = event.worktree || null;
@@ -433,20 +434,7 @@ function reduceRoutine(prevState, event) {
           : String(event.error || 'File verification failed.');
         lane.endedAt = ts;
         const step = state.routine.steps[state.currentStepIndex];
-        const ss = state.stepStates[lane.stepId];
-        if (step?.onFail === 'abort') {
-          state.status = 'failed';
-          if (ss) { ss.status = 'failed'; ss.error = lane.error; ss.endedAt = ts; }
-          state.endedAt = ts;
-          state.error = lane.error;
-          state.endReason = lane.error;
-          effects.push({ type: 'STOP_ACTIVE_LANES', runId: state.runId });
-        } else {
-          state.status = 'paused';
-          if (ss) { ss.status = 'paused'; ss.error = lane.error; }
-          state.error = lane.error;
-          effects.push({ type: 'STOP_ACTIVE_LANES', runId: state.runId });
-        }
+        applyLaneFailure(state, lane, step, ts, lane.error, effects, { stopOnPause: true });
       }
       break;
     }
@@ -467,19 +455,7 @@ function reduceRoutine(prevState, event) {
       }
       lane.status = 'failed';
       lane.endedAt = ts;
-      const ss = state.stepStates[lane.stepId];
-      if (step?.onFail === 'abort') {
-        state.status = 'failed';
-        if (ss) { ss.status = 'failed'; ss.error = lane.error; ss.endedAt = ts; }
-        state.endedAt = ts;
-        state.error = lane.error;
-        state.endReason = `Lane "${lane.id}" failed: ${lane.error}`;
-        effects.push({ type: 'STOP_ACTIVE_LANES', runId: state.runId });
-      } else {
-        state.status = 'paused';
-        if (ss) { ss.status = 'paused'; ss.error = lane.error; }
-        state.error = lane.error;
-      }
+      applyLaneFailure(state, lane, step, ts, `Lane "${lane.id}" failed: ${lane.error}`, effects);
       break;
     }
 

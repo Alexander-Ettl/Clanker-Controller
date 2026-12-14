@@ -192,8 +192,22 @@ function extractChatRecords(chat, livePrices = {}, now = Date.now(), { projectMa
   return records;
 }
 
+function zeroUsage() {
+  return { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cache: 0, total: 0, usd: 0 };
+}
+
+function addUsage(target, r) {
+  target.input += r.input;
+  target.output += r.output;
+  target.cacheRead += r.cacheRead;
+  target.cacheWrite += r.cacheWrite;
+  target.cache += r.cache;
+  target.total += r.total;
+  target.usd += r.usd;
+}
+
 function emptyBucket(key, label) {
-  return { key, label, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cache: 0, total: 0, usd: 0, byProvider: {} };
+  return { key, label, ...zeroUsage(), byProvider: {} };
 }
 
 function dayKey(ms) {
@@ -229,13 +243,7 @@ function summarizeRecords(records, { range = '30d', now = Date.now(), liveAt = n
   const projectMap = buildProjectNameMap(projects);
 
   const totals = {
-    input: 0,
-    output: 0,
-    cacheRead: 0,
-    cacheWrite: 0,
-    cache: 0,
-    total: 0,
-    usd: 0,
+    ...zeroUsage(),
     subscriptionUsd: 0,
     apiKeyUsd: 0,
     cacheSavingsUsd: 0,
@@ -266,13 +274,7 @@ function summarizeRecords(records, { range = '30d', now = Date.now(), liveAt = n
   for (const r of filtered) {
     if (r.at < earliest) earliest = r.at;
     if (r.chatId) chatSet.add(r.chatId);
-    totals.input += r.input;
-    totals.output += r.output;
-    totals.cacheRead += r.cacheRead;
-    totals.cacheWrite += r.cacheWrite;
-    totals.cache += r.cache;
-    totals.total += r.total;
-    totals.usd += r.usd;
+    addUsage(totals, r);
     if (r.billing === 'apiKey') totals.apiKeyUsd += r.usd;
     else totals.subscriptionUsd += r.usd;
     totals.cacheSavingsUsd += r.cacheSavingsUsd;
@@ -286,13 +288,7 @@ function summarizeRecords(records, { range = '30d', now = Date.now(), liveAt = n
       prov = {
         provider: r.provider,
         label: PROVIDER_LABELS[r.provider] || r.provider,
-        input: 0,
-        output: 0,
-        cacheRead: 0,
-        cacheWrite: 0,
-        cache: 0,
-        total: 0,
-        usd: 0,
+        ...zeroUsage(),
         subscriptionUsd: 0,
         apiKeyUsd: 0,
         turns: 0,
@@ -300,13 +296,7 @@ function summarizeRecords(records, { range = '30d', now = Date.now(), liveAt = n
       };
       providerMap.set(r.provider, prov);
     }
-    prov.input += r.input;
-    prov.output += r.output;
-    prov.cacheRead += r.cacheRead;
-    prov.cacheWrite += r.cacheWrite;
-    prov.cache += r.cache;
-    prov.total += r.total;
-    prov.usd += r.usd;
+    addUsage(prov, r);
     if (r.billing === 'apiKey') prov.apiKeyUsd += r.usd;
     else prov.subscriptionUsd += r.usd;
     prov.turns += 1;
@@ -316,55 +306,19 @@ function summarizeRecords(records, { range = '30d', now = Date.now(), liveAt = n
     const mKey = `${r.provider}:${r.modelId}`;
     let mod = modelMap.get(mKey);
     if (!mod) {
-      mod = {
-        id: r.modelId,
-        label: r.modelLabel,
-        provider: r.provider,
-        input: 0,
-        output: 0,
-        cacheRead: 0,
-        cacheWrite: 0,
-        cache: 0,
-        total: 0,
-        usd: 0,
-        turns: 0,
-      };
+      mod = { id: r.modelId, label: r.modelLabel, provider: r.provider, ...zeroUsage(), turns: 0 };
       modelMap.set(mKey, mod);
     }
-    mod.input += r.input;
-    mod.output += r.output;
-    mod.cacheRead += r.cacheRead;
-    mod.cacheWrite += r.cacheWrite;
-    mod.cache += r.cache;
-    mod.total += r.total;
-    mod.usd += r.usd;
+    addUsage(mod, r);
     mod.turns += 1;
 
     // Work-context component aggregation
     let comp = compMap.get(r.componentId);
     if (!comp) {
-      comp = {
-        id: r.componentId,
-        label: r.componentLabel,
-        input: 0,
-        output: 0,
-        cacheRead: 0,
-        cacheWrite: 0,
-        cache: 0,
-        total: 0,
-        usd: 0,
-        turns: 0,
-        chats: new Set(),
-      };
+      comp = { id: r.componentId, label: r.componentLabel, ...zeroUsage(), turns: 0, chats: new Set() };
       compMap.set(r.componentId, comp);
     }
-    comp.input += r.input;
-    comp.output += r.output;
-    comp.cacheRead += r.cacheRead;
-    comp.cacheWrite += r.cacheWrite;
-    comp.cache += r.cache;
-    comp.total += r.total;
-    comp.usd += r.usd;
+    addUsage(comp, r);
     comp.turns += 1;
     if (r.chatId) comp.chats.add(r.chatId);
 
@@ -373,30 +327,10 @@ function summarizeRecords(records, { range = '30d', now = Date.now(), liveAt = n
     const pLabel = projectMap.get(pId)?.label || r.projectLabel || (pId === 'unassigned' ? 'Unassigned' : pId);
     let proj = projectAggMap.get(pId);
     if (!proj) {
-      proj = {
-        id: pId,
-        label: pLabel,
-        input: 0,
-        output: 0,
-        cacheRead: 0,
-        cacheWrite: 0,
-        cache: 0,
-        total: 0,
-        usd: 0,
-        turns: 0,
-        chats: new Set(),
-        byProvider: {},
-        lastAt: 0,
-      };
+      proj = { id: pId, label: pLabel, ...zeroUsage(), turns: 0, chats: new Set(), byProvider: {}, lastAt: 0 };
       projectAggMap.set(pId, proj);
     }
-    proj.input += r.input;
-    proj.output += r.output;
-    proj.cacheRead += r.cacheRead;
-    proj.cacheWrite += r.cacheWrite;
-    proj.cache += r.cache;
-    proj.total += r.total;
-    proj.usd += r.usd;
+    addUsage(proj, r);
     proj.turns += 1;
     if (r.chatId) proj.chats.add(r.chatId);
     proj.byProvider[r.provider] = (proj.byProvider[r.provider] || 0) + r.total;
@@ -409,13 +343,7 @@ function summarizeRecords(records, { range = '30d', now = Date.now(), liveAt = n
       bucket = emptyBucket(bKey, useMonthly ? shortMonthLabel(bKey) : shortDayLabel(bKey));
       bucketMap.set(bKey, bucket);
     }
-    bucket.input += r.input;
-    bucket.output += r.output;
-    bucket.cacheRead += r.cacheRead;
-    bucket.cacheWrite += r.cacheWrite;
-    bucket.cache += r.cache;
-    bucket.total += r.total;
-    bucket.usd += r.usd;
+    addUsage(bucket, r);
     const pb = bucket.byProvider[r.provider] || (bucket.byProvider[r.provider] = { total: 0, usd: 0 });
     pb.total += r.total;
     pb.usd += r.usd;
@@ -518,33 +446,44 @@ class UsageHistoryAggregator {
     this.lastPriceStamp = '';
   }
 
-  computeFromStore({ chatStore, projects = [], livePrices = {}, liveAt = null, range = '30d', now = Date.now() }) {
+  _prepareCache(liveAt, livePrices) {
     const priceStamp = `${liveAt || 0}:${Object.keys(livePrices || {}).length}`;
     if (priceStamp !== this.lastPriceStamp) {
       this.cache.clear();
       this.lastPriceStamp = priceStamp;
     }
+  }
+
+  _sessionStamp(s) {
+    return `${s.updatedAt || ''}:${s.messageCount || 0}:${s.workContext?.category || s.workContext || ''}:${s.projectId || ''}`;
+  }
+
+  _pruneCache(seen) {
+    for (const id of this.cache.keys()) {
+      if (!seen.has(id)) this.cache.delete(id);
+    }
+  }
+
+  computeFromStore({ chatStore, projects = [], livePrices = {}, liveAt = null, range = '30d', now = Date.now() }) {
+    this._prepareCache(liveAt, livePrices);
     const projectMap = buildProjectNameMap(projects);
-    const sessions = chatStore.list();
     const seen = new Set();
     const allRecords = [];
-    for (const s of sessions) {
+    for (const s of chatStore.list()) {
       if (!s?.id) continue;
       seen.add(s.id);
-      const stamp = `${s.updatedAt || ''}:${s.messageCount || 0}:${s.workContext?.category || s.workContext || ''}:${s.projectId || ''}`;
+      const stamp = this._sessionStamp(s);
       const hit = this.cache.get(s.id);
       if (hit && hit.stamp === stamp) {
-        for (const r of hit.records) allRecords.push(r);
+        allRecords.push(...hit.records);
         continue;
       }
       const chat = chatStore.load(s.id);
       const records = chat ? extractChatRecords(chat, livePrices, now, { projectMap }) : [];
       this.cache.set(s.id, { stamp, records });
-      for (const r of records) allRecords.push(r);
+      allRecords.push(...records);
     }
-    for (const id of this.cache.keys()) {
-      if (!seen.has(id)) this.cache.delete(id);
-    }
+    this._pruneCache(seen);
     return summarizeRecords(allRecords, { range, now, liveAt, projects });
   }
 
@@ -574,23 +513,18 @@ class UsageHistoryAggregator {
         if (res && typeof res === 'object' && res.totals) return res;
       } catch { /* fall back to JS aggregator */ }
     }
-    const priceStamp = `${liveAt || 0}:${Object.keys(livePrices || {}).length}`;
-    if (priceStamp !== this.lastPriceStamp) {
-      this.cache.clear();
-      this.lastPriceStamp = priceStamp;
-    }
+    this._prepareCache(liveAt, livePrices);
     const projectMap = buildProjectNameMap(projects);
-    const sessions = chatStore.list();
     const seen = new Set();
     const allRecords = [];
-    for (const s of sessions) {
+    for (const s of chatStore.list()) {
       if (isCancelled()) return null;
       if (!s?.id) continue;
       seen.add(s.id);
-      const stamp = `${s.updatedAt || ''}:${s.messageCount || 0}:${s.workContext?.category || s.workContext || ''}:${s.projectId || ''}`;
+      const stamp = this._sessionStamp(s);
       const hit = this.cache.get(s.id);
       if (hit && hit.stamp === stamp) {
-        for (const r of hit.records) allRecords.push(r);
+        allRecords.push(...hit.records);
         continue;
       }
       let chat = null;
@@ -600,12 +534,10 @@ class UsageHistoryAggregator {
       if (isCancelled()) return null;
       const records = chat ? extractChatRecords(chat, livePrices, now, { projectMap }) : [];
       this.cache.set(s.id, { stamp, records });
-      for (const r of records) allRecords.push(r);
+      allRecords.push(...records);
       await new Promise((resolve) => setImmediate(resolve));
     }
-    for (const id of this.cache.keys()) {
-      if (!seen.has(id)) this.cache.delete(id);
-    }
+    this._pruneCache(seen);
     return summarizeRecords(allRecords, { range, now, liveAt, projects });
   }
 }
