@@ -18,12 +18,26 @@ const {
   cleanFormattingPrompt,
   resolveFormattingPrompt,
 } = require('./formatting-prompt.cjs');
+const {
+  selectRelevantVocabulary,
+  selectRelevantAliases,
+  guardCleanupOutput,
+  findHallucinatedModelMentions,
+  containsMarkdownTable,
+  hasExplicitTableIntent,
+} = require('./formatting-guard.cjs');
 
 export {
   DICTATION_SYSTEM_PROMPT as DEFAULT_FORMATTING_PROMPT,
   WRITTEN_ADDENDUM,
   cleanFormattingPrompt,
   resolveFormattingPrompt,
+  selectRelevantVocabulary,
+  selectRelevantAliases,
+  guardCleanupOutput,
+  findHallucinatedModelMentions,
+  containsMarkdownTable,
+  hasExplicitTableIntent,
 };
 
 const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
@@ -169,7 +183,7 @@ const SYSTEM_PROMPT = `You are Stage 2/3 of a voice-to-LLM router: a single-pass
 
 Given a raw, possibly disfluent spoken transcript (often mixed German/English) and optional project context, do two things:
 
-1. Clean the transcript into a well-formatted Markdown prompt: strip filler words ("äh", "um", "also halt"), fix punctuation, wrap file paths and code identifiers in backticks, turn described lists into Markdown lists. Keep the developer's original meaning and language.
+1. Clean the transcript into a well-formatted Markdown prompt: strip filler words ("äh", "um", "also halt"), fix punctuation, wrap file paths and code identifiers in backticks, turn described lists into Markdown lists. Keep the developer's original meaning and language. Never invent facts, model names, or Markdown tables that were not explicitly requested in the transcript; use any provided vocabulary only to fix spelling of words already spoken.
 2. Classify the primary intent into exactly one of:
    - "ui_aesthetics": CSS, glassmorphism, typography, layout, animation, styleguide, visual/design review.
    - "backend_ast": AST/parser work, Babel, mdast, Zod schemas, bash/PowerShell scripts, unit tests, git operations, npm, bug fixes.
@@ -185,11 +199,13 @@ function buildUserPrompt(rawTranscript, context) {
   if (context.activeFile) lines.push(`Active file: ${context.activeFile}`);
   if (context.gitBranch) lines.push(`Git branch: ${context.gitBranch}`);
   if (context.repoSummary) lines.push(`Repo context: ${context.repoSummary}`);
-  if (Array.isArray(context.aliases) && context.aliases.length) {
-    lines.push(`Known phonetic corrections (repair when heard in context): ${context.aliases.map(([wrong, right]) => `"${wrong}" -> "${right}"`).join(', ')}`);
+  const relevantAliases = selectRelevantAliases(rawTranscript, context.aliases, { projectName: context.projectName });
+  if (relevantAliases.length) {
+    lines.push(`Known phonetic corrections (apply ONLY when the left side is heard in the transcript): ${relevantAliases.map(([wrong, right]) => `"${wrong}" -> "${right}"`).join(', ')}`);
   }
-  if (Array.isArray(context.dictionaryTerms) && context.dictionaryTerms.length) {
-    lines.push(`Known vocabulary, correctly spelled (if the transcript phonetically approximates one of these, use this exact spelling): ${context.dictionaryTerms.join(', ')}`);
+  const relevantTerms = selectRelevantVocabulary(rawTranscript, context.dictionaryTerms, { projectName: context.projectName });
+  if (relevantTerms.length) {
+    lines.push(`Known vocabulary, correctly spelled (use ONLY if the transcript phonetically approximates one of these; never insert unmentioned terms or swap model names/versions): ${relevantTerms.join(', ')}`);
   }
   return lines.join('\n');
 }
@@ -202,19 +218,26 @@ function escapeInputClosingTag(text) {
   return String(text || '').replace(/<\/input>/gi, '<\\/input>');
 }
 
-function buildDictationUserPrompt(rawTranscript, context) {
+function escapeBackgroundClosingTag(text) {
+  return String(text || '').replace(/<\/background_context>/gi, '<\\/background_context>');
+}
+
+export function buildDictationUserPrompt(rawTranscript, context) {
   const bg = [];
   if (context && context.editingField) {
-    bg.push(`Currently editing:\n${context.editingField}`);
+    bg.push(`Currently editing:\n${escapeBackgroundClosingTag(context.editingField)}`);
   }
   if (context && context.projectName) {
-    bg.push(`active project: ${context.projectName} (if the input mentions or phonetically approximates this project name, spell it exactly as "${context.projectName}")`);
+    const safeProject = escapeBackgroundClosingTag(context.projectName);
+    bg.push(`active project: ${safeProject} (if the input mentions or phonetically approximates this project name, spell it exactly as "${safeProject}")`);
   }
-  if (context && Array.isArray(context.aliases) && context.aliases.length) {
-    bg.push(`Known phonetic corrections (replace mishearings with the exact spelling on the right): ${context.aliases.map(([wrong, right]) => `"${wrong}" -> "${right}"`).join(', ')}`);
+  const relevantAliases = context ? selectRelevantAliases(rawTranscript, context.aliases, { projectName: context.projectName }) : [];
+  if (relevantAliases.length) {
+    bg.push(`Known phonetic corrections (replace mishearings ONLY when the left side appears in <input>; never invent terms): ${relevantAliases.map(([wrong, right]) => `"${escapeBackgroundClosingTag(wrong)}" -> "${escapeBackgroundClosingTag(right)}"`).join(', ')}`);
   }
-  if (context && Array.isArray(context.dictionaryTerms) && context.dictionaryTerms.length) {
-    bg.push(`Known project vocabulary (exact spelling): ${context.dictionaryTerms.join(', ')}`);
+  const relevantTerms = context ? selectRelevantVocabulary(rawTranscript, context.dictionaryTerms, { projectName: context.projectName }) : [];
+  if (relevantTerms.length) {
+    bg.push(`Known project vocabulary (spelling hints ONLY for matching words already in <input>; never insert unmentioned terms or swap model names/versions): ${relevantTerms.map(escapeBackgroundClosingTag).join(', ')}`);
   }
 
   const lines = [];
@@ -326,18 +349,73 @@ async function cleanPart(rawTranscript, context, responseFormat) {
   const payload = await response.json();
   const choice = payload?.choices?.[0];
   const content = choice?.message?.content;
+  const finishReason = choice?.finish_reason || null;
+
+  const guardOptions = {
+    dictionaryTerms: context.dictionaryTerms,
+    aliases: context.aliases,
+    customPrompt: context.customPrompt,
+  };
+  let finalContent = typeof content === 'string' ? content.trim() : null;
+  let guardLog = null;
+
+  if (finishReason !== 'length' && finalContent) {
+    if (responseFormat) {
+      try {
+        const parsed = JSON.parse(finalContent);
+        if (typeof parsed?.cleanedText === 'string' && parsed.cleanedText.trim()) {
+          const guarded = guardCleanupOutput(rawTranscript, parsed.cleanedText.trim(), guardOptions);
+          let safeTitle = typeof parsed.title === 'string' ? parsed.title : '';
+          const titleHallucinations = safeTitle.trim()
+            ? findHallucinatedModelMentions(rawTranscript, safeTitle, guardOptions)
+            : [];
+          const reasons = [...guarded.reasons];
+          const blockedModels = [...guarded.blockedModels];
+          if (titleHallucinations.length) {
+            safeTitle = '';
+            reasons.push('hallucinated_title_model');
+            for (const m of titleHallucinations) if (!blockedModels.includes(m)) blockedModels.push(m);
+          }
+          if (guarded.triggered || titleHallucinations.length) {
+            guardLog = {
+              triggered: true,
+              reasons,
+              action: guarded.triggered ? guarded.action : 'clear_hallucinated_title',
+              ...(blockedModels.length ? { blockedModels } : {}),
+              rawOutputLength: parsed.cleanedText.trim().length,
+            };
+          }
+          finalContent = JSON.stringify({ cleanedText: guarded.text, title: safeTitle });
+        }
+      } catch { /* malformed JSON: let caller handle fallback */ }
+    } else {
+      const guarded = guardCleanupOutput(rawTranscript, finalContent, guardOptions);
+      if (guarded.triggered) {
+        guardLog = {
+          triggered: true,
+          reasons: guarded.reasons,
+          action: guarded.action,
+          ...(guarded.blockedModels.length ? { blockedModels: guarded.blockedModels } : {}),
+          rawOutputLength: finalContent.length,
+        };
+        finalContent = guarded.text;
+      }
+    }
+  }
+
   await context.recordCleanup?.({
     kind: context.written ? 'polish' : 'dictation',
     model: usedModel || payload?.model || null,
     input: rawTranscript,
     messages: request.messages,
-    output: typeof content === 'string' ? content : null,
-    finishReason: choice?.finish_reason || null,
+    output: typeof content === 'string' ? (guardLog ? finalContent : content) : null,
+    finishReason,
     structured: Boolean(responseFormat),
+    ...(guardLog ? { guard: guardLog } : {}),
   });
-  if (choice?.finish_reason === 'length') throw new Error('Voice cleanup reached its output limit; preserving the full raw transcript.');
-  if (!content || !content.trim()) throw new Error('Chat API returned no content.');
-  return content.trim();
+  if (finishReason === 'length') throw new Error('Voice cleanup reached its output limit; preserving the full raw transcript.');
+  if (!finalContent) throw new Error('Chat API returned no content.');
+  return finalContent;
 }
 
 /** The key a chat call needs: Groq's, Cloudflare's, or a custom OpenAI-compatible endpoint. */
@@ -537,8 +615,14 @@ export async function classify(rawTranscript, context = {}) {
     throw new Error(`Chat API returned non-JSON content: ${content}`);
   }
 
+  const rawCleaned = typeof parsed.cleanedPrompt === 'string' ? parsed.cleanedPrompt : rawTranscript;
+  const guarded = guardCleanupOutput(rawTranscript, rawCleaned, {
+    dictionaryTerms: context.dictionaryTerms,
+    aliases: context.aliases,
+  });
+
   return {
-    cleanedPrompt: typeof parsed.cleanedPrompt === 'string' ? parsed.cleanedPrompt : rawTranscript,
+    cleanedPrompt: guarded.text || rawTranscript,
     primaryIntent: VALID_INTENTS.has(parsed.primaryIntent) ? parsed.primaryIntent : 'quick_qa',
     confidence: Number.isFinite(parsed.confidence) ? Math.min(1, Math.max(0, parsed.confidence)) : 0.5,
   };
