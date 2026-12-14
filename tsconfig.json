@@ -16,8 +16,11 @@
   },
   "files": [
     "extensions/chat/lib/acp-catalog.js",
+    "extensions/chat/lib/acp-models.js",
     "extensions/chat/lib/acp-presets.js",
+    "extensions/chat/lib/acp-quota.js",
     "extensions/chat/lib/acp-tools.js",
+    "extensions/chat/lib/provider-catalog.js",
     "extensions/chat/media/acp-tools.js",
     "extensions/chat/lib/cad-programs.js",
     "extensions/chat/lib/chat-folders.js",

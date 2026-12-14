@@ -4735,6 +4735,8 @@
     let loading = null;
     let lastPrefs = null, hasPrefs = false;
     let lastUpdate = null, hasUpdate = false;
+    let lastAcpAgents = null, hasAcpAgents = false;
+    let lastAcpProbe = null;
     const opts = {
       vscode,
       body: cliSetupModal.body,
@@ -4769,6 +4771,8 @@
       instance = window.initCliSetup(opts);
       if (hasPrefs) instance.preferences(lastPrefs);
       if (hasUpdate) instance.update(lastUpdate);
+      if (hasAcpAgents) instance.acpAgents?.(lastAcpAgents);
+      if (lastAcpProbe) instance.acpProbeResult?.(lastAcpProbe);
       return instance;
     };
     const ensure = () => {
@@ -4784,6 +4788,8 @@
     return {
       preferences(services) { lastPrefs = services; hasPrefs = true; if (mount()) instance.preferences(services); },
       update(msg) { lastUpdate = msg; hasUpdate = true; if (mount()) instance.update(msg); },
+      acpAgents(msg) { lastAcpAgents = msg; hasAcpAgents = true; if (mount()) instance.acpAgents?.(msg); },
+      acpProbeResult(msg) { lastAcpProbe = msg; if (mount()) instance.acpProbeResult?.(msg); },
       show() {
         if (mount()) { instance.show(); return; }
         void ensure().then((cs) => { if (cs && !cliSetupModal.el.hidden) cs.show(); });
@@ -7575,7 +7581,33 @@
   const iconFor = (brand) => (brand === 'auto' ? autoIcon() : AGENT_ICONS[brand] || '');
   function quotaText(agent) {
     const quota = lastQuotas[agent];
+    if (!quota) return '';
+    if (quota.isAcp && quota.available === false) {
+      if (quota.rateLimited) return 'Rate limited';
+      const cost = quota.sessionCost?.formatted ? ` · ${quota.sessionCost.formatted}` : '';
+      return `Quota unavailable${cost}`;
+    }
     return typeof quota?.remaining === 'number' ? `${Math.round(quota.remaining)}% ${quota.windowLabel || ''}`.trim() : '';
+  }
+  function quotaTooltip(agent) {
+    const quota = lastQuotas[agent];
+    if (!quota || !quota.isAcp) return '';
+    const who = AGENT_NAMES[agent] || agent;
+    const lines = [];
+    if (quota.available && typeof quota.remaining === 'number') {
+      lines.push(`${who}: ${Math.round(quota.remaining)}% remaining${quota.windowLabel ? ` (${quota.windowLabel})` : ''}`);
+    } else {
+      lines.push(`${who}: Quota unavailable — ${quota.reason || 'Quota not reported by provider'}`);
+    }
+    if (quota.context && Number.isFinite(quota.context.used)) {
+      const used = kTokens(quota.context.used);
+      const lim = quota.context.size ? ` / ${kTokens(quota.context.size)}` : '';
+      const pct = Number.isFinite(quota.context.percent) ? ` (${quota.context.percent}%)` : '';
+      lines.push(`Context: ${used}${lim}${pct}`);
+    }
+    if (quota.sessionCost?.formatted) lines.push(`Session cost: ${quota.sessionCost.formatted}`);
+    if (quota.rateLimited) lines.push(`Rate limited: ${quota.rateLimitDetail || 'Provider rate limit active'}`);
+    return lines.join('\n');
   }
 
   function selectModel(modelId, { notifyExtension = true } = {}) {
@@ -7611,7 +7643,9 @@
     const current = optionFor(activeModelId);
     const visibleIds = new Set([...MODEL_OPTIONS.map((option) => option.id), current?.id]);
     const options = availableModels.length ? [MODEL_OPTIONS[0], ...availableModels.filter((option) => visibleIds.has(option.id))] : MODEL_OPTIONS;
-    const groups = [['auto', options.filter((option) => option.agent === 'auto')], ...AGENT_IDS.map((agent) => [agent, options.filter((option) => option.agent === agent)])];
+    const extraAgents = [...new Set(options.map((o) => o.agent).filter((a) => a && a !== 'auto' && !AGENT_IDS.includes(a)))];
+    const orderedAgents = [...AGENT_IDS, ...extraAgents];
+    const groups = [['auto', options.filter((option) => option.agent === 'auto')], ...orderedAgents.map((agent) => [agent, options.filter((option) => option.agent === agent)])];
     modelMenu.replaceChildren();
     for (const [agent, options] of groups) {
       if (!options.length) continue;
@@ -7621,12 +7655,26 @@
       if (agent !== 'auto') {
         const head = document.createElement('div');
         head.className = 'model-group-head';
+        const isAcpGroup = options.some((o) => o.isAcp);
         const name = document.createElement('span');
-        name.textContent = AGENT_NAMES[agent] || agent;
+        name.className = 'model-group-name';
+        name.textContent = AGENT_NAMES[agent] || options[0]?.harness || agent;
+        head.append(name);
+        if (isAcpGroup) {
+          const acpTag = document.createElement('span');
+          acpTag.className = 'model-group-acp';
+          acpTag.textContent = 'ACP';
+          head.append(acpTag);
+        }
         const quota = document.createElement('span');
         quota.className = 'model-group-quota';
+        const qObj = lastQuotas[agent];
+        if (qObj?.isAcp && qObj.available === false) quota.classList.add('is-unavailable');
+        if (qObj?.rateLimited) quota.classList.add('is-limited');
         quota.textContent = quotaText(agent);
-        head.append(name, quota);
+        const tip = quotaTooltip(agent);
+        if (tip) quota.title = tip;
+        head.append(quota);
         group.setAttribute('aria-label', name.textContent);
         group.appendChild(head);
       }
@@ -7689,8 +7737,22 @@
         span.textContent = familyMatch ? familyMatch[1] : qualifierMatch[2];
         label.append(...(familyMatch ? [span, familyMatch[2]] : [qualifierMatch[1], span]));
       } else label.textContent = option.label;
+      const harnessName = option.isAcp && option.harness && option.harness.toLowerCase() !== String(option.label || '').toLowerCase()
+        ? option.harness
+        : '';
+      let hTag = modelPickerBtn.querySelector('.model-picker-harness');
+      if (harnessName) {
+        if (!hTag) {
+          hTag = document.createElement('span');
+          hTag.className = 'model-picker-harness';
+          label.after(hTag);
+        }
+        hTag.textContent = `via ${harnessName}`;
+      } else if (hTag) {
+        hTag.remove();
+      }
       modelPickerBtn.querySelector('.model-picker-icon').innerHTML = iconFor(brandOf(option));
-      modelPickerBtn.title = `Model: ${option.label}`;
+      modelPickerBtn.title = harnessName ? `Model: ${option.label} · Harness: ${harnessName}` : `Model: ${option.label}`;
     }
   }
 
@@ -17546,22 +17608,31 @@
     return chip;
   }
 
-  function buildRoleLabel(model, label = null, roleName = null) {
+  function buildRoleLabel(model, label = null, roleName = null, harness = null) {
     const roleLabel = document.createElement('div');
     roleLabel.className = 'msg-role';
     roleLabel.dataset.agent = model;
     if (label) roleLabel.dataset.modelLabel = label;
     roleLabel.innerHTML = AGENT_ICONS[model] || '';
-    roleLabel.append(label || REPLY_NAMES[model] || model); // the exact model, e.g. "GPT 6 Sol High"
+    const displayLabel = label || REPLY_NAMES[model] || AGENT_NAMES[model] || model;
+    roleLabel.append(displayLabel); // the exact model, e.g. "GPT 6 Sol High" or "Claude Sonnet 4.5"
+    const resolvedHarness = harness || ((window.PROVIDERS || []).find((p) => p.id === model && p.isAcp)?.name || null);
+    if (resolvedHarness && resolvedHarness.toLowerCase() !== String(displayLabel).toLowerCase()) {
+      const hBadge = document.createElement('span');
+      hBadge.className = 'msg-harness-badge';
+      hBadge.textContent = `via ${resolvedHarness}`;
+      hBadge.title = `Running through ${resolvedHarness} (ACP)`;
+      roleLabel.append(hBadge);
+    }
     if (roleName) roleLabel.append(roleChip(roleName));
     return roleLabel;
   }
 
-  function ensureTurnRole(model, label = null, roleName = null) {
+  function ensureTurnRole(model, label = null, roleName = null, harness = null) {
     if (!model || !isInTranscript(currentTurnEl)) return null;
     currentTurnEl.dataset.agent ||= model;
     const existing = currentTurnEl.querySelector(':scope > .msg-role');
-    const next = buildRoleLabel(model, label, roleName);
+    const next = buildRoleLabel(model, label, roleName, harness);
     if (existing) {
       if ((label && existing.dataset.modelLabel !== label) || (roleName && !existing.querySelector('.msg-role-chip'))) {
         existing.replaceWith(next);
@@ -17576,13 +17647,13 @@
 
   // A reply that starts after its turn was already closed out (the turn's own steps and answer then land loose in the
   // transcript) still gets its name at the head of that turn, under the prompt, never between the steps and the answer.
-  function placeRoleOnClosedTurn(model, label, roleName) {
+  function placeRoleOnClosedTurn(model, label, roleName, harness = null) {
     if (restoringHistory || isCompacting) return false;
     const turn = [...transcriptEl.children].findLast((el) => el.classList.contains('turn'));
     const anchor = turn?.querySelector(':scope > .msg-group-user');
     if (!anchor || turn.querySelector(':scope > .msg-role') || (turn.dataset.agent && turn.dataset.agent !== model)) return false;
     turn.dataset.agent ||= model;
-    anchor.after(buildRoleLabel(model, label, roleName));
+    anchor.after(buildRoleLabel(model, label, roleName, harness));
     return true;
   }
 
@@ -19134,6 +19205,7 @@
   let turnBubbles = [];
   let turnRoleName = null; // set only on the turn that handed this agent its role
   let turnModelLabel = null; // the running turn's model, from the host's routing message
+  let turnHarness = null; // ACP harness name (e.g. "OpenCode") when running through an ACP provider
   // "You've hit your usage limit" (Claude, Codex) / quota exhausted (Gemini): the turn stopped because
   // the plan ran out, so offer to send "continue" into this chat once that agent's limit resets.
   // Claude: "You've hit your session limit"; Codex: "You've hit your usage limit"; Gemini: "Quota exceeded" /
@@ -22140,14 +22212,27 @@
   // The Thinking pill shows the active context while the agent works.
   const CONTEXT_LIMITS = { claude: 1000000, codex: 1000000, gemini: 1048576 };
   const kTokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M` : `${Math.max(1, Math.round(n / 1000))}k`);
+  function formatInlineCost(cost) {
+    if (!cost || typeof cost !== 'object') return '';
+    const amount = Number(cost.amount);
+    if (!Number.isFinite(amount) || amount < 0) return '';
+    const cur = String(cost.currency || 'USD').trim().toUpperCase();
+    const sym = cur === 'USD' ? '$' : cur === 'EUR' ? '€' : cur === 'GBP' ? '£' : `${cur} `;
+    return amount === 0 ? `${sym}0.00` : amount < 0.01 ? `${sym}${amount.toFixed(4)}` : `${sym}${amount.toFixed(2)}`;
+  }
   function renderContextGauge(context) {
     const tokens = context?.tokens || 0;
     const limit = context?.limit > 0 ? context.limit : CONTEXT_LIMITS[context?.agent] || 1000000; // the CLI's own window when it named one
     const remaining = Math.max(0, limit - tokens);
     const pct = Math.min(100, Math.round((tokens / limit) * 100));
     const isEst = context?.estimated ? '~' : '';
-    pendingTokens.textContent = tokens ? `${isEst}${kTokens(tokens)} / ${kTokens(limit)} Token Context` : '';
-    pendingTokens.title = `${context?.agent ? AGENT_NAMES[context.agent] || context.agent : 'Model'} context: ${tokens.toLocaleString()} tokens used (${pct}%), ${remaining.toLocaleString()} tokens remaining in ${limit.toLocaleString()} window.`;
+    const costText = formatInlineCost(context?.cost);
+    const parts = [];
+    if (tokens) parts.push(`${isEst}${kTokens(tokens)} / ${kTokens(limit)} Token Context`);
+    if (costText) parts.push(costText);
+    pendingTokens.textContent = parts.join(' · ');
+    const baseTip = `${context?.agent ? AGENT_NAMES[context.agent] || context.agent : 'Model'} context: ${tokens.toLocaleString()} tokens used (${pct}%), ${remaining.toLocaleString()} tokens remaining in ${limit.toLocaleString()} window.`;
+    pendingTokens.title = costText ? `${baseTip}\nSession cost: ${costText}` : baseTip;
   }
   const COMPACT_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="compact-arrow-top" d="M4 2.5 8 6l4-3.5"/><path class="compact-arrow-bottom" d="M4 13.5 8 10l4 3.5"/></svg>';
   const compactVisibility = new IntersectionObserver((entries) => {
@@ -24381,10 +24466,19 @@
       // shows as the role label on the reply bubble itself).
       case 'quotas': {
         lastQuotas = message.quotas || {};
+        chatSettings.quotas?.(lastQuotas);
         tickQueueCountdown();
         for (const quota of modelMenu.querySelectorAll('.model-group-head')) {
           const agent = quota.parentElement.querySelector('.model-option')?.dataset.agent;
-          quota.querySelector('.model-group-quota').textContent = quotaText(agent);
+          const qEl = quota.querySelector('.model-group-quota');
+          if (qEl) {
+            const qObj = lastQuotas[agent];
+            qEl.classList.toggle('is-unavailable', Boolean(qObj?.isAcp && qObj.available === false));
+            qEl.classList.toggle('is-limited', Boolean(qObj?.rateLimited));
+            qEl.textContent = quotaText(agent);
+            const tip = quotaTooltip(agent);
+            if (tip) qEl.title = tip;
+          }
         }
         // Usage is back: a limit this session no longer holds, and an unused "Continue when … resets"
         // has nothing left to wait for.
@@ -24779,7 +24873,7 @@
         break;
       }
       case 'usage': {
-        renderContextGauge({ agent: message.agent, tokens: message.contextTokens, limit: message.contextWindow, estimated: message.estimated });
+        renderContextGauge({ agent: message.agent, tokens: message.contextTokens, limit: message.contextWindow, estimated: message.estimated, cost: message.cost });
         break;
       }
       case 'workspaceFiles': {
@@ -24979,9 +25073,10 @@
         turnRoutedAgent = message.agentId || null;
         pendingEl.dataset.agent = message.agentId || '';
         if (currentTurnEl) currentTurnEl.dataset.agent = message.agentId || '';
-        turnModelLabel = message.modelLabel || null;
+        turnModelLabel = message.modelLabel || message.label || null;
+        turnHarness = message.harness || null;
         turnRoleName = message.roleName || null;
-        if (!isCompacting && !message.compact && currentTurnEl?.isConnected && turnRoutedAgent) ensureTurnRole(turnRoutedAgent, turnModelLabel, turnRoleName);
+        if (!isCompacting && !message.compact && currentTurnEl?.isConnected && turnRoutedAgent) ensureTurnRole(turnRoutedAgent, turnModelLabel, turnRoleName, turnHarness);
         resetThought();
         setBusy(true);
         break;
@@ -25060,9 +25155,13 @@
       case 'acpAgents':
         if (Array.isArray(message.providers) && window.syncProviders) window.syncProviders(message.providers, message.accentCss);
         chatSettings.acpAgents?.(message);
+        cliSetup.acpAgents?.(message);
         if (menuOpen()) renderModelMenu();
         break;
-      case 'acpProbeResult': chatSettings.acpProbeResult?.(message); break;
+      case 'acpProbeResult':
+        chatSettings.acpProbeResult?.(message);
+        cliSetup.acpProbeResult?.(message);
+        break;
       case 'postTurnConfig': {
         postTurnState = {
           projectId: message.projectId || 'default',

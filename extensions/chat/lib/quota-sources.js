@@ -13,6 +13,8 @@ const accountEnv = (...args) => require('./provider-accounts.js').accountEnv(...
 const fetchQuotaSummary = (...args) => require('./antigravity-quota.js').fetchQuotaSummary(...args);
 const readCopilotUsage = (...args) => require('./copilot-usage.js').readCopilotUsage(...args);
 const readCodexLiveUsage = (...args) => require('./codex-live-usage.js').readCodexLiveUsage(...args);
+const readAllAcpQuotas = (...args) => require('./acp-quota.js').readAllAcpQuotas(...args);
+const getProviders = () => require('./providers');
 
 const POLL_INTERVAL_MS = 5_000;
 const CODEX_TAIL_BYTES = 512 * 1024;
@@ -348,7 +350,7 @@ function withRefills(usage, nowMs) {
 
 let inFlightQuotas = null;
 
-async function readAllQuotas({ readAntigravity = readAntigravityUsage, readGemini, readCopilot = readGemini ? async () => null : readCopilotUsage, readCodexLive = readGemini ? async () => null : readCodexLiveUsage } = {}) {
+async function readAllQuotas({ readAntigravity = readAntigravityUsage, readGemini, readCopilot = readGemini ? async () => null : readCopilotUsage, readCodexLive = readGemini ? async () => null : readCodexLiveUsage, readAcp = null } = {}) {
   const [antigravity, claudeState, codexLogged, codexLive, copilotUsage] = await Promise.all([
     readGemini ? readGemini().then(gemini => ({ gemini })) : readAntigravity(), readClaudeState(), readCodexUsage(), readCodexLive().catch(() => null), readCopilot().catch(() => null),
   ]);
@@ -361,6 +363,10 @@ async function readAllQuotas({ readAntigravity = readAntigravityUsage, readGemin
     const window = parseClaudeWeeklyState(claudeState, key);
     return claudeWindow(window, now)?.stale ? null : window;
   };
+  const acpIds = getProviders().all().filter((p) => p?.isAcp).map((p) => p.id);
+  const acpQuotas = typeof readAcp === 'function'
+    ? (await Promise.resolve(readAcp(acpIds)).catch(() => ({}))) || {}
+    : (acpIds.length ? readAllAcpQuotas(acpIds, { nowMs: now }) : {});
   return {
     gemini: withRefills(antigravity.gemini, now),
     antigravityClaudeGpt: withRefills(antigravity.antigravityClaudeGpt, now),
@@ -371,6 +377,7 @@ async function readAllQuotas({ readAntigravity = readAntigravityUsage, readGemin
     claudeOpus: weekly('seven_day_opus'),
     codex: withRefills(codexUsage, now),
     copilot: copilotUsage,
+    acp: acpQuotas,
     resetCredits: { codex: codexLive ? codexLive.resetCredits : null, antigravity: antigravity.resets ?? null },
   };
 }
