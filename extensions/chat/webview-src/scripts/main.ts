@@ -32,23 +32,23 @@
   let pendingModelId = null;
   const modelPickerBtn = document.getElementById('modelPill');
 
-  const promptInput = document.getElementById('promptInput');
-  const sendBtn = document.getElementById('sendBtn');
-  const micBtn = document.getElementById('micBtn');
+  const promptInput = document.getElementById('promptInput') as HTMLTextAreaElement;
+  const sendBtn = document.getElementById('sendBtn') as HTMLButtonElement;
+  const micBtn = document.getElementById('micBtn') as HTMLButtonElement;
   const micWrap = document.getElementById('micWrap');
-  const polishBtn = document.getElementById('polishBtn');
+  const polishBtn = document.getElementById('polishBtn') as HTMLButtonElement;
   polishBtn.disabled = !promptInput.value.trim();
   const transcriptEl = document.getElementById('transcript');
   // Fallback lazy loader when a standalone harness skips chat-ui.js; in production delegates straight to window.clankerLazy.
   const lazyFallback = (() => {
-    const scripts = new Map(), styles = new Map();
-    const nonce = () => document.querySelector('script[nonce]')?.nonce || document.querySelector('script[nonce]')?.getAttribute('nonce') || '';
-    const loadScriptOnce = (key, explicitUrl) => {
+    const scripts = new Map<string, Promise<void>>(), styles = new Map<string, Promise<void>>();
+    const nonce = () => document.querySelector<HTMLScriptElement>('script[nonce]')?.nonce || document.querySelector('script[nonce]')?.getAttribute('nonce') || '';
+    const loadScriptOnce = (key: string, explicitUrl?: string): Promise<void> => {
       if (window.clankerLazy?.loadScriptOnce) return window.clankerLazy.loadScriptOnce(key, explicitUrl);
       if (scripts.has(key)) return scripts.get(key);
       const url = explicitUrl || window.CLANKER_LAZY_ASSETS?.[key];
       if (!url) return Promise.resolve();
-      const p = new Promise((resolve, reject) => {
+      const p = new Promise<void>((resolve, reject) => {
         const s = document.createElement('script');
         s.async = true;
         const n = nonce();
@@ -61,15 +61,15 @@
       scripts.set(key, p);
       return p;
     };
-    const loadStylesheetOnce = (key, explicitUrl) => {
+    const loadStylesheetOnce = (key: string, explicitUrl?: string): Promise<void> => {
       if (window.clankerLazy?.loadStylesheetOnce) return window.clankerLazy.loadStylesheetOnce(key, explicitUrl);
       if (styles.has(key)) return styles.get(key);
       const url = explicitUrl || window.CLANKER_LAZY_ASSETS?.[key];
       if (!url) return Promise.resolve();
-      if ([...document.querySelectorAll('link[rel="stylesheet"]')].some((l) => l.getAttribute('href') === url || l.href === url || l.dataset.lazyKey === key)) {
+      if ([...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].some((l) => l.getAttribute('href') === url || l.href === url || l.dataset.lazyKey === key)) {
         const done = Promise.resolve(); styles.set(key, done); return done;
       }
-      const p = new Promise((resolve, reject) => {
+      const p = new Promise<void>((resolve, reject) => {
         const l = document.createElement('link');
         l.rel = 'stylesheet'; l.dataset.lazyKey = key; l.href = url;
         l.onload = () => resolve();
@@ -221,7 +221,7 @@
 
   let activeModelId = 'auto';
   let activeAgent = 'auto';
-  let lastQuotas = {};
+  let lastQuotas: Record<string, any> = {};
   let currentAssistantBubble = null;
   // Each exchange (your message, its steps, the answer) lives in one .turn group
   // with a rail down its left side; the running turn's parts are appended into it.
@@ -345,14 +345,15 @@
     } else {
       worktreePopover.hidden = false;
     }
-    const firstFocusable = worktreePopover.querySelector('input, button:not(:disabled)');
+    const firstFocusable = worktreePopover.querySelector<HTMLElement>('input, button:not(:disabled)');
     firstFocusable?.focus({ preventScroll: true });
   }
 
   if (!HAS_NATIVE_POPOVER) {
     document.addEventListener('pointerdown', (e) => {
       if (worktreePopover.hidden) return;
-      if (worktreePopover.contains(e.target) || worktreeChip.contains(e.target) || projectAnchorWt.contains(e.target)) return;
+      const t = e.target as Node | null;
+      if (worktreePopover.contains(t) || worktreeChip.contains(t) || projectAnchorWt.contains(t)) return;
       closeWorktreePopover();
     });
     document.addEventListener('keydown', (e) => {
@@ -422,27 +423,27 @@
     } catch { return false; }
   }
   let railProjects = [], railActiveProject = null, railChatId = null, railSessions = [], railWorking = null, railWorkingShown = null;
-  const savedRailState = (() => { try { return vscode.getState?.() || {}; } catch { return {}; } })();
-  const railExpandedProjectIds = new Set(
+  const savedRailState: ClankerWebviewState = (() => { try { return vscode.getState?.<ClankerWebviewState>() || {}; } catch { return {}; } })();
+  const railExpandedProjectIds = new Set<string>(
     Array.isArray(savedRailState.railExpandedProjectIds)
       ? savedRailState.railExpandedProjectIds.filter((id) => typeof id === 'string')
       : (typeof savedRailState.railExpandedProjectId === 'string' ? [savedRailState.railExpandedProjectId] : []),
   );
   // Any number of folders can be open at once, like the Explorer; the old single-id state is carried over.
-  const railExpandedFolderIds = new Set(
+  const railExpandedFolderIds = new Set<string>(
     Array.isArray(savedRailState.railExpandedFolderIds)
       ? savedRailState.railExpandedFolderIds.filter((id) => typeof id === 'string')
       : (typeof savedRailState.railExpandedFolderId === 'string' ? [savedRailState.railExpandedFolderId] : []),
   );
   const FOLDER_MAX_DEPTH = 12; // mirrors lib/project-folders.js
   let railLastAutoProject = null;
-  const railUserCollapsedProjects = new Set();
-  let railWasExpandedProjects = new Set();
-  let railWasExpandedFolders = new Set();
+  const railUserCollapsedProjects = new Set<string>();
+  let railWasExpandedProjects = new Set<string>();
+  let railWasExpandedFolders = new Set<string>();
   let railPendingRenameFolderIds = null; // folder ids present before a drag-create so we auto-rename the new one
   const saveRailTreeState = () => {
     try {
-      const prev = vscode.getState?.() || {};
+      const prev: ClankerWebviewState = vscode.getState?.<ClankerWebviewState>() || {};
       vscode.setState?.({ ...prev, railExpandedProjectIds: [...railExpandedProjectIds], railExpandedFolderIds: [...railExpandedFolderIds] });
     } catch { /* webview state optional in headless tests */ }
   };
@@ -538,10 +539,10 @@
   projectAnchor.className = 'project-anchor';
   projectAnchor.hidden = true;
   projectAnchor.innerHTML = `<button type="button" class="project-anchor-pill" id="projectAnchorBtn" aria-haspopup="dialog" aria-expanded="false" aria-controls="projectAnchorMenu"><span class="project-anchor-mark" aria-hidden="true"></span><span class="project-anchor-name">Choose project</span><span class="project-anchor-chev" aria-hidden="true">${CHEVRON_DOWN_SVG}</span></button><button type="button" class="project-anchor-wt" id="projectAnchorWt" hidden>${WORKTREE_BRANCH_SVG}<span class="project-anchor-wt-label"></span></button>`;
-  const projectAnchorBtn = projectAnchor.querySelector('#projectAnchorBtn');
-  const projectAnchorMark = projectAnchor.querySelector('.project-anchor-mark');
-  const projectAnchorName = projectAnchor.querySelector('.project-anchor-name');
-  const projectAnchorWt = projectAnchor.querySelector('#projectAnchorWt');
+  const projectAnchorBtn = projectAnchor.querySelector<HTMLButtonElement>('#projectAnchorBtn');
+  const projectAnchorMark = projectAnchor.querySelector<HTMLElement>('.project-anchor-mark');
+  const projectAnchorName = projectAnchor.querySelector<HTMLElement>('.project-anchor-name');
+  const projectAnchorWt = projectAnchor.querySelector<HTMLButtonElement>('#projectAnchorWt');
   const projectAnchorMenu = document.createElement('div');
   projectAnchorMenu.id = 'projectAnchorMenu';
   projectAnchorMenu.className = 'project-anchor-menu';
@@ -549,9 +550,9 @@
   projectAnchorMenu.setAttribute('aria-label', 'Switch project');
   projectAnchorMenu.hidden = true;
   projectAnchorMenu.innerHTML = `<div class="project-anchor-search">${SEARCH_SVG}<input type="search" class="project-anchor-input" placeholder="Switch project\u2026" aria-label="Filter projects" autocomplete="off" spellcheck="false"></div><div class="project-anchor-list" role="listbox" aria-label="Projects"></div><div class="project-anchor-foot"><button type="button" class="project-anchor-foot-btn" data-action="add">${PLUS_SVG}<span>Add project</span></button><span class="project-anchor-foot-right"><button type="button" class="project-anchor-foot-btn is-icon" data-action="explorer" title="Open current project in Explorer" aria-label="Open current project in Explorer" hidden>${PROJECT_FOLDER_SVG}</button><button type="button" class="project-anchor-foot-btn" data-action="all">All projects</button></span></div>`;
-  const projectAnchorInput = projectAnchorMenu.querySelector('.project-anchor-input');
-  const projectAnchorList = projectAnchorMenu.querySelector('.project-anchor-list');
-  const projectAnchorExplorerBtn = projectAnchorMenu.querySelector('[data-action="explorer"]');
+  const projectAnchorInput = projectAnchorMenu.querySelector<HTMLInputElement>('.project-anchor-input');
+  const projectAnchorList = projectAnchorMenu.querySelector<HTMLElement>('.project-anchor-list');
+  const projectAnchorExplorerBtn = projectAnchorMenu.querySelector<HTMLButtonElement>('[data-action="explorer"]');
   let projectAnchorLastId = null;
   let projectAnchorFocusIdx = 0;
 
@@ -638,7 +639,7 @@
 
       const markWrap = document.createElement('span');
       markWrap.className = 'project-anchor-opt-mark';
-      markWrap.style.setProperty('--hue', projectHue(project.id));
+      markWrap.style.setProperty('--hue', String(projectHue(project.id)));
       markWrap.append(projectMark(project));
 
       const text = document.createElement('span');
@@ -694,7 +695,7 @@
     projectAnchorName.textContent = project?.name || 'Choose project';
     projectAnchorMark.replaceChildren();
     if (project) {
-      projectAnchorMark.style.setProperty('--hue', projectHue(project.id));
+      projectAnchorMark.style.setProperty('--hue', String(projectHue(project.id)));
       projectAnchorMark.classList.remove('is-empty');
       projectAnchorMark.append(projectMark(project));
       projectAnchorBtn.title = `${project.name}${project.root ? `\n${project.root}` : '\nPlanning project'} — click to switch project`;
@@ -777,7 +778,8 @@
   });
   document.addEventListener('pointerdown', (e) => {
     if (projectAnchorMenu.hidden) return;
-    if (projectAnchor.contains(e.target) || projectAnchorMenu.contains(e.target)) return;
+    const t = e.target as Node | null;
+    if (projectAnchor.contains(t) || projectAnchorMenu.contains(t)) return;
     closeProjectAnchorMenu();
   }, true);
   function attachRailLabel(item, tile, label) {
@@ -800,7 +802,7 @@
     for (const member of members.slice(0, 4)) {
       const cell = document.createElement('span');
       cell.className = 'project-folder-cell';
-      cell.style.setProperty('--hue', projectHue(member.id));
+      cell.style.setProperty('--hue', String(projectHue(member.id)));
       cell.append(projectMark(member));
       grid.append(cell);
     }
@@ -813,7 +815,7 @@
     const project = railProjects.find((item) => item.id === id);
     if (!project) return null;
     const icon = document.createElement('span');
-    icon.className = 'history-project-icon'; icon.style.setProperty('--hue', projectHue(id));
+    icon.className = 'history-project-icon'; icon.style.setProperty('--hue', String(projectHue(id)));
     icon.append(projectMark(project));
     return icon;
   };
@@ -839,10 +841,10 @@
     vscode.postMessage({ type: 'createProjectFolder', name: defaultName, projectIds, ...(parentId ? { parentId } : {}), ...(tidy ? { tidy } : {}) });
   };
   const showRailProjectFolders = () => window.RAIL_LIMITS?.projectFolders !== false;
-  function buildProjectContextEntries(project, { active, startRename, inFolder, showFolders = true, createFolder = () => requestCreateFolderWithProjects([project.id], `${project.name} group`) } = {}) {
+  function buildProjectContextEntries(project: any, { active, startRename, inFolder, showFolders = true, createFolder = () => requestCreateFolderWithProjects([project.id], `${project.name} group`) }: { active?: boolean; startRename?: (event?: any) => void; inFolder?: any; showFolders?: boolean; createFolder?: () => void } = {}) {
     const pinned = railPinnedProjects.includes(project.id);
     const pinFull = !pinned && railPinnedProjects.length >= 2;
-    const entries = [
+    const entries: ClankerContextMenuEntry[] = [
       { icon: PLUS_SVG, text: 'New chat', action: 'newChatInProject', run: () => { if (editingQueue) finishQueueEdit(); vscode.postMessage({ type: 'newChat', projectId: project.id }); } },
     ];
     if (inFolder) {
@@ -1084,7 +1086,7 @@
           railUserCollapsedProjects.add(parentId);
           saveRailTreeState();
           renderProjectList({ animate: true });
-          projectList.querySelector(`.project-item[data-id="${CSS.escape(parentId)}"] .project-tile`)?.focus();
+          projectList.querySelector<HTMLElement>(`.project-item[data-id="${CSS.escape(parentId)}"] .project-tile`)?.focus();
         }
       });
       return tray;
@@ -1097,7 +1099,7 @@
       const branch = document.createElement('div');
       branch.className = `project-branch${expanded ? ' is-expanded' : ''}`;
       branch.dataset.id = project.id;
-      branch.style.setProperty('--hue', projectHue(project.id));
+      branch.style.setProperty('--hue', String(projectHue(project.id)));
 
       const item = document.createElement('div');
       item.className = `project-item${expanded ? ' is-expanded' : ''}${st.waiting && !expanded ? ' is-waiting' : ''}`;
@@ -1107,7 +1109,7 @@
       item.dataset.depth = String(depth);
       item.dataset.id = project.id;
       if (st.latestAgent) item.dataset.agent = st.latestAgent;
-      item.style.setProperty('--hue', projectHue(project.id));
+      item.style.setProperty('--hue', String(projectHue(project.id)));
 
       const tile = document.createElement('button');
       tile.type = 'button'; tile.className = 'project-tile';
@@ -1137,7 +1139,7 @@
         const hadFocus = document.activeElement === tile;
         saveRailTreeState();
         renderProjectList({ animate: true });
-        if (hadFocus) projectList.querySelector(`.project-item[data-id="${CSS.escape(project.id)}"] > .project-tile`)?.focus();
+        if (hadFocus) projectList.querySelector<HTMLElement>(`.project-item[data-id="${CSS.escape(project.id)}"] > .project-tile`)?.focus();
       };
       tile.addEventListener('click', toggleProject);
       tile.addEventListener('keydown', (e) => {
@@ -1146,7 +1148,7 @@
           e.preventDefault(); e.stopPropagation();
           railExpandedProjectIds.delete(project.id); railUserCollapsedProjects.add(project.id);
           saveRailTreeState(); renderProjectList({ animate: true });
-          projectList.querySelector(`.project-item[data-id="${CSS.escape(project.id)}"] .project-tile`)?.focus();
+          projectList.querySelector<HTMLElement>(`.project-item[data-id="${CSS.escape(project.id)}"] .project-tile`)?.focus();
         }
       });
       tile.append(projectMark(project));
@@ -1171,7 +1173,7 @@
       projectPeekShapes.observe(peek);
       item.addEventListener('mouseenter', () => { if (!item.classList.contains('is-editing')) sizePeek(item); });
 
-      const startRename = (event) => {
+      const startRename = (event?: any) => {
         event?.stopPropagation?.();
         const input = document.createElement('input');
         input.className = 'project-rename'; input.value = project.name; input.maxLength = 120; input.spellcheck = false;
@@ -1192,7 +1194,7 @@
       };
 
       item.addEventListener('contextmenu', (event) => {
-        if (event.target?.tagName === 'INPUT') return;
+        if ((event.target as HTMLElement | null)?.tagName === 'INPUT') return;
         event.preventDefault(); event.stopPropagation();
         showContextMenu(event.clientX, event.clientY, `Actions for ${project.name}`, buildProjectContextEntries(project, { active, startRename, inFolder, showFolders: showRailProjectFolders() }));
       });
@@ -1259,7 +1261,7 @@
         if (open) railExpandedFolderIds.add(folder.id); else railExpandedFolderIds.delete(folder.id);
         saveRailTreeState();
         renderProjectList({ animate: true });
-        projectList.querySelector(`.project-item[data-folder-id="${CSS.escape(folder.id)}"] .project-tile`)?.focus();
+        projectList.querySelector<HTMLElement>(`.project-item[data-folder-id="${CSS.escape(folder.id)}"] .project-tile`)?.focus();
       };
       const toggleFolder = () => setFolderOpen(!expanded);
       tile.addEventListener('click', toggleFolder);
@@ -1269,7 +1271,7 @@
         else if (e.key === 'ArrowLeft') {
           e.preventDefault(); e.stopPropagation();
           if (expanded) setFolderOpen(false);
-          else if (folder.parentId) projectList.querySelector(`.project-item[data-folder-id="${CSS.escape(folder.parentId)}"] .project-tile`)?.focus();
+          else if (folder.parentId) projectList.querySelector<HTMLElement>(`.project-item[data-folder-id="${CSS.escape(folder.parentId)}"] .project-tile`)?.focus();
         } else if (e.key === 'Escape' && expanded) { e.preventDefault(); e.stopPropagation(); setFolderOpen(false); }
       });
 
@@ -1298,7 +1300,7 @@
       projectPeekShapes.observe(peek);
       item.addEventListener('mouseenter', () => { if (!item.classList.contains('is-editing')) sizePeek(item); });
 
-      const startFolderRename = (event) => {
+      const startFolderRename = (event?: any) => {
         event?.stopPropagation?.();
         const input = document.createElement('input');
         input.className = 'project-rename'; input.value = folder.name; input.maxLength = 60; input.spellcheck = false;
@@ -1317,12 +1319,12 @@
         projectEditing = true; item.classList.add('is-editing'); item.style.setProperty('--peek-w', '250px');
         peekTitle.replaceChildren(input); input.focus(); input.select();
       };
-      item._startFolderRename = startFolderRename;
+      (item as ClankerProjectItemElement)._startFolderRename = startFolderRename;
 
       item.addEventListener('contextmenu', (event) => {
-        if (event.target?.tagName === 'INPUT') return;
+        if ((event.target as HTMLElement | null)?.tagName === 'INPUT') return;
         event.preventDefault(); event.stopPropagation();
-        const entries = [
+        const entries: ClankerContextMenuEntry[] = [
           { icon: PROJECT_FOLDER_SVG, text: 'New subfolder', action: 'newSubfolder', disabled: folderDepthOf(folder.id) >= FOLDER_MAX_DEPTH, run: () => { expandFolderChain(folder.id); saveRailTreeState(); requestCreateFolderWithProjects([], 'New folder', folder.id); } },
           { icon: PENCIL_SVG, text: 'Rename folder', action: 'renameProjectFolder', run: startFolderRename },
         ];
@@ -1428,8 +1430,9 @@
     const allLabel = `All projects · ${railProjects.length}${hiddenLive ? ` · ${hiddenLive} hidden project${hiddenLive === 1 ? '' : 's'} running` : ''}`;
     all.innerHTML = '<button type="button" class="project-tile" id="allProjectsBtn" aria-haspopup="dialog"><span class="project-mark"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><rect x="2" y="2" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="2" width="4.5" height="4.5" rx="1"/><rect x="2" y="9.5" width="4.5" height="4.5" rx="1"/><rect x="9.5" y="9.5" width="4.5" height="4.5" rx="1"/></svg></span><span class="project-wide-info"><span class="project-wide-name">All projects</span></span></button>';
     attachRailLabel(all, all.firstChild, all.querySelector('.project-wide-info'));
-    all.firstChild.title = allLabel; all.firstChild.setAttribute('aria-label', allLabel);
-    all.firstChild.setAttribute('aria-expanded', String(projectModal?.el.hidden === false));
+    const allBtn = all.firstElementChild as HTMLElement;
+    allBtn.title = allLabel; allBtn.setAttribute('aria-label', allLabel);
+    allBtn.setAttribute('aria-expanded', String(projectModal?.el.hidden === false));
     all.firstChild.addEventListener('click', () => { renderProjectGallery(); toggleModal(projectModal); });
     if (hiddenLive) { const dot = document.createElement('i'); dot.className = 'project-overflow-live'; all.append(dot); }
 
@@ -1476,7 +1479,7 @@
       const created = railProjectFolders.find((f) => !railPendingRenameFolderIds.has(f.id));
       if (created) {
         railPendingRenameFolderIds = null;
-        const folderItem = projectList.querySelector(`.project-item[data-folder-id="${CSS.escape(created.id)}"]`);
+        const folderItem = projectList.querySelector<ClankerProjectItemElement>(`.project-item[data-folder-id="${CSS.escape(created.id)}"]`);
         if (folderItem?._startFolderRename) requestAnimationFrame(() => folderItem._startFolderRename());
       }
     }
@@ -1635,7 +1638,7 @@
       const lonelyNote = (dest) => (!lonely || dest === lonely.id ? '' : lonely.projectIds.length > 1 ? `Ungroups “${lonely.name}”: one project would be left` : `Removes the empty folder “${lonely.name}”`);
 
       // Moves a project to a folder (or the top level, null).
-      const moveProject = (dest, marks, verb) => {
+      const moveProject = (dest: any, marks: any, verb?: string) => {
         if (dest === src.fromFolder) return null;
         const text = verb || (dest ? `Move into ${levelName(dest)}` : `Move out of ${levelName(src.fromFolder)}`);
         return {
@@ -1662,7 +1665,7 @@
           },
         };
       };
-      const move = (dest, marks, verb) => (src.kind === 'project' ? moveProject(dest, marks, verb) : moveFolder(dest, marks));
+      const move = (dest: any, marks: any, verb?: string) => (src.kind === 'project' ? moveProject(dest, marks, verb) : moveFolder(dest, marks));
 
       const item = el.closest?.('.project-item');
       if (item && projectList.contains(item) && item !== src.el && !item.classList.contains('is-all')) {
@@ -1676,7 +1679,7 @@
           if ((src.kind === 'project' && src.fromFolder === folderId) || (src.kind === 'folder' && src.parentId === folderId)) {
             return move(folder.parentId || null, [[group, 'is-drop-leaving']], folder.parentId ? `Move up to ${levelName(folder.parentId)}` : `Move out of ${folder.name}`);
           }
-          const intent = move(folderId, open ? [[item, 'is-drop-into'], [group, 'is-drop-into']] : [[item, 'is-drop-into']]);
+          const intent: any = move(folderId, open ? [[item, 'is-drop-into'], [group, 'is-drop-into']] : [[item, 'is-drop-into']]);
           if (intent && !open) intent.dwell = { key: `open:${folderId}`, onReady: () => { railExpandedFolderIds.add(folderId); saveRailTreeState(); renderProjectList({ animate: true }); } };
           return intent;
         }
@@ -1725,7 +1728,7 @@
   window.addEventListener('rail-chat-icon-changed', () => renderProjectList({ force: true }));
 
   const topbar = document.querySelector('.topbar');
-  let setSidebarPreview = () => {};
+  let setSidebarPreview: (on?: boolean) => void = () => {};
   const railScroll = document.querySelector('.rail-scroll');
   const railEl = railScroll?.closest('.rail') || null;
   let railFocusEl = null;
@@ -1748,9 +1751,9 @@
     if (!projectList) return;
     const trays = projectList.querySelectorAll('.project-chats-tray');
     for (const tray of trays) {
-      const svg = tray.querySelector(':scope > .project-spine-svg');
+      const svg = tray.querySelector<SVGSVGElement & { _lastD?: string }>(':scope > .project-spine-svg');
       if (!svg) continue;
-      const rows = tray.querySelectorAll(':scope > .history-item');
+      const rows = tray.querySelectorAll<HTMLElement>(':scope > .history-item');
       if (!rows.length) {
         if (svg._lastD !== '') {
           svg._lastD = '';
@@ -2063,7 +2066,7 @@
         const effectiveW = railCollapsed ? (sidebarPreview ? RAIL_DEFAULT : 0) : railWidth;
         document.body.style.setProperty('--rail-w', `${effectiveW}px`);
         document.body.classList.toggle('rail-collapsed', effectiveW === 0);
-        railEl.inert = railCollapsed;
+        (railEl as HTMLElement).inert = railCollapsed;
         resizer.setAttribute('aria-valuenow', String(effectiveW));
         resizer.setAttribute('aria-valuemin', '0');
         resizer.setAttribute('aria-valuemax', String(maxRailWidth()));
@@ -2196,10 +2199,10 @@
   // finished stretches reuse the "N steps" row. Cards stay where they are, so every other step routine is unaffected.
   const STEP_CARD = '.tool-card:not(.tool-todo)';
   const openStepRuns = new WeakSet(); // first card of a stretch whose strip the reader opened
-  const stepSync = { queued: false, all: false, turns: new Set() };
+  const stepSync = { queued: false, all: false, turns: new Set<Element>() };
   const stepObserver = new MutationObserver((records) => {
     for (const record of records) {
-      const target = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+      const target = record.target instanceof Element ? record.target : record.target?.parentElement;
       if (record.type === 'attributes' && !target?.matches?.('.tool-card')) continue;
       const turn = target?.closest?.('.turn');
       if (turn) {
@@ -2207,13 +2210,13 @@
         continue;
       }
       for (const node of record.addedNodes) {
-        if (node.nodeType !== 1) continue;
+        if (!(node instanceof Element)) continue;
         if (node.matches('.turn')) { if (detailLevelForRoot(node) === 3) queueStepSync(node); }
         else node.querySelectorAll('.turn').forEach((t) => { if (detailLevelForRoot(t) === 3) queueStepSync(t); });
       }
     }
   });
-  const detailRoots = () => [transcriptEl, document.querySelector('#agentsModal .agents-pane')].filter(Boolean);
+  const detailRoots = (): HTMLElement[] => [transcriptEl, document.querySelector<HTMLElement>('#agentsModal .agents-pane')].filter(Boolean);
   function detailLevelForRoot(node) {
     const own = Number(node?.closest?.('.transcript[data-detail-level]')?.dataset?.detailLevel
       || node?.querySelector?.('.transcript[data-detail-level]')?.dataset?.detailLevel);
@@ -2442,12 +2445,12 @@
     for (const root of detailRoots()) {
       const rootLevel = root === transcriptEl ? level : detailLevelForRoot(root);
       if (rootLevel >= 4) {
-        root.querySelectorAll('.work-summary:not([open])').forEach((el) => {
+        root.querySelectorAll<HTMLDetailsElement>('.work-summary:not([open])').forEach((el) => {
           el.dataset.detailAuto = '1';
           el.open = true;
         });
       } else {
-        root.querySelectorAll('.work-summary[data-detail-auto="1"]').forEach((el) => {
+        root.querySelectorAll<HTMLDetailsElement>('.work-summary[data-detail-auto="1"]').forEach((el) => {
           el.open = false;
           delete el.dataset.detailAuto;
         });
@@ -2460,7 +2463,7 @@
     currentDetailLevel = lvl;
     window.DETAIL_LEVEL = lvl;
     document.body.dataset.detailLevel = String(lvl);
-    const activeAgentsLog = document.querySelector('#agentsModal .agents-log');
+    const activeAgentsLog = document.querySelector<HTMLElement>('#agentsModal .agents-log');
     if (activeAgentsLog) activeAgentsLog.dataset.detailLevel = String(Math.max(3, lvl));
     if (lvl >= 4) {
       for (const root of detailRoots()) syncPriorThoughtFolds(root);
@@ -2663,7 +2666,7 @@
     if (meta?.focusComposer !== false) promptInput.focus();
     return id;
   }
-  function updateReplyQuote(id, patch = {}) {
+  function updateReplyQuote(id: string, patch: { source?: string; text?: string; kind?: string; path?: string } = {}) {
     if (!id) return;
     const item = replyQuotes.find((q) => q.id === id);
     if (!item) return;
@@ -2718,14 +2721,18 @@
       nameEl.textContent = displayName;
       nameEl.title = ref.file || displayName;
       const canJump = canJumpToQuote(quote);
-      const subEl = document.createElement(canJump ? 'button' : 'span');
+      let subEl: HTMLButtonElement | HTMLSpanElement;
       if (canJump) {
-        subEl.type = 'button';
-        subEl.className = 'reply-quote-text reply-quote-jump';
-        subEl.title = 'Jump to original reply';
-        subEl.setAttribute('aria-label', `Jump to quoted message for ${displayName}`);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'reply-quote-text reply-quote-jump';
+        btn.title = 'Jump to original reply';
+        btn.setAttribute('aria-label', `Jump to quoted message for ${displayName}`);
+        subEl = btn;
       } else {
-        subEl.className = 'reply-quote-text';
+        const span = document.createElement('span');
+        span.className = 'reply-quote-text';
+        subEl = span;
       }
       subEl.textContent = `Reply · ${meta.label}`;
       body.append(nameEl, subEl);
@@ -2817,7 +2824,7 @@
         chip.classList.add('is-previewable');
         chip.title = 'Click to preview attachment';
         chip.addEventListener('click', (event) => {
-          if (event.target.closest('.reply-quote-dismiss, .reply-quote-jump')) return;
+          if ((event.target as Element | null)?.closest('.reply-quote-dismiss, .reply-quote-jump')) return;
           if (event.detail && window.getSelection?.()?.toString()) return;
           event.preventDefault();
           event.stopPropagation();
@@ -2833,7 +2840,7 @@
         }
       } else if (quote.kind === 'diff-review' && quote.reviewMeta) {
         chip.addEventListener('click', (event) => {
-          if (event.target.closest('.reply-quote-dismiss, .reply-quote-expand, a, button, .chat-image-stage, .file-badge')) return;
+          if ((event.target as Element | null)?.closest('.reply-quote-dismiss, .reply-quote-expand, a, button, .chat-image-stage, .file-badge')) return;
           const hk = quote.reviewMeta.hunkKey;
           const targetCard = hk ? transcriptEl.querySelector(`.turn-hunk-card[data-hunk-key="${CSS.escape(hk)}"]`) : null;
           if (targetCard) targetCard.scrollIntoView({ block: 'center', behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth' });
@@ -2847,7 +2854,7 @@
             chip.dataset.path = ref.file;
             chip.dataset.ext = ref.ext || '';
             chip.dataset.label = quote.source || ref.label || baseName(ref.file);
-            const iconEl = chip.querySelector('.reply-quote-icon');
+            const iconEl = chip.querySelector<HTMLElement>('.reply-quote-icon');
             if (iconEl) {
               iconEl.title = 'Click to preview attachment';
               iconEl.addEventListener('click', (event) => {
@@ -2859,7 +2866,7 @@
           }
         }
         chip.addEventListener('click', (event) => {
-          if (event.target.closest('.reply-quote-dismiss, .reply-quote-expand, a, button, [role="button"], .chat-image-stage, .chat-image-card, .chat-media-card, .file-badge')) return;
+          if ((event.target as Element | null)?.closest('.reply-quote-dismiss, .reply-quote-expand, a, button, [role="button"], .chat-image-stage, .chat-image-card, .chat-media-card, .file-badge')) return;
           if (event.detail && window.getSelection?.()?.toString()) return;
           void jumpToReplyQuote(quote, { ownerIndex: Infinity, filePath: quote.path || '', anchorEl: chip });
         });
@@ -2921,21 +2928,22 @@
     renderComposerState?.();
   }
   replyStrip.addEventListener('click', (event) => {
-    const popout = event.target.closest?.('.chat-image-popout');
+    const t = event.target as Element | null;
+    const popout = t?.closest?.('.chat-image-popout');
     if (popout) {
       event.stopPropagation();
-      const card = popout.closest('.chat-image-card');
+      const card = popout.closest<ClankerPreviewElement>('.chat-image-card');
       if (card) vscode.postMessage({ type: 'openFile', path: card._preview?.path || card.dataset.path });
       return;
     }
-    const stage = event.target.closest?.('.chat-image-stage');
+    const stage = t?.closest?.('.chat-image-stage');
     if (stage) {
       event.stopPropagation();
       const card = stage.closest('.chat-image-card');
       if (card && !card.classList.contains('is-generating')) openChatAttachmentGallery(card);
       return;
     }
-    const badge = event.target.closest?.('.file-badge');
+    const badge = t?.closest?.<HTMLElement>('.file-badge');
     if (badge) {
       event.stopPropagation();
       if (!badge.dataset.line && (CHAT_IMAGE_EXTS.has(badge.dataset.ext) || badge.dataset.ext === 'pdf' || Boolean(inlineMediaKindForExt(badge.dataset.ext)))) {
@@ -2946,7 +2954,7 @@
       }
       return;
     }
-    const link = event.target.closest?.('a[data-external-url]');
+    const link = t?.closest?.<HTMLElement>('a[data-external-url]');
     if (link) {
       event.stopPropagation();
       if (link.dataset.ghStageNum && !event.shiftKey && !event.metaKey && !event.ctrlKey) {
@@ -3065,7 +3073,7 @@
     }
   }
   function openModal(modal) {
-    const others = [...document.querySelectorAll('.fs-modal:not([hidden])')].filter((el) => el !== modal.el);
+    const others = [...document.querySelectorAll<HTMLElement>('.fs-modal:not([hidden])')].filter((el) => el !== modal.el);
     if (!others.length) lastFocus = document.activeElement; // the first popup remembers where focus was; a switch keeps that
     others.forEach((el) => {
       if (['historyModal', 'projectsModal', 'agentsModal', 'logsModal', 'treeModal', 'queueCompressModal'].includes(el.id)) closeModal(el);
@@ -3170,7 +3178,7 @@
     for (const project of railProjects) {
       const chip = document.createElement('label');
       chip.className = `project-folder-pick${selected.has(project.id) ? ' is-picked' : ''}`;
-      chip.style.setProperty('--hue', projectHue(project.id));
+      chip.style.setProperty('--hue', String(projectHue(project.id)));
       const box = document.createElement('input');
       box.type = 'checkbox'; box.checked = selected.has(project.id);
       box.addEventListener('change', () => {
@@ -3211,12 +3219,12 @@
     openProjectFolderEditor(null);
   });
   let galleryEditing = false;
-  function renderProjectGallery(focusAfter) {
+  function renderProjectGallery(focusAfter?: any) {
     if (!projectModal || projectModal.el.hidden || document.hidden) return;
     if (!projectModal || galleryEditing) return; // a rename in progress keeps its field; its own save redraws
     const foldersWrap = projectModal.body.querySelector('.project-gallery-folders');
     const grid = projectModal.body.querySelector('.project-gallery');
-    const focusId = focusAfter || document.activeElement.closest('.project-gallery-card')?.dataset.id;
+    const focusId = focusAfter || document.activeElement?.closest<HTMLElement>('.project-gallery-card')?.dataset.id;
     const focusSelector = focusAfter ? '.project-gallery-edit' : ['.project-gallery-pin', '.project-gallery-edit', '.project-gallery-remove'].find(selector => document.activeElement.matches(selector)) || '.project-gallery-open';
     const query = projectSearch.value.trim().toLocaleLowerCase();
     const projectById = new Map(railProjects.map((p) => [p.id, p]));
@@ -3231,7 +3239,7 @@
 
     const buildProjectCard = (project, inFolder = null) => {
       const card = document.createElement('div'); card.className = 'project-gallery-card'; card.dataset.id = project.id;
-      card.style.setProperty('--hue', projectHue(project.id));
+      card.style.setProperty('--hue', String(projectHue(project.id)));
       card.draggable = true;
       card.addEventListener('dragstart', (e) => {
         projectGalleryDragId = project.id;
@@ -3291,13 +3299,13 @@
           if (key.key === 'Enter') finish(true, true); else if (key.key === 'Escape') finish(false, true);
           key.stopPropagation();
         });
-        input.addEventListener('blur', () => finish(true));
+        input.addEventListener('blur', () => finish(true, false));
         galleryEditing = true; card.classList.add('is-editing'); card.append(input); input.focus(); input.select();
       };
       tool('project-gallery-edit', PENCIL_SVG, `Rename ${project.name}`).addEventListener('click', startGalleryRename);
       if (!active) tool('project-gallery-remove is-danger', TRASH_SVG, `Remove ${project.name} from Clanker`).addEventListener('click', () => vscode.postMessage({ type: 'removeProject', projectId: project.id }));
       card.addEventListener('contextmenu', (event) => {
-        if (event.target?.tagName === 'INPUT') return;
+        if ((event.target as HTMLElement | null)?.tagName === 'INPUT') return;
         event.preventDefault();
         event.stopPropagation();
         showContextMenu(event.clientX, event.clientY, `Actions for ${project.name}`, buildProjectContextEntries(project, { active, startRename: startGalleryRename, inFolder, createFolder: () => { projectGalleryEditFolderId = null; openProjectFolderEditor(null, [project.id]); } }));
@@ -3330,7 +3338,7 @@
         projectModal.body.querySelectorAll('.project-folder-card.is-drop-target').forEach((el) => el.classList.remove('is-drop-target'));
         box.classList.add('is-drop-target');
       });
-      box.addEventListener('dragleave', (e) => { if (!box.contains(e.relatedTarget)) box.classList.remove('is-drop-target'); });
+      box.addEventListener('dragleave', (e) => { if (!box.contains(e.relatedTarget as Node | null)) box.classList.remove('is-drop-target'); });
       box.addEventListener('drop', (e) => {
         if (!projectGalleryDragId) return;
         e.preventDefault(); e.stopPropagation();
@@ -3479,7 +3487,7 @@
 
   document.addEventListener('keydown', (event) => {
     if (event.defaultPrevented || event.isComposing) return;
-    const target = event.target;
+    const target = event.target as HTMLElement | null;
     const open = document.querySelector('.fs-modal:not([hidden])');
     if (open && (open.contains(target) || target === document.body || target === document.documentElement)) {
       if (event.key === 'Escape' && !document.querySelector('.image-lightbox.is-open, .image-context-menu, .island-menu.is-open, .markup-editor.is-open, .history-folder-menu')) {
@@ -3491,14 +3499,14 @@
         const first = items[0], last = items.at(-1);
         if (!first || (event.shiftKey ? target === first || !items.includes(target) : target === last || !items.includes(target))) {
           event.preventDefault();
-          (first ? (event.shiftKey ? last : first) : open.querySelector('.fs-modal-sheet'))?.focus();
+          (first ? (event.shiftKey ? last : first) : open.querySelector<HTMLElement>('.fs-modal-sheet'))?.focus();
         }
       }
     }
-    if (target.closest?.('input, textarea, select, [contenteditable]')) return;
+    if (target?.closest?.('input, textarea, select, [contenteditable]')) return;
     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-      if (target.matches?.('.project-tile, .history-item, .turn-queue-text, .file-badge, .chat-image-stage') ||
-          target.closest?.('.history-card, .history-folder-card, .project-gallery-card')) {
+      if (target?.matches?.('.project-tile, .history-item, .turn-queue-text, .file-badge, .chat-image-stage') ||
+          target?.closest?.('.history-card, .history-folder-card, .project-gallery-card')) {
         event.preventDefault();
         const image = target.matches('.chat-image-stage') ? target.querySelector('img') : null;
         contextAtControl(image || target);
@@ -3508,7 +3516,7 @@
   const railEntries = '.project-tile, .history-item';
   for (const list of [projectList, document.getElementById('historyList')]) {
     list?.addEventListener('keydown', event => {
-      if (!event.defaultPrevented && !event.altKey && !event.ctrlKey && !event.metaKey && event.target.matches(railEntries)) {
+      if (!event.defaultPrevented && !event.altKey && !event.ctrlKey && !event.metaKey && (event.target as Element | null)?.matches(railEntries)) {
         navigateControls(event, visibleControls(list, railEntries));
       }
     });
@@ -3614,15 +3622,15 @@
   let chatLoadingQueueCount = (() => {
     if (window.INITIAL_QUEUE_LOADING === null) return null;
     if (typeof window.INITIAL_QUEUE_LOADING === 'number') return Math.max(0, window.INITIAL_QUEUE_LOADING);
-    try { return Math.min(3, Math.max(0, Number(vscode.getState()?.queueSkeletonCount) || 0)); } catch { return 0; }
+    try { return Math.min(3, Math.max(0, Number(vscode.getState<ClankerWebviewState>()?.queueSkeletonCount) || 0)); } catch { return 0; }
   })();
   // Placeholder rows only for prompts known to be on their way. An unknown count (null) shows nothing: a "Loading prompts…" strip
   // that may turn out to hold no prompts at all is just noise.
   const loadingQueueCount = () => (chatLoadingQueueCount === null ? 0 : Math.min(3, Math.max(0, Number(chatLoadingQueueCount) || 0)));
-  function persistQueueHint(count) {
+  function persistQueueHint(count: number) {
     try {
       const next = Math.min(3, Math.max(0, count));
-      const state = vscode.getState() || {};
+      const state: ClankerWebviewState = vscode.getState<ClankerWebviewState>() || {};
       if ((state.queueSkeletonCount || 0) !== next) vscode.setState({ ...state, queueSkeletonCount: next });
     } catch {}
   }
@@ -3649,7 +3657,7 @@
   // so the units stack in a column.
   function countdownLines(ms) {
     const s = Math.max(0, Math.floor(ms / 1000));
-    const parts = [[Math.floor(s / 86400), 'd'], [Math.floor((s % 86400) / 3600), 'h'], [Math.floor((s % 3600) / 60), 'm'], [s % 60, 's']];
+    const parts: Array<[number, string]> = [[Math.floor(s / 86400), 'd'], [Math.floor((s % 86400) / 3600), 'h'], [Math.floor((s % 3600) / 60), 'm'], [s % 60, 's']];
     const first = parts.findIndex(([n]) => n > 0);
     return parts.slice(first < 0 ? 3 : first).map(([n, unit], i) => `${i === 0 ? n : String(n).padStart(2, '0')}${unit}`);
   }
@@ -3706,17 +3714,17 @@
     if (queueCountdown.childElementCount !== key) queueCountdown.replaceChildren(...lines.map(() => document.createElement('span')));
     lines.forEach((text, i) => { const el = queueCountdown.children[i]; if (el.textContent !== text) el.textContent = text; });
     queueCountdown.title = next ? formatCountdown(next - Date.now()) : '';
-    document.querySelectorAll('.turn-queue-item.is-scheduled').forEach((row) => { // the strip's own countdowns
+    document.querySelectorAll<HTMLElement>('.turn-queue-item.is-scheduled').forEach((row) => { // the strip's own countdowns
       const task = schedulerTasks.find((item) => item.id === row.dataset.taskId);
       if (!task) return;
       renderQueueMark(row, true);
       setWhenLabel(row, scheduledLabel(task));
     });
-    document.querySelectorAll('.turn-queue-item .is-primary').forEach(button => {
-      const row = button.closest('.turn-queue-item'), entry = row.queueEntry;
+    document.querySelectorAll<HTMLButtonElement>('.turn-queue-item .is-primary').forEach(button => {
+      const row = button.closest<ClankerQueueRowElement>('.turn-queue-item'), entry = row.queueEntry;
       button.disabled = row.classList.contains('is-scheduled') ? scheduledSendBlocked(entry) : queuedTurnBlocked(entry);
     });
-    document.querySelectorAll('.queue-card .queue-take[data-reset-send]').forEach(button => {
+    document.querySelectorAll<HTMLButtonElement>('.queue-card .queue-take[data-reset-send]').forEach(button => {
       button.disabled = scheduledSendBlocked(schedulerTasks.find(task => task.id === button.dataset.resetSend));
     });
     refreshQueueHeading();
@@ -3727,13 +3735,14 @@
     tickQueueCountdown();
   }
   // Persistence guarantee: pull the eye from the composer to the pill, confirm the disk write.
+  let pulseQueueSavedTimer: ReturnType<typeof setTimeout> | null = null;
   function pulseQueueSaved() {
     if (!queueBtn.classList.contains('has-scheduled')) { pulseOnShow = true; return; } // the queue broadcast lands right after taskScheduled
     queueBtn.classList.remove('is-saved');
     void queueBtn.offsetWidth; // restart the animation
     queueBtn.classList.add('is-saved');
-    clearTimeout(pulseQueueSaved.timer);
-    pulseQueueSaved.timer = setTimeout(() => queueBtn.classList.remove('is-saved'), 1000);
+    clearTimeout(pulseQueueSavedTimer);
+    pulseQueueSavedTimer = setTimeout(() => queueBtn.classList.remove('is-saved'), 1000);
   }
   function beginEdit(card, task) {
     const promptEl = card.querySelector('.queue-prompt');
@@ -3904,14 +3913,14 @@
       else {
         shareView.busy = false;
         shareModal.body.querySelector('.share-status').textContent = message.text;
-        shareModal.body.querySelectorAll('button[data-share-busy], input').forEach(control => { control.disabled = false; });
+        shareModal.body.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button[data-share-busy], input').forEach(control => { control.disabled = false; });
       }
       return;
     }
     if (['saved', 'copied', 'linkCopied', 'forked', 'cancelled'].includes(message.state)) {
       if (message.state === 'cancelled') {
         if (shareView) shareView.busy = false;
-        shareModal.body.querySelectorAll('button[data-share-busy], input').forEach(control => { control.disabled = false; });
+        shareModal.body.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button[data-share-busy], input').forEach(control => { control.disabled = false; });
         return;
       }
       closeModal(shareModal.el);
@@ -3959,7 +3968,7 @@
     const submit = (action, fields, busyText = '') => {
       if (view.busy) return;
       view.busy = true;
-      shareModal.body.querySelectorAll('button[data-share-busy], input').forEach(node => { node.disabled = true; });
+      shareModal.body.querySelectorAll<HTMLButtonElement | HTMLInputElement>('button[data-share-busy], input').forEach(node => { node.disabled = true; });
       status.textContent = busyText;
       sendChatShare(action, fields);
     };
@@ -4020,7 +4029,7 @@
     }
     if (imported) button('Fork into new chat', () => submit('fork', { token: view.token }), true, true);
     else {
-      button('Back', () => { view.state = 'select'; view.bundle = null; view.token = null; renderChatShare(); shareModal.body.querySelector('input, button')?.focus(); }, false, true);
+      button('Back', () => { view.state = 'select'; view.bundle = null; view.token = null; renderChatShare(); shareModal.body.querySelector<HTMLElement>('input, button')?.focus(); }, false, true);
       button('Copy Markdown', () => submit('copy', { token: view.token }), false, true);
       button('Save HTML…', () => submit('saveHtml', { token: view.token }), false, true);
       button('Save share…', () => submit('save', { token: view.token }), false, true);
@@ -4052,7 +4061,7 @@
     if (target) target.focus();
     else showToast(emptyMessage);
   }
-  const shortcuts = [
+  const shortcuts: Array<[string, string, () => void]> = [
     ['C', 'Focus composer', () => promptInput.focus()],
     ['T', 'Focus transcript', () => transcriptEl.focus({ preventScroll: true })],
     ['J', 'Focus project list', () => focusChatArea(projectList, railEntries, 'Open the sidebar to focus projects.')],
@@ -4125,13 +4134,13 @@
     }
     return logViewerPromise;
   }
-  function openLogs(level) {
+  function openLogs(level?: string) {
     openModal(logsModal);
     if (logViewer) { logViewer.show(level); return; }
     void ensureLogViewer().then((lv) => { if (lv && !logsModal.el.hidden) lv.show(level); });
   }
-  let enabledSidebarControls = new Set(window.SIDEBAR_ENABLED || []);
-  function setSidebarPin(id, enabled, before) {
+  let enabledSidebarControls = new Set<string>(window.SIDEBAR_ENABLED || []);
+  function setSidebarPin(id: string, enabled: boolean, before?: any) {
     const next = [...enabledSidebarControls].filter(key => key !== id);
     if (enabled) {
       const index = next.indexOf(before);
@@ -4155,7 +4164,7 @@
       const button = rail.querySelector(item.target);
       return button ? [{ ...item, button }] : [];
     });
-    const byId = new Map(controls.map(item => [item.id, item]));
+    const byId = new Map<string, any>(controls.map(item => [item.id, item]));
     const more = document.createElement('button');
     more.type = 'button';
     more.className = 'round-btn rail-more';
@@ -4204,7 +4213,7 @@
       menu.style.top = above ? 'auto' : `${beside ? Math.max(8, Math.min(rect.top, innerHeight - menu.offsetHeight - 8)) : below}px`;
       menu.style.bottom = above ? `${innerHeight - rect.top + 5}px` : 'auto';
     }
-    function renderMenu(focusId, part) {
+    function renderMenu(focusId?: string, part?: string) {
       const pinned = [...enabledSidebarControls].map(id => byId.get(id)).filter(item => items.includes(item));
       const group = (title, entries, pinnedGroup) => {
         const section = document.createElement('section');
@@ -4252,7 +4261,7 @@
       hint.textContent = 'Hold and drag to pin or reorder. Alt + ↑/↓ reorders pinned actions.';
       menu.replaceChildren(group('Pinned', pinned, true), group('More actions', items.filter(item => !pinned.includes(item)), false), hint);
       positionMenu();
-      if (focusId) menu.querySelector(`[data-rail-action="${focusId}"] .${part || 'rail-menu-action'}`)?.focus({ preventScroll: true });
+      if (focusId) menu.querySelector<HTMLElement>(`[data-rail-action="${focusId}"] .${part || 'rail-menu-action'}`)?.focus({ preventScroll: true });
     }
     let drag = null, suppressClick = false;
     function finishDrag(event, drop = false) {
@@ -4264,8 +4273,8 @@
       actions.classList.remove('is-drop-ready');
       if (active && drop) {
         const target = document.elementFromPoint(event.clientX, event.clientY);
-        const before = target?.closest('[data-rail-action]')?.dataset.railAction;
-        const pinnedArea = target?.closest('[data-rail-pinned]')?.dataset.railPinned;
+        const before = target?.closest<HTMLElement>('[data-rail-action]')?.dataset.railAction;
+        const pinnedArea = target?.closest<HTMLElement>('[data-rail-pinned]')?.dataset.railPinned;
         if (before !== id) {
           if (target?.closest('.launcher-actions') || pinnedArea === 'true') {
             const beforeId = enabledSidebarControls.has(before) ? before : undefined;
@@ -4286,14 +4295,14 @@
       more.setAttribute('aria-expanded', String(open));
       if (open) {
         positionMenu();
-        if (keyboardOpen) menu.querySelector('.rail-menu-action:not([aria-disabled="true"])')?.focus({ preventScroll: true });
+        if (keyboardOpen) menu.querySelector<HTMLElement>('.rail-menu-action:not([aria-disabled="true"])')?.focus({ preventScroll: true });
       } else if (drag) {
         finishDrag({ pointerId: drag.pointerId });
       }
     });
     window.addEventListener('resize', () => { if (menu.matches(':popover-open')) positionMenu(); });
     menu.addEventListener('pointerdown', event => {
-      const row = event.target.closest('.rail-menu-row');
+      const row = (event.target as Element | null)?.closest<HTMLElement>('.rail-menu-row');
       if (!row || event.button !== 0 || drag) return;
       drag = { id: row.dataset.railAction, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
       drag.timer = setTimeout(() => {
@@ -4309,7 +4318,7 @@
     window.addEventListener('pointerup', event => finishDrag(event, true));
     window.addEventListener('pointercancel', event => finishDrag(event));
     menu.addEventListener('keydown', event => {
-      const id = event.target.closest('[data-rail-action]')?.dataset.railAction;
+      const id = (event.target as Element | null)?.closest<HTMLElement>('[data-rail-action]')?.dataset.railAction;
       if (!enabledSidebarControls.has(id) || !event.altKey || !['ArrowUp', 'ArrowDown'].includes(event.key)) return;
       const order = [...enabledSidebarControls].filter(key => items.includes(byId.get(key)));
       const index = order.indexOf(id);
@@ -4337,7 +4346,7 @@
       showContext();
       if (menu.matches(':popover-open')) {
         const focused = document.activeElement;
-        renderMenu(focused.closest('[data-rail-action]')?.dataset.railAction, focused.className);
+        renderMenu(focused.closest<HTMLElement>('[data-rail-action]')?.dataset.railAction, focused.className);
       }
     } };
   }
@@ -4404,23 +4413,24 @@
       return loading;
     };
 
-    return new Proxy({}, {
+    return new Proxy({} as ClankerSettingsApi, {
       get(_target, prop) {
         if (prop === 'ensureMounted') return mountSync;
         if (prop === 'whenReady') return ensureAsync;
         if (prop === 'isMounted') return () => Boolean(instance);
         if (instance) return instance[prop];
-        if (noopWhenUnmounted.has(prop)) return () => {};
-        if (eagerMount.has(prop)) {
-          return (...args) => {
+        const key = String(prop);
+        if (noopWhenUnmounted.has(key)) return () => {};
+        if (eagerMount.has(key)) {
+          return (...args: any[]) => {
             const api = mountSync();
-            if (api) return typeof api[prop] === 'function' ? api[prop](...args) : undefined;
-            recordPending(prop, args);
+            if (api) return typeof api[key] === 'function' ? api[key](...args) : undefined;
+            recordPending(key, args);
             void ensureAsync();
             return undefined;
           };
         }
-        return (...args) => recordPending(prop, args);
+        return (...args: any[]) => recordPending(key, args);
       },
     });
   }
@@ -4442,13 +4452,13 @@
   const contextualRail = mountContextualRail();
   applySidebarControls([...enabledSidebarControls]);
   window.CLANKER_OPEN_SETTINGS = (tab = 'look', selector = '') => {
-    document.querySelector('.image-lightbox .image-lightbox-close')?.click();
+    document.querySelector<HTMLElement>('.image-lightbox .image-lightbox-close')?.click();
     if (settingsModal.el.hidden) openModal(settingsModal);
     vscode.postMessage({ type: 'requestFleet' });
     chatSettings.showTab(tab);
     if (selector) {
       const revealRow = () => {
-        const row = settingsModal.body.querySelector(selector)?.closest('.cs-row');
+        const row = settingsModal.body.querySelector(selector)?.closest<HTMLElement>('.cs-row');
         if (row) {
           row.scrollIntoView({ block: 'center', behavior: REDUCED_MOTION.matches ? 'instant' : 'smooth' });
           row.classList.remove('cs-search-target');
@@ -4803,13 +4813,13 @@
   // A standing switch, not a one-shot, and it lives in the model menu (renderModelMenu): while on, every turn of every
   // model also tells the agent to run the project's checks (the aiChatPanel.verifyCommand setting, or its own test
   // script) after it changes files, and fix what fails. The agent's own shell tool does the running; this only asks.
-  let autoVerify = Boolean(vscode.getState()?.autoVerify);
+  let autoVerify = Boolean(vscode.getState<ClankerWebviewState>()?.autoVerify);
   let modelPromptIds = new Set(); // models that carry a prompt of the user's own (Settings > Models); the menu marks them
   let verifyCommand = ''; // the pinned check (aiChatPanel.verifyCommand), told by the host; empty: the agent finds the project's own
   // The switch in the menu says what will run (the host knows the setting); /verify <command> sets it without opening Settings.
-  function setAutoVerify(on) {
+  function setAutoVerify(on: boolean) {
     autoVerify = on;
-    try { vscode.setState({ ...(vscode.getState() || {}), autoVerify }); } catch {}
+    try { vscode.setState({ ...(vscode.getState<ClankerWebviewState>() || {}), autoVerify }); } catch {}
     renderVerify();
     if (on) vscode.postMessage({ type: 'verifyInfo' });
   }
@@ -4817,7 +4827,7 @@
 
   // Routing is one picker choice. The host retains its mode API for Settings and Visor.
   let routingMode = 'manual';
-  let routingConnected = { cloudflare: false, groq: false };
+  let routingConnected: { cloudflare: boolean; groq: boolean; local?: boolean; localDecision?: boolean } = { cloudflare: false, groq: false };
 
   // ---------- P16-J: inline schedule toggle ----------
   // One input, not two: the composer's clock button arms "schedule instead
@@ -4952,13 +4962,13 @@
         if (MODES.includes(next)) preferred = next;
         instance?.setPreferred(next);
       },
-      short(now) { return instance ? instance.short(now) : ''; },
+      short(now?: number) { return instance ? instance.short(now) : ''; },
       describe() {
         if (instance) return instance.describe();
         if (mode === 'reset') return resetKey === '7d' ? 'when its weekly limit resets' : '';
         return '';
       },
-      resolve(now) { return instance ? instance.resolve(now) : null; },
+      resolve(now?: number) { return instance ? instance.resolve(now) : null; },
       clear() {
         if (instance) { instance.clear(); return; }
         mode = null;
@@ -5018,7 +5028,7 @@
   // 'auto' has no quota of its own to wait for; scheduling needs a real model.
   // The picked provider; on Auto, whoever answered last in this chat (a "continue" must reach the same agent).
   function lastReplyAgent() {
-    const agent = turnRoutedAgent || [...transcriptEl.querySelectorAll('.msg-assistant[data-agent], [data-agent]')].pop()?.dataset.agent;
+    const agent = turnRoutedAgent || [...transcriptEl.querySelectorAll<HTMLElement>('.msg-assistant[data-agent], [data-agent]')].pop()?.dataset.agent;
     return AGENT_IDS.includes(agent) ? agent : null;
   }
   function scheduleModel() { return activeAgent === 'auto' ? lastReplyAgent() || 'claude' : activeAgent; }
@@ -5044,7 +5054,7 @@
   // without pressing the clock each time. Out of usage: the quota feed shows nothing left, or the
   // model just answered with a usage-limit message; a normal reply from it clears that again.
   // The clock still overrides (send anyway, or schedule while usage is left) until the model or chat changes.
-  const limitHitAgents = new Set();
+  const limitHitAgents = new Set<string>();
   let lastGeminiApi = null;
   let scheduleChoice = null; // the clock's own pick; null follows the model's usage
   function activeModelOption() { return activeAgent === 'auto' ? null : optionFor(activeModelId); }
@@ -5136,7 +5146,7 @@
   scheduleBud.addEventListener('mouseleave', () => { scheduleBudTimer = setTimeout(hideScheduleBud, 3500); });
   scheduleBud.addEventListener('click', hideScheduleBud);
 
-  function showToast(text, { error } = {}) {
+  function showToast(text: string, { error }: { error?: boolean } = {}) {
     const toast = document.createElement('div');
     toast.className = `toast glass${error ? ' toast-error' : ''}`;
     toast.textContent = text;
@@ -5194,7 +5204,7 @@
     canvas.width = width;
     canvas.height = height;
     canvas.getContext('2d').drawImage(img, 0, 0, width, height);
-    return await new Promise((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error('Could not encode image')), 'image/png'));
+    return await new Promise<Blob>((resolve, reject) => canvas.toBlob(b => b ? resolve(b) : reject(new Error('Could not encode image')), 'image/png'));
   }
 
   async function copyImageToClipboard(attachment, imageEl) {
@@ -5350,7 +5360,7 @@
       window.removeEventListener('scroll', onScroll, true);
       window.removeEventListener('blur', dismiss);
       menu.remove();
-      if (restore && returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+      if (restore && returnFocus?.isConnected) (returnFocus as HTMLElement).focus({ preventScroll: true });
     };
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown, true);
@@ -5408,23 +5418,23 @@
   function imageColorBar(host, image, src, svg, colors) {
     const { colorWheel, normalizeHex } = window.attachmentMarkup;
     const defaults = { fill: '#000000', background: '#ffffff' };
-    const controls = {};
+    const controls: Record<string, any> = {};
     let active = null, source = src, svgText = null, tintUrl = '', tintRun = 0, dismissedAt = -Infinity, disposed = false;
     const bar = document.createElement('div');
     bar.className = 'markup-pill glass image-color-bar';
     bar.setAttribute('role', 'group');
     bar.setAttribute('aria-label', 'Preview colors');
-    const syncExpanded = () => { for (const [key, c] of Object.entries(controls)) c.btn.setAttribute('aria-expanded', String(wheel.isOpen && key === active)); };
+    const syncExpanded = () => { for (const [key, c] of Object.entries<any>(controls)) c.btn.setAttribute('aria-expanded', String(wheel.isOpen && key === active)); };
     const wheel = colorWheel(host, {
       presets: PREVIEW_WHEEL_PRESETS,
       above: bar,
-      ignoreOutside: (target) => Object.values(controls).some(c => c.btn.contains(target)),
+      ignoreOutside: (target) => Object.values<any>(controls).some(c => c.btn.contains(target)),
       onPick: (hex) => set(active, hex),
       onToggle: syncExpanded,
       onDismiss: (event) => { dismissedAt = event.timeStamp; },
     });
     const reset = lightboxButton('markup-cancel', 'Reset preview colors', '', 'Reset');
-    reset.addEventListener('click', () => { wheel.close(); if (svg) colors.fill = null; colors.background = null; Object.keys(controls).forEach(paint); apply(); });
+    reset.addEventListener('click', () => { wheel.close(); if (svg) colors.fill = null; colors.background = null; Object.keys(controls).forEach((k) => paint(k)); apply(); });
     function revoke() { if (tintUrl) URL.revokeObjectURL(tintUrl); tintUrl = ''; }
     function apply() {
       image.style.background = colors.background || '';
@@ -5511,7 +5521,7 @@
     };
   }
   // Marks are drawn on the untouched original; the host keeps both files and tells the agents where the marks are.
-  function openMarkup(attachment, initialView) {
+  function openMarkup(attachment: ClankerAttachmentItem, initialView?: string) {
     if (!attachment?.path) return;
     if (!window.attachmentMarkup) {
       if (window.CLANKER_LAZY_ASSETS?.attachmentMarkup) void ensureRichMedia().then(() => { if (window.attachmentMarkup) openMarkup(attachment, initialView); });
@@ -5543,7 +5553,7 @@
   const pendingPdfReviews = new Map();
   function savePreviewReview(file, revision, review) {
     const requestId = crypto.randomUUID();
-    return new Promise((resolve, reject) => {
+    return new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => {
         pendingPdfReviews.delete(requestId);
         reject(new Error('Saving the reviewed PDF timed out.'));
@@ -5609,7 +5619,7 @@
     return `${target.tagName.toLowerCase()} ${index}, (${pct(event.clientX - rect.left, rect.width)}%, ${pct(event.clientY - rect.top, rect.height)}%) from top left`;
   }
 
-  function openLightbox(src, caption = '', pdf = false, attachment = null, onChipRenamed = null, extra = {}) {
+  function openLightbox(src: string, caption = '', pdf = false, attachment: ClankerAttachmentItem | null = null, onChipRenamed: any = null, extra: Record<string, any> = {}) {
     if (!richMediaReady() && window.CLANKER_LAZY_ASSETS?.attachmentMarkup) {
       void ensureRichMedia().then(() => openLightbox(src, caption, pdf, attachment, onChipRenamed, extra));
       return;
@@ -5633,7 +5643,8 @@
     closeBtn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
     let viewer = null, navigation = null, closed = false, clearPointComment = null, svgView = null, colorBar = null;
     const colors = { fill: null, background: null };
-    const refreshSvg = ({ detail }) => {
+    const refreshSvg: EventListener = (ev) => {
+      const { detail } = ev as CustomEvent;
       if (svgView?.path !== detail.path) return;
       Object.assign(svgView.attachment, detail);
       if (colorBar) colorBar.setSource(detail.uri);
@@ -5652,7 +5663,7 @@
       colorBar?.dispose();
       box.classList.remove('is-open');
       document.removeEventListener('keydown', onKey, true);
-      if (restoreFocus) previousFocus?.focus({ preventScroll: true });
+      if (restoreFocus) (previousFocus as HTMLElement | null)?.focus({ preventScroll: true });
       setTimeout(() => box.remove(), 220);
     };
 
@@ -5929,7 +5940,8 @@
       updateNavigation?.();
       const show = (reply) => {
         if (closed || currentVisit !== visit) return;
-        render(...gallery.preview(item, reply, close));
+        const previewArgs = gallery.preview(item, reply, close) as [any, any, any, any, any, any];
+        render(...previewArgs);
       };
       if (item.kind === 'chat' && item.file && isWatchedPreviewExt(item.ext)) {
         show({ loading: true });
@@ -5952,7 +5964,7 @@
       if (event.key === 'Escape') {
         event.preventDefault();
         event.stopPropagation();
-        const cancel = box.querySelector('.preview-note-cancel');
+        const cancel = box.querySelector<HTMLElement>('.preview-note-cancel');
         if (colorBar?.closeWheel()) return;
         if (cancel) cancel.click();
         else close();
@@ -5961,20 +5973,20 @@
         : (event.key === 'ArrowRight' && !event.shiftKey) || event.key === '>' ? 1 : 0;
       if (navigable && step
         && !event.altKey && !event.metaKey && !event.ctrlKey
-        && !event.target.closest?.('input, select, textarea, audio, video, [contenteditable], [role="slider"]')) {
+        && !(event.target as Element | null)?.closest?.('input, select, textarea, audio, video, [contenteditable], [role="slider"]')) {
         event.preventDefault();
         event.stopPropagation();
         move(step);
       }
       if (event.key === 'Tab') {
-        const focusable = [...box.querySelectorAll('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), audio[controls], video[controls], [tabindex="0"]')]
+        const focusable = [...box.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), audio[controls], video[controls], [tabindex="0"]')]
           .filter((el) => el.getClientRects().length);
         const first = focusable[0], last = focusable.at(-1);
         if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
         else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
       }
     };
-    closeBtn.addEventListener('click', close);
+    closeBtn.addEventListener('click', () => close());
     box.addEventListener('click', (event) => {
       // A click that only dismissed the colour wheel leaves the preview open.
       if ((event.target === box || event.target === frame || event.target === toolbar || event.target === label) && !colorBar?.dismissedJustNow(event)) close();
@@ -5997,7 +6009,7 @@
       items, index: items.findIndex(item => item.chip === chip), preview: (item, _reply, close) => item.chip._previewAttachment(close),
     } });
   }
-  function renderAttachments(dropId) {
+  function renderAttachments(dropId?: string) {
     attachmentStrip.replaceChildren(...attachments.map((attachment) => attachmentChip(attachment, () => {
       if (attachment.pending) {
         const pending = pendingAttachments.get(attachment.requestId);
@@ -6043,8 +6055,8 @@
   const isPngAttachment = (attachment, src = '') => attachment?.mime === 'image/png' || /\.png$/i.test(attachment?.name || '') || /\.png$/i.test(attachment?.path || '') || /^data:image\/png\b/i.test(src);
 
   // A composer chip (with remove) or, without onRemove, a sent bubble's read-only pill.
-  function attachmentChip(attachment, onRemove, { passive = false } = {}) {
-    const chip = document.createElement('div'); chip.className = 'attachment-chip';
+  function attachmentChip(attachment: ClankerAttachmentItem, onRemove?: ((ev?: any) => void) | null, { passive = false } = {}) {
+    const chip: ClankerAttachmentChipElement = document.createElement('div'); chip.className = 'attachment-chip';
     const isPdf = !passive && Boolean(attachment.uri && (attachment.mime === 'application/pdf' || /\.pdf$/i.test(attachment.name)));
     const isSvg = isSvgAttachment(attachment);
     const docKind = attachmentDocKind(attachment);
@@ -6229,7 +6241,7 @@
     const preview = { requestId, path: `pending:${requestId}`, name: file.name || 'image.png', mime: file.type, size: file.size, uri: URL.createObjectURL(file), pending: true };
     let resolve;
     const done = new Promise(finish => { resolve = finish; });
-    const pending = { chatId, preview, done, finish(ok) { clearTimeout(pending.timer); pendingAttachments.delete(requestId); resolve(ok); } };
+    const pending: { chatId: any; preview: any; done: Promise<any>; timer?: ReturnType<typeof setTimeout>; finish: (ok: any) => void } = { chatId, preview, done, finish(ok) { clearTimeout(pending.timer); pendingAttachments.delete(requestId); resolve(ok); } };
     pending.timer = setTimeout(() => attachmentFinished(requestId, null, 'Attaching timed out. Please paste the image again.'), 60000);
     pendingAttachments.set(requestId, pending);
     if (waitingToSend && waitingToSend.chatId === chatId) waitingToSend.pending.push(done);
@@ -6237,7 +6249,7 @@
     renderAttachments(); // paint and start the dock animation before decoding or resizing
     const fallbackOrFail = (msg) => {
       if (fallbackUri) {
-        if (pendingAttachments.has(requestId)) void requestUriDrop('attachUris', [fallbackUri], chatId).then(ok => attachmentFinished(requestId, null, '', ok));
+        if (pendingAttachments.has(requestId)) void requestUriDrop('attachUris', [fallbackUri], chatId).then(ok => attachmentFinished(requestId, null, '', Boolean(ok)));
         return;
       }
       attachmentFinished(requestId, null, msg);
@@ -6254,7 +6266,7 @@
       reader.readAsDataURL(image);
     }).catch(() => fallbackOrFail('Could not prepare the attachment. Please paste it again.'));
   }
-  function attachmentFinished(requestId, attachment, error, ok = Boolean(attachment)) {
+  function attachmentFinished(requestId: string, attachment: ClankerAttachmentItem | null, error?: any, ok = Boolean(attachment)) {
     const pending = pendingAttachments.get(requestId);
     if (!pending) { if (attachment) vscode.postMessage({ type: 'removeAttachment', path: attachment.path }); return; }
     const files = pending.chatId === currentChatId ? attachments : chatDrafts.get(pending.chatId)?.files;
@@ -6393,7 +6405,7 @@
     const sel = Number.isFinite(onlyNum) && onlyNum > 0
       ? `.sent-mention[data-ref-num="${onlyNum}"]`
       : '.sent-mention[data-ref-num]';
-    for (const chip of document.querySelectorAll(sel)) {
+    for (const chip of document.querySelectorAll<HTMLElement>(sel)) {
       const num = Number(chip.dataset.refNum);
       const ref = githubRefByNumber.get(num);
       if (!ref) continue;
@@ -6761,7 +6773,7 @@
     }
     const file = activeEditorFile;
     const busy = Boolean(attachingSuggestedUri && attachingSuggestedUri === file.uri);
-    const existing = suggestedFileStrip.firstElementChild;
+    const existing = suggestedFileStrip.firstElementChild as HTMLButtonElement | null;
     if (existing && existing.dataset.uri === file.uri && existing.dataset.rel === (file.relPath || '')) {
       existing.disabled = busy;
       existing.setAttribute('aria-busy', busy ? 'true' : 'false');
@@ -6826,7 +6838,7 @@
     movingTimers.set(menu, setTimeout(() => menu.classList.remove('is-moving'), 450));
     menu.classList.toggle('is-open', open);
   }
-  function placeIslandMenu(menu, centerX, width, { align, composerRect = null } = {}) {
+  function placeIslandMenu(menu: HTMLElement, centerX: number, width?: number, { align, composerRect = null }: { align?: string; composerRect?: DOMRect | null } = {}) {
     const stage = menu.parentElement;
     const composerNode = composerEl || document.querySelector('.composer');
     const composer = composerRect || composerNode.getBoundingClientRect();
@@ -7270,7 +7282,7 @@
     }
 
     // People (@person contact registry)
-    const people = (contactsCache || [])
+    const people: Array<{ kind: string; token: string; label: any; sub: string; icon: string; meta: any; onPick?: () => void }> = (contactsCache || [])
       .filter((c) => !low || String(c.handle || '').toLowerCase().includes(low) || String(c.name || '').toLowerCase().includes(low))
       .slice(0, 4)
       .map((c) => ({
@@ -7357,7 +7369,7 @@
     if (mentionIndex > 0) mentionMenu.querySelector('.mention-item.is-active')?.scrollIntoView({ block: 'nearest' });
   }
 
-  function insertTypedEntity(entry, replaceQuery, dropId) {
+  function insertTypedEntity(entry: any, replaceQuery?: any, dropId?: string) {
     if (!entry?.token) return;
     const caret = promptInput.selectionStart;
     const trigger = replaceQuery ? mentionAtCaret() : null;
@@ -7630,7 +7642,7 @@
     refreshScheduleDefault(); // on if this model is out of usage; the placeholder names it
     renderPermission();
     if (islandMenuOpen(slashMenu)) updateSlashMenu();
-    try { vscode.setState({ ...(vscode.getState() || {}), modelId: option.id }); } catch {}
+    try { vscode.setState({ ...(vscode.getState<ClankerWebviewState>() || {}), modelId: option.id }); } catch {}
     // Picking a model only retargets the next message; it never reveals the
     // real terminal (that's the dedicated Terminal button).
     if (notifyExtension) {
@@ -7715,7 +7727,7 @@
     renderRouting();
   }
   function renderRouting() {
-    for (const row of modelMenu.querySelectorAll('.model-option')) {
+    for (const row of modelMenu.querySelectorAll<HTMLElement>('.model-option')) {
       row.setAttribute('aria-selected', String(row.dataset.modelId === activeModelId));
       if (row.dataset.modelId === 'auto') {
         row.querySelector('.model-option-hint').textContent = 'Picks a model for each task';
@@ -7767,7 +7779,7 @@
     placeModelMenu();
     setIslandMenuOpen(modelMenu, true);
     modelPickerBtn.setAttribute('aria-expanded', 'true');
-    (modelMenu.querySelector('.model-option[aria-selected="true"]') || modelMenu.querySelector('.model-option'))?.focus({ preventScroll: true });
+    (modelMenu.querySelector<HTMLElement>('.model-option[aria-selected="true"]') || modelMenu.querySelector<HTMLElement>('.model-option'))?.focus({ preventScroll: true });
   }
   function closeModelMenu({ refocus = false } = {}) {
     if (!menuOpen()) return;
@@ -7804,7 +7816,7 @@
   function syncAutoSkillChips(skills = plusCatalog.skills) {
     if (!Array.isArray(skills) || !skills.length) return;
     const byName = new Map(skills.map((s) => [s.name, s]));
-    for (const chip of transcriptEl.querySelectorAll('.skill-chip.is-auto[data-skill]')) {
+    for (const chip of transcriptEl.querySelectorAll<HTMLElement>('.skill-chip.is-auto[data-skill]')) {
       const info = byName.get(chip.dataset.skill);
       if (info && typeof info.autoMatch === 'boolean') {
         setAutoSkillChipExcluded(chip, !info.autoMatch);
@@ -7928,7 +7940,7 @@
   promptInput.addEventListener('focus', () => {
     if (!plusCatalogLoaded) vscode.postMessage({ type: 'requestSkills' });
   }, { once: true });
-  promptInput.addEventListener('input', event => { if (!event.isComposing) consumeSkillShortcut(); });
+  promptInput.addEventListener('input', event => { if (!(event as InputEvent).isComposing) consumeSkillShortcut(); });
 
   // The + menu is the directory of everything the composer can do: its controls, the attach and CLI actions, and every skill.
   // Each row runs its item; the pin on its right puts the item in the bar or takes it out, and the menu stays open.
@@ -7942,9 +7954,9 @@
     { id: 'sketch', label: 'Sketch', sub: () => 'Draw a sketch', icon: PLUS_ICONS.sketch, run: openSketch },
     { id: 'addMcp', label: 'Add MCP server…', icon: PLUS_ICONS.mcp, run: () => vscode.postMessage({ type: 'addMcpServerFlow' }) },
     { id: 'extensions', label: 'Plugins & MCPs…', icon: PLUS_ICONS.plugin, run: () => vscode.postMessage({ type: 'manageCliExtensions' }),
-      sub: () => { const ext = plusCatalog.extensions || {}; return (ext.mcps?.length || ext.plugins?.length) ? `${ext.mcps?.length || 0} MCP · ${ext.plugins?.length || 0} plugins` : ''; } },
+      sub: () => { const ext: { mcps?: any[]; plugins?: any[] } = plusCatalog.extensions || {}; return (ext.mcps?.length || ext.plugins?.length) ? `${ext.mcps?.length || 0} MCP · ${ext.plugins?.length || 0} plugins` : ''; } },
     { id: 'worktree', label: 'Git worktree…', icon: PLUS_ICONS.branch, run: () => vscode.postMessage({ type: 'worktreeMenu' }) },
-    { id: 'parallelSplit', label: 'Parallel split / Routine…', icon: PLUS_ICONS.branch, run: () => routineUI?.openSplitPopover(plusBtn, promptInput.value.trim() ? [promptInput.value.trim()] : []) },
+    { id: 'parallelSplit', label: 'Parallel split / Routine…', icon: PLUS_ICONS.branch, run: () => routineUI?.openSplitPopover(attachBtn, promptInput.value.trim() ? [promptInput.value.trim()] : []) },
     { id: 'manageSkills', label: 'Manage skills & icons…', icon: PLUS_ICONS.sliders, run: openSkillSettings, sub: () => (plusCatalog.skills?.length ? String(plusCatalog.skills.length) : '') },
   ];
   // A skill without an icon of its own is drawn as its abbreviation: the first letters of its first two words.
@@ -8000,7 +8012,7 @@
       }
       return head;
     };
-    const makeRow = ({ pin, icon, label, sub = '', title = '', disabled = false, localOnly = false, data = {}, onPick }) => {
+    const makeRow = ({ pin, icon, label, sub = '', title = '', disabled = false, localOnly = false, data = {}, onPick }: { pin?: string; icon: any; label: string; sub?: string; title?: string; disabled?: boolean; localOnly?: boolean; data?: Record<string, string>; onPick: () => void }) => {
       const row = document.createElement('div');
       row.className = 'plus-row';
       row.setAttribute('role', 'presentation');
@@ -8046,8 +8058,8 @@
       data: { plusControl: item.id }, onPick: item.run,
     }));
     for (const row of controls) {
-      const agent = row.firstChild.dataset.plusControl === 'model' && modelPickerBtn.dataset.agent;
-      if (agent) row.querySelector('.plus-option-icon').dataset.agent = agent;
+      const agent = (row.firstElementChild as HTMLElement)?.dataset.plusControl === 'model' && modelPickerBtn.dataset.agent;
+      if (agent) row.querySelector<HTMLElement>('.plus-option-icon').dataset.agent = agent;
     }
     const actions = PLUS_ACTIONS.map((item) => makeRow({ pin: item.id, icon: pinKind(item.id) ? kindTile(pinKind(item.id), item.icon) : item.icon, label: item.label, sub: item.sub?.() || '', data: { plusAction: item.id }, onPick: item.run }));
     actions.splice(1, 0,
@@ -8108,7 +8120,7 @@
     const item = atlasItems().find(([key]) => key === id);
     if (!item) return;
     const report = text => vscode.postMessage({ type: 'atlasFeedback', text });
-    const control = [...composerControls(), ...PLUS_ACTIONS].find(c => c.id === id);
+    const control: any = [...composerControls(), ...PLUS_ACTIONS].find(c => c.id === id);
     if (control?.disabled?.()) return report(control.title?.() || `${item[1]} is unavailable in this chat.`);
     report(item[1] + ' · ' + item[2]);
     if (control) return control.run();
@@ -8124,7 +8136,7 @@
     }
     promptInput.focus();
     if (id === 'preview' || id === 'quote') {
-      const target = id === 'preview' ? document.querySelector('.attachment-strip .attachment-chip') : [...document.querySelectorAll('.msg-actions button[title="Answer this message"]')].at(-1);
+      const target = id === 'preview' ? document.querySelector<HTMLElement>('.attachment-strip .attachment-chip') : [...document.querySelectorAll<HTMLElement>('.msg-actions button[title="Answer this message"]')].at(-1);
       if (target) target.click();
       else report(id === 'preview' ? 'Attach a file to preview or mark up.' : 'Select message text or an editor selection to quote.');
       return;
@@ -8138,8 +8150,8 @@
     promptInput.dispatchEvent(new Event('input'));
   }
 
-  function pinToggle(id, label) {
-    const pin = document.createElement('button');
+  function pinToggle(id: string, label: string) {
+    const pin: ClankerPinButtonElement = document.createElement('button');
     pin.type = 'button';
     pin.className = 'plus-pin';
     pin.dataset.pin = id;
@@ -8162,10 +8174,10 @@
   plusMenu.addEventListener('keydown', (event) => {
     const active = document.activeElement;
     if (event.key === 'ArrowRight' && active?.classList.contains('plus-option')) {
-      const pin = active.parentElement.querySelector('.plus-pin');
+      const pin = active.parentElement.querySelector<HTMLElement>('.plus-pin');
       if (pin) { event.preventDefault(); pin.focus(); }
     } else if (active?.classList.contains('plus-pin')) {
-      const row = active.parentElement.querySelector('.plus-option');
+      const row = active.parentElement.querySelector<HTMLElement>('.plus-option');
       if (event.key === 'ArrowLeft') { event.preventDefault(); row.focus(); } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') row.focus();
     }
   });
@@ -8176,7 +8188,7 @@
     setIslandMenuOpen(plusMenu, true);
     attachBtn.setAttribute('aria-expanded', 'true');
     vscode.postMessage({ type: 'requestSkills' });
-    plusMenu.querySelector('.model-option')?.focus({ preventScroll: true });
+    plusMenu.querySelector<HTMLElement>('.model-option')?.focus({ preventScroll: true });
   }
   function closePlusMenu({ refocus = false } = {}) {
     if (!plusMenuOpen()) return;
@@ -8196,9 +8208,10 @@
   menuKeys(plusMenu, closePlusMenu);
 
   document.addEventListener('pointerdown', (event) => {
-    if (menuOpen() && !modelMenu.contains(event.target) && !modelPickerBtn.contains(event.target)) closeModelMenu();
-    if (islandMenuOpen(permMenu) && !permMenu.contains(event.target) && !permBtn.contains(event.target)) closePermMenu();
-    if (plusMenuOpen() && !plusMenu.contains(event.target) && !attachBtn.contains(event.target)) closePlusMenu();
+    const t = event.target as Node | null;
+    if (menuOpen() && !modelMenu.contains(t) && !modelPickerBtn.contains(t)) closeModelMenu();
+    if (islandMenuOpen(permMenu) && !permMenu.contains(t) && !permBtn.contains(t)) closePermMenu();
+    if (plusMenuOpen() && !plusMenu.contains(t) && !attachBtn.contains(t)) closePlusMenu();
   });
   window.addEventListener('resize', () => { closeModelMenu(); closePermMenu(); closePlusMenu(); });
 
@@ -8272,7 +8285,7 @@
     const scope = modelOverride() ? 'this model only' : 'all models';
     permBtn.title = `Permissions: ${entry.label} (${scope}). ${entry.hint} Click to change.`;
     permBtn.setAttribute('aria-label', `Permissions: ${entry.label}. Change`);
-    for (const row of permMenu.querySelectorAll('.model-option')) row.setAttribute('aria-selected', String(row.dataset.mode === mode));
+    for (const row of permMenu.querySelectorAll<HTMLElement>('.model-option')) row.setAttribute('aria-selected', String(row.dataset.mode === mode));
   }
   function renderPermMenu() {
     const head = document.createElement('div');
@@ -8311,7 +8324,7 @@
     placeIslandMenu(permMenu, rect.left + rect.width / 2, Math.min(300, window.innerWidth - 20));
     setIslandMenuOpen(permMenu, true);
     permBtn.setAttribute('aria-expanded', 'true');
-    (permMenu.querySelector('.model-option[aria-selected="true"]') || permMenu.querySelector('.model-option'))?.focus({ preventScroll: true });
+    (permMenu.querySelector<HTMLElement>('.model-option[aria-selected="true"]') || permMenu.querySelector<HTMLElement>('.model-option'))?.focus({ preventScroll: true });
   }
   function closePermMenu({ refocus = false } = {}) {
     if (!islandMenuOpen(permMenu)) return;
@@ -8322,7 +8335,7 @@
   permBtn.addEventListener('click', () => (islandMenuOpen(permMenu) ? closePermMenu() : openPermMenu()));
   menuKeys(permMenu, closePermMenu);
   /** The host's state: the general mode and/or the per-model overrides; a missing part keeps what it was. */
-  function receivePermission({ mode, models } = {}) {
+  function receivePermission({ mode, models }: { mode?: string; models?: Record<string, any> } = {}) {
     if (validPermission(mode)) generalPermission = mode;
     if (models && typeof models === 'object') modelPermissions = models;
     renderPermission();
@@ -8330,7 +8343,7 @@
   renderPermission();
   vscode.postMessage({ type: 'requestPermission' });
 
-  const savedModel = (() => { try { return vscode.getState()?.modelId; } catch { return null; } })();
+  const savedModel = (() => { try { return vscode.getState<ClankerWebviewState>()?.modelId; } catch { return null; } })();
   selectModel(optionFor(savedModel) ? savedModel : 'auto', { notifyExtension: Boolean(optionFor(savedModel)) && savedModel !== 'auto' });
   if (savedModel && !optionFor(savedModel)) pendingModelId = savedModel;
 
@@ -8347,8 +8360,8 @@
   // The composer is one squircle at every width: the text spans the full width on top, the buttons run along the bottom
   // (the attach, model, agents and permission chips on the left; clock, dictate and the one send/stop slot on the right).
   // There is no pill state any more, so only the textarea's height follows what is typed.
-  const composerEl = document.querySelector('.composer');
-  const composerActions = composerEl.querySelector('.composer-actions');
+  const composerEl = document.querySelector<HTMLElement>('.composer');
+  const composerActions = composerEl.querySelector<HTMLElement>('.composer-actions');
   const typingAssist = window.mountTypingAssist?.({
     input: promptInput, composer: composerEl, post: message => vscode.postMessage(message),
     chat: () => currentChatId,
@@ -8361,7 +8374,7 @@
   });
   vscode.postMessage({ type: 'requestTypingPrefs' });
   let savedDraft = null;
-  function saveDraft(userInput = false, dropId) {
+  function saveDraft(userInput = false, dropId?: string) {
     if (!currentChatId) return;
     const text = editingQueue
       ? withSkillLines(formatQuotedPrompt(composerDraft?.quotes, composerDraft?.text || ''), composerDraft?.skills || [])
@@ -8376,7 +8389,7 @@
   // While dictation runs under existing text, the composer reserves one extra "live row" below it (two lines of the future text)
   // for the meter and then the ghost lines; the written text above stays on screen. See openVoiceRow.
   const VOICE_ROW = 40; // px, matches --voice-row in style.css
-  const promptScrollHost = promptInput.closest('.composer-input-scroll') || promptInput;
+  const promptScrollHost = (promptInput.closest<HTMLElement>('.composer-input-scroll') || promptInput) as HTMLElement;
   let voiceRowOpen = false;
   let lastComposerTextLen = 0;
   let lastComposerHeightPx = 0;
@@ -8428,7 +8441,7 @@
     if (syncAssist) typingAssist?.sync?.();
   }
   let composerShapeFrame = 0;
-  function autoGrow(event) {
+  function autoGrow(event?: any) {
     if (event?.type === 'input') {
       vscode.postMessage({ type: 'composerActivity' });
       saveDraft(!editingQueue, event?.detail?.dropId);
@@ -8531,7 +8544,7 @@
   }
   /** Pinned skills show whether they are attached to this draft, and refresh their icon when the catalogue arrives. */
   function syncSkillPins() {
-    for (const btn of composerBar.querySelectorAll('.composer-skill')) {
+    for (const btn of composerBar.querySelectorAll<HTMLElement>('.composer-skill')) {
       const name = btn.dataset.pin.slice(6);
       const on = selectedSkills.includes(name);
       const pressed = String(on);
@@ -8542,13 +8555,13 @@
     }
   }
   // Every item has one place in the DOM: its strip, in pin order; unpinned controls wait at the end of the left strip.
-  const pinElement = (id) => BAR_CONTROLS[id] || [...composerBar.querySelectorAll('.composer-pin')].find((el) => el.dataset.pin === id);
+  const pinElement = (id) => BAR_CONTROLS[id] || [...composerBar.querySelectorAll<HTMLElement>('.composer-pin')].find((el) => el.dataset.pin === id);
   // Once the skill catalogue is loaded, deleted or unknown skill pins stay off the bar instead of leaving ghost monograms.
   const isAvailablePin = (id) => !id.startsWith('skill:') || !plusCatalogLoaded || plusCatalog.skills.some((skill) => skill.name === id.slice(6));
   function applyComposerLayout({ deferFit = false } = {}) {
     const { pins, pinsRight } = composerLayout;
     const all = [...pins, ...pinsRight];
-    for (const el of composerBar.querySelectorAll('.composer-pin')) if (!all.includes(el.dataset.pin) || !isAvailablePin(el.dataset.pin)) el.remove();
+    for (const el of composerBar.querySelectorAll<HTMLElement>('.composer-pin')) if (!all.includes(el.dataset.pin) || !isAvailablePin(el.dataset.pin)) el.remove();
     const put = (strip, id) => {
       if (!isAvailablePin(id)) return;
       let el = pinElement(id);
@@ -8566,7 +8579,7 @@
     composerEl.classList.toggle('show-skill-names', composerLayout.showSkillNames);
     composerEl.classList.toggle('has-end-pins', pinsRight.some(isAvailablePin));
     syncSkillPins();
-    for (const pin of plusMenu.querySelectorAll('.plus-pin')) pin.syncPin?.();
+    for (const pin of plusMenu.querySelectorAll<ClankerPinButtonElement>('.plus-pin')) pin.syncPin?.();
     if (deferFit) scheduleFitComposerBar();
     else fitComposerBar();
   }
@@ -8606,7 +8619,7 @@
     composerLayout = { ...composerLayout, pins: next.slice(0, gap), pinsRight: next.slice(gap + 1) };
     const focused = document.activeElement;
     applyComposerLayout();
-    if (focused?.isConnected && focused !== document.activeElement) focused.focus({ preventScroll: true });
+    if (focused?.isConnected && focused !== document.activeElement) (focused as HTMLElement).focus({ preventScroll: true });
     if (REDUCED_MOTION.matches) return;
     for (const [el, left] of before) {
       const dx = left - el.getBoundingClientRect().left;
@@ -8790,12 +8803,12 @@
     editingQueue = null;
   }
   let namedDraft = null;
-  function draftQueueTitle(fullText, existing) {
+  function draftQueueTitle(fullText: string, existing?: any) {
     if (namedDraft?.composerText === composedPromptText() && namedDraft.chatId === currentChatId) return namedDraft.title;
     return existing?.text === fullText ? existing.promptTitle : undefined;
   }
 
-  function saveQueueEdit(finish = false, { submit = false, dropId } = {}) {
+  function saveQueueEdit(finish = false, { submit = false, dropId }: { submit?: boolean; dropId?: string } = {}) {
     if (!editingQueue) return;
     if (dropId) (editingQueue.dropIds ||= []).push(dropId);
     if (attachments.some(file => file.pending)) return;
@@ -8947,14 +8960,14 @@
     return el;
   }
   const pendingEl = createPendingIndicator();
-  const pendingToolIcon = pendingEl.querySelector('.pending-tool-icon');
-  const pendingLabel = pendingEl.querySelector('.pending-label');
-  const pendingLive = pendingEl.querySelector('.pending-live');
-  const pendingDetail = pendingEl.querySelector('.pending-detail');
-  const pendingTime = pendingEl.querySelector('.pending-time');
-  const pendingTotalTime = pendingEl.querySelector('.pending-total-time');
-  const pendingTokens = pendingEl.querySelector('.pending-tokens');
-  const pendingProgress = pendingEl.querySelector('.pending-progress');
+  const pendingToolIcon = pendingEl.querySelector<HTMLElement>('.pending-tool-icon');
+  const pendingLabel = pendingEl.querySelector<HTMLElement>('.pending-label');
+  const pendingLive = pendingEl.querySelector<HTMLElement>('.pending-live');
+  const pendingDetail = pendingEl.querySelector<HTMLElement>('.pending-detail');
+  const pendingTime = pendingEl.querySelector<HTMLElement>('.pending-time');
+  const pendingTotalTime = pendingEl.querySelector<HTMLElement>('.pending-total-time');
+  const pendingTokens = pendingEl.querySelector<HTMLElement>('.pending-tokens');
+  const pendingProgress = pendingEl.querySelector<HTMLElement>('.pending-progress');
   let pendingHoverTool = null;
   let pendingEnteredTurn = null;
   let pendingEnterTimer = 0;
@@ -8965,7 +8978,8 @@
     if (!pendingEl.isConnected || typeof pendingEl.getAnimations !== 'function') return;
     let hasPending = false;
     for (const anim of pendingEl.getAnimations({ subtree: true })) {
-      if (anim.animationName?.startsWith('pending-') && anim.animationName !== 'pending-in' && anim.animationName !== 'pending-label-swap') {
+      const cssAnim = anim as CSSAnimation;
+      if (cssAnim.animationName?.startsWith('pending-') && cssAnim.animationName !== 'pending-in' && cssAnim.animationName !== 'pending-label-swap') {
         if (anim.startTime !== 0) anim.startTime = 0;
         if (anim.pending) hasPending = true;
       }
@@ -8987,7 +9001,7 @@
   pendingEl.addEventListener('animationend', (event) => {
     if (event.animationName === 'pending-in') pendingEl.classList.remove('is-entering');
   });
-  const startWaits = { turn: {}, scheduler: {} };
+  const startWaits: { turn: { state?: any; timer?: ReturnType<typeof setTimeout> | null }; scheduler: { state?: any; timer?: ReturnType<typeof setTimeout> | null } } = { turn: {}, scheduler: {} };
   const startWait = () => startWaits.turn.state || startWaits.scheduler.state;
   // Monetary comparisons live in Settings, including the current chat's estimate.
   function renderChatCost(usd) {
@@ -8998,8 +9012,8 @@
     const now = Date.now();
     const preparing = startWait();
     const host = !preparing && pendingEl.isConnected ? turnHost() : null;
-    let activeTool = null;
-    for (const card of document.querySelectorAll('.tool-card.is-running[data-started-at]')) {
+    let activeTool: HTMLElement | null = null;
+    for (const card of document.querySelectorAll<HTMLElement>('.tool-card.is-running[data-started-at]')) {
       const elapsed = now - Number(card.dataset.startedAt);
       const text = elapsed >= 1000 ? formatDuration(elapsed) : '';
       const time = card.querySelector('.tool-time');
@@ -9228,15 +9242,15 @@
       if (bodyText) body.replaceChildren(buildMessageBody(bodyText));
     } else if (text.trim()) {
       // Single cheap text node on restore so Ctrl+F highlights matches immediately with zero Markdown parse cost until opened.
-      fold._rawThought = text;
-      if (truncated > 0) fold._truncatedLength = truncated;
+      (fold as ClankerThoughtFoldElement)._rawThought = text;
+      if (truncated > 0) (fold as ClankerThoughtFoldElement)._truncatedLength = truncated;
       if (bodyText) body.append(document.createTextNode(bodyText));
     }
     fold.append(summary, body);
     // An open untitled thought has no header row of its own: its text sits beside the icon, so clicking the text folds it.
     body.addEventListener('click', (event) => {
       if (!fold.open || event.defaultPrevented || event.button !== 0) return;
-      if (event.target.closest('a, button, .code-block, input, textarea')) return;
+      if ((event.target as Element | null)?.closest('a, button, .code-block, input, textarea')) return;
       if (String(window.getSelection?.() || '').trim()) return;
       summary.click();
     });
@@ -9292,10 +9306,10 @@
     openThought = thought;
     syncPending();
   }
-  function collapseTodoCard(card, { immediate = false, onDone } = {}) {
+  function collapseTodoCard(card: HTMLDetailsElement, { immediate = false, onDone }: { immediate?: boolean; onDone?: () => void } = {}) {
     if (!card) return;
     if (openTodo === card) openTodo = null;
-    const body = card.querySelector('.tool-body');
+    const body = card.querySelector<HTMLElement>('.tool-body');
     if (!card.open || card.classList.contains('is-closing')) { syncPending(); onDone?.(); return; }
     if (immediate || REDUCED_MOTION.matches || !card.isConnected || !body) {
       card.open = false;
@@ -9355,7 +9369,7 @@
     setTimeout(() => { if (fold.classList.contains('is-closing')) done(); }, 420);
   }
   function resetThought() { foldThought({ immediate: true }); openTodo = null; }
-  function syncPending(mutations) {
+  function syncPending(mutations?: any) {
     if (!busy && !startWait() && !pendingEl.isConnected) return;
     const host = turnHost();
     if (Array.isArray(mutations) && !mutations.some((m) => m.target === host || m.target === transcriptEl)) return;
@@ -9433,7 +9447,7 @@
     vscode.postMessage({ type: 'send', chatId: currentChatId, clientTurnId: turn.id, modelId: turn.modelId, text: turn.text, promptTitle: turn.promptTitle, attachments: turn.attachments, mentions: turn.mentions || [], shareIntent: turn.shareIntent || null, submit: true, steer, retry: Boolean(turn.retry), verify: Boolean(turn.verify), pipeline: Boolean(turn.pipeline), planMode: Boolean(turn.planMode) });
   }
 
-  function appendInterruptedPill(reason) {
+  function appendInterruptedPill(reason?: any) {
     foldSteps();
     appendNotice(reason === 'recovered_incomplete' ? 'Recovered output · No completed reply was recorded'
       : reason === 'host_shutdown' ? 'Interrupted by IDE restart · Saved output restored'
@@ -9447,7 +9461,7 @@
     awaitingInterruptAck = true;
     if (isCompacting) { finishCompactDivider('interrupted'); isCompacting = false; }
     for (const [id, card] of pendingCards) { if (card.dataset.deferred === 'true') continue; settleCard(card, 'Turn stopped', 'denied'); pendingCards.delete(id); }
-    document.querySelectorAll('.tool-card.is-running').forEach((card) => {
+    document.querySelectorAll<HTMLElement>('.tool-card.is-running').forEach((card) => {
       finishToolCard(card, { output: rawToolOutput(card) });
       card.classList.add('is-cancelled');
     });
@@ -9635,14 +9649,14 @@
         if (bar.classList.contains('is-empty')) bar.classList.remove('is-empty');
         const countEl = bar.querySelector('.turn-queue-search-count');
         if (countEl && countEl.textContent !== '') countEl.textContent = '';
-        const prevBtn = bar.querySelector('[data-qfind="prev"]');
-        const nextBtn = bar.querySelector('[data-qfind="next"]');
+        const prevBtn = bar.querySelector<HTMLButtonElement>('[data-qfind="prev"]');
+        const nextBtn = bar.querySelector<HTMLButtonElement>('[data-qfind="next"]');
         if (prevBtn && !prevBtn.disabled) prevBtn.disabled = true;
         if (nextBtn && !nextBtn.disabled) nextBtn.disabled = true;
       }
       return;
     }
-    const rows = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')];
+    const rows = [...queueStrip.querySelectorAll<ClankerQueueRowElement>('.turn-queue-item:not(.turn-queue-skeleton)')];
     const matches = [];
     for (const row of rows) {
       const hit = query ? queueEntrySearchMatch(row.queueEntry, row.classList.contains('is-scheduled'), query) : null;
@@ -9698,8 +9712,8 @@
     const bar = queueStrip.querySelector('.turn-queue-search');
     if (bar) {
       const countEl = bar.querySelector('.turn-queue-search-count');
-      const prevBtn = bar.querySelector('[data-qfind="prev"]');
-      const nextBtn = bar.querySelector('[data-qfind="next"]');
+      const prevBtn = bar.querySelector<HTMLButtonElement>('[data-qfind="prev"]');
+      const nextBtn = bar.querySelector<HTMLButtonElement>('[data-qfind="next"]');
       const isEmpty = Boolean(query) && !matches.length;
       if (bar.classList.contains('is-empty') !== isEmpty) bar.classList.toggle('is-empty', isEmpty);
       const nextCount = !query ? '' : matches.length ? `${currentIndex + 1} of ${matches.length}` : '0 matches';
@@ -9714,7 +9728,7 @@
   }
   function stepQueueSearch(delta) {
     if (!queueSearchOpen || !queueSearchQuery.trim()) return;
-    const matches = [...queueStrip.querySelectorAll('.turn-queue-item.is-search-match')];
+    const matches = [...queueStrip.querySelectorAll<HTMLElement>('.turn-queue-item.is-search-match')];
     if (!matches.length) return;
     const idx = matches.findIndex((row) => row.dataset.queueKey === queueSearchCurrentKey);
     const next = matches[(idx + delta + matches.length) % matches.length];
@@ -9738,9 +9752,9 @@
       queueSearchCurrentKey = '';
     }
     const head = queueStrip.querySelector('.turn-queue-head');
-    const searchBtn = head?.querySelector('.queue-search-btn');
-    const bar = head?.querySelector('.turn-queue-search');
-    const input = bar?.querySelector('.turn-queue-search-input');
+    const searchBtn = head?.querySelector<HTMLButtonElement>('.queue-search-btn');
+    const bar = head?.querySelector<HTMLElement>('.turn-queue-search');
+    const input = bar?.querySelector<HTMLInputElement>('.turn-queue-search-input');
     if (searchBtn) {
       searchBtn.setAttribute('aria-expanded', String(next));
       searchBtn.hidden = next; // the pill takes the button's place
@@ -9754,7 +9768,7 @@
     renderQueueSearchHighlights({ scrollCurrent: next && Boolean(queueSearchQuery.trim()) });
     updateQueueMaxHeight();
   }
-  const queueAction = (type, details = {}) => {
+  const queueAction = (type: string, details: Record<string, any> = {}) => {
     const chatId = details.chatId || currentChatId;
     if ((type === 'editQueuedTurn' || type === 'queueTurn') && details.turn?.id) {
       details = { ...details, turn: { ...details.turn, clientEditId: crypto.randomUUID() } };
@@ -9775,7 +9789,7 @@
     const idsOf = (keys, kind) => keys.filter((key) => key.startsWith(`${kind}:`)).map((key) => key.slice(kind.length + 1));
     const turnIds = idsOf(order, 'turn'), taskIds = idsOf(order, 'scheduled');
     if (turnIds.length > 1 && turnIds.join() !== idsOf(before, 'turn').join()) {
-      const rank = new Map(turnIds.map((id, i) => [id, i]));
+      const rank = new Map<string, number>(turnIds.map((id, i) => [id, i]));
       turnQueue = turnQueue.slice().sort((a, b) => (rank.get(a.id) ?? 1e9) - (rank.get(b.id) ?? 1e9));
       queueAction('reorderQueuedTurns', { ids: turnIds });
     }
@@ -9835,7 +9849,7 @@
       return;
     }
     event.preventDefault();
-    const rows = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')];
+    const rows = [...queueStrip.querySelectorAll<ClankerQueueRowElement>('.turn-queue-item:not(.turn-queue-skeleton)')];
     const from = rows.indexOf(row);
     if (from < 0) return;
     const keyOf = (r) => r.dataset.queueKey;
@@ -10029,12 +10043,12 @@
       renderTurnQueue();
       queueStrip.scrollTop = scrollAfter;
       const pickedKeys = new Set(group.map(keyOf));
-      for (const settled of queueStrip.querySelectorAll('.turn-queue-item')) {
+      for (const settled of queueStrip.querySelectorAll<HTMLElement>('.turn-queue-item')) {
         settled.style.transition = 'none';
         if (pickedKeys.has(keyOf(settled))) settled.style.transform = `translateY(${letGoAt - settled.offsetTop}px)`;
       }
       queueStrip.getBoundingClientRect();
-      for (const settled of queueStrip.querySelectorAll('.turn-queue-item')) { settled.style.transition = ''; settled.style.transform = ''; }
+      for (const settled of queueStrip.querySelectorAll<HTMLElement>('.turn-queue-item')) { settled.style.transition = ''; settled.style.transform = ''; }
       setTimeout(() => queueStrip.classList.remove('is-sorting'), 420);
     };
     grip.addEventListener('pointermove', move);
@@ -10046,7 +10060,7 @@
   // The up / down arrows beside a row's number: the same reorder as dragging, one step at a time. The row slides to its new slot
   // (a FLIP, like a dropped drag), and the arrow keeps keyboard focus even though its row is re-inserted.
   function moveQueueRow(row, delta, focusSelector = '.turn-queue-text') {
-    const rows = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')];
+    const rows = [...queueStrip.querySelectorAll<ClankerQueueRowElement>('.turn-queue-item:not(.turn-queue-skeleton)')];
     const before = rows.map((r) => r.dataset.queueKey);
     const from = before.indexOf(row.dataset.queueKey), to = from + delta;
     if (from < 0 || to < 0 || to >= rows.length) return;
@@ -10055,7 +10069,7 @@
     order.splice(to, 0, ...order.splice(from, 1));
     applyQueueOrder(order, before);
     renderTurnQueue();
-    const moved = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')];
+    const moved = [...queueStrip.querySelectorAll<HTMLElement>('.turn-queue-item:not(.turn-queue-skeleton)')];
     if (!REDUCED_MOTION.matches) {
       queueStrip.classList.add('is-sorting');
       for (const r of moved) {
@@ -10068,7 +10082,7 @@
       setTimeout(() => queueStrip.classList.remove('is-sorting'), 420);
     }
     const settled = moved.find((r) => r.dataset.queueKey === row.dataset.queueKey);
-    settled?.querySelector(focusSelector)?.focus();
+    settled?.querySelector<HTMLElement>(focusSelector)?.focus();
   }
   // Undo stack for deleted queued/scheduled prompts so Ctrl+Z restores the prompt to its exact previous slot.
   const deletedQueueStack = [];
@@ -10076,7 +10090,7 @@
   function deleteQueueRow(row, scheduled) {
     const entry = row?.queueEntry;
     if (!entry) return;
-    const rows = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')];
+    const rows = [...queueStrip.querySelectorAll<ClankerQueueRowElement>('.turn-queue-item:not(.turn-queue-skeleton)')];
     const combinedOrder = rows.map((r) => r.dataset.queueKey).filter(Boolean);
     if (scheduled) {
       deletedQueueStack.push({ kind: 'scheduled', chatId: currentChatId, task: structuredClone(entry), combinedOrder });
@@ -10180,7 +10194,7 @@
   }, true);
 
   // ---------- Queue multi-select, Combine Preview modal & Auto "Group similar" ----------
-  const selectedQueueKeys = new Set();
+  const selectedQueueKeys = new Set<string>();
   let lastSelectedQueueKey = null;
 
   function clientCombineCheck(ids) {
@@ -10222,7 +10236,7 @@
     ]);
     for (const key of selectedQueueKeys) if (!liveKeys.has(key)) selectedQueueKeys.delete(key);
     if (!liveKeys.has(lastSelectedQueueKey)) lastSelectedQueueKey = null;
-    for (const row of queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')) {
+    for (const row of queueStrip.querySelectorAll<HTMLElement>('.turn-queue-item:not(.turn-queue-skeleton)')) {
       const sel = selectedQueueKeys.has(row.dataset.queueKey);
       if (row.classList.contains('is-selected') !== sel) row.classList.toggle('is-selected', sel);
       if (sel) {
@@ -10231,15 +10245,15 @@
         row.removeAttribute('aria-selected');
       }
     }
-    const bar = queueStrip.querySelector('.turn-queue-select-bar');
+    const bar = queueStrip.querySelector<HTMLElement>('.turn-queue-select-bar');
     if (bar) {
       const count = selectedQueueKeys.size;
       const hideBar = count < 2;
       if (bar.hidden !== hideBar) bar.hidden = hideBar;
       if (!hideBar) {
         const ids = selectedQueuedIds();
-        const combineBtn = bar.querySelector('.qc-combine-btn');
-        const moveBtn = bar.querySelector('.qc-move-selection-btn');
+        const combineBtn = bar.querySelector<HTMLButtonElement>('.qc-combine-btn');
+        const moveBtn = bar.querySelector<HTMLButtonElement>('.qc-move-selection-btn');
         const combineAvailable = ids.length === count;
         combineBtn.hidden = !combineAvailable;
         const check = combineAvailable ? clientCombineCheck(ids) : null;
@@ -10267,7 +10281,7 @@
   function handleQueueModifierClick(event, row) {
     const key = row.dataset.queueKey;
     if (!key || row.queueEntry?.editing) return;
-    const selectableRows = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')].filter(item => !item.queueEntry?.editing);
+    const selectableRows = [...queueStrip.querySelectorAll<ClankerQueueRowElement>('.turn-queue-item:not(.turn-queue-skeleton)')].filter(item => !item.queueEntry?.editing);
     if (event.shiftKey) {
       const clickedIdx = selectableRows.indexOf(row);
       const anchorIdx = lastSelectedQueueKey ? selectableRows.findIndex((r) => r.dataset.queueKey === lastSelectedQueueKey) : clickedIdx;
@@ -10292,9 +10306,9 @@
   // Rows a model change covers: the whole selection when this row is part of it, otherwise just this row. Queued and
   // scheduled prompts alike, as { kind, id, modelId }.
   function queuedTurnsFor(row) {
-    const live = new Map([
-      ...turnQueue.filter((t) => !t.editing).map((t) => [`turn:${t.id}`, { kind: 'turn', id: t.id, modelId: t.modelId }]),
-      ...scheduledHere().filter((t) => !t.editing).map((t) => [`scheduled:${t.id}`, { kind: 'scheduled', id: t.id, modelId: t.modelId || t.model }]),
+    const live = new Map<string, { kind: string; id: string; modelId: any }>([
+      ...turnQueue.filter((t) => !t.editing).map((t): [string, any] => [`turn:${t.id}`, { kind: 'turn', id: t.id, modelId: t.modelId }]),
+      ...scheduledHere().filter((t) => !t.editing).map((t): [string, any] => [`scheduled:${t.id}`, { kind: 'scheduled', id: t.id, modelId: t.modelId || t.model }]),
     ]);
     const group = selectedQueueKeys.has(row.dataset.queueKey) && selectedQueueKeys.size >= 2 ? [...selectedQueueKeys].map((key) => live.get(key)).filter(Boolean) : [];
     return group.length >= 2 ? group : [live.get(row.dataset.queueKey)].filter(Boolean);
@@ -10341,7 +10355,7 @@
     const cycle = { '24h': 'h23', '12h': 'h12' }[prefs.timeFormat || '24h'];
     const fmtClock = (date) => date.toLocaleTimeString(prefs.locale, { hour: '2-digit', minute: '2-digit', ...(cycle ? { hourCycle: cycle } : {}) });
     const startOfDay = (d) => new Date(new Date(d).setHours(0, 0, 0, 0));
-    const dayOffset = (d, now = new Date()) => Math.round((startOfDay(d) - startOfDay(now)) / 864e5);
+    const dayOffset = (d: Date, now = new Date()) => Math.round((startOfDay(d).getTime() - startOfDay(now).getTime()) / 864e5);
     const dayName = (d) => {
       const off = dayOffset(d);
       return off === 0 ? 'Today' : off === 1 ? 'Tomorrow' : d.toLocaleDateString(prefs.locale, { weekday: 'short', day: 'numeric', month: 'short' });
@@ -10400,7 +10414,7 @@
     foot.className = 'qsp-foot';
     menu.append(tabs, body, foot);
 
-    const applySchedule = ({ dispatchTrigger, dispatchTime, resetWindow, label }) => {
+    const applySchedule = ({ dispatchTrigger, dispatchTime, resetWindow, label }: { dispatchTrigger: string; dispatchTime?: string; resetWindow?: string; label?: string }) => {
       closeImageMenu?.();
       vscode.postMessage({ type: 'scheduleMode', mode });
       if (scheduled) {
@@ -10632,7 +10646,7 @@
       document.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('blur', dismiss);
       menu.remove();
-      if (restore && returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+      if (restore && returnFocus?.isConnected) (returnFocus as HTMLElement).focus({ preventScroll: true });
     };
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('keydown', onKeyDown, true);
@@ -10676,7 +10690,7 @@
     renderTurnQueue();
   }
   function moveSelectedToTop() {
-    const rows = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')];
+    const rows = [...queueStrip.querySelectorAll<ClankerQueueRowElement>('.turn-queue-item:not(.turn-queue-skeleton)')];
     const before = rows.map((r) => r.dataset.queueKey);
     const picked = before.filter(key => selectedQueueKeys.has(key));
     if (!picked.length) return;
@@ -10686,7 +10700,7 @@
     renderTurnQueue();
     if (REDUCED_MOTION.matches) return;
     queueStrip.classList.add('is-sorting');
-    const moved = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')];
+    const moved = [...queueStrip.querySelectorAll<HTMLElement>('.turn-queue-item:not(.turn-queue-skeleton)')];
     for (const r of moved) {
       r.classList.remove('is-entering');
       const delta = (tops.get(r.dataset.queueKey) ?? r.offsetTop) - r.offsetTop;
@@ -10700,7 +10714,7 @@
   function deleteSelectedQueueRows() {
     const ids = selectedQueuedIds();
     if (!ids.length || ids.length !== selectedQueueKeys.size) return;
-    const rows = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')];
+    const rows = [...queueStrip.querySelectorAll<ClankerQueueRowElement>('.turn-queue-item:not(.turn-queue-skeleton)')];
     const combinedOrder = rows.map((r) => r.dataset.queueKey).filter(Boolean);
     const items = [];
     for (const id of ids) {
@@ -10731,7 +10745,7 @@
   // while keeping selection alive for context menus, the queue model picker, and the combine modal.
   document.addEventListener('pointerdown', (event) => {
     if (!selectedQueueKeys.size) return;
-    const target = event.target instanceof Element ? event.target : event.target?.parentElement;
+    const target = event.target instanceof Element ? event.target : (event.target as Node | null)?.parentElement;
     if (!target) return;
     if (queueStrip.contains(target)) return;
     if (target.closest('.image-context-menu, .qc-modal')) return;
@@ -10938,7 +10952,7 @@
       cb.addEventListener('change', () => {
         group.included = cb.checked;
         renderQueueCompressModal();
-        body.querySelector(`[data-group-index="${groupIndex}"] .qc-check input`)?.focus({ preventScroll: true });
+        body.querySelector<HTMLElement>(`[data-group-index="${groupIndex}"] .qc-check input`)?.focus({ preventScroll: true });
       });
       checkLabel.append(cb);
 
@@ -11259,15 +11273,15 @@
       content.append(buildMessageBody(body));
       // Keep linked labels and code readable without exposing workspace or external actions from a tooltip.
       for (const link of content.querySelectorAll('a, [role="link"]')) link.replaceWith(...link.childNodes);
-      for (const file of content.querySelectorAll('button.file-badge')) {
+      for (const file of content.querySelectorAll<HTMLElement>('button.file-badge')) {
         const code = document.createElement('code');
         code.textContent = file.dataset.path + (file.dataset.line ? `:${file.dataset.line}` : '');
         file.replaceWith(code);
       }
-      for (const mention of content.querySelectorAll('button.sent-mention')) {
+      for (const mention of content.querySelectorAll<HTMLButtonElement>('button.sent-mention')) {
         const span = document.createElement('span');
         span.className = mention.className.replace(/\bis-clickable\b/g, '').trim();
-        for (const [k, v] of Object.entries(mention.dataset)) span.dataset[k] = v;
+        for (const [k, v] of Object.entries<string>(mention.dataset)) span.dataset[k] = v;
         if (mention.title) span.title = mention.title;
         span.append(...mention.childNodes);
         mention.replaceWith(span);
@@ -11405,7 +11419,7 @@
         event.preventDefault();
         event.stopPropagation();
         closeQueuePreview();
-        const rows = [...queueStrip.querySelectorAll('.turn-queue-item:not(.turn-queue-skeleton)')];
+        const rows = [...queueStrip.querySelectorAll<ClankerQueueRowElement>('.turn-queue-item:not(.turn-queue-skeleton)')];
         const idx = rows.indexOf(row);
         const pausedBefore = row.queueEntry.pauseBefore === true;
         const menuItems = [];
@@ -11643,8 +11657,8 @@
       queueStrip.style.setProperty('--queue-max-h', `${queueUserHeight}px`);
       return;
     }
-    const rows = queueStrip.querySelectorAll('.turn-queue-item');
-    const head = queueStrip.querySelector('.turn-queue-head');
+    const rows = queueStrip.querySelectorAll<HTMLElement>('.turn-queue-item');
+    const head = queueStrip.querySelector<HTMLElement>('.turn-queue-head');
     if (rows.length <= QUEUE_VISIBLE_LIMIT || !head) {
       queueStrip.style.removeProperty('--queue-max-h');
       return;
@@ -11738,7 +11752,7 @@
   function renderTurnQueue() {
     if (queueStrip.dataset.chatId === (currentChatId || '') && queueStrip.querySelector('.is-dragging')) return;
     const before = stripHeight();
-    const ghost = before > 0 && !REDUCED_MOTION.matches ? queueStrip.cloneNode(true) : null;
+    const ghost = before > 0 && !REDUCED_MOTION.matches ? queueStrip.cloneNode(true) as HTMLElement : null;
     const chatBefore = queueStrip.dataset.chatId;
     renderTurnQueueNow();
     if (ghost && queueStrip.hidden && queueStrip.dataset.chatId === chatBefore) {
@@ -11840,7 +11854,7 @@
         <button class="turn-queue-btn is-icon turn-queue-search-nav" type="button" data-qfind="prev" title="Previous match (Shift+Enter)" aria-label="Previous match" disabled>${QUEUE_ICONS.up}</button>
         <button class="turn-queue-btn is-icon turn-queue-search-nav" type="button" data-qfind="next" title="Next match (Enter)" aria-label="Next match" disabled>${QUEUE_ICONS.down}</button>
         <button class="turn-queue-btn is-icon turn-queue-search-close" type="button" data-qfind="close" title="Close search (Esc)" aria-label="Close search">${QUEUE_ICONS.close}</button>`;
-      const searchInput = searchBar.querySelector('.turn-queue-search-input');
+      const searchInput = searchBar.querySelector<HTMLInputElement>('.turn-queue-search-input');
       searchInput.addEventListener('input', () => {
         queueSearchQuery = searchInput.value;
         queueSearchCurrentKey = '';
@@ -11864,7 +11878,7 @@
         }
       });
       searchBar.addEventListener('focusout', (event) => {
-        if (!queueSearchQuery && !searchBar.contains(event.relatedTarget)) setTimeout(() => { if (!queueSearchQuery && !searchBar.contains(document.activeElement)) setQueueSearchOpen(false, { focus: false }); }, 0);
+        if (!queueSearchQuery && !searchBar.contains(event.relatedTarget as Node | null)) setTimeout(() => { if (!queueSearchQuery && !searchBar.contains(document.activeElement)) setQueueSearchOpen(false, { focus: false }); }, 0);
       });
       searchBar.querySelector('[data-qfind="prev"]').addEventListener('click', () => stepQueueSearch(-1));
       searchBar.querySelector('[data-qfind="next"]').addEventListener('click', () => stepQueueSearch(1));
@@ -11888,13 +11902,13 @@
     }
     const title = head.querySelector(':scope > span'), label = turnQueueTitle();
     if (title.textContent !== label) title.textContent = label;
-    const compactBtn = head.querySelector('.queue-compact-btn');
-    const searchBtn = head.querySelector('.queue-search-btn');
-    const transport = head.querySelector('.queue-transport');
+    const compactBtn = head.querySelector<HTMLElement>('.queue-compact-btn');
+    const searchBtn = head.querySelector<HTMLElement>('.queue-search-btn');
+    const transport = head.querySelector<HTMLElement>('.queue-transport');
     const showTransport = queued.length > 0 || scheduled.length > 0;
     const lastGrouping = deletedQueueStack.findLast(item => item.kind === 'combineBatch' && item.chatId === currentChatId);
     const undoVisible = queuePaused && lastGrouping?.afterIds.length > 0 && lastGrouping.afterIds.every(id => queued.some(turn => turn.id === id));
-    const undoGroupingBtn = head.querySelector('.queue-group-undo');
+    const undoGroupingBtn = head.querySelector<HTMLElement>('.queue-group-undo');
     if (undoGroupingBtn && undoGroupingBtn.hidden !== !undoVisible) undoGroupingBtn.hidden = !undoVisible;
     const showCompact = !undoVisible && queued.filter(t => !t.editing).length >= 2;
     if (compactBtn && compactBtn.hidden !== !showCompact) compactBtn.hidden = !showCompact;
@@ -11908,7 +11922,7 @@
       transport.setAttribute('aria-label', queuePaused ? 'Resume queue' : 'Pause queue');
     }
     // Scheduled and queued prompts share a stable list, with distinct ID namespaces.
-    const existing = new Map([...queueStrip.querySelectorAll('.turn-queue-item')].map(row => [row.dataset.queueKey, row]));
+    const existing = new Map([...queueStrip.querySelectorAll<HTMLElement>('.turn-queue-item')].map(row => [row.dataset.queueKey, row]));
     const skeletons = loading > 0 ? Array.from({ length: loading }, (_, i) => [null, 'skel', i]) : [];
     // One list. Prompts the user never placed keep the default (scheduled first, then queued) after the ones they did.
     // Ranked by id alone: a scheduled prompt that comes due moves into the chat's queue under the same id and keeps its place.
@@ -12030,7 +12044,7 @@
     if (panelSlash) {
       const cmd = panelSlash[1].toLowerCase();
       const args = panelSlash[2] || '';
-      const msg = { type: `${cmd}Command`, args };
+      const msg: { type: string; args: string; modelId?: string } = { type: `${cmd}Command`, args };
       if (cmd === 'review') msg.modelId = pendingModelId || activeModelId;
       vscode.postMessage(msg);
       promptInput.value = '';
@@ -12134,11 +12148,11 @@
   stopBtn.addEventListener('click', () => { stopTurn(); promptInput.focus(); });
   scheduleBtn.addEventListener('click', renderComposerState);
   promptInput.addEventListener('input', renderComposerState);
-  promptInput.addEventListener('input', event => saveQueueEdit(false, { dropId: event.detail?.dropId }));
+  promptInput.addEventListener('input', event => saveQueueEdit(false, { dropId: (event as CustomEvent).detail?.dropId }));
 
   let lastEscAt = 0;
   function triggerCheckpointRewind() {
-    const groups = [...transcriptEl.querySelectorAll('[data-user-index]')];
+    const groups = [...transcriptEl.querySelectorAll<HTMLElement>('[data-user-index]')];
     const latest = groups.pop();
     if (!latest) return false;
     const index = Number(latest.dataset.userIndex);
@@ -12147,7 +12161,7 @@
     return true;
   }
   function backgroundActiveShell() {
-    const running = [...transcriptEl.querySelectorAll('.tool-card.tool-shell.is-running')].pop();
+    const running = [...transcriptEl.querySelectorAll<HTMLElement>('.tool-card.tool-shell.is-running')].pop();
     if (!running) return false;
     const info = toolInfo.get(running);
     if (!info?.command) return false;
@@ -12373,7 +12387,7 @@
     vscode.postMessage({ type: 'voiceDraftEdited', ...voiceEditSnapshot, requestId: ++voiceEditRequest });
   }
   function showVoiceCorrections(terms) {
-    const existing = new Map([...voiceDictionaryBud.children].map(row => [row.dataset.term, row]));
+    const existing = new Map([...voiceDictionaryBud.children].map(row => [(row as HTMLElement).dataset.term, row as HTMLElement]));
     // A row whose word is no longer suggested goes away unless it is already saving or showing an error.
     for (const [term, row] of existing) {
       if (terms.includes(term) || row.dataset.state !== 'pending') continue;
@@ -12713,13 +12727,14 @@
     if (voiceInserting) return;
     rememberVoiceCursor();
     if (!promptInput.value.trim()) voiceSource = '';
-    if (!before || !event.isTrusted || /^history/.test(event.inputType)) {
+    const inputType = (event as InputEvent).inputType || '';
+    if (!before || !event.isTrusted || /^history/.test(inputType)) {
       lastVoiceDraft = null;
       resetVoiceCorrections();
       return;
     }
     const value = promptInput.value;
-    const deleting = event.inputType.startsWith('delete');
+    const deleting = inputType.startsWith('delete');
     const start = deleting ? promptInput.selectionStart : before.start;
     const end = deleting ? start + before.value.length - value.length : before.end;
     const removed = before.value.slice(start, end);
@@ -12793,7 +12808,7 @@
     const metaOf = (entry) => `${entry.count} scheduled${Number.isFinite(entry.at) && entry.at > Date.now() ? ` · ${formatCountdown(entry.at - Date.now())}` : ''}`;
     if (schedPill.dataset.key !== key) {
       schedPill.dataset.key = key;
-      schedPill.style.setProperty('--rows', chats.length);
+      schedPill.style.setProperty('--rows', String(chats.length));
       schedPill.replaceChildren(...chats.map((entry) => {
         const session = historySessions.find((item) => item.id === entry.id);
         const agent = (session?.models || []).at(-1) || entry.agent;
@@ -12833,7 +12848,7 @@
   queueBtn.addEventListener('mouseenter', openSchedPill);
   queueBtn.addEventListener('mouseleave', () => closeSchedPill());
   queueBtn.addEventListener('focusin', () => { if (queueBtn.matches(':focus-visible, :has(:focus-visible)')) openSchedPill(); });
-  queueBtn.addEventListener('focusout', (event) => { if (!queueBtn.contains(event.relatedTarget)) closeSchedPill(); });
+  queueBtn.addEventListener('focusout', (event) => { if (!queueBtn.contains(event.relatedTarget as Node | null)) closeSchedPill(); });
   queueBtn.addEventListener('keydown', (event) => { if (event.key === 'Escape' && queueBtn.classList.contains('is-sched-open')) { event.stopPropagation(); closeSchedPill(true); queueBtn.focus(); } });
   queueBtn.addEventListener('click', () => {
     const chats = scheduledChats();
@@ -12868,7 +12883,7 @@
   let katexHydrating = null;
   function hydratePendingMath() {
     if (!window.katex) return;
-    for (const node of document.querySelectorAll('code.math-fallback[data-math-tex]')) {
+    for (const node of document.querySelectorAll<HTMLElement>('code.math-fallback[data-math-tex]')) {
       const tex = node.dataset.mathTex || '';
       const display = node.dataset.mathDisplay === '1';
       try {
@@ -13118,7 +13133,7 @@
 
   function refreshRenderedEditorFileIcons() {
     renderSuggestedFile?.();
-    const badges = document.querySelectorAll('.file-badge[data-path]');
+    const badges = document.querySelectorAll<ClankerPreviewElement>('.file-badge[data-path]');
     for (let i = 0; i < badges.length; i++) {
       const badge = badges[i];
       const p = badge.dataset.path || '';
@@ -13142,7 +13157,7 @@
         badge._iconKey = key;
       }
     }
-    const toolFiles = document.querySelectorAll('.tool-file[data-file-name]');
+    const toolFiles = document.querySelectorAll<ClankerPreviewElement>('.tool-file[data-file-name]');
     for (let i = 0; i < toolFiles.length; i++) {
       const el = toolFiles[i];
       const fname = el.dataset.fileName || '';
@@ -13224,7 +13239,7 @@
       : '';
     return `<figure class="chat-image-card is-loading${ext === 'svg' ? ' is-svg' : ''}" data-path="${escapeHtml(file)}" data-label="${escapeHtml(shown)}" data-ext="${escapeHtml(ext)}" data-explicit="${explicit ? '1' : '0'}" aria-busy="true"><div class="chat-image-head"><figcaption class="chat-image-caption" title="${escapeHtml(shown)}">${escapeHtml(shown)}</figcaption><div class="chat-image-actions">${markBtn}<button type="button" class="chat-image-download" title="Download" aria-label="Download ${escapeHtml(shown)}">${DOWNLOAD_ICON}</button><button type="button" class="chat-image-popout" title="Open in VS Code" aria-label="Open ${escapeHtml(shown)} in VS Code">${OPEN_ICON}</button></div></div><button type="button" class="chat-image-stage" aria-label="Preview ${escapeHtml(shown)}"><span class="chat-image-skeleton" aria-hidden="true">${IMAGE_SKEL_ICON}</span></button></figure>`;
   }
-  function fileBadge(ref, label, { explicit = false, bare = false } = {}) {
+  function fileBadge(ref: string, label?: string, { explicit = false, bare = false } = {}) {
     if (!ref || /^(https?|mailto|javascript|data):|^#/i.test(String(ref).trim())) return null;
     const hadScheme = /^file:\/\//i.test(String(ref).trim());
     const cleaned = stripFileUri(ref);
@@ -13380,7 +13395,7 @@
       }
     }
   }
-  function openChatImageMarkup(path, label, previewReply = null, initialView) {
+  function openChatImageMarkup(path: string, label: string, previewReply: any = null, initialView?: string) {
     if (!path) return;
     if (!window.attachmentMarkup) {
       if (window.CLANKER_LAZY_ASSETS?.attachmentMarkup) void ensureRichMedia().then(() => { if (window.attachmentMarkup) openChatImageMarkup(path, label, previewReply, initialView); });
@@ -13415,7 +13430,7 @@
   function chatAttachmentPreview(item, reply, close) {
     const { file, ext, label } = item;
     const attachment = { ...reply, path: reply?.path || file, name: reply?.name || baseName(file) };
-    const options = { openPath: attachment.path };
+    const options: Record<string, any> = { openPath: attachment.path };
     if (attachment.uri && reply.kind !== 'cad' && (reply.kind === 'image' || attachment.mime?.startsWith('image/') || CHAT_IMAGE_EXTS.has(ext))) {
       if (canMarkupChatImage(ext) && (window.attachmentMarkup || window.CLANKER_LAZY_ASSETS?.attachmentMarkup)) options.markup = view => openChatImageMarkup(file, label, reply, view);
       return [attachment.uri, label, false, attachment, null, options];
@@ -13525,12 +13540,13 @@
     });
   }
 
-  function openChatAttachmentGallery(card, reply) {
-    const { path: file, ext, label } = card.dataset;
+  function openChatAttachmentGallery(card: Element, reply?: any) {
+    const el = card as ClankerPreviewElement;
+    const { path: file, ext, label } = el.dataset;
     if (!file) return;
-    const originFallbacks = parseFallbackPaths(card.dataset.fallbackPaths);
-    const msg = card.closest('.msg');
-    const origin = { kind: 'chat', file, ext, label: label || card.querySelector('span')?.textContent?.trim() || baseName(file), reply: reply || card._preview, card, fallbackPaths: originFallbacks, msg };
+    const originFallbacks = parseFallbackPaths(el.dataset.fallbackPaths);
+    const msg = el.closest('.msg');
+    const origin = { kind: 'chat', file, ext, label: label || el.querySelector('span')?.textContent?.trim() || baseName(file), reply: reply || el._preview, card: el, fallbackPaths: originFallbacks, msg };
     openTranscriptGallery(origin);
   }
   // Chat media, file badges, and external links are handled uniformly via bindTranscriptInteractions().
@@ -13574,7 +13590,7 @@
   function renderInline(text, notes) {
     const slots = [];
     const raws = [];
-    const hold = (html, raw) => { raws[slots.length] = raw; return `\u0000${slots.push(html) - 1}\u0000`; };
+    const hold = (html: string, raw?: any) => { raws[slots.length] = raw; return `\u0000${slots.push(html) - 1}\u0000`; };
     // A link label like [`.env`](...) holds a code slot; the badge wants its plain text.
     const plain = (label) => label.replace(/\u0000(\d+)\u0000/g, (_, n) => raws[n] ?? '').replace(/^(\*{1,3}|_{1,3}|~~)(?=\S)([\s\S]*?\S)\1$/, '$2');
     let s = String(text).replaceAll('\u0000', '')
@@ -13870,13 +13886,13 @@
   let editorThemeName = null;
   let themeVersion = 0;
   const highlightCache = new Map();
-  const toolViews = new Set(); // tool output views holding Shiki colours, repainted when the theme changes
+  const toolViews = new Set<ClankerToolFrameElement>(); // tool output views holding Shiki colours, repainted when the theme changes
   const HIGHLIGHT_BUDGET = 2 * 1024 * 1024;
   let highlightBytes = 0;
   let highlighterLoading = null;
   let themeApplying = Promise.resolve();
-  const observedCode = new Set();
-  const pendingHighlightQueue = new Set();
+  const observedCode = new Set<Element>();
+  const pendingHighlightQueue = new Set<Element>();
   let highlightDrainFrame = 0;
   let coldHighlightTimer = 0;
   let coldHighlightIdle = 0;
@@ -13966,7 +13982,7 @@
     })().catch(() => { highlighterLoading = null; });
     return highlighterLoading;
   }
-  const FONT_STYLE = [[1, 'font-style:italic'], [2, 'font-weight:600'], [4, 'text-decoration:underline']];
+  const FONT_STYLE: Array<[number, string]> = [[1, 'font-style:italic'], [2, 'font-weight:600'], [4, 'text-decoration:underline']];
 
   // The coloured HTML for `code` (one string, lines joined by a newline), or null while Shiki or the theme isn't ready or the language is unknown.
   function highlightHtml(code, lang, complete) {
@@ -14184,8 +14200,8 @@
   const agentsModal = createModal('agentsModal', 'Agents');
   agentsModal.body.classList.add('agents-body');
   agentsModal.body.innerHTML = '<div class="agents-tabs" role="tablist" aria-label="Agents"></div><div class="agents-pane" role="tabpanel"></div>';
-  const agentTabs = agentsModal.body.querySelector('.agents-tabs');
-  const agentPane = agentsModal.body.querySelector('.agents-pane');
+  const agentTabs = agentsModal.body.querySelector<HTMLElement>('.agents-tabs');
+  const agentPane = agentsModal.body.querySelector<HTMLElement>('.agents-pane');
   // Floating Liquid Glass hover/focus tooltip for narrow icon-rail agent tabs (mounted outside .agents-tabs so scroll never clips it).
   const agentTabTip = document.createElement('div');
   agentTabTip.className = 'agents-tab-tip';
@@ -14241,7 +14257,7 @@
   agentTabs.addEventListener('scroll', hideAgentTabTip, { passive: true });
   agentTabs.addEventListener('pointerleave', hideAgentTabTip);
   window.addEventListener('resize', hideAgentTabTip, { passive: true });
-  agentsModal.el.addEventListener('click', (event) => { if (event.target === agentsModal.el || event.target.closest?.('.fs-modal-close')) hideAgentTabTip(); });
+  agentsModal.el.addEventListener('click', (event) => { if (event.target === agentsModal.el || (event.target as Element | null)?.closest?.('.fs-modal-close')) hideAgentTabTip(); });
   stepObserver.observe(agentPane, STEP_OBSERVE);
   // .step-strip clicks inside .agents-log are handled by the shared bindTranscriptInteractions(log) listener.
   const isLegacyBridgeResultDelta = (event) => event?.type === 'delta'
@@ -14543,7 +14559,7 @@
     agentsSaveTimer = setTimeout(() => {
       agentsSaveTimer = null;
       try {
-        const state = vscode.getState() || {};
+        const state: ClankerWebviewState = vscode.getState<ClankerWebviewState>() || {};
         const saved = { ...(state.agents || {}) };
         delete saved[currentChatId]; // re-added last, so it counts as the most recent
         saved[currentChatId] = [...subagents.values()].filter((agent) => !agent.isWorktreeLane).map((agent) => ({ ...agent, events: agent.events.slice(-AGENT_SAVED_EVENTS) }));
@@ -14556,7 +14572,7 @@
   // Whatever was still working when the window went away has ended with it.
   function restoreAgents() {
     let saved;
-    try { saved = vscode.getState()?.agents?.[currentChatId]; } catch {}
+    try { saved = vscode.getState<ClankerWebviewState>()?.agents?.[currentChatId]; } catch {}
     for (const agent of saved || []) {
       const events = [];
       const restored = { ...agent, events, eventBytes: 0, status: agentWorking(agent) ? 'ended' : agent.status };
@@ -14608,7 +14624,7 @@
     const createdMs = Date.parse(run.createdAt || '') || Date.now();
     const updatedMs = Date.parse(run.updatedAt || '') || Date.now();
     let changed = false;
-    for (const [laneId, lane] of Object.entries(run.lanes || {})) {
+    for (const [laneId, lane] of Object.entries<any>(run.lanes || {})) {
       const id = `routine:${run.runId}:${laneId}`;
       const def = laneDefs.get(laneId) || {};
       const modelId = lane.model || def.model || run.routine?.defaults?.model || '';
@@ -14962,7 +14978,7 @@
     return { host, beforeEl: pendingEl.parentNode === host ? pendingEl : null };
   }
   function buildInlinePlacementIndex() {
-    const turns = [...transcriptEl.querySelectorAll(':scope > .turn')];
+    const turns = [...transcriptEl.querySelectorAll<HTMLElement>(':scope > .turn')];
     const turnInfos = turns.map((el) => ({
       el,
       start: Number(el.dataset.startedAt) || 0,
@@ -14970,13 +14986,13 @@
     }));
     const toolById = new Map();
     const toolEntries = [];
-    for (const card of transcriptEl.querySelectorAll('.turn .tool-card')) {
+    for (const card of transcriptEl.querySelectorAll<HTMLElement>('.turn .tool-card')) {
       const turn = card.closest('.turn');
       if (!turn) continue;
       const tid = card.dataset.toolId;
       if (tid) toolById.set(tid, { card, turn });
       const info = toolInfo.get(card);
-      const cmd = info?.command || card.querySelector('.tool-label')?.title || card.querySelector('.agents-tool-command')?.textContent || '';
+      const cmd = info?.command || card.querySelector<HTMLElement>('.tool-label')?.title || card.querySelector('.agents-tool-command')?.textContent || '';
       if (cmd) toolEntries.push({ card, turn, cmd });
     }
     const timestampedTurns = turnInfos.filter((t) => t.start > 0);
@@ -15683,7 +15699,7 @@
     agentsBtn.classList.toggle('is-idle', !working.length);
     agentsBtn.classList.toggle('is-quiet', working.some((agent) => agentState(agent).cls === 'is-quiet'));
     agentsBtn.classList.toggle('has-worktrees', hasWorktrees);
-    const badge = agentsBtn.querySelector('.agents-chip-count');
+    const badge = agentsBtn.querySelector<HTMLElement>('.agents-chip-count');
     if (badge) {
       badge.hidden = !hasAgents;
       setAgentText(badge, String(working.length || all.length));
@@ -15790,8 +15806,8 @@
   // Agents list is always a vertical rail (wide full labels or narrow icon rail), so native vertical wheel scroll applies.
 
   agentTabs.addEventListener('keydown', (event) => {
-    const items = [...agentTabs.querySelectorAll('.agents-tab')];
-    const index = items.indexOf(document.activeElement);
+    const items = [...agentTabs.querySelectorAll<HTMLElement>('.agents-tab')];
+    const index = items.indexOf(document.activeElement as HTMLElement);
     if (index < 0 || !items.length) return;
     let next;
     if (event.key === 'Home') next = 0;
@@ -15809,15 +15825,15 @@
     const all = groups.flatMap(group => group.agents);
     const signature = JSON.stringify(groups.map(group => [group.council, Boolean(group.worktree), group.agents.map(agent => agent.id)]));
     if (agentTabs.dataset.launchGroups !== signature) {
-      const previousTabs = new Map([...agentTabs.querySelectorAll('.agents-tab')].map(tab => [tab.dataset.id, tab]));
-      const focused = agentTabs.contains(document.activeElement) ? document.activeElement : null;
+      const previousTabs = new Map([...agentTabs.querySelectorAll<HTMLButtonElement>('.agents-tab')].map(tab => [tab.dataset.id, tab]));
+      const focused = agentTabs.contains(document.activeElement) ? (document.activeElement as HTMLElement) : null;
       const scrollTop = agentTabs.scrollTop, scrollLeft = agentTabs.scrollLeft;
       const nodes = [];
       for (const [index, group] of groups.entries()) {
         const grouped = group.agents.length > 1 || Boolean(group.worktree);
         const labelId = 'agents-launch-label-' + index;
         if (grouped) {
-          let label = agentTabs.querySelector('#' + labelId);
+          let label = agentTabs.querySelector<HTMLElement>('#' + labelId);
           if (!label) {
             label = document.createElement('span');
             label.id = labelId;
@@ -15875,7 +15891,7 @@
       let next = agentTabs.firstChild;
       for (const node of nodes) {
         if (node === next) next = next.nextSibling;
-        else if (node.parentNode === agentTabs && agentTabs.moveBefore) agentTabs.moveBefore(node, next);
+        else if (node.parentNode === agentTabs && (agentTabs as any).moveBefore) (agentTabs as any).moveBefore(node, next);
         else agentTabs.insertBefore(node, next);
       }
       agentTabs.dataset.launchGroups = signature;
@@ -15885,7 +15901,7 @@
     }
     agentTabOrder.clear();
     all.forEach((agent, index) => agentTabOrder.set(agent.id, index));
-    [...agentTabs.querySelectorAll('.agents-tab')].forEach((tab, index) => {
+    [...agentTabs.querySelectorAll<HTMLElement>('.agents-tab')].forEach((tab, index) => {
       const agent = all[index];
       const state = agentState(agent);
       const selected = agent.id === shownAgentId;
@@ -15927,7 +15943,7 @@
       setAgentText(statusEl, state.text);
       const name = agentName(shown);
       setAgentText(agentPane.querySelector('.agents-title'), name);
-      const type = head.querySelector('.agents-type');
+      const type = head.querySelector<HTMLElement>('.agents-type');
       setAgentText(type, shown.subagentType !== name ? shown.subagentType || '' : '');
       if (type.hidden !== !type.textContent) type.hidden = !type.textContent;
       const steps = shown.events.filter((e) => e.type === 'tool_start').length;
@@ -16098,7 +16114,7 @@
     head.className = 'agents-head';
     head.innerHTML = '<span class="agents-status agents-st"></span><span class="agents-model"></span><span class="agents-type"></span><span class="agents-steps"></span>';
     const name = agentName(agent);
-    const typeEl = head.querySelector('.agents-type');
+    const typeEl = head.querySelector<HTMLElement>('.agents-type');
     typeEl.textContent = agent.subagentType !== name ? agent.subagentType : '';
     typeEl.hidden = !typeEl.textContent;
     paintAgentModel(head.querySelector('.agents-model'), agent);
@@ -16187,7 +16203,7 @@
       // Fold preceding steps into the regular chat work-summary right before the final rendered answer.
       foldSteps(turn);
       ensureAgentTurnRole(turn, agent);
-      const answer = document.createElement('div');
+      const answer: ClankerBubbleElement = document.createElement('div');
       answer.className = `msg msg-assistant${event.error ? ' is-error' : ''}`;
       answer._raw = event.text;
       answer.dataset.raw = event.text;
@@ -16348,7 +16364,7 @@
   }
   transcriptEl.addEventListener('pointerdown', event => {
     if (event.pointerType !== 'mouse' || event.button !== 0 ||
-      event.target.closest('button, input, textarea, select, [role="button"], [contenteditable], [draggable="true"]')) return;
+      (event.target as Element | null)?.closest('button, input, textarea, select, [role="button"], [contenteditable], [draggable="true"]')) return;
     stopTranscriptSelectionDrag();
     transcriptSelectionDrag = { chatId: currentChatId, pointerId: event.pointerId, x: event.clientX, y: event.clientY };
   });
@@ -16470,15 +16486,16 @@
   for (const el of transcriptEl.children) pinToEnd.observe(el);
   new MutationObserver(records => {
     for (const { addedNodes, removedNodes } of records) {
-      for (const el of removedNodes) if (el.nodeType === Node.ELEMENT_NODE) pinToEnd.unobserve(el);
-      for (const el of addedNodes) if (el.nodeType === Node.ELEMENT_NODE) pinToEnd.observe(el);
+      for (const el of removedNodes) if (el instanceof Element) pinToEnd.unobserve(el);
+      for (const el of addedNodes) if (el instanceof Element) pinToEnd.observe(el);
     }
   }).observe(transcriptEl, { childList: true });
   updateTranscriptFade();
   // A tool card opened at the tail keeps the tail in view; anywhere else,
   // CSS overflow-anchor holds the viewport steady. (`toggle` doesn't bubble.)
   transcriptEl.addEventListener('toggle', (event) => {
-    if (event.target.matches?.('.tool-card') && event.target.open && stickToEnd) scrollTranscriptToEnd(true);
+    const target = event.target as HTMLDetailsElement | null;
+    if (target?.matches?.('.tool-card') && target.open && stickToEnd) scrollTranscriptToEnd(true);
   }, true);
 
   // ---------- Message actions: time, copy, answer, revert ----------
@@ -16525,17 +16542,18 @@
   }
   document.addEventListener('contextmenu', (event) => {
     if (event.defaultPrevented || event.shiftKey || event.pointerType === 'touch' || !window.copyTargets) return;
-    if (event.target.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
-    const targets = window.copyTargets.targetsAt(event.target, { selection: selectionUnderPointer(event) });
+    const evTarget = event.target as Element | null;
+    if (evTarget?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
+    const targets = window.copyTargets.targetsAt(evTarget, { selection: selectionUnderPointer(event) });
     event.preventDefault(); // never the generic Cut/Copy/Paste, which copies nothing unless something is selected
-    const badge = event.target.closest?.('#transcript .file-badge');
-    const badgeFallbackPaths = parseFallbackPaths(event.target.closest?.('.file-badge')?.dataset?.fallbackPaths);
+    const badge = evTarget?.closest?.<HTMLElement>('#transcript .file-badge');
+    const badgeFallbackPaths = parseFallbackPaths(evTarget?.closest?.<HTMLElement>('.file-badge')?.dataset?.fallbackPaths);
     const fbOpt = badgeFallbackPaths.length ? { fallbackPaths: badgeFallbackPaths } : {};
     const entries = targets.map((target) => {
       switch (target.kind) {
-        case 'answer': return { icon: REPLY_ICON, text: target.label, action: 'answer', run: () => addReplyQuote(target.text, target.source, { kind: target.quoteKind || '', bubble: event.target.closest('.msg') }) };
+        case 'answer': return { icon: REPLY_ICON, text: target.label, action: 'answer', run: () => addReplyQuote(target.text, target.source, { kind: target.quoteKind || '', bubble: evTarget?.closest('.msg') }) };
         case 'answerTool': return { icon: REPLY_ICON, text: target.label, action: 'answer', run: () => answerToolCard({ card: target.card, selection: target.selection, rowLine: target.rowLine, rowPath: target.rowPath }) };
-        case 'answerPreview': return { icon: REPLY_ICON, text: target.label, action: 'answer', run: () => answerPreview({ path: target.path, name: target.name, mediaKind: target.mediaKind, ext: target.ext, line: target.line, bubble: event.target.closest('.msg') }) };
+        case 'answerPreview': return { icon: REPLY_ICON, text: target.label, action: 'answer', run: () => answerPreview({ path: target.path, name: target.name, mediaKind: target.mediaKind, ext: target.ext, line: target.line, bubble: evTarget?.closest('.msg') }) };
         case 'toggleThought': return { icon: OPEN_ICON, text: target.label, action: 'toggle-thought', run: () => { target.fold.open = !target.fold.open; } };
         case 'markupImage': return { icon: MARKUP_ICON, text: target.label, action: 'markup-image', run: () => openChatImageMarkup(target.path, target.labelText) };
         case 'openFile': return { icon: OPEN_ICON, text: target.label, action: 'open', run: () => vscode.postMessage({ type: 'openFile', path: target.path, line: target.line, ...fbOpt }) };
@@ -16552,8 +16570,8 @@
       || ['text', 'doc', 'docx'].includes(attachmentDocKind({ name: badge.dataset.path }, { requireUri: false })))) {
       entries.unshift({ icon: MARKUP_ICON, text: 'Review in preview', action: 'review-preview', run: () => openChatAttachmentGallery(badge) });
     }
-    const quoteCard = event.target.closest('.msg-quotes > .quote-card');
-    const jump = quoteCard?.querySelector('button.quote-card-eyebrow');
+    const quoteCard = evTarget?.closest<HTMLElement>('.msg-quotes > .quote-card');
+    const jump = quoteCard?.querySelector<HTMLElement>('button.quote-card-eyebrow');
     if (jump) entries.unshift({ icon: OPEN_ICON, text: 'Jump to message', action: 'jump-to-message', run: () => jump.click() });
     if (quoteCard?.matches('.is-previewable')) {
       entries.unshift({ icon: QUOTE_KIND_META[quoteCard.dataset.mediaKind].icon, text: 'Preview', action: 'preview-quote', run: () => quoteCard.click() });
@@ -16695,10 +16713,10 @@
   const UNDO_ICON = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M3 8a5 5 0 1 0 1.6-3.7" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M3 2.75v2.5h2.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   function syncDiffReviewMarkers() {
     if (!transcriptEl) return;
-    for (const card of transcriptEl.querySelectorAll('.turn-hunk-card[data-hunk-key]')) {
+    for (const card of transcriptEl.querySelectorAll<HTMLElement>('.turn-hunk-card[data-hunk-key]')) {
       const hk = card.dataset.hunkKey;
       const matching = replyQuotes.filter((q) => q.kind === 'diff-review' && q.reviewMeta?.hunkKey === hk && !q.reviewMeta?.stale);
-      for (const row of card.querySelectorAll('.turn-hunk-line')) {
+      for (const row of card.querySelectorAll<HTMLElement>('.turn-hunk-line')) {
         const idx = Number(row.dataset.rowIndex);
         const marked = matching.some((q) => Number.isFinite(q.reviewMeta.startIdx) && idx >= q.reviewMeta.startIdx && idx <= q.reviewMeta.endIdx);
         row.classList.toggle('has-review-comment', marked);
@@ -16773,7 +16791,7 @@
     transcriptEl.querySelectorAll('.undo-action').forEach((el) => el.remove());
     markDiffReviewsStale();
   }
-  function offerUndo(count, diff) {
+  function offerUndo(count: number, diff?: any) {
     dropUndo();
     const turn = count ? transcriptEl.lastElementChild : null; // the latest turn only, even when it ended in tools with no reply text
     if (!turn) return;
@@ -16852,7 +16870,7 @@
   function renderTurnFileHunks({ fileIndex, turnId = '', path: filePath = '', hunks, error }) {
     const diffBoxes = [...transcriptEl.querySelectorAll('.turn-diff')];
     const box = diffBoxes.pop();
-    const drawer = box?.querySelector(`.turn-hunks-drawer[data-file-index="${fileIndex}"]`);
+    const drawer = box?.querySelector<HTMLElement>(`.turn-hunks-drawer[data-file-index="${fileIndex}"]`);
     if (!drawer) return;
     const resolvedPath = filePath || drawer.closest('.turn-diff-entry')?.querySelector('.turn-diff-name')?.textContent?.trim() || 'file';
     drawer.dataset.filePath = resolvedPath;
@@ -17163,8 +17181,8 @@
     host.querySelector(':scope > .msg-clamp-toggle')?.remove();
   }
 
-  const userClampTargets = new Map(); // body -> { container, host, lines }
-  const dirtyUserClamps = new Set();
+  const userClampTargets = new Map<HTMLElement, any>(); // body -> { container, host, lines }
+  const dirtyUserClamps = new Set<HTMLElement>();
   let userClampFrame = 0;
   function settleUserClamps() {
     userClampFrame = 0;
@@ -17186,7 +17204,7 @@
     }
   }
   const userClampObserver = new ResizeObserver((records) => {
-    for (const { target } of records) dirtyUserClamps.add(target);
+    for (const { target } of records) dirtyUserClamps.add(target as HTMLElement);
     if (!userClampFrame) userClampFrame = requestAnimationFrame(settleUserClamps); // not in the observer: a class change resizes the box
   });
   function queueUserClamp(container, body, host = container?.querySelector('.msg-user-content'), lines = 3) {
@@ -17344,7 +17362,7 @@
         if (turn) target = bubbles(turn)[part];
       }
     } else {
-      const older = [...transcriptEl.querySelectorAll('.msg-group-user')].reverse()
+      const older = [...transcriptEl.querySelectorAll<HTMLElement>('.msg-group-user')].reverse()
         .filter(group => Number(group.dataset.userIndex) < owner);
       for (const group of older) {
         target = legacyMatch(group.closest('.turn'));
@@ -17352,7 +17370,7 @@
       }
       if (!target && (historyStart || transcriptEl.querySelector('.history-gap'))) {
         const requestId = `reply-${ticket}`;
-        const turns = await new Promise(resolve => {
+        const turns = await new Promise<any[]>(resolve => {
           pendingQuoteSearch?.finish([]);
           const finish = rows => { clearTimeout(timer); pendingQuoteSearch = null; resolve(rows); };
           const timer = setTimeout(() => finish([]), 8000);
@@ -17449,7 +17467,7 @@
     const group = document.createElement('div');
     group.className = 'msg-group msg-group-user';
     if (clientTurnId) group.dataset.clientTurnId = clientTurnId;
-    const bubble = document.createElement('div');
+    const bubble: ClankerBubbleElement = document.createElement('div');
     bubble.className = 'msg msg-user';
     bubble._raw = text;
     bubble.dataset.raw = text; // right-click "Copy message" copies exactly what was sent
@@ -17479,7 +17497,8 @@
         ...quoteCards.map(({ card }) => card),
       );
       bubble.appendChild(strip);
-      for (const { card, quote } of quoteCards) {
+      for (const { card: rawCard, quote } of quoteCards) {
+        const card = rawCard as HTMLElement;
         if (card.matches('.is-media')) {
           const mediaKind = card.dataset.mediaKind || 'file';
           const filePath = card.dataset.path || '';
@@ -17491,7 +17510,7 @@
             card.dataset.ext = parseQuoteFileRef(filePath).ext;
             card.dataset.label = card.dataset.name;
             card.addEventListener('click', (event) => {
-              if (event.target.closest('button.quote-card-eyebrow')) return;
+              if ((event.target as Element | null)?.closest('button.quote-card-eyebrow')) return;
               if (event.detail && window.getSelection?.()?.toString()) return;
               event.preventDefault();
               event.stopImmediatePropagation();
@@ -17529,7 +17548,7 @@
     return { group, bubble, body, quoteCards };
   }
 
-  function appendUserMessage(text, at = new Date().toISOString(), files = [], { scheduled = false, clientTurnId = null, background = false, contextHandoff, billingSwitch = null, reaction = null, autoSkill = null, importedShare = false } = {}) {
+  function appendUserMessage(text: string, at: string | null = new Date().toISOString(), files: any[] = [], { scheduled = false, clientTurnId = null, background = false, contextHandoff = null, billingSwitch = null, reaction = null, autoSkill = null, importedShare = false }: { scheduled?: boolean; clientTurnId?: any; background?: boolean; contextHandoff?: any; billingSwitch?: any; reaction?: any; autoSkill?: any; importedShare?: boolean } = {}) {
     if (restoringHistory) {
       if (currentTurnEl?.classList.contains('is-waiting-question')) {
         currentTurnEl.classList.remove('is-waiting-question');
@@ -17542,7 +17561,7 @@
       }
     }
     const existing = clientTurnId
-      ? (restoreClientTurns ? restoreClientTurns.get(clientTurnId) : [...transcriptEl.querySelectorAll('.msg-group-user')].find(group => group.dataset.clientTurnId === clientTurnId))
+      ? (restoreClientTurns ? restoreClientTurns.get(clientTurnId) : [...transcriptEl.querySelectorAll<HTMLElement>('.msg-group-user')].find(group => group.dataset.clientTurnId === clientTurnId))
       : null;
     if (existing) {
       if (reaction) setPromptReaction(existing, reaction);
@@ -17565,7 +17584,7 @@
       label.textContent = text || 'Background work continued';
       group.append(label);
       const index = nextUserIndex++; // keeps stored user positions aligned
-      group.dataset.userIndex = index;
+      group.dataset.userIndex = String(index);
       const turn = document.createElement('div');
       turn.className = restoringHistory ? 'turn is-restored' : 'turn';
       const bgStartMs = parseTimeMs(at);
@@ -17660,7 +17679,7 @@
   // transcript) still gets its name at the head of that turn, under the prompt, never between the steps and the answer.
   function placeRoleOnClosedTurn(model, label, roleName, harness = null) {
     if (restoringHistory || isCompacting) return false;
-    const turn = [...transcriptEl.children].findLast((el) => el.classList.contains('turn'));
+    const turn = [...transcriptEl.children].findLast((el) => el.classList.contains('turn')) as HTMLElement | undefined;
     const anchor = turn?.querySelector(':scope > .msg-group-user');
     if (!anchor || turn.querySelector(':scope > .msg-role') || (turn.dataset.agent && turn.dataset.agent !== model)) return false;
     turn.dataset.agent ||= model;
@@ -17733,7 +17752,7 @@
     }
   }
 
-  const dirtyRawBubbles = new Set();
+  const dirtyRawBubbles = new Set<ClankerBubbleElement>();
   let rawFlushQueued = false;
   function queueRawAttrSync(bubble) {
     dirtyRawBubbles.add(bubble);
@@ -17748,7 +17767,7 @@
     });
   }
 
-  const pendingAssistantBodies = new Set();
+  const pendingAssistantBodies = new Set<ClankerBubbleElement>();
   let assistantRenderFrame = 0;
   // A streaming reply used to be re-parsed and replaced whole on every frame, so a long answer cost quadratic work and
   // lost any text selection. Finished blocks now stay in the DOM and only the tail after the last safe cut is rebuilt.
@@ -17775,14 +17794,14 @@
   const tileHeights = new ResizeObserver(entries => {
     for (const { target, borderBoxSize } of entries) {
       const height = borderBoxSize[0]?.blockSize;
-      if (height) target.style.gridRowEnd = `span ${Math.ceil((height + 8) / 4)}`;
+      if (height) (target as HTMLElement).style.gridRowEnd = `span ${Math.ceil((height + 8) / 4)}`;
     }
   });
 
-  function sizeAttachmentTiles(grid) {
+  function sizeAttachmentTiles(grid: Element) {
     const width = grid.clientWidth;
     if (!width) return;
-    const cards = [...grid.querySelectorAll('.chat-image-card:not([hidden]), .chat-media-card:not([hidden])')];
+    const cards = [...grid.querySelectorAll<HTMLElement>('.chat-image-card:not([hidden]), .chat-media-card:not([hidden])')];
     let row = [], total = 0;
     function fitRow() {
       let used = 0, edge = 0;
@@ -17795,8 +17814,8 @@
       row = [];
       total = 0;
     }
-    for (const card of cards.sort((a, b) => getComputedStyle(a).order - getComputedStyle(b).order)) {
-      const media = card.querySelector('.chat-image-stage img, video');
+    for (const card of cards.sort((a, b) => (Number(getComputedStyle(a).order) || 0) - (Number(getComputedStyle(b).order) || 0))) {
+      const media = card.querySelector<HTMLImageElement>('.chat-image-stage img, video');
       const kind = card.dataset.mediaKind;
       const ratio = Number(card.dataset.previewRatio) || (kind === 'video' ? 16 / 9
         : card.hasAttribute('data-preview-slot') ? 1.5 : media?.naturalWidth / media?.naturalHeight);
@@ -17821,8 +17840,9 @@
 
   const tileWidths = new ResizeObserver(entries => {
     for (const { target, contentRect } of entries) {
-      if (target._tileWidth === contentRect.width) continue;
-      target._tileWidth = contentRect.width;
+      const tile = target as HTMLElement & { _tileWidth?: number };
+      if (tile._tileWidth === contentRect.width) continue;
+      tile._tileWidth = contentRect.width;
       sizeAttachmentTiles(target);
     }
   });
@@ -17895,7 +17915,7 @@
         new Promise((resolve) => setTimeout(resolve, 2500)),
       ]);
     }
-    return new Promise((resolve) => {
+    return new Promise<void>((resolve) => {
       const done = () => { clearTimeout(t); resolve(); };
       const t = setTimeout(done, 2500);
       img.addEventListener('load', done, { once: true });
@@ -17950,7 +17970,7 @@
         const next = gallery._overflow.shift();
         const tmp = document.createElement('div');
         tmp.innerHTML = chatImageCardHtml({ file: next.file, ext: next.ext, label: next.label, explicit: false });
-        const nextCard = tmp.firstElementChild;
+        const nextCard = tmp.firstElementChild as HTMLElement;
         if (next.bare) nextCard.dataset.bare = '1';
         if (next.fallbackPaths?.length) nextCard.dataset.fallbackPaths = JSON.stringify(next.fallbackPaths);
         grid.append(nextCard);
@@ -18508,8 +18528,8 @@
       stageBtn: card.querySelector('[data-action="stage"]'),
       expandBtn: card.querySelector('[data-action="expand"]'),
       openBtn: card.querySelector('[data-action="open"]'),
-      collapseBtn: card.querySelector('[data-action="collapse"]'),
-      stageEl: card.querySelector('.live-cad-stage'),
+      collapseBtn: card.querySelector<HTMLButtonElement>('[data-action="collapse"]'),
+      stageEl: card.querySelector<HTMLElement>('.live-cad-stage'),
       canvasEl: card.querySelector('.live-cad-canvas'),
       errorEl: card.querySelector('.live-cad-error'),
       errorMsgEl: card.querySelector('.live-cad-error-msg'),
@@ -18567,7 +18587,7 @@
     entry.expandBtn.addEventListener('click', () => {
       if (entry.viewMode === 'render' && entry.render) {
         const uri = entry.render.uri || entry.render.reply?.uri;
-        if (uri) openImageLightbox(uri, entry.render.name || 'Live render', entry.render.filePath || '');
+        if (uri) openLightbox(uri, entry.render.name || 'Live render');
         return;
       }
       if (entry.model?.reply) {
@@ -18581,7 +18601,7 @@
     });
     entry.renderBtnEl.addEventListener('click', () => {
       const uri = entry.render?.uri || entry.render?.reply?.uri;
-      if (uri) openImageLightbox(uri, entry.render?.name || 'Live render', entry.render?.filePath || '');
+      if (uri) openLightbox(uri, entry.render?.name || 'Live render');
     });
 
     liveCadSessions.set(host, entry);
@@ -18840,7 +18860,7 @@
           gridSlots -= 1;
           const tmp = document.createElement('div');
           tmp.innerHTML = chatImageCardHtml({ file: item.file, ext: item.ext, label: item.label, explicit: false });
-          const card = tmp.firstElementChild;
+          const card = tmp.firstElementChild as HTMLElement;
           if (item.bare) card.dataset.bare = '1';
           if (item.fallbackPaths?.length) card.dataset.fallbackPaths = JSON.stringify(item.fallbackPaths);
           grid.append(card);
@@ -18892,7 +18912,7 @@
     btn.textContent = `Show ${remaining} more ${remaining === 1 ? 'media file' : 'media files'}`;
   }
 
-  function openPdfPageMarkup({ path: filePath, name, uri, pageNumber = 1, dataUrl = null } = {}) {
+  function openPdfPageMarkup({ path: filePath, name, uri, pageNumber = 1, dataUrl = null }: { path?: string; name?: string; uri?: string; pageNumber?: number; dataUrl?: string | null } = {}) {
     if (!filePath) return;
     if (!window.attachmentMarkup || (!dataUrl && !window.attachmentPdf?.renderPage)) {
       if (window.CLANKER_LAZY_ASSETS?.attachmentMarkup) {
@@ -18924,7 +18944,7 @@
       showToast(`Could not render PDF page for markup: ${baseName(filePath)}`, { error: true });
     });
   }
-  function openCadMarkup({ path: filePath, name, snap, source = 'chat' } = {}) {
+  function openCadMarkup({ path: filePath, name, snap, source = 'chat' }: { path?: string; name?: string; snap?: any; source?: string } = {}) {
     if (!filePath || !snap?.dataUrl) return;
     if (!window.attachmentMarkup) {
       if (window.CLANKER_LAZY_ASSETS?.attachmentMarkup) void ensureRichMedia().then(() => { if (window.attachmentMarkup) openCadMarkup({ path: filePath, name, snap, source }); });
@@ -18947,13 +18967,13 @@
       onCancel: (reason) => { if (reason) showToast(reason, { error: true }); },
     });
   }
-  function attachCadView({ path: filePath, name, snap, source = 'chat' } = {}) {
+  function attachCadView({ path: filePath, name, snap, source = 'chat' }: { path?: string; name?: string; snap?: any; source?: string } = {}) {
     if (!filePath || !snap?.dataUrl) return;
     const cleanMeta = { width: snap.width || 1280, height: snap.height || 800, items: [] };
     vscode.postMessage({ type: 'saveMarkup', chatId: currentChatId, path: filePath, data: snap.dataUrl, markup: cleanMeta, cad: snap.cad, source });
     promptInput.focus();
   }
-  function answerCadSelection({ path: filePath, name, cad } = {}) {
+  function answerCadSelection({ path: filePath, name, cad }: { path?: string; name?: string; cad?: any } = {}) {
     if (!cad) return;
     const shown = shownName(name) || baseName(filePath) || 'model';
     const kindLabel = cad.mode === '2d' ? 'layers' : 'parts';
@@ -18966,7 +18986,7 @@
     const quote = `CAD selection (${cad.format}): ${filePath || shown} — ${selText} (${cad.view}; bounds ${cad.bounds})`;
     addReplyQuote(quote, `${shown} · ${selText}`, { kind: 'cad', path: filePath });
   }
-  function cadPreviewHooks({ path: filePath, name, source = 'chat', close } = {}) {
+  function cadPreviewHooks({ path: filePath, name, source = 'chat', close }: { path?: string; name?: string; source?: string; close?: (opts?: any) => void } = {}) {
     return {
       ...(filePath && { onSaveReview: (review, revision) => savePreviewReview(filePath, revision, review) }),
       ...(filePath && { onBlenderRender: (opts) => requestBlenderRender({ ...opts, path: opts?.path || filePath }) }),
@@ -18984,7 +19004,7 @@
       } : null,
     };
   }
-  function openVideoMarkup({ path: filePath, name, snap, source = 'chat' } = {}) {
+  function openVideoMarkup({ path: filePath, name, snap, source = 'chat' }: { path?: string; name?: string; snap?: any; source?: string } = {}) {
     if (!filePath || !snap?.dataUrl) return;
     if (!window.attachmentMarkup) {
       if (window.CLANKER_LAZY_ASSETS?.attachmentMarkup) void ensureRichMedia().then(() => { if (window.attachmentMarkup) openVideoMarkup({ path: filePath, name, snap, source }); });
@@ -19655,7 +19675,7 @@
         vscode.postMessage({ type: 'requeueCombinedItems', chatId: currentChatId, sources: unfinished.map((item) => item.source) });
         allBtn.disabled = true;
         allBtn.textContent = 'Re-queued';
-        bar.querySelectorAll('.combined-outcome-requeue:not(.is-all)').forEach((btn) => { btn.disabled = true; btn.textContent = 'Re-queued'; });
+        bar.querySelectorAll<HTMLButtonElement>('.combined-outcome-requeue:not(.is-all)').forEach((btn) => { btn.disabled = true; btn.textContent = 'Re-queued'; });
       });
       head.append(allBtn);
     }
@@ -20002,7 +20022,7 @@
     if (acpUiKind && acpUiKind !== 'other') return acpUiKind;
     return 'other';
   }
-  const TOOL_PATTERNS = [
+  const TOOL_PATTERNS: Array<[string, RegExp]> = [
     ['task', /^(manage_?task)$/i],
     ['handback', /^subagent_?handback$/i],
     ['message', /^(send_?message|push_?notification)$/i],
@@ -20126,13 +20146,13 @@
   function refreshSvgPreview({ path, uri, hash, size, width, height }) {
     const update = { path, uri, hash, size, width, height };
     for (const reply of previewCache.values()) if (reply.path === path) Object.assign(reply, update);
-    for (const card of transcriptEl.querySelectorAll('.chat-image-card[data-ext="svg"]')) {
+    for (const card of transcriptEl.querySelectorAll<ClankerPreviewElement>('.chat-image-card[data-ext="svg"]')) {
       if (card._preview?.path === path) {
         Object.assign(card._preview, update);
         if (width && height) setChatImageSize(card, width, height);
       }
     }
-    for (const img of document.querySelectorAll('img[data-svg-preview-path]')) {
+    for (const img of document.querySelectorAll<HTMLImageElement>('img[data-svg-preview-path]')) {
       if (img.dataset.svgPreviewPath === path && img.src !== uri) img.src = uri;
     }
     window.dispatchEvent(new CustomEvent('clanker-svg-preview', { detail: update }));
@@ -20141,7 +20161,7 @@
   const documentPreviewRefreshes = new Map();
   async function refreshDocumentPreview(file) {
     for (const [key, reply] of previewCache) if (reply.path === file) previewCache.delete(key);
-    const cards = [...transcriptEl.querySelectorAll('.chat-image-card.is-ready, .chat-media-card[data-ext="pdf"].is-ready')]
+    const cards = [...transcriptEl.querySelectorAll<ClankerPreviewElement>('.chat-image-card.is-ready, .chat-media-card[data-ext="pdf"].is-ready')]
       .filter(card => card._preview?.path === file);
     if (!cards.length) return;
     const ticket = {};
@@ -20165,18 +20185,19 @@
       if (documentPreviewRefreshes.get(file) === ticket) documentPreviewRefreshes.delete(file);
     }
   }
-  function loadPreview(file, opts = false) {
-    const officeLayout = typeof opts === 'object' ? Boolean(opts?.officeLayout) : Boolean(opts);
-    const transcodeAudio = typeof opts === 'object' ? Boolean(opts?.transcodeAudio) : false;
-    const fresh = typeof opts === 'object' ? Boolean(opts?.fresh) : false;
-    const fallbackPaths = typeof opts === 'object' && Array.isArray(opts?.fallbackPaths) ? opts.fallbackPaths.filter((v) => typeof v === 'string' && v) : [];
+  function loadPreview(file: string, opts: boolean | Record<string, any> = false): Promise<any> {
+    const optObj = opts && typeof opts === 'object' ? opts : null;
+    const officeLayout = optObj ? Boolean(optObj.officeLayout) : Boolean(opts);
+    const transcodeAudio = optObj ? Boolean(optObj.transcodeAudio) : false;
+    const fresh = optObj ? Boolean(optObj.fresh) : false;
+    const fallbackPaths = optObj && Array.isArray(optObj.fallbackPaths) ? optObj.fallbackPaths.filter((v) => typeof v === 'string' && v) : [];
     const cached = previewCache.get(file);
     const watched = cached && (cached.kind === 'pdf' || (cached.kind === 'image' && cached.mime !== 'image/svg+xml'));
     if (!officeLayout && !transcodeAudio && !fresh && cached && !watched) return Promise.resolve(cached);
     return new Promise((resolve) => {
       const chatId = currentChatId;
       const requestId = `peek-${++previewSeq}`;
-      const onImageSize = opts?.onImageSize;
+      const onImageSize = optObj?.onImageSize;
       // A video the editor cannot play is converted on the host first (WebM/MKV re-encode): give it time.
       const isVideo = /\.(?:webm|mkv|avi|wmv|flv|mov|mp4|m4v|ogv|3gp)$/i.test(String(file));
       const isBlend = /\.blend$/i.test(String(file));
@@ -20192,12 +20213,12 @@
           resolve(reply);
         },
       });
-      vscode.postMessage({ type: 'previewFile', path: file, requestId, ...(onImageSize || opts?.imageSize ? { imageSize: true } : {}), ...(fallbackPaths.length ? { fallbackPaths } : {}), ...(opts?.bare ? { bare: true } : {}), ...(officeLayout ? { officeLayout: true } : {}), ...(transcodeAudio ? { transcodeAudio: true } : {}) });
+      vscode.postMessage({ type: 'previewFile', path: file, requestId, ...(onImageSize || optObj?.imageSize ? { imageSize: true } : {}), ...(fallbackPaths.length ? { fallbackPaths } : {}), ...(optObj?.bare ? { bare: true } : {}), ...(officeLayout ? { officeLayout: true } : {}), ...(transcodeAudio ? { transcodeAudio: true } : {}) });
     });
   }
   const blenderRenderWaiting = new Map();
   let blenderRenderSeq = 0;
-  function requestBlenderRender({ path: filePath, style, quality, aspect, camera, signal } = {}) {
+  function requestBlenderRender({ path: filePath, style, quality, aspect, camera, signal }: { path?: string; style?: any; quality?: any; aspect?: any; camera?: any; signal?: AbortSignal } = {}) {
     if (!filePath) return Promise.resolve({ error: 'No 3D file path available for Blender render.' });
     const requestId = `br-${++blenderRenderSeq}`;
     return new Promise((resolve) => {
@@ -20289,7 +20310,7 @@
     link: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><ellipse cx="8" cy="8" rx="2.4" ry="5.5"/><path d="M2.5 8h11"/></svg>',
   };
   const rawToolOutput = (card) => toolRawOutput.get(card) ?? card.querySelector('.tool-body')?.textContent ?? '';
-  const tvEl = (tag, cls, text) => { const el = document.createElement(tag); if (cls) el.className = cls; if (text !== undefined) el.textContent = text; return el; };
+  const tvEl = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] => { const el = document.createElement(tag); if (cls) el.className = cls; if (text !== undefined) el.textContent = text; return el; };
 
   function tvButton(title, icon, onClick) {
     const button = tvEl('button', 'tv-btn');
@@ -20361,10 +20382,11 @@
     bar.append(info, actions);
     frame.append(...lead, bar, ...(Array.isArray(content) ? content : [content]));
     if (painters.length) {
-      frame.paint = () => painters.forEach((paint) => paint());
-      toolViews.add(frame);
-      if (highlighter && editorThemeName) frame.paint();
-      else void ensureHighlighter().then(() => { if (frame.isConnected) frame.paint(); });
+      const paintFrame = frame as ClankerToolFrameElement;
+      paintFrame.paint = () => painters.forEach((paint) => paint());
+      toolViews.add(paintFrame);
+      if (highlighter && editorThemeName) paintFrame.paint();
+      else void ensureHighlighter().then(() => { if (paintFrame.isConnected) paintFrame.paint(); });
     }
     return frame;
   }
@@ -20406,7 +20428,7 @@
       const head = tvEl('button', 'tv-file');
       head.type = 'button'; head.dataset.path = group.file; head.title = `Open ${group.file}`;
       head.append(tvEl('span', 'tv-file-icon'), tvEl('span', 'tv-file-name', name), tvEl('span', 'tv-file-dir', dir), tvEl('span', 'tv-file-count', String(group.rows.filter((row) => !row.gap && !row.context).length)));
-      head.firstChild.innerHTML = TV_ICONS.file;
+      (head.firstElementChild as HTMLElement).innerHTML = TV_ICONS.file;
       const lang = window.toolFormat.langFor(group.file);
       const rows = tvRows(group.rows.map((row) => row.gap ? { gap: true } : { n: row.n, text: row.text, kind: row.context ? 'ctx' : '', target: true }), { lang, scroll: false });
       rows.el.dataset.path = group.file;
@@ -20721,7 +20743,7 @@
     if (toolHover.hidden) return;
     hoverClosedAt = performance.now();
     toolHover.hidden = true;
-    for (const frame of toolHoverBody.querySelectorAll('.tv')) toolViews.delete(frame);
+    for (const frame of toolHoverBody.querySelectorAll<ClankerToolFrameElement>('.tv')) toolViews.delete(frame);
     toolHoverBody.replaceChildren(); toolHoverHead.replaceChildren();
   }
 
@@ -20795,7 +20817,7 @@
     const info = hoverCard && toolInfo.get(hoverCard);
     const parts = info && buildToolHoverBody(hoverCard, info);
     if (!parts) return false;
-    for (const frame of toolHoverBody.querySelectorAll('.tv')) toolViews.delete(frame);
+    for (const frame of toolHoverBody.querySelectorAll<ClankerToolFrameElement>('.tv')) toolViews.delete(frame);
     const top = toolHoverScroll.scrollTop;
     toolHoverHead.replaceChildren(buildToolHoverHead(hoverCard, info));
     // Views and text sit on a recessed panel like an opened card's body; media and notes bring their own.
@@ -20871,7 +20893,7 @@
   });
   document.addEventListener('pointerout', (event) => {
     const anchor = event.target instanceof Element ? event.target.closest(TOOL_HOVER_ANCHOR) : null;
-    if (!anchor || anchor.contains(event.relatedTarget)) return;
+    if (!anchor || anchor.contains(event.relatedTarget as Node | null)) return;
     clearTimeout(hoverTimer);
     if (hoverAnchor === anchor && !(anchor === pendingEl && anchor.matches(':focus-visible'))) {
       hoverLeaveTimer = setTimeout(closeToolHover, HOVER_LEAVE_MS);
@@ -20969,7 +20991,7 @@
     return { source, text: outPart || loc || display };
   }
 
-  function answerToolCard({ card, selection = '', rowLine = null, rowPath = '' } = {}) {
+  function answerToolCard({ card, selection = '', rowLine = null, rowPath = '' }: { card?: HTMLElement | null; selection?: string; rowLine?: any; rowPath?: string } = {}) {
     if (!card) return;
     const info = toolInfo.get(card) || { name: '', kind: 'other', command: card.dataset.path || '', diffLines: null };
     const display = toolDisplayName(info.name, info.kind);
@@ -21080,7 +21102,7 @@
   }
 
   // `host`: where the card goes (the agents viewer passes its own pane); default, the running turn.
-  function appendToolCard({ name, command, intent = '', acpKind = '', title = '', output, toolId, done, error, diff, cancelled, startedAt, durationMs, host = null, previewOnly = false }) {
+  function appendToolCard({ name, command, intent = '', acpKind = '', title = '', output, toolId, done, error, diff, cancelled, startedAt, durationMs, host = null, previewOnly = false }: Record<string, any>) {
     if (!host) clearEmptyState();
     // Older Codex page opens saved the URL only in the output.
     if (name === 'web_search' && !command && done) {
@@ -21167,7 +21189,7 @@
       peekButton.innerHTML = PEEK_ICONS[target.type];
       const act = (event) => { event.preventDefault(); event.stopPropagation(); peek(target, details); };
       peekButton.addEventListener('click', act);
-      label.addEventListener('click', (event) => { if (event.target.closest('.tool-hit')) act(event); });
+      label.addEventListener('click', (event) => { if ((event.target as Element | null)?.closest('.tool-hit')) act(event); });
     }
     const meta = document.createElement('span');
     meta.className = 'tool-meta';
@@ -21241,7 +21263,7 @@
       });
       details.appendChild(closeBtn);
       body.addEventListener('click', (event) => {
-        if (event.target.closest('a, button')) return;
+        if ((event.target as Element | null)?.closest('a, button')) return;
         if (window.getSelection?.()?.toString()) return;
         collapseTodo(false);
       });
@@ -21404,7 +21426,7 @@
 
   function updateLivePreviewState(url, live) {
     if (!url) return;
-    for (const card of transcriptEl.querySelectorAll('.live-preview-card')) {
+    for (const card of transcriptEl.querySelectorAll<ClankerPreviewElement>('.live-preview-card')) {
       if (card._preview?.url === url) setLivePreviewCardLive(card, live);
     }
   }
@@ -21553,7 +21575,7 @@
   window.addEventListener('message', (event) => {
     const data = event.data;
     if (!data || data.type !== 'mcpAppSubmit' || typeof data.text !== 'string') return;
-    const frames = [...document.querySelectorAll('.mcp-app-frame')];
+    const frames = [...document.querySelectorAll<HTMLIFrameElement>('.mcp-app-frame')];
     if (!frames.some((frame) => frame.contentWindow === event.source)) return;
     const text = data.text.trim().slice(0, 4000);
     if (!text) return;
@@ -21581,7 +21603,7 @@
     return call.benign;
   }
 
-  function finishToolCard(card, { name, command, output, diff, error, durationMs, images }) {
+  function finishToolCard(card: HTMLElement | null | undefined, { name, command, output, diff, error, durationMs, images }: Record<string, any>) {
     if (!card) return;
     const startedAt = Number(card.dataset.startedAt);
     delete card.dataset.startedAt;
@@ -21627,7 +21649,7 @@
       card.querySelector('.tool-name').textContent = toolDisplayName(name, info.kind);
       if (command && command !== info.command) {
         info.command = command;
-        const label = card.querySelector('.tool-label');
+        const label = card.querySelector<HTMLElement>('.tool-label');
         (label.querySelector('.tool-hit') || label).textContent = name === 'web_search' ? command.replaceAll('\n', ' · ') : command;
         label.title = command;
       }
@@ -21638,7 +21660,7 @@
       const stopped = window.toolFormat?.stopTarget?.(output, info?.command || '');
       if (stopped) {
         if (info) info.command = stopped;
-        const label = card.querySelector('.tool-label');
+        const label = card.querySelector<HTMLElement>('.tool-label');
         if (label) { label.textContent = stopped; label.title = stopped; }
       }
     }
@@ -21654,9 +21676,10 @@
     if (meta && !error && lines && (card.classList.contains('tool-read') || card.classList.contains('tool-search'))) {
       meta.textContent = card.classList.contains('tool-read') ? `${lines} ${lines === 1 ? 'line' : 'lines'}` : `${lines} ${lines === 1 ? 'result' : 'results'}`;
     }
-    const keepOpen = (openTodo === card || (card.classList.contains('tool-todo') && !card.dataset.userCollapsed)) && card.open;
-    card.open = keepOpen || Boolean(mcpApp) || Boolean(TOOL_PREFS.openFailed && error && output);
-    if (card.open) ensureToolView(card);
+    const cardEl = card as HTMLDetailsElement;
+    const keepOpen = (openTodo === card || (cardEl.classList.contains('tool-todo') && !cardEl.dataset.userCollapsed)) && cardEl.open;
+    cardEl.open = keepOpen || Boolean(mcpApp) || Boolean(TOOL_PREFS.openFailed && error && output);
+    if (cardEl.open) ensureToolView(cardEl);
   }
 
 
@@ -21766,7 +21789,7 @@
         });
       }
       if (!card) return;
-      let strip = card.querySelector('.setup-autoretry');
+      let strip = card.querySelector<HTMLElement>('.setup-autoretry');
       if (!strip) {
         strip = document.createElement('div');
         strip.className = 'setup-autoretry';
@@ -21782,7 +21805,7 @@
       }
       strip.hidden = false;
       strip.classList.remove('is-stopped');
-      const retryBtn = card.querySelector('.setup-locate[data-role="retry"]');
+      const retryBtn = card.querySelector<HTMLButtonElement>('.setup-locate[data-role="retry"]');
       if (retryBtn) {
         retryBtn.disabled = false;
         retryBtn.dataset.hostRetry = '1';
@@ -21822,9 +21845,9 @@
     activeConnectionRetry = null;
     if (connectionRetryTick) { clearInterval(connectionRetryTick); connectionRetryTick = 0; }
     if (!card) return;
-    const strip = card.querySelector('.setup-autoretry');
+    const strip = card.querySelector<HTMLElement>('.setup-autoretry');
     const cancelBtn = card.querySelector('.setup-cancel-retry');
-    const retryBtn = card.querySelector('.setup-locate[data-role="retry"]');
+    const retryBtn = card.querySelector<HTMLButtonElement>('.setup-locate[data-role="retry"]');
     if (retryBtn) {
       delete retryBtn.dataset.hostRetry;
       const lbl = retryBtn.querySelector('.setup-retry-label');
@@ -21854,7 +21877,7 @@
     return ` and resets in ${mins >= 1440 ? `${Math.floor(mins / 1440)}d ` : ''}${mins >= 60 ? `${Math.floor((mins % 1440) / 60)}h ` : ''}${mins % 60}m`;
   }
 
-  function appendUpstreamErrorCard({ agent, detail, kind, account, url, retries = 5, replaceReply, retryTurn = null, autoRetry = null, target = null }) {
+  function appendUpstreamErrorCard({ agent, detail, kind, account, url, retries = 5, replaceReply, retryTurn = null, autoRetry = null, target = null }: Record<string, any>) {
     const verify = kind === 'verify';
     const offline = kind === 'offline' || (!verify && navigator.onLine === false);
     const network = !verify && !offline && /\b(?:ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ETIMEDOUT|ENETUNREACH|EHOSTUNREACH|ERR_NETWORK|ERR_INTERNET_DISCONNECTED|ERR_NAME_NOT_RESOLVED)\b|fetch failed|socket hang up|network|no internet|no such host|dial tcp|connection (?:refused|reset|timed out|error)|disconnected|no response from/i.test(detail || '');
@@ -21967,7 +21990,7 @@
   function resolveBinaryCards(results) {
     for (const result of results || []) {
       for (const card of transcriptEl.querySelectorAll(`.setup-card[data-agent="${result.agent}"]`)) {
-        const btn = card.querySelector('.setup-locate');
+        const btn = card.querySelector<HTMLButtonElement>('.setup-locate');
         if (result.path) {
           card.classList.add('resolved');
           const status = document.createElement('div');
@@ -22209,7 +22232,7 @@
   function appendQuestionCard({ agent, actionId, questions, deferred = false, modelId, settled: storedSettlement, answers: storedAnswers = null }) {
     clearEmptyState();
     // A <details> like the tool steps: open while it waits, one summary row once answered, click to read it again.
-    const card = document.createElement('details');
+    const card: ClankerToolCardElement = document.createElement('details');
     card.className = 'question-card';
     card.open = true;
     card.dataset.actionId = actionId;
@@ -22260,7 +22283,7 @@
         if (!q.multiSelect) current.clear();
         if (on) current.add(label); else current.delete(label);
         answers.set(q.question, [...current]);
-        list.querySelectorAll('.question-option').forEach((b) => b.setAttribute('aria-checked', String(current.has(b.dataset.label))));
+        list.querySelectorAll<HTMLElement>('.question-option').forEach((b) => b.setAttribute('aria-checked', String(current.has(b.dataset.label))));
         refresh();
       };
       (q.options || []).forEach((opt) => {
@@ -22312,7 +22335,7 @@
       other.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !submit.disabled) submit.click(); });
       block.appendChild(other);
       body.appendChild(block);
-      if (qi === 0) queueMicrotask(() => list.querySelector('.question-option')?.focus({ preventScroll: true }));
+      if (qi === 0) queueMicrotask(() => list.querySelector<HTMLElement>('.question-option')?.focus({ preventScroll: true }));
     });
 
     const actions = document.createElement('div');
@@ -22371,7 +22394,7 @@
       card.setAttribute('role', 'alert');
       transcriptEl.append(card);
     }
-    const make = (tag, className, text) => { const el = document.createElement(tag); if (className) el.className = className; if (text) el.textContent = text; return el; };
+    const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] => { const el = document.createElement(tag); if (className) el.className = className; if (text) el.textContent = text; return el; };
     const icon = make('span', 'auth-hold-icon');
     icon.innerHTML = WARN_SVG;
     const body = make('div', 'auth-hold-body');
@@ -22404,7 +22427,7 @@
       transcriptEl.append(card);
     }
     const fmt = (n) => `$${(Math.round((Number(n) || 0) * 100) / 100).toFixed(2).replace(/\.00$/, '')}`;
-    const make = (tag, className, text) => { const el = document.createElement(tag); if (className) el.className = className; if (text) el.textContent = text; return el; };
+    const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] => { const el = document.createElement(tag); if (className) el.className = className; if (text) el.textContent = text; return el; };
     const icon = make('span', 'auth-hold-icon');
     icon.innerHTML = WARN_SVG;
     const body = make('div', 'auth-hold-body');
@@ -22444,7 +22467,7 @@
 
   const NOTICE_INFO_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="5.75"/><path d="M8 7.3v3.3m0-5.3v.1"/></svg>';
   const NOTICE_MEMORY_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><rect x="2" y="4.25" width="12" height="7.5" rx="1.5"/><path d="M5 7v2m3-2v2m3-2v2M5 12v1.5M8 12v1.5M11 12v1.5"/></svg>';
-  function appendNotice(text, provider = null, { kind, detail, target } = {}) {
+  function appendNotice(text: string, provider: any = null, { kind, detail, target }: { kind?: string; detail?: string; target?: HTMLElement | null } = {}) {
     const retry = parseReconnectNotice(text, kind || provider?.kind || '');
     if (retry) {
       kind = 'reconnecting';
@@ -22500,7 +22523,7 @@
     host.insertBefore(note, pending);
     if (!target) scrollTranscriptToEnd();
   }
-  function appendUnrenderedFlag({ agent, kind, signature, keys } = {}) {
+  function appendUnrenderedFlag({ agent, kind, signature, keys }: { agent?: string; kind?: string; signature?: string; keys?: any } = {}) {
     clearEmptyState();
     const flag = document.createElement('button');
     flag.type = 'button';
@@ -22597,7 +22620,7 @@
     continueSentAfterLimit = lastLimit >= 0 && chat.messages.slice(lastLimit + 1).some(message => message.role === 'user' && /^\s*continue\s*[.!]?\s*$/i.test(message.text));
     currentChatId = chat.id;
     if (chat.modelId && !synced) selectModel(chat.modelId, { notifyExtension: false });
-    try { vscode.setState({ ...(vscode.getState() || {}), chatId: chat.id }); } catch {} // reopened here after a restart
+    try { vscode.setState({ ...(vscode.getState<ClankerWebviewState>() || {}), chatId: chat.id }); } catch {} // reopened here after a restart
     turnRoutedAgent = null; // the restored transcript's own last reply says who answered here
     isCompacting = Boolean(running?.compact);
     if (activeCompactDivider) compactVisibility.unobserve(activeCompactDivider);
@@ -22843,7 +22866,7 @@
   }
   function findUnloadedRegion(turn) {
     if (historyStart > 0 && turn < historyUserStart) return { after: 0, before: historyStart };
-    for (const gap of transcriptEl.querySelectorAll('.history-gap')) {
+    for (const gap of transcriptEl.querySelectorAll<HTMLElement>('.history-gap')) {
       const userStart = Number(gap.dataset.userStart);
       const userEnd = Number(gap.dataset.userEnd);
       if (turn >= userStart && turn < userEnd) return { after: Number(gap.dataset.start), before: Number(gap.dataset.end) };
@@ -22948,7 +22971,7 @@
     const saved = { currentTurnEl, currentAssistantBubble, turnBubbles, turnAnchor, turnStartedAt, nextUserIndex, turnRoutedAgent, limitHitThisTurn, liveThought, lastEndedAssistantBubble, openToolCard, activeCompactDivider };
     const cards = new Map(toolCards);
     currentTurnEl = null; currentAssistantBubble = null; turnBubbles = []; turnRoutedAgent = null; liveThought = null; lastEndedAssistantBubble = null; openToolCard = null; activeCompactDivider = null;
-    const fragment = document.createDocumentFragment();
+    const fragment: ClankerHydrateFragment = document.createDocumentFragment();
     try {
       const { flush, bubblesToHydrate } = renderStoredMessages(records, null, userStart, start, fragment);
       restoreRoot = fragment;
@@ -23061,7 +23084,7 @@
       return;
     }
 
-    const gap = [...transcriptEl.querySelectorAll('.history-gap')].find((el) => Number(el.dataset.start) === rangeStart && Number(el.dataset.end) === rangeEnd);
+    const gap = [...transcriptEl.querySelectorAll<HTMLElement>('.history-gap')].find((el) => Number(el.dataset.start) === rangeStart && Number(el.dataset.end) === rangeEnd);
     if (!gap) { loadingHistory = false; settleFindLoad(false); return; }
     const afterEl = gap.nextElementSibling;
     const box = transcriptEl.getBoundingClientRect();
@@ -23127,7 +23150,7 @@
   historySearch.autocomplete = 'off';
   // Beside the search field, a Filter button opens a panel: which projects and providers to show, which chats (all, active,
   // waiting for you) and how to sort. A sort other than "Last active" lists the chats flat instead of by day.
-  const HISTORY_SORTS = [
+  const HISTORY_SORTS: Array<[string, string, (a: any, b: any) => number]> = [
     ['recent', 'Last active', (a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt))],
     ['created', 'Newest', (a, b) => String(b.createdAt || b.updatedAt).localeCompare(String(a.createdAt || a.updatedAt))],
     ['oldest', 'Oldest', (a, b) => String(a.createdAt || a.updatedAt).localeCompare(String(b.createdAt || b.updatedAt))],
@@ -23136,7 +23159,7 @@
   ];
   const HISTORY_STATUSES = [['all', 'All'], ['active', 'Active'], ['waiting', 'Needs input']];
   const historyFilter = { projects: new Set(), models: new Set(), status: 'all', sort: 'recent' };
-  const filterCount = () => historyFilter.projects.size + historyFilter.models.size + (historyFilter.status !== 'all') + (historyFilter.sort !== 'recent');
+  const filterCount = () => historyFilter.projects.size + historyFilter.models.size + Number(historyFilter.status !== 'all') + Number(historyFilter.sort !== 'recent');
   const sessionProjectIds = (session) => { const ids = [...new Set([session.projectId, ...(session.touchedProjectIds || [])].filter(Boolean))]; return ids.length ? ids : ['']; };
   const historyTools = document.createElement('div');
   historyTools.className = 'history-tools';
@@ -23399,7 +23422,7 @@
     if (!filterPanel.hidden) renderFilterPanel();
   });
   function renderFilterPanel() {
-    const badge = filterBtn.querySelector('.history-filter-badge');
+    const badge = filterBtn.querySelector<HTMLElement>('.history-filter-badge');
     badge.hidden = !filterCount();
     badge.textContent = String(filterCount());
     filterBtn.classList.toggle('is-filtered', filterCount() > 0);
@@ -23416,7 +23439,7 @@
       section.append(heading, group);
       return section;
     };
-    const chip = (text, pressed, onClick, lead) => {
+    const chip = (text: string, pressed: boolean, onClick: (ev?: MouseEvent) => void, lead?: string | Node) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'history-chip';
@@ -23431,7 +23454,7 @@
     for (const session of historySessions) for (const id of sessionProjectIds(session)) counts.set(id, (counts.get(id) || 0) + 1);
     const projectChips = railProjects.filter((project) => counts.has(project.id)).map((project) => {
       const icon = document.createElement('span');
-      icon.className = 'history-project-icon'; icon.style.setProperty('--hue', projectHue(project.id));
+      icon.className = 'history-project-icon'; icon.style.setProperty('--hue', String(projectHue(project.id)));
       icon.append(projectMark(project));
       return chip(`${project.name} · ${counts.get(project.id)}`, historyFilter.projects.has(project.id), toggle(historyFilter.projects, project.id), icon);
     });
@@ -23453,14 +23476,14 @@
     reset.textContent = 'Reset';
     reset.hidden = !filterCount();
     reset.addEventListener('click', () => { Object.assign(historyFilter, { status: 'all', sort: 'recent' }); historyFilter.projects.clear(); historyFilter.models.clear(); renderFilterPanel(); renderHistory(historySessions); });
-    const focusAt = [...filterPanel.querySelectorAll('button')].indexOf(document.activeElement);
+    const focusAt = [...filterPanel.querySelectorAll('button')].indexOf(document.activeElement as HTMLButtonElement);
     filterPanel.replaceChildren(...rows, reset);
     if (focusAt >= 0) filterPanel.querySelectorAll('button')[focusAt]?.focus({ preventScroll: true });
   }
   // "5 minutes ago" ages while the list is open.
   setInterval(() => {
     if (historyModal.el.hidden || document.hidden) return;
-    historyModal.body.querySelectorAll('.history-when[data-at]').forEach((label) => { const text = chatWhen(label.dataset.at); if (label.textContent !== text) label.textContent = text; });
+    historyModal.body.querySelectorAll<HTMLElement>('.history-when[data-at]').forEach((label) => { const text = chatWhen(label.dataset.at); if (label.textContent !== text) label.textContent = text; });
   }, 30000);
 
   function formatDaysLeft(expiresAt) {
@@ -23527,7 +23550,7 @@
       for (const item of projectIcons) {
         const icon = document.createElement('span');
         icon.className = 'history-project-icon';
-        icon.style.setProperty('--hue', projectHue(item.id));
+        icon.style.setProperty('--hue', String(projectHue(item.id)));
         icon.append(projectMark(item));
         icons.append(icon);
       }
@@ -23581,7 +23604,7 @@
     historySessions = sessions || [];
     historyFolders = Array.isArray(folders) ? folders : [];
     historyDeletedSessions = Array.isArray(deletedSessions) ? deletedSessions : [];
-    const trashBadge = trashBtn.querySelector('.history-trash-badge');
+    const trashBadge = trashBtn.querySelector<HTMLElement>('.history-trash-badge');
     const deletedCount = historyDeletedSessions.length;
     trashBadge.hidden = !deletedCount;
     trashBadge.textContent = String(deletedCount);
@@ -23671,7 +23694,7 @@
     // Keep filtered-out cards only while the dialog is open, so clearing a search does not rebuild the whole list.
     const known = new Set(all.map(session => session.id));
     for (const id of reusableHistoryCards.keys()) if (!known.has(id)) reusableHistoryCards.delete(id);
-    for (const card of historyModal.body.querySelectorAll('.history-card')) reusableHistoryCards.set(card.dataset.id, card);
+    for (const card of historyModal.body.querySelectorAll<HTMLElement>('.history-card')) reusableHistoryCards.set(card.dataset.id, card);
     historyModal.body.replaceChildren();
 
     const sessionById = new Map(all.map(session => [session.id, session]));
@@ -23757,7 +23780,7 @@
       }
       for (const group of groups) historyModal.body.append(makeUngroupedSection(group.label || 'Older', group.sessions));
     }
-    if (focused?.isConnected && focused !== document.activeElement) focused.focus({ preventScroll: true });
+    if (focused?.isConnected && focused !== document.activeElement) (focused as HTMLElement).focus({ preventScroll: true });
     historyModal.body.scrollTop = scrolled;
   }
 
@@ -23857,7 +23880,7 @@
     const project = session.projectId && railProjects.find(item => item.id === session.projectId);
     if (project) {
       cell.classList.add('is-project');
-      cell.style.setProperty('--hue', projectHue(project.id));
+      cell.style.setProperty('--hue', String(projectHue(project.id)));
       cell.append(projectMark(project));
       return cell;
     }
@@ -23974,8 +23997,9 @@
     chevron.innerHTML = CHEVRON_SVG;
 
     head.append(thumb, info, actions, chevron);
-    const toggle = (event) => {
-      if (event?.target?.closest('.history-actions') || event?.target?.tagName === 'INPUT') return;
+    const toggle = (event?: Event) => {
+      const t = event?.target as HTMLElement | null;
+      if (t?.closest('.history-actions') || t?.tagName === 'INPUT') return;
       if (expandedManageFolders.has(folder.id)) {
         expandedManageFolders.delete(folder.id);
         if (editingFolderChatsId === folder.id) editingFolderChatsId = null;
@@ -23985,7 +24009,7 @@
       renderHistory(historySessions, historyFolders);
     };
     head.addEventListener('contextmenu', (event) => {
-      if (event.target?.tagName === 'INPUT') return;
+      if ((event.target as Element | null)?.tagName === 'INPUT') return;
       event.preventDefault();
       event.stopPropagation();
       showContextMenu(event.clientX, event.clientY, `Actions for ${folder.name}`, [
@@ -24086,7 +24110,7 @@
       card.classList.add('is-drop-target');
     });
     card.addEventListener('dragleave', (event) => {
-      if (!card.contains(event.relatedTarget)) card.classList.remove('is-drop-target');
+      if (!card.contains(event.relatedTarget as Node | null)) card.classList.remove('is-drop-target');
     });
     card.addEventListener('drop', (event) => {
       card.classList.remove('is-drop-target');
@@ -24171,7 +24195,7 @@
       const icons = document.createElement('span');
       icons.className = 'history-project-icons'; icons.setAttribute('aria-hidden', 'true');
       for (const item of projectIcons) {
-        const icon = document.createElement('span'); icon.className = 'history-project-icon'; icon.style.setProperty('--hue', projectHue(item.id));
+        const icon = document.createElement('span'); icon.className = 'history-project-icon'; icon.style.setProperty('--hue', String(projectHue(item.id)));
         icon.append(projectMark(item)); icons.append(icon);
       }
       meta.append(icons);
@@ -24310,14 +24334,15 @@
     card.setAttribute('role', 'button');
     card.setAttribute('aria-label', `Open chat${session.state === 'waiting' ? ' (waiting for your input)' : ''}: ${session.title || session.preview || 'New chat'}`);
     if (session.state === 'waiting') card.title = 'Waiting for your input';
-    const open = (event) => {
-      if (event?.target?.closest('.history-actions, .history-branch-pill') || event?.target?.tagName === 'INPUT') return;
+    const open = (event?: Event) => {
+      const t = event?.target as HTMLElement | null;
+      if (t?.closest('.history-actions, .history-branch-pill') || t?.tagName === 'INPUT') return;
       if (session.id !== currentChatId) vscode.postMessage({ type: 'restoreChat', id: session.id });
       closeModal(historyModal.el);
     };
     card.addEventListener('click', open);
     card.addEventListener('contextmenu', (event) => {
-      if (event.target?.tagName === 'INPUT') return;
+      if ((event.target as Element | null)?.tagName === 'INPUT') return;
       event.preventDefault();
       event.stopPropagation();
       const chatTitle = session.title || session.preview || 'New chat';
@@ -24331,7 +24356,7 @@
       const metaParts = [];
       if (session.projectName) metaParts.push(session.projectName);
       if (currentFolder?.name) metaParts.push(currentFolder.name);
-      const entries = [
+      const entries: ClankerContextMenuEntry[] = [
         {
           icon: CHAT_ICONS.popout,
           text: 'Pop out',
@@ -24355,7 +24380,7 @@
           hint: currentFolder ? currentFolder.name : '',
           action: 'moveChatToFolder',
           run: () => {
-            const folderItems = activeFolders.map((folder) => ({
+            const folderItems: ClankerContextMenuEntry[] = activeFolders.map((folder) => ({
               icon: CHAT_ICONS.folder,
               text: folder.name,
               selected: currentFolder?.id === folder.id,
@@ -24485,7 +24510,7 @@
           attachments[at] = { ...attachments[at], ...message.attachment, dims: attachments[at].dims };
           renderAttachments();
         }
-        for (const chip of document.querySelectorAll('.attachment-chip')) {
+        for (const chip of document.querySelectorAll<ClankerAttachmentChipElement>('.attachment-chip')) {
           if (chip._attachment && (chip._attachment.path === message.from || chip._attachment.path === message.attachment?.path)) {
             Object.assign(chip._attachment, message.attachment, { dims: chip._attachment.dims });
             const img = chip.querySelector('img');
@@ -24719,7 +24744,7 @@
         // The extension keeps every chat's queue running, independently of the visible thread.
         awaitingInterruptAck = false;
         pendingRevertSendFirst = false;
-        const state = vscode.getState();
+        const state = vscode.getState<ClankerWebviewState>();
         // Migrate all old queues, including chats not currently shown. A host acknowledgement removes each old copy.
         const legacy = { ...state?.queues };
         if (state?.queue?.chatId && !legacy[state.queue.chatId]) legacy[state.queue.chatId] = state.queue.turns;
@@ -24772,7 +24797,7 @@
       case 'turnQueue': {
         // Clear acknowledged legacy copies before checking visibility, so they can't reappear on a later switch.
         try {
-          const state = vscode.getState() || {};
+          const state: ClankerWebviewState = vscode.getState<ClankerWebviewState>() || {};
           const queues = { ...state.queues };
           delete queues[message.chatId];
           const next = { ...state, queues };
@@ -24784,12 +24809,12 @@
         turnQueue = receiveQueueTurns(message.turns, currentChatId);
         overlayModelPicks();
         receiveQueueOrder(message.order);
-        for (const warning of transcriptEl.querySelectorAll('.queue-usage-warning')) if (!turnQueue.some(turn => turn.id === warning.dataset.queueId)) warning.remove();
-        for (const button of transcriptEl.querySelectorAll('.continue-at-reset')) if (hasQueuedContinue(button.dataset.resetAgent)) button.remove();
+        for (const warning of transcriptEl.querySelectorAll<HTMLElement>('.queue-usage-warning')) if (!turnQueue.some(turn => turn.id === warning.dataset.queueId)) warning.remove();
+        for (const button of transcriptEl.querySelectorAll<HTMLElement>('.continue-at-reset')) if (hasQueuedContinue(button.dataset.resetAgent)) button.remove();
         queuePaused = message.paused === true;
         renderTurnQueue();
         renderComposerState();
-        if (transportFocused) queueStrip.querySelector('.queue-transport')?.focus({ preventScroll: true });
+        if (transportFocused) queueStrip.querySelector<HTMLElement>('.queue-transport')?.focus({ preventScroll: true });
         break;
       }
       // Auto mode is a standing preference, not a one-shot pick — keep the
@@ -24801,8 +24826,8 @@
         chatSettings.quotas?.(lastQuotas);
         tickQueueCountdown();
         for (const quota of modelMenu.querySelectorAll('.model-group-head')) {
-          const agent = quota.parentElement.querySelector('.model-option')?.dataset.agent;
-          const qEl = quota.querySelector('.model-group-quota');
+          const agent = quota.parentElement.querySelector<HTMLElement>('.model-option')?.dataset.agent;
+          const qEl = quota.querySelector<HTMLElement>('.model-group-quota');
           if (qEl) {
             const qObj = lastQuotas[agent];
             qEl.classList.toggle('is-unavailable', Boolean(qObj?.isAcp && qObj.available === false));
@@ -24899,20 +24924,20 @@
       case 'voiceTermsLearned': {
         if (message.terms?.length) showToast(`Added to voice dictionary: ${message.terms.join(', ')}`);
         // Rows are matched by word: typing after the countdown started bumps the request id but the save is still theirs.
-        for (const row of [...voiceDictionaryBud.children]) if (message.terms?.includes(row.dataset.term)) row.remove();
+        for (const row of [...voiceDictionaryBud.children] as HTMLElement[]) if (message.terms?.includes(row.dataset.term)) row.remove();
         voiceDictionaryBud.hidden = !voiceDictionaryBud.childElementCount;
         break;
       }
       case 'voiceDictionaryError': {
         showToast(message.message, { error: true });
-        const row = [...voiceDictionaryBud.children].find(row => row.dataset.term === message.term);
+        const row = ([...voiceDictionaryBud.children] as HTMLElement[]).find(row => row.dataset.term === message.term);
         if (row) {
           row.dataset.state = 'error'; row.style.setProperty('--dictionary-remaining', '0');
           row.querySelector('.voice-dictionary-label').textContent = `Could not add “${message.term}” to dictionary`;
-          row.querySelector('.voice-dictionary-retry').hidden = false;
-          const confirmBtn = row.querySelector('.voice-dictionary-confirm');
+          row.querySelector<HTMLElement>('.voice-dictionary-retry').hidden = false;
+          const confirmBtn = row.querySelector<HTMLElement>('.voice-dictionary-confirm');
           if (confirmBtn) confirmBtn.hidden = true;
-          row.querySelector('.voice-dictionary-cancel').disabled = false;
+          row.querySelector<HTMLButtonElement>('.voice-dictionary-cancel').disabled = false;
         }
         break;
       }
@@ -25142,7 +25167,7 @@
       }
       case 'queueUsageWarning': {
         if (message.chatId && message.chatId !== currentChatId) break;
-        let warning = [...transcriptEl.querySelectorAll('.queue-usage-warning')].find(el => el.dataset.queueId === message.id);
+        let warning = [...transcriptEl.querySelectorAll<HTMLElement>('.queue-usage-warning')].find(el => el.dataset.queueId === message.id);
         if (!warning) {
           warning = document.createElement('div');
           warning.className = 'queue-usage-warning';
@@ -25173,9 +25198,7 @@
         break;
       }
       case 'openSettingsTab': {
-        if (typeof openSettingsModal === 'function') openSettingsModal();
-        settingsSheet?.showTab?.(message.tab || 'accounts');
-        if (message.focus) requestAnimationFrame(() => document.querySelector(message.focus)?.scrollIntoView?.({ behavior: 'smooth', block: 'center' }));
+        window.CLANKER_OPEN_SETTINGS?.(message.tab || 'accounts', message.focus || '');
         break;
       }
       // Answered in another window showing this chat: the card settles here exactly as it did there.
@@ -25404,7 +25427,7 @@
         // Anything still unanswered can't be answered any more.
         for (const [id, card] of pendingCards) { if (card.dataset.deferred === 'true') continue; settleCard(card, 'Turn ended', 'denied'); pendingCards.delete(id); }
         if (!completedCompaction) {
-          document.querySelectorAll('.tool-card.is-running').forEach((card) => {
+          document.querySelectorAll<HTMLElement>('.tool-card.is-running').forEach((card) => {
             finishToolCard(card, { output: rawToolOutput(card) });
             if (message.interrupted) card.classList.add('is-cancelled');
           });
@@ -25668,7 +25691,7 @@
         if (!inSetup) { if (settingsModal.el.hidden) openModal(settingsModal); chatSettings.showTab('general'); vscode.postMessage({ type: 'requestFleet' }); }
         let tries = 0;
         const reveal = () => {
-          const field = (inSetup ? cliSetupModal.el : settingsModal.el).querySelector('.cs-login .cs-login-code');
+          const field = (inSetup ? cliSetupModal.el : settingsModal.el).querySelector<HTMLElement>('.cs-login .cs-login-code');
           if (!field) { if (++tries < 20) setTimeout(reveal, 100); return; }
           field.scrollIntoView({ block: 'center', behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth' });
           field.focus({ preventScroll: true });
@@ -25707,7 +25730,7 @@
         chatLoadingQueueCount = 0;
         schedulerTasks = Array.isArray(message.queue) ? message.queue : [];
         overlayModelPicks();
-        for (const button of transcriptEl.querySelectorAll('.continue-at-reset')) if (hasQueuedContinue(button.dataset.resetAgent)) button.remove();
+        for (const button of transcriptEl.querySelectorAll<HTMLElement>('.continue-at-reset')) if (hasQueuedContinue(button.dataset.resetAgent)) button.remove();
         renderQueueButton();
         if (!queueStrip.querySelector('.is-dragging')) renderTurnQueue();
         renderComposerState();
@@ -25753,7 +25776,7 @@
         break;
       }
       case 'scheduleTaskFailed': {
-        for (const button of transcriptEl.querySelectorAll('.continue-at-reset')) {
+        for (const button of transcriptEl.querySelectorAll<HTMLButtonElement>('.continue-at-reset')) {
           button.disabled = false;
           button.querySelector('span').textContent = `Continue when ${AGENT_LABELS[button.dataset.resetAgent]} resets`;
         }
