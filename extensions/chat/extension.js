@@ -142,6 +142,8 @@ const chatFamilies = lazyProxy(() => require('./lib/chat-families.js'));
 const getSessionDirMod = lazyMod(() => require('./lib/session-dir.js'));
 const resolveSessionDir = lazyFn(getSessionDirMod, 'resolveSessionDir');
 const openSecureTransfer = (...args) => require('./lib/secure-transfer-panel.js').openSecureTransfer(...args);
+const secureRecipientsStore = lazyProxy(() => require('./lib/secure-recipients.js'));
+const secureTransferHost = lazyProxy(() => require('./lib/secure-transfer-host.js'));
 const getChatRecoveryMod = lazyMod(() => require('./lib/chat-recovery.js'));
 const ChatRecovery = lazyCtor(getChatRecoveryMod, 'ChatRecovery');
 const writeMicroHandoff = (...args) => require('./lib/handoff.js').writeMicroHandoff(...args);
@@ -4344,6 +4346,7 @@ class ChatWindowHost {
     this.typingRequest?.abort();
     this.cancelBlenderRender?.();
     this.atlas?.close();
+    if (this.secureDecryptCache) secureTransferHost.clearDecryptCache(this.secureDecryptCache);
     void this.deps.chatWindowManager?.launcherDeps?.stopMicTest?.({ view: this.settingsPane?.view, reason: 'closed' });
     this.panelDisposed = true;
     this.closeSvgPreviews();
@@ -4841,15 +4844,39 @@ class ChatWindowHost {
       case 'setFolderChats': await this.deps.chatWindowManager.setFolderChats(message.id, message.chatIds); break;
       case 'pickAttachments': await this.pickAttachments(message); break;
       case 'secureTransferSave': {
-        // The inline box: encrypt to the given public key and save under ~/Clanker Secure Transfer. The text is never logged or kept.
+        // The inline box: encrypt to the given public key (or saved recipient name) and save under ~/Clanker Secure Transfer. The text is never logged or kept.
         const reply = (result) => this.panel.webview.postMessage({ type: 'secureTransferResult', id: String(message.id || '').slice(0, 64), ...result });
         if (vscode.env.remoteName) { await reply({ ok: false, error: 'Secure Text Transfer is available in local editor windows.' }); break; }
         if (typeof message.recipient !== 'string' || typeof message.text !== 'string') { await reply({ ok: false, error: 'Could not save the encrypted file.' }); break; }
-        await reply(await require('./lib/secure-transfer.js').saveToTransferFolder({ recipient: message.recipient, text: message.text }));
+        if (secureRecipientsStore.isSecretKey(message.recipient)) {
+          await reply({ ok: false, error: 'Never paste a private key here. Choose a saved recipient or paste an age1… public key.' });
+          break;
+        }
+        const resolved = secureRecipientsStore.resolve(secureRecipientsStore.recipientsFile(this.deps.sessionDir), message.recipient);
+        await reply(await require('./lib/secure-transfer.js').saveToTransferFolder({ recipient: resolved ? resolved.recipient : message.recipient, text: message.text }));
         break;
       }
       case 'openSecureTransfer':
-        if (this.panel.active) await openSecureTransfer(vscode, this.panel.viewColumn);
+        if (this.panel.active) {
+          await openSecureTransfer(vscode, this.panel.viewColumn, { recipientsFile: secureRecipientsStore.recipientsFile(this.deps.sessionDir) });
+        }
+        break;
+      case 'secureRecipientsList':
+      case 'secureRecipientsAdd':
+      case 'secureRecipientsRename':
+      case 'secureRecipientsRemove':
+      case 'secureKeygen':
+      case 'secureDecryptPickFile':
+      case 'secureDecryptRun':
+      case 'secureDecryptClose':
+        this.secureDecryptCache ||= new Map();
+        await secureTransferHost.handleSecureTransferMessage({
+          vscode,
+          webview: this.panel.webview,
+          sessionDir: this.deps.sessionDir,
+          decryptCache: this.secureDecryptCache,
+          message,
+        });
         break;
       case 'attachUris':
       case 'mentionUris':
@@ -5180,6 +5207,7 @@ class ChatWindowHost {
       }
       case 'contactsList': {
         this.panel.webview.postMessage({ type: 'contactsList', contacts: contactsStore.list(contactsFile(this.deps.sessionDir)) });
+    this.panel.webview.postMessage({ type: 'secureRecipientsList', recipients: secureRecipientsStore.list(secureRecipientsStore.recipientsFile(this.deps.sessionDir)) });
         break;
       }
       case 'contactsAdd': {
@@ -5194,6 +5222,7 @@ class ChatWindowHost {
       case 'contactsRemove': {
         contactsStore.remove(contactsFile(this.deps.sessionDir), message.id || message.handle);
         this.panel.webview.postMessage({ type: 'contactsList', contacts: contactsStore.list(contactsFile(this.deps.sessionDir)) });
+    this.panel.webview.postMessage({ type: 'secureRecipientsList', recipients: secureRecipientsStore.list(secureRecipientsStore.recipientsFile(this.deps.sessionDir)) });
         break;
       }
       case 'postTurnShareAction': {
@@ -5945,6 +5974,7 @@ class ChatWindowHost {
     this.postRoutineSnapshots();
     this.postActiveEditorFile({ force: true });
     this.panel.webview.postMessage({ type: 'contactsList', contacts: contactsStore.list(contactsFile(this.deps.sessionDir)) });
+    this.panel.webview.postMessage({ type: 'secureRecipientsList', recipients: secureRecipientsStore.list(secureRecipientsStore.recipientsFile(this.deps.sessionDir)) });
     void run.drain();
     const hold = run.authHold && !run.authHold.bannerDismissed && this.deps.authGate?.incident(run.authHold.agent);
     if (hold) this.panel.webview.postMessage(run.authHoldMessage(hold));
