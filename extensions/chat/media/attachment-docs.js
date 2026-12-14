@@ -419,11 +419,30 @@
     return { element: view.root, dispose: () => { disposed = true; revokeAll(blobUrls); } };
   }
 
+  let officeParsersPromise = null;
+  function ensureOfficeParsers() {
+    if (window.officeParsers?.parsePptxSlide) return Promise.resolve(window.officeParsers);
+    if (window.clankerLazy?.ensureOfficeParsers) return window.clankerLazy.ensureOfficeParsers();
+    const url = window.CLANKER_LAZY_ASSETS?.officeParsers;
+    if (!url) return Promise.resolve(window.officeParsers || null);
+    if (!officeParsersPromise) {
+      officeParsersPromise = new Promise((resolve) => {
+        const s = document.createElement('script');
+        s.src = url;
+        s.async = false;
+        s.onload = () => resolve(window.officeParsers || null);
+        s.onerror = () => { officeParsersPromise = null; resolve(window.officeParsers || null); };
+        document.head.append(s);
+      });
+    }
+    return officeParsersPromise;
+  }
+
   function docViewer(attachment, name, fmt) {
     const view = frame(name, fmt(attachment.size)); view.status('Loading…');
     let disposed = false, delegate = null;
     (async () => {
-      const [bytes] = await Promise.all([readOfficeBytes(attachment), window.clankerLazy?.ensureOfficeParsers?.()]);
+      const [bytes] = await Promise.all([readOfficeBytes(attachment), ensureOfficeParsers()]);
       if (disposed) return;
       if (!window.officeParsers?.parseDoc) throw new Error('Legacy Word parser unavailable');
       const parsed = window.officeParsers.parseDoc(bytes);
@@ -479,7 +498,7 @@
     const view = frame(name, fmt(attachment.size)); view.status('Loading…');
     let disposed = false, delegate = null;
     (async () => {
-      const [bytes] = await Promise.all([readOfficeBytes(attachment), window.clankerLazy?.ensureOfficeParsers?.()]);
+      const [bytes] = await Promise.all([readOfficeBytes(attachment), ensureOfficeParsers()]);
       if (disposed) return;
       if (!window.officeParsers?.parseXls) throw new Error('Legacy Excel parser unavailable');
       const parsed = window.officeParsers.parseXls(bytes);
@@ -494,10 +513,25 @@
     return { element: view.root, dispose: () => { disposed = true; delegate?.dispose?.(); } };
   }
 
-  // ---------- PowerPoint (.pptx) native slide reader ----------
+  // ---------- PowerPoint (.pptx) native slide reader & layer inspector ----------
+  const PPTX_KIND_ICONS = {
+    text: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3.5h10M8 3.5v9M5.75 12.5h4.5"/></svg>',
+    shape: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" aria-hidden="true"><rect x="2.75" y="3.5" width="10.5" height="9" rx="1.8"/></svg>',
+    image: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.25" y="3" width="11.5" height="10" rx="1.6"/><circle cx="6" cy="6.4" r="1.1"/><path d="m3.5 11.2 3-3 2.3 2.2 1.6-1.5 2.1 2.3"/></svg>',
+    table: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="2.25" y="3" width="11.5" height="10" rx="1.5"/><path d="M2.5 6.5h11M2.5 9.8h11M6.5 3.2v9.6M10.2 3.2v9.6"/></svg>',
+    group: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="7.2" height="7.2" rx="1.3"/><rect x="6.3" y="6.3" width="7.2" height="7.2" rx="1.3"/></svg>',
+    layers: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.4 13.5 5.4 8 8.4 2.5 5.4 8 2.4Z"/><path d="m2.5 8.3 5.5 3 5.5-3"/><path d="m2.5 11.1 5.5 3 5.5-3"/></svg>',
+    fanout: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="6.5" width="7.5" height="7" rx="1.2"/><path d="M5 4.5h6.5a1.2 1.2 0 0 1 1.2 1.2V11"/><path d="M7.5 2.5h5.3A1.2 1.2 0 0 1 14 3.7v4.8"/></svg>',
+    cycle: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.5 6.5A4.8 4.8 0 0 0 4 4.8M3.5 9.5a4.8 4.8 0 0 0 8.5 1.7"/><path d="M3.2 2.9v2.4h2.4M12.8 13.1v-2.4h-2.4"/></svg>',
+    covered: '<svg viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4.5" width="6.5" height="6.5" rx="1" stroke-dasharray="1.8 1.5"/><rect x="5.5" y="2.5" width="6.5" height="6.5" rx="1"/></svg>',
+  };
+
+  const PPTX_KIND_LABELS = { text: 'Text', shape: 'Shape', image: 'Image', table: 'Table', group: 'Group' };
+
   function parsePptxParagraph(pNode) {
     const pPr = first(pNode, A, 'pPr');
     const level = Number(pPr?.getAttribute('lvl')) || 0;
+    const align = pPr?.getAttribute('algn') || '';
     const hasBullet = pPr && !first(pPr, A, 'buNone') && (first(pPr, A, 'buChar') || first(pPr, A, 'buAutoNum') || level > 0);
     const runs = [];
     for (const child of pNode.children) {
@@ -519,23 +553,63 @@
       }
     }
     const plain = runs.map((r) => r.text).join('').trim();
-    return plain ? { level, bullet: Boolean(hasBullet), runs } : null;
+    return plain ? { level, align, bullet: Boolean(hasBullet), runs } : null;
   }
 
-  function renderPptxRuns(container, runs) {
+  function renderPptxRuns(container, runs, applyColor = false) {
     for (const r of runs) {
       const span = el('span', '', r.text);
       if (r.bold) span.style.fontWeight = '650';
       if (r.italic) span.style.fontStyle = 'italic';
       if (r.underline) span.style.textDecoration = 'underline';
+      if (applyColor && r.color) span.style.color = r.color;
       container.append(span);
     }
   }
 
-  function pptxSlideContent(slideXml, mediaUrls, notesXml = null) {
+  function fallbackOrderLayers(layers) {
+    if (window.officeParsers?.orderLayersForPanel) return window.officeParsers.orderLayersForPanel(layers);
+    return [...(layers || [])].sort((a, b) => b.zIndex - a.zIndex);
+  }
+
+  function fallbackHitTest(layers, xPct, yPct, opts) {
+    if (window.officeParsers?.hitTestLayers) return window.officeParsers.hitTestLayers(layers, xPct, yPct, opts);
+    return [...(layers || [])]
+      .filter((l) => (opts?.includeGroups || l.kind !== 'group') && l.bounds && xPct >= l.bounds.x && xPct <= l.bounds.x + l.bounds.w && yPct >= l.bounds.y && yPct <= l.bounds.y + l.bounds.h)
+      .sort((a, b) => b.zIndex - a.zIndex);
+  }
+
+  function fallbackCycleAtPoint(layers, xPct, yPct, currentId, opts) {
+    if (window.officeParsers?.cycleLayerAtPoint) return window.officeParsers.cycleLayerAtPoint(layers, xPct, yPct, currentId, opts);
+    const hits = fallbackHitTest(layers, xPct, yPct, opts);
+    if (!hits.length) return { layer: null, hits, index: -1 };
+    const idx = currentId ? hits.findIndex((l) => l.layerId === currentId) : -1;
+    const next = idx >= 0 ? (idx + 1) % hits.length : 0;
+    return { layer: hits[next], hits, index: next };
+  }
+
+  function fallbackOverlapStack(layers, targetId) {
+    if (window.officeParsers?.findOverlappingStack) return window.officeParsers.findOverlappingStack(layers, targetId);
+    const target = (layers || []).find((l) => l.layerId === targetId);
+    if (!target) return [];
+    const cx = target.bounds.x + target.bounds.w / 2;
+    const cy = target.bounds.y + target.bounds.h / 2;
+    return fallbackHitTest(layers, cx, cy, { includeGroups: false });
+  }
+
+  function pptxSlideContent(slideXml, mediaUrls, notesXml = null, options = {}) {
+    if (window.officeParsers?.parsePptxSlide) {
+      return window.officeParsers.parsePptxSlide(slideXml, {
+        ...options,
+        mediaUrls,
+        notesXml,
+      });
+    }
+    // Lightweight fallback if officeParsers has not been loaded yet.
     const doc = xml(slideXml);
     const spTree = doc.getElementsByTagNameNS(P, 'spTree')[0];
     const items = [];
+    const layers = [];
     if (spTree) {
       for (const node of spTree.children) {
         if (node.localName === 'sp') {
@@ -546,18 +620,38 @@
           const paragraphs = kids(txBody, A, 'p').map(parsePptxParagraph).filter(Boolean);
           if (!paragraphs.length) continue;
           const role = /^(?:title|ctrTitle)$/i.test(phType) ? 'title' : /^subTitle$/i.test(phType) ? 'subtitle' : 'body';
-          items.push({ kind: 'text', role, paragraphs });
+          const text = paragraphs.map((p) => p.runs.map((r) => r.text).join('')).join('\n').trim();
+          const cNvPr = node.getElementsByTagNameNS(P, 'cNvPr')[0];
+          const rawName = cNvPr?.getAttribute('name') || `Text ${layers.length + 1}`;
+          const zIndex = layers.length;
+          const layerId = `s0-l${zIndex}`;
+          const bounds = { x: 6, y: Math.min(82, 8 + zIndex * 20), w: 88, h: 18, emu: null, hasExplicitBounds: false };
+          layers.push({ layerId, shapeId: cNvPr?.getAttribute('id') || '', kind: 'text', name: text ? `${rawName} — ${text.slice(0, 34)}` : rawName, rawName, zIndex, parentGroupId: null, depth: 0, childIds: [], bounds, rotation: 0, style: { fill: null, fillOpacity: 1, stroke: null, strokeWidthPx: 0, shapePreset: 'rect' }, role, paragraphs, text, textPreview: text.slice(0, 48), coveredBy: [], isCovered: false });
+          items.push({ kind: 'text', role, paragraphs, layerId, zIndex, bounds, name: rawName });
         } else if (node.localName === 'pic') {
           const blip = node.getElementsByTagNameNS(A, 'blip')[0];
           const rId = blip?.getAttributeNS(R, 'embed');
-          if (rId && mediaUrls.has(rId)) items.push({ kind: 'image', ...mediaUrls.get(rId) });
+          if (rId && mediaUrls?.has(rId)) {
+            const media = mediaUrls.get(rId);
+            const zIndex = layers.length;
+            const layerId = `s0-l${zIndex}`;
+            const bounds = { x: 10, y: Math.min(60, 10 + zIndex * 18), w: 80, h: 34, emu: null, hasExplicitBounds: false };
+            layers.push({ layerId, shapeId: '', kind: 'image', name: media.name || `Image ${zIndex + 1}`, rawName: media.name || 'Image', zIndex, parentGroupId: null, depth: 0, childIds: [], bounds, rotation: 0, style: { fill: null, fillOpacity: 1, stroke: null, strokeWidthPx: 0, shapePreset: 'rect' }, role: null, paragraphs: [], text: '', textPreview: '', url: media.url, imageName: media.name, coveredBy: [], isCovered: false });
+            items.push({ kind: 'image', ...media, layerId, zIndex, bounds });
+          }
         } else if (node.localName === 'graphicFrame') {
           const tbl = node.getElementsByTagNameNS(A, 'tbl')[0];
           if (!tbl) continue;
           const rows = kids(tbl, A, 'tr').slice(0, MAX_ROWS).map((tr) =>
             kids(tr, A, 'tc').slice(0, MAX_COLS).map((tc) =>
               [...tc.getElementsByTagNameNS(A, 'p')].map((p) => [...p.getElementsByTagNameNS(A, 't')].map((t) => t.textContent).join('')).filter(Boolean).join('\n')));
-          if (rows.length) items.push({ kind: 'table', rows });
+          if (rows.length) {
+            const zIndex = layers.length;
+            const layerId = `s0-l${zIndex}`;
+            const bounds = { x: 6, y: Math.min(65, 12 + zIndex * 18), w: 88, h: 28, emu: null, hasExplicitBounds: false };
+            layers.push({ layerId, shapeId: '', kind: 'table', name: `Table ${zIndex + 1}`, rawName: `Table ${zIndex + 1}`, zIndex, parentGroupId: null, depth: 0, childIds: [], bounds, rotation: 0, style: { fill: null, fillOpacity: 1, stroke: null, strokeWidthPx: 0, shapePreset: 'rect' }, role: null, paragraphs: [], text: rows.map((r) => r.join('\t')).join('\n'), textPreview: rows[0]?.join(' · ') || '', rows, coveredBy: [], isCovered: false });
+            items.push({ kind: 'table', rows, layerId, zIndex, bounds });
+          }
         }
       }
     }
@@ -579,7 +673,172 @@
         notes = lines.join('\n');
       } catch { /* ignore broken notes */ }
     }
-    return { items, notes };
+    return { items, layers, notes, background: null, slideSize: { cx: 12192000, cy: 6858000, aspectRatio: 16 / 9 } };
+  }
+
+  function formatLayerDimensions(layer, slideSize) {
+    if (!layer?.bounds) return '';
+    const { w, h, emu } = layer.bounds;
+    if (emu && emu.cx > 0 && emu.cy > 0) {
+      const wIn = (emu.cx / 914400).toFixed(1).replace(/\.0$/, '');
+      const hIn = (emu.cy / 914400).toFixed(1).replace(/\.0$/, '');
+      return `${Math.round(w)}% × ${Math.round(h)}% (${wIn}" × ${hIn}")`;
+    }
+    if (slideSize?.widthIn && slideSize?.heightIn) {
+      const wIn = ((w / 100) * slideSize.widthIn).toFixed(1).replace(/\.0$/, '');
+      const hIn = ((h / 100) * slideSize.heightIn).toFixed(1).replace(/\.0$/, '');
+      return `${Math.round(w)}% × ${Math.round(h)}% (${wIn}" × ${hIn}")`;
+    }
+    return `${Math.round(w)}% × ${Math.round(h)}%`;
+  }
+
+  function copyPlainText(text) {
+    if (!text) return Promise.resolve(false);
+    if (navigator.clipboard?.writeText) {
+      return navigator.clipboard.writeText(text).then(() => true, () => false);
+    }
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.append(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      ta.remove();
+      return Promise.resolve(ok);
+    } catch {
+      return Promise.resolve(false);
+    }
+  }
+
+  function quoteLayerIntoChat(viewRoot, { fileName, slideNumber, layer, hooks }) {
+    const snippet = (layer.text || layer.textPreview || layer.name || '').trim();
+    const header = `[${fileName} · Slide ${slideNumber} · ${layer.rawName || layer.name} (z=${layer.zIndex})]`;
+    const quote = snippet ? `> ${header}\n> ${snippet.replace(/\r?\n/g, '\n> ')}` : `> ${header}`;
+    if (typeof hooks?.onQuoteLayer === 'function') {
+      hooks.onQuoteLayer({ fileName, slideNumber, layer, quote });
+    }
+    viewRoot.dispatchEvent(new CustomEvent('clanker-pptx-quote', {
+      bubbles: true,
+      detail: { fileName, slideNumber, layerId: layer.layerId, name: layer.name, zIndex: layer.zIndex, text: snippet, quote },
+    }));
+    const promptInput = document.getElementById('promptInput');
+    if (promptInput && 'value' in promptInput) {
+      const cur = promptInput.value || '';
+      const sep = cur && !cur.endsWith('\n') ? '\n\n' : '';
+      promptInput.value = `${cur}${sep}${quote}\n`;
+      promptInput.dispatchEvent(new Event('input', { bubbles: true }));
+      promptInput.focus();
+      const closeBtn = viewRoot.closest('.image-lightbox')?.querySelector('.image-lightbox-close');
+      if (closeBtn) closeBtn.click();
+    }
+    return quote;
+  }
+
+  function isLightHexColor(cssColor) {
+    const m = /^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(String(cssColor || '').trim());
+    if (!m) return false;
+    const r = parseInt(m[1], 16) / 255;
+    const g = parseInt(m[2], 16) / 255;
+    const b = parseInt(m[3], 16) / 255;
+    return (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.62;
+  }
+
+  function buildLayerTagContent(container, layer) {
+    container.append(
+      el('span', 'pptx-tag-name', `#${layer.rawName || layer.name}`),
+      el('span', 'pptx-tag-z', `· z=${layer.zIndex}`),
+    );
+  }
+
+  function buildPptxLayerElement(layer, visualSlot, totalVisual) {
+    const node = el('div', `pptx-layer is-kind-${layer.kind}`);
+    node.dataset.layerId = layer.layerId;
+    node.dataset.layerKind = layer.kind;
+    node.dataset.zIndex = String(layer.zIndex);
+    if (layer.parentGroupId) node.dataset.parentGroupId = layer.parentGroupId;
+    node.style.left = `${layer.bounds.x}%`;
+    node.style.top = `${layer.bounds.y}%`;
+    node.style.width = `${layer.bounds.w}%`;
+    node.style.height = `${layer.bounds.h}%`;
+    node.style.zIndex = String(layer.zIndex + 1);
+    const centeredSlot = visualSlot - (totalVisual - 1) / 2;
+    const fanStep = Math.min(1, 5 / Math.max(1, totalVisual));
+    node.style.setProperty('--layer-slot', String(centeredSlot));
+    node.style.setProperty('--layer-index', String(visualSlot));
+    node.style.setProperty('--fan-step', String(fanStep));
+    if (layer.rotation) node.style.setProperty('--layer-rot', `${layer.rotation}deg`);
+
+    const content = el('div', 'pptx-layer-body');
+    const st = layer.style || {};
+    if (layer.kind === 'shape' || (layer.kind === 'text' && (st.fill || st.stroke))) {
+      if (st.fill) content.style.background = st.fill;
+      if (st.stroke) content.style.border = `${st.strokeWidthPx || 1}px solid ${st.stroke}`;
+      if (st.shapePreset === 'roundRect') content.classList.add('is-round-rect');
+      else if (st.shapePreset === 'ellipse') content.classList.add('is-ellipse');
+    }
+    if (layer.kind === 'shape' && !st.fill && !st.stroke) {
+      content.classList.add('is-default-shape');
+    }
+
+    if (layer.kind === 'image') {
+      if (layer.url) {
+        const img = document.createElement('img');
+        img.className = 'pptx-layer-img';
+        img.src = layer.url;
+        img.alt = layer.imageName || layer.rawName || 'Slide image';
+        img.draggable = false;
+        content.append(img);
+      } else {
+        const stub = el('div', 'pptx-layer-img-stub');
+        stub.innerHTML = PPTX_KIND_ICONS.image;
+        stub.append(el('span', '', layer.imageName || layer.rawName || 'Image'));
+        content.append(stub);
+      }
+      if (st.stroke) content.style.border = `${st.strokeWidthPx || 1}px solid ${st.stroke}`;
+    } else if (layer.kind === 'table' && layer.rows?.length) {
+      content.classList.add('is-table');
+      content.append(renderTable(layer.rows, { header: true }));
+    } else if (layer.kind === 'group') {
+      content.classList.add('is-group-box');
+    } else if (layer.paragraphs?.length) {
+      const textWrap = el('div', `pptx-layer-text${layer.role ? ` is-${layer.role}` : ''}`);
+      let lightRunCount = 0;
+      let coloredRunCount = 0;
+      for (const para of layer.paragraphs) {
+        const pEl = el('p', para.bullet ? 'doc-slide-bullet' : 'doc-slide-p');
+        if (para.level > 0) pEl.style.paddingLeft = `${Math.min(para.level, 4) * 1.1 + (para.bullet ? 1.1 : 0)}em`;
+        if (para.align === 'ctr') pEl.style.textAlign = 'center';
+        else if (para.align === 'r') pEl.style.textAlign = 'right';
+        for (const r of para.runs) {
+          if (r.color) {
+            coloredRunCount++;
+            if (isLightHexColor(r.color)) lightRunCount++;
+          }
+        }
+        renderPptxRuns(pEl, para.runs, true);
+        textWrap.append(pEl);
+      }
+      if (!st.fill && coloredRunCount > 0 && lightRunCount / coloredRunCount >= 0.5) {
+        node.classList.add('has-light-text');
+      }
+      content.append(textWrap);
+    } else if (layer.subKind === 'chart') {
+      content.classList.add('is-default-shape', 'is-chart-stub');
+      content.append(el('span', '', layer.rawName || 'Chart'));
+    }
+
+    // Miniature z-index pill shown on each separated plane in Fanned-Out mode
+    const zChip = el('span', 'pptx-fan-chip', `z${layer.zIndex}`);
+    zChip.setAttribute('aria-hidden', 'true');
+    // Floating selection tag attached to the layer itself when Fanned-Out mode is active
+    const floatTag = el('span', 'pptx-layer-float-tag');
+    buildLayerTagContent(floatTag, layer);
+    floatTag.setAttribute('aria-hidden', 'true');
+
+    node.append(content, zChip, floatTag);
+    return node;
   }
 
   function buildSlideDeckUi(view, { count, aspectRatio = 16 / 9, renderSlide, label = 'Slide' }) {
@@ -640,37 +899,515 @@
     return () => { ticket++; view.body.removeEventListener('keydown', onKey); };
   }
 
-  function pptxViewer(attachment, name, fmt) {
+  function buildPptxDeckUi(view, { count, aspectRatio = 16 / 9, loadSlide, fileName, hooks = {} }) {
+    const deck = el('div', 'doc-slides is-pptx-deck');
+    const workspace = el('div', 'pptx-workspace');
+    const mainCol = el('div', 'pptx-main');
+    const stage = el('div', 'doc-slide-stage pptx-stage');
+    const card = el('div', 'doc-slide-card pptx-slide-card');
+    card.style.setProperty('--slide-ar', String(Math.max(1.1, Math.min(2.4, aspectRatio || 16 / 9))));
+    stage.append(card);
+
+    // Selection detail bar (unobtrusive strip beneath slide stage)
+    const selBar = el('div', 'pptx-selection-bar');
+    selBar.hidden = true;
+    selBar.setAttribute('role', 'region');
+    selBar.setAttribute('aria-label', 'Selected slide layer');
+
+    const notesWrap = el('details', 'doc-slide-notes');
+    notesWrap.hidden = true;
+    const notesSum = el('summary', '', 'Speaker notes');
+    const notesBody = el('div', 'doc-slide-notes-body');
+    notesWrap.append(notesSum, notesBody);
+
+    mainCol.append(stage, selBar, notesWrap);
+
+    // Collapsible right-hand Layers panel
+    const panel = el('aside', 'pptx-layers-panel');
+    panel.setAttribute('aria-label', 'Slide layers');
+    const panelHead = el('div', 'pptx-layers-head');
+    const panelTitle = el('span', 'pptx-layers-title', 'Layers');
+    const panelCount = el('span', 'pptx-layers-count', '0');
+    const panelClear = el('button', 'pptx-layers-clear', 'Clear');
+    panelClear.type = 'button';
+    panelClear.hidden = true;
+    panelHead.append(panelTitle, panelCount, panelClear);
+    const panelList = el('div', 'pptx-layers-list');
+    panelList.setAttribute('role', 'listbox');
+    panelList.setAttribute('aria-label', 'Slide layers in stacking order');
+    panelList.tabIndex = 0;
+    const panelHint = el('div', 'pptx-layers-hint', 'Front to back · Alt+Click slide to cycle covered');
+    panel.append(panelHead, panelList, panelHint);
+
+    workspace.append(mainCol, panel);
+
+    // Toolbar controls (slide nav + Layers toggle + Fan out toggle + Cycle underneath)
+    const controls = el('div', 'pdf-preview-controls doc-slide-controls pptx-controls');
+    const prev = el('button', 'pptx-nav-btn', '‹'); prev.type = 'button'; prev.setAttribute('aria-label', 'Previous slide');
+    const status = el('span', 'pptx-slide-status'); status.setAttribute('role', 'status');
+    const next = el('button', 'pptx-nav-btn', '›'); next.type = 'button'; next.setAttribute('aria-label', 'Next slide');
+    const sep = el('span', 'pptx-controls-sep'); sep.setAttribute('aria-hidden', 'true');
+
+    const layersBtn = el('button', 'pptx-ctrl-btn');
+    layersBtn.type = 'button';
+    layersBtn.dataset.action = 'toggle-layers';
+    layersBtn.setAttribute('aria-pressed', 'true');
+    layersBtn.innerHTML = `${PPTX_KIND_ICONS.layers}<span>Layers</span><b class="pptx-ctrl-badge">0</b>`;
+
+    const fanBtn = el('button', 'pptx-ctrl-btn');
+    fanBtn.type = 'button';
+    fanBtn.dataset.action = 'toggle-fanout';
+    fanBtn.setAttribute('aria-pressed', 'false');
+    fanBtn.innerHTML = `${PPTX_KIND_ICONS.fanout}<span>Fan out</span>`;
+
+    const cycleBtn = el('button', 'pptx-ctrl-btn pptx-cycle-btn');
+    cycleBtn.type = 'button';
+    cycleBtn.dataset.action = 'cycle-underneath';
+    cycleBtn.hidden = true;
+    cycleBtn.title = 'Select the next overlapping layer underneath (Alt+Click)';
+    cycleBtn.innerHTML = `${PPTX_KIND_ICONS.cycle}<span class="pptx-cycle-label">Cycle underneath</span>`;
+
+    controls.append(prev, status, next, sep, layersBtn, fanBtn, cycleBtn);
+    deck.append(workspace, controls);
+    view.body.replaceChildren(deck);
+
+    let index = 0;
+    let ticket = 0;
+    let activeSlide = null;
+    let orderedLayers = [];
+    let layerDomMap = new Map();
+    let rowDomMap = new Map();
+    let overlayNode = null;
+    let selectedLayerId = null;
+    let hoveredLayerId = null;
+    let layersOpen = true;
+    let fannedOut = false;
+    let lastHitPoint = null;
+    let copyTimer = null;
+    let quoteTimer = null;
+
+    const getSelectedLayer = () => activeSlide?.layers?.find((l) => l.layerId === selectedLayerId) || null;
+
+    const getOverlapContext = () => {
+      if (!activeSlide?.layers?.length) return { hits: [], index: -1 };
+      if (lastHitPoint) {
+        const hits = fallbackHitTest(activeSlide.layers, lastHitPoint.xPct, lastHitPoint.yPct, { includeGroups: false });
+        if (hits.length > 1 && (!selectedLayerId || hits.some((l) => l.layerId === selectedLayerId))) {
+          return { hits, index: selectedLayerId ? hits.findIndex((l) => l.layerId === selectedLayerId) : 0 };
+        }
+      }
+      if (selectedLayerId) {
+        const hits = fallbackOverlapStack(activeSlide.layers, selectedLayerId);
+        if (hits.length > 1) {
+          return { hits, index: hits.findIndex((l) => l.layerId === selectedLayerId) };
+        }
+      }
+      return { hits: [], index: -1 };
+    };
+
+    const syncButtons = () => {
+      prev.disabled = index <= 0;
+      next.disabled = index >= count - 1;
+      status.textContent = `Slide ${index + 1} of ${count}`;
+      const layerCount = activeSlide?.layers?.length || 0;
+      const badge = layersBtn.querySelector('.pptx-ctrl-badge');
+      if (badge) badge.textContent = String(layerCount);
+      panelCount.textContent = String(layerCount);
+      layersBtn.setAttribute('aria-pressed', String(layersOpen));
+      panel.hidden = !layersOpen;
+      deck.classList.toggle('is-layers-open', layersOpen);
+      fanBtn.setAttribute('aria-pressed', String(fannedOut));
+      deck.classList.toggle('is-fanned', fannedOut);
+      deck.classList.toggle('has-selection', Boolean(selectedLayerId));
+      panelClear.hidden = !selectedLayerId;
+
+      const overlap = getOverlapContext();
+      if (overlap.hits.length > 1) {
+        cycleBtn.hidden = false;
+        const pos = overlap.index >= 0 ? `${overlap.index + 1}/${overlap.hits.length}` : `${overlap.hits.length}`;
+        const lbl = cycleBtn.querySelector('.pptx-cycle-label');
+        if (lbl) lbl.textContent = `Cycle underneath (${pos})`;
+      } else {
+        cycleBtn.hidden = true;
+      }
+    };
+
+    const renderSelectionBar = () => {
+      const layer = getSelectedLayer();
+      if (!layer) {
+        selBar.hidden = true;
+        selBar.replaceChildren();
+        return;
+      }
+      selBar.hidden = false;
+      const info = el('div', 'pptx-sel-info');
+      const kindPill = el('span', `pptx-kind-pill is-kind-${layer.kind}`, PPTX_KIND_LABELS[layer.kind] || layer.kind);
+      const nameEl = el('strong', 'pptx-sel-name', layer.rawName || layer.name);
+      nameEl.title = layer.name;
+      const zPill = el('span', 'pptx-sel-meta', `z=${layer.zIndex}`);
+      const dimText = formatLayerDimensions(layer, activeSlide?.slideSize);
+      const dimEl = dimText ? el('span', 'pptx-sel-meta', dimText) : null;
+      info.append(kindPill, nameEl, zPill);
+      if (dimEl) info.append(dimEl);
+      if (layer.isCovered) info.append(el('span', 'pptx-sel-covered', 'Covered'));
+
+      const snippetText = (layer.textPreview || '').trim();
+      const snippetEl = snippetText ? el('span', 'pptx-sel-snippet', `“${snippetText}”`) : null;
+      if (snippetEl) snippetEl.title = layer.text || snippetText;
+
+      const actions = el('div', 'pptx-sel-actions');
+      if (layer.text && layer.text.trim()) {
+        const copyBtn = el('button', 'pptx-sel-btn', 'Copy text');
+        copyBtn.type = 'button';
+        copyBtn.dataset.action = 'copy-layer-text';
+        copyBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          void copyPlainText(layer.text).then((ok) => {
+            clearTimeout(copyTimer);
+            copyBtn.textContent = ok ? 'Copied' : 'Copy failed';
+            copyTimer = setTimeout(() => { copyBtn.textContent = 'Copy text'; }, 1400);
+          });
+        });
+
+        const quoteBtn = el('button', 'pptx-sel-btn is-primary', 'Quote in chat');
+        quoteBtn.type = 'button';
+        quoteBtn.dataset.action = 'quote-layer-text';
+        quoteBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          quoteLayerIntoChat(view.root, { fileName, slideNumber: index + 1, layer, hooks });
+          clearTimeout(quoteTimer);
+          quoteBtn.textContent = 'Quoted';
+          quoteTimer = setTimeout(() => { quoteBtn.textContent = 'Quote in chat'; }, 1400);
+        });
+        actions.append(copyBtn, quoteBtn);
+      }
+
+      const closeSel = el('button', 'pptx-sel-close', '×');
+      closeSel.type = 'button';
+      closeSel.setAttribute('aria-label', 'Clear layer selection');
+      closeSel.addEventListener('click', (e) => { e.stopPropagation(); selectLayer(null); });
+      actions.append(closeSel);
+
+      selBar.replaceChildren(info);
+      if (snippetEl) selBar.append(snippetEl);
+      selBar.append(actions);
+    };
+
+    const renderSelectionOverlay = () => {
+      if (!overlayNode) return;
+      overlayNode.replaceChildren();
+      const layer = getSelectedLayer();
+      if (!layer) return;
+
+      const box = el('div', `pptx-selection-box is-kind-${layer.kind}`);
+      box.dataset.selectedLayerId = layer.layerId;
+      box.style.left = `${layer.bounds.x}%`;
+      box.style.top = `${layer.bounds.y}%`;
+      box.style.width = `${layer.bounds.w}%`;
+      box.style.height = `${layer.bounds.h}%`;
+      if (layer.rotation) box.style.transform = `rotate(${layer.rotation}deg)`;
+
+      const tag = el('span', 'pptx-selection-tag');
+      buildLayerTagContent(tag, layer);
+      if (layer.bounds.y < 11) tag.classList.add('is-inside');
+      if (layer.bounds.x > 64) tag.classList.add('is-right');
+      box.append(tag);
+
+      for (const pos of ['nw', 'ne', 'sw', 'se']) {
+        box.append(el('i', `pptx-handle is-${pos}`));
+      }
+      overlayNode.append(box);
+    };
+
+    const syncSelectionVisuals = () => {
+      const selected = getSelectedLayer();
+      const descendantSet = new Set();
+      if (selected?.kind === 'group' && activeSlide?.layers) {
+        const queue = [...(selected.childIds || [])];
+        while (queue.length) {
+          const cid = queue.shift();
+          if (descendantSet.has(cid)) continue;
+          descendantSet.add(cid);
+          const child = activeSlide.layers.find((l) => l.layerId === cid);
+          if (child?.childIds?.length) queue.push(...child.childIds);
+        }
+      }
+
+      for (const [id, dom] of layerDomMap.entries()) {
+        dom.classList.toggle('is-selected', id === selectedLayerId);
+        dom.classList.toggle('is-hovered', Boolean(hoveredLayerId && id === hoveredLayerId && id !== selectedLayerId));
+        dom.classList.toggle('is-group-member-selected', descendantSet.has(id));
+      }
+      for (const [id, row] of rowDomMap.entries()) {
+        const isSel = id === selectedLayerId;
+        row.setAttribute('aria-selected', String(isSel));
+        row.classList.toggle('is-selected', isSel);
+      }
+
+      renderSelectionOverlay();
+      renderSelectionBar();
+      syncButtons();
+    };
+
+    const selectLayer = (layerId, { scrollRow = false, keepHitPoint = false } = {}) => {
+      if (!keepHitPoint) lastHitPoint = null;
+      selectedLayerId = layerId || null;
+      syncSelectionVisuals();
+      if (scrollRow && selectedLayerId) {
+        rowDomMap.get(selectedLayerId)?.scrollIntoView?.({ block: 'nearest' });
+      }
+    };
+
+    const cycleUnderneath = () => {
+      if (!activeSlide?.layers?.length) return;
+      if (lastHitPoint) {
+        const { layer } = fallbackCycleAtPoint(activeSlide.layers, lastHitPoint.xPct, lastHitPoint.yPct, selectedLayerId, { includeGroups: false });
+        if (layer) { selectLayer(layer.layerId, { scrollRow: true, keepHitPoint: true }); return; }
+      }
+      if (selectedLayerId) {
+        const stack = fallbackOverlapStack(activeSlide.layers, selectedLayerId);
+        if (stack.length > 1) {
+          const curIdx = stack.findIndex((l) => l.layerId === selectedLayerId);
+          const nextLayer = stack[(curIdx + 1) % stack.length];
+          if (nextLayer) selectLayer(nextLayer.layerId, { scrollRow: true });
+        }
+      }
+    };
+
+    const renderLayersPanel = () => {
+      panelList.replaceChildren();
+      rowDomMap = new Map();
+      orderedLayers = fallbackOrderLayers(activeSlide?.layers || []);
+      if (!orderedLayers.length) {
+        panelList.append(el('div', 'pptx-layers-empty', 'No layers on this slide'));
+        return;
+      }
+      for (const layer of orderedLayers) {
+        const row = el('button', `pptx-layer-row is-kind-${layer.kind}`);
+        row.type = 'button';
+        row.setAttribute('role', 'option');
+        row.setAttribute('aria-selected', String(layer.layerId === selectedLayerId));
+        row.dataset.layerId = layer.layerId;
+        row.dataset.layerKind = layer.kind;
+        row.dataset.zIndex = String(layer.zIndex);
+        if (layer.depth > 0) {
+          row.classList.add('is-nested');
+          row.style.setProperty('--depth', String(Math.min(layer.depth, 4)));
+        }
+        row.title = `${layer.name} (${PPTX_KIND_LABELS[layer.kind] || layer.kind}, z=${layer.zIndex}${layer.isCovered ? ', covered' : ''})`;
+
+        const ico = el('span', `pptx-row-ico is-kind-${layer.kind}`);
+        ico.innerHTML = PPTX_KIND_ICONS[layer.kind] || PPTX_KIND_ICONS.shape;
+
+        const lbl = el('span', 'pptx-row-name', layer.name);
+
+        const right = el('span', 'pptx-row-meta');
+        if (layer.isCovered) {
+          const cov = el('span', 'pptx-row-covered');
+          cov.title = 'Covered by an upper layer — click to select';
+          cov.innerHTML = PPTX_KIND_ICONS.covered;
+          right.append(cov);
+        }
+        right.append(el('span', 'pptx-row-z', `z${layer.zIndex}`));
+
+        row.append(ico, lbl, right);
+        row.addEventListener('click', (e) => {
+          e.stopPropagation();
+          selectLayer(layer.layerId);
+        });
+        row.addEventListener('mouseenter', () => {
+          hoveredLayerId = layer.layerId;
+          syncSelectionVisuals();
+        });
+        row.addEventListener('mouseleave', () => {
+          if (hoveredLayerId === layer.layerId) {
+            hoveredLayerId = null;
+            syncSelectionVisuals();
+          }
+        });
+        panelList.append(row);
+        rowDomMap.set(layer.layerId, row);
+      }
+    };
+
+    const renderActiveSlideDom = () => {
+      layerDomMap = new Map();
+      const canvas = el('div', 'pptx-canvas');
+      if (activeSlide?.background) canvas.style.background = activeSlide.background;
+      const layers = activeSlide?.layers || [];
+      if (!layers.length) {
+        canvas.append(el('div', 'doc-preview-status', 'Empty slide'));
+      } else {
+        const visualLayers = layers.filter((l) => l.kind !== 'group');
+        const totalVisual = Math.max(1, visualLayers.length);
+        let visualIdx = 0;
+        for (const layer of layers) {
+          const slot = layer.kind === 'group' ? Math.max(0, visualIdx - 0.35) : visualIdx++;
+          const node = buildPptxLayerElement(layer, slot, totalVisual);
+          node.addEventListener('click', (e) => {
+            if (!fannedOut) return; // Flat mode uses coordinate hit-testing on canvas so Alt+Click cycles covered layers cleanly
+            e.stopPropagation();
+            selectLayer(layer.layerId, { scrollRow: true });
+          });
+          canvas.append(node);
+          layerDomMap.set(layer.layerId, node);
+        }
+      }
+
+      overlayNode = el('div', 'pptx-selection-overlay');
+      overlayNode.setAttribute('aria-hidden', 'true');
+      canvas.append(overlayNode);
+
+      canvas.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (fannedOut) {
+          if (e.target === canvas) selectLayer(null);
+          return;
+        }
+        const rect = canvas.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const xPct = ((e.clientX - rect.left) / rect.width) * 100;
+        const yPct = ((e.clientY - rect.top) / rect.height) * 100;
+        const hits = fallbackHitTest(activeSlide?.layers || [], xPct, yPct, { includeGroups: false });
+        if (!hits.length) { selectLayer(null); return; }
+        lastHitPoint = { xPct, yPct };
+        if (e.altKey) {
+          const { layer } = fallbackCycleAtPoint(activeSlide.layers, xPct, yPct, selectedLayerId, { includeGroups: false });
+          selectLayer(layer?.layerId || hits[0].layerId, { scrollRow: true, keepHitPoint: true });
+        } else {
+          selectLayer(hits[0].layerId, { scrollRow: true, keepHitPoint: true });
+        }
+      });
+
+      card.replaceChildren(canvas);
+    };
+
+    const show = async (target) => {
+      index = Math.max(0, Math.min(count - 1, target));
+      const myTicket = ++ticket;
+      selectedLayerId = null;
+      hoveredLayerId = null;
+      lastHitPoint = null;
+      activeSlide = null;
+      syncButtons();
+      card.replaceChildren(el('div', 'doc-preview-status', 'Loading…'));
+      selBar.hidden = true;
+      notesWrap.hidden = true;
+      notesWrap.open = false;
+      try {
+        const slideData = await loadSlide(index);
+        if (myTicket !== ticket) return;
+        activeSlide = slideData;
+        if (slideData.slideSize?.aspectRatio) {
+          card.style.setProperty('--slide-ar', String(Math.max(1.1, Math.min(2.4, slideData.slideSize.aspectRatio))));
+        }
+        renderActiveSlideDom();
+        renderLayersPanel();
+        syncSelectionVisuals();
+        if (slideData.notes) {
+          notesBody.textContent = slideData.notes;
+          notesWrap.hidden = false;
+        }
+      } catch (error) {
+        if (myTicket === ticket) card.replaceChildren(el('div', 'doc-preview-status', error.message || 'Could not render slide'));
+      }
+    };
+
+    prev.onclick = (e) => { e.stopPropagation(); if (index > 0) void show(index - 1); };
+    next.onclick = (e) => { e.stopPropagation(); if (index < count - 1) void show(index + 1); };
+    layersBtn.onclick = (e) => { e.stopPropagation(); layersOpen = !layersOpen; syncButtons(); };
+    fanBtn.onclick = (e) => { e.stopPropagation(); fannedOut = !fannedOut; syncButtons(); };
+    cycleBtn.onclick = (e) => { e.stopPropagation(); cycleUnderneath(); };
+    panelClear.onclick = (e) => { e.stopPropagation(); selectLayer(null); };
+    stage.addEventListener('click', (e) => {
+      if (e.target === stage) selectLayer(null);
+    });
+
+    const onWindowKey = (e) => {
+      if (!deck.isConnected) return;
+      if (e.key === 'Escape' && selectedLayerId) {
+        e.preventDefault();
+        e.stopPropagation();
+        selectLayer(null);
+      }
+    };
+    const onKey = (e) => {
+      if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+        if (!orderedLayers.length) return;
+        const inLayers = panel.contains(document.activeElement) || Boolean(selectedLayerId);
+        if (!inLayers) return;
+        e.preventDefault();
+        const curIdx = selectedLayerId ? orderedLayers.findIndex((l) => l.layerId === selectedLayerId) : -1;
+        let nextIdx;
+        if (e.key === 'ArrowDown') nextIdx = curIdx < 0 ? 0 : (curIdx + 1) % orderedLayers.length;
+        else nextIdx = curIdx < 0 ? orderedLayers.length - 1 : (curIdx - 1 + orderedLayers.length) % orderedLayers.length;
+        const nextLayer = orderedLayers[nextIdx];
+        if (nextLayer) {
+          selectLayer(nextLayer.layerId, { scrollRow: true });
+          if (panel.contains(document.activeElement)) rowDomMap.get(nextLayer.layerId)?.focus?.();
+        }
+      } else if (e.key === 'ArrowLeft' && index > 0) {
+        e.preventDefault();
+        void show(index - 1);
+      } else if (e.key === 'ArrowRight' && index < count - 1) {
+        e.preventDefault();
+        void show(index + 1);
+      }
+    };
+    window.addEventListener('keydown', onWindowKey, true);
+    view.body.addEventListener('keydown', onKey);
+    void show(0);
+    return () => {
+      ticket++;
+      clearTimeout(copyTimer);
+      clearTimeout(quoteTimer);
+      window.removeEventListener('keydown', onWindowKey, true);
+      view.body.removeEventListener('keydown', onKey);
+    };
+  }
+
+  function pptxViewer(attachment, name, fmt, headerHost = null, hooks = {}) {
     const view = frame(name, fmt(attachment.size)); view.status('Loading…');
     let disposed = false, cleanupDeck = null;
     const blobUrls = [];
     (async () => {
-      const zip = await officeFile(attachment);
+      const [zip] = await Promise.all([officeFile(attachment), ensureOfficeParsers()]);
       if (disposed) return;
       const presXml = await zip.text('ppt/presentation.xml');
-      const presRels = await loadRels(zip, 'ppt/_rels/presentation.xml.rels', 'ppt/presentation.xml');
+      const presRelsXml = await zip.text('ppt/_rels/presentation.xml.rels');
       let slideParts = [];
+      let slideCx = 12192000;
+      let slideCy = 6858000;
       let aspectRatio = 16 / 9;
-      if (presXml) {
-        const pdoc = xml(presXml);
-        const sldSz = pdoc.getElementsByTagNameNS(P, 'sldSz')[0];
-        const cx = Number(sldSz?.getAttribute('cx')), cy = Number(sldSz?.getAttribute('cy'));
-        if (cx > 0 && cy > 0) aspectRatio = cx / cy;
-        for (const sldId of pdoc.getElementsByTagNameNS(P, 'sldId')) {
-          const rId = sldId.getAttributeNS(R, 'id');
-          const target = presRels.get(rId)?.part;
-          if (target && zip.has(target)) slideParts.push(target);
+      if (window.officeParsers?.parsePptxPresentation) {
+        const pres = window.officeParsers.parsePptxPresentation(presXml, presRelsXml, zip.names());
+        slideParts = pres.slideParts;
+        slideCx = pres.slideSize.cx;
+        slideCy = pres.slideSize.cy;
+        aspectRatio = pres.slideSize.aspectRatio;
+      } else {
+        const presRels = await loadRels(zip, 'ppt/_rels/presentation.xml.rels', 'ppt/presentation.xml');
+        if (presXml) {
+          const pdoc = xml(presXml);
+          const sldSz = pdoc.getElementsByTagNameNS(P, 'sldSz')[0];
+          const cx = Number(sldSz?.getAttribute('cx')), cy = Number(sldSz?.getAttribute('cy'));
+          if (cx > 0 && cy > 0) { slideCx = cx; slideCy = cy; aspectRatio = cx / cy; }
+          for (const sldId of pdoc.getElementsByTagNameNS(P, 'sldId')) {
+            const rId = sldId.getAttributeNS(R, 'id');
+            const target = presRels.get(rId)?.part;
+            if (target && zip.has(target)) slideParts.push(target);
+          }
         }
-      }
-      if (!slideParts.length) {
-        slideParts = zip.names()
-          .filter((n) => /^ppt\/slides\/slide\d+\.xml$/i.test(n))
-          .sort((a, b) => Number(/slide(\d+)/i.exec(a)?.[1] || 0) - Number(/slide(\d+)/i.exec(b)?.[1] || 0));
+        if (!slideParts.length) {
+          slideParts = zip.names()
+            .filter((n) => /^ppt\/slides\/slide\d+\.xml$/i.test(n))
+            .sort((a, b) => Number(/slide(\d+)/i.exec(a)?.[1] || 0) - Number(/slide(\d+)/i.exec(b)?.[1] || 0));
+        }
       }
       if (!slideParts.length) throw new Error('This presentation has no slides');
 
       const cache = new Map();
-      const renderSlide = async (idx) => {
+      const loadSlide = async (idx) => {
         if (!cache.has(idx)) {
           const part = slideParts[idx];
           const slideXml = await zip.text(part);
@@ -678,7 +1415,7 @@
           const relsPart = part.replace(/\/([^/]+)$/, '/_rels/$1.rels');
           const rels = await loadRels(zip, relsPart, part);
           const sdoc = xml(slideXml);
-          const mediaUrls = await resolveMediaUrls(zip, rels, collectImageRelIds(sdoc), blobUrls, 20);
+          const mediaUrls = await resolveMediaUrls(zip, rels, collectImageRelIds(sdoc), blobUrls, 24);
           let notesXml = null;
           for (const entry of rels.values()) {
             if (/notesSlide/i.test(entry.type) || /notesSlides\/notesSlide/i.test(entry.part)) {
@@ -686,42 +1423,22 @@
               break;
             }
           }
-          cache.set(idx, pptxSlideContent(slideXml, mediaUrls, notesXml));
+          cache.set(idx, pptxSlideContent(slideXml, mediaUrls, notesXml, {
+            slideWidthEmu: slideCx,
+            slideHeightEmu: slideCy,
+            slideIndex: idx,
+            rels,
+          }));
         }
-        const { items, notes } = cache.get(idx);
-        const inner = el('div', 'doc-slide-inner');
-        if (!items.length) {
-          inner.append(el('div', 'doc-preview-status', 'Empty slide'));
-        } else {
-          for (const item of items) {
-            if (item.kind === 'text') {
-              const cls = item.role === 'title' ? 'doc-slide-title' : item.role === 'subtitle' ? 'doc-slide-subtitle' : 'doc-slide-block';
-              const box = el('div', cls);
-              for (const para of item.paragraphs) {
-                const pEl = el('p', para.bullet ? 'doc-slide-bullet' : 'doc-slide-p');
-                if (para.level > 0) pEl.style.paddingLeft = `${Math.min(para.level, 4) * 1.1 + (para.bullet ? 1.1 : 0)}em`;
-                renderPptxRuns(pEl, para.runs);
-                box.append(pEl);
-              }
-              inner.append(box);
-            } else if (item.kind === 'image') {
-              const img = document.createElement('img');
-              img.className = 'doc-slide-img';
-              img.src = item.url;
-              img.alt = item.name;
-              inner.append(img);
-            } else if (item.kind === 'table') {
-              inner.append(renderTable(item.rows, { header: true }));
-            }
-          }
-        }
-        return { node: inner, notes };
+        return cache.get(idx);
       };
 
-      view.meta.textContent = `${plural(slideParts.length, 'slide')} · ${fmt(attachment.size)}`;
+      const metaText = `${plural(slideParts.length, 'slide')} · ${fmt(attachment.size)}`;
+      view.meta.textContent = metaText;
+      if (headerHost?.meta) headerHost.meta.textContent = metaText;
       view.note.hidden = false;
-      view.note.textContent = 'Built-in slide preview (text, tables, images, and speaker notes). Use ←/→ keys to step slides.';
-      cleanupDeck = buildSlideDeckUi(view, { count: slideParts.length, aspectRatio, renderSlide, label: 'Slide' });
+      view.note.textContent = 'Select layers from the list or click the slide · Alt+Click cycles covered objects · Fan out separates overlapping layers.';
+      cleanupDeck = buildPptxDeckUi(view, { count: slideParts.length, aspectRatio, loadSlide, fileName: name, hooks });
     })().catch((error) => { if (!disposed) view.status(error.message || 'Preview unavailable'); });
     return { element: view.root, dispose: () => { disposed = true; cleanupDeck?.(); revokeAll(blobUrls); } };
   }
@@ -735,7 +1452,7 @@
     const blobUrls = [];
 
     (async () => {
-      const [zip] = await Promise.all([officeFile(attachment), window.clankerLazy?.ensureOfficeParsers?.()]);
+      const [zip] = await Promise.all([officeFile(attachment), ensureOfficeParsers()]);
       if (disposed) return;
       if (!window.officeParsers?.parseIworkZip) throw new Error('Apple iWork parser unavailable');
       const parsed = await window.officeParsers.parseIworkZip(zip, ext);
@@ -1140,7 +1857,7 @@
     function showNative() {
       revision++;
       current?.dispose?.();
-      current = nativeView(attachment, name, fmt, shell);
+      current = nativeView(attachment, name, fmt, shell, hooks);
       shell.body.replaceChildren(current.element);
       toggle.textContent = 'Page layout';
       toggle.onclick = showPages;
@@ -1198,7 +1915,7 @@
                 : type === 'pptx' ? pptxViewer
                   : (type === 'pages' || type === 'numbers' || type === 'key') ? iworkViewer
                     : docxViewer;
-        return attachment.path && loadPreview ? officeViewer(attachment, name, fmt, loadPreview, nativeView, hooks) : nativeView(attachment, name, fmt);
+        return attachment.path && loadPreview ? officeViewer(attachment, name, fmt, loadPreview, nativeView, hooks) : nativeView(attachment, name, fmt, null, hooks);
       }
       case 'video': return mediaViewer(attachment, name, fmt, true, hooks);
       case 'audio': return mediaViewer(attachment, name, fmt, false, hooks);

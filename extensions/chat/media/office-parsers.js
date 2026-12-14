@@ -1034,6 +1034,1000 @@
     return { format: ext, pdfPart, imagePart, paragraphs, tableStrings, slides };
   }
 
+  // ---------- PowerPoint (.pptx) XML & Layer Stack Parser ----------
+  const DEFAULT_SLIDE_CX = 12192000; // 13.333 in (16:9 widescreen)
+  const DEFAULT_SLIDE_CY = 6858000;  // 7.5 in
+  const EMU_PER_INCH = 914400;
+
+  const PPTX_SCHEME_COLORS = {
+    dk1: '#1e2430',
+    tx1: '#1e2430',
+    lt1: '#ffffff',
+    bg1: '#ffffff',
+    dk2: '#334155',
+    tx2: '#334155',
+    lt2: '#f1f5f9',
+    bg2: '#f1f5f9',
+    accent1: '#3b82f6',
+    accent2: '#ef4444',
+    accent3: '#10b981',
+    accent4: '#8b5cf6',
+    accent5: '#06b6d4',
+    accent6: '#f59e0b',
+    hlink: '#2563eb',
+    folHlink: '#7c3aed',
+  };
+
+  function decodeXmlEntities(str) {
+    if (!str || !str.includes('&')) return str || '';
+    return str.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));/gi, (m, hex, dec, named) => {
+      if (hex) { const cp = parseInt(hex, 16); return Number.isFinite(cp) ? String.fromCodePoint(cp) : m; }
+      if (dec) { const cp = parseInt(dec, 10); return Number.isFinite(cp) ? String.fromCodePoint(cp) : m; }
+      switch (named) {
+        case 'amp': return '&';
+        case 'lt': return '<';
+        case 'gt': return '>';
+        case 'quot': return '"';
+        case 'apos': return "'";
+        default: return m;
+      }
+    });
+  }
+
+  function makeXmlNode(tag, attrs, localAttrs) {
+    const colon = tag.indexOf(':');
+    const localName = colon >= 0 ? tag.slice(colon + 1) : tag;
+    return {
+      tag,
+      localName,
+      attrs,
+      localAttrs,
+      children: [],
+      textChunks: [],
+      attr(name) {
+        if (Object.prototype.hasOwnProperty.call(attrs, name)) return attrs[name];
+        if (Object.prototype.hasOwnProperty.call(localAttrs, name)) return localAttrs[name];
+        return null;
+      },
+      kids(local) {
+        return local ? this.children.filter((c) => c.localName === local) : this.children;
+      },
+      first(local) {
+        return this.children.find((c) => c.localName === local) || null;
+      },
+      descendants(local) {
+        const out = [];
+        const walk = (n) => {
+          for (const c of n.children) {
+            if (!local || c.localName === local) out.push(c);
+            walk(c);
+          }
+        };
+        walk(this);
+        return out;
+      },
+      firstDescendant(local) {
+        const walk = (n) => {
+          for (const c of n.children) {
+            if (c.localName === local) return c;
+            const hit = walk(c);
+            if (hit) return hit;
+          }
+          return null;
+        };
+        return walk(this);
+      },
+      textContent() {
+        let out = '';
+        const walk = (n) => {
+          for (const part of n.textChunks) {
+            if (typeof part === 'string') out += part;
+            else walk(part);
+          }
+        };
+        walk(this);
+        return out;
+      },
+    };
+  }
+
+  /** Lightweight, zero-dependency XML tree parser that runs identically in Node and browsers. */
+  function parseXmlTree(source) {
+    const src = String(source || '').replace(/^\uFEFF/, '');
+    const root = makeXmlNode('#document', {}, {});
+    const stack = [root];
+    let i = 0;
+    const len = src.length;
+
+    while (i < len) {
+      const lt = src.indexOf('<', i);
+      if (lt < 0) {
+        if (i < len) stack[stack.length - 1].textChunks.push(decodeXmlEntities(src.slice(i)));
+        break;
+      }
+      if (lt > i) {
+        stack[stack.length - 1].textChunks.push(decodeXmlEntities(src.slice(i, lt)));
+      }
+      if (src.startsWith('<!--', lt)) {
+        const end = src.indexOf('-->', lt + 4);
+        i = end < 0 ? len : end + 3;
+      } else if (src.startsWith('<![CDATA[', lt)) {
+        const end = src.indexOf(']]>', lt + 9);
+        const body = end < 0 ? src.slice(lt + 9) : src.slice(lt + 9, end);
+        stack[stack.length - 1].textChunks.push(body);
+        i = end < 0 ? len : end + 3;
+      } else if (src.startsWith('<?', lt)) {
+        const end = src.indexOf('?>', lt + 2);
+        i = end < 0 ? len : end + 2;
+      } else if (src.startsWith('<!', lt)) {
+        const end = src.indexOf('>', lt + 2);
+        i = end < 0 ? len : end + 1;
+      } else if (src[lt + 1] === '/') {
+        const gt = src.indexOf('>', lt + 2);
+        const closeTag = (gt < 0 ? src.slice(lt + 2) : src.slice(lt + 2, gt)).trim();
+        for (let s = stack.length - 1; s >= 1; s--) {
+          if (stack[s].tag === closeTag || stack[s].localName === closeTag) {
+            stack.length = s;
+            break;
+          }
+        }
+        i = gt < 0 ? len : gt + 1;
+      } else {
+        let p = lt + 1;
+        while (p < len && !/[\s/>]/.test(src[p])) p++;
+        const tag = src.slice(lt + 1, p);
+        if (!tag) { i = lt + 1; continue; }
+        const attrs = {};
+        const localAttrs = {};
+        let selfClosing = false;
+        while (p < len) {
+          while (p < len && /\s/.test(src[p])) p++;
+          if (p >= len) break;
+          if (src[p] === '/') {
+            selfClosing = true;
+            p++;
+            if (src[p] === '>') p++;
+            break;
+          }
+          if (src[p] === '>') { p++; break; }
+          const nameStart = p;
+          while (p < len && !/[\s=/>]/.test(src[p])) p++;
+          const attrName = src.slice(nameStart, p);
+          while (p < len && /\s/.test(src[p])) p++;
+          let attrVal = '';
+          if (src[p] === '=') {
+            p++;
+            while (p < len && /\s/.test(src[p])) p++;
+            const quote = src[p];
+            if (quote === '"' || quote === "'") {
+              p++;
+              const valStart = p;
+              const endQ = src.indexOf(quote, p);
+              attrVal = decodeXmlEntities(endQ < 0 ? src.slice(valStart) : src.slice(valStart, endQ));
+              p = endQ < 0 ? len : endQ + 1;
+            } else {
+              const valStart = p;
+              while (p < len && !/[\s/>]/.test(src[p])) p++;
+              attrVal = decodeXmlEntities(src.slice(valStart, p));
+            }
+          }
+          if (attrName) {
+            attrs[attrName] = attrVal;
+            const cIdx = attrName.indexOf(':');
+            const localAttr = cIdx >= 0 ? attrName.slice(cIdx + 1) : attrName;
+            if (!Object.prototype.hasOwnProperty.call(localAttrs, localAttr)) localAttrs[localAttr] = attrVal;
+          }
+        }
+        const node = makeXmlNode(tag, attrs, localAttrs);
+        const parent = stack[stack.length - 1];
+        parent.children.push(node);
+        parent.textChunks.push(node);
+        if (!selfClosing) stack.push(node);
+        i = p;
+      }
+    }
+    return root;
+  }
+
+  function hexToRgba(hex, alpha = 1) {
+    const clean = String(hex || '').replace(/^#/, '');
+    if (!/^[0-9a-f]{6}$/i.test(clean)) return null;
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    if (alpha >= 0.999) return `#${clean.toLowerCase()}`;
+    return `rgba(${r}, ${g}, ${b}, ${Math.max(0, Math.min(1, Number(alpha.toFixed(3))))})`;
+  }
+
+  function parseDrawingColor(container) {
+    if (!container) return null;
+    const srgb = container.first('srgbClr');
+    const scheme = !srgb ? container.first('schemeClr') : null;
+    const clrNode = srgb || scheme;
+    if (!clrNode) return null;
+    let baseHex = null;
+    if (srgb) {
+      const val = srgb.attr('val') || '';
+      if (/^[0-9a-f]{6}$/i.test(val)) baseHex = `#${val.toLowerCase()}`;
+    } else if (scheme) {
+      const key = scheme.attr('val') || '';
+      baseHex = PPTX_SCHEME_COLORS[key] || null;
+    }
+    if (!baseHex) return null;
+    const alphaNode = clrNode.first('alpha');
+    const alphaRaw = alphaNode ? Number(alphaNode.attr('val')) : NaN;
+    const opacity = Number.isFinite(alphaRaw) ? Math.max(0, Math.min(1, alphaRaw / 100000)) : 1;
+    return { hex: baseHex, opacity, css: hexToRgba(baseHex, opacity) };
+  }
+
+  function parseDrawingFill(spPr) {
+    if (!spPr) return { fill: null, fillOpacity: 1, explicitNoFill: false };
+    if (spPr.first('noFill')) return { fill: null, fillOpacity: 0, explicitNoFill: true };
+    const solid = spPr.first('solidFill');
+    if (solid) {
+      const c = parseDrawingColor(solid);
+      if (c) return { fill: c.css, fillOpacity: c.opacity, explicitNoFill: false };
+    }
+    const grad = spPr.first('gradFill');
+    if (grad) {
+      const gsLst = grad.first('gsLst');
+      const stops = (gsLst ? gsLst.kids('gs') : []).map((gs) => {
+        const pos = Math.max(0, Math.min(100, (Number(gs.attr('pos')) || 0) / 1000));
+        const c = parseDrawingColor(gs);
+        return c ? `${c.css} ${pos.toFixed(0)}%` : null;
+      }).filter(Boolean);
+      if (stops.length >= 2) {
+        const lin = grad.first('lin');
+        const angRaw = lin ? Number(lin.attr('ang')) : 0;
+        const deg = Number.isFinite(angRaw) ? Math.round((angRaw / 60000 + 90) % 360) : 135;
+        return { fill: `linear-gradient(${deg}deg, ${stops.join(', ')})`, fillOpacity: 1, explicitNoFill: false };
+      }
+    }
+    return { fill: null, fillOpacity: 1, explicitNoFill: false };
+  }
+
+  function parseDrawingStroke(spPr) {
+    const ln = spPr?.first('ln');
+    if (!ln || ln.first('noFill')) return { stroke: null, strokeWidthPx: 0 };
+    const solid = ln.first('solidFill');
+    const c = parseDrawingColor(solid);
+    if (!c) return { stroke: null, strokeWidthPx: 0 };
+    const wEmu = Number(ln.attr('w')) || 12700;
+    return { stroke: c.css, strokeWidthPx: Math.max(1, Math.min(6, Math.round(wEmu / 12700))) };
+  }
+
+  function parseXfrmRect(xfrm) {
+    if (!xfrm) return null;
+    const off = xfrm.first('off');
+    const ext = xfrm.first('ext');
+    const x = Number(off?.attr('x'));
+    const y = Number(off?.attr('y'));
+    const cx = Number(ext?.attr('cx'));
+    const cy = Number(ext?.attr('cy'));
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(cx) || !Number.isFinite(cy)) return null;
+    const rotRaw = Number(xfrm.attr('rot'));
+    const rotation = Number.isFinite(rotRaw) ? Math.round((rotRaw / 60000) * 10) / 10 : 0;
+    const chOff = xfrm.first('chOff');
+    const chExt = xfrm.first('chExt');
+    const ch = chOff && chExt ? {
+      x: Number(chOff.attr('x')) || 0,
+      y: Number(chOff.attr('y')) || 0,
+      cx: Number(chExt.attr('cx')) || 0,
+      cy: Number(chExt.attr('cy')) || 0,
+    } : null;
+    return { x, y, cx, cy, rotation, ch };
+  }
+
+  function roundPct(n) {
+    return Math.round(n * 100) / 100;
+  }
+
+  function emuRectToBounds(rect, slideCx, slideCy) {
+    if (!rect || slideCx <= 0 || slideCy <= 0) {
+      return { x: 0, y: 0, w: 0, h: 0, emu: null, hasExplicitBounds: false };
+    }
+    const x = roundPct((rect.x / slideCx) * 100);
+    const y = roundPct((rect.y / slideCy) * 100);
+    const w = roundPct(Math.max(0.5, (rect.cx / slideCx) * 100));
+    const h = roundPct(Math.max(0.5, (rect.cy / slideCy) * 100));
+    return {
+      x,
+      y,
+      w,
+      h,
+      emu: {
+        x: Math.round(rect.x),
+        y: Math.round(rect.y),
+        cx: Math.round(rect.cx),
+        cy: Math.round(rect.cy),
+      },
+      hasExplicitBounds: true,
+    };
+  }
+
+  function parsePptxParagraphNode(pNode) {
+    const pPr = pNode.first('pPr');
+    const level = Number(pPr?.attr('lvl')) || 0;
+    const align = pPr?.attr('algn') || '';
+    const hasBullet = Boolean(pPr && !pPr.first('buNone') && (pPr.first('buChar') || pPr.first('buAutoNum') || level > 0));
+    const runs = [];
+    for (const child of pNode.children) {
+      if (child.localName === 'r') {
+        const text = child.first('t')?.textContent() || '';
+        if (!text) continue;
+        const rPr = child.first('rPr');
+        const bold = rPr?.attr('b') === '1';
+        const italic = rPr?.attr('i') === '1';
+        const uVal = rPr?.attr('u');
+        const underline = Boolean(uVal && uVal !== 'none');
+        const szAttr = Number(rPr?.attr('sz'));
+        const sizePt = Number.isFinite(szAttr) && szAttr > 0 ? szAttr / 100 : 0;
+        const colorInfo = parseDrawingColor(rPr?.first('solidFill'));
+        runs.push({ text, bold, italic, underline, sizePt, color: colorInfo?.css || '' });
+      } else if (child.localName === 'br') {
+        runs.push({ text: '\n' });
+      } else if (child.localName === 'fld') {
+        const text = child.first('t')?.textContent() || '';
+        if (text) runs.push({ text });
+      }
+    }
+    const plain = runs.map((r) => r.text).join('').trim();
+    return plain ? { level, align, bullet: hasBullet, runs } : null;
+  }
+
+  function compactTextSnippet(text, maxLen = 48) {
+    const firstLine = String(text || '').split(/\r?\n/).map((l) => l.trim()).find(Boolean) || '';
+    const clean = firstLine.replace(/\s+/g, ' ').trim();
+    if (!clean) return '';
+    return clean.length > maxLen ? `${clean.slice(0, maxLen - 1).trimEnd()}…` : clean;
+  }
+
+  function formatLayerDisplayName(rawName, fallbackLabel, textPreview) {
+    const base = String(rawName || '').trim() || fallbackLabel;
+    const snippet = compactTextSnippet(textPreview, 34);
+    if (!snippet) return base;
+    if (base.toLowerCase().includes(snippet.toLowerCase().slice(0, Math.min(14, snippet.length)))) return base;
+    return `${base} — ${snippet}`;
+  }
+
+  function boundsOverlap(a, b, epsilon = 0.05) {
+    if (!a || !b) return false;
+    return a.x + epsilon < b.x + b.w &&
+      a.x + a.w > b.x + epsilon &&
+      a.y + epsilon < b.y + b.h &&
+      a.y + a.h > b.y + epsilon;
+  }
+
+  function pointInBounds(bounds, xPct, yPct) {
+    if (!bounds) return false;
+    return xPct >= bounds.x && xPct <= bounds.x + bounds.w && yPct >= bounds.y && yPct <= bounds.y + bounds.h;
+  }
+
+  /** Annotates each layer with `coveredBy` (higher-zIndex overlapping non-group layerIds) and `isCovered`. */
+  function annotateLayerCoverage(layers) {
+    for (let i = 0; i < layers.length; i++) {
+      const layer = layers[i];
+      const coveredBy = [];
+      if (layer.kind !== 'group') {
+        for (let j = i + 1; j < layers.length; j++) {
+          const upper = layers[j];
+          if (upper.kind === 'group') continue;
+          if (boundsOverlap(layer.bounds, upper.bounds)) coveredBy.push(upper.layerId);
+        }
+      }
+      layer.coveredBy = coveredBy;
+      layer.isCovered = coveredBy.length > 0;
+    }
+    return layers;
+  }
+
+  /**
+   * Parses a PowerPoint slide XML into exact stacking-order layers (`zIndex` 0 = backmost .. N-1 = frontmost),
+   * nested `p:grpSp` groups with composed child transforms, legacy `items`, and speaker `notes`.
+   */
+  function parsePptxSlide(slideXml, options = {}) {
+    const slideCx = Number(options.slideWidthEmu) > 0 ? Number(options.slideWidthEmu) : DEFAULT_SLIDE_CX;
+    const slideCy = Number(options.slideHeightEmu) > 0 ? Number(options.slideHeightEmu) : DEFAULT_SLIDE_CY;
+    const slideIndex = Number.isInteger(options.slideIndex) ? options.slideIndex : 0;
+    const mediaUrls = options.mediaUrls instanceof Map ? options.mediaUrls : null;
+    const rels = options.rels instanceof Map ? options.rels : null;
+    const notesXml = options.notesXml || null;
+
+    const doc = parseXmlTree(slideXml);
+    const sld = doc.firstDescendant('sld') || doc;
+    const cSld = sld.first('cSld') || doc.firstDescendant('cSld');
+    const bgPr = cSld?.first('bg')?.first('bgPr') || null;
+    const bgFill = parseDrawingFill(bgPr);
+    const spTree = cSld?.first('spTree') || doc.firstDescendant('spTree');
+
+    const layers = [];
+    const items = [];
+    const kindCounts = { text: 0, shape: 0, image: 0, table: 0, group: 0 };
+
+    const identityTransform = {
+      mapRect(rect) { return rect ? { x: rect.x, y: rect.y, cx: rect.cx, cy: rect.cy } : null; },
+    };
+
+    const nextLayerId = (shapeId) => {
+      const idx = layers.length;
+      const suffix = shapeId ? `-id${String(shapeId).replace(/[^a-z0-9_-]/gi, '')}` : '';
+      return `s${slideIndex}-l${idx}${suffix}`;
+    };
+
+    const walkChildren = (container, transform, parentGroupId, depth) => {
+      const emittedIds = [];
+      if (!container) return emittedIds;
+      for (const node of container.children) {
+        const tag = node.localName;
+        if (tag === 'sp') {
+          const nvSpPr = node.first('nvSpPr');
+          const cNvPr = nvSpPr?.first('cNvPr');
+          const cNvSpPr = nvSpPr?.first('cNvSpPr');
+          const ph = nvSpPr?.first('nvPr')?.first('ph');
+          const phType = ph?.attr('type') || '';
+          const shapeId = cNvPr?.attr('id') || '';
+          const rawName = (cNvPr?.attr('name') || '').trim();
+          const isTextBox = cNvSpPr?.attr('txBox') === '1' || cNvSpPr?.attr('txBox') === 'true';
+
+          const txBody = node.first('txBody');
+          const paragraphs = txBody ? txBody.kids('p').map(parsePptxParagraphNode).filter(Boolean) : [];
+          const fullText = paragraphs.map((p) => p.runs.map((r) => r.text).join('')).join('\n').trim();
+          const textPreview = compactTextSnippet(fullText, 48);
+
+          // Skip pure slide-chrome placeholders (slide number / date / footer) unless they hold custom text
+          if ((phType === 'sldNum' || phType === 'dt' || phType === 'ftr') && !fullText) continue;
+
+          const spPr = node.first('spPr');
+          const rawRect = parseXfrmRect(spPr?.first('xfrm'));
+          const mappedRect = rawRect ? transform.mapRect(rawRect) : null;
+          const bounds = emuRectToBounds(mappedRect, slideCx, slideCy);
+          const prstGeom = spPr?.first('prstGeom')?.attr('prst') || '';
+          const fillInfo = parseDrawingFill(spPr);
+          const strokeInfo = parseDrawingStroke(spPr);
+
+          const isTextPlaceholder = /^(?:title|ctrTitle|subTitle|body|obj)$/i.test(phType);
+          const hasShapeVisual = Boolean(fillInfo.fill || strokeInfo.stroke || (prstGeom && prstGeom !== 'rect'));
+          let kind;
+          if (isTextBox || isTextPlaceholder) {
+            kind = 'text';
+          } else if (hasShapeVisual) {
+            kind = 'shape';
+          } else if (paragraphs.length) {
+            kind = 'text';
+          } else {
+            // Skip completely empty invisible structural placeholders with neither text nor fill/stroke/bounds
+            if (!bounds.hasExplicitBounds) continue;
+            kind = 'shape';
+          }
+
+          const role = /^(?:title|ctrTitle)$/i.test(phType)
+            ? 'title'
+            : /^subTitle$/i.test(phType)
+              ? 'subtitle'
+              : kind === 'text'
+                ? 'body'
+                : null;
+
+          kindCounts[kind]++;
+          const fallbackLabel = kind === 'text'
+            ? (role === 'title' ? `Title ${kindCounts[kind]}` : role === 'subtitle' ? `Subtitle ${kindCounts[kind]}` : `Text Box ${kindCounts[kind]}`)
+            : `Shape ${kindCounts[kind]}`;
+
+          const layerId = nextLayerId(shapeId);
+          const zIndex = layers.length;
+          const layer = {
+            layerId,
+            shapeId,
+            kind,
+            name: formatLayerDisplayName(rawName, fallbackLabel, textPreview),
+            rawName: rawName || fallbackLabel,
+            zIndex,
+            parentGroupId,
+            depth,
+            childIds: [],
+            bounds,
+            rotation: rawRect?.rotation || 0,
+            style: {
+              fill: fillInfo.fill,
+              fillOpacity: fillInfo.fillOpacity,
+              stroke: strokeInfo.stroke,
+              strokeWidthPx: strokeInfo.strokeWidthPx,
+              shapePreset: prstGeom || 'rect',
+            },
+            role,
+            paragraphs,
+            text: fullText,
+            textPreview,
+          };
+          layers.push(layer);
+          emittedIds.push(layerId);
+          if (paragraphs.length && phType !== 'sldNum' && phType !== 'ftr' && phType !== 'dt') {
+            items.push({ kind: 'text', role: role || 'body', paragraphs, layerId, zIndex, bounds, name: layer.name });
+          }
+        } else if (tag === 'pic') {
+          const nvPicPr = node.first('nvPicPr');
+          const cNvPr = nvPicPr?.first('cNvPr');
+          const shapeId = cNvPr?.attr('id') || '';
+          const rawName = (cNvPr?.attr('name') || '').trim();
+          const descr = (cNvPr?.attr('descr') || '').trim();
+          const blip = node.firstDescendant('blip');
+          const rId = blip?.attr('embed') || blip?.attr('link') || '';
+          const mediaInfo = rId && mediaUrls?.has(rId) ? mediaUrls.get(rId) : null;
+          const relInfo = rId && rels?.has(rId) ? rels.get(rId) : null;
+          const imageName = mediaInfo?.name || (relInfo?.part ? relInfo.part.split('/').at(-1) : '') || rawName || 'image';
+
+          const spPr = node.first('spPr');
+          const rawRect = parseXfrmRect(spPr?.first('xfrm'));
+          const mappedRect = rawRect ? transform.mapRect(rawRect) : null;
+          const bounds = emuRectToBounds(mappedRect, slideCx, slideCy);
+          const strokeInfo = parseDrawingStroke(spPr);
+          const prstGeom = spPr?.first('prstGeom')?.attr('prst') || 'rect';
+
+          kindCounts.image++;
+          const fallbackLabel = `Image ${kindCounts.image}`;
+          const layerId = nextLayerId(shapeId);
+          const zIndex = layers.length;
+          const layer = {
+            layerId,
+            shapeId,
+            kind: 'image',
+            name: formatLayerDisplayName(rawName || imageName, fallbackLabel, descr),
+            rawName: rawName || fallbackLabel,
+            zIndex,
+            parentGroupId,
+            depth,
+            childIds: [],
+            bounds,
+            rotation: rawRect?.rotation || 0,
+            style: {
+              fill: null,
+              fillOpacity: 1,
+              stroke: strokeInfo.stroke,
+              strokeWidthPx: strokeInfo.strokeWidthPx,
+              shapePreset: prstGeom,
+            },
+            role: null,
+            paragraphs: [],
+            text: descr,
+            textPreview: compactTextSnippet(descr, 48),
+            rId,
+            mediaPath: relInfo?.part || '',
+            url: mediaInfo?.url || '',
+            imageName,
+          };
+          layers.push(layer);
+          emittedIds.push(layerId);
+          if (mediaInfo?.url) {
+            items.push({ kind: 'image', url: mediaInfo.url, name: imageName, layerId, zIndex, bounds });
+          }
+        } else if (tag === 'graphicFrame') {
+          const nvPr = node.first('nvGraphicFramePr');
+          const cNvPr = nvPr?.first('cNvPr');
+          const shapeId = cNvPr?.attr('id') || '';
+          const rawName = (cNvPr?.attr('name') || '').trim();
+          const rawRect = parseXfrmRect(node.first('xfrm'));
+          const mappedRect = rawRect ? transform.mapRect(rawRect) : null;
+          const bounds = emuRectToBounds(mappedRect, slideCx, slideCy);
+
+          const tbl = node.firstDescendant('tbl');
+          if (tbl) {
+            const rows = tbl.kids('tr').slice(0, MAX_ROWS).map((tr) =>
+              tr.kids('tc').slice(0, MAX_COLS).map((tc) =>
+                tc.descendants('p').map((p) => p.descendants('t').map((t) => t.textContent()).join('')).filter(Boolean).join('\n')));
+            if (!rows.length && !bounds.hasExplicitBounds) continue;
+            kindCounts.table++;
+            const fallbackLabel = `Table ${kindCounts.table}`;
+            const tableText = rows.map((r) => r.join('\t')).join('\n').trim();
+            const firstRowSummary = rows[0]?.filter(Boolean).slice(0, 3).join(' · ') || `${rows.length}×${rows[0]?.length || 0}`;
+            const textPreview = compactTextSnippet(firstRowSummary, 48);
+            const layerId = nextLayerId(shapeId);
+            const zIndex = layers.length;
+            const layer = {
+              layerId,
+              shapeId,
+              kind: 'table',
+              name: formatLayerDisplayName(rawName, fallbackLabel, textPreview),
+              rawName: rawName || fallbackLabel,
+              zIndex,
+              parentGroupId,
+              depth,
+              childIds: [],
+              bounds,
+              rotation: rawRect?.rotation || 0,
+              style: { fill: null, fillOpacity: 1, stroke: null, strokeWidthPx: 0, shapePreset: 'rect' },
+              role: null,
+              paragraphs: [],
+              text: tableText,
+              textPreview,
+              rows,
+            };
+            layers.push(layer);
+            emittedIds.push(layerId);
+            if (rows.length) items.push({ kind: 'table', rows, layerId, zIndex, bounds, name: layer.name });
+          } else if (bounds.hasExplicitBounds) {
+            // Chart or SmartArt graphicFrame
+            const isChart = Boolean(node.firstDescendant('chart'));
+            kindCounts.shape++;
+            const fallbackLabel = isChart ? `Chart ${kindCounts.shape}` : `Graphic ${kindCounts.shape}`;
+            const layerId = nextLayerId(shapeId);
+            const zIndex = layers.length;
+            layers.push({
+              layerId,
+              shapeId,
+              kind: 'shape',
+              subKind: isChart ? 'chart' : 'graphic',
+              name: rawName || fallbackLabel,
+              rawName: rawName || fallbackLabel,
+              zIndex,
+              parentGroupId,
+              depth,
+              childIds: [],
+              bounds,
+              rotation: rawRect?.rotation || 0,
+              style: { fill: null, fillOpacity: 1, stroke: null, strokeWidthPx: 0, shapePreset: 'rect' },
+              role: null,
+              paragraphs: [],
+              text: '',
+              textPreview: isChart ? 'Embedded chart' : '',
+            });
+            emittedIds.push(layerId);
+          }
+        } else if (tag === 'grpSp') {
+          const nvGrp = node.first('nvGrpSpPr');
+          const cNvPr = nvGrp?.first('cNvPr');
+          const shapeId = cNvPr?.attr('id') || '';
+          const rawName = (cNvPr?.attr('name') || '').trim();
+          const grpXfrm = parseXfrmRect(node.first('grpSpPr')?.first('xfrm'));
+          const mappedGroupRect = grpXfrm ? transform.mapRect(grpXfrm) : null;
+          const groupBounds = emuRectToBounds(mappedGroupRect, slideCx, slideCy);
+
+          let childTransform = transform;
+          if (grpXfrm && grpXfrm.ch && grpXfrm.ch.cx > 0 && grpXfrm.ch.cy > 0 && grpXfrm.cx > 0 && grpXfrm.cy > 0) {
+            const sx = grpXfrm.cx / grpXfrm.ch.cx;
+            const sy = grpXfrm.cy / grpXfrm.ch.cy;
+            childTransform = {
+              mapRect(childRect) {
+                if (!childRect) return null;
+                const localInParent = {
+                  x: grpXfrm.x + (childRect.x - grpXfrm.ch.x) * sx,
+                  y: grpXfrm.y + (childRect.y - grpXfrm.ch.y) * sy,
+                  cx: childRect.cx * sx,
+                  cy: childRect.cy * sy,
+                };
+                return transform.mapRect(localInParent);
+              },
+            };
+          }
+
+          kindCounts.group++;
+          const fallbackLabel = `Group ${kindCounts.group}`;
+          const groupId = nextLayerId(shapeId);
+          const groupZ = layers.length;
+          const groupLayer = {
+            layerId: groupId,
+            shapeId,
+            kind: 'group',
+            name: rawName || fallbackLabel,
+            rawName: rawName || fallbackLabel,
+            zIndex: groupZ,
+            parentGroupId,
+            depth,
+            childIds: [],
+            bounds: groupBounds,
+            rotation: grpXfrm?.rotation || 0,
+            style: { fill: null, fillOpacity: 0, stroke: null, strokeWidthPx: 0, shapePreset: 'rect' },
+            role: null,
+            paragraphs: [],
+            text: '',
+            textPreview: '',
+          };
+          layers.push(groupLayer);
+          const childIds = walkChildren(node, childTransform, groupId, depth + 1);
+          groupLayer.childIds = childIds;
+
+          // Compose group text summary & fallback union bounds if group xfrm was omitted
+          const descendants = layers.slice(groupZ + 1);
+          const childTexts = descendants.map((d) => d.text).filter(Boolean);
+          if (childTexts.length) {
+            groupLayer.text = childTexts.join('\n');
+            groupLayer.textPreview = compactTextSnippet(childTexts[0], 48);
+          }
+          if (!groupLayer.bounds.hasExplicitBounds && descendants.length) {
+            const valid = descendants.filter((d) => d.bounds.hasExplicitBounds);
+            if (valid.length) {
+              const minX = Math.min(...valid.map((d) => d.bounds.x));
+              const minY = Math.min(...valid.map((d) => d.bounds.y));
+              const maxX = Math.max(...valid.map((d) => d.bounds.x + d.bounds.w));
+              const maxY = Math.max(...valid.map((d) => d.bounds.y + d.bounds.h));
+              groupLayer.bounds = {
+                x: roundPct(minX),
+                y: roundPct(minY),
+                w: roundPct(Math.max(1, maxX - minX)),
+                h: roundPct(Math.max(1, maxY - minY)),
+                emu: null,
+                hasExplicitBounds: true,
+              };
+            }
+          }
+          emittedIds.push(groupId);
+        }
+      }
+      return emittedIds;
+    };
+
+    walkChildren(spTree, identityTransform, null, 0);
+
+    // Assign clean automatic stacked bounds to any layers that lacked explicit xfrm coordinates.
+    const boundless = layers.filter((l) => !l.bounds.hasExplicitBounds && l.kind !== 'group');
+    if (boundless.length) {
+      let curY = 7;
+      for (const l of boundless) {
+        const h = l.role === 'title' ? 16 : l.role === 'subtitle' ? 11 : l.kind === 'image' ? 34 : l.kind === 'table' ? 28 : 18;
+        l.bounds = {
+          x: 6,
+          y: roundPct(Math.min(84, curY)),
+          w: 88,
+          h: roundPct(Math.min(h, Math.max(10, 94 - curY))),
+          emu: null,
+          hasExplicitBounds: false,
+        };
+        curY += h + 3;
+      }
+    }
+
+    annotateLayerCoverage(layers);
+
+    // Speaker notes
+    let notes = '';
+    if (notesXml) {
+      try {
+        const ndoc = parseXmlTree(notesXml);
+        const lines = [];
+        for (const sp of ndoc.descendants('sp')) {
+          const phType = sp.firstDescendant('ph')?.attr('type') || '';
+          if (phType === 'sldNum' || phType === 'sldImg') continue;
+          const tx = sp.first('txBody');
+          if (!tx) continue;
+          for (const p of tx.kids('p')) {
+            const line = p.descendants('t').map((t) => t.textContent()).join('').trim();
+            if (line) lines.push(line);
+          }
+        }
+        notes = lines.join('\n');
+      } catch { /* ignore broken notes */ }
+    }
+
+    return {
+      items,
+      layers,
+      notes,
+      background: bgFill.fill || null,
+      slideSize: {
+        cx: slideCx,
+        cy: slideCy,
+        widthIn: Number((slideCx / EMU_PER_INCH).toFixed(2)),
+        heightIn: Number((slideCy / EMU_PER_INCH).toFixed(2)),
+        aspectRatio: slideCx / slideCy,
+      },
+    };
+  }
+
+  /**
+   * Orders slide layers for a top-to-bottom Layers panel: frontmost at top, backmost at bottom,
+   * keeping each group's children directly beneath it in front-to-back order.
+   */
+  function orderLayersForPanel(layers) {
+    if (!Array.isArray(layers) || !layers.length) return [];
+    const byParent = new Map();
+    for (const layer of layers) {
+      const key = layer.parentGroupId || '__root__';
+      let list = byParent.get(key);
+      if (!list) { list = []; byParent.set(key, list); }
+      list.push(layer);
+    }
+    const ordered = [];
+    const emit = (parentKey) => {
+      const siblings = (byParent.get(parentKey) || []).slice().sort((a, b) => b.zIndex - a.zIndex);
+      for (const layer of siblings) {
+        ordered.push(layer);
+        if (layer.kind === 'group') emit(layer.layerId);
+      }
+    };
+    emit('__root__');
+    return ordered;
+  }
+
+  /** Returns all layers covering `(xPct, yPct)` sorted frontmost first (descending `zIndex`). */
+  function hitTestLayers(layers, xPct, yPct, { includeGroups = false } = {}) {
+    if (!Array.isArray(layers) || !Number.isFinite(xPct) || !Number.isFinite(yPct)) return [];
+    const hits = [];
+    for (let i = layers.length - 1; i >= 0; i--) {
+      const layer = layers[i];
+      if (!includeGroups && layer.kind === 'group') continue;
+      if (pointInBounds(layer.bounds, xPct, yPct)) hits.push(layer);
+    }
+    return hits.sort((a, b) => b.zIndex - a.zIndex);
+  }
+
+  /**
+   * Cycles through layers overlapping `(xPct, yPct)` from frontmost to backmost, wrapping around.
+   * Used for Alt+Click and the "Cycle underneath" action on covered slide objects.
+   */
+  function cycleLayerAtPoint(layers, xPct, yPct, currentLayerId = null, options = {}) {
+    const hits = hitTestLayers(layers, xPct, yPct, options);
+    if (!hits.length) return { layer: null, hits, index: -1 };
+    const curIdx = currentLayerId ? hits.findIndex((l) => l.layerId === currentLayerId) : -1;
+    const nextIdx = curIdx >= 0 ? (curIdx + 1) % hits.length : 0;
+    return { layer: hits[nextIdx], hits, index: nextIdx };
+  }
+
+  /** Returns the overlapping stack (frontmost first) intersecting a given layer's bounding box. */
+  function findOverlappingStack(layers, targetLayerId) {
+    if (!Array.isArray(layers) || !targetLayerId) return [];
+    const target = layers.find((l) => l.layerId === targetLayerId);
+    if (!target) return [];
+    const cx = target.bounds.x + target.bounds.w / 2;
+    const cy = target.bounds.y + target.bounds.h / 2;
+    const byPoint = hitTestLayers(layers, cx, cy, { includeGroups: false });
+    if (byPoint.length > 1 && byPoint.some((l) => l.layerId === targetLayerId)) return byPoint;
+    return layers
+      .filter((l) => l.kind !== 'group' && boundsOverlap(target.bounds, l.bounds))
+      .sort((a, b) => b.zIndex - a.zIndex);
+  }
+
+  /** Parses `ppt/presentation.xml` + rels to return slide dimensions and ordered slide part paths. */
+  function parsePptxPresentation(presXml, relsXml = null, zipNames = null) {
+    const rels = new Map();
+    if (relsXml) {
+      const rdoc = parseXmlTree(relsXml);
+      for (const rel of rdoc.descendants('Relationship')) {
+        const id = rel.attr('Id');
+        const target = rel.attr('Target');
+        const part = resolveRelPath('ppt/presentation.xml', target);
+        if (id && part) rels.set(id, { part, type: rel.attr('Type') || '' });
+      }
+    }
+    let slideCx = DEFAULT_SLIDE_CX;
+    let slideCy = DEFAULT_SLIDE_CY;
+    let slideParts = [];
+    if (presXml) {
+      const pdoc = parseXmlTree(presXml);
+      const sldSz = pdoc.firstDescendant('sldSz');
+      const cx = Number(sldSz?.attr('cx'));
+      const cy = Number(sldSz?.attr('cy'));
+      if (cx > 0 && cy > 0) { slideCx = cx; slideCy = cy; }
+      for (const sldId of pdoc.descendants('sldId')) {
+        const rId = sldId.attr('id');
+        const target = rels.get(rId)?.part;
+        if (target && (!zipNames || zipNames.includes(target))) slideParts.push(target);
+      }
+    }
+    if (!slideParts.length && Array.isArray(zipNames)) {
+      slideParts = zipNames
+        .filter((n) => /^ppt\/slides\/slide\d+\.xml$/i.test(n))
+        .sort((a, b) => Number(/slide(\d+)/i.exec(a)?.[1] || 0) - Number(/slide(\d+)/i.exec(b)?.[1] || 0));
+    }
+    return {
+      slideSize: { cx: slideCx, cy: slideCy, aspectRatio: slideCx / slideCy },
+      slideParts,
+    };
+  }
+
+  /** Parses a `.pptx` ZIP reader (`{ names(), text(part), bytes(part), has(part) }`) into structured slides + layers. */
+  async function parsePptxZip(zip) {
+    const names = typeof zip.names === 'function' ? zip.names() : [];
+    const presXml = await zip.text('ppt/presentation.xml');
+    const presRelsXml = await zip.text('ppt/_rels/presentation.xml.rels');
+    const pres = parsePptxPresentation(presXml, presRelsXml, names);
+    const slides = [];
+    for (let idx = 0; idx < pres.slideParts.length; idx++) {
+      const part = pres.slideParts[idx];
+      const slideXml = await zip.text(part);
+      if (!slideXml) continue;
+      const relsPart = part.replace(/\/([^/]+)$/, '/_rels/$1.rels');
+      const relsXml = await zip.text(relsPart);
+      const rels = new Map();
+      let notesXml = null;
+      if (relsXml) {
+        const rdoc = parseXmlTree(relsXml);
+        for (const rel of rdoc.descendants('Relationship')) {
+          const id = rel.attr('Id');
+          const target = rel.attr('Target');
+          const type = rel.attr('Type') || '';
+          const resolved = resolveRelPath(part, target);
+          if (id && resolved) {
+            rels.set(id, { part: resolved, type });
+            if (!notesXml && (/notesSlide/i.test(type) || /notesSlides\/notesSlide/i.test(resolved))) {
+              notesXml = await zip.text(resolved);
+            }
+          }
+        }
+      }
+      const parsed = parsePptxSlide(slideXml, {
+        slideWidthEmu: pres.slideSize.cx,
+        slideHeightEmu: pres.slideSize.cy,
+        slideIndex: idx,
+        rels,
+        notesXml,
+      });
+      slides.push({ index: idx, part, ...parsed });
+    }
+    return { slideSize: pres.slideSize, slides };
+  }
+
+  /** Opens a `.pptx` ZIP byte buffer (stored or deflate) in either Node or browser and parses all slides + layers. */
+  async function parsePptxBytes(bytes) {
+    const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+    if (!isZipMagic(arr)) throw new Error('This is not a readable PowerPoint (.pptx) file');
+    const view = new DataView(arr.buffer, arr.byteOffset, arr.byteLength);
+    let end = -1;
+    for (let i = arr.length - 22; i >= Math.max(0, arr.length - 65557); i--) {
+      if (view.getUint32(i, true) === 0x06054b50) { end = i; break; }
+    }
+    if (end < 0) throw new Error('This is not a readable PowerPoint (.pptx) file');
+    const count = view.getUint16(end + 10, true);
+    const entries = new Map();
+    const lower = new Map();
+    let p = view.getUint32(end + 16, true);
+    for (let n = 0; n < count && p + 46 <= arr.length && view.getUint32(p, true) === 0x02014b50; n++) {
+      const nameLen = view.getUint16(p + 28, true);
+      const entryName = decodeText(arr.subarray(p + 46, p + 46 + nameLen), 'utf-8');
+      entries.set(entryName, {
+        method: view.getUint16(p + 10, true),
+        size: view.getUint32(p + 20, true),
+        offset: view.getUint32(p + 42, true),
+      });
+      lower.set(entryName.toLowerCase(), entryName);
+      p += 46 + nameLen + view.getUint16(p + 30, true) + view.getUint16(p + 32, true);
+    }
+    const lookup = (name) => {
+      const clean = String(name || '').replace(/^\/+/, '');
+      return entries.get(clean) || entries.get(lower.get(clean.toLowerCase()));
+    };
+    const inflateRaw = async (raw) => {
+      if (typeof DecompressionStream === 'function') {
+        const reader = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+        const chunks = [];
+        let total = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          total += value.length;
+          if (total > MAX_DECOMPRESSED) { reader.cancel().catch(() => {}); throw new Error('Slide part exceeds preview limit'); }
+          chunks.push(value);
+        }
+        const out = new Uint8Array(total);
+        let at = 0;
+        for (const c of chunks) { out.set(c, at); at += c.length; }
+        return out;
+      }
+      if (typeof require === 'function') {
+        const zlib = require('node:zlib');
+        return new Uint8Array(zlib.inflateRawSync(raw));
+      }
+      throw new Error('Deflate decompression unavailable');
+    };
+    const readEntry = async (name) => {
+      const entry = lookup(name);
+      if (!entry) return null;
+      const start = entry.offset + 30 + view.getUint16(entry.offset + 26, true) + view.getUint16(entry.offset + 28, true);
+      const raw = arr.subarray(start, start + entry.size);
+      if (entry.method === 0) return raw;
+      if (entry.method === 8) return inflateRaw(raw);
+      throw new Error('Unsupported ZIP compression method');
+    };
+    const zip = {
+      has: (name) => Boolean(lookup(name)),
+      names: () => [...entries.keys()],
+      bytes: readEntry,
+      async text(name) {
+        const data = await readEntry(name);
+        return data ? decodeText(data, 'utf-8') : null;
+      },
+    };
+    return parsePptxZip(zip);
+  }
+
   const api = {
     mimeForImage,
     resolveRelPath,
@@ -1049,6 +2043,16 @@
     extractIwaContent,
     extractLegacyIworkXml,
     parseIworkZip,
+    parseXmlTree,
+    parsePptxPresentation,
+    parsePptxSlide,
+    parsePptxZip,
+    parsePptxBytes,
+    orderLayersForPanel,
+    hitTestLayers,
+    cycleLayerAtPoint,
+    findOverlappingStack,
+    boundsOverlap,
   };
 
   if (typeof module === 'object' && module.exports) module.exports = api;
