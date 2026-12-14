@@ -904,9 +904,14 @@
     }
 
     if (type === 'secure') {
-      // Recipient may be an age1… public key or a saved recipient name (resolved host-side); never accept a private key.
+      // Recipient may be a valid native age1… public key or a saved recipient name (resolved host-side);
+      // reject malformed/plugin age1… strings and never accept a private key.
       const rawRecipient = typeof spec.recipient === 'string' ? spec.recipient.trim().slice(0, 100) : '';
-      const recipient = rawRecipient && !/age-secret-key-/i.test(rawRecipient) ? rawRecipient : '';
+      const recipient = !rawRecipient || /age-secret-key-/i.test(rawRecipient)
+        ? ''
+        : /^age1/i.test(rawRecipient)
+          ? (AGE_RECIPIENT.test(rawRecipient) ? rawRecipient : '')
+          : rawRecipient;
       const note = typeof spec.note === 'string' ? spec.note.trim().slice(0, 240) : '';
       return { ok: true, skipped, warnings, normalized: { ...spec, type, title: String(spec.title || 'Secure Text Transfer').slice(0, 60), recipient, note, actions: [] } };
     }
