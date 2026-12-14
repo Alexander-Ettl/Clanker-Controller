@@ -721,6 +721,18 @@
                     "scope": "application",
                     "markdownDescription": "Tell every new agent session, in about 100 words, what Clanker Controller can do beyond text (visual `clanker-ui` blocks, 3D/2D and cartoon renders, file previews, Secure Text Transfer, worktrees, cross-vendor agents) and point it at the `clanker-controller` skill for details."
                 },
+                "aiChatPanel.visualUiPostPass": {
+                    "type": "boolean",
+                    "default": false,
+                    "scope": "application",
+                    "markdownDescription": "Opt-in post-processing visual UI pass: after a turn finishes, converts structured numeric, comparative, formula, or coordinate replies into validated interactive `clanker-ui` blocks using a fast model, falling back verbatim to the original reply on any error or validation failure. Off by default (zero latency, zero API calls)."
+                },
+                "aiChatPanel.visualUiPostPassModel": {
+                    "type": "string",
+                    "default": "openai/gpt-oss-120b",
+                    "scope": "application",
+                    "markdownDescription": "Fast Groq / OpenAI-compatible model used when `aiChatPanel.visualUiPostPass` is enabled."
+                },
                 "aiChatPanel.decisionBackend": {
                     "type": "string",
                     "scope": "application",

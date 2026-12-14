@@ -24984,6 +24984,20 @@
         }
         break;
       }
+      case 'visualUiPostPass': {
+        if (message.chatId && message.chatId !== currentChatId) break;
+        if (typeof message.text !== 'string' || !message.text.trim()) break;
+        const targetBubble = lastEndedAssistantBubble || [...transcriptEl.querySelectorAll('.msg-assistant')].pop();
+        if (!targetBubble) break;
+        if (typeof message.originalText === 'string' && bubbleRaw(targetBubble) !== message.originalText) break;
+        targetBubble._raw = message.text;
+        targetBubble.dataset.raw = message.text;
+        targetBubble._incremental = null;
+        renderAssistantBody(targetBubble, { final: true });
+        finalizeHydratedBubble(targetBubble);
+        scrollTranscriptToEnd();
+        break;
+      }
       case 'postTurnShareOffer': {
         if (message.chatId && message.chatId !== currentChatId) break;
         const targetBubble = lastEndedAssistantBubble || [...transcriptEl.querySelectorAll('.msg-assistant')].pop();
