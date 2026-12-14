@@ -1,7 +1,7 @@
 name: Release
 
 # Push a tag `v<version>` that matches extensions/chat/package.json to publish all three
-# extensions (chat, usage, theme) to Open VSX and the VS Code Marketplace.
+# extensions (chat, theme) to Open VSX and the VS Code Marketplace.
 # Open VSX uses the OVSX_PAT repository secret. The Marketplace uses Trusted Publishing.
 # workflow_dispatch only builds the packages and uploads them as an artifact.
 on:
@@ -160,9 +160,7 @@ jobs:
           node scripts/package-marketplace.mjs --publisher "$PUBLISHER" --only chat --target linux-x64 --bin-dir "$RUNNER_TEMP/clanker-bin" --stage "$RUNNER_TEMP/clanker-publish"
           node scripts/package-marketplace.mjs --publisher "$PUBLISHER" --only chat --target win32-x64 --bin-dir "$RUNNER_TEMP/clanker-bin" --stage "$RUNNER_TEMP/clanker-publish"
           node scripts/package-marketplace.mjs --publisher "$PUBLISHER" --only chat --no-bin --stage "$RUNNER_TEMP/clanker-publish"
-          node scripts/package-marketplace.mjs --publisher "$PUBLISHER" --only usage --stage "$RUNNER_TEMP/clanker-publish"
           node scripts/package-marketplace.mjs --publisher "$PUBLISHER" --only theme --stage "$RUNNER_TEMP/clanker-publish"
-          node scripts/package-marketplace.mjs --publisher "$PUBLISHER" --store marketplace --only usage --stage "$RUNNER_TEMP/clanker-publish-marketplace"
 
       - name: Smoke-test packaged ai-chat-panel VSIXs
         run: |
@@ -186,7 +184,6 @@ jobs:
             "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-linux-x64.vsix" \
             "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-win32-x64.vsix" \
             "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}.vsix" \
-            "$RUNNER_TEMP"/clanker-publish/out/antigravity-usage-statusbar-*.vsix \
             "$RUNNER_TEMP"/clanker-publish/out/clanker-theme-*.vsix; do
             npx --yes ovsx publish "$f" --skip-duplicate
           done
@@ -199,7 +196,6 @@ jobs:
             "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-linux-x64.vsix" \
             "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-win32-x64.vsix" \
             "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}.vsix" \
-            "$RUNNER_TEMP"/clanker-publish-marketplace/out/clanker-usage-statusbar-*.vsix \
             "$RUNNER_TEMP"/clanker-publish/out/clanker-theme-*.vsix; do
             npx --yes @vscode/vsce publish --oidc --packagePath "$f" --skip-duplicate
           done

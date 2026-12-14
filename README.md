@@ -19,7 +19,7 @@ It drives the official CLIs you already have installed, so your sign-ins, subscr
 3. **Click the Clanker icon** in the Activity Bar. The chat opens in the Secondary Side Bar on the right, so your Explorer stays open. If it does not open, use **Open chat in an editor tab** on the launcher.
 4. **Pick a project and a model, type, press Enter.**
 
-Optional companions: **Gemini, Claude & Codex Usage** (status-bar quota gauges) and **Clanker Paper & Ink** (matching light and dark editor themes).
+Optional companion: **Clanker Paper & Ink** (matching light and dark editor themes).
 
 ## What you get
 
@@ -142,7 +142,6 @@ Reload the editor window. On Windows you can also run `extensions/chat/install-i
 | Folder | What lives there |
 |---|---|
 | [`extensions/chat/`](extensions/chat/README.md) | The main extension: chat UI, StageManager, `clanker-ui` blocks, Routines, scheduler, projects, CLI runners |
-| [`extensions/usage/`](extensions/usage/README.md) | Usage and quota status-bar extension |
 | [`extensions/theme/`](extensions/theme/README.md) | Clanker Paper & Ink editor themes |
 | [`core/`](core/README.md) | Pure-Rust core: `clanker-core`, `clanker-stream`, `clanker-protocol`, `clanker-client`, `clankerd` |
 | [`apps/desktop/`](apps/desktop/README.md) | Standalone GPUI desktop shell (technical demo) |

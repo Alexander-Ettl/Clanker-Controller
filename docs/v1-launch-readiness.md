@@ -23,7 +23,6 @@ Changing any identifier below breaks existing installations, user configs, or au
 | Technical ID / Path | Where It Lives | Why It Must Stay Immutable |
 | --- | --- | --- |
 | `ai-chat-panel` (`local.ai-chat-panel` in dev) | `extensions/chat/package.json` (`name`) | VS Code / Open VSX extension upgrade identity and dev symlink folder |
-| `antigravity-usage-statusbar` / `clanker-usage-statusbar` | `extensions/usage/package.json`, `scripts/package-marketplace.mjs` | Published usage extension IDs (Open VSX vs VS Code Marketplace split) |
 | `clanker-theme` | `extensions/theme/package.json` (`name`) | Installed colour-theme extension identity |
 | `aiChatPanel.*` | `extensions/chat/package.json` (`commands`, `views`, `viewsContainers`, `configuration`, `keybindings`, `activationEvents`) | Preserves every user's `settings.json`, keybindings, and view placement (`aiChatPanel`, `aiChatPanelChat`, `aiChatPanel.mainView`, `aiChatPanel.chatView`, `aiChatPanel.chatWindow`) |
 | `clanker-controller-data` (`User/globalStorage/clanker-controller-data/session`) | `extensions/chat/lib/session-dir.js` (`DATA_FOLDER`) | Stores chats, attachments, queues, and scheduler state outside the extension-ID folder so histories survive publisher/install changes |
@@ -35,9 +34,9 @@ Changing any identifier below breaks existing installations, user configs, or au
 ### Human-Visible Display Strings (Safe & Required to Update)
 
 - [ ] `extensions/chat/package.json`: `displayName`, `description`, `viewsContainers.*.title`, `views.*.name`, `commands.*.title` & `category`, `configuration.title`
-- [ ] `extensions/usage/package.json` and `extensions/theme/package.json`: `displayName`, `description`, `homepage`, and theme labels if rebranding themes
+- [ ] `extensions/theme/package.json`: `displayName`, `description`, `homepage`, and theme labels if rebranding themes
 - [ ] Root [`README.md`](../README.md), [`apps/site/`](../apps/site/), [`apps/desktop/`](../apps/desktop/README.md) window title/metadata, and store banners in `docs/images/`
-- [ ] Icons: `extensions/chat/media/icon.png` (256×256 PNG), `extensions/chat/media/clanker.svg`, `extensions/chat/media/clanker-dark.svg`, `extensions/usage/icon.png`, `extensions/theme/icon.png`
+- [ ] Icons: `extensions/chat/media/icon.png` (256×256 PNG), `extensions/chat/media/clanker.svg`, `extensions/chat/media/clanker-dark.svg`, `extensions/theme/icon.png`
 - [ ] Webview UI copy, onboarding guide, and Settings headings inside `extensions/chat/media/` (coordinate with UI maintainers)
 - [ ] Legal pages (`/impressum/`, `/datenschutz/`) and `README.md` non-affiliation notice updated to reference the new brand name
 
@@ -96,7 +95,7 @@ Detailed legal research, citations, and verification limits live in [docs/legal-
 
 ### Manifest, Icon & Copy Audit
 
-Audited against current repository manifests on disk (`extensions/chat/package.json`, `extensions/usage/package.json`, `extensions/theme/package.json`):
+Audited against current repository manifests on disk (`extensions/chat/package.json`, `extensions/theme/package.json`):
 
 | Item | Current Value | Pre-V1 Check / Action |
 | --- | --- | --- |
@@ -105,8 +104,6 @@ Audited against current repository manifests on disk (`extensions/chat/package.j
 | Chat `keywords` & `categories` | 11 keywords (`claude`, `codex`, `gemini`, `antigravity`, `copilot`, `grok`, `ai`, `chat`, `agent`, `scheduler`, `usage`); categories `["AI", "Chat", "Other"]` | Verify keyword relevance for Routines, worktrees, and CAD/GitHub Stage (Marketplace caps keywords; keep concise) |
 | Chat `icon` & `galleryBanner` | `media/icon.png` (256×256 RGBA PNG), banner `#000000` (`dark`) | Meets VS Code Marketplace (≥128×128 PNG, no SVG) and Open VSX requirements; re-render if `BRAND-01` updates the mark |
 | Storefront README | Root [`README.md`](../README.md) copied & absolutised into staged `extensions/chat/README.md` by `scripts/package-marketplace.mjs` | Refreshed for post-v0.5.3 capabilities; verify all images remain PNG (Marketplace rejects SVG in READMEs) |
-| Usage extension `homepage` | `extensions/usage/package.json` currently points to `.../tree/main/antigravity-usage-statusbar#readme` | **Fix before V1:** update to `.../tree/main/extensions/usage#readme` so the store link doesn't 404 |
-| Usage extension ID split | Open VSX: `antigravity-usage-statusbar`; Marketplace: `clanker-usage-statusbar` (`--store marketplace`) | Already automated in `scripts/package-marketplace.mjs` and `.github/workflows/release.yml` |
 | Activation events | `extensions/chat/package.json` uses `"*"` (`--allow-star-activation` passed in packager) | Allowed for V1 packaging; narrowing activation events remains a separate performance task |
 
 ### V1 Screenshot Shot-List & Dimensions
@@ -133,24 +130,17 @@ npm run check
 npm run typecheck
 npm run sync:pdfjs -- --check
 
-# 2. Dry-run Open VSX universal .vsix staging (chat + usage + theme)
+# 2. Dry-run universal .vsix staging (chat + theme)
 node scripts/package-marketplace.mjs \
   --publisher clanker-controller \
-  --store ovsx \
-  --stage /tmp/clanker-publish-ovsx
+  --stage /tmp/clanker-publish
 
-# 3. Dry-run VS Code Marketplace staging (applies clanker-usage-statusbar rename)
-node scripts/package-marketplace.mjs \
-  --publisher clanker-controller \
-  --store marketplace \
-  --stage /tmp/clanker-publish-marketplace
+# 3. Inspect packaged chat extension tree (must exclude test/, types/, .env*, *.vsix, dev scripts)
+(cd /tmp/clanker-publish/chat && npx --yes @vscode/vsce ls --tree)
 
-# 4. Inspect packaged chat extension tree (must exclude test/, types/, .env*, *.vsix, dev scripts)
-(cd /tmp/clanker-publish-marketplace/chat && npx --yes @vscode/vsce ls --tree)
-
-# 5. Verify absolutised README links in the staged chat package
+# 4. Verify absolutised README links in the staged chat package
 grep -E 'raw\.githubusercontent\.com|github\.com/Alexander-Ettl/Clanker-Controller' \
-  /tmp/clanker-publish-marketplace/chat/README.md | head -n 20
+  /tmp/clanker-publish/chat/README.md | head -n 20
 ```
 
 When bundling static Rust binaries (`clanker-core` and `clankerd`), pass `--bin-dir <dir>` containing `manifest.json` and platform folders produced by `scripts/build-rust-core.mjs`; `package-marketplace.mjs` verifies checksums and Unix executable bits automatically.

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds the Marketplace / Open VSX packages for the extensions. See docs/publishing.md.
-//   node scripts/package-marketplace.mjs --publisher <id> [--target linux-x64|win32-x64|universal] [--stage <dir>] [--bin-dir <dir> | --no-bin] [--only chat|usage|theme] [--store ovsx|marketplace] [--no-vendor-diet]
+//   node scripts/package-marketplace.mjs --publisher <id> [--target linux-x64|win32-x64|universal] [--stage <dir>] [--bin-dir <dir> | --no-bin] [--only chat|theme] [--no-vendor-diet]
 //
 // Why a staging copy: the repo keeps `publisher: "local"` so the installed dev junctions keep their extension ID
 // and chat storage. The published build needs a real publisher, the shared voice-router/lib bundled in, optional
@@ -45,11 +45,6 @@ const binDirArg = opt('bin-dir');
 const binDir = !noBin && binDirArg ? path.resolve(binDirArg) : null;
 if (binDir && (!fs.existsSync(binDir) || !fs.statSync(binDir).isDirectory())) {
   console.error(`--bin-dir does not exist or is not a directory: ${binDir}`);
-  process.exit(2);
-}
-const store = opt('store', 'ovsx');
-if (store !== 'ovsx' && store !== 'marketplace') {
-  console.error(`Unknown --store "${store}". Expected "ovsx" or "marketplace".`);
   process.exit(2);
 }
 const noBundle = args.includes('--no-bundle');
@@ -272,9 +267,6 @@ const EXTENSIONS = [
       }
     },
   },
-  // VS Code Marketplace already has an unrelated/retired listing under `antigravity-usage-statusbar`,
-  // so the Marketplace package uses `clanker-usage-statusbar` while Open VSX and local dev keep the original ID.
-  { key: 'usage', dir: 'extensions/usage', marketplaceName: 'clanker-usage-statusbar', prepare() {} },
   { key: 'theme', dir: 'extensions/theme', prepare() {} },
 ];
 
@@ -295,7 +287,6 @@ for (const ext of EXTENSIONS) {
   const manifestPath = path.join(dest, 'package.json');
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
   manifest.publisher = publisher;
-  if (store === 'marketplace' && ext.marketplaceName) manifest.name = ext.marketplaceName;
   delete manifest.private; // vsce refuses to publish a private package
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 

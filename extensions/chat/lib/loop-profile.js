@@ -53,11 +53,10 @@ function detectProfile(root) {
   // Clanker Controller itself keeps its own syntax checker, test suite and fixture renderer.
   if (exists(root, 'extensions', 'chat', 'test', 'check.js') || exists(root, 'ai-chat-panel', 'test', 'check.js')) {
     const chatDir = exists(root, 'extensions', 'chat', 'test', 'check.js') ? 'extensions/chat' : 'ai-chat-panel';
-    const usageDir = exists(root, 'extensions', 'usage', 'test', 'usage.test.js') ? 'extensions/usage' : 'antigravity-usage-statusbar';
     const node = nodeCommand();
     return { ...base, kind: 'clanker', label: 'Clanker Controller', clanker: true, checks: [
       { name: 'syntax', command: node.command, args: [`${chatDir}/test/check.js`], env: node.env, timeoutMs: 120000, gate: true },
-      { name: 'tests', command: node.command, args: ['--test', `${chatDir}/test/*.test.js`, `${usageDir}/test/usage.test.js`], env: node.env, timeoutMs: 600000 },
+      { name: 'tests', command: node.command, args: ['--test', `${chatDir}/test/*.test.js`], env: node.env, timeoutMs: 600000 },
     ] };
   }
   if (pkg) {

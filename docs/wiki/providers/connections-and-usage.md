@@ -38,8 +38,6 @@ Open **Usage & Limits → Usage resets** to see unexpired credits, soonest expir
 
 Use **Remove** to delete a manual reminder from Clanker. Usage reset redemption happens in the provider's own interface. The **Antigravity usage circle** setting chooses what the launcher circle shows. Hover over the circle to see the other reported groups. [Manual credit controls](../../../extensions/chat/media/settings.js#L2256-L2290) · [Antigravity usage circle](../../../extensions/chat/media/settings.js#L433-L442)
 
-The optional **Gemini, Claude & Codex Usage** extension renders its own status bar indicators. Its parser, window rollover and Linux server discovery run in the combined unit suite. See [usage companion instructions](../../../extensions/usage/README.md#L1-L32).
-
 ## Warmups, updates and cost estimates
 
 **Start usage windows early** (`aiChatPanel.sessionWarmup`) checks for an active window, an installed subscription CLI and a scheduled reset prompt before sending a minimal warmup from a temporary directory. It requires a completed reply and retries failed attempts. A separate weekly pool has its own schedule when Antigravity reports it. The optional Google Cloud workflow runs Claude and Codex on a weekly schedule with separate cloud sign-ins. [Warmup rules and output check](../../../extensions/chat/lib/session-warmup.js#L108-L165) · [Warmup skips and retry tests](../../../extensions/chat/test/session-warmup.test.js#L85-L142) · [CLI and desktop app updates, cloud usage](../../../docs/development.md#L59-L87)

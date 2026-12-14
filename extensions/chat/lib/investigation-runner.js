@@ -56,7 +56,7 @@ function usageTotal(usage) {
 }
 const MAX_SOURCE_FILE_BYTES = 1024 * 1024;
 const inside = (root, file) => { const relative = path.relative(root, file); return relative && !relative.startsWith('..') && !path.isAbsolute(relative); };
-const safeSource = file => /^(?:extensions|core|packages|apps|scripts|docs|ai-chat-panel|antigravity-usage-statusbar|voice-router)\//.test(file)
+const safeSource = file => /^(?:extensions|core|packages|apps|scripts|docs|ai-chat-panel|voice-router)\//.test(file)
   && (/\.(?:[cm]?js|json|md|css|html|ps1|sh|svg)$/.test(file) || /(?:^|\/)(?:Dockerfile|clanker-dictate)$/.test(file))
   && !/(?:^|\/)(?:node_modules|\.git|\.agents|\.env|dist|recordings|storage|credentials|secrets|package-lock\.json)(?:\/|$|\.)/i.test(file);
 
@@ -173,7 +173,7 @@ async function runFlash({ cwd, prompt, model, signal, maxTokens, timeoutMs, idle
   } catch (error) { error.tokenUsage = tokens ?? observedTokens; throw error; }
 }
 
-const CHECKS = [['syntax', ['extensions/chat/test/check.js']], ['tests', ['--test', 'extensions/chat/test/*.test.js', 'extensions/usage/test/usage.test.js']]];
+const CHECKS = [['syntax', ['extensions/chat/test/check.js']], ['tests', ['--test', 'extensions/chat/test/*.test.js']]];
 
 /** Syntax check, test suite and queue fixture render in `checkout`; output lands in `directory` as `<prefix><name>.txt`. */
 async function runChecks({ execute, checkout, directory, signal, onProgress = () => {}, prefix = '' }) {

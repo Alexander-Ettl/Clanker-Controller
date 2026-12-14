@@ -3,7 +3,7 @@
 Git repo (`main`), V1 monorepo. Skip `README.md` for coding tasks—go straight to this map and `rg`:
 - `extensions/chat/` — Main VS Code/Antigravity extension (`ai-chat-panel`): `extension.js` (host), `lib/*.js` (providers, stream/rust engines, billing, queue, projects, typing-assist), `media/{main.js,settings.js,style.css}` (webview), `test/` (`*.test.js` unit via `node --test <file>`, `*-ui.mjs`/`*.mjs` Playwright via `node <file>`; see `extensions/chat/test/INDEX.md` for consolidated `domain-*.test.js` suites).
 - `core/` — Rust workspace (`clanker-core`, `clanker-stream`, `clanker-protocol`, `clanker-client`, `clankerd`, `protocol/`).
-- `extensions/usage/` (`antigravity-usage-statusbar`), `extensions/theme/` (`clanker-theme`), `packages/voice-router/`.
+- `extensions/theme/` (`clanker-theme`), `packages/voice-router/`.
 - `apps/{desktop,atlas,site,proposal}/`, `docs/` (`docs/README.md`, `docs/wiki/`), `scripts/`, root `TODO.md` (single backlog; update when completing/deferring work).
 
 ## Environment & Git

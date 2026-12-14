@@ -13,7 +13,6 @@ Read [AGENTS.md](../AGENTS.md) before editing. Use the [documentation index](REA
 | Folder | Owns |
 |---|---|
 | `extensions/chat/` | IDE extension (`ai-chat-panel`), chat UI, project manager, scheduler and CLI runners |
-| `extensions/usage/` | Usage and quota statusbar extension (`antigravity-usage-statusbar`) |
 | `extensions/theme/` | Clanker Paper & Ink theme extension (`clanker-theme`) |
 | `packages/voice-router/` | Native capture, transcription, vocabulary and prompt routing |
 | `core/` | Rust workspace (`clanker-core`, `clanker-stream`, `clanker-protocol`, `clanker-client`, `clankerd`) |

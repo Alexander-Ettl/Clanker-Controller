@@ -18,7 +18,6 @@ Start at the [root README](../README.md). For remaining work, use [TODO.md](../T
 | [V1 GPUI & 3D architecture](architecture-v1-gpui.md) | Decided standalone GPUI desktop + `clankerd` + hybrid 3D `PreviewSurface` + sharing roadmap |
 | [Desktop installers](desktop-installers.md) | Standalone GPUI desktop packaging, installers and code signing (`HOST-01` M5) |
 | [Voice router](../packages/voice-router/README.md) | CLI/daemon setup, capture, routing and batch commands |
-| [Usage status extension](../extensions/usage/README.md) | Statusbar setup and usage checks |
 | [UI tester](ui-tester.md) | Browser fixtures, reports and visual verification |
 
 ## Current guides and contracts
