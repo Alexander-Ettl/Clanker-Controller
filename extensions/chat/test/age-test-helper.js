@@ -2,38 +2,25 @@
 
 // A small, independent age X25519 decryptor for tests, so encryption can be checked without the `age` program installed.
 const crypto = require('node:crypto');
+const { bech32Encode } = require('../lib/age-x25519');
 
-const CHARSET = 'qpzry9x8gf2tvdw0s3jn54khce6mua7l';
 const SPKI = Buffer.from('302a300506032b656e032100', 'hex');
-const PKCS8 = Buffer.from('302e020100300506032b656e04220420', 'hex');
-
-function polymod(values) {
-  const gen = [0x3b6a57b2, 0x26508e6d, 0x1ea119fa, 0x3d4233dd, 0x2a1462b3];
-  let chk = 1;
-  for (const v of values) {
-    const top = chk >>> 25;
-    chk = ((chk & 0x1ffffff) << 5) ^ v;
-    for (let i = 0; i < 5; i += 1) if ((top >>> i) & 1) chk ^= gen[i];
-  }
-  return chk >>> 0;
-}
 
 function bech32(hrp, bytes) {
-  const data = [];
-  let acc = 0; let bits = 0;
-  for (const b of bytes) { acc = (acc << 8) | b; bits += 8; while (bits >= 5) { bits -= 5; data.push((acc >> bits) & 31); } acc &= (1 << bits) - 1; }
-  if (bits) data.push((acc << (5 - bits)) & 31);
-  const h = [...hrp].map((c) => c.charCodeAt(0));
-  const mod = polymod([...h.map((c) => c >> 5), 0, ...h.map((c) => c & 31), ...data, 0, 0, 0, 0, 0, 0]) ^ 1;
-  for (let i = 0; i < 6; i += 1) data.push((mod >> (5 * (5 - i))) & 31);
-  return `${hrp}1${data.map((v) => CHARSET[v]).join('')}`;
+  return bech32Encode(hrp, bytes);
 }
 
-/** @returns {{ recipient: string, privateKey: crypto.KeyObject, publicBytes: Buffer }} */
+/** @returns {{ recipient: string, secretKey: string, privateKey: crypto.KeyObject, publicBytes: Buffer }} */
 function newIdentity() {
   const { publicKey, privateKey } = crypto.generateKeyPairSync('x25519');
   const publicBytes = publicKey.export({ type: 'spki', format: 'der' }).subarray(-32);
-  return { recipient: bech32('age', publicBytes), privateKey, publicBytes };
+  const privateBytes = privateKey.export({ type: 'pkcs8', format: 'der' }).subarray(-32);
+  return {
+    recipient: bech32Encode('age', publicBytes),
+    secretKey: bech32Encode('age-secret-key-', privateBytes, { uppercase: true }),
+    privateKey,
+    publicBytes,
+  };
 }
 
 const hkdf = (ikm, salt, info) => Buffer.from(crypto.hkdfSync('sha256', ikm, salt, info, 32));
