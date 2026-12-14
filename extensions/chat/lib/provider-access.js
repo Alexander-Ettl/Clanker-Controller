@@ -7,7 +7,7 @@
 
 const dns = require('node:dns');
 const os = require('node:os');
-const { LIMIT_RE } = require('../media/limit-notice.js');
+const { LIMIT_RE } = require('../webview-src/scripts/limit-notice.ts');
 
 const KINDS = [
   ['blocked', /\b403\b.*(?:Cloudflare|Attention Required)|Cloudflare.*\b403\b/i,

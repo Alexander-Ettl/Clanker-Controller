@@ -20,7 +20,7 @@ const { getCurrent: geminiApiKeys } = require('./gemini-api-keys.js');
 const { turnCost: defaultTurnCost, usageRise } = require('./api-cost.js');
 const { AgySubagents } = require('./agy-subagents.js');
 const agyStepOutput = require('./agy-step-output.js');
-const { isLimitNotice } = require('../media/limit-notice.js');
+const { isLimitNotice } = require('../webview-src/scripts/limit-notice.ts');
 const providers = require('./providers');
 const { silentTurnMessage } = require('./provider-health.js');
 // Stderr that means the CLI has no sign-in at all (it then exits non-zero without a reply).

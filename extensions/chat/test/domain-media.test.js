@@ -198,7 +198,7 @@ test('detectCadArtifact captures inline MCP screenshots and CAD render images', 
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const cadParsers = require('../media/cad-parsers.js');
+const cadParsers = require('../webview-src/scripts/cad-parsers.ts');
 
 function pushBox(triList, x0, y0, z0, x1, y1, z1, part = 0) {
   const faces = [
@@ -537,7 +537,7 @@ test('CAD program orientation library ships 50+ doc-verified 2026 standards with
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { targetsAt, toTsv } = require('../media/copy-targets');
+const { targetsAt, toTsv } = require('../webview-src/scripts/copy-targets.ts');
 
 // A tiny stand-in for the DOM: `ancestors` maps a selector to the node `closest` should return for it.
 function node(text, ancestors = {}, extra = {}) {
@@ -705,7 +705,7 @@ test('right-clicking an edited tool card puts Answer first ahead of file actions
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createDropZone, QUIET_MS } = require('../media/drop-zone');
+const { createDropZone, QUIET_MS } = require('../webview-src/scripts/drop-zone.ts');
 
 // A document/window stand-in plus a hand-driven clock, so "nothing arrives any more" can be tested without waiting.
 function setup() {
@@ -801,7 +801,7 @@ test('Explorer URI drags count as attachment drags', () => {
 const dt = (data, files = []) => ({ files, getData: (type) => data[type] || '' });
 
 test('a multi-file Explorer drag yields every file, whichever list carries it', () => {
-  const { droppedUris } = require('../media/drop-zone');
+  const { droppedUris } = require('../webview-src/scripts/drop-zone.ts');
   const a = 'file:///c%3A/p/a.js';
   const b = 'file:///c%3A/p/b.js';
   assert.deepEqual(droppedUris(dt({ 'application/vnd.code.uri-list': `${a}\r\n${b}\r\n` })), [a, b]);
@@ -812,14 +812,14 @@ test('a multi-file Explorer drag yields every file, whichever list carries it', 
 });
 
 test('plain-text paths are the fallback, and never used for OS file drops', () => {
-  const { droppedUris } = require('../media/drop-zone');
+  const { droppedUris } = require('../webview-src/scripts/drop-zone.ts');
   assert.deepEqual(droppedUris(dt({ 'text/plain': 'C:\\p\\a b.js\nC:\\p\\c.js' })), ['file:///C:/p/a%20b.js', 'file:///C:/p/c.js']);
   assert.deepEqual(droppedUris(dt({ 'text/plain': 'just some words' })), []);
   assert.deepEqual(droppedUris(dt({ 'text/plain': 'C:\\p\\a.js' }, [{ name: 'a.js' }])), []);
 });
 
 test('JSON-only IDE drags count as attachment drags', () => {
-  const { isAttachmentDrag } = require('../media/drop-zone');
+  const { isAttachmentDrag } = require('../webview-src/scripts/drop-zone.ts');
   assert.equal(isAttachmentDrag({ dataTransfer: { types: ['ResourceURLs', 'text/plain'] } }), true);
   assert.equal(isAttachmentDrag({ dataTransfer: { types: ['text/plain'] } }), false);
 });
@@ -839,7 +839,7 @@ test('dragenter, dragover and drop call preventDefault and stopPropagation so VS
 });
 
 test('Linux Dolphin/GTK drags with Files + text/uri-list attach files; Explorer drags mention; URI-only or folder drops route to attachUris', () => {
-  const { classifyDrop, isAttachmentDrag, droppedUris } = require('../media/drop-zone');
+  const { classifyDrop, isAttachmentDrag, droppedUris } = require('../webview-src/scripts/drop-zone.ts');
   const png = { name: 'shot.png', type: 'image/png', size: 1234 };
   const kdeUri = 'file:///home/user/Pictures/shot.png';
 
@@ -1285,7 +1285,7 @@ const {
   extractIwaContent,
   extractLegacyIworkXml,
   parseIworkZip,
-} = require('../media/office-parsers');
+} = require('../webview-src/scripts/office-parsers.ts');
 const { packStoredZip, packIworkBundle } = require('../lib/office-preview');
 
 /** Builds a minimal valid OLE2/CFBF v3 file (512-byte sectors) containing the given named streams. */
@@ -1678,7 +1678,7 @@ const mediaBin = require('../lib/media-bin.js');
 const otioSummary = require('../lib/otio-summary.js');
 const markup = require('../lib/markup.js');
 const livePreview = require('../lib/live-preview.js');
-const composerMentions = require('../media/composer-mentions.js');
+const composerMentions = require('../webview-src/scripts/composer-mentions.ts');
 const videoRoutines = require('../lib/video-routines.js');
 const routineParser = require('../lib/routine-parser.js');
 const { RoutineRunner } = require('../lib/routine-runner.js');

@@ -4,7 +4,7 @@
 
 const { RECORDED_OUTPUT_CHARS } = require('./chat-transcript.js');
 const { quotaFor } = require('./model-catalog.js');
-const { stopTarget } = require('../media/tool-format.js');
+const { stopTarget } = require('../webview-src/scripts/tool-format.ts');
 
 const STOP_TOOL = /^(?:task_?stop|kill_?(?:shell|bash))$/i;
 const THOUGHT_MAX_CHARS = 16384; // 16 KiB per thought fold; head + tail preserves both opening premise and conclusion

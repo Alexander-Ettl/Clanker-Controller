@@ -23,7 +23,7 @@ const {
   FUN_STEP_MS,
   pickFromShuffledDeck,
   pickStatusWord,
-} = require('../media/status-words.js');
+} = require('../webview-src/scripts/status-words.ts');
 
 test('fact labels always win over honest state, seasoning, plain/silly/unhinged modes, and narrow width', () => {
   for (const mode of VALID_MODES) {

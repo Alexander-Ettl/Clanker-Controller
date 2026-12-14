@@ -486,7 +486,7 @@
         : span[w] <= maxH ? 0.55
         : Math.max(0, 0.45 - (span[w] / maxH - 1) * 0.22);
 
-      const terms = [
+      const terms: Array<[number, string]> = [
         [baseSupport * 3.2, 'resting base'],
         [coplanarScore * 3.0, 'coplanar base'],
         [wallAxisScore * 1.6, 'vertical walls'],
@@ -627,7 +627,7 @@
     return hints;
   }
 
-  function finalizeScene({ mode, format, unit = 'mm', parts, triList, triFacesList, triGroupsList, edges, texts, fills, points, previewImage, note, version, cadFeatures, assemblyTree, sourceProgram }) {
+  function finalizeScene({ mode, format, unit = 'mm', parts, triList, triFacesList, triGroupsList, edges, texts, fills, points, previewImage, note, version, cadFeatures, assemblyTree, sourceProgram }: Record<string, any>) {
     const triCount = Math.floor((triList?.length || 0) / 10);
     const positions = new Float32Array(triCount * 9);
     const normals = new Float32Array(triCount * 3);
@@ -674,7 +674,7 @@
           expandBounds(partBounds[pIdx], pt[0], pt[1], z);
         }
       } else hasClear = true;
-      const rec = { part: pIdx, color: edge.color || parts[pIdx].color, points: edge.points };
+      const rec: Record<string, any> = { part: pIdx, color: edge.color || parts[pIdx].color, points: edge.points };
       if (edge.width > 0) rec.width = edge.width;
       if (edge.lineType) rec.lineType = edge.lineType;
       if (edge.closed) rec.closed = true;
@@ -699,7 +699,7 @@
           }
         }
       } else hasClear = true;
-      const rec = { part: pIdx, color: fill.color || parts[pIdx].color, rings, opacity: fill.opacity ?? 0.28 };
+      const rec: Record<string, any> = { part: pIdx, color: fill.color || parts[pIdx].color, rings, opacity: fill.opacity ?? 0.28 };
       if (fill.clear) rec.clear = true;
       if (fill.union) rec.union = true;
       if (fill.seq != null) rec.seq = fill.seq;
@@ -1524,7 +1524,7 @@
       } else if (head === 'o' || head === 'g' || head === 'usemtl') {
         if (head === 'usemtl' && currentPart >= 0) {
           const keyshotColor = /^color:(\d+):(\d+):(\d+)$/.exec(tokens[1]);
-          if (keyshotColor) { parts[currentPart].color = rgbHex(...keyshotColor.slice(1).map(Number)); return; }
+          if (keyshotColor) { parts[currentPart].color = rgbHex(Number(keyshotColor[1]), Number(keyshotColor[2]), Number(keyshotColor[3])); return; }
           if (parts.length > 1) return;
         }
         let label = tokens.slice(1).join(' ') || `Part ${parts.length + 1}`;

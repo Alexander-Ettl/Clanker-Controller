@@ -10,7 +10,7 @@ import { openChat } from './ui-tester/boot.mjs';
 
 const require = createRequire(import.meta.url);
 const { connectCompare } = require('../lib/atlas-compare.js');
-const COMPOSER_FEATURES = require('../media/composer-features.js');
+const COMPOSER_FEATURES = require('../webview-src/scripts/composer-features.ts');
 
 const root = path.resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const outDir = path.join(root, 'out', 'ui-review', 'atlas-compare');

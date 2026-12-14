@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const os = require('node:os');
 const { StreamEngine, normalizeEvents, geminiToolTarget } = require('../lib/stream-engine');
 const { recordProviderNotice, recordToolEnd } = require('../lib/turn-record');
-const toolFormat = require('../media/tool-format');
+const toolFormat = require('../webview-src/scripts/tool-format.ts');
 
 const PNG_1X1 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
 

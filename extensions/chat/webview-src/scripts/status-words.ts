@@ -298,7 +298,7 @@
   const DEEP_THRESHOLD_MS = 60000;
   const FUN_STEP_MS = 12000;
 
-  function hashSeed(seed, salt = 0) {
+  function hashSeed(seed: string | number, salt: string | number = 0) {
     const str = `${String(seed ?? '')}#${salt}`;
     let h = 2166136261 >>> 0;
     for (let i = 0; i < str.length; i++) {
@@ -366,7 +366,17 @@
    * }} [ctx]
    * @returns {{ label: string, announced: string, decorative: boolean, phase: string }}
    */
-  function pickStatusWord(ctx = {}) {
+  function pickStatusWord(ctx: {
+    mode?: string;
+    narrow?: boolean;
+    preparing?: boolean;
+    wait?: boolean;
+    toolKind?: string;
+    toolDisplay?: string;
+    state?: string;
+    elapsedMs?: number;
+    seed?: string | number;
+  } = {}) {
     const {
       mode = 'expressive',
       narrow = false,

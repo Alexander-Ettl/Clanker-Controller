@@ -51,9 +51,11 @@
   }
 
   /** Saved prompts whose model is no longer available: kept to read and copy, never sent. */
-  function retiredPrompts(prompts, catalog) {
+  function retiredPrompts(prompts: Record<string, { text?: string; label?: string }> | null | undefined, catalog: any[]) {
     const live = new Set((catalog || []).flatMap((entry) => [entry.model, entry.id]));
-    return Object.entries(prompts || {}).filter(([model, prompt]) => prompt.text && !live.has(model)).map(([model, { text, label }]) => ({ model, text, label }));
+    return (Object.entries(prompts || {}) as Array<[string, { text?: string; label?: string }]>)
+      .filter(([model, prompt]) => prompt.text && !live.has(model))
+      .map(([model, { text, label }]) => ({ model, text, label }));
   }
 
   function appendInstructions(text, { systemPrompt = '', modelPrompt = '', verify = '' } = {}) {

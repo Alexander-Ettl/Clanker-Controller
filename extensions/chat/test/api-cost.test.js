@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { normalizeModel, fromLitellm, priceFor, costOf, turnCost, chatTurns, chatTotal, chatCost, addTurn, CostMeter, agyTurnUsage, usageRise, LEDGER_VERSION } = require('../lib/api-cost.js');
-const { formatUsd, formatRange } = require('../media/api-value.js');
+const { formatUsd, formatRange } = require('../webview-src/scripts/api-value.ts');
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-9, `${a} != ${b}`);
 const M = 1e6;

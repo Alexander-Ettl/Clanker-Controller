@@ -8,7 +8,7 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { toXdgTrigger } = require('../media/voice-hotkey.js');
+const { toXdgTrigger } = require('../webview-src/scripts/voice-hotkey.ts');
 const { extensionRoot } = require('./paths.ts');
 
 const APP_ID = 'dev.clanker.Controller';

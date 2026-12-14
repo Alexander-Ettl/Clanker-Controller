@@ -1,6 +1,7 @@
-'use strict';
+(function (root: any) {
+  'use strict';
 
-const COMPOSER_FEATURES = [
+  const features: ReadonlyArray<readonly [string, string, string]> = [
   ['model', 'Model & routing', 'Choose a provider, model or automatic route.'],
   ['perm', 'Permissions', 'Choose the access mode for the selected provider.'],
   ['plan', 'Plan mode', 'Toggle read-only planning with Alt+Shift+P or /plan before edits start.'],
@@ -36,5 +37,7 @@ const COMPOSER_FEATURES = [
   ['loop', 'Repeat a prompt', 'Start or stop a recurring prompt with /loop.'],
   ['undo', 'Undo & per-hunk diff', 'Review turn diffs, keep or revert individual hunks, or rewind code + chat (Esc+Esc).'],
   ['remote-control', 'Claude Remote Control', 'Continue a Claude conversation from a paired device.'],
-];
-if (typeof module === 'object' && module.exports) module.exports = COMPOSER_FEATURES;
+  ];
+  if (typeof module === 'object' && module.exports) module.exports = features;
+  else root.COMPOSER_FEATURES = features;
+})(typeof window !== 'undefined' ? window : globalThis);

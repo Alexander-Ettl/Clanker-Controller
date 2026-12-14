@@ -20,7 +20,7 @@ const {
   interpolateTemplate,
   parseCompareSortKey,
   createNumericStore,
-} = require('../media/clanker-ui-blocks');
+} = require('../webview-src/scripts/clanker-ui-blocks.ts');
 const { discoverSkills, resolveAttachedSkillNotes } = require('../lib/skills-catalog');
 
 const FIXTURES_DIR = path.join(__dirname, 'fixtures', 'clanker-ui');

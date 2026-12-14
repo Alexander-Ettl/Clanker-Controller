@@ -121,7 +121,7 @@ test('bundled voice-router/lib loads from the packaged extension layout', async 
 (() => {
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { estimate, describe } = require('../media/burn-rate.js');
+const { estimate, describe } = require('../webview-src/scripts/burn-rate.ts');
 const now = Date.UTC(2026, 9, 1, 12);
 const window = (remaining, elapsedMinutes = 10) => ({
   remaining, windowMinutes: 300, resetsAt: now / 1000 + (300 - elapsedMinutes) * 60,
@@ -156,7 +156,7 @@ test('new reset windows immediately use their own pace', () => {
 });
 
 test('formats the time left for the rail chip', () => {
-  const { duration } = require('../media/burn-rate.js');
+  const { duration } = require('../webview-src/scripts/burn-rate.ts');
   assert.deepEqual([0.2, 40, 95, 120, 3000].map(duration), ['1m', '40m', '1h 35m', '2h', '2d 2h']);
 });
 
@@ -645,7 +645,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const CM = require('../media/composer-mentions.js');
+const CM = require('../webview-src/scripts/composer-mentions.ts');
 const { GithubRefService, parseGitHubUrl } = require('../lib/github-refs.js');
 const contacts = require('../lib/contacts.js');
 const { scrubWithStats } = require('../lib/share-redact.js');
@@ -2263,7 +2263,7 @@ test('the nearly-spent-week alert for Antigravity follows its emptiest weekly po
 (() => {
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { layout, arcPath, binding, MAX_SEGMENTS, RINGS } = require('../media/ring-segments.js');
+const { layout, arcPath, binding, MAX_SEGMENTS, RINGS } = require('../webview-src/scripts/ring-segments.ts');
 
 test('one arc is the whole circle from twelve o\'clock', () => {
   assert.deepEqual(layout(1), [[0, 360]]);
@@ -2698,7 +2698,7 @@ test('the light theme overrides every colour token the dark one declares', () =>
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const f = require('../media/tool-format');
+const f = require('../webview-src/scripts/tool-format.ts');
 const fs = require('node:fs');
 const path = require('node:path');
 

@@ -735,7 +735,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { classify, parse, toXdgTrigger } = require('../media/voice-hotkey.js');
+const { classify, parse, toXdgTrigger } = require('../webview-src/scripts/voice-hotkey.ts');
 const { scanConflicts, parseKdeShortcuts, normalizeClankerHotkey } = require('../lib/hotkey-conflicts.js');
 const { createHotkeyDispatcher } = require('../lib/hotkey-dispatch.js');
 const { DictateSocket } = require('../lib/dictate-socket.js');

@@ -25,7 +25,6 @@
     "extensions/chat/lib/acp-quota.ts",
     "extensions/chat/lib/acp-tools.js",
     "extensions/chat/lib/provider-catalog.ts",
-    "extensions/chat/media/acp-tools.js",
     "extensions/chat/lib/cad-programs.ts",
     "extensions/chat/lib/chat-folders.ts",
     "extensions/chat/lib/chat-search-index.ts",

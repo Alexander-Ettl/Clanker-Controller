@@ -7,7 +7,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { parse: parseClankerHotkey, KEYS } = require('../media/voice-hotkey.js');
+const { parse: parseClankerHotkey, KEYS } = require('../webview-src/scripts/voice-hotkey.ts');
 const { parseJsonc } = require('./editor-theme.js');
 
 const MOD_ORDER = ['ctrl', 'shift', 'alt', 'meta'];

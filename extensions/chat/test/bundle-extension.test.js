@@ -21,9 +21,12 @@ test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, b
   fs.cpSync(path.join(chatSrc, 'lib'), path.join(staged, 'lib'), { recursive: true });
   fs.cpSync(path.join(chatSrc, 'media'), path.join(staged, 'media'), { recursive: true });
   fs.cpSync(path.join(chatSrc, 'skills'), path.join(staged, 'skills'), { recursive: true });
+  fs.cpSync(path.join(chatSrc, 'webview-src'), path.join(staged, 'webview-src'), { recursive: true });
 
   const { bundleStagedChatExtension } = await import(pathToFileURL(path.join(repoRoot, 'scripts', 'bundle-extension.mjs')).href);
   const stats = await bundleStagedChatExtension(staged);
+  // Mirror `.vscodeignore` (VSIX excludes `webview-src/`): prove bundles have zero runtime dependency on `webview-src/`.
+  fs.rmSync(path.join(staged, 'webview-src'), { recursive: true, force: true });
 
   assert.ok(fs.existsSync(stats.bundleFile), 'extension.bundle.js must exist');
   assert.ok(stats.sharedBundleFile && fs.existsSync(stats.sharedBundleFile), 'lib/_shared.bundle.js must exist');

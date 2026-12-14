@@ -4,7 +4,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { Worker } = require('node:worker_threads');
 const { LocalDecisionManager, resolveLocalDecisionDir } = require('./local-decision');
-const { mask, words, fold, seed, predictionTarget } = require('../media/prose-mask');
+const { mask, words, fold, seed, predictionTarget } = require('../webview-src/scripts/prose-mask.ts');
 const { buildAllowedSet, isKnownWord, suggestFromVocabulary } = require('./tech-dictionary');
 const { extensionRoot } = require('./paths.ts');
 

@@ -33,7 +33,7 @@
    * @param {{ now?: number, locale?: string, hourCycle?: string, compact?: boolean }} [options] hourCycle: 'h23' | 'h12' | undefined (the locale's own);
    *   compact: the short form for the narrow rail ("4 min ago", "Yesterday", "Sep 28", "Sep 2025"), no clock on older days
    */
-  function chatTime(when, { now = Date.now(), locale, hourCycle, compact = false } = {}) {
+  function chatTime(when: string | number | Date, { now = Date.now(), locale, hourCycle, compact = false }: { now?: number; locale?: string; hourCycle?: Intl.DateTimeFormatOptions['hourCycle']; compact?: boolean } = {}) {
     const at = new Date(when).getTime();
     if (Number.isNaN(at)) return '';
     const minutes = Math.max(0, Math.floor((now - at) / 60000)); // a clock a little ahead reads as "just now"
@@ -51,7 +51,7 @@
   }
 
   /** The stamp on a message: the clock time today, "Yesterday, 15:30", then "Sep 29, 18:56" ("Sep 29, 2025, 18:56" from another year). */
-  function messageTime(when, { now = Date.now(), locale, hourCycle } = {}) {
+  function messageTime(when: string | number | Date, { now = Date.now(), locale, hourCycle }: { now?: number; locale?: string; hourCycle?: Intl.DateTimeFormatOptions['hourCycle'] } = {}) {
     const at = new Date(when).getTime();
     if (Number.isNaN(at)) return '';
     const date = new Date(at);
@@ -64,7 +64,7 @@
   }
 
   /** The heading of the day group a chat falls under: Today, Yesterday, Last 7 days, Last 30 days, then by month. */
-  function chatDayGroup(when, { now = Date.now(), locale } = {}) {
+  function chatDayGroup(when: string | number | Date, { now = Date.now(), locale }: { now?: number; locale?: string } = {}) {
     const at = new Date(when).getTime();
     if (Number.isNaN(at)) return '';
     const days = daysAgo(at, now);

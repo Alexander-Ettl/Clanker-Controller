@@ -1,65 +1,59 @@
-// @ts-check
 'use strict';
 
 /**
  * Shared ACP v1 tool normalization, classification, display naming, detail extraction,
  * and plan-to-todo conversion for Clanker Controller.
  *
- * Works identically in Node (`require('./acp-tools.js')`) and the webview (`window.ClankerAcpTools`)
- * with zero Node built-in dependencies so `lib/acp-bridge.js` and `media/main.js` share one
+ * Works identically in Node (`require('../webview-src/scripts/acp-tools.ts')`) and the webview (`window.ClankerAcpTools`)
+ * with zero Node built-in dependencies so `lib/acp-bridge.js` and `webview-src/scripts/main.ts` share one
  * source of truth across all major ACP v1 agents (OpenCode, Goose, Kimi CLI, Cline, Qwen Code,
  * Gemini CLI, Mistral Vibe, Kiro CLI, Auggie/Augment, Amp, Factory Droid, Cursor Agent,
  * JetBrains Junie, Docker cagent, Pi, Claude-ACP, Codex-ACP, Copilot-ACP).
  */
 (() => {
-  /**
-   * @typedef {'read' | 'edit' | 'delete' | 'move' | 'search' | 'execute' | 'think' | 'fetch' | 'switch_mode' | 'other'} AcpToolKind
-   * @typedef {'shell' | 'edit' | 'delete' | 'move' | 'read' | 'search' | 'web' | 'image' | 'agent' | 'todo' | 'plan' | 'question' | 'skill' | 'think' | 'mode' | 'memory' | 'lsp' | 'git' | 'plug' | 'task' | 'schedule' | 'monitor' | 'stop' | 'worktree' | 'remote' | 'message' | 'handback' | 'other'} UiToolKind
-   * @typedef {{ path: string, line?: number }} AcpLocation
-   * @typedef {{ data: string, mime?: string, mediaType?: string }} AcpImageBlock
-   * @typedef {{ title: string, status: 'done' | 'in_progress' | 'pending', rawStatus: string, priority?: 'high' | 'medium' | 'low' }} TodoStep
-   * @typedef {{
-   *   name: 'update_steps',
-   *   uiKind: 'todo',
-   *   displayName: 'Update To-Dos',
-   *   label: string,
-   *   text: string,
-   *   steps: TodoStep[],
-   *   counts: { total: number, done: number, active: number, pending: number },
-   * }} FormattedPlanTodo
-   * @typedef {{
-   *   toolName: string,
-   *   acpKind: AcpToolKind | undefined,
-   *   uiKind: UiToolKind,
-   *   displayName: string,
-   *   command: string | undefined,
-   *   file: string | undefined,
-   *   summary: string | undefined,
-   *   output: string,
-   *   diff: string,
-   *   images: AcpImageBlock[],
-   *   terminalIds: string[],
-   *   locations: AcpLocation[] | undefined,
-   *   todo?: FormattedPlanTodo,
-   * }} AcpToolDetails
-   */
+  type AcpToolKind = 'read' | 'edit' | 'delete' | 'move' | 'search' | 'execute' | 'think' | 'fetch' | 'switch_mode' | 'other';
+  type UiToolKind = 'shell' | 'edit' | 'delete' | 'move' | 'read' | 'search' | 'web' | 'image' | 'agent' | 'todo' | 'plan' | 'question' | 'skill' | 'think' | 'mode' | 'memory' | 'lsp' | 'git' | 'plug' | 'task' | 'schedule' | 'monitor' | 'stop' | 'worktree' | 'remote' | 'message' | 'handback' | 'other';
+  type AcpLocation = { path: string; line?: number };
+  type AcpImageBlock = { data: string; mime?: string; mediaType?: string };
+  type TodoStep = { title: string; status: 'done' | 'in_progress' | 'pending'; rawStatus: string; priority?: 'high' | 'medium' | 'low' };
+  type FormattedPlanTodo = {
+    name: 'update_steps';
+    uiKind: 'todo';
+    displayName: 'Update To-Dos';
+    label: string;
+    text: string;
+    steps: TodoStep[];
+    counts: { total: number; done: number; active: number; pending: number };
+  };
+  type AcpToolDetails = {
+    toolName: string;
+    acpKind: AcpToolKind | undefined;
+    uiKind: UiToolKind;
+    displayName: string;
+    command: string | undefined;
+    file: string | undefined;
+    summary: string | undefined;
+    output: string;
+    diff: string;
+    images: AcpImageBlock[];
+    terminalIds: string[];
+    locations: AcpLocation[] | undefined;
+    todo?: FormattedPlanTodo;
+  };
 
-  /** @type {ReadonlyArray<AcpToolKind>} */
-  const ACP_TOOL_KINDS = Object.freeze([
+  const ACP_TOOL_KINDS: ReadonlyArray<AcpToolKind> = Object.freeze([
     'read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other',
   ]);
-  const ACP_TOOL_KIND_SET = new Set(/** @type {readonly string[]} */ (ACP_TOOL_KINDS));
+  const ACP_TOOL_KIND_SET = new Set<string>(ACP_TOOL_KINDS);
 
-  /** @type {ReadonlyArray<UiToolKind>} */
-  const UI_TOOL_KINDS = Object.freeze([
+  const UI_TOOL_KINDS: ReadonlyArray<UiToolKind> = Object.freeze([
     'shell', 'edit', 'delete', 'move', 'read', 'search', 'web', 'image',
     'agent', 'todo', 'plan', 'question', 'skill', 'think', 'mode', 'memory',
     'lsp', 'git', 'plug', 'task', 'schedule', 'monitor', 'stop', 'worktree',
     'remote', 'message', 'handback', 'other',
   ]);
 
-  /** @type {Readonly<Record<AcpToolKind, UiToolKind>>} */
-  const ACP_KIND_TO_UI = Object.freeze({
+  const ACP_KIND_TO_UI: Readonly<Record<AcpToolKind, UiToolKind>> = Object.freeze({
     execute: 'shell',
     edit: 'edit',
     delete: 'delete',
@@ -115,8 +109,7 @@
   const SCREENSHOT_DISPLAY_RE = /^(?:screen|screenshot|takescreenshot|screencapture)$/;
   const DIAGRAM_DISPLAY_RE = /^(?:mermaid|rendermermaid|diagram)$/;
 
-  /** @type {Readonly<Record<string, UiToolKind>>} */
-  const NAMESPACE_FALLBACK_KIND = Object.freeze({
+  const NAMESPACE_FALLBACK_KIND: Readonly<Record<string, UiToolKind>> = Object.freeze({
     todo: 'todo',
     memory: 'memory',
     chatrecall: 'memory',
@@ -131,18 +124,11 @@
     fetch: 'web',
   });
 
-  /** @param {string} value */
-  function compactName(value) {
+  function compactName(value: string): string {
     return String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   }
 
-  /**
-   * Parses a tool name into `{ raw, namespace, base, isMcp, mcpServer, mcpTool }`.
-   * Handles `mcp__server__tool`, `MCP:server:tool`, Goose `developer__shell`,
-   * dot/colon namespaces (`container.exec`, `git:status`, `lsp:hover`).
-   * @param {string} rawName
-   */
-  function parseToolName(rawName) {
+  function parseToolName(rawName: string) {
     const raw = String(rawName || '').trim();
     if (!raw) {
       return { raw: '', namespace: '', base: '', isMcp: false, mcpServer: '', mcpTool: '' };
@@ -199,24 +185,13 @@
     return { raw, namespace: '', base: raw, isMcp: false, mcpServer: '', mcpTool: '' };
   }
 
-  /**
-   * Validates an ACP `ToolKind` value.
-   * @param {unknown} raw
-   * @returns {AcpToolKind | undefined}
-   */
-  function normalizeAcpKind(raw) {
+  function normalizeAcpKind(raw: unknown): AcpToolKind | undefined {
     if (typeof raw !== 'string') return undefined;
     const lower = raw.trim().toLowerCase();
-    return ACP_TOOL_KIND_SET.has(lower) ? /** @type {AcpToolKind} */ (lower) : undefined;
+    return ACP_TOOL_KIND_SET.has(lower) ? (lower as AcpToolKind) : undefined;
   }
 
-  /**
-   * Classifies a compact tool token (without namespace) against known agent tool patterns.
-   * @param {string} compact
-   * @param {AcpToolKind | undefined} acpKind
-   * @returns {UiToolKind | null}
-   */
-  function matchCompactTool(compact, acpKind) {
+  function matchCompactTool(compact: string, acpKind: AcpToolKind | undefined): UiToolKind | null {
     if (!compact || compact === 'other' || compact === 'tool' || compact === 'unknown') return null;
 
     // Multi-mode editor tools honor ACP `read` / `delete` / `move` hints when provided.
@@ -264,7 +239,7 @@
    * @param {string | undefined} title
    * @returns {string | undefined}
    */
-  function extractToolNameFromTitle(title) {
+  function extractToolNameFromTitle(title: string | undefined): string | undefined {
     const text = String(title || '').trim();
     if (!text) return undefined;
 
@@ -307,7 +282,7 @@
    * @param {string | undefined} [title]
    * @returns {UiToolKind}
    */
-  function classifyAcpTool(name, acpKind, title) {
+  function classifyAcpTool(name: string | undefined, acpKind?: string, title?: string): UiToolKind {
     const validAcpKind = normalizeAcpKind(acpKind);
     const raw = String(name || '').trim();
 
@@ -359,7 +334,7 @@
    * @param {string} raw
    * @returns {string}
    */
-  function humanizeToolName(raw) {
+  function humanizeToolName(raw: string): string {
     const cleaned = String(raw || '').trim();
     if (!cleaned || /^(?:other|tool|unknown)$/i.test(cleaned)) return 'Tool';
     const spaced = cleaned
@@ -385,7 +360,7 @@
    * @param {string | undefined} [title]
    * @returns {string}
    */
-  function displayNameForAcpTool(name, uiKind, acpKind, title) {
+  function displayNameForAcpTool(name: string | undefined, uiKind?: UiToolKind, acpKind?: string, title?: string): string {
     const raw = String(name || '').trim();
     const kind = uiKind || classifyAcpTool(raw, acpKind, title);
     const parsed = parseToolName(raw);
@@ -483,7 +458,7 @@
    * @param {string | undefined} cwd
    * @returns {string | undefined}
    */
-  function relativizePath(targetPath, cwd) {
+  function relativizePath(targetPath: string | undefined, cwd?: string): string | undefined {
     if (typeof targetPath !== 'string' || !targetPath.trim()) return undefined;
     let raw = targetPath.trim();
     if (/^file:\/\//i.test(raw)) {
@@ -496,8 +471,7 @@
     }
     if (typeof cwd !== 'string' || !cwd.trim()) return raw;
 
-    /** @param {string} p */
-    const norm = (p) => p.replace(/\\/g, '/').replace(/\/+$/, '');
+    const norm = (p: string) => p.replace(/\\/g, '/').replace(/\/+$/, '');
     const cwdNorm = norm(cwd.trim());
     const tgtNorm = norm(raw);
     if (!cwdNorm) return raw;
@@ -515,8 +489,7 @@
     return raw;
   }
 
-  /** @param {unknown} text */
-  function splitDiffLines(text) {
+  function splitDiffLines(text: unknown): string[] {
     if (typeof text !== 'string' || text.length === 0) return [];
     const normalized = text.replace(/\r\n/g, '\n');
     const trimmed = normalized.endsWith('\n') ? normalized.slice(0, -1) : normalized;
@@ -529,7 +502,7 @@
    * @param {string | null | undefined} newText
    * @returns {string}
    */
-  function formatAcpDiff(oldText, newText) {
+  function formatAcpDiff(oldText: string | null | undefined, newText: string | null | undefined): string {
     const oldLines = splitDiffLines(oldText);
     const newLines = splitDiffLines(newText);
     if (!oldLines.length && !newLines.length) return '';
@@ -572,7 +545,7 @@
    * @param {string} patchText
    * @returns {string}
    */
-  function normalizePatchText(patchText) {
+  function normalizePatchText(patchText: string): string {
     const raw = String(patchText || '').replace(/\r\n/g, '\n').trim();
     if (!raw) return '';
 
@@ -619,9 +592,8 @@
    * @param {Record<string, unknown>} obj
    * @returns {string}
    */
-  function diffFromEditPair(obj) {
-    /** @type {ReadonlyArray<[string, string]>} */
-    const pairs = [
+  function diffFromEditPair(obj: Record<string, unknown>): string {
+    const pairs: ReadonlyArray<[string, string]> = [
       ['old_string', 'new_string'],
       ['oldString', 'newString'],
       ['old_str', 'new_str'],
@@ -649,14 +621,14 @@
    * @param {string} toolName
    * @returns {string}
    */
-  function synthesizeDiffFromRawInput(rawInput, uiKind, toolName) {
+  function synthesizeDiffFromRawInput(rawInput: Record<string, unknown> | null, uiKind: UiToolKind, toolName: string): string {
     if (!rawInput) return '';
 
     const single = diffFromEditPair(rawInput);
     if (single) return single;
 
     if (rawInput.edit && typeof rawInput.edit === 'object' && !Array.isArray(rawInput.edit)) {
-      const nested = diffFromEditPair(/** @type {Record<string, unknown>} */ (rawInput.edit));
+      const nested = diffFromEditPair(rawInput.edit as Record<string, unknown>);
       if (nested) return nested;
     }
 
@@ -667,15 +639,16 @@
       const parts = [];
       for (const item of arr) {
         if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
-        const part = diffFromEditPair(/** @type {Record<string, unknown>} */ (item));
+        const part = diffFromEditPair(item as Record<string, unknown>);
         if (part) parts.push(part);
       }
       if (parts.length) return parts.join('\n');
     }
 
     for (const patchKey of ['patch', 'diff', 'patchText', 'patch_text']) {
-      if (typeof rawInput[patchKey] === 'string' && rawInput[patchKey].trim()) {
-        const normalized = normalizePatchText(rawInput[patchKey]);
+      const patchVal = rawInput[patchKey];
+      if (typeof patchVal === 'string' && patchVal.trim()) {
+        const normalized = normalizePatchText(patchVal);
         if (normalized) return normalized;
       }
     }
@@ -704,16 +677,14 @@
    * @param {unknown} rawLocations
    * @returns {AcpLocation[] | undefined}
    */
-  function normalizeLocations(rawLocations) {
+  function normalizeLocations(rawLocations: unknown): AcpLocation[] | undefined {
     if (!Array.isArray(rawLocations) || rawLocations.length === 0) return undefined;
-    /** @type {AcpLocation[]} */
-    const out = [];
+    const out: AcpLocation[] = [];
     for (const loc of rawLocations) {
       if (!loc || typeof loc !== 'object' || Array.isArray(loc)) continue;
-      const rec = /** @type {Record<string, unknown>} */ (loc);
+      const rec = loc as Record<string, unknown>;
       if (typeof rec.path !== 'string' || !rec.path.trim()) continue;
-      /** @type {AcpLocation} */
-      const entry = { path: rec.path };
+      const entry: AcpLocation = { path: rec.path };
       if (typeof rec.line === 'number' && Number.isInteger(rec.line) && rec.line >= 1) {
         entry.line = rec.line;
       }
@@ -722,29 +693,18 @@
     return out.length > 0 ? out : undefined;
   }
 
-  /**
-   * Extracts text, diff, images, terminalIds, and diff-embedded paths from ACP `content` blocks.
-   * Supports both wrapped `{ type: 'content', content: { ... } }` and direct `{ type: 'text'|'image'|... }` forms.
-   * @param {unknown} contentBlocks
-   */
-  function extractContentBlocks(contentBlocks) {
-    /** @type {string[]} */
-    const texts = [];
-    /** @type {string[]} */
-    const diffs = [];
-    /** @type {AcpImageBlock[]} */
-    const images = [];
-    /** @type {string[]} */
-    const terminalIds = [];
-    /** @type {string | undefined} */
-    let diffPath;
+  function extractContentBlocks(contentBlocks: unknown) {
+    const texts: string[] = [];
+    const diffs: string[] = [];
+    const images: AcpImageBlock[] = [];
+    const terminalIds: string[] = [];
+    let diffPath: string | undefined;
 
     if (!Array.isArray(contentBlocks)) {
       return { output: '', diff: '', images, terminalIds, diffPath };
     }
 
-    /** @param {Record<string, unknown>} inner */
-    const handleInnerBlock = (inner) => {
+    const handleInnerBlock = (inner: Record<string, unknown>) => {
       if (inner.type === 'text' && typeof inner.text === 'string') {
         texts.push(inner.text);
         return;
@@ -757,7 +717,7 @@
         return;
       }
       if (inner.type === 'resource' && inner.resource && typeof inner.resource === 'object' && !Array.isArray(inner.resource)) {
-        const res = /** @type {Record<string, unknown>} */ (inner.resource);
+        const res = inner.resource as Record<string, unknown>;
         if (typeof res.text === 'string' && res.text) {
           texts.push(res.text);
         } else if (
@@ -782,10 +742,10 @@
 
     for (const rawBlock of contentBlocks) {
       if (!rawBlock || typeof rawBlock !== 'object' || Array.isArray(rawBlock)) continue;
-      const block = /** @type {Record<string, unknown>} */ (rawBlock);
+      const block = rawBlock as Record<string, unknown>;
 
       if (block.type === 'content' && block.content && typeof block.content === 'object' && !Array.isArray(block.content)) {
-        handleInnerBlock(/** @type {Record<string, unknown>} */ (block.content));
+        handleInnerBlock(block.content as Record<string, unknown>);
       } else if (block.type === 'diff' && typeof block.newText === 'string') {
         if (!diffPath && typeof block.path === 'string' && block.path.trim()) {
           diffPath = block.path.trim();
@@ -824,7 +784,7 @@
    * @param {unknown} rawOutput
    * @returns {string}
    */
-  function extractRawOutputText(rawOutput) {
+  function extractRawOutputText(rawOutput: unknown): string {
     if (rawOutput === null || rawOutput === undefined) return '';
     if (typeof rawOutput === 'string') return rawOutput;
     if (typeof rawOutput === 'number' || typeof rawOutput === 'boolean') return String(rawOutput);
@@ -843,13 +803,13 @@
     }
 
     if (typeof rawOutput === 'object') {
-      const obj = /** @type {Record<string, unknown>} */ (rawOutput);
+      const obj = rawOutput as Record<string, unknown>;
       const hasStdout = typeof obj.stdout === 'string';
       const hasStderr = typeof obj.stderr === 'string';
       if (hasStdout || hasStderr) {
-        const parts = [];
-        if (hasStdout && /** @type {string} */ (obj.stdout).length > 0) parts.push(/** @type {string} */ (obj.stdout));
-        if (hasStderr && /** @type {string} */ (obj.stderr).length > 0) parts.push(/** @type {string} */ (obj.stderr));
+        const parts: string[] = [];
+        if (hasStdout && (obj.stdout as string).length > 0) parts.push(obj.stdout as string);
+        if (hasStderr && (obj.stderr as string).length > 0) parts.push(obj.stderr as string);
         if (parts.length) return parts.join('\n');
         const exitCode = typeof obj.exitCode === 'number'
           ? obj.exitCode
@@ -864,7 +824,8 @@
       }
 
       for (const key of ['output', 'text', 'content', 'result', 'message', 'error']) {
-        if (typeof obj[key] === 'string' && obj[key]) return /** @type {string} */ (obj[key]);
+        const val = obj[key];
+        if (typeof val === 'string' && val) return val;
       }
 
       try {
@@ -884,7 +845,7 @@
    * @param {string} rawOutputText
    * @returns {string}
    */
-  function mergeOutputText(contentText, rawOutputText) {
+  function mergeOutputText(contentText: string, rawOutputText: string): string {
     const a = String(contentText || '');
     const b = String(rawOutputText || '');
     const aTrim = a.trim();
@@ -901,9 +862,9 @@
    * @param {unknown} rawInput
    * @returns {{ obj: Record<string, unknown> | null, str: string | undefined }}
    */
-  function parseRawInput(rawInput) {
+  function parseRawInput(rawInput: unknown): { obj: Record<string, unknown> | null; str: string | undefined } {
     if (rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput)) {
-      return { obj: /** @type {Record<string, unknown>} */ (rawInput), str: undefined };
+      return { obj: rawInput as Record<string, unknown>, str: undefined };
     }
     if (typeof rawInput === 'string') {
       const trimmed = rawInput.trim();
@@ -912,7 +873,7 @@
         try {
           const parsed = JSON.parse(trimmed);
           if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-            return { obj: /** @type {Record<string, unknown>} */ (parsed), str: undefined };
+            return { obj: parsed as Record<string, unknown>, str: undefined };
           }
         } catch {
           // Fall back to raw string.
@@ -923,25 +884,14 @@
     return { obj: null, str: undefined };
   }
 
-  /**
-   * Joins an argv array (`['npm', 'test', '--', 'a b']`) into a readable shell command string.
-   * @param {unknown[]} argv
-   * @returns {string}
-   */
-  function formatArgv(argv) {
+  function formatArgv(argv: unknown[]): string {
     return argv
-      .filter((x) => typeof x === 'string' && x.length > 0)
-      .map((arg) => (/\s/.test(/** @type {string} */ (arg)) ? JSON.stringify(arg) : /** @type {string} */ (arg)))
+      .filter((x): x is string => typeof x === 'string' && x.length > 0)
+      .map((arg) => (/\s/.test(arg) ? JSON.stringify(arg) : arg))
       .join(' ');
   }
 
-  /**
-   * Picks the first non-empty string value from `obj` matching `keys`.
-   * @param {Record<string, unknown> | null} obj
-   * @param {readonly string[]} keys
-   * @returns {string | undefined}
-   */
-  function pickString(obj, keys) {
+  function pickString(obj: Record<string, unknown> | null, keys: readonly string[]): string | undefined {
     if (!obj) return undefined;
     for (const key of keys) {
       const val = obj[key];
@@ -956,7 +906,7 @@
    * @param {readonly string[]} keys
    * @returns {string | undefined}
    */
-  function pickCommandLike(obj, keys) {
+  function pickCommandLike(obj: Record<string, unknown> | null, keys: readonly string[]): string | undefined {
     if (!obj) return undefined;
     for (const key of keys) {
       const val = obj[key];
@@ -975,24 +925,19 @@
    * @param {readonly string[]} keys
    * @returns {string[]}
    */
-  function pickStringArray(obj, keys) {
+  function pickStringArray(obj: Record<string, unknown> | null, keys: readonly string[]): string[] {
     if (!obj) return [];
     for (const key of keys) {
       const val = obj[key];
       if (Array.isArray(val)) {
-        const strings = val.filter((x) => typeof x === 'string' && x.trim()).map((x) => /** @type {string} */ (x).trim());
+        const strings = val.filter((x): x is string => typeof x === 'string' && Boolean(x.trim())).map((x) => x.trim());
         if (strings.length) return strings;
       }
     }
     return [];
   }
 
-  /**
-   * Extracts a file path from Codex `apply_patch` headers (`*** Update File: path`) or unified diff headers.
-   * @param {Record<string, unknown> | null} obj
-   * @returns {string | undefined}
-   */
-  function pathFromPatchInput(obj) {
+  function pathFromPatchInput(obj: Record<string, unknown> | null): string | undefined {
     if (!obj) return undefined;
     for (const key of ['patch', 'diff', 'patchText', 'patch_text']) {
       const text = obj[key];
@@ -1012,15 +957,14 @@
    * @param {{ includePriority?: boolean }} [options]
    * @returns {FormattedPlanTodo}
    */
-  function formatAcpPlanAsTodo(entries, options = {}) {
+  function formatAcpPlanAsTodo(entries: unknown, options: { includePriority?: boolean } = {}): FormattedPlanTodo {
     const rawList = Array.isArray(entries) ? entries : [];
     const includePriority = Boolean(options && options.includePriority);
-    /** @type {TodoStep[]} */
-    const steps = [];
+    const steps: TodoStep[] = [];
 
     for (const entry of rawList) {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
-      const rec = /** @type {Record<string, unknown>} */ (entry);
+      const rec = entry as Record<string, unknown>;
       const title = pickString(rec, ['content', 'title', 'step', 'text', 'task', 'description']) || '';
       if (!title) continue;
 
@@ -1035,8 +979,7 @@
         rawStatus = rec.state.trim().toLowerCase();
       }
 
-      /** @type {'done' | 'in_progress' | 'pending'} */
-      let status = 'pending';
+      let status: 'done' | 'in_progress' | 'pending' = 'pending';
       if (/^(?:complete|completed|done|finished|succeeded|passed)$/.test(rawStatus)) {
         status = 'done';
       } else if (/^(?:in.?progress|active|working|running|current)$/.test(rawStatus)) {
@@ -1044,8 +987,8 @@
       }
 
       const rawPriority = typeof rec.priority === 'string' ? rec.priority.trim().toLowerCase() : '';
-      const priority = rawPriority === 'high' || rawPriority === 'medium' || rawPriority === 'low'
-        ? /** @type {'high' | 'medium' | 'low'} */ (rawPriority)
+      const priority: 'high' | 'medium' | 'low' | undefined = rawPriority === 'high' || rawPriority === 'medium' || rawPriority === 'low'
+        ? rawPriority
         : undefined;
 
       steps.push(priority ? { title, status, rawStatus, priority } : { title, status, rawStatus });
@@ -1097,14 +1040,13 @@
    * @param {string} displayName
    * @returns {string | undefined}
    */
-  function computeSummary(title, rawInputObj, command, file, toolName, displayName) {
+  function computeSummary(title: string | undefined, rawInputObj: Record<string, unknown> | null, command: string | undefined, file: string | undefined, toolName: string, displayName: string): string | undefined {
     const candidates = [
       title,
       pickString(rawInputObj, ['description', 'summary', 'toolSummary', 'tool_summary', 'reason']),
     ];
 
-    /** @param {string | undefined} s */
-    const norm = (s) => String(s || '').trim().replace(/^["'`]|["'`]$/g, '').replace(/\s+/g, ' ').toLowerCase();
+    const norm = (s: string | undefined) => String(s || '').trim().replace(/^["'`]|["'`]$/g, '').replace(/\s+/g, ' ').toLowerCase();
     const cmdNorm = norm(command);
     const fileNorm = norm(file);
     const nameNorm = norm(toolName);
@@ -1136,9 +1078,9 @@
    * @param {string} [cwd]
    * @returns {AcpToolDetails}
    */
-  function extractAcpToolDetails(update, cwd) {
-    const rec = update && typeof update === 'object' && !Array.isArray(update)
-      ? /** @type {Record<string, unknown>} */ (update)
+  function extractAcpToolDetails(update: Record<string, unknown> | null | undefined, cwd?: string): AcpToolDetails {
+    const rec: Record<string, unknown> = update && typeof update === 'object' && !Array.isArray(update)
+      ? update
       : {};
 
     const acpKind = normalizeAcpKind(rec.kind);
@@ -1149,10 +1091,10 @@
 
     // 1. Recover programmatic tool name across all ACP agent conventions.
     const meta = rec._meta && typeof rec._meta === 'object' && !Array.isArray(rec._meta)
-      ? /** @type {Record<string, unknown>} */ (rec._meta)
+      ? (rec._meta as Record<string, unknown>)
       : null;
     const metaClaude = meta && meta.claudeCode && typeof meta.claudeCode === 'object' && !Array.isArray(meta.claudeCode)
-      ? /** @type {Record<string, unknown>} */ (meta.claudeCode)
+      ? (meta.claudeCode as Record<string, unknown>)
       : null;
 
     const toolName = (
@@ -1198,8 +1140,7 @@
     const file = relativizePath(rawFile, cwd);
 
     // 3. Extract Todo/Checklist payload when present in rawInput.
-    /** @type {FormattedPlanTodo | undefined} */
-    let todo;
+    let todo: FormattedPlanTodo | undefined;
     if (uiKind === 'todo' && rawInputObj) {
       const todoArr = rawInputObj.todos || rawInputObj.steps || rawInputObj.entries || rawInputObj.items || rawInputObj.tasks;
       if (Array.isArray(todoArr) && todoArr.length > 0) {
@@ -1209,8 +1150,7 @@
     }
 
     // 4. Resolve primary `command` / target string tailored to the tool's UI kind.
-    /** @type {string | undefined} */
-    let command;
+    let command: string | undefined;
     if (uiKind === 'shell') {
       command = pickCommandLike(rawInputObj, ['command', 'cmd', 'commandLine', 'CommandLine', 'script', 'code', 'bash', 'shell_command'])
         || rawInputStr
@@ -1252,7 +1192,7 @@
     } else if (uiKind === 'question') {
       const qArr = rawInputObj && Array.isArray(rawInputObj.questions) ? rawInputObj.questions : null;
       const firstQ = qArr && qArr[0] && typeof qArr[0] === 'object'
-        ? pickString(/** @type {Record<string, unknown>} */ (qArr[0]), ['question', 'prompt', 'header', 'text'])
+        ? pickString(qArr[0] as Record<string, unknown>, ['question', 'prompt', 'header', 'text'])
         : undefined;
       command = pickString(rawInputObj, ['question', 'prompt', 'message', 'text']) || firstQ || title;
     } else if (uiKind === 'mode') {
@@ -1315,8 +1255,8 @@
   if (typeof module === 'object' && module.exports) {
     module.exports = api;
   }
-  const g = /** @type {Record<string, unknown>} */ (typeof globalThis !== 'undefined' ? globalThis : {});
+  const g = (typeof globalThis !== 'undefined' ? globalThis : {}) as Record<string, any>;
   if (typeof g.window === 'object' && g.window !== null) {
-    /** @type {Record<string, unknown>} */ (g.window).ClankerAcpTools = api;
+    g.window.ClankerAcpTools = api;
   }
 })();

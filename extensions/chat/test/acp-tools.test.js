@@ -3,8 +3,10 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const Module = require('node:module');
 const path = require('node:path');
 const vm = require('node:vm');
+const { resolveMediaScriptPath } = require('../lib/webview-assets.js');
 
 const acpTools = require('../lib/acp-tools.js');
 const {
@@ -19,7 +21,10 @@ const {
 } = acpTools;
 
 test('UMD export works in browser <script> context without Node built-ins', () => {
-  const source = fs.readFileSync(path.join(__dirname, '..', 'media', 'acp-tools.js'), 'utf8');
+  const compiled = resolveMediaScriptPath('acp-tools.js');
+  const source = compiled
+    ? fs.readFileSync(compiled.file, 'utf8')
+    : Module.stripTypeScriptTypes(fs.readFileSync(path.join(__dirname, '..', 'webview-src', 'scripts', 'acp-tools.ts'), 'utf8'), { mode: 'strip' });
   const windowObj = {};
   const sandbox = { window: windowObj, globalThis: null };
   sandbox.globalThis = sandbox;

@@ -8,7 +8,7 @@ const { spawnSync } = require('node:child_process');
 const Module = require('node:module');
 const { kindForExt, formatTime, formatBytes, parseTableSnippet } = require('../webview-src/scripts/inline-media.ts');
 const { cardTarget, lineTarget } = require('../webview-src/scripts/tool-targets.ts');
-const { targetsAt } = require('../media/copy-targets');
+const { targetsAt } = require('../webview-src/scripts/copy-targets.ts');
 
 test('inline-media classifies audio, video, pdf, and table extensions cleanly', () => {
   for (const ext of ['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'm4b', 'm4r', 'aac', 'flac', 'aiff', 'aif', 'wma', 'weba', 'mka', 'amr', 'caf', 'alac', 'mp2', 'ac3', '.WAV', '.M4A']) {

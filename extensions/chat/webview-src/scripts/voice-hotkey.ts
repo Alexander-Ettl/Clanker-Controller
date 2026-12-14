@@ -14,7 +14,7 @@
   const MODIFIER_CODES = /^(Control|Alt|Shift|Meta|OS)(Left|Right)$/;
   const RESERVED_CODES = /^(Escape|Backspace|Delete)$/;
 
-  const KEYS = {}; // KeyboardEvent.code -> { name, vk, xdg }
+  const KEYS: Record<string, { name: string; vk: number; xdg: string }> = {}; // KeyboardEvent.code -> { name, vk, xdg }
   const add = (code, name, vk, xdg = name.toLowerCase()) => { KEYS[code] = { name, vk, xdg }; };
   for (let i = 0; i < 26; i++) {
     const ch = String.fromCharCode(65 + i);
