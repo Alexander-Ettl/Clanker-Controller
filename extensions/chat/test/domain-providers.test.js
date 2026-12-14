@@ -409,6 +409,52 @@ test('newer agy file tools are edits that name their file: write_file, edit_file
   assert.equal(start('write_to_file', { TargetFile: 'b.txt', CodeContent: 'hi' }).file, 'b.txt', 'older agy as before');
 });
 
+test('agy-step-output resolves subagent roles for send_message/manage_subagents and parses subagent 429 SYSTEM_MESSAGE errors', () => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-agy-subagent-err-'));
+  const parentId = '43fa54da-2da0-4e9b-9933-e800c9c90e56';
+  const childId = '659714b5-fea5-4859-bfb6-198af418d222';
+  const logsDir = path.join(home, '.gemini', 'antigravity-cli', 'brain', parentId, '.system_generated', 'logs');
+  const stepDir = path.join(home, '.gemini', 'antigravity-cli', 'brain', parentId, '.system_generated', 'steps', '903');
+  fs.mkdirSync(logsDir, { recursive: true });
+  fs.mkdirSync(stepDir, { recursive: true });
+  const sysContent = `The following is a <SYSTEM_MESSAGE>\n<SYSTEM_MESSAGE>\n[Message] sender=system priority=MESSAGE_PRIORITY_HIGH content=The subagent Rust Parity and Grok/ACP Engineer (self) with id "${childId}" encountered an error and has either stopped or failed to start execution: RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 19h46m0s.\n</SYSTEM_MESSAGE>`;
+  fs.writeFileSync(path.join(logsDir, 'transcript.jsonl'), [
+    JSON.stringify({ step_index: 896, source: 'MODEL', type: 'GENERIC', status: 'DONE', content: `You have 1 active subagent(s):\n[{"role":"Rust Parity and Grok/ACP Engineer","type":"self","conversationId":"${childId}"}]` }),
+    JSON.stringify({ step_index: 907, source: 'SYSTEM', type: 'SYSTEM_MESSAGE', status: 'DONE', content: sysContent }),
+  ].join('\n') + '\n');
+  fs.writeFileSync(path.join(stepDir, 'output.txt'), `Created At: 2026-12-14T17:27:21+01:00\nMessage sent to "${childId}".`);
+
+  assert.equal(out.findSubagentRole(parentId, childId, { home }), 'Rust Parity and Grok/ACP Engineer');
+  const readSys = out.readStepSystemMessage(parentId, 907, { home });
+  const parsed = out.parseSubagentErrorSystemMessage(readSys);
+  assert.equal(parsed?.role, 'Rust Parity and Grok/ACP Engineer');
+  assert.equal(parsed?.conversationId, childId);
+  assert.match(out.formatSubagentErrorNotice(parsed.role, parsed.error), /Rust Parity and Grok\/ACP Engineer.*resets in 19h46m0s/i);
+  assert.equal(out.formatSubagentErrorShort(parsed.error), 'Quota limit (resets in 19h46m0s)');
+
+  const engine = new StreamEngine({ cwd: home });
+  engine.agyHome = home;
+  const fakeChild = { agyConversationId: parentId, agyHome: home };
+  const rawActive = { event: 'step_update', step_update: { conversation_id: parentId, step_index: 903, state: 'ACTIVE', step_type: 'tool', tool_name: 'send_message', tool_info: { parameters: { Recipient: childId, Message: 'Continue!' } } } };
+  const enrichedActive = JSON.parse(engine.enrichAgyStep(fakeChild, rawActive, rawActive.step_update));
+  assert.equal(normalizeEvent(enrichedActive, 'gemini').command, 'Rust Parity and Grok/ACP Engineer: Continue!');
+
+  const rawDone = { event: 'step_update', step_update: { conversation_id: parentId, step_index: 903, state: 'DONE', step_type: 'tool', tool_name: 'send_message', tool_info: { parameters: {} } } };
+  const enrichedDone = JSON.parse(engine.enrichAgyStep(fakeChild, rawDone, rawDone.step_update));
+  assert.equal(normalizeEvent(enrichedDone, 'gemini').output, 'Message sent to "Rust Parity and Grok/ACP Engineer".');
+
+  const events = [];
+  engine.on('event', (ev) => events.push(ev));
+  engine.emitAgySubagentSystemError(fakeChild, 907, parsed);
+  engine.emitAgySubagentSystemError(fakeChild, 907, parsed); // deduped
+  const notices = events.filter((e) => e.type === 'provider_notice' && e.kind === 'subagent_error');
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0].warning, true);
+  assert.match(notices[0].text, /Rust Parity and Grok\/ACP Engineer.*19h46m0s/);
+
+  fs.rmSync(home, { recursive: true, force: true });
+});
+
 })();
 
 // === Consolidated from agy-subagents.test.js ===

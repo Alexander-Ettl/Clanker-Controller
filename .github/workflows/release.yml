@@ -180,11 +180,12 @@ jobs:
         if: github.ref_type == 'tag'
         run: |
           version=$(node -p "require('./extensions/chat/package.json').version")
-          # Publish the universal fallback first, then per-platform target VSIXs (avoids duplicate pre-check collisions).
+          # Publish per-platform target VSIXs first, then the universal fallback last
+          # so target-specific variants are never shadowed by a generic version entry.
           for f in \
-            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}.vsix" \
             "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-linux-x64.vsix" \
             "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-win32-x64.vsix" \
+            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}.vsix" \
             "$RUNNER_TEMP"/clanker-publish/out/antigravity-usage-statusbar-*.vsix \
             "$RUNNER_TEMP"/clanker-publish/out/clanker-theme-*.vsix; do
             npx --yes ovsx publish "$f" --skip-duplicate
@@ -195,9 +196,9 @@ jobs:
         run: |
           version=$(node -p "require('./extensions/chat/package.json').version")
           for f in \
-            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}.vsix" \
             "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-linux-x64.vsix" \
             "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-win32-x64.vsix" \
+            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}.vsix" \
             "$RUNNER_TEMP"/clanker-publish-marketplace/out/clanker-usage-statusbar-*.vsix \
             "$RUNNER_TEMP"/clanker-publish/out/clanker-theme-*.vsix; do
             npx --yes @vscode/vsce publish --oidc --packagePath "$f" --skip-duplicate

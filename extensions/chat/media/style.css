@@ -7443,7 +7443,8 @@ body[data-detail-level='1'] .transcript:not([data-detail-level]) .unrendered-fla
 :is(body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .chat-notice.is-schedule.is-settled { display: none; }
 /* A model handoff shows only at detail level 4 and up, live or settled. */
 :is(body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .model-handoff-divider { display: none; }
-:is(body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) [data-provider-detail],
+:is(body:is([data-detail-level='1'], [data-detail-level='2']) .transcript:not([data-detail-level])) [data-provider-detail],
+:is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) :is([data-provider-detail='4'], [data-provider-detail='5']),
 :is(body[data-detail-level='4'] .transcript:not([data-detail-level]), .transcript[data-detail-level='4']) [data-provider-detail='5'] { display: none; }
 body .turn:not(.is-done) .chat-notice.is-reconnecting { display: flex; }
 :is(body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .compact-divider.is-auto { display: none !important; }
@@ -10216,6 +10217,7 @@ body.vscode-light .question-other {
 .chat-notice-text { flex: 0 1 auto; max-width: calc(100% - 22px); overflow-wrap: anywhere; }
 .chat-notice-text strong { color: var(--text-primary); font-weight: 600; }
 .chat-notice:is(.is-memory, .is-provider-warning) { --notice-icon: var(--fg-amber, var(--accent)); }
+.chat-notice.is-subagent-error { --notice-icon: var(--fg-red); color: var(--fg-red); }
 .chat-notice:is(.is-reconnecting, .is-schedule) { --notice-icon: var(--fg-cyan); }
 .chat-notice.is-interrupted { --notice-icon: var(--fg-red); color: var(--fg-red); }
 .provider-notice-link {

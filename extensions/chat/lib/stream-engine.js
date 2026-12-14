@@ -197,7 +197,8 @@ function geminiToolTarget(toolName, params = {}) {
     return parts.length ? parts.join(' ') : at(params.toolSummary) || at(params.toolAction);
   }
   if (name === 'sendmessage') {
-    const parts = [at(params.Recipient), at(params.Message)].filter(Boolean);
+    const recipient = at(params.RecipientLabel) || at(params.Recipient);
+    const parts = [recipient, at(params.Message)].filter(Boolean);
     return parts.join(': ');
   }
   if (name === 'schedule') {
@@ -209,7 +210,8 @@ function geminiToolTarget(toolName, params = {}) {
     return subagents || at(params.Role) || at(params.TypeName) || at(params.toolSummary) || at(params.toolAction); // newer agy builds take one subagent per call, flat
   }
   if (name === 'managesubagents') {
-    const ids = Array.isArray(params.ConversationIds) ? params.ConversationIds.join(', ') : '';
+    const labels = Array.isArray(params.ConversationLabels) ? params.ConversationLabels.filter(Boolean).join(', ') : '';
+    const ids = labels || (Array.isArray(params.ConversationIds) ? params.ConversationIds.join(', ') : '');
     return [at(params.Action), ids].filter(Boolean).join(' ') || at(params.toolSummary) || at(params.toolAction);
   }
   if (name === 'definesubagent') return at(params.Name) || at(params.name) || at(params.Description) || at(params.description);
@@ -2118,12 +2120,23 @@ class StreamEngine extends EventEmitter {
         this.keyTurn.stepUsage.set(idxKey, parsed);
       }
     }
-    if (step?.step_type === 'unknown' && step.state === 'DONE') {
+    if ((step?.step_type === 'unknown' || step?.step_type === 'system_message') && step.state === 'DONE') {
+      const convId = step.conversation_id || child.agyConversationId;
+      const home = child.agyHome || this.agyHome;
+      const sysMsg = Number.isSafeInteger(step.step_index)
+        ? agyStepOutput.readStepSystemMessage(convId, step.step_index, { home })
+        : null;
+      const parsedSubErr = sysMsg ? agyStepOutput.parseSubagentErrorSystemMessage(sysMsg) : null;
+      if (parsedSubErr) {
+        this.emitAgySubagentSystemError(child, step.step_index, parsedSubErr);
+        return;
+      }
+      if (step.step_type === 'system_message') return;
       let questions;
       let failure;
       for (let attempt = 0; attempt < 8 && this.child === child; attempt++) {
         try {
-          questions = await this.agyQuestionReader(step.conversation_id || child.agyConversationId, step.step_index);
+          questions = await this.agyQuestionReader(convId, step.step_index);
           if (questions !== undefined) { failure = null; break; }
         } catch (error) { failure = error; }
         // The trajectory write can lag behind the streamed step update.
@@ -2235,15 +2248,56 @@ class StreamEngine extends EventEmitter {
    * outlived its wait) is remembered by what it runs, so a later `manage_task` card says "kill  enroll --help (task-262)" and
    * not a bare conversation id. Returns the rewritten line, or undefined when there is nothing to add.
    */
+  resolveAgySubagentRole(child, conversationId, subagentId) {
+    const key = at(subagentId).trim().toLowerCase();
+    if (!key) return '';
+    const roles = (this.agySubagentRoles ||= new Map());
+    if (roles.has(key)) return roles.get(key);
+    const found = agyStepOutput.findSubagentRole(conversationId, subagentId, { home: child?.agyHome || this.agyHome });
+    if (found) roles.set(key, found);
+    return found;
+  }
+
+  emitAgySubagentSystemError(child, stepIndex, parsed) {
+    const seen = (child.agySeenSystemErrorSteps ||= new Set());
+    if (Number.isSafeInteger(stepIndex)) {
+      if (seen.has(stepIndex)) return;
+      seen.add(stepIndex);
+    }
+    const roles = (this.agySubagentRoles ||= new Map());
+    if (parsed.role && parsed.conversationId) roles.set(parsed.conversationId.toLowerCase(), parsed.role);
+    const notice = agyStepOutput.formatSubagentErrorNotice(parsed.role, parsed.error);
+    const short = agyStepOutput.formatSubagentErrorShort(parsed.error);
+    this.emit('event', { type: 'provider_notice', agent: 'gemini', text: notice, kind: 'subagent_error', warning: true });
+    this.agySubagents.failByConversationId(parsed.conversationId, notice, short);
+  }
+
   enrichAgyStep(child, raw, step) {
     const conversationId = step.conversation_id || child.agyConversationId;
     const tasks = (child.agyTasks ||= new Map()); // task id -> what it runs
     const summaries = (child.agySummaries ||= new Map()); // step index -> the call's own one-line summary
+    const roles = (this.agySubagentRoles ||= new Map());
     const params = step.tool_info?.parameters || {};
+    const normTool = String(step.tool_name || '').toLowerCase().replace(/[-_]/g, '');
     try {
       if (step.state === 'ACTIVE') {
         if (typeof params.toolSummary === 'string') summaries.set(step.step_index, params.toolSummary);
-        if (String(step.tool_name).toLowerCase().replace(/[-_]/g, '') !== 'managetask' || typeof params.TaskId !== 'string') return undefined;
+        if (normTool === 'sendmessage' && typeof params.Recipient === 'string') {
+          const label = this.resolveAgySubagentRole(child, conversationId, params.Recipient);
+          if (!label) return undefined;
+          return JSON.stringify({ ...raw, step_update: { ...step, tool_info: { ...step.tool_info, parameters: { ...params, RecipientLabel: label } } } });
+        }
+        if (normTool === 'managesubagents' && Array.isArray(params.ConversationIds) && params.ConversationIds.length) {
+          let resolved = false;
+          const labels = params.ConversationIds.map((cid) => {
+            const label = this.resolveAgySubagentRole(child, conversationId, cid);
+            if (label) { resolved = true; return label; }
+            return cid;
+          });
+          if (!resolved) return undefined;
+          return JSON.stringify({ ...raw, step_update: { ...step, tool_info: { ...step.tool_info, parameters: { ...params, ConversationLabels: labels } } } });
+        }
+        if (normTool !== 'managetask' || typeof params.TaskId !== 'string') return undefined;
         const known = tasks.get(params.TaskId.split('/').pop());
         const home = child.agyHome || this.agyHome;
         const label = known || agyStepOutput.taskLabel(agyStepOutput.findTaskDescription(conversationId, params.TaskId, { home }),
@@ -2257,7 +2311,18 @@ class StreamEngine extends EventEmitter {
       if (!result) return undefined;
       if (result.task) tasks.set(agyStepOutput.shortTaskId(result.task.id), agyStepOutput.taskLabel(summaries.get(step.step_index) || result.task.description, ''));
       if (!result.text) return undefined;
-      return JSON.stringify({ ...raw, step_update: { ...step, clankerOutput: result.text.slice(0, 200000) } });
+      if (normTool === 'managesubagents') {
+        for (const [cid, role] of agyStepOutput.extractSubagentRolesFromText(result.text)) roles.set(cid.toLowerCase(), role);
+      }
+      let text = result.text;
+      if (normTool === 'sendmessage') {
+        const sentMatch = /^Message sent to "([^"]+)"\.$/.exec(text.trim());
+        if (sentMatch) {
+          const role = this.resolveAgySubagentRole(child, conversationId, sentMatch[1]);
+          if (role) text = `Message sent to "${role}".`;
+        }
+      }
+      return JSON.stringify({ ...raw, step_update: { ...step, clankerOutput: text.slice(0, 200000) } });
     } catch { return undefined; } // agy's files are an extra: a layout this does not know leaves the card as it was
   }
 
@@ -2668,6 +2733,9 @@ class StreamEngine extends EventEmitter {
     const prompt = at(info?.initial_prompt) || at(info?.prompt) || at(params.Prompt) || at(params.prompt);
     const childConvId = at(info?.conversation_id) || /conversationId[\\"]*\s*:\s*[\\"]*([0-9a-f-]{36})/i.exec(JSON.stringify(step))?.[1] || '';
     const logPath = at(info?.log_uri) || null;
+    if (childConvId && (role || typeName)) {
+      (this.agySubagentRoles ||= new Map()).set(childConvId.toLowerCase(), role || typeName);
+    }
     if (!this.agySubagentIds.has(id)) {
       if (!prompt && !role && !childConvId && !logPath) return; // a step that names nothing to follow
       this.agySubagentIds.add(id);

@@ -45,6 +45,14 @@ function stepOutput(content) {
 function transcriptEvents(entry, state, describe) {
   const events = [];
   let finished = false;
+  if (entry?.source === 'SYSTEM' && entry.type === 'ERROR_MESSAGE') {
+    const rawErr = at(entry.error).trim() || at(entry.content).trim();
+    if (rawErr) {
+      const clean = rawErr.replace(/\s+/g, ' ').trim().slice(0, 360);
+      events.push({ type: 'provider_notice', text: clean, kind: 'subagent_error', warning: true });
+    }
+    return { events, finished };
+  }
   if (entry?.source !== 'MODEL') return { events, finished };
   if (entry.type === 'PLANNER_RESPONSE') {
     if (at(entry.thinking).trim()) events.push({ type: 'thought', text: entry.thinking.trim() });
@@ -96,6 +104,23 @@ class AgySubagents {
     if (logPath && !watcher.logPath) watcher.logPath = fileUriToPath(logPath);
     this.emit({ type: 'subagent_end', id, output: '', error: false, launched: true });
     this.poll(watcher);
+  }
+
+  failByConversationId(conversationId, noticeText = '', shortSummary = '') {
+    if (!conversationId) return;
+    const target = conversationId.toLowerCase();
+    for (const watcher of [...this.watchers.values()]) {
+      if (at(watcher.conversationId).toLowerCase() !== target) continue;
+      this.poll(watcher);
+      if (noticeText) {
+        this.emit({
+          type: 'subagent_event',
+          id: watcher.id,
+          event: { type: 'provider_notice', text: noticeText, kind: 'subagent_error', warning: true },
+        });
+      }
+      if (this.watchers.has(watcher.id)) this.finish(watcher, 'failed', shortSummary);
+    }
   }
 
   stopByConversationId(conversationId, status = 'stopped') {
@@ -180,9 +205,9 @@ class AgySubagents {
     }
   }
 
-  finish(watcher, status) {
+  finish(watcher, status, summary = '') {
     this.stop(watcher.id);
-    this.emit({ type: 'subagent_status', id: watcher.id, status });
+    this.emit({ type: 'subagent_status', id: watcher.id, status, ...(summary ? { summary } : {}) });
   }
 
   stop(id) {

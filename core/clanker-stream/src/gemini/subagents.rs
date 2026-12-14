@@ -67,10 +67,37 @@ pub struct TranscriptStepResult {
 pub fn transcript_events(entry: &Value, state: &mut TranscriptState) -> TranscriptStepResult {
     let mut events = Vec::new();
     let mut finished = false;
-    if entry.get("source").and_then(Value::as_str) != Some("MODEL") {
+    let source = entry.get("source").and_then(Value::as_str).unwrap_or("");
+    let entry_type = entry.get("type").and_then(Value::as_str).unwrap_or("");
+    if source == "SYSTEM" && entry_type == "ERROR_MESSAGE" {
+        let raw_err = {
+            let e = field_str(Some(entry), "error").trim();
+            if !e.is_empty() {
+                e
+            } else {
+                field_str(Some(entry), "content").trim()
+            }
+        };
+        if !raw_err.is_empty() {
+            let clean: String = raw_err
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(360)
+                .collect();
+            events.push(json!({
+                "type": "provider_notice",
+                "text": clean,
+                "kind": "subagent_error",
+                "warning": true,
+            }));
+        }
         return TranscriptStepResult { events, finished };
     }
-    let entry_type = entry.get("type").and_then(Value::as_str).unwrap_or("");
+    if source != "MODEL" {
+        return TranscriptStepResult { events, finished };
+    }
     if entry_type == "PLANNER_RESPONSE" {
         let thinking = field_str(Some(entry), "thinking").trim();
         if !thinking.is_empty() {
@@ -363,6 +390,52 @@ impl AgySubagentTracker {
         out
     }
 
+    /// Marks any active watcher matching `conversation_id` as failed with an inline error event and status summary.
+    pub fn fail_by_conversation_id(
+        &mut self,
+        conversation_id: &str,
+        notice_text: &str,
+        short_summary: &str,
+        now: SystemTime,
+    ) -> Vec<StreamEvent> {
+        let target_ids: Vec<String> = self
+            .watchers
+            .iter()
+            .filter(|(_, w)| {
+                w.conversation_id
+                    .as_deref()
+                    .is_some_and(|cid| cid.eq_ignore_ascii_case(conversation_id))
+            })
+            .map(|(id, _)| id.clone())
+            .collect();
+        let mut out = Vec::new();
+        for id in target_ids {
+            out.extend(self.poll_one(&id, now));
+            if !notice_text.is_empty() {
+                out.push(StreamEvent::SubagentEvent {
+                    id: id.clone(),
+                    event: json!({
+                        "type": "provider_notice",
+                        "text": notice_text,
+                        "kind": "subagent_error",
+                        "warning": true,
+                    }),
+                    model: None,
+                    agent: Some("gemini".to_owned()),
+                    extra: BTreeMap::new(),
+                });
+            }
+            if self.watchers.remove(&id).is_some() {
+                out.push(subagent_status_event_with_summary(
+                    &id,
+                    "failed",
+                    (!short_summary.is_empty()).then(|| short_summary.to_owned()),
+                ));
+            }
+        }
+        out
+    }
+
     /// Settles any active watcher matching a child `conversation_id` (e.g. after `manage_subagents` kill).
     pub fn stop_by_conversation_id(
         &mut self,
@@ -597,10 +670,18 @@ impl AgySubagentTracker {
 }
 
 fn subagent_status_event(id: &str, status: &str) -> StreamEvent {
+    subagent_status_event_with_summary(id, status, None)
+}
+
+fn subagent_status_event_with_summary(
+    id: &str,
+    status: &str,
+    summary: Option<String>,
+) -> StreamEvent {
     StreamEvent::SubagentStatus {
         id: id.to_owned(),
         status: status.to_owned(),
-        summary: None,
+        summary,
         agent: Some("gemini".to_owned()),
         extra: BTreeMap::new(),
     }

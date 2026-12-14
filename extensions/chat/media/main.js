@@ -14454,6 +14454,8 @@
       if (settled) {
         agent.status = settled;
         if (settled !== 'background') agent.reconnecting = '';
+        if (settled === 'failed' && message.summary) agent.errorSummary = String(message.summary).trim();
+        else if (settled !== 'failed') agent.errorSummary = '';
         if (at && at > (agent.lastAt || 0)) agent.lastAt = at;
       }
       if (settled && settled !== 'background' && liveImageGens.has(`subagent:${message.id}`)) {
@@ -14884,7 +14886,8 @@
       ? formatDuration(agent.durationMs)
       : (launchedMs && lastMs > launchedMs ? formatDuration(lastMs - launchedMs) : '');
     const label = agent.status === 'done' ? 'Done' : (state.short || 'Done');
-    const statsText = [stepsText, elapsedText].filter(Boolean).join(' · ');
+    const errText = agent.status === 'failed' && agent.errorSummary ? agent.errorSummary : '';
+    const statsText = [errText, stepsText, elapsedText].filter(Boolean).join(' · ');
     const meta = statsText ? `· ${statsText}` : '';
     return {
       running: false,
@@ -22165,12 +22168,13 @@
       else delete previous.dataset.providerDetail;
       return;
     }
+    if (!kind && provider?.kind) kind = provider.kind;
     const note = document.createElement('div');
     const isSchedule = !provider && /when usage resets|scheduled/i.test(text);
     const icon = kind === 'memory' ? NOTICE_MEMORY_SVG : kind === 'reconnecting' ? RETRY_SVG
-      : kind === 'interrupted' ? STOP_SVG : isSchedule ? CLOCK_SVG : provider?.warning ? WARN_SVG : NOTICE_INFO_SVG;
+      : kind === 'interrupted' ? STOP_SVG : isSchedule ? CLOCK_SVG : (provider?.warning || kind === 'subagent_error') ? WARN_SVG : NOTICE_INFO_SVG;
     note.className = 'chat-notice';
-    if (kind) note.classList.add(`is-${kind}`);
+    if (kind) note.classList.add(`is-${kind.replace(/_/g, '-')}`);
     if (isSchedule) note.classList.add('is-schedule');
     note.innerHTML = icon;
     if (kind === 'memory' || kind === 'reconnecting') note.setAttribute('role', 'status');

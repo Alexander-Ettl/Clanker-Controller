@@ -152,4 +152,140 @@ function findTaskDescription(conversationId, taskId, { home } = {}) {
   return '';
 }
 
-module.exports = { brainDir, readStepResult, readStepError, readTaskLog, taskLabel, findTaskDescription, parseBackgroundTask, cleanResult, shortTaskId };
+const SUBAGENT_SYS_ERR_RE = /The subagent\s+(.+?)\s+\(([^)]+)\)\s+with id\s+"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"\s+encountered an error[^:\n]*:\s*([\s\S]+?)(?:\n<\/SYSTEM_MESSAGE>|$)/i;
+const SUBAGENT_ROLE_MENTION_RE = /The subagent\s+(.+?)\s+\([^)]+\)\s+with id\s+"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})"/gi;
+const QUOTA_RESET_RE = /Resets in\s+([0-9hms\s]+?)(?:\.|$)/i;
+
+function transcriptFilePath(conversationId, { home } = {}) {
+  const dir = brainDir(conversationId, home);
+  if (!dir) return null;
+  for (const name of ['transcript.jsonl', 'transcript_full.jsonl']) {
+    const file = path.join(dir, 'logs', name);
+    try { if (fs.statSync(file).isFile()) return file; } catch { /* try next */ }
+  }
+  return null;
+}
+
+function parseSubagentErrorSystemMessage(content) {
+  const match = SUBAGENT_SYS_ERR_RE.exec(at(content));
+  if (!match) return null;
+  const role = match[1].trim();
+  const subagentType = match[2].trim();
+  const conversationId = match[3].trim();
+  const error = match[4].replace(/\s+/g, ' ').trim();
+  if (!role || !conversationId || !error) return null;
+  return { role, subagentType, conversationId, error };
+}
+
+function formatSubagentErrorNotice(role, error) {
+  const cleanRole = at(role).trim();
+  const who = cleanRole ? `Subagent "${cleanRole}"` : 'Subagent';
+  const err = at(error).replace(/\s+/g, ' ').trim();
+  const upper = err.toUpperCase();
+  if (upper.includes('RESOURCE_EXHAUSTED') || upper.includes('QUOTA REACHED') || upper.includes('HTTP 429') || upper.includes('CODE 429')) {
+    const reset = QUOTA_RESET_RE.exec(err)?.[1]?.trim();
+    return reset ? `${who} hit Gemini quota limit (resets in ${reset}).` : `${who} hit Gemini quota limit.`;
+  }
+  return `${who} failed: ${err.slice(0, 260)}`;
+}
+
+function formatSubagentErrorShort(error) {
+  const err = at(error).replace(/\s+/g, ' ').trim();
+  const upper = err.toUpperCase();
+  if (upper.includes('RESOURCE_EXHAUSTED') || upper.includes('QUOTA REACHED') || upper.includes('HTTP 429') || upper.includes('CODE 429')) {
+    const reset = QUOTA_RESET_RE.exec(err)?.[1]?.trim();
+    return reset ? `Quota limit (resets in ${reset})` : 'Quota limit reached';
+  }
+  return err.length > 80 ? `${err.slice(0, 79)}…` : err;
+}
+
+function extractSubagentRolesFromText(text) {
+  const raw = at(text);
+  const out = [];
+  const start = raw.indexOf('[');
+  const end = raw.lastIndexOf(']');
+  if (start >= 0 && end > start) {
+    try {
+      const items = JSON.parse(raw.slice(start, end + 1));
+      if (Array.isArray(items)) {
+        for (const item of items) {
+          const cid = at(item?.conversationId).trim();
+          const role = at(item?.role).trim();
+          if (ID.test(cid) && role) out.push([cid, role]);
+        }
+      }
+    } catch { /* not a JSON list */ }
+  }
+  SUBAGENT_ROLE_MENTION_RE.lastIndex = 0;
+  let m;
+  while ((m = SUBAGENT_ROLE_MENTION_RE.exec(raw)) !== null) {
+    const role = m[1].trim();
+    const cid = m[2].trim();
+    if (role && ID.test(cid)) out.push([cid, role]);
+  }
+  return out;
+}
+
+function readStepSystemMessage(conversationId, stepIndex, { home } = {}) {
+  const dir = brainDir(conversationId, home);
+  if (!dir || !Number.isSafeInteger(stepIndex) || stepIndex < 0) return null;
+  for (const name of ['transcript.jsonl', 'transcript_full.jsonl']) {
+    try {
+      const { text: tail, whole } = readPart(path.join(dir, 'logs', name), TRANSCRIPT_TAIL, true);
+      const lines = tail.split('\n');
+      if (!whole) lines.shift();
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (!lines[i].includes(`"step_index":${stepIndex},`) && !lines[i].includes(`"step_index": ${stepIndex},`)) continue;
+        let entry;
+        try { entry = JSON.parse(lines[i]); } catch { continue; }
+        if (entry?.step_index === stepIndex && entry.type === 'SYSTEM_MESSAGE' && typeof entry.content === 'string') {
+          const msg = entry.content.trim();
+          if (msg) return msg;
+        }
+      }
+    } catch { /* try next transcript file */ }
+  }
+  return null;
+}
+
+function findSubagentRole(conversationId, subagentId, { home } = {}) {
+  if (!ID.test(at(subagentId))) return '';
+  const dir = brainDir(conversationId, home);
+  if (!dir) return '';
+  const target = subagentId.toLowerCase();
+  for (const name of ['transcript.jsonl', 'transcript_full.jsonl']) {
+    try {
+      const { text: tail, whole } = readPart(path.join(dir, 'logs', name), TRANSCRIPT_TAIL, true);
+      const lines = tail.split('\n');
+      if (!whole) lines.shift();
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (!lines[i].toLowerCase().includes(target)) continue;
+        let entry;
+        try { entry = JSON.parse(lines[i]); } catch { continue; }
+        for (const [cid, role] of extractSubagentRolesFromText(entry?.content)) {
+          if (cid.toLowerCase() === target && role) return role;
+        }
+      }
+    } catch { /* try next transcript file */ }
+  }
+  return '';
+}
+
+module.exports = {
+  brainDir,
+  transcriptFilePath,
+  readStepResult,
+  readStepError,
+  readStepSystemMessage,
+  readTaskLog,
+  taskLabel,
+  findTaskDescription,
+  findSubagentRole,
+  extractSubagentRolesFromText,
+  parseSubagentErrorSystemMessage,
+  formatSubagentErrorNotice,
+  formatSubagentErrorShort,
+  parseBackgroundTask,
+  cleanResult,
+  shortTaskId,
+};

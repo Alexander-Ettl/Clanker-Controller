@@ -419,3 +419,23 @@ test('buildVendorManifest hashes local occt wasm and pdfjs cmaps/standard_fonts'
   assert.equal(manifest.assets['pdfjs-extras'].files['cmaps/a.bcmap'], sha256Buffer(Buffer.from('abc')));
   assert.equal(manifest.assets['pdfjs-extras'].files['standard_fonts/b.pfb'], sha256Buffer(Buffer.from('xyz')));
 });
+
+test('VendorAssetCache rejects insecure http:// URLs for non-loopback hosts', async (t) => {
+  const { extRoot, storageDir } = makeTempWorkspace(t);
+  const manifest = {
+    schemaVersion: 1,
+    assets: {
+      occt: {
+        version: '0.0.23',
+        file: 'occt-import-js.wasm',
+        sha256: sha256Buffer(Buffer.from('dummy')),
+        urls: ['http://example.invalid/occt-import-js.wasm'],
+      },
+    },
+  };
+  const cache = createVendorAssetCache({ extensionRoot: extRoot, globalStorageDir: storageDir, manifest });
+  await assert.rejects(
+    () => cache.ensureAsset('occt'),
+    (err) => err?.code === 'INVALID_URL' && /non-loopback/i.test(err.message),
+  );
+});

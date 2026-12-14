@@ -459,6 +459,12 @@ function downloadUrl(urlStr, options = {}) {
       reject(makeError('INVALID_URL', `Unsupported protocol "${parsed.protocol}" for vendor asset download.`));
       return;
     }
+    const host = parsed.hostname.toLowerCase();
+    const isLoopback = host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+    if (parsed.protocol === 'http:' && !isLoopback) {
+      reject(makeError('INVALID_URL', `Refusing insecure http:// vendor asset download for non-loopback host "${host}".`));
+      return;
+    }
 
     const transport = parsed.protocol === 'https:' ? https : http;
     let settled = false;

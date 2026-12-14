@@ -10,7 +10,8 @@ pub mod step_output;
 pub mod subagents;
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::fs;
+use std::fs::{self, File};
+use std::io::{Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::sync::OnceLock;
 use std::time::{Duration, Instant, SystemTime};
@@ -40,8 +41,11 @@ use crate::common::usage::{
 };
 
 pub use step_output::{
-    brain_dir, clean_result, find_task_description, parse_background_task, read_step_error,
-    read_step_result, read_task_log, short_task_id, task_label, BackgroundTask, StepResult,
+    brain_dir, clean_result, extract_subagent_roles_from_text, find_subagent_role,
+    find_task_description, format_subagent_error_notice, format_subagent_error_short,
+    parse_background_task, parse_subagent_error_system_message, read_step_error, read_step_result,
+    read_step_system_message, read_task_log, short_task_id, task_label, transcript_file_path,
+    BackgroundTask, StepResult, SubagentSystemError,
 };
 pub use subagents::{
     file_uri_to_path, plain_args, step_output as subagent_step_output, transcript_events,
@@ -506,6 +510,11 @@ pub struct GeminiDriver {
     agy_tasks: BTreeMap<String, String>,
     agy_summaries: BTreeMap<i64, String>,
     agy_subagent_ids: BTreeSet<String>,
+    agy_subagent_roles: BTreeMap<String, String>,
+    parent_transcript_path: Option<PathBuf>,
+    parent_transcript_offset: u64,
+    parent_transcript_partial: String,
+    seen_system_error_steps: BTreeSet<i64>,
     subagents: AgySubagentTracker,
     last_diagnostic: String,
     sign_in_diagnostic: String,
@@ -560,6 +569,11 @@ impl GeminiDriver {
             agy_tasks: BTreeMap::new(),
             agy_summaries: BTreeMap::new(),
             agy_subagent_ids: BTreeSet::new(),
+            agy_subagent_roles: BTreeMap::new(),
+            parent_transcript_path: None,
+            parent_transcript_offset: 0,
+            parent_transcript_partial: String::new(),
+            seen_system_error_steps: BTreeSet::new(),
             subagents: AgySubagentTracker::new(),
             last_diagnostic: String::new(),
             sign_in_diagnostic: String::new(),
@@ -595,9 +609,149 @@ impl GeminiDriver {
         &mut self.subagents
     }
 
-    /// Polls any active `agy` subagent transcripts and returns newly produced events.
+    /// Polls any active `agy` subagent transcripts and parent `SYSTEM_MESSAGE` subagent errors.
     pub fn poll_subagents(&mut self) -> Vec<StreamEvent> {
-        self.subagents.poll_all(SystemTime::now())
+        let now = SystemTime::now();
+        let mut out = self.subagents.poll_all(now);
+        out.extend(self.poll_parent_system_errors(now));
+        out
+    }
+
+    fn anchor_parent_transcript(&mut self, conv_id: Option<&str>) {
+        self.parent_transcript_path = None;
+        self.parent_transcript_offset = 0;
+        self.parent_transcript_partial.clear();
+        let Some(cid) = conv_id.filter(|s| !s.is_empty()) else {
+            return;
+        };
+        if let Some(path) = transcript_file_path(cid, self.agy_home.as_deref()) {
+            let offset = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+            self.parent_transcript_path = Some(path);
+            self.parent_transcript_offset = offset;
+        }
+    }
+
+    fn resolve_subagent_role(&mut self, conv_id: &str, subagent_id: &str) -> String {
+        let key = subagent_id.trim().to_ascii_lowercase();
+        if key.is_empty() {
+            return String::new();
+        }
+        if let Some(known) = self.agy_subagent_roles.get(&key) {
+            return known.clone();
+        }
+        if conv_id.is_empty() {
+            return String::new();
+        }
+        let found = find_subagent_role(conv_id, subagent_id, self.agy_home.as_deref());
+        if !found.is_empty() {
+            self.agy_subagent_roles.insert(key, found.clone());
+        }
+        found
+    }
+
+    fn emit_subagent_system_error_events(
+        &mut self,
+        step_index: Option<i64>,
+        err: &SubagentSystemError,
+        now: SystemTime,
+    ) -> Vec<StreamEvent> {
+        if let Some(idx) = step_index {
+            if !self.seen_system_error_steps.insert(idx) {
+                return Vec::new();
+            }
+        }
+        if !err.role.is_empty() && !err.conversation_id.is_empty() {
+            self.agy_subagent_roles
+                .insert(err.conversation_id.to_ascii_lowercase(), err.role.clone());
+        }
+        let notice = format_subagent_error_notice(&err.role, &err.error);
+        let short = format_subagent_error_short(&err.error);
+        let mut out = vec![events::provider_notice_with_kind(
+            AGENT_ID,
+            notice.clone(),
+            Some("subagent_error".to_owned()),
+            Some(true),
+            None,
+        )];
+        out.extend(self.subagents.fail_by_conversation_id(
+            &err.conversation_id,
+            &notice,
+            &short,
+            now,
+        ));
+        out
+    }
+
+    fn poll_parent_system_errors(&mut self, now: SystemTime) -> Vec<StreamEvent> {
+        if self.parent_transcript_path.is_none() {
+            if let Some(cid) = self.conversation_id.clone() {
+                if let Some(path) = transcript_file_path(&cid, self.agy_home.as_deref()) {
+                    // For a brand-new conversation started on this turn, start at 0;
+                    // resumed conversations were anchored to EOF in `reset_for_turn`.
+                    self.parent_transcript_path = Some(path);
+                }
+            }
+        }
+        let Some(path) = self.parent_transcript_path.clone() else {
+            return Vec::new();
+        };
+        let Ok(meta) = fs::metadata(&path) else {
+            return Vec::new();
+        };
+        let size = meta.len();
+        if size < self.parent_transcript_offset {
+            self.parent_transcript_offset = 0;
+            self.parent_transcript_partial.clear();
+        }
+        if size == self.parent_transcript_offset {
+            return Vec::new();
+        }
+        let Ok(mut f) = File::open(&path) else {
+            return Vec::new();
+        };
+        if f.seek(SeekFrom::Start(self.parent_transcript_offset))
+            .is_err()
+        {
+            return Vec::new();
+        }
+        let to_read = (size - self.parent_transcript_offset).min(512 * 1024) as usize;
+        let mut buf = vec![0u8; to_read];
+        let mut read_total = 0usize;
+        while read_total < buf.len() {
+            match f.read(&mut buf[read_total..]) {
+                Ok(0) => break,
+                Ok(n) => read_total += n,
+                Err(_) => return Vec::new(),
+            }
+        }
+        buf.truncate(read_total);
+        self.parent_transcript_offset += read_total as u64;
+
+        let text = String::from_utf8_lossy(&buf);
+        let mut combined = String::with_capacity(self.parent_transcript_partial.len() + text.len());
+        combined.push_str(&self.parent_transcript_partial);
+        combined.push_str(&text);
+        let mut parts: Vec<&str> = combined.split('\n').collect();
+        self.parent_transcript_partial = parts.pop().unwrap_or("").to_owned();
+
+        let mut out = Vec::new();
+        for line in parts {
+            if line.trim().is_empty() || !line.contains("SYSTEM_MESSAGE") {
+                continue;
+            }
+            let Ok(entry) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            if entry.get("type").and_then(Value::as_str) != Some("SYSTEM_MESSAGE") {
+                continue;
+            }
+            let content = entry.get("content").and_then(Value::as_str).unwrap_or("");
+            if let Some(parsed) = parse_subagent_error_system_message(content) {
+                let idx = entry.get("step_index").and_then(Value::as_i64);
+                out.extend(self.emit_subagent_system_error_events(idx, &parsed, now));
+            }
+        }
+        out
     }
 
     /// Starts a turn on an already-warm `agy` process (emits `WriteStdin` instead of `Spawn`).
@@ -647,6 +801,16 @@ impl GeminiDriver {
         self.agy_checklists.clear();
         self.last_diagnostic.clear();
         self.sign_in_diagnostic.clear();
+        self.seen_system_error_steps.clear();
+        let resume_cid = req
+            .cmd
+            .resume
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or_else(|| self.conversation_id.clone());
+        self.anchor_parent_transcript(resume_cid.as_deref());
         self.active_request = Some(Box::new(req.clone()));
 
         if req
@@ -798,26 +962,47 @@ impl GeminiDriver {
                 }
             };
 
-            // Hidden step recovery: `step_type: "unknown", state: "DONE"` -> ask Host to read trajectory.
-            if step_type == "unknown" && state == "DONE" {
+            // Hidden step recovery: `step_type: "unknown"` / `"system_message"`, `state: "DONE"`.
+            // Check pure-std `SYSTEM_MESSAGE` subagent errors first before asking Host for hidden questions.
+            if (step_type == "unknown" || step_type == "system_message") && state == "DONE" {
                 if let (false, Some(idx)) = (conv_id.is_empty(), step_index.filter(|&i| i >= 0)) {
-                    let params = AgyTrajectoryReadParams::Question {
-                        conversation_id: conv_id.clone(),
-                        step_index: idx as u64,
-                    };
-                    if let Some(act) = self.request_capability(
-                        "question",
-                        &params,
-                        PendingCapability::Question {
+                    if let Some(sys_content) =
+                        read_step_system_message(&conv_id, idx, self.agy_home.as_deref())
+                    {
+                        if let Some(parsed) = parse_subagent_error_system_message(&sys_content) {
+                            let events = self.emit_subagent_system_error_events(
+                                Some(idx),
+                                &parsed,
+                                SystemTime::now(),
+                            );
+                            for ev in events {
+                                actions.push(DriverAction::Emit(ev));
+                            }
+                            return;
+                        }
+                        if step_type == "system_message" {
+                            return;
+                        }
+                    }
+                    if step_type == "unknown" {
+                        let params = AgyTrajectoryReadParams::Question {
                             conversation_id: conv_id.clone(),
                             step_index: idx as u64,
-                        },
-                    ) {
-                        if let DriverAction::RequestCapability { ref id, .. } = act {
-                            self.pending_question_cap_id = Some(id.clone());
+                        };
+                        if let Some(act) = self.request_capability(
+                            "question",
+                            &params,
+                            PendingCapability::Question {
+                                conversation_id: conv_id.clone(),
+                                step_index: idx as u64,
+                            },
+                        ) {
+                            if let DriverAction::RequestCapability { ref id, .. } = act {
+                                self.pending_question_cap_id = Some(id.clone());
+                            }
+                            actions.push(act);
+                            return;
                         }
-                        actions.push(act);
-                        return;
                     }
                 }
             }
@@ -947,6 +1132,68 @@ impl GeminiDriver {
                 .filter(|&c| c != '-' && c != '_')
                 .map(|c| c.to_ascii_lowercase())
                 .collect();
+            if norm_name == "sendmessage" {
+                let recipient = step
+                    .get("tool_info")
+                    .and_then(|ti| ti.get("parameters"))
+                    .and_then(|p| p.get("Recipient"))
+                    .and_then(Value::as_str)
+                    .map(ToOwned::to_owned);
+                if let Some(recipient_id) = recipient {
+                    let label = self.resolve_subagent_role(conversation_id, &recipient_id);
+                    if !label.is_empty() {
+                        if let Some(params) = step
+                            .get_mut("tool_info")
+                            .and_then(Value::as_object_mut)
+                            .and_then(|ti| ti.get_mut("parameters"))
+                            .and_then(Value::as_object_mut)
+                        {
+                            params.insert("RecipientLabel".to_owned(), Value::String(label));
+                        }
+                    }
+                }
+                return;
+            }
+            if norm_name == "managesubagents" {
+                let raw_ids: Vec<String> = step
+                    .get("tool_info")
+                    .and_then(|ti| ti.get("parameters"))
+                    .and_then(|p| p.get("ConversationIds"))
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(Value::as_str)
+                            .map(ToOwned::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if !raw_ids.is_empty() {
+                    let mut any_resolved = false;
+                    let labels: Vec<Value> = raw_ids
+                        .iter()
+                        .map(|cid| {
+                            let role = self.resolve_subagent_role(conversation_id, cid);
+                            if !role.is_empty() {
+                                any_resolved = true;
+                                Value::String(role)
+                            } else {
+                                Value::String(cid.clone())
+                            }
+                        })
+                        .collect();
+                    if any_resolved {
+                        if let Some(params) = step
+                            .get_mut("tool_info")
+                            .and_then(Value::as_object_mut)
+                            .and_then(|ti| ti.get_mut("parameters"))
+                            .and_then(Value::as_object_mut)
+                        {
+                            params.insert("ConversationLabels".to_owned(), Value::Array(labels));
+                        }
+                    }
+                }
+                return;
+            }
             if norm_name != "managetask" {
                 return;
             }
@@ -1008,7 +1255,30 @@ impl GeminiDriver {
             }
         }
         if !result.text.is_empty() {
-            let capped: String = result.text.chars().take(MAX_CLANKER_OUTPUT_CHARS).collect();
+            let norm_name: String = tool_name
+                .chars()
+                .filter(|&c| c != '-' && c != '_')
+                .map(|c| c.to_ascii_lowercase())
+                .collect();
+            if norm_name == "managesubagents" {
+                for (cid, role) in extract_subagent_roles_from_text(&result.text) {
+                    self.agy_subagent_roles
+                        .insert(cid.to_ascii_lowercase(), role);
+                }
+            }
+            let mut text = result.text;
+            if norm_name == "sendmessage" {
+                if let Some(quoted) = text
+                    .strip_prefix("Message sent to \"")
+                    .and_then(|rest| rest.strip_suffix("\"."))
+                {
+                    let role = self.resolve_subagent_role(conversation_id, quoted);
+                    if !role.is_empty() {
+                        text = format!("Message sent to \"{role}\".");
+                    }
+                }
+            }
+            let capped: String = text.chars().take(MAX_CLANKER_OUTPUT_CHARS).collect();
             step.insert("clankerOutput".to_owned(), Value::String(capped));
         }
     }
@@ -1065,6 +1335,13 @@ impl GeminiDriver {
             }
         };
 
+        if let Some(ref cid) = child_conv_id {
+            let label = if !role.is_empty() { role } else { type_name };
+            if !label.is_empty() {
+                self.agy_subagent_roles
+                    .insert(cid.to_ascii_lowercase(), label.to_owned());
+            }
+        }
         if !self.agy_subagent_ids.contains(&id) {
             if prompt.is_empty() && role.is_empty() && child_conv_id.is_none() && log_path.is_none()
             {
@@ -1510,6 +1787,9 @@ impl GeminiDriver {
     ) {
         if self.turn_completed {
             return;
+        }
+        for ev in self.poll_parent_system_errors(SystemTime::now()) {
+            actions.push(DriverAction::Emit(ev));
         }
 
         let trimmed_response = response.trim();
@@ -2715,6 +2995,195 @@ mod tests {
             DriverAction::Emit(StreamEvent::SubagentStatus { id, status, .. })
                 if id == &format!("agy-{PARENT}-358") && status == "stopped"
         )));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn agy_send_message_resolves_uuid_to_role_and_surfaces_subagent_429_inline() {
+        const PARENT: &str = "43fa54da-2da0-4e9b-9933-e800c9c90e56";
+        const CHILD: &str = "659714b5-fea5-4859-bfb6-198af418d222";
+        let root = std::env::temp_dir().join(format!(
+            "clanker-agy-subagent-msg-err-{}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let parent_logs = root
+            .join(".gemini/antigravity-cli/brain")
+            .join(PARENT)
+            .join(".system_generated/logs");
+        let parent_step_903 = root
+            .join(".gemini/antigravity-cli/brain")
+            .join(PARENT)
+            .join(".system_generated/steps/903");
+        fs::create_dir_all(&parent_logs).unwrap();
+        fs::create_dir_all(&parent_step_903).unwrap();
+
+        // Simulate a prior turn's transcript that already recorded the subagent role via `manage_subagents`.
+        let prior_line = json!({
+            "step_index": 896,
+            "source": "MODEL",
+            "type": "GENERIC",
+            "status": "DONE",
+            "content": format!(
+                "You have 1 active subagent(s):\n[{{\"role\":\"Rust Parity and Grok/ACP Engineer\",\"type\":\"self\",\"conversationId\":\"{CHILD}\",\"state\":\"errored\"}}]"
+            )
+        })
+        .to_string();
+        let old_err_line = json!({
+            "step_index": 887,
+            "source": "SYSTEM",
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "content": format!(
+                "<SYSTEM_MESSAGE>\n[Message] sender=system content=The subagent Rust Parity and Grok/ACP Engineer (self) with id \"{CHILD}\" encountered an error and has either stopped or failed to start execution: RESOURCE_EXHAUSTED (code 429): Individual quota reached. Resets in 3h33m.\n</SYSTEM_MESSAGE>"
+            )
+        })
+        .to_string();
+        let parent_transcript = parent_logs.join("transcript.jsonl");
+        fs::write(
+            &parent_transcript,
+            format!("{old_err_line}\n{prior_line}\n"),
+        )
+        .unwrap();
+        fs::write(
+            parent_step_903.join("output.txt"),
+            format!("Created At: 2026-12-14T17:27:21+01:00\nMessage sent to \"{CHILD}\"."),
+        )
+        .unwrap();
+
+        // Start a resumed turn: anchor must skip old step 887!
+        let mut driver = GeminiDriver::new();
+        let mut cmd = base_turn_cmd("/tmp");
+        cmd.prompt = "continue".to_owned();
+        cmd.resume = Some(PARENT.to_owned());
+        cmd.agy_home = Some(root.to_string_lossy().into_owned());
+        let req = DriverTurnRequest {
+            chat_id: "chat-test".to_owned(),
+            turn_id: Some("turn-test".to_owned()),
+            cmd,
+        };
+        let _ = driver.start_turn(&req).unwrap();
+        driver.conversation_id = Some(PARENT.to_owned());
+
+        // Polling right after start must NOT replay prior turn's step 887.
+        assert!(driver.poll_subagents().is_empty());
+
+        // 1. `send_message` ACTIVE resolves raw UUID -> role name!
+        let active = driver.feed_stdout(
+            &json!({
+                "event": "step_update",
+                "step_update": {
+                    "conversation_id": PARENT,
+                    "step_index": 903,
+                    "state": "ACTIVE",
+                    "step_type": "tool",
+                    "tool_name": "send_message",
+                    "tool_info": {
+                        "parameters": {
+                            "Recipient": CHILD,
+                            "Message": "Quota has been refreshed — please continue!"
+                        }
+                    }
+                }
+            })
+            .to_string(),
+        );
+        assert!(active.iter().any(|a| matches!(
+            a,
+            DriverAction::Emit(StreamEvent::ToolStart(p))
+                if p.command.as_deref() == Some("Rust Parity and Grok/ACP Engineer: Quota has been refreshed — please continue!")
+        )));
+
+        // 2. `send_message` DONE rewrites `Message sent to "<uuid>".` -> role name!
+        let done = driver.feed_stdout(
+            &json!({
+                "event": "step_update",
+                "step_update": {
+                    "conversation_id": PARENT,
+                    "step_index": 903,
+                    "state": "DONE",
+                    "step_type": "tool",
+                    "tool_name": "send_message",
+                    "tool_info": { "parameters": {} }
+                }
+            })
+            .to_string(),
+        );
+        assert!(done.iter().any(|a| matches!(
+            a,
+            DriverAction::Emit(StreamEvent::ToolEnd(p))
+                if p.output.as_deref() == Some("Message sent to \"Rust Parity and Grok/ACP Engineer\".")
+        )));
+
+        // 3. `manage_subagents` ACTIVE also resolves raw UUIDs -> role names!
+        let kill_active = driver.feed_stdout(
+            &json!({
+                "event": "step_update",
+                "step_update": {
+                    "conversation_id": PARENT,
+                    "step_index": 904,
+                    "state": "ACTIVE",
+                    "step_type": "tool",
+                    "tool_name": "manage_subagents",
+                    "tool_info": {
+                        "parameters": {
+                            "Action": "kill",
+                            "ConversationIds": [CHILD]
+                        }
+                    }
+                }
+            })
+            .to_string(),
+        );
+        assert!(kill_active.iter().any(|a| matches!(
+            a,
+            DriverAction::Emit(StreamEvent::ToolStart(p))
+                if p.command.as_deref() == Some("kill Rust Parity and Grok/ACP Engineer")
+        )));
+
+        // 4. New 429 SYSTEM_MESSAGE written to parent transcript is surfaced on poll (even with zero stdout)!
+        let new_err_line = json!({
+            "step_index": 907,
+            "source": "SYSTEM",
+            "type": "SYSTEM_MESSAGE",
+            "status": "DONE",
+            "content": format!(
+                "<SYSTEM_MESSAGE>\n[Message] sender=system priority=MESSAGE_PRIORITY_HIGH content=The subagent Rust Parity and Grok/ACP Engineer (self) with id \"{CHILD}\" encountered an error and has either stopped or failed to start execution: RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 19h46m0s.\n</SYSTEM_MESSAGE>"
+            )
+        })
+        .to_string();
+        {
+            use std::io::Write;
+            let mut f = fs::OpenOptions::new()
+                .append(true)
+                .open(&parent_transcript)
+                .unwrap();
+            writeln!(f, "{new_err_line}").unwrap();
+        }
+        let polled = driver.poll_subagents();
+        assert!(polled.iter().any(|ev| matches!(
+            ev,
+            StreamEvent::ProviderNotice { text, kind: Some(k), warning: Some(true), detail: None, .. }
+                if k == "subagent_error"
+                    && text.contains("Rust Parity and Grok/ACP Engineer")
+                    && text.contains("resets in 19h46m0s")
+        )));
+
+        // Duplicate step_update for step 907 must be deduplicated (no double notice).
+        let dup = driver.feed_stdout(
+            &json!({
+                "event": "step_update",
+                "step_update": {
+                    "conversation_id": PARENT,
+                    "step_index": 907,
+                    "state": "DONE",
+                    "step_type": "unknown"
+                }
+            })
+            .to_string(),
+        );
+        assert!(dup.is_empty());
 
         let _ = fs::remove_dir_all(&root);
     }

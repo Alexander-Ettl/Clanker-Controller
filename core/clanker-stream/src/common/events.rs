@@ -122,9 +122,19 @@ pub fn provider_notice(
     warning: Option<bool>,
     detail: Option<i64>,
 ) -> StreamEvent {
+    provider_notice_with_kind(agent, text, None, warning, detail)
+}
+
+pub fn provider_notice_with_kind(
+    agent: &str,
+    text: impl Into<String>,
+    kind: Option<String>,
+    warning: Option<bool>,
+    detail: Option<i64>,
+) -> StreamEvent {
     StreamEvent::ProviderNotice {
         text: text.into(),
-        kind: None,
+        kind,
         detail,
         warning,
         url: None,

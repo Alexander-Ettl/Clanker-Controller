@@ -402,7 +402,15 @@ pub fn gemini_tool_target(tool_name: &str, params: Option<&Value>) -> String {
         };
     }
     if name == "sendmessage" {
-        let parts: Vec<&str> = [field_str(params, "Recipient"), field_str(params, "Message")]
+        let recipient = {
+            let label = field_str(params, "RecipientLabel");
+            if !label.is_empty() {
+                label
+            } else {
+                field_str(params, "Recipient")
+            }
+        };
+        let parts: Vec<&str> = [recipient, field_str(params, "Message")]
             .into_iter()
             .filter(|s| !s.is_empty())
             .collect();
@@ -452,16 +460,31 @@ pub fn gemini_tool_target(tool_name: &str, params: Option<&Value>) -> String {
         return String::new();
     }
     if name == "managesubagents" {
-        let ids = params
-            .and_then(|p| p.get("ConversationIds"))
+        let labels = params
+            .and_then(|p| p.get("ConversationLabels"))
             .and_then(Value::as_array)
             .map(|a| {
                 a.iter()
                     .filter_map(Value::as_str)
+                    .filter(|s| !s.is_empty())
                     .collect::<Vec<_>>()
                     .join(", ")
             })
             .unwrap_or_default();
+        let ids = if !labels.is_empty() {
+            labels
+        } else {
+            params
+                .and_then(|p| p.get("ConversationIds"))
+                .and_then(Value::as_array)
+                .map(|a| {
+                    a.iter()
+                        .filter_map(Value::as_str)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default()
+        };
         let action = field_str(params, "Action");
         let parts: Vec<&str> = [action, ids.as_str()]
             .into_iter()
