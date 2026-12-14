@@ -35,6 +35,7 @@
     "extensions/chat/lib/tool-output-store.js",
     "extensions/chat/lib/turn-extras.js",
     "extensions/chat/lib/turn-undo.js",
-    "extensions/chat/lib/ui-intent.js"
+    "extensions/chat/lib/ui-intent.js",
+    "extensions/chat/lib/vendor-asset-cache.js"
   ]
 }

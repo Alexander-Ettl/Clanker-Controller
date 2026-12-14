@@ -2,6 +2,8 @@
 (() => {
   const base = new URL('vendor/pdfjs/', document.currentScript.src).href;
   let library;
+  let extrasPromise;
+  let extrasReqSeq = 0;
   const thumbnails = new Map();
   function pdfLibrary() {
     if (!library) {
@@ -15,10 +17,49 @@
     }
     return library;
   }
+  function pdfExtras() {
+    if (typeof window.acquireVsCodeApi !== 'function') {
+      return Promise.resolve({ cMapUrl: `${base}cmaps/`, standardFontDataUrl: `${base}standard_fonts/` });
+    }
+    if (!extrasPromise) {
+      let api;
+      try { api = window.acquireVsCodeApi(); } catch { api = null; }
+      if (!api || typeof api.postMessage !== 'function') {
+        return Promise.resolve({ cMapUrl: `${base}cmaps/`, standardFontDataUrl: `${base}standard_fonts/` });
+      }
+      const requestId = `pdfjs-extras-${Date.now()}-${++extrasReqSeq}`;
+      extrasPromise = new Promise((resolve) => {
+        const timer = setTimeout(() => {
+          window.removeEventListener('message', onMessage);
+          extrasPromise = null;
+          resolve(null);
+        }, 60000);
+        function onMessage(event) {
+          const msg = event?.data;
+          if (!msg || msg.type !== 'vendorAssetReady' || msg.requestId !== requestId) return;
+          clearTimeout(timer);
+          window.removeEventListener('message', onMessage);
+          if (msg.ok && msg.cMapUrl && msg.standardFontDataUrl) {
+            resolve({ cMapUrl: msg.cMapUrl, standardFontDataUrl: msg.standardFontDataUrl });
+          } else {
+            extrasPromise = null;
+            resolve(null);
+          }
+        }
+        window.addEventListener('message', onMessage);
+        api.postMessage({ type: 'ensureVendorAsset', requestId, asset: 'pdfjs-extras' });
+      });
+    }
+    return extrasPromise;
+  }
   async function load(uri) {
-    const pdfjs = await pdfLibrary();
-    return pdfjs.getDocument({ url: uri, cMapUrl: `${base}cmaps/`, cMapPacked: true,
-      standardFontDataUrl: `${base}standard_fonts/`, wasmUrl: `${base}wasm/`, isEvalSupported: false });
+    const [pdfjs, extras] = await Promise.all([pdfLibrary(), pdfExtras()]);
+    return pdfjs.getDocument({
+      url: uri,
+      ...(extras ? { cMapUrl: extras.cMapUrl, cMapPacked: true, standardFontDataUrl: extras.standardFontDataUrl } : {}),
+      wasmUrl: `${base}wasm/`,
+      isEvalSupported: false,
+    });
   }
   async function render(pdf, number, width, page = null) {
     page ||= await pdf.getPage(number);

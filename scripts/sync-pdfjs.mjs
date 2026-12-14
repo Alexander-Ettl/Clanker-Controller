@@ -39,6 +39,35 @@ function requiredPresent(dir) {
   return true;
 }
 
+export function readPdfjsPackageInfo() {
+  const pkgFile = path.join(src, 'package.json');
+  let version = fs.existsSync(pkgFile) ? JSON.parse(fs.readFileSync(pkgFile, 'utf8')).version : null;
+  let resolvedUrl = null;
+  const lockFile = path.join(root, 'package-lock.json');
+  if (fs.existsSync(lockFile)) {
+    try {
+      const lock = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
+      const entry = lock?.packages?.['node_modules/pdfjs-dist'];
+      if (entry) {
+        if (!version && typeof entry.version === 'string') version = entry.version;
+        if (typeof entry.resolved === 'string' && entry.resolved.startsWith('https://')) {
+          resolvedUrl = entry.resolved;
+        }
+      }
+    } catch { /* ignore */ }
+  }
+  if (!version) {
+    const stampFile = path.join(dest, '.version');
+    if (fs.existsSync(stampFile)) {
+      version = fs.readFileSync(stampFile, 'utf8').trim().split('+')[0] || null;
+    }
+  }
+  if (!resolvedUrl && version) {
+    resolvedUrl = `https://registry.npmjs.org/pdfjs-dist/-/pdfjs-dist-${version}.tgz`;
+  }
+  return { version, resolvedUrl };
+}
+
 export function syncPdfjs({ check = false } = {}) {
   const pkgFile = path.join(src, 'package.json');
   const pkgVersion = fs.existsSync(pkgFile) ? JSON.parse(fs.readFileSync(pkgFile, 'utf8')).version : null;

@@ -153,6 +153,7 @@ ${styleUri ? `<link rel="stylesheet" href="${escapeHtml(styleUri)}">` : ''}
       <div class="cad-stage-empty" id="cadStageEmpty">Loading interactive 3D/2D Stage…</div>
     </main>
   </div>
+  <script nonce="${nonce}">{ if (typeof acquireVsCodeApi === 'function') { const api = acquireVsCodeApi(); window.acquireVsCodeApi = () => api; } }</script>
   ${cadParsersUri ? `<script nonce="${nonce}" src="${escapeHtml(cadParsersUri)}"></script>` : ''}
   ${cadViewerUri ? `<script nonce="${nonce}" src="${escapeHtml(cadViewerUri)}"></script>` : ''}
   <script nonce="${nonce}">
@@ -689,7 +690,10 @@ function createStageManager(vscodeApi, opts = {}) {
     const mediaUri = opts.extensionUri && vscodeApi.Uri?.joinPath
       ? vscodeApi.Uri.joinPath(opts.extensionUri, 'media')
       : null;
-    const localResourceRoots = [mediaUri].filter(Boolean);
+    const vendorCacheUri = opts.vendorAssetCache?.cacheRootDir && vscodeApi.Uri?.file
+      ? vscodeApi.Uri.file(opts.vendorAssetCache.cacheRootDir)
+      : null;
+    const localResourceRoots = [mediaUri, vendorCacheUri].filter(Boolean);
     const panel = vscodeApi.window.createWebviewPanel(
       'aiChatPanel.cadStage',
       `${modelName} · CAD Stage`,
@@ -718,6 +722,7 @@ function createStageManager(vscodeApi, opts = {}) {
     });
     webview.onDidReceiveMessage(async (msg) => {
       if (!msg || typeof msg !== 'object') return;
+      if (opts.vendorAssetCache?.handleWebviewMessage?.(msg, { webview, vscodeApi })) return;
       if (msg.type === 'openFile' && msg.path) {
         opts.onOpenFile?.(msg.path);
       } else if (msg.type === 'reloadCad' && msg.path) {

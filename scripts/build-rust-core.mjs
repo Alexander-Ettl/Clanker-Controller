@@ -390,20 +390,75 @@ function resolveVsixFile(vsixPathOrDir) {
   return abs;
 }
 
-export function verifyVsix(vsixPathOrDir, { requirePlatforms = [] } = {}) {
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/i;
+
+function verifyVendorManifestInVsix(tempDir) {
+  const manifestRel = 'extension/media/vendor/vendor-manifest.json';
+  const manifestPath = path.join(tempDir, manifestRel);
+  if (!fs.existsSync(manifestPath) || fs.statSync(manifestPath).size === 0) {
+    throw new Error(`Packaged VSIX is missing required vendor manifest: ${manifestRel}`);
+  }
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  if (manifest.schemaVersion !== 1 || !manifest.assets || typeof manifest.assets !== 'object') {
+    throw new Error(`Invalid vendor-manifest.json schema in VSIX: ${manifestRel}`);
+  }
+  const occt = manifest.assets.occt;
+  if (!occt || !SHA256_HEX_RE.test(String(occt.sha256 || '')) || !Array.isArray(occt.urls) || occt.urls.length === 0) {
+    throw new Error('vendor-manifest.json missing valid occt asset entry (sha256 + urls).');
+  }
+  const pdfExtras = manifest.assets['pdfjs-extras'];
+  const pdfFiles = pdfExtras?.files && typeof pdfExtras.files === 'object' ? Object.entries(pdfExtras.files) : [];
+  if (!pdfExtras || !Array.isArray(pdfExtras.urls) || pdfExtras.urls.length === 0 || pdfFiles.length === 0) {
+    throw new Error('vendor-manifest.json missing valid pdfjs-extras asset entry (urls + files).');
+  }
+  for (const [rel, hash] of pdfFiles) {
+    if (!SHA256_HEX_RE.test(String(hash || ''))) {
+      throw new Error(`vendor-manifest.json has invalid SHA-256 for pdfjs-extras file "${rel}"`);
+    }
+  }
+  if (manifest.stripped === true) {
+    for (const excluded of [
+      'extension/media/vendor/occt/occt-import-js.wasm',
+      'extension/media/vendor/pdfjs/cmaps',
+      'extension/media/vendor/pdfjs/standard_fonts',
+    ]) {
+      if (fs.existsSync(path.join(tempDir, excluded))) {
+        throw new Error(`Diet VSIX should not contain stripped heavy vendor asset: ${excluded}`);
+      }
+    }
+  }
+  return {
+    stripped: Boolean(manifest.stripped),
+    occtVersion: occt.version,
+    pdfjsVersion: pdfExtras.version,
+    pdfjsExtraFileCount: pdfFiles.length,
+  };
+}
+
+export function verifyVsix(vsixPathOrDir, { requirePlatforms = [], skipBin = false } = {}) {
   const vsixPath = resolveVsixFile(vsixPathOrDir);
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-vsix-verify-'));
   try {
     extractVsix(vsixPath, tempDir);
     const binDir = path.join(tempDir, 'extension', 'bin');
-    const result = verifyManifestDir(binDir, {
-      requirePlatforms,
-      verifyHostBinary: true,
-      checkUnixExecutableBit: true,
-    });
+    const hostKey = `${process.platform}-${process.arch}`;
+    let result = { manifest: null, verified: [], verifiedDaemons: [], handshake: null, daemonHandshake: null };
+    if (!skipBin) {
+      const shouldVerifyHost = requirePlatforms.length === 0 || requirePlatforms.includes(hostKey);
+      result = verifyManifestDir(binDir, {
+        requirePlatforms,
+        verifyHostBinary: shouldVerifyHost,
+        checkUnixExecutableBit: true,
+      });
+      if (!shouldVerifyHost) {
+        console.log(`[vsix-verify] Skipping host binary handshake on ${hostKey} for target VSIX (${requirePlatforms.join(', ')})`);
+      }
+    }
     for (const rel of [
       'extension/media/vendor/pdfjs/pdf.min.mjs',
       'extension/media/vendor/pdfjs/pdf.worker.min.mjs',
+      'extension/media/vendor/occt/occt-import-js.js',
+      'extension/media/vendor/vendor-manifest.json',
       'extension/media/context-icons.json',
       'extension/lib/blender_kit.py',
     ]) {
@@ -412,14 +467,18 @@ export function verifyVsix(vsixPathOrDir, { requirePlatforms = [] } = {}) {
         throw new Error(`Packaged VSIX is missing required runtime asset: ${rel}`);
       }
     }
-    console.log(`[vsix-verify] Verified ${path.basename(vsixPath)} (${result.verified.map((v) => v.platformKey).join(', ')}; PDF.js & assets OK)`);
+    const vendorCheck = verifyVendorManifestInVsix(tempDir);
+    const binSummary = skipBin ? 'no-bin (universal JS fallback)' : result.verified.map((v) => v.platformKey).join(', ');
+    console.log(
+      `[vsix-verify] Verified ${path.basename(vsixPath)} (${binSummary}; PDF.js core + vendor-manifest.json [occt@${vendorCheck.occtVersion}, pdfjs-extras@${vendorCheck.pdfjsVersion} (${vendorCheck.pdfjsExtraFileCount} hashed), stripped=${vendorCheck.stripped}] OK)`,
+    );
     if (result.handshake) {
       console.log(`[vsix-verify] Handshake OK: ${result.handshake.name}@${result.handshake.version} protocolVersion=${result.handshake.protocolVersion} providers=[${result.handshake.providers.join(', ')}]`);
     }
     if (result.daemonHandshake) {
       console.log(`[vsix-verify] Daemon OK: ${result.daemonHandshake.name}@${result.daemonHandshake.version} transport=${result.daemonHandshake.transport} auth=${result.daemonHandshake.authMethod}`);
     }
-    return result;
+    return { ...result, vendorCheck };
   } finally {
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
@@ -499,6 +558,7 @@ function parseCliArgs(argv) {
     verify: false,
     verifyVsixPath: null,
     requirePlatforms: [],
+    skipBin: false,
   };
 
   for (let i = 0; i < argv.length; i += 1) {
@@ -516,6 +576,8 @@ function parseCliArgs(argv) {
     } else if (arg === '--require-platforms') {
       const raw = argv[++i] || '';
       opts.requirePlatforms = raw.split(',').map((s) => s.trim()).filter(Boolean);
+    } else if (arg === '--skip-bin') {
+      opts.skipBin = true;
     } else if (arg === '--help' || arg === '-h') {
       console.log([
         'Usage: node scripts/build-rust-core.mjs [options]',
@@ -538,7 +600,7 @@ function main() {
   const opts = parseCliArgs(process.argv.slice(2));
 
   if (opts.verifyVsixPath) {
-    verifyVsix(opts.verifyVsixPath, { requirePlatforms: opts.requirePlatforms });
+    verifyVsix(opts.verifyVsixPath, { requirePlatforms: opts.requirePlatforms, skipBin: opts.skipBin });
     return;
   }
 

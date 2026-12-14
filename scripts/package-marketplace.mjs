@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds the Marketplace / Open VSX packages for the extensions. See docs/publishing.md.
-//   node scripts/package-marketplace.mjs --publisher <id> [--target win32-x64] [--stage <dir>] [--bin-dir <dir>] [--only chat|usage|theme] [--store ovsx|marketplace]
+//   node scripts/package-marketplace.mjs --publisher <id> [--target linux-x64|win32-x64|universal] [--stage <dir>] [--bin-dir <dir> | --no-bin] [--only chat|usage|theme] [--store ovsx|marketplace] [--no-vendor-diet]
 //
 // Why a staging copy: the repo keeps `publisher: "local"` so the installed dev junctions keep their extension ID
 // and chat storage. The published build needs a real publisher, the shared voice-router/lib bundled in, optional
@@ -11,12 +11,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import vm from 'node:vm';
+import { createRequire } from 'node:module';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
-import { verifyManifestDir } from './build-rust-core.mjs';
-import { syncPdfjs } from './sync-pdfjs.mjs';
+import { generateManifest, verifyManifestDir } from './build-rust-core.mjs';
+import { readPdfjsPackageInfo, syncPdfjs } from './sync-pdfjs.mjs';
 import { bundleStagedChatExtension } from './bundle-extension.mjs';
+
+const require = createRequire(import.meta.url);
+const { buildVendorManifest } = require('../extensions/chat/lib/vendor-asset-cache.js');
+const PLATFORM_KEY_RE = /^(linux|win32|darwin)-(x64|arm64)$/;
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const args = process.argv.slice(2);
@@ -27,10 +32,17 @@ if (!publisher || publisher === 'local') {
   console.error('Pass --publisher <your Marketplace publisher ID> (or set CLANKER_PUBLISHER).');
   process.exit(2);
 }
-const target = opt('target');
+const rawTarget = opt('target');
+const target = rawTarget && rawTarget !== 'universal' ? rawTarget : null;
+if (target && !PLATFORM_KEY_RE.test(target)) {
+  console.error(`Unsupported --target "${target}". Expected "universal" or <linux|win32|darwin>-<x64|arm64>.`);
+  process.exit(2);
+}
 const only = opt('only');
+const noBin = args.includes('--no-bin');
+const noVendorDiet = args.includes('--no-vendor-diet');
 const binDirArg = opt('bin-dir');
-const binDir = binDirArg ? path.resolve(binDirArg) : null;
+const binDir = !noBin && binDirArg ? path.resolve(binDirArg) : null;
 if (binDir && (!fs.existsSync(binDir) || !fs.statSync(binDir).isDirectory())) {
   console.error(`--bin-dir does not exist or is not a directory: ${binDir}`);
   process.exit(2);
@@ -79,8 +91,53 @@ function preserveUnixBinPermissions(destBinDir) {
   }
 }
 
+function readSourceBinVersion(dir) {
+  const manifestPath = path.join(dir, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) return undefined;
+  try {
+    const parsed = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    if (typeof parsed?.version === 'string' && parsed.version.trim()) return parsed.version.trim();
+  } catch { /* ignore */ }
+  return undefined;
+}
+
 function prepareRustBinaries(dest) {
   const destBin = path.join(dest, 'bin');
+  if (noBin) {
+    fs.rmSync(destBin, { recursive: true, force: true });
+    return;
+  }
+
+  if (target) {
+    const sourceRoot = binDir || (fs.existsSync(destBin) ? destBin : null);
+    if (!sourceRoot) return;
+    const sourceVersion = readSourceBinVersion(sourceRoot);
+    const targetSrcDir = path.join(sourceRoot, target);
+    if (!fs.existsSync(targetSrcDir) || !fs.statSync(targetSrcDir).isDirectory()) {
+      throw new Error(`Missing binaries for --target "${target}" under ${sourceRoot}`);
+    }
+    if (binDir) {
+      fs.rmSync(destBin, { recursive: true, force: true });
+      fs.mkdirSync(destBin, { recursive: true });
+      copyTree(targetSrcDir, path.join(destBin, target));
+    } else {
+      for (const entry of fs.readdirSync(destBin, { withFileTypes: true })) {
+        if (entry.name !== target) {
+          fs.rmSync(path.join(destBin, entry.name), { recursive: true, force: true });
+        }
+      }
+    }
+    preserveUnixBinPermissions(destBin);
+    generateManifest(destBin, { ...(sourceVersion ? { version: sourceVersion } : {}), fixUnixPermissions: true });
+    const result = verifyManifestDir(destBin, {
+      requirePlatforms: [target],
+      verifyHostBinary: false,
+      checkUnixExecutableBit: true,
+    });
+    console.log(`[package] Verified target bin/manifest.json (${result.verified.map((v) => `${v.platformKey}:${v.size}B`).join(', ')})`);
+    return;
+  }
+
   if (binDir) {
     fs.rmSync(destBin, { recursive: true, force: true });
     copyTree(binDir, destBin);
@@ -98,6 +155,53 @@ function prepareRustBinaries(dest) {
   } else if (binDir) {
     throw new Error(`Staged --bin-dir is missing manifest.json: ${manifestPath}`);
   }
+}
+
+function measureTree(targetPath) {
+  if (!fs.existsSync(targetPath)) return { files: 0, bytes: 0 };
+  const stat = fs.statSync(targetPath);
+  if (stat.isFile()) return { files: 1, bytes: stat.size };
+  let files = 0;
+  let bytes = 0;
+  for (const entry of fs.readdirSync(targetPath, { withFileTypes: true })) {
+    const sub = measureTree(path.join(targetPath, entry.name));
+    files += sub.files;
+    bytes += sub.bytes;
+  }
+  return { files, bytes };
+}
+
+function applyVendorDiet(dest) {
+  const { version: pdfjsVersion, resolvedUrl: pdfjsResolvedUrl } = readPdfjsPackageInfo();
+  const vendorManifest = buildVendorManifest(dest, {
+    ...(pdfjsVersion ? { pdfjsVersion } : {}),
+    ...(pdfjsResolvedUrl ? { pdfjsUrls: [pdfjsResolvedUrl] } : {}),
+    stripped: !noVendorDiet,
+  });
+  const manifestOut = path.join(dest, 'media', 'vendor', 'vendor-manifest.json');
+  fs.writeFileSync(manifestOut, `${JSON.stringify(vendorManifest)}\n`, 'utf8');
+
+  if (noVendorDiet) {
+    console.log('[package] Vendor asset diet disabled (--no-vendor-diet); wrote vendor-manifest.json');
+    return;
+  }
+
+  const stripPaths = [
+    path.join(dest, 'media', 'vendor', 'occt', 'occt-import-js.wasm'),
+    path.join(dest, 'media', 'vendor', 'pdfjs', 'cmaps'),
+    path.join(dest, 'media', 'vendor', 'pdfjs', 'standard_fonts'),
+  ];
+  let strippedFiles = 0;
+  let strippedBytes = 0;
+  for (const p of stripPaths) {
+    const m = measureTree(p);
+    strippedFiles += m.files;
+    strippedBytes += m.bytes;
+    fs.rmSync(p, { recursive: true, force: true });
+  }
+  console.log(
+    `[package] Vendor asset diet: stripped ${strippedFiles} files (${Math.round(strippedBytes / 1024)} KB raw) -> on-demand SHA-256 cache (vendor-manifest.json)`,
+  );
 }
 
 async function minifyStagedMedia(dest) {
@@ -152,6 +256,7 @@ const EXTENSIONS = [
         const p = path.join(dest, 'media', 'vendor', 'pdfjs', reqFile);
         if (!fs.existsSync(p)) throw new Error(`Missing required PDF.js asset in staged package: ${p}`);
       }
+      applyVendorDiet(dest);
       const webviewOut = path.join(dest, 'media', 'webview-bundle.js');
       const webviewBuild = spawnSync(process.execPath, [path.join(root, 'scripts', 'build-webview.mjs'), '--release', `--outfile=${webviewOut}`], { cwd: root, stdio: 'inherit' });
       if (webviewBuild.status !== 0 || !fs.existsSync(webviewOut)) {
@@ -180,7 +285,8 @@ const env = { ...process.env, npm_config_cache: process.env.npm_config_cache || 
 fs.mkdirSync(outDir, { recursive: true });
 for (const ext of EXTENSIONS) {
   if (only && only !== ext.key) continue;
-  const dest = path.join(stage, ext.key);
+  const extTarget = ext.key === 'chat' ? target : null;
+  const dest = path.join(stage, `${ext.key}${extTarget ? `-${extTarget}` : ''}`);
   fs.rmSync(dest, { recursive: true, force: true });
   copyTree(path.join(root, ext.dir), dest);
   fs.copyFileSync(path.join(root, 'LICENSE'), path.join(dest, 'LICENSE'));
@@ -193,10 +299,11 @@ for (const ext of EXTENSIONS) {
   delete manifest.private; // vsce refuses to publish a private package
   fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 
-  const file = path.join(outDir, `${manifest.name}-${manifest.version}${target ? `-${target}` : ''}.vsix`);
-  const cmd = ['--yes', '@vscode/vsce', 'package', '--no-dependencies', '--allow-star-activation', '--out', file, ...(target ? ['--target', target] : [])];
-  console.log(`\n== ${manifest.displayName} (${publisher}.${manifest.name}@${manifest.version})`);
+  const file = path.join(outDir, `${manifest.name}-${manifest.version}${extTarget ? `-${extTarget}` : ''}.vsix`);
+  const cmd = ['--yes', '@vscode/vsce', 'package', '--no-dependencies', '--allow-star-activation', '--out', file, ...(extTarget ? ['--target', extTarget] : [])];
+  console.log(`\n== ${manifest.displayName} (${publisher}.${manifest.name}@${manifest.version}${extTarget ? ` [${extTarget}]` : ''})`);
   const r = spawnSync(npx, cmd, { cwd: dest, env, stdio: 'inherit', shell: process.platform === 'win32' });
   if (r.status !== 0) process.exit(r.status || 1);
-  console.log(`-> ${file}`);
+  const vsixMb = (fs.statSync(file).size / (1024 * 1024)).toFixed(2);
+  console.log(`-> ${file} (${vsixMb} MB)`);
 }

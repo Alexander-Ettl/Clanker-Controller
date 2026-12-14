@@ -154,11 +154,22 @@ jobs:
 
       - name: Build the packages
         run: |
-          node scripts/package-marketplace.mjs --publisher "$PUBLISHER" --bin-dir "$RUNNER_TEMP/clanker-bin" --stage "$RUNNER_TEMP/clanker-publish"
+          # Per-platform VSIXs ship only their own native clankerd binary; the universal fallback (--no-bin)
+          # covers macOS / ARM64 with the pure-JS engine. Heavy optional vendor assets (OCCT WASM + PDF.js
+          # cmaps/standard_fonts) are stripped into vendor-manifest.json and cached on demand via SHA-256.
+          node scripts/package-marketplace.mjs --publisher "$PUBLISHER" --only chat --target linux-x64 --bin-dir "$RUNNER_TEMP/clanker-bin" --stage "$RUNNER_TEMP/clanker-publish"
+          node scripts/package-marketplace.mjs --publisher "$PUBLISHER" --only chat --target win32-x64 --bin-dir "$RUNNER_TEMP/clanker-bin" --stage "$RUNNER_TEMP/clanker-publish"
+          node scripts/package-marketplace.mjs --publisher "$PUBLISHER" --only chat --no-bin --stage "$RUNNER_TEMP/clanker-publish"
+          node scripts/package-marketplace.mjs --publisher "$PUBLISHER" --only usage --stage "$RUNNER_TEMP/clanker-publish"
+          node scripts/package-marketplace.mjs --publisher "$PUBLISHER" --only theme --stage "$RUNNER_TEMP/clanker-publish"
           node scripts/package-marketplace.mjs --publisher "$PUBLISHER" --store marketplace --only usage --stage "$RUNNER_TEMP/clanker-publish-marketplace"
 
-      - name: Smoke-test packaged ai-chat-panel VSIX
-        run: node scripts/build-rust-core.mjs --verify-vsix "${{ runner.temp }}/clanker-publish/out" --require-platforms linux-x64,win32-x64
+      - name: Smoke-test packaged ai-chat-panel VSIXs
+        run: |
+          version=$(node -p "require('./extensions/chat/package.json').version")
+          node scripts/build-rust-core.mjs --verify-vsix "${{ runner.temp }}/clanker-publish/out/ai-chat-panel-${version}-linux-x64.vsix" --require-platforms linux-x64
+          node scripts/build-rust-core.mjs --verify-vsix "${{ runner.temp }}/clanker-publish/out/ai-chat-panel-${version}-win32-x64.vsix" --require-platforms win32-x64
+          node scripts/build-rust-core.mjs --verify-vsix "${{ runner.temp }}/clanker-publish/out/ai-chat-panel-${version}.vsix" --skip-bin
 
       - uses: actions/upload-artifact@v7
         with:
@@ -168,15 +179,25 @@ jobs:
       - name: Publish to Open VSX
         if: github.ref_type == 'tag'
         run: |
-          for f in "$RUNNER_TEMP"/clanker-publish/out/*.vsix; do
+          version=$(node -p "require('./extensions/chat/package.json').version")
+          # Publish the universal fallback first, then per-platform target VSIXs (avoids duplicate pre-check collisions).
+          for f in \
+            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}.vsix" \
+            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-linux-x64.vsix" \
+            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-win32-x64.vsix" \
+            "$RUNNER_TEMP"/clanker-publish/out/antigravity-usage-statusbar-*.vsix \
+            "$RUNNER_TEMP"/clanker-publish/out/clanker-theme-*.vsix; do
             npx --yes ovsx publish "$f" --skip-duplicate
           done
 
       - name: Publish to the VS Code Marketplace
         if: github.ref_type == 'tag'
         run: |
+          version=$(node -p "require('./extensions/chat/package.json').version")
           for f in \
-            "$RUNNER_TEMP"/clanker-publish/out/ai-chat-panel-*.vsix \
+            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}.vsix" \
+            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-linux-x64.vsix" \
+            "$RUNNER_TEMP/clanker-publish/out/ai-chat-panel-${version}-win32-x64.vsix" \
             "$RUNNER_TEMP"/clanker-publish-marketplace/out/clanker-usage-statusbar-*.vsix \
             "$RUNNER_TEMP"/clanker-publish/out/clanker-theme-*.vsix; do
             npx --yes @vscode/vsce publish --oidc --packagePath "$f" --skip-duplicate

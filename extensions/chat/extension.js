@@ -656,6 +656,8 @@ const probeLoopbackLive = lazyFn(getLivePreviewMod, 'probeLoopbackLive');
 const createLivePreviewWatch = lazyFn(getLivePreviewMod, 'createLivePreviewWatch');
 const getStageManagerMod = lazyMod(() => require('./lib/stage-manager.js'));
 const createStageManager = lazyFn(getStageManagerMod, 'createStageManager');
+const getVendorAssetCacheMod = lazyMod(() => require('./lib/vendor-asset-cache.js'));
+const createVendorAssetCache = lazyFn(getVendorAssetCacheMod, 'createVendorAssetCache');
 const getCadLivePreviewMod = lazyMod(() => require('./lib/cad-live-preview.js'));
 const createCadLiveTracker = lazyFn(getCadLivePreviewMod, 'createCadLiveTracker');
 const detectCadActivityStart = lazyFn(getCadLivePreviewMod, 'detectCadActivityStart');
@@ -4310,6 +4312,7 @@ class ChatWindowHost {
     this._baseResourceRoots = [
       vscode.Uri.joinPath(extensionUri, 'media'),
       vscode.Uri.file(deps.sessionDir),
+      ...(deps.vendorAssetCache?.cacheRootDir ? [vscode.Uri.file(deps.vendorAssetCache.cacheRootDir)] : []),
       ...(webviewBundle && !webviewBundle.packaged ? [vscode.Uri.file(webviewBundle.dir)] : []),
     ];
     panel.webview.options = {
@@ -4381,6 +4384,7 @@ class ChatWindowHost {
   receive(message) {
     const type = typeof message?.type === 'string' ? message.type : '(no type)';
     if (this.handleLogMessage(message) || this.handleFeedbackMessage(message)) return;
+    if (this.deps.vendorAssetCache?.handleWebviewMessage?.(message, { webview: this.panel.webview, vscodeApi: vscode })) return;
     if (!QUIET_MESSAGES.has(type)) log.debug('message', `← ${type}${message?.chatId ? ` (chat ${String(message.chatId).slice(0, 8)})` : ''}`);
     let pending;
     try { pending = this.handleMessage(message); }
@@ -10823,6 +10827,7 @@ class ChatWindowManager {
       localResourceRoots: [
         vscode.Uri.joinPath(this.extensionUri, 'media'),
         vscode.Uri.file(this.deps.sessionDir),
+        ...(this.deps.vendorAssetCache?.cacheRootDir ? [vscode.Uri.file(this.deps.vendorAssetCache.cacheRootDir)] : []),
         ...(webviewBundle && !webviewBundle.packaged ? [vscode.Uri.file(webviewBundle.dir)] : []),
       ],
     };
@@ -13025,8 +13030,10 @@ function activate(context) {
       return null;
     }
   };
+  const vendorAssetCache = createVendorAssetCache({ extensionRoot: context.extensionUri.fsPath, globalStorageDir: context.globalStorageUri.fsPath, logger: log });
   const stageManager = createStageManager(vscode, {
     extensionUri: context.extensionUri,
+    vendorAssetCache,
     getCadSettings: () => ({
       upAxis: cadUpAxis(),
       autoOrient: cadAutoOrient(),
@@ -13112,7 +13119,7 @@ function activate(context) {
   const postTurnStore = postTurnChecks.createPostTurnStore(path.join(SESSION_DIR, 'post-turn-checks.json'));
   const activeEditorTracker = createActiveEditorTracker(vscode.window);
   chatWindowManager = new ChatWindowManager(context.extensionUri, {
-    sessionManager, chatStore, projects, postTurnStore, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => syncActivityIndicators(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager,
+    sessionManager, chatStore, projects, postTurnStore, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, vendorAssetCache, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => syncActivityIndicators(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager,
     authGate, checkOnline,
     // Which scheduling mode (usage reset, timer, calendar) the clock starts with: the one used last, kept for good.
     getScheduleMode: () => context.globalState.get('scheduleMode', 'reset'),

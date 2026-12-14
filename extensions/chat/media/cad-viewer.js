@@ -80,7 +80,8 @@
   let activeKeyboardViewport = null;
   const assetRoot = new URL('.', document.currentScript?.src || document.baseURI);
   let importWorkerUrl;
-  let occtWasmBytes;
+  let occtWasmAsset;
+  let vendorAssetReqSeq = 0;
 
   function el(tag, cls, text) {
     const node = document.createElement(tag);
@@ -113,21 +114,47 @@
     return PAINT_SWATCHES.find((s) => s.hex === lo)?.name || lo || 'paint';
   }
 
+  function ensureOcctWasmUri() {
+    const fallbackUrl = window.__CLANKER_OCCT_WASM__ || new URL('vendor/occt/occt-import-js.wasm', assetRoot).href;
+    if (typeof window.acquireVsCodeApi !== 'function') return Promise.resolve(fallbackUrl);
+    let api;
+    try { api = window.acquireVsCodeApi(); } catch { return Promise.resolve(fallbackUrl); }
+    if (!api || typeof api.postMessage !== 'function') return Promise.resolve(fallbackUrl);
+    const requestId = `occt-${Date.now()}-${++vendorAssetReqSeq}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        window.removeEventListener('message', onMessage);
+        reject(new Error('Timed out waiting for STEP/IGES CAD kernel download.'));
+      }, 90000);
+      function onMessage(event) {
+        const msg = event?.data;
+        if (!msg || msg.type !== 'vendorAssetReady' || msg.requestId !== requestId) return;
+        clearTimeout(timer);
+        window.removeEventListener('message', onMessage);
+        if (msg.ok && msg.uri) resolve(msg.uri);
+        else reject(new Error(msg.error || 'STEP/IGES CAD kernel unavailable.'));
+      }
+      window.addEventListener('message', onMessage);
+      api.postMessage({ type: 'ensureVendorAsset', requestId, asset: 'occt' });
+    });
+  }
+
   // Fetch the OCCT WASM binary on the main webview thread so VS Code's webview
   // resource loader intercepts it (blob: workers bypass the webview service worker).
   function loadOcctWasm() {
-    occtWasmBytes ||= fetch(new URL('vendor/occt/occt-import-js.wasm', assetRoot)).then(async (response) => {
+    occtWasmAsset ||= ensureOcctWasmUri().then(async (wasmUrl) => {
+      const response = await fetch(wasmUrl);
       if (!response.ok) throw new Error(`CAD kernel unavailable (${response.status})`);
       const bytes = new Uint8Array(await response.arrayBuffer());
       if (bytes.length < 4 || bytes[0] !== 0x00 || bytes[1] !== 0x61 || bytes[2] !== 0x73 || bytes[3] !== 0x6d) {
         throw new Error('CAD kernel returned invalid WebAssembly data.');
       }
-      return bytes;
+      return { wasmUrl, wasmBinary: bytes };
     }).catch((error) => {
-      occtWasmBytes = null;
+      occtWasmAsset = null;
       throw error;
     });
-    return occtWasmBytes;
+    return occtWasmAsset;
   }
 
   async function importScene(body, name, formatOverride) {
@@ -143,13 +170,14 @@
     });
     const ext = (formatOverride || name.split('.').at(-1) || '').replace(/^\./, '').toLowerCase();
     const needsOcct = /^(stp|step|igs|iges)$/.test(ext);
-    const [workerUrl, wasmBinary] = await Promise.all([importWorkerUrl, needsOcct ? loadOcctWasm() : null]);
+    const [workerUrl, occtAsset] = await Promise.all([importWorkerUrl, needsOcct ? loadOcctWasm() : null]);
     const worker = new Worker(workerUrl, { type: 'module' });
     try {
       return await new Promise((resolve, reject) => {
         worker.onmessage = ({ data }) => data.error ? reject(new Error(data.error)) : resolve(data.scene);
         worker.onerror = event => reject(new Error(event.message || 'Could not start CAD import'));
-        const wasmUrl = new URL('vendor/occt/occt-import-js.wasm', assetRoot).href;
+        const wasmUrl = occtAsset?.wasmUrl || new URL('vendor/occt/occt-import-js.wasm', assetRoot).href;
+        const wasmBinary = occtAsset?.wasmBinary || null;
         worker.postMessage({ body, name, formatOverride, wasmUrl, wasmBinary }, [body]);
       });
     } finally { worker.terminate(); }
