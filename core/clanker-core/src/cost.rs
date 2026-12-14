@@ -201,7 +201,11 @@ pub struct AgyRiser {
 }
 
 impl AgyRiser {
-    pub fn next(&mut self, usage: Option<&Value>, scalar_tokens: Option<f64>) -> Option<UsageInput> {
+    pub fn next(
+        &mut self,
+        usage: Option<&Value>,
+        scalar_tokens: Option<f64>,
+    ) -> Option<UsageInput> {
         let parsed = parse_usage_input(usage, scalar_tokens)?;
         match parsed {
             UsageInput::Structured(cur) => {
@@ -571,10 +575,7 @@ pub fn parse_iso_timestamp_ms(s: &str) -> Option<i64> {
     ms += (hh * 3600 + mm * 60 + ss) * 1000;
     let tail = rest.get(8..).unwrap_or("");
     let (frac_part, tz_part) = if let Some(after_dot) = tail.strip_prefix('.') {
-        let digits = after_dot
-            .bytes()
-            .take_while(u8::is_ascii_digit)
-            .count();
+        let digits = after_dot.bytes().take_while(u8::is_ascii_digit).count();
         (&after_dot[..digits], &after_dot[digits..])
     } else {
         ("", tail)
@@ -594,10 +595,7 @@ pub fn parse_iso_timestamp_ms(s: &str) -> Option<i64> {
             b'-' => -1,
             _ => return None,
         };
-        let tz_digits: String = tz_part[1..]
-            .chars()
-            .filter(char::is_ascii_digit)
-            .collect();
+        let tz_digits: String = tz_part[1..].chars().filter(char::is_ascii_digit).collect();
         if tz_digits.len() >= 4 {
             let tzh: i64 = tz_digits[0..2].parse().ok()?;
             let tzm: i64 = tz_digits[2..4].parse().ok()?;
@@ -672,7 +670,10 @@ pub fn cost_of(price: &ModelPrice, usage: &UsageInput, now_ms: i64) -> Option<f6
             let fresh_input = (t * 0.04).round();
             let output = t - cached_input - fresh_input;
             let eff_cached = cached_rate.unwrap_or(input_rate);
-            Some((fresh_input * input_rate + cached_input * eff_cached + output * output_rate) / PER_MILLION)
+            Some(
+                (fresh_input * input_rate + cached_input * eff_cached + output * output_rate)
+                    / PER_MILLION,
+            )
         }
         UsageInput::Structured(s) => {
             if let Some(lc) = &price.long_context {
@@ -712,7 +713,10 @@ pub fn compute_cache_savings(price: Option<&ModelPrice>, cache_read: f64) -> f64
         return 0.0;
     }
     let full_rate = pos_num(p.input);
-    let cached_rate = p.cached_input.filter(|r| r.is_finite()).unwrap_or(full_rate);
+    let cached_rate = p
+        .cached_input
+        .filter(|r| r.is_finite())
+        .unwrap_or(full_rate);
     if full_rate <= cached_rate {
         return 0.0;
     }
@@ -760,7 +764,10 @@ mod tests {
         assert_eq!(normalize_model("Claude Opus 5.5 High"), "claude-opus-5-5");
         assert_eq!(normalize_model("gemini-3.8-flash-high"), "gemini-3.8-flash");
         assert_eq!(normalize_model("gpt-reserve"), "gpt-6.1-sol");
-        assert_eq!(normalize_model("claude-sonnet-5-5-20261115"), "claude-sonnet-5-5");
+        assert_eq!(
+            normalize_model("claude-sonnet-5-5-20261115"),
+            "claude-sonnet-5-5"
+        );
     }
 
     #[test]
@@ -796,15 +803,30 @@ mod tests {
     #[test]
     fn agy_riser_computes_per_turn_deltas_and_resets_on_drop() {
         let mut riser = AgyRiser::default();
-        let t1 = riser.next(Some(&json!({ "fresh": 100, "cachedInput": 500, "output": 20 })), None).unwrap();
+        let t1 = riser
+            .next(
+                Some(&json!({ "fresh": 100, "cachedInput": 500, "output": 20 })),
+                None,
+            )
+            .unwrap();
         assert_eq!(extract_tokens(Some(&t1)).input, 100.0);
-        let t2 = riser.next(Some(&json!({ "fresh": 150, "cachedInput": 900, "output": 45 })), None).unwrap();
+        let t2 = riser
+            .next(
+                Some(&json!({ "fresh": 150, "cachedInput": 900, "output": 45 })),
+                None,
+            )
+            .unwrap();
         let c2 = extract_tokens(Some(&t2));
         assert_eq!(c2.input, 50.0);
         assert_eq!(c2.cache_read, 400.0);
         assert_eq!(c2.output, 25.0);
         // Drop resets to full value
-        let t3 = riser.next(Some(&json!({ "fresh": 40, "cachedInput": 100, "output": 10 })), None).unwrap();
+        let t3 = riser
+            .next(
+                Some(&json!({ "fresh": 40, "cachedInput": 100, "output": 10 })),
+                None,
+            )
+            .unwrap();
         assert_eq!(extract_tokens(Some(&t3)).input, 40.0);
     }
 }

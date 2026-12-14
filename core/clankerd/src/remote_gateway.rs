@@ -317,7 +317,7 @@ async fn handle_connection(
         }
         Err(e) => return Err(e),
     };
-    let mut parts = req_line.trim().split_whitespace();
+    let mut parts = req_line.split_whitespace();
     let method = parts.next().unwrap_or("");
     let target = parts.next().unwrap_or("/");
 
@@ -376,7 +376,10 @@ async fn handle_connection(
     // only on `/api/events` because browser `EventSource` cannot set custom Authorization headers).
     let supplied_token = auth_header
         .as_deref()
-        .and_then(|h| h.strip_prefix("Bearer ").or_else(|| h.strip_prefix("bearer ")))
+        .and_then(|h| {
+            h.strip_prefix("Bearer ")
+                .or_else(|| h.strip_prefix("bearer "))
+        })
         .map(str::trim)
         .or_else(|| {
             if path == "/api/events" {
@@ -443,13 +446,25 @@ async fn handle_connection(
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             store.list(&params)
         };
-        return write_json(&mut stream, 200, "OK", &serde_json::to_value(res).unwrap_or_else(|_| json!({}))).await;
+        return write_json(
+            &mut stream,
+            200,
+            "OK",
+            &serde_json::to_value(res).unwrap_or_else(|_| json!({})),
+        )
+        .await;
     }
 
     if let Some(raw_id) = path.strip_prefix("/api/chats/") {
         let chat_id = percent_decode(raw_id, false);
         if !is_valid_chat_id(&chat_id) {
-            return write_json(&mut stream, 400, "Bad Request", &json!({ "error": "invalid chat id" })).await;
+            return write_json(
+                &mut stream,
+                400,
+                "Bad Request",
+                &json!({ "error": "invalid chat id" }),
+            )
+            .await;
         }
         let loaded = {
             let store = shared
@@ -465,13 +480,35 @@ async fn handle_connection(
                     .and_then(serde_json::Value::as_str)
                     .is_some_and(|pid| cfg.private_project_ids.contains(pid));
                 if is_private {
-                    write_json(&mut stream, 404, "Not Found", &json!({ "error": "not found" })).await
+                    write_json(
+                        &mut stream,
+                        404,
+                        "Not Found",
+                        &json!({ "error": "not found" }),
+                    )
+                    .await
                 } else {
                     write_json(&mut stream, 200, "OK", &chat).await
                 }
             }
-            Ok(None) => write_json(&mut stream, 404, "Not Found", &json!({ "error": "not found" })).await,
-            Err(_) => write_json(&mut stream, 500, "Internal Server Error", &json!({ "error": "load failed" })).await,
+            Ok(None) => {
+                write_json(
+                    &mut stream,
+                    404,
+                    "Not Found",
+                    &json!({ "error": "not found" }),
+                )
+                .await
+            }
+            Err(_) => {
+                write_json(
+                    &mut stream,
+                    500,
+                    "Internal Server Error",
+                    &json!({ "error": "load failed" }),
+                )
+                .await
+            }
         };
     }
 
@@ -514,7 +551,13 @@ async fn handle_connection(
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             idx.search(&params)
         };
-        return write_json(&mut stream, 200, "OK", &serde_json::to_value(res).unwrap_or_else(|_| json!({}))).await;
+        return write_json(
+            &mut stream,
+            200,
+            "OK",
+            &serde_json::to_value(res).unwrap_or_else(|_| json!({})),
+        )
+        .await;
     }
 
     if path == "/api/usage" {
@@ -542,5 +585,11 @@ async fn handle_connection(
         return write_json(&mut stream, 200, "OK", &body).await;
     }
 
-    write_json(&mut stream, 404, "Not Found", &json!({ "error": "not found" })).await
+    write_json(
+        &mut stream,
+        404,
+        "Not Found",
+        &json!({ "error": "not found" }),
+    )
+    .await
 }

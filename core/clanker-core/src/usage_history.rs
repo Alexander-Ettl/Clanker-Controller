@@ -14,8 +14,9 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::cost::{
-    civil_from_days, compute_cache_savings, extract_tokens, normalize_model, parse_iso_timestamp_ms,
-    parse_usage_input, pos_num, price_for, turn_cost, AgyRiser, CLI_FIGURE_FACTOR, PRICES_VERIFIED,
+    civil_from_days, compute_cache_savings, extract_tokens, normalize_model,
+    parse_iso_timestamp_ms, parse_usage_input, pos_num, price_for, turn_cost, AgyRiser,
+    CLI_FIGURE_FACTOR, PRICES_VERIFIED,
 };
 use crate::search::is_chat_snapshot_file;
 
@@ -90,7 +91,10 @@ fn nice_model_label(raw: &str, provider: &str) -> String {
             provider_label(provider)
         };
     }
-    let s = if let Some(prefix) = trimmed.get(..7).filter(|p| p.eq_ignore_ascii_case("gemini:")) {
+    let s = if let Some(prefix) = trimmed
+        .get(..7)
+        .filter(|p| p.eq_ignore_ascii_case("gemini:"))
+    {
         let _ = prefix;
         &trimmed[7..]
     } else {
@@ -164,7 +168,8 @@ fn nice_model_label(raw: &str, provider: &str) -> String {
     let out_bytes = out.as_bytes();
     while i < out_bytes.len() {
         if i + 3 <= out_bytes.len() && &out_bytes[i..i + 3] == b"Gpt" {
-            let left_ok = i == 0 || !(out_bytes[i - 1].is_ascii_alphanumeric() || out_bytes[i - 1] == b'_');
+            let left_ok =
+                i == 0 || !(out_bytes[i - 1].is_ascii_alphanumeric() || out_bytes[i - 1] == b'_');
             let right_ok = i + 3 == out_bytes.len()
                 || !(out_bytes[i + 3].is_ascii_alphanumeric() || out_bytes[i + 3] == b'_');
             if left_ok && right_ok {
@@ -185,11 +190,7 @@ fn path_basename(p: &str) -> String {
     if trimmed.is_empty() {
         return String::new();
     }
-    trimmed
-        .rsplit(['/', '\\'])
-        .next()
-        .unwrap_or("")
-        .to_owned()
+    trimmed.rsplit(['/', '\\']).next().unwrap_or("").to_owned()
 }
 
 fn build_project_map(projects: &[ProjectRef]) -> HashMap<String, String> {
@@ -312,8 +313,14 @@ pub fn extract_chat_records(
     };
     let (comp_id, comp_label) = resolve_component(chat);
     let (proj_id, proj_label) = resolve_project(chat, project_map);
-    let chat_id = chat.get("id").and_then(Value::as_str).map(ToOwned::to_owned);
-    let chat_agent = chat.get("agent").and_then(Value::as_str).unwrap_or("claude");
+    let chat_id = chat
+        .get("id")
+        .and_then(Value::as_str)
+        .map(ToOwned::to_owned);
+    let chat_agent = chat
+        .get("agent")
+        .and_then(Value::as_str)
+        .unwrap_or("claude");
     let chat_updated = chat.get("updatedAt").and_then(Value::as_str);
     let chat_created = chat.get("createdAt").and_then(Value::as_str);
     let chat_model = chat.get("modelId").and_then(Value::as_str).unwrap_or("");
@@ -372,7 +379,9 @@ pub fn extract_chat_records(
         let tok;
         let mut usd: Option<f64> = None;
 
-        if provider == "gemini" && (entry_usage.is_some() || pos_num(scalar_tokens.unwrap_or(0.0)) > 0.0) {
+        if provider == "gemini"
+            && (entry_usage.is_some() || pos_num(scalar_tokens.unwrap_or(0.0)) > 0.0)
+        {
             let Some(rise) = agy_rise.next(entry_usage, scalar_tokens) else {
                 continue;
             };
@@ -385,7 +394,9 @@ pub fn extract_chat_records(
                 .and_then(|c| c.get("usd"))
                 .and_then(Value::as_f64)
                 .filter(|v| v.is_finite() && *v > 0.0);
-            let saved_source = api_cost.and_then(|c| c.get("source")).and_then(Value::as_str);
+            let saved_source = api_cost
+                .and_then(|c| c.get("source"))
+                .and_then(Value::as_str);
             let entry_cost_usd = entry
                 .get("costUsd")
                 .and_then(Value::as_f64)
@@ -748,18 +759,15 @@ pub fn summarize_records(
         } else {
             r.project_id.as_str()
         };
-        let p_label = project_map
-            .get(p_id)
-            .cloned()
-            .unwrap_or_else(|| {
-                if !r.project_label.is_empty() {
-                    r.project_label.clone()
-                } else if p_id == "unassigned" {
-                    "Unassigned".into()
-                } else {
-                    p_id.to_owned()
-                }
-            });
+        let p_label = project_map.get(p_id).cloned().unwrap_or_else(|| {
+            if !r.project_label.is_empty() {
+                r.project_label.clone()
+            } else if p_id == "unassigned" {
+                "Unassigned".into()
+            } else {
+                p_id.to_owned()
+            }
+        });
         let proj = proj_agg_map
             .entry(p_id.to_owned())
             .or_insert_with(|| ProjAgg {
@@ -892,21 +900,24 @@ pub fn summarize_records(
         .collect();
 
     let grand_total = tot_total.max(1.0);
-    let mut proj_list: Vec<ProjAgg> = proj_agg_map.values().map(|p| ProjAgg {
-        id: p.id.clone(),
-        label: p.label.clone(),
-        input: p.input,
-        output: p.output,
-        cache_read: p.cache_read,
-        cache_write: p.cache_write,
-        cache: p.cache,
-        total: p.total,
-        usd: p.usd,
-        turns: p.turns,
-        chats: p.chats.clone(),
-        by_provider: p.by_provider.clone(),
-        last_at: p.last_at,
-    }).collect();
+    let mut proj_list: Vec<ProjAgg> = proj_agg_map
+        .values()
+        .map(|p| ProjAgg {
+            id: p.id.clone(),
+            label: p.label.clone(),
+            input: p.input,
+            output: p.output,
+            cache_read: p.cache_read,
+            cache_write: p.cache_write,
+            cache: p.cache,
+            total: p.total,
+            usd: p.usd,
+            turns: p.turns,
+            chats: p.chats.clone(),
+            by_provider: p.by_provider.clone(),
+            last_at: p.last_at,
+        })
+        .collect();
     proj_list.sort_by(|a, b| {
         b.total
             .total_cmp(&a.total)
@@ -1076,7 +1087,11 @@ impl DaemonUsageCache {
                 .map(|d| d.as_millis() as i64)
                 .unwrap_or(0)
         });
-        let price_stamp = format!("{}:{}", params.live_at.unwrap_or(0), params.live_prices.len());
+        let price_stamp = format!(
+            "{}:{}",
+            params.live_at.unwrap_or(0),
+            params.live_prices.len()
+        );
         if price_stamp != self.last_price_stamp {
             self.files.clear();
             self.last_price_stamp = price_stamp;
@@ -1134,12 +1149,8 @@ impl DaemonUsageCache {
                         if !val.get("messages").is_some_and(Value::is_array) {
                             continue;
                         }
-                        let recs = extract_chat_records(
-                            &val,
-                            &params.live_prices,
-                            now_ms,
-                            &project_map,
-                        );
+                        let recs =
+                            extract_chat_records(&val, &params.live_prices, now_ms, &project_map);
                         all_records.extend(recs.iter().cloned());
                         self.files.insert(path, (stamp, recs));
                     }
@@ -1211,7 +1222,10 @@ mod tests {
     #[test]
     fn non_ascii_model_ids_do_not_panic_or_corrupt_utf8() {
         // Matches JS `/\b([a-z])/g` (ASCII word boundaries) without panicking or corrupting UTF-8.
-        assert_eq!(nice_model_label("claude-modèle-4-5", "claude"), "Claude ModèLe 4.5");
+        assert_eq!(
+            nice_model_label("claude-modèle-4-5", "claude"),
+            "Claude ModèLe 4.5"
+        );
         assert_eq!(nice_model_label("über-4-5", "custom"), "üBer 4.5");
         assert_eq!(nice_model_label("🤖-model", "custom"), "🤖 Model");
         assert_eq!(normalize_model("claude-modèle-4.5"), "claude-modèle-4-5");

@@ -8,9 +8,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use clanker_client::{ClankerdClient, ClientError, ReadyLine};
 use clanker_protocol::{
     ChatDeleteParams, ChatLoadParams, ChatSaveParams, ChatsListParams, CostBatchItem,
-    CostBatchParams, GatewayStartParams, ProjectRef, SchedulerEvaluateParams,
-    SchedulerListParams, SchedulerRemoveParams, SchedulerUpsertParams, SearchChatInput,
-    SearchMessageInput, SearchMessagesParams, ServiceCapabilities, UsageSummarizeParams,
+    CostBatchParams, GatewayStartParams, ProjectRef, SchedulerEvaluateParams, SchedulerListParams,
+    SchedulerRemoveParams, SchedulerUpsertParams, SearchChatInput, SearchMessageInput,
+    SearchMessagesParams, ServiceCapabilities, UsageSummarizeParams,
 };
 use clankerd::auth::Token;
 use clankerd::config::Config;
@@ -206,7 +206,10 @@ fn daemon_service_rpcs_work_end_to_end_and_reject_unknown_cleanly() {
     assert_eq!(loaded.chat.unwrap()["title"], "Secret Project Chat");
 
     // 7. Tier 2: Durable Scheduler RPCs (upsert, list, evaluate, remove)
-    let sched_file = base.join("scheduler-queue.json").to_string_lossy().into_owned();
+    let sched_file = base
+        .join("scheduler-queue.json")
+        .to_string_lossy()
+        .into_owned();
     let upserted = client
         .scheduler_upsert(&SchedulerUpsertParams {
             file: sched_file.clone(),
@@ -238,7 +241,9 @@ fn daemon_service_rpcs_work_end_to_end_and_reject_unknown_cleanly() {
     assert_eq!(upserted_priv.total, 2);
     assert_eq!(
         client
-            .scheduler_list(&SchedulerListParams { file: sched_file.clone() })
+            .scheduler_list(&SchedulerListParams {
+                file: sched_file.clone()
+            })
             .expect("scheduler_list")
             .tasks
             .len(),
@@ -301,7 +306,10 @@ fn daemon_service_rpcs_work_end_to_end_and_reject_unknown_cleanly() {
             .nth(1)
             .and_then(|c| c.parse::<u16>().ok())
             .unwrap_or(0);
-        let body = resp.split_once("\r\n\r\n").map(|(_, b)| b.to_owned()).unwrap_or_default();
+        let body = resp
+            .split_once("\r\n\r\n")
+            .map(|(_, b)| b.to_owned())
+            .unwrap_or_default();
         (status, body)
     };
 
@@ -324,7 +332,10 @@ fn daemon_service_rpcs_work_end_to_end_and_reject_unknown_cleanly() {
     let (st_chats, body_chats) = http_get("/api/chats", Some(&gw_token));
     assert_eq!(st_chats, 200);
     assert!(body_chats.contains("chat-one"));
-    assert!(!body_chats.contains("chat-private"), "private project must be isolated");
+    assert!(
+        !body_chats.contains("chat-private"),
+        "private project must be isolated"
+    );
 
     let (st_priv, _) = http_get("/api/chats/chat-private", Some(&gw_token));
     assert_eq!(st_priv, 404, "direct fetch of private chat must return 404");
@@ -345,17 +356,24 @@ fn daemon_service_rpcs_work_end_to_end_and_reject_unknown_cleanly() {
     assert!(client.gateway_status().expect("gateway_status").running);
     assert!(!client.gateway_stop().expect("gateway_stop").running);
 
-    assert!(client
-        .scheduler_remove(&SchedulerRemoveParams { file: sched_file, id: "sched-1".into() })
-        .expect("scheduler_remove")
-        .removed);
-    assert!(client
-        .chats_delete(&ChatDeleteParams {
-            session_dir: sessions.to_string_lossy().into_owned(),
-            chat_id: "chat-private".into(),
-        })
-        .expect("chats_delete")
-        .deleted);
+    assert!(
+        client
+            .scheduler_remove(&SchedulerRemoveParams {
+                file: sched_file,
+                id: "sched-1".into()
+            })
+            .expect("scheduler_remove")
+            .removed
+    );
+    assert!(
+        client
+            .chats_delete(&ChatDeleteParams {
+                session_dir: sessions.to_string_lossy().into_owned(),
+                chat_id: "chat-private".into(),
+            })
+            .expect("chats_delete")
+            .deleted
+    );
 
     // 9. Unknown clanker/* method returns METHOD_NOT_IMPLEMENTED without closing the connection.
     let err = client

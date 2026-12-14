@@ -169,15 +169,13 @@ fn send_err(reply_to: &SyncSender<Vec<u8>>, id: String, error: RpcError) -> bool
 }
 
 fn ok_json<T: serde::Serialize>(id: &str, payload: &T) -> Envelope {
-    Envelope::ok_res(id, serde_json::to_value(payload).unwrap_or_else(|_| json!({})))
+    Envelope::ok_res(
+        id,
+        serde_json::to_value(payload).unwrap_or_else(|_| json!({})),
+    )
 }
 
-fn execute_service_job(
-    state: &SharedServices,
-    id: &str,
-    method: &str,
-    params: Value,
-) -> Envelope {
+fn execute_service_job(state: &SharedServices, id: &str, method: &str, params: Value) -> Envelope {
     match method {
         METHOD_SERVICE_PING => {
             let payload = ServicePingResult {
@@ -264,7 +262,10 @@ fn execute_service_job(
                 Err(err) => {
                     return Envelope::err_res(
                         id,
-                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid chats.list params: {err}")),
+                        RpcError::new(
+                            ERR_INVALID_PARAMS,
+                            format!("invalid chats.list params: {err}"),
+                        ),
                     );
                 }
             };
@@ -282,7 +283,10 @@ fn execute_service_job(
                 Err(err) => {
                     return Envelope::err_res(
                         id,
-                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid chats.load params: {err}")),
+                        RpcError::new(
+                            ERR_INVALID_PARAMS,
+                            format!("invalid chats.load params: {err}"),
+                        ),
                     );
                 }
             };
@@ -302,7 +306,10 @@ fn execute_service_job(
                 Err(err) => {
                     return Envelope::err_res(
                         id,
-                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid chats.save params: {err}")),
+                        RpcError::new(
+                            ERR_INVALID_PARAMS,
+                            format!("invalid chats.save params: {err}"),
+                        ),
                     );
                 }
             };
@@ -312,7 +319,13 @@ fn execute_service_job(
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             match store.save(&parsed.session_dir, &parsed.chat) {
-                Ok(summary) => ok_json(id, &ChatSaveResult { saved: true, summary }),
+                Ok(summary) => ok_json(
+                    id,
+                    &ChatSaveResult {
+                        saved: true,
+                        summary,
+                    },
+                ),
                 Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err.to_string())),
             }
         }
@@ -322,7 +335,10 @@ fn execute_service_job(
                 Err(err) => {
                     return Envelope::err_res(
                         id,
-                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid chats.delete params: {err}")),
+                        RpcError::new(
+                            ERR_INVALID_PARAMS,
+                            format!("invalid chats.delete params: {err}"),
+                        ),
                     );
                 }
             };
@@ -342,7 +358,10 @@ fn execute_service_job(
                 Err(err) => {
                     return Envelope::err_res(
                         id,
-                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid scheduler.list params: {err}")),
+                        RpcError::new(
+                            ERR_INVALID_PARAMS,
+                            format!("invalid scheduler.list params: {err}"),
+                        ),
                     );
                 }
             };
@@ -357,7 +376,10 @@ fn execute_service_job(
                 Err(err) => {
                     return Envelope::err_res(
                         id,
-                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid scheduler.upsert params: {err}")),
+                        RpcError::new(
+                            ERR_INVALID_PARAMS,
+                            format!("invalid scheduler.upsert params: {err}"),
+                        ),
                     );
                 }
             };
@@ -372,7 +394,10 @@ fn execute_service_job(
                 Err(err) => {
                     return Envelope::err_res(
                         id,
-                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid scheduler.remove params: {err}")),
+                        RpcError::new(
+                            ERR_INVALID_PARAMS,
+                            format!("invalid scheduler.remove params: {err}"),
+                        ),
                     );
                 }
             };
@@ -387,7 +412,10 @@ fn execute_service_job(
                 Err(err) => {
                     return Envelope::err_res(
                         id,
-                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid scheduler.evaluate params: {err}")),
+                        RpcError::new(
+                            ERR_INVALID_PARAMS,
+                            format!("invalid scheduler.evaluate params: {err}"),
+                        ),
                     );
                 }
             };
@@ -402,7 +430,10 @@ fn execute_service_job(
                 Err(err) => {
                     return Envelope::err_res(
                         id,
-                        RpcError::new(ERR_INVALID_PARAMS, format!("invalid gateway.start params: {err}")),
+                        RpcError::new(
+                            ERR_INVALID_PARAMS,
+                            format!("invalid gateway.start params: {err}"),
+                        ),
                     );
                 }
             };

@@ -6,9 +6,7 @@
 //! Everything else is answered with an error `res` without touching the
 //! multiplexer, and the connection stays open.
 
-use clanker_protocol::{
-    is_service_rpc_method, Envelope, FramingError, RpcError, PROTOCOL_VERSION,
-};
+use clanker_protocol::{is_service_rpc_method, Envelope, FramingError, RpcError, PROTOCOL_VERSION};
 use serde_json::Value;
 
 use crate::INTERNAL_ID_PREFIX;

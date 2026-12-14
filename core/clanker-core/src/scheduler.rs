@@ -67,7 +67,9 @@ pub fn upsert_task(file: &Path, task: Value) -> io::Result<SchedulerUpsertResult
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "task must have non-empty `id`"))?
+        .ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidInput, "task must have non-empty `id`")
+        })?
         .to_owned();
     let mut tasks = load_tasks(file)?;
     if let Some(existing) = tasks
@@ -117,7 +119,11 @@ pub fn is_task_due(
     if task.get("status").and_then(Value::as_str) != Some("pending") {
         return false;
     }
-    if task.get("editing").and_then(Value::as_bool).unwrap_or(false) {
+    if task
+        .get("editing")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
         return false;
     }
     if let Some(retry_after) = task
@@ -188,7 +194,9 @@ pub fn next_recurrence(task: &Value, now: i64) -> Option<(i64, u64)> {
     }
     let mut next_ms = base_ms.saturating_add(step_ms);
     if next_ms <= now {
-        let skipped = (now.saturating_sub(base_ms) / step_ms).max(0).saturating_add(1);
+        let skipped = (now.saturating_sub(base_ms) / step_ms)
+            .max(0)
+            .saturating_add(1);
         next_ms = base_ms.saturating_add(skipped.saturating_mul(step_ms));
     }
     if let Some(exp_ms) = rec
@@ -356,13 +364,28 @@ mod tests {
             "status": "pending"
         });
 
-        let eval1 = evaluate_tasks(&[t_due.clone(), t_future.clone(), t_quota.clone(), t_backoff.clone()], now, &[], &[]);
+        let eval1 = evaluate_tasks(
+            &[
+                t_due.clone(),
+                t_future.clone(),
+                t_quota.clone(),
+                t_backoff.clone(),
+            ],
+            now,
+            &[],
+            &[],
+        );
         assert_eq!(eval1.due.len(), 1);
         assert_eq!(eval1.due[0]["id"], "t1");
         assert_eq!(eval1.waiting.len(), 3);
 
         // When gemini resets, t3 (fromLimit=true) becomes due and sorts ahead of t1!
-        let eval2 = evaluate_tasks(&[t_due.clone(), t_future, t_quota, t_backoff], now, &["gemini".into()], &[]);
+        let eval2 = evaluate_tasks(
+            &[t_due.clone(), t_future, t_quota, t_backoff],
+            now,
+            &["gemini".into()],
+            &[],
+        );
         assert_eq!(eval2.due.len(), 2);
         assert_eq!(eval2.due[0]["id"], "t3");
         assert_eq!(eval2.due[1]["id"], "t1");

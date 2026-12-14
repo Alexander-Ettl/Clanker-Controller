@@ -219,7 +219,10 @@ pub fn extract_searchable_from_json(chat: &Value) -> Vec<SearchableMessage> {
         if text.trim().is_empty() {
             continue;
         }
-        let agent = m.get("agent").and_then(Value::as_str).map(ToOwned::to_owned);
+        let agent = m
+            .get("agent")
+            .and_then(Value::as_str)
+            .map(ToOwned::to_owned);
         out.push(SearchableMessage {
             role: role.to_owned(),
             agent,
@@ -357,7 +360,13 @@ impl DaemonSearchIndex {
         }
     }
 
-    fn upsert_doc(&mut self, file: PathBuf, stamp: String, chat_id: String, messages: Vec<SearchableMessage>) {
+    fn upsert_doc(
+        &mut self,
+        file: PathBuf,
+        stamp: String,
+        chat_id: String,
+        messages: Vec<SearchableMessage>,
+    ) {
         self.remove_doc(&file);
         let mut token_set = HashSet::new();
         for m in &messages {
@@ -558,7 +567,10 @@ pub fn is_chat_snapshot_file(path: &Path) -> bool {
 }
 
 /// Convenience helper for searching a list of chats in memory without touching disk.
-pub fn search_chats_in_memory(chats: &[SearchChatInput], query: &str) -> BTreeMap<String, SearchHit> {
+pub fn search_chats_in_memory(
+    chats: &[SearchChatInput],
+    query: &str,
+) -> BTreeMap<String, SearchHit> {
     let mut out = BTreeMap::new();
     for chat in chats {
         if let Some(hit) = match_messages(&chat.messages, query) {

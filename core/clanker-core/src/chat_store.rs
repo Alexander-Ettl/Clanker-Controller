@@ -263,16 +263,12 @@ impl DaemonChatStore {
                         .map(|d| d.as_millis() as i64)
                         .unwrap_or(0);
                     if let Some(summary) = summarize_chat_json(&val, fallback_ms) {
-                        self.cache
-                            .insert(path, CachedSummary { stamp, summary });
+                        self.cache.insert(path, CachedSummary { stamp, summary });
                     }
                 }
                 Err(_) => {
                     // Quarantine corrupt chat JSON so one truncated snapshot never breaks list().
-                    let stem = path
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("chat");
+                    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("chat");
                     let dest = dir.join(format!("{stem}.corrupt.{}.json", now_ms()));
                     if fs::rename(&path, &dest).is_ok() {
                         present.remove(&path);
