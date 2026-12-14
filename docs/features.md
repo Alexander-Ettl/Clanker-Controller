@@ -43,7 +43,8 @@ Every screenshot in this repository is the real chat renderer fed with fixture d
 | **Context control** | Shipped | Context meter, automatic compaction threshold (`aiChatPanel.autoCompactThresholdPercent`) and `/compact`. |
 | **Open-file suggestion** | Shipped | A dashed chip suggests attaching the file open in the editor. |
 | **Editor actions** | Shipped | **Add to Clanker Controller**, **Fix with Clanker Controller** (diagnostics), **Send to Clanker Controller** (terminal), **Review Diff**, and comments on selected diff lines. |
-| **Intelligent UI blocks** | Shipped | Models can answer with local, sandboxed `clanker-ui` blocks: `chart`, `plot`, `calc`, `metric`, `compare` and an offline `map`, all under a strict CSP. [Guide](intelligent-ui.md) |
+| **Intelligent UI blocks** | Shipped | Models can answer with local, sandboxed `clanker-ui` blocks: `chart`, `plot`, `calc`, `metric`, `compare` and an offline `map`, all under a strict CSP. Every agent learns about them through linked skills, a short hint in each new session and a prompt matcher. [Guide](intelligent-ui.md) |
+| **Agent capability map** | Shipped | The bundled `clanker-controller` skill is a one-page router to everything an agent can do here: visual blocks, preview renders (including `--mode cartoon`), file badges and the Stage, Secure Text Transfer (user side, never for secrets in chat), worktrees and routines, cross-vendor agents. Each new session gets a ~100-word index of it (`aiChatPanel.capabilitiesHint`), and the skill is linked into every installed agent CLI. [Guide](intelligent-ui.md#how-agents-learn-about-it) |
 | **Skills and knowledge** | Shipped | Pin skills next to the composer. **Settings → Knowledge** clones GitHub or GitHub Enterprise repos offline and gates their `skills/` folders behind a per-repo review. |
 | **Appearance** | Shipped | Liquid Glass chat in dark and light, reduced-effects mode, the Clanker Paper and Ink editor themes (separate extension), and a customizable sidebar. |
 
@@ -84,7 +85,7 @@ Every screenshot in this repository is the real chat renderer fed with fixture d
 | **What a turn changed** | Shipped | "N files changed +A −D" opens an editor diff against the pre-turn copy. |
 | **Local Git review** | Shipped | `/review` and per-hunk diff review. |
 | **Share redaction** | Shipped | Secrets and personal-data patterns are highlighted and scrubbed before any export. |
-| **Secure Text Transfer** | Shipped | **+ → Secure Text Transfer…** encrypts text to a recipient's `age` key and writes only ciphertext, outside chat history. |
+| **Secure Text Transfer** | Shipped | Encrypts text to a recipient's `age` public key and writes only ciphertext, outside chat history. Agents show it inline as a `secure` block (eye icon explains it), or use **+ → Secure Text Transfer…**. Built in: no `age` program needed to encrypt. |
 | **Chat recovery** | Shipped | Automatic backups, restore and **Settings → Developer → Reset & repair**. [Recovery](chat-recovery.md) |
 | **Workspace Trust** | Shipped (0.5.7) | The extension starts in an untrusted folder, so the chat opens on a fresh install. |
 

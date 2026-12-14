@@ -49,6 +49,14 @@ Clanker Controller validates the payload strictly, renders native Vanilla JS/SVG
 - **Shared cross-language conformance:** Rust tests execute directly against `extensions/chat/test/fixtures/clanker-ui/{valid,streaming,recovery,security,phase2}.json` alongside Node tests for byte-for-byte parity.
 - **Native GPUI rendering (`apps/desktop/src/ui.rs`):** Renders assistant `clanker-ui` blocks natively inside GPUI transcripts (Ink & Paper palette, live streaming badges, sparklines, comparison matrices, map coordinate summaries, and composer-prefill action buttons) with zero webview/React overhead.
 
+## How agents learn about it
+
+A block only appears when the agent decides to write one, so three things tell it the feature exists:
+
+1. **Skill links.** At every start the extension links the bundled skills (`clanker-ui-blocks`, `clanker-orchestrate`, …) into `~/.agents/skills` and the skills folder of each installed agent (Claude Code, Codex, Antigravity, Copilot, Grok) with `extensions/chat/lib/skills-link.js`. An existing skill is never replaced; a link left dangling by an older install is repaired. Turn off with `aiChatPanel.linkBundledSkills`. `node scripts/link-bundled-skills.mjs` does the same by hand.
+2. **Session hint.** The first prompt of every new agent session carries a capability index of about 100 words (`extensions/chat/lib/capabilities-hint.js`): visual `clanker-ui` blocks, preview renders, Secure Text Transfer, `clanker-ctl`, `clanker-agent`, and the path of the `clanker-controller` skill. A resumed session already knows. Turn off with `aiChatPanel.capabilitiesHint`.
+3. **Prompt matcher.** `extensions/chat/lib/ui-intent.js` still prefixes `use skill clanker-ui-blocks` when the prompt clearly asks for a visual. Besides chart, plot, map, KPI and calculator wording it now matches a two-way comparison that names what to compare (`Compare A and B on price and speed`, `Vergleiche A und B nach Preis`, `A vs B: features`) and a what-if with numbers (`How much would this cost per month at 10M tokens a day?`, `Wie viel kostet das pro Monat bei 10M Tokens am Tag?`). Code, git and file-path prompts stay excluded.
+
 ## Future (V1+)
 
 - **Optional local UI-intent decision pass:** Reuse `extensions/chat/lib/local-decision.js` to optionally suggest visual blocks when a prompt asks for data comparison, math plots, or calculations.

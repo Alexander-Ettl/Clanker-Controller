@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Clanker Controller: one chat for all your coding agents</title>
-<meta name="description" content="Claude Code, Codex, Antigravity and GitHub Copilot in one IDE chat. Pick a model per message and keep your flat-rate subscriptions.">
+<title>Clanker Controller: one chat for every coding agent</title>
+<meta name="description" content="Claude Code, Codex, Antigravity, GitHub Copilot, Grok and any ACP agent in one VS Code chat. Pick a model per message and keep your flat-rate subscriptions.">
 <meta name="color-scheme" content="light">
 <meta name="theme-color" content="#eeebe3">
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
@@ -12,7 +12,7 @@
 <link rel="preload" href="/fonts/display.woff2" as="font" type="font/woff2" crossorigin>
 <meta property="og:type" content="website">
 <meta property="og:title" content="Clanker Controller">
-<meta property="og:description" content="One chat for all your coding agents, built on flat-rate subscriptions.">
+<meta property="og:description" content="One chat for every coding agent, built on the CLIs and flat-rate plans you already have.">
 <meta property="og:url" content="https://clankercontroller.com/">
 <meta property="og:image" content="https://clankercontroller.com/og.png">
 <meta name="twitter:card" content="summary_large_image">
@@ -24,6 +24,7 @@
     <a class="brand" href="/"><img src="/logo-ink.svg" alt="" width="36" height="29">Clanker Controller</a>
     <nav class="nav mono" aria-label="Main">
       <a class="opt" href="#features">Features</a>
+      <a class="opt" href="#scheduler">Scheduler</a>
       <a class="opt" href="#cost">Cost</a>
       <a href="#install">Install</a>
       <a class="opt" href="/theme/">Theme</a>
@@ -34,10 +35,11 @@
 
 <main>
   <div class="wrap hero">
-    <h1>One chat for all your <mark>coding agents.</mark></h1>
+    <h1>One chat for every <mark>coding agent.</mark></h1>
     <div class="hero-body">
       <div>
-        <p class="lede">Clanker Controller puts Claude Code, Codex, Antigravity and GitHub Copilot in one IDE window. You pick a model per message. It drives the CLIs you already have, so your sign-ins and flat-rate plans stay as they are.</p>
+        <p class="lede">Clanker Controller is one chat for every coding agent, inside VS Code and Antigravity IDE. Claude Code, Codex, Antigravity (Gemini), GitHub Copilot, Grok and any ACP v1 agent share a single conversation. Pick a model per message, or let Auto routing choose from your live quota.</p>
+        <p class="lede sub">It drives the official CLIs you already have installed, so your sign-ins and subscription plans stay exactly as they are. No API key, and it never sits in your billing.</p>
         <div class="cta">
           <a class="btn primary" href="https://github.com/Alexander-Ettl/Clanker-Controller">
             <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.5 7.5 0 0 1 4 0c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg>
@@ -50,11 +52,13 @@
           <li style="--c: var(--codex)">Codex <span>OpenAI</span></li>
           <li style="--c: var(--agy)">Antigravity <span>Google</span></li>
           <li style="--c: var(--copilot)">GitHub Copilot <span>GitHub</span></li>
+          <li style="--c: var(--grok)">Grok <span>xAI</span></li>
+          <li style="--c: var(--accent)">Any ACP v1 agent <span>32 presets</span></li>
         </ul>
       </div>
       <figure>
-        <div class="frame"><img src="/img/hero-chat.png" width="2000" height="1760" alt="One chat where Claude Opus writes a fix, GPT-6.1-Sol reviews it and Gemini writes the changelog. The usage rings for all three sit on the right."></div>
-        <figcaption><b>Fig. 1</b>Claude writes the fix, Codex reviews it, Gemini writes the changelog. One thread, three models. The rings on the right show what is left in each plan.</figcaption>
+        <div class="frame"><img src="/img/hero-chat.png" width="1436" height="1430" alt="The Clanker Controller chat: step checklists for a running turn, four queued prompts under it, and the usage rings and project rail on the right."></div>
+        <figcaption><b>Fig. 1</b>A running turn with its steps, four queued prompts below it, and a usage ring per provider on the right. Demo data, rendered by the real chat.</figcaption>
       </figure>
     </div>
   </div>
@@ -65,67 +69,145 @@
       <div>
         <h2>Use every agent where you already work</h2>
         <div class="rows">
-          <div class="row"><h3>Every agent in one place</h3><p>One conversation can go from Claude to Codex to Gemini. Each agent gets a short briefing of what the others did, with a pointer to the full transcript.</p></div>
-          <div class="row"><h3>Usage you can read at a glance</h3><p>Each provider gets a ring with the percentage left in its 5-hour window and the time until it resets.</p></div>
-          <div class="row"><h3>Your setup stays yours</h3><p>Clanker uses your own CLI sign-ins and plans. It needs no API key for the coding agents and never bills you.</p></div>
-          <div class="row"><h3>And more</h3><p>Voice dictation with a personal dictionary, one project root per chat, loops for unattended review runs, and a Telegram link for checking in from your phone. It runs in VS Code and Antigravity IDE.</p></div>
+          <div class="row"><h3>One thread, five CLIs and more</h3><p>Switch model mid-chat and the next agent gets a condensed briefing that links to the full local transcript. Add OpenCode, Goose, Kimi Code, Cline, Cursor Agent, Kiro and 20+ more from 32 ACP registry presets.</p></div>
+          <div class="row"><h3>Never lose a night to a usage cap</h3><p>Live usage rings per provider. A prompt that hits a limit queues Continue for the exact reset, even with the editor closed. If a pool is spent, the card says when it returns.</p></div>
+          <div class="row"><h3>Queue, schedule, reorder</h3><p>Stack follow-ups behind a running turn, schedule one for a clock time, drag to reorder, add a Pause before barrier.</p></div>
+          <div class="row"><h3>Parallel work without collisions</h3><p>Each chat can get its own git worktree. Councils, swarms and multi-lane Markdown Routines fan work out across vendors, with quota-budget gates.</p></div>
+          <div class="row"><h3>Safe by default</h3><p>Ask, Auto or Full Access per chat. One-click Undo turn restores only what that turn changed. Per-project post-turn checks, redacted sharing and encrypted Secure Text Transfer.</p></div>
+          <div class="row"><h3>More than text</h3><p>PDF, Office, audio, video and tables open inline. 3D and CAD models open in a live viewer that follows each revision. Mark up documents, images and models and send the markup back.</p></div>
+          <div class="row"><h3>Talk and type</h3><p>Local or Groq dictation with a personal dictionary and recoverable recordings. English and German spell-check offline.</p></div>
+          <div class="row"><h3>Reach it from anywhere</h3><p>Pair a phone over LAN or Tailscale with a QR code, or use Telegram. Share a chat as a file or an end-to-end encrypted link.</p></div>
         </div>
+        <p class="note">Your sign-ins and plans stay native. Codex threads keep syncing with the ChatGPT app, and every chat keeps one explicit project root, even across queued and scheduled turns.</p>
       </div>
     </div>
   </section>
 
-  <section class="sec">
+  <section class="sec" id="inside">
     <div class="wrap">
-      <div class="label mono"><i>02</i>Scheduler</div>
-      <div class="split">
-        <div>
-          <h2>A scheduler that works while you sleep</h2>
-          <p>Hit a usage limit at 2 a.m.? The next prompt waits for the reset and runs by itself, in the same chat, model and project.</p>
-          <p>You can also schedule any prompt for a clock time, queue it behind the running task and reorder the queue by dragging.</p>
-          <p class="small">The IDE has to stay open for scheduled prompts to run.</p>
+      <div class="label mono"><i>02</i>Inside</div>
+      <div>
+        <h2>What it looks like</h2>
+        <div class="gallery">
+          <figure>
+            <div class="frame"><img src="/img/acp-agents.png" width="1436" height="1430" loading="lazy" alt="Settings, Models: 32 ACP v1 agent presets with brand icons and handshake testing."></div>
+            <figcaption><b>Any ACP v1 agent</b>32 registry presets with a live handshake test.</figcaption>
+          </figure>
+          <figure>
+            <div class="frame"><img src="/img/agents.png" width="1436" height="1430" loading="lazy" alt="The Agents panel listing a running researcher and two finished helper agents."></div>
+            <figcaption><b>Agents panel</b>Subagents, Councils and Routines in one place.</figcaption>
+          </figure>
+          <figure>
+            <div class="frame"><img src="/img/media.png" width="1436" height="1430" loading="lazy" alt="An audio player, a PDF and a table opened inline in a reply."></div>
+            <figcaption><b>Files inline</b>Audio, PDF and tables open in the reply.</figcaption>
+          </figure>
+          <figure>
+            <div class="frame"><img src="/img/share.png" width="1436" height="1474" loading="lazy" alt="The Share chat sheet with a secret highlighted for redaction before export."></div>
+            <figcaption><b>Share with redaction</b>Secrets are highlighted before anything leaves.</figcaption>
+          </figure>
+          <figure>
+            <div class="frame"><img src="/img/settings-accounts.png" width="1436" height="1430" loading="lazy" alt="Settings, Accounts: Claude Code, Codex, Antigravity, GitHub Copilot and Grok connection status."></div>
+            <figcaption><b>Your CLIs</b>Sign-in state and plan per provider.</figcaption>
+          </figure>
+          <figure>
+            <div class="frame"><img src="/img/settings-remote.png" width="1436" height="1430" loading="lazy" alt="Settings, Remote: local web companion, Telegram and Cloudflare tunnel."></div>
+            <figcaption><b>Remote</b>Opt-in phone access over LAN, Tailscale or Telegram.</figcaption>
+          </figure>
         </div>
-        <figure>
-          <div class="frame"><img src="/img/scheduler.png" width="1240" height="1560" loading="lazy" alt="Three scheduled prompts waiting in the composer: two for the Claude reset in one and a half hours, one for a clock time."></div>
-        </figure>
+        <p class="note">Every screenshot is the real chat renderer with synthetic demo data. No real chats, paths or tokens.</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="scheduler">
+    <div class="wrap">
+      <div class="label mono"><i>03</i>Scheduler</div>
+      <div>
+        <h2>A scheduler that works while you sleep</h2>
+        <div class="split">
+          <div>
+            <p>Hit a cap at 2 a.m.? Clanker queues Continue for the exact reset, in the same chat, model and project. You can also schedule any prompt for a clock time, stack follow-ups, set a one-shot Pause before barrier, or change the model on a waiting prompt to move it to another provider.</p>
+            <p><strong>Start usage windows early.</strong> Subscription limits usually run in rolling 5-hour windows that begin with your first prompt. Turn on Start usage windows early and Clanker sends a one-word prompt every 5 hours to the cheapest model of each connected subscription CLI, with tools disabled. It skips any CLI billed per token.</p>
+            <p class="small">Scheduled prompts run while the editor is open. To run due prompts with the editor closed, opt in to a removable local timer (systemd user timer on Linux, Task Scheduler on Windows). Nothing is installed unless you turn it on.</p>
+          </div>
+          <figure>
+            <div class="frame"><img src="/img/queue.png" width="1320" height="670" loading="lazy" alt="Four queued prompts above the composer, each with its model and a send-now arrow."></div>
+            <div class="frame second"><img src="/img/settings-windows.png" width="1320" height="1430" loading="lazy" alt="Settings, Usage and Limits: automatic Continue after resets and starting usage windows early."></div>
+          </figure>
+        </div>
       </div>
     </div>
   </section>
 
   <section class="sec band" id="cost">
     <div class="wrap">
-      <div class="label mono"><i>03</i>Cost</div>
+      <div class="label mono"><i>04</i>Cost</div>
       <div>
         <p class="big"><em>22×</em><br>cheaper</p>
-        <p class="lead">In October, the maintainer's work would have cost $989 at pay-per-token API prices. Three subscriptions cover it for $45 a month.</p>
+        <p class="lead">Clanker prices every turn at each provider's published pay-per-token rates and shows it as API value: a comparison, not a bill. In October, the maintainer's work would have cost $989 at API prices. Three subscriptions cover it for $45 a month.</p>
         <div class="bars" role="img" aria-label="Bar chart: $989 at API prices versus $45 for three subscriptions.">
           <div class="bar"><span class="name">API prices</span><div class="track"><div class="fill" style="--w:100%">$989</div></div></div>
           <div class="bar low"><span class="name">3 subscriptions</span><div class="track"><div class="fill" style="--w:4.6%">$45</div></div></div>
         </div>
-        <small>Clanker's API value meter prices every turn at published rates. It is an estimate with a ±20% band, based on one person's usage.</small>
+        <dl class="stats">
+          <div><dt>Sep 22 to Nov 15</dt><dd>$1,751</dd><dd class="sm">at API prices, ±20%</dd></div>
+          <div><dt>By provider</dt><dd class="sm">Claude Code $1,169<br>Codex $423<br>Antigravity $160</dd></div>
+          <div><dt>Subscriptions</dt><dd>$45 / mo</dd><dd class="sm">Claude Pro, ChatGPT Plus, Gemini student plan</dd></div>
+        </dl>
+        <small>A snapshot of one person's coding: 285 chats, 2,545 priced turns. Models without a published rate count as zero, not a guess. Plan prices vary, so use your own: Settings, Usage History shows your numbers by provider, model, project and time range.</small>
       </div>
     </div>
   </section>
 
   <section class="sec" id="install" style="border-top:0;padding-top:clamp(64px,9vw,120px)">
     <div class="wrap">
-      <div class="label mono"><i>04</i>Install</div>
+      <div class="label mono"><i>05</i>Install</div>
       <div>
-        <h2>Install</h2>
+        <h2>Install from the Marketplace, or Open VSX for Antigravity IDE</h2>
         <div class="cta">
           <a class="btn primary" href="https://marketplace.visualstudio.com/items?itemName=clanker-controller.ai-chat-panel">Install from VS Code Marketplace</a>
           <a class="btn" href="https://open-vsx.org/extension/clanker-controller/ai-chat-panel">Install from Open VSX</a>
         </div>
-        <ul class="reqs">
-          <li>Windows 10 or 11, or Linux (verified on Ubuntu 24.04 and Kubuntu with KDE Plasma). macOS is untested.</li>
-          <li>VS Code or Antigravity IDE.</li>
-          <li>At least one CLI: Claude Code, Codex, Antigravity or GitHub Copilot.</li>
-        </ul>
-        <p class="small">Or build it from source:</p>
+        <ol class="steps">
+          <li><b>Have one CLI signed in:</b> <code>claude</code>, <code>codex</code>, <code>agy</code>, <code>copilot</code> or <code>grok</code>. The first-run Setup guide finds the ones you have, installs missing ones and signs you in.</li>
+          <li><b>Click the Clanker icon</b> in the Activity Bar. The chat opens in the Secondary Side Bar on the right.</li>
+          <li><b>Pick a project and a model,</b> type, press Enter.</li>
+        </ol>
+        <table class="palette platforms">
+          <thead><tr><th>Platform</th><th>Status</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Windows 10/11</th><td>Supported. CI runs on Windows; the packaged build was installed into real VS Code on Windows Server 2025, Windows 11 ARM and a Windows 11 VM.</td></tr>
+            <tr><th scope="row">Linux</th><td>Supported. Verified on Ubuntu 24.04 (GNOME, X11 and Wayland) and Kubuntu (KDE Plasma, Wayland).</td></tr>
+            <tr><th scope="row">macOS</th><td>Untested.</td></tr>
+            <tr><th scope="row">Editors</th><td>VS Code and Antigravity IDE. Cursor and VSCodium are not tested.</td></tr>
+          </tbody>
+        </table>
+        <p class="small">Or build it from source (Node.js 24 or later):</p>
 <pre><code><span class="p">$</span> git clone https://github.com/Alexander-Ettl/Clanker-Controller.git
 <span class="p">$</span> cd Clanker-Controller
 <span class="p">$</span> npm install
 <span class="p">$</span> node scripts/install-extension.mjs</code></pre>
-        <a class="btn" href="https://github.com/Alexander-Ettl/Clanker-Controller#install">Full install guide</a>
+        <p class="note">Optional companions: Gemini, Claude &amp; Codex Usage (status-bar quota gauges) and <a href="/theme/">Clanker Paper &amp; Ink</a> (matching light and dark editor themes).</p>
+      </div>
+    </div>
+  </section>
+
+  <section class="sec" id="roadmap" style="border-top:0">
+    <div class="wrap">
+      <div class="label mono"><i>06</i>Roadmap</div>
+      <div>
+        <h2>Where this is going</h2>
+        <p class="note big-note">V1 is this extension, polished. A design and feature freeze is in place while the open items are finished and a pilot group tries it.</p>
+        <div class="rows">
+          <div class="row"><h3>Just released: 0.5.7</h3><p>The fix for the chat not loading on a fresh Windows install, a launcher fallback, a clearer out-of-usage message and a real-editor smoke test in CI.</p></div>
+          <div class="row"><h3>Toward V1</h3><p>Overnight scheduler and voice verification on real hardware, the backend moving into Rust, a frontend rewrite, Secret Drop, and a shorter first run.</p></div>
+          <div class="row"><h3>After V1</h3><p>Lid-closed agents, multi-machine setups, more forges, macOS and JetBrains.</p></div>
+        </div>
+        <div class="cta links">
+          <a class="btn" href="https://github.com/Alexander-Ettl/Clanker-Controller/blob/main/docs/roadmap.md">Roadmap</a>
+          <a class="btn" href="https://github.com/Alexander-Ettl/Clanker-Controller/blob/main/docs/features.md">Feature list</a>
+          <a class="btn" href="https://github.com/Alexander-Ettl/Clanker-Controller/blob/main/docs/release-notes/v0.5.7.md">Release notes</a>
+        </div>
       </div>
     </div>
   </section>
@@ -133,7 +215,7 @@
 
 <footer>
   <div class="wrap">
-    <p>Clanker Controller is an independent project. It is not affiliated with, endorsed by or sponsored by Anthropic, OpenAI, Google or GitHub. All product names belong to their owners.</p>
+    <p>Clanker Controller is an independent project. It is not affiliated with, endorsed by or sponsored by Anthropic, OpenAI, Google, GitHub or xAI. All product names belong to their owners, and are used only to say which local CLI a feature drives.</p>
     <nav aria-label="Footer">
       <a href="https://github.com/Alexander-Ettl/Clanker-Controller">GitHub</a>
       <a href="https://github.com/Alexander-Ettl/Clanker-Controller/issues">Support</a>
