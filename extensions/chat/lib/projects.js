@@ -85,16 +85,42 @@ class ProjectRegistry {
     this.sessionDir = sessionDir;
     this.file = path.join(sessionDir, 'projects.json');
     this.recovery = recovery;
+    this._listCache = null; // { stamp, items }
+  }
+  _cacheStamp() {
+    const statOf = (file) => {
+      if (!file) return '-';
+      try {
+        const s = fs.statSync(file);
+        return `${s.mtimeMs}:${s.size}:${s.ino}`;
+      } catch {
+        return 'missing';
+      }
+    };
+    const backup = this.recovery && typeof this.recovery.projectBackup === 'function' ? this.recovery.projectBackup() : null;
+    return `${statOf(this.file)}|${statOf(backup)}`;
   }
   list() {
-    if (this.recovery) return this.recovery.readProjects(this.file);
-    if (!fs.existsSync(this.file)) return [];
-    const items = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-    if (!Array.isArray(items)) throw new Error('Clanker project registry is invalid.');
-    return items;
+    const stamp = this._cacheStamp();
+    if (this._listCache && this._listCache.stamp === stamp) {
+      return this._listCache.items.map(item => ({ ...item }));
+    }
+    let items;
+    if (this.recovery) {
+      items = this.recovery.readProjects(this.file);
+    } else if (!fs.existsSync(this.file)) {
+      items = [];
+    } else {
+      items = JSON.parse(fs.readFileSync(this.file, 'utf8'));
+      if (!Array.isArray(items)) throw new Error('Clanker project registry is invalid.');
+    }
+    const frozen = items.map(item => ({ ...item }));
+    this._listCache = { stamp: this._cacheStamp(), items: frozen };
+    return frozen.map(item => ({ ...item }));
   }
   get(id) { return this.list().find(project => project.id === id) || null; }
   write(items) {
+    this._listCache = null;
     fs.mkdirSync(this.sessionDir, { recursive: true });
     const temporary = `${this.file}.${process.pid}.tmp`;
     if (fs.existsSync(this.file)) fs.copyFileSync(this.file, `${this.file}.bak`);
@@ -102,6 +128,7 @@ class ProjectRegistry {
     JSON.parse(fs.readFileSync(temporary, 'utf8'));
     this.recovery?.saveProjects(items);
     fs.renameSync(temporary, this.file);
+    this._listCache = { stamp: this._cacheStamp(), items: items.map(item => ({ ...item })) };
   }
   add(name, folder = null) {
     const root = folder ? canonical(folder) : null;

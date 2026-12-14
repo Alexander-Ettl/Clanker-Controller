@@ -1,5 +1,6 @@
 # Keeps the Marketplace package small. Tests, type stubs and dev-only scripts stay in the repo.
 .vscode/**
+.clanker/**
 test/**
 types/**
 webview-src/**
@@ -12,5 +13,7 @@ node_modules/**
 !.env.example
 install-into-antigravity.ps1
 PROJECTS.md
+media/vendor/**/README.md
+lib/vendor/**/README.md
 # Keep staged clanker-core binaries and bin/manifest.json in the universal VSIX.
 !bin/**

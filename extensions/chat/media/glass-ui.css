@@ -76,7 +76,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
 
   /* ----- The popup. The overlay frosts the chat behind it (one backdrop blur, as before); the sheet is a clear slab on
      top of that. The sheet's own backdrop blur is dropped: inside the overlay it could only see the overlay. ----- */
-  & .fs-modal {
+  & .fs-modal:not(#cliSetupModal, #settingsModal)::before {
     background: rgb(8 8 10 / calc(0.34 * var(--well-k))); /* no colour washes here: the sheet covers all but a 10px margin, and a big gradient costs paint */
     backdrop-filter: blur(22px) saturate(170%);
     -webkit-backdrop-filter: blur(22px) saturate(170%);
@@ -265,12 +265,6 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   & #settingsModal .cs-btn.is-danger:not(.is-quiet) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg-red) 40%, transparent); }
   & #settingsModal .cs-btn.is-primary { background: var(--strong); box-shadow: none; }
   & #settingsModal .cs-btn.is-primary:hover:not(:disabled) { background: var(--strong-hover); }
-  & .icon-btn {
-    border-color: transparent;
-    background: var(--gc-sheen), rgb(var(--ink) / 0.06);
-    box-shadow: var(--gc-hair), var(--gc-lit-soft);
-  }
-  & .icon-btn:hover:not(:disabled) { background: var(--gc-sheen), rgb(var(--ink) / 0.14); }
   /* Small icon actions that repeat on a page (row actions, copy/undo, queue controls) are bare glyphs: no fill, rim or
      shadow at rest, only a soft round highlight under the pointer. */
   & :is(.cs-icon-btn, .history-icon-btn) {
@@ -293,7 +287,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   & :is(.cs-num, .cs-select, .cs-area, .cs-field):focus { box-shadow: inset 0 0 0 1px var(--accent), var(--gc-well); }
 
   /* ----- Tags, chips, counters ----- */
-  & :is(.cs-tag, .cs-chip, .fs-modal-count, .cs-head-count, .cs-dict-source, .inv-chip, .history-chip, .attachment-chip):not(#agentsModal .fs-modal-count) {
+  & :is(.cs-tag, .fs-modal-count, .cs-head-count, .cs-dict-source, .inv-chip, .history-chip, .attachment-chip):not(#agentsModal .fs-modal-count) {
     border-color: transparent;
     background: var(--gc-sheen), rgb(var(--ink) / 0.06);
     box-shadow: var(--gc-hair), var(--gc-lit-soft);

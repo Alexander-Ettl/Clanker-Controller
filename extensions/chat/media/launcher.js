@@ -845,7 +845,6 @@
   let chatFoldersEnabled = window.CHAT_FOLDERS_ENABLED !== false;
   let expandedFolderId = null;
   let railRenaming = false;
-  let closeRailMenu = null;
   const FOLDER_ICON_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.2A1.7 1.7 0 0 1 3.7 3.5h2.2l1.4 1.6h5A1.7 1.7 0 0 1 14 6.8v4.5a1.7 1.7 0 0 1-1.7 1.7H3.7A1.7 1.7 0 0 1 2 11.3z"/></svg>';
   const FOLDER_OPEN_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 9.8 3.5-3.6 3.5 3.6"/></svg>';
   const PIN_BADGE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path class="pin-head" d="M9.2 3.5h5.6l-.5 6 3.2 3.6H6.5l3.2-3.6z"/><path d="M12 13.1v7.4"/></svg>';
@@ -865,185 +864,12 @@
   function showRailMenu(x, y, label, entries, options = {}) {
     if (typeof window.showClankerContextMenu === 'function') {
       window.showClankerContextMenu(x, y, label, entries, null, options);
-      return;
     }
-    closeRailMenu?.();
-    const { heading = '', subheading = '', badge = null, className = '' } = options || {};
-    const menu = document.createElement('div');
-    menu.className = `image-context-menu${className ? ` ${className}` : ''}`;
-    menu.setAttribute('role', 'menu');
-    menu.setAttribute('aria-label', label);
-    const items = [];
-    const buildItem = ({ icon = '', text, action, hint, danger, disabled, title, selected, accent, run }) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `image-context-item${danger ? ' is-danger' : ''}${selected ? ' is-selected' : ''}${accent ? ` is-accent-${accent}` : ''}`;
-      if (selected !== undefined) btn.setAttribute('aria-checked', String(Boolean(selected)));
-      btn.dataset.action = action;
-      btn.setAttribute('role', 'menuitem');
-      if (disabled) btn.disabled = true;
-      if (title) btn.title = title;
-      btn.innerHTML = icon;
-      const span = document.createElement('span');
-      span.className = 'image-context-label';
-      span.textContent = text;
-      btn.append(span);
-      if (hint) {
-        const kbd = document.createElement('kbd');
-        kbd.className = 'image-context-hint';
-        kbd.textContent = hint;
-        btn.append(kbd);
-      }
-      btn.addEventListener('click', (e) => { e.stopPropagation(); if (disabled) return; closeRailMenu?.(); run(); });
-      items.push(btn);
-      return btn;
-    };
-    if (heading) {
-      if (subheading || badge) {
-        const head = document.createElement('div');
-        head.className = 'image-context-chat-head';
-        const topRow = document.createElement('div');
-        topRow.className = 'image-context-chat-row';
-        const titleNode = document.createElement('span');
-        titleNode.className = 'image-context-chat-title';
-        titleNode.textContent = heading;
-        titleNode.title = heading;
-        topRow.append(titleNode);
-        if (badge && badge.text) {
-          const pill = document.createElement('span');
-          pill.className = `image-context-chat-badge${badge.tone ? ` is-${badge.tone}` : ''}`;
-          pill.textContent = badge.text;
-          topRow.append(pill);
-        }
-        head.append(topRow);
-        if (subheading) {
-          const sub = document.createElement('div');
-          sub.className = 'image-context-chat-sub';
-          sub.textContent = subheading;
-          sub.title = subheading;
-          head.append(sub);
-        }
-        menu.append(head);
-      } else {
-        const head = document.createElement('div');
-        head.className = 'image-context-heading';
-        head.textContent = heading;
-        menu.append(head);
-      }
-    }
-    for (const entry of entries) {
-      if (entry.divider) {
-        const sep = document.createElement('div');
-        sep.className = 'image-context-divider';
-        sep.setAttribute('role', 'separator');
-        menu.append(sep);
-      } else if (Array.isArray(entry.pair)) {
-        const pair = document.createElement('div');
-        pair.className = 'image-context-pair';
-        pair.append(...entry.pair.map(buildItem));
-        menu.append(pair);
-      } else {
-        menu.append(buildItem(entry));
-      }
-    }
-    const enabled = items.filter((b) => !b.disabled);
-    document.body.appendChild(menu);
-    const rect = menu.getBoundingClientRect();
-    menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - rect.width - 8))}px`;
-    menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - rect.height - 8))}px`;
-    const onPointerDown = (e) => { if (!menu.contains(e.target)) closeRailMenu?.(); };
-    const onKeyDown = (e) => {
-      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeRailMenu?.(); return; }
-      if (e.key === 'Tab') { closeRailMenu?.(); return; }
-      if (!enabled.length || !menu.contains(e.target)) return;
-      const idx = enabled.indexOf(document.activeElement);
-      if (e.key === 'ArrowDown') { e.preventDefault(); enabled[(idx + 1 + enabled.length) % enabled.length].focus({ preventScroll: true }); }
-      else if (e.key === 'ArrowUp') { e.preventDefault(); enabled[(idx - 1 + enabled.length) % enabled.length].focus({ preventScroll: true }); }
-      else if (e.key === 'Home') { e.preventDefault(); enabled[0].focus({ preventScroll: true }); }
-      else if (e.key === 'End') { e.preventDefault(); enabled[enabled.length - 1].focus({ preventScroll: true }); }
-    };
-    const dismiss = () => closeRailMenu?.();
-    closeRailMenu = () => {
-      closeRailMenu = null;
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('keydown', onKeyDown, true);
-      window.removeEventListener('blur', dismiss);
-      menu.remove();
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('keydown', onKeyDown, true);
-    window.addEventListener('blur', dismiss);
-    (enabled.find((b) => b.classList.contains('is-selected')) || enabled[0])?.focus({ preventScroll: true });
   }
 
-  let closeRailConfirm = null;
   function confirmRailAction(options) {
     if (typeof window.showClankerConfirm === 'function') return window.showClankerConfirm(options);
-    closeRailConfirm?.(false);
-    const { title, body, confirmText = 'Confirm', cancelText = 'Cancel', danger = false, choices = null } = options || {};
-    return new Promise((resolve) => {
-      const backdrop = document.createElement('div');
-      backdrop.className = 'clanker-confirm-backdrop';
-      const dialog = document.createElement('div');
-      dialog.className = 'clanker-confirm-dialog';
-      dialog.setAttribute('role', 'alertdialog');
-      dialog.setAttribute('aria-modal', 'true');
-      const heading = document.createElement('h3');
-      heading.className = 'clanker-confirm-title';
-      heading.textContent = title || 'Are you sure?';
-      dialog.append(heading);
-      if (body) {
-        const desc = document.createElement('p');
-        desc.className = 'clanker-confirm-body';
-        desc.textContent = body;
-        dialog.append(desc);
-      }
-      const actions = document.createElement('div');
-      actions.className = 'clanker-confirm-actions';
-      const cancelBtn = document.createElement('button');
-      cancelBtn.type = 'button';
-      cancelBtn.className = 'clanker-confirm-btn';
-      cancelBtn.dataset.action = 'cancel';
-      cancelBtn.textContent = cancelText;
-      actions.append(cancelBtn);
-      let settled = false;
-      const finish = (result) => {
-        if (settled) return;
-        settled = true;
-        closeRailConfirm = null;
-        document.removeEventListener('keydown', onKeyDown, true);
-        backdrop.remove();
-        resolve(result);
-      };
-      if (Array.isArray(choices) && choices.length) {
-        for (const choice of choices) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = `clanker-confirm-btn ${choice.danger ? 'is-danger' : choice.primary ? 'is-primary' : ''}`.trim();
-          btn.dataset.action = String(choice.value);
-          btn.textContent = choice.label;
-          btn.addEventListener('click', () => finish(choice.value));
-          actions.append(btn);
-        }
-      } else {
-        const confirmBtn = document.createElement('button');
-        confirmBtn.type = 'button';
-        confirmBtn.className = `clanker-confirm-btn ${danger ? 'is-danger' : 'is-primary'}`;
-        confirmBtn.dataset.action = 'confirm';
-        confirmBtn.textContent = confirmText;
-        confirmBtn.addEventListener('click', () => finish(true));
-        actions.append(confirmBtn);
-      }
-      dialog.append(actions);
-      backdrop.append(dialog);
-      const onKeyDown = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); finish(false); } };
-      cancelBtn.addEventListener('click', () => finish(false));
-      backdrop.addEventListener('pointerdown', (e) => { if (e.target === backdrop) finish(false); });
-      closeRailConfirm = finish;
-      document.addEventListener('keydown', onKeyDown, true);
-      document.body.append(backdrop);
-      cancelBtn.focus({ preventScroll: true });
-    });
+    return Promise.resolve(false);
   }
 
   function startRailRename(item, currentTitle, ariaLabel, onCommit) {

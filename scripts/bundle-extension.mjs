@@ -111,6 +111,7 @@ export async function bundleStagedChatExtension(dest) {
   const result = await esbuild.build({
     entryPoints: [entryFile],
     bundle: true,
+    minify: true,
     platform: 'node',
     format: 'cjs',
     target: 'node20',

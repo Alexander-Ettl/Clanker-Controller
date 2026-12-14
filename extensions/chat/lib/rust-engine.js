@@ -12,14 +12,24 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { StreamEngine } = require('./stream-engine.js');
+let _StreamEngine = null;
+const getStreamEngine = () => (_StreamEngine ||= require('./stream-engine.js').StreamEngine);
+let _AcpClient = null;
+const getAcpClientClass = () => (_AcpClient ||= require('./acp-bridge.js').AcpClient);
+let _agyQuestion = null;
+const getAgyQuestion = () => (_agyQuestion ||= require('./agy-question.js'));
+const readQuestion = (...args) => getAgyQuestion().readQuestion(...args);
+const readThoughts = (...args) => getAgyQuestion().readThoughts(...args);
+const readContext = (...args) => getAgyQuestion().readContext(...args);
+const readCallUsage = (...args) => getAgyQuestion().readCallUsage(...args);
+const readLatestCallIdx = (...args) => getAgyQuestion().readLatestCallIdx(...args);
+const reactionMcpConfigFile = (...args) => require('./reaction-mcp.js').reactionMcpConfigFile(...args);
+
 const { locate, resolveShim } = require('./binary-locator.js');
 const { accountEnv, accountId } = require('./gemini-accounts.js');
 const { cliTelemetry } = require('./cli-telemetry.js');
 const { defaultModel } = require('./model-catalog.js');
-const { readQuestion, readThoughts, readContext, readCallUsage, readLatestCallIdx } = require('./agy-question.js');
 const { getCurrent: geminiApiKeys } = require('./gemini-api-keys.js');
-const { reactionMcpConfigFile } = require('./reaction-mcp.js');
 const { BridgeAgents } = require('./bridge-agents.js');
 const { prepareCliEnv } = require('./cli-env.js');
 const {
@@ -29,6 +39,7 @@ const {
   isClankerdEnabled,
   resolveDaemonBinary,
   verifyDaemonHandshake,
+  verifyDaemonHandshakeAsync,
   ensureLocalDaemon,
   getLocalDaemon,
   stopLocalDaemon,
@@ -36,7 +47,6 @@ const {
   shutdownSharedDaemons,
   connectWithFallback,
 } = require('./clankerd-client.js');
-const { AcpClient } = require('./acp-bridge.js');
 const { coreTargetDirs } = require('./paths.js');
 
 const PROTOCOL_VERSION = 1;
@@ -47,6 +57,7 @@ const CODEX_IDLE_MS = 5 * 60 * 1000;
 const SETTLED_SUBAGENT = new Set(['completed', 'failed', 'stopped', 'killed', 'ended']);
 
 const handshakeCache = new Map(); // binPath -> { mtimeMs, handshake }
+const handshakeInFlight = new Map(); // binPath -> Promise<handshake>
 const sharedClients = new Map(); // binPath -> CoreSidecarClient
 
 function isPidAlive(pid) {
@@ -204,6 +215,19 @@ function resolveCoreSpawn(binPath, args = []) {
   return { command: `"${binPath}"`, args, shell: true };
 }
 
+function parseCoreHandshake(binPath, raw) {
+  const line = String(raw || '').split(/\r?\n/).find((l) => l.trim());
+  if (!line) throw new Error(`clanker-core --version returned empty output (${binPath})`);
+  const handshake = JSON.parse(line);
+  if (handshake.protocolVersion !== PROTOCOL_VERSION) {
+    throw new Error(`Unsupported clanker-core protocolVersion=${handshake.protocolVersion} (expected ${PROTOCOL_VERSION})`);
+  }
+  if (!Array.isArray(handshake.providers)) {
+    throw new Error('clanker-core handshake missing providers array');
+  }
+  return handshake;
+}
+
 /** Verifies the `clanker-core --version` handshake and caches it per binary path + mtime. */
 function verifyCoreHandshake(binPath) {
   const stat = fs.statSync(binPath);
@@ -218,17 +242,42 @@ function verifyCoreHandshake(binPath) {
     shell: spec.shell,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  const line = raw.split(/\r?\n/).find((l) => l.trim());
-  if (!line) throw new Error(`clanker-core --version returned empty output (${binPath})`);
-  const handshake = JSON.parse(line);
-  if (handshake.protocolVersion !== PROTOCOL_VERSION) {
-    throw new Error(`Unsupported clanker-core protocolVersion=${handshake.protocolVersion} (expected ${PROTOCOL_VERSION})`);
-  }
-  if (!Array.isArray(handshake.providers)) {
-    throw new Error('clanker-core handshake missing providers array');
-  }
+  const handshake = parseCoreHandshake(binPath, raw);
   handshakeCache.set(binPath, { mtimeMs: stat.mtimeMs, handshake });
   return handshake;
+}
+
+/** Non-blocking `clanker-core --version` handshake verifier sharing `handshakeCache` with sync callers. */
+async function verifyCoreHandshakeAsync(binPath) {
+  const stat = await fs.promises.stat(binPath);
+  const cached = handshakeCache.get(binPath);
+  if (cached && cached.mtimeMs === stat.mtimeMs) return cached.handshake;
+
+  const existing = handshakeInFlight.get(binPath);
+  if (existing) return existing;
+
+  const spec = resolveCoreSpawn(binPath, ['--version']);
+  const pending = new Promise((resolve, reject) => {
+    execFile(spec.command, spec.args, {
+      encoding: 'utf8',
+      timeout: 4000,
+      windowsHide: true,
+      shell: spec.shell,
+    }, (error, stdout) => {
+      if (error) return reject(error);
+      try {
+        const handshake = parseCoreHandshake(binPath, stdout);
+        handshakeCache.set(binPath, { mtimeMs: stat.mtimeMs, handshake });
+        resolve(handshake);
+      } catch (parseError) {
+        reject(parseError);
+      }
+    });
+  }).finally(() => {
+    if (handshakeInFlight.get(binPath) === pending) handshakeInFlight.delete(binPath);
+  });
+  handshakeInFlight.set(binPath, pending);
+  return pending;
 }
 
 /** Shared stdio NDJSON client managing one `clanker-core` sidecar process across chats. */
@@ -714,7 +763,8 @@ class RustStreamEngine extends EventEmitter {
       this._nodeEngine.chatEnv = { ...(this.chatEnv || {}) };
       return this._nodeEngine;
     }
-    const engine = new StreamEngine({
+    const StreamEngineCtor = getStreamEngine();
+    const engine = new StreamEngineCtor({
       ...this._rawOptions,
       cwd: this.cwd,
       attachmentsDir: this.attachmentsDir,
@@ -941,7 +991,8 @@ class RustStreamEngine extends EventEmitter {
     const spec = this._acpAgents?.[agent];
     if (!spec) return null;
     const cfg = typeof spec === 'function' ? spec({ agent, cwd: this.cwd, chatId: this.chatId }) : spec;
-    if (cfg instanceof AcpClient) {
+    const AcpClientCtor = getAcpClientClass();
+    if (cfg instanceof AcpClientCtor) {
       client = cfg;
     } else {
       const mergedEnv = {
@@ -949,7 +1000,7 @@ class RustStreamEngine extends EventEmitter {
         ...(this.chatEnv || {}),
         ...(cfg?.env && typeof cfg.env === 'object' ? cfg.env : {}),
       };
-      client = new AcpClient({
+      client = new AcpClientCtor({
         agent,
         cwd: this.cwd,
         spawnImpl: this.spawn,
@@ -1169,10 +1220,11 @@ class RustStreamEngine extends EventEmitter {
       return null;
     }
 
-    // Capture synchronous turnBases for ChatRun Undo Turn on fresh attempts.
+    // Rust `clanker-core` computes git repo snapshots off-thread and emits `turn_bases`.
+    // Avoid blocking the host event loop with synchronous `git stash create` here.
     if (!attempt && !live) {
       this.turnStartedAt = Date.now();
-      this.turnBases = quickRepoSnapshots(this.cwd);
+      this.turnBases = null;
     }
 
     const effModel = model || this.models[agent] || defaultModel(agent)?.model || null;
@@ -1495,6 +1547,7 @@ class RustStreamEngine extends EventEmitter {
       if (Number.isFinite(event.startedAt)) {
         this.turnStartedAt = event.startedAt;
       }
+      this.emit('turn_bases', { bases: this.turnBases, startedAt: this.turnStartedAt });
       return;
     }
 
@@ -1598,7 +1651,11 @@ function isRustCoreEnabled(getSetting = null) {
 }
 
 function isRealStreamEngine(ctor) {
-  return ctor === StreamEngine;
+  if (!ctor) return false;
+  if (_StreamEngine) return ctor === _StreamEngine;
+  const cached = require.cache[require.resolve('./stream-engine.js')];
+  if (cached?.exports?.StreamEngine) return ctor === cached.exports.StreamEngine;
+  return ctor === getStreamEngine();
 }
 
 module.exports = {
@@ -1608,8 +1665,10 @@ module.exports = {
   NdjsonByteFramer,
   resolveCoreBinary,
   verifyCoreHandshake,
+  verifyCoreHandshakeAsync,
   resolveDaemonBinary,
   verifyDaemonHandshake,
+  verifyDaemonHandshakeAsync,
   ensureLocalDaemon,
   getLocalDaemon,
   stopLocalDaemon,

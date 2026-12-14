@@ -51,7 +51,7 @@ struct RunningGateway {
     addr: SocketAddr,
     token: String,
     shutdown: Option<oneshot::Sender<()>>,
-    runtime: Option<tokio::runtime::Runtime>,
+    thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl RunningGateway {
@@ -69,8 +69,8 @@ impl RunningGateway {
         if let Some(tx) = self.shutdown.take() {
             let _ = tx.send(());
         }
-        if let Some(rt) = self.runtime.take() {
-            rt.shutdown_timeout(Duration::from_millis(400));
+        if let Some(handle) = self.thread.take() {
+            let _ = handle.join();
         }
     }
 }
@@ -121,14 +121,6 @@ impl GatewayManager {
         // Stop any existing gateway cleanly before starting the replacement.
         self.stop();
 
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .thread_name("clankerd-http")
-            .enable_io()
-            .enable_time()
-            .build()
-            .map_err(|e| format!("failed to build Tokio runtime: {e}"))?;
-
         let cfg = Arc::new(GatewayConfig {
             token: token.clone(),
             session_dir: params.session_dir.clone(),
@@ -137,48 +129,85 @@ impl GatewayManager {
         });
 
         let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
-        let (events_tx, _) = broadcast::channel::<String>(64);
+        let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Result<SocketAddr, String>>(1);
 
-        let bound_addr: SocketAddr = runtime.block_on(async {
-            let listener = TcpListener::bind(SocketAddr::new(ip, port))
-                .await
-                .map_err(|e| format!("failed to bind {ip}:{port}: {e}"))?;
-            let local_addr = listener
-                .local_addr()
-                .map_err(|e| format!("failed to read local_addr: {e}"))?;
+        let thread = std::thread::Builder::new()
+            .name("clankerd-http".into())
+            .spawn(move || {
+                let runtime = match tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => rt,
+                    Err(e) => {
+                        let _ = ready_tx.send(Err(format!("failed to build Tokio runtime: {e}")));
+                        return;
+                    }
+                };
 
-            let shared_accept = Arc::clone(&shared);
-            let cfg_accept = Arc::clone(&cfg);
-            let events_accept = events_tx.clone();
+                let (events_tx, _) = broadcast::channel::<String>(64);
 
-            tokio::spawn(async move {
-                loop {
-                    tokio::select! {
-                        _ = &mut shutdown_rx => break,
-                        accepted = listener.accept() => {
-                            match accepted {
-                                Ok((stream, _peer)) => {
-                                    let s = Arc::clone(&shared_accept);
-                                    let c = Arc::clone(&cfg_accept);
-                                    let ev = events_accept.clone();
-                                    tokio::spawn(async move {
-                                        let _ = handle_connection(stream, s, c, ev).await;
-                                    });
+                let bound = runtime.block_on(async move {
+                    let listener = match TcpListener::bind(SocketAddr::new(ip, port)).await {
+                        Ok(listener) => listener,
+                        Err(e) => {
+                            let _ = ready_tx.send(Err(format!("failed to bind {ip}:{port}: {e}")));
+                            return false;
+                        }
+                    };
+                    let local_addr = match listener.local_addr() {
+                        Ok(addr) => addr,
+                        Err(e) => {
+                            let _ = ready_tx.send(Err(format!("failed to read local_addr: {e}")));
+                            return false;
+                        }
+                    };
+                    let _ = ready_tx.send(Ok(local_addr));
+
+                    loop {
+                        tokio::select! {
+                            _ = &mut shutdown_rx => break,
+                            accepted = listener.accept() => {
+                                match accepted {
+                                    Ok((stream, _peer)) => {
+                                        let s = Arc::clone(&shared);
+                                        let c = Arc::clone(&cfg);
+                                        let ev = events_tx.clone();
+                                        tokio::spawn(async move {
+                                            let _ = handle_connection(stream, s, c, ev).await;
+                                        });
+                                    }
+                                    Err(_) => tokio::time::sleep(Duration::from_millis(25)).await,
                                 }
-                                Err(_) => tokio::time::sleep(Duration::from_millis(25)).await,
                             }
                         }
                     }
+                    true
+                });
+
+                if bound {
+                    runtime.shutdown_timeout(Duration::from_millis(400));
                 }
-            });
-            Ok::<SocketAddr, String>(local_addr)
-        })?;
+            })
+            .map_err(|e| format!("failed to spawn gateway thread: {e}"))?;
+
+        let bound_addr = match ready_rx.recv() {
+            Ok(Ok(addr)) => addr,
+            Ok(Err(err)) => {
+                let _ = thread.join();
+                return Err(err);
+            }
+            Err(_) => {
+                let _ = thread.join();
+                return Err("gateway thread exited before binding".into());
+            }
+        };
 
         let running = RunningGateway {
             addr: bound_addr,
             token,
             shutdown: Some(shutdown_tx),
-            runtime: Some(runtime),
+            thread: Some(thread),
         };
         let status = running.status();
         self.active = Some(running);

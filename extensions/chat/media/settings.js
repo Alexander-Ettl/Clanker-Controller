@@ -2635,6 +2635,7 @@
       const prevIndex = tabList.findIndex((tab) => tab.getAttribute('aria-selected') === 'true');
       const nextIndex = tabList.findIndex((tab) => tab.dataset.tab === target);
       const changed = nextIndex >= 0 && nextIndex !== prevIndex;
+      if (changed && body.scrollTop !== 0) body.scrollTop = 0;
       let activeTab = null;
       let activePane = null;
       tabs.forEach((tab) => {
@@ -2650,17 +2651,14 @@
         else pane.classList.remove('is-tab-entering');
       });
       if (changed) {
-        body.scrollTop = 0;
-        syncScroll();
+        settingsModal?.classList.remove('is-scrolled');
         if (activePane && prevIndex >= 0 && settingsModal && !settingsModal.hidden) {
           activePane.style.setProperty('--tab-dir', nextIndex > prevIndex ? '1' : '-1');
-          activePane.classList.remove('is-tab-entering');
-          void activePane.offsetWidth;
           activePane.classList.add('is-tab-entering');
           activePane.addEventListener('animationend', () => activePane.classList.remove('is-tab-entering'), { once: true });
         }
       }
-      activeTab?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+      if (activeTab?.scrollIntoView) requestAnimationFrame(() => activeTab.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
       if ((target === 'accounts' || target === 'models') && !modelsRequested) { modelsRequested = true; vscode.postMessage({ type: 'refreshModels' }); }
       if (target === 'models') vscode.postMessage({ type: 'requestAcpAgents' });
       if (target === 'accounts') vscode.postMessage({ type: 'requestCliConnections' });
@@ -3999,131 +3997,7 @@
       });
     }
 
-    // ---- Model prompts: one row per model in the picker; the row opens an editor. A prompt belongs to that exact model, so
-    // when a model leaves the picker its prompt moves to "Earlier models", unsent, to copy into a newer one.
-    const drafts = {}; // model -> text typed but not saved, kept while the list redraws
-    const openEditors = new Set();
-    const firstLine = (text) => text.split(/\r?\n/).find((line) => line.trim()) || '';
-
-    function promptRow(row, saved) {
-      const key = row.id;
-      const wrap = document.createElement('details');
-      wrap.dataset.modelId = key;
-      wrap.className = `cs-prompt-row${saved ? ' has-prompt' : ''}`;
-      wrap.open = openEditors.has(key);
-      const head = document.createElement('summary');
-      head.className = 'cs-prompt-head';
-      head.innerHTML = '<span class="cs-model-label"></span><span class="cs-prompt-state"></span><svg class="cs-prompt-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg>';
-      head.querySelector('.cs-model-label').textContent = row.label;
-      head.querySelector('.cs-prompt-state').textContent = saved ? firstLine(saved) : 'Configure';
-
-      const editor = document.createElement('div');
-      editor.className = 'cs-prompt-editor';
-      const controls = document.createElement('div');
-      controls.className = 'cs-model-controls';
-      const field = (title, choices, value, change, icon = '') => {
-        const label = document.createElement('label');
-        label.className = 'cs-model-field';
-        const caption = document.createElement('span');
-        caption.className = 'cs-field-caption';
-        caption.innerHTML = icon;
-        caption.append(title);
-        const select = document.createElement('select');
-        select.setAttribute('aria-label', `${title} for ${row.label}`);
-        for (const [id, text] of choices) { const option = document.createElement('option'); option.value = id; option.textContent = text; select.append(option); }
-        select.value = value;
-        select.disabled = choices.length < 2;
-        select.addEventListener('change', () => change(select.value));
-        label.append(caption, select); controls.append(label);
-      };
-      const base = (entry) => entry.model.replace(/-(low|medium|high|xhigh|max|ultra)$/, '');
-      const variants = status.fetched.filter((entry) => entry.agent === row.agent && base(entry) === base(row));
-      field('Reasoning', (variants.length ? variants : [row]).map((entry) => {
-        const level = entry.effort || /-(low|medium|high|xhigh|max|ultra)$/.exec(entry.model)?.[1];
-        return [entry.id, level ? level.charAt(0).toUpperCase() + level.slice(1) : 'Default'];
-      }), key,
-        (id) => {
-          openEditors.delete(key); openEditors.add(id);
-          if (drafts[key] !== undefined) { drafts[id] = drafts[key]; delete drafts[key]; }
-          vscode.postMessage({ type: 'changeFavoriteModel', id: key, nextId: id });
-        }, ICON.sliders);
-      field('Permissions', [['inherit', 'Use default setting'], ['ask', 'Ask'], ['auto', 'Auto'], ['fullAccess', 'Full Access']], status.modelSettings?.[key]?.permissionMode || 'inherit',
-        (permissionMode) => vscode.postMessage({ type: 'setModelSettings', id: key, permissionMode }), ICON.shield);
-      const area = document.createElement('textarea');
-      area.className = 'cs-prompt-text';
-      area.rows = 4;
-      area.maxLength = MP.MAX_PROMPT;
-      area.placeholder = 'e.g. If this is a design change, verify your work by rendering it out yourself before sending.';
-      area.value = drafts[key] ?? saved;
-      area.setAttribute('aria-label', `Model prompt for ${row.label}`);
-      const actions = document.createElement('div');
-      actions.className = 'cs-prompt-actions';
-      const save = document.createElement('button');
-      save.type = 'button';
-      save.className = 'cs-btn is-primary';
-      save.innerHTML = `${ICON.check}<span>Save</span>`;
-      save.disabled = area.value.trim() === saved;
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'cs-btn is-quiet';
-      remove.innerHTML = `${ICON.reset}<span>Clear prompt</span>`;
-      remove.hidden = !saved;
-      const hint = document.createElement('span');
-      hint.className = 'cs-desc';
-      hint.textContent = 'Applies to this favorite.';
-      const unfavorite = document.createElement('button');
-      unfavorite.type = 'button'; unfavorite.className = 'cs-btn is-quiet'; unfavorite.innerHTML = `${ICON.heart}<span>Remove favorite</span>`;
-      unfavorite.addEventListener('click', () => vscode.postMessage({ type: 'toggleFavoriteModel', id: key }));
-      actions.append(save, remove, hint);
-      editor.append(controls, area, actions, unfavorite);
-
-      wrap.addEventListener('toggle', () => {
-        if (wrap.open) {
-          openEditors.add(key);
-          area.focus({ preventScroll: true });
-        } else {
-          openEditors.delete(key);
-        }
-      });
-      area.addEventListener('input', () => { drafts[key] = area.value; save.disabled = area.value.trim() === saved; });
-      save.addEventListener('click', () => { delete drafts[key]; vscode.postMessage({ type: 'setModelPrompt', model: key, label: row.label, text: area.value }); });
-      remove.addEventListener('click', () => { delete drafts[key]; vscode.postMessage({ type: 'setModelPrompt', model: key, label: row.label, text: '' }); });
-      wrap.append(head, editor);
-      return wrap;
-    }
-
-    function retiredRow({ model, label, text }) {
-      const wrap = document.createElement('div');
-      wrap.className = 'cs-prompt-row is-retired';
-      const top = document.createElement('div');
-      top.className = 'cs-retired-top';
-      const name = document.createElement('span');
-      name.className = 'cs-model-label';
-      name.textContent = label;
-      name.title = model;
-      const copy = document.createElement('button');
-      copy.type = 'button';
-      copy.className = 'cs-btn';
-      const copyFace = (text, icon) => { copy.innerHTML = `${icon}<span>${text}</span>`; };
-      copyFace('Copy', ICON.copy);
-      copy.addEventListener('click', () => {
-        const done = () => { copyFace('Copied', ICON.check); setTimeout(() => copyFace('Copy', ICON.copy), 1400); };
-        if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, () => {});
-        else { const scratch = document.createElement('textarea'); scratch.value = text; body.append(scratch); scratch.select(); document.execCommand('copy'); scratch.remove(); done(); }
-      });
-      const remove = document.createElement('button');
-      remove.type = 'button';
-      remove.className = 'cs-btn is-quiet';
-      remove.innerHTML = `${ICON.trash}<span>Delete</span>`;
-      remove.addEventListener('click', () => vscode.postMessage({ type: 'setModelPrompt', model, label, text: '' }));
-      top.append(name, copy, remove);
-      const preview = document.createElement('p');
-      preview.className = 'cs-retired-text';
-      preview.textContent = text;
-      wrap.append(top, preview);
-      return wrap;
-    }
-
+    // ---- Model prompts: rendered by webview-src/islands/settings-model-prompts.tsx (Preact + signals).
     let promptSignature = '';
     function renderPrompts() {
       const prompts = status.prompts || {};
@@ -4158,14 +4032,6 @@
           promptFor: (row) => MP.promptFor(prompts, row),
           postMessage: (msg) => vscode.postMessage(msg),
         });
-      } else {
-        $('promptList').replaceChildren(...PROVIDERS.flatMap((agent) => {
-          const list = rows.filter((row) => row.agent === agent);
-          if (!list.length) return [];
-          return [providerHead(agent, list.length), ...list.map((row) => promptRow(row, MP.promptFor(prompts, row)))];
-        }));
-        if (!rows.length) { const empty = document.createElement('p'); empty.className = 'cs-note'; empty.textContent = 'Favorite a model in Available Models to configure it here.'; $('promptList').append(empty); }
-        $('retiredList').replaceChildren(...retired.map(retiredRow));
       }
       if (focused) [...$('promptList').querySelectorAll('[aria-label]')].find((element) => element.getAttribute('aria-label') === focused)?.focus({ preventScroll: true });
     }

@@ -20,7 +20,7 @@ use clanker_protocol::{
     AgyContextResult, AgyQuestionResult, AgyThoughtsResult, AgyTrajectoryReadParams,
     CapabilityRequest, ContextResetKind, PermissionMode, StartTurnCommand, StopReason, StreamEvent,
 };
-use regex::Regex;
+use regex_lite::Regex;
 use serde_json::{json, Value};
 
 use crate::common::diff::{edit_diff, edit_diff_strings, relative_to_cwd};

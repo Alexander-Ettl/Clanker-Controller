@@ -1,26 +1,77 @@
 'use strict';
 
 const vscode = require('vscode');
-const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
-const { TerminalSessionManager } = require('./lib/pty-session.js');
-const { playableVideo } = require('./lib/video-compat.js');
-const { imageSize: previewImageSize, readPreviewImageSize } = require('./lib/preview-image-size.js');
+
+function lazyMod(loader) {
+  let mod;
+  return () => (mod ||= loader());
+}
+function lazyFn(getMod, key) {
+  return (...args) => getMod()[key](...args);
+}
+function lazyCtor(getMod, key) {
+  const proxy = new Proxy(function () {}, {
+    construct(_target, args, newTarget) {
+      const Ctor = getMod()[key];
+      return Reflect.construct(Ctor, args, newTarget === proxy ? Ctor : newTarget);
+    },
+    apply(_target, thisArg, args) {
+      return Reflect.apply(getMod()[key], thisArg, args);
+    },
+    get(_target, prop) { return getMod()[key][prop]; },
+    set(_target, prop, value) { getMod()[key][prop] = value; return true; },
+    has(_target, prop) { return prop in getMod()[key]; },
+  });
+  return proxy;
+}
+function lazyProxy(loader) {
+  let mod;
+  const load = () => (mod ||= loader());
+  return new Proxy({}, {
+    get(_target, prop) { return load()[prop]; },
+    set(_target, prop, value) { load()[prop] = value; return true; },
+    has(_target, prop) { return prop in load(); },
+    ownKeys() { return Reflect.ownKeys(load()); },
+    getOwnPropertyDescriptor(_target, prop) { return Object.getOwnPropertyDescriptor(load(), prop); },
+  });
+}
+
+const crypto = lazyProxy(() => require('node:crypto'));
+const getPtySessionMod = lazyMod(() => require('./lib/pty-session.js'));
+const TerminalSessionManager = lazyCtor(getPtySessionMod, 'TerminalSessionManager');
+const getVideoCompatMod = lazyMod(() => require('./lib/video-compat.js'));
+const playableVideo = lazyFn(getVideoCompatMod, 'playableVideo');
+const getPreviewImageSizeMod = lazyMod(() => require('./lib/preview-image-size.js'));
+const previewImageSize = lazyFn(getPreviewImageSizeMod, 'imageSize');
+const readPreviewImageSize = lazyFn(getPreviewImageSizeMod, 'readPreviewImageSize');
 const getFeedbackService = () => require('./lib/feedback.js').FeedbackService;
-const { repairStorage, describe: describeRepair } = require('./lib/repair.js');
-const { createSettingsFile, schemaFrom: settingsSchemaFrom, SCHEMA_FILE: SETTINGS_SCHEMA_FILE, applyRecommendedSettings } = require('./lib/settings-file.js');
+const getRepairMod = lazyMod(() => require('./lib/repair.js'));
+const repairStorage = lazyFn(getRepairMod, 'repairStorage');
+const describeRepair = lazyFn(getRepairMod, 'describe');
+const getSettingsFileMod = lazyMod(() => require('./lib/settings-file.js'));
+const createSettingsFile = lazyFn(getSettingsFileMod, 'createSettingsFile');
+const settingsSchemaFrom = lazyFn(getSettingsFileMod, 'schemaFrom');
+const applyRecommendedSettings = lazyFn(getSettingsFileMod, 'applyRecommendedSettings');
 const log = require('./lib/log.js'); // the Logs popup and the "Clanker Controller" output channel
-const { ResetCredits } = require('./lib/reset-credits.js');
+const getResetCreditsMod = lazyMod(() => require('./lib/reset-credits.js'));
+const ResetCredits = lazyCtor(getResetCreditsMod, 'ResetCredits');
 const { readQuotas, cachedQuotas, onDidChangeQuotas, recordClaudeUsage, claudeUsageAge, recordAntigravityLimit, recordUsageLimit, refreshQuotas, republishQuotas } = require('./lib/quota-bridge.js');
-const { stopOwnHub, resetConnection: resetQuotaConnection } = require('./lib/antigravity-quota.js');
-const { probeClaudeUsage } = require('./lib/claude-usage.js');
-const { configureCliTelemetry } = require('./lib/cli-telemetry.js');
-const unrenderedTracker = require('./lib/unrendered-tracker.js');
-const { repairGitConfigEnv } = require('./lib/git-env.js');
-const { configureAppRoot } = require('./lib/cli-env.js');
+const getAntigravityQuotaMod = lazyMod(() => require('./lib/antigravity-quota.js'));
+const stopOwnHub = lazyFn(getAntigravityQuotaMod, 'stopOwnHub');
+const resetQuotaConnection = lazyFn(getAntigravityQuotaMod, 'resetConnection');
+const getClaudeUsageMod = lazyMod(() => require('./lib/claude-usage.js'));
+const probeClaudeUsage = lazyFn(getClaudeUsageMod, 'probeClaudeUsage');
+const getCliTelemetryMod = lazyMod(() => require('./lib/cli-telemetry.js'));
+const configureCliTelemetry = lazyFn(getCliTelemetryMod, 'configureCliTelemetry');
+const unrenderedTracker = lazyProxy(() => require('./lib/unrendered-tracker.js'));
+const getGitEnvMod = lazyMod(() => require('./lib/git-env.js'));
+const repairGitConfigEnv = lazyFn(getGitEnvMod, 'repairGitConfigEnv');
+const getCliEnvMod = lazyMod(() => require('./lib/cli-env.js'));
+const configureAppRoot = lazyFn(getCliEnvMod, 'configureAppRoot');
 const cliTelemetryEnabled = () => vscode.workspace.getConfiguration('aiChatPanel').get('cliTelemetry', true) !== false;
 const formattingLogEnabled = () => vscode.workspace.getConfiguration('aiChatPanel').get('formattingLog', false);
 const formattingLogFile = sessionDir => path.join(sessionDir, 'formatting-log.jsonl');
@@ -44,49 +95,74 @@ function refreshClaudeUsage(cwd, maxAge = USAGE_PROBE_AFTER_MS) {
   usageProbe = probeClaudeUsage(cwd).then((windows) => recordClaudeUsage(windows)).catch(() => {}).finally(() => { usageProbe = null; });
   return usageProbe;
 }
-const { readMarkup, writeMarkup, cleanMarkup, sidecarPath } = require('./lib/markup.js');
-const getPdfReview = () => require('./lib/pdf-review.js');
+const getMarkupMod = lazyMod(() => require('./lib/markup.js'));
+const readMarkup = lazyFn(getMarkupMod, 'readMarkup');
+const writeMarkup = lazyFn(getMarkupMod, 'writeMarkup');
+const cleanMarkup = lazyFn(getMarkupMod, 'cleanMarkup');
+const sidecarPath = lazyFn(getMarkupMod, 'sidecarPath');
+const getPdfReview = lazyMod(() => require('./lib/pdf-review.js'));
 const annotatePdf = (...args) => getPdfReview().annotatePdf(...args);
 const cleanReview = (...args) => getPdfReview().cleanReview(...args);
-const editorHooks = require('./lib/editor-hooks.js');
-const { VoiceCapture } = require('./lib/voice-capture.js');
-const { LocalSttManager, DEFAULT_LOCAL_MODEL, LOCAL_STT_MODELS } = require('./lib/local-stt.js');
-const { LocalDecisionManager, DEFAULT_DECISION_MODEL, LOCAL_DECISION_MODELS } = require('./lib/local-decision.js');
-const { GROQ_MODELS, checkLocalModel } = require('./lib/local-chat');
-const { learnedTerms, learnedCorrections } = require('./lib/voice-learn.js');
+const editorHooks = lazyProxy(() => require('./lib/editor-hooks.js'));
+const getVoiceCaptureMod = lazyMod(() => require('./lib/voice-capture.js'));
+const VoiceCapture = lazyCtor(getVoiceCaptureMod, 'VoiceCapture');
+const getLocalSttMod = lazyMod(() => require('./lib/local-stt.js'));
+const LocalSttManager = lazyCtor(getLocalSttMod, 'LocalSttManager');
+const getLocalDecisionMod = lazyMod(() => require('./lib/local-decision.js'));
+const LocalDecisionManager = lazyCtor(getLocalDecisionMod, 'LocalDecisionManager');
+const getLocalChatMod = lazyMod(() => require('./lib/local-chat'));
+const checkLocalModel = lazyFn(getLocalChatMod, 'checkLocalModel');
+const getVoiceLearnMod = lazyMod(() => require('./lib/voice-learn.js'));
+const learnedCorrections = lazyFn(getVoiceLearnMod, 'learnedCorrections');
 const providers = require('./lib/providers'); // the coding-agent CLIs Clanker drives (docs/adding-a-provider.md)
 const { launchFailure } = require('./lib/providers/shared.js');
-const { VoiceHotkey, createHotkeyHandlers } = require('./lib/voice-hotkey.js');
-const { DictateSocket } = require('./lib/dictate-socket.js');
-const { GroqAccount } = require('./lib/groq-account.js');
-const getTypingAssistMod = () => require('./lib/typing-assist');
+const getVoiceHotkeyMod = lazyMod(() => require('./lib/voice-hotkey.js'));
+const VoiceHotkey = lazyCtor(getVoiceHotkeyMod, 'VoiceHotkey');
+const getDictateSocketMod = lazyMod(() => require('./lib/dictate-socket.js'));
+const DictateSocket = lazyCtor(getDictateSocketMod, 'DictateSocket');
+const getGroqAccountMod = lazyMod(() => require('./lib/groq-account.js'));
+const GroqAccount = lazyCtor(getGroqAccountMod, 'GroqAccount');
+const getTypingAssistMod = lazyMod(() => require('./lib/typing-assist'));
 const typingPreferences = (...args) => getTypingAssistMod().preferences(...args);
 const typingSuggestionsEnabled = (...args) => getTypingAssistMod().suggestionsEnabled(...args);
 const typingPredictions = (...args) => getTypingAssistMod().predictions(...args);
 const spellTargets = (...args) => getTypingAssistMod().spellTargets(...args);
 const suggestFromVocabulary = (...args) => getTypingAssistMod().suggestFromVocabulary(...args);
 const allowsRemoteTyping = (...args) => getTypingAssistMod().allowsRemoteTyping(...args);
-const { fold: foldTypingWord, mask: maskTypingProse, predictionTarget } = require('./media/prose-mask');
+const getProseMaskMod = lazyMod(() => require('./media/prose-mask'));
+const foldTypingWord = lazyFn(getProseMaskMod, 'fold');
+const maskTypingProse = lazyFn(getProseMaskMod, 'mask');
+const predictionTarget = lazyFn(getProseMaskMod, 'predictionTarget');
 let typingAssist;
 let typingPreferenceWrite = Promise.resolve();
 const typingPrefs = () => typingPreferences(vscode.workspace.getConfiguration('aiChatPanel').get('typingAssist'));
-const voiceDictionary = require('./lib/voice-dictionary.js');
+const voiceDictionary = lazyProxy(() => require('./lib/voice-dictionary.js'));
 const scanProjects = (...args) => require('./lib/voice-scan-projects.js').scanProjects(...args);
-const chatFamilies = require('./lib/chat-families.js');
-const { resolveSessionDir } = require('./lib/session-dir.js');
+const chatFamilies = lazyProxy(() => require('./lib/chat-families.js'));
+const getSessionDirMod = lazyMod(() => require('./lib/session-dir.js'));
+const resolveSessionDir = lazyFn(getSessionDirMod, 'resolveSessionDir');
 const openSecureTransfer = (...args) => require('./lib/secure-transfer-panel.js').openSecureTransfer(...args);
-const { ChatRecovery } = require('./lib/chat-recovery.js');
+const getChatRecoveryMod = lazyMod(() => require('./lib/chat-recovery.js'));
+const ChatRecovery = lazyCtor(getChatRecoveryMod, 'ChatRecovery');
 const writeMicroHandoff = (...args) => require('./lib/handoff.js').writeMicroHandoff(...args);
 const formatMicroHandoffPrompt = (...args) => require('./lib/handoff.js').formatMicroHandoffPrompt(...args);
-const toolQuote = require('./lib/tool-quote.js');
-const composerMentions = require('./media/composer-mentions.js');
-const { GithubRefService, parseGitHubUrl, fetchGithubImageDataUrl } = require('./lib/github-refs.js');
-const contactsStore = require('./lib/contacts.js');
-const { MediaBinStore, VIDEO_EXT_RE, readVideoHarnessDoc } = require('./lib/media-bin.js');
+const toolQuote = lazyProxy(() => require('./lib/tool-quote.js'));
+const composerMentions = lazyProxy(() => require('./media/composer-mentions.js'));
+const getGithubRefsMod = lazyMod(() => require('./lib/github-refs.js'));
+const GithubRefService = lazyCtor(getGithubRefsMod, 'GithubRefService');
+const parseGitHubUrl = lazyFn(getGithubRefsMod, 'parseGitHubUrl');
+const fetchGithubImageDataUrl = lazyFn(getGithubRefsMod, 'fetchGithubImageDataUrl');
+const contactsStore = lazyProxy(() => require('./lib/contacts.js'));
+const getMediaBinMod = lazyMod(() => require('./lib/media-bin.js'));
+const MediaBinStore = lazyCtor(getMediaBinMod, 'MediaBinStore');
+const readVideoHarnessDoc = lazyFn(getMediaBinMod, 'readVideoHarnessDoc');
 const summarizeOtioFile = (...args) => require('./lib/otio-summary.js').summarizeOtioFile(...args);
-const getVideoPresets = () => require('./lib/video-presets.js');
-const getVideoRoutines = () => require('./lib/video-routines.js');
-const { detectLanePreviewFromEvent, buildLaneHandoffPrompt, LaneSupervisor } = require('./lib/lane-supervisor.js');
+const getVideoPresets = lazyMod(() => require('./lib/video-presets.js'));
+const getVideoRoutines = lazyMod(() => require('./lib/video-routines.js'));
+const getLaneSupervisorMod = lazyMod(() => require('./lib/lane-supervisor.js'));
+const detectLanePreviewFromEvent = lazyFn(getLaneSupervisorMod, 'detectLanePreviewFromEvent');
+const buildLaneHandoffPrompt = lazyFn(getLaneSupervisorMod, 'buildLaneHandoffPrompt');
+const LaneSupervisor = lazyCtor(getLaneSupervisorMod, 'LaneSupervisor');
 
 let sharedMediaBin = null;
 function getMediaBin(sessionDir) {
@@ -251,7 +327,7 @@ function collectTurnMentionContext(run, message, text) {
       resolvedShots.push(matched || { id });
     }
   }
-  const hasVideoAttachments = (message.attachments || []).some((a) => VIDEO_EXT_RE.test(String(a?.path || a || '')));
+  const hasVideoAttachments = (message.attachments || []).some((a) => getMediaBinMod().VIDEO_EXT_RE.test(String(a?.path || a || '')));
   const videoHarness = (resolvedClips.length || resolvedTimecodes.length || resolvedShots.length || hasVideoAttachments)
     ? readVideoHarnessDoc(run.deps.workspaceDir)
     : null;
@@ -315,19 +391,23 @@ const ROUTING_LINKS = {
 };
 // Settings behind the Loops tab's switches. Only these two can be written from the webview.
 const COMPLIANCE_SETTINGS = { scout: 'complianceScout', redact: 'complianceRedact' };
-const { execFile, spawn } = require('node:child_process');
-const { StreamEngine } = require('./lib/stream-engine.js');
-const {
-  RustStreamEngine,
-  isRustCoreEnabled,
-  isClankerdEnabled,
-  isRealStreamEngine,
-  ensureLocalDaemon,
-  getLocalDaemon,
-  stopLocalDaemon,
-  shutdownSharedCore,
-} = require('./lib/rust-engine.js');
-const { detectInstalledCadPrograms, listCadProgramDefaults } = require('./lib/cad-programs.js');
+const getChildProcessMod = lazyMod(() => require('node:child_process'));
+const execFile = lazyFn(getChildProcessMod, 'execFile');
+const spawn = lazyFn(getChildProcessMod, 'spawn');
+let streamEngineTestOverride = null;
+function setStreamEngineForTests(ctor) { streamEngineTestOverride = ctor || null; }
+const getStreamEngineMod = lazyMod(() => require('./lib/stream-engine.js'));
+const getRustEngineMod = lazyMod(() => require('./lib/rust-engine.js'));
+const RustStreamEngine = lazyCtor(getRustEngineMod, 'RustStreamEngine');
+const isRustCoreEnabled = lazyFn(getRustEngineMod, 'isRustCoreEnabled');
+const isClankerdEnabled = lazyFn(getRustEngineMod, 'isClankerdEnabled');
+const ensureLocalDaemon = lazyFn(getRustEngineMod, 'ensureLocalDaemon');
+const getLocalDaemon = lazyFn(getRustEngineMod, 'getLocalDaemon');
+const stopLocalDaemon = lazyFn(getRustEngineMod, 'stopLocalDaemon');
+const shutdownSharedCore = lazyFn(getRustEngineMod, 'shutdownSharedCore');
+const getCadProgramsMod = lazyMod(() => require('./lib/cad-programs.js'));
+const detectInstalledCadPrograms = lazyFn(getCadProgramsMod, 'detectInstalledCadPrograms');
+const listCadProgramDefaults = lazyFn(getCadProgramsMod, 'listCadProgramDefaults');
 let cachedDetectedCadPrograms = null;
 const detectedCadPrograms = () => {
   if (!cachedDetectedCadPrograms) {
@@ -335,20 +415,21 @@ const detectedCadPrograms = () => {
   }
   return cachedDetectedCadPrograms;
 };
-const {
-  ACP_STARTER_PRESETS,
-  sanitizeAcpAgents,
-  sanitizeAcpAgentEntry,
-  syncAcpProviders,
-  listAcpAgentsForUi,
-  normalizeAcpAgentId,
-  parseArgsString,
-} = require('./lib/acp-presets.js');
-const { probeAcpAgent } = require('./lib/acp-bridge.js');
-const { formatAcpPlanAsTodo } = require('./lib/acp-tools.js');
+const getAcpPresetsMod = lazyMod(() => require('./lib/acp-presets.js'));
+const sanitizeAcpAgents = lazyFn(getAcpPresetsMod, 'sanitizeAcpAgents');
+const sanitizeAcpAgentEntry = lazyFn(getAcpPresetsMod, 'sanitizeAcpAgentEntry');
+const syncAcpProviders = lazyFn(getAcpPresetsMod, 'syncAcpProviders');
+const listAcpAgentsForUi = lazyFn(getAcpPresetsMod, 'listAcpAgentsForUi');
+const normalizeAcpAgentId = lazyFn(getAcpPresetsMod, 'normalizeAcpAgentId');
+const parseArgsString = lazyFn(getAcpPresetsMod, 'parseArgsString');
+const getAcpBridgeMod = lazyMod(() => require('./lib/acp-bridge.js'));
+const probeAcpAgent = lazyFn(getAcpBridgeMod, 'probeAcpAgent');
+const getAcpToolsMod = lazyMod(() => require('./lib/acp-tools.js'));
+const formatAcpPlanAsTodo = lazyFn(getAcpToolsMod, 'formatAcpPlanAsTodo');
 function readAcpAgentsSetting() {
   let raw;
   try { raw = vscode.workspace.getConfiguration('aiChatPanel').get('acpAgents', {}); } catch { return null; }
+  if (!raw || typeof raw !== 'object' || Object.keys(raw).length === 0) return null;
   const out = sanitizeAcpAgents(raw);
   return Object.keys(out).length > 0 ? out : null;
 }
@@ -358,8 +439,10 @@ function isDaemonModeEnabled() {
     && isClankerdEnabled(() => cfg().get('experimentalClankerd', true));
 }
 const makeStreamEngine = (opts) => {
+  if (streamEngineTestOverride) return new streamEngineTestOverride(opts);
   const cfg = () => vscode.workspace.getConfiguration('aiChatPanel');
-  if (!isRealStreamEngine(StreamEngine) || !isRustCoreEnabled(() => cfg().get('experimentalRustCore', true))) {
+  if (!isRustCoreEnabled(() => cfg().get('experimentalRustCore', true))) {
+    const { StreamEngine } = getStreamEngineMod();
     return new StreamEngine(opts);
   }
   const acpAgents = opts?.acpAgents || readAcpAgentsSetting();
@@ -373,21 +456,54 @@ const makeStreamEngine = (opts) => {
   }
   return new RustStreamEngine({ ...opts, ...extra });
 };
-const { OomGuard } = require('./lib/oom-guard.js');
-const { locate, refresh: refreshBinaries, resolveShim, terminalCommand } = require('./lib/binary-locator.js');
-const { scheduledChatHeld, ChatStore, markActive, ACTIVE_WINDOW_MS, deriveFallbackTitle, recoverInterruptedChat, ownedByAnotherHost } = require('./lib/chat-store.js');
-const chatFolders = require('./lib/chat-folders.js');
-const projectFolders = require('./lib/project-folders.js');
-const { CodexThreadTitles, codexThreadTitle } = require('./lib/codex-thread-titles.js');
+const getOomGuardMod = lazyMod(() => require('./lib/oom-guard.js'));
+const OomGuard = lazyCtor(getOomGuardMod, 'OomGuard');
+const getBinaryLocatorMod = lazyMod(() => require('./lib/binary-locator.js'));
+const locate = lazyFn(getBinaryLocatorMod, 'locate');
+const refreshBinaries = lazyFn(getBinaryLocatorMod, 'refresh');
+const resolveShim = lazyFn(getBinaryLocatorMod, 'resolveShim');
+const terminalCommand = lazyFn(getBinaryLocatorMod, 'terminalCommand');
+const getChatStoreMod = lazyMod(() => require('./lib/chat-store.js'));
+const scheduledChatHeld = lazyFn(getChatStoreMod, 'scheduledChatHeld');
+const ChatStore = lazyCtor(getChatStoreMod, 'ChatStore');
+const markActive = lazyFn(getChatStoreMod, 'markActive');
+const ACTIVE_WINDOW_MS = 5 * 60 * 1000;
+const deriveFallbackTitle = lazyFn(getChatStoreMod, 'deriveFallbackTitle');
+const recoverInterruptedChat = lazyFn(getChatStoreMod, 'recoverInterruptedChat');
+const ownedByAnotherHost = lazyFn(getChatStoreMod, 'ownedByAnotherHost');
+const chatFolders = lazyProxy(() => require('./lib/chat-folders.js'));
+const projectFolders = lazyProxy(() => require('./lib/project-folders.js'));
+const getCodexThreadTitlesMod = lazyMod(() => require('./lib/codex-thread-titles.js'));
+const CodexThreadTitles = lazyCtor(getCodexThreadTitlesMod, 'CodexThreadTitles');
+const codexThreadTitle = lazyFn(getCodexThreadTitlesMod, 'codexThreadTitle');
 const { readAgentTitle, hasAgentTitles } = require('./lib/agent-titles.js');
-const { CodexChatSync, inputHash, repairImportedPrompts } = require('./lib/codex-chat-sync.js');
-const { historyPage, historyPageForward } = require('./lib/chat-history.js');
-const { subagentDetails } = require('./lib/subagent-details.js');
-const { ChatFind, historyWindow } = require('./lib/chat-find.js');
-const { summarizeActivity, createTaskbarBridge } = require('./lib/taskbar-status.js');
-const { UsageHistoryAggregator } = require('./lib/usage-history.js');
-const { lazyOutputRef } = require('./lib/tool-output-store.js');
-const chatFind = new ChatFind(); // find in chat: one cache of normalised message text, keyed by the message objects
+const getCodexChatSyncMod = lazyMod(() => require('./lib/codex-chat-sync.js'));
+const CodexChatSync = lazyCtor(getCodexChatSyncMod, 'CodexChatSync');
+const inputHash = lazyFn(getCodexChatSyncMod, 'inputHash');
+const repairImportedPrompts = lazyFn(getCodexChatSyncMod, 'repairImportedPrompts');
+const getChatHistoryMod = lazyMod(() => require('./lib/chat-history.js'));
+const historyPage = lazyFn(getChatHistoryMod, 'historyPage');
+const historyPageForward = lazyFn(getChatHistoryMod, 'historyPageForward');
+const getSubagentDetailsMod = lazyMod(() => require('./lib/subagent-details.js'));
+const subagentDetails = lazyFn(getSubagentDetailsMod, 'subagentDetails');
+const getChatFindMod = lazyMod(() => require('./lib/chat-find.js'));
+const historyWindow = lazyFn(getChatFindMod, 'historyWindow');
+const getTaskbarStatusMod = lazyMod(() => require('./lib/taskbar-status.js'));
+const summarizeActivity = lazyFn(getTaskbarStatusMod, 'summarizeActivity');
+const createTaskbarBridge = lazyFn(getTaskbarStatusMod, 'createTaskbarBridge');
+const getUsageHistoryMod = lazyMod(() => require('./lib/usage-history.js'));
+const UsageHistoryAggregator = lazyCtor(getUsageHistoryMod, 'UsageHistoryAggregator');
+const getToolOutputStoreMod = lazyMod(() => require('./lib/tool-output-store.js'));
+const lazyOutputRef = lazyFn(getToolOutputStoreMod, 'lazyOutputRef');
+let _chatFindInstance = null;
+const getChatFind = () => (_chatFindInstance ||= new (getChatFindMod().ChatFind)());
+const chatFind = new Proxy({}, {
+  get(_target, prop) {
+    const inst = getChatFind();
+    const val = inst[prop];
+    return typeof val === 'function' ? val.bind(inst) : val;
+  },
+});
 const TOOL_PREVIEW_MAX = 2000, TOOL_PREVIEW_CHARS = 1200; // longer outputs and diffs are sent in full only when the card is opened
 
 function countDiffLines(diff) {
@@ -410,36 +526,94 @@ function cloneEventWithout(event, omit) {
   }
   return copy;
 }
-const { route, routeBest, favoriteAgents } = require('./lib/auto-router.js');
-const { runtime: routingRuntime, projectStack, routedImages, continuedPrompt } = require('./lib/routing-runtime.js');
-const { contextAssets } = require('./lib/work-context.js');
+const getAutoRouterMod = lazyMod(() => require('./lib/auto-router.js'));
+const route = lazyFn(getAutoRouterMod, 'route');
+const routeBest = lazyFn(getAutoRouterMod, 'routeBest');
+const favoriteAgents = lazyFn(getAutoRouterMod, 'favoriteAgents');
+const getRoutingRuntimeMod = lazyMod(() => require('./lib/routing-runtime.js'));
+const routingRuntime = lazyFn(getRoutingRuntimeMod, 'runtime');
+const projectStack = lazyFn(getRoutingRuntimeMod, 'projectStack');
+const routedImages = lazyFn(getRoutingRuntimeMod, 'routedImages');
+const continuedPrompt = lazyFn(getRoutingRuntimeMod, 'continuedPrompt');
+const getWorkContextMod = lazyMod(() => require('./lib/work-context.js'));
+const contextAssets = lazyFn(getWorkContextMod, 'contextAssets');
 let contextAssetsJson = null; // the rail's category list and icons, read once from media/context-icons
-const { windowOf, GROQ_MODEL, capped: routingCapped } = require('./lib/routing.js');
+const getRoutingMod = lazyMod(() => require('./lib/routing.js'));
+const windowOf = lazyFn(getRoutingMod, 'windowOf');
+const routingCapped = lazyFn(getRoutingMod, 'capped');
 // Waiting for usage with no named reset: the usage readings end the wait; this re-check is only the fallback.
 const USAGE_RECHECK_MS = 15 * 60 * 1000;
 const { MODEL_CATALOG, AVAILABLE_MODELS, defaultModel, modelOption, resolveModel, quotaFor, quotaPoolKey } = require('./lib/model-catalog.js');
-const { CliHub, runCli, providerBusy, checkDesktopApps } = require('./lib/cli-tools.js');
-const { CliAccounts } = require('./lib/cli-accounts.js');
-const { GeminiAccounts, setCurrent: setGeminiAccounts, accountEnv } = require('./lib/gemini-accounts.js');
-const { GeminiApiKeys, setCurrent: setGeminiApiKeys } = require('./lib/gemini-api-keys.js');
-const { CodexAccounts, CopilotAccounts, GrokAccounts, setAccountManager } = require('./lib/provider-accounts.js');
-const { accountUsage } = require('./lib/account-usage.js');
-const { resetCopilotUsageCache } = require('./lib/copilot-usage.js');
+const getCliToolsMod = lazyMod(() => require('./lib/cli-tools.js'));
+const CliHub = lazyCtor(getCliToolsMod, 'CliHub');
+const runCli = lazyFn(getCliToolsMod, 'runCli');
+const providerBusy = lazyFn(getCliToolsMod, 'providerBusy');
+const checkDesktopApps = lazyFn(getCliToolsMod, 'checkDesktopApps');
+const getCliAccountsMod = lazyMod(() => require('./lib/cli-accounts.js'));
+const CliAccounts = lazyCtor(getCliAccountsMod, 'CliAccounts');
+const getGeminiAccountsMod = lazyMod(() => require('./lib/gemini-accounts.js'));
+const GeminiAccounts = lazyCtor(getGeminiAccountsMod, 'GeminiAccounts');
+const setGeminiAccounts = lazyFn(getGeminiAccountsMod, 'setCurrent');
+const accountEnv = lazyFn(getGeminiAccountsMod, 'accountEnv');
+const getGeminiApiKeysMod = lazyMod(() => require('./lib/gemini-api-keys.js'));
+const GeminiApiKeys = lazyCtor(getGeminiApiKeysMod, 'GeminiApiKeys');
+const setGeminiApiKeys = lazyFn(getGeminiApiKeysMod, 'setCurrent');
+const getProviderAccountsMod = lazyMod(() => require('./lib/provider-accounts.js'));
+const CodexAccounts = lazyCtor(getProviderAccountsMod, 'CodexAccounts');
+const CopilotAccounts = lazyCtor(getProviderAccountsMod, 'CopilotAccounts');
+const GrokAccounts = lazyCtor(getProviderAccountsMod, 'GrokAccounts');
+const setAccountManager = lazyFn(getProviderAccountsMod, 'setAccountManager');
+const getAccountUsageMod = lazyMod(() => require('./lib/account-usage.js'));
+const accountUsage = lazyFn(getAccountUsageMod, 'accountUsage');
+const getCopilotUsageMod = lazyMod(() => require('./lib/copilot-usage.js'));
+const resetCopilotUsageCache = lazyFn(getCopilotUsageMod, 'resetCopilotUsageCache');
 const { DEFAULT_SYSTEM_PROMPT, cleanPrompt, resolveSystemPrompt, promptFor, permissionFor, appendInstructions } = require('./media/model-prompts.js');
-const { KnowledgeStore } = require('./lib/knowledge');
+const getKnowledgeMod = lazyMod(() => require('./lib/knowledge'));
+const KnowledgeStore = lazyCtor(getKnowledgeMod, 'KnowledgeStore');
 const teamSkillsReviewText = (...args) => require('./lib/team-skills').teamSkillsReviewText(...args);
-const chatShare = require('./lib/chat-share');
-const { discoverSkills, resolveAttachedSkillNotes, skillWatchDirs } = require('./lib/skills-catalog.js');
-const { readSkillEntry } = require('./lib/skill-files.js');
-const { PRESET_LIST, presetIcons, normalizeSkillPrefs, isSkillAutoEnabled, isSkillAutoExcludedByDefault, skillIcon, generateSkillIcon } = require('./lib/skill-prefs.js');
-const { shouldMatchSkills, eligibleSkills, buildSkillQuestion, alreadyUsedSkillsInSession, resolvePiggybackedSkill, matchSkillStandalone, matchUiBlocksIntent } = require('./lib/skill-matcher.js');
-const { normalizeComposerLayout, togglePin, pinnedSkills, reconcileSkillPins } = require('./lib/composer-layout.js');
-const { connectCompare } = require('./lib/atlas-compare');
-const { discoverCliExtensions, addMcpServer } = require('./lib/cli-extensions.js');
-const { CostMeter, chatTotal, chatCost, turnCost, agyTurnUsage, LEDGER_VERSION } = require('./lib/api-cost.js');
+const chatShare = lazyProxy(() => require('./lib/chat-share'));
+const getSkillsCatalogMod = lazyMod(() => require('./lib/skills-catalog.js'));
+const discoverSkills = lazyFn(getSkillsCatalogMod, 'discoverSkills');
+const resolveAttachedSkillNotes = lazyFn(getSkillsCatalogMod, 'resolveAttachedSkillNotes');
+const skillWatchDirs = lazyFn(getSkillsCatalogMod, 'skillWatchDirs');
+const getSkillFilesMod = lazyMod(() => require('./lib/skill-files.js'));
+const readSkillEntry = lazyFn(getSkillFilesMod, 'readSkillEntry');
+const getSkillPrefsMod = lazyMod(() => require('./lib/skill-prefs.js'));
+const presetIcons = lazyFn(getSkillPrefsMod, 'presetIcons');
+const normalizeSkillPrefs = lazyFn(getSkillPrefsMod, 'normalizeSkillPrefs');
+const isSkillAutoEnabled = lazyFn(getSkillPrefsMod, 'isSkillAutoEnabled');
+const isSkillAutoExcludedByDefault = lazyFn(getSkillPrefsMod, 'isSkillAutoExcludedByDefault');
+const skillIcon = lazyFn(getSkillPrefsMod, 'skillIcon');
+const generateSkillIcon = lazyFn(getSkillPrefsMod, 'generateSkillIcon');
+const getSkillMatcherMod = lazyMod(() => require('./lib/skill-matcher.js'));
+const shouldMatchSkills = lazyFn(getSkillMatcherMod, 'shouldMatchSkills');
+const eligibleSkills = lazyFn(getSkillMatcherMod, 'eligibleSkills');
+const buildSkillQuestion = lazyFn(getSkillMatcherMod, 'buildSkillQuestion');
+const alreadyUsedSkillsInSession = lazyFn(getSkillMatcherMod, 'alreadyUsedSkillsInSession');
+const resolvePiggybackedSkill = lazyFn(getSkillMatcherMod, 'resolvePiggybackedSkill');
+const matchSkillStandalone = lazyFn(getSkillMatcherMod, 'matchSkillStandalone');
+const matchUiBlocksIntent = lazyFn(getSkillMatcherMod, 'matchUiBlocksIntent');
+const getComposerLayoutMod = lazyMod(() => require('./lib/composer-layout.js'));
+const normalizeComposerLayout = lazyFn(getComposerLayoutMod, 'normalizeComposerLayout');
+const togglePin = lazyFn(getComposerLayoutMod, 'togglePin');
+const pinnedSkills = lazyFn(getComposerLayoutMod, 'pinnedSkills');
+const reconcileSkillPins = lazyFn(getComposerLayoutMod, 'reconcileSkillPins');
+const getAtlasCompareMod = lazyMod(() => require('./lib/atlas-compare'));
+const connectCompare = lazyFn(getAtlasCompareMod, 'connectCompare');
+const getCliExtensionsMod = lazyMod(() => require('./lib/cli-extensions.js'));
+const discoverCliExtensions = lazyFn(getCliExtensionsMod, 'discoverCliExtensions');
+const addMcpServer = lazyFn(getCliExtensionsMod, 'addMcpServer');
+const getApiCostMod = lazyMod(() => require('./lib/api-cost.js'));
+const CostMeter = lazyCtor(getApiCostMod, 'CostMeter');
+const chatTotal = lazyFn(getApiCostMod, 'chatTotal');
+const chatCost = lazyFn(getApiCostMod, 'chatCost');
+const turnCost = lazyFn(getApiCostMod, 'turnCost');
+const agyTurnUsage = lazyFn(getApiCostMod, 'agyTurnUsage');
 const { isLimitNotice, LIMIT_RE, resetsInMs } = require('./media/limit-notice.js');
-const { capabilitiesHint } = require('./lib/capabilities-hint.js');
-const { linkBundledSkills } = require('./lib/skills-link.js');
+const getCapabilitiesHintMod = lazyMod(() => require('./lib/capabilities-hint.js'));
+const capabilitiesHint = lazyFn(getCapabilitiesHintMod, 'capabilitiesHint');
+const getSkillsLinkMod = lazyMod(() => require('./lib/skills-link.js'));
+const linkBundledSkills = lazyFn(getSkillsLinkMod, 'linkBundledSkills');
 /** "RESOURCE_EXHAUSTED: <pool> quota reached. Resets in 3h21m." when this Antigravity model's pool is empty by the usage gauge; else null. */
 function spentPoolNotice(agent, modelId) {
   if (agent !== 'gemini') return null;
@@ -457,43 +631,108 @@ function spentPoolNotice(agent, modelId) {
   const pool = quotaPoolKey(option || { agent, model: modelId }) === 'antigravityClaudeGpt' ? 'Claude and GPT' : (option?.label || 'Antigravity');
   return `RESOURCE_EXHAUSTED: ${pool} usage quota reached. Resets in ${reset}.`;
 }
-const { accessFailure, cliErrorLine, networkFailure, hasPhysicalNetworkInterface, checkOnline } = require('./lib/provider-access.js');
-const { recordProviderNotice, recordToolEnd, recordThought, finishThought, quotaAvailable } = require('./lib/turn-record.js');
-const queueCompress = require('./lib/queue-compress.js');
-const { AuthGate } = require('./lib/auth-gate.js');
-const clankerAgent = require('./lib/clanker-agent.js');
-const clankerPreview = require('./lib/clanker-preview.js');
-const { createPreviewTracker, detectLivePreview, isLoopbackHttpUrl, probeLoopbackLive, createLivePreviewWatch } = require('./lib/live-preview.js');
-const { createStageManager } = require('./lib/stage-manager.js');
-const { createCadLiveTracker, detectCadActivityStart, detectCadArtifact } = require('./lib/cad-live-preview.js');
-const { showAuthPrompt } = require('./lib/auth-prompt.js');
-const { SchedulerQueue, ACTIVE_STATUSES, isDue, resetObserved, freedBySwitch, firstPrompt } = require('./lib/scheduler-queue.js');
+const getProviderAccessMod = lazyMod(() => require('./lib/provider-access.js'));
+const accessFailure = lazyFn(getProviderAccessMod, 'accessFailure');
+const cliErrorLine = lazyFn(getProviderAccessMod, 'cliErrorLine');
+const networkFailure = lazyFn(getProviderAccessMod, 'networkFailure');
+const hasPhysicalNetworkInterface = lazyFn(getProviderAccessMod, 'hasPhysicalNetworkInterface');
+const checkOnline = lazyFn(getProviderAccessMod, 'checkOnline');
+const getTurnRecordMod = lazyMod(() => require('./lib/turn-record.js'));
+const recordProviderNotice = lazyFn(getTurnRecordMod, 'recordProviderNotice');
+const recordToolEnd = lazyFn(getTurnRecordMod, 'recordToolEnd');
+const recordThought = lazyFn(getTurnRecordMod, 'recordThought');
+const finishThought = lazyFn(getTurnRecordMod, 'finishThought');
+const quotaAvailable = lazyFn(getTurnRecordMod, 'quotaAvailable');
+const queueCompress = lazyProxy(() => require('./lib/queue-compress.js'));
+const getAuthGateMod = lazyMod(() => require('./lib/auth-gate.js'));
+const AuthGate = lazyCtor(getAuthGateMod, 'AuthGate');
+const clankerAgent = lazyProxy(() => require('./lib/clanker-agent.js'));
+const clankerPreview = lazyProxy(() => require('./lib/clanker-preview.js'));
+const getLivePreviewMod = lazyMod(() => require('./lib/live-preview.js'));
+const createPreviewTracker = lazyFn(getLivePreviewMod, 'createPreviewTracker');
+const detectLivePreview = lazyFn(getLivePreviewMod, 'detectLivePreview');
+const isLoopbackHttpUrl = lazyFn(getLivePreviewMod, 'isLoopbackHttpUrl');
+const probeLoopbackLive = lazyFn(getLivePreviewMod, 'probeLoopbackLive');
+const createLivePreviewWatch = lazyFn(getLivePreviewMod, 'createLivePreviewWatch');
+const getStageManagerMod = lazyMod(() => require('./lib/stage-manager.js'));
+const createStageManager = lazyFn(getStageManagerMod, 'createStageManager');
+const getCadLivePreviewMod = lazyMod(() => require('./lib/cad-live-preview.js'));
+const createCadLiveTracker = lazyFn(getCadLivePreviewMod, 'createCadLiveTracker');
+const detectCadActivityStart = lazyFn(getCadLivePreviewMod, 'detectCadActivityStart');
+const detectCadArtifact = lazyFn(getCadLivePreviewMod, 'detectCadArtifact');
+const getAuthPromptMod = lazyMod(() => require('./lib/auth-prompt.js'));
+const showAuthPrompt = lazyFn(getAuthPromptMod, 'showAuthPrompt');
+const getSchedulerQueueMod = lazyMod(() => require('./lib/scheduler-queue.js'));
+const SchedulerQueue = lazyCtor(getSchedulerQueueMod, 'SchedulerQueue');
+const isDue = lazyFn(getSchedulerQueueMod, 'isDue');
+const resetObserved = lazyFn(getSchedulerQueueMod, 'resetObserved');
+const freedBySwitch = lazyFn(getSchedulerQueueMod, 'freedBySwitch');
+const firstPrompt = lazyFn(getSchedulerQueueMod, 'firstPrompt');
 const { ATTACHMENT_LIMIT_MIB, MAX_ATTACHMENT_BYTES } = require('./lib/attachments');
-const { keepAwake } = require('./lib/keep-awake');
-const { IdePresence, runnerActive } = require('./lib/runner-lock.js');
-const headlessRunner = require('./lib/headless-runner.js');
-const runDueCli = require('./lib/run-due-cli.js');
-const runnerService = require('./lib/runner-service.js');
-const { SessionWarmup } = require('./lib/session-warmup');
-const { CloudWarmup } = require('./lib/cloud-warmup');
-const { subscriptionBilled } = require('./lib/billing-mode');
-const { installInvestigations } = require('./lib/investigation-commands.js');
-const { createInvestigationBridge, investigationOptions } = require('./lib/investigation-bridge.js');
-const { ProjectRegistry, projectFiles, describe: describeProject, findIcon, realPath } = require('./lib/projects.js');
-const { createWorkspaceProjectSync, isWorktreeWindow } = require('./lib/workspace-sync.js');
-const { resolveFileRef } = require('./lib/file-links.js');
-const { createActiveEditorTracker } = require('./lib/active-editor-file.js');
-const { TelegramBridge, DOCK_KEYBOARD, escapeHtml, markdownToTelegramHtml } = require('./lib/telegram-bridge.js');
-const { configureTelegram: setupTelegram, TOKEN_KEY, CHAT_KEY, OWNER_KEY } = require('./lib/telegram-setup.js');
-const { forwardRequest, bindTelegramControls } = require('./lib/telegram-control.js');
-const { createHotkeyDispatcher } = require('./lib/hotkey-dispatch.js');
-const { scanConflicts, readConflictSources } = require('./lib/hotkey-conflicts.js');
-const { LinuxPortalShortcuts } = require('./lib/linux-portal-shortcuts.js');
-const { resolveEditorTheme } = require('./lib/editor-theme.js');
-const { describeContextReset, isContextDrop } = require('./lib/context-reset.js');
-const { providerBriefing, buildHandoff, buildCompactionHandoff, taskState, checkpointStart, estimateTokens, COMPACT_DIRECTIVE, COMPACT_TARGET_TOKENS } = require('./lib/chat-handoff.js');
-const { CodexCommandCatalog } = require('./lib/codex-commands.js');
-const { SlashCommandCatalog } = require('./lib/slash-commands.js');
+const getKeepAwakeMod = lazyMod(() => require('./lib/keep-awake'));
+const keepAwake = lazyFn(getKeepAwakeMod, 'keepAwake');
+const getRunnerLockMod = lazyMod(() => require('./lib/runner-lock.js'));
+const IdePresence = lazyCtor(getRunnerLockMod, 'IdePresence');
+const runnerActive = lazyFn(getRunnerLockMod, 'runnerActive');
+const headlessRunner = lazyProxy(() => require('./lib/headless-runner.js'));
+const runDueCli = lazyProxy(() => require('./lib/run-due-cli.js'));
+const runnerService = lazyProxy(() => require('./lib/runner-service.js'));
+const getSessionWarmupMod = lazyMod(() => require('./lib/session-warmup'));
+const SessionWarmup = lazyCtor(getSessionWarmupMod, 'SessionWarmup');
+const getCloudWarmupMod = lazyMod(() => require('./lib/cloud-warmup'));
+const CloudWarmup = lazyCtor(getCloudWarmupMod, 'CloudWarmup');
+const getBillingModeMod = lazyMod(() => require('./lib/billing-mode'));
+const subscriptionBilled = lazyFn(getBillingModeMod, 'subscriptionBilled');
+const getInvestigationCommandsMod = lazyMod(() => require('./lib/investigation-commands.js'));
+const installInvestigations = lazyFn(getInvestigationCommandsMod, 'installInvestigations');
+const getInvestigationBridgeMod = lazyMod(() => require('./lib/investigation-bridge.js'));
+const createInvestigationBridge = lazyFn(getInvestigationBridgeMod, 'createInvestigationBridge');
+const investigationOptions = lazyFn(getInvestigationBridgeMod, 'investigationOptions');
+const getProjectsMod = lazyMod(() => require('./lib/projects.js'));
+const ProjectRegistry = lazyCtor(getProjectsMod, 'ProjectRegistry');
+const projectFiles = lazyFn(getProjectsMod, 'projectFiles');
+const describeProject = lazyFn(getProjectsMod, 'describe');
+const findIcon = lazyFn(getProjectsMod, 'findIcon');
+const realPath = lazyFn(getProjectsMod, 'realPath');
+const getWorkspaceSyncMod = lazyMod(() => require('./lib/workspace-sync.js'));
+const createWorkspaceProjectSync = lazyFn(getWorkspaceSyncMod, 'createWorkspaceProjectSync');
+const isWorktreeWindow = lazyFn(getWorkspaceSyncMod, 'isWorktreeWindow');
+const getFileLinksMod = lazyMod(() => require('./lib/file-links.js'));
+const resolveFileRef = lazyFn(getFileLinksMod, 'resolveFileRef');
+const getActiveEditorFileMod = lazyMod(() => require('./lib/active-editor-file.js'));
+const createActiveEditorTracker = lazyFn(getActiveEditorFileMod, 'createActiveEditorTracker');
+const getTelegramBridgeMod = lazyMod(() => require('./lib/telegram-bridge.js'));
+const TelegramBridge = lazyCtor(getTelegramBridgeMod, 'TelegramBridge');
+const escapeHtml = lazyFn(getTelegramBridgeMod, 'escapeHtml');
+const markdownToTelegramHtml = lazyFn(getTelegramBridgeMod, 'markdownToTelegramHtml');
+const getTelegramSetupMod = lazyMod(() => require('./lib/telegram-setup.js'));
+const setupTelegram = lazyFn(getTelegramSetupMod, 'configureTelegram');
+const getTelegramControlMod = lazyMod(() => require('./lib/telegram-control.js'));
+const forwardRequest = lazyFn(getTelegramControlMod, 'forwardRequest');
+const bindTelegramControls = lazyFn(getTelegramControlMod, 'bindTelegramControls');
+const getHotkeyDispatchMod = lazyMod(() => require('./lib/hotkey-dispatch.js'));
+const createHotkeyDispatcher = lazyFn(getHotkeyDispatchMod, 'createHotkeyDispatcher');
+const getHotkeyConflictsMod = lazyMod(() => require('./lib/hotkey-conflicts.js'));
+const scanConflicts = lazyFn(getHotkeyConflictsMod, 'scanConflicts');
+const readConflictSources = lazyFn(getHotkeyConflictsMod, 'readConflictSources');
+const getLinuxPortalMod = lazyMod(() => require('./lib/linux-portal-shortcuts.js'));
+const LinuxPortalShortcuts = lazyCtor(getLinuxPortalMod, 'LinuxPortalShortcuts');
+const getEditorThemeMod = lazyMod(() => require('./lib/editor-theme.js'));
+const resolveEditorTheme = lazyFn(getEditorThemeMod, 'resolveEditorTheme');
+const getContextResetMod = lazyMod(() => require('./lib/context-reset.js'));
+const describeContextReset = lazyFn(getContextResetMod, 'describeContextReset');
+const isContextDrop = lazyFn(getContextResetMod, 'isContextDrop');
+const getChatHandoffMod = lazyMod(() => require('./lib/chat-handoff.js'));
+const providerBriefing = lazyFn(getChatHandoffMod, 'providerBriefing');
+const buildHandoff = lazyFn(getChatHandoffMod, 'buildHandoff');
+const buildCompactionHandoff = lazyFn(getChatHandoffMod, 'buildCompactionHandoff');
+const taskState = lazyFn(getChatHandoffMod, 'taskState');
+const checkpointStart = lazyFn(getChatHandoffMod, 'checkpointStart');
+const estimateTokens = lazyFn(getChatHandoffMod, 'estimateTokens');
+const getCodexCommandsMod = lazyMod(() => require('./lib/codex-commands.js'));
+const CodexCommandCatalog = lazyCtor(getCodexCommandsMod, 'CodexCommandCatalog');
+const getSlashCommandsMod = lazyMod(() => require('./lib/slash-commands.js'));
+const SlashCommandCatalog = lazyCtor(getSlashCommandsMod, 'SlashCommandCatalog');
 
 // Nominal windows for the gauge. Harnesses with native compaction manage their own thresholds.
 const CONTEXT_LIMITS = { claude: 1000000, codex: 1000000, gemini: 1048576 };
@@ -506,28 +745,41 @@ const modelWindow = (deps, model, context) => windowOf({ ...model, ...deps.routi
 const usageEventOf = (context) => ({ type: 'usage', agent: context.agent, contextTokens: context.tokens, contextWindow: context.limit, estimated: context.estimated });
 const DELTA_BATCH_MS = 33; // reply text reaches the window at most about every second frame, see ChatRun.postEvent
 const SUBAGENT_LOG_LIMIT = 3000; // subagent events kept per chat for the agents viewer
-const { notifyReply, textAfterLastTool } = require('./lib/notify.js');
-const { sweepStorage } = require('./lib/storage-gc.js');
-const voiceArchive = require('./lib/voice-archive.js');
-const { planUndo, applyUndo, fileCount, fileList } = require('./lib/turn-undo.js');
-const turnDiff = require('./lib/turn-diff.js');
-const { parseLoopCommand, USAGE: LOOP_USAGE } = require('./lib/loop-command.js');
-const chatWorktree = require('./lib/chat-worktree.js');
-const gitTree = require('./lib/git-tree.js');
+const getNotifyMod = lazyMod(() => require('./lib/notify.js'));
+const notifyReply = lazyFn(getNotifyMod, 'notifyReply');
+const textAfterLastTool = lazyFn(getNotifyMod, 'textAfterLastTool');
+const getStorageGcMod = lazyMod(() => require('./lib/storage-gc.js'));
+const sweepStorage = lazyFn(getStorageGcMod, 'sweepStorage');
+const voiceArchive = lazyProxy(() => require('./lib/voice-archive.js'));
+const getTurnUndoMod = lazyMod(() => require('./lib/turn-undo.js'));
+const planUndo = lazyFn(getTurnUndoMod, 'planUndo');
+const applyUndo = lazyFn(getTurnUndoMod, 'applyUndo');
+const fileCount = lazyFn(getTurnUndoMod, 'fileCount');
+const fileList = lazyFn(getTurnUndoMod, 'fileList');
+const turnDiff = lazyProxy(() => require('./lib/turn-diff.js'));
+const getLoopCommandMod = lazyMod(() => require('./lib/loop-command.js'));
+const parseLoopCommand = lazyFn(getLoopCommandMod, 'parseLoopCommand');
+const chatWorktree = lazyProxy(() => require('./lib/chat-worktree.js'));
+const gitTree = lazyProxy(() => require('./lib/git-tree.js'));
 const { verifyInstruction, ARCHITECT_PREFIX, buildInstruction } = require('./lib/turn-extras.js');
-const { buildReviewPrompt } = require('./lib/local-review.js');
-const lifecycleHooks = require('./lib/lifecycle-hooks.js');
-const postTurnChecks = require('./lib/post-turn-checks.js');
-const customAgents = require('./lib/custom-agents.js');
-const projectMemory = require('./lib/project-memory.js');
-const repoTrust = require('./lib/repo-trust.js');
-const routineParser = require('./lib/routine-parser.js');
-const routineReducer = require('./lib/routine-reducer.js');
-const { RoutineRunner } = require('./lib/routine-runner.js');
-const { CtlSocketServer } = require('./lib/ctl-socket.js');
-const clankerCtl = require('./lib/clanker-ctl.js');
-const { createRemoteGateway, detectBindTargets } = require('./lib/remote-gateway.js');
-const compactionPolicy = require('./lib/compaction-policy.js');
+const getLocalReviewMod = lazyMod(() => require('./lib/local-review.js'));
+const buildReviewPrompt = lazyFn(getLocalReviewMod, 'buildReviewPrompt');
+const lifecycleHooks = lazyProxy(() => require('./lib/lifecycle-hooks.js'));
+const postTurnChecks = lazyProxy(() => require('./lib/post-turn-checks.js'));
+const customAgents = lazyProxy(() => require('./lib/custom-agents.js'));
+const projectMemory = lazyProxy(() => require('./lib/project-memory.js'));
+const repoTrust = lazyProxy(() => require('./lib/repo-trust.js'));
+const routineParser = lazyProxy(() => require('./lib/routine-parser.js'));
+const routineReducer = lazyProxy(() => require('./lib/routine-reducer.js'));
+const getRoutineRunnerMod = lazyMod(() => require('./lib/routine-runner.js'));
+const RoutineRunner = lazyCtor(getRoutineRunnerMod, 'RoutineRunner');
+const getCtlSocketMod = lazyMod(() => require('./lib/ctl-socket.js'));
+const CtlSocketServer = lazyCtor(getCtlSocketMod, 'CtlSocketServer');
+const clankerCtl = lazyProxy(() => require('./lib/clanker-ctl.js'));
+const getRemoteGatewayMod = lazyMod(() => require('./lib/remote-gateway.js'));
+const createRemoteGateway = lazyFn(getRemoteGatewayMod, 'createRemoteGateway');
+const detectBindTargets = lazyFn(getRemoteGatewayMod, 'detectBindTargets');
+const compactionPolicy = lazyProxy(() => require('./lib/compaction-policy.js'));
 
 const PLAN_MODE_PREFIX = 'PLAN MODE (read-only): Inspect the codebase and propose a concise, step-by-step implementation plan with target files and checks. Do NOT edit files or run mutating commands until the user approves the plan.';
 const repoTrustFile = (dir) => {
@@ -1038,17 +1290,21 @@ class TunnelManager {
   stop() { if (this.childProcess && !this.childProcess.killed) this.childProcess.kill(); this.childProcess = null; this.publicUrl = null; this.status = 'off'; this.render(); return this.onOff(); }
   dispose() { return this.stop(); }
 }
-const { voiceRouterDir, repoRoot } = require('./lib/paths');
+const getPathsMod = lazyMod(() => require('./lib/paths'));
+const voiceRouterDir = lazyFn(getPathsMod, 'voiceRouterDir');
+const repoRoot = lazyFn(getPathsMod, 'repoRoot');
+let _voiceRouterDir = null;
 function getVoiceRouterDir() {
-  return voiceRouterDir({ fromDir: __dirname });
+  return (_voiceRouterDir ||= voiceRouterDir({ fromDir: __dirname }));
 }
-const VOICE_ROUTER_DIR = getVoiceRouterDir();
-const { DEFAULT_FORMATTING_PROMPT, cleanFormattingPrompt } = require(path.join(VOICE_ROUTER_DIR, 'lib', 'formatting-prompt.cjs'));
+let _formattingPromptMod = null;
+const getFormattingPromptMod = () => (_formattingPromptMod ||= require(path.join(getVoiceRouterDir(), 'lib', 'formatting-prompt.cjs')));
+const cleanFormattingPrompt = (...args) => getFormattingPromptMod().cleanFormattingPrompt(...args);
 const formattingPromptConfig = () => {
   const cfg = vscode.workspace.getConfiguration('aiChatPanel');
   return {
     text: cleanFormattingPrompt(cfg.get('formattingPrompt', '')),
-    defaultText: DEFAULT_FORMATTING_PROMPT,
+    defaultText: getFormattingPromptMod().DEFAULT_FORMATTING_PROMPT,
   };
 };
 const POLISH_MAX_CHARS = 12000; // what the composer's Polish button sends to the cleanup model in one go
@@ -1125,7 +1381,7 @@ function titleFor(chat) {
 function loadVoiceRouterEnv() {
   let content;
   try {
-    content = fs.readFileSync(path.join(VOICE_ROUTER_DIR, '.env'), 'utf8');
+    content = fs.readFileSync(path.join(getVoiceRouterDir(), '.env'), 'utf8');
   } catch {
     return;
   }
@@ -1149,7 +1405,7 @@ let routingRuntimeRef = null; // set in activate(): lets the voice client share 
 function loadVoiceRouterModules() {
   if (!voiceRouterModulesPromise) {
     loadVoiceRouterEnv();
-    const libDir = path.join(VOICE_ROUTER_DIR, 'lib');
+    const libDir = path.join(getVoiceRouterDir(), 'lib');
     voiceRouterModulesPromise = Promise.all([
       import(pathToFileURL(path.join(libDir, 'quota-reader.mjs')).href),
       import(pathToFileURL(path.join(libDir, 'groq-client.mjs')).href),
@@ -1208,9 +1464,14 @@ function safeAttachmentPaths(deps, paths) {
 }
 
 // Types the chat can preview itself; the CLI always receives the original file. Text and tables are recognised by extension in the webview.
-const { officePdf, formats: officeFormats, iworkFormats, packIworkBundle } = require('./lib/office-preview');
-const { resolveWebviewBundle } = require('./lib/webview-assets.js');
-const { blendToGlb, renderBlenderPreview, BLENDER_RENDER_EXTS } = require('./lib/blender-preview');
+const getOfficePreviewMod = lazyMod(() => require('./lib/office-preview'));
+const officePdf = lazyFn(getOfficePreviewMod, 'officePdf');
+const packIworkBundle = lazyFn(getOfficePreviewMod, 'packIworkBundle');
+const getWebviewAssetsMod = lazyMod(() => require('./lib/webview-assets.js'));
+const resolveWebviewBundle = lazyFn(getWebviewAssetsMod, 'resolveWebviewBundle');
+const getBlenderPreviewMod = lazyMod(() => require('./lib/blender-preview'));
+const blendToGlb = lazyFn(getBlenderPreviewMod, 'blendToGlb');
+const renderBlenderPreview = lazyFn(getBlenderPreviewMod, 'renderBlenderPreview');
 const ATTACHMENT_TYPES = {
   '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.png': 'image/png', '.apng': 'image/apng', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp', '.avif': 'image/avif', '.ico': 'image/x-icon',
   '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.ogv': 'video/ogg', '.mkv': 'video/x-matroska', '.avi': 'video/x-msvideo', '.mts': 'video/mp2t', '.m2ts': 'video/mp2t',
@@ -1369,7 +1630,8 @@ async function planTurn(run, message, deps) {
       if (!option && routingDecision.waiting_on) Object.assign(error, { code: 'AUTO_USAGE_WAIT', retryAt: routingDecision.retry_at, waitingOn: routingDecision.waiting_on });
       throw error;
     }
-    option = modelOption(routingDecision.pick) || (routingDecision.pick === GROQ_MODEL.id ? routingDecision.text_destination || GROQ_MODEL : null);
+    const groqModel = getRoutingMod().GROQ_MODEL;
+    option = modelOption(routingDecision.pick) || (routingDecision.pick === groqModel.id ? routingDecision.text_destination || groqModel : null);
     if (previous?.id !== option?.id) run.chat.routingTurns = 0;
     else run.chat.routingTurns = (run.chat.routingTurns || 0) + 1;
     run.chat.routingModelId = option?.id;
@@ -1569,11 +1831,17 @@ class ChatRun {
     };
     this.streamEngine = makeStreamEngine({ cwd: deps.workspaceDir, attachmentsDir: deps.attachmentsDir || null, chatId: chat.id, models: deps.getModels(), permissionMode: deps.getPermissionMode?.() || 'fullAccess', interactive: true, promptReactions: () => vscode.workspace.getConfiguration('aiChatPanel').get('promptReactions', true), wrapSpawn: deps.wrapSpawn || null, stopScope: deps.stopScope || null, costPricer: liveCostPricer });
     this.streamEngine.on('event', (event) => this.handleStreamEvent(event));
+    this.streamEngine.on('turn_bases', ({ bases, startedAt } = {}) => {
+      if (bases?.size && this.activeAssistantMessage && !this.activeAssistantMessage.compact) {
+        this.turnUndo = { bases: [...bases], startedAt: Number.isFinite(startedAt) ? startedAt : this.streamEngine.turnStartedAt };
+      }
+    });
     this.ensureCtlEnv();
     // The chat's API value so far (api-cost.js). Chats saved before it was kept, or before the last pricing fix, get theirs rebuilt from their replies.
-    if (!Number.isFinite(this.chat.apiCostUsd) || this.chat.apiCostV !== LEDGER_VERSION) {
+    const ledgerVersion = getApiCostMod().LEDGER_VERSION;
+    if (!Number.isFinite(this.chat.apiCostUsd) || this.chat.apiCostV !== ledgerVersion) {
       this.chat.apiCostUsd = chatTotal(this.chat, deps.getCostMeter?.()?.live?.prices);
-      this.chat.apiCostV = LEDGER_VERSION;
+      this.chat.apiCostV = ledgerVersion;
     }
   }
 
@@ -1777,7 +2045,9 @@ class ChatRun {
 
   /** Turn end: notes on the reply which files the turn changed (nothing is kept when none), and tells the window. */
   recordUndo(reply) {
-    const undo = this.turnUndo;
+    const undo = this.turnUndo || (this.streamEngine.turnBases?.size && reply && !reply.compact
+      ? { bases: [...this.streamEngine.turnBases], startedAt: this.streamEngine.turnStartedAt }
+      : null);
     this.turnUndo = null;
     if (!undo || !reply || reply.compact) return 0;
     const summary = turnDiff.summarizeTurn(undo.bases, undo.startedAt, this.deps.workspaceDir);
@@ -3080,7 +3350,7 @@ class ChatRun {
     // transcript once so the first rich checkpoint can recover what remains.
     const from = lastCheckpoint?.retainedTokens ? checkpointStart(this.chat.messages) : 0;
     const history = buildCompactionHandoff(this.chat.messages.slice(from), agent);
-    const directive = compactionPolicy.buildCompactDirective(COMPACT_DIRECTIVE, focus);
+    const directive = compactionPolicy.buildCompactDirective(getChatHandoffMod().COMPACT_DIRECTIVE, focus);
     const fromTranscript = [history, directive].filter(Boolean).join('\n\n');
     const overflowing = this.chat.context?.agent === agent && this.chat.context.tokens >= contextLimitOf(agent, this.chat.context);
     const resume = overflowing ? null : session?.id || null;
@@ -3456,7 +3726,7 @@ class ChatRun {
         // turn opens a fresh session briefed from this checkpoint on.
         reply.checkpoint = true;
         this.chat.sessions = { ...this.chat.sessions, [reply.agent]: {} };
-        reply.retainedTokens = Math.min(COMPACT_TARGET_TOKENS, estimateTokens(buildHandoff(this.chat.messages.slice(checkpointStart(this.chat.messages)), reply.agent)));
+        reply.retainedTokens = Math.min(getChatHandoffMod().COMPACT_TARGET_TOKENS, estimateTokens(buildHandoff(this.chat.messages.slice(checkpointStart(this.chat.messages)), reply.agent)));
         // The latest checkpoint subsumes earlier hidden context. Keep saved
         // chat files bounded across repeated compactions.
         for (const message of this.chat.messages) if (message !== reply && message.checkpoint) delete message.compactContext;
@@ -3514,7 +3784,7 @@ class ChatRun {
           : computed;
         const billing = paidKey ? 'apiKey' : 'subscription';
         this.chat.apiCostUsd = (this.chat.apiCostUsd || 0) + (cost?.usd || 0);
-        this.chat.apiCostV = LEDGER_VERSION;
+        this.chat.apiCostV = getApiCostMod().LEDGER_VERSION;
         if (this.activeAssistantMessage && cost) this.activeAssistantMessage.apiCost = { usd: cost.usd, source: cost.source, model: turnModel, ...(paidKey ? { billing: 'apiKey', apiKeyId: paidKey.keyId } : {}) };
         meter.record(turnAgent, cost, { billing });
         if (!cost && turnModel) void meter.refreshPrices([turnModel]); // a model the tables did not know yet
@@ -6324,7 +6594,7 @@ class ChatWindowHost {
     const notice = (text) => run.post({ type: 'notice', text });
     const parsed = parseLoopCommand(args);
     if (parsed.error) return notice(parsed.error);
-    if (parsed.action === 'help') return notice(LOOP_USAGE);
+    if (parsed.action === 'help') return notice(getLoopCommandMod().USAGE);
     if (parsed.action === 'stop') {
       const stopped = await this.deps.schedulerQueue.stopRepeating(run.chat.id);
       this.deps.notifySchedulerQueue?.();
@@ -7510,8 +7780,9 @@ class ChatWindowHost {
       const resolved = await resolveFileRef(message.path, this.deps.workspaceDir);
       if (!resolved) return reply({ error: '3D file not found.' });
       const ext = path.extname(resolved).toLowerCase();
-      if (!BLENDER_RENDER_EXTS.has(ext)) {
-        return reply({ error: `Blender Cycles preview supports ${[...BLENDER_RENDER_EXTS].join(', ')} files.` });
+      const blenderRenderExts = getBlenderPreviewMod().BLENDER_RENDER_EXTS;
+      if (!blenderRenderExts.has(ext)) {
+        return reply({ error: `Blender Cycles preview supports ${[...blenderRenderExts].join(', ')} files.` });
       }
       const result = await renderBlenderPreview(resolved, {
         style: message.style,
@@ -7568,7 +7839,7 @@ class ChatWindowHost {
           : ATTACHMENT_TYPES[ext] || (TEXT_PREVIEW_EXT.test(ext) ? 'text/plain' : null);
       if (!mime) return reply({ error: 'Preview not supported' });
       const stat = await fs.promises.stat(resolved);
-      const isIworkBundle = stat.isDirectory() && iworkFormats.has(ext);
+      const isIworkBundle = stat.isDirectory() && getOfficePreviewMod().iworkFormats.has(ext);
       if (!stat.isFile() && !isIworkBundle) return reply({ error: 'Preview not supported' });
       const name = path.basename(resolved);
       const recordPreviewed = (p) => {
@@ -7635,7 +7906,7 @@ class ChatWindowHost {
       const kind = mime.startsWith('audio/') ? 'audio' : mime.startsWith('video/') ? 'video' : mime === 'application/pdf' ? 'pdf' : CAD_PREVIEW_EXTS.has(ext) ? 'cad' : undefined;
       const tooLarge = () => reply({ error: `Too large to preview (${Math.round(stat.size / 1048576)} MB)`, path: resolved });
       const previewLimit = ext === '.obj' ? LARGE_OBJ_LIMIT_MIB * 1048576 : CAD_PREVIEW_EXTS.has(ext) ? MAX_ATTACHMENT_BYTES : PREVIEW_MAX_BYTES;
-      if ((officeFormats.has(ext) || CAD_PREVIEW_EXTS.has(ext)) && stat.size > previewLimit) return tooLarge();
+      if ((getOfficePreviewMod().formats.has(ext) || CAD_PREVIEW_EXTS.has(ext)) && stat.size > previewLimit) return tooLarge();
       if (kind === 'pdf') this.watchDocumentPreview(resolved);
       let servePath = resolved;
       let serveMime = mime;
@@ -7886,7 +8157,7 @@ class ChatWindowHost {
       const limit = /\.obj$/i.test(fsPath) ? LARGE_OBJ_LIMIT_MIB : ATTACHMENT_LIMIT_MIB;
       if (stat.size > limit * 1048576) {
         // Large video files register by reference in the project Media Bin instead of copying gigabytes into attachment storage.
-        if (VIDEO_EXT_RE.test(fsPath)) {
+        if (getMediaBinMod().VIDEO_EXT_RE.test(fsPath)) {
           const bin = getMediaBin(this.deps.sessionDir);
           const key = mediaProjectKey(run, this.deps.workspaceDir);
           const { added, clips } = await bin.add(key, [fsPath], { probe: true });
@@ -8239,7 +8510,7 @@ class ChatWindowHost {
     const groqModel = cfg.get('voiceGroqModel', 'whisper-large-v3-turbo') === 'whisper-large-v3'
       ? 'whisper-large-v3'
       : 'whisper-large-v3-turbo';
-    const localModel = cfg.get('voiceLocalModel', DEFAULT_LOCAL_MODEL);
+    const localModel = cfg.get('voiceLocalModel', getLocalSttMod().DEFAULT_LOCAL_MODEL);
     const ffmpeg = this.deps.voiceCapture.ffmpeg();
     const projectName = this.deps.projects?.get(this.chat.projectId)?.name || voiceProjectName(this.chat.projectId);
     const baseTerms = await voiceVocabulary(this.chat.projectId, projectName);
@@ -8749,7 +9020,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
 
   <script nonce="${nonce}" src="${errorReportUri}"></script>
   <script nonce="${nonce}">window.CLANKER_MARK = ${JSON.stringify(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-dark.svg')).toString())}; window.MODEL_CATALOG = ${JSON.stringify(MODEL_CATALOG)}; window.AVAILABLE_MODELS = ${JSON.stringify(AVAILABLE_MODELS.filter((entry) => this.deps.cliAccounts?.isEnabled(entry.agent) !== false))}; window.TIME_PREFS = ${timePrefs()}; window.TOOL_PREFS = ${JSON.stringify({ openFailed: openFailedToolCards() })}; window.SUGGEST_ACTIVE_FILE = ${JSON.stringify(suggestActiveFileEnabled())}; window.DETAIL_LEVEL = ${detailLevel()}; window.CLANKER_VOLUME = ${mediaVolume()}; window.CHAT_FOLDERS_ENABLED = ${JSON.stringify(chatFoldersEnabled())}; window.RAIL_LIMITS = ${JSON.stringify(railLimits())}; window.SIDEBAR_CONTROLS = ${JSON.stringify(SIDEBAR_CONTROLS)}; window.SIDEBAR_ENABLED = ${JSON.stringify(sidebarControls())}; window.ANTIGRAVITY_RING = ${JSON.stringify(antigravityRing())}; window.CAD_UP_AXIS = ${JSON.stringify(cadUpAxis())}; window.CAD_AUTO_ORIENT = ${JSON.stringify(cadAutoOrient())}; window.CAD_PROGRAM_ORIENTATIONS = ${JSON.stringify(cadProgramOrientations()).replace(/</g, '\\u003c')}; window.CAD_STYLE_PROJECTIONS = ${JSON.stringify(cadStyleProjections()).replace(/</g, '\\u003c')}; window.CAD_DETECTED_PROGRAMS = ${JSON.stringify(detectedCadPrograms()).replace(/</g, '\\u003c')}; window.CAD_PROGRAM_LIBRARY = ${JSON.stringify(listCadProgramDefaults()).replace(/</g, '\\u003c')}; window.SCHEDULE_MODE = ${JSON.stringify(this.deps.getScheduleMode?.() || 'reset')}; window.VOICE_SILENCE_MS = ${Math.max(0, Number(vscode.workspace.getConfiguration('aiChatPanel').get('voiceAutoStopSeconds', 0)) || 0) * 1000}; window.VOICE_HOTKEY_STATE = ${JSON.stringify({ hotkey: String(vscode.workspace.getConfiguration('aiChatPanel').get('voiceHotkey', '') || '').trim() || 'F9', mode: vscode.workspace.getConfiguration('aiChatPanel').get('voiceHotkeyMode', 'toggle') === 'hold' ? 'hold' : 'toggle' }).replace(/</g, '\\u003c')}; window.INITIAL_QUEUE_LOADING = ${JSON.stringify(initialQueueLoading)}; window.FILE_MANAGER_LABEL = ${JSON.stringify(fileManagerLabel())}; window.COMPOSER_LAYOUT = ${JSON.stringify(this.settingsPane?.getComposerLayout() || null).replace(/</g, '\\u003c')}; window.QUEUE_HEIGHT = ${JSON.stringify(this.settingsPane?.getQueueHeight() ?? null)};</script>
-  <script nonce="${nonce}">window.PROVIDERS = ${JSON.stringify(providers.displayList()).replace(/</g, '\\u003c')}; window.ACP_AGENTS = ${JSON.stringify(listAcpAgentsForUi(readAcpAgentsSetting())).replace(/</g, '\\u003c')}; window.ACP_PRESETS = ${JSON.stringify(ACP_STARTER_PRESETS).replace(/</g, '\\u003c')};</script>
+  <script nonce="${nonce}">window.PROVIDERS = ${JSON.stringify(providers.displayList()).replace(/</g, '\\u003c')}; window.ACP_AGENTS = ${JSON.stringify(listAcpAgentsForUi(readAcpAgentsSetting())).replace(/</g, '\\u003c')}; window.ACP_PRESETS = ${JSON.stringify(getAcpPresetsMod().ACP_STARTER_PRESETS).replace(/</g, '\\u003c')};</script>
   <script defer nonce="${nonce}" src="${themePaletteUri}"></script>
   <script nonce="${nonce}">window.CLANKER_GLASS_RENDERING = ${JSON.stringify(vscode.workspace.getConfiguration('aiChatPanel').get('glassRendering') || 'auto').replace(/</g, '\\u003c')}; window.STATUS_WORDING = ${JSON.stringify(statusWording())};</script>
   <script defer nonce="${nonce}" src="${uiEffectsUri}"></script>
@@ -10858,7 +11129,7 @@ class LauncherViewProvider {
     this.view?.webview.postMessage({
       type: 'acpAgents',
       agents: listAcpAgentsForUi(readAcpAgentsSetting()),
-      presets: ACP_STARTER_PRESETS,
+      presets: getAcpPresetsMod().ACP_STARTER_PRESETS,
       ...extra,
     });
   }
@@ -11129,7 +11400,7 @@ class LauncherViewProvider {
       case 'setFormattingPrompt':
         if (typeof message.text === 'string') {
           const cleaned = cleanFormattingPrompt(message.text);
-          const stored = cleaned === DEFAULT_FORMATTING_PROMPT ? '' : cleaned;
+          const stored = cleaned === getFormattingPromptMod().DEFAULT_FORMATTING_PROMPT ? '' : cleaned;
           void vscode.workspace.getConfiguration('aiChatPanel').update('formattingPrompt', stored, vscode.ConfigurationTarget.Global);
         }
         break;
@@ -11513,7 +11784,7 @@ class LauncherViewProvider {
       }
       case 'setLocalTextModel': void this.configureLocalTextModel(message); break;
       case 'setGroqTextModel': {
-        if (GROQ_MODELS.includes(message.model)) void vscode.workspace.getConfiguration('aiChatPanel')
+        if (getLocalChatMod().GROQ_MODELS.includes(message.model)) void vscode.workspace.getConfiguration('aiChatPanel')
           .update('groqTextModel', message.model, vscode.ConfigurationTarget.Global);
         break;
       }
@@ -11523,11 +11794,13 @@ class LauncherViewProvider {
         break;
       }
       case 'setVoiceLocalModel': {
+        const { LOCAL_STT_MODELS, DEFAULT_LOCAL_MODEL } = getLocalSttMod();
         const valid = LOCAL_STT_MODELS.some((entry) => entry.id === message.model) ? message.model : DEFAULT_LOCAL_MODEL;
         void vscode.workspace.getConfiguration('aiChatPanel').update('voiceLocalModel', valid, vscode.ConfigurationTarget.Global);
         break;
       }
       case 'installLocalStt': {
+        const { LOCAL_STT_MODELS, DEFAULT_LOCAL_MODEL } = getLocalSttMod();
         const model = LOCAL_STT_MODELS.some((entry) => entry.id === message.model)
           ? message.model
           : vscode.workspace.getConfiguration('aiChatPanel').get('voiceLocalModel', DEFAULT_LOCAL_MODEL);
@@ -11535,6 +11808,7 @@ class LauncherViewProvider {
         break;
       }
       case 'removeLocalSttModel': {
+        const { LOCAL_STT_MODELS, DEFAULT_LOCAL_MODEL } = getLocalSttMod();
         const model = LOCAL_STT_MODELS.some((entry) => entry.id === message.model)
           ? message.model
           : vscode.workspace.getConfiguration('aiChatPanel').get('voiceLocalModel', DEFAULT_LOCAL_MODEL);
@@ -11547,11 +11821,13 @@ class LauncherViewProvider {
         break;
       }
       case 'setLocalDecisionModel': {
+        const { LOCAL_DECISION_MODELS, DEFAULT_DECISION_MODEL } = getLocalDecisionMod();
         const valid = LOCAL_DECISION_MODELS.some((entry) => entry.id === message.model) ? message.model : DEFAULT_DECISION_MODEL;
         void vscode.workspace.getConfiguration('aiChatPanel').update('localDecisionModel', valid, vscode.ConfigurationTarget.Global);
         break;
       }
       case 'installLocalDecision': {
+        const { LOCAL_DECISION_MODELS, DEFAULT_DECISION_MODEL } = getLocalDecisionMod();
         const model = LOCAL_DECISION_MODELS.some((entry) => entry.id === message.model)
           ? message.model
           : vscode.workspace.getConfiguration('aiChatPanel').get('localDecisionModel', DEFAULT_DECISION_MODEL);
@@ -11559,6 +11835,7 @@ class LauncherViewProvider {
         break;
       }
       case 'removeLocalDecisionModel': {
+        const { LOCAL_DECISION_MODELS, DEFAULT_DECISION_MODEL } = getLocalDecisionMod();
         const model = LOCAL_DECISION_MODELS.some((entry) => entry.id === message.model)
           ? message.model
           : vscode.workspace.getConfiguration('aiChatPanel').get('localDecisionModel', DEFAULT_DECISION_MODEL);
@@ -12278,7 +12555,7 @@ class LauncherViewProvider {
       autoSkillMatch,
       autoSkillBackend,
       ...(Object.keys(renames).length ? { renamedSkills: renames } : {}),
-      presets: PRESET_LIST.map(([id, label]) => ({ id, label, svg: presets[id] || '' })),
+      presets: getSkillPrefsMod().PRESET_LIST.map(([id, label]) => ({ id, label, svg: presets[id] || '' })),
       extensions: { mcps, plugins },
     });
   }
@@ -12597,7 +12874,7 @@ function activate(context) {
   const cliAccounts = new CliAccounts({
     vscode, cwd: workspaceDir, profiles: providerAccounts,
     store: { get: () => context.globalState.get('cliConnections'), set: (value) => context.globalState.update('cliConnections', value) },
-    existingUser: Boolean(context.globalState.get('discoveredModels', []).length || context.globalState.get('favoriteModels', []).length || chatStore.list().length),
+    existingUser: Boolean(context.globalState.get('discoveredModels', []).length || context.globalState.get('favoriteModels', []).length || chatStore.hasAnyChats()),
     broadcast: (message) => {
       for (const host of chatWindowManager?.hosts || []) void host.panel.webview.postMessage(message);
       void launcher?.view?.webview.postMessage(message); // the rail drops the rings of CLIs that are removed or unavailable
@@ -13366,6 +13643,8 @@ function activate(context) {
   }
 
   async function startTelegram(token, chatId, webhookPublicUrl = '', ownerId = '') {
+    const { CHAT_KEY, OWNER_KEY } = getTelegramSetupMod();
+    const { DOCK_KEYBOARD } = getTelegramBridgeMod();
     const previous = telegram;
     await previous?.stop();
     const storedOwner = ownerId || await context.secrets.get(OWNER_KEY);
@@ -13410,6 +13689,7 @@ function activate(context) {
   let telegramSetup = null;
   function configureTelegram() {
     if (telegramSetup) return telegramSetup;
+    const { TOKEN_KEY, CHAT_KEY, OWNER_KEY } = getTelegramSetupMod();
     telegramSetup = setupTelegram({
       vscode, secrets: context.secrets, getCurrent: () => telegram,
       onRestored: () => { for (const run of chatWindowManager.runs.values()) for (const event of run.pending.values()) onTelegramEvent(run, event); },
@@ -13440,6 +13720,7 @@ function activate(context) {
 
   async function disconnectTelegram() {
     if (telegramSetup) { vscode.window.showInformationMessage('Finish or cancel Telegram setup before disconnecting.'); return; }
+    const { TOKEN_KEY, CHAT_KEY, OWNER_KEY } = getTelegramSetupMod();
     await context.secrets.delete(TOKEN_KEY);
     await context.secrets.delete(CHAT_KEY);
     await context.secrets.delete(OWNER_KEY);
@@ -13448,6 +13729,7 @@ function activate(context) {
   }
 
   void (async () => {
+    const { TOKEN_KEY, CHAT_KEY, OWNER_KEY } = getTelegramSetupMod();
     const token = await context.secrets.get(TOKEN_KEY);
     const chatId = await context.secrets.get(CHAT_KEY);
     const ownerId = await context.secrets.get(OWNER_KEY);
@@ -13462,9 +13744,10 @@ function activate(context) {
 
   // Live service state for the launcher's Settings tab.
   const getLocalModel = () => vscode.workspace.getConfiguration('aiChatPanel').get('localTextModel', '');
-  const getGroqModel = () => vscode.workspace.getConfiguration('aiChatPanel').get('groqTextModel', GROQ_MODELS[0]);
+  const getGroqModel = () => vscode.workspace.getConfiguration('aiChatPanel').get('groqTextModel', getLocalChatMod().GROQ_MODELS[0]);
   const getDecisionBackend = () => vscode.workspace.getConfiguration('aiChatPanel').get('decisionBackend', 'cloudflare') === 'local' ? 'local' : 'cloudflare';
   const getLocalDecisionModel = () => {
+    const { LOCAL_DECISION_MODELS, DEFAULT_DECISION_MODEL } = getLocalDecisionMod();
     const configured = vscode.workspace.getConfiguration('aiChatPanel').get('localDecisionModel', DEFAULT_DECISION_MODEL);
     return LOCAL_DECISION_MODELS.some((entry) => entry.id === configured) ? configured : DEFAULT_DECISION_MODEL;
   };
@@ -13606,7 +13889,7 @@ function activate(context) {
     const payload = {
       type: 'acpAgents',
       agents: listAcpAgentsForUi(rawAcp),
-      presets: ACP_STARTER_PRESETS,
+      presets: getAcpPresetsMod().ACP_STARTER_PRESETS,
       providers: providers.displayList(),
       accentCss: providers.accentCss(),
     };
@@ -13738,7 +14021,7 @@ function activate(context) {
   });
   const storedLedger = context.globalState.get('apiValueLedger');
   const needsSeed = !storedLedger
-    || storedLedger.v !== LEDGER_VERSION
+    || storedLedger.v !== getApiCostMod().LEDGER_VERSION
     || !storedLedger.byAgent?.codex
     || !storedLedger.byAgent?.gemini
     || !storedLedger.byAgent?.claude;
@@ -13847,7 +14130,7 @@ function activate(context) {
     const groqModel = voiceConfig().get('voiceGroqModel', 'whisper-large-v3-turbo') === 'whisper-large-v3'
       ? 'whisper-large-v3'
       : 'whisper-large-v3-turbo';
-    const localModel = voiceConfig().get('voiceLocalModel', DEFAULT_LOCAL_MODEL);
+    const localModel = voiceConfig().get('voiceLocalModel', getLocalSttMod().DEFAULT_LOCAL_MODEL);
     const savedHotkey = voiceConfig().get('voiceHotkey', '');
     const editorShortcutsEnabled = vscode.workspace.getConfiguration('aiChatPanel').get('enableEditorShortcuts', false) === true;
     const portal = linuxPortal ? linuxPortal.state : { state: 'unsupported', trigger: '', release: 'unknown', reason: null, portalVersion: 0 };
@@ -14056,7 +14339,7 @@ function activate(context) {
     log: (message) => log.info('settings file', message),
   });
   settingsFile.start();
-  settingsFileHint = `Clanker settings: ${settingsFile.file} holds Clanker Controller's settings as JSON ("aiChatPanel.*" keys; allowed values in ${path.join(SESSION_DIR, SETTINGS_SCHEMA_FILE)}). When a user reports a problem that one of these settings fixes, edit the value there: it applies at once, no reload. A null value resets a key. permissionMode, verifyCommand, and allowedVscodeCommands can only be changed by the user.`;
+  settingsFileHint = `Clanker settings: ${settingsFile.file} holds Clanker Controller's settings as JSON ("aiChatPanel.*" keys; allowed values in ${path.join(SESSION_DIR, getSettingsFileMod().SCHEMA_FILE)}). When a user reports a problem that one of these settings fixes, edit the value there: it applies at once, no reload. A null value resets a key. permissionMode, verifyCommand, and allowedVscodeCommands can only be changed by the user.`;
   try {
     const previewLauncher = clankerPreview.publish();
     const previewWrapper = path.join(path.dirname(previewLauncher), clankerPreview.WRAPPER);
@@ -14576,4 +14859,4 @@ function deactivate() {
 
 ChatRun.STAGE_NOTICE_MS = 400; // a start that waits longer than this tells the page what for (ChatRun.gate)
 
-module.exports = { activate, deactivate, agentList, injectTarget, opusTerminalCommand, ChatRun, ChatWindowHost, ChatWindowManager, LauncherViewProvider, SchedulerWatchdog, TunnelManager, quotaAvailable, cleanAttachmentName };
+module.exports = { activate, deactivate, agentList, injectTarget, opusTerminalCommand, ChatRun, ChatWindowHost, ChatWindowManager, LauncherViewProvider, SchedulerWatchdog, TunnelManager, quotaAvailable, cleanAttachmentName, setStreamEngineForTests };

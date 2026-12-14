@@ -6,7 +6,7 @@ use clanker_protocol::events::{
     TurnCompletePayload,
 };
 use clanker_protocol::{InlineImage, JsonRpcId, QuestionItem, StreamEvent, UsageDetail};
-use regex::Regex;
+use regex_lite::Regex;
 use serde_json::{json, Value};
 
 use crate::codex::diff::CodexDiffState;

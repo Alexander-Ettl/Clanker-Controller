@@ -43,8 +43,9 @@ Module._load = function (request, parent, isMain) {
   if (request === './lib/quota-bridge.js') return { readQuotas: async () => ({ claude: { remaining: 100 } }), claudeUsageAge: () => 0, recordClaudeUsage() {} };
   return load.call(this, request, parent, isMain);
 };
-const { ChatWindowManager, ChatWindowHost } = require('../extension');
+const { ChatWindowManager, ChatWindowHost, setStreamEngineForTests } = require('../extension');
 Module._load = load;
+setStreamEngineForTests(Engine);
 
 const git = (args, cwd) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 const tick = () => new Promise(resolve => setImmediate(resolve));

@@ -6,7 +6,7 @@
 // `clanker-core` sidecar transport.
 
 const { EventEmitter } = require('node:events');
-const { spawn, execFileSync } = require('node:child_process');
+const { spawn, execFile, execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const net = require('node:net');
@@ -28,6 +28,7 @@ const DEFAULT_PROVIDERS = Object.freeze(['claude', 'codex', 'copilot', 'gemini']
 
 const sharedDaemonClients = new Map(); // endpoint -> ClankerdClient
 const daemonHandshakeCache = new Map(); // binPath -> { mtimeMs, handshake }
+const daemonHandshakeInFlight = new Map(); // binPath -> Promise<handshake>
 let hostDaemonHandle = null;
 let hostDaemonPromise = null;
 let hostDaemonExitHooked = false;
@@ -1106,7 +1107,23 @@ function resolveDaemonBinary({ daemonBinaryPath = null, allowDevTarget = false, 
   return null;
 }
 
-/** Verifies `clankerd --version` JSON handshake and caches by path + mtime. */
+function parseDaemonHandshake(binPath, raw) {
+  const line = String(raw || '').split(/\r?\n/).find((l) => l.trim());
+  if (!line) throw new Error(`clankerd --version returned empty output (${binPath})`);
+  const handshake = JSON.parse(line);
+  if (handshake.name !== 'clankerd') {
+    throw new Error(`Unexpected clankerd binary name="${handshake.name}" (${binPath})`);
+  }
+  if (handshake.protocolVersion !== PROTOCOL_VERSION) {
+    throw new Error(`Unsupported clankerd protocolVersion=${handshake.protocolVersion} (expected ${PROTOCOL_VERSION})`);
+  }
+  if (handshake.authMethod && handshake.authMethod !== AUTH_METHOD) {
+    throw new Error(`Unsupported clankerd authMethod="${handshake.authMethod}" (expected "${AUTH_METHOD}")`);
+  }
+  return handshake;
+}
+
+/** Verifies `clankerd --version` JSON handshake synchronously and caches by path + mtime. */
 function verifyDaemonHandshake(binPath) {
   const stat = fs.statSync(binPath);
   const cached = daemonHandshakeCache.get(binPath);
@@ -1120,20 +1137,42 @@ function verifyDaemonHandshake(binPath) {
     shell: spec.shell,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
-  const line = raw.split(/\r?\n/).find((l) => l.trim());
-  if (!line) throw new Error(`clankerd --version returned empty output (${binPath})`);
-  const handshake = JSON.parse(line);
-  if (handshake.name !== 'clankerd') {
-    throw new Error(`Unexpected clankerd binary name="${handshake.name}" (${binPath})`);
-  }
-  if (handshake.protocolVersion !== PROTOCOL_VERSION) {
-    throw new Error(`Unsupported clankerd protocolVersion=${handshake.protocolVersion} (expected ${PROTOCOL_VERSION})`);
-  }
-  if (handshake.authMethod && handshake.authMethod !== AUTH_METHOD) {
-    throw new Error(`Unsupported clankerd authMethod="${handshake.authMethod}" (expected "${AUTH_METHOD}")`);
-  }
+  const handshake = parseDaemonHandshake(binPath, raw);
   daemonHandshakeCache.set(binPath, { mtimeMs: stat.mtimeMs, handshake });
   return handshake;
+}
+
+/** Non-blocking `clankerd --version` handshake verifier sharing `daemonHandshakeCache` with sync callers. */
+async function verifyDaemonHandshakeAsync(binPath) {
+  const stat = await fs.promises.stat(binPath);
+  const cached = daemonHandshakeCache.get(binPath);
+  if (cached && cached.mtimeMs === stat.mtimeMs) return cached.handshake;
+
+  const existing = daemonHandshakeInFlight.get(binPath);
+  if (existing) return existing;
+
+  const spec = resolveDaemonSpawn(binPath, ['--version']);
+  const pending = new Promise((resolve, reject) => {
+    execFile(spec.command, spec.args, {
+      encoding: 'utf8',
+      timeout: 4000,
+      windowsHide: true,
+      shell: spec.shell,
+    }, (error, stdout) => {
+      if (error) return reject(error);
+      try {
+        const handshake = parseDaemonHandshake(binPath, stdout);
+        daemonHandshakeCache.set(binPath, { mtimeMs: stat.mtimeMs, handshake });
+        resolve(handshake);
+      } catch (parseError) {
+        reject(parseError);
+      }
+    });
+  }).finally(() => {
+    if (daemonHandshakeInFlight.get(binPath) === pending) daemonHandshakeInFlight.delete(binPath);
+  });
+  daemonHandshakeInFlight.set(binPath, pending);
+  return pending;
 }
 
 /**
@@ -1141,7 +1180,7 @@ function verifyDaemonHandshake(binPath) {
  * passed exclusively via `CLANKERD_TOKEN` (wiped immediately by `clankerd` at startup).
  * Resolves with `{ endpoint, token, pid, version, transport, authMethod, binPath, child, dead, stop }`.
  */
-function spawnLocalDaemon({
+async function spawnLocalDaemon({
   daemonBinaryPath = null,
   allowDevTarget = false,
   parentPid = process.pid,
@@ -1154,9 +1193,9 @@ function spawnLocalDaemon({
   onExit = null,
 } = {}) {
   const binPath = resolveDaemonBinary({ daemonBinaryPath, allowDevTarget, env });
-  if (!binPath) return Promise.resolve(null);
+  if (!binPath) return null;
 
-  verifyDaemonHandshake(binPath);
+  await verifyDaemonHandshakeAsync(binPath);
 
   const resolvedToken = (typeof token === 'string' && token.trim().length >= 32)
     ? token.trim()
@@ -1396,6 +1435,7 @@ module.exports = {
   isClankerdEnabled,
   resolveDaemonBinary,
   verifyDaemonHandshake,
+  verifyDaemonHandshakeAsync,
   spawnLocalDaemon,
   ensureLocalDaemon,
   getLocalDaemon,

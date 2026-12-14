@@ -15,7 +15,7 @@ use clanker_protocol::events::{
     ToolEndPayload, ToolProgressPayload, ToolStartPayload, TurnCompletePayload,
 };
 use clanker_protocol::{ContextResetKind, InlineImage, PermissionMode, StreamEvent, UsageDetail};
-use regex::Regex;
+use regex_lite::Regex;
 use serde_json::{json, Value};
 
 use crate::common::diff::{edit_diff_strings, relative_to_cwd};

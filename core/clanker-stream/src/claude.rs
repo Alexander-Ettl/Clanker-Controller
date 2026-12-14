@@ -20,7 +20,7 @@ use clanker_protocol::{
     QuestionItem, QuestionOption, RateLimitWindow, RateLimitWindows, ResolvedApproval,
     RespondApprovalCommand, StreamEvent,
 };
-use regex::Regex;
+use regex_lite::Regex;
 use serde_json::{json, Map, Value};
 
 use crate::common::diff::{edit_diff, relative_to_cwd};

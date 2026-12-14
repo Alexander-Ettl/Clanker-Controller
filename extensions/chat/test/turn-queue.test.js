@@ -39,8 +39,9 @@ Module._load = function (request, parent, isMain) {
   if (request === './lib/quota-bridge.js') return { readQuotas: async () => quotaHook ? quotaHook() : quotas, cachedQuotas: () => quotaHook ? quotaHook() : quotas, claudeUsageAge: () => 0, recordClaudeUsage() {}, recordUsageLimit() {}, recordAntigravityLimit: (...args) => antigravityLimitHook?.(...args) }; // age 0: the watchdog never probes the real claude CLI
   return load.call(this, request, parent, isMain);
 };
-const { ChatWindowManager, ChatWindowHost, SchedulerWatchdog, LauncherViewProvider } = require('../extension');
+const { ChatWindowManager, ChatWindowHost, SchedulerWatchdog, LauncherViewProvider, setStreamEngineForTests } = require('../extension');
 Module._load = load;
+setStreamEngineForTests(Engine);
 
 test('the skill review copies a pinned share link without consuming the install approval', async t => {
   const { readSharedSkill } = require('../lib/skill-import');

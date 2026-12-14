@@ -36,8 +36,9 @@ Module._load = function (request, parent, isMain) {
   if (request === './lib/quota-bridge.js') return { readQuotas: async () => ({ claude: { remaining: 100 }, codex: { remaining: 100 }, gemini: { remaining: 100 } }), claudeUsageAge: () => 0, recordClaudeUsage() {} };
   return load.call(this, request, parent, isMain);
 };
-const { ChatWindowManager, ChatWindowHost, SchedulerWatchdog } = require('../extension');
+const { ChatWindowManager, ChatWindowHost, SchedulerWatchdog, setStreamEngineForTests } = require('../extension');
 Module._load = load;
+setStreamEngineForTests(Engine);
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
 const flush = async () => { for (let i = 0; i < 12; i++) await tick(); }; // planning a turn takes a few ticks

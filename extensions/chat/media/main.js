@@ -57,7 +57,13 @@
   // Each exchange (your message, its steps, the answer) lives in one .turn group
   // with a rail down its left side; the running turn's parts are appended into it.
   let currentTurnEl = null;
-  const turnHost = () => (currentTurnEl?.isConnected ? currentTurnEl : transcriptEl);
+  let restoreRoot = null;
+  let restoreClientTurns = null;
+  let restoreBubblesToHydrate = null;
+  const transcriptMount = () => restoreRoot || transcriptEl;
+  const isInTranscript = (el) => Boolean(el && (el.isConnected || (restoreRoot && restoreRoot.contains(el))));
+  const turnHost = () => (isInTranscript(currentTurnEl) ? currentTurnEl : transcriptMount());
+  const bubbleRaw = (el) => el?._raw ?? el?.dataset?.raw ?? '';
   let openToolCard = null;
   let attachments = [];
   const pendingAttachments = new Map();
@@ -85,7 +91,6 @@
   projectBar.append(worktreeChip);
 
   // In-webview Liquid Glass Worktree Popover (native Popover API + CSS Anchor Positioning).
-  const WT_POP_BRANCH_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="6" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.6c0 2.6-3 2.2-7 3.6"/></svg>';
   const worktreePopover = document.createElement('div');
   worktreePopover.id = 'worktreePopover';
   worktreePopover.className = 'worktree-popover';
@@ -157,195 +162,12 @@
   }
 
   function renderWorktreePopover(payload) {
-    if (!payload) return;
-    if (window.ClankerUi?.worktreePopover?.mount) {
-      window.ClankerUi.worktreePopover.mount(worktreePopover, payload, {
-        close: () => closeWorktreePopover(),
-        postMessage: (msg) => vscode.postMessage(msg),
-        openTree: () => document.getElementById('treeBtn')?.click(),
-      });
-      positionWorktreePopover();
-      if (HAS_NATIVE_POPOVER) {
-        if (!worktreePopover.matches(':popover-open')) {
-          try { worktreePopover.showPopover(); } catch {}
-        }
-      } else {
-        worktreePopover.hidden = false;
-      }
-      const firstFocusable = worktreePopover.querySelector('input, button:not(:disabled)');
-      firstFocusable?.focus({ preventScroll: true });
-      return;
-    }
-    worktreePopover.replaceChildren();
-    const current = payload.current || null;
-    const worktrees = Array.isArray(payload.worktrees) ? payload.worktrees : [];
-
-    const head = document.createElement('div');
-    head.className = 'wt-pop-head';
-    const titleWrap = document.createElement('div');
-    titleWrap.className = 'wt-pop-title';
-    titleWrap.innerHTML = WT_POP_BRANCH_SVG;
-    const titleText = document.createElement('span');
-    titleText.textContent = current ? current.branch.replace(/^clanker\//, '') : 'Git worktrees';
-    titleText.title = current ? `${current.branch}\n${current.path}` : (payload.repoRoot || 'Git worktrees');
-    titleWrap.appendChild(titleText);
-    if (current && current.managed === false) {
-      const ext = document.createElement('span');
-      ext.className = 'wt-pop-badge is-external';
-      ext.textContent = 'external';
-      titleWrap.appendChild(ext);
-    }
-
-    const headActions = document.createElement('div');
-    headActions.className = 'wt-pop-head-actions';
-    if (payload.repoRoot) {
-      const newBtn = document.createElement('button');
-      newBtn.type = 'button';
-      newBtn.className = 'wt-pop-btn is-accent';
-      newBtn.textContent = '+ New';
-      newBtn.title = current ? 'Create another isolated worktree from HEAD' : 'Create isolated worktree for this chat';
-      newBtn.addEventListener('click', () => {
-        closeWorktreePopover();
-        if (payload.canCreate) vscode.postMessage({ type: 'worktreeCommand', args: 'new' });
-        else vscode.postMessage({ type: 'gitTreeAction', action: 'createWorktree', startPoint: 'HEAD' });
-      });
-      headActions.appendChild(newBtn);
-    }
-    const treeLink = document.createElement('button');
-    treeLink.type = 'button';
-    treeLink.className = 'wt-pop-btn';
-    treeLink.textContent = 'Tree';
-    treeLink.title = 'Open Git branches & worktrees modal';
-    treeLink.addEventListener('click', () => {
-      closeWorktreePopover();
-      document.getElementById('treeBtn')?.click();
+    if (!payload || !window.ClankerUi?.worktreePopover?.mount) return;
+    window.ClankerUi.worktreePopover.mount(worktreePopover, payload, {
+      close: () => closeWorktreePopover(),
+      postMessage: (msg) => vscode.postMessage(msg),
+      openTree: () => document.getElementById('treeBtn')?.click(),
     });
-    headActions.appendChild(treeLink);
-    head.append(titleWrap, headActions);
-    worktreePopover.appendChild(head);
-
-    if (current) {
-      const curBar = document.createElement('div');
-      curBar.className = 'wt-pop-current';
-      const meta = document.createElement('div');
-      meta.className = 'wt-pop-current-meta';
-      meta.textContent = current.missing
-        ? 'Folder missing on disk'
-        : `${current.dirty} changed file${current.dirty === 1 ? '' : 's'}${current.ahead ? ` · ${current.ahead} ahead` : ''}`;
-      meta.title = current.path;
-
-      const actions = document.createElement('div');
-      actions.className = 'wt-pop-current-actions';
-      const addAction = (label, cls, onClick, title) => {
-        const b = document.createElement('button');
-        b.type = 'button';
-        b.className = `wt-pop-btn${cls ? ` ${cls}` : ''}`;
-        b.textContent = label;
-        if (title) b.title = title;
-        b.addEventListener('click', () => { closeWorktreePopover(); onClick(); });
-        actions.appendChild(b);
-      };
-      if (!current.missing) {
-        addAction('Diff', '', () => vscode.postMessage({ type: 'gitTreeAction', action: 'diffWorktree', worktreePath: current.path }), 'Show changed files against worktree start');
-        addAction('Folder', '', () => vscode.postMessage({ type: 'gitTreeAction', action: 'openWorktreeFolder', worktreePath: current.path }), 'Open worktree in a new VS Code window');
-        addAction('Terminal', '', () => vscode.postMessage({ type: 'gitTreeAction', action: 'openWorktreeTerminal', worktreePath: current.path }), 'Open terminal in this worktree');
-      }
-      if (current.managed === false) {
-        addAction('Detach', 'is-danger', () => vscode.postMessage({ type: 'gitTreeAction', action: 'detachWorktree' }), 'Detach chat without deleting this external worktree');
-      } else {
-        addAction('Remove', 'is-danger', () => vscode.postMessage({ type: 'gitTreeAction', action: 'removeWorktree', worktreePath: current.path }), 'Remove this Clanker-managed worktree');
-      }
-      curBar.append(meta, actions);
-      worktreePopover.appendChild(curBar);
-    }
-
-    const list = document.createElement('div');
-    list.className = 'wt-pop-list';
-    if (!worktrees.length) {
-      const empty = document.createElement('div');
-      empty.className = 'wt-pop-empty';
-      empty.textContent = payload.repoRoot ? 'Only the main checkout exists. Click + New to create an isolated worktree.' : 'Open a Git project to use worktrees.';
-      list.appendChild(empty);
-    } else {
-      for (const wt of worktrees) {
-        const row = document.createElement('div');
-        row.className = `wt-pop-row${wt.isCurrent ? ' is-current' : ''}${wt.missing ? ' is-missing' : ''}`;
-
-        const pick = document.createElement('button');
-        pick.type = 'button';
-        pick.className = 'wt-pop-pick';
-        pick.disabled = Boolean(wt.missing);
-        pick.title = `${wt.branch}\n${wt.path}${wt.isMain ? ' (main checkout)' : wt.managed ? ' (Clanker worktree)' : ' (external worktree)'}`;
-        pick.addEventListener('click', () => {
-          closeWorktreePopover();
-          if (!wt.isCurrent) {
-            vscode.postMessage({ type: 'gitTreeAction', action: 'openWorktreeChat', worktreePath: wt.path, branch: wt.branch });
-          }
-        });
-
-        const line1 = document.createElement('div');
-        line1.className = 'wt-pop-row-main';
-        const name = document.createElement('span');
-        name.className = 'wt-pop-row-name';
-        name.textContent = wt.branch.replace(/^clanker\//, '');
-        line1.appendChild(name);
-        if (wt.isMain) {
-          const b = document.createElement('span'); b.className = 'wt-pop-badge'; b.textContent = 'main'; line1.appendChild(b);
-        } else if (!wt.managed) {
-          const b = document.createElement('span'); b.className = 'wt-pop-badge is-external'; b.textContent = 'external'; line1.appendChild(b);
-        }
-        if (wt.isCurrent) {
-          const b = document.createElement('span'); b.className = 'wt-pop-badge is-current'; b.textContent = 'active'; line1.appendChild(b);
-        }
-
-        const line2 = document.createElement('div');
-        line2.className = 'wt-pop-row-sub';
-        const subParts = [];
-        if (wt.missing) subParts.push('missing');
-        else if (wt.dirty > 0) subParts.push(`${wt.dirty} changed`);
-        else subParts.push('clean');
-        if (wt.ahead > 0) subParts.push(`${wt.ahead} ahead`);
-        if (wt.linkedChats?.length) subParts.push(wt.linkedChats[0].title);
-        line2.textContent = subParts.join(' · ');
-
-        pick.append(line1, line2);
-        row.appendChild(pick);
-
-        if (!wt.isMain && !wt.missing) {
-          const rowBtns = document.createElement('div');
-          rowBtns.className = 'wt-pop-row-btns';
-          const diffBtn = document.createElement('button');
-          diffBtn.type = 'button';
-          diffBtn.className = 'wt-pop-mini';
-          diffBtn.textContent = 'Diff';
-          diffBtn.title = `Diff changes in ${wt.branch}`;
-          diffBtn.addEventListener('click', (e) => {
-            e.stopPropagation();
-            closeWorktreePopover();
-            vscode.postMessage({ type: 'gitTreeAction', action: 'diffWorktree', worktreePath: wt.path });
-          });
-          rowBtns.appendChild(diffBtn);
-          if (wt.managed && !wt.isCurrent) {
-            const remBtn = document.createElement('button');
-            remBtn.type = 'button';
-            remBtn.className = 'wt-pop-mini is-danger';
-            remBtn.textContent = '×';
-            remBtn.title = `Remove worktree ${wt.branch}`;
-            remBtn.setAttribute('aria-label', `Remove worktree ${wt.branch}`);
-            remBtn.addEventListener('click', (e) => {
-              e.stopPropagation();
-              closeWorktreePopover();
-              vscode.postMessage({ type: 'gitTreeAction', action: 'removeWorktree', worktreePath: wt.path });
-            });
-            rowBtns.appendChild(remBtn);
-          }
-          row.appendChild(rowBtns);
-        }
-        list.appendChild(row);
-      }
-    }
-    worktreePopover.appendChild(list);
-
     positionWorktreePopover();
     if (HAS_NATIVE_POPOVER) {
       if (!worktreePopover.matches(':popover-open')) {
@@ -354,8 +176,8 @@
     } else {
       worktreePopover.hidden = false;
     }
-    const firstBtn = worktreePopover.querySelector('button:not(:disabled)');
-    firstBtn?.focus({ preventScroll: true });
+    const firstFocusable = worktreePopover.querySelector('input, button:not(:disabled)');
+    firstFocusable?.focus({ preventScroll: true });
   }
 
   if (!HAS_NATIVE_POPOVER) {
@@ -3085,10 +2907,10 @@
     document.getElementById('treeBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'treeModal'));
     document.getElementById('agentsBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'agentsModal'));
     document.getElementById('allProjectsBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'projectsModal'));
+    if (modal === settingsModal) chatSettings.mountModelPicker();
     modal.el.hidden = false;
     setSidebarPreview(modal === settingsModal && modal.el.classList.contains('is-sidebar-settings'));
     syncModalBackgroundInert();
-    if (modal === settingsModal) chatSettings.mountModelPicker();
     if (modal === historyModal) renderHistory(historySessions);
     if (modal === projectModal) renderProjectGallery();
     modal.el.querySelector('.fs-modal-sheet').focus({ preventScroll: true });
@@ -4320,7 +4142,70 @@
       }
     } };
   }
-  const chatSettings = window.initChatSettings({
+  function createLazyChatSettings(options) {
+    let instance = null;
+    const pendingOps = [];
+    const latestOnly = new Set([
+      'syncSidebarControls', 'chatCost', 'fleet', 'cliStatus', 'cliConnections',
+      'typingPrefs', 'voice', 'resets', 'apiValue', 'usageHistory', 'micDevices',
+      'projectIcons', 'postTurnSettings', 'remoteGateway', 'acpAgents', 'skills',
+      'videoPresets', 'voiceDictionary', 'hotkeyConflicts', 'localDecision',
+    ]);
+    const eagerMount = new Set([
+      'showTab', 'openSkill', 'focusSkills', 'focusPostTurn', 'prefillSharedSkill',
+      'mountModelPicker', 'mountAuxiliaryModels',
+    ]);
+    const noopWhenUnmounted = new Set(['stopMicTest']);
+    const earlyWindowMessages = [];
+    const onEarlyMessage = (event) => {
+      const msg = event?.data;
+      if (msg && (msg.type === 'knowledge' || msg.type === 'knowledgeError')) {
+        earlyWindowMessages.push(msg);
+      }
+    };
+    window.addEventListener('message', onEarlyMessage);
+
+    const recordPending = (prop, args) => {
+      if (latestOnly.has(prop)) {
+        const idx = pendingOps.findIndex((op) => op.prop === prop);
+        if (idx >= 0) pendingOps.splice(idx, 1);
+      }
+      pendingOps.push({ prop, args });
+    };
+
+    const ensure = () => {
+      if (instance) return instance;
+      window.removeEventListener('message', onEarlyMessage);
+      instance = window.initChatSettings(options);
+      const ops = pendingOps.splice(0, pendingOps.length);
+      for (const { prop, args } of ops) {
+        if (typeof instance[prop] === 'function') instance[prop](...args);
+      }
+      const msgs = earlyWindowMessages.splice(0, earlyWindowMessages.length);
+      for (const data of msgs) {
+        window.dispatchEvent(new MessageEvent('message', { data }));
+      }
+      return instance;
+    };
+
+    return new Proxy({}, {
+      get(_target, prop) {
+        if (prop === 'ensureMounted') return ensure;
+        if (prop === 'isMounted') return () => Boolean(instance);
+        if (instance) return instance[prop];
+        if (noopWhenUnmounted.has(prop)) return () => {};
+        if (eagerMount.has(prop)) {
+          return (...args) => {
+            const api = ensure();
+            return typeof api[prop] === 'function' ? api[prop](...args) : undefined;
+          };
+        }
+        return (...args) => recordPending(prop, args);
+      },
+    });
+  }
+
+  const chatSettings = createLazyChatSettings({
     vscode,
     body: settingsModal.body,
     onOpenSetupGuide: () => {
@@ -4992,95 +4877,11 @@
   }
   window.showClankerContextMenu = showContextMenu;
 
-  let closeConfirmDialog = null;
   function showConfirmDialog(options = {}) {
     if (window.ClankerUi?.dialog?.showConfirmDialog) {
       return window.ClankerUi.dialog.showConfirmDialog(options);
     }
-    const { title, body, confirmText = 'Confirm', cancelText = 'Cancel', danger = false, choices = null } = options;
-    closeConfirmDialog?.(false);
-    return new Promise((resolve) => {
-      const priorFocus = document.activeElement;
-      const dialog = document.createElement('dialog');
-      dialog.className = 'clanker-confirm-dialog';
-      const titleId = `clanker-confirm-title-${Date.now()}`;
-      const bodyId = `clanker-confirm-body-${Date.now()}`;
-      dialog.setAttribute('aria-labelledby', titleId);
-      if (body) dialog.setAttribute('aria-describedby', bodyId);
-
-      const heading = document.createElement('h3');
-      heading.id = titleId;
-      heading.className = 'clanker-confirm-title';
-      heading.textContent = title || 'Are you sure?';
-      dialog.append(heading);
-
-      if (body) {
-        const desc = document.createElement('p');
-        desc.id = bodyId;
-        desc.className = 'clanker-confirm-body';
-        desc.textContent = body;
-        dialog.append(desc);
-      }
-
-      const actions = document.createElement('div');
-      actions.className = 'clanker-confirm-actions';
-      const cancelBtn = document.createElement('button');
-      cancelBtn.type = 'button';
-      cancelBtn.className = 'clanker-confirm-btn';
-      cancelBtn.dataset.action = 'cancel';
-      cancelBtn.textContent = cancelText;
-      actions.append(cancelBtn);
-
-      let settled = false;
-      const finish = (result) => {
-        if (settled) return;
-        settled = true;
-        closeConfirmDialog = null;
-        if (dialog.open) {
-          try { dialog.close(); } catch {}
-        }
-        dialog.remove();
-        if (priorFocus && document.contains(priorFocus)) priorFocus.focus({ preventScroll: true });
-        resolve(result);
-      };
-
-      if (Array.isArray(choices) && choices.length) {
-        for (const choice of choices) {
-          const btn = document.createElement('button');
-          btn.type = 'button';
-          btn.className = `clanker-confirm-btn ${choice.danger ? 'is-danger' : choice.primary ? 'is-primary' : ''}`.trim();
-          btn.dataset.action = String(choice.value);
-          btn.textContent = choice.label;
-          btn.addEventListener('click', () => finish(choice.value));
-          actions.append(btn);
-        }
-      } else {
-        const confirmBtn = document.createElement('button');
-        confirmBtn.type = 'button';
-        confirmBtn.className = `clanker-confirm-btn ${danger ? 'is-danger' : 'is-primary'}`;
-        confirmBtn.dataset.action = 'confirm';
-        confirmBtn.textContent = confirmText;
-        confirmBtn.addEventListener('click', () => finish(true));
-        actions.append(confirmBtn);
-      }
-      dialog.append(actions);
-
-      cancelBtn.addEventListener('click', () => finish(false));
-      dialog.addEventListener('cancel', (event) => {
-        event.preventDefault();
-        finish(false);
-      });
-      dialog.addEventListener('pointerdown', (event) => {
-        if (event.target !== dialog) return;
-        const rect = dialog.getBoundingClientRect();
-        const outside = event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom;
-        if (outside) finish(false);
-      });
-      closeConfirmDialog = finish;
-      document.body.append(dialog);
-      dialog.showModal();
-      cancelBtn.focus({ preventScroll: true });
-    });
+    return Promise.resolve(false);
   }
   window.showClankerConfirm = showConfirmDialog;
 
@@ -6042,7 +5843,32 @@
   // ---------- Typed Composer Mentions (@ / # / $), Hover Cards, Voice Resolver & Post-Turn Share ----------
   const CM = window.ComposerMentions;
   let workspaceFiles = null; // null: not asked yet; []: asked, pending
+  let workspaceFileIndex = []; // pre-indexed { file, lower, base, slash, ext } for fast @ mention filtering
   let workspaceRoot = '';
+  function setWorkspaceFiles(list) {
+    if (list === null) {
+      workspaceFiles = null;
+      workspaceFileIndex = [];
+      return;
+    }
+    const arr = Array.isArray(list) ? list : [];
+    workspaceFiles = arr;
+    const indexed = new Array(arr.length);
+    for (let i = 0; i < arr.length; i++) {
+      const file = arr[i];
+      const lower = file.toLowerCase();
+      const slash = lower.lastIndexOf('/');
+      const dot = lower.lastIndexOf('.');
+      indexed[i] = {
+        file,
+        lower,
+        base: slash >= 0 ? lower.slice(slash + 1) : lower,
+        slash,
+        ext: dot > slash ? lower.slice(dot + 1) : '',
+      };
+    }
+    workspaceFileIndex = indexed;
+  }
   let pastedSnippetCount = 0;
   const mentioned = new Set(); // file paths mirror for suggested-file & legacy checks
   const mentionStore = CM?.createMentionStore?.() || {
@@ -6493,16 +6319,17 @@
     movingTimers.set(menu, setTimeout(() => menu.classList.remove('is-moving'), 450));
     menu.classList.toggle('is-open', open);
   }
-  function placeIslandMenu(menu, centerX, width, { align } = {}) {
+  function placeIslandMenu(menu, centerX, width, { align, composerRect = null } = {}) {
     const stage = menu.parentElement;
-    const composerEl = document.querySelector('.composer');
-    const composer = composerEl.getBoundingClientRect();
+    const composerNode = composerEl || document.querySelector('.composer');
+    const composer = composerRect || composerNode.getBoundingClientRect();
     const css = getComputedStyle(stage);
-    const fillet = parseFloat(css.getPropertyValue('--menu-fillet'));
-    const composerR = Math.min(parseFloat(getComputedStyle(composerEl).borderTopLeftRadius) || 20, composer.width / 2, composer.height / 2);
-    stage.style.bottom = `${window.innerHeight - composer.top - 1 - parseFloat(css.getPropertyValue('--menu-root'))}px`;
+    const fillet = parseFloat(css.getPropertyValue('--menu-fillet')) || 0;
+    const menuRoot = parseFloat(css.getPropertyValue('--menu-root')) || 0;
+    const composerR = Math.min(parseFloat(getComputedStyle(composerNode).borderTopLeftRadius) || 20, composer.width / 2, composer.height / 2);
+    const menuWidth = width || menu.offsetWidth;
     if (width) menu.style.width = `${width}px`;
-    const menuWidth = menu.offsetWidth;
+    stage.style.bottom = `${window.innerHeight - composer.top - 1 - menuRoot}px`;
     const minLeft = Math.max(composer.left, 10);
     const maxLeft = Math.max(minLeft, Math.min(composer.right, window.innerWidth - 10) - menuWidth);
     const snap = composerR + 14;
@@ -6521,8 +6348,8 @@
   }
   /** The @ and / lists run nearly the composer's width, centred on it; the fillets need ~28px of composer edge on each side. */
   function placeListMenu(menu) {
-    const composer = document.querySelector('.composer').getBoundingClientRect();
-    placeIslandMenu(menu, composer.left + composer.width / 2, Math.max(180, composer.width - 56));
+    const composer = (composerEl || document.querySelector('.composer')).getBoundingClientRect();
+    placeIslandMenu(menu, composer.left + composer.width / 2, Math.max(180, composer.width - 56), { composerRect: composer });
   }
   /** Arrow keys, Home/End, Escape and Tab for a menu whose rows are `.model-option` buttons. */
   function menuKeys(menu, close) {
@@ -6616,7 +6443,7 @@
     promptInput.focus();
   }
 
-  function requestWorkspaceFiles() { if (workspaceFiles === null) { workspaceFiles = []; vscode.postMessage({ type: 'queryFiles' }); } }
+  function requestWorkspaceFiles() { if (workspaceFiles === null) { setWorkspaceFiles([]); vscode.postMessage({ type: 'queryFiles' }); } }
   function requestMentionSources() {
     requestWorkspaceFiles();
     if (!worktreeMentionsAsked) { worktreeMentionsAsked = true; vscode.postMessage({ type: 'queryWorktreeMentions' }); }
@@ -6736,24 +6563,47 @@
 
     // '@' trigger: sectioned Files, Models & Council (>= 2 chars), Live Context, Projects & Chats, Worktrees, People
     requestMentionSources();
-    const files = (workspaceFiles || [])
-      .map((file) => [file, fuzzyScore(file, q)])
-      .filter(([, score]) => score > 0)
-      .sort((a, b) => b[1] - a[1])
-      .slice(0, q ? 6 : 5)
-      .map(([file]) => {
-        const slash = file.lastIndexOf('/');
-        const ext = file.slice(file.lastIndexOf('.') + 1).toLowerCase();
-        return {
-          kind: 'file',
-          token: `@${file}`,
-          label: file.slice(slash + 1),
-          sub: slash > 0 ? file.slice(0, slash) : '',
-          ext,
-          icon: fileIconHtmlForPath(file, { fallbackHtml: FILE_ICONS[FILE_KIND[ext] || 'doc'] }),
-          meta: { path: file },
-        };
-      });
+    const maxFiles = q ? 6 : 5;
+    const topFiles = [];
+    if (!low) {
+      const count = Math.min(maxFiles, workspaceFileIndex.length);
+      for (let i = 0; i < count; i++) topFiles.push(workspaceFileIndex[i]);
+    } else {
+      const qLen = low.length;
+      const topScores = [];
+      for (let idx = 0; idx < workspaceFileIndex.length; idx++) {
+        const entry = workspaceFileIndex[idx];
+        const base = entry.base;
+        let score = 0;
+        if (base.startsWith(low)) score = 100 - base.length / 100;
+        else if (base.includes(low)) score = 60;
+        else if (entry.lower.includes(low)) score = 30;
+        else {
+          const f = entry.lower;
+          let qi = 0;
+          for (let ci = 0; ci < f.length && qi < qLen; ci++) {
+            if (f.charCodeAt(ci) === low.charCodeAt(qi)) qi++;
+          }
+          if (qi === qLen) score = 10 - f.length / 1000;
+        }
+        if (score <= 0) continue;
+        if (topFiles.length === maxFiles && score <= topScores[maxFiles - 1]) continue;
+        let pos = topFiles.length;
+        while (pos > 0 && score > topScores[pos - 1]) pos--;
+        topFiles.splice(pos, 0, entry);
+        topScores.splice(pos, 0, score);
+        if (topFiles.length > maxFiles) { topFiles.pop(); topScores.pop(); }
+      }
+    }
+    const files = topFiles.map(({ file, slash, ext }) => ({
+      kind: 'file',
+      token: `@${file}`,
+      label: slash >= 0 ? file.slice(slash + 1) : file,
+      sub: slash > 0 ? file.slice(0, slash) : '',
+      ext,
+      icon: fileIconHtmlForPath(file, { fallbackHtml: FILE_ICONS[FILE_KIND[ext] || 'doc'] }),
+      meta: { path: file },
+    }));
     if (files.length) sections.push({ title: 'Files', items: files });
 
     // Models & Council appear once the user has typed >= 2 chars (keeps bare `@` crisp for files)
@@ -6997,7 +6847,7 @@
     closeModelMenu(); closePermMenu();
     placeListMenu(mentionMenu);
     setIslandMenuOpen(mentionMenu, true);
-    mentionMenu.querySelector('.mention-item.is-active')?.scrollIntoView({ block: 'nearest' });
+    if (mentionIndex > 0) mentionMenu.querySelector('.mention-item.is-active')?.scrollIntoView({ block: 'nearest' });
   }
 
   function insertTypedEntity(entry, replaceQuery, dropId) {
@@ -8507,6 +8357,7 @@
     }
     renderComposerState(); syncPending(); renderProjectList();
     if (changed) renderTurnQueue();
+    if (!next) schedulePendingCodeHighlights();
   }
 
   const normalizeStatusWording = (mode) => (window.ClankerStatusWords?.normalizeMode ? window.ClankerStatusWords.normalizeMode(mode) : (['plain', 'expressive', 'silly', 'unhinged'].includes(mode) ? mode : 'expressive'));
@@ -8938,11 +8789,19 @@
     if (Array.isArray(mutations) && !mutations.some((m) => m.target === host || m.target === transcriptEl)) return;
     let last = host.lastElementChild;
     while (last && last === pendingEl) last = last.previousElementSibling;
-    const liveThoughtVisible = Boolean(
+    const detailLevel = Number(document.body.dataset.detailLevel) || 3;
+    let liveThoughtVisible = Boolean(
       liveThought?.fold?.isConnected
       && liveThought.fold.open
-      && getComputedStyle(liveThought.fold).display !== 'none'
+      && !liveThought.fold.hidden
+      && liveThought.fold.style.display !== 'none'
+      && detailLevel !== 1
     );
+    if (liveThoughtVisible && detailLevel === 2) {
+      for (let sib = liveThought.fold.nextElementSibling; sib; sib = sib.nextElementSibling) {
+        if (sib.matches('.thought-fold, .tool-todo, .msg-assistant')) { liveThoughtVisible = false; break; }
+      }
+    }
     const show = (Boolean(startWait()) || (busy && !isCompacting && !liveThoughtVisible && Boolean(last)))
       && !last?.matches('.approval-card:not(.resolved), .question-card:not(.resolved)');
     if (show && host.lastElementChild === pendingEl) { syncPendingClockTick(); return; }
@@ -12494,23 +12353,50 @@
   // Active VS Code file icon theme (`workbench.iconTheme`), pushed by the extension host (ICON-01).
   let editorIconTheme = null;
   const editorIconCache = new Map();
+  let editorIconFontFaces = [];
+  let editorIconFontSig = '';
 
   function applyEditorIconTheme(theme) {
     editorIconTheme = theme && typeof theme === 'object' && theme.definitions ? theme : null;
     editorIconCache.clear();
-    let styleEl = document.getElementById('clankerEditorIconThemeCss');
-    if (editorIconTheme && Array.isArray(editorIconTheme.fonts) && editorIconTheme.fonts.length) {
-      if (!styleEl) {
-        styleEl = document.createElement('style');
-        styleEl.id = 'clankerEditorIconThemeCss';
-        document.head.append(styleEl);
+    const fonts = editorIconTheme && Array.isArray(editorIconTheme.fonts) ? editorIconTheme.fonts : [];
+    const nextSig = fonts.map((f) => `${f.family}|${f.weight || ''}|${f.style || ''}|${(f.src || []).map((s) => `${s.url}:${s.format || ''}`).join(',')}`).join('\n');
+    if (nextSig !== editorIconFontSig) {
+      editorIconFontSig = nextSig;
+      if (typeof FontFace === 'function' && document.fonts) {
+        for (const face of editorIconFontFaces) {
+          try { document.fonts.delete(face); } catch {}
+        }
+        editorIconFontFaces = [];
+        for (const f of fonts) {
+          const srcs = (f.src || []).map((s) => `url("${String(s.url).replace(/"/g, '%22')}") format("${String(s.format || 'woff').replace(/"/g, '')}")`).join(', ');
+          if (!srcs) continue;
+          try {
+            const face = new FontFace(f.family, srcs, {
+              weight: f.weight || 'normal',
+              style: f.style || 'normal',
+              display: 'swap',
+            });
+            document.fonts.add(face);
+            editorIconFontFaces.push(face);
+          } catch {}
+        }
+      } else {
+        let styleEl = document.getElementById('clankerEditorIconThemeCss');
+        if (fonts.length) {
+          if (!styleEl) {
+            styleEl = document.createElement('style');
+            styleEl.id = 'clankerEditorIconThemeCss';
+            document.head.append(styleEl);
+          }
+          styleEl.textContent = fonts.map((f) => {
+            const srcs = (f.src || []).map((s) => `url("${String(s.url).replace(/"/g, '%22')}") format("${String(s.format || 'woff').replace(/"/g, '')}")`).join(', ');
+            return `@font-face{font-family:"${f.family}";src:${srcs};font-weight:${f.weight || 'normal'};font-style:${f.style || 'normal'};font-display:swap;}`;
+          }).join('\n');
+        } else if (styleEl) {
+          styleEl.textContent = '';
+        }
       }
-      styleEl.textContent = editorIconTheme.fonts.map((f) => {
-        const srcs = (f.src || []).map((s) => `url("${String(s.url).replace(/"/g, '%22')}") format("${String(s.format || 'woff').replace(/"/g, '')}")`).join(', ');
-        return `@font-face{font-family:"${f.family}";src:${srcs};font-weight:${f.weight || 'normal'};font-style:${f.style || 'normal'};font-display:swap;}`;
-      }).join('\n');
-    } else if (styleEl) {
-      styleEl.textContent = '';
     }
     refreshRenderedEditorFileIcons();
   }
@@ -12575,34 +12461,119 @@
     return resolved ? editorFileIconHtml(resolved) : fallbackHtml;
   }
 
+  const fallbackIconNodeCache = new Map();
+  function editorIconKey(icon, fallbackKey = '') {
+    if (!icon) return `fb:${fallbackKey}`;
+    if (icon.type === 'glyph') return `g:${icon.fontFamily || ''}:${icon.color || ''}:${icon.char || ''}`;
+    if (icon.type === 'image' && icon.src) return `i:${icon.src}:${icon.usesCurrentColor ? '1' : '0'}`;
+    return `fb:${fallbackKey}`;
+  }
+
+  function createEditorIconNode(icon) {
+    if (!icon) return null;
+    if (icon.type === 'glyph') {
+      const el = document.createElement('i');
+      el.className = 'editor-file-icon is-glyph';
+      el.setAttribute('aria-hidden', 'true');
+      el.style.fontFamily = `'${String(icon.fontFamily || '').replace(/[^a-zA-Z0-9_-]/g, '')}'`;
+      if (icon.color) el.style.color = icon.color;
+      el.textContent = icon.char || '';
+      return el;
+    }
+    if (icon.type === 'image' && icon.src) {
+      const img = document.createElement('img');
+      img.className = `editor-file-icon is-img${icon.usesCurrentColor ? ' is-monochrome' : ''}`;
+      img.src = icon.src;
+      img.alt = '';
+      img.setAttribute('aria-hidden', 'true');
+      img.draggable = false;
+      return img;
+    }
+    return null;
+  }
+
+  function updateEditorIconNodeInPlace(node, icon) {
+    if (!node || !icon) return false;
+    if (icon.type === 'glyph' && node.tagName === 'I' && node.classList.contains('editor-file-icon')) {
+      const fam = String(icon.fontFamily || '').replace(/[^a-zA-Z0-9_-]/g, '');
+      node.style.fontFamily = `'${fam}'`;
+      node.style.color = icon.color || '';
+      node.textContent = icon.char || '';
+      return true;
+    }
+    if (icon.type === 'image' && icon.src && node.tagName === 'IMG' && node.classList.contains('editor-file-icon')) {
+      node.className = `editor-file-icon is-img${icon.usesCurrentColor ? ' is-monochrome' : ''}`;
+      if (node.getAttribute('src') !== icon.src) node.src = icon.src;
+      return true;
+    }
+    return false;
+  }
+
+  function cloneFallbackIconNode(fallbackHtml) {
+    let tpl = fallbackIconNodeCache.get(fallbackHtml);
+    if (!tpl) {
+      const wrap = document.createElement('span');
+      wrap.innerHTML = fallbackHtml;
+      tpl = wrap.firstElementChild || null;
+      fallbackIconNodeCache.set(fallbackHtml, tpl);
+    }
+    return tpl ? tpl.cloneNode(true) : null;
+  }
+
   function refreshRenderedEditorFileIcons() {
     renderSuggestedFile?.();
-    document.querySelectorAll('.file-badge[data-path]').forEach((badge) => {
+    const badges = document.querySelectorAll('.file-badge[data-path]');
+    for (let i = 0; i < badges.length; i++) {
+      const badge = badges[i];
       const p = badge.dataset.path || '';
       const isDir = badge.dataset.dir === '1';
       const kind = badge.dataset.kind || 'doc';
-      const fallback = isDir ? FILE_ICONS.folder : (FILE_ICONS[kind] || FILE_ICONS.doc);
-      const html = fileIconHtmlForPath(p, { isDir, fallbackHtml: fallback });
+      const resolved = resolveEditorFileIcon(p, { isDir });
+      const key = editorIconKey(resolved, isDir ? 'folder' : kind);
+      if (badge._iconKey === key) continue;
       const first = badge.firstElementChild;
       if (first && (first.tagName === 'SVG' || first.tagName === 'svg' || first.classList.contains('editor-file-icon'))) {
-        const tmp = document.createElement('span');
-        tmp.innerHTML = html;
-        if (tmp.firstElementChild) first.replaceWith(tmp.firstElementChild);
+        if (resolved) {
+          if (!updateEditorIconNodeInPlace(first, resolved)) {
+            const next = createEditorIconNode(resolved);
+            if (next) first.replaceWith(next);
+          }
+        } else {
+          const fallback = isDir ? FILE_ICONS.folder : (FILE_ICONS[kind] || FILE_ICONS.doc);
+          const next = cloneFallbackIconNode(fallback);
+          if (next) first.replaceWith(next);
+        }
+        badge._iconKey = key;
       }
-    });
-    document.querySelectorAll('.tool-file[data-file-name]').forEach((el) => {
+    }
+    const toolFiles = document.querySelectorAll('.tool-file[data-file-name]');
+    for (let i = 0; i < toolFiles.length; i++) {
+      const el = toolFiles[i];
       const fname = el.dataset.fileName || '';
-      const existing = el.querySelector('.tool-file-icon');
       const resolved = resolveEditorFileIcon(fname, { isDir: false });
+      const key = editorIconKey(resolved, 'none');
+      if (el._iconKey === key) continue;
+      const existing = el.firstElementChild?.classList.contains('tool-file-icon')
+        ? el.firstElementChild
+        : el.querySelector('.tool-file-icon');
       if (resolved) {
-        const span = existing || document.createElement('span');
-        span.className = 'tool-file-icon';
-        span.innerHTML = editorFileIconHtml(resolved);
-        if (!existing) el.prepend(span);
+        if (existing) {
+          if (!updateEditorIconNodeInPlace(existing.firstElementChild, resolved)) {
+            const next = createEditorIconNode(resolved);
+            if (next) existing.replaceChildren(next);
+          }
+        } else {
+          const span = document.createElement('span');
+          span.className = 'tool-file-icon';
+          const next = createEditorIconNode(resolved);
+          if (next) span.appendChild(next);
+          el.prepend(span);
+        }
       } else if (existing) {
         existing.remove();
       }
-    });
+      el._iconKey = key;
+    }
   }
   const CHAT_IMAGE_EXTS = new Set(['png', 'apng', 'jpg', 'jpeg', 'gif', 'webp', 'svg', 'avif', 'bmp', 'ico']);
   const BARE_PREVIEW_EXTS = [
@@ -12720,7 +12691,7 @@
    * ref as a fallback) so clicking opens the file in VS Code and inline previews (PDF/image/CAD/etc.) resolve automatically.
    */
   function scopeRelativeFileBadges(container) {
-    if (!container) return;
+    if (!container || !container.querySelector('ul .file-badge, ol .file-badge, blockquote .file-badge')) return;
     const directBadges = (el) => [...el.querySelectorAll('.file-badge')].filter((badge) => {
       let cur = badge.parentElement;
       while (cur && cur !== el) {
@@ -12787,6 +12758,7 @@
     const scopeList = (listEl, baseDirs) => {
       for (const li of listEl.children) {
         if (li.tagName !== 'LI') continue;
+        if (!baseDirs.length && !li.querySelector('.file-badge[data-dir="1"]')) continue;
         const inlineDirs = [];
         for (const badge of directBadges(li)) {
           const isDir = badge.dataset.dir === '1';
@@ -13304,11 +13276,49 @@
   let highlighterLoading = null;
   let themeApplying = Promise.resolve();
   const observedCode = new Set();
+  const pendingHighlightQueue = new Set();
+  let highlightDrainFrame = 0;
+  let coldHighlightTimer = 0;
+  function drainHighlightQueue() {
+    highlightDrainFrame = 0;
+    if (document.hidden || !highlighter || !editorThemeName) return;
+    const deadline = performance.now() + 6;
+    let done = 0;
+    for (const el of pendingHighlightQueue) {
+      pendingHighlightQueue.delete(el);
+      if (el.isConnected) highlightInto(el);
+      done++;
+      if (done >= 1 && performance.now() >= deadline) break;
+    }
+    if (pendingHighlightQueue.size) highlightDrainFrame = requestAnimationFrame(drainHighlightQueue);
+  }
+  function schedulePendingCodeHighlights() {
+    if (document.hidden || !pendingHighlightQueue.size) return;
+    if (highlighter && editorThemeName) {
+      if (!highlightDrainFrame) highlightDrainFrame = requestAnimationFrame(drainHighlightQueue);
+      return;
+    }
+    // Never trigger cold Shiki bundle load/compilation mid-stream; wait until idle or turn end.
+    if (busy || pendingAssistantBodies.size) return;
+    if (coldHighlightTimer) return;
+    const start = () => {
+      coldHighlightTimer = 0;
+      if (document.hidden || !pendingHighlightQueue.size || busy || pendingAssistantBodies.size) return;
+      void ensureHighlighter().then(() => {
+        if (!document.hidden && pendingHighlightQueue.size && !highlightDrainFrame) {
+          highlightDrainFrame = requestAnimationFrame(drainHighlightQueue);
+        }
+      });
+    };
+    coldHighlightTimer = setTimeout(start, 0);
+  }
   const codeVisibility = new IntersectionObserver(entries => {
+    let added = false;
     for (const { target, isIntersecting } of entries) if (isIntersecting) {
       codeVisibility.unobserve(target); observedCode.delete(target);
-      if (!document.hidden) void ensureHighlighter().then(() => { if (target.isConnected && !document.hidden) highlightInto(target); });
+      if (!document.hidden) { pendingHighlightQueue.add(target); added = true; }
     }
+    if (added) schedulePendingCodeHighlights();
   }, { rootMargin: '160px' });
   let codeFrame = 0;
   new MutationObserver(records => {
@@ -15392,7 +15402,7 @@
     }
     const last = bubbles[bubbles.length - 1];
     if (last && !last.querySelector(':scope > .msg-actions')) {
-      const raw = (last.dataset.raw || last.querySelector('.msg-body')?.innerText || '').trim();
+      const raw = (bubbleRaw(last) || last.querySelector('.msg-body')?.innerText || '').trim();
       if (raw) {
         const at = agent?.lastAt ? new Date(agent.lastAt).toISOString() : null;
         const source = turn.querySelector(':scope > .msg-role')?.textContent?.trim()?.split(/\s*[·•]\s*/)[0] || agentName(agent) || 'AI';
@@ -15544,6 +15554,7 @@
       ensureAgentTurnRole(turn, agent);
       const answer = document.createElement('div');
       answer.className = `msg msg-assistant${event.error ? ' is-error' : ''}`;
+      answer._raw = event.text;
       answer.dataset.raw = event.text;
       answer.innerHTML = '<div class="msg-body"></div>';
       turn.appendChild(answer);
@@ -15561,13 +15572,13 @@
         foldSteps(turn);
         agentLog.bubble = document.createElement('div');
         agentLog.bubble.className = 'msg msg-assistant';
-        agentLog.bubble.dataset.raw = '';
+        agentLog.bubble._raw = '';
         agentLog.bubble.innerHTML = '<div class="msg-body"></div>';
         if (agentLog.pending?.parentNode === turn) turn.insertBefore(agentLog.bubble, agentLog.pending);
         else turn.appendChild(agentLog.bubble);
       }
       const bubble = agentLog.bubble;
-      bubble.dataset.raw += event.text;
+      bubble._raw = (bubble._raw || '') + event.text;
       renderAssistantBody(bubble);
     } else if (event.type === 'provider_notice' && event.text) {
       ensureAgentTurnRole(turn, agent);
@@ -16678,7 +16689,8 @@
     const excerpt = normalize(filePath || quote.text);
     const legacyMatch = turn => bubbles(turn).reverse().find(el => {
       if (filePath) {
-        const raw = el.matches('.msg-user') ? extractLeadingQuotes(el.dataset.raw, { attachmentsOnly: true }).body : el.dataset.raw;
+        const rawText = bubbleRaw(el);
+        const raw = el.matches('.msg-user') ? extractLeadingQuotes(rawText, { attachmentsOnly: true }).body : rawText;
         return normalize(raw).includes(excerpt)
           || [...el.querySelectorAll('.attachment-chip')].some(item => item._attachment?.path === filePath)
           || [...el.querySelectorAll('[data-path]')].some(item => item.dataset.path === filePath && !item.closest('.msg-quotes > .quote-card'));
@@ -16686,7 +16698,7 @@
       if (el.matches('.msg-user') !== (quote.source === 'You')) return false;
       const source = turn.querySelector('.msg-agent-label, .turn-agent, .msg-role')?.textContent.trim().split(/\s*[·•]\s*/)[0];
       if (el.matches('.msg-assistant') && source && source !== quote.source && quote.source !== 'AI') return false;
-      return [el.dataset.raw, el.querySelector('.msg-body, .msg-user-text')?.innerText].some(value => normalize(value).includes(excerpt));
+      return [bubbleRaw(el), el.querySelector('.msg-body, .msg-user-text')?.innerText].some(value => normalize(value).includes(excerpt));
     });
     let target;
     if (quote.address) {
@@ -16804,6 +16816,7 @@
     if (clientTurnId) group.dataset.clientTurnId = clientTurnId;
     const bubble = document.createElement('div');
     bubble.className = 'msg msg-user';
+    bubble._raw = text;
     bubble.dataset.raw = text; // right-click "Copy message" copies exactly what was sent
     const { skills, quotes, body: messageBody } = importedShare ? { skills: [], quotes: [], body: text } : extractLeadingQuotes(text, { attachmentsOnly: true });
     const body = document.createElement('div');
@@ -16882,11 +16895,20 @@
   }
 
   function appendUserMessage(text, at = new Date().toISOString(), files = [], { scheduled = false, clientTurnId = null, background = false, contextHandoff, billingSwitch = null, reaction = null, autoSkill = null, importedShare = false } = {}) {
-    for (const waiting of transcriptEl.querySelectorAll('.turn.is-waiting-question')) {
-      waiting.classList.remove('is-waiting-question');
-      waiting.classList.add('is-done');
+    if (restoringHistory) {
+      if (currentTurnEl?.classList.contains('is-waiting-question')) {
+        currentTurnEl.classList.remove('is-waiting-question');
+        currentTurnEl.classList.add('is-done');
+      }
+    } else {
+      for (const waiting of transcriptEl.querySelectorAll('.turn.is-waiting-question')) {
+        waiting.classList.remove('is-waiting-question');
+        waiting.classList.add('is-done');
+      }
     }
-    const existing = clientTurnId && [...transcriptEl.querySelectorAll('.msg-group-user')].find(group => group.dataset.clientTurnId === clientTurnId);
+    const existing = clientTurnId
+      ? (restoreClientTurns ? restoreClientTurns.get(clientTurnId) : [...transcriptEl.querySelectorAll('.msg-group-user')].find(group => group.dataset.clientTurnId === clientTurnId))
+      : null;
     if (existing) {
       if (reaction) setPromptReaction(existing, reaction);
       if (autoSkill) applyAutoSkillChip(existing, autoSkill);
@@ -16899,7 +16921,10 @@
     if (background) {
       const group = document.createElement('div');
       group.className = 'msg-group msg-group-user msg-group-background';
-      if (clientTurnId) group.dataset.clientTurnId = clientTurnId;
+      if (clientTurnId) {
+        group.dataset.clientTurnId = clientTurnId;
+        if (restoreClientTurns) restoreClientTurns.set(clientTurnId, group);
+      }
       const label = document.createElement('div');
       label.className = 'msg-background-divider';
       label.textContent = text || 'Background work continued';
@@ -16911,7 +16936,7 @@
       const bgStartMs = parseTimeMs(at);
       if (bgStartMs) turn.dataset.startedAt = String(bgStartMs);
       turn.appendChild(group);
-      transcriptEl.appendChild(turn);
+      transcriptMount().appendChild(turn);
       insertBillingSwitch(turn, billingSwitch);
       currentTurnEl = turn;
       turnAnchor = group;
@@ -16927,12 +16952,13 @@
     const index = nextUserIndex++; // absolute position, including history not fetched yet
     const revert = iconAction(REVERT_ICON, 'Revert to here (forks the chat, message goes back to the composer)', () => { void requestRevertToMessage(index); });
     const { group } = buildUserMessageGroup(text, { at, files, extraActions: [revert], clientTurnId, reaction, autoSkill, importedShare, userIndex: index });
+    if (clientTurnId && restoreClientTurns) restoreClientTurns.set(clientTurnId, group);
     const turn = document.createElement('div');
     turn.className = restoringHistory ? 'turn is-restored' : 'turn';
     const userStartMs = parseTimeMs(at);
     if (userStartMs) turn.dataset.startedAt = String(userStartMs);
     turn.appendChild(group);
-    transcriptEl.appendChild(turn); // always top level, never inside the previous turn
+    transcriptMount().appendChild(turn); // always top level, never inside the previous turn
     insertContextHandoff(turn, contextHandoff);
     insertBillingSwitch(turn, billingSwitch);
     currentTurnEl = turn;
@@ -16970,7 +16996,7 @@
   }
 
   function ensureTurnRole(model, label = null, roleName = null) {
-    if (!model || !currentTurnEl?.isConnected) return null;
+    if (!model || !isInTranscript(currentTurnEl)) return null;
     currentTurnEl.dataset.agent ||= model;
     const existing = currentTurnEl.querySelector(':scope > .msg-role');
     const next = buildRoleLabel(model, label, roleName);
@@ -17028,9 +17054,9 @@
       foldSteps();
       currentAssistantBubble = document.createElement('div');
       currentAssistantBubble.className = `msg msg-assistant${continued ? ' msg-continued' : ''}`;
-      currentAssistantBubble.dataset.raw = '';
+      currentAssistantBubble._raw = '';
       if (model && !continued) {
-        if (currentTurnEl?.isConnected) ensureTurnRole(model, label, roleName);
+        if (isInTranscript(currentTurnEl)) ensureTurnRole(model, label, roleName);
         else if (!placeRoleOnClosedTurn(model, label, roleName)) currentAssistantBubble.appendChild(buildRoleLabel(model, label, roleName));
       }
       const body = document.createElement('div');
@@ -17043,13 +17069,16 @@
       floatLiveImageGenGrid(host);
       floatLiveCadCard(host);
     }
-    currentAssistantBubble.dataset.raw += textChunk;
+    currentAssistantBubble._raw = (currentAssistantBubble._raw || '') + textChunk;
     if (importedShare) {
       const body = currentAssistantBubble.querySelector('.msg-body');
       body.classList.add('shared-plain-text');
-      body.textContent = currentAssistantBubble.dataset.raw;
+      body.textContent = currentAssistantBubble._raw;
+      currentAssistantBubble.dataset.raw = currentAssistantBubble._raw;
+      scrollTranscriptToEnd();
     } else if (restoringHistory) renderAssistantBody(currentAssistantBubble);
     else {
+      queueRawAttrSync(currentAssistantBubble);
       pendingAssistantBodies.add(currentAssistantBubble);
       if (!assistantRenderFrame) assistantRenderFrame = requestAnimationFrame(() => {
         assistantRenderFrame = 0;
@@ -17058,70 +17087,31 @@
         scrollTranscriptToEnd();
       });
     }
-    scrollTranscriptToEnd();
+  }
+
+  const dirtyRawBubbles = new Set();
+  let rawFlushQueued = false;
+  function queueRawAttrSync(bubble) {
+    dirtyRawBubbles.add(bubble);
+    if (rawFlushQueued) return;
+    rawFlushQueued = true;
+    queueMicrotask(() => {
+      rawFlushQueued = false;
+      for (const b of dirtyRawBubbles) {
+        if (b._raw !== undefined && b.dataset.raw !== b._raw) b.dataset.raw = b._raw;
+      }
+      dirtyRawBubbles.clear();
+    });
   }
 
   const pendingAssistantBodies = new Set();
   let assistantRenderFrame = 0;
   // A streaming reply used to be re-parsed and replaced whole on every frame, so a long answer cost quadratic work and
   // lost any text selection. Finished blocks now stay in the DOM and only the tail after the last safe cut is rebuilt.
-  // stableCut() picks cuts the renderer would have made anyway (so the result matches a full render, see
-  // test/stream-incremental.mjs): the end of a closed code fence, and a blank line that no list, table, maths block or
-  // footnote can reach across.
-  // Same CommonMark start-of-line backtick fence rule as buildMessageBody so streaming cuts never split mid-fence
-  // or confuse inline ```` ```foo ```` code spans with fenced blocks.
-  const FENCE_OPEN_LINE = /^[ \t]{0,3}(`{3,})([^`]*)$/;
-  const NO_INCREMENTAL = /\[\^|<details/i;
-  const BLANK_LINES = /\n(?:[ \t]*\n)+/g;
-  const LIST_ANYWHERE_RE = new RegExp(LIST_RE.source, 'm'); // the renderer's own list-line test, over a whole chunk
-  function paragraphCut(text, from, to) {
-    let cut = from;
-    BLANK_LINES.lastIndex = from;
-    let sep;
-    while ((sep = BLANK_LINES.exec(text)) && sep.index + sep[0].length <= to) {
-      const end = sep.index + sep[0].length;
-      const chunk = text.slice(cut, end);
-      if (STANDALONE_IMAGE_RE.test(chunk.trim().split('\n').at(-1)) &&
-          (end === to || text.slice(end).trimStart().startsWith('!'))) continue;
-      if (/\$\$|\\\[/.test(chunk)) continue; // a maths block may span a blank line
-      // A list goes on past a blank line while the next line is indented or another item; a line that starts with a letter ends it.
-      if (LIST_ANYWHERE_RE.test(chunk) && !(end < to && /\p{L}/u.test(text[end]))) continue;
-      cut = end;
-    }
-    return cut;
-  }
+  // stableCut() lives in webview-src/markdown/stable-cut.ts (exposed on window.ClankerUi.markdown).
+  const NO_INCREMENTAL = window.ClankerUi?.markdown?.NO_INCREMENTAL || /\[\^|<details/i;
   function stableCut(text, from) {
-    if (window.ClankerUi?.markdown?.stableCut) return window.ClankerUi.markdown.stableCut(text, from);
-    let cut = from;
-    let start = from;
-    let pos = from;
-    const len = text.length;
-    while (pos < len) {
-      const nl = text.indexOf('\n', pos);
-      const lineEnd = nl === -1 ? len : nl;
-      const nextPos = nl === -1 ? len : nl + 1;
-      const rawLine = text.slice(pos, lineEnd).replace(/\r$/, '');
-      const open = rawLine.match(FENCE_OPEN_LINE);
-      if (!open) {
-        pos = nextPos;
-        continue;
-      }
-      if (pos > start) cut = Math.max(cut, paragraphCut(text, start, pos));
-      const closeRe = new RegExp(`^[ \\t]{0,3}\`{${open[1].length},}[ \\t]*$`);
-      let closedEnd = -1;
-      let scan = nextPos;
-      while (scan < len) {
-        const cNl = text.indexOf('\n', scan);
-        const cEnd = cNl === -1 ? len : cNl;
-        const cNext = cNl === -1 ? len : cNl + 1;
-        const cLine = text.slice(scan, cEnd).replace(/\r$/, '');
-        if (closeRe.test(cLine)) { closedEnd = cNext; break; }
-        scan = cNext;
-      }
-      if (closedEnd < 0) return Math.max(cut, pos); // an unclosed fence is still growing
-      start = cut = pos = closedEnd;
-    }
-    return Math.max(cut, paragraphCut(text, start, len));
+    return window.ClankerUi?.markdown?.stableCut ? window.ClankerUi.markdown.stableCut(text, from) : from;
   }
   // ---------- Inline chat images (shared lightbox + VS Code pop-out + smart 4-image cap) ----------
   // Observe the turn so Chromium can still skip the layout of its offscreen contents.
@@ -18133,12 +18123,18 @@
     if (!bubble?.isConnected) return;
     const body = bubble.querySelector('.msg-body');
     if (!body) return;
-    scopeRelativeFileBadges(body);
+    const fileBadges = body.querySelectorAll('.file-badge');
+    const explicitCards = [...body.querySelectorAll('.chat-image-card[data-explicit="1"]')];
+    if (!fileBadges.length && !explicitCards.length) {
+      bubble.querySelector('.attachment-tile-shelf > .chat-image-gallery')?.remove();
+      bubble.querySelector('.attachment-tile-shelf > .chat-media-shelf')?.remove();
+      return;
+    }
+    if (fileBadges.length) scopeRelativeFileBadges(body);
     const seen = new Set();
     let visibleBudget = CHAT_IMAGE_CAP;
 
     // 1. Explicit ![alt](path) cards placed directly between paragraphs.
-    const explicitCards = [...body.querySelectorAll('.chat-image-card[data-explicit="1"]')];
     const explicitOverflow = [];
     for (const card of explicitCards) {
       const key = normImageKey(card.dataset.path);
@@ -18153,13 +18149,15 @@
         explicitOverflow.push({ card });
       }
     }
-    for (const grid of body.querySelectorAll('.chat-image-grid[data-inline-images="explicit"]')) {
-      updateChatImageGridCount(grid);
+    if (explicitCards.length) {
+      for (const grid of body.querySelectorAll('.chat-image-grid[data-inline-images="explicit"]')) {
+        updateChatImageGridCount(grid);
+      }
     }
 
     // 2. Linked local image files ([before.png](...), etc.) embedded cleanly below the prose up to the 4-image cap.
     const autoCandidates = [];
-    for (const badge of body.querySelectorAll('.file-badge')) {
+    for (const badge of fileBadges) {
       const ext = (badge.dataset.ext || '').toLowerCase();
       if (badge.dataset.line || !CHAT_IMAGE_EXTS.has(ext)) continue;
       const file = badge.dataset.path;
@@ -18211,7 +18209,7 @@
       syncChatImageMoreButton(gallery);
       updateChatImageGridCount(grid);
     }
-    hydrateChatMedia(bubble);
+    hydrateChatMedia(bubble, fileBadges);
   }
 
   // ---------- Inline chat media (audio/video players, PDF cards, CSV/TSV peeks) ----------
@@ -18452,13 +18450,18 @@
     updateChatMediaShelf(shelf);
   }
 
-  function hydrateChatMedia(bubble) {
+  function hydrateChatMedia(bubble, preCollectedBadges = null) {
     if (!bubble?.isConnected || !window.inlineMedia) return;
-    const body = bubble.querySelector('.msg-body');
-    if (!body) return;
+    const body = preCollectedBadges ? null : bubble.querySelector('.msg-body');
+    if (!preCollectedBadges && !body) return;
+    const badges = preCollectedBadges || body.querySelectorAll('.file-badge');
+    if (!badges.length) {
+      bubble.querySelector('.attachment-tile-shelf > .chat-media-shelf')?.remove();
+      return;
+    }
     const seen = new Set();
     const candidates = [];
-    for (const badge of body.querySelectorAll('.file-badge')) {
+    for (const badge of badges) {
       const ext = (badge.dataset.ext || '').toLowerCase();
       const kind = window.inlineMedia.kindForExt(ext);
       if (!kind) continue;
@@ -18509,13 +18512,14 @@
 
   function renderAssistantBody(bubble, { final = false } = {}) {
     const body = bubble.querySelector('.msg-body');
-    const raw = bubble.dataset.raw;
+    const raw = bubbleRaw(bubble);
+    if (bubble.dataset.raw !== raw) bubble.dataset.raw = raw;
     let inc = bubble._incremental;
     const isFinal = Boolean(final || restoringHistory);
     if (restoringHistory || NO_INCREMENTAL.test(raw)) {
       bubble._incremental = null;
       body.replaceChildren(buildMessageBody(raw, { final: isFinal }));
-      hydrateChatImages(bubble);
+      if (!restoringHistory) hydrateChatImages(bubble);
       return;
     }
     if (!inc || inc.body !== body || !raw.startsWith(inc.prefix)) {
@@ -18526,11 +18530,12 @@
     while (body.childNodes.length > inc.count) body.lastChild.remove(); // the previous tail
     if (cut > inc.cut) {
       const stable = buildMessageBody(raw.slice(inc.cut, cut), { final: true });
+      const stableHasMedia = Boolean(stable.querySelector?.('.file-badge, .chat-image-card'));
       inc.count += stable.childNodes.length;
       inc.cut = cut;
       inc.prefix = raw.slice(0, cut);
       body.appendChild(stable);
-      hydrateChatImages(bubble);
+      if (stableHasMedia) hydrateChatImages(bubble);
     }
     if (raw.length > inc.cut) {
       const tail = buildMessageBody(raw.slice(inc.cut), { final: isFinal });
@@ -18578,49 +18583,61 @@
     host.append(btn);
   }
 
+  function finalizeHydratedBubble(bubble) {
+    hydrateChatImages(bubble);
+    const tail = bubble.querySelector('.msg-body > .chat-image-grid:last-child');
+    const shelf = bubble.querySelector(':scope > .attachment-tile-shelf');
+    if (tail && shelf) {
+      tail.append(shelf);
+      watchAttachmentTiles(tail);
+    }
+  }
+
   function endAssistantTurn(at = new Date().toISOString()) {
     if (pendingAssistantBodies.size) {
       if (assistantRenderFrame) { cancelAnimationFrame(assistantRenderFrame); assistantRenderFrame = 0; }
-      for (const bubble of pendingAssistantBodies) if (bubble.isConnected) renderAssistantBody(bubble, { final: true });
+      for (const bubble of pendingAssistantBodies) if (isInTranscript(bubble)) renderAssistantBody(bubble, { final: true });
       pendingAssistantBodies.clear();
     }
     for (const bubble of turnBubbles) {
-      if (bubble.isConnected && bubble.querySelector('.cui-pending, .cui-card.is-streaming')) {
+      if (bubble._raw !== undefined && bubble.dataset.raw !== bubble._raw) bubble.dataset.raw = bubble._raw;
+      if (isInTranscript(bubble) && bubble.querySelector('.cui-pending, .cui-card.is-streaming')) {
         renderAssistantBody(bubble, { final: true });
       }
     }
     settleTransientMarkers(restoringHistory ? currentTurnEl : null);
     for (const bubble of turnBubbles) {
-      hydrateChatImages(bubble);
-      const tail = bubble.querySelector('.msg-body > .chat-image-grid:last-child');
-      const shelf = bubble.querySelector(':scope > .attachment-tile-shelf');
-      if (tail && shelf) {
-        tail.append(shelf);
-        watchAttachmentTiles(tail);
+      if (restoreRoot) {
+        if (restoreBubblesToHydrate && bubble.querySelector('.file-badge, .chat-image-card')) {
+          restoreBubblesToHydrate.push(bubble);
+        }
+      } else {
+        finalizeHydratedBubble(bubble);
       }
     }
     const last = turnBubbles[turnBubbles.length - 1];
     lastEndedAssistantBubble = last || null;
-    const endTurn = last?.closest('.turn') || (currentTurnEl?.isConnected ? currentTurnEl : null);
+    const endTurn = last?.closest('.turn') || (isInTranscript(currentTurnEl) ? currentTurnEl : null);
     const endMs = parseTimeMs(at);
     if (endTurn && endMs) endTurn.dataset.endedAt = String(endMs);
     if (last && !last.querySelector('.msg-actions')) {
       const answerBtn = iconAction(REPLY_ICON, 'Answer this message', () => {
         const source = last.closest('.turn')?.querySelector('.msg-agent-label, .turn-agent, .msg-role')?.textContent?.trim()?.split(/\s*[·•]\s*/)[0] || 'AI';
-        addReplyQuote(last.dataset.raw.trim(), source, { bubble: last });
+        addReplyQuote(bubbleRaw(last).trim(), source, { bubble: last });
       });
-      last.append(messageActions(at, () => last.dataset.raw.trim(), [answerBtn]));
+      last.append(messageActions(at, () => bubbleRaw(last).trim(), [answerBtn]));
     }
-    const limitHit = limitHitThisTurn || isLimitNotice(last?.dataset.raw);
+    const lastRaw = bubbleRaw(last);
+    const limitHit = limitHitThisTurn || isLimitNotice(lastRaw);
     const replied = turnRoutedAgent || lastReplyAgent();
     if (!restoringHistory && limitHit) continueSentAfterLimit = false;
     // Only when there is something to continue (the turn was cut off by the limit) and a reason to
     // wait: the usage display doesn't show headroom for that provider.
     // A notice that names its own reset time (agy: "Resets in 4h43m") beats the rail, which reads a different pool for Claude and GPT through agy.
-    const repliedLabel = turnModelLabel || [...transcriptEl.querySelectorAll('.msg-role[data-model-label]')].pop()?.dataset.modelLabel || null;
+    const repliedLabel = turnModelLabel || [...transcriptMount().querySelectorAll('.msg-role[data-model-label]')].pop()?.dataset.modelLabel || null;
     const repliedModelId = replied === 'gemini' ? (modelIdForLabel(replied, repliedLabel) || (activeAgent === 'gemini' ? activeModelId : null)) : null;
     const apiBackedReply = replied === 'gemini' && hasGeminiApiBudget(optionFor(repliedModelId) || activeModelOption(), { source: 'manual' });
-    if (!restoringHistory && limitHit && !apiBackedReply && (limitActive(last?.dataset.raw) ?? !hasHeadroom(replied))) offerContinueAtReset(last || turnHost());
+    if (!restoringHistory && limitHit && !apiBackedReply && (limitActive(lastRaw) ?? !hasHeadroom(replied))) offerContinueAtReset(last || turnHost());
     // The model's own answer is the freshest word on its usage: a limit reply turns scheduling on, a normal one off.
     if (!restoringHistory && AGENT_IDS.includes(replied)) {
       const scope = limitScope(replied, repliedModelId);
@@ -18634,6 +18651,7 @@
     limitHitThisTurn = false;
     turnBubbles = [];
     currentAssistantBubble = null;
+    schedulePendingCodeHighlights();
   }
 
   let lastEndedAssistantBubble = null;
@@ -18947,12 +18965,14 @@
 
     const next = steps[steps.length - 1].nextElementSibling;
     foldSlice(steps, next);
-    if (stickToEnd) syncTranscriptScroll();
-    syncPinnedScroll();
+    if (!restoringHistory) {
+      if (stickToEnd) syncTranscriptScroll();
+      syncPinnedScroll();
+    }
   }
 
   function collapseTurn(anchor, ms) {
-    if (!anchor?.isConnected) return;
+    if (!isInTranscript(anchor)) return;
     const turn = anchor.closest('.turn');
     if (turn?.querySelector('.question-card[data-deferred="true"]:not(.resolved)')) {
       turn.classList.add('is-waiting-question');
@@ -18973,8 +18993,10 @@
       const role = anchor.parentElement?.querySelector(':scope > .msg-role');
       (role || anchor).after(workSummary(`Worked for ${formatDuration(ms)}`));
     }
-    if (stickToEnd) syncTranscriptScroll();
-    syncPinnedScroll();
+    if (!restoringHistory) {
+      if (stickToEnd) syncTranscriptScroll();
+      syncPinnedScroll();
+    }
   }
 
   // Tool cards, matched to their result by toolId (Claude tool_use id, Codex
@@ -21120,10 +21142,11 @@
   }
   function continueTurnForQuestionAnswer(actionId, { contextHandoff = null, answers = null } = {}) {
     nextUserIndex++; // keep user-message revert indices aligned with chat.messages
+    const mount = transcriptMount();
     const card = actionId
-      ? [...transcriptEl.querySelectorAll('.question-card')].find((el) => el.dataset.actionId === actionId)
+      ? [...mount.querySelectorAll('.question-card')].find((el) => el.dataset.actionId === actionId)
       : null;
-    const turn = card?.closest('.turn') || (currentTurnEl?.isConnected ? currentTurnEl : [...transcriptEl.children].findLast((el) => el.classList.contains('turn')));
+    const turn = card?.closest('.turn') || (isInTranscript(currentTurnEl) ? currentTurnEl : [...mount.children].findLast((el) => el.classList.contains('turn')));
     if (card && answers) {
       renderResolvedQuestionBody(card, card.querySelector('.question-answer')?.textContent || '', 'allowed', answers);
       card.querySelector('.question-answer').textContent = cleanQuestionSummaryText('', answers);
@@ -21547,7 +21570,7 @@
     divider.innerHTML = `<span class="compact-status">${COMPACT_SVG}<span class="compact-label"></span><span class="compact-thinking" aria-hidden="true"${active ? '' : ' hidden'}><i></i><i></i><i></i></span></span>`;
     divider.querySelector('.compact-label').textContent = active ? 'Thinking · compacting context' : outcome === 'complete' ? divider.dataset.completeLabel : `Context compaction ${outcome}`;
     if (active) activeCompactDivider = divider;
-    transcriptEl.appendChild(divider);
+    transcriptMount().appendChild(divider);
     if (active) compactVisibility.observe(divider);
     scrollTranscriptToEnd();
   }
@@ -21613,7 +21636,16 @@
     if (imageGenTick) { clearInterval(imageGenTick); imageGenTick = null; }
     disposeLiveCadCards();
     currentTurnEl = null;
-    const { anchor, flush } = renderStoredMessages(messages, running, chat.historyUserStart || 0, chat.historyStart || 0);
+    const restoreFrag = document.createDocumentFragment();
+    const { anchor, flush, bubblesToHydrate } = renderStoredMessages(messages, running, chat.historyUserStart || 0, chat.historyStart || 0, restoreFrag);
+    if (!running) {
+      restoreRoot = restoreFrag;
+      restoringHistory = true;
+      try { flush(); }
+      finally { restoringHistory = false; restoreRoot = null; }
+    }
+    transcriptEl.appendChild(restoreFrag);
+    for (const bubble of bubblesToHydrate) finalizeHydratedBubble(bubble);
     const lastUserMsg = messages.findLast((entry) => entry.role === 'user' && !entry.compact && String(entry.text || '').trim());
     lastTurn = lastUserMsg
       ? {
@@ -21643,7 +21675,6 @@
       turnRoutedAgent = running.agentId || null;
       if (!running.compact && currentTurnEl?.isConnected && running.agentId) ensureTurnRole(running.agentId, running.modelLabel, running.roleName);
     } else {
-      flush();
       turnAnchor = null;
       const lastMessage = messages.findLast((message) => message.role === 'user' || message.role === 'assistant');
       if (lastMessage?.role === 'assistant' && !lastMessage.importedShare && isLimitNotice(lastMessage.text) && (limitActive(lastMessage.text, lastMessage.at) ?? !hasHeadroom(lastMessage.agent))) {
@@ -21652,9 +21683,8 @@
       }
     }
     if (!transcriptEl.childElementCount) transcriptEl.append(emptyState());
-    if (Number.isSafeInteger(chat.historyEnd)) measureHistoryPage([...transcriptEl.children]);
-    syncTranscriptScroll();
-    if (!synced || follow) scrollTranscriptToEnd(true);
+    if (Number.isSafeInteger(chat.historyEnd)) scheduleHistoryMeasure(chat.id);
+    if (!synced || follow) { stickToEnd = true; scrollTranscriptToEnd(false); }
     else {
       if (transcriptScrollFrame) cancelAnimationFrame(transcriptScrollFrame);
       transcriptScrollFrame = 0;
@@ -21662,7 +21692,7 @@
     }
   }
 
-  function renderStoredMessages(messages, running = null, userStart = 0, firstIndex = 0) {
+  function renderStoredMessages(messages, running = null, userStart = 0, firstIndex = 0, targetFragment = null) {
     nextUserIndex = userStart;
     const live = running ? messages.findLastIndex((message) => message.role === 'assistant') : -1;
     // Each stored turn collapses the same way a live one does; its duration is
@@ -21670,6 +21700,7 @@
     let anchor = null;
     let startedAt = null;
     let endedAt = null;
+    const bubblesToHydrate = [];
     const flush = () => { if (anchor) { settleTransientMarkers(anchor.closest('.turn')); collapseTurn(anchor, startedAt && endedAt ? Date.parse(endedAt) - Date.parse(startedAt) : null); } anchor = null; };
     const storedTool = (message, at) => {
       if (message.event?.type === 'question_required' && message.event.deferred) return appendQuestionCard(message.event);
@@ -21716,66 +21747,83 @@
     };
     const placed = new Set();
     let hiddenCompactTurn = false;
+    const prevRestoreRoot = restoreRoot;
+    const prevClientTurns = restoreClientTurns;
+    const prevBubblesToHydrate = restoreBubblesToHydrate;
+    restoreRoot = targetFragment || null;
+    restoreClientTurns = new Map();
+    restoreBubblesToHydrate = bubblesToHydrate;
     restoringHistory = true;
-    messages.forEach((message, index) => {
-      if (message.role === 'user') {
-        const qaMatch = message.importedShare ? null : message.questionAnswer
-          ? { actionId: message.questionAnswer, answers: null }
-          : matchLegacyQuestionAnswer(messages, index);
-        if (qaMatch && currentTurnEl?.isConnected && continueTurnForQuestionAnswer(qaMatch.actionId, { contextHandoff: message.contextHandoff, answers: qaMatch.answers })) {
-          hiddenCompactTurn = false;
-          endedAt = null;
-          return;
+    try {
+      messages.forEach((message, index) => {
+        if (message.role === 'user') {
+          const qaMatch = message.importedShare ? null : message.questionAnswer
+            ? { actionId: message.questionAnswer, answers: null }
+            : matchLegacyQuestionAnswer(messages, index);
+          if (qaMatch && isInTranscript(currentTurnEl) && continueTurnForQuestionAnswer(qaMatch.actionId, { contextHandoff: message.contextHandoff, answers: qaMatch.answers })) {
+            hiddenCompactTurn = false;
+            endedAt = null;
+            return;
+          }
+          flush();
+          hiddenCompactTurn = Boolean(message.compact);
+          if (hiddenCompactTurn) {
+            nextUserIndex++;
+            const reply = messages.slice(index + 1).find((entry) => entry.role === 'assistant');
+            const active = Boolean(running?.compact) && messages.findLastIndex((entry) => entry.role === 'user') === index;
+            const outcome = reply?.interrupted ? 'interrupted' : /^(Claude|Gemini|Codex) error:/i.test(reply?.text || '') ? 'failed' : 'complete';
+            appendCompactDivider(message.auto, active, outcome);
+            if (active) { currentTurnEl = null; currentAssistantBubble = null; }
+            return;
+          }
+          appendUserMessage(message.text || '', message.at || null, message.files, { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: isBackgroundPrompt(message), contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, reaction: message.reaction, autoSkill: message.autoSkill, importedShare: message.importedShare });
+          anchor = currentTurnEl.firstElementChild; startedAt = message.at; endedAt = null;
         }
-        flush();
-        hiddenCompactTurn = Boolean(message.compact);
-        if (hiddenCompactTurn) {
-          nextUserIndex++;
-          const reply = messages.slice(index + 1).find((entry) => entry.role === 'assistant');
-          const active = Boolean(running?.compact) && messages.findLastIndex((entry) => entry.role === 'user') === index;
-          const outcome = reply?.interrupted ? 'interrupted' : /^(Claude|Gemini|Codex) error:/i.test(reply?.text || '') ? 'failed' : 'complete';
-          appendCompactDivider(message.auto, active, outcome);
-          if (active) { currentTurnEl = null; currentAssistantBubble = null; }
-          return;
+        else if (hiddenCompactTurn) return;
+        else if (message.role === 'assistant') {
+          if (message.agent) ensureTurnRole(message.agent, message.modelLabel, message.roleName);
+          for (const record of message.contextResets || []) appendContextReset(record);
+          // The tools that follow a reply record where in its text they ran, so
+          // text and steps come back in the order they happened (older chats: tools last).
+          const text = message.text || '';
+          let from = 0;
+          const isLiveTurn = index === live;
+          let lastFollowing = index;
+          for (let scan = index + 1; (messages[scan]?.role === 'tool' || messages[scan]?.role === 'thought') && Number.isFinite(messages[scan].offset); scan++) lastFollowing = scan;
+          for (let next = index + 1; (messages[next]?.role === 'tool' || messages[next]?.role === 'thought') && Number.isFinite(messages[next].offset); next++) {
+            appendAssistantDelta(text.slice(from, messages[next].offset), message.agent, message.modelLabel, message.roleName);
+            if (messages[next].role === 'thought') storedThought(messages[next], isLiveTurn, next === lastFollowing);
+            else storedTool(messages[next], next);
+            placed.add(next);
+            from = messages[next].offset;
+          }
+          appendAssistantDelta(text.slice(from), message.agent, message.modelLabel, message.roleName, message.importedShare);
+          if (isLiveTurn) {
+            for (const bubble of turnBubbles) {
+              if (bubble.querySelector('.file-badge, .chat-image-card')) bubblesToHydrate.push(bubble);
+            }
+            return;
+          }
+          if (message.interrupted) appendInterruptedPill(message.interruptionReason);
+          endAssistantTurn(message.at || null);
+          if (message.combinedOutcome?.items?.length && lastEndedAssistantBubble) appendCombinedOutcomeBar(lastEndedAssistantBubble, message.combinedOutcome);
+          endedAt = message.at;
         }
-        appendUserMessage(message.text || '', message.at || null, message.files, { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: isBackgroundPrompt(message), contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, reaction: message.reaction, autoSkill: message.autoSkill, importedShare: message.importedShare });
-        anchor = currentTurnEl.firstElementChild; startedAt = message.at; endedAt = null;
-      }
-      else if (hiddenCompactTurn) return;
-      else if (message.role === 'assistant') {
-        if (message.agent) ensureTurnRole(message.agent, message.modelLabel, message.roleName);
-        for (const record of message.contextResets || []) appendContextReset(record);
-        // The tools that follow a reply record where in its text they ran, so
-        // text and steps come back in the order they happened (older chats: tools last).
-        const text = message.text || '';
-        let from = 0;
-        const isLiveTurn = index === live;
-        let lastFollowing = index;
-        for (let scan = index + 1; (messages[scan]?.role === 'tool' || messages[scan]?.role === 'thought') && Number.isFinite(messages[scan].offset); scan++) lastFollowing = scan;
-        for (let next = index + 1; (messages[next]?.role === 'tool' || messages[next]?.role === 'thought') && Number.isFinite(messages[next].offset); next++) {
-          appendAssistantDelta(text.slice(from, messages[next].offset), message.agent, message.modelLabel, message.roleName);
-          if (messages[next].role === 'thought') storedThought(messages[next], isLiveTurn, next === lastFollowing);
-          else storedTool(messages[next], next);
-          placed.add(next);
-          from = messages[next].offset;
+        else if (message.role === 'tool' && !placed.has(index)) storedTool(message, index);
+        else if (message.role === 'thought' && !placed.has(index)) storedThought(message, false, false);
+        else if (message.role === 'routine' && message.runId) {
+          flush();
+          const card = routineUI?.renderStoredPointer(message);
+          if (card) transcriptMount().appendChild(card);
         }
-        appendAssistantDelta(text.slice(from), message.agent, message.modelLabel, message.roleName, message.importedShare);
-        if (isLiveTurn) return;
-        if (message.interrupted) appendInterruptedPill(message.interruptionReason);
-        endAssistantTurn(message.at || null);
-        if (message.combinedOutcome?.items?.length && lastEndedAssistantBubble) appendCombinedOutcomeBar(lastEndedAssistantBubble, message.combinedOutcome);
-        endedAt = message.at;
-      }
-      else if (message.role === 'tool' && !placed.has(index)) storedTool(message, index);
-      else if (message.role === 'thought' && !placed.has(index)) storedThought(message, false, false);
-      else if (message.role === 'routine' && message.runId) {
-        flush();
-        const card = routineUI?.renderStoredPointer(message);
-        if (card) transcriptEl.appendChild(card);
-      }
-    });
-    restoringHistory = false;
-    return { anchor, flush };
+      });
+    } finally {
+      restoringHistory = false;
+      restoreRoot = prevRestoreRoot;
+      restoreClientTurns = prevClientTurns;
+      restoreBubblesToHydrate = prevBubblesToHydrate;
+    }
+    return { anchor, flush, bubblesToHydrate };
   }
 
   // Keep two screens of history ahead of the reader, with only one page in flight.
@@ -21865,28 +21913,43 @@
   });
   document.getElementById('findBtn')?.addEventListener('click', () => chatFind?.open());
 
-  // Renders stored records away from the live tail and hands them back as a fragment: the tail's nodes, handlers and renderer
-  // state stay as they were. A marker, not the last element, says where the new nodes begin, so an empty transcript works too.
+  // Renders stored records off-DOM into a DocumentFragment so the live tail, observers, and layout stay untouched.
   function renderHistoryFragment(records, userStart, start) {
-    const mark = document.createComment('history');
-    transcriptEl.append(mark);
     const saved = { currentTurnEl, currentAssistantBubble, turnBubbles, turnAnchor, turnStartedAt, nextUserIndex, turnRoutedAgent, limitHitThisTurn, liveThought, lastEndedAssistantBubble, openToolCard, activeCompactDivider };
     const cards = new Map(toolCards);
     currentTurnEl = null; currentAssistantBubble = null; turnBubbles = []; turnRoutedAgent = null; liveThought = null; lastEndedAssistantBubble = null; openToolCard = null; activeCompactDivider = null;
+    const fragment = document.createDocumentFragment();
     try {
-      const { flush } = renderStoredMessages(records, null, userStart, start);
-      flush();
-      const fragment = document.createDocumentFragment();
-      while (mark.nextSibling) fragment.append(mark.nextSibling);
+      const { flush, bubblesToHydrate } = renderStoredMessages(records, null, userStart, start, fragment);
+      restoreRoot = fragment;
+      restoringHistory = true;
+      try { flush(); }
+      finally { restoringHistory = false; restoreRoot = null; }
+      fragment._bubblesToHydrate = bubblesToHydrate;
       return fragment;
     } finally {
-      // Remove any half-rendered tail nodes on error so older history can never leak below the newest message.
-      while (mark.nextSibling) mark.nextSibling.remove();
-      mark.remove();
       ({ currentTurnEl, currentAssistantBubble, turnBubbles, turnAnchor, turnStartedAt, nextUserIndex, turnRoutedAgent, limitHitThisTurn, liveThought, lastEndedAssistantBubble, openToolCard, activeCompactDivider } = saved);
       for (const [id, card] of cards) toolCards.set(id, card);
       restoringHistory = false;
+      restoreRoot = null;
     }
+  }
+
+  let historyMeasureTimer = 0;
+  function scheduleHistoryMeasure(chatId) {
+    if (historyMeasureTimer) {
+      if (typeof cancelIdleCallback === 'function') cancelIdleCallback(historyMeasureTimer);
+      else clearTimeout(historyMeasureTimer);
+      historyMeasureTimer = 0;
+    }
+    const run = () => {
+      historyMeasureTimer = 0;
+      if (chatId !== currentChatId) return;
+      measureHistoryPage([...transcriptEl.children]);
+    };
+    historyMeasureTimer = typeof requestIdleCallback === 'function'
+      ? requestIdleCallback(run, { timeout: 250 })
+      : setTimeout(run, 0);
   }
 
   function measureHistoryPage(elements) {
@@ -21953,8 +22016,10 @@
         finally { loadingHistory = false; }
         const gap = page.historyEnd < historyStart ? createHistoryGap(page.historyEnd, historyStart, pageUserEnd, historyUserStart) : null;
         const elements = [...fragment.children];
+        const hydrated = fragment._bubblesToHydrate || [];
         if (gap) transcriptEl.insertBefore(gap, first);
         transcriptEl.insertBefore(fragment, gap || first);
+        for (const bubble of hydrated) finalizeHydratedBubble(bubble);
         measureHistoryPage(elements);
       });
       historyStart = page.historyStart;
@@ -21981,7 +22046,9 @@
       finally { loadingHistory = false; }
       if (page.historyStart > rangeStart) transcriptEl.insertBefore(createHistoryGap(rangeStart, page.historyStart, gapUserStart, page.historyUserStart), gap);
       const elements = [...fragment.children];
+      const hydrated = fragment._bubblesToHydrate || [];
       transcriptEl.insertBefore(fragment, gap);
+      for (const bubble of hydrated) finalizeHydratedBubble(bubble);
       measureHistoryPage(elements);
       if (page.historyEnd < rangeEnd) transcriptEl.insertBefore(createHistoryGap(page.historyEnd, rangeEnd, pageUserEnd, gapUserEnd), gap);
       gap.remove();
@@ -23583,7 +23650,7 @@
           voiceMentionCandidates = [];
           dismissedShareIntent = '';
           renderVoiceMentionSuggestions();
-          workspaceFiles = null; workspaceRoot = '';
+          setWorkspaceFiles(null); workspaceRoot = '';
           githubRefsLoaded = false; worktreeMentionsAsked = false;
           currentChatId = message.chat?.id;
           routineUI?.setChatId(currentChatId);
@@ -23688,7 +23755,7 @@
           if (!hasHeadroom(agent)) continue;
           limitHitAgents.delete(agent);
           transcriptEl.querySelectorAll(`.continue-at-reset[data-reset-agent="${agent}"]:not(:disabled)`).forEach((btn) => {
-            if (agent === 'gemini' && limitActive(btn.closest('.msg-assistant')?.dataset.raw) === true) return;
+            if (agent === 'gemini' && limitActive(bubbleRaw(btn.closest('.msg-assistant'))) === true) return;
             btn.remove();
           });
         }
@@ -24024,7 +24091,7 @@
         }
         warning.querySelector('span').textContent = message.text;
         const last = [...transcriptEl.querySelectorAll('.msg-assistant')].pop();
-        if (last && isLimitNotice(last.dataset.raw)) {
+        if (last && isLimitNotice(bubbleRaw(last))) {
           turnRoutedAgent = message.agent || lastReplyAgent();
           offerContinueAtReset(last);
         }
@@ -24079,7 +24146,7 @@
         break;
       }
       case 'workspaceFiles': {
-        workspaceFiles = Array.isArray(message.files) ? message.files : [];
+        setWorkspaceFiles(message.files);
         workspaceRoot = message.root || '';
         if (document.activeElement === promptInput) updateMentionMenu();
         break;

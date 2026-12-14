@@ -68,8 +68,9 @@ Module._load = function (request, parent, isMain) {
   }
   return originalLoad.call(this, request, parent, isMain);
 };
-const { ChatWindowManager } = require('../extension');
+const { ChatWindowManager, setStreamEngineForTests } = require('../extension');
 Module._load = originalLoad;
+setStreamEngineForTests(FakeEngine);
 
 const KEY_A = 'AIzaSyA' + 'a'.repeat(32);
 

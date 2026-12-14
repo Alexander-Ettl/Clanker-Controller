@@ -195,7 +195,7 @@
      almost none on big panels. */
   const KINDS = [
     { sel: '.round-btn:not(.launcher-actions > .round-btn)', bezel: 22, depth: 20, chroma: 0.15, spec: 0.9, blur: 0.4, saturate: 1.7, brightness: 1.1 },
-    { sel: '.project-pill, .api-value-figure', bezel: 22, depth: 12, chroma: 0, spec: 0.28, blur: 0.6, saturate: 1.35, brightness: 1.01 },
+    { sel: '.project-pill', bezel: 22, depth: 12, chroma: 0, spec: 0.28, blur: 0.6, saturate: 1.35, brightness: 1.01 },
     { sel: '.image-context-menu', bezel: 20, depth: 12, chroma: 0, spec: 0.6, blur: 2, saturate: 1.6, brightness: 1.06 },
     // "Show more" on a long prompt: a small clear pill over the faded text, so the lines under it bend through its rim.
     { sel: '.msg-clamp-toggle', bezel: 13, depth: 9, chroma: 0.15, spec: 0.85, frost: 1.5, blur: 0, saturate: 1.5, brightness: 1.08 },
@@ -446,13 +446,35 @@
       else idle();
     };
     let frame = 0;
+    let idleFlush = 0;
     let firstFlush = true;
+    const drainPending = () => {
+      idleFlush = 0;
+      if (signal.aborted) return;
+      const deadline = performance.now() + 6;
+      let done = 0;
+      for (const el of pending) {
+        pending.delete(el);
+        const t = tracked.get(el);
+        if (el.isConnected && t) apply(el, t.kind);
+        done++;
+        if (done >= 1 && pending.size && performance.now() >= deadline) {
+          idleFlush = root.requestIdleCallback
+            ? root.requestIdleCallback(drainPending, { timeout: 300 })
+            : setTimeout(drainPending, 16);
+          return;
+        }
+      }
+    };
     const flush = () => {
       if (signal.aborted) return;
-      if (firstFlush) { firstFlush = false; afterReveal(flush); return; }
       frame = 0;
-      for (const el of pending) { const t = tracked.get(el); if (el.isConnected && t) apply(el, t.kind); }
-      pending.clear();
+      if (firstFlush) { firstFlush = false; afterReveal(drainPending); return; }
+      if (!idleFlush) {
+        idleFlush = root.requestIdleCallback
+          ? root.requestIdleCallback(drainPending, { timeout: 300 })
+          : setTimeout(drainPending, 0);
+      }
     };
     const resizer = observe(new ResizeObserver((entries) => {
       for (const e of entries) pending.add(e.target);
@@ -473,6 +495,7 @@
     }
 
     let scanTimer = 0;
+    let scanIdle = 0;
     // Only a new or removed surface matters. The transcript (every streamed word adds nodes) and the island's own layers
     // never hold one, so they must not wake the scan.
     // The filter graphs this script keeps in its own <defs> are no surface either: every refraction adds and drops a few.
@@ -481,6 +504,8 @@
     const isToggle = (node) => !!node.classList && node.classList.contains('msg-clamp-toggle');
     cleanup(() => {
       clearTimeout(scanTimer);
+      if (scanIdle) { if (root.cancelIdleCallback) root.cancelIdleCallback(scanIdle); else clearTimeout(scanIdle); scanIdle = 0; }
+      if (idleFlush) { if (root.cancelIdleCallback) root.cancelIdleCallback(idleFlush); else clearTimeout(idleFlush); idleFlush = 0; }
       cancelAnimationFrame(frame);
       for (const el of tracked.keys()) el.style.removeProperty('--lg-bd');
       tracked.clear();
@@ -488,8 +513,12 @@
       pending.clear();
     });
     const mutations = observe(new MutationObserver((list) => {
-      if (scanTimer || !list.some((m) => (m.addedNodes.length || m.removedNodes.length) && (!quiet(m.target) || [...m.addedNodes].some(isToggle)))) return;
-      scanTimer = setTimeout(() => { scanTimer = 0; scan(); }, 200);
+      if (scanTimer || scanIdle || !list.some((m) => (m.addedNodes.length || m.removedNodes.length) && (!quiet(m.target) || [...m.addedNodes].some(isToggle)))) return;
+      scanTimer = setTimeout(() => {
+        scanTimer = 0;
+        const run = () => { scanIdle = 0; if (!signal.aborted) scan(); };
+        scanIdle = root.requestIdleCallback ? root.requestIdleCallback(run, { timeout: 400 }) : setTimeout(run, 0);
+      }, 200);
     }));
     if (!lightweight) {
       mutations.observe(doc.body, { childList: true, subtree: true });

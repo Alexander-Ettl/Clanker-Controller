@@ -10,8 +10,10 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import * as esbuild from 'esbuild';
 import { verifyManifestDir } from './build-rust-core.mjs';
 import { syncPdfjs } from './sync-pdfjs.mjs';
 import { bundleStagedChatExtension } from './bundle-extension.mjs';
@@ -98,6 +100,49 @@ function prepareRustBinaries(dest) {
   }
 }
 
+async function minifyStagedMedia(dest) {
+  const mediaDir = path.join(dest, 'media');
+  if (!fs.existsSync(mediaDir)) return { count: 0, beforeBytes: 0, afterBytes: 0 };
+
+  const files = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        if (dir === mediaDir && entry.name === 'vendor') continue;
+        walk(path.join(dir, entry.name));
+      } else if (entry.isFile()) {
+        const ext = path.extname(entry.name).toLowerCase();
+        if (ext !== '.js' && ext !== '.css') continue;
+        if (dir === mediaDir && entry.name === 'webview-bundle.js') continue;
+        files.push(path.join(dir, entry.name));
+      }
+    }
+  };
+  walk(mediaDir);
+
+  let beforeBytes = 0;
+  let afterBytes = 0;
+  for (const file of files) {
+    const ext = path.extname(file).toLowerCase();
+    const loader = ext === '.css' ? 'css' : 'js';
+    const source = fs.readFileSync(file, 'utf8');
+    beforeBytes += Buffer.byteLength(source, 'utf8');
+    const result = await esbuild.transform(source, {
+      loader,
+      minify: true,
+      charset: 'utf8',
+      target: ['chrome114'],
+      sourcefile: path.relative(mediaDir, file),
+    });
+    if (loader === 'js') {
+      new vm.Script(result.code, { filename: path.basename(file) });
+    }
+    fs.writeFileSync(file, result.code, 'utf8');
+    afterBytes += Buffer.byteLength(result.code, 'utf8');
+  }
+  return { count: files.length, beforeBytes, afterBytes };
+}
+
 const EXTENSIONS = [
   {
     key: 'chat', dir: 'extensions/chat',
@@ -112,6 +157,8 @@ const EXTENSIONS = [
       if (webviewBuild.status !== 0 || !fs.existsSync(webviewOut)) {
         throw new Error(`Failed to build staged webview bundle: ${webviewOut}`);
       }
+      const mediaStats = await minifyStagedMedia(dest);
+      console.log(`[package] Minified ${mediaStats.count} staged media assets (${Math.round(mediaStats.beforeBytes / 1024)} KB -> ${Math.round(mediaStats.afterBytes / 1024)} KB)`);
       fs.writeFileSync(path.join(dest, 'README.md'), absolutise(fs.readFileSync(path.join(root, 'README.md'), 'utf8')));
       prepareRustBinaries(dest);
       if (!noBundle) {

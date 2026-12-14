@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use clanker_protocol::{InlineImage, QuestionItem, QuestionOption};
-use regex::Regex;
+use regex_lite::Regex;
 use serde_json::Value;
 
 const MAX_INLINE_IMAGES: usize = 2;

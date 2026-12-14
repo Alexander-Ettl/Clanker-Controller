@@ -6,15 +6,21 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { PRESET_LIST } = require('./skill-prefs');
-const { redact, privateProject, config: routingConfig } = require('./routing');
+let _routingMod = null;
+const getRoutingMod = () => (_routingMod ||= require('./routing'));
 
 const MANIFEST = require('./work-context-categories.json');
 const CATEGORIES = Object.freeze(MANIFEST.categories.map((category) => Object.freeze({ ...category })));
 const CATEGORY_IDS = new Set(CATEGORIES.map((category) => category.id));
+const compareAscii = (a, b) => {
+  const al = a.toLowerCase();
+  const bl = b.toLowerCase();
+  return al < bl ? -1 : al > bl ? 1 : (a < b ? -1 : a > b ? 1 : 0);
+};
 const CHAT_ICON_OPTIONS = Object.freeze([
   ...CATEGORIES.map(({ id, label }) => ({ id, label })),
   ...PRESET_LIST.filter(([id]) => !CATEGORY_IDS.has(id)).map(([id, label]) => ({ id, label: id === 'writing' ? 'Writing pen' : label })),
-].sort((a, b) => a.label.localeCompare(b.label)));
+].sort((a, b) => compareAscii(a.label, b.label)));
 const CHAT_ICON_IDS = new Set(CHAT_ICON_OPTIONS.map(({ id }) => id));
 const isCategoryId = (id) => CHAT_ICON_IDS.has(id);
 
@@ -63,7 +69,7 @@ function buildPayload(chat, { redaction = true, secrets = [], initial = false } 
   const messages = chat.messages || [];
   const latest = latestRequest(messages, initial);
   if (!latest) return null;
-  const clean = (text, chars) => (redaction ? redact(clip(text, chars), secrets) : clip(text, chars));
+  const clean = (text, chars) => (redaction ? getRoutingMod().redact(clip(text, chars), secrets) : clip(text, chars));
   const before = messages.slice(0, messages.lastIndexOf(latest)).filter((message) => message.role === 'user' && !message.compact && String(message.text || '').trim());
   let recent = before.slice(-LIMITS.recentMessages).map((message) => clean(message.text, LIMITS.recentChars));
   let chars = LIMITS.requestChars;
@@ -183,6 +189,7 @@ class WorkContextClassifier {
     const revision = revisionOf(run.chat);
     try {
       if (!this.isLive(run)) return;
+      const { config: routingConfig, privateProject } = getRoutingMod();
       const config = routingConfig(this.router.getConfig());
       if (privateProject({ project: state.project, project_aliases: state.aliases }, config)) return;
       const secrets = await Promise.all(['routingCloudflareAccount', 'routingCloudflareToken', 'groqApiKey'].map((key) => this.router.secrets.get(key)));

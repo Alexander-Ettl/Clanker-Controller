@@ -8,7 +8,7 @@ use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
-use regex::Regex;
+use regex_lite::Regex;
 use serde_json::Value;
 
 const ROOT_DIRS: &[&str] = &["antigravity-cli", "antigravity-ide"];

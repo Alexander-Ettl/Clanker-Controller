@@ -29,6 +29,9 @@ try {
     hasWorktreeIsland: typeof window.ClankerUi?.worktreePopover?.mount === 'function',
     hasSettingsPromptsIsland: typeof window.ClankerUi?.settingsPrompts?.mount === 'function',
     hasLazy: typeof window.clankerLazy?.ensureCadViewer === 'function',
+    hasLazyCss: typeof window.clankerLazy?.loadStylesheetOnce === 'function',
+    hasLazyGroup: typeof window.clankerLazy?.loadAssetGroup === 'function',
+    settingsBodyChildrenAtStartup: document.querySelector('#settingsModal .fs-modal-body')?.childElementCount ?? -1,
     cadEager: Boolean(window.cadViewer),
     officeEager: Boolean(window.officeParsers),
     githubEager: Boolean(window.ClankerGithubView),
@@ -40,6 +43,9 @@ try {
   assert.equal(runtimeInfo.hasWorktreeIsland, true);
   assert.equal(runtimeInfo.hasSettingsPromptsIsland, true);
   assert.equal(runtimeInfo.hasLazy, true);
+  assert.equal(runtimeInfo.hasLazyCss, true, 'clankerLazy.loadStylesheetOnce must be exposed');
+  assert.equal(runtimeInfo.hasLazyGroup, true, 'clankerLazy.loadAssetGroup must be exposed');
+  assert.equal(runtimeInfo.settingsBodyChildrenAtStartup, 0, 'Settings DOM must be deferred lazily until first open');
   assert.equal(runtimeInfo.cadEager, false, 'cad-viewer.js must be lazy-loaded, not parsed eagerly on startup');
   assert.equal(runtimeInfo.officeEager, false, 'office-parsers.js must be lazy-loaded, not parsed eagerly on startup');
   assert.equal(runtimeInfo.githubEager, false, 'github-view.js must be lazy-loaded, not parsed eagerly on startup');
@@ -77,6 +83,19 @@ try {
     };
   });
   assert.deepEqual(lazyLoaded, { hasOffice: true, hasGithub: true, hasCad: true });
+
+  // 1d. Verify loadStylesheetOnce & loadAssetGroup reuse already-loaded stylesheets without duplicating <link> tags
+  const lazyCssCheck = await page.evaluate(async () => {
+    const firstSheet = document.querySelector('link[rel="stylesheet"]');
+    const href = firstSheet?.getAttribute('href') || '';
+    const before = document.querySelectorAll('link[rel="stylesheet"]').length;
+    await window.clankerLazy.loadStylesheetOnce('existingStyleProbe', href);
+    await window.clankerLazy.loadAssetGroup([], [{ key: 'existingStyleProbe', url: href }]);
+    const after = document.querySelectorAll('link[rel="stylesheet"]').length;
+    return { before, after, isLoaded: window.clankerLazy.isLoaded('existingStyleProbe') };
+  });
+  assert.equal(lazyCssCheck.after, lazyCssCheck.before, 'loadStylesheetOnce must not duplicate an already-loaded stylesheet');
+  assert.equal(lazyCssCheck.isLoaded, true);
 
   // 2. Streaming cut parity via TS stableCut
   const cutChecks = await page.evaluate(() => {

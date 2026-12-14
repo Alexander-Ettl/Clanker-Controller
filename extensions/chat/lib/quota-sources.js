@@ -9,10 +9,10 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
-const { fetchQuotaSummary } = require('./antigravity-quota.js');
-const { readCopilotUsage } = require('./copilot-usage.js');
-const { readCodexLiveUsage } = require('./codex-live-usage.js');
-const { accountEnv } = require('./provider-accounts.js');
+const accountEnv = (...args) => require('./provider-accounts.js').accountEnv(...args);
+const fetchQuotaSummary = (...args) => require('./antigravity-quota.js').fetchQuotaSummary(...args);
+const readCopilotUsage = (...args) => require('./copilot-usage.js').readCopilotUsage(...args);
+const readCodexLiveUsage = (...args) => require('./codex-live-usage.js').readCodexLiveUsage(...args);
 
 const POLL_INTERVAL_MS = 5_000;
 const CODEX_TAIL_BYTES = 512 * 1024;

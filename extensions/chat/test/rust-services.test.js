@@ -15,6 +15,8 @@ const path = require('node:path');
 const { spawnLocalDaemon, ClankerdClient, resolveDaemonBinary } = require('../lib/clankerd-client.js');
 const { UsageHistoryAggregator } = require('../lib/usage-history.js');
 const { ChatStore } = require('../lib/chat-store.js');
+const { ChatRecovery } = require('../lib/chat-recovery.js');
+const { ProjectRegistry } = require('../lib/projects.js');
 const { turnCost } = require('../lib/api-cost.js');
 
 function findBuiltClankerd() {
@@ -272,4 +274,149 @@ test('CORE-01: live clankerd Rust services match JS usage-history, api-cost, and
 
   assert.equal((await client.schedulerRemove({ file: schedFile, id: 'sched-tier2' })).removed, true);
   assert.equal((await client.chatsDelete({ sessionDir: store.dir, chatId: 'chat-secret' })).deleted, true);
+});
+
+test('Rust clankerd RPCs stay active when ChatRecovery has normal mirrored backups, and fall back only for recovery-only snapshots', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-recovery-rpc-'));
+  const sessionDir = path.join(tmp, 'sessions');
+  const archiveDir = path.join(tmp, 'recovery');
+  const recovery = new ChatRecovery(sessionDir, archiveDir);
+  const store = new ChatStore(sessionDir, recovery);
+  t.after(async () => {
+    store.flush();
+    await recovery.flush().catch(() => {});
+    fs.rmSync(tmp, { recursive: true, force: true });
+  });
+
+  assert.equal(store.hasAnyChats(), false);
+  assert.equal(store.hasRecoveryOnlySnapshots(), false);
+
+  store.save({
+    id: 'chat-mirrored',
+    title: 'Mirrored Chat',
+    agent: 'claude',
+    projectId: 'p1',
+    updatedAt: '2026-12-10T10:00:00.000Z',
+    messages: [
+      { role: 'user', text: 'Rust search should still run with recovery enabled' },
+      {
+        role: 'assistant',
+        agent: 'claude',
+        model: 'claude-opus-5-5-high',
+        at: '2026-12-10T10:00:00.000Z',
+        text: 'Confirmed mirrored recovery backup does not block clankerd.',
+        usage: { fresh: 1000, output: 200 },
+      },
+    ],
+  });
+  await recovery.flush();
+
+  // Recovery holds a mirrored backup, yet every backed-up chat also lives in `store.dir`.
+  assert.equal(recovery.list().length, 1);
+  assert.equal(store.hasAnyChats(), true);
+  assert.equal(store.hasRecoveryOnlySnapshots(), false);
+
+  const calls = { search: 0, list: 0, load: 0, usage: 0 };
+  const fakeDaemon = {
+    async searchMessages() {
+      calls.search++;
+      return { matches: { 'chat-mirrored': { role: 'user', agent: null, snippet: 'Rust search', matchCount: 1 } } };
+    },
+    async chatsList() {
+      calls.list++;
+      return { chats: [{ id: 'chat-mirrored', title: 'Mirrored Chat' }], quarantined: 0 };
+    },
+    async chatsLoad({ chatId }) {
+      calls.load++;
+      return { chat: { id: chatId, title: 'From Daemon' } };
+    },
+    async usageSummarize() {
+      calls.usage++;
+      return { totals: { turns: 1, chats: 1, total: 1200, input: 1000, output: 200, cacheRead: 0, cacheWrite: 0, usd: 0.01, cacheSavingsUsd: 0 }, byProvider: [], byProject: [], series: [], idleProjects: [] };
+    },
+  };
+
+  const searchRes = await store.searchMessages('Rust search', { daemonClient: fakeDaemon });
+  assert.equal(calls.search, 1, 'searchMessages must call clankerd when recovery only mirrors live chats');
+  assert.equal(searchRes.has('chat-mirrored'), true);
+
+  const listRes = await store.listSummariesViaDaemon({ daemonClient: fakeDaemon });
+  assert.equal(calls.list, 1, 'listSummariesViaDaemon must call clankerd when recovery only mirrors live chats');
+  assert.equal(listRes.source, 'clankerd');
+
+  const loadRes = await store.loadViaDaemon('chat-mirrored', { daemonClient: fakeDaemon });
+  assert.equal(calls.load, 1, 'loadViaDaemon must call clankerd when recovery only mirrors live chats');
+  assert.equal(loadRes.source, 'clankerd');
+  assert.equal(loadRes.chat.title, 'From Daemon');
+
+  const agg = new UsageHistoryAggregator();
+  const usageRes = await agg.computeFromStoreAsync({ chatStore: store, projects: [], livePrices: {}, range: '7d', now: Date.parse('2026-12-10T12:00:00.000Z'), daemonClient: fakeDaemon });
+  assert.equal(calls.usage, 1, 'usageSummarize must call clankerd when recovery only mirrors live chats');
+  assert.equal(usageRes.totals.turns, 1);
+
+  // Now delete the live file directly so the chat is recovery-only: RPCs must fall back cleanly to JS.
+  const liveFile = store.fileFor('chat-mirrored');
+  fs.unlinkSync(liveFile);
+  const bak = `${liveFile}.bak`;
+  if (fs.existsSync(bak)) fs.unlinkSync(bak);
+
+  assert.equal(store.hasRecoveryOnlySnapshots(), true);
+  assert.equal(store.hasAnyChats(), true);
+
+  const fallbackList = await store.listSummariesViaDaemon({ daemonClient: fakeDaemon });
+  assert.equal(calls.list, 1, 'listSummariesViaDaemon must skip clankerd when recovery-only snapshots exist');
+  assert.equal(fallbackList.source, 'js');
+  assert.equal(fallbackList.chats.some((c) => c.id === 'chat-mirrored'), true);
+
+  // `list()` restores the missing file from recovery, so unlink again to test usage & load fallbacks independently.
+  if (fs.existsSync(liveFile)) fs.unlinkSync(liveFile);
+  if (fs.existsSync(bak)) fs.unlinkSync(bak);
+  assert.equal(store.hasRecoveryOnlySnapshots(), true);
+
+  const fallbackUsage = await agg.computeFromStoreAsync({ chatStore: store, projects: [], livePrices: {}, range: '7d', now: Date.parse('2026-12-10T12:00:00.000Z'), daemonClient: fakeDaemon });
+  assert.equal(calls.usage, 1, 'usageSummarize must skip clankerd when recovery-only snapshots exist');
+  assert.equal(fallbackUsage.totals.turns, 1);
+
+  if (fs.existsSync(liveFile)) fs.unlinkSync(liveFile);
+  if (fs.existsSync(bak)) fs.unlinkSync(bak);
+  assert.equal(store.hasRecoveryOnlySnapshots(), true);
+
+  const fallbackLoad = await store.loadViaDaemon('chat-mirrored', { daemonClient: fakeDaemon });
+  assert.equal(calls.load, 1, 'loadViaDaemon must skip clankerd when recovery-only snapshots exist');
+  assert.equal(fallbackLoad.source, 'js');
+  assert.equal(fallbackLoad.chat?.id, 'chat-mirrored', 'JS fallback must return the loaded chat object, not null');
+
+  // Once JS recovery restores the live file, `hasRecoveryOnlySnapshots()` clears and clankerd re-engages.
+  assert.equal(store.hasRecoveryOnlySnapshots(), false);
+  const restoredList = await store.listSummariesViaDaemon({ daemonClient: fakeDaemon });
+  assert.equal(calls.list, 2);
+  assert.equal(restoredList.source, 'clankerd');
+});
+
+test('ProjectRegistry caches list() in memory and invalidates on write or external disk updates', (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-proj-cache-'));
+  const folderA = path.join(tmp, 'proj-a');
+  const folderB = path.join(tmp, 'proj-b');
+  fs.mkdirSync(folderA, { recursive: true });
+  fs.mkdirSync(folderB, { recursive: true });
+  t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+  const reg = new ProjectRegistry(tmp);
+  const p1 = reg.add('Alpha', folderA);
+  const first = reg.list();
+  assert.equal(first.length, 1);
+  // Mutating returned object must not corrupt the in-memory cache.
+  first[0].name = 'Mutated';
+  assert.equal(reg.get(p1.id).name, 'Alpha');
+
+  // Writing via registry updates the cache immediately.
+  const p2 = reg.add('Beta', folderB);
+  assert.equal(reg.list().length, 2);
+  assert.equal(reg.get(p2.id).name, 'Beta');
+
+  // External file modification invalidates cache via stat stamp.
+  const external = [{ id: p1.id, name: 'ExternalAlpha', root: p1.root }];
+  fs.writeFileSync(reg.file, JSON.stringify(external, null, 2) + '\n', 'utf8');
+  assert.equal(reg.list().length, 1);
+  assert.equal(reg.get(p1.id).name, 'ExternalAlpha');
 });

@@ -305,16 +305,16 @@ async function fetchQuotaSummary() {
  * Any other call on the active account's language server (GetAuthStatus, GetUserStatus ...); null when none answers.
  * `errors`: a refused call returns `{ error }` with Google's message instead of null.
  */
-async function callLanguageServer(rpc, { errors = false } = {}) {
+async function callLanguageServer(rpc, { errors = false, payload = '{}', timeoutMs = 2500 } = {}) {
   const account = accountId('gemini');
   const state = stateOf(account);
   if (!state.connection) await fetchQuotaSummary();
   if (!state.connection) return null;
   if (rpc === 'RetrieveUserQuotaSummary') {
-    const { data, error } = await readSummary(state.connection, account, 2500);
+    const { data, error } = await readSummary(state.connection, account, timeoutMs);
     return data || (errors ? { error } : null);
   }
-  try { return await postConnectRpc(state.connection.port, `/exa.language_server_pb.LanguageServerService/${rpc}`, state.connection.csrfToken, '{}', 2500); }
+  try { return await postConnectRpc(state.connection.port, `/exa.language_server_pb.LanguageServerService/${rpc}`, state.connection.csrfToken, payload, timeoutMs); }
   catch (err) { return errors ? { error: err.message } : null; }
 }
 

@@ -179,7 +179,7 @@
 
     const message = inMessage;
     if (message && !specific) {
-      const raw = message.dataset.raw || message.querySelector('.msg-body, .msg-user-text')?.innerText || '';
+      const raw = message._raw ?? message.dataset.raw ?? message.querySelector('.msg-body, .msg-user-text')?.innerText ?? '';
       const last = out[out.length - 1];
       if (last && last.kind === 'copy' && BLOCKS.some(([, label]) => label === last.label) && tidy(last.text) === tidy(raw)) last.label = 'Copy message'; // the block is the message
       else copy('Copy message', tidy(raw), 'message');

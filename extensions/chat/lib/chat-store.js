@@ -740,6 +740,56 @@ class ChatStore {
   }
 
   /**
+   * Fast existence check for whether at least one non-deleted chat snapshot exists on disk or in recovery.
+   * Uses `readdirSync` only — zero file reads or JSON parses (<0.2 ms).
+   * @returns {boolean}
+   */
+  hasAnyChats() {
+    if (fs.existsSync(this.dir)) {
+      try {
+        for (const name of fs.readdirSync(this.dir)) {
+          if (!/\.json(?:\.bak)?$/.test(name)) continue;
+          const clean = name.replace(/\.bak$/, '');
+          if (!this.recovery?.deleted(path.join(this.dir, clean))) return true;
+        }
+      } catch { /* ignore unreadable dir */ }
+    }
+    if (this.recovery && typeof this.recovery.list === 'function') {
+      for (const name of this.recovery.list() || []) {
+        if (!this.recovery.deleted?.(path.join(this.dir, name))) return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * True only when `this.recovery` holds a non-deleted snapshot whose file is missing from `this.dir`
+   * (recovery-only). Normal mirrored backups of live chats do NOT return true, so Rust `clankerd` RPCs
+   * remain active in production.
+   * @returns {boolean}
+   */
+  hasRecoveryOnlySnapshots() {
+    if (!this.recovery || typeof this.recovery.list !== 'function') return false;
+    const recovered = this.recovery.list();
+    if (!Array.isArray(recovered) || recovered.length === 0) return false;
+    /** @type {Set<string>} */
+    let liveNames;
+    try {
+      liveNames = fs.existsSync(this.dir)
+        ? new Set(fs.readdirSync(this.dir).filter((name) => /\.json(?:\.bak)?$/.test(name)).map((name) => name.replace(/\.bak$/, '')))
+        : new Set();
+    } catch {
+      return true;
+    }
+    for (const name of recovered) {
+      if (liveNames.has(name)) continue;
+      if (this.recovery.deleted?.(path.join(this.dir, name))) continue;
+      return true;
+    }
+    return false;
+  }
+
+  /**
    * Searches every saved chat's user prompts and AI replies ONLY (never tool calls/outputs or thoughts) for `query`.
    * Delegates to Rust `clankerd` (`clanker/search.messages`) when a daemon is connected and no recovery-only snapshots
    * are pending, falling back cleanly to the local inverted index.
@@ -756,7 +806,7 @@ class ChatStore {
     const svc = daemonClient || (() => {
       try { return require('./clankerd-client.js').getActiveServiceClient('search', 1); } catch { return null; }
     })();
-    if (svc && typeof svc.searchMessages === 'function' && (!this.recovery || !this.recovery.list?.().length)) {
+    if (svc && typeof svc.searchMessages === 'function' && !this.hasRecoveryOnlySnapshots()) {
       try {
         const livePayload = [];
         if (liveChats) {
@@ -1108,7 +1158,7 @@ class ChatStore {
     const svc = daemonClient || (() => {
       try { return require('./clankerd-client.js').getActiveServiceClient('chats', 1); } catch { return null; }
     })();
-    if (svc && typeof svc.chatsList === 'function' && (!this.recovery || !this.recovery.list?.().length)) {
+    if (svc && typeof svc.chatsList === 'function' && !this.hasRecoveryOnlySnapshots()) {
       try {
         const res = await svc.chatsList({
           sessionDir: path.resolve(this.dir),
@@ -1137,7 +1187,7 @@ class ChatStore {
     const svc = daemonClient || (() => {
       try { return require('./clankerd-client.js').getActiveServiceClient('chats', 1); } catch { return null; }
     })();
-    if (svc && typeof svc.chatsSave === 'function' && (!this.recovery || !this.recovery.list?.().length)) {
+    if (svc && typeof svc.chatsSave === 'function' && !this.hasRecoveryOnlySnapshots()) {
       try {
         const res = await svc.chatsSave({ sessionDir: path.resolve(this.dir), chat });
         if (res?.saved) return { source: 'clankerd', summary: res.summary };
@@ -1155,14 +1205,14 @@ class ChatStore {
     const svc = daemonClient || (() => {
       try { return require('./clankerd-client.js').getActiveServiceClient('chats', 1); } catch { return null; }
     })();
-    if (svc && typeof svc.chatsLoad === 'function' && (!this.recovery || !this.recovery.list?.().length)) {
+    if (svc && typeof svc.chatsLoad === 'function' && !this.hasRecoveryOnlySnapshots()) {
       try {
         const res = await svc.chatsLoad({ sessionDir: path.resolve(this.dir), chatId: id });
         if (res && Object.prototype.hasOwnProperty.call(res, 'chat')) return { source: 'clankerd', chat: res.chat || null };
       } catch { /* fall back to local JS store */ }
     }
-    const found = this.load(id);
-    return { source: 'js', chat: found?.chat || null };
+    const found = /** @type {any} */ (this.load(id));
+    return { source: 'js', chat: found?.chat || found || null };
   }
 }
 

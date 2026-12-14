@@ -3,7 +3,6 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const crypto = require('node:crypto');
 const { identityOf } = require('./account-identity.js');
 
 const DEFAULT = 'default';
@@ -112,7 +111,7 @@ class ProviderAccounts {
 
   async add(label) {
     const name = cleanLabel(label) || `Account ${this.accounts.length + 2}`;
-    const id = `a${crypto.randomBytes(4).toString('hex')}`;
+    const id = `a${require('node:crypto').randomBytes(4).toString('hex')}`;
     this.accounts.push({ id, label: name });
     this.prepare(id);
     this.active = id;

@@ -413,7 +413,6 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail::before {
    clipping moves instead of width, so the SVG path stays fixed. The icon stays at the right end. */
 .rail:has(.project-item:is(:hover, .is-editing)) { z-index: 55; } /* over the chat and its panels (.fs-modal is 50) while open */
 .project-item:is(:hover, :focus-within, .is-editing) { z-index: 20; }
-.project-item:hover .project-live { opacity: 0; animation: none; } /* the card covers its corner; the × takes it */
 .project-peek {
   --rim: rgb(var(--ink) / 0.14);
   position: absolute;
@@ -502,7 +501,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail .ring:h
 .project-item.is-unassigned .project-peek-text { right: 46px; }
 .project-peek-title { flex: 0 0 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 600 12px/1.2 var(--font-text); letter-spacing: -0.01em; color: var(--text-primary); }
 .project-peek-sub { flex: 0 0 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font: 400 10px/1.15 var(--font-text); color: var(--text-secondary); }
-.project-item:is(:hover, .is-editing) :is(.project-peek-text, .project-edit, .project-new-chat) { opacity: 1; translate: 0 0; transition: opacity 0.14s var(--eo-ease) 0.04s, translate 0.24s cubic-bezier(0.34, 1.4, 0.5, 1) 0.1s, background 0.15s var(--eo-ease), color 0.15s var(--eo-ease); }
+.project-item:is(:hover, .is-editing) .project-peek-text { opacity: 1; translate: 0 0; transition: opacity 0.14s var(--eo-ease) 0.04s, translate 0.24s cubic-bezier(0.34, 1.4, 0.5, 1) 0.1s, background 0.15s var(--eo-ease), color 0.15s var(--eo-ease); }
 .project-peek-mark { position: absolute; top: 0; right: 0; width: 42px; height: 42px; display: grid; place-items: center; transition: scale 0.32s cubic-bezier(0.34, 1.56, 0.64, 1); }
 .project-peek-mark .project-icon { width: 26px; height: 26px; border-radius: 6.5px; }
 .project-peek-mark .project-mark { font-size: 14px; }
@@ -514,17 +513,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail .ring:h
 .project-peek-mark .project-folder-open-mark svg,
 .project-peek-mark .project-folder-empty-mark svg { width: 16px; height: 16px; }
 .project-item:is(:hover, .is-editing) .project-peek-mark { scale: 1.06; }
-.project-edit,
-.project-new-chat {
-  position: absolute; top: 6px; right: 38px; display: grid; place-items: center; width: 24px; height: 24px; padding: 0;
-  border: 0; border-radius: 50%; background: transparent; color: var(--text-secondary); cursor: pointer;
-  opacity: 0; translate: 14px 0; transition: opacity 0.1s var(--eo-ease), translate 0.1s var(--eo-ease), background 0.15s var(--eo-ease), color 0.15s var(--eo-ease);
-}
-.project-edit svg { width: 12px; height: 12px; }
-.project-new-chat svg { width: 13px; height: 13px; }
-.project-edit:hover, .project-edit:focus-visible,
-.project-new-chat:hover, .project-new-chat:focus-visible { background: rgb(var(--ink) / 0.14); color: var(--text-primary); outline: 0; }
-.project-item.is-editing :is(.project-edit, .project-new-chat, .project-peek-sub) { display: none; }
+.project-item.is-editing .project-peek-sub { display: none; }
 .project-item.is-editing .project-peek-text { right: 40px; }
 
 /* Unified Projects tree: Level 1 Project Folders -> Level 2 Project Branches -> Right-anchored Curved Spine + Frameless Chats. */
@@ -928,13 +917,7 @@ html.is-rail-dragging, html.is-rail-dragging * { cursor: grabbing !important; us
 .is-busy > .project-focus { opacity: 1; }
 .project-pill.is-dock-active > .project-focus { transition: opacity 0.25s var(--eo-ease); }
 
-.project-live { position: absolute; top: -2px; right: -2px; z-index: 3; width: 7px; height: 7px; border-radius: 50%; background: #34d399; box-shadow: 0 0 0 1.5px var(--charcoal); }
-.project-x { position: absolute; top: -4px; right: -4px; z-index: 4; display: grid; place-items: center; width: 14px; height: 14px; padding: 0 0 1px; border: 1px solid var(--eo-border); border-radius: 50%; background: var(--charcoal); color: var(--text-secondary); font: 400 11px/1 var(--font-text); cursor: pointer; opacity: 0; scale: 0.8; pointer-events: none; transition: opacity 0.15s var(--eo-ease), scale 0.15s var(--eo-ease), color 0.15s var(--eo-ease); }
-.project-item:is(:hover, .force) .project-x, .project-x:focus-visible { opacity: 1; scale: 1; pointer-events: auto; }
-.project-x:hover { color: var(--fg-red); }
-.project-x:focus-visible { outline: 2px solid var(--text-secondary); }
-
-@media (prefers-reduced-motion: reduce) { .project-focus { transition: opacity 0.1s; } .project-tile, .project-chats-tray .history-row, .project-peek, .project-peek-text, .project-peek-mark, .project-edit { transition: none !important; } }
+@media (prefers-reduced-motion: reduce) { .project-focus { transition: opacity 0.1s; } .project-tile, .project-chats-tray .history-row, .project-peek, .project-peek-text, .project-peek-mark { transition: none !important; } }
 .project-toolbar.is-rail .round-btn { width: 30px; height: 30px; }
 .project-toolbar.is-rail .round-btn svg { width: 15px; height: 15px; }
 
@@ -1566,8 +1549,6 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 .rail-skeleton-tile { width: 34px; height: 34px; border-radius: 9px; clip-path: url(#squircle); }
 .rail-skeleton .history-row.skeleton { height: 46px; border-radius: 0; background: var(--skeleton-bg); cursor: default; }
 .rail-skeleton .history-row::before { content: none; }
-.rail-skeleton-mark { width: 26px; height: 26px; border-radius: 8px; }
-.rail-skeleton-time { width: 24px; height: 9px; margin-top: 3px; }
 
 /* A chat: its tile with the time under it. The label is wider than the 40px tile, so it overhangs into the pill's
    8px padding on both sides. */
@@ -2059,83 +2040,6 @@ body.lg-on:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light
 @media (prefers-reduced-motion: reduce) {
   .history-folder-contents.is-opening { animation: none; }
 }
-
-/* API value: a comparison figure, never a bill. It is the rail's own charcoal glass pill (like the Recent list) with
-   "not billed" under the number; on hover it grows leftward into a card over the chat, out of the pill itself (the same
-   motion as the usage rings). One element, so it stays fused: the card is revealed by a clip that starts as the pill's
-   exact rectangle (64 x 40) and opens to the card. */
-.api-value { position: relative; align-items: center; }
-.api-value[hidden] { display: none; }
-.rail:has(.api-value-figure:is(:hover, :focus-visible)) { z-index: 55; } /* over the chat and its panels (.fs-modal is 50) while open */
-.api-value-figure {
-  position: relative;
-  z-index: 4; /* over the active chat spinner (z-index 3) and usage marks (z-index 1) when the card opens across them */
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 1px;
-  width: 64px;
-  height: 40px;
-  border: 1px solid var(--passive-border, var(--eo-border));
-  border-radius: 14px;
-  background: var(--passive-top, none), var(--rail-pill);
-  box-shadow: var(--passive-shadow, inset 0 1px 0 rgb(var(--sheen) / 0.05));
-  cursor: default;
-  transition: filter 0.25s var(--eo-ease);
-}
-.api-value-figure:focus-visible { outline: 1px solid var(--text-tertiary); outline-offset: 3px; }
-.api-value-figure:is(:hover, :focus-visible) { filter: drop-shadow(0 8px 24px rgb(0 0 0 / calc(0.35 * var(--shadow-k)))); }
-.api-value-amount, .api-value-note { transition: opacity 0.2s var(--eo-ease); }
-.api-value-amount { font: 600 12.5px var(--font-text); font-variant-numeric: tabular-nums; color: var(--text-primary); white-space: nowrap; }
-.api-value-note { font: 500 9px var(--font-text); letter-spacing: 0.02em; color: var(--text-tertiary); }
-.api-value-figure:is(:hover, :focus-visible) :is(.api-value-amount, .api-value-note) { opacity: 0; }
-
-.api-value-card {
-  position: absolute;
-  top: 50%;
-  right: -1px;
-  box-sizing: border-box;
-  width: 268px;
-  padding: 14px;
-  border: 1px solid var(--eo-border);
-  border-radius: 22px;
-  /* The charcoal of the message bubbles, the composer and the usage pill (--island in style.css). */
-  background: linear-gradient(180deg, rgb(var(--sheen) / 0.05), rgb(var(--sheen) / 0) 28%), var(--charcoal);
-  color: var(--text-secondary);
-  font: 400 11.5px/1.45 var(--font-text);
-  transform: translateY(-50%);
-  clip-path: inset(calc(50% - 20px) 0 calc(50% - 20px) calc(100% - 64px) round 14px);
-  opacity: 0;
-  pointer-events: none;
-  transition: clip-path 0.6s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.25s var(--eo-ease);
-}
-.api-value-figure:is(:hover, :focus-visible) .api-value-card { clip-path: inset(0 0 0 0 round 22px); opacity: 1; pointer-events: auto; }
-.api-value-card > * { opacity: 0; transition: opacity 0.1s var(--eo-ease); }
-.api-value-figure:is(:hover, :focus-visible) .api-value-card > * { opacity: 1; transition: opacity 0.14s var(--eo-ease) 0.04s; }
-
-.api-value-card-head { display: flex; justify-content: space-between; align-items: baseline; }
-.api-value-card-head span { font: 600 9.5px var(--font-text); text-transform: uppercase; letter-spacing: 0.08em; color: var(--text-tertiary); }
-.api-value-card-head b { font: 600 15px var(--font-text); font-variant-numeric: tabular-nums; color: var(--text-primary); }
-/* The honest spread under the figure: the estimate plus and minus 20%. */
-.api-value-range { display: flex; justify-content: space-between; align-items: baseline; margin-top: 2px; font: 500 10.5px var(--font-text); font-variant-numeric: tabular-nums; color: var(--text-tertiary); }
-.api-value-range i { font-style: normal; }
-.api-value-card-lead { margin: 8px 0 12px; }
-.api-value-rows { display: flex; flex-direction: column; gap: 8px; }
-.api-value-row { --agent: var(--text-secondary); display: grid; grid-template-columns: 14px 78px minmax(0, 1fr) 44px; align-items: center; column-gap: 8px; color: var(--text-primary); font-variant-numeric: tabular-nums; }
-.api-value-row[data-agent='claude'] { --agent: var(--claude-color); }
-.api-value-row[data-agent='codex'] { --agent: var(--codex-color); }
-.api-value-row[data-agent='gemini'] { --agent: var(--gemini-color); }
-.api-value-mark { display: grid; place-items: center; }
-.api-value-mark .agent-logo, .api-value-mark svg { width: 14px; height: 14px; }
-.api-value-usd { text-align: right; color: var(--text-secondary); }
-/* The share of the total, drawn like the usage rings' bars: the agent colour, desaturated toward grey. */
-.api-value-bar { height: 5px; border-radius: 999px; background: rgb(var(--ink) / 0.09); overflow: hidden; }
-.api-value-bar b { display: block; width: 0; height: 100%; border-radius: inherit; background: color-mix(in srgb, var(--agent) 50%, #8e8e93); transition: width 0.3s var(--eo-ease); }
-.api-value-figure:is(:hover, :focus-visible) .api-value-bar b { width: calc(var(--pct, 0) * 1%); transition: width 0.7s var(--eo-ease) 0.2s; }
-.api-value-card-foot { margin: 12px 0 0; padding-top: 10px; border-top: 1px solid var(--eo-border); color: var(--text-tertiary); font-size: 10.5px; }
-@media (prefers-reduced-motion: reduce) { .api-value-figure, .api-value-card, .api-value-card > *, .api-value-amount, .api-value-note, .api-value-bar b { transition: none !important; } }
 
 /* Nested tiles keep the compact dock's layered trays. */
 .project-folder-group.is-nested.is-expanded {

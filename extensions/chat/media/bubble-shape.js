@@ -168,7 +168,9 @@
 
   let pointer = null;
   let hoveredGroup = null;
+  let hoverFrame = 0;
   function syncHover() {
+    hoverFrame = 0;
     const target = pointer && document.elementFromPoint(pointer.x, pointer.y);
     const group = target?.closest('.msg-group-user') || null;
     if (group === hoveredGroup) return;
@@ -176,11 +178,14 @@
     hoveredGroup = group;
     hoveredGroup?.classList.add('is-dock-hovered');
   }
+  function scheduleHoverSync() {
+    if (!hoverFrame) hoverFrame = requestAnimationFrame(syncHover);
+  }
 
   const sizes = new ResizeObserver((entries) => {
     const groups = new Set(entries.map(entry => entry.target.closest('.msg-group-user') || entry.target));
     paintAll(groups);
-    syncHover();
+    if (pointer) scheduleHoverSync();
   });
   const watch = (root) => {
     if (root.nodeType !== 1) return;
@@ -198,24 +203,28 @@
   window.watchBubbleTranscript = (el) => {
     if (!el || el.nodeType !== 1) return () => {};
     if (watchedTranscripts.has(el)) return watchedTranscripts.get(el);
-    el.addEventListener('scroll', syncHover, { passive: true });
+    el.addEventListener('scroll', scheduleHoverSync, { passive: true });
     watch(el);
     const observer = new MutationObserver((records) => records.forEach((record) => record.addedNodes.forEach(watch)));
     observer.observe(el, { childList: true, subtree: true });
     const dispose = () => {
       observer.disconnect();
-      el.removeEventListener('scroll', syncHover);
+      el.removeEventListener('scroll', scheduleHoverSync);
       watchedTranscripts.delete(el);
     };
     watchedTranscripts.set(el, dispose);
     return dispose;
   };
   const root = document.documentElement;
-  const leave = () => { pointer = null; syncHover(); };
+  const leave = () => {
+    if (hoverFrame) { cancelAnimationFrame(hoverFrame); hoverFrame = 0; }
+    pointer = null;
+    syncHover();
+  };
   document.addEventListener('pointermove', event => {
     pointer = { x: event.clientX, y: event.clientY };
     if (!document.hidden && root.classList.contains('is-window-blurred')) root.classList.remove('is-window-blurred');
-    syncHover();
+    scheduleHoverSync();
   }, { passive: true });
   document.addEventListener('pointerout', event => { if (!event.relatedTarget) leave(); });
   window.addEventListener('blur', () => { leave(); root.classList.add('is-window-blurred'); });
@@ -225,7 +234,7 @@
   if (!transcript) return;
   // Chromium can retain :hover after content scrolls beneath a stationary pointer.
   window.watchBubbleTranscript(transcript);
-  window.addEventListener('resize', syncHover, { passive: true });
+  window.addEventListener('resize', scheduleHoverSync, { passive: true });
   // Images bake in their colours: the palette adapter also signals switches between two themes of the same kind.
   const themeOf = () => [...document.body.classList].filter((name) => name.startsWith('vscode-')).join(' ');
   let theme = themeOf();

@@ -90,14 +90,21 @@
           const block = node.parentElement.closest(BLOCK) || root;
           if (block !== lastBlock) { pendingSpace = true; lastBlock = block; }
           const data = node.data;
+          const lowerData = data.toLowerCase();
+          const sameLen = lowerData.length === data.length;
           for (let i = 0; i < data.length; i++) {
-            const c = data[i];
-            if (space(c)) { pendingSpace = true; continue; }
+            const code = data.charCodeAt(i);
+            if (code <= 32 || (code >= 160 && space(data[i]))) { pendingSpace = true; continue; }
             if (pendingSpace && text) { text += ' '; map.push(node, i); }
             pendingSpace = false;
-            const lower = c.toLowerCase();
-            text += lower;
-            for (let j = 0; j < lower.length; j++) map.push(node, i);
+            if (sameLen) {
+              text += lowerData[i];
+              map.push(node, i);
+            } else {
+              const lower = data[i].toLowerCase();
+              text += lower;
+              for (let j = 0; j < lower.length; j++) map.push(node, i);
+            }
           }
         }
       }
@@ -283,13 +290,17 @@
     }
 
     /** The part of the transcript a reader can actually see: it can run under the top buttons and under the composer dock. */
+    let topbarEl = null;
+    let dockEl = null;
     function viewport() {
       const box = transcript.getBoundingClientRect();
       let top = box.top;
       let bottom = box.bottom;
-      const topbar = document.querySelector('.topbar')?.getBoundingClientRect();
+      if (!topbarEl || !topbarEl.isConnected) topbarEl = document.querySelector('.topbar');
+      const topbar = topbarEl?.getBoundingClientRect();
       if (topbar && topbar.height > 0 && topbar.bottom > top && topbar.bottom < bottom) top = topbar.bottom;
-      const dock = document.querySelector('.compose-row')?.getBoundingClientRect();
+      if (!dockEl || !dockEl.isConnected) dockEl = document.querySelector('.compose-row');
+      const dock = dockEl?.getBoundingClientRect();
       if (dock && dock.height > 0 && dock.top > top && dock.top < bottom) bottom = dock.top;
       return { top, bottom, mid: (top + bottom) / 2 };
     }
@@ -413,8 +424,8 @@
 
     function position() {
       const box = transcript.getBoundingClientRect();
-      const topbar = document.querySelector('.topbar');
-      const topbarRect = topbar?.getBoundingClientRect();
+      if (!topbarEl || !topbarEl.isConnected) topbarEl = document.querySelector('.topbar');
+      const topbarRect = topbarEl?.getBoundingClientRect();
       const ceiling = topbarRect && topbarRect.height > 0 ? Math.max(box.top, topbarRect.bottom) : box.top;
       bar.style.top = `${Math.round(ceiling + 8)}px`;
       bar.style.right = `${Math.round(window.innerWidth - box.right + 14)}px`;

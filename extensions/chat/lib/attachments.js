@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { markupPrompt } = require('./markup.js');
+const markupPrompt = (...args) => require('./markup.js').markupPrompt(...args);
 const ATTACHMENT_LIMIT_MIB = 64;
 const MAX_ATTACHMENT_BYTES = ATTACHMENT_LIMIT_MIB * 1024 * 1024;
 const IMAGE = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;

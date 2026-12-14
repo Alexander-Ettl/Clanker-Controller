@@ -553,7 +553,10 @@ class UsageHistoryAggregator {
     const svc = daemonClient || (() => {
       try { return require('./clankerd-client.js').getActiveServiceClient('usage', 1); } catch { return null; }
     })();
-    if (svc && typeof svc.usageSummarize === 'function' && chatStore?.dir && !chatStore.recovery?.list?.().length) {
+    const hasRecoveryOnly = typeof chatStore?.hasRecoveryOnlySnapshots === 'function'
+      ? chatStore.hasRecoveryOnlySnapshots()
+      : Boolean(chatStore?.recovery?.list?.().length);
+    if (svc && typeof svc.usageSummarize === 'function' && chatStore?.dir && !hasRecoveryOnly) {
       try {
         const res = await svc.usageSummarize({
           sessionDir: path.resolve(chatStore.dir),

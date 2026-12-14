@@ -1394,11 +1394,6 @@ body.vscode-light .ia-group.is-swarm .ia-col-btn.is-err {
   opacity: 1;
 }
 
-/* Detail levels 1-2 keep inline agent blocks extra compact */
-body.detail-1 .ia-col-telemetry,
-body.detail-1 .ia-col-model,
-body.detail-1 .ia-single-sub { display: none; }
-
 @keyframes ia-diamond-breathe {
   0%, 100% { transform: rotate(45deg) scale(0.9); opacity: 0.78; }
   50% { transform: rotate(45deg) scale(1.08); opacity: 1; }
@@ -1415,9 +1410,6 @@ body.detail-1 .ia-single-sub { display: none; }
 @media (prefers-reduced-motion: reduce) {
   .ia-node-diamond.is-run, .ia-dot.is-run, .ia-col-spine.is-run::after { animation: none !important; }
 }
-body.effects-low .ia-node-diamond.is-run,
-body.effects-low .ia-dot.is-run,
-body.effects-low .ia-col-spine.is-run::after,
 body.lg-lightweight .ia-node-diamond.is-run,
 body.lg-lightweight .ia-dot.is-run,
 body.lg-lightweight .ia-col-spine.is-run::after { animation: none !important; }
@@ -2171,10 +2163,17 @@ body.vscode-light .agents-wt-branch {
   z-index: 50;
   padding: 10px;
   display: flex;
+  isolation: isolate;
+}
+.fs-modal::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
   background: rgb(8 8 10 / calc(0.5 * var(--well-k)));
   backdrop-filter: blur(18px) saturate(160%);
   -webkit-backdrop-filter: blur(18px) saturate(160%);
-  animation: fs-fade 0.2s var(--eo-ease);
 }
 
 .fs-modal[hidden] {
@@ -2182,6 +2181,8 @@ body.vscode-light .agents-wt-branch {
 }
 
 .fs-modal-sheet {
+  position: relative;
+  z-index: 1;
   flex: 1;
   min-height: 0;
   min-width: 0; /* never wider than the panel, whatever a long line inside wants */
@@ -2189,6 +2190,7 @@ body.vscode-light .agents-wt-branch {
   flex-direction: column;
   border-radius: 20px;
   box-shadow: var(--shadow-modal), inset 0 1px 0 rgb(var(--sheen) / 0.14);
+  contain: layout style;
   animation: fs-sheet-in 0.24s var(--eo-ease);
 }
 .fs-modal-sheet:focus { outline: none; }
@@ -2198,7 +2200,6 @@ body:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light) .fs-
   backdrop-filter: none;
 }
 
-@keyframes fs-fade { from { opacity: 0; } }
 @keyframes fs-sheet-in { from { opacity: 0; transform: translateY(10px) scale(0.98); } }
 
 .fs-modal-head {
@@ -3115,24 +3116,6 @@ body.vscode-light .history-search-hit {
 .history-card.is-current { border-color: color-mix(in srgb, var(--accent) 45%, var(--eo-border)); }
 .history-card.is-running { box-shadow: inset 0 1px 0 rgb(var(--sheen) / 0.06), 0 0 0 1px rgba(100, 210, 255, 0.28), 0 6px 22px rgba(100, 210, 255, 0.08); }
 .history-card.is-waiting { box-shadow: inset 0 1px 0 rgb(var(--sheen) / 0.06), 0 0 0 1px rgba(255, 159, 10, 0.4); }
-.history-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--text-secondary);
-  font: 600 11.5px var(--font-text);
-}
-.history-card.is-running .history-status { color: var(--fg-cyan); }
-.history-card.is-waiting .history-status { color: var(--warning); }
-.history-card.is-running .history-status::before,
-.history-card.is-waiting .history-status::before {
-  content: '';
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: currentColor;
-  --agent: currentColor;
-}
 .round-btn-update { color: var(--accent); }
 
 /* Manage Chats looks like the rail's Recent list, only larger: each chat is a bubble (the message bubbles' shape, drawn by
@@ -3162,7 +3145,6 @@ body.vscode-light .history-search-hit {
 }
 .history-card[role="button"]:hover { border-color: transparent; box-shadow: none; filter: drop-shadow(0 10px 20px rgb(0 0 0 / calc(0.38 * var(--shadow-k)))) brightness(1.08); }
 .history-card.is-running, .history-card.is-waiting, .history-card.is-current { box-shadow: none; border-color: transparent; }
-.history-card.is-running .history-status::before, .history-card.is-waiting .history-status::before { content: none; }
 .history-card .queue-card-head { gap: 10px; }
 .history-card .agent-mark { display: inline-grid; place-items: center; }
 .history-card .agent-logo { width: 22px; height: 22px; }
@@ -3179,41 +3161,7 @@ body.vscode-light .history-search-hit {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .fs-modal, .fs-modal-sheet { animation: none; }
-}
-
-.icon-btn {
-  flex-shrink: 0;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 12px;
-  border: 1px solid var(--eo-border);
-  border-radius: var(--radius-sm);
-  background: var(--eo-surface);
-  color: var(--text-secondary);
-  font: 500 11px var(--font-mono);
-  cursor: pointer;
-  transition: background 0.15s var(--eo-ease), color 0.15s var(--eo-ease), transform 0.15s var(--eo-ease);
-}
-
-.icon-btn:hover {
-  background: var(--eo-surface-raised);
-  color: var(--text-primary);
-  transform: scale(1.03);
-}
-
-.icon-btn svg {
-  width: 13px;
-  height: 13px;
-}
-
-.icon-btn.icon-only {
-  width: 30px;
-  height: 30px;
-  padding: 0;
-  justify-content: center;
-  border-radius: 50%;
+  .fs-modal-sheet { animation: none; }
 }
 
 /* ---------- Transcript ---------- */
@@ -5730,34 +5678,6 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.transcript, .t
   pointer-events: none;
   transition: opacity 0.15s var(--eo-ease), transform 0.15s var(--eo-ease);
 }
-.turn-queue-move {
-  display: grid;
-  place-items: center;
-  width: 20px;
-  height: 15px;
-  padding: 0;
-  border: 0;
-  border-radius: 5px;
-  background: transparent;
-  color: inherit;
-  opacity: 0;
-  pointer-events: none;
-  cursor: pointer;
-  transition: opacity 0.15s var(--eo-ease), background 0.14s var(--eo-ease), color 0.14s var(--eo-ease);
-}
-.turn-queue-move svg { width: 11px; height: 11px; }
-.turn-queue-item:has(.turn-queue-move:not([hidden])):is(:hover, :focus-within) .turn-queue-num {
-  opacity: 0;
-  transform: scale(0.84);
-}
-.turn-queue-item:is(:hover, :focus-within) .turn-queue-move:not([hidden]) {
-  opacity: 0.78;
-  pointer-events: auto;
-}
-.turn-queue-move:hover { opacity: 1; background: rgb(var(--ink) / 0.1); color: var(--text-primary); }
-.turn-queue-move:focus-visible { opacity: 1; pointer-events: auto; outline: 2px solid var(--accent); outline-offset: 0; }
-/* An end of the list keeps its slot (so the arrow geometry never shifts) but stays hidden. */
-.turn-queue-move[hidden] { display: grid; visibility: hidden; }
 
 .turn-queue-strip.is-sorting .turn-queue-item {
   transition: transform 0.38s cubic-bezier(0.16, 1, 0.3, 1), scale 0.2s var(--eo-ease), box-shadow 0.2s var(--eo-ease);
@@ -7298,12 +7218,6 @@ body.vscode-light .live-preview-card.is-stopped {
 .turn-diff-more { padding: 2px 6px; }
 @media (prefers-reduced-motion: reduce) { .turn-diff > summary, .turn-diff > summary::before, .turn-diff-file { transition: none; } }
 
-/* What a reply cost: Claude Code's own API-equivalent figure, quiet beside the time. */
-.msg-cost {
-  margin-right: 4px;
-  cursor: help;
-}
-
 /* ---------- P17-ZA: live mic meter over the text field ---------- */
 /* Absolutely placed inside the text column's grid area, so it never takes a grid cell. */
 .voice-overlay {
@@ -7831,7 +7745,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.detail-slider, 
 .plus-option[data-plus-action] .plus-option-icon { color: var(--text-secondary); }
 .plus-option:hover .plus-option-icon { color: var(--text-primary); }
 .plus-option-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; }
-.plus-option-hint { font: 400 10.5px var(--font-mono); color: var(--text-tertiary); flex: none; max-width: 118px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .plus-option-sub { margin-left: 6px; font-weight: 400; color: var(--text-tertiary); }
 .plus-option[aria-disabled='true'] { cursor: default; color: var(--text-tertiary); }
 .plus-option[aria-disabled='true'] .plus-option-icon { color: var(--text-tertiary); }
@@ -9788,16 +9701,6 @@ body.vscode-light .media-vol-pop {
   color: rgb(var(--ink) / 0.28);
 }
 .media-skel-play-badge svg { width: 18px; height: 18px; margin-left: 2px; }
-.media-skel-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 40px;
-  padding: 7px 10px;
-  border-top: 1px solid rgb(var(--ink) / 0.07);
-  background: rgb(var(--ink) / 0.025);
-}
 .media-skel-controls {
   display: flex;
   align-items: center;
@@ -10677,19 +10580,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.msg:not(.msg-us
 }
 .pending-tokens::before { content: '·'; margin-right: 8px; opacity: 0.6; }
 .pending-tokens:empty { display: none; }
-/* The chat's API value: green, the colour of a saving, with the dotted underline of a figure that explains itself on
-   hover (an estimate for comparison; the subscription is what is paid). */
-.pending-cost {
-  font: 500 11.5px var(--font-text);
-  font-variant-numeric: tabular-nums;
-  color: color-mix(in srgb, var(--fg-sys-green) 72%, var(--text-tertiary));
-  text-decoration: underline dotted color-mix(in srgb, currentColor 45%, transparent);
-  text-underline-offset: 3px;
-  cursor: help;
-  white-space: nowrap;
-}
-.pending-cost::before { content: '·'; display: inline-block; margin-right: 8px; color: var(--text-tertiary); opacity: 0.6; text-decoration: none; }
-.pending-cost:empty { display: none; }
 
 /* Reasoning sits on the reply's text edge and folds to a one-line preview. */
 .thought-fold {
@@ -12075,28 +11965,6 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-anchor-menu {
 }
 .project-anchor-check svg { width: 13px; height: 13px; }
 
-.project-anchor-opt-new {
-  flex: none;
-  width: 24px;
-  height: 24px;
-  margin-right: 5px;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: var(--text-secondary);
-  display: grid;
-  place-items: center;
-  cursor: pointer;
-  opacity: 0;
-  transition: opacity 120ms var(--eo-ease), background 120ms var(--eo-ease), color 120ms var(--eo-ease);
-}
-.project-anchor-opt-new svg { width: 12px; height: 12px; }
-.project-anchor-option:hover .project-anchor-opt-new,
-.project-anchor-option.is-focused .project-anchor-opt-new,
-.project-anchor-opt-new:focus-visible { opacity: 1; }
-.project-anchor-opt-new:hover { background: rgb(var(--ink) / 0.1); color: var(--text-primary); }
-.project-anchor-opt-new:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-
 .project-anchor-foot {
   display: flex;
   align-items: center;
@@ -12165,11 +12033,6 @@ body.vscode-light:not(.vscode-high-contrast-light) .worktree-popover {
   border-color: rgb(var(--ink) / 0.1);
   background: rgb(255 255 255 / 0.94);
   box-shadow: 0 16px 38px -12px rgb(0 0 0 / 0.18), 0 3px 8px rgb(0 0 0 / 0.06), inset 0 1px 0 rgb(255 255 255 / 0.98);
-}
-body.effects-low .worktree-popover {
-  backdrop-filter: none;
-  -webkit-backdrop-filter: none;
-  animation: none;
 }
 
 .wt-pop-head {
