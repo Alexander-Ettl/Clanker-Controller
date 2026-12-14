@@ -167,11 +167,21 @@ export function generateManifest(outDir, { version = readCargoVersion(), fixUnix
         fs.chmodSync(daemonPath, 0o755);
       }
       const stat = fs.statSync(daemonPath);
+      const sha = sha256File(daemonPath);
       daemons[platformKey] = {
         path: `${platformKey}/${daemonName}`,
-        sha256: sha256File(daemonPath),
+        sha256: sha,
         size: stat.size,
       };
+      // Single multi-call binary: when standalone clanker-core is absent, clankerd serves core via `clankerd core`.
+      if (!binaries[platformKey]) {
+        binaries[platformKey] = {
+          path: `${platformKey}/${daemonName}`,
+          args: ['core'],
+          sha256: sha,
+          size: stat.size,
+        };
+      }
     }
   }
 
@@ -281,7 +291,8 @@ export function verifyManifestDir(binDir, {
       throw new Error(`manifest.json has no binary for current host platform "${hostKey}" (available: ${platformKeys.join(', ')})`);
     }
     const hostBin = path.resolve(absDir, ...hostEntry.path.split('/'));
-    const raw = execFileSync(hostBin, ['--version'], {
+    const coreArgs = Array.isArray(hostEntry.args) ? hostEntry.args.map(String) : [];
+    const raw = execFileSync(hostBin, [...coreArgs, '--version'], {
       encoding: 'utf8',
       timeout: 5000,
       windowsHide: true,
@@ -426,7 +437,7 @@ function buildTarget(spec, outDir) {
     env.RUSTFLAGS = appendRustFlag(env.RUSTFLAGS, '-C target-feature=+crt-static');
   }
 
-  const cargoArgs = ['build', '--release', '--bin', 'clanker-core', '--bin', 'clankerd'];
+  const cargoArgs = ['build', '--release', '--bin', 'clankerd'];
   if (spec.cargoTarget) {
     cargoArgs.push('--target', spec.cargoTarget);
   }
@@ -450,39 +461,32 @@ function buildTarget(spec, outDir) {
   const releaseDir = spec.cargoTarget
     ? path.join(cargoTargetDir, spec.cargoTarget, 'release')
     : path.join(cargoTargetDir, 'release');
-  const builtBin = path.join(releaseDir, spec.binName);
   const builtDaemon = path.join(releaseDir, spec.daemonBinName);
 
-  if (!fs.existsSync(builtBin)) {
-    throw new Error(`Expected built binary not found: ${builtBin}`);
-  }
   if (!fs.existsSync(builtDaemon)) {
-    throw new Error(`Expected built daemon binary not found: ${builtDaemon}`);
+    throw new Error(`Expected built multi-call binary not found: ${builtDaemon}`);
   }
 
   if (spec.isMusl) {
-    verifyLinuxMuslStatic(builtBin);
     verifyLinuxMuslStatic(builtDaemon);
   }
 
   const absOut = path.resolve(outDir);
   const destDir = path.join(absOut, spec.platformKey);
   fs.mkdirSync(destDir, { recursive: true });
-  const destBin = path.join(destDir, spec.binName);
+  // Remove any stale standalone clanker-core binary so only the single multi-call clankerd binary is staged.
+  const staleBin = path.join(destDir, spec.binName);
+  if (fs.existsSync(staleBin)) fs.rmSync(staleBin, { force: true });
   const destDaemon = path.join(destDir, spec.daemonBinName);
-  fs.copyFileSync(builtBin, destBin);
   fs.copyFileSync(builtDaemon, destDaemon);
   if (!spec.isWindows && process.platform !== 'win32') {
-    fs.chmodSync(destBin, 0o755);
     fs.chmodSync(destDaemon, 0o755);
   }
 
   const { manifestPath, manifest } = generateManifest(absOut);
-  const entry = manifest.binaries[spec.platformKey];
   const daemonEntry = manifest.daemons?.[spec.platformKey];
-  console.log(`[build-rust-core] Staged ${destBin} (${entry.size} bytes, sha256=${entry.sha256})`);
   if (daemonEntry) {
-    console.log(`[build-rust-core] Staged ${destDaemon} (${daemonEntry.size} bytes, sha256=${daemonEntry.sha256})`);
+    console.log(`[build-rust-core] Staged multi-call ${destDaemon} (${daemonEntry.size} bytes, sha256=${daemonEntry.sha256})`);
   }
   console.log(`[build-rust-core] Updated ${manifestPath}`);
 }

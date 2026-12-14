@@ -22570,21 +22570,19 @@
     }
   }
 
-  let historyMeasureTimer = 0;
+  let historyMeasureFrame = 0;
   function scheduleHistoryMeasure(chatId) {
-    if (historyMeasureTimer) {
-      if (typeof cancelIdleCallback === 'function') cancelIdleCallback(historyMeasureTimer);
-      else clearTimeout(historyMeasureTimer);
-      historyMeasureTimer = 0;
+    if (historyMeasureFrame) {
+      cancelAnimationFrame(historyMeasureFrame);
+      historyMeasureFrame = 0;
     }
     const run = () => {
-      historyMeasureTimer = 0;
+      historyMeasureFrame = 0;
       if (chatId !== currentChatId) return;
       measureHistoryPage([...transcriptEl.children]);
+      if (stickToEnd) scrollTranscriptToEnd(false);
     };
-    historyMeasureTimer = typeof requestIdleCallback === 'function'
-      ? requestIdleCallback(run, { timeout: 250 })
-      : setTimeout(run, 0);
+    historyMeasureFrame = requestAnimationFrame(run);
   }
 
   function measureHistoryPage(elements) {

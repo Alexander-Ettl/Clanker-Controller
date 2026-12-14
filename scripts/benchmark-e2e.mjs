@@ -365,11 +365,17 @@ async function measureWebviewE2E() {
       return elapsed;
     });
 
-    // 2f. Settings modal open + tab switches
+    // 2f. Settings modal open (cold lazy-load + warm reopen) + tab switches
     const settingsTiming = await page.evaluate(async () => {
       const t0 = performance.now();
       window.dispatchEvent(new MessageEvent('message', { data: { type: 'openSettings' } }));
-      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const deadline = performance.now() + 5000;
+      while (performance.now() < deadline) {
+        const visibleTabs = [...document.querySelectorAll('.cs-tab, [role="tab"]')].filter(el => el.offsetParent !== null);
+        if (visibleTabs.length > 0) break;
+        await new Promise(r => requestAnimationFrame(r));
+      }
+      await new Promise(r => requestAnimationFrame(r));
       const openMs = performance.now() - t0;
       const tabs = [...document.querySelectorAll('.cs-tab, [role="tab"]')].filter(el => el.offsetParent !== null).slice(0, 6);
       const tabTimes = [];
@@ -380,7 +386,15 @@ async function measureWebviewE2E() {
         tabTimes.push(performance.now() - ts);
       }
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
-      return { openMs: Number(openMs.toFixed(2)), tabTimes };
+      await new Promise(r => requestAnimationFrame(r));
+      // Warm reopen
+      const tw0 = performance.now();
+      window.dispatchEvent(new MessageEvent('message', { data: { type: 'openSettings' } }));
+      await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+      const warmOpenMs = performance.now() - tw0;
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+      await new Promise(r => requestAnimationFrame(r));
+      return { openMs: Number(openMs.toFixed(2)), warmOpenMs: Number(warmOpenMs.toFixed(2)), tabTimes };
     });
 
     // 2g. Composer @ mention popup with 2000 workspace files
@@ -435,6 +449,7 @@ async function measureWebviewE2E() {
       chatSwitchMs: median(switchSamples),
       findInChatMs: Number(findMs.toFixed(2)),
       settingsOpenMs: settingsTiming.openMs,
+      settingsWarmOpenMs: settingsTiming.warmOpenMs ?? null,
       settingsTabSwitchMs: settingsTiming.tabTimes?.length ? median(settingsTiming.tabTimes) : null,
       mention2000FilesMs: mentionMs,
       setiIconApplyMs: iconApplyMs,
