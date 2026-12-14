@@ -611,7 +611,7 @@ export const scenarios = [
         { role: 'assistant', agent: 'codex', text: 'The palette follows your IDE. **Glass and motion stay familiar.**\n\n[Theme settings](https://example.com) retain your selected colours.' },
       ] } });
     });
-    const { parse, contrast } = createRequire(import.meta.url)('../../media/theme-palette');
+    const { parse, contrast } = createRequire(import.meta.url)('../../webview-src/scripts/theme-palette.ts');
     const expected = `rgb(${parse(theme.background).slice(0, 3).join(', ')})`;
     assert.equal(await page.locator('body').evaluate(el => getComputedStyle(el).backgroundColor), expected);
     assert.match(await page.locator('#transcript').innerText(), /Glass and motion stay familiar/);

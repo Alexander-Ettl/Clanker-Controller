@@ -209,8 +209,28 @@
     return out;
   }
 
+  interface GitTreeState {
+    tab: string;
+    focusChatId: string | null;
+    query: string;
+    data: any;
+    loading: boolean;
+    error: string;
+    composerMode: 'commit' | 'branch' | null;
+    composerRef: string;
+    expandedChanges: Map<string, { loading: boolean; files: any[] }>;
+    showMergedWorktrees: boolean;
+    skip: number;
+    limit?: number;
+  }
+
+  interface GitTreeShowOptions {
+    tab?: string;
+    focusChatId?: string | null;
+  }
+
   window.initGitTree = function initGitTree({ vscode, root, onClose, onSummary }) {
-    const state = {
+    const state: GitTreeState = {
       tab: 'all', // 'family' | 'all' | 'active' | 'chats'
       focusChatId: null,
       query: '',
@@ -405,7 +425,7 @@
       setTimeout(() => input.focus(), 0);
     }
 
-    function requestData({ limit = 250 } = {}) {
+    function requestData({ limit = 250 }: { limit?: number; skip?: number } = {}) {
       state.loading = true;
       state.error = '';
       state.limit = limit;
@@ -955,7 +975,7 @@
         for (const ref of commit.refs) {
           const isWorktreePill = Boolean(!ref.isRemote && ref.worktreePath && !ref.worktreeIsMain);
           const pill = document.createElement(isWorktreePill ? 'button' : 'span');
-          if (isWorktreePill) pill.type = 'button';
+          if (isWorktreePill) (pill as HTMLButtonElement).type = 'button';
           pill.className = `gt-pill${ref.isRemote ? ' is-remote' : ''}${ref.isCurrent ? ' is-current' : ''}${isWorktreePill ? ' is-worktree' : ''}${isWorktreePill && ref.worktreeManaged === false ? ' is-external-wt' : ''}`;
           pill.style.setProperty('--gt-lane-color', laneColor(laneInfo.colorIndex));
           if (isWorktreePill) {
@@ -1149,7 +1169,7 @@
     }
 
     return {
-      show(opts = {}) {
+      show(opts: GitTreeShowOptions = {}) {
         state.tab = opts?.tab || 'all';
         state.focusChatId = opts?.focusChatId || null;
         state.query = '';

@@ -1105,7 +1105,7 @@ test('the webview HTML links glass-ui.css after the other stylesheets', () => {
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildMap, strength } = require('../media/liquid-glass');
+const { buildMap, strength } = require('../webview-src/scripts/liquid-glass.ts');
 
 const at = (data, w, x, y) => { const i = (y * w + x) * 4; return [data[i], data[i + 1], data[i + 2], data[i + 3]]; };
 
@@ -1144,7 +1144,7 @@ test('degenerate sizes still produce a valid map', () => {
   assert.equal(buildMap(32, 32, 16, 50).length, 32 * 32 * 4);
 });
 
-const { buildLens } = require('../media/liquid-glass');
+const { buildLens } = require('../webview-src/scripts/liquid-glass.ts');
 
 test('the lens profile falls off monotonically from the rim to the flat top', () => {
   let last = strength(0);
@@ -1181,7 +1181,7 @@ test('the far side of the slab gets a dark inner shade, the lit side a white blo
   assert.equal(px(60, 60).a, 0, 'the middle stays clear');
 });
 
-const { islandMask, islandLight } = require('../media/liquid-glass');
+const { islandMask, islandLight } = require('../webview-src/scripts/liquid-glass.ts');
 const pill = { x: 40, y: 80, w: 300, h: 52, rx: 26, ry: 26, o: 1 };
 const bud = { x: 40, y: 20, w: 300, h: 50, rx: 18, ry: 18, o: 0.5 };
 
@@ -1201,7 +1201,7 @@ test('the island lighting draws shadow, shade, bloom, echo and rim, and a flat-f
   assert.ok(islandLight(380, 200, [pill], { rim: 0.1 }).includes('0 0 0 0.1 0'));
 });
 
-const { stackShapes, seamMarkup } = require('../media/liquid-glass');
+const { stackShapes, seamMarkup } = require('../webview-src/scripts/liquid-glass.ts');
 
 test('the lower slab is one squircle: buds stacked on the composer share its contour, with a seam in each gap', () => {
   const composer = { x: 0, y: 100, w: 300, h: 80, rx: 24, ry: 24, o: 1 };
@@ -1220,7 +1220,7 @@ test('the lower slab is one squircle: buds stacked on the composer share its con
 /* The dock's rim refraction runs in thin boxes along each shape's edge, not over the whole dock. That is what keeps typing
    cheap (a backdrop filter reruns whenever anything inside its box changes), and it is only safe if the boxes still cover
    everything the lens bends and leave the middle of the pill, where the text is, free. */
-const { rimBoxes, BEZEL } = require('../media/liquid-glass');
+const { rimBoxes, BEZEL } = require('../webview-src/scripts/liquid-glass.ts');
 const inside = (boxes, x, y) => boxes.some(([bx, by, bw, bh]) => x >= bx && x < bx + bw && y >= by && y < by + bh);
 // The pixels the refraction actually draws: the same footprint the ring mask uses (the lens, minus its faint tail).
 const bent = (s) => {
@@ -1268,7 +1268,7 @@ test('copying the identical middle columns of a wide shape gives exactly the byt
 /* The rim pieces. The island used to paint every tile onto three dock-sized canvases and crop the boxes out of them; it now cuts
    each box straight from narrow tiles (only the ends of a wide shape and one middle column). The pictures must not change by a
    byte, so this keeps the old way as the reference. */
-const { lensTile, composeBox } = require('../media/liquid-glass');
+const { lensTile, composeBox } = require('../webview-src/scripts/liquid-glass.ts');
 function referencePieces(shapes, dockW, dockH, px, box, spec = {}) {
   const W = Math.round(dockW) * px, H = Math.round(dockH) * px;
   const map = new Uint8ClampedArray(W * H * 4), ring = new Uint8ClampedArray(W * H * 4), solid = new Uint8ClampedArray(W * H * 4);
@@ -1346,7 +1346,7 @@ test('the tile cache stays bounded', () => {
   assert.ok(cache.size <= 24);
 });
 
-const { disjointBoxes } = require('../media/liquid-glass');
+const { disjointBoxes } = require('../webview-src/scripts/liquid-glass.ts');
 const area = (boxes) => boxes.reduce((sum, [, , w, h]) => sum + w * h, 0);
 const cells = (boxes) => { const set = new Set(); for (const [x, y, w, h] of boxes) for (let j = y; j < y + h; j++) for (let i = x; i < x + w; i++) set.add(`${i},${j}`); return set; };
 test('disjoint boxes cover what the boxes cover and never overlap', () => {
@@ -2562,7 +2562,7 @@ test('summarize returns nothing for empty text and cleans up when Gemini fails',
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parse, palette, contrast, tuneSyntaxTheme, fallbackSyntaxTheme } = require('../media/theme-palette');
+const { parse, palette, contrast, tuneSyntaxTheme, fallbackSyntaxTheme } = require('../webview-src/scripts/theme-palette.ts');
 
 test('IDE palette parsing and absent-host fallback', () => {
   assert.deepEqual(parse('#abc'), [170, 187, 204, 1]);
@@ -2946,7 +2946,7 @@ test('compactDiffSnippet caps long diffs cleanly with remaining line count', () 
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { cardTarget, lineTarget, resultTargets } = require('../media/tool-targets');
+const { cardTarget, lineTarget, resultTargets } = require('../webview-src/scripts/tool-targets.ts');
 
 test('a viewed picture previews, whatever the tool is called', () => {
   assert.deepEqual(cardTarget('read', 'C:\\Dev\\clanker-glass\\hover\\a85-dark-recent.png'), { type: 'image', value: 'C:\\Dev\\clanker-glass\\hover\\a85-dark-recent.png' });

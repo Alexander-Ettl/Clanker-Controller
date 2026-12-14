@@ -1,24 +1,40 @@
 /* global cadParsers, occtimportjs, MeshoptSimplifier */
 'use strict';
 
-function buildOcctAssemblyTree(root, parts) {
+interface CadImportBucket {
+  part: number;
+  shell: number;
+  count: number;
+  start: number;
+  next: number;
+}
+
+interface CadImportWorkerPayload {
+  body: ReadableStream<Uint8Array> | BodyInit;
+  name: string;
+  formatOverride?: string;
+  wasmUrl?: string;
+  wasmBinary?: ArrayBuffer | Uint8Array;
+}
+
+function buildOcctAssemblyTree(root: ClankerOcctNode | undefined, parts: ClankerCadPart[]): ClankerCadAssemblyNode[] | null {
   if (!root || typeof root !== 'object') return null;
   const generic = /^(?:|solid|compound|shell|part\s+\d+|unnamed)$/i;
-  const seen = new Set();
-  const walk = (node) => {
+  const seen = new Set<number>();
+  const walk = (node: ClankerOcctNode): ClankerCadAssemblyNode[] => {
     if (!node || typeof node !== 'object') return [];
     const nodeName = String(node.name || '').trim();
     const meshes = (Array.isArray(node.meshes) ? node.meshes : []).filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < parts.length && !seen.has(idx));
-    const childNodes = [];
+    const childNodes: ClankerCadAssemblyNode[] = [];
     for (const ch of Array.isArray(node.children) ? node.children : []) childNodes.push(...walk(ch));
-    const meshNodes = meshes.map((idx) => {
+    const meshNodes: ClankerCadAssemblyNode[] = meshes.map((idx) => {
       seen.add(idx);
       if (meshes.length === 1 && !childNodes.length && nodeName && !generic.test(nodeName) && generic.test(parts[idx].name)) {
         parts[idx].name = nodeName;
       }
       return { kind: 'part', part: idx };
     });
-    const all = [...meshNodes, ...childNodes];
+    const all: ClankerCadAssemblyNode[] = [...meshNodes, ...childNodes];
     if (!all.length) return [];
     if (!nodeName) return all;
     if (all.length === 1 && all[0].kind === 'part') return all;
@@ -29,13 +45,13 @@ function buildOcctAssemblyTree(root, parts) {
   return tree.some((n) => n.kind === 'assembly') ? tree : null;
 }
 
-function importBrep(occt, bytes, format, name = '') {
+function importBrep(occt: ClankerOcctModule, bytes: Uint8Array, format: 'STEP' | 'IGES', name = ''): ClankerCadScene | null {
   const read = format === 'IGES' ? occt.ReadIgesFile : occt.ReadStepFile;
   const result = read(bytes, { linearDeflection: 0.001, angularDeflection: 0.5 });
   if (!result.success || !result.meshes.length) return null;
-  const parts = [];
-  const triList = [];
-  const triFacesList = [];
+  const parts: ClankerCadPart[] = [];
+  const triList: number[] = [];
+  const triFacesList: number[] = [];
   let faceBase = 0;
   for (const mesh of result.meshes) {
     const index = parts.length;
@@ -67,7 +83,7 @@ function importBrep(occt, bytes, format, name = '') {
   return cadParsers.finalizeScene({ mode: '3d', format, parts, triList, triFacesList: faceBase > 0 ? triFacesList : null, assemblyTree, sourceProgram });
 }
 
-function weldBucketVertices(vertices, triCount) {
+function weldBucketVertices(vertices: Float32Array, triCount: number): { vertices: Float32Array; indices: Uint32Array } {
   const vertCount = triCount * 3;
   const remap = MeshoptSimplifier.generatePositionRemap(vertices, 3);
   const idxMap = new Int32Array(vertCount).fill(-1);
@@ -89,12 +105,12 @@ function weldBucketVertices(vertices, triCount) {
   return { vertices: compact.subarray(0, uniqueCount * 3), indices };
 }
 
-async function simplifyScene(scene, budget = 500000) {
+async function simplifyScene(scene: ClankerCadScene, budget = 500000): Promise<ClankerCadScene> {
   const count = scene.stats.triangles;
   if (count <= budget || scene.cadFeatures.faces.length || !MeshoptSimplifier.supported) return scene;
   await MeshoptSimplifier.ready;
   // Simplifying across shell boundaries can weld vertices that must move independently.
-  const buckets = new Map();
+  const buckets = new Map<number, CadImportBucket>();
   const shellIds = scene.triGroups;
   const partCount = scene.parts.length;
   for (let i = 0; i < count; i++) {
@@ -125,7 +141,7 @@ async function simplifyScene(scene, budget = 500000) {
   for (const { part, shell, count: triCount, start, next } of buckets.values()) {
     const rawVertices = positions.subarray(start * 9, next * 9);
     const target = Math.min(triCount, Math.max(256, Math.floor(triCount * budget / count)));
-    let outVerts = rawVertices;
+    let outVerts: Float32Array<ArrayBufferLike> = rawVertices;
     let indices = null;
     if (target < triCount) {
       // Weld shared positions before QEM simplification so meshopt_simplify collapses coplanar/dense
@@ -172,10 +188,10 @@ async function simplifyScene(scene, budget = 500000) {
   return reduced;
 }
 
-globalThis.onmessage = async ({ data: { body, name, formatOverride, wasmUrl, wasmBinary } }) => {
+globalThis.onmessage = async ({ data: { body, name, formatOverride, wasmUrl, wasmBinary } }: MessageEvent<CadImportWorkerPayload>) => {
   try {
-    const ext = (formatOverride || name.split('.').at(-1)).replace(/^\./, '').toLowerCase();
-    let scene;
+    const ext = (formatOverride || name.split('.').at(-1) || '').replace(/^\./, '').toLowerCase();
+    let scene: ClankerCadScene | null | undefined;
     if (ext === 'obj') scene = await cadParsers.parseOBJStream(body, name);
     else {
       const bytes = new Uint8Array(await new Response(body).arrayBuffer());

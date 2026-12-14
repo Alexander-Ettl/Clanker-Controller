@@ -33,14 +33,40 @@
    *   },
    * }} options
    */
-  function create({ root, scroller, pick, resolve }) {
-    let press = null;
-    let drag = null;
+  interface RailDragPress {
+    source: ClankerRailDragSource;
+    x: number;
+    y: number;
+    id: number;
+  }
 
-    const onDown = (event) => {
+  interface RailDragState {
+    source: ClankerRailDragSource;
+    ghost: HTMLDivElement;
+    chip: HTMLSpanElement;
+    caption: HTMLSpanElement;
+    x: number;
+    y: number;
+    home: DOMRect;
+    intent: ClankerRailDragIntent | null;
+    marksKey: string;
+    marks: Array<[HTMLElement, string]>;
+    dwellKey: string;
+    dwellReady: boolean;
+    dwellTimer: ReturnType<typeof setTimeout> | number;
+    scrollRaf: number;
+    edgeSince?: number;
+  }
+
+  function create({ root, scroller, pick, resolve }: ClankerRailDragOptions) {
+    let press: RailDragPress | null = null;
+    let drag: RailDragState | null = null;
+
+    const onDown = (event: PointerEvent): void => {
       if (event.button !== 0 || event.pointerType === 'touch' || drag) return;
-      if (event.target.closest?.('input, textarea, select, [contenteditable="true"], .is-editing')) return;
-      const source = pick(event.target);
+      const target = event.target as Element | null;
+      if (target?.closest?.('input, textarea, select, [contenteditable="true"], .is-editing')) return;
+      const source = target ? pick(target) : null;
       if (!source) return;
       press = { source, x: event.clientX, y: event.clientY, id: event.pointerId };
       window.addEventListener('pointermove', onMove, true);
@@ -48,11 +74,11 @@
       window.addEventListener('pointercancel', onCancel, true);
     };
 
-    const onMove = (event) => {
+    const onMove = (event: PointerEvent): void => {
       if (!press || event.pointerId !== press.id) return;
       if (!drag) {
         if (Math.hypot(event.clientX - press.x, event.clientY - press.y) < THRESHOLD) return;
-        start(event);
+        start();
       }
       event.preventDefault();
       drag.x = event.clientX; drag.y = event.clientY;
@@ -130,7 +156,7 @@
       paint(intent);
     };
 
-    const paint = (intent) => {
+    const paint = (intent: ClankerRailDragIntent | null): void => {
       const marks = intent?.marks || [];
       const marksKey = marks.map(([el, cls]) => `${cls}@${el.dataset?.id || el.dataset?.folderId || el.className}`).join('|');
       if (marksKey !== drag.marksKey || marks.some(([el], i) => el !== drag.marks[i]?.[0])) {
@@ -144,10 +170,10 @@
       drag.ghost.dataset.tone = tone;
       caption.querySelector('.rail-drag-icon').innerHTML = ICONS[tone === 'hold' ? 'group' : tone] || ICONS.none;
       caption.querySelector('.rail-drag-title').textContent = intent?.text || 'Release to cancel';
-      const note = caption.querySelector('.rail-drag-note');
+      const note = caption.querySelector('.rail-drag-note') as HTMLElement;
       note.textContent = intent?.note || '';
       note.hidden = !intent?.note;
-      const hold = caption.querySelector('.rail-drag-hold');
+      const hold = caption.querySelector('.rail-drag-hold') as HTMLElement;
       // A small ring fills while a hold is counting down (make a folder, open a folder).
       const holding = Boolean(intent?.dwell?.hint && !drag.dwellReady);
       const holdKey = holding ? intent.dwell.key : '';
@@ -231,8 +257,8 @@
   }
 
   // One undo pill for rail moves, bottom centre. Ctrl/Cmd+Z undoes too while it shows (unless typing).
-  let undoToast = null;
-  function showUndo(text, onUndo) {
+  let undoToast: { close: (now?: boolean) => void } | null = null;
+  function showUndo(text: string, onUndo: () => void): { close: (now?: boolean) => void } {
     undoToast?.close(true);
     const el = document.createElement('div');
     el.className = 'rail-undo-toast glass';

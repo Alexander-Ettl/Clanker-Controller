@@ -5,9 +5,11 @@
 const test = require('node:test');
 const assert = require('node:assert');
 const fs = require('node:fs');
+const Module = require('node:module');
 const path = require('node:path');
 const vm = require('node:vm');
 const log = require('../lib/log.js');
+const { resolveMediaScriptPath } = require('../lib/webview-assets.js');
 
 test('entries keep level, source, message and the stack of an Error', () => {
   log.clear();
@@ -73,7 +75,11 @@ test('error-report.js forwards uncaught errors, rejections and console.error, na
   };
   sandbox.window = sandbox;
   sandbox.addEventListener = (type, fn) => { listeners[type] = fn; };
-  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'media', 'error-report.js'), 'utf8'), sandbox);
+  const resolvedErrorReport = resolveMediaScriptPath('error-report.js');
+  const errorReportSource = resolvedErrorReport
+    ? fs.readFileSync(resolvedErrorReport.file, 'utf8')
+    : Module.stripTypeScriptTypes(fs.readFileSync(path.join(__dirname, '..', 'webview-src', 'scripts', 'error-report.ts'), 'utf8'), { mode: 'strip' });
+  vm.runInNewContext(errorReportSource, sandbox);
 
   assert.strictEqual(sandbox.acquireVsCodeApi(), sandbox.acquireVsCodeApi(), 'later scripts get the same API object');
   docListeners.click({ target: button });

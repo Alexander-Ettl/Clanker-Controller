@@ -11,12 +11,32 @@
   const api = acquireVsCodeApi();
   window.acquireVsCodeApi = () => api;
 
+  interface ClickContext {
+    label: string;
+    time: number;
+  }
+
+  interface LongAnimationFrameScript {
+    invoker?: string;
+    invokerType?: string;
+    sourceFunctionName?: string;
+    sourceURL?: string;
+    sourceCharPosition?: number;
+    duration: number;
+  }
+
+  interface LongAnimationFrameEntry extends PerformanceEntry {
+    styleAndLayoutStart?: number;
+    renderStart?: number;
+    scripts?: LongAnimationFrameScript[];
+  }
+
   const CLICK_WINDOW_MS = 4000;
-  let lastClick = null; // { label, time }
+  let lastClick: ClickContext | null = null; // { label, time }
   let sentThisSecond = 0, second = 0; // a render loop that throws on every frame must not flood the host
   let sending = false;
 
-  const describe = (node) => {
+  const describe = (node: any): string => {
     const target = node?.closest?.('button, a, [role="button"], [role="tab"], [role="menuitem"], [role="option"], input, select, label, summary, [data-role]') || node;
     if (!target || target.nodeType !== 1 || target.closest('#logsModal')) return ''; // reading the log is not news
     const text = (target.getAttribute('aria-label') || target.getAttribute('title') || target.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
@@ -25,13 +45,13 @@
     const cls = !id && !role && typeof target.className === 'string' && target.className ? `.${target.className.trim().split(/\s+/).slice(0, 2).join('.')}` : '';
     return `${text ? `"${text}" ` : ''}${target.tagName.toLowerCase()}${id}${role}${cls}`;
   };
-  const text = (value) => {
+  const text = (value: unknown): string => {
     if (value instanceof Error) return value.message || value.name;
     if (typeof value === 'string') return value;
     try { return JSON.stringify(value); } catch { return String(value); }
   };
 
-  function report(level, source, message, stack = '', details = '') {
+  function report(level: string, source: string, message: unknown, stack = '', details = ''): void {
     if (sending) return; // posting failed and logged again: stop the loop
     const now = Date.now();
     if (Math.floor(now / 1000) !== second) { second = Math.floor(now / 1000); sentThisSecond = 0; }
@@ -53,7 +73,7 @@
       report('error', 'uncaught', event.error ? text(event.error) : event.message, event.error?.stack || where, where && event.error ? `at ${where}` : '');
     } else if (event.target && event.target !== window) {
       // A resource (image, script, stylesheet) failed to load; these do not bubble, hence the capture listener.
-      const node = event.target;
+      const node = event.target as HTMLElement & { src?: string; href?: string };
       report('warn', 'resource', `Could not load ${node.tagName?.toLowerCase() || 'resource'}`, '', node.src || node.href || '');
     }
   }, true);
@@ -86,16 +106,16 @@
     const WINDOW_MS = 10000, BUSY_SHARE = 0.2, QUIET_MS = 30000;
     const supported = PerformanceObserver.supportedEntryTypes || [];
     const inIframe = (() => { try { return window.top !== window; } catch { return true; } })();
-    const add = (map, key, value) => map.set(key, (map.get(key) || 0) + value);
-    const top = (map, unit) => [...map].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([key, value]) => `  ${Math.round(value)}${unit} ${key}`).join('\n');
-    const messages = new Map();
+    const add = (map: Map<string, number>, key: string, value: number): Map<string, number> => map.set(key, (map.get(key) || 0) + value);
+    const top = (map: Map<string, number>, unit: string): string => [...map].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([key, value]) => `  ${Math.round(value)}${unit} ${key}`).join('\n');
+    const messages = new Map<string, number>();
     window.addEventListener('message', (event) => add(messages, String(event.data?.type || '?'), 1), true);
 
     if (!inIframe && supported.includes('long-animation-frame')) {
       let start = performance.now(), busy = 0, frames = 0, layout = 0, render = 0, lastReport = -Infinity;
-      const scripts = new Map();
+      const scripts = new Map<string, number>();
       new PerformanceObserver((list) => {
-        for (const frame of list.getEntries()) {
+        for (const frame of list.getEntries() as LongAnimationFrameEntry[]) {
           const end = frame.startTime + frame.duration;
           busy += frame.duration; frames++;
           if (frame.styleAndLayoutStart) layout += end - frame.styleAndLayoutStart;
@@ -125,13 +145,15 @@
           }
         }).observe({ type: 'longtask', buffered: true });
       }
-      const runningAnims = () => {
-        const counts = new Map();
-        for (const a of document.getAnimations?.({ subtree: true }) || []) {
+      const runningAnims = (): string => {
+        const counts = new Map<string, number>();
+        const getAnims = document.getAnimations as ((options?: { subtree?: boolean }) => Animation[]) | undefined;
+        for (const a of getAnims?.call(document, { subtree: true }) || []) {
           if (a.playState !== 'running') continue;
-          const el = a.effect?.target;
+          const el = (a.effect as KeyframeEffect | null)?.target;
           const who = el ? `${el.tagName.toLowerCase()}${el.classList?.length ? `.${[...el.classList].slice(0, 2).join('.')}` : ''}` : '?';
-          add(counts, `${a.animationName || a.transitionProperty || 'anim'} (${who})`, 1);
+          const name = (a as CSSAnimation).animationName || (a as CSSTransition).transitionProperty || 'anim';
+          add(counts, `${name} (${who})`, 1);
         }
         return top(counts, 'x') || '  (none)';
       };

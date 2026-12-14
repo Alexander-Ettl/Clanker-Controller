@@ -33,9 +33,37 @@
     feature: { title: 'Request a feature', hint: 'An idea that would help you', placeholder: 'e.g. Pin a favorite model per project', area: 'What are you trying to do, and what would make it easier?' },
   };
 
-  const h = (tag, className, html) => { const node = document.createElement(tag); if (className) node.className = className; if (html != null) node.innerHTML = html; return node; };
+  interface FeedbackMarkupOptions {
+    src?: string;
+    name: string;
+    items?: any[];
+    sketch?: boolean;
+    existingIndex?: number;
+    onAttached?: () => void;
+  }
+
+  interface FeedbackFileEntry {
+    name: string;
+    size: number;
+    type: string;
+    data: string;
+    preview: string;
+    originalSrc: string;
+    markup: any;
+    annotated: boolean;
+  }
+
+  interface FeedbackOptions {
+    vscode: VsCodeWebviewApi;
+    body: HTMLElement;
+    modal?: HTMLElement | null;
+    hideForCapture?: () => void;
+    restoreAfterCapture?: () => void;
+  }
+
+  const h = <K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, html?: string | null): HTMLElementTagNameMap[K] => { const node = document.createElement(tag); if (className) node.className = className; if (html != null) node.innerHTML = html; return node; };
   const esc = (text) => String(text ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-  const readFile = (file) => new Promise((resolve, reject) => {
+  const readFile = (file: Blob): Promise<string> => new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(String(reader.result).split(',')[1] || '');
     reader.onerror = () => reject(reader.error);
@@ -176,7 +204,7 @@
     svgEl.appendChild(fo);
 
     const svgUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(svgEl));
-    const img = await new Promise((resolve, reject) => {
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
       const i = new Image();
       i.onload = () => resolve(i);
       i.onerror = () => reject(new Error('Could not snapshot the current view.'));
@@ -193,22 +221,22 @@
     return canvas.toDataURL('image/png');
   }
 
-  window.initFeedback = function ({ vscode, body, modal, hideForCapture, restoreAfterCapture }) {
+  window.initFeedback = function ({ vscode, body, modal, hideForCapture, restoreAfterCapture }: FeedbackOptions) {
     body.classList.add('cs', 'fb');
     const modalEl = modal || body.closest('.fs-modal');
     const syncScroll = () => modalEl?.classList.toggle('is-scrolled', body.scrollTop > 4);
     body.addEventListener('scroll', syncScroll, { passive: true });
 
-    let kind = 'bug', tab = 'new', files = [], busy = false, editing = null, gh = { available: false }, diagnostics = '', reports = [], loaded = false, outcome = null;
-    let draft = { bug: { title: '', description: '' }, feature: { title: '', description: '' } };
-    let captureBar = null, pickingView = false, captureKeyHandler = null;
+    let kind: 'bug' | 'feature' = 'bug', tab = 'new', files: FeedbackFileEntry[] = [], busy = false, editing: any = null, gh: { available: boolean; login?: string } = { available: false }, diagnostics = '', reports: any[] = [], loaded = false, outcome: any = null;
+    let draft: Record<'bug' | 'feature', { title: string; description: string }> = { bug: { title: '', description: '' }, feature: { title: '', description: '' } };
+    let captureBar: HTMLDivElement | null = null, pickingView = false, captureKeyHandler: ((event: KeyboardEvent) => void) | null = null;
 
     const topbar = h('div', 'fb-topbar');
     const tabs = h('div', 'fb-tabs pill-track', '');
     tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Feedback');
     const newTab = h('button', 'fb-tab', `${ICON.send}<span>New</span>`);
     const listTab = h('button', 'fb-tab', `${ICON.list}<span>Your reports</span><b class="fb-count" hidden></b>`);
-    for (const [button, name] of [[newTab, 'new'], [listTab, 'list']]) { button.type = 'button'; button.setAttribute('role', 'tab'); button.dataset.tab = name; tabs.append(button); }
+    for (const [button, name] of [[newTab, 'new'], [listTab, 'list']] as const) { button.type = 'button'; button.setAttribute('role', 'tab'); button.dataset.tab = name; tabs.append(button); }
     const subnote = h('p', 'fb-subnote', 'Creates a public GitHub issue');
     topbar.append(tabs, subnote);
 
@@ -223,7 +251,7 @@
       for (const button of [newTab, listTab]) { const on = button.dataset.tab === tab; button.setAttribute('aria-selected', String(on)); button.tabIndex = on ? 0 : -1; }
       render();
     }
-    tabs.addEventListener('click', (event) => { const button = event.target.closest('.fb-tab'); if (button && !busy) { if (button.dataset.tab === 'new') { outcome = null; editing = null; } setTab(button.dataset.tab); } });
+    tabs.addEventListener('click', (event) => { const button = (event.target as Element | null)?.closest('.fb-tab') as HTMLElement | null; if (button && !busy) { if (button.dataset.tab === 'new') { outcome = null; editing = null; } setTab(button.dataset.tab); } });
     tabs.addEventListener('keydown', (event) => {
       if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
       event.preventDefault(); setTab(tab === 'new' ? 'list' : 'new'); (tab === 'new' ? newTab : listTab).focus();
@@ -236,7 +264,7 @@
       if (captureBar) { captureBar.remove(); captureBar = null; }
     }
 
-    function openMarkupForImage({ src, name, items, sketch, existingIndex, onAttached }) {
+    function openMarkupForImage({ src, name, items, sketch, existingIndex, onAttached }: FeedbackMarkupOptions) {
       const attachDataUrl = (dataUrl, markup, originalSrc) => {
         const b64 = String(dataUrl || '').split(',')[1] || '';
         if (!b64) return;
@@ -347,8 +375,9 @@
     // ---------- new report ----------
     function render() {
       stage.replaceChildren();
-      listTab.querySelector('.fb-count').hidden = !reports.length;
-      listTab.querySelector('.fb-count').textContent = reports.length;
+      const countBadge = listTab.querySelector('.fb-count') as HTMLElement;
+      countBadge.hidden = !reports.length;
+      countBadge.textContent = String(reports.length);
       subnote.hidden = tab !== 'new' || Boolean(editing) || Boolean(outcome);
       if (tab === 'list') return stage.append(renderList());
       stage.append(outcome ? renderOutcome() : renderForm());
@@ -364,7 +393,7 @@
 
       if (!editing) {
         const types = h('div', 'fb-types'); types.setAttribute('role', 'radiogroup'); types.setAttribute('aria-label', 'What kind of feedback');
-        for (const id of ['bug', 'feature']) {
+        for (const id of ['bug', 'feature'] as const) {
           const option = h('button', 'fb-type', `<span class="fb-type-icon">${id === 'bug' ? ICON.bug : ICON.idea}</span><span class="fb-type-copy"><b>${COPY[id].title}</b><span>${COPY[id].hint}</span></span>`);
           option.type = 'button'; option.dataset.kind = id; option.setAttribute('role', 'radio'); option.setAttribute('aria-checked', String(id === kind)); option.tabIndex = id === kind ? 0 : -1;
           option.addEventListener('click', () => { saveDraft(); kind = id; render(); });
@@ -372,7 +401,7 @@
         }
         types.addEventListener('keydown', (event) => {
           if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
-          event.preventDefault(); saveDraft(); kind = kind === 'bug' ? 'feature' : 'bug'; render(); stage.querySelector(`.fb-type[data-kind="${kind}"]`).focus();
+          event.preventDefault(); saveDraft(); kind = kind === 'bug' ? 'feature' : 'bug'; render(); (stage.querySelector(`.fb-type[data-kind="${kind}"]`) as HTMLElement | null)?.focus();
         });
         form.append(types);
       }
@@ -434,7 +463,7 @@
         const over = (event) => { if (!hasFiles(event)) return; event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'copy'; dropzone.classList.add('is-over'); };
         form.addEventListener('dragenter', over);
         form.addEventListener('dragover', over);
-        form.addEventListener('dragleave', (event) => { if (!form.contains(event.relatedTarget)) dropzone.classList.remove('is-over'); });
+        form.addEventListener('dragleave', (event) => { if (!form.contains(event.relatedTarget as Node | null)) dropzone.classList.remove('is-over'); });
         form.addEventListener('drop', (event) => { if (!hasFiles(event)) return; event.preventDefault(); event.stopPropagation(); dropzone.classList.remove('is-over'); void addFiles([...event.dataTransfer.files]); });
         fileList = h('ul', 'fb-files');
         mediaBody.append(dropzone, picker, fileList);
@@ -484,9 +513,9 @@
         fileList.replaceChildren(...files.map((file, index) => {
           const item = h('li', 'fb-file');
           const isImage = Boolean(file.preview && String(file.type || '').startsWith('image/'));
-          const thumb = isImage ? h('button', 'fb-thumb') : h('span', 'fb-thumb');
+          const thumb: HTMLButtonElement | HTMLSpanElement = isImage ? h('button', 'fb-thumb') : h('span', 'fb-thumb');
           if (isImage) {
-            thumb.type = 'button';
+            (thumb as HTMLButtonElement).type = 'button';
             thumb.style.backgroundImage = `url("${file.preview}")`;
             thumb.setAttribute('aria-label', `Mark up ${file.name}`);
             thumb.title = 'Open in markup editor';
@@ -570,7 +599,7 @@
       if (editing) { title.value = editing.title; area.value = editing.description || ''; kind = editing.type; count(); }
       renderFiles(); update();
       requestAnimationFrame(() => { if (stage.contains(title) && !stage.contains(document.activeElement)) title.focus({ preventScroll: true }); });
-      form._diag = details.querySelector('pre');
+      (form as HTMLFormElement & { _diag?: HTMLPreElement | null })._diag = details.querySelector('pre');
       return form;
     }
 
@@ -606,9 +635,10 @@
     function renderList() {
       const wrap = h('div', 'fb-list');
       if (!reports.length) {
-        wrap.append(h('div', 'fb-empty', `<span class="fb-empty-icon">${ICON.list}</span><h3>Nothing sent yet</h3><p>Reports you send from here show up with their GitHub status, so you can follow along.</p>`));
+        const emptyEl = h('div', 'fb-empty', `<span class="fb-empty-icon">${ICON.list}</span><h3>Nothing sent yet</h3><p>Reports you send from here show up with their GitHub status, so you can follow along.</p>`);
+        wrap.append(emptyEl);
         const go = h('button', 'cs-btn is-primary', 'Send your first report'); go.type = 'button'; go.addEventListener('click', () => setTab('new'));
-        wrap.lastChild.append(go);
+        emptyEl.append(go);
         return wrap;
       }
       wrap.append(h('p', 'fb-list-note', 'GitHub keeps your issues. Edit or close them here, or on GitHub itself. Only repository owners can delete an issue.'));

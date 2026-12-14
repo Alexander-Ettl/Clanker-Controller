@@ -115,7 +115,30 @@ export function installFakeHost() {
     else if (request.action === 'review') result = { projectId: 'clanker', modelId: request.modelId };
     reply({ ok: true, result, state: fake.state });
   };
-  window.acquireVsCodeApi = () => ({ postMessage(message) { window.sent.push(message); if (message.type === 'investigations') setTimeout(() => answer(message), 0); }, getState: () => ({}), setState() {} });
+  const answerVendorAsset = (message) => {
+    const mediaRoot = (window.CLANKER_LAZY_ASSETS?.mediaRoot || `${location.origin}/`).replace(/\/+$/, '');
+    if (message.asset === 'pdfjs-extras') {
+      window.dispatchEvent(new MessageEvent('message', { data: {
+        type: 'vendorAssetReady',
+        requestId: message.requestId,
+        asset: 'pdfjs-extras',
+        ok: true,
+        source: 'local',
+        cMapUrl: `${mediaRoot}/vendor/pdfjs/cmaps/`,
+        standardFontDataUrl: `${mediaRoot}/vendor/pdfjs/standard_fonts/`,
+      } }));
+    } else if (message.asset === 'occt') {
+      window.dispatchEvent(new MessageEvent('message', { data: {
+        type: 'vendorAssetReady',
+        requestId: message.requestId,
+        asset: 'occt',
+        ok: true,
+        source: 'local',
+        uri: `${mediaRoot}/vendor/occt/occt-import-js.wasm`,
+      } }));
+    }
+  };
+  window.acquireVsCodeApi = () => ({ postMessage(message) { window.sent.push(message); if (message.type === 'investigations') setTimeout(() => answer(message), 0); else if (message.type === 'ensureVendorAsset') setTimeout(() => answerVendorAsset(message), 0); }, getState: () => ({}), setState() {} });
   window.setFakeState = (name) => { window.fake.state = window.fake.states[name]; };
   window.pushState = () => window.dispatchEvent(new MessageEvent('message', { data: { type: 'investigationsState', available: true, state: window.fake.state } }));
 }

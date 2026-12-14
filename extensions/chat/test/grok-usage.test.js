@@ -37,8 +37,8 @@ test('GROK-01: official xAI Grok SVG mark is consistent across provider, ACP cat
   assert.equal(resolveAcpIcon('grok'), OFFICIAL_GROK_SVG);
   assert.equal(resolveAcpIcon('grok-build'), OFFICIAL_GROK_SVG);
   assert.equal(resolveAcpIcon('grok-acp'), OFFICIAL_GROK_SVG);
-  const agentIconsSource = fs.readFileSync(path.join(__dirname, '..', 'media', 'agent-icons.js'), 'utf8');
-  assert.ok(agentIconsSource.includes('M9.27 15.29l7.978-5.897'), 'media/agent-icons.js includes official xAI Grok path');
+  const agentIconsSource = fs.readFileSync(path.join(__dirname, '..', 'webview-src', 'scripts', 'agent-icons.ts'), 'utf8');
+  assert.ok(agentIconsSource.includes('M9.27 15.29l7.978-5.897'), 'webview-src/scripts/agent-icons.ts includes official xAI Grok path');
   assert.ok(!agentIconsSource.includes('M18.92 3.45'), 'legacy approximate Grok SVG is gone');
 });
 

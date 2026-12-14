@@ -6,8 +6,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const Module = require('node:module');
-const { kindForExt, formatTime, formatBytes, parseTableSnippet } = require('../media/inline-media');
-const { cardTarget, lineTarget } = require('../media/tool-targets');
+const { kindForExt, formatTime, formatBytes, parseTableSnippet } = require('../webview-src/scripts/inline-media.ts');
+const { cardTarget, lineTarget } = require('../webview-src/scripts/tool-targets.ts');
 const { targetsAt } = require('../media/copy-targets');
 
 test('inline-media classifies audio, video, pdf, and table extensions cleanly', () => {

@@ -75,15 +75,100 @@
     { hex: '#e5e7eb', name: 'white' },
   ];
 
-  const sceneCache = new Map();
-  const activeViewports = new Set();
-  let activeKeyboardViewport = null;
-  const assetRoot = new URL('.', document.currentScript?.src || document.baseURI);
-  let importWorkerUrl;
-  let occtWasmAsset;
+  interface CadSectionPlane {
+    n: number[];
+    d: number;
+  }
+
+  interface CadSectionState {
+    on: boolean;
+    axis: string;
+    sign: number;
+    offset: number;
+    ready: boolean;
+    plane?: CadSectionPlane | null;
+  }
+
+  interface CadOrientationState {
+    source?: string;
+    program?: any;
+    reason?: string;
+    confidence?: number;
+  }
+
+  interface CadCaptureOptions {
+    scale?: number;
+    noOverlay?: boolean;
+    cropToContent?: boolean;
+    cropPad?: number;
+    lineWidth?: number;
+    fit?: 'all' | 'selection' | string;
+    margin?: number;
+    zoom?: number;
+  }
+
+  interface CadSectionOptions {
+    plane?: CadSectionPlane | null;
+    axis?: string;
+    offset?: number;
+    sign?: number;
+  }
+
+  interface CadExplodeOptions {
+    axis?: string;
+    recomputeAxis?: boolean;
+    amount?: number;
+    instant?: boolean;
+    replay?: boolean;
+    duration?: number;
+  }
+
+  interface CadAxisPillsOptions {
+    ariaLabel?: string;
+    hintLabel?: string;
+    hintTitle?: (axis: string) => string;
+  }
+
+  interface CadViewportApi {
+    element: HTMLElement;
+    ready: Promise<ClankerCadScene | null>;
+    captureView: (reqW?: number, reqH?: number, options?: CadCaptureOptions) => Promise<any>;
+    metadata: () => any;
+    dispose: () => void;
+    isDisposed: () => boolean;
+    pickReviewPoint: (clientX: number, clientY: number) => any;
+    clearReviewPoint: () => void;
+    setTool: (tool: string) => void;
+    animateView: (targetSpec: any) => void;
+    setSection: (on: boolean, opts?: CadSectionOptions) => void;
+    setExplode: (on: boolean, opts?: CadExplodeOptions) => void;
+    setUpAxis: (axis: string, opts?: { keepSource?: boolean }) => void;
+    applyAutoOrient: (opts?: { animate?: boolean }) => any;
+    syncProgramOrientations: () => void;
+    syncStyleProjections: () => void;
+    setRenderMode: (mode: string) => void;
+    setProjection: (proj: string, opts?: { persist?: boolean; styleKey?: string | null }) => void;
+    setCompact: (next: boolean) => void;
+    setHooks: (nextHooks: Record<string, any>) => void;
+    resize: () => void;
+    undo: () => void;
+    redo: () => void;
+    getVisibleBounds: () => any;
+    getAutoView: () => any;
+    getCamera: () => any;
+    get2DStats: () => any;
+    state: Record<string, any>;
+  }
+
+  const sceneCache = new Map<string, Promise<ClankerCadScene>>();
+  const activeViewports = new Set<CadViewportApi>();
+  let activeKeyboardViewport: HTMLElement | null = null;
+  const assetRoot = new URL('.', (document.currentScript as HTMLScriptElement | null)?.src || document.baseURI);
+  let importWorkerUrl: Promise<string> | null;
+  let occtWasmAsset: Promise<{ wasmUrl: string; wasmBinary: Uint8Array }> | null;
   let vendorAssetReqSeq = 0;
 
-  function el(tag, cls, text) {
+  function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string | null): HTMLElementTagNameMap[K] {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
     if (text != null) node.textContent = text;
@@ -114,8 +199,9 @@
     return PAINT_SWATCHES.find((s) => s.hex === lo)?.name || lo || 'paint';
   }
 
-  function ensureOcctWasmUri() {
-    const fallbackUrl = window.__CLANKER_OCCT_WASM__ || new URL('vendor/occt/occt-import-js.wasm', assetRoot).href;
+  function ensureOcctWasmUri(): Promise<string> {
+    const mediaBase = window.CLANKER_LAZY_ASSETS?.mediaRoot || assetRoot;
+    const fallbackUrl = window.__CLANKER_OCCT_WASM__ || new URL('vendor/occt/occt-import-js.wasm', mediaBase).href;
     if (typeof window.acquireVsCodeApi !== 'function') return Promise.resolve(fallbackUrl);
     let api;
     try { api = window.acquireVsCodeApi(); } catch { return Promise.resolve(fallbackUrl); }
@@ -157,12 +243,16 @@
     return occtWasmAsset;
   }
 
-  async function importScene(body, name, formatOverride) {
+  async function importScene(body: ReadableStream<Uint8Array>, name: string, formatOverride?: string): Promise<ClankerCadScene> {
+    const mediaBase = window.CLANKER_LAZY_ASSETS?.mediaRoot || assetRoot;
     importWorkerUrl ||= Promise.all([
-      'cad-parsers.js', 'vendor/meshoptimizer/meshopt_simplifier.js', 'vendor/occt/occt-import-js.js', 'cad-import-worker.js',
-    ].map(async file => {
-      const response = await fetch(new URL(file, assetRoot));
-      if (!response.ok) throw new Error(`CAD import component unavailable: ${file}`);
+      { label: 'cad-parsers.js', url: window.CLANKER_LAZY_ASSETS?.cadParsers || new URL('cad-parsers.js', assetRoot).href },
+      { label: 'vendor/meshoptimizer/meshopt_simplifier.js', url: new URL('vendor/meshoptimizer/meshopt_simplifier.js', mediaBase).href },
+      { label: 'vendor/occt/occt-import-js.js', url: new URL('vendor/occt/occt-import-js.js', mediaBase).href },
+      { label: 'cad-import-worker.js', url: window.CLANKER_LAZY_ASSETS?.cadImportWorker || new URL('cad-import-worker.js', assetRoot).href },
+    ].map(async ({ label, url }) => {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`CAD import component unavailable: ${label}`);
       return response.text();
     })).then(sources => URL.createObjectURL(new Blob([sources.join('\n')], { type: 'text/javascript' }))).catch(error => {
       importWorkerUrl = null;
@@ -173,12 +263,12 @@
     const [workerUrl, occtAsset] = await Promise.all([importWorkerUrl, needsOcct ? loadOcctWasm() : null]);
     const worker = new Worker(workerUrl, { type: 'module' });
     try {
-      return await new Promise((resolve, reject) => {
+      return await new Promise<ClankerCadScene>((resolve, reject) => {
         worker.onmessage = ({ data }) => data.error ? reject(new Error(data.error)) : resolve(data.scene);
         worker.onerror = event => reject(new Error(event.message || 'Could not start CAD import'));
-        const wasmUrl = occtAsset?.wasmUrl || new URL('vendor/occt/occt-import-js.wasm', assetRoot).href;
+        const wasmUrl = occtAsset?.wasmUrl || new URL('vendor/occt/occt-import-js.wasm', mediaBase).href;
         const wasmBinary = occtAsset?.wasmBinary || null;
-        worker.postMessage({ body, name, formatOverride, wasmUrl, wasmBinary }, [body]);
+        worker.postMessage({ body, name, formatOverride, wasmUrl, wasmBinary }, [body as unknown as Transferable]);
       });
     } finally { worker.terminate(); }
   }
@@ -6467,46 +6557,48 @@
       renderMode: initRenderMode,
       projection: normProjection(initialCamera?.projection) || savedProjectionForStyle(initRenderMode),
       upAxis: initialCamera?.upAxis ? normUpAxis(initialCamera.upAxis) : defaultUpAxis(),
-      orientation: { source: 'global-default', program: null, reason: '', confidence: 0 },
+      orientation: { source: 'global-default', program: null, reason: '', confidence: 0 } as CadOrientationState,
       userOrbited: false,
       tool: 'orbit', // 'orbit' | 'brush' | 'fill' | 'eraser' | 'measure'
       regionTool: false,
       dragging: false,
-      selectedParts: new Set(),
-      hiddenParts: new Set(),
-      regions: [],
+      selectedParts: new Set<number>(),
+      hiddenParts: new Set<number>(),
+      regions: [] as any[],
       paintColor: PAINT_SWATCHES[0].hex,
       brushRatio: 0.028,
       smartFillAngle: 15,
       edgeDetection: true,
-      fillPaint: null,
-      fillPreview: null,
+      fillPaint: null as any,
+      fillPreview: null as any,
+      fillPreviewVersion: 0,
       paintVersion: 0,
-      brushStrokes: [],
+      brushStrokes: [] as any[],
       decalVersion: 0,
-      filledFaces: [],
-      undoStack: [],
-      redoStack: [],
-      measurements: [],
-      measurePickA: null,
+      filledFaces: [] as any[],
+      undoStack: [] as any[],
+      redoStack: [] as any[],
+      measurements: [] as any[],
+      measurePickA: null as any,
       measureUnit: 'mm',
-      panel: null, // 'section' | 'explode' controls drawer
-      section: { on: false, axis: 'y', sign: 1, offset: 0, ready: false },
+      reviewPoint: null as any,
+      panel: null as string | null, // 'section' | 'explode' controls drawer
+      section: { on: false, axis: 'y', sign: 1, offset: 0, ready: false, plane: null } as CadSectionState,
       explode: { on: false, axis: '', amount: 1 },
-      explodeOffsets: null,
+      explodeOffsets: null as Float32Array | null,
       explodeVersion: 0,
-      explodeShadows: null,
-      frame: null,
+      explodeShadows: null as any,
+      frame: null as any,
       blender: {
         style: isBlendFile ? 'scene' : 'daylight_editorial',
         quality: 'draft',
         busy: false,
         uri: '',
-        meta: null,
+        meta: null as any,
         error: '',
         view: 'render', // 'render' | 'split' | '3d'
         splitPct: 50,
-        controller: null,
+        controller: null as AbortController | null,
       },
     };
 
@@ -6534,7 +6626,7 @@
     let syncPartVisibilityUi = () => {};
     let anim = null;
     let explodeAnim = null;
-    let viewBtns = {};
+    let viewBtns: Record<string, HTMLButtonElement> = {};
     let disposed = false;
     let raf = 0;
 
@@ -6623,10 +6715,10 @@
     const hasAnnotations = () => state.brushStrokes.length > 0 || state.filledFaces.length > 0 || state.measurements.length > 0;
 
     const syncSelectionUi = () => {
-      assemblyMenu.querySelectorAll('.cad-part-chip').forEach((chip) => {
+      assemblyMenu.querySelectorAll<HTMLElement>('.cad-part-chip').forEach((chip) => {
         chip.setAttribute('aria-pressed', String(state.selectedParts.has(Number(chip.dataset.part))));
       });
-      assemblyMenu.querySelectorAll('.cad-tree-group-btn').forEach((btn) => {
+      assemblyMenu.querySelectorAll<HTMLElement>('.cad-tree-group-btn').forEach((btn) => {
         const ids = (btn.dataset.parts || '').split(',').filter(Boolean).map(Number);
         const selCnt = ids.filter((id) => state.selectedParts.has(id)).length;
         btn.setAttribute('aria-pressed', String(ids.length > 0 && selCnt === ids.length));
@@ -6919,7 +7011,7 @@
       };
     };
 
-    const captureView = async (reqW = 1280, reqH = 800, options = {}) => {
+    const captureView = async (reqW = 1280, reqH = 800, options: CadCaptureOptions = {}) => {
       if (!scene) return null;
       const MAX_DIM = 8192;
       const MAX_SINGLE_TILE = 4096;
@@ -7186,7 +7278,7 @@
       state.section.sign = cameraDir()[a] >= 0 ? 1 : -1; // cut away the half facing the camera
     };
 
-    const setSection = (on, opts = {}) => {
+    const setSection = (on: boolean, opts: CadSectionOptions = {}) => {
       if (!scene || scene.mode !== '3d') return;
       if (on && !state.section.ready && !opts.plane) {
         const stack = AXIS_INDEX[autoExplodeAxis(scene, state.hiddenParts)];
@@ -7228,7 +7320,7 @@
       schedule();
     };
 
-    const setExplode = (on, opts = {}) => {
+    const setExplode = (on: boolean, opts: CadExplodeOptions = {}) => {
       if (!scene || scene.mode !== '3d') return;
       if (opts.axis) state.explode.axis = opts.axis;
       if (!state.explode.axis || opts.recomputeAxis) state.explode.axis = autoExplodeAxis(scene, state.hiddenParts);
@@ -7300,7 +7392,7 @@
       return b;
     };
 
-    const axisPills = (current, onPick, hintAxis = '', opts = {}) => {
+    const axisPills = (current: string, onPick: (axis: string) => void, hintAxis = '', opts: CadAxisPillsOptions = {}) => {
       const row = el('div', 'cad-axis-pills');
       row.setAttribute('role', 'group');
       row.setAttribute('aria-label', opts.ariaLabel || (hintAxis ? 'Explode direction' : 'Section plane normal'));
@@ -7320,7 +7412,7 @@
         b.addEventListener('click', (e) => {
           e.stopPropagation();
           onPick(axis);
-          toolDrawer.querySelector(`.cad-axis-pill[data-axis="${axis}"]`)?.focus();
+          (toolDrawer.querySelector(`.cad-axis-pill[data-axis="${axis}"]`) as HTMLElement | null)?.focus();
         });
         row.append(b);
       }
@@ -7588,7 +7680,7 @@
             syncViewButtons();
             buildToolDrawer();
             schedule();
-            toolDrawer.querySelector(`[data-blender-style="${id}"]`)?.focus();
+            (toolDrawer.querySelector(`[data-blender-style="${id}"]`) as HTMLElement | null)?.focus();
           });
           b.dataset.blenderStyle = id;
           b.setAttribute('aria-pressed', String(state.blender.style === id));
@@ -7607,7 +7699,7 @@
         ]) {
           const b = drawerPill(label, tip, () => {
             setProjection(id, { styleKey: blProjKey });
-            toolDrawer.querySelector(`[data-projection="${id}"]`)?.focus();
+            (toolDrawer.querySelector(`[data-projection="${id}"]`) as HTMLElement | null)?.focus();
           });
           b.dataset.projection = id;
           b.setAttribute('aria-pressed', String(blActiveProj === id));
@@ -7622,7 +7714,7 @@
           const b = drawerPill(label, tip, () => {
             state.blender.quality = id;
             buildToolDrawer();
-            toolDrawer.querySelector(`[data-blender-quality="${id}"]`)?.focus();
+            (toolDrawer.querySelector(`[data-blender-quality="${id}"]`) as HTMLElement | null)?.focus();
           });
           b.dataset.blenderQuality = id;
           b.setAttribute('aria-pressed', String(state.blender.quality === id));
@@ -7646,7 +7738,7 @@
       }
       if (state.panel === 'settings') {
         const saved = defaultUpAxis();
-        const orient = state.orientation || {};
+        const orient: CadOrientationState = state.orientation || {};
         const prog = orient.program || scene?.sourceProgram || null;
         const progStore = programOrientationsMap();
         const progSaved = prog ? progStore[prog.id] : null;
@@ -7684,7 +7776,7 @@
         for (const [id, label] of [['studio', 'Studio'], ['hairline', 'Hairline'], ['cartoon', 'Cartoon'], ['clay', 'Clay'], ['xray', 'X-Ray'], ['wireframe', 'Wire']]) {
           const b = drawerPill(label, `${MODE_LABELS[id]} rendering`, () => {
             setRenderMode(id);
-            toolDrawer.querySelector(`[data-render-mode="${id}"]`)?.focus();
+            (toolDrawer.querySelector(`[data-render-mode="${id}"]`) as HTMLElement | null)?.focus();
           });
           b.dataset.renderMode = id;
           b.setAttribute('aria-pressed', String(state.renderMode === id));
@@ -7707,7 +7799,7 @@
         ]) {
           const b = drawerPill(label, tip, () => {
             setProjection(id, { styleKey: state.renderMode });
-            toolDrawer.querySelector(`[data-projection="${id}"]`)?.focus();
+            (toolDrawer.querySelector(`[data-projection="${id}"]`) as HTMLElement | null)?.focus();
           });
           b.dataset.projection = id;
           b.setAttribute('aria-pressed', String(state.projection === id));
@@ -7748,7 +7840,7 @@
               : `Remember ${state.upAxis.toUpperCase()}-up${state.userOrbited ? ' and view angle' : ''} for ${prog.label} models`,
             () => {
               saveProgramEntry(prog.id, prog.label);
-              toolDrawer.querySelector('[data-action="save-program-orientation"]')?.focus();
+              (toolDrawer.querySelector('[data-action="save-program-orientation"]') as HTMLElement | null)?.focus();
             },
           );
           progBtn.dataset.action = 'save-program-orientation';
@@ -7799,7 +7891,7 @@
         const acts = el('div', canOpenAll ? 'cad-drawer-pills is-3' : 'cad-drawer-pills');
         const autoBtn = drawerPill('Auto', 'Auto-orient height axis and hero angle from geometry', () => {
           applyAutoOrient({ animate: true });
-          toolDrawer.querySelector('[data-action="auto-orient"]')?.focus();
+          (toolDrawer.querySelector('[data-action="auto-orient"]') as HTMLElement | null)?.focus();
         });
         autoBtn.dataset.action = 'auto-orient';
         acts.append(autoBtn);
@@ -7811,7 +7903,7 @@
             window.CAD_UP_AXIS = state.upAxis;
             window.dispatchEvent(new CustomEvent('cad-up-axis-save', { detail: { axis: state.upAxis } }));
             buildToolDrawer();
-            toolDrawer.querySelector('[data-action="save-up-axis"]')?.focus();
+            (toolDrawer.querySelector('[data-action="save-up-axis"]') as HTMLElement | null)?.focus();
           },
         );
         saveBtn.dataset.action = 'save-up-axis';
@@ -8104,7 +8196,7 @@
       hoverFeature = null;
       fillPointer = null;
       stage.dataset.tool = next;
-      hudRight.querySelectorAll('.cad-tool-btn').forEach((b) => {
+      hudRight.querySelectorAll<HTMLElement>('.cad-tool-btn').forEach((b) => {
         b.setAttribute('aria-pressed', String(b.dataset.tool === next));
       });
       syncViewButtons();
@@ -8463,20 +8555,20 @@
         const headRight = el('div', 'cad-assembly-head-right');
         const subEl = el('span', 'cad-assembly-sub', `${scene.parts.length} ${is2d ? (scene.parts.length === 1 ? 'layer' : 'layers') : (scene.parts.length === 1 ? 'part' : 'parts')}`);
         headRight.append(subEl);
-        const list = el('div', 'cad-assembly-list');
+        const list = el('div', 'cad-assembly-list') as HTMLDivElement & { _syncExpandAllLabel?: () => void };
         if (tree) {
           list.classList.add('is-tree');
           const expandAllBtn = el('button', 'cad-drawer-mini cad-tree-expand-all', 'Expand all');
           expandAllBtn.type = 'button';
           const syncExpandAllLabel = () => {
-            const branches = [...list.querySelectorAll('.cad-tree-node')];
+            const branches = [...list.querySelectorAll<HTMLElement>('.cad-tree-node')];
             const anyClosed = branches.some((n) => !n.classList.contains('is-open'));
             expandAllBtn.textContent = anyClosed ? 'Expand all' : 'Collapse';
             expandAllBtn.title = anyClosed ? 'Expand all subassemblies' : 'Collapse subassemblies';
           };
           expandAllBtn.addEventListener('click', (event) => {
             event.stopPropagation();
-            const branches = [...list.querySelectorAll('.cad-tree-node')];
+            const branches = [...list.querySelectorAll<HTMLElement>('.cad-tree-node')];
             const expand = branches.some((n) => !n.classList.contains('is-open'));
             for (const branch of branches) {
               const depth = Number(branch.dataset.depth || 0);
@@ -8484,7 +8576,7 @@
               branch.classList.toggle('is-open', open);
               const twist = branch.querySelector(':scope > .cad-tree-row > .cad-tree-twist');
               if (twist) twist.setAttribute('aria-expanded', String(open));
-              const body = branch.querySelector(':scope > .cad-tree-children');
+              const body = branch.querySelector(':scope > .cad-tree-children') as HTMLElement | null;
               if (body) body.hidden = !open;
             }
             syncExpandAllLabel();
@@ -8505,25 +8597,25 @@
 
         syncPartVisibilityUi = () => {
           showAllBtn.hidden = state.hiddenParts.size === 0;
-          list.querySelectorAll('.cad-layer-row').forEach((row) => {
+          list.querySelectorAll<HTMLElement>('.cad-layer-row').forEach((row) => {
             const idx = Number(row.dataset.part);
             const isHidden = state.hiddenParts.has(idx);
             row.classList.toggle('is-hidden', isHidden);
-            const eye = row.querySelector('.cad-layer-eye');
+            const eye = row.querySelector('.cad-layer-eye') as HTMLElement | null;
             if (eye) {
               eye.innerHTML = isHidden ? CAD_ICONS.eyeOff : CAD_ICONS.eye;
               eye.setAttribute('aria-pressed', String(isHidden));
               eye.title = isHidden ? `Show ${noun} ${scene.parts[idx]?.name || ''}` : `Hide ${noun} ${scene.parts[idx]?.name || ''}`;
             }
           });
-          list.querySelectorAll('.cad-tree-row').forEach((row) => {
+          list.querySelectorAll<HTMLElement>('.cad-tree-row').forEach((row) => {
             const ids = (row.dataset.parts || '').split(',').filter(Boolean).map(Number);
             const hiddenCnt = ids.filter((id) => state.hiddenParts.has(id)).length;
             const allHidden = ids.length > 0 && hiddenCnt === ids.length;
             const someHidden = hiddenCnt > 0 && hiddenCnt < ids.length;
             row.classList.toggle('is-hidden', allHidden);
             row.classList.toggle('is-partial-hidden', someHidden);
-            const eye = row.querySelector(':scope > .cad-layer-eye');
+            const eye = row.querySelector(':scope > .cad-layer-eye') as HTMLElement | null;
             if (eye) {
               eye.innerHTML = allHidden ? CAD_ICONS.eyeOff : CAD_ICONS.eye;
               eye.setAttribute('aria-pressed', String(allHidden));
@@ -9498,7 +9590,7 @@
       get2DStats, state,
     };
     activeViewports.add(api);
-    root._cadViewport = api;
+    (root as HTMLDivElement & { _cadViewport?: CadViewportApi })._cadViewport = api;
     return api;
   }
 

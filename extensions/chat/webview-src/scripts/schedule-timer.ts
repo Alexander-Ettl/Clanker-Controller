@@ -7,25 +7,45 @@
 // prompt used is the one the next click starts with (main.js saves it). Everything is mouse-driven and live: every
 // change applies at once, leaving the pill closes it. Loaded before main.js, which owns arming and the task itself.
 (() => {
+  type ScheduleMode = 'reset' | 'timer' | 'calendar';
+
+  interface ScheduleUsageWindow {
+    key: string;
+    name: string;
+    remaining: number | null;
+    resetsAt: number | null;
+  }
+
+  interface ScheduleTimerOptions {
+    button: HTMLElement;
+    composer: HTMLElement;
+    menu: HTMLElement;
+    placeMenu: (centerX: number) => void;
+    setMenuOpen: (open: boolean) => void;
+    preferred?: string;
+    usage: () => { windows: ScheduleUsageWindow[] };
+    onChange: (mode: ScheduleMode | null) => void;
+  }
+
   const STEPS = [15, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440]; // minutes
   const COLUMNS = 4; // the delay buttons: four to a row, so three rows hold every step
-  const MODES = ['reset', 'timer', 'calendar'];
-  const TITLES = { reset: 'Usage reset', timer: 'Send after', calendar: 'Calendar' };
+  const MODES: ScheduleMode[] = ['reset', 'timer', 'calendar'];
+  const TITLES: Record<ScheduleMode, string> = { reset: 'Usage reset', timer: 'Send after', calendar: 'Calendar' };
   const prefs = window.TIME_PREFS || {};
-  const cycle = { '24h': 'h23', '12h': 'h12' }[prefs.timeFormat || '24h'];
-  const clock = (date) => date.toLocaleTimeString(prefs.locale, { hour: '2-digit', minute: '2-digit', ...(cycle ? { hourCycle: cycle } : {}) });
-  const pad = (n) => String(n).padStart(2, '0');
-  const stepName = (min) => (min < 60 ? `${min} min` : `${min / 60} ${min === 60 ? 'hour' : 'hours'}`);
-  const stepChip = (min) => (min < 60 ? `${min} min` : `${min / 60} h`); // the short form on the picker's buttons
-  const startOfDay = (date) => new Date(new Date(date).setHours(0, 0, 0, 0));
-  const dayOffset = (date, now = new Date()) => Math.round((startOfDay(date) - startOfDay(now)) / 864e5);
-  const dayName = (date) => {
+  const cycle = ({ '24h': 'h23', '12h': 'h12' } as const)[prefs.timeFormat || '24h'];
+  const clock = (date: Date): string => date.toLocaleTimeString(prefs.locale, { hour: '2-digit', minute: '2-digit', ...(cycle ? { hourCycle: cycle } : {}) });
+  const pad = (n: number): string => String(n).padStart(2, '0');
+  const stepName = (min: number): string => (min < 60 ? `${min} min` : `${min / 60} ${min === 60 ? 'hour' : 'hours'}`);
+  const stepChip = (min: number): string => (min < 60 ? `${min} min` : `${min / 60} h`); // the short form on the picker's buttons
+  const startOfDay = (date: Date | number): Date => new Date(new Date(date).setHours(0, 0, 0, 0));
+  const dayOffset = (date: Date, now = new Date()): number => Math.round((startOfDay(date).getTime() - startOfDay(now).getTime()) / 864e5);
+  const dayName = (date: Date): string => {
     const offset = dayOffset(date);
     return offset === 0 ? 'Today' : offset === 1 ? 'Tomorrow' : date.toLocaleDateString(prefs.locale, { weekday: 'short', day: 'numeric', month: 'short' });
   };
-  const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
-  const el = (tag, className, html = '') => Object.assign(document.createElement(tag), { className, innerHTML: html });
-  const btn = (className, html, label) => { const b = el('button', className, html); b.type = 'button'; if (label) b.setAttribute('aria-label', label); return b; };
+  const clamp = (n: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, n));
+  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className: string, html = ''): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), { className, innerHTML: html });
+  const btn = (className: string, html: string, label?: string): HTMLButtonElement => { const b = el('button', className, html); b.type = 'button'; if (label) b.setAttribute('aria-label', label); return b; };
   const svg = (paths) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
   const ICON = {
     prev: svg('<path d="M9.5 4 5.5 8l4 4"/>'),
@@ -53,14 +73,14 @@
   /**
    * @param {{ button: HTMLElement, composer: HTMLElement, menu: HTMLElement (a .model-menu on the upper glass slab), placeMenu: (centerX: number) => void, setMenuOpen: (open: boolean) => void, preferred?: string, usage: () => { windows: { key: string, name: string, remaining: number|null, resetsAt: number|null }[] }, onChange: () => void }} options
    */
-  window.initScheduleTimer = ({ button, composer, menu, placeMenu, setMenuOpen, preferred = 'reset', usage, onChange }) => {
-    let mode = null; // null: off (the prompt just sends)
-    let base = MODES.includes(preferred) ? preferred : 'reset'; // the mode a click from "off" starts with
+  window.initScheduleTimer = ({ button, composer, menu, placeMenu, setMenuOpen, preferred = 'reset', usage, onChange }: ScheduleTimerOptions) => {
+    let mode: ScheduleMode | null = null; // null: off (the prompt just sends)
+    let base: ScheduleMode = MODES.includes(preferred as ScheduleMode) ? (preferred as ScheduleMode) : 'reset'; // the mode a click from "off" starts with
     let resetKey = '5h'; // which limit the reset mode waits for
     let index = STEPS.indexOf(120); // the bar's step: two hours to begin with, so the bar is never empty and shows it can be moved
-    let sel = null; // calendar: { day, h, m }
-    let viewMonth = null;
-    let at = null; // calendar: the chosen moment, ms
+    let sel: { day: Date; h: number; m: number } | null = null; // calendar: { day, h, m }
+    let viewMonth: Date | null = null;
+    let at: number | null = null; // calendar: the chosen moment, ms
     let open = false;
     let leaveTimer;
     let ticker;
@@ -185,12 +205,12 @@
       }
       const now = Date.now();
       list.forEach((w, i) => {
-        const row = windowsView.children[i];
+        const row = windowsView.children[i] as HTMLElement;
         const pct = typeof w.remaining === 'number' ? clamp(Math.round(w.remaining), 0, 100) : null;
         row.classList.toggle('is-sel', w.key === resetKey);
         row.classList.toggle('is-low', pct !== null && pct <= 20);
         row.setAttribute('aria-pressed', String(w.key === resetKey));
-        row.style.setProperty('--pct', pct ?? 0);
+        row.style.setProperty('--pct', String(pct ?? 0));
         row.querySelector('.timer-window-name').textContent = w.name;
         row.querySelector('.timer-window-pct').textContent = pct === null ? '—' : `${pct}%`;
         row.querySelector('.timer-window-eta').textContent = w.resetsAt ? countdown(w.resetsAt * 1000 - now) : '';

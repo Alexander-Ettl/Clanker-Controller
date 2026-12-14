@@ -29,7 +29,19 @@
     return TEXT_EXT.test(name) ? 'text' : null;
   }
 
-  const el = (tag, cls, text) => { const node = document.createElement(tag); if (cls) node.className = cls; if (text != null) node.textContent = text; return node; };
+  interface AttachmentDocHooks {
+    videoEl?: HTMLVideoElement | null;
+    cadViewport?: any;
+    onMarkup?: any;
+    onAttachView?: any;
+    onAnswerSelection?: any;
+    onBlenderRender?: any;
+    onSaveReview?: any;
+    onQuoteLayer?: (payload: any) => void;
+    [key: string]: any;
+  }
+
+  const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string | null): HTMLElementTagNameMap[K] => { const node = document.createElement(tag); if (cls) node.className = cls; if (text != null) node.textContent = text; return node; };
   const extension = (name) => (/\.([a-z0-9]+)$/i.exec(name || '')?.[1] || '').slice(0, 4).toUpperCase();
   const plural = (n, word) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`;
   const clock = (seconds) => {
@@ -156,7 +168,7 @@
           const toggle = el('div', 'doc-md-toggle'), show = (source) => {
             view.body.replaceChildren(source ? code : page);
             view.root.classList.toggle('is-source', source);
-            for (const b of toggle.children) b.setAttribute('aria-pressed', String((b.dataset.mode === 'source') === source));
+            for (const b of toggle.children) b.setAttribute('aria-pressed', String(((b as HTMLElement).dataset.mode === 'source') === source));
           };
           for (const [mode, label] of [['preview', 'Preview'], ['source', 'Source']]) {
             const b = el('button', 'doc-md-btn', label); b.type = 'button'; b.dataset.mode = mode;
@@ -332,7 +344,7 @@
   function docxParagraph(p, mediaUrls = null) {
     const properties = first(p, W, 'pPr'), style = first(properties || p, W, 'pStyle')?.getAttributeNS(W, 'val') || '';
     const level = /^Title$/i.test(style) ? 1 : Number(/^Heading\s?([1-6])/i.exec(style)?.[1]) || 0;
-    const block = el(level ? `h${Math.min(level + 1, 6)}` : 'p', level ? 'doc-docx-heading' : '');
+    const block = el((level ? `h${Math.min(level + 1, 6)}` : 'p') as keyof HTMLElementTagNameMap, level ? 'doc-docx-heading' : '');
     if (properties && first(properties, W, 'numPr')) { block.classList.add('doc-docx-item'); }
     let hasImage = false;
     for (const run of p.getElementsByTagNameNS(W, 'r')) {
@@ -472,7 +484,7 @@
     let current = -1;
     const show = async (index) => {
       current = index;
-      [...tabs.children].forEach((tab, i) => { tab.setAttribute('aria-selected', String(i === index)); tab.tabIndex = i === index ? 0 : -1; });
+      [...tabs.children].forEach((tab, i) => { tab.setAttribute('aria-selected', String(i === index)); (tab as HTMLElement).tabIndex = i === index ? 0 : -1; });
       pane.replaceChildren(el('div', 'doc-preview-status', 'Loading…'));
       try {
         const rows = typeof sheets[index].load === 'function' ? await sheets[index].load() : sheets[index].rows;
@@ -723,14 +735,14 @@
       bubbles: true,
       detail: { fileName, slideNumber, layerId: layer.layerId, name: layer.name, zIndex: layer.zIndex, text: snippet, quote },
     }));
-    const promptInput = document.getElementById('promptInput');
+    const promptInput = document.getElementById('promptInput') as HTMLTextAreaElement | HTMLInputElement | null;
     if (promptInput && 'value' in promptInput) {
-      const cur = promptInput.value || '';
+      const cur = String(promptInput.value || '');
       const sep = cur && !cur.endsWith('\n') ? '\n\n' : '';
       promptInput.value = `${cur}${sep}${quote}\n`;
       promptInput.dispatchEvent(new Event('input', { bubbles: true }));
       promptInput.focus();
-      const closeBtn = viewRoot.closest('.image-lightbox')?.querySelector('.image-lightbox-close');
+      const closeBtn = viewRoot.closest('.image-lightbox')?.querySelector('.image-lightbox-close') as HTMLElement | null;
       if (closeBtn) closeBtn.click();
     }
     return quote;
@@ -1597,7 +1609,7 @@
         return { name: sheet.getAttribute('name') || `Sheet ${i + 1}`, part: target.startsWith('/') ? target.slice(1) : `xl/${target}` };
       });
       const stringsSource = await zip.text('xl/sharedStrings.xml'), shared = [];
-      if (stringsSource) for (const si of xml(stringsSource).getElementsByTagNameNS(S, 'si')) shared.push([...si.getElementsByTagNameNS(S, 't')].filter(t => t.parentNode.localName !== 'rPh').map(t => t.textContent).join(''));
+      if (stringsSource) for (const si of xml(stringsSource).getElementsByTagNameNS(S, 'si')) shared.push([...si.getElementsByTagNameNS(S, 't')].filter(t => (t.parentNode as Element | null)?.localName !== 'rPh').map(t => t.textContent).join(''));
       if (!sheets.length) throw new Error('This workbook has no sheets');
       if (disposed) return;
       const tabs = el('div', 'doc-sheet-tabs'); tabs.setAttribute('role', 'tablist');
@@ -1605,7 +1617,7 @@
       let current = -1;
       const show = async (index) => {
         current = index;
-        [...tabs.children].forEach((tab, i) => { tab.setAttribute('aria-selected', String(i === index)); tab.tabIndex = i === index ? 0 : -1; });
+        [...tabs.children].forEach((tab, i) => { tab.setAttribute('aria-selected', String(i === index)); (tab as HTMLElement).tabIndex = i === index ? 0 : -1; });
         pane.replaceChildren(el('div', 'doc-preview-status', 'Loading…'));
         try {
           const source = await zip.text(sheets[index].part);
@@ -1633,13 +1645,13 @@
     return Promise.resolve(playableResolver(attachment.path)).then((uri) => (uri && uri !== failedUri ? uri : null), () => null);
   }
   /** Duration, and for video one still frame, read from the file's metadata without playing it. */
-  function inspectMedia(attachment, video) {
+  function inspectMedia(attachment: any, video: boolean) {
     if (!mediaInfo.has(attachment.uri)) {
       const result = new Promise((resolve, reject) => {
-        const media = document.createElement(video ? 'video' : 'audio');
-        media.muted = true; media.preload = 'metadata'; media.playsInline = true;
+        const media: HTMLVideoElement | HTMLAudioElement = document.createElement(video ? 'video' : 'audio');
+        media.muted = true; media.preload = 'metadata'; if (video) (media as HTMLVideoElement).playsInline = true;
         let timer = setTimeout(() => done(new Error('timeout')), 8000);
-        const done = (error, value) => { clearTimeout(timer); media.removeAttribute('src'); media.load(); error ? reject(error) : resolve(value); };
+        const done = (error: Error | null, value?: any) => { clearTimeout(timer); media.removeAttribute('src'); media.load(); error ? reject(error) : resolve(value); };
         let retried = false;
         media.addEventListener('error', () => {
           if (retried || !media.getAttribute('src')) return done(new Error('Could not decode this file'));
@@ -1654,12 +1666,13 @@
         media.addEventListener('loadedmetadata', () => {
           const duration = media.duration;
           if (!video) return done(null, { duration });
-          media.addEventListener('seeked', () => {
+          const videoEl = media as HTMLVideoElement;
+          videoEl.addEventListener('seeked', () => {
             try {
-              const scale = 96 / Math.max(media.videoWidth, media.videoHeight, 1), canvas = document.createElement('canvas');
-              canvas.width = Math.max(1, Math.round(media.videoWidth * scale)); canvas.height = Math.max(1, Math.round(media.videoHeight * scale));
-              canvas.getContext('2d').drawImage(media, 0, 0, canvas.width, canvas.height);
-              done(null, { duration, frame: canvas.toDataURL('image/jpeg', 0.72), width: media.videoWidth, height: media.videoHeight });
+              const scale = 96 / Math.max(videoEl.videoWidth, videoEl.videoHeight, 1), canvas = document.createElement('canvas');
+              canvas.width = Math.max(1, Math.round(videoEl.videoWidth * scale)); canvas.height = Math.max(1, Math.round(videoEl.videoHeight * scale));
+              canvas.getContext('2d').drawImage(videoEl, 0, 0, canvas.width, canvas.height);
+              done(null, { duration, frame: canvas.toDataURL('image/jpeg', 0.72), width: videoEl.videoWidth, height: videoEl.videoHeight });
             } catch { done(null, { duration }); }
           }, { once: true });
           media.currentTime = Number.isFinite(duration) && duration > 0 ? Math.min(0.5, duration / 4) : 0;
@@ -1674,13 +1687,13 @@
   }
 
   const EQUALIZER = [0.4, 0.75, 0.5, 1, 0.6, 0.85, 0.35];
-  function mediaViewer(attachment, name, fmt, isVideo, hooks = {}) {
+  function mediaViewer(attachment: any, name: string, fmt: (size: number) => string, isVideo: boolean, hooks: AttachmentDocHooks = {}) {
     const view = frame(name, fmt(attachment.size));
-    const media = document.createElement(isVideo ? 'video' : 'audio');
+    const media: HTMLVideoElement | HTMLAudioElement = document.createElement(isVideo ? 'video' : 'audio');
     media.controls = true; media.preload = 'metadata'; media.setAttribute('aria-label', name);
-    if (isVideo) { media.playsInline = true; media.className = 'doc-video'; }
+    if (isVideo) { (media as HTMLVideoElement).playsInline = true; media.className = 'doc-video'; }
     media.addEventListener('click', (event) => event.stopPropagation());
-    let stage = media;
+    let stage: HTMLElement = media;
     if (isVideo) view.body.append(media);
     else {
       stage = el('div', 'doc-audio');
@@ -1728,7 +1741,9 @@
       view.note.textContent = 'This codec cannot be played here. Open the file in an external player; the agent still reads the original.';
     });
     media.addEventListener('loadedmetadata', () => {
-      view.meta.textContent = `${isVideo && media.videoWidth ? `${media.videoWidth}×${media.videoHeight} · ` : ''}${clock(media.duration)} · ${fmt(attachment.size)}`;
+      const videoWidth = isVideo ? (media as HTMLVideoElement).videoWidth : 0;
+      const videoHeight = isVideo ? (media as HTMLVideoElement).videoHeight : 0;
+      view.meta.textContent = `${videoWidth ? `${videoWidth}×${videoHeight} · ` : ''}${clock(media.duration)} · ${fmt(attachment.size)}`;
       if (srcVideo) {
         media.playbackRate = srcVideo.playbackRate || 1;
         media.muted = Boolean(srcVideo.muted);
@@ -1761,7 +1776,7 @@
     };
   }
 
-  function cadViewerFrame(attachment, name, fmt, hooks = {}) {
+  function cadViewerFrame(attachment: any, name: string, fmt: (size: number) => string, hooks: AttachmentDocHooks = {}) {
     const view = frame(name, fmt(attachment.size));
     const existing = hooks.cadViewport && !hooks.cadViewport.isDisposed?.() ? hooks.cadViewport : null;
     if (!existing && !window.cadViewer?.createViewport) {
@@ -1884,7 +1899,7 @@
     return { element: shell.root, dispose() { revision++; current?.dispose?.(); } };
   }
 
-  function viewer(attachment, name, fmt, loadPreview, hooks = {}) {
+  function viewer(attachment: any, name: string, fmt: (size: number) => string, loadPreview?: any, hooks: AttachmentDocHooks = {}) {
     const type = kind(attachment);
     switch (type) {
       case 'cad': return cadViewerFrame(attachment, name, fmt, hooks);

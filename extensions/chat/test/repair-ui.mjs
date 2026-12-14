@@ -1,13 +1,21 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
 // Settings > Developer: the Reset & repair row. Repair posts at once; Reset asks in place first; the result lands in the status line.
+const { resolveMediaScriptPath } = createRequire(import.meta.url)('../lib/webview-assets.js');
 const media = path.resolve(fileURLToPath(new URL('../media/', import.meta.url)));
 const shots = path.resolve(fileURLToPath(new URL('../../../out/ui-review/', import.meta.url)));
-const read = (file) => fs.readFileSync(path.join(media, file), 'utf8');
+const read = (file) => {
+  const direct = path.join(media, file);
+  if (fs.existsSync(direct)) return fs.readFileSync(direct, 'utf8');
+  const compiled = resolveMediaScriptPath(file);
+  if (compiled && fs.existsSync(compiled.file)) return fs.readFileSync(compiled.file, 'utf8');
+  return fs.readFileSync(direct, 'utf8');
+};
 const html = (theme) => `<!doctype html><meta charset="utf-8"><style>${['style.css', 'launcher.css', 'settings.css'].map(read).join('\n')}</style>
 <body class="${theme}" style="margin:0;padding:12px;width:520px"><div class="fs-modal" style="position:static;display:block"><div class="fs-modal-sheet glass"><div class="fs-modal-body" id="csBody"></div></div></div>
 <script>window.sent = []; window.acquireVsCodeApi = () => ({ postMessage: (message) => window.sent.push(message) });</script>

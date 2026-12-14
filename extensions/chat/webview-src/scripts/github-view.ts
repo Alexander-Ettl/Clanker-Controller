@@ -562,14 +562,23 @@
    * - Authenticated GitHub image proxy fallback + click-to-zoom Image Lightbox
    * - Copy code block buttons & external links
    */
+  interface GithubViewControllerOptions {
+    container: HTMLElement;
+    quoteBarId?: string;
+    onQuote?: (payload: Record<string, any>) => void;
+    onOpenExternal?: (url: string) => void;
+    onFetchImage?: ((url: string) => Promise<string | null>) | null;
+    getDetail?: () => any;
+  }
+
   function createController({
     container,
     quoteBarId = 'ghQuotePop',
-    onQuote = () => {},
-    onOpenExternal = () => {},
+    onQuote = (_payload: Record<string, any>) => {},
+    onOpenExternal = (_url: string) => {},
     onFetchImage = null,
     getDetail = () => null,
-  }) {
+  }: GithubViewControllerOptions) {
     let pendingSelection = '';
     let pendingAuthor = '';
     let toastTimer = null;
@@ -626,11 +635,11 @@
       activeLbAlt = '';
     }
 
-    function openLightbox(src, alt) {
+    function openLightbox(src: string, alt?: string) {
       activeLbSrc = src;
       activeLbAlt = alt || 'Image';
       lightbox.querySelector('.ghv-lightbox-cap').textContent = activeLbAlt;
-      const img = lightbox.querySelector('.ghv-lightbox-img');
+      const img = lightbox.querySelector('.ghv-lightbox-img') as HTMLImageElement;
       img.src = src;
       img.alt = activeLbAlt;
       lightbox.hidden = false;
@@ -669,7 +678,8 @@
       }
       const rect = sel.getRangeAt(0).getBoundingClientRect();
       if (!rect || (rect.width === 0 && rect.height === 0)) { hideBar(); return; }
-      const card = (sel.anchorNode?.nodeType === 1 ? sel.anchorNode : sel.anchorNode?.parentElement)?.closest?.('.ghv-card');
+      const anchorEl = (sel.anchorNode?.nodeType === 1 ? sel.anchorNode : sel.anchorNode?.parentElement) as Element | null;
+      const card = anchorEl?.closest?.('.ghv-card') as HTMLElement | null;
       pendingSelection = text.slice(0, 2000);
       pendingAuthor = card?.dataset?.ghAuthor || '';
       bar.hidden = false;
@@ -687,7 +697,7 @@
 
     bar.addEventListener('mousedown', (e) => e.preventDefault());
     bar.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-ghv-act]');
+      const btn = (e.target as Element | null)?.closest('[data-ghv-act]') as HTMLElement | null;
       if (!btn || !pendingSelection) return;
       const act = btn.dataset.ghvAct;
       if (act === 'copy') {
@@ -716,7 +726,7 @@
 
     lightbox.addEventListener('click', (e) => {
       if (e.target === lightbox) { closeLightbox(); return; }
-      const btn = e.target.closest('[data-lb]');
+      const btn = (e.target as Element | null)?.closest('[data-lb]') as HTMLElement | null;
       if (!btn) return;
       const act = btn.dataset.lb;
       if (act === 'close') closeLightbox();
@@ -751,8 +761,9 @@
     });
 
     container.addEventListener('click', (e) => {
+      const clickTarget = e.target as Element | null;
       // External links
-      const link = e.target.closest('a[data-gh-external="1"]');
+      const link = clickTarget?.closest('a[data-gh-external="1"]');
       if (link) {
         e.preventDefault();
         const href = link.getAttribute('href');
@@ -761,7 +772,7 @@
       }
 
       // Copy code block
-      const copyBtn = e.target.closest('[data-gh-copy-code="1"]');
+      const copyBtn = clickTarget?.closest('[data-gh-copy-code="1"]');
       if (copyBtn) {
         const code = copyBtn.closest('.ghv-code-block')?.querySelector('pre code')?.textContent || '';
         try { void navigator.clipboard?.writeText?.(code); } catch {}
@@ -771,7 +782,7 @@
       }
 
       // Image zoom lightbox
-      const imgWrap = e.target.closest('[data-gh-img-wrap="1"]');
+      const imgWrap = clickTarget?.closest('[data-gh-img-wrap="1"]') as HTMLElement | null;
       if (imgWrap) {
         const img = imgWrap.querySelector('img');
         const src = img?.currentSrc || img?.src || imgWrap.dataset.ghSrc;
@@ -780,7 +791,7 @@
       }
 
       // Header Quote whole PR/Issue/Release button
-      const wholeBtn = e.target.closest('[data-gh-quote-whole="1"]');
+      const wholeBtn = clickTarget?.closest('[data-gh-quote-whole="1"]');
       if (wholeBtn) {
         const d = getDetail();
         if (!d) return;
@@ -794,7 +805,7 @@
       }
 
       // Per-comment Quote button
-      const commentBtn = e.target.closest('[data-gh-quote-comment]');
+      const commentBtn = clickTarget?.closest('[data-gh-quote-comment]') as HTMLElement | null;
       if (commentBtn) {
         const d = getDetail();
         if (!d) return;
@@ -815,7 +826,7 @@
       for (const av of container.querySelectorAll('img[data-gh-avatar="1"]')) {
         av.addEventListener('error', () => { av.remove(); }, { once: true });
       }
-      for (const img of container.querySelectorAll('.ghv-img-frame img')) {
+      for (const img of container.querySelectorAll<HTMLImageElement>('.ghv-img-frame img')) {
         img.addEventListener('error', () => {
           const rawSrc = img.dataset.ghSrc || img.getAttribute('src') || '';
           const wrap = img.closest('.ghv-img-frame');

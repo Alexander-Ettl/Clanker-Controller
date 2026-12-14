@@ -186,22 +186,37 @@
     };
   }
 
-  const activePlayers = new Set();
-  function pauseOthers(activeEl) {
+  interface InlineMediaHooks {
+    openFile?: (path: string, line?: number) => void;
+    onDownload?: (reply: any) => void;
+    onExpand?: (reply?: any, extra?: any) => void;
+    onAnswerRange?: (payload: any) => void;
+    onTranscode?: (filePath: string) => Promise<any> | any;
+    onMarkupVideo?: (payload: any) => void;
+    onImportOtio?: (reply: any) => void;
+    onMarkupPdf?: (payload: any) => void;
+    onMarkupCad?: (payload: any) => void;
+    onAttachCad?: (payload: any) => void;
+    onAnswerCad?: (payload: any) => void;
+    onBlenderRender?: (payload: any) => void;
+  }
+
+  const activePlayers = new Set<HTMLMediaElement>();
+  function pauseOthers(activeEl: HTMLMediaElement | null) {
     for (const media of activePlayers) {
       if (!media.isConnected) { activePlayers.delete(media); continue; }
       if (media !== activeEl && !media.paused) media.pause();
     }
   }
 
-  function el(tag, cls, text) {
+  function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string | null): HTMLElementTagNameMap[K] {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
     if (text != null) node.textContent = text;
     return node;
   }
 
-  function iconBtn(cls, label, iconHtml, onClick) {
+  function iconBtn(cls: string, label: string, iconHtml: string, onClick?: (btn: HTMLButtonElement, event: MouseEvent) => void): HTMLButtonElement {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = cls;
@@ -335,7 +350,7 @@
   }
 
   // Global Clanker Controller media volume (0..100%), synced with Settings > General and every open player.
-  const volumeListeners = new Set();
+  const volumeListeners = new Set<{ isConnected: () => boolean; sync: (vol: number) => void }>();
   const clampVol = (v) => {
     const n = Number(v);
     return Number.isFinite(n) ? Math.min(100, Math.max(0, Math.round(n))) : 100;
@@ -570,7 +585,7 @@
     return { togglePlay, syncTime };
   }
 
-  function renderAudio(card, reply, { openFile, onDownload, onAnswerRange, onExpand, onTranscode }) {
+  function renderAudio(card, reply, { openFile, onDownload, onAnswerRange, onExpand, onTranscode }: InlineMediaHooks) {
     const name = card.dataset.label || reply.name || 'Audio';
     const filePath = reply.path || card.dataset.path;
     const audio = document.createElement('audio');
@@ -911,7 +926,7 @@
     });
   }
 
-  function renderVideo(card, reply, { openFile, onDownload, onExpand, onAnswerRange, onMarkupVideo }) {
+  function renderVideo(card, reply, { openFile, onDownload, onExpand, onAnswerRange, onMarkupVideo }: InlineMediaHooks) {
     const name = card.dataset.label || reply.name || 'Video';
     const filePath = reply.path || card.dataset.path;
     const fps = Number(reply.fps || reply.probe?.fps) > 0 ? Number(reply.fps || reply.probe?.fps) : 30;
@@ -1261,7 +1276,7 @@
     });
   }
 
-  function renderOtio(card, reply, { openFile, onImportOtio }) {
+  function renderOtio(card, reply, { openFile, onImportOtio }: InlineMediaHooks) {
     const summary = reply.otio;
     if (!summary || !summary.ok) return false;
     const name = summary.name || card.dataset.label || reply.name || 'Timeline.otio';
@@ -1327,7 +1342,7 @@
     return true;
   }
 
-  function renderDocument(card, reply, { openFile, onDownload, onExpand, onMarkupPdf }) {
+  function renderDocument(card, reply, { openFile, onDownload, onExpand, onMarkupPdf }: InlineMediaHooks) {
     const office = card.dataset.mediaKind === 'office';
     const format = office ? card.dataset.ext.toUpperCase() : 'PDF';
     const name = card.dataset.label || reply.name || 'Document';
@@ -1377,7 +1392,7 @@
     }
   }
 
-  function renderTable(card, reply, { openFile, onDownload, onExpand }) {
+  function renderTable(card, reply, { openFile, onDownload, onExpand }: InlineMediaHooks) {
     const name = card.dataset.label || reply.name || 'Table';
     const filePath = reply.path || card.dataset.path;
     const parsed = parseTableSnippet(reply.text || '', name, { maxRows: 4, maxCols: 6 });
@@ -1425,7 +1440,7 @@
     return true;
   }
 
-  function renderCad(card, reply, { openFile, onDownload, onExpand, onMarkupCad, onAttachCad, onAnswerCad, onBlenderRender }) {
+  function renderCad(card, reply, { openFile, onDownload, onExpand, onMarkupCad, onAttachCad, onAnswerCad, onBlenderRender }: InlineMediaHooks) {
     if (!window.cadViewer?.createViewport) return false;
     const ext = card.dataset.ext || '';
     const format = window.cadParsers?.formatLabel ? window.cadParsers.formatLabel(ext) : ext.toUpperCase();
@@ -1491,7 +1506,7 @@
     return true;
   }
 
-  function hydrateCard(card, reply, hooks = {}) {
+  function hydrateCard(card: any, reply: any, hooks: InlineMediaHooks = {}) {
     if (!card || !reply || reply.error) return false;
     const kind = reply.kind || card.dataset.mediaKind || kindForExt(card.dataset.ext);
     if (kind === 'audio' && reply.uri) renderAudio(card, reply, hooks);
