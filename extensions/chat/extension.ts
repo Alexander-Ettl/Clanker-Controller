@@ -10161,6 +10161,10 @@ class ChatWindowHost {
 <link rel="stylesheet" href="${glassUiStyleUri}" data-clanker-glass="1">
 <style>${providers.accentCss()}</style>
 ${rail ? `<link rel="stylesheet" href="${railStyleUri}">` : ''}
+${startupBundleUri ? `<script defer nonce="${nonce}" src="${startupBundleUri}"></script>
+${webviewUiUri ? `<script defer nonce="${nonce}" src="${webviewUiUri}"></script>` : ''}
+<script defer nonce="${nonce}" src="${scriptUri}"></script>
+${rail ? `<script defer nonce="${nonce}" src="${railScriptUri}"></script>` : ''}` : ''}
 <title>Clanker Controller</title>
 </head>
 <body inert${rail ? ' class="has-rail"' : ''}>
@@ -10227,11 +10231,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   <script nonce="${nonce}">window.ATTACHMENT_UPLOAD_LIMIT = ${getAttachmentsMod().MAX_ATTACHMENT_BYTES}; window.OBJ_PREVIEW_LIMIT = ${LARGE_OBJ_LIMIT_MIB * 1048576}; window.CLANKER_LAZY_ASSETS = ${JSON.stringify(lazyAssets).replace(/</g, '\\u003c')};</script>
   ${rail ? `<script nonce="${nonce}">window.CONTEXT_ASSETS = ${(contextAssetsJson ||= JSON.stringify(contextAssets(path.join(__dirname, 'media')))).replace(/</g, '\\u003c')};</script>` : ''}
   <script nonce="${nonce}">window.SHIKI_URI = ${JSON.stringify(shikiUri.toString())};</script>
-  ${startupBundleUri ? `
-  <script defer nonce="${nonce}" src="${startupBundleUri}"></script>
-  ${webviewUiUri ? `<script defer nonce="${nonce}" src="${webviewUiUri}"></script>` : ''}
-  <script defer nonce="${nonce}" src="${scriptUri}"></script>
-  ${rail ? `<script defer nonce="${nonce}" src="${railScriptUri}"></script>` : ''}` : `
+  ${startupBundleUri ? '' : `
   <script defer nonce="${nonce}" src="${errorReportUri}"></script>
   <script defer nonce="${nonce}" src="${themePaletteUri}"></script>
   <script defer nonce="${nonce}" src="${uiEffectsUri}"></script>
