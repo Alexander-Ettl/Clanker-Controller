@@ -72,6 +72,7 @@
             { "command": "aiChatPanel.compactContext", "title": "Clanker: Compact Context Now" },
             { "command": "aiChatPanel.jumpToWaitingAgent", "title": "Clanker: Jump to Waiting Agent" },
             { "command": "aiChatPanel.openGithubStage", "title": "Clanker: Open GitHub Stage (PRs, Issues & Releases)" },
+            { "command": "aiChatPanel.restartDaemon", "title": "Clanker: Restart Background Daemon" },
             { "command": "aiChatPanel.sendFeedback", "title": "Clanker: Report a Bug or Request a Feature" },
             { "command": "aiChatPanel.connectCompare", "title": "Clanker: Connect this chat to Atlas Compare" },
             {

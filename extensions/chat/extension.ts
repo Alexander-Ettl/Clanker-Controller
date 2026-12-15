@@ -495,7 +495,10 @@ const isRustCoreEnabled = lazyFn(getRustEngineMod, 'isRustCoreEnabled');
 const isClankerdEnabled = lazyFn(getRustEngineMod, 'isClankerdEnabled');
 const ensureLocalDaemon = lazyFn(getRustEngineMod, 'ensureLocalDaemon');
 const getLocalDaemon = lazyFn(getRustEngineMod, 'getLocalDaemon');
+const disconnectLocalDaemon = lazyFn(getRustEngineMod, 'disconnectLocalDaemon');
 const stopLocalDaemon = lazyFn(getRustEngineMod, 'stopLocalDaemon');
+const restartLocalDaemon = lazyFn(getRustEngineMod, 'restartLocalDaemon');
+const listAllActiveSessions = lazyFn(getRustEngineMod, 'listAllActiveSessions');
 const shutdownSharedCore = lazyFn(getRustEngineMod, 'shutdownSharedCore');
 const getCadProgramsMod = lazyMod(() => require('./lib/cad-programs.ts'));
 const detectInstalledCadPrograms = lazyFn(getCadProgramsMod, 'detectInstalledCadPrograms');
@@ -2018,13 +2021,20 @@ class ChatRun {
   upstreamRetried?: boolean;
   usageTimer?: ReturnType<typeof setTimeout> | null;
   usageWait?: AnyRecord | null;
+  _reattachDiskText?: string;
+  _reattachReplayOffset?: number;
+  _reattachReplaying?: boolean;
+  _reattachedDaemon?: AnyRecord | null;
+  reattachPromise?: Promise<AnyRecord> | null;
 
   constructor(chat: ExtensionChat, deps: AnyRecord) {
     const repaired = repairImportedPrompts(chat);
     if (repaired) chat.taskState = taskState(chat.messages);
     const reply = chat.messages.findLast(message => message.role === 'assistant' || message.role === 'user');
     const interrupted = reply?.role === 'assistant' && reply.inProgress === true;
-    const recovered = recoverInterruptedChat(chat);
+    const daemonSession = deps.activeDaemonSession || null;
+    const skipRecovery = Boolean(daemonSession && interrupted);
+    const recovered = skipRecovery ? false : recoverInterruptedChat(chat);
     if (recovered && interrupted && !reply.compact && continueAfterCrash()) {
       const modelId = reply.modelId || (reply.agent && chatModelFor(chat, reply.agent)?.id);
       if (modelId && modelId !== 'auto') {
@@ -2081,7 +2091,7 @@ class ChatRun {
       const meter = deps.getCostMeter?.();
       return meter ? meter.turnCost(turn) : turnCost(turn);
     };
-    this.streamEngine = makeStreamEngine({ cwd: deps.workspaceDir, attachmentsDir: deps.attachmentsDir || null, chatId: chat.id, models: deps.getModels(), permissionMode: deps.getPermissionMode?.() || 'fullAccess', interactive: true, promptReactions: () => vscode.workspace.getConfiguration('aiChatPanel').get('promptReactions', true), wrapSpawn: deps.wrapSpawn || null, stopScope: deps.stopScope || null, costPricer: liveCostPricer });
+    this.streamEngine = makeStreamEngine({ cwd: deps.workspaceDir, attachmentsDir: deps.attachmentsDir || null, sessionDir: deps.sessionDir || null, chatId: chat.id, models: deps.getModels(), permissionMode: deps.getPermissionMode?.() || 'fullAccess', interactive: true, promptReactions: () => vscode.workspace.getConfiguration('aiChatPanel').get('promptReactions', true), wrapSpawn: deps.wrapSpawn || null, stopScope: deps.stopScope || null, costPricer: liveCostPricer });
     this.streamEngine.on('event', (event) => this.handleStreamEvent(event));
     this.streamEngine.on('turn_bases', ({ bases, startedAt }: AnyRecord = {}) => {
       if (bases?.size && this.activeAssistantMessage && !this.activeAssistantMessage.compact) {
@@ -2095,6 +2105,107 @@ class ChatRun {
       this.chat.apiCostUsd = chatTotal(this.chat, deps.getCostMeter?.()?.live?.prices);
       this.chat.apiCostV = ledgerVersion;
     }
+  }
+
+  /**
+   * Reattaches this ChatRun to a live `clankerd` session (primary or draining) after an editor reload.
+   * Preserves `inProgress: true`, deduplicates replayed deltas/tools against the disk checkpoint,
+   * restores pending approvals, and falls back to normal crash recovery if attach fails.
+   */
+  reattachDaemonSession(daemonSession: AnyRecord) {
+    if (!daemonSession?.daemon?.endpoint) return Promise.resolve({ attached: false, active: false });
+    let reply = this.chat.messages.findLast((m) => m.role === 'assistant' && m.inProgress === true) || null;
+    if (!reply) {
+      const agent = daemonSession.session?.agent || 'claude';
+      const modelId = daemonSession.session?.model || this.chat.modelId || null;
+      const opt = modelOption(modelId);
+      reply = {
+        role: 'assistant',
+        agent,
+        ...(opt?.label ? { modelLabel: opt.label } : {}),
+        ...(modelId ? { modelId } : {}),
+        text: '',
+        inProgress: true,
+        hostPid: process.pid,
+      };
+      this.chat.messages.push(reply);
+    } else {
+      reply.hostPid = process.pid;
+    }
+
+    const agent = daemonSession.session?.agent || reply.agent || 'claude';
+    const modelId = reply.modelId || daemonSession.session?.model || this.chat.modelId || null;
+    const modelOpt = modelOption(modelId);
+
+    this.activeAssistantMessage = reply;
+    this.turnAgent = agent;
+    this.turnModelId = modelId;
+    this.turnModel = modelOpt?.model || daemonSession.session?.model || null;
+    this.turn = {
+      agent,
+      modelId,
+      modelLabel: reply.modelLabel || modelOpt?.label || agent,
+      startedAt: Date.now(),
+      reattached: true,
+    };
+    this._reattachDiskText = typeof reply.text === 'string' ? reply.text : '';
+    this._reattachReplayOffset = 0;
+    this._reattachReplaying = true;
+    this._reattachedDaemon = daemonSession.daemon;
+
+    this.reattachPromise = Promise.resolve()
+      .then(() => {
+        if (typeof this.streamEngine?.attachToExistingTurn !== 'function') {
+          return { attached: false, active: false };
+        }
+        return this.streamEngine.attachToExistingTurn({
+          chatId: this.chat.id,
+          daemonEndpoint: daemonSession.daemon.endpoint,
+          daemonToken: daemonSession.daemon.token,
+          replay: true,
+        });
+      })
+      .then((res: AnyRecord) => {
+        this._reattachReplaying = false;
+        this._reattachDiskText = '';
+        this._reattachReplayOffset = 0;
+        if (!res || !res.attached) {
+          this._handleFailedReattach();
+          return res;
+        }
+        if (!res.active && this.activeAssistantMessage?.inProgress) {
+          this.handleStreamEvent({ type: 'turn_complete', agent: this.turnAgent || res.agent || 'claude' });
+        }
+        this.deps.onActivityChanged?.();
+        this.deps.notifyHistory?.();
+        return res;
+      })
+      .catch((error) => {
+        this._reattachReplaying = false;
+        this._reattachDiskText = '';
+        this._reattachReplayOffset = 0;
+        log.warn('clankerd', `Could not reattach chat ${this.chat.id} to clankerd: ${error?.message || error}`);
+        this._handleFailedReattach();
+        return { attached: false, active: false };
+      });
+    return this.reattachPromise;
+  }
+
+  _handleFailedReattach() {
+    if (this.disposed) return;
+    const wasDraining = Boolean(this._reattachedDaemon?.draining);
+    this._reattachedDaemon = null;
+    this.activeAssistantMessage = null;
+    this.turn = null;
+    this.turnAgent = null;
+    this.pending.clear();
+    const recovered = recoverInterruptedChat(this.chat);
+    if (recovered) this.save();
+    this.deps.onActivityChanged?.();
+    this.deps.notifyHistory?.();
+    if (wasDraining) this.deps.onDaemonDrainChanged?.();
+    if (this.queue.length) void this.drain();
+    else if (!this.hosts.size) this.deps.chatWindowManager?.release?.(this);
   }
 
   // Background agents count as running after the turn ends: the orb stays on the chat while they work.
@@ -3679,6 +3790,11 @@ class ChatRun {
   }
 
   handleStreamEvent(event) {
+    if (event.type === 'reattached') {
+      if (event.agent && !this.turnAgent) this.turnAgent = event.agent;
+      this.post({ type: 'reattached', chatId: this.chat.id, active: Boolean(event.active), agent: event.agent || this.turnAgent });
+      return;
+    }
     if (event.type === 'turn_complete') this.streamEngine.bridgeAgents?.poll(this.streamEngine.cwd);
     // Subagents live in the agents viewer, not the reply: kept here (in memory) so a
     // window that attaches later, or switches back to this chat, can replay them.
@@ -3869,6 +3985,24 @@ class ChatRun {
       this.activeThought = recordThought(this.chat, this.activeThought, event, { reply: this.activeAssistantMessage });
     }
     if (event.type === 'delta' && this.activeAssistantMessage) {
+      if (this._reattachReplaying && this._reattachDiskText && typeof event.text === 'string' && event.text.length > 0) {
+        const remainingPrefix = this._reattachDiskText.slice(this._reattachReplayOffset || 0);
+        if (remainingPrefix.length > 0) {
+          if (remainingPrefix.startsWith(event.text)) {
+            this._reattachReplayOffset = (this._reattachReplayOffset || 0) + event.text.length;
+            return;
+          }
+          if (event.text.startsWith(remainingPrefix)) {
+            this._reattachReplayOffset = this._reattachDiskText.length;
+            event = { ...event, text: event.text.slice(remainingPrefix.length) };
+            if (!event.text) return;
+          } else {
+            // Replay begins after disk checkpoint; stop prefix deduplication and stream normally.
+            this._reattachDiskText = '';
+            this._reattachReplayOffset = 0;
+          }
+        }
+      }
       if (String(event.text || '')) this.activeThought = finishThought(this.chat, this.activeThought);
       this.activeAssistantMessage.text += event.text;
     }
@@ -3906,7 +4040,7 @@ class ChatRun {
     if (event.type === 'tool_start') {
       if (!event.update) this.activeThought = finishThought(this.chat, this.activeThought);
       if (!Number.isFinite(event.startedAt)) event.startedAt = Date.now();
-      const existing = event.update && event.toolId
+      const existing = (event.update || this._reattachReplaying) && event.toolId
         ? this.chat.messages.findLast((entry) => entry.role === 'tool' && entry.event?.toolId === event.toolId)
         : null;
       if (existing) {
@@ -3983,7 +4117,11 @@ class ChatRun {
       }
     }
     // A background chat waiting on you shows as "Needs input" in Manage Chats.
-    if ((event.type === 'approval_required' || event.type === 'question_required') && !event.deferred) { this.pending.set(event.actionId, event); this.deps.notifyHistory(); }
+    if ((event.type === 'approval_required' || event.type === 'question_required') && !event.deferred) {
+      if (event.actionId && this.pending.has(event.actionId)) return;
+      this.pending.set(event.actionId, event);
+      this.deps.notifyHistory();
+    }
     if (event.type === 'approval_cancelled') { this.pending.delete(event.actionId); this.deps.onActivityChanged?.(); }
     let compacted = null;
     let autoCompact = null;
@@ -4365,6 +4503,11 @@ class ChatRun {
       this.turnAccountLabel = null;
       this.turnPeakConcurrentRuns = 1;
       this.pending.clear();
+      if (this._reattachedDaemon) {
+        const wasDraining = Boolean(this._reattachedDaemon.draining);
+        this._reattachedDaemon = null;
+        if (wasDraining) this.deps.onDaemonDrainChanged?.();
+      }
       if (finishedPlanMode) this.pendingPlanReview = true;
       if (finishedShareIntent && !event.interrupted && finishedReplyText.trim() && finishedUserIndex >= 0) {
         const preview = chatShare.buildPostTurnPreview(finishedReplyText, { workspaceDir: this.deps.workspaceDir || '' });
@@ -9706,6 +9849,8 @@ class ChatWindowManager {
   moveUndoRecords?: Map<string, any>;
   selectedProjectId?: string | null;
   supervisor?: any;
+  activeDaemonSessions: Map<string, AnyRecord>;
+  daemonDiscoveryPromise: Promise<AnyRecord> | null;
 
   constructor(extensionUri: import('vscode').Uri, deps: AnyRecord) {
     this.extensionUri = extensionUri;
@@ -9722,6 +9867,15 @@ class ChatWindowManager {
     this.ctlServer = null;
     this.vscodeCmdSessionPatterns = new Set();
     this.vscodeCmdAudit = require('./lib/vscode-command-bridge').createAuditStore();
+    this.activeDaemonSessions = new Map();
+    this.daemonDiscoveryPromise = null;
+  }
+
+  async awaitDaemonDiscovery() {
+    if (!this.daemonDiscoveryPromise) return;
+    try {
+      await this.daemonDiscoveryPromise;
+    } catch { /* non-blocking startup */ }
   }
 
   /** Starts the authenticated local clanker-ctl socket + mailbox server once per extension host. */
@@ -10600,12 +10754,13 @@ class ChatWindowManager {
     return [...this.hosts].reverse().find((host) => host.chat.id === chatId) || null;
   }
 
-  buildRun(chat: ExtensionChat, chatId?: string, projectId?: string | null) {
+  buildRun(chat: ExtensionChat, chatId?: string, projectId?: string | null, { activeDaemonSession = null }: { activeDaemonSession?: AnyRecord | null } = {}) {
     if (!chat) return null;
     if (ownedByAnotherHost(chat)) {
       void vscode.window.showInformationMessage('This chat is running in another IDE window. Continue it there, or open a new chat here.');
       return null;
     }
+    const daemonSession = activeDaemonSession || this.activeDaemonSessions?.get(chat.id) || null;
     let scoped: AnyRecord = {};
     if (this.deps.projects) {
       if (!chatId) { chat.projectId = projectId || null; this.deps.chatStore.save(chat); }
@@ -10616,8 +10771,12 @@ class ChatWindowManager {
         this.deps.chatStore.save(chat);
       }
     }
-    const run = new ChatRun(chat, { ...this.deps, ...scoped, chatWindowManager: this });
+    const run = new ChatRun(chat, { ...this.deps, ...scoped, chatWindowManager: this, activeDaemonSession: daemonSession });
     this.runs.set(chat.id, run);
+    if (daemonSession) {
+      this.activeDaemonSessions?.delete(chat.id);
+      void run.reattachDaemonSession(daemonSession);
+    }
     if (!chat.workContext) run.considerWorkContext({ initial: true });
     return run;
   }
@@ -10662,18 +10821,29 @@ class ChatWindowManager {
     }
   }
 
-  recoverCrashedChats() {
+  recoverCrashedChats(activeDaemonSessions: Map<string, AnyRecord> | null = null) {
+    const activeMap = activeDaemonSessions instanceof Map
+      ? activeDaemonSessions
+      : (this.activeDaemonSessions instanceof Map ? this.activeDaemonSessions : new Map());
+    if (activeDaemonSessions instanceof Map) {
+      this.activeDaemonSessions = new Map(activeDaemonSessions);
+    }
     for (const { id, recoveryPending } of this.deps.chatStore.list()) {
-      if (!recoveryPending) continue;
+      const daemonSession = activeMap.get(id) || null;
+      if (!recoveryPending && !daemonSession) continue;
       try {
         let run = this.runs.get(id);
         if (!run) {
           const chat = this.deps.chatStore.load(id);
           if (!chat || ownedByAnotherHost(chat)) continue;
-          run = this.buildRun(chat, id);
+          run = this.buildRun(chat, id, undefined, { activeDaemonSession: daemonSession });
+        } else if (daemonSession && !run._reattachedDaemon && !run.turn) {
+          this.activeDaemonSessions?.delete(id);
+          void run.reattachDaemonSession(daemonSession);
         }
-        if (run.queue.length) void run.drain();
-        else this.release(run);
+        if (daemonSession) continue;
+        if (run && run.queue.length) void run.drain();
+        else if (run) this.release(run);
       }
       catch (error) { log.error('queue', 'Could not restore a crashed chat:', error); }
     }
@@ -11599,6 +11769,7 @@ class ChatWindowManager {
 
   dispose() {
     // Invalidate pending routing and stop queues before closing the webviews.
+    const daemonSurviving = new Set();
     for (const run of this.runs.values()) {
       run.disposed = true;
       run.clearConnectionRetry?.({ silent: true });
@@ -11606,7 +11777,13 @@ class ChatWindowManager {
       run.startVersion++;
       if (run.queue.length) run.queuePaused = true;
       run.chat.turnQueue = run.queueState();
-      if (run.activeAssistantMessage) {
+      const surviving = Boolean(run.streamEngine?.isSurvivingInDaemon?.());
+      if (surviving) {
+        daemonSurviving.add(run);
+        if (run.activeAssistantMessage) {
+          delete run.activeAssistantMessage.hostPid;
+        }
+      } else if (run.activeAssistantMessage) {
         delete run.activeAssistantMessage.inProgress;
         delete run.activeAssistantMessage.hostPid;
         Object.assign(run.activeAssistantMessage, { interrupted: true, interruptionReason: 'host_shutdown', at: new Date().toISOString() });
@@ -11617,7 +11794,14 @@ class ChatWindowManager {
     this.hosts.clear();
     if (this.cleanupTimer) { clearTimeout(this.cleanupTimer); this.cleanupTimer = null; }
     this.clearIdleChats();
-    for (const run of this.runs.values()) { run.revokeCtlEnv?.(); run.streamEngine.dispose(); }
+    for (const run of this.runs.values()) {
+      run.revokeCtlEnv?.();
+      if (daemonSurviving.has(run) && typeof run.streamEngine?.detach === 'function') {
+        run.streamEngine.detach();
+      } else {
+        run.streamEngine.dispose();
+      }
+    }
     this.runs.clear();
     this.deps.chatStore.flush();
   }
@@ -13604,18 +13788,26 @@ function activate(context: import('vscode').ExtensionContext) {
   const voiceConfig = () => vscode.workspace.getConfiguration('aiChatPanel');
   const chooseMic = () => { voiceCapture.setPreferred(voiceConfig().get('voiceMicDevice', '')); void voiceCapture.warm(); }; // probe early in parallel with activate(), not on the first F9/click
   chooseMic();
-  // Start the supervised local `clankerd` daemon in the background (non-blocking).
+  // Start or attach to the shared background `clankerd` daemon (non-blocking).
   // If no binary is bundled or startup fails, RustStreamEngine seamlessly falls back to stdio `clanker-core`.
+  let daemonStartPromise: Promise<any> = Promise.resolve(null);
+  let onDaemonSynced: (() => void) | null = null;
   const syncLocalDaemon = () => {
     if (!isDaemonModeEnabled()) {
-      void stopLocalDaemon();
+      daemonStartPromise = Promise.resolve(null);
+      void disconnectLocalDaemon();
+      onDaemonSynced?.();
       return;
     }
-    void ensureLocalDaemon({ allowDevTarget: true }).then((handle) => {
-      if (handle) log.info('clankerd', `clankerd ready (pid ${handle.pid}, ${handle.transport || 'ipc'}: ${handle.endpoint})`);
+    daemonStartPromise = Promise.resolve(ensureLocalDaemon({ allowDevTarget: true })).then((handle) => {
+      if (handle) log.info('clankerd', `clankerd ready (pid ${handle.pid}, ${handle.transport || 'ipc'}: ${handle.endpoint}${handle.reused ? ', reused' : ''}${handle.drainedPrevious ? ', drained previous' : ''})`);
       else log.debug('clankerd', 'No clankerd binary found; using stdio clanker-core fallback.');
+      onDaemonSynced?.();
+      return handle;
     }, (error) => {
       log.warn('clankerd', `clankerd unavailable (${error?.message || error}); falling back to stdio clanker-core.`);
+      onDaemonSynced?.();
+      return null;
     });
   };
   syncLocalDaemon();
@@ -13854,7 +14046,7 @@ function activate(context: import('vscode').ExtensionContext) {
   const activeEditorTracker = createActiveEditorTracker(vscode.window);
   chatWindowManager = new ChatWindowManager(context.extensionUri, {
     secrets: context.secrets,
-    sessionManager, chatStore, projects, postTurnStore, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, vendorAssetCache, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => syncActivityIndicators(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager,
+    sessionManager, chatStore, projects, postTurnStore, workspaceSync, defaultProjectId, cliAccounts, geminiApiKeys, knowledge, voiceCapture, voiceDir, workspaceDir, sessionDir: SESSION_DIR, attachmentsDir, vendorAssetCache, getModels, getPermissionMode, getSystemPrompt: activeSystemPrompt, getModelPrompts: () => cliHub.prompts, getModelSettings: () => cliHub.modelSettings, getCostMeter: () => costMeter, codexCommands, codexThreadTitles, codexChatSync, slashCommands, schedulerQueue, notifySchedulerQueue, onQueueResumed: (chatId) => void watchdog?.tick(chatId), renameChat, getEditorTheme: () => editorTheme, getActiveEditorFile: (dir) => activeEditorTracker.forWorkspace(dir), notify, notifyHistory, onActivityChanged: () => syncActivityIndicators(), onDaemonDrainChanged: () => onDaemonSynced?.(), onTelegramEvent, keepAwake, livePreview, livePreviewWatch, stageManager,
     authGate, checkOnline,
     // Which scheduling mode (usage reset, timer, calendar) the clock starts with: the one used last, kept for good.
     getScheduleMode: () => context.globalState.get('scheduleMode', 'reset'),
@@ -13874,7 +14066,10 @@ function activate(context: import('vscode').ExtensionContext) {
   // Chat windows come back after a restart in the tab spot they had, showing the same chat
   // (the webview keeps its chat id in its saved state; activation event onWebviewPanel:aiChatPanel.chatWindow).
   context.subscriptions.push(vscode.window.registerWebviewPanelSerializer('aiChatPanel.chatWindow', {
-    async deserializeWebviewPanel(panel, state: AnyRecord) { chatWindowManager.restore(panel, state?.chatId || null); },
+    async deserializeWebviewPanel(panel, state: AnyRecord) {
+      await chatWindowManager.awaitDaemonDiscovery?.();
+      chatWindowManager.restore(panel, state?.chatId || null);
+    },
   }));
   // Linux: bind the dictation socket early so F9 / desktop shortcuts work right after VS Code restarts.
   let dictateScriptPath = null;
@@ -13940,9 +14135,94 @@ function activate(context: import('vscode').ExtensionContext) {
     }
     taskbarBridge.update(summary.taskbar);
   }
+  // Subtle status bar item that appears ONLY while an older draining `clankerd` still has active runs.
+  const drainingStatus = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 99);
+  drainingStatus.name = 'Clanker Background Daemon';
+  drainingStatus.command = 'aiChatPanel.restartDaemon';
+  drainingStatus.hide();
+  let drainingPollTimer: ReturnType<typeof setInterval> | null = null;
+  let drainingCheckInFlight = false;
+  const applyDrainingCount = (count: number) => {
+    if (count > 0) {
+      drainingStatus.text = `$(sync~spin) Clanker: ${count} run${count === 1 ? '' : 's'} finishing on older daemon`;
+      drainingStatus.tooltip = 'A newer clankerd binary handles new turns while older runs finish. Click to restart or manage the background daemon.';
+      drainingStatus.show();
+      if (!drainingPollTimer) {
+        drainingPollTimer = setInterval(() => { void syncDrainingStatus(); }, 5000);
+        drainingPollTimer.unref?.();
+      }
+    } else {
+      drainingStatus.hide();
+      if (drainingPollTimer) {
+        clearInterval(drainingPollTimer);
+        drainingPollTimer = null;
+      }
+    }
+  };
+  const syncDrainingStatus = async () => {
+    if (drainingCheckInFlight) return;
+    if (!isDaemonModeEnabled()) {
+      applyDrainingCount(0);
+      return;
+    }
+    drainingCheckInFlight = true;
+    try {
+      const snap = await listAllActiveSessions({ timeoutMs: 1200 });
+      applyDrainingCount(Number(snap?.drainingActiveCount) || 0);
+    } catch {
+      applyDrainingCount(0);
+    } finally {
+      drainingCheckInFlight = false;
+    }
+  };
+  onDaemonSynced = () => { void syncDrainingStatus(); };
+
   context.subscriptions.push(
     activityStatus,
+    drainingStatus,
+    { dispose: () => { if (drainingPollTimer) { clearInterval(drainingPollTimer); drainingPollTimer = null; } } },
     { dispose: () => taskbarBridge.dispose() },
+    vscode.commands.registerCommand('aiChatPanel.restartDaemon', async () => {
+      if (!isDaemonModeEnabled()) {
+        void vscode.window.showInformationMessage('Clanker Controller: Background daemon mode (clankerd) is currently disabled in settings.');
+        return;
+      }
+      const snap = await Promise.resolve(listAllActiveSessions({ timeoutMs: 1500 })).catch(() => ({
+        sessions: new Map(),
+        drainingActiveCount: 0,
+        drainingDaemons: [],
+        primaryLive: false,
+      }));
+      const activeCount = snap?.sessions instanceof Map ? snap.sessions.size : 0;
+      let force = false;
+      if (activeCount > 0) {
+        const DRAIN_LABEL = 'Drain & Start New';
+        const FORCE_LABEL = 'Force Restart';
+        const choice = await vscode.window.showWarningMessage(
+          `Clanker Controller: ${activeCount} active run${activeCount === 1 ? '' : 's'} ${activeCount === 1 ? 'is' : 'are'} currently running in the background daemon. "Drain & Start New" lets them finish on the older daemon while new turns use a fresh daemon; "Force Restart" stops them immediately.`,
+          { modal: true },
+          DRAIN_LABEL,
+          FORCE_LABEL,
+        );
+        if (choice !== DRAIN_LABEL && choice !== FORCE_LABEL) return;
+        force = choice === FORCE_LABEL;
+      }
+      try {
+        const result = await restartLocalDaemon({ force, allowDevTarget: true });
+        void syncDrainingStatus();
+        if (!result?.handle) {
+          void vscode.window.showWarningMessage('Clanker Controller: No clankerd binary found; using stdio fallback.');
+          return;
+        }
+        if (result.mode === 'drained') {
+          void vscode.window.showInformationMessage(`Clanker Controller: Started a fresh background daemon (pid ${result.handle.pid}); ${result.activeSessions} existing run${result.activeSessions === 1 ? '' : 's'} will finish on the older daemon.`);
+        } else {
+          void vscode.window.showInformationMessage(`Clanker Controller: Background daemon restarted (pid ${result.handle.pid}).`);
+        }
+      } catch (error) {
+        void vscode.window.showErrorMessage(`Clanker Controller: Could not restart background daemon (${error?.message || error}).`);
+      }
+    }),
     vscode.commands.registerCommand('aiChatPanel.openGithubStage', async () => {
       const host = chatWindowManager?.activeHost?.();
       const repoRoot = host?.run?.deps?.workspaceDir || workspaceDir || '';
@@ -14991,7 +15271,7 @@ function activate(context: import('vscode').ExtensionContext) {
   context.subscriptions.push(
     { dispose: () => { void voiceCapture.dispose(); } },
     { dispose: () => voiceHotkey.stop() },
-    { dispose: () => { shutdownSharedCore(); void stopLocalDaemon(); } },
+    { dispose: () => { void disconnectLocalDaemon(); shutdownSharedCore(); } },
     vscode.workspace.onDidChangeConfiguration((event) => {
       if (event.affectsConfiguration('aiChatPanel.experimentalClankerd') || event.affectsConfiguration('aiChatPanel.experimentalRustCore')) syncLocalDaemon();
       if (event.affectsConfiguration('aiChatPanel.voiceHotkey')) voiceHotkey.start(voiceConfig().get('voiceHotkey', ''));
@@ -15527,7 +15807,38 @@ function activate(context: import('vscode').ExtensionContext) {
   context.subscriptions.push({ dispose: () => sessionManager.dispose() }, { dispose: disposeChatManager }, { dispose: () => watchdog.stop() }, { dispose: () => { void telegram?.stop(); } }, tunnel, tunnelStatus);
   // Bring VS Code's Explorer into sync with all folder-backed Clanker projects once activation finishes.
   workspaceSync.syncToWorkspace();
-  chatWindowManager.recoverCrashedChats();
+  if (isDaemonModeEnabled()) {
+    const bootProbe = (async () => {
+      const capMs = 1500;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      try {
+        await Promise.race([
+          daemonStartPromise.catch(() => null),
+          new Promise<void>((resolve) => {
+            timer = setTimeout(resolve, capMs);
+            timer.unref?.();
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+      const snap = await Promise.resolve(listAllActiveSessions({ timeoutMs: 1200 })).catch(() => ({
+        sessions: new Map(),
+        drainingActiveCount: 0,
+        drainingDaemons: [],
+        primaryLive: false,
+      }));
+      applyDrainingCount(Number(snap?.drainingActiveCount) || 0);
+      return snap;
+    })();
+    chatWindowManager.daemonDiscoveryPromise = bootProbe;
+    void bootProbe.then((snap) => {
+      if (chatManagerDisposed) return;
+      chatWindowManager.recoverCrashedChats(snap?.sessions instanceof Map ? snap.sessions : new Map());
+    });
+  } else {
+    chatWindowManager.recoverCrashedChats();
+  }
 }
 
 /**
@@ -15577,10 +15888,12 @@ function installLog(context: import('vscode').ExtensionContext, manager: () => C
 
 function deactivate() {
   stopOwnHub();
+  const storageDone = Promise.resolve(stopChatStorage?.());
+  const detachDone = Promise.resolve(disconnectLocalDaemon());
   shutdownSharedCore();
   return Promise.allSettled([
-    Promise.resolve(stopLocalDaemon()),
-    Promise.resolve(stopChatStorage?.()),
+    detachDone,
+    storageDone,
   ]);
 }
 

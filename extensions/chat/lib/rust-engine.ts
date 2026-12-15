@@ -73,6 +73,8 @@ interface CoreClientLike {
   ): Promise<unknown> | null;
   updateTrackedPids(chatId: string, pids: unknown[]): void;
   connect?(): Promise<unknown>;
+  attachSession?(chatId: string, opts?: { replay?: boolean }): Promise<unknown>;
+  detachSession?(chatId: string): Promise<unknown>;
   shutdownNow?(): void;
   shutdownGraceful?(): void;
 }
@@ -217,12 +219,14 @@ interface StartTurnOptions {
   compact?: boolean;
   autoCompact?: boolean;
   billing?: Record<string, unknown> | null;
+  sessionDir?: string | null;
   [key: string]: unknown;
 }
 
 interface RustStreamEngineOptions {
   cwd?: string;
   attachmentsDir?: string | null;
+  sessionDir?: string | null;
   chatId?: string | null;
   models?: Record<string, string | undefined>;
   interactive?: boolean;
@@ -291,28 +295,46 @@ const { prepareCliEnv } = require('./cli-env.js') as {
 const {
   NdjsonByteFramer,
   ClankerdClient,
+  DEFAULT_SHARED_IDLE_TIMEOUT_MS,
+  hashFileSha256,
+  prepareDaemonLaunchBinary,
   resolveDaemonConfig,
   isClankerdEnabled,
   resolveDaemonBinary,
   verifyDaemonHandshake,
   verifyDaemonHandshakeAsync,
+  ensureSharedDaemon,
   ensureLocalDaemon,
   getLocalDaemon,
+  disconnectLocalDaemon,
   stopLocalDaemon,
+  restartLocalDaemon,
+  listAllActiveSessions,
+  readDrainingDaemons,
+  pruneDrainingDaemons,
   getSharedDaemonClient,
   shutdownSharedDaemons,
   connectWithFallback,
 } = require('./clankerd-client.ts') as {
   NdjsonByteFramer: new (maxBytes: number) => NdjsonByteFramerLike;
   ClankerdClient: unknown;
+  DEFAULT_SHARED_IDLE_TIMEOUT_MS: number;
+  hashFileSha256: (filePath: string) => string;
+  prepareDaemonLaunchBinary: (...args: unknown[]) => string;
   resolveDaemonConfig: (options: Record<string, unknown>) => DaemonConfig;
   isClankerdEnabled: (...args: unknown[]) => boolean;
   resolveDaemonBinary: (opts?: { daemonBinaryPath?: string | null; allowDevTarget?: boolean }) => string | null;
   verifyDaemonHandshake: unknown;
   verifyDaemonHandshakeAsync: unknown;
+  ensureSharedDaemon: unknown;
   ensureLocalDaemon: unknown;
   getLocalDaemon: () => { endpoint?: string; token?: string } | null | undefined;
+  disconnectLocalDaemon: () => Promise<void>;
   stopLocalDaemon: unknown;
+  restartLocalDaemon: unknown;
+  listAllActiveSessions: unknown;
+  readDrainingDaemons: unknown;
+  pruneDrainingDaemons: unknown;
   getSharedDaemonClient: (cfg: Record<string, unknown>, opts?: { isolated?: boolean }) => CoreClientLike;
   shutdownSharedDaemons: () => void;
   connectWithFallback: (opts: Record<string, unknown>) => Promise<{
@@ -994,6 +1016,7 @@ class RustStreamEngine extends EventEmitter {
   cwd: string;
   workspaceRoots: string[] | null;
   attachmentsDir: string | null;
+  sessionDir: string | null;
   knowledgeDirs: string[];
   models: Record<string, string | undefined>;
   interactive: boolean;
@@ -1050,6 +1073,7 @@ class RustStreamEngine extends EventEmitter {
   _pendingApprovals: Set<string>;
   _pendingQuestions: Set<string>;
   _runningSubagents: Set<string>;
+  _attachingLiveBuffer: Array<{ event: Record<string, any>; turnId: string | null }> | null;
   _crashedFallbackToNode: boolean;
   _disposed: boolean;
 
@@ -1058,6 +1082,7 @@ class RustStreamEngine extends EventEmitter {
     const {
       cwd,
       attachmentsDir = null,
+      sessionDir = null,
       chatId = null,
       models = {},
       interactive = false,
@@ -1090,6 +1115,7 @@ class RustStreamEngine extends EventEmitter {
     this.cwd = cwd || process.cwd();
     this.workspaceRoots = Array.isArray(workspaceRoots) && workspaceRoots.length > 0 ? [...workspaceRoots] : null;
     this.attachmentsDir = attachmentsDir || null;
+    this.sessionDir = sessionDir || null;
     this.knowledgeDirs = [];
     this.models = models;
     this.interactive = Boolean(interactive);
@@ -1152,6 +1178,7 @@ class RustStreamEngine extends EventEmitter {
     this._pendingApprovals = new Set();
     this._pendingQuestions = new Set();
     this._runningSubagents = new Set();
+    this._attachingLiveBuffer = null;
     this._crashedFallbackToNode = false;
     this._disposed = false;
 
@@ -1716,11 +1743,15 @@ class RustStreamEngine extends EventEmitter {
     }
 
     const turnId = `turn-${++this._turnSeq}`;
+    const effectiveSessionDir = (typeof opts.sessionDir === 'string' && opts.sessionDir)
+      ? opts.sessionDir
+      : this.sessionDir;
     const command: Record<string, unknown> & { agent: string } = {
       type: 'start_turn',
       agent,
       prompt: String(prompt ?? ''),
       cwd: this.cwd,
+      ...(effectiveSessionDir ? { sessionDir: effectiveSessionDir } : {}),
       ...(attachments?.length ? { attachments: [...attachments] } : {}),
       ...(this.attachmentsDir ? { attachmentsDir: this.attachmentsDir } : {}),
       ...(this.knowledgeDirs?.length ? { knowledgeDirs: [...this.knowledgeDirs] } : {}),
@@ -1933,11 +1964,244 @@ class RustStreamEngine extends EventEmitter {
     return this._nodeEngine.disableRemote();
   }
 
-  dispose(): void {
+  /** Returns true when this engine is streaming an active turn on a shared `clankerd` that survives window reload/close. */
+  isSurvivingInDaemon(): boolean {
+    return Boolean(
+      this._transport === 'daemon'
+      && this._activeTurn
+      && !this._daemonConfig.ownsDaemon
+      && this._client
+      && !this._client.dead,
+    );
+  }
+
+  /**
+   * Reattaches this engine to an existing turn running on a primary or draining `clankerd` daemon.
+   * Connects to the owning daemon, calls `clankerd/attach_session`, emits `reattached` (plus a synthetic
+   * snapshot delta when needed), replays buffered events and pending approvals, and streams live events.
+   */
+  async attachToExistingTurn({
+    chatId = this.chatId,
+    daemonEndpoint = null,
+    daemonToken = null,
+    replay = true,
+  }: {
+    chatId?: string;
+    daemonEndpoint?: string | null;
+    daemonToken?: string | null;
+    replay?: boolean;
+  } = {}): Promise<{
+    attached: boolean;
+    active: boolean;
+    chatId: string;
+    turnId: string | null;
+    agent: string | null;
+    model: string | null;
+    snapshot: unknown;
+    replayedCount: number;
+    pendingApprovalCount: number;
+  }> {
+    const targetChatId = chatId || this.chatId;
+    const fallbackTarget = this._resolveActiveDaemonTarget();
+    const endpoint = daemonEndpoint || fallbackTarget?.endpoint || null;
+    const token = daemonToken ?? fallbackTarget?.token ?? '';
+    if (!endpoint) {
+      return {
+        attached: false,
+        active: false,
+        chatId: targetChatId,
+        turnId: null,
+        agent: null,
+        model: null,
+        snapshot: null,
+        replayedCount: 0,
+        pendingApprovalCount: 0,
+      };
+    }
+
+    const client = getSharedDaemonClient({
+      endpoint,
+      token,
+      connectTimeoutMs: this._daemonConfig.connectTimeoutMs,
+      authTimeoutMs: this._daemonConfig.authTimeoutMs,
+      ownsDaemon: false,
+      handshake: this._daemonConfig.handshake,
+      killPidTree: this._daemonConfig.killPidTree || killPidTree,
+    }, { isolated: this.isolatedSidecar });
+
+    if (typeof client.connect === 'function') {
+      await client.connect();
+    }
+    if (typeof client.attachSession !== 'function') {
+      return {
+        attached: false,
+        active: false,
+        chatId: targetChatId,
+        turnId: null,
+        agent: null,
+        model: null,
+        snapshot: null,
+        replayedCount: 0,
+        pendingApprovalCount: 0,
+      };
+    }
+
+    if (this._client && this._client !== client) {
+      this._client.unregisterEngine(this.chatId, this);
+    }
+    this.chatId = targetChatId;
+    this._client = client;
+    this._transport = 'daemon';
+    this._activeBackend = 'rust';
+    this._attachingLiveBuffer = [];
+    client.registerEngine(this.chatId, this);
+
+    let res: Record<string, any> | null = null;
+    try {
+      res = (await client.attachSession(this.chatId, { replay })) as Record<string, any> | null;
+    } catch (error) {
+      this._attachingLiveBuffer = null;
+      client.unregisterEngine(this.chatId, this);
+      if (this._client === client) this._client = null;
+      throw error;
+    }
+
+    const liveBuffer = this._attachingLiveBuffer || [];
+    this._attachingLiveBuffer = null;
+
+    if (!res || typeof res !== 'object') {
+      client.unregisterEngine(this.chatId, this);
+      if (this._client === client) this._client = null;
+      return {
+        attached: false,
+        active: false,
+        chatId: this.chatId,
+        turnId: null,
+        agent: null,
+        model: null,
+        snapshot: null,
+        replayedCount: 0,
+        pendingApprovalCount: 0,
+      };
+    }
+
+    const active = Boolean(res.active);
+    const turnId = typeof res.turnId === 'string' && res.turnId ? res.turnId : null;
+    const agent = typeof res.agent === 'string' && res.agent ? res.agent : this._activeAgent;
+    const model = typeof res.model === 'string' && res.model ? res.model : null;
+    const snapshot = res.snapshot ?? null;
+
+    const unwrapEvent = (item: unknown): { event: Record<string, any>; turnId: string | null } | null => {
+      if (!item || typeof item !== 'object') return null;
+      const rec = item as Record<string, any>;
+      if (rec.kind === 'event' && rec.event && typeof rec.event === 'object') {
+        return { event: rec.event as Record<string, any>, turnId: typeof rec.turnId === 'string' ? rec.turnId : turnId };
+      }
+      if (typeof rec.type === 'string') {
+        return { event: rec, turnId: typeof rec.turnId === 'string' ? rec.turnId : turnId };
+      }
+      return null;
+    };
+
+    const rawReplayed = Array.isArray(res.replayed)
+      ? res.replayed
+      : (Array.isArray(res.buffered) ? res.buffered : []);
+    const replayed = rawReplayed.map(unwrapEvent).filter((x): x is { event: Record<string, any>; turnId: string | null } => x !== null);
+    const rawApprovals = Array.isArray(res.pendingApprovals) ? res.pendingApprovals : [];
+    const pendingApprovals = rawApprovals.map(unwrapEvent).filter((x): x is { event: Record<string, any>; turnId: string | null } => x !== null);
+
+    this._pendingApprovals.clear();
+    this._pendingQuestions.clear();
+    this._activeAgent = agent;
+    this._currentTurnId = turnId;
+    this._activeTurn = active;
+    this._turnDispatched = active;
+
+    this.emit('event', {
+      type: 'reattached',
+      chatId: this.chatId,
+      turnId,
+      agent,
+      model,
+      active,
+      snapshot,
+      daemonEndpoint: endpoint,
+      replayedCount: replayed.length,
+      pendingApprovalCount: pendingApprovals.length,
+    });
+
+    // If a snapshot carries accumulated text that precedes (or replaces) the buffered replay ring,
+    // emit a synthetic delta for the missing prefix so downstream listeners observe the full reply.
+    const snapshotText = typeof snapshot === 'string'
+      ? snapshot
+      : (snapshot && typeof snapshot === 'object' && typeof (snapshot as { text?: unknown }).text === 'string'
+          ? (snapshot as { text: string }).text
+          : '');
+    if (snapshotText) {
+      let replayedDeltaText = '';
+      for (const item of replayed) {
+        if (item.event.type === 'delta' && typeof item.event.text === 'string') {
+          replayedDeltaText += item.event.text;
+        }
+      }
+      if (replayedDeltaText.length === 0) {
+        this._onCoreEvent({ type: 'delta', text: snapshotText, ...(agent ? { agent } : {}), reattached: true }, turnId);
+      } else if (snapshotText.length > replayedDeltaText.length && snapshotText.endsWith(replayedDeltaText)) {
+        const missingPrefix = snapshotText.slice(0, snapshotText.length - replayedDeltaText.length);
+        if (missingPrefix) {
+          this._onCoreEvent({ type: 'delta', text: missingPrefix, ...(agent ? { agent } : {}), reattached: true }, turnId);
+        }
+      }
+    }
+
+    for (const item of replayed) {
+      this._onCoreEvent(item.event, item.turnId);
+    }
+
+    for (const item of pendingApprovals) {
+      const actionId = typeof item.event.actionId === 'string' ? item.event.actionId : null;
+      if (actionId && (this._pendingApprovals.has(actionId) || this._pendingQuestions.has(actionId))) {
+        continue;
+      }
+      this._onCoreEvent(item.event, item.turnId);
+    }
+
+    for (const bufferedLive of liveBuffer) {
+      this._onCoreEvent(bufferedLive.event, bufferedLive.turnId);
+    }
+
+    return {
+      attached: true,
+      active: this._activeTurn,
+      chatId: this.chatId,
+      turnId,
+      agent,
+      model,
+      snapshot,
+      replayedCount: replayed.length,
+      pendingApprovalCount: pendingApprovals.length,
+    };
+  }
+
+  attachExistingSession(opts: Parameters<RustStreamEngine['attachToExistingTurn']>[0] = {}): ReturnType<RustStreamEngine['attachToExistingTurn']> {
+    return this.attachToExistingTurn(opts);
+  }
+
+  /**
+   * Detaches from a shared `clankerd` session cleanly during window reload/close
+   * without calling `stop_turn` or `dispose_chat` so active CLI turns keep running.
+   */
+  detach(): void {
+    this.dispose({ detach: true });
+  }
+
+  dispose({ detach = false }: { detach?: boolean } = {}): void {
     if (this._disposed) return;
+    const shouldDetach = detach || this.isSurvivingInDaemon();
     this._disposed = true;
     clearInterval(this.bridgeTimer);
     this._pendingDaemonStart = null;
+    this._attachingLiveBuffer = null;
     this._activeTurn = false;
     this._turnDispatched = false;
     this._hasIdleWarm = false;
@@ -1961,12 +2225,16 @@ class RustStreamEngine extends EventEmitter {
       const client = this._client;
       this._client = null;
       if (!client.dead) {
-        client.sendCommand(
-          this.chatId,
-          null,
-          { type: 'dispose_chat', chatId: this.chatId },
-          { expectReply: false },
-        );
+        if (shouldDetach && client.transport === 'daemon' && typeof client.detachSession === 'function') {
+          client.detachSession(this.chatId).catch(() => {});
+        } else if (!shouldDetach) {
+          client.sendCommand(
+            this.chatId,
+            null,
+            { type: 'dispose_chat', chatId: this.chatId },
+            { expectReply: false },
+          );
+        }
       }
       client.unregisterEngine(this.chatId, this);
     }
@@ -1986,6 +2254,10 @@ class RustStreamEngine extends EventEmitter {
 
   _onCoreEvent(rawEvent: Record<string, any> | null | undefined, turnId: string | null = null): void {
     if (this._disposed || !rawEvent || typeof rawEvent !== 'object') return;
+    if (this._attachingLiveBuffer) {
+      this._attachingLiveBuffer.push({ event: { ...rawEvent }, turnId });
+      return;
+    }
     const event: Record<string, any> = { ...rawEvent };
 
     // Internal sidecar metadata attached to `turn_complete` for synchronous `activeChildPids()` / `releaseIdleWarm()`.
@@ -2159,12 +2431,21 @@ module.exports = {
   locateCoreBinary,
   verifyCoreHandshake,
   verifyCoreHandshakeAsync,
+  DEFAULT_SHARED_IDLE_TIMEOUT_MS,
+  hashFileSha256,
+  prepareDaemonLaunchBinary,
   resolveDaemonBinary,
   verifyDaemonHandshake,
   verifyDaemonHandshakeAsync,
+  ensureSharedDaemon,
   ensureLocalDaemon,
   getLocalDaemon,
+  disconnectLocalDaemon,
   stopLocalDaemon,
+  restartLocalDaemon,
+  listAllActiveSessions,
+  readDrainingDaemons,
+  pruneDrainingDaemons,
   isRustCoreEnabled,
   isClankerdEnabled,
   isRealStreamEngine,

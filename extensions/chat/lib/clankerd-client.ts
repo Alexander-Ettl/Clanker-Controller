@@ -73,6 +73,7 @@ interface DaemonWelcome {
   name?: string;
   pid?: number;
   protocolVersion?: number;
+  binarySha256?: string;
   core?: Partial<DaemonHandshake> & Record<string, unknown>;
   handshake?: Partial<DaemonHandshake> & Record<string, unknown>;
   services?: Record<string, number | string>;
@@ -85,6 +86,59 @@ interface SharedDaemonState {
   pid: number | null;
   protocolVersion: number;
   startedAt: number;
+  binarySha256?: string;
+}
+
+interface DrainingDaemonEntry {
+  endpoint: string;
+  token: string;
+  pid: number | null;
+  binarySha256?: string | null;
+  drainedAt: number;
+}
+
+interface DrainDaemonResult {
+  draining: boolean;
+  activeSessions: number;
+  stateFileRemoved: boolean;
+  [key: string]: unknown;
+}
+
+interface DaemonSessionSummary {
+  chatId: string;
+  active: boolean;
+  turnId?: string | null;
+  agent?: string | null;
+  model?: string | null;
+  subscribers?: number;
+  bufferedEvents?: number;
+  pendingApprovals?: number;
+  [key: string]: unknown;
+}
+
+interface ActiveDaemonSessionInfo {
+  chatId: string;
+  daemon: {
+    endpoint: string;
+    token: string;
+    pid: number | null;
+    draining: boolean;
+    binarySha256?: string | null;
+  };
+  session: DaemonSessionSummary;
+}
+
+interface ListAllActiveSessionsResult {
+  sessions: Map<string, ActiveDaemonSessionInfo>;
+  drainingActiveCount: number;
+  drainingDaemons: DrainingDaemonEntry[];
+  primaryLive: boolean;
+}
+
+interface FileSha256CacheEntry {
+  mtimeMs: number;
+  size: number;
+  sha256: string;
 }
 
 interface DaemonHandshakeCacheEntry {
@@ -206,14 +260,36 @@ interface DaemonExitInfo {
 interface SpawnLocalDaemonOptions {
   daemonBinaryPath?: string | null;
   allowDevTarget?: boolean;
+  shared?: boolean;
+  statePath?: string | null;
+  drainingPath?: string | null;
+  platform?: NodeJS.Platform;
+  shadowDir?: string | null;
   parentPid?: number;
   idleTimeoutMs?: number;
+  connectTimeoutMs?: number;
   authTimeoutMs?: number;
   startupTimeoutMs?: number;
+  lockTimeoutMs?: number;
+  lockStaleMs?: number;
   socketPath?: string | null;
   token?: string | null;
+  expectedSha256?: string | null;
+  skipHandshakeVerify?: boolean;
   env?: NodeJS.ProcessEnv;
   onExit?: ((info: DaemonExitInfo) => void) | null;
+  spawnSharedImpl?: ((opts: {
+    binPath: string;
+    launchBinPath: string;
+    expectedSha256: string | null;
+    statePath: string;
+    idleTimeoutMs: number;
+    authTimeoutMs: number;
+    startupTimeoutMs: number;
+    socketPath: string | null;
+    token: string | null;
+    env: NodeJS.ProcessEnv;
+  }) => Promise<LocalDaemonHandle>) | null;
 }
 
 interface LocalDaemonHandle {
@@ -224,9 +300,23 @@ interface LocalDaemonHandle {
   transport: string | null;
   authMethod: string;
   binPath: string;
-  child: ChildProcess;
+  launchBinPath?: string | null;
+  binarySha256?: string | null;
+  shared?: boolean;
+  statePath?: string | null;
+  reused?: boolean;
+  drainedPrevious?: boolean;
+  recycledPrevious?: boolean;
+  child: ChildProcess | null;
   dead: boolean;
   stop: () => Promise<void>;
+}
+
+interface RestartDaemonResult {
+  mode: 'restarted' | 'drained' | 'forced' | 'unavailable';
+  activeSessions: number;
+  previousPid: number | null;
+  handle: LocalDaemonHandle | null;
 }
 
 interface StdioFallbackClientLike {
@@ -261,14 +351,124 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 3000;
 const DEFAULT_AUTH_TIMEOUT_MS = 5000;
 const DEFAULT_STARTUP_TIMEOUT_MS = 5000;
 const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
+const DEFAULT_SHARED_IDLE_TIMEOUT_MS = 15 * 60 * 1000;
+const DEFAULT_LOCK_TIMEOUT_MS = 8000;
+const DEFAULT_LOCK_STALE_MS = 15000;
+const DEFAULT_DRAINING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_PROVIDERS = Object.freeze(['claude', 'codex', 'copilot', 'gemini', 'grok'] as const);
 
 const sharedDaemonClients = new Map<string, ClankerdClient>(); // endpoint -> ClankerdClient
 const daemonHandshakeCache = new Map<string, DaemonHandshakeCacheEntry>(); // binPath -> { mtimeMs, handshake }
 const daemonHandshakeInFlight = new Map<string, Promise<DaemonHandshake>>(); // binPath -> Promise<handshake>
+const fileSha256Cache = new Map<string, FileSha256CacheEntry>(); // resolvedPath -> { mtimeMs, size, sha256 }
 let hostDaemonHandle: LocalDaemonHandle | null = null;
 let hostDaemonPromise: Promise<LocalDaemonHandle | null> | null = null;
 let hostDaemonExitHooked = false;
+
+function isPidAlive(pid: number): boolean {
+  if (!Number.isInteger(pid) || pid <= 1) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return errorCode(error) === 'EPERM';
+  }
+}
+
+function sleepMs(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    const t = setTimeout(resolve, ms);
+    t.unref?.();
+  });
+}
+
+/** Computes the SHA-256 hex digest of a file on disk, cached by resolved path + mtimeMs + size. */
+function hashFileSha256(filePath: string): string {
+  const resolved = path.resolve(filePath);
+  const stat = fs.statSync(resolved);
+  const cached = fileSha256Cache.get(resolved);
+  if (cached && cached.mtimeMs === stat.mtimeMs && cached.size === stat.size) {
+    return cached.sha256;
+  }
+  const sha256 = crypto.createHash('sha256').update(fs.readFileSync(resolved)).digest('hex');
+  fileSha256Cache.set(resolved, { mtimeMs: stat.mtimeMs, size: stat.size, sha256 });
+  return sha256;
+}
+
+/**
+ * Windows Shadow-Copy Launcher: copies `binPath` to `%LOCALAPPDATA%\clanker\bin\clankerd-<sha256-12>.exe`
+ * so running `clankerd` processes never lock the extension/target binary during VSIX updates or rebuilds.
+ * Best-effort prunes older unused `clankerd-*.exe` copies (silently skipping locked EBUSY/EPERM files).
+ * On Unix platforms, returns `binPath` unchanged.
+ */
+function prepareDaemonLaunchBinary(
+  binPath: string,
+  {
+    platform = process.platform,
+    env = process.env,
+    shadowDir = null,
+    hashFn = null,
+  }: {
+    platform?: NodeJS.Platform;
+    env?: NodeJS.ProcessEnv;
+    shadowDir?: string | null;
+    hashFn?: ((filePath: string) => string) | null;
+  } = {},
+): string {
+  if (platform !== 'win32') return binPath;
+
+  const sha256 = (hashFn || hashFileSha256)(binPath);
+  const sha12 = sha256.slice(0, 12);
+  const targetDir = shadowDir
+    || (env.LOCALAPPDATA
+      ? path.join(env.LOCALAPPDATA, 'clanker', 'bin')
+      : path.join(env.USERPROFILE || os.homedir(), '.clanker', 'bin'));
+  fs.mkdirSync(targetDir, { recursive: true });
+
+  const targetName = `clankerd-${sha12}.exe`;
+  const shadowPath = path.join(targetDir, targetName);
+  const srcStat = fs.statSync(binPath);
+
+  let alreadyPresent = false;
+  try {
+    const dstStat = fs.statSync(shadowPath);
+    if (dstStat.isFile() && dstStat.size === srcStat.size) {
+      alreadyPresent = true;
+    }
+  } catch { /* not present yet */ }
+
+  if (!alreadyPresent) {
+    const tmpPath = path.join(targetDir, `${targetName}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`);
+    try {
+      fs.copyFileSync(binPath, tmpPath);
+      try {
+        fs.renameSync(tmpPath, shadowPath);
+      } catch (renameErr) {
+        // Another window may have finished writing the exact same content-addressed copy concurrently.
+        let existsNow = false;
+        try { existsNow = fs.statSync(shadowPath).isFile(); } catch { /* ignore */ }
+        if (!existsNow) throw renameErr;
+      }
+    } finally {
+      try {
+        if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
+      } catch { /* ignore */ }
+    }
+  }
+
+  // Best-effort prune older unused shadow binaries; silently skip locked (EBUSY/EPERM) files.
+  try {
+    for (const entry of fs.readdirSync(targetDir)) {
+      if (entry === targetName) continue;
+      if (!/^clankerd-[0-9a-fA-F]{6,64}\.exe$/i.test(entry)) continue;
+      try {
+        fs.unlinkSync(path.join(targetDir, entry));
+      } catch { /* EBUSY / EPERM / EACCES / ENOENT: skip locked or gone files */ }
+    }
+  } catch { /* best effort */ }
+
+  return shadowPath;
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -410,10 +610,134 @@ function readSharedDaemonState(statePath: string = defaultSharedStatePath()): Sh
       pid: Number.isInteger(raw.pid) ? (raw.pid as number) : null,
       protocolVersion: Number.isInteger(raw.protocolVersion) ? (raw.protocolVersion as number) : PROTOCOL_VERSION,
       startedAt: Number.isFinite(raw.startedAt) ? (raw.startedAt as number) : 0,
+      ...(typeof raw.binarySha256 === 'string' && raw.binarySha256 ? { binarySha256: raw.binarySha256 } : {}),
     };
   } catch {
     return null;
   }
+}
+
+function drainingStatePath({
+  platform = process.platform,
+  env = process.env,
+  statePath = null,
+}: {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+  statePath?: string | null;
+} = {}): string {
+  const baseState = statePath || defaultSharedStatePath({ platform, env });
+  return path.join(path.dirname(baseState), 'clankerd-draining.json');
+}
+
+function writeJsonAtomic(filePath: string, data: unknown): void {
+  const dir = path.dirname(filePath);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, filePath);
+  } finally {
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch { /* ignore */ }
+  }
+}
+
+function readDrainingDaemons(filePath: string = drainingStatePath()): DrainingDaemonEntry[] {
+  if (!filePath) return [];
+  try {
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8')) as unknown;
+    const rawList = Array.isArray(parsed)
+      ? parsed
+      : (parsed && typeof parsed === 'object' && Array.isArray((parsed as { daemons?: unknown }).daemons)
+          ? (parsed as { daemons: unknown[] }).daemons
+          : []);
+    const out: DrainingDaemonEntry[] = [];
+    for (const item of rawList) {
+      if (!item || typeof item !== 'object') continue;
+      const rec = item as Record<string, unknown>;
+      if (typeof rec.endpoint !== 'string' || !rec.endpoint || typeof rec.token !== 'string' || !rec.token) continue;
+      out.push({
+        endpoint: rec.endpoint,
+        token: rec.token,
+        pid: Number.isInteger(rec.pid) ? (rec.pid as number) : null,
+        binarySha256: typeof rec.binarySha256 === 'string' && rec.binarySha256 ? rec.binarySha256 : null,
+        drainedAt: Number.isFinite(rec.drainedAt) ? (rec.drainedAt as number) : 0,
+      });
+    }
+    return out;
+  } catch {
+    return [];
+  }
+}
+
+function writeDrainingDaemons(entries: DrainingDaemonEntry[], filePath: string = drainingStatePath()): void {
+  if (!filePath) return;
+  if (entries.length === 0) {
+    try {
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+    } catch { /* ignore */ }
+    return;
+  }
+  writeJsonAtomic(filePath, entries);
+}
+
+function recordDrainingDaemon(
+  entry: Partial<DrainingDaemonEntry> & { endpoint: string; token: string },
+  filePath: string = drainingStatePath(),
+): DrainingDaemonEntry[] {
+  const existing = readDrainingDaemons(filePath).filter((item) => item.endpoint !== entry.endpoint);
+  const normalized: DrainingDaemonEntry = {
+    endpoint: entry.endpoint,
+    token: entry.token,
+    pid: Number.isInteger(entry.pid) ? (entry.pid as number) : null,
+    binarySha256: typeof entry.binarySha256 === 'string' && entry.binarySha256 ? entry.binarySha256 : null,
+    drainedAt: Number.isFinite(entry.drainedAt) ? (entry.drainedAt as number) : Date.now(),
+  };
+  const next = [...existing, normalized];
+  writeDrainingDaemons(next, filePath);
+  return next;
+}
+
+function removeDrainingDaemon(endpoint: string, filePath: string = drainingStatePath()): DrainingDaemonEntry[] {
+  const existing = readDrainingDaemons(filePath);
+  const next = existing.filter((item) => item.endpoint !== endpoint);
+  if (next.length !== existing.length) {
+    writeDrainingDaemons(next, filePath);
+  }
+  return next;
+}
+
+function pruneDrainingDaemons({
+  filePath = drainingStatePath(),
+  maxAgeMs = DEFAULT_DRAINING_MAX_AGE_MS,
+  now = Date.now(),
+  isPidAliveFn = isPidAlive,
+}: {
+  filePath?: string;
+  maxAgeMs?: number;
+  now?: number;
+  isPidAliveFn?: (pid: number) => boolean;
+} = {}): { kept: DrainingDaemonEntry[]; removed: DrainingDaemonEntry[] } {
+  const existing = readDrainingDaemons(filePath);
+  if (existing.length === 0) return { kept: [], removed: [] };
+  const kept: DrainingDaemonEntry[] = [];
+  const removed: DrainingDaemonEntry[] = [];
+  for (const entry of existing) {
+    const pidDead = entry.pid !== null && entry.pid > 1 && !isPidAliveFn(entry.pid);
+    const expired = entry.drainedAt > 0 && maxAgeMs > 0 && (now - entry.drainedAt) > maxAgeMs;
+    const missingUnixSocket = !isWindowsPipe(entry.endpoint)
+      && path.isAbsolute(entry.endpoint)
+      && !fs.existsSync(entry.endpoint);
+    if (pidDead || expired || missingUnixSocket) {
+      removed.push(entry);
+    } else {
+      kept.push(entry);
+    }
+  }
+  if (removed.length > 0) {
+    writeDrainingDaemons(kept, filePath);
+  }
+  return { kept, removed };
 }
 
 /**
@@ -871,6 +1195,16 @@ class ClankerdClient extends EventEmitter {
 
   detachSession(chatId: string): Promise<unknown> {
     return this.sendRpc('clankerd/detach_session', { chatId });
+  }
+
+  async drain(): Promise<DrainDaemonResult> {
+    const raw = (await this.sendRpc('clankerd/drain', {})) as Record<string, unknown> | null;
+    return {
+      ...(raw && typeof raw === 'object' ? raw : {}),
+      draining: Boolean(raw?.draining ?? true),
+      activeSessions: Number.isFinite(raw?.activeSessions) ? Number(raw!.activeSessions) : 0,
+      stateFileRemoved: Boolean(raw?.stateFileRemoved),
+    };
   }
 
   /** Returns true when the connected `clankerd` advertised `services.<name> >= minVersion` in its welcome payload. */
@@ -1671,6 +2005,529 @@ async function spawnLocalDaemon({
   });
 }
 
+/** Acquires an exclusive lockfile beside `statePath` with stale-PID and age cleanup. */
+async function acquireSharedLock(
+  lockPath: string,
+  {
+    timeoutMs = DEFAULT_LOCK_TIMEOUT_MS,
+    staleMs = DEFAULT_LOCK_STALE_MS,
+  }: {
+    timeoutMs?: number;
+    staleMs?: number;
+  } = {},
+): Promise<() => void> {
+  const dir = path.dirname(lockPath);
+  fs.mkdirSync(dir, { recursive: true });
+  const deadline = Date.now() + Math.max(100, timeoutMs);
+  const ownerToken = `${process.pid}-${crypto.randomBytes(6).toString('hex')}`;
+
+  while (true) {
+    try {
+      const fd = fs.openSync(lockPath, 'wx', 0o600);
+      try {
+        fs.writeFileSync(fd, JSON.stringify({ pid: process.pid, acquiredAt: Date.now(), token: ownerToken }), 'utf8');
+      } finally {
+        fs.closeSync(fd);
+      }
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        try {
+          const raw = JSON.parse(fs.readFileSync(lockPath, 'utf8')) as { token?: unknown };
+          if (raw?.token === ownerToken) {
+            fs.unlinkSync(lockPath);
+          }
+        } catch {
+          // Best-effort cleanup if unreadable or already gone.
+          try { fs.unlinkSync(lockPath); } catch { /* ignore */ }
+        }
+      };
+    } catch (error) {
+      if (errorCode(error) !== 'EEXIST') throw error;
+
+      let stale = false;
+      try {
+        const stat = fs.statSync(lockPath);
+        let meta: { pid?: unknown; acquiredAt?: unknown } | null = null;
+        try {
+          meta = JSON.parse(fs.readFileSync(lockPath, 'utf8')) as { pid?: unknown; acquiredAt?: unknown };
+        } catch {
+          meta = null;
+        }
+        const lockPid = Number.isInteger(meta?.pid) ? (meta!.pid as number) : null;
+        const lockAt = Number.isFinite(meta?.acquiredAt) ? (meta!.acquiredAt as number) : stat.mtimeMs;
+        if (lockPid !== null && lockPid > 1 && !isPidAlive(lockPid)) {
+          stale = true;
+        } else if (Date.now() - lockAt > staleMs) {
+          stale = true;
+        }
+      } catch (statErr) {
+        if (errorCode(statErr) === 'ENOENT') continue;
+      }
+
+      if (stale) {
+        try { fs.unlinkSync(lockPath); } catch { /* raced with another cleaner */ }
+        continue;
+      }
+
+      if (Date.now() >= deadline) {
+        throw makeClientError(`Timed out acquiring clankerd shared lock (${lockPath})`, 'DAEMON_LOCK_TIMEOUT');
+      }
+      await sleepMs(40);
+    }
+  }
+}
+
+async function waitForDaemonExit(
+  {
+    pid = null,
+    client = null,
+    timeoutMs = 2000,
+  }: {
+    pid?: number | null;
+    client?: ClankerdClient | null;
+    timeoutMs?: number;
+  } = {},
+): Promise<boolean> {
+  const deadline = Date.now() + Math.max(50, timeoutMs);
+  while (Date.now() < deadline) {
+    const socketClosed = !client || !client.socket || client.socket.destroyed || client.state === 'closed';
+    const pidGone = !pid || pid <= 1 || !isPidAlive(pid);
+    if (socketClosed && pidGone) return true;
+    await sleepMs(40);
+  }
+  const socketClosed = !client || !client.socket || client.socket.destroyed || client.state === 'closed';
+  const pidGone = !pid || pid <= 1 || !isPidAlive(pid);
+  return socketClosed && pidGone;
+}
+
+function removeStateFileIfMatching(statePath: string, expectedEndpoint: string): void {
+  const current = readSharedDaemonState(statePath);
+  if (current && current.endpoint === expectedEndpoint) {
+    try { fs.unlinkSync(statePath); } catch { /* ignore */ }
+  }
+}
+
+async function sendShutdownToEndpoint(
+  endpoint: string,
+  token: string,
+  {
+    pid = null,
+    reason = 'restart',
+    timeoutMs = 2000,
+  }: {
+    pid?: number | null;
+    reason?: string;
+    timeoutMs?: number;
+  } = {},
+): Promise<void> {
+  const client = new ClankerdClient({
+    endpoint,
+    token,
+    connectTimeoutMs: Math.min(timeoutMs, 1500),
+    authTimeoutMs: Math.min(timeoutMs, 1500),
+    ownsDaemon: false,
+  });
+  try {
+    await client.connect();
+    const targetPid = client.pid ?? pid;
+    client.sendCommand(null, null, { type: 'shutdown', reason }, { expectReply: false });
+    client.shutdownGraceful({ shutdownDaemon: false });
+    await waitForDaemonExit({ pid: targetPid, client, timeoutMs });
+  } catch {
+    client.shutdownNow({ shutdownDaemon: false });
+  }
+}
+
+function createSharedDaemonHandle({
+  endpoint,
+  token,
+  pid,
+  version = null,
+  transport = null,
+  authMethod = AUTH_METHOD,
+  binPath,
+  launchBinPath = null,
+  binarySha256 = null,
+  statePath = null,
+  reused = false,
+  drainedPrevious = false,
+  recycledPrevious = false,
+}: {
+  endpoint: string;
+  token: string;
+  pid: number | null;
+  version?: string | null;
+  transport?: string | null;
+  authMethod?: string;
+  binPath: string;
+  launchBinPath?: string | null;
+  binarySha256?: string | null;
+  statePath?: string | null;
+  reused?: boolean;
+  drainedPrevious?: boolean;
+  recycledPrevious?: boolean;
+}): LocalDaemonHandle {
+  const handle: LocalDaemonHandle = {
+    endpoint,
+    token,
+    pid,
+    version,
+    transport: transport || (isWindowsPipe(endpoint) ? 'pipe' : 'unix'),
+    authMethod,
+    binPath,
+    launchBinPath: launchBinPath || binPath,
+    binarySha256,
+    shared: true,
+    statePath,
+    reused,
+    drainedPrevious,
+    recycledPrevious,
+    child: null,
+    dead: false,
+    async stop(): Promise<void> {
+      if (handle.dead || !handle.endpoint) {
+        handle.dead = true;
+        return;
+      }
+      await sendShutdownToEndpoint(handle.endpoint, handle.token, {
+        pid: handle.pid,
+        reason: 'stop_local_daemon',
+        timeoutMs: 2000,
+      });
+      handle.dead = true;
+    },
+  };
+  return handle;
+}
+
+/**
+ * Spawns a detached shared `clankerd --shared --idle-timeout-ms <ms> --state-file <path>` process.
+ * Reads the initial JSON ready line, then destroys stdio streams and calls `child.unref()` so
+ * closing/reloading the editor host NEVER kills `clankerd` or its active CLI children.
+ */
+async function spawnSharedDaemon({
+  binPath,
+  launchBinPath,
+  expectedSha256 = null,
+  statePath,
+  idleTimeoutMs = DEFAULT_SHARED_IDLE_TIMEOUT_MS,
+  authTimeoutMs = DEFAULT_AUTH_TIMEOUT_MS,
+  startupTimeoutMs = DEFAULT_STARTUP_TIMEOUT_MS,
+  socketPath = null,
+  token = null,
+  skipHandshakeVerify = false,
+  env = process.env,
+}: {
+  binPath: string;
+  launchBinPath: string;
+  expectedSha256?: string | null;
+  statePath: string;
+  idleTimeoutMs?: number;
+  authTimeoutMs?: number;
+  startupTimeoutMs?: number;
+  socketPath?: string | null;
+  token?: string | null;
+  skipHandshakeVerify?: boolean;
+  env?: NodeJS.ProcessEnv;
+}): Promise<LocalDaemonHandle> {
+  if (!skipHandshakeVerify) {
+    await verifyDaemonHandshakeAsync(launchBinPath);
+  }
+
+  const resolvedToken = (typeof token === 'string' && token.trim().length >= 32)
+    ? token.trim()
+    : crypto.randomBytes(32).toString('hex');
+
+  fs.mkdirSync(path.dirname(statePath), { recursive: true });
+
+  const args: string[] = ['--shared', '--state-file', statePath];
+  if (socketPath) args.push('--socket', socketPath);
+  if (Number.isInteger(idleTimeoutMs) && idleTimeoutMs >= 0) args.push('--idle-timeout-ms', String(idleTimeoutMs));
+  if (Number.isInteger(authTimeoutMs) && authTimeoutMs > 0) args.push('--auth-timeout-ms', String(authTimeoutMs));
+
+  const spec = resolveDaemonSpawn(launchBinPath, args);
+  const childEnv: NodeJS.ProcessEnv = { ...env, CLANKERD_TOKEN: resolvedToken };
+
+  return new Promise<LocalDaemonHandle>((resolve, reject) => {
+    let settled = false;
+    let stderrTail = '';
+    let child: ChildProcess;
+    try {
+      child = spawn(spec.command, spec.args, {
+        env: childEnv,
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: true,
+        windowsHide: true,
+        shell: spec.shell,
+      });
+    } catch (error) {
+      reject(makeClientError(`Failed to spawn shared clankerd (${launchBinPath}): ${errorMessage(error)}`, 'DAEMON_SPAWN_ERROR', error));
+      return;
+    }
+
+    const framer = new NdjsonByteFramer(MAX_FRAME_BYTES);
+
+    const detachChild = (): void => {
+      try { child.stdout?.removeAllListeners(); } catch { /* ignore */ }
+      try { child.stderr?.removeAllListeners(); } catch { /* ignore */ }
+      try { child.stdout?.destroy(); } catch { /* ignore */ }
+      try { child.stderr?.destroy(); } catch { /* ignore */ }
+      try { child.removeAllListeners('error'); } catch { /* ignore */ }
+      try { child.removeAllListeners('exit'); } catch { /* ignore */ }
+      try { child.unref(); } catch { /* ignore */ }
+    };
+
+    const fail = (err: Error): void => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      if (child.exitCode === null && child.signalCode === null) {
+        try { child.kill('SIGKILL'); } catch { /* gone */ }
+      }
+      detachChild();
+      reject(err);
+    };
+
+    const timer = setTimeout(() => {
+      fail(makeClientError(`Timed out waiting for shared clankerd startup line (${startupTimeoutMs}ms)`, 'DAEMON_START_TIMEOUT'));
+    }, startupTimeoutMs);
+    timer.unref?.();
+
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderrTail = (stderrTail + chunk.toString('utf8')).slice(-2000);
+    });
+
+    child.stdout?.on('data', (chunk: Buffer) => {
+      if (settled) return;
+      framer.push(chunk, (line) => {
+        if (settled) return;
+        let info: Record<string, unknown>;
+        try {
+          info = JSON.parse(line) as Record<string, unknown>;
+        } catch {
+          fail(makeClientError(`clankerd printed non-JSON startup line: ${line.slice(0, 160)}`, 'DAEMON_BAD_STARTUP'));
+          return;
+        }
+        if (info?.protocolVersion !== PROTOCOL_VERSION || typeof info?.endpoint !== 'string' || !info.endpoint) {
+          fail(makeClientError(`Invalid clankerd startup announcement: ${line.slice(0, 160)}`, 'DAEMON_BAD_STARTUP'));
+          return;
+        }
+        settled = true;
+        clearTimeout(timer);
+        const reportedSha = typeof info.binarySha256 === 'string' && info.binarySha256
+          ? info.binarySha256
+          : expectedSha256;
+        const handle = createSharedDaemonHandle({
+          endpoint: info.endpoint,
+          token: resolvedToken,
+          pid: Number.isInteger(info.pid) ? (info.pid as number) : (child.pid || null),
+          version: typeof info.version === 'string' ? info.version : null,
+          transport: typeof info.transport === 'string' ? info.transport : null,
+          authMethod: typeof info.authMethod === 'string' ? info.authMethod : AUTH_METHOD,
+          binPath,
+          launchBinPath,
+          binarySha256: reportedSha,
+          statePath,
+          reused: false,
+        });
+        detachChild();
+        resolve(handle);
+      }, (err) => {
+        fail(makeClientError(`clankerd startup framing error: ${err.message}`, 'DAEMON_BAD_STARTUP', err));
+      });
+    });
+
+    child.once('error', (error: Error) => {
+      fail(makeClientError(`clankerd process error: ${error.message}`, 'DAEMON_SPAWN_ERROR', error));
+    });
+
+    child.once('exit', (code, signal) => {
+      if (!settled) {
+        const detail = stderrTail.trim().split(/\r?\n/).pop() || `exit code ${code ?? signal}`;
+        fail(makeClientError(`clankerd exited before ready (${detail})`, 'DAEMON_EXITED_EARLY'));
+      }
+    });
+  });
+}
+
+function extractSessionsArray(listed: unknown): DaemonSessionSummary[] {
+  if (!listed || typeof listed !== 'object') return [];
+  const raw = (listed as { sessions?: unknown }).sessions;
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((item): item is DaemonSessionSummary => Boolean(item && typeof item === 'object' && typeof (item as { chatId?: unknown }).chatId === 'string'));
+}
+
+/**
+ * Connects to an existing live shared `clankerd` (or recycles/drains on binary drift and spawns a fresh detached one).
+ * Serialized across VS Code windows and desktop apps via an atomic lockfile (`clankerd-shared.lock`).
+ */
+async function ensureSharedDaemon(options: SpawnLocalDaemonOptions = {}): Promise<LocalDaemonHandle | null> {
+  const {
+    daemonBinaryPath = null,
+    allowDevTarget = false,
+    platform = process.platform,
+    env = process.env,
+    statePath: explicitStatePath = null,
+    drainingPath: explicitDrainingPath = null,
+    shadowDir = null,
+    idleTimeoutMs = DEFAULT_SHARED_IDLE_TIMEOUT_MS,
+    connectTimeoutMs = DEFAULT_CONNECT_TIMEOUT_MS,
+    authTimeoutMs = DEFAULT_AUTH_TIMEOUT_MS,
+    startupTimeoutMs = DEFAULT_STARTUP_TIMEOUT_MS,
+    lockTimeoutMs = DEFAULT_LOCK_TIMEOUT_MS,
+    lockStaleMs = DEFAULT_LOCK_STALE_MS,
+    socketPath = null,
+    token = null,
+    expectedSha256: explicitSha256 = null,
+    skipHandshakeVerify = false,
+    spawnSharedImpl = null,
+  } = options;
+
+  const binPath = resolveDaemonBinary({ daemonBinaryPath, allowDevTarget, env });
+  if (!binPath) return null;
+
+  const expectedSha256 = explicitSha256 || hashFileSha256(binPath);
+  const statePath = explicitStatePath || defaultSharedStatePath({ platform, env });
+  const drainingPath = explicitDrainingPath || drainingStatePath({ platform, env, statePath });
+  const lockPath = path.join(path.dirname(statePath), 'clankerd-shared.lock');
+
+  const releaseLock = await acquireSharedLock(lockPath, { timeoutMs: lockTimeoutMs, staleMs: lockStaleMs });
+  try {
+    let drainedPrevious = false;
+    let recycledPrevious = false;
+
+    const existingState = readSharedDaemonState(statePath);
+    if (existingState) {
+      const existingClient = sharedDaemonClients.get(existingState.endpoint);
+      const reuseExistingClient = Boolean(existingClient && !existingClient.dead && existingClient.state !== 'closed');
+      const probeClient = reuseExistingClient
+        ? existingClient!
+        : new ClankerdClient({
+            endpoint: existingState.endpoint,
+            token: existingState.token,
+            connectTimeoutMs,
+            authTimeoutMs,
+            ownsDaemon: false,
+            sharedKey: existingState.endpoint,
+          });
+
+      let connected = false;
+      try {
+        await probeClient.connect();
+        connected = true;
+      } catch {
+        connected = false;
+        if (!reuseExistingClient) {
+          probeClient.shutdownNow({ shutdownDaemon: false });
+        }
+      }
+
+      if (connected) {
+        const runningSha256 = (typeof probeClient.welcome?.binarySha256 === 'string' && probeClient.welcome.binarySha256)
+          || (typeof existingState.binarySha256 === 'string' && existingState.binarySha256)
+          || null;
+        const hashMatches = !runningSha256 || !expectedSha256 || runningSha256 === expectedSha256;
+
+        if (hashMatches) {
+          if (!sharedDaemonClients.has(existingState.endpoint)) {
+            sharedDaemonClients.set(existingState.endpoint, probeClient);
+          }
+          const reusedHandle = createSharedDaemonHandle({
+            endpoint: existingState.endpoint,
+            token: existingState.token,
+            pid: probeClient.pid ?? existingState.pid ?? null,
+            version: probeClient.handshake?.version || null,
+            authMethod: AUTH_METHOD,
+            binPath,
+            binarySha256: runningSha256 || expectedSha256,
+            statePath,
+            reused: true,
+          });
+          return reusedHandle;
+        }
+
+        // Binary drift detected: check active sessions before deciding recycle vs drain.
+        let activeCount = 0;
+        try {
+          const listed = await probeClient.listSessions();
+          const sessions = extractSessionsArray(listed);
+          activeCount = sessions.filter((s) => s.active !== false).length;
+        } catch {
+          activeCount = 0;
+        }
+
+        const oldPid = probeClient.pid ?? existingState.pid ?? null;
+
+        if (activeCount === 0) {
+          // Idle old daemon -> shut down cleanly, wait up to 2s, and spawn fresh.
+          probeClient.sendCommand(null, null, { type: 'shutdown', reason: 'binary_update' }, { expectReply: false });
+          probeClient.shutdownGraceful({ shutdownDaemon: false });
+          await waitForDaemonExit({ pid: oldPid, client: probeClient, timeoutMs: 2000 });
+          removeStateFileIfMatching(statePath, existingState.endpoint);
+          recycledPrevious = true;
+        } else {
+          // Active sessions on old daemon -> drain it and launch fresh daemon side-by-side!
+          try {
+            await probeClient.drain();
+          } catch {
+            // Older daemon without clankerd/drain RPC: remove state file manually so new daemon takes over.
+          }
+          removeStateFileIfMatching(statePath, existingState.endpoint);
+          recordDrainingDaemon({
+            endpoint: existingState.endpoint,
+            token: existingState.token,
+            pid: oldPid,
+            binarySha256: runningSha256,
+            drainedAt: Date.now(),
+          }, drainingPath);
+          if (probeClient.engines.size === 0) {
+            probeClient.shutdownGraceful({ shutdownDaemon: false });
+          }
+          drainedPrevious = true;
+        }
+      } else {
+        // Stale state file: clear it so the new daemon owns it cleanly.
+        removeStateFileIfMatching(statePath, existingState.endpoint);
+      }
+    }
+
+    const launchBinPath = prepareDaemonLaunchBinary(binPath, { platform, env, shadowDir });
+    const spawned = spawnSharedImpl
+      ? await spawnSharedImpl({
+          binPath,
+          launchBinPath,
+          expectedSha256,
+          statePath,
+          idleTimeoutMs,
+          authTimeoutMs,
+          startupTimeoutMs,
+          socketPath,
+          token,
+          env,
+        })
+      : await spawnSharedDaemon({
+          binPath,
+          launchBinPath,
+          expectedSha256,
+          statePath,
+          idleTimeoutMs,
+          authTimeoutMs,
+          startupTimeoutMs,
+          socketPath,
+          token,
+          skipHandshakeVerify,
+          env,
+        });
+    spawned.drainedPrevious = drainedPrevious;
+    spawned.recycledPrevious = recycledPrevious;
+    return spawned;
+  } finally {
+    releaseLock();
+  }
+}
+
 /** Returns the active host-managed `clankerd` handle synchronously if ready, else `null`. */
 function getLocalDaemon(): LocalDaemonHandle | null {
   if (!hostDaemonHandle || hostDaemonHandle.dead || !hostDaemonHandle.endpoint) return null;
@@ -1689,18 +2546,34 @@ function getActiveServiceClient(serviceName: string | null = null, minVersion: n
   return null;
 }
 
-/** Ensures a single shared local `clankerd` daemon is running for this extension host. */
+/**
+ * Ensures a local `clankerd` daemon is running for this extension host.
+ * Defaults to detached shared mode (`shared !== false`) so active turns survive window reloads/closes.
+ * Pass `{ shared: false }` for isolated unit tests that want a supervised per-process daemon.
+ */
 function ensureLocalDaemon(options: SpawnLocalDaemonOptions = {}): Promise<LocalDaemonHandle | null> {
   const existing = getLocalDaemon();
-  if (existing) return Promise.resolve(existing);
+  if (existing && (options.shared === false ? !existing.shared : true)) {
+    return Promise.resolve(existing);
+  }
   if (hostDaemonPromise) return hostDaemonPromise;
+
+  if (options.shared !== false) {
+    hostDaemonPromise = ensureSharedDaemon(options).then((handle) => {
+      if (handle) hostDaemonHandle = handle;
+      return handle;
+    }).finally(() => {
+      hostDaemonPromise = null;
+    });
+    return hostDaemonPromise;
+  }
 
   if (!hostDaemonExitHooked) {
     hostDaemonExitHooked = true;
     process.once('exit', () => {
       const active = hostDaemonHandle;
       hostDaemonHandle = null;
-      if (active && !active.dead && active.child && active.child.exitCode === null) {
+      if (active && !active.shared && !active.dead && active.child && active.child.exitCode === null) {
         try { active.child.kill('SIGTERM'); } catch { /* ignore */ }
       }
     });
@@ -1717,7 +2590,7 @@ function ensureLocalDaemon(options: SpawnLocalDaemonOptions = {}): Promise<Local
   }).then((handle) => {
     if (handle) {
       hostDaemonHandle = handle;
-      handle.child.once('exit', () => {
+      handle.child?.once('exit', () => {
         if (hostDaemonHandle === handle) hostDaemonHandle = null;
       });
     }
@@ -1743,6 +2616,30 @@ function getDaemonGatewayBridge(daemonClient: ClankerdClient | null = null): Dae
   };
 }
 
+/**
+ * Disconnects all local `ClankerdClient` sockets and detaches registered sessions cleanly
+ * WITHOUT sending `shutdown` or killing `clankerd` (used during editor reload/close).
+ */
+async function disconnectLocalDaemon(): Promise<void> {
+  hostDaemonHandle = null;
+  const clients = [...sharedDaemonClients.values()];
+  sharedDaemonClients.clear();
+
+  for (const client of clients) {
+    if (!client || client.dead || client.state === 'closed') continue;
+    const chatIds = [...client.engines.keys()];
+    client.engines.clear();
+    if (client.isReady) {
+      for (const chatId of chatIds) {
+        try {
+          client.detachSession(chatId).catch(() => {});
+        } catch { /* ignore */ }
+      }
+    }
+    client.shutdownGraceful({ shutdownDaemon: false });
+  }
+}
+
 /** Stops the host-managed local `clankerd` daemon and disconnects shared clients. */
 async function stopLocalDaemon(): Promise<void> {
   const pending = hostDaemonPromise;
@@ -1757,6 +2654,260 @@ async function stopLocalDaemon(): Promise<void> {
   }
 }
 
+/**
+ * Manual restart command helper: shuts down an idle daemon (or drains an active one unless `force: true`)
+ * and spawns a fresh shared `clankerd` instance.
+ */
+async function restartLocalDaemon(
+  options: SpawnLocalDaemonOptions & { force?: boolean } = {},
+): Promise<RestartDaemonResult> {
+  const {
+    force = false,
+    platform = process.platform,
+    env = process.env,
+    statePath: explicitStatePath = null,
+    drainingPath: explicitDrainingPath = null,
+    connectTimeoutMs = DEFAULT_CONNECT_TIMEOUT_MS,
+    authTimeoutMs = DEFAULT_AUTH_TIMEOUT_MS,
+  } = options;
+
+  const statePath = explicitStatePath || defaultSharedStatePath({ platform, env });
+  const drainingPath = explicitDrainingPath || drainingStatePath({ platform, env, statePath });
+
+  const pending = hostDaemonPromise;
+  if (pending) await pending.catch(() => {});
+
+  const state = readSharedDaemonState(statePath);
+  const current = hostDaemonHandle && !hostDaemonHandle.dead && hostDaemonHandle.endpoint
+    ? { endpoint: hostDaemonHandle.endpoint, token: hostDaemonHandle.token, pid: hostDaemonHandle.pid, binarySha256: hostDaemonHandle.binarySha256 || null }
+    : (state ? { endpoint: state.endpoint, token: state.token, pid: state.pid, binarySha256: state.binarySha256 || null } : null);
+
+  let activeSessions = 0;
+  let previousPid: number | null = current?.pid ?? null;
+  let mode: RestartDaemonResult['mode'] = 'restarted';
+
+  await disconnectLocalDaemon();
+
+  if (force) {
+    mode = 'forced';
+    if (current) {
+      await sendShutdownToEndpoint(current.endpoint, current.token, { pid: current.pid, reason: 'force_restart', timeoutMs: 2000 });
+      removeStateFileIfMatching(statePath, current.endpoint);
+    }
+    const draining = readDrainingDaemons(drainingPath);
+    await Promise.all(draining.map((entry) =>
+      sendShutdownToEndpoint(entry.endpoint, entry.token, { pid: entry.pid, reason: 'force_restart', timeoutMs: 1500 }),
+    ));
+    writeDrainingDaemons([], drainingPath);
+  } else if (current) {
+    const probe = new ClankerdClient({
+      endpoint: current.endpoint,
+      token: current.token,
+      connectTimeoutMs: Math.min(connectTimeoutMs, 2000),
+      authTimeoutMs: Math.min(authTimeoutMs, 2000),
+      ownsDaemon: false,
+    });
+    try {
+      await probe.connect();
+      previousPid = probe.pid ?? previousPid;
+      try {
+        const listed = await probe.listSessions();
+        activeSessions = extractSessionsArray(listed).filter((s) => s.active !== false).length;
+      } catch {
+        activeSessions = 0;
+      }
+
+      if (activeSessions > 0) {
+        mode = 'drained';
+        try {
+          await probe.drain();
+        } catch { /* fallback if older daemon */ }
+        removeStateFileIfMatching(statePath, current.endpoint);
+        recordDrainingDaemon({
+          endpoint: current.endpoint,
+          token: current.token,
+          pid: previousPid,
+          binarySha256: (typeof probe.welcome?.binarySha256 === 'string' ? probe.welcome.binarySha256 : null) || current.binarySha256,
+          drainedAt: Date.now(),
+        }, drainingPath);
+        probe.shutdownGraceful({ shutdownDaemon: false });
+      } else {
+        mode = 'restarted';
+        probe.sendCommand(null, null, { type: 'shutdown', reason: 'manual_restart' }, { expectReply: false });
+        probe.shutdownGraceful({ shutdownDaemon: false });
+        await waitForDaemonExit({ pid: previousPid, client: probe, timeoutMs: 2000 });
+        removeStateFileIfMatching(statePath, current.endpoint);
+      }
+    } catch {
+      probe.shutdownNow({ shutdownDaemon: false });
+      removeStateFileIfMatching(statePath, current.endpoint);
+    }
+  }
+
+  hostDaemonHandle = null;
+  const handle = await ensureLocalDaemon({ ...options, shared: true, statePath, drainingPath });
+  if (!handle) {
+    return { mode: 'unavailable', activeSessions, previousPid, handle: null };
+  }
+  return { mode, activeSessions, previousPid, handle };
+}
+
+/**
+ * Queries active sessions across the primary shared daemon and all live draining daemons
+ * with a short bounded timeout so extension startup never hangs.
+ * Automatically prunes unreachable or empty draining daemon entries from `clankerd-draining.json`.
+ */
+async function listAllActiveSessions({
+  statePath: explicitStatePath = null,
+  drainingPath: explicitDrainingPath = null,
+  timeoutMs = 1500,
+  includeDraining = true,
+  platform = process.platform,
+  env = process.env,
+}: {
+  statePath?: string | null;
+  drainingPath?: string | null;
+  timeoutMs?: number;
+  includeDraining?: boolean;
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+} = {}): Promise<ListAllActiveSessionsResult> {
+  const statePath = explicitStatePath || defaultSharedStatePath({ platform, env });
+  const drainingPath = explicitDrainingPath || drainingStatePath({ platform, env, statePath });
+
+  const pruned = includeDraining ? pruneDrainingDaemons({ filePath: drainingPath }) : { kept: [], removed: [] };
+
+  interface Candidate {
+    endpoint: string;
+    token: string;
+    pid: number | null;
+    binarySha256: string | null;
+    draining: boolean;
+  }
+
+  const candidates: Candidate[] = [];
+  const seenEndpoints = new Set<string>();
+
+  const activeHost = getLocalDaemon();
+  const primaryState = activeHost?.endpoint
+    ? { endpoint: activeHost.endpoint, token: activeHost.token, pid: activeHost.pid, binarySha256: activeHost.binarySha256 || null }
+    : readSharedDaemonState(statePath);
+
+  if (primaryState?.endpoint && primaryState?.token) {
+    seenEndpoints.add(primaryState.endpoint);
+    candidates.push({
+      endpoint: primaryState.endpoint,
+      token: primaryState.token,
+      pid: primaryState.pid ?? null,
+      binarySha256: primaryState.binarySha256 || null,
+      draining: false,
+    });
+  }
+
+  if (includeDraining) {
+    for (const entry of pruned.kept) {
+      if (seenEndpoints.has(entry.endpoint)) continue;
+      seenEndpoints.add(entry.endpoint);
+      candidates.push({
+        endpoint: entry.endpoint,
+        token: entry.token,
+        pid: entry.pid,
+        binarySha256: entry.binarySha256 || null,
+        draining: true,
+      });
+    }
+  }
+
+  const sessions = new Map<string, ActiveDaemonSessionInfo>();
+  let drainingActiveCount = 0;
+  let primaryLive = false;
+  const liveDrainingEntries: DrainingDaemonEntry[] = [];
+
+  const probeCandidate = async (candidate: Candidate): Promise<void> => {
+    const existing = !candidate.draining ? sharedDaemonClients.get(candidate.endpoint) : undefined;
+    const reuse = Boolean(existing && existing.isReady && !existing.dead);
+    const client = reuse
+      ? existing!
+      : new ClankerdClient({
+          endpoint: candidate.endpoint,
+          token: candidate.token,
+          connectTimeoutMs: timeoutMs,
+          authTimeoutMs: timeoutMs,
+          ownsDaemon: false,
+        });
+
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    try {
+      const listed = await Promise.race([
+        (async () => {
+          if (!reuse) await client.connect();
+          return client.listSessions();
+        })(),
+        new Promise<never>((_resolve, reject) => {
+          timer = setTimeout(() => reject(makeClientError('Timed out querying clankerd sessions', 'DAEMON_LIST_TIMEOUT')), timeoutMs);
+          timer.unref?.();
+        }),
+      ]);
+
+      const pid = client.pid ?? candidate.pid;
+      const binarySha256 = (typeof client.welcome?.binarySha256 === 'string' && client.welcome.binarySha256)
+        || candidate.binarySha256;
+      const items = extractSessionsArray(listed);
+      const activeItems = items.filter((s) => s.active !== false);
+
+      if (!candidate.draining) {
+        primaryLive = true;
+      } else if (activeItems.length === 0) {
+        removeDrainingDaemon(candidate.endpoint, drainingPath);
+      } else {
+        drainingActiveCount += activeItems.length;
+        const original = pruned.kept.find((e) => e.endpoint === candidate.endpoint);
+        liveDrainingEntries.push(original || {
+          endpoint: candidate.endpoint,
+          token: candidate.token,
+          pid,
+          binarySha256,
+          drainedAt: Date.now(),
+        });
+      }
+
+      for (const session of activeItems) {
+        if (!sessions.has(session.chatId)) {
+          sessions.set(session.chatId, {
+            chatId: session.chatId,
+            daemon: {
+              endpoint: candidate.endpoint,
+              token: candidate.token,
+              pid,
+              draining: candidate.draining,
+              binarySha256,
+            },
+            session,
+          });
+        }
+      }
+    } catch {
+      if (candidate.draining) {
+        removeDrainingDaemon(candidate.endpoint, drainingPath);
+      }
+    } finally {
+      if (timer) clearTimeout(timer);
+      if (!reuse) {
+        client.shutdownNow({ shutdownDaemon: false });
+      }
+    }
+  };
+
+  await Promise.all(candidates.map(probeCandidate));
+
+  return {
+    sessions,
+    drainingActiveCount,
+    drainingDaemons: liveDrainingEntries,
+    primaryLive,
+  };
+}
+
 module.exports = {
   PROTOCOL_VERSION,
   AUTH_METHOD,
@@ -1766,23 +2917,36 @@ module.exports = {
   DEFAULT_AUTH_TIMEOUT_MS,
   DEFAULT_STARTUP_TIMEOUT_MS,
   DEFAULT_IDLE_TIMEOUT_MS,
+  DEFAULT_SHARED_IDLE_TIMEOUT_MS,
   NdjsonByteFramer,
   ClankerdClient,
   isWindowsPipe,
+  hashFileSha256,
+  prepareDaemonLaunchBinary,
   defaultClankerdEndpoint,
   defaultSharedStatePath,
   readSharedDaemonState,
+  drainingStatePath,
+  readDrainingDaemons,
+  recordDrainingDaemon,
+  removeDrainingDaemon,
+  pruneDrainingDaemons,
   resolveDaemonConfig,
   isClankerdEnabled,
   resolveDaemonBinary,
   verifyDaemonHandshake,
   verifyDaemonHandshakeAsync,
   spawnLocalDaemon,
+  spawnSharedDaemon,
+  ensureSharedDaemon,
   ensureLocalDaemon,
   getLocalDaemon,
   getActiveServiceClient,
   getDaemonGatewayBridge,
+  disconnectLocalDaemon,
   stopLocalDaemon,
+  restartLocalDaemon,
+  listAllActiveSessions,
   getSharedDaemonClient,
   shutdownSharedDaemons,
   connectWithFallback,
