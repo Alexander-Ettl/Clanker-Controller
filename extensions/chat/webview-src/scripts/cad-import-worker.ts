@@ -56,7 +56,7 @@ function importBrep(occt: ClankerOcctModule, bytes: Uint8Array, format: 'STEP' |
   for (const mesh of result.meshes) {
     const index = parts.length;
     const color = mesh.color?.map(channel => Math.round(channel * 255).toString(16).padStart(2, '0')).join('');
-    parts.push({ name: mesh.name || `Part ${index + 1}`, color: color ? `#${color}` : cadParsers.partColor(index) });
+    parts.push({ name: mesh.name || `Part ${index + 1}`, color: color ? `#${color}` : '' });
     const positions = mesh.attributes.position.array;
     const indices = mesh.index.array;
     const triCount = Math.floor(indices.length / 3);

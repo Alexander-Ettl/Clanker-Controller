@@ -627,6 +627,214 @@
     return hints;
   }
 
+  function hexToRgb255(hex) {
+    const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || '').trim());
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  // Jacobi eigenvalues (descending) of a 3x3 symmetric matrix for rigid-motion-invariant part matching.
+  function sym3Eigenvalues(a00, a11, a22, a01, a02, a12) {
+    const m = [a00, a01, a02, a01, a11, a12, a02, a12, a22];
+    for (let sweep = 0; sweep < 18; sweep++) {
+      const o01 = Math.abs(m[1]), o02 = Math.abs(m[2]), o12 = Math.abs(m[5]);
+      const maxOff = Math.max(o01, o02, o12);
+      if (maxOff <= 1e-15 * (Math.abs(m[0]) + Math.abs(m[4]) + Math.abs(m[8]) + 1e-30)) break;
+      let p = 0, q = 1;
+      if (o02 >= o01 && o02 >= o12) { p = 0; q = 2; }
+      else if (o12 >= o01 && o12 >= o02) { p = 1; q = 2; }
+      const app = m[p * 3 + p], aqq = m[q * 3 + q], apq = m[p * 3 + q];
+      if (apq === 0) continue;
+      const tau = (aqq - app) / (2 * apq);
+      const t = tau >= 0 ? 1 / (tau + Math.sqrt(1 + tau * tau)) : -1 / (-tau + Math.sqrt(1 + tau * tau));
+      const c = 1 / Math.sqrt(1 + t * t);
+      const s = t * c;
+      const r = 3 - p - q;
+      const apr = m[p * 3 + r], aqr = m[q * 3 + r];
+      m[p * 3 + p] = app - t * apq;
+      m[q * 3 + q] = aqq + t * apq;
+      m[p * 3 + q] = m[q * 3 + p] = 0;
+      m[p * 3 + r] = m[r * 3 + p] = c * apr - s * aqr;
+      m[q * 3 + r] = m[r * 3 + q] = s * apr + c * aqr;
+    }
+    const ev = [m[0], m[4], m[8]];
+    ev.sort((a, b) => b - a);
+    return ev;
+  }
+
+  // Rigid-motion- and subdivision-invariant surface signature (area, volume, max radius, principal radii of gyration).
+  function computePartGeoSignatures(partList, positions, triParts) {
+    const nParts = partList.length;
+    const need = new Uint8Array(nParts);
+    let neededCount = 0;
+    for (let i = 0; i < nParts; i++) {
+      if (!partList[i].color && partList[i].triCount > 0) { need[i] = 1; neededCount++; }
+    }
+    const sigs = new Array(nParts).fill(null);
+    if (neededCount < 2) return sigs;
+
+    const area = new Float64Array(nParts);
+    const vol = new Float64Array(nParts);
+    const cx = new Float64Array(nParts), cy = new Float64Array(nParts), cz = new Float64Array(nParts);
+    const rx = new Float64Array(nParts), ry = new Float64Array(nParts), rz = new Float64Array(nParts);
+    const hasRef = new Uint8Array(nParts);
+    const triCount = triParts.length;
+
+    for (let t = 0; t < triCount; t++) {
+      const p = triParts[t];
+      if (!need[p]) continue;
+      const o = t * 9;
+      const ax = positions[o], ay = positions[o + 1], az = positions[o + 2];
+      const bx = positions[o + 3], by = positions[o + 4], bz = positions[o + 5];
+      const cx0 = positions[o + 6], cy0 = positions[o + 7], cz0 = positions[o + 8];
+      if (!hasRef[p]) { hasRef[p] = 1; rx[p] = ax; ry[p] = ay; rz[p] = az; }
+      const e1x = bx - ax, e1y = by - ay, e1z = bz - az;
+      const e2x = cx0 - ax, e2y = cy0 - ay, e2z = cz0 - az;
+      const nx = e1y * e2z - e1z * e2y;
+      const ny = e1z * e2x - e1x * e2z;
+      const nz = e1x * e2y - e1y * e2x;
+      const triArea = 0.5 * Math.hypot(nx, ny, nz);
+      if (triArea > 0) {
+        area[p] += triArea;
+        cx[p] += triArea * ((ax + bx + cx0) / 3);
+        cy[p] += triArea * ((ay + by + cy0) / 3);
+        cz[p] += triArea * ((az + bz + cz0) / 3);
+      }
+      const dax = ax - rx[p], day = ay - ry[p], daz = az - rz[p];
+      const dbx = bx - rx[p], dby = by - ry[p], dbz = bz - rz[p];
+      const dcx = cx0 - rx[p], dcy = cy0 - ry[p], dcz = cz0 - rz[p];
+      vol[p] += (dax * (dby * dcz - dbz * dcy) + day * (dbz * dcx - dbx * dcz) + daz * (dbx * dcy - dby * dcx)) / 6;
+    }
+
+    for (let p = 0; p < nParts; p++) {
+      if (area[p] > 0) {
+        cx[p] /= area[p]; cy[p] /= area[p]; cz[p] /= area[p];
+        vol[p] = Math.abs(vol[p]);
+      }
+    }
+
+    const cXX = new Float64Array(nParts), cYY = new Float64Array(nParts), cZZ = new Float64Array(nParts);
+    const cXY = new Float64Array(nParts), cXZ = new Float64Array(nParts), cYZ = new Float64Array(nParts);
+    const rMaxSq = new Float64Array(nParts);
+
+    for (let t = 0; t < triCount; t++) {
+      const p = triParts[t];
+      if (!need[p] || area[p] <= 0) continue;
+      const o = t * 9;
+      const mx = cx[p], my = cy[p], mz = cz[p];
+      const ux = positions[o] - mx, uy = positions[o + 1] - my, uz = positions[o + 2] - mz;
+      const vx = positions[o + 3] - mx, vy = positions[o + 4] - my, vz = positions[o + 5] - mz;
+      const wx = positions[o + 6] - mx, wy = positions[o + 7] - my, wz = positions[o + 8] - mz;
+      const dMax = Math.max(ux * ux + uy * uy + uz * uz, vx * vx + vy * vy + vz * vz, wx * wx + wy * wy + wz * wz);
+      if (dMax > rMaxSq[p]) rMaxSq[p] = dMax;
+      const e1x = vx - ux, e1y = vy - uy, e1z = vz - uz;
+      const e2x = wx - ux, e2y = wy - uy, e2z = wz - uz;
+      const triArea = 0.5 * Math.hypot(e1y * e2z - e1z * e2y, e1z * e2x - e1x * e2z, e1x * e2y - e1y * e2x);
+      if (triArea <= 0) continue;
+      const k = triArea / 12;
+      const s3x = ux + vx + wx, s3y = uy + vy + wy, s3z = uz + vz + wz;
+      cXX[p] += k * (ux * ux + vx * vx + wx * wx + s3x * s3x);
+      cYY[p] += k * (uy * uy + vy * vy + wy * wy + s3y * s3y);
+      cZZ[p] += k * (uz * uz + vz * vz + wz * wz + s3z * s3z);
+      cXY[p] += k * (ux * uy + vx * vy + wx * wy + s3x * s3y);
+      cXZ[p] += k * (ux * uz + vx * vz + wx * wz + s3x * s3z);
+      cYZ[p] += k * (uy * uz + vy * vz + wy * wz + s3y * s3z);
+    }
+
+    for (let p = 0; p < nParts; p++) {
+      const a = area[p];
+      if (!need[p] || a <= 0) continue;
+      const ev = sym3Eigenvalues(cXX[p] / a, cYY[p] / a, cZZ[p] / a, cXY[p] / a, cXZ[p] / a, cYZ[p] / a);
+      sigs[p] = {
+        area: a,
+        vol: vol[p],
+        rMax: Math.sqrt(rMaxSq[p]),
+        s1: Math.sqrt(Math.max(0, ev[0])),
+        s2: Math.sqrt(Math.max(0, ev[1])),
+        s3: Math.sqrt(Math.max(0, ev[2])),
+      };
+    }
+    return sigs;
+  }
+
+  function samePartGeometry(a, b) {
+    if (!a || !b || a.area <= 0 || b.area <= 0) return false;
+    const areaMax = Math.max(a.area, b.area);
+    if (Math.abs(a.area - b.area) > 0.015 * areaMax) return false;
+    const rMax = Math.max(a.rMax, b.rMax);
+    if (rMax > 0 && Math.abs(a.rMax - b.rMax) > 0.015 * rMax) return false;
+    const volMax = Math.max(a.vol, b.vol);
+    if (volMax > 1e-5 * Math.pow(areaMax, 1.5) && Math.abs(a.vol - b.vol) > 0.025 * volMax) return false;
+    const sRef = Math.max(a.s1, b.s1, 1e-9);
+    return Math.abs(a.s1 - b.s1) <= 0.015 * sRef
+      && Math.abs(a.s2 - b.s2) <= 0.015 * sRef
+      && Math.abs(a.s3 - b.s3) <= 0.015 * sRef;
+  }
+
+  function assignIdenticalPartColors(partList, protoKeys, positions, triParts, mode) {
+    if (mode === '3d' && partList.some((p) => !p.color)) {
+      const explicitRgbs = [];
+      for (const p of partList) {
+        if (!p.color) continue;
+        const rgb = hexToRgb255(p.color);
+        if (rgb) explicitRgbs.push(rgb);
+      }
+      const isCloseToExplicit = (hex) => {
+        if (!explicitRgbs.length) return false;
+        const rgb = hexToRgb255(hex);
+        if (!rgb) return false;
+        for (const e of explicitRgbs) {
+          const dr = rgb[0] - e[0], dg = rgb[1] - e[1], db = rgb[2] - e[2];
+          if (dr * dr + dg * dg + db * db < 42 * 42) return true;
+        }
+        return false;
+      };
+      const usedPalette = new Set();
+      let clusterCount = 0;
+      const nextColor = () => {
+        const idx = clusterCount++;
+        if (explicitRgbs.length) {
+          for (let k = 0; k < PART_PALETTE.length; k++) {
+            const candidate = PART_PALETTE[(idx + k) % PART_PALETTE.length];
+            if (!usedPalette.has(candidate) && !isCloseToExplicit(candidate)) {
+              usedPalette.add(candidate);
+              return candidate;
+            }
+          }
+        }
+        const fallback = partColor(idx);
+        usedPalette.add(fallback);
+        return fallback;
+      };
+
+      const sigs = computePartGeoSignatures(partList, positions, triParts);
+      const protoColors = new Map();
+      const clusters = []; // { sig, color }
+      for (let i = 0; i < partList.length; i++) {
+        const p = partList[i];
+        if (p.color) continue;
+        const pk = protoKeys[i] || '';
+        const sig = sigs[i];
+        let matched = pk ? protoColors.get(pk) : '';
+        if (!matched && sig) {
+          for (const c of clusters) {
+            if (samePartGeometry(sig, c.sig)) { matched = c.color; break; }
+          }
+        }
+        if (!matched) {
+          matched = nextColor();
+          if (sig) clusters.push({ sig, color: matched });
+        }
+        if (pk && !protoColors.has(pk)) protoColors.set(pk, matched);
+        p.color = matched;
+      }
+    }
+    for (let i = 0; i < partList.length; i++) {
+      if (!partList[i].color) partList[i].color = partColor(i);
+    }
+  }
+
   function finalizeScene({ mode, format, unit = 'mm', parts, triList, triFacesList, triGroupsList, edges, texts, fills, points, previewImage, note, version, cadFeatures, assemblyTree, sourceProgram }: Record<string, any>) {
     const triCount = Math.floor((triList?.length || 0) / 10);
     const positions = new Float32Array(triCount * 9);
@@ -729,15 +937,17 @@
     }
 
     const nonEmptyParts = [];
+    const protoKeys = [];
     const remap = new Int32Array(parts.length).fill(-1);
     parts.forEach((p, idx) => {
       const entityCount = p.triCount + p.edgeCount + p.textCount + p.fillCount + p.pointCount;
       if (entityCount > 0 || parts.length === 1) {
         remap[idx] = nonEmptyParts.length;
+        protoKeys.push(p.protoKey || '');
         nonEmptyParts.push({
           id: p.id || `part-${nonEmptyParts.length + 1}`,
           name: p.name || `Part ${nonEmptyParts.length + 1}`,
-          color: p.color || partColor(nonEmptyParts.length),
+          color: p.color || '',
           triCount: p.triCount,
           edgeCount: p.edgeCount,
           textCount: p.textCount,
@@ -749,13 +959,15 @@
       }
     });
     if (!nonEmptyParts.length) {
+      protoKeys.push('');
       nonEmptyParts.push({ id: 'part-1', name: 'Model', color: partColor(0), triCount: 0, edgeCount: 0, textCount: 0, fillCount: 0, count: 0, bounds: finalizeBounds(sceneBounds) });
     }
     for (let i = 0; i < triCount; i++) triParts[i] = Math.max(0, remap[triParts[i]]);
-    for (const e of cleanEdges) e.part = Math.max(0, remap[e.part]);
-    for (const f of cleanFills) f.part = Math.max(0, remap[f.part]);
-    for (const pt of cleanPoints) pt.part = Math.max(0, remap[pt.part]);
-    for (const t of cleanTexts) t.part = Math.max(0, remap[t.part]);
+    assignIdenticalPartColors(nonEmptyParts, protoKeys, positions, triParts, mode);
+    for (const e of cleanEdges) { e.part = Math.max(0, remap[e.part]); if (!e.color) e.color = nonEmptyParts[e.part].color; }
+    for (const f of cleanFills) { f.part = Math.max(0, remap[f.part]); if (!f.color) f.color = nonEmptyParts[f.part].color; }
+    for (const pt of cleanPoints) { pt.part = Math.max(0, remap[pt.part]); if (!pt.color) pt.color = nonEmptyParts[pt.part].color; }
+    for (const t of cleanTexts) { t.part = Math.max(0, remap[t.part]); if (!t.color) t.color = nonEmptyParts[t.part].color; }
     if (cadFeatures?.circles) {
       for (const c of cadFeatures.circles) {
         if (c && c.part != null) c.part = Math.max(0, remap[c.part]);
@@ -1451,7 +1663,7 @@
           if (rawHeader && stlHints.length < 4) stlHints.push(rawHeader);
           const solidName = rawHeader || `Solid ${parts.length + 1}`;
           currentPart = parts.length;
-          parts.push({ id: `solid-${currentPart + 1}`, name: solidName, color: partColor(currentPart) });
+          parts.push({ id: `solid-${currentPart + 1}`, name: solidName, color: '' });
         } else if (/^vertex\s+/i.test(line)) {
           const vals = line.split(/\s+/);
           if (vals.length >= 4) {
@@ -1498,7 +1710,7 @@
       const clean = (label || '').trim() || 'Default';
       if (partByName.has(clean)) return partByName.get(clean);
       const idx = parts.length;
-      parts.push({ id: `obj-${idx + 1}`, name: clean, color: partColor(idx) });
+      parts.push({ id: `obj-${idx + 1}`, name: clean, color: '' });
       partByName.set(clean, idx);
       return idx;
     };
@@ -1717,7 +1929,7 @@
       const localNodes = [];
       if (obj.tris.length && obj.verts.length) {
         const pIdx = parts.length;
-        parts.push({ id: `3mf-${pIdx + 1}`, name: obj.name || fallbackName || `Part ${pIdx + 1}`, color: obj.color || partColor(pIdx) });
+        parts.push({ id: `3mf-${pIdx + 1}`, name: obj.name || fallbackName || `Part ${pIdx + 1}`, color: obj.color || '', protoKey: `3mf:${key}` });
         for (const [i0, i1, i2] of obj.tris) {
           const a = obj.verts[i0], b = obj.verts[i1], c = obj.verts[i2];
           if (!a || !b || !c) continue;
@@ -2005,9 +2217,9 @@
         const idx = prim.indices != null ? readAccessor(prim.indices) : null;
         const mat = prim.material != null ? json.materials?.[prim.material] : null;
         const cf = mat?.pbrMetallicRoughness?.baseColorFactor;
-        const col = Array.isArray(cf) && cf.length >= 3 ? rgbHex(cf[0] * 255, cf[1] * 255, cf[2] * 255) : partColor(parts.length);
+        const col = Array.isArray(cf) && cf.length >= 3 ? rgbHex(cf[0] * 255, cf[1] * 255, cf[2] * 255) : '';
         const pIdx = parts.length;
-        parts.push({ id: `gltf-${pIdx + 1}`, name: mesh.name || label || `Mesh ${pIdx + 1}`, color: col });
+        parts.push({ id: `gltf-${pIdx + 1}`, name: mesh.name || label || `Mesh ${pIdx + 1}`, color: col, protoKey: `gltf:${meshIdx}:${pi}` });
         // Transform each vertex once (indexed meshes reuse a vertex ~6x), then copy triangles out.
         const w = worldPositions(prim.attributes.POSITION, pos, worldMat);
         const id = idx?.data;
@@ -2114,7 +2326,7 @@
       while ((volm = volRe.exec(body))) {
         const pIdx = parts.length;
         const cMatch = /<color>([\s\S]*?)<\/color>/i.exec(volm[1]);
-        const col = cMatch ? rgbHex(numTag(cMatch[1], 'r') * 255, numTag(cMatch[1], 'g') * 255, numTag(cMatch[1], 'b') * 255) : partColor(pIdx);
+        const col = cMatch ? rgbHex(numTag(cMatch[1], 'r') * 255, numTag(cMatch[1], 'g') * 255, numTag(cMatch[1], 'b') * 255) : '';
         parts.push({ id: `amf-${pIdx + 1}`, name: `${name.replace(/\.[^.]+$/, '') || 'Volume'} ${pIdx + 1}`, color: col });
         const tRe = /<triangle>([\s\S]*?)<\/triangle>/gi;
         let tm;
@@ -2809,12 +3021,12 @@
       if (ent.type === 'MANIFOLD_SOLID_BREP') {
         const label = stepStr(ent.args[0]) || `Solid ${parts.length + 1}`;
         const pIdx = parts.length;
-        parts.push({ id: `step-${id}`, name: label, color: itemColors.get(id) || partColor(pIdx) });
+        parts.push({ id: `step-${id}`, name: label, color: itemColors.get(id) || '' });
         collectShellFaces(stepRef(ent.args[1]), pIdx);
       } else if (ent.type === 'SHELL_BASED_SURFACE_MODEL') {
         const label = stepStr(ent.args[0]) || `Surface ${parts.length + 1}`;
         const pIdx = parts.length;
-        parts.push({ id: `step-${id}`, name: label, color: itemColors.get(id) || partColor(pIdx) });
+        parts.push({ id: `step-${id}`, name: label, color: itemColors.get(id) || '' });
         for (const shId of stepRefs(ent.args[1])) collectShellFaces(shId, pIdx);
       }
     }
@@ -2823,7 +3035,7 @@
       if (ent.type === 'ADVANCED_FACE' && !seenFaces.has(id)) {
         const label = stepStr(ent.args[0]) || `Face ${parts.length + 1}`;
         const pIdx = parts.length;
-        parts.push({ id: `step-face-${id}`, name: label, color: partColor(pIdx) });
+        parts.push({ id: `step-face-${id}`, name: label, color: '' });
         addFaceToPart(id, pIdx);
       }
     }
@@ -2936,7 +3148,7 @@
       const key = entry.label || (entry.level ? `Level ${entry.level}` : name.replace(/\.[^.]+$/, '') || 'IGES');
       if (partMap.has(key)) return partMap.get(key);
       const idx = parts.length;
-      parts.push({ id: `iges-${idx + 1}`, name: key, color: partColor(idx) });
+      parts.push({ id: `iges-${idx + 1}`, name: key, color: '' });
       partMap.set(key, idx);
       return idx;
     };

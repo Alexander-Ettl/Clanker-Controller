@@ -763,3 +763,114 @@ test('extracts hierarchical assemblyTree from 3MF components and slash-delimited
   assert.equal(objScene.assemblyTree?.[0]?.children?.[0]?.name, 'Sub_Assembly');
   assert.equal(objScene.assemblyTree?.[0]?.children?.[0]?.children?.length, 2);
 });
+
+test('assigns identical colors to identical 3D parts regardless of translation, rotation, or naming while preserving explicit colors', () => {
+  const pushBox = (triList, partIdx, sx, sy, sz, transform) => {
+    const hx = sx / 2, hy = sy / 2, hz = sz / 2;
+    const raw = [
+      [-hx, -hy, -hz], [hx, -hy, -hz], [hx, hy, -hz], [-hx, hy, -hz],
+      [-hx, -hy, hz], [hx, -hy, hz], [hx, hy, hz], [-hx, hy, hz],
+    ];
+    const pts = raw.map(transform);
+    const faces = [
+      [0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7],
+      [0, 1, 5], [0, 5, 4], [2, 3, 7], [2, 7, 6],
+      [0, 4, 7], [0, 7, 3], [1, 2, 6], [1, 6, 5],
+    ];
+    for (const [a, b, c] of faces) {
+      triList.push(
+        pts[a][0], pts[a][1], pts[a][2],
+        pts[b][0], pts[b][1], pts[b][2],
+        pts[c][0], pts[c][1], pts[c][2],
+        partIdx,
+      );
+    }
+  };
+  const pushScrew = (triList, partIdx, shankLen, transform) => {
+    // Two-stage socket-head cap screw approximation (head + shank)
+    pushBox(triList, partIdx, 5.5, 5.5, 3.0, ([x, y, z]) => transform([x, y, z + shankLen / 2 + 1.5]));
+    pushBox(triList, partIdx, 3.0, 3.0, shankLen, transform);
+  };
+  const rotZ = (deg) => {
+    const r = deg * Math.PI / 180, c = Math.cos(r), s = Math.sin(r);
+    return ([x, y, z]) => [x * c - y * s, x * s + y * c, z];
+  };
+  const rotX90 = ([x, y, z]) => [x, -z, y];
+  const compose = (f, g) => (p) => f(g(p));
+  const translate = (dx, dy, dz) => ([x, y, z]) => [x + dx, y + dy, z + dz];
+
+  // 1. Assembly with explicit-colored motor & plate, 4 identical M3x10 screws (2 rotated arbitrarily), and 2 longer M3x16 screws
+  const parts = [
+    { name: 'Motor Body', color: '#55606e' },
+    { name: 'Mounting Plate', color: '#cfd5de' },
+    { name: 'Screw TL', color: '' },
+    { name: 'Screw TR', color: '' },
+    { name: 'Screw BL', color: '' },
+    { name: 'Screw BR', color: '' },
+    { name: 'Bottom Bolt A', color: '' },
+    { name: 'Bottom Bolt B', color: '' },
+  ];
+  const triList = [];
+  pushBox(triList, 0, 42, 42, 40, translate(0, 0, -25));
+  pushBox(triList, 1, 46, 46, 5, translate(0, 0, 0));
+  pushScrew(triList, 2, 10, translate(-15.5, 15.5, 5));
+  pushScrew(triList, 3, 10, compose(translate(15.5, 15.5, 5), rotZ(37)));
+  pushScrew(triList, 4, 10, compose(translate(-15.5, -15.5, 5), rotX90));
+  pushScrew(triList, 5, 10, compose(translate(15.5, -15.5, 5), compose(rotZ(123), rotX90)));
+  pushScrew(triList, 6, 16, compose(translate(-8, -26, 8), rotX90));
+  pushScrew(triList, 7, 16, compose(translate(8, -26, 8), compose(rotZ(45), rotX90)));
+
+  const scene = cad.finalizeScene({ mode: '3d', format: 'STEP', parts, triList });
+  assert.equal(scene.parts[0].color, '#55606e', 'preserves explicit motor color');
+  assert.equal(scene.parts[1].color, '#cfd5de', 'preserves explicit plate color');
+  assert.equal(scene.parts[2].color, scene.parts[3].color, 'rotated identical screw shares color');
+  assert.equal(scene.parts[2].color, scene.parts[4].color, '90-deg rotated identical screw shares color');
+  assert.equal(scene.parts[2].color, scene.parts[5].color, 'arbitrarily rotated identical screw shares color');
+  assert.equal(scene.parts[6].color, scene.parts[7].color, 'both longer M3x16 bolts share one color');
+  assert.notEqual(scene.parts[2].color, scene.parts[6].color, 'M3x10 screws and M3x16 bolts get distinct colors');
+  assert.notEqual(scene.parts[2].color, '#55606e', 'avoids clashing with explicit motor color');
+  assert.notEqual(scene.parts[2].color, '#cfd5de', 'avoids clashing with explicit plate color');
+
+  // 2. 3MF instanced components share color via protoKey even under different transforms
+  const xml3mf = `<?xml version="1.0" encoding="UTF-8"?>
+<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
+  <resources>
+    <object id="1" name="Plate"><mesh><vertices>
+      <vertex x="0" y="0" z="0"/><vertex x="40" y="0" z="0"/><vertex x="40" y="40" z="0"/><vertex x="0" y="40" z="0"/>
+      <vertex x="0" y="0" z="4"/><vertex x="40" y="0" z="4"/><vertex x="40" y="40" z="4"/><vertex x="0" y="40" z="4"/>
+    </vertices><triangles>
+      <triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="3" v3="2"/>
+      <triangle v1="4" v2="5" v3="6"/><triangle v1="4" v2="6" v3="7"/>
+      <triangle v1="0" v2="1" v3="5"/><triangle v1="0" v2="5" v3="4"/>
+      <triangle v1="2" v2="3" v3="7"/><triangle v1="2" v2="7" v3="6"/>
+      <triangle v1="0" v2="4" v3="7"/><triangle v1="0" v2="7" v3="3"/>
+      <triangle v1="1" v2="2" v3="6"/><triangle v1="1" v2="6" v3="5"/>
+    </triangles></mesh></object>
+    <object id="2" name="M3 Screw"><mesh><vertices>
+      <vertex x="0" y="0" z="0"/><vertex x="3" y="0" z="0"/><vertex x="3" y="3" z="0"/><vertex x="0" y="3" z="0"/>
+      <vertex x="0" y="0" z="10"/><vertex x="3" y="0" z="10"/><vertex x="3" y="3" z="10"/><vertex x="0" y="3" z="10"/>
+    </vertices><triangles>
+      <triangle v1="0" v2="2" v3="1"/><triangle v1="0" v2="3" v3="2"/>
+      <triangle v1="4" v2="5" v3="6"/><triangle v1="4" v2="6" v3="7"/>
+      <triangle v1="0" v2="1" v3="5"/><triangle v1="0" v2="5" v3="4"/>
+      <triangle v1="2" v2="3" v3="7"/><triangle v1="2" v2="7" v3="6"/>
+      <triangle v1="0" v2="4" v3="7"/><triangle v1="0" v2="7" v3="3"/>
+      <triangle v1="1" v2="2" v3="6"/><triangle v1="1" v2="6" v3="5"/>
+    </triangles></mesh></object>
+    <object id="3" name="Asm"><components>
+      <component objectid="1"/>
+      <component objectid="2" transform="1 0 0 0 1 0 0 0 1 5 5 4"/>
+      <component objectid="2" transform="1 0 0 0 1 0 0 0 1 32 5 4"/>
+      <component objectid="2" transform="0 -1 0 1 0 0 0 0 1 32 32 4"/>
+      <component objectid="2" transform="1 0 0 0 0 -1 0 1 0 5 32 4"/>
+    </components></object>
+  </resources>
+  <build><item objectid="3"/></build>
+</model>`;
+  const mf = cad.parseCad(xml3mf, 'fasteners.3mf');
+  assert.equal(mf.parts.length, 5);
+  assert.notEqual(mf.parts[0].color, mf.parts[1].color, 'plate and screws have distinct colors');
+  assert.equal(mf.parts[1].color, mf.parts[2].color);
+  assert.equal(mf.parts[1].color, mf.parts[3].color);
+  assert.equal(mf.parts[1].color, mf.parts[4].color);
+});
