@@ -9544,8 +9544,14 @@ body.vscode-light .media-vol-pop {
 .chat-table-peek:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 
 /* CSV / TSV compact table peek */
+.chat-media-card.is-table .chat-media-head {
+  padding: 7px 8px 7px 12px;
+}
 .chat-table-peek {
-  display: block;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
   width: 100%;
   padding: 0;
   border: 0;
@@ -9555,6 +9561,7 @@ body.vscode-light .media-vol-pop {
   overflow-x: auto;
 }
 .chat-table-mini {
+  flex: none;
   width: 100%;
   border-collapse: collapse;
   font: 400 11.5px/1.35 var(--font-text);
@@ -9563,27 +9570,39 @@ body.vscode-light .media-vol-pop {
 .chat-table-mini th,
 .chat-table-mini td {
   max-width: 160px;
-  padding: 5px 10px;
+  padding: 6px 10px;
   border-bottom: 1px solid rgb(var(--ink) / 0.06);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   text-align: left;
 }
+.chat-table-mini th:first-child,
+.chat-table-mini td:first-child {
+  padding-left: 12px;
+}
+.chat-table-mini th:last-child,
+.chat-table-mini td:last-child {
+  padding-right: 12px;
+}
 .chat-table-mini th {
   font-weight: 600;
   font-size: 11px;
   color: var(--text-secondary);
-  background: rgb(var(--ink) / 0.04);
+  background: rgb(var(--ink) / 0.045);
 }
 .chat-table-mini tbody tr:last-child td { border-bottom: 0; }
 .chat-table-mini th.is-num,
 .chat-table-mini td.is-num { text-align: right; font-variant-numeric: tabular-nums; }
 .chat-table-mini .is-more { color: var(--text-tertiary); width: 24px; text-align: center; }
 .chat-table-more {
-  padding: 5px 10px;
+  flex: none;
+  position: sticky;
+  left: 0;
+  width: 100%;
+  padding: 6px 12px;
   border-top: 1px solid rgb(var(--ink) / 0.06);
-  font: 500 11px/1.2 var(--font-text);
+  font: 500 11px/1.25 var(--font-text);
   color: var(--text-tertiary);
   background: rgb(var(--ink) / 0.025);
 }
@@ -10468,7 +10487,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.msg:not(.msg-us
   overflow-x: auto;
 }
 
-:is(.msg, .tv-md) table {
+:is(.msg, .tv-md) .table-wrap table {
   width: 100%;
   border-collapse: collapse;
   font-size: 12.5px;
@@ -10476,25 +10495,25 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.msg:not(.msg-us
   overflow-wrap: normal;
 }
 
-:is(.msg, .tv-md) th,
-:is(.msg, .tv-md) td {
+:is(.msg, .tv-md) .table-wrap th,
+:is(.msg, .tv-md) .table-wrap td {
   padding: 9px 10px;
   border-bottom: 1px solid rgb(var(--ink) / 0.075);
   vertical-align: top;
   font-variant-numeric: tabular-nums;
 }
 
-:is(.msg, .tv-md) th:first-child,
-:is(.msg, .tv-md) td:first-child {
+:is(.msg, .tv-md) .table-wrap th:first-child,
+:is(.msg, .tv-md) .table-wrap td:first-child {
   padding-left: 0;
 }
 
-:is(.msg, .tv-md) th:last-child,
-:is(.msg, .tv-md) td:last-child {
+:is(.msg, .tv-md) .table-wrap th:last-child,
+:is(.msg, .tv-md) .table-wrap td:last-child {
   padding-right: 0;
 }
 
-:is(.msg, .tv-md) th {
+:is(.msg, .tv-md) .table-wrap th {
   padding-top: 4px;
   padding-bottom: 8px;
   border-bottom-color: rgb(var(--ink) / 0.14);
@@ -10505,24 +10524,24 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.msg:not(.msg-us
   white-space: nowrap;
 }
 
-:is(.msg, .tv-md) td {
+:is(.msg, .tv-md) .table-wrap td {
   color: color-mix(in srgb, var(--text-primary) 82%, var(--text-secondary));
 }
 
-:is(.msg, .tv-md) td :is(strong, code) {
+:is(.msg, .tv-md) .table-wrap td :is(strong, code) {
   color: var(--text-primary);
 }
 
-:is(.msg, .tv-md) :is(th, td) code {
+:is(.msg, .tv-md) .table-wrap :is(th, td) code {
   border-color: transparent;
 }
 
-:is(.msg, .tv-md) th code {
+:is(.msg, .tv-md) .table-wrap th code {
   color: inherit;
   font-size: 0.94em;
 }
 
-:is(.msg, .tv-md) tbody tr:last-child td {
+:is(.msg, .tv-md) .table-wrap tbody tr:last-child td {
   border-bottom: none;
 }
 
@@ -13517,8 +13536,19 @@ button.turn-queue-combined-badge:focus-visible { outline: 1px solid var(--accent
 .chat-media-card.is-video :is(.media-skel-controls, .media-controls) { min-height: 37px; }
 
 .chat-media-card.is-table :is(.media-skel-table, .chat-table-peek) {
-  height: 150px;
+  width: calc(100% - 20px);
+  margin: 8px 10px 10px;
+  border: 1px solid rgb(var(--ink) / 0.08);
+  border-radius: 8px;
   overflow: auto;
+}
+.chat-media-card.is-table .media-skel-table {
+  height: 136px;
+  overflow: hidden;
+}
+.chat-media-card.is-table .chat-table-peek {
+  height: auto;
+  max-height: 184px;
 }
 
 .chat-media-head .media-skel-dot,
