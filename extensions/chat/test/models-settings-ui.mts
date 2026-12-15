@@ -176,7 +176,6 @@ try {
     await send({ type: 'openSettings', tab: 'models' });
     await send({ type: 'fleet', models: [], clis: {}, services: { systemPrompt: { enabled: true, text: '' } } });
     await send(SAMPLE_SKILLS);
-    await page.locator('[data-role="skillList"] .cs-skill-row').first().waitFor({ state: 'attached' });
     assert.equal(await page.locator('#settingsModal [data-pane="models"] [data-role="skillsCard"]').count(), 0, 'skills left the Models tab');
 
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
@@ -186,6 +185,7 @@ try {
     await modal.screenshot({ path: path.join(outDir, `${label}-top.png`) });
 
     await page.locator('#settingsModal .cs-tab[data-tab="skills"]').click();
+    await page.locator('[data-role="skillList"] .cs-skill-row').first().waitFor({ state: 'attached' });
     assert.equal(await page.evaluate(() => window.sent.findLast((m) => m.type === 'requestSkills') != null), true);
     assert.equal(await page.locator('[data-role="tabMetaSkills"]').textContent(), '9 installed');
     const skillsCard = page.locator('#settingsModal [data-pane="skills"] [data-role="skillsCard"]');

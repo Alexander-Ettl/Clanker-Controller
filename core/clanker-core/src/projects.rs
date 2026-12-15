@@ -404,13 +404,13 @@ mod tests {
     #[test]
     fn normalizes_unix_and_windows_paths() {
         assert_eq!(
-            normalize_project_path(" /home/alex/dev/./app/../Clanker/ "),
-            Some("/home/alex/dev/Clanker".into())
+            normalize_project_path(" /home/user/dev/./app/../Clanker/ "),
+            Some("/home/user/dev/Clanker".into())
         );
         assert_eq!(normalize_project_path("/"), Some("/".into()));
         assert_eq!(
-            normalize_project_path(r" c:\Users\Alex\dev\..\repo\ "),
-            Some(r"C:\Users\Alex\repo".into())
+            normalize_project_path(r" c:\Users\user\dev\..\repo\ "),
+            Some(r"C:\Users\user\repo".into())
         );
         assert_eq!(normalize_project_path(r"d:/"), Some(r"D:\".into()));
         assert_eq!(normalize_project_path("   "), None);

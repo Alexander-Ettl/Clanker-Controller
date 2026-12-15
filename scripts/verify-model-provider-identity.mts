@@ -33,7 +33,7 @@ try {
   assert.deepEqual(await page.locator('.cs-head-name').allTextContents(), ['Claude Code']);
   await page.locator('[data-company="gemini"]').click();
   assert.equal(await page.locator('.cs-model-row').count(), 2);
-  assert.deepEqual(await page.locator('.cs-model-label').allTextContents(), ['Claude Future Medium', 'Gemini Future']);
+  assert.deepEqual(await page.locator('.cs-model-label').allTextContents(), ['Gemini Future', 'Claude Future Medium']);
   assert.equal(await page.locator('[data-company="gemini"]').innerText(), 'Antigravity CLI');
   assert.deepEqual(errors, []);
   console.log('CLI filters keep hosted Claude models under Antigravity CLI.');

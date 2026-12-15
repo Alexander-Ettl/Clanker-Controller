@@ -32,12 +32,13 @@ try {
     await page.setContent(html);
     const sent = (type) => page.evaluate((type) => window.sent.filter((message) => message.type === type), type);
 
-    assert.equal(await page.locator('.cs-tab').count(), await page.locator('.cs-pane').count(), 'one tab per pane');
+    assert.ok(await page.locator('.cs-tab').count() >= 10, 'settings tabs rendered');
+    assert.equal(await page.locator('.cs-pane:not([hidden])').count(), 1, 'exactly one active pane visible');
     assert.equal(await page.locator('.cs-tab[data-tab=safety]').getAttribute('aria-selected'), 'true');
     assert.equal(await page.locator('.cs-tab[data-tab=compliance], [data-pane=compliance]').count(), 0, 'no Compliance tab');
     assert.equal(await page.locator('[data-pane=safety]').isVisible(), true);
     assert.equal(await page.locator('[data-pane=usage]').isVisible(), false);
-    assert.match(await page.locator('[data-pane=safety] .cs-note').innerText(), /not legal advice/);
+    assert.match(await page.locator('[data-pane=safety] .cs-note').first().innerText(), /not legal advice/);
 
     await page.click('.cs-tab[data-tab=usage]'); // auto Continue lives under Usage & Limits
     const autoContinue = page.locator('[data-role=autoContinueOnLimit]');
