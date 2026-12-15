@@ -2134,7 +2134,8 @@
       };
       const usageCard = el('section', 'cs-card cs-route-usage', `<div class="cs-usage-title"><span class="cs-title">Used today</span><span class="cs-desc"></span></div>`);
       usageCard.querySelector('.cs-desc').textContent = `Counted on this computer. Resets at ${new Date(snapshot.reset).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
-      const bars = el('div', 'cs-usage'); bars.append(bar('Cloudflare Neurons', usage.neurons || 0, cfg.cloudflare_neurons), bar('Groq requests', usage.groq_requests || 0, cfg.groq_rpd), bar('Groq tokens', usage.groq_tokens || 0, cfg.groq_tpd));
+      const groqRpdCap = usage.groq_rpd_limit > 0 ? Math.min(cfg.groq_rpd, usage.groq_rpd_limit) : cfg.groq_rpd;
+      const bars = el('div', 'cs-usage'); bars.append(bar('Cloudflare Neurons', usage.neurons || 0, cfg.cloudflare_neurons), bar('Groq requests', usage.groq_requests || 0, groqRpdCap), bar('Groq tokens', usage.groq_tokens || 0, cfg.groq_tpd));
       usageCard.append(bars);
       const counts = usage.destination_turns || {};
       const distribution = el('p', 'cs-usage-foot');

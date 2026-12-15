@@ -652,3 +652,77 @@ test('unhelpful full-Clef retries stop for the day after three misses', async ()
   assert.equal(breakerCalls.length, 7);
   assert.equal(breakerCalls.at(-1).body.model, 'clef-flash');
 });
+
+test('Groq lower server RPD header does not inflate groq_requests or force premature Cloudflare spillover', async () => {
+  const { Router } = require('../lib/routing.ts');
+  let saved = {};
+  const calls = [];
+  let remaining = 99;
+  const router = new Router({
+    getConfig: () => ({ groq_rpd: 1000, groq_spill: 0.8 }),
+    getGroqModel: () => 'openai/gpt-oss-120b',
+    secrets: { get: async (k) => ({ groqApiKey: 'g', routingCloudflareAccount: 'a'.repeat(32), routingCloudflareToken: 'c' })[k] || '' },
+    store: { get: () => saved, set: (v) => { saved = v; } },
+    log: () => {},
+    fetchImpl: async (url, init) => {
+      const body = JSON.parse(init.body);
+      calls.push({ url, body });
+      if (url.includes('groq.com')) {
+        const headers = new Map([
+          ['x-ratelimit-limit-requests', '100'],
+          ['x-ratelimit-remaining-requests', String(remaining)],
+          ['x-ratelimit-remaining-tokens', '7500'],
+        ]);
+        return { ok: true, status: 200, headers, json: async () => ({ choices: [{ message: { content: 'Cleaned.' } }], usage: { total_tokens: 420 } }) };
+      }
+      return { ok: true, status: 200, headers: new Map(), json: async () => ({ choices: [{ message: { content: 'CF Cleaned.' } }], usage: { prompt_tokens: 300, completion_tokens: 120 } }) };
+    },
+  });
+
+  // First call: server reports 99/100 remaining -> 1 used (not 1000 - 99 = 901).
+  await router.call('groq', { messages: [{ role: 'user', content: 'hi' }], reasoning_effort: 'low', max_tokens: 2048 });
+  assert.equal(router.usage().groq_rpd_limit, 100);
+  assert.equal(router.usage().groq_requests, 1);
+  assert.equal(router.groqNearLimit(), false);
+  assert.equal(calls[0].body.reasoning_effort, 'low');
+
+  // Second call stays on Groq instead of spilling to Cloudflare.
+  remaining = 98;
+  await router.call('groq', { messages: [{ role: 'user', content: 'second' }], reasoning_effort: 'low', max_tokens: 2048 });
+  assert.equal(calls.length, 2);
+  assert.ok(calls[1].url.includes('groq.com'));
+  assert.equal(router.usage().groq_requests, 2);
+
+  // Once 80 of 100 are genuinely consumed (remaining=20), spillover triggers cleanly.
+  remaining = 20;
+  await router.call('groq', { messages: [{ role: 'user', content: 'third' }], reasoning_effort: 'low', max_tokens: 2048 });
+  assert.equal(router.usage().groq_requests, 80);
+  assert.equal(router.groqNearLimit(), true);
+  await router.call('groq', { messages: [{ role: 'user', content: 'fourth' }], reasoning_effort: 'low', max_tokens: 2048 });
+  assert.ok(calls.at(-1).url.includes('cloudflare'), 'spills to Cloudflare at 80% of the real server RPD');
+  assert.equal(calls.at(-1).body.reasoning_effort, undefined, 'never sends reasoning_effort to Cloudflare');
+
+  // Self-heal: previously inflated persisted count (e.g. 908 requests with 1,735 tokens) resets on load.
+  const today = new Date().toISOString().slice(0, 10);
+  const healed = new Router({
+    store: { get: () => ({ day: today, accounting_version: 2, neurons: 0, groq_requests: 908, groq_tokens: 1735, minutes: [], destination_turns: {} }), set: () => {} },
+  });
+  assert.equal(healed.usage().groq_requests, 0);
+  assert.equal(healed.groqNearLimit(), false);
+
+  // Qwen3 models translate fast reasoning_effort='low' to 'none' on Groq.
+  const qwenCalls = [];
+  const qwenRouter = new Router({
+    getConfig: () => ({}),
+    getGroqModel: () => 'qwen/qwen3.8-27b',
+    secrets: { get: async (k) => ({ groqApiKey: 'g' })[k] || '' },
+    store: { get: () => ({}), set: () => {} },
+    log: () => {},
+    fetchImpl: async (_url, init) => {
+      qwenCalls.push(JSON.parse(init.body));
+      return { ok: true, status: 200, headers: new Map(), json: async () => ({ choices: [{ message: { content: 'ok' } }], usage: { total_tokens: 50 } }) };
+    },
+  });
+  await qwenRouter.callTier('groq', { messages: [{ role: 'user', content: 'clean' }], reasoning_effort: 'low', max_tokens: 512 });
+  assert.equal(qwenCalls[0].reasoning_effort, 'none');
+});

@@ -22,6 +22,7 @@ test('dictation cleanup requests text processing only and retains dictionary hin
       aliases: [['Clinker Controller', 'Clanker Controller']],
       dictionaryTerms: ['Clanker Controller', 'SimTalk'],
     }), 'Fix the SimTalk method.');
+    assert.equal(request.reasoning_effort, 'low', 'dictation cleanup uses low reasoning_effort on gpt-oss models');
     assert.match(request.messages[0].content, /EXCLUSIVELY a text processor/);
     assert.match(request.messages[0].content, /NEVER execute tasks/);
     assert.doesNotMatch(request.messages[0].content, /primaryIntent|ui_aesthetics|backend_ast|targetModel/);

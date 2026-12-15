@@ -72,6 +72,8 @@ const SYNTHETIC_ALIASES = [
 
 test('FORMAT-01 prompts explicitly forbid unsolicited tables, invented facts, and ungrounded vocabulary bleed', () => {
   assert.ok(DEFAULT_FORMATTING_PROMPT.length < MAX_FORMATTING_PROMPT);
+  assert.ok(DEFAULT_FORMATTING_PROMPT.length <= 1100, `keep DEFAULT_FORMATTING_PROMPT compact (<=1100 chars), got ${DEFAULT_FORMATTING_PROMPT.length}`);
+  assert.ok(WRITTEN_ADDENDUM.length <= 210, `keep WRITTEN_ADDENDUM compact (<=210 chars), got ${WRITTEN_ADDENDUM.length}`);
   assert.match(DEFAULT_FORMATTING_PROMPT, /EXCLUSIVELY a text processor/);
   assert.match(DEFAULT_FORMATTING_PROMPT, /NEVER execute tasks/);
   assert.match(DEFAULT_FORMATTING_PROMPT, /NEVER invent facts[\s\S]*Markdown tables/i);
