@@ -10943,6 +10943,120 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.msg:not(.msg-us
   box-shadow: 0 0 0 3px var(--chat-bg);
 }
 
+/* Seamless "continue" seam: keeps the bookspine unbroken from original prompt to final answer
+   with a quiet centered waypoint knot on the rail and an optional model-switch chip. */
+.turn-continue-marker {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 7px;
+  min-height: 20px;
+  margin: 4px 0 2px;
+  color: var(--text-tertiary);
+  font: 500 11.5px/1.35 var(--font-text);
+  user-select: none;
+}
+
+.turn-continue-dot {
+  position: absolute;
+  left: -17.75px; /* 22px turn padding - 17.75px = 4.25px; +3.5px radius = 7.75px rail center */
+  top: 50%;
+  width: 7px;
+  height: 7px;
+  margin-top: -3.5px;
+  border-radius: 50%;
+  background: var(--chat-bg);
+  border: 1.5px solid color-mix(in srgb, var(--rail) 55%, rgb(var(--ink) / 0.32));
+  box-shadow: 0 0 0 2.5px var(--chat-bg);
+  pointer-events: none;
+}
+
+.turn.is-done .turn-continue-dot {
+  border-color: color-mix(in srgb, var(--rail) 32%, rgb(var(--ink) / 0.22));
+}
+
+.turn-continue-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-secondary);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.turn-continue-ico {
+  width: 11px;
+  height: 11px;
+  flex: none;
+  opacity: 0.72;
+}
+
+.turn-continue-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.turn-continue-meta > *::before {
+  content: '\00b7';
+  margin-right: 6px;
+  opacity: 0.55;
+}
+
+.turn-continue-model {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px 1px 5px;
+  border-radius: 999px;
+  background: rgb(var(--ink) / 0.055);
+  color: var(--text-secondary);
+  font: 500 11px/1.35 var(--font-text);
+  white-space: nowrap;
+}
+
+.turn-continue-model[hidden] {
+  display: none;
+}
+
+.turn-continue-model svg {
+  width: 12px;
+  height: 12px;
+  flex: none;
+}
+
+.turn-continue-rule {
+  flex: 1 1 24px;
+  height: 1px;
+  background: linear-gradient(90deg, rgb(var(--ink) / 0.11), transparent 85%);
+}
+
+.turn-continue-actions {
+  display: inline-flex;
+  align-items: center;
+  opacity: 0;
+  transition: opacity 0.15s var(--eo-ease);
+}
+
+.turn-continue-marker:hover .turn-continue-actions,
+.turn-continue-marker:focus-within .turn-continue-actions {
+  opacity: 1;
+}
+
+.turn-continue-actions .msg-action {
+  width: 22px;
+  height: 22px;
+}
+
+.turn > .model-handoff-divider,
+.turn > .billing-switch-divider {
+  margin: 0 0 2px;
+}
+
 /* Auto-assigned role: a quiet note after the model name in the reply header. */
 .msg-role-chip {
   display: inline-flex;

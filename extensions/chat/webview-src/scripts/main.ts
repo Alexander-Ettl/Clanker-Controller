@@ -17363,10 +17363,15 @@
       .forEach((node) => node.classList.add('is-settled'));
   }
 
-  function insertContextHandoff(turn, handoff) {
-    if (!handoff?.from?.label || !handoff?.to?.label || turn.previousElementSibling?.classList.contains('model-handoff-divider')) return;
+  function insertContextHandoff(turn, handoff, afterEl = null) {
+    if (!handoff?.from?.label || !handoff?.to?.label) return;
+    if (afterEl) {
+      if (afterEl.nextElementSibling?.classList.contains('model-handoff-divider')) return;
+    } else if (turn.previousElementSibling?.classList.contains('model-handoff-divider')) {
+      return;
+    }
     const divider = document.createElement('div');
-    divider.className = turn.querySelector('.msg-assistant') ? 'model-handoff-divider is-settled' : 'model-handoff-divider';
+    divider.className = (!afterEl && turn.querySelector('.msg-assistant')) ? 'model-handoff-divider is-settled' : 'model-handoff-divider';
     if (handoff.from.agent) divider.dataset.fromAgent = handoff.from.agent;
     if (handoff.to.agent) divider.dataset.toAgent = handoff.to.agent;
     divider.setAttribute('role', 'note');
@@ -17403,15 +17408,20 @@
     route.append(model(handoff.from, 'from'), arrow, model(handoff.to, 'to'));
     capsule.append(route);
     divider.append(capsule);
-    turn.before(divider);
+    if (afterEl) afterEl.after(divider);
+    else turn.before(divider);
   }
 
   const BILLING_KEY_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5.5" cy="8" r="3"/><path d="M8.5 8H14M12 8v2.2M14 8v1.6"/></svg>';
 
   /** Quiet between-turns divider shown once when Gemini switches between Antigravity CLI and an API key. Always visible across all detail levels. */
-  function insertBillingSwitch(turn, sw) {
+  function insertBillingSwitch(turn, sw, afterEl = null) {
     if (!turn || !sw?.from?.label || !sw?.to?.label) return;
-    if (turn.previousElementSibling?.classList.contains('billing-switch-divider')) return;
+    if (afterEl) {
+      if (afterEl.nextElementSibling?.classList.contains('billing-switch-divider')) return;
+    } else if (turn.previousElementSibling?.classList.contains('billing-switch-divider')) {
+      return;
+    }
     const divider = document.createElement('div');
     divider.className = 'billing-switch-divider';
     divider.dataset.fromMode = sw.from.mode || 'subscription';
@@ -17457,7 +17467,8 @@
       capsule.append(reasonEl);
     }
     divider.append(capsule);
-    turn.before(divider);
+    if (afterEl) afterEl.after(divider);
+    else turn.before(divider);
   }
 
   let pendingQuoteSearch = null;
@@ -17685,6 +17696,111 @@
     return { group, bubble, body, quoteCards };
   }
 
+  const CONTINUE_PROMPT_RE = /^\s*continue\s*[.!]?\s*$/i;
+  const CONTINUE_ARROW_ICON = '<svg class="turn-continue-ico" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 2.5v4.2a2.5 2.5 0 0 0 2.5 2.5h5.2"/><path d="m8.6 6.8 2.4 2.4-2.4 2.4"/></svg>';
+
+  function isStandaloneContinuePrompt(text: string, files: any[] = [], { background = false, importedShare = false } = {}) {
+    if (background || importedShare || (Array.isArray(files) && files.length > 0)) return false;
+    return CONTINUE_PROMPT_RE.test(text || '');
+  }
+
+  function findContinuableTurn(): HTMLElement | null {
+    if (isInTranscript(currentTurnEl) && !currentTurnEl.classList.contains('agents-turn')) return currentTurnEl;
+    const lastChild = transcriptMount().lastElementChild as HTMLElement | null;
+    if (lastChild?.classList.contains('turn') && !lastChild.classList.contains('agents-turn')) return lastChild;
+    return null;
+  }
+
+  function continueTurnForContinuation(
+    turn: HTMLElement,
+    at: string | null = new Date().toISOString(),
+    { scheduled = false, clientTurnId = null, contextHandoff = null, billingSwitch = null }: { scheduled?: boolean; clientTurnId?: any; contextHandoff?: any; billingSwitch?: any } = {},
+  ) {
+    const index = nextUserIndex++; // keep stored user positions aligned for revert/fork
+    turn.classList.remove('is-done', 'is-waiting-question');
+    turn.classList.add('has-continuations');
+    turn.querySelectorAll('.continue-at-reset').forEach((btn) => btn.remove());
+    // Fold any trailing steps from the prior segment so they stay grouped cleanly above the seam.
+    foldSteps(turn);
+    // Drop premature bare "Worked for ..." summary from the prior segment; final collapseTurn writes total work cleanly.
+    for (const summary of turn.querySelectorAll(':scope > .work-summary:not(.is-thought-steps):not(.is-prior-steps)')) {
+      if (!summary.querySelector('.work-steps') && /^Worked for /i.test(summary.textContent?.trim() || '')) summary.remove();
+    }
+
+    const marker = document.createElement('div');
+    marker.className = 'turn-continue-marker';
+    marker.setAttribute('role', 'separator');
+    marker.setAttribute('aria-label', scheduled ? 'Continued (scheduled)' : 'Continued');
+    marker.dataset.userIndex = String(index);
+    if (clientTurnId) {
+      marker.dataset.clientTurnId = clientTurnId;
+      if (restoreClientTurns) restoreClientTurns.set(clientTurnId, marker);
+    }
+
+    const dot = document.createElement('span');
+    dot.className = 'turn-continue-dot';
+    dot.setAttribute('aria-hidden', 'true');
+
+    const label = document.createElement('span');
+    label.className = 'turn-continue-label';
+    label.appendChild(cloneHtmlFragment(CONTINUE_ARROW_ICON));
+    const textEl = document.createElement('span');
+    textEl.textContent = 'Continued';
+    label.append(textEl);
+
+    marker.append(dot, label);
+
+    if (scheduled || at) {
+      const meta = document.createElement('span');
+      meta.className = 'turn-continue-meta';
+      if (scheduled) {
+        const sched = document.createElement('span');
+        sched.className = 'turn-continue-sched';
+        sched.textContent = 'scheduled';
+        meta.append(sched);
+      }
+      if (at) {
+        const time = document.createElement('time');
+        time.className = 'turn-continue-time';
+        time.textContent = formatTime(at);
+        const parsedMs = parseTimeMs(at);
+        if (parsedMs) time.dateTime = new Date(parsedMs).toISOString();
+        meta.append(time);
+      }
+      marker.append(meta);
+    }
+
+    const modelSlot = document.createElement('span');
+    modelSlot.className = 'turn-continue-model';
+    modelSlot.hidden = true;
+    marker.append(modelSlot);
+
+    const rule = document.createElement('span');
+    rule.className = 'turn-continue-rule';
+    rule.setAttribute('aria-hidden', 'true');
+    marker.append(rule);
+
+    const actions = document.createElement('span');
+    actions.className = 'turn-continue-actions';
+    actions.append(iconAction(REVERT_ICON, 'Revert to here (forks the chat, message goes back to the composer)', () => { void requestRevertToMessage(index); }));
+    marker.append(actions);
+
+    turn.insertBefore(marker, pendingEl.isConnected && pendingEl.parentNode === turn ? pendingEl : null);
+    insertContextHandoff(turn, contextHandoff, marker);
+    insertBillingSwitch(turn, billingSwitch, marker);
+
+    currentTurnEl = turn;
+    turnAnchor = marker;
+    turnStartedAt = Date.now();
+    freshStatusNonce();
+    turnLastDeltaAt = 0;
+    turnLastToolEndAt = 0;
+    turnHadTools = false;
+    currentAssistantBubble = null;
+    if (restoringHistory) scrollTranscriptToEnd(true); else glideTranscriptToEnd();
+    return marker;
+  }
+
   function appendUserMessage(text: string, at: string | null = new Date().toISOString(), files: any[] = [], { scheduled = false, clientTurnId = null, background = false, contextHandoff = null, billingSwitch = null, reaction = null, autoSkill = null, importedShare = false }: { scheduled?: boolean; clientTurnId?: any; background?: boolean; contextHandoff?: any; billingSwitch?: any; reaction?: any; autoSkill?: any; importedShare?: boolean } = {}) {
     if (restoringHistory) {
       if (currentTurnEl?.classList.contains('is-waiting-question')) {
@@ -17698,17 +17814,25 @@
       }
     }
     const existing = clientTurnId
-      ? (restoreClientTurns ? restoreClientTurns.get(clientTurnId) : [...transcriptEl.querySelectorAll<HTMLElement>('.msg-group-user')].find(group => group.dataset.clientTurnId === clientTurnId))
+      ? (restoreClientTurns ? restoreClientTurns.get(clientTurnId) : [...transcriptEl.querySelectorAll<HTMLElement>('.msg-group-user, .turn-continue-marker')].find(el => el.dataset.clientTurnId === clientTurnId))
       : null;
     if (existing) {
-      if (reaction) setPromptReaction(existing, reaction);
-      if (autoSkill) applyAutoSkillChip(existing, autoSkill);
-      insertContextHandoff(existing.parentElement, contextHandoff);
-      insertBillingSwitch(existing.parentElement, billingSwitch);
+      const isContinueMarker = existing.classList.contains('turn-continue-marker');
+      if (!isContinueMarker && reaction) setPromptReaction(existing, reaction);
+      if (!isContinueMarker && autoSkill) applyAutoSkillChip(existing, autoSkill);
+      insertContextHandoff(existing.parentElement, contextHandoff, isContinueMarker ? existing : null);
+      insertBillingSwitch(existing.parentElement, billingSwitch, isContinueMarker ? existing : null);
       if (contextHandoff || billingSwitch || autoSkill) scrollTranscriptToEnd();
       return;
     }
     clearEmptyState();
+    if (isStandaloneContinuePrompt(text, files, { background, importedShare })) {
+      const targetTurn = findContinuableTurn();
+      if (targetTurn) {
+        continueTurnForContinuation(targetTurn, at, { scheduled, clientTurnId, contextHandoff, billingSwitch });
+        return;
+      }
+    }
     if (background) {
       const group = document.createElement('div');
       group.className = 'msg-group msg-group-user msg-group-background';
@@ -17797,8 +17921,33 @@
 
   function ensureTurnRole(model, label = null, roleName = null, harness = null) {
     if (!model || !isInTranscript(currentTurnEl)) return null;
+    const existing = currentTurnEl.querySelector(':scope > .msg-role') as HTMLElement | null;
+    const latestContinue = [...currentTurnEl.querySelectorAll(':scope > .turn-continue-marker')].pop() as HTMLElement | undefined || null;
+    if (existing && latestContinue) {
+      const prevAgent = currentTurnEl.dataset.lastAgent || existing.dataset.agent || currentTurnEl.dataset.agent || '';
+      const prevLabel = currentTurnEl.dataset.lastModelLabel || existing.dataset.modelLabel || '';
+      const displayLabel = label || REPLY_NAMES[model] || AGENT_NAMES[model] || model;
+      const changed = (model && prevAgent && model !== prevAgent) || (label && prevLabel && label !== prevLabel);
+      currentTurnEl.dataset.agent = model;
+      currentTurnEl.dataset.lastAgent = model;
+      if (label) currentTurnEl.dataset.lastModelLabel = label;
+      if (changed) {
+        const slot = latestContinue.querySelector(':scope > .turn-continue-model') as HTMLElement | null;
+        if (slot) {
+          slot.replaceChildren();
+          slot.dataset.agent = model;
+          if (AGENT_ICONS[model]) slot.appendChild(cloneHtmlFragment(AGENT_ICONS[model]));
+          const nameSpan = document.createElement('span');
+          nameSpan.textContent = displayLabel;
+          slot.append(nameSpan);
+          slot.hidden = false;
+        }
+      }
+      return existing;
+    }
     currentTurnEl.dataset.agent ||= model;
-    const existing = currentTurnEl.querySelector(':scope > .msg-role');
+    currentTurnEl.dataset.lastAgent = model;
+    if (label) currentTurnEl.dataset.lastModelLabel = label;
     const next = buildRoleLabel(model, label, roleName, harness);
     if (existing) {
       if ((label && existing.dataset.modelLabel !== label) || (roleName && !existing.querySelector('.msg-role-chip'))) {
@@ -17807,8 +17956,12 @@
       }
       return existing;
     }
-    if (turnAnchor?.parentElement === currentTurnEl) turnAnchor.after(next);
-    else currentTurnEl.prepend(next);
+    if (turnAnchor?.parentElement === currentTurnEl && !turnAnchor.classList.contains('turn-continue-marker')) turnAnchor.after(next);
+    else {
+      const userGroup = currentTurnEl.querySelector(':scope > .msg-group-user');
+      if (userGroup) userGroup.after(next);
+      else currentTurnEl.prepend(next);
+    }
     return next;
   }
 
@@ -20225,9 +20378,16 @@
     }
     foldSteps(anchor.parentElement);
     openTodo = null;
-    if (ms > 0) {
-      const role = anchor.parentElement?.querySelector(':scope > .msg-role');
-      (role || anchor).after(workSummary(`Worked for ${formatDuration(ms)}`));
+    if (ms > 0 && turn) {
+      const totalMs = anchor.classList.contains('turn-continue-marker') && turn.dataset.startedAt
+        ? Math.max(ms, Date.now() - Number(turn.dataset.startedAt))
+        : ms;
+      for (const prevSummary of turn.querySelectorAll(':scope > .work-summary:not(.is-thought-steps):not(.is-prior-steps)')) {
+        if (!prevSummary.querySelector('.work-steps') && /^Worked for /i.test(prevSummary.textContent?.trim() || '')) prevSummary.remove();
+      }
+      const role = turn.querySelector(':scope > .msg-role');
+      const userGroup = turn.querySelector(':scope > .msg-group-user');
+      (role || userGroup || anchor).after(workSummary(`Worked for ${formatDuration(totalMs)}`));
     }
     if (!restoringHistory) {
       if (stickToEnd) syncTranscriptScroll();
@@ -23164,6 +23324,13 @@
             : matchLegacyQuestionAnswer(messages, index);
           if (qaMatch && isInTranscript(currentTurnEl) && continueTurnForQuestionAnswer(qaMatch.actionId, { contextHandoff: message.contextHandoff, answers: qaMatch.answers })) {
             hiddenCompactTurn = false;
+            endedAt = null;
+            return;
+          }
+          if (!message.compact && isStandaloneContinuePrompt(message.text || '', message.files, { background: isBackgroundPrompt(message), importedShare: message.importedShare }) && findContinuableTurn()) {
+            hiddenCompactTurn = false;
+            appendUserMessage(message.text || '', message.at || null, message.files, { scheduled: message.scheduled, clientTurnId: message.clientTurnId, background: false, contextHandoff: message.contextHandoff, billingSwitch: message.billingSwitch, reaction: message.reaction, autoSkill: message.autoSkill, importedShare: false });
+            anchor ||= currentTurnEl?.firstElementChild || null;
             endedAt = null;
             return;
           }
