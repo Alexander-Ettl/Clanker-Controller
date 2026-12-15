@@ -12,6 +12,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use clanker_protocol::{ChatSummaryRecord, ChatsListParams, ChatsListResult};
+use serde::Deserialize;
 use serde_json::Value;
 
 use crate::cost::parse_iso_timestamp_ms;
@@ -96,10 +97,11 @@ fn now_ms() -> i64 {
 }
 
 fn preview_text(s: &str, max_chars: usize) -> String {
-    let mut out = String::new();
+    let trimmed = s.trim();
+    let mut out = String::with_capacity(max_chars.min(trimmed.len()));
     let mut prev_ws = false;
     let mut count = 0usize;
-    for ch in s.trim().chars() {
+    for ch in trimmed.chars() {
         if ch.is_whitespace() {
             if !prev_ws {
                 out.push(' ');
@@ -117,6 +119,93 @@ fn preview_text(s: &str, max_chars: usize) -> String {
         }
     }
     out
+}
+
+/// Lightweight typed projection of a chat snapshot file for `DaemonChatStore::list`,
+/// skipping multi-MB tool outputs, diffs, thoughts, and attachments during JSON parsing.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatSummaryFile {
+    id: Option<String>,
+    title: Option<String>,
+    project_id: Option<String>,
+    worktree: Option<Value>,
+    agent: Option<String>,
+    model_id: Option<String>,
+    created_at: Option<String>,
+    updated_at: Option<String>,
+    messages: Option<Vec<ChatSummaryMsg>>,
+    #[serde(default)]
+    archived: bool,
+    #[serde(default)]
+    pinned: bool,
+}
+
+#[derive(Deserialize)]
+struct ChatSummaryMsg {
+    role: Option<String>,
+    text: Option<String>,
+}
+
+fn summarize_chat_file(chat: ChatSummaryFile, fallback_mtime_ms: i64) -> Option<ChatSummaryRecord> {
+    let id = chat.id?.trim().to_owned();
+    if !is_valid_chat_id(&id) {
+        return None;
+    }
+    let title = chat.title.as_deref().unwrap_or("").trim().to_owned();
+    let project_id = chat
+        .project_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    let worktree = chat
+        .worktree
+        .as_ref()
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    let updated_ms = chat
+        .updated_at
+        .as_deref()
+        .and_then(parse_iso_timestamp_ms)
+        .or_else(|| chat.created_at.as_deref().and_then(parse_iso_timestamp_ms))
+        .unwrap_or(fallback_mtime_ms);
+    let message_count = chat.messages.as_ref().map_or(0, Vec::len);
+    let preview = chat
+        .messages
+        .as_deref()
+        .and_then(|arr| {
+            arr.iter().rev().find_map(|m| {
+                let role = m.role.as_deref()?;
+                if role != "user" && role != "assistant" {
+                    return None;
+                }
+                let text = m.text.as_deref()?;
+                if text.trim().is_empty() {
+                    return None;
+                }
+                Some(preview_text(text, 120))
+            })
+        })
+        .unwrap_or_default();
+
+    Some(ChatSummaryRecord {
+        id,
+        title,
+        project_id,
+        worktree,
+        agent: chat.agent,
+        model_id: chat.model_id,
+        created_at: chat.created_at,
+        updated_at: chat.updated_at,
+        updated_ms,
+        message_count,
+        preview,
+        archived: chat.archived,
+        pinned: chat.pinned,
+    })
 }
 
 /// Extracts a lightweight `ChatSummaryRecord` from a full chat JSON document.
@@ -251,22 +340,22 @@ impl DaemonChatStore {
             if self.cache.get(&path).is_some_and(|c| c.stamp == stamp) {
                 continue;
             }
-            let Ok(raw) = fs::read_to_string(&path) else {
+            let Ok(raw) = fs::read(&path) else {
                 continue;
             };
-            match serde_json::from_str::<Value>(&raw) {
-                Ok(val) => {
+            match serde_json::from_slice::<ChatSummaryFile>(&raw) {
+                Ok(parsed) => {
                     let fallback_ms = meta
                         .modified()
                         .ok()
                         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
                         .map(|d| d.as_millis() as i64)
                         .unwrap_or(0);
-                    if let Some(summary) = summarize_chat_json(&val, fallback_ms) {
+                    if let Some(summary) = summarize_chat_file(parsed, fallback_ms) {
                         self.cache.insert(path, CachedSummary { stamp, summary });
                     }
                 }
-                Err(_) => {
+                Err(err) if err.is_syntax() || err.is_eof() => {
                     // Quarantine corrupt chat JSON so one truncated snapshot never breaks list().
                     let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("chat");
                     let dest = dir.join(format!("{stem}.corrupt.{}.json", now_ms()));
@@ -274,6 +363,20 @@ impl DaemonChatStore {
                         present.remove(&path);
                         self.cache.remove(&path);
                         quarantined += 1;
+                    }
+                }
+                Err(_) => {
+                    // Valid JSON whose top-level shape doesn't match a chat object; fall back cleanly.
+                    if let Ok(val) = serde_json::from_slice::<Value>(&raw) {
+                        let fallback_ms = meta
+                            .modified()
+                            .ok()
+                            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                            .map(|d| d.as_millis() as i64)
+                            .unwrap_or(0);
+                        if let Some(summary) = summarize_chat_json(&val, fallback_ms) {
+                            self.cache.insert(path, CachedSummary { stamp, summary });
+                        }
                     }
                 }
             }
@@ -291,21 +394,23 @@ impl DaemonChatStore {
         let mut chats: Vec<ChatSummaryRecord> = self
             .cache
             .iter()
-            .filter(|(p, _)| p.parent() == Some(dir))
-            .map(|(_, c)| c.summary.clone())
-            .filter(|c| {
+            .filter(|(p, c)| {
+                if p.parent() != Some(dir) {
+                    return false;
+                }
                 if let Some(want_proj) = params.project_id.as_deref() {
-                    if c.project_id.as_deref() != Some(want_proj) {
+                    if c.summary.project_id.as_deref() != Some(want_proj) {
                         return false;
                     }
                 }
-                if let Some(pid) = c.project_id.as_deref() {
+                if let Some(pid) = c.summary.project_id.as_deref() {
                     if excluded.contains(pid) {
                         return false;
                     }
                 }
                 true
             })
+            .map(|(_, c)| c.summary.clone())
             .collect();
 
         chats.sort_by(|a, b| {
@@ -337,12 +442,12 @@ impl DaemonChatStore {
             ));
         }
         let path = dir.join(format!("{chat_id}.json"));
-        let raw = match fs::read_to_string(&path) {
+        let raw = match fs::read(&path) {
             Ok(r) => r,
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(err) => return Err(err),
         };
-        let val: Value = serde_json::from_str(&raw)
+        let val: Value = serde_json::from_slice(&raw)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
         Ok(Some(val))
     }

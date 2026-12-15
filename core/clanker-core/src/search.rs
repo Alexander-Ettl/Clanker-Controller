@@ -15,6 +15,7 @@ use std::time::UNIX_EPOCH;
 use clanker_protocol::{
     SearchChatInput, SearchHit, SearchMessageInput, SearchMessagesParams, SearchMessagesResult,
 };
+use serde::Deserialize;
 use serde_json::Value;
 
 pub const MAX_TOKENS_PER_CHAT: usize = 4000;
@@ -36,7 +37,17 @@ pub fn normalize_search_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut in_ws = false;
     for ch in text.chars() {
-        if ch.is_whitespace() {
+        if ch.is_ascii() {
+            if ch.is_ascii_whitespace() {
+                if !in_ws {
+                    out.push(' ');
+                    in_ws = true;
+                }
+            } else {
+                in_ws = false;
+                out.push(ch.to_ascii_lowercase());
+            }
+        } else if ch.is_whitespace() {
             if !in_ws {
                 out.push(' ');
                 in_ws = true;
@@ -75,28 +86,63 @@ pub fn tokenize_into(text: &str, into: &mut HashSet<String>, cap: usize) {
     if text.is_empty() || into.len() >= cap {
         return;
     }
-    let lower = text.to_lowercase();
-    let mut start: Option<usize> = None;
-    for (idx, ch) in lower.char_indices() {
-        if is_token_char(ch) {
-            if start.is_none() {
-                start = Some(idx);
+    // Stream characters into a single reusable token buffer to avoid allocating a full
+    // lowercased copy of `text` and avoid String allocations for duplicate tokens.
+    let mut tok_buf = String::with_capacity(MAX_TOKEN_LEN);
+    let mut tok_units = 0usize;
+    let mut full_units = 0usize;
+
+    let flush_tok = |tok_buf: &mut String,
+                     tok_units: &mut usize,
+                     full_units: &mut usize,
+                     into: &mut HashSet<String>|
+     -> bool {
+        let hit_cap = if *full_units >= MIN_TOKEN_LEN {
+            if !into.contains(tok_buf.as_str()) {
+                into.insert(tok_buf.clone());
             }
-        } else if let Some(s) = start.take() {
-            let part = &lower[s..idx];
-            if part.encode_utf16().count() >= MIN_TOKEN_LEN {
-                into.insert(truncate_token(part));
-                if into.len() >= cap {
+            into.len() >= cap
+        } else {
+            false
+        };
+        tok_buf.clear();
+        *tok_units = 0;
+        *full_units = 0;
+        hit_cap
+    };
+
+    for ch in text.chars() {
+        if ch.is_ascii() {
+            if ch.is_ascii_alphanumeric() || ch == '_' {
+                full_units += 1;
+                if tok_units < MAX_TOKEN_LEN {
+                    tok_buf.push(ch.to_ascii_lowercase());
+                    tok_units += 1;
+                }
+            } else if full_units > 0
+                && flush_tok(&mut tok_buf, &mut tok_units, &mut full_units, into)
+            {
+                return;
+            }
+        } else {
+            for lc in ch.to_lowercase() {
+                if is_token_char(lc) {
+                    let u = lc.len_utf16();
+                    full_units += u;
+                    if tok_units + u <= MAX_TOKEN_LEN {
+                        tok_buf.push(lc);
+                        tok_units += u;
+                    }
+                } else if full_units > 0
+                    && flush_tok(&mut tok_buf, &mut tok_units, &mut full_units, into)
+                {
                     return;
                 }
             }
         }
     }
-    if let Some(s) = start {
-        let part = &lower[s..];
-        if part.encode_utf16().count() >= MIN_TOKEN_LEN && into.len() < cap {
-            into.insert(truncate_token(part));
-        }
+    if full_units > 0 {
+        flush_tok(&mut tok_buf, &mut tok_units, &mut full_units, into);
     }
 }
 
@@ -137,43 +183,51 @@ pub fn tokenize_query(query: &str) -> Vec<String> {
 
 /// Builds a concise centered snippet around `match_char_idx` (measured in characters of flattened text).
 pub fn build_snippet(text: &str, match_char_idx: usize, match_char_len: usize) -> String {
-    let mut flat = String::with_capacity(text.len());
-    let mut in_ws = false;
-    for ch in text.chars() {
-        if ch.is_whitespace() {
-            if !in_ws {
-                flat.push(' ');
-                in_ws = true;
-            }
-        } else {
-            in_ws = false;
-            flat.push(ch);
-        }
-    }
-    let trimmed = flat.trim();
-    if trimmed.is_empty() {
+    let trimmed_src = text.trim();
+    if trimmed_src.is_empty() {
         return String::new();
     }
-    let chars: Vec<char> = trimmed.chars().collect();
-    let total = chars.len();
-    let start = match_char_idx.saturating_sub(SNIPPET_RADIUS).min(total);
-    let end = (match_char_idx + match_char_len + SNIPPET_RADIUS).min(total);
-    let slice: String = chars[start..end].iter().collect();
-    let mut out = slice.trim().to_owned();
-    if start > 0 {
-        out = format!("…{out}");
+    let start = match_char_idx.saturating_sub(SNIPPET_RADIUS);
+    let end = match_char_idx + match_char_len + SNIPPET_RADIUS;
+    let mut window = String::with_capacity(SNIPPET_MAX + 8);
+    let mut in_ws = false;
+    let mut total = 0usize;
+    for ch in trimmed_src.chars() {
+        let emitted = if ch.is_whitespace() {
+            if in_ws {
+                continue;
+            }
+            in_ws = true;
+            ' '
+        } else {
+            in_ws = false;
+            ch
+        };
+        if total >= start && total < end {
+            window.push(emitted);
+        }
+        total += 1;
     }
-    if end < total {
+    if total == 0 {
+        return String::new();
+    }
+    let clamped_start = start.min(total);
+    let clamped_end = end.min(total);
+    let mut out = String::with_capacity(window.len() + 6);
+    if clamped_start > 0 {
         out.push('…');
     }
-    let out_chars: Vec<char> = out.chars().collect();
-    if out_chars.len() > SNIPPET_MAX {
-        let mut clipped: String = out_chars[..SNIPPET_MAX - 1].iter().collect();
-        clipped.push('…');
-        clipped
-    } else {
-        out
+    out.push_str(window.trim());
+    if clamped_end < total {
+        out.push('…');
     }
+    if let Some((byte_idx, _)) = out.char_indices().nth(SNIPPET_MAX - 1) {
+        if out.chars().count() > SNIPPET_MAX {
+            out.truncate(byte_idx);
+            out.push('…');
+        }
+    }
+    out
 }
 
 fn byte_idx_to_char_idx(s: &str, byte_idx: usize) -> usize {
@@ -232,10 +286,12 @@ pub fn extract_searchable_from_json(chat: &Value) -> Vec<SearchableMessage> {
     out
 }
 
-/// Matches `query` against searchable user/assistant messages.
-pub fn match_searchable_messages(slim: &[SearchableMessage], query: &str) -> Option<SearchHit> {
-    let needle = normalize_search_text(query);
-    let needle = needle.trim();
+/// Matches an already-normalized, trimmed `needle` against `slim` using pre-normalized `haystacks`.
+fn match_with_normalized(
+    slim: &[SearchableMessage],
+    haystacks: &[String],
+    needle: &str,
+) -> Option<SearchHit> {
     if needle.is_empty() || slim.is_empty() {
         return None;
     }
@@ -244,8 +300,7 @@ pub fn match_searchable_messages(slim: &[SearchableMessage], query: &str) -> Opt
     let mut match_count = 0usize;
     let mut best: Option<SearchHit> = None;
     let needle_chars = needle.chars().count();
-    for msg in slim.iter().rev() {
-        let hay = normalize_search_text(&msg.text);
+    for (msg, hay) in slim.iter().zip(haystacks.iter()).rev() {
         let Some(at) = hay.find(needle) else {
             continue;
         };
@@ -259,7 +314,7 @@ pub fn match_searchable_messages(slim: &[SearchableMessage], query: &str) -> Opt
         }
         if best.is_none() {
             let lead_ws = hay.len() - hay.trim_start().len();
-            let char_at = byte_idx_to_char_idx(&hay, at).saturating_sub(lead_ws);
+            let char_at = byte_idx_to_char_idx(hay, at).saturating_sub(lead_ws);
             best = Some(SearchHit {
                 role: msg.role.clone(),
                 agent: msg.agent.clone(),
@@ -279,13 +334,12 @@ pub fn match_searchable_messages(slim: &[SearchableMessage], query: &str) -> Opt
         return None;
     }
 
-    let mut found_terms = HashSet::new();
+    let mut found_terms = HashSet::with_capacity(terms.len());
     let mut best_score = 0usize;
     let mut best_msg: Option<(&SearchableMessage, usize, usize)> = None;
     let mut total_term_hits = 0usize;
 
-    for msg in slim.iter().rev() {
-        let hay = normalize_search_text(&msg.text);
+    for (msg, hay) in slim.iter().zip(haystacks.iter()).rev() {
         let lead_ws = hay.len() - hay.trim_start().len();
         let mut msg_terms = 0usize;
         let mut first_at: Option<usize> = None;
@@ -295,7 +349,7 @@ pub fn match_searchable_messages(slim: &[SearchableMessage], query: &str) -> Opt
                 found_terms.insert(t_idx);
                 msg_terms += 1;
                 total_term_hits += 1;
-                let char_at = byte_idx_to_char_idx(&hay, at).saturating_sub(lead_ws);
+                let char_at = byte_idx_to_char_idx(hay, at).saturating_sub(lead_ws);
                 if first_at.is_none_or(|prev| char_at < prev) {
                     first_at = Some(char_at);
                     first_len = term.chars().count();
@@ -322,9 +376,39 @@ pub fn match_searchable_messages(slim: &[SearchableMessage], query: &str) -> Opt
     })
 }
 
+/// Matches `query` against searchable user/assistant messages.
+pub fn match_searchable_messages(slim: &[SearchableMessage], query: &str) -> Option<SearchHit> {
+    let needle = normalize_search_text(query);
+    let needle = needle.trim();
+    if needle.is_empty() || slim.is_empty() {
+        return None;
+    }
+    let haystacks: Vec<String> = slim
+        .iter()
+        .map(|m| normalize_search_text(&m.text))
+        .collect();
+    match_with_normalized(slim, &haystacks, needle)
+}
+
 pub fn match_messages(messages: &[SearchMessageInput], query: &str) -> Option<SearchHit> {
     let slim = extract_searchable_messages(messages);
     match_searchable_messages(&slim, query)
+}
+
+/// Minimal typed projection of a saved chat JSON file for fast indexing (skips tool outputs, diffs, attachments).
+#[derive(Deserialize)]
+struct ChatSearchFile {
+    id: Option<String>,
+    messages: Option<Vec<RawSearchMsg>>,
+}
+
+#[derive(Deserialize)]
+struct RawSearchMsg {
+    #[serde(default)]
+    compact: bool,
+    role: Option<String>,
+    agent: Option<String>,
+    text: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -333,6 +417,7 @@ struct IndexedChatDoc {
     chat_id: String,
     tokens: Vec<String>,
     messages: Vec<SearchableMessage>,
+    normalized: Vec<String>,
 }
 
 /// Incremental in-memory inverted index owned by `clankerd`, keyed by absolute chat file path.
@@ -369,11 +454,13 @@ impl DaemonSearchIndex {
     ) {
         self.remove_doc(&file);
         let mut token_set = HashSet::new();
+        let mut normalized = Vec::with_capacity(messages.len());
         for m in &messages {
-            tokenize_into(&m.text, &mut token_set, MAX_TOKENS_PER_CHAT);
-            if token_set.len() >= MAX_TOKENS_PER_CHAT {
-                break;
+            let norm = normalize_search_text(&m.text);
+            if token_set.len() < MAX_TOKENS_PER_CHAT {
+                tokenize_into(&norm, &mut token_set, MAX_TOKENS_PER_CHAT);
             }
+            normalized.push(norm);
         }
         let tokens: Vec<String> = token_set.into_iter().collect();
         for tok in &tokens {
@@ -389,6 +476,7 @@ impl DaemonSearchIndex {
                 chat_id,
                 tokens,
                 messages,
+                normalized,
             },
         );
     }
@@ -421,19 +509,38 @@ impl DaemonSearchIndex {
             if self.docs.get(&path).is_some_and(|d| d.stamp == stamp) {
                 continue;
             }
-            let Ok(raw) = fs::read_to_string(&path) else {
+            let Ok(raw) = fs::read(&path) else {
                 continue;
             };
-            let Ok(val) = serde_json::from_str::<Value>(&raw) else {
+            let Ok(parsed) = serde_json::from_slice::<ChatSearchFile>(&raw) else {
                 continue;
             };
-            let Some(chat_id) = val.get("id").and_then(Value::as_str).map(ToOwned::to_owned) else {
+            let (Some(chat_id), Some(raw_msgs)) = (parsed.id, parsed.messages) else {
                 continue;
             };
-            if !val.get("messages").is_some_and(Value::is_array) {
-                continue;
+            let mut messages = Vec::new();
+            for m in raw_msgs {
+                if m.compact {
+                    continue;
+                }
+                let Some(role) = m.role else {
+                    continue;
+                };
+                if role != "user" && role != "assistant" {
+                    continue;
+                }
+                let Some(text) = m.text else {
+                    continue;
+                };
+                if text.trim().is_empty() {
+                    continue;
+                }
+                messages.push(SearchableMessage {
+                    role,
+                    agent: m.agent,
+                    text,
+                });
             }
-            let messages = extract_searchable_from_json(&val);
             self.upsert_doc(path, stamp, chat_id, messages);
         }
 
@@ -459,16 +566,16 @@ impl DaemonSearchIndex {
                 .cloned()
                 .collect();
         }
-        let mut candidate_sets: Vec<HashSet<PathBuf>> = Vec::with_capacity(terms.len());
+        let mut candidate_sets: Vec<HashSet<&PathBuf>> = Vec::with_capacity(terms.len());
         let last_idx = terms.len() - 1;
         for (i, term) in terms.iter().enumerate() {
-            let mut matched = HashSet::new();
+            let mut matched: HashSet<&PathBuf> = HashSet::new();
             if i == last_idx {
                 for (tok, files) in &self.postings {
                     if tok.starts_with(term.as_str()) {
                         for f in files {
                             if f.parent() == Some(session_dir) {
-                                matched.insert(f.clone());
+                                matched.insert(f);
                             }
                         }
                     }
@@ -476,7 +583,7 @@ impl DaemonSearchIndex {
             } else if let Some(files) = self.postings.get(term.as_str()) {
                 for f in files {
                     if f.parent() == Some(session_dir) {
-                        matched.insert(f.clone());
+                        matched.insert(f);
                     }
                 }
             }
@@ -493,7 +600,7 @@ impl DaemonSearchIndex {
                 break;
             }
         }
-        acc.into_iter().collect()
+        acc.into_iter().cloned().collect()
     }
 
     pub fn search(&mut self, params: &SearchMessagesParams) -> SearchMessagesResult {
@@ -527,7 +634,9 @@ impl DaemonSearchIndex {
                         if skip_ids.contains(&doc.chat_id) {
                             continue;
                         }
-                        if let Some(hit) = match_searchable_messages(&doc.messages, needle) {
+                        if let Some(hit) =
+                            match_with_normalized(&doc.messages, &doc.normalized, needle)
+                        {
                             matches.insert(doc.chat_id.clone(), hit);
                         }
                     }
