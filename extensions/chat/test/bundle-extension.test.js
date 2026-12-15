@@ -17,6 +17,9 @@ test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, b
   const staged = path.join(tmp, 'chat');
   fs.mkdirSync(staged, { recursive: true });
   fs.copyFileSync(path.join(chatSrc, 'extension.js'), path.join(staged, 'extension.js'));
+  if (fs.existsSync(path.join(chatSrc, 'extension.ts'))) {
+    fs.copyFileSync(path.join(chatSrc, 'extension.ts'), path.join(staged, 'extension.ts'));
+  }
   fs.copyFileSync(path.join(chatSrc, 'package.json'), path.join(staged, 'package.json'));
   fs.cpSync(path.join(chatSrc, 'lib'), path.join(staged, 'lib'), { recursive: true });
   fs.cpSync(path.join(chatSrc, 'media'), path.join(staged, 'media'), { recursive: true });
@@ -31,6 +34,7 @@ test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, b
   assert.ok(fs.existsSync(stats.bundleFile), 'extension.bundle.js must exist');
   assert.ok(stats.sharedBundleFile && fs.existsSync(stats.sharedBundleFile), 'lib/_shared.bundle.js must exist');
   assert.ok(!fs.existsSync(path.join(staged, 'extension.js')), 'unbundled extension.js should be removed');
+  assert.ok(!fs.existsSync(path.join(staged, 'extension.ts')), 'unbundled extension.ts should be removed');
   assert.ok(stats.prunedCount >= 180, `expected >= 180 lib modules pruned, got ${stats.prunedCount}`);
   assert.ok(stats.afterJsCount <= 20, `expected <= 20 JS files remaining across root+lib, got ${stats.afterJsCount}`);
 

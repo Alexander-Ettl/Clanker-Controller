@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
-const source = fs.readFileSync(path.join(__dirname, '..', 'extension.js'), 'utf8');
+const source = fs.readFileSync(path.join(__dirname, '..', 'extension.ts'), 'utf8');
 
 test('the in-editor dictation key is contributed, registered, and leaves F9 in text editors alone', () => {
   assert.ok(pkg.contributes.commands.some((c) => c.command === 'aiChatPanel.dictateToggle'), 'the command is listed');
