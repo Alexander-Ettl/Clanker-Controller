@@ -1700,6 +1700,9 @@ html[data-reduced-effects] .status-wording-range::-webkit-slider-thumb { animati
   place-items: center;
 }
 .cs-uh-refresh svg { width: 13px; height: 13px; }
+.cs-uh-refresh.is-spinning svg {
+  animation: ring-load-turn 0.9s linear infinite;
+}
 
 .cs-uh-seg {
   display: inline-flex;
@@ -2307,6 +2310,235 @@ body.vscode-light .cs-uh-rank.is-bottom { color: #0f766e; }
 }
 .cs-uh-foot {
   margin-top: 4px;
+}
+
+/* Usage History loading skeletons: reuse the global .skeleton shimmer (style.css) and the launcher's usage-circle
+   concentric .ring-loader (launcher.css) so initial open, range switches, and manual refreshes hold layout steady. */
+.cs-pane[data-pane="usageHistory"].is-loading .skeleton {
+  animation: skeleton-shimmer 1.5s ease-in-out infinite;
+  animation-delay: calc(var(--skel-i, 0) * 45ms);
+}
+.cs-uh-skel-val {
+  height: 20px;
+  margin: 1.5px 0;
+  border-radius: 6px;
+}
+.cs-uh-skel-sub {
+  height: 10px;
+  margin: 2px 0;
+  border-radius: 5px;
+}
+.cs-uh-skel-split {
+  width: 100%;
+  height: 100%;
+  border-radius: 3px;
+}
+.cs-uh-skel-readout {
+  height: 11px;
+  width: min(210px, 78%);
+  margin: 2px 0;
+  border-radius: 5px;
+}
+
+.cs-uh-skel-chart {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  height: 166px;
+  width: 100%;
+}
+.cs-uh-skel-plot {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 10px 10px 0 44px;
+  min-height: 0;
+}
+.cs-uh-skel-grid {
+  position: absolute;
+  left: 44px;
+  right: 10px;
+  height: 1px;
+  background: rgb(var(--ink) / 0.08);
+  pointer-events: none;
+}
+.cs-uh-skel-grid.is-top { top: 10px; }
+.cs-uh-skel-grid.is-mid { top: calc(10px + (100% - 10px) * 0.5); }
+.cs-uh-skel-grid.is-bot { bottom: 0; }
+.cs-uh-skel-ytick {
+  position: absolute;
+  left: 8px;
+  width: 26px;
+  height: 7px;
+  border-radius: 3.5px;
+  transform: translateY(-50%);
+}
+.cs-uh-skel-ytick.is-top { top: 10px; }
+.cs-uh-skel-ytick.is-mid { top: calc(10px + (100% - 10px) * 0.5); }
+.cs-uh-skel-ytick.is-bot { bottom: -3.5px; transform: none; width: 12px; left: 22px; }
+.cs-uh-skel-bar {
+  flex: 1;
+  min-width: 4px;
+  height: var(--skel-h, 40%);
+  border-radius: 3px 3px 0 0;
+}
+.cs-uh-skel-xaxis {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 24px;
+  padding: 0 12px 0 46px;
+}
+.cs-uh-skel-xtick {
+  width: 34px;
+  height: 7px;
+  border-radius: 3.5px;
+}
+.cs-uh-skel-leg {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.cs-uh-skel-leg-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 2.5px;
+  flex: none;
+}
+.cs-uh-skel-leg-lbl {
+  width: 48px;
+  height: 9px;
+  border-radius: 4.5px;
+}
+
+/* Concentric usage-circle ring loader reused inside the Project token share donut slot. */
+.cs-uh-donut-loader {
+  --agent: var(--accent);
+}
+.cs-uh-donut-loader-track {
+  fill: none;
+  stroke: rgb(var(--ink) / 0.075);
+}
+.cs-uh-donut-loader-track.is-outer { stroke-width: 9; }
+.cs-uh-donut-loader-track.is-inner { stroke-width: 6.5; }
+.cs-uh-donut-loader .ring-loader {
+  opacity: 1;
+}
+.cs-uh-donut-loader .ring-loader circle {
+  fill: none;
+  stroke-linecap: round;
+  stroke-dasharray: 28 72;
+  stroke-width: 9;
+  stroke: color-mix(in srgb, var(--accent) 68%, #8e8e93);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ring-load-turn 1.4s linear infinite;
+}
+.cs-uh-donut-loader .ring-loader circle + circle {
+  stroke-width: 6.5;
+  stroke: color-mix(in srgb, var(--accent) 42%, #8e8e93);
+  animation-direction: reverse;
+  animation-duration: 2.1s;
+}
+body.vscode-light .cs-uh-donut-loader .ring-loader circle {
+  stroke: color-mix(in srgb, var(--accent) 76%, #64748b);
+}
+body.vscode-light .cs-uh-donut-loader .ring-loader circle + circle {
+  stroke: color-mix(in srgb, var(--accent) 46%, #94a3b8);
+}
+.cs-uh-donut-row.is-skel {
+  pointer-events: none;
+  cursor: default;
+}
+.cs-uh-skel-swatch {
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+}
+.cs-uh-skel-tile-sm {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+}
+.cs-uh-skel-tile-md {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  flex: none;
+}
+.cs-uh-skel-line {
+  height: 10px;
+  border-radius: 5px;
+}
+.cs-uh-skel-pct {
+  width: 26px;
+  height: 10px;
+  border-radius: 5px;
+}
+
+.cs-uh-skel-dist {
+  display: flex;
+  flex-direction: column;
+  height: 98px;
+  width: 100%;
+}
+.cs-uh-skel-dist-plot {
+  position: relative;
+  flex: 1;
+  display: flex;
+  align-items: flex-end;
+  gap: 5px;
+  padding: 8px 6px 0;
+  border-bottom: 1px solid rgb(var(--ink) / 0.08);
+}
+.cs-uh-skel-dist-axis {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+}
+.cs-uh-extreme.is-skel .cs-uh-skel-tag {
+  width: 36px;
+  height: 15px;
+  border-radius: 4px;
+}
+.cs-uh-row.is-skel {
+  pointer-events: none;
+}
+.cs-uh-row.is-skel .cs-uh-skel-num {
+  width: 42px;
+  height: 10px;
+  border-radius: 5px;
+  margin-left: auto;
+}
+.cs-uh-row.is-skel .cs-uh-skel-num-sub {
+  width: 30px;
+  height: 8px;
+  border-radius: 4px;
+  margin-left: auto;
+  margin-top: 2px;
+}
+.cs-uh-row.is-skel .cs-uh-skel-micro {
+  height: 3.5px;
+  border-radius: 2px;
+  margin-top: 2px;
+}
+.cs-uh-row.is-skel .cs-uh-skel-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cs-pane[data-pane="usageHistory"].is-loading .skeleton,
+  .cs-uh-donut-loader .ring-loader circle,
+  .cs-uh-refresh.is-spinning svg {
+    animation: none !important;
+  }
 }
 
 @media (max-width: 640px) {

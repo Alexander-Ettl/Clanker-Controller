@@ -2983,7 +2983,10 @@
       if (target === 'look') vscode.postMessage({ type: 'requestProjectIcons' });
       if (target === 'chats') vscode.postMessage({ type: 'requestPostTurnSettings' });
       if (target === 'usage') vscode.postMessage({ type: 'requestResets' });
-      if (target === 'usageHistory') vscode.postMessage({ type: 'requestUsageHistory', range: uhState.range });
+      if (target === 'usageHistory') {
+        setUhLoading(true, { skeleton: !uhState.data });
+        vscode.postMessage({ type: 'requestUsageHistory', range: uhState.range });
+      }
       if (target === 'skills') vscode.postMessage({ type: 'requestSkills' });
       if (target === 'knowledge') vscode.postMessage({ type: 'requestKnowledge' });
       if (target === 'remote') vscode.postMessage({ type: 'requestRemoteGateway' });
@@ -7414,6 +7417,8 @@
       projFilter: '',
       distScale: 'auto', // 'auto' | 'linear' | 'log'
       data: null,
+      loading: false,
+      showingSkeleton: false,
     };
     const UH_PROJECT_PALETTE = ['#d97742', '#7c6ff5', '#22a6c9', '#34c38f', '#e5a93c', '#94a3b8'];
 
@@ -8204,17 +8209,243 @@
       $('uhFoot').textContent = footParts.join(' · ');
     }
 
+    const uhPane: HTMLElement | null = stage.querySelector('.cs-pane[data-pane="usageHistory"]');
+
+    function makeSkel(cls: string, width?: string, idx = 0): HTMLElement {
+      const el = document.createElement('span');
+      el.className = `skeleton ${cls}`;
+      el.setAttribute('aria-hidden', 'true');
+      if (width) el.style.width = width;
+      if (idx) el.style.setProperty('--skel-i', String(idx));
+      return el;
+    }
+
+    function renderUhSkeleton() {
+      uhState.showingSkeleton = true;
+
+      // 4 KPI cards: keep static labels visible, shimmer the numeric value & secondary line at matching height.
+      $('uhTotalTokens').replaceChildren(makeSkel('cs-uh-skel-val', '56%', 0));
+      $('uhTotalTurns').replaceChildren(makeSkel('cs-uh-skel-sub', '78%', 1));
+
+      $('uhCacheHit').replaceChildren(makeSkel('cs-uh-skel-val', '46%', 1));
+      $('uhSplitBar').replaceChildren(makeSkel('cs-uh-skel-split', '100%', 2));
+      $('uhSplitText').replaceChildren(makeSkel('cs-uh-skel-sub', '86%', 2));
+
+      $('uhTotalUsd').replaceChildren(makeSkel('cs-uh-skel-val', '50%', 2));
+      $('uhUsdSub').replaceChildren(makeSkel('cs-uh-skel-sub', '68%', 3));
+
+      $('uhCacheSavings').replaceChildren(makeSkel('cs-uh-skel-val', '42%', 3));
+      $('uhCacheRate').replaceChildren(makeSkel('cs-uh-skel-sub', '64%', 4));
+
+      // Main time-series chart card: matching 166px plot silhouette + staggered shimmer bars + legend chips.
+      $('uhReadout').replaceChildren(makeSkel('cs-uh-skel-readout', undefined, 1));
+      const chartWrap = $('uhChartWrap');
+      chartWrap.replaceChildren();
+      const chartSkel = document.createElement('div');
+      chartSkel.className = 'cs-uh-skel-chart';
+      chartSkel.setAttribute('aria-hidden', 'true');
+      const plot = document.createElement('div');
+      plot.className = 'cs-uh-skel-plot';
+      for (const pos of ['is-top', 'is-mid', 'is-bot']) {
+        const grid = document.createElement('span');
+        grid.className = `cs-uh-skel-grid ${pos}`;
+        plot.append(grid, makeSkel(`cs-uh-skel-ytick ${pos}`));
+      }
+      const barHeights = [24, 38, 30, 56, 46, 72, 60, 86, 68, 52, 76, 92, 64, 42, 58, 34];
+      barHeights.forEach((h, i) => {
+        const bar = makeSkel('cs-uh-skel-bar', undefined, i);
+        bar.style.setProperty('--skel-h', `${h}%`);
+        plot.append(bar);
+      });
+      const xaxis = document.createElement('div');
+      xaxis.className = 'cs-uh-skel-xaxis';
+      for (let i = 0; i < 4; i++) xaxis.append(makeSkel('cs-uh-skel-xtick', undefined, i * 2));
+      chartSkel.append(plot, xaxis);
+      chartWrap.append(chartSkel);
+
+      const legend = $('uhLegend');
+      legend.replaceChildren();
+      ['56px', '48px', '62px'].forEach((w, i) => {
+        const chip = document.createElement('span');
+        chip.className = 'cs-uh-skel-leg';
+        chip.setAttribute('aria-hidden', 'true');
+        chip.append(makeSkel('cs-uh-skel-leg-dot', undefined, i), makeSkel('cs-uh-skel-leg-lbl', w, i));
+        legend.append(chip);
+      });
+
+      // Mini Chart A: Project token share — reuse launcher usage-circle concentric .ring-loader SVG + 5 legend rows.
+      $('uhDonutSub').replaceChildren(makeSkel('cs-uh-skel-readout', '150px', 2));
+      const donutWrap = $('uhDonutWrap');
+      donutWrap.replaceChildren();
+      const NS = 'http://www.w3.org/2000/svg';
+      const svgEl = (tag: string, attrs: Record<string, string | number> = {}) => {
+        const node = document.createElementNS(NS, tag);
+        for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, String(v));
+        return node;
+      };
+      const donutSvg = svgEl('svg', { class: 'cs-uh-donut-svg cs-uh-donut-loader', viewBox: '0 0 96 96', role: 'img', 'aria-label': 'Loading project token share' });
+      donutSvg.append(
+        svgEl('circle', { class: 'cs-uh-donut-loader-track is-outer', cx: 48, cy: 48, r: 36 }),
+        svgEl('circle', { class: 'cs-uh-donut-loader-track is-inner', cx: 48, cy: 48, r: 23.5 }),
+      );
+      const loaderGroup = svgEl('g', { class: 'ring-loader' });
+      loaderGroup.append(
+        svgEl('circle', { cx: 48, cy: 48, r: 36, pathLength: 100 }),
+        svgEl('circle', { cx: 48, cy: 48, r: 23.5, pathLength: 100 }),
+      );
+      donutSvg.append(loaderGroup);
+
+      const donutList = document.createElement('div');
+      donutList.className = 'cs-uh-donut-legend';
+      donutList.setAttribute('aria-hidden', 'true');
+      ['78%', '64%', '72%', '56%', '62%'].forEach((w, i) => {
+        const row = document.createElement('div');
+        row.className = 'cs-uh-donut-row is-skel';
+        row.append(
+          makeSkel('cs-uh-skel-swatch', undefined, i),
+          makeSkel('cs-uh-skel-tile-sm', undefined, i),
+          makeSkel('cs-uh-skel-line', w, i + 1),
+          makeSkel('cs-uh-skel-pct', undefined, i + 2),
+        );
+        donutList.append(row);
+      });
+      const otherRow = document.createElement('div');
+      otherRow.className = 'cs-uh-donut-row is-other is-skel';
+      otherRow.append(
+        makeSkel('cs-uh-skel-swatch', undefined, 5),
+        makeSkel('cs-uh-skel-line', '54%', 6),
+        makeSkel('cs-uh-skel-pct', undefined, 7),
+      );
+      donutList.append(otherRow);
+      donutWrap.append(donutSvg, donutList);
+
+      // Mini Chart B: Ranked project distribution — descending bars + Most/Least rows.
+      $('uhDistTitle').textContent = 'Project distribution';
+      $('uhDistReadout').replaceChildren(makeSkel('cs-uh-skel-readout', '132px', 3));
+      const distWrap = $('uhDistWrap');
+      distWrap.replaceChildren();
+      const distSkel = document.createElement('div');
+      distSkel.className = 'cs-uh-skel-dist';
+      distSkel.setAttribute('aria-hidden', 'true');
+      const distPlot = document.createElement('div');
+      distPlot.className = 'cs-uh-skel-dist-plot';
+      [92, 74, 60, 48, 38, 30, 24, 19, 15, 12, 9, 7].forEach((h, i) => {
+        const bar = makeSkel('cs-uh-skel-bar', undefined, i);
+        bar.style.setProperty('--skel-h', `${h}%`);
+        distPlot.append(bar);
+      });
+      const distAxis = document.createElement('div');
+      distAxis.className = 'cs-uh-skel-dist-axis';
+      distAxis.append(makeSkel('cs-uh-skel-xtick', '42px', 1), makeSkel('cs-uh-skel-xtick', '48px', 4));
+      distSkel.append(distPlot, distAxis);
+      distWrap.append(distSkel);
+
+      const extremes = $('uhExtremes');
+      extremes.replaceChildren();
+      ['72%', '58%'].forEach((w, i) => {
+        const row = document.createElement('div');
+        row.className = 'cs-uh-extreme is-skel';
+        row.setAttribute('aria-hidden', 'true');
+        row.append(
+          makeSkel('cs-uh-skel-tag', undefined, i),
+          makeSkel('cs-uh-skel-tile-sm', undefined, i),
+          makeSkel('cs-uh-skel-line', w, i + 1),
+          makeSkel('cs-uh-skel-line', '54px', i + 2),
+        );
+        extremes.append(row);
+      });
+
+      // Projects table skeleton
+      $('uhProjectsTitle').textContent = 'Token usage by project';
+      $('uhProjectsSub').replaceChildren(makeSkel('cs-uh-skel-readout', '184px', 2));
+      const projTable = $('uhProjectsTable');
+      projTable.replaceChildren();
+      const projHead = document.createElement('div');
+      projHead.className = 'cs-uh-row cs-uh-proj-row is-head';
+      projHead.innerHTML = '<span>Project</span><span class="is-num">Tokens</span><span class="is-num">Share</span><span class="is-num">API cost</span>';
+      projTable.append(projHead);
+      [
+        { name: '66%', bar: '88%' },
+        { name: '52%', bar: '58%' },
+        { name: '60%', bar: '36%' },
+        { name: '44%', bar: '22%' },
+      ].forEach((spec, i) => {
+        const row = document.createElement('div');
+        row.className = 'cs-uh-row cs-uh-proj-row is-skel';
+        row.setAttribute('aria-hidden', 'true');
+        const cell = document.createElement('div');
+        cell.className = 'cs-uh-proj-cell';
+        const bodyCol = document.createElement('div');
+        bodyCol.className = 'cs-uh-proj-body';
+        bodyCol.append(makeSkel('cs-uh-skel-line', spec.name, i), makeSkel('cs-uh-skel-micro', spec.bar, i + 1));
+        cell.append(makeSkel('cs-uh-skel-tile-md', undefined, i), bodyCol);
+        const tokCell = document.createElement('div');
+        tokCell.className = 'cs-uh-metric-cell';
+        tokCell.append(makeSkel('cs-uh-skel-num', '46px', i + 1), makeSkel('cs-uh-skel-num-sub', '32px', i + 2));
+        row.append(cell, tokCell, makeSkel('cs-uh-skel-num', '30px', i + 2), makeSkel('cs-uh-skel-num', '42px', i + 3));
+        projTable.append(row);
+      });
+      $('uhProjectsFoot').textContent = '';
+
+      // Model & provider breakdown table skeleton
+      const modelTable = $('uhTable');
+      modelTable.replaceChildren();
+      const modelHead = document.createElement('div');
+      modelHead.className = 'cs-uh-row is-head';
+      modelHead.innerHTML = '<span>Name</span><span class="is-num">Input</span><span class="is-num">Output</span><span class="is-num">Cache</span><span class="is-num">Total</span><span class="is-num">API cost</span>';
+      modelTable.append(modelHead);
+      [
+        { name: '64%', bar: '90%' },
+        { name: '50%', bar: '62%' },
+        { name: '58%', bar: '40%' },
+        { name: '46%', bar: '24%' },
+      ].forEach((spec, i) => {
+        const row = document.createElement('div');
+        row.className = 'cs-uh-row is-skel';
+        row.setAttribute('aria-hidden', 'true');
+        const nameCol = document.createElement('div');
+        nameCol.className = 'cs-uh-name-col';
+        const nameTop = document.createElement('div');
+        nameTop.className = 'cs-uh-name-top';
+        nameTop.append(makeSkel('cs-uh-skel-dot', undefined, i), makeSkel('cs-uh-skel-line', spec.name, i + 1));
+        nameCol.append(nameTop, makeSkel('cs-uh-skel-micro', spec.bar, i + 1));
+        row.append(
+          nameCol,
+          makeSkel('cs-uh-skel-num', '34px', i + 1),
+          makeSkel('cs-uh-skel-num', '34px', i + 2),
+          makeSkel('cs-uh-skel-num', '38px', i + 2),
+          makeSkel('cs-uh-skel-num', '42px', i + 3),
+          makeSkel('cs-uh-skel-num', '40px', i + 3),
+        );
+        modelTable.append(row);
+      });
+      $('uhFoot').textContent = '';
+    }
+
+    function setUhLoading(loading: boolean, { skeleton = false }: { skeleton?: boolean } = {}) {
+      uhState.loading = Boolean(loading);
+      if (!loading) uhState.showingSkeleton = false;
+      uhPane?.classList.toggle('is-loading', uhState.loading);
+      uhPane?.setAttribute('aria-busy', uhState.loading ? 'true' : 'false');
+      $('uhRefresh')?.classList.toggle('is-spinning', uhState.loading);
+      if (uhState.loading && skeleton) renderUhSkeleton();
+    }
+
     function usageHistory(data) {
       if (!data) return;
       uhState.data = data;
       if (data.range) uhState.range = data.range;
+      setUhLoading(false);
       renderUsageHistory();
     }
 
     uhRangeBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
-        uhState.range = btn.dataset.uhRange;
+        const nextRange = btn.dataset.uhRange;
+        if (nextRange === uhState.range && uhState.data && !uhState.loading) return;
+        uhState.range = nextRange;
         syncUhButtons();
+        setUhLoading(true, { skeleton: true });
         vscode.postMessage({ type: 'requestUsageHistory', range: uhState.range });
       });
     });
@@ -8222,18 +8453,21 @@
       btn.addEventListener('click', () => {
         uhState.metric = btn.dataset.uhMetric;
         if (uhState.metric === 'cost' && uhState.stack === 'type') uhState.stack = 'provider';
+        if (uhState.showingSkeleton || !uhState.data) { syncUhButtons(); return; }
         renderUsageHistory();
       });
     });
     uhStackBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         uhState.stack = btn.dataset.uhStack;
+        if (uhState.showingSkeleton || !uhState.data) { syncUhButtons(); return; }
         renderUsageHistory();
       });
     });
     uhGroupBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         uhState.groupBy = btn.dataset.uhGroup;
+        if (uhState.showingSkeleton || !uhState.data) { syncUhButtons(); return; }
         renderUsageHistory();
       });
     });
@@ -8241,21 +8475,22 @@
       btn.addEventListener('click', () => {
         uhState.distScale = btn.dataset.uhScale;
         syncUhButtons();
-        if (uhState.data) renderUhProjectCharts(uhState.data);
+        if (uhState.data && !uhState.showingSkeleton) renderUhProjectCharts(uhState.data);
       });
     });
     uhPsortBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         uhState.projSort = btn.dataset.uhPsort;
         syncUhButtons();
-        if (uhState.data) renderUhProjectsTable(uhState.data);
+        if (uhState.data && !uhState.showingSkeleton) renderUhProjectsTable(uhState.data);
       });
     });
     $('uhProjectFilter')?.addEventListener('input', (ev) => {
       uhState.projFilter = ev.target.value || '';
-      if (uhState.data) renderUhProjectsTable(uhState.data);
+      if (uhState.data && !uhState.showingSkeleton) renderUhProjectsTable(uhState.data);
     });
     $('uhRefresh')?.addEventListener('click', () => {
+      setUhLoading(true, { skeleton: true });
       vscode.postMessage({ type: 'requestUsageHistory', range: uhState.range, force: true });
     });
 

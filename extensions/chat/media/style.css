@@ -3231,6 +3231,7 @@ body.vscode-light .history-search-hit {
   animation: skeleton-shimmer 1.5s ease-in-out 4;
 }
 @keyframes skeleton-shimmer { from { background-position: -200% 0; } to { background-position: 200% 0; } }
+@keyframes ring-load-turn { to { rotate: 360deg; } }
 .chat-skeleton { display: flex; flex-direction: column; gap: 14px; padding: 4px 2px; }
 .skel-user { display: flex; justify-content: flex-end; }
 .skel-user .skeleton { height: 36px; border-radius: var(--bubble-radius, 18px) var(--bubble-radius, 18px) 6px var(--bubble-radius, 18px); }
