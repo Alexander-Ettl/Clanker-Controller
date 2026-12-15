@@ -598,8 +598,9 @@ class NdjsonByteFramer {
 
   push(buf: Buffer | string | Uint8Array, onLine: (line: string) => void, onError?: (err: Error) => void): void {
     const data = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+    const len = data.length;
     let offset = 0;
-    while (offset < data.length) {
+    while (offset < len) {
       const nl = data.indexOf(0x0a, offset);
       if (this.discarding) {
         if (nl === -1) return;
@@ -609,42 +610,56 @@ class NdjsonByteFramer {
       }
 
       if (nl === -1) {
-        const rest = data.subarray(offset);
-        if (this.bufferedBytes + rest.length > this.maxBytes + 1) {
-          this.chunks = [];
+        const rem = len - offset;
+        if (this.bufferedBytes + rem > this.maxBytes + 1) {
+          this.chunks.length = 0;
           this.bufferedBytes = 0;
           this.discarding = true;
           onError?.(new Error(`NDJSON frame exceeded ${this.maxBytes} bytes`));
           return;
         }
-        this.chunks.push(Buffer.from(rest));
-        this.bufferedBytes += rest.length;
+        const copy = Buffer.allocUnsafe(rem);
+        data.copy(copy, 0, offset, len);
+        this.chunks.push(copy);
+        this.bufferedBytes += rem;
         return;
       }
 
-      const part = data.subarray(offset, nl);
-      const total = this.bufferedBytes + part.length;
+      if (this.chunks.length === 0) {
+        // Zero-allocation fast path: scan lines directly in the incoming Buffer without subarray/concat.
+        let end = nl;
+        if (end > offset && data[end - 1] === 0x0d) end--;
+        const lineLen = end - offset;
+        if (lineLen > this.maxBytes) {
+          onError?.(new Error(`NDJSON frame exceeded ${this.maxBytes} bytes`));
+        } else if (lineLen > 0) {
+          onLine(data.toString('utf8', offset, end));
+        }
+        offset = nl + 1;
+        continue;
+      }
+
+      const partLen = nl - offset;
+      const total = this.bufferedBytes + partLen;
       if (total > this.maxBytes + 1) {
-        this.chunks = [];
+        this.chunks.length = 0;
         this.bufferedBytes = 0;
         onError?.(new Error(`NDJSON frame exceeded ${this.maxBytes} bytes`));
         offset = nl + 1;
         continue;
       }
 
-      let lineBuf = this.chunks.length === 0
-        ? part
-        : Buffer.concat([...this.chunks, part], total);
-      this.chunks = [];
+      if (partLen > 0) this.chunks.push(data.subarray(offset, nl));
+      const lineBuf = Buffer.concat(this.chunks, total);
+      this.chunks.length = 0;
       this.bufferedBytes = 0;
 
-      if (lineBuf.length > 0 && lineBuf[lineBuf.length - 1] === 0x0d) {
-        lineBuf = lineBuf.subarray(0, lineBuf.length - 1);
-      }
-      if (lineBuf.length > this.maxBytes) {
+      let end = lineBuf.length;
+      if (end > 0 && lineBuf[end - 1] === 0x0d) end--;
+      if (end > this.maxBytes) {
         onError?.(new Error(`NDJSON frame exceeded ${this.maxBytes} bytes`));
-      } else if (lineBuf.length > 0) {
-        onLine(lineBuf.toString('utf8'));
+      } else if (end > 0) {
+        onLine(lineBuf.toString('utf8', 0, end));
       }
       offset = nl + 1;
     }

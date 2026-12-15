@@ -36,8 +36,8 @@ function chatHtml(sidebar, glassRendering, reducedEffects) {
         if (resolved.startsWith(devOutDir + path.sep)) {
           return `${origin}/__webview_dist/${path.basename(resolved)}`;
         }
-        if (webviewBundle && !webviewBundle.packaged && resolved === path.resolve(webviewBundle.file)) {
-          return `${origin}/__webview_dist/${path.basename(webviewBundle.file)}`;
+        if (webviewBundle && !webviewBundle.packaged && resolved.startsWith(path.resolve(webviewBundle.dir) + path.sep)) {
+          return `${origin}/__webview_dist/${path.basename(resolved)}`;
         }
         return origin + '/' + path.relative('/panel/media', value.fsPath).replaceAll('\\', '/');
       },
@@ -65,8 +65,11 @@ export async function openChat(browser, { width, height, sidebar = false, scale 
         return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(devFile) });
       }
       const bundle = resolveWebviewBundle();
-      if (bundle && path.basename(bundle.file) === name && fs.existsSync(bundle.file)) {
-        return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(bundle.file) });
+      if (bundle) {
+        const bundledSibling = path.join(bundle.dir, name);
+        if (fs.existsSync(bundledSibling)) {
+          return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(bundledSibling) });
+        }
       }
       problems.push({ kind: 'request-failed', detail: `404 ${pathname}` });
       return route.fulfill({ status: 404 });

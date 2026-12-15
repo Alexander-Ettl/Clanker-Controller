@@ -143,7 +143,7 @@ const getSettingsFileMod = lazyMod(() => require('./lib/settings-file.js'));
 const createSettingsFile = lazyFn(getSettingsFileMod, 'createSettingsFile');
 const settingsSchemaFrom = lazyFn(getSettingsFileMod, 'schemaFrom');
 const applyRecommendedSettings = lazyFn(getSettingsFileMod, 'applyRecommendedSettings');
-const log = require('./lib/log.js'); // the Logs popup and the "Clanker Controller" output channel
+const log = lazyProxy(() => require('./lib/log.js')); // the Logs popup and the "Clanker Controller" output channel
 const getResetCreditsMod = lazyMod(() => require('./lib/reset-credits.js'));
 const ResetCredits = lazyCtor(getResetCreditsMod, 'ResetCredits');
 const { readQuotas, cachedQuotas, onDidChangeQuotas, recordClaudeUsage, claudeUsageAge, recordAntigravityLimit, recordUsageLimit, refreshQuotas, republishQuotas } = require('./lib/quota-bridge.js');
@@ -202,8 +202,9 @@ const getLocalChatMod = lazyMod(() => require('./lib/local-chat'));
 const checkLocalModel = lazyFn(getLocalChatMod, 'checkLocalModel');
 const getVoiceLearnMod = lazyMod(() => require('./lib/voice-learn.js'));
 const learnedCorrections = lazyFn(getVoiceLearnMod, 'learnedCorrections');
-const providers = require('./lib/providers'); // the coding-agent CLIs Clanker drives (docs/adding-a-provider.md)
-const { launchFailure } = require('./lib/providers/shared.js');
+const providers = lazyProxy(() => require('./lib/providers')); // the coding-agent CLIs Clanker drives (docs/adding-a-provider.md)
+const getProvidersSharedMod = lazyMod(() => require('./lib/providers/shared.js'));
+const launchFailure = lazyFn(getProvidersSharedMod, 'launchFailure');
 const getVoiceHotkeyMod = lazyMod(() => require('./lib/voice-hotkey.js'));
 const VoiceHotkey = lazyCtor(getVoiceHotkeyMod, 'VoiceHotkey');
 const getDictateSocketMod = lazyMod(() => require('./lib/dictate-socket.js'));
@@ -428,7 +429,7 @@ function collectTurnMentionContext(run, message, text) {
     directivePrefix: composerMentions.buildMentionDirectives({
       text,
       entities,
-      models: AVAILABLE_MODELS,
+      models: getAvailableModels(),
       resolvedRefs,
       resolvedContexts,
       resolvedProjects,
@@ -654,7 +655,14 @@ const windowOf = lazyFn(getRoutingMod, 'windowOf');
 const routingCapped = lazyFn(getRoutingMod, 'capped');
 // Waiting for usage with no named reset: the usage readings end the wait; this re-check is only the fallback.
 const USAGE_RECHECK_MS = 15 * 60 * 1000;
-const { MODEL_CATALOG, AVAILABLE_MODELS, defaultModel, modelOption, resolveModel, quotaFor, quotaPoolKey } = require('./lib/model-catalog.js');
+const getModelCatalogMod = lazyMod(() => require('./lib/model-catalog.js'));
+const getModelCatalog = () => getModelCatalogMod().MODEL_CATALOG;
+const getAvailableModels = () => getModelCatalogMod().AVAILABLE_MODELS;
+const defaultModel = lazyFn(getModelCatalogMod, 'defaultModel');
+const modelOption = lazyFn(getModelCatalogMod, 'modelOption');
+const resolveModel = lazyFn(getModelCatalogMod, 'resolveModel');
+const quotaFor = lazyFn(getModelCatalogMod, 'quotaFor');
+const quotaPoolKey = lazyFn(getModelCatalogMod, 'quotaPoolKey');
 const getCliToolsMod = lazyMod(() => require('./lib/cli-tools.ts'));
 const CliHub = lazyCtor(getCliToolsMod, 'CliHub');
 const runCli = lazyFn(getCliToolsMod, 'runCli');
@@ -678,7 +686,12 @@ const getAccountUsageMod = lazyMod(() => require('./lib/account-usage.js'));
 const accountUsage = lazyFn(getAccountUsageMod, 'accountUsage');
 const getCopilotUsageMod = lazyMod(() => require('./lib/copilot-usage.js'));
 const resetCopilotUsageCache = lazyFn(getCopilotUsageMod, 'resetCopilotUsageCache');
-const { DEFAULT_SYSTEM_PROMPT, cleanPrompt, resolveSystemPrompt, promptFor, permissionFor, appendInstructions } = require('./webview-src/scripts/model-prompts.ts');
+const getModelPromptsMod = lazyMod(() => require('./webview-src/scripts/model-prompts.ts'));
+const cleanPrompt = lazyFn(getModelPromptsMod, 'cleanPrompt');
+const resolveSystemPrompt = lazyFn(getModelPromptsMod, 'resolveSystemPrompt');
+const promptFor = lazyFn(getModelPromptsMod, 'promptFor');
+const permissionFor = lazyFn(getModelPromptsMod, 'permissionFor');
+const appendInstructions = lazyFn(getModelPromptsMod, 'appendInstructions');
 const getKnowledgeMod = lazyMod(() => require('./lib/knowledge'));
 const KnowledgeStore = lazyCtor(getKnowledgeMod, 'KnowledgeStore');
 const teamSkillsReviewText = (...args) => require('./lib/team-skills').teamSkillsReviewText(...args);
@@ -723,7 +736,9 @@ const chatTotal = lazyFn(getApiCostMod, 'chatTotal');
 const chatCost = lazyFn(getApiCostMod, 'chatCost');
 const turnCost = lazyFn(getApiCostMod, 'turnCost');
 const agyTurnUsage = lazyFn(getApiCostMod, 'agyTurnUsage');
-const { isLimitNotice, LIMIT_RE, resetsInMs } = require('./webview-src/scripts/limit-notice.ts');
+const getLimitNoticeMod = lazyMod(() => require('./webview-src/scripts/limit-notice.ts'));
+const isLimitNotice = lazyFn(getLimitNoticeMod, 'isLimitNotice');
+const resetsInMs = lazyFn(getLimitNoticeMod, 'resetsInMs');
 const getCapabilitiesHintMod = lazyMod(() => require('./lib/capabilities-hint.js'));
 const capabilitiesHint = lazyFn(getCapabilitiesHintMod, 'capabilitiesHint');
 const getSkillsLinkMod = lazyMod(() => require('./lib/skills-link.js'));
@@ -789,7 +804,7 @@ const isDue = lazyFn(getSchedulerQueueMod, 'isDue');
 const resetObserved = lazyFn(getSchedulerQueueMod, 'resetObserved');
 const freedBySwitch = lazyFn(getSchedulerQueueMod, 'freedBySwitch');
 const firstPrompt = lazyFn(getSchedulerQueueMod, 'firstPrompt');
-const { ATTACHMENT_LIMIT_MIB, MAX_ATTACHMENT_BYTES } = require('./lib/attachments');
+const getAttachmentsMod = lazyMod(() => require('./lib/attachments'));
 const getKeepAwakeMod = lazyMod(() => require('./lib/keep-awake'));
 const keepAwake = lazyFn(getKeepAwakeMod, 'keepAwake');
 const getRunnerLockMod = lazyMod(() => require('./lib/runner-lock.js'));
@@ -864,7 +879,8 @@ const contextLimitOf = (agent, context) => (context?.agent === agent && context.
 const modelWindow = (deps, model, context) => windowOf({ ...model, ...deps.routing?.getConfig().models[model.id] }, 0) || contextLimitOf(model.agent, context);
 /** The webview's gauge event for a saved chat.context. */
 const usageEventOf = (context) => ({ type: 'usage', agent: context.agent, contextTokens: context.tokens, contextWindow: context.limit, estimated: context.estimated });
-const DELTA_BATCH_MS = 33; // reply text reaches the window at most about every second frame, see ChatRun.postEvent
+const DELTA_BATCH_MS = 16; // reply text coalesces rapid chunks within ~1 frame (60Hz), see ChatRun.postEvent
+const ATLAS_EVENT_TYPES = new Set(['delta', 'notice', 'error', 'tool_start', 'tool_end', 'turn_complete', 'approval_required', 'question_required', 'subagent_start', 'subagent_end', 'upstream_error', 'limit']);
 const SUBAGENT_LOG_LIMIT = 3000; // subagent events kept per chat for the agents viewer
 const getNotifyMod = lazyMod(() => require('./lib/notify.js'));
 const notifyReply = lazyFn(getNotifyMod, 'notifyReply');
@@ -882,7 +898,9 @@ const getLoopCommandMod = lazyMod(() => require('./lib/loop-command.js'));
 const parseLoopCommand = lazyFn(getLoopCommandMod, 'parseLoopCommand');
 const chatWorktree = lazyProxy(() => require('./lib/chat-worktree.js'));
 const gitTree = lazyProxy(() => require('./lib/git-tree.ts'));
-const { verifyInstruction, ARCHITECT_PREFIX, buildInstruction } = require('./lib/turn-extras.ts');
+const getTurnExtrasMod = lazyMod(() => require('./lib/turn-extras.ts'));
+const verifyInstruction = lazyFn(getTurnExtrasMod, 'verifyInstruction');
+const buildInstruction = lazyFn(getTurnExtrasMod, 'buildInstruction');
 const getLocalReviewMod = lazyMod(() => require('./lib/local-review.js'));
 const buildReviewPrompt = lazyFn(getLocalReviewMod, 'buildReviewPrompt');
 const lifecycleHooks = lazyProxy(() => require('./lib/lifecycle-hooks.ts'));
@@ -995,10 +1013,12 @@ const SIDEBAR_CONTROLS = [
   { id: 'detail', target: '.detail-rail-section', label: 'Detail slider', description: 'Adjust how much tool activity the chat shows.' },
   { id: 'usage', target: '.rail-bottom', label: 'Usage rings', description: 'See remaining usage for connected providers.' },
 ];
-const SIDEBAR_DEFAULTS = require('./package.json').contributes.configuration.properties['aiChatPanel.sidebarControls'].default;
+let _sidebarDefaults: string[] | null = null;
+const getSidebarDefaults = () => (_sidebarDefaults ||= require('./package.json').contributes.configuration.properties['aiChatPanel.sidebarControls'].default);
 const sidebarControls = () => {
-  const value = vscode.workspace.getConfiguration('aiChatPanel').get('sidebarControls', SIDEBAR_DEFAULTS);
-  return [...new Set(Array.isArray(value) ? value : SIDEBAR_DEFAULTS)].filter(id => SIDEBAR_CONTROLS.some(item => item.id === id));
+  const defaults = getSidebarDefaults();
+  const value = vscode.workspace.getConfiguration('aiChatPanel').get('sidebarControls', defaults);
+  return [...new Set(Array.isArray(value) ? value : defaults)].filter(id => SIDEBAR_CONTROLS.some(item => item.id === id));
 };
 let sidebarControlWrites = Promise.resolve();
 const openFailedToolCards = () => vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('openFailedToolCards', false) === true;
@@ -1008,7 +1028,7 @@ const systemPromptConfig = () => {
   return {
     enabled: cfg.get<boolean>('systemPromptEnabled', true) !== false,
     text: cleanPrompt(cfg.get('systemPrompt', '')),
-    defaultText: DEFAULT_SYSTEM_PROMPT,
+    defaultText: getModelPromptsMod().DEFAULT_SYSTEM_PROMPT,
   };
 };
 // Agents are told where the settings file and 2D/3D preview CLI live, so they can fix settings or inspect/screenshot CAD & drawings on the spot.
@@ -1641,6 +1661,7 @@ const officePdf = lazyFn(getOfficePreviewMod, 'officePdf');
 const packIworkBundle = lazyFn(getOfficePreviewMod, 'packIworkBundle');
 const getWebviewAssetsMod = lazyMod(() => require('./lib/webview-assets.js'));
 const resolveWebviewBundle = lazyFn(getWebviewAssetsMod, 'resolveWebviewBundle');
+const resolveMediaScriptPath = lazyFn(getWebviewAssetsMod, 'resolveMediaScriptPath');
 const resolveMediaScriptUri = lazyFn(getWebviewAssetsMod, 'resolveMediaScriptUri');
 const externalWebviewOutDir = lazyFn(getWebviewAssetsMod, 'externalWebviewOutDir');
 const getBlenderPreviewMod = lazyMod(() => require('./lib/blender-preview.ts'));
@@ -1709,7 +1730,7 @@ async function openSignInPage(url) {
  */
 function chatModelFor(chat, agent) {
   const lastReply = [...(chat?.messages || [])].reverse().find((entry) => entry.role === 'assistant' && entry.agent === agent && entry.modelLabel);
-  const byLabel = lastReply && [...MODEL_CATALOG, ...AVAILABLE_MODELS].find((option) => option.agent === agent && option.label === lastReply.modelLabel);
+  const byLabel = lastReply && [...getModelCatalog(), ...getAvailableModels()].find((option) => option.agent === agent && option.label === lastReply.modelLabel);
   const saved = modelOption(chat?.modelId);
   return byLabel || (saved?.agent === agent ? saved : null) || defaultModel(agent);
 }
@@ -1795,7 +1816,7 @@ async function planTurn(run, message, deps) {
     const attachments = safeAttachmentPaths(deps, message.attachments);
     // Favorites bound Auto's choices; a manually selected discovered model can
     // still be used after its favorite is removed or its effort is changed.
-    const candidates = MODEL_CATALOG.filter(m => auto ? available.includes(m.agent) : !accounts || accounts.isEnabled(m.agent));
+    const candidates = getModelCatalog().filter(m => auto ? available.includes(m.agent) : !accounts || accounts.isEnabled(m.agent));
     if (option && !candidates.some(m => m.id === option.id)) candidates.push(option);
     const routedText = continuedPrompt(run.chat.messages, text);
     routingDecision = await deps.routing.router.route({ prompt: routedText, project: run.chat.projectId || deps.workspaceDir, project_name: deps.projects?.get(run.chat.projectId)?.name, project_aliases: [deps.workspaceDir, deps.projects?.get(run.chat.projectId)?.name], stack: projectStack(deps.workspaceDir), language: vscode.env.language, recent_work: run.chat.messages.filter(m=>m.role==='user'||m.role==='assistant').slice(-deps.routing.getConfig().policy.recent_messages), previous, manual_pick: option?.id, screenshot: routedImages(attachments).length > 0, attachments, context_tokens: run.chat.context?.tokens || 0, context_windows: Object.fromEntries(candidates.map(m => [m.id, modelWindow(deps, m, run.chat.context)])), context_pct: previous ? (run.chat.context?.tokens || 0) / modelWindow(deps, previous, run.chat.context) * 100 : 0, turns_since_switch: run.chat.routingTurns || 0, retry: message.retry === true, new_chat: message.newChat === true, ...(skillQuestion ? { skill_question: skillQuestion } : {}) }, candidates, quotas);
@@ -2311,7 +2332,7 @@ class ChatRun {
     if (this.pendingDelta && message !== this.pendingDelta) this.flushDelta(); // nothing overtakes text that is waiting to go out
     for (const host of this.hosts) {
       if (host !== except) host.panel.webview.postMessage(message);
-      if (host.atlas && ['delta', 'notice', 'error', 'tool_start', 'tool_end', 'turn_complete', 'approval_required', 'question_required', 'subagent_start', 'subagent_end', 'upstream_error', 'limit'].includes(message.type)) {
+      if (host.atlas && ATLAS_EVENT_TYPES.has(message.type)) {
         host.atlas.send(message.type, message.text || message.detail || [message.type.replaceAll('_', ' '), message.name].filter(Boolean).join(' · '));
       }
     }
@@ -2325,9 +2346,25 @@ class ChatRun {
     const batchable = event.type === 'delta' && typeof event.text === 'string' && !event.block && !event.fallback;
     if (!batchable) { this.post(event); return; }
     const pending = this.pendingDelta;
-    if (pending && Object.keys(event).every((key) => key === 'text' || pending[key] === event[key]) && Object.keys(pending).length === Object.keys(event).length) { pending.text += event.text; return; }
+    if (pending) {
+      let same = true;
+      let eventKeys = 0;
+      for (const key in event) {
+        if (!Object.prototype.hasOwnProperty.call(event, key)) continue;
+        eventKeys++;
+        if (key !== 'text' && pending[key] !== event[key]) { same = false; break; }
+      }
+      if (same) {
+        let pendingKeys = 0;
+        for (const key in pending) {
+          if (Object.prototype.hasOwnProperty.call(pending, key)) pendingKeys++;
+        }
+        if (pendingKeys === eventKeys) { pending.text += event.text; return; }
+      }
+    }
     this.flushDelta();
-    if (Date.now() - this.lastDeltaAt >= DELTA_BATCH_MS) { this.lastDeltaAt = Date.now(); this.post(event); return; }
+    const now = Date.now();
+    if (now - this.lastDeltaAt >= DELTA_BATCH_MS) { this.lastDeltaAt = now; this.post(event); return; }
     this.pendingDelta = { ...event };
     this.deltaTimer = setTimeout(() => this.flushDelta(), DELTA_BATCH_MS);
     this.deltaTimer.unref?.();
@@ -3924,7 +3961,7 @@ class ChatRun {
       }
       this.pendingShareIntent = mentionContext.shareIntent || null;
       const planPrefix = message.planMode ? PLAN_MODE_PREFIX : '';
-      const basePrefix = message.pipelineBuild ? message.promptPrefix : message.pipeline ? ARCHITECT_PREFIX : '';
+      const basePrefix = message.pipelineBuild ? message.promptPrefix : message.pipeline ? getTurnExtrasMod().ARCHITECT_PREFIX : '';
       const combinedPrefix = [profilePrefix, planPrefix, basePrefix, mentionContext.directivePrefix].filter(Boolean).join('\n\n') || undefined;
       const postTurnActive = Boolean(this.deps.postTurnStore && this.deps.postTurnStore.resolveForProject(this.chat.projectId || 'default', { legacyVerifyCommand: verifyCommand }).mode !== 'off');
       const extras = message.pipelineBuild ? { promptPrefix: combinedPrefix, promptSuffix: message.promptSuffix }
@@ -4256,11 +4293,12 @@ class ChatRun {
     if (event.type === 'notice' && event.agent === this.turnAgent && /upstream is unavailable\. Retrying/i.test(event.text || '')) this.upstreamRetried = true;
     if (event.type === 'upstream_error' && event.agent === this.turnAgent) {
       // agy reports a spent Claude/GPT pool as a bare 503/"no response". When the usage gauge already says the pool is empty, say so.
-      if (!event.kind && !LIMIT_RE.test(event.detail || '')) {
+      const limitRe = getLimitNoticeMod().LIMIT_RE;
+      if (!event.kind && !limitRe.test(event.detail || '')) {
         const spent = spentPoolNotice(event.agent, this.activeAssistantMessage?.modelId || this.chat.modelId);
         if (spent) event.detail = `${spent} (${String(event.detail || '').trim().slice(0, 160)})`;
       }
-      if (LIMIT_RE.test(event.detail || '')) {
+      if (limitRe.test(event.detail || '')) {
         this.limitNotice = event.detail;
         if (providers.get(event.agent)?.isAcp) {
           recordAcpRateLimit(event.agent, event.detail);
@@ -4475,7 +4513,7 @@ class ChatRun {
     }
     if (event.type === 'question_required' && event.deferred) {
       this.activeThought = finishThought(this.chat, this.activeThought);
-      event.modelId = this.activeAssistantMessage?.modelId || AVAILABLE_MODELS.find(option => option.agent === event.agent && option.label === this.activeAssistantMessage?.modelLabel)?.id || this.chat.modelId;
+      event.modelId = this.activeAssistantMessage?.modelId || getAvailableModels().find(option => option.agent === event.agent && option.label === this.activeAssistantMessage?.modelLabel)?.id || this.chat.modelId;
       this.chat.messages.push({ role: 'tool', event, offset: this.activeAssistantMessage?.text.length, done: true });
       this.save();
     }
@@ -4575,7 +4613,7 @@ class ChatRun {
           interrupted: Boolean(event.interrupted),
         })
       ) {
-        autoCompact = AVAILABLE_MODELS.find((entry) => entry.agent === reply.agent && entry.label === reply.modelLabel) || defaultModel(reply.agent);
+        autoCompact = getAvailableModels().find((entry) => entry.agent === reply.agent && entry.label === reply.modelLabel) || defaultModel(reply.agent);
       }
     }
     if (event.type === 'turn_complete') {
@@ -4738,7 +4776,7 @@ class ChatRun {
         }
       }
       const autoContinue = vscode.workspace.getConfiguration('aiChatPanel').get('autoContinueOnLimit', true);
-      const limitModel = reply && limitNotice ? AVAILABLE_MODELS.find(option => option.agent === reply.agent && option.label === reply.modelLabel) || modelOption(reply.modelId) : null;
+      const limitModel = reply && limitNotice ? getAvailableModels().find(option => option.agent === reply.agent && option.label === reply.modelLabel) || modelOption(reply.modelId) : null;
       const apiPool = this.deps.geminiApiKeys || require('./lib/gemini-api-keys.ts').getCurrent();
       const replyIndex = reply ? this.chat.messages.indexOf(reply) : -1;
       const replyUser = replyIndex > 0 && this.chat.messages[replyIndex - 1]?.role === 'user' ? this.chat.messages[replyIndex - 1] : null;
@@ -4759,7 +4797,7 @@ class ChatRun {
         if (!autoContinue && (this.queue.length || this.hasPendingScheduled())) this.pauseQueue(true);
         void this.scheduleQueuedUntilReset(reply.agent, limitNotice, {
           continueTask: autoContinue,
-          modelId: AVAILABLE_MODELS.find(option => option.agent === reply.agent && option.label === reply.modelLabel)?.id,
+          modelId: getAvailableModels().find(option => option.agent === reply.agent && option.label === reply.modelLabel)?.id,
           unrun: autoContinue ? this.unrunPrompt(reply) : null,
         });
       };
@@ -4845,7 +4883,7 @@ class ChatRun {
         const startedAt = this.turn?.startedAt ?? (replyUser?.at ? Date.parse(replyUser.at) : endedAt);
         const runAgent = telemetryAgent || this.activeAssistantMessage.agent || null;
         const runModelId = this.activeAssistantMessage.modelId || this.turnModelId || this.chat.modelId || null;
-        const runModelOpt = modelOption(runModelId) || AVAILABLE_MODELS.find((o) => o.agent === runAgent && o.label === this.activeAssistantMessage.modelLabel) || null;
+        const runModelOpt = modelOption(runModelId) || getAvailableModels().find((o) => o.agent === runAgent && o.label === this.activeAssistantMessage.modelLabel) || null;
         const runModel = this.turnModel || runModelOpt?.model || runModelId || null;
         const runModelLabel = this.activeAssistantMessage.modelLabel || this.turn?.modelLabel || runModelOpt?.label || runModel || null;
         const runAccountId = this.turnAccountId || null;
@@ -5349,7 +5387,7 @@ class ChatWindowHost {
     this.attach(run);
     panel.webview.postMessage({ type: 'editorTheme', theme: deps.getEditorTheme?.() || null });
     this.pushEditorFileIcons();
-    panel.webview.postMessage({ type: 'modelPrompts', models: AVAILABLE_MODELS.filter((option) => promptFor(launcherDeps?.cliHub?.prompts, option)).map((option) => option.id) });
+    panel.webview.postMessage({ type: 'modelPrompts', models: getAvailableModels().filter((option) => promptFor(launcherDeps?.cliHub?.prompts, option)).map((option) => option.id) });
     const meter = deps.getCostMeter?.();
     if (meter) panel.webview.postMessage(meter.message());
     void this.pushSchedulerQueue();
@@ -7018,7 +7056,7 @@ class ChatWindowHost {
     this.panel.title = titleFor(run.chat);
     // The picker follows the chat: the model it last ran on (older chats: the last reply's model label).
     const lastReply = run.chat.messages.findLast((entry) => entry.role === 'assistant' && entry.modelLabel);
-    const modelId = run.chat.modelId || AVAILABLE_MODELS.find((option) => option.label === lastReply?.modelLabel)?.id;
+    const modelId = run.chat.modelId || getAvailableModels().find((option) => option.label === lastReply?.modelLabel)?.id;
     if (!synced && modelId && modelId !== this.activeModelId && (modelId === 'auto' || modelOption(modelId))) {
       this.selectModel(modelId);
       this.panel.webview.postMessage({ type: 'setActive', modelId });
@@ -7050,7 +7088,7 @@ class ChatWindowHost {
   /** What the Loops tab offers (lib/investigation-bridge.js decides which models are Flash and which may review). */
   investigationOptions() {
     const accounts = this.deps.chatWindowManager.launcherDeps?.cliAccounts;
-    return { ...investigationOptions({ projects: this.deps.projects?.list() || [], projectId: this.chat.projectId || null, models: AVAILABLE_MODELS, isEnabled: (agent) => Boolean(accounts?.isEnabled(agent)) }),
+    return { ...investigationOptions({ projects: this.deps.projects?.list() || [], projectId: this.chat.projectId || null, models: getAvailableModels(), isEnabled: (agent) => Boolean(accounts?.isEnabled(agent)) }),
       roles: this.deps.chatWindowManager.deps.investigations?.roleOptions?.() || {} };
   }
 
@@ -9032,7 +9070,7 @@ class ChatWindowHost {
       }
       const kind = mime.startsWith('audio/') ? 'audio' : mime.startsWith('video/') ? 'video' : mime === 'application/pdf' ? 'pdf' : CAD_PREVIEW_EXTS.has(ext) ? 'cad' : undefined;
       const tooLarge = () => reply({ error: `Too large to preview (${Math.round(stat.size / 1048576)} MB)`, path: resolved });
-      const previewLimit = ext === '.obj' ? LARGE_OBJ_LIMIT_MIB * 1048576 : CAD_PREVIEW_EXTS.has(ext) ? MAX_ATTACHMENT_BYTES : PREVIEW_MAX_BYTES;
+      const previewLimit = ext === '.obj' ? LARGE_OBJ_LIMIT_MIB * 1048576 : CAD_PREVIEW_EXTS.has(ext) ? getAttachmentsMod().MAX_ATTACHMENT_BYTES : PREVIEW_MAX_BYTES;
       if ((getOfficePreviewMod().formats.has(ext) || CAD_PREVIEW_EXTS.has(ext)) && stat.size > previewLimit) return tooLarge();
       if (kind === 'pdf') this.watchDocumentPreview(resolved);
       let servePath = resolved;
@@ -9229,6 +9267,7 @@ class ChatWindowHost {
     const failed = error => this.panel.webview.postMessage({ type: 'attachmentFailed', chatId, requestId, error });
     if (typeof data !== 'string') { failed('Invalid attachment data.'); return; }
     const payload = data.replace(/^data:[^,]+,/, '');
+    const { ATTACHMENT_LIMIT_MIB, MAX_ATTACHMENT_BYTES } = getAttachmentsMod();
     const sizeError = `This file exceeds the ${ATTACHMENT_LIMIT_MIB} MiB upload limit.`;
     if (payload.length > 4 * Math.ceil(MAX_ATTACHMENT_BYTES / 3)) { failed(sizeError); return; }
     const run = !chatId || chatId === this.chat?.id
@@ -9281,7 +9320,7 @@ class ChatWindowHost {
       try { stat = await fs.promises.stat(fsPath); } catch { continue; }
       if (stat.isDirectory()) { dirs.push(vscode.Uri.file(fsPath)); continue; }
       if (!stat.isFile()) continue;
-      const limit = /\.obj$/i.test(fsPath) ? LARGE_OBJ_LIMIT_MIB : ATTACHMENT_LIMIT_MIB;
+      const limit = /\.obj$/i.test(fsPath) ? LARGE_OBJ_LIMIT_MIB : getAttachmentsMod().ATTACHMENT_LIMIT_MIB;
       if (stat.size > limit * 1048576) {
         // Large video files register by reference in the project Media Bin instead of copying gigabytes into attachment storage.
         if (getMediaBinMod().VIDEO_EXT_RE.test(fsPath)) {
@@ -9424,7 +9463,8 @@ class ChatWindowHost {
       if (!original) throw new Error('The review source could not be found.');
       const ext = path.extname(original).toLowerCase();
       const stat = await fs.promises.stat(original);
-      if (!stat.isFile() || stat.size > MAX_ATTACHMENT_BYTES) throw new Error('The source exceeds the attachment size limit.');
+      const maxAttachmentBytes = getAttachmentsMod().MAX_ATTACHMENT_BYTES;
+      if (!stat.isFile() || stat.size > maxAttachmentBytes) throw new Error('The source exceeds the attachment size limit.');
       const stamp = (value) => `${value.size}:${value.mtimeMs}:${value.ctimeMs}`;
       const sourceRevision = stamp(stat);
       if (revision && revision !== sourceRevision) throw new Error('The source changed. Reopen its preview before reviewing.');
@@ -9436,7 +9476,7 @@ class ChatWindowHost {
           : await officePdf(original, PREVIEW_MAX_BYTES, TEXT_PREVIEW_EXT.test(ext));
       if (sourceRevision !== stamp(await fs.promises.stat(original))) throw new Error('The source changed while saving. Reopen its preview.');
       const result = await annotatePdf(bytes, marks);
-      if (result.length > MAX_ATTACHMENT_BYTES) throw new Error('The annotated PDF exceeds the attachment size limit.');
+      if (result.length > maxAttachmentBytes) throw new Error('The annotated PDF exceeds the attachment size limit.');
       await fs.promises.mkdir(run.deps.attachmentsDir, { recursive: true });
       const name = cleanAttachmentName(path.parse(original).name);
       target = path.join(run.deps.attachmentsDir, `${attachmentStamp()}_${name}-review.pdf`);
@@ -9468,7 +9508,7 @@ class ChatWindowHost {
     let rawBytes = null;
     if (typeof dataUrl === 'string' && /^data:image\/[a-z0-9.+-]+;base64,/i.test(dataUrl)) {
       const b64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
-      if (b64.length <= 4 * Math.ceil(MAX_ATTACHMENT_BYTES / 3)) rawBytes = Buffer.from(b64, 'base64');
+      if (b64.length <= 4 * Math.ceil(getAttachmentsMod().MAX_ATTACHMENT_BYTES / 3)) rawBytes = Buffer.from(b64, 'base64');
     }
     let safe = rawBytes ? null : this.safeReadableAttachmentPath(file);
     if (!rawBytes && !safe && typeof file === 'string' && file) {
@@ -9642,7 +9682,7 @@ class ChatWindowHost {
     const projectName = this.deps.projects?.get(this.chat.projectId)?.name || voiceProjectName(this.chat.projectId);
     const baseTerms = await voiceVocabulary(this.chat.projectId, projectName);
     const terms = voiceDictionary.seedEntityTerms(baseTerms, {
-      models: AVAILABLE_MODELS,
+      models: getAvailableModels(),
       contacts: contactsStore.list(contactsFile(this.deps.sessionDir)),
     });
     const vocabularyPrompt = voiceDictionary.whisperPrompt(terms, { projectName });
@@ -10065,6 +10105,13 @@ class ChatWindowHost {
     const nonce = getNonce();
     // Only the chat in the secondary sidebar carries the launcher rail (recent chats, usage, buttons) down its right edge.
     const rail = Boolean(this.panel.sidebar);
+    const startupBundleName = rail ? 'startup-rail.bundle.js' : 'startup-chat.bundle.js';
+    const startupBundle = resolveMediaScriptPath(startupBundleName);
+    const startupBundleUri = startupBundle
+      ? webview.asWebviewUri(startupBundle.packaged
+        ? vscode.Uri.joinPath(this.extensionUri, 'media', startupBundleName)
+        : vscode.Uri.file(startupBundle.file))
+      : null;
     const railStyleUri = mediaAsset('launcher.css');
     const railScriptUri = mediaScript('launcher.js');
     const railDragUri = mediaScript('rail-drag.js');
@@ -10173,11 +10220,20 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
     </div>
   </div>
 
-  <script defer nonce="${nonce}" src="${errorReportUri}"></script>
-  <script nonce="${nonce}">window.CLANKER_MARK = ${JSON.stringify(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-dark.svg')).toString())}; window.MODEL_CATALOG = ${JSON.stringify(MODEL_CATALOG)}; window.AVAILABLE_MODELS = ${JSON.stringify(AVAILABLE_MODELS.filter((entry) => this.deps.cliAccounts?.isEnabled(entry.agent) !== false))}; window.TIME_PREFS = ${timePrefs()}; window.TOOL_PREFS = ${JSON.stringify({ openFailed: openFailedToolCards() })}; window.SUGGEST_ACTIVE_FILE = ${JSON.stringify(suggestActiveFileEnabled())}; window.DETAIL_LEVEL = ${detailLevel()}; window.CLANKER_VOLUME = ${mediaVolume()}; window.CHAT_FOLDERS_ENABLED = ${JSON.stringify(chatFoldersEnabled())}; window.RAIL_LIMITS = ${JSON.stringify(railLimits())}; window.SIDEBAR_CONTROLS = ${JSON.stringify(SIDEBAR_CONTROLS)}; window.SIDEBAR_ENABLED = ${JSON.stringify(sidebarControls())}; window.ANTIGRAVITY_RING = ${JSON.stringify(antigravityRing())}; window.CAD_UP_AXIS = ${JSON.stringify(cadUpAxis())}; window.CAD_AUTO_ORIENT = ${JSON.stringify(cadAutoOrient())}; window.CAD_PROGRAM_ORIENTATIONS = ${JSON.stringify(cadProgramOrientations()).replace(/</g, '\\u003c')}; window.CAD_STYLE_PROJECTIONS = ${JSON.stringify(cadStyleProjections()).replace(/</g, '\\u003c')}; window.CAD_DETECTED_PROGRAMS = ${JSON.stringify(detectedCadPrograms()).replace(/</g, '\\u003c')}; window.CAD_PROGRAM_LIBRARY = ${JSON.stringify(listCadProgramDefaults()).replace(/</g, '\\u003c')}; window.SCHEDULE_MODE = ${JSON.stringify(this.deps.getScheduleMode?.() || 'reset')}; window.VOICE_SILENCE_MS = ${Math.max(0, Number(vscode.workspace.getConfiguration('aiChatPanel').get('voiceAutoStopSeconds', 0)) || 0) * 1000}; window.VOICE_HOTKEY_STATE = ${JSON.stringify({ hotkey: String(vscode.workspace.getConfiguration('aiChatPanel').get('voiceHotkey', '') || '').trim() || 'F9', mode: vscode.workspace.getConfiguration('aiChatPanel').get<string>('voiceHotkeyMode', 'toggle') === 'hold' ? 'hold' : 'toggle' }).replace(/</g, '\\u003c')}; window.INITIAL_QUEUE_LOADING = ${JSON.stringify(initialQueueLoading)}; window.FILE_MANAGER_LABEL = ${JSON.stringify(fileManagerLabel())}; window.COMPOSER_LAYOUT = ${JSON.stringify(this.settingsPane?.getComposerLayout() || null).replace(/</g, '\\u003c')}; window.QUEUE_HEIGHT = ${JSON.stringify(this.settingsPane?.getQueueHeight() ?? null)};</script>
+  <script nonce="${nonce}">window.CLANKER_MARK = ${JSON.stringify(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-dark.svg')).toString())}; window.MODEL_CATALOG = ${JSON.stringify(getModelCatalog())}; window.AVAILABLE_MODELS = ${JSON.stringify(getAvailableModels().filter((entry) => this.deps.cliAccounts?.isEnabled(entry.agent) !== false))}; window.TIME_PREFS = ${timePrefs()}; window.TOOL_PREFS = ${JSON.stringify({ openFailed: openFailedToolCards() })}; window.SUGGEST_ACTIVE_FILE = ${JSON.stringify(suggestActiveFileEnabled())}; window.DETAIL_LEVEL = ${detailLevel()}; window.CLANKER_VOLUME = ${mediaVolume()}; window.CHAT_FOLDERS_ENABLED = ${JSON.stringify(chatFoldersEnabled())}; window.RAIL_LIMITS = ${JSON.stringify(railLimits())}; window.SIDEBAR_CONTROLS = ${JSON.stringify(SIDEBAR_CONTROLS)}; window.SIDEBAR_ENABLED = ${JSON.stringify(sidebarControls())}; window.ANTIGRAVITY_RING = ${JSON.stringify(antigravityRing())}; window.CAD_UP_AXIS = ${JSON.stringify(cadUpAxis())}; window.CAD_AUTO_ORIENT = ${JSON.stringify(cadAutoOrient())}; window.CAD_PROGRAM_ORIENTATIONS = ${JSON.stringify(cadProgramOrientations()).replace(/</g, '\\u003c')}; window.CAD_STYLE_PROJECTIONS = ${JSON.stringify(cadStyleProjections()).replace(/</g, '\\u003c')}; window.CAD_DETECTED_PROGRAMS = ${JSON.stringify(detectedCadPrograms()).replace(/</g, '\\u003c')}; window.CAD_PROGRAM_LIBRARY = ${JSON.stringify(listCadProgramDefaults()).replace(/</g, '\\u003c')}; window.SCHEDULE_MODE = ${JSON.stringify(this.deps.getScheduleMode?.() || 'reset')}; window.VOICE_SILENCE_MS = ${Math.max(0, Number(vscode.workspace.getConfiguration('aiChatPanel').get('voiceAutoStopSeconds', 0)) || 0) * 1000}; window.VOICE_HOTKEY_STATE = ${JSON.stringify({ hotkey: String(vscode.workspace.getConfiguration('aiChatPanel').get('voiceHotkey', '') || '').trim() || 'F9', mode: vscode.workspace.getConfiguration('aiChatPanel').get<string>('voiceHotkeyMode', 'toggle') === 'hold' ? 'hold' : 'toggle' }).replace(/</g, '\\u003c')}; window.INITIAL_QUEUE_LOADING = ${JSON.stringify(initialQueueLoading)}; window.FILE_MANAGER_LABEL = ${JSON.stringify(fileManagerLabel())}; window.COMPOSER_LAYOUT = ${JSON.stringify(this.settingsPane?.getComposerLayout() || null).replace(/</g, '\\u003c')}; window.QUEUE_HEIGHT = ${JSON.stringify(this.settingsPane?.getQueueHeight() ?? null)};</script>
   <script nonce="${nonce}">window.PROVIDERS = ${JSON.stringify(providers.displayList()).replace(/</g, '\\u003c')}; window.ACP_AGENTS = ${JSON.stringify(listAcpAgentsForUi(readAcpAgentsSetting())).replace(/</g, '\\u003c')}; window.ACP_PRESETS = ${JSON.stringify(getAcpPresetsMod().ACP_STARTER_PRESETS).replace(/</g, '\\u003c')};</script>
-  <script defer nonce="${nonce}" src="${themePaletteUri}"></script>
   <script nonce="${nonce}">window.CLANKER_GLASS_RENDERING = ${JSON.stringify(vscode.workspace.getConfiguration('aiChatPanel').get('glassRendering') || 'auto').replace(/</g, '\\u003c')}; window.STATUS_WORDING = ${JSON.stringify(statusWording())};</script>
+  <script nonce="${nonce}">{ if (typeof acquireVsCodeApi === 'function') { const api = acquireVsCodeApi(); window.acquireVsCodeApi = () => api; } } /* a webview may acquire the API once; TS foundation, chat and rail share it */</script>
+  <script nonce="${nonce}">window.ATTACHMENT_UPLOAD_LIMIT = ${getAttachmentsMod().MAX_ATTACHMENT_BYTES}; window.OBJ_PREVIEW_LIMIT = ${LARGE_OBJ_LIMIT_MIB * 1048576}; window.CLANKER_LAZY_ASSETS = ${JSON.stringify(lazyAssets).replace(/</g, '\\u003c')};</script>
+  ${rail ? `<script nonce="${nonce}">window.CONTEXT_ASSETS = ${(contextAssetsJson ||= JSON.stringify(contextAssets(path.join(__dirname, 'media')))).replace(/</g, '\\u003c')};</script>` : ''}
+  <script nonce="${nonce}">window.SHIKI_URI = ${JSON.stringify(shikiUri.toString())};</script>
+  ${startupBundleUri ? `
+  <script defer nonce="${nonce}" src="${startupBundleUri}"></script>
+  ${webviewUiUri ? `<script defer nonce="${nonce}" src="${webviewUiUri}"></script>` : ''}
+  <script defer nonce="${nonce}" src="${scriptUri}"></script>
+  ${rail ? `<script defer nonce="${nonce}" src="${railScriptUri}"></script>` : ''}` : `
+  <script defer nonce="${nonce}" src="${errorReportUri}"></script>
+  <script defer nonce="${nonce}" src="${themePaletteUri}"></script>
   <script defer nonce="${nonce}" src="${uiEffectsUri}"></script>
   <script defer nonce="${nonce}" src="${liquidGlassUri}"></script>
   <script defer nonce="${nonce}" src="${copyTargetsUri}"></script>
@@ -10185,7 +10241,6 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   <script defer nonce="${nonce}" src="${toolTargetsUri}"></script>
   <script defer nonce="${nonce}" src="${toolFormatUri}"></script>
   <script defer nonce="${nonce}" src="${iconsUri}"></script>
-  <script nonce="${nonce}">{ if (typeof acquireVsCodeApi === 'function') { const api = acquireVsCodeApi(); window.acquireVsCodeApi = () => api; } } /* a webview may acquire the API once; TS foundation, chat and rail share it */</script>
   ${webviewUiUri ? `<script defer nonce="${nonce}" src="${webviewUiUri}"></script>` : ''}
   <script defer nonce="${nonce}" src="${chatTimeUri}"></script>
   ${rail ? `<script defer nonce="${nonce}" src="${burnRateUri}"></script>` : ''}
@@ -10195,15 +10250,12 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   <script defer nonce="${nonce}" src="${bubbleUri}"></script>
   <script defer nonce="${nonce}" src="${mascotUri}"></script>
   <script defer nonce="${nonce}" src="${statusWordsUri}"></script>
-  <script nonce="${nonce}">window.ATTACHMENT_UPLOAD_LIMIT = ${MAX_ATTACHMENT_BYTES}; window.OBJ_PREVIEW_LIMIT = ${LARGE_OBJ_LIMIT_MIB * 1048576}; window.CLANKER_LAZY_ASSETS = ${JSON.stringify(lazyAssets).replace(/</g, '\\u003c')};</script>
   <script defer nonce="${nonce}" src="${composerFeaturesUri}"></script>
   <script defer nonce="${nonce}" src="${composerMentionsUri}"></script>
   <script defer nonce="${nonce}" src="${typingAssistUri}"></script>
   ${rail ? `<script defer nonce="${nonce}" src="${railDragUri}"></script>` : ''}
   <script defer nonce="${nonce}" src="${scriptUri}"></script>
-  ${rail ? `<script nonce="${nonce}">window.CONTEXT_ASSETS = ${(contextAssetsJson ||= JSON.stringify(contextAssets(path.join(__dirname, 'media')))).replace(/</g, '\\u003c')};</script>` : ''}
-  ${rail ? `<script defer nonce="${nonce}" src="${railScriptUri}"></script>` : ''}
-  <script nonce="${nonce}">window.SHIKI_URI = ${JSON.stringify(shikiUri.toString())};</script>
+  ${rail ? `<script defer nonce="${nonce}" src="${railScriptUri}"></script>` : ''}`}
   <script nonce="${nonce}">
     document.addEventListener('DOMContentLoaded', () => {
       const reveal = () => {
@@ -12170,7 +12222,7 @@ class ChatWindowManager {
       const destination = path.join(projectContext.attachmentsDir, `${crypto.randomUUID()}-${path.basename(source)}`);
       fs.copyFileSync(source, destination); return destination;
     });
-    const selected = targetModel === 'auto' ? null : MODEL_CATALOG.find(model => model.id === targetModel);
+    const selected = targetModel === 'auto' ? null : getModelCatalog().find(model => model.id === targetModel);
     if (targetModel !== 'auto' && !selected) throw new Error('This favorite model is no longer available. Choose another model in Visor.');
     if (newChat) {
       const chat = this.deps.chatStore.save({ ...this.deps.chatStore.create(), projectId, title: `Visor · ${request.replace(/\s+/g, ' ').slice(0, 60)}`, modelId: targetModel });
@@ -12473,7 +12525,7 @@ class LauncherViewProvider {
       acpAgents: rawAcp,
       connections,
       probeResults,
-      discoveredModels: this.deps.cliHub?.fetched || AVAILABLE_MODELS,
+      discoveredModels: this.deps.cliHub?.fetched || getAvailableModels(),
     });
     return {
       type: 'acpAgents',
@@ -12664,7 +12716,7 @@ class LauncherViewProvider {
           refreshPrices: async () => {
             const meter = this.deps.getCostMeter?.();
             if (!meter) return;
-            await meter.refreshPrices(MODEL_CATALOG.map((entry) => entry.model), { force: true, timeoutMs: 4000 });
+            await meter.refreshPrices(getModelCatalog().map((entry) => entry.model), { force: true, timeoutMs: 4000 });
             meter.broadcast(meter.message());
           },
           syncActive: () => {
@@ -12727,7 +12779,7 @@ class LauncherViewProvider {
       case 'setSystemPrompt':
         if (typeof message.text === 'string') {
           const cleaned = cleanPrompt(message.text);
-          const stored = cleaned === DEFAULT_SYSTEM_PROMPT ? '' : cleaned;
+          const stored = cleaned === getModelPromptsMod().DEFAULT_SYSTEM_PROMPT ? '' : cleaned;
           void vscode.workspace.getConfiguration('aiChatPanel').update('systemPrompt', stored, vscode.ConfigurationTarget.Global);
         }
         break;
@@ -13384,7 +13436,7 @@ class LauncherViewProvider {
       const found = locate(agent).path;
       clis[agent] = { path: found, version: ping && found ? await version(found) : undefined };
     }
-    const models = MODEL_CATALOG.map(({ id, label, agent, model, effort }) => ({ id, label, agent, model, effort }));
+    const models = getModelCatalog().map(({ id, label, agent, model, effort }) => ({ id, label, agent, model, effort }));
     const services = {
       watchdog: Boolean(this.deps.watchdog?.timer),
       ...(this.deps.getServices?.() || {}),
@@ -14457,7 +14509,7 @@ function activate(context: import('vscode').ExtensionContext) {
       const stat = await fs.promises.stat(filePath);
       if (!stat.isFile()) return null;
       const ext = path.extname(filePath).toLowerCase();
-      const previewLimit = ext === '.obj' ? LARGE_OBJ_LIMIT_MIB * 1048576 : MAX_ATTACHMENT_BYTES;
+      const previewLimit = ext === '.obj' ? LARGE_OBJ_LIMIT_MIB * 1048576 : getAttachmentsMod().MAX_ATTACHMENT_BYTES;
       if (stat.size > previewLimit) return null;
       let servePath = filePath;
       let serveMime = ATTACHMENT_TYPES[ext] || 'application/octet-stream';
@@ -14978,7 +15030,7 @@ function activate(context: import('vscode').ExtensionContext) {
     },
     authGate,
     chooseAutoTask: async (task, quotas, enabled) => {
-      const candidates = MODEL_CATALOG.filter((entry) => enabled.includes(entry.agent));
+      const candidates = getModelCatalog().filter((entry) => enabled.includes(entry.agent));
       if (routing?.router && candidates.length) {
         const attachments = (task.attachments || []).map((a) => a.absolutePath || a.relativePath);
         const existingMessages = task.chatId && (chatWindowManager?.runs.get(task.chatId)?.chat?.messages || chatStore.load(task.chatId)?.messages);
@@ -14992,13 +15044,13 @@ function activate(context: import('vscode').ExtensionContext) {
   const waitForCliUpdate = agent => cliHub.pendingUpdate(agent);
   const warmupConfig = () => vscode.workspace.getConfiguration('aiChatPanel');
   const warmupChanged = () => { void launcher?.pushFleet(); for (const host of chatWindowManager?.hosts || []) void host.settingsPane?.pushFleet(); };
-  const cloudWarmup = new CloudWarmup({ context, vscode, models: () => AVAILABLE_MODELS, locate: agent => locate(agent).path || '',
+  const cloudWarmup = new CloudWarmup({ context, vscode, models: () => getAvailableModels(), locate: agent => locate(agent).path || '',
     enabledAgents: () => cliAccounts.enabledAgents(), subscription: agent => subscriptionBilled(agent), readQuotas, onChange: warmupChanged });
   cloudWarmup.start();
   context.subscriptions.push(cloudWarmup);
   const sessionWarmup = new SessionWarmup({
     getConfig: () => ({ enabled: warmupConfig().get('sessionWarmup', false) }),
-    models: () => AVAILABLE_MODELS, agents: () => cliAccounts.enabledAgents().filter(agent => !cloudWarmup.owns(agent)), locate: (agent) => locate(agent).path || '', readQuotas, record: (_agent, windows) => recordClaudeUsage(windows),
+    models: () => getAvailableModels(), agents: () => cliAccounts.enabledAgents().filter(agent => !cloudWarmup.owns(agent)), locate: (agent) => locate(agent).path || '', readQuotas, record: (_agent, windows) => recordClaudeUsage(windows),
     subscription: (agent) => subscriptionBilled(agent),
     hasScheduled: async (agent) => cloudWarmup.coolingDown(agent) || Boolean(cliHub.updating[agent]) || (await schedulerQueue.getQueue()).some((task) => task.status === 'pending' && task.model === agent && task.dispatchTrigger === 'quota-reset'),
     waitForUpdate: waitForCliUpdate,
@@ -15008,9 +15060,9 @@ function activate(context: import('vscode').ExtensionContext) {
   sessionWarmup.start();
   context.subscriptions.push(sessionWarmup);
   const investigations = installInvestigations({ vscode, context, storageDir: SESSION_DIR, projects,
-    availableModels: () => cliAccounts.isEnabled('gemini') ? AVAILABLE_MODELS.filter(model => model.agent === 'gemini').map(model => model.model) : [],
+    availableModels: () => cliAccounts.isEnabled('gemini') ? getAvailableModels().filter(model => model.agent === 'gemini').map(model => model.model) : [],
     fixers: { isEnabled: agent => cliAccounts.isEnabled(agent), modelFor: agent => defaultModel(agent), readQuotas },
-    roles: { models: () => AVAILABLE_MODELS, isEnabled: agent => cliAccounts.isEnabled(agent), defaultModel },
+    roles: { models: () => getAvailableModels(), isEnabled: agent => cliAccounts.isEnabled(agent), defaultModel },
     // A loop that was running when the IDE closed resumes by itself; tell open windows as soon as the manager is up.
     onReady: ready => { for (const host of chatWindowManager?.hosts || []) host.panel.webview.postMessage({ type: 'investigationsState', available: true, state: ready.manager.snapshot() }); },
     isForegroundBusy: () => Boolean(watchdog.activeTaskId) || Object.keys(cliHub.updating).length > 0 || [...chatWindowManager.runs.values()].some(run => run.turn || run.starting || run.remote || run.streamEngine.hasBackgroundAgents) });
@@ -15175,7 +15227,7 @@ function activate(context: import('vscode').ExtensionContext) {
         log.error('telegram', 'Could not store the new Telegram chat ID:', err);
       }
     };
-    bindTelegramControls(next, { manager: chatWindowManager, watchdog, queue: schedulerQueue, readQuotas, models: MODEL_CATALOG, resolveTarget: injectTarget, notifyQueue: notifySchedulerQueue });
+    bindTelegramControls(next, { manager: chatWindowManager, watchdog, queue: schedulerQueue, readQuotas, models: getModelCatalog(), resolveTarget: injectTarget, notifyQueue: notifySchedulerQueue });
     try { await next.start(); }
     catch (error) {
       await next.stop();
@@ -15298,7 +15350,7 @@ function activate(context: import('vscode').ExtensionContext) {
       refreshTyping();
     }));
   context.subscriptions.push({ dispose: () => localDecision?.stop() });
-  const routing = routingRuntime(context, () => MODEL_CATALOG, SESSION_DIR, {
+  const routing = routingRuntime(context, () => getModelCatalog(), SESSION_DIR, {
     getLocalModel, getGroqModel, localDecision, getDecisionBackend, getLocalDecisionModel,
   });
   chatWindowManager.deps.routing = routing; routingRuntimeRef = routing;
@@ -15315,7 +15367,7 @@ function activate(context: import('vscode').ExtensionContext) {
     void launcher?.pushFleet();
     for (const host of chatWindowManager.hosts || []) void host.settingsPane?.pushFleet();
   }));
-  context.subscriptions.push(require('./lib/routing-command').serve(context, routing, () => MODEL_CATALOG, SESSION_DIR, readQuotas));
+  context.subscriptions.push(require('./lib/routing-command').serve(context, routing, () => getModelCatalog(), SESSION_DIR, readQuotas));
   const getServices = () => ({
     telegram: {
       configured: Boolean(telegram?.isConfigured()),
@@ -15344,7 +15396,7 @@ function activate(context: import('vscode').ExtensionContext) {
   publishAgentModels = () => {
     try {
       clankerAgent.publish({
-        models: AVAILABLE_MODELS.filter(entry => cliAccounts.isEnabled(entry.agent) !== false),
+        models: getAvailableModels().filter(entry => cliAccounts.isEnabled(entry.agent) !== false),
         faults: Object.fromEntries(clankerAgent.AGENTS.map(agent => [agent, cliAccounts.fault(agent)])),
         accountEnvs: Object.fromEntries(Object.keys(providerAccounts).map(agent => [agent, accountEnv(agent)])),
         defaultHome: os.homedir(),
@@ -15454,7 +15506,7 @@ function activate(context: import('vscode').ExtensionContext) {
   const publishRunnerSettings = () => {
     try {
       const sp = systemPromptConfig();
-      headlessRunner.publishSettings({ sessionDir: SESSION_DIR, recoveryDir: recovery.dir, workspaceDir, models: getModels(), permissionMode: getPermissionMode(), systemPromptEnabled: sp.enabled, systemPrompt: sp.text, modelPrompts: cliHub.prompts, modelSettings: cliHub.modelSettings, catalog: cliHub.fetched, favorites: MODEL_CATALOG,
+      headlessRunner.publishSettings({ sessionDir: SESSION_DIR, recoveryDir: recovery.dir, workspaceDir, models: getModels(), permissionMode: getPermissionMode(), systemPromptEnabled: sp.enabled, systemPrompt: sp.text, modelPrompts: cliHub.prompts, modelSettings: cliHub.modelSettings, catalog: cliHub.fetched, favorites: getModelCatalog(),
         cliTelemetry: cliTelemetryEnabled(), enabledAgents: providers.ids().filter((agent) => cliAccounts.isEnabled(agent) !== false) });
       runDueCli.publishLauncher();
     } catch { /* the runner is optional */ }
@@ -15580,7 +15632,7 @@ function activate(context: import('vscode').ExtensionContext) {
     };
     try { costMeter.seed(iterChats(), { force: true }); } catch { /* a start from zero */ }
   }
-  void costMeter.refreshPrices(MODEL_CATALOG.map((entry) => entry.model));
+  void costMeter.refreshPrices(getModelCatalog().map((entry) => entry.model));
   chatWindowManager.refreshWorkContexts(); // builds ChatRuns, which read costMeter: only valid once it is declared
   const updateTimer = setInterval(() => void cliHub.check(), 6 * 60 * 60 * 1000);
   const autoUpdateTimer = setInterval(() => { void cliHub.autoUpdate(); void cliHub.autoUpdateApps(); }, 15000);
@@ -16257,7 +16309,7 @@ function activate(context: import('vscode').ExtensionContext) {
     vscode.commands.registerCommand('aiChatPanel.bridge.info', () => ({ apiVersion: BRIDGE_API_VERSION, name: 'Clanker Controller', capabilities: BRIDGE_CAPABILITIES })),
     vscode.commands.registerCommand('aiChatPanel.favoriteModels', async () => {
       await cliHub.ready;
-      return MODEL_CATALOG.map(({ id, label, agent }) => ({ id, label, agent }));
+      return getModelCatalog().map(({ id, label, agent }) => ({ id, label, agent }));
     }),
     // injectPrompt targets the active floating chat window (or opens a new one on the right) instead of ever
     // touching the left Activity Bar, so a caller never displaces the File Explorer.

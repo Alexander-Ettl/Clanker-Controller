@@ -199,15 +199,35 @@ pub enum ApprovalDisposition {
 #[derive(Debug, Clone)]
 struct PendingHostReq {
     id: String,
-    frame: Vec<u8>,
+    frame: Arc<Vec<u8>>,
     parked_at: Instant,
 }
 
 struct PendingDaemonHostReq {
     chat_id: Option<String>,
-    frame: Vec<u8>,
+    frame: Arc<Vec<u8>>,
     reply_tx: Sender<Result<Value, RpcError>>,
     delivered_to: Option<u64>,
+}
+
+enum DeliveryTargets {
+    Empty,
+    Single(u64),
+    Many(Vec<u64>),
+}
+
+impl DeliveryTargets {
+    fn from_set(set: &BTreeSet<u64>) -> Self {
+        match set.len() {
+            0 => Self::Empty,
+            1 => Self::Single(*set.iter().next().unwrap()),
+            _ => Self::Many(set.iter().copied().collect()),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        matches!(self, Self::Empty)
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -462,12 +482,12 @@ impl HubState {
                 .and_then(|r| r.chat_id.clone())
             else {
                 // No chat_id: pick first alive client.
-                let frame = self.pending_daemon_host_reqs[&key].frame.clone();
+                let frame = Arc::clone(&self.pending_daemon_host_reqs[&key].frame);
                 let mut sent_to = None;
                 let client_ids: Vec<u64> = self.clients.keys().copied().collect();
                 for cid in client_ids {
                     if let Some(slot) = self.clients.get(&cid) {
-                        if deliver(slot, frame.clone()) {
+                        if deliver(slot, (*frame).clone()) {
                             sent_to = Some(cid);
                             break;
                         } else {
@@ -481,7 +501,7 @@ impl HubState {
                 continue;
             };
 
-            let frame = self.pending_daemon_host_reqs[&key].frame.clone();
+            let frame = Arc::clone(&self.pending_daemon_host_reqs[&key].frame);
             let mut candidates: Vec<u64> = self
                 .sessions
                 .get(&chat_id)
@@ -495,7 +515,7 @@ impl HubState {
             let mut sent_to = None;
             for cid in candidates {
                 if let Some(slot) = self.clients.get(&cid) {
-                    if deliver(slot, frame.clone()) {
+                    if deliver(slot, (*frame).clone()) {
                         sent_to = Some(cid);
                         break;
                     } else {
@@ -510,13 +530,54 @@ impl HubState {
         self.drop_dead_clients(&dead);
     }
 
-    fn deliver_to_subscribers(&mut self, subscribers: &[u64], frame: &[u8]) -> usize {
+    fn deliver_to_targets(&mut self, targets: DeliveryTargets, frame: Vec<u8>) -> usize {
+        match targets {
+            DeliveryTargets::Empty => 0,
+            DeliveryTargets::Single(client_id) => {
+                let delivered = match self.clients.get(&client_id) {
+                    Some(slot) => deliver(slot, frame),
+                    None => false,
+                };
+                if delivered {
+                    1
+                } else {
+                    self.drop_dead_clients(&[client_id]);
+                    0
+                }
+            }
+            DeliveryTargets::Many(subscribers) => self.deliver_to_subscribers(&subscribers, frame),
+        }
+    }
+
+    fn deliver_to_subscribers(&mut self, subscribers: &[u64], frame: Vec<u8>) -> usize {
+        if subscribers.is_empty() {
+            return 0;
+        }
+        if subscribers.len() == 1 {
+            let client_id = subscribers[0];
+            let delivered = match self.clients.get(&client_id) {
+                Some(slot) => deliver(slot, frame),
+                None => false,
+            };
+            if delivered {
+                return 1;
+            }
+            self.drop_dead_clients(&[client_id]);
+            return 0;
+        }
         let mut dead = Vec::new();
         let mut delivered = 0usize;
-        for &client_id in subscribers {
+        let last_idx = subscribers.len() - 1;
+        let mut frame = Some(frame);
+        for (idx, &client_id) in subscribers.iter().enumerate() {
             match self.clients.get(&client_id) {
                 Some(slot) => {
-                    if deliver(slot, frame.to_vec()) {
+                    let payload = if idx == last_idx {
+                        frame.take().unwrap()
+                    } else {
+                        frame.as_ref().unwrap().clone()
+                    };
+                    if deliver(slot, payload) {
                         delivered += 1;
                     } else {
                         dead.push(client_id);
@@ -529,11 +590,31 @@ impl HubState {
         delivered
     }
 
-    fn broadcast_all(&mut self, frame: &[u8]) -> usize {
+    fn broadcast_all(&mut self, frame: Vec<u8>) -> usize {
+        let count = self.clients.len();
+        if count == 0 {
+            return 0;
+        }
+        if count == 1 {
+            let (&client_id, slot) = self.clients.iter().next().unwrap();
+            if deliver(slot, frame) {
+                return 1;
+            }
+            self.drop_dead_clients(&[client_id]);
+            return 0;
+        }
         let mut dead = Vec::new();
         let mut delivered = 0usize;
+        let mut remaining = count;
+        let mut frame = Some(frame);
         for (&client_id, slot) in &self.clients {
-            if deliver(slot, frame.to_vec()) {
+            remaining -= 1;
+            let payload = if remaining == 0 {
+                frame.take().unwrap()
+            } else {
+                frame.as_ref().unwrap().clone()
+            };
+            if deliver(slot, payload) {
                 delivered += 1;
             } else {
                 dead.push(client_id);
@@ -716,7 +797,7 @@ impl Hub {
         let id = format!("{NOTIFY_ID_PREFIX}rtn:{}", st.notify_seq);
         let env = Envelope::req(id, chat_id, None, method, params);
         let frame = encode_frame(&env);
-        st.broadcast_all(&frame);
+        st.broadcast_all(frame);
     }
 
     /// Sends an outbound `Envelope::Req` (e.g. `clanker/ctl.forward`) to an attached
@@ -742,7 +823,7 @@ impl Hub {
                 method,
                 params,
             );
-            let frame = encode_frame(&env);
+            let frame = Arc::new(encode_frame(&env));
             st.pending_daemon_host_reqs.insert(
                 req_id.clone(),
                 PendingDaemonHostReq {
@@ -1116,9 +1197,9 @@ impl Hub {
                 },
             );
             session.push_event(settlement.clone());
-            let subscribers: Vec<u64> = session.subscribers.iter().copied().collect();
+            let targets = DeliveryTargets::from_set(&session.subscribers);
             let frame = encode_frame(&settlement);
-            st.deliver_to_subscribers(&subscribers, &frame);
+            st.deliver_to_targets(targets, frame);
             return ApprovalDisposition::Forward;
         }
 
@@ -1175,10 +1256,10 @@ impl Hub {
                 .has_data()
                 .then(|| session.accumulator.snapshot()),
         };
-        let parked_reqs: Vec<Vec<u8>> = session
+        let parked_reqs: Vec<Arc<Vec<u8>>> = session
             .pending_host_reqs
             .values()
-            .map(|r| r.frame.clone())
+            .map(|r| Arc::clone(&r.frame))
             .collect();
         let payload = serde_json::to_value(result).unwrap_or_else(|_| json!({}));
         let frame = encode_frame(&Envelope::ok_res(req_id, payload));
@@ -1190,7 +1271,7 @@ impl Hub {
         if delivered {
             for req_frame in parked_reqs {
                 let ok = match st.clients.get(&client_id) {
-                    Some(slot) => deliver(slot, req_frame),
+                    Some(slot) => deliver(slot, (*req_frame).clone()),
                     None => false,
                 };
                 if !ok {
@@ -1231,6 +1312,28 @@ impl Hub {
     /// (`clankerd-c<client>:<id>`); the matching `res` is routed back to that
     /// client only, with the original id restored. Lines without an id pass through.
     pub fn tag_command(client: u64, line: String) -> Vec<u8> {
+        // Fast path: commands without an `"id"` field skip JSON parsing entirely.
+        if !line.contains("\"id\"") {
+            let mut bytes = line.into_bytes();
+            bytes.push(b'\n');
+            return bytes;
+        }
+        // Zero-DOM fast path: validate JSON syntax without allocating a Value tree, then splice
+        // the ASCII client prefix directly into the top-level `"id"` string value.
+        if let Some(insert_at) = find_top_level_string_id_offset(&line) {
+            if serde_json::from_str::<serde::de::IgnoredAny>(&line).is_ok() {
+                let prefix = format!("{CLIENT_TAG_PREFIX}{client}:");
+                let mut bytes = Vec::with_capacity(line.len() + prefix.len() + 1);
+                bytes.extend_from_slice(&line.as_bytes()[..insert_at]);
+                bytes.extend_from_slice(prefix.as_bytes());
+                bytes.extend_from_slice(&line.as_bytes()[insert_at..]);
+                bytes.push(b'\n');
+                return bytes;
+            }
+            let mut bytes = line.into_bytes();
+            bytes.push(b'\n');
+            return bytes;
+        }
         let mut bytes = match serde_json::from_str::<Value>(&line) {
             Ok(mut value) => match value.get("id").and_then(Value::as_str) {
                 Some(id) => {
@@ -1337,18 +1440,35 @@ impl Hub {
                     let now = Instant::now();
                     let orch_hook = self
                         .routine_orchestrator()
+                        .filter(|orch| orch.active_run_count() > 0)
                         .map(|orch| (orch, chat_id.clone(), event.clone()));
                     let (journal_ops, next_turn_frame) = {
                         let mut st = lock(&self.state);
-                        let is_new = !st.sessions.contains_key(chat_id);
-                        let queue_dir = st.queues.get(chat_id).and_then(|q| q.session_dir.clone());
+                        let is_new = !st.sessions.contains_key(chat_id.as_str());
+                        if is_new {
+                            st.sessions
+                                .insert(chat_id.clone(), SessionState::new(chat_id.clone()));
+                        }
+                        let needs_queue_dir = st
+                            .sessions
+                            .get(chat_id.as_str())
+                            .is_some_and(|s| s.session_dir.is_none());
+                        let queue_dir = if needs_queue_dir {
+                            st.queues
+                                .get(chat_id.as_str())
+                                .and_then(|q| q.session_dir.clone())
+                        } else {
+                            None
+                        };
                         let session = st
                             .sessions
-                            .entry(chat_id.clone())
-                            .or_insert_with(|| SessionState::new(chat_id.clone()));
+                            .get_mut(chat_id.as_str())
+                            .expect("session inserted above");
 
                         if let Some(tid) = turn_id {
-                            session.turn_id = Some(tid.clone());
+                            if session.turn_id.as_deref() != Some(tid.as_str()) {
+                                session.turn_id = Some(tid.clone());
+                            }
                         }
                         let (ev_agent, ev_model) = event_agent_and_model(event);
                         if let Some(a) = ev_agent {
@@ -1357,7 +1477,9 @@ impl Hub {
                             }
                         }
                         if let Some(m) = ev_model {
-                            session.model = Some(m.to_owned());
+                            if session.model.as_deref() != Some(m) {
+                                session.model = Some(m.to_owned());
+                            }
                         }
                         if session.session_dir.is_none() && queue_dir.is_some() {
                             session.session_dir = queue_dir;
@@ -1368,7 +1490,10 @@ impl Hub {
                         let mut turn_complete_clean: Option<bool> = None;
                         match event {
                             StreamEvent::Session { session_id, .. } => {
-                                if !session_id.trim().is_empty() {
+                                if !session_id.trim().is_empty()
+                                    && session.last_session_id.as_deref()
+                                        != Some(session_id.as_str())
+                                {
                                     session.last_session_id = Some(session_id.clone());
                                 }
                                 if is_new {
@@ -1409,16 +1534,15 @@ impl Hub {
                         }
 
                         let is_turn_complete = turn_complete_clean.is_some();
-                        let cid = chat_id.clone();
-                        session.push_event(env);
-                        let subscribers: Vec<u64> = session.subscribers.iter().copied().collect();
-
+                        let targets = DeliveryTargets::from_set(&session.subscribers);
+                        let detached = targets.is_empty();
                         let mut ops: Vec<JournalOp> = Vec::new();
-                        let effective_session_dir = session.session_dir.clone();
+                        let mut detached_cid: Option<String> = None;
 
                         // Detached durable write-through when no UI client is attached.
-                        if subscribers.is_empty() {
-                            if let Some(dir) = effective_session_dir.clone() {
+                        if detached {
+                            detached_cid = Some(chat_id.clone());
+                            if let Some(dir) = session.session_dir.clone() {
                                 let checkpoint_due = session.accumulator.is_dirty()
                                     && session.last_checkpoint.is_none_or(|t| {
                                         now.saturating_duration_since(t)
@@ -1430,26 +1554,24 @@ impl Hub {
                                     session.last_checkpoint = Some(now);
                                     ops.push(JournalOp::FlushTurn {
                                         session_dir: dir,
-                                        chat_id: cid.clone(),
+                                        chat_id: detached_cid.clone().unwrap(),
                                         snapshot: snap,
                                     });
                                 }
                             }
                         }
+                        session.push_event(env);
 
                         if is_turn_complete || is_new {
                             st.last_active_change = now;
                         }
-                        st.deliver_to_subscribers(&subscribers, &frame);
+                        st.deliver_to_targets(targets, frame);
 
                         // Detached multi-turn queue auto-advance on TurnComplete when 0 subscribers.
                         let mut dispatch_frame: Option<Vec<u8>> = None;
-                        if let Some(clean) = turn_complete_clean {
-                            if subscribers.is_empty() {
-                                dispatch_frame = maybe_advance_detached_queue(
-                                    &mut st, &cid, clean, now, &mut ops,
-                                );
-                            }
+                        if let (Some(clean), Some(cid)) = (turn_complete_clean, detached_cid) {
+                            dispatch_frame =
+                                maybe_advance_detached_queue(&mut st, &cid, clean, now, &mut ops);
                         }
 
                         (ops, dispatch_frame)
@@ -1516,25 +1638,32 @@ impl Hub {
                     frame.push(b'\n');
                     let synth_reply = {
                         let mut st = lock(&self.state);
+                        let mut parked_frame: Option<Vec<u8>> = None;
                         let delivered = if st.clients.is_empty() {
+                            parked_frame = Some(frame);
                             0
                         } else {
-                            let targets: Option<Vec<u64>> = chat_id
+                            let targets: Option<DeliveryTargets> = chat_id
                                 .as_deref()
                                 .and_then(|cid| st.sessions.get(cid))
                                 .filter(|s| !s.subscribers.is_empty())
-                                .map(|s| s.subscribers.iter().copied().collect());
-                            match targets {
+                                .map(|s| DeliveryTargets::from_set(&s.subscribers));
+                            let backup = frame.clone();
+                            let n = match targets {
                                 Some(subs) => {
-                                    let n = st.deliver_to_subscribers(&subs, &frame);
+                                    let n = st.deliver_to_targets(subs, frame);
                                     if n == 0 && !st.clients.is_empty() {
-                                        st.broadcast_all(&frame)
+                                        st.broadcast_all(backup.clone())
                                     } else {
                                         n
                                     }
                                 }
-                                None => st.broadcast_all(&frame),
+                                None => st.broadcast_all(frame),
+                            };
+                            if n == 0 {
+                                parked_frame = Some(backup);
                             }
+                            n
                         };
                         if delivered == 0 {
                             if method == METHOD_AGY_TRAJECTORY_READ {
@@ -1542,7 +1671,7 @@ impl Hub {
                             } else {
                                 let parked = PendingHostReq {
                                     id: id.clone(),
-                                    frame,
+                                    frame: Arc::new(parked_frame.unwrap_or_default()),
                                     parked_at: Instant::now(),
                                 };
                                 match chat_id.as_deref().filter(|s| !s.trim().is_empty()) {
@@ -1694,7 +1823,7 @@ impl Hub {
 
     fn broadcast(&self, frame: Vec<u8>) {
         let mut st = lock(&self.state);
-        st.broadcast_all(&frame);
+        st.broadcast_all(frame);
     }
 
     fn record_probe_answer(&self, ok: bool, pids: usize) {
@@ -1741,6 +1870,66 @@ impl Hub {
         }
         IdlePoll::Busy
     }
+}
+
+/// Scans a JSON object line at brace depth 1 for a top-level `"id": "<value>"` string field
+/// and returns the byte offset immediately after the value's opening quote. Returns `None` if
+/// no literal top-level string `"id"` is found (or if the line is not a JSON object).
+fn find_top_level_string_id_offset(line: &str) -> Option<usize> {
+    let bytes = line.as_bytes();
+    let len = bytes.len();
+    let mut i = 0usize;
+    while i < len && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if i >= len || bytes[i] != b'{' {
+        return None;
+    }
+    let mut depth = 0usize;
+    while i < len {
+        let b = bytes[i];
+        match b {
+            b'{' | b'[' => {
+                depth += 1;
+                i += 1;
+            }
+            b'}' | b']' => {
+                depth = depth.saturating_sub(1);
+                i += 1;
+            }
+            b'"' => {
+                let start = i;
+                i += 1;
+                while i < len {
+                    if bytes[i] == b'\\' {
+                        i += 2;
+                    } else if bytes[i] == b'"' {
+                        i += 1;
+                        break;
+                    } else {
+                        i += 1;
+                    }
+                }
+                if depth == 1 && &bytes[start..i] == b"\"id\"" {
+                    let mut j = i;
+                    while j < len && bytes[j].is_ascii_whitespace() {
+                        j += 1;
+                    }
+                    if j < len && bytes[j] == b':' {
+                        j += 1;
+                        while j < len && bytes[j].is_ascii_whitespace() {
+                            j += 1;
+                        }
+                        if j < len && bytes[j] == b'"' {
+                            return Some(j + 1);
+                        }
+                    }
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    None
 }
 
 fn normalize_workspace_roots(roots: Option<&[String]>, cwd: Option<&str>) -> Vec<String> {
