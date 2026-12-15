@@ -233,9 +233,19 @@ function parseAntigravityResets(data) {
 async function readAntigravityUsage() {
   try {
     const summary = await fetchQuotaSummary();
+    const observedAtMs = Date.now();
+    const tagLive = (win) => (win ? { ...win, live: true, observedAtMs } : win);
     const group = (name) => {
       const parsed = summary?.data ? parseAntigravityQuota(summary.data, name) : null;
-      return parsed && { ...parsed, source: `Antigravity Language Server (127.0.0.1:${summary.port})` };
+      if (!parsed) return null;
+      return {
+        ...parsed,
+        primary: tagLive(parsed.primary),
+        secondary: tagLive(parsed.secondary),
+        live: true,
+        observedAtMs,
+        source: `Antigravity Language Server (127.0.0.1:${summary.port})`,
+      };
     };
     return { gemini: group('Gemini Models'), antigravityClaudeGpt: group('Claude and GPT models'), antigravityArgon: group('Gemini 4 Argon'), account: summary?.account, resets: summary?.data ? parseAntigravityResets(summary.data) : null };
   } catch {
@@ -356,9 +366,14 @@ async function readAllQuotas({ readAntigravity = readAntigravityUsage, readGemin
     readGemini ? readGemini().then(gemini => ({ gemini })) : readAntigravity(), readClaudeState(), readCodexUsage(), readCodexLive().catch(() => null), readCopilot().catch(() => null), readGrok().catch(() => null),
   ]);
   // The logs only move while a turn runs; the live read sees a reset redeemed elsewhere. The newer reading wins.
-  const codexUsage = codexLive && !((codexLogged?.observedAtMs || 0) > codexLive.observedAtMs) ? codexLive : codexLogged;
+  const codexLiveTagged = codexLive
+    ? { ...codexLive, live: true, observedAtMs: codexLive.observedAtMs || Date.now(), ...(codexLive.secondary ? { secondary: { ...codexLive.secondary, live: true, observedAtMs: codexLive.observedAtMs || Date.now() } } : {}) }
+    : null;
+  const codexUsage = codexLiveTagged && !((codexLogged?.observedAtMs || 0) > codexLiveTagged.observedAtMs) ? codexLiveTagged : codexLogged;
   const claudeUsage = await readClaudeUsage(claudeState);
   const now = Date.now();
+  const copilotLive = copilotUsage ? { ...copilotUsage, live: true, observedAtMs: copilotUsage.observedAtMs || now } : null;
+  const grokLive = grokUsage ? { ...grokUsage, live: true, observedAtMs: grokUsage.observedAtMs || now } : null;
   // A weekly snapshot from before its reset is simply unknown (the 5h window carries the "waiting" state).
   const weekly = (key) => {
     const window = parseClaudeWeeklyState(claudeState, key);
@@ -377,8 +392,8 @@ async function readAllQuotas({ readAntigravity = readAntigravityUsage, readGemin
     claudeWeekly: weekly('seven_day'),
     claudeOpus: weekly('seven_day_opus'),
     codex: withRefills(codexUsage, now),
-    copilot: copilotUsage,
-    grok: grokUsage,
+    copilot: copilotLive,
+    grok: grokLive,
     acp: acpQuotas,
     resetCredits: { codex: codexLive ? codexLive.resetCredits : null, antigravity: antigravity.resets ?? null },
   };

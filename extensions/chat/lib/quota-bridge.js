@@ -26,10 +26,42 @@ function cache() {
   return resetCache;
 }
 function remember(key, window) {
+  const persisted = { ...window };
+  delete persisted.live;
+  delete persisted.observedAtMs;
   const known = cache()[key];
-  if (known && known.resetsAt === window.resetsAt && known.remaining === window.remaining) return;
-  cache()[key] = window;
+  if (known && known.resetsAt === persisted.resetsAt && known.remaining === persisted.remaining && known.recordedAt === persisted.recordedAt) return;
+  cache()[key] = persisted;
   try { fs.writeFileSync(resetCacheFile, JSON.stringify(resetCache)); } catch { /* best effort */ }
+}
+function forget(key) {
+  if (!Object.hasOwn(cache(), key)) return;
+  delete cache()[key];
+  try { fs.writeFileSync(resetCacheFile, JSON.stringify(resetCache)); } catch { /* best effort */ }
+}
+const LIVE_LIMIT_GRACE_MS = 15_000;
+/**
+ * A real provider measurement beats our own synthetic 0% limit hold when it proves the pool
+ * actually has headroom:
+ *  - An untouched/fresh window (`remaining >= 100` with no active reset clock, e.g. "Not used yet"),
+ *  - A different reset window (`|resetsAt - limit.resetsAt| > 120s`, e.g. early reset, redeemed credit,
+ *    or a different account's window), or
+ *  - A live server measurement taken strictly after the limit notice (past brief backend propagation lag).
+ * Stale pre-limit caches/logs (without a newer live measurement on the same window) remain overridden.
+ */
+function liveReadingSupersedesLimit(reading, limit) {
+  if (!reading || !limit || reading.assumedReset || reading.fromCache) return false;
+  if (typeof reading.remaining !== 'number' || reading.remaining <= 0) return false;
+  if (reading.resetsAt == null && reading.remaining >= 100) return true;
+  if (typeof reading.resetsAt === 'number' && typeof limit.resetsAt === 'number' && Math.abs(reading.resetsAt - limit.resetsAt) > 120) {
+    return true;
+  }
+  if (reading.live === true && typeof reading.observedAtMs === 'number') {
+    if (!Number.isFinite(limit.recordedAt) || reading.observedAtMs > limit.recordedAt + LIVE_LIMIT_GRACE_MS) {
+      return true;
+    }
+  }
+  return false;
 }
 const UNDATED_READING_MS = 20 * 60 * 1000;
 const resetPassed = (window) => typeof window?.resetsAt === 'number' && window.resetsAt * 1000 <= Date.now();
@@ -60,7 +92,7 @@ function withClaudeLive(quotas) {
   // "resets ..." yet: the next window has not started) counts for a while; dropping it left the stale "0% left" from the
   // status bar in charge, and a task waiting for the reset never fired.
   const fresh = (w) => w.resetsAt == null ? Date.now() - live.at < UNDATED_READING_MS : w.resetsAt * 1000 > Date.now();
-  const asWindow = (w, windowMinutes) => w && fresh(w) ? { used: w.used, remaining: 100 - w.used, resetsAt: w.resetsAt ?? null, windowMinutes } : null;
+  const asWindow = (w, windowMinutes) => w && fresh(w) ? { used: w.used, remaining: 100 - w.used, resetsAt: w.resetsAt ?? null, windowMinutes, live: true, observedAtMs: live.at } : null;
   return {
     ...quotas,
     claude: asWindow(live.fiveHour, 300) || quotas.claude,
@@ -73,18 +105,20 @@ const lastAntigravityWindows = new Map();
 const scopedKey = (base, account) => (account === DEFAULT_ACCOUNT ? base : `${base}@${account}`);
 const agyKey = (pool, account = accountId('gemini')) => scopedKey(pool, account);
 
-function recordAntigravityLimit(pool, detail) {
+function recordAntigravityLimit(pool, detail, { account } = {}) {
   if (!['gemini', 'antigravityClaudeGpt', 'antigravityArgon'].includes(pool) || !/\b(?:individual|third-party) quota reached\b/i.test(detail)) return;
   const delay = resetsInMs(detail);
   if (!(delay > 0) || !Number.isFinite(delay)) return;
-  const resetsAt = (Date.now() + delay) / 1000;
-  const { primary, secondary } = lastAntigravityWindows.get(agyKey(pool)) || {};
+  const targetAccount = account || accountId('gemini');
+  const now = Date.now();
+  const resetsAt = (now + delay) / 1000;
+  const { primary, secondary } = lastAntigravityWindows.get(agyKey(pool, targetAccount)) || {};
   const distance = (window) => window?.resetsAt == null ? Infinity : Math.abs(window.resetsAt - resetsAt);
   // The error names the reset but not the window. Use the provider's bucket clocks when they identify it.
   const weekly = pool === 'antigravityArgon' || primary?.windowMinutes === 10080 || delay > 5 * 3600_000
     || (distance(secondary) <= 120 && distance(secondary) < distance(primary));
   const windowMinutes = weekly ? 10080 : 300;
-  remember(`agyLimit:${agyKey(pool)}`, { remaining: 0, used: 100, resetsAt, windowMinutes, windowLabel: weekly ? '7d' : '5h' });
+  remember(`agyLimit:${agyKey(pool, targetAccount)}`, { remaining: 0, used: 100, resetsAt, windowMinutes, windowLabel: weekly ? '7d' : '5h', recordedAt: now });
   republishQuotas();
 }
 
@@ -95,26 +129,43 @@ function recordAntigravityLimit(pool, detail) {
  */
 const UNKNOWN_RESET_HOLD_MS = 30 * 60 * 1000;
 const AGENT_OF_POOL = { claude: 'claude', opus: 'claude', codex: 'codex', copilot: 'copilot', grok: 'grok' };
-const limitKey = (pool) => (Object.hasOwn(AGENT_OF_POOL, pool) ? `usageLimit:${scopedKey(pool, pool === 'codex' || pool === 'copilot' || pool === 'grok' ? accountId(pool) : DEFAULT_ACCOUNT)}` : `agyLimit:${agyKey(pool)}`);
-function recordUsageLimit(pool, { resetsAtMs = null, weekly = false } = {}) {
+const limitKey = (pool, account) => {
+  if (Object.hasOwn(AGENT_OF_POOL, pool)) {
+    const resolved = pool === 'codex' || pool === 'copilot' || pool === 'grok' ? (account || accountId(pool)) : DEFAULT_ACCOUNT;
+    return `usageLimit:${scopedKey(pool, resolved)}`;
+  }
+  return `agyLimit:${agyKey(pool, account || accountId('gemini'))}`;
+};
+function recordUsageLimit(pool, { resetsAtMs = null, weekly = false, account = null } = {}) {
   if (!Object.hasOwn(AGENT_OF_POOL, pool) && !['gemini', 'antigravityClaudeGpt', 'antigravityArgon'].includes(pool)) return;
-  const until = Number.isFinite(resetsAtMs) && resetsAtMs > Date.now() ? resetsAtMs : Date.now() + UNKNOWN_RESET_HOLD_MS;
-  remember(limitKey(pool), { remaining: 0, used: 100, resetsAt: until / 1000, windowMinutes: weekly ? 10080 : 300, windowLabel: weekly ? '7d' : '5h', fromNotice: true });
+  const now = Date.now();
+  const until = Number.isFinite(resetsAtMs) && resetsAtMs > now ? resetsAtMs : now + UNKNOWN_RESET_HOLD_MS;
+  remember(limitKey(pool, account), { remaining: 0, used: 100, resetsAt: until / 1000, windowMinutes: weekly ? 10080 : 300, windowLabel: weekly ? '7d' : '5h', fromNotice: true, recordedAt: now });
   republishQuotas();
 }
 function withUsageLimit(pool, window) {
-  const limit = cache()[limitKey(pool)];
+  const key = limitKey(pool);
+  const limit = cache()[key];
   if (!limit || resetPassed(limit)) return window;
-  // A reading whose window ends well after the noted reset is a new window (reset early, by hand or by the provider).
-  const later = (w) => typeof w?.resetsAt === 'number' && w.resetsAt > limit.resetsAt + 120 && w.remaining > 0;
-  if (limit.windowMinutes === 10080) return later(window?.secondary) ? window : { ...(window || {}), secondary: { ...(window?.secondary || {}), ...limit } };
-  return later(window) ? window : { ...(window || {}), ...limit, secondary: window?.secondary ?? null };
+  const target = limit.windowMinutes === 10080 ? window?.secondary : window;
+  if (liveReadingSupersedesLimit(target, limit)) {
+    forget(key);
+    return window;
+  }
+  if (limit.windowMinutes === 10080) return { ...(window || {}), secondary: { ...(window?.secondary || {}), ...limit } };
+  return { ...(window || {}), ...limit, secondary: window?.secondary ?? null };
 }
 
 function withAntigravityLimit(pool, primary, secondary) {
   if (primary) lastAntigravityWindows.set(agyKey(pool), { primary, secondary });
-  const limit = cache()[`agyLimit:${agyKey(pool)}`];
+  const key = `agyLimit:${agyKey(pool)}`;
+  const limit = cache()[key];
   if (!limit || resetPassed(limit)) return primary && { ...primary, secondary };
+  const target = (primary && primary.windowMinutes !== 10080 && limit.windowMinutes === 10080) ? secondary : primary;
+  if (liveReadingSupersedesLimit(target, limit)) {
+    forget(key);
+    return primary && { ...primary, secondary };
+  }
   if (primary && primary.windowMinutes !== 10080 && limit.windowMinutes === 10080) {
     return { ...primary, secondary: { ...secondary, ...limit } };
   }
@@ -126,7 +177,16 @@ function withAntigravityLimit(pool, primary, secondary) {
 // reset countdowns. `remaining`/`windowLabel` stay for the chat header.
 function windowOf(raw, windowLabel, key) {
   const live = raw && typeof raw.remaining === 'number'
-    ? { remaining: raw.remaining, used: raw.used, resetsAt: raw.resetsAt ?? null, windowMinutes: raw.windowMinutes ?? null, windowLabel: raw.windowLabel || windowLabel, ...(raw.detail ? { detail: raw.detail } : {}) }
+    ? {
+        remaining: raw.remaining,
+        used: raw.used,
+        resetsAt: raw.resetsAt ?? null,
+        windowMinutes: raw.windowMinutes ?? null,
+        windowLabel: raw.windowLabel || windowLabel,
+        ...(raw.detail ? { detail: raw.detail } : {}),
+        ...(raw.live === true ? { live: true } : {}),
+        ...(typeof raw.observedAtMs === 'number' ? { observedAtMs: raw.observedAtMs } : {}),
+      }
     : null;
   if (!key) return live && resetPassed(live) ? fresh(live) : live;
   // No reset time in the reading, and it is exactly what was remembered before whose reset has since passed: the same
@@ -136,7 +196,8 @@ function windowOf(raw, windowLabel, key) {
   if (live && !unchanged && !resetPassed(live)) { remember(key, live); return live; }
   if (unchanged) return fresh(known);
   // Stale or missing: the last reading, reset by our own clock once its time has come.
-  const last = live || cache()[key] || null;
+  const cached = !live && cache()[key] ? { ...cache()[key], fromCache: true } : null;
+  const last = live || cached || null;
   return last && resetPassed(last) ? fresh(last) : last;
 }
 

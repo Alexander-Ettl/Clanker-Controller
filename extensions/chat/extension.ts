@@ -2948,14 +2948,14 @@ class ChatRun {
   }
 
   /** A CLI's limit notice spends that pool now, so the next routing decision already sees it (see recordUsageLimit). */
-  async recordLimit(agent, model, noticeText) {
+  async recordLimit(agent, model, noticeText, account = this.turnAccountId) {
     try {
       const weekly = /weekly/i.test(noticeText);
       const pool = agent === 'claude' ? (/opus/i.test(noticeText) ? 'opus' : 'claude') : quotaPoolKey(model || { agent }, agent);
       const named = resetsInMs(noticeText);
       const quota = quotaFor(await readQuotas(), model?.id, agent);
       const reading = weekly ? quota?.secondary?.resetsAt : quota?.resetsAt;
-      recordUsageLimit(pool, { resetsAtMs: named !== null ? Date.now() + named : typeof reading === 'number' ? reading * 1000 : null, weekly });
+      recordUsageLimit(pool, { resetsAtMs: named !== null ? Date.now() + named : typeof reading === 'number' ? reading * 1000 : null, weekly, account: account || null });
     } catch (error) { log.warn('queue', 'Could not record the usage limit:', error.message); }
   }
 
@@ -2965,11 +2965,11 @@ class ChatRun {
    * only prompts pinned to the spent model wait for its reset. With nothing left anywhere the queue waits for the first
    * reset (drain → waitForUsage) instead of pausing.
    */
-  async rerouteAfterLimit(reply: ChatMessage, noticeText: string, { autoContinue = true, modelId = undefined }: { autoContinue?: boolean; modelId?: string } = {}) {
+  async rerouteAfterLimit(reply: ChatMessage, noticeText: string, { autoContinue = true, modelId = undefined, account = this.turnAccountId }: { autoContinue?: boolean; modelId?: string; account?: string | null } = {}) {
     this.schedulingReset++;
     this.startVersion++;
     try {
-      await this.recordLimit(reply.agent, modelOption(modelId), noticeText);
+      await this.recordLimit(reply.agent, modelOption(modelId), noticeText, account);
       if (this.queue.some((next) => next.queued && modelOption(next.modelId)?.agent === reply.agent)) await this.scheduleQueuedUntilReset(reply.agent, noticeText, { modelId });
       const name = providers.get(reply.agent)?.name || reply.agent;
       if (autoContinue) {
@@ -3696,7 +3696,7 @@ class ChatRun {
     if (event.type === 'rate_limits' && event.agent === 'claude') recordClaudeUsage(event.windows);
     if (event.type === 'delta' && event.agyQuotaError && event.agent === 'gemini' && this.turnAgent === 'gemini') {
       const model = modelOption(this.activeAssistantMessage?.modelId) || { agent: 'gemini', model: this.turnModel };
-      recordAntigravityLimit(quotaPoolKey(model), event.agyQuotaError);
+      recordAntigravityLimit(quotaPoolKey(model), event.agyQuotaError, { account: this.turnAccountId });
     }
     if (event.type === 'remote_prompt') { this.beginRemoteTurn(event.text, Boolean(event.background)); return; }
     if (event.type === 'remote_state') {
@@ -4196,12 +4196,13 @@ class ChatRun {
       const canSpillToApi = Boolean(!event.interrupted && reply && !reply.compact && limitNotice && reply.agent === 'gemini'
         && apiPool?.autoSwitch && apiPool.hasAvailableBudget(limitModel?.model || limitModel?.id, { source: spillSource }));
       const spillCandidate = canSpillToApi ? apiPool.pick({ excludeId: paidKey?.keyId || null }) : null;
+      const turnAccountAtEnd = this.turnAccountId;
       const fallbackAfterLimit = () => {
         if (this.autoTurn(reply)) {
-          void this.rerouteAfterLimit(reply, limitNotice, { autoContinue, modelId: limitModel?.id });
+          void this.rerouteAfterLimit(reply, limitNotice, { autoContinue, modelId: limitModel?.id, account: turnAccountAtEnd });
           return;
         }
-        void this.recordLimit(reply.agent, limitModel, limitNotice);
+        void this.recordLimit(reply.agent, limitModel, limitNotice, turnAccountAtEnd);
         if (!autoContinue && (this.queue.length || this.hasPendingScheduled())) this.pauseQueue(true);
         void this.scheduleQueuedUntilReset(reply.agent, limitNotice, {
           continueTask: autoContinue,
@@ -4211,7 +4212,7 @@ class ChatRun {
       };
       if (spillCandidate) {
         spilledToApi = true;
-        if (!paidKey) void this.recordLimit(reply.agent, limitModel, limitNotice);
+        if (!paidKey) void this.recordLimit(reply.agent, limitModel, limitNotice, turnAccountAtEnd);
         const unrun = this.unrunPrompt(reply);
         const nextPrompt = unrun?.text || 'continue';
         const oldKey = paidKey ? apiPool?.keys?.find((k) => k.id === paidKey.keyId) : null;

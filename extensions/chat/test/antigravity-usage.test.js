@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { parseAntigravityQuota } = require('../lib/quota-sources');
-const { shapeQuotas, recordAntigravityLimit } = require('../lib/quota-bridge');
+const { shapeQuotas, recordAntigravityLimit, recordUsageLimit } = require('../lib/quota-bridge');
 const { pickLanguageServer, hubCommand } = require('../lib/antigravity-quota');
 const { normalizeModels } = require('../lib/model-catalog');
 const { capped } = require('../lib/routing.ts');
@@ -156,4 +156,69 @@ test('Claude/GPT pool parses proto3 zero-omitted 0%, untouched buckets without r
   assert.equal(fresh.resetsAt, null);
   assert.equal(fresh.secondary.remaining, 100);
   assert.equal(fresh.secondary.resetsAt, null);
+});
+
+test('fresh live measurement supersedes synthetic 0% limit hold and clears it from disk cache', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-agy-live-wins-'));
+  const previous = process.env.AI_CHAT_PANEL_QUOTA_CACHE;
+  const cachePath = path.join(dir, 'quota-resets.json');
+  process.env.AI_CHAT_PANEL_QUOTA_CACHE = cachePath;
+  t.after(() => {
+    if (previous === undefined) delete process.env.AI_CHAT_PANEL_QUOTA_CACHE;
+    else process.env.AI_CHAT_PANEL_QUOTA_CACHE = previous;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const now = Date.UTC(2026, 11, 15, 1, 0, 0);
+  t.mock.timers.enable({ apis: ['Date'], now });
+
+  // 1. Untouched fresh Antigravity reading (100%, resetsAt: null) immediately beats & clears a synthetic agyLimit.
+  recordAntigravityLimit('gemini', 'RESOURCE_EXHAUSTED: Individual quota reached. Resets in 4h32m3s.');
+  assert.equal(shapeQuotas({}).gemini.remaining, 0, 'missing poll still respects recorded limit');
+  const untouched = {
+    gemini: { remaining: 100, used: 0, resetsAt: null, windowMinutes: 300, live: true, observedAtMs: now + 1000 },
+  };
+  assert.equal(shapeQuotas(untouched).gemini.remaining, 100, 'untouched 100% live reading supersedes synthetic 0% hold');
+  const onDisk1 = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+  assert.equal(onDisk1['agyLimit:gemini'], undefined, 'superseded agyLimit is removed from disk cache');
+
+  // 2. Same-window stale pre-limit poll stays overridden, while a post-grace live server reading with headroom wins.
+  const resetsAt = now / 1000 + 3600;
+  recordAntigravityLimit('gemini', 'RESOURCE_EXHAUSTED: Individual quota reached. Resets in 1h0m0s.');
+  const stalePoll = { gemini: { remaining: 12, used: 88, resetsAt, windowMinutes: 300, live: true, observedAtMs: now - 5000 } };
+  assert.equal(shapeQuotas(stalePoll).gemini.remaining, 0, 'stale pre-limit reading cannot clear the hold');
+  const freshLivePoll = { gemini: { remaining: 64, used: 36, resetsAt, windowMinutes: 300, live: true, observedAtMs: now + 20_000 } };
+  assert.equal(shapeQuotas(freshLivePoll).gemini.remaining, 64, 'post-limit live server measurement overrides synthetic 0%');
+
+  // 3. Same guarantee for usageLimit (e.g. Codex / recordUsageLimit) when a live untouched window is observed.
+  recordUsageLimit('codex', { resetsAtMs: now + 4 * 3600_000 });
+  assert.equal(shapeQuotas({}).codex.remaining, 0);
+  const codexFresh = { codex: { remaining: 100, used: 0, resetsAt: null, windowMinutes: 300, live: true, observedAtMs: now + 1000 } };
+  assert.equal(shapeQuotas(codexFresh).codex.remaining, 100, 'untouched live Codex reading supersedes synthetic usageLimit');
+  const onDisk2 = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+  assert.equal(onDisk2['usageLimit:codex'], undefined, 'superseded usageLimit is removed from disk cache');
+});
+
+test('explicit turn account on recordAntigravityLimit and recordUsageLimit never poisons a newly switched account', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-agy-acct-scope-'));
+  const previous = process.env.AI_CHAT_PANEL_QUOTA_CACHE;
+  const cachePath = path.join(dir, 'quota-resets.json');
+  process.env.AI_CHAT_PANEL_QUOTA_CACHE = cachePath;
+  t.after(() => {
+    if (previous === undefined) delete process.env.AI_CHAT_PANEL_QUOTA_CACHE;
+    else process.env.AI_CHAT_PANEL_QUOTA_CACHE = previous;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const now = Date.UTC(2026, 11, 15, 1, 0, 0);
+  t.mock.timers.enable({ apis: ['Date'], now });
+
+  // Active account is 'default'; a late error from an old turn that ran on 'old-acct' must only mark 'old-acct'.
+  recordAntigravityLimit('gemini', 'RESOURCE_EXHAUSTED: Individual quota reached. Resets in 4h32m3s.', { account: 'old-acct' });
+  recordUsageLimit('gemini', { resetsAtMs: now + 4 * 3600_000, account: 'old-acct' });
+  const activeReading = {
+    gemini: { remaining: 85, used: 15, resetsAt: now / 1000 + 10000, windowMinutes: 300, live: true, observedAtMs: now },
+  };
+  assert.equal(shapeQuotas(activeReading).gemini.remaining, 85, 'active account keeps its real 85% reading');
+  const onDisk = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
+  assert.equal(onDisk['agyLimit:gemini'], undefined, 'default active account has no agyLimit stamped');
+  assert.equal(onDisk['agyLimit:gemini@old-acct']?.remaining, 0, 'the old turn account received the limit');
 });
