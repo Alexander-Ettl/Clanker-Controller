@@ -25,6 +25,7 @@ pub mod services;
 pub mod signals;
 pub mod state;
 pub mod transport;
+pub mod turn_journal;
 pub mod watchdog;
 
 pub use auth::{AuthOutcome, Token, TokenError, AUTH_METHOD};
@@ -33,13 +34,20 @@ pub use config::{
     DEFAULT_SHARED_IDLE_TIMEOUT, SHARED_ENV,
 };
 pub use daemon::{run, DaemonError, ShutdownReason};
-pub use frames::{METHOD_ATTACH_SESSION, METHOD_DETACH_SESSION, METHOD_LIST_SESSIONS};
-pub use hub::{AttachSessionResult, DetachSessionResult, SessionHub, SessionSummary};
+pub use frames::{
+    ERR_DAEMON_DRAINING, METHOD_ATTACH_SESSION, METHOD_DETACH_SESSION, METHOD_DRAIN,
+    METHOD_LIST_SESSIONS,
+};
+pub use hub::{
+    AttachSessionResult, DetachSessionResult, SessionHub, SessionSummary, HOST_REQ_TIMEOUT,
+    SESSION_BUFFER_LIMIT,
+};
 pub use hub_core::{
     ApprovalId, AttachOutcome, ClientDeliveryState, ClientId, HubApprovalDisposition, HubCore,
     HubEventKind, Seq, SequencedEvent,
 };
-pub use state::{default_shared_state_path, SharedDaemonState};
+pub use state::{compute_current_exe_sha256, default_shared_state_path, SharedDaemonState};
+pub use turn_journal::{ToolCallSnapshot, TurnAccumulator, TurnSnapshot};
 
 /// Environment variable the parent uses to hand over the bearer token.
 /// `clankerd` removes it from its own environment so child CLIs never inherit it.

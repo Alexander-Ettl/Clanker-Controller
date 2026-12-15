@@ -1,0 +1,834 @@
+//! Unbounded per-turn accumulator and background durable write-through to `ChatStore`.
+//!
+//! Keeps full streaming assistant state (`text`, `thoughts`, `tools`, `usage`,
+//! `model`, `agent`, `error`, `completed`) independent of the bounded replay ring
+//! buffer, and atomically persists checkpoints + final `TurnComplete` snapshots
+//! to `<session_dir>/<chat_id>.json` whenever no UI client is attached.
+
+use std::collections::{HashMap, VecDeque};
+use std::fs;
+use std::io;
+use std::path::Path;
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use clanker_core::chat_store::{is_valid_chat_id, write_json_atomic};
+use clanker_protocol::events::{
+    StreamEvent, ToolEndPayload, ToolProgressPayload, ToolStartPayload, ToolStatus,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+
+/// Periodic write-through interval while a turn is streaming with 0 attached clients.
+pub const DETACHED_CHECKPOINT_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Snapshot of a single tool invocation accumulated during a turn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolCallSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_id: Option<String>,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub diff: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub summary: Option<String>,
+    pub done: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<ToolStatus>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset: Option<usize>,
+}
+
+/// Complete accumulated state for the latest turn on a session (unbounded by the ring buffer).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TurnSnapshot {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub thoughts: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tools: Vec<ToolCallSnapshot>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    pub completed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub interrupted: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub total_tokens: Option<u64>,
+}
+
+/// Stateful per-session turn accumulator fed every outbound [`StreamEvent`].
+#[derive(Debug, Clone, Default)]
+pub struct TurnAccumulator {
+    snapshot: TurnSnapshot,
+    in_thought: bool,
+    has_data: bool,
+    dirty: bool,
+}
+
+impl TurnAccumulator {
+    pub fn reset(&mut self, agent: Option<&str>, model: Option<&str>) {
+        self.snapshot = TurnSnapshot {
+            agent: agent.map(str::to_owned),
+            model: model.map(str::to_owned),
+            ..TurnSnapshot::default()
+        };
+        self.in_thought = false;
+        self.has_data = true;
+        self.dirty = false;
+    }
+
+    pub fn has_data(&self) -> bool {
+        self.has_data
+    }
+
+    pub fn is_dirty(&self) -> bool {
+        self.dirty
+    }
+
+    pub fn mark_flushed(&mut self) {
+        self.dirty = false;
+    }
+
+    pub fn snapshot(&self) -> TurnSnapshot {
+        self.snapshot.clone()
+    }
+
+    pub fn apply(&mut self, event: &StreamEvent) {
+        self.has_data = true;
+        match event {
+            StreamEvent::Delta {
+                text, model, agent, ..
+            } => {
+                self.in_thought = false;
+                if !text.is_empty() {
+                    self.snapshot.text.push_str(text);
+                    self.dirty = true;
+                }
+                if let Some(m) = model {
+                    self.snapshot.model = Some(m.clone());
+                    self.dirty = true;
+                }
+                if let Some(a) = agent {
+                    if self.snapshot.agent.is_none() {
+                        self.snapshot.agent = Some(a.clone());
+                    }
+                }
+            }
+            StreamEvent::Thought { text, agent, .. } => {
+                if !text.is_empty() {
+                    if self.in_thought {
+                        if let Some(last) = self.snapshot.thoughts.last_mut() {
+                            last.push_str(text);
+                        } else {
+                            self.snapshot.thoughts.push(text.clone());
+                        }
+                    } else {
+                        self.snapshot.thoughts.push(text.clone());
+                        self.in_thought = true;
+                    }
+                    self.dirty = true;
+                }
+                if let Some(a) = agent {
+                    if self.snapshot.agent.is_none() {
+                        self.snapshot.agent = Some(a.clone());
+                    }
+                }
+            }
+            StreamEvent::ToolStart(payload) => {
+                self.in_thought = false;
+                self.apply_tool_start(payload);
+                self.dirty = true;
+            }
+            StreamEvent::ToolProgress(payload) => {
+                self.apply_tool_progress(payload);
+                self.dirty = true;
+            }
+            StreamEvent::ToolEnd(payload) => {
+                self.in_thought = false;
+                self.apply_tool_end(payload);
+                self.dirty = true;
+            }
+            StreamEvent::Usage {
+                agent,
+                context_tokens,
+                context_window,
+                context_growth,
+                extra,
+            } => {
+                if let Some(a) = agent {
+                    if self.snapshot.agent.is_none() {
+                        self.snapshot.agent = Some(a.clone());
+                    }
+                }
+                let obj = self.ensure_usage_map();
+                if let Some(v) = context_tokens {
+                    obj.insert("contextTokens".to_owned(), json!(v));
+                }
+                if let Some(v) = context_window {
+                    obj.insert("contextWindow".to_owned(), json!(v));
+                }
+                if let Some(v) = context_growth {
+                    obj.insert("contextGrowth".to_owned(), json!(v));
+                }
+                for (k, v) in extra {
+                    obj.insert(k.clone(), v.clone());
+                }
+                self.dirty = true;
+            }
+            StreamEvent::TokenUsage {
+                agent,
+                input_tokens,
+                output_tokens,
+                total_tokens,
+                extra,
+            } => {
+                if let Some(a) = agent {
+                    if self.snapshot.agent.is_none() {
+                        self.snapshot.agent = Some(a.clone());
+                    }
+                }
+                self.snapshot.total_tokens = Some(*total_tokens);
+                let obj = self.ensure_usage_map();
+                obj.insert("inputTokens".to_owned(), json!(input_tokens));
+                obj.insert("outputTokens".to_owned(), json!(output_tokens));
+                obj.insert("totalTokens".to_owned(), json!(total_tokens));
+                for (k, v) in extra {
+                    obj.insert(k.clone(), v.clone());
+                }
+                self.dirty = true;
+            }
+            StreamEvent::Error { message, agent, .. } => {
+                self.in_thought = false;
+                self.snapshot.error = Some(message.clone());
+                if let Some(a) = agent {
+                    if self.snapshot.agent.is_none() {
+                        self.snapshot.agent = Some(a.clone());
+                    }
+                }
+                self.dirty = true;
+            }
+            StreamEvent::TurnComplete(payload) => {
+                self.in_thought = false;
+                self.snapshot.completed = true;
+                if payload.interrupted.is_some() {
+                    self.snapshot.interrupted = payload.interrupted;
+                }
+                if payload.cost_usd.is_some() {
+                    self.snapshot.cost_usd = payload.cost_usd;
+                }
+                if payload.total_tokens.is_some() {
+                    self.snapshot.total_tokens = payload.total_tokens;
+                }
+                if let Some(a) = &payload.agent {
+                    if self.snapshot.agent.is_none() {
+                        self.snapshot.agent = Some(a.clone());
+                    }
+                }
+                if let Some(detail) = &payload.usage {
+                    if let Ok(Value::Object(map)) = serde_json::to_value(detail) {
+                        let obj = self.ensure_usage_map();
+                        for (k, v) in map {
+                            obj.insert(k, v);
+                        }
+                    }
+                }
+                self.dirty = true;
+            }
+            _ => {}
+        }
+    }
+
+    fn ensure_usage_map(&mut self) -> &mut Map<String, Value> {
+        if !matches!(self.snapshot.usage, Some(Value::Object(_))) {
+            self.snapshot.usage = Some(Value::Object(Map::new()));
+        }
+        match self.snapshot.usage.as_mut() {
+            Some(Value::Object(map)) => map,
+            _ => unreachable!("usage was initialized to Object above"),
+        }
+    }
+
+    fn apply_tool_start(&mut self, p: &ToolStartPayload) {
+        if let Some(a) = &p.agent {
+            if self.snapshot.agent.is_none() {
+                self.snapshot.agent = Some(a.clone());
+            }
+        }
+        if let Some(id) = p.tool_id.as_deref() {
+            if let Some(existing) = self
+                .snapshot
+                .tools
+                .iter_mut()
+                .rev()
+                .find(|t| t.tool_id.as_deref() == Some(id))
+            {
+                if !p.name.is_empty() {
+                    existing.name = p.name.clone();
+                }
+                if p.title.is_some() {
+                    existing.title = p.title.clone();
+                }
+                if p.command.is_some() {
+                    existing.command = p.command.clone();
+                }
+                if p.file.is_some() {
+                    existing.file = p.file.clone();
+                }
+                if p.diff.is_some() {
+                    existing.diff = p.diff.clone();
+                }
+                if p.output.is_some() {
+                    existing.output = p.output.clone();
+                }
+                if p.summary.is_some() {
+                    existing.summary = p.summary.clone();
+                }
+                if p.status.is_some() {
+                    existing.status = p.status;
+                }
+                if p.done == Some(true) {
+                    existing.done = true;
+                }
+                return;
+            }
+        }
+        self.snapshot.tools.push(ToolCallSnapshot {
+            tool_id: p.tool_id.clone(),
+            name: p.name.clone(),
+            title: p.title.clone(),
+            command: p.command.clone(),
+            file: p.file.clone(),
+            diff: p.diff.clone(),
+            output: p.output.clone(),
+            summary: p.summary.clone(),
+            done: p.done.unwrap_or(false),
+            error: None,
+            exit_code: None,
+            status: p.status,
+            offset: Some(self.snapshot.text.len()),
+        });
+    }
+
+    fn apply_tool_progress(&mut self, p: &ToolProgressPayload) {
+        if let Some(existing) = self
+            .snapshot
+            .tools
+            .iter_mut()
+            .rev()
+            .find(|t| t.tool_id.as_deref() == Some(p.tool_id.as_str()))
+        {
+            if p.title.is_some() {
+                existing.title = p.title.clone();
+            }
+            if p.status.is_some() {
+                existing.status = p.status;
+            }
+            if let Some(chunk) = p.output.as_deref() {
+                if p.append == Some(true) {
+                    existing
+                        .output
+                        .get_or_insert_with(String::new)
+                        .push_str(chunk);
+                } else {
+                    existing.output = Some(chunk.to_owned());
+                }
+            }
+        }
+    }
+
+    fn apply_tool_end(&mut self, p: &ToolEndPayload) {
+        if let Some(a) = &p.agent {
+            if self.snapshot.agent.is_none() {
+                self.snapshot.agent = Some(a.clone());
+            }
+        }
+        let target = if let Some(id) = p.tool_id.as_deref() {
+            self.snapshot
+                .tools
+                .iter_mut()
+                .rev()
+                .find(|t| t.tool_id.as_deref() == Some(id))
+        } else if let Some(name) = p.name.as_deref() {
+            self.snapshot
+                .tools
+                .iter_mut()
+                .rev()
+                .find(|t| !t.done && t.name == name)
+        } else {
+            self.snapshot.tools.iter_mut().rev().find(|t| !t.done)
+        };
+
+        if let Some(existing) = target {
+            existing.done = true;
+            if p.title.is_some() {
+                existing.title = p.title.clone();
+            }
+            if p.command.is_some() {
+                existing.command = p.command.clone();
+            }
+            if p.output.is_some() {
+                existing.output = p.output.clone();
+            }
+            if p.error.is_some() {
+                existing.error = p.error;
+            }
+            if p.exit_code.is_some() {
+                existing.exit_code = p.exit_code;
+            }
+            if p.diff.is_some() {
+                existing.diff = p.diff.clone();
+            }
+            if p.file.is_some() {
+                existing.file = p.file.clone();
+            }
+            if p.status.is_some() {
+                existing.status = p.status;
+            }
+        } else {
+            self.snapshot.tools.push(ToolCallSnapshot {
+                tool_id: p.tool_id.clone(),
+                name: p.name.clone().unwrap_or_default(),
+                title: p.title.clone(),
+                command: p.command.clone(),
+                file: p.file.clone(),
+                diff: p.diff.clone(),
+                output: p.output.clone(),
+                summary: None,
+                done: true,
+                error: p.error,
+                exit_code: p.exit_code,
+                status: p.status,
+                offset: Some(self.snapshot.text.len()),
+            });
+        }
+    }
+}
+
+/// Formats a Unix timestamp in milliseconds as an RFC-3339 / ISO-8601 UTC string (`YYYY-MM-DDTHH:MM:SS.mmmZ`).
+pub fn format_iso_utc_ms(unix_ms: u64) -> String {
+    let total_secs = (unix_ms / 1000) as i64;
+    let millis = unix_ms % 1000;
+    let days = total_secs.div_euclid(86_400);
+    let secs_of_day = total_secs.rem_euclid(86_400);
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+
+    // Howard Hinnant's civil_from_days algorithm (exact Gregorian calendar).
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let mut y = (yoe as i64) + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    if m <= 2 {
+        y += 1;
+    }
+
+    format!("{y:04}-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
+}
+
+pub fn now_iso_utc() -> String {
+    let ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    format_iso_utc_ms(ms)
+}
+
+/// Atomically updates `<session_dir>/<chat_id>.json` with `snapshot` by updating
+/// the last `inProgress: true` assistant message while preserving every other
+/// field in the chat JSON.
+pub fn write_through_chat_json(
+    session_dir: &str,
+    chat_id: &str,
+    snapshot: &TurnSnapshot,
+) -> io::Result<bool> {
+    if !is_valid_chat_id(chat_id) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid chat_id",
+        ));
+    }
+    let dir = Path::new(session_dir);
+    if !dir.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "session_dir must be absolute",
+        ));
+    }
+    let path = dir.join(format!("{chat_id}.json"));
+    let raw = match fs::read_to_string(&path) {
+        Ok(r) => r,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err),
+    };
+    let mut doc: Value = serde_json::from_str(&raw)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+
+    let Some(root) = doc.as_object_mut() else {
+        return Ok(false);
+    };
+    let Some(messages) = root.get_mut("messages").and_then(Value::as_array_mut) else {
+        return Ok(false);
+    };
+
+    let target = messages.iter_mut().rev().find(|entry| {
+        entry.get("role").and_then(Value::as_str) == Some("assistant")
+            && entry.get("inProgress").and_then(Value::as_bool) == Some(true)
+    });
+
+    let Some(Value::Object(msg)) = target else {
+        return Ok(false);
+    };
+
+    let now = now_iso_utc();
+    msg.insert("text".to_owned(), Value::String(snapshot.text.clone()));
+    if !snapshot.thoughts.is_empty() {
+        msg.insert("thoughts".to_owned(), json!(snapshot.thoughts));
+    }
+    if !snapshot.tools.is_empty() {
+        if let Ok(tools_val) = serde_json::to_value(&snapshot.tools) {
+            msg.insert("tools".to_owned(), tools_val);
+        }
+    }
+    if let Some(usage) = &snapshot.usage {
+        msg.insert("usage".to_owned(), usage.clone());
+    }
+    if let Some(model) = &snapshot.model {
+        msg.insert("model".to_owned(), Value::String(model.clone()));
+    }
+    if let Some(agent) = &snapshot.agent {
+        let missing_agent = msg
+            .get("agent")
+            .and_then(Value::as_str)
+            .is_none_or(|s| s.trim().is_empty());
+        if missing_agent {
+            msg.insert("agent".to_owned(), Value::String(agent.clone()));
+        }
+    }
+    if let Some(err) = &snapshot.error {
+        msg.insert("error".to_owned(), Value::String(err.clone()));
+    }
+    if snapshot.completed {
+        msg.insert("inProgress".to_owned(), Value::Bool(false));
+        msg.insert("at".to_owned(), Value::String(now.clone()));
+        if snapshot.interrupted == Some(true) {
+            msg.insert("interrupted".to_owned(), Value::Bool(true));
+        }
+        if let Some(cost) = snapshot.cost_usd {
+            msg.insert("costUsd".to_owned(), json!(cost));
+        }
+    }
+
+    root.insert("updatedAt".to_owned(), Value::String(now));
+    write_json_atomic(&path, &doc)?;
+    Ok(true)
+}
+
+#[derive(Default)]
+struct JournalQueue {
+    order: VecDeque<(String, String)>,
+    pending: HashMap<(String, String), TurnSnapshot>,
+    closed: bool,
+}
+
+/// Dedicated background writer that coalesces and persists detached turn
+/// snapshots off the hot streaming thread.
+pub struct TurnJournalWriter {
+    shared: Arc<(Mutex<JournalQueue>, Condvar)>,
+    worker: Mutex<Option<JoinHandle<()>>>,
+}
+
+impl Default for TurnJournalWriter {
+    fn default() -> Self {
+        Self::start()
+    }
+}
+
+impl TurnJournalWriter {
+    pub fn start() -> Self {
+        let shared = Arc::new((Mutex::new(JournalQueue::default()), Condvar::new()));
+        let bg = Arc::clone(&shared);
+        let worker = thread::Builder::new()
+            .name("clankerd-journal".into())
+            .spawn(move || {
+                let (lock_q, cv) = &*bg;
+                loop {
+                    let next = {
+                        let mut q = lock_q
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        while q.order.is_empty() && !q.closed {
+                            q = cv
+                                .wait(q)
+                                .unwrap_or_else(std::sync::PoisonError::into_inner);
+                        }
+                        if let Some(key) = q.order.pop_front() {
+                            q.pending.remove(&key).map(|snap| (key, snap))
+                        } else if q.closed {
+                            break;
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(((session_dir, chat_id), snapshot)) = next {
+                        if let Err(err) = write_through_chat_json(&session_dir, &chat_id, &snapshot)
+                        {
+                            eprintln!(
+                                "clankerd: detached write-through failed for {chat_id}: {err}"
+                            );
+                        }
+                    }
+                }
+            })
+            .ok();
+        Self {
+            shared,
+            worker: Mutex::new(worker),
+        }
+    }
+
+    /// Enqueues a durable snapshot flush without blocking the caller.
+    /// Multiple queued updates for the same `(session_dir, chat_id)` coalesce to
+    /// the latest snapshot while preserving ordering.
+    pub fn enqueue(&self, session_dir: String, chat_id: String, snapshot: TurnSnapshot) {
+        let (lock_q, cv) = &*self.shared;
+        let mut q = lock_q
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if q.closed {
+            return;
+        }
+        let key = (session_dir, chat_id);
+        if !q.pending.contains_key(&key) {
+            q.order.push_back(key.clone());
+        }
+        q.pending.insert(key, snapshot);
+        cv.notify_one();
+    }
+
+    /// Drains all queued writes and joins the background journal thread.
+    pub fn shutdown(&self) {
+        let (lock_q, cv) = &*self.shared;
+        {
+            let mut q = lock_q
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            q.closed = true;
+            cv.notify_all();
+        }
+        let handle = self
+            .worker
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(h) = handle {
+            let _ = h.join();
+        }
+    }
+}
+
+impl Drop for TurnJournalWriter {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clanker_protocol::events::{TurnCompletePayload, UsageDetail};
+    use std::collections::BTreeMap;
+
+    #[test]
+    fn formats_known_utc_timestamps() {
+        assert_eq!(format_iso_utc_ms(0), "1970-01-01T00:00:00.000Z");
+        assert_eq!(
+            format_iso_utc_ms(1_700_000_000_123),
+            "2023-11-14T22:13:20.123Z"
+        );
+        // Leap day 2024-02-29T12:34:56.789Z
+        assert_eq!(
+            format_iso_utc_ms(1_709_210_096_789),
+            "2024-02-29T12:34:56.789Z"
+        );
+    }
+
+    #[test]
+    fn accumulator_tracks_text_thoughts_tools_usage_error_and_completion() {
+        let mut acc = TurnAccumulator::default();
+        acc.reset(Some("claude"), Some("sonnet"));
+
+        acc.apply(&StreamEvent::Thought {
+            text: "First ".into(),
+            agent: Some("claude".into()),
+            extra: BTreeMap::new(),
+        });
+        acc.apply(&StreamEvent::Thought {
+            text: "thought".into(),
+            agent: None,
+            extra: BTreeMap::new(),
+        });
+        acc.apply(&StreamEvent::Delta {
+            text: "Hello ".into(),
+            model: Some("claude-sonnet-4-6".into()),
+            agent: Some("claude".into()),
+            agy_quota_error: None,
+            extra: BTreeMap::new(),
+        });
+        acc.apply(&StreamEvent::ToolStart(Box::new(ToolStartPayload {
+            tool_id: Some("t1".into()),
+            name: "Bash".into(),
+            command: Some("ls".into()),
+            ..ToolStartPayload::default()
+        })));
+        acc.apply(&StreamEvent::ToolProgress(Box::new(ToolProgressPayload {
+            tool_id: "t1".into(),
+            output: Some("a.txt\n".into()),
+            append: Some(true),
+            ..ToolProgressPayload::default()
+        })));
+        acc.apply(&StreamEvent::ToolEnd(Box::new(ToolEndPayload {
+            tool_id: Some("t1".into()),
+            output: Some("a.txt\nb.txt\n".into()),
+            exit_code: Some(0),
+            ..ToolEndPayload::default()
+        })));
+        acc.apply(&StreamEvent::Delta {
+            text: "world!".into(),
+            model: None,
+            agent: None,
+            agy_quota_error: None,
+            extra: BTreeMap::new(),
+        });
+        acc.apply(&StreamEvent::TokenUsage {
+            agent: Some("claude".into()),
+            input_tokens: 100,
+            output_tokens: 50,
+            total_tokens: 150,
+            extra: BTreeMap::new(),
+        });
+        acc.apply(&StreamEvent::TurnComplete(Box::new(TurnCompletePayload {
+            agent: Some("claude".into()),
+            cost_usd: Some(0.012),
+            total_tokens: Some(150),
+            usage: Some(UsageDetail {
+                fresh: 100,
+                cached_input: 0,
+                cache_write: 0,
+                cache_write_1h: None,
+                output: 50,
+                peak_prompt: None,
+                extra: BTreeMap::new(),
+            }),
+            ..TurnCompletePayload::default()
+        })));
+
+        let snap = acc.snapshot();
+        assert_eq!(snap.text, "Hello world!");
+        assert_eq!(snap.thoughts, vec!["First thought".to_owned()]);
+        assert_eq!(snap.tools.len(), 1);
+        assert_eq!(snap.tools[0].name, "Bash");
+        assert!(snap.tools[0].done);
+        assert_eq!(snap.tools[0].exit_code, Some(0));
+        assert_eq!(snap.tools[0].output.as_deref(), Some("a.txt\nb.txt\n"));
+        assert_eq!(snap.model.as_deref(), Some("claude-sonnet-4-6"));
+        assert_eq!(snap.agent.as_deref(), Some("claude"));
+        assert_eq!(snap.total_tokens, Some(150));
+        assert_eq!(snap.cost_usd, Some(0.012));
+        assert!(snap.completed);
+        assert_eq!(snap.usage.as_ref().unwrap()["output"], 50);
+    }
+
+    #[test]
+    fn write_through_updates_last_in_progress_assistant_and_preserves_other_fields() {
+        let dir = std::env::temp_dir().join(format!(
+            "clankerd-journal-test-{}-{}",
+            std::process::id(),
+            crate::state::now_unix_ms()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let chat_path = dir.join("chat-42.json");
+        let initial = json!({
+            "id": "chat-42",
+            "title": "Preserve Me",
+            "projectId": "proj-9",
+            "pinned": true,
+            "customMeta": { "keep": 123 },
+            "messages": [
+                { "role": "user", "text": "Prompt 1", "at": "2026-01-01T00:00:00Z" },
+                { "role": "assistant", "text": "Old done reply", "at": "2026-01-01T00:01:00Z" },
+                { "role": "user", "text": "Prompt 2", "at": "2026-01-01T00:02:00Z" },
+                { "role": "assistant", "text": "", "agent": "claude", "modelId": "claude-sonnet-4-6", "inProgress": true }
+            ]
+        });
+        write_json_atomic(&chat_path, &initial).unwrap();
+
+        let dir_str = dir.to_string_lossy().into_owned();
+        let partial = TurnSnapshot {
+            text: "Halfway ".into(),
+            thoughts: vec!["Thinking...".into()],
+            model: Some("claude-sonnet-4-6".into()),
+            agent: Some("claude".into()),
+            completed: false,
+            ..TurnSnapshot::default()
+        };
+        assert!(write_through_chat_json(&dir_str, "chat-42", &partial).unwrap());
+        let mid: Value = serde_json::from_str(&fs::read_to_string(&chat_path).unwrap()).unwrap();
+        assert_eq!(mid["title"], "Preserve Me");
+        assert_eq!(mid["pinned"], true);
+        assert_eq!(mid["customMeta"]["keep"], 123);
+        assert_eq!(mid["messages"][1]["text"], "Old done reply");
+        assert_eq!(mid["messages"][3]["text"], "Halfway ");
+        assert_eq!(mid["messages"][3]["inProgress"], true);
+
+        let complete = TurnSnapshot {
+            text: "Halfway and done!".into(),
+            thoughts: vec!["Thinking...".into()],
+            usage: Some(json!({ "output": 42 })),
+            model: Some("claude-sonnet-4-6".into()),
+            agent: Some("claude".into()),
+            completed: true,
+            ..TurnSnapshot::default()
+        };
+        assert!(write_through_chat_json(&dir_str, "chat-42", &complete).unwrap());
+        let done: Value = serde_json::from_str(&fs::read_to_string(&chat_path).unwrap()).unwrap();
+        assert_eq!(done["messages"][3]["text"], "Halfway and done!");
+        assert_eq!(done["messages"][3]["inProgress"], false);
+        assert_eq!(done["messages"][3]["modelId"], "claude-sonnet-4-6");
+        assert_eq!(done["messages"][3]["model"], "claude-sonnet-4-6");
+        assert_eq!(done["messages"][3]["usage"]["output"], 42);
+        assert!(done["messages"][3]["at"]
+            .as_str()
+            .is_some_and(|s| s.ends_with('Z')));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+}

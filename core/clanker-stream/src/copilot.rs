@@ -1386,6 +1386,7 @@ mod tests {
             env: BTreeMap::new(),
             binary_path: None,
             agy_home: None,
+            session_dir: None,
         }
     }
 

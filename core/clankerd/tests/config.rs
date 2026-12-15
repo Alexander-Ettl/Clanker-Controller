@@ -107,6 +107,7 @@ fn rejects_bad_input() {
 
 #[test]
 fn shared_flag_and_state_file_and_env_defaults() {
+    assert_eq!(DEFAULT_SHARED_IDLE_TIMEOUT, Duration::from_secs(15 * 60));
     let cfg = run(&["--shared", "--state-file", "/tmp/clankerd-session.json"]);
     assert!(cfg.shared);
     assert_eq!(

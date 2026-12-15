@@ -101,6 +101,10 @@
         "agyHome": {
           "type": ["string", "null"],
           "description": "Optional override for `~/.gemini` root when reading agy step/subagent files."
+        },
+        "sessionDir": {
+          "type": ["string", "null"],
+          "description": "Optional absolute ChatStore session directory for detached durable turn write-through."
         }
       }
     },

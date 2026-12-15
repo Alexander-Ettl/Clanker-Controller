@@ -210,6 +210,9 @@ fn connect_or_spawn_shared_reuses_live_daemon_and_replaces_stale_state() {
         pid: 999_999,
         protocol_version: PROTOCOL_VERSION,
         started_at: 1,
+        version: None,
+        binary_sha256: None,
+        draining: false,
     };
     std::fs::write(&state_file, serde_json::to_vec(&stale).unwrap()).unwrap();
 
@@ -391,6 +394,7 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"s1","is_error
                 env: Default::default(),
                 binary_path: Some(script.to_string_lossy().into_owned()),
                 agy_home: None,
+                session_dir: None,
             })),
         )
         .expect("send start_turn");

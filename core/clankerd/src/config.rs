@@ -8,7 +8,7 @@ use thiserror::Error;
 use crate::auth::Token;
 
 pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
-pub const DEFAULT_SHARED_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+pub const DEFAULT_SHARED_IDLE_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 pub const DEFAULT_AUTH_TIMEOUT: Duration = Duration::from_secs(5);
 pub const SHARED_ENV: &str = "CLANKERD_SHARED";
 const MAX_AUTH_TIMEOUT_MS: u64 = 60_000;
@@ -24,7 +24,7 @@ Options:
   --parent-pid <PID>        Shut down (reaping all child CLIs) as soon as PID exits
                             (ignored in --shared mode)
   --idle-timeout-ms <MS>    Shut down after MS with no clients and no child CLIs
-                            (default: 600000, or 1800000 in --shared mode; 0 disables)
+                            (default: 600000, or 900000 in --shared mode; 0 disables)
   --auth-timeout-ms <MS>    Close connections that do not authenticate within MS (default: 5000)
   --shared                  Run as a persistent per-user shared daemon (disables parent-PID
                             watchdog and persists discovery JSON to --state-file; also CLANKERD_SHARED=1)

@@ -271,6 +271,7 @@ fn minimal_start_cmd(
         env: BTreeMap::new(),
         binary_path: bin,
         agy_home: None,
+        session_dir: None,
     }
 }
 

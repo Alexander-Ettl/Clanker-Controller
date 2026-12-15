@@ -39,6 +39,7 @@ pub const AUTH_SCHEME: &str = "bearer";
 pub const LIST_SESSIONS_METHOD: &str = "clankerd/list_sessions";
 pub const ATTACH_SESSION_METHOD: &str = "clankerd/attach_session";
 pub const DETACH_SESSION_METHOD: &str = "clankerd/detach_session";
+pub const DRAIN_METHOD: &str = "clankerd/drain";
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 pub const DEFAULT_IO_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -209,9 +210,24 @@ pub struct Welcome {
     pub pid: u32,
     #[serde(default)]
     pub shared: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binary_sha256: Option<String>,
+    #[serde(default)]
+    pub draining: bool,
+    #[serde(default)]
+    pub active_sessions: usize,
     pub core: Handshake,
     #[serde(default)]
     pub services: ServiceCapabilities,
+}
+
+/// Result payload of `clankerd/drain`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DrainResult {
+    pub draining: bool,
+    pub active_sessions: usize,
+    pub state_file_removed: bool,
 }
 
 /// Summary of one live/buffered chat session returned by `clankerd/list_sessions`.
@@ -254,6 +270,10 @@ pub struct AttachSessionResult {
     pub replayed: Vec<Envelope>,
     #[serde(default)]
     pub pending_approvals: Vec<Envelope>,
+    #[serde(default)]
+    pub dropped_count: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<Value>,
 }
 
 /// Result payload of `clankerd/detach_session`.
@@ -274,6 +294,12 @@ pub struct SharedDaemonInfo {
     pub pid: u32,
     pub protocol_version: u32,
     pub started_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binary_sha256: Option<String>,
+    #[serde(default)]
+    pub draining: bool,
 }
 
 impl fmt::Debug for SharedDaemonInfo {
@@ -284,6 +310,9 @@ impl fmt::Debug for SharedDaemonInfo {
             .field("pid", &self.pid)
             .field("protocol_version", &self.protocol_version)
             .field("started_at", &self.started_at)
+            .field("version", &self.version)
+            .field("binary_sha256", &self.binary_sha256)
+            .field("draining", &self.draining)
             .finish()
     }
 }
@@ -547,6 +576,14 @@ impl ClankerdClient {
         let (val, _) = self.request_rpc(DETACH_SESSION_METHOD, json!({ "chatId": chat_id }))?;
         serde_json::from_value(val)
             .map_err(|e| ClientError::Protocol(format!("invalid detach_session result: {e}")))
+    }
+
+    /// Marks the daemon as draining for upgrade (`clankerd/drain`), releasing its
+    /// shared discovery state file so a new daemon can take over immediately.
+    pub fn drain(&mut self) -> Result<DrainResult, ClientError> {
+        let (val, _) = self.request_rpc(DRAIN_METHOD, json!({}))?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid drain result: {e}")))
     }
 
     /// Probes the daemon's service worker pool (`clanker/ping`).
@@ -1171,6 +1208,9 @@ mod tests {
             pid: 42,
             protocol_version: PROTOCOL_VERSION,
             started_at: 123456789,
+            version: Some("0.5.7".into()),
+            binary_sha256: Some("a".repeat(64)),
+            draining: false,
         };
         let dbg = format!("{info:?}");
         assert!(!dbg.contains(&info.token));

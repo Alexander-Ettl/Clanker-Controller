@@ -2282,6 +2282,7 @@ mod tests {
             env: BTreeMap::new(),
             binary_path: Some("/usr/local/bin/agy".to_owned()),
             agy_home: None,
+            session_dir: None,
         }
     }
 
