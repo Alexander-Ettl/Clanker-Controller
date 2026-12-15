@@ -12693,6 +12693,52 @@ body.vscode-light:not(.vscode-high-contrast-light) .turn-queue-strip .turn-queue
   margin: 4px 6px;
   background: rgb(var(--ink) / 0.08);
 }
+
+.image-context-menu.is-usage-menu {
+  min-width: 224px;
+}
+.image-context-menu.is-usage-menu .usage-menu-icon {
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  color: var(--agent, var(--text-secondary));
+}
+.image-context-menu.is-usage-menu .usage-menu-icon svg {
+  width: 14px;
+  height: 14px;
+  color: inherit;
+  opacity: 1;
+}
+.image-context-menu.is-usage-menu .image-context-item[role="menuitemcheckbox"] {
+  padding-right: 9px;
+}
+.image-context-menu.is-usage-menu .image-context-item[role="menuitemcheckbox"].is-selected {
+  background: transparent;
+}
+.image-context-menu.is-usage-menu .image-context-item[role="menuitemcheckbox"]:is(:hover, :focus-visible) {
+  background: rgb(var(--ink) / 0.09);
+}
+.image-context-menu.is-usage-menu .image-context-item[role="menuitemcheckbox"]:not(.is-selected) .usage-menu-icon,
+.image-context-menu.is-usage-menu .image-context-item[role="menuitemcheckbox"]:not(.is-selected) .image-context-label {
+  opacity: 0.58;
+}
+.image-context-menu.is-usage-menu .image-context-item[role="menuitemcheckbox"]::after {
+  content: "";
+  margin-left: 4px;
+  width: 12px;
+  height: 12px;
+  flex-shrink: 0;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 0.12s var(--eo-ease);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3.5 8.5 3 3 6-7'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3.5 8.5 3 3 6-7'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.image-context-menu.is-usage-menu .image-context-item[role="menuitemcheckbox"].is-selected::after {
+  opacity: 1;
+}
 @media (prefers-reduced-motion: reduce) {
   .image-context-menu.is-chat-menu { animation: none; }
 }

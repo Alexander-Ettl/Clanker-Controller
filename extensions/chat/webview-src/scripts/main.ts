@@ -5300,17 +5300,17 @@
     menu.setAttribute('role', 'menu');
     menu.setAttribute('aria-label', label);
     const items = [];
-    const buildItem = ({ icon = '', text, action, hint, danger, disabled, title, selected, accent, run }) => {
+    const buildItem = ({ icon = '', text, action, hint, danger, disabled, title, selected, keepOpen, accent, run }) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = `image-context-item${danger ? ' is-danger' : ''}${selected ? ' is-selected' : ''}${accent ? ` is-accent-${accent}` : ''}`;
       if (selected !== undefined) btn.setAttribute('aria-checked', String(Boolean(selected)));
       btn.dataset.action = action;
-      btn.setAttribute('role', 'menuitem');
+      btn.setAttribute('role', selected !== undefined ? 'menuitemcheckbox' : 'menuitem');
       if (disabled) btn.disabled = true;
       if (title) btn.title = title;
       btn.innerHTML = `${icon}<span class="image-context-label">${escapeHtml(text)}</span>${hint ? `<kbd class="image-context-hint">${escapeHtml(hint)}</kbd>` : ''}`;
-      btn.addEventListener('click', (event) => { event.stopPropagation(); if (disabled) return; closeImageMenu?.(); run(); });
+      btn.addEventListener('click', (event) => { event.stopPropagation(); if (btn.disabled) return; if (!keepOpen) closeImageMenu?.(); run(btn); });
       items.push(btn);
       return btn;
     };

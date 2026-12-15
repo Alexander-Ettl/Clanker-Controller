@@ -149,7 +149,7 @@ try {
   assert.equal(await grokCard.locator('.model-card-5h').textContent(), '0%');
   assert.equal(await grokCard.evaluate((el) => el.classList.contains('is-exhausted')), true);
 
-  // --- State 3: Unavailable (honest unavailable state, distinct from unlimited & 0%) ---
+  // --- State 3: Unavailable (auto-hidden by default, toggleable via right-click Usage circles menu) ---
   const unavailableShaped = shapeQuotas({
     claude: stdQuota(92, nowSec + 12000),
     codex: stdQuota(74, nowSec + 14000),
@@ -159,17 +159,48 @@ try {
   await send({ type: 'quotas', quotas: unavailableShaped });
   await page.waitForTimeout(100);
 
-  assert.equal(await grokCard.count(), 1, 'unavailable Grok state stays distinct from hidden unlimited');
+  assert.equal(await grokCard.count(), 0, 'unavailable Grok circle is auto-hidden by default');
+  assert.equal(await page.locator('#modelCards .model-card').count(), 3, 'live provider rings stay visible');
+
+  // Right-click any visible usage circle to configure visibility; toggle Grok on to inspect unavailable state.
+  await page.locator('#modelCards .model-card-claude .ring').click({ button: 'right' });
+  const usageMenu = page.locator('.image-context-menu.is-usage-menu');
+  await usageMenu.waitFor({ state: 'visible', timeout: 4000 });
+  const grokToggle = usageMenu.locator('[data-action="toggleUsageRing:grok"]');
+  assert.equal(await grokToggle.getAttribute('aria-checked'), 'false');
+  assert.equal(await grokToggle.locator('.image-context-hint').textContent(), 'No quota');
+  await grokToggle.click();
+  await page.waitForTimeout(80);
+
+  assert.equal(await usageMenu.isVisible(), true, 'usage circle menu stays open for multi-toggle');
+  assert.equal(await grokToggle.getAttribute('aria-checked'), 'true');
+  assert.equal(await grokCard.count(), 1, 'overriding Grok to show reveals honest unavailable ring');
   assert.equal(await grokCard.evaluate((el) => el.classList.contains('is-quota-unavailable')), true);
   assert.equal(await grokCard.evaluate((el) => el.classList.contains('is-exhausted')), false);
   assert.equal(await grokCard.locator('.model-card-5h').textContent(), '—');
   assert.equal(await grokCard.locator('.model-card-reset').textContent(), 'No quota');
   assert.match((await grokCard.getAttribute('title')) || '', /Quota unavailable.*can't show your plan's usage here yet/i);
 
+  // Also test hiding a live provider and resetting to automatic.
+  const codexToggle = usageMenu.locator('[data-action="toggleUsageRing:codex"]');
+  await codexToggle.click();
+  await page.waitForTimeout(60);
+  assert.equal(await page.locator('#modelCards .model-card-codex').count(), 0, 'unchecking Codex hides its circle');
+  await usageMenu.locator('[data-action="resetUsageRings"]').click();
+  await page.waitForTimeout(80);
+  assert.equal(await usageMenu.count(), 0, 'Reset to automatic closes menu');
+  assert.equal(await page.locator('#modelCards .model-card-codex').count(), 1, 'Reset restores live Codex circle');
+  assert.equal(await grokCard.count(), 0, 'Reset re-hides unavailable Grok circle');
+
+  // Re-enable Grok briefly to keep the unavailable screenshot coverage intact, then reset before State 4.
+  await send({ type: 'usageRingVisibility', value: { grok: 'show' } });
+  await page.waitForTimeout(80);
   await setTheme(false);
   await clipRailAndPill('grok-unavailable-dark.png');
   await setTheme(true);
   await clipRailAndPill('grok-unavailable-light.png');
+  await send({ type: 'usageRingVisibility', value: {} });
+  await page.waitForTimeout(60);
 
   // --- State 4: Unlimited (usage ring hidden entirely) ---
   const unlimitedShaped = shapeQuotas({

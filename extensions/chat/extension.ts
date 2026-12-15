@@ -936,6 +936,17 @@ const antigravityRing = () => {
   const value = vscode.workspace.getConfiguration('aiChatPanel').get('antigravityRing', 'split');
   return ANTIGRAVITY_RINGS.includes(value) ? value : 'split';
 };
+const sanitizeUsageRingVisibility = (raw: unknown): Record<string, 'show' | 'hide'> => {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, 'show' | 'hide'> = {};
+  for (const [key, val] of Object.entries(raw)) {
+    const id = String(key || '').trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 48);
+    if (!id) continue;
+    if (val === 'show' || val === 'hide') out[id] = val;
+  }
+  return out;
+};
+const usageRingVisibility = () => sanitizeUsageRingVisibility(vscode.workspace.getConfiguration('aiChatPanel').get('usageRingVisibility', {}));
 const CAD_UP_AXES = ['z', 'y', 'x'];
 const cadUpAxis = () => {
   const value = vscode.workspace.getConfiguration('aiChatPanel').get('cadUpAxis', 'z');
@@ -5247,6 +5258,12 @@ function handleSharedHistoryAndSettingsMessage(message, ctx) {
     case 'setChatCategory': return { handled: true, pending: mgr.pickChatCategory(message.id) };
     case 'setDetailLevel': setDetailLevelEverywhere(mgr.hosts, message.level); return { handled: true };
     case 'setMediaVolume': setMediaVolumeEverywhere(mgr.hosts, message.volume); return { handled: true };
+    case 'setUsageRingVisibility': {
+      const clean = sanitizeUsageRingVisibility(message.value);
+      void vscode.workspace.getConfiguration('aiChatPanel').update('usageRingVisibility', clean, vscode.ConfigurationTarget.Global);
+      for (const host of mgr.hosts || []) void host.panel.webview.postMessage({ type: 'usageRingVisibility', value: clean });
+      return { handled: true };
+    }
     case 'requestQuotas': return { handled: true, pending: ctx.requestQuotas() };
     case 'requestSchedulerQueue': return { handled: true, pending: ctx.pushSchedulerQueue() };
     case 'cancelScheduledTask':
@@ -10224,7 +10241,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
     </div>
   </div>
 
-  <script nonce="${nonce}">window.CLANKER_MARK = ${JSON.stringify(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-dark.svg')).toString())}; window.MODEL_CATALOG = ${JSON.stringify(getModelCatalog())}; window.AVAILABLE_MODELS = ${JSON.stringify(getAvailableModels().filter((entry) => this.deps.cliAccounts?.isEnabled(entry.agent) !== false))}; window.TIME_PREFS = ${timePrefs()}; window.TOOL_PREFS = ${JSON.stringify({ openFailed: openFailedToolCards() })}; window.SUGGEST_ACTIVE_FILE = ${JSON.stringify(suggestActiveFileEnabled())}; window.DETAIL_LEVEL = ${detailLevel()}; window.CLANKER_VOLUME = ${mediaVolume()}; window.CHAT_FOLDERS_ENABLED = ${JSON.stringify(chatFoldersEnabled())}; window.RAIL_LIMITS = ${JSON.stringify(railLimits())}; window.SIDEBAR_CONTROLS = ${JSON.stringify(SIDEBAR_CONTROLS)}; window.SIDEBAR_ENABLED = ${JSON.stringify(sidebarControls())}; window.ANTIGRAVITY_RING = ${JSON.stringify(antigravityRing())}; window.CAD_UP_AXIS = ${JSON.stringify(cadUpAxis())}; window.CAD_AUTO_ORIENT = ${JSON.stringify(cadAutoOrient())}; window.CAD_PROGRAM_ORIENTATIONS = ${JSON.stringify(cadProgramOrientations()).replace(/</g, '\\u003c')}; window.CAD_STYLE_PROJECTIONS = ${JSON.stringify(cadStyleProjections()).replace(/</g, '\\u003c')}; window.CAD_DETECTED_PROGRAMS = ${JSON.stringify(detectedCadPrograms()).replace(/</g, '\\u003c')}; window.CAD_PROGRAM_LIBRARY = ${JSON.stringify(listCadProgramDefaults()).replace(/</g, '\\u003c')}; window.SCHEDULE_MODE = ${JSON.stringify(this.deps.getScheduleMode?.() || 'reset')}; window.VOICE_SILENCE_MS = ${Math.max(0, Number(vscode.workspace.getConfiguration('aiChatPanel').get('voiceAutoStopSeconds', 0)) || 0) * 1000}; window.VOICE_HOTKEY_STATE = ${JSON.stringify({ hotkey: String(vscode.workspace.getConfiguration('aiChatPanel').get('voiceHotkey', '') || '').trim() || 'F9', mode: vscode.workspace.getConfiguration('aiChatPanel').get<string>('voiceHotkeyMode', 'toggle') === 'hold' ? 'hold' : 'toggle' }).replace(/</g, '\\u003c')}; window.INITIAL_QUEUE_LOADING = ${JSON.stringify(initialQueueLoading)}; window.FILE_MANAGER_LABEL = ${JSON.stringify(fileManagerLabel())}; window.COMPOSER_LAYOUT = ${JSON.stringify(this.settingsPane?.getComposerLayout() || null).replace(/</g, '\\u003c')}; window.QUEUE_HEIGHT = ${JSON.stringify(this.settingsPane?.getQueueHeight() ?? null)};</script>
+  <script nonce="${nonce}">window.CLANKER_MARK = ${JSON.stringify(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-dark.svg')).toString())}; window.MODEL_CATALOG = ${JSON.stringify(getModelCatalog())}; window.AVAILABLE_MODELS = ${JSON.stringify(getAvailableModels().filter((entry) => this.deps.cliAccounts?.isEnabled(entry.agent) !== false))}; window.TIME_PREFS = ${timePrefs()}; window.TOOL_PREFS = ${JSON.stringify({ openFailed: openFailedToolCards() })}; window.SUGGEST_ACTIVE_FILE = ${JSON.stringify(suggestActiveFileEnabled())}; window.DETAIL_LEVEL = ${detailLevel()}; window.CLANKER_VOLUME = ${mediaVolume()}; window.CHAT_FOLDERS_ENABLED = ${JSON.stringify(chatFoldersEnabled())}; window.RAIL_LIMITS = ${JSON.stringify(railLimits())}; window.SIDEBAR_CONTROLS = ${JSON.stringify(SIDEBAR_CONTROLS)}; window.SIDEBAR_ENABLED = ${JSON.stringify(sidebarControls())}; window.ANTIGRAVITY_RING = ${JSON.stringify(antigravityRing())}; window.USAGE_RING_VISIBILITY = ${JSON.stringify(usageRingVisibility()).replace(/</g, '\\u003c')}; window.CAD_UP_AXIS = ${JSON.stringify(cadUpAxis())}; window.CAD_AUTO_ORIENT = ${JSON.stringify(cadAutoOrient())}; window.CAD_PROGRAM_ORIENTATIONS = ${JSON.stringify(cadProgramOrientations()).replace(/</g, '\\u003c')}; window.CAD_STYLE_PROJECTIONS = ${JSON.stringify(cadStyleProjections()).replace(/</g, '\\u003c')}; window.CAD_DETECTED_PROGRAMS = ${JSON.stringify(detectedCadPrograms()).replace(/</g, '\\u003c')}; window.CAD_PROGRAM_LIBRARY = ${JSON.stringify(listCadProgramDefaults()).replace(/</g, '\\u003c')}; window.SCHEDULE_MODE = ${JSON.stringify(this.deps.getScheduleMode?.() || 'reset')}; window.VOICE_SILENCE_MS = ${Math.max(0, Number(vscode.workspace.getConfiguration('aiChatPanel').get('voiceAutoStopSeconds', 0)) || 0) * 1000}; window.VOICE_HOTKEY_STATE = ${JSON.stringify({ hotkey: String(vscode.workspace.getConfiguration('aiChatPanel').get('voiceHotkey', '') || '').trim() || 'F9', mode: vscode.workspace.getConfiguration('aiChatPanel').get<string>('voiceHotkeyMode', 'toggle') === 'hold' ? 'hold' : 'toggle' }).replace(/</g, '\\u003c')}; window.INITIAL_QUEUE_LOADING = ${JSON.stringify(initialQueueLoading)}; window.FILE_MANAGER_LABEL = ${JSON.stringify(fileManagerLabel())}; window.COMPOSER_LAYOUT = ${JSON.stringify(this.settingsPane?.getComposerLayout() || null).replace(/</g, '\\u003c')}; window.QUEUE_HEIGHT = ${JSON.stringify(this.settingsPane?.getQueueHeight() ?? null)};</script>
   <script nonce="${nonce}">window.PROVIDERS = ${JSON.stringify(providers.displayList()).replace(/</g, '\\u003c')}; window.ACP_AGENTS = ${JSON.stringify(listAcpAgentsForUi(readAcpAgentsSetting())).replace(/</g, '\\u003c')}; window.ACP_PRESETS = ${JSON.stringify(getAcpPresetsMod().ACP_STARTER_PRESETS).replace(/</g, '\\u003c')};</script>
   <script nonce="${nonce}">window.CLANKER_GLASS_RENDERING = ${JSON.stringify(vscode.workspace.getConfiguration('aiChatPanel').get('glassRendering') || 'auto').replace(/</g, '\\u003c')}; window.STATUS_WORDING = ${JSON.stringify(statusWording())};</script>
   <script nonce="${nonce}">{ if (typeof acquireVsCodeApi === 'function') { const api = acquireVsCodeApi(); window.acquireVsCodeApi = () => api; } } /* a webview may acquire the API once; TS foundation, chat and rail share it */</script>
@@ -14890,6 +14907,11 @@ function activate(context: import('vscode').ExtensionContext) {
         host.panel.webview.postMessage({ type: 'antigravityRing', value: antigravityRing() });
         void host.settingsPane?.pushFleet();
       }
+    }
+    if (event.affectsConfiguration('aiChatPanel.usageRingVisibility')) {
+      const value = usageRingVisibility();
+      for (const host of chatWindowManager?.hosts || []) void host.panel.webview.postMessage({ type: 'usageRingVisibility', value });
+      void launcher?.view?.webview.postMessage({ type: 'usageRingVisibility', value });
     }
     if (event.affectsConfiguration('aiChatPanel.acpAgents')) syncAcpAgentsState?.();
     if (event.affectsConfiguration('aiChatPanel.cadUpAxis')) {

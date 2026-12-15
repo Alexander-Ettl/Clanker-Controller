@@ -14,9 +14,10 @@ interface ClankerContextMenuAction {
   action?: string;
   title?: string;
   selected?: boolean;
+  keepOpen?: boolean;
   danger?: boolean;
   disabled?: boolean;
-  run?: () => void;
+  run?: (btn?: HTMLButtonElement) => void;
 }
 
 interface ClankerContextMenuDivider {

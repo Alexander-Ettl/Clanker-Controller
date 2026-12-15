@@ -365,6 +365,13 @@
                     "default": "split",
                     "markdownDescription": "Which Antigravity usage the launcher's Gemini circle shows. `split` divides it into one arc per pool. The hover card always lists every group."
                 },
+                "aiChatPanel.usageRingVisibility": {
+                    "type": "object",
+                    "scope": "application",
+                    "additionalProperties": { "type": "string", "enum": ["show", "hide"] },
+                    "default": {},
+                    "markdownDescription": "Per-provider visibility overrides (`show` or `hide`) for sidebar usage circles. Providers without live usage data are hidden automatically unless overridden; right-click any usage circle to configure."
+                },
                 "aiChatPanel.continueAfterCrash": {
                     "type": "boolean",
                     "scope": "application",

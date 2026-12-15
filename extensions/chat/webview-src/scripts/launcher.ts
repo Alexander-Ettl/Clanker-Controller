@@ -619,13 +619,141 @@
   let favoriteAgents = new Set((window.MODEL_CATALOG || []).map((model) => model.agent));
   const isAcpProvider = (agent) => Boolean((window.PROVIDERS || []).find((p) => p.id === agent)?.isAcp);
   const isUnlimitedQuota = (quota) => Boolean(quota && (quota.unlimited === true || quota.hideRing === true));
-  // An unavailable CLI's models leave the catalog, but its ring stays (red) so hovering can say why and offer a retry.
-  // A healthy provider reporting an unlimited plan hides its usage ring entirely.
-  const usableAgents = (quotas = lastQuotas) => (window.PROVIDER_IDS || ['claude', 'codex', 'gemini'])
-    .filter((agent) => (favoriteAgents.has(agent) || connections?.[agent]?.unavailable)
-      && (!connections || connections[agent]?.enabled || isAcpProvider(agent))
-      && !(isUnlimitedQuota(quotas?.[agent]) && !connections?.[agent]?.fault));
+  const sanitizeUsageVisibility = (raw): Record<string, 'show' | 'hide'> => {
+    const out: Record<string, 'show' | 'hide'> = {};
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    for (const [key, value] of Object.entries(raw)) {
+      if (value === 'show' || value === 'hide') out[key] = value;
+    }
+    return out;
+  };
+  let usageRingVisibility: Record<string, 'show' | 'hide'> = sanitizeUsageVisibility(window.USAGE_RING_VISIBILITY);
   const poolsOf = (quotas) => ({ claudeGpt: quotas?.antigravityClaudeGpt, argon: quotas?.antigravityArgon, needsVerify: Boolean(quotas?.antigravityAccount?.needsVerify) });
+  const hasNumericRemaining = (win) => typeof win?.remaining === 'number' && Number.isFinite(win.remaining);
+  const hasLiveQuota = (agent, quotas) => {
+    const quota = quotas?.[agent];
+    if (!quota) return false;
+    if (quota.isAcp && quota.available === false) return false;
+    if (quota.unavailable && !quota.unlimited) return false;
+    if (agent === 'gemini') {
+      const pools = poolsOf(quotas);
+      return hasNumericRemaining(quota)
+        || hasNumericRemaining(quota.secondary)
+        || hasNumericRemaining(pools.claudeGpt)
+        || hasNumericRemaining(pools.claudeGpt?.secondary)
+        || hasNumericRemaining(pools.argon)
+        || hasNumericRemaining(pools.argon?.secondary);
+    }
+    return hasNumericRemaining(quota) || hasNumericRemaining(quota.secondary);
+  };
+  const candidateAgents = () => (window.PROVIDER_IDS || ['claude', 'codex', 'gemini'])
+    .filter((agent) => (favoriteAgents.has(agent) || connections?.[agent]?.unavailable)
+      && (!connections || connections[agent]?.enabled || isAcpProvider(agent)));
+  // Automatic visibility: keep faulty or loading rings visible, hide unlimited plans and providers without live usage.
+  const autoVisibleFor = (agent, quotas = lastQuotas) => {
+    if (connections?.[agent]?.fault) return true;
+    if (isUnlimitedQuota(quotas?.[agent])) return false;
+    if (!quotas || connections?.[agent]?.usagePending) return true;
+    return hasLiveQuota(agent, quotas);
+  };
+  const isRingVisible = (agent, quotas = lastQuotas) => {
+    const pref = usageRingVisibility[agent];
+    if (pref === 'show') return true;
+    if (pref === 'hide') return false;
+    return autoVisibleFor(agent, quotas);
+  };
+  // An unavailable CLI's models leave the catalog, but its ring stays (red) so hovering can say why and offer a retry.
+  // Healthy providers with unlimited plans or no readable quota hide automatically unless the user overrides via right-click.
+  const usableAgents = (quotas = lastQuotas) => candidateAgents().filter((agent) => isRingVisible(agent, quotas));
+  const usageMenuHint = (agent, quotas = lastQuotas) => {
+    if (connections?.[agent]?.fault) return 'Error';
+    const quota = quotas?.[agent];
+    if (isUnlimitedQuota(quota)) return 'Unlimited';
+    if (!quotas || connections?.[agent]?.usagePending) return 'Loading';
+    if (!hasLiveQuota(agent, quotas)) return 'No quota';
+    if (agent === 'gemini') {
+      const pools = poolsOf(quotas);
+      const fiveHour = isWeekly(pools.claudeGpt) ? null : pools.claudeGpt;
+      const weekly = isWeekly(pools.claudeGpt) ? pools.claudeGpt : pools.claudeGpt?.secondary;
+      const argonWeek = isWeekly(pools.argon) ? pools.argon : pools.argon?.secondary;
+      if (ringSource === 'argon' && argonWeek) {
+        const p = pctOf(argonWeek);
+        return p === null ? 'No quota' : `${p}%`;
+      }
+      if (ringSource === 'claude-gpt' && (fiveHour || weekly)) {
+        const blocked = blockingWeek(fiveHour, weekly);
+        const p = blocked ? 0 : pctOf(fiveHour || weekly);
+        return p === null ? 'No quota' : `${p}%`;
+      }
+      if (ringSource === 'split') {
+        const segs = splitPools(quota, { fiveHour, weekly, argonWeek }).filter((pool) => pool.win);
+        const bindingWin = window.ringSegments.binding(...segs.map(({ windows }) =>
+          blockingWeek(windows[0], windows[1]) || window.ringSegments.binding(...windows))) || quota;
+        const p = pctOf(bindingWin);
+        return p === null ? 'No quota' : `${p}%`;
+      }
+    }
+    const blocked = blockingWeek(quota, quota?.secondary);
+    const pct = blocked ? 0 : (pctOf(quota) ?? pctOf(quota?.secondary));
+    return pct === null ? 'No quota' : `${pct}%`;
+  };
+  const persistUsageVisibility = () => {
+    vscode.postMessage({ type: 'setUsageRingVisibility', value: { ...usageRingVisibility } });
+  };
+  function openUsageRingMenu(event: MouseEvent) {
+    const candidates = candidateAgents();
+    if (!candidates.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const entries: ClankerContextMenuEntry[] = candidates.map((agent) => ({
+      icon: `<span class="usage-menu-icon" data-agent="${agent}" aria-hidden="true">${ICONS[agent] || ''}</span>`,
+      text: ringName(agent),
+      hint: usageMenuHint(agent, lastQuotas),
+      selected: isRingVisible(agent, lastQuotas),
+      keepOpen: true,
+      action: `toggleUsageRing:${agent}`,
+      run: (btn) => {
+        const nextVisible = !isRingVisible(agent, lastQuotas);
+        if (nextVisible === autoVisibleFor(agent, lastQuotas)) delete usageRingVisibility[agent];
+        else usageRingVisibility[agent] = nextVisible ? 'show' : 'hide';
+        persistUsageVisibility();
+        renderModelCards(lastQuotas);
+        if (btn) {
+          btn.classList.toggle('is-selected', nextVisible);
+          btn.setAttribute('aria-checked', String(nextVisible));
+          const resetBtn = btn.closest('.image-context-menu')?.querySelector<HTMLButtonElement>('[data-action="resetUsageRings"]');
+          if (resetBtn) resetBtn.disabled = Object.keys(usageRingVisibility).length === 0;
+        }
+      },
+    }));
+    entries.push(
+      { divider: true },
+      {
+        icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.3-3.4"/><path d="M13 2.5v2.7h-2.7"/></svg>',
+        text: 'Reset to automatic',
+        action: 'resetUsageRings',
+        disabled: Object.keys(usageRingVisibility).length === 0,
+        run: () => {
+          usageRingVisibility = {};
+          persistUsageVisibility();
+          renderModelCards(lastQuotas);
+        },
+      },
+    );
+    const railRect = document.querySelector('.rail')?.getBoundingClientRect();
+    const menuX = railRect && railRect.left > 240 ? railRect.left - 234 : event.clientX;
+    showRailMenu(menuX, event.clientY, 'Configure usage circles', entries, {
+      heading: 'Usage circles',
+      subheading: 'Choose which rings appear in the rail',
+      className: 'is-chat-menu is-usage-menu',
+    });
+  }
+  modelCards.closest('.rail-usage-section')?.addEventListener('contextmenu', openUsageRingMenu);
+  document.querySelector('.rail')?.addEventListener('contextmenu', (event) => {
+    const target = event.target as HTMLElement | null;
+    if (!target || target.closest('.rail-usage-section, .history-item, .project-item, .round-btn')) return;
+    if (candidateAgents().length) openUsageRingMenu(event as MouseEvent);
+  });
   let countdownActive = false;
   function renderModelCards(quotas?: Record<string, any> | null) {
     countdownActive = resetWithinMinute(quotas);
@@ -1563,6 +1691,10 @@
         break;
       case 'antigravityRing':
         ringSource = message.value || 'argon';
+        renderModelCards(lastQuotas);
+        break;
+      case 'usageRingVisibility':
+        usageRingVisibility = sanitizeUsageVisibility(message.value);
         renderModelCards(lastQuotas);
         break;
       case 'cliConnections':
