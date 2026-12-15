@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs');
 const path=require('node:path');
-const {config,PROMPTS}=require('./routing');
+const {config,PROMPTS}=require('./routing.ts');
 // Only customised prompts are written, so improved default prompts reach existing installs.
 const stored=c=>({...c,prompts:Object.fromEntries(Object.entries(c.prompts||{}).filter(([k,v])=>v!==PROMPTS[k]))});
 

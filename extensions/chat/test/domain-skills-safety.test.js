@@ -410,7 +410,7 @@ test('repository stats are cached, skip unsafe names and stop at the first rate 
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Router } = require('../lib/routing');
+const { Router } = require('../lib/routing.ts');
 const {
   normalizeSkillPrefs,
   isSkillAutoExcludedByDefault,
@@ -692,7 +692,7 @@ const {
   generateSkillIcon,
 } = require('../lib/skill-prefs.js');
 const { discoverCliExtensions, addMcpServer } = require('../lib/cli-extensions.js');
-const { normalizeEvent } = require('../lib/stream-engine.js');
+const { normalizeEvent } = require('../lib/stream-engine.ts');
 
 test('presetIcons loads all 97 safe monochrome SVGs and sanitizes untrusted SVG', () => {
   const presets = presetIcons();

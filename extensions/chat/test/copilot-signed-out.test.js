@@ -4,10 +4,10 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { StreamEngine } = require('../lib/stream-engine.js');
+const { StreamEngine } = require('../lib/stream-engine.ts');
 const { accessFailure } = require('../lib/provider-access.js');
 const copilot = require('../lib/providers/copilot.js');
-const { CliAccounts } = require('../lib/cli-accounts.js');
+const { CliAccounts } = require('../lib/cli-accounts.ts');
 const { AuthGate } = require('../lib/auth-gate.js');
 
 // Recorded from copilot 1.0.121 with no sign-in: stdout is only a result line (exitCode 1); the reason is on stderr.

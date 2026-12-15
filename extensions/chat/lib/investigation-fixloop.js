@@ -13,7 +13,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { LENSES, removeTree } = require('./investigation-manager');
+const { LENSES, removeTree } = require('./investigation-manager.ts');
 const { REPORT_SCHEMA, runFlash, runChecks, buildPacket, readContents, validateReport, snapshot, digest } = require('./investigation-runner');
 const { runFixer } = require('./investigation-fixer');
 

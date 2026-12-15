@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createStageManager } = require('../lib/stage-manager.js');
+const { createStageManager } = require('../lib/stage-manager.ts');
 const { GithubRefService, normalizeComments, normalizeChecks, normalizeRelease } = require('../lib/github-refs.js');
 const { parseCliArgs } = require('../lib/clanker-ctl.js');
 

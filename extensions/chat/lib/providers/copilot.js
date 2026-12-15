@@ -30,7 +30,7 @@ const HIDDEN_TOOLS = new Set(['report_intent']);
 /** Copilot's edit/create/patch calls use the same file and diff cards as the other providers. */
 function toolStart(data) {
   // Lazy: the stream engine loads the providers.
-  const { toolTarget, editDiff, stepsLabel, stepsChecklist } = require('../stream-engine.js');
+  const { toolTarget, editDiff, stepsLabel, stepsChecklist } = require('../stream-engine.ts');
   const input = data.arguments && typeof data.arguments === 'object' ? data.arguments : {};
   const name = text(data.toolName) || 'tool';
   const file = text(input.path) || text(input.file_path) || text(input.filePath);
@@ -61,7 +61,7 @@ function toolStart(data) {
 }
 
 function toolOutput(result) {
-  const { extractInlineImages } = require('../stream-engine.js');
+  const { extractInlineImages } = require('../stream-engine.ts');
   const blocks = Array.isArray(result?.contents) ? result.contents : [];
   const images = extractInlineImages(blocks);
   const content = blocks.map((block) => text(block?.text) || text(block?.output) || text(block?.uri)

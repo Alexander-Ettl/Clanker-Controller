@@ -6,8 +6,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { fullCycle, mergeFindings, evidenceFromOutput, checkFinding, priority } = require('../lib/loop-engine');
-const { validateLimits, FULL_DEFAULTS } = require('../lib/investigation-manager');
+const { fullCycle, mergeFindings, evidenceFromOutput, checkFinding, priority } = require('../lib/loop-engine.ts');
+const { validateLimits, FULL_DEFAULTS } = require('../lib/investigation-manager.ts');
 const { ASPECTS, COMPLIANCE_ASPECT, FIND_SCHEMA, CONFIRM_SCHEMA, JUDGE_SCHEMA } = require('../lib/loop-aspects');
 const { buildAspectPacket } = require('../lib/loop-source');
 

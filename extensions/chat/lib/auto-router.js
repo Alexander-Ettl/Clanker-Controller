@@ -1,9 +1,9 @@
 'use strict';
 
 const { MODEL_CATALOG, quotaFor: catalogQuotaFor } = require('./model-catalog.js');
-const { benchmarkFocus, categoryFitScore } = require('./model-benchmarks.js');
-const { splitQuote } = require('./routing.js');
-const { getCurrent: geminiApiKeys } = require('./gemini-api-keys.js');
+const { benchmarkFocus, categoryFitScore } = require('./model-benchmarks.ts');
+const { splitQuote } = require('./routing.ts');
+const { getCurrent: geminiApiKeys } = require('./gemini-api-keys.ts');
 const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 const quotaFor = (model, quotas) => catalogQuotaFor(quotas, model);
 function favoriteAgents(enabled) {

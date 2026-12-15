@@ -27,7 +27,7 @@ const { resolveShim } = require('./binary-locator.js') as {
 const { resolveAcpPreset } = require('./acp-catalog.ts') as {
   resolveAcpPreset: (id: unknown) => AcpCatalogPreset | null;
 };
-const { resolveCommandPath, AcpClient } = require('./acp-bridge.js') as {
+const { resolveCommandPath, AcpClient } = require('./acp-bridge.ts') as {
   resolveCommandPath: (cmd: string, env?: any) => { found: boolean; resolvedPath: string | null };
   AcpClient: new (opts: Record<string, any>) => any;
 };

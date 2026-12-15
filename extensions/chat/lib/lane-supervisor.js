@@ -9,7 +9,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { TERMINAL_RUN_STATUSES } = require('./routine-reducer.js');
+const { TERMINAL_RUN_STATUSES } = require('./routine-reducer.ts');
 
 const CAD_EXT_RE = /\.(?:stl|step|stp|igs|iges|3mf|obj|glb|gltf|ply|off|blend|scad)$/i;
 const PCB_EXT_RE = /\.(?:gbr|gtl|gbl|gts|gbs|gto|gbo|gko|drl|xln|pos|kicad_pcb|kicad_sch|dxf|dwg)$/i;

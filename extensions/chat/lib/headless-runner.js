@@ -9,8 +9,8 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { StreamEngine } = require('./stream-engine.js');
-const { SchedulerQueue, isDue, resetObserved, firstPrompt } = require('./scheduler-queue.js');
+const { StreamEngine } = require('./stream-engine.ts');
+const { SchedulerQueue, isDue, resetObserved, firstPrompt } = require('./scheduler-queue.ts');
 const { ChatStore, scheduledChatHeld } = require('./chat-store.ts');
 const { ChatRecovery, recoveryDirectory } = require('./chat-recovery.js');
 const { ProjectRegistry } = require('./projects.js');

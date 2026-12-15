@@ -8,7 +8,7 @@ const path = require('node:path');
 const { spawn, execFileSync } = require('node:child_process');
 const { resolveShim, headlessEnv } = require('./binary-locator');
 const { prepareCliEnv } = require('./cli-env');
-const { killTree } = require('./stream-engine');
+const { killTree } = require('./stream-engine.ts');
 
 /** The real node.exe when there is one; inside the IDE `process.execPath` is Electron and needs ELECTRON_RUN_AS_NODE to behave as node. */
 function nodeCommand() {

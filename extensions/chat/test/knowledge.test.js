@@ -154,7 +154,7 @@ test('the interval and back-off decide when a repo is due', () => {
 });
 
 test('linked knowledge folders reach Claude Code (--add-dir before --model) and Antigravity', () => {
-  const { StreamEngine } = require('../lib/stream-engine');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'kb-engine-'));
   const kbA = path.join(os.tmpdir(), 'kb-a'), kbB = path.join(os.tmpdir(), 'kb-b');
   for (const permissionMode of ['auto', 'fullAccess']) {

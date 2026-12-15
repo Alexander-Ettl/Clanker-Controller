@@ -10,7 +10,7 @@ const {
   detectBindTargets,
   resolveBindTarget,
   createRemoteGateway,
-} = require('../lib/remote-gateway');
+} = require('../lib/remote-gateway.ts');
 
 // Helper: simple HTTP request without auto-following redirects so we inspect 302 & Set-Cookie directly.
 function requestHttp(baseUrl, pathname, { method = 'GET', headers = {}, body = null } = {}) {

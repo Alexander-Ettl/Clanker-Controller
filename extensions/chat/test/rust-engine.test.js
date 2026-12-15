@@ -19,7 +19,7 @@ const {
   resolveCoreBinary,
   isRustCoreEnabled,
   shutdownSharedCore,
-} = require('../lib/rust-engine.js');
+} = require('../lib/rust-engine.ts');
 const {
   createFakeCliBins,
   isPidAlive,

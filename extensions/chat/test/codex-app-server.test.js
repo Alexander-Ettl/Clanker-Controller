@@ -120,7 +120,7 @@ test('Codex App Server drops a server that stops answering mid-session so the re
 });
 
 test('JSON documents reach Claude, Gemini and Codex, including fresh Codex resume recovery', async () => {
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   const file=path.join(TEST_CWD,'router feedback.json');
   const content=JSON.stringify({feedback:[{note:'prefer Flash for documentation'}]});fs.writeFileSync(file,content);
   try {
@@ -156,7 +156,7 @@ test('JSON documents reach Claude, Gemini and Codex, including fresh Codex resum
 });
 
 test('Codex sends original images as native inputs on new, resumed and recovered threads', async () => {
-  const { StreamEngine } = require('../lib/stream-engine');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   const first = path.join(TEST_CWD, 'reference screenshot.PNG');
   const second = path.join(TEST_CWD, 'second reference.webp');
   const document = path.join(TEST_CWD, 'design notes.md');
@@ -195,7 +195,7 @@ test('Codex sends original images as native inputs on new, resumed and recovered
 });
 
 test('Codex turns, native commands, approvals, and questions use one persistent App Server thread', async () => {
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   class FakeServer extends EventEmitter {
     constructor() { super(); this.calls = []; this.responses = []; }
     async connect() {}
@@ -254,7 +254,7 @@ test('Codex turns, native commands, approvals, and questions use one persistent 
 });
 
 test('late notifications from an interrupted Codex turn cannot complete its replacement', async () => {
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   class RacingServer extends EventEmitter {
     constructor() { super(); this.turns = []; }
     async connect() {}
@@ -292,7 +292,7 @@ test('late notifications from an interrupted Codex turn cannot complete its repl
 });
 
 test('Codex can reuse an interrupted native turn for a follow-up', async () => {
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   class Server extends EventEmitter {
     async connect() {}
     async request(method) {
@@ -321,7 +321,7 @@ test('Codex can reuse an interrupted native turn for a follow-up', async () => {
 });
 
 test('Codex terminal errors appear once; recovered reconnects do not become answer text', () => {
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   const engine = new StreamEngine({ cwd: TEST_CWD });
   const events = [];
   engine.on('event', event => events.push(event));
@@ -360,7 +360,7 @@ test('Codex terminal errors appear once; recovered reconnects do not become answ
 });
 
 test('Codex capacity retry keeps the selected model and thread, is bounded, and Stop cancels it', async () => {
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   class FakeServer extends EventEmitter {
     constructor() { super(); this.calls = []; this.turns = 0; }
     async connect() {}
@@ -411,7 +411,7 @@ test('Codex capacity retry keeps the selected model and thread, is bounded, and 
 });
 
 test('Codex resumes partial work after capacity and routing failures without replay or lost usage', async () => {
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   class Server extends EventEmitter {
     calls = []; turns = 0;
     async connect() {}
@@ -475,7 +475,7 @@ test('Codex resumes partial work after capacity and routing failures without rep
 });
 
 test('Codex routing failure recovery is cancellable and transient resume failures retain the thread', async () => {
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   class Server extends EventEmitter {
     calls = [];
     async connect() {}
@@ -538,7 +538,7 @@ test('slash command ownership stays with the explicitly selected provider', asyn
 });
 
 test('Codex App Server thread/start, thread/resume, and turn/start follow permissionMode', async () => {
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
 
   class MockCodexServer extends EventEmitter {
     constructor() { super(); this.calls = []; }

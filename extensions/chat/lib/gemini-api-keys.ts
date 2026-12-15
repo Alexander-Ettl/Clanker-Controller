@@ -6,8 +6,299 @@
 // runs `agy` with the key that has the most room left, and that key goes into that one process's environment only,
 // never process.env, so billing-mode.js keeps warm-up pings off.
 
-const crypto = require('node:crypto');
-const { computeCalibratedSpentUsd, readGoogleSpendCapStatus, syncGoogleSpendCap, probeGeminiApiKeyHealth } = require('./google-spend-cap.ts');
+const crypto = require('node:crypto') as typeof import('node:crypto');
+const { computeCalibratedSpentUsd, readGoogleSpendCapStatus, syncGoogleSpendCap, probeGeminiApiKeyHealth } = require('./google-spend-cap.ts') as {
+  computeCalibratedSpentUsd: (input?: {
+    spentUsd?: number | string;
+    remainingAmount?: number | string;
+    creditTotal?: number | string;
+    creditTotalUsd?: number | string;
+  }) => number | null;
+  readGoogleSpendCapStatus: (options: { billingAccount: string; projectId: string }) => Promise<GoogleSpendCapStatusResult>;
+  syncGoogleSpendCap: (options: { billingAccount: string; projectId: string; capUsd: number; displayName?: string }) => Promise<GoogleSpendCapSyncResult>;
+  probeGeminiApiKeyHealth: (apiKey: string) => Promise<ProbeKeyResult>;
+};
+
+type PriorityMode = 'auto' | 'api-first' | 'subscription-first';
+type CapPeriod = 'week' | 'month';
+type KeyHealthState = 'ok' | 'warn' | 'capped';
+
+interface GoogleSpendCapStatusResult {
+  ok: boolean;
+  found?: boolean;
+  outputState?: string;
+  capUsd?: number;
+  error?: string;
+}
+
+interface GoogleSpendCapSyncResult {
+  ok: boolean;
+  budgetName?: string;
+  billingAccount?: string;
+  projectId?: string;
+  capUsd?: number;
+  outputState?: string;
+  reconciling?: boolean;
+  verifiedAt?: number;
+  error?: string;
+}
+
+interface ProbeKeyResult {
+  ok: boolean;
+  exhausted?: boolean;
+  capSource?: 'google';
+  status?: number;
+  reason?: string;
+  skipped?: boolean;
+}
+
+interface GoogleCapConfig {
+  capUsd?: number;
+  outputState: string;
+  projectId?: string;
+  billingAccount?: string;
+  budgetName?: string;
+  source: 'api' | 'manual';
+  verifiedAt: number;
+}
+
+interface GoogleCapInput {
+  capUsd?: number | string;
+  outputState?: string;
+  projectId?: string;
+  billingAccount?: string;
+  budgetName?: string;
+  source?: string;
+  verifiedAt?: number | string;
+}
+
+interface GeminiKeyRecord {
+  id: string;
+  label: string;
+  hint?: string;
+  accountId?: string;
+  googleCap?: GoogleCapConfig;
+}
+
+interface DaySpendEntry {
+  usd: number;
+  turns: number;
+  estimated: number;
+}
+
+interface LedgerRow {
+  since: string;
+  usd: number;
+  turns: number;
+  estimated: number;
+  calibratedAt?: number;
+  cooldownUntil?: number;
+  cooldownReason?: string;
+  days?: Record<string, DaySpendEntry>;
+}
+
+interface PersistedGeminiApiKeys {
+  enabled?: boolean;
+  allowAutomation?: boolean;
+  priority?: string;
+  autoSwitch?: boolean;
+  capUsd?: number;
+  period?: string;
+  keys?: GeminiKeyRecord[];
+  ledger?: Record<string, LedgerRow>;
+}
+
+interface GeminiApiKeysStore {
+  get: () => PersistedGeminiApiKeys | null | undefined;
+  set: (value: PersistedGeminiApiKeys) => unknown;
+}
+
+interface SecretStorageLike {
+  get: (key: string) => Promise<string | undefined> | string | undefined;
+  store: (key: string, value: string) => Promise<void> | void;
+  delete: (key: string) => Promise<void> | void;
+}
+
+interface QuotaBucketLike {
+  remaining?: number;
+  secondary?: { remaining?: number };
+}
+
+interface QuotasLike {
+  gemini?: QuotaBucketLike;
+}
+
+interface HealthCacheEntry {
+  ok: boolean;
+  checkedAt: number;
+  reason?: string;
+}
+
+interface InflightEntry {
+  keyId: string;
+  usd: number;
+}
+
+interface PickedKey {
+  id: string;
+  label: string;
+  hint: string;
+  key: string;
+  left: number;
+}
+
+interface KeyHealthResult {
+  ok: boolean;
+  cached?: boolean;
+  skipped?: boolean;
+  exhausted?: boolean;
+  capSource?: 'google';
+  status?: number;
+  reason?: string;
+}
+
+interface PickHealthyResult {
+  key: PickedKey | null;
+  rejected: Array<{ id: string; label: string; hint: string; reason?: string }>;
+}
+
+interface PlanOptions {
+  source?: string;
+  skipApiKey?: boolean;
+  keyId?: string | null;
+  quotas?: QuotasLike | null;
+  subSignedIn?: boolean;
+  prevMode?: 'api' | 'subscription' | null;
+}
+
+type PlanResult =
+  | {
+      use: true;
+      id: string;
+      label: string;
+      hint: string;
+      key: string;
+      left: number;
+      capUsd: number;
+      subSignedOut?: boolean;
+      switchNotice?: string;
+    }
+  | {
+      use: false;
+      resetsAt?: string;
+      fallbackNotice?: string;
+      capUsd?: number;
+      period?: CapPeriod;
+      blocked?: string;
+    };
+
+interface CalibrateInput {
+  spentUsd?: number | string;
+  remainingAmount?: number | string;
+  creditTotal?: number | string;
+  creditTotalUsd?: number | string;
+}
+
+interface SyncGoogleCapHooks {
+  syncGoogleCap?: (options: { billingAccount: string; projectId: string; capUsd: number; displayName?: string }) => Promise<GoogleSpendCapSyncResult>;
+}
+
+interface RefreshOptions {
+  syncActive?: (() => Promise<unknown> | unknown) | null;
+  refreshPrices?: (() => Promise<unknown> | unknown) | null;
+  checkGoogleCap?: ((options: { billingAccount: string; projectId: string }) => Promise<GoogleSpendCapStatusResult>) | null;
+}
+
+interface ActParams {
+  op?: string;
+  id?: string;
+  label?: string;
+  key?: string;
+  accountId?: string | null;
+  on?: boolean;
+  usd?: number | string;
+  period?: string;
+  priority?: string;
+  spentUsd?: number | string;
+  remainingAmount?: number | string;
+  creditTotal?: number | string;
+  creditTotalUsd?: number | string;
+  googleCap?: GoogleCapInput | null;
+  billingAccount?: string;
+  projectId?: string;
+  capUsd?: number | string;
+}
+
+interface AccountSnapshot {
+  remainingUsd: number;
+  spentUsd: number;
+  capUsd: number;
+  count: number;
+  state: KeyHealthState;
+}
+
+interface KeySnapshot {
+  id: string;
+  label: string;
+  hint: string;
+  accountId?: string;
+  spentUsd: number;
+  remainingUsd: number;
+  capUsd: number;
+  inflightUsd?: number;
+  calibratedAt?: number;
+  cooldownReason?: string;
+  googleCap?: GoogleCapConfig;
+  capSource?: 'google' | 'clanker';
+  turns: number;
+  estimated: number;
+  state: KeyHealthState;
+}
+
+interface GeminiApiKeysSnapshot {
+  enabled: boolean;
+  allowAutomation: boolean;
+  priority: PriorityMode;
+  autoSwitch: boolean;
+  capUsd: number;
+  period: CapPeriod;
+  resetsAt: string;
+  keys: KeySnapshot[];
+  byAccount: Record<string, AccountSnapshot>;
+  spentUsd: number;
+  budgetUsd: number;
+  remainingUsd: number;
+  unlinkedRemainingUsd: number;
+  inflightUsd?: number;
+  checkedAt?: number;
+}
+
+interface GeminiApiKeysConstructorOptions {
+  store: GeminiApiKeysStore;
+  secrets: SecretStorageLike;
+  now?: () => number;
+  onChange?: () => void;
+  probeKey?: ((apiKey: string) => Promise<ProbeKeyResult>) | null;
+}
+
+interface BillingRoute {
+  mode?: 'api' | 'subscription' | string;
+  keyId?: string;
+  hint?: string;
+}
+
+interface BillingTransitionEndpoint {
+  mode: 'subscription' | 'api';
+  label: string;
+  hint?: string;
+}
+
+interface BillingTransition {
+  from: BillingTransitionEndpoint;
+  to: BillingTransitionEndpoint;
+  reason: string;
+}
+
 const KEY_HEALTH_TTL_MS = 60_000;
 
 const DEFAULT_CAP_USD = 8;
@@ -18,27 +309,27 @@ const MAX_LABEL = 40;
 const UNPRICED_TURN_USD = 0.8; // charged when a turn reports no usable usage (median Neon turn, 2026-12-04), so a key never goes uncounted
 const KEY_SHAPE = /^(?:AQ\.[A-Za-z0-9_-]{27,}|[A-Za-z0-9_-]{30,})$/;
 const NEON = /^(?:gemini:)?gemini-4-neon(?:-|$)/i;
-const PRIORITIES = ['auto', 'api-first', 'subscription-first'];
+const PRIORITIES: readonly PriorityMode[] = ['auto', 'api-first', 'subscription-first'];
 // Drain Antigravity subscription all the way to 0% before spilling to API keys; mid-turn exhaustion
 // auto-continues seamlessly on an API key without stranding the last 1–14% of every 5-hour window.
 const AUTO_SUB_LOW_PCT = 0;
 
-const round = (n) => Math.round(n * 10000) / 10000;
-const secretName = (id) => `geminiApiKey.${id}`;
-const keyTag = (k) => (k?.hint ? `…${k.hint}` : k?.label || 'API key');
+const round = (n: number): number => Math.round(n * 10000) / 10000;
+const secretName = (id: string): string => `geminiApiKey.${id}`;
+const keyTag = (k: { hint?: string; label?: string } | null | undefined): string => (k?.hint ? `…${k.hint}` : k?.label || 'API key');
 
-function subQuotaPct(quotas) {
+function subQuotaPct(quotas: QuotasLike | null | undefined): number | null {
   const q = quotas?.gemini;
   if (!q || typeof q !== 'object') return null;
-  const vals = [q.remaining, q.secondary?.remaining].filter((v) => typeof v === 'number' && Number.isFinite(v));
+  const vals = [q.remaining, q.secondary?.remaining].filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
   return vals.length ? Math.min(...vals) : null;
 }
 
 /** The model ids the pool pays for. Only Neon has a price in api-prices.js, so only Neon can be counted. */
-const covers = (model) => NEON.test(String(model || ''));
+const covers = (model: unknown): boolean => NEON.test(String(model || ''));
 
 /** Start of the ledger period containing `now`: Monday 00:00 local for a week, the 1st for a month. */
-function periodStart(period, now) {
+function periodStart(period: string, now: number | Date): Date {
   const d = new Date(now);
   d.setHours(0, 0, 0, 0);
   if (period === 'month') d.setDate(1);
@@ -46,7 +337,7 @@ function periodStart(period, now) {
   return d;
 }
 
-function periodEnd(period, now) {
+function periodEnd(period: string, now: number | Date): Date {
   const d = periodStart(period, now);
   if (period === 'month') d.setMonth(d.getMonth() + 1);
   else d.setDate(d.getDate() + 7);
@@ -55,15 +346,15 @@ function periodEnd(period, now) {
 
 const HISTORY_RETENTION_DAYS = 65;
 
-function dayKey(ts) {
+function dayKey(ts: number): string {
   const d = new Date(ts);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function pruneDays(days, now) {
+function pruneDays(days: Record<string, DaySpendEntry> | null | undefined, now: number): Record<string, DaySpendEntry> | undefined {
   if (!days || typeof days !== 'object') return undefined;
   const cutoff = dayKey(now - HISTORY_RETENTION_DAYS * 86400_000);
-  const kept = {};
+  const kept: Record<string, DaySpendEntry> = {};
   for (const [day, entry] of Object.entries(days)) {
     if (day >= cutoff && entry && typeof entry === 'object') kept[day] = entry;
   }
@@ -71,16 +362,39 @@ function pruneDays(days, now) {
 }
 
 class GeminiApiKeys {
-  constructor({ store, secrets, now = Date.now, onChange = () => {}, probeKey = null } = {}) {
-    Object.assign(this, { store, secrets, now, onChange });
+  store: GeminiApiKeysStore;
+  secrets: SecretStorageLike;
+  now: () => number;
+  onChange: () => void;
+  probeKey: (apiKey: string) => Promise<ProbeKeyResult>;
+  healthCache: Map<string, HealthCacheEntry>;
+  enabled: boolean;
+  allowAutomation: boolean;
+  priority: PriorityMode;
+  autoSwitch: boolean;
+  capUsd: number;
+  period: CapPeriod;
+  keys: GeminiKeyRecord[];
+  ledger: Record<string, LedgerRow>;
+  secretsCache: Map<string, string>;
+  inflight: Map<string, InflightEntry>;
+  recordedTurns: Set<string>;
+  lastCheckedAt: number | null;
+  lastInflightPushAt: number;
+
+  constructor({ store, secrets, now = Date.now, onChange = () => {}, probeKey = null }: GeminiApiKeysConstructorOptions) {
+    this.store = store;
+    this.secrets = secrets;
+    this.now = now;
+    this.onChange = onChange;
     this.probeKey = typeof probeKey === 'function' ? probeKey : probeGeminiApiKeyHealth;
     this.healthCache = new Map(); // id -> { ok, checkedAt, reason }
     const saved = store.get() || {};
     this.enabled = saved.enabled === true;
     this.allowAutomation = saved.allowAutomation === true;
-    this.priority = PRIORITIES.includes(saved.priority) ? saved.priority : 'auto';
+    this.priority = PRIORITIES.includes(saved.priority as PriorityMode) ? (saved.priority as PriorityMode) : 'auto';
     this.autoSwitch = saved.autoSwitch !== false;
-    this.capUsd = Number.isFinite(saved.capUsd) && saved.capUsd > 0 ? saved.capUsd : DEFAULT_CAP_USD;
+    this.capUsd = typeof saved.capUsd === 'number' && Number.isFinite(saved.capUsd) && saved.capUsd > 0 ? saved.capUsd : DEFAULT_CAP_USD;
     this.period = saved.period === 'week' ? 'week' : 'month';
     this.keys = (saved.keys || []).filter((k) => k?.id && typeof k.label === 'string').slice(0, MAX_KEYS);
     this.ledger = saved.ledger && typeof saved.ledger === 'object' ? saved.ledger : {}; // id -> { since, usd, turns, estimated }
@@ -92,8 +406,8 @@ class GeminiApiKeys {
   }
 
   /** Reads every key from SecretStorage once at start-up. A key missing there (a cleared keychain) drops off the list. */
-  async load() {
-    const missing = [];
+  async load(): Promise<this> {
+    const missing: string[] = [];
     for (const { id } of this.keys) {
       const key = await this.secrets.get(secretName(id));
       if (key) this.secretsCache.set(id, key); else missing.push(id);
@@ -102,7 +416,7 @@ class GeminiApiKeys {
     return this;
   }
 
-  save() {
+  save(): unknown {
     const result = this.store.set({
       enabled: this.enabled, allowAutomation: this.allowAutomation,
       priority: this.priority, autoSwitch: this.autoSwitch,
@@ -112,24 +426,24 @@ class GeminiApiKeys {
     return result;
   }
 
-  since() { return periodStart(this.period, this.now()).toISOString(); }
+  since(): string { return periodStart(this.period, this.now()).toISOString(); }
 
   /** One key's row of the ledger for the current period; a row from an earlier period counts as empty. */
-  row(id) {
+  row(id: string): LedgerRow {
     const row = this.ledger[id];
     return row && row.since === this.since() ? row : { since: this.since(), usd: 0, turns: 0, estimated: 0 };
   }
 
-  spent(id) { return this.row(id).usd; }
+  spent(id: string): number { return this.row(id).usd; }
 
   /** True when a Google Cloud Spend Cap budget on this key's project is actively enforced. */
-  isGoogleEnforced(id) {
+  isGoogleEnforced(id: string): boolean {
     const key = this.keys.find((k) => k.id === id);
     return key?.googleCap?.outputState === 'ENFORCED';
   }
 
   /** True while a key is cooling down after an upstream Google 429 / spend-cap rejection or Google-enforced Spend Cap. */
-  isCooledDown(id) {
+  isCooledDown(id: string): boolean {
     if (this.isGoogleEnforced(id)) return true;
     const until = Number(this.row(id).cooldownUntil) || 0;
     return until > this.now();
@@ -139,11 +453,11 @@ class GeminiApiKeys {
    * Calibrates a key's current-period spend to match Google AI Studio / GCP Billing exactly
    * (accepts direct USD spent OR remaining/total credit in any currency, e.g. 4.74 € of 9.11 € for a $10 credit).
    */
-  async calibrate(id, input = {}) {
+  async calibrate(id: string, input: CalibrateInput = {}): Promise<{ ok: true; id: string; spentUsd: number; remainingUsd: number } | { ok: false; error: string }> {
     if (!this.keys.some((k) => k.id === id)) return { ok: false, error: 'Key not found.' };
     const usd = computeCalibratedSpentUsd(input);
     if (usd === null) return { ok: false, error: 'Enter a valid spent USD amount or remaining/total credit balance.' };
-    const row = { ...this.row(id), usd: round(usd), estimated: 0, calibratedAt: this.now() };
+    const row: LedgerRow = { ...this.row(id), usd: round(usd), estimated: 0, calibratedAt: this.now() };
     delete row.days;
     if (usd < this.capUsd && !this.isGoogleEnforced(id)) {
       delete row.cooldownUntil;
@@ -156,7 +470,7 @@ class GeminiApiKeys {
   }
 
   /** Records Google-side Spend Cap metadata (either synced via Cloud Billing Budgets API or confirmed in AI Studio). */
-  async setGoogleCap(id, cap = null) {
+  async setGoogleCap(id: string, cap: GoogleCapInput | null = null): Promise<{ ok: true; id: string; googleCap: GoogleCapConfig | null } | { ok: false; error: string }> {
     const key = this.keys.find((k) => k.id === id);
     if (!key) return { ok: false, error: 'Key not found.' };
     if (!cap) {
@@ -179,7 +493,11 @@ class GeminiApiKeys {
   }
 
   /** Programmatically creates/updates a real Google Cloud Spend Cap Budget for `id` via Cloud Billing Budgets API. */
-  async syncGoogleCap(id, { billingAccount, projectId, capUsd } = {}, hooks = {}) {
+  async syncGoogleCap(
+    id: string,
+    { billingAccount, projectId, capUsd }: { billingAccount?: string; projectId?: string; capUsd?: number | string } = {},
+    hooks: SyncGoogleCapHooks = {},
+  ): Promise<{ ok: true; id: string; googleCap: GoogleCapConfig | undefined } | { ok: false; error: string }> {
     const key = this.keys.find((k) => k.id === id);
     if (!key) return { ok: false, error: 'Key not found.' };
     const targetCap = Number.isFinite(Number(capUsd)) && Number(capUsd) > 0 ? Number(capUsd) : this.capUsd;
@@ -196,10 +514,10 @@ class GeminiApiKeys {
   }
 
   /** Marks a key temporarily unavailable after an upstream Google rate/spend-cap 429 so other keys take over. */
-  async markExhausted(id, { cooldownMs = 6 * 3600_000, reason = '' } = {}) {
+  async markExhausted(id: string, { cooldownMs = 6 * 3600_000, reason = '' }: { cooldownMs?: number; reason?: string } = {}): Promise<boolean> {
     if (!this.keys.some((k) => k.id === id)) return false;
     const ms = Math.max(60_000, Math.min(7 * 86400_000, Number(cooldownMs) || 6 * 3600_000));
-    const row = { ...this.row(id), cooldownUntil: this.now() + ms, ...(reason ? { cooldownReason: String(reason).slice(0, 200) } : {}) };
+    const row: LedgerRow = { ...this.row(id), cooldownUntil: this.now() + ms, ...(reason ? { cooldownReason: String(reason).slice(0, 200) } : {}) };
     this.healthCache.delete(id);
     this.ledger[id] = row;
     await this.save();
@@ -211,7 +529,18 @@ class GeminiApiKeys {
    * Google-side project spend cap, billing hold, or 429 quota limit). Healthy results are cached briefly
    * so consecutive turns add zero latency; exhausted keys are immediately marked cooled down with Google's reason.
    */
-  async checkKeyHealth(id, { force = false, probeImpl = null, readCapImpl = null } = {}) {
+  async checkKeyHealth(
+    id: string,
+    {
+      force = false,
+      probeImpl = null,
+      readCapImpl = null,
+    }: {
+      force?: boolean;
+      probeImpl?: ((apiKey: string) => Promise<ProbeKeyResult>) | null;
+      readCapImpl?: ((options: { billingAccount: string; projectId: string }) => Promise<GoogleSpendCapStatusResult>) | null;
+    } = {},
+  ): Promise<KeyHealthResult> {
     const key = this.keys.find((k) => k.id === id);
     if (!key) return { ok: false, exhausted: true, capSource: 'google', reason: 'API key not found.' };
     if (this.isCooledDown(id)) {
@@ -252,11 +581,21 @@ class GeminiApiKeys {
   }
 
   /** Picks the best available API key that passes Google AI Studio preflight; skips and marks exhausted any capped keys. */
-  async pickHealthy({ excludeId = null, force = false, probeImpl = null, readCapImpl = null } = {}) {
-    const excluded = new Set(excludeId ? [excludeId] : []);
-    const rejected = [];
+  async pickHealthy({
+    excludeId = null,
+    force = false,
+    probeImpl = null,
+    readCapImpl = null,
+  }: {
+    excludeId?: string | null;
+    force?: boolean;
+    probeImpl?: ((apiKey: string) => Promise<ProbeKeyResult>) | null;
+    readCapImpl?: ((options: { billingAccount: string; projectId: string }) => Promise<GoogleSpendCapStatusResult>) | null;
+  } = {}): Promise<PickHealthyResult> {
+    const excluded = new Set<string>(excludeId ? [excludeId] : []);
+    const rejected: Array<{ id: string; label: string; hint: string; reason?: string }> = [];
     for (let i = 0; i < this.keys.length; i++) {
-      let candidate = null;
+      let candidate: PickedKey | null = null;
       const floor = Math.min(MIN_START_USD, this.capUsd);
       for (const { id, label, hint } of this.keys) {
         if (excluded.has(id) || this.isCooledDown(id)) continue;
@@ -276,7 +615,7 @@ class GeminiApiKeys {
   }
 
   /** Total live in-flight spend reserved on `id`, optionally excluding one turnId (the caller's own turn). */
-  inflightForKey(id, excludeTurnId = null) {
+  inflightForKey(id: string, excludeTurnId: string | null = null): number {
     let sum = 0;
     for (const [turnId, entry] of this.inflight) {
       if (entry.keyId === id && turnId !== excludeTurnId) sum += entry.usd;
@@ -284,17 +623,17 @@ class GeminiApiKeys {
     return round(sum);
   }
 
-  remaining(id, { includeInflight = true, excludeTurnId = null } = {}) {
+  remaining(id: string, { includeInflight = true, excludeTurnId = null }: { includeInflight?: boolean; excludeTurnId?: string | null } = {}): number {
     const busy = includeInflight ? this.inflightForKey(id, excludeTurnId) : 0;
     return Math.max(0, round(this.capUsd - this.spent(id) - busy));
   }
 
-  reserve(keyId, turnId, initialUsd = 0) {
+  reserve(keyId: string | null | undefined, turnId: string | null | undefined, initialUsd = 0): void {
     if (!keyId || !turnId) return;
     this.inflight.set(turnId, { keyId, usd: Math.max(0, round(Number(initialUsd) || 0)) });
   }
 
-  updateInflight(turnId, usd) {
+  updateInflight(turnId: string, usd: number): void {
     const entry = this.inflight.get(turnId);
     if (!entry) return;
     const prev = entry.usd;
@@ -308,12 +647,12 @@ class GeminiApiKeys {
     }
   }
 
-  release(turnId) {
+  release(turnId: string | null | undefined): void {
     if (turnId) this.inflight.delete(turnId);
   }
 
   /** Reconciles the current period's ledger with persisted storage and clears expired cooldowns/periods. */
-  syncFromStore() {
+  syncFromStore(): boolean {
     const now = this.now();
     const currentSince = this.since();
     let changed = false;
@@ -365,7 +704,7 @@ class GeminiApiKeys {
    * Immediately recalculates all key spend: reconciles persisted ledger/cooldowns, optionally refreshes
    * live pricing and polls active in-flight turns, stamps `lastCheckedAt`, and pushes a fresh snapshot.
    */
-  async refresh({ syncActive = null, refreshPrices = null, checkGoogleCap = null } = {}) {
+  async refresh({ syncActive = null, refreshPrices = null, checkGoogleCap = null }: RefreshOptions = {}): Promise<{ ok: true; checkedAt: number; snapshot: GeminiApiKeysSnapshot }> {
     let dirty = this.syncFromStore();
     if (typeof refreshPrices === 'function') {
       try { await refreshPrices(); } catch { /* offline or unavailable: bundled prices stand */ }
@@ -402,7 +741,7 @@ class GeminiApiKeys {
     return { ok: true, checkedAt: this.lastCheckedAt, snapshot: this.snapshot() };
   }
 
-  async add(label, key, accountId = null) {
+  async add(label: string | undefined, key: string | undefined, accountId: string | null = null): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
     const secret = String(key || '').trim();
     if (!KEY_SHAPE.test(secret)) return { ok: false, error: 'Enter the full Google AI Studio API key without spaces (AQ. or AIza).' };
     if (this.keys.length >= MAX_KEYS) return { ok: false, error: `At most ${MAX_KEYS} keys.` };
@@ -419,7 +758,7 @@ class GeminiApiKeys {
     return { ok: true, id };
   }
 
-  async remove(id) {
+  async remove(id: string): Promise<boolean> {
     if (!this.keys.some((k) => k.id === id)) return false;
     this.keys = this.keys.filter((k) => k.id !== id);
     delete this.ledger[id];
@@ -431,7 +770,7 @@ class GeminiApiKeys {
     return true;
   }
 
-  async rename(id, label) {
+  async rename(id: string, label: string | undefined): Promise<boolean> {
     const key = this.keys.find((k) => k.id === id);
     const name = String(label || '').trim().slice(0, MAX_LABEL);
     if (!key || !name || key.label === name) return false;
@@ -440,7 +779,7 @@ class GeminiApiKeys {
     return true;
   }
 
-  async linkAccount(id, accountId) {
+  async linkAccount(id: string, accountId: string | null | undefined): Promise<boolean> {
     const key = this.keys.find((k) => k.id === id);
     if (!key) return false;
     const next = typeof accountId === 'string' && accountId.trim() ? accountId.trim() : null;
@@ -450,17 +789,17 @@ class GeminiApiKeys {
     return true;
   }
 
-  async setEnabled(on) { this.enabled = Boolean(on) && this.keys.length > 0; await this.save(); }
-  async setAllowAutomation(on) { this.allowAutomation = Boolean(on); await this.save(); }
-  async setPriority(priority) {
-    if (!PRIORITIES.includes(priority)) return false;
-    this.priority = priority;
+  async setEnabled(on: unknown): Promise<void> { this.enabled = Boolean(on) && this.keys.length > 0; await this.save(); }
+  async setAllowAutomation(on: unknown): Promise<void> { this.allowAutomation = Boolean(on); await this.save(); }
+  async setPriority(priority: string | undefined): Promise<boolean> {
+    if (!PRIORITIES.includes(priority as PriorityMode)) return false;
+    this.priority = priority as PriorityMode;
     await this.save();
     return true;
   }
-  async setAutoSwitch(on) { this.autoSwitch = Boolean(on); await this.save(); }
+  async setAutoSwitch(on: unknown): Promise<void> { this.autoSwitch = Boolean(on); await this.save(); }
 
-  async setCap(usd) {
+  async setCap(usd: number | string | undefined): Promise<boolean> {
     const value = Number(usd);
     if (!Number.isFinite(value) || value <= 0 || value > 1000) return false;
     this.capUsd = round(value);
@@ -473,8 +812,8 @@ class GeminiApiKeys {
    * Re-anchors current-period rows into the new period, and uses per-day history when available
    * so switching month -> week -> month keeps earlier-in-month spend intact.
    */
-  async setPeriod(period) {
-    const nextPeriod = period === 'week' ? 'week' : 'month';
+  async setPeriod(period: string | undefined): Promise<void> {
+    const nextPeriod: CapPeriod = period === 'week' ? 'week' : 'month';
     if (nextPeriod === this.period) return;
     const now = this.now();
     const oldSinceIso = periodStart(this.period, now).toISOString();
@@ -489,11 +828,11 @@ class GeminiApiKeys {
       const rowSinceMs = Date.parse(row.since);
       const isActiveOld = row.since === oldSinceIso || (Number.isFinite(rowSinceMs) && rowSinceMs === oldSinceMs);
       const overlapsNew = Number.isFinite(rowSinceMs) && rowSinceMs >= newSinceMs;
-      const hasDays = row.days && typeof row.days === 'object' && Object.keys(row.days).length > 0;
+      const hasDays = Boolean(row.days && typeof row.days === 'object' && Object.keys(row.days).length > 0);
       if (!isActiveOld && !overlapsNew && !hasDays) continue;
 
-      const next = { ...row, since: newSinceIso };
-      if (hasDays && !row.calibratedAt) {
+      const next: LedgerRow = { ...row, since: newSinceIso };
+      if (hasDays && row.days && !row.calibratedAt) {
         let usd = 0;
         let turns = 0;
         let estimated = 0;
@@ -525,7 +864,7 @@ class GeminiApiKeys {
   }
 
   /** True when the pool can back a Neon turn on an API key (used by Auto-Routing and scheduler availability checks). */
-  hasAvailableBudget(model, { source = 'auto' } = {}) {
+  hasAvailableBudget(model: unknown, { source = 'auto' }: { source?: string } = {}): boolean {
     if (!this.enabled || !this.keys.length || !covers(model)) return false;
     if (source !== 'manual' && !this.allowAutomation) return false;
     if (this.priority !== 'api-first' && !this.autoSwitch) return false;
@@ -533,7 +872,7 @@ class GeminiApiKeys {
   }
 
   /** Remaining API key budget as 0..100 for Auto-Routing quota health, or null when the pool cannot back this model. */
-  budgetRemainingPct(model, { source = 'auto' } = {}) {
+  budgetRemainingPct(model: unknown, { source = 'auto' }: { source?: string } = {}): number | null {
     if (!this.hasAvailableBudget(model, { source })) return null;
     const total = this.capUsd * this.keys.length;
     if (!(total > 0)) return null;
@@ -542,9 +881,9 @@ class GeminiApiKeys {
   }
 
   /** The key the next Neon turn uses: the one with the most room left (>= MIN_START_USD when cap permits), or null. */
-  pick({ excludeId = null } = {}) {
+  pick({ excludeId = null }: { excludeId?: string | null } = {}): PickedKey | null {
     const floor = Math.min(MIN_START_USD, this.capUsd);
-    let best = null;
+    let best: PickedKey | null = null;
     for (const { id, label, hint } of this.keys) {
       if (excludeId && id === excludeId) continue;
       if (this.isCooledDown(id)) continue;
@@ -563,7 +902,7 @@ class GeminiApiKeys {
    * - `{ use: false, fallbackNotice, resetsAt }` when every key is capped and auto-switch (or automation) falls back to subscription.
    * - `{ use: false, blocked, resetsAt, capUsd, period }` when every key is capped on a manual turn with auto-switch off.
    */
-  plan(model, { source = 'manual', skipApiKey = false, keyId = null, quotas = null, subSignedIn = true, prevMode = null } = {}) {
+  plan(model: unknown, { source = 'manual', skipApiKey = false, keyId = null, quotas = null, subSignedIn = true, prevMode = null }: PlanOptions = {}): PlanResult {
     if (skipApiKey || !this.enabled || !this.keys.length || !covers(model)) return { use: false };
     const isAutomated = source !== 'manual';
     if (isAutomated && !this.allowAutomation) return { use: false };
@@ -579,7 +918,7 @@ class GeminiApiKeys {
       }
     }
     const subPct = subQuotaPct(quotas);
-    const subConfirmedReady = (minPct = 0) => subSignedIn === true && subPct !== null && subPct > minPct;
+    const subConfirmedReady = (minPct = 0): boolean => subSignedIn === true && subPct !== null && subPct > minPct;
     if (this.priority === 'subscription-first' || this.priority === 'auto') {
       const minPct = this.priority === 'auto' ? AUTO_SUB_LOW_PCT : 0;
       // Never switch off an active Gemini API key route back to Antigravity CLI until the active
@@ -641,23 +980,28 @@ class GeminiApiKeys {
    * Adds a finished or stopped turn's cost to its key, idempotent by `turnId`.
    * `usd` null/0 (no usable usage) is charged at UNPRICED_TURN_USD ($0.80) and marked estimated.
    */
-  async record(id, usd, { turnId = null, estimated = false } = {}) {
+  async record(
+    id: string,
+    usd: number | null | undefined,
+    { turnId = null, estimated = false }: { turnId?: string | null; estimated?: boolean } = {},
+  ): Promise<{ id: string; usd: number; estimated: boolean; spentUsd: number; capUsd: number } | null> {
     if (turnId) {
       this.release(turnId);
       if (this.recordedTurns.has(turnId)) return null;
       this.recordedTurns.add(turnId);
       if (this.recordedTurns.size > 500) {
-        const first = this.recordedTurns.values().next().value;
-        this.recordedTurns.delete(first);
+        const first = this.recordedTurns.values().next();
+        if (!first.done) this.recordedTurns.delete(first.value);
       }
     }
     if (!this.keys.some((k) => k.id === id)) return null;
-    const row = { ...this.row(id) };
-    const guessed = !(usd > 0);
-    const amount = round(guessed ? UNPRICED_TURN_USD : usd);
+    const row: LedgerRow = { ...this.row(id) };
+    const numericUsd = Number(usd);
+    const guessed = !(numericUsd > 0);
+    const amount = round(guessed ? UNPRICED_TURN_USD : numericUsd);
     const now = this.now();
     const today = dayKey(now);
-    const prevDays = row.days && typeof row.days === 'object' ? { ...row.days } : {};
+    const prevDays: Record<string, DaySpendEntry> = row.days && typeof row.days === 'object' ? { ...row.days } : {};
     const prevToday = prevDays[today] || { usd: 0, turns: 0, estimated: 0 };
     prevDays[today] = {
       usd: round((Number(prevToday.usd) || 0) + amount),
@@ -675,28 +1019,31 @@ class GeminiApiKeys {
   }
 
   /** The Settings card's actions. */
-  async act({ op, id, label, key, accountId, on, usd, period, priority, spentUsd, remainingAmount, creditTotal, creditTotalUsd, googleCap, billingAccount, projectId, capUsd } = {}, hooks = {}) {
+  async act(
+    { op, id, label, key, accountId, on, usd, period, priority, spentUsd, remainingAmount, creditTotal, creditTotalUsd, googleCap, billingAccount, projectId, capUsd }: ActParams = {},
+    hooks: SyncGoogleCapHooks & RefreshOptions = {},
+  ): Promise<unknown> {
     if (op === 'add') return this.add(label, key, accountId);
-    if (op === 'remove') return { ok: await this.remove(id) };
-    if (op === 'rename') return { ok: await this.rename(id, label) };
-    if (op === 'link') return { ok: await this.linkAccount(id, accountId) };
+    if (op === 'remove') return { ok: await this.remove(id || '') };
+    if (op === 'rename') return { ok: await this.rename(id || '', label) };
+    if (op === 'link') return { ok: await this.linkAccount(id || '', accountId) };
     if (op === 'enable') return { ok: (await this.setEnabled(on), true) };
     if (op === 'allowAutomation') return { ok: (await this.setAllowAutomation(on), true) };
     if (op === 'priority') return { ok: await this.setPriority(priority) };
     if (op === 'autoSwitch') return { ok: (await this.setAutoSwitch(on), true) };
     if (op === 'cap') return (await this.setCap(usd)) ? { ok: true } : { ok: false, error: 'Enter a cap in dollars, for example 8.' };
     if (op === 'period') return { ok: (await this.setPeriod(period), true) };
-    if (op === 'calibrate') return this.calibrate(id, { spentUsd, remainingAmount, creditTotal, creditTotalUsd });
-    if (op === 'setGoogleCap') return this.setGoogleCap(id, googleCap);
-    if (op === 'syncGoogleCap') return this.syncGoogleCap(id, { billingAccount, projectId, capUsd }, hooks);
+    if (op === 'calibrate') return this.calibrate(id || '', { spentUsd, remainingAmount, creditTotal, creditTotalUsd });
+    if (op === 'setGoogleCap') return this.setGoogleCap(id || '', googleCap ?? null);
+    if (op === 'syncGoogleCap') return this.syncGoogleCap(id || '', { billingAccount, projectId, capUsd }, hooks);
     if (op === 'refresh') return this.refresh(hooks);
     return { ok: false };
   }
 
-  snapshot() {
+  snapshot(): GeminiApiKeysSnapshot {
     const now = this.now();
-    const byAccount = {};
-    const keys = this.keys.map(({ id, label, hint, accountId, googleCap }) => {
+    const byAccount: Record<string, AccountSnapshot> = {};
+    const keys: KeySnapshot[] = this.keys.map(({ id, label, hint, accountId, googleCap }) => {
       const row = this.row(id);
       const settledUsd = row.usd;
       const inflightUsd = this.inflightForKey(id);
@@ -705,10 +1052,10 @@ class GeminiApiKeys {
       const ratio = spentUsd / this.capUsd;
       const cooledDown = this.isCooledDown(id);
       const googleEnforced = this.isGoogleEnforced(id);
-      const state = cooledDown || remainingUsd < Math.min(MIN_START_USD, this.capUsd) || ratio >= 1 ? 'capped' : ratio >= WARN_AT ? 'warn' : 'ok';
-      const capSource = googleEnforced || (cooledDown && row.cooldownReason) ? 'google' : state === 'capped' ? 'clanker' : null;
+      const state: KeyHealthState = cooledDown || remainingUsd < Math.min(MIN_START_USD, this.capUsd) || ratio >= 1 ? 'capped' : ratio >= WARN_AT ? 'warn' : 'ok';
+      const capSource: 'google' | 'clanker' | null = googleEnforced || (cooledDown && row.cooldownReason) ? 'google' : state === 'capped' ? 'clanker' : null;
       if (accountId) {
-        const cur = byAccount[accountId] || { remainingUsd: 0, spentUsd: 0, capUsd: 0, count: 0, state: 'ok' };
+        const cur = byAccount[accountId] || { remainingUsd: 0, spentUsd: 0, capUsd: 0, count: 0, state: 'ok' as KeyHealthState };
         cur.remainingUsd = round(cur.remainingUsd + remainingUsd);
         cur.spentUsd = round(cur.spentUsd + spentUsd);
         cur.capUsd = round(cur.capUsd + this.capUsd);
@@ -747,16 +1094,20 @@ class GeminiApiKeys {
   }
 }
 
-let current = null;
-const setCurrent = (instance) => { current = instance; };
-const getCurrent = () => current;
+let current: GeminiApiKeys | null = null;
+const setCurrent = (instance: GeminiApiKeys | null): void => { current = instance; };
+const getCurrent = (): GeminiApiKeys | null => current;
 
 /**
  * Computes a one-time transition descriptor when a chat's Gemini billing route actually changes
  * (Antigravity CLI <-> Gemini API key, or API key A -> API key B). Returns null when staying
  * on the same route (or starting normally on Antigravity CLI) so prompts never repeat the notice.
  */
-function describeBillingTransition(prevRoute, nextRoute, { reason = '' } = {}) {
+function describeBillingTransition(
+  prevRoute: BillingRoute | null | undefined,
+  nextRoute: BillingRoute | null | undefined,
+  { reason = '' }: { reason?: string } = {},
+): BillingTransition | null {
   if (!nextRoute || !nextRoute.mode) return null;
   const prev = prevRoute && prevRoute.mode ? prevRoute : null;
   if (!prev) {

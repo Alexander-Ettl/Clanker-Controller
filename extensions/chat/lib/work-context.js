@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { PRESET_LIST } = require('./skill-prefs');
 let _routingMod = null;
-const getRoutingMod = () => (_routingMod ||= require('./routing'));
+const getRoutingMod = () => (_routingMod ||= require('./routing.ts'));
 
 const MANIFEST = require('./work-context-categories.json');
 const CATEGORIES = Object.freeze(MANIFEST.categories.map((category) => Object.freeze({ ...category })));

@@ -1,32 +1,123 @@
 'use strict';
 
-const crypto = require('node:crypto');
-const fs = require('node:fs');
-const fsp = require('node:fs/promises');
-const os = require('node:os');
-const path = require('node:path');
-const { spawn } = require('node:child_process');
-const { extensionRoot } = require('./paths.ts');
+const crypto = require('node:crypto') as typeof import('node:crypto');
+const fs = require('node:fs') as typeof import('node:fs');
+const fsp = require('node:fs/promises') as typeof import('node:fs/promises');
+const os = require('node:os') as typeof import('node:os');
+const path = require('node:path') as typeof import('node:path');
+const { spawn } = require('node:child_process') as typeof import('node:child_process');
+const { extensionRoot } = require('./paths.ts') as { extensionRoot: (fromDir?: string) => string };
 
-const BLENDER_RENDER_EXTS = new Set([
+interface RunBlenderOptions {
+  timeoutMs?: number;
+  signal?: AbortSignal | null;
+}
+
+interface RunBlenderResult {
+  stdout: string;
+  stderr: string;
+  bin: string;
+}
+
+interface BlendToGlbOptions {
+  limit?: number;
+  signal?: AbortSignal | null;
+}
+
+interface BlendToGlbResult {
+  path: string;
+  size: number;
+  cached: boolean;
+}
+
+interface CameraOptions {
+  azimuthDeg?: number;
+  elevationDeg?: number;
+  zoom?: number;
+  lens?: number;
+  relEye?: unknown;
+  relTarget?: unknown;
+  up?: unknown;
+  fovDeg?: number;
+  projection?: string;
+  orthoScale?: number;
+}
+
+interface RenderOptions {
+  style?: string;
+  quality?: string;
+  aspect?: number;
+  camera?: CameraOptions | null;
+  signal?: AbortSignal | null;
+}
+
+interface ViewportCamera {
+  relEye: number[];
+  relTarget: number[];
+  up: number[];
+  fovDeg: number;
+  projection: 'isometric' | 'perspective';
+  orthoScale?: number;
+}
+
+interface NormalizedRenderOptions {
+  ext: string;
+  isBlend: boolean;
+  style: string;
+  quality: 'editorial' | 'draft';
+  width: number;
+  height: number;
+  samples: number;
+  azimuthDeg: number;
+  elevationDeg: number;
+  zoom: number;
+  margin: number;
+  lens: number;
+  viewportCam: ViewportCamera | null;
+}
+
+interface RenderMeta {
+  width: number;
+  height: number;
+  samples: number;
+  style: string;
+  engine: string;
+  device?: string;
+  blender?: string;
+  elapsedMs?: number;
+  cached?: boolean;
+  [key: string]: unknown;
+}
+
+interface RenderBlenderPreviewResult {
+  pngPath: string;
+  uri: string;
+  meta: RenderMeta;
+}
+
+const BLENDER_RENDER_EXTS = new Set<string>([
   '.blend', '.glb', '.gltf', '.stl', '.obj', '.ply', '.fbx', '.usd', '.usda', '.usdc', '.usdz',
 ]);
 
-const BLENDER_STYLES = new Set([
+const BLENDER_STYLES = new Set<string>([
   'scene', 'daylight_editorial', 'keyshot_clean', 'obsidian_macro', 'warm_tabletop',
 ]);
 
-const pendingGlb = new Map();
-const pendingRender = new Map();
+const pendingGlb = new Map<string, Promise<BlendToGlbResult>>();
+const pendingRender = new Map<string, Promise<RenderBlenderPreviewResult>>();
 
-function cacheRoot() {
+function isEnoent(err: unknown): boolean {
+  return Boolean(err && typeof err === 'object' && 'code' in err && (err as NodeJS.ErrnoException).code === 'ENOENT');
+}
+
+function cacheRoot(): string {
   const uid = typeof process.getuid === 'function' ? `-${process.getuid()}` : '';
   const dir = path.join(os.tmpdir(), `clanker-blender-preview${uid}`);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   return dir;
 }
 
-async function ensureDriverScript(prefix, content) {
+async function ensureDriverScript(prefix: string, content: string): Promise<string> {
   const hash = crypto.createHash('sha256').update(content).digest('hex').slice(0, 12);
   const scriptPath = path.join(cacheRoot(), `${prefix}_${hash}.py`);
   try {
@@ -39,15 +130,15 @@ async function ensureDriverScript(prefix, content) {
   return scriptPath;
 }
 
-function blenderKitScriptsDir() {
+function blenderKitScriptsDir(): string {
   return path.join(extensionRoot(), 'lib');
 }
 
-function candidateBlenderBinaries() {
-  const list = [];
+function candidateBlenderBinaries(): string[] {
+  const list: string[] = [];
   if (process.env.BLENDER_BIN) list.push(process.env.BLENDER_BIN);
   if (process.platform === 'win32') {
-    for (const base of [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter(Boolean)) {
+    for (const base of [process.env.ProgramFiles, process.env['ProgramFiles(x86)']].filter((v): v is string => Boolean(v))) {
       const root = path.join(base, 'Blender Foundation');
       try {
         const dirs = fs.readdirSync(root, { withFileTypes: true })
@@ -66,7 +157,7 @@ function candidateBlenderBinaries() {
   return [...new Set(list)];
 }
 
-function runBlender(args, { timeoutMs = 120000, signal = null } = {}) {
+function runBlender(args: readonly string[], { timeoutMs = 120000, signal = null }: RunBlenderOptions = {}): Promise<RunBlenderResult> {
   const bins = candidateBlenderBinaries();
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -74,21 +165,21 @@ function runBlender(args, { timeoutMs = 120000, signal = null } = {}) {
       return;
     }
     let idx = 0;
-    const tryNext = () => {
+    const tryNext = (): void => {
       if (idx >= bins.length) {
         reject(new Error('Blender is not installed on this machine. Install Blender 4.2+ or set BLENDER_BIN to enable Blender 3D rendering preview.'));
         return;
       }
       const bin = bins[idx++];
-      let child;
+      let child: import('node:child_process').ChildProcess;
       try {
         child = spawn(bin, args, {
           windowsHide: true,
           stdio: ['ignore', 'pipe', 'pipe'],
           env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' },
         });
-      } catch (err) {
-        if (err?.code === 'ENOENT') { tryNext(); return; }
+      } catch (err: unknown) {
+        if (isEnoent(err)) { tryNext(); return; }
         reject(err);
         return;
       }
@@ -96,44 +187,52 @@ function runBlender(args, { timeoutMs = 120000, signal = null } = {}) {
       let stdout = '';
       let stderr = '';
       let settled = false;
-      const done = (fn, val) => {
-        if (settled) return;
-        settled = true;
+      const cleanup = (): void => {
         clearTimeout(timer);
         if (signal && onAbort) signal.removeEventListener('abort', onAbort);
-        fn(val);
       };
-      const killChild = () => {
+      const succeed = (val: RunBlenderResult): void => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(val);
+      };
+      const fail = (err: unknown): void => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(err);
+      };
+      const killChild = (): void => {
         try { child.kill('SIGKILL'); } catch {
           try { child.kill(); } catch {}
         }
       };
-      const onAbort = () => {
+      const onAbort = (): void => {
         killChild();
-        done(reject, Object.assign(new Error('Blender render cancelled.'), { code: 'ABORT_ERR' }));
+        fail(Object.assign(new Error('Blender render cancelled.'), { code: 'ABORT_ERR' }));
       };
       if (signal) signal.addEventListener('abort', onAbort, { once: true });
       const timer = setTimeout(() => {
         killChild();
-        done(reject, new Error('Blender timed out while preparing this preview.'));
+        fail(new Error('Blender timed out while preparing this preview.'));
       }, timeoutMs);
 
-      child.stdout?.on('data', (chunk) => { if (stdout.length < 32768) stdout += chunk.toString('utf8'); });
-      child.stderr?.on('data', (chunk) => { if (stderr.length < 32768) stderr += chunk.toString('utf8'); });
-      child.once('error', (err) => {
-        if (err?.code === 'ENOENT') {
-          clearTimeout(timer);
-          if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+      child.stdout?.on('data', (chunk: Buffer) => { if (stdout.length < 32768) stdout += chunk.toString('utf8'); });
+      child.stderr?.on('data', (chunk: Buffer) => { if (stderr.length < 32768) stderr += chunk.toString('utf8'); });
+      child.once('error', (err: NodeJS.ErrnoException) => {
+        if (isEnoent(err)) {
+          cleanup();
           tryNext();
           return;
         }
-        done(reject, err);
+        fail(err);
       });
       child.once('close', (code) => {
-        if (code === 0) done(resolve, { stdout, stderr, bin });
+        if (code === 0) succeed({ stdout, stderr, bin });
         else {
           const detail = (stderr || stdout).trim().split('\n').slice(-4).join(' ').slice(0, 260);
-          done(reject, new Error(`Blender exited with code ${code}${detail ? `: ${detail}` : ''}`));
+          fail(new Error(`Blender exited with code ${code}${detail ? `: ${detail}` : ''}`));
         }
       });
     };
@@ -144,7 +243,7 @@ function runBlender(args, { timeoutMs = 120000, signal = null } = {}) {
 const GLB_CACHE_KEEP = 24;
 
 /** Live previews write one GLB per saved revision; keep only the most recent ones. */
-async function pruneGlbCache(keepPath) {
+async function pruneGlbCache(keepPath: string): Promise<void> {
   try {
     const dir = cacheRoot();
     const names = (await fsp.readdir(dir)).filter((n) => /^[0-9a-f]{16}\.glb$/.test(n));
@@ -162,7 +261,7 @@ async function pruneGlbCache(keepPath) {
 }
 
 /** Exports a `.blend` file to a cached `.glb` so Clanker's interactive 3D viewer can orbit, measure, and inspect it. */
-async function blendToGlb(blendPath, { limit = 64 * 1048576, signal = null } = {}) {
+async function blendToGlb(blendPath: string, { limit = 64 * 1048576, signal = null }: BlendToGlbOptions = {}): Promise<BlendToGlbResult> {
   const resolved = path.resolve(blendPath);
   if (path.extname(resolved).toLowerCase() !== '.blend') throw new Error('Expected a .blend file.');
   const stat = await fsp.stat(resolved);
@@ -176,7 +275,8 @@ async function blendToGlb(blendPath, { limit = 64 * 1048576, signal = null } = {
     if (cached.size > 64) return { path: outPath, size: cached.size, cached: true };
   } catch { /* cache miss */ }
 
-  if (pendingGlb.has(tag)) return pendingGlb.get(tag);
+  const existing = pendingGlb.get(tag);
+  if (existing) return existing;
   const tmpOut = `${outPath}.${process.pid}.${Date.now()}.tmp.glb`;
   const exportScript = `
 import array, json, struct, sys
@@ -331,7 +431,7 @@ with open(out, "wb") as fh:
 `;
   const scriptPath = await ensureDriverScript('blend_to_glb_driver', exportScript);
 
-  const job = (async () => {
+  const job: Promise<BlendToGlbResult> = (async () => {
     try {
       await runBlender(['--background', '--factory-startup', '-noaudio', '--disable-autoexec', resolved, '--python', scriptPath, '--', tmpOut], { timeoutMs: 60000, signal });
       const outStat = await fsp.stat(tmpOut).catch(() => null);
@@ -355,23 +455,24 @@ with open(out, "wb") as fh:
   return job;
 }
 
-function clampInt(n, lo, hi, fallback) {
+function clampInt(n: number, lo: number, hi: number, fallback: number): number {
   const v = Math.round(Number(n));
   if (!Number.isFinite(v)) return fallback;
   return Math.max(lo, Math.min(hi, v));
 }
 
-function normalizeRenderOptions(filePath, opts = {}) {
+function normalizeRenderOptions(filePath: string, opts: RenderOptions = {}): NormalizedRenderOptions {
   const ext = path.extname(filePath).toLowerCase();
   const isBlend = ext === '.blend';
   const rawStyle = String(opts.style || '').trim().toLowerCase();
   const style = BLENDER_STYLES.has(rawStyle) && (rawStyle !== 'scene' || isBlend)
     ? rawStyle
     : (isBlend ? 'scene' : 'daylight_editorial');
-  const quality = opts.quality === 'editorial' || opts.quality === 'final' ? 'editorial' : 'draft';
+  const quality: 'editorial' | 'draft' = opts.quality === 'editorial' || opts.quality === 'final' ? 'editorial' : 'draft';
   const maxDim = quality === 'editorial' ? 1200 : 768;
   const aspect = Number(opts.aspect) > 0.25 && Number(opts.aspect) < 4 ? Number(opts.aspect) : (4 / 3);
-  let width, height;
+  let width: number;
+  let height: number;
   if (aspect >= 1) {
     width = maxDim;
     height = clampInt(maxDim / aspect, 280, maxDim, Math.round(maxDim * 0.75));
@@ -380,7 +481,7 @@ function normalizeRenderOptions(filePath, opts = {}) {
     width = clampInt(maxDim * aspect, 280, maxDim, Math.round(maxDim * 0.75));
   }
   const samples = quality === 'editorial' ? 64 : 24;
-  const cam = opts.camera && typeof opts.camera === 'object' ? opts.camera : {};
+  const cam: CameraOptions = opts.camera && typeof opts.camera === 'object' ? opts.camera : {};
   const azimuthDeg = Number.isFinite(Number(cam.azimuthDeg)) ? Math.round(Number(cam.azimuthDeg) * 10) / 10 : 34;
   const elevationDeg = Number.isFinite(Number(cam.elevationDeg))
     ? Math.max(-80, Math.min(85, Math.round(Number(cam.elevationDeg) * 10) / 10))
@@ -388,7 +489,7 @@ function normalizeRenderOptions(filePath, opts = {}) {
   const zoom = Number.isFinite(Number(cam.zoom)) ? Math.max(0.35, Math.min(4.0, Number(cam.zoom))) : 1.0;
   const margin = Math.max(0.45, Math.min(2.6, Math.round((1.18 / zoom) * 100) / 100));
   const lens = Number.isFinite(Number(cam.lens)) ? Math.max(24, Math.min(200, Number(cam.lens))) : 110;
-  const vec3 = (arr) => (Array.isArray(arr) && arr.length === 3 && arr.every((v) => Number.isFinite(Number(v)))
+  const vec3 = (arr: unknown): number[] | null => (Array.isArray(arr) && arr.length === 3 && arr.every((v) => Number.isFinite(Number(v)))
     ? arr.map((v) => Math.round(Number(v) * 10000) / 10000)
     : null);
   const relEye = vec3(cam.relEye);
@@ -397,17 +498,17 @@ function normalizeRenderOptions(filePath, opts = {}) {
   const fovDeg = Number.isFinite(Number(cam.fovDeg))
     ? Math.max(5, Math.min(120, Math.round(Number(cam.fovDeg) * 100) / 100))
     : null;
-  const projection = cam.projection === 'isometric' ? 'isometric' : 'perspective';
+  const projection: 'isometric' | 'perspective' = cam.projection === 'isometric' ? 'isometric' : 'perspective';
   const orthoScale = Number.isFinite(Number(cam.orthoScale)) && Number(cam.orthoScale) > 0
     ? Math.max(0.05, Math.min(100, Math.round(Number(cam.orthoScale) * 10000) / 10000))
     : null;
-  const viewportCam = relEye && relTarget && fovDeg
+  const viewportCam: ViewportCamera | null = relEye && relTarget && fovDeg
     ? { relEye, relTarget, up: up || [0, 0, 1], fovDeg, projection, ...(orthoScale ? { orthoScale } : {}) }
     : null;
   return { ext, isBlend, style, quality, width, height, samples, azimuthDeg, elevationDeg, zoom, margin, lens, viewportCam };
 }
 
-function buildRenderScript() {
+function buildRenderScript(): string {
   return `
 import json, math, os, sys, time
 from pathlib import Path
@@ -568,7 +669,7 @@ print("CLANKER_BLENDER_META:" + json.dumps({
 }
 
 /** Renders a photorealistic Cycles studio preview of a 3D file (`.blend`, `.glb`, `.stl`, `.obj`, `.ply`, `.fbx`, `.usd`). */
-async function renderBlenderPreview(filePath, opts = {}) {
+async function renderBlenderPreview(filePath: string, opts: RenderOptions = {}): Promise<RenderBlenderPreviewResult> {
   const resolved = path.resolve(filePath);
   const ext = path.extname(resolved).toLowerCase();
   if (!BLENDER_RENDER_EXTS.has(ext)) {
@@ -593,12 +694,13 @@ async function renderBlenderPreview(filePath, opts = {}) {
       return {
         pngPath: outPng,
         uri: `data:image/png;base64,${bytes.toString('base64')}`,
-        meta: { ...JSON.parse(metaText), cached: true },
+        meta: { ...(JSON.parse(metaText) as RenderMeta), cached: true },
       };
     }
   } catch { /* cache miss */ }
 
-  if (pendingRender.has(key) && !opts.signal) return pendingRender.get(key);
+  const existingRender = !opts.signal ? pendingRender.get(key) : undefined;
+  if (existingRender) return existingRender;
 
   const tmpPng = `${outPng}.${process.pid}.${Date.now()}.tmp.png`;
   const scriptPath = await ensureDriverScript('render_preview_driver', buildRenderScript());
@@ -623,14 +725,14 @@ async function renderBlenderPreview(filePath, opts = {}) {
     ? ['--background', '--disable-autoexec', resolved, '--python', scriptPath, '--', JSON.stringify(cfg)]
     : ['--background', '--disable-autoexec', '--python', scriptPath, '--', JSON.stringify(cfg)];
 
-  const job = (async () => {
+  const job: Promise<RenderBlenderPreviewResult> = (async () => {
     try {
       const { stdout } = await runBlender(args, { timeoutMs: norm.quality === 'editorial' ? 180000 : 90000, signal: opts.signal || null });
       const pngStat = await fsp.stat(tmpPng).catch(() => null);
       if (!pngStat?.size || pngStat.size < 128) throw new Error('Blender finished without writing a preview image.');
       await fsp.rename(tmpPng, outPng);
       const match = /CLANKER_BLENDER_META:(\{[^\n]+\})/.exec(stdout);
-      const meta = match ? JSON.parse(match[1]) : {
+      const meta: RenderMeta = match ? (JSON.parse(match[1]) as RenderMeta) : {
         width: norm.width, height: norm.height, samples: norm.samples, style: norm.style, engine: 'CYCLES',
       };
       await fsp.writeFile(outMeta, JSON.stringify(meta), 'utf8').catch(() => {});

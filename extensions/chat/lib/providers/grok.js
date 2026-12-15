@@ -141,7 +141,7 @@ function formatDiffFromBlocks(content, rawOutput, editDiff) {
 }
 
 function extractToolOutput(content, rawOutput) {
-  const { extractInlineImages } = require('../stream-engine.js');
+  const { extractInlineImages } = require('../stream-engine.ts');
   const blocks = Array.isArray(content) ? content : [];
   const innerBlocks = blocks.map((block) => (block?.type === 'content' && block.content && typeof block.content === 'object' ? block.content : block)).filter(Boolean);
   const images = extractInlineImages(innerBlocks);
@@ -169,7 +169,7 @@ function extractToolOutput(content, rawOutput) {
 }
 
 function normalizeToolCall(raw) {
-  const { toolTarget, editDiff, stepsLabel, stepsChecklist } = require('../stream-engine.js');
+  const { toolTarget, editDiff, stepsLabel, stepsChecklist } = require('../stream-engine.ts');
   const input = raw.rawInput && typeof raw.rawInput === 'object' ? raw.rawInput : {};
   const rawName = text(raw.toolName) || text(raw.title) || 'tool';
   const key = rawName.toLowerCase();
@@ -246,7 +246,7 @@ function normalizeEvent(raw) {
         return output ? { type: 'tool_progress', toolId, output: output.slice(-16000), agent: 'grok' } : null;
       }
       if (status === 'completed' || status === 'failed' || status === 'cancelled' || status === 'error') {
-        const { editDiff } = require('../stream-engine.js');
+        const { editDiff } = require('../stream-engine.ts');
         const { output, images } = extractToolOutput(raw.content, raw.rawOutput);
         const diff = formatDiffFromBlocks(raw.content, raw.rawOutput, editDiff);
         const file = firstFile(null, raw.locations)
@@ -268,7 +268,7 @@ function normalizeEvent(raw) {
       return null;
     }
     case 'plan': {
-      const { stepsLabel, stepsChecklist } = require('../stream-engine.js');
+      const { stepsLabel, stepsChecklist } = require('../stream-engine.ts');
       const entries = Array.isArray(raw.entries) ? raw.entries : [];
       const checklist = stepsChecklist(entries);
       if (!checklist) return null;

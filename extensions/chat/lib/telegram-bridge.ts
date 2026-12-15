@@ -1,36 +1,151 @@
 'use strict';
 
-const http = require('node:http');
-const https = require('node:https');
-const crypto = require('node:crypto');
-const { setTimeout: delay } = require('node:timers/promises');
-const clip = (text, limit = 3500) => String(text).slice(0, limit).replace(/[\uD800-\uDBFF]$/, '');
-const escapeHtml = (text) => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-const htmlToPlain = (html) => String(html).replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
+const http = require('node:http') as typeof import('node:http');
+const https = require('node:https') as typeof import('node:https');
+const crypto = require('node:crypto') as typeof import('node:crypto');
+const { setTimeout: delay } = require('node:timers/promises') as typeof import('node:timers/promises');
+
+interface TelegramError extends Error {
+  retryAfter?: number;
+}
+
+interface DockKeyboardOptions {
+  chatTitle?: string | null;
+  isNewChat?: boolean;
+  model?: string;
+}
+
+interface ReplyKeyboardMarkup {
+  keyboard: Array<Array<{ text: string }>>;
+  resize_keyboard: boolean;
+  is_persistent: boolean;
+}
+
+interface TelegramSendOptions {
+  message_thread_id?: number;
+  reply_markup?: unknown;
+  parse_mode?: string;
+  show_alert?: boolean;
+  name?: string;
+  icon_color?: number;
+  icon_custom_emoji_id?: string;
+}
+
+interface TelegramChat {
+  id: number | string;
+  type?: string;
+  is_forum?: boolean;
+}
+
+interface TelegramUser {
+  id: number | string;
+  is_bot?: boolean;
+}
+
+interface TelegramMessage {
+  message_id: number;
+  chat?: TelegramChat;
+  from?: TelegramUser;
+  text?: string;
+  message_thread_id?: number;
+  reply_to_message?: {
+    message_id: number;
+    forum_topic_created?: { name?: string };
+  };
+}
+
+interface TelegramCallbackQuery {
+  id: string;
+  from?: TelegramUser;
+  message?: TelegramMessage;
+  data?: string;
+}
+
+interface TelegramUpdate {
+  update_id: number;
+  message?: TelegramMessage;
+  callback_query?: TelegramCallbackQuery;
+}
+
+interface CallbackContext {
+  answer: (text?: string, opts?: TelegramSendOptions) => Promise<boolean>;
+  edit: (text: string, opts?: TelegramSendOptions) => Promise<boolean>;
+  reply: (text: string, opts?: TelegramSendOptions) => Promise<boolean>;
+  message: TelegramMessage;
+}
+
+type ReplyFn = (text: string, opts?: TelegramSendOptions) => Promise<boolean>;
+type CommandHandler = (args: string[], reply: ReplyFn, raw: string) => unknown;
+type CallbackHandler = (callback: TelegramCallbackQuery, data: string, ctx: CallbackContext) => unknown;
+type RawMessageHandler = (text: string, message: TelegramMessage, reply: ReplyFn) => unknown;
+type ApprovalHandler = (taskId: string, approved: boolean) => unknown;
+
+interface QuestionOption {
+  label: string;
+  description?: string;
+}
+
+interface QuestionItem {
+  id?: string;
+  question?: string;
+  options?: QuestionOption[];
+  multiSelect?: boolean;
+}
+
+interface QuestionEvent {
+  questions?: QuestionItem[];
+}
+
+interface PendingAction {
+  respond: (approved: boolean) => unknown;
+  isPending: () => boolean;
+  created: number;
+}
+
+interface PendingQuestion {
+  respond: (answer: string) => unknown;
+  isPending: () => boolean;
+  created: number;
+}
+
+interface TelegramBridgeOptions {
+  botToken?: string;
+  chatId?: string | number;
+  ownerId?: string | number;
+  webhookPort?: number;
+  webhookPublicUrl?: string;
+  apiBaseUrl?: string;
+}
+
+const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const clip = (text: unknown, limit = 3500): string => String(text).slice(0, limit).replace(/[\uD800-\uDBFF]$/, '');
+const escapeHtml = (text: unknown): string => String(text).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const htmlToPlain = (html: unknown): string => String(html).replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&');
 
 /** An agent's Markdown reply -> the small HTML subset Telegram renders (b, i, code, pre, a). */
-function markdownToTelegramHtml(markdown) {
-  const stash = [];
-  const keep = (html) => `\u0000${stash.push(html) - 1}\u0000`;
+function markdownToTelegramHtml(markdown: unknown): string {
+  const stash: string[] = [];
+  const keep = (html: string): string => `\u0000${stash.push(html) - 1}\u0000`;
   return escapeHtml(String(markdown)
-    .replace(/```[^\n]*\n?([\s\S]*?)```/g, (_, code) => keep(`<pre>${escapeHtml(code.replace(/\n$/, ''))}</pre>`))
-    .replace(/`([^`\n]+)`/g, (_, code) => keep(`<code>${escapeHtml(code)}</code>`)))
+    .replace(/```[^\n]*\n?([\s\S]*?)```/g, (_, code: string) => keep(`<pre>${escapeHtml(code.replace(/\n$/, ''))}</pre>`))
+    .replace(/`([^`\n]+)`/g, (_, code: string) => keep(`<code>${escapeHtml(code)}</code>`)))
     .replace(/^#{1,6}\s+(.+)$/gm, '<b>$1</b>')
     .replace(/^(\s*)[-*]\s+/gm, '$1• ')
     .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
     .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w)/g, '$1<i>$2</i>')
     .replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2">$1</a>')
-    .replace(/\u0000(\d+)\u0000/g, (_, i) => stash[i]);
+    .replace(/\u0000(\d+)\u0000/g, (_, i: string) => stash[Number(i)]);
 }
 
-function makeDockKeyboard({ chatTitle = null, isNewChat = false, model = 'codex' } = {}) {
-  const modelIcons = {
+function makeDockKeyboard({ chatTitle = null, isNewChat = false, model = 'codex' }: DockKeyboardOptions = {}): ReplyKeyboardMarkup {
+  const modelIcons: Record<string, string> = {
     codex: '🤖 Codex ▾',
     claude: '🧠 Claude ▾',
     gemini: '⚡ Gemini ▾',
     opus: '🎭 Opus ▾'
   };
-  const modelText = modelIcons[model?.toLowerCase()] || `🤖 ${String(model || 'CODEX').toUpperCase()} ▾`;
+  const modelKey = model?.toLowerCase() ?? '';
+  const modelText = modelIcons[modelKey] || `🤖 ${String(model || 'CODEX').toUpperCase()} ▾`;
 
   let chatText = '➕ New Chat';
   if (!isNewChat && chatTitle) {
@@ -54,9 +169,9 @@ function makeDockKeyboard({ chatTitle = null, isNewChat = false, model = 'codex'
   };
 }
 
-const DOCK_KEYBOARD = makeDockKeyboard({ chatTitle: null, isNewChat: true, model: 'codex' });
+const DOCK_KEYBOARD: ReplyKeyboardMarkup = makeDockKeyboard({ chatTitle: null, isNewChat: true, model: 'codex' });
 
-const COMMANDS = [
+const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ['cockpit', 'Live workstation cockpit & quotas'],
   ['status', 'Running chats and quotas'],
   ['active', 'Inspect active task / agent'],
@@ -244,7 +359,37 @@ const MINI_APP_HTML = `<!DOCTYPE html>
 </html>`;
 
 class TelegramBridge {
-  constructor({ botToken, chatId, ownerId, webhookPort = 57321, webhookPublicUrl = '', apiBaseUrl = 'https://api.telegram.org' } = {}) {
+  botToken: string;
+  chatId: string;
+  ownerId: string;
+  onChatIdChange: ((chatId: string) => unknown) | null;
+  isForum: boolean;
+  webhookPort: number;
+  webhookPublicUrl: string;
+  webhookRetryDelayMs: number;
+  apiBaseUrl: string;
+  commands: Map<string, CommandHandler>;
+  callbackHandlers: Map<string, CallbackHandler>;
+  rawHandler: RawMessageHandler | null;
+  approvalHandler: ApprovalHandler | null;
+  server: import('node:http').Server | null;
+  running: boolean;
+  offset: number;
+  pollTimer: ReturnType<typeof setTimeout> | null;
+  requests: Set<import('node:http').ClientRequest>;
+  actions: Map<string, PendingAction>;
+  questionMessages: Map<number, PendingQuestion>;
+  pastQuestionIds: Set<number>;
+  webhookSecret: string;
+  lastError: string;
+  generation: number;
+  webhookUpdates: Set<number>;
+  webhookChain: Promise<unknown>;
+  bot: unknown;
+  chatInfo: TelegramChat | null = null;
+  lastMessageId: number | null = null;
+
+  constructor({ botToken, chatId, ownerId, webhookPort = 57321, webhookPublicUrl = '', apiBaseUrl = 'https://api.telegram.org' }: TelegramBridgeOptions = {}) {
     this.botToken = String(botToken || '');
     this.chatId = String(chatId || '');
     this.ownerId = String(ownerId || (this.chatId && !this.chatId.startsWith('-') ? this.chatId : ''));
@@ -275,20 +420,20 @@ class TelegramBridge {
     this.onCommand('help', (_args, reply) => reply(HELP, { reply_markup: DOCK_KEYBOARD }));
   }
 
-  isConfigured() { return Boolean(this.botToken && this.chatId); }
-  setWebhookPublicUrl(url) { this.webhookPublicUrl = String(url || ''); }
-  onCommand(command, handler) { this.commands.set(String(command).replace(/^\//, '').toLowerCase(), handler); }
-  onCallback(prefix, handler) { this.callbackHandlers.set(String(prefix), handler); }
-  onRawMessage(handler) { this.rawHandler = handler; }
-  onApproval(handler) { this.approvalHandler = handler; }
+  isConfigured(): boolean { return Boolean(this.botToken && this.chatId); }
+  setWebhookPublicUrl(url: string): void { this.webhookPublicUrl = String(url || ''); }
+  onCommand(command: string, handler: CommandHandler): void { this.commands.set(String(command).replace(/^\//, '').toLowerCase(), handler); }
+  onCallback(prefix: string, handler: CallbackHandler): void { this.callbackHandlers.set(String(prefix), handler); }
+  onRawMessage(handler: RawMessageHandler): void { this.rawHandler = handler; }
+  onApproval(handler: ApprovalHandler): void { this.approvalHandler = handler; }
 
-  async start() {
+  async start(): Promise<void> {
     if (!this.isConfigured() || this.running) return;
     const generation = ++this.generation;
     try {
       this.bot = await this.api('getMe', {});
       try {
-        const chatInfo = await this.api('getChat', { chat_id: this.chatId });
+        const chatInfo = (await this.api('getChat', { chat_id: this.chatId })) as TelegramChat | null;
         this.chatInfo = chatInfo;
         if (chatInfo?.is_forum || chatInfo?.type === 'supergroup') this.isForum = true;
       } catch {}
@@ -296,7 +441,7 @@ class TelegramBridge {
         await this.startWebhookServer();
         await this.api('deleteWebhook', { drop_pending_updates: true }).catch(() => {});
         let registered = false;
-        let lastErr = null;
+        let lastErr: unknown = null;
         for (let attempt = 0; attempt < 10; attempt++) {
           if (generation !== this.generation) return;
           try {
@@ -310,7 +455,7 @@ class TelegramBridge {
             break;
           } catch (err) {
             lastErr = err;
-            if (/Failed to resolve host|bad webhook|getaddrinfo/i.test(err?.message || '') && attempt < 9) {
+            if (/Failed to resolve host|bad webhook|getaddrinfo/i.test(errorMessage(err)) && attempt < 9) {
               await delay(this.webhookRetryDelayMs, null, { ref: false });
               continue;
             }
@@ -329,7 +474,7 @@ class TelegramBridge {
     } catch (error) { await this.stop(); throw error; }
   }
 
-  async stop() {
+  async stop(): Promise<void> {
     this.running = false;
     this.generation += 1;
     if (this.pollTimer) clearTimeout(this.pollTimer);
@@ -338,14 +483,17 @@ class TelegramBridge {
     this.actions.clear();
     this.questionMessages.clear();
     this.pastQuestionIds.clear();
-    if (this.server) await new Promise((resolve) => { this.server.close(resolve); this.server.closeAllConnections?.(); });
+    if (this.server) {
+      const server = this.server;
+      await new Promise<void>((resolve) => { server.close(() => resolve()); server.closeAllConnections?.(); });
+    }
     this.server = null;
   }
 
-  async waitForPairing(code, { signal, timeoutMs = 180000 } = {}) {
+  async waitForPairing(code: string, { signal, timeoutMs = 180000 }: { signal?: AbortSignal; timeoutMs?: number } = {}): Promise<TelegramMessage> {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline && !signal?.aborted) {
-      const updates = await this.api('getUpdates', { offset: this.offset, timeout: 10, allowed_updates: ['message'] }, { signal });
+      const updates = (await this.api('getUpdates', { offset: this.offset, timeout: 10, allowed_updates: ['message'] }, { signal })) as TelegramUpdate[] | undefined;
       for (const update of updates || []) {
         this.offset = Math.max(this.offset, update.update_id + 1);
         const m = update.message;
@@ -355,7 +503,7 @@ class TelegramBridge {
     throw new Error(signal?.aborted ? 'Pairing cancelled.' : 'Pairing timed out. Open the pairing link again and tap Start.');
   }
 
-  async sendMessage(text, options = {}) {
+  async sendMessage(text: unknown, options: TelegramSendOptions = {}): Promise<boolean> {
     if (!this.isConfigured()) return false;
     const content = String(text || ' ');
     const generation = this.generation;
@@ -364,7 +512,7 @@ class TelegramBridge {
         const part = clip(content.slice(i));
         if (!part) throw new Error('The reply contains invalid Unicode.');
         const isLast = i + part.length >= content.length;
-        const payload = {
+        const payload: Record<string, unknown> = {
           chat_id: this.chatId,
           text: part,
           ...(options.message_thread_id ? { message_thread_id: options.message_thread_id } : {}),
@@ -372,29 +520,30 @@ class TelegramBridge {
           ...(options.parse_mode ? { parse_mode: options.parse_mode } : {}),
         };
         try {
-          const res = await this.api('sendMessage', payload).catch((error) => {
+          const res = (await this.api('sendMessage', payload).catch((error: unknown) => {
             // A chunk split mid-tag (or markup Telegram rejects) still arrives, as readable plain text.
-            if (!payload.parse_mode || !/can't parse entities/i.test(error.message)) throw error;
+            if (!payload.parse_mode || !/can't parse entities/i.test(errorMessage(error))) throw error;
             delete payload.parse_mode;
             payload.text = htmlToPlain(part);
             return this.api('sendMessage', payload);
-          });
+          })) as { message_id?: number } | undefined;
           if (res?.message_id) this.lastMessageId = res.message_id;
         } catch (error) {
-          if (!(error.retryAfter > 0 && error.retryAfter <= 30)) throw error;
-          await delay(error.retryAfter * 1000, null, { ref: false });
+          const retryAfter = (error as TelegramError)?.retryAfter ?? 0;
+          if (!(retryAfter > 0 && retryAfter <= 30)) throw error;
+          await delay(retryAfter * 1000, null, { ref: false });
           if (generation !== this.generation) return false;
-          const res = await this.api('sendMessage', payload);
+          const res = (await this.api('sendMessage', payload)) as { message_id?: number } | undefined;
           if (res?.message_id) this.lastMessageId = res.message_id;
         }
         i += part.length;
         if (generation !== this.generation) return false;
       }
       return true;
-    } catch (error) { this.lastError = error.message; return false; }
+    } catch (error) { this.lastError = errorMessage(error); return false; }
   }
 
-  async editMessage(messageId, text, options = {}) {
+  async editMessage(messageId: number | null | undefined, text: unknown, options: TelegramSendOptions = {}): Promise<boolean> {
     if (!this.isConfigured() || !messageId) return false;
     try {
       const payload = {
@@ -407,12 +556,12 @@ class TelegramBridge {
       await this.api('editMessageText', payload);
       return true;
     } catch (error) {
-      this.lastError = error.message;
+      this.lastError = errorMessage(error);
       return false;
     }
   }
 
-  async answerCallback(callbackId, text = '', options = {}) {
+  async answerCallback(callbackId: string, text = '', options: TelegramSendOptions = {}): Promise<boolean> {
     if (!callbackId) return false;
     try {
       await this.api('answerCallbackQuery', {
@@ -424,7 +573,7 @@ class TelegramBridge {
     } catch { return false; }
   }
 
-  async createForumTopic(name, options = {}) {
+  async createForumTopic(name: string, options: TelegramSendOptions = {}): Promise<{ message_thread_id?: number } | null> {
     if (!this.isConfigured()) return null;
     try {
       const payload = {
@@ -433,14 +582,14 @@ class TelegramBridge {
         ...(options.icon_color ? { icon_color: options.icon_color } : {}),
         ...(options.icon_custom_emoji_id ? { icon_custom_emoji_id: options.icon_custom_emoji_id } : {})
       };
-      return await this.api('createForumTopic', payload);
+      return (await this.api('createForumTopic', payload)) as { message_thread_id?: number } | null;
     } catch (error) {
-      this.lastError = error.message;
+      this.lastError = errorMessage(error);
       return null;
     }
   }
 
-  async editForumTopic(threadId, options = {}) {
+  async editForumTopic(threadId: number, options: TelegramSendOptions = {}): Promise<boolean> {
     if (!this.isConfigured() || !threadId) return false;
     try {
       const payload = {
@@ -456,7 +605,7 @@ class TelegramBridge {
     }
   }
 
-  async closeForumTopic(threadId) {
+  async closeForumTopic(threadId: number): Promise<boolean> {
     if (!this.isConfigured() || !threadId) return false;
     try {
       await this.api('closeForumTopic', { chat_id: this.chatId, message_thread_id: threadId });
@@ -466,7 +615,7 @@ class TelegramBridge {
     }
   }
 
-  async reopenForumTopic(threadId) {
+  async reopenForumTopic(threadId: number): Promise<boolean> {
     if (!this.isConfigured() || !threadId) return false;
     try {
       await this.api('reopenForumTopic', { chat_id: this.chatId, message_thread_id: threadId });
@@ -476,7 +625,7 @@ class TelegramBridge {
     }
   }
 
-  async deleteForumTopic(threadId) {
+  async deleteForumTopic(threadId: number): Promise<boolean> {
     if (!this.isConfigured() || !threadId) return false;
     try {
       await this.api('deleteForumTopic', { chat_id: this.chatId, message_thread_id: threadId });
@@ -487,9 +636,15 @@ class TelegramBridge {
   }
 
   // Arbitrary agent output can contain incomplete Markdown; send it losslessly as plain text.
-  async sendMarkdown(text, options = {}) { return this.sendMessage(text, options); }
+  async sendMarkdown(text: unknown, options: TelegramSendOptions = {}): Promise<boolean> { return this.sendMessage(text, options); }
 
-  async sendApprovalRequest(description, taskId, respond = this.approvalHandler, isPending = () => true, options = {}) {
+  async sendApprovalRequest(
+    description: unknown,
+    taskId: string,
+    respond: ApprovalHandler | null = this.approvalHandler,
+    isPending: () => boolean = () => true,
+    options: TelegramSendOptions = {},
+  ): Promise<boolean> {
     this.pruneActions();
     const id = crypto.randomBytes(12).toString('hex');
     this.actions.set(id, { respond: (approved) => respond?.(taskId, approved), isPending, created: Date.now() });
@@ -503,13 +658,19 @@ class TelegramBridge {
       };
       await this.api('sendMessage', payload);
       return true;
-    } catch (error) { this.actions.delete(id); this.lastError = error.message; return false; }
+    } catch (error) { this.actions.delete(id); this.lastError = errorMessage(error); return false; }
   }
 
-  async sendQuestionRequest(event, respond, isPending = () => true, title = '', options = {}) {
+  async sendQuestionRequest(
+    event: QuestionEvent,
+    respond: (answers: Record<string, string | string[]>) => unknown,
+    isPending: () => boolean = () => true,
+    title = '',
+    options: TelegramSendOptions = {},
+  ): Promise<boolean> {
     const questions = event.questions || [];
     if (!questions.length) return this.sendMessage(`${title}\nThis request needs input in the editor.`, options);
-    const answers = {};
+    const answers: Record<string, string | string[]> = {};
     for (const [index, question] of questions.entries()) {
       if (!isPending()) break;
       const optLines = (question.options || []).map((o) => `${o.label}${o.description ? `: ${o.description}` : ''}`).join('\n');
@@ -521,41 +682,51 @@ class TelegramBridge {
           reply_markup: { force_reply: true, selective: true },
           ...(options.message_thread_id ? { message_thread_id: options.message_thread_id } : {})
         };
-        const message = await this.api('sendMessage', payload);
+        const message = (await this.api('sendMessage', payload)) as { message_id: number };
         this.pastQuestionIds.add(message.message_id);
         this.questionMessages.set(message.message_id, {
           created: Date.now(), isPending,
-          respond: (answer) => {
-            answers[question.question || question.id] = question.multiSelect ? answer.split(',').map((v) => v.trim()).filter(Boolean) : answer;
+          respond: (answer: string) => {
+            const key = question.question || question.id || String(index);
+            answers[key] = question.multiSelect ? answer.split(',').map((v) => v.trim()).filter(Boolean) : answer;
             return Object.keys(answers).length === questions.length ? respond(answers) : 'Answer saved. Please answer the other question messages too.';
           },
         });
-      } catch (error) { this.lastError = error.message; return false; }
+      } catch (error) { this.lastError = errorMessage(error); return false; }
     }
     this.pruneActions();
     return true;
   }
 
-  pruneActions() {
-    for (const map of [this.actions, this.questionMessages]) {
+  pruneActions(): void {
+    const pruneMap = <K>(map: Map<K, { created: number; isPending: () => boolean }>): void => {
       for (const [key, value] of map) if (Date.now() - value.created > 86400000 || !value.isPending()) map.delete(key);
-      while (map.size > 200) map.delete(map.keys().next().value);
-    }
+      while (map.size > 200) {
+        const first = map.keys().next();
+        if (first.done) break;
+        map.delete(first.value);
+      }
+    };
+    pruneMap(this.actions);
+    pruneMap(this.questionMessages);
     while (this.pastQuestionIds && this.pastQuestionIds.size > 500) {
-      this.pastQuestionIds.delete(this.pastQuestionIds.values().next().value);
+      const first = this.pastQuestionIds.values().next();
+      if (first.done) break;
+      this.pastQuestionIds.delete(first.value);
     }
   }
 
-  async startWebhookServer() {
+  async startWebhookServer(): Promise<void> {
     if (this.server) return;
-    this.server = http.createServer((request, response) => this.handleWebhook(request, response));
-    await new Promise((resolve, reject) => {
-      this.server.once('error', reject);
-      this.server.listen(this.webhookPort, '127.0.0.1', () => { this.server.off('error', reject); resolve(); });
+    const server = http.createServer((request, response) => this.handleWebhook(request, response));
+    this.server = server;
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(this.webhookPort, '127.0.0.1', () => { server.off('error', reject); resolve(); });
     });
   }
 
-  handleWebhook(request, response) {
+  handleWebhook(request: import('node:http').IncomingMessage, response: import('node:http').ServerResponse): void {
     if (request.method === 'GET' && (request.url === '/app' || request.url === '/app/')) {
       response.writeHead(200, {
         'content-type': 'text/html; charset=utf-8',
@@ -577,24 +748,27 @@ class TelegramBridge {
     if (!this.running) { response.writeHead(503).end(); return; }
     let body = '';
     request.setEncoding('utf8');
-    request.on('data', (chunk) => { body += chunk; if (body.length > 1024 * 1024) request.destroy(); });
+    request.on('data', (chunk: string) => { body += chunk; if (body.length > 1024 * 1024) request.destroy(); });
     request.on('end', () => {
-      let update;
-      try { update = JSON.parse(body); } catch { response.writeHead(400).end(); return; }
+      let update: TelegramUpdate;
+      try { update = JSON.parse(body) as TelegramUpdate; } catch { response.writeHead(400).end(); return; }
       response.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
       if (!Number.isSafeInteger(update.update_id) || this.webhookUpdates.has(update.update_id)) return;
       this.webhookUpdates.add(update.update_id);
-      if (this.webhookUpdates.size > 1000) this.webhookUpdates.delete(this.webhookUpdates.values().next().value);
+      if (this.webhookUpdates.size > 1000) {
+        const first = this.webhookUpdates.values().next();
+        if (!first.done) this.webhookUpdates.delete(first.value);
+      }
       const generation = this.generation;
-      this.webhookChain = this.webhookChain.then(() => this.running && generation === this.generation && this.handleUpdate(update)).catch((error) => { this.lastError = error.message; });
+      this.webhookChain = this.webhookChain.then(() => { if (this.running && generation === this.generation) return this.handleUpdate(update); }).catch((error: unknown) => { this.lastError = errorMessage(error); });
     });
   }
 
-  async poll(generation = this.generation) {
+  async poll(generation: number = this.generation): Promise<void> {
     if (!this.running || this.webhookPublicUrl || generation !== this.generation) return;
-    let delay = 1000;
+    let pollDelay = 1000;
     try {
-      const result = await this.api('getUpdates', { offset: this.offset, timeout: 25, allowed_updates: ['message', 'callback_query'] });
+      const result = (await this.api('getUpdates', { offset: this.offset, timeout: 25, allowed_updates: ['message', 'callback_query'] })) as TelegramUpdate[] | undefined;
       if (!this.running || generation !== this.generation) return;
       this.lastError = '';
       for (const update of result || []) {
@@ -602,11 +776,14 @@ class TelegramBridge {
         this.offset = Math.max(this.offset, Number(update.update_id || 0) + 1);
         await this.handleUpdate(update);
       }
-    } catch (error) { this.lastError = error.message; delay = Math.max(5000, (error.retryAfter || 0) * 1000); }
-    if (this.running && !this.webhookPublicUrl && generation === this.generation) this.pollTimer = setTimeout(() => void this.poll(generation), delay);
+    } catch (error) {
+      this.lastError = errorMessage(error);
+      pollDelay = Math.max(5000, ((error as TelegramError)?.retryAfter || 0) * 1000);
+    }
+    if (this.running && !this.webhookPublicUrl && generation === this.generation) this.pollTimer = setTimeout(() => void this.poll(generation), pollDelay);
   }
 
-  async handleUpdate(update) {
+  async handleUpdate(update: TelegramUpdate | null | undefined): Promise<void> {
     const callback = update?.callback_query;
     const message = callback?.message || update?.message;
     const sender = callback?.from || message?.from;
@@ -643,7 +820,7 @@ class TelegramBridge {
         }
         try {
           void this.api('getChat', { chat_id: this.chatId }).then((chatInfo) => {
-            if (chatInfo?.is_forum) this.isForum = true;
+            if ((chatInfo as TelegramChat | null)?.is_forum) this.isForum = true;
           }).catch(() => {});
         } catch {}
       } else {
@@ -681,7 +858,7 @@ class TelegramBridge {
               reply: (text, opts) => this.sendMarkdown(text, { ...(threadId ? { message_thread_id: threadId } : {}), ...opts }),
               message,
             });
-          } catch (err) {
+          } catch {
             await this.answerCallback(callback.id, 'Action failed.');
           }
           break;
@@ -693,7 +870,7 @@ class TelegramBridge {
       return;
     }
     const threadId = message?.message_thread_id || null;
-    const sendReply = (text, opts = {}) => this.sendMarkdown(text, { ...(threadId ? { message_thread_id: threadId } : {}), ...opts });
+    const sendReply: ReplyFn = (text, opts = {}) => this.sendMarkdown(text, { ...(threadId ? { message_thread_id: threadId } : {}), ...opts });
     const text = String(message.text || '').trim();
     if (message.reply_to_message && !text.startsWith('/')) {
       const id = message.reply_to_message.message_id;
@@ -713,7 +890,7 @@ class TelegramBridge {
     const handler = match && this.commands.get(match[1].toLowerCase());
     if (handler) {
       try { await handler((match[2] || '').trim().split(/\s+/).filter(Boolean), sendReply, match[2] || ''); }
-      catch (error) { await sendReply(`Could not complete that command: ${this.safeError(error.message)}`); }
+      catch (error) { await sendReply(`Could not complete that command: ${this.safeError(errorMessage(error))}`); }
       return;
     }
 
@@ -723,7 +900,7 @@ class TelegramBridge {
         await this.rawHandler(text, message, sendReply);
         return;
       } catch (error) {
-        await sendReply(`Could not complete that message: ${this.safeError(error.message)}`);
+        await sendReply(`Could not complete that message: ${this.safeError(errorMessage(error))}`);
         return;
       }
     }
@@ -731,9 +908,9 @@ class TelegramBridge {
     await sendReply('Use /help for commands. To send work: /prompt codex <your message>');
   }
 
-  safeError(message) { return String(message || 'Telegram request failed.').split(this.botToken || '\0').join('[token]').slice(0, 300); }
+  safeError(message: unknown): string { return String(message || 'Telegram request failed.').split(this.botToken || '\0').join('[token]').slice(0, 300); }
 
-  api(method, payload = {}, { signal } = {}) {
+  api(method: string, payload: Record<string, unknown> = {}, { signal }: { signal?: AbortSignal } = {}): Promise<unknown> {
     if (!this.botToken) return Promise.reject(new Error('Telegram bot token is missing.'));
     const endpoint = new URL(`${this.apiBaseUrl}/bot${this.botToken}/${method}`);
     const body = JSON.stringify(payload);
@@ -742,14 +919,15 @@ class TelegramBridge {
       const request = transport.request(endpoint, { method: 'POST', signal, headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } }, (response) => {
         let text = '';
         response.setEncoding('utf8');
-        response.on('data', (chunk) => { text += chunk; if (text.length > 4 * 1024 * 1024) request.destroy(new Error('Telegram response is too large.')); });
-        response.on('error', (error) => reject(new Error(this.safeError(error.message))));
+        response.on('data', (chunk: string) => { text += chunk; if (text.length > 4 * 1024 * 1024) request.destroy(new Error('Telegram response is too large.')); });
+        response.on('error', (error: Error) => reject(new Error(this.safeError(error.message))));
         response.on('end', () => {
           try {
-            const parsed = JSON.parse(text || '{}');
-            if (response.statusCode >= 200 && response.statusCode < 300 && parsed.ok === true) resolve(parsed.result);
+            const parsed = JSON.parse(text || '{}') as { ok?: boolean; result?: unknown; description?: string; parameters?: { retry_after?: number } };
+            const statusCode = response.statusCode ?? 0;
+            if (statusCode >= 200 && statusCode < 300 && parsed.ok === true) resolve(parsed.result);
             else {
-              const error = new Error(this.safeError(parsed.description || `Telegram HTTP ${response.statusCode}`));
+              const error: TelegramError = new Error(this.safeError(parsed.description || `Telegram HTTP ${response.statusCode}`));
               error.retryAfter = parsed.parameters?.retry_after;
               reject(error);
             }
@@ -759,7 +937,7 @@ class TelegramBridge {
       this.requests.add(request);
       request.once('close', () => this.requests.delete(request));
       request.setTimeout(35000, () => request.destroy(new Error('Telegram timed out. Check your internet connection.')));
-      request.once('error', (error) => reject(new Error(this.safeError(error.message))));
+      request.once('error', (error: Error) => reject(new Error(this.safeError(error.message))));
       request.write(body);
       request.end();
     });

@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { decodeThought, readThoughts } = require('../lib/agy-question');
 require('./model-fixture').seedModels();
-const { StreamEngine, normalizeEvent } = require('../lib/stream-engine');
+const { StreamEngine, normalizeEvent } = require('../lib/stream-engine.ts');
 
 const varint = (value) => {
   const bytes = [];

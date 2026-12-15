@@ -68,7 +68,7 @@ test('Linux: images reach the clipboard through wl-copy on Wayland and xclip on 
 });
 
 test('Linux: the setup terminal installs through sh for the CLIs that have an official script, and stays open', () => {
-  const { terminalSpec } = require('../lib/cli-accounts');
+  const { terminalSpec } = require('../lib/cli-accounts.ts');
   const claude = terminalSpec('claude', null, 'linux');
   assert.equal(claude.shellArgs[0], '-c');
   assert.match(claude.shellArgs[1], /(^|; )curl -fsSL https:\/\/claude\.ai\/install\.sh \| bash && .*auth login; exec "/);

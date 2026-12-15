@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-const { createCadLiveTracker, detectCadActivityStart, detectCadArtifact } = require('../lib/cad-live-preview.js');
+const { createCadLiveTracker, detectCadActivityStart, detectCadArtifact } = require('../lib/cad-live-preview.ts');
 const { resolveFileRef, isInsideRoot, clearFileListCache } = require('../lib/file-links.js');
 const { publishLauncher } = require('../lib/clanker-ctl.js');
 const { describeAppUpdate } = require('../lib/desktop-apps.js');

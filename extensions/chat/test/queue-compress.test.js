@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const Module = require('node:module');
 const path = require('node:path');
 
-const qc = require('../lib/queue-compress.js');
+const qc = require('../lib/queue-compress.ts');
 
 function loadExtension() {
   const uri = (file) => ({ fsPath: file, toString: () => `file://${file}` });

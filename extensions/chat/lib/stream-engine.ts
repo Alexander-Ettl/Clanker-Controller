@@ -1,46 +1,588 @@
 'use strict';
 
-const { EventEmitter } = require('node:events');
-const { spawn, execFile, execFileSync } = require('node:child_process');
-const { stripVTControlCharacters } = require('node:util');
-const crypto = require('node:crypto');
-const fs = require('node:fs');
-const path = require('node:path');
-const { locate, resolveShim, headlessEnv } = require('./binary-locator.js');
-const { prepareCliEnv } = require('./cli-env.js');
-const { accountEnv, accountId, accountLabel, verifyUrl } = require('./gemini-accounts.js');
-const { isBlocked: accountBlocked, VERIFY: ACCOUNT_VERIFY } = require('./antigravity-quota.js');
-const { cliTelemetry } = require('./cli-telemetry.js');
-const { CodexAppServer } = require('./codex-app-server.js');
-const { AVAILABLE_MODELS, defaultModel } = require('./model-catalog.js');
-const { fromRateLimitEvent } = require('./claude-usage.js');
-const { attachmentPrompt, codexAttachmentInput } = require('./attachments.js');
-const { readQuestion, readThoughts, readContext, readCallUsage, readLatestCallIdx } = require('./agy-question.js');
-const { getCurrent: geminiApiKeys } = require('./gemini-api-keys.js');
-const { turnCost: defaultTurnCost, usageRise } = require('./api-cost.js');
-const { AgySubagents } = require('./agy-subagents.js');
-const agyStepOutput = require('./agy-step-output.js');
-const { isLimitNotice } = require('../media/limit-notice.js');
-const providers = require('./providers');
-const { silentTurnMessage } = require('./provider-health.js');
+import type { ChildProcess, SpawnOptions } from 'node:child_process';
+
+const { EventEmitter } = require('node:events') as typeof import('node:events');
+const { spawn, execFile, execFileSync } = require('node:child_process') as typeof import('node:child_process');
+const { stripVTControlCharacters } = require('node:util') as typeof import('node:util');
+const crypto = require('node:crypto') as typeof import('node:crypto');
+const fs = require('node:fs') as typeof import('node:fs');
+const path = require('node:path') as typeof import('node:path');
+
+interface LocateResult {
+  path: string | null;
+  checked: string[];
+}
+
+interface ShimSpec {
+  command: string;
+  args: string[];
+}
+
+interface ModelCatalogEntry {
+  agent: string;
+  model: string;
+  effort?: string;
+  label?: string;
+}
+
+interface TokenDetail {
+  fresh: number;
+  cachedInput: number;
+  cacheWrite: number;
+  cacheWrite1h?: number;
+  output: number;
+  peakPrompt?: number;
+}
+
+interface TokenAccumulator {
+  input: number;
+  output: number;
+  lastId: string | null;
+  detail: TokenDetail;
+}
+
+interface TokenCounts {
+  id?: string | null;
+  final?: boolean;
+  input: number;
+  output: number;
+  detail: TokenDetail;
+}
+
+interface AgyUsage {
+  fresh: number;
+  cachedInput: number;
+  output: number;
+  lastCall?: AgyUsage | null;
+}
+
+interface AgyContext {
+  tokens: number;
+  limit?: number;
+}
+
+interface AgyThoughtEntry {
+  idx: number;
+  text: string;
+}
+
+interface KeyPlan {
+  use: boolean;
+  id?: string;
+  key?: string;
+  label?: string;
+  hint?: string;
+  blocked?: string;
+  resetsAt?: string | null;
+  capUsd?: number;
+  period?: string;
+  fallbackNotice?: string;
+  switchNotice?: string;
+}
+
+interface KeyPoolLike {
+  capUsd: number;
+  period?: string;
+  autoSwitch?: boolean;
+  plan(model: string | undefined, billing?: Record<string, unknown> | null): KeyPlan;
+  reserve(id: string, turnId: string, usd: number): void;
+  updateInflight(turnId: string, usd: number): void;
+  spent(id: string): number;
+  inflightForKey(id: string, excludeTurnId: string): number;
+  release(turnId: string): void;
+  record(id: string, usd: number | null, opts: { turnId: string; estimated: boolean }): unknown;
+  markExhausted(id: string, opts: { reason: string }): unknown;
+  pick(opts: { excludeId: string }): { id: string; label: string; hint?: string; left?: number } | null;
+  snapshot(): { resetsAt?: string | null } | null | undefined;
+  checkKeyHealth?(id: string, opts?: { force?: boolean }): Promise<{ ok: boolean; reason?: string } | null>;
+}
+
+interface CostEstimate {
+  usd?: number;
+}
+
+type CostPricer = (params: { model: string; usage: AgyUsage }) => CostEstimate | null | undefined;
+
+interface AgySubagentsLike {
+  launch(opts: {
+    id: string;
+    parentId: string;
+    conversationId?: string;
+    logPath: string | null;
+    role: string;
+    typeName: string;
+    prompt: string;
+  }): void;
+  launched(id: string, conversationId: string | undefined, logPath: string | null): void;
+  failed(id: string, message: string): void;
+  failByConversationId(conversationId: string, notice: string, short: string): void;
+  stopByConversationId(conversationId: string, status: string): void;
+  endAll(status: string): void;
+}
+
+interface AgyStepResult {
+  text?: string;
+  task?: { id: string; description?: string };
+}
+
+interface ParsedSubagentError {
+  role: string;
+  conversationId: string;
+  error: string;
+}
+
+interface AgyStepOutputLike {
+  readStepError(conversationId: string | undefined, stepIndex: number, opts: { home?: string }): string | null | undefined;
+  readStepSystemMessage(conversationId: string | undefined, stepIndex: number, opts: { home?: string }): string | null | undefined;
+  parseSubagentErrorSystemMessage(sysMsg: string): ParsedSubagentError | null;
+  findSubagentRole(conversationId: string | undefined, subagentId: string, opts: { home?: string }): string;
+  formatSubagentErrorNotice(role: string, error: string): string;
+  formatSubagentErrorShort(error: string): string;
+  taskLabel(desc: string | null | undefined, logLine: string | null | undefined): string;
+  findTaskDescription(conversationId: string | undefined, taskId: string, opts: { home?: string }): string;
+  readTaskLog(conversationId: string | undefined, taskId: string, opts: { home?: string; lines?: number; head?: boolean }): string;
+  readStepResult(conversationId: string | undefined, stepIndex: number, opts: { home?: string }): AgyStepResult | null;
+  shortTaskId(id: string): string;
+  extractSubagentRolesFromText(text: string): Array<[string, string]>;
+}
+
+interface ProviderDefinition {
+  normalizeEvent?(raw: unknown, opts?: { nested?: boolean }): NormalizedEvent | NormalizedEvent[] | null | undefined;
+  commandFor?(opts: {
+    command: string | null;
+    prompt: string;
+    fullPrompt: string;
+    attachments: string[];
+    model: string | undefined;
+    effort: string | null;
+    resume: string | null;
+    permissionMode: string;
+    cwd: string;
+    interactive: boolean;
+    choice: CommandChoice;
+  }): CommandSpec;
+  usage?(raw: unknown): TokenCounts | null;
+}
+
+interface CodexServerLike {
+  child?: ChildProcess | null;
+  on(event: string, listener: (...args: any[]) => void): this;
+  connect(): Promise<void>;
+  request(method: string, params: unknown): Promise<any>;
+  respond(id: unknown, result: unknown): void;
+  reject(id: unknown, message: string): void;
+  dispose(): void;
+}
+
+interface BridgeAgentsLike {
+  active: boolean;
+  poll(cwd: string): void;
+}
+
+interface AgyWarmConfig {
+  account: string | null;
+  apiKeyId: string | null;
+  model: string;
+  effort: string | null;
+  permissionMode: string;
+  cwd: string;
+  addDirs: Set<string>;
+}
+
+interface CommandSpec {
+  command: string | null;
+  args: string[];
+  input?: string;
+  keepStdinOpen?: boolean;
+  addDirs?: string[];
+  env?: Record<string, string | undefined>;
+  apiKeyId?: string | null;
+  agyWarmConfig?: AgyWarmConfig;
+}
+
+interface CommandChoice {
+  model?: string | null;
+  effort?: string | null;
+  resume?: string | null;
+  permissionMode?: string | null;
+  planMode?: boolean;
+  codexCommand?: string | null;
+  codexCommandArgs?: string[];
+  compact?: boolean;
+  autoCompact?: boolean;
+  keyPlan?: KeyPlan | null;
+  billing?: Record<string, unknown> | null;
+}
+
+interface InlineImage {
+  mime?: string;
+  mediaType?: string;
+  data: string;
+}
+
+interface PlanStep {
+  title: string;
+  status: string;
+}
+
+interface AgyQuestionOption {
+  label: string;
+  description?: string;
+}
+
+interface AgyQuestion {
+  id?: string;
+  question: string;
+  header?: string;
+  multiSelect: boolean;
+  options: AgyQuestionOption[];
+}
+
+interface AppServerRequestRef {
+  id: unknown;
+  method: string;
+}
+
+interface NormalizedEvent {
+  type: string;
+  agent?: string;
+  text?: string;
+  model?: string;
+  block?: boolean;
+  step?: number;
+  fallback?: boolean;
+  toolId?: string;
+  name?: string;
+  command?: string;
+  file?: string;
+  diff?: string;
+  output?: string;
+  error?: boolean | string;
+  exitCode?: number;
+  done?: boolean;
+  update?: boolean;
+  append?: boolean;
+  checklist?: string;
+  summary?: string;
+  images?: InlineImage[];
+  imageGen?: boolean;
+  generatedImage?: string;
+  fallbackStart?: NormalizedEvent;
+  changes?: CodexFileChange[];
+  actionId?: string;
+  tool?: string;
+  description?: string;
+  preview?: string;
+  canAlwaysAllow?: boolean;
+  input?: Record<string, unknown>;
+  suggestions?: unknown[];
+  appServer?: AppServerRequestRef;
+  questions?: AgyQuestion[];
+  deferred?: boolean;
+  sessionId?: string;
+  slashCommands?: unknown[];
+  claudeExtensions?: {
+    plugins: Array<{ name: string; status: string }>;
+    mcps: Array<{ name: string; status: string }>;
+  };
+  kind?: string;
+  trigger?: string;
+  preTokens?: number;
+  state?: string;
+  windows?: unknown;
+  detail?: number | string;
+  warning?: boolean;
+  url?: string;
+  emoji?: string;
+  costUsd?: number;
+  codexTurnId?: string;
+  response?: string;
+  limit?: string;
+  limitError?: boolean;
+  then?: string;
+  totalTokens?: number;
+  usage?: TokenDetail;
+  [key: string]: unknown;
+}
+
+interface CodexFileChange {
+  path?: string;
+  kind?: string | { type?: string };
+  diff?: string;
+}
+
+interface CodexProfile {
+  id: string | null;
+  env: Record<string, string | undefined>;
+}
+
+interface ManagedChildProcess extends ChildProcess {
+  _clankerScopeUnit?: string;
+  agyHome?: string;
+  permissionMode?: string;
+  live?: boolean;
+  turnCompleted?: boolean;
+  agyWarmConfig?: AgyWarmConfig;
+  watchdog?: ReturnType<typeof setTimeout> | null;
+  agyErrorHangTimer?: ReturnType<typeof setTimeout> | null;
+  reportedError?: boolean;
+  agyConversationId?: string;
+  agyErrorCount?: number;
+  lastAgyError?: string;
+  agyTextSteps?: Set<number>;
+  agySeenSystemErrorSteps?: Set<number>;
+  agyTasks?: Map<string, string>;
+  agySummaries?: Map<number, string>;
+  agyContextAt?: number;
+  agyLastContext?: number;
+  agyLowRead?: number;
+  agyDbContext?: boolean;
+  agyDbUnavailable?: boolean;
+  agyThoughtCursor?: number;
+  costSeen?: number;
+}
+
+interface PendingControl {
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+}
+
+interface PendingApproval {
+  child: ManagedChildProcess | null;
+  input: Record<string, unknown> | undefined;
+  suggestions: unknown[];
+  appServer: AppServerRequestRef | null;
+  questions: AgyQuestion[];
+}
+
+interface PendingAgyEdit {
+  event: NormalizedEvent;
+  file: string;
+}
+
+interface KeyTurnState {
+  id: string;
+  label: string;
+  hint: string;
+  turnId: string;
+  model: string;
+  resumed: boolean;
+  baselineIdx: number;
+  conversationId: string | null;
+  liveUsd: number;
+  lastCallUsd: number;
+  stepUsage: Map<number, AgyUsage>;
+  lastCheckAt: number;
+  settled: boolean;
+  pollTimer: ReturnType<typeof setInterval> | null;
+}
+
+interface StreamTurnState {
+  agent: string;
+  prompt: string;
+  attachments?: string[];
+  model?: string | null;
+  effort?: string | null;
+  resume?: string | null;
+  freshPrompt?: string | null;
+  codexCommand?: string | null;
+  codexCommandArgs?: string[];
+  attempt?: number;
+  permissionMode?: string | null;
+  compact?: boolean;
+  autoCompact?: boolean;
+  writerWaiting?: boolean;
+  codexProfile?: CodexProfile;
+  billing?: Record<string, unknown> | null;
+  singleAttempt?: boolean;
+}
+
+interface GroqRouterLike {
+  call(
+    target: 'local' | 'groq',
+    payload: { messages: Array<{ role: string; content: string }>; model?: string | null },
+    stream: boolean,
+    allowFallback: boolean,
+  ): Promise<string>;
+}
+
+interface StartOptions {
+  agent: string;
+  prompt?: string;
+  attachments?: string[];
+  model?: string | null;
+  effort?: string | null;
+  resume?: string | null;
+  freshPrompt?: string | null;
+  codexCommand?: string | null;
+  codexCommandArgs?: string[];
+  attempt?: number;
+  live?: boolean;
+  permissionMode?: string | null;
+  planMode?: boolean;
+  codexProfile?: CodexProfile;
+  compact?: boolean;
+  autoCompact?: boolean;
+  groqRouter?: GroqRouterLike | null;
+  billing?: Record<string, unknown> | null;
+  singleAttempt?: boolean;
+}
+
+interface StartCodexOptions {
+  prompt: string;
+  attachments?: string[];
+  model?: string | null;
+  effort?: string | null;
+  resume?: string | null;
+  freshPrompt?: string | null;
+  codexCommand?: string | null;
+  codexCommandArgs?: string[];
+  attempt?: number;
+  permissionMode?: string | null;
+  compact?: boolean;
+  autoCompact?: boolean;
+  writerWaiting?: boolean;
+  codexProfile?: CodexProfile;
+}
+
+type WrapSpawnFn = (
+  command: string,
+  args: string[],
+  opts: { label: string },
+) => { command: string; args: string[]; scopeUnit?: string | null };
+
+type StopScopeFn = (scopeUnit: string) => void;
+type SpawnFn = (command: string, args: ReadonlyArray<string>, options: SpawnOptions) => ChildProcess;
+
+interface StreamEngineOptions {
+  cwd?: string;
+  attachmentsDir?: string | null;
+  chatId?: string | null;
+  models?: Record<string, string | undefined>;
+  interactive?: boolean;
+  permissionMode?: string | null;
+  keepAgyWarm?: boolean;
+  promptReactions?: boolean | (() => boolean) | null;
+  agyIdleMs?: number;
+  codexIdleMs?: number;
+  backoffMs?: number[];
+  wrapSpawn?: WrapSpawnFn | null;
+  stopScope?: StopScopeFn | null;
+  spawnImpl?: SpawnFn;
+  locateImpl?: (agent: string) => LocateResult;
+  codexServerFactory?: (options: Record<string, unknown>) => CodexServerLike;
+  agyQuestionReader?: (conversationId: string | undefined, stepIndex: number) => Promise<unknown> | unknown;
+  agyThoughtReader?: (conversationId: string | undefined, after: number, before: number) => AgyThoughtEntry[] | null | undefined;
+  agyContextReader?: (conversationId: string | undefined) => AgyContext | null | undefined;
+  agyUsageReader?: (conversationId: string | undefined, afterIdx: number) => AgyUsage | null | undefined;
+  agyLatestIdxReader?: (conversationId: string | undefined) => number;
+  agyErrorReader?: ((conversationId: string | undefined, stepIndex: number, home?: string) => Promise<string | null | undefined> | string | null | undefined) | null;
+  agyErrorHangMs?: number;
+  costPricer?: CostPricer;
+  agyHome?: string;
+  pollBridgeAgents?: boolean;
+}
+
+interface KillTreeOptions {
+  platform?: NodeJS.Platform;
+  descendants?: (pid: number) => number[];
+  signal?: (pid: number, signal?: NodeJS.Signals | number) => boolean | void;
+  stopScope?: StopScopeFn | null;
+  sigkillDelayMs?: number;
+}
+
+const { locate, resolveShim, headlessEnv } = require('./binary-locator.js') as {
+  locate: (agent: string) => LocateResult;
+  resolveShim: (file: string) => ShimSpec | null;
+  headlessEnv: (command: string) => Record<string, string | undefined>;
+};
+const { prepareCliEnv } = require('./cli-env.js') as {
+  prepareCliEnv: (env: Record<string, string | undefined>) => NodeJS.ProcessEnv;
+};
+const { accountEnv, accountId, accountLabel, verifyUrl } = require('./gemini-accounts.js') as {
+  accountEnv: (agent: string) => Record<string, string | undefined>;
+  accountId: (agent: string) => string | null;
+  accountLabel: () => string;
+  verifyUrl: () => string;
+};
+const { isBlocked: accountBlocked, VERIFY: ACCOUNT_VERIFY } = require('./antigravity-quota.js') as {
+  isBlocked: () => boolean;
+  VERIFY: RegExp;
+};
+const { cliTelemetry } = require('./cli-telemetry.js') as {
+  cliTelemetry: (agent: string) => { args: string[]; env: Record<string, string | undefined> };
+};
+const { CodexAppServer } = require('./codex-app-server.js') as {
+  CodexAppServer: new (options: Record<string, unknown>) => CodexServerLike;
+};
+const { AVAILABLE_MODELS, defaultModel } = require('./model-catalog.js') as {
+  AVAILABLE_MODELS: ModelCatalogEntry[];
+  defaultModel: (agent: string) => ModelCatalogEntry | undefined;
+};
+const { fromRateLimitEvent } = require('./claude-usage.js') as {
+  fromRateLimitEvent: (raw: unknown) => unknown;
+};
+const { attachmentPrompt, codexAttachmentInput } = require('./attachments.js') as {
+  attachmentPrompt: (prompt: string, attachments: string[]) => string;
+  codexAttachmentInput: (prompt: string, attachments: string[]) => unknown;
+};
+const { readQuestion, readThoughts, readContext, readCallUsage, readLatestCallIdx } = require('./agy-question.js') as {
+  readQuestion: (conversationId: string | undefined, stepIndex: number) => Promise<unknown> | unknown;
+  readThoughts: (conversationId: string | undefined, after: number, before: number) => AgyThoughtEntry[] | null | undefined;
+  readContext: (conversationId: string | undefined) => AgyContext | null | undefined;
+  readCallUsage: (conversationId: string | undefined, afterIdx: number) => AgyUsage | null | undefined;
+  readLatestCallIdx: (conversationId: string | undefined) => number;
+};
+const { getCurrent: geminiApiKeys } = require('./gemini-api-keys.ts') as {
+  getCurrent: () => KeyPoolLike | null | undefined;
+};
+const { turnCost: defaultTurnCost, usageRise } = require('./api-cost.js') as {
+  turnCost: CostPricer;
+  usageRise: (prior: AgyUsage | null, current: AgyUsage) => AgyUsage | null;
+};
+const { AgySubagents } = require('./agy-subagents.js') as {
+  AgySubagents: new (opts: { emit: (event: Record<string, unknown>) => void; describe: (name: string, params?: Record<string, unknown>) => string }) => AgySubagentsLike;
+};
+const agyStepOutput = require('./agy-step-output.js') as AgyStepOutputLike;
+const { isLimitNotice } = require('../media/limit-notice.js') as {
+  isLimitNotice: (text: unknown) => boolean;
+};
+const providers = require('./providers') as {
+  get: (agent: string) => ProviderDefinition | undefined;
+};
+const { silentTurnMessage } = require('./provider-health.js') as {
+  silentTurnMessage: (opts: { agent: string; code: number | null; unrecognized: number; diagnostic?: string }) => string;
+};
 // Stderr that means the CLI has no sign-in at all (it then exits non-zero without a reply).
 const SIGNED_OUT_STDERR = /\bNo authentication information found\b/i;
-const PROVIDER_ERROR_NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', copilot: 'GitHub Copilot', grok: 'Grok' };
-const { LOCAL_MODELS } = require('./local-chat');
-const { NETWORK_RE } = require('./provider-access.js');
-const unrenderedTracker = require('./unrendered-tracker.js');
-const { REACTION_TOOL_RE, QUALIFIED_TOOL: QUALIFIED_REACTION_TOOL, cleanEmoji, reactionMcpConfigFile } = require('./reaction-mcp.js');
+const PROVIDER_ERROR_NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', copilot: 'GitHub Copilot', grok: 'Grok' };
+const { LOCAL_MODELS } = require('./local-chat') as {
+  LOCAL_MODELS: string[];
+};
+const { NETWORK_RE } = require('./provider-access.js') as {
+  NETWORK_RE: RegExp;
+};
+const unrenderedTracker = require('./unrendered-tracker.js') as {
+  record: (agent: string, raw: unknown, event: NormalizedEvent | NormalizedEvent[] | null) => { flagInChat?: boolean; key: string; kind: string; signature: string; keys: string[] } | null;
+};
+const { REACTION_TOOL_RE, QUALIFIED_TOOL: QUALIFIED_REACTION_TOOL, cleanEmoji, reactionMcpConfigFile } = require('./reaction-mcp.js') as {
+  REACTION_TOOL_RE: RegExp;
+  QUALIFIED_TOOL: string;
+  cleanEmoji: (value: unknown) => string;
+  reactionMcpConfigFile: () => string;
+};
 
 // P17-D: how an older claude CLI / API rejects the Opus 5.5 model id or the
 // --effort flag. Only checked before a turn has produced any output.
 const MODEL_UNAVAILABLE = /unknown option '--(model|effort)'|not_found_error|invalid model|model[^"\n]{0,40}(not found|does not exist|not available)/i;
-const opusFallback = () => AVAILABLE_MODELS.filter((entry) => entry.agent === 'claude' && /sonnet/i.test(entry.model))
+const opusFallback = (): ModelCatalogEntry | undefined => AVAILABLE_MODELS.filter((entry) => entry.agent === 'claude' && /sonnet/i.test(entry.model))
   .sort((a, b) => b.model.localeCompare(a.model, 'en', { numeric: true }) || Number(b.effort === 'high') - Number(a.effort === 'high'))[0];
 // P17-I: upstream/connection outages (Gemini's "Eligibility check failed ... UNAVAILABLE
 // (code 503)", transient disconnects). Before any output the turn reruns 5 times quickly;
 // after that ChatRun takes over with persistent every-5-minute polling for overnight recovery.
 const TRANSIENT_UPSTREAM = /Eligibility check failed|\bUNAVAILABLE\b|code["': ]*503\b|Service Unavailable|overloaded_error/;
-const BACKOFF_MS = [1500, 2500, 4000, 6000, 10000];
+const BACKOFF_MS: number[] = [1500, 2500, 4000, 6000, 10000];
 // agy out of quota ("RESOURCE_EXHAUSTED (code 429): Individual quota reached. ... Resets in 4h43m1s.") is not an outage. It becomes the
 // reply's last line, as the other CLIs leave theirs (media/limit-notice.js), so the panel offers Continue and schedules it for the reset.
 const AGY_LIMIT = /RESOURCE_EXHAUSTED[^\r\n]*|(?:Individual|Third-party) quota reached[^\r\n]*/i;
@@ -48,15 +590,15 @@ const GOOGLE_SPEND_CAP_RE = /monthly spending cap|project spend cap|spending cap
 const GEMINI_API_KEY_FATAL_RE = /API key not valid|API_KEY_INVALID|billing account|PERMISSION_DENIED/i;
 const AGY_ERROR_ATTEMPT_RE = /\battempt\s+(\d+)\b/i;
 const AGY_ERROR_HANG_MS = 35_000;
-const agyLimit = (text) => {
+const agyLimit = (text: unknown): string | null => {
   const hit = AGY_LIMIT.exec(String(text || ''))?.[0].trim().slice(0, 300);
   return hit ? (/^RESOURCE_EXHAUSTED/i.test(hit) ? hit : `RESOURCE_EXHAUSTED: ${hit}`) : null;
 };
 const CODEX_TRANSIENT = /selected model is at capacity|workspace routing discovery failed/i;
 const CODEX_CONTINUE = 'Continue the unfinished task in this thread after a temporary service failure. First inspect saved work and completed tool results. Preserve completed changes and continue only the remaining steps; do not repeat completed actions or restart the task.';
 
-function transientCodexError(message, info) {
-  const kind = typeof info === 'string' ? info : Object.keys(info || {})[0] || '';
+function transientCodexError(message: string, info: unknown): boolean {
+  const kind = typeof info === 'string' ? info : Object.keys((info as Record<string, unknown>) || {})[0] || '';
   return CODEX_TRANSIENT.test(message) || /^(serveroverloaded|internalservererror)$/i.test(kind.replace(/_/g, ''));
 }
 // Nothing at all on stdout/stderr for this long means the CLI is stuck in
@@ -68,11 +610,14 @@ const AGY_IDLE_MS = 3 * 60 * 1000;
 const CODEX_IDLE_MS = 5 * 60 * 1000;
 const AGY_EFFORTS = new Set(['low', 'medium', 'high', 'xhigh', 'max']);
 
-function isInsideDir(target, root) {
+function isInsideDir(target: string, root: string): boolean {
   const rel = path.relative(path.resolve(root), path.resolve(target));
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
 }
 
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error ?? '');
+}
 
 /**
  * P17-R: how full the context window is after this event, or 0 when it says
@@ -88,11 +633,11 @@ const SUBAGENT_TOOLS = new Set(['Agent', 'Task']);
 /** Main-thread output that, after a kept-open process's turn ended, means Claude started a new one. */
 const SELF_STARTED = new Set(['delta', 'tool_start', 'thought', 'approval_required', 'question_required']);
 const SETTLED_TASK = new Set(['completed', 'failed', 'stopped', 'killed']);
-const at = (x) => (typeof x === 'string' ? x : '');
+const at = (x: unknown): string => (typeof x === 'string' ? x : '');
 
 /** What a Claude tool call acts on, for its card: the command, a search's pattern and scope, a URL, a query, a todo list. */
-function toolTarget(input = {}) {
-  const s = (x) => (typeof x === 'string' ? x : '');
+function toolTarget(input: Record<string, unknown> = {}): string {
+  const s = (x: unknown): string => (typeof x === 'string' ? x : '');
   if (s(input.command)) return s(input.command);
   if (Array.isArray(input.todos) && input.todos.length) return stepsLabel(input.todos);
   if (s(input.pattern)) return [`"${s(input.pattern)}"`, s(input.path) && `in ${s(input.path)}`, s(input.glob) && `(${s(input.glob)})`].filter(Boolean).join(' ');
@@ -105,13 +650,14 @@ function toolTarget(input = {}) {
 const MAX_INLINE_IMAGES = 2;
 const MAX_INLINE_IMAGE_B64 = 2 * 1024 * 1024;
 const SAFE_IMAGE_MIME = /^image\/(png|jpeg|jpg|gif|webp|avif)$/i;
-function extractInlineImages(blocks) {
+function extractInlineImages(blocks: unknown): InlineImage[] {
   if (!Array.isArray(blocks)) return [];
-  const images = [];
+  const images: InlineImage[] = [];
   for (const block of blocks) {
-    if (!block || typeof block !== 'object' || block.type !== 'image') continue;
-    const mime = at(block.source?.media_type) || at(block.mimeType) || at(block.media_type);
-    const data = at(block.source?.data) || at(block.data);
+    if (!block || typeof block !== 'object' || (block as Record<string, unknown>).type !== 'image') continue;
+    const b = block as Record<string, any>;
+    const mime = at(b.source?.media_type) || at(b.mimeType) || at(b.media_type);
+    const data = at(b.source?.data) || at(b.data);
     if (!SAFE_IMAGE_MIME.test(mime) || !data || data.length > MAX_INLINE_IMAGE_B64) continue;
     images.push({ mime: mime.toLowerCase(), data });
     if (images.length >= MAX_INLINE_IMAGES) break;
@@ -119,10 +665,10 @@ function extractInlineImages(blocks) {
   return images;
 }
 
-function extractResultText(content) {
+function extractResultText(content: unknown): string {
   if (typeof content === 'string') return content;
   if (!Array.isArray(content)) return '';
-  return content.map((block) => {
+  return content.map((block: any) => {
     if (typeof block === 'string') return block;
     if (!block || typeof block !== 'object') return '';
     if (typeof block.text === 'string') return block.text;
@@ -133,7 +679,7 @@ function extractResultText(content) {
 }
 
 /** The first path-like parameter of an agy tool call, whatever this build calls it (path, file_path, DirectoryPath, paths: [...]). Content fields never match. */
-function anyPathLike(params = {}) {
+function anyPathLike(params: Record<string, unknown> = {}): string {
   for (const [key, value] of Object.entries(params || {})) {
     if (!/^(?:abs(?:olute)?_?)?(?:file_?)?(?:path|paths|name|dir|directory|uri)$|^(?:file|dir|directory|target)_?(?:path|paths|name)?s?$|path$/i.test(key)) continue;
     const text = typeof value === 'string' ? value : Array.isArray(value) && typeof value[0] === 'string' ? value.join(', ') : '';
@@ -143,8 +689,8 @@ function anyPathLike(params = {}) {
 }
 
 /** Plan/todo list across providers: agy update_steps ({ title, status }), Claude TodoWrite ({ content, status }), Codex todo_list ({ text, completed }) & turn/plan/updated ({ step, status }). */
-function planSteps(steps) {
-  return (Array.isArray(steps) ? steps : []).map((s) => {
+function planSteps(steps: unknown): PlanStep[] {
+  return (Array.isArray(steps) ? steps : []).map((s: any) => {
     const title = typeof s?.title === 'string' ? s.title.trim()
       : typeof s?.content === 'string' ? s.content.trim()
       : typeof s?.step === 'string' ? s.step.trim()
@@ -156,17 +702,17 @@ function planSteps(steps) {
     return { title, status };
   }).filter((s) => s.title);
 }
-const stepDone = (s) => /^(complete|completed|done)$/.test(s.status);
-const stepActive = (s) => /^in.?progress$/.test(s.status);
+const stepDone = (s: PlanStep): boolean => /^(complete|completed|done)$/.test(s.status);
+const stepActive = (s: PlanStep): boolean => /^in.?progress$/.test(s.status);
 /** One line: the step being worked on and how far along the plan is ("Run the tests (2/4)"). */
-function stepsLabel(steps) {
+function stepsLabel(steps: unknown): string {
   const list = planSteps(steps);
   if (!list.length) return '';
   const current = list.find(stepActive) || list.find((s) => !stepDone(s));
   return current ? `${current.title} (${list.indexOf(current) + 1}/${list.length})` : `All ${list.length} to-dos done`;
 }
 /** The whole plan, one step per line, for the card's body. */
-function stepsChecklist(steps) {
+function stepsChecklist(steps: unknown): string {
   return planSteps(steps).map((s) => `${stepDone(s) ? '✓' : stepActive(s) ? '▸' : '○'} ${s.title}`).join('\n');
 }
 
@@ -174,8 +720,7 @@ function stepsChecklist(steps) {
 const AGY_EDIT_TOOLS = /^(write_to_file|write_file|create_file|edit_file|(multi_)?replace_file_content)$/;
 
 /** What a Gemini / Antigravity tool call acts on: command, file path, query, task action, etc. */
-function geminiToolTarget(toolName, params = {}) {
-  const at = (x) => (typeof x === 'string' ? x : '');
+function geminiToolTarget(toolName: unknown, params: Record<string, any> = {}): string {
   const name = String(toolName || '').toLowerCase().replace(/[-_]/g, '');
 
   if (name === 'runcommand') return at(params.CommandLine);
@@ -206,7 +751,7 @@ function geminiToolTarget(toolName, params = {}) {
     return [time, at(params.Prompt)].filter(Boolean).join(' ');
   }
   if (name === 'invokesubagent') {
-    const subagents = Array.isArray(params.Subagents) ? params.Subagents.map((s) => at(s?.Role) || at(s?.TypeName)).filter(Boolean).join(', ') : '';
+    const subagents = Array.isArray(params.Subagents) ? params.Subagents.map((s: any) => at(s?.Role) || at(s?.TypeName)).filter(Boolean).join(', ') : '';
     return subagents || at(params.Role) || at(params.TypeName) || at(params.toolSummary) || at(params.toolAction); // newer agy builds take one subagent per call, flat
   }
   if (name === 'managesubagents') {
@@ -219,14 +764,14 @@ function geminiToolTarget(toolName, params = {}) {
   if (name === 'runworkflow') return at(params.Description) || at(params.ScriptPath) || at(params.toolSummary) || at(params.toolAction);
   if (name === 'generateimage') return [at(params.ImageName), at(params.Prompt)].filter(Boolean).join(': ');
   if (name === 'askquestion') {
-    const qList = Array.isArray(params.questions) ? params.questions.map((q) => at(q?.question)).filter(Boolean).join('; ') : '';
+    const qList = Array.isArray(params.questions) ? params.questions.map((q: any) => at(q?.question)).filter(Boolean).join('; ') : '';
     return qList || at(params.toolSummary) || at(params.toolAction);
   }
   return at(params.CommandLine) || at(params.TargetFile) || at(params.AbsolutePath) || at(params.query) || at(params.Query) || at(params.Url) || at(params.url) || anyPathLike(params) || at(params.toolSummary) || at(params.toolAction) || '';
 }
 
-function contextTokensOf(raw) {
-  const n = (x) => (Number.isFinite(x) ? x : 0);
+function contextTokensOf(raw: any): number {
+  const n = (x: unknown): number => (Number.isFinite(x) ? (x as number) : 0);
   const u = raw?.type === 'assistant' ? raw.message?.usage
     : raw?.step_update?.usage ? raw.step_update.usage
     : null;
@@ -236,11 +781,11 @@ function contextTokensOf(raw) {
 }
 
 /** The window of the model that did the work, from Claude Code's result `modelUsage` ({ [model]: { contextWindow, inputTokens, ... } }). */
-function contextWindowOf(raw) {
+function contextWindowOf(raw: any): number {
   if (raw?.type !== 'result' || !raw.modelUsage || typeof raw.modelUsage !== 'object') return 0;
-  const n = (x) => (Number.isFinite(x) ? x : 0);
-  const used = (m) => n(m?.inputTokens) + n(m?.outputTokens) + n(m?.cacheReadInputTokens) + n(m?.cacheCreationInputTokens);
-  const main = Object.values(raw.modelUsage).filter((m) => n(m?.contextWindow) >= 32000).sort((a, b) => used(b) - used(a))[0];
+  const n = (x: unknown): number => (Number.isFinite(x) ? (x as number) : 0);
+  const used = (m: any): number => n(m?.inputTokens) + n(m?.outputTokens) + n(m?.cacheReadInputTokens) + n(m?.cacheCreationInputTokens);
+  const main = (Object.values(raw.modelUsage) as any[]).filter((m) => n(m?.contextWindow) >= 32000).sort((a, b) => used(b) - used(a))[0];
   return main ? main.contextWindow : 0;
 }
 
@@ -249,9 +794,9 @@ function contextWindowOf(raw) {
  * (fresh input + output, no cache reads) say how far the conversation grew.
  * Used when no step reported the context size this turn.
  */
-function contextGrowthOf(raw) {
+function contextGrowthOf(raw: any): number {
   const u = raw?.event === 'result' ? raw.result?.usage : null;
-  const n = (x) => (Number.isFinite(x) ? x : 0);
+  const n = (x: unknown): number => (Number.isFinite(x) ? (x as number) : 0);
   return u ? n(u.input_tokens) + n(u.output_tokens) : 0;
 }
 
@@ -261,13 +806,13 @@ function contextGrowthOf(raw) {
  * de-duplication; a final turn-level usage (claude result, codex
  * turn.completed, agy result) replaces the running sum.
  */
-function tokenCountsOf(raw) {
-  const n = (x) => (Number.isFinite(x) ? x : 0);
-  const inputOf = (u) => n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens) || n(u.prompt_tokens);
-  const outputOf = (u) => n(u.output_tokens) || n(u.completion_tokens);
+function tokenCountsOf(raw: any): TokenCounts | null {
+  const n = (x: unknown): number => (Number.isFinite(x) ? (x as number) : 0);
+  const inputOf = (u: any): number => n(u.input_tokens) + n(u.cache_read_input_tokens) + n(u.cache_creation_input_tokens) || n(u.prompt_tokens);
+  const outputOf = (u: any): number => n(u.output_tokens) || n(u.completion_tokens);
   // What each kind of token is billed as (api-cost.js): Claude reports fresh input apart from cache reads and writes;
   // Codex's input includes its cached part; Antigravity's input includes cache_read_tokens, and its thinking is billed as output.
-  const detailOf = (u) => {
+  const detailOf = (u: any): TokenDetail => {
     if ('cache_read_input_tokens' in u || 'cache_creation_input_tokens' in u) {
       const write1h = n(u.cache_creation?.ephemeral_1h_input_tokens); // Claude Code writes its cache for an hour: twice the input rate
       return { fresh: n(u.input_tokens), cachedInput: n(u.cache_read_input_tokens), cacheWrite: n(u.cache_creation_input_tokens), ...(write1h ? { cacheWrite1h: write1h } : {}), output: outputOf(u) };
@@ -284,25 +829,27 @@ function tokenCountsOf(raw) {
   const final = raw?.type === 'result' || raw?.type === 'turn.completed' ? raw.usage : raw?.event === 'result' ? raw.result?.usage : null;
   return final ? { final: true, input: inputOf(final), output: outputOf(final), detail: detailOf(final) } : null;
 }
-const noTokens = () => ({ input: 0, output: 0, lastId: null, detail: { fresh: 0, cachedInput: 0, cacheWrite: 0, output: 0 } });
-const addDetail = (a, b) => {
+const noTokens = (): TokenAccumulator => ({ input: 0, output: 0, lastId: null, detail: { fresh: 0, cachedInput: 0, cacheWrite: 0, output: 0 } });
+const addDetail = (a: TokenDetail, b: TokenDetail): TokenDetail => {
   const write1h = (a.cacheWrite1h || 0) + (b.cacheWrite1h || 0);
   return { fresh: a.fresh + b.fresh, cachedInput: a.cachedInput + b.cachedInput, cacheWrite: a.cacheWrite + b.cacheWrite, ...(write1h ? { cacheWrite1h: write1h } : {}), output: a.output + b.output };
 };
 
 /** agy's ask_question parameters in the shape the question card renders (Claude's AskUserQuestion): options as {label}, `multiSelect`. */
-function agyQuestions(raw) {
-  return (Array.isArray(raw) ? raw : []).map((q) => ({
+function agyQuestions(raw: unknown): AgyQuestion[] {
+  return (Array.isArray(raw) ? raw : []).map((q: any) => ({
     question: String(q?.question ?? ''),
     ...(q?.header ? { header: String(q.header) } : {}),
     multiSelect: Boolean(q?.is_multi_select ?? q?.multiSelect),
-    options: (Array.isArray(q?.options) ? q.options : []).map((o) => typeof o === 'string' ? { label: o } : { label: String(o?.label ?? o?.text ?? ''), ...(o?.description ? { description: String(o.description) } : {}) }).filter((o) => o.label),
+    options: (Array.isArray(q?.options) ? q.options : []).map((o: any) => typeof o === 'string' ? { label: o } : { label: String(o?.label ?? o?.text ?? ''), ...(o?.description ? { description: String(o.description) } : {}) }).filter((o: AgyQuestionOption) => o.label),
   })).filter((q) => q.question);
 }
 
-function stringAt(value, keys) {
+function stringAt(value: unknown, keys: string[]): string {
+  if (!value || typeof value !== 'object') return '';
+  const obj = value as Record<string, unknown>;
   for (const key of keys) {
-    if (typeof value?.[key] === 'string') return value[key];
+    if (typeof obj[key] === 'string') return obj[key] as string;
   }
   return '';
 }
@@ -310,13 +857,13 @@ function stringAt(value, keys) {
 // Edit cards show what changed: "-" removed, "+" added, " " unchanged context
 // shared by both ends. Capped so a whole-file write can't bloat the saved chat.
 const DIFF_LINES = 300;
-function editDiff(input) {
-  const text = (x) => (typeof x === 'string' && x ? x.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n') : []);
+function editDiff(input: Record<string, any> | null | undefined): string {
+  const text = (x: unknown): string[] => (typeof x === 'string' && x ? x.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n') : []);
   // Claude MultiEdit: edits[]; Claude Edit/Write; agy replace_file_content/write_to_file.
-  const pairs = Array.isArray(input?.edits)
-    ? input.edits.map((e) => [e?.old_string, e?.new_string])
+  const pairs: Array<[unknown, unknown]> = Array.isArray(input?.edits)
+    ? input.edits.map((e: any): [unknown, unknown] => [e?.old_string, e?.new_string])
     : [[input?.old_string ?? input?.TargetContent ?? input?.Target, input?.new_string ?? input?.ReplacementContent ?? input?.Replacement ?? input?.content ?? input?.CodeContent ?? input?.Content]]; // agy: write_to_file CodeContent, write_file Content, edit_file Target/Replacement
-  const out = [];
+  const out: string[] = [];
   for (const [before, after] of pairs) {
     const a = text(before);
     const b = text(after);
@@ -328,7 +875,7 @@ function editDiff(input) {
   }
   return capDiff(out);
 }
-function capDiff(out) {
+function capDiff(out: string[]): string {
   if (!out.some((l) => l[0] !== ' ')) return '';
   return out.length > DIFF_LINES ? [...out.slice(0, DIFF_LINES), ` … ${out.length - DIFF_LINES} more lines`].join('\n') : out.join('\n');
 }
@@ -338,30 +885,30 @@ function capDiff(out) {
 // the turn started or after Codex's previous edit, so your own unstaged work
 // never shows as Codex's. `git stash create` writes an object but touches no
 // file, ref or stash entry; it prints nothing for a clean tree (then HEAD).
-const git = (args, cwd) => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
-function gitSnapshot(cwd) {
+const git = (args: string[], cwd: string): string => execFileSync('git', args, { cwd, encoding: 'utf8', timeout: 3000, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+function gitSnapshot(cwd: string): string {
   try { return git(['stash', 'create'], cwd).trim() || git(['rev-parse', 'HEAD'], cwd).trim(); } catch { return ''; }
 }
-const gitRoot = (dir) => { try { return path.resolve(git(['rev-parse', '--show-toplevel'], dir).trim()); } catch { return ''; } };
+const gitRoot = (dir: string): string => { try { return path.resolve(git(['rev-parse', '--show-toplevel'], dir).trim()); } catch { return ''; } };
 /** `file` as the filesystem spells it (git reports real paths; 8.3 short names and junctions would break path.relative against them). Works for a file that is gone. */
-const realFile = (file) => { try { return fs.realpathSync.native(file); } catch { try { return path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file)); } catch { return file; } } };
-const readText = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
-const diffBody = (text) => String(text).split('\n').filter((l) => /^[-+ ]/.test(l) && !/^(---|\+\+\+) /.test(l));
+const realFile = (file: string): string => { try { return fs.realpathSync.native(file); } catch { try { return path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file)); } catch { return file; } } };
+const readText = (file: string): string => { try { return fs.readFileSync(file, 'utf8'); } catch { return ''; } };
+const diffBody = (text: unknown): string[] => String(text).split('\n').filter((l) => /^[-+ ]/.test(l) && !/^(---|\+\+\+) /.test(l));
 /**
  * One snapshot per repo: the workspace's own and each nested repo right below it
  * (astro-visual-editor/ has its own .git, and git run in the outer repo sees none of
  * its files). Keyed by repo root; a repo first met mid-turn diffs against its index.
  */
-function repoSnapshots(cwd) {
-  const bases = new Map();
-  const add = (dir) => { const root = gitRoot(dir); if (root && !bases.has(root)) bases.set(root, gitSnapshot(root)); };
+function repoSnapshots(cwd: string): Map<string, string> {
+  const bases = new Map<string, string>();
+  const add = (dir: string): void => { const root = gitRoot(dir); if (root && !bases.has(root)) bases.set(root, gitSnapshot(root)); };
   add(cwd);
   try { for (const entry of fs.readdirSync(cwd, { withFileTypes: true })) if (entry.isDirectory() && fs.existsSync(path.join(cwd, entry.name, '.git'))) add(path.join(cwd, entry.name)); } catch { /* unreadable: the workspace repo alone */ }
   return bases;
 }
 /** `fileDiff(file)`: the engine's per-file diff against the turn's snapshot (StreamEngine#fileDiff). */
-function codexDiff(changes, cwd, fileDiff) {
-  const out = [];
+function codexDiff(changes: CodexFileChange[], cwd: string, fileDiff: (file: string) => string): string {
+  const out: string[] = [];
   for (const change of changes) {
     const file = path.resolve(cwd, typeof change?.path === 'string' ? change.path : '');
     const kind = typeof change?.kind === 'string' ? change.kind : change?.kind?.type; // exec: "add"; app-server: { type: "add" }
@@ -374,7 +921,7 @@ function codexDiff(changes, cwd, fileDiff) {
   return capDiff(out.filter(Boolean));
 }
 
-function externalResultUrl(value) {
+function externalResultUrl(value: unknown): string {
   if (typeof value !== 'string' || value.length > 1000) return '';
   try {
     const url = new URL(value);
@@ -387,13 +934,12 @@ function externalResultUrl(value) {
  * Returns an event object, an array of event objects (for multi-block messages), null ("known event, nothing to show"),
  * or undefined ("unknown shape, fall through to generic mapper").
  */
-function vendorEvent(raw, agent) {
+function vendorEvent(raw: any, agent: string): NormalizedEvent | NormalizedEvent[] | null | undefined {
   const custom = providers.get(agent)?.normalizeEvent?.(raw);
   if (custom !== undefined) return custom;
-  const at = (x) => (typeof x === 'string' ? x : '');
   if (raw?.__appServer) {
     const params = raw.params || {};
-    const method = raw.method;
+    const method: string = raw.method;
     if (method === 'mcpServer/startupStatus/updated') {
       if (params.status !== 'failed') return null;
       const name = at(params.name).slice(0, 100);
@@ -431,18 +977,19 @@ function vendorEvent(raw, agent) {
       if (item.type === 'agentMessage' || item.type === 'reasoning') return null; // their deltas already streamed
       if (item.type === 'exitedReviewMode' && at(item.review)) return { type: 'delta', text: at(item.review), block: true, fallback: true, model: agent, agent };
       const type = method === 'item/started' ? 'item.started' : 'item.completed';
+      const typeMap: Record<string, string> = {
+        commandExecution: 'command_execution',
+        fileChange: 'file_change',
+        webSearch: 'web_search',
+        mcpToolCall: 'mcp_tool_call',
+        todoList: 'todo_list',
+        imageView: 'image_view',
+        imageGeneration: 'image_generation',
+        collabAgentToolCall: 'collab_tool_call',
+      };
       const normalized = {
         ...item,
-        type: {
-          commandExecution: 'command_execution',
-          fileChange: 'file_change',
-          webSearch: 'web_search',
-          mcpToolCall: 'mcp_tool_call',
-          todoList: 'todo_list',
-          imageView: 'image_view',
-          imageGeneration: 'image_generation',
-          collabAgentToolCall: 'collab_tool_call',
-        }[item.type] || item.type,
+        type: typeMap[item.type] || item.type,
         aggregated_output: item.aggregatedOutput ?? item.aggregated_output,
         exit_code: item.exitCode ?? item.exit_code,
       };
@@ -504,21 +1051,21 @@ function vendorEvent(raw, agent) {
   // Claude: {type:"assistant", message:{content:[{type:"thinking"|"text"|"tool_use", ...}]}}.
   // Emit every block in order so mixed text+tool turns and parallel tool calls are never silently dropped.
   if (raw?.type === 'assistant' && Array.isArray(raw.message?.content)) {
-    const out = [];
+    const out: NormalizedEvent[] = [];
     for (const block of raw.message.content) {
       if (!block || typeof block !== 'object') continue;
       if (block.type === 'thinking') {
         const thought = at(block.thinking);
         if (thought) {
           const prev = out[out.length - 1];
-          if (prev?.type === 'thought') prev.text += thought;
+          if (prev?.type === 'thought') prev.text = (prev.text || '') + thought;
           else out.push({ type: 'thought', text: thought, agent });
         }
       } else if (block.type === 'text') {
         const text = at(block.text);
         if (text) {
           const prev = out[out.length - 1];
-          if (prev?.type === 'delta') prev.text += text;
+          if (prev?.type === 'delta') prev.text = (prev.text || '') + text;
           else out.push({ type: 'delta', text, block: true, model: agent, agent });
         }
       } else if (block.type === 'tool_use' && REACTION_TOOL_RE.test(String(block.name || ''))) {
@@ -547,12 +1094,12 @@ function vendorEvent(raw, agent) {
   // the panel's own, or one typed in the Claude app.
   if (raw?.type === 'user' && typeof raw.message?.content === 'string') return { type: 'user_message', text: raw.message.content, agent };
   if (raw?.type === 'user' && Array.isArray(raw.message?.content)) {
-    const results = raw.message.content.filter((b) => b?.type === 'tool_result');
+    const results = raw.message.content.filter((b: any) => b?.type === 'tool_result');
     if (!results.length) {
-      const text = raw.message.content.filter((b) => b?.type === 'text').map((b) => at(b.text)).join('');
+      const text = raw.message.content.filter((b: any) => b?.type === 'text').map((b: any) => at(b.text)).join('');
       return text ? { type: 'user_message', text, agent } : null;
     }
-    const out = results.map((result) => {
+    const out: NormalizedEvent[] = results.map((result: any): NormalizedEvent => {
       const output = extractResultText(result.content);
       const images = extractInlineImages(result.content);
       return {
@@ -589,13 +1136,13 @@ function vendorEvent(raw, agent) {
   // init also names every slash command this session supports: the "/" menu's live source for Claude.
   if (raw?.type === 'system') {
     if (raw.subtype !== 'init' || !raw.session_id) return null;
-    const session = { type: 'session', sessionId: at(raw.session_id), agent };
+    const session: NormalizedEvent = { type: 'session', sessionId: at(raw.session_id), agent };
     if (Array.isArray(raw.slash_commands)) session.slashCommands = raw.slash_commands;
     if (Array.isArray(raw.plugins) || Array.isArray(raw.mcp_servers)) {
-      const names = list => (Array.isArray(list) ? list : [])
-        .map(item => (typeof item === 'string' ? { name: item, status: 'loaded' }
+      const names = (list: unknown): Array<{ name: string; status: string }> => (Array.isArray(list) ? list : [])
+        .map((item: any) => (typeof item === 'string' ? { name: item, status: 'loaded' }
           : (typeof item?.name === 'string' ? { name: item.name, status: typeof item.status === 'string' ? item.status : 'loaded' } : null)))
-        .filter(Boolean);
+        .filter((x): x is { name: string; status: string } => Boolean(x));
       session.claudeExtensions = { plugins: names(raw.plugins), mcps: names(raw.mcp_servers) };
     }
     return session;
@@ -625,22 +1172,22 @@ function vendorEvent(raw, agent) {
         : { type: 'tool_end', toolId: at(item.id), output: at(item.aggregated_output), error: typeof item.exit_code === 'number' && item.exit_code !== 0, ...(Number.isInteger(item.exit_code) ? { exitCode: item.exit_code } : {}), diff: '', agent };
     }
     if (item.type === 'file_change' && raw.type === 'item.completed') {
-      const files = (item.changes || []).map((c) => `${c?.kind === 'add' ? 'added' : c?.kind === 'delete' ? 'deleted' : 'edited'} ${at(c?.path).split(/[\\/]/).pop()}`).filter(Boolean).join(', ');
+      const files = (item.changes || []).map((c: any) => `${c?.kind === 'add' ? 'added' : c?.kind === 'delete' ? 'deleted' : 'edited'} ${at(c?.path).split(/[\\/]/).pop()}`).filter(Boolean).join(', ');
       return { type: 'tool_start', toolId: at(item.id), name: 'edit', command: files, file: files, done: true, changes: item.changes || [], agent };
     }
     if (item.type === 'web_search') {
       const action = item.action && typeof item.action === 'object' ? item.action : {};
       const isFetch = ['open_page', 'openPage', 'find_in_page', 'findInPage'].includes(action.type);
-      const queries = Array.isArray(action.queries) ? action.queries.map(at).filter(query => query.trim()) : [];
+      const queries = Array.isArray(action.queries) ? action.queries.map(at).filter((query: string) => query.trim()) : [];
       const command = isFetch
         ? at(action.url) || at(item.query) || at(action.pattern)
         : queries.join('\n') || at(action.query) || at(item.query) || at(action.url) || at(action.pattern);
       const name = isFetch ? 'web_fetch' : 'web_search';
-      const start = { type: 'tool_start', toolId: at(item.id), name, command, file: '', agent };
+      const start: NormalizedEvent = { type: 'tool_start', toolId: at(item.id), name, command, file: '', agent };
       if (raw.type === 'item.started') return start;
       if (raw.type !== 'item.completed') return null;
-      const links = [];
-      const seen = new Set();
+      const links: Array<{ title: string; url: string }> = [];
+      const seen = new Set<string>();
       if (!isFetch && Array.isArray(item.results)) {
         for (const result of item.results.slice(0, 40)) {
           const url = externalResultUrl(result?.url);
@@ -660,7 +1207,7 @@ function vendorEvent(raw, agent) {
       const tool = at(item.tool) || at(item.name);
       const name = server && tool ? `mcp__${server}__${tool}` : tool || 'mcp';
       const args = item.arguments && typeof item.arguments === 'object' ? item.arguments : {};
-      const command = toolTarget(args) || Object.values(args).find((v) => typeof v === 'string' && v.trim()) || '';
+      const command = toolTarget(args) || (Object.values(args).find((v): v is string => typeof v === 'string' && Boolean(v.trim())) || '');
       if (raw.type === 'item.started') return { type: 'tool_start', toolId: at(item.id), name, command, file: '', agent };
       const contentBlocks = item.result?.content;
       const images = extractInlineImages(contentBlocks);
@@ -703,12 +1250,12 @@ function vendorEvent(raw, agent) {
     if (item.type === 'image_generation') {
       const prompt = at(item.revisedPrompt) || at(item.revised_prompt) || at(item.prompt);
       const savedPath = at(item.savedPath) || at(item.saved_path);
-      const start = { type: 'tool_start', toolId: at(item.id), name: 'generate_image', command: prompt, file: savedPath, imageGen: true, agent };
+      const start: NormalizedEvent = { type: 'tool_start', toolId: at(item.id), name: 'generate_image', command: prompt, file: savedPath, imageGen: true, agent };
       if (raw.type === 'item.started') return start;
       const errText = typeof item.failure === 'string' ? item.failure : at(item.failure?.message) || at(item.failure?.reason) || (item.failure ? JSON.stringify(item.failure) : '');
       const error = Boolean(errText) || item.status === 'failed';
       const rawB64 = !savedPath && typeof item.result === 'string' ? item.result.trim() : '';
-      const images = rawB64.length > 200 && /^[A-Za-z0-9+/=\s]+$/.test(rawB64.slice(0, 128))
+      const images: InlineImage[] = rawB64.length > 200 && /^[A-Za-z0-9+/=\s]+$/.test(rawB64.slice(0, 128))
         ? [{ data: rawB64, mediaType: rawB64.startsWith('/9j/') ? 'image/jpeg' : 'image/png' }]
         : [];
       return {
@@ -728,11 +1275,11 @@ function vendorEvent(raw, agent) {
       const action = at(item.tool) || 'agent';
       const name = /spawn/i.test(action) ? 'invoke_subagent' : 'manage_subagents';
       const receivers = Array.isArray(item.receiverThreadIds || item.receiver_thread_ids) ? (item.receiverThreadIds || item.receiver_thread_ids) : [];
-      const command = at(item.prompt).split('\n')[0].slice(0, 120) || [action, ...receivers.map((id) => String(id).slice(0, 8))].filter(Boolean).join(' ');
+      const command = at(item.prompt).split('\n')[0].slice(0, 120) || [action, ...receivers.map((id: unknown) => String(id).slice(0, 8))].filter(Boolean).join(' ');
       if (raw.type === 'item.started') return { type: 'tool_start', toolId: at(item.id), name, command, file: '', agent };
       const states = item.agentsStates || item.agents_states;
       const rows = states && typeof states === 'object'
-        ? Object.entries(states).map(([id, state]) => ({
+        ? Object.entries(states).map(([id, state]: [string, any]) => ({
           id: id.slice(0, 8),
           role: at(state?.name) || at(state?.role) || `Agent ${id.slice(0, 8)}`,
           status: at(state?.status) || (typeof state === 'string' ? state : 'done'),
@@ -803,14 +1350,14 @@ function vendorEvent(raw, agent) {
       return { type: 'turn_complete', agent, response, ...(limit ? { limit, limitError: true } : { error }) };
     }
     // Headless agy can't prompt; anything it wasn't allowed to do is reported here.
-    const denied = (r.denied_actions || []).map((d) => at(d.display_name) || at(d.action)).filter(Boolean);
+    const denied = (r.denied_actions || []).map((d: any) => at(d.display_name) || at(d.action)).filter(Boolean);
     return denied.length ? { type: 'notice', text: `Gemini wasn't allowed to: ${denied.join(', ')}. Headless mode can't ask, so these were skipped.`, agent, then: 'turn_complete', response } : { type: 'turn_complete', agent, response };
   }
   return undefined;
 }
 
 /** Accepts evolving CLI NDJSON and returns every normalized event in order (usually 0 or 1, more for multi-block Claude turns). */
-function normalizeEvents(raw, agent) {
+function normalizeEvents(raw: any, agent: string): NormalizedEvent[] {
   const vendor = vendorEvent(raw, agent);
   if (Array.isArray(vendor)) return vendor.filter(Boolean);
   if (vendor !== undefined) return vendor ? [vendor] : [];
@@ -836,7 +1383,7 @@ function normalizeEvents(raw, agent) {
 }
 
 /** Single-event view of normalizeEvents() for callers and tests expecting one object or null. */
-function normalizeEvent(raw, agent) {
+function normalizeEvent(raw: any, agent: string): NormalizedEvent | null {
   return normalizeEvents(raw, agent)[0] ?? null;
 }
 
@@ -844,27 +1391,116 @@ function normalizeEvent(raw, agent) {
 // id): Claude and Codex fail; agy only warns and starts an empty conversation.
 const RESUME_FAILED = /No conversation found with session ID|no rollout found for thread id|conversation "[^"]*" not found|session "[^"]*" not found|no session found/i;
 
-function codexResultText(label, result) {
-  if (result == null || (typeof result === 'object' && !Object.keys(result).length)) return `${label} completed.`;
+function codexResultText(label: string, result: unknown): string {
+  if (result == null || (typeof result === 'object' && !Object.keys(result as Record<string, unknown>).length)) return `${label} completed.`;
   if (typeof result === 'string') return result;
   const json = JSON.stringify(result, (key, value) => /^(access|refresh|id)?_?token$|secret|password|api.?key|authorization/i.test(key) ? '[redacted]' : value, 2);
   return `${label}\n\n\`\`\`json\n${json}\n\`\`\``;
 }
 
-function reviewTarget(prompt) {
+function reviewTarget(prompt: unknown): { type: 'custom'; instructions: string } | { type: 'uncommittedChanges' } {
   return String(prompt || '').trim()
     ? { type: 'custom', instructions: String(prompt).trim() }
     : { type: 'uncommittedChanges' };
 }
 
 class StreamEngine extends EventEmitter {
+  backoffMs: number[];
+  agyLimit: string | null;
+  limitShown: boolean;
+  cwd: string;
+  attachmentsDir: string | null;
+  knowledgeDirs: string[];
+  keepAgyWarm: boolean;
+  promptReactions: () => boolean;
+  agyIdleMs: number;
+  codexIdleMs: number;
+  wrapSpawn: WrapSpawnFn | null;
+  stopScope: StopScopeFn | null;
+  spawn: SpawnFn;
+  locate: (agent: string) => LocateResult;
+  warmAgy: ManagedChildProcess | null;
+  warmAgyTimer: ReturnType<typeof setTimeout> | null;
+  codexIdleTimer: ReturnType<typeof setTimeout> | null;
+  lastWarmAt: number;
+  bridgeAgents: BridgeAgentsLike;
+  bridgeTimer: ReturnType<typeof setInterval> | null;
+  chatEnv: Record<string, string>;
+  models: Record<string, string | undefined>;
+  interactive: boolean;
+  permissionMode: string | null;
+  child: ManagedChildProcess | null;
+  live: ManagedChildProcess | null;
+  pendingControls: Map<string, PendingControl>;
+  expectEcho: string | null;
+  approvals: Map<string, PendingApproval>;
+  agyEdits: Map<string, PendingAgyEdit>;
+  agyQuestionReader: (conversationId: string | undefined, stepIndex: number) => Promise<unknown> | unknown;
+  agyHome: string | undefined;
+  agyThoughtReader: (conversationId: string | undefined, after: number, before: number) => AgyThoughtEntry[] | null | undefined;
+  agyContextReader: (conversationId: string | undefined) => AgyContext | null | undefined;
+  agyUsageReader: (conversationId: string | undefined, afterIdx: number) => AgyUsage | null | undefined;
+  agyLatestIdxReader: (conversationId: string | undefined) => number;
+  agyErrorReader: (conversationId: string | undefined, stepIndex: number, home?: string) => Promise<string | null | undefined> | string | null | undefined;
+  agyErrorHangMs: number;
+  costPricer: CostPricer;
+  keyTurn: KeyTurnState | null;
+  agyResultUsageByConv: Map<string, AgyUsage>;
+  agyChecklists: Map<string, string>;
+  startedToolIds: Set<string>;
+  codexBases: Map<string, string>;
+  turnBases: Map<string, string> | null;
+  tokens: TokenAccumulator;
+  subagentIds: Set<string>;
+  copilotSubagents: Map<string, string>;
+  backgroundCommands: Map<string, string>;
+  toolTargetsById: Map<string, string>;
+  taskLabels: Map<string, string>;
+  agySubagentIds: Set<string>;
+  agySubagents: AgySubagentsLike;
+  codexServerFactory: (options: Record<string, unknown>) => CodexServerLike;
+  codexServer: CodexServerLike | null;
+  codexThreadId: string | null;
+  codexTurnId: string | null;
+  codexActive: boolean;
+  codexGeneration: number;
+  codexAcceptEvents: boolean;
+  codexInterrupting: Promise<void> | null;
+  codexRetiredTurns: Set<string>;
+  sessionName?: string;
+  turn?: StreamTurnState | null;
+  blockCount?: number;
+  hadText?: boolean;
+  lastTextKey?: string | null;
+  sawOutput?: boolean;
+  turnUnrendered?: Set<string>;
+  unrecognizedLines?: number;
+  codexServerAccount?: string | null;
+  codexCompactionAnnounced?: boolean;
+  codexTurnBase?: Record<string, number> | null;
+  codexError?: string;
+  codexErrorInfo?: unknown;
+  codexPeakPrompt?: number;
+  retryTimer?: ReturnType<typeof setTimeout> | null;
+  turnApiKeyId?: string | null;
+  groqTurn?: Record<string, never> | null;
+  lingering?: ManagedChildProcess | null;
+  editCache?: Map<string, string>;
+  turnStartedAt?: number;
+  contextSeen?: boolean;
+  lastContextTokens?: number;
+  resumeRetry?: StartOptions | null;
+  fallback?: Omit<StartOptions, 'model' | 'effort'> | null;
+  agySubagentRoles?: Map<string, string>;
+  reactionToolIds?: Set<string>;
+
   /**
    * `interactive`: a person is watching this engine's chat window, so Claude
    * runs with --permission-prompt-tool stdio and waits for the Allow/Deny and
    * question cards to be answered. The scheduler's unattended engine keeps
    * it off (auto mode, never blocks on a click).
    */
-  constructor({ cwd, attachmentsDir = null, chatId = null, models = {}, interactive = false, permissionMode = null, keepAgyWarm = true, promptReactions = null, agyIdleMs = AGY_IDLE_MS, codexIdleMs = CODEX_IDLE_MS, backoffMs = BACKOFF_MS, wrapSpawn = null, stopScope = null, spawnImpl = spawn, locateImpl = locate, codexServerFactory = (options) => new CodexAppServer(options), agyQuestionReader = readQuestion, agyThoughtReader = readThoughts, agyContextReader = readContext, agyUsageReader = readCallUsage, agyLatestIdxReader = readLatestCallIdx, agyErrorReader = null, agyErrorHangMs = AGY_ERROR_HANG_MS, costPricer = defaultTurnCost, agyHome = undefined, pollBridgeAgents = true } = {}) {
+  constructor({ cwd, attachmentsDir = null, chatId = null, models = {}, interactive = false, permissionMode = null, keepAgyWarm = true, promptReactions = null, agyIdleMs = AGY_IDLE_MS, codexIdleMs = CODEX_IDLE_MS, backoffMs = BACKOFF_MS, wrapSpawn = null, stopScope = null, spawnImpl = spawn, locateImpl = locate, codexServerFactory = (options) => new CodexAppServer(options), agyQuestionReader = readQuestion, agyThoughtReader = readThoughts, agyContextReader = readContext, agyUsageReader = readCallUsage, agyLatestIdxReader = readLatestCallIdx, agyErrorReader = null, agyErrorHangMs = AGY_ERROR_HANG_MS, costPricer = defaultTurnCost, agyHome = undefined, pollBridgeAgents = true }: StreamEngineOptions = {}) {
     super();
     this.backoffMs = Array.isArray(backoffMs) ? backoffMs : BACKOFF_MS;
     this.agyLimit = null; // the quota failure this process reported on stderr
@@ -886,7 +1522,10 @@ class StreamEngine extends EventEmitter {
     this.codexIdleTimer = null; // idle TTL timer that closes codexServer to save RAM
     this.lastWarmAt = 0;
     if (pollBridgeAgents) {
-      this.bridgeAgents = new (require('./bridge-agents').BridgeAgents)(chatId, event => this.emit('event', event));
+      const { BridgeAgents } = require('./bridge-agents') as {
+        BridgeAgents: new (chatId: string | null, emit: (event: Record<string, unknown>) => void) => BridgeAgentsLike;
+      };
+      this.bridgeAgents = new BridgeAgents(chatId, (event) => this.emit('event', event));
       this.bridgeTimer = setInterval(() => this.bridgeAgents.poll(this.cwd), 2000);
       this.bridgeTimer.unref();
     } else {
@@ -938,7 +1577,7 @@ class StreamEngine extends EventEmitter {
     this.codexRetiredTurns = new Set();
   }
 
-  effectivePermissionMode(agent, override = null) {
+  effectivePermissionMode(agent: string, override: string | null = null): string {
     const mode = override || this.permissionMode;
     if (mode) return mode;
     if (agent === 'claude') return 'auto';
@@ -946,7 +1585,7 @@ class StreamEngine extends EventEmitter {
   }
 
   /** Normalized agy --effort flag, omitted when the model id already bakes in the same level (e.g. gemini-4-neon-high). */
-  agyEffortFlag(model, effort) {
+  agyEffortFlag(model: string | null | undefined, effort: string | null | undefined): string | null {
     const level = String(effort || '').trim().toLowerCase();
     if (!AGY_EFFORTS.has(level)) return null;
     if (model && new RegExp(`-${level}$`, 'i').test(String(model).trim())) return null;
@@ -954,10 +1593,10 @@ class StreamEngine extends EventEmitter {
   }
 
   /** Directories agy needs workspace access to: the project cwd, external attachment folders and linked knowledge bases. */
-  agyAddDirs(attachments = []) {
-    const dirs = [];
-    const seen = new Set();
-    const add = (dir) => {
+  agyAddDirs(attachments: string[] = []): string[] {
+    const dirs: string[] = [];
+    const seen = new Set<string>();
+    const add = (dir: string | null | undefined): void => {
       if (!dir) return;
       const resolved = path.resolve(dir);
       const key = process.platform === 'win32' ? resolved.toLowerCase() : resolved;
@@ -977,7 +1616,7 @@ class StreamEngine extends EventEmitter {
   }
 
   /** `choice` = { model, effort } from the composer picker; the configured default otherwise. */
-  commandFor(agent, prompt, attachments = [], choice = {}) {
+  commandFor(agent: string, prompt: string, attachments: string[] = [], choice: CommandChoice = {}): CommandSpec {
     const effort = choice.effort || null;
     const resume = choice.resume || null;
     const model = choice.model || this.models[agent] || defaultModel(agent)?.model;
@@ -1015,7 +1654,7 @@ class StreamEngine extends EventEmitter {
       // Gemini 4 Neon on one of the user's own API keys (gemini-api-keys.js): that key, and the API provider setting, for this process only.
       const api = choice.keyPlan !== undefined ? choice.keyPlan : geminiApiKeys()?.plan(model, choice.billing);
       const telemetryArgs = [...cliTelemetry('gemini').args];
-      let settings = {};
+      let settings: Record<string, unknown> = {};
       const settingsAt = telemetryArgs.indexOf('--settings');
       if (settingsAt >= 0) { try { settings = JSON.parse(telemetryArgs[settingsAt + 1]); } catch {} telemetryArgs.splice(settingsAt, 2); }
       if (api?.use) settings = { ...settings, modelProvider: 'gemini' };
@@ -1032,7 +1671,7 @@ class StreamEngine extends EventEmitter {
         ...(api?.use ? { env: { GEMINI_API_KEY: api.key }, apiKeyId: api.id } : {}),
         agyWarmConfig: {
           account: accountId('gemini'),
-          apiKeyId: api?.use ? api.id : null,
+          apiKeyId: api?.use ? (api.id || null) : null,
           model: model || '',
           effort: effortFlag,
           permissionMode: permMode,
@@ -1097,9 +1736,9 @@ class StreamEngine extends EventEmitter {
     return { command, args: ['exec', '--json', ...sandboxArgs, ...autoArgs, ...approvalArgs, '--skip-git-repo-check', ...telemetryArgs, ...modelArgs, ...effortArgs, '-'], input: fullPrompt + '\n' };
   }
 
-  getCodexServer(profile = { id: accountId('codex'), env: accountEnv('codex') }) {
+  getCodexServer(profile: CodexProfile = { id: accountId('codex'), env: accountEnv('codex') }): CodexServerLike {
     const active = profile.id;
-    clearTimeout(this.codexIdleTimer);
+    clearTimeout(this.codexIdleTimer ?? undefined);
     this.codexIdleTimer = null;
     if (this.codexServer && this.codexServerAccount === active) return this.codexServer;
     const previous = this.codexServer;
@@ -1111,14 +1750,14 @@ class StreamEngine extends EventEmitter {
       env: prepareCliEnv({ ...process.env, ...cliTelemetry('codex').env, ...this.chatEnv, ...profile.env }),
       wrapSpawn: this.wrapSpawn,
       stopScope: this.stopScope,
-      killTree: (child) => killTree(child, execFile, { stopScope: this.stopScope }),
+      killTree: (child: ManagedChildProcess | null) => killTree(child, execFile, { stopScope: this.stopScope }),
     });
-    server.on('notification', (message) => { if (this.codexServer === server) this.handleCodexNotification(message); });
-    server.on('request', (message) => { if (this.codexServer === server) this.handleCodexRequest(message); });
-    server.on('diagnostic', (text) => this.emit('diagnostic', { agent: 'codex', text, timestamp: new Date().toISOString() }));
-    server.on('close', (error) => {
+    server.on('notification', (message: any) => { if (this.codexServer === server) this.handleCodexNotification(message); });
+    server.on('request', (message: any) => { if (this.codexServer === server) this.handleCodexRequest(message); });
+    server.on('diagnostic', (text: string) => this.emit('diagnostic', { agent: 'codex', text, timestamp: new Date().toISOString() }));
+    server.on('close', (error: Error | undefined) => {
       if (this.codexServer !== server) return;
-      clearTimeout(this.codexIdleTimer);
+      clearTimeout(this.codexIdleTimer ?? undefined);
       this.codexIdleTimer = null;
       this.codexServer = null;
       this.codexServerAccount = null;
@@ -1130,10 +1769,10 @@ class StreamEngine extends EventEmitter {
     return server;
   }
 
-  armCodexIdle(server = this.codexServer) {
+  armCodexIdle(server: CodexServerLike | null = this.codexServer): void {
     if (!server || this.codexServer !== server || this.codexActive) return;
     this.lastWarmAt = Date.now();
-    clearTimeout(this.codexIdleTimer);
+    clearTimeout(this.codexIdleTimer ?? undefined);
     this.codexIdleTimer = null;
     if (!(this.codexIdleMs > 0)) return;
     this.codexIdleTimer = setTimeout(() => {
@@ -1142,10 +1781,10 @@ class StreamEngine extends EventEmitter {
     this.codexIdleTimer.unref?.();
   }
 
-  closeIdleCodex(server = this.codexServer) {
+  closeIdleCodex(server: CodexServerLike | null = this.codexServer): boolean {
     if (!server || this.codexActive) return false;
     if (this.codexServer === server) {
-      clearTimeout(this.codexIdleTimer);
+      clearTimeout(this.codexIdleTimer ?? undefined);
       this.codexIdleTimer = null;
       this.codexServer = null;
       this.codexServerAccount = null;
@@ -1155,8 +1794,8 @@ class StreamEngine extends EventEmitter {
     return true;
   }
 
-  resetCodexTurn(turn) {
-    const recovering = turn.attempt > 0 && this.turn?.agent === 'codex';
+  resetCodexTurn(turn: StreamTurnState): void {
+    const recovering = (turn.attempt || 0) > 0 && this.turn?.agent === 'codex';
     this.turn = turn;
     if (!recovering) this.tokens = noTokens();
     this.blockCount = 0;
@@ -1180,7 +1819,7 @@ class StreamEngine extends EventEmitter {
     this.codexBases = repoSnapshots(this.cwd);
   }
 
-  async ensureCodexThread(server, { resume, model, permissionMode = null } = {}) {
+  async ensureCodexThread(server: CodexServerLike, { resume, model, permissionMode = null }: { resume?: string | null; model?: string | null; permissionMode?: string | null } = {}): Promise<string> {
     const permMode = this.effectivePermissionMode('codex', permissionMode);
     const sandbox = permMode === 'fullAccess' ? 'danger-full-access' : 'workspace-write';
     const approvalPolicy = permMode === 'fullAccess' ? 'never' : (this.interactive ? 'on-request' : 'never');
@@ -1203,13 +1842,13 @@ class StreamEngine extends EventEmitter {
     return this.codexThreadId;
   }
 
-  startCodex({ prompt, attachments = [], model, effort, resume = null, freshPrompt = null, codexCommand = null, attempt = 0, permissionMode = null, compact = false, autoCompact = false, writerWaiting = false, codexProfile = { id: accountId('codex'), env: accountEnv('codex') } }) {
+  startCodex({ prompt, attachments = [], model, effort, resume = null, freshPrompt = null, codexCommand = null, attempt = 0, permissionMode = null, compact = false, autoCompact = false, writerWaiting = false, codexProfile = { id: accountId('codex'), env: accountEnv('codex') } }: StartCodexOptions): null {
     this.cancel();
     const interrupting = this.codexInterrupting;
     const generation = ++this.codexGeneration;
-    const turn = { agent: 'codex', prompt, attachments, model, effort, resume, freshPrompt, codexCommand, attempt, permissionMode, compact: Boolean(compact), autoCompact: Boolean(autoCompact), writerWaiting, codexProfile };
+    const turn: StreamTurnState = { agent: 'codex', prompt, attachments, model, effort, resume, freshPrompt, codexCommand, attempt, permissionMode, compact: Boolean(compact), autoCompact: Boolean(autoCompact), writerWaiting, codexProfile };
     this.resetCodexTurn(turn);
-    const run = async () => {
+    const run = async (): Promise<void> => {
       try {
         if (interrupting) await interrupting;
         if (generation !== this.codexGeneration || !this.codexActive) return;
@@ -1218,7 +1857,7 @@ class StreamEngine extends EventEmitter {
         await server.connect();
         if (generation !== this.codexGeneration || !this.codexActive) return;
         try { await this.ensureCodexThread(server, { resume, model, permissionMode }); }
-        catch (error) {
+        catch (error: any) {
           if (!resume || !/missing session/i.test(error.message) && !RESUME_FAILED.test(error.message)) throw error;
           this.codexThreadId = null;
           this.emit('event', { type: 'context_reset', kind: 'resume', agent: 'codex' });
@@ -1252,7 +1891,7 @@ class StreamEngine extends EventEmitter {
           // accepted start makes that returned id current again.
           if (this.codexTurnId) this.codexRetiredTurns.delete(this.codexTurnId);
         }
-      } catch (error) {
+      } catch (error: any) {
         if (generation !== this.codexGeneration || !this.codexActive) return;
         if (/already has an active writer/i.test(error.message) && !this.sawOutput && !this.codexTurnId) {
           // A different app can hold the writer lease even when its last answer is complete. No input was accepted here.
@@ -1277,7 +1916,7 @@ class StreamEngine extends EventEmitter {
     return null;
   }
 
-  async runCodexCommand(server, name, prompt, generation) {
+  async runCodexCommand(server: CodexServerLike, name: string, prompt: string, generation: number): Promise<void> {
     const threadId = this.codexThreadId;
     if (name === 'review') {
       const result = await server.request('review/start', { threadId, target: reviewTarget(prompt), delivery: 'inline' });
@@ -1288,8 +1927,8 @@ class StreamEngine extends EventEmitter {
       this.codexTurnId = result?.turn?.id || this.codexTurnId;
       return;
     }
-    let label = `/${name}`;
-    let result;
+    const label = `/${name}`;
+    let result: unknown;
     if (name === 'goal') {
       const value = String(prompt || '').trim();
       if (/^(clear|none|off)$/i.test(value)) result = await server.request('thread/goal/clear', { threadId });
@@ -1303,7 +1942,7 @@ class StreamEngine extends EventEmitter {
       ]);
       result = { threadId, goal: goal?.goal || null, usage, rateLimits };
     } else {
-      const calls = {
+      const calls: Record<string, [string, unknown]> = {
         model: ['model/list', {}], skills: ['skills/list', { cwds: [this.cwd] }],
         mcp: ['mcpServerStatus/list', { threadId }], hooks: ['hooks/list', { cwds: [this.cwd] }],
         plugins: ['plugin/list', { cwds: [this.cwd] }], apps: ['app/list', { threadId }],
@@ -1320,13 +1959,16 @@ class StreamEngine extends EventEmitter {
     this.finishCodexTurn();
   }
 
-  retireCodexTurn(turnId) {
+  retireCodexTurn(turnId: string | null | undefined): void {
     if (!turnId) return;
     this.codexRetiredTurns.add(turnId);
-    while (this.codexRetiredTurns.size > 64) this.codexRetiredTurns.delete(this.codexRetiredTurns.values().next().value);
+    while (this.codexRetiredTurns.size > 64) {
+      const oldest = this.codexRetiredTurns.values().next().value;
+      if (oldest !== undefined) this.codexRetiredTurns.delete(oldest);
+    }
   }
 
-  handleCodexNotification(message) {
+  handleCodexNotification(message: { method: string; params?: Record<string, any> }): void {
     const { method, params = {} } = message;
     const turnId = params.turnId || params.turn?.id || null;
     if (params.threadId && this.codexThreadId && params.threadId !== this.codexThreadId) return;
@@ -1348,12 +1990,13 @@ class StreamEngine extends EventEmitter {
       if (total.totalTokens) {
         // `total` is the whole thread's, resumed history included. The turn began where the first update's total, less that
         // update's own request (`last`), stood; what has been drawn since is this turn's.
-        const take = (u, k) => Number(u?.[k]) || 0;
+        const take = (u: Record<string, unknown> | undefined, k: string): number => Number(u?.[k]) || 0;
         this.codexTurnBase ||= Object.fromEntries(['inputTokens', 'cachedInputTokens', 'cacheWriteInputTokens', 'outputTokens', 'totalTokens'].map((k) => [k, take(total, k) - take(last, k)]));
-        const turn = Object.fromEntries(Object.keys(this.codexTurnBase).map((k) => [k, Math.max(0, take(total, k) - this.codexTurnBase[k])]));
+        const turnBase = this.codexTurnBase;
+        const turn = Object.fromEntries(Object.keys(turnBase).map((k) => [k, Math.max(0, take(total, k) - turnBase[k])]));
         // OpenAI counts cached and cache-write tokens inside input; reasoning tokens are inside output.
-        this.codexPeakPrompt = Math.max(this.codexPeakPrompt, take(last, 'inputTokens'));
-        const detail = { fresh: Math.max(0, turn.inputTokens - turn.cachedInputTokens - turn.cacheWriteInputTokens), cachedInput: turn.cachedInputTokens, cacheWrite: turn.cacheWriteInputTokens, output: turn.outputTokens, peakPrompt: this.codexPeakPrompt };
+        this.codexPeakPrompt = Math.max(this.codexPeakPrompt || 0, take(last, 'inputTokens'));
+        const detail: TokenDetail = { fresh: Math.max(0, turn.inputTokens - turn.cachedInputTokens - turn.cacheWriteInputTokens), cachedInput: turn.cachedInputTokens, cacheWrite: turn.cacheWriteInputTokens, output: turn.outputTokens, peakPrompt: this.codexPeakPrompt };
         this.tokens = { input: turn.inputTokens, output: turn.outputTokens, lastId: null, detail };
         this.emit('event', { type: 'token_usage', agent: 'codex', inputTokens: turn.inputTokens, outputTokens: turn.outputTokens, totalTokens: turn.totalTokens });
       }
@@ -1382,7 +2025,7 @@ class StreamEngine extends EventEmitter {
     this.consumeLine(JSON.stringify({ __appServer: true, method, params }), 'codex');
   }
 
-  handleCodexRequest(request) {
+  handleCodexRequest(request: { id: unknown; method: string; params?: Record<string, any> }): void {
     const supported = new Set(['item/commandExecution/requestApproval', 'item/fileChange/requestApproval', 'item/tool/requestUserInput', 'item/permissions/requestApproval', 'mcpServer/elicitation/request', 'execCommandApproval', 'applyPatchApproval']);
     if (!supported.has(request.method)) {
       try { this.codexServer?.reject(request.id, `The AI chat panel does not provide ${request.method}`); } catch { /* server already closed */ }
@@ -1400,7 +2043,7 @@ class StreamEngine extends EventEmitter {
     this.consumeLine(JSON.stringify({ __appServer: true, method: request.method, params: request.params || {}, request: { id: request.id, method: request.method } }), 'codex');
   }
 
-  finishCodexTurn(error = '', info = null) {
+  finishCodexTurn(error = '', info: unknown = null): void {
     if (!this.codexActive) return;
     if (error && !this.turn?.codexCommand && transientCodexError(error, info)) {
       this.retireCodexTurn(this.codexTurnId);
@@ -1408,7 +2051,7 @@ class StreamEngine extends EventEmitter {
       this.codexActive = false;
       this.codexAcceptEvents = false;
       this.codexTurnId = null;
-      if (this.sawOutput && this.codexThreadId) {
+      if (this.sawOutput && this.codexThreadId && this.turn) {
         this.turn = { ...this.turn, prompt: CODEX_CONTINUE, attachments: [], resume: this.codexThreadId };
       }
       this.failUpstream('codex', error);
@@ -1430,7 +2073,7 @@ class StreamEngine extends EventEmitter {
   // --replay-user-messages, and approvals arrive as control_requests on either side.
 
   /** Starts (or reuses) the live process and asks it to open a Remote Control session. Resolves to { session_url, ... }. */
-  async enableRemote({ name, model, effort, resume }) {
+  async enableRemote({ name, model, effort, resume }: { name?: string; model?: string | null; effort?: string | null; resume?: string | null }): Promise<unknown> {
     if (!this.live) {
       this.cancel();
       this.start({ agent: 'claude', prompt: '', model, effort, resume, live: true });
@@ -1440,31 +2083,31 @@ class StreamEngine extends EventEmitter {
   }
 
   /** Closes the Remote Control session and the live process; later turns spawn one process each again. */
-  async disableRemote() {
+  async disableRemote(): Promise<void> {
     const child = this.live;
     if (!child) return;
     await this.sendControl({ subtype: 'remote_control', enabled: false }).catch(() => {});
     if (this.live !== child) return;
     this.live = null;
     if (!child.turnCompleted) return; // a turn is running: its result ends the process (turn_complete closes stdin)
-    try { child.stdin.end(); } catch { /* gone */ }
+    try { child.stdin?.end(); } catch { /* gone */ }
     setTimeout(() => killTree(child), 3000).unref?.();
   }
 
-  sendControl(request, child = this.live) {
+  sendControl(request: { subtype: string; [key: string]: unknown }, child: ManagedChildProcess | null = this.live): Promise<unknown> {
     if (!child?.stdin?.writable) return Promise.reject(new Error('no live Claude process'));
     const id = `panel-${crypto.randomUUID()}`;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => { this.pendingControls.delete(id); reject(new Error(`${request.subtype}: no answer from Claude`)); }, 30000);
       this.pendingControls.set(id, { resolve: (value) => { clearTimeout(timer); resolve(value); }, reject: (error) => { clearTimeout(timer); reject(error); } });
-      child.stdin.write(JSON.stringify({ type: 'control_request', request_id: id, request }) + '\n');
+      child.stdin!.write(JSON.stringify({ type: 'control_request', request_id: id, request }) + '\n');
     });
   }
 
   /** Parses agy step/result usage objects into api-cost shape without double-counting thinking_tokens. */
-  parseAgyUsage(u) {
+  parseAgyUsage(u: any): AgyUsage | null {
     if (!u || typeof u !== 'object') return null;
-    const n = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
+    const n = (v: unknown): number => (Number.isFinite(Number(v)) && Number(v) > 0 ? Number(v) : 0);
     const cachedInput = n(u.cache_read_tokens ?? u.cached_input_tokens ?? u.cache_read_input_tokens ?? u.cachedInputTokens);
     const rawInput = n(u.input_tokens ?? u.inputTokens ?? u.prompt_tokens ?? u.promptTokens);
     const fresh = ('cache_read_tokens' in u || 'cache_read_input_tokens' in u) ? rawInput : Math.max(0, rawInput - cachedInput);
@@ -1475,17 +2118,17 @@ class StreamEngine extends EventEmitter {
   }
 
   /** Starts tracking an active Gemini API-key turn for live mid-turn cap enforcement and single-attempt settlement. */
-  beginKeyTurn(keyPlan, { model, conversationId = null } = {}) {
+  beginKeyTurn(keyPlan: KeyPlan | null | undefined, { model, conversationId = null }: { model?: string | null; conversationId?: string | null } = {}): KeyTurnState | null {
     this.clearKeyTurnTimer();
     const pool = geminiApiKeys();
-    if (!keyPlan?.use || !pool) { this.keyTurn = null; this.turnApiKeyId = null; return null; }
+    if (!keyPlan?.use || !pool || !keyPlan.id) { this.keyTurn = null; this.turnApiKeyId = null; return null; }
     const turnId = `kt-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
     const resumed = Boolean(conversationId);
     let baselineIdx = -1;
     if (conversationId) {
       try { baselineIdx = this.agyLatestIdxReader(conversationId); } catch { baselineIdx = -1; }
     }
-    const turn = {
+    const turn: KeyTurnState = {
       id: keyPlan.id,
       label: keyPlan.label || 'API key',
       hint: keyPlan.hint || '',
@@ -1512,12 +2155,12 @@ class StreamEngine extends EventEmitter {
     return turn;
   }
 
-  clearKeyTurnTimer() {
+  clearKeyTurnTimer(): void {
     if (this.keyTurn?.pollTimer) { clearInterval(this.keyTurn.pollTimer); this.keyTurn.pollTimer = null; }
   }
 
   /** Sums per-step stream usage recorded on `turn.stepUsage` as a fallback when trajectory DB isn't available. */
-  stepUsageTotal(turn) {
+  stepUsageTotal(turn: KeyTurnState | null): AgyUsage | null {
     if (!turn?.stepUsage?.size) return null;
     let fresh = 0, cachedInput = 0, output = 0;
     for (const u of turn.stepUsage.values()) {
@@ -1529,14 +2172,14 @@ class StreamEngine extends EventEmitter {
   }
 
   /** Computes current turn USD from per-call trajectory DB (authoritative) or step stream usage fallback. */
-  measureKeyTurnUsd(turn) {
+  measureKeyTurnUsd(turn: KeyTurnState | null): { usd: number; usage: AgyUsage | null; lastCallUsd: number } {
     if (!turn) return { usd: 0, usage: null, lastCallUsd: 0 };
-    let dbUsage = null;
+    let dbUsage: AgyUsage | null = null;
     // Never read from baselineIdx = -1 on a resumed conversation: if the pre-turn DB read failed,
     // summing from idx 0 would re-bill every earlier turn of the conversation.
     const canReadDb = turn.conversationId && typeof this.agyUsageReader === 'function' && (!turn.resumed || turn.baselineIdx >= 0);
     if (canReadDb) {
-      try { dbUsage = this.agyUsageReader(turn.conversationId, turn.baselineIdx); } catch { dbUsage = null; }
+      try { dbUsage = this.agyUsageReader(turn.conversationId || undefined, turn.baselineIdx) || null; } catch { dbUsage = null; }
     }
     const stepUsage = this.stepUsageTotal(turn);
     const dbUsd = dbUsage ? (this.costPricer({ model: turn.model, usage: dbUsage })?.usd || 0) : 0;
@@ -1548,7 +2191,7 @@ class StreamEngine extends EventEmitter {
   }
 
   /** Checks whether an active API-key turn has reached its key's cap; stops immediately if so. */
-  checkKeyTurnCap(child, { force = false } = {}) {
+  checkKeyTurnCap(child: ManagedChildProcess | null, { force = false }: { force?: boolean } = {}): boolean {
     const turn = this.keyTurn;
     const pool = geminiApiKeys();
     if (!turn || turn.settled || !pool || this.child !== child) return false;
@@ -1572,7 +2215,7 @@ class StreamEngine extends EventEmitter {
   }
 
   /** Settles an API-key turn into the pool ledger at most once, across every exit path. */
-  settleKeyTurn({ reportedUsage = null, skipRecord = false } = {}) {
+  settleKeyTurn({ reportedUsage = null, skipRecord = false }: { reportedUsage?: AgyUsage | null; skipRecord?: boolean } = {}): { keyId: string; usd: number; estimated: boolean } | null {
     const turn = this.keyTurn;
     if (!turn || turn.settled) { this.turnApiKeyId = null; return null; }
     turn.settled = true;
@@ -1595,7 +2238,7 @@ class StreamEngine extends EventEmitter {
     // conversation, so never bill raw cumulative usage on a resumed conversation without a prior baseline.
     const directUsd = Math.max(measured.usd || 0, turn.liveUsd || 0);
     const canUseReportedFallback = Boolean(deltaReported && (!turn.resumed || hadPriorConvBaseline));
-    const fallbackUsd = directUsd > 0 ? 0 : (canUseReportedFallback ? (this.costPricer({ model: turn.model, usage: deltaReported })?.usd || 0) : 0);
+    const fallbackUsd = directUsd > 0 ? 0 : (canUseReportedFallback && deltaReported ? (this.costPricer({ model: turn.model, usage: deltaReported })?.usd || 0) : 0);
     const bestUsd = directUsd > 0 ? directUsd : fallbackUsd;
     const estimated = !(bestUsd > 0);
     const settledUsd = bestUsd > 0 ? bestUsd : null;
@@ -1606,7 +2249,7 @@ class StreamEngine extends EventEmitter {
   }
 
   /** Recovers the real Google AI Studio error when `agy` emits an empty/generic `error_message` step and exits. */
-  async resolveSilentApiKeyError(child, lastDiagnostic = '') {
+  async resolveSilentApiKeyError(child: ManagedChildProcess | null, lastDiagnostic = ''): Promise<string> {
     const generic = /^Gemini API returned an error\.?$/i;
     const direct = [child?.lastAgyError, this.agyLimit, lastDiagnostic]
       .map((s) => String(s || '').replace(/\s+/g, ' ').trim())
@@ -1623,7 +2266,7 @@ class StreamEngine extends EventEmitter {
   }
 
   /** Stops a running Gemini API-key turn immediately when live usage or Google's own spend cap halts the key. */
-  stopForCap(child, { capSource = 'clanker', text = '', skipRecord = null } = {}) {
+  stopForCap(child: ManagedChildProcess | null, { capSource = 'clanker', text = '', skipRecord = null }: { capSource?: string; text?: string; skipRecord?: boolean | null } = {}): void {
     const turn = this.keyTurn;
     const pool = geminiApiKeys();
     if (!turn || turn.settled) return;
@@ -1658,24 +2301,30 @@ class StreamEngine extends EventEmitter {
     this.emit('event', { type: 'turn_complete', agent: 'gemini', interrupted: true, capStop: true });
   }
 
-  start({ agent, prompt, attachments = [], model, effort, resume = null, freshPrompt = null, codexCommand = null, codexCommandArgs = [], attempt = 0, live = false, permissionMode = null, planMode = false, codexProfile, compact = false, autoCompact = false, groqRouter = null, billing = null }) {
+  start({ agent, prompt = '', attachments = [], model, effort, resume = null, freshPrompt = null, codexCommand = null, codexCommandArgs = [], attempt = 0, live = false, permissionMode = null, planMode = false, codexProfile, compact = false, autoCompact = false, groqRouter = null, billing = null }: StartOptions): ManagedChildProcess | null | undefined {
     this.turnApiKeyId = null;
     if (agent === 'groq') {
       this.cancel();
-      const marker = {}; this.groqTurn = marker;
+      const marker: Record<string, never> = {};
+      this.groqTurn = marker;
       this.turn = { agent, prompt, model };
-      const local = LOCAL_MODELS.includes(model);
+      const local = LOCAL_MODELS.includes(model || '');
       void (async () => {
         try {
           if (attachments.length || !groqRouter) throw new Error('This fallback only supports text');
-          const text = await groqRouter.call(local ? 'local' : 'groq', { messages: [{role:'user', content:prompt}], model }, false, !local);
-          if(this.groqTurn === marker) this.emit('event',{type:'delta',text,agent});
+          const text = await groqRouter.call(local ? 'local' : 'groq', { messages: [{ role: 'user', content: prompt }], model }, false, !local);
+          if (this.groqTurn === marker) this.emit('event', { type: 'delta', text, agent });
         } catch {
-          if (this.groqTurn === marker) this.emit('event', { type: 'delta', agent, text: local
-            ? 'The local model could not answer. Check Ollama in Settings or choose an available CLI.'
-            : 'Groq and Cloudflare could not answer within the free budget or timeout. Choose an available CLI model or wait for the quota reset.' });
+          if (this.groqTurn === marker) this.emit('event', {
+            type: 'delta',
+            agent,
+            text: local
+              ? 'The local model could not answer. Check Ollama in Settings or choose an available CLI.'
+              : 'Groq and Cloudflare could not answer within the free budget or timeout. Choose an available CLI model or wait for the quota reset.',
+          });
+        } finally {
+          if (this.groqTurn === marker) { this.groqTurn = null; this.turn = null; this.emit('event', { type: 'turn_complete', agent }); }
         }
-        finally { if(this.groqTurn === marker) { this.groqTurn=null;this.turn=null;this.emit('event',{type:'turn_complete',agent}); } }
       })();
       return;
     }
@@ -1693,7 +2342,7 @@ class StreamEngine extends EventEmitter {
     this.turnApiKeyId = null; // the API key this turn is billed to, when it runs on one
     const effModel = model || this.models.gemini || defaultModel('gemini')?.model;
     const effectiveBilling = compact || autoCompact ? { ...(billing || {}), skipApiKey: true } : (billing || {});
-    const keyPlan = agent === 'gemini' ? (geminiApiKeys()?.plan(effModel, effectiveBilling) || { use: false }) : null;
+    const keyPlan: KeyPlan | null = agent === 'gemini' ? (geminiApiKeys()?.plan(effModel, effectiveBilling) || { use: false }) : null;
     // Every API key is at its cap on a manual turn: ask before falling back to the subscription.
     if (keyPlan?.blocked) {
       queueMicrotask(() => {
@@ -1753,7 +2402,7 @@ class StreamEngine extends EventEmitter {
     const shim = isCmd ? resolveShim(spec.command) : null;
     const useShell = isCmd && !shim;
     // A shell would split the name at its spaces: only the prompt travels safely there (over stdin).
-    if (useShell) { const at = spec.args.indexOf('--name'); if (at >= 0) spec.args.splice(at, 2); }
+    if (useShell) { const nameAt = spec.args.indexOf('--name'); if (nameAt >= 0) spec.args.splice(nameAt, 2); }
     const isCompacting = Boolean(compact || autoCompact);
     const rawCommand = shim ? shim.command : useShell ? `"${spec.command}"` : spec.command;
     const rawArgs = shim ? [...shim.args, ...spec.args] : spec.args;
@@ -1779,7 +2428,7 @@ class StreamEngine extends EventEmitter {
         } : {}),
       }),
       stdio: ['pipe', 'pipe', 'pipe'],
-    });
+    }) as ManagedChildProcess;
     if (wrapped.scopeUnit) child._clankerScopeUnit = wrapped.scopeUnit;
     this.child = child;
     child.agyHome = spec.env?.HOME || this.agyHome;
@@ -1794,10 +2443,10 @@ class StreamEngine extends EventEmitter {
     this.hadText = false;
     let stdoutBuffer = '';
     let stderrBuffer = '';
-    let agyInput = Promise.resolve();
+    let agyInput: Promise<unknown> = Promise.resolve();
     let lastDiagnostic = '';
     let signInDiagnostic = ''; // e.g. Copilot's "Error: No authentication information found." above its list of sign-in options
-    const rememberDiagnostic = line => {
+    const rememberDiagnostic = (line: string): void => {
       if (line.trim() && !/^WARNING:/i.test(line.trim())) lastDiagnostic = line.trim().slice(-16384);
       if (!signInDiagnostic && SIGNED_OUT_STDERR.test(line)) signInDiagnostic = line.trim().replace(/^error:\s*/i, '').slice(0, 240);
     };
@@ -1805,43 +2454,43 @@ class StreamEngine extends EventEmitter {
     child.watchdog = live ? null : setTimeout(() => { if (this.child === child) this.failUpstream(agent, `No response from ${agent} after ${FIRST_OUTPUT_TIMEOUT_MS / 1000}s.`); }, FIRST_OUTPUT_TIMEOUT_MS);
     child.watchdog?.unref?.();
     // A live process keeps talking between our turns (phone prompts), so it's always heard.
-    const current = () => this.child === child || this.live === child;
-    const consumeStdout = (chunk) => {
-      clearTimeout(child.watchdog);
+    const current = (): boolean => this.child === child || this.live === child;
+    const consumeStdout = (chunk: Buffer | string): void => {
+      clearTimeout(child.watchdog ?? undefined);
       child.watchdog = null;
       if (!current()) return;
       stdoutBuffer += chunk.toString();
       const lines = stdoutBuffer.split(/\r?\n/);
-      stdoutBuffer = lines.pop();
+      stdoutBuffer = lines.pop() ?? '';
       for (const line of lines) {
         if (!current()) return;
         if (agent === 'gemini') {
           // Await hidden question recovery before accepting any later text/result
           // from the same chunk. AGY can otherwise finish while the DB is read.
-          agyInput = agyInput.then(() => current() && this.consumeAgyLine(line, child));
+          agyInput = agyInput.then(() => { if (current()) return this.consumeAgyLine(line, child); });
         } else this.consumeLine(line, agent);
       }
     };
-    const consumeStderr = (chunk) => {
-      clearTimeout(child.watchdog);
+    const consumeStderr = (chunk: Buffer | string): void => {
+      clearTimeout(child.watchdog ?? undefined);
       child.watchdog = null;
       if (!current()) return;
       stderrBuffer += chunk.toString();
       const lines = stderrBuffer.split(/\r?\n/);
-      stderrBuffer = lines.pop();
+      stderrBuffer = lines.pop() ?? '';
       for (const line of lines) {
         if (!current()) return;
         rememberDiagnostic(line);
         this.consumeStderrLine(line, agent);
       }
     };
-    child.stdout.on('data', consumeStdout);
-    child.stderr.on('data', consumeStderr);
-    child.on('error', (error) => { child.reportedError = true; this.emit('event', { type: 'delta', text: `Unable to start ${agent}: ${error.message}`, model: agent, agent }); });
-    child.on('close', async (code) => {
-      clearTimeout(child.watchdog);
+    child.stdout?.on('data', consumeStdout);
+    child.stderr?.on('data', consumeStderr);
+    child.on('error', (error: Error) => { child.reportedError = true; this.emit('event', { type: 'delta', text: `Unable to start ${agent}: ${error.message}`, model: agent, agent }); });
+    child.on('close', async (code: number | null) => {
+      clearTimeout(child.watchdog ?? undefined);
       child.watchdog = null;
-      clearTimeout(child.agyErrorHangTimer);
+      clearTimeout(child.agyErrorHangTimer ?? undefined);
       child.agyErrorHangTimer = null;
       if (agent === 'gemini') {
         await agyInput;
@@ -1851,7 +2500,7 @@ class StreamEngine extends EventEmitter {
         }
       }
       if (this.warmAgy === child) {
-        clearTimeout(this.warmAgyTimer);
+        clearTimeout(this.warmAgyTimer ?? undefined);
         this.warmAgyTimer = null;
         this.warmAgy = null;
       }
@@ -1866,7 +2515,7 @@ class StreamEngine extends EventEmitter {
       if (stdoutBuffer.trim()) this.consumeLine(stdoutBuffer, agent);
       if (stderrBuffer.trim()) { rememberDiagnostic(stderrBuffer); this.consumeStderrLine(stderrBuffer, agent); }
       if (agent === 'gemini' && this.keyTurn && !this.keyTurn.settled) {
-        if (!this.hadText && !this.sawOutput && (child.agyErrorCount > 0 || this.agyLimit || GOOGLE_SPEND_CAP_RE.test(lastDiagnostic) || GEMINI_API_KEY_FATAL_RE.test(lastDiagnostic))) {
+        if (!this.hadText && !this.sawOutput && ((child.agyErrorCount || 0) > 0 || this.agyLimit || GOOGLE_SPEND_CAP_RE.test(lastDiagnostic) || GEMINI_API_KEY_FATAL_RE.test(lastDiagnostic))) {
           const reason = await this.resolveSilentApiKeyError(child, lastDiagnostic);
           this.stopForCap(child, { capSource: 'google', text: reason, skipRecord: true });
           return;
@@ -1881,15 +2530,15 @@ class StreamEngine extends EventEmitter {
       this.backgroundCommands.clear();
       if (code && agent === 'gemini' && this.agyLimit && !child.turnCompleted && !this.limitShown) {
         this.emit('event', { type: 'delta', text: `${this.hadText ? '\n\n' : ''}Gemini error: ${this.agyLimit}`, model: agent, agent, agyQuotaError: this.agyLimit });
-      } else if (!child.turnCompleted && !this.sawOutput && !child.reportedError && this.turn?.attempt > 0) {
+      } else if (!child.turnCompleted && !this.sawOutput && !child.reportedError && (this.turn?.attempt || 0) > 0) {
         this.failUpstream(agent, lastDiagnostic || `${agent} disconnected before replying.`);
         return;
       } else if (code && !child.turnCompleted && !this.sawOutput && !child.reportedError) {
         // "<CLI> error: Not signed in ..." is the line provider-access.js reads as a sign-in failure (hold + sign-in prompt).
         const detail = signInDiagnostic ? `${PROVIDER_ERROR_NAMES[agent] || agent} error: Not signed in. ${signInDiagnostic}` : lastDiagnostic;
-        this.emit('event', { type: 'delta', text: detail || silentTurnMessage({ agent, code, unrecognized: this.unrecognizedLines }) || `${agent} exited with code ${code}.`, model: agent, agent });
+        this.emit('event', { type: 'delta', text: detail || silentTurnMessage({ agent, code, unrecognized: this.unrecognizedLines || 0 }) || `${agent} exited with code ${code}.`, model: agent, agent });
       } else if (!code && !child.turnCompleted && !this.sawOutput && !child.reportedError) {
-        const text = lastDiagnostic || silentTurnMessage({ agent, code, unrecognized: this.unrecognizedLines, diagnostic: lastDiagnostic });
+        const text = lastDiagnostic || silentTurnMessage({ agent, code, unrecognized: this.unrecognizedLines || 0, diagnostic: lastDiagnostic });
         if (text) this.emit('event', { type: 'delta', text, model: agent, agent });
       }
       this.child = null;
@@ -1897,15 +2546,24 @@ class StreamEngine extends EventEmitter {
     });
     // End stdin: every CLI here treats it as the whole prompt and would
     // otherwise wait for more input forever.
-    child.stdin.on('error', () => {});
+    child.stdin?.on('error', () => {});
     if (live) return child; // the first message comes later, from either side
-    if (spec.keepStdinOpen) child.stdin.write(spec.input);
-    else child.stdin.end(spec.input || '');
+    if (spec.keepStdinOpen) child.stdin?.write(spec.input || '');
+    else child.stdin?.end(spec.input || '');
     return child;
   }
 
   /** True when the idle warm agy process matches the next turn's model, flags, workspace, and conversation. */
-  canReuseWarmAgy({ model, effort, resume = null, permissionMode = null, attachments = [], compact = false, autoCompact = false, keyPlan = undefined } = {}) {
+  canReuseWarmAgy({ model, effort, resume = null, permissionMode = null, attachments = [], compact = false, autoCompact = false, keyPlan = undefined }: {
+    model?: string | null;
+    effort?: string | null;
+    resume?: string | null;
+    permissionMode?: string | null;
+    attachments?: string[];
+    compact?: boolean;
+    autoCompact?: boolean;
+    keyPlan?: KeyPlan | null;
+  } = {}): boolean {
     if (!this.keepAgyWarm || compact || autoCompact) return false;
     const child = this.warmAgy;
     if (!child || child.killed || child.exitCode !== null || child.signalCode !== null || !child.stdin?.writable || !child.turnCompleted) return false;
@@ -1915,7 +2573,7 @@ class StreamEngine extends EventEmitter {
     const effectiveEffort = this.agyEffortFlag(effectiveModel, effort);
     const effectivePerm = this.effectivePermissionMode('gemini', permissionMode);
     if (cfg.account !== accountId('gemini')) return false;
-    const expectedKeyId = keyPlan !== undefined ? (keyPlan?.use ? keyPlan.id : null) : (geminiApiKeys()?.plan(effectiveModel).id || null);
+    const expectedKeyId = keyPlan !== undefined ? (keyPlan?.use ? (keyPlan.id || null) : null) : (geminiApiKeys()?.plan(effectiveModel).id || null);
     if ((cfg.apiKeyId || null) !== expectedKeyId) return false; // another key (or none) takes this turn
     if (effectiveModel !== cfg.model || effectiveEffort !== cfg.effort || effectivePerm !== cfg.permissionMode) return false;
     if (path.resolve(this.cwd) !== cfg.cwd) return false;
@@ -1928,10 +2586,20 @@ class StreamEngine extends EventEmitter {
   }
 
   /** Sends a follow-up prompt over the already-warm agy stream-json stdin without cold-starting a new CLI process. */
-  sendToWarmAgy({ prompt, attachments = [], model, effort, resume = null, freshPrompt = null, attempt = 0, permissionMode = null, keyPlan = undefined }) {
+  sendToWarmAgy({ prompt, attachments = [], model, effort, resume = null, freshPrompt = null, attempt = 0, permissionMode = null, keyPlan = undefined }: {
+    prompt: string;
+    attachments?: string[];
+    model?: string | null;
+    effort?: string | null;
+    resume?: string | null;
+    freshPrompt?: string | null;
+    attempt?: number;
+    permissionMode?: string | null;
+    keyPlan?: KeyPlan | null;
+  }): ManagedChildProcess | null {
     const child = this.warmAgy;
     if (!child?.stdin?.writable) return null;
-    clearTimeout(this.warmAgyTimer);
+    clearTimeout(this.warmAgyTimer ?? undefined);
     this.warmAgyTimer = null;
     const effModel = model || this.models.gemini || defaultModel('gemini')?.model;
     const spec = this.commandFor('gemini', prompt, attachments, { model, effort, resume, permissionMode, keyPlan });
@@ -1944,11 +2612,11 @@ class StreamEngine extends EventEmitter {
     this.lastContextTokens = 0;
     this.agyEdits.clear();
     this.agyChecklists.clear();
-    clearTimeout(child.watchdog);
+    clearTimeout(child.watchdog ?? undefined);
     child.watchdog = setTimeout(() => { if (this.child === child) this.failUpstream('gemini', `No response from gemini after ${FIRST_OUTPUT_TIMEOUT_MS / 1000}s.`); }, FIRST_OUTPUT_TIMEOUT_MS);
     child.watchdog.unref?.();
     try {
-      child.stdin.write(spec.input);
+      child.stdin.write(spec.input || '');
       return child;
     } catch {
       this.closeWarmAgy(child, { immediate: true });
@@ -1957,10 +2625,10 @@ class StreamEngine extends EventEmitter {
   }
 
   /** Starts the idle TTL timer after a warm agy turn completes so inactive chats release RAM automatically. */
-  armWarmAgyIdle(child) {
+  armWarmAgyIdle(child: ManagedChildProcess | null): void {
     if (!child || this.warmAgy !== child) return;
     this.lastWarmAt = Date.now();
-    clearTimeout(this.warmAgyTimer);
+    clearTimeout(this.warmAgyTimer ?? undefined);
     this.warmAgyTimer = null;
     if (!(this.agyIdleMs > 0)) return;
     this.warmAgyTimer = setTimeout(() => {
@@ -1970,21 +2638,21 @@ class StreamEngine extends EventEmitter {
   }
 
   /** True when this engine holds an idle warm agy or Codex app-server process between turns. */
-  hasIdleWarm() {
+  hasIdleWarm(): boolean {
     return Boolean((this.warmAgy && this.warmAgy.turnCompleted) || (this.codexServer && !this.codexActive));
   }
 
   /** Active child process pids tracked by this engine (for memory-guard tracking). */
-  activeChildPids() {
-    const pids = new Set();
+  activeChildPids(): number[] {
+    const pids = new Set<number>();
     for (const child of [this.child, this.warmAgy, this.live, this.codexServer?.child]) {
-      if (child && child.pid > 1 && child.exitCode === null && child.signalCode === null) pids.add(child.pid);
+      if (child && child.pid && child.pid > 1 && child.exitCode === null && child.signalCode === null) pids.add(child.pid);
     }
     return [...pids];
   }
 
   /** Memory is short: closes any idle warm agy or Codex app-server waiting between turns. True when at least one closed. */
-  releaseIdleWarm() {
+  releaseIdleWarm(): boolean {
     let closed = false;
     const child = this.warmAgy;
     if (child && child.turnCompleted) {
@@ -1998,12 +2666,12 @@ class StreamEngine extends EventEmitter {
   }
 
   /** Closes the warm agy process gracefully via stdin EOF (or kills immediately on cancel/dispose). */
-  closeWarmAgy(child = this.warmAgy, { immediate = false } = {}) {
+  closeWarmAgy(child: ManagedChildProcess | null = this.warmAgy, { immediate = false }: { immediate?: boolean } = {}): void {
     if (!child) return;
-    clearTimeout(child.watchdog);
+    clearTimeout(child.watchdog ?? undefined);
     child.watchdog = null;
     if (this.warmAgy === child) {
-      clearTimeout(this.warmAgyTimer);
+      clearTimeout(this.warmAgyTimer ?? undefined);
       this.warmAgyTimer = null;
       this.warmAgy = null;
     }
@@ -2015,14 +2683,22 @@ class StreamEngine extends EventEmitter {
   }
 
   /** A panel turn into the live process: same message shape a fresh process would get. */
-  sendToLive({ agent, prompt, attachments, model, effort, permissionMode }, child = this.live) {
+  sendToLive({ agent, prompt, attachments, model, effort, permissionMode }: {
+    agent: string;
+    prompt: string;
+    attachments: string[];
+    model?: string | null;
+    effort?: string | null;
+    permissionMode?: string | null;
+  }, child: ManagedChildProcess | null = this.live): ManagedChildProcess | null {
+    if (!child) return null;
     const spec = this.commandFor(agent, prompt, attachments, { model, effort, permissionMode });
     this.child = child;
     this.turn = { agent, prompt, attachments, model, effort, permissionMode, attempt: 0 };
     this.beginLiveTurn();
     try {
       // Only the Remote Control process replays user messages; its replay is ours, not the phone's.
-      this.expectEcho = child === this.live ? JSON.parse(spec.input)?.message?.content ?? null : null;
+      this.expectEcho = child === this.live ? JSON.parse(spec.input || '')?.message?.content ?? null : null;
     } catch {
       this.expectEcho = null;
     }
@@ -2032,19 +2708,19 @@ class StreamEngine extends EventEmitter {
       this.sendControl({ subtype: 'set_permission_mode', mode: mode === 'fullAccess' ? 'bypassPermissions' : mode === 'auto' ? 'auto' : 'default' }, child).then(() => {
         if (this.child !== child || this.turn !== turn) return;
         child.permissionMode = mode;
-        child.stdin.write(spec.input);
-      }).catch((error) => {
+        child.stdin?.write(spec.input || '');
+      }).catch((error: unknown) => {
         if (this.child !== child || this.turn !== turn) return;
-        this.emit('event', { type: 'delta', text: `Unable to apply model permissions: ${error.message}`, agent });
+        this.emit('event', { type: 'delta', text: `Unable to apply model permissions: ${errorMessage(error)}`, agent });
         child.turnCompleted = true;
         this.emit('event', { type: 'turn_complete', agent });
       });
-    } else child.stdin.write(spec.input);
+    } else child.stdin?.write(spec.input || '');
     return child;
   }
 
   /** Per-turn state for a turn inside the live process (started here or from the phone). */
-  beginLiveTurn() {
+  beginLiveTurn(): void {
     this.tokens = noTokens();
     this.blockCount = 0;
     this.lastTextKey = null;
@@ -2060,12 +2736,12 @@ class StreamEngine extends EventEmitter {
     if (this.child) this.child.turnCompleted = false; // the live or kept-open process this turn runs in
   }
 
-  relative(text) {
+  relative(text: string): string {
     const root = path.resolve(this.cwd) + path.sep;
     return text.split(root).join('').split(root.toLowerCase()).join('');
   }
 
-  consumeStderrLine(line, agent) {
+  consumeStderrLine(line: string, agent: string): void {
     if (!line.trim()) return;
 
     // 1. Startup recovery checks (only active before any output has streamed)
@@ -2082,11 +2758,14 @@ class StreamEngine extends EventEmitter {
         this.failUpstream(agent, line);
         return;
       }
-      if (this.fallback && MODEL_UNAVAILABLE.test(line) && opusFallback()) {
-        const { model, effort, label } = opusFallback();
-        this.emit('event', { type: 'notice', text: `This claude CLI can't run the selected Opus model, so this turn runs on ${label}. Update Claude Code to use Opus.`, agent });
-        this.start({ ...this.fallback, model, effort });
-        return;
+      if (this.fallback && MODEL_UNAVAILABLE.test(line)) {
+        const fb = opusFallback();
+        if (fb) {
+          const { model, effort, label } = fb;
+          this.emit('event', { type: 'notice', text: `This claude CLI can't run the selected Opus model, so this turn runs on ${label}. Update Claude Code to use Opus.`, agent });
+          this.start({ ...this.fallback, model, effort });
+          return;
+        }
       }
     }
 
@@ -2102,8 +2781,8 @@ class StreamEngine extends EventEmitter {
     this.emit('diagnostic', { agent, text: line, timestamp: new Date().toISOString() });
   }
 
-  async consumeAgyLine(line, child) {
-    let raw;
+  async consumeAgyLine(line: string, child: ManagedChildProcess): Promise<void> {
+    let raw: any;
     try { raw = JSON.parse(line); } catch { /* ordinary diagnostics */ }
     if (raw?.event === 'init') {
       child.agyConversationId = raw.conversation_id;
@@ -2132,8 +2811,8 @@ class StreamEngine extends EventEmitter {
         return;
       }
       if (step.step_type === 'system_message') return;
-      let questions;
-      let failure;
+      let questions: unknown;
+      let failure: unknown;
       for (let attempt = 0; attempt < 8 && this.child === child; attempt++) {
         try {
           questions = await this.agyQuestionReader(convId, step.step_index);
@@ -2143,14 +2822,14 @@ class StreamEngine extends EventEmitter {
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
       if (this.child !== child) return;
-      if (failure || questions === undefined) this.emit('event', { type: 'notice', agent: 'gemini', text: `Could not read AGY's hidden step: ${failure?.message || 'the local trajectory was not saved in time'}. A question may have been skipped by AGY.` });
+      if (failure || questions === undefined) this.emit('event', { type: 'notice', agent: 'gemini', text: `Could not read AGY's hidden step: ${(failure instanceof Error ? failure.message : (failure as any)?.message) || 'the local trajectory was not saved in time'}. A question may have been skipped by AGY.` });
       if (agyQuestions(questions).length) {
         this.consumeLine(JSON.stringify({ event: 'step_update', step_update: { ...step, step_type: 'tool', state: 'ACTIVE', tool_name: 'ask_question', tool_info: { parameters: { questions } } } }), 'gemini');
         return;
       }
     }
     if (step?.step_type === 'error_message' && this.child === child) {
-      clearTimeout(child.agyErrorHangTimer);
+      clearTimeout(child.agyErrorHangTimer ?? undefined);
       child.agyErrorHangTimer = null;
       const convId = step.conversation_id || child.agyConversationId;
       let errText = at(step.error) || at(step.error_message) || at(step.message);
@@ -2209,7 +2888,7 @@ class StreamEngine extends EventEmitter {
     }
     if (this.child === child) {
       if (raw?.event === 'result' || (step && step.step_type !== 'error_message')) {
-        clearTimeout(child.agyErrorHangTimer);
+        clearTimeout(child.agyErrorHangTimer ?? undefined);
         child.agyErrorHangTimer = null;
       }
       if (step?.step_type === 'tool') line = this.enrichAgyStep(child, raw, step) ?? line;
@@ -2224,7 +2903,7 @@ class StreamEngine extends EventEmitter {
       if (begins || raw?.event === 'result') this.emitAgyContext(child, step?.conversation_id, raw?.event === 'result');
       if (this.keyTurn && !this.keyTurn.settled) {
         if (raw?.event === 'result') {
-          if (!this.hadText && !this.sawOutput && (child.agyErrorCount > 0 || this.agyLimit)) {
+          if (!this.hadText && !this.sawOutput && ((child.agyErrorCount || 0) > 0 || this.agyLimit)) {
             const reason = await this.resolveSilentApiKeyError(child, '');
             this.stopForCap(child, { capSource: 'google', text: reason, skipRecord: true });
             return;
@@ -2248,17 +2927,17 @@ class StreamEngine extends EventEmitter {
    * outlived its wait) is remembered by what it runs, so a later `manage_task` card says "kill  enroll --help (task-262)" and
    * not a bare conversation id. Returns the rewritten line, or undefined when there is nothing to add.
    */
-  resolveAgySubagentRole(child, conversationId, subagentId) {
+  resolveAgySubagentRole(child: ManagedChildProcess | null, conversationId: string | undefined, subagentId: string): string {
     const key = at(subagentId).trim().toLowerCase();
     if (!key) return '';
     const roles = (this.agySubagentRoles ||= new Map());
-    if (roles.has(key)) return roles.get(key);
+    if (roles.has(key)) return roles.get(key) || '';
     const found = agyStepOutput.findSubagentRole(conversationId, subagentId, { home: child?.agyHome || this.agyHome });
     if (found) roles.set(key, found);
     return found;
   }
 
-  emitAgySubagentSystemError(child, stepIndex, parsed) {
+  emitAgySubagentSystemError(child: ManagedChildProcess, stepIndex: number, parsed: ParsedSubagentError): void {
     const seen = (child.agySeenSystemErrorSteps ||= new Set());
     if (Number.isSafeInteger(stepIndex)) {
       if (seen.has(stepIndex)) return;
@@ -2272,8 +2951,8 @@ class StreamEngine extends EventEmitter {
     this.agySubagents.failByConversationId(parsed.conversationId, notice, short);
   }
 
-  enrichAgyStep(child, raw, step) {
-    const conversationId = step.conversation_id || child.agyConversationId;
+  enrichAgyStep(child: ManagedChildProcess, raw: Record<string, unknown>, step: Record<string, any>): string | undefined {
+    const conversationId: string | undefined = step.conversation_id || child.agyConversationId;
     const tasks = (child.agyTasks ||= new Map()); // task id -> what it runs
     const summaries = (child.agySummaries ||= new Map()); // step index -> the call's own one-line summary
     const roles = (this.agySubagentRoles ||= new Map());
@@ -2289,7 +2968,7 @@ class StreamEngine extends EventEmitter {
         }
         if (normTool === 'managesubagents' && Array.isArray(params.ConversationIds) && params.ConversationIds.length) {
           let resolved = false;
-          const labels = params.ConversationIds.map((cid) => {
+          const labels = params.ConversationIds.map((cid: string) => {
             const label = this.resolveAgySubagentRole(child, conversationId, cid);
             if (label) { resolved = true; return label; }
             return cid;
@@ -2298,11 +2977,12 @@ class StreamEngine extends EventEmitter {
           return JSON.stringify({ ...raw, step_update: { ...step, tool_info: { ...step.tool_info, parameters: { ...params, ConversationLabels: labels } } } });
         }
         if (normTool !== 'managetask' || typeof params.TaskId !== 'string') return undefined;
-        const known = tasks.get(params.TaskId.split('/').pop());
+        const shortId = params.TaskId.split('/').pop() || '';
+        const known = tasks.get(shortId);
         const home = child.agyHome || this.agyHome;
         const label = known || agyStepOutput.taskLabel(agyStepOutput.findTaskDescription(conversationId, params.TaskId, { home }),
           agyStepOutput.readTaskLog(conversationId, params.TaskId, { home, lines: 1, head: true }));
-        if (label && !known) tasks.set(params.TaskId.split('/').pop(), label);
+        if (label && !known) tasks.set(shortId, label);
         if (!label) return undefined;
         return JSON.stringify({ ...raw, step_update: { ...step, tool_info: { ...step.tool_info, parameters: { ...params, TaskLabel: label } } } });
       }
@@ -2327,7 +3007,7 @@ class StreamEngine extends EventEmitter {
   }
 
   /** How full Gemini's window is: its last model call's tokens (stream usage has only the fresh part) against agy's own budget. */
-  emitAgyContext(child, conversationId, force) {
+  emitAgyContext(child: ManagedChildProcess, conversationId: string | undefined, force: boolean): void {
     if (!force && Date.now() - (child.agyContextAt || 0) < 1500) return; // a tool-heavy turn starts many steps a second
     child.agyContextAt = Date.now();
     try {
@@ -2347,7 +3027,7 @@ class StreamEngine extends EventEmitter {
     } catch { child.agyDbUnavailable = true; /* no trajectory file: the stream's own usage numbers stand in */ }
   }
 
-  emitAgyThoughts(child, step) {
+  emitAgyThoughts(child: ManagedChildProcess, step: Record<string, any>): void {
     const id = step.conversation_id || child.agyConversationId;
     try {
       for (const { idx, text } of this.agyThoughtReader(id, child.agyThoughtCursor ?? -1, step.step_index + (step.text_delta ? 1 : 0)) || []) {
@@ -2357,7 +3037,7 @@ class StreamEngine extends EventEmitter {
     } catch { /* no trajectory file (another agy build, no node:sqlite): the step just shows without its thinking */ }
   }
 
-  consumeLine(line, agent) {
+  consumeLine(line: string, agent: string): void {
     if (!line.trim()) return;
     if (this.resumeRetry && !this.sawOutput && (RESUME_FAILED.test(line) || /"is_error":\s*true[\s\S]*"num_turns":\s*0\b/.test(line))) {
       const retry = this.resumeRetry;
@@ -2371,21 +3051,23 @@ class StreamEngine extends EventEmitter {
       this.failUpstream(agent, line);
       return;
     }
-    if (this.fallback && !this.sawOutput && MODEL_UNAVAILABLE.test(line) && opusFallback()) {
-      const { model, effort, label } = opusFallback();
-      this.emit('event', { type: 'notice', text: `This claude CLI can't run the selected Opus model, so this turn runs on ${label}. Update Claude Code to use Opus.`, agent });
-      this.start({ ...this.fallback, model, effort }); // no opus in `model`, so it never falls back twice
-      return;
+    if (this.fallback && !this.sawOutput && MODEL_UNAVAILABLE.test(line)) {
+      const fb = opusFallback();
+      if (fb) {
+        const { model, effort, label } = fb;
+        this.emit('event', { type: 'notice', text: `This claude CLI can't run the selected Opus model, so this turn runs on ${label}. Update Claude Code to use Opus.`, agent });
+        this.start({ ...this.fallback, model, effort }); // no opus in `model`, so it never falls back twice
+        return;
+      }
     }
-    let event;
     // Non-JSON lines are the CLI's own stderr chatter: show them as text.
     // (No more guessing "approval" prompts from free text -- none of these
     // CLIs accept a typed y/n; real approvals arrive as control_requests.)
-    let raw;
+    let raw: any;
     try { raw = JSON.parse(line); } catch { raw = undefined; }
     // Answers to our own control requests (Remote Control on/off, interrupt).
     if (raw?.type === 'control_response' && this.pendingControls.has(raw.response?.request_id)) {
-      const pending = this.pendingControls.get(raw.response.request_id);
+      const pending = this.pendingControls.get(raw.response.request_id)!;
       this.pendingControls.delete(raw.response.request_id);
       if (raw.response.subtype === 'success') pending.resolve(raw.response.response || {});
       else pending.reject(new Error(raw.response.error || 'Claude refused the request'));
@@ -2408,12 +3090,12 @@ class StreamEngine extends EventEmitter {
       if (counts && (counts.final || counts.id === null || counts.id !== this.tokens.lastId)) {
         this.tokens = counts.final
           ? { input: counts.input, output: counts.output, lastId: null, detail: counts.detail }
-          : { input: this.tokens.input + counts.input, output: this.tokens.output + counts.output, lastId: counts.id, detail: addDetail(this.tokens.detail, counts.detail) };
+          : { input: this.tokens.input + counts.input, output: this.tokens.output + counts.output, lastId: counts.id ?? null, detail: addDetail(this.tokens.detail, counts.detail) };
         const { input: inputTokens, output: outputTokens } = this.tokens;
         if (inputTokens + outputTokens) this.emit('event', { type: 'token_usage', agent, inputTokens, outputTokens, totalTokens: inputTokens + outputTokens });
       }
     }
-    let events;
+    let events: NormalizedEvent[];
     try { events = raw === undefined ? [{ type: 'delta', text: line, model: agent, agent }] : normalizeEvents(raw, agent); } catch { events = [{ type: 'delta', text: line, model: agent, agent }]; }
     if (raw !== undefined) {
       const gap = unrenderedTracker.record(agent, raw, events.length > 1 ? events : events[0] || null);
@@ -2429,7 +3111,7 @@ class StreamEngine extends EventEmitter {
     for (const event of events) this.dispatchNormalizedEvent(event, raw, agent);
   }
 
-  dispatchNormalizedEvent(event, raw, agent) {
+  dispatchNormalizedEvent(event: NormalizedEvent | null | undefined, raw: any, agent: string): void {
     if (!event) return;
     if (event.type === 'reaction') {
       if (event.toolId) (this.reactionToolIds ||= new Set()).add(event.toolId);
@@ -2454,10 +3136,10 @@ class StreamEngine extends EventEmitter {
     }
     if (event.type === 'user_message') {
       // Our own message echoed back, or a prompt typed in the Claude app (which starts a turn here).
-      if (this.expectEcho !== null && event.text.trim() === this.expectEcho.trim()) { this.expectEcho = null; return; }
+      if (this.expectEcho !== null && (event.text || '').trim() === this.expectEcho.trim()) { this.expectEcho = null; return; }
       if (!this.live) return;
       this.child = this.live;
-      this.turn = { agent, prompt: event.text, attachments: [], attempt: 0 };
+      this.turn = { agent, prompt: event.text || '', attachments: [], attempt: 0 };
       this.beginLiveTurn();
       this.emit('event', { type: 'remote_prompt', text: event.text, agent });
       return;
@@ -2495,7 +3177,7 @@ class StreamEngine extends EventEmitter {
     delete event.limit;
     delete event.limitError;
     if (event.type === 'turn_complete' && event.error) {
-      const errorText = event.error;
+      const errorText = String(event.error);
       delete event.error;
       if (!this.child?.turnCompleted && !this.limitShown) {
         this.emit('event', { type: 'upstream_error', agent, detail: errorText.trim().slice(0, 400) || 'turn failed' });
@@ -2509,7 +3191,7 @@ class StreamEngine extends EventEmitter {
       if (agent === 'claude' && (raw?.is_error || this.limitShown)) this.backgroundCommands.clear();
       // Claude Code's cost figure is a running total for its process (one process lives across a chat's turns), so this
       // turn's share is the rise since the last one; a lower figure means a new process that started from zero.
-      if (Number.isFinite(event.costUsd) && this.child) {
+      if (typeof event.costUsd === 'number' && Number.isFinite(event.costUsd) && this.child) {
         const seen = this.child.costSeen || 0;
         this.child.costSeen = event.costUsd;
         event.costUsd = event.costUsd >= seen ? event.costUsd - seen : event.costUsd;
@@ -2526,7 +3208,7 @@ class StreamEngine extends EventEmitter {
         else if (this.child === this.lingering) this.releaseLingering();
         else if (agent === 'gemini' && this.child === this.warmAgy && !agyTurnErrored) this.armWarmAgyIdle(this.child);
         else {
-          if (this.child === this.warmAgy) { clearTimeout(this.warmAgyTimer); this.warmAgyTimer = null; this.warmAgy = null; }
+          if (this.child === this.warmAgy) { clearTimeout(this.warmAgyTimer ?? undefined); this.warmAgyTimer = null; this.warmAgy = null; }
           this.child.stdin.end();
         }
       }
@@ -2534,22 +3216,22 @@ class StreamEngine extends EventEmitter {
     // agy's edit steps carry only the target path, never the text, so the lines come from the
     // file itself: read when the edit starts, compared when it's done. The card is held until
     // then (edits take milliseconds) so it arrives with its diff and +/- counts.
-    if (agent === 'gemini' && event.type === 'tool_start' && event.name === 'edit' && event.file) {
+    if (agent === 'gemini' && event.type === 'tool_start' && event.name === 'edit' && event.file && event.toolId) {
       this.agyEdits.set(event.toolId, { event, file: path.resolve(this.cwd, event.file) });
       return;
     }
-    if (agent === 'gemini' && event.type === 'tool_end' && this.agyEdits.has(event.toolId)) {
-      const { event: start, file } = this.agyEdits.get(event.toolId);
+    if (agent === 'gemini' && event.type === 'tool_end' && event.toolId && this.agyEdits.has(event.toolId)) {
+      const { event: start, file } = this.agyEdits.get(event.toolId)!;
       this.agyEdits.delete(event.toolId);
       if (!event.error) start.diff = this.fileDiff(file);
-      for (const key of ['file', 'command']) if (start[key]) start[key] = this.relative(start[key]);
+      for (const key of ['file', 'command'] as const) if (start[key]) start[key] = this.relative(start[key]!);
       this.emit('event', start);
     }
     if (event.type === 'tool_start' && 'checklist' in event) {
-      if (event.checklist) this.agyChecklists.set(event.toolId, event.checklist);
+      if (event.checklist && event.toolId) this.agyChecklists.set(event.toolId, event.checklist);
       delete event.checklist;
     }
-    if (event.type === 'tool_end' && this.agyChecklists.has(event.toolId)) {
+    if (event.type === 'tool_end' && event.toolId && this.agyChecklists.has(event.toolId)) {
       if (!event.error) event.output = this.agyChecklists.get(event.toolId);
       this.agyChecklists.delete(event.toolId);
     }
@@ -2559,31 +3241,31 @@ class StreamEngine extends EventEmitter {
     }
     // Cards show workspace-relative paths, not the absolute ones the CLIs report.
     if (event.type === 'tool_start' || event.type === 'approval_required') {
-      for (const key of ['file', 'command']) if (event[key]) event[key] = this.relative(event[key]);
+      for (const key of ['file', 'command'] as const) if (event[key]) event[key] = this.relative(event[key]!);
     }
     if (event.type === 'question_required' && event.deferred) {
       if (!this.interactive) return; // Unattended AGY runs keep their native skip-and-continue behavior.
       const child = this.child;
       this.emit('event', event);
       // The reply would otherwise go on as if the user had skipped it. Closing the turn here makes the answer the next one.
-      if (child && this.warmAgy === child) { clearTimeout(this.warmAgyTimer); this.warmAgyTimer = null; this.warmAgy = null; }
+      if (child && this.warmAgy === child) { clearTimeout(this.warmAgyTimer ?? undefined); this.warmAgyTimer = null; this.warmAgy = null; }
       this.consumeLine(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: '' } }), agent);
       if (child && this.child === child) { killTree(child); this.child = null; }
       return;
     }
-    if (event.type === 'approval_required' || event.type === 'question_required') {
+    if ((event.type === 'approval_required' || event.type === 'question_required') && event.actionId) {
       this.approvals.set(event.actionId, { child: this.child, input: event.input, suggestions: event.suggestions || [], appServer: event.appServer || null, questions: event.questions || [] });
       delete event.input;
       delete event.suggestions;
       delete event.appServer;
     }
-    if (event.type === 'approval_cancelled') this.approvals.delete(event.actionId);
+    if (event.type === 'approval_cancelled' && event.actionId) this.approvals.delete(event.actionId);
     // Whole-message text from separate blocks gets a paragraph break between them.
     if (event.type === 'delta') {
       if (agent === 'claude' && isLimitNotice(event.text)) this.limitShown = true;
       if (agent === 'gemini' && /^Gemini error: RESOURCE_EXHAUSTED/i.test(event.text || '')) this.limitShown = true;
       if (this.hadText && /^Gemini error: The stream was interrupted/i.test(event.text || '')) return;
-      const key = event.block ? `block-${++this.blockCount}` : event.step != null ? `step-${event.step}` : 'stream';
+      const key = event.block ? `block-${(this.blockCount = (this.blockCount as number) + 1)}` : event.step != null ? `step-${event.step}` : 'stream';
       if (this.lastTextKey && this.lastTextKey !== key && this.hadText) event.text = `\n\n${event.text}`;
       this.lastTextKey = key;
       this.hadText = true;
@@ -2609,7 +3291,7 @@ class StreamEngine extends EventEmitter {
    * panel shows them in the agents viewer instead of mixing them into the main reply.
    * Returns true when the line belonged to a subagent and needs nothing else.
    */
-  consumeSubagentLine(raw, agent) {
+  consumeSubagentLine(raw: any, agent: string): boolean {
     if (!raw || typeof raw !== 'object') return false;
     if (agent === 'copilot') return this.consumeCopilotSubagentLine(raw);
     if (agent === 'gemini' && raw.event === 'step_update' && raw.step_update) {
@@ -2629,11 +3311,11 @@ class StreamEngine extends EventEmitter {
     const parentId = typeof raw.parent_tool_use_id === 'string' ? raw.parent_tool_use_id : null;
     if (parentId && (raw.type === 'assistant' || raw.type === 'user')) {
       const model = raw.type === 'assistant' ? at(raw.message?.model) : '';
-      let events = [];
+      let events: NormalizedEvent[] = [];
       try { events = normalizeEvents(raw, agent); } catch { /* not a shape we render */ }
       for (const event of events) {
         if (event && event.type !== 'user_message') {
-          if (event.type === 'tool_start') for (const key of ['file', 'command']) if (event[key]) event[key] = this.relative(event[key]);
+          if (event.type === 'tool_start') for (const key of ['file', 'command'] as const) if (event[key]) event[key] = this.relative(event[key]!);
           this.emit('event', { type: 'subagent_event', id: parentId, event, agent, ...(model && { model }) });
         } else if (event?.type === 'user_message') {
           // The task text the subagent was handed arrives as its first user message.
@@ -2661,7 +3343,7 @@ class StreamEngine extends EventEmitter {
     if (raw.type === 'user') {
       for (const block of blocks) {
         if (agent === 'claude' && block?.type === 'tool_result') {
-          const output = Array.isArray(block.content) ? block.content.map((c) => at(c?.text)).join('') : at(block.content);
+          const output = Array.isArray(block.content) ? block.content.map((c: any) => at(c?.text)).join('') : at(block.content);
           const task = /Command running in background with ID:\s*([\w-]+)/i.exec(output);
           if (task) {
             this.backgroundCommands.set(block.tool_use_id, task[1]);
@@ -2670,7 +3352,7 @@ class StreamEngine extends EventEmitter {
           }
         }
         if (block?.type !== 'tool_result' || !this.subagentIds.has(block.tool_use_id)) continue;
-        const output = Array.isArray(block.content) ? block.content.map((c) => at(c?.text)).join('') : at(block.content);
+        const output = Array.isArray(block.content) ? block.content.map((c: any) => at(c?.text)).join('') : at(block.content);
         // A background agent's call returns at once with a launch note; it keeps working after that.
         const launched = /async agent launched|running in the background|agent is working in the background/i.test(output);
         if (!launched) this.subagentIds.delete(block.tool_use_id);
@@ -2696,10 +3378,10 @@ class StreamEngine extends EventEmitter {
     return false;
   }
 
-  consumeCopilotSubagentLine(raw) {
+  consumeCopilotSubagentLine(raw: any): boolean {
     const data = raw.data || {};
     const id = at(data.toolCallId);
-    const emit = (event) => this.emit('event', { agent: 'copilot', ...event });
+    const emit = (event: Record<string, unknown>): void => { this.emit('event', { agent: 'copilot', ...event }); };
     if (raw.type === 'subagent.started' && id) {
       this.subagentIds.add(id);
       if (raw.agentId) this.copilotSubagents.set(raw.agentId, id);
@@ -2715,15 +3397,16 @@ class StreamEngine extends EventEmitter {
     }
     const parent = at(data.parentToolCallId) || this.copilotSubagents.get(raw.agentId);
     if (!parent) return false;
-    const event = raw.type === 'user.message' && at(data.content) ? { type: 'task', text: data.content }
-      : providers.get('copilot').normalizeEvent(raw, { nested: true });
-    if (event?.type === 'tool_start') for (const key of ['file', 'command']) if (event[key]) event[key] = this.relative(event[key]);
+    const rawEvent = raw.type === 'user.message' && at(data.content) ? { type: 'task', text: data.content } as NormalizedEvent
+      : providers.get('copilot')?.normalizeEvent?.(raw, { nested: true });
+    const event = Array.isArray(rawEvent) ? rawEvent[0] : rawEvent;
+    if (event?.type === 'tool_start') for (const key of ['file', 'command'] as const) if (event[key]) event[key] = this.relative(event[key]!);
     if (event && ['task', 'tool_start', 'tool_progress', 'tool_end', 'delta', 'thought', 'notice'].includes(event.type)) emit({ type: 'subagent_event', id: parent, event });
     return true;
   }
 
   /** agy's `invoke_subagent` / `step_type: "subagent"` step: mounts inline subagent cards and follows its transcript (see agy-subagents.js). */
-  consumeAgySubagentStep(step) {
+  consumeAgySubagentStep(step: Record<string, any>): void {
     const parentId = step.conversation_id || this.child?.agyConversationId || '';
     const id = `agy-${parentId}-${step.step_index}`;
     const info = step.subagent_info || null;
@@ -2754,10 +3437,10 @@ class StreamEngine extends EventEmitter {
   }
 
   /** The turn is over but Claude's background agents are still working in the kept-open process. */
-  get hasBackgroundAgents() { return this.bridgeAgents.active || (Boolean(this.lingering) && this.subagentIds.size > 0); }
+  get hasBackgroundAgents(): boolean { return this.bridgeAgents.active || (Boolean(this.lingering) && this.subagentIds.size > 0); }
 
   /** The kept-open process closes once its turn is over and no background agent is left in it. */
-  releaseLingering() {
+  releaseLingering(): void {
     const child = this.lingering;
     if (!child || this.subagentIds.size || !child.turnCompleted) return;
     this.lingering = null;
@@ -2769,7 +3452,7 @@ class StreamEngine extends EventEmitter {
    * version in the repo snapshot taken when the turn started (the file's own repo, nested or
    * not). A file that didn't exist then counts as all added.
    */
-  fileDiff(file) {
+  fileDiff(file: string): string {
     const after = readText(file);
     let before = this.editCache?.get(file);
     if (before === undefined) {
@@ -2781,24 +3464,24 @@ class StreamEngine extends EventEmitter {
     return editDiff({ old_string: before, new_string: after });
   }
 
-  control(actionId, response) {
+  control(actionId: string, response: Record<string, unknown>): boolean {
     const pending = this.approvals.get(actionId);
     this.approvals.delete(actionId);
     const child = pending?.child;
-    if (!child || child.killed || !child.stdin.writable) return false;
+    if (!child || child.killed || !child.stdin?.writable) return false;
     child.stdin.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: actionId, response } }) + '\n');
     return true;
   }
 
   /** Allow / deny a tool request. `always` also applies Claude's own suggested rule (e.g. "accept edits this session"). */
-  respondToApproval(actionId, approved, { always = false } = {}) {
+  respondToApproval(actionId: string, approved: boolean, { always = false }: { always?: boolean } = {}): boolean {
     const pending = this.approvals.get(actionId);
     if (!pending) return false;
     if (pending.appServer) {
       this.approvals.delete(actionId);
       try {
         const method = pending.appServer.method;
-        let result;
+        let result: Record<string, unknown>;
         if (method === 'mcpServer/elicitation/request') result = { action: approved ? 'accept' : 'decline' };
         else if (method === 'item/permissions/requestApproval') result = { permissions: approved ? pending.input?.permissions || {} : {}, scope: always ? 'session' : 'turn' };
         else if (method === 'execCommandApproval' || method === 'applyPatchApproval') {
@@ -2813,15 +3496,17 @@ class StreamEngine extends EventEmitter {
   }
 
   /** Answers an AskUserQuestion: `answers` maps each question text to the chosen label(s). */
-  respondToQuestion(actionId, answers) {
+  respondToQuestion(actionId: string, answers: Record<string, unknown> | null | undefined): boolean {
     const pending = this.approvals.get(actionId);
     if (!pending) return false;
     if (pending.appServer) {
       this.approvals.delete(actionId);
-      const byId = {};
+      const byId: Record<string, { answers: string[] }> = {};
       for (const question of pending.questions) {
-        const value = answers?.[question.question] ?? answers?.[question.id] ?? '';
-        byId[question.id] = { answers: Array.isArray(value) ? value.map(String) : String(value).split(',').map((entry) => entry.trim()).filter(Boolean) };
+        const value = answers?.[question.question] ?? (question.id ? answers?.[question.id] : undefined) ?? '';
+        if (question.id) {
+          byId[question.id] = { answers: Array.isArray(value) ? value.map(String) : String(value).split(',').map((entry) => entry.trim()).filter(Boolean) };
+        }
       }
       try { this.codexServer?.respond(pending.appServer.id, { answers: byId }); return true; }
       catch { return false; }
@@ -2830,7 +3515,7 @@ class StreamEngine extends EventEmitter {
   }
 
   /** agy's "Eligibility check failed" for an account Google wants verified is no outage: one card with the link, no retries. */
-  failVerify(agent, line) {
+  failVerify(agent: string, line: string): boolean {
     if (agent !== 'gemini' || !(ACCOUNT_VERIFY.test(line) || (/Eligibility check failed/i.test(line) && accountBlocked()))) return false;
     this.cancel();
     this.emit('event', { type: 'upstream_error', kind: 'verify', agent, account: accountLabel(), url: verifyUrl(), detail: String(line).trim().slice(0, 400) });
@@ -2839,7 +3524,7 @@ class StreamEngine extends EventEmitter {
   }
 
   /** P17-I: kills the stuck attempt; reruns it after a backoff, or ends the turn with one clean card. */
-  failUpstream(agent, detail) {
+  failUpstream(agent: string, detail: unknown): void {
     const turn = this.turn;
     this.cancel();
     const attempt = turn?.attempt || 0;
@@ -2856,10 +3541,10 @@ class StreamEngine extends EventEmitter {
     else this.emit('event', { type: 'turn_complete', agent });
   }
 
-  cancel() {
+  cancel(): void {
     this.groqTurn = null;
     this.backgroundCommands.clear();
-    clearTimeout(this.retryTimer);
+    clearTimeout(this.retryTimer ?? undefined);
     this.retryTimer = null;
     this.approvals.clear();
     if (this.codexActive) {
@@ -2872,25 +3557,25 @@ class StreamEngine extends EventEmitter {
       this.codexGeneration += 1;
       if (threadId && turnId && this.codexServer) {
         const interrupting = this.codexServer.request('turn/interrupt', { threadId, turnId }).catch(() => {});
-        const barrier = interrupting.finally(() => { if (this.codexInterrupting === barrier) this.codexInterrupting = null; });
+        const barrier: Promise<void> = interrupting.finally(() => { if (this.codexInterrupting === barrier) this.codexInterrupting = null; }).then(() => {});
         this.codexInterrupting = barrier;
       }
     }
     if (this.child && this.child === this.live) return; // the Remote Control process outlives turns
     if (this.child) this.agySubagents.endAll('stopped'); // agy's subagents run inside the process that is about to be killed
     if (this.warmAgy && this.warmAgy !== this.child) this.closeWarmAgy(this.warmAgy, { immediate: true });
-    if (this.child && this.child === this.warmAgy) { clearTimeout(this.warmAgyTimer); this.warmAgyTimer = null; this.warmAgy = null; }
+    if (this.child && this.child === this.warmAgy) { clearTimeout(this.warmAgyTimer ?? undefined); this.warmAgyTimer = null; this.warmAgy = null; }
     if (this.keyTurn && !this.keyTurn.settled) this.settleKeyTurn();
-    clearTimeout(this.child?.watchdog);
-    clearTimeout(this.child?.agyErrorHangTimer);
+    clearTimeout(this.child?.watchdog ?? undefined);
+    clearTimeout(this.child?.agyErrorHangTimer ?? undefined);
     killTree(this.child, execFile, { stopScope: this.stopScope });
     this.child = null;
   }
 
   /** Extension shutdown: the live process goes too. */
-  dispose() {
-    clearInterval(this.bridgeTimer);
-    clearTimeout(this.codexIdleTimer);
+  dispose(): void {
+    clearInterval(this.bridgeTimer ?? undefined);
+    clearTimeout(this.codexIdleTimer ?? undefined);
     this.codexIdleTimer = null;
     this.cancel();
     this.closeWarmAgy(this.warmAgy, { immediate: true });
@@ -2903,7 +3588,7 @@ class StreamEngine extends EventEmitter {
   }
 
   /** P17-F: the user's Stop / Steer Now. Ends the running turn now and says so, unlike a silent cancel(). */
-  interrupt() {
+  interrupt(): boolean {
     if (this.codexActive) {
       const threadId = this.codexThreadId;
       const turnId = this.codexTurnId;
@@ -2915,7 +3600,7 @@ class StreamEngine extends EventEmitter {
       this.approvals.clear();
       if (threadId && turnId && this.codexServer) {
         const interrupting = this.codexServer.request('turn/interrupt', { threadId, turnId }).catch(() => {});
-        const barrier = interrupting.finally(() => { if (this.codexInterrupting === barrier) this.codexInterrupting = null; });
+        const barrier: Promise<void> = interrupting.finally(() => { if (this.codexInterrupting === barrier) this.codexInterrupting = null; }).then(() => {});
         this.codexInterrupting = barrier;
       }
       this.emit('event', { type: 'turn_complete', interrupted: true, agent: 'codex' });
@@ -2945,7 +3630,7 @@ class StreamEngine extends EventEmitter {
  * pipe \x03 is just a byte (Windows only raises CTRL_C_EVENT for a console),
  * and interactive Claude would read it as a malformed stream-json line.
  */
-function killTree(child, execFileImpl = execFile, { platform = process.platform, descendants = descendantPids, signal = process.kill.bind(process), stopScope = null, sigkillDelayMs = 2000 } = {}) {
+function killTree(child: ManagedChildProcess | null | undefined, execFileImpl: typeof execFile = execFile, { platform = process.platform, descendants = descendantPids, signal = process.kill.bind(process), stopScope = null, sigkillDelayMs = 2000 }: KillTreeOptions = {}): void {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
   if (platform === 'win32' && child.pid) {
     execFileImpl('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true }, (error) => { if (error) child.kill(); });
@@ -2973,9 +3658,9 @@ function killTree(child, execFileImpl = execFile, { platform = process.platform,
 }
 
 /** Every process below `pid`, found with pgrep (which exits 1 when a process has no children). */
-function descendantPids(pid) {
-  const found = [];
-  const walk = (parent) => {
+function descendantPids(pid: number): number[] {
+  const found: number[] = [];
+  const walk = (parent: number): void => {
     let out = '';
     try { out = execFileSync('pgrep', ['-P', String(parent)], { encoding: 'utf8', timeout: 1500, stdio: ['ignore', 'pipe', 'ignore'] }); } catch { return; }
     for (const line of out.split('\n')) {

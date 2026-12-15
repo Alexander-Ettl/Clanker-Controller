@@ -5,33 +5,289 @@
 // routing Node-only turns (Gemini API-key turns, Claude Remote Control `live`, Groq/Ollama)
 // cleanly to an internal `StreamEngine`.
 
-const { EventEmitter } = require('node:events');
-const { spawn, execFile, execFileSync } = require('node:child_process');
-const crypto = require('node:crypto');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
+import type { ChildProcess, SpawnOptions } from 'node:child_process';
+import type { EventEmitter as EventEmitterType } from 'node:events';
 
-let _StreamEngine = null;
-const getStreamEngine = () => (_StreamEngine ||= require('./stream-engine.js').StreamEngine);
-let _AcpClient = null;
-const getAcpClientClass = () => (_AcpClient ||= require('./acp-bridge.js').AcpClient);
-let _agyQuestion = null;
-const getAgyQuestion = () => (_agyQuestion ||= require('./agy-question.js'));
-const readQuestion = (...args) => getAgyQuestion().readQuestion(...args);
-const readThoughts = (...args) => getAgyQuestion().readThoughts(...args);
-const readContext = (...args) => getAgyQuestion().readContext(...args);
-const readCallUsage = (...args) => getAgyQuestion().readCallUsage(...args);
-const readLatestCallIdx = (...args) => getAgyQuestion().readLatestCallIdx(...args);
-const reactionMcpConfigFile = (...args) => require('./reaction-mcp.js').reactionMcpConfigFile(...args);
+const { EventEmitter } = require('node:events') as typeof import('node:events');
+const { spawn, execFile, execFileSync } = require('node:child_process') as typeof import('node:child_process');
+const crypto = require('node:crypto') as typeof import('node:crypto');
+const fs = require('node:fs') as typeof import('node:fs');
+const path = require('node:path') as typeof import('node:path');
 
-const { locate, resolveShim } = require('./binary-locator.js');
-const { accountEnv, accountId } = require('./gemini-accounts.js');
-const { cliTelemetry } = require('./cli-telemetry.js');
-const { defaultModel } = require('./model-catalog.js');
-const { getCurrent: geminiApiKeys } = require('./gemini-api-keys.js');
-const { BridgeAgents } = require('./bridge-agents.js');
-const { prepareCliEnv } = require('./cli-env.js');
+interface LocateResult {
+  path: string | null;
+  checked: string[];
+}
+
+interface ShimSpec {
+  command: string;
+  args: string[];
+}
+
+interface CoreTarget {
+  binary: string;
+  prefixArgs: string[];
+}
+
+type CoreTargetInput = string | { binary: string; prefixArgs?: string[] | null };
+
+interface CoreHandshake {
+  protocolVersion: number;
+  providers: string[];
+  capabilities?: {
+    acpClient?: boolean;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
+interface CoreCommandEnvelope {
+  v: number;
+  kind: 'cmd';
+  id?: string;
+  chatId?: string;
+  turnId?: string;
+  command: Record<string, unknown>;
+}
+
+interface CorePendingCommand {
+  resolve: (value: unknown) => void;
+  reject: (error: Error) => void;
+  chatId: string | null;
+}
+
+interface CoreClientLike {
+  transport: string;
+  dead: boolean;
+  isReady?: boolean;
+  pid: number | null;
+  handshake?: CoreHandshake | null;
+  providers: Set<string>;
+  registerEngine(chatId: string, engine: RustStreamEngine): void;
+  unregisterEngine(chatId: string, engine: RustStreamEngine): void;
+  sendCommand(
+    chatId: string | null,
+    turnId: string | null,
+    command: Record<string, unknown>,
+    opts?: { expectReply?: boolean },
+  ): Promise<unknown> | null;
+  updateTrackedPids(chatId: string, pids: unknown[]): void;
+  connect?(): Promise<unknown>;
+  shutdownNow?(): void;
+  shutdownGraceful?(): void;
+}
+
+interface DaemonConfig {
+  enabled: boolean;
+  endpoint?: string | null;
+  token?: string;
+  useHostDaemon?: boolean;
+  requireDaemon?: boolean;
+  connectTimeoutMs?: number;
+  authTimeoutMs?: number;
+  ownsDaemon?: boolean;
+  handshake?: CoreHandshake | null;
+  killPidTree?: (pid: number) => void;
+}
+
+interface NdjsonByteFramerLike {
+  push(chunk: Buffer | string, onLine: (line: string) => void, onError: (err: Error) => void): void;
+}
+
+interface AgyQuestionModule {
+  readQuestion: (conversationId: string | undefined, stepIndex: number) => Promise<unknown> | unknown;
+  readThoughts: (conversationId: string | undefined, after: number, before: number) => unknown;
+  readContext: (conversationId: string | undefined) => { tokens?: unknown; limit?: unknown } | null | undefined;
+  readCallUsage: (conversationId: string | undefined, afterIdx: number) => unknown;
+  readLatestCallIdx: (conversationId: string | undefined) => number;
+}
+
+interface KeyPlanLike {
+  use?: boolean;
+  blocked?: string;
+  [key: string]: unknown;
+}
+
+interface BridgeAgentsLike {
+  active: boolean;
+  poll(cwd: string): void;
+}
+
+interface AcpHostCapabilitiesLike {
+  handleRequest(method: string, params: Record<string, unknown>): Promise<unknown>;
+  cleanupTerminals(): void;
+  activeTerminalPids?(): number[];
+}
+
+interface AcpHostCapabilitiesConstructor {
+  new (opts: {
+    getCwd: () => string;
+    getWorkspaceRoots: () => string[] | null;
+    getEnv: () => Record<string, string | undefined>;
+    spawnImpl: SpawnFn;
+  }): AcpHostCapabilitiesLike;
+  isCapabilityMethod(method: unknown): boolean;
+}
+
+interface AcpAgentSpecConfig {
+  command?: string;
+  args?: string[];
+  env?: Record<string, string | undefined>;
+  model?: string;
+  mode?: string;
+  clientCapabilities?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+type AcpAgentSpecFactory = (ctx: { agent: string; cwd: string; chatId: string }) => AcpAgentSpecConfig | AcpClientLike;
+type AcpAgentSpecEntry = AcpAgentSpecConfig | AcpAgentSpecFactory | AcpClientLike;
+
+interface AcpClientLike extends EventEmitterType {
+  _closed?: boolean;
+  cwd?: string;
+  pid?: number | null;
+  prompt(prompt: string, opts?: Record<string, unknown>): Promise<unknown>;
+  respondToApproval(actionId: string, approved: boolean, opts?: { always?: boolean; optionId?: string | null; outcome?: string | null }): boolean;
+  setSessionMode(modeId: string): Promise<unknown>;
+  setSessionModel(modelId: string): Promise<unknown>;
+  cancel(): boolean;
+  dispose(): void;
+}
+
+type AcpClientConstructor = new (opts: Record<string, unknown>) => AcpClientLike;
+
+interface StreamEngineLike extends EventEmitterType {
+  cwd: string;
+  attachmentsDir: string | null;
+  knowledgeDirs: string[];
+  models: Record<string, string | undefined>;
+  permissionMode: string | null;
+  interactive: boolean;
+  sessionName?: string;
+  keepAgyWarm: boolean;
+  agyIdleMs: number;
+  codexIdleMs: number;
+  chatEnv: Record<string, string>;
+  live: unknown;
+  hasBackgroundAgents: boolean;
+  turnBases: Map<string, string> | null;
+  turnStartedAt?: number;
+  start(opts: StartTurnOptions): unknown;
+  respondToApproval(actionId: string, approved: boolean, opts?: { always?: boolean }): boolean;
+  respondToQuestion(actionId: string, answers: Record<string, unknown> | null | undefined): boolean;
+  interrupt(): boolean;
+  cancel(): void;
+  hasIdleWarm?(): boolean;
+  activeChildPids?(): number[];
+  releaseIdleWarm?(): boolean;
+  enableRemote(opts: Record<string, unknown>): Promise<unknown>;
+  disableRemote(): Promise<void>;
+  dispose(): void;
+}
+
+type StreamEngineConstructor = new (opts?: Record<string, unknown>) => StreamEngineLike;
+
+type SpawnFn = (command: string, args: ReadonlyArray<string>, options: SpawnOptions) => ChildProcess;
+
+interface PendingDaemonStart {
+  turnId: string;
+  command: Record<string, unknown> & { agent: string };
+  opts: StartTurnOptions;
+}
+
+interface StartTurnOptions {
+  agent: string;
+  prompt?: string;
+  attachments?: string[];
+  model?: string | null;
+  effort?: string | null;
+  mode?: string | null;
+  resume?: string | null;
+  freshPrompt?: string | null;
+  codexCommand?: string | null;
+  codexCommandArgs?: string[];
+  acpCommand?: string | null;
+  acpCommandArgs?: string[];
+  acpClientCapabilities?: Record<string, unknown> | null;
+  attempt?: number;
+  live?: boolean;
+  permissionMode?: string | null;
+  planMode?: boolean;
+  codexProfile?: { id?: string | null; env?: Record<string, string | undefined> } | null;
+  compact?: boolean;
+  autoCompact?: boolean;
+  billing?: Record<string, unknown> | null;
+  [key: string]: unknown;
+}
+
+interface RustStreamEngineOptions {
+  cwd?: string;
+  attachmentsDir?: string | null;
+  chatId?: string | null;
+  models?: Record<string, string | undefined>;
+  interactive?: boolean;
+  permissionMode?: string | null;
+  keepAgyWarm?: boolean;
+  promptReactions?: boolean | (() => boolean) | null;
+  agyIdleMs?: number;
+  codexIdleMs?: number;
+  wrapSpawn?: unknown;
+  stopScope?: unknown;
+  spawnImpl?: SpawnFn;
+  locateImpl?: (agent: string) => LocateResult;
+  codexServerFactory?: unknown;
+  agyQuestionReader?: (conversationId: string | undefined, stepIndex: number) => Promise<unknown> | unknown;
+  agyThoughtReader?: (conversationId: string | undefined, after: number, before: number) => Promise<unknown> | unknown;
+  agyContextReader?: (conversationId: string | undefined) => Promise<{ tokens?: unknown; limit?: unknown } | null | undefined> | { tokens?: unknown; limit?: unknown } | null | undefined;
+  agyUsageReader?: (conversationId: string | undefined, afterIdx: number) => Promise<unknown> | unknown;
+  agyLatestIdxReader?: (conversationId: string | undefined) => Promise<number> | number;
+  costPricer?: unknown;
+  agyHome?: string;
+  binaryPaths?: Record<string, string | undefined> | null;
+  coreBinaryPath?: string | null;
+  requireRustCore?: boolean;
+  isolatedSidecar?: boolean;
+  acpAgents?: Record<string, AcpAgentSpecEntry> | null;
+  workspaceRoots?: string[] | null;
+  [key: string]: unknown;
+}
+
+let _StreamEngine: StreamEngineConstructor | null = null;
+const getStreamEngine = (): StreamEngineConstructor => (_StreamEngine ||= (require('./stream-engine.ts') as { StreamEngine: StreamEngineConstructor }).StreamEngine);
+let _AcpClient: AcpClientConstructor | null = null;
+const getAcpClientClass = (): AcpClientConstructor => (_AcpClient ||= (require('./acp-bridge.ts') as { AcpClient: AcpClientConstructor }).AcpClient);
+let _agyQuestion: AgyQuestionModule | null = null;
+const getAgyQuestion = (): AgyQuestionModule => (_agyQuestion ||= require('./agy-question.js') as AgyQuestionModule);
+const readQuestion = (conversationId: string | undefined, stepIndex: number): Promise<unknown> | unknown => getAgyQuestion().readQuestion(conversationId, stepIndex);
+const readThoughts = (conversationId: string | undefined, after: number, before: number): unknown => getAgyQuestion().readThoughts(conversationId, after, before);
+const readContext = (conversationId: string | undefined): { tokens?: unknown; limit?: unknown } | null | undefined => getAgyQuestion().readContext(conversationId);
+const readCallUsage = (conversationId: string | undefined, afterIdx: number): unknown => getAgyQuestion().readCallUsage(conversationId, afterIdx);
+const readLatestCallIdx = (conversationId: string | undefined): number => getAgyQuestion().readLatestCallIdx(conversationId);
+const reactionMcpConfigFile = (...args: unknown[]): string => (require('./reaction-mcp.js') as { reactionMcpConfigFile: (...a: unknown[]) => string }).reactionMcpConfigFile(...args);
+
+const { locate, resolveShim } = require('./binary-locator.js') as {
+  locate: (agent: string) => LocateResult;
+  resolveShim: (file: string) => ShimSpec | null;
+};
+const { accountEnv, accountId } = require('./gemini-accounts.js') as {
+  accountEnv: (agent: string) => Record<string, string | undefined>;
+  accountId: (agent: string) => string | null;
+};
+const { cliTelemetry } = require('./cli-telemetry.js') as {
+  cliTelemetry: (agent: string) => { args: string[]; env?: Record<string, string | undefined> };
+};
+const { defaultModel } = require('./model-catalog.js') as {
+  defaultModel: (agent: string) => { model?: string } | undefined;
+};
+const { getCurrent: geminiApiKeys } = require('./gemini-api-keys.ts') as {
+  getCurrent: () => { plan: (model: string | undefined, billing?: Record<string, unknown> | null) => KeyPlanLike | null } | null | undefined;
+};
+const { BridgeAgents } = require('./bridge-agents.js') as {
+  BridgeAgents: new (chatId: string | null, emit: (event: Record<string, unknown>) => void) => BridgeAgentsLike;
+};
+const { prepareCliEnv } = require('./cli-env.js') as {
+  prepareCliEnv: (env: Record<string, string | undefined>) => NodeJS.ProcessEnv;
+};
 const {
   NdjsonByteFramer,
   ClankerdClient,
@@ -46,14 +302,40 @@ const {
   getSharedDaemonClient,
   shutdownSharedDaemons,
   connectWithFallback,
-} = require('./clankerd-client.js');
-const { coreTargetDirs } = require('./paths.ts');
+} = require('./clankerd-client.ts') as {
+  NdjsonByteFramer: new (maxBytes: number) => NdjsonByteFramerLike;
+  ClankerdClient: unknown;
+  resolveDaemonConfig: (options: Record<string, unknown>) => DaemonConfig;
+  isClankerdEnabled: (...args: unknown[]) => boolean;
+  resolveDaemonBinary: (opts?: { daemonBinaryPath?: string | null; allowDevTarget?: boolean }) => string | null;
+  verifyDaemonHandshake: unknown;
+  verifyDaemonHandshakeAsync: unknown;
+  ensureLocalDaemon: unknown;
+  getLocalDaemon: () => { endpoint?: string; token?: string } | null | undefined;
+  stopLocalDaemon: unknown;
+  getSharedDaemonClient: (cfg: Record<string, unknown>, opts?: { isolated?: boolean }) => CoreClientLike;
+  shutdownSharedDaemons: () => void;
+  connectWithFallback: (opts: Record<string, unknown>) => Promise<{
+    transport: 'daemon' | 'stdio' | null;
+    client: CoreClientLike | null;
+    handshake: CoreHandshake | null;
+    fallbackReason: string | null;
+  }>;
+};
+const { coreTargetDirs } = require('./paths.ts') as {
+  coreTargetDirs: (opts: { env: NodeJS.ProcessEnv; fromDir: string }) => string[];
+};
 const {
   AcpHostCapabilities,
   ERR_METHOD_NOT_FOUND,
   formatCapabilityRpcError,
   rpcError,
-} = require('./acp-host-capabilities.js');
+} = require('./acp-host-capabilities.js') as {
+  AcpHostCapabilities: AcpHostCapabilitiesConstructor;
+  ERR_METHOD_NOT_FOUND: number;
+  formatCapabilityRpcError: (error: unknown) => { code: string | number; message: string; data?: unknown };
+  rpcError: (code: number, message: string) => Error;
+};
 
 const PROTOCOL_VERSION = 1;
 const MAX_FRAME_BYTES = 16 * 1024 * 1024;
@@ -62,24 +344,34 @@ const AGY_IDLE_MS = 3 * 60 * 1000;
 const CODEX_IDLE_MS = 5 * 60 * 1000;
 const SETTLED_SUBAGENT = new Set(['completed', 'failed', 'stopped', 'killed', 'ended']);
 
-const handshakeCache = new Map(); // binPath -> { mtimeMs, handshake }
-const handshakeInFlight = new Map(); // binPath -> Promise<handshake>
-const sharedClients = new Map(); // binPath -> CoreSidecarClient
+const handshakeCache = new Map<string, { mtimeMs: number; handshake: CoreHandshake }>(); // binPath -> { mtimeMs, handshake }
+const handshakeInFlight = new Map<string, Promise<CoreHandshake>>(); // binPath -> Promise<handshake>
+const sharedClients = new Map<string, CoreSidecarClient>(); // binPath -> CoreSidecarClient
 
-function isPidAlive(pid) {
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error ?? '');
+}
+
+function errorCode(error: unknown): string | undefined {
+  return error && typeof error === 'object' && 'code' in error && typeof (error as { code?: unknown }).code === 'string'
+    ? (error as { code: string }).code
+    : undefined;
+}
+
+function isPidAlive(pid: number): boolean {
   if (!Number.isInteger(pid) || pid <= 1) return false;
   try {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return error?.code === 'EPERM';
+    return errorCode(error) === 'EPERM';
   }
 }
 
-function descendantPidsUnix(rootPid) {
+function descendantPidsUnix(rootPid: number): number[] {
   if (process.platform === 'win32' || !Number.isInteger(rootPid) || rootPid <= 1) return [];
-  const found = [];
-  const walk = (parent) => {
+  const found: number[] = [];
+  const walk = (parent: number): void => {
     let out = '';
     try {
       out = execFileSync('pgrep', ['-P', String(parent)], {
@@ -103,7 +395,7 @@ function descendantPidsUnix(rootPid) {
 }
 
 /** Kills a child PID and its entire process group/descendants (used when clanker-core crashes). */
-function killPidTree(pid) {
+function killPidTree(pid: number): void {
   if (!Number.isInteger(pid) || pid <= 1) return;
   if (process.platform === 'win32') {
     try {
@@ -128,7 +420,7 @@ function killPidTree(pid) {
   escalate.unref?.();
 }
 
-function runGitSync(args, cwd) {
+function runGitSync(args: string[], cwd: string): string {
   try {
     return execFileSync('git', args, {
       cwd,
@@ -143,10 +435,10 @@ function runGitSync(args, cwd) {
   }
 }
 
-function quickRepoSnapshots(cwd) {
-  const map = new Map();
+function quickRepoSnapshots(cwd: string): Map<string, string> {
+  const map = new Map<string, string>();
   if (!cwd || !fs.existsSync(cwd)) return map;
-  const add = (dir) => {
+  const add = (dir: string): void => {
     const rawRoot = runGitSync(['rev-parse', '--show-toplevel'], dir);
     if (!rawRoot) return;
     let root = rawRoot;
@@ -170,7 +462,7 @@ function quickRepoSnapshots(cwd) {
  * Resolves the `clanker-core` binary path for the current platform/arch.
  * Returns `null` when no matching binary exists (e.g. macOS/ARM64/source install without build).
  */
-function resolveCoreBinary({ coreBinaryPath = null, allowDevTarget = false } = {}) {
+function resolveCoreBinary({ coreBinaryPath = null, allowDevTarget = false }: { coreBinaryPath?: string | null; allowDevTarget?: boolean } = {}): string | null {
   const binName = process.platform === 'win32' ? 'clanker-core.exe' : 'clanker-core';
 
   // Explicit path override (`coreBinaryPath` or `CLANKER_CORE_BIN`): check ONLY that path
@@ -187,7 +479,7 @@ function resolveCoreBinary({ coreBinaryPath = null, allowDevTarget = false } = {
     }
   }
 
-  const candidates = [];
+  const candidates: string[] = [];
 
   // Packaged VSIX binary location: ai-chat-panel/bin/<platform>-<arch>/clanker-core[.exe]
   candidates.push(path.join(__dirname, '..', 'bin', `${process.platform}-${process.arch}`, binName));
@@ -219,7 +511,7 @@ function resolveCoreBinary({ coreBinaryPath = null, allowDevTarget = false } = {
  * without silently falling back to `clankerd`.
  * Returns `{ binary: string, prefixArgs: string[] }` or `null`.
  */
-function locateCoreBinary({ coreBinaryPath = null, allowDevTarget = false, daemonBinaryPath = null } = {}) {
+function locateCoreBinary({ coreBinaryPath = null, allowDevTarget = false, daemonBinaryPath = null }: { coreBinaryPath?: string | null; allowDevTarget?: boolean; daemonBinaryPath?: string | null } = {}): CoreTarget | null {
   const explicitOverride = (coreBinaryPath && typeof coreBinaryPath === 'string')
     ? coreBinaryPath
     : (process.env.CLANKER_CORE_BIN || null);
@@ -232,7 +524,7 @@ function locateCoreBinary({ coreBinaryPath = null, allowDevTarget = false, daemo
   return null;
 }
 
-function normalizeCoreTarget(target, prefixArgs = null) {
+function normalizeCoreTarget(target: CoreTargetInput, prefixArgs: string[] | null = null): CoreTarget {
   if (target && typeof target === 'object' && typeof target.binary === 'string') {
     const args = Array.isArray(prefixArgs)
       ? prefixArgs
@@ -245,14 +537,14 @@ function normalizeCoreTarget(target, prefixArgs = null) {
   };
 }
 
-function coreTargetCacheKey(target) {
+function coreTargetCacheKey(target: CoreTarget): string {
   return target.prefixArgs.length > 0
     ? `${target.binary}\0${target.prefixArgs.join('\0')}`
     : target.binary;
 }
 
 /** Resolves `.cmd`/`.bat` sidecar shims on Windows so Node 24 never raises `EINVAL` without a shell. */
-function resolveCoreSpawn(target, args = []) {
+function resolveCoreSpawn(target: CoreTargetInput, args: string[] = []): { command: string; args: string[]; shell: boolean } {
   const { binary: binPath, prefixArgs } = normalizeCoreTarget(target);
   const fullArgs = prefixArgs.length > 0 ? [...prefixArgs, ...args] : args;
   const isCmd = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(binPath);
@@ -262,10 +554,10 @@ function resolveCoreSpawn(target, args = []) {
   return { command: `"${binPath}"`, args: fullArgs, shell: true };
 }
 
-function parseCoreHandshake(binPath, raw) {
+function parseCoreHandshake(binPath: string, raw: string | null | undefined): CoreHandshake {
   const line = String(raw || '').split(/\r?\n/).find((l) => l.trim());
   if (!line) throw new Error(`clanker-core --version returned empty output (${binPath})`);
-  const handshake = JSON.parse(line);
+  const handshake = JSON.parse(line) as CoreHandshake;
   if (handshake.protocolVersion !== PROTOCOL_VERSION) {
     throw new Error(`Unsupported clanker-core protocolVersion=${handshake.protocolVersion} (expected ${PROTOCOL_VERSION})`);
   }
@@ -276,7 +568,7 @@ function parseCoreHandshake(binPath, raw) {
 }
 
 /** Verifies the `clanker-core --version` (or multi-call `clankerd core --version`) handshake and caches it per target + mtime. */
-function verifyCoreHandshake(target, { prefixArgs = null } = {}) {
+function verifyCoreHandshake(target: CoreTargetInput, { prefixArgs = null }: { prefixArgs?: string[] | null } = {}): CoreHandshake {
   const resolved = normalizeCoreTarget(target, prefixArgs);
   const cacheKey = coreTargetCacheKey(resolved);
   const stat = fs.statSync(resolved.binary);
@@ -297,7 +589,7 @@ function verifyCoreHandshake(target, { prefixArgs = null } = {}) {
 }
 
 /** Non-blocking `clanker-core --version` handshake verifier sharing `handshakeCache` with sync callers. */
-async function verifyCoreHandshakeAsync(target, { prefixArgs = null } = {}) {
+async function verifyCoreHandshakeAsync(target: CoreTargetInput, { prefixArgs = null }: { prefixArgs?: string[] | null } = {}): Promise<CoreHandshake> {
   const resolved = normalizeCoreTarget(target, prefixArgs);
   const cacheKey = coreTargetCacheKey(resolved);
   const stat = await fs.promises.stat(resolved.binary);
@@ -308,7 +600,7 @@ async function verifyCoreHandshakeAsync(target, { prefixArgs = null } = {}) {
   if (existing) return existing;
 
   const spec = resolveCoreSpawn(resolved, ['--version']);
-  const pending = new Promise((resolve, reject) => {
+  const pending = new Promise<CoreHandshake>((resolve, reject) => {
     execFile(spec.command, spec.args, {
       encoding: 'utf8',
       timeout: 4000,
@@ -332,8 +624,24 @@ async function verifyCoreHandshakeAsync(target, { prefixArgs = null } = {}) {
 }
 
 /** Shared stdio NDJSON client managing one `clanker-core` (or `clankerd core`) sidecar process across chats. */
-class CoreSidecarClient {
-  constructor(target, handshake, { sharedKey = null, prefixArgs = null } = {}) {
+class CoreSidecarClient implements CoreClientLike {
+  transport: string;
+  binPath: string;
+  prefixArgs: string[];
+  handshake: CoreHandshake;
+  providers: Set<string>;
+  sharedKey: string | null;
+  child: ChildProcess | null;
+  engines: Map<string, RustStreamEngine>;
+  pendingCmds: Map<string, CorePendingCommand>;
+  trackedChildPids: Map<string, Set<number>>;
+  cmdSeq: number;
+  framer: NdjsonByteFramerLike;
+  intentionalShutdown: boolean;
+  dead: boolean;
+  _onProcessExit: () => void;
+
+  constructor(target: CoreTargetInput, handshake: CoreHandshake, { sharedKey = null, prefixArgs = null }: { sharedKey?: string | null; prefixArgs?: string[] | null } = {}) {
     const resolved = normalizeCoreTarget(target, prefixArgs);
     this.transport = 'stdio';
     this.binPath = resolved.binary;
@@ -354,7 +662,7 @@ class CoreSidecarClient {
     };
   }
 
-  ensureStarted() {
+  ensureStarted(): void {
     if (this.child && this.child.exitCode === null && this.child.signalCode === null && !this.dead) {
       return;
     }
@@ -371,8 +679,8 @@ class CoreSidecarClient {
     });
     this.child = child;
 
-    child.stdin.on('error', () => {});
-    child.stdout.on('data', (chunk) => {
+    child.stdin?.on('error', () => {});
+    child.stdout?.on('data', (chunk: Buffer | string) => {
       if (this.child !== child) return;
       this.framer.push(
         chunk,
@@ -380,16 +688,16 @@ class CoreSidecarClient {
         (err) => this._emitDiagnostic(null, `clanker-core framing error: ${err.message}`),
       );
     });
-    child.stderr.on('data', (chunk) => {
+    child.stderr?.on('data', (chunk: Buffer | string) => {
       if (this.child !== child) return;
       const text = chunk.toString('utf8').trim();
       if (text) this._emitDiagnostic(null, text);
     });
-    child.on('error', (error) => {
+    child.on('error', (error: Error) => {
       if (this.child !== child) return;
       this._handleUnexpectedExit(null, null, error);
     });
-    child.on('exit', (code, signal) => {
+    child.on('exit', (code: number | null, signal: NodeJS.Signals | null) => {
       if (this.child !== child) return;
       this.child = null;
       if (!this.intentionalShutdown) {
@@ -402,15 +710,15 @@ class CoreSidecarClient {
     process.once('exit', this._onProcessExit);
   }
 
-  get pid() {
+  get pid(): number | null {
     return this.child?.pid || null;
   }
 
-  registerEngine(chatId, engine) {
+  registerEngine(chatId: string, engine: RustStreamEngine): void {
     this.engines.set(chatId, engine);
   }
 
-  unregisterEngine(chatId, engine) {
+  unregisterEngine(chatId: string, engine: RustStreamEngine): void {
     if (this.engines.get(chatId) === engine) {
       this.engines.delete(chatId);
     }
@@ -420,12 +728,12 @@ class CoreSidecarClient {
     }
   }
 
-  sendCommand(chatId, turnId, command, { expectReply = false } = {}) {
+  sendCommand(chatId: string | null, turnId: string | null, command: Record<string, unknown>, { expectReply = false }: { expectReply?: boolean } = {}): Promise<unknown> | null {
     if (!this.child || this.child.exitCode !== null || this.child.signalCode !== null || !this.child.stdin?.writable) {
       return expectReply ? Promise.reject(new Error('clanker-core is not running')) : null;
     }
     const id = expectReply ? `cmd-${++this.cmdSeq}` : undefined;
-    const envelope = {
+    const envelope: CoreCommandEnvelope = {
       v: PROTOCOL_VERSION,
       kind: 'cmd',
       ...(id ? { id } : {}),
@@ -435,7 +743,7 @@ class CoreSidecarClient {
     };
     const payload = `${JSON.stringify(envelope)}\n`;
 
-    if (!expectReply) {
+    if (!expectReply || !id) {
       try {
         this.child.stdin.write(payload);
       } catch { /* exit handler will handle crash */ }
@@ -445,7 +753,7 @@ class CoreSidecarClient {
     return new Promise((resolve, reject) => {
       this.pendingCmds.set(id, { resolve, reject, chatId });
       try {
-        this.child.stdin.write(payload);
+        this.child!.stdin!.write(payload);
       } catch (err) {
         this.pendingCmds.delete(id);
         reject(err);
@@ -453,7 +761,7 @@ class CoreSidecarClient {
     });
   }
 
-  sendCapabilityResponse(id, ok, resultOrError) {
+  sendCapabilityResponse(id: unknown, ok: boolean, resultOrError: unknown): void {
     if (!this.child || !this.child.stdin?.writable) return;
     const frame = ok
       ? { v: PROTOCOL_VERSION, kind: 'res', id, ok: true, result: resultOrError }
@@ -469,9 +777,9 @@ class CoreSidecarClient {
     } catch { /* sidecar gone */ }
   }
 
-  updateTrackedPids(chatId, pids) {
+  updateTrackedPids(chatId: string, pids: unknown[]): void {
     if (!chatId || !Array.isArray(pids)) return;
-    const valid = pids.filter((p) => Number.isInteger(p) && p > 1);
+    const valid = pids.filter((p): p is number => typeof p === 'number' && Number.isInteger(p) && p > 1);
     if (valid.length === 0) {
       this.trackedChildPids.delete(chatId);
     } else {
@@ -479,7 +787,7 @@ class CoreSidecarClient {
     }
   }
 
-  shutdownGraceful() {
+  shutdownGraceful(): void {
     if (this.sharedKey && sharedClients.get(this.sharedKey) === this) {
       sharedClients.delete(this.sharedKey);
     }
@@ -503,7 +811,7 @@ class CoreSidecarClient {
     child.unref?.();
   }
 
-  shutdownNow() {
+  shutdownNow(): void {
     if (this.sharedKey && sharedClients.get(this.sharedKey) === this) {
       sharedClients.delete(this.sharedKey);
     }
@@ -522,8 +830,8 @@ class CoreSidecarClient {
     this.child = null;
   }
 
-  _handleLine(line) {
-    let frame;
+  _handleLine(line: string): void {
+    let frame: any;
     try {
       frame = JSON.parse(line);
     } catch {
@@ -560,7 +868,7 @@ class CoreSidecarClient {
     }
   }
 
-  async _handleCapabilityRequest(frame) {
+  async _handleCapabilityRequest(frame: { id: unknown; chatId?: string; method: string; params?: Record<string, unknown> }): Promise<void> {
     const { id, chatId, method, params } = frame;
     const acpCapsEnabled = this.handshake?.capabilities?.acpClient !== false;
     const isAcpCap = acpCapsEnabled && AcpHostCapabilities.isCapabilityMethod(method);
@@ -593,7 +901,7 @@ class CoreSidecarClient {
     }
   }
 
-  _emitDiagnostic(chatId, text) {
+  _emitDiagnostic(chatId: string | null, text: string): void {
     const diag = { agent: 'clanker-core', text, timestamp: new Date().toISOString() };
     if (chatId) {
       this.engines.get(chatId)?.emit('diagnostic', diag);
@@ -604,14 +912,14 @@ class CoreSidecarClient {
     }
   }
 
-  _rejectAllPending(error) {
+  _rejectAllPending(error: Error): void {
     for (const pending of this.pendingCmds.values()) {
       pending.reject(error);
     }
     this.pendingCmds.clear();
   }
 
-  _handleUnexpectedExit(code, signal, error) {
+  _handleUnexpectedExit(code: number | null, signal: NodeJS.Signals | null, error: Error | null): void {
     if (this.dead) return;
     this.dead = true;
     this.child = null;
@@ -640,7 +948,7 @@ class CoreSidecarClient {
   }
 }
 
-function getSharedCoreClient(target, { isolatedSidecar = false, prefixArgs = null } = {}) {
+function getSharedCoreClient(target: CoreTargetInput, { isolatedSidecar = false, prefixArgs = null }: { isolatedSidecar?: boolean; prefixArgs?: string[] | null } = {}): CoreSidecarClient {
   const resolved = normalizeCoreTarget(target, prefixArgs);
   const cacheKey = coreTargetCacheKey(resolved);
   const handshake = verifyCoreHandshake(resolved);
@@ -658,7 +966,7 @@ function getSharedCoreClient(target, { isolatedSidecar = false, prefixArgs = nul
   return client;
 }
 
-function shutdownSharedCore() {
+function shutdownSharedCore(): void {
   for (const client of [...sharedClients.values()]) {
     client.shutdownNow();
   }
@@ -666,22 +974,86 @@ function shutdownSharedCore() {
   shutdownSharedDaemons();
 }
 
-function acpSpecFingerprint(spec) {
+function acpSpecFingerprint(spec: unknown): string | ((...args: any[]) => unknown) | null {
   if (!spec) return null;
-  if (typeof spec === 'function') return spec;
+  if (typeof spec === 'function') return spec as (...args: any[]) => unknown;
   if (typeof spec !== 'object') return String(spec);
+  const obj = spec as AcpAgentSpecConfig;
   return JSON.stringify({
-    command: spec.command || null,
-    args: Array.isArray(spec.args) ? spec.args : [],
-    env: spec.env && typeof spec.env === 'object' ? spec.env : null,
-    model: spec.model || null,
-    mode: spec.mode || null,
-    clientCapabilities: spec.clientCapabilities || null,
+    command: obj.command || null,
+    args: Array.isArray(obj.args) ? obj.args : [],
+    env: obj.env && typeof obj.env === 'object' ? obj.env : null,
+    model: obj.model || null,
+    mode: obj.mode || null,
+    clientCapabilities: obj.clientCapabilities || null,
   });
 }
 
 class RustStreamEngine extends EventEmitter {
-  constructor(options = {}) {
+  _rawOptions: RustStreamEngineOptions;
+  cwd: string;
+  workspaceRoots: string[] | null;
+  attachmentsDir: string | null;
+  knowledgeDirs: string[];
+  models: Record<string, string | undefined>;
+  interactive: boolean;
+  permissionMode: string | null;
+  sessionName: string;
+  keepAgyWarm: boolean;
+  promptReactions: () => boolean;
+  agyIdleMs: number;
+  codexIdleMs: number;
+  wrapSpawn: unknown;
+  stopScope: unknown;
+  spawn: SpawnFn;
+  locate: (agent: string) => LocateResult;
+  codexServerFactory: unknown;
+  agyQuestionReader: (conversationId: string | undefined, stepIndex: number) => Promise<unknown> | unknown;
+  agyThoughtReader: (conversationId: string | undefined, after: number, before: number) => Promise<unknown> | unknown;
+  agyContextReader: (conversationId: string | undefined) => Promise<{ tokens?: unknown; limit?: unknown } | null | undefined> | { tokens?: unknown; limit?: unknown } | null | undefined;
+  agyUsageReader: (conversationId: string | undefined, afterIdx: number) => Promise<unknown> | unknown;
+  agyLatestIdxReader: (conversationId: string | undefined) => Promise<number> | number;
+  costPricer: unknown;
+  agyHome: string | undefined;
+  binaryPaths: Record<string, string | undefined> | null;
+  coreBinaryPath: string | null;
+  requireRustCore: boolean;
+  isolatedSidecar: boolean;
+  _acpAgents: Record<string, AcpAgentSpecEntry> | null;
+  _daemonConfig: DaemonConfig;
+  _daemonFallbackToStdio: boolean;
+  _pendingDaemonStart: PendingDaemonStart | null;
+  _transport: 'daemon' | 'stdio' | 'acp' | 'node' | string | null;
+  chatId: string;
+  chatEnv: Record<string, string>;
+  turnBases: Map<string, string> | null;
+  turnStartedAt: number;
+  lastWarmAt: number;
+  bridgeAgents: BridgeAgentsLike;
+  bridgeTimer: ReturnType<typeof setInterval>;
+  _client: CoreClientLike | null;
+  _nodeEngine: StreamEngineLike | null;
+  _acpClients: Map<string, AcpClientLike>;
+  _acpSpecs: Map<string, string | ((...args: any[]) => unknown) | null>;
+  _acpHostCapabilities: AcpHostCapabilitiesLike | null;
+  _activeAcpClient: AcpClientLike | null;
+  _acpPermissionMode: string | null;
+  _activeBackend: 'rust' | 'acp' | 'node' | null;
+  _activeTurn: boolean;
+  _turnDispatched: boolean;
+  _activeAgent: string | null;
+  _turnSeq: number;
+  _currentTurnId: string | null;
+  _retiredTurnIds: Set<string>;
+  _cachedPids: number[];
+  _hasIdleWarm: boolean;
+  _pendingApprovals: Set<string>;
+  _pendingQuestions: Set<string>;
+  _runningSubagents: Set<string>;
+  _crashedFallbackToNode: boolean;
+  _disposed: boolean;
+
+  constructor(options: RustStreamEngineOptions = {}) {
     super();
     const {
       cwd,
@@ -793,11 +1165,11 @@ class RustStreamEngine extends EventEmitter {
     }
   }
 
-  get live() {
+  get live(): unknown {
     return this._nodeEngine?.live || null;
   }
 
-  get hasBackgroundAgents() {
+  get hasBackgroundAgents(): boolean {
     return Boolean(
       this.bridgeAgents.active
       || this._nodeEngine?.hasBackgroundAgents
@@ -805,11 +1177,11 @@ class RustStreamEngine extends EventEmitter {
     );
   }
 
-  get _corePid() {
+  get _corePid(): number | null {
     return this._client?.pid || null;
   }
 
-  _getNodeEngine() {
+  _getNodeEngine(): StreamEngineLike {
     if (this._nodeEngine) {
       this._nodeEngine.cwd = this.cwd;
       this._nodeEngine.attachmentsDir = this.attachmentsDir;
@@ -842,19 +1214,19 @@ class RustStreamEngine extends EventEmitter {
     engine.knowledgeDirs = this.knowledgeDirs;
     engine.sessionName = this.sessionName;
     engine.chatEnv = { ...(this.chatEnv || {}) };
-    engine.on('event', (event) => {
+    engine.on('event', (event: { type?: string }) => {
       if (event?.type === 'turn_complete') {
         this._activeTurn = false;
         this._activeBackend = null;
       }
       this.emit('event', event);
     });
-    engine.on('diagnostic', (diag) => this.emit('diagnostic', diag));
+    engine.on('diagnostic', (diag: unknown) => this.emit('diagnostic', diag));
     this._nodeEngine = engine;
     return engine;
   }
 
-  _ensureStdioClient() {
+  _ensureStdioClient(): CoreClientLike | null {
     if (this._client && this._client.transport === 'stdio' && !this._client.dead) return this._client;
     const coreTarget = locateCoreBinary({
       coreBinaryPath: this.coreBinaryPath,
@@ -877,13 +1249,13 @@ class RustStreamEngine extends EventEmitter {
         const label = coreTarget.prefixArgs.length
           ? `${coreTarget.binary} ${coreTarget.prefixArgs.join(' ')}`
           : coreTarget.binary;
-        throw new Error(`Failed to launch clanker-core (${label}): ${error.message}. Refusing silent fallback to Node.`);
+        throw new Error(`Failed to launch clanker-core (${label}): ${errorMessage(error)}. Refusing silent fallback to Node.`);
       }
       return null;
     }
   }
 
-  _resolveActiveDaemonTarget() {
+  _resolveActiveDaemonTarget(): { endpoint: string; token: string } | null {
     const cfg = this._daemonConfig;
     if (!cfg.enabled || this._daemonFallbackToStdio) return null;
     if (cfg.endpoint) return { endpoint: cfg.endpoint, token: cfg.token || '' };
@@ -898,7 +1270,12 @@ class RustStreamEngine extends EventEmitter {
    * Optional async pre-connection helper for `clankerd` mode with clean stdio fallback.
    * Returns `{ transport: 'daemon' | 'stdio' | null, client, handshake, fallbackReason }`.
    */
-  async connectDaemon() {
+  async connectDaemon(): Promise<{
+    transport: 'daemon' | 'stdio' | null;
+    client: CoreClientLike | null;
+    handshake: CoreHandshake | null;
+    fallbackReason: string | null;
+  }> {
     const cfg = this._daemonConfig;
     const target = this._resolveActiveDaemonTarget();
     const result = await connectWithFallback({
@@ -929,7 +1306,7 @@ class RustStreamEngine extends EventEmitter {
     return result;
   }
 
-  _ensureClient() {
+  _ensureClient(): CoreClientLike | null {
     if (this._client && !this._client.dead) return this._client;
     const target = this._resolveActiveDaemonTarget();
     if (target) {
@@ -945,14 +1322,14 @@ class RustStreamEngine extends EventEmitter {
       daemonClient.registerEngine(this.chatId, this);
       this._client = daemonClient;
       this._transport = 'daemon';
-      if (!daemonClient.isReady) {
+      if (!daemonClient.isReady && typeof daemonClient.connect === 'function') {
         daemonClient.connect().then(
           () => {
             if (this._client === daemonClient) {
               this._pendingDaemonStart = null;
             }
           },
-          (error) => {
+          (error: unknown) => {
             this._handleDaemonConnectFailure(daemonClient, error);
           },
         );
@@ -962,14 +1339,14 @@ class RustStreamEngine extends EventEmitter {
     return this._ensureStdioClient();
   }
 
-  _handleDaemonConnectFailure(daemonClient, error) {
+  _handleDaemonConnectFailure(daemonClient: CoreClientLike, error: unknown): void {
     if (this._disposed || this._client !== daemonClient) return;
     const pending = this._pendingDaemonStart;
     this._pendingDaemonStart = null;
     this._client = null;
     daemonClient.unregisterEngine(this.chatId, this);
 
-    const reason = error?.message || String(error);
+    const reason = errorMessage(error);
     if (this._daemonConfig.requireDaemon) {
       this._activeTurn = false;
       this._turnDispatched = false;
@@ -982,7 +1359,7 @@ class RustStreamEngine extends EventEmitter {
         timestamp: new Date().toISOString(),
       });
       if (pending) {
-        this.emit('event', { type: 'error', code: error?.code || 'DAEMON_CONNECT_ERROR', message: reason, agent });
+        this.emit('event', { type: 'error', code: errorCode(error) || 'DAEMON_CONNECT_ERROR', message: reason, agent });
         this.emit('event', { type: 'turn_complete', interrupted: true, agent });
       }
       return;
@@ -997,12 +1374,12 @@ class RustStreamEngine extends EventEmitter {
 
     if (!pending || !this._activeTurn) return;
 
-    let stdioClient = null;
+    let stdioClient: CoreClientLike | null = null;
     try {
       stdioClient = this._ensureStdioClient();
     } catch (stdioError) {
       if (this.requireRustCore) {
-        this._onSidecarCrash(`clankerd fallback failed (${stdioError.message})`);
+        this._onSidecarCrash(`clankerd fallback failed (${errorMessage(stdioError)})`);
         return;
       }
       stdioClient = null;
@@ -1026,11 +1403,11 @@ class RustStreamEngine extends EventEmitter {
     node.start(pending.opts);
   }
 
-  get acpAgents() {
+  get acpAgents(): Record<string, AcpAgentSpecEntry> | null {
     return this._acpAgents;
   }
 
-  set acpAgents(value) {
+  set acpAgents(value: Record<string, AcpAgentSpecEntry> | null) {
     const next = value && typeof value === 'object' ? { ...value } : null;
     this._acpAgents = next;
     if (!this._acpClients) return;
@@ -1046,7 +1423,7 @@ class RustStreamEngine extends EventEmitter {
     }
   }
 
-  _getAcpClient(agent) {
+  _getAcpClient(agent: string): AcpClientLike | null {
     let client = this._acpClients.get(agent);
     if (client && !client._closed) {
       client.cwd = this.cwd;
@@ -1059,25 +1436,26 @@ class RustStreamEngine extends EventEmitter {
     if (cfg instanceof AcpClientCtor) {
       client = cfg;
     } else {
+      const cfgObj = cfg as AcpAgentSpecConfig;
       const mergedEnv = {
         ...process.env,
         ...(this.chatEnv || {}),
-        ...(cfg?.env && typeof cfg.env === 'object' ? cfg.env : {}),
+        ...(cfgObj?.env && typeof cfgObj.env === 'object' ? cfgObj.env : {}),
       };
       client = new AcpClientCtor({
         agent,
         cwd: this.cwd,
         spawnImpl: this.spawn,
-        ...cfg,
+        ...cfgObj,
         env: mergedEnv,
       });
     }
-    client.on('event', (event) => {
+    client.on('event', (event: { type?: string; actionId?: string }) => {
       if (this._disposed) return;
       if (event?.type === 'approval_required' && event.actionId) {
         const effPerm = this._acpPermissionMode || this.effectivePermissionMode(agent);
         if (effPerm === 'fullAccess' || effPerm === 'bypassPermissions') {
-          client.respondToApproval(event.actionId, true, { always: false });
+          client!.respondToApproval(event.actionId, true, { always: false });
           return;
         }
         this._pendingApprovals.add(event.actionId);
@@ -1092,7 +1470,7 @@ class RustStreamEngine extends EventEmitter {
       }
       this.emit('event', event);
     });
-    client.on('diagnostic', (diag) => {
+    client.on('diagnostic', (diag: unknown) => {
       if (!this._disposed) this.emit('diagnostic', diag);
     });
     this._acpClients.set(agent, client);
@@ -1100,7 +1478,7 @@ class RustStreamEngine extends EventEmitter {
     return client;
   }
 
-  _startAcp(opts) {
+  _startAcp(opts: StartTurnOptions): null {
     const {
       agent,
       prompt = '',
@@ -1123,7 +1501,7 @@ class RustStreamEngine extends EventEmitter {
     }
 
     const spec = this._acpAgents?.[agent];
-    const specObj = spec && typeof spec === 'object' ? spec : null;
+    const specObj = spec && typeof spec === 'object' ? (spec as AcpAgentSpecConfig) : null;
     const effPerm = this.effectivePermissionMode(agent, permissionMode);
     const effModel = (model && model !== agent ? model : null)
       || specObj?.model
@@ -1131,7 +1509,7 @@ class RustStreamEngine extends EventEmitter {
       || null;
     const effMode = mode || specObj?.mode || null;
 
-    const client = this._getAcpClient(agent);
+    const client = this._getAcpClient(agent)!;
     this._pendingApprovals.clear();
     this._pendingQuestions.clear();
     this._activeBackend = 'acp';
@@ -1155,26 +1533,26 @@ class RustStreamEngine extends EventEmitter {
     return null;
   }
 
-  async setAcpMode(modeId, agent = this._activeAgent) {
+  async setAcpMode(modeId: string, agent: string | null = this._activeAgent): Promise<boolean> {
     const client = this._activeAcpClient || (agent ? this._acpClients.get(agent) : null);
     if (!client || client._closed) return false;
     await client.setSessionMode(modeId);
     return true;
   }
 
-  async setAcpModel(modelId, agent = this._activeAgent) {
+  async setAcpModel(modelId: string, agent: string | null = this._activeAgent): Promise<boolean> {
     const client = this._activeAcpClient || (agent ? this._acpClients.get(agent) : null);
     if (!client || client._closed) return false;
     await client.setSessionModel(modelId);
     return true;
   }
 
-  _isRustAcpTurn(agent, opts = {}) {
+  _isRustAcpTurn(agent: string, opts: StartTurnOptions = { agent }): boolean {
     const isAcpId = agent === 'acp' || (typeof agent === 'string' && agent.startsWith('acp:') && agent.length > 4);
     return isAcpId && Boolean(typeof opts?.acpCommand === 'string' && opts.acpCommand.trim());
   }
 
-  _shouldRouteToNode(opts) {
+  _shouldRouteToNode(opts: StartTurnOptions): boolean {
     const { agent, model, live = false, compact = false, autoCompact = false, billing = null } = opts;
     if (agent === 'groq') return true;
     if (live || this._nodeEngine?.live) return true;
@@ -1190,14 +1568,14 @@ class RustStreamEngine extends EventEmitter {
     return false;
   }
 
-  effectivePermissionMode(agent, override = null) {
+  effectivePermissionMode(agent: string, override: string | null = null): string {
     const mode = override || this.permissionMode;
     if (mode) return mode;
     if (agent === 'claude') return 'auto';
     return 'fullAccess';
   }
 
-  start(opts = {}) {
+  start(opts: StartTurnOptions = {} as StartTurnOptions): unknown {
     const {
       agent,
       prompt = '',
@@ -1218,7 +1596,6 @@ class RustStreamEngine extends EventEmitter {
       codexProfile = null,
       compact = false,
       autoCompact = false,
-      billing = null,
     } = opts;
 
     if (this.acpAgents && this.acpAgents[agent]) {
@@ -1239,12 +1616,12 @@ class RustStreamEngine extends EventEmitter {
       this._activeAgent = agent;
       const res = node.start(opts);
       this.turnBases = node.turnBases;
-      this.turnStartedAt = node.turnStartedAt;
+      this.turnStartedAt = node.turnStartedAt || 0;
       return res;
     }
 
     // Ensure clanker-core is available before dispatching; if missing on non-strict builds, fall back cleanly.
-    let client = null;
+    let client: CoreClientLike | null = null;
     try {
       client = this._ensureClient();
     } catch (error) {
@@ -1259,7 +1636,7 @@ class RustStreamEngine extends EventEmitter {
       this._activeAgent = agent;
       const res = node.start(opts);
       this.turnBases = node.turnBases;
-      this.turnStartedAt = node.turnStartedAt;
+      this.turnStartedAt = node.turnStartedAt || 0;
       return res;
     }
 
@@ -1286,7 +1663,7 @@ class RustStreamEngine extends EventEmitter {
     }
 
     // Resolve CLI binary path (same `locateImpl` contract as Node StreamEngine).
-    let binaryPath = null;
+    let binaryPath: string | null = null;
     if (rustAcpTurn) {
       binaryPath = acpCommand;
     } else {
@@ -1320,7 +1697,7 @@ class RustStreamEngine extends EventEmitter {
       ? codexProfile.env
       : accountEnv(agent);
 
-    const env = {};
+    const env: Record<string, string | undefined> = {};
     Object.assign(env, cliTelemetry(agent).env || {});
     Object.assign(env, activeAccountEnv || {});
     Object.assign(env, this.chatEnv || {});
@@ -1339,7 +1716,7 @@ class RustStreamEngine extends EventEmitter {
     }
 
     const turnId = `turn-${++this._turnSeq}`;
-    const command = {
+    const command: Record<string, unknown> & { agent: string } = {
       type: 'start_turn',
       agent,
       prompt: String(prompt ?? ''),
@@ -1392,7 +1769,7 @@ class RustStreamEngine extends EventEmitter {
     return null;
   }
 
-  respondToApproval(actionId, approved, { always = false, optionId = null, outcome = null } = {}) {
+  respondToApproval(actionId: string, approved: boolean, { always = false, optionId = null, outcome = null }: { always?: boolean; optionId?: string | null; outcome?: string | null } = {}): boolean {
     if (this._activeBackend === 'node' && this._nodeEngine) {
       return this._nodeEngine.respondToApproval(actionId, approved, { always });
     }
@@ -1404,7 +1781,7 @@ class RustStreamEngine extends EventEmitter {
     if (!this._pendingApprovals.has(actionId)) return false;
     this._pendingApprovals.delete(actionId);
     if (!this._client || this._client.dead) return false;
-    const cmd = {
+    const cmd: Record<string, unknown> = {
       type: 'respond_approval',
       actionId,
       ...(optionId ? { optionId } : {}),
@@ -1415,7 +1792,7 @@ class RustStreamEngine extends EventEmitter {
     return true;
   }
 
-  respondToQuestion(actionId, answers) {
+  respondToQuestion(actionId: string, answers: Record<string, unknown> | null | undefined): boolean {
     if (this._activeBackend === 'node' && this._nodeEngine) {
       return this._nodeEngine.respondToQuestion(actionId, answers);
     }
@@ -1431,7 +1808,7 @@ class RustStreamEngine extends EventEmitter {
     return true;
   }
 
-  interrupt() {
+  interrupt(): boolean {
     if (this._activeBackend === 'node' && this._nodeEngine) {
       const ok = this._nodeEngine.interrupt();
       if (ok) this._activeTurn = false;
@@ -1463,15 +1840,16 @@ class RustStreamEngine extends EventEmitter {
     return true;
   }
 
-  _retireTurnId(turnId) {
+  _retireTurnId(turnId: string | null | undefined): void {
     if (!turnId) return;
     this._retiredTurnIds.add(turnId);
     while (this._retiredTurnIds.size > 64) {
-      this._retiredTurnIds.delete(this._retiredTurnIds.values().next().value);
+      const oldest = this._retiredTurnIds.values().next().value;
+      if (oldest !== undefined) this._retiredTurnIds.delete(oldest);
     }
   }
 
-  _cancelRust() {
+  _cancelRust(): void {
     if (this._currentTurnId) this._retireTurnId(this._currentTurnId);
     this._currentTurnId = null;
     this._activeTurn = false;
@@ -1490,7 +1868,7 @@ class RustStreamEngine extends EventEmitter {
     }
   }
 
-  cancel() {
+  cancel(): void {
     this._pendingDaemonStart = null;
     this._cancelRust();
     if (this._activeAcpClient) {
@@ -1501,12 +1879,12 @@ class RustStreamEngine extends EventEmitter {
     this._activeBackend = null;
   }
 
-  hasIdleWarm() {
+  hasIdleWarm(): boolean {
     return Boolean(this._hasIdleWarm || this._nodeEngine?.hasIdleWarm?.());
   }
 
-  activeChildPids() {
-    const pids = new Set();
+  activeChildPids(): number[] {
+    const pids = new Set<number>();
     for (const pid of this._cachedPids) {
       if (isPidAlive(pid)) pids.add(pid);
     }
@@ -1522,7 +1900,7 @@ class RustStreamEngine extends EventEmitter {
     return [...pids];
   }
 
-  releaseIdleWarm() {
+  releaseIdleWarm(): boolean {
     let closed = false;
     if (this._hasIdleWarm && !this._activeTurn) {
       this._hasIdleWarm = false;
@@ -1543,19 +1921,19 @@ class RustStreamEngine extends EventEmitter {
     return closed;
   }
 
-  async enableRemote(opts) {
+  async enableRemote(opts: Record<string, unknown>): Promise<unknown> {
     if (this._activeBackend === 'rust' && this._activeTurn) {
       this._cancelRust();
     }
     return this._getNodeEngine().enableRemote(opts);
   }
 
-  async disableRemote() {
+  async disableRemote(): Promise<void> {
     if (!this._nodeEngine) return;
     return this._nodeEngine.disableRemote();
   }
 
-  dispose() {
+  dispose(): void {
     if (this._disposed) return;
     this._disposed = true;
     clearInterval(this.bridgeTimer);
@@ -1596,9 +1974,9 @@ class RustStreamEngine extends EventEmitter {
     this._nodeEngine = null;
   }
 
-  _updateCoreState(pids, idleWarm) {
+  _updateCoreState(pids: unknown, idleWarm: unknown): void {
     if (Array.isArray(pids)) {
-      this._cachedPids = pids.filter((p) => Number.isInteger(p) && p > 1);
+      this._cachedPids = pids.filter((p): p is number => typeof p === 'number' && Number.isInteger(p) && p > 1);
     }
     if (typeof idleWarm === 'boolean') {
       this._hasIdleWarm = idleWarm;
@@ -1606,9 +1984,9 @@ class RustStreamEngine extends EventEmitter {
     }
   }
 
-  _onCoreEvent(rawEvent, turnId = null) {
+  _onCoreEvent(rawEvent: Record<string, any> | null | undefined, turnId: string | null = null): void {
     if (this._disposed || !rawEvent || typeof rawEvent !== 'object') return;
-    const event = { ...rawEvent };
+    const event: Record<string, any> = { ...rawEvent };
 
     // Internal sidecar metadata attached to `turn_complete` for synchronous `activeChildPids()` / `releaseIdleWarm()`.
     if (event._clankerState && typeof event._clankerState === 'object') {
@@ -1634,7 +2012,7 @@ class RustStreamEngine extends EventEmitter {
 
     if (event.type === 'turn_bases') {
       if (Array.isArray(event.bases) && event.bases.length > 0) {
-        this.turnBases = new Map(event.bases.map((b) => [b.root, b.ref]));
+        this.turnBases = new Map(event.bases.map((b: { root: string; ref: string }) => [b.root, b.ref]));
       }
       if (Number.isFinite(event.startedAt)) {
         this.turnStartedAt = event.startedAt;
@@ -1669,7 +2047,7 @@ class RustStreamEngine extends EventEmitter {
     this.emit('event', event);
   }
 
-  _getAcpHostCapabilities() {
+  _getAcpHostCapabilities(): AcpHostCapabilitiesLike {
     if (!this._acpHostCapabilities) {
       this._acpHostCapabilities = new AcpHostCapabilities({
         getCwd: () => this.cwd,
@@ -1681,7 +2059,7 @@ class RustStreamEngine extends EventEmitter {
     return this._acpHostCapabilities;
   }
 
-  async _handleHostCapability(method, params = {}) {
+  async _handleHostCapability(method: string, params: Record<string, any> = {}): Promise<unknown> {
     if (method === 'agy_trajectory_read') {
       return this._handleAgyTrajectoryRead(params || {});
     }
@@ -1691,7 +2069,7 @@ class RustStreamEngine extends EventEmitter {
     throw rpcError(ERR_METHOD_NOT_FOUND, `${method} is not implemented in protocol v${PROTOCOL_VERSION}`);
   }
 
-  async _handleAgyTrajectoryRead(params) {
+  async _handleAgyTrajectoryRead(params: Record<string, any>): Promise<Record<string, unknown>> {
     const mode = params.mode;
     if (mode === 'question') {
       const questions = await this.agyQuestionReader(params.conversationId, params.stepIndex);
@@ -1723,7 +2101,7 @@ class RustStreamEngine extends EventEmitter {
     throw new Error(`Unknown agy_trajectory_read mode: ${mode}`);
   }
 
-  _onSidecarCrash(detail) {
+  _onSidecarCrash(detail: string): void {
     if (this._disposed) return;
     const wasDispatched = this._turnDispatched;
     const agent = this._activeAgent || 'claude';
@@ -1753,7 +2131,7 @@ class RustStreamEngine extends EventEmitter {
   }
 }
 
-function isRustCoreEnabled(getSetting = null) {
+function isRustCoreEnabled(getSetting: (() => unknown) | null = null): boolean {
   if (process.env.CLANKER_RUST_CORE === '0') return false;
   if (process.env.CLANKER_RUST_CORE === '1') return true;
   if (typeof getSetting === 'function') {
@@ -1766,11 +2144,9 @@ function isRustCoreEnabled(getSetting = null) {
   return false;
 }
 
-function isRealStreamEngine(ctor) {
+function isRealStreamEngine(ctor: unknown): boolean {
   if (!ctor) return false;
   if (_StreamEngine) return ctor === _StreamEngine;
-  const cached = require.cache[require.resolve('./stream-engine.js')];
-  if (cached?.exports?.StreamEngine) return ctor === cached.exports.StreamEngine;
   return ctor === getStreamEngine();
 }
 

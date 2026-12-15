@@ -12,20 +12,20 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 
-const { spawnLocalDaemon, ClankerdClient, resolveDaemonBinary } = require('../lib/clankerd-client.js');
+const { spawnLocalDaemon, ClankerdClient, resolveDaemonBinary } = require('../lib/clankerd-client.ts');
 const {
   locateCoreBinary,
   verifyCoreHandshake,
   verifyCoreHandshakeAsync,
   CoreSidecarClient,
-} = require('../lib/rust-engine.js');
+} = require('../lib/rust-engine.ts');
 const { UsageHistoryAggregator } = require('../lib/usage-history.js');
 const { ChatStore } = require('../lib/chat-store.ts');
 const { ChatRecovery } = require('../lib/chat-recovery.js');
 const { ProjectRegistry } = require('../lib/projects.js');
 const { turnCost } = require('../lib/api-cost.js');
-const { createRunState, reduceRoutine, reduceRoutineViaDaemon } = require('../lib/routine-reducer.js');
-const { RoutineRunner } = require('../lib/routine-runner.js');
+const { createRunState, reduceRoutine, reduceRoutineViaDaemon } = require('../lib/routine-reducer.ts');
+const { RoutineRunner } = require('../lib/routine-runner.ts');
 
 function findBuiltClankerd() {
   const binName = process.platform === 'win32' ? 'clankerd.exe' : 'clankerd';
@@ -271,7 +271,7 @@ test('CORE-01: live clankerd Rust services match JS usage-history, api-cost, and
   assert.equal(viaStoreLoad.source, 'clankerd');
   assert.equal(viaStoreLoad.chat.title, 'Private Project');
 
-  const { SchedulerQueue } = require('../lib/scheduler-queue.js');
+  const { SchedulerQueue } = require('../lib/scheduler-queue.ts');
   const sq = new SchedulerQueue({ sessionDir: tmp });
   const viaSchedEval = await sq.evaluateDueViaDaemon({ now, daemonClient: client });
   assert.equal(viaSchedEval.source, 'clankerd');
@@ -279,7 +279,7 @@ test('CORE-01: live clankerd Rust services match JS usage-history, api-cost, and
   assert.equal(viaSchedEval.due[0].id, 'sched-tier2');
   sq.dispose();
 
-  const { getDaemonGatewayBridge } = require('../lib/clankerd-client.js');
+  const { getDaemonGatewayBridge } = require('../lib/clankerd-client.ts');
   const gwBridge = getDaemonGatewayBridge(client);
   assert.ok(gwBridge);
   assert.equal((await gwBridge.status()).running, false);
@@ -617,7 +617,7 @@ test('Phase 4B: live clankerd advertises grok + acpClient and runs native GrokDr
     return;
   }
 
-  const { RustStreamEngine } = require('../lib/rust-engine.js');
+  const { RustStreamEngine } = require('../lib/rust-engine.ts');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-phase4b-daemon-'));
   fs.writeFileSync(path.join(tmp, 'hello.txt'), 'daemon-fs-ok\n', 'utf8');
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

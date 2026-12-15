@@ -27,9 +27,9 @@ const {
   mapSessionUpdate,
   mapSessionUpdateEvents,
   probeAcpAgent,
-} = require('../lib/acp-bridge.js');
-const { RustStreamEngine } = require('../lib/rust-engine.js');
-const { NdjsonByteFramer } = require('../lib/clankerd-client.js');
+} = require('../lib/acp-bridge.ts');
+const { RustStreamEngine } = require('../lib/rust-engine.ts');
+const { NdjsonByteFramer } = require('../lib/clankerd-client.ts');
 
 const ACP_FIXTURE_DIR = path.join(__dirname, 'fixtures', 'acp');
 
@@ -502,7 +502,7 @@ test('acp-presets sanitizes entries, registers dynamic providers, and syncs live
     listAcpAgentsForUi,
   } = require('../lib/acp-presets.ts');
   const providers = require('../lib/providers');
-  const { CliHub } = require('../lib/cli-tools.js');
+  const { CliHub } = require('../lib/cli-tools.ts');
   const { MODEL_CATALOG, AVAILABLE_MODELS, setModelCatalog, setFavoriteModels, setEnabledAgents } = require('../lib/model-catalog.js');
 
   const prevCatalog = [...AVAILABLE_MODELS];
@@ -1249,7 +1249,7 @@ test('probeAcpAgent succeeds against a real spawned mock ACP server and reports 
 });
 
 test('RustStreamEngine _handleHostCapability shares workspace-confined fs/*, -32602 path-escape, and terminal/* with cleanup on dispose', async (t) => {
-  const { RustStreamEngine } = require('../lib/rust-engine.js');
+  const { RustStreamEngine } = require('../lib/rust-engine.ts');
   const { ERR_INVALID_PARAMS } = require('../lib/acp-host-capabilities.js');
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-rust-acp-cap-'));
   const outside = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-rust-acp-out-'));
@@ -1318,7 +1318,7 @@ test('RustStreamEngine _handleHostCapability shares workspace-confined fs/*, -32
 });
 
 test('E2E Rust clanker-core AcpDriver round-trips fs/*, -32602 path-escape, and terminal/* through RustStreamEngine', async (t) => {
-  const { RustStreamEngine, resolveCoreBinary, verifyCoreHandshake, shutdownSharedCore } = require('../lib/rust-engine.js');
+  const { RustStreamEngine, resolveCoreBinary, verifyCoreHandshake, shutdownSharedCore } = require('../lib/rust-engine.ts');
   const binName = process.platform === 'win32' ? 'clanker-core.exe' : 'clanker-core';
   const candidates = [
     process.env.CARGO_TARGET_DIR ? path.join(process.env.CARGO_TARGET_DIR, 'debug', binName) : '',

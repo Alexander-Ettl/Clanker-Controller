@@ -18,7 +18,7 @@ const { ACP_CATALOG, ACP_BRAND_ICONS, resolveAcpPreset, resolveAcpIcon } = requi
   resolveAcpPreset: (id: unknown) => AcpCatalogPreset | null;
   resolveAcpIcon: (id: unknown, command?: unknown) => string | null;
 };
-const { resolveCommandPath } = require('./acp-bridge.js') as {
+const { resolveCommandPath } = require('./acp-bridge.ts') as {
   resolveCommandPath: (cmd: string, env?: Record<string, string> | null) => { found: boolean; resolvedPath: string | null };
 };
 

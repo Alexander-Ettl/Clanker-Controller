@@ -1,17 +1,177 @@
 'use strict';
 
-const { makeDockKeyboard, escapeHtml } = require('./telegram-bridge.js');
-const providers = require('./providers');
-const clip = (text, limit = 3500) => String(text).slice(0, limit).replace(/[\uD800-\uDBFF]$/, '');
+const { makeDockKeyboard, escapeHtml } = require('./telegram-bridge.ts') as {
+  makeDockKeyboard: (options?: { chatTitle?: string | null; isNewChat?: boolean; model?: string }) => unknown;
+  escapeHtml: (text: unknown) => string;
+};
+const providers = require('./providers') as {
+  ids: () => string[];
+};
 
-function makeBar(percent, length = 5) {
+interface InlineKeyboardButton {
+  text: string;
+  callback_data?: string;
+  web_app?: { url: string };
+}
+
+interface TelegramCard {
+  text: string;
+  reply_markup: { inline_keyboard: InlineKeyboardButton[][] };
+  parse_mode: 'HTML';
+}
+
+interface TelegramSendOpts {
+  message_thread_id?: number;
+  parse_mode?: string;
+  reply_markup?: unknown;
+  name?: string;
+  icon_color?: number;
+}
+
+interface ApprovalTarget {
+  respondToApproval: (actionId: string, approved: boolean) => unknown;
+  respondToQuestion: (actionId: string, answers: Record<string, string | string[]>) => unknown;
+}
+
+interface ForwardRequestEvent {
+  type: string;
+  actionId: string;
+  description?: string;
+  command?: string;
+  tool?: string;
+  agent?: string;
+  questions?: Array<{ id?: string; question?: string; options?: Array<{ label: string; description?: string }>; multiSelect?: boolean }>;
+}
+
+interface ForwardRequestContext {
+  engine: { approvals: Map<string, unknown> };
+  title: string;
+  respond: (actionId: string, callback: (target: ApprovalTarget) => unknown) => unknown;
+  threadId?: number | null;
+}
+
+interface IncomingMessageLike {
+  message_thread_id?: number;
+  reply_to_message?: {
+    forum_topic_created?: { name?: string };
+  };
+}
+
+type ReplyHandler = (text: string, opts?: TelegramSendOpts) => Promise<boolean> | unknown;
+
+interface CallbackCtxLike {
+  edit: (text: string, opts?: TelegramSendOpts) => Promise<boolean>;
+  answer: (text?: string, opts?: TelegramSendOpts) => Promise<boolean>;
+  reply: ReplyHandler;
+}
+
+interface TelegramBridgeLike {
+  running?: boolean;
+  isForum?: boolean;
+  chatId: string | number;
+  webhookPublicUrl?: string;
+  editForumTopic: (threadId: number, options: { name?: string }) => Promise<boolean>;
+  createForumTopic: (name: string, options?: { icon_color?: number }) => Promise<{ message_thread_id?: number } | null>;
+  sendMessage: (text: string, options?: TelegramSendOpts) => Promise<boolean>;
+  sendApprovalRequest: (
+    text: string,
+    taskId: string,
+    respond: (id: string, approved: boolean) => Promise<unknown>,
+    isPending: () => boolean,
+    options?: TelegramSendOpts,
+  ) => Promise<boolean>;
+  sendQuestionRequest: (
+    event: ForwardRequestEvent,
+    respond: (answers: Record<string, string | string[]>) => unknown,
+    isPending: () => boolean,
+    title: string,
+    options?: TelegramSendOpts,
+  ) => Promise<boolean>;
+  onCallback: (prefix: string, handler: (cb: unknown, data: string, ctx: CallbackCtxLike) => unknown) => void;
+  onRawMessage: (handler: (text: string, message: IncomingMessageLike, reply: ReplyHandler) => unknown) => void;
+  onCommand: (command: string, handler: (args: string[], reply: ReplyHandler, raw: string) => unknown) => void;
+}
+
+interface ChatSummaryLike {
+  id: string;
+  preview?: string;
+  title?: string;
+  state?: string;
+  updatedAt?: string;
+  telegramTopicId?: number;
+  telegramChatId?: string | number;
+}
+
+interface RunLike {
+  chat: ChatSummaryLike;
+  turn?: { agent?: string } | null;
+  starting?: boolean;
+  state?: string;
+  activeAssistantMessage?: { text?: string } | null;
+  streamEngine?: { interrupt: () => void } | null;
+  enqueue: (item: { text: string; modelId: string }) => void;
+}
+
+interface ManagerLike {
+  listChats: () => ChatSummaryLike[];
+  runs: Map<string, RunLike>;
+  runFor: (id: string | null) => RunLike | null;
+  deps?: { chatStore?: { save: (chat: ChatSummaryLike) => unknown } };
+}
+
+interface WatchdogLike {
+  activeTaskId?: string | null;
+  output?: string;
+}
+
+interface ScheduledTaskLike {
+  id: string;
+  model: string;
+  status: string;
+  dispatchTrigger?: string;
+}
+
+interface QueueLike {
+  getQueue: () => Promise<ScheduledTaskLike[]>;
+  dequeue: (taskId: string) => Promise<boolean>;
+}
+
+interface QuotaEntryLike {
+  remaining?: number;
+  label?: string;
+  resetsAt?: number;
+}
+
+interface ModelEntryLike {
+  id: string;
+  agent: string;
+}
+
+interface ResolvedTargetLike {
+  modelId?: string;
+  agentId?: string;
+}
+
+interface BindTelegramControlsDeps {
+  manager: ManagerLike;
+  watchdog: WatchdogLike;
+  queue: QueueLike;
+  readQuotas: () => Promise<Record<string, QuotaEntryLike | undefined> | null | undefined>;
+  models: ModelEntryLike[];
+  resolveTarget: (name: string) => ResolvedTargetLike | null | undefined;
+  notifyQueue: () => void;
+}
+
+const clip = (text: unknown, limit = 3500): string => String(text).slice(0, limit).replace(/[\uD800-\uDBFF]$/, '');
+
+function makeBar(percent: number | null | undefined, length = 5): string {
   if (typeof percent !== 'number' || Number.isNaN(percent)) return '▱'.repeat(length);
   const clamped = Math.max(0, Math.min(100, Math.round(percent)));
   const filled = Math.round((clamped / 100) * length);
   return '▰'.repeat(filled) + '▱'.repeat(length - filled);
 }
 
-function formatCompactReset(resetsAtSeconds, nowMs = Date.now()) {
+function formatCompactReset(resetsAtSeconds: number | string | null | undefined, nowMs: number = Date.now()): string {
   const resetsAt = Number(resetsAtSeconds);
   if (!Number.isFinite(resetsAt) || resetsAt <= 0) return '';
   const remainingMinutes = Math.max(0, Math.ceil((resetsAt * 1000 - nowMs) / 60000));
@@ -24,7 +184,7 @@ function formatCompactReset(resetsAtSeconds, nowMs = Date.now()) {
   return `${minutes}m`;
 }
 
-function timeAgo(isoString) {
+function timeAgo(isoString: string | null | undefined): string {
   if (!isoString) return '';
   const diffMs = Date.now() - Date.parse(isoString);
   if (Number.isNaN(diffMs)) return '';
@@ -37,13 +197,17 @@ function timeAgo(isoString) {
 }
 
 /** Capture the engine's exact request, so reused IDs across chats/turns cannot approve other work. */
-async function forwardRequest(bridge, event, { engine, title, respond, threadId }) {
+async function forwardRequest(
+  bridge: TelegramBridgeLike | null | undefined,
+  event: ForwardRequestEvent,
+  { engine, title, respond, threadId }: ForwardRequestContext,
+): Promise<boolean | undefined> {
   if (!bridge?.running || !['approval_required', 'question_required'].includes(event.type)) return;
   const pending = engine.approvals.get(event.actionId);
   if (!pending) return;
-  const isPending = () => engine.approvals.get(event.actionId) === pending;
-  const answer = (callback) => isPending() ? respond(event.actionId, callback) : false;
-  const options = threadId ? { message_thread_id: threadId } : {};
+  const isPending = (): boolean => engine.approvals.get(event.actionId) === pending;
+  const answer = (callback: (target: ApprovalTarget) => unknown): unknown => (isPending() ? respond(event.actionId, callback) : false);
+  const options: TelegramSendOpts = threadId ? { message_thread_id: threadId } : {};
   if (event.type === 'approval_required') {
     const rawDesc = String(event.description || event.command || event.tool || 'Review the pending action.').trim();
     const isTruncated = rawDesc.length > 500;
@@ -68,27 +232,31 @@ async function forwardRequest(bridge, event, { engine, title, respond, threadId 
   return bridge.sendQuestionRequest(event, (answers) => answer((target) => target.respondToQuestion(event.actionId, answers)), isPending, title, options);
 }
 
-function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, models, resolveTarget, notifyQueue }) {
-  let selected = null;
+function bindTelegramControls(
+  bridge: TelegramBridgeLike,
+  { manager, watchdog, queue, readQuotas, models, resolveTarget, notifyQueue }: BindTelegramControlsDeps,
+): void {
+  let selected: string | null = null;
   let selectedModel = 'codex';
   let isNewChat = false;
-  const chats = () => manager.listChats();
+  const chats = (): ChatSummaryLike[] => manager.listChats();
   const initialChatId = String(bridge.chatId);
-  const belongsToGroup = (chat) => String(chat.telegramChatId || initialChatId) === String(bridge.chatId);
+  const belongsToGroup = (chat: ChatSummaryLike): boolean => String(chat.telegramChatId || initialChatId) === String(bridge.chatId);
 
-  const findChat = (id) => {
+  const findChat = (id: string | null | undefined): ChatSummaryLike | null => {
     const all = chats();
     const exact = all.find((chat) => chat.id === id);
     if (exact) return exact;
-    const matches = String(id || '').length >= 6 ? all.filter((chat) => chat.id.startsWith(id)) : [];
+    const idStr = String(id || '');
+    const matches = idStr.length >= 6 ? all.filter((chat) => chat.id.startsWith(idStr)) : [];
     return matches.length === 1 ? matches[0] : null;
   };
 
-  function getActiveChat() {
+  function getActiveChat(): ChatSummaryLike | null {
     return selected ? findChat(selected) : null;
   }
 
-  function currentDock() {
+  function currentDock(): unknown {
     const cur = getActiveChat();
     return makeDockKeyboard({
       chatTitle: cur ? (cur.preview || cur.id) : null,
@@ -97,15 +265,15 @@ function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, mo
     });
   }
 
-  function formatDivider(title, subtitle = '', icon = '📁') {
+  function formatDivider(title: string, subtitle = '', icon = '📁'): string {
     return `━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n` +
       `${icon} <b>${title}</b>\n` +
       (subtitle ? `${subtitle}\n` : '') +
       `━━━━━━━━━━━━━━━━━━━━━━━━━━━━`;
   }
 
-  async function buildCockpitCard() {
-    let quotas = {};
+  async function buildCockpitCard(): Promise<TelegramCard> {
+    let quotas: Record<string, QuotaEntryLike | undefined> = {};
     try { quotas = await readQuotas() || {}; } catch {}
     const agents = providers.ids();
     if (quotas.claudeOpus && typeof quotas.claudeOpus.remaining === 'number') agents.push('opus');
@@ -160,7 +328,7 @@ function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, mo
       `• Pending Tasks: ${queuedCount}` +
       projectsSection;
 
-    const row2 = bridge.isForum
+    const row2: InlineKeyboardButton[] = bridge.isForum
       ? [
           { text: '➕ New Topic', callback_data: 'topic:new' },
           { text: `⚙️ Model: ${selectedModel.toUpperCase()}`, callback_data: 'nav:models' }
@@ -170,7 +338,7 @@ function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, mo
           { text: `⚙️ Model: ${selectedModel.toUpperCase()}`, callback_data: 'nav:models' }
         ];
 
-    const inline_keyboard = [
+    const inline_keyboard: InlineKeyboardButton[][] = [
       [
         { text: '🔄 Refresh', callback_data: 'nav:cockpit' },
         { text: '⚡ Active Task', callback_data: 'nav:active' }
@@ -191,7 +359,7 @@ function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, mo
     return { text, reply_markup: { inline_keyboard }, parse_mode: 'HTML' };
   }
 
-  async function buildActiveTaskCard() {
+  async function buildActiveTaskCard(): Promise<TelegramCard> {
     const runs = [...manager.runs.values()];
     const activeRun = runs.find((r) => r.turn || r.starting || r.state === 'running');
     const taskId = watchdog.activeTaskId;
@@ -252,7 +420,7 @@ function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, mo
     };
   }
 
-  function buildChatsCard() {
+  function buildChatsCard(): TelegramCard {
     const all = chats().slice(0, 6);
     if (!all.length) {
       return {
@@ -275,7 +443,7 @@ function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, mo
     }).join('\n\n');
 
     const text = `💬 <b>RECENT CHATS</b>\nSelect a chat to inspect or resume:\n\n${lines}`;
-    const buttons = all.map((c, i) => [{
+    const buttons: InlineKeyboardButton[][] = all.map((c, i) => [{
       text: `${c.id === selected ? '• ' : ''}${i + 1}. ${clip(c.preview || 'Chat', 22)}`,
       callback_data: `chat:select:${c.id}`
     }]);
@@ -288,7 +456,7 @@ function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, mo
     return { text, reply_markup: { inline_keyboard: buttons }, parse_mode: 'HTML' };
   }
 
-  function buildFastChatSwitcherCard() {
+  function buildFastChatSwitcherCard(): TelegramCard {
     const cur = getActiveChat();
     const curTitle = cur ? (cur.preview || cur.id) : 'None (Fresh Chat)';
     const text = `💬 <b>SELECT CHAT TARGET</b>\n\n` +
@@ -297,7 +465,7 @@ function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, mo
       `Tap an action below to switch targets:`;
 
     const all = chats().slice(0, 5);
-    const inline_keyboard = [
+    const inline_keyboard: InlineKeyboardButton[][] = [
       [
         { text: isNewChat ? '✨ Active: Fresh New Chat' : '✨ Start Fresh Chat (Clean Slate)', callback_data: 'chat:new' }
       ]
@@ -321,7 +489,7 @@ function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, mo
     return { text, reply_markup: { inline_keyboard }, parse_mode: 'HTML' };
   }
 
-  function buildChatDetailsCard(chatId) {
+  function buildChatDetailsCard(chatId: string): TelegramCard {
     const chat = findChat(chatId);
     if (!chat) return buildChatsCard();
     const isCur = chat.id === selected;
@@ -336,7 +504,7 @@ function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, mo
       `<b>Selected for prompts:</b> ${isCur ? '✅ Yes' : 'No'}\n\n` +
       `<i>Type any message to prompt here, or tap 'Select for Prompts' below.</i>`;
 
-    const buttons = [
+    const buttons: InlineKeyboardButton[][] = [
       [
         { text: isCur ? '✅ Selected' : '⚡ Select for Prompts', callback_data: `chat:use:${chat.id}` },
         { text: '⏹ Stop Turn', callback_data: `act:stop:${chat.id}` }
@@ -350,7 +518,7 @@ function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, mo
     return { text, reply_markup: { inline_keyboard: buttons }, parse_mode: 'HTML' };
   }
 
-  function buildModelsCard() {
+  function buildModelsCard(): TelegramCard {
     const text = `⚙️ <b>MODEL SELECTOR</b>\n\n` +
       `Current active default: <b>${selectedModel.toUpperCase()}</b>\n\n` +
       `Tap any model below to change your default for direct prompts:`;
@@ -362,9 +530,9 @@ function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, mo
       { id: 'opus', label: 'Claude Opus 5.5' },
     ];
 
-    const rows = [];
+    const rows: InlineKeyboardButton[][] = [];
     for (let i = 0; i < available.length; i += 2) {
-      const row = [];
+      const row: InlineKeyboardButton[] = [];
       const m1 = available[i];
       const m2 = available[i + 1];
       row.push({
@@ -384,8 +552,8 @@ function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, mo
     return { text, reply_markup: { inline_keyboard: rows }, parse_mode: 'HTML' };
   }
 
-  async function buildQueueCard() {
-    let tasks = [];
+  async function buildQueueCard(): Promise<TelegramCard> {
+    let tasks: ScheduledTaskLike[] = [];
     try {
       tasks = (await queue.getQueue()).filter((t) => ['pending', 'dispatched', 'interrupted'].includes(t.status));
     } catch {}
@@ -407,7 +575,7 @@ function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, mo
     }).join('\n\n');
 
     const text = `⏳ <b>SCHEDULED TASKS (${tasks.length})</b>\n\n${lines}`;
-    const buttons = tasks.slice(0, 4).map((t) => [{
+    const buttons: InlineKeyboardButton[][] = tasks.slice(0, 4).map((t) => [{
       text: `❌ Cancel ${t.id.slice(0, 14)}`,
       callback_data: `queue:cancel:${t.id}`
     }]);
@@ -537,7 +705,7 @@ function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, mo
         run.chat.title = title;
         if (manager.deps?.chatStore) manager.deps.chatStore.save(run.chat);
         selected = run.chat.id;
-        let threadId = null;
+        let threadId: number | null = null;
         if (bridge.isForum) {
           const topic = await bridge.createForumTopic(`⚪ ${clip(title, 26)}`, { icon_color: 7322096 });
           if (topic?.message_thread_id) {
@@ -575,6 +743,10 @@ function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, mo
       let run = chatId ? manager.runFor(chatId) : null;
       if (!run) {
         run = manager.runFor(null);
+        if (!run) {
+          await reply('Could not open a project topic session.');
+          return;
+        }
         run.chat.title = message.reply_to_message?.forum_topic_created?.name || `Project ${threadId}`;
         run.chat.telegramTopicId = threadId;
         run.chat.telegramChatId = bridge.chatId;
@@ -660,7 +832,7 @@ function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, mo
     }
 
     // 5. Direct Conversational Prompt (General topic or 1-on-1 private chat)
-    let run = null;
+    let run: RunLike | null = null;
     if (isNewChat) {
       run = manager.runFor(null);
       if (run) {
@@ -718,7 +890,7 @@ function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, mo
     run.chat.title = title;
     if (manager.deps?.chatStore) manager.deps.chatStore.save(run.chat);
     selected = run.chat.id;
-    let threadId = null;
+    let threadId: number | null = null;
     if (bridge.isForum) {
       const topic = await bridge.createForumTopic(`⚪ ${clip(title, 26)}`, { icon_color: 7322096 });
       if (topic?.message_thread_id) {
@@ -780,7 +952,7 @@ function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, mo
   bridge.onCommand('prompt', async (_args, reply, raw) => {
     const match = /^(\S+)\s+([\s\S]+)$/.exec(raw.trim());
     const target = match && resolveTarget(match[1]);
-    if (!target) return reply('Usage: /prompt <model> <message>. Use /models to see the available models.');
+    if (!target || !match) return reply('Usage: /prompt <model> <message>. Use /models to see the available models.');
     const run = manager.runFor(selected);
     if (!run) { selected = null; return reply('That chat was deleted. Send your prompt again to start a new chat.'); }
     selected = run.chat.id;
@@ -789,9 +961,9 @@ function bindTelegramControls(bridge, { manager, watchdog, queue, readQuotas, mo
     await reply(`${queued ? 'Queued behind the current turn' : 'Sent'} to ${match[1]}.\nChat: ${selected}`);
   });
   bridge.onCommand('stop', async (_args, reply) => {
-    const run = selected && manager.runs.get(selected);
+    const run = selected ? manager.runs.get(selected) : undefined;
     if (!run?.turn) return reply('No running turn is selected. Use /chats and /use <chat ID>.');
-    run.streamEngine.interrupt();
+    run.streamEngine?.interrupt();
     await reply('Stopped the selected chat.');
   });
   bridge.onCommand('status', async (_args, reply) => {

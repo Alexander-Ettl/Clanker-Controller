@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { StreamEngine } = require('../lib/stream-engine.js');
+const { StreamEngine } = require('../lib/stream-engine.ts');
 const { isLimitNotice, resetsInMs, limitActive } = require('../media/limit-notice.js');
 
 const QUOTA = 'RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h43m1s.';
@@ -129,7 +129,7 @@ const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const { decodeQuestion } = require('../lib/agy-question');
 require('./model-fixture').seedModels();
-const { StreamEngine } = require('../lib/stream-engine');
+const { StreamEngine } = require('../lib/stream-engine.ts');
 
 // Captured AGY Step layout: Step.metadata(5).tool_call(4), with
 // tool_call.name(2) and tool_call.arguments_json(3). No tool_info in stdout.
@@ -220,7 +220,7 @@ test('unknown steps for other tools do not make question cards', async () => {
 });
 
 test('agy ask_question becomes a deferred question card that ends the turn instead of being auto-skipped', () => {
-  const { StreamEngine, normalizeEvent } = require('../lib/stream-engine.js');
+  const { StreamEngine, normalizeEvent } = require('../lib/stream-engine.ts');
   const step = (state) => ({ event: 'step_update', step_update: { step_type: 'tool', step_index: 7, tool_name: 'ask_question', state, tool_info: { parameters: { questions: [{ question: 'Layout?', options: ['A', 'B (Recommended)'], is_multi_select: false }, { question: 'Extras?', options: ['X', 'Y'], is_multi_select: true }] } } } });
   const card = normalizeEvent(step('ACTIVE'), 'gemini');
   assert.equal(card.type, 'question_required');
@@ -253,7 +253,7 @@ const os = require('node:os');
 const path = require('node:path');
 const out = require('../lib/agy-step-output');
 require('./model-fixture').seedModels();
-const { StreamEngine, normalizeEvent } = require('../lib/stream-engine');
+const { StreamEngine, normalizeEvent } = require('../lib/stream-engine.ts');
 
 const CONVERSATION = 'd339801c-5d02-4072-a0b4-b744a9185104';
 const BACKGROUND = `Created At: 2026-11-25T12:57:27+01:00
@@ -465,7 +465,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { AgySubagents, transcriptEvents, plainArgs } = require('../lib/agy-subagents.js');
-const { StreamEngine, geminiToolTarget } = require('../lib/stream-engine.js');
+const { StreamEngine, geminiToolTarget } = require('../lib/stream-engine.ts');
 
 // The shapes below are what agy 's subagent conversations write to brain/<id>/.system_generated/logs/transcript.jsonl.
 const PARENT = '93ec19e4-4110-465e-82ed-d5ecb0131e56';
@@ -935,7 +935,7 @@ test('Claude state: CLAUDE_CONFIG_DIR wins, then ~/.claude.json, then the synced
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseVersion, parseAgyLatest, isNewer, parseCodexModels, parseClaudeModels, parseAgyModels, CliHub } = require('../lib/cli-tools.js');
+const { parseVersion, parseAgyLatest, isNewer, parseCodexModels, parseClaudeModels, parseAgyModels, CliHub } = require('../lib/cli-tools.ts');
 const { MODEL_CATALOG, AVAILABLE_MODELS, setModelCatalog, setFavoriteModels, modelOption, defaultModel } = require('../lib/model-catalog.js');
 
 test('parseVersion: pulls x.y.z out of each CLI\'s --version line', () => {
@@ -1139,7 +1139,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { CodexAppServer } = require('../lib/codex-app-server.js');
-const { StreamEngine } = require('../lib/stream-engine.js');
+const { StreamEngine } = require('../lib/stream-engine.ts');
 require('./model-fixture').seedModels();
 
 const FIXTURE_DIR = path.join(__dirname, 'fixtures', 'codex-app-server');
@@ -1494,7 +1494,7 @@ test('a settled name is not sent again after a restart, and a thread this comput
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { GeminiApiKeys, covers, periodStart, periodEnd, describeBillingTransition, UNPRICED_TURN_USD } = require('../lib/gemini-api-keys');
+const { GeminiApiKeys, covers, periodStart, periodEnd, describeBillingTransition, UNPRICED_TURN_USD } = require('../lib/gemini-api-keys.ts');
 
 const KEYS = ['AIzaSyA' + 'a'.repeat(32), 'AIzaSyB' + 'b'.repeat(32), 'AIzaSyC' + 'c'.repeat(32), 'AIzaSyD' + 'd'.repeat(32)];
 const MONDAY = new Date(2026, 11, 7, 10, 0).getTime(); // Mon 2026-12-07 local
@@ -1815,7 +1815,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const providers = require('../lib/providers/index.js');
 const grok = require('../lib/providers/grok.js');
-const { normalizeEvents } = require('../lib/stream-engine.js');
+const { normalizeEvents } = require('../lib/stream-engine.ts');
 const unrenderedTracker = require('../lib/unrendered-tracker.js');
 const { subscriptionBilled } = require('../lib/billing-mode.js');
 const { fixerSpec, researchSpec, parseLine } = require('../lib/investigation-fixer.js');
@@ -2054,7 +2054,7 @@ test('Codex limit errors appended to a long partial reply are recognized', () =>
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { normalizeModels, MODEL_CATALOG } = require('../lib/model-catalog');
-const { CliHub, releaseStatus, parseClaudeModels, parseAgyModels } = require('../lib/cli-tools');
+const { CliHub, releaseStatus, parseClaudeModels, parseAgyModels } = require('../lib/cli-tools.ts');
 
 const memory = (initial) => { let value = initial; return { get: () => value, set: (next) => { value = next; } }; };
 const native = parseClaudeModels(JSON.stringify({ type: 'control_response', response: { request_id: 'model-discovery', response: { models: [
@@ -2160,7 +2160,7 @@ test('each favorite has its own prompt and permissions while older shared prompt
 });
 
 test('live Claude turns apply permission changes before sending the prompt', async () => {
-  const { StreamEngine } = require('../lib/stream-engine');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   const engine = new StreamEngine({ permissionMode: 'fullAccess', interactive: true });
   const writes = [];
   const child = { permissionMode: 'fullAccess', stdin: { writable: true, write: (text) => writes.push(JSON.parse(text)) } };
@@ -2328,7 +2328,7 @@ test('checkOnline resolves online/offline states cleanly via injectable DNS prob
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { silentTurnMessage } = require('../lib/provider-health.js');
-const { StreamEngine } = require('../lib/stream-engine.js');
+const { StreamEngine } = require('../lib/stream-engine.ts');
 
 test('a clean exit with no reply says what to check', () => {
   const text = silentTurnMessage({ agent: 'claude', code: 0, unrecognized: 3 });
@@ -2367,10 +2367,10 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const providers = require('../lib/providers');
 const { candidates } = require('../lib/binary-locator.js');
-const { terminalSpec } = require('../lib/cli-accounts.js');
-const { fetchModels, parseCodexModels } = require('../lib/cli-tools.js');
+const { terminalSpec } = require('../lib/cli-accounts.ts');
+const { fetchModels, parseCodexModels } = require('../lib/cli-tools.ts');
 const { normalizeModels, setEnabledAgents, defaultModel, setModelCatalog } = require('../lib/model-catalog.js');
-const { StreamEngine, normalizeEvent } = require('../lib/stream-engine.js');
+const { StreamEngine, normalizeEvent } = require('../lib/stream-engine.ts');
 
 const cursor = () => ({
   id: 'cursor',
@@ -2794,7 +2794,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 require('./model-fixture').seedModels();
-const { StreamEngine } = require('../lib/stream-engine.js');
+const { StreamEngine } = require('../lib/stream-engine.ts');
 const { prepareCliEnv, findBundledRipgrepDir, configureAppRoot } = require('../lib/cli-env.js');
 const { attachmentPrompt } = require('../lib/attachments.js');
 
@@ -3108,7 +3108,7 @@ test('the manifest covers claude, codex and agy and lists only real long flags',
 });
 
 test('every flag in the manifest is one the code really passes', () => {
-  const source = ['../lib/stream-engine.js', '../lib/providers/gemini.js', '../lib/providers/claude.js', '../lib/providers/codex.js'].map((file) => fs.readFileSync(path.join(__dirname, file), 'utf8')).join('\n');
+  const source = ['../lib/stream-engine.ts', '../lib/providers/gemini.js', '../lib/providers/claude.js', '../lib/providers/codex.js'].map((file) => fs.readFileSync(path.join(__dirname, file), 'utf8')).join('\n');
   const spoken = new Set(['--config']); // passed as `-c`
   for (const spec of Object.values(manifest)) for (const flag of spec.flags) {
     if (!spoken.has(flag) && flag !== '--model' && flag !== '--print') assert.ok(source.includes(`'${flag}'`) || source.includes(`"${flag}"`), `${flag} is not passed anywhere in the code any more`);

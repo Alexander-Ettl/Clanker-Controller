@@ -42,9 +42,9 @@ const {
   formatAcpQuotaTooltip,
   formatSessionCost,
 } = require('../lib/acp-quota.ts');
-const { probeAcpAgent } = require('../lib/acp-bridge.js');
-const { RustStreamEngine } = require('../lib/rust-engine.js');
-const { CliHub } = require('../lib/cli-tools.js');
+const { probeAcpAgent } = require('../lib/acp-bridge.ts');
+const { RustStreamEngine } = require('../lib/rust-engine.ts');
+const { CliHub } = require('../lib/cli-tools.ts');
 const { MODEL_CATALOG, AVAILABLE_MODELS, modelOption } = require('../lib/model-catalog.js');
 const { getQuotas } = require('../lib/quota-sources.js');
 const { shapeQuotas } = require('../lib/quota-bridge.js');

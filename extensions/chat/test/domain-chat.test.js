@@ -1121,7 +1121,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const gitTree = require('../lib/git-tree.ts');
-const { SchedulerQueue } = require('../lib/scheduler-queue');
+const { SchedulerQueue } = require('../lib/scheduler-queue.ts');
 const { ChatStore } = require('../lib/chat-store.ts');
 
 function makeTempDir(prefix) {

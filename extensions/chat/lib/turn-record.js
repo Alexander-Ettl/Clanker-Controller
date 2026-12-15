@@ -102,7 +102,7 @@ function quotaAvailable(quotas, modelOrTask, enabledAgents = null) {
   }
   const quota = typeof modelOrTask === 'string' ? quotas?.[agent] : quotaFor(quotas, modelOrTask?.modelId, agent);
   if (agent === 'gemini') {
-    const { getCurrent: geminiApiKeys } = require('./gemini-api-keys.js');
+    const { getCurrent: geminiApiKeys } = require('./gemini-api-keys.ts');
     const modelId = typeof modelOrTask === 'string' ? '' : (modelOrTask?.modelId || modelOrTask?.model || '');
     if (geminiApiKeys()?.hasAvailableBudget(modelId, { source: 'scheduled' })) return true;
   }

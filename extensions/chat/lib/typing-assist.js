@@ -3,7 +3,7 @@
 const path = require('node:path');
 const os = require('node:os');
 const { Worker } = require('node:worker_threads');
-const { LocalDecisionManager, resolveLocalDecisionDir } = require('./local-decision');
+const { LocalDecisionManager, resolveLocalDecisionDir } = require('./local-decision.ts');
 const { mask, words, fold, seed, predictionTarget } = require('../media/prose-mask');
 const { buildAllowedSet, isKnownWord, suggestFromVocabulary } = require('./tech-dictionary');
 const { extensionRoot } = require('./paths.ts');
@@ -62,7 +62,7 @@ function spellTargets(text, cursor, terms) {
 
 function allowsRemoteTyping({ id, name, root, workspace, private: isPrivate }, config) {
   return Boolean(id && !isPrivate && Array.isArray(config?.never_send)
-    && !require('./routing').privateProject({ project: id, project_aliases: [name, root, workspace] }, config));
+    && !require('./routing.ts').privateProject({ project: id, project_aliases: [name, root, workspace] }, config));
 }
 
 function phrase(content, prefix) {
@@ -166,7 +166,7 @@ class TypingAssist {
     }
     if (prefs.fallback === 'off' || !remote || Date.now() - (this.lastRemoteAt || 0) < 4000) return '';
     signal.throwIfAborted();
-    const { redact } = require('./routing');
+    const { redact } = require('./routing.ts');
     if (redact(text) !== text) return '';
     const draft = mask(suffix);
     if (!draft.trim()) return '';

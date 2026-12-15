@@ -1,8 +1,8 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { CliAccounts, terminalSpec } = require('../lib/cli-accounts');
-const { CliHub } = require('../lib/cli-tools');
+const { CliAccounts, terminalSpec } = require('../lib/cli-accounts.ts');
+const { CliHub } = require('../lib/cli-tools.ts');
 const { route } = require('../lib/auto-router');
 const { MODEL_CATALOG, defaultModel, modelOption, setEnabledAgents } = require('../lib/model-catalog');
 

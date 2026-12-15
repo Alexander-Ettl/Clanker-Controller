@@ -11,7 +11,7 @@ import { chromium } from 'playwright';
 import { openChat } from './ui-tester/boot.mjs';
 
 const require = createRequire(import.meta.url);
-const { renderGithubStageHtml } = require('../lib/stage-manager.js');
+const { renderGithubStageHtml } = require('../lib/stage-manager.ts');
 
 const outDir = path.resolve(process.env.GH_POLISH_OUT || 'out/ui-review/github-polish');
 fs.mkdirSync(outDir, { recursive: true });

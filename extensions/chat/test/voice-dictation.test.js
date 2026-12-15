@@ -221,7 +221,7 @@ test('a five minute ramble is cleaned in parts that each fit the limits, in orde
 });
 
 test('the router lets a call set its own timeout, within bounds, and keeps the short default for routing calls', async () => {
-  const { Router } = require('../lib/routing');
+  const { Router } = require('../lib/routing.ts');
   const router = new Router({ getConfig: () => ({}), secrets: { get: async (key) => ({ groqApiKey: 'k' })[key] || '' }, store: { get: () => ({}), set: () => {} }, log: () => {},
     fetchImpl: async () => ({ ok: true, status: 200, headers: new Map(), json: async () => ({ choices: [{ message: { content: 'ok' } }] }) }) });
   const real = AbortSignal.timeout, asked = [];

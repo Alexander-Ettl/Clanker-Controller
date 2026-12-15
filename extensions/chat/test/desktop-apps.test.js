@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const apps = require('../lib/desktop-apps.js');
-const { CliHub } = require('../lib/cli-tools.js');
+const { CliHub } = require('../lib/cli-tools.ts');
 
 const POLICY = `chatgpt:
   Installed: 26.1120.41243

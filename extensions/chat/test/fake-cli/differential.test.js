@@ -88,7 +88,7 @@ function runTurn(engine, startOptions, { onEvent = null, timeoutMs = 8000 } = {}
 
 test(`engine-adapter reports active engine (${selectedEngineKind()}) and refuses silent fallback to Node`, () => {
   assert.ok(['node', 'rust'].includes(selectedEngineKind()));
-  const rustEnginePath = path.resolve(__dirname, '..', '..', 'lib', 'rust-engine.js');
+  const rustEnginePath = path.resolve(__dirname, '..', '..', 'lib', 'rust-engine.ts');
   if (!fs.existsSync(rustEnginePath)) {
     assert.throws(
       () => createDifferentialEngine({ engineKind: 'rust', binaryPaths: {}, cwd: process.cwd() }),

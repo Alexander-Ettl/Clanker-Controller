@@ -8,16 +8,71 @@
 //     `user_message_chunk`, `tool_call`, `tool_call_update`, `plan`, `current_mode_update`,
 //     `available_commands_update`) and `session/request_permission`.
 
-const { EventEmitter } = require('node:events');
-const { spawn } = require('node:child_process');
-const fs = require('node:fs');
-const path = require('node:path');
-const { pathToFileURL } = require('node:url');
+const { EventEmitter } = require('node:events') as typeof import('node:events');
+const { spawn } = require('node:child_process') as typeof import('node:child_process');
+const fs = require('node:fs') as typeof import('node:fs');
+const path = require('node:path') as typeof import('node:path');
+const { pathToFileURL } = require('node:url') as typeof import('node:url');
 
-const { unixBinDirs } = require('./binary-locator.js');
-const { prepareCliEnv } = require('./cli-env.js');
-const { NdjsonByteFramer, MAX_FRAME_BYTES } = require('./clankerd-client.js');
-const { extractAcpToolDetails } = require('./acp-tools.js');
+import type { ChildProcess, SpawnOptions } from 'node:child_process';
+import type { Readable, Writable } from 'node:stream';
+
+interface NdjsonByteFramerLike {
+  push(buf: Buffer | string | Uint8Array, onLine: (line: string) => void, onError?: (err: Error) => void): void;
+}
+
+interface SpawnSpec {
+  command: string;
+  args: string[];
+  shell: boolean;
+}
+
+interface AcpImageBlock {
+  data: string;
+  mime?: string;
+  mediaType?: string;
+}
+
+interface AcpToolDetails {
+  file?: string;
+  command?: string;
+  diff?: string;
+  todo?: { text?: string };
+  images?: AcpImageBlock[];
+}
+
+interface AcpHostCapabilitiesInstance {
+  _terminals: Map<string, unknown>;
+  _releasedTerminalOutputs: Map<string, string>;
+  getTerminalOutput(terminalId: string): string;
+  cleanupTerminals(): void;
+  handleRequest(method: string, params?: Record<string, unknown>): Promise<unknown>;
+}
+
+interface AcpHostCapabilitiesConstructor {
+  new (options?: {
+    getCwd?: () => string;
+    getWorkspaceRoots?: () => string[] | null;
+    getEnv?: () => NodeJS.ProcessEnv;
+    spawnImpl?: typeof spawn;
+    killTree?: (child: ChildProcess) => void;
+  }): AcpHostCapabilitiesInstance;
+  canHandleMethod(method: string, clientCapabilities: AcpClientCapabilities): boolean;
+}
+
+const { unixBinDirs } = require('./binary-locator.js') as {
+  unixBinDirs: () => string[];
+};
+const { prepareCliEnv } = require('./cli-env.js') as {
+  prepareCliEnv: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
+};
+const { NdjsonByteFramer, MAX_FRAME_BYTES } = require('./clankerd-client.ts') as {
+  NdjsonByteFramer: new (maxBytes?: number) => NdjsonByteFramerLike;
+  MAX_FRAME_BYTES: number;
+};
+const { extractAcpToolDetails } = require('./acp-tools.js') as {
+  extractAcpToolDetails: (update: Record<string, unknown>, cwd?: string) => AcpToolDetails | null;
+};
 const {
   AcpHostCapabilities,
   ERR_INTERNAL,
@@ -26,21 +81,210 @@ const {
   killChildTree,
   resolveSpawnSpec,
   resolveWorkspacePath,
-} = require('./acp-host-capabilities.js');
+} = require('./acp-host-capabilities.js') as {
+  AcpHostCapabilities: AcpHostCapabilitiesConstructor;
+  ERR_INTERNAL: number;
+  ERR_INVALID_PARAMS: number;
+  ERR_METHOD_NOT_FOUND: number;
+  killChildTree: (child: ChildProcess) => void;
+  resolveSpawnSpec: (command: string, args?: string[]) => SpawnSpec;
+  resolveWorkspacePath: (targetPath: unknown, opts?: { cwd?: string; workspaceRoots?: string[] | null; forWrite?: boolean }) => string;
+};
+
+interface AcpClientCapabilities {
+  fs: {
+    readTextFile: boolean;
+    writeTextFile: boolean;
+  };
+  terminal: boolean;
+}
+
+interface AcpClientInfo {
+  name: string;
+  title?: string;
+  version: string;
+  [key: string]: unknown;
+}
+
+interface AcpLocation {
+  path: string;
+  line?: number;
+}
+
+interface AcpModeInfo {
+  id: string;
+  name: string;
+  description?: string;
+}
+
+interface AcpModelInfo {
+  modelId: string;
+  name: string;
+  description?: string;
+}
+
+interface AcpPermissionOption {
+  optionId: string;
+  name: string;
+  kind: string;
+}
+
+interface PendingPermission {
+  rawId: string | number;
+  actionId: string;
+  sessionId: string | null;
+  options: AcpPermissionOption[];
+}
+
+interface PermissionDecision {
+  outcome?: string;
+  optionId?: string;
+  approved?: boolean;
+  always?: boolean;
+}
+
+type PermissionOutcome =
+  | { outcome: { outcome: 'cancelled' } }
+  | { outcome: { outcome: 'selected'; optionId: string } };
+
+interface AcpCoreEvent {
+  type: string;
+  [key: string]: unknown;
+}
+
+interface AcpAgentCapabilities {
+  loadSession?: boolean;
+  promptCapabilities?: {
+    image?: boolean;
+    [key: string]: unknown;
+  };
+  [key: string]: unknown;
+}
+
+interface AcpInitializeResult {
+  protocolVersion?: number;
+  agentCapabilities?: AcpAgentCapabilities;
+  agentInfo?: Record<string, unknown> | null;
+  authMethods?: unknown[];
+  [key: string]: unknown;
+}
+
+interface AcpSessionResult {
+  sessionId?: string;
+  modes?: {
+    currentModeId?: string;
+    availableModes?: unknown[];
+  };
+  models?: {
+    currentModelId?: string;
+    availableModels?: unknown[];
+  };
+  configOptions?: unknown[];
+  [key: string]: unknown;
+}
+
+interface AcpPromptResult {
+  stopReason?: string;
+  [key: string]: unknown;
+}
+
+interface AcpSessionInfo {
+  title?: string;
+  updatedAt?: string;
+}
+
+interface PendingRpcRequest {
+  resolve: (value: unknown) => void;
+  reject: (reason: unknown) => void;
+  timer: ReturnType<typeof setTimeout> | null;
+  method: string;
+  onResult: ((result: unknown) => void) | null;
+}
+
+interface ActivePromptState {
+  sessionId: string | null;
+  cancelTimer: ReturnType<typeof setTimeout> | null;
+  cancelled: boolean;
+  settled: boolean;
+}
+
+interface RpcErrorObject extends Error {
+  code?: number | string;
+  data?: unknown;
+}
+
+interface JsonRpcMessage {
+  jsonrpc?: string;
+  id?: string | number | null;
+  method?: string;
+  params?: Record<string, unknown>;
+  result?: unknown;
+  error?: {
+    code?: number;
+    message?: string;
+    data?: unknown;
+  };
+}
+
+interface AcpClientOptions {
+  agent?: string;
+  command?: string | null;
+  args?: string[];
+  cwd?: string;
+  workspaceRoots?: string[] | null;
+  env?: NodeJS.ProcessEnv;
+  model?: string | null;
+  mode?: string | null;
+  clientInfo?: Partial<AcpClientInfo> | null;
+  clientCapabilities?: {
+    fs?: { readTextFile?: boolean; writeTextFile?: boolean };
+    terminal?: boolean;
+  } | null;
+  requestTimeoutMs?: number;
+  cancelGraceMs?: number;
+  maxFrameBytes?: number;
+  spawnImpl?: (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
+  killTree?: (child: ChildProcess) => void;
+  stdin?: Writable | null;
+  stdout?: Readable | null;
+  stderr?: Readable | null;
+}
+
+interface ProbeAcpAgentOptions {
+  id?: string;
+  command?: string;
+  args?: string[];
+  env?: Record<string, string | undefined> | null;
+  cwd?: string;
+  timeoutMs?: number;
+  clientCapabilities?: AcpClientOptions['clientCapabilities'];
+}
+
+interface ProbeAcpAgentResult {
+  ok: boolean;
+  commandFound: boolean;
+  resolvedPath: string | null;
+  protocolVersion: number | null;
+  agentInfo: Record<string, unknown> | null;
+  agentCapabilities: AcpAgentCapabilities | null;
+  authMethods: unknown[];
+  latencyMs: number;
+  error: string | null;
+}
 
 const ACP_PROTOCOL_VERSION = 1;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
 const DEFAULT_CANCEL_GRACE_MS = 2000;
 
-const TOOL_KINDS = new Set([
+const TOOL_KINDS = new Set<string>([
   'read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other',
 ]);
-const TOOL_STATUSES = new Set(['pending', 'in_progress', 'completed', 'failed']);
-const TERMINAL_TOOL_STATUSES = new Set(['completed', 'failed']);
-const APPROVAL_OPTION_KINDS = new Set(['allow_once', 'allow_always', 'reject_once', 'reject_always']);
-const STOP_REASONS = new Set(['end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled']);
+const TOOL_STATUSES = new Set<string>(['pending', 'in_progress', 'completed', 'failed']);
+const TERMINAL_TOOL_STATUSES = new Set<string>(['completed', 'failed']);
+const APPROVAL_OPTION_KINDS = new Set<string>(['allow_once', 'allow_always', 'reject_once', 'reject_always']);
+const STOP_REASONS = new Set<string>(['end_turn', 'max_tokens', 'max_turn_requests', 'refusal', 'cancelled']);
 
-const IMAGE_MIME_BY_EXT = Object.freeze({
+const IMAGE_MIME_BY_EXT: Readonly<Record<string, string>> = Object.freeze({
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
   '.jpeg': 'image/jpeg',
@@ -48,19 +292,34 @@ const IMAGE_MIME_BY_EXT = Object.freeze({
   '.gif': 'image/gif',
 });
 
-const DEFAULT_CLIENT_CAPABILITIES = Object.freeze({
+const DEFAULT_CLIENT_CAPABILITIES: Readonly<AcpClientCapabilities> = Object.freeze({
   fs: Object.freeze({ readTextFile: true, writeTextFile: true }),
   terminal: true,
 });
 
-const DEFAULT_CLIENT_INFO = Object.freeze({
+const DEFAULT_CLIENT_INFO: Readonly<AcpClientInfo> = Object.freeze({
   name: 'clanker-controller',
   title: 'Clanker Controller',
   version: '0.5.0',
 });
 
+function getErrorMessage(err: unknown): string {
+  if (err && typeof err === 'object' && 'message' in err && typeof (err as { message?: unknown }).message === 'string') {
+    return (err as { message: string }).message;
+  }
+  return String(err);
+}
+
+function getErrorCode(err: unknown): unknown {
+  return err && typeof err === 'object' && 'code' in err ? (err as { code?: unknown }).code : undefined;
+}
+
+function getErrorData(err: unknown): unknown {
+  return err && typeof err === 'object' && 'data' in err ? (err as { data?: unknown }).data : undefined;
+}
+
 /** Relativizes `targetPath` against `cwd` when inside `cwd` (works for POSIX paths on Windows too). */
-function relativizePath(targetPath, cwd) {
+function relativizePath(targetPath: unknown, cwd?: unknown): string | undefined {
   if (typeof targetPath !== 'string' || !targetPath) return undefined;
   if (typeof cwd !== 'string' || !cwd) return targetPath;
   const bothPosix = cwd.startsWith('/') && targetPath.startsWith('/');
@@ -73,7 +332,7 @@ function relativizePath(targetPath, cwd) {
   return rel;
 }
 
-function splitDiffLines(text) {
+function splitDiffLines(text: unknown): string[] {
   if (typeof text !== 'string' || text.length === 0) return [];
   const normalized = text.replace(/\r\n/g, '\n');
   const trimmed = normalized.endsWith('\n') ? normalized.slice(0, -1) : normalized;
@@ -81,7 +340,7 @@ function splitDiffLines(text) {
 }
 
 /** Formats an ACP `{ type: "diff", oldText, newText }` block into a compact `-`/`+` diff string. */
-function formatAcpDiff(oldText, newText) {
+function formatAcpDiff(oldText: unknown, newText: unknown): string {
   const oldLines = splitDiffLines(oldText);
   const newLines = splitDiffLines(newText);
   let prefix = 0;
@@ -97,7 +356,7 @@ function formatAcpDiff(oldText, newText) {
     suffix += 1;
   }
 
-  const out = [];
+  const out: string[] = [];
   const ctxBefore = Math.min(prefix, 2);
   for (let i = prefix - ctxBefore; i < prefix; i += 1) {
     out.push(` ${oldLines[i]}`);
@@ -116,24 +375,29 @@ function formatAcpDiff(oldText, newText) {
   return out.join('\n');
 }
 
-function normalizeLocations(rawLocations) {
+function normalizeLocations(rawLocations: unknown): AcpLocation[] | undefined {
   if (!Array.isArray(rawLocations) || rawLocations.length === 0) return undefined;
-  const normalized = [];
+  const normalized: AcpLocation[] = [];
   for (const loc of rawLocations) {
-    if (!loc || typeof loc !== 'object' || typeof loc.path !== 'string' || !loc.path) continue;
-    const entry = { path: loc.path };
-    if (Number.isInteger(loc.line) && loc.line >= 1) entry.line = loc.line;
+    if (!loc || typeof loc !== 'object') continue;
+    const rec = loc as Record<string, unknown>;
+    if (typeof rec.path !== 'string' || !rec.path) continue;
+    const entry: AcpLocation = { path: rec.path };
+    if (Number.isInteger(rec.line) && (rec.line as number) >= 1) entry.line = rec.line as number;
     normalized.push(entry);
   }
   return normalized.length > 0 ? normalized : undefined;
 }
 
-function extractMetaToolName(update) {
+function extractMetaToolName(update: Record<string, unknown> | null | undefined): string | undefined {
   if (!update || typeof update !== 'object') return undefined;
+  const meta = update._meta && typeof update._meta === 'object' ? (update._meta as Record<string, unknown>) : undefined;
+  const claudeCode = meta?.claudeCode && typeof meta.claudeCode === 'object' ? (meta.claudeCode as Record<string, unknown>) : undefined;
+  const rawInput = update.rawInput && typeof update.rawInput === 'object' ? (update.rawInput as Record<string, unknown>) : undefined;
   const candidates = [
-    update._meta?.claudeCode?.toolName,
-    update._meta?.toolName,
-    update.rawInput?.tool_name,
+    claudeCode?.toolName,
+    meta?.toolName,
+    rawInput?.tool_name,
   ];
   for (const c of candidates) {
     if (typeof c === 'string' && c.trim()) return c.trim();
@@ -141,13 +405,15 @@ function extractMetaToolName(update) {
   return undefined;
 }
 
-function extractRawInputHints(rawInput) {
+function extractRawInputHints(rawInput: unknown): { command: string | undefined; file: string | undefined } {
   if (!rawInput || typeof rawInput !== 'object' || Array.isArray(rawInput)) {
     return { command: undefined, file: undefined };
   }
-  const pick = (keys) => {
+  const obj = rawInput as Record<string, unknown>;
+  const pick = (keys: string[]): string | undefined => {
     for (const k of keys) {
-      if (typeof rawInput[k] === 'string' && rawInput[k].trim()) return rawInput[k];
+      const val = obj[k];
+      if (typeof val === 'string' && val.trim()) return val;
     }
     return undefined;
   };
@@ -157,35 +423,42 @@ function extractRawInputHints(rawInput) {
   };
 }
 
-function extractRawOutput(rawOutput) {
+function extractRawOutput(rawOutput: unknown): string {
   if (typeof rawOutput === 'string') return rawOutput;
   if (!rawOutput || typeof rawOutput !== 'object' || Array.isArray(rawOutput)) return '';
-  const parts = [];
-  if (typeof rawOutput.stdout === 'string' && rawOutput.stdout) parts.push(rawOutput.stdout);
-  if (typeof rawOutput.stderr === 'string' && rawOutput.stderr) parts.push(rawOutput.stderr);
+  const obj = rawOutput as Record<string, unknown>;
+  const parts: string[] = [];
+  if (typeof obj.stdout === 'string' && obj.stdout) parts.push(obj.stdout);
+  if (typeof obj.stderr === 'string' && obj.stderr) parts.push(obj.stderr);
   if (parts.length > 0) return parts.join('\n');
   for (const key of ['output', 'text', 'error', 'content', 'message']) {
-    if (typeof rawOutput[key] === 'string' && rawOutput[key]) return rawOutput[key];
+    const val = obj[key];
+    if (typeof val === 'string' && val) return val;
   }
   return '';
 }
 
-function extractToolContent(contentBlocks, { resolveTerminalOutput = null } = {}) {
-  const texts = [];
-  const diffs = [];
-  const images = [];
+function extractToolContent(
+  contentBlocks: unknown,
+  { resolveTerminalOutput = null }: { resolveTerminalOutput?: ((terminalId: string) => string) | null } = {},
+): { output: string; diff: string; images: AcpImageBlock[] } {
+  const texts: string[] = [];
+  const diffs: string[] = [];
+  const images: AcpImageBlock[] = [];
   if (!Array.isArray(contentBlocks)) return { output: '', diff: '', images: [] };
 
-  for (const block of contentBlocks) {
-    if (!block || typeof block !== 'object') continue;
+  for (const rawBlock of contentBlocks) {
+    if (!rawBlock || typeof rawBlock !== 'object') continue;
+    const block = rawBlock as Record<string, unknown>;
     if (block.type === 'content' && block.content && typeof block.content === 'object') {
-      if (block.content.type === 'text' && typeof block.content.text === 'string') {
-        texts.push(block.content.text);
-      } else if (block.content.type === 'image' && typeof block.content.data === 'string') {
+      const inner = block.content as Record<string, unknown>;
+      if (inner.type === 'text' && typeof inner.text === 'string') {
+        texts.push(inner.text);
+      } else if (inner.type === 'image' && typeof inner.data === 'string') {
         images.push({
-          data: block.content.data,
-          ...(typeof block.content.mimeType === 'string'
-            ? { mime: block.content.mimeType, mediaType: block.content.mimeType }
+          data: inner.data,
+          ...(typeof inner.mimeType === 'string'
+            ? { mime: inner.mimeType, mediaType: inner.mimeType }
             : {}),
         });
       }
@@ -206,11 +479,12 @@ function extractToolContent(contentBlocks, { resolveTerminalOutput = null } = {}
   };
 }
 
-function normalizeAvailableModels(models) {
+function normalizeAvailableModels(models: unknown): AcpModelInfo[] | undefined {
   if (!Array.isArray(models)) return undefined;
-  const out = [];
-  for (const model of models) {
-    if (!model || typeof model !== 'object') continue;
+  const out: AcpModelInfo[] = [];
+  for (const rawModel of models) {
+    if (!rawModel || typeof rawModel !== 'object') continue;
+    const model = rawModel as Record<string, unknown>;
     const modelId = typeof model.modelId === 'string' && model.modelId
       ? model.modelId
       : (typeof model.id === 'string' && model.id ? model.id : null);
@@ -224,7 +498,7 @@ function normalizeAvailableModels(models) {
   return out;
 }
 
-function firstFiniteNumber(...values) {
+function firstFiniteNumber(...values: unknown[]): number | undefined {
   for (const v of values) {
     const n = Number(v);
     if (Number.isFinite(n) && n >= 0 && v !== null && v !== undefined && v !== '') return n;
@@ -232,11 +506,12 @@ function firstFiniteNumber(...values) {
   return undefined;
 }
 
-function normalizeAvailableModes(modes) {
+function normalizeAvailableModes(modes: unknown): AcpModeInfo[] | undefined {
   if (!Array.isArray(modes)) return undefined;
-  const out = [];
-  for (const mode of modes) {
-    if (!mode || typeof mode !== 'object') continue;
+  const out: AcpModeInfo[] = [];
+  for (const rawMode of modes) {
+    if (!rawMode || typeof rawMode !== 'object') continue;
+    const mode = rawMode as Record<string, unknown>;
     if (typeof mode.id !== 'string' || !mode.id || typeof mode.name !== 'string') continue;
     out.push({
       id: mode.id,
@@ -248,8 +523,8 @@ function normalizeAvailableModes(modes) {
 }
 
 /** Maps a `session/new` response into frozen Clanker Core events (`session` + optional `mode_change`). */
-function mapSessionNewResult(result, { agent } = {}) {
-  const events = [];
+function mapSessionNewResult(result: AcpSessionResult | null | undefined, { agent }: { agent?: string } = {}): AcpCoreEvent[] {
+  const events: AcpCoreEvent[] = [];
   if (!result || typeof result !== 'object') return events;
   if (typeof result.sessionId === 'string' && result.sessionId) {
     events.push({
@@ -272,7 +547,11 @@ function mapSessionNewResult(result, { agent } = {}) {
 }
 
 /** Maps a `session/load` response into frozen Clanker Core events (`session` + optional `mode_change`). */
-function mapSessionLoadResult(result, sessionId, { agent } = {}) {
+function mapSessionLoadResult(
+  result: AcpSessionResult | null | undefined,
+  sessionId: string,
+  { agent }: { agent?: string } = {},
+): AcpCoreEvent[] {
   const effectiveId = (result && typeof result.sessionId === 'string' && result.sessionId) || sessionId;
   return mapSessionNewResult(
     { ...(result && typeof result === 'object' ? result : {}), sessionId: effectiveId },
@@ -281,7 +560,7 @@ function mapSessionLoadResult(result, sessionId, { agent } = {}) {
 }
 
 /** Maps a `session/prompt` response into a frozen `turn_complete` event. */
-function mapPromptResult(result, { agent } = {}) {
+function mapPromptResult(result: AcpPromptResult | null | undefined, { agent }: { agent?: string } = {}): AcpCoreEvent {
   const stopReason = (result && typeof result.stopReason === 'string' && STOP_REASONS.has(result.stopReason))
     ? result.stopReason
     : undefined;
@@ -299,13 +578,25 @@ function mapPromptResult(result, { agent } = {}) {
  * Single-shot terminal `tool_call` notifications (`status: 'completed' | 'failed'`) emit
  * both `tool_start` and `tool_end` so UI tool cards never get stuck spinning.
  */
-function mapSessionUpdateEvents(params, { agent, cwd, resolveTerminalOutput } = {}) {
-  const update = params?.update;
-  if (!update || typeof update !== 'object') return [];
+function mapSessionUpdateEvents(
+  params: Record<string, unknown> | null | undefined,
+  {
+    agent,
+    cwd,
+    resolveTerminalOutput,
+  }: {
+    agent?: string;
+    cwd?: string;
+    resolveTerminalOutput?: ((terminalId: string) => string) | null;
+  } = {},
+): AcpCoreEvent[] {
+  const rawUpdate = params?.update;
+  if (!rawUpdate || typeof rawUpdate !== 'object') return [];
+  const update = rawUpdate as Record<string, unknown>;
   const variant = update.sessionUpdate;
 
   if (variant === 'agent_message_chunk') {
-    const content = update.content;
+    const content = update.content && typeof update.content === 'object' ? (update.content as Record<string, unknown>) : null;
     if (content && content.type === 'text' && typeof content.text === 'string') {
       return [{
         type: 'delta',
@@ -345,7 +636,7 @@ function mapSessionUpdateEvents(params, { agent, cwd, resolveTerminalOutput } = 
   }
 
   if (variant === 'agent_thought_chunk') {
-    const content = update.content;
+    const content = update.content && typeof update.content === 'object' ? (update.content as Record<string, unknown>) : null;
     if (content && content.type === 'text' && typeof content.text === 'string') {
       return [{
         type: 'thought',
@@ -357,7 +648,7 @@ function mapSessionUpdateEvents(params, { agent, cwd, resolveTerminalOutput } = 
   }
 
   if (variant === 'user_message_chunk') {
-    const content = update.content;
+    const content = update.content && typeof update.content === 'object' ? (update.content as Record<string, unknown>) : null;
     if (content && content.type === 'text' && typeof content.text === 'string') {
       return [{
         type: 'user_message',
@@ -370,8 +661,8 @@ function mapSessionUpdateEvents(params, { agent, cwd, resolveTerminalOutput } = 
 
   if (variant === 'tool_call') {
     const toolId = typeof update.toolCallId === 'string' && update.toolCallId ? update.toolCallId : undefined;
-    const kind = TOOL_KINDS.has(update.kind) ? update.kind : undefined;
-    const status = TOOL_STATUSES.has(update.status) ? update.status : undefined;
+    const kind = typeof update.kind === 'string' && TOOL_KINDS.has(update.kind) ? update.kind : undefined;
+    const status = typeof update.status === 'string' && TOOL_STATUSES.has(update.status) ? update.status : undefined;
     const title = typeof update.title === 'string' && update.title ? update.title : undefined;
     const locations = normalizeLocations(update.locations);
     const content = Array.isArray(update.content) && update.content.length > 0 ? update.content : undefined;
@@ -386,7 +677,7 @@ function mapSessionUpdateEvents(params, { agent, cwd, resolveTerminalOutput } = 
     const output = extracted.output || extractRawOutput(update.rawOutput) || (rich?.todo?.text || '');
     const images = extracted.images.length > 0 ? extracted.images : (rich?.images || []);
 
-    const startEvent = {
+    const startEvent: AcpCoreEvent = {
       type: 'tool_start',
       ...(toolId ? { toolId } : {}),
       name,
@@ -403,7 +694,7 @@ function mapSessionUpdateEvents(params, { agent, cwd, resolveTerminalOutput } = 
     };
 
     if (status && TERMINAL_TOOL_STATUSES.has(status)) {
-      const endEvent = {
+      const endEvent: AcpCoreEvent = {
         type: 'tool_end',
         ...(toolId ? { toolId } : {}),
         ...(metaToolName ? { name: metaToolName } : {}),
@@ -426,8 +717,8 @@ function mapSessionUpdateEvents(params, { agent, cwd, resolveTerminalOutput } = 
 
   if (variant === 'tool_call_update') {
     const toolId = typeof update.toolCallId === 'string' && update.toolCallId ? update.toolCallId : '';
-    const kind = TOOL_KINDS.has(update.kind) ? update.kind : undefined;
-    const status = TOOL_STATUSES.has(update.status) ? update.status : undefined;
+    const kind = typeof update.kind === 'string' && TOOL_KINDS.has(update.kind) ? update.kind : undefined;
+    const status = typeof update.status === 'string' && TOOL_STATUSES.has(update.status) ? update.status : undefined;
     const title = typeof update.title === 'string' && update.title ? update.title : undefined;
     const metaToolName = extractMetaToolName(update);
     const locations = normalizeLocations(update.locations);
@@ -474,11 +765,11 @@ function mapSessionUpdateEvents(params, { agent, cwd, resolveTerminalOutput } = 
   if (variant === 'plan') {
     const entries = Array.isArray(update.entries)
       ? update.entries
-        .filter((e) => e && typeof e === 'object' && typeof e.content === 'string' && typeof e.status === 'string')
+        .filter((e): e is Record<string, unknown> => Boolean(e && typeof e === 'object' && typeof (e as Record<string, unknown>).content === 'string' && typeof (e as Record<string, unknown>).status === 'string'))
         .map((e) => ({
-          content: e.content,
+          content: e.content as string,
           ...(typeof e.priority === 'string' ? { priority: e.priority } : {}),
-          status: e.status,
+          status: e.status as string,
         }))
       : [];
     return [{
@@ -500,9 +791,9 @@ function mapSessionUpdateEvents(params, { agent, cwd, resolveTerminalOutput } = 
   if (variant === 'available_commands_update') {
     const commands = Array.isArray(update.availableCommands)
       ? update.availableCommands
-        .filter((c) => c && typeof c === 'object' && typeof c.name === 'string' && c.name)
+        .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object' && typeof (c as Record<string, unknown>).name === 'string' && (c as Record<string, unknown>).name))
         .map((c) => ({
-          name: c.name,
+          name: c.name as string,
           ...(typeof c.description === 'string' ? { description: c.description } : {}),
           ...('input' in c ? { input: c.input } : {}),
         }))
@@ -552,16 +843,29 @@ function mapSessionUpdateEvents(params, { agent, cwd, resolveTerminalOutput } = 
 }
 
 /** Maps an ACP `session/update` notification payload into a frozen Clanker Core event (or `null` if non-text/ignored). */
-function mapSessionUpdate(params, opts = {}) {
+function mapSessionUpdate(
+  params: Record<string, unknown> | null | undefined,
+  opts: {
+    agent?: string;
+    cwd?: string;
+    resolveTerminalOutput?: ((terminalId: string) => string) | null;
+  } = {},
+): AcpCoreEvent | null {
   const events = mapSessionUpdateEvents(params, opts);
   return events.length > 0 ? events[0] : null;
 }
 
 /** Maps an incoming ACP `session/request_permission` JSON-RPC request into an `approval_required` event + pending record. */
-function mapPermissionRequest(id, params, { agent, cwd } = {}) {
+function mapPermissionRequest(
+  id: string | number,
+  params: Record<string, unknown> | null | undefined,
+  { agent, cwd }: { agent?: string; cwd?: string } = {},
+): { event: AcpCoreEvent; pending: PendingPermission } {
   const actionId = String(id);
-  const toolCall = params?.toolCall && typeof params.toolCall === 'object' ? params.toolCall : {};
-  const kind = TOOL_KINDS.has(toolCall.kind) ? toolCall.kind : undefined;
+  const toolCall = params?.toolCall && typeof params.toolCall === 'object'
+    ? (params.toolCall as Record<string, unknown>)
+    : {};
+  const kind = typeof toolCall.kind === 'string' && TOOL_KINDS.has(toolCall.kind) ? toolCall.kind : undefined;
   const toolId = typeof toolCall.toolCallId === 'string' && toolCall.toolCallId ? toolCall.toolCallId : undefined;
   const description = typeof toolCall.title === 'string' && toolCall.title ? toolCall.title : undefined;
   const locations = normalizeLocations(toolCall.locations);
@@ -570,15 +874,22 @@ function mapPermissionRequest(id, params, { agent, cwd } = {}) {
   const command = hints.command;
   const tool = kind || description || 'other';
 
-  const options = Array.isArray(params?.options)
+  const options: AcpPermissionOption[] = Array.isArray(params?.options)
     ? params.options
-      .filter((o) => o && typeof o === 'object' && typeof o.optionId === 'string' && o.optionId && typeof o.name === 'string' && APPROVAL_OPTION_KINDS.has(o.kind))
-      .map((o) => ({ optionId: o.optionId, name: o.name, kind: o.kind }))
+      .filter((o): o is Record<string, unknown> => Boolean(
+        o && typeof o === 'object'
+        && typeof (o as Record<string, unknown>).optionId === 'string'
+        && (o as Record<string, unknown>).optionId
+        && typeof (o as Record<string, unknown>).name === 'string'
+        && typeof (o as Record<string, unknown>).kind === 'string'
+        && APPROVAL_OPTION_KINDS.has((o as Record<string, unknown>).kind as string),
+      ))
+      .map((o) => ({ optionId: o.optionId as string, name: o.name as string, kind: o.kind as string }))
     : [];
 
   const canAlwaysAllow = options.some((o) => o.kind === 'allow_always');
 
-  const event = {
+  const event: AcpCoreEvent = {
     type: 'approval_required',
     actionId,
     tool,
@@ -598,14 +909,14 @@ function mapPermissionRequest(id, params, { agent, cwd } = {}) {
     pending: {
       rawId: id,
       actionId,
-      sessionId: params?.sessionId || null,
+      sessionId: typeof params?.sessionId === 'string' ? params.sessionId : null,
       options,
     },
   };
 }
 
 /** Builds an ACP `session/request_permission` result payload from ACP (`optionId`/`outcome`) or legacy (`approved`/`always`) inputs. */
-function buildPermissionResponse(pending, decision = {}) {
+function buildPermissionResponse(pending: Pick<PendingPermission, 'options'> | null | undefined, decision: PermissionDecision = {}): PermissionOutcome {
   if (!decision || typeof decision !== 'object') {
     return { outcome: { outcome: 'cancelled' } };
   }
@@ -642,12 +953,22 @@ function buildPermissionResponse(pending, decision = {}) {
 }
 
 /** Converts a prompt string (or prebuilt ContentBlock array) + attachments into ACP `ContentBlock[]`. */
-function buildPromptBlocks(prompt, attachments = [], { capabilities = null, cwd = null } = {}) {
-  const blocks = [];
+function buildPromptBlocks(
+  prompt: unknown,
+  attachments: unknown[] = [],
+  {
+    capabilities = null,
+    cwd = null,
+  }: {
+    capabilities?: AcpAgentCapabilities | null;
+    cwd?: string | null;
+  } = {},
+): Record<string, unknown>[] {
+  const blocks: Record<string, unknown>[] = [];
   if (Array.isArray(prompt)) {
     for (const block of prompt) {
-      if (block && typeof block === 'object' && typeof block.type === 'string') {
-        blocks.push(block);
+      if (block && typeof block === 'object' && typeof (block as Record<string, unknown>).type === 'string') {
+        blocks.push(block as Record<string, unknown>);
       }
     }
   } else {
@@ -662,8 +983,8 @@ function buildPromptBlocks(prompt, attachments = [], { capabilities = null, cwd 
 
   for (const att of Array.isArray(attachments) ? attachments : []) {
     if (!att) continue;
-    if (typeof att === 'object' && typeof att.type === 'string') {
-      blocks.push(att);
+    if (typeof att === 'object' && typeof (att as Record<string, unknown>).type === 'string') {
+      blocks.push(att as Record<string, unknown>);
       continue;
     }
     if (typeof att !== 'string') continue;
@@ -691,7 +1012,7 @@ function buildPromptBlocks(prompt, attachments = [], { capabilities = null, cwd 
   return blocks;
 }
 
-function normalizeClientCapabilities(raw) {
+function normalizeClientCapabilities(raw: AcpClientOptions['clientCapabilities']): AcpClientCapabilities {
   if (!raw || typeof raw !== 'object') {
     return {
       fs: {
@@ -717,16 +1038,16 @@ function normalizeClientCapabilities(raw) {
 
 /**
  * Resolves a command binary path using direct path checks, PATH, and standard Unix install directories.
- * @param {string} command
- * @param {Record<string, string> | null} [env]
- * @returns {{ found: boolean, resolvedPath: string | null }}
  */
-function resolveCommandPath(command, env = null) {
+function resolveCommandPath(
+  command: unknown,
+  env: Record<string, string | undefined> | null = null,
+): { found: boolean; resolvedPath: string | null } {
   const raw = typeof command === 'string' ? command.trim() : '';
   if (!raw) return { found: false, resolvedPath: null };
 
   const isWin = process.platform === 'win32';
-  const checkFile = (filePath) => {
+  const checkFile = (filePath: string): boolean => {
     try {
       const st = fs.statSync(filePath);
       if (!st.isFile()) return false;
@@ -748,7 +1069,7 @@ function resolveCommandPath(command, env = null) {
     return { found: false, resolvedPath: null };
   }
 
-  const effEnv = env ? { ...process.env, ...env } : process.env;
+  const effEnv: NodeJS.ProcessEnv = env ? { ...process.env, ...env } : process.env;
   const pathVal = effEnv.PATH || effEnv.Path || '';
   const dirs = pathVal
     .split(path.delimiter)
@@ -783,7 +1104,58 @@ function resolveCommandPath(command, env = null) {
  * or injected readable/writable streams.
  */
 class AcpClient extends EventEmitter {
-  constructor(options = {}) {
+  agent: string;
+  command: string | null;
+  args: string[];
+  cwd: string;
+  workspaceRoots: string[] | null;
+  env: NodeJS.ProcessEnv;
+  model: string | null;
+  mode: string | null;
+  clientInfo: AcpClientInfo;
+  clientCapabilities: AcpClientCapabilities;
+  requestTimeoutMs: number;
+  cancelGraceMs: number;
+  maxFrameBytes: number;
+  spawn: (command: string, args: readonly string[], options: SpawnOptions) => ChildProcess;
+  killTree: (child: ChildProcess) => void;
+
+  _injectedStdin: Writable | null;
+  _injectedStdout: Readable | null;
+  _injectedStderr: Readable | null;
+
+  child: ChildProcess | null;
+  _stdin: Writable | null;
+  _stdout: Readable | null;
+  _stderr: Readable | null;
+
+  initialized: boolean;
+  agentCapabilities: AcpAgentCapabilities | null;
+  agentInfo: Record<string, unknown> | null;
+  authMethods: unknown[];
+  protocolVersion: number | null;
+  sessionId: string | null;
+
+  availableModes: AcpModeInfo[];
+  currentModeId: string | null;
+  availableModels: AcpModelInfo[];
+  currentModelId: string | null;
+  configOptions: unknown[];
+  sessionInfo: AcpSessionInfo | null;
+
+  _nextId: number;
+  _pendingRequests: Map<string, PendingRpcRequest>;
+  _pendingPermissions: Map<string, PendingPermission>;
+  _hostCapabilities: AcpHostCapabilitiesInstance;
+  _terminals: Map<string, unknown>;
+  _releasedTerminalOutputs: Map<string, string>;
+  _activePrompt: ActivePromptState | null;
+  _framer: NdjsonByteFramerLike;
+  _connected: boolean;
+  _closed: boolean;
+  _initPromise: Promise<AcpInitializeResult> | null;
+
+  constructor(options: AcpClientOptions = {}) {
     super();
     const {
       agent = 'acp',
@@ -852,7 +1224,7 @@ class AcpClient extends EventEmitter {
       getCwd: () => this.cwd,
       getWorkspaceRoots: () => this.workspaceRoots,
       getEnv: () => this.env,
-      spawnImpl: this.spawn,
+      spawnImpl: this.spawn as typeof spawn,
       killTree: this.killTree,
     });
     this._terminals = this._hostCapabilities._terminals;
@@ -864,15 +1236,15 @@ class AcpClient extends EventEmitter {
     this._initPromise = null;
   }
 
-  get pid() {
+  get pid(): number | null {
     return this.child?.pid || null;
   }
 
-  get hasActiveTurn() {
+  get hasActiveTurn(): boolean {
     return Boolean(this._activePrompt && !this._activePrompt.settled);
   }
 
-  _ensureTransport() {
+  _ensureTransport(): void {
     if (this._connected) return;
     this._closed = false;
     this._framer = new NdjsonByteFramer(this.maxFrameBytes);
@@ -903,15 +1275,15 @@ class AcpClient extends EventEmitter {
     this._stdout = child.stdout;
     this._stderr = child.stderr;
     this._connected = true;
-    this._attachStreams(child.stdin, child.stdout, child.stderr, child);
+    this._attachStreams(child.stdin!, child.stdout!, child.stderr, child);
   }
 
-  _attachStreams(stdin, stdout, stderr, child) {
-    stdin.on('error', (error) => {
+  _attachStreams(stdin: Writable, stdout: Readable, stderr: Readable | null, child: ChildProcess | null): void {
+    stdin.on('error', (error: Error) => {
       if (this._stdin !== stdin) return;
       this._handleTransportClose(error);
     });
-    stdout.on('data', (chunk) => {
+    stdout.on('data', (chunk: Buffer | string) => {
       if (this._stdout !== stdout) return;
       this._framer.push(
         chunk,
@@ -924,14 +1296,14 @@ class AcpClient extends EventEmitter {
       if (!child) this._handleTransportClose(new Error('ACP stream ended'));
     });
     if (stderr) {
-      stderr.on('data', (chunk) => {
+      stderr.on('data', (chunk: Buffer | string) => {
         if (this._stderr !== stderr) return;
         const text = chunk.toString('utf8').trim();
         if (text) this._emitDiagnostic(text);
       });
     }
     if (child) {
-      child.on('error', (error) => {
+      child.on('error', (error: Error) => {
         if (this.child !== child) return;
         this._handleTransportClose(error);
       });
@@ -943,11 +1315,11 @@ class AcpClient extends EventEmitter {
     }
   }
 
-  async initialize() {
+  async initialize(): Promise<AcpInitializeResult> {
     if (this.initialized) {
       return {
-        protocolVersion: this.protocolVersion,
-        agentCapabilities: this.agentCapabilities,
+        protocolVersion: this.protocolVersion ?? undefined,
+        agentCapabilities: this.agentCapabilities ?? undefined,
         agentInfo: this.agentInfo,
         authMethods: this.authMethods,
       };
@@ -956,7 +1328,7 @@ class AcpClient extends EventEmitter {
 
     this._ensureTransport();
     this._initPromise = (async () => {
-      const result = await this.request('initialize', {
+      const result = await this.request<AcpInitializeResult>('initialize', {
         protocolVersion: ACP_PROTOCOL_VERSION,
         clientCapabilities: this.clientCapabilities,
         clientInfo: this.clientInfo,
@@ -980,7 +1352,7 @@ class AcpClient extends EventEmitter {
     return this._initPromise;
   }
 
-  _ingestSessionMeta(res) {
+  _ingestSessionMeta(res: AcpSessionResult | null | undefined): void {
     if (!res || typeof res !== 'object') return;
     if (res.modes && typeof res.modes === 'object') {
       const avail = normalizeAvailableModes(res.modes.availableModes);
@@ -1001,9 +1373,10 @@ class AcpClient extends EventEmitter {
     }
   }
 
-  _ingestSessionUpdateMeta(params) {
-    const update = params?.update;
-    if (!update || typeof update !== 'object') return;
+  _ingestSessionUpdateMeta(params: Record<string, unknown> | null | undefined): void {
+    const rawUpdate = params?.update;
+    if (!rawUpdate || typeof rawUpdate !== 'object') return;
+    const update = rawUpdate as Record<string, unknown>;
     if (update.sessionUpdate === 'current_mode_update' && typeof update.currentModeId === 'string' && update.currentModeId) {
       this.currentModeId = update.currentModeId;
     } else if (update.sessionUpdate === 'config_option_update' && Array.isArray(update.configOptions)) {
@@ -1017,13 +1390,13 @@ class AcpClient extends EventEmitter {
     }
   }
 
-  async setSessionMode(modeId, { sessionId = this.sessionId } = {}) {
+  async setSessionMode(modeId: unknown, { sessionId = this.sessionId }: { sessionId?: string | null } = {}): Promise<Record<string, unknown>> {
     await this.initialize();
     const targetMode = typeof modeId === 'string' ? modeId.trim() : '';
     const targetSession = sessionId || this.sessionId;
     if (!targetMode) throw new Error('session/set_mode requires a non-empty modeId');
     if (!targetSession) throw new Error('session/set_mode requires an active sessionId');
-    const result = await this.request('session/set_mode', {
+    const result = await this.request<Record<string, unknown>>('session/set_mode', {
       sessionId: targetSession,
       modeId: targetMode,
     });
@@ -1040,13 +1413,13 @@ class AcpClient extends EventEmitter {
     return result || {};
   }
 
-  async setSessionModel(modelId, { sessionId = this.sessionId } = {}) {
+  async setSessionModel(modelId: unknown, { sessionId = this.sessionId }: { sessionId?: string | null } = {}): Promise<Record<string, unknown>> {
     await this.initialize();
     const targetModel = typeof modelId === 'string' ? modelId.trim() : '';
     const targetSession = sessionId || this.sessionId;
     if (!targetModel) throw new Error('session/set_model requires a non-empty modelId');
     if (!targetSession) throw new Error('session/set_model requires an active sessionId');
-    const result = await this.request('session/set_model', {
+    const result = await this.request<Record<string, unknown>>('session/set_model', {
       sessionId: targetSession,
       modelId: targetModel,
     });
@@ -1054,13 +1427,17 @@ class AcpClient extends EventEmitter {
     return result || {};
   }
 
-  async setConfigOption(configId, value, { sessionId = this.sessionId } = {}) {
+  async setConfigOption(
+    configId: unknown,
+    value: unknown,
+    { sessionId = this.sessionId }: { sessionId?: string | null } = {},
+  ): Promise<Record<string, unknown>> {
     await this.initialize();
     const targetConfig = typeof configId === 'string' ? configId.trim() : '';
     const targetSession = sessionId || this.sessionId;
     if (!targetConfig) throw new Error('session/set_config_option requires a non-empty configId');
     if (!targetSession) throw new Error('session/set_config_option requires an active sessionId');
-    const result = await this.request('session/set_config_option', {
+    const result = await this.request<Record<string, unknown>>('session/set_config_option', {
       sessionId: targetSession,
       configId: targetConfig,
       value,
@@ -1076,7 +1453,7 @@ class AcpClient extends EventEmitter {
     return result || {};
   }
 
-  _resolveTargetMode({ mode = null, planMode = false } = {}) {
+  _resolveTargetMode({ mode = null, planMode = false }: { mode?: string | null; planMode?: boolean } = {}): string | null {
     const requested = typeof mode === 'string' && mode.trim() ? mode.trim() : null;
     if (planMode) {
       if (this.availableModes.length > 0) {
@@ -1091,17 +1468,27 @@ class AcpClient extends EventEmitter {
     return requested;
   }
 
-  async _applySessionPreferences({ sessionId = this.sessionId, mode = null, model = null, planMode = false } = {}) {
+  async _applySessionPreferences({
+    sessionId = this.sessionId,
+    mode = null,
+    model = null,
+    planMode = false,
+  }: {
+    sessionId?: string | null;
+    mode?: string | null;
+    model?: string | null;
+    planMode?: boolean;
+  } = {}): Promise<void> {
     if (!sessionId || this._closed || !this._connected) return;
     const targetMode = this._resolveTargetMode({ mode, planMode });
     if (targetMode && targetMode !== this.currentModeId) {
       try {
         await this.setSessionMode(targetMode, { sessionId });
       } catch (err) {
-        if (err?.code === ERR_METHOD_NOT_FOUND) {
+        if (getErrorCode(err) === ERR_METHOD_NOT_FOUND) {
           this._emitDiagnostic(`ACP agent does not implement session/set_mode (ignored for mode "${targetMode}").`);
         } else {
-          this._emitDiagnostic(`ACP session/set_mode("${targetMode}") failed: ${err?.message || err}`);
+          this._emitDiagnostic(`ACP session/set_mode("${targetMode}") failed: ${getErrorMessage(err)}`);
         }
       }
     }
@@ -1111,18 +1498,18 @@ class AcpClient extends EventEmitter {
       try {
         await this.setSessionModel(targetModel, { sessionId });
       } catch (err) {
-        if (err?.code === ERR_METHOD_NOT_FOUND) {
+        if (getErrorCode(err) === ERR_METHOD_NOT_FOUND) {
           this._emitDiagnostic(`ACP agent does not implement session/set_model (ignored for model "${targetModel}").`);
         } else {
-          this._emitDiagnostic(`ACP session/set_model("${targetModel}") failed: ${err?.message || err}`);
+          this._emitDiagnostic(`ACP session/set_model("${targetModel}") failed: ${getErrorMessage(err)}`);
         }
       }
     }
   }
 
-  async newSession({ cwd = this.cwd, mcpServers = [] } = {}) {
+  async newSession({ cwd = this.cwd, mcpServers = [] }: { cwd?: string; mcpServers?: unknown[] } = {}): Promise<AcpSessionResult> {
     await this.initialize();
-    const result = await this.request('session/new', {
+    const result = await this.request<AcpSessionResult>('session/new', {
       cwd: cwd || this.cwd,
       mcpServers: Array.isArray(mcpServers) ? mcpServers : [],
     }, {
@@ -1139,12 +1526,15 @@ class AcpClient extends EventEmitter {
     return result;
   }
 
-  async loadSession(sessionId, { cwd = this.cwd, mcpServers = [] } = {}) {
+  async loadSession(
+    sessionId: string,
+    { cwd = this.cwd, mcpServers = [] }: { cwd?: string; mcpServers?: unknown[] } = {},
+  ): Promise<AcpSessionResult> {
     await this.initialize();
     if (!sessionId || typeof sessionId !== 'string') {
       throw new Error('session/load requires a non-empty sessionId');
     }
-    const result = await this.request('session/load', {
+    const result = await this.request<AcpSessionResult>('session/load', {
       sessionId,
       cwd: cwd || this.cwd,
       mcpServers: Array.isArray(mcpServers) ? mcpServers : [],
@@ -1157,7 +1547,7 @@ class AcpClient extends EventEmitter {
         }
       },
     });
-    return result || { sessionId: this.sessionId };
+    return result || { sessionId: this.sessionId ?? undefined };
   }
 
   async ensureSession({
@@ -1167,9 +1557,16 @@ class AcpClient extends EventEmitter {
     mode = this.mode,
     model = this.model,
     planMode = false,
-  } = {}) {
+  }: {
+    resume?: string | null;
+    cwd?: string;
+    mcpServers?: unknown[];
+    mode?: string | null;
+    model?: string | null;
+    planMode?: boolean;
+  } = {}): Promise<AcpSessionResult> {
     await this.initialize();
-    let res;
+    let res: AcpSessionResult;
     if (resume && resume === this.sessionId) {
       res = { sessionId: this.sessionId };
     } else if (resume && this.agentCapabilities?.loadSession) {
@@ -1177,7 +1574,7 @@ class AcpClient extends EventEmitter {
         res = await this.loadSession(resume, { cwd, mcpServers });
       } catch (err) {
         if (this._closed || !this._connected) throw err;
-        this._emitDiagnostic(`ACP session/load("${resume}") failed (${err?.message || err}); falling back to session/new.`);
+        this._emitDiagnostic(`ACP session/load("${resume}") failed (${getErrorMessage(err)}); falling back to session/new.`);
         this.sessionId = null;
         res = await this.newSession({ cwd, mcpServers });
       }
@@ -1196,17 +1593,30 @@ class AcpClient extends EventEmitter {
     return res;
   }
 
-  async prompt(promptInput, {
-    sessionId = null,
-    resume = null,
-    attachments = [],
-    cwd = this.cwd,
-    mcpServers = [],
-    timeoutMs = 0,
-    mode = this.mode,
-    model = this.model,
-    planMode = false,
-  } = {}) {
+  async prompt(
+    promptInput: unknown,
+    {
+      sessionId = null,
+      resume = null,
+      attachments = [],
+      cwd = this.cwd,
+      mcpServers = [],
+      timeoutMs = 0,
+      mode = this.mode,
+      model = this.model,
+      planMode = false,
+    }: {
+      sessionId?: string | null;
+      resume?: string | null;
+      attachments?: unknown[];
+      cwd?: string;
+      mcpServers?: unknown[];
+      timeoutMs?: number;
+      mode?: string | null;
+      model?: string | null;
+      planMode?: boolean;
+    } = {},
+  ): Promise<AcpPromptResult> {
     await this.initialize();
     if (cwd) this.cwd = cwd;
 
@@ -1224,7 +1634,7 @@ class AcpClient extends EventEmitter {
       cwd: this.cwd,
     });
 
-    const active = {
+    const active: ActivePromptState = {
       sessionId: activeSessionId,
       cancelTimer: null,
       cancelled: false,
@@ -1233,7 +1643,7 @@ class AcpClient extends EventEmitter {
     this._activePrompt = active;
 
     try {
-      const result = await this.request(
+      const result = await this.request<AcpPromptResult>(
         'session/prompt',
         { sessionId: activeSessionId, prompt: promptBlocks },
         {
@@ -1267,7 +1677,7 @@ class AcpClient extends EventEmitter {
           this.emit('event', { type: 'turn_complete', interrupted: true, stopReason: 'cancelled', agent: this.agent });
           return { stopReason: 'cancelled' };
         }
-        this.emit('event', { type: 'error', message: error?.message || String(error), agent: this.agent });
+        this.emit('event', { type: 'error', message: getErrorMessage(error), agent: this.agent });
         this.emit('event', { type: 'turn_complete', interrupted: true, agent: this.agent });
       }
       throw error;
@@ -1275,7 +1685,7 @@ class AcpClient extends EventEmitter {
   }
 
   /** Sends ACP `session/cancel` notification and falls back to killing the process if it fails to settle in time. */
-  cancel({ sessionId = this.sessionId } = {}) {
+  cancel({ sessionId = this.sessionId }: { sessionId?: string | null } = {}): boolean {
     const active = this._activePrompt;
     const targetSession = sessionId || active?.sessionId || this.sessionId;
     if (!targetSession && !active) return false;
@@ -1310,7 +1720,7 @@ class AcpClient extends EventEmitter {
   }
 
   /** Responds to a pending `session/request_permission` request by `actionId`. */
-  respondToPermission(actionId, decision) {
+  respondToPermission(actionId: string | number, decision: PermissionDecision): boolean {
     const key = String(actionId);
     const pending = this._pendingPermissions.get(key);
     if (!pending) return false;
@@ -1322,7 +1732,11 @@ class AcpClient extends EventEmitter {
   }
 
   /** Compatibility alias matching `StreamEngine.respondToApproval(actionId, approved, opts)`. */
-  respondToApproval(actionId, approved, { always = false, optionId = null, outcome = null } = {}) {
+  respondToApproval(
+    actionId: string | number,
+    approved: boolean,
+    { always = false, optionId = null, outcome = null }: { always?: boolean; optionId?: string | null; outcome?: string | null } = {},
+  ): boolean {
     return this.respondToPermission(actionId, {
       ...(optionId ? { optionId } : {}),
       ...(outcome ? { outcome } : {}),
@@ -1330,19 +1744,29 @@ class AcpClient extends EventEmitter {
     });
   }
 
-  writeMessage(message) {
+  writeMessage(message: Record<string, unknown>): void {
     if (!this._stdin || this._closed || this._stdin.destroyed || this._stdin.writableEnded) {
       throw new Error('ACP transport is not writable');
     }
     this._stdin.write(`${JSON.stringify({ jsonrpc: '2.0', ...message })}\n`);
   }
 
-  request(method, params = {}, { timeoutMs = this.requestTimeoutMs, onResult = null } = {}) {
+  request<T = unknown>(
+    method: string,
+    params: Record<string, unknown> = {},
+    {
+      timeoutMs = this.requestTimeoutMs,
+      onResult = null,
+    }: {
+      timeoutMs?: number;
+      onResult?: ((result: T) => void) | null;
+    } = {},
+  ): Promise<T> {
     this._ensureTransport();
     const id = this._nextId++;
     const key = String(id);
-    return new Promise((resolve, reject) => {
-      let timer = null;
+    return new Promise<T>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
       if (timeoutMs > 0) {
         timer = setTimeout(() => {
           this._pendingRequests.delete(key);
@@ -1350,7 +1774,13 @@ class AcpClient extends EventEmitter {
         }, timeoutMs);
         timer.unref?.();
       }
-      this._pendingRequests.set(key, { resolve, reject, timer, method, onResult });
+      this._pendingRequests.set(key, {
+        resolve: resolve as (value: unknown) => void,
+        reject,
+        timer,
+        method,
+        onResult: onResult as ((result: unknown) => void) | null,
+      });
       try {
         this.writeMessage({ id, method, params });
       } catch (error) {
@@ -1361,16 +1791,16 @@ class AcpClient extends EventEmitter {
     });
   }
 
-  notify(method, params = {}) {
+  notify(method: string, params: Record<string, unknown> = {}): void {
     this._ensureTransport();
     this.writeMessage({ method, params });
   }
 
-  respond(id, result) {
+  respond(id: string | number, result: unknown): void {
     this.writeMessage({ id, result });
   }
 
-  respondError(id, code, message, data = undefined) {
+  respondError(id: string | number, code: number, message: string, data: unknown = undefined): void {
     this.writeMessage({
       id,
       error: {
@@ -1381,29 +1811,32 @@ class AcpClient extends EventEmitter {
     });
   }
 
-  getTerminalOutput(terminalId) {
+  getTerminalOutput(terminalId: string): string {
     return this._hostCapabilities.getTerminalOutput(terminalId);
   }
 
-  _cleanupTerminals() {
+  _cleanupTerminals(): void {
     this._hostCapabilities.cleanupTerminals();
   }
 
-  _canHandleHostMethod(method) {
+  _canHandleHostMethod(method: string): boolean {
     return AcpHostCapabilities.canHandleMethod(method, this.clientCapabilities);
   }
 
-  async _handleHostRequest(msg) {
-    const { id, method, params = {} } = msg;
-    const safeRespond = (res) => {
+  async _handleHostRequest(msg: JsonRpcMessage): Promise<void> {
+    const id = msg.id as string | number;
+    const method = msg.method as string;
+    const params = msg.params || {};
+    const safeRespond = (res: unknown): void => {
       if (this._closed || !this._connected) return;
       try { this.respond(id, res); } catch { /* transport gone */ }
     };
-    const safeError = (err) => {
+    const safeError = (err: unknown): void => {
       if (this._closed || !this._connected) return;
-      const code = Number.isInteger(err?.code) ? err.code : ERR_INTERNAL;
-      const message = err?.message || String(err);
-      try { this.respondError(id, code, message, err?.data); } catch { /* transport gone */ }
+      const rawCode = getErrorCode(err);
+      const code = Number.isInteger(rawCode) ? (rawCode as number) : ERR_INTERNAL;
+      const message = getErrorMessage(err);
+      try { this.respondError(id, code, message, getErrorData(err)); } catch { /* transport gone */ }
     };
 
     try {
@@ -1414,7 +1847,7 @@ class AcpClient extends EventEmitter {
     }
   }
 
-  dispose() {
+  dispose(): void {
     if (this._closed) return;
     this._closed = true;
     this._connected = false;
@@ -1451,7 +1884,7 @@ class AcpClient extends EventEmitter {
     }
   }
 
-  _clearPendingPermissions(sendCancelled) {
+  _clearPendingPermissions(sendCancelled: boolean): void {
     for (const [actionId, pending] of this._pendingPermissions.entries()) {
       this._pendingPermissions.delete(actionId);
       if (sendCancelled && this._connected && !this._closed) {
@@ -1463,10 +1896,10 @@ class AcpClient extends EventEmitter {
     }
   }
 
-  _handleLine(line) {
-    let msg;
+  _handleLine(line: string): void {
+    let msg: JsonRpcMessage;
     try {
-      msg = JSON.parse(line);
+      msg = JSON.parse(line) as JsonRpcMessage;
     } catch {
       this._emitDiagnostic(`ACP ignored malformed JSON line: ${line.slice(0, 120)}`);
       return;
@@ -1484,7 +1917,7 @@ class AcpClient extends EventEmitter {
       this._pendingRequests.delete(key);
       if (pending.timer) clearTimeout(pending.timer);
       if (msg.error) {
-        const err = new Error(msg.error.message || JSON.stringify(msg.error));
+        const err = new Error(msg.error.message || JSON.stringify(msg.error)) as RpcErrorObject;
         err.code = msg.error.code;
         err.data = msg.error.data;
         pending.reject(err);
@@ -1504,8 +1937,10 @@ class AcpClient extends EventEmitter {
 
     // 2. Incoming Agent -> Client request.
     if (hasId && hasMethod) {
-      if (msg.method === 'session/request_permission') {
-        const { event, pending } = mapPermissionRequest(msg.id, msg.params || {}, {
+      const reqId = msg.id as string | number;
+      const reqMethod = msg.method as string;
+      if (reqMethod === 'session/request_permission') {
+        const { event, pending } = mapPermissionRequest(reqId, msg.params || {}, {
           agent: this.agent,
           cwd: this.cwd,
         });
@@ -1514,7 +1949,7 @@ class AcpClient extends EventEmitter {
         return;
       }
 
-      if (this._canHandleHostMethod(msg.method)) {
+      if (this._canHandleHostMethod(reqMethod)) {
         void this._handleHostRequest(msg);
         return;
       }
@@ -1525,9 +1960,9 @@ class AcpClient extends EventEmitter {
       }
 
       this.respondError(
-        msg.id,
+        reqId,
         ERR_METHOD_NOT_FOUND,
-        `Method not implemented: ${msg.method}`,
+        `Method not implemented: ${reqMethod}`,
       );
       return;
     }
@@ -1551,7 +1986,7 @@ class AcpClient extends EventEmitter {
     }
   }
 
-  _emitDiagnostic(text) {
+  _emitDiagnostic(text: string): void {
     this.emit('diagnostic', {
       agent: this.agent,
       text,
@@ -1559,7 +1994,7 @@ class AcpClient extends EventEmitter {
     });
   }
 
-  _rejectAllPending(error) {
+  _rejectAllPending(error: Error): void {
     for (const pending of this._pendingRequests.values()) {
       if (pending.timer) clearTimeout(pending.timer);
       pending.reject(error);
@@ -1567,7 +2002,7 @@ class AcpClient extends EventEmitter {
     this._pendingRequests.clear();
   }
 
-  _handleTransportClose(error) {
+  _handleTransportClose(error?: Error | null): void {
     if (this._closed) return;
     this._closed = true;
     this._connected = false;
@@ -1598,7 +2033,7 @@ async function probeAcpAgent({
   cwd = process.cwd(),
   timeoutMs = 8000,
   clientCapabilities = DEFAULT_CLIENT_CAPABILITIES,
-} = {}) {
+}: ProbeAcpAgentOptions = {}): Promise<ProbeAcpAgentResult> {
   const startedAt = Date.now();
   const { found, resolvedPath } = resolveCommandPath(command, env);
   if (!found) {
@@ -1617,7 +2052,7 @@ async function probeAcpAgent({
 
   const client = new AcpClient({
     agent: id || 'acp-probe',
-    command: resolvedPath || command,
+    command: resolvedPath || command || null,
     args: Array.isArray(args) ? args : [],
     env: env && typeof env === 'object' ? { ...process.env, ...env } : process.env,
     cwd: cwd || process.cwd(),
@@ -1648,7 +2083,7 @@ async function probeAcpAgent({
       agentCapabilities: client.agentCapabilities,
       authMethods: client.authMethods || [],
       latencyMs: Date.now() - startedAt,
-      error: err?.message || String(err),
+      error: getErrorMessage(err),
     };
   } finally {
     client.dispose();

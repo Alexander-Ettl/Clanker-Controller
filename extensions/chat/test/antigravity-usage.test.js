@@ -8,7 +8,7 @@ const { parseAntigravityQuota } = require('../lib/quota-sources');
 const { shapeQuotas, recordAntigravityLimit } = require('../lib/quota-bridge');
 const { pickLanguageServer, hubCommand } = require('../lib/antigravity-quota');
 const { normalizeModels } = require('../lib/model-catalog');
-const { capped } = require('../lib/routing');
+const { capped } = require('../lib/routing.ts');
 
 test('a confirmed Antigravity limit overrides a stale poll until the reported reset', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-agy-quota-'));

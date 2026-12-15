@@ -7,7 +7,7 @@ import { createRequire } from 'node:module';
 import { chromium } from 'playwright';
 
 const require = createRequire(import.meta.url);
-const { renderGithubStageHtml, renderCadStageHtml } = require('../lib/stage-manager.js');
+const { renderGithubStageHtml, renderCadStageHtml } = require('../lib/stage-manager.ts');
 
 const outDir = path.resolve('out/ui-review/stage');
 fs.mkdirSync(outDir, { recursive: true });

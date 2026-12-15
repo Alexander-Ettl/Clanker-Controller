@@ -18,7 +18,7 @@ const tempDir = (t, prefix) => {
 const YEAR = 365 * 24 * 3600 * 1000;
 
 test('a waiting scheduled prompt keeps its image through a storage sweep and a window reload, and loses it only once finished', async t => {
-  const { SchedulerQueue } = require('../lib/scheduler-queue.js');
+  const { SchedulerQueue } = require('../lib/scheduler-queue.ts');
   const { sweepStorage } = require('../lib/storage-gc.js');
   const root = tempDir(t, 'scenario-sweep-');
   const sessionDir = path.join(root, 'session');
@@ -74,7 +74,7 @@ test('a briefing for another CLI points into the transcript ChatStore wrote, and
 test('a usage-limit notice spends that CLI at once, so Auto routes the next turn to another CLI until the reset', async () => {
   process.env.AI_CHAT_PANEL_QUOTA_CACHE = path.join(os.tmpdir(), `ai-chat-panel-scenario-quota-${process.pid}.json`);
   const { shapeQuotas, recordUsageLimit } = require('../lib/quota-bridge.js');
-  const { Router } = require('../lib/routing');
+  const { Router } = require('../lib/routing.ts');
   const soon = Math.floor(Date.now() / 1000) + 3600;
   let usage = {};
   const router = new Router({ getConfig: () => ({ router_mode: 'auto', tiers: ['deterministic'] }), secrets: { get: async () => '' }, store: { get: () => usage, set: value => { usage = value; } }, fetchImpl: async () => { throw new Error('no network in tests'); }, log() {} });

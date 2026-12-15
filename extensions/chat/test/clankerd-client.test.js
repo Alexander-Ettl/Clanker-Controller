@@ -33,12 +33,12 @@ const {
   resolveDaemonBinary,
   spawnLocalDaemon,
   shutdownSharedDaemons,
-} = require('../lib/clankerd-client.js');
+} = require('../lib/clankerd-client.ts');
 const {
   RustStreamEngine,
   resolveCoreBinary,
   shutdownSharedCore,
-} = require('../lib/rust-engine.js');
+} = require('../lib/rust-engine.ts');
 const { createFakeCliBins } = require('./fake-cli/engine-adapter.js');
 
 const CORE_BIN = resolveCoreBinary({ allowDevTarget: true });

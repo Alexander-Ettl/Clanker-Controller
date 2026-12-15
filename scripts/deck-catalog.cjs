@@ -3,7 +3,7 @@
 // so the picker reads "Claude Sonnet High". Shared by build-deck-ui.mjs and compare-deck-ui.mjs.
 const path = require('node:path');
 const panel = path.resolve(__dirname, '..', 'extensions', 'chat');
-const { parseClaudeModels, parseCodexModels, parseAgyModels } = require(path.join(panel, 'lib', 'cli-tools'));
+const { parseClaudeModels, parseCodexModels, parseAgyModels } = require(path.join(panel, 'lib', 'cli-tools.ts'));
 const { setModelCatalog, setFavoriteModels } = require(path.join(panel, 'lib', 'model-catalog'));
 function seed() {
   const catalog = [

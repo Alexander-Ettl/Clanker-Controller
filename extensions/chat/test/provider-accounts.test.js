@@ -147,7 +147,7 @@ test('CopilotAccounts isolates COPILOT_HOME config while sharing skills and mcp-
 
 test('StreamEngine recycles idle CodexAppServer when active Codex account switches', async () => {
   const { base, home } = tmpFixture();
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   try {
     const codex = new CodexAccounts({
       store: { get: () => undefined, set: async () => {} },
@@ -181,7 +181,7 @@ test('StreamEngine recycles idle CodexAppServer when active Codex account switch
 test('Codex switches servers after an active turn and briefs the new account if resume is missing', async t => {
   const { base, home } = tmpFixture();
   const { EventEmitter } = require('node:events');
-  const { StreamEngine } = require('../lib/stream-engine');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   const accounts = new CodexAccounts({ store: { get() {}, set() {} }, root: path.join(base, 'switch'), home });
   setAccountManager('codex', accounts);
   const servers = [], events = [];
@@ -246,7 +246,7 @@ for (const [agent, key] of [['gemini', 'HOME'], ['copilot', 'COPILOT_HOME']]) {
     const { base, home } = tmpFixture();
     const { EventEmitter } = require('node:events');
     const { PassThrough } = require('node:stream');
-    const { StreamEngine } = require('../lib/stream-engine');
+    const { StreamEngine } = require('../lib/stream-engine.ts');
     const { GeminiAccounts } = require('../lib/gemini-accounts');
     const Accounts = agent === 'gemini' ? GeminiAccounts : CopilotAccounts;
     const accounts = new Accounts({ store: { get() {}, set() {} }, root: path.join(base, 'switch'), home });

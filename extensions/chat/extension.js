@@ -110,7 +110,7 @@ const getVoiceCaptureMod = lazyMod(() => require('./lib/voice-capture.js'));
 const VoiceCapture = lazyCtor(getVoiceCaptureMod, 'VoiceCapture');
 const getLocalSttMod = lazyMod(() => require('./lib/local-stt.js'));
 const LocalSttManager = lazyCtor(getLocalSttMod, 'LocalSttManager');
-const getLocalDecisionMod = lazyMod(() => require('./lib/local-decision.js'));
+const getLocalDecisionMod = lazyMod(() => require('./lib/local-decision.ts'));
 const LocalDecisionManager = lazyCtor(getLocalDecisionMod, 'LocalDecisionManager');
 const getLocalChatMod = lazyMod(() => require('./lib/local-chat'));
 const checkLocalModel = lazyFn(getLocalChatMod, 'checkLocalModel');
@@ -138,7 +138,7 @@ const predictionTarget = lazyFn(getProseMaskMod, 'predictionTarget');
 let typingAssist;
 let typingPreferenceWrite = Promise.resolve();
 const typingPrefs = () => typingPreferences(vscode.workspace.getConfiguration('aiChatPanel').get('typingAssist'));
-const voiceDictionary = lazyProxy(() => require('./lib/voice-dictionary.js'));
+const voiceDictionary = lazyProxy(() => require('./lib/voice-dictionary.ts'));
 const scanProjects = (...args) => require('./lib/voice-scan-projects.js').scanProjects(...args);
 const chatFamilies = lazyProxy(() => require('./lib/chat-families.js'));
 const getSessionDirMod = lazyMod(() => require('./lib/session-dir.js'));
@@ -402,8 +402,8 @@ const execFile = lazyFn(getChildProcessMod, 'execFile');
 const spawn = lazyFn(getChildProcessMod, 'spawn');
 let streamEngineTestOverride = null;
 function setStreamEngineForTests(ctor) { streamEngineTestOverride = ctor || null; }
-const getStreamEngineMod = lazyMod(() => require('./lib/stream-engine.js'));
-const getRustEngineMod = lazyMod(() => require('./lib/rust-engine.js'));
+const getStreamEngineMod = lazyMod(() => require('./lib/stream-engine.ts'));
+const getRustEngineMod = lazyMod(() => require('./lib/rust-engine.ts'));
 const RustStreamEngine = lazyCtor(getRustEngineMod, 'RustStreamEngine');
 const isRustCoreEnabled = lazyFn(getRustEngineMod, 'isRustCoreEnabled');
 const isClankerdEnabled = lazyFn(getRustEngineMod, 'isClankerdEnabled');
@@ -438,7 +438,7 @@ const getProviderCatalogMod = lazyMod(() => require('./lib/provider-catalog.ts')
 const buildUnifiedProviderCatalog = lazyFn(getProviderCatalogMod, 'buildUnifiedProviderCatalog');
 const getAcpAuthSpec = lazyFn(getProviderCatalogMod, 'getAcpAuthSpec');
 const buildInstallTerminalCommand = lazyFn(getProviderCatalogMod, 'buildInstallTerminalCommand');
-const getAcpBridgeMod = lazyMod(() => require('./lib/acp-bridge.js'));
+const getAcpBridgeMod = lazyMod(() => require('./lib/acp-bridge.ts'));
 const probeAcpAgent = lazyFn(getAcpBridgeMod, 'probeAcpAgent');
 const getAcpToolsMod = lazyMod(() => require('./lib/acp-tools.js'));
 const formatAcpPlanAsTodo = lazyFn(getAcpToolsMod, 'formatAcpPlanAsTodo');
@@ -474,7 +474,7 @@ const makeStreamEngine = (opts) => {
   }
   return new RustStreamEngine({ ...opts, ...extra });
 };
-const getOomGuardMod = lazyMod(() => require('./lib/oom-guard.js'));
+const getOomGuardMod = lazyMod(() => require('./lib/oom-guard.ts'));
 const OomGuard = lazyCtor(getOomGuardMod, 'OomGuard');
 const getBinaryLocatorMod = lazyMod(() => require('./lib/binary-locator.js'));
 const locate = lazyFn(getBinaryLocatorMod, 'locate');
@@ -556,24 +556,24 @@ const continuedPrompt = lazyFn(getRoutingRuntimeMod, 'continuedPrompt');
 const getWorkContextMod = lazyMod(() => require('./lib/work-context.js'));
 const contextAssets = lazyFn(getWorkContextMod, 'contextAssets');
 let contextAssetsJson = null; // the rail's category list and icons, read once from media/context-icons
-const getRoutingMod = lazyMod(() => require('./lib/routing.js'));
+const getRoutingMod = lazyMod(() => require('./lib/routing.ts'));
 const windowOf = lazyFn(getRoutingMod, 'windowOf');
 const routingCapped = lazyFn(getRoutingMod, 'capped');
 // Waiting for usage with no named reset: the usage readings end the wait; this re-check is only the fallback.
 const USAGE_RECHECK_MS = 15 * 60 * 1000;
 const { MODEL_CATALOG, AVAILABLE_MODELS, defaultModel, modelOption, resolveModel, quotaFor, quotaPoolKey } = require('./lib/model-catalog.js');
-const getCliToolsMod = lazyMod(() => require('./lib/cli-tools.js'));
+const getCliToolsMod = lazyMod(() => require('./lib/cli-tools.ts'));
 const CliHub = lazyCtor(getCliToolsMod, 'CliHub');
 const runCli = lazyFn(getCliToolsMod, 'runCli');
 const providerBusy = lazyFn(getCliToolsMod, 'providerBusy');
 const checkDesktopApps = lazyFn(getCliToolsMod, 'checkDesktopApps');
-const getCliAccountsMod = lazyMod(() => require('./lib/cli-accounts.js'));
+const getCliAccountsMod = lazyMod(() => require('./lib/cli-accounts.ts'));
 const CliAccounts = lazyCtor(getCliAccountsMod, 'CliAccounts');
 const getGeminiAccountsMod = lazyMod(() => require('./lib/gemini-accounts.js'));
 const GeminiAccounts = lazyCtor(getGeminiAccountsMod, 'GeminiAccounts');
 const setGeminiAccounts = lazyFn(getGeminiAccountsMod, 'setCurrent');
 const accountEnv = lazyFn(getGeminiAccountsMod, 'accountEnv');
-const getGeminiApiKeysMod = lazyMod(() => require('./lib/gemini-api-keys.js'));
+const getGeminiApiKeysMod = lazyMod(() => require('./lib/gemini-api-keys.ts'));
 const GeminiApiKeys = lazyCtor(getGeminiApiKeysMod, 'GeminiApiKeys');
 const setGeminiApiKeys = lazyFn(getGeminiApiKeysMod, 'setCurrent');
 const getProviderAccountsMod = lazyMod(() => require('./lib/provider-accounts.js'));
@@ -669,7 +669,7 @@ const countConcurrentAccountRuns = lazyFn(getTurnRecordMod, 'countConcurrentAcco
 const attachRunTelemetry = lazyFn(getTurnRecordMod, 'attachRunTelemetry');
 const getRunTelemetryMod = lazyMod(() => require('./lib/run-telemetry.ts'));
 const buildRunTelemetry = lazyFn(getRunTelemetryMod, 'buildRunTelemetry');
-const queueCompress = lazyProxy(() => require('./lib/queue-compress.js'));
+const queueCompress = lazyProxy(() => require('./lib/queue-compress.ts'));
 const getAuthGateMod = lazyMod(() => require('./lib/auth-gate.js'));
 const AuthGate = lazyCtor(getAuthGateMod, 'AuthGate');
 const clankerAgent = lazyProxy(() => require('./lib/clanker-agent.js'));
@@ -680,17 +680,17 @@ const detectLivePreview = lazyFn(getLivePreviewMod, 'detectLivePreview');
 const isLoopbackHttpUrl = lazyFn(getLivePreviewMod, 'isLoopbackHttpUrl');
 const probeLoopbackLive = lazyFn(getLivePreviewMod, 'probeLoopbackLive');
 const createLivePreviewWatch = lazyFn(getLivePreviewMod, 'createLivePreviewWatch');
-const getStageManagerMod = lazyMod(() => require('./lib/stage-manager.js'));
+const getStageManagerMod = lazyMod(() => require('./lib/stage-manager.ts'));
 const createStageManager = lazyFn(getStageManagerMod, 'createStageManager');
 const getVendorAssetCacheMod = lazyMod(() => require('./lib/vendor-asset-cache.ts'));
 const createVendorAssetCache = lazyFn(getVendorAssetCacheMod, 'createVendorAssetCache');
-const getCadLivePreviewMod = lazyMod(() => require('./lib/cad-live-preview.js'));
+const getCadLivePreviewMod = lazyMod(() => require('./lib/cad-live-preview.ts'));
 const createCadLiveTracker = lazyFn(getCadLivePreviewMod, 'createCadLiveTracker');
 const detectCadActivityStart = lazyFn(getCadLivePreviewMod, 'detectCadActivityStart');
 const detectCadArtifact = lazyFn(getCadLivePreviewMod, 'detectCadArtifact');
 const getAuthPromptMod = lazyMod(() => require('./lib/auth-prompt.js'));
 const showAuthPrompt = lazyFn(getAuthPromptMod, 'showAuthPrompt');
-const getSchedulerQueueMod = lazyMod(() => require('./lib/scheduler-queue.js'));
+const getSchedulerQueueMod = lazyMod(() => require('./lib/scheduler-queue.ts'));
 const SchedulerQueue = lazyCtor(getSchedulerQueueMod, 'SchedulerQueue');
 const isDue = lazyFn(getSchedulerQueueMod, 'isDue');
 const resetObserved = lazyFn(getSchedulerQueueMod, 'resetObserved');
@@ -729,13 +729,13 @@ const getFileLinksMod = lazyMod(() => require('./lib/file-links.js'));
 const resolveFileRef = lazyFn(getFileLinksMod, 'resolveFileRef');
 const getActiveEditorFileMod = lazyMod(() => require('./lib/active-editor-file.js'));
 const createActiveEditorTracker = lazyFn(getActiveEditorFileMod, 'createActiveEditorTracker');
-const getTelegramBridgeMod = lazyMod(() => require('./lib/telegram-bridge.js'));
+const getTelegramBridgeMod = lazyMod(() => require('./lib/telegram-bridge.ts'));
 const TelegramBridge = lazyCtor(getTelegramBridgeMod, 'TelegramBridge');
 const escapeHtml = lazyFn(getTelegramBridgeMod, 'escapeHtml');
 const markdownToTelegramHtml = lazyFn(getTelegramBridgeMod, 'markdownToTelegramHtml');
 const getTelegramSetupMod = lazyMod(() => require('./lib/telegram-setup.js'));
 const setupTelegram = lazyFn(getTelegramSetupMod, 'configureTelegram');
-const getTelegramControlMod = lazyMod(() => require('./lib/telegram-control.js'));
+const getTelegramControlMod = lazyMod(() => require('./lib/telegram-control.ts'));
 const forwardRequest = lazyFn(getTelegramControlMod, 'forwardRequest');
 const bindTelegramControls = lazyFn(getTelegramControlMod, 'bindTelegramControls');
 const getHotkeyDispatchMod = lazyMod(() => require('./lib/hotkey-dispatch.js'));
@@ -798,14 +798,14 @@ const customAgents = lazyProxy(() => require('./lib/custom-agents.js'));
 const projectMemory = lazyProxy(() => require('./lib/project-memory.js'));
 const repoTrust = lazyProxy(() => require('./lib/repo-trust.ts'));
 const routineParser = lazyProxy(() => require('./lib/routine-parser.js'));
-const routineReducer = lazyProxy(() => require('./lib/routine-reducer.js'));
-const getRoutineRunnerMod = lazyMod(() => require('./lib/routine-runner.js'));
+const routineReducer = lazyProxy(() => require('./lib/routine-reducer.ts'));
+const getRoutineRunnerMod = lazyMod(() => require('./lib/routine-runner.ts'));
 const RoutineRunner = lazyCtor(getRoutineRunnerMod, 'RoutineRunner');
 const getCtlSocketMod = lazyMod(() => require('./lib/ctl-socket.js'));
 const CtlSocketServer = lazyCtor(getCtlSocketMod, 'CtlSocketServer');
 const clankerCtl = lazyProxy(() => require('./lib/clanker-ctl.js'));
 const clankerSecret = lazyProxy(() => require('./lib/clanker-secret.js'));
-const getRemoteGatewayMod = lazyMod(() => require('./lib/remote-gateway.js'));
+const getRemoteGatewayMod = lazyMod(() => require('./lib/remote-gateway.ts'));
 const createRemoteGateway = lazyFn(getRemoteGatewayMod, 'createRemoteGateway');
 const detectBindTargets = lazyFn(getRemoteGatewayMod, 'detectBindTargets');
 const compactionPolicy = lazyProxy(() => require('./lib/compaction-policy.ts'));
@@ -1500,7 +1500,7 @@ const getWebviewAssetsMod = lazyMod(() => require('./lib/webview-assets.js'));
 const resolveWebviewBundle = lazyFn(getWebviewAssetsMod, 'resolveWebviewBundle');
 const resolveMediaScriptUri = lazyFn(getWebviewAssetsMod, 'resolveMediaScriptUri');
 const externalWebviewOutDir = lazyFn(getWebviewAssetsMod, 'externalWebviewOutDir');
-const getBlenderPreviewMod = lazyMod(() => require('./lib/blender-preview'));
+const getBlenderPreviewMod = lazyMod(() => require('./lib/blender-preview.ts'));
 const blendToGlb = lazyFn(getBlenderPreviewMod, 'blendToGlb');
 const renderBlenderPreview = lazyFn(getBlenderPreviewMod, 'renderBlenderPreview');
 const ATTACHMENT_TYPES = {
@@ -2009,7 +2009,7 @@ class ChatRun {
     const handoff = !reply.compact && !run.codexCommand && contextHandoff(this.chat.messages, reply);
     if (handoff) user.contextHandoff = handoff;
     if (agent === 'gemini' && !reply.compact) {
-      const apiMod = require('./lib/gemini-api-keys.js');
+      const apiMod = require('./lib/gemini-api-keys.ts');
       const apiPool = this.deps.geminiApiKeys || apiMod.getCurrent();
       const effModel = run.model || this.deps.getModels?.()?.gemini || defaultModel('gemini')?.model;
       if (apiPool && apiMod.covers(effModel)) {
@@ -2889,7 +2889,7 @@ class ChatRun {
     const config = routing.getConfig?.();
     const project = this.chat.projectId || this.deps.workspaceDir;
     const aliases = [this.deps.workspaceDir, this.deps.projects?.get(this.chat.projectId)?.name];
-    if (config && require('./lib/routing').privateProject({ project, project_aliases: aliases }, config)) return;
+    if (config && require('./lib/routing.ts').privateProject({ project, project_aliases: aliases }, config)) return;
     const conn = await routing.connected().catch(() => null);
     if (!conn?.local && !conn?.groq && !conn?.cloudflare) return;
     if (this.disposed || this.autoNamingQueue || chatNameSource() !== 'groq') return;
@@ -3283,7 +3283,7 @@ class ChatRun {
       // Preflight-check the chosen Gemini API key before handing a turn to it so an AI Studio spend cap
       // is caught up-front instead of launching a doomed 4s turn on a dead key.
       if (plan.agent === 'gemini' && !billing.skipApiKey) {
-        const apiMod = require('./lib/gemini-api-keys.js');
+        const apiMod = require('./lib/gemini-api-keys.ts');
         const apiPool = this.deps.geminiApiKeys || apiMod.getCurrent();
         const effModel = plan.begin.run.model || this.deps.getModels?.()?.gemini || defaultModel('gemini')?.model;
         if (apiPool && apiMod.covers(effModel) && typeof apiPool.checkKeyHealth === 'function') {
@@ -3979,7 +3979,7 @@ class ChatRun {
       }
       const autoContinue = vscode.workspace.getConfiguration('aiChatPanel').get('autoContinueOnLimit', true);
       const limitModel = reply && limitNotice ? AVAILABLE_MODELS.find(option => option.agent === reply.agent && option.label === reply.modelLabel) || modelOption(reply.modelId) : null;
-      const apiPool = this.deps.geminiApiKeys || require('./lib/gemini-api-keys.js').getCurrent();
+      const apiPool = this.deps.geminiApiKeys || require('./lib/gemini-api-keys.ts').getCurrent();
       const replyIndex = reply ? this.chat.messages.indexOf(reply) : -1;
       const replyUser = replyIndex > 0 && this.chat.messages[replyIndex - 1]?.role === 'user' ? this.chat.messages[replyIndex - 1] : null;
       const spillSource = replyUser?.scheduled ? 'scheduled' : replyUser?.queued ? 'queued' : this.autoTurn(reply) ? 'auto' : 'manual';
@@ -4752,7 +4752,7 @@ class ChatWindowHost {
       const project = this.deps.projects?.get(projectId);
       const context = live?.deps || (projectId && manager.deps.projects ? manager.projectDeps(projectId, chat.worktree) : manager.deps);
       const config = manager.deps.routing?.getConfig();
-      if (project?.private || chat.private || (config && require('./lib/routing').privateProject({
+      if (project?.private || chat.private || (config && require('./lib/routing.ts').privateProject({
         project: projectId || context.workspaceDir,
         project_aliases: [project?.name, project?.root, chat.projectRoot, context.workspaceDir],
       }, config))) throw new Error('Sharing is disabled for this private project.');
@@ -5466,7 +5466,7 @@ class ChatWindowHost {
         if (!chat) break;
         const project = this.deps.projects?.get(chat.projectId);
         const config = this.deps.routing?.getConfig?.();
-        if (project?.private || chat.private || (config && require('./lib/routing').privateProject({
+        if (project?.private || chat.private || (config && require('./lib/routing.ts').privateProject({
           project: chat.projectId || this.deps.workspaceDir,
           project_aliases: [project?.name, project?.root, chat.projectRoot, this.deps.workspaceDir],
         }, config))) {
@@ -5880,7 +5880,7 @@ class ChatWindowHost {
     }
     if (sendNow && task.dispatchTrigger === 'quota-reset') {
       const quotas = await readQuotas();
-      const apiPool = this.deps.geminiApiKeys || require('./lib/gemini-api-keys.js').getCurrent();
+      const apiPool = this.deps.geminiApiKeys || require('./lib/gemini-api-keys.ts').getCurrent();
       const apiBacked = task.model === 'gemini' && Boolean(apiPool?.hasAvailableBudget(task.modelId || task.model, { source: 'manual' }));
       const blocked = apiBacked
         ? false
@@ -8923,7 +8923,7 @@ class ChatWindowHost {
         const config = run.deps.routing?.getConfig();
         const project = run.chat.projectId || run.deps.workspaceDir;
         const aliases = [run.deps.workspaceDir, run.deps.projects?.get(run.chat.projectId)?.name];
-        if (config && require('./lib/routing').privateProject({ project, project_aliases: aliases }, config)) {
+        if (config && require('./lib/routing.ts').privateProject({ project, project_aliases: aliases }, config)) {
           throw new Error('Cloud routing is disabled for this project.');
         }
         const [, { generateTopicTitle }] = await loadVoiceRouterModules();

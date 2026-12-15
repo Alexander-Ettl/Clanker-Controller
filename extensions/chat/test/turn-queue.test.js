@@ -9,7 +9,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { ChatStore } = require('../lib/chat-store.ts');
 const { ProjectRegistry } = require('../lib/projects');
-const { SchedulerQueue, isDue, resetObserved, freedBySwitch } = require('../lib/scheduler-queue');
+const { SchedulerQueue, isDue, resetObserved, freedBySwitch } = require('../lib/scheduler-queue.ts');
 require('./model-fixture').seedModels();
 // The naming default may run on fake turn completion. Only the title tests install a fake Groq transport.
 process.env.GROQ_API_KEY = '';
@@ -34,7 +34,7 @@ const vscodeStub = {
 };
 Module._load = function (request, parent, isMain) {
   if (request === 'vscode') return vscodeStub;
-  if (request === './lib/stream-engine.js') return { StreamEngine: Engine };
+  if (request === './lib/stream-engine.ts') return { StreamEngine: Engine };
   if (request === './lib/agent-titles.js') return { ...load.call(this, request, parent, isMain), readAgentTitle: async (agent, id) => agentTitles[`${agent}:${id}`] || '' };
   if (request === './lib/quota-bridge.js') return { readQuotas: async () => quotaHook ? quotaHook() : quotas, cachedQuotas: () => quotaHook ? quotaHook() : quotas, claudeUsageAge: () => 0, recordClaudeUsage() {}, recordUsageLimit() {}, recordAntigravityLimit: (...args) => antigravityLimitHook?.(...args) }; // age 0: the watchdog never probes the real claude CLI
   return load.call(this, request, parent, isMain);
@@ -330,7 +330,7 @@ test('a reset Continue retargeted in the composer dispatches to the new provider
 test('a reset Continue on Antigravity Claude/GPT switched to Orchestrator fires immediately when Gemini has quota', async t => {
   const { models, seedModels } = require('./model-fixture');
   const { setModelCatalog, setFavoriteModels } = require('../lib/model-catalog');
-  const { parseAgyModels } = require('../lib/cli-tools');
+  const { parseAgyModels } = require('../lib/cli-tools.ts');
   const extra = [...models, ...parseAgyModels('claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\ngemini-pro-orchestrator-g1-pro\tOrchestrator')];
   setModelCatalog(extra); setFavoriteModels(extra);
   t.after(seedModels);
@@ -611,7 +611,7 @@ test('PDF references open through the editor for relative, file URI and Codex pa
 });
 
 test('routing receives the current task before the destination handoff is added', async t => {
-  const { Router, config } = require('../lib/routing');
+  const { Router, config } = require('../lib/routing.ts');
   const f = fixture(t), run = f.chat();
   run.chat.messages.push({ role: 'user', text: 'Build a new application with architecture and authentication.' }, { role: 'assistant', text: 'The initial backend is ready.' });
   const router = new Router({ getConfig: () => ({ tiers: ['deterministic'] }) });
@@ -629,7 +629,7 @@ test('routing receives the current task before the destination handoff is added'
 });
 
 test('routed Claude and Gemini sends deliver every original image to the chosen CLI',async t=>{
-  const {Router,config}=require('../lib/routing');
+  const {Router,config}=require('../lib/routing.ts');
   const f=fixture(t);
   const original=path.join(f.deps.attachmentsDir,'original screenshot.png');
   const second=path.join(f.deps.attachmentsDir,'second image.jpg');
@@ -647,7 +647,7 @@ test('routed Claude and Gemini sends deliver every original image to the chosen 
 });
 
 test('routed prompt completes safely even if deps.routing lacks prepareSummary', async t => {
-  const { Router, config } = require('../lib/routing');
+  const { Router, config } = require('../lib/routing.ts');
   const f = fixture(t), run = f.chat();
   const router = new Router({ getConfig: () => ({ tiers: ['deterministic'] }) });
   run.deps.routing = { router, getConfig: () => config() };
@@ -1378,7 +1378,7 @@ test('deferred questions block queued and scheduled work across reload and prior
 });
 
 test('deferred question answer sends immediately ahead of pending scheduled prompts, ranked queueOrder, and paused queues', async t => {
-  const { firstPrompt } = require('../lib/scheduler-queue.js');
+  const { firstPrompt } = require('../lib/scheduler-queue.ts');
 
   // 1. Pending scheduled prompt + ranked earlier queued turn must NOT block or jump ahead of the answer.
   const f = fixture(t);
@@ -1573,7 +1573,7 @@ test('switching an unchanged chat does not rewrite it; pending drafts flush befo
 test('Claude background shell replies remain busy and survive a chat switch and disk reload', async t => {
   const f = fixture(t), run = f.chat(), other = f.chat(), host = f.host(run);
   await run.startTurn({ text: 'Download the photos', modelId: 'claude-sonnet-5-5-high' });
-  const { StreamEngine } = require('../lib/stream-engine');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   const engine = new StreamEngine({ cwd: f.deps.workspaceDir, interactive: true });
   engine.child = { exitCode: 0, stdin: { writable: true, end() {} } };
   run.streamEngine = engine;
@@ -2433,7 +2433,7 @@ test('headless scheduled work checkpoints its response and marks an IDE shutdown
 
 test('manual Sonnet screenshot sends and background queued sends use Sonnet despite a previous Codex session', async t => {
   const f=fixture(t),run=f.chat(),id='claude-sonnet-5-5-high';
-  const {Router,config}=require('../lib/routing');
+  const {Router,config}=require('../lib/routing.ts');
   run.deps.routing={router:new Router(),getConfig:()=>config(),prepareSummary:async()=>{}};
   run.chat.routingModelId='gpt-6.1-sol-high';
   run.chat.sessions={codex:{id:'previous-codex-session',seen:0}};
@@ -2457,7 +2457,7 @@ test('manual Sonnet screenshot sends and background queued sends use Sonnet desp
 
 test('a manually selected discovered model remains usable outside Auto favorites', async t => {
   const f=fixture(t),run=f.chat(),id='claude-sonnet-5-5-high';
-  const catalog=require('../lib/model-catalog'),{Router,config}=require('../lib/routing');
+  const catalog=require('../lib/model-catalog'),{Router,config}=require('../lib/routing.ts');
   catalog.setFavoriteModels(catalog.MODEL_CATALOG.filter(model=>model.id!==id));
   t.after(()=>require('./model-fixture').seedModels());
   run.deps.routing={router:new Router(),getConfig:()=>config(),prepareSummary:async()=>{}};
@@ -2671,7 +2671,7 @@ test('a model switch saves the actual handoff and confirms it to the waiting use
 });
 
 test('a Claude chat keeps its session at high context while native compaction is available', async t => {
-  const { Router, config } = require('../lib/routing');
+  const { Router, config } = require('../lib/routing.ts');
   const f = fixture(t), run = f.chat(), host = f.host(run);
   run.deps.routing = { router: new Router({ getConfig: () => ({ tiers: ['deterministic'] }) }), getConfig: () => config(), prepareSummary: async () => {} };
   const modelId = 'claude-sonnet-5-5-high';
@@ -2972,7 +2972,7 @@ test('a due scheduled prompt for another model waits behind auto-scheduled and m
 
 test('Antigravity result errors preserve streamed text and pause queued follow-ups', async t => {
   const f = fixture(t), run = f.chat(), host = f.host(run);
-  const { StreamEngine } = require('../lib/stream-engine');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   const engine = new StreamEngine({});
   engine.on('event', event => {
     if (event.type === 'turn_complete') run.streamEngine.running = false;
@@ -2995,7 +2995,7 @@ test('Antigravity result errors preserve streamed text and pause queued follow-u
 test('a spent Antigravity Claude/GPT pool turns a bare upstream failure into an out-of-usage notice with its reset', async t => {
   const { models, seedModels } = require('./model-fixture');
   const { setModelCatalog, setFavoriteModels } = require('../lib/model-catalog');
-  const { parseAgyModels } = require('../lib/cli-tools');
+  const { parseAgyModels } = require('../lib/cli-tools.ts');
   const extra = [...models, ...parseAgyModels('claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)')];
   setModelCatalog(extra); setFavoriteModels(extra);
   const f = fixture(t), run = f.chat(), host = f.host(run);
@@ -3358,7 +3358,7 @@ test('queueing a different-model prompt behind scheduled reset tasks keeps it in
   assert.equal(run.queue.length, 2);
 
   // When a queued turn hits out-of-usage on drain, the queue pauses and stops sending further prompts.
-  const { Router, config } = require('../lib/routing');
+  const { Router, config } = require('../lib/routing.ts');
   const run2 = f.chat();
   run2.deps.routing = { router: new Router({ getConfig: () => ({ tiers: ['deterministic'] }) }), getConfig: () => config() };
   run2.enqueue({ id: 'oob-1', text: 'First out-of-usage prompt', modelId: 'claude-sonnet-5-5-high', queued: true });
@@ -3371,7 +3371,7 @@ test('queueing a different-model prompt behind scheduled reset tasks keeps it in
 });
 
 test('an Auto turn that hits its limit is routed again at once: Continue and the queued Auto prompts go to a model with usage', async t => {
-  const { Router, config } = require('../lib/routing');
+  const { Router, config } = require('../lib/routing.ts');
   const { modelOption } = require('../lib/model-catalog');
   const f = fixture(t), run = f.chat();
   const queue = run.deps.schedulerQueue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
@@ -3387,7 +3387,7 @@ test('an Auto turn that hits its limit is routed again at once: Continue and the
   run.streamEngine.complete();
   await until(() => run.streamEngine.runs.length, n => n === 2);
   const second = run.streamEngine.runs[1];
-  assert.equal(require('../lib/routing').capped(modelOption(run.chat.routingModelId), quotaHook()), false, 'Auto leaves the spent pool');
+  assert.equal(require('../lib/routing.ts').capped(modelOption(run.chat.routingModelId), quotaHook()), false, 'Auto leaves the spent pool');
   assert.notEqual(second.agent, undefined);
   assert.ok(second.prompt.trimEnd().endsWith('continue'), 'Continue goes first');
   assert.equal((await queue.getQueue()).length, 0, 'nothing is pinned to the spent model\'s reset');
@@ -3400,7 +3400,7 @@ test('an Auto turn that hits its limit is routed again at once: Continue and the
 });
 
 test('with every model out of usage the Auto queue waits instead of pausing, and routes again once usage is back', async t => {
-  const { Router, config } = require('../lib/routing');
+  const { Router, config } = require('../lib/routing.ts');
   const f = fixture(t), run = f.chat();
   run.deps.schedulerQueue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
   run.deps.routing = { router: new Router({ getConfig: () => ({ tiers: ['deterministic'] }) }), getConfig: () => config(), prepareSummary: async () => {} };
@@ -3425,7 +3425,7 @@ test('with every model out of usage the Auto queue waits instead of pausing, and
 });
 
 test('scheduled Auto prompts keep Auto until send time and route using current usage', async t => {
-  const { Router, config } = require('../lib/routing');
+  const { Router, config } = require('../lib/routing.ts');
   const f = fixture(t), run = f.chat(), host = f.host(run); host.panel.reveal = () => {};
   const queue = f.deps.schedulerQueue = run.deps.schedulerQueue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
   host.deps.schedulerQueue = queue;
@@ -3760,7 +3760,7 @@ test('connection outages auto-retry 5 times immediately then every 5 minutes and
 });
 
 test('StreamEngine retries 5 times immediately before emitting upstream_error, and SchedulerQueue keeps connection failures pending every 5m', async t => {
-  const { StreamEngine } = require('../lib/stream-engine');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   const engine = new StreamEngine({ backoffMs: [5, 5, 5, 5, 5], pollBridgeAgents: false });
   const events = [];
   engine.on('event', (e) => events.push(e));

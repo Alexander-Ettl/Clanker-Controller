@@ -1,7 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
-const { TelegramBridge } = require('./telegram-bridge.js');
+const { TelegramBridge } = require('./telegram-bridge.ts');
 
 const BOT_FATHER = 'https://t.me/BotFather';
 const TOKEN_KEY = 'aiChatPanel.telegramBotToken';

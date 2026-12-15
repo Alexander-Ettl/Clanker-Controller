@@ -6,7 +6,7 @@ const crypto = require('node:crypto');
 const { spawnSync, execFileSync } = require('node:child_process');
 const { locate, headlessEnv } = require('./binary-locator');
 const { accountEnv } = require('./gemini-accounts');
-const { normalizeEvent } = require('./stream-engine');
+const { normalizeEvent } = require('./stream-engine.ts');
 const { run } = require('./loop-exec');
 
 const TASK = `Investigate this frozen Clanker Controller evidence packet. Find behavioral bugs, missing tests,
@@ -245,7 +245,7 @@ async function investigate(context, deps = {}) {
   const { execute = processOutput, flash = runFlash } = deps;
   signal.throwIfAborted();
   // The full loop detects the project's own checks and layout; the older recipes below are written for Clanker's layout.
-  if (job.recipe === 'full') return require('./loop-engine').fullCycle(context, deps);
+  if (job.recipe === 'full') return require('./loop-engine.ts').fullCycle(context, deps);
   // The checks, source filter and focus patterns below are written for Clanker's layout; another repo would burn a run on an empty packet.
   if (!fs.existsSync(path.join(job.root, 'extensions', 'chat', 'test', 'check.js')) && !fs.existsSync(path.join(job.root, 'ai-chat-panel', 'test', 'check.js'))) throw new Error('This investigation recipe only supports the Clanker Controller checkout.');
   if (job.recipe === 'tester') return require('./investigation-tester').testCycle(context, { execute, flash, ...deps });

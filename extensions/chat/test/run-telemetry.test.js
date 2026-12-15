@@ -296,7 +296,7 @@ test('QUOTA-02: ChatRun persists runTelemetry on chat.messages, emits on turn_co
   require('./model-fixture').seedModels();
   const { ChatStore } = require('../lib/chat-store.ts');
   const { ProjectRegistry } = require('../lib/projects');
-  const { SchedulerQueue } = require('../lib/scheduler-queue');
+  const { SchedulerQueue } = require('../lib/scheduler-queue.ts');
   const { fakeAccounts } = require('./auth-fixture');
 
   class FakeEngine extends EventEmitter {
@@ -326,7 +326,7 @@ test('QUOTA-02: ChatRun persists runTelemetry on chat.messages, emits on turn_co
   };
   Module._load = function (request, parent, isMain) {
     if (request === 'vscode') return vscodeStub;
-    if (request === './lib/stream-engine.js') return { StreamEngine: FakeEngine };
+    if (request === './lib/stream-engine.ts') return { StreamEngine: FakeEngine };
     if (request === './lib/quota-bridge.js') {
       return {
         readQuotas: async () => fakeQuotas,

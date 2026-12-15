@@ -467,7 +467,7 @@ test('end-to-end ChatRun: deterministic targeted UI hint (no cloud LLM), 0-token
   delete require.cache[extPath];
   Module._load = function (request, parent, isMain) {
     if (request === 'vscode') return vscodeStub;
-    if (request === './lib/stream-engine.js') return { StreamEngine: FakeEngine };
+    if (request === './lib/stream-engine.ts') return { StreamEngine: FakeEngine };
     if (request === './lib/quota-bridge.js') {
       return {
         readQuotas: async () => ({ claude: { remaining: 100 }, codex: { remaining: 100 }, gemini: { remaining: 100 } }),

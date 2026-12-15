@@ -6,7 +6,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { StreamEngine } = require('../../lib/stream-engine.js');
+const { StreamEngine } = require('../../lib/stream-engine.ts');
 const { CodexAppServer } = require('../../lib/codex-app-server.js');
 
 const SCRIPTS_DIR = path.join(__dirname, 'scripts');
@@ -26,7 +26,7 @@ function selectedEngineKind() {
 }
 
 function loadRustEngineConstructor() {
-  const rustEnginePath = path.resolve(__dirname, '..', '..', 'lib', 'rust-engine.js');
+  const rustEnginePath = path.resolve(__dirname, '..', '..', 'lib', 'rust-engine.ts');
   if (!fs.existsSync(rustEnginePath)) {
     throw new Error(`Rust engine requested (${selectedEngineKind()}), but ${rustEnginePath} does not exist yet (expected in Phase 3). Refusing silent fallback to Node.`);
   }

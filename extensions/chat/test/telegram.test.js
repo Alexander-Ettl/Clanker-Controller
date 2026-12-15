@@ -6,7 +6,7 @@ const http = require('node:http');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { TelegramBridge, markdownToTelegramHtml } = require('../lib/telegram-bridge.js');
+const { TelegramBridge, markdownToTelegramHtml } = require('../lib/telegram-bridge.ts');
 
 test('agent Markdown becomes Telegram HTML with everything else escaped', () => {
   assert.equal(
@@ -15,7 +15,7 @@ test('agent Markdown becomes Telegram HTML with everything else escaped', () => 
   );
   assert.equal(markdownToTelegramHtml('<script>'), '&lt;script&gt;');
 });
-const { forwardRequest, bindTelegramControls } = require('../lib/telegram-control.js');
+const { forwardRequest, bindTelegramControls } = require('../lib/telegram-control.ts');
 const { configureTelegram } = require('../lib/telegram-setup.js');
 const { ChatStore } = require('../lib/chat-store.ts');
 

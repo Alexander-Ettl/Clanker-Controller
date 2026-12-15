@@ -650,7 +650,7 @@ const { GithubRefService, parseGitHubUrl } = require('../lib/github-refs.js');
 const contacts = require('../lib/contacts.js');
 const { scrubWithStats } = require('../lib/share-redact.js');
 const { buildShare, buildPostTurnPreview } = require('../lib/chat-share.js');
-const voiceDictionary = require('../lib/voice-dictionary.js');
+const voiceDictionary = require('../lib/voice-dictionary.ts');
 const { CtlSocketServer, WORKER_FORBIDDEN_OPS } = require('../lib/ctl-socket.js');
 
 const SAMPLE_MODELS = [
@@ -892,7 +892,7 @@ test('Slice 4: contacts registry, share-with detector, extra redaction rules, an
 const test = require('node:test');
 const assert = require('node:assert/strict');
 require('./model-fixture').seedModels();
-const { StreamEngine, normalizeEvent } = require('../lib/stream-engine');
+const { StreamEngine, normalizeEvent } = require('../lib/stream-engine.ts');
 const { describeContextReset, isContextDrop } = require('../lib/context-reset.ts');
 
 test("Claude's own compaction is announced with its size, not as a plain notice", () => {
@@ -953,7 +953,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { decodeContext } = require('../lib/agy-question');
 require('./model-fixture').seedModels();
-const { StreamEngine, contextWindowOf } = require('../lib/stream-engine');
+const { StreamEngine, contextWindowOf } = require('../lib/stream-engine.ts');
 
 const varint = (value) => {
   const bytes = [];
@@ -1557,7 +1557,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { normalizeEvent } = require('../lib/stream-engine');
+const { normalizeEvent } = require('../lib/stream-engine.ts');
 
 const Module = require('node:module');
 const rawSource = fs.readFileSync(path.join(__dirname, '../webview-src/scripts/main.ts'), 'utf8');
@@ -1847,7 +1847,7 @@ test('frozen protocol schemas and docs exist and all $refs resolve', () => {
   // Also validate the golden routine fixture against routine.schema.json & routine-run.schema.json.
   const goldenRoutine = JSON.parse(fs.readFileSync(path.join(PROTOCOL_DIR, 'fixtures', 'routine', 'slice2-sample.expected.json'), 'utf8'));
   assertValid(goldenRoutine, 'routine.schema.json', 'golden slice2-sample.expected.json');
-  const { createRunState } = require('../lib/routine-reducer.js');
+  const { createRunState } = require('../lib/routine-reducer.ts');
   const sampleRun = createRunState({ runId: 'rtn_schema_1', routine: goldenRoutine, parentChatId: 'c1', repoRoot: '/repo', now: 1700000000000 });
   assertValid(sampleRun, 'routine-run.schema.json', 'createRunState output');
   assertValid({ type: 'routineSnapshot', chatId: 'c1', run: sampleRun }, 'routine-events.schema.json', 'routineSnapshot event');
@@ -2039,7 +2039,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const reaction = require('../lib/reaction-mcp');
-const { StreamEngine, normalizeEvents } = require('../lib/stream-engine');
+const { StreamEngine, normalizeEvents } = require('../lib/stream-engine.ts');
 
 test('cleanEmoji keeps one emoji grapheme and rejects words', () => {
   assert.equal(reaction.cleanEmoji('👍'), '👍');
@@ -2798,7 +2798,7 @@ test('diffs and JSON in command output are recognised', () => {
 });
 
 test('Stop cards name what was stopped from JSON, truncated JSON, plain text or fallback id', () => {
-  const { toolTarget } = require('../lib/stream-engine');
+  const { toolTarget } = require('../lib/stream-engine.ts');
   const { recordToolEnd } = require('../lib/turn-record');
 
   assert.equal(toolTarget({ task_id: 'bwclxqqlk' }), 'bwclxqqlk');
@@ -2994,7 +2994,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { InvestigationManager, TESTER_DEFAULTS } = require('../lib/investigation-manager');
+const { InvestigationManager, TESTER_DEFAULTS } = require('../lib/investigation-manager.ts');
 const { viewAllowed } = require('../lib/investigation-runner');
 const { testCycle, copyMedia, MAX_IMAGES } = require('../lib/investigation-tester');
 
@@ -3161,7 +3161,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const tracker = require('../lib/unrendered-tracker');
-const { StreamEngine } = require('../lib/stream-engine');
+const { StreamEngine } = require('../lib/stream-engine.ts');
 
 test('detects unmapped events, dropped blocks, and empty tool targets across all 4 providers without leaking content', () => {
   tracker.reset();
@@ -3595,7 +3595,7 @@ const lifecycleHooks = require('../lib/lifecycle-hooks.ts');
 const customAgents = require('../lib/custom-agents');
 const projectMemory = require('../lib/project-memory');
 const repoTrust = require('../lib/repo-trust.ts');
-const { StreamEngine } = require('../lib/stream-engine');
+const { StreamEngine } = require('../lib/stream-engine.ts');
 
 function git(args, cwd) {
   return execFileSync('git', args, { cwd, encoding: 'utf8', env: { ...process.env, GIT_CONFIG_COUNT: undefined } }).trim();

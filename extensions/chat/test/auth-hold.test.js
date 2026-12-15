@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { ChatStore } = require('../lib/chat-store.ts');
-const { SchedulerQueue } = require('../lib/scheduler-queue');
+const { SchedulerQueue } = require('../lib/scheduler-queue.ts');
 const { AuthGate } = require('../lib/auth-gate');
 const { fakeAccounts } = require('./auth-fixture');
 require('./model-fixture').seedModels();
@@ -32,7 +32,7 @@ const vscodeStub = {
 };
 Module._load = function (request, parent, isMain) {
   if (request === 'vscode') return vscodeStub;
-  if (request === './lib/stream-engine.js') return { StreamEngine: Engine };
+  if (request === './lib/stream-engine.ts') return { StreamEngine: Engine };
   if (request === './lib/quota-bridge.js') return { readQuotas: async () => ({ claude: { remaining: 100 }, codex: { remaining: 100 }, gemini: { remaining: 100 } }), claudeUsageAge: () => 0, recordClaudeUsage() {} };
   return load.call(this, request, parent, isMain);
 };
@@ -109,7 +109,7 @@ test('Auto checks availability before choosing a model, including on a direct se
   const f = fixture(t), run = f.chat();
   f.status.gemini = 'signin';
   f.status.codex = 'missing';
-  const { config } = require('../lib/routing.js');
+  const { config } = require('../lib/routing.ts');
   run.deps.routing = { getConfig: () => config(), router: { async route(_state, models) {
     assert.deepEqual([...new Set(models.map(model => model.agent))], ['claude']);
     return { pick: models[0].id };
@@ -121,7 +121,7 @@ test('Auto checks availability before choosing a model, including on a direct se
 
 test('an Auto turn retries on an available provider before queued follow-ups after losing sign-in', async t => {
   const f = fixture(t), run = f.chat(), host = f.host(run);
-  const { config } = require('../lib/routing.js');
+  const { config } = require('../lib/routing.ts');
   run.deps.routing = { getConfig: () => config(), router: { async route(_state, models) {
     return { pick: (models.find(model => model.agent === 'gemini') || models[0]).id };
   } } };
@@ -144,7 +144,7 @@ test('an Auto turn retries on an available provider before queued follow-ups aft
 
 test('a queued Auto prompt waits safely when every favorite provider is signed out', async t => {
   const f = fixture(t), run = f.chat(), host = f.host(run);
-  const { Router, config } = require('../lib/routing.js');
+  const { Router, config } = require('../lib/routing.ts');
   run.deps.routing = { getConfig: () => config(), router: new Router({ getConfig: () => ({ tiers: ['deterministic'] }) }) };
   f.status.claude = f.status.codex = f.status.gemini = 'signin';
   run.enqueue({ id: 'auto', text: 'Continue working', modelId: 'auto', queued: true });

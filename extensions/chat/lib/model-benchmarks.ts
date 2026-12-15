@@ -20,10 +20,111 @@
 //   2. Live feeds (exact reasoning-effort match first, then family best)
 //   3. Bundled verified table below (BENCHMARKS)
 
-const fs = require('node:fs');
+const fs = require('node:fs') as typeof import('node:fs');
+
+type SpeedTier = 'fast' | 'medium' | 'slow';
+type EffortLevel = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max' | 'ultra';
+type LegacyAxis = 'intelligence' | 'coding' | 'terminal' | 'frontend';
+
+interface MetricScore {
+  v: number;
+  s: number;
+}
+
+interface BenchmarkRow {
+  intelligence?: number;
+  coding?: number;
+  terminal?: number;
+  frontend?: number;
+  pricePerMtok?: number;
+  speed?: SpeedTier;
+  summary?: string;
+  source?: string;
+  metrics?: Record<string, MetricScore>;
+  efforts?: Record<string, Record<string, MetricScore>>;
+}
+
+interface BundledBenchmarkRow {
+  readonly intelligence: number;
+  readonly coding: number;
+  readonly terminal: number;
+  readonly frontend: number;
+  readonly speed: SpeedTier;
+  readonly summary: string;
+}
+
+interface ResolvedBenchmark {
+  key: string;
+  source: string;
+  effort: string | null;
+  intelligence: number | null;
+  coding: number | null;
+  terminal: number | null;
+  frontend: number | null;
+  pricePerMtok: number | null;
+  speed: SpeedTier | null;
+  summary: string;
+  metrics: Record<string, MetricScore>;
+}
+
+interface ModelLike {
+  id?: string;
+  model?: string;
+  label?: string;
+  effort?: string;
+}
+
+interface MetricDefinition {
+  readonly label: string;
+  readonly unit: string;
+  readonly source: string;
+}
+
+interface FocusDefinition {
+  readonly label: string;
+  readonly weights: Readonly<Record<string, number>>;
+}
+
+interface PopulationEntry {
+  family: string;
+  effort?: string;
+  metric: string;
+  value: number;
+}
+
+interface PopulationFamilyResult {
+  metrics: Record<string, MetricScore>;
+  efforts?: Record<string, Record<string, MetricScore>>;
+}
+
+interface BenchmarkTableResult {
+  verified: string;
+  focus?: string;
+  sources: string[];
+  note: string;
+  table: string;
+}
+
+interface AAItemLike {
+  slug?: string;
+  name?: string;
+  reasoning_effort?: string;
+  evaluations?: Record<string, unknown>;
+  performance_v3?: { mean_output_tokens_per_second?: unknown };
+  performance?: { median_output_tokens_per_second?: unknown };
+  median_output_tokens_per_second?: unknown;
+  pricing?: { price_1m_blended_3_to_1?: unknown };
+  price_1m_blended_3_to_1?: unknown;
+}
+
+interface AAPayloadLike {
+  data?: AAItemLike[];
+  pagination?: { has_more?: boolean; has_next?: boolean; next_page?: unknown; next?: unknown; total_pages?: unknown };
+  meta?: { has_more?: boolean; has_next?: boolean; next_page?: unknown; next?: unknown; total_pages?: unknown };
+}
 
 const VERIFIED = '2026-12-01';
-const SOURCES = Object.freeze([
+const SOURCES: readonly string[] = Object.freeze([
   'Artificial Analysis Intelligence Index v5',
   'Coding Agent / CursorBench / SWE-bench',
   'Terminal-Bench 4.1',
@@ -42,12 +143,12 @@ const AA_API_URL = 'https://artificialanalysis.ai/api/v2/language/models/free';
 const FEED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const WEEKLY_FEED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-const EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
-const EFFORT_DELTA = Object.freeze({ none: -3, minimal: -2.5, low: -2, medium: 0, high: 1, xhigh: 2, max: 2.5, ultra: 2.5 });
-const SPEED_SCORE = Object.freeze({ fast: 92, medium: 66, slow: 38 });
+const EFFORTS: readonly EffortLevel[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+const EFFORT_DELTA: Readonly<Record<string, number>> = Object.freeze({ none: -3, minimal: -2.5, low: -2, medium: 0, high: 1, xhigh: 2, max: 2.5, ultra: 2.5 });
+const SPEED_SCORE: Readonly<Record<SpeedTier, number>> = Object.freeze({ fast: 92, medium: 66, slow: 38 });
 
 // Normalized family rows: scores reflect standard high/default reasoning settings; effortDelta nudges variants.
-const BENCHMARKS = Object.freeze({
+const BENCHMARKS: Readonly<Record<string, BundledBenchmarkRow>> = Object.freeze({
   // Google / Antigravity
   'gemini-4-neon':   { intelligence: 61, coding: 94, terminal: 65.2, frontend: 1765, speed: 'fast',   summary: 'Frontier coding, agentic tool use & reasoning with fast efficiency (1M ctx)' },
   'gemini-4-carbon': { intelligence: 60, coding: 91, terminal: 63.5, frontend: 1769, speed: 'medium', summary: 'Frontier generalist & strong UI/long-context reasoning (1M ctx)' },
@@ -89,7 +190,7 @@ const BENCHMARKS = Object.freeze({
   'gpt-5.4':       { intelligence: 48, coding: 79, terminal: 52.0, frontend: 1670, speed: 'medium', summary: 'Older GPT-5 generation' },
 });
 
-const ALIASES = Object.freeze({
+const ALIASES: Readonly<Record<string, string>> = Object.freeze({
   'gemini-flash': 'gemini-3.8-flash',
   'gemini-pro': 'gemini-3.1-pro',
   'gemini-neon': 'gemini-4-neon',
@@ -104,8 +205,8 @@ const ALIASES = Object.freeze({
   'codex-auto-review': 'gpt-5.6-sol',
 });
 
-function extractEffort(entry) {
-  if (entry?.effort && EFFORTS.includes(String(entry.effort).toLowerCase())) {
+function extractEffort(entry: string | ModelLike | null | undefined): string {
+  if (entry && typeof entry === 'object' && entry.effort && (EFFORTS as readonly string[]).includes(String(entry.effort).toLowerCase())) {
     return String(entry.effort).toLowerCase();
   }
   const raw = typeof entry === 'string'
@@ -116,7 +217,7 @@ function extractEffort(entry) {
 }
 
 /** Normalizes any CLI model id, OpenRouter slug, BenchLeader config id, or display label into a canonical family key. */
-function normalizeBenchmarkId(modelOrEntry) {
+function normalizeBenchmarkId(modelOrEntry: string | ModelLike | null | undefined): string {
   const raw = typeof modelOrEntry === 'string'
     ? modelOrEntry
     : (modelOrEntry?.model || modelOrEntry?.id || modelOrEntry?.label || '');
@@ -135,35 +236,36 @@ function normalizeBenchmarkId(modelOrEntry) {
 }
 
 /** Extracts `{ family, effort }` from any benchmark publisher model string (e.g. `claude-fable-5-2@max`, `GPT-6.2 Astra · xhigh`). */
-function parseModelVariant(name, explicitEffort = '') {
+function parseModelVariant(name: unknown, explicitEffort = ''): { family: string; effort: string } {
   const effort = extractEffort({ effort: explicitEffort }) || extractEffort(String(name || ''));
   return { family: normalizeBenchmarkId(String(name || '')), effort };
 }
 
-const num = (v, min, max) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Math.max(min, Math.min(max, Number(v))) : null);
+const num = (v: unknown, min: number, max: number): number | null => (v != null && v !== '' && Number.isFinite(Number(v)) ? Math.max(min, Math.min(max, Number(v))) : null);
 
-function sanitizeRow(row) {
+function sanitizeRow(row: unknown): BenchmarkRow | null {
   if (!row || typeof row !== 'object') return null;
-  const intelligence = num(row.intelligence, 0, 100);
-  const coding = num(row.coding, 0, 100);
-  const terminal = num(row.terminal, 0, 100);
-  const frontend = num(row.frontend, 800, 2600);
-  const pricePerMtok = num(row.pricePerMtok, 0, 1000);
-  const speed = ['fast', 'medium', 'slow'].includes(row.speed) ? row.speed : null;
+  const r = row as Record<string, unknown>;
+  const intelligence = num(r.intelligence, 0, 100);
+  const coding = num(r.coding, 0, 100);
+  const terminal = num(r.terminal, 0, 100);
+  const frontend = num(r.frontend, 800, 2600);
+  const pricePerMtok = num(r.pricePerMtok, 0, 1000);
+  const speed: SpeedTier | null = typeof r.speed === 'string' && ['fast', 'medium', 'slow'].includes(r.speed) ? (r.speed as SpeedTier) : null;
   if (intelligence == null && coding == null && terminal == null && frontend == null && pricePerMtok == null && !speed) return null;
-  const out = {};
+  const out: BenchmarkRow = {};
   if (intelligence != null) out.intelligence = intelligence;
   if (coding != null) out.coding = coding;
   if (terminal != null) out.terminal = terminal;
   if (frontend != null) out.frontend = frontend;
   if (pricePerMtok != null) out.pricePerMtok = pricePerMtok;
   if (speed) out.speed = speed;
-  if (typeof row.summary === 'string' && row.summary) out.summary = row.summary.slice(0, 140);
+  if (typeof r.summary === 'string' && r.summary) out.summary = r.summary.slice(0, 140);
   return out;
 }
 
 // Live metric registry. `s` (0..100) is relative to the fetched population: 0 = median, 100 = leader.
-const METRICS = Object.freeze({
+const METRICS: Readonly<Record<string, MetricDefinition>> = Object.freeze({
   intelligence:     { label: 'AA-Intelligence', unit: '', source: 'Artificial Analysis Intelligence Index' },
   coding:           { label: 'Coding', unit: '', source: 'Artificial Analysis Coding Index / CursorBench / SWE-bench' },
   terminal:         { label: 'Terminal-Bench', unit: '%', source: 'Terminal-Bench' },
@@ -223,7 +325,7 @@ const METRICS = Object.freeze({
 });
 
 // A live axis nobody has data for falls back to the closest bundled axis.
-const FALLBACK = Object.freeze({
+const FALLBACK: Readonly<Record<string, string>> = Object.freeze({
   webdev: 'frontend', cursorbench: 'coding', arena_coding: 'coding', agentic: 'terminal',
   arena_overall: 'intelligence', hard_prompts: 'intelligence', expert: 'intelligence',
   bl_index: 'intelligence', bl_reasoning: 'intelligence', bl_coding: 'coding', bl_agentic: 'terminal',
@@ -233,7 +335,7 @@ const FALLBACK = Object.freeze({
 });
 
 // Task focus -> benchmark weights. Missing axes are skipped and the remaining weights renormalized.
-const FOCUS = Object.freeze({
+const FOCUS: Readonly<Record<string, FocusDefinition>> = Object.freeze({
   visual:   { label: 'Visual design and UI', weights: { webdev: 0.35, design_ui: 0.15, coding: 0.15, arena_coding: 0.05, intelligence: 0.10, vision: 0.10, speed: 0.10 } },
   backend:  { label: 'Backend and debugging', weights: { terminal: 0.25, frontierswe: 0.15, coding: 0.20, cursorbench: 0.10, bl_coding: 0.10, bl_agentic: 0.05, arena_coding: 0.05, intelligence: 0.05, speed: 0.05 } },
   build:    { label: 'New builds and features', weights: { coding: 0.20, frontierswe: 0.15, frontiercode: 0.10, cursorbench: 0.10, intelligence: 0.15, bl_agentic: 0.10, arc_agi_2: 0.05, terminal: 0.05, webdev: 0.10 } },
@@ -255,14 +357,14 @@ const FOCUS = Object.freeze({
   data:     { label: 'Data analysis', weights: { dataviz: 0.20, coding: 0.20, intelligence: 0.20, arena_math: 0.15, math: 0.10, cursorbench: 0.05, speed: 0.10 } },
   general:  { label: 'General', weights: { bl_index: 0.25, arena_overall: 0.25, intelligence: 0.15, coding: 0.10, instructions: 0.05, speed: 0.20 } },
 });
-const CATEGORY_WEIGHTS = Object.freeze(Object.fromEntries(Object.entries(FOCUS).map(([id, f]) => [id, f.weights])));
+const CATEGORY_WEIGHTS: Readonly<Record<string, Readonly<Record<string, number>>>> = Object.freeze(Object.fromEntries(Object.entries(FOCUS).map(([id, f]) => [id, f.weights])));
 
 // Router task-profile purpose -> focus. Custom profiles whose id is a focus id map to it directly.
-const PURPOSE_FOCUS = Object.freeze({ visual: 'visual', backend: 'backend', build: 'build', information: 'research', unspecified: 'general' });
+const PURPOSE_FOCUS: Readonly<Record<string, string>> = Object.freeze({ visual: 'visual', backend: 'backend', build: 'build', information: 'research', unspecified: 'general' });
 
 // `word*` matches a prefix. Domain focuses beat task profiles; secondary focuses only refine an unspecified purpose.
-const kw = (words) => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.map((w) => w.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*$/, '[\\p{L}\\p{N}]*')).join('|')})(?![\\p{L}\\p{N}])`, 'iu');
-const DOMAIN_FOCUS = Object.freeze([
+const kw = (words: string[]): RegExp => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.map((w) => w.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*$/, '[\\p{L}\\p{N}]*')).join('|')})(?![\\p{L}\\p{N}])`, 'iu');
+const DOMAIN_FOCUS: ReadonlyArray<readonly [string, RegExp]> = Object.freeze([
   ['security', kw(['security', 'vulnerab*', 'exploit*', 'cve', 'xss', 'csrf', 'sql injection', 'pentest*', 'malware', 'threat model', 'sicherheitslücke*', 'schwachstelle*'])],
   ['cad', kw(['cad', 'build123d', 'cadquery', 'openscad', 'freecad', 'solidworks', 'parametric', '3mf', 'stl', 'step file', 'extrude*', 'fillet*', 'chamfer*', '3d print*', 'cnc', 'konstruktion*'])],
   ['pcb', kw(['pcb', 'kicad', 'gerber*', 'schematic*', 'spice', 'circuit*', 'atopile', 'drc', 'erc', 'mosfet*', 'microcontroller', 'stm32', 'esp32', 'buck converter', 'schaltplan', 'platine*'])],
@@ -275,7 +377,7 @@ const DOMAIN_FOCUS = Object.freeze([
   ['language', kw(['translate', 'translation*', 'übersetz*', 'grammar', 'grammatik', 'proofread*', 'rechtschreib*'])],
   ['data', kw(['spreadsheet*', 'csv', 'excel', 'pandas', 'dataframe*', 'data analysis', 'datenanalyse', 'pivot table', 'dataviz', 'chart*'])],
 ]);
-const SECONDARY_FOCUS = Object.freeze([
+const SECONDARY_FOCUS: ReadonlyArray<readonly [string, RegExp]> = Object.freeze([
   ['devops', kw(['deploy*', 'docker*', 'kubernetes', 'github actions', 'ci pipeline', 'wrangler', 'nginx', 'shell script', 'bash script', 'install*', 'setup', 'set up'])],
   ['writing', kw(['draft', 'email', 'e-mail', 'blog', 'article', 'readme', 'documentation', 'summarize', 'summary', 'meeting notes', 'minutes', 'protokoll', 'cover letter', 'anschreiben', 'essay', 'newsletter', 'zusammenfass*'])],
   ['study', kw(['study', 'exam', 'lecture', 'flashcard*', 'anki', 'homework', 'physics', 'chemistry', 'biology', 'lernen', 'prüfung', 'klausur', 'vorlesung'])],
@@ -284,7 +386,7 @@ const SECONDARY_FOCUS = Object.freeze([
 ]);
 
 /** Picks the benchmark focus for a request: specific domains first, then the task profile, then softer cues. */
-function benchmarkFocus(prompt, purpose = 'unspecified') {
+function benchmarkFocus(prompt: unknown, purpose = 'unspecified'): string {
   const text = String(prompt || '');
   const domain = DOMAIN_FOCUS.find(([, re]) => re.test(text));
   if (domain) return domain[0];
@@ -293,35 +395,36 @@ function benchmarkFocus(prompt, purpose = 'unspecified') {
   return SECONDARY_FOCUS.find(([, re]) => re.test(text))?.[0] || 'general';
 }
 
-const focusOf = (focus, purpose) => (FOCUS[focus] ? focus : FOCUS[purpose] ? purpose : PURPOSE_FOCUS[purpose] || 'general');
+const focusOf = (focus?: string | null, purpose?: string): string => (focus && FOCUS[focus] ? focus : purpose && FOCUS[purpose] ? purpose : (purpose ? PURPOSE_FOCUS[purpose] : undefined) || 'general');
 
-function focusWeights(focus, { screenshot = false, difficulty = 0.5 } = {}) {
-  const weights = { ...(FOCUS[focus] || FOCUS.general).weights };
+function focusWeights(focus: string, { screenshot = false, difficulty = 0.5 }: { screenshot?: boolean; difficulty?: number } = {}): Record<string, number> {
+  const weights: Record<string, number> = { ...(FOCUS[focus] || FOCUS.general).weights };
   if (screenshot) { weights.screenshot_to_ui = (weights.screenshot_to_ui || 0) + 0.15; weights.vision = (weights.vision || 0) + 0.10; }
   // Trivial requests prefer fast models.
   if (difficulty <= 0.3 && focus !== 'research') weights.speed = (weights.speed || 0) + 0.25;
   return weights;
 }
 
-function sanitizeMetrics(metrics) {
+function sanitizeMetrics(metrics: unknown): Record<string, MetricScore> | null {
   if (!metrics || typeof metrics !== 'object') return null;
-  const out = {};
-  for (const [key, raw] of Object.entries(metrics)) {
+  const out: Record<string, MetricScore> = {};
+  for (const [key, raw] of Object.entries(metrics as Record<string, unknown>)) {
     if (!METRICS[key]) continue;
-    const v = num(typeof raw === 'object' ? raw?.v : raw, -1e6, 1e6);
-    const s = num(typeof raw === 'object' ? raw?.s ?? raw?.v : raw, 0, 100);
+    const obj = raw && typeof raw === 'object' ? (raw as { v?: unknown; s?: unknown }) : null;
+    const v = num(obj ? obj.v : raw, -1e6, 1e6);
+    const s = num(obj ? obj.s ?? obj.v : raw, 0, 100);
     if (v != null && s != null) out[key] = { v, s };
   }
   return Object.keys(out).length ? out : null;
 }
 
-function sanitizeEfforts(efforts) {
+function sanitizeEfforts(efforts: unknown): Record<string, Record<string, MetricScore>> | null {
   if (!efforts || typeof efforts !== 'object') return null;
-  const out = {};
-  for (const [effort, raw] of Object.entries(efforts)) {
+  const out: Record<string, Record<string, MetricScore>> = {};
+  for (const [effort, raw] of Object.entries(efforts as Record<string, unknown>)) {
     const key = String(effort).toLowerCase();
-    if (!EFFORTS.includes(key)) continue;
-    const clean = sanitizeMetrics(raw?.metrics || raw);
+    if (!(EFFORTS as readonly string[]).includes(key)) continue;
+    const clean = sanitizeMetrics((raw as { metrics?: unknown } | null | undefined)?.metrics || raw);
     if (clean) out[key] = clean;
   }
   return Object.keys(out).length ? out : null;
@@ -331,17 +434,17 @@ function sanitizeEfforts(efforts) {
  * Looks up third-party benchmark metrics for a discovered model entry.
  * Returns null for unknown/synthetic ids so unit tests and custom unknown models keep clean fallback behavior.
  */
-function benchmarkFor(modelOrEntry, overrides = null) {
+function benchmarkFor(modelOrEntry: string | ModelLike | null | undefined, overrides: Record<string, BenchmarkRow> | null = null): ResolvedBenchmark | null {
   const rawId = typeof modelOrEntry === 'string' ? modelOrEntry : (modelOrEntry?.id || '');
   const norm = normalizeBenchmarkId(modelOrEntry);
   const labelNorm = typeof modelOrEntry === 'object' && modelOrEntry?.label ? normalizeBenchmarkId(modelOrEntry.label) : '';
   const candidates = [rawId, norm, labelNorm].filter(Boolean);
 
-  let base = null;
+  let base: BenchmarkRow | null = null;
   let source = 'bundled';
   let matchedKey = norm;
-  let metrics = null;
-  let efforts = null;
+  let metrics: Record<string, MetricScore> | null = null;
+  let efforts: Record<string, Record<string, MetricScore>> | null = null;
   for (const key of candidates) {
     if (BENCHMARKS[key]) { base = { ...BENCHMARKS[key] }; matchedKey = key; break; }
   }
@@ -368,9 +471,9 @@ function benchmarkFor(modelOrEntry, overrides = null) {
 
   const effort = extractEffort(modelOrEntry);
   // Exact reasoning-effort scores override the family-best metric when published for this effort tier.
-  const mergedMetrics = { ...(metrics || {}), ...(effort && efforts?.[effort] ? efforts[effort] : {}) };
+  const mergedMetrics: Record<string, MetricScore> = { ...(metrics || {}), ...(effort && efforts?.[effort] ? efforts[effort] : {}) };
   const delta = effort ? (EFFORT_DELTA[effort] ?? 0) : 0;
-  const nudge = (val, scale = 1, max = 100) => (val == null ? null : Number(Math.max(0, Math.min(max, val + delta * scale)).toFixed(1)));
+  const nudge = (val: number | undefined, scale = 1, max = 100): number | null => (val == null ? null : Number(Math.max(0, Math.min(max, val + delta * scale)).toFixed(1)));
   return {
     key: matchedKey,
     source,
@@ -387,32 +490,39 @@ function benchmarkFor(modelOrEntry, overrides = null) {
 }
 
 // Normalize the bundled scales onto 0..100 for category weighting.
-const LEGACY_NORM = Object.freeze({
-  intelligence: (v) => Math.max(0, Math.min(100, ((v - 30) / 40) * 100)),
-  coding: (v) => Math.max(0, Math.min(100, v)),
-  terminal: (v) => Math.max(0, Math.min(100, ((v - 30) / 42) * 100)),
-  frontend: (v) => Math.max(0, Math.min(100, ((v - 1500) / 360) * 100)),
+const LEGACY_NORM: Readonly<Record<LegacyAxis, (v: number) => number>> = Object.freeze({
+  intelligence: (v: number) => Math.max(0, Math.min(100, ((v - 30) / 40) * 100)),
+  coding: (v: number) => Math.max(0, Math.min(100, v)),
+  terminal: (v: number) => Math.max(0, Math.min(100, ((v - 30) / 42) * 100)),
+  frontend: (v: number) => Math.max(0, Math.min(100, ((v - 1500) / 360) * 100)),
 });
 
+function isLegacyAxis(axis: string): axis is LegacyAxis {
+  return axis === 'intelligence' || axis === 'coding' || axis === 'terminal' || axis === 'frontend';
+}
+
 /** `{ value, score }` for one axis, without fallback. */
-function axisValue(b, axis) {
+function axisValue(b: ResolvedBenchmark | null | undefined, axis: string): { value: number | SpeedTier; score: number } | null {
   if (!b) return null;
   if (axis === 'speed') return b.speed ? { value: b.speed, score: SPEED_SCORE[b.speed] ?? SPEED_SCORE.medium } : null;
-  if (LEGACY_NORM[axis]) return b[axis] == null ? null : { value: b[axis], score: LEGACY_NORM[axis](b[axis]) };
+  if (isLegacyAxis(axis)) {
+    const val = b[axis];
+    return val == null ? null : { value: val, score: LEGACY_NORM[axis](val) };
+  }
   const m = b.metrics?.[axis];
   return m ? { value: m.v, score: m.s } : null;
 }
-const resolveAxis = (b, axis) => axisValue(b, axis) || (FALLBACK[axis] ? axisValue(b, FALLBACK[axis]) : null);
+const resolveAxis = (b: ResolvedBenchmark | null | undefined, axis: string): { value: number | SpeedTier; score: number } | null => axisValue(b, axis) || (FALLBACK[axis] ? axisValue(b, FALLBACK[axis]) : null);
 
-const formatValue = (axis, value) => {
-  if (axis === 'speed') return value;
+const formatValue = (axis: string, value: number | SpeedTier): string => {
+  if (axis === 'speed') return String(value);
   const unit = METRICS[axis]?.unit || '';
-  return `${unit === '%' ? Number(value).toFixed(1) : Math.round(value)}${unit}`;
+  return `${unit === '%' ? Number(value).toFixed(1) : Math.round(Number(value))}${unit}`;
 };
 
 /** Focus axes (heaviest first) that at least one model has data for; a fallback axis stands in when nobody has the live one. */
-function tableAxes(benches, weights, max) {
-  const axes = [];
+function tableAxes(benches: Array<ResolvedBenchmark | null>, weights: Record<string, number>, max: number): string[] {
+  const axes: string[] = [];
   for (const [axis] of Object.entries(weights).filter(([a, w]) => a !== 'speed' && w > 0).sort((x, y) => y[1] - x[1])) {
     const direct = benches.some((b) => axisValue(b, axis));
     const use = direct ? axis : FALLBACK[axis] && benches.some((b) => axisValue(b, FALLBACK[axis])) ? FALLBACK[axis] : null;
@@ -423,25 +533,36 @@ function tableAxes(benches, weights, max) {
 }
 
 /** All available benchmark axes that at least one model has data for (no local task pre-classification). */
-function allTableAxes(benches) {
+function allTableAxes(benches: Array<ResolvedBenchmark | null>): string[] {
   return Object.keys(METRICS).filter((axis) => benches.some((b) => axisValue(b, axis)));
 }
 
 const CORE_AXES = ['intelligence', 'coding', 'terminal', 'frontend'];
 
 /** Compact one-line benchmark summary for a single candidate's description sent to Clef/Groq. */
-function benchmarkBrief(model, { quotaPct = null, overrides = null, focus = 'general', screenshot = false } = {}) {
+function benchmarkBrief(
+  model: string | ModelLike,
+  { quotaPct = null, overrides = null, focus = 'general', screenshot = false }: {
+    quotaPct?: number | null;
+    overrides?: Record<string, BenchmarkRow> | null;
+    focus?: string | null;
+    screenshot?: boolean;
+  } = {},
+): string {
   const b = benchmarkFor(model, overrides);
-  const parts = [];
+  const parts: string[] = [];
   if (b) {
     const axes = focus == null
       ? CORE_AXES.filter((a) => axisValue(b, a))
       : tableAxes([b], focusWeights(focusOf(focus), { screenshot }), 4);
-    const scores = axes.map((a) => `${METRICS[a].label} ${formatValue(a, axisValue(b, a).value)}`);
+    const scores = axes.map((a) => {
+      const r = axisValue(b, a)!;
+      return `${METRICS[a].label} ${formatValue(a, r.value)}`;
+    });
     if (scores.length) parts.push(`Benchmarks: ${scores.join(', ')}`);
     if (b.speed) parts.push(`speed ${b.speed}`);
   }
-  if (Number.isFinite(quotaPct)) parts.push(`quota ${Math.round(quotaPct)}% left`);
+  if (typeof quotaPct === 'number' && Number.isFinite(quotaPct)) parts.push(`quota ${Math.round(quotaPct)}% left`);
   return parts.join('; ');
 }
 
@@ -449,7 +570,16 @@ function benchmarkBrief(model, { quotaPct = null, overrides = null, focus = 'gen
  * Objective, easy-to-read table handed to Clef / Groq: only eligible candidates plus real remaining quota.
  * When `focus` is null (Clef), includes every available benchmark column so Clef classifies the task itself.
  */
-function benchmarkTable(models, { quotaPctFor = () => null, overrides = null, focus = 'general', screenshot = false, maxColumns = 5 } = {}) {
+function benchmarkTable(
+  models: Array<ModelLike & { id: string }> | null | undefined,
+  { quotaPctFor = () => null, overrides = null, focus = 'general', screenshot = false, maxColumns = 5 }: {
+    quotaPctFor?: (model: ModelLike & { id: string }) => number | null;
+    overrides?: Record<string, BenchmarkRow> | null;
+    focus?: string | null;
+    screenshot?: boolean;
+    maxColumns?: number;
+  } = {},
+): BenchmarkTableResult | null {
   const list = models || [];
   const benches = list.map((m) => benchmarkFor(m, overrides));
   if (!benches.some(Boolean)) return null;
@@ -460,7 +590,7 @@ function benchmarkTable(models, { quotaPctFor = () => null, overrides = null, fo
     const b = benches[i];
     const q = quotaPctFor(m);
     const cells = axes.map((a) => { const r = axisValue(b, a); return r ? formatValue(a, r.value) : '-'; });
-    return [m.id, ...cells, b?.speed || '-', costLabel(m, overrides), Number.isFinite(q) ? `${Math.round(q)}%` : 'unknown'].join(' | ');
+    return [m.id, ...cells, b?.speed || '-', costLabel(m, overrides), typeof q === 'number' && Number.isFinite(q) ? `${Math.round(q)}%` : 'unknown'].join(' | ');
   });
   return {
     verified: VERIFIED,
@@ -472,12 +602,12 @@ function benchmarkTable(models, { quotaPctFor = () => null, overrides = null, fo
 }
 
 /** Relative price of a turn: live blended API price ($1.50/M = x1) when known, else light 1 / standard 3 / premium 5, nudged by reasoning effort. */
-const COST_TIERS = [[/opus|fable|astra|neon|carbon|-pro\b/, 5], [/haiku|flash|luna/, 1]];
-function modelCost(model, overrides = null) {
+const COST_TIERS: ReadonlyArray<readonly [RegExp, number]> = [[/opus|fable|astra|neon|carbon|-pro\b/, 5], [/haiku|flash|luna/, 1]];
+function modelCost(model: string | ModelLike, overrides: Record<string, BenchmarkRow> | null = null): number {
   const effort = extractEffort(model);
   const delta = EFFORT_DELTA[effort] ?? 0;
   const b = overrides ? benchmarkFor(model, overrides) : null;
-  if (b && Number.isFinite(b.pricePerMtok) && b.pricePerMtok > 0) {
+  if (b && b.pricePerMtok !== null && Number.isFinite(b.pricePerMtok) && b.pricePerMtok > 0) {
     const base = b.pricePerMtok / 1.5;
     return Math.max(0.2, Number((base * (1 + 0.08 * delta)).toFixed(1)));
   }
@@ -485,13 +615,23 @@ function modelCost(model, overrides = null) {
   const tier = COST_TIERS.find(([re]) => re.test(id))?.[1] ?? 3;
   return tier + 0.3 * delta;
 }
-const costLabel = (model, overrides = null) => `x${Number(modelCost(model, overrides).toFixed(1))}`;
+const costLabel = (model: string | ModelLike, overrides: Record<string, BenchmarkRow> | null = null): string => `x${Number(modelCost(model, overrides).toFixed(1))}`;
 
 /**
  * Objective 0..100 fit score for a model on a given task focus (or router purpose), difficulty (0..1), and remaining quota (%).
  * Returns null if the model has no benchmark data.
  */
-function categoryFitScore(model, { purpose = 'unspecified', focus = null, difficulty = 0.5, quotaPct = null, overrides = null, screenshot = false } = {}) {
+function categoryFitScore(
+  model: string | ModelLike,
+  { purpose = 'unspecified', focus = null, difficulty = 0.5, quotaPct = null, overrides = null, screenshot = false }: {
+    purpose?: string;
+    focus?: string | null;
+    difficulty?: number;
+    quotaPct?: number | null;
+    overrides?: Record<string, BenchmarkRow> | null;
+    screenshot?: boolean;
+  } = {},
+): number | null {
   const b = benchmarkFor(model, overrides);
   if (!b) return null;
   const id = focusOf(focus, purpose);
@@ -507,7 +647,7 @@ function categoryFitScore(model, { purpose = 'unspecified', focus = null, diffic
   let score = weighted / totalWeight;
 
   // Quota health modulation: keep high-capability models ahead when healthy, gently steer away as quota gets tight.
-  if (Number.isFinite(quotaPct)) {
+  if (typeof quotaPct === 'number' && Number.isFinite(quotaPct)) {
     if (quotaPct <= 0) score -= 100;
     else if (quotaPct < 15) score -= 18;
     else if (quotaPct < 30) score -= (30 - quotaPct) * 0.4;
@@ -519,27 +659,33 @@ function categoryFitScore(model, { purpose = 'unspecified', focus = null, diffic
  * Scores `[{ family, effort?, metric, value }]` against each metric's family-level population (0 = median, 100 = leader).
  * Keeps the best variant per family in `metrics` for fallback, and preserves per-effort measurements in `efforts[effort]`.
  */
-function scorePopulation(entries) {
-  const bestFamily = new Map();
-  const bestEffort = new Map();
+function scorePopulation(entries: PopulationEntry[]): Record<string, PopulationFamilyResult> {
+  const bestFamily = new Map<string, PopulationEntry>();
+  const bestEffort = new Map<string, PopulationEntry & { effort: string }>();
   for (const e of entries) {
     if (!e.family || !Number.isFinite(e.value) || /fallback/.test(e.family)) continue;
     const fKey = `${e.metric}\u0000${e.family}`;
-    if (!bestFamily.has(fKey) || bestFamily.get(fKey).value < e.value) bestFamily.set(fKey, e);
-    const effort = e.effort && EFFORTS.includes(String(e.effort).toLowerCase()) ? String(e.effort).toLowerCase() : '';
+    const existingFamily = bestFamily.get(fKey);
+    if (!existingFamily || existingFamily.value < e.value) bestFamily.set(fKey, e);
+    const effort = e.effort && (EFFORTS as readonly string[]).includes(String(e.effort).toLowerCase()) ? String(e.effort).toLowerCase() : '';
     if (effort) {
       const eKey = `${e.metric}\u0000${e.family}\u0000${effort}`;
-      if (!bestEffort.has(eKey) || bestEffort.get(eKey).value < e.value) bestEffort.set(eKey, { ...e, effort });
+      const existingEffort = bestEffort.get(eKey);
+      if (!existingEffort || existingEffort.value < e.value) bestEffort.set(eKey, { ...e, effort });
     }
   }
-  const byMetric = new Map();
+  const byMetric = new Map<string, PopulationEntry[]>();
   for (const e of bestFamily.values()) {
-    if (!byMetric.has(e.metric)) byMetric.set(e.metric, []);
-    byMetric.get(e.metric).push(e);
+    let bucket = byMetric.get(e.metric);
+    if (!bucket) {
+      bucket = [];
+      byMetric.set(e.metric, bucket);
+    }
+    bucket.push(e);
   }
-  const bounds = new Map();
-  const out = {};
-  const toScore = (value, { median, max }) => Math.round(max > median ? Math.max(0, Math.min(100, ((value - median) / (max - median)) * 100)) : 100);
+  const bounds = new Map<string, { median: number; max: number }>();
+  const out: Record<string, PopulationFamilyResult> = {};
+  const toScore = (value: number, { median, max }: { median: number; max: number }): number => Math.round(max > median ? Math.max(0, Math.min(100, ((value - median) / (max - median)) * 100)) : 100);
   for (const [metric, list] of byMetric) {
     const sorted = list.map((e) => e.value).sort((a, b) => a - b);
     const stat = { median: sorted[Math.floor((sorted.length - 1) / 2)], max: sorted[sorted.length - 1] };
@@ -554,13 +700,13 @@ function scorePopulation(entries) {
     if (!stat) continue;
     out[e.family] ||= { metrics: {} };
     out[e.family].efforts ||= {};
-    out[e.family].efforts[e.effort] ||= {};
-    out[e.family].efforts[e.effort][e.metric] = { v: Number(e.value.toFixed(3)), s: toScore(e.value, stat) };
+    out[e.family].efforts![e.effort] ||= {};
+    out[e.family].efforts![e.effort][e.metric] = { v: Number(e.value.toFixed(3)), s: toScore(e.value, stat) };
   }
   return out;
 }
 
-const AA_METRICS = Object.freeze({
+const AA_METRICS: Readonly<Record<string, string>> = Object.freeze({
   agentic: 'artificial_analysis_agentic_index',
   legal: 'artificial_analysis_legal_index',
   medical: 'artificial_analysis_healthcare_and_medical_index',
@@ -573,13 +719,13 @@ const AA_METRICS = Object.freeze({
   long_context: 'aa_lcr',
   multilingual: 'artificial_analysis_multilingual_index',
 });
-const pct = (v) => (v != null && Number(v) <= 1 ? Number(v) * 100 : v);
+const pct = (v: unknown): unknown => (v != null && Number(v) <= 1 ? Number(v) * 100 : v);
 
 /** Parses Artificial Analysis Data API v2 responses (`{ data: [...] }`) into Clanker's override map. */
-function parseArtificialAnalysisResponse(payload) {
-  const list = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload) ? payload : [];
-  const rows = {};
-  const entries = [];
+function parseArtificialAnalysisResponse(payload: AAPayloadLike | AAItemLike[] | null | undefined): Record<string, BenchmarkRow> {
+  const list: AAItemLike[] = Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : [];
+  const rows: Record<string, BenchmarkRow> = {};
+  const entries: PopulationEntry[] = [];
   for (const item of list) {
     const { family: slug, effort } = parseModelVariant(item?.slug || item?.name || '', item?.reasoning_effort || '');
     if (!slug) continue;
@@ -588,9 +734,9 @@ function parseArtificialAnalysisResponse(payload) {
     const coding = evals.artificial_analysis_coding_index ?? evals.coding_index;
     const terminal = evals.terminalbench_hard ?? evals.terminal_bench_hard ?? evals.terminal_bench;
     const tps = Number(item?.performance_v3?.mean_output_tokens_per_second ?? item?.performance?.median_output_tokens_per_second ?? item?.median_output_tokens_per_second);
-    const speed = Number.isFinite(tps) && tps > 0 ? (tps >= 85 ? 'fast' : tps >= 40 ? 'medium' : 'slow') : undefined;
+    const speed: SpeedTier | undefined = Number.isFinite(tps) && tps > 0 ? (tps >= 85 ? 'fast' : tps >= 40 ? 'medium' : 'slow') : undefined;
     const pricePerMtok = num(item?.pricing?.price_1m_blended_3_to_1 ?? item?.price_1m_blended_3_to_1, 0, 1000);
-    const existing = BENCHMARKS[slug] || {};
+    const existing: Partial<BundledBenchmarkRow> = BENCHMARKS[slug] || {};
     const row = sanitizeRow({
       intelligence: intelligence ?? existing.intelligence,
       coding: coding != null ? pct(coding) : existing.coding,
@@ -614,19 +760,19 @@ function parseArtificialAnalysisResponse(payload) {
   return rows;
 }
 
-async function fetchArtificialAnalysis(apiKey, fetchImpl = globalThis.fetch) {
+async function fetchArtificialAnalysis(apiKey: string, fetchImpl: typeof fetch = globalThis.fetch): Promise<Record<string, BenchmarkRow> | null> {
   if (!apiKey || typeof fetchImpl !== 'function') return null;
-  const data = [];
+  const data: AAItemLike[] = [];
   for (let page = 1; page <= 5; page++) {
     const response = await fetchImpl(page === 1 ? AA_API_URL : `${AA_API_URL}?page=${page}`, {
       headers: { 'x-api-key': apiKey, Accept: 'application/json' },
       signal: AbortSignal.timeout(15000),
     });
     if (!response.ok) throw new Error(`Artificial Analysis API HTTP ${response.status}`);
-    const payload = await response.json();
-    const items = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload) ? payload : [];
+    const payload = (await response.json()) as AAPayloadLike | AAItemLike[];
+    const items = Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : [];
     data.push(...items);
-    const p = payload?.pagination || payload?.meta || {};
+    const p = (!Array.isArray(payload) && (payload?.pagination || payload?.meta)) || {};
     const more = p.has_more === true || p.has_next === true || Boolean(p.next_page || p.next) || Number(p.total_pages) > page;
     if (!more || !items.length) break;
   }
@@ -634,17 +780,18 @@ async function fetchArtificialAnalysis(apiKey, fetchImpl = globalThis.fetch) {
 }
 
 /** Reads an optional user/AI-edited JSON override file (`<session>/routing-benchmarks.json`). */
-function loadOverrideFile(file) {
+function loadOverrideFile(file: string | null | undefined): Record<string, BenchmarkRow> {
   if (!file) return {};
   try {
-    const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { models?: Record<string, unknown> } & Record<string, unknown>;
     const entries = raw?.models && typeof raw.models === 'object' ? raw.models : raw;
     if (!entries || typeof entries !== 'object' || Array.isArray(entries)) return {};
-    const out = {};
+    const out: Record<string, BenchmarkRow> = {};
     for (const [id, row] of Object.entries(entries)) {
+      const r = row as { metrics?: unknown; efforts?: unknown } | null | undefined;
       const clean = sanitizeRow(row);
-      const metrics = sanitizeMetrics(row?.metrics);
-      const efforts = sanitizeEfforts(row?.efforts);
+      const metrics = sanitizeMetrics(r?.metrics);
+      const efforts = sanitizeEfforts(r?.efforts);
       if (clean || metrics || efforts) {
         out[normalizeBenchmarkId(id) || id] = {
           ...(clean || {}),
