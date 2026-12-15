@@ -297,3 +297,64 @@ test('prepareSpec: the secure box keeps only a valid public key, drops actions a
   assert.equal(grouped.normalized.items.length, 1);
   assert.equal(grouped.skipped, 1);
 });
+
+test('map-tiles: validates coordinates, builds keyless Esri/OSM URLs, caches to memory & disk, and rejects invalid images', async () => {
+  const { normalizeTileRequest, tileUrls, fetchMapTile, clearMapTileCache } = require('../lib/map-tiles.ts');
+  clearMapTileCache();
+
+  assert.deepEqual(normalizeTileRequest({ theme: 'dark', z: 4, x: 8, y: 5 }), { theme: 'dark', z: 4, x: 8, y: 5 });
+  assert.equal(normalizeTileRequest({ theme: 'evil', z: 4, x: 8, y: 5 }), null);
+  assert.equal(normalizeTileRequest({ theme: 'dark', z: 2, x: 4, y: 1 }), null); // out of range for z=2
+  assert.equal(normalizeTileRequest({ theme: 'light', z: -1, x: 0, y: 0 }), null);
+  assert.equal(normalizeTileRequest({ theme: 'light', z: 1.5, x: 0, y: 0 }), null);
+
+  const urls = tileUrls(4, 8, 5);
+  assert.equal(urls[0], 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/4/5/8');
+  assert.equal(urls[1], 'https://tile.openstreetmap.org/4/8/5.png');
+
+  const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-map-tiles-'));
+  let calls = 0;
+  const mockFetch = async () => {
+    calls += 1;
+    return {
+      ok: true,
+      headers: { get: () => 'image/png' },
+      arrayBuffer: async () => fakePng.buffer.slice(fakePng.byteOffset, fakePng.byteOffset + fakePng.byteLength),
+    };
+  };
+
+  try {
+    const first = await fetchMapTile({ theme: 'dark', z: 4, x: 8, y: 5 }, { cacheDir, fetchImpl: mockFetch });
+    assert.equal(first.ok, true);
+    assert.ok(first.dataUrl.startsWith('data:image/png;base64,'));
+    assert.equal(calls, 1);
+
+    // Memory cache hit
+    const second = await fetchMapTile({ theme: 'dark', z: 4, x: 8, y: 5 }, { cacheDir, fetchImpl: mockFetch });
+    assert.equal(second.ok, true);
+    assert.equal(second.dataUrl, first.dataUrl);
+    assert.equal(calls, 1);
+
+    // Disk cache hit after memory clear
+    clearMapTileCache();
+    await new Promise((r) => setTimeout(r, 40));
+    const third = await fetchMapTile({ theme: 'dark', z: 4, x: 8, y: 5 }, { cacheDir, fetchImpl: mockFetch });
+    assert.equal(third.ok, true);
+    assert.equal(third.dataUrl, first.dataUrl);
+    assert.equal(calls, 1);
+
+    // Rejects non-PNG payload cleanly
+    const badBuf = Buffer.from('not-a-png');
+    const badFetch = async () => ({
+      ok: true,
+      headers: { get: () => 'image/png' },
+      arrayBuffer: async () => badBuf.buffer.slice(badBuf.byteOffset, badBuf.byteOffset + badBuf.byteLength),
+    });
+    const bad = await fetchMapTile({ theme: 'light', z: 3, x: 1, y: 1 }, { cacheDir, fetchImpl: badFetch });
+    assert.equal(bad.ok, false);
+  } finally {
+    clearMapTileCache();
+    fs.rmSync(cacheDir, { recursive: true, force: true });
+  }
+});

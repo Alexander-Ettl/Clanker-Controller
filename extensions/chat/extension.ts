@@ -233,6 +233,7 @@ const resolveSessionDir = lazyFn(getSessionDirMod, 'resolveSessionDir');
 const openSecureTransfer = (...args) => require('./lib/secure-transfer-panel.js').openSecureTransfer(...args);
 const secureRecipientsStore = lazyProxy(() => require('./lib/secure-recipients.js'));
 const secureTransferHost = lazyProxy(() => require('./lib/secure-transfer-host.js'));
+const mapTiles = lazyProxy(() => require('./lib/map-tiles.ts'));
 const openSecretDrop = (...args) => require('./lib/secret-drop-panel.js').openSecretDrop(...args);
 const secretDropHost = lazyProxy(() => require('./lib/secret-drop-host.ts'));
 const getChatRecoveryMod = lazyMod(() => require('./lib/chat-recovery.js'));
@@ -5919,6 +5920,18 @@ class ChatWindowHost {
       case 'createChatFolder': await this.deps.chatWindowManager.createChatFolder(message.name, message.chatIds); break;
       case 'setFolderChats': await this.deps.chatWindowManager.setFolderChats(message.id, message.chatIds); break;
       case 'pickAttachments': await this.pickAttachments(message); break;
+      case 'mapTileRequest': {
+        const id = String(message.id || '').slice(0, 64);
+        if (!id) break;
+        const result = await mapTiles.fetchMapTile(
+          { theme: message.theme, z: message.z, x: message.x, y: message.y },
+          { cacheDir: this.deps.sessionDir },
+        );
+        try {
+          await this.panel.webview.postMessage({ type: 'mapTileResult', id, ok: result.ok === true, dataUrl: result.dataUrl || '' });
+        } catch { /* webview disposed */ }
+        break;
+      }
       case 'secureTransferSave': {
         // The inline box: encrypt to the given public key (or saved recipient name) and save under ~/Clanker Secure Transfer. The text is never logged or kept.
         const reply = (result) => this.panel.webview.postMessage({ type: 'secureTransferResult', id: String(message.id || '').slice(0, 64), ...result });

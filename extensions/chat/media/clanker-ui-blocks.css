@@ -741,63 +741,311 @@ body.vscode-light .cui-range::-webkit-slider-thumb {
   color: var(--accent, #2563eb);
 }
 
-/* ---------- Offline Cartographic Map ---------- */
-.cui-map-bg {
-  fill: var(--cui-map-surface);
-  stroke: var(--cui-hairline-soft);
-  stroke-width: 1;
+/* ---------- Interactive Slippy Tile Map (CARTO Dark/Light + Offline Fallback) ---------- */
+.cui-map-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
 }
-.cui-map-grid {
-  stroke: rgb(var(--ink, 128 128 128) / 0.045);
-  stroke-width: 1;
+.cui-map-stage {
+  position: relative;
+  width: 100%;
+  height: clamp(248px, 46vw, 350px);
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid var(--cui-hairline);
+  background: #0f1720;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.06);
 }
-.cui-map-cross {
-  stroke: rgb(var(--ink, 128 128 128) / 0.18);
-  stroke-width: 1;
-  fill: none;
+body.vscode-light .cui-map-stage {
+  background: #e8eef3;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.6);
+}
+.cui-map-stage.is-dragging {
+  cursor: grabbing;
+}
+.cui-map-stage:focus-visible {
+  outline: 2px solid var(--accent, #2563eb);
+  outline-offset: 2px;
+}
+.cui-map-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  pointer-events: none;
+}
+/* Precision dark cartographic palette: deep midnight-slate land, cool navy water, luminous city/street labels */
+body:not(.vscode-light) .cui-map-stage.has-tiles .cui-map-canvas {
+  filter: invert(0.92) hue-rotate(180deg) saturate(0.45) brightness(0.88) contrast(1.08);
+}
+.cui-map-overlay {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
 }
 .cui-map-route-glow {
-  stroke: var(--accent, #2563eb);
-  stroke-width: 6;
+  stroke: var(--accent, #38bdf8);
+  stroke-width: 7;
   stroke-linecap: round;
   stroke-linejoin: round;
-  opacity: 0.14;
+  opacity: 0.24;
 }
 .cui-map-route {
-  stroke: var(--accent, #2563eb);
-  stroke-width: 2;
+  stroke: var(--accent, #38bdf8);
+  stroke-width: 2.4;
   stroke-linecap: round;
   stroke-linejoin: round;
+  stroke-dasharray: 0;
 }
-.cui-map-pin {
+body.vscode-light .cui-map-route {
+  stroke: #2563eb;
+}
+body.vscode-light .cui-map-route-glow {
+  stroke: #2563eb;
+  opacity: 0.18;
+}
+.cui-map-pins {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+.cui-map-pin-btn {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 2;
+  pointer-events: auto;
+  appearance: none;
+  border: 0;
+  padding: 0;
+  margin: -26px 0 0 -13px;
+  width: 26px;
+  height: 30px;
+  background: transparent;
   cursor: pointer;
+  display: grid;
+  place-items: center;
+  overflow: visible;
+  will-change: transform;
 }
-.cui-map-pin:focus {
+.cui-map-pin-btn.is-offscreen {
+  opacity: 0;
+  pointer-events: none;
+}
+.cui-map-pin-btn:hover,
+.cui-map-pin-btn:focus-visible {
+  z-index: 5;
   outline: none;
 }
-.cui-map-pin-halo {
-  opacity: 0.18;
-  transition: opacity 0.14s ease;
+.cui-map-pin-btn.is-active {
+  z-index: 4;
 }
-.cui-map-pin:is(:hover, :focus) .cui-map-pin-halo {
-  opacity: 0.34;
+.cui-map-pin-svg {
+  width: 26px;
+  height: 30px;
+  flex-shrink: 0;
+  overflow: visible;
+  filter: drop-shadow(0 2px 5px rgb(0 0 0 / 0.45));
+  transform-origin: 50% 88%;
+  transition: transform 0.16s cubic-bezier(0.34, 1.56, 0.64, 1);
 }
-.cui-map-pin-dot {
-  stroke: var(--cui-map-surface);
-  stroke-width: 2;
+.cui-map-pin-btn:hover .cui-map-pin-svg,
+.cui-map-pin-btn.is-active .cui-map-pin-svg {
+  transform: scale(1.12);
 }
-.cui-map-pin-label {
-  fill: var(--text-primary);
-  font: 540 11px/1 var(--font-text);
-  paint-order: stroke;
-  stroke: var(--cui-map-surface);
-  stroke-width: 4px;
-  stroke-linejoin: round;
+.cui-map-pin-shadow {
+  fill: rgb(0 0 0 / 0.34);
 }
-.cui-map-scale-bar {
-  stroke: var(--text-tertiary, var(--text-secondary));
-  stroke-width: 1.15;
+.cui-map-pin-body {
+  stroke: rgb(255 255 255 / 0.85);
+  stroke-width: 1.25;
 }
+.cui-map-pin-core {
+  fill: rgb(15 20 28 / 0.72);
+}
+body.vscode-light .cui-map-pin-core {
+  fill: #ffffff;
+}
+.cui-map-pin-pill {
+  position: absolute;
+  top: 28px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 2.5px 8px;
+  border-radius: 999px;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: rgb(16 21 29 / 0.86);
+  -webkit-backdrop-filter: blur(10px) saturate(150%);
+  backdrop-filter: blur(10px) saturate(150%);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.36);
+  color: #f4f6fa;
+  font: 540 11px/1.25 var(--font-text);
+  white-space: nowrap;
+  max-width: 168px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.14s ease;
+}
+body.vscode-light .cui-map-pin-pill {
+  border-color: rgb(18 24 36 / 0.12);
+  background: rgb(255 255 255 / 0.92);
+  box-shadow: 0 2px 8px rgb(15 23 42 / 0.14);
+  color: #14181f;
+}
+.cui-map-pin-btn.is-active .cui-map-pin-pill,
+.cui-map-pin-btn:hover .cui-map-pin-pill {
+  border-color: color-mix(in srgb, var(--pin-color, var(--accent, #ef4444)) 65%, rgb(255 255 255 / 0.4));
+}
+.cui-map-pin-btn:focus-visible .cui-map-pin-pill {
+  outline: 2px solid var(--accent, #2563eb);
+  outline-offset: 1px;
+}
+
+/* Floating Liquid Glass corner controls (bottom-right) */
+.cui-map-hud {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 6;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.cui-map-zoom-stack {
+  display: flex;
+  flex-direction: column;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: rgb(18 23 31 / 0.8);
+  -webkit-backdrop-filter: blur(14px) saturate(170%);
+  backdrop-filter: blur(14px) saturate(170%);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.34), inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+body.vscode-light .cui-map-zoom-stack {
+  border-color: rgb(18 24 36 / 0.12);
+  background: rgb(255 255 255 / 0.86);
+  box-shadow: 0 4px 14px rgb(15 23 42 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.9);
+}
+.cui-map-zoom-stack .cui-map-hud-btn + .cui-map-hud-btn {
+  border-top: 1px solid rgb(255 255 255 / 0.1);
+}
+body.vscode-light .cui-map-zoom-stack .cui-map-hud-btn + .cui-map-hud-btn {
+  border-top-color: rgb(18 24 36 / 0.08);
+}
+.cui-map-hud-btn {
+  appearance: none;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #eef2f7;
+  display: inline-grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+body.vscode-light .cui-map-hud-btn {
+  color: #1b2230;
+}
+.cui-map-fit-btn {
+  border-radius: 50%;
+  border: 1px solid rgb(255 255 255 / 0.14);
+  background: rgb(18 23 31 / 0.8);
+  -webkit-backdrop-filter: blur(14px) saturate(170%);
+  backdrop-filter: blur(14px) saturate(170%);
+  box-shadow: 0 4px 14px rgb(0 0 0 / 0.34), inset 0 1px 0 rgb(255 255 255 / 0.08);
+}
+body.vscode-light .cui-map-fit-btn {
+  border-color: rgb(18 24 36 / 0.12);
+  background: rgb(255 255 255 / 0.86);
+  box-shadow: 0 4px 14px rgb(15 23 42 / 0.12), inset 0 1px 0 rgb(255 255 255 / 0.9);
+}
+.cui-map-hud-btn svg {
+  width: 14px;
+  height: 14px;
+}
+.cui-map-hud-btn:hover:not(:disabled) {
+  background: rgb(255 255 255 / 0.14);
+}
+body.vscode-light .cui-map-hud-btn:hover:not(:disabled) {
+  background: rgb(18 24 36 / 0.08);
+}
+.cui-map-hud-btn:disabled {
+  opacity: 0.38;
+  cursor: default;
+}
+.cui-map-hud-btn:focus-visible {
+  outline: 2px solid var(--accent, #2563eb);
+  outline-offset: -2px;
+}
+
+/* Dynamic scale bar + attribution (bottom-left) */
+.cui-map-scale {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 5;
+  pointer-events: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: rgb(15 21 29 / 0.72);
+  border: 1px solid rgb(255 255 255 / 0.1);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  color: rgb(235 240 248 / 0.86);
+  font: 500 10px/1 var(--font-text);
+  font-variant-numeric: tabular-nums;
+}
+body.vscode-light .cui-map-scale {
+  background: rgb(255 255 255 / 0.84);
+  border-color: rgb(18 24 36 / 0.1);
+  color: rgb(24 30 42 / 0.82);
+}
+.cui-map-scale-line {
+  display: inline-block;
+  height: 5px;
+  border-left: 1.25px solid currentColor;
+  border-right: 1.25px solid currentColor;
+  border-bottom: 1.25px solid currentColor;
+  opacity: 0.78;
+}
+.cui-map-attrib {
+  position: absolute;
+  left: 10px;
+  top: 9px;
+  z-index: 5;
+  pointer-events: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgb(15 21 29 / 0.54);
+  color: rgb(225 232 242 / 0.68);
+  font: 460 9.5px/1.2 var(--font-text);
+  letter-spacing: 0.01em;
+}
+body.vscode-light .cui-map-attrib {
+  background: rgb(255 255 255 / 0.74);
+  color: rgb(30 38 52 / 0.62);
+}
+.cui-map-attrib[hidden] {
+  display: none;
+}
+
 .cui-map-foot {
   display: flex;
   align-items: center;

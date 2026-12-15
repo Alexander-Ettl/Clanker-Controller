@@ -1717,100 +1717,497 @@
     return scroller;
   }
 
-  function renderMap(spec: any, { openExternal, streaming = false }: { openExternal?: (url: string) => void; streaming?: boolean } = {}) {
+  const MAP_TILE_SIZE = 256;
+  const MAP_MIN_ZOOM = 1;
+  const MAP_MAX_ZOOM = 17;
+  const MAP_MAX_LAT = 85.05112878;
+  const MAP_PIN_PALETTE = ['#ef4444', '#38bdf8', '#34d399', '#f59e0b', '#a78bfa', '#f472b6'];
+  const mapDecodedTiles = new Map<string, HTMLImageElement | 'loading' | 'error'>();
+
+  function mapLatToWorldY(lat: number, zoom: number): number {
+    const clamped = Math.max(-MAP_MAX_LAT, Math.min(MAP_MAX_LAT, lat));
+    const rad = (clamped * Math.PI) / 180;
+    const n = Math.log(Math.tan(Math.PI / 4 + rad / 2));
+    return ((1 - n / Math.PI) / 2) * MAP_TILE_SIZE * Math.pow(2, zoom);
+  }
+
+  function mapLngToWorldX(lng: number, zoom: number): number {
+    return ((lng + 180) / 360) * MAP_TILE_SIZE * Math.pow(2, zoom);
+  }
+
+  function mapWorldToLatLng(wx: number, wy: number, zoom: number): { lat: number; lng: number } {
+    const worldSize = MAP_TILE_SIZE * Math.pow(2, zoom);
+    const lng = (wx / worldSize) * 360 - 180;
+    const n = Math.PI - (2 * Math.PI * wy) / worldSize;
+    const lat = (180 / Math.PI) * Math.atan(0.5 * (Math.exp(n) - Math.exp(-n)));
+    return {
+      lat: Math.max(-MAP_MAX_LAT, Math.min(MAP_MAX_LAT, lat)),
+      lng: ((((lng + 180) % 360) + 360) % 360) - 180,
+    };
+  }
+
+  function niceScaleKm(targetKm: number): { km: number; label: string } {
+    if (!Number.isFinite(targetKm) || targetKm <= 0) return { km: 1, label: '1 km' };
+    const meters = targetKm * 1000;
+    const steps = [10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000, 1000000, 2000000, 5000000];
+    let best = steps[0];
+    for (const s of steps) {
+      if (s <= meters * 1.15) best = s;
+      else break;
+    }
+    return {
+      km: best / 1000,
+      label: best >= 1000 ? `${formatNumber(best / 1000, { decimals: 0 })} km` : `${best} m`,
+    };
+  }
+
+  function mapPinColor(raw: any, idx: number): string {
+    if (typeof raw === 'string') {
+      const c = raw.trim();
+      if (/^#[0-9a-fA-F]{3,8}$/.test(c) || /^rgb\([0-9,\s.%/]+\)$/.test(c) || /^hsl\([0-9,\s.%deg/]+\)$/.test(c)) return c;
+    }
+    return MAP_PIN_PALETTE[idx % MAP_PIN_PALETTE.length];
+  }
+
+  function renderMap(spec: any, { openExternal, fetchMapTile = null, streaming = false }: { openExternal?: (url: string) => void; fetchMapTile?: ((req: { theme: string; z: number; x: number; y: number }) => Promise<string | null>) | null; streaming?: boolean } = {}) {
     const { pins, isRoute } = spec;
     const links = buildMapLinks(pins, { route: isRoute });
+    const styledPins = pins.map((p, idx) => ({ ...p, idx, color: mapPinColor(p.color, idx) }));
 
-    const wrap = el('div', 'cui-map-wrap');
-    const W = 520; const H = 220;
-    const pad = 28;
-    const meanLat = pins.reduce((acc, p) => acc + p.lat, 0) / pins.length;
-    const cosLat = Math.max(0.2, Math.cos((meanLat * Math.PI) / 180));
-
-    const lats = pins.map((p) => p.lat);
-    const lngs = pins.map((p) => p.lng);
-    let minLat = Math.min(...lats); let maxLat = Math.max(...lats);
-    let minLng = Math.min(...lngs); let maxLng = Math.max(...lngs);
-    const latSpan = Math.max(0.02, maxLat - minLat);
-    const lngSpan = Math.max(0.02, maxLng - minLng);
-    minLat -= latSpan * 0.28; maxLat += latSpan * 0.28;
-    minLng -= lngSpan * 0.28; maxLng += lngSpan * 0.28;
-
-    const projW = (maxLng - minLng) * cosLat;
-    const projH = maxLat - minLat;
-    const scale = Math.min((W - pad * 2) / projW, (H - pad * 2) / projH);
-    const usedW = projW * scale;
-    const usedH = projH * scale;
-    const offX = (W - usedW) / 2;
-    const offY = (H - usedH) / 2;
-    const mapPt = (p) => ({
-      x: offX + (p.lng - minLng) * cosLat * scale,
-      y: offY + (maxLat - p.lat) * scale,
-    });
-
-    const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'cui-svg cui-map-svg', role: 'img', 'aria-label': spec.title || 'Offline coordinate map' });
-    svg.appendChild(svgEl('rect', { x: 0, y: 0, width: W, height: H, rx: 10, class: 'cui-map-bg' }));
-
-    // Quiet cartographic graticule + subtle crosshair intersections
-    for (let i = 1; i <= 5; i += 1) {
-      const gx = (W / 6) * i;
-      svg.appendChild(svgEl('line', { x1: gx.toFixed(1), y1: 0, x2: gx.toFixed(1), y2: H, class: 'cui-map-grid' }));
-    }
-    for (let j = 1; j <= 3; j += 1) {
-      const gy = (H / 4) * j;
-      svg.appendChild(svgEl('line', { x1: 0, y1: gy.toFixed(1), x2: W, y2: gy.toFixed(1), class: 'cui-map-grid' }));
-      for (let i = 1; i <= 5; i += 1) {
-        const gx = (W / 6) * i;
-        svg.appendChild(svgEl('path', { d: `M ${(gx - 2.5).toFixed(1)} ${gy.toFixed(1)} h 5 M ${gx.toFixed(1)} ${(gy - 2.5).toFixed(1)} v 5`, class: 'cui-map-cross' }));
-      }
-    }
-
-    const projected = pins.map((p, idx) => ({ ...p, ...mapPt(p), idx, color: sanitizeColor(p.color, idx) }));
     let totalKm = 0;
     if (isRoute) {
-      const d = projected.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
-      svg.appendChild(svgEl('path', { d, fill: 'none', class: 'cui-map-route-glow' }));
-      svg.appendChild(svgEl('path', { d, fill: 'none', class: 'cui-map-route' }));
-      for (let i = 1; i < pins.length; i += 1) totalKm += haversineKm(pins[i - 1], pins[i]);
+      for (let i = 1; i < styledPins.length; i += 1) totalKm += haversineKm(styledPins[i - 1], styledPins[i]);
     }
+
+    const wrap = el('div', 'cui-map-wrap');
+    const stage = el('div', 'cui-map-stage');
+    stage.tabIndex = 0;
+    stage.setAttribute('role', 'region');
+    stage.setAttribute('aria-label', spec.title || 'Interactive coordinate map');
+
+    const canvas = document.createElement('canvas');
+    canvas.className = 'cui-map-canvas';
+    canvas.setAttribute('aria-hidden', 'true');
+
+    const overlay = svgEl('svg', { class: 'cui-map-overlay', 'aria-hidden': 'true' });
+    const routeGlow = isRoute ? svgEl('path', { fill: 'none', class: 'cui-map-route-glow' }) : null;
+    const routePath = isRoute ? svgEl('path', { fill: 'none', class: 'cui-map-route' }) : null;
+    if (routeGlow && routePath) overlay.append(routeGlow, routePath);
+
+    const pinLayer = el('div', 'cui-map-pins');
+
+    // Bottom-left scale bar + attribution (attribution shows automatically once real tiles paint)
+    const scaleBox = el('div', 'cui-map-scale');
+    const scaleBar = el('span', 'cui-map-scale-line');
+    const scaleText = el('span', 'cui-map-scale-text');
+    scaleBox.append(scaleBar, scaleText);
+
+    const attrib = el('div', 'cui-map-attrib', '© Esri · © OpenStreetMap');
+    attrib.hidden = true;
+
+    // Bottom-right floating Liquid Glass map HUD (Fit / + / −)
+    const hud = el('div', 'cui-map-hud');
+    const fitBtn = el('button', 'cui-map-hud-btn cui-map-fit-btn');
+    fitBtn.type = 'button';
+    fitBtn.title = 'Fit all pins (0)';
+    fitBtn.setAttribute('aria-label', 'Fit all pins');
+    fitBtn.appendChild(svgIcon(['M2.5 6V3.5a1 1 0 0 1 1-1H6', 'M10 2.5h2.5a1 1 0 0 1 1 1V6', 'M13.5 10v2.5a1 1 0 0 1-1 1H10', 'M6 13.5H3.5a1 1 0 0 1-1-1V10', 'M8 6.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3Z']));
+
+    const zoomGroup = el('div', 'cui-map-zoom-stack');
+    const zoomInBtn = el('button', 'cui-map-hud-btn');
+    zoomInBtn.type = 'button';
+    zoomInBtn.title = 'Zoom in (+)';
+    zoomInBtn.setAttribute('aria-label', 'Zoom in');
+    zoomInBtn.appendChild(svgIcon(['M8 3.5v9', 'M3.5 8h9']));
+
+    const zoomOutBtn = el('button', 'cui-map-hud-btn');
+    zoomOutBtn.type = 'button';
+    zoomOutBtn.title = 'Zoom out (-)';
+    zoomOutBtn.setAttribute('aria-label', 'Zoom out');
+    zoomOutBtn.appendChild(svgIcon(['M3.5 8h9']));
+    zoomGroup.append(zoomInBtn, zoomOutBtn);
+    hud.append(fitBtn, zoomGroup);
+
+    stage.append(canvas, overlay, pinLayer, scaleBox, attrib, hud);
 
     const detail = el('div', 'cui-readout');
-    const describePin = (p) => {
-      detail.textContent = `${p.label} · ${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}${p.note ? ` · ${p.note}` : ''}`;
-    };
-    describePin(projected[0]);
+    let selectedIdx = 0;
+    const pinButtons: HTMLButtonElement[] = [];
 
-    for (const p of projected) {
-      const g = svgEl('g', { class: 'cui-map-pin', tabindex: '0', role: 'button', 'aria-label': p.label });
-      g.appendChild(svgEl('circle', { cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: 10.5, fill: p.color, class: 'cui-map-pin-halo' }));
-      g.appendChild(svgEl('circle', { cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: 5, fill: p.color, class: 'cui-map-pin-dot' }));
-      const onRight = p.x > W * 0.64;
-      const tag = svgEl('text', {
-        x: (onRight ? p.x - 11 : p.x + 11).toFixed(1),
-        y: (p.y + 3.8).toFixed(1),
-        'text-anchor': onRight ? 'end' : 'start',
-        class: 'cui-map-pin-label',
+    const selectPin = (idx: number) => {
+      selectedIdx = idx;
+      const p = styledPins[idx];
+      if (!p) return;
+      detail.textContent = `${p.label} · ${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}${p.note ? ` · ${p.note}` : ''}`;
+      pinButtons.forEach((btn, i) => {
+        btn.classList.toggle('is-active', i === idx);
+        btn.setAttribute('aria-pressed', String(i === idx));
       });
-      tag.textContent = p.label.length > 22 ? `${p.label.slice(0, 21)}…` : p.label;
-      g.appendChild(tag);
-      g.addEventListener('pointerenter', () => describePin(p));
-      g.addEventListener('focus', () => describePin(p));
-      g.addEventListener('click', () => describePin(p));
-      svg.appendChild(g);
+    };
+
+    for (const p of styledPins) {
+      const btn = el('button', 'cui-map-pin-btn') as HTMLButtonElement;
+      btn.type = 'button';
+      btn.setAttribute('aria-label', `${p.label}${p.note ? ` — ${p.note}` : ''}`);
+      btn.style.setProperty('--pin-color', p.color);
+
+      const marker = svgEl('svg', { viewBox: '0 0 24 30', class: 'cui-map-pin-svg', 'aria-hidden': 'true' });
+      marker.appendChild(svgEl('ellipse', { cx: 12, cy: 27.5, rx: 4.5, ry: 1.6, class: 'cui-map-pin-shadow' }));
+      marker.appendChild(svgEl('path', { d: 'M12 2C6.9 2 3 5.9 3 11c0 6.2 7.5 14.3 8.4 15.2a.85.85 0 0 0 1.2 0C13.5 25.3 21 17.2 21 11c0-5.1-3.9-9-9-9Z', fill: p.color, class: 'cui-map-pin-body' }));
+      marker.appendChild(svgEl('circle', { cx: 12, cy: 10.6, r: 3.3, class: 'cui-map-pin-core' }));
+
+      const pill = el('span', 'cui-map-pin-pill', p.label.length > 24 ? `${p.label.slice(0, 23)}…` : p.label);
+      btn.append(marker, pill);
+
+      btn.addEventListener('pointerenter', () => selectPin(p.idx));
+      btn.addEventListener('focus', () => selectPin(p.idx));
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        selectPin(p.idx);
+      });
+      btn.addEventListener('dblclick', (ev) => {
+        ev.stopPropagation();
+        centerLat = p.lat;
+        centerLng = p.lng;
+        zoom = Math.min(MAP_MAX_ZOOM, Math.max(zoom + 1.25, 13));
+        scheduleRender();
+      });
+      pinButtons.push(btn);
+      pinLayer.appendChild(btn);
+    }
+    selectPin(0);
+
+    // Viewport state (initialized lazily once stage width/height are known)
+    let centerLat = styledPins[0].lat;
+    let centerLng = styledPins[0].lng;
+    let zoom = 12;
+    let fittedOnce = false;
+    let stageW = 520;
+    let stageH = 300;
+    let rafId = 0;
+    let anyTileDrawn = false;
+
+    const currentTheme = (): 'light' | 'dark' => (
+      typeof document !== 'undefined' && document.body?.classList?.contains('vscode-light') ? 'light' : 'dark'
+    );
+
+    const fitAllPins = (w = stageW, h = stageH) => {
+      if (styledPins.length === 1) {
+        centerLat = styledPins[0].lat;
+        centerLng = styledPins[0].lng;
+        zoom = 13;
+        return;
+      }
+      const xs = styledPins.map((p) => mapLngToWorldX(p.lng, 0));
+      const ys = styledPins.map((p) => mapLatToWorldY(p.lat, 0));
+      const minX = Math.min(...xs);
+      const maxX = Math.max(...xs);
+      const minY = Math.min(...ys);
+      const maxY = Math.max(...ys);
+      const spanX = Math.max(1e-5, maxX - minX);
+      const spanY = Math.max(1e-5, maxY - minY);
+      const padX = Math.min(120, Math.max(76, w * 0.16));
+      const padY = Math.min(110, Math.max(72, h * 0.24));
+      const availW = Math.max(80, w - padX * 2);
+      const availH = Math.max(70, h - padY * 2);
+      const scaleZ = Math.min(availW / spanX, availH / spanY);
+      const nextZ = Math.log2(Math.max(1, scaleZ));
+      zoom = Math.max(MAP_MIN_ZOOM, Math.min(15.5, nextZ));
+      const mid = mapWorldToLatLng((minX + maxX) / 2, (minY + maxY) / 2, 0);
+      centerLat = mid.lat;
+      centerLng = mid.lng;
+    };
+
+    const requestTile = (theme: 'dark' | 'light', z: number, x: number, y: number) => {
+      if (streaming || typeof fetchMapTile !== 'function') return;
+      const key = `${z}/${x}/${y}`;
+      if (mapDecodedTiles.has(key)) return;
+      mapDecodedTiles.set(key, 'loading');
+      void Promise.resolve(fetchMapTile({ theme, z, x, y })).then((dataUrl) => {
+        if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/')) {
+          mapDecodedTiles.set(key, 'error');
+          return;
+        }
+        const img = new Image();
+        img.decoding = 'async';
+        img.onload = () => {
+          if (mapDecodedTiles.size >= 240) {
+            const oldest = mapDecodedTiles.keys().next().value;
+            if (oldest !== undefined) mapDecodedTiles.delete(oldest);
+          }
+          mapDecodedTiles.set(key, img);
+          if (stage.isConnected) scheduleRender();
+        };
+        img.onerror = () => { mapDecodedTiles.set(key, 'error'); };
+        img.src = dataUrl;
+      }).catch(() => {
+        mapDecodedTiles.set(key, 'error');
+      });
+    };
+
+    const drawFallbackGrid = (ctx: CanvasRenderingContext2D, w: number, h: number, light: boolean) => {
+      ctx.strokeStyle = light ? 'rgba(22, 26, 36, 0.055)' : 'rgba(255, 255, 255, 0.045)';
+      ctx.lineWidth = 1;
+      const step = 64;
+      const cx = mapLngToWorldX(centerLng, zoom);
+      const cy = mapLatToWorldY(centerLat, zoom);
+      const ox = -(((cx - w / 2) % step) + step) % step;
+      const oy = -(((cy - h / 2) % step) + step) % step;
+      ctx.beginPath();
+      for (let x = ox; x <= w; x += step) { ctx.moveTo(x + 0.5, 0); ctx.lineTo(x + 0.5, h); }
+      for (let y = oy; y <= h; y += step) { ctx.moveTo(0, y + 0.5); ctx.lineTo(w, y + 0.5); }
+      ctx.stroke();
+    };
+
+    const drawFrame = () => {
+      rafId = 0;
+      const rect = stage.getBoundingClientRect();
+      const w = Math.max(220, Math.round(rect.width || stageW));
+      const h = Math.max(180, Math.round(rect.height || stageH));
+      stageW = w;
+      stageH = h;
+      if (!fittedOnce) {
+        fittedOnce = true;
+        fitAllPins(w, h);
+      }
+
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const targetCw = Math.round(w * dpr);
+      const targetCh = Math.round(h * dpr);
+      if (canvas.width !== targetCw || canvas.height !== targetCh) {
+        canvas.width = targetCw;
+        canvas.height = targetCh;
+      }
+
+      const ctx = canvas.getContext('2d');
+      const theme = currentTheme();
+      const light = theme === 'light';
+      if (ctx) {
+        ctx.save();
+        ctx.scale(dpr, dpr);
+        ctx.fillStyle = light ? '#e8eef3' : '#0f1720';
+        ctx.fillRect(0, 0, w, h);
+
+        const tileZ = Math.max(MAP_MIN_ZOOM, Math.min(18, Math.round(zoom)));
+        const scaleFactor = Math.pow(2, zoom - tileZ);
+        const tilePx = MAP_TILE_SIZE * scaleFactor;
+        const nTiles = 1 << tileZ;
+        const worldCenterX = mapLngToWorldX(centerLng, zoom);
+        const worldCenterY = mapLatToWorldY(centerLat, zoom);
+        const topLeftX = worldCenterX - w / 2;
+        const topLeftY = worldCenterY - h / 2;
+
+        const txMin = Math.floor(topLeftX / tilePx);
+        const txMax = Math.floor((topLeftX + w) / tilePx);
+        const tyMin = Math.max(0, Math.floor(topLeftY / tilePx));
+        const tyMax = Math.min(nTiles - 1, Math.floor((topLeftY + h) / tilePx));
+
+        let tilesPaintedThisFrame = 0;
+        for (let ty = tyMin; ty <= tyMax; ty += 1) {
+          for (let tx = txMin; tx <= txMax; tx += 1) {
+            const txWrap = ((tx % nTiles) + nTiles) % nTiles;
+            const dx = tx * tilePx - topLeftX;
+            const dy = ty * tilePx - topLeftY;
+            const drawX = Math.floor(dx);
+            const drawY = Math.floor(dy);
+            const drawW = Math.ceil(dx + tilePx) - drawX;
+            const drawH = Math.ceil(dy + tilePx) - drawY;
+            const key = `${tileZ}/${txWrap}/${ty}`;
+            const cached = mapDecodedTiles.get(key);
+            if (cached && typeof cached !== 'string') {
+              ctx.drawImage(cached, drawX, drawY, drawW, drawH);
+              tilesPaintedThisFrame += 1;
+            } else {
+              // Parent tile preview while crisp target-zoom tile loads
+              let drewParent = false;
+              for (let dz = 1; dz <= 2 && tileZ - dz >= MAP_MIN_ZOOM; dz += 1) {
+                const pz = tileZ - dz;
+                const shift = 1 << dz;
+                const px = Math.floor(txWrap / shift);
+                const py = Math.floor(ty / shift);
+                const parent = mapDecodedTiles.get(`${pz}/${px}/${py}`);
+                if (parent && typeof parent !== 'string') {
+                  const subX = (txWrap - px * shift) / shift;
+                  const subY = (ty - py * shift) / shift;
+                  const sw = parent.naturalWidth / shift;
+                  const sh = parent.naturalHeight / shift;
+                  ctx.drawImage(parent, subX * parent.naturalWidth, subY * parent.naturalHeight, sw, sh, drawX, drawY, drawW, drawH);
+                  drewParent = true;
+                  tilesPaintedThisFrame += 1;
+                  break;
+                }
+              }
+              if (!drewParent && !anyTileDrawn) {
+                // Keep background quiet; fallback graticule draws below if no tiles painted
+              }
+              if (!cached) requestTile(theme, tileZ, txWrap, ty);
+            }
+          }
+        }
+        if (tilesPaintedThisFrame > 0) {
+          anyTileDrawn = true;
+          attrib.hidden = false;
+          stage.classList.add('has-tiles');
+        } else {
+          drawFallbackGrid(ctx, w, h, light);
+        }
+        ctx.restore();
+      }
+
+      // Project all pins to screen coordinates (closest wrapped copy to viewport center)
+      const worldCenterX = mapLngToWorldX(centerLng, zoom);
+      const worldCenterY = mapLatToWorldY(centerLat, zoom);
+      const worldSize = MAP_TILE_SIZE * Math.pow(2, zoom);
+      const screenPts: Array<{ x: number; y: number }> = [];
+      for (let i = 0; i < styledPins.length; i += 1) {
+        const p = styledPins[i];
+        let wx = mapLngToWorldX(p.lng, zoom);
+        while (wx - worldCenterX > worldSize / 2) wx -= worldSize;
+        while (wx - worldCenterX < -worldSize / 2) wx += worldSize;
+        const wy = mapLatToWorldY(p.lat, zoom);
+        const sx = wx - worldCenterX + w / 2;
+        const sy = wy - worldCenterY + h / 2;
+        screenPts.push({ x: sx, y: sy });
+        const btn = pinButtons[i];
+        if (btn) {
+          btn.style.transform = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0)`;
+          btn.classList.toggle('is-offscreen', sx < -40 || sx > w + 40 || sy < -40 || sy > h + 40);
+        }
+      }
+
+      // Update SVG route polyline
+      if (isRoute && routeGlow && routePath) {
+        overlay.setAttribute('viewBox', `0 0 ${w} ${h}`);
+        const d = screenPts.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`).join(' ');
+        routeGlow.setAttribute('d', d);
+        routePath.setAttribute('d', d);
+      }
+
+      // Dynamic Mercator scale bar
+      const metersPerPx = (156543.03392 * Math.cos((centerLat * Math.PI) / 180)) / Math.pow(2, zoom);
+      const targetKm = (metersPerPx * 72) / 1000;
+      const nice = niceScaleKm(targetKm);
+      const barPx = Math.max(28, Math.min(110, Math.round((nice.km * 1000) / Math.max(0.001, metersPerPx))));
+      scaleBar.style.width = `${barPx}px`;
+      scaleText.textContent = isRoute
+        ? `${nice.label} · ${formatNumber(totalKm, { decimals: totalKm < 10 ? 1 : 0 })} km direct`
+        : nice.label;
+
+      zoomInBtn.disabled = zoom >= MAP_MAX_ZOOM - 0.01;
+      zoomOutBtn.disabled = zoom <= MAP_MIN_ZOOM + 0.01;
+    };
+
+    const scheduleRender = () => {
+      if (rafId) return;
+      rafId = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(drawFrame) : (setTimeout(drawFrame, 16) as unknown as number);
+    };
+
+    const zoomBy = (delta: number, anchorX = stageW / 2, anchorY = stageH / 2) => {
+      const nextZ = Math.max(MAP_MIN_ZOOM, Math.min(MAP_MAX_ZOOM, zoom + delta));
+      if (Math.abs(nextZ - zoom) < 1e-4) return;
+      const oldWorldX = mapLngToWorldX(centerLng, zoom) + (anchorX - stageW / 2);
+      const oldWorldY = mapLatToWorldY(centerLat, zoom) + (anchorY - stageH / 2);
+      const anchorGeo = mapWorldToLatLng(oldWorldX, oldWorldY, zoom);
+      zoom = nextZ;
+      const newAnchorX = mapLngToWorldX(anchorGeo.lng, zoom);
+      const newAnchorY = mapLatToWorldY(anchorGeo.lat, zoom);
+      const nextCenter = mapWorldToLatLng(newAnchorX - (anchorX - stageW / 2), newAnchorY - (anchorY - stageH / 2), zoom);
+      centerLat = nextCenter.lat;
+      centerLng = nextCenter.lng;
+      scheduleRender();
+    };
+
+    // Pointer drag-pan
+    let dragging = false;
+    let dragStartX = 0;
+    let dragStartY = 0;
+    let dragWorldX = 0;
+    let dragWorldY = 0;
+
+    stage.addEventListener('pointerdown', (ev) => {
+      if (ev.button !== 0) return;
+      if ((ev.target as Element | null)?.closest('.cui-map-hud, .cui-map-pin-btn')) return;
+      dragging = true;
+      dragStartX = ev.clientX;
+      dragStartY = ev.clientY;
+      dragWorldX = mapLngToWorldX(centerLng, zoom);
+      dragWorldY = mapLatToWorldY(centerLat, zoom);
+      stage.classList.add('is-dragging');
+      try { stage.setPointerCapture(ev.pointerId); } catch { /* ignore */ }
+    });
+    stage.addEventListener('pointermove', (ev) => {
+      if (!dragging) return;
+      const next = mapWorldToLatLng(dragWorldX - (ev.clientX - dragStartX), dragWorldY - (ev.clientY - dragStartY), zoom);
+      centerLat = next.lat;
+      centerLng = next.lng;
+      scheduleRender();
+    });
+    const endDrag = (ev?: PointerEvent) => {
+      if (!dragging) return;
+      dragging = false;
+      stage.classList.remove('is-dragging');
+      if (ev) { try { stage.releasePointerCapture(ev.pointerId); } catch { /* ignore */ } }
+    };
+    stage.addEventListener('pointerup', endDrag);
+    stage.addEventListener('pointercancel', endDrag);
+
+    stage.addEventListener('dblclick', (ev) => {
+      if ((ev.target as Element | null)?.closest('.cui-map-hud, .cui-map-pin-btn')) return;
+      const r = stage.getBoundingClientRect();
+      zoomBy(1, ev.clientX - r.left, ev.clientY - r.top);
+    });
+
+    stage.addEventListener('wheel', (ev) => {
+      if (!(ev.ctrlKey || ev.metaKey)) return;
+      ev.preventDefault();
+      const r = stage.getBoundingClientRect();
+      zoomBy(ev.deltaY < 0 ? 0.65 : -0.65, ev.clientX - r.left, ev.clientY - r.top);
+    }, { passive: false });
+
+    stage.addEventListener('keydown', (ev) => {
+      if (ev.key === '+' || ev.key === '=') { ev.preventDefault(); zoomBy(1); }
+      else if (ev.key === '-' || ev.key === '_') { ev.preventDefault(); zoomBy(-1); }
+      else if (ev.key === '0') { ev.preventDefault(); fitAllPins(); scheduleRender(); }
+      else if (ev.key === 'ArrowLeft' || ev.key === 'ArrowRight' || ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
+        ev.preventDefault();
+        const step = 48;
+        const dx = ev.key === 'ArrowLeft' ? -step : ev.key === 'ArrowRight' ? step : 0;
+        const dy = ev.key === 'ArrowUp' ? -step : ev.key === 'ArrowDown' ? step : 0;
+        const next = mapWorldToLatLng(mapLngToWorldX(centerLng, zoom) + dx, mapLatToWorldY(centerLat, zoom) + dy, zoom);
+        centerLat = next.lat;
+        centerLng = next.lng;
+        scheduleRender();
+      }
+    });
+
+    fitBtn.addEventListener('click', () => { fitAllPins(); scheduleRender(); });
+    zoomInBtn.addEventListener('click', () => zoomBy(1));
+    zoomOutBtn.addEventListener('click', () => zoomBy(-1));
+
+    // Responsive sizing & theme switching
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(() => {
+        if (!stage.isConnected) { ro.disconnect(); return; }
+        scheduleRender();
+      });
+      ro.observe(stage);
+    }
+    if (typeof MutationObserver !== 'undefined' && typeof document !== 'undefined' && document.body) {
+      let lastTheme = currentTheme();
+      const mo = new MutationObserver(() => {
+        if (!stage.isConnected) { mo.disconnect(); return; }
+        const nextTheme = currentTheme();
+        if (nextTheme !== lastTheme) {
+          lastTheme = nextTheme;
+          scheduleRender();
+        }
+      });
+      mo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
     }
 
-    // Architectural SVG graphic scale bar + straight-line distance
-    const kmPerPx = (111.32 / scale);
-    const barPx = 64;
-    const barKm = kmPerPx * barPx;
-    const scaleText = barKm >= 1 ? `${formatNumber(barKm, { decimals: barKm < 10 ? 1 : 0 })} km` : `${Math.round(barKm * 1000)} m`;
-    const scaleY = H - 14;
-    svg.appendChild(svgEl('path', { d: `M 14 ${scaleY - 3} v 3 h ${barPx} v -3`, fill: 'none', class: 'cui-map-scale-bar' }));
-    const scaleLbl = svgEl('text', { x: 14 + barPx + 8, y: scaleY + 0.5, class: 'cui-axis-label' });
-    scaleLbl.textContent = isRoute
-      ? `${scaleText}  ·  ${formatNumber(totalKm, { decimals: 1 })} km direct`
-      : scaleText;
-    svg.appendChild(scaleLbl);
+    // Initial synchronous fit + frame (then ResizeObserver refines once laid out in DOM)
+    fitAllPins(stageW, stageH);
+    scheduleRender();
 
     const foot = el('div', 'cui-map-foot');
     const actions = el('div', 'cui-map-actions');
@@ -1826,7 +2223,7 @@
       actions.appendChild(btn);
     }
     foot.append(detail, actions);
-    wrap.append(svg, foot);
+    wrap.append(stage, foot);
     return wrap;
   }
 
@@ -2066,18 +2463,18 @@
     return wrap;
   }
 
-  function renderLeafBody(spec: any, { openExternal, onPrefillPrompt, onSecureSave, getSecureRecipients, streaming = false, store = null }: { openExternal?: any; onPrefillPrompt?: any; onSecureSave?: any; getSecureRecipients?: any; streaming?: boolean; store?: any } = {}) {
+  function renderLeafBody(spec: any, { openExternal, onPrefillPrompt, onSecureSave, getSecureRecipients, fetchMapTile, streaming = false, store = null }: { openExternal?: any; onPrefillPrompt?: any; onSecureSave?: any; getSecureRecipients?: any; fetchMapTile?: any; streaming?: boolean; store?: any } = {}) {
     if (spec.type === 'secure') return renderSecure(spec, { onSecureSave, getSecureRecipients, streaming });
     if (spec.type === 'chart') return renderChart(spec);
     if (spec.type === 'plot') return renderPlot(spec, { streaming, store });
     if (spec.type === 'calc') return renderCalc(spec, { streaming, store });
     if (spec.type === 'metric') return renderMetric(spec, { store });
     if (spec.type === 'compare') return renderCompare(spec, { streaming });
-    if (spec.type === 'map') return renderMap(spec, { openExternal, streaming });
+    if (spec.type === 'map') return renderMap(spec, { openExternal, fetchMapTile, streaming });
     return null;
   }
 
-  function renderGroup(spec: any, { openExternal, onPrefillPrompt, streaming = false, store = null }: { openExternal?: any; onPrefillPrompt?: any; streaming?: boolean; store?: any } = {}) {
+  function renderGroup(spec: any, { openExternal, onPrefillPrompt, fetchMapTile, streaming = false, store = null }: { openExternal?: any; onPrefillPrompt?: any; fetchMapTile?: any; streaming?: boolean; store?: any } = {}) {
     const groupStore = store || createNumericStore(spec.state);
     // Pre-seed state from all child params/inputs so sibling expressions see every variable on first paint.
     for (const child of spec.items) {
@@ -2101,7 +2498,7 @@
         subHead.appendChild(subTitles);
         sub.appendChild(subHead);
       }
-      const childBody = renderLeafBody(child, { openExternal, onPrefillPrompt, streaming, store: groupStore });
+      const childBody = renderLeafBody(child, { openExternal, onPrefillPrompt, fetchMapTile, streaming, store: groupStore });
       if (childBody) sub.appendChild(childBody);
       const childActions = renderActions(child.actions, groupStore, { onPrefillPrompt, streaming });
       if (childActions) sub.appendChild(childActions);
@@ -2177,7 +2574,7 @@
    * items arrive, falling back to an informative `.cui-pending` pill until enough data is present.
    * Returns a DOM node (or `null` when callers should fall back to a plain code block).
    */
-  function render(rawCode, { complete = true, openExternal = null, onPrefillPrompt = null, onSecureSave = null, getSecureRecipients = null, buildFallback = null } = {}) {
+  function render(rawCode, { complete = true, openExternal = null, onPrefillPrompt = null, onSecureSave = null, getSecureRecipients = null, fetchMapTile = null, buildFallback = null } = {}) {
     const streaming = !complete;
     const parsed = streaming ? parsePartialSpec(rawCode) : parseSpec(rawCode);
     if (!parsed.ok) {
@@ -2207,8 +2604,8 @@
     const blockStore = createNumericStore(spec.type === 'group' ? spec.state : null);
     let body;
     try {
-      if (spec.type === 'group') body = renderGroup(spec, { openExternal, onPrefillPrompt, streaming, store: blockStore });
-      else body = renderLeafBody(spec, { openExternal, onPrefillPrompt, onSecureSave, getSecureRecipients, streaming, store: blockStore });
+      if (spec.type === 'group') body = renderGroup(spec, { openExternal, onPrefillPrompt, fetchMapTile, streaming, store: blockStore });
+      else body = renderLeafBody(spec, { openExternal, onPrefillPrompt, onSecureSave, getSecureRecipients, fetchMapTile, streaming, store: blockStore });
       if (!body) return typeof buildFallback === 'function' ? buildFallback() : null;
     } catch {
       if (streaming) {

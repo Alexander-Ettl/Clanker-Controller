@@ -14132,6 +14132,50 @@
     });
   }
 
+  // Host-proxied CARTO basemap tiles for `clanker-ui` map blocks (keeps webview CSP strictly zero-network).
+  const mapTilePending = new Map();
+  const mapTileDataCache = new Map();
+  function requestMapTile({ theme, z, x, y }) {
+    const key = `${theme}/${z}/${x}/${y}`;
+    if (mapTileDataCache.has(key)) return Promise.resolve(mapTileDataCache.get(key));
+    const existing = mapTilePending.get(key);
+    if (existing) return existing.promise;
+    const id = `mt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+    let resolveFn;
+    const promise = new Promise((resolve) => {
+      resolveFn = resolve;
+      const timer = setTimeout(() => {
+        if (mapTilePending.get(key)?.id === id) mapTilePending.delete(key);
+        mapTilePending.delete(id);
+        resolve(null);
+      }, 7500);
+      const entry = {
+        id,
+        key,
+        done: (dataUrl) => {
+          clearTimeout(timer);
+          if (mapTilePending.get(key)?.id === id) mapTilePending.delete(key);
+          mapTilePending.delete(id);
+          if (dataUrl) {
+            if (mapTileDataCache.size >= 200) {
+              const oldest = mapTileDataCache.keys().next().value;
+              if (oldest !== undefined) mapTileDataCache.delete(oldest);
+            }
+            mapTileDataCache.set(key, dataUrl);
+          }
+          resolveFn(dataUrl || null);
+        },
+        promise: null,
+      };
+      mapTilePending.set(id, entry);
+      mapTilePending.set(key, entry);
+      vscode.postMessage({ type: 'mapTileRequest', id, theme, z, x, y });
+    });
+    const entry = mapTilePending.get(id);
+    if (entry) entry.promise = promise;
+    return promise;
+  }
+
   function renderClankerUiBlock(code, complete) {
     if (!window.ClankerUiBlocks || typeof window.ClankerUiBlocks.render !== 'function') return null;
     return window.ClankerUiBlocks.render(code, {
@@ -14139,6 +14183,7 @@
       openExternal: (url) => vscode.postMessage({ type: 'openUrl', url }),
       onSecureSave: requestSecureSave,
       getSecureRecipients: () => secureRecipients,
+      fetchMapTile: requestMapTile,
       onPrefillPrompt: (text) => {
         if (!text || composerEl.classList.contains('is-voice')) return;
         promptInput.value = text;
@@ -26107,6 +26152,7 @@
       case 'hotkeyProbeHit': chatSettings.hotkeyProbeHit?.(message); break;
       case 'hotkeyProbeEnded': chatSettings.hotkeyProbeEnded?.(message); break;
       case 'toolPrefs': TOOL_PREFS.openFailed = message.openFailed === true; break;
+      case 'mapTileResult': { const entry = mapTilePending.get(message.id); entry?.done(message.ok === true && typeof message.dataUrl === 'string' && /^data:image\/(?:png|jpeg);base64,/.test(message.dataUrl) ? message.dataUrl : null); break; }
       case 'secureTransferResult': { const done = secureSaves.get(message.id); secureSaves.delete(message.id); done?.({ ok: message.ok === true, file: message.file, error: message.error }); break; }
       case 'secureRecipientsList':
         secureRecipients = Array.isArray(message.recipients) ? message.recipients : [];
