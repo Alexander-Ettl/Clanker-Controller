@@ -702,9 +702,9 @@
     </div>
 
     <div class="cs-pane" data-pane="sidebar" role="tabpanel" hidden>
-      <div class="cs-pane-head cs-sidebar-heading">
-        <span class="cs-sidebar-symbol">${ICON.sidebar}</span>
-        <div><h3 class="cs-pane-title">Sidebar</h3><p class="cs-pane-sub">Pin everyday actions. Other actions stay in More, and status shortcuts appear when needed.</p></div>
+      <div class="cs-pane-head">
+        <h3 class="cs-pane-title">Sidebar</h3>
+        <p class="cs-pane-sub">Pin everyday actions. Other actions stay in More, and status shortcuts appear when needed.</p>
       </div>
       <div class="cs-grp">
         <div class="cs-grp-head"><span class="cs-grp-title">Pinned actions</span></div>
@@ -840,7 +840,7 @@
         <div class="cs-grp-head"><span class="cs-grp-title">Usage Resets</span></div>
         <section class="cs-card cs-resets" data-role="resetsCard">
           <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Usage resets</span><span class="cs-desc">Resets you hold at your providers, soonest expiry first. Codex and Antigravity fill this in by themselves; add the others by hand.</span></div>
+            <div class="cs-info"><span class="cs-title">Tracked resets</span><span class="cs-desc">Resets you hold at your providers, soonest expiry first. Codex and Antigravity fill this in by themselves; add the others by hand.</span></div>
             <span class="cs-tag" data-role="resetCount">None</span>
           </div>
           <div class="cs-reset-list" data-role="resetList"></div>
@@ -1093,7 +1093,7 @@
         <section class="cs-card">
           <div class="cs-row cs-row-wrap">
             <div class="cs-info">
-              <span class="cs-title">Permissions</span>
+              <span class="cs-title">Execution mode</span>
               <span class="cs-desc" data-role="permissionDesc">Execution permissions for Claude, Codex, and Gemini.</span>
             </div>
             <div class="permission-mode-picker pill-track" role="radiogroup" aria-label="Permission mode">
@@ -1398,7 +1398,7 @@
         <div class="cs-grp-head"><span class="cs-grp-title">Transcription</span></div>
         <section class="cs-card cs-voice-engine" data-role="voiceEngine">
           <div class="cs-row cs-row-wrap">
-            <div class="cs-info"><span class="cs-title">Transcription</span><span class="cs-desc" data-role="voiceProviderDesc">Fast cloud transcription via Groq.</span></div>
+            <div class="cs-info"><span class="cs-title">Transcription engine</span><span class="cs-desc" data-role="voiceProviderDesc">Fast cloud transcription via Groq.</span></div>
             <div class="voice-provider-picker pill-track" role="radiogroup" aria-label="Transcription backend">
               <button class="provider-pill active" data-provider="groq" type="button">Groq</button>
               <button class="provider-pill" data-provider="cloudflare" type="button">Cloudflare</button>
@@ -1658,22 +1658,29 @@
     </div>
 
     <div class="cs-pane" data-pane="skills" role="tabpanel" hidden>
-      <div class="cs-pane-head"><h3 class="cs-pane-title">Skills Browser</h3></div>
-      <div class="cs-skill-nav" role="group" aria-label="Skills Browser view">
-        <button class="cs-skill-chip" type="button" data-role="skillsInstalledTab" aria-pressed="true">Installed</button>
-        <button class="cs-skill-chip" type="button" data-role="skillsDiscoverTab" aria-pressed="false">Discover</button>
-        <button class="cs-skill-chip" type="button" data-role="skillsVideoTab" aria-pressed="false">Video Harness</button>
-        <button class="cs-btn is-small" data-role="refreshSkills" type="button">${ICON.refresh}<span>Refresh</span></button>
+      <div class="cs-pane-head">
+        <h3 class="cs-pane-title">Skills</h3>
+        <p class="cs-pane-sub">Install, browse, and auto-match reusable agent skills.</p>
       </div>
-      <section class="cs-skill-import" aria-labelledby="skill-import-title">
-        <h4 id="skill-import-title">Import a skill</h4>
-        <form data-role="skillImportForm">
-          <input class="cs-field" data-role="skillImportInput" aria-label="Skill link or install command" placeholder="GitHub link, skills.sh link, or install command" maxlength="1200" required>
-          <button class="cs-btn is-primary" data-role="skillReviewButton" type="submit">Review</button>
-        </form>
-        <p class="cs-note" role="status" data-role="skillImportStatus" hidden></p>
-        <div data-role="skillImportReview" hidden></div>
-      </section>
+      <div class="cs-skill-nav" role="group" aria-label="Skills Browser view">
+        <div class="cs-skill-tabs pill-track">
+          <button class="cs-skill-chip" type="button" data-role="skillsInstalledTab" aria-pressed="true">Installed</button>
+          <button class="cs-skill-chip" type="button" data-role="skillsDiscoverTab" aria-pressed="false">Discover</button>
+          <button class="cs-skill-chip" type="button" data-role="skillsVideoTab" aria-pressed="false">Video Harness</button>
+        </div>
+        <button class="cs-btn is-small is-quiet" data-role="refreshSkills" type="button">${ICON.refresh}<span>Refresh</span></button>
+      </div>
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title" id="skill-import-title">Import Skill</span></div>
+        <section class="cs-card cs-skill-import" aria-labelledby="skill-import-title">
+          <form data-role="skillImportForm">
+            <input class="cs-field" data-role="skillImportInput" aria-label="Skill link or install command" placeholder="GitHub link, skills.sh link, or install command" maxlength="1200" required>
+            <button class="cs-btn is-primary" data-role="skillReviewButton" type="submit">Review</button>
+          </form>
+          <p class="cs-note" role="status" data-role="skillImportStatus" hidden></p>
+          <div data-role="skillImportReview" hidden></div>
+        </section>
+      </div>
       <section class="cs-skill-discover" aria-label="Discover skills" data-role="skillsDiscover" hidden>
         <form data-role="skillDiscoverForm">
           <label class="cs-model-search">${ICON.search}<input data-role="skillDiscoverQuery" type="search" placeholder="Search skills.sh…" aria-label="Search skills.sh" maxlength="100" required></label>
@@ -1709,36 +1716,47 @@
         <p class="cs-note">Loading video toolchain &amp; harness presets…</p>
       </section>
       <section class="cs-skills" data-role="skillsCard">
-        <div class="cs-model-tools cs-skill-tools">
-          <label class="cs-model-search">${ICON.search}<input data-role="skillSearch" type="search" placeholder="Search skills…" aria-label="Search available skills" autocomplete="off" spellcheck="false"></label>
-          <div class="cs-company-filters" role="group" aria-label="Filter skills by scope" data-role="skillFilters"></div>
-          <span class="cs-model-count" data-role="skillCount" role="status"></span>
+        <div class="cs-grp">
+          <div class="cs-grp-head"><span class="cs-grp-title">Behavior</span></div>
+          <section class="cs-card">
+            <div class="cs-row">
+              <div class="cs-info">
+                <span class="cs-title">Auto Skill Matcher</span>
+                <span class="cs-desc" data-role="autoSkillMatchDesc">Attach at most one matching skill on send using your decision model.</span>
+              </div>
+              <button class="cs-switch" data-role="autoSkillMatch" role="switch" aria-checked="false" aria-label="Auto Skill Matcher" type="button"></button>
+            </div>
+            <div class="cs-row">
+              <div class="cs-info"><span class="cs-title">Show skill names in composer</span></div>
+              <button class="cs-switch" data-role="showSkillNames" role="switch" aria-checked="false" aria-label="Show skill names in composer" type="button"></button>
+            </div>
+          </section>
         </div>
-        <div class="cs-row">
-          <div class="cs-info">
-            <span class="cs-title">Auto Skill Matcher</span>
-            <span class="cs-desc" data-role="autoSkillMatchDesc">Attach at most one matching skill on send using your decision model.</span>
+        <div class="cs-grp">
+          <div class="cs-grp-head">
+            <span class="cs-grp-title">Installed Skills</span>
+            <span class="cs-model-count" data-role="skillCount" role="status"></span>
           </div>
-          <button class="cs-switch" data-role="autoSkillMatch" role="switch" aria-checked="false" aria-label="Auto Skill Matcher" type="button"></button>
+          <section class="cs-card cs-skills-browser">
+            <div class="cs-model-tools cs-skill-tools">
+              <label class="cs-model-search">${ICON.search}<input data-role="skillSearch" type="search" placeholder="Search skills…" aria-label="Search available skills" autocomplete="off" spellcheck="false"></label>
+              <div class="cs-company-filters" role="group" aria-label="Filter skills by scope" data-role="skillFilters"></div>
+            </div>
+            <div class="cs-skill-list" data-role="skillList"></div>
+          </section>
         </div>
-        <div class="cs-row">
-          <div class="cs-info"><span class="cs-title">Show skill names in composer</span></div>
-          <button class="cs-switch" data-role="showSkillNames" role="switch" aria-checked="false" aria-label="Show skill names in composer" type="button"></button>
-        </div>
-        <div class="cs-skill-list" data-role="skillList"></div>
       </section>
       <section class="cs-skills cs-sv" data-role="skillViewer" aria-label="Skill files" hidden></section>
     </div>
     <div class="cs-pane" data-pane="models" role="tabpanel" hidden>
       <div class="cs-pane-head"><h3 class="cs-pane-title">Models</h3><p class="cs-pane-sub">Browse available models, manage favorites, and edit the shared system prompt.</p></div>
-      <div class="cs-cli-heading"><div class="cs-info"><span class="cs-title">Your CLIs</span><span class="cs-desc">Removing one only disconnects it from Clanker.</span></div><div class="cs-actions"><button class="cs-btn is-small" data-role="connectAllClis" type="button">${ICON.plug}<span>Set up all</span></button><button class="cs-btn is-small" data-role="checkCliConnections" type="button">${ICON.refresh}<span>Check</span></button></div></div>
+      <div class="cs-cli-heading"><div class="cs-info"><span class="cs-title">Your CLIs</span><span class="cs-desc">Removing one only disconnects it from Clanker.</span></div><div class="cs-actions"><button class="cs-btn is-small" data-role="connectAllClis" type="button">${ICON.plug}<span>Set up all</span></button><button class="cs-btn is-small is-quiet" data-role="checkCliConnections" type="button">${ICON.refresh}<span>Check</span></button></div></div>
       <div class="cs-providers" data-role="providers"></div>
       <div class="cs-pane-body" data-role="modelsBody">
       <div class="cs-grp" data-role="acpAgentsGroup">
         <div class="cs-grp-head"><span class="cs-grp-title">ACP v1 Agents</span><span class="cs-acp-proto">JSON-RPC stdio</span></div>
         <section class="cs-card cs-acp-card" data-role="acpAgentsCard">
           <div class="cs-row">
-            <span class="cs-icon">${ICON.plug}</span>
             <div class="cs-info"><span class="cs-title">Custom ACP agents</span><span class="cs-desc">Add any ACP v1 stdio agent directly to the chat model picker.</span></div>
             <button class="cs-btn is-small" data-role="acpAddBtn" type="button">+ Add agent</button>
           </div>
@@ -1773,7 +1791,7 @@
         <div class="cs-grp-head"><span class="cs-grp-title">System Prompt</span></div>
         <section class="cs-card cs-sysprompt" data-role="systemPromptCard">
           <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">System prompt</span><span class="cs-desc">Shared instructions sent to every model to work best inside Clanker Controller.</span></div>
+            <div class="cs-info"><span class="cs-title">Enable shared prompt</span><span class="cs-desc">Shared instructions sent to every model to work best inside Clanker Controller.</span></div>
             <button class="cs-switch" data-role="systemPromptEnabled" role="switch" aria-checked="true" aria-label="System prompt" type="button"></button>
           </div>
           <div class="cs-sysprompt-body" data-role="systemPromptBody">
@@ -1790,7 +1808,7 @@
         <div class="cs-grp-head"><span class="cs-grp-title">Favorite Models</span></div>
         <section class="cs-card">
           <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Favorite models</span><span class="cs-desc">Set instructions, permissions, and reasoning for each favorite.</span></div>
+            <div class="cs-info"><span class="cs-title">Per-model overrides</span><span class="cs-desc">Set instructions, permissions, and reasoning for each favorite.</span></div>
           </div>
           <div class="cs-prompt-list" data-role="promptList"></div>
           <div class="cs-retired" data-role="retired" hidden>
@@ -1800,19 +1818,23 @@
           </div>
         </section>
       </div>
-      <section class="cs-card">
-        <div class="cs-row">
-          <span class="cs-icon">${ICON.heart}</span>
-          <div class="cs-info"><span class="cs-title">Available models</span><span class="cs-desc" data-role="availableDesc">Favorite a model to add it to the chat's model picker.</span></div>
-          <button class="cs-btn" data-role="refreshModels" type="button">${ICON.refresh}<span>Refresh</span></button>
+      <div class="cs-grp">
+        <div class="cs-grp-head">
+          <span class="cs-grp-title">Available Models</span>
+          <button class="cs-btn is-small is-quiet" data-role="refreshModels" type="button">${ICON.refresh}<span>Refresh</span></button>
         </div>
-        <div class="cs-model-tools">
-          <label class="cs-model-search">${ICON.search}<input data-role="modelSearch" type="search" placeholder="Search models…" aria-label="Search available models" autocomplete="off" spellcheck="false"></label>
-          <div class="cs-company-filters" role="group" aria-label="Filter models by CLI" data-role="companyFilters"></div>
-          <span class="cs-model-count" data-role="modelCount" role="status"></span>
-        </div>
-        <div class="cs-model-list" data-role="modelList"></div>
-      </section>
+        <section class="cs-card">
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Catalog</span><span class="cs-desc" data-role="availableDesc">Favorite a model to add it to the chat's model picker.</span></div>
+            <span class="cs-model-count" data-role="modelCount" role="status"></span>
+          </div>
+          <div class="cs-model-tools">
+            <label class="cs-model-search">${ICON.search}<input data-role="modelSearch" type="search" placeholder="Search models…" aria-label="Search available models" autocomplete="off" spellcheck="false"></label>
+            <div class="cs-company-filters" role="group" aria-label="Filter models by CLI" data-role="companyFilters"></div>
+          </div>
+          <div class="cs-model-list" data-role="modelList"></div>
+        </section>
+      </div>
       </div>
       <div class="cs-footer">
         <button class="cs-btn" data-role="pingClis" type="button">${ICON.refresh}<span>Check CLIs</span></button>
@@ -2371,7 +2393,7 @@
       else setResultStatus('Saved.', 'ok');
     }
     // The same live picker visits onboarding Step 2, keeping its listeners, state and host updates intact.
-    const modelPickerCard = (roleIndex.get('modelList') || stage.querySelector('[data-role="modelList"]')).closest('.cs-card');
+    const modelPickerCard = (roleIndex.get('modelList') || stage.querySelector('[data-role="modelList"]')).closest('.cs-grp') || (roleIndex.get('modelList') || stage.querySelector('[data-role="modelList"]')).closest('.cs-card');
     // A number typed into settings.json that the list lacks (say 7) still shows up as itself.
     const setRailSelect = (select, value) => {
       if (!select || !Number.isInteger(value)) return;
@@ -2420,7 +2442,6 @@
     const cliHeading = $('providers').previousElementSibling;
     accountsPane.querySelector('.cs-pane-head').append(cliHeading);
     const apiProviders = el('div', 'cs-providers cs-api-providers');
-    apiProviders.append($('groqAccount'), cloudflareSlot);
     const apiGroup = el('div', 'cs-grp cs-auxiliary', '<div class="cs-grp-head"><span class="cs-grp-title">Text &amp; speech models</span></div>');
     setupApiGroup = apiGroup;
     const localCard = el('details', 'cs-provider cs-api', `
@@ -2442,14 +2463,15 @@
         <button class="cs-btn is-small" type="button" data-role="setupWhisper" hidden>Install Whisper</button>
       </div>
       <p class="cs-status cs-status-flush" role="status" data-role="localTextStatus"></p>`);
-    const hostedModel = el('div', 'cs-row cs-row-wrap', `
+    const hostedModel = el('div', 'cs-row cs-row-wrap cs-api-hosted-row', `
       <label class="cs-info" for="cs-groq-text-model"><span class="cs-title">Groq text model</span><span class="cs-desc">Used when connected and local text is off.</span></label>
       <select id="cs-groq-text-model" class="cs-select" data-role="groqTextModel">
         <option value="openai/gpt-oss-120b">GPT-OSS 120B</option>
         <option value="qwen/qwen3.8-27b">Qwen 3.8 27B · Preview</option>
         <option value="openai/gpt-oss-20b">GPT-OSS 20B</option>
       </select>`);
-    apiGroup.append(localCard, apiProviders, hostedModel);
+    apiProviders.append(localCard, $('groqAccount'), cloudflareSlot, hostedModel);
+    apiGroup.append(apiProviders);
     const unifiedProvidersGroup = el('div', 'cs-grp cs-unified-providers', `
       <div class="cs-grp-head">
         <span class="cs-grp-title">Add &amp; manage providers</span>
