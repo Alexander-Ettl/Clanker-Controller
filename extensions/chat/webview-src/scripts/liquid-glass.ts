@@ -194,11 +194,11 @@
      brightness = the glass body. Sized to the element, not the viewport: strong on small buttons, gentle on menus,
      almost none on big panels. */
   const KINDS = [
-    { sel: '.round-btn:not(.launcher-actions > .round-btn)', bezel: 22, depth: 20, chroma: 0.15, spec: 0.9, blur: 0.4, saturate: 1.7, brightness: 1.1 },
+    { sel: '.round-btn:not(.launcher-actions > .round-btn, .rail .round-btn)', bezel: 22, depth: 20, chroma: 0, spec: 0.9, blur: 0.4, saturate: 1.7, brightness: 1.1 },
     { sel: '.project-pill', bezel: 22, depth: 12, chroma: 0, spec: 0.28, blur: 0.6, saturate: 1.35, brightness: 1.01 },
     { sel: '.image-context-menu', bezel: 20, depth: 12, chroma: 0, spec: 0.6, blur: 2, saturate: 1.6, brightness: 1.06 },
     // "Show more" on a long prompt: a small clear pill over the faded text, so the lines under it bend through its rim.
-    { sel: '.msg-clamp-toggle', bezel: 13, depth: 9, chroma: 0.15, spec: 0.85, frost: 1.5, blur: 0, saturate: 1.5, brightness: 1.08 },
+    { sel: '.msg-clamp-toggle', bezel: 13, depth: 9, chroma: 0, spec: 0.85, frost: 1.5, blur: 0, saturate: 1.5, brightness: 1.08 },
     { sel: '.history-list', bezel: 24, depth: 6, chroma: 0, spec: 0.22, blur: 0.6, saturate: 1.35, brightness: 1.01 },
     // Floating popup bars and pills (glass-ui.css): frosted interior before the lens, crisp curved rim and specular edge.
     { sel: '.history-tools .history-search, .history-filter-btn, .history-folder-add-btn, .project-gallery-search, .project-gallery-quota, .inv-bar, .cs-route-status', bezel: 18, depth: 16, chroma: 0, spec: 0.85, frost: 2.2, blur: 0, saturate: 1.55, brightness: 1.04 },
@@ -355,88 +355,138 @@
       doc.body.classList.remove('lg-on', 'lg-lightweight', 'lg-island', 'lg-menu-open');
     });
 
-    const filters = new Map(); // key -> { id, count }
-    const tracked = new Map(); // element -> { kind, key }
+    const filters = new Map(); // key -> { id, count, urls }
+    const building = new Map(); // key -> Promise<entry | null>
+    const tracked = new Map(); // element -> { kind, key, pendingKey }
     let seq = 0;
+    const canBlob = Boolean(root.URL?.createObjectURL && root.URL?.revokeObjectURL);
+    const revokeUrl = (url: string) => {
+      if (canBlob && typeof url === 'string' && url.startsWith('blob:')) {
+        try { root.URL.revokeObjectURL(url); } catch {}
+      }
+    };
+    const encodeCanvas = (canvas: HTMLCanvasElement): Promise<string> => {
+      if (canBlob && typeof canvas.toBlob === 'function') {
+        return new Promise((resolve) => canvas.toBlob((blob) => {
+          if (blob) { resolve(root.URL.createObjectURL(blob)); return; }
+          resolve(canvas.toDataURL('image/png'));
+        }, 'image/png'));
+      }
+      return Promise.resolve(canvas.toDataURL('image/png'));
+    };
 
-    function uriOf(data, w, h) {
+    function encodePixels(data: Uint8ClampedArray, w: number, h: number): Promise<string> {
       const canvas = doc.createElement('canvas');
       canvas.width = w; canvas.height = h;
-      const ctx = canvas.getContext('2d');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
       const img = ctx.createImageData(w, h);
       img.data.set(data);
       ctx.putImageData(img, 0, 0);
-      return canvas.toDataURL('image/png');
+      return encodeCanvas(canvas);
     }
 
-    function filterFor(kind, w, h, r) {
-      // Maps are built at the screen's pixel density (at most 2x) so the hairline and the bend stay crisp on hi-dpi.
-      const px = Math.min(2, Math.max(1, Math.ceil(root.devicePixelRatio || 1)));
+    function filterKey(kind, w: number, h: number, r: number) {
+      // Cap map pixel ratio to 1x on large surfaces (> 36k CSS px^2) to cut GPU upload & memory 4x.
+      const px = w * h > 36000 ? 1 : Math.min(2, Math.max(1, Math.ceil(root.devicePixelRatio || 1)));
       const dark = !doc.body.classList.contains('vscode-light');
-      const key = [kind.sel, w, h, Math.round(r), px, dark].join('|');
-      let entry = filters.get(key);
-      if (!entry) {
-        const id = `lg-${++seq}`;
-        const bezel = Math.min(kind.bezel, Math.min(w, h) / 2);
-        const mw = w * px, mh = h * px;
-        const { map, spec } = buildLens(mw, mh, r * px, bezel * px, { spec: kind.spec * (dark ? 0.4 : 1), shade: dark ? SHADE : 0.04, px });
-        const mapUri = uriOf(map, mw, mh);
-        const f = doc.createElementNS(NS, 'filter');
-        f.setAttribute('id', id);
-        f.setAttribute('filterUnits', 'userSpaceOnUse');
-        f.setAttribute('primitiveUnits', 'userSpaceOnUse');
-        f.setAttribute('color-interpolation-filters', 'sRGB');
-        f.setAttribute('x', '0'); f.setAttribute('y', '0'); f.setAttribute('width', String(w)); f.setAttribute('height', String(h));
-        const image = (uri, result) => `<feImage href="${uri}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none" result="${result}"/>`;
-        const scale = (k) => (kind.depth * 2 * k).toFixed(2);
-        let body = image(mapUri, 'map');
-        let src = 'SourceGraphic';
-        if (kind.frost > 0) {
-          body += `<feGaussianBlur in="SourceGraphic" stdDeviation="${kind.frost}" edgeMode="duplicate" result="frosted"/>`;
-          src = 'frosted';
-        }
-        const chroma = dark ? kind.chroma : 0;
-        if (chroma > 0) {
-          // Red bends most, blue least: the coloured fringe real glass leaves on a bright edge. Three passes, so only
-          // small surfaces ask for it.
-          const mat = (c) => [c === 0 ? 1 : 0, 0, 0, 0, 0, 0, c === 1 ? 1 : 0, 0, 0, 0, 0, 0, c === 2 ? 1 : 0, 0, 0, 0, 0, 0, 1, 0].join(' ');
-          const k = [1 + chroma, 1, 1 - chroma];
-          body += [0, 1, 2].map((c) =>
-            `<feDisplacementMap in="${src}" in2="map" scale="${scale(k[c])}" xChannelSelector="R" yChannelSelector="G" result="d${c}"/>` +
-            `<feColorMatrix in="d${c}" type="matrix" values="${mat(c)}" result="c${c}"/>`).join('') +
-            '<feComposite in="c0" in2="c1" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="rg"/>' +
-            `<feComposite in="rg" in2="c2" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="bent"/>`;
-        } else {
-          body += `<feDisplacementMap in="${src}" in2="map" scale="${scale(1)}" xChannelSelector="R" yChannelSelector="G" result="bent"/>`;
-        }
-        if (kind.spec > 0) body += image(uriOf(spec, mw, mh), 'spec') + '<feComposite in="spec" in2="bent" operator="over"/>';
-        f.innerHTML = body;
-        defs.appendChild(f);
-        entry = { id, count: 0 };
-        filters.set(key, entry);
-      }
-      return { key, entry };
+      return { px, dark, key: [kind.sel, w, h, Math.round(r), px, dark].join('|') };
     }
 
-    function release(key) {
+    function getOrBuildFilter(key: string, kind, w: number, h: number, r: number, px: number, dark: boolean) {
+      const existing = filters.get(key);
+      if (existing) return Promise.resolve(existing);
+      let inflight = building.get(key);
+      if (!inflight) {
+        inflight = (async () => {
+          const bezel = Math.min(kind.bezel, Math.min(w, h) / 2);
+          const mw = w * px, mh = h * px;
+          const { map, spec } = buildLens(mw, mh, r * px, bezel * px, { spec: kind.spec * (dark ? 0.4 : 1), shade: dark ? SHADE : 0.04, px });
+          const [mapUri, specUri] = await Promise.all([
+            encodePixels(map, mw, mh),
+            kind.spec > 0 ? encodePixels(spec, mw, mh) : Promise.resolve(''),
+          ]);
+          const urls = specUri ? [mapUri, specUri] : [mapUri];
+          if (signal.aborted) {
+            for (const u of urls) revokeUrl(u);
+            return null;
+          }
+          const id = `lg-${++seq}`;
+          const f = doc.createElementNS(NS, 'filter');
+          f.setAttribute('id', id);
+          f.setAttribute('filterUnits', 'userSpaceOnUse');
+          f.setAttribute('primitiveUnits', 'userSpaceOnUse');
+          f.setAttribute('color-interpolation-filters', 'sRGB');
+          f.setAttribute('x', '0'); f.setAttribute('y', '0'); f.setAttribute('width', String(w)); f.setAttribute('height', String(h));
+          const image = (uri: string, result: string) => `<feImage href="${uri}" x="0" y="0" width="${w}" height="${h}" preserveAspectRatio="none" result="${result}"/>`;
+          const scale = (k: number) => (kind.depth * 2 * k).toFixed(2);
+          let body = image(mapUri, 'map');
+          let src = 'SourceGraphic';
+          if (kind.frost > 0) {
+            body += `<feGaussianBlur in="SourceGraphic" stdDeviation="${kind.frost}" edgeMode="duplicate" result="frosted"/>`;
+            src = 'frosted';
+          }
+          const chroma = dark ? kind.chroma : 0;
+          if (chroma > 0) {
+            const mat = (c: number) => [c === 0 ? 1 : 0, 0, 0, 0, 0, 0, c === 1 ? 1 : 0, 0, 0, 0, 0, 0, c === 2 ? 1 : 0, 0, 0, 0, 0, 0, 1, 0].join(' ');
+            const k = [1 + chroma, 1, 1 - chroma];
+            body += [0, 1, 2].map((c) =>
+              `<feDisplacementMap in="${src}" in2="map" scale="${scale(k[c])}" xChannelSelector="R" yChannelSelector="G" result="d${c}"/>` +
+              `<feColorMatrix in="d${c}" type="matrix" values="${mat(c)}" result="c${c}"/>`).join('') +
+              '<feComposite in="c0" in2="c1" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="rg"/>' +
+              `<feComposite in="rg" in2="c2" operator="arithmetic" k1="0" k2="1" k3="1" k4="0" result="bent"/>`;
+          } else {
+            body += `<feDisplacementMap in="${src}" in2="map" scale="${scale(1)}" xChannelSelector="R" yChannelSelector="G" result="bent"/>`;
+          }
+          if (specUri) body += image(specUri, 'spec') + '<feComposite in="spec" in2="bent" operator="over"/>';
+          f.innerHTML = body;
+          defs.appendChild(f);
+          const entry = { id, count: 0, urls };
+          filters.set(key, entry);
+          return entry;
+        })().finally(() => { building.delete(key); });
+        building.set(key, inflight);
+      }
+      return inflight;
+    }
+
+    function release(key: string) {
       const entry = filters.get(key);
       if (!entry || --entry.count > 0) return;
       doc.getElementById(entry.id)?.remove();
+      for (const u of entry.urls) revokeUrl(u);
       filters.delete(key);
+    }
+
+    function commitFilter(el, kind, key: string, entry) {
+      const cur = tracked.get(el);
+      if (signal.aborted || !el.isConnected || !cur || cur.pendingKey !== key) {
+        if (entry.count <= 0) {
+          doc.getElementById(entry.id)?.remove();
+          for (const u of entry.urls) revokeUrl(u);
+          filters.delete(key);
+        }
+        return false;
+      }
+      if (cur.key === key) return true;
+      entry.count++;
+      if (cur.key) release(cur.key);
+      cur.key = key;
+      const blur = kind.blur > 0 ? ` blur(${kind.blur}px)` : '';
+      el.style.setProperty('--lg-bd', `url(#${entry.id})${blur} saturate(${kind.saturate}) brightness(${kind.brightness})`);
+      return true;
     }
 
     function apply(el, kind) {
       const w = Math.round(el.offsetWidth), h = Math.round(el.offsetHeight);
       const old = tracked.get(el);
-      if (w < 8 || h < 8) return; // hidden or collapsed: keep what it had
+      if (w < 8 || h < 8 || !old) return Promise.resolve(false); // hidden or collapsed: keep what it had
       const r = cornerRadius(el, w, h);
-      const { key, entry } = filterFor(kind, w, h, r);
-      if (old?.key === key) return;
-      entry.count++;
-      if (old) release(old.key);
-      tracked.set(el, { kind, key });
-      const blur = kind.blur > 0 ? ` blur(${kind.blur}px)` : '';
-      el.style.setProperty('--lg-bd', `url(#${entry.id})${blur} saturate(${kind.saturate}) brightness(${kind.brightness})`);
+      const { px, dark, key } = filterKey(kind, w, h, r);
+      if (old.key === key) { old.pendingKey = key; return Promise.resolve(true); }
+      old.pendingKey = key;
+      const cached = filters.get(key);
+      if (cached) return Promise.resolve(commitFilter(el, kind, key, cached));
+      return getOrBuildFilter(key, kind, w, h, r, px, dark).then((entry) => entry ? commitFilter(el, kind, key, entry) : false);
     }
 
     const pending = new Set<Element>();
@@ -485,7 +535,7 @@
       for (const kind of KINDS) {
         for (const el of doc.querySelectorAll(kind.sel)) {
           if (tracked.has(el)) continue;
-          tracked.set(el, { kind, key: '' });
+          tracked.set(el, { kind, key: '', pendingKey: '' });
           resizer.observe(el);
         }
       }
@@ -508,8 +558,10 @@
       if (idleFlush) { if (root.cancelIdleCallback) root.cancelIdleCallback(idleFlush); else clearTimeout(idleFlush); idleFlush = 0; }
       cancelAnimationFrame(frame);
       for (const el of tracked.keys()) el.style.removeProperty('--lg-bd');
+      for (const entry of filters.values()) for (const u of entry.urls) revokeUrl(u);
       tracked.clear();
       filters.clear();
+      building.clear();
       pending.clear();
     });
     const mutations = observe(new MutationObserver((list) => {
@@ -570,7 +622,7 @@
         (arms.bottom.lastChild as SVGPathElement).setAttribute('d', `M0 ${R + h}A${R} ${R} 0 0 1 ${R} ${2 * R + h}`);
       };
       const kind = { sel: '.rail-glass', bezel: 16, depth: 12, chroma: 0, spec: 0.25, blur: 0.6, saturate: 1.15, brightness: 1.02 };
-      if (!lightweight) tracked.set(surface, { kind, key: '' });
+      if (!lightweight) tracked.set(surface, { kind, key: '', pendingKey: '' });
       const selector = '.ring:is(:hover, :focus-visible) .ring-pill, .round-btn-update:is(:hover, :focus-visible, .is-peek) .upd-pill, .round-btn-queue.is-sched-open .sched-pill, .project-item:is(:hover, .is-editing) .project-peek, .history-item:is(:hover, :focus-within) .history-peek';
       let active = null, signature = '', outline = '', lastOpacity = '', until = 0, raf = 0, settle = 0, syncingRail = false;
       cleanup(() => {
@@ -612,9 +664,11 @@
           surface.style.backdropFilter = (surface.style as any).webkitBackdropFilter = 'blur(3px) saturate(115%)';
           if (!lightweight) settle = setTimeout(() => {
             if (surface.hidden || !visible(doc)) return;
-            apply(surface, kind);
-            surface.style.removeProperty('backdrop-filter');
-            surface.style.removeProperty('-webkit-backdrop-filter');
+            void apply(surface, kind).then((ok) => {
+              if (!ok || signal.aborted || surface.hidden || !visible(doc)) return;
+              surface.style.removeProperty('backdrop-filter');
+              surface.style.removeProperty('-webkit-backdrop-filter');
+            });
           }, 100);
         }
         const shaped = active.matches('.project-peek, .history-peek');
@@ -654,59 +708,141 @@
         kickRail();
       })).observe(rail, { attributes: true, attributeFilter: ['class'], subtree: true });
     }
-    const dock = { defs, NS, uriOf, afterReveal, lightweight, signal, cleanup, observe, listen, tiles: new Map(), px: () => Math.min(2, Math.max(1, Math.ceil(root.devicePixelRatio || 1))) };
+    const dock = {
+      defs,
+      NS,
+      encodePixels,
+      revokeUrl,
+      afterReveal,
+      lightweight,
+      signal,
+      cleanup,
+      observe,
+      listen,
+      tiles: new Map(),
+      px: (area = 0) => (area > 36000 ? 1 : Math.min(2, Math.max(1, Math.ceil(root.devicePixelRatio || 1)))),
+    };
     island(doc, dock);
     island(doc, dock, true);
   }
 
-  /* Wires the dock: a fixed glass layer behind .compose-row, sized to the row plus room for the shadow, whose mask and
-     lighting are redrawn from the shapes' live rectangles whenever they move. Nothing here runs per frame while the
-     dock is at rest; during a bud's spring or the composer's resize it follows the animation (getAnimations() tells). */
+  /* Wires the dock: a fixed glass layer behind .compose-row, sized to the row (or plus room for the shadow in SVG-fused
+     menu mode), redrawn from the shapes' live rectangles whenever they move. Nothing runs per frame while at rest.
+     - The lower slab (!upper) is always a single rounded rect (stackShapes), so it uses a pure GPU-composited CSS slab
+       (zero SVG <mask>, zero 6-blur islandLight <filter>, zero PAD=40 transparent padding) with lightweight CSS seam
+       hairlines when buds are stacked above the composer.
+     - The upper slab (upper) stays completely hidden (display:none, zero SVG filters, zero rAF/reads) whenever no
+       .model-menu is open. When a menu opens: lightweight mode renders it as a pure CSS rounded glass surface (zero
+       SVG blurs); refractive mode lazily creates its goo-fused SVG mask/light and tears them down on close. */
   function island(doc, gl, upper = false) {
     const row = doc.querySelector('.compose-row');
     const hc = doc.body.classList.contains('vscode-high-contrast') || doc.body.classList.contains('vscode-high-contrast-light');
     if (!row || hc) return;
     const PAD = 40;
     const glass = doc.createElement('div');
-    glass.className = `island-glass${upper ? ' island-glass-upper' : ''}`;
+    glass.className = `island-glass${upper ? ' island-glass-upper' : ' is-css-slab'}`;
     const prefix = upper ? 'ig-upper' : 'ig';
     glass.setAttribute('aria-hidden', 'true');
-    // Two kinds of backdrop layer, not one: .ig-frost blurs everywhere except the rim; the .ig-rim strips (added once the dock
-    // is at rest) only bend, and only along the rim. .ig-tint and .ig-light sit on top (the glass's colour, and its lighting).
-    // Masks are set on each element rather than inherited custom properties, avoiding descendant style recalculation.
-    const layer = (name) => { const el = doc.createElement('div'); el.className = name; glass.appendChild(el); return el; };
+    if (upper) glass.hidden = true;
+    const layer = (name: string) => { const el = doc.createElement('div'); el.className = name; glass.appendChild(el); return el; };
     const frost = layer('ig-frost'), tint = layer('ig-tint'), lighting = layer('ig-light');
-    // Keep the filter graphs alive: changing geometry must not decode two new SVG images each frame.
-    const maskSvg = doc.createElementNS(gl.NS, 'svg');
-    maskSvg.innerHTML = islandMask(1, 1, [{ x: 0, y: 0, w: 1, h: 1, rx: 0, ry: 0 }]).replaceAll('id="f"', `id="${prefix}-silhouette-filter"`).replaceAll('url(#f)', `url(#${prefix}-silhouette-filter)`);
-    const maskFilter = maskSvg.querySelector('filter');
-    const maskGroup = maskSvg.querySelector('g');
-    const mask = doc.createElementNS(gl.NS, 'mask');
-    mask.id = `${prefix}-silhouette`;
-    mask.setAttribute('maskUnits', 'userSpaceOnUse');
-    mask.setAttribute('maskContentUnits', 'userSpaceOnUse');
-    mask.setAttribute('style', 'mask-type:alpha');
-    mask.appendChild(maskGroup);
-    gl.defs.append(maskFilter, mask);
-    const lightSvg = doc.createElementNS(gl.NS, 'svg');
-    lightSvg.style.cssText = 'width:100%;height:100%;overflow:visible';
-    lighting.appendChild(lightSvg);
-    let lightTheme;
+    let seamsLayer: HTMLDivElement | null = null;
+
+    // Lazily created SVG mask & 6-blur lighting — ONLY used for fused multi-shape menus in refractive mode (upper && !lightweight).
+    let maskFilter: Element | null = null;
+    let mask: Element | null = null;
+    let maskGroup: Element | null = null;
+    let lightSvg: SVGSVGElement | null = null;
+    let lightTheme: boolean | undefined;
+    let frostMasked = false;
+    let tintMasked = false;
+
+    const ensureSvg = () => {
+      if (maskFilter) return;
+      const maskSvg = doc.createElementNS(gl.NS, 'svg');
+      maskSvg.innerHTML = islandMask(1, 1, [{ x: 0, y: 0, w: 1, h: 1, rx: 0, ry: 0 }]).replaceAll('id="f"', `id="${prefix}-silhouette-filter"`).replaceAll('url(#f)', `url(#${prefix}-silhouette-filter)`);
+      maskFilter = maskSvg.querySelector('filter');
+      maskGroup = maskSvg.querySelector('g');
+      mask = doc.createElementNS(gl.NS, 'mask');
+      mask.id = `${prefix}-silhouette`;
+      mask.setAttribute('maskUnits', 'userSpaceOnUse');
+      mask.setAttribute('maskContentUnits', 'userSpaceOnUse');
+      mask.setAttribute('style', 'mask-type:alpha');
+      mask.appendChild(maskGroup);
+      gl.defs.append(maskFilter, mask);
+      lightSvg = doc.createElementNS(gl.NS, 'svg');
+      lightSvg.style.cssText = 'width:100%;height:100%;overflow:visible';
+      lighting.appendChild(lightSvg);
+      lightTheme = undefined;
+    };
+
+    const clearSvg = () => {
+      if (!maskFilter) return;
+      maskFilter.remove();
+      mask?.remove();
+      lightSvg?.remove();
+      maskFilter = null;
+      mask = null;
+      maskGroup = null;
+      lightSvg = null;
+      lightTheme = undefined;
+    };
+
     const setMask = (el: HTMLElement, value: string, composite?: string | string[]) => {
       el.style.webkitMask = value; el.style.mask = value;
       el.style.webkitMaskComposite = composite ? composite[0] : ''; el.style.maskComposite = composite ? composite[1] : '';
     };
-    const layerMask = (url, x, y, w, h) => `${url} ${x}px ${y}px / ${w} ${h} no-repeat`;
+    const clearLayerMasks = () => {
+      if (frostMasked) { setMask(frost, ''); frostMasked = false; }
+      if (tintMasked) { setMask(tint, ''); tintMasked = false; }
+    };
+    const layerMask = (url: string, x: number, y: number, w: string, h: string) => `${url} ${x}px ${y}px / ${w} ${h} no-repeat`;
+    const crispSilhouette = (w: number, h: number, s) =>
+      `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${num(w)}" height="${num(h)}" viewBox="0 0 ${num(w)} ${num(h)}"><rect x="${num(s.x)}" y="${num(s.y)}" width="${num(s.w)}" height="${num(s.h)}" rx="${num(s.rx)}" ry="${num(s.ry)}" fill="#000"/></svg>`)}")`;
+
+    let lastSeamsSig = '';
+    const renderCssSeams = (seams, body, light: boolean) => {
+      const sSig = seams.length ? `${light}|${num(body.rx)}|${num(body.w)}|${seams.map((s) => `${num(s.y)},${num(s.o)}`).join(';')}` : '';
+      if (sSig === lastSeamsSig) return;
+      lastSeamsSig = sSig;
+      if (!seams.length) {
+        if (seamsLayer) seamsLayer.replaceChildren();
+        return;
+      }
+      if (!seamsLayer) {
+        seamsLayer = doc.createElement('div');
+        seamsLayer.className = 'ig-seams';
+        glass.appendChild(seamsLayer);
+      }
+      const stepAlpha = light ? 0.012 : 0.05;
+      const inset = Math.min(body.rx, body.w / 4);
+      const frag = doc.createDocumentFragment();
+      for (const s of seams) {
+        const step = doc.createElement('div');
+        step.className = 'ig-step';
+        step.style.cssText = `height:${num(Math.max(0, s.y))}px;opacity:${num(stepAlpha * s.o)};`;
+        frag.appendChild(step);
+      }
+      for (const s of seams) {
+        const seam = doc.createElement('div');
+        seam.className = 'ig-seam';
+        seam.style.cssText = `left:${num(inset)}px;right:${num(inset)}px;top:${num(s.y - 1)}px;opacity:${num(s.o)};`;
+        frag.appendChild(seam);
+      }
+      seamsLayer.replaceChildren(frag);
+    };
+
     row.parentNode.insertBefore(glass, row);
-    let last = '', frame = 0, silhouette = 'none', lastDockH = '';
-    // --dock-h is the transcript's bottom edge. draw() runs a frame behind the layout it measures, so while the dock grows the
-    // transcript was cut off by the new height for a frame and then jumped when the variable caught up. A ResizeObserver runs after
-    // layout and before paint, so the edge moves in the very frame the dock does.
-    // The variable lives on the transcript, its only reader. On <body> every write woke the theme palette's style observer, which
-    // reads about forty computed properties: while the dock animates that is once per frame, and it cost more than the animation.
-    const setDockH = (value) => { lastDockH = value; (doc.querySelector('.transcript') || doc.body).style.setProperty('--dock-h', value); };
-    if (!upper && typeof ResizeObserver === 'function') gl.observe(new ResizeObserver(() => {
-      const dockH = `${Math.ceil(row.getBoundingClientRect().height)}px`;
+    let last = upper ? 'hidden' : '', frame = 0, silhouette = 'none', lastDockH = '', wasMenuOpen = false;
+    let transcriptEl: HTMLElement | null = doc.querySelector('.transcript');
+    const setDockH = (value: string) => {
+      lastDockH = value;
+      if (!transcriptEl || !transcriptEl.isConnected) transcriptEl = doc.querySelector('.transcript');
+      (transcriptEl || doc.body).style.setProperty('--dock-h', value);
+    };
+    if (!upper && typeof ResizeObserver === 'function') gl.observe(new ResizeObserver((entries) => {
+      const bh = entries[0]?.borderBoxSize?.[0]?.blockSize;
+      const dockH = `${Math.ceil(bh != null ? bh : row.getBoundingClientRect().height)}px`;
       if (dockH !== lastDockH) setDockH(dockH);
     })).observe(row);
 
@@ -714,6 +850,7 @@
     const childResize = gl.observe(new ResizeObserver(() => kick()));
     const childWatch = gl.observe(new MutationObserver(() => kick()));
     const watchChildren = () => {
+      if (upper) return;
       for (const el of row.children) {
         if (watchedChildren.has(el)) continue;
         watchedChildren.add(el);
@@ -721,146 +858,256 @@
         childWatch.observe(el, { attributes: true, attributeFilter: ['hidden', 'class', 'style'] });
       }
     };
-    let cachedMenus = null;
-    const watch = gl.observe(new MutationObserver((list) => {
-      for (const m of list) {
-        if (m.type === 'childList' && m.target === row) watchChildren();
-        if (m.type === 'childList' && m.target === doc.body) cachedMenus = null;
-      }
-      kick();
-    }));
-    // Every .model-menu (model picker, permissions, the @ and / lists) rests on the composer and shares the upper slab; only an open one
-    // has any opacity, so the silhouette is the composer plus whichever is showing.
+    let cachedMenus: Element[] | null = null;
     const menusOf = () => cachedMenus || (cachedMenus = [...doc.querySelectorAll('.model-menu')]);
     const watchedMenus = new WeakSet();
-    const menuResize = gl.observe(new ResizeObserver(() => kick())); // a list's height follows what is typed, with no class change to say so
+    const menuResize = gl.observe(new ResizeObserver(() => kick()));
+    const observeMenus = () => {
+      if (!upper) return;
+      for (const menu of menusOf()) {
+        if (watchedMenus.has(menu)) continue;
+        watchedMenus.add(menu);
+        watch.observe(menu, { attributes: true, attributeFilter: ['class'] });
+        menuResize.observe(menu);
+      }
+    };
+    const watch = gl.observe(new MutationObserver((list) => {
+      let bodyChanged = false;
+      for (const m of list) {
+        if (m.type === 'childList' && m.target === row) watchChildren();
+        if (m.type === 'childList' && m.target === doc.body) { cachedMenus = null; bodyChanged = true; }
+      }
+      if (bodyChanged) observeMenus();
+      kick();
+    }));
+
+    const radiusCache = new WeakMap<Element, { key: string; r: number }>();
+    const cachedRadius = (el: HTMLElement, light: boolean) => {
+      const key = `${light ? 1 : 0}|${el.className}|${el.style.borderRadius}`;
+      const hit = radiusCache.get(el);
+      if (hit && hit.key === key) return hit.r;
+      const r = parseFloat(getComputedStyle(el).borderTopLeftRadius) || 0;
+      radiusCache.set(el, { key, r });
+      return r;
+    };
+
+    let composerEl: HTMLElement | null = row.querySelector('.composer');
+
+    function hideUpper() {
+      wasMenuOpen = false;
+      glass.classList.remove('has-menu');
+      if (doc.body.classList.contains('lg-menu-open')) doc.body.classList.remove('lg-menu-open');
+      if (!glass.hidden) glass.hidden = true;
+      if (last === 'hidden') return;
+      last = 'hidden';
+      clearTimeout(settle);
+      clearRim();
+      clearLayerMasks();
+      clearSvg();
+    }
+
     function draw() {
-      const rr = row.getBoundingClientRect();
-      const rects = [];
-      for (const el of row.children) {
-        if (!upper || el.matches('.composer')) rects.push([el, false]);
-      }
+      if (!composerEl || !composerEl.isConnected) composerEl = row.querySelector('.composer');
+
+      // Fast path for upper slab: stay completely dormant when no menu is open or closing.
       if (upper) {
-        for (const menu of menusOf()) {
-          rects.push([menu, true]);
-          if (!watchedMenus.has(menu)) { watchedMenus.add(menu); watch.observe(menu, { attributes: true, attributeFilter: ['class'] }); menuResize.observe(menu); }
+        observeMenus();
+        const menus = menusOf();
+        const anyOpenClass = menus.some((m) => m.classList.contains('is-open'));
+        if (!anyOpenClass && !wasMenuOpen) {
+          hideUpper();
+          return;
         }
+        // Phase 1 (reads): check which menus are visibly rendered.
+        const light = doc.body.classList.contains('vscode-light');
+        const menuEntries = [];
+        for (const menu of menus) {
+          const el = menu as HTMLElement;
+          if (el.hidden) continue;
+          const ow = el.offsetWidth, oh = el.offsetHeight;
+          if (!(ow > 0 && oh > 0)) continue;
+          const cs = getComputedStyle(el);
+          if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+          const o = parseFloat(cs.opacity);
+          if (!(o > 0.01)) continue;
+          const b = el.getBoundingClientRect();
+          const r = Math.min(parseFloat(cs.borderTopLeftRadius) || 0, ow / 2, oh / 2);
+          menuEntries.push({ b, rShown: Math.min(r, b.width / 2, b.height), o });
+        }
+        if (!menuEntries.length) {
+          hideUpper();
+          return;
+        }
+        wasMenuOpen = true;
+
+        // Lightweight upper menu: pure GPU-composited CSS glass covering the menu rect (0 SVG blurs!).
+        if (gl.lightweight) {
+          let left = menuEntries[0].b.left, top = menuEntries[0].b.top;
+          let right = menuEntries[0].b.right, bottom = menuEntries[0].b.bottom;
+          let r = menuEntries[0].rShown;
+          let maxO = menuEntries[0].o;
+          for (let i = 1; i < menuEntries.length; i++) {
+            const m = menuEntries[i];
+            left = Math.min(left, m.b.left); top = Math.min(top, m.b.top);
+            right = Math.max(right, m.b.right); bottom = Math.max(bottom, m.b.bottom);
+            r = Math.max(r, m.rShown);
+            maxO = Math.max(maxO, m.o);
+          }
+          const ox = left, oy = top, w = right - left, h = bottom - top;
+          const sig = ['css-menu', ox, oy, w, h, r, maxO, light].map((v) => typeof v === 'number' ? Math.round(v * 4) / 4 : v).join('|');
+          // Phase 2 (writes):
+          if (glass.hidden) glass.hidden = false;
+          glass.classList.add('has-menu', 'is-css-slab', 'is-css-menu');
+          if (!doc.body.classList.contains('lg-menu-open')) doc.body.classList.add('lg-menu-open');
+          if (sig === last) return;
+          last = sig;
+          clearSvg();
+          clearLayerMasks();
+          const st = glass.style;
+          st.transform = `translate3d(${num(ox)}px, ${num(oy)}px, 0)`;
+          st.width = `${num(w)}px`;
+          st.height = `${num(h)}px`;
+          st.borderRadius = `${num(r)}px`;
+          st.opacity = maxO < 0.995 ? num(maxO) : '';
+          return;
+        }
+
+        // Refractive upper menu: goo-fused composer + open menu with lazy SVG mask & lighting.
+        if (!composerEl || composerEl.hidden) { hideUpper(); return; }
+        const cow = composerEl.offsetWidth, coh = composerEl.offsetHeight;
+        if (!(cow > 0 && coh > 0)) { hideUpper(); return; }
+        const anchor = composerEl.getBoundingClientRect();
+        const rawComposerR = cachedRadius(composerEl, light);
+        const composerR = Math.min(rawComposerR, cow / 2, coh / 2);
+        const sx = anchor.width / cow, sy = anchor.height / coh;
+        const foot = Math.max(6, Math.min(anchor.height - composerR, composerR + 2));
+        const found = [{ left: anchor.left, top: anchor.top, w: anchor.width, h: anchor.height, rx: composerR * sx, ry: composerR * sy, o: 1, flat: false }];
+        for (const m of menuEntries) {
+          found.push({ left: m.b.left, top: m.b.top, w: m.b.width, h: m.b.height + foot, rx: m.rShown, ry: m.rShown, o: 1, flat: true });
+        }
+        let left = anchor.left, top = anchor.top, right = anchor.right, bottom = anchor.bottom;
+        for (const f of found) { left = Math.min(left, f.left); top = Math.min(top, f.top); right = Math.max(right, f.left + f.w); bottom = Math.max(bottom, f.top + f.h); }
+        const ox = left - PAD, oy = top - PAD, w = right - left + PAD * 2, h = bottom - top + PAD * 2;
+        const shapes = found.map((f) => ({ x: f.left - ox, y: f.top - oy, w: f.w, h: f.h, rx: f.rx, ry: f.ry, o: f.o, flat: f.flat }));
+        const sig = [ox, oy, w, h, light, ...shapes.map((s) => [s.x, s.y, s.w, s.h, s.rx, s.ry, s.o].map((n) => Math.round(n * 4) / 4).join(','))].join('|');
+        // Phase 2 (writes):
+        if (glass.hidden) glass.hidden = false;
+        glass.classList.remove('is-css-slab', 'is-css-menu');
+        glass.classList.add('has-menu');
+        if (!doc.body.classList.contains('lg-menu-open')) doc.body.classList.add('lg-menu-open');
+        if (sig === last) return;
+        last = sig;
+        ensureSvg();
+        const st = glass.style;
+        st.transform = `translate3d(${num(ox)}px, ${num(oy)}px, 0)`;
+        st.width = `${num(w)}px`; st.height = `${num(h)}px`;
+        st.borderRadius = '';
+        st.opacity = '';
+        st.setProperty('--ig-menu-seam', `${anchor.top - oy}px`);
+        for (const node of [maskFilter, mask]) {
+          node.setAttribute('x', '0'); node.setAttribute('y', '0');
+          node.setAttribute('width', num(w)); node.setAttribute('height', num(h));
+        }
+        maskGroup.innerHTML = shapeRects(shapes);
+        silhouette = `url(#${prefix}-silhouette)`;
+        setMask(tint, layerMask(silhouette, 0, 0, '100%', '100%')); tintMasked = true;
+        setMask(frost, layerMask(silhouette, 0, 0, '100%', '100%')); frostMasked = true;
+        if (lightTheme !== light) {
+          lightTheme = light;
+          const template = doc.createElementNS(gl.NS, 'svg');
+          template.innerHTML = islandLight(w, h, shapes, light ? LIGHT_THEME_UPPER : undefined).replaceAll('id="f"', `id="${prefix}-light-filter"`).replaceAll('url(#f)', `url(#${prefix}-light-filter)`);
+          lightSvg.replaceChildren(...template.firstElementChild.childNodes);
+        }
+        lightSvg.setAttribute('viewBox', `0 0 ${num(w)} ${num(h)}`);
+        const lightFilter = lightSvg.querySelector('filter');
+        lightFilter.setAttribute('width', num(w)); lightFilter.setAttribute('height', num(h));
+        lightSvg.querySelector('g').innerHTML = shapeRects(shapes);
+        onDrawn(shapes, w, h, sig, false);
+        return;
       }
-      const composerEl = row.querySelector('.composer');
-      const composerRect = composerEl ? composerEl.getBoundingClientRect() : null;
-      const anchor = upper ? composerRect : rr;
-      const composerR = composerEl ? Math.min(parseFloat(getComputedStyle(composerEl).borderTopLeftRadius) || 0, anchor.width / 2, anchor.height / 2) : 0;
+
+      // Lower slab (!upper): Phase 1 — batch ALL DOM reads before any DOM writes.
+      const light = doc.body.classList.contains('vscode-light');
+      const rr = row.getBoundingClientRect();
+      let composerRect: DOMRect | null = null;
       const found = [];
-      for (const [el, flat] of rects) {
+      for (const child of row.children) {
+        const el = child as HTMLElement;
         if (el.hidden) continue;
-        if (!(el.offsetWidth > 0 && el.offsetHeight > 0)) continue;
-        const cs = getComputedStyle(el);
-        if (cs.display === 'none' || cs.visibility === 'hidden') continue;
-        const o = parseFloat(cs.opacity);
-        if (flat && !(o > 0.01)) continue;
         const b = el.getBoundingClientRect();
-        const sx = b.width / el.offsetWidth, sy = b.height / el.offsetHeight;
-        // A menu grows by transform: keep its corners circular at the radius it has, clamped to the size it shows now.
-        const r = Math.min(parseFloat(cs.borderTopLeftRadius) || 0, el.offsetWidth / 2, el.offsetHeight / 2);
-        const rShown = flat ? Math.min(r, b.width / 2, b.height) : r;
-        const foot = flat ? Math.max(6, Math.min(anchor.height - composerR, composerR + 2)) : 0;
-        found.push({ left: b.left, top: b.top, w: b.width, h: b.height + foot, rx: flat ? rShown : r * sx, ry: flat ? rShown : r * sy, o: flat ? 1 : o, flat });
-      }
-      // The lower slab is one squircle with a step at each seam (stackShapes), not the goo of separate shapes.
-      let seams = [];
-      if (!upper && found.length) {
-        const stack = stackShapes(found.map((f) => ({ x: f.left, y: f.top, w: f.w, h: f.h, rx: f.rx, ry: f.ry, o: f.o })));
-        seams = stack.seams;
-        found.length = 0;
-        found.push({ left: stack.body.x, top: stack.body.y, w: stack.body.w, h: stack.body.h, rx: stack.body.rx, ry: stack.body.ry, o: 1, flat: false });
-      }
-      if (upper) {
-        const hasMenu = found.some((f) => f.flat);
-        glass.classList.toggle('has-menu', hasMenu);
-        if (doc.body.classList.contains('lg-menu-open') !== hasMenu) doc.body.classList.toggle('lg-menu-open', hasMenu);
+        if (!(b.width > 0 && b.height > 0)) continue;
+        if (el === composerEl) {
+          composerRect = b;
+          const rawR = cachedRadius(el, light);
+          const r = Math.min(rawR, b.width / 2, b.height / 2);
+          found.push({ left: b.left, top: b.top, w: b.width, h: b.height, rx: r, ry: r, o: 1, flat: false });
+        } else {
+          const ow = el.offsetWidth, oh = el.offsetHeight;
+          if (!(ow > 0 && oh > 0)) continue;
+          const cs = getComputedStyle(el);
+          if (cs.display === 'none' || cs.visibility === 'hidden') continue;
+          const o = parseFloat(cs.opacity);
+          const sx = b.width / ow, sy = b.height / oh;
+          const r = Math.min(parseFloat(cs.borderTopLeftRadius) || 0, ow / 2, oh / 2);
+          found.push({ left: b.left, top: b.top, w: b.width, h: b.height, rx: r * sx, ry: r * sy, o, flat: false });
+        }
       }
       if (!found.length) {
         if (last === 'empty') return;
         last = 'empty';
         clearTimeout(settle);
-        maskGroup.innerHTML = '';
-        const lg = lightSvg.querySelector('g');
-        if (lg) lg.innerHTML = '';
-        lightSvg.querySelector('g.ig-steps')?.replaceChildren();
         clearRim();
+        clearLayerMasks();
+        renderCssSeams([], null, light);
+        glass.hidden = true;
         glass.classList.add('is-refracted');
         return;
       }
-      let left = upper ? anchor.left : found[0].left;
-      let top = upper ? anchor.top : found[0].top;
-      let right = upper ? anchor.right : found[0].left + found[0].w;
-      let bottom = upper ? anchor.bottom : found[0].top + found[0].h;
-      for (const f of found) { left = Math.min(left, f.left); top = Math.min(top, f.top); right = Math.max(right, f.left + f.w); bottom = Math.max(bottom, f.top + f.h); }
-      const ox = left - PAD, oy = top - PAD, w = right - left + PAD * 2, h = bottom - top + PAD * 2;
-      const shapes = found.map((f) => ({ x: f.left - ox, y: f.top - oy, w: f.w, h: f.h, rx: f.rx, ry: f.ry, o: f.o, flat: f.flat }));
-      const light = doc.body.classList.contains('vscode-light');
-      const seamShapes = seams.map((m) => ({ ...m, x: m.x - ox, y: m.y - oy }));
-      const sig = [ox, oy, w, h, light, ...seamShapes.map((m) => [m.y, m.o].map((n) => Math.round(n * 4) / 4).join(';')), ...shapes.map((s) => [s.x, s.y, s.w, s.h, s.rx, s.ry, s.o].map((n) => Math.round(n * 4) / 4).join(','))].join('|');
-      if (sig === last) return;
-      last = sig;
-      const st = glass.style;
-      st.left = `${ox}px`; st.top = `${oy}px`; st.width = `${w}px`; st.height = `${h}px`;
-      if (upper) st.setProperty('--ig-menu-seam', `${anchor.top - oy}px`);
-      else st.setProperty('--ig-composer-seam', composerRect && composerRect.top > top + 1 ? `${composerRect.top - oy}px` : '0px');
-      for (const node of [maskFilter, mask]) {
-        node.setAttribute('x', '0'); node.setAttribute('y', '0');
-        node.setAttribute('width', num(w)); node.setAttribute('height', num(h));
-      }
-      maskGroup.innerHTML = shapeRects(shapes);
-      silhouette = `url(#${prefix}-silhouette)`;
-      setMask(tint, layerMask(silhouette, 0, 0, '100%', '100%'));
-      setMask(frost, layerMask(silhouette, 0, 0, '100%', '100%'));
-      if (lightTheme !== light) {
-        lightTheme = light;
-        const template = doc.createElementNS(gl.NS, 'svg');
-        template.innerHTML = islandLight(w, h, shapes, light ? (upper ? LIGHT_THEME_UPPER : LIGHT_THEME) : undefined).replaceAll('id="f"', `id="${prefix}-light-filter"`).replaceAll('url(#f)', `url(#${prefix}-light-filter)`);
-        lightSvg.replaceChildren(...template.firstElementChild.childNodes);
-      }
-      lightSvg.setAttribute('viewBox', `0 0 ${num(w)} ${num(h)}`);
-      const lightFilter = lightSvg.querySelector('filter');
-      lightFilter.setAttribute('width', num(w)); lightFilter.setAttribute('height', num(h));
-      lightSvg.querySelector('g').innerHTML = shapeRects(shapes);
-      if (!upper) {
-        let steps = lightSvg.querySelector('g.ig-steps');
-        if (!steps) { steps = doc.createElementNS(gl.NS, 'g'); steps.setAttribute('class', 'ig-steps'); steps.setAttribute('mask', `url(#${prefix}-silhouette)`); }
-        lightSvg.appendChild(steps); // after the lighting group, which a theme change rebuilds
-        steps.innerHTML = seamMarkup(seamShapes, shapes[0], light);
-      }
+      const stack = stackShapes(found.map((f) => ({ x: f.left, y: f.top, w: f.w, h: f.h, rx: f.rx, ry: f.ry, o: f.o })));
+      const body = stack.body;
+      const ox = body.x, oy = body.y, w = body.w, h = body.h;
+      const shape = { x: 0, y: 0, w, h, rx: body.rx, ry: body.ry, o: 1, flat: false };
+      const seamShapes = stack.seams.map((m) => ({ ...m, x: m.x - ox, y: m.y - oy }));
+      const hasBuds = Boolean(composerRect && composerRect.top > oy + 1);
+      const composerSeam = hasBuds ? `${num(composerRect.top - oy)}px` : '0px';
       const dockH = `${Math.ceil(rr.height)}px`;
-      if (!upper && dockH !== lastDockH) setDockH(dockH); // only when it changes
-      if (!gl.lightweight) onDrawn(shapes, w, h, sig);
+      const sig = [
+        ox, oy, w, h, body.rx, light, hasBuds, composerSeam,
+        ...seamShapes.map((m) => [m.y, m.o].map((n) => Math.round(n * 4) / 4).join(';')),
+      ].map((v) => typeof v === 'number' ? Math.round(v * 4) / 4 : v).join('|');
+
+      // Phase 2 — batch ALL DOM writes (zero layout reads below this line).
+      if (sig === last) {
+        if (dockH !== lastDockH) setDockH(dockH);
+        return;
+      }
+      last = sig;
+      if (glass.hidden) glass.hidden = false;
+      glass.classList.toggle('has-buds', hasBuds);
+      const st = glass.style;
+      st.transform = `translate3d(${num(ox)}px, ${num(oy)}px, 0)`;
+      st.width = `${num(w)}px`;
+      st.height = `${num(h)}px`;
+      st.borderRadius = `${num(body.rx)}px`;
+      st.setProperty('--ig-composer-seam', composerSeam);
+      clearLayerMasks();
+      renderCssSeams(seamShapes, shape, light);
+      if (dockH !== lastDockH) setDockH(dockH);
+      if (!gl.lightweight) onDrawn([shape], w, h, sig, true);
       if (!doc.body.classList.contains('lg-island')) doc.body.classList.add('lg-island');
     }
 
-    /* Rim refraction. The glass is frosted inside, but along its edge (the lens bezel) it shows the backdrop sharp and
-       bent, the way a thick slab does. That used to be one SVG filter over the whole dock (bend, blur, then mask the two
-       together). The dock repaints on every keystroke, and a backdrop filter reruns whenever anything inside its box
-       changes, so typing re-ran a full-size displacement and was several times slower than plain blur. Now:
-         - .ig-frost is the ordinary blur, shown through the silhouette minus the soft ring (CSS mask), on top;
-         - the rim is a handful of thin strips (RIM_FRAC of the bezel deep) hugging each shape's edge, each with its own
-           small displacement map, underneath, shown at FULL strength through the ring's footprint. Typing happens in
-           the middle of the pill, outside every strip, so a keystroke damages no backdrop filter at all.
-       Why the rim is solid and only the frost is soft: stacked at partial alpha the two layers would weigh the bent
-       image a^2 (plus a leftover of unbent backdrop) instead of a. With the rim opaque and the frost on top at 1 - a,
-       the result is (1 - a) * frost + a * bent, exactly what the single filter computed.
-       The maps come from per-shape lens tiles (buildLens, cached by size). Rest state only: while anything moves the
-       glass is plain frosted and this settles in ~150ms after. */
+    /* Rim refraction (refractive mode only). Rest state only: while anything moves the glass is plain frosted
+       and this settles in ~160ms after. Uses blob: URLs when supported and caps map density on large surfaces. */
     const tiles = gl.tiles;
     const refractions = new Map();
-    const encode = (canvas) => new Promise(resolve => canvas.toBlob(blob => {
-      if (!blob) { resolve(canvas.toDataURL('image/png')); return; }
-      const reader = new FileReader();
-      reader.onload = () => resolve(reader.result);
-      reader.onerror = () => resolve(canvas.toDataURL('image/png'));
-      reader.readAsDataURL(blob);
-    }, 'image/png'));
+    const revokeEncoded = (enc) => {
+      if (!enc) return;
+      for (const p of enc.pieces) { gl.revokeUrl(p.map); gl.revokeUrl(p.solid); }
+      for (const r of enc.rings) gl.revokeUrl(r.uri);
+    };
     let rimNodes = [], rimSeq = 0;
-    const tileFor = (s, px) => {
+    const tileFor = (s, px: number) => {
       const tw = Math.round(s.w) * px, th = Math.round(s.h) * px, bz = Math.min(BEZEL, Math.min(s.w, s.h) / 2) * px;
       const t = lensTile(tw, s.flat ? th + Math.ceil(bz) : th, s.rx * px, bz, tiles);
       return s.flat ? { ...t, h: th } : t;
@@ -869,51 +1116,47 @@
       for (const n of rimNodes) n.remove();
       rimNodes = [];
     }
-    // A box's three images as PNG data URLs. The canvases are CPU-backed (nothing is read back from a GPU), small (one box, not the
-    // whole dock), and encoded together.
-    const png = (pixels, w, h) => {
-      const canvas = doc.createElement('canvas');
-      canvas.width = w; canvas.height = h;
-      canvas.getContext('2d', { willReadFrequently: true }).putImageData(new ImageData(pixels, w, h), 0, 0);
-      return encode(canvas);
-    };
-    async function refract(shapes, w, h, token) {
+    const png = (pixels: Uint8ClampedArray, w: number, h: number) => gl.encodePixels(pixels, w, h);
+    async function refract(shapes, w: number, h: number, token: string, cssSlab: boolean) {
       if (gl.signal.aborted || token !== last || !row.isConnected) return;
-      // Strip masks need an image with CSS positioning; SVG mask references use local user coordinates.
-      silhouette = `url("data:image/svg+xml,${encodeURIComponent(islandMask(w, h, shapes))}")`;
-      const px = gl.px();
-      // The maps are placed on whole device pixels, so half-pixel layout jitter (537 vs 537.5 after a reflow) must not
-      // miss the cache: key on floored geometry. Opacity stays exact because refract() skips shapes under 0.99.
+      silhouette = cssSlab ? crispSilhouette(w, h, shapes[0]) : `url("data:image/svg+xml,${encodeURIComponent(islandMask(w, h, shapes))}")`;
+      const px = gl.px(w * h);
       const cacheKey = JSON.stringify([Math.floor(w), Math.floor(h), px, shapes], (key, value) => typeof value === 'number' && key !== 'o' && key !== '2' ? Math.floor(value) : value);
       let encoded = refractions.get(cacheKey);
       if (!encoded) {
         const painted = [...shapes.filter((q) => !q.flat), ...shapes.filter((q) => q.flat)].filter((q) => !(q.o < 0.99 || q.w < 24 || q.h < 24));
         const boxes = painted.flatMap(rimBoxes);
         const pieces = [], rings = [];
+        const abortCleanup = () => {
+          for (const p of pieces) { gl.revokeUrl(p.map); gl.revokeUrl(p.solid); }
+          for (const r of rings) gl.revokeUrl(r.uri);
+        };
         for (const box of boxes) {
-          if (gl.signal.aborted || token !== last) return;
+          if (gl.signal.aborted || token !== last) { abortCleanup(); return; }
           const { w: bw, h: bh, map, solid } = composeBox(painted, (q) => tileFor(q, px), px, box);
-          const [mapUri, solidUri] = await Promise.all([png(map, bw, bh), png(solid, bw, bh)]); // yields between boxes: a long dock never blocks input
+          const [mapUri, solidUri] = await Promise.all([png(map, bw, bh), png(solid, bw, bh)]);
           pieces.push({ map: mapUri, solid: solidUri });
         }
-        // The frost's ring: the same pixels, in pieces that do not overlap (see disjointBoxes).
         for (const rect of disjointBoxes(boxes)) {
-          if (gl.signal.aborted || token !== last) return;
+          if (gl.signal.aborted || token !== last) { abortCleanup(); return; }
           const { w: rw, h: rh, ring } = composeBox(painted, (q) => tileFor(q, px), px, rect);
           rings.push({ rect, uri: await png(ring, rw, rh) });
         }
-        if (gl.signal.aborted || token !== last) return; // a later geometry owns the masks, even if encoding finishes out of order
+        if (gl.signal.aborted || token !== last) { abortCleanup(); return; }
         encoded = { boxes, pieces, rings };
-        if (refractions.size >= 8) refractions.delete(refractions.keys().next().value);
+        if (refractions.size >= 8) {
+          const oldest = refractions.keys().next().value;
+          revokeEncoded(refractions.get(oldest));
+          refractions.delete(oldest);
+        }
         refractions.set(cacheKey, encoded);
       }
       if (gl.signal.aborted || token !== last) return;
       clearRim();
-      // The frost shows the silhouette minus the soft ring: layer 0 is taken away from the union of the ring pieces beneath it.
-      // Each strip shows its own solid piece, inside the silhouette.
       const rings = encoded.rings.map(({ rect: [bx, by, bw, bh], uri }) => layerMask(`url("${uri}")`, bx, by, `${bw}px`, `${bh}px`));
       const more = rings.length;
       setMask(frost, [layerMask(silhouette, 0, 0, '100%', '100%'), ...rings].join(', '), ['source-out' + ', source-over'.repeat(more), 'subtract' + ', add'.repeat(more)]);
+      frostMasked = true;
       for (const [index, [bx, by, bw, bh]] of encoded.boxes.entries()) {
         const id = `${prefix}-rim-${++rimSeq}`;
         const f = doc.createElementNS(gl.NS, 'filter');
@@ -927,10 +1170,10 @@
         const el = doc.createElement('div');
         el.className = 'ig-rim';
         el.style.cssText = `left:${bx}px;top:${by}px;width:${bw}px;height:${bh}px;`;
-        const bd = `url(#${id}) brightness(1.06)`; // no saturate(): it turned a navy theme's dock a much bluer navy (see --ig-blur)
+        const bd = `url(#${id}) brightness(1.06)`;
         (el.style as any).webkitBackdropFilter = bd; el.style.backdropFilter = bd;
         setMask(el, `${layerMask(`url("${encoded.pieces[index].solid}")`, 0, 0, '100%', '100%')}, ${layerMask(silhouette, -bx, -by, `${w}px`, `${h}px`)}`, ['source-in', 'intersect']);
-        glass.insertBefore(el, frost); // below the frost, so it bends the sharp backdrop, not the blurred one
+        glass.insertBefore(el, frost);
         rimNodes.push(f, el);
       }
       glass.classList.add('is-refracted');
@@ -940,57 +1183,78 @@
       cancelAnimationFrame(frame);
       clearTimeout(settle);
       clearRim();
+      clearSvg();
+      for (const enc of refractions.values()) revokeEncoded(enc);
+      refractions.clear();
       glass.remove();
-      if (!upper) (doc.querySelector('.transcript') || doc.body).style.removeProperty('--dock-h');
+      if (!upper) (transcriptEl?.isConnected ? transcriptEl : doc.querySelector('.transcript') || doc.body).style.removeProperty('--dock-h');
     });
-    function onDrawn(shapes, w, h, token) {
+    function onDrawn(shapes, w: number, h: number, token: string, cssSlab: boolean) {
       clearTimeout(settle);
       glass.classList.remove('is-refracted'); // plain frost while it moves
       clearRim();
       settle = setTimeout(() => {
-        const render = () => { if (visible(doc)) void refract(shapes, w, h, token); };
+        const render = () => { if (visible(doc)) void refract(shapes, w, h, token, cssSlab); };
         if (doc.documentElement.hasAttribute('data-ui-loading')) gl.afterReveal(render);
         else render();
       }, 160);
     }
 
-    // Follow motion for as long as something in the dock is animating, then stop. Asking the document which animations
-    // are running flushes style and walks the whole subtree, so it was the dearest part of every frame (it cost more
-    // than redrawing the dock). Ask every few frames instead: a dock that has just stopped is redrawn a few more times
-    // against an unchanged signature, which returns early.
+    // Follow motion only while an animation or transition is running, checking getAnimations() BEFORE draw()'s DOM writes
+    // so it never triggers a synchronous post-write style recalculation. Typing/resizing with no active animations runs once.
     const ANIM_CHECK_EVERY = 6;
     const NON_GEOM_PROP = /^(?:color|background-color|border(?:-[a-z]+)?-color|box-shadow|outline-color|fill|stroke)$/;
     const isGeomAnim = (a) => a.playState === 'running'
       && a.effect.getTiming().iterations !== Infinity
       && !(a.transitionProperty && NON_GEOM_PROP.test(a.transitionProperty));
-    let ticks = 0, moving = true;
+    let ticks = 0, activeAnims = !upper;
     function follow() {
       frame = 0;
       if (!row.isConnected || !visible(doc)) { clearTimeout(settle); return; }
+      let stillMoving = false;
+      if (activeAnims) {
+        if (ticks++ % ANIM_CHECK_EVERY === 0) {
+          const targets = upper ? menusOf() : [row, ...row.children];
+          activeAnims = targets.some((el) => el.getAnimations().some(isGeomAnim));
+        }
+        stillMoving = activeAnims;
+      }
       draw();
-      if (ticks++ % ANIM_CHECK_EVERY === 0) moving = [row, ...row.children, ...menusOf()].some(el => el.getAnimations().some(isGeomAnim));
-      if (moving) frame = requestAnimationFrame(follow);
-      else { ticks = 0; moving = true; }
+      if (stillMoving) frame = requestAnimationFrame(follow);
+      else ticks = 0;
     }
-    const kick = () => { if (!frame && visible(doc)) frame = requestAnimationFrame(follow); };
+    const kick = () => {
+      if (upper && !wasMenuOpen && !menusOf().some((m) => m.classList.contains('is-open'))) return;
+      if (!frame && visible(doc)) frame = requestAnimationFrame(follow);
+    };
     gl.listen(doc, 'clanker-webview-visibility', () => {
       if (visible(doc)) kick();
       else {
-        cancelAnimationFrame(frame); frame = ticks = 0; moving = true;
+        cancelAnimationFrame(frame); frame = ticks = 0; activeAnims = false;
         clearTimeout(settle);
-        if (!gl.lightweight && !glass.classList.contains('is-refracted')) last = '';
+        if (!gl.lightweight && !glass.classList.contains('is-refracted')) last = upper && !wasMenuOpen ? 'hidden' : '';
       }
     });
     gl.observe(new ResizeObserver(kick)).observe(row);
-    watchChildren();
-    watch.observe(row, { childList: true, attributes: true, attributeFilter: ['hidden', 'class', 'style'] });
+    if (!upper) {
+      watchChildren();
+      watch.observe(row, { childList: true, attributes: true, attributeFilter: ['hidden', 'class', 'style'] });
+    }
     watch.observe(doc.body, { attributes: true, attributeFilter: ['class'] }); // theme changes
-    watch.observe(doc.body, { childList: true }); // the model menu's stage is built after this script runs
+    if (upper) {
+      observeMenus();
+      watch.observe(doc.body, { childList: true }); // the model menu's stage is built after this script runs
+    }
     for (const type of ['animationstart', 'transitionrun', 'transitionend', 'animationend']) {
       gl.listen(doc, type, (e) => {
         if (e.propertyName && NON_GEOM_PROP.test(e.propertyName)) return;
         const t = e.target;
-        if (t === row || t?.parentElement === row || t?.matches?.('.model-menu, .model-menu-stage')) kick();
+        const match = upper
+          ? Boolean(t?.matches?.('.model-menu, .model-menu-stage'))
+          : (t === row || t?.parentElement === row);
+        if (!match) return;
+        if (type === 'animationstart' || type === 'transitionrun') { activeAnims = true; ticks = 0; }
+        kick();
       }, true);
     }
     gl.listen(root, 'resize', kick);
