@@ -780,9 +780,9 @@ body.vscode-light .cui-map-stage {
   display: block;
   pointer-events: none;
 }
-/* Precision dark cartographic palette: deep midnight-slate land, cool navy water, luminous city/street labels */
+/* Clean dark cartographic palette on neutral World_Topo_Map tiles: cool charcoal-slate land, deep navy water, muted forest parks, crisp labels */
 body:not(.vscode-light) .cui-map-stage.has-tiles .cui-map-canvas {
-  filter: invert(0.92) hue-rotate(180deg) saturate(0.45) brightness(0.88) contrast(1.08);
+  filter: invert(0.91) hue-rotate(184deg) brightness(0.92) contrast(1.04) saturate(0.82);
 }
 .cui-map-overlay {
   position: absolute;

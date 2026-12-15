@@ -32,12 +32,12 @@ function normalizeTileRequest(input: any): { theme: 'dark' | 'light'; z: number;
 }
 
 function tileCacheKey(z: number, x: number, y: number): string {
-  return `v2/${z}/${x}/${y}`;
+  return `v3/${z}/${x}/${y}`;
 }
 
 function tileUrls(z: number, x: number, y: number): string[] {
   return [
-    `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`,
+    `https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${z}/${y}/${x}`,
     `https://tile.openstreetmap.org/${z}/${x}/${y}.png`,
   ];
 }
@@ -149,7 +149,7 @@ async function fetchMapTile(
     return { ok: true, dataUrl: memHit };
   }
 
-  const diskBase = cacheDir ? path.join(cacheDir, 'map-tiles', 'v2', String(norm.z), `${norm.x}_${norm.y}`) : '';
+  const diskBase = cacheDir ? path.join(cacheDir, 'map-tiles', 'v3', String(norm.z), `${norm.x}_${norm.y}`) : '';
   if (diskBase) {
     const diskHit = await readDiskTile(diskBase);
     if (diskHit) {

@@ -309,7 +309,7 @@ test('map-tiles: validates coordinates, builds keyless Esri/OSM URLs, caches to 
   assert.equal(normalizeTileRequest({ theme: 'light', z: 1.5, x: 0, y: 0 }), null);
 
   const urls = tileUrls(4, 8, 5);
-  assert.equal(urls[0], 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/4/5/8');
+  assert.equal(urls[0], 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/4/5/8');
   assert.equal(urls[1], 'https://tile.openstreetmap.org/4/8/5.png');
 
   const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
