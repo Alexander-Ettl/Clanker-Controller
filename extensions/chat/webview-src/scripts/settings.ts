@@ -4257,6 +4257,37 @@
       return head;
     }
 
+    const MODEL_EFFORT_ORDER = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
+    function modelEffortRank(entry) {
+      const raw = String(entry?.effort || /-(none|minimal|low|medium|high|xhigh|max|ultra)$/i.exec(String(entry?.model || ''))?.[1] || '').toLowerCase();
+      return MODEL_EFFORT_ORDER.indexOf(raw);
+    }
+    function modelNewestKey(entry) {
+      const base = String(entry?.label || entry?.model || '').replace(/[-_]+/g, ' ').replace(/\s+(none|minimal|low|medium|high|xhigh|max|ultra)$/i, '').replace(/\s+/g, ' ').trim();
+      const cleaned = base.replace(/\b20\d{6}\b/g, '').replace(/\b\d+[bB]\b/g, '');
+      const ver = /(?:^|\s)(\d{1,2})(?:[.\s](\d{1,2}))?(?=\s|$)/.exec(cleaned);
+      return {
+        base,
+        brand: (base.split(/\s+/)[0] || '').toLowerCase(),
+        major: ver ? Number(ver[1]) : -1,
+        minor: ver && ver[2] != null ? Number(ver[2]) : (ver ? 0 : -1),
+      };
+    }
+    function sortAvailableGroup(entries, agent) {
+      const providerCompany = allProviderList().find((p) => p.id === agent)?.company;
+      return [...entries].sort((a, b) => {
+        const nativeDiff = (providerCompany && a.company === providerCompany ? 0 : 1) - (providerCompany && b.company === providerCompany ? 0 : 1);
+        if (nativeDiff) return nativeDiff;
+        const ka = modelNewestKey(a);
+        const kb = modelNewestKey(b);
+        return ka.brand.localeCompare(kb.brand, 'en')
+          || (kb.major - ka.major)
+          || (kb.minor - ka.minor)
+          || kb.base.localeCompare(ka.base, 'en', { numeric: true })
+          || (modelEffortRank(a) - modelEffortRank(b));
+      });
+    }
+
     function renderAvailable() {
       const starred = new Set(status.favorites);
       setTabMeta('tabMetaModels', starred.size ? `${starred.size} fav${starred.size === 1 ? '' : 's'}` : '');
@@ -4280,7 +4311,7 @@
         availableSignature = signature;
         const scrollTop = list.scrollTop;
         list.replaceChildren(...providerIds.flatMap((agent) => {
-          const entries = visible.filter((entry) => entry.agent === agent);
+          const entries = sortAvailableGroup(visible.filter((entry) => entry.agent === agent), agent);
           if (errors[agent] && (company === 'all' || company === agent)) {
             const note = document.createElement('p');
             note.className = 'cs-note is-error';

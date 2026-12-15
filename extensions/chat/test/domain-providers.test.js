@@ -1053,8 +1053,9 @@ test('picker has no built-ins; shuffled favorites group a model\'s efforts toget
   setModelCatalog(models);
   const solHigh = models.find((entry) => entry.id === 'gpt-6.1-sol-high');
   const solMedium = models.find((entry) => entry.id === 'gpt-6.1-sol-medium');
-  setFavoriteModels([solHigh, models[0], { ...solMedium, label: 'GPT-6.1-Sol Medium' }, solHigh]);
-  assert.deepEqual(MODEL_CATALOG.map((entry) => entry.label), ['GPT 6 Astra High', 'GPT 6.1 Sol Medium', 'GPT 6.1 Sol High']);
+  const astraHigh = models.find((entry) => entry.id === 'gpt-6-astra-high');
+  setFavoriteModels([solHigh, astraHigh, { ...solMedium, label: 'GPT-6.1-Sol Medium' }, solHigh]);
+  assert.deepEqual(MODEL_CATALOG.map((entry) => entry.label), ['GPT 6.1 Sol Medium', 'GPT 6.1 Sol High', 'GPT 6 Astra High']);
   setFavoriteModels([]);
   assert.equal(MODEL_CATALOG.length, 0);
   assert.equal(modelOption(solHigh.id).effort, 'high', 'a saved chat still resolves an unfavorited model');
@@ -2101,6 +2102,44 @@ test('unknown shared model namespaces preserve every route without depending on 
   assert.equal(models.length, 3);
   assert.deepEqual(normalizeModels(entries.toReversed()), models);
   assert.deepEqual(normalizeModels(models), models);
+});
+
+test('normalizeModels orders newest model versions first while keeping effort progression within each model', () => {
+  const sorted = normalizeModels([
+    { id: 'gpt-5.3-codex', agent: 'codex', model: 'gpt-5.3-codex', effort: 'high' },
+    { id: 'gpt-5.6-luna-low', agent: 'codex', model: 'gpt-5.6-luna', effort: 'low' },
+    { id: 'gpt-5.6-luna-high', agent: 'codex', model: 'gpt-5.6-luna', effort: 'high' },
+    { id: 'gpt-6-astra-low', agent: 'codex', model: 'gpt-6-astra', effort: 'low' },
+    { id: 'gpt-6.1-sol-high', agent: 'codex', model: 'gpt-6.1-sol', effort: 'high' },
+    { id: 'gpt-6.1-sol-low', agent: 'codex', model: 'gpt-6.1-sol', effort: 'low' },
+    { id: 'gpt-oss-120b', agent: 'codex', model: 'gpt-oss-120b' },
+    { id: 'claude-haiku-4-5', agent: 'claude', model: 'claude-haiku-4-5' },
+    { id: 'claude-sonnet-4-6', agent: 'claude', model: 'claude-sonnet-4-6' },
+    { id: 'claude-opus-5-5', agent: 'claude', model: 'claude-opus-5-5' },
+    { id: 'gemini-3.8-flash-high', agent: 'gemini', model: 'gemini-3.8-flash-high' },
+    { id: 'gemini-4-hydrogen-high', agent: 'gemini', model: 'gemini-4-hydrogen-high' },
+    { id: 'gemini-4-neon-high', agent: 'gemini', model: 'gemini-4-neon-high' },
+  ]);
+  const byAgent = (agent) => sorted.filter((m) => m.agent === agent).map((m) => m.id);
+  assert.deepEqual(byAgent('codex'), [
+    'gpt-6.1-sol-low',
+    'gpt-6.1-sol-high',
+    'gpt-6-astra-low',
+    'gpt-5.6-luna-low',
+    'gpt-5.6-luna-high',
+    'gpt-5.3-codex',
+    'gpt-oss-120b',
+  ]);
+  assert.deepEqual(byAgent('claude'), [
+    'claude-opus-5-5',
+    'claude-sonnet-4-6',
+    'claude-haiku-4-5',
+  ]);
+  assert.deepEqual(byAgent('gemini'), [
+    'gemini-4-neon-high',
+    'gemini-4-hydrogen-high',
+    'gemini-3.8-flash-high',
+  ]);
 });
 
 test('refresh restores missing native favorites and migrates hosted favorites without rerouting', async () => {

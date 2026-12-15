@@ -19,6 +19,33 @@ function displayName(name) {
     .replace(/\s+/g, ' ').trim().split(' ').map((word) => /^(gpt|ai)$/i.test(word) ? word.toUpperCase() : word.charAt(0).toUpperCase() + word.slice(1)).join(' ');
 }
 
+function modelSortKey(entry) {
+  const base = displayName(String(entry.model || entry.label || '').replace(/-(none|minimal|low|medium|high|xhigh|max|ultra)$/i, ''));
+  const cleaned = base.replace(/\b20\d{6}\b/g, '').replace(/\b\d+[bB]\b/g, '');
+  const ver = /(?:^|\s)(\d{1,2})(?:[.\s](\d{1,2}))?(?=\s|$)/.exec(cleaned);
+  return {
+    base,
+    brand: (base.split(/\s+/)[0] || '').toLowerCase(),
+    major: ver ? Number(ver[1]) : -1,
+    minor: ver && ver[2] != null ? Number(ver[2]) : (ver ? 0 : -1),
+  };
+}
+
+function compareModelsNewestFirst(a, b, order = providers.ids()) {
+  const agentDiff = order.indexOf(a.agent) - order.indexOf(b.agent);
+  if (agentDiff) return agentDiff;
+  const providerCompany = providers.get(a.agent)?.company;
+  const nativeDiff = (providerCompany && a.company === providerCompany ? 0 : 1) - (providerCompany && b.company === providerCompany ? 0 : 1);
+  if (nativeDiff) return nativeDiff;
+  const ka = modelSortKey(a);
+  const kb = modelSortKey(b);
+  return ka.brand.localeCompare(kb.brand, 'en')
+    || (kb.major - ka.major)
+    || (kb.minor - ka.minor)
+    || kb.base.localeCompare(ka.base, 'en', { numeric: true })
+    || (effortRank(a) - effortRank(b));
+}
+
 function normalizeModels(entries) {
   const unique = new Map();
   const owners = providers.all();
@@ -45,9 +72,7 @@ function normalizeModels(entries) {
     unique.set(id, { ...entry, ...(entry.vision == null && visionSupported(entry) ? { vision: true } : {}), id, company: owner?.company || entry.company || providers.get(entry.agent).company, label, shortLabel, ...(/^opus$/i.test(family) ? { brand: 'opus' } : {}), ...(/argon/i.test(entry.model) ? { brand: 'antigravityArgon' } : {}) });
   }
   const order = providers.ids();
-  return [...unique.values()].sort((a, b) => order.indexOf(a.agent) - order.indexOf(b.agent)
-    || displayName(a.model.replace(/-(low|medium|high|xhigh|max|ultra)$/, '')).localeCompare(displayName(b.model.replace(/-(low|medium|high|xhigh|max|ultra)$/, '')), 'en', { numeric: true })
-    || effortRank(a) - effortRank(b));
+  return [...unique.values()].sort((a, b) => compareModelsNewestFirst(a, b, order));
 }
 
 function rebuildPicker() {
