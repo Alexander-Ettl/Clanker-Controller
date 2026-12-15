@@ -78,8 +78,8 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
      top of that. The sheet's own backdrop blur is dropped: inside the overlay it could only see the overlay. ----- */
   & .fs-modal:not(#cliSetupModal, #settingsModal)::before {
     background: rgb(8 8 10 / calc(0.34 * var(--well-k))); /* no colour washes here: the sheet covers all but a 10px margin, and a big gradient costs paint */
-    backdrop-filter: blur(22px) saturate(170%);
-    -webkit-backdrop-filter: blur(22px) saturate(170%);
+    backdrop-filter: blur(16px) saturate(165%);
+    -webkit-backdrop-filter: blur(16px) saturate(165%);
   }
   & .fs-modal-sheet {
     border-color: transparent;
@@ -133,8 +133,8 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     border-color: transparent;
     border-radius: 20px;
     background-color: var(--gc-pill-fill);
-    -webkit-backdrop-filter: var(--lg-bd, blur(18px) saturate(170%));
-    backdrop-filter: var(--lg-bd, blur(18px) saturate(170%));
+    -webkit-backdrop-filter: var(--lg-bd, blur(14px) saturate(165%));
+    backdrop-filter: var(--lg-bd, blur(14px) saturate(165%));
     box-shadow: var(--gc-pill-lift), var(--gc-hair), var(--gc-lit), var(--gc-pill-lip);
   }
   & :is(.history-filter-btn, .history-folder-add-btn, .project-gallery-quota, .inv-bar, .cs-route-status) {

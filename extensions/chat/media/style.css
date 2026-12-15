@@ -249,8 +249,8 @@ body:not(.has-rail) {
 
 .glass {
   background: linear-gradient(180deg, rgb(var(--sheen) / 0.09), rgb(var(--sheen) / 0) 28%), var(--eo-surface);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(16px) saturate(165%);
+  -webkit-backdrop-filter: blur(16px) saturate(165%);
   border: 1px solid var(--eo-border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-panel), inset 0 1px 0 var(--glass-edge);
@@ -376,8 +376,8 @@ body:not(.vscode-high-contrast, .vscode-high-contrast-light) .agent-logo path[fi
   border: 1px solid var(--eo-border);
   border-radius: 50%;
   background: linear-gradient(180deg, rgb(var(--sheen) / 0.09), rgb(var(--sheen) / 0) 45%), var(--eo-surface);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(14px) saturate(165%);
+  -webkit-backdrop-filter: blur(14px) saturate(165%);
   box-shadow: var(--shadow-control), inset 0 1px 0 var(--control-edge);
   color: var(--text-secondary);
   cursor: pointer;
@@ -2172,8 +2172,8 @@ body.vscode-light .agents-wt-branch {
   z-index: 0;
   pointer-events: none;
   background: rgb(8 8 10 / calc(0.5 * var(--well-k)));
-  backdrop-filter: blur(18px) saturate(160%);
-  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(15px) saturate(155%);
+  -webkit-backdrop-filter: blur(15px) saturate(155%);
 }
 
 .fs-modal[hidden] {
@@ -4579,6 +4579,7 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
   border: 1px solid var(--eo-border);
   border-radius: 12px;
   overflow: hidden;
+  contain: layout style;
   background: rgb(var(--panel-deep) / 0.72);
   box-shadow: inset 0 1px 0 rgb(var(--sheen) / 0.05);
 }
@@ -4648,7 +4649,7 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
   background: none;
   box-shadow: none;
   font-size: 12px;
-  contain: style;
+  contain: layout style;
   animation: msg-in 0.28s var(--eo-ease);
 }
 .turn.is-restored .msg-group-user,
@@ -4749,8 +4750,8 @@ body.vscode-light:not(.vscode-high-contrast-light) .tv-shell > .tv-bar {
   border: 1px solid var(--eo-border);
   border-radius: 22px;
   background: linear-gradient(180deg, rgb(var(--sheen) / 0.09), rgb(var(--sheen) / 0) 28%), var(--eo-surface);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(165%);
+  backdrop-filter: blur(16px) saturate(165%);
   box-shadow: 0 8px 32px rgb(0 0 0 / calc(0.35 * var(--shadow-k))), 0 0 34px -8px rgba(163, 230, 53, 0.4), inset 0 1px 0 rgba(217, 249, 157, 0.55);
   padding: 14px;
   font-size: 12.5px;
@@ -6122,8 +6123,8 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .suggested-file-chip
   border: 1px solid rgb(var(--ink) / 0.14);
   border-radius: 10px;
   background: rgb(var(--popup-rgb) / 0.96);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(15px) saturate(165%);
+  backdrop-filter: blur(15px) saturate(165%);
   box-shadow: 0 12px 32px rgb(0 0 0 / calc(0.48 * var(--shadow-k))), inset 0 1px 0 rgb(var(--sheen) / 0.1);
 }
 .image-context-item {
@@ -6174,8 +6175,8 @@ dialog.clanker-confirm-dialog {
   border-radius: 18px;
   background: rgb(var(--panel) / 0.92);
   color: var(--text-primary);
-  -webkit-backdrop-filter: blur(26px) saturate(185%);
-  backdrop-filter: blur(26px) saturate(185%);
+  -webkit-backdrop-filter: blur(16px) saturate(170%);
+  backdrop-filter: blur(16px) saturate(170%);
   box-shadow: 0 22px 54px rgb(0 0 0 / calc(0.56 * var(--shadow-k))), inset 0 1px 0 rgb(var(--sheen) / 0.12);
   opacity: 1;
   transform: scale(1) translateY(0);
@@ -7692,8 +7693,8 @@ body.vscode-light .detail-pip.is-filled {
     radial-gradient(88% 90% at 100% 50%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 72%),
     linear-gradient(160deg, rgb(var(--sheen) / 0.08), transparent 55%),
     var(--rail-hover-fill, color-mix(in srgb, var(--charcoal) 86%, transparent));
-  backdrop-filter: blur(18px) saturate(160%);
-  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  backdrop-filter: blur(14px) saturate(155%);
+  -webkit-backdrop-filter: blur(14px) saturate(155%);
   box-shadow:
     0 8px 32px rgb(0 0 0 / calc(0.35 * var(--shadow-k))),
     inset 1px 1px 0 rgb(var(--sheen) / 0.18),
@@ -9021,8 +9022,8 @@ body.vscode-light .msg .quote-card.is-cad { --quote-tint: #0284c7; }
   background:
     linear-gradient(160deg, rgb(var(--sheen) / 0.1), transparent 55%),
     color-mix(in srgb, var(--popup-surface, var(--charcoal)) 92%, transparent);
-  -webkit-backdrop-filter: blur(18px) saturate(160%);
-  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(14px) saturate(155%);
+  backdrop-filter: blur(14px) saturate(155%);
   box-shadow:
     0 10px 28px rgb(0 0 0 / calc(0.32 * var(--shadow-k))),
     inset 1px 1px 0 rgb(var(--sheen) / 0.18),
@@ -9936,8 +9937,8 @@ body.vscode-light:not(.vscode-high-contrast-light) .tv.is-big {
   border: 1px solid var(--eo-border);
   border-radius: 20px;
   background: linear-gradient(180deg, rgb(var(--sheen) / 0.08), rgb(var(--sheen) / 0) 24%), var(--eo-surface);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
-  backdrop-filter: blur(24px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(165%);
+  backdrop-filter: blur(16px) saturate(165%);
   box-shadow: 0 8px 28px -8px rgb(0 0 0 / calc(0.26 * var(--shadow-k))), inset 0 1px 0 rgb(var(--sheen) / 0.22);
   animation: msg-in 0.24s var(--eo-ease);
 }
@@ -10587,6 +10588,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.msg:not(.msg-us
 .thought-fold {
   align-self: stretch;
   max-width: 100%;
+  contain: layout style;
   animation: msg-in 0.28s var(--eo-ease);
 }
 .thought-fold.is-restored { animation: none; }
@@ -11391,9 +11393,23 @@ body.lg-on:not(.has-rail, .vscode-high-contrast, .vscode-high-contrast-light) .t
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.round-btn, .msg-user .msg-clamp-toggle) {
   border-color: transparent;
   background: var(--lg-top), rgb(var(--panel) / var(--lg-fill));
-  -webkit-backdrop-filter: var(--lg-bd, blur(24px) saturate(180%));
-  backdrop-filter: var(--lg-bd, blur(24px) saturate(180%));
+  -webkit-backdrop-filter: var(--lg-bd, blur(14px) saturate(165%));
+  backdrop-filter: var(--lg-bd, blur(14px) saturate(165%));
   box-shadow: var(--shadow-control), var(--lg-rim);
+}
+/* Rail buttons sit over the solid rail column, never over the scrolling transcript: skip pointless GPU backdrop readbacks. */
+body.has-rail .rail .round-btn {
+  --lg-bd: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+body.lg-on.has-rail:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail .round-btn {
+  --lg-fill: 0.24;
+  --lg-fill-hover: 0.42;
+}
+body.lg-on.has-rail.vscode-light:not(.vscode-high-contrast-light) .rail .round-btn {
+  --lg-fill: 0.56;
+  --lg-fill-hover: 0.76;
 }
 body.lg-on.vscode-light:not(.vscode-high-contrast-light) :is(.round-btn, .msg-user .msg-clamp-toggle) {
   box-shadow: 0 4px 12px -2px rgb(0 0 0 / 0.075), 0 1px 2px rgb(0 0 0 / 0.045), var(--lg-rim);
@@ -11410,7 +11426,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.round-bt
 /* Show more: a pill of glass, not a rounded box; the lit rim replaces its border. */
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .msg-user .msg-clamp-toggle { --lg-fill: 0.2; border-color: transparent; border-radius: 999px; padding-inline: 12px; }
 body.lg-on.vscode-light:not(.vscode-high-contrast-light) .msg-user .msg-clamp-toggle { --lg-fill: 0.42; }
-body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .image-context-menu { -webkit-backdrop-filter: var(--lg-bd, blur(20px) saturate(180%)); backdrop-filter: var(--lg-bd, blur(20px) saturate(180%)); }
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .image-context-menu { -webkit-backdrop-filter: var(--lg-bd, blur(15px) saturate(165%)); backdrop-filter: var(--lg-bd, blur(15px) saturate(165%)); }
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .round-btn:focus-visible { box-shadow: 0 0 0 2px var(--accent), var(--lg-rim); }
 
 body.lg-on.lg-lightweight:not(.vscode-high-contrast, .vscode-high-contrast-light) {
@@ -11420,37 +11436,44 @@ body.lg-on.lg-lightweight:not(.vscode-high-contrast, .vscode-high-contrast-light
 body.lg-on.lg-lightweight.vscode-light { --lg-fill: 0.42; --lg-fill-hover: 0.62; }
 .lg-lightweight :is(.round-btn, .msg-clamp-toggle, .rail :is(.project-pill, .history-list, .api-value-figure)) { --lg-bd: none; }
 .lg-lightweight :is(.detail-slider, .msg-pending) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* Pause decorative infinite shimmers/pulses in lightweight mode to keep idle/streaming GPU load minimal (pending-spin stays active). */
+body.lg-lightweight :is(.thought-fold.is-live .thought-icon, .tool-thumb.is-loading, .todo-step-halo, .todo-step-core) { animation: none; }
 
 /* ---------- The island as glass (liquid-glass.js adds body.lg-island once it has drawn the dock's silhouette) ----------
-   Same fused shape as the Dynamic Island's goo (docs/dynamic-island-composer-spec.md), but clear instead of charcoal.
-   The row's goo filter is off: the shapes stay transparent, and .island-glass (inserted before the row, fixed, a little
-   larger than it for the shadow) draws the body from child layers. .ig-frost is a real backdrop blur masked by the goo
-   silhouette, so the transcript scrolls underneath, blurred; .ig-tint colours it; .ig-light is the lighting (rim, bloom,
-   inner shade, outer shadow). Once the dock has settled, liquid-glass.js adds thin .ig-rim strips along the shapes' edges
-   that bend the backdrop through the rim ring, and the frost steps out of the ring. Strips rather than one big layer: a
-   backdrop filter reruns whenever anything inside its box changes, and typing in the composer must not trigger the
-   displacement. Every mask and the lighting image are set inline by the script, not through custom properties: an
-   inherited property holding a multi-kilobyte image is re-resolved by every descendant on every style recalc.
-   The transcript now runs under the dock (--dock-h is the row's height) so there is something behind the glass. */
+   The lower slab is always a single rounded contour (stackShapes), so it renders as a pure GPU-composited CSS slab
+   (.is-css-slab) with exact bounds (no PAD=40 wasted blur pixels), crisp CSS lighting/shadow, and lightweight CSS seam
+   hairlines when buds are stacked above the composer. The upper slab stays hidden (display:none) when no .model-menu
+   is open; when a menu opens, lightweight mode renders it as a pure CSS glass slab (zero SVG Gaussian blurs), while
+   refractive mode lazily builds the goo-fused SVG silhouette + rim displacement strips. */
 .island-glass { display: none; }
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   --ig-composer-alpha: 0.74;
   --ig-upper-alpha: 0.5;
   --ig-bud-alpha: 0.14;
-  --ig-lower-alpha: calc(1 - (1 - var(--ig-composer-alpha)) / (1 - var(--ig-upper-alpha)));
-  --ig-tint: linear-gradient(165deg, rgb(var(--sheen) / 0.06), rgb(var(--sheen) / 0.01) 45%, rgb(var(--sheen) / 0.03)), rgb(var(--panel) / var(--ig-lower-alpha));
+  --ig-base-alpha: calc(1 - (1 - var(--ig-composer-alpha)) / (1 - var(--ig-upper-alpha)));
+  --ig-lower-alpha: var(--ig-composer-alpha);
+  --ig-tint: linear-gradient(165deg, rgb(var(--sheen) / 0.065), rgb(var(--sheen) / 0.012) 45%, rgb(var(--sheen) / 0.032)), rgb(var(--panel) / var(--ig-lower-alpha));
   --ig-upper-tint: linear-gradient(165deg, rgb(var(--sheen) / 0.07), rgb(var(--sheen) / 0.012) 45%, rgb(var(--sheen) / 0.035)), rgb(var(--panel) / var(--ig-upper-alpha));
   --ig-blur: blur(8px) saturate(155%) brightness(1.05);
   --ig-upper-blur: blur(8px) brightness(1.03);
+  --ig-slab-shadow: 0 10px 26px -2px rgb(0 0 0 / 0.28), 0 2px 8px rgb(0 0 0 / 0.14);
+  --ig-slab-inner: inset 1px 1.5px 1px 0 rgb(255 255 255 / 0.34), inset -1px -1.2px 1px 0 rgb(255 255 255 / 0.08), inset 4px 7px 14px -4px rgb(255 255 255 / 0.1), inset -6px -9px 16px -4px rgb(0 0 0 / 0.2), inset 0 0 0 1px rgb(var(--ink) / 0.07);
+  --ig-slab-sheen: linear-gradient(150deg, rgb(var(--sheen) / 0.085) 0%, rgb(var(--sheen) / 0.018) 36%, transparent 64%, rgb(var(--sheen) / 0.028) 100%);
+}
+body.lg-island.lg-menu-open:not(.lg-lightweight, .vscode-high-contrast, .vscode-high-contrast-light) {
+  --ig-lower-alpha: var(--ig-base-alpha);
 }
 body.lg-island.vscode-light:not(.vscode-high-contrast-light) {
   --ig-composer-alpha: 0.72;
   --ig-upper-alpha: 0.62;
   --ig-bud-alpha: 0.03;
-  --ig-tint: linear-gradient(160deg, rgb(255 255 255 / 0.58), rgb(255 255 255 / 0.26) 48%, rgb(255 255 255 / 0.42)), rgb(var(--panel) / var(--ig-lower-alpha));
+  --ig-tint: linear-gradient(160deg, rgb(255 255 255 / 0.64), rgb(255 255 255 / 0.3) 48%, rgb(255 255 255 / 0.46)), rgb(var(--panel) / var(--ig-lower-alpha));
   --ig-upper-tint: linear-gradient(160deg, rgb(255 255 255 / 0.68), rgb(255 255 255 / 0.34) 48%, rgb(255 255 255 / 0.5)), rgb(var(--panel) / var(--ig-upper-alpha));
   --ig-blur: blur(7.5px) saturate(195%) brightness(1.03);
   --ig-upper-blur: blur(10px) saturate(165%) brightness(1.04);
+  --ig-slab-shadow: 0 10px 26px -2px rgb(0 0 0 / 0.11), 0 2px 6px rgb(0 0 0 / 0.05);
+  --ig-slab-inner: inset 1.2px 1.6px 1px 0 rgb(255 255 255 / 0.94), inset -1px -1.4px 1px 0 rgb(255 255 255 / 0.36), inset 4px 7px 12px -4px rgb(255 255 255 / 0.36), inset -5px -8px 14px -4px rgb(0 0 0 / 0.04), inset 0 0 0 1px rgb(var(--ink) / 0.065);
+  --ig-slab-sheen: linear-gradient(155deg, rgb(255 255 255 / 0.44) 0%, rgb(255 255 255 / 0.12) 38%, transparent 66%, rgb(255 255 255 / 0.14) 100%);
 }
 body.lg-island.lg-lightweight:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   --ig-blur: blur(5px);
@@ -11465,35 +11488,102 @@ body.lg-island.lg-lightweight.is-turn-busy:not(.vscode-high-contrast, .vscode-hi
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .island-glass {
   display: block;
   position: fixed;
+  left: 0;
+  top: 0;
   z-index: 1;
   pointer-events: none;
+  contain: layout style;
+}
+body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .island-glass[hidden] { display: none; }
+body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .island-glass.is-css-slab {
+  box-shadow: var(--ig-slab-shadow);
 }
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.ig-frost, .ig-tint, .ig-light, .ig-rim) { position: absolute; }
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.ig-frost, .ig-tint, .ig-light) { inset: 0; }
-body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .ig-frost { -webkit-backdrop-filter: var(--ig-blur); backdrop-filter: var(--ig-blur); }
-body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .ig-tint { z-index: 1; background: var(--ig-tint); }
-/* Buds stacked above the composer (attachments, mentions, replies, queue) sit only on the lower slab while the composer
-   also gets the upper slab; keep the upper region sheerer than the composer with a soft top catch-light so transcript
-   content glows gently through while rows stay crisp and legible. */
-body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .island-glass:not(.island-glass-upper) .ig-tint {
+body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .island-glass.is-css-slab :is(.ig-frost, .ig-tint, .ig-light) {
+  border-radius: inherit;
+  contain: layout style paint;
+}
+body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .ig-frost {
+  -webkit-backdrop-filter: var(--ig-blur);
+  backdrop-filter: var(--ig-blur);
+  contain: layout style paint;
+}
+body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .ig-tint {
+  z-index: 1;
+  background: var(--ig-tint);
+  contain: layout style paint;
+}
+/* Buds stacked above the composer (attachments, mentions, replies, queue) sit in the sheerer upper region of the single
+   lower slab while the composer region below --ig-composer-seam carries full --ig-lower-alpha glass density. */
+body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .island-glass:not(.island-glass-upper).has-buds .ig-tint {
   background:
     linear-gradient(to bottom, rgb(var(--sheen) / 0.065) 0%, transparent min(48px, calc(var(--ig-composer-seam, 0px) * 0.45)), transparent var(--ig-composer-seam, 0px)),
-    linear-gradient(to bottom, rgb(var(--panel) / var(--ig-bud-alpha)) calc(var(--ig-composer-seam, 0px) - 2px), transparent calc(var(--ig-composer-seam, 0px) + 2px)),
-    var(--ig-tint);
+    linear-gradient(to bottom, rgb(var(--panel) / calc(var(--ig-base-alpha) + var(--ig-bud-alpha))) calc(var(--ig-composer-seam, 0px) - 2px), rgb(var(--panel) / var(--ig-lower-alpha)) calc(var(--ig-composer-seam, 0px) + 2px)),
+    linear-gradient(165deg, rgb(var(--sheen) / 0.065), rgb(var(--sheen) / 0.012) 45%, rgb(var(--sheen) / 0.032));
 }
-body.lg-island.vscode-light:not(.vscode-high-contrast-light) .island-glass:not(.island-glass-upper) .ig-tint {
+body.lg-island.vscode-light:not(.vscode-high-contrast-light) .island-glass:not(.island-glass-upper).has-buds .ig-tint {
   background:
-    linear-gradient(to bottom, rgb(255 255 255 / 0.16) 0%, rgb(255 255 255 / var(--ig-bud-alpha)) min(36px, calc(var(--ig-composer-seam, 0px) * 0.35)), rgb(255 255 255 / var(--ig-bud-alpha)) calc(var(--ig-composer-seam, 0px) - 2px), transparent calc(var(--ig-composer-seam, 0px) + 2px)),
-    var(--ig-tint);
+    linear-gradient(to bottom, rgb(255 255 255 / 0.62) 0%, rgb(255 255 255 / 0.34) calc(var(--ig-composer-seam, 0px) - 2px), transparent calc(var(--ig-composer-seam, 0px) + 2px)),
+    linear-gradient(to bottom, rgb(var(--panel) / calc(var(--ig-base-alpha) + var(--ig-bud-alpha))) calc(var(--ig-composer-seam, 0px) - 2px), rgb(var(--panel) / var(--ig-lower-alpha)) calc(var(--ig-composer-seam, 0px) + 2px)),
+    linear-gradient(160deg, rgb(255 255 255 / 0.64), rgb(255 255 255 / 0.3) 48%, rgb(255 255 255 / 0.46));
 }
-body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .ig-light { z-index: 2; background: 0 0 / 100% 100% no-repeat; }
+body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .ig-light { z-index: 2; background: 0 0 / 100% 100% no-repeat; contain: layout style; }
+body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .island-glass.is-css-slab .ig-light {
+  opacity: 1;
+  background: var(--ig-slab-sheen);
+  box-shadow: var(--ig-slab-inner);
+}
+body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .ig-seams {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  contain: layout style paint;
+}
+body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .ig-step {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  background: #000;
+}
+body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .ig-seam {
+  position: absolute;
+  height: 2px;
+  background:
+    linear-gradient(90deg, transparent, rgb(0 0 0 / 0.42) 12%, rgb(0 0 0 / 0.42) 88%, transparent) 0 0 / 100% 1px no-repeat,
+    linear-gradient(90deg, transparent, rgb(255 255 255 / 0.13) 12%, rgb(255 255 255 / 0.13) 88%, transparent) 0 1px / 100% 1px no-repeat;
+}
+body.lg-island.vscode-light:not(.vscode-high-contrast-light) .ig-seam {
+  background:
+    linear-gradient(90deg, transparent, rgb(0 0 0 / 0.075) 12%, rgb(0 0 0 / 0.075) 88%, transparent) 0 0 / 100% 1px no-repeat,
+    linear-gradient(90deg, transparent, rgb(255 255 255 / 0.78) 12%, rgb(255 255 255 / 0.78) 88%, transparent) 0 1px / 100% 1px no-repeat;
+}
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .island-glass-upper { z-index: 3; }
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .island-glass-upper .ig-frost { -webkit-backdrop-filter: var(--ig-upper-blur); backdrop-filter: var(--ig-upper-blur); }
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .island-glass-upper .ig-tint { background: var(--ig-upper-tint); }
-body.lg-island:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light) .island-glass-upper.has-menu .ig-tint {
+body.lg-island:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light) .island-glass-upper.has-menu:not(.is-css-menu) .ig-tint {
   background:
     linear-gradient(to bottom, rgb(var(--popup-rgb) / 0.96) calc(var(--ig-menu-seam, 0px) - 6px), transparent calc(var(--ig-menu-seam, 0px) + 4px)),
     var(--ig-upper-tint);
+}
+body.lg-island:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light) .island-glass-upper.is-css-menu {
+  box-shadow: 0 -6px 24px -4px rgb(0 0 0 / 0.34), 0 2px 10px rgb(0 0 0 / 0.18);
+}
+body.lg-island:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light) .island-glass-upper.is-css-menu .ig-tint {
+  background: linear-gradient(165deg, rgb(var(--sheen) / 0.065), rgb(var(--sheen) / 0.01) 42%, transparent), rgb(var(--popup-rgb) / 0.94);
+}
+body.lg-island.vscode-light:not(.vscode-high-contrast-light) .island-glass-upper.is-css-menu {
+  box-shadow: 0 -4px 18px -2px rgb(0 0 0 / 0.09), 0 1px 4px rgb(0 0 0 / 0.04);
+}
+body.lg-island.vscode-light:not(.vscode-high-contrast-light) .island-glass-upper.is-css-menu .ig-tint {
+  background: linear-gradient(160deg, rgb(255 255 255 / 0.72), rgb(255 255 255 / 0.38) 48%, rgb(255 255 255 / 0.54)), rgb(var(--panel) / 0.78);
+}
+body.lg-island.lg-lightweight:not(.vscode-high-contrast, .vscode-high-contrast-light) .model-menu {
+  border-radius: var(--radius-lg);
 }
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .compose-row {
   position: relative;
@@ -11547,8 +11637,8 @@ body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .model-me
   border: 1px solid var(--eo-border);
   border-radius: var(--pill);
   background: rgb(var(--popup-rgb) / 0.96);
-  backdrop-filter: blur(24px) saturate(180%);
-  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(15px) saturate(165%);
+  -webkit-backdrop-filter: blur(15px) saturate(165%);
   box-shadow: var(--shadow-popover), inset 0 1px 0 var(--glass-edge);
   animation: chat-find-in 0.18s var(--eo-ease);
 }
@@ -11700,8 +11790,8 @@ body.has-rail > .transcript { padding-top: 50px; }
   border-radius: var(--pill);
   border: 1px solid rgb(255 255 255 / 0.11);
   background: linear-gradient(160deg, rgb(var(--panel-raised) / 0.84), rgb(var(--panel) / 0.72));
-  backdrop-filter: blur(22px) saturate(180%);
-  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(14px) saturate(165%);
+  -webkit-backdrop-filter: blur(14px) saturate(165%);
   box-shadow: 0 6px 20px -8px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.2), inset 0 1px 0 rgb(255 255 255 / 0.16);
   color: var(--text-primary);
   font: 560 12.5px/1 var(--font-text);
@@ -11845,8 +11935,8 @@ body:not(.vscode-light) .project-anchor-opt-mark .project-icon.is-dark {
   border-radius: 16px;
   border: 1px solid rgb(255 255 255 / 0.11);
   background: rgb(var(--popup-rgb) / 0.94);
-  backdrop-filter: blur(26px) saturate(185%);
-  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  backdrop-filter: blur(16px) saturate(170%);
+  -webkit-backdrop-filter: blur(16px) saturate(170%);
   box-shadow: var(--shadow-popover), inset 0 1px 0 rgb(255 255 255 / 0.15);
   overflow: hidden;
   transform-origin: top left;
@@ -12014,8 +12104,8 @@ body.vscode-light:not(.vscode-high-contrast-light) .project-anchor-menu {
   border: 1px solid rgb(255 255 255 / 0.11);
   background: rgb(var(--popup-rgb) / 0.94);
   color: var(--text-primary);
-  backdrop-filter: blur(26px) saturate(185%);
-  -webkit-backdrop-filter: blur(26px) saturate(185%);
+  backdrop-filter: blur(16px) saturate(170%);
+  -webkit-backdrop-filter: blur(16px) saturate(170%);
   box-shadow: var(--shadow-popover), inset 0 1px 0 rgb(255 255 255 / 0.15);
   overflow: hidden;
   transform-origin: top left;
@@ -12927,7 +13017,7 @@ button.turn-queue-combined-badge:focus-visible { outline: 1px solid var(--accent
   padding: 14px 24px;
   border-top: 1px solid rgb(var(--ink) / 0.09);
   background: color-mix(in srgb, var(--popup-surface) 93%, transparent);
-  backdrop-filter: blur(18px) saturate(1.4);
+  backdrop-filter: blur(14px) saturate(1.35);
 }
 .qc-footer-hint { font: 400 12px/1.4 var(--font-text); color: var(--text-secondary); }
 .qc-footer-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
@@ -13458,8 +13548,8 @@ body.vscode-light:not(.vscode-high-contrast-light) .tool-hover .th-panel { --cod
   padding: 7px 8px 8px;
   color: var(--text-primary);
   background: rgb(var(--popup-rgb) / 0.96);
-  -webkit-backdrop-filter: blur(20px) saturate(180%);
-  backdrop-filter: blur(20px) saturate(180%);
+  -webkit-backdrop-filter: blur(15px) saturate(165%);
+  backdrop-filter: blur(15px) saturate(165%);
   box-shadow: 0 10px 28px rgb(0 0 0 / calc(0.42 * var(--shadow-k))), inset 0 1px 0 rgb(var(--sheen) / 0.12);
   font: 12px var(--font-text);
   overflow: visible;
@@ -13805,8 +13895,8 @@ body:not(.vscode-light) .typing-correction-suggestion.is-primary {
   corner-shape: squircle;
   overflow: hidden;
   background: color-mix(in srgb, var(--popup-surface) 88%, transparent);
-  -webkit-backdrop-filter: blur(22px) saturate(165%);
-  backdrop-filter: blur(22px) saturate(165%);
+  -webkit-backdrop-filter: blur(15px) saturate(160%);
+  backdrop-filter: blur(15px) saturate(160%);
   color: var(--text-primary);
   box-shadow: 0 14px 36px -10px rgb(0 0 0 / calc(0.32 * var(--shadow-k))), inset 0 1px 0 rgb(var(--sheen) / 0.22);
   font: 12.5px/1.45 var(--font-text);
