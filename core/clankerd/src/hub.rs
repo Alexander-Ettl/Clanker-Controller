@@ -1514,8 +1514,10 @@ fn select_next_queue_head(queue: &DaemonChatQueue) -> Option<usize> {
     }
     if head.text.trim().is_empty()
         && head.attachments.is_empty()
-        && head.dispatch.prompt.trim().is_empty()
-        && head.dispatch.attachments.is_empty()
+        && head
+            .dispatch
+            .as_ref()
+            .is_none_or(|d| d.prompt.trim().is_empty() && d.attachments.is_empty())
     {
         return None;
     }
@@ -1527,7 +1529,10 @@ fn build_start_turn_command(
     last_session_id: Option<&str>,
     session_dir: Option<&str>,
 ) -> Result<StartTurnCommand, String> {
-    let dispatch: &DaemonQueueDispatch = &turn.dispatch;
+    let dispatch: &DaemonQueueDispatch = turn
+        .dispatch
+        .as_ref()
+        .ok_or_else(|| "queued turn has no pre-resolved dispatch".to_owned())?;
     let mut map = serde_json::Map::new();
     for (k, v) in &dispatch.extra {
         if k != "inheritSessionId" {
@@ -1631,7 +1636,9 @@ fn maybe_advance_detached_queue(
         select_next_queue_head(queue)?
     };
 
-    if st.queues[chat_id].turns[head_idx].pause_before {
+    if st.queues[chat_id].turns[head_idx].pause_before
+        || st.queues[chat_id].turns[head_idx].dispatch.is_none()
+    {
         if let Some(queue) = st.queues.get_mut(chat_id) {
             queue.paused = true;
         }
@@ -2252,14 +2259,14 @@ mod tests {
             priority,
             editing,
             attachments: Vec::new(),
-            dispatch: DaemonQueueDispatch {
+            dispatch: Some(DaemonQueueDispatch {
                 agent: "claude".to_owned(),
                 model: Some("sonnet".to_owned()),
                 prompt: format!("prompt-{id}"),
                 cwd: "/tmp".to_owned(),
                 inherit_session_id: true,
                 ..DaemonQueueDispatch::default()
-            },
+            }),
         };
 
         // 1. Priority turn bypasses paused=true and runs first; editing=true blocks head.
