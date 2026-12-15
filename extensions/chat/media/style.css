@@ -10808,6 +10808,20 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.msg:not(.msg-us
 /* No chevron or copy button: click the header or text to fold, right-click for Collapse / Copy. An open untitled thought
    has no header row, so its summary shrinks to the icon, pinned beside the first line of text instead of above it. */
 .thought-fold { position: relative; }
+.thought-fold[open]::before {
+  content: '';
+  position: absolute;
+  left: calc(var(--turn-gutter, 6px) + var(--turn-icon-col, 16px) / 2 - 0.5px);
+  top: 23px;
+  bottom: 6px;
+  width: 1px;
+  background: rgb(var(--ink) / 0.08);
+  pointer-events: none;
+  transition: opacity 0.18s var(--eo-ease);
+}
+.thought-fold[open].has-title::before { top: 24px; }
+.thought-fold[open]:has(> .thought-body:empty)::before,
+.thought-fold.is-closing::before { opacity: 0; }
 .thought-fold[open]:not(.has-title) > summary {
   position: absolute;
   top: 0;
@@ -10882,7 +10896,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.msg:not(.msg-us
 .thought-body .code-block code { padding: 0; background: transparent; font-weight: 400; color: inherit; }
 .thought-fold.is-closing .thought-body { padding-top: 0; padding-bottom: 0; opacity: 0; overflow: hidden; }
 @media (prefers-reduced-motion: reduce) {
-  .thought-fold, .thought-body { animation: none; transition: none; }
+  .thought-fold, .thought-body, .thought-fold[open]::before { animation: none; transition: none; }
   .thought-fold.is-live .thought-icon { animation: none; }
 }
 
