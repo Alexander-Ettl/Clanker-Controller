@@ -1088,7 +1088,7 @@ test('glass-ui.css adds no backdrop blur on small controls (paint only, see the 
 });
 
 test('the webview HTML links glass-ui.css after the other stylesheets', () => {
-  const ext = fs.readFileSync(path.join(__dirname, '../extension.js'), 'utf8');
+  const ext = fs.readFileSync(path.join(__dirname, '../extension.ts'), 'utf8');
   const styleIdx = ext.indexOf('<link rel="stylesheet" href="${styleUri}">');
   const glassIdx = ext.indexOf('<link rel="stylesheet" href="${glassUiStyleUri}"');
   assert.ok(styleIdx > 0 && glassIdx > styleIdx, 'glass-ui.css must come after style.css so it wins');

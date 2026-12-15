@@ -1,0 +1,25 @@
+{
+  "//": "Type-checks extensions/chat/extension.ts with Node + VS Code types (erasableSyntaxOnly CJS). Run: npm run typecheck.",
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": false,
+    "noEmit": true,
+    "strict": false,
+    "noImplicitAny": false,
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "esModuleInterop": true,
+    "moduleDetection": "force",
+    "target": "ES2023",
+    "lib": ["ES2023"],
+    "module": "commonjs",
+    "moduleResolution": "node10",
+    "skipLibCheck": true,
+    "typeRoots": ["C:/Dev/tools/ts/node_modules/@types"],
+    "types": ["node", "vscode"],
+    "maxNodeModuleJsDepth": 0
+  },
+  "files": [
+    "extensions/chat/extension.ts"
+  ]
+}

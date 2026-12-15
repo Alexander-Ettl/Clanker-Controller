@@ -704,7 +704,7 @@ test('presetIcons loads all 97 safe monochrome SVGs and sanitizes untrusted SVG'
     assert.ok(sanitizeSkillSvg(svg).includes('<svg'), `preset ${id} survives SVG sanitizer`);
   }
   // Ensure picker presets do not reuse the sidebar rail button path data (WorkTree, Settings, Find, Agents).
-  const extSrc = fs.readFileSync(path.join(__dirname, '..', 'extension.js'), 'utf8');
+  const extSrc = fs.readFileSync(path.join(__dirname, '..', 'extension.ts'), 'utf8');
   const railSlice = extSrc.slice(extSrc.indexOf('const CHAT_BUTTONS'), extSrc.indexOf('function railMarkup') + 3500);
   const railPaths = new Set([...railSlice.matchAll(/\bd="([^"]{12,})"/g)].map((m) => m[1].replace(/\s+/g, ' ').trim()));
   for (const [id, svg] of Object.entries(presets)) {
