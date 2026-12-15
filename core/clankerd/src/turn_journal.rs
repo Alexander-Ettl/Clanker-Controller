@@ -5,7 +5,7 @@
 //! buffer, and atomically persists checkpoints + final `TurnComplete` snapshots
 //! to `<session_dir>/<chat_id>.json` whenever no UI client is attached.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -69,6 +69,8 @@ pub struct TurnSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     pub completed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -114,6 +116,10 @@ impl TurnAccumulator {
 
     pub fn snapshot(&self) -> TurnSnapshot {
         self.snapshot.clone()
+    }
+
+    pub fn error(&self) -> Option<&str> {
+        self.snapshot.error.as_deref()
     }
 
     pub fn apply(&mut self, event: &StreamEvent) {
@@ -220,9 +226,32 @@ impl TurnAccumulator {
                 }
                 self.dirty = true;
             }
+            StreamEvent::Session {
+                session_id, agent, ..
+            } => {
+                if !session_id.trim().is_empty() {
+                    self.snapshot.session_id = Some(session_id.clone());
+                    self.dirty = true;
+                }
+                if let Some(a) = agent {
+                    if self.snapshot.agent.is_none() {
+                        self.snapshot.agent = Some(a.clone());
+                    }
+                }
+            }
             StreamEvent::Error { message, agent, .. } => {
                 self.in_thought = false;
                 self.snapshot.error = Some(message.clone());
+                if let Some(a) = agent {
+                    if self.snapshot.agent.is_none() {
+                        self.snapshot.agent = Some(a.clone());
+                    }
+                }
+                self.dirty = true;
+            }
+            StreamEvent::UpstreamError { detail, agent, .. } => {
+                self.in_thought = false;
+                self.snapshot.error = Some(detail.clone());
                 if let Some(a) = agent {
                     if self.snapshot.agent.is_none() {
                         self.snapshot.agent = Some(a.clone());
@@ -495,55 +524,92 @@ pub fn write_through_chat_json(
     let Some(root) = doc.as_object_mut() else {
         return Ok(false);
     };
-    let Some(messages) = root.get_mut("messages").and_then(Value::as_array_mut) else {
-        return Ok(false);
-    };
-
-    let target = messages.iter_mut().rev().find(|entry| {
-        entry.get("role").and_then(Value::as_str) == Some("assistant")
-            && entry.get("inProgress").and_then(Value::as_bool) == Some(true)
-    });
-
-    let Some(Value::Object(msg)) = target else {
-        return Ok(false);
-    };
-
     let now = now_iso_utc();
-    msg.insert("text".to_owned(), Value::String(snapshot.text.clone()));
-    if !snapshot.thoughts.is_empty() {
-        msg.insert("thoughts".to_owned(), json!(snapshot.thoughts));
-    }
-    if !snapshot.tools.is_empty() {
-        if let Ok(tools_val) = serde_json::to_value(&snapshot.tools) {
-            msg.insert("tools".to_owned(), tools_val);
+    let msg_agent: Option<String> = {
+        let Some(messages) = root.get_mut("messages").and_then(Value::as_array_mut) else {
+            return Ok(false);
+        };
+
+        let target = messages.iter_mut().rev().find(|entry| {
+            entry.get("role").and_then(Value::as_str) == Some("assistant")
+                && entry.get("inProgress").and_then(Value::as_bool) == Some(true)
+        });
+
+        let Some(Value::Object(msg)) = target else {
+            return Ok(false);
+        };
+
+        msg.insert("text".to_owned(), Value::String(snapshot.text.clone()));
+        if !snapshot.thoughts.is_empty() {
+            msg.insert("thoughts".to_owned(), json!(snapshot.thoughts));
         }
-    }
-    if let Some(usage) = &snapshot.usage {
-        msg.insert("usage".to_owned(), usage.clone());
-    }
-    if let Some(model) = &snapshot.model {
-        msg.insert("model".to_owned(), Value::String(model.clone()));
-    }
-    if let Some(agent) = &snapshot.agent {
-        let missing_agent = msg
-            .get("agent")
+        if !snapshot.tools.is_empty() {
+            if let Ok(tools_val) = serde_json::to_value(&snapshot.tools) {
+                msg.insert("tools".to_owned(), tools_val);
+            }
+        }
+        if let Some(usage) = &snapshot.usage {
+            msg.insert("usage".to_owned(), usage.clone());
+        }
+        if let Some(model) = &snapshot.model {
+            msg.insert("model".to_owned(), Value::String(model.clone()));
+        }
+        if let Some(agent) = &snapshot.agent {
+            let missing_agent = msg
+                .get("agent")
+                .and_then(Value::as_str)
+                .is_none_or(|s| s.trim().is_empty());
+            if missing_agent {
+                msg.insert("agent".to_owned(), Value::String(agent.clone()));
+            }
+        }
+        if let Some(err) = &snapshot.error {
+            msg.insert("error".to_owned(), Value::String(err.clone()));
+        }
+        if snapshot.completed {
+            msg.insert("inProgress".to_owned(), Value::Bool(false));
+            msg.insert("at".to_owned(), Value::String(now.clone()));
+            if snapshot.interrupted == Some(true) {
+                msg.insert("interrupted".to_owned(), Value::Bool(true));
+            }
+            if let Some(cost) = snapshot.cost_usd {
+                msg.insert("costUsd".to_owned(), json!(cost));
+            }
+        }
+        msg.get("agent")
             .and_then(Value::as_str)
-            .is_none_or(|s| s.trim().is_empty());
-        if missing_agent {
-            msg.insert("agent".to_owned(), Value::String(agent.clone()));
-        }
-    }
-    if let Some(err) = &snapshot.error {
-        msg.insert("error".to_owned(), Value::String(err.clone()));
-    }
-    if snapshot.completed {
-        msg.insert("inProgress".to_owned(), Value::Bool(false));
-        msg.insert("at".to_owned(), Value::String(now.clone()));
-        if snapshot.interrupted == Some(true) {
-            msg.insert("interrupted".to_owned(), Value::Bool(true));
-        }
-        if let Some(cost) = snapshot.cost_usd {
-            msg.insert("costUsd".to_owned(), json!(cost));
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+
+    if let Some(sid) = snapshot
+        .session_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let agent_key = snapshot
+            .agent
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .or(msg_agent)
+            .or_else(|| {
+                root.get("agent")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            });
+        if let Some(agent_key) = agent_key {
+            if !root.get("cliSessions").is_some_and(Value::is_object) {
+                root.insert("cliSessions".to_owned(), json!({}));
+            }
+            if let Some(cli_sessions) = root.get_mut("cliSessions").and_then(Value::as_object_mut) {
+                cli_sessions.insert(agent_key, Value::String(sid.to_owned()));
+            }
         }
     }
 
@@ -552,15 +618,187 @@ pub fn write_through_chat_json(
     Ok(true)
 }
 
+/// Atomically records the start of a detached queued turn in `<session_dir>/<chat_id>.json`:
+/// removes `popped_turn_id` from `chat.turnQueue.turns` (and `turn:<id>` from `chat.turnQueue.order`),
+/// appends `{ role: "user", text, at }` and `{ role: "assistant", text: "", model, inProgress: true, at }`
+/// to `chat.messages`, and saves atomically.
+#[allow(clippy::too_many_arguments)]
+pub fn start_detached_turn_chat_json(
+    session_dir: &str,
+    chat_id: &str,
+    popped_turn_id: &str,
+    user_text: &str,
+    attachments: &[Value],
+    model: Option<&str>,
+    agent: Option<&str>,
+    remaining_turn_ids: &[String],
+) -> io::Result<bool> {
+    let _ = remaining_turn_ids;
+    if !is_valid_chat_id(chat_id) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid chat_id",
+        ));
+    }
+    let dir = Path::new(session_dir);
+    if !dir.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "session_dir must be absolute",
+        ));
+    }
+    let path = dir.join(format!("{chat_id}.json"));
+    let raw = match fs::read_to_string(&path) {
+        Ok(r) => r,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err),
+    };
+    let mut doc: Value = serde_json::from_str(&raw)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+
+    let Some(root) = doc.as_object_mut() else {
+        return Ok(false);
+    };
+
+    if let Some(tq) = root.get_mut("turnQueue").and_then(Value::as_object_mut) {
+        if let Some(turns) = tq.get_mut("turns").and_then(Value::as_array_mut) {
+            turns.retain(|entry| entry.get("id").and_then(Value::as_str) != Some(popped_turn_id));
+        }
+        if let Some(order) = tq.get_mut("order").and_then(Value::as_array_mut) {
+            let turn_key = format!("turn:{popped_turn_id}");
+            let sched_key = format!("scheduled:{popped_turn_id}");
+            order.retain(|entry| {
+                entry
+                    .as_str()
+                    .is_none_or(|s| s != turn_key && s != sched_key)
+            });
+        }
+    }
+
+    if !root.get("messages").is_some_and(Value::is_array) {
+        root.insert("messages".to_owned(), Value::Array(Vec::new()));
+    }
+    let now = now_iso_utc();
+    if let Some(messages) = root.get_mut("messages").and_then(Value::as_array_mut) {
+        let mut user_msg = Map::new();
+        user_msg.insert("role".to_owned(), Value::String("user".to_owned()));
+        user_msg.insert("text".to_owned(), Value::String(user_text.to_owned()));
+        user_msg.insert("at".to_owned(), Value::String(now.clone()));
+        if !attachments.is_empty() {
+            user_msg.insert("attachments".to_owned(), Value::Array(attachments.to_vec()));
+        }
+        messages.push(Value::Object(user_msg));
+
+        let mut asst_msg = Map::new();
+        asst_msg.insert("role".to_owned(), Value::String("assistant".to_owned()));
+        asst_msg.insert("text".to_owned(), Value::String(String::new()));
+        if let Some(m) = model.map(str::trim).filter(|s| !s.is_empty()) {
+            asst_msg.insert("model".to_owned(), Value::String(m.to_owned()));
+        }
+        if let Some(a) = agent.map(str::trim).filter(|s| !s.is_empty()) {
+            asst_msg.insert("agent".to_owned(), Value::String(a.to_owned()));
+        }
+        asst_msg.insert("inProgress".to_owned(), Value::Bool(true));
+        asst_msg.insert("at".to_owned(), Value::String(now.clone()));
+        messages.push(Value::Object(asst_msg));
+    }
+
+    root.insert("updatedAt".to_owned(), Value::String(now));
+    write_json_atomic(&path, &doc)?;
+    Ok(true)
+}
+
+/// Atomically sets `chat.turnQueue.paused = true` in `<session_dir>/<chat_id>.json`.
+pub fn pause_detached_queue_chat_json(session_dir: &str, chat_id: &str) -> io::Result<bool> {
+    if !is_valid_chat_id(chat_id) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid chat_id",
+        ));
+    }
+    let dir = Path::new(session_dir);
+    if !dir.is_absolute() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "session_dir must be absolute",
+        ));
+    }
+    let path = dir.join(format!("{chat_id}.json"));
+    let raw = match fs::read_to_string(&path) {
+        Ok(r) => r,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(false),
+        Err(err) => return Err(err),
+    };
+    let mut doc: Value = serde_json::from_str(&raw)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+
+    let Some(root) = doc.as_object_mut() else {
+        return Ok(false);
+    };
+    if !root.get("turnQueue").is_some_and(Value::is_object) {
+        root.insert("turnQueue".to_owned(), json!({}));
+    }
+    if let Some(tq) = root.get_mut("turnQueue").and_then(Value::as_object_mut) {
+        tq.insert("paused".to_owned(), Value::Bool(true));
+    }
+    root.insert("updatedAt".to_owned(), Value::String(now_iso_utc()));
+    write_json_atomic(&path, &doc)?;
+    Ok(true)
+}
+
+/// Ordered durable `ChatStore` write-through operations processed by [`TurnJournalWriter`].
+#[derive(Debug, Clone)]
+pub enum JournalOp {
+    FlushTurn {
+        session_dir: String,
+        chat_id: String,
+        snapshot: TurnSnapshot,
+    },
+    StartDetachedTurn {
+        session_dir: String,
+        chat_id: String,
+        popped_turn_id: String,
+        user_text: String,
+        attachments: Vec<Value>,
+        model: Option<String>,
+        agent: Option<String>,
+        remaining_turn_ids: Vec<String>,
+    },
+    PauseDetachedQueue {
+        session_dir: String,
+        chat_id: String,
+    },
+}
+
+impl JournalOp {
+    fn key(&self) -> (&str, &str) {
+        match self {
+            Self::FlushTurn {
+                session_dir,
+                chat_id,
+                ..
+            }
+            | Self::StartDetachedTurn {
+                session_dir,
+                chat_id,
+                ..
+            }
+            | Self::PauseDetachedQueue {
+                session_dir,
+                chat_id,
+            } => (session_dir.as_str(), chat_id.as_str()),
+        }
+    }
+}
+
 #[derive(Default)]
 struct JournalQueue {
-    order: VecDeque<(String, String)>,
-    pending: HashMap<(String, String), TurnSnapshot>,
+    ops: VecDeque<JournalOp>,
     closed: bool,
 }
 
-/// Dedicated background writer that coalesces and persists detached turn
-/// snapshots off the hot streaming thread.
+/// Dedicated background writer that executes ordered durable write-through
+/// operations off the hot streaming thread.
 pub struct TurnJournalWriter {
     shared: Arc<(Mutex<JournalQueue>, Condvar)>,
     worker: Mutex<Option<JoinHandle<()>>>,
@@ -585,26 +823,21 @@ impl TurnJournalWriter {
                         let mut q = lock_q
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner);
-                        while q.order.is_empty() && !q.closed {
+                        while q.ops.is_empty() && !q.closed {
                             q = cv
                                 .wait(q)
                                 .unwrap_or_else(std::sync::PoisonError::into_inner);
                         }
-                        if let Some(key) = q.order.pop_front() {
-                            q.pending.remove(&key).map(|snap| (key, snap))
+                        if let Some(op) = q.ops.pop_front() {
+                            Some(op)
                         } else if q.closed {
                             break;
                         } else {
                             None
                         }
                     };
-                    if let Some(((session_dir, chat_id), snapshot)) = next {
-                        if let Err(err) = write_through_chat_json(&session_dir, &chat_id, &snapshot)
-                        {
-                            eprintln!(
-                                "clankerd: detached write-through failed for {chat_id}: {err}"
-                            );
-                        }
+                    if let Some(op) = next {
+                        execute_journal_op(op);
                     }
                 }
             })
@@ -615,10 +848,10 @@ impl TurnJournalWriter {
         }
     }
 
-    /// Enqueues a durable snapshot flush without blocking the caller.
-    /// Multiple queued updates for the same `(session_dir, chat_id)` coalesce to
-    /// the latest snapshot while preserving ordering.
-    pub fn enqueue(&self, session_dir: String, chat_id: String, snapshot: TurnSnapshot) {
+    /// Enqueues an ordered journal operation without blocking the caller.
+    /// Non-completed `FlushTurn` updates for the same `(session_dir, chat_id)`
+    /// coalesce in place when no turn-boundary op follows them.
+    pub fn enqueue_op(&self, op: JournalOp) {
         let (lock_q, cv) = &*self.shared;
         let mut q = lock_q
             .lock()
@@ -626,12 +859,40 @@ impl TurnJournalWriter {
         if q.closed {
             return;
         }
-        let key = (session_dir, chat_id);
-        if !q.pending.contains_key(&key) {
-            q.order.push_back(key.clone());
+        if let JournalOp::FlushTurn {
+            ref session_dir,
+            ref chat_id,
+            ref snapshot,
+        } = op
+        {
+            for existing in q.ops.iter_mut().rev() {
+                if existing.key() != (session_dir.as_str(), chat_id.as_str()) {
+                    continue;
+                }
+                match existing {
+                    JournalOp::FlushTurn {
+                        snapshot: prev_snap,
+                        ..
+                    } if !prev_snap.completed => {
+                        *prev_snap = snapshot.clone();
+                        cv.notify_one();
+                        return;
+                    }
+                    _ => break,
+                }
+            }
         }
-        q.pending.insert(key, snapshot);
+        q.ops.push_back(op);
         cv.notify_one();
+    }
+
+    /// Enqueues a durable snapshot flush without blocking the caller.
+    pub fn enqueue(&self, session_dir: String, chat_id: String, snapshot: TurnSnapshot) {
+        self.enqueue_op(JournalOp::FlushTurn {
+            session_dir,
+            chat_id,
+            snapshot,
+        });
     }
 
     /// Drains all queued writes and joins the background journal thread.
@@ -651,6 +912,51 @@ impl TurnJournalWriter {
             .take();
         if let Some(h) = handle {
             let _ = h.join();
+        }
+    }
+}
+
+fn execute_journal_op(op: JournalOp) {
+    match op {
+        JournalOp::FlushTurn {
+            session_dir,
+            chat_id,
+            snapshot,
+        } => {
+            if let Err(err) = write_through_chat_json(&session_dir, &chat_id, &snapshot) {
+                eprintln!("clankerd: detached write-through failed for {chat_id}: {err}");
+            }
+        }
+        JournalOp::StartDetachedTurn {
+            session_dir,
+            chat_id,
+            popped_turn_id,
+            user_text,
+            attachments,
+            model,
+            agent,
+            remaining_turn_ids,
+        } => {
+            if let Err(err) = start_detached_turn_chat_json(
+                &session_dir,
+                &chat_id,
+                &popped_turn_id,
+                &user_text,
+                &attachments,
+                model.as_deref(),
+                agent.as_deref(),
+                &remaining_turn_ids,
+            ) {
+                eprintln!("clankerd: start detached turn failed for {chat_id}: {err}");
+            }
+        }
+        JournalOp::PauseDetachedQueue {
+            session_dir,
+            chat_id,
+        } => {
+            if let Err(err) = pause_detached_queue_chat_json(&session_dir, &chat_id) {
+                eprintln!("clankerd: pause detached queue failed for {chat_id}: {err}");
+            }
         }
     }
 }

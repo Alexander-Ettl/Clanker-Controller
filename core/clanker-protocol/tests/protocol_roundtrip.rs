@@ -175,6 +175,7 @@ fn commands_capabilities_responses_and_handshake_roundtrip() {
                 binary_path: None,
                 agy_home: None,
                 session_dir: None,
+                workspace_roots: None,
             })),
         ),
         Envelope::cmd(

@@ -24,6 +24,9 @@ pub const METHOD_GATEWAY_STOP: &str = "clanker/gateway.stop";
 pub const METHOD_ROUTINE_REDUCE: &str = "clanker/routine.reduce";
 pub const METHOD_PROJECTS_LIST: &str = "clanker/projects.list";
 pub const METHOD_PROJECTS_SAVE: &str = "clanker/projects.save";
+pub const METHOD_QUEUE_SYNC: &str = "clanker/queue.sync";
+pub const METHOD_QUEUE_GET: &str = "clanker/queue.get";
+pub const METHOD_QUEUE_CLEAR: &str = "clanker/queue.clear";
 
 pub const SERVICE_PREFIX: &str = "clanker/";
 
@@ -53,6 +56,8 @@ pub struct ServiceCapabilities {
     pub routine: u32,
     #[serde(default)]
     pub projects: u32,
+    #[serde(default)]
+    pub queue: u32,
 }
 
 impl ServiceCapabilities {
@@ -67,6 +72,7 @@ impl ServiceCapabilities {
             gateway: 1,
             routine: 1,
             projects: 1,
+            queue: 1,
         }
     }
 }
@@ -446,6 +452,101 @@ pub struct ProjectsSaveResult {
     pub count: usize,
 }
 
+// ---- Daemon-side Queued Multi-Turn Continuity RPC payloads (Phase 2) ----
+
+/// Dispatch configuration carried by each queued follow-up turn so `clankerd` can
+/// start the next turn autonomously while detached.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonQueueDispatch {
+    pub agent: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    pub prompt: String,
+    pub cwd: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_roots: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<String>,
+    #[serde(default)]
+    pub plan_mode: bool,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<String>,
+    #[serde(default)]
+    pub inherit_session_id: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resume: Option<String>,
+    #[serde(flatten, default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub extra: BTreeMap<String, Value>,
+}
+
+/// One queued follow-up turn synced to `clankerd`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DaemonQueuedTurn {
+    pub id: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_id: Option<String>,
+    #[serde(default)]
+    pub pause_before: bool,
+    #[serde(default)]
+    pub priority: bool,
+    #[serde(default)]
+    pub editing: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<Value>,
+    pub dispatch: DaemonQueueDispatch,
+}
+
+/// Request for `clanker/queue.sync`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueSyncParams {
+    pub chat_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_dir: Option<String>,
+    #[serde(default)]
+    pub paused: bool,
+    #[serde(default)]
+    pub order: Vec<String>,
+    #[serde(default)]
+    pub turns: Vec<DaemonQueuedTurn>,
+}
+
+/// Request for `clanker/queue.get`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueGetParams {
+    pub chat_id: String,
+}
+
+/// Request for `clanker/queue.clear`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueClearParams {
+    pub chat_id: String,
+}
+
+/// Result payload returned by `clanker/queue.sync`, `clanker/queue.get`, and `clanker/queue.clear`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct QueueStateResult {
+    pub chat_id: String,
+    pub paused: bool,
+    #[serde(default)]
+    pub order: Vec<String>,
+    #[serde(default)]
+    pub turns: Vec<DaemonQueuedTurn>,
+    #[serde(default)]
+    pub dispatched_ids: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_queue_id: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -459,11 +560,15 @@ mod tests {
         assert!(is_service_rpc_method(METHOD_ROUTINE_REDUCE));
         assert!(is_service_rpc_method(METHOD_PROJECTS_LIST));
         assert!(is_service_rpc_method(METHOD_PROJECTS_SAVE));
+        assert!(is_service_rpc_method(METHOD_QUEUE_SYNC));
+        assert!(is_service_rpc_method(METHOD_QUEUE_GET));
+        assert!(is_service_rpc_method(METHOD_QUEUE_CLEAR));
         assert!(!is_service_rpc_method("clankerd/list_sessions"));
 
         let caps = ServiceCapabilities::current();
         assert_eq!(caps.routine, 1);
         assert_eq!(caps.projects, 1);
+        assert_eq!(caps.queue, 1);
         let json = serde_json::to_string(&caps).unwrap();
         let back: ServiceCapabilities = serde_json::from_str(&json).unwrap();
         assert_eq!(back, caps);

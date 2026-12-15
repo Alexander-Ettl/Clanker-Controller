@@ -1591,6 +1591,7 @@ mod tests {
             binary_path: None,
             agy_home: None,
             session_dir: None,
+            workspace_roots: None,
         };
         mux.handle_start_turn(None, "c1".to_owned(), Some("t1".to_owned()), cmd);
         let child_gen = mux.sessions.get("c1").unwrap().child_gen;

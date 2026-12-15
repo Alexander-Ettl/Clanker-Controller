@@ -14,6 +14,7 @@
 //!   command and SIGTERM/SIGINT/Ctrl+C all end in the same teardown, which
 //!   reaps every child CLI tree before the process exits.
 
+pub mod acp_host;
 pub mod auth;
 pub mod config;
 pub mod daemon;
@@ -28,6 +29,7 @@ pub mod transport;
 pub mod turn_journal;
 pub mod watchdog;
 
+pub use acp_host::{is_acp_capability_method, resolve_workspace_path, AcpHostManager};
 pub use auth::{AuthOutcome, Token, TokenError, AUTH_METHOD};
 pub use config::{
     parse_args, parse_args_with_shared_env, Action, Config, ConfigError,
@@ -47,7 +49,7 @@ pub use hub_core::{
     HubEventKind, Seq, SequencedEvent,
 };
 pub use state::{compute_current_exe_sha256, default_shared_state_path, SharedDaemonState};
-pub use turn_journal::{ToolCallSnapshot, TurnAccumulator, TurnSnapshot};
+pub use turn_journal::{JournalOp, ToolCallSnapshot, TurnAccumulator, TurnSnapshot};
 
 /// Environment variable the parent uses to hand over the bearer token.
 /// `clankerd` removes it from its own environment so child CLIs never inherit it.

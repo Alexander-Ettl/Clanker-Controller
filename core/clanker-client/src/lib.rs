@@ -19,16 +19,18 @@ use clanker_protocol::{
     ChatSaveParams, ChatSaveResult, ChatsListParams, ChatsListResult, Command, CostBatchParams,
     CostBatchResult, Envelope, FramingError, GatewayStartParams, GatewayStatusResult, Handshake,
     NdjsonReader, NdjsonWriter, ProjectsListParams, ProjectsListResult, ProjectsSaveParams,
-    ProjectsSaveResult, RoutineReduceParams, RoutineReduceResult, RpcError,
-    SchedulerEvaluateParams, SchedulerEvaluateResult, SchedulerListParams, SchedulerListResult,
-    SchedulerRemoveParams, SchedulerRemoveResult, SchedulerUpsertParams, SchedulerUpsertResult,
-    SearchMessagesParams, SearchMessagesResult, ServiceCapabilities, ServicePingResult,
-    ShutdownResult, UsageSummarizeParams, MAX_FRAME_BYTES, METHOD_CHATS_DELETE, METHOD_CHATS_LIST,
+    ProjectsSaveResult, QueueClearParams, QueueGetParams, QueueStateResult, QueueSyncParams,
+    RoutineReduceParams, RoutineReduceResult, RpcError, SchedulerEvaluateParams,
+    SchedulerEvaluateResult, SchedulerListParams, SchedulerListResult, SchedulerRemoveParams,
+    SchedulerRemoveResult, SchedulerUpsertParams, SchedulerUpsertResult, SearchMessagesParams,
+    SearchMessagesResult, ServiceCapabilities, ServicePingResult, ShutdownResult,
+    UsageSummarizeParams, MAX_FRAME_BYTES, METHOD_CHATS_DELETE, METHOD_CHATS_LIST,
     METHOD_CHATS_LOAD, METHOD_CHATS_SAVE, METHOD_COST_BATCH, METHOD_GATEWAY_START,
     METHOD_GATEWAY_STATUS, METHOD_GATEWAY_STOP, METHOD_PROJECTS_LIST, METHOD_PROJECTS_SAVE,
-    METHOD_ROUTINE_REDUCE, METHOD_SCHEDULER_EVALUATE, METHOD_SCHEDULER_LIST,
-    METHOD_SCHEDULER_REMOVE, METHOD_SCHEDULER_UPSERT, METHOD_SEARCH_MESSAGES, METHOD_SERVICE_PING,
-    METHOD_USAGE_SUMMARIZE, PROTOCOL_VERSION,
+    METHOD_QUEUE_CLEAR, METHOD_QUEUE_GET, METHOD_QUEUE_SYNC, METHOD_ROUTINE_REDUCE,
+    METHOD_SCHEDULER_EVALUATE, METHOD_SCHEDULER_LIST, METHOD_SCHEDULER_REMOVE,
+    METHOD_SCHEDULER_UPSERT, METHOD_SEARCH_MESSAGES, METHOD_SERVICE_PING, METHOD_USAGE_SUMMARIZE,
+    PROTOCOL_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -216,6 +218,8 @@ pub struct Welcome {
     pub draining: bool,
     #[serde(default)]
     pub active_sessions: usize,
+    #[serde(default)]
+    pub acp_host_capabilities: bool,
     pub core: Handshake,
     #[serde(default)]
     pub services: ServiceCapabilities,
@@ -242,6 +246,8 @@ pub struct SessionSummary {
     pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_queue_id: Option<String>,
     pub subscribers: usize,
     pub buffered_events: usize,
     pub pending_approvals: usize,
@@ -266,6 +272,8 @@ pub struct AttachSessionResult {
     pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_queue_id: Option<String>,
     #[serde(default)]
     pub replayed: Vec<Envelope>,
     #[serde(default)]
@@ -758,6 +766,39 @@ impl ClankerdClient {
         let (val, _) = self.request_rpc(METHOD_PROJECTS_SAVE, raw)?;
         serde_json::from_value(val)
             .map_err(|e| ClientError::Protocol(format!("invalid projects_save result: {e}")))
+    }
+
+    /// Synchronizes a chat's follow-up turn queue to `clankerd` (`clanker/queue.sync`).
+    pub fn queue_sync(
+        &mut self,
+        params: &QueueSyncParams,
+    ) -> Result<QueueStateResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode queue_sync params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_QUEUE_SYNC, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid queue_sync result: {e}")))
+    }
+
+    /// Reads the daemon-tracked queue state for a chat (`clanker/queue.get`).
+    pub fn queue_get(&mut self, params: &QueueGetParams) -> Result<QueueStateResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode queue_get params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_QUEUE_GET, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid queue_get result: {e}")))
+    }
+
+    /// Clears the daemon-tracked queue state for a chat (`clanker/queue.clear`).
+    pub fn queue_clear(
+        &mut self,
+        params: &QueueClearParams,
+    ) -> Result<QueueStateResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode queue_clear params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_QUEUE_CLEAR, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid queue_clear result: {e}")))
     }
 
     /// Requests a clean daemon shutdown (reaping all managed CLI process trees).

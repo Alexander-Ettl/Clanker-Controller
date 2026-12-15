@@ -1387,6 +1387,7 @@ mod tests {
             binary_path: None,
             agy_home: None,
             session_dir: None,
+            workspace_roots: None,
         }
     }
 

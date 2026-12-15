@@ -1207,6 +1207,7 @@ mod tests {
                 binary_path: Some("/usr/bin/grok".to_owned()),
                 agy_home: None,
                 session_dir: None,
+                workspace_roots: None,
             },
         }
     }

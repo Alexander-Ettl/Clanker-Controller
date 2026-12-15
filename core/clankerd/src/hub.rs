@@ -18,18 +18,21 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{self, Read, Write};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use clanker_protocol::{
-    Envelope, NdjsonFramer, RespondApprovalCommand, RpcError, StreamEvent,
+    Command, DaemonQueueDispatch, DaemonQueuedTurn, Envelope, NdjsonFramer, QueueStateResult,
+    QueueSyncParams, RespondApprovalCommand, RpcError, StartTurnCommand, StopReason, StreamEvent,
     METHOD_AGY_TRAJECTORY_READ,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+use crate::acp_host::{self, AcpHostManager};
 use crate::transport::Conn;
 use crate::turn_journal::{
-    TurnAccumulator, TurnJournalWriter, TurnSnapshot, DETACHED_CHECKPOINT_INTERVAL,
+    JournalOp, TurnAccumulator, TurnJournalWriter, TurnSnapshot, DETACHED_CHECKPOINT_INTERVAL,
 };
 
 /// Frames queued per client before it is considered too slow and dropped.
@@ -43,6 +46,9 @@ pub const ERR_NO_HOST_CLIENT: &str = "NO_HOST_CLIENT";
 pub const PROBE_ID_PREFIX: &str = "clankerd:probe:";
 /// Prefix of client-namespaced command ids inside the daemon.
 pub const CLIENT_TAG_PREFIX: &str = "clankerd-c";
+/// Prefix of daemon-initiated queued turn command ids.
+pub const QUEUE_CMD_ID_PREFIX: &str = "clankerd-q:";
+const MAX_DISPATCHED_IDS_HISTORY: usize = 256;
 const PROBE_INTERVAL: Duration = Duration::from_millis(250);
 const PROBE_FRESHNESS: Duration = Duration::from_secs(1);
 
@@ -136,6 +142,8 @@ pub struct SessionSummary {
     pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_queue_id: Option<String>,
     pub subscribers: usize,
     pub buffered_events: usize,
     pub pending_approvals: usize,
@@ -153,6 +161,8 @@ pub struct AttachSessionResult {
     pub agent: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_queue_id: Option<String>,
     pub replayed: Vec<Envelope>,
     pub pending_approvals: Vec<Envelope>,
     #[serde(default)]
@@ -186,6 +196,38 @@ struct PendingHostReq {
     parked_at: Instant,
 }
 
+#[derive(Debug, Clone, Default)]
+struct DaemonChatQueue {
+    session_dir: Option<String>,
+    paused: bool,
+    order: Vec<String>,
+    turns: Vec<DaemonQueuedTurn>,
+    dispatched_ids: Vec<String>,
+}
+
+impl DaemonChatQueue {
+    fn to_result(&self, chat_id: &str, active_queue_id: Option<String>) -> QueueStateResult {
+        QueueStateResult {
+            chat_id: chat_id.to_owned(),
+            paused: self.paused,
+            order: self.order.clone(),
+            turns: self.turns.clone(),
+            dispatched_ids: self.dispatched_ids.clone(),
+            active_queue_id,
+        }
+    }
+
+    fn record_dispatched(&mut self, id: String) {
+        if !self.dispatched_ids.contains(&id) {
+            self.dispatched_ids.push(id);
+            if self.dispatched_ids.len() > MAX_DISPATCHED_IDS_HISTORY {
+                let overflow = self.dispatched_ids.len() - MAX_DISPATCHED_IDS_HISTORY;
+                self.dispatched_ids.drain(..overflow);
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 struct SessionState {
     chat_id: String,
@@ -193,6 +235,10 @@ struct SessionState {
     turn_id: Option<String>,
     agent: Option<String>,
     model: Option<String>,
+    cwd: Option<String>,
+    workspace_roots: Vec<String>,
+    last_session_id: Option<String>,
+    active_queue_id: Option<String>,
     session_dir: Option<String>,
     buffer: VecDeque<Envelope>,
     dropped_count: u64,
@@ -212,6 +258,10 @@ impl SessionState {
             turn_id: None,
             agent: None,
             model: None,
+            cwd: None,
+            workspace_roots: Vec::new(),
+            last_session_id: None,
+            active_queue_id: None,
             session_dir: None,
             buffer: VecDeque::new(),
             dropped_count: 0,
@@ -239,6 +289,7 @@ impl SessionState {
             turn_id: self.turn_id.clone(),
             agent: self.agent.clone(),
             model: self.model.clone(),
+            active_queue_id: self.active_queue_id.clone(),
             subscribers: self.subscribers.len(),
             buffered_events: self.buffer.len(),
             pending_approvals: self.pending_approvals.len(),
@@ -251,6 +302,7 @@ impl SessionState {
             && self.buffer.is_empty()
             && self.pending_approvals.is_empty()
             && self.pending_host_reqs.is_empty()
+            && self.active_queue_id.is_none()
     }
 }
 
@@ -337,6 +389,9 @@ fn event_agent_and_model(event: &StreamEvent) -> (Option<&str>, Option<&str>) {
 struct HubState {
     clients: HashMap<u64, ClientSlot>,
     sessions: BTreeMap<String, SessionState>,
+    queues: BTreeMap<String, DaemonChatQueue>,
+    queue_cmd_seq: u64,
+    pending_queue_cmds: HashMap<String, String>,
     orphan_pending_host_reqs: BTreeMap<String, PendingHostReq>,
     next_client: u64,
     /// Start of the current no-clients / no-children period.
@@ -421,6 +476,7 @@ pub struct Hub {
     state: Mutex<HubState>,
     mux_tx: Option<Sender<MuxInput>>,
     journal: TurnJournalWriter,
+    acp_host: Arc<AcpHostManager>,
 }
 
 /// Alias emphasizing `Hub`'s role as the authoritative multi-client session hub.
@@ -447,6 +503,9 @@ impl Hub {
             state: Mutex::new(HubState {
                 clients: HashMap::new(),
                 sessions: BTreeMap::new(),
+                queues: BTreeMap::new(),
+                queue_cmd_seq: 0,
+                pending_queue_cmds: HashMap::new(),
                 orphan_pending_host_reqs: BTreeMap::new(),
                 next_client: 1,
                 idle_since: now,
@@ -457,6 +516,7 @@ impl Hub {
             }),
             mux_tx,
             journal: TurnJournalWriter::start(),
+            acp_host: Arc::new(AcpHostManager::new()),
         }
     }
 
@@ -503,6 +563,11 @@ impl Hub {
         self.journal.shutdown();
     }
 
+    /// Kills all daemon-hosted ACP terminal process trees across every chat.
+    pub fn shutdown_acp_host(&self) {
+        self.acp_host.shutdown();
+    }
+
     /// Records client activity (resets the idle timer).
     pub fn touch(&self) {
         lock(&self.state).idle_since = Instant::now();
@@ -529,8 +594,58 @@ impl Hub {
         model: Option<&str>,
         session_dir: Option<&str>,
     ) {
+        self.note_start_turn_full(
+            client_id,
+            chat_id,
+            turn_id,
+            agent,
+            model,
+            session_dir,
+            None,
+            None,
+            None,
+        );
+    }
+
+    /// Records the start of a new turn directly from a [`StartTurnCommand`],
+    /// preserving `cwd`, `workspace_roots`, and `resume` for native ACP host
+    /// capabilities and detached queue session inheritance.
+    pub fn note_start_turn_cmd(
+        &self,
+        client_id: u64,
+        chat_id: &str,
+        turn_id: Option<&str>,
+        start: &StartTurnCommand,
+    ) {
+        self.note_start_turn_full(
+            client_id,
+            chat_id,
+            turn_id,
+            &start.agent,
+            start.model.as_deref(),
+            start.session_dir.as_deref(),
+            Some(start.cwd.as_str()),
+            start.workspace_roots.as_deref(),
+            start.resume.as_deref(),
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn note_start_turn_full(
+        &self,
+        client_id: u64,
+        chat_id: &str,
+        turn_id: Option<&str>,
+        agent: &str,
+        model: Option<&str>,
+        session_dir: Option<&str>,
+        cwd: Option<&str>,
+        workspace_roots: Option<&[String]>,
+        resume: Option<&str>,
+    ) {
         let mut st = lock(&self.state);
         let now = Instant::now();
+        let queue_dir = st.queues.get(chat_id).and_then(|q| q.session_dir.clone());
         let session = st
             .sessions
             .entry(chat_id.to_owned())
@@ -539,10 +654,22 @@ impl Hub {
         session.turn_id = turn_id.map(str::to_owned);
         session.agent = Some(agent.to_owned());
         session.model = model.map(str::to_owned);
+        session.active_queue_id = None;
+        if let Some(c) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
+            session.cwd = Some(c.to_owned());
+        }
+        let cleaned_roots = normalize_workspace_roots(workspace_roots, session.cwd.as_deref());
+        if !cleaned_roots.is_empty() {
+            session.workspace_roots = cleaned_roots;
+        }
+        if let Some(r) = resume.map(str::trim).filter(|s| !s.is_empty()) {
+            session.last_session_id = Some(r.to_owned());
+        }
         session.session_dir = session_dir
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(str::to_owned);
+            .map(str::to_owned)
+            .or(queue_dir);
         session.buffer.clear();
         session.dropped_count = 0;
         session.accumulator.reset(Some(agent), model);
@@ -553,6 +680,79 @@ impl Hub {
         session.subscribers.insert(client_id);
         st.idle_since = now;
         st.last_active_change = now;
+    }
+
+    /// Synchronizes a chat's daemon-side follow-up queue (`clanker/queue.sync`).
+    pub fn queue_sync(&self, params: QueueSyncParams) -> QueueStateResult {
+        let mut st = lock(&self.state);
+        let chat_id = params.chat_id.trim().to_owned();
+        let active_queue_id = st
+            .sessions
+            .get(&chat_id)
+            .and_then(|s| s.active_queue_id.clone());
+        let session_dir = params
+            .session_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        if let Some(dir) = session_dir.clone() {
+            if let Some(session) = st.sessions.get_mut(&chat_id) {
+                if session.session_dir.is_none() {
+                    session.session_dir = Some(dir);
+                }
+            }
+        }
+        let queue = st.queues.entry(chat_id.clone()).or_default();
+        if session_dir.is_some() {
+            queue.session_dir = session_dir;
+        }
+        queue.paused = params.paused;
+        queue.order = params.order;
+        queue.turns = params
+            .turns
+            .into_iter()
+            .filter(|t| active_queue_id.as_deref() != Some(t.id.as_str()))
+            .collect();
+        queue.to_result(&chat_id, active_queue_id)
+    }
+
+    /// Returns the daemon-side follow-up queue state for `chat_id` (`clanker/queue.get`).
+    pub fn queue_get(&self, chat_id: &str) -> QueueStateResult {
+        let st = lock(&self.state);
+        let active_queue_id = st
+            .sessions
+            .get(chat_id)
+            .and_then(|s| s.active_queue_id.clone());
+        st.queues
+            .get(chat_id)
+            .map(|q| q.to_result(chat_id, active_queue_id.clone()))
+            .unwrap_or_else(|| QueueStateResult {
+                chat_id: chat_id.to_owned(),
+                paused: false,
+                order: Vec::new(),
+                turns: Vec::new(),
+                dispatched_ids: Vec::new(),
+                active_queue_id,
+            })
+    }
+
+    /// Clears the daemon-side follow-up queue state for `chat_id` (`clanker/queue.clear`).
+    pub fn queue_clear(&self, chat_id: &str) -> QueueStateResult {
+        let mut st = lock(&self.state);
+        st.queues.remove(chat_id);
+        let active_queue_id = st
+            .sessions
+            .get(chat_id)
+            .and_then(|s| s.active_queue_id.clone());
+        QueueStateResult {
+            chat_id: chat_id.to_owned(),
+            paused: false,
+            order: Vec::new(),
+            turns: Vec::new(),
+            dispatched_ids: Vec::new(),
+            active_queue_id,
+        }
     }
 
     /// Clears a parked host capability request once a client forwards its `res`.
@@ -577,8 +777,12 @@ impl Hub {
 
     /// Removes session state when a chat is explicitly disposed.
     pub fn note_dispose_chat(&self, chat_id: &str) {
-        let mut st = lock(&self.state);
-        st.sessions.remove(chat_id);
+        {
+            let mut st = lock(&self.state);
+            st.sessions.remove(chat_id);
+            st.queues.remove(chat_id);
+        }
+        self.acp_host.dispose_chat(chat_id);
     }
 
     /// Tracks an inbound `respond_approval` from any attached client:
@@ -692,6 +896,7 @@ impl Hub {
             turn_id: session.turn_id.clone(),
             agent: session.agent.clone(),
             model: session.model.clone(),
+            active_queue_id: session.active_queue_id.clone(),
             replayed: if replay {
                 session.buffer.iter().cloned().collect()
             } else {
@@ -798,6 +1003,44 @@ impl Hub {
                         self.record_probe_answer(ok, pids);
                         return;
                     }
+                    if id.starts_with(QUEUE_CMD_ID_PREFIX) {
+                        let pause_op = {
+                            let mut st = lock(&self.state);
+                            let chat_id = st.pending_queue_cmds.remove(&id);
+                            if !ok {
+                                eprintln!("clankerd: detached queued turn {id} failed: {error:?}");
+                                if let Some(cid) = chat_id {
+                                    let session_dir = st
+                                        .sessions
+                                        .get(&cid)
+                                        .and_then(|s| s.session_dir.clone())
+                                        .or_else(|| {
+                                            st.queues.get(&cid).and_then(|q| q.session_dir.clone())
+                                        });
+                                    if let Some(session) = st.sessions.get_mut(&cid) {
+                                        session.active = false;
+                                        session.active_queue_id = None;
+                                    }
+                                    if let Some(queue) = st.queues.get_mut(&cid) {
+                                        queue.paused = true;
+                                    }
+                                    st.last_active_change = Instant::now();
+                                    session_dir.map(|dir| JournalOp::PauseDetachedQueue {
+                                        session_dir: dir,
+                                        chat_id: cid,
+                                    })
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some(op) = pause_op {
+                            self.journal.enqueue_op(op);
+                        }
+                        return;
+                    }
                     if let Some((client, original)) = untag(&id) {
                         let untagged = Envelope::Res {
                             v: clanker_protocol::PROTOCOL_VERSION,
@@ -820,9 +1063,10 @@ impl Hub {
                     let mut frame = line.into_bytes();
                     frame.push(b'\n');
                     let now = Instant::now();
-                    let flush_job = {
+                    let (journal_ops, next_turn_frame) = {
                         let mut st = lock(&self.state);
                         let is_new = !st.sessions.contains_key(chat_id);
+                        let queue_dir = st.queues.get(chat_id).and_then(|q| q.session_dir.clone());
                         let session = st
                             .sessions
                             .entry(chat_id.clone())
@@ -840,11 +1084,22 @@ impl Hub {
                         if let Some(m) = ev_model {
                             session.model = Some(m.to_owned());
                         }
+                        if session.session_dir.is_none() && queue_dir.is_some() {
+                            session.session_dir = queue_dir;
+                        }
 
                         session.accumulator.apply(event);
 
-                        let is_turn_complete = matches!(event, StreamEvent::TurnComplete(_));
+                        let mut turn_complete_clean: Option<bool> = None;
                         match event {
+                            StreamEvent::Session { session_id, .. } => {
+                                if !session_id.trim().is_empty() {
+                                    session.last_session_id = Some(session_id.clone());
+                                }
+                                if is_new {
+                                    session.active = true;
+                                }
+                            }
                             StreamEvent::ApprovalRequired(payload) => {
                                 if is_new {
                                     session.active = true;
@@ -857,8 +1112,18 @@ impl Hub {
                             StreamEvent::ApprovalCancelled { action_id, .. } => {
                                 session.pending_approvals.remove(action_id);
                             }
-                            StreamEvent::TurnComplete(_) => {
+                            StreamEvent::TurnComplete(payload) => {
+                                let clean = session.accumulator.error().is_none()
+                                    && payload.interrupted != Some(true)
+                                    && payload.cap_stop != Some(true)
+                                    && payload.cap_blocked != Some(true)
+                                    && matches!(
+                                        payload.stop_reason,
+                                        None | Some(StopReason::EndTurn)
+                                    );
+                                turn_complete_clean = Some(clean);
                                 session.active = false;
+                                session.active_queue_id = None;
                                 session.pending_approvals.clear();
                             }
                             _ => {
@@ -868,13 +1133,17 @@ impl Hub {
                             }
                         }
 
+                        let is_turn_complete = turn_complete_clean.is_some();
                         let cid = chat_id.clone();
                         session.push_event(env);
                         let subscribers: Vec<u64> = session.subscribers.iter().copied().collect();
 
+                        let mut ops: Vec<JournalOp> = Vec::new();
+                        let effective_session_dir = session.session_dir.clone();
+
                         // Detached durable write-through when no UI client is attached.
-                        let job = if subscribers.is_empty() {
-                            if let Some(dir) = session.session_dir.clone() {
+                        if subscribers.is_empty() {
+                            if let Some(dir) = effective_session_dir.clone() {
                                 let checkpoint_due = session.accumulator.is_dirty()
                                     && session.last_checkpoint.is_none_or(|t| {
                                         now.saturating_duration_since(t)
@@ -884,34 +1153,87 @@ impl Hub {
                                     let snap = session.accumulator.snapshot();
                                     session.accumulator.mark_flushed();
                                     session.last_checkpoint = Some(now);
-                                    Some((dir, cid, snap))
-                                } else {
-                                    None
+                                    ops.push(JournalOp::FlushTurn {
+                                        session_dir: dir,
+                                        chat_id: cid.clone(),
+                                        snapshot: snap,
+                                    });
                                 }
-                            } else {
-                                None
                             }
-                        } else {
-                            None
-                        };
+                        }
 
                         if is_turn_complete || is_new {
                             st.last_active_change = now;
                         }
                         st.deliver_to_subscribers(&subscribers, &frame);
-                        job
+
+                        // Detached multi-turn queue auto-advance on TurnComplete when 0 subscribers.
+                        let mut dispatch_frame: Option<Vec<u8>> = None;
+                        if let Some(clean) = turn_complete_clean {
+                            if subscribers.is_empty() {
+                                dispatch_frame = maybe_advance_detached_queue(
+                                    &mut st, &cid, clean, now, &mut ops,
+                                );
+                            }
+                        }
+
+                        (ops, dispatch_frame)
                     };
-                    if let Some((session_dir, cid, snap)) = flush_job {
-                        self.journal.enqueue(session_dir, cid, snap);
+                    for op in journal_ops {
+                        self.journal.enqueue_op(op);
+                    }
+                    if let Some(cmd_frame) = next_turn_frame {
+                        self.send_to_mux(cmd_frame);
                     }
                     return;
                 }
                 Envelope::Req {
-                    ref id,
-                    ref chat_id,
-                    ref method,
+                    id,
+                    chat_id,
+                    method,
+                    params,
                     ..
                 } => {
+                    if acp_host::is_acp_capability_method(&method) {
+                        let (cwd, workspace_roots) = {
+                            let st = lock(&self.state);
+                            let session = chat_id.as_deref().and_then(|cid| st.sessions.get(cid));
+                            let cwd = session.and_then(|s| s.cwd.clone()).unwrap_or_else(|| {
+                                std::env::current_dir()
+                                    .map(|p| p.to_string_lossy().into_owned())
+                                    .unwrap_or_else(|_| ".".to_owned())
+                            });
+                            let roots = session
+                                .map(|s| s.workspace_roots.clone())
+                                .filter(|r| !r.is_empty())
+                                .unwrap_or_else(|| vec![cwd.clone()]);
+                            (cwd, roots)
+                        };
+                        let acp_host = Arc::clone(&self.acp_host);
+                        let mux_tx = self.mux_tx.clone();
+                        let cid = chat_id.unwrap_or_default();
+                        let spawned = thread::Builder::new()
+                            .name("clankerd-acp-cap".into())
+                            .spawn(move || {
+                                let reply_env = match acp_host.handle_request(
+                                    &cid,
+                                    &cwd,
+                                    &workspace_roots,
+                                    &method,
+                                    &params,
+                                ) {
+                                    Ok(val) => Envelope::ok_res(id, val),
+                                    Err(err) => Envelope::err_res(id, err),
+                                };
+                                if let Some(tx) = mux_tx {
+                                    let _ = tx.send(MuxInput::Data(encode_frame(&reply_env)));
+                                }
+                            });
+                        if let Err(err) = spawned {
+                            eprintln!("clankerd: cannot spawn ACP capability worker: {err}");
+                        }
+                        return;
+                    }
                     let mut frame = line.into_bytes();
                     frame.push(b'\n');
                     let synth_reply = {
@@ -938,7 +1260,7 @@ impl Hub {
                         };
                         if delivered == 0 {
                             if method == METHOD_AGY_TRAJECTORY_READ {
-                                Some(no_host_client_frame(id))
+                                Some(no_host_client_frame(&id))
                             } else {
                                 let parked = PendingHostReq {
                                     id: id.clone(),
@@ -1139,6 +1461,301 @@ impl Hub {
         }
         IdlePoll::Busy
     }
+}
+
+fn normalize_workspace_roots(roots: Option<&[String]>, cwd: Option<&str>) -> Vec<String> {
+    let mut out: Vec<String> = roots
+        .unwrap_or(&[])
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if out.is_empty() {
+        if let Some(c) = cwd.map(str::trim).filter(|s| !s.is_empty()) {
+            out.push(c.to_owned());
+        }
+    }
+    out
+}
+
+/// Selects the next runnable queued turn index using `clanker_core::chat_run` ordering
+/// rules: priority turns first (bypassing `paused`), else lowest rank in `order` matching
+/// `turn:<id>` (with FIFO tie-breaker). Returns `None` if paused (without priority), empty,
+/// or if the head turn is currently being edited or empty.
+fn select_next_queue_head(queue: &DaemonChatQueue) -> Option<usize> {
+    if queue.turns.is_empty() {
+        return None;
+    }
+    let idx = if let Some(priority_idx) = queue.turns.iter().position(|t| t.priority) {
+        priority_idx
+    } else {
+        if queue.paused {
+            return None;
+        }
+        (0..queue.turns.len()).min_by_key(|&i| {
+            let id = queue.turns[i].id.as_str();
+            queue
+                .order
+                .iter()
+                .position(|key| {
+                    matches!(
+                        key.split_once(':'),
+                        Some(("turn", k)) | Some(("scheduled", k)) if k == id
+                    )
+                })
+                .unwrap_or(usize::MAX)
+        })?
+    };
+
+    let head = &queue.turns[idx];
+    if head.editing {
+        return None;
+    }
+    if head.text.trim().is_empty()
+        && head.attachments.is_empty()
+        && head.dispatch.prompt.trim().is_empty()
+        && head.dispatch.attachments.is_empty()
+    {
+        return None;
+    }
+    Some(idx)
+}
+
+fn build_start_turn_command(
+    turn: &DaemonQueuedTurn,
+    last_session_id: Option<&str>,
+    session_dir: Option<&str>,
+) -> Result<StartTurnCommand, String> {
+    let dispatch: &DaemonQueueDispatch = &turn.dispatch;
+    let mut map = serde_json::Map::new();
+    for (k, v) in &dispatch.extra {
+        if k != "inheritSessionId" {
+            map.insert(k.clone(), v.clone());
+        }
+    }
+    map.insert("agent".to_owned(), Value::String(dispatch.agent.clone()));
+    let prompt = if !dispatch.prompt.is_empty() {
+        dispatch.prompt.clone()
+    } else {
+        turn.text.clone()
+    };
+    map.insert("prompt".to_owned(), Value::String(prompt));
+    map.insert("cwd".to_owned(), Value::String(dispatch.cwd.clone()));
+    if let Some(model) = dispatch.model.as_deref().or(turn.model_id.as_deref()) {
+        if !model.trim().is_empty() {
+            map.insert("model".to_owned(), Value::String(model.to_owned()));
+        }
+    }
+    if let Some(roots) = &dispatch.workspace_roots {
+        map.insert("workspaceRoots".to_owned(), json!(roots));
+    }
+    if let Some(pm) = dispatch
+        .permission_mode
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| matches!(*s, "ask" | "auto" | "fullAccess"))
+    {
+        map.insert("permissionMode".to_owned(), Value::String(pm.to_owned()));
+    }
+    map.insert("planMode".to_owned(), Value::Bool(dispatch.plan_mode));
+    if !dispatch.env.is_empty() {
+        map.insert("env".to_owned(), json!(dispatch.env));
+    }
+    if !dispatch.attachments.is_empty() {
+        map.insert("attachments".to_owned(), json!(dispatch.attachments));
+    }
+    let effective_resume = dispatch
+        .resume
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .or_else(|| {
+            if dispatch.inherit_session_id {
+                last_session_id
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned)
+            } else {
+                None
+            }
+        });
+    if let Some(res) = effective_resume {
+        map.insert("resume".to_owned(), Value::String(res));
+    } else {
+        map.remove("resume");
+    }
+    if let Some(dir) = session_dir.map(str::trim).filter(|s| !s.is_empty()) {
+        map.entry("sessionDir".to_owned())
+            .or_insert_with(|| Value::String(dir.to_owned()));
+    }
+
+    serde_json::from_value::<StartTurnCommand>(Value::Object(map))
+        .map_err(|e| format!("invalid queued StartTurnCommand: {e}"))
+}
+
+fn maybe_advance_detached_queue(
+    st: &mut HubState,
+    chat_id: &str,
+    clean: bool,
+    now: Instant,
+    ops: &mut Vec<JournalOp>,
+) -> Option<Vec<u8>> {
+    let has_pending = st.queues.get(chat_id).is_some_and(|q| !q.turns.is_empty());
+    if !has_pending {
+        return None;
+    }
+
+    let effective_session_dir = st
+        .sessions
+        .get(chat_id)
+        .and_then(|s| s.session_dir.clone())
+        .or_else(|| st.queues.get(chat_id).and_then(|q| q.session_dir.clone()));
+
+    if !clean {
+        if let Some(queue) = st.queues.get_mut(chat_id) {
+            queue.paused = true;
+        }
+        if let Some(dir) = effective_session_dir {
+            ops.push(JournalOp::PauseDetachedQueue {
+                session_dir: dir,
+                chat_id: chat_id.to_owned(),
+            });
+        }
+        return None;
+    }
+
+    let head_idx = {
+        let queue = st.queues.get(chat_id)?;
+        select_next_queue_head(queue)?
+    };
+
+    if st.queues[chat_id].turns[head_idx].pause_before {
+        if let Some(queue) = st.queues.get_mut(chat_id) {
+            queue.paused = true;
+        }
+        if let Some(dir) = effective_session_dir {
+            ops.push(JournalOp::PauseDetachedQueue {
+                session_dir: dir,
+                chat_id: chat_id.to_owned(),
+            });
+        }
+        return None;
+    }
+
+    let last_session_id = st
+        .sessions
+        .get(chat_id)
+        .and_then(|s| s.last_session_id.clone());
+
+    let candidate_turn = st.queues[chat_id].turns[head_idx].clone();
+    let start_cmd = match build_start_turn_command(
+        &candidate_turn,
+        last_session_id.as_deref(),
+        effective_session_dir.as_deref(),
+    ) {
+        Ok(cmd) => cmd,
+        Err(err) => {
+            eprintln!("clankerd: cannot build detached queued turn for {chat_id}: {err}");
+            if let Some(queue) = st.queues.get_mut(chat_id) {
+                queue.paused = true;
+            }
+            if let Some(dir) = effective_session_dir {
+                ops.push(JournalOp::PauseDetachedQueue {
+                    session_dir: dir,
+                    chat_id: chat_id.to_owned(),
+                });
+            }
+            return None;
+        }
+    };
+
+    // Pop the head turn, remove its rank key, and record its ID as dispatched.
+    let (popped, remaining_turn_ids) = {
+        let queue = st.queues.get_mut(chat_id)?;
+        let popped = queue.turns.remove(head_idx);
+        let turn_key = format!("turn:{}", popped.id);
+        let sched_key = format!("scheduled:{}", popped.id);
+        queue.order.retain(|k| k != &turn_key && k != &sched_key);
+        queue.record_dispatched(popped.id.clone());
+        let remaining: Vec<String> = queue.turns.iter().map(|t| t.id.clone()).collect();
+        (popped, remaining)
+    };
+
+    st.queue_cmd_seq += 1;
+    let seq = st.queue_cmd_seq;
+    let cmd_id = format!("{QUEUE_CMD_ID_PREFIX}{seq}");
+    let next_turn_id = format!("queue-turn-{seq}");
+    st.pending_queue_cmds
+        .insert(cmd_id.clone(), chat_id.to_owned());
+
+    let user_text = if !popped.text.is_empty() {
+        popped.text.clone()
+    } else {
+        start_cmd.prompt.clone()
+    };
+
+    if let Some(dir) = effective_session_dir.clone() {
+        ops.push(JournalOp::StartDetachedTurn {
+            session_dir: dir,
+            chat_id: chat_id.to_owned(),
+            popped_turn_id: popped.id.clone(),
+            user_text,
+            attachments: popped.attachments.clone(),
+            model: start_cmd.model.clone().or_else(|| popped.model_id.clone()),
+            agent: Some(start_cmd.agent.clone()),
+            remaining_turn_ids,
+        });
+    }
+
+    // Reset session state for the newly dispatched queued turn.
+    let session = st
+        .sessions
+        .entry(chat_id.to_owned())
+        .or_insert_with(|| SessionState::new(chat_id.to_owned()));
+    session.active = true;
+    session.turn_id = Some(next_turn_id.clone());
+    session.agent = Some(start_cmd.agent.clone());
+    session.model = start_cmd.model.clone().or_else(|| popped.model_id.clone());
+    session.active_queue_id = Some(popped.id);
+    if !start_cmd.cwd.trim().is_empty() {
+        session.cwd = Some(start_cmd.cwd.clone());
+    }
+    let cleaned_roots =
+        normalize_workspace_roots(start_cmd.workspace_roots.as_deref(), session.cwd.as_deref());
+    if !cleaned_roots.is_empty() {
+        session.workspace_roots = cleaned_roots;
+    }
+    if let Some(r) = start_cmd
+        .resume
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        session.last_session_id = Some(r.to_owned());
+    }
+    if session.session_dir.is_none() {
+        session.session_dir = effective_session_dir;
+    }
+    session.buffer.clear();
+    session.dropped_count = 0;
+    session
+        .accumulator
+        .reset(Some(&start_cmd.agent), session.model.as_deref());
+    session.last_checkpoint = None;
+    session.pending_approvals.clear();
+    session.settled_approvals.clear();
+    session.pending_host_reqs.clear();
+    st.last_active_change = now;
+
+    let cmd_env = Envelope::cmd(
+        Some(cmd_id),
+        Some(chat_id.to_owned()),
+        Some(next_turn_id),
+        Command::StartTurn(Box::new(start_cmd)),
+    );
+    Some(encode_frame(&cmd_env))
 }
 
 #[cfg(test)]
@@ -1465,12 +2082,12 @@ mod tests {
         let (mux_tx, mux_rx) = mpsc::channel();
         let hub = SessionHub::with_mux_tx(mux_tx);
 
-        // 1. Park a non-agy request while 0 clients are connected; nothing sent to mux yet.
+        // 1. Park a non-agy, non-ACP request while 0 clients are connected; nothing sent to mux yet.
         let req1 = Envelope::req(
-            "cap-fs-1",
+            "cap-custom-1",
             Some("chat-cap".into()),
             Some("turn-1".into()),
-            "fs/read_text_file",
+            "custom/host_prompt",
             json!({ "path": "/tmp/a.txt" }),
         );
         hub.route_outbound(serde_json::to_string(&req1).unwrap());
@@ -1484,7 +2101,7 @@ mod tests {
         assert_eq!(replayed_req, req1);
 
         // Clearing on host response prevents timeout sweep from firing.
-        hub.note_host_response("cap-fs-1");
+        hub.note_host_response("cap-custom-1");
         assert_eq!(
             hub.sweep_expired_host_reqs(Instant::now() + Duration::from_secs(60), HOST_REQ_TIMEOUT),
             0
@@ -1494,11 +2111,11 @@ mod tests {
         // 3. Disconnect all clients, park another req, and verify timeout sweep synthesizes NO_HOST_CLIENT.
         hub.unregister(c1);
         let req2 = Envelope::req(
-            "cap-term-2",
+            "cap-custom-2",
             Some("chat-cap".into()),
             Some("turn-1".into()),
-            "terminal/create",
-            json!({ "command": "ls" }),
+            "custom/ui_action",
+            json!({ "action": "confirm" }),
         );
         hub.route_outbound(serde_json::to_string(&req2).unwrap());
         assert!(mux_rx.try_recv().is_err());
@@ -1520,7 +2137,7 @@ mod tests {
                 error: Some(err),
                 ..
             } => {
-                assert_eq!(id, "cap-term-2");
+                assert_eq!(id, "cap-custom-2");
                 assert_eq!(err.code, ERR_NO_HOST_CLIENT);
             }
             other => panic!("expected NO_HOST_CLIENT err_res, got {other:?}"),
@@ -1561,5 +2178,183 @@ mod tests {
             r#"{"v":1,"kind":"res","id":"clankerd:probe:2","ok":true,"result":{"pids":[]}}"#.into(),
         );
         assert_eq!(hub.drain_poll(Instant::now(), drain_at), DrainPoll::Drained);
+    }
+
+    #[test]
+    fn acp_capability_req_is_handled_natively_even_with_zero_clients() {
+        let (mux_tx, mux_rx) = mpsc::channel();
+        let hub = SessionHub::with_mux_tx(mux_tx);
+        let dir =
+            std::env::temp_dir().join(format!("clankerd-hub-acp-native-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("hello.txt"), "hello-native").unwrap();
+        let dir_str = dir.to_string_lossy().into_owned();
+
+        let (c1, rx1) = register_mock(&hub);
+        hub.note_start_turn_full(
+            c1,
+            "chat-acp-hub",
+            Some("t1"),
+            "acp:mock",
+            None,
+            None,
+            Some(&dir_str),
+            Some(std::slice::from_ref(&dir_str)),
+            None,
+        );
+        hub.unregister(c1);
+
+        let req = Envelope::req(
+            "acp-cap-1",
+            Some("chat-acp-hub".into()),
+            Some("t1".into()),
+            "fs/read_text_file",
+            json!({ "path": "hello.txt" }),
+        );
+        hub.route_outbound(serde_json::to_string(&req).unwrap());
+
+        let MuxInput::Data(bytes) = mux_rx
+            .recv_timeout(Duration::from_secs(5))
+            .expect("native ACP reply")
+        else {
+            panic!("expected MuxInput::Data");
+        };
+        match decode(bytes) {
+            Envelope::Res {
+                id,
+                ok: true,
+                result: Some(val),
+                ..
+            } => {
+                assert_eq!(id, "acp-cap-1");
+                assert_eq!(val["content"], "hello-native");
+            }
+            other => panic!("expected ok_res, got {other:?}"),
+        }
+        assert!(
+            rx1.try_recv().is_err(),
+            "ACP cap req must not forward to UI"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn detached_queue_priority_editing_cancelled_and_failed_dispatch_behavior() {
+        let (mux_tx, mux_rx) = mpsc::channel();
+        let hub = SessionHub::with_mux_tx(mux_tx);
+        let (c1, _rx1) = register_mock(&hub);
+
+        let make_turn = |id: &str, priority: bool, editing: bool| DaemonQueuedTurn {
+            id: id.to_owned(),
+            text: format!("text-{id}"),
+            model_id: None,
+            pause_before: false,
+            priority,
+            editing,
+            attachments: Vec::new(),
+            dispatch: DaemonQueueDispatch {
+                agent: "claude".to_owned(),
+                model: Some("sonnet".to_owned()),
+                prompt: format!("prompt-{id}"),
+                cwd: "/tmp".to_owned(),
+                inherit_session_id: true,
+                ..DaemonQueueDispatch::default()
+            },
+        };
+
+        // 1. Priority turn bypasses paused=true and runs first; editing=true blocks head.
+        let mut q = DaemonChatQueue {
+            paused: true,
+            turns: vec![
+                make_turn("t-normal", false, false),
+                make_turn("t-prio", true, false),
+            ],
+            ..DaemonChatQueue::default()
+        };
+        assert_eq!(select_next_queue_head(&q), Some(1));
+        q.turns[1].editing = true;
+        assert_eq!(select_next_queue_head(&q), None);
+
+        // 2. Cancelled StopReason pauses queue and does not dispatch.
+        hub.note_start_turn(
+            c1,
+            "chat-cancel",
+            Some("t1"),
+            "claude",
+            Some("sonnet"),
+            None,
+        );
+        hub.queue_sync(QueueSyncParams {
+            chat_id: "chat-cancel".into(),
+            session_dir: None,
+            paused: false,
+            order: vec!["turn:q1".into()],
+            turns: vec![make_turn("q1", false, false)],
+        });
+        hub.unregister(c1);
+
+        let cancelled = Envelope::event(
+            "chat-cancel",
+            Some("t1".into()),
+            StreamEvent::TurnComplete(Box::new(TurnCompletePayload {
+                agent: Some("claude".into()),
+                stop_reason: Some(StopReason::Cancelled),
+                ..TurnCompletePayload::default()
+            })),
+        );
+        hub.route_outbound(serde_json::to_string(&cancelled).unwrap());
+        assert!(
+            mux_rx.try_recv().is_err(),
+            "cancelled turn must not advance queue"
+        );
+        assert!(hub.queue_get("chat-cancel").paused);
+
+        // 3. Clean completion dispatches clankerd-q:1; failed res pauses queue & marks inactive.
+        let (c2, _rx2) = register_mock(&hub);
+        hub.note_start_turn(c2, "chat-qfail", Some("t1"), "claude", Some("sonnet"), None);
+        hub.queue_sync(QueueSyncParams {
+            chat_id: "chat-qfail".into(),
+            session_dir: None,
+            paused: false,
+            order: vec!["turn:q-a".into(), "turn:q-b".into()],
+            turns: vec![
+                make_turn("q-a", false, false),
+                make_turn("q-b", false, false),
+            ],
+        });
+        hub.unregister(c2);
+
+        let done = Envelope::event(
+            "chat-qfail",
+            Some("t1".into()),
+            StreamEvent::TurnComplete(Box::new(TurnCompletePayload {
+                agent: Some("claude".into()),
+                stop_reason: Some(StopReason::EndTurn),
+                ..TurnCompletePayload::default()
+            })),
+        );
+        hub.route_outbound(serde_json::to_string(&done).unwrap());
+        let MuxInput::Data(bytes) = mux_rx.try_recv().expect("dispatched queued turn") else {
+            panic!("expected MuxInput::Data");
+        };
+        let dispatched_id = match decode(bytes) {
+            Envelope::Cmd { id: Some(id), .. } => {
+                assert!(id.starts_with(QUEUE_CMD_ID_PREFIX));
+                id
+            }
+            other => panic!("expected Cmd, got {other:?}"),
+        };
+        assert_eq!(
+            hub.queue_get("chat-qfail").active_queue_id.as_deref(),
+            Some("q-a")
+        );
+
+        // Multiplexer rejects clankerd-q:1 -> session becomes inactive and queue pauses.
+        let fail_res = Envelope::err_res(dispatched_id, RpcError::new("SPAWN_FAILED", "no binary"));
+        hub.route_outbound(serde_json::to_string(&fail_res).unwrap());
+        let state = hub.queue_get("chat-qfail");
+        assert!(state.paused);
+        assert_eq!(state.active_queue_id, None);
+        assert_eq!(hub.active_session_count(), 0);
     }
 }
