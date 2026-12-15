@@ -4,7 +4,7 @@ This guide describes what Clanker Controller 0.5.10 does, workflow by workflow, 
 
 ## Version and coverage
 
-This edition describes Clanker Controller **0.5.10** (prepared on 2026-12-14). [Product inventory](../capabilities.md#L7-L48) · [Command and settings index](operations/entry-point-index.md) · [Rust core facade](../../extensions/chat/lib/rust-engine.js#L209-L227) · [clankerd IPC client](../../extensions/chat/lib/clankerd-client.js#L197-L240) · [Extension esbuild bundler](../../scripts/bundle-extension.mjs#L1-L40) · [Webview lazy loader](../../extensions/chat/webview-src/platform/lazy-loader.ts#L1-L94)
+This edition describes Clanker Controller **0.5.10** (prepared on 2026-12-14). [Product inventory](../capabilities.md#L7-L48) · [Command and settings index](operations/entry-point-index.md) · [Rust core facade](../../extensions/chat/lib/rust-engine.ts#L209-L227) · [clankerd IPC client](../../extensions/chat/lib/clankerd-client.ts#L197-L240) · [Extension esbuild bundler](../../scripts/bundle-extension.mjs#L1-L40) · [Webview lazy loader](../../extensions/chat/webview-src/platform/lazy-loader.ts#L1-L94)
 
 ### Highlights
 
@@ -61,7 +61,7 @@ Closing the editor and closing the laptop lid are separate operations. The optio
 
 ## Find a setting
 
-Open **Chat Settings** to choose Accounts, Models, Auto-Routing, Skills, Knowledge, Appearance, Sidebar, Chats & Sound, Typing, Voice, Usage & Limits, Usage History, Safety & Privacy, Remote or Developer. At 600 px of sheet width the categories show full labels in a left sidebar beside the selected pane; narrower sheets keep the categories in a compact vertical icon rail on the left with floating Liquid Glass hover labels. Search for a control across categories and select a result to open its pane and highlight the row. [Settings tabs](../../extensions/chat/media/settings.js#L442-L468) · [Narrow icon rail](../../extensions/chat/media/settings.css#L276-L315) · [Wide layout](../../extensions/chat/media/settings.css#L497-L530) · [Search results](../../extensions/chat/media/settings.js#L2028-L2084)
+Open **Chat Settings** to choose Accounts, Models, Auto-Routing, Skills, Knowledge, Appearance, Sidebar, Chats & Sound, Typing, Voice, Usage & Limits, Usage History, Safety & Privacy, Remote or Developer. At 600 px of sheet width the categories show full labels in a left sidebar beside the selected pane; narrower sheets keep the categories in a compact vertical icon rail on the left with floating Liquid Glass hover labels. Search for a control across categories and select a result to open its pane and highlight the row. [Settings tabs](../../extensions/chat/webview-src/scripts/settings.ts#L442-L468) · [Narrow icon rail](../../extensions/chat/media/settings.css#L276-L315) · [Wide layout](../../extensions/chat/media/settings.css#L497-L530) · [Search results](../../extensions/chat/webview-src/scripts/settings.ts#L2028-L2084)
 
 ## Evidence limits
 

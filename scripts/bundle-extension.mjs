@@ -378,6 +378,12 @@ export async function bundleStagedChatExtension(dest) {
       prunedCount++;
     }
   }
+  for (const file of allLibFiles) {
+    if (file.endsWith('.d.ts')) {
+      fs.rmSync(file, { force: true });
+      prunedCount++;
+    }
+  }
   fs.rmSync(entryFile, { force: true });
   const entryTsFile = path.join(rootDir, 'extension.ts');
   if (fs.existsSync(entryTsFile)) fs.rmSync(entryTsFile, { force: true });

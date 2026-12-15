@@ -3,6 +3,7 @@
 .clanker/**
 test/**
 types/**
+**/*.d.ts
 webview-src/**
 out/**
 node_modules/**

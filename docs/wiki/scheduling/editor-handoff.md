@@ -4,7 +4,7 @@ When the editor reopens during a scheduled turn, the background runner finishes 
 
 ## When the editor reopens mid-turn
 
-The background runner checks for an editor before taking another task. While the runner owns the queue, the editor’s `SchedulerWatchdog` waits. When the runner exits, the watchdog reloads the queue before deciding what to dispatch. [Runner ownership check](../../../extensions/chat/lib/headless-runner.js#L124-L133) · [SchedulerWatchdog reload](../../../extensions/chat/extension.js#L250-L258)
+The background runner checks for an editor before taking another task. While the runner owns the queue, the editor’s `SchedulerWatchdog` waits. When the runner exits, the watchdog reloads the queue before deciding what to dispatch. [Runner ownership check](../../../extensions/chat/lib/headless-runner.js#L124-L133) · [SchedulerWatchdog reload](../../../extensions/chat/extension.ts#L250-L258)
 
 ## What the offline test proves
 

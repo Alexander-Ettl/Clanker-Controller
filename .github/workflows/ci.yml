@@ -96,7 +96,7 @@ jobs:
             if [ "$EVENT_NAME" = "push" ]; then
               WIN_JS="true"
             else
-              WIN_JS=$(match '^(extensions/chat/extension\.js$|extensions/chat/package\.json$|extensions/chat/lib/(acp-bridge|acp-presets|binary-locator|post-turn-checks|rust-engine|stream-engine|voice-.*|keep-awake|oom-guard|paths|clanker-preview|clanker-agent|clankerd-client|remote-gateway|pty-session|headless-runner|runner-service|scheduler-queue|chat-store|chat-recovery|git-.*|desktop-apps|media-pause)\.js$|packages/|scripts/|\.github/workflows/ci\.yml$)')
+              WIN_JS=$(match '^(extensions/chat/extension\.(js|ts)$|extensions/chat/package\.json$|extensions/chat/lib/(acp-bridge|acp-presets|binary-locator|post-turn-checks|rust-engine|stream-engine|voice-.*|keep-awake|oom-guard|paths|clanker-preview|clanker-agent|clankerd-client|remote-gateway|pty-session|headless-runner|runner-service|scheduler-queue|chat-store|chat-recovery|git-.*|desktop-apps|media-pause)\.(js|ts)$|packages/|scripts/|\.github/workflows/ci\.yml$)')
             fi
           else
             WIN_JS="false"
@@ -157,7 +157,6 @@ jobs:
       - run: npm ci
         env:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
-      - run: npm run build:webview
       - run: npm run build:webview
       - run: npm run check
       - run: npm test
