@@ -39,11 +39,83 @@ const foundationOptions = {
   outfile,
   sourcemap: release ? false : 'linked',
   minify: release,
+  ...(release ? {} : { minifyWhitespace: true, minifySyntax: true, minifyIdentifiers: false }),
   metafile: true,
   logLevel: 'silent',
 };
 
 const scriptsSrcDir = path.join(extRoot, 'webview-src', 'scripts');
+
+// Exact classic-script load orders matching extensions/chat/extension.ts renderHtml().
+// Emitted alongside individual compiled scripts so unit tests & fallbacks keep working 100%.
+const STARTUP_CHAT_SCRIPTS = [
+  'error-report',
+  'theme-palette',
+  'ui-effects',
+  'liquid-glass',
+  'copy-targets',
+  'acp-tools',
+  'tool-targets',
+  'tool-format',
+  'agent-icons',
+  'chat-time',
+  'limit-notice',
+  'drop-zone',
+  'bubble-shape',
+  'clanker-mascot',
+  'status-words',
+  'composer-features',
+  'composer-mentions',
+  'typing-assist',
+];
+
+const STARTUP_RAIL_SCRIPTS = [
+  'error-report',
+  'theme-palette',
+  'ui-effects',
+  'liquid-glass',
+  'copy-targets',
+  'acp-tools',
+  'tool-targets',
+  'tool-format',
+  'agent-icons',
+  'chat-time',
+  'burn-rate',
+  'ring-segments',
+  'limit-notice',
+  'drop-zone',
+  'bubble-shape',
+  'clanker-mascot',
+  'status-words',
+  'composer-features',
+  'composer-mentions',
+  'typing-assist',
+  'rail-drag',
+];
+
+const STARTUP_BUNDLES = [
+  { file: 'startup-chat.bundle.js', scripts: STARTUP_CHAT_SCRIPTS },
+  { file: 'startup-rail.bundle.js', scripts: STARTUP_RAIL_SCRIPTS },
+];
+
+function emitStartupBundles() {
+  const cache = new Map();
+  const readScript = (name) => {
+    let code = cache.get(name);
+    if (code !== undefined) return code;
+    const file = path.join(outDir, `${name}.js`);
+    code = fs.readFileSync(file, 'utf8')
+      .replace(/\/\/# sourceMappingURL=[^\r\n]*\s*$/u, '')
+      .trim();
+    cache.set(name, code);
+    return code;
+  };
+  for (const { file, scripts } of STARTUP_BUNDLES) {
+    const joined = `${scripts.map(readScript).join(';\n')};\n`;
+    fs.writeFileSync(path.join(outDir, file), joined, 'utf8');
+  }
+}
+
 function listClassicScripts() {
   if (!fs.existsSync(scriptsSrcDir)) return [];
   return fs.readdirSync(scriptsSrcDir)
@@ -62,8 +134,17 @@ function classicScriptsOptions(entryPoints) {
     outExtension: { '.js': '.js' },
     sourcemap: release ? false : 'linked',
     minify: release,
+    ...(release ? {} : { minifyWhitespace: true, minifySyntax: true, minifyIdentifiers: false }),
     charset: 'utf8',
     logLevel: 'silent',
+    plugins: [{
+      name: 'emit-startup-bundles',
+      setup(build) {
+        build.onEnd((result) => {
+          if (!result.errors.length) emitStartupBundles();
+        });
+      },
+    }],
   };
 }
 

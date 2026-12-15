@@ -1823,13 +1823,45 @@
       </div>
     </div>`;
 
-  window.initChatSettings = function initChatSettings({ vscode, body, onOpenSetupGuide, onOpenLogs, onOpenShortcuts, onSidebarTab, onSidebarControl }) {
+  window.initChatSettings = function initChatSettings({ vscode, body, initialTab = 'accounts', onOpenSetupGuide, onOpenLogs, onOpenShortcuts, onSidebarTab, onSidebarControl }) {
     body.classList.add('cs');
-    body.innerHTML = MARKUP;
-    body.querySelector('[data-role="openShortcuts"]').addEventListener('click', () => onOpenShortcuts?.());
+    // Build & wire the entire Settings tree off-DOM in a detached staging container so the live
+    // modal never pays style/layout costs for 14+ inactive tabs. Inactive .cs-pane elements stay
+    // detached in paneMap and swap into `body` on demand inside showTab().
+    const stage: any = document.createElement('div');
+    stage.innerHTML = MARKUP;
+    const roleIndex = new Map<string, HTMLElement>();
+    const indexRoles = (root: ParentNode | null) => {
+      if (!root) return;
+      for (const node of root.querySelectorAll<HTMLElement>('[data-role]')) {
+        const role = node.dataset.role;
+        if (role && !roleIndex.has(role)) roleIndex.set(role, node);
+      }
+    };
+    indexRoles(stage);
+    stage.querySelector('[data-role="openShortcuts"]').addEventListener('click', () => onOpenShortcuts?.());
     const routingPane = document.createElement('div');
     routingPane.className = 'cs-pane'; routingPane.dataset.pane = 'routing'; routingPane.hidden = true; routingPane.setAttribute('role', 'tabpanel');
-    body.append(routingPane);
+    stage.append(routingPane);
+    let activePaneName = '';
+    let mountedPane: HTMLElement | null = null;
+    const paneMap = new Map<string, HTMLElement>();
+    const pendingPaneRenders = new Map<string, Map<string, () => void>>();
+    const deferPaneRender = (pane: string, key: string, fn: () => void) => {
+      if (activePaneName === pane) { fn(); return; }
+      let map = pendingPaneRenders.get(pane);
+      if (!map) { map = new Map(); pendingPaneRenders.set(pane, map); }
+      map.set(key, fn);
+    };
+    const flushPaneRenders = (pane: string) => {
+      const map = pendingPaneRenders.get(pane);
+      if (!map?.size) return;
+      pendingPaneRenders.delete(pane);
+      for (const fn of map.values()) fn();
+    };
+    const flushAllPaneRenders = () => {
+      for (const pane of [...pendingPaneRenders.keys()]) flushPaneRenders(pane);
+    };
     let routingSig = '', routingPending = null, routingAction = null;
     const el = <K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, html?: string | null): HTMLElementTagNameMap[K] => { const node = document.createElement(tag); if (className) node.className = className; if (html != null) node.innerHTML = html; return node; };
     const routingStatus = el('p', 'cs-status cs-route-status'); routingStatus.setAttribute('role', 'status');
@@ -2004,7 +2036,7 @@
     decisionEl('decisionLocalModel').addEventListener('change', (event) => {
       const model = event.target.value;
       if (decisionState.localDecision) decisionState.localDecision = { ...decisionState.localDecision, selectedModel: model };
-      renderDecisionEngine();
+      deferPaneRender('routing', 'decisionEngine', () => renderDecisionEngine());
       vscode.postMessage({ type: 'setLocalDecisionModel', model });
     });
     decisionEl('decisionLocalInstall').addEventListener('click', () => {
@@ -2023,7 +2055,7 @@
     decisionEl('decisionLocalRemove').addEventListener('click', () => {
       vscode.postMessage({ type: 'removeLocalDecisionModel', model: decisionEl('decisionLocalModel').value });
     });
-    renderDecisionEngine();
+    deferPaneRender('routing', 'decisionEngine', () => renderDecisionEngine());
     const TIERS = ['cloudflare', 'groq'];
     const TIER_CAPS = { image_width: 1024, image_bytes: 190000, timeout_ms: 5000, retention_days: 365, cloudflare_neurons: 10000, groq_rpm: 30, groq_rpd: 1000, groq_tpm: 8000, groq_tpd: 200000 };
 
@@ -2339,7 +2371,7 @@
       else setResultStatus('Saved.', 'ok');
     }
     // The same live picker visits onboarding Step 2, keeping its listeners, state and host updates intact.
-    const modelPickerCard = body.querySelector('[data-role="modelList"]').closest('.cs-card');
+    const modelPickerCard = (roleIndex.get('modelList') || stage.querySelector('[data-role="modelList"]')).closest('.cs-card');
     // A number typed into settings.json that the list lacks (say 7) still shows up as itself.
     const setRailSelect = (select, value) => {
       if (!select || !Number.isInteger(value)) return;
@@ -2350,7 +2382,13 @@
       select.value = String(value);
     };
     let setupApiGroup;
-    const $ = (role) => body.querySelector(`[data-role="${role}"]`) || modelPickerCard.querySelector(`[data-role="${role}"]`) || setupApiGroup?.querySelector(`[data-role="${role}"]`);
+    const $ = (role) => {
+      const hit = roleIndex.get(role);
+      if (hit) return hit;
+      const found = body.querySelector(`[data-role="${role}"]`) || stage.querySelector(`[data-role="${role}"]`) || modelPickerCard?.querySelector(`[data-role="${role}"]`) || setupApiGroup?.querySelector(`[data-role="${role}"]`);
+      if (found) roleIndex.set(role, found as HTMLElement);
+      return found;
+    };
     const setTabMeta = (role, text) => { const node = $(role); if (node) node.textContent = text || ''; };
     const sidebarSwitches = new Map();
     for (const { id, label, description } of window.SIDEBAR_CONTROLS || []) {
@@ -2374,7 +2412,7 @@
       for (const [id, toggle] of sidebarSwitches) toggle.setAttribute('aria-checked', String(enabled.includes(id)));
     }
     syncSidebarControls(window.SIDEBAR_ENABLED || []);
-    const accountsPane = body.querySelector('[data-pane="accounts"]');
+    const accountsPane = stage.querySelector('[data-pane="accounts"]');
     const accountsSlot = $('generalAccountsSlot');
     const cloudflareSlot = el('div', 'cs-slot-contents');
     cloudflareSlot.addEventListener('focusout', flushRouting);
@@ -2459,7 +2497,10 @@
       </section>
     `);
     unifiedProvidersGroup.dataset.role = 'unifiedProvidersGroup';
-    accountsSlot.append($('providers'), unifiedProvidersGroup, apiGroup, $('accountsUpdatesGrp'), body.querySelector('.cs-footer'));
+    indexRoles(apiGroup);
+    indexRoles(unifiedProvidersGroup);
+    roleIndex.set('unifiedProvidersGroup', unifiedProvidersGroup);
+    accountsSlot.append($('providers'), unifiedProvidersGroup, apiGroup, $('accountsUpdatesGrp'), stage.querySelector('.cs-footer'));
     const apiHome = document.createComment('text and speech models');
     apiGroup.before(apiHome);
     const inModelSetup = () => apiGroup.parentElement?.dataset.role === 'setupAuxiliaryModels';
@@ -2507,8 +2548,12 @@
     const ICONS = window.AGENT_ICONS || {};
     const MP = window.modelPrompts;
     const names = window.AGENT_NAMES || { claude: 'Claude Code', codex: 'Codex', gemini: 'Antigravity' };
-    const tabs = body.querySelectorAll('.cs-tab');
-    const panes = body.querySelectorAll('.cs-pane');
+    const tabs = stage.querySelectorAll('.cs-tab');
+    const panes: HTMLElement[] = [...stage.querySelectorAll('.cs-pane')];
+    for (const pane of panes) {
+      const id = pane.dataset.pane;
+      if (id) paneMap.set(id, pane);
+    }
     // A11Y-01: Link every tab <-> tabpanel via aria-controls / aria-labelledby and wire WAI-ARIA radiogroup arrow keys.
     tabs.forEach((tab) => {
       const id = tab.dataset.tab;
@@ -2528,7 +2573,7 @@
       const checked = radios.find((r) => r.getAttribute('aria-checked') === 'true' || r.classList.contains('active')) || radios.find((r) => !r.disabled) || radios[0];
       radios.forEach((r) => { r.tabIndex = r === checked ? 0 : -1; });
     };
-    body.querySelectorAll('[role="radiogroup"]').forEach((group) => {
+    stage.querySelectorAll('[role="radiogroup"]').forEach((group) => {
       syncRadioTabIndexes(group);
       group.addEventListener('click', () => requestAnimationFrame(() => syncRadioTabIndexes(group)));
       group.addEventListener('keydown', (event) => {
@@ -2551,12 +2596,12 @@
     });
     const TAB_ALIASES = { general: 'accounts', loops: 'safety', compliance: 'safety' };
     const pingLabel = $('pingClis').querySelector('span');
-    const formatPills = body.querySelectorAll('.format-pill');
+    const formatPills = stage.querySelectorAll('.format-pill');
     const statusWordingRow = $('statusWordingRow');
     const statusWordingSlider = $('statusWordingPills');
     const statusWordingRange = $('statusWordingRange');
     const statusWordingDesc = $('statusWordingDesc');
-    const statusWordingStops = body.querySelectorAll('.status-wording-stop');
+    const statusWordingStops = stage.querySelectorAll('.status-wording-stop');
     const STATUS_WORDING_MODES = ['plain', 'expressive', 'silly', 'unhinged'];
     const STATUS_WORDING_META = {
       plain: { desc: 'Strictly neutral. Rotates quietly across plain labels like Working and Thinking.' },
@@ -2580,10 +2625,10 @@
         btn.setAttribute('aria-checked', String(selected));
       }
     };
-    const ringPills = body.querySelectorAll('.ring-source-pill');
-    const namesPills = body.querySelectorAll('.names-pill');
-    const cadUpPills = body.querySelectorAll('.cad-up-pill');
-    const chatIconPills = body.querySelectorAll('.chat-icon-pill');
+    const ringPills = stage.querySelectorAll('.ring-source-pill');
+    const namesPills = stage.querySelectorAll('.names-pill');
+    const cadUpPills = stage.querySelectorAll('.cad-up-pill');
+    const chatIconPills = stage.querySelectorAll('.chat-icon-pill');
     const showChatIconMode = (mode) => {
       const value = mode === 'context' || mode === true ? 'context' : 'agent';
       for (const pill of chatIconPills) {
@@ -2607,10 +2652,10 @@
       if (cadAutoOrientBtn) cadAutoOrientBtn.setAttribute('aria-checked', String(enabled !== false));
     };
     showCadAutoOrient(window.CAD_AUTO_ORIENT);
-    const cadProgListEl = body.querySelector('[data-role="cadProgramOrientations"]');
+    const cadProgListEl = $('cadProgramOrientations');
     const cadProgAddSelect = $('cadProgAddSelect');
     const cadProgAddBtn = $('cadProgAddBtn');
-    const cadProgAddAxisBtns = body.querySelectorAll('.cad-prog-add-axis');
+    const cadProgAddAxisBtns = stage.querySelectorAll('.cad-prog-add-axis');
     const cadProgLibraryEl = $('cadProgLibrary');
     const cadProgLibrarySummary = $('cadProgLibrarySummary');
     const cadProgLibFilter = $('cadProgLibFilter');
@@ -2657,7 +2702,7 @@
         cadProgLibrarySummary.textContent = `Browse ${lib.length} built-in defaults`;
       }
     };
-    populateCadProgramSelect();
+    deferPaneRender('look', 'cadProgSelect', populateCadProgramSelect);
     const saveCadProgramOverride = (id: string, label: string, upAxis: string, extra: ClankerCadOrientationExtra = {}) => {
       const next = {
         ...(window.CAD_PROGRAM_ORIENTATIONS || {}),
@@ -2819,14 +2864,14 @@
       }
       if (cadProgLibraryEl?.open) renderCadProgramLibrary(savedMap);
     };
-    renderCadProgramOrientations(window.CAD_PROGRAM_ORIENTATIONS);
+    deferPaneRender('look', 'cadOrientations', () => renderCadProgramOrientations(window.CAD_PROGRAM_ORIENTATIONS));
     cadProgLibraryEl?.addEventListener('toggle', () => {
       if (cadProgLibraryEl.open) renderCadProgramLibrary(window.CAD_PROGRAM_ORIENTATIONS || {});
     });
     cadProgLibFilter?.addEventListener('input', () => renderCadProgramLibrary(window.CAD_PROGRAM_ORIENTATIONS || {}));
     let currentDetail = Math.min(5, Math.max(1, Math.round(Number(window.DETAIL_LEVEL) || 3)));
     const updateLookMeta = () => setTabMeta('tabMetaLook', `L${currentDetail}`);
-    const permissionPills = body.querySelectorAll('.permission-pill');
+    const permissionPills = stage.querySelectorAll('.permission-pill');
     const PERM_LABELS = { ask: 'Ask', auto: 'Auto', fullAccess: 'Full Access' };
 
     function renderPermissionSupport(mode = 'fullAccess') {
@@ -2868,20 +2913,30 @@
       const nextIndex = tabList.findIndex((tab) => tab.dataset.tab === target);
       const changed = nextIndex >= 0 && nextIndex !== prevIndex;
       if (changed && body.scrollTop !== 0) body.scrollTop = 0;
+      activePaneName = target;
       let activeTab = null;
-      let activePane = null;
       tabs.forEach((tab) => {
         const selected = tab.dataset.tab === target;
         tab.setAttribute('aria-selected', String(selected));
         tab.tabIndex = selected ? 0 : -1;
         if (selected) activeTab = tab;
       });
-      panes.forEach((pane) => {
-        const match = pane.dataset.pane === target;
-        pane.hidden = !match;
-        if (match) activePane = pane;
-        else pane.classList.remove('is-tab-entering');
-      });
+      const activePane = paneMap.get(target) || null;
+      if (activePane) {
+        // Flush deferred renders for this tab BEFORE attaching it to the live DOM so all builds stay off-DOM.
+        flushPaneRenders(target);
+      }
+      if (mountedPane && mountedPane !== activePane) {
+        mountedPane.classList.remove('is-tab-entering');
+        mountedPane.hidden = true;
+      }
+      if (activePane) {
+        activePane.hidden = false;
+        if (activePane.parentNode !== body) body.appendChild(activePane);
+        mountedPane = activePane;
+      } else {
+        mountedPane = null;
+      }
       if (changed) {
         settingsModal?.classList.remove('is-scrolled');
         if (activePane && prevIndex >= 0 && settingsModal && !settingsModal.hidden) {
@@ -2890,7 +2945,9 @@
           activePane.addEventListener('animationend', () => activePane.classList.remove('is-tab-entering'), { once: true });
         }
       }
-      if (activeTab?.scrollIntoView) requestAnimationFrame(() => activeTab.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+      if (tabsOverflow && activeTab?.scrollIntoView) {
+        requestAnimationFrame(() => activeTab.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
+      }
       if ((target === 'accounts' || target === 'models') && !modelsRequested) { modelsRequested = true; vscode.postMessage({ type: 'refreshModels' }); }
       if (target === 'models' || target === 'accounts') vscode.postMessage({ type: 'requestAcpAgents' });
       if (target === 'accounts') vscode.postMessage({ type: 'requestCliConnections' });
@@ -2916,7 +2973,13 @@
       }
     }
     // Floating hover/focus tooltip for narrow icon-rail tabs (lives on the modal sheet so rail scroll never clips it).
-    const tabsEl = body.querySelector('.cs-tabs');
+    const tabsEl = stage.querySelector('.cs-tabs');
+    let tabsOverflow = false;
+    if (tabsEl && typeof ResizeObserver === 'function') {
+      new ResizeObserver(() => {
+        tabsOverflow = tabsEl.scrollWidth > tabsEl.clientWidth + 1 || tabsEl.scrollHeight > tabsEl.clientHeight + 1;
+      }).observe(tabsEl);
+    }
     const tabTip = document.createElement('div');
     tabTip.className = 'cs-tab-tip';
     tabTip.setAttribute('role', 'tooltip');
@@ -3032,25 +3095,28 @@
       const query = searchText(searchInput.value), words = query.split(' ');
       $('settingsSearchClear').hidden = !searchInput.value;
       if (!query) { closeSettingsSearch(); return; }
+      flushAllPaneRenders();
       const matches = [], seen = new Set();
-      for (const label of body.querySelectorAll('.cs-pane .cs-title, .cs-pane .cs-section-title, .cs-pane .cs-model-label, .cs-pane .cs-skill-name, .cs-pane label.cs-set, .cs-pane button[aria-label], .cs-pane input[aria-label], .cs-pane select[aria-label], .cs-pane textarea[aria-label], .cs-pane .cs-footer .cs-btn')) {
-        const pane = label.closest('.cs-pane');
-        const target = label.closest('.cs-set, .cs-row, .cs-skill-row, summary, .cs-prompt-head, .cs-section, .cs-cli-heading, .cs-usage-title') || label;
-        let unavailable = label.hidden;
-        for (let n = label.parentElement; n && n !== pane; n = n.parentElement) if (n.hidden && !n.classList.contains('cs-prompt-editor')) unavailable = true;
-        if (seen.has(target) || unavailable) continue;
-        const name = (label.matches('[aria-label]') ? label.getAttribute('aria-label') : label.textContent).trim();
-        if (!name) continue;
-        seen.add(target);
-        const tab = pane.dataset.pane;
-        const path = [body.querySelector(`.cs-tab[data-tab="${tab}"]`)?.getAttribute('aria-label') || tab];
-        const modelName = target.closest('.cs-prompt-row')?.querySelector('.cs-model-label')?.textContent.trim();
-        if (modelName && modelName !== name) path.push(modelName);
-        for (let n = target.parentElement; n && n !== pane; n = n.parentElement) {
-          if (n.tagName === 'DETAILS') { const head = n.querySelector(':scope > summary'); const title = head?.querySelector('.cs-title, .cs-model-label'); if (title) path.splice(1, 0, title.textContent.trim()); }
+      const searchSelector = '.cs-title, .cs-section-title, .cs-model-label, .cs-skill-name, label.cs-set, button[aria-label], input[aria-label], select[aria-label], textarea[aria-label], .cs-footer .cs-btn';
+      for (const pane of panes) {
+        for (const label of pane.querySelectorAll<HTMLElement>(searchSelector)) {
+          const target = label.closest('.cs-set, .cs-row, .cs-skill-row, summary, .cs-prompt-head, .cs-section, .cs-cli-heading, .cs-usage-title') || label;
+          let unavailable = label.hidden;
+          for (let n = label.parentElement; n && n !== pane; n = n.parentElement) if (n.hidden && !n.classList.contains('cs-prompt-editor')) unavailable = true;
+          if (seen.has(target) || unavailable) continue;
+          const name = (label.matches('[aria-label]') ? label.getAttribute('aria-label') : label.textContent).trim();
+          if (!name) continue;
+          seen.add(target);
+          const tab = pane.dataset.pane;
+          const path = [body.querySelector(`.cs-tab[data-tab="${tab}"]`)?.getAttribute('aria-label') || tab];
+          const modelName = target.closest('.cs-prompt-row')?.querySelector('.cs-model-label')?.textContent.trim();
+          if (modelName && modelName !== name) path.push(modelName);
+          for (let n = target.parentElement; n && n !== pane; n = n.parentElement) {
+            if (n.tagName === 'DETAILS') { const head = n.querySelector(':scope > summary'); const title = head?.querySelector('.cs-title, .cs-model-label'); if (title) path.splice(1, 0, title.textContent.trim()); }
+          }
+          const haystack = searchText(`${name} ${path.join(' ')} ${target.querySelector('.cs-desc, .cs-skill-desc')?.textContent || ''} ${target.querySelector('.cs-skill-author')?.textContent || ''}`);
+          if (words.every(word => haystack.includes(word))) matches.push({ name, target, tab, path: path.join(' › '), rank: searchText(name) === query ? 0 : searchText(name).startsWith(query) ? 1 : 2 });
         }
-        const haystack = searchText(`${name} ${path.join(' ')} ${target.querySelector('.cs-desc, .cs-skill-desc')?.textContent || ''} ${target.querySelector('.cs-skill-author')?.textContent || ''}`);
-        if (words.every(word => haystack.includes(word))) matches.push({ name, target, tab, path: path.join(' › '), rank: searchText(name) === query ? 0 : searchText(name).startsWith(query) ? 1 : 2 });
       }
       matches.sort((a, b) => a.rank - b.rank);
       searchMatches = matches.slice(0, 12);
@@ -4176,7 +4242,7 @@
         return button;
       }));
     };
-    renderCompanyFilters();
+    deferPaneRender('models', 'companyFilters', renderCompanyFilters);
     $('modelSearch').addEventListener('input', () => { renderAvailable(); $('modelList').scrollTop = 0; });
 
     // Keep existing rows on favorite updates: scroll, focus and the heart's motion survive host replies.
@@ -4192,9 +4258,13 @@
     }
 
     function renderAvailable() {
-      renderCompanyFilters();
       const starred = new Set(status.favorites);
       setTabMeta('tabMetaModels', starred.size ? `${starred.size} fav${starred.size === 1 ? '' : 's'}` : '');
+      if (activePaneName !== 'models' && !modelPickerCard.isConnected) {
+        deferPaneRender('models', 'available', renderAvailable);
+        return;
+      }
+      renderCompanyFilters();
       const all = status.fetched;
       const query = $('modelSearch').value.trim().toLowerCase();
       const visible = all.filter((entry) => (company === 'all' || entry.agent === company)
@@ -4271,6 +4341,10 @@
     // ---- Model prompts: rendered by webview-src/islands/settings-model-prompts.tsx (Preact + signals).
     let promptSignature = '';
     function renderPrompts() {
+      if (activePaneName !== 'models') {
+        deferPaneRender('models', 'prompts', renderPrompts);
+        return;
+      }
       const prompts = status.prompts || {};
       const catalog = status.catalog || [];
       const signature = JSON.stringify([catalog, prompts, status.modelSettings, status.fetched.map((entry) => entry.id)]);
@@ -4445,7 +4519,7 @@
     function triggerAcpProbe({ id, command, args }) {
       const key = String(id || 'acp').trim().toLowerCase() || 'acp';
       acpProbeState.set(key, { testing: true });
-      renderAcpAgents();
+      deferPaneRender('accounts', 'acpAgents', renderAcpAgents);
       vscode.postMessage({ type: 'testAcpAgent', id: key, command, args });
     }
 
@@ -4500,7 +4574,7 @@
         toggle.textContent = acpMoreOpen ? 'Hide catalog' : `+ ${extra.length} more`;
         toggle.addEventListener('click', () => {
           acpMoreOpen = !acpMoreOpen;
-          renderAcpAgents();
+          deferPaneRender('accounts', 'acpAgents', renderAcpAgents);
           if (acpMoreOpen) requestAnimationFrame(() => $('acpSearch')?.focus());
         });
         primaryChips.push(toggle);
@@ -5027,7 +5101,7 @@
       if (Array.isArray(payload.agents)) acpAgentsState = payload.agents;
       if (Array.isArray(payload.presets) && payload.presets.length) acpPresetsState = payload.presets;
       if (Array.isArray(payload.catalog)) unifiedCatalogState = payload.catalog;
-      renderAcpAgents();
+      deferPaneRender('accounts', 'acpAgents', renderAcpAgents);
       renderUnifiedProviders();
       renderAvailable();
       if (payload.error) {
@@ -5043,7 +5117,7 @@
     function acpProbeResult(payload: Record<string, any> = {}) {
       const id = String(payload.id || '').trim().toLowerCase();
       if (id) acpProbeState.set(id, { testing: false, ...payload });
-      renderAcpAgents();
+      deferPaneRender('accounts', 'acpAgents', renderAcpAgents);
       renderUnifiedProviders();
       const advId = ($('upAdvId')?.value || '').trim().toLowerCase();
       if (advId && (!id || advId === id)) {
@@ -5074,7 +5148,7 @@
 
     $('acpSearch')?.addEventListener('input', (event) => {
       acpFilterText = event.target.value || '';
-      renderAcpAgents();
+      deferPaneRender('accounts', 'acpAgents', renderAcpAgents);
     });
     $('acpAddBtn')?.addEventListener('click', () => openAcpForm({ id: '', label: '', command: '', args: ['acp'] }, { isEdit: false }));
     $('acpCancelBtn')?.addEventListener('click', () => closeAcpForm());
@@ -5121,7 +5195,7 @@
         ...(acpEditingColor ? { color: acpEditingColor } : {}),
       });
     });
-    renderAcpAgents();
+    deferPaneRender('accounts', 'acpAgents', renderAcpAgents);
 
     function cliConnections(next) {
       connections = next;
@@ -5137,15 +5211,34 @@
     $('connectAllClis').addEventListener('click', () => vscode.postMessage({ type: 'connectAllClis' }));
     $('checkCliConnections').addEventListener('click', () => vscode.postMessage({ type: 'checkCliConnections' }));
 
-    const devPaneEl = body.querySelector('[data-pane="developer"]');
+    const devPaneEl = stage.querySelector('[data-pane="developer"]');
     const useDevIsland = Boolean(devPaneEl && window.ClankerUi?.settingsDeveloper?.mount);
-    if (useDevIsland) {
+    let devIslandMounted = false;
+    let pendingDevFlags: { flagUnrenderedEvents: boolean; formattingLog: boolean } | null = null;
+    let pendingDevSettingsFileResult: any = null;
+    let pendingDevRepairResult: any = null;
+    const ensureDevIsland = () => {
+      if (!useDevIsland || devIslandMounted) return;
+      devIslandMounted = true;
       window.ClankerUi.settingsDeveloper.mount(devPaneEl, {
         postMessage: (msg) => vscode.postMessage(msg),
         onFlagUnrenderedChange: (enabled) => setTabMeta('tabMetaDeveloper', enabled ? 'Flagging on' : ''),
         resetIconHtml: ICON.reset,
       });
-    }
+      if (pendingDevFlags) {
+        window.ClankerUi.settingsDeveloper.setFlags(pendingDevFlags);
+        pendingDevFlags = null;
+      }
+      if (pendingDevSettingsFileResult) {
+        window.ClankerUi.settingsDeveloper.setSettingsFileResult(pendingDevSettingsFileResult);
+        pendingDevSettingsFileResult = null;
+      }
+      if (pendingDevRepairResult) {
+        window.ClankerUi.settingsDeveloper.setRepairResult(pendingDevRepairResult);
+        pendingDevRepairResult = null;
+      }
+    };
+    if (useDevIsland) deferPaneRender('developer', 'mountIsland', ensureDevIsland);
 
     function fleet({ models = [], clis = {}, services = {}, pinged = false }: { models?: any[]; clis?: Record<string, any>; services?: Record<string, any>; pinged?: boolean }) {
       routing(services.routing);
@@ -5206,10 +5299,12 @@
       $('openFailedToolCards').setAttribute('aria-checked', String(services.openFailedToolCards === true));
       $('suggestActiveFile').setAttribute('aria-checked', String(services.suggestActiveFile !== false));
       if (useDevIsland) {
-        window.ClankerUi.settingsDeveloper.setFlags({
+        const nextFlags = {
           flagUnrenderedEvents: services.flagUnrenderedEvents === true,
           formattingLog: services.formattingLog === true,
-        });
+        };
+        if (devIslandMounted) window.ClankerUi.settingsDeveloper.setFlags(nextFlags);
+        else pendingDevFlags = nextFlags;
       } else {
         $('flagUnrenderedEvents').setAttribute('aria-checked', String(services.flagUnrenderedEvents === true));
         $('formattingLog').setAttribute('aria-checked', String(services.formattingLog === true));
@@ -5500,7 +5595,7 @@
       4: 'Level 4 (Detailed) — unfolds step bundles and shows full durations, counts, and model chips.',
       5: 'Level 5 (Everything) — unfiltered diagnostic view including raw/flagged provider events.',
     };
-    const detailPills = [...body.querySelectorAll('[data-detail]')];
+    const detailPills = [...stage.querySelectorAll('[data-detail]')];
     function syncDetailSetting(level) {
       const lvl = Math.min(5, Math.max(1, Math.round(Number(level) || 3)));
       currentDetail = lvl;
@@ -5676,11 +5771,11 @@
         vscode.postMessage({ type: 'setCompliance', key, value: on });
       });
     }
-    renderLoops();
+    deferPaneRender('safety', 'loops', renderLoops);
 
     // ---------- Voice: the hotkey, how it behaves, the sounds, transcription backend, the Groq key and today's usage ----------
-    const modePills = body.querySelectorAll('.mode-pill');
-    const providerPills = body.querySelectorAll('.provider-pill');
+    const modePills = stage.querySelectorAll('.mode-pill');
+    const providerPills = stage.querySelectorAll('.provider-pill');
     const hotkeyBtn = $('hotkeyBtn');
     const MODE_TEXT = {
       toggle: 'Press once to start, press again to send.',
@@ -6444,7 +6539,8 @@
     // The settings file's outcome, in the status line under its row: what changed, what was held back, or what is wrong.
     function settingsFileResult(payload) {
       if (useDevIsland) {
-        window.ClankerUi.settingsDeveloper.setSettingsFileResult(payload);
+        if (devIslandMounted) window.ClankerUi.settingsDeveloper.setSettingsFileResult(payload);
+        else pendingDevSettingsFileResult = payload;
         return;
       }
       const { action, ok, applied = [], skipped = [], errors = [], path } = payload;
@@ -6481,7 +6577,8 @@
     };
     function repairResult(payload) {
       if (useDevIsland) {
-        window.ClankerUi.settingsDeveloper.setRepairResult(payload);
+        if (devIslandMounted) window.ClankerUi.settingsDeveloper.setRepairResult(payload);
+        else pendingDevRepairResult = payload;
         return;
       }
       const { action, ok, fixed = [], errors = [], backup } = payload;
@@ -6816,7 +6913,7 @@
     });
     const typingControls = { spelling: 'typingSpelling', suggestions: 'typingSuggestions', prediction: 'typingPrediction', model: 'typingModel',
       fallback: 'typingFallback', grammar: 'typingGrammar', grammarLanguage: 'typingGrammarLanguage' };
-    const typingSubRows = [...body.querySelectorAll('[data-typing-sub]')];
+    const typingSubRows = [...stage.querySelectorAll('[data-typing-sub]')];
     const syncTypingSubState = (on) => {
       for (const row of typingSubRows) row.classList.toggle('is-muted', !on);
     };
@@ -6869,11 +6966,19 @@
     // ---------- Mobile Continuity Local Gateway (SERVER-01) ----------
     const rgGroupEl = $('remoteGatewayGroup');
     const useRemoteIsland = Boolean(rgGroupEl && window.ClankerUi?.settingsRemote?.mount);
-    if (useRemoteIsland) {
+    let remoteIslandMounted = false;
+    const pendingRemoteUpdates: any[] = [];
+    const ensureRemoteIsland = () => {
+      if (!useRemoteIsland || remoteIslandMounted) return;
+      remoteIslandMounted = true;
       window.ClankerUi.settingsRemote.mount(rgGroupEl, {
         postMessage: (msg) => vscode.postMessage(msg),
       });
-    }
+      for (const payload of pendingRemoteUpdates.splice(0, pendingRemoteUpdates.length)) {
+        window.ClankerUi.settingsRemote.update(payload);
+      }
+    };
+    if (useRemoteIsland) deferPaneRender('remote', 'mountIsland', ensureRemoteIsland);
     let rgSelectedScope = 'loopback';
     let rgLastStatus: ClankerRemoteGatewayStatus = { running: false, scope: 'loopback', pairUrl: null, qrSvg: null, activeSessions: 0, expiresAt: null, url: null };
     let rgTargets = null;
@@ -6952,7 +7057,8 @@
     function remoteGateway(payload) {
       if (!payload) return;
       if (useRemoteIsland) {
-        window.ClankerUi.settingsRemote.update(payload);
+        if (remoteIslandMounted) window.ClankerUi.settingsRemote.update(payload);
+        else pendingRemoteUpdates.push(payload);
         return;
       }
       if (payload.targets) rgTargets = payload.targets;
@@ -7288,17 +7394,24 @@
       return maxT / minT >= 20 ? 'log' : 'linear';
     }
 
+    const uhRangeBtns: HTMLElement[] = [...stage.querySelectorAll('[data-uh-range]')];
+    const uhMetricBtns: HTMLElement[] = [...stage.querySelectorAll('[data-uh-metric]')];
+    const uhStackBtns: HTMLButtonElement[] = [...stage.querySelectorAll('[data-uh-stack]')];
+    const uhGroupBtns: HTMLElement[] = [...stage.querySelectorAll('[data-uh-group]')];
+    const uhPsortBtns: HTMLElement[] = [...stage.querySelectorAll('[data-uh-psort]')];
+    const uhScaleBtns: HTMLElement[] = [...stage.querySelectorAll('[data-uh-scale]')];
+
     function syncUhButtons() {
-      body.querySelectorAll('[data-uh-range]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.uhRange === uhState.range)));
-      body.querySelectorAll('[data-uh-metric]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.uhMetric === uhState.metric)));
-      body.querySelectorAll('[data-uh-stack]').forEach((b) => {
+      uhRangeBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.uhRange === uhState.range)));
+      uhMetricBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.uhMetric === uhState.metric)));
+      uhStackBtns.forEach((b) => {
         b.setAttribute('aria-pressed', String(b.dataset.uhStack === uhState.stack));
         b.disabled = uhState.metric === 'cost' && b.dataset.uhStack === 'type';
       });
-      body.querySelectorAll('[data-uh-group]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.uhGroup === uhState.groupBy)));
-      body.querySelectorAll('[data-uh-psort]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.uhPsort === uhState.projSort)));
+      uhGroupBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.uhGroup === uhState.groupBy)));
+      uhPsortBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.uhPsort === uhState.projSort)));
       const activeScale = effectiveDistScale(uhState.data?.byProject || []);
-      body.querySelectorAll('[data-uh-scale]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.uhScale === activeScale)));
+      uhScaleBtns.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.uhScale === activeScale)));
     }
 
     function renderUhChart(data) {
@@ -8045,40 +8158,40 @@
       renderUsageHistory();
     }
 
-    body.querySelectorAll('[data-uh-range]').forEach((btn) => {
+    uhRangeBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         uhState.range = btn.dataset.uhRange;
         syncUhButtons();
         vscode.postMessage({ type: 'requestUsageHistory', range: uhState.range });
       });
     });
-    body.querySelectorAll('[data-uh-metric]').forEach((btn) => {
+    uhMetricBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         uhState.metric = btn.dataset.uhMetric;
         if (uhState.metric === 'cost' && uhState.stack === 'type') uhState.stack = 'provider';
         renderUsageHistory();
       });
     });
-    body.querySelectorAll('[data-uh-stack]').forEach((btn) => {
+    uhStackBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         uhState.stack = btn.dataset.uhStack;
         renderUsageHistory();
       });
     });
-    body.querySelectorAll('[data-uh-group]').forEach((btn) => {
+    uhGroupBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         uhState.groupBy = btn.dataset.uhGroup;
         renderUsageHistory();
       });
     });
-    body.querySelectorAll('[data-uh-scale]').forEach((btn) => {
+    uhScaleBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         uhState.distScale = btn.dataset.uhScale;
         syncUhButtons();
         if (uhState.data) renderUhProjectCharts(uhState.data);
       });
     });
-    body.querySelectorAll('[data-uh-psort]').forEach((btn) => {
+    uhPsortBtns.forEach((btn) => {
       btn.addEventListener('click', () => {
         uhState.projSort = btn.dataset.uhPsort;
         syncUhButtons();
@@ -9971,7 +10084,7 @@
 
     const secureRecipientsList = (msg) => {
       stRecipients = Array.isArray(msg?.recipients) ? msg.recipients : [];
-      renderStRecipients();
+      deferPaneRender('safety', 'stRecipients', renderStRecipients);
       if (msg?.requestId === 'st-add') {
         stAddBusy = false;
         stAddName.value = '';
@@ -10006,7 +10119,7 @@
     const secureDecryptResult = (msg) => {
       if (stActiveDialog?.kind === 'decrypt') stActiveDialog.onDecryptResult(msg);
     };
-    renderStRecipients();
+    deferPaneRender('safety', 'stRecipients', renderStRecipients);
 
     // --- Secret Drop (SECRET-01): OS keychain vault metadata & audit log (never values) ---
     let sdSecrets = [];
@@ -10183,10 +10296,17 @@
       renderSdSecrets();
       setSdStatus(msg?.error || 'Could not update Secret Drop.', 'error');
     };
-    renderSdSecrets();
-    renderSdAudit();
+    deferPaneRender('safety', 'sdSecrets', renderSdSecrets);
+    deferPaneRender('safety', 'sdAudit', renderSdAudit);
 
-    showTab('accounts');
+    // Detach all inactive .cs-pane elements from the staging tree so cold open only attaches the
+    // single active pane into `body`; visited panes stay attached with `hidden = true` after first visit.
+    for (const pane of panes) {
+      pane.hidden = true;
+      pane.remove();
+    }
+    body.replaceChildren(...stage.childNodes);
+    showTab(initialTab || 'accounts');
     const hotkeyConflicts = (msg) => { hotkeyConflictsState = msg; renderVoice(); };
     const hotkeyProbeHit = (hit) => {
       if (!probeState) return;
@@ -10223,17 +10343,19 @@
       },
       mountAuxiliaryModels(container) {
         if (container) {
-          container.append(apiGroup);
+          if (apiGroup.parentNode !== container) container.append(apiGroup);
           for (const card of apiProviders.querySelectorAll('details')) card.open = false;
         }
-        else apiHome.after(apiGroup);
+        else if (apiHome.nextSibling !== apiGroup) apiHome.after(apiGroup);
       },
       mountModelPicker(container) {
         if (container) {
-          container.append(modelPickerCard);
+          if (modelPickerCard.parentNode !== container) container.append(modelPickerCard);
           vscode.postMessage({ type: 'requestCliStatus' });
           if (!status.fetched.length && !status.modelsBusy) vscode.postMessage({ type: 'refreshModels' });
-        } else modelPickerHome.after(modelPickerCard);
+        } else if (modelPickerHome.nextSibling !== modelPickerCard) {
+          modelPickerHome.after(modelPickerCard);
+        }
       },
       chatCost: usd => { $('apiValueChat').textContent = `Current chat ≈ ${window.apiValue.formatUsd(usd)}`; },
     };

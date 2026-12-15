@@ -90,6 +90,7 @@ export interface LazyLoaderApi {
   ensureUiBlocks: () => Promise<Record<string, unknown> | null>;
   ensureRoutineCard: () => Promise<unknown>;
   ensureRichMedia: () => Promise<Record<string, unknown> | null>;
+  preloadSettings: () => void;
   isLoaded: (key: LazyAssetKey) => boolean;
 }
 
@@ -97,6 +98,26 @@ const inflightScripts = new Map<string, Promise<void>>();
 const loadedScripts = new Set<string>();
 const inflightStyles = new Map<string, Promise<void>>();
 const loadedStyles = new Set<string>();
+const preloadedKeys = new Set<string>();
+
+function preloadAsset(key: LazyAssetKey, as: 'script' | 'style'): void {
+  if (preloadedKeys.has(key) || loadedScripts.has(key) || loadedStyles.has(key)) return;
+  const url = window.CLANKER_LAZY_ASSETS?.[key];
+  if (!url) return;
+  preloadedKeys.add(key);
+  const link = document.createElement('link');
+  link.rel = 'preload';
+  link.as = as;
+  link.href = url;
+  document.head.append(link);
+}
+
+export function preloadSettings(): void {
+  preloadAsset('chatFind', 'script');
+  if (window.initChatSettings) return;
+  preloadAsset('settingsCss', 'style');
+  for (const key of ['apiValue', 'modelPrompts', 'voiceHotkey', 'settings']) preloadAsset(key, 'script');
+}
 
 function activeScriptNonce(): string {
   const existing = document.querySelector<HTMLScriptElement>('script[nonce]');
@@ -310,5 +331,23 @@ export const lazyLoader: LazyLoaderApi = {
   ensureUiBlocks,
   ensureRoutineCard,
   ensureRichMedia,
+  preloadSettings,
   isLoaded,
 };
+
+if (typeof document !== 'undefined') {
+  const schedulePreload = () => {
+    setTimeout(() => {
+      if (typeof requestIdleCallback === 'function') {
+        requestIdleCallback(() => preloadSettings(), { timeout: 2000 });
+      } else {
+        preloadSettings();
+      }
+    }, 600);
+  };
+  if (document.documentElement?.hasAttribute('data-ui-loading')) {
+    document.addEventListener('clanker-ui-ready', schedulePreload, { once: true });
+  } else {
+    schedulePreload();
+  }
+}

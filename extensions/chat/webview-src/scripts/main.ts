@@ -229,6 +229,24 @@
   let restoreRoot = null;
   let restoreClientTurns = null;
   let restoreBubblesToHydrate = null;
+  let hasHistoryGaps = false;
+  let isTranscriptScrolling = false;
+  let restoreHydrateGen = 0;
+  let chatLoadingSkeletonFrame = 0;
+  let footnotePrefixSeq = 0;
+  const htmlFragCache = new Map<string, DocumentFragment>();
+  const mdParseTemplate = document.createElement('template');
+  function cloneHtmlFragment(html: string): Node {
+    let frag = htmlFragCache.get(html);
+    if (!frag) {
+      const tpl = document.createElement('template');
+      tpl.innerHTML = html;
+      frag = tpl.content;
+      if (htmlFragCache.size < 256) htmlFragCache.set(html, frag);
+    }
+    return frag.cloneNode(true);
+  }
+  const formatIntComma = (n: number) => String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
   const transcriptMount = () => restoreRoot || transcriptEl;
   const isInTranscript = (el) => Boolean(el && (el.isConnected || (restoreRoot && restoreRoot.contains(el))));
   const turnHost = () => (isInTranscript(currentTurnEl) ? currentTurnEl : transcriptMount());
@@ -2286,14 +2304,16 @@
     if (line.dataset.stepSig === sig) return;
     line.dataset.stepSig = sig;
     let facts = line.querySelector(':scope > .step-facts');
-    if (!facts) { facts = document.createElement('span'); facts.className = 'step-facts'; line.append(facts); }
-    facts.replaceChildren();
-    if (failed) {
-      const bad = document.createElement('span');
-      bad.className = 'is-failed';
-      bad.textContent = `${failed} failed`;
-      facts.append(bad);
+    if (!failed) {
+      if (facts) facts.replaceChildren();
+      return;
     }
+    if (!facts) { facts = document.createElement('span'); facts.className = 'step-facts'; line.append(facts); }
+    else facts.replaceChildren();
+    const bad = document.createElement('span');
+    bad.className = 'is-failed';
+    bad.textContent = `${failed} failed`;
+    facts.append(bad);
   }
 
   function syncStepLines(turn) {
@@ -3058,11 +3078,16 @@
   }
   // One popup at a time: opening one closes whichever is open (they used to pile up, and the covered one could no longer
   // be opened again). The button that opened a popup toggles it: a second click closes it.
+  let modalBgNodes: Element[] | null = null;
+  let lastModalAnyOpen = false;
   function syncModalBackgroundInert() {
     const anyOpen = Boolean(document.querySelector('.fs-modal:not([hidden])'));
-    for (const sel of ['.transcript', '.compose-row', '.topbar']) {
-      const node = document.querySelector(sel);
-      if (!node) continue;
+    if (anyOpen === lastModalAnyOpen && modalBgNodes) return;
+    lastModalAnyOpen = anyOpen;
+    if (!modalBgNodes) {
+      modalBgNodes = ['.transcript', '.compose-row', '.topbar'].map((sel) => document.querySelector(sel)).filter(Boolean);
+    }
+    for (const node of modalBgNodes) {
       if (anyOpen) {
         node.setAttribute('inert', '');
         node.setAttribute('aria-hidden', 'true');
@@ -3093,7 +3118,11 @@
     syncModalBackgroundInert();
     if (modal === historyModal) renderHistory(historySessions);
     if (modal === projectModal) renderProjectGallery();
-    modal.el.querySelector('.fs-modal-sheet').focus({ preventScroll: true });
+    // Skip synchronous focus when Settings is still lazy-loading its CSS/scripts; focusing right after
+    // inserting settings.css forces a 20ms+ blocking style cascade before settings.js even starts.
+    if (modal === settingsModal && !chatSettings.isMounted()) return;
+    const sheet = modal.el.querySelector('.fs-modal-sheet');
+    if (sheet) sheet.focus({ preventScroll: true });
   }
   /** Opens the popup, or closes it when it is the one showing. Returns whether it is open now. */
   function toggleModal(modal) {
@@ -4386,14 +4415,32 @@
       if (instance) return instance;
       if (typeof window.initChatSettings !== 'function') return null;
       window.removeEventListener('message', onEarlyMessage);
-      instance = window.initChatSettings(options);
       const ops = pendingOps.splice(0, pendingOps.length);
+      let initialTab: string | undefined;
+      for (let i = ops.length - 1; i >= 0; i--) {
+        if (ops[i].prop === 'showTab' && typeof ops[i].args?.[0] === 'string') {
+          initialTab = ops[i].args[0];
+          break;
+        }
+      }
+      instance = window.initChatSettings(initialTab ? { ...options, initialTab } : options);
       for (const { prop, args } of ops) {
+        if (prop === 'showTab' && initialTab && args?.[0] === initialTab) continue;
         if (typeof instance[prop] === 'function') instance[prop](...args);
       }
       const msgs = earlyWindowMessages.splice(0, earlyWindowMessages.length);
       for (const data of msgs) {
         window.dispatchEvent(new MessageEvent('message', { data }));
+      }
+      if (!settingsModal.el.hidden) {
+        const sheet = settingsModal.el.querySelector<HTMLElement>('.fs-modal-sheet');
+        if (sheet && !settingsModal.el.contains(document.activeElement)) {
+          requestAnimationFrame(() => {
+            if (!settingsModal.el.hidden && !settingsModal.el.contains(document.activeElement)) {
+              sheet.focus({ preventScroll: true });
+            }
+          });
+        }
       }
       return instance;
     };
@@ -11733,8 +11780,11 @@
   // frame by frame. A queue that empties leaves a copy of itself behind to shrink away, since the live strip is already hidden.
   const DOCK_EASE = 'cubic-bezier(0.3, 0.7, 0.2, 1)'; // 13 to 15px per frame at the start and the middle of a 94px move; no jolt on the first frame
   const stripHeight = () => (queueStrip.hidden ? 0 : queueStrip.getBoundingClientRect().height);
+  let activeQueueAnim: Animation | null = null;
   function glideQueueStrip(before, ghost) {
-    queueStrip.getAnimations().forEach((animation) => animation.cancel());
+    if (before === 0 && queueStrip.hidden && !activeQueueAnim) { ghost?.remove(); return; }
+    if (activeQueueAnim) { activeQueueAnim.cancel(); activeQueueAnim = null; }
+    else if (!queueStrip.hidden) queueStrip.getAnimations().forEach((animation) => animation.cancel());
     const after = stripHeight();
     if (REDUCED_MOTION.matches || Math.abs(after - before) < 1) { ghost?.remove(); return; }
     const gap = 6; // the compose row's gap: a strip that is not there takes none of it either
@@ -11747,7 +11797,9 @@
       return;
     }
     const frames = [before ? open(before) : closed, open(after)];
-    queueStrip.animate(frames, timing);
+    const anim = queueStrip.animate(frames, timing);
+    activeQueueAnim = anim;
+    anim.finished.then(() => { if (activeQueueAnim === anim) activeQueueAnim = null; }, () => { if (activeQueueAnim === anim) activeQueueAnim = null; });
   }
   function renderTurnQueue() {
     if (queueStrip.dataset.chatId === (currentChatId || '') && queueStrip.querySelector('.is-dragging')) return;
@@ -13872,9 +13924,8 @@
 
   function appendMarkdownHtml(frag, segment, notes) {
     if (!segment.trim()) return;
-    const wrapper = document.createElement('div');
-    wrapper.innerHTML = renderBlocks(segment, notes);
-    while (wrapper.firstChild) frag.appendChild(wrapper.firstChild);
+    mdParseTemplate.innerHTML = renderBlocks(segment, notes);
+    frag.appendChild(mdParseTemplate.content);
   }
 
   // ---------- Syntax colouring: Shiki (media/vendor/shiki) with the editor's own theme ----------
@@ -13907,7 +13958,7 @@
   }
   function drainHighlightQueue() {
     highlightDrainFrame = 0;
-    if (document.hidden || !highlighter || !editorThemeName) return;
+    if (document.hidden || isTranscriptScrolling || !highlighter || !editorThemeName) return;
     const deadline = performance.now() + 4;
     let done = 0;
     for (const el of pendingHighlightQueue) {
@@ -13919,7 +13970,7 @@
     if (pendingHighlightQueue.size) highlightDrainFrame = requestAnimationFrame(drainHighlightQueue);
   }
   function schedulePendingCodeHighlights() {
-    if (document.hidden || !pendingHighlightQueue.size) return;
+    if (document.hidden || isTranscriptScrolling || !pendingHighlightQueue.size) return;
     if (highlighter && editorThemeName) {
       if (!highlightDrainFrame) highlightDrainFrame = requestAnimationFrame(drainHighlightQueue);
       return;
@@ -13930,9 +13981,9 @@
     const start = () => {
       coldHighlightTimer = 0;
       coldHighlightIdle = 0;
-      if (document.hidden || !pendingHighlightQueue.size || busy || pendingAssistantBodies.size) return;
+      if (document.hidden || isTranscriptScrolling || !pendingHighlightQueue.size || busy || pendingAssistantBodies.size) return;
       void ensureHighlighter().then(() => {
-        if (!document.hidden && pendingHighlightQueue.size && !highlightDrainFrame) {
+        if (!document.hidden && !isTranscriptScrolling && pendingHighlightQueue.size && !highlightDrainFrame) {
           drainHighlightQueue();
         }
       });
@@ -13940,7 +13991,14 @@
     if (typeof window.createCodeHighlighter === 'function') {
       queueMicrotask(start);
     } else {
-      coldHighlightTimer = setTimeout(start, 65);
+      coldHighlightTimer = setTimeout(() => {
+        coldHighlightTimer = 0;
+        if (typeof requestIdleCallback === 'function') {
+          coldHighlightIdle = requestIdleCallback(start, { timeout: 600 });
+        } else {
+          start();
+        }
+      }, 450);
     }
   }
   const codeVisibility = new IntersectionObserver(entries => {
@@ -13955,7 +14013,7 @@
   new MutationObserver(records => {
     if (!observedCode.size || !records.some(record => record.removedNodes.length)) return;
     for (const el of observedCode) if (!el.isConnected) { codeVisibility.unobserve(el); observedCode.delete(el); }
-  }).observe(document.body, { childList: true, subtree: true });
+  }).observe(transcriptEl, { childList: true });
   function queueCode(codeEl) {
     if (codeEl.textContent.length > 100000) return;
     observedCode.add(codeEl);
@@ -14117,29 +14175,29 @@
     const copyBtn = document.createElement('button');
     copyBtn.type = 'button';
     copyBtn.className = 'copy-btn';
-    copyBtn.innerHTML = COPY_ICON;
+    copyBtn.appendChild(cloneHtmlFragment(COPY_ICON));
     copyBtn.title = 'Copy code';
     copyBtn.setAttribute('aria-label', 'Copy code');
+    const pre = document.createElement('pre');
+    const codeEl = document.createElement('code');
+    codeEl.textContent = code;
     copyBtn.addEventListener('click', () => {
       const done = () => {
-        copyBtn.innerHTML = CHECK_ICON;
+        copyBtn.replaceChildren(cloneHtmlFragment(CHECK_ICON));
         copyBtn.classList.add('copied');
         copyBtn.title = 'Copied';
         setTimeout(() => {
-          copyBtn.innerHTML = COPY_ICON;
+          copyBtn.replaceChildren(cloneHtmlFragment(COPY_ICON));
           copyBtn.classList.remove('copied');
           copyBtn.title = 'Copy code';
         }, 1400);
       };
       if (navigator.clipboard && navigator.clipboard.writeText) {
-        navigator.clipboard.writeText(code).then(done).catch(() => {});
+        navigator.clipboard.writeText(codeEl.textContent || '').then(done).catch(() => {});
       }
     });
     header.append(langSpan, copyBtn);
 
-    const pre = document.createElement('pre');
-    const codeEl = document.createElement('code');
-    codeEl.textContent = code;
     if (lang) { codeEl.dataset.lang = lang.toLowerCase(); codeEl.dataset.complete = String(complete); queueCode(codeEl); }
     pre.appendChild(codeEl);
 
@@ -14149,36 +14207,42 @@
 
   function buildMessageBody(text, { final = true } = {}) {
     const frag = document.createDocumentFragment();
-    const notes = { prefix: Math.random().toString(36).slice(2, 7), order: [], defs: new Map() };
+    const notes = { prefix: (++footnotePrefixSeq).toString(36), order: [], defs: new Map() };
     // CommonMark-style line scanner: only a start-of-line backtick fence (>=3 backticks, no backticks in info string)
     // opens a code block, so inline ```` ```foo ```` spans mid-line never swallow the rest of a reply.
     // An unclosed fence (still streaming) runs to the end as code instead of flashing raw backticks.
-    const lines = String(text || '').replace(/\r\n?/g, '\n').split('\n');
-    let mdBuf = [];
-    const flushMd = () => {
-      if (!mdBuf.length) return;
-      appendMarkdownHtml(frag, mdBuf.join('\n'), notes);
-      mdBuf = [];
-    };
-    for (let i = 0; i < lines.length; i++) {
-      const open = lines[i].match(/^[ \t]{0,3}(`{3,})([^`]*)$/);
-      if (!open) {
-        mdBuf.push(lines[i]);
-        continue;
+    const rawStr = String(text || '');
+    const normalized = rawStr.includes('\r') ? rawStr.replace(/\r\n?/g, '\n') : rawStr;
+    if (!normalized.includes('```')) {
+      appendMarkdownHtml(frag, normalized, notes);
+    } else {
+      const lines = normalized.split('\n');
+      let mdBuf = [];
+      const flushMd = () => {
+        if (!mdBuf.length) return;
+        appendMarkdownHtml(frag, mdBuf.join('\n'), notes);
+        mdBuf = [];
+      };
+      for (let i = 0; i < lines.length; i++) {
+        const open = lines[i].match(/^[ \t]{0,3}(`{3,})([^`]*)$/);
+        if (!open) {
+          mdBuf.push(lines[i]);
+          continue;
+        }
+        flushMd();
+        const fenceLen = open[1].length;
+        const lang = open[2].trim().split(/\s+/)[0] || '';
+        const closeRe = new RegExp(`^[ \\t]{0,3}\`{${fenceLen},}[ \\t]*$`);
+        const codeLines = [];
+        let closed = false;
+        for (i += 1; i < lines.length; i++) {
+          if (closeRe.test(lines[i])) { closed = true; break; }
+          codeLines.push(lines[i]);
+        }
+        frag.appendChild(buildCodeBlock(lang, codeLines.join('\n'), closed, final));
       }
       flushMd();
-      const fenceLen = open[1].length;
-      const lang = open[2].trim().split(/\s+/)[0] || '';
-      const closeRe = new RegExp(`^[ \\t]{0,3}\`{${fenceLen},}[ \\t]*$`);
-      const codeLines = [];
-      let closed = false;
-      for (i += 1; i < lines.length; i++) {
-        if (closeRe.test(lines[i])) { closed = true; break; }
-        codeLines.push(lines[i]);
-      }
-      frag.appendChild(buildCodeBlock(lang, codeLines.join('\n'), closed, final));
     }
-    flushMd();
     if (notes.defs.size) {
       const ids = [...notes.order, ...[...notes.defs.keys()].filter((id) => !notes.order.includes(id))];
       const section = document.createElement('section');
@@ -16307,10 +16371,22 @@
   let lastScrollTop = 0;
   let lastMaxScroll = 0;
   let transcriptScrollFrame = 0;
-  const maxTranscriptScroll = () => Math.max(0, transcriptEl.scrollHeight - transcriptEl.clientHeight);
+  let cachedScrollHeight = 0;
+  let cachedClientHeight = 0;
+  let transcriptMetricsDirty = true;
+  function invalidateTranscriptMetrics() { transcriptMetricsDirty = true; }
+  function readTranscriptMetrics(force = false) {
+    if (force || transcriptMetricsDirty || !cachedClientHeight) {
+      cachedScrollHeight = transcriptEl.scrollHeight;
+      cachedClientHeight = transcriptEl.clientHeight;
+      transcriptMetricsDirty = false;
+    }
+    return Math.max(0, cachedScrollHeight - cachedClientHeight);
+  }
+  const maxTranscriptScroll = (force = false) => readTranscriptMetrics(force);
   function syncTranscriptScroll() {
     lastScrollTop = transcriptEl.scrollTop;
-    lastMaxScroll = maxTranscriptScroll();
+    lastMaxScroll = maxTranscriptScroll(true);
   }
   let pinnedSyncFrame = 0;
   function syncPinnedScroll() {
@@ -16379,17 +16455,28 @@
   for (const type of ['pointerup', 'pointercancel', 'blur', 'dragstart']) {
     window.addEventListener(type, stopTranscriptSelectionDrag, true);
   }
-  function isTranscriptNearBottom(threshold = 80) {
-    return transcriptEl.scrollHeight - transcriptEl.scrollTop - transcriptEl.clientHeight <= threshold;
+  // Ensure --fade is non-inherited so changing it on #transcript never invalidates child turn styles.
+  try {
+    if (typeof CSS !== 'undefined' && typeof CSS.registerProperty === 'function') {
+      CSS.registerProperty({ name: '--fade', syntax: '<length>', inherits: false, initialValue: '0px' });
+    }
+  } catch {}
+  function isTranscriptNearBottom(threshold = 80, top = transcriptEl.scrollTop) {
+    const maxScroll = maxTranscriptScroll(false);
+    return maxScroll - top <= threshold;
   }
   let lastFadePx = -1;
-  function updateTranscriptFade() {
-    const top = transcriptEl.scrollTop;
-    const px = top <= 1 ? 0 : Math.min(100, Math.max(0, Math.round((top / 60) * 100)));
+  let lastFadeActive = false;
+  function updateTranscriptFade(top = transcriptEl.scrollTop) {
+    const px = top <= 1 ? 0 : top >= 60 ? 100 : Math.min(100, Math.round(((top / 60) * 100) / 4) * 4);
     if (px === lastFadePx) return;
     lastFadePx = px;
     transcriptEl.style.setProperty('--fade', `${px}px`);
-    transcriptEl.classList.toggle('has-fade', px > 0);
+    const active = px > 0;
+    if (active !== lastFadeActive) {
+      lastFadeActive = active;
+      transcriptEl.classList.toggle('has-fade', active);
+    }
   }
   transcriptEl.addEventListener('wheel', (event) => {
     if (event.deltaY < 0) {
@@ -16397,26 +16484,40 @@
       if (tailGlide) { cancelAnimationFrame(tailGlide); tailGlide = 0; }
     }
   }, { passive: true });
-  transcriptEl.addEventListener('scroll', () => {
-    updateTranscriptFade();
+  let scrollFrame = 0;
+  let scrollIdleTimer = 0;
+  function onTranscriptScrollFrame() {
+    scrollFrame = 0;
     const top = transcriptEl.scrollTop;
-    const maxScroll = maxTranscriptScroll();
+    updateTranscriptFade(top);
+    const maxScroll = maxTranscriptScroll(false);
     const clampedAtBottom = maxScroll < lastMaxScroll && maxScroll - top <= 2;
     const scrollingUp = top < lastScrollTop && !clampedAtBottom;
     if (scrollingUp) {
-      if (!isTranscriptNearBottom(2)) {
+      if (maxScroll - top > 2) {
         stickToEnd = false;
         if (tailGlide) { cancelAnimationFrame(tailGlide); tailGlide = 0; }
       }
-    } else if (isTranscriptNearBottom(24) && !transcriptSelectionDrag?.extending && (top > lastScrollTop || maxScroll <= 2)) {
+    } else if (maxScroll - top <= 24 && !transcriptSelectionDrag?.extending && (top > lastScrollTop || maxScroll <= 2)) {
       stickToEnd = true;
     }
     lastScrollTop = top;
     lastMaxScroll = maxScroll;
     if (!chatFind?.isJumping) {
-      if (scrollingUp) loadEarlierHistory(true);
-      loadVisibleGaps(scrollingUp);
+      if (scrollingUp && historyStart > 0) loadEarlierHistory(true);
+      if (hasHistoryGaps) loadVisibleGaps(scrollingUp);
     }
+  }
+  transcriptEl.addEventListener('scroll', () => {
+    isTranscriptScrolling = true;
+    if (coldHighlightTimer || highlightDrainFrame) deferCodeHighlighting();
+    clearTimeout(scrollIdleTimer);
+    scrollIdleTimer = setTimeout(() => {
+      scrollIdleTimer = 0;
+      isTranscriptScrolling = false;
+      if (pendingHighlightQueue.size) schedulePendingCodeHighlights();
+    }, 120);
+    if (!scrollFrame) scrollFrame = requestAnimationFrame(onTranscriptScrollFrame);
   }, { passive: true });
   // Scrolls the tail into view the way a spring would: a critically damped approach with no jump at the start or the end.
   // A new message lands below the fold in one frame; snapping to it moves the whole conversation a hundred pixels at once.
@@ -16464,36 +16565,63 @@
       if (chatId !== currentChatId || !stickToEnd) return;
       transcriptEl.scrollTop = transcriptEl.scrollHeight;
       syncTranscriptScroll();
-      updateTranscriptFade();
       loadEarlierHistory(); // short pages fill the viewport without loading the whole conversation
+      updateTranscriptFade(lastScrollTop);
     });
   }
   // P17-N: content that grows after the scroll (code highlighting, KaTeX,
   // images decoding, a turn collapsing) re-pins the tail while stuck to it.
+  // Observe only #transcript + a rolling window of its tail children so scrolling
+  // past 100+ content-visibility:auto turns never fires ResizeObserver storms.
   let lastTranscriptH = -1;
-  const pinToEnd = new ResizeObserver(() => {
-    const h = transcriptEl.clientHeight;
-    if (h !== lastTranscriptH) { lastTranscriptH = h; transcriptEl.style.setProperty('--transcript-h', `${h}px`); }
-    if (stickToEnd && !tailGlide) {
+  const PIN_TAIL_WINDOW = 6;
+  const pinObservedChildren = new Set<Element>();
+  const pinToEnd = new ResizeObserver((entries) => {
+    for (const entry of entries) {
+      if (entry.target === transcriptEl) {
+        const h = Math.round(entry.contentBoxSize?.[0]?.blockSize ?? entry.contentRect.height);
+        if (h > 0) {
+          cachedClientHeight = h;
+          if (h !== lastTranscriptH) {
+            lastTranscriptH = h;
+            transcriptEl.style.setProperty('--transcript-h', `${h}px`);
+          }
+        }
+      }
+    }
+    invalidateTranscriptMetrics();
+    if (!stickToEnd) return;
+    if (!tailGlide) {
       transcriptEl.scrollTop = transcriptEl.scrollHeight;
       syncTranscriptScroll();
-      updateTranscriptFade();
-    } else if (stickToEnd) {
+      updateTranscriptFade(lastScrollTop);
+    } else {
       syncPinnedScroll();
     }
   });
-  pinToEnd.observe(transcriptEl); // the composer growing shrinks the viewport too
-  for (const el of transcriptEl.children) pinToEnd.observe(el);
-  new MutationObserver(records => {
-    for (const { addedNodes, removedNodes } of records) {
-      for (const el of removedNodes) if (el instanceof Element) pinToEnd.unobserve(el);
-      for (const el of addedNodes) if (el instanceof Element) pinToEnd.observe(el);
+  function syncPinObservedTail() {
+    const kids = transcriptEl.children;
+    const start = Math.max(0, kids.length - PIN_TAIL_WINDOW);
+    const keep = new Set<Element>();
+    for (let i = start; i < kids.length; i++) keep.add(kids[i]);
+    for (const el of pinObservedChildren) {
+      if (!keep.has(el)) { pinToEnd.unobserve(el); pinObservedChildren.delete(el); }
     }
+    for (const el of keep) {
+      if (!pinObservedChildren.has(el)) { pinToEnd.observe(el); pinObservedChildren.add(el); }
+    }
+  }
+  pinToEnd.observe(transcriptEl); // the composer growing shrinks the viewport too
+  syncPinObservedTail();
+  new MutationObserver(() => {
+    invalidateTranscriptMetrics();
+    syncPinObservedTail();
   }).observe(transcriptEl, { childList: true });
   updateTranscriptFade();
   // A tool card opened at the tail keeps the tail in view; anywhere else,
   // CSS overflow-anchor holds the viewport steady. (`toggle` doesn't bubble.)
   transcriptEl.addEventListener('toggle', (event) => {
+    invalidateTranscriptMetrics();
     const target = event.target as HTMLDetailsElement | null;
     if (target?.matches?.('.tool-card') && target.open && stickToEnd) scrollTranscriptToEnd(true);
   }, true);
@@ -16588,7 +16716,7 @@
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'msg-action';
-    btn.innerHTML = icon;
+    btn.appendChild(cloneHtmlFragment(icon));
     btn.title = label;
     btn.setAttribute('aria-label', label);
     btn.addEventListener('click', () => onClick(btn));
@@ -17189,11 +17317,13 @@
     const bodies = [...dirtyUserClamps];
     dirtyUserClamps.clear();
     // Read every height first, then change classes: one layout for the whole batch.
+    let sharedLineHeight = 0;
     const verdicts = bodies.map((body) => {
       const entry = userClampTargets.get(body);
       const container = entry?.container;
       const hidden = !container?.isConnected || !body.clientWidth; // hidden (another tab, collapsed): nothing to measure, keep as is
-      return { body, entry, hidden, overflows: !hidden && body.scrollHeight > (parseFloat(getComputedStyle(body).lineHeight) || 20) * (entry.lines || 3) + 4 };
+      if (!hidden && !sharedLineHeight) sharedLineHeight = parseFloat(getComputedStyle(body).lineHeight) || 20;
+      return { body, entry, hidden, overflows: !hidden && body.scrollHeight > (sharedLineHeight || 20) * (entry.lines || 3) + 4 };
     });
     for (const { body, entry, hidden, overflows } of verdicts) {
       if (!entry?.container?.isConnected) { userClampObserver.unobserve(body); userClampTargets.delete(body); continue; }
@@ -17209,6 +17339,13 @@
   });
   function queueUserClamp(container, body, host = container?.querySelector('.msg-user-content'), lines = 3) {
     if (!container || !body || !host) return;
+    // Short single-paragraph prompts cannot overflow `lines` lines; skip ResizeObserver overhead on them.
+    const raw = typeof container._raw === 'string' ? container._raw : (body.textContent || '');
+    if (raw.length <= lines * 32) {
+      let nl = 0;
+      for (let i = 0; i < raw.length; i++) if (raw.charCodeAt(i) === 10 && ++nl >= lines) break;
+      if (nl < lines) return;
+    }
     userClampTargets.set(body, { container, host, lines });
     userClampObserver.observe(body); // also reports once straight away, which does the first measurement
   }
@@ -17643,7 +17780,7 @@
     roleLabel.className = 'msg-role';
     roleLabel.dataset.agent = model;
     if (label) roleLabel.dataset.modelLabel = label;
-    roleLabel.innerHTML = AGENT_ICONS[model] || '';
+    if (AGENT_ICONS[model]) roleLabel.appendChild(cloneHtmlFragment(AGENT_ICONS[model]));
     const displayLabel = label || REPLY_NAMES[model] || AGENT_NAMES[model] || model;
     roleLabel.append(displayLabel); // the exact model, e.g. "GPT 6 Sol High" or "Claude Sonnet 4.5"
     const resolvedHarness = harness || ((window.PROVIDERS || []).find((p) => p.id === model && p.isAcp)?.name || null);
@@ -17741,13 +17878,19 @@
       scrollTranscriptToEnd();
     } else if (restoringHistory) renderAssistantBody(currentAssistantBubble);
     else {
-      queueRawAttrSync(currentAssistantBubble);
       pendingAssistantBodies.add(currentAssistantBubble);
       if (!assistantRenderFrame) assistantRenderFrame = requestAnimationFrame(() => {
         assistantRenderFrame = 0;
         for (const bubble of pendingAssistantBodies) if (bubble.isConnected) renderAssistantBody(bubble);
         pendingAssistantBodies.clear();
-        scrollTranscriptToEnd();
+        invalidateTranscriptMetrics();
+        if (stickToEnd && !tailGlide && !restoringHistory) {
+          transcriptEl.scrollTop = transcriptEl.scrollHeight;
+          lastScrollTop = transcriptEl.scrollTop;
+          updateTranscriptFade(lastScrollTop);
+        } else {
+          scrollTranscriptToEnd();
+        }
       });
     }
   }
@@ -19196,12 +19339,17 @@
     updateChatMediaShelf(shelf);
   }
 
+  const OPEN_FENCE_TAIL_RE = /^[ \t]{0,3}(`{3,})([^`\n]*)\n([\s\S]*)$/;
+  const PLAIN_STREAM_RE = /^[^\n*_`~\[\]()\\<>#$|!&:]+$/;
+  const FLAT_LIST_DISALLOW_RE = /\n[ \t]*\n|```|\$\$|\\\[|<|\[\^|\n[ \t]+/;
+  const FLAT_BULLET_LINE_RE = /^[-*+] (.*)$/;
+
   function renderAssistantBody(bubble, { final = false } = {}) {
     const body = bubble.querySelector('.msg-body');
     const raw = bubbleRaw(bubble);
-    if (bubble.dataset.raw !== raw) bubble.dataset.raw = raw;
-    let inc = bubble._incremental;
     const isFinal = Boolean(final || restoringHistory);
+    if (isFinal && bubble.dataset.raw !== raw) bubble.dataset.raw = raw;
+    let inc = bubble._incremental;
     if (restoringHistory || NO_INCREMENTAL.test(raw)) {
       bubble._incremental = null;
       body.replaceChildren(buildMessageBody(raw, { final: isFinal }));
@@ -19209,12 +19357,15 @@
       return;
     }
     if (!inc || inc.body !== body || !raw.startsWith(inc.prefix)) {
-      inc = bubble._incremental = { body, prefix: '', cut: 0, count: 0 };
+      inc = bubble._incremental = { body, prefix: '', cut: 0, count: 0, openFence: null, openList: null, plainP: null };
       body.replaceChildren();
     }
     const cut = stableCut(raw, inc.cut);
-    while (body.childNodes.length > inc.count) body.lastChild.remove(); // the previous tail
     if (cut > inc.cut) {
+      inc.openFence = null;
+      inc.openList = null;
+      inc.plainP = null;
+      while (body.childNodes.length > inc.count) body.lastChild.remove(); // the previous tail
       const stable = buildMessageBody(raw.slice(inc.cut, cut), { final: true });
       const stableHasMedia = Boolean(stable.querySelector?.('.file-badge, .chat-image-card'));
       inc.count += stable.childNodes.length;
@@ -19223,12 +19374,108 @@
       body.appendChild(stable);
       if (stableHasMedia) hydrateChatImages(bubble);
     }
-    if (raw.length > inc.cut) {
-      const tail = buildMessageBody(raw.slice(inc.cut), { final: isFinal });
-      const hasFileBadge = Boolean(tail.querySelector?.('.file-badge'));
-      body.appendChild(tail);
-      if (hasFileBadge) scopeRelativeFileBadges(body);
+    if (raw.length <= inc.cut) {
+      inc.openFence = null;
+      inc.openList = null;
+      inc.plainP = null;
+      while (body.childNodes.length > inc.count) body.lastChild.remove();
+      return;
     }
+    const tailRaw = raw.slice(inc.cut);
+    if (!isFinal) {
+      // Fast path 1: streaming inside an open fenced code block — update <code>.textContent in place in O(1).
+      const fenceMatch = OPEN_FENCE_TAIL_RE.exec(tailRaw);
+      if (fenceMatch) {
+        const lang = fenceMatch[2].trim().split(/\s+/)[0] || '';
+        const fenceHeader = `${fenceMatch[1]}:${lang}`;
+        const codeBody = fenceMatch[3];
+        if (lang.toLowerCase() !== 'clanker-ui') {
+          if (inc.openFence && inc.openFence.header === fenceHeader && body.childNodes.length === inc.count + 1 && body.lastElementChild === inc.openFence.block) {
+            inc.openFence.codeEl.textContent = codeBody;
+            return;
+          }
+          inc.openList = null;
+          inc.plainP = null;
+          while (body.childNodes.length > inc.count) body.lastChild.remove();
+          const block = buildCodeBlock(lang, codeBody, false, false);
+          const codeEl = block.querySelector('code');
+          body.appendChild(block);
+          inc.openFence = codeEl ? { header: fenceHeader, block, codeEl } : null;
+          return;
+        }
+      }
+      // Fast path 2: streaming a flat unordered bullet list — append only new <li> items in O(1) per line.
+      if (FLAT_BULLET_LINE_RE.test(tailRaw) && !FLAT_LIST_DISALLOW_RE.test(tailRaw)) {
+        const lines = tailRaw.split('\n');
+        const hasTrailingNewline = tailRaw.endsWith('\n');
+        const completeCount = hasTrailingNewline ? lines.length - 1 : lines.length - 1;
+        const partialLine = hasTrailingNewline ? '' : lines[lines.length - 1];
+        let allBullets = true;
+        for (let i = 0; i < completeCount; i++) {
+          if (!FLAT_BULLET_LINE_RE.test(lines[i])) { allBullets = false; break; }
+        }
+        if (allBullets && (!partialLine || FLAT_BULLET_LINE_RE.test(partialLine))) {
+          const notes = { prefix: (++footnotePrefixSeq).toString(36), order: [], defs: new Map() };
+          let listState = inc.openList;
+          if (!listState || body.childNodes.length !== inc.count + 1 || body.lastElementChild !== listState.ul || completeCount < listState.committed) {
+            inc.openFence = null;
+            inc.plainP = null;
+            while (body.childNodes.length > inc.count) body.lastChild.remove();
+            const ul = document.createElement('ul');
+            body.appendChild(ul);
+            listState = inc.openList = { ul, committed: 0, partialLi: null };
+          }
+          const { ul } = listState;
+          let addedBadge = false;
+          for (let i = listState.committed; i < completeCount; i++) {
+            const itemText = lines[i].slice(2);
+            const li = listState.partialLi || document.createElement('li');
+            listState.partialLi = null;
+            const html = renderInline(itemText, notes);
+            li.innerHTML = html;
+            if (!li.parentNode) ul.appendChild(li);
+            if (html.includes('file-badge')) addedBadge = true;
+          }
+          listState.committed = completeCount;
+          if (partialLine) {
+            const li = listState.partialLi || document.createElement('li');
+            const html = renderInline(partialLine.slice(2), notes);
+            li.innerHTML = html;
+            if (!li.parentNode) ul.appendChild(li);
+            listState.partialLi = li;
+            if (html.includes('file-badge')) addedBadge = true;
+          } else if (listState.partialLi) {
+            listState.partialLi.remove();
+            listState.partialLi = null;
+          }
+          if (addedBadge) scopeRelativeFileBadges(ul);
+          return;
+        }
+      }
+      // Fast path 3: plain single-paragraph text with no markdown syntax — update <p>.textContent in place.
+      if (PLAIN_STREAM_RE.test(tailRaw)) {
+        if (inc.plainP && body.childNodes.length === inc.count + 1 && body.lastElementChild === inc.plainP) {
+          inc.plainP.textContent = tailRaw;
+          return;
+        }
+        inc.openFence = null;
+        inc.openList = null;
+        while (body.childNodes.length > inc.count) body.lastChild.remove();
+        const p = document.createElement('p');
+        p.textContent = tailRaw;
+        body.appendChild(p);
+        inc.plainP = p;
+        return;
+      }
+    }
+    inc.openFence = null;
+    inc.openList = null;
+    inc.plainP = null;
+    while (body.childNodes.length > inc.count) body.lastChild.remove();
+    const tail = buildMessageBody(tailRaw, { final: isFinal });
+    const hasFileBadge = Boolean(tail.querySelector?.('.file-badge'));
+    body.appendChild(tail);
+    if (hasFileBadge) scopeRelativeFileBadges(body);
   }
 
   // A reply can span several bubbles (text, tool card, more text). The last one
@@ -19750,13 +19997,20 @@
     block.className = `work-summary${steps.length ? '' : ' is-empty'}${thoughtSteps ? ' is-thought-steps' : ''}${priorSteps ? ' is-prior-steps' : ''}`;
     if (steps.length) block.dataset.stepCount = String(count);
     const summary = document.createElement('summary');
-    summary.innerHTML = `<span class="work-label"></span>${steps.length ? CHEVRON : ''}`;
-    summary.firstChild.textContent = label;
-    if (!steps.length) summary.tabIndex = -1;
+    const labelEl = document.createElement('span');
+    labelEl.className = 'work-label';
+    labelEl.textContent = label;
+    summary.appendChild(labelEl);
+    if (steps.length) summary.appendChild(cloneHtmlFragment(CHEVRON));
+    else summary.tabIndex = -1;
     const body = document.createElement('div');
     body.className = 'work-steps';
     body.append(...steps);
     block.append(summary, body);
+    if (steps.length && effectiveDetailLevel() === 3) {
+      const stepCards = steps.filter((s) => s.matches?.(STEP_CARD));
+      if (stepCards.length) fillStepLine(summary, stepCards);
+    }
     return block;
   }
 
@@ -21134,7 +21388,7 @@
     const summary = document.createElement('summary');
     const icon = document.createElement('span');
     icon.className = 'tool-icon';
-    icon.innerHTML = TOOL_ICONS[kind] || TOOL_ICONS.other;
+    icon.appendChild(cloneHtmlFragment(TOOL_ICONS[kind] || TOOL_ICONS.other));
     const tool = document.createElement('span');
     tool.className = 'tool-name';
     tool.textContent = toolDisplayName(name, kind, acpKind, title);
@@ -21155,7 +21409,7 @@
       if (editorIcon) {
         const ico = document.createElement('span');
         ico.className = 'tool-file-icon';
-        ico.innerHTML = editorFileIconHtml(editorIcon);
+        ico.appendChild(cloneHtmlFragment(editorFileIconHtml(editorIcon)));
         file.append(ico);
       }
       file.append(document.createTextNode(path[2]));
@@ -21186,7 +21440,7 @@
       peekButton.className = 'tool-peek';
       peekButton.title = PEEK_TITLES[target.type];
       peekButton.setAttribute('aria-label', `${PEEK_TITLES[target.type]}: ${command}`);
-      peekButton.innerHTML = PEEK_ICONS[target.type];
+      peekButton.appendChild(cloneHtmlFragment(PEEK_ICONS[target.type]));
       const act = (event) => { event.preventDefault(); event.stopPropagation(); peek(target, details); };
       peekButton.addEventListener('click', act);
       label.addEventListener('click', (event) => { if ((event.target as Element | null)?.closest('.tool-hit')) act(event); });
@@ -21218,7 +21472,7 @@
     const chevron = document.createElement('span');
     chevron.className = 'tool-chevron';
     chevron.setAttribute('aria-hidden', 'true');
-    chevron.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>';
+    chevron.appendChild(cloneHtmlFragment('<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>'));
     summary.append(icon, tool, label, ...(peekButton ? [peekButton] : []), trail, chevron);
     details.appendChild(summary);
     if (kind === 'task' && decorateTaskCard(details, command, [typeof error === 'string' ? error : '', output?.text || ''].join('\n'))) details.classList.remove('is-error');
@@ -22550,18 +22804,22 @@
     const sym = cur === 'USD' ? '$' : cur === 'EUR' ? '€' : cur === 'GBP' ? '£' : `${cur} `;
     return amount === 0 ? `${sym}0.00` : amount < 0.01 ? `${sym}${amount.toFixed(4)}` : `${sym}${amount.toFixed(2)}`;
   }
+  let lastContextGaugeSig = '';
   function renderContextGauge(context) {
     const tokens = context?.tokens || 0;
     const limit = context?.limit > 0 ? context.limit : CONTEXT_LIMITS[context?.agent] || 1000000; // the CLI's own window when it named one
-    const remaining = Math.max(0, limit - tokens);
-    const pct = Math.min(100, Math.round((tokens / limit) * 100));
     const isEst = context?.estimated ? '~' : '';
     const costText = formatInlineCost(context?.cost);
+    const sig = `${context?.agent || ''}|${tokens}|${limit}|${isEst}|${costText}`;
+    if (sig === lastContextGaugeSig) return;
+    lastContextGaugeSig = sig;
+    const remaining = Math.max(0, limit - tokens);
+    const pct = Math.min(100, Math.round((tokens / limit) * 100));
     const parts = [];
     if (tokens) parts.push(`${isEst}${kTokens(tokens)} / ${kTokens(limit)} Token Context`);
     if (costText) parts.push(costText);
     pendingTokens.textContent = parts.join(' · ');
-    const baseTip = `${context?.agent ? AGENT_NAMES[context.agent] || context.agent : 'Model'} context: ${tokens.toLocaleString()} tokens used (${pct}%), ${remaining.toLocaleString()} tokens remaining in ${limit.toLocaleString()} window.`;
+    const baseTip = `${context?.agent ? AGENT_NAMES[context.agent] || context.agent : 'Model'} context: ${formatIntComma(tokens)} tokens used (${pct}%), ${formatIntComma(remaining)} tokens remaining in ${formatIntComma(limit)} window.`;
     pendingTokens.title = costText ? `${baseTip}\nSession cost: ${costText}` : baseTip;
   }
   const COMPACT_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path class="compact-arrow-top" d="M4 2.5 8 6l4-3.5"/><path class="compact-arrow-bottom" d="M4 13.5 8 10l4 3.5"/></svg>';
@@ -22606,14 +22864,85 @@
     divider.querySelector('.compact-label').textContent = outcome === 'complete' && !divider.dataset.failed ? divider.dataset.completeLabel : `Context compaction ${divider.dataset.failed ? 'failed' : outcome}`;
   }
 
+  let pendingRestorePrefix: {
+    gen: number;
+    chatId: string;
+    messages: any[];
+    userIndices: number[];
+    remainingUsers: number;
+    baseUserStart: number;
+    baseFirstIndex: number;
+    timer: any;
+  } | null = null;
+  function cancelPendingRestorePrefix() {
+    if (pendingRestorePrefix?.timer) clearTimeout(pendingRestorePrefix.timer);
+    pendingRestorePrefix = null;
+  }
+  function flushPendingRestorePrefix({ sync = false } = {}) {
+    const state = pendingRestorePrefix;
+    if (!state || state.gen !== restoreHydrateGen || state.chatId !== currentChatId) {
+      cancelPendingRestorePrefix();
+      return;
+    }
+    if (state.timer) { clearTimeout(state.timer); state.timer = 0; }
+    const drainChunk = () => {
+      if (!pendingRestorePrefix || pendingRestorePrefix !== state || state.gen !== restoreHydrateGen || state.chatId !== currentChatId) return;
+      const takeUsers = sync ? state.remainingUsers : Math.min(state.remainingUsers, 18);
+      const startUserIdx = state.remainingUsers - takeUsers;
+      const msgStart = startUserIdx === 0 ? 0 : state.userIndices[startUserIdx];
+      const msgEnd = state.remainingUsers === state.userIndices.length ? state.messages.length : state.userIndices[state.remainingUsers];
+      const slice = state.messages.slice(msgStart, msgEnd);
+      state.remainingUsers = startUserIdx;
+      const frag = document.createDocumentFragment();
+      const prevNextUser = nextUserIndex;
+      const prevTurnEl = currentTurnEl;
+      const prevAnchor = turnAnchor;
+      const prevBubble = currentAssistantBubble;
+      const prevTurnBubbles = turnBubbles;
+      const { flush, bubblesToHydrate } = renderStoredMessages(slice, null, state.baseUserStart + startUserIdx, state.baseFirstIndex + msgStart, frag);
+      restoreRoot = frag;
+      restoringHistory = true;
+      try { flush(); }
+      finally { restoringHistory = false; restoreRoot = null; }
+      nextUserIndex = prevNextUser;
+      currentTurnEl = prevTurnEl;
+      turnAnchor = prevAnchor;
+      currentAssistantBubble = prevBubble;
+      turnBubbles = prevTurnBubbles;
+      const beforeHeight = transcriptEl.scrollHeight;
+      const beforeTop = transcriptEl.scrollTop;
+      stepObserver.disconnect();
+      try {
+        transcriptEl.insertBefore(frag, transcriptEl.firstChild);
+      } finally {
+        for (const root of detailRoots()) stepObserver.observe(root, STEP_OBSERVE);
+      }
+      const delta = transcriptEl.scrollHeight - beforeHeight;
+      if (delta > 0) {
+        transcriptEl.scrollTop = stickToEnd ? transcriptEl.scrollHeight : beforeTop + delta;
+        lastScrollTop = transcriptEl.scrollTop;
+      }
+      invalidateTranscriptMetrics();
+      for (const bubble of bubblesToHydrate) if (bubble.isConnected) finalizeHydratedBubble(bubble);
+      if (state.remainingUsers > 0) {
+        if (sync) drainChunk();
+        else state.timer = setTimeout(drainChunk, 16);
+      } else {
+        pendingRestorePrefix = null;
+      }
+    };
+    drainChunk();
+  }
+
   /** `running`: the host's routing message for a turn still in progress. Its reply
    * so far stays open, and the stream picks up where it is. */
   function restoreChat(chat, running = null, synced = false) {
+    cancelPendingRestorePrefix();
     if (!synced && tailGlide) {
       cancelAnimationFrame(tailGlide);
       tailGlide = 0;
     }
-    const previousTop = transcriptEl.scrollTop, follow = stickToEnd;
+    const previousTop = synced ? transcriptEl.scrollTop : 0, follow = stickToEnd;
     if (transcriptScrollFrame) cancelAnimationFrame(transcriptScrollFrame);
     transcriptScrollFrame = 0;
     const lastLimit = (chat.messages || []).findLastIndex(message => message.role === 'assistant' && isLimitNotice(message.text));
@@ -22628,7 +22957,11 @@
     renderContextGauge(chat.context);
     renderChatCost(chat.apiCostUsd);
     clearEmptyState();
+    restoreHydrateGen += 1;
+    hasHistoryGaps = false;
+    stepObserver.disconnect();
     transcriptEl.replaceChildren();
+    invalidateTranscriptMetrics();
     currentAssistantBubble = null;
     turnBubbles = [];
     const messages = chat.messages || [];
@@ -22643,16 +22976,78 @@
     if (imageGenTick) { clearInterval(imageGenTick); imageGenTick = null; }
     disposeLiveCadCards();
     currentTurnEl = null;
+    // For huge unpaged chats (> 18 user turns), render the visible tail (last 14 turns) immediately on Frame 1
+    // and smoothly prepend earlier turns across subsequent frames with exact scroll-height anchoring.
+    const TAIL_USER_WINDOW = 14;
+    let tailMessages = messages;
+    let tailUserStart = chat.historyUserStart || 0;
+    let tailFirstIndex = chat.historyStart || 0;
+    if (!synced && !running && messages.length > 40) {
+      const userIndices: number[] = [];
+      for (let i = 0; i < messages.length; i++) {
+        if (messages[i].role === 'user' && !messages[i].questionAnswer) userIndices.push(i);
+      }
+      if (userIndices.length > 18) {
+        const prefixUsers = userIndices.length - TAIL_USER_WINDOW;
+        const splitIdx = userIndices[prefixUsers];
+        tailMessages = messages.slice(splitIdx);
+        tailUserStart = (chat.historyUserStart || 0) + prefixUsers;
+        tailFirstIndex = (chat.historyStart || 0) + splitIdx;
+        pendingRestorePrefix = {
+          gen: restoreHydrateGen,
+          chatId: chat.id,
+          messages: messages.slice(0, splitIdx),
+          userIndices: userIndices.slice(0, prefixUsers),
+          remainingUsers: prefixUsers,
+          baseUserStart: chat.historyUserStart || 0,
+          baseFirstIndex: chat.historyStart || 0,
+          timer: 0,
+        };
+      }
+    }
     const restoreFrag = document.createDocumentFragment();
-    const { anchor, flush, bubblesToHydrate } = renderStoredMessages(messages, running, chat.historyUserStart || 0, chat.historyStart || 0, restoreFrag);
+    const { anchor, flush, bubblesToHydrate } = renderStoredMessages(tailMessages, running, tailUserStart, tailFirstIndex, restoreFrag);
     if (!running) {
       restoreRoot = restoreFrag;
       restoringHistory = true;
       try { flush(); }
       finally { restoringHistory = false; restoreRoot = null; }
     }
-    transcriptEl.appendChild(restoreFrag);
-    for (const bubble of bubblesToHydrate) finalizeHydratedBubble(bubble);
+    try {
+      transcriptEl.appendChild(restoreFrag);
+    } finally {
+      for (const root of detailRoots()) stepObserver.observe(root, STEP_OBSERVE);
+    }
+    invalidateTranscriptMetrics();
+    syncPinObservedTail();
+    if (pendingRestorePrefix) {
+      const prefixRef = pendingRestorePrefix;
+      prefixRef.timer = setTimeout(() => flushPendingRestorePrefix({ sync: false }), 24);
+    }
+    if (running && currentTurnEl?.isConnected && detailLevelForRoot(currentTurnEl) === 3) queueStepSync(currentTurnEl);
+    if (bubblesToHydrate.length <= 12) {
+      for (const bubble of bubblesToHydrate) finalizeHydratedBubble(bubble);
+    } else {
+      const immediateStart = bubblesToHydrate.length - 8;
+      for (let i = immediateStart; i < bubblesToHydrate.length; i++) finalizeHydratedBubble(bubblesToHydrate[i]);
+      const deferred = bubblesToHydrate.slice(0, immediateStart);
+      const gen = restoreHydrateGen;
+      let idx = deferred.length;
+      const drainHydrate = () => {
+        if (gen !== restoreHydrateGen) return;
+        const end = Math.max(0, idx - 12);
+        for (let i = idx - 1; i >= end; i--) {
+          if (deferred[i].isConnected) finalizeHydratedBubble(deferred[i]);
+        }
+        idx = end;
+        if (idx > 0) {
+          if (typeof requestIdleCallback === 'function') requestIdleCallback(drainHydrate, { timeout: 250 });
+          else setTimeout(drainHydrate, 0);
+        }
+      };
+      if (typeof requestIdleCallback === 'function') requestIdleCallback(drainHydrate, { timeout: 250 });
+      else setTimeout(drainHydrate, 0);
+    }
     const lastUserMsg = messages.findLast((entry) => entry.role === 'user' && !entry.compact && String(entry.text || '').trim());
     lastTurn = lastUserMsg
       ? {
@@ -22835,11 +23230,17 @@
   }
 
   // Keep two screens of history ahead of the reader, with only one page in flight.
-  const historyLookahead = () => Math.min(2400, Math.max(900, transcriptEl.clientHeight * 2));
+  const historyLookahead = () => Math.min(2400, Math.max(900, (cachedClientHeight || transcriptEl.clientHeight) * 2));
   function loadEarlierHistory(fromScroll = false) {
+    if (pendingRestorePrefix && fromScroll && transcriptEl.scrollTop <= historyLookahead()) {
+      flushPendingRestorePrefix({ sync: true });
+      return;
+    }
     if (!historyStart || loadingHistory || restoringHistory || transcriptScrollFrame || transcriptEl.scrollTop > historyLookahead()) return;
     // Opening a chat stays at its recent tail. Only underfilled viewports load another page automatically.
-    if (stickToEnd && !fromScroll && transcriptEl.scrollHeight > transcriptEl.clientHeight + 1) return;
+    const sh = transcriptMetricsDirty ? transcriptEl.scrollHeight : cachedScrollHeight;
+    const ch = transcriptMetricsDirty || !cachedClientHeight ? transcriptEl.clientHeight : cachedClientHeight;
+    if (stickToEnd && !fromScroll && sh > ch + 1) return;
     if (fromScroll) stickToEnd = false;
     loadingHistory = true;
     vscode.postMessage({ type: 'requestChatHistory', chatId: currentChatId, before: historyStart, requestId: ++historyRequest });
@@ -22850,6 +23251,7 @@
   let findLoad = null;
   const settleFindLoad = (loaded) => { const done = findLoad; findLoad = null; done?.(loaded); };
   function createHistoryGap(start, end, userStart, userEnd) {
+    hasHistoryGaps = true;
     const count = Math.max(1, userEnd - userStart);
     const label = `Show ${count} skipped ${count === 1 ? 'turn' : 'turns'}`;
     const btn = document.createElement('button');
@@ -22880,9 +23282,9 @@
     vscode.postMessage({ type: 'requestChatHistory', chatId: currentChatId, after: Number(gap.dataset.start), before: Number(gap.dataset.end), direction, requestId: ++historyRequest });
   }
   function loadVisibleGaps(scrollingUp) {
-    if (loadingHistory || restoringHistory || transcriptScrollFrame || !currentChatId) return;
+    if (!hasHistoryGaps || loadingHistory || restoringHistory || transcriptScrollFrame || !currentChatId) return;
     const gaps = transcriptEl.querySelectorAll('.history-gap');
-    if (!gaps.length) return;
+    if (!gaps.length) { hasHistoryGaps = false; return; }
     const box = transcriptEl.getBoundingClientRect();
     const ahead = historyLookahead();
     for (const gap of gaps) {
@@ -22943,6 +23345,8 @@
       const mod = event.ctrlKey || event.metaKey;
       if (!mod || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'f') return;
       deferCodeHighlighting();
+      if (historyMeasureFrame) { cancelAnimationFrame(historyMeasureFrame); historyMeasureFrame = 0; }
+      flushPendingRestorePrefix({ sync: true });
       if (instance) return;
       event.preventDefault();
       event.stopPropagation();
@@ -22953,6 +23357,8 @@
     return {
       open() {
         deferCodeHighlighting();
+        if (historyMeasureFrame) { cancelAnimationFrame(historyMeasureFrame); historyMeasureFrame = 0; }
+        flushPendingRestorePrefix({ sync: true });
         if (mount()) { instance.open(); return; }
         void ensure().then((cf) => { cf?.open(); });
       },
@@ -23000,7 +23406,12 @@
       measureHistoryPage([...transcriptEl.children]);
       if (stickToEnd) scrollTranscriptToEnd(false);
     };
-    historyMeasureFrame = requestAnimationFrame(run);
+    // Defer offscreen height measurement to Frame 2 so Frame 1 paints the visible tail
+    // immediately without forcing synchronous layout across all 11+ offscreen turns.
+    historyMeasureFrame = requestAnimationFrame(() => {
+      if (chatId !== currentChatId) { historyMeasureFrame = 0; return; }
+      historyMeasureFrame = requestAnimationFrame(run);
+    });
   }
 
   function measureHistoryPage(elements) {
@@ -24685,6 +25096,7 @@
       case 'editorFileIconTheme': deferCodeHighlighting(); applyEditorIconTheme(message.theme); break;
       // A chat switch has started: the old thread goes, shimmering placeholders stand in until chatLoaded renders the new one.
       case 'chatLoading': {
+        cancelPendingRestorePrefix();
         deferCodeHighlighting();
         closeWorktreePopover();
         historyStart = 0; historyUserStart = 0; loadingHistory = false; historyRequest++;
@@ -24692,26 +25104,35 @@
         isChatSwitching = true;
         Object.values(startWaits).forEach(clearStartWait);
         chatLoadingQueueCount = message.queueCount === null ? null : Math.max(0, Number(message.queueCount) || 0);
-        renderTurnQueue();
-        renderScheduleTime();
         pendingAssistantBodies.clear();
         resetVoiceCorrections(); lastVoiceDraft = null; voiceSource = '';
         if (editingQueue) finishQueueEdit();
-        clearEmptyState();
-        const bar = (width) => `<i class="skeleton" style="width:${width}%"></i>`;
-        transcriptEl.innerHTML = `<div class="chat-skeleton" aria-busy="true" aria-label="Loading chat">
-          <div class="skel-user"><i class="skeleton" style="width:58%"></i></div>
-          <div class="skel-reply">${[92, 84, 68].map(bar).join('')}</div>
-          <div class="skel-user"><i class="skeleton" style="width:42%"></i></div>
-          <div class="skel-reply">${[88, 61].map(bar).join('')}</div></div>`;
+        // Defer painting the shimmer skeleton by one frame so instant switches (chatLoading -> chatLoaded in the same turn)
+        // skip redundant DOM clears, skeleton parsing, and double queue renders.
+        if (chatLoadingSkeletonFrame) cancelAnimationFrame(chatLoadingSkeletonFrame);
+        chatLoadingSkeletonFrame = requestAnimationFrame(() => {
+          chatLoadingSkeletonFrame = 0;
+          if (!isChatSwitching) return;
+          renderTurnQueue();
+          renderScheduleTime();
+          clearEmptyState();
+          const bar = (width) => `<i class="skeleton" style="width:${width}%"></i>`;
+          transcriptEl.innerHTML = `<div class="chat-skeleton" aria-busy="true" aria-label="Loading chat">
+            <div class="skel-user"><i class="skeleton" style="width:58%"></i></div>
+            <div class="skel-reply">${[92, 84, 68].map(bar).join('')}</div>
+            <div class="skel-user"><i class="skeleton" style="width:42%"></i></div>
+            <div class="skel-reply">${[88, 61].map(bar).join('')}</div></div>`;
+        });
         break;
       }
       case 'chatSynced':
       case 'chatLoaded': {
         if (message.type === 'chatSynced' && message.chat?.id !== currentChatId) break;
+        if (chatLoadingSkeletonFrame) { cancelAnimationFrame(chatLoadingSkeletonFrame); chatLoadingSkeletonFrame = 0; }
         deferCodeHighlighting();
         isChatSwitching = false;
         if (message.chat?.id !== currentChatId) {
+          const hadDraft = Boolean(promptInput.value || attachments.length || replyQuotes.length || selectedSkills.length || mentioned.size);
           previewCache.clear();
           Object.values(startWaits).forEach(clearStartWait);
           refreshStartWait();
@@ -24734,7 +25155,11 @@
           currentChatId = message.chat?.id;
           routineUI?.setChatId(currentChatId);
           typingAssist?.reset();
-          closeSlashMenu(); renderAttachments(); renderReplyQuotes(); renderMentions(); autoGrow();
+          closeSlashMenu();
+          const hasDraft = Boolean(promptInput.value || attachments.length || replyQuotes.length || selectedSkills.length || mentioned.size);
+          if (hadDraft || hasDraft) {
+            renderAttachments(); renderReplyQuotes(); renderMentions(); autoGrow();
+          }
         }
         if (message.chat?.branchCount != null) updateTreeBadge(message.chat.branchCount);
         else {
