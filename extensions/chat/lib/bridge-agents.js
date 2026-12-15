@@ -71,7 +71,7 @@ function readJobLog(dir, agent, cwd, cursor, terminal, emit) {
     const atEnd = cursor.offset + bytes >= size;
     cursor.offset += terminal && atEnd ? bytes : end || (bytes === buffer.length && !atEnd ? bytes : 0);
     // Lazy require avoids circular load with stream-engine.js.
-    const normalizeEvents = (agent === 'copilot' || agent === 'grok') ? null : require('./stream-engine').normalizeEvents;
+    const normalizeEvents = (agent === 'copilot' || agent === 'grok') ? null : require('./stream-engine.ts').normalizeEvents;
     const started = cursor.startedTools || (cursor.startedTools = new Set());
     const emitStep = (event) => {
       if (!event || !LOG_EVENT_TYPES.has(event.type)) return;

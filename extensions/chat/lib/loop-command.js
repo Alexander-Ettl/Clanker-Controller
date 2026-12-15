@@ -3,7 +3,7 @@
 // "/loop 5m check the build" repeats a prompt in this chat; "/loop stop" ends it. The text after /loop is parsed here, in the
 // host, so it can be tested; the repeating itself is the scheduler queue's recurrence (lib/scheduler-queue.js).
 
-const { investigationToRoutine, renderLoopAsRoutineMarkdown } = require('./loop-routine-bridge.js');
+const { investigationToRoutine, renderLoopAsRoutineMarkdown } = require('./loop-routine-bridge.ts');
 
 const USAGE = 'Repeat a prompt: "/loop 5m check the build" (every 5 minutes; units s, m, h). Optional: "--max 6" runs at most 6 times (default 24), "--for 2h" stops after 2 hours (default 7 days). "/loop stop" ends the repeats in this chat.';
 const UNIT_MINUTES = { s: 1 / 60, m: 1, h: 60 };

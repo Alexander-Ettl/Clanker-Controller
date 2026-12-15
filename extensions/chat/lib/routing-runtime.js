@@ -2,9 +2,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
-const { Router, config, redact, windowOf, privateProject } = require('./routing');
+const { Router, config, redact, windowOf, privateProject } = require('./routing.ts');
 const { NeuronLedger, WorkContextClassifier } = require('./work-context');
-const { SOURCES: BENCHMARK_SOURCES, VERIFIED: BENCHMARKS_VERIFIED, FEED_MAX_AGE_MS, loadOverrideFile } = require('./model-benchmarks');
+const { SOURCES: BENCHMARK_SOURCES, VERIFIED: BENCHMARKS_VERIFIED, FEED_MAX_AGE_MS, loadOverrideFile } = require('./model-benchmarks.ts');
 const { catalogFamilies, feedModels, mergeFeeds, refreshFeeds } = require('./benchmark-feeds');
 const { extensionRoot } = require('./paths.ts');
 

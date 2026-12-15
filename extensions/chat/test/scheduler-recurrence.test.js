@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { SchedulerQueue, normalizeRecurrence } = require('../lib/scheduler-queue.js');
+const { SchedulerQueue, normalizeRecurrence } = require('../lib/scheduler-queue.ts');
 require('./model-fixture').seedModels();
 
 const queue = () => new SchedulerQueue({ workspaceDir: fs.mkdtempSync(path.join(os.tmpdir(), 'sched-rec-')), sessionDir: fs.mkdtempSync(path.join(os.tmpdir(), 'sched-rec-session-')) });

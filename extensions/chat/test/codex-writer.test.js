@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
-const { StreamEngine } = require('../lib/stream-engine');
+const { StreamEngine } = require('../lib/stream-engine.ts');
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 class Server extends EventEmitter {

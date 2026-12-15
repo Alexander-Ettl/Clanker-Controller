@@ -5,20 +5,106 @@
 // and emits live progress / revision descriptors so Clanker Controller can render an interactive
 // live 3D preview inline while the model is still being worked on.
 
-const fs = require('node:fs');
-const path = require('node:path');
+const fs = require('node:fs') as typeof import('node:fs');
+const path = require('node:path') as typeof import('node:path');
+
+interface ActiveCadTool {
+  engine: string;
+  stepLabel: string;
+  isCadTool: boolean;
+  startedAt: number;
+  targetFile: string;
+}
+
+interface SeenFileRecord {
+  mtimeMs: number;
+  size: number;
+}
+
+interface CadLiveTracker {
+  hasSession: boolean;
+  engine: string;
+  revision: number;
+  sessionStartedAt: number;
+  activeTools: Map<string, ActiveCadTool>;
+  seenFiles: Map<string, SeenFileRecord>;
+  lastModelPath: string;
+  lastRenderPath: string;
+}
+
+interface ToolInlineImage {
+  data?: string;
+  mediaType?: string;
+}
+
+interface CadToolEvent {
+  imageGen?: boolean;
+  name?: string;
+  command?: string;
+  file?: string;
+  toolId?: string;
+  output?: string;
+  error?: unknown;
+  images?: ToolInlineImage[];
+  [key: string]: unknown;
+}
+
+interface ShellStepMatch {
+  engine: string;
+  stepLabel: string;
+}
+
+interface CadActivityStart {
+  active: true;
+  engine: string;
+  stepLabel: string;
+  targetFile: string;
+}
+
+interface ScanRecentOptions {
+  wantedNames?: Set<string> | null;
+  sinceMs?: number;
+  includeImages?: boolean;
+}
+
+interface ScannedCadFile {
+  resolved: string;
+  ext: string;
+  stat: import('node:fs').Stats;
+  isModel: boolean;
+}
+
+interface ResolvedCadCandidate {
+  resolved: string;
+  ext: string;
+  stat: import('node:fs').Stats;
+  changed: boolean;
+}
+
+interface CadArtifactDescriptor {
+  kind: '3d' | 'image';
+  engine: string;
+  filePath: string;
+  name: string;
+  ext: string;
+  size: number;
+  mtimeMs: number;
+  revision: number;
+  stepLabel: string;
+  imageDataUri: string;
+}
 
 // Interactive 3D / CAD formats supported directly by Clanker's built-in 3D viewer (plus .blend -> GLB).
-const LIVE_CAD_MODEL_EXTS = new Set([
+const LIVE_CAD_MODEL_EXTS = new Set<string>([
   '.glb', '.gltf', '.blend', '.3mf', '.step', '.stp', '.stl', '.obj', '.ply', '.iges', '.igs', '.dxf',
 ]);
 
 // Priority order when a single tool step writes multiple 3D formats (prefer rich multi-part/material formats).
-const FORMAT_PRIORITY = [
+const FORMAT_PRIORITY: readonly string[] = [
   '.glb', '.gltf', '.blend', '.3mf', '.step', '.stp', '.stl', '.obj', '.ply', '.iges', '.igs', '.dxf',
 ];
 
-const LIVE_CAD_IMAGE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp']);
+const LIVE_CAD_IMAGE_EXTS = new Set<string>(['.png', '.jpg', '.jpeg', '.webp']);
 
 // Never hijack dedicated 2D AI image-generation tools (those already have their own live image-gen card).
 const IMAGE_GEN_TOOL_RE = /^(?:generate_?image|image_?gen(?:erate|eration)?|create_?image|make_?image)$/i;
@@ -38,20 +124,20 @@ const PATH_TOKEN_RE = /(?:file:\/\/)?((?:[A-Za-z]:[\\/]|\/|\.{1,2}[\\/]|[A-Za-z0
 const BARE_FILE_RE = /(?:^|[\s"'`(=:])([A-Za-z0-9_.-]+\.(?:glb|gltf|blend|3mf|step|stp|stl|obj|ply|iges|igs|dxf|png|jpe?g|webp))\b/gi;
 const CD_DIR_RE = /\bcd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/;
 
-function createCadLiveTracker() {
+function createCadLiveTracker(): CadLiveTracker {
   return {
     hasSession: false,
     engine: '',
     revision: 0,
     sessionStartedAt: 0,
-    activeTools: new Map(), // toolId -> { engine, stepLabel, isCadTool, startedAt, scriptPath }
-    seenFiles: new Map(), // resolvedPath -> { mtimeMs, size }
+    activeTools: new Map<string, ActiveCadTool>(), // toolId -> { engine, stepLabel, isCadTool, startedAt, targetFile }
+    seenFiles: new Map<string, SeenFileRecord>(), // resolvedPath -> { mtimeMs, size }
     lastModelPath: '',
     lastRenderPath: '',
   };
 }
 
-function isImageGenEvent(event) {
+function isImageGenEvent(event: CadToolEvent | null | undefined): boolean {
   if (!event) return false;
   if (event.imageGen === true) return true;
   const name = String(event.name || '').trim();
@@ -61,7 +147,7 @@ function isImageGenEvent(event) {
   return false;
 }
 
-function humanizeMcpStep(server, fn) {
+function humanizeMcpStep(server: string, fn: string): string {
   const srv = String(server || '').toLowerCase();
   const op = String(fn || '').toLowerCase();
   const brand = srv.includes('solidcraft') ? 'SolidCraft'
@@ -79,9 +165,9 @@ function humanizeMcpStep(server, fn) {
 
 // Split a shell command into top-level executable segments (respecting quotes and escapes so
 // quoted arguments like `rg "solidcraft|blender"` stay inside one segment).
-function splitShellSegments(command) {
+function splitShellSegments(command: string): string[] {
   const src = String(command || '');
-  const segments = [];
+  const segments: string[] = [];
   let cur = '';
   let quote = '';
   let escaped = false;
@@ -130,8 +216,8 @@ function splitShellSegments(command) {
   return segments;
 }
 
-function tokenizeShellSegment(segment) {
-  const tokens = [];
+function tokenizeShellSegment(segment: string): string[] {
+  const tokens: string[] = [];
   let cur = '';
   let quote = '';
   let escaped = false;
@@ -181,7 +267,7 @@ function tokenizeShellSegment(segment) {
 const SHELL_KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'fi', 'do', 'done', '!', '{', '}', '&']);
 const SHELL_ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
-function unwrapCommandTokens(rawTokens) {
+function unwrapCommandTokens(rawTokens: readonly string[]): string[] {
   let i = 0;
   while (i < rawTokens.length) {
     const tok = rawTokens[i];
@@ -227,11 +313,11 @@ function unwrapCommandTokens(rawTokens) {
   return rawTokens.slice(i);
 }
 
-function isHelpOrVersionOnly(args) {
+function isHelpOrVersionOnly(args: readonly string[]): boolean {
   return args.length > 0 && args.every((a) => SHELL_HELP_ONLY_RE.test(a));
 }
 
-function classifyShellSegment(segment) {
+function classifyShellSegment(segment: string): ShellStepMatch | null {
   const tokens = unwrapCommandTokens(tokenizeShellSegment(segment));
   if (!tokens.length) return null;
   const execRaw = tokens[0];
@@ -332,7 +418,7 @@ function classifyShellSegment(segment) {
   return null;
 }
 
-function classifyShellStep(command) {
+function classifyShellStep(command: string): ShellStepMatch | null {
   for (const segment of splitShellSegments(command)) {
     const hit = classifyShellSegment(segment);
     if (hit) return hit;
@@ -344,7 +430,7 @@ function classifyShellStep(command) {
  * Inspects a `tool_start` event and returns `{ active: true, engine, stepLabel, targetFile }`
  * when the tool is actively building, editing, or rendering a CAD / 3D model.
  */
-function detectCadActivityStart(event, tracker = null) {
+function detectCadActivityStart(event: CadToolEvent | null | undefined, tracker: CadLiveTracker | null = null): CadActivityStart | null {
   if (!event || isImageGenEvent(event)) return null;
   const name = String(event.name || '').trim();
   const lowName = name.toLowerCase();
@@ -352,7 +438,7 @@ function detectCadActivityStart(event, tracker = null) {
   const file = String(event.file || '');
   const toolId = String(event.toolId || '');
 
-  let match = null;
+  let match: CadActivityStart | null = null;
 
   // 1. CAD / 3D MCP tools (SolidCraft, build123d, Blender MCP, text-to-cad, Onshape, etc.)
   const mcp = CAD_MCP_RE.exec(name);
@@ -416,9 +502,9 @@ const RECENT_SCAN_MAX_ENTRIES = 600;
  * files whose paths never appear in stdout. Walk `baseDirs` (bounded) to locate either matching
  * bare filenames or freshly written 3D/render artifacts from the current tool step.
  */
-function scanRecentCadFiles(baseDirs, { wantedNames = null, sinceMs = 0, includeImages = false } = {}) {
-  const hits = [];
-  const seen = new Set();
+function scanRecentCadFiles(baseDirs: readonly string[], { wantedNames = null, sinceMs = 0, includeImages = false }: ScanRecentOptions = {}): ScannedCadFile[] {
+  const hits: ScannedCadFile[] = [];
+  const seen = new Set<string>();
   const wantedLower = wantedNames && wantedNames.size
     ? new Set([...wantedNames].map((n) => String(n || '').toLowerCase()).filter(Boolean))
     : null;
@@ -427,10 +513,11 @@ function scanRecentCadFiles(baseDirs, { wantedNames = null, sinceMs = 0, include
   for (const rawDir of baseDirs) {
     if (!rawDir || visited >= RECENT_SCAN_MAX_ENTRIES) continue;
     const root = path.resolve(rawDir);
-    const queue = [{ dir: root, depth: 0 }];
+    const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
     while (queue.length && visited < RECENT_SCAN_MAX_ENTRIES) {
-      const { dir, depth } = queue.shift();
-      let entries;
+      const current = queue.shift()!;
+      const { dir, depth } = current;
+      let entries: import('node:fs').Dirent[];
       try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
       for (const entry of entries) {
         if (visited >= RECENT_SCAN_MAX_ENTRIES) break;
@@ -450,7 +537,7 @@ function scanRecentCadFiles(baseDirs, { wantedNames = null, sinceMs = 0, include
         if (wantedLower && !wantedLower.has(name.toLowerCase())) continue;
         const full = path.join(dir, name);
         if (seen.has(full)) continue;
-        let stat;
+        let stat: import('node:fs').Stats;
         try { stat = fs.statSync(full); } catch { continue; }
         if (!stat.isFile() || stat.size <= 0) continue;
         if (!wantedLower && sinceMs > 0 && stat.mtimeMs + 1500 < sinceMs) continue;
@@ -462,9 +549,9 @@ function scanRecentCadFiles(baseDirs, { wantedNames = null, sinceMs = 0, include
   return hits;
 }
 
-function resolveCandidatePath(raw, baseDirs) {
+function resolveCandidatePath(raw: string | null | undefined, baseDirs: readonly string[]): string {
   if (!raw || typeof raw !== 'string') return '';
-  let clean = raw.trim().replace(/^file:\/\//i, '').replace(/[.,;:)\]]+$/, '');
+  const clean = raw.trim().replace(/^file:\/\//i, '').replace(/[.,;:)\]]+$/, '');
   if (!clean || /^https?:\/\//i.test(clean)) return '';
   if (path.isAbsolute(clean)) {
     try {
@@ -484,25 +571,25 @@ function resolveCandidatePath(raw, baseDirs) {
   return '';
 }
 
-function extractCandidatePaths(text) {
-  const out = [];
+function extractCandidatePaths(text: string | null | undefined): string[] {
+  const out: string[] = [];
   const raw = String(text || '');
   if (!raw) return out;
   PATH_TOKEN_RE.lastIndex = 0;
-  for (let m; (m = PATH_TOKEN_RE.exec(raw));) {
+  for (let m: RegExpExecArray | null; (m = PATH_TOKEN_RE.exec(raw));) {
     const before = raw.slice(Math.max(0, m.index - 8), m.index);
     if (/https?:\/\/$/i.test(before)) continue;
     out.push(m[1]);
   }
   BARE_FILE_RE.lastIndex = 0;
-  for (let m; (m = BARE_FILE_RE.exec(raw));) {
+  for (let m: RegExpExecArray | null; (m = BARE_FILE_RE.exec(raw));) {
     out.push(m[1]);
   }
   return out;
 }
 
-function inferCommandBaseDirs(command, workspaceDir) {
-  const dirs = [];
+function inferCommandBaseDirs(command: string | null | undefined, workspaceDir: string): string[] {
+  const dirs: string[] = [];
   const cd = CD_DIR_RE.exec(String(command || ''));
   const cdTarget = cd ? (cd[1] || cd[2] || cd[3] || '').trim() : '';
   if (cdTarget) {
@@ -512,7 +599,7 @@ function inferCommandBaseDirs(command, workspaceDir) {
   return dirs;
 }
 
-function hasFileChanged(resolved, stat, tracker) {
+function hasFileChanged(resolved: string, stat: import('node:fs').Stats, tracker: CadLiveTracker | null): boolean {
   if (!tracker) return true;
   const prev = tracker.seenFiles.get(resolved);
   if (!prev) return true;
@@ -523,10 +610,10 @@ function hasFileChanged(resolved, stat, tracker) {
  * Inspects a `tool_end` event and returns a live preview update descriptor when a 3D/CAD model file
  * was created or updated on disk, or when a CAD/3D tool produced a rendered preview image / screenshot.
  */
-function detectCadArtifact(event, tracker = null, workspaceDir = '') {
+function detectCadArtifact(event: CadToolEvent | null | undefined, tracker: CadLiveTracker | null = null, workspaceDir: string = ''): CadArtifactDescriptor | null {
   if (!event || isImageGenEvent(event)) return null;
   const toolId = String(event.toolId || '');
-  const started = toolId && tracker?.activeTools?.get(toolId);
+  const started = toolId ? tracker?.activeTools?.get(toolId) : undefined;
   if (toolId && tracker?.activeTools) tracker.activeTools.delete(toolId);
 
   if (event.error) return null;
@@ -544,11 +631,11 @@ function detectCadArtifact(event, tracker = null, workspaceDir = '') {
   ];
 
   // Deduplicate resolved existing files, separating 3D models from rendered preview images.
-  const seenResolved = new Set();
-  const models = [];
-  const images = [];
-  const unresolvedBareNames = new Set();
-  const pushResolved = (resolved, ext, stat) => {
+  const seenResolved = new Set<string>();
+  const models: ResolvedCadCandidate[] = [];
+  const images: ResolvedCadCandidate[] = [];
+  const unresolvedBareNames = new Set<string>();
+  const pushResolved = (resolved: string, ext: string, stat: import('node:fs').Stats): void => {
     if (!resolved || seenResolved.has(resolved)) return;
     seenResolved.add(resolved);
     if (LIVE_CAD_MODEL_EXTS.has(ext)) {
@@ -567,7 +654,7 @@ function detectCadArtifact(event, tracker = null, workspaceDir = '') {
       continue;
     }
     const ext = path.extname(resolved).toLowerCase();
-    let stat;
+    let stat: import('node:fs').Stats;
     try { stat = fs.statSync(resolved); } catch { continue; }
     if (!stat.isFile() || stat.size <= 0) continue;
     pushResolved(resolved, ext, stat);
@@ -619,7 +706,7 @@ function detectCadArtifact(event, tracker = null, workspaceDir = '') {
 
   // 2. Inline image returned directly by a CAD/3D MCP tool (e.g. SolidCraft `screenshot` or build123d `render_view`).
   if (isCadTool && Array.isArray(event.images) && event.images.length) {
-    const img = event.images.find((entry) => entry?.data && typeof entry.data === 'string');
+    const img = event.images.find((entry): entry is ToolInlineImage & { data: string } => Boolean(entry?.data && typeof entry.data === 'string'));
     if (img) {
       const mime = img.mediaType || 'image/png';
       const dataUri = img.data.startsWith('data:') ? img.data : `data:${mime};base64,${img.data}`;

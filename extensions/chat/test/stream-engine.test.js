@@ -12,7 +12,7 @@ process.on('exit', () => fs.rmSync(TEST_CWD, { recursive: true, force: true }));
 require('./model-fixture').seedModels();
 
 test('Claude and Gemini native requests point to every original image and request inspection',()=>{
-  const {StreamEngine}=require('../lib/stream-engine');
+  const {StreamEngine}=require('../lib/stream-engine.ts');
   const original=path.join(TEST_CWD,'original screenshot.png');
   const second=path.join(TEST_CWD,'second image.jpg');
   const bytes=Buffer.from('original-image-bytes');fs.writeFileSync(original,bytes);fs.writeFileSync(second,bytes);
@@ -32,7 +32,7 @@ test('Claude and Gemini native requests point to every original image and reques
 
 test('P16-I: StreamEngine turns a missing CLI into a binary_missing event, never a raw ENOENT delta', async () => {
   const locator = require('../lib/binary-locator.js');
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   const real = locator.locate;
   const cached = real('gemini');
   locator.refresh();
@@ -52,7 +52,7 @@ test('P16-I: StreamEngine turns a missing CLI into a binary_missing event, never
 });
 
 test('P13-E: normalizeEvent maps vendor-shaped NDJSON into the locked webview protocol', () => {
-  const { normalizeEvent } = require('../lib/stream-engine.js');
+  const { normalizeEvent } = require('../lib/stream-engine.ts');
   assert.deepEqual(normalizeEvent({ type: 'content_delta', text: 'hello' }, 'codex'), { type: 'delta', text: 'hello', model: 'codex', agent: 'codex' });
   const tool = normalizeEvent({ type: 'tool_start', name: 'bash', command: 'npm test' }, 'claude');
   assert.equal(tool.type, 'tool_start');
@@ -61,7 +61,7 @@ test('P13-E: normalizeEvent maps vendor-shaped NDJSON into the locked webview pr
 });
 
 test('CLI command lines use only flags the real CLIs accept, and stdin payloads they parse', () => {
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   const e = new StreamEngine({ models: { claude: 'claude', codex: 'gpt-6.1-sol', gemini: 'gemini-3.8-flash-high' } });
   const claude = e.commandFor('claude', 'hi');
   assert.ok(claude.args.includes('-p') && claude.args.includes('auto') && !claude.args.includes('--model'));
@@ -79,7 +79,7 @@ test('CLI command lines use only flags the real CLIs accept, and stdin payloads 
 });
 
 test('vendor stream shapes (claude, codex exec --json, agy) map to delta/tool/turn_complete', () => {
-  const { normalizeEvent, contextTokensOf } = require('../lib/stream-engine.js');
+  const { normalizeEvent, contextTokensOf } = require('../lib/stream-engine.ts');
   assert.deepEqual(normalizeEvent({ type: 'assistant', message: { content: [{ type: 'text', text: 'OK' }] } }, 'claude'), { type: 'delta', text: 'OK', block: true, model: 'claude', agent: 'claude' });
   assert.equal(normalizeEvent({ type: 'assistant', message: { content: [{ type: 'tool_use', name: 'Bash', input: { command: 'ls' } }] } }, 'claude').command, 'ls');
   assert.equal(normalizeEvent({ type: 'result', session_id: 's', result: 'OK' }, 'claude').type, 'turn_complete');
@@ -95,11 +95,11 @@ test('vendor stream shapes (claude, codex exec --json, agy) map to delta/tool/tu
   assert.equal(contextTokensOf({ event: 'step_update', step_update: { usage: { input_tokens: 142000, output_tokens: 500 } } }), 142500, 'Gemini step_update provides live context tokens');
   assert.equal(contextTokensOf({ event: 'step_update', step_update: { usage: { input_tokens: 4000, cache_read_tokens: 138000, output_tokens: 500 } } }), 142500, 'agy cache reads are part of the context');
   assert.equal(contextTokensOf({ event: 'result', result: { usage: { input_tokens: 34009, cache_read_tokens: 92633, output_tokens: 5026 } } }), 0, 'agy result usage sums every call of the turn');
-  assert.equal(require('../lib/stream-engine.js').contextGrowthOf({ event: 'result', result: { usage: { input_tokens: 34009, cache_read_tokens: 92633, output_tokens: 5026 } } }), 39035, 'its new tokens are how far the chat grew');
+  assert.equal(require('../lib/stream-engine.ts').contextGrowthOf({ event: 'result', result: { usage: { input_tokens: 34009, cache_read_tokens: 92633, output_tokens: 5026 } } }), 39035, 'its new tokens are how far the chat grew');
 });
 
 test('interactive claude: control_request -> approval/question cards, clicks -> control_response on stdin', () => {
-  const { StreamEngine, normalizeEvent } = require('../lib/stream-engine.js');
+  const { StreamEngine, normalizeEvent } = require('../lib/stream-engine.ts');
   const cwd = path.resolve(os.tmpdir(), 'ws');
   const e = new StreamEngine({ cwd, interactive: true });
   const spec = e.commandFor('claude', 'hi');
@@ -133,7 +133,7 @@ test('interactive claude: control_request -> approval/question cards, clicks -> 
 });
 
 test('codex command unwrap/exit code, agy tool steps and denied_actions notice', () => {
-  const { normalizeEvent, StreamEngine } = require('../lib/stream-engine.js');
+  const { normalizeEvent, StreamEngine } = require('../lib/stream-engine.ts');
   const start = normalizeEvent({ type: 'item.started', item: { id: 'i1', type: 'command_execution', command: `"C:\\WINDOWS\\System32\\WindowsPowerShell\\v1.0\\powershell.exe" -Command 'echo hi'` } }, 'codex');
   assert.equal(start.command, 'echo hi');
   assert.equal(normalizeEvent({ type: 'item.completed', item: { id: 'i1', type: 'command_execution', exit_code: 1 } }, 'codex').error, true);
@@ -164,7 +164,7 @@ test('codex command unwrap/exit code, agy tool steps and denied_actions notice',
 });
 
 test('edit tool starts carry a diff; Gemini reads are not edits', () => {
-  const { normalizeEvent } = require('../lib/stream-engine.js');
+  const { normalizeEvent } = require('../lib/stream-engine.ts');
   const gem = (tool_name, parameters) => normalizeEvent({ event: 'step_update', step_update: { step_type: 'tool', step_index: 1, tool_name, state: 'ACTIVE', tool_info: { parameters } } }, 'gemini');
   const read = gem('view_file', { AbsolutePath: 'C:\\a.js' });
   assert.deepEqual([read.name, read.command, read.diff], ['view_file', 'C:\\a.js', '']);
@@ -191,7 +191,7 @@ test('edit tool starts carry a diff; Gemini reads are not edits', () => {
   const claude = normalizeEvent({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't', name: 'MultiEdit', input: { file_path: 'x', edits: [{ old_string: 'a', new_string: 'b' }] } }] } }, 'claude');
   assert.equal(claude.diff, '-a\n+b');
   // Codex: a new file's lines come from the file itself.
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   const dir = require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'codex-diff-'));
   require('node:fs').writeFileSync(require('node:path').join(dir, 'n.txt'), 'hi\n');
   const engine = new StreamEngine({ cwd: dir });
@@ -211,7 +211,7 @@ test('edit tool starts carry a diff; Gemini reads are not edits', () => {
 });
 
 test('composer model picker: each catalog entry reaches its CLI as model + effort flags', () => {
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   const { MODEL_CATALOG, modelOption } = require('../lib/model-catalog.js');
   const e = new StreamEngine({ interactive: true });
   const claude = e.commandFor('claude', 'hi', [], modelOption('claude-opus-5-5-medium')).args;
@@ -241,7 +241,7 @@ test('P17-A: Opus 5.5 is a branded Claude model, and family names resolve to cat
 });
 
 test('P17-D: a claude CLI that rejects Opus 5.5 reruns the turn once on Sonnet, but never after output started', () => {
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   const e = new StreamEngine({ interactive: true });
   const starts = [];
   e.start = (turn) => { starts.push(turn); };
@@ -266,7 +266,7 @@ test('P17-D: a claude CLI that rejects Opus 5.5 reruns the turn once on Sonnet, 
 });
 
 test('P17-F: interrupt() ends the turn visibly, kills the whole process tree, and ignores the dying process', () => {
-  const { StreamEngine, killTree } = require('../lib/stream-engine.js');
+  const { StreamEngine, killTree } = require('../lib/stream-engine.ts');
   const calls = [];
   const child = { pid: 4242, exitCode: null, signalCode: null, kill: () => calls.push(['kill']) };
   killTree(child, (file, args) => calls.push([file, ...args]));
@@ -292,7 +292,7 @@ test('P17-F: interrupt() ends the turn visibly, kills the whole process tree, an
 });
 
 test('chat memory: each CLI resumes its own session by id, and a missing session reruns fresh', () => {
-  const { StreamEngine, normalizeEvent } = require('../lib/stream-engine.js');
+  const { StreamEngine, normalizeEvent } = require('../lib/stream-engine.ts');
   const engine = new StreamEngine({ cwd: process.cwd(), models: { claude: 'claude', codex: 'gpt-6.1-sol', gemini: 'gemini-3.8-flash-high' } });
   assert.deepEqual(engine.commandFor('claude', 'hi', [], { resume: 'c-1' }).args.slice(-2), ['--resume', 'c-1']);
   assert.deepEqual(engine.commandFor('codex', 'hi', [], { resume: 'x-1' }).args.slice(0, 3), ['exec', 'resume', 'x-1']);
@@ -321,7 +321,7 @@ test('chat memory: each CLI resumes its own session by id, and a missing session
 });
 
 test('Claude subagent lines become subagent events, never part of the main reply', () => {
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   const e = new StreamEngine({ cwd: TEST_CWD, interactive: true });
   const events = [];
   e.on('event', (ev) => events.push(ev));
@@ -352,7 +352,7 @@ test('Claude subagent lines become subagent events, never part of the main reply
 });
 
 test('A turn that ends with background agents running keeps its Claude process until they finish', () => {
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   const e = new StreamEngine({ cwd: TEST_CWD, interactive: true });
   const written = [];
   let ended = 0;
@@ -380,7 +380,7 @@ test('A turn that ends with background agents running keeps its Claude process u
 });
 
 test('background shell commands keep the turn open until Claude finishes responding to their results', () => {
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   const e = new StreamEngine({ cwd: TEST_CWD, interactive: true });
   let ended = 0;
   e.child = { stdin: { writable: true, end() { ended++; } } };
@@ -403,7 +403,7 @@ test('background shell commands keep the turn open until Claude finishes respond
 });
 
 test('Claude limit or error ends a turn even with background commands', () => {
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   for (const isError of [true, false]) {
     const e = new StreamEngine({ cwd: TEST_CWD });
     e.child = { stdin: { writable: true, end() {} } };
@@ -418,7 +418,7 @@ test('Claude limit or error ends a turn even with background commands', () => {
 });
 
 test('late Claude output reopens persistence even when the CLI did not announce its background job', () => {
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   const e = new StreamEngine({ cwd: TEST_CWD });
   e.child = { turnCompleted: true };
   const events = []; e.on('event', event => events.push(event));
@@ -429,7 +429,7 @@ test('late Claude output reopens persistence even when the CLI did not announce 
 });
 
 test('unified permission selector: effectivePermissionMode, CLI flags, fallback, and resumed chats', () => {
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
 
   // 1. effectivePermissionMode logic & defaults
   const defaultEngine = new StreamEngine();
@@ -545,7 +545,7 @@ test('unified permission selector: effectivePermissionMode, CLI flags, fallback,
 });
 
 test('compaction: StreamEngine flags compact turn and notifyReply suppresses chime under NO_CHIME', () => {
-  const { StreamEngine } = require('../lib/stream-engine.js');
+  const { StreamEngine } = require('../lib/stream-engine.ts');
   const { notifyReply } = require('../lib/notify.js');
 
   const engine = new StreamEngine({ cwd: TEST_CWD, codexServerFactory: () => ({ connect: async () => {}, request: async () => ({}) }) });

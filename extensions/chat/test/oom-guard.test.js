@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { OomGuard, unitOf, AGENT_SLICE, RUNAWAY_CHILD_ADJ, HELPER_ADJ } = require('../lib/oom-guard');
+const { OomGuard, unitOf, AGENT_SLICE, RUNAWAY_CHILD_ADJ, HELPER_ADJ } = require('../lib/oom-guard.ts');
 
 const USER = '/user.slice/user-1000.slice/user@1000.service';
 const EDITOR = `${USER}/app.slice/app-code-466155.scope`;

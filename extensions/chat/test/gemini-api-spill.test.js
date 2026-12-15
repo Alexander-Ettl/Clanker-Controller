@@ -9,8 +9,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { ChatStore } = require('../lib/chat-store.ts');
 const { ProjectRegistry } = require('../lib/projects');
-const { GeminiApiKeys, setCurrent } = require('../lib/gemini-api-keys');
-const { parseAgyModels } = require('../lib/cli-tools');
+const { GeminiApiKeys, setCurrent } = require('../lib/gemini-api-keys.ts');
+const { parseAgyModels } = require('../lib/cli-tools.ts');
 const { setModelCatalog, setFavoriteModels } = require('../lib/model-catalog');
 const { models: baseModels } = require('./model-fixture');
 
@@ -57,7 +57,7 @@ const vscodeStub = {
 
 Module._load = function (request, parent, isMain) {
   if (request === 'vscode') return vscodeStub;
-  if (request === './lib/stream-engine.js') return { StreamEngine: FakeEngine };
+  if (request === './lib/stream-engine.ts') return { StreamEngine: FakeEngine };
   if (request === './lib/quota-bridge.js') {
     return {
       readQuotas: (...args) => quotaImpl(...args),

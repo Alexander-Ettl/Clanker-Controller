@@ -453,7 +453,7 @@ test('buildLocalUiPrompt bounds input length and parseLocalUiDecision rejects ma
 });
 
 test('LocalDecisionManager.suggestUiBlocks uses local decide() on borderline prompts when ready and skips when not ready', async () => {
-  const { LocalDecisionManager } = require('../lib/local-decision');
+  const { LocalDecisionManager } = require('../lib/local-decision.ts');
   let decideCalls = 0;
 
   // Ready via external loopback URL

@@ -34,7 +34,7 @@ const locator = require('../lib/binary-locator');
 locator.locate = (agent) => ({ agent, path: FAKE, checked: [] });
 
 const { runDue } = require('../lib/headless-runner');
-const { SchedulerQueue } = require('../lib/scheduler-queue');
+const { SchedulerQueue } = require('../lib/scheduler-queue.ts');
 const { ChatStore } = require('../lib/chat-store.ts');
 const { ProjectRegistry } = require('../lib/projects');
 const { IdePresence } = require('../lib/runner-lock');

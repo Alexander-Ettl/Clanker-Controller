@@ -3,28 +3,413 @@
 // Pure deterministic state machine for Routine runs (LOOP-04 / LOOP-05).
 // Zero I/O, zero Date.now() — all timestamps come from event.now. Ready for 1:1 Rust port in Slice 2.
 
-const { gateTrustFingerprint } = require('./routine-parser.js');
+const { gateTrustFingerprint } = require('./routine-parser.js') as {
+  gateTrustFingerprint: (routine: RoutineSpec) => string | null;
+};
 
-const TERMINAL_RUN_STATUSES = new Set(['done', 'failed', 'cancelled', 'capped']);
-const ACTIVE_LANE_STATUSES = new Set(['queued', 'running', 'verifying']);
+type RoutineRunStatus =
+  | 'pending'
+  | 'awaiting_gate_trust'
+  | 'running'
+  | 'paused'
+  | 'waiting_conflict'
+  | 'waiting_quota'
+  | 'done'
+  | 'failed'
+  | 'cancelled'
+  | 'capped';
 
-function clone(obj) {
-  return JSON.parse(JSON.stringify(obj));
+type RoutineStepStatus =
+  | 'pending'
+  | 'running'
+  | 'paused'
+  | 'done'
+  | 'failed'
+  | 'skipped'
+  | 'cancelled';
+
+type RoutineLaneStatus =
+  | 'pending'
+  | 'queued'
+  | 'running'
+  | 'verifying'
+  | 'paused'
+  | 'done'
+  | 'merged'
+  | 'conflict'
+  | 'failed'
+  | 'cancelled';
+
+type TimestampInput = string | number | null | undefined;
+
+interface RoutineWorktree {
+  path?: string;
+  branch?: string;
+  base?: string;
+  baseCommit?: string;
+  repoRoot?: string;
+  managed?: boolean;
 }
 
-function isoNow(now) {
+interface RoutineTurnStep {
+  kind: 'turn';
+  id: string;
+  title: string;
+  model?: string | null;
+  worktree?: string;
+  allow?: string[];
+  deny?: string[];
+  env?: Record<string, string>;
+  retries?: number | null;
+  timeoutMinutes?: number | null;
+  onFail?: string;
+  prompt?: string;
+  promptFile?: string | null;
+}
+
+interface RoutineSplitLaneDef {
+  id: string;
+  title: string;
+  model?: string | null;
+  worktree?: string;
+  allow?: string[];
+  deny?: string[];
+  env?: Record<string, string>;
+  retries?: number | null;
+  timeoutMinutes?: number | null;
+  prompt?: string;
+  promptFile?: string | null;
+}
+
+interface RoutineSplitStep {
+  kind: 'split';
+  id: string;
+  title: string;
+  maxParallel?: number | null;
+  onFail?: string;
+  env?: Record<string, string>;
+  retries?: number | null;
+  lanes: RoutineSplitLaneDef[];
+}
+
+interface RoutineMergeStep {
+  kind: 'merge';
+  id: string;
+  title: string;
+  from: string[];
+  strategy?: string;
+  onConflict?: string;
+  onFail?: string;
+  env?: Record<string, string>;
+  retries?: number | null;
+  prompt?: string | null;
+}
+
+interface RoutineGateStep {
+  kind: 'gate';
+  id: string;
+  title: string;
+  commands: string[];
+  env?: Record<string, string>;
+  onFail?: string;
+  retries?: number | null;
+  timeoutMinutes?: number | null;
+}
+
+type RoutineStep = RoutineTurnStep | RoutineSplitStep | RoutineMergeStep | RoutineGateStep;
+
+interface RoutineDefaults {
+  model?: string;
+  maxParallel?: number;
+  maxTurns?: number;
+  maxWallMinutes?: number;
+  maxRetries?: number;
+  worktreeMode?: string;
+  env?: Record<string, string>;
+}
+
+interface RoutineSpec {
+  version?: number;
+  id: string;
+  name?: string;
+  title: string;
+  description?: string;
+  source?: string;
+  sourcePath?: string | null;
+  sourceHash?: string | null;
+  baseBranch?: string | null;
+  stagingBranch?: string | null;
+  defaults?: RoutineDefaults;
+  schedule?: Record<string, unknown> | null;
+  budget?: Record<string, unknown> | null;
+  worktree?: Record<string, unknown>;
+  steps: RoutineStep[];
+  metadata?: Record<string, unknown>;
+}
+
+interface LanePreview {
+  kind: string;
+  label: string;
+  path: string | null;
+  imagePath: string | null;
+  imageUri: string | null;
+  url: string | null;
+  status: string | null;
+  detail: string | null;
+  updatedAt: string;
+}
+
+interface LanePreviewInput {
+  kind?: string;
+  label?: string;
+  path?: string | null;
+  imagePath?: string | null;
+  imageUri?: string | null;
+  url?: string | null;
+  status?: string | null;
+  detail?: string | null;
+}
+
+interface LaneSteer {
+  by: string;
+  note: string;
+  at: string;
+}
+
+interface LaneHandoff {
+  fromLaneId: string;
+  note: string;
+  at: string;
+}
+
+interface LaneState {
+  id: string;
+  stepId: string;
+  title: string;
+  model: string;
+  chatId: string | null;
+  status: RoutineLaneStatus;
+  attempts: number;
+  worktree: RoutineWorktree | null;
+  headCommit: string | null;
+  changedFiles: string[];
+  violations: string[];
+  currentTool: string | null;
+  preview?: LanePreview | null;
+  steers?: LaneSteer[];
+  handoffs?: LaneHandoff[];
+  summary: string | null;
+  error: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
+}
+
+interface GateCommandResult {
+  command: string;
+  ok: boolean;
+  exitCode: number | null;
+  durationMs?: number;
+  tail?: string;
+  logPath?: string | null;
+}
+
+interface StepState {
+  id: string;
+  kind: RoutineStep['kind'];
+  status: RoutineStepStatus;
+  attempts: number;
+  startedAt: string | null;
+  endedAt: string | null;
+  summary: string | null;
+  error: string | null;
+  gateResults?: GateCommandResult[];
+  mergedLanes?: string[];
+}
+
+interface RoutineConflict {
+  stepId: string;
+  laneId: string;
+  branch: string;
+  files: string[];
+  message: string;
+}
+
+interface RoutineQuotaHold {
+  agent: string;
+  resetsAt: string | null;
+  reason: string;
+}
+
+interface RoutineSupervisor {
+  enabled: boolean;
+  model: string | null;
+  intervalSec: number;
+  maxTicks: number;
+  tickCount: number;
+  status: string;
+  autoResolveConflicts: boolean;
+  lastTickAt: string | null;
+  lastNote: string | null;
+}
+
+interface SupervisorPatch {
+  enabled?: boolean;
+  model?: string | null;
+  intervalSec?: number;
+  maxTicks?: number;
+  tickCount?: number;
+  status?: string;
+  autoResolveConflicts?: boolean;
+  lastTickAt?: string | null;
+  lastNote?: string | null;
+}
+
+interface RoutineCaps {
+  maxParallel: number;
+  maxTurns: number;
+  maxWallMinutes: number;
+  maxRetries: number;
+}
+
+interface RoutineCounters {
+  turnsDispatched: number;
+  retriesUsed: number;
+  gatesRun: number;
+}
+
+interface RoutineRunState {
+  version: number;
+  runId: string;
+  routineId: string;
+  title: string;
+  parentChatId: string;
+  projectId: string | null;
+  repoRoot: string | null;
+  sourcePath: string | null;
+  sourceHash: string | null;
+  status: RoutineRunStatus;
+  stagingBranch: string | null;
+  stagingWorktree: RoutineWorktree | null;
+  gateTrustHash: string | null;
+  gateTrustApproved: boolean;
+  currentStepIndex: number;
+  routine: RoutineSpec;
+  stepStates: Record<string, StepState>;
+  lanes: Record<string, LaneState>;
+  caps: RoutineCaps;
+  counters: RoutineCounters;
+  supervisor?: RoutineSupervisor;
+  budgetUsage?: { tokens: number; usd: number };
+  createdAt: string;
+  startedAt: string | null;
+  updatedAt: string;
+  endedAt: string | null;
+  endReason: string | null;
+  error: string | null;
+  conflict: RoutineConflict | null;
+  quotaHold: RoutineQuotaHold | null;
+}
+
+type RoutineEffect =
+  | { type: 'CREATE_STAGING_WORKTREE'; runId: string }
+  | { type: 'CREATE_LANE_WORKTREE'; runId: string; stepId: string; laneId: string }
+  | { type: 'DISPATCH_TURN'; runId: string; stepId: string; laneId: string }
+  | { type: 'VERIFY_LANE_FILES'; runId: string; stepId: string; laneId: string }
+  | { type: 'MERGE_LANES'; runId: string; stepId: string; laneIds: string[] }
+  | { type: 'RUN_GATE'; runId: string; stepId: string }
+  | { type: 'STOP_ACTIVE_LANES'; runId: string }
+  | { type: 'PERSIST'; runId: string }
+  | { type: 'NOTIFY_UI'; runId: string };
+
+interface MergeConflictEventPayload {
+  laneId: string;
+  branch?: string;
+  files?: string[];
+  message?: string;
+}
+
+interface RoutineEvent {
+  type: string;
+  now?: TimestampInput;
+  error?: unknown;
+  worktree?: RoutineWorktree | null;
+  laneId?: string;
+  stepId?: string | null;
+  attempt?: number | null;
+  chatId?: string | null;
+  tool?: string | null;
+  summary?: string | null;
+  headCommit?: string | null;
+  changedFiles?: string[];
+  violations?: string[];
+  ok?: boolean;
+  noRetry?: boolean;
+  mergedLanes?: string[];
+  conflict?: MergeConflictEventPayload | null;
+  results?: GateCommandResult[];
+  agent?: string;
+  resetsAt?: string | null;
+  reason?: string;
+  preview?: LanePreviewInput;
+  by?: string;
+  prompt?: string;
+  fromLaneId?: string;
+  toLaneId?: string;
+  note?: string;
+  patch?: SupervisorPatch;
+}
+
+interface CreateRunStateOptions {
+  runId: string;
+  routine: RoutineSpec;
+  parentChatId: string;
+  projectId?: string | null;
+  repoRoot?: string | null;
+  gateTrustApproved?: boolean;
+  now?: TimestampInput;
+}
+
+interface CreateLaneStateOptions {
+  id: string;
+  stepId: string;
+  title: string;
+  model: string;
+  includeSplitExtras?: boolean;
+}
+
+interface ReduceRoutineResult {
+  state: RoutineRunState;
+  effects: RoutineEffect[];
+}
+
+interface DaemonReduceResult extends ReduceRoutineResult {
+  source: 'clankerd' | 'js';
+}
+
+interface RoutineDaemonClientLike {
+  routineReduce?: (params: { state: RoutineRunState; event: RoutineEvent }) => Promise<{ state?: RoutineRunState; effects?: RoutineEffect[] } | null>;
+}
+
+const TERMINAL_RUN_STATUSES = new Set<RoutineRunStatus>(['done', 'failed', 'cancelled', 'capped']);
+const ACTIVE_LANE_STATUSES = new Set<RoutineLaneStatus>(['queued', 'running', 'verifying']);
+
+function clone<T>(obj: T): T {
+  return JSON.parse(JSON.stringify(obj)) as T;
+}
+
+function isoNow(now: TimestampInput): string {
   if (typeof now === 'string') return now;
-  const ms = Number.isFinite(now) ? now : 0;
+  const ms = typeof now === 'number' && Number.isFinite(now) ? now : 0;
   return new Date(ms).toISOString();
 }
 
-function nowMs(now) {
-  if (Number.isFinite(now)) return now;
+function nowMs(now: TimestampInput): number {
+  if (typeof now === 'number' && Number.isFinite(now)) return now;
   const parsed = Date.parse(String(now || ''));
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-function createLaneState({ id, stepId, title, model, includeSplitExtras = false }) {
+function createLaneState({ id, stepId, title, model, includeSplitExtras = false }: CreateLaneStateOptions): LaneState {
   return {
     id,
     stepId,
@@ -46,7 +431,15 @@ function createLaneState({ id, stepId, title, model, includeSplitExtras = false 
   };
 }
 
-function applyLaneFailure(state, lane, step, ts, endReason, effects, { stopOnPause = false } = {}) {
+function applyLaneFailure(
+  state: RoutineRunState,
+  lane: LaneState,
+  step: RoutineStep | undefined,
+  ts: string,
+  endReason: string,
+  effects: RoutineEffect[],
+  { stopOnPause = false }: { stopOnPause?: boolean } = {},
+): void {
   const ss = state.stepStates[lane.stepId];
   if (step?.onFail === 'abort') {
     state.status = 'failed';
@@ -72,10 +465,10 @@ function createRunState({
   repoRoot = null,
   gateTrustApproved = false,
   now = 0,
-}) {
+}: CreateRunStateOptions): RoutineRunState {
   const createdAt = isoNow(now);
-  const stepStates = {};
-  const lanes = {};
+  const stepStates: Record<string, StepState> = {};
+  const lanes: Record<string, LaneState> = {};
   for (const step of routine.steps || []) {
     stepStates[step.id] = {
       id: step.id,
@@ -162,13 +555,13 @@ function createRunState({
   };
 }
 
-function checkWallCap(state, now) {
+function checkWallCap(state: RoutineRunState, now: TimestampInput): boolean {
   if (!state.startedAt) return false;
   const elapsedMs = nowMs(now) - nowMs(state.startedAt);
   return elapsedMs >= state.caps.maxWallMinutes * 60_000;
 }
 
-function scheduleCurrentStep(state, effects, now) {
+function scheduleCurrentStep(state: RoutineRunState, effects: RoutineEffect[], now: TimestampInput): void {
   if (state.status !== 'running') return;
 
   if (checkWallCap(state, now)) {
@@ -299,7 +692,7 @@ function scheduleCurrentStep(state, effects, now) {
   }
 }
 
-function isStaleAttempt(lane, attempt) {
+function isStaleAttempt(lane: LaneState, attempt: number | null | undefined): boolean {
   if (attempt === undefined || attempt === null) return false;
   return attempt === 0 || attempt !== lane.attempts || lane.status === 'pending';
 }
@@ -307,9 +700,9 @@ function isStaleAttempt(lane, attempt) {
 /**
  * Pure transition: `(prevState, event) => { state, effects }`.
  */
-function reduceRoutine(prevState, event) {
+function reduceRoutine(prevState: RoutineRunState, event?: RoutineEvent | null): ReduceRoutineResult {
   const state = clone(prevState);
-  const effects = [];
+  const effects: RoutineEffect[] = [];
   const now = event?.now ?? 0;
   const ts = isoNow(now);
   state.updatedAt = ts;
@@ -370,7 +763,7 @@ function reduceRoutine(prevState, event) {
     }
 
     case 'LANE_WORKTREE_READY': {
-      const lane = state.lanes[event.laneId];
+      const lane = event.laneId ? state.lanes[event.laneId] : undefined;
       if (!lane || isTerminal || isStaleAttempt(lane, event.attempt)) break;
       if (event.error) {
         lane.status = 'failed';
@@ -392,7 +785,7 @@ function reduceRoutine(prevState, event) {
     }
 
     case 'LANE_TURN_STARTED': {
-      const lane = state.lanes[event.laneId];
+      const lane = event.laneId ? state.lanes[event.laneId] : undefined;
       if (!lane || isStaleAttempt(lane, event.attempt)) break;
       lane.chatId = event.chatId || lane.chatId;
       lane.startedAt = lane.startedAt || ts;
@@ -400,14 +793,14 @@ function reduceRoutine(prevState, event) {
     }
 
     case 'LANE_TOOL_PROGRESS': {
-      const lane = state.lanes[event.laneId];
+      const lane = event.laneId ? state.lanes[event.laneId] : undefined;
       if (!lane || isStaleAttempt(lane, event.attempt)) break;
       lane.currentTool = event.tool || null;
       break;
     }
 
     case 'LANE_TURN_DONE': {
-      const lane = state.lanes[event.laneId];
+      const lane = event.laneId ? state.lanes[event.laneId] : undefined;
       if (!lane || isTerminal || isStaleAttempt(lane, event.attempt)) break;
       lane.currentTool = null;
       lane.summary = event.summary || lane.summary;
@@ -418,7 +811,7 @@ function reduceRoutine(prevState, event) {
     }
 
     case 'LANE_FILES_VERIFIED': {
-      const lane = state.lanes[event.laneId];
+      const lane = event.laneId ? state.lanes[event.laneId] : undefined;
       if (!lane || isTerminal || isStaleAttempt(lane, event.attempt)) break;
       lane.changedFiles = Array.isArray(event.changedFiles) ? event.changedFiles : [];
       lane.violations = Array.isArray(event.violations) ? event.violations : [];
@@ -440,7 +833,7 @@ function reduceRoutine(prevState, event) {
     }
 
     case 'LANE_TURN_FAILED': {
-      const lane = state.lanes[event.laneId];
+      const lane = event.laneId ? state.lanes[event.laneId] : undefined;
       if (!lane || isTerminal || isStaleAttempt(lane, event.attempt)) break;
       lane.currentTool = null;
       lane.error = String(event.error || 'Turn failed.');
@@ -472,11 +865,12 @@ function reduceRoutine(prevState, event) {
         }
       }
       if (event.ok) {
+        const mergedCount = (ss.mergedLanes || []).length;
         state.conflict = null;
         state.error = null;
         ss.status = 'done';
         ss.endedAt = ts;
-        ss.summary = `Merged ${ss.mergedLanes.length} lane${ss.mergedLanes.length === 1 ? '' : 's'} into ${state.stagingBranch || 'staging'}.`;
+        ss.summary = `Merged ${mergedCount} lane${mergedCount === 1 ? '' : 's'} into ${state.stagingBranch || 'staging'}.`;
         state.currentStepIndex += 1;
         scheduleCurrentStep(state, effects, now);
       } else if (event.conflict) {
@@ -532,17 +926,18 @@ function reduceRoutine(prevState, event) {
       if (!step || step.kind !== 'gate' || step.id !== event.stepId) break;
       const ss = state.stepStates[event.stepId];
       if (!ss || ss.status !== 'running') break;
-      ss.gateResults = Array.isArray(event.results) ? event.results : [];
+      const gateResults = Array.isArray(event.results) ? event.results : [];
+      ss.gateResults = gateResults;
       if (event.ok) {
         ss.status = 'done';
         ss.endedAt = ts;
         ss.error = null;
-        ss.summary = `All ${ss.gateResults.length} gate command${ss.gateResults.length === 1 ? '' : 's'} passed.`;
+        ss.summary = `All ${gateResults.length} gate command${gateResults.length === 1 ? '' : 's'} passed.`;
         state.error = null;
         state.currentStepIndex += 1;
         scheduleCurrentStep(state, effects, now);
       } else {
-        const failed = ss.gateResults.find((r) => !r.ok);
+        const failed = gateResults.find((r) => !r.ok);
         const msg = failed ? `Gate command failed (exit ${failed.exitCode}): ${failed.command}` : String(event.error || 'Gate failed.');
         ss.error = msg;
         state.error = msg;
@@ -627,6 +1022,7 @@ function reduceRoutine(prevState, event) {
     case 'RETRY_STEP': {
       if (isTerminal || state.status === 'pending' || state.status === 'awaiting_gate_trust') break;
       const stepId = event.stepId || state.routine.steps[state.currentStepIndex]?.id;
+      if (!stepId) break;
       const idx = state.routine.steps.findIndex((s) => s.id === stepId);
       if (idx < 0) break;
       state.currentStepIndex = idx;
@@ -694,7 +1090,7 @@ function reduceRoutine(prevState, event) {
     }
 
     case 'LANE_PREVIEW_UPDATE': {
-      const lane = state.lanes[event.laneId];
+      const lane = event.laneId ? state.lanes[event.laneId] : undefined;
       if (!lane || !event.preview || typeof event.preview !== 'object') break;
       const p = event.preview;
       lane.preview = {
@@ -712,7 +1108,7 @@ function reduceRoutine(prevState, event) {
     }
 
     case 'LANE_STEERED': {
-      const lane = state.lanes[event.laneId];
+      const lane = event.laneId ? state.lanes[event.laneId] : undefined;
       if (!lane) break;
       lane.steers = Array.isArray(lane.steers) ? lane.steers : [];
       lane.steers.push({
@@ -725,7 +1121,7 @@ function reduceRoutine(prevState, event) {
     }
 
     case 'LANE_HANDOFF': {
-      const lane = state.lanes[event.toLaneId];
+      const lane = event.toLaneId ? state.lanes[event.toLaneId] : undefined;
       if (!lane) break;
       lane.handoffs = Array.isArray(lane.handoffs) ? lane.handoffs : [];
       lane.handoffs.push({
@@ -738,8 +1134,8 @@ function reduceRoutine(prevState, event) {
     }
 
     case 'SUPERVISOR_UPDATE': {
-      const prev = state.supervisor || {};
-      const patch = event.patch && typeof event.patch === 'object' ? event.patch : {};
+      const prev: Partial<RoutineSupervisor> = state.supervisor || {};
+      const patch: SupervisorPatch = event.patch && typeof event.patch === 'object' ? event.patch : {};
       state.supervisor = {
         enabled: patch.enabled !== undefined ? Boolean(patch.enabled) : Boolean(prev.enabled),
         model: patch.model !== undefined ? (patch.model ? String(patch.model) : null) : (prev.model || null),
@@ -760,23 +1156,38 @@ function reduceRoutine(prevState, event) {
   return { state, effects };
 }
 
-const JS_ONLY_ROUTINE_EVENTS = new Set([
+const JS_ONLY_ROUTINE_EVENTS = new Set<string>([
   'LANE_PREVIEW_UPDATE',
   'LANE_STEERED',
   'LANE_HANDOFF',
   'SUPERVISOR_UPDATE',
 ]);
 
-function stripUiExtrasForRust(state) {
+type LaneUiExtraKey = 'preview' | 'steers' | 'handoffs';
+
+interface SavedLaneExtras {
+  preview?: LanePreview | null;
+  steers?: LaneSteer[];
+  handoffs?: LaneHandoff[];
+}
+
+function stripUiExtrasForRust(state: RoutineRunState): {
+  clean: RoutineRunState;
+  savedSupervisor: RoutineSupervisor | undefined;
+  savedLaneExtras: Record<string, SavedLaneExtras>;
+} {
   const clean = clone(state);
   const savedSupervisor = Object.hasOwn(clean, 'supervisor') ? clean.supervisor : undefined;
   delete clean.supervisor;
-  const savedLaneExtras = {};
+  const savedLaneExtras: Record<string, SavedLaneExtras> = {};
+  const extraKeys: LaneUiExtraKey[] = ['preview', 'steers', 'handoffs'];
   for (const [laneId, lane] of Object.entries(clean.lanes || {})) {
-    const extras = {};
-    for (const key of ['preview', 'steers', 'handoffs']) {
+    const extras: SavedLaneExtras = {};
+    for (const key of extraKeys) {
       if (Object.hasOwn(lane, key)) {
-        extras[key] = lane[key];
+        if (key === 'preview') extras.preview = lane.preview;
+        else if (key === 'steers') extras.steers = lane.steers;
+        else if (key === 'handoffs') extras.handoffs = lane.handoffs;
         delete lane[key];
       }
     }
@@ -785,7 +1196,11 @@ function stripUiExtrasForRust(state) {
   return { clean, savedSupervisor, savedLaneExtras };
 }
 
-function restoreUiExtrasFromRust(state, savedSupervisor, savedLaneExtras) {
+function restoreUiExtrasFromRust(
+  state: RoutineRunState,
+  savedSupervisor: RoutineSupervisor | undefined,
+  savedLaneExtras: Record<string, SavedLaneExtras>,
+): RoutineRunState {
   if (savedSupervisor !== undefined) state.supervisor = savedSupervisor;
   for (const [laneId, extras] of Object.entries(savedLaneExtras || {})) {
     if (state.lanes && state.lanes[laneId]) Object.assign(state.lanes[laneId], extras);
@@ -797,10 +1212,19 @@ function restoreUiExtrasFromRust(state, savedSupervisor, savedLaneExtras) {
  * Executes a deterministic Routine v1 transition via Rust `clankerd` (`clanker/routine.reduce`)
  * when available, falling back transparently to local JS `reduceRoutine`.
  */
-async function reduceRoutineViaDaemon(prevState, event, { daemonClient = null } = {}) {
+async function reduceRoutineViaDaemon(
+  prevState: RoutineRunState,
+  event: RoutineEvent,
+  { daemonClient = null }: { daemonClient?: RoutineDaemonClientLike | null } = {},
+): Promise<DaemonReduceResult> {
   const type = event && typeof event.type === 'string' ? event.type : '';
-  const svc = daemonClient || (() => {
-    try { return require('./clankerd-client.js').getActiveServiceClient('routine', 1); } catch { return null; }
+  const svc: RoutineDaemonClientLike | null = daemonClient || (() => {
+    try {
+      const mod = require('./clankerd-client.ts') as {
+        getActiveServiceClient: (service: string, version: number) => RoutineDaemonClientLike | null;
+      };
+      return mod.getActiveServiceClient('routine', 1);
+    } catch { return null; }
   })();
   if (svc && typeof svc.routineReduce === 'function' && !JS_ONLY_ROUTINE_EVENTS.has(type)) {
     try {

@@ -6,8 +6,8 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 require('./model-fixture').seedModels();
-const { StreamEngine } = require('../lib/stream-engine.js');
-const { GeminiApiKeys, setCurrent } = require('../lib/gemini-api-keys.js');
+const { StreamEngine } = require('../lib/stream-engine.ts');
+const { GeminiApiKeys, setCurrent } = require('../lib/gemini-api-keys.ts');
 const { subscriptionBilled } = require('../lib/billing-mode.js');
 
 const KEY_A = 'AIzaSyA' + 'a'.repeat(32);
@@ -211,7 +211,7 @@ test('cumulative agy result.usage does not double-count earlier turns in the key
 });
 
 test('Auto-Routing keeps Gemini 4 Neon eligible at 0% subscription when API key budget is available', async (t) => {
-  const { capped } = require('../lib/routing.js');
+  const { capped } = require('../lib/routing.ts');
   const { quotaAvailable } = require('../lib/turn-record.js');
   const keys = await pool({ priority: 'auto', autoSwitch: true });
   await keys.setAllowAutomation(true);
@@ -248,7 +248,7 @@ test('api-cost CostMeter separates subscription value from paid API key spend', 
 });
 
 test('agy usage parsing never double-counts thinking_tokens already included in output_tokens', () => {
-  const { StreamEngine: Engine } = require('../lib/stream-engine.js');
+  const { StreamEngine: Engine } = require('../lib/stream-engine.ts');
   const eng = new Engine({ cwd: os.tmpdir(), keepAgyWarm: false });
   // In real agy gen_metadata (2,009/2,009 calls), output_tokens (f3) === thinking_tokens (f9) + response_tokens (f10).
   const parsed = eng.parseAgyUsage({ input_tokens: 10000, cache_read_tokens: 200000, output_tokens: 1888, thinking_tokens: 647 });

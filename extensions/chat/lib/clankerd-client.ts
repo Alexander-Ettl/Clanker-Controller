@@ -5,22 +5,253 @@
 // after an initial bearer-token auth handshake, with clean fallback to the v0.4 stdio
 // `clanker-core` sidecar transport.
 
-const { EventEmitter } = require('node:events');
-const { spawn, execFile, execFileSync } = require('node:child_process');
-const crypto = require('node:crypto');
-const fs = require('node:fs');
-const net = require('node:net');
-const os = require('node:os');
-const path = require('node:path');
+const { EventEmitter } = require('node:events') as typeof import('node:events');
+const { spawn, execFile, execFileSync } = require('node:child_process') as typeof import('node:child_process');
+const crypto = require('node:crypto') as typeof import('node:crypto');
+const fs = require('node:fs') as typeof import('node:fs');
+const net = require('node:net') as typeof import('node:net');
+const os = require('node:os') as typeof import('node:os');
+const path = require('node:path') as typeof import('node:path');
 
-const { resolveShim } = require('./binary-locator.js');
-const { coreTargetDirs } = require('./paths.ts');
+import type { ChildProcess } from 'node:child_process';
+import type { Socket } from 'node:net';
+
+interface ShimResolution {
+  command: string;
+  args: string[];
+}
+
+interface RpcErrorPayload {
+  code: string;
+  message: string;
+  data?: Record<string, unknown>;
+}
+
+interface AcpHostCapabilitiesStatic {
+  isCapabilityMethod(method: unknown): boolean;
+}
+
+const { resolveShim } = require('./binary-locator.js') as {
+  resolveShim: (binPath: string) => ShimResolution | null;
+};
+const { coreTargetDirs } = require('./paths.ts') as {
+  coreTargetDirs: (opts?: { env?: NodeJS.ProcessEnv; fromDir?: string }) => string[];
+};
 const {
   AcpHostCapabilities,
   ERR_METHOD_NOT_FOUND,
   formatCapabilityRpcError,
   rpcError,
-} = require('./acp-host-capabilities.js');
+} = require('./acp-host-capabilities.js') as {
+  AcpHostCapabilities: AcpHostCapabilitiesStatic;
+  ERR_METHOD_NOT_FOUND: number;
+  formatCapabilityRpcError: (err: unknown) => RpcErrorPayload;
+  rpcError: (code: number, message: string, data?: unknown) => Error & { code: number; data?: unknown };
+};
+
+interface DaemonHandshakeCapabilities {
+  hostRpc?: string[];
+  reservedHostRpc?: string[];
+  acpEvents?: boolean;
+  acpClient?: boolean;
+  [key: string]: unknown;
+}
+
+interface DaemonHandshake {
+  name: string;
+  version: string;
+  protocolVersion: number;
+  providers: string[];
+  capabilities?: DaemonHandshakeCapabilities;
+  authMethod?: string;
+  pid?: number;
+  [key: string]: unknown;
+}
+
+interface DaemonWelcome {
+  daemon?: string;
+  name?: string;
+  pid?: number;
+  protocolVersion?: number;
+  core?: Partial<DaemonHandshake> & Record<string, unknown>;
+  handshake?: Partial<DaemonHandshake> & Record<string, unknown>;
+  services?: Record<string, number | string>;
+  [key: string]: unknown;
+}
+
+interface SharedDaemonState {
+  endpoint: string;
+  token: string;
+  pid: number | null;
+  protocolVersion: number;
+  startedAt: number;
+}
+
+interface DaemonHandshakeCacheEntry {
+  mtimeMs: number;
+  handshake: DaemonHandshake;
+}
+
+interface ClankerdClientError extends Error {
+  code: string;
+  cause?: unknown;
+}
+
+interface ClankerdClientEngineLike {
+  _onCoreEvent(event: unknown, turnId?: string): void;
+  _updateCoreState(pids: number[], idleWarm?: unknown): void;
+  _onSidecarCrash(detail: string): void;
+  _handleHostCapability?: (method: string, params: Record<string, unknown>) => Promise<unknown>;
+  _handleAgyTrajectoryRead?: (params: Record<string, unknown>) => Promise<unknown>;
+  emit(event: string, ...args: unknown[]): boolean;
+}
+
+interface PendingCommand {
+  resolve: (value: unknown) => void;
+  reject: (reason: unknown) => void;
+  chatId: string | null;
+}
+
+interface OutboundQueueItem {
+  payload: string;
+  id: string | undefined;
+  chatId: string | null;
+  turnId: string | null;
+  command: unknown;
+}
+
+type ClientState = 'idle' | 'connecting' | 'authenticating' | 'ready' | 'closed';
+
+interface AuthFrameBuilderInput {
+  id: string;
+  token: string;
+  protocolVersion: number;
+}
+
+interface ClankerdClientOptions {
+  endpoint?: string | null;
+  socketPath?: string | null;
+  token?: string | null;
+  handshake?: DaemonHandshake | null;
+  connectTimeoutMs?: number;
+  authTimeoutMs?: number;
+  maxFrameBytes?: number;
+  ownsDaemon?: boolean;
+  sharedKey?: string | null;
+  killPidTree?: ((pid: number) => void) | null;
+  connectImpl?: ((endpoint: string) => Socket) | null;
+  authFrameBuilder?: ((input: AuthFrameBuilderInput) => Record<string, unknown>) | null;
+}
+
+interface DaemonConfigOptions {
+  transport?: string;
+  useHostDaemon?: boolean;
+  daemonEndpoint?: string | null;
+  daemonToken?: string | null;
+  requireDaemon?: boolean;
+  clankerd?: {
+    endpoint?: string | null;
+    socketPath?: string | null;
+    token?: string | null;
+    tokenFile?: string | null;
+    useHostDaemon?: boolean;
+    requireDaemon?: boolean;
+    connectTimeoutMs?: number;
+    authTimeoutMs?: number;
+    ownsDaemon?: boolean;
+    handshake?: DaemonHandshake | null;
+    killPidTree?: ((pid: number) => void) | null;
+  } | null;
+}
+
+type ResolvedDaemonConfig =
+  | { enabled: false; mode: 'stdio' }
+  | {
+      enabled: boolean;
+      requested: true;
+      useHostDaemon: boolean;
+      mode: string;
+      endpoint: string | null;
+      token: string | null;
+      requireDaemon: boolean;
+      connectTimeoutMs: number;
+      authTimeoutMs: number;
+      ownsDaemon: boolean;
+      handshake: DaemonHandshake | null;
+      killPidTree: ((pid: number) => void) | null;
+    };
+
+interface IncomingFrame {
+  v?: number;
+  kind?: string;
+  id?: string;
+  chatId?: string;
+  turnId?: string;
+  event?: unknown;
+  ok?: boolean;
+  result?: Record<string, unknown> & { pids?: unknown; idleWarm?: unknown };
+  error?: { code?: string; message?: string; [key: string]: unknown } | string;
+  method?: string;
+  params?: Record<string, unknown>;
+  [key: string]: unknown;
+}
+
+interface DaemonExitInfo {
+  code: number | null;
+  signal: NodeJS.Signals | null;
+  stderr: string;
+  child?: ChildProcess;
+}
+
+interface SpawnLocalDaemonOptions {
+  daemonBinaryPath?: string | null;
+  allowDevTarget?: boolean;
+  parentPid?: number;
+  idleTimeoutMs?: number;
+  authTimeoutMs?: number;
+  startupTimeoutMs?: number;
+  socketPath?: string | null;
+  token?: string | null;
+  env?: NodeJS.ProcessEnv;
+  onExit?: ((info: DaemonExitInfo) => void) | null;
+}
+
+interface LocalDaemonHandle {
+  endpoint: string | null;
+  token: string;
+  pid: number | null;
+  version: string | null;
+  transport: string | null;
+  authMethod: string;
+  binPath: string;
+  child: ChildProcess;
+  dead: boolean;
+  stop: () => Promise<void>;
+}
+
+interface StdioFallbackClientLike {
+  handshake?: DaemonHandshake | null;
+  [key: string]: unknown;
+}
+
+interface ConnectWithFallbackOptions extends ClankerdClientOptions {
+  requireDaemon?: boolean;
+  isolated?: boolean;
+  createStdioFallback?: ((error: unknown) => Promise<StdioFallbackClientLike | null> | StdioFallbackClientLike | null) | null;
+}
+
+interface ConnectWithFallbackResult {
+  transport: 'daemon' | 'stdio' | null;
+  client: ClankerdClient | StdioFallbackClientLike | null;
+  handshake: DaemonHandshake | null;
+  fallbackReason: string | null;
+}
+
+interface DaemonGatewayBridge {
+  start: (params?: Record<string, unknown>) => Promise<unknown>;
+  status: () => Promise<unknown>;
+  stop: () => Promise<unknown>;
+}
 
 const PROTOCOL_VERSION = 1;
 const AUTH_METHOD = 'clankerd/authenticate';
@@ -30,25 +261,41 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 3000;
 const DEFAULT_AUTH_TIMEOUT_MS = 5000;
 const DEFAULT_STARTUP_TIMEOUT_MS = 5000;
 const DEFAULT_IDLE_TIMEOUT_MS = 10 * 60 * 1000;
-const DEFAULT_PROVIDERS = Object.freeze(['claude', 'codex', 'copilot', 'gemini', 'grok']);
+const DEFAULT_PROVIDERS = Object.freeze(['claude', 'codex', 'copilot', 'gemini', 'grok'] as const);
 
-const sharedDaemonClients = new Map(); // endpoint -> ClankerdClient
-const daemonHandshakeCache = new Map(); // binPath -> { mtimeMs, handshake }
-const daemonHandshakeInFlight = new Map(); // binPath -> Promise<handshake>
-let hostDaemonHandle = null;
-let hostDaemonPromise = null;
+const sharedDaemonClients = new Map<string, ClankerdClient>(); // endpoint -> ClankerdClient
+const daemonHandshakeCache = new Map<string, DaemonHandshakeCacheEntry>(); // binPath -> { mtimeMs, handshake }
+const daemonHandshakeInFlight = new Map<string, Promise<DaemonHandshake>>(); // binPath -> Promise<handshake>
+let hostDaemonHandle: LocalDaemonHandle | null = null;
+let hostDaemonPromise: Promise<LocalDaemonHandle | null> | null = null;
 let hostDaemonExitHooked = false;
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function errorCode(error: unknown): string | undefined {
+  if (error && typeof error === 'object' && 'code' in error && typeof (error as { code?: unknown }).code === 'string') {
+    return (error as { code: string }).code;
+  }
+  return undefined;
+}
 
 /** Byte-safe incremental NDJSON framer (16 MiB cap, CRLF-safe, split-UTF-8-safe). */
 class NdjsonByteFramer {
-  constructor(maxBytes = MAX_FRAME_BYTES) {
+  maxBytes: number;
+  chunks: Buffer[];
+  bufferedBytes: number;
+  discarding: boolean;
+
+  constructor(maxBytes: number = MAX_FRAME_BYTES) {
     this.maxBytes = maxBytes;
     this.chunks = [];
     this.bufferedBytes = 0;
     this.discarding = false;
   }
 
-  push(buf, onLine, onError) {
+  push(buf: Buffer | string | Uint8Array, onLine: (line: string) => void, onError?: (err: Error) => void): void {
     const data = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
     let offset = 0;
     while (offset < data.length) {
@@ -103,7 +350,7 @@ class NdjsonByteFramer {
   }
 }
 
-function isWindowsPipe(endpoint) {
+function isWindowsPipe(endpoint: unknown): boolean {
   return typeof endpoint === 'string' && /^\\\\\.\\pipe\\/.test(endpoint);
 }
 
@@ -112,7 +359,11 @@ function defaultClankerdEndpoint({
   env = process.env,
   platform = process.platform,
   suffix = null,
-} = {}) {
+}: {
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  suffix?: string | null;
+} = {}): string {
   const explicit = env.CLANKER_DAEMON_SOCKET || env.CLANKERD_SOCKET || null;
   if (explicit && typeof explicit === 'string' && explicit.trim()) return explicit.trim();
 
@@ -128,7 +379,13 @@ function defaultClankerdEndpoint({
   return path.join(os.tmpdir(), `clankerd-${tag}.sock`);
 }
 
-function defaultSharedStatePath({ platform = process.platform, env = process.env } = {}) {
+function defaultSharedStatePath({
+  platform = process.platform,
+  env = process.env,
+}: {
+  platform?: NodeJS.Platform;
+  env?: NodeJS.ProcessEnv;
+} = {}): string {
   if (platform === 'win32') {
     const base = env.LOCALAPPDATA || path.join(env.USERPROFILE || os.homedir(), '.clanker');
     return env.LOCALAPPDATA
@@ -141,18 +398,18 @@ function defaultSharedStatePath({ platform = process.platform, env = process.env
   return path.join(env.HOME || os.homedir(), '.clanker', 'clankerd-shared.json');
 }
 
-function readSharedDaemonState(statePath = defaultSharedStatePath()) {
+function readSharedDaemonState(statePath: string = defaultSharedStatePath()): SharedDaemonState | null {
   if (!statePath) return null;
   try {
-    const raw = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    const raw = JSON.parse(fs.readFileSync(statePath, 'utf8')) as Record<string, unknown>;
     if (!raw || typeof raw !== 'object') return null;
     if (typeof raw.endpoint !== 'string' || !raw.endpoint || typeof raw.token !== 'string' || !raw.token) return null;
     return {
       endpoint: raw.endpoint,
       token: raw.token,
-      pid: Number.isInteger(raw.pid) ? raw.pid : null,
-      protocolVersion: Number.isInteger(raw.protocolVersion) ? raw.protocolVersion : PROTOCOL_VERSION,
-      startedAt: Number.isFinite(raw.startedAt) ? raw.startedAt : 0,
+      pid: Number.isInteger(raw.pid) ? (raw.pid as number) : null,
+      protocolVersion: Number.isInteger(raw.protocolVersion) ? (raw.protocolVersion as number) : PROTOCOL_VERSION,
+      startedAt: Number.isFinite(raw.startedAt) ? (raw.startedAt as number) : 0,
     };
   } catch {
     return null;
@@ -163,7 +420,7 @@ function readSharedDaemonState(statePath = defaultSharedStatePath()) {
  * Resolves daemon configuration from engine options and environment variables.
  * Keeps v0.4 stdio `clanker-core` as the default unless daemon transport is explicitly requested.
  */
-function resolveDaemonConfig(options = {}, env = process.env) {
+function resolveDaemonConfig(options: DaemonConfigOptions = {}, env: NodeJS.ProcessEnv = process.env): ResolvedDaemonConfig {
   const raw = options && typeof options === 'object' ? options : {};
   const clankerd = raw.clankerd && typeof raw.clankerd === 'object' ? raw.clankerd : null;
   const transportOpt = typeof raw.transport === 'string' ? raw.transport.toLowerCase() : null;
@@ -190,7 +447,7 @@ function resolveDaemonConfig(options = {}, env = process.env) {
     ?? null;
   const tokenFile = clankerd?.tokenFile || env.CLANKER_DAEMON_TOKEN_FILE || env.CLANKERD_TOKEN_FILE || null;
 
-  let resolvedToken = typeof token === 'string' ? token : null;
+  let resolvedToken: string | null = typeof token === 'string' ? token : null;
   if (resolvedToken === null && tokenFile) {
     try {
       resolvedToken = fs.readFileSync(tokenFile, 'utf8').trim();
@@ -213,16 +470,16 @@ function resolveDaemonConfig(options = {}, env = process.env) {
     endpoint,
     token: resolvedToken,
     requireDaemon,
-    connectTimeoutMs: Number.isFinite(clankerd?.connectTimeoutMs) ? clankerd.connectTimeoutMs : DEFAULT_CONNECT_TIMEOUT_MS,
-    authTimeoutMs: Number.isFinite(clankerd?.authTimeoutMs) ? clankerd.authTimeoutMs : DEFAULT_AUTH_TIMEOUT_MS,
+    connectTimeoutMs: Number.isFinite(clankerd?.connectTimeoutMs) ? (clankerd!.connectTimeoutMs as number) : DEFAULT_CONNECT_TIMEOUT_MS,
+    authTimeoutMs: Number.isFinite(clankerd?.authTimeoutMs) ? (clankerd!.authTimeoutMs as number) : DEFAULT_AUTH_TIMEOUT_MS,
     ownsDaemon: Boolean(clankerd?.ownsDaemon),
     handshake: clankerd?.handshake || null,
     killPidTree: clankerd?.killPidTree || null,
   };
 }
 
-function makeClientError(message, code, cause = null) {
-  const err = new Error(message);
+function makeClientError(message: string, code: string, cause: unknown = null): ClankerdClientError {
+  const err = new Error(message) as ClankerdClientError;
   err.code = code;
   if (cause) err.cause = cause;
   return err;
@@ -234,7 +491,43 @@ function makeClientError(message, code, cause = null) {
  * `RustStreamEngine` can swap transports seamlessly without altering provider or UI behavior.
  */
 class ClankerdClient extends EventEmitter {
-  constructor(options = {}) {
+  endpoint: string | null;
+  token: string;
+  handshake: DaemonHandshake;
+  welcome: DaemonWelcome | null;
+  providers: Set<string>;
+  connectTimeoutMs: number;
+  authTimeoutMs: number;
+  maxFrameBytes: number;
+  ownsDaemon: boolean;
+  sharedKey: string | null;
+  killPidTree: ((pid: number) => void) | null;
+  connectImpl: ((endpoint: string) => Socket) | null;
+  authFrameBuilder: ((input: AuthFrameBuilderInput) => Record<string, unknown>) | null;
+
+  transport: 'daemon';
+  socket: Socket | null;
+  state: ClientState;
+  dead: boolean;
+  intentionalShutdown: boolean;
+  daemonPid: number | null;
+
+  engines: Map<string, ClankerdClientEngineLike>;
+  pendingCmds: Map<string, PendingCommand>;
+  trackedChildPids: Map<string, Set<number>>;
+  outboundQueue: OutboundQueueItem[];
+  cmdSeq: number;
+  framer: NdjsonByteFramer;
+
+  _connectPromise: Promise<DaemonHandshake> | null;
+  _authId: string | null;
+  _authResolve: ((handshake: DaemonHandshake) => void) | null;
+  _authReject: ((err: Error) => void) | null;
+  _connectTimer: ReturnType<typeof setTimeout> | null;
+  _authTimer: ReturnType<typeof setTimeout> | null;
+  _onProcessExit: () => void;
+
+  constructor(options: ClankerdClientOptions = {}) {
     super();
     const {
       endpoint,
@@ -282,6 +575,7 @@ class ClankerdClient extends EventEmitter {
         acpClient: true,
       },
     };
+    this.welcome = null;
     this.providers = new Set(this.handshake.providers || DEFAULT_PROVIDERS);
     this.connectTimeoutMs = Number.isFinite(connectTimeoutMs) ? connectTimeoutMs : DEFAULT_CONNECT_TIMEOUT_MS;
     this.authTimeoutMs = Number.isFinite(authTimeoutMs) ? authTimeoutMs : DEFAULT_AUTH_TIMEOUT_MS;
@@ -317,29 +611,30 @@ class ClankerdClient extends EventEmitter {
     };
   }
 
-  get pid() {
+  get pid(): number | null {
     return this.daemonPid;
   }
 
-  get isReady() {
-    return this.state === 'ready' && Boolean(this.socket) && !this.socket.destroyed && !this.dead;
+  get isReady(): boolean {
+    return this.state === 'ready' && Boolean(this.socket) && !this.socket!.destroyed && !this.dead;
   }
 
-  connect() {
+  connect(): Promise<DaemonHandshake> {
     if (this.isReady) return Promise.resolve(this.handshake);
     if (this._connectPromise) return this._connectPromise;
     if (!this.endpoint) {
       return Promise.reject(makeClientError('clankerd endpoint is required', 'DAEMON_NO_ENDPOINT'));
     }
 
+    const endpoint = this.endpoint;
     this.intentionalShutdown = false;
     this.dead = false;
     this.state = 'connecting';
     this.framer = new NdjsonByteFramer(this.maxFrameBytes);
 
-    this._connectPromise = new Promise((resolve, reject) => {
+    this._connectPromise = new Promise<DaemonHandshake>((resolve, reject) => {
       let settled = false;
-      const finishOk = (handshake) => {
+      const finishOk = (handshake: DaemonHandshake): void => {
         if (settled) return;
         settled = true;
         this._clearHandshakeTimers();
@@ -351,7 +646,7 @@ class ClankerdClient extends EventEmitter {
         this.emit('ready', handshake);
         resolve(handshake);
       };
-      const finishErr = (err) => {
+      const finishErr = (err: Error): void => {
         if (settled) return;
         settled = true;
         this._clearHandshakeTimers();
@@ -376,13 +671,13 @@ class ClankerdClient extends EventEmitter {
       this._authResolve = finishOk;
       this._authReject = finishErr;
 
-      let socket;
+      let socket: Socket;
       try {
         socket = this.connectImpl
-          ? this.connectImpl(this.endpoint)
-          : net.createConnection({ path: this.endpoint });
+          ? this.connectImpl(endpoint)
+          : net.createConnection({ path: endpoint });
       } catch (error) {
-        finishErr(makeClientError(`Failed to open clankerd IPC socket (${this.endpoint}): ${error.message}`, error.code || 'DAEMON_CONNECT_ERROR', error));
+        finishErr(makeClientError(`Failed to open clankerd IPC socket (${endpoint}): ${errorMessage(error)}`, errorCode(error) || 'DAEMON_CONNECT_ERROR', error));
         return;
       }
 
@@ -390,7 +685,7 @@ class ClankerdClient extends EventEmitter {
       process.once('exit', this._onProcessExit);
 
       this._connectTimer = setTimeout(() => {
-        finishErr(makeClientError(`Timed out connecting to clankerd at ${this.endpoint}`, 'DAEMON_CONNECT_TIMEOUT'));
+        finishErr(makeClientError(`Timed out connecting to clankerd at ${endpoint}`, 'DAEMON_CONNECT_TIMEOUT'));
       }, this.connectTimeoutMs);
       this._connectTimer.unref?.();
 
@@ -416,18 +711,18 @@ class ClankerdClient extends EventEmitter {
             };
 
         this._authTimer = setTimeout(() => {
-          finishErr(makeClientError(`Timed out awaiting clankerd auth handshake at ${this.endpoint}`, 'DAEMON_AUTH_TIMEOUT'));
+          finishErr(makeClientError(`Timed out awaiting clankerd auth handshake at ${endpoint}`, 'DAEMON_AUTH_TIMEOUT'));
         }, this.authTimeoutMs);
         this._authTimer.unref?.();
 
         try {
           socket.write(`${JSON.stringify(authFrame)}\n`);
         } catch (error) {
-          finishErr(makeClientError(`Failed to write clankerd auth frame: ${error.message}`, 'DAEMON_AUTH_WRITE_ERROR', error));
+          finishErr(makeClientError(`Failed to write clankerd auth frame: ${errorMessage(error)}`, 'DAEMON_AUTH_WRITE_ERROR', error));
         }
       });
 
-      socket.on('data', (chunk) => {
+      socket.on('data', (chunk: Buffer | string) => {
         if (this.socket !== socket) return;
         this.framer.push(
           chunk,
@@ -441,10 +736,10 @@ class ClankerdClient extends EventEmitter {
         );
       });
 
-      socket.on('error', (error) => {
+      socket.on('error', (error: NodeJS.ErrnoException) => {
         if (this.socket !== socket) return;
         if (!settled) {
-          finishErr(makeClientError(`clankerd IPC error (${this.endpoint}): ${error.message}`, error.code || 'DAEMON_IPC_ERROR', error));
+          finishErr(makeClientError(`clankerd IPC error (${endpoint}): ${error.message}`, error.code || 'DAEMON_IPC_ERROR', error));
           return;
         }
         if (!this.intentionalShutdown) {
@@ -456,7 +751,7 @@ class ClankerdClient extends EventEmitter {
         if (this.socket !== socket) return;
         this.socket = null;
         if (!settled) {
-          finishErr(makeClientError(`clankerd closed connection before completing handshake (${this.endpoint})`, 'DAEMON_CLOSED_EARLY'));
+          finishErr(makeClientError(`clankerd closed connection before completing handshake (${endpoint})`, 'DAEMON_CLOSED_EARLY'));
           return;
         }
         if (!this.intentionalShutdown) {
@@ -472,16 +767,16 @@ class ClankerdClient extends EventEmitter {
     return this._connectPromise;
   }
 
-  ensureStarted() {
+  ensureStarted(): Promise<DaemonHandshake> | null {
     if (this.isReady || this._connectPromise) return this._connectPromise;
     return this.connect();
   }
 
-  registerEngine(chatId, engine) {
+  registerEngine(chatId: string, engine: ClankerdClientEngineLike): void {
     this.engines.set(chatId, engine);
   }
 
-  unregisterEngine(chatId, engine) {
+  unregisterEngine(chatId: string, engine: ClankerdClientEngineLike): void {
     if (this.engines.get(chatId) === engine) {
       this.engines.delete(chatId);
     }
@@ -491,7 +786,12 @@ class ClankerdClient extends EventEmitter {
     }
   }
 
-  sendCommand(chatId, turnId, command, { expectReply = false } = {}) {
+  sendCommand(
+    chatId: string | null,
+    turnId: string | null,
+    command: unknown,
+    { expectReply = false }: { expectReply?: boolean } = {},
+  ): Promise<unknown> | null {
     if (this.dead || this.state === 'closed') {
       return expectReply ? Promise.reject(makeClientError('clankerd client is closed', 'DAEMON_CLOSED')) : null;
     }
@@ -507,7 +807,7 @@ class ClankerdClient extends EventEmitter {
     };
     const payload = `${JSON.stringify(envelope)}\n`;
 
-    const enqueueOrWrite = (onWriteError) => {
+    const enqueueOrWrite = (onWriteError?: (err: unknown) => void): void => {
       if (this.isReady && this.socket?.writable) {
         try {
           this.socket.write(payload);
@@ -524,12 +824,12 @@ class ClankerdClient extends EventEmitter {
       }
     };
 
-    if (!expectReply) {
+    if (!expectReply || !id) {
       enqueueOrWrite();
       return null;
     }
 
-    return new Promise((resolve, reject) => {
+    return new Promise<unknown>((resolve, reject) => {
       this.pendingCmds.set(id, { resolve, reject, chatId });
       enqueueOrWrite((err) => {
         this.pendingCmds.delete(id);
@@ -538,15 +838,15 @@ class ClankerdClient extends EventEmitter {
     });
   }
 
-  sendRpc(method, params = {}) {
+  sendRpc(method: string, params: Record<string, unknown> = {}): Promise<unknown> {
     if (this.dead || this.state === 'closed') {
       return Promise.reject(makeClientError('clankerd client is closed', 'DAEMON_CLOSED'));
     }
     const id = `rpc-${++this.cmdSeq}`;
     const payload = `${JSON.stringify({ v: PROTOCOL_VERSION, kind: 'req', id, method, params })}\n`;
-    return new Promise((resolve, reject) => {
+    return new Promise<unknown>((resolve, reject) => {
       this.pendingCmds.set(id, { resolve, reject, chatId: null });
-      const onErr = (err) => {
+      const onErr = (err: unknown): void => {
         this.pendingCmds.delete(id);
         reject(err);
       };
@@ -561,98 +861,98 @@ class ClankerdClient extends EventEmitter {
     });
   }
 
-  listSessions() {
+  listSessions(): Promise<unknown> {
     return this.sendRpc('clankerd/list_sessions', {});
   }
 
-  attachSession(chatId, { replay = true } = {}) {
+  attachSession(chatId: string, { replay = true }: { replay?: boolean } = {}): Promise<unknown> {
     return this.sendRpc('clankerd/attach_session', { chatId, replay: Boolean(replay) });
   }
 
-  detachSession(chatId) {
+  detachSession(chatId: string): Promise<unknown> {
     return this.sendRpc('clankerd/detach_session', { chatId });
   }
 
   /** Returns true when the connected `clankerd` advertised `services.<name> >= minVersion` in its welcome payload. */
-  supportsService(name, minVersion = 1) {
+  supportsService(name: string, minVersion: number = 1): boolean {
     if (!this.isReady || this.dead || this.state === 'closed') return false;
     const version = Number(this.welcome?.services?.[name] || 0);
     return Number.isFinite(version) && version >= minVersion;
   }
 
-  servicePing() {
+  servicePing(): Promise<unknown> {
     return this.sendRpc('clanker/ping', {});
   }
 
-  searchMessages(params) {
+  searchMessages(params?: Record<string, unknown>): Promise<unknown> {
     return this.sendRpc('clanker/search.messages', params || {});
   }
 
-  usageSummarize(params) {
+  usageSummarize(params?: Record<string, unknown>): Promise<unknown> {
     return this.sendRpc('clanker/usage.summarize', params || {});
   }
 
-  costBatch(params) {
+  costBatch(params?: Record<string, unknown>): Promise<unknown> {
     return this.sendRpc('clanker/cost.batch', params || {});
   }
 
-  chatsList(params) {
+  chatsList(params?: Record<string, unknown>): Promise<unknown> {
     return this.sendRpc('clanker/chats.list', params || {});
   }
 
-  chatsLoad(params) {
+  chatsLoad(params?: Record<string, unknown>): Promise<unknown> {
     return this.sendRpc('clanker/chats.load', params || {});
   }
 
-  chatsSave(params) {
+  chatsSave(params?: Record<string, unknown>): Promise<unknown> {
     return this.sendRpc('clanker/chats.save', params || {});
   }
 
-  chatsDelete(params) {
+  chatsDelete(params?: Record<string, unknown>): Promise<unknown> {
     return this.sendRpc('clanker/chats.delete', params || {});
   }
 
-  schedulerList(params) {
+  schedulerList(params?: Record<string, unknown>): Promise<unknown> {
     return this.sendRpc('clanker/scheduler.list', params || {});
   }
 
-  schedulerUpsert(params) {
+  schedulerUpsert(params?: Record<string, unknown>): Promise<unknown> {
     return this.sendRpc('clanker/scheduler.upsert', params || {});
   }
 
-  schedulerRemove(params) {
+  schedulerRemove(params?: Record<string, unknown>): Promise<unknown> {
     return this.sendRpc('clanker/scheduler.remove', params || {});
   }
 
-  schedulerEvaluate(params) {
+  schedulerEvaluate(params?: Record<string, unknown>): Promise<unknown> {
     return this.sendRpc('clanker/scheduler.evaluate', params || {});
   }
 
-  gatewayStart(params) {
+  gatewayStart(params?: Record<string, unknown>): Promise<unknown> {
     return this.sendRpc('clanker/gateway.start', params || {});
   }
 
-  gatewayStatus() {
+  gatewayStatus(): Promise<unknown> {
     return this.sendRpc('clanker/gateway.status', {});
   }
 
-  gatewayStop() {
+  gatewayStop(): Promise<unknown> {
     return this.sendRpc('clanker/gateway.stop', {});
   }
 
-  routineReduce(params) {
+  routineReduce(params?: Record<string, unknown>): Promise<unknown> {
     return this.sendRpc('clanker/routine.reduce', params || {});
   }
 
-  listProjects(params) {
+  listProjects(params?: Record<string, unknown>): Promise<unknown> {
     return this.sendRpc('clanker/projects.list', params || {});
   }
 
-  saveProjects(params) {
+  saveProjects(params?: Record<string, unknown>): Promise<unknown> {
     return this.sendRpc('clanker/projects.save', params || {});
   }
 
-  sendCapabilityResponse(id, ok, resultOrError) {
+  sendCapabilityResponse(id: string | undefined, ok: boolean, resultOrError: unknown): void {
     if (!this.isReady || !this.socket?.writable) return;
     const frame = ok
       ? { v: PROTOCOL_VERSION, kind: 'res', id, ok: true, result: resultOrError }
@@ -668,9 +968,9 @@ class ClankerdClient extends EventEmitter {
     } catch { /* socket gone */ }
   }
 
-  updateTrackedPids(chatId, pids) {
+  updateTrackedPids(chatId: string, pids: unknown): void {
     if (!chatId || !Array.isArray(pids)) return;
-    const valid = pids.filter((p) => Number.isInteger(p) && p > 1);
+    const valid = pids.filter((p): p is number => Number.isInteger(p) && p > 1);
     if (valid.length === 0) {
       this.trackedChildPids.delete(chatId);
     } else {
@@ -678,7 +978,7 @@ class ClankerdClient extends EventEmitter {
     }
   }
 
-  shutdownGraceful({ shutdownDaemon = this.ownsDaemon } = {}) {
+  shutdownGraceful({ shutdownDaemon = this.ownsDaemon }: { shutdownDaemon?: boolean } = {}): void {
     if (this.sharedKey && sharedDaemonClients.get(this.sharedKey) === this) {
       sharedDaemonClients.delete(this.sharedKey);
     }
@@ -711,7 +1011,7 @@ class ClankerdClient extends EventEmitter {
     this._rejectAllPending(makeClientError('clankerd client shut down', 'DAEMON_SHUTDOWN'));
   }
 
-  shutdownNow({ shutdownDaemon = false } = {}) {
+  shutdownNow({ shutdownDaemon = false }: { shutdownDaemon?: boolean } = {}): void {
     if (this.sharedKey && sharedDaemonClients.get(this.sharedKey) === this) {
       sharedDaemonClients.delete(this.sharedKey);
     }
@@ -737,7 +1037,7 @@ class ClankerdClient extends EventEmitter {
     this._rejectAllPending(makeClientError('clankerd client closed', 'DAEMON_SHUTDOWN'));
   }
 
-  _clearHandshakeTimers() {
+  _clearHandshakeTimers(): void {
     if (this._connectTimer) {
       clearTimeout(this._connectTimer);
       this._connectTimer = null;
@@ -748,7 +1048,7 @@ class ClankerdClient extends EventEmitter {
     }
   }
 
-  _flushOutboundQueue() {
+  _flushOutboundQueue(): void {
     if (!this.isReady || !this.socket?.writable || this.outboundQueue.length === 0) return;
     const queued = this.outboundQueue.splice(0, this.outboundQueue.length);
     for (const item of queued) {
@@ -756,7 +1056,7 @@ class ClankerdClient extends EventEmitter {
         this.socket.write(item.payload);
       } catch (err) {
         if (item.id && this.pendingCmds.has(item.id)) {
-          const pending = this.pendingCmds.get(item.id);
+          const pending = this.pendingCmds.get(item.id)!;
           this.pendingCmds.delete(item.id);
           pending.reject(err);
         }
@@ -764,10 +1064,10 @@ class ClankerdClient extends EventEmitter {
     }
   }
 
-  _handleLine(line) {
-    let frame;
+  _handleLine(line: string): void {
+    let frame: IncomingFrame;
     try {
-      frame = JSON.parse(line);
+      frame = JSON.parse(line) as IncomingFrame;
     } catch {
       if (this.state === 'authenticating' && this._authReject) {
         this._authReject(makeClientError('clankerd returned malformed JSON during auth handshake', 'DAEMON_BAD_HANDSHAKE'));
@@ -784,26 +1084,27 @@ class ClankerdClient extends EventEmitter {
     }
 
     if (frame.kind === 'event') {
-      const engine = this.engines.get(frame.chatId);
+      const engine = frame.chatId ? this.engines.get(frame.chatId) : undefined;
       if (engine) engine._onCoreEvent(frame.event, frame.turnId);
       return;
     }
 
     if (frame.kind === 'res') {
-      const pending = this.pendingCmds.get(frame.id);
-      if (pending) {
+      const pending = frame.id ? this.pendingCmds.get(frame.id) : undefined;
+      if (pending && frame.id) {
         this.pendingCmds.delete(frame.id);
         if (frame.ok) {
           if (pending.chatId && frame.result && Array.isArray(frame.result.pids)) {
             this.updateTrackedPids(pending.chatId, frame.result.pids);
             const engine = this.engines.get(pending.chatId);
-            engine?._updateCoreState(frame.result.pids, frame.result.idleWarm);
+            engine?._updateCoreState(frame.result.pids as number[], frame.result.idleWarm);
           }
           pending.resolve(frame.result);
         } else {
+          const errObj = typeof frame.error === 'object' && frame.error ? frame.error : undefined;
           pending.reject(makeClientError(
-            frame.error?.message || 'clankerd command failed',
-            frame.error?.code || 'DAEMON_COMMAND_ERROR',
+            errObj?.message || 'clankerd command failed',
+            errObj?.code || 'DAEMON_COMMAND_ERROR',
           ));
         }
       }
@@ -815,15 +1116,16 @@ class ClankerdClient extends EventEmitter {
     }
   }
 
-  _handleAuthResponse(frame) {
+  _handleAuthResponse(frame: IncomingFrame): void {
     const rejectAuth = this._authReject;
     const resolveAuth = this._authResolve;
     if (!rejectAuth || !resolveAuth) return;
 
     // Accept both standard v1 ResponseFrame (`kind: 'res', ok: true/false`) and simple `{ ok, ... }` replies.
     if (frame.ok === false || frame.kind === 'auth_error' || frame.error) {
-      const code = frame.error?.code || 'UNAUTHORIZED';
-      const msg = frame.error?.message || (typeof frame.error === 'string' ? frame.error : 'clankerd authentication rejected');
+      const errObj = typeof frame.error === 'object' && frame.error ? frame.error : undefined;
+      const code = errObj?.code || 'UNAUTHORIZED';
+      const msg = errObj?.message || (typeof frame.error === 'string' ? frame.error : 'clankerd authentication rejected');
       rejectAuth(makeClientError(msg, code));
       return;
     }
@@ -838,9 +1140,9 @@ class ClankerdClient extends EventEmitter {
       return;
     }
 
-    const result = (frame.result && typeof frame.result === 'object') ? frame.result : frame;
+    const result: DaemonWelcome = (frame.result && typeof frame.result === 'object') ? frame.result : frame;
     this.welcome = result;
-    const hs = (result.core && typeof result.core === 'object')
+    const hs: Partial<DaemonHandshake> & Record<string, unknown> = (result.core && typeof result.core === 'object')
       ? result.core
       : ((result.handshake && typeof result.handshake === 'object') ? result.handshake : result);
 
@@ -853,10 +1155,10 @@ class ClankerdClient extends EventEmitter {
       return;
     }
 
-    if (Number.isInteger(result.pid) && result.pid > 1) {
-      this.daemonPid = result.pid;
-    } else if (Number.isInteger(hs.pid) && hs.pid > 1) {
-      this.daemonPid = hs.pid;
+    if (Number.isInteger(result.pid) && (result.pid as number) > 1) {
+      this.daemonPid = result.pid as number;
+    } else if (Number.isInteger(hs.pid) && (hs.pid as number) > 1) {
+      this.daemonPid = hs.pid as number;
     }
 
     const daemonName = typeof result.daemon === 'string' ? result.daemon : (typeof result.name === 'string' ? result.name : null);
@@ -872,7 +1174,7 @@ class ClankerdClient extends EventEmitter {
     } else {
       this.handshake = {
         ...this.handshake,
-        ...(daemonName || typeof hs.name === 'string' ? { name: daemonName || hs.name } : {}),
+        ...(daemonName || typeof hs.name === 'string' ? { name: daemonName || (hs.name as string) } : {}),
         ...(typeof hs.version === 'string' ? { version: hs.version } : {}),
         ...(hs.capabilities && typeof hs.capabilities === 'object'
           ? { capabilities: { ...this.handshake.capabilities, ...hs.capabilities } }
@@ -884,7 +1186,7 @@ class ClankerdClient extends EventEmitter {
     resolveAuth(this.handshake);
   }
 
-  async _handleCapabilityRequest(frame) {
+  async _handleCapabilityRequest(frame: IncomingFrame): Promise<void> {
     const { id, chatId, method, params } = frame;
     const acpCapsEnabled = this.handshake?.capabilities?.acpClient !== false;
     const isAcpCap = acpCapsEnabled && AcpHostCapabilities.isCapabilityMethod(method);
@@ -907,8 +1209,8 @@ class ClankerdClient extends EventEmitter {
 
     try {
       const result = typeof engine._handleHostCapability === 'function'
-        ? await engine._handleHostCapability(method, params || {})
-        : (method === 'agy_trajectory_read'
+        ? await engine._handleHostCapability(method as string, params || {})
+        : (method === 'agy_trajectory_read' && typeof engine._handleAgyTrajectoryRead === 'function'
             ? await engine._handleAgyTrajectoryRead(params || {})
             : (() => { throw rpcError(ERR_METHOD_NOT_FOUND, `${method} is not implemented`); })());
       this.sendCapabilityResponse(id, true, result);
@@ -917,7 +1219,7 @@ class ClankerdClient extends EventEmitter {
     }
   }
 
-  _emitDiagnostic(chatId, text) {
+  _emitDiagnostic(chatId: string | null, text: string): void {
     const diag = { agent: 'clankerd', text, timestamp: new Date().toISOString() };
     if (chatId) {
       this.engines.get(chatId)?.emit('diagnostic', diag);
@@ -928,14 +1230,14 @@ class ClankerdClient extends EventEmitter {
     }
   }
 
-  _rejectAllPending(error) {
+  _rejectAllPending(error: Error): void {
     for (const pending of this.pendingCmds.values()) {
       pending.reject(error);
     }
     this.pendingCmds.clear();
   }
 
-  _handleUnexpectedDisconnect(detail) {
+  _handleUnexpectedDisconnect(detail: string): void {
     if (this.dead) return;
     this.dead = true;
     this.state = 'closed';
@@ -963,7 +1265,10 @@ class ClankerdClient extends EventEmitter {
   }
 }
 
-function getSharedDaemonClient(options = {}, { isolated = false } = {}) {
+function getSharedDaemonClient(
+  options: ClankerdClientOptions = {},
+  { isolated = false }: { isolated?: boolean } = {},
+): ClankerdClient {
   const endpoint = options.endpoint || options.socketPath;
   if (!endpoint) {
     throw makeClientError('clankerd endpoint is required', 'DAEMON_NO_ENDPOINT');
@@ -979,7 +1284,7 @@ function getSharedDaemonClient(options = {}, { isolated = false } = {}) {
   return client;
 }
 
-function shutdownSharedDaemons({ shutdownDaemon = false } = {}) {
+function shutdownSharedDaemons({ shutdownDaemon = false }: { shutdownDaemon?: boolean } = {}): void {
   for (const client of [...sharedDaemonClients.values()]) {
     client.shutdownNow({ shutdownDaemon });
   }
@@ -1003,7 +1308,7 @@ async function connectWithFallback({
   connectImpl = null,
   authFrameBuilder = null,
   createStdioFallback = null,
-} = {}) {
+}: ConnectWithFallbackOptions = {}): Promise<ConnectWithFallbackResult> {
   if (endpoint) {
     const client = getSharedDaemonClient({
       endpoint,
@@ -1033,7 +1338,7 @@ async function connectWithFallback({
             transport: 'stdio',
             client: stdioClient,
             handshake: stdioClient.handshake || null,
-            fallbackReason: error.message || String(error),
+            fallbackReason: errorMessage(error),
           };
         }
       }
@@ -1041,7 +1346,7 @@ async function connectWithFallback({
         transport: null,
         client: null,
         handshake: null,
-        fallbackReason: error.message || String(error),
+        fallbackReason: errorMessage(error),
       };
     }
   }
@@ -1069,7 +1374,7 @@ async function connectWithFallback({
 }
 
 /** Resolves whether the local `clankerd` daemon is enabled via env override or setting. */
-function isClankerdEnabled(getSetting = () => true, env = process.env) {
+function isClankerdEnabled(getSetting: () => unknown = () => true, env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = env.CLANKER_USE_DAEMON ?? env.CLANKERD_ENABLED;
   if (raw !== undefined && raw !== '') {
     const norm = String(raw).trim().toLowerCase();
@@ -1084,7 +1389,7 @@ function isClankerdEnabled(getSetting = () => true, env = process.env) {
 }
 
 /** Resolves `.cmd`/`.bat` shims on Windows so Node never raises `EINVAL` without a shell. */
-function resolveDaemonSpawn(binPath, args = []) {
+function resolveDaemonSpawn(binPath: string, args: string[] = []): { command: string; args: string[]; shell: boolean } {
   const isCmd = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(binPath);
   if (!isCmd) return { command: binPath, args, shell: false };
   const shim = resolveShim(binPath);
@@ -1096,7 +1401,15 @@ function resolveDaemonSpawn(binPath, args = []) {
  * Resolves the `clankerd` binary path for the current platform/arch.
  * Returns `null` when no matching binary exists.
  */
-function resolveDaemonBinary({ daemonBinaryPath = null, allowDevTarget = false, env = process.env } = {}) {
+function resolveDaemonBinary({
+  daemonBinaryPath = null,
+  allowDevTarget = false,
+  env = process.env,
+}: {
+  daemonBinaryPath?: string | null;
+  allowDevTarget?: boolean;
+  env?: NodeJS.ProcessEnv;
+} = {}): string | null {
   const binName = process.platform === 'win32' ? 'clankerd.exe' : 'clankerd';
 
   const explicitOverride = (daemonBinaryPath && typeof daemonBinaryPath === 'string')
@@ -1111,7 +1424,7 @@ function resolveDaemonBinary({ daemonBinaryPath = null, allowDevTarget = false, 
     }
   }
 
-  const candidates = [];
+  const candidates: string[] = [];
   // Packaged VSIX binary location: ai-chat-panel/bin/<platform>-<arch>/clankerd[.exe]
   candidates.push(path.join(__dirname, '..', 'bin', `${process.platform}-${process.arch}`, binName));
 
@@ -1137,10 +1450,10 @@ function resolveDaemonBinary({ daemonBinaryPath = null, allowDevTarget = false, 
   return null;
 }
 
-function parseDaemonHandshake(binPath, raw) {
+function parseDaemonHandshake(binPath: string, raw: unknown): DaemonHandshake {
   const line = String(raw || '').split(/\r?\n/).find((l) => l.trim());
   if (!line) throw new Error(`clankerd --version returned empty output (${binPath})`);
-  const handshake = JSON.parse(line);
+  const handshake = JSON.parse(line) as DaemonHandshake;
   if (handshake.name !== 'clankerd') {
     throw new Error(`Unexpected clankerd binary name="${handshake.name}" (${binPath})`);
   }
@@ -1154,7 +1467,7 @@ function parseDaemonHandshake(binPath, raw) {
 }
 
 /** Verifies `clankerd --version` JSON handshake synchronously and caches by path + mtime. */
-function verifyDaemonHandshake(binPath) {
+function verifyDaemonHandshake(binPath: string): DaemonHandshake {
   const stat = fs.statSync(binPath);
   const cached = daemonHandshakeCache.get(binPath);
   if (cached && cached.mtimeMs === stat.mtimeMs) return cached.handshake;
@@ -1173,7 +1486,7 @@ function verifyDaemonHandshake(binPath) {
 }
 
 /** Non-blocking `clankerd --version` handshake verifier sharing `daemonHandshakeCache` with sync callers. */
-async function verifyDaemonHandshakeAsync(binPath) {
+async function verifyDaemonHandshakeAsync(binPath: string): Promise<DaemonHandshake> {
   const stat = await fs.promises.stat(binPath);
   const cached = daemonHandshakeCache.get(binPath);
   if (cached && cached.mtimeMs === stat.mtimeMs) return cached.handshake;
@@ -1182,7 +1495,7 @@ async function verifyDaemonHandshakeAsync(binPath) {
   if (existing) return existing;
 
   const spec = resolveDaemonSpawn(binPath, ['--version']);
-  const pending = new Promise((resolve, reject) => {
+  const pending = new Promise<DaemonHandshake>((resolve, reject) => {
     execFile(spec.command, spec.args, {
       encoding: 'utf8',
       timeout: 4000,
@@ -1221,7 +1534,7 @@ async function spawnLocalDaemon({
   token = null,
   env = process.env,
   onExit = null,
-} = {}) {
+}: SpawnLocalDaemonOptions = {}): Promise<LocalDaemonHandle | null> {
   const binPath = resolveDaemonBinary({ daemonBinaryPath, allowDevTarget, env });
   if (!binPath) return null;
 
@@ -1231,19 +1544,19 @@ async function spawnLocalDaemon({
     ? token.trim()
     : crypto.randomBytes(32).toString('hex');
 
-  const args = [];
+  const args: string[] = [];
   if (socketPath) args.push('--socket', socketPath);
   if (Number.isInteger(parentPid) && parentPid > 1) args.push('--parent-pid', String(parentPid));
   if (Number.isInteger(idleTimeoutMs) && idleTimeoutMs >= 0) args.push('--idle-timeout-ms', String(idleTimeoutMs));
   if (Number.isInteger(authTimeoutMs) && authTimeoutMs > 0) args.push('--auth-timeout-ms', String(authTimeoutMs));
 
   const spec = resolveDaemonSpawn(binPath, args);
-  const childEnv = { ...env, CLANKERD_TOKEN: resolvedToken };
+  const childEnv: NodeJS.ProcessEnv = { ...env, CLANKERD_TOKEN: resolvedToken };
 
-  return new Promise((resolve, reject) => {
+  return new Promise<LocalDaemonHandle>((resolve, reject) => {
     let settled = false;
     let stderrTail = '';
-    let child;
+    let child: ChildProcess;
     try {
       child = spawn(spec.command, spec.args, {
         env: childEnv,
@@ -1252,12 +1565,12 @@ async function spawnLocalDaemon({
         shell: spec.shell,
       });
     } catch (error) {
-      reject(makeClientError(`Failed to spawn clankerd (${binPath}): ${error.message}`, 'DAEMON_SPAWN_ERROR', error));
+      reject(makeClientError(`Failed to spawn clankerd (${binPath}): ${errorMessage(error)}`, 'DAEMON_SPAWN_ERROR', error));
       return;
     }
 
     const framer = new NdjsonByteFramer(MAX_FRAME_BYTES);
-    const handle = {
+    const handle: LocalDaemonHandle = {
       endpoint: null,
       token: resolvedToken,
       pid: child.pid || null,
@@ -1267,14 +1580,14 @@ async function spawnLocalDaemon({
       binPath,
       child,
       dead: false,
-      stop() {
+      stop(): Promise<void> {
         if (handle.dead || child.exitCode !== null || child.signalCode !== null) {
           handle.dead = true;
           return Promise.resolve();
         }
-        return new Promise((done) => {
+        return new Promise<void>((done) => {
           let finished = false;
-          const finish = () => {
+          const finish = (): void => {
             if (finished) return;
             finished = true;
             clearTimeout(hardTimer);
@@ -1294,7 +1607,7 @@ async function spawnLocalDaemon({
       },
     };
 
-    const fail = (err) => {
+    const fail = (err: Error): void => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
@@ -1310,17 +1623,17 @@ async function spawnLocalDaemon({
     }, startupTimeoutMs);
     timer.unref?.();
 
-    child.stderr?.on('data', (chunk) => {
+    child.stderr?.on('data', (chunk: Buffer) => {
       stderrTail = (stderrTail + chunk.toString('utf8')).slice(-2000);
     });
 
-    child.stdout?.on('data', (chunk) => {
+    child.stdout?.on('data', (chunk: Buffer) => {
       if (settled) return;
       framer.push(chunk, (line) => {
         if (settled) return;
-        let info;
+        let info: Record<string, unknown>;
         try {
-          info = JSON.parse(line);
+          info = JSON.parse(line) as Record<string, unknown>;
         } catch {
           fail(makeClientError(`clankerd printed non-JSON startup line: ${line.slice(0, 160)}`, 'DAEMON_BAD_STARTUP'));
           return;
@@ -1332,7 +1645,7 @@ async function spawnLocalDaemon({
         settled = true;
         clearTimeout(timer);
         handle.endpoint = info.endpoint;
-        handle.pid = Number.isInteger(info.pid) ? info.pid : (child.pid || null);
+        handle.pid = Number.isInteger(info.pid) ? (info.pid as number) : (child.pid || null);
         handle.version = typeof info.version === 'string' ? info.version : null;
         handle.transport = typeof info.transport === 'string' ? info.transport : null;
         handle.authMethod = typeof info.authMethod === 'string' ? info.authMethod : AUTH_METHOD;
@@ -1342,7 +1655,7 @@ async function spawnLocalDaemon({
       });
     });
 
-    child.once('error', (error) => {
+    child.once('error', (error: Error) => {
       fail(makeClientError(`clankerd process error: ${error.message}`, 'DAEMON_SPAWN_ERROR', error));
     });
 
@@ -1359,7 +1672,7 @@ async function spawnLocalDaemon({
 }
 
 /** Returns the active host-managed `clankerd` handle synchronously if ready, else `null`. */
-function getLocalDaemon() {
+function getLocalDaemon(): LocalDaemonHandle | null {
   if (!hostDaemonHandle || hostDaemonHandle.dead || !hostDaemonHandle.endpoint) return null;
   return hostDaemonHandle;
 }
@@ -1367,10 +1680,8 @@ function getLocalDaemon() {
 /**
  * Returns an already-connected, ready `ClankerdClient` that advertises the requested
  * `clanker/*` service (e.g. `'search'`, `'usage'`, `'cost'`), or `null` if none is active.
- * @param {string | null} [serviceName]
- * @param {number} [minVersion]
  */
-function getActiveServiceClient(serviceName = null, minVersion = 1) {
+function getActiveServiceClient(serviceName: string | null = null, minVersion: number = 1): ClankerdClient | null {
   for (const client of sharedDaemonClients.values()) {
     if (!client || client.dead || !client.isReady) continue;
     if (!serviceName || client.supportsService(serviceName, minVersion)) return client;
@@ -1379,7 +1690,7 @@ function getActiveServiceClient(serviceName = null, minVersion = 1) {
 }
 
 /** Ensures a single shared local `clankerd` daemon is running for this extension host. */
-function ensureLocalDaemon(options = {}) {
+function ensureLocalDaemon(options: SpawnLocalDaemonOptions = {}): Promise<LocalDaemonHandle | null> {
   const existing = getLocalDaemon();
   if (existing) return Promise.resolve(existing);
   if (hostDaemonPromise) return hostDaemonPromise;
@@ -1422,18 +1733,18 @@ function ensureLocalDaemon(options = {}) {
  * CORE-01 Tier 3: Returns a lightweight controller for `clankerd`'s embedded Tokio HTTP
  * remote gateway when the daemon advertises the `gateway` service (or `null` if unavailable).
  */
-function getDaemonGatewayBridge(daemonClient = null) {
+function getDaemonGatewayBridge(daemonClient: ClankerdClient | null = null): DaemonGatewayBridge | null {
   const svc = daemonClient || getActiveServiceClient('gateway', 1);
   if (!svc || typeof svc.gatewayStart !== 'function') return null;
   return {
-    start: (params) => svc.gatewayStart(params),
+    start: (params?: Record<string, unknown>) => svc.gatewayStart(params),
     status: () => svc.gatewayStatus(),
     stop: () => svc.gatewayStop(),
   };
 }
 
 /** Stops the host-managed local `clankerd` daemon and disconnects shared clients. */
-async function stopLocalDaemon() {
+async function stopLocalDaemon(): Promise<void> {
   const pending = hostDaemonPromise;
   if (pending) {
     await pending.catch(() => {});

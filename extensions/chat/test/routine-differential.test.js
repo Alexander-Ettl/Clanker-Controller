@@ -13,7 +13,7 @@ const path = require('node:path');
 const fs = require('node:fs');
 const { spawnSync } = require('node:child_process');
 
-const { createRunState, reduceRoutine } = require('../lib/routine-reducer.js');
+const { createRunState, reduceRoutine } = require('../lib/routine-reducer.ts');
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
 const MANIFEST_PATH = path.join(REPO_ROOT, 'core', 'Cargo.toml');

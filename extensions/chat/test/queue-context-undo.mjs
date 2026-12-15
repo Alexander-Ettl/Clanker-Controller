@@ -8,7 +8,7 @@ import { chromium } from 'playwright';
 
 const require = createRequire(import.meta.url);
 require('./model-fixture').seedModels();
-const { SchedulerQueue } = require('../lib/scheduler-queue');
+const { SchedulerQueue } = require('../lib/scheduler-queue.ts');
 
 // 1. Unit-verify SchedulerQueue.restore brings a cancelled scheduled prompt back at its exact index.
 {

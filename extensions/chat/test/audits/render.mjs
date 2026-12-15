@@ -22,7 +22,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const { accentCss, displayList } = createRequire(import.meta.url)('../../lib/providers');
-const { DEFAULTS: ROUTING_DEFAULTS } = createRequire(import.meta.url)('../../lib/routing');
+const { DEFAULTS: ROUTING_DEFAULTS } = createRequire(import.meta.url)('../../lib/routing.ts');
 
 const { resolveMediaScriptPath } = createRequire(import.meta.url)('../../lib/webview-assets.js');
 const media = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'media');

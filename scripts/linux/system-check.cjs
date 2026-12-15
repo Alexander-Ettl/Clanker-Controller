@@ -12,7 +12,7 @@ const { notifyReply } = require(root + '/lib/notify.js');
 const { copyImageToClipboard } = require(root + '/lib/clipboard-image.js');
 const { keepAwake } = require(root + '/lib/keep-awake.js');
 const { MediaPause } = require(path.join(root, '..', '..', 'packages', 'voice-router', 'lib', 'media-pause.cjs'));
-const { killTree } = require(root + '/lib/stream-engine.js');
+const { killTree } = require(root + '/lib/stream-engine.ts');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sh = (c) => { try { return execFileSync('sh', ['-c', c], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch (e) { return 'ERR ' + (e.stdout || '') + (e.stderr || ''); } };
 const ok = (name, cond, extra = '') => console.log(cond ? 'PASS' : 'FAIL', name, extra);

@@ -1,6 +1,6 @@
 'use strict';
 const test=require('node:test');const assert=require('node:assert/strict');
-const {Router,config,redact,continuity,GROQ_MODEL}=require('../lib/routing');const {FOCUS}=require('../lib/model-benchmarks');
+const {Router,config,redact,continuity,GROQ_MODEL}=require('../lib/routing.ts');const {FOCUS}=require('../lib/model-benchmarks.ts');
 const fast={id:'fast',agent:'codex',effort:'low',context:10000,vision:true,complexity:.25};
 const deep={id:'deep',agent:'codex',effort:'high',context:20000,vision:true,complexity:.85};
 const other={id:'other',agent:'claude',context:40000,vision:false,complexity:.5};

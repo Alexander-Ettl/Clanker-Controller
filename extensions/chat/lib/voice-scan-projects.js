@@ -7,7 +7,7 @@
 
 const fs = require('node:fs');
 const { scanProject } = require('./voice-scan');
-const dictionary = require('./voice-dictionary');
+const dictionary = require('./voice-dictionary.ts');
 
 const plural = (count, one, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 

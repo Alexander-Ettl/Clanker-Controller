@@ -216,7 +216,7 @@ class ProjectRegistry {
    */
   async listViaDaemon({ daemonClient = null } = {}) {
     const svc = daemonClient || (() => {
-      try { return require('./clankerd-client.js').getActiveServiceClient('projects', 1); } catch { return null; }
+      try { return require('./clankerd-client.ts').getActiveServiceClient('projects', 1); } catch { return null; }
     })();
     if (svc && typeof svc.listProjects === 'function' && !this._hasRecoveryOnlyProjects()) {
       try {
@@ -243,7 +243,7 @@ class ProjectRegistry {
   async saveViaDaemon(items, { daemonClient = null } = {}) {
     const payload = Array.isArray(items) ? items : [];
     const svc = daemonClient || (() => {
-      try { return require('./clankerd-client.js').getActiveServiceClient('projects', 1); } catch { return null; }
+      try { return require('./clankerd-client.ts').getActiveServiceClient('projects', 1); } catch { return null; }
     })();
     if (svc && typeof svc.saveProjects === 'function') {
       try {

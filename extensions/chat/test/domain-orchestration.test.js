@@ -224,7 +224,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { InvestigationManager, FIX_DEFAULTS, removeTree } = require('../lib/investigation-manager');
+const { InvestigationManager, FIX_DEFAULTS, removeTree } = require('../lib/investigation-manager.ts');
 const { investigate } = require('../lib/investigation-runner');
 const { pickFixer } = require('../lib/investigation-commands');
 
@@ -412,7 +412,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
-const { InvestigationManager, validateLimits } = require('../lib/investigation-manager');
+const { InvestigationManager, validateLimits } = require('../lib/investigation-manager.ts');
 const { investigate, validateReport, processOutput, usageTotal, extractJson, runFlash } = require('../lib/investigation-runner');
 
 function fixture(t, options = {}) {
@@ -1154,7 +1154,7 @@ test('gateTrustFingerprint changes whenever any gate command or env changes', ()
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { compileAdHocSplit } = require('../lib/routine-parser.js');
-const { createRunState, reduceRoutine } = require('../lib/routine-reducer.js');
+const { createRunState, reduceRoutine } = require('../lib/routine-reducer.ts');
 
 test('reducer enforces gate-trust approval before dispatching work when gates exist', () => {
   const routine = compileAdHocSplit({
@@ -1250,7 +1250,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const { SchedulerQueue, MAX_QUEUE_SIZE, MAX_ATTACHMENT_BYTES } = require('../lib/scheduler-queue.js');
+const { SchedulerQueue, MAX_QUEUE_SIZE, MAX_ATTACHMENT_BYTES } = require('../lib/scheduler-queue.ts');
 
 test('P15-F: SchedulerQueue stages attachments, preserves FIFO, and validates limits', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-chat-panel-scheduler-'));
@@ -1336,7 +1336,7 @@ test('P17-H: a task left "dispatched" by a restart loads as "interrupted", persi
 test('a quota-reset task waits for the reset moment it was scheduled against, even while quota is left', async () => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ai-chat-panel-notbefore-'));
   const queue = new SchedulerQueue({ workspaceDir: root, sessionDir: root });
-  const { isDue } = require('../lib/scheduler-queue.js');
+  const { isDue } = require('../lib/scheduler-queue.ts');
   const later = new Date(Date.now() + 3 * 3600e3).toISOString();
   const waiting = await queue.enqueue({ model: 'claude', prompt: 'later', dispatchTrigger: 'quota-reset', notBefore: later });
   const plain = await queue.enqueue({ model: 'codex', prompt: 'no reset known', dispatchTrigger: 'quota-reset' });
@@ -1566,7 +1566,7 @@ const { execFileSync } = require('node:child_process');
 const { CtlSocketServer } = require('../lib/ctl-socket.js');
 const clankerCtl = require('../lib/clanker-ctl.js');
 const reactionMcp = require('../lib/reaction-mcp.js');
-const { RoutineRunner } = require('../lib/routine-runner.js');
+const { RoutineRunner } = require('../lib/routine-runner.ts');
 const { compileAdHocSplit } = require('../lib/routine-parser.js');
 const chatWorktree = require('../lib/chat-worktree.js');
 
@@ -1704,7 +1704,7 @@ const os = require('node:os');
 const path = require('node:path');
 
 const { parseRoutineMarkdown } = require('../lib/routine-parser.js');
-const { RoutineRunner } = require('../lib/routine-runner.js');
+const { RoutineRunner } = require('../lib/routine-runner.ts');
 const { detectLanePreviewFromEvent, buildLaneHandoffPrompt, buildSupervisorPrompt, LaneSupervisor } = require('../lib/lane-supervisor.js');
 const { CtlSocketServer } = require('../lib/ctl-socket.js');
 const { runCli } = require('../lib/clanker-ctl.js');
@@ -1960,7 +1960,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { parseRoutineMarkdown, compileAdHocSplit } = require('../lib/routine-parser.js');
-const { RoutineRunner } = require('../lib/routine-runner.js');
+const { RoutineRunner } = require('../lib/routine-runner.ts');
 
 const git = (args, cwd) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 const write = (root, rel, text) => {
@@ -2183,8 +2183,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { parseRoutineMarkdown } = require('../lib/routine-parser.js');
-const { RoutineRunner } = require('../lib/routine-runner.js');
-const { SchedulerQueue } = require('../lib/scheduler-queue.js');
+const { RoutineRunner } = require('../lib/routine-runner.ts');
+const { SchedulerQueue } = require('../lib/scheduler-queue.ts');
 
 const SLICE2_ROUTINE = path.resolve(__dirname, 'fixtures', 'v0.5-slice2-routine.md');
 const git = (args, cwd) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
@@ -2298,10 +2298,10 @@ const {
   routineToLoopSummary,
   evaluateQuotaBudgetGate,
   renderLoopAsRoutineMarkdown,
-} = require('../lib/loop-routine-bridge.js');
+} = require('../lib/loop-routine-bridge.ts');
 const { toRoutineSpec, renderRoutineMarkdown } = require('../lib/loop-command.js');
 const { parseRoutineMarkdown } = require('../lib/routine-parser.js');
-const { RoutineRunner } = require('../lib/routine-runner.js');
+const { RoutineRunner } = require('../lib/routine-runner.ts');
 
 const git = (args, cwd) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 

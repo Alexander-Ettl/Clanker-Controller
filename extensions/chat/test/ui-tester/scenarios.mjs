@@ -9,8 +9,8 @@ import { queueReset } from '../queue-reset.mjs';
 import { messageDock } from '../message-dock.mjs';
 import { hiddenDialogs } from '../render-budgets.mjs';
 const require = createRequire(import.meta.url);
-const { DEFAULTS } = require('../../lib/routing');
-const { StreamEngine, normalizeEvents } = require('../../lib/stream-engine');
+const { DEFAULTS } = require('../../lib/routing.ts');
+const { StreamEngine, normalizeEvents } = require('../../lib/stream-engine.ts');
 const { renderSecureTransfer } = require('../../lib/secure-transfer-panel');
 const openSettings = tab => page => page.evaluate(name => window.dispatchEvent(new MessageEvent('message', { data: { type: 'openSettings', tab: name } })), tab);
 const loopsState = state => async page => {
@@ -1119,7 +1119,7 @@ export const scenarios = [
   { id: 'scheduled-queue-transport', focus: '.turn-queue-strip', setup: scheduledQueueTransport },
   { id: 'queue-reset-aligned', focus: '.compose-row', setup: async page => {
     const fs = await import('node:fs/promises'), os = await import('node:os'), path = await import('node:path');
-    const { SchedulerQueue } = createRequire(import.meta.url)('../../lib/scheduler-queue');
+    const { SchedulerQueue } = createRequire(import.meta.url)('../../lib/scheduler-queue.ts');
     const root = await fs.mkdtemp(path.join(os.tmpdir(), 'clanker-reset-ui-'));
     const queue = new SchedulerQueue({ workspaceDir: root, sessionDir: root });
     try {

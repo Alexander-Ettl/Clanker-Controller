@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { addTerm, listEnabledTerms, vocabulary } = require('../lib/voice-dictionary');
+const { addTerm, listEnabledTerms, vocabulary } = require('../lib/voice-dictionary.ts');
 
 test('accepting a casing correction updates the saved spelling without creating a duplicate', async () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-dictionary-'));
@@ -38,7 +38,7 @@ test('a pasted link never teaches the dictionary, in a corrected draft or a type
 });
 
 test('voice dictionary: terms are added once, listed when enabled, and merged without repeats', async () => {
-  const dictionary = require('../lib/voice-dictionary.js');
+  const dictionary = require('../lib/voice-dictionary.ts');
   const dictionaryFile = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'ai-chat-panel-dict-')), 'dict.json');
   assert.deepEqual(dictionary.listEnabledTerms({ dictionaryFile }), [], 'a missing file is an empty dictionary');
   dictionary.addTerm({ dictionaryFile }, 'Tecnomatix');

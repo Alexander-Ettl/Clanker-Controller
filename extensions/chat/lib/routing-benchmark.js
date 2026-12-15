@@ -1,7 +1,7 @@
 'use strict';
 const fs=require('node:fs');
 const path=require('node:path');
-const {redact}=require('./routing');
+const {redact}=require('./routing.ts');
 const {projectStack}=require('./routing-runtime');
 function records(dir,recentMessages=3) {
   const found=[];

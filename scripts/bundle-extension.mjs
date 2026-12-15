@@ -142,16 +142,16 @@ export async function bundleStagedChatExtension(dest) {
     if (fs.existsSync(p)) verbatimSet.add(p);
   }
 
-  // Any `lib/` target referenced via `require.resolve('./...')` (e.g. `rust-engine.js` probing
-  // `require.cache[require.resolve('./stream-engine.js')]`) is kept at its exact path as a
+  // Any JS `lib/` target referenced via `require.resolve('./...')` is kept at its exact path as a
   // bundled in-place module so `require.resolve()` never throws MODULE_NOT_FOUND.
+  // Never emit an in-place `.ts` standalone bundle into the staged extension.
   for (const file of [entryFile, ...allLibJs]) {
     const src = fs.readFileSync(file, 'utf8');
     REQUIRE_RESOLVE_RE.lastIndex = 0;
     let rm;
     while ((rm = REQUIRE_RESOLVE_RE.exec(src)) !== null) {
       const target = resolveLocalModule(file, rm[2]);
-      if (target && CODE_EXT_RE.test(target) && target.startsWith(libDir + path.sep) && !verbatimSet.has(target)) {
+      if (target && CODE_EXT_RE.test(target) && !target.endsWith('.ts') && target.startsWith(libDir + path.sep) && !verbatimSet.has(target)) {
         bundledStandaloneSet.add(target);
       }
     }

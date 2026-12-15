@@ -5,14 +5,181 @@
 // Nothing is bundled with Clanker Controller: prebuilt llama.cpp binaries and quantized GGUF weights are
 // downloaded on demand into a non-synced local cache folder (outside the repo and outside Nextcloud/OneDrive).
 
-const fs = require('node:fs');
-const { createHash } = require('node:crypto');
-const net = require('node:net');
-const os = require('node:os');
-const path = require('node:path');
-const { spawn } = require('node:child_process');
-const { pipeline } = require('node:stream/promises');
-const { matchUiBlocksIntent } = require('./ui-intent.ts');
+const fs = require('node:fs') as typeof import('node:fs');
+const { createHash } = require('node:crypto') as typeof import('node:crypto');
+const net = require('node:net') as typeof import('node:net');
+const os = require('node:os') as typeof import('node:os');
+const path = require('node:path') as typeof import('node:path');
+const { spawn } = require('node:child_process') as typeof import('node:child_process');
+const { pipeline } = require('node:stream/promises') as typeof import('node:stream/promises');
+const { matchUiBlocksIntent } = require('./ui-intent.ts') as {
+  matchUiBlocksIntent: (options: {
+    prompt?: string;
+    skills?: Array<object | string>;
+    autoMatch?: Record<string, boolean>;
+    usedSkills?: Set<string> | string[] | null;
+    localDecision?: LocalDecisionManager | null;
+    allowLocalModel?: boolean;
+    modelId?: string;
+    signal?: AbortSignal | null;
+    timeoutMs?: number;
+  }) => Promise<unknown>;
+};
+
+type ChildProcess = import('node:child_process').ChildProcess;
+
+interface LocalModelSpec {
+  readonly id: string;
+  readonly label: string;
+  readonly repo: string;
+  readonly file: string;
+  readonly mmproj?: string;
+  readonly sizeMb: number;
+  readonly ramGb?: number;
+  readonly vision: boolean;
+  readonly license: string;
+  readonly serverArgs: readonly string[];
+  readonly description?: string;
+  readonly revision?: string;
+  readonly sha256?: string;
+}
+
+interface ResolveDirOptions {
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  homedir?: string;
+}
+
+interface FindInPathOptions {
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  existsSync?: (p: import('node:fs').PathLike) => boolean;
+}
+
+interface ReleaseAsset {
+  name?: string;
+  browser_download_url?: string;
+}
+
+interface ReleaseEntry {
+  assets?: ReleaseAsset[];
+}
+
+interface SystemOneImageInput {
+  base64?: string;
+  content_type?: string;
+}
+
+interface RunProcessOptions {
+  cwd?: string;
+  env?: NodeJS.ProcessEnv;
+  timeoutMs?: number;
+  spawnImpl?: typeof spawn;
+  signal?: AbortSignal;
+}
+
+interface RuntimeInfo {
+  path: string;
+  source: 'env' | 'managed' | 'path';
+}
+
+interface ProgressEvent {
+  stage: string;
+  percent: number | null;
+  message: string;
+}
+
+interface DownloadProgress {
+  downloadedMb: number;
+  totalMb: number | null;
+  percent: number | null;
+}
+
+interface DownloadFileOptions {
+  label?: string;
+  onProgress?: (progress: DownloadProgress) => void;
+  sha256?: string;
+}
+
+interface RunningServerInfo {
+  child: ChildProcess;
+  port: number;
+  modelId: string;
+  hasVision: boolean;
+}
+
+interface EnsureServerResult {
+  baseUrl: string;
+  hasVision: boolean;
+  external: boolean;
+}
+
+interface LocalDecisionManagerOptions {
+  rootDir?: string;
+  role?: 'decision' | 'typing';
+  env?: NodeJS.ProcessEnv;
+  platform?: NodeJS.Platform;
+  arch?: string;
+  fetchImpl?: typeof fetch;
+  spawnImpl?: typeof spawn;
+  pickPortImpl?: () => Promise<number>;
+  idleTimeoutMs?: number;
+  startupTimeoutMs?: number;
+  onChange?: () => void;
+}
+
+interface InstallResult {
+  ok: boolean;
+  model?: string;
+  error?: string;
+}
+
+interface ModelSnapshotEntry {
+  id: string;
+  label: string;
+  sizeMb: number;
+  ramGb: number | undefined;
+  vision: boolean;
+  license: string;
+  description: string | undefined;
+  installed: boolean;
+  visionInstalled: boolean;
+  bytes: number;
+}
+
+interface LocalDecisionSnapshot {
+  dir: string;
+  externalUrl: string;
+  runtime: { installed: boolean; path: string; source: string };
+  running: boolean;
+  runningModel: string;
+  models: ModelSnapshotEntry[];
+  selectedModel: string;
+  ready: boolean;
+  busy: boolean;
+  progress: ProgressEvent | null;
+  error: string;
+}
+
+interface DecidePayload {
+  state?: unknown;
+  questions?: unknown;
+  images?: Array<string | SystemOneImageInput>;
+}
+
+interface SuggestUiBlocksOptions {
+  prompt?: string;
+  skills?: Array<object | string>;
+  autoMatch?: Record<string, boolean>;
+  usedSkills?: Set<string> | string[] | null;
+  modelId?: string;
+  signal?: AbortSignal | null;
+  timeoutMs?: number;
+}
+
+interface NodeReadableLike extends NodeJS.ReadableStream {
+  pipe: NodeJS.ReadableStream['pipe'];
+}
 
 const LLAMA_RELEASES_API = 'https://api.github.com/repos/ggml-org/llama.cpp/releases?per_page=15';
 const DEFAULT_DECISION_MODEL = 'h2o-lightning-4b';
@@ -20,7 +187,7 @@ const IDLE_STOP_MS = 5 * 60 * 1000;
 const STARTUP_TIMEOUT_MS = 60 * 1000;
 const DEFAULT_REQUEST_TIMEOUT_MS = 20 * 1000;
 
-const LOCAL_DECISION_MODELS = Object.freeze([
+const LOCAL_DECISION_MODELS: readonly LocalModelSpec[] = Object.freeze([
   {
     id: 'h2o-lightning-4b',
     label: 'H2O-Lightning 4B · Recommended',
@@ -75,19 +242,19 @@ const LOCAL_DECISION_MODELS = Object.freeze([
   },
 ]);
 
-const LOCAL_TYPING_MODELS = Object.freeze([
+const LOCAL_TYPING_MODELS: readonly LocalModelSpec[] = Object.freeze([
   { id: 'qwen3-0.6b', label: 'Qwen3 0.6B Base', repo: 'ss-lab/Qwen3-0.6B-Base-GGUF', file: 'Qwen3-0.6B-Base-Q4_K_M.gguf', sizeMb: 379,
     revision: '7c8cf480b5034b433a853862ef7ac314d971228b', sha256: 'cf1f5c4553bfad44e6b8e0f6ed87d2a1d9ddfa16002f814615597db7cdce612a' },
   { id: 'qwen3-1.7b', label: 'Qwen3 1.7B Base', repo: 'Antigma/Qwen3-1.7B-Base-GGUF', file: 'qwen3-1.7b-base-q4_k_m.gguf', sizeMb: 1057,
     revision: '01239806583233fab6810e44a49245608714dd5a', sha256: '97a4219d3e85be6c7912825393612737b9ec8236e5de02f93132d9c4a4ac9aa9' },
-].map(model => Object.freeze({ ...model, license: 'Apache-2.0', vision: false, serverArgs: ['-c', '2048', '-np', '1', '-ngl', '0'] })));
+].map((model): LocalModelSpec => Object.freeze({ ...model, license: 'Apache-2.0', vision: false, serverArgs: ['-c', '2048', '-np', '1', '-ngl', '0'] })));
 
-function modelById(id) {
+function modelById(id?: string): LocalModelSpec {
   return LOCAL_DECISION_MODELS.find((entry) => entry.id === id)
-    || LOCAL_DECISION_MODELS.find((entry) => entry.id === DEFAULT_DECISION_MODEL);
+    || LOCAL_DECISION_MODELS.find((entry) => entry.id === DEFAULT_DECISION_MODEL)!;
 }
 
-function hfFileUrl(repo, file) {
+function hfFileUrl(repo: string, file: string): string {
   return `https://huggingface.co/${repo}/resolve/main/${file}`;
 }
 
@@ -95,7 +262,7 @@ function hfFileUrl(repo, file) {
  * Local non-synced storage folder for llama-server and GGUF decision model weights.
  * Never places binaries or models inside the repository or synced Nextcloud/OneDrive folders.
  */
-function resolveLocalDecisionDir({ env = process.env, platform = process.platform, homedir = os.homedir() } = {}) {
+function resolveLocalDecisionDir({ env = process.env, platform = process.platform, homedir = os.homedir() }: ResolveDirOptions = {}): string {
   if (env.CLANKER_LOCAL_DECISION_DIR) return path.resolve(env.CLANKER_LOCAL_DECISION_DIR);
   if (platform === 'win32') {
     const base = env.LOCALAPPDATA || path.join(homedir, 'AppData', 'Local');
@@ -105,11 +272,11 @@ function resolveLocalDecisionDir({ env = process.env, platform = process.platfor
   return path.join(base, 'clanker-controller', 'local-decision');
 }
 
-function executableNames(platform = process.platform) {
+function executableNames(platform: NodeJS.Platform = process.platform): string[] {
   return platform === 'win32' ? ['llama-server.exe'] : ['llama-server'];
 }
 
-function findInPath(names, { env = process.env, platform = process.platform, existsSync = fs.existsSync } = {}) {
+function findInPath(names: string[], { env = process.env, platform = process.platform, existsSync = fs.existsSync }: FindInPathOptions = {}): string {
   const pathEnv = env.PATH || env.Path || '';
   const sep = platform === 'win32' ? ';' : ':';
   for (const dir of pathEnv.split(sep).filter(Boolean)) {
@@ -123,8 +290,8 @@ function findInPath(names, { env = process.env, platform = process.platform, exi
   return '';
 }
 
-function walkFiles(dir) {
-  const out = [];
+function walkFiles(dir: string): string[] {
+  const out: string[] = [];
   if (!fs.existsSync(dir)) return out;
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
@@ -134,9 +301,9 @@ function walkFiles(dir) {
   return out;
 }
 
-function pickLlamaReleaseAsset(assets, platform = process.platform, arch = process.arch) {
+function pickLlamaReleaseAsset(assets: ReleaseAsset[] | undefined, platform: NodeJS.Platform = process.platform, arch: string = process.arch): ReleaseAsset | null {
   const list = Array.isArray(assets) ? assets : [];
-  let patterns = [];
+  let patterns: RegExp[] = [];
   if (platform === 'win32') {
     patterns = arch === 'arm64'
       ? [/^llama-[^/]+-bin-win-cpu-arm64\.zip$/i, /^llama-[^/]+-bin-win-cpu-x64\.zip$/i]
@@ -157,9 +324,9 @@ function pickLlamaReleaseAsset(assets, platform = process.platform, arch = proce
   return null;
 }
 
-function validateLoopbackUrl(raw) {
+function validateLoopbackUrl(raw: unknown): string {
   if (!raw || typeof raw !== 'string') return '';
-  let parsed;
+  let parsed: URL;
   try {
     parsed = new URL(raw.trim());
   } catch {
@@ -174,9 +341,9 @@ function validateLoopbackUrl(raw) {
   return parsed.origin;
 }
 
-function normalizeSystemOneImages(images) {
+function normalizeSystemOneImages(images: Array<string | SystemOneImageInput> | null | undefined): string[] {
   if (!Array.isArray(images) || !images.length) return [];
-  const out = [];
+  const out: string[] = [];
   for (const item of images) {
     if (typeof item === 'string' && item.startsWith('data:')) {
       out.push(item);
@@ -190,9 +357,13 @@ function normalizeSystemOneImages(images) {
   return out;
 }
 
-function runProcess(command, args, { cwd, env, timeoutMs = 10 * 60 * 1000, spawnImpl = spawn, signal } = {}) {
+function runProcess(
+  command: string,
+  args: string[],
+  { cwd, env, timeoutMs = 10 * 60 * 1000, spawnImpl = spawn, signal }: RunProcessOptions = {},
+): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    let child;
+    let child: ChildProcess;
     try {
       child = spawnImpl(command, args, { cwd, env, signal, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
     } catch (error) {
@@ -201,18 +372,18 @@ function runProcess(command, args, { cwd, env, timeoutMs = 10 * 60 * 1000, spawn
     }
     let stdout = '';
     let stderr = '';
-    child.stdout?.on('data', (chunk) => { stdout = (stdout + chunk.toString('utf8')).slice(-32000); });
-    child.stderr?.on('data', (chunk) => { stderr = (stderr + chunk.toString('utf8')).slice(-8000); });
+    child.stdout?.on('data', (chunk: Buffer | string) => { stdout = (stdout + chunk.toString('utf8')).slice(-32000); });
+    child.stderr?.on('data', (chunk: Buffer | string) => { stderr = (stderr + chunk.toString('utf8')).slice(-8000); });
     let timedOut = false;
     const timer = timeoutMs ? setTimeout(() => {
       timedOut = true;
       try { child.kill(); } catch { /* ignore */ }
     }, timeoutMs) : null;
-    child.once('error', (error) => {
+    child.once('error', (error: Error) => {
       if (timer) clearTimeout(timer);
       reject(error);
     });
-    child.once('close', (code) => {
+    child.once('close', (code: number | null) => {
       if (timer) clearTimeout(timer);
       if (timedOut) reject(new Error(`${command} timed out after ${Math.round(timeoutMs / 1000)}s.`));
       else if (code !== 0) reject(new Error(`${command} exited with code ${code}${stderr.trim() ? `: ${stderr.trim().split(/\r?\n/).slice(-2).join(' ')}` : ''}`));
@@ -221,7 +392,7 @@ function runProcess(command, args, { cwd, env, timeoutMs = 10 * 60 * 1000, spawn
   });
 }
 
-function pickFreePort() {
+function pickFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = net.createServer();
     server.unref();
@@ -234,9 +405,9 @@ function pickFreePort() {
   });
 }
 
-function copyRuntimeFiles(sourceDir, targetDir, platform) {
+function copyRuntimeFiles(sourceDir: string, targetDir: string, platform: NodeJS.Platform): void {
   fs.mkdirSync(targetDir, { recursive: true });
-  const keep = platform === 'win32'
+  const keep: (name: string) => boolean = platform === 'win32'
     ? (name) => /^(?:llama-server\.exe|[^/]+\.dll)$/i.test(name)
     : platform === 'darwin'
       ? (name) => name === 'llama-server' || /\.dylib$/i.test(name)
@@ -257,6 +428,30 @@ function copyRuntimeFiles(sourceDir, targetDir, platform) {
 }
 
 class LocalDecisionManager {
+  env: NodeJS.ProcessEnv;
+  role: 'decision' | 'typing';
+  models: readonly LocalModelSpec[];
+  defaultModel: string;
+  platform: NodeJS.Platform;
+  arch: string;
+  rootDir: string;
+  binDir: string;
+  modelsDir: string;
+  fetchImpl: typeof fetch;
+  spawnImpl: typeof spawn;
+  pickPortImpl: () => Promise<number>;
+  idleTimeoutMs: number;
+  startupTimeoutMs: number;
+  onChange: (() => void) | undefined;
+  busy: boolean;
+  progress: ProgressEvent | null;
+  lastError: string;
+  activeInstall: Promise<InstallResult> | null;
+  server: RunningServerInfo | null;
+  starting: Promise<RunningServerInfo> | null;
+  idleTimer: ReturnType<typeof setTimeout> | null;
+  startupController: AbortController | null = null;
+
   constructor({
     rootDir,
     role = 'decision',
@@ -269,7 +464,7 @@ class LocalDecisionManager {
     idleTimeoutMs = IDLE_STOP_MS,
     startupTimeoutMs = STARTUP_TIMEOUT_MS,
     onChange,
-  } = {}) {
+  }: LocalDecisionManagerOptions = {}) {
     this.env = env;
     this.role = role;
     this.models = role === 'typing' ? LOCAL_TYPING_MODELS : LOCAL_DECISION_MODELS;
@@ -294,25 +489,25 @@ class LocalDecisionManager {
     this.idleTimer = null;
   }
 
-  modelById(id) { return this.models.find(model => model.id === id) || this.models[0]; }
+  modelById(id?: string): LocalModelSpec { return this.models.find(model => model.id === id) || this.models[0]; }
 
-  externalUrl() {
+  externalUrl(): string {
     if (this.role === 'typing') return '';
     if (!this.env.CLANKER_LOCAL_DECISION_URL) return '';
     return validateLoopbackUrl(this.env.CLANKER_LOCAL_DECISION_URL);
   }
 
-  modelPath(modelId) {
+  modelPath(modelId?: string): string {
     const model = this.modelById(modelId);
     return path.join(this.modelsDir, model.file);
   }
 
-  mmprojPath(modelId) {
+  mmprojPath(modelId?: string): string {
     const model = this.modelById(modelId);
     return model.mmproj ? path.join(this.modelsDir, model.mmproj) : '';
   }
 
-  findRuntime() {
+  findRuntime(): RuntimeInfo | null {
     if (this.env.CLANKER_LLAMA_SERVER && fs.existsSync(this.env.CLANKER_LLAMA_SERVER)) {
       return { path: this.env.CLANKER_LLAMA_SERVER, source: 'env' };
     }
@@ -326,7 +521,7 @@ class LocalDecisionManager {
     return null;
   }
 
-  isModelInstalled(modelId) {
+  isModelInstalled(modelId?: string): boolean {
     try {
       return fs.statSync(this.modelPath(modelId)).size > 0;
     } catch {
@@ -334,7 +529,7 @@ class LocalDecisionManager {
     }
   }
 
-  hasVisionProjector(modelId) {
+  hasVisionProjector(modelId?: string): boolean {
     const file = this.mmprojPath(modelId);
     if (!file) return false;
     try {
@@ -344,7 +539,7 @@ class LocalDecisionManager {
     }
   }
 
-  isReady(selectedModelId = this.defaultModel) {
+  isReady(selectedModelId: string = this.defaultModel): boolean {
     try {
       if (this.externalUrl()) return true;
     } catch {
@@ -353,17 +548,17 @@ class LocalDecisionManager {
     return Boolean(this.findRuntime() && this.isModelInstalled(selectedModelId));
   }
 
-  snapshot(selectedModelId = this.defaultModel) {
+  snapshot(selectedModelId: string = this.defaultModel): LocalDecisionSnapshot {
     let externalUrl = '';
     let urlError = '';
     try {
       externalUrl = this.externalUrl();
     } catch (error) {
-      urlError = error.message;
+      urlError = error instanceof Error ? error.message : String(error);
     }
     const runtime = this.findRuntime();
     const selected = this.modelById(selectedModelId).id;
-    const models = this.models.map((entry) => {
+    const models: ModelSnapshotEntry[] = this.models.map((entry) => {
       let bytes = 0;
       let mmprojBytes = 0;
       try { bytes = fs.statSync(path.join(this.modelsDir, entry.file)).size; } catch { bytes = 0; }
@@ -399,12 +594,12 @@ class LocalDecisionManager {
     };
   }
 
-  emitProgress(progress) {
+  emitProgress(progress: ProgressEvent | null): void {
     this.progress = progress;
     this.onChange?.();
   }
 
-  async downloadFile(url, destPath, { label = 'file', onProgress, sha256 } = {}) {
+  async downloadFile(url: string, destPath: string, { label = 'file', onProgress, sha256 }: DownloadFileOptions = {}): Promise<void> {
     if (typeof this.fetchImpl !== 'function') throw new Error('HTTP download is unavailable in this runtime.');
     fs.mkdirSync(path.dirname(destPath), { recursive: true });
     const response = await this.fetchImpl(url, {
@@ -416,7 +611,7 @@ class LocalDecisionManager {
     const tmpPath = `${destPath}.tmp`;
     let downloaded = 0;
     let lastEmit = 0;
-    const report = (force = false) => {
+    const report = (force = false): void => {
       const now = Date.now();
       if (!force && now - lastEmit < 150) return;
       lastEmit = now;
@@ -427,39 +622,42 @@ class LocalDecisionManager {
         percent,
       });
     };
-    let writer;
+    let writer: import('node:fs').WriteStream | undefined;
     try {
-      writer = fs.createWriteStream(tmpPath);
-      let writeError = null;
-      writer.on('error', (error) => { writeError = error; });
-      if (response.body && typeof response.body.getReader === 'function') {
-        const reader = response.body.getReader();
+      const stream = fs.createWriteStream(tmpPath);
+      writer = stream;
+      let writeError: Error | null = null;
+      stream.on('error', (error: Error) => { writeError = error; });
+      const body = response.body as unknown;
+      if (body && typeof (body as ReadableStream<Uint8Array>).getReader === 'function') {
+        const reader = (body as ReadableStream<Uint8Array>).getReader();
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
           if (writeError) throw writeError;
           downloaded += value.byteLength;
-          if (!writer.write(Buffer.from(value))) {
-            await new Promise((resolve, reject) => {
+          if (!stream.write(Buffer.from(value))) {
+            await new Promise<void>((resolve, reject) => {
               if (writeError) { reject(writeError); return; }
-              const onErr = (err) => { writer.off('drain', onDrain); reject(err); };
-              const onDrain = () => { writer.off('error', onErr); resolve(); };
-              writer.once('error', onErr);
-              writer.once('drain', onDrain);
+              const onErr = (err: Error) => { stream.off('drain', onDrain); reject(err); };
+              const onDrain = () => { stream.off('error', onErr); resolve(); };
+              stream.once('error', onErr);
+              stream.once('drain', onDrain);
             });
           }
           report(false);
         }
-        await new Promise((resolve, reject) => {
+        await new Promise<void>((resolve, reject) => {
           if (writeError) { reject(writeError); return; }
-          writer.once('error', reject);
-          writer.end(resolve);
+          stream.once('error', reject);
+          stream.end(resolve);
         });
-      } else if (response.body && typeof response.body.pipe === 'function') {
-        response.body.on('data', (chunk) => { downloaded += chunk.length; report(false); });
-        await pipeline(response.body, writer);
+      } else if (body && typeof (body as NodeReadableLike).pipe === 'function') {
+        const nodeBody = body as NodeReadableLike;
+        nodeBody.on('data', (chunk: Buffer | string) => { downloaded += chunk.length; report(false); });
+        await pipeline(nodeBody, stream);
       } else {
-        writer.destroy();
+        stream.destroy();
         const buf = Buffer.from(await response.arrayBuffer());
         downloaded = buf.byteLength;
         fs.writeFileSync(tmpPath, buf);
@@ -469,30 +667,31 @@ class LocalDecisionManager {
       }
       if (sha256) {
         const hash = createHash('sha256');
-        for await (const chunk of fs.createReadStream(tmpPath)) hash.update(chunk);
+        for await (const chunk of fs.createReadStream(tmpPath)) hash.update(chunk as Buffer);
         if (hash.digest('hex') !== sha256) throw new Error(`The download for ${label} did not match its checksum. Try again.`);
       }
       fs.renameSync(tmpPath, destPath);
       report(true);
     } catch (error) {
       if (writer && !writer.closed) {
-        await new Promise(resolve => { writer.once('close', resolve); writer.destroy(); });
+        const w = writer;
+        await new Promise<void>(resolve => { w.once('close', () => resolve()); w.destroy(); });
       }
       fs.rmSync(tmpPath, { force: true });
       throw error;
     }
   }
 
-  async installRuntime() {
+  async installRuntime(): Promise<void> {
     this.emitProgress({ stage: 'runtime', percent: null, message: 'Checking latest llama.cpp release…' });
     const releaseRes = await this.fetchImpl(LLAMA_RELEASES_API, {
       headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'Clanker-Controller-Local-Decision' },
     });
     if (!releaseRes.ok) throw new Error(`Could not query llama.cpp releases (HTTP ${releaseRes.status}).`);
-    const releases = await releaseRes.json();
+    const releases = (await releaseRes.json()) as ReleaseEntry | ReleaseEntry[];
     const list = Array.isArray(releases) ? releases : [releases];
     const asset = list.map((rel) => pickLlamaReleaseAsset(rel?.assets, this.platform, this.arch)).find(Boolean);
-    if (!asset) {
+    if (!asset || !asset.name || !asset.browser_download_url) {
       throw new Error(`No prebuilt llama.cpp archive found for ${this.platform}/${this.arch}. Install llama-server on PATH and try again.`);
     }
 
@@ -530,14 +729,14 @@ class LocalDecisionManager {
     }
   }
 
-  async install(modelId = this.defaultModel) {
+  async install(modelId: string = this.defaultModel): Promise<InstallResult> {
     if (this.activeInstall) return this.activeInstall;
     const model = this.modelById(modelId);
     this.busy = true;
     this.lastError = '';
     this.emitProgress({ stage: 'starting', percent: null, message: `Preparing ${model.label}…` });
 
-    const job = (async () => {
+    const job = (async (): Promise<InstallResult> => {
       try {
         if (!this.findRuntime()) await this.installRuntime();
         if (!this.isModelInstalled(model.id)) {
@@ -568,7 +767,7 @@ class LocalDecisionManager {
       } catch (error) {
         this.busy = false;
         this.progress = null;
-        this.lastError = error?.message || String(error);
+        this.lastError = error instanceof Error ? error.message : String(error);
         this.onChange?.();
         return { ok: false, error: this.lastError };
       } finally {
@@ -580,7 +779,7 @@ class LocalDecisionManager {
     return job;
   }
 
-  removeModel(modelId) {
+  removeModel(modelId?: string): { ok: true; model: string } {
     const model = this.modelById(modelId);
     if (this.server?.modelId === model.id) this.stop();
     fs.rmSync(this.modelPath(model.id), { force: true });
@@ -595,14 +794,14 @@ class LocalDecisionManager {
     return { ok: true, model: model.id };
   }
 
-  touchIdleTimer() {
+  touchIdleTimer(): void {
     if (this.idleTimer) clearTimeout(this.idleTimer);
     if (!this.idleTimeoutMs || this.idleTimeoutMs <= 0) return;
     this.idleTimer = setTimeout(() => { this.stop(); }, this.idleTimeoutMs);
     this.idleTimer.unref?.();
   }
 
-  stop() {
+  stop(): void {
     this.startupController?.abort();
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
@@ -620,7 +819,7 @@ class LocalDecisionManager {
     this.onChange?.();
   }
 
-  async ensureServer(modelId = this.defaultModel, { signal } = {}) {
+  async ensureServer(modelId: string = this.defaultModel, { signal }: { signal?: AbortSignal | null } = {}): Promise<EnsureServerResult> {
     const external = this.externalUrl();
     if (external) return { baseUrl: external, hasVision: true, external: true };
 
@@ -650,7 +849,7 @@ class LocalDecisionManager {
     const startup = new AbortController();
     this.startupController = startup;
     const startSignal = signal ? AbortSignal.any([startup.signal, signal]) : startup.signal;
-    const startJob = (async () => {
+    const startJob = (async (): Promise<RunningServerInfo> => {
       const port = await this.pickPortImpl();
       startSignal.throwIfAborted();
       const hasVision = this.hasVisionProjector(model.id);
@@ -663,7 +862,7 @@ class LocalDecisionManager {
       ];
       if (hasVision) args.push('--mmproj', this.mmprojPath(model.id));
 
-      const serverEnv = { ...this.env };
+      const serverEnv: NodeJS.ProcessEnv = { ...this.env };
       if (runtime.source === 'managed') {
         if (this.platform === 'linux') {
           serverEnv.LD_LIBRARY_PATH = serverEnv.LD_LIBRARY_PATH ? `${this.binDir}:${serverEnv.LD_LIBRARY_PATH}` : this.binDir;
@@ -678,10 +877,10 @@ class LocalDecisionManager {
         windowsHide: true,
       });
       let stderr = '';
-      child.stderr?.on('data', (chunk) => { stderr = (stderr + chunk.toString('utf8')).slice(-4000); });
-      let exitInfo = null;
-      child.once('error', (error) => { exitInfo = { error }; });
-      child.once('close', (code) => {
+      child.stderr?.on('data', (chunk: Buffer | string) => { stderr = (stderr + chunk.toString('utf8')).slice(-4000); });
+      let exitInfo: { error?: Error; code?: number | null } | null = null;
+      child.once('error', (error: Error) => { exitInfo = { error }; });
+      child.once('close', (code: number | null) => {
         exitInfo = { code };
         if (this.server?.child === child) {
           this.server = null;
@@ -692,13 +891,14 @@ class LocalDecisionManager {
 
       const baseUrl = `http://127.0.0.1:${port}`;
       const deadline = Date.now() + this.startupTimeoutMs;
-      const killStarting = () => { try { child.kill('SIGTERM'); } catch {} };
+      const killStarting = (): void => { try { child.kill('SIGTERM'); } catch {} };
       startSignal.addEventListener('abort', killStarting, { once: true });
       try {
         while (Date.now() < deadline) {
           startSignal.throwIfAborted();
           if (exitInfo) {
-            const detail = exitInfo.error ? exitInfo.error.message : `exited with code ${exitInfo.code}${stderr.trim() ? `: ${stderr.trim().split(/\r?\n/).slice(-2).join(' ')}` : ''}`;
+            const info = exitInfo as { error?: Error; code?: number | null };
+            const detail = info.error ? info.error.message : `exited with code ${info.code}${stderr.trim() ? `: ${stderr.trim().split(/\r?\n/).slice(-2).join(' ')}` : ''}`;
             throw new Error(`Local decision server failed to start (${detail}).`);
           }
           try {
@@ -709,14 +909,14 @@ class LocalDecisionManager {
             });
             if (res.ok) {
               startSignal.throwIfAborted();
-              const info = { child, port, modelId: model.id, hasVision };
+              const info: RunningServerInfo = { child, port, modelId: model.id, hasVision };
               this.server = info;
               this.touchIdleTimer();
               this.onChange?.();
               return info;
             }
           } catch { /* still starting */ }
-          await new Promise((resolve) => setTimeout(resolve, 150));
+          await new Promise<void>((resolve) => setTimeout(resolve, 150));
         }
         killStarting();
         throw new Error('Local decision server timed out while loading the model.');
@@ -735,7 +935,7 @@ class LocalDecisionManager {
     }
   }
 
-  async complete(prompt, { modelId = this.defaultModel, signal } = {}) {
+  async complete(prompt: string, { modelId = this.defaultModel, signal }: { modelId?: string; signal?: AbortSignal | null } = {}): Promise<string> {
     signal?.throwIfAborted();
     const { baseUrl } = await this.ensureServer(modelId);
     signal?.throwIfAborted();
@@ -748,10 +948,14 @@ class LocalDecisionManager {
     });
     this.touchIdleTimer();
     if (!response.ok) throw new Error(`Typing model returned HTTP ${response.status}.`);
-    return (await response.json()).content || '';
+    const parsed = (await response.json()) as { content?: string };
+    return parsed.content || '';
   }
 
-  async decide(payload, { modelId = this.defaultModel, signal, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS } = {}) {
+  async decide(
+    payload: DecidePayload,
+    { modelId = this.defaultModel, signal, timeoutMs = DEFAULT_REQUEST_TIMEOUT_MS }: { modelId?: string; signal?: AbortSignal | null; timeoutMs?: number } = {},
+  ): Promise<unknown> {
     signal?.throwIfAborted();
     const { baseUrl, hasVision } = await this.ensureServer(modelId, { signal });
     const images = hasVision ? normalizeSystemOneImages(payload?.images) : [];
@@ -770,9 +974,9 @@ class LocalDecisionManager {
       signal: combined,
     });
     this.touchIdleTimer();
-    const data = await response.json().catch(() => ({}));
+    const data = (await response.json().catch(() => ({}))) as { error?: { message?: string } | string };
     if (!response.ok) {
-      const msg = data?.error?.message || data?.error || `HTTP ${response.status}`;
+      const msg = (typeof data?.error === 'object' ? data.error?.message : data?.error) || `HTTP ${response.status}`;
       throw new Error(`Local decision server returned ${response.status}: ${msg}`);
     }
     return data;
@@ -791,7 +995,7 @@ class LocalDecisionManager {
     modelId = this.defaultModel,
     signal = null,
     timeoutMs = 3500,
-  } = {}) {
+  }: SuggestUiBlocksOptions = {}): Promise<unknown> {
     const selectedModel = modelId || this.defaultModel;
     const ready = this.isReady(selectedModel);
     return matchUiBlocksIntent({

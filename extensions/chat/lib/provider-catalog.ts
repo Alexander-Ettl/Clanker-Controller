@@ -36,7 +36,7 @@ const {
   formatArgsString: (args: unknown) => string;
   sanitizeAcpAgents: (raw: unknown) => Record<string, AcpAgentSpec>;
 };
-const { resolveCommandPath } = require('./acp-bridge.js') as {
+const { resolveCommandPath } = require('./acp-bridge.ts') as {
   resolveCommandPath: (cmd: string, env?: any) => { found: boolean; resolvedPath: string | null };
 };
 

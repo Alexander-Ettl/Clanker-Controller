@@ -14,8 +14,8 @@ const {
   loadOverrideFile,
   normalizeBenchmarkId,
   parseArtificialAnalysisResponse,
-} = require('../lib/model-benchmarks.js');
-const { Router } = require('../lib/routing.js');
+} = require('../lib/model-benchmarks.ts');
+const { Router } = require('../lib/routing.ts');
 const { route } = require('../lib/auto-router.js');
 const { setModelCatalog, setFavoriteModels } = require('../lib/model-catalog.js');
 
@@ -166,7 +166,7 @@ test('Artificial Analysis API parser and routing-benchmarks.json override file u
 });
 
 test('benchmarkFocus picks domain focuses first, then the task profile, then softer cues', () => {
-  const { benchmarkFocus } = require('../lib/model-benchmarks.js');
+  const { benchmarkFocus } = require('../lib/model-benchmarks.ts');
   assert.equal(benchmarkFocus('Check the GDPR wording of our privacy policy', 'backend'), 'legal');
   assert.equal(benchmarkFocus('Übersetze die Release Notes ins Englische'), 'language');
   assert.equal(benchmarkFocus('Solve this integral and explain the proof steps'), 'math');
@@ -271,7 +271,7 @@ test('benchmark feeds: Epoch zip/CSV and LMArena rows are scored, filtered to ca
 });
 
 test('canonical normalization, per-effort scores, live pricing and new engineering/3D/gamedev focuses', () => {
-  const { benchmarkFocus, costLabel, parseModelVariant, scorePopulation } = require('../lib/model-benchmarks.js');
+  const { benchmarkFocus, costLabel, parseModelVariant, scorePopulation } = require('../lib/model-benchmarks.ts');
 
   // OpenRouter, BenchLeader and PCBBench identifiers normalize to canonical family keys with effort preserved.
   assert.deepEqual(parseModelVariant('gpt-6-2-astra@max'), { family: 'gpt-6.2-astra', effort: 'max' });

@@ -2,7 +2,7 @@
 
 const { CodexAppServer } = require('./codex-app-server');
 const { taskState } = require('./chat-handoff');
-const { normalizeEvents } = require('./stream-engine');
+const { normalizeEvents } = require('./stream-engine.ts');
 const { createHash } = require('node:crypto');
 
 const inputHash = text => createHash('sha256').update(String(text).trim()).digest('hex');

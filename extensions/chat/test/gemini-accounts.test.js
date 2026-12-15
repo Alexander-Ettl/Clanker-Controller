@@ -83,7 +83,7 @@ test('removing an account deletes its folder, never what its links point at', as
 });
 
 test('adding an account opens the sign-in terminal with that account\'s environment', async () => {
-  const { CliAccounts, terminalSpec } = require('../lib/cli-accounts');
+  const { CliAccounts, terminalSpec } = require('../lib/cli-accounts.ts');
   const f = fixture();
   const terminals = [], messages = [];
   let cli;
@@ -205,13 +205,13 @@ test('an account Google wants verified is reported with its link, not retried as
     assert.equal(gemini.authStatus.interpret(refusedModels), 'ready');
     assert.equal((await gemini.entitlement({ result: refusedModels })).kind, 'verify', 'the CLI output alone raises the verify card');
 
-    const { CliAccounts } = require('../lib/cli-accounts');
+    const { CliAccounts } = require('../lib/cli-accounts.ts');
     const cli = new CliAccounts({ store: { get: () => ({ enabled: ['gemini'], completed: true }), set: async () => {} }, vscode: { window: { terminals: [] } }, broadcast() {}, find: () => ({ path: '/bin/agy' }) });
     cli.unavailable.gemini = { ...found, at: Date.now(), source: 'plan' };
     assert.deepEqual([cli.fault('gemini').action, cli.fault('gemini').label], ['verifyAccount', 'Verify account']);
     cli.dispose();
 
-    const { StreamEngine } = require('../lib/stream-engine');
+    const { StreamEngine } = require('../lib/stream-engine.ts');
     const events = [];
     const engine = { cancel() {}, emit: (_, event) => events.push(event) };
     assert.equal(StreamEngine.prototype.failVerify.call(engine, 'gemini', 'Eligibility check failed: service unavailable'), false, 'a plain eligibility outage is still retried');

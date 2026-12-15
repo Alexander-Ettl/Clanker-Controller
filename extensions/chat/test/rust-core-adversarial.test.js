@@ -25,7 +25,7 @@ const {
   NdjsonByteFramer,
   resolveCoreBinary,
   shutdownSharedCore,
-} = require('../lib/rust-engine.js');
+} = require('../lib/rust-engine.ts');
 const {
   createFakeCliBins,
   createDifferentialEngine,

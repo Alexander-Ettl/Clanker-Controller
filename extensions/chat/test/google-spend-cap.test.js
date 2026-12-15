@@ -13,7 +13,7 @@ const {
   syncGoogleSpendCap,
   readGoogleSpendCapStatus,
 } = require('../lib/google-spend-cap.ts');
-const { GeminiApiKeys } = require('../lib/gemini-api-keys.js');
+const { GeminiApiKeys } = require('../lib/gemini-api-keys.ts');
 
 const SAMPLE_GOOGLE_HTML = `
   ## Gemini 4 Neon {% id="gemini-4-neon" %}

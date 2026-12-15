@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { CliHub, providerBusy } = require('../lib/cli-tools.js');
+const { CliHub, providerBusy } = require('../lib/cli-tools.ts');
 
 function fixture(overrides = {}) {
   let enabled = true, now = 100000;
@@ -196,7 +196,7 @@ test('Claude release check follows autoUpdatesChannel in Claude settings (stable
   const os = require('node:os');
   const path = require('node:path');
   const claude = require('../lib/providers/claude.js');
-  const { releaseStatus } = require('../lib/cli-tools.js');
+  const { releaseStatus } = require('../lib/cli-tools.ts');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-claude-channel-'));
   const prevDir = process.env.CLAUDE_CONFIG_DIR;
   try {

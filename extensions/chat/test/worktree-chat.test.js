@@ -39,7 +39,7 @@ const vscodeStub = {
 };
 Module._load = function (request, parent, isMain) {
   if (request === 'vscode') return vscodeStub;
-  if (request === './lib/stream-engine.js') return { StreamEngine: Engine };
+  if (request === './lib/stream-engine.ts') return { StreamEngine: Engine };
   if (request === './lib/quota-bridge.js') return { readQuotas: async () => ({ claude: { remaining: 100 } }), claudeUsageAge: () => 0, recordClaudeUsage() {} };
   return load.call(this, request, parent, isMain);
 };

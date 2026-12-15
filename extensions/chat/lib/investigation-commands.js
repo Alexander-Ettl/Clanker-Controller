@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { InvestigationManager, OVERNIGHT_LIMITS } = require('./investigation-manager');
+const { InvestigationManager, OVERNIGHT_LIMITS } = require('./investigation-manager.ts');
 const { investigate } = require('./investigation-runner');
 const { keepAwake } = require('./keep-awake');
 const { fetchQuotaSummary } = require('./antigravity-quota');

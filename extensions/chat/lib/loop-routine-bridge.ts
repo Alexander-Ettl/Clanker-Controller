@@ -6,9 +6,396 @@
 // summary shape, evaluates live quota + token/USD budget gates, and exports round-trip
 // .routine.md files compatible with parseRoutineMarkdown().
 
-const { DEFAULTS: ROUTINE_DEFAULTS, sha256, slugId } = require('./routine-parser.js');
+interface RoutineParserDefaults {
+  model: string;
+  maxParallel: number;
+  maxTurns: number;
+  maxWallMinutes: number;
+  maxRetries: number;
+  worktreeMode: string;
+}
 
-const OVERNIGHT_DEFAULTS = Object.freeze({
+const { DEFAULTS: ROUTINE_DEFAULTS, sha256, slugId } = require('./routine-parser.js') as {
+  DEFAULTS: RoutineParserDefaults;
+  sha256: (text: string) => string;
+  slugId: (raw: unknown, fallback?: string) => string;
+};
+
+type WorktreeMode = 'isolated' | 'shared';
+
+interface OvernightDefaults {
+  readonly everyMinutes: number;
+  readonly maxRuns: number;
+  readonly maxWallMinutes: number;
+  readonly reservePercent: number;
+  readonly editorReservePercent: number;
+  readonly maxRetries: number;
+}
+
+interface LoopAreaInputObject {
+  id?: string;
+  name?: string;
+  title?: string;
+  label?: string;
+  prompt?: string;
+  task?: string;
+  model?: string | null;
+  allow?: unknown[];
+  deny?: unknown[];
+  worktree?: string | null;
+}
+
+type LoopAreaInput = string | LoopAreaInputObject;
+
+interface NormalizedArea {
+  id: string;
+  title: string;
+  prompt: string;
+  model: string | null;
+  allow: string[];
+  deny: string[];
+  worktree: WorktreeMode | null;
+}
+
+interface LoopWorktreeConfig {
+  isolated?: boolean;
+  mode?: string;
+  baseBranch?: string | null;
+  stagingBranch?: string | null;
+}
+
+interface LoopBudgetInput {
+  maxTokens?: number | string | null;
+  tokenCap?: number | string | null;
+  maxTokensPerRun?: number | string | null;
+  maxUsd?: number | string | null;
+  usdCap?: number | string | null;
+  reservePercent?: number | string | null;
+  quotaReservePct?: number | string | null;
+  editorReservePercent?: number | string | null;
+  hourlyTokens?: number | string | null;
+  spentTokens?: number | string | null;
+  spentUsd?: number | string | null;
+}
+
+interface LoopLimitsConfig {
+  maxTokensPerRun?: number | string | null;
+  reservePercent?: number | string | null;
+  editorReservePercent?: number | string | null;
+  hourlyTokens?: number | string | null;
+  intervalMinutes?: number | string | null;
+  maxRuns?: number | string | null;
+  maxRunMinutes?: number | string | null;
+  fixMinutes?: number | string | null;
+}
+
+interface LoopScheduleInput {
+  everyMinutes?: number | string | null;
+  maxRuns?: number | string | null;
+  expiresAt?: string | number | null;
+}
+
+interface LoopConfig {
+  version?: number;
+  steps?: CompiledRoutineStep[];
+  id?: string;
+  name?: string;
+  title?: string;
+  description?: string;
+  recipe?: string;
+  preset?: string;
+  overnight?: boolean;
+  fixLoop?: boolean;
+  mode?: string;
+  topic?: string;
+  prompt?: string;
+  worktree?: boolean | string | LoopWorktreeConfig;
+  worktreeMode?: string;
+  baseBranch?: string | null;
+  stagingBranch?: string | null;
+  models?: Record<string, unknown>;
+  roles?: Record<string, unknown>;
+  model?: string | null;
+  fixModel?: string | null;
+  areas?: LoopAreaInput[];
+  disciplines?: LoopAreaInput[];
+  aspects?: LoopAreaInput[];
+  lenses?: LoopAreaInput[];
+  verifyCommand?: string | string[];
+  verifyCommands?: string | string[];
+  gateCommands?: string | string[];
+  budget?: LoopBudgetInput | null;
+  limits?: LoopLimitsConfig | null;
+  schedule?: LoopScheduleInput | null;
+  tokenCap?: number | string | null;
+  maxTokens?: number | string | null;
+  maxUsd?: number | string | null;
+  usdCap?: number | string | null;
+  quotaReservePct?: number | string | null;
+  reservePercent?: number | string | null;
+  editorReservePercent?: number | string | null;
+  hourlyTokens?: number | string | null;
+  everyMinutes?: number | string | null;
+  intervalMinutes?: number | string | null;
+  maxCycles?: number | string | null;
+  maxRuns?: number | string | null;
+  expiresAt?: string | number | null;
+  forMinutes?: number | string | null;
+  maxParallel?: number | string | null;
+  options?: { agents?: number | string | null };
+  maxWallMinutes?: number | string | null;
+  maxRetries?: number | string | null;
+  maxTurns?: number | string | null;
+  fixMinutes?: number | string | null;
+  verifyTimeoutMinutes?: number | string | null;
+  allow?: unknown[];
+  deny?: unknown[];
+  env?: Record<string, string>;
+}
+
+interface CompileRoutineOptions {
+  id?: string;
+  baseBranch?: string | null;
+  stagingBranch?: string | null;
+  model?: string | null;
+  sourcePath?: string | null;
+  now?: number;
+}
+
+interface RoutineBudget {
+  maxTokens: number | null;
+  maxUsd: number | null;
+  reservePercent: number | null;
+  editorReservePercent: number | null;
+  hourlyTokens: number | null;
+}
+
+interface RoutineSchedule {
+  everyMinutes: number;
+  maxRuns: number;
+  expiresAt: string | null;
+}
+
+interface CompiledLaneDef {
+  id: string;
+  title: string;
+  model: string | null;
+  worktree: WorktreeMode;
+  allow: string[];
+  deny: string[];
+  env: Record<string, string>;
+  retries: number | null;
+  timeoutMinutes: number | null;
+  prompt: string;
+  promptFile: string | null;
+}
+
+interface CompiledTurnStep {
+  kind: 'turn';
+  id: string;
+  title: string;
+  model: string | null;
+  worktree: WorktreeMode;
+  allow: string[];
+  deny: string[];
+  env: Record<string, string>;
+  retries: number | null;
+  timeoutMinutes: number | null;
+  prompt: string;
+  promptFile: string | null;
+}
+
+interface CompiledSplitStep {
+  kind: 'split';
+  id: string;
+  title: string;
+  maxParallel: number;
+  onFail: string;
+  lanes: CompiledLaneDef[];
+}
+
+interface CompiledMergeStep {
+  kind: 'merge';
+  id: string;
+  title: string;
+  from: string[];
+  strategy: string;
+  onConflict: string;
+  prompt: string | null;
+}
+
+interface CompiledGateStep {
+  kind: 'gate';
+  id: string;
+  title: string;
+  commands: string[];
+  env: Record<string, string>;
+  onFail: string;
+  retries: number;
+  timeoutMinutes: number;
+}
+
+type CompiledRoutineStep =
+  | CompiledTurnStep
+  | CompiledSplitStep
+  | CompiledMergeStep
+  | CompiledGateStep;
+
+interface CompiledLoopRoutine {
+  version: 1;
+  id: string;
+  name: string;
+  title: string;
+  description: string;
+  source: string;
+  sourcePath: string | null;
+  sourceHash: string;
+  baseBranch: string | null;
+  stagingBranch: string | null;
+  defaults: {
+    model: string;
+    maxParallel: number;
+    maxTurns: number;
+    maxWallMinutes: number;
+    maxRetries: number;
+    worktreeMode: WorktreeMode;
+    env: Record<string, string>;
+  };
+  schedule: RoutineSchedule | null;
+  budget: RoutineBudget | null;
+  worktree: {
+    mode: WorktreeMode;
+    isolated: boolean;
+    baseBranch: string | null;
+    stagingBranch: string | null;
+  };
+  steps: CompiledRoutineStep[];
+  metadata: {
+    recipe: string;
+    topic: string;
+    areas: string[];
+    fixLoop: boolean;
+    overnight: boolean;
+    maxCycles: number;
+    roles: Record<string, string>;
+  };
+}
+
+interface RunLaneLike {
+  id: string;
+  stepId?: string;
+  title?: string;
+  status?: string;
+  summary?: string | null;
+  changedFiles?: string[];
+  headCommit?: string | null;
+  error?: string | null;
+  findings?: unknown[];
+  tokensUsed?: number;
+  costUsd?: number;
+  worktree?: { path?: string | null } | null;
+}
+
+interface RunStepStateLike {
+  kind?: string;
+  status?: string;
+}
+
+interface RoutineRunStateLike {
+  runId?: string | null;
+  routineId?: string | null;
+  title?: string | null;
+  status?: string;
+  cycle?: number;
+  routine?: { id?: string; title?: string; metadata?: { cycle?: number } } | null;
+  lanes?: Record<string, RunLaneLike>;
+  stepStates?: Record<string, RunStepStateLike>;
+  findings?: unknown[];
+  counters?: {
+    turnsDispatched?: number;
+    gatesRun?: number;
+    retriesUsed?: number;
+    tokensUsed?: number;
+    usdUsed?: number;
+  };
+  budgetUsage?: { tokens?: number; usd?: number };
+  stagingWorktree?: { path?: string | null } | null;
+  repoRoot?: string | null;
+  quotaHold?: Record<string, unknown> | null;
+  endReason?: string | null;
+  error?: string | null;
+  startedAt?: string | null;
+  endedAt?: string | null;
+  updatedAt?: string | null;
+}
+
+interface LoopFixSummary {
+  laneId: string;
+  stepId: string;
+  title: string;
+  status: string | undefined;
+  summary: string | null;
+  changedFiles: string[];
+  headCommit: string | null;
+  verified: boolean;
+  error: string | null;
+}
+
+interface LoopSummary {
+  runId: string | null;
+  routineId: string | null;
+  title: string | null;
+  status: string;
+  cycle: number;
+  findings: unknown[];
+  fixes: LoopFixSummary[];
+  budgetUsed: {
+    tokens: number;
+    usd: number;
+    turnsDispatched: number;
+    gatesRun: number;
+    retriesUsed: number;
+  };
+  quotaBlocked: boolean;
+  quotaHold: Record<string, unknown> | null;
+  worktreePath: string | null;
+  endReason: string | null;
+  error: string | null;
+  startedAt: string | null;
+  endedAt: string | null;
+  updatedAt: string | null;
+}
+
+interface QuotaWindowReading {
+  remaining?: number | null;
+  resetsAt?: string | number | null;
+  secondary?: QuotaWindowReading | null;
+}
+
+type QuotasInput = QuotaWindowReading & Record<string, unknown>;
+
+interface QuotaWindowEntry {
+  provider: string;
+  window: QuotaWindowReading;
+}
+
+interface EvaluateQuotaBudgetGateParams {
+  quotas?: QuotasInput | null;
+  budget?: LoopBudgetInput | RoutineBudget | null;
+  spentTokens?: number;
+  spentUsd?: number;
+  agent?: string;
+  role?: string | null;
+}
+
+interface QuotaBudgetGateResult {
+  allow: boolean;
+  reason: string;
+  waitForReset: boolean;
+  resetsAt: string | null;
+}
+
+const OVERNIGHT_DEFAULTS: OvernightDefaults = Object.freeze({
   everyMinutes: 10,
   maxRuns: 12,
   maxWallMinutes: 150,
@@ -17,7 +404,7 @@ const OVERNIGHT_DEFAULTS = Object.freeze({
   maxRetries: 2,
 });
 
-const KNOWN_DISCIPLINE_PROMPTS = Object.freeze({
+const KNOWN_DISCIPLINE_PROMPTS: Readonly<Record<string, string>> = Object.freeze({
   bugs: 'Inspect for behavioral bugs, edge cases, invalid state transitions, and unhandled null/empty inputs.',
   async: 'Inspect for concurrency races, missing awaits, leaked listeners/timers, and broken cancellation paths.',
   security: 'Inspect for concrete security vulnerabilities (injection, path traversal, auth bypass, secret exposure, unsafe HTML/webview handling).',
@@ -31,7 +418,7 @@ const KNOWN_DISCIPLINE_PROMPTS = Object.freeze({
   compliance: 'Identify technical indicators of EU/GDPR/TDDDG/accessibility compliance risks (report only, no auto-fix).',
 });
 
-const ROUTINE_TO_LOOP_STATUS = Object.freeze({
+const ROUTINE_TO_LOOP_STATUS: Readonly<Record<string, string>> = Object.freeze({
   pending: 'pending',
   running: 'running',
   done: 'completed',
@@ -44,7 +431,7 @@ const ROUTINE_TO_LOOP_STATUS = Object.freeze({
   waiting_quota: 'waiting_quota',
 });
 
-const KNOWN_QUOTA_KEYS = [
+const KNOWN_QUOTA_KEYS: readonly string[] = [
   'gemini',
   'claude',
   'codex',
@@ -54,19 +441,19 @@ const KNOWN_QUOTA_KEYS = [
   'antigravityArgon',
 ];
 
-function clampInt(val, min, max, fallback) {
+function clampInt<T extends number | null>(val: unknown, min: number, max: number, fallback: T): number | T {
   const n = Number(val);
   if (!Number.isFinite(n)) return fallback;
   return Math.min(max, Math.max(min, Math.round(n)));
 }
 
-function finiteOrNull(val) {
+function finiteOrNull(val: unknown): number | null {
   if (val === undefined || val === null || val === '') return null;
   const n = Number(val);
   return Number.isFinite(n) ? n : null;
 }
 
-function normalizeWorktreeMode(cfg) {
+function normalizeWorktreeMode(cfg: LoopConfig | null | undefined): WorktreeMode {
   if (!cfg || typeof cfg !== 'object') return 'isolated';
   if (cfg.worktree === false || cfg.worktree === 'shared') return 'shared';
   if (cfg.worktree && typeof cfg.worktree === 'object') {
@@ -78,9 +465,9 @@ function normalizeWorktreeMode(cfg) {
   return 'isolated';
 }
 
-function normalizeVerifyCommands(cfg) {
-  const out = [];
-  const push = (val) => {
+function normalizeVerifyCommands(cfg: LoopConfig | null | undefined): string[] {
+  const out: string[] = [];
+  const push = (val: unknown): void => {
     if (Array.isArray(val)) {
       for (const item of val) push(item);
     } else if (typeof val === 'string' && val.trim()) {
@@ -93,11 +480,11 @@ function normalizeVerifyCommands(cfg) {
   return out;
 }
 
-function normalizeAreas(cfg) {
+function normalizeAreas(cfg: LoopConfig | null | undefined): NormalizedArea[] {
   const raw = cfg?.areas ?? cfg?.disciplines ?? cfg?.aspects ?? cfg?.lenses ?? null;
   if (!Array.isArray(raw) || raw.length === 0) return [];
-  const used = new Set();
-  const areas = [];
+  const used = new Set<string>();
+  const areas: NormalizedArea[] = [];
   for (let i = 0; i < raw.length; i++) {
     const item = raw[i];
     if (typeof item === 'string') {
@@ -136,21 +523,21 @@ function normalizeAreas(cfg) {
   return areas;
 }
 
-function normalizeRoles(cfg) {
-  const src = {
+function normalizeRoles(cfg: LoopConfig | null | undefined): Record<string, string> {
+  const src: Record<string, unknown> = {
     ...(cfg?.models && typeof cfg.models === 'object' ? cfg.models : {}),
     ...(cfg?.roles && typeof cfg.roles === 'object' ? cfg.roles : {}),
   };
-  const out = {};
+  const out: Record<string, string> = {};
   for (const [k, v] of Object.entries(src)) {
     if (typeof v === 'string' && v.trim() && v.trim() !== 'auto') out[k] = v.trim();
   }
   return out;
 }
 
-function normalizeBudget(cfg, overnight) {
-  const b = cfg?.budget && typeof cfg.budget === 'object' ? cfg.budget : {};
-  const lim = cfg?.limits && typeof cfg.limits === 'object' ? cfg.limits : {};
+function normalizeBudget(cfg: LoopConfig | null | undefined, overnight: boolean): RoutineBudget | null {
+  const b: LoopBudgetInput = cfg?.budget && typeof cfg.budget === 'object' ? cfg.budget : {};
+  const lim: LoopLimitsConfig = cfg?.limits && typeof cfg.limits === 'object' ? cfg.limits : {};
 
   const maxTokens = finiteOrNull(
     b.maxTokens ?? b.tokenCap ?? cfg?.tokenCap ?? cfg?.maxTokens ?? lim.maxTokensPerRun
@@ -190,9 +577,13 @@ function normalizeBudget(cfg, overnight) {
   };
 }
 
-function normalizeSchedule(cfg, overnight, opts = {}) {
+function normalizeSchedule(
+  cfg: LoopConfig | null | undefined,
+  overnight: boolean,
+  opts: CompileRoutineOptions = {},
+): RoutineSchedule | null {
   const sched = cfg?.schedule && typeof cfg.schedule === 'object' ? cfg.schedule : null;
-  const lim = cfg?.limits && typeof cfg.limits === 'object' ? cfg.limits : {};
+  const lim: LoopLimitsConfig = cfg?.limits && typeof cfg.limits === 'object' ? cfg.limits : {};
 
   const rawEvery = finiteOrNull(
     sched?.everyMinutes ?? cfg?.everyMinutes ?? cfg?.intervalMinutes ?? lim.intervalMinutes
@@ -213,12 +604,12 @@ function normalizeSchedule(cfg, overnight, opts = {}) {
     overnight ? OVERNIGHT_DEFAULTS.maxRuns : 24
   );
 
-  let expiresAt = sched?.expiresAt || cfg?.expiresAt || null;
+  let expiresAt: string | number | null = sched?.expiresAt || cfg?.expiresAt || null;
   if (typeof expiresAt === 'number' && Number.isFinite(expiresAt)) {
     expiresAt = new Date(expiresAt).toISOString();
-  } else if (!expiresAt && finiteOrNull(cfg?.forMinutes) !== null && Number(cfg.forMinutes) > 0) {
-    const baseNow = Number.isFinite(opts.now) ? opts.now : Date.now();
-    expiresAt = new Date(baseNow + Number(cfg.forMinutes) * 60_000).toISOString();
+  } else if (!expiresAt && finiteOrNull(cfg?.forMinutes) !== null && Number(cfg?.forMinutes) > 0) {
+    const baseNow = typeof opts.now === 'number' && Number.isFinite(opts.now) ? opts.now : Date.now();
+    expiresAt = new Date(baseNow + Number(cfg?.forMinutes) * 60_000).toISOString();
   }
 
   return {
@@ -228,8 +619,16 @@ function normalizeSchedule(cfg, overnight, opts = {}) {
   };
 }
 
-function buildScoutPrompt({ topic, area, customPrompt }) {
-  const lines = [];
+function buildScoutPrompt({
+  topic,
+  area,
+  customPrompt,
+}: {
+  topic: string;
+  area: NormalizedArea | null;
+  customPrompt: string | null;
+}): string {
+  const lines: string[] = [];
   if (customPrompt) {
     lines.push(customPrompt);
   } else {
@@ -243,7 +642,15 @@ function buildScoutPrompt({ topic, area, customPrompt }) {
   return lines.join('\n');
 }
 
-function buildFixPrompt({ topic, areas, verifyCommands }) {
+function buildFixPrompt({
+  topic,
+  areas,
+  verifyCommands,
+}: {
+  topic: string;
+  areas: NormalizedArea[];
+  verifyCommands: string[];
+}): string {
   const scopeNote = areas.length ? ` across ${areas.map((a) => a.title).join(', ')}` : '';
   const verifyNote = verifyCommands.length
     ? ` Ensure the verification commands pass: ${verifyCommands.join(' && ')}.`
@@ -258,13 +665,9 @@ function buildFixPrompt({ topic, areas, verifyCommands }) {
 /**
  * Compiles any legacy Investigation Loop configuration (LOOP-01..05) into a canonical
  * Routine IR v1 spec directly consumable by RoutineRunner and SchedulerQueue.
- *
- * @param {object} loopConfig
- * @param {object} [opts]
- * @returns {object} Canonical compiled Routine spec
  */
-function investigationToRoutine(loopConfig, opts = {}) {
-  const cfg = loopConfig && typeof loopConfig === 'object' ? loopConfig : {};
+function investigationToRoutine(loopConfig: LoopConfig | null | undefined, opts: CompileRoutineOptions = {}): CompiledLoopRoutine {
+  const cfg: LoopConfig = loopConfig && typeof loopConfig === 'object' ? loopConfig : {};
   const recipe = String(cfg.recipe || (cfg.fixLoop ? 'fixloop' : 'diagnose')).trim() || 'diagnose';
   const overnight = Boolean(cfg.overnight || cfg.preset === 'overnight');
   const fixLoop = cfg.fixLoop !== undefined
@@ -279,8 +682,9 @@ function investigationToRoutine(loopConfig, opts = {}) {
   ).replace(/\s+/g, ' ').trim();
 
   const worktreeMode = normalizeWorktreeMode(cfg);
-  const baseBranch = (cfg.baseBranch || cfg.worktree?.baseBranch || opts.baseBranch || null);
-  const stagingBranch = (cfg.stagingBranch || cfg.worktree?.stagingBranch || opts.stagingBranch || null);
+  const worktreeObj = cfg.worktree && typeof cfg.worktree === 'object' ? cfg.worktree : null;
+  const baseBranch = (cfg.baseBranch || worktreeObj?.baseBranch || opts.baseBranch || null);
+  const stagingBranch = (cfg.stagingBranch || worktreeObj?.stagingBranch || opts.stagingBranch || null);
   const roles = normalizeRoles(cfg);
   const defaultModel = String(cfg.model || roles.scout || roles.scouts || opts.model || ROUTINE_DEFAULTS.model).trim() || 'auto';
   const scoutModel = roles.scout || roles.scouts || roles.investigator || (cfg.model && cfg.model !== 'auto' ? cfg.model : null);
@@ -290,7 +694,7 @@ function investigationToRoutine(loopConfig, opts = {}) {
   const verifyCommands = normalizeVerifyCommands(cfg);
   const budget = normalizeBudget(cfg, overnight);
   const schedule = normalizeSchedule(cfg, overnight, opts);
-  const lim = cfg.limits && typeof cfg.limits === 'object' ? cfg.limits : {};
+  const lim: LoopLimitsConfig = cfg.limits && typeof cfg.limits === 'object' ? cfg.limits : {};
 
   const maxCycles = clampInt(
     cfg.maxCycles ?? schedule?.maxRuns ?? cfg.maxRuns ?? lim.maxRuns ?? (overnight ? OVERNIGHT_DEFAULTS.maxRuns : 1),
@@ -319,13 +723,13 @@ function investigationToRoutine(loopConfig, opts = {}) {
 
   const allow = Array.isArray(cfg.allow) ? cfg.allow.filter(Boolean).map(String) : [];
   const deny = Array.isArray(cfg.deny) ? cfg.deny.filter(Boolean).map(String) : [];
-  const defaultEnv = cfg.env && typeof cfg.env === 'object' ? { ...cfg.env } : {};
+  const defaultEnv: Record<string, string> = cfg.env && typeof cfg.env === 'object' ? { ...cfg.env } : {};
 
-  const steps = [];
+  const steps: CompiledRoutineStep[] = [];
 
   // 1. Investigation / Scout step(s)
   if (normalizedAreas.length > 1) {
-    const lanes = normalizedAreas.map((area) => ({
+    const lanes: CompiledLaneDef[] = normalizedAreas.map((area) => ({
       id: area.id,
       title: `Scout: ${area.title}`,
       model: area.model || scoutModel || null,
@@ -467,20 +871,17 @@ function investigationToRoutine(loopConfig, opts = {}) {
 /**
  * Projects a live or completed RoutineRunner state back into the legacy Loop summary shape
  * so existing Loop UI/status consumers work transparently with zero duplication.
- *
- * @param {object} routineRunState
- * @returns {object}
  */
-function routineToLoopSummary(routineRunState) {
-  const run = routineRunState && typeof routineRunState === 'object' ? routineRunState : {};
+function routineToLoopSummary(routineRunState: RoutineRunStateLike | null | undefined): LoopSummary {
+  const run: RoutineRunStateLike = routineRunState && typeof routineRunState === 'object' ? routineRunState : {};
   const rawStatus = String(run.status || 'pending');
   const status = ROUTINE_TO_LOOP_STATUS[rawStatus] || rawStatus;
   const lanes = run.lanes && typeof run.lanes === 'object' ? Object.values(run.lanes) : [];
   const stepStates = run.stepStates && typeof run.stepStates === 'object' ? Object.values(run.stepStates) : [];
 
   const gatesPassed = stepStates.some((s) => s.kind === 'gate' && s.status === 'done');
-  const findings = [];
-  const fixes = [];
+  const findings: unknown[] = [];
+  const fixes: LoopFixSummary[] = [];
 
   if (Array.isArray(run.findings)) {
     for (const f of run.findings) findings.push(f);
@@ -519,21 +920,25 @@ function routineToLoopSummary(routineRunState) {
 
   const counters = run.counters && typeof run.counters === 'object' ? run.counters : {};
   const usage = run.budgetUsage && typeof run.budgetUsage === 'object' ? run.budgetUsage : {};
-  const laneTokens = lanes.reduce((sum, l) => sum + (Number.isFinite(l?.tokensUsed) ? l.tokensUsed : 0), 0);
-  const laneUsd = lanes.reduce((sum, l) => sum + (Number.isFinite(l?.costUsd) ? l.costUsd : 0), 0);
+  const laneTokens = lanes.reduce((sum, l) => sum + (typeof l?.tokensUsed === 'number' && Number.isFinite(l.tokensUsed) ? l.tokensUsed : 0), 0);
+  const laneUsd = lanes.reduce((sum, l) => sum + (typeof l?.costUsd === 'number' && Number.isFinite(l.costUsd) ? l.costUsd : 0), 0);
 
-  const tokensUsed = Number.isFinite(usage.tokens) ? usage.tokens : (Number.isFinite(counters.tokensUsed) ? counters.tokensUsed : laneTokens);
-  const usdUsed = Number.isFinite(usage.usd) ? usage.usd : (Number.isFinite(counters.usdUsed) ? counters.usdUsed : laneUsd);
+  const tokensUsed = typeof usage.tokens === 'number' && Number.isFinite(usage.tokens)
+    ? usage.tokens
+    : (typeof counters.tokensUsed === 'number' && Number.isFinite(counters.tokensUsed) ? counters.tokensUsed : laneTokens);
+  const usdUsed = typeof usage.usd === 'number' && Number.isFinite(usage.usd)
+    ? usage.usd
+    : (typeof counters.usdUsed === 'number' && Number.isFinite(counters.usdUsed) ? counters.usdUsed : laneUsd);
 
   const firstLaneWorktree = lanes.find((l) => l?.worktree?.path)?.worktree?.path || null;
   const worktreePath = run.stagingWorktree?.path || firstLaneWorktree || run.repoRoot || null;
   const quotaBlocked = rawStatus === 'waiting_quota' || Boolean(run.quotaHold);
 
-  const cycle = Number.isInteger(run.cycle)
+  const cycle = typeof run.cycle === 'number' && Number.isInteger(run.cycle)
     ? run.cycle
-    : (Number.isInteger(run.routine?.metadata?.cycle)
+    : (typeof run.routine?.metadata?.cycle === 'number' && Number.isInteger(run.routine.metadata.cycle)
       ? run.routine.metadata.cycle
-      : (counters.turnsDispatched > 0 || run.startedAt ? 1 : 0));
+      : ((counters.turnsDispatched ?? 0) > 0 || run.startedAt ? 1 : 0));
 
   return {
     runId: run.runId || null,
@@ -561,7 +966,7 @@ function routineToLoopSummary(routineRunState) {
   };
 }
 
-function resolveProviderKey(agent) {
+function resolveProviderKey(agent: unknown): string | null {
   const s = String(agent || '').trim().toLowerCase();
   if (!s || s === 'auto') return null;
   if (s === 'opus' || s.includes('opus')) return 'opus';
@@ -572,7 +977,7 @@ function resolveProviderKey(agent) {
   return s;
 }
 
-function normalizeResetIso(raw) {
+function normalizeResetIso(raw: unknown): string | null {
   if (raw === undefined || raw === null || raw === '') return null;
   if (typeof raw === 'string') return raw;
   if (typeof raw === 'number' && Number.isFinite(raw)) {
@@ -583,31 +988,34 @@ function normalizeResetIso(raw) {
   return null;
 }
 
-function collectWindowsForAgent(quotas, providerKey) {
+function collectWindowsForAgent(quotas: QuotasInput | null | undefined, providerKey: string | null): QuotaWindowEntry[] {
   if (!quotas || typeof quotas !== 'object') return [];
 
   // Direct single-window reading: { remaining: 40, secondary?: { ... }, resetsAt?: ... }
   if (typeof quotas.remaining === 'number' || quotas.remaining === null) {
-    return [quotas, quotas.secondary].filter(Boolean).map((w) => ({ provider: providerKey || 'provider', window: w }));
+    const windows = [quotas, quotas.secondary].filter((w): w is QuotaWindowReading => Boolean(w));
+    return windows.map((w) => ({ provider: providerKey || 'provider', window: w }));
   }
 
-  const pushEntry = (key, entry, list) => {
+  const pushEntry = (key: string, entry: unknown, list: QuotaWindowEntry[]): void => {
     if (entry === undefined || entry === null) return;
     if (typeof entry === 'number') {
       list.push({ provider: key, window: { remaining: entry, resetsAt: null } });
     } else if (typeof entry === 'object') {
-      list.push({ provider: key, window: entry });
-      if (entry.secondary && typeof entry.secondary === 'object') {
-        list.push({ provider: `${key} (secondary)`, window: entry.secondary });
+      const win = entry as QuotaWindowReading;
+      list.push({ provider: key, window: win });
+      if (win.secondary && typeof win.secondary === 'object') {
+        list.push({ provider: `${key} (secondary)`, window: win.secondary });
       }
     }
   };
 
-  const out = [];
+  const out: QuotaWindowEntry[] = [];
   if (providerKey) {
     if (Object.prototype.hasOwnProperty.call(quotas, providerKey) && quotas[providerKey] != null) {
       pushEntry(providerKey, quotas[providerKey], out);
-      if (providerKey === 'claude' && quotas.claudeWeekly && !quotas.claude?.secondary) {
+      const claudeEntry = quotas.claude as QuotaWindowReading | undefined;
+      if (providerKey === 'claude' && quotas.claudeWeekly && !claudeEntry?.secondary) {
         pushEntry('claudeWeekly', quotas.claudeWeekly, out);
       }
       return out;
@@ -632,15 +1040,6 @@ function collectWindowsForAgent(quotas, providerKey) {
  * Unified live quota & token/USD budget gate for overnight/unattended runs.
  * Checks both token/dollar caps (hard stop) and provider remaining quota floor
  * (waitForReset pause).
- *
- * @param {object} params
- * @param {object|null} [params.quotas]
- * @param {object|null} [params.budget]
- * @param {number} [params.spentTokens]
- * @param {number} [params.spentUsd]
- * @param {string} [params.agent]
- * @param {string} [params.role] - optional 'scout' | 'editor'
- * @returns {{ allow: boolean, reason: string, waitForReset: boolean, resetsAt: string|null }}
  */
 function evaluateQuotaBudgetGate({
   quotas = null,
@@ -649,8 +1048,8 @@ function evaluateQuotaBudgetGate({
   spentUsd = 0,
   agent = 'auto',
   role = null,
-} = {}) {
-  const b = budget && typeof budget === 'object' ? budget : {};
+}: EvaluateQuotaBudgetGateParams = {}): QuotaBudgetGateResult {
+  const b: LoopBudgetInput = budget && typeof budget === 'object' ? budget : {};
   const tokens = Math.max(0, Number(spentTokens ?? b.spentTokens ?? 0) || 0);
   const usd = Math.max(0, Number(spentUsd ?? b.spentUsd ?? 0) || 0);
 
@@ -733,7 +1132,7 @@ function evaluateQuotaBudgetGate({
   };
 }
 
-function escapeFrontmatterValue(str) {
+function escapeFrontmatterValue(str: unknown): string {
   const clean = String(str ?? '').replace(/\r?\n/g, ' ').trim();
   if (/[:#"'`]/.test(clean) || clean.startsWith(' ') || clean.endsWith(' ')) {
     return `"${clean.replace(/"/g, "'")}"`;
@@ -741,7 +1140,7 @@ function escapeFrontmatterValue(str) {
   return clean;
 }
 
-function formatPromptBody(prompt) {
+function formatPromptBody(prompt: unknown): string {
   const body = String(prompt || '').trim();
   if (!body) return 'Investigate the repository.';
   const needsFence = /^(?:##\s|###\s|>\s|```)/m.test(body);
@@ -749,27 +1148,30 @@ function formatPromptBody(prompt) {
   return `\`\`\`text\n${body}\n\`\`\``;
 }
 
-function pushEnvDirectives(lines, envMap) {
+function pushEnvDirectives(lines: string[], envMap: Record<string, string> | null | undefined): void {
   for (const [k, v] of Object.entries(envMap || {})) {
     if (!k) continue;
     lines.push(`> env.${k}: ${escapeFrontmatterValue(v)}`);
   }
 }
 
+function isCompiledRoutine(value: LoopConfig | CompiledLoopRoutine | null | undefined): value is CompiledLoopRoutine {
+  return Boolean(value && value.version === 1 && Array.isArray(value.steps));
+}
+
 /**
  * Exports any legacy loop preset (or compiled loop routine) into a clean Markdown
  * `.routine.md` file compatible with parseRoutineMarkdown() (round-trip verified).
- *
- * @param {object} loopConfig
- * @param {object} [opts]
- * @returns {string}
  */
-function renderLoopAsRoutineMarkdown(loopConfig, opts = {}) {
-  const routine = (loopConfig && loopConfig.version === 1 && Array.isArray(loopConfig.steps))
+function renderLoopAsRoutineMarkdown(
+  loopConfig: LoopConfig | CompiledLoopRoutine | null | undefined,
+  opts: CompileRoutineOptions = {},
+): string {
+  const routine = isCompiledRoutine(loopConfig)
     ? loopConfig
     : investigationToRoutine(loopConfig, opts);
 
-  const lines = ['---'];
+  const lines: string[] = ['---'];
   lines.push(`id: ${routine.id}`);
   lines.push(`title: ${escapeFrontmatterValue(routine.title || routine.name || routine.id)}`);
   if (routine.description) lines.push(`description: ${escapeFrontmatterValue(routine.description)}`);

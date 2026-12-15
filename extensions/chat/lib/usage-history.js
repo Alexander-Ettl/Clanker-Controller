@@ -490,7 +490,7 @@ class UsageHistoryAggregator {
   /** Non-blocking counterpart to computeFromStore: delegates to Rust `clankerd` when connected, else loads asynchronously in JS. */
   async computeFromStoreAsync({ chatStore, projects = [], livePrices = {}, liveAt = null, range = '30d', now = Date.now(), isCancelled = () => false, daemonClient = null }) {
     const svc = daemonClient || (() => {
-      try { return require('./clankerd-client.js').getActiveServiceClient('usage', 1); } catch { return null; }
+      try { return require('./clankerd-client.ts').getActiveServiceClient('usage', 1); } catch { return null; }
     })();
     const hasRecoveryOnly = typeof chatStore?.hasRecoveryOnlySnapshots === 'function'
       ? chatStore.hasRecoveryOnlySnapshots()

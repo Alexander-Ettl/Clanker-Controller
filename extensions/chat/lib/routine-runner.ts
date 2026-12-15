@@ -1,55 +1,424 @@
 'use strict';
 
 // Host orchestrator for Markdown & parallel-queue Routines (LOOP-04 / LOOP-05).
-// Persists atomic run state to <sessionDir>/routines/<runId>.json and drives routine-reducer.js
+// Persists atomic run state to <sessionDir>/routines/<runId>.json and drives routine-reducer.ts
 // against real git worktrees, zero-token allow/deny checks, shell gates, and injected child ChatRuns.
 
-const crypto = require('node:crypto');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { spawn } = require('node:child_process');
-const chatWorktree = require('./chat-worktree.js');
-const gitTree = require('./git-tree.ts');
+const crypto = require('node:crypto') as typeof import('node:crypto');
+const fs = require('node:fs') as typeof import('node:fs');
+const os = require('node:os') as typeof import('node:os');
+const path = require('node:path') as typeof import('node:path');
+const { spawn } = require('node:child_process') as typeof import('node:child_process');
+
+interface CreatedWorktree {
+  path: string;
+  branch: string;
+  base: string;
+  baseCommit: string;
+  repoRoot: string;
+}
+
+interface WorktreeChange {
+  file: string;
+}
+
+interface WorktreeStatusResult {
+  dirty: number;
+}
+
+interface ChatWorktreeModule {
+  createWorktreeAsync: (opts: {
+    repoRoot: string;
+    title: string;
+    chatId: string;
+    base: string;
+    branch: string;
+    env: NodeJS.ProcessEnv;
+  }) => Promise<CreatedWorktree>;
+  realPath: (targetPath: string) => string;
+  changesAgainstBase: (opts: { path: string; baseCommit: string; env: NodeJS.ProcessEnv }) => WorktreeChange[];
+  worktreeStatusAsync: (opts: { path: string; baseCommit?: string; env: NodeJS.ProcessEnv }) => Promise<WorktreeStatusResult>;
+  removeWorktreeAsync: (opts: {
+    path?: string;
+    branch?: string;
+    base?: string;
+    baseCommit?: string;
+    managed?: boolean;
+    repoRoot: string;
+    force: boolean;
+    env: NodeJS.ProcessEnv;
+  }) => Promise<unknown>;
+}
+
+interface GitTreeModule {
+  withRepoLock: <T>(repoRoot: string, fn: () => Promise<T>) => Promise<T>;
+  execGit: (cwd: string, args: string[]) => Promise<string>;
+  gitEnv: (env?: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
+}
+
+interface RoutineParserModule {
+  verifyPathScope: (files: string[], opts: { allow: string[]; deny: string[] }) => { ok: boolean; violations: string[] };
+  expandEnvTemplates: (envMap: Record<string, string>, vars: Record<string, string>) => Record<string, string>;
+  slugId: (raw: unknown, fallback?: string) => string;
+}
+
+type RoutineRunStatus =
+  | 'pending'
+  | 'awaiting_gate_trust'
+  | 'running'
+  | 'paused'
+  | 'waiting_conflict'
+  | 'waiting_quota'
+  | 'done'
+  | 'failed'
+  | 'cancelled'
+  | 'capped';
+
+interface RoutineWorktree {
+  path?: string;
+  branch?: string;
+  base?: string;
+  baseCommit?: string;
+  repoRoot?: string;
+  managed?: boolean;
+}
+
+interface RoutineTurnStep {
+  kind: 'turn';
+  id: string;
+  title: string;
+  model?: string | null;
+  worktree?: string;
+  allow?: string[];
+  deny?: string[];
+  env?: Record<string, string>;
+  retries?: number | null;
+  timeoutMinutes?: number | null;
+  prompt?: string;
+}
+
+interface RoutineSplitLaneDef {
+  id: string;
+  title: string;
+  model?: string | null;
+  worktree?: string;
+  allow?: string[];
+  deny?: string[];
+  env?: Record<string, string>;
+  retries?: number | null;
+  timeoutMinutes?: number | null;
+  prompt?: string;
+}
+
+interface RoutineSplitStep {
+  kind: 'split';
+  id: string;
+  title: string;
+  maxParallel?: number | null;
+  onFail?: string;
+  env?: Record<string, string>;
+  lanes: RoutineSplitLaneDef[];
+}
+
+interface RoutineMergeStep {
+  kind: 'merge';
+  id: string;
+  title: string;
+  from: string[];
+  strategy?: string;
+  onConflict?: string;
+  env?: Record<string, string>;
+}
+
+interface RoutineGateStep {
+  kind: 'gate';
+  id: string;
+  title: string;
+  commands: string[];
+  env?: Record<string, string>;
+  onFail?: string;
+  retries?: number | null;
+  timeoutMinutes?: number | null;
+}
+
+type RoutineStep = RoutineTurnStep | RoutineSplitStep | RoutineMergeStep | RoutineGateStep;
+
+interface RoutineBudget {
+  maxTokens?: number | null;
+  maxUsd?: number | null;
+  reservePercent?: number | null;
+  editorReservePercent?: number | null;
+  hourlyTokens?: number | null;
+}
+
+interface RoutineSpec {
+  version: number;
+  id: string;
+  title: string;
+  baseBranch?: string | null;
+  stagingBranch?: string | null;
+  defaults?: { model?: string; env?: Record<string, string> };
+  budget?: RoutineBudget | null;
+  steps: RoutineStep[];
+}
+
+interface LaneState {
+  id: string;
+  stepId: string;
+  title: string;
+  model: string;
+  chatId: string | null;
+  status: string;
+  attempts: number;
+  worktree: RoutineWorktree | null;
+  headCommit: string | null;
+  changedFiles: string[];
+  violations: string[];
+  currentTool: string | null;
+  summary: string | null;
+  error: string | null;
+}
+
+interface StepState {
+  id: string;
+  kind: RoutineStep['kind'];
+  status: string;
+  mergedLanes?: string[];
+  gateResults?: GateCommandResult[];
+}
+
+interface RoutineRunState {
+  version: number;
+  runId: string;
+  routineId: string;
+  title: string;
+  parentChatId: string;
+  projectId: string | null;
+  repoRoot: string | null;
+  status: RoutineRunStatus;
+  stagingBranch: string | null;
+  stagingWorktree: RoutineWorktree | null;
+  gateTrustHash: string | null;
+  gateTrustApproved: boolean;
+  routine: RoutineSpec;
+  stepStates: Record<string, StepState>;
+  lanes: Record<string, LaneState>;
+  budgetUsage?: { tokens: number; usd: number };
+  updatedAt: string;
+}
+
+type RoutineEffect =
+  | { type: 'CREATE_STAGING_WORKTREE'; runId: string }
+  | { type: 'CREATE_LANE_WORKTREE'; runId: string; stepId: string; laneId: string }
+  | { type: 'DISPATCH_TURN'; runId: string; stepId: string; laneId: string }
+  | { type: 'VERIFY_LANE_FILES'; runId: string; stepId: string; laneId: string }
+  | { type: 'MERGE_LANES'; runId: string; stepId: string; laneIds: string[] }
+  | { type: 'RUN_GATE'; runId: string; stepId: string }
+  | { type: 'STOP_ACTIVE_LANES'; runId: string }
+  | { type: 'PERSIST'; runId: string }
+  | { type: 'NOTIFY_UI'; runId: string };
+
+interface RoutineEvent {
+  type: string;
+  now?: number;
+  [key: string]: unknown;
+}
+
+interface ClankerdRoutineClient {
+  dead?: boolean;
+  state?: string;
+  supportsService?: (service: string, version: number) => boolean;
+  routineReduce?: (params: { state: RoutineRunState; event: RoutineEvent }) => Promise<{ state?: RoutineRunState; effects?: RoutineEffect[] } | null>;
+}
+
+interface RoutineReducerModule {
+  TERMINAL_RUN_STATUSES: Set<string>;
+  createRunState: (opts: {
+    runId: string;
+    routine: RoutineSpec;
+    parentChatId: string;
+    projectId?: string | null;
+    repoRoot?: string | null;
+    gateTrustApproved?: boolean;
+    now?: number;
+  }) => RoutineRunState;
+  reduceRoutine: (prevState: RoutineRunState, event: RoutineEvent) => { state: RoutineRunState; effects: RoutineEffect[] };
+  reduceRoutineViaDaemon: (
+    prevState: RoutineRunState,
+    event: RoutineEvent,
+    opts?: { daemonClient?: ClankerdRoutineClient | null },
+  ) => Promise<{ source: 'clankerd' | 'js'; state: RoutineRunState; effects: RoutineEffect[] }>;
+}
+
+interface QuotaGateEvaluation {
+  allow: boolean;
+  reason?: string;
+  waitForReset?: boolean;
+  resetsAt?: string | null;
+}
+
+interface LoopRoutineBridgeModule {
+  evaluateQuotaBudgetGate: (params: {
+    quotas: unknown;
+    budget: RoutineBudget | null;
+    spentTokens: number;
+    spentUsd: number;
+    agent: string;
+    role: string;
+  }) => QuotaGateEvaluation;
+}
+
+interface GateCommandOptions {
+  command: string;
+  cwd: string;
+  env?: Record<string, string>;
+  timeoutMs?: number;
+  logPath?: string | null;
+  signal?: AbortSignal | null;
+}
+
+interface GateCommandResult {
+  command: string;
+  ok: boolean;
+  exitCode: number | null;
+  durationMs: number;
+  tail: string;
+  logPath: string | null;
+}
+
+type ReadQuotasFn = (params: {
+  run: RoutineRunState;
+  step: RoutineStep;
+  lane: RoutineTurnStep | RoutineSplitLaneDef;
+  agent: string;
+  role: string;
+}) => unknown | Promise<unknown>;
+
+type QuotaGateFn = (params: {
+  quotas: unknown;
+  budget: RoutineBudget | null;
+  spentTokens: number;
+  spentUsd: number;
+  agent: string;
+  role: string;
+  run: RoutineRunState;
+  step: RoutineStep;
+  lane: RoutineTurnStep | RoutineSplitLaneDef;
+}) => QuotaGateEvaluation | null | Promise<QuotaGateEvaluation | null>;
+
+interface RunQuotaHooks {
+  readQuotas?: ReadQuotasFn | null;
+  quotaGate?: QuotaGateFn | null;
+}
+
+interface HostTurnResult {
+  ok?: boolean;
+  error?: string;
+  noRetry?: boolean;
+  summary?: string;
+  tokens?: number;
+  tokensUsed?: number;
+  costUsd?: number;
+  usd?: number;
+  usage?: { totalTokens?: number; tokens?: number; costUsd?: number };
+  quotaHold?: { agent?: string; resetsAt?: string | null; reason?: string } | null;
+}
+
+interface HostRunTurnParams {
+  run: RoutineRunState;
+  step: RoutineStep;
+  lane: RoutineTurnStep | RoutineSplitLaneDef;
+  laneState: LaneState;
+  workspaceDir: string | null;
+  modelId: string;
+  prompt: string | undefined;
+  env: Record<string, string>;
+  onStarted: (info: { chatId?: string }) => void;
+  onTool: (tool: string | null) => void;
+}
+
+interface RoutineHostAdapter {
+  runTurn: (params: HostRunTurnParams) => Promise<HostTurnResult | null | undefined>;
+  stopLane?: (run: RoutineRunState, lane: LaneState) => unknown | Promise<unknown>;
+  onUpdate?: (state: RoutineRunState, event: RoutineEvent) => void;
+  gitEnv?: NodeJS.ProcessEnv;
+  extensionPath?: string;
+  getMediaBinEnv?: (run: RoutineRunState) => { CLANKER_MEDIA_DIR?: string; CLANKER_MEDIA_MANIFEST?: string } | null | undefined;
+  readQuotas?: ReadQuotasFn;
+  quotaGate?: QuotaGateFn;
+  clankerdClient?: ClankerdRoutineClient | null;
+}
+
+interface RoutineRunnerOptions {
+  sessionDir?: string;
+  hostAdapter?: RoutineHostAdapter;
+  now?: () => number;
+  readQuotas?: ReadQuotasFn | null;
+  quotaGate?: QuotaGateFn | null;
+  clankerdClient?: ClankerdRoutineClient | null;
+}
+
+interface StartRoutineOptions {
+  routine?: RoutineSpec;
+  parentChatId?: string;
+  projectId?: string | null;
+  repoRoot?: string | null;
+  trustApproved?: boolean;
+  readQuotas?: ReadQuotasFn | null;
+  quotaGate?: QuotaGateFn | null;
+}
+
+interface TrustFileShape {
+  trusted?: string[];
+}
+
+type MergeTreePrecheck =
+  | { supported: false }
+  | { supported: true; ok: boolean; out: string; err: string };
+
+const chatWorktree = require('./chat-worktree.js') as ChatWorktreeModule;
+const gitTree = require('./git-tree.ts') as GitTreeModule;
 const {
   verifyPathScope,
   expandEnvTemplates,
   slugId,
-} = require('./routine-parser.js');
+} = require('./routine-parser.js') as RoutineParserModule;
 const {
   TERMINAL_RUN_STATUSES,
   createRunState,
   reduceRoutine,
   reduceRoutineViaDaemon,
-} = require('./routine-reducer.js');
-const { evaluateQuotaBudgetGate } = require('./loop-routine-bridge.js');
+} = require('./routine-reducer.ts') as RoutineReducerModule;
+const { evaluateQuotaBudgetGate } = require('./loop-routine-bridge.ts') as LoopRoutineBridgeModule;
 
 const GATE_TAIL_BYTES = 16 * 1024;
-const PROTECTED_BRANCHES = new Set(['main', 'master']);
+const PROTECTED_BRANCHES = new Set<string>(['main', 'master']);
 
-function atomicWriteJson(filePath, data) {
+function atomicWriteJson(filePath: string, data: unknown): void {
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   const tmp = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   fs.writeFileSync(tmp, `${JSON.stringify(data, null, 2)}\n`, 'utf8');
   fs.renameSync(tmp, filePath);
 }
 
-function readJsonSafe(filePath, fallback = null) {
+function readJsonSafe<T>(filePath: string, fallback: T): T;
+function readJsonSafe<T = unknown>(filePath: string): T | null;
+function readJsonSafe<T>(filePath: string, fallback: T | null = null): T | null {
   try {
     if (!fs.existsSync(filePath)) return fallback;
-    return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return JSON.parse(fs.readFileSync(filePath, 'utf8')) as T;
   } catch {
     return fallback;
   }
 }
 
-function makeRunId(routineId) {
+function makeRunId(routineId: string): string {
   const short = crypto.randomBytes(4).toString('hex');
   return `rtn_${slugId(routineId, 'run').slice(0, 24)}_${short}`;
 }
 
-function parseMergeTreeConflicts(stdout) {
-  const files = new Set();
+function parseMergeTreeConflicts(stdout: unknown): string[] {
+  const files = new Set<string>();
   for (const line of String(stdout || '').split(/\r?\n/)) {
     const trimmed = line.trim();
     if (!trimmed) continue;
@@ -62,12 +431,26 @@ function parseMergeTreeConflicts(stdout) {
   return [...files];
 }
 
+function errorMessage(error: unknown): string {
+  if (error && typeof error === 'object' && 'message' in error && (error as { message?: unknown }).message) {
+    return String((error as { message: unknown }).message);
+  }
+  return String(error);
+}
+
 /** Runs one shell command in `cwd` with bounded in-memory tail and full log saved to `logPath`. */
-function runGateCommand({ command, cwd, env, timeoutMs = 15 * 60_000, logPath = null, signal = null }) {
+function runGateCommand({
+  command,
+  cwd,
+  env,
+  timeoutMs = 15 * 60_000,
+  logPath = null,
+  signal = null,
+}: GateCommandOptions): Promise<GateCommandResult> {
   return new Promise((resolve) => {
     const started = Date.now();
 
-    let logStream = null;
+    let logStream: import('node:fs').WriteStream | null = null;
     if (logPath) {
       try {
         fs.mkdirSync(path.dirname(logPath), { recursive: true });
@@ -87,7 +470,7 @@ function runGateCommand({ command, cwd, env, timeoutMs = 15 * 60_000, logPath = 
     let timedOut = false;
     let aborted = false;
 
-    const append = (chunk) => {
+    const append = (chunk: Buffer | string): void => {
       const str = chunk.toString('utf8');
       if (logStream) logStream.write(str);
       tail += str;
@@ -97,21 +480,23 @@ function runGateCommand({ command, cwd, env, timeoutMs = 15 * 60_000, logPath = 
     child.stdout?.on('data', append);
     child.stderr?.on('data', append);
 
-    const killChild = () => {
+    const killChild = (): void => {
       try { child.kill('SIGTERM'); } catch { /* ignore */ }
       setTimeout(() => { try { child.kill('SIGKILL'); } catch { /* ignore */ } }, 1500).unref?.();
     };
 
-    const timer = timeoutMs > 0 ? setTimeout(() => { timedOut = true; killChild(); }, timeoutMs) : null;
+    const timer: ReturnType<typeof setTimeout> | null = timeoutMs > 0
+      ? setTimeout(() => { timedOut = true; killChild(); }, timeoutMs)
+      : null;
     timer?.unref?.();
 
-    const onAbort = () => { aborted = true; killChild(); };
+    const onAbort = (): void => { aborted = true; killChild(); };
     if (signal) {
       if (signal.aborted) onAbort();
       else signal.addEventListener('abort', onAbort, { once: true });
     }
 
-    const finish = (code, errMsg = '') => {
+    const finish = (code: number | null, errMsg = ''): void => {
       if (timer) clearTimeout(timer);
       if (signal) signal.removeEventListener('abort', onAbort);
       if (errMsg) append(`\n${errMsg}\n`);
@@ -136,14 +521,32 @@ function runGateCommand({ command, cwd, env, timeoutMs = 15 * 60_000, logPath = 
 }
 
 class RoutineRunner {
-  /**
-   * @param {object} opts
-   * @param {string} opts.sessionDir
-   * @param {object} opts.hostAdapter - `{ runTurn, stopLane?, onUpdate?, gitEnv?, extensionPath? }`
-   * @param {() => number} [opts.now]
-   * @param {object | null} [opts.clankerdClient]
-   */
-  constructor({ sessionDir, hostAdapter, now = () => Date.now(), readQuotas = null, quotaGate = null, clankerdClient = null } = {}) {
+  sessionDir: string;
+  routinesDir: string;
+  trustFile: string;
+  hostAdapter: RoutineHostAdapter;
+  now: () => number;
+  readQuotas: ReadQuotasFn | null;
+  quotaGate: QuotaGateFn | null;
+  clankerdClient: ClankerdRoutineClient | null;
+  lastReducerSource: 'clankerd' | 'js' | null;
+  reducerStats: { clankerd: number; js: number };
+  runs: Map<string, RoutineRunState>;
+  runHooks: Map<string, RunQuotaHooks>;
+  activeControllers: Map<string, AbortController>;
+  waiters: Map<string, Array<() => boolean>>;
+  _dispatchQueues: Map<string, Promise<RoutineRunState | null>>;
+  _pendingDispatches: Map<string, number>;
+  _stateEpoch: Map<string, number>;
+
+  constructor({
+    sessionDir,
+    hostAdapter,
+    now = () => Date.now(),
+    readQuotas = null,
+    quotaGate = null,
+    clankerdClient = null,
+  }: RoutineRunnerOptions = {}) {
     if (!sessionDir) throw new Error('RoutineRunner requires sessionDir.');
     if (!hostAdapter || typeof hostAdapter.runTurn !== 'function') {
       throw new Error('RoutineRunner requires hostAdapter.runTurn.');
@@ -165,7 +568,7 @@ class RoutineRunner {
     this.runs = new Map();
     this.runHooks = new Map(); // runId -> { readQuotas?, quotaGate? }
     this.activeControllers = new Map(); // runId -> AbortController
-    this.waiters = new Map(); // runId -> Array<() => void>
+    this.waiters = new Map(); // runId -> Array<() => boolean>
     this._dispatchQueues = new Map(); // runId -> Promise
     this._pendingDispatches = new Map(); // runId -> number
     this._stateEpoch = new Map(); // runId -> number
@@ -173,11 +576,11 @@ class RoutineRunner {
   }
 
   /** Attaches or detaches a live `ClankerdClient` for daemon-first `clanker/routine.reduce` transitions. */
-  setClankerdClient(client) {
+  setClankerdClient(client: ClankerdRoutineClient | null | undefined): void {
     this.clankerdClient = client || null;
   }
 
-  _resolveDaemonClient() {
+  _resolveDaemonClient(): ClankerdRoutineClient | null {
     const client = this.clankerdClient;
     if (!client) return null;
     if (client.dead || client.state === 'closed') return null;
@@ -186,33 +589,33 @@ class RoutineRunner {
     return client;
   }
 
-  runFile(runId) {
+  runFile(runId: string): string {
     return path.join(this.routinesDir, `${runId}.json`);
   }
 
-  loadTrustSet() {
-    const data = readJsonSafe(this.trustFile, { trusted: [] });
+  loadTrustSet(): Set<string> {
+    const data = readJsonSafe<TrustFileShape>(this.trustFile, { trusted: [] });
     return new Set(Array.isArray(data?.trusted) ? data.trusted : []);
   }
 
-  saveTrustHash(hash) {
+  saveTrustHash(hash: string | null | undefined): void {
     if (!hash) return;
     const set = this.loadTrustSet();
     set.add(hash);
     atomicWriteJson(this.trustFile, { trusted: [...set] });
   }
 
-  isGateTrusted(hash) {
+  isGateTrusted(hash: string | null | undefined): boolean {
     if (!hash) return true;
     return this.loadTrustSet().has(hash);
   }
 
   /** Reloads persisted runs on boot and reconciles any interrupted in-flight runs to `paused`. */
-  loadAndReconcile() {
+  loadAndReconcile(): void {
     if (!fs.existsSync(this.routinesDir)) return;
     for (const name of fs.readdirSync(this.routinesDir)) {
       if (!name.endsWith('.json')) continue;
-      const loaded = readJsonSafe(path.join(this.routinesDir, name));
+      const loaded = readJsonSafe<RoutineRunState>(path.join(this.routinesDir, name));
       if (!loaded?.runId || loaded.version !== 1) continue;
       if (['running', 'waiting_quota'].includes(loaded.status)) {
         const { state } = reduceRoutine(loaded, { type: 'CRASH_RECONCILE', now: this.now() });
@@ -224,11 +627,11 @@ class RoutineRunner {
     }
   }
 
-  get(runId) {
+  get(runId: string): RoutineRunState | null {
     return this.runs.get(runId) || null;
   }
 
-  list({ parentChatId = null, projectId = null } = {}) {
+  list({ parentChatId = null, projectId = null }: { parentChatId?: string | null; projectId?: string | null } = {}): RoutineRunState[] {
     const all = [...this.runs.values()];
     return all
       .filter((r) => (!parentChatId || r.parentChatId === parentChatId) && (!projectId || r.projectId === projectId))
@@ -236,7 +639,7 @@ class RoutineRunner {
   }
 
   /** Returns the active (non-terminal) routine run blocking a parent chat, if any. */
-  activeRunForChat(parentChatId) {
+  activeRunForChat(parentChatId: string | null | undefined): RoutineRunState | null {
     if (!parentChatId) return null;
     for (const run of this.runs.values()) {
       if (run.parentChatId === parentChatId && !TERMINAL_RUN_STATUSES.has(run.status)) return run;
@@ -244,7 +647,15 @@ class RoutineRunner {
     return null;
   }
 
-  _prepareInitialRun({ routine, parentChatId, projectId = null, repoRoot = null, trustApproved = false, readQuotas = null, quotaGate = null } = {}) {
+  _prepareInitialRun({
+    routine,
+    parentChatId,
+    projectId = null,
+    repoRoot = null,
+    trustApproved = false,
+    readQuotas = null,
+    quotaGate = null,
+  }: StartRoutineOptions = {}): string {
     if (!routine || routine.version !== 1) throw new Error('Invalid routine IR.');
     if (!parentChatId) throw new Error('parentChatId is required to start a routine.');
     if (routine.stagingBranch && PROTECTED_BRANCHES.has(routine.stagingBranch.toLowerCase())) {
@@ -274,51 +685,51 @@ class RoutineRunner {
   }
 
   /** Starts a new routine run and returns its initial persisted state. */
-  start(opts = {}) {
+  start(opts: StartRoutineOptions = {}): RoutineRunState | undefined {
     const runId = this._prepareInitialRun(opts);
     this.dispatch(runId, { type: 'START' });
     return this.runs.get(runId);
   }
 
   /** Starts a new routine run via `dispatchAsync` (using live `clankerd` `routine.reduce` when attached). */
-  async startAsync(opts = {}) {
+  async startAsync(opts: StartRoutineOptions = {}): Promise<RoutineRunState | undefined> {
     const runId = this._prepareInitialRun(opts);
     await this.dispatchAsync(runId, { type: 'START' });
     return this.runs.get(runId);
   }
 
-  approveGateTrust(runId, { remember = false } = {}) {
+  approveGateTrust(runId: string, { remember = false }: { remember?: boolean } = {}): RoutineRunState | null {
     const run = this.runs.get(runId);
     if (!run) throw new Error(`Unknown routine run "${runId}".`);
     if (remember && run.gateTrustHash) this.saveTrustHash(run.gateTrustHash);
     return this.dispatch(runId, { type: 'APPROVE_GATE_TRUST' });
   }
 
-  rejectGateTrust(runId) {
+  rejectGateTrust(runId: string): RoutineRunState | null {
     return this.dispatch(runId, { type: 'REJECT_GATE_TRUST' });
   }
 
-  pause(runId) { return this.dispatch(runId, { type: 'PAUSE' }); }
-  resume(runId) { return this.dispatch(runId, { type: 'RESUME' }); }
-  cancel(runId, reason = 'Cancelled by user.') { return this.dispatch(runId, { type: 'CANCEL', reason }); }
-  retryStep(runId, { stepId = null, laneId = null } = {}) { return this.dispatch(runId, { type: 'RETRY_STEP', stepId, laneId }); }
-  skipStep(runId) { return this.dispatch(runId, { type: 'SKIP_STEP' }); }
-  conflictResolved(runId) { return this.dispatch(runId, { type: 'CONFLICT_RESOLVED' }); }
-  quotaHold(runId, { agent, resetsAt, reason }) { return this.dispatch(runId, { type: 'QUOTA_HOLD', agent, resetsAt, reason }); }
-  quotaResumed(runId) { return this.dispatch(runId, { type: 'QUOTA_RESUMED' }); }
-  updateLanePreview(runId, laneId, preview) { return this.dispatch(runId, { type: 'LANE_PREVIEW_UPDATE', laneId, preview }); }
-  recordLaneSteer(runId, laneId, { by = 'user', prompt = '' } = {}) { return this.dispatch(runId, { type: 'LANE_STEERED', laneId, by, prompt }); }
-  recordLaneHandoff(runId, { fromLaneId, toLaneId, note = '' } = {}) { return this.dispatch(runId, { type: 'LANE_HANDOFF', fromLaneId, toLaneId, note }); }
-  updateSupervisor(runId, patch) { return this.dispatch(runId, { type: 'SUPERVISOR_UPDATE', patch }); }
+  pause(runId: string): RoutineRunState | null { return this.dispatch(runId, { type: 'PAUSE' }); }
+  resume(runId: string): RoutineRunState | null { return this.dispatch(runId, { type: 'RESUME' }); }
+  cancel(runId: string, reason = 'Cancelled by user.'): RoutineRunState | null { return this.dispatch(runId, { type: 'CANCEL', reason }); }
+  retryStep(runId: string, { stepId = null, laneId = null }: { stepId?: string | null; laneId?: string | null } = {}): RoutineRunState | null { return this.dispatch(runId, { type: 'RETRY_STEP', stepId, laneId }); }
+  skipStep(runId: string): RoutineRunState | null { return this.dispatch(runId, { type: 'SKIP_STEP' }); }
+  conflictResolved(runId: string): RoutineRunState | null { return this.dispatch(runId, { type: 'CONFLICT_RESOLVED' }); }
+  quotaHold(runId: string, { agent, resetsAt, reason }: { agent?: string; resetsAt?: string | null; reason?: string }): RoutineRunState | null { return this.dispatch(runId, { type: 'QUOTA_HOLD', agent, resetsAt, reason }); }
+  quotaResumed(runId: string): RoutineRunState | null { return this.dispatch(runId, { type: 'QUOTA_RESUMED' }); }
+  updateLanePreview(runId: string, laneId: string, preview: Record<string, unknown>): RoutineRunState | null { return this.dispatch(runId, { type: 'LANE_PREVIEW_UPDATE', laneId, preview }); }
+  recordLaneSteer(runId: string, laneId: string, { by = 'user', prompt = '' }: { by?: string; prompt?: string } = {}): RoutineRunState | null { return this.dispatch(runId, { type: 'LANE_STEERED', laneId, by, prompt }); }
+  recordLaneHandoff(runId: string, { fromLaneId, toLaneId, note = '' }: { fromLaneId?: string; toLaneId?: string; note?: string } = {}): RoutineRunState | null { return this.dispatch(runId, { type: 'LANE_HANDOFF', fromLaneId, toLaneId, note }); }
+  updateSupervisor(runId: string, patch: Record<string, unknown>): RoutineRunState | null { return this.dispatch(runId, { type: 'SUPERVISOR_UPDATE', patch }); }
 
   /** Resolves once the run reaches a non-running state (terminal, paused, waiting_conflict, waiting_quota, or awaiting_gate_trust). */
-  waitForSettled(runId, { timeoutMs = 0 } = {}) {
-    const isSettled = (r) => (!r || r.status !== 'running') && !(this._pendingDispatches.get(runId) > 0);
+  waitForSettled(runId: string, { timeoutMs = 0 }: { timeoutMs?: number } = {}): Promise<RoutineRunState | null> {
+    const isSettled = (r: RoutineRunState | undefined): boolean => (!r || r.status !== 'running') && !((this._pendingDispatches.get(runId) ?? 0) > 0);
     const cur = this.runs.get(runId);
     if (isSettled(cur)) return Promise.resolve(cur || null);
     return new Promise((resolve, reject) => {
-      let timer = null;
-      const check = () => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const check = (): boolean => {
         const latest = this.runs.get(runId);
         if (isSettled(latest)) {
           if (timer) clearTimeout(timer);
@@ -327,8 +738,12 @@ class RoutineRunner {
         }
         return false;
       };
-      if (!this.waiters.has(runId)) this.waiters.set(runId, []);
-      this.waiters.get(runId).push(check);
+      let list = this.waiters.get(runId);
+      if (!list) {
+        list = [];
+        this.waiters.set(runId, list);
+      }
+      list.push(check);
       if (timeoutMs > 0) {
         timer = setTimeout(() => reject(new Error(`Routine ${runId} did not settle within ${timeoutMs}ms.`)), timeoutMs);
         timer.unref?.();
@@ -336,7 +751,7 @@ class RoutineRunner {
     });
   }
 
-  notifyWaiters(runId) {
+  notifyWaiters(runId: string): void {
     const list = this.waiters.get(runId);
     if (!list?.length) return;
     const remaining = list.filter((fn) => !fn());
@@ -344,7 +759,13 @@ class RoutineRunner {
     else this.waiters.delete(runId);
   }
 
-  _applyTransition(runId, state, effects, event, source = 'js') {
+  _applyTransition(
+    runId: string,
+    state: RoutineRunState,
+    effects: RoutineEffect[],
+    event: RoutineEvent,
+    source: 'clankerd' | 'js' = 'js',
+  ): RoutineRunState {
     this._stateEpoch.set(runId, (this._stateEpoch.get(runId) || 0) + 1);
     this.lastReducerSource = source;
     if (source === 'clankerd') this.reducerStats.clankerd += 1;
@@ -363,7 +784,7 @@ class RoutineRunner {
     return state;
   }
 
-  dispatch(runId, event) {
+  dispatch(runId: string, event: RoutineEvent): RoutineRunState | null {
     const prev = this.runs.get(runId);
     if (!prev) return null;
     const { state, effects } = reduceRoutine(prev, { ...event, now: this.now() });
@@ -375,20 +796,20 @@ class RoutineRunner {
    * is attached, falling back transparently to local JS `reduceRoutine` on disconnect or error.
    * Serializes concurrent async transitions per `runId` so lane events never race.
    */
-  dispatchAsync(runId, event) {
+  dispatchAsync(runId: string, event: RoutineEvent): Promise<RoutineRunState | null> {
     const svc = this._resolveDaemonClient();
     if (!svc) {
       return Promise.resolve(this.dispatch(runId, event));
     }
     this._pendingDispatches.set(runId, (this._pendingDispatches.get(runId) || 0) + 1);
-    const tail = this._dispatchQueues.get(runId) || Promise.resolve();
-    const runTask = async () => {
+    const tail: Promise<unknown> = this._dispatchQueues.get(runId) || Promise.resolve();
+    const runTask = async (): Promise<RoutineRunState | null> => {
       const prev = this.runs.get(runId);
       if (!prev) return null;
-      const stampedEvent = { ...event, now: this.now() };
+      const stampedEvent: RoutineEvent = { ...event, now: this.now() };
       const epochBefore = this._stateEpoch.get(runId) || 0;
       const activeSvc = this._resolveDaemonClient();
-      let res = activeSvc
+      let res: { source: 'clankerd' | 'js'; state: RoutineRunState; effects: RoutineEffect[] } = activeSvc
         ? await reduceRoutineViaDaemon(prev, stampedEvent, { daemonClient: activeSvc })
         : { source: 'js', ...reduceRoutine(prev, stampedEvent) };
       if ((this._stateEpoch.get(runId) || 0) !== epochBefore) {
@@ -412,21 +833,32 @@ class RoutineRunner {
     return next;
   }
 
-  _dispatchTransition(runId, event) {
+  _dispatchTransition(runId: string, event: RoutineEvent): Promise<RoutineRunState | null> {
     return this._resolveDaemonClient()
       ? this.dispatchAsync(runId, event)
       : Promise.resolve(this.dispatch(runId, event));
   }
 
-  gitEnv() {
+  gitEnv(): NodeJS.ProcessEnv {
     return this.hostAdapter.gitEnv || process.env;
   }
 
-  buildEnv(run, { step = null, lane = null, worktreePath = null } = {}) {
+  buildEnv(
+    run: RoutineRunState,
+    {
+      step = null,
+      lane = null,
+      worktreePath = null,
+    }: {
+      step?: RoutineStep | null;
+      lane?: RoutineTurnStep | RoutineSplitLaneDef | null;
+      worktreePath?: string | null;
+    } = {},
+  ): Record<string, string> {
     const mediaInfo = typeof this.hostAdapter.getMediaBinEnv === 'function'
       ? (this.hostAdapter.getMediaBinEnv(run) || {})
       : {};
-    const vars = {
+    const vars: Record<string, string> = {
       HOME: os.homedir(),
       REPO: run.repoRoot || '',
       WORKTREE: worktreePath || run.stagingWorktree?.path || run.repoRoot || '',
@@ -451,7 +883,7 @@ class RoutineRunner {
     };
   }
 
-  async executeEffect(runId, effect) {
+  async executeEffect(runId: string, effect: RoutineEffect): Promise<void> {
     const run = this.runs.get(runId);
     if (!run) return;
     try {
@@ -493,7 +925,7 @@ class RoutineRunner {
         }
       }
     } catch (error) {
-      const msg = String(error?.message || error);
+      const msg = errorMessage(error);
       if (effect.type === 'CREATE_STAGING_WORKTREE') await this._dispatchTransition(runId, { type: 'STAGING_READY', error: msg });
       else if (effect.type === 'CREATE_LANE_WORKTREE') await this._dispatchTransition(runId, { type: 'LANE_WORKTREE_READY', laneId: effect.laneId, error: msg });
       else if (effect.type === 'DISPATCH_TURN') await this._dispatchTransition(runId, { type: 'LANE_TURN_FAILED', laneId: effect.laneId, error: msg });
@@ -503,19 +935,20 @@ class RoutineRunner {
     }
   }
 
-  async handleCreateStaging(runId) {
+  async handleCreateStaging(runId: string): Promise<void> {
     const run = this.runs.get(runId);
     if (!run || !run.repoRoot) {
       await this._dispatchTransition(runId, { type: 'STAGING_READY', worktree: null });
       return;
     }
+    const repoRoot = run.repoRoot;
     const base = run.routine.baseBranch || 'HEAD';
     const stagingBranch = run.routine.stagingBranch || `clanker/routine-${slugId(run.routineId, 'run').slice(0, 24)}-${run.runId.slice(-6)}`;
     if (PROTECTED_BRANCHES.has(stagingBranch.toLowerCase())) {
       throw new Error(`Refusing to use protected branch "${stagingBranch}" as staging trunk.`);
     }
-    const made = await gitTree.withRepoLock(run.repoRoot, () => chatWorktree.createWorktreeAsync({
-      repoRoot: run.repoRoot,
+    const made = await gitTree.withRepoLock(repoRoot, () => chatWorktree.createWorktreeAsync({
+      repoRoot,
       title: `routine-${run.routineId}`,
       chatId: run.runId,
       base,
@@ -535,17 +968,18 @@ class RoutineRunner {
     });
   }
 
-  async handleCreateLaneWorktree(runId, stepId, laneId) {
+  async handleCreateLaneWorktree(runId: string, _stepId: string, laneId: string): Promise<void> {
     const run = this.runs.get(runId);
     if (!run || !run.repoRoot) {
       await this._dispatchTransition(runId, { type: 'LANE_WORKTREE_READY', laneId, worktree: null });
       return;
     }
+    const repoRoot = run.repoRoot;
     // Base each lane off the staging trunk HEAD so multi-step routines build sequentially on prior steps.
     const baseRef = run.stagingWorktree?.branch || run.routine.baseBranch || 'HEAD';
     const laneBranch = `clanker/rtn-${run.runId.slice(-6)}-${slugId(laneId, 'lane').slice(0, 24)}`;
-    const made = await gitTree.withRepoLock(run.repoRoot, () => chatWorktree.createWorktreeAsync({
-      repoRoot: run.repoRoot,
+    const made = await gitTree.withRepoLock(repoRoot, () => chatWorktree.createWorktreeAsync({
+      repoRoot,
       title: `${run.routineId}-${laneId}`,
       chatId: `${run.runId}-${laneId}`,
       base: baseRef,
@@ -566,12 +1000,14 @@ class RoutineRunner {
     });
   }
 
-  async handleDispatchTurn(runId, stepId, laneId) {
+  async handleDispatchTurn(runId: string, stepId: string, laneId: string): Promise<void> {
     const run = this.runs.get(runId);
     if (!run || run.status !== 'running') return;
     const step = run.routine.steps.find((s) => s.id === stepId);
     const laneState = run.lanes[laneId];
-    const laneDef = step?.kind === 'split' ? step.lanes.find((l) => l.id === laneId) : step;
+    const laneDef: RoutineTurnStep | RoutineSplitLaneDef | undefined = step?.kind === 'split'
+      ? step.lanes.find((l) => l.id === laneId)
+      : (step?.kind === 'turn' ? step : undefined);
     if (!step || !laneState || !laneDef) throw new Error(`Missing step/lane definition (${stepId}/${laneId}).`);
 
     const workspaceDir = laneState.worktree?.path || run.stagingWorktree?.path || run.repoRoot;
@@ -592,7 +1028,7 @@ class RoutineRunner {
       const spentUsd = Number(run.budgetUsage?.usd || 0);
       const role = (stepId === 'fix' || laneId === 'fix' || /^fix[-_]/.test(String(laneId || ''))) ? 'editor' : 'scout';
       const quotas = readQuotasFn ? await readQuotasFn({ run, step, lane: laneDef, agent: modelId, role }) : null;
-      const effectiveBudget = readQuotasFn || quotaGateFn
+      const effectiveBudget: RoutineBudget | null = readQuotasFn || quotaGateFn
         ? budget
         : { maxTokens: budget?.maxTokens ?? null, maxUsd: budget?.maxUsd ?? null };
       const gate = quotaGateFn
@@ -668,7 +1104,7 @@ class RoutineRunner {
       return;
     }
 
-    let headCommit = null;
+    let headCommit: string | null = null;
     if (workspaceDir && run.repoRoot) {
       try {
         headCommit = (await gitTree.execGit(workspaceDir, ['rev-parse', 'HEAD'])).trim();
@@ -682,11 +1118,13 @@ class RoutineRunner {
     });
   }
 
-  async handleVerifyLaneFiles(runId, stepId, laneId) {
+  async handleVerifyLaneFiles(runId: string, stepId: string, laneId: string): Promise<void> {
     const run = this.runs.get(runId);
     if (!run || run.status !== 'running') return;
     const step = run.routine.steps.find((s) => s.id === stepId);
-    const laneDef = step?.kind === 'split' ? step.lanes.find((l) => l.id === laneId) : step;
+    const laneDef: RoutineTurnStep | RoutineSplitLaneDef | undefined = step?.kind === 'split'
+      ? step.lanes.find((l) => l.id === laneId)
+      : (step?.kind === 'turn' ? step : undefined);
     const laneState = run.lanes[laneId];
     if (!laneDef || !laneState) return;
 
@@ -695,9 +1133,11 @@ class RoutineRunner {
       await this._dispatchTransition(runId, { type: 'LANE_FILES_VERIFIED', laneId, ok: true, changedFiles: [], violations: [] });
       return;
     }
+    const wtPath = wt.path;
+    const repoRoot = run.repoRoot;
 
     const baseCommit = wt.baseCommit || 'HEAD';
-    const changes = chatWorktree.changesAgainstBase({ path: wt.path, baseCommit, env: this.gitEnv() });
+    const changes = chatWorktree.changesAgainstBase({ path: wtPath, baseCommit, env: this.gitEnv() });
     const changedFiles = changes.map((c) => c.file);
     const scope = verifyPathScope(changedFiles, { allow: laneDef.allow || [], deny: laneDef.deny || [] });
     if (!scope.ok) {
@@ -713,18 +1153,18 @@ class RoutineRunner {
 
     // If the lane has uncommitted verified edits on its own isolated worktree branch, commit them cleanly so merge works.
     let headCommit = laneState.headCommit;
-    const status = await chatWorktree.worktreeStatusAsync({ path: wt.path, baseCommit, env: this.gitEnv() });
+    const status = await chatWorktree.worktreeStatusAsync({ path: wtPath, baseCommit, env: this.gitEnv() });
     if (status.dirty > 0 && laneState.worktree?.managed) {
-      await gitTree.withRepoLock(run.repoRoot, async () => {
-        await gitTree.execGit(wt.path, ['add', '-A']);
-        const staged = (await gitTree.execGit(wt.path, ['diff', '--cached', '--name-only'])).trim();
+      await gitTree.withRepoLock(repoRoot, async () => {
+        await gitTree.execGit(wtPath, ['add', '-A']);
+        const staged = (await gitTree.execGit(wtPath, ['diff', '--cached', '--name-only'])).trim();
         if (staged) {
-          await gitTree.execGit(wt.path, ['commit', '-m', `routine(${run.routineId}/${laneId}): ${laneDef.title}`]);
+          await gitTree.execGit(wtPath, ['commit', '-m', `routine(${run.routineId}/${laneId}): ${laneDef.title}`]);
         }
       });
     }
     try {
-      headCommit = (await gitTree.execGit(wt.path, ['rev-parse', 'HEAD'])).trim();
+      headCommit = (await gitTree.execGit(wtPath, ['rev-parse', 'HEAD'])).trim();
     } catch { /* ignore */ }
 
     await this._dispatchTransition(runId, {
@@ -737,21 +1177,23 @@ class RoutineRunner {
     });
   }
 
-  async handleMergeLanes(runId, stepId, laneIds) {
+  async handleMergeLanes(runId: string, stepId: string, laneIds: string[]): Promise<void> {
     const run = this.runs.get(runId);
     if (!run || run.status !== 'running') return;
     const step = run.routine.steps.find((s) => s.id === stepId);
     const stepState = run.stepStates[stepId];
-    if (!step || !stepState) return;
+    if (!step || step.kind !== 'merge' || !stepState) return;
 
     const staging = run.stagingWorktree;
     if (!staging?.path || !run.repoRoot) {
       await this._dispatchTransition(runId, { type: 'MERGE_RESULT', stepId, ok: true, mergedLanes: laneIds });
       return;
     }
+    const stagingPath = staging.path;
+    const repoRoot = run.repoRoot;
 
     const alreadyMerged = new Set(stepState.mergedLanes || []);
-    const mergedNow = [];
+    const mergedNow: string[] = [];
 
     for (const laneId of laneIds) {
       if (alreadyMerged.has(laneId)) continue;
@@ -762,24 +1204,24 @@ class RoutineRunner {
       }
       const laneBranch = lane.worktree.branch;
       // Check if lane has any new commits relative to staging HEAD
-      const aheadOut = (await gitTree.execGit(staging.path, ['rev-list', '--count', `HEAD..${laneBranch}`]).catch(() => '0')).trim();
+      const aheadOut = (await gitTree.execGit(stagingPath, ['rev-list', '--count', `HEAD..${laneBranch}`]).catch(() => '0')).trim();
       if (Number(aheadOut) === 0) {
         mergedNow.push(laneId);
         continue;
       }
 
       // 1. Pre-check with `git merge-tree --write-tree` (non-destructive conflict check, Git >= 2.38)
-      const precheck = await new Promise((resolve) => {
+      const precheck = await new Promise<MergeTreePrecheck>((resolve) => {
         const child = spawn('git', ['merge-tree', '--write-tree', 'HEAD', laneBranch], {
-          cwd: staging.path,
+          cwd: stagingPath,
           env: gitTree.gitEnv(this.gitEnv()),
           stdio: ['ignore', 'pipe', 'pipe'],
           windowsHide: true,
         });
         let out = '';
         let err = '';
-        child.stdout?.on('data', (c) => { out += c.toString('utf8'); });
-        child.stderr?.on('data', (c) => { err += c.toString('utf8'); });
+        child.stdout?.on('data', (c: Buffer) => { out += c.toString('utf8'); });
+        child.stderr?.on('data', (c: Buffer) => { err += c.toString('utf8'); });
         child.on('error', () => resolve({ supported: false }));
         child.on('close', (code) => {
           if (/unknown option|usage: git merge-tree/i.test(err)) resolve({ supported: false });
@@ -805,23 +1247,23 @@ class RoutineRunner {
       }
 
       // 2. Execute the actual merge into the staging trunk worktree under repo lock
-      const mergeErr = await gitTree.withRepoLock(run.repoRoot, async () => {
+      const mergeErr = await gitTree.withRepoLock(repoRoot, async (): Promise<{ files: string[]; message: string } | null> => {
         try {
           if (step.strategy === 'squash') {
-            await gitTree.execGit(staging.path, ['merge', '--squash', laneBranch]);
-            await gitTree.execGit(staging.path, ['commit', '-m', `routine(${run.routineId}): squash ${laneId} (${laneBranch})`]);
+            await gitTree.execGit(stagingPath, ['merge', '--squash', laneBranch]);
+            await gitTree.execGit(stagingPath, ['commit', '-m', `routine(${run.routineId}): squash ${laneId} (${laneBranch})`]);
           } else {
-            await gitTree.execGit(staging.path, ['merge', '--no-ff', '-m', `routine(${run.routineId}): merge ${laneId} (${laneBranch})`, laneBranch]);
+            await gitTree.execGit(stagingPath, ['merge', '--no-ff', '-m', `routine(${run.routineId}): merge ${laneId} (${laneBranch})`, laneBranch]);
           }
           return null;
         } catch (err) {
-          let conflictFiles = [];
+          let conflictFiles: string[] = [];
           try {
-            const unmerged = (await gitTree.execGit(staging.path, ['diff', '--name-only', '--diff-filter=U'])).trim();
+            const unmerged = (await gitTree.execGit(stagingPath, ['diff', '--name-only', '--diff-filter=U'])).trim();
             conflictFiles = unmerged ? unmerged.split(/\r?\n/).filter(Boolean) : [];
           } catch { /* ignore */ }
-          try { await gitTree.execGit(staging.path, ['merge', '--abort']); } catch { /* ignore */ }
-          return { files: conflictFiles, message: String(err.message || err) };
+          try { await gitTree.execGit(stagingPath, ['merge', '--abort']); } catch { /* ignore */ }
+          return { files: conflictFiles, message: errorMessage(err) };
         }
       });
 
@@ -842,12 +1284,14 @@ class RoutineRunner {
       }
       mergedNow.push(laneId);
       // Clean up temporary managed lane worktree directory once its branch is safely merged into staging.
-      if (lane.worktree?.managed && lane.worktree?.path) {
+      const laneWorktree = lane.worktree;
+      if (laneWorktree?.managed && laneWorktree.path) {
+        const laneWtPath = laneWorktree.path;
         try {
-          await gitTree.withRepoLock(run.repoRoot, async () => {
-            const st = await chatWorktree.worktreeStatusAsync({ path: lane.worktree.path, baseCommit: lane.worktree.baseCommit, env: this.gitEnv() });
+          await gitTree.withRepoLock(repoRoot, async () => {
+            const st = await chatWorktree.worktreeStatusAsync({ path: laneWtPath, baseCommit: laneWorktree.baseCommit, env: this.gitEnv() });
             if (st.dirty === 0) {
-              await chatWorktree.removeWorktreeAsync({ ...lane.worktree, repoRoot: run.repoRoot, force: false, env: this.gitEnv() });
+              await chatWorktree.removeWorktreeAsync({ ...laneWorktree, repoRoot, force: false, env: this.gitEnv() });
             }
           });
         } catch { /* non-fatal cleanup */ }
@@ -857,11 +1301,11 @@ class RoutineRunner {
     await this._dispatchTransition(runId, { type: 'MERGE_RESULT', stepId, ok: true, mergedLanes: mergedNow });
   }
 
-  async handleRunGate(runId, stepId) {
+  async handleRunGate(runId: string, stepId: string): Promise<void> {
     const run = this.runs.get(runId);
     if (!run || run.status !== 'running') return;
     const step = run.routine.steps.find((s) => s.id === stepId);
-    if (!step) return;
+    if (!step || step.kind !== 'gate') return;
 
     const cwd = run.stagingWorktree?.path || run.repoRoot || this.sessionDir;
     const env = this.buildEnv(run, { step, worktreePath: cwd });
@@ -869,7 +1313,7 @@ class RoutineRunner {
     const ctrl = new AbortController();
     this.activeControllers.set(runId, ctrl);
 
-    const results = [];
+    const results: GateCommandResult[] = [];
     let allOk = true;
     for (let i = 0; i < step.commands.length; i++) {
       const command = step.commands[i];

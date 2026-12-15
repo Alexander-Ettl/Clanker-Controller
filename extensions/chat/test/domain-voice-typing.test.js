@@ -368,7 +368,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const dictionary = require('../lib/voice-dictionary');
+const dictionary = require('../lib/voice-dictionary.ts');
 
 const withDictionary = async (run) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-dictionary-'));
@@ -488,7 +488,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const dictionary = require('../lib/voice-dictionary');
+const dictionary = require('../lib/voice-dictionary.ts');
 const { scanProject, looksLikeTerm } = require('../lib/voice-scan');
 
 const PROJECTS = [{ id: 'visor', name: 'Visor' }, { id: 'plant', name: 'Plant Sim' }, { id: 'site', name: 'Website' }];

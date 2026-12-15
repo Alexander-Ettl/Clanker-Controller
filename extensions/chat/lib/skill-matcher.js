@@ -7,7 +7,7 @@
 // Piggybacks on Router.route() during Auto-routed turns (zero extra round-trip) and runs
 // a fast standalone System-One call when a specific model is selected manually.
 
-const { config: routingConfig, redact, privateProject, splitQuote } = require('./routing');
+const { config: routingConfig, redact, privateProject, splitQuote } = require('./routing.ts');
 const { isSubstantive } = require('./work-context');
 const { extractAttachedSkillNames } = require('./skills-catalog');
 const { isSkillAutoEnabled } = require('./skill-prefs');

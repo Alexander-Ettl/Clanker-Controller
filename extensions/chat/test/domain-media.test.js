@@ -4,7 +4,7 @@
 (() => {
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const blenderPreview = require('../lib/blender-preview');
+const blenderPreview = require('../lib/blender-preview.ts');
 
 test('blender-preview normalizes styles, quality, aspect ratio, and camera framing', () => {
   const blendDef = blenderPreview.normalizeRenderOptions('/tmp/hero.blend', {});
@@ -50,7 +50,7 @@ const {
   createCadLiveTracker,
   detectCadActivityStart,
   detectCadArtifact,
-} = require('../lib/cad-live-preview.js');
+} = require('../lib/cad-live-preview.ts');
 
 test('detectCadActivityStart identifies Blender, SolidCraft, build123d, and CAD scripts without hijacking image gen', () => {
   const tracker = createCadLiveTracker();
@@ -1681,7 +1681,7 @@ const livePreview = require('../lib/live-preview.js');
 const composerMentions = require('../webview-src/scripts/composer-mentions.ts');
 const videoRoutines = require('../lib/video-routines.js');
 const routineParser = require('../lib/routine-parser.js');
-const { RoutineRunner } = require('../lib/routine-runner.js');
+const { RoutineRunner } = require('../lib/routine-runner.ts');
 const videoPresets = require('../lib/video-presets.js');
 const videoCli = require('../lib/video-cli.js');
 

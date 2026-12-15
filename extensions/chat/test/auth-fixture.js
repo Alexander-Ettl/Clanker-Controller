@@ -6,7 +6,7 @@
 
 const os = require('node:os');
 const path = require('node:path');
-const { CliAccounts, terminalSpec } = require('../lib/cli-accounts');
+const { CliAccounts, terminalSpec } = require('../lib/cli-accounts.ts');
 
 const CRASH = 'Error: Missing optional dependency @openai/codex-win32-x64. Reinstall Codex: npm install -g @openai/codex@latest\n    at findCodexExecutable (file:///C:/npm/codex.js:107:9)';
 

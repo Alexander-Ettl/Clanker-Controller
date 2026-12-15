@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const os = require('node:os');
-const { StreamEngine, normalizeEvents, geminiToolTarget } = require('../lib/stream-engine');
+const { StreamEngine, normalizeEvents, geminiToolTarget } = require('../lib/stream-engine.ts');
 const { recordProviderNotice, recordToolEnd } = require('../lib/turn-record');
 const toolFormat = require('../webview-src/scripts/tool-format.ts');
 

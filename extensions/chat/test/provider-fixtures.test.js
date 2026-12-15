@@ -7,7 +7,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { StreamEngine } = require('../lib/stream-engine.js');
+const { StreamEngine } = require('../lib/stream-engine.ts');
 
 const root = path.join(__dirname, 'fixtures', 'providers');
 const cases = [];

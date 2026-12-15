@@ -5,16 +5,287 @@
 // and guarded agents project big-screen interactive 3D/2D CAD models, multi-port loopback web
 // previews, and a native GitHub PR/Issue/Release viewer with select-to-quote onto the center canvas.
 
-const crypto = require('node:crypto');
-const fs = require('node:fs');
-const path = require('node:path');
-const { isLoopbackHttpUrl, redactPreviewUrl, renderLivePreviewHtml } = require('./live-preview.js');
-const { fetchGithubImageDataUrl } = require('./github-refs.js');
-const { extensionRoot } = require('./paths.ts');
+const crypto = require('node:crypto') as typeof import('node:crypto');
+const fs = require('node:fs') as typeof import('node:fs');
+const path = require('node:path') as typeof import('node:path');
+
+interface LivePreviewModule {
+  isLoopbackHttpUrl: (url: unknown) => url is string;
+  redactPreviewUrl: (url: string) => string;
+  renderLivePreviewHtml: (opts: { url: string; displayUrl: string; title: string; kind: string }) => string;
+}
+
+interface GithubRefsModule {
+  fetchGithubImageDataUrl: (url: string, opts?: { cwd?: string }) => Promise<string>;
+}
+
+interface PathsModule {
+  extensionRoot: () => string;
+}
+
+const { isLoopbackHttpUrl, redactPreviewUrl, renderLivePreviewHtml } = require('./live-preview.js') as LivePreviewModule;
+const { fetchGithubImageDataUrl } = require('./github-refs.js') as GithubRefsModule;
+const { extensionRoot } = require('./paths.ts') as PathsModule;
+
+interface GithubViewAssets {
+  css: string;
+  js: string;
+}
+
+interface CadStageModel {
+  uri?: string;
+  name?: string;
+  filePath?: string;
+  ext?: string;
+  size?: number;
+  sourceHint?: string;
+}
+
+interface RenderCadStageHtmlOptions {
+  cspSource?: string;
+  styleUri?: string;
+  cadParsersUri?: string;
+  cadViewerUri?: string;
+  occtJsUri?: string;
+  occtWasmUri?: string;
+  model?: CadStageModel;
+  upAxis?: string;
+  autoOrient?: boolean;
+  programOrientations?: Record<string, unknown>;
+  revision?: number;
+}
+
+interface GithubItemLike {
+  kind?: string;
+  number?: number;
+  title?: string;
+  author?: string;
+  url?: string;
+  additions?: number;
+  deletions?: number;
+  commentsCount?: number;
+  [key: string]: unknown;
+}
+
+interface GithubReleaseLike {
+  tagName?: string;
+  name?: string;
+  publishedAt?: string;
+  url?: string;
+  [key: string]: unknown;
+}
+
+interface RenderGithubStageHtmlOptions {
+  cspSource?: string;
+  githubViewCssUri?: string;
+  githubViewJsUri?: string;
+  repoName?: string;
+  items?: GithubItemLike[];
+  releases?: GithubReleaseLike[];
+  selectedDetail?: GithubItemLike | GithubReleaseLike | null;
+  activeTab?: string;
+}
+
+interface VscodeUriLike {
+  toString(): string;
+}
+
+interface VscodeWebviewLike {
+  html: string;
+  cspSource?: string;
+  asWebviewUri?: (uri: VscodeUriLike) => VscodeUriLike;
+  postMessage: (message: unknown) => unknown;
+  onDidReceiveMessage: (listener: (msg: Record<string, unknown>) => unknown) => unknown;
+}
+
+interface VscodeWebviewPanelLike {
+  title: string;
+  viewColumn?: number;
+  webview: VscodeWebviewLike;
+  reveal: (viewColumn?: number, preserveFocus?: boolean) => void;
+  dispose: () => void;
+  onDidDispose: (listener: () => void) => unknown;
+}
+
+interface VscodeApiLike {
+  ViewColumn?: { One?: number };
+  Uri?: {
+    parse: (value: string) => VscodeUriLike;
+    joinPath?: (base: VscodeUriLike, ...pathSegments: string[]) => VscodeUriLike;
+    file?: (filePath: string) => VscodeUriLike;
+  };
+  env?: {
+    openExternal?: (uri: VscodeUriLike) => unknown;
+  };
+  window?: {
+    createWebviewPanel?: (
+      viewType: string,
+      title: string,
+      showOptions: { viewColumn: number; preserveFocus: boolean },
+      options: Record<string, unknown>,
+    ) => VscodeWebviewPanelLike;
+  };
+}
+
+interface ResolvedCadFile {
+  uri?: string;
+  name?: string;
+  path?: string;
+  convertedFormat?: string;
+  ext?: string;
+  size?: number;
+}
+
+interface CadSettings {
+  upAxis?: string;
+  autoOrient?: boolean;
+  programOrientations?: Record<string, unknown>;
+}
+
+interface GithubRefsServiceLike {
+  query: (repoRoot: string, query: string) => Promise<{ items?: GithubItemLike[] }>;
+  listReleases?: (repoRoot: string) => Promise<GithubReleaseLike[]>;
+  inspect: (repoRoot: string, target: { kind?: string; number?: number; url?: string }) => Promise<GithubItemLike | null>;
+  refresh: (repoRoot: string) => Promise<unknown>;
+}
+
+interface VendorAssetCacheLike {
+  cacheRootDir?: string;
+  handleWebviewMessage?: (msg: Record<string, unknown>, ctx: { webview: VscodeWebviewLike; vscodeApi: VscodeApiLike }) => boolean;
+}
+
+interface StageManagerOptions {
+  maxSlots?: number;
+  extensionUri?: VscodeUriLike;
+  vendorAssetCache?: VendorAssetCacheLike;
+  resolveCadFile?: (filePath: string) => Promise<ResolvedCadFile | null>;
+  getCadSettings?: () => CadSettings | null | undefined;
+  getGithubRefs?: () => GithubRefsServiceLike | null | undefined;
+  onOpenFile?: (filePath: string) => void;
+  onAttachCadView?: (payload: { chatId: string; path: string; name: string; snap: unknown }) => void;
+  onQuoteToChat?: (payload: {
+    chatId: string;
+    text: string;
+    sourceLabel: string;
+    filePath?: string;
+    sourceUrl?: string;
+    kind: string;
+    number?: number | null;
+    focusComposer?: boolean;
+  }) => void;
+}
+
+type StageSlotKind = 'web' | 'cad' | 'github';
+
+interface StageSlotRecord {
+  slot: string;
+  kind: StageSlotKind;
+  title: string;
+  target: string;
+  port: number;
+  chatId: string;
+  owner: string;
+  revision: number;
+  createdAt: number;
+  updatedAt: number;
+  panel: VscodeWebviewPanelLike;
+  repoName?: string;
+  repoRoot?: string;
+}
+
+interface StageSlotSummary {
+  slot: string;
+  kind: StageSlotKind;
+  title: string;
+  target: string;
+  chatId: string;
+  owner: string;
+  revision: number;
+  updatedAt: number;
+}
+
+interface OpenWebOptions {
+  url?: string;
+  title?: string;
+  displayUrl?: string;
+  kind?: string;
+  slot?: string;
+  preserveFocus?: boolean;
+  viewColumn?: number;
+  chatId?: string;
+  owner?: string;
+}
+
+interface OpenCadOptions {
+  filePath?: string;
+  uri?: string;
+  name?: string;
+  ext?: string;
+  size?: number;
+  sourceHint?: string;
+  slot?: string;
+  preserveFocus?: boolean;
+  viewColumn?: number;
+  chatId?: string;
+  owner?: string;
+}
+
+interface UpdateCadPayload {
+  filePath?: string;
+  name?: string;
+  ext?: string;
+  size?: number;
+  engine?: string;
+}
+
+interface OpenGithubOptions {
+  repoRoot?: string;
+  repoName?: string;
+  kind?: string;
+  number?: number | null;
+  url?: string;
+  tab?: string;
+  slot?: string;
+  preserveFocus?: boolean;
+  viewColumn?: number;
+  chatId?: string;
+  owner?: string;
+}
+
+interface CloseSlotOptions {
+  requesterOwner?: string;
+  isWorker?: boolean;
+}
+
+interface CloseSlotResult {
+  closed: boolean;
+  reason?: 'not_found' | 'forbidden';
+  slot?: string;
+  kind?: StageSlotKind;
+}
+
+interface LivePreviewAdapter {
+  open: (args?: OpenWebOptions) => boolean;
+  isOpen: () => boolean;
+  currentUrl: () => string;
+  dispose: () => void;
+}
+
+interface StageManager {
+  openWeb: (opts?: OpenWebOptions) => StageSlotSummary | null;
+  openCad: (opts?: OpenCadOptions) => Promise<StageSlotSummary | null>;
+  updateCadIfOpen: (update: UpdateCadPayload | null | undefined) => Promise<StageSlotSummary | null>;
+  openGithub: (opts?: OpenGithubOptions) => Promise<StageSlotSummary | null>;
+  close: (slotId: string, opts?: CloseSlotOptions) => CloseSlotResult;
+  list: () => StageSlotSummary[];
+  dispose: () => void;
+  asLivePreviewAdapter: () => LivePreviewAdapter;
+}
 
 const MEDIA_DIR = path.join(extensionRoot(), 'media');
-let cachedGithubViewAssets = null;
-function readInlineGithubViewAssets() {
+let cachedGithubViewAssets: GithubViewAssets | null = null;
+
+function readInlineGithubViewAssets(): GithubViewAssets {
   if (cachedGithubViewAssets) return cachedGithubViewAssets;
   try {
     cachedGithubViewAssets = {
@@ -29,7 +300,7 @@ function readInlineGithubViewAssets() {
 
 const MAX_STAGE_SLOTS = 4;
 
-function escapeHtml(value) {
+function escapeHtml(value: unknown): string {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -38,7 +309,7 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
-function escapeScriptJson(value) {
+function escapeScriptJson(value: unknown): string {
   return JSON.stringify(value)
     .replace(/</g, '\\u003c')
     .replace(/>/g, '\\u003e')
@@ -47,11 +318,11 @@ function escapeScriptJson(value) {
     .replace(/\u2029/g, '\\u2029');
 }
 
-function makeNonce() {
+function makeNonce(): string {
   return crypto.randomBytes(16).toString('base64');
 }
 
-function sanitizeSlotId(raw, fallback) {
+function sanitizeSlotId(raw: unknown, fallback: string): string {
   const clean = String(raw || '').trim().replace(/[^a-zA-Z0-9._:-]+/g, '-').slice(0, 64);
   return clean || fallback;
 }
@@ -69,7 +340,7 @@ function renderCadStageHtml({
   autoOrient = true,
   programOrientations = {},
   revision = 1,
-} = {}) {
+}: RenderCadStageHtmlOptions = {}): string {
   const nonce = makeNonce();
   const title = escapeHtml(model.name || 'CAD Stage');
   const csp = cspSource
@@ -251,7 +522,7 @@ function renderGithubStageHtml({
   releases = [],
   selectedDetail = null,
   activeTab = 'prs',
-} = {}) {
+}: RenderGithubStageHtmlOptions = {}): string {
   const nonce = makeNonce();
   const inlineAssets = (!githubViewCssUri || !githubViewJsUri) ? readInlineGithubViewAssets() : null;
   const csp = cspSource
@@ -551,15 +822,26 @@ ${viewCssTag}
  * Multi-slot Stage Manager owning VS Code center editor panels (web previews, interactive CAD,
  * and native GitHub Stage). Enforces preserveFocus, bounded slot eviction, and ownership guardrails.
  */
-function createStageManager(vscodeApi, opts = {}) {
-  const slots = new Map(); // slotId -> { slot, kind, title, target, port, chatId, owner, revision, createdAt, updatedAt, panel }
+function createStageManager(vscodeApi: VscodeApiLike | null | undefined, opts: StageManagerOptions = {}): StageManager {
+  const slots = new Map<string, StageSlotRecord>();
   const maxSlots = Math.max(1, Number(opts.maxSlots) || MAX_STAGE_SLOTS);
 
-  const defaultColumn = (viewColumn) => viewColumn || vscodeApi?.ViewColumn?.One || 1;
+  const defaultColumn = (viewColumn?: number): number => viewColumn || vscodeApi?.ViewColumn?.One || 1;
 
-  const evictIfFull = (incomingSlot) => {
+  const summarize = (rec: StageSlotRecord): StageSlotSummary => ({
+    slot: rec.slot,
+    kind: rec.kind,
+    title: rec.title,
+    target: rec.target,
+    chatId: rec.chatId,
+    owner: rec.owner,
+    revision: rec.revision,
+    updatedAt: rec.updatedAt,
+  });
+
+  const evictIfFull = (incomingSlot: string): void => {
     if (slots.has(incomingSlot) || slots.size < maxSlots) return;
-    let oldest = null;
+    let oldest: StageSlotRecord | null = null;
     for (const rec of slots.values()) {
       if (!oldest || rec.updatedAt < oldest.updatedAt) oldest = rec;
     }
@@ -569,7 +851,7 @@ function createStageManager(vscodeApi, opts = {}) {
     }
   };
 
-  const trackPanel = (record) => {
+  const trackPanel = (record: StageSlotRecord): void => {
     slots.set(record.slot, record);
     record.panel.onDidDispose(() => {
       if (slots.get(record.slot)?.panel === record.panel) slots.delete(record.slot);
@@ -586,7 +868,7 @@ function createStageManager(vscodeApi, opts = {}) {
     viewColumn,
     chatId = '',
     owner = 'user',
-  } = {}) => {
+  }: OpenWebOptions = {}): StageSlotSummary | null => {
     if (!vscodeApi?.window?.createWebviewPanel || !isLoopbackHttpUrl(url)) return null;
     const parsed = new URL(url);
     const port = Number(parsed.port);
@@ -627,12 +909,12 @@ function createStageManager(vscodeApi, opts = {}) {
     );
     panel.webview.html = renderLivePreviewHtml({ url, displayUrl: shownUrl, title, kind });
     panel.webview.onDidReceiveMessage((msg) => {
-      if (msg?.type === 'openExternal' && isLoopbackHttpUrl(msg.url)) {
+      if (msg?.type === 'openExternal' && isLoopbackHttpUrl(msg.url) && vscodeApi.Uri) {
         void vscodeApi.env?.openExternal?.(vscodeApi.Uri.parse(msg.url));
       }
     });
     const now = Date.now();
-    const record = { slot: slotId, kind: 'web', title, target: url, port, chatId, owner, revision: 1, createdAt: now, updatedAt: now, panel };
+    const record: StageSlotRecord = { slot: slotId, kind: 'web', title, target: url, port, chatId, owner, revision: 1, createdAt: now, updatedAt: now, panel };
     trackPanel(record);
     return summarize(record);
   };
@@ -649,11 +931,12 @@ function createStageManager(vscodeApi, opts = {}) {
     viewColumn,
     chatId = '',
     owner = 'user',
-  } = {}) => {
+  }: OpenCadOptions = {}): Promise<StageSlotSummary | null> => {
     if (!vscodeApi?.window?.createWebviewPanel || !filePath) return null;
     const slotId = sanitizeSlotId(slot, 'cad:primary');
     const targetColumn = defaultColumn(viewColumn);
-    const resolved = uri ? { uri, name: name || path.basename(filePath), ext, size, path: filePath }
+    const resolved: ResolvedCadFile | null = uri
+      ? { uri, name: name || path.basename(filePath), ext, size, path: filePath }
       : (opts.resolveCadFile ? await opts.resolveCadFile(filePath) : null);
     if (!resolved || !resolved.uri) return null;
 
@@ -693,7 +976,7 @@ function createStageManager(vscodeApi, opts = {}) {
     const vendorCacheUri = opts.vendorAssetCache?.cacheRootDir && vscodeApi.Uri?.file
       ? vscodeApi.Uri.file(opts.vendorAssetCache.cacheRootDir)
       : null;
-    const localResourceRoots = [mediaUri, vendorCacheUri].filter(Boolean);
+    const localResourceRoots = [mediaUri, vendorCacheUri].filter((u): u is VscodeUriLike => Boolean(u));
     const panel = vscodeApi.window.createWebviewPanel(
       'aiChatPanel.cadStage',
       `${modelName} · CAD Stage`,
@@ -705,7 +988,9 @@ function createStageManager(vscodeApi, opts = {}) {
       },
     );
     const webview = panel.webview;
-    const assetUri = (...segs) => (mediaUri && webview.asWebviewUri ? String(webview.asWebviewUri(vscodeApi.Uri.joinPath(mediaUri, ...segs))) : '');
+    const assetUri = (...segs: string[]): string => (mediaUri && webview.asWebviewUri && vscodeApi.Uri?.joinPath
+      ? String(webview.asWebviewUri(vscodeApi.Uri.joinPath(mediaUri, ...segs)))
+      : '');
     const cadSettings = opts.getCadSettings?.() || {};
     webview.html = renderCadStageHtml({
       cspSource: webview.cspSource || '',
@@ -720,18 +1005,31 @@ function createStageManager(vscodeApi, opts = {}) {
       programOrientations: cadSettings.programOrientations || {},
       revision: 1,
     });
+    const now = Date.now();
+    const record: StageSlotRecord = { slot: slotId, kind: 'cad', title: modelName, target: model.filePath, port: 0, chatId, owner, revision: 1, createdAt: now, updatedAt: now, panel };
     webview.onDidReceiveMessage(async (msg) => {
       if (!msg || typeof msg !== 'object') return;
       if (opts.vendorAssetCache?.handleWebviewMessage?.(msg, { webview, vscodeApi })) return;
-      if (msg.type === 'openFile' && msg.path) {
+      if (msg.type === 'openFile' && typeof msg.path === 'string' && msg.path) {
         opts.onOpenFile?.(msg.path);
-      } else if (msg.type === 'reloadCad' && msg.path) {
+      } else if (msg.type === 'reloadCad' && typeof msg.path === 'string' && msg.path) {
         await openCad({ filePath: msg.path, slot: slotId, preserveFocus: true, viewColumn: panel.viewColumn, chatId: record.chatId, owner: record.owner });
       } else if (msg.type === 'attachCadView') {
-        opts.onAttachCadView?.({ chatId: record.chatId, path: msg.path || record.target, name: msg.name || record.title, snap: msg.snap || null });
+        opts.onAttachCadView?.({
+          chatId: record.chatId,
+          path: typeof msg.path === 'string' && msg.path ? msg.path : record.target,
+          name: typeof msg.name === 'string' && msg.name ? msg.name : record.title,
+          snap: msg.snap ?? null,
+        });
       } else if (msg.type === 'quoteCadSelection') {
-        const cad = msg.cad || {};
-        const nameLabel = msg.name || record.title;
+        const cad = (msg.cad && typeof msg.cad === 'object' ? msg.cad : {}) as {
+          format?: string;
+          point?: unknown[];
+          view?: string;
+          bounds?: string;
+          note?: string;
+        };
+        const nameLabel = typeof msg.name === 'string' && msg.name ? msg.name : record.title;
         const summary = [
           `CAD Stage (${nameLabel}${cad.format ? ` · ${cad.format}` : ''})`,
           Array.isArray(cad.point) ? `Point: (${cad.point.map((n) => Number(n).toFixed(2)).join(', ')})` : '',
@@ -739,16 +1037,20 @@ function createStageManager(vscodeApi, opts = {}) {
           cad.bounds ? `Bounds: ${cad.bounds}` : '',
           cad.note || '',
         ].filter(Boolean).join(' · ');
-        opts.onQuoteToChat?.({ chatId: record.chatId, text: summary, sourceLabel: `${nameLabel} (CAD Stage)`, filePath: msg.path || record.target, kind: 'cad' });
+        opts.onQuoteToChat?.({
+          chatId: record.chatId,
+          text: summary,
+          sourceLabel: `${nameLabel} (CAD Stage)`,
+          filePath: typeof msg.path === 'string' && msg.path ? msg.path : record.target,
+          kind: 'cad',
+        });
       }
     });
-    const now = Date.now();
-    const record = { slot: slotId, kind: 'cad', title: modelName, target: model.filePath, port: 0, chatId, owner, revision: 1, createdAt: now, updatedAt: now, panel };
     trackPanel(record);
     return summarize(record);
   };
 
-  const updateCadIfOpen = async (update) => {
+  const updateCadIfOpen = async (update: UpdateCadPayload | null | undefined): Promise<StageSlotSummary | null> => {
     if (!update?.filePath) return null;
     const norm = path.resolve(update.filePath);
     for (const rec of slots.values()) {
@@ -782,19 +1084,27 @@ function createStageManager(vscodeApi, opts = {}) {
     viewColumn,
     chatId = '',
     owner = 'user',
-  } = {}) => {
+  }: OpenGithubOptions = {}): Promise<StageSlotSummary | null> => {
     if (!vscodeApi?.window?.createWebviewPanel) return null;
     const slotId = sanitizeSlotId(slot, 'gh:hub');
     const targetColumn = defaultColumn(viewColumn);
     const svc = opts.getGithubRefs?.();
     const displayRepo = repoName || (repoRoot ? path.basename(repoRoot) : 'GitHub Stage');
 
-    const loadBundle = async (targetRepoRoot = repoRoot, targetOpts = { kind, number, url, tab }) => {
+    const loadBundle = async (
+      targetRepoRoot = repoRoot,
+      targetOpts: { kind: string; number: number | null; url: string; tab: string } = { kind, number, url, tab },
+    ): Promise<{
+      items: GithubItemLike[];
+      releases: GithubReleaseLike[];
+      selectedDetail: GithubItemLike | null;
+      activeTab: string;
+    }> => {
       const [refRes, releases] = await Promise.all([
-        svc && targetRepoRoot ? svc.query(targetRepoRoot, '').catch(() => ({ items: [] })) : Promise.resolve({ items: [] }),
-        svc && targetRepoRoot && typeof svc.listReleases === 'function' ? svc.listReleases(targetRepoRoot).catch(() => []) : Promise.resolve([]),
+        svc && targetRepoRoot ? svc.query(targetRepoRoot, '').catch(() => ({ items: [] as GithubItemLike[] })) : Promise.resolve({ items: [] as GithubItemLike[] }),
+        svc && targetRepoRoot && typeof svc.listReleases === 'function' ? svc.listReleases(targetRepoRoot).catch(() => [] as GithubReleaseLike[]) : Promise.resolve([] as GithubReleaseLike[]),
       ]);
-      let selectedDetail = null;
+      let selectedDetail: GithubItemLike | null = null;
       if (svc && targetRepoRoot && targetOpts.number) {
         selectedDetail = await svc.inspect(targetRepoRoot, { kind: targetOpts.kind || 'pr', number: targetOpts.number, url: targetOpts.url }).catch(() => null);
       } else if (refRes.items?.length) {
@@ -840,7 +1150,9 @@ function createStageManager(vscodeApi, opts = {}) {
       { viewColumn: targetColumn, preserveFocus },
       { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [mediaUri].filter(Boolean) },
     );
-    const assetUri = (...segs) => (mediaUri && panel.webview.asWebviewUri ? String(panel.webview.asWebviewUri(vscodeApi.Uri.joinPath(mediaUri, ...segs))) : '');
+    const assetUri = (...segs: string[]): string => (mediaUri && panel.webview.asWebviewUri && vscodeApi.Uri?.joinPath
+      ? String(panel.webview.asWebviewUri(vscodeApi.Uri.joinPath(mediaUri, ...segs)))
+      : '');
     panel.webview.html = renderGithubStageHtml({
       cspSource: panel.webview.cspSource || '',
       githubViewCssUri: assetUri('github-view.css'),
@@ -849,7 +1161,7 @@ function createStageManager(vscodeApi, opts = {}) {
       ...bundle,
     });
     const now = Date.now();
-    const record = {
+    const record: StageSlotRecord = {
       slot: slotId,
       kind: 'github',
       title: `${displayRepo} · GitHub`,
@@ -866,14 +1178,18 @@ function createStageManager(vscodeApi, opts = {}) {
     };
     panel.webview.onDidReceiveMessage(async (msg) => {
       if (!msg || typeof msg !== 'object') return;
-      if (msg.type === 'selectItem' && svc && record.repoRoot && msg.number) {
-        const detail = await svc.inspect(record.repoRoot, { kind: msg.kind || 'pr', number: msg.number, url: msg.url || '' }).catch(() => null);
+      if (msg.type === 'selectItem' && svc && record.repoRoot && typeof msg.number === 'number') {
+        const detail = await svc.inspect(record.repoRoot, {
+          kind: typeof msg.kind === 'string' && msg.kind ? msg.kind : 'pr',
+          number: msg.number,
+          url: typeof msg.url === 'string' ? msg.url : '',
+        }).catch(() => null);
         if (detail) panel.webview.postMessage({ type: 'githubStageDetail', detail });
       } else if (msg.type === 'refresh' && svc && record.repoRoot) {
         await svc.refresh(record.repoRoot).catch(() => {});
         const refreshed = await loadBundle(record.repoRoot, { kind: '', number: null, url: '', tab: '' });
         panel.webview.postMessage({ type: 'githubStageData', repoName: record.repoName || displayRepo, ...refreshed });
-      } else if (msg.type === 'openExternal' && typeof msg.url === 'string' && /^https?:\/\//i.test(msg.url)) {
+      } else if (msg.type === 'openExternal' && typeof msg.url === 'string' && /^https?:\/\//i.test(msg.url) && vscodeApi.Uri) {
         void vscodeApi.env?.openExternal?.(vscodeApi.Uri.parse(msg.url));
       } else if (msg.type === 'fetchGithubImage' && typeof msg.url === 'string') {
         const dataUrl = await fetchGithubImageDataUrl(msg.url, { cwd: record.repoRoot || process.cwd() }).catch(() => '');
@@ -884,8 +1200,8 @@ function createStageManager(vscodeApi, opts = {}) {
           text: String(msg.text),
           sourceLabel: String(msg.sourceLabel || 'GitHub'),
           sourceUrl: String(msg.sourceUrl || ''),
-          kind: msg.kind || 'github',
-          number: msg.number || null,
+          kind: typeof msg.kind === 'string' && msg.kind ? msg.kind : 'github',
+          number: typeof msg.number === 'number' ? msg.number : null,
           focusComposer: Boolean(msg.focusComposer),
         });
       }
@@ -894,7 +1210,7 @@ function createStageManager(vscodeApi, opts = {}) {
     return summarize(record);
   };
 
-  const close = (slotId, { requesterOwner = '', isWorker = false } = {}) => {
+  const close = (slotId: string, { requesterOwner = '', isWorker = false }: CloseSlotOptions = {}): CloseSlotResult => {
     const key = String(slotId || '').trim();
     const rec = slots.get(key);
     if (!rec) return { closed: false, reason: 'not_found' };
@@ -906,29 +1222,18 @@ function createStageManager(vscodeApi, opts = {}) {
     return { closed: true, slot: key, kind: rec.kind };
   };
 
-  const list = () => [...slots.values()].map(summarize);
+  const list = (): StageSlotSummary[] => [...slots.values()].map(summarize);
 
-  const dispose = () => {
+  const dispose = (): void => {
     for (const rec of slots.values()) {
       try { rec.panel.dispose(); } catch {}
     }
     slots.clear();
   };
 
-  const summarize = (rec) => ({
-    slot: rec.slot,
-    kind: rec.kind,
-    title: rec.title,
-    target: rec.target,
-    chatId: rec.chatId,
-    owner: rec.owner,
-    revision: rec.revision,
-    updatedAt: rec.updatedAt,
-  });
-
   // Backwards-compatible adapter for existing this.deps.livePreview callers.
-  const asLivePreviewAdapter = () => ({
-    open: (args) => Boolean(openWeb(args)),
+  const asLivePreviewAdapter = (): LivePreviewAdapter => ({
+    open: (args?: OpenWebOptions) => Boolean(openWeb(args)),
     isOpen: () => [...slots.values()].some((r) => r.kind === 'web'),
     currentUrl: () => {
       const webs = [...slots.values()].filter((r) => r.kind === 'web').sort((a, b) => b.updatedAt - a.updatedAt);

@@ -1054,7 +1054,7 @@ class ChatStore {
     const needle = normalize(query).trim();
     if (!needle) return results;
     const svc = daemonClient || (() => {
-      try { return require('./clankerd-client.js').getActiveServiceClient('search', 1); } catch { return null; }
+      try { return require('./clankerd-client.ts').getActiveServiceClient('search', 1); } catch { return null; }
     })();
     if (svc && typeof svc.searchMessages === 'function' && !this.hasRecoveryOnlySnapshots()) {
       try {
@@ -1414,7 +1414,7 @@ class ChatStore {
     daemonClient?: any;
   } = {}): Promise<{ source: string; chats: any[]; quarantined: number }> {
     const svc = daemonClient || (() => {
-      try { return require('./clankerd-client.js').getActiveServiceClient('chats', 1); } catch { return null; }
+      try { return require('./clankerd-client.ts').getActiveServiceClient('chats', 1); } catch { return null; }
     })();
     if (svc && typeof svc.chatsList === 'function' && !this.hasRecoveryOnlySnapshots()) {
       try {
@@ -1440,7 +1440,7 @@ class ChatStore {
   /** CORE-01 Tier 3: Rust `clankerd` durable atomic save with transparent JS fallback. */
   async saveViaDaemon(chat: Chat, { daemonClient = null }: { daemonClient?: any } = {}): Promise<{ source: string; summary: any }> {
     const svc = daemonClient || (() => {
-      try { return require('./clankerd-client.js').getActiveServiceClient('chats', 1); } catch { return null; }
+      try { return require('./clankerd-client.ts').getActiveServiceClient('chats', 1); } catch { return null; }
     })();
     if (svc && typeof svc.chatsSave === 'function' && !this.hasRecoveryOnlySnapshots()) {
       try {
@@ -1455,7 +1455,7 @@ class ChatStore {
   /** CORE-01 Tier 3: Rust `clankerd` load with transparent JS fallback. */
   async loadViaDaemon(id: string, { daemonClient = null }: { daemonClient?: any } = {}): Promise<{ source: string; chat: any }> {
     const svc = daemonClient || (() => {
-      try { return require('./clankerd-client.js').getActiveServiceClient('chats', 1); } catch { return null; }
+      try { return require('./clankerd-client.ts').getActiveServiceClient('chats', 1); } catch { return null; }
     })();
     if (svc && typeof svc.chatsLoad === 'function' && !this.hasRecoveryOnlySnapshots()) {
       try {

@@ -18,7 +18,7 @@ import { openChat } from './ui-tester/boot.mjs';
 
 const require = createRequire(import.meta.url);
 const { PDFDocument } = require('../lib/vendor/pdf-lib/pdf-lib.min.js');
-const { blendToGlb } = require('../lib/blender-preview.js');
+const { blendToGlb } = require('../lib/blender-preview.ts');
 
 const outDir = path.resolve('out/ui-review/v1-bugfixes');
 await fs.mkdir(outDir, { recursive: true });

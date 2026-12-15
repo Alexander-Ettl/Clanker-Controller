@@ -27,7 +27,7 @@ const {
   normalizeBenchmarkId,
   parseModelVariant,
   scorePopulation,
-} = require('./model-benchmarks');
+} = require('./model-benchmarks.ts');
 
 const BENCHLEADER_URL = 'https://www.benchleader.com/data/leaderboard.json';
 const ARENA_ROWS_URL = 'https://datasets-server.huggingface.co/filter';

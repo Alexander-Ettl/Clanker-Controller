@@ -1,9 +1,258 @@
 'use strict';
 
-const http = require('node:http');
-const os = require('node:os');
-const crypto = require('node:crypto');
-const { renderQrSvg } = require('./qr-svg');
+const http = require('node:http') as typeof import('node:http');
+const os = require('node:os') as typeof import('node:os');
+const crypto = require('node:crypto') as typeof import('node:crypto');
+
+import type { IncomingMessage, OutgoingHttpHeaders, Server, ServerResponse } from 'node:http';
+import type { Socket } from 'node:net';
+import type { NetworkInterfaceInfo } from 'node:os';
+
+const { renderQrSvg } = require('./qr-svg') as {
+  renderQrSvg: (text: string, opts?: { ecc?: string; size?: number }) => string;
+};
+
+type BindScope = 'loopback' | 'tailscale' | 'lan';
+
+interface BindCandidate {
+  address: string;
+  interfaceName: string;
+}
+
+interface InternalBindCandidate extends BindCandidate {
+  priority: number;
+}
+
+interface LoopbackBindTarget {
+  scope: 'loopback';
+  host: string;
+  interfaceName: string;
+  available: true;
+}
+
+interface NetworkBindTarget {
+  scope: 'tailscale' | 'lan';
+  host: string | null;
+  interfaceName: string | null;
+  available: boolean;
+  candidates: BindCandidate[];
+}
+
+interface BindTargets {
+  loopback: LoopbackBindTarget;
+  tailscale: NetworkBindTarget;
+  lan: NetworkBindTarget;
+}
+
+interface ResolvedBindTarget {
+  scope: BindScope;
+  host: string;
+  interfaceName: string | null;
+  available: boolean;
+  candidates?: BindCandidate[];
+}
+
+interface HttpBodyError extends Error {
+  statusCode: number;
+}
+
+interface GatewayProject {
+  id?: string | number;
+  name?: string | null;
+  root?: string;
+  private?: boolean;
+  isPrivate?: boolean;
+}
+
+interface GatewayMessageInput {
+  id?: string | number | null;
+  role?: string;
+  text?: unknown;
+  content?: unknown;
+  timestamp?: string | number | null;
+  model?: string | null;
+}
+
+interface GatewayApprovalInput {
+  actionId?: string | number;
+  id?: string | number;
+  chatId?: string | number;
+  tool?: string | null;
+  command?: unknown;
+  summary?: unknown;
+  detail?: unknown;
+  createdAt?: string | number | null;
+}
+
+interface GatewayQuestionInput {
+  id?: string | number;
+  prompt?: unknown;
+  question?: unknown;
+  options?: unknown[];
+  createdAt?: string | number | null;
+}
+
+interface GatewayChatInput {
+  id: string | number;
+  title?: unknown;
+  model?: string | null;
+  status?: string | null;
+  running?: boolean;
+  waiting?: boolean;
+  pendingApprovals?: GatewayApprovalInput[] | number;
+  pendingQuestions?: GatewayQuestionInput[] | number;
+  updatedAt?: string | number | null;
+  projectName?: string | null;
+  project?: GatewayProject | null;
+  projectId?: string | number | null;
+  projectRoot?: string | null;
+  preview?: unknown;
+  private?: boolean;
+  isPrivate?: boolean;
+  messages?: GatewayMessageInput[];
+}
+
+interface SanitizedApproval {
+  actionId: string;
+  chatId: string;
+  chatTitle?: string;
+  tool: string | null;
+  command: string | null;
+  summary: string | null;
+  detail: string | null;
+  createdAt: string | number | null;
+}
+
+interface SanitizedQuestion {
+  id: string;
+  prompt: string;
+  options: string[];
+  createdAt: string | number | null;
+}
+
+interface SanitizedMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  timestamp: string | number | null;
+  model: string | null;
+}
+
+interface ChatSummaryPayload {
+  id: string;
+  title: string;
+  model: string | null;
+  status: string;
+  running: boolean;
+  waiting: boolean;
+  pendingApprovals: number;
+  pendingQuestions: number;
+  updatedAt: string | number | null;
+  projectName: string | null;
+  preview: string;
+}
+
+interface SanitizedChatDetail extends Omit<ChatSummaryPayload, 'pendingApprovals' | 'pendingQuestions'> {
+  messages: SanitizedMessage[];
+  pendingApprovals: SanitizedApproval[];
+  pendingQuestions: SanitizedQuestion[];
+}
+
+interface PrivateMatchers {
+  privateIds: Set<string>;
+  privateRoots: Set<string>;
+}
+
+interface SessionMetadata {
+  id: string;
+  createdAt: number;
+  lastSeenAt: number;
+  expiresAt: number;
+  remoteAddress: string;
+  userAgent: string;
+}
+
+interface SseClient {
+  res: ServerResponse;
+  sessionId: string | null;
+  kind: 'master' | 'session';
+}
+
+interface PairingState {
+  code: string | null;
+  expiresAt: number | null;
+  used: boolean;
+}
+
+type AuthResult =
+  | { ok: false; status: 429; retryAfterSec: number }
+  | { ok: false; status: 401 }
+  | { ok: false; status: 403; message: string }
+  | { ok: true; kind: 'master' | 'session'; sessionId: string | null; viaCookie: boolean };
+
+interface BroadcastEvent {
+  type?: string;
+  event?: string;
+  chatId?: string | number;
+  private?: boolean;
+  isPrivate?: boolean;
+  projectPrivate?: boolean;
+  [key: string]: unknown;
+}
+
+interface RemoteGatewayDeps {
+  now?: () => number;
+  pairingTtlMs?: number;
+  sessionTtlMs?: number;
+  maxSessions?: number;
+  maxSseClients?: number;
+  rateLimitWindowMs?: number;
+  rateLimitMaxAttempts?: number;
+  heartbeatMs?: number;
+  maxBodyBytes?: number;
+  maxPromptChars?: number;
+  maxMessages?: number;
+  maxMessageChars?: number;
+  qrSize?: number;
+  networkInterfaces?: () => Record<string, NetworkInterfaceInfo[] | undefined>;
+  listProjects?: () => Promise<GatewayProject[]> | GatewayProject[];
+  listChats?: () => Promise<GatewayChatInput[]> | GatewayChatInput[];
+  getChat?: (chatId: string) => Promise<GatewayChatInput | null | undefined> | GatewayChatInput | null | undefined;
+  sendPrompt?: (input: { chatId: string; text: string; model?: string }) => Promise<unknown> | unknown;
+  settleApproval?: (input: { actionId: string; chatId: string; approved: boolean; always: boolean }) => Promise<boolean | { found?: boolean; [key: string]: unknown } | null | undefined> | boolean | { found?: boolean; [key: string]: unknown } | null | undefined;
+}
+
+interface RemoteGatewayStatus {
+  running: boolean;
+  scope: BindScope;
+  host: string | null;
+  port: number | null;
+  url: string | null;
+  pairUrl: string | null;
+  qrSvg: string | null;
+  activeSessions: number;
+  expiresAt: number | null;
+}
+
+interface RotatedPairing {
+  pairUrl: string | null;
+  qrSvg: string | null;
+  expiresAt: number | null;
+}
+
+interface RevokedSessionsResult extends RotatedPairing {
+  revokedCount: number;
+}
+
+interface RemoteGateway {
+  start: (opts?: { scope?: string; port?: number }) => Promise<RemoteGatewayStatus>;
+  stop: () => Promise<void>;
+  status: () => RemoteGatewayStatus;
+  rotatePairingCode: () => RotatedPairing;
+  revokeAllSessions: () => RevokedSessionsResult;
+  broadcast: (event: BroadcastEvent | null | undefined) => number;
+  getMasterToken: () => string;
+}
 
 const SESSION_COOKIE_NAME = 'clanker_remote';
 const DEFAULT_PAIRING_TTL_MS = 5 * 60 * 1000;
@@ -19,16 +268,16 @@ const MAX_RATE_LIMIT_IPS = 4096;
 const MAX_SESSIONS = 16;
 const MAX_SSE_CLIENTS = 16;
 
-const ALLOWED_SCOPES = new Set(['loopback', 'tailscale', 'lan']);
+const ALLOWED_SCOPES = new Set<string>(['loopback', 'tailscale', 'lan']);
 const TAILSCALE_IFACE_RE = /^(tailscale|ts|utun|wg)/i;
 const VIRTUAL_BRIDGE_IFACE_RE = /^(docker|veth|br-|virbr|cni|flannel|podman|kube|vboxnet|vmnet|wsl)/i;
 const SAFE_EVENT_TYPE_RE = /^[a-zA-Z0-9_.:-]{1,64}$/;
 
-function parseIpv4(address) {
+function parseIpv4(address: unknown): number[] | null {
   if (typeof address !== 'string') return null;
   const parts = address.split('.');
   if (parts.length !== 4) return null;
-  const octets = [];
+  const octets: number[] = [];
   for (const part of parts) {
     if (!/^\d{1,3}$/.test(part)) return null;
     const n = Number(part);
@@ -38,12 +287,12 @@ function parseIpv4(address) {
   return octets;
 }
 
-function isTailscaleCgnat(address) {
+function isTailscaleCgnat(address: string): boolean {
   const o = parseIpv4(address);
   return Boolean(o && o[0] === 100 && o[1] >= 64 && o[1] <= 127);
 }
 
-function isPrivateRfc1918(address) {
+function isPrivateRfc1918(address: string): boolean {
   const o = parseIpv4(address);
   if (!o) return false;
   if (o[0] === 10) return true;
@@ -56,19 +305,18 @@ function isPrivateRfc1918(address) {
  * Inspects local network interfaces and returns explicit bind targets for
  * `'loopback'`, `'tailscale'` (CGNAT 100.64.0.0/10), and `'lan'` (RFC1918).
  * Never proposes `0.0.0.0`.
- *
- * @param {Record<string, os.NetworkInterfaceInfo[] | undefined>} [interfacesOverride]
  */
-function detectBindTargets(interfacesOverride) {
+function detectBindTargets(interfacesOverride?: Record<string, NetworkInterfaceInfo[] | undefined>): BindTargets {
   const interfaces = interfacesOverride || os.networkInterfaces();
-  const tailscaleCandidates = [];
-  const lanCandidates = [];
+  const tailscaleCandidates: InternalBindCandidate[] = [];
+  const lanCandidates: InternalBindCandidate[] = [];
 
   for (const [name, list] of Object.entries(interfaces || {})) {
     if (!Array.isArray(list)) continue;
     for (const info of list) {
       if (!info || info.internal) continue;
-      const family = typeof info.family === 'number' ? info.family : String(info.family || '');
+      const rawFamily: unknown = info.family;
+      const family: string | number = typeof rawFamily === 'number' ? rawFamily : String(rawFamily || '');
       if (family !== 'IPv4' && family !== 4) continue;
       const addr = String(info.address || '').trim();
       if (!addr || addr === '0.0.0.0') continue;
@@ -119,7 +367,10 @@ function detectBindTargets(interfacesOverride) {
   };
 }
 
-function resolveBindTarget(scope, interfacesOverride) {
+function resolveBindTarget(
+  scope?: string,
+  interfacesOverride?: Record<string, NetworkInterfaceInfo[] | undefined>,
+): ResolvedBindTarget {
   const normalized = String(scope || 'loopback').trim().toLowerCase();
   if (normalized === '0.0.0.0' || !ALLOWED_SCOPES.has(normalized)) {
     throw new Error(
@@ -127,17 +378,17 @@ function resolveBindTarget(scope, interfacesOverride) {
     );
   }
   const targets = detectBindTargets(interfacesOverride);
-  const selected = targets[normalized];
+  const selected = targets[normalized as BindScope];
   if (!selected || !selected.available || !selected.host) {
     if (normalized === 'tailscale') {
       throw new Error('No Tailscale IPv4 interface (100.64.0.0/10) detected on this machine.');
     }
     throw new Error('No private LAN IPv4 interface (RFC1918) detected on this machine.');
   }
-  return selected;
+  return { ...selected, host: selected.host };
 }
 
-function timingSafeEqualStr(a, b) {
+function timingSafeEqualStr(a: unknown, b: unknown): boolean {
   if (typeof a !== 'string' || typeof b !== 'string' || !a.length || !b.length) return false;
   const bufA = Buffer.from(a, 'utf8');
   const bufB = Buffer.from(b, 'utf8');
@@ -147,8 +398,8 @@ function timingSafeEqualStr(a, b) {
   return equalHashes && bufA.length === bufB.length;
 }
 
-function parseCookies(headerValue) {
-  const out = Object.create(null);
+function parseCookies(headerValue: string | undefined): Record<string, string> {
+  const out: Record<string, string> = Object.create(null);
   if (typeof headerValue !== 'string' || !headerValue) return out;
   for (const part of headerValue.split(';')) {
     const eq = part.indexOf('=');
@@ -165,21 +416,21 @@ function parseCookies(headerValue) {
   return out;
 }
 
-function parseBearerToken(authHeader) {
+function parseBearerToken(authHeader: string | undefined): string | null {
   if (typeof authHeader !== 'string') return null;
   const match = /^Bearer\s+(\S+)$/i.exec(authHeader.trim());
   return match ? match[1] : null;
 }
 
-function normalizeRoot(rootPath) {
+function normalizeRoot(rootPath: unknown): string {
   return typeof rootPath === 'string' ? rootPath.trim().replace(/[\\/]+$/, '').toLowerCase() : '';
 }
 
-function clipText(value, limit) {
+function clipText(value: unknown, limit: number): string {
   return String(value ?? '').slice(0, limit).replace(/[\uD800-\uDBFF]$/, '');
 }
 
-function applySecurityHeaders(res, { isHtml = false, cspNonce = '' } = {}) {
+function applySecurityHeaders(res: ServerResponse, { isHtml = false, cspNonce = '' }: { isHtml?: boolean; cspNonce?: string } = {}): void {
   const csp = isHtml
     ? `default-src 'none'; script-src 'nonce-${cspNonce}'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'self'; frame-ancestors 'none'`
     : `default-src 'none'; frame-ancestors 'none'`;
@@ -190,7 +441,7 @@ function applySecurityHeaders(res, { isHtml = false, cspNonce = '' } = {}) {
   res.setHeader('Cache-Control', 'no-store');
 }
 
-function sendJson(res, statusCode, payload, extraHeaders = {}) {
+function sendJson(res: ServerResponse, statusCode: number, payload: unknown, extraHeaders: OutgoingHttpHeaders = {}): void {
   applySecurityHeaders(res);
   const body = JSON.stringify(payload);
   res.writeHead(statusCode, {
@@ -201,21 +452,21 @@ function sendJson(res, statusCode, payload, extraHeaders = {}) {
   res.end(body);
 }
 
-function readJsonBody(req, maxBytes = DEFAULT_MAX_BODY_BYTES) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
+function readJsonBody(req: IncomingMessage, maxBytes: number = DEFAULT_MAX_BODY_BYTES): Promise<Record<string, unknown>> {
+  return new Promise<Record<string, unknown>>((resolve, reject) => {
+    const chunks: Buffer[] = [];
     let total = 0;
     let settled = false;
 
-    const fail = (statusCode, message) => {
+    const fail = (statusCode: number, message: string): void => {
       if (settled) return;
       settled = true;
-      const err = new Error(message);
+      const err = new Error(message) as HttpBodyError;
       err.statusCode = statusCode;
       reject(err);
     };
 
-    req.on('data', (chunk) => {
+    req.on('data', (chunk: Buffer) => {
       if (settled) return;
       total += chunk.length;
       if (total > maxBytes) {
@@ -235,13 +486,13 @@ function readJsonBody(req, maxBytes = DEFAULT_MAX_BODY_BYTES) {
         return;
       }
       try {
-        const parsed = JSON.parse(raw);
+        const parsed: unknown = JSON.parse(raw);
         if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
           fail(400, 'JSON object body expected.');
           return;
         }
         settled = true;
-        resolve(parsed);
+        resolve(parsed as Record<string, unknown>);
       } catch {
         fail(400, 'Invalid JSON body.');
       }
@@ -249,7 +500,7 @@ function readJsonBody(req, maxBytes = DEFAULT_MAX_BODY_BYTES) {
   });
 }
 
-function renderContinuityHtml(cspNonce) {
+function renderContinuityHtml(cspNonce: string): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -1044,80 +1295,78 @@ function renderContinuityHtml(cspNonce) {
 
 /**
  * Creates an opt-in authenticated HTTP + SSE continuity gateway.
- *
- * @param {object} [deps]
  */
-function createRemoteGateway(deps = {}) {
+function createRemoteGateway(deps: RemoteGatewayDeps = {}): RemoteGateway {
   const now = typeof deps.now === 'function' ? deps.now : () => Date.now();
-  const pairingTtlMs = Number.isFinite(deps.pairingTtlMs) && deps.pairingTtlMs > 0
-    ? deps.pairingTtlMs
+  const pairingTtlMs = Number.isFinite(deps.pairingTtlMs) && (deps.pairingTtlMs as number) > 0
+    ? (deps.pairingTtlMs as number)
     : DEFAULT_PAIRING_TTL_MS;
-  const sessionTtlMs = Number.isFinite(deps.sessionTtlMs) && deps.sessionTtlMs > 0
-    ? deps.sessionTtlMs
+  const sessionTtlMs = Number.isFinite(deps.sessionTtlMs) && (deps.sessionTtlMs as number) > 0
+    ? (deps.sessionTtlMs as number)
     : DEFAULT_SESSION_TTL_MS;
-  const maxSessions = Number.isInteger(deps.maxSessions) && deps.maxSessions > 0
-    ? deps.maxSessions
+  const maxSessions = Number.isInteger(deps.maxSessions) && (deps.maxSessions as number) > 0
+    ? (deps.maxSessions as number)
     : MAX_SESSIONS;
-  const maxSseClients = Number.isInteger(deps.maxSseClients) && deps.maxSseClients > 0
-    ? deps.maxSseClients
+  const maxSseClients = Number.isInteger(deps.maxSseClients) && (deps.maxSseClients as number) > 0
+    ? (deps.maxSseClients as number)
     : MAX_SSE_CLIENTS;
-  const rateLimitWindowMs = Number.isFinite(deps.rateLimitWindowMs) && deps.rateLimitWindowMs > 0
-    ? deps.rateLimitWindowMs
+  const rateLimitWindowMs = Number.isFinite(deps.rateLimitWindowMs) && (deps.rateLimitWindowMs as number) > 0
+    ? (deps.rateLimitWindowMs as number)
     : DEFAULT_RATE_LIMIT_WINDOW_MS;
-  const rateLimitMaxAttempts = Number.isInteger(deps.rateLimitMaxAttempts) && deps.rateLimitMaxAttempts > 0
-    ? deps.rateLimitMaxAttempts
+  const rateLimitMaxAttempts = Number.isInteger(deps.rateLimitMaxAttempts) && (deps.rateLimitMaxAttempts as number) > 0
+    ? (deps.rateLimitMaxAttempts as number)
     : DEFAULT_RATE_LIMIT_MAX_ATTEMPTS;
-  const heartbeatMs = Number.isFinite(deps.heartbeatMs) && deps.heartbeatMs > 0
-    ? deps.heartbeatMs
+  const heartbeatMs = Number.isFinite(deps.heartbeatMs) && (deps.heartbeatMs as number) > 0
+    ? (deps.heartbeatMs as number)
     : DEFAULT_HEARTBEAT_MS;
-  const maxBodyBytes = Number.isInteger(deps.maxBodyBytes) && deps.maxBodyBytes > 0
-    ? deps.maxBodyBytes
+  const maxBodyBytes = Number.isInteger(deps.maxBodyBytes) && (deps.maxBodyBytes as number) > 0
+    ? (deps.maxBodyBytes as number)
     : DEFAULT_MAX_BODY_BYTES;
-  const maxPromptChars = Number.isInteger(deps.maxPromptChars) && deps.maxPromptChars > 0
-    ? deps.maxPromptChars
+  const maxPromptChars = Number.isInteger(deps.maxPromptChars) && (deps.maxPromptChars as number) > 0
+    ? (deps.maxPromptChars as number)
     : DEFAULT_MAX_PROMPT_CHARS;
-  const maxMessages = Number.isInteger(deps.maxMessages) && deps.maxMessages > 0
-    ? deps.maxMessages
+  const maxMessages = Number.isInteger(deps.maxMessages) && (deps.maxMessages as number) > 0
+    ? (deps.maxMessages as number)
     : DEFAULT_MAX_MESSAGES;
-  const maxMessageChars = Number.isInteger(deps.maxMessageChars) && deps.maxMessageChars > 0
-    ? deps.maxMessageChars
+  const maxMessageChars = Number.isInteger(deps.maxMessageChars) && (deps.maxMessageChars as number) > 0
+    ? (deps.maxMessageChars as number)
     : DEFAULT_MAX_MESSAGE_CHARS;
-  const qrSize = Number.isFinite(deps.qrSize) && deps.qrSize > 0 ? deps.qrSize : 200;
+  const qrSize = Number.isFinite(deps.qrSize) && (deps.qrSize as number) > 0 ? (deps.qrSize as number) : 200;
 
   // Cryptographically random 32-byte master token for programmatic Bearer access.
   const masterToken = crypto.randomBytes(32).toString('base64url');
 
   // Active paired mobile sessions: token -> metadata
-  const sessions = new Map();
+  const sessions = new Map<string, SessionMetadata>();
   // Active SSE response streams: { res, sessionId, kind }
-  const sseClients = new Set();
+  const sseClients = new Set<SseClient>();
   // Open TCP sockets so stop() closes cleanly even with keep-alive / SSE
-  const openSockets = new Set();
+  const openSockets = new Set<Socket>();
   // Per-IP auth failure timestamps
-  const authFailures = new Map();
+  const authFailures = new Map<string, number[]>();
   // Known private chat IDs (refreshed on chat/project lookups)
-  const knownPrivateChatIds = new Set();
+  const knownPrivateChatIds = new Set<string>();
 
-  let server = null;
-  let heartbeatTimer = null;
+  let server: Server | null = null;
+  let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   let running = false;
-  let activeScope = 'loopback';
-  let activeHost = null;
-  let activePort = null;
+  let activeScope: BindScope = 'loopback';
+  let activeHost: string | null = null;
+  let activePort: number | null = null;
 
   // Single-use pairing code with 5-minute TTL
-  let pairing = {
+  let pairing: PairingState = {
     code: null,
     expiresAt: null,
     used: true,
   };
 
-  function buildBaseUrl() {
+  function buildBaseUrl(): string | null {
     if (!running || !activeHost || !activePort) return null;
     return `http://${activeHost}:${activePort}`;
   }
 
-  function buildPairUrl() {
+  function buildPairUrl(): string | null {
     const base = buildBaseUrl();
     if (!base || !pairing.code || pairing.used || (pairing.expiresAt && now() >= pairing.expiresAt)) {
       return null;
@@ -1125,13 +1374,13 @@ function createRemoteGateway(deps = {}) {
     return `${base}/pair?code=${encodeURIComponent(pairing.code)}`;
   }
 
-  function buildQrSvg() {
+  function buildQrSvg(): string | null {
     const pairUrl = buildPairUrl();
     if (!pairUrl) return null;
     return renderQrSvg(pairUrl, { ecc: 'M', size: qrSize });
   }
 
-  function generatePairingCode() {
+  function generatePairingCode(): PairingState {
     // 18 bytes = 144 bits of cryptographic entropy -> 24 base64url chars (compact QR Version 4-5)
     const code = crypto.randomBytes(18).toString('base64url');
     pairing = {
@@ -1142,11 +1391,11 @@ function createRemoteGateway(deps = {}) {
     return pairing;
   }
 
-  function clientIp(req) {
+  function clientIp(req: IncomingMessage): string {
     return String(req.socket?.remoteAddress || 'unknown');
   }
 
-  function getRateLimitState(ip) {
+  function getRateLimitState(ip: string): { limited: boolean; retryAfterSec: number } {
     const cutoff = now() - rateLimitWindowMs;
     const list = authFailures.get(ip);
     if (!list || !list.length) return { limited: false, retryAfterSec: 0 };
@@ -1161,7 +1410,7 @@ function createRemoteGateway(deps = {}) {
     return { limited: false, retryAfterSec: 0 };
   }
 
-  function recordAuthFailure(ip) {
+  function recordAuthFailure(ip: string): void {
     const cutoff = now() - rateLimitWindowMs;
     const prev = authFailures.get(ip) || [];
     const recent = prev.filter((ts) => ts > cutoff);
@@ -1173,7 +1422,7 @@ function createRemoteGateway(deps = {}) {
     authFailures.set(ip, recent);
   }
 
-  function pruneExpiredSessions() {
+  function pruneExpiredSessions(): void {
     const t = now();
     for (const [token, meta] of sessions.entries()) {
       if (meta.expiresAt && t >= meta.expiresAt) {
@@ -1188,7 +1437,7 @@ function createRemoteGateway(deps = {}) {
     }
   }
 
-  function isAllowedHostHeader(hostHeader) {
+  function isAllowedHostHeader(hostHeader: string | undefined): boolean {
     if (!activeHost || !activePort) return true;
     if (typeof hostHeader !== 'string' || !hostHeader.trim()) return false;
     const normalized = hostHeader.trim().toLowerCase();
@@ -1200,7 +1449,7 @@ function createRemoteGateway(deps = {}) {
     return false;
   }
 
-  function authenticateRequest(req) {
+  function authenticateRequest(req: IncomingMessage): AuthResult {
     pruneExpiredSessions();
     const ip = clientIp(req);
     const rl = getRateLimitState(ip);
@@ -1212,7 +1461,7 @@ function createRemoteGateway(deps = {}) {
     const cookies = parseCookies(req.headers.cookie);
     const cookieToken = typeof cookies[SESSION_COOKIE_NAME] === 'string' ? cookies[SESSION_COOKIE_NAME] : null;
 
-    let matched = null;
+    let matched: { kind: 'master' | 'session'; sessionId: string | null; viaCookie: boolean } | null = null;
     if (bearer) {
       if (timingSafeEqualStr(bearer, masterToken)) {
         matched = { kind: 'master', sessionId: null, viaCookie: false };
@@ -1266,9 +1515,9 @@ function createRemoteGateway(deps = {}) {
     return { ok: true, ...matched };
   }
 
-  async function getPrivateMatchers() {
-    const privateIds = new Set();
-    const privateRoots = new Set();
+  async function getPrivateMatchers(): Promise<PrivateMatchers> {
+    const privateIds = new Set<string>();
+    const privateRoots = new Set<string>();
     if (typeof deps.listProjects === 'function') {
       const projects = await deps.listProjects();
       if (Array.isArray(projects)) {
@@ -1283,7 +1532,7 @@ function createRemoteGateway(deps = {}) {
     return { privateIds, privateRoots };
   }
 
-  function isChatPrivate(chat, matchers) {
+  function isChatPrivate(chat: GatewayChatInput | null | undefined, matchers: PrivateMatchers): boolean {
     if (!chat || typeof chat !== 'object') return false;
     if (chat.private || chat.isPrivate) return true;
     if (chat.project && (chat.project.private || chat.project.isPrivate)) return true;
@@ -1292,7 +1541,7 @@ function createRemoteGateway(deps = {}) {
     return false;
   }
 
-  function summarizeChat(chat) {
+  function summarizeChat(chat: GatewayChatInput): ChatSummaryPayload {
     const pendingApprovals = Array.isArray(chat.pendingApprovals)
       ? chat.pendingApprovals.length
       : Number(chat.pendingApprovals || 0);
@@ -1316,10 +1565,10 @@ function createRemoteGateway(deps = {}) {
     };
   }
 
-  async function loadVisibleChats() {
+  async function loadVisibleChats(): Promise<{ visible: GatewayChatInput[]; matchers: PrivateMatchers }> {
     const matchers = await getPrivateMatchers();
     const raw = typeof deps.listChats === 'function' ? await deps.listChats() : [];
-    const visible = [];
+    const visible: GatewayChatInput[] = [];
     if (Array.isArray(raw)) {
       for (const chat of raw) {
         if (!chat || !chat.id) continue;
@@ -1334,9 +1583,9 @@ function createRemoteGateway(deps = {}) {
     return { visible, matchers };
   }
 
-  async function resolveVisibleChat(chatId) {
+  async function resolveVisibleChat(chatId: string): Promise<GatewayChatInput | null> {
     const matchers = await getPrivateMatchers();
-    let chat = typeof deps.getChat === 'function' ? await deps.getChat(chatId) : null;
+    let chat: GatewayChatInput | null = (typeof deps.getChat === 'function' ? await deps.getChat(chatId) : null) || null;
     if (!chat && typeof deps.listChats === 'function') {
       const raw = await deps.listChats();
       if (Array.isArray(raw)) {
@@ -1352,16 +1601,16 @@ function createRemoteGateway(deps = {}) {
     return chat;
   }
 
-  function sanitizeChatDetail(chat) {
+  function sanitizeChatDetail(chat: GatewayChatInput): SanitizedChatDetail {
     const rawMessages = Array.isArray(chat.messages) ? chat.messages : [];
-    const bounded = rawMessages.slice(-maxMessages).map((m, idx) => ({
+    const bounded: SanitizedMessage[] = rawMessages.slice(-maxMessages).map((m, idx) => ({
       id: m.id != null ? String(m.id) : String(idx),
       role: m.role === 'user' ? 'user' : 'assistant',
       text: clipText(m.text ?? m.content ?? '', maxMessageChars),
       timestamp: m.timestamp || null,
       model: m.model ? String(m.model) : null,
     }));
-    const pendingApprovals = Array.isArray(chat.pendingApprovals)
+    const pendingApprovals: SanitizedApproval[] = Array.isArray(chat.pendingApprovals)
       ? chat.pendingApprovals.map((a) => ({
           actionId: String(a.actionId || a.id || ''),
           chatId: String(a.chatId || chat.id),
@@ -1372,7 +1621,7 @@ function createRemoteGateway(deps = {}) {
           createdAt: a.createdAt || null,
         }))
       : [];
-    const pendingQuestions = Array.isArray(chat.pendingQuestions)
+    const pendingQuestions: SanitizedQuestion[] = Array.isArray(chat.pendingQuestions)
       ? chat.pendingQuestions.map((q) => ({
           id: String(q.id || ''),
           prompt: clipText(q.prompt || q.question || '', 2000),
@@ -1389,7 +1638,7 @@ function createRemoteGateway(deps = {}) {
     };
   }
 
-  function closeAllSseClients() {
+  function closeAllSseClients(): void {
     for (const client of Array.from(sseClients)) {
       sseClients.delete(client);
       try {
@@ -1400,19 +1649,19 @@ function createRemoteGateway(deps = {}) {
     }
   }
 
-  function writeSseFrame(res, eventType, payload) {
+  function writeSseFrame(res: ServerResponse, eventType: string, payload: unknown): void {
     const safeType = SAFE_EVENT_TYPE_RE.test(String(eventType || '')) ? String(eventType) : 'message';
     const data = JSON.stringify(payload ?? {});
     res.write(`event: ${safeType}\ndata: ${data}\n\n`);
   }
 
-  function broadcast(event) {
+  function broadcast(event: BroadcastEvent | null | undefined): number {
     if (!event || typeof event !== 'object') return 0;
     if (event.private || event.isPrivate || event.projectPrivate) return 0;
     if (event.chatId && knownPrivateChatIds.has(String(event.chatId))) return 0;
 
     const eventType = String(event.type || event.event || 'chat_update');
-    const payload = { ...event };
+    const payload: BroadcastEvent = { ...event };
     delete payload.private;
     delete payload.isPrivate;
     delete payload.projectPrivate;
@@ -1429,7 +1678,7 @@ function createRemoteGateway(deps = {}) {
     return delivered;
   }
 
-  function rotatePairingCode() {
+  function rotatePairingCode(): RotatedPairing {
     generatePairingCode();
     return {
       pairUrl: buildPairUrl(),
@@ -1438,7 +1687,7 @@ function createRemoteGateway(deps = {}) {
     };
   }
 
-  function revokeAllSessions() {
+  function revokeAllSessions(): RevokedSessionsResult {
     const revokedCount = sessions.size;
     sessions.clear();
     closeAllSseClients();
@@ -1449,7 +1698,7 @@ function createRemoteGateway(deps = {}) {
     };
   }
 
-  function handlePair(req, res, urlObj) {
+  function handlePair(req: IncomingMessage, res: ServerResponse, urlObj: URL): void {
     const ip = clientIp(req);
     const rl = getRateLimitState(ip);
     if (rl.limited) {
@@ -1502,7 +1751,7 @@ function createRemoteGateway(deps = {}) {
     });
 
     const maxAgeSec = Math.max(1, Math.floor(sessionTtlMs / 1000));
-    const secureAttr = req.socket?.encrypted ? '; Secure' : '';
+    const secureAttr = (req.socket as { encrypted?: boolean } | undefined)?.encrypted ? '; Secure' : '';
     const cookie = `${SESSION_COOKIE_NAME}=${sessionToken}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSec}${secureAttr}`;
 
     applySecurityHeaders(res);
@@ -1514,7 +1763,11 @@ function createRemoteGateway(deps = {}) {
     res.end();
   }
 
-  function handleEvents(req, res, auth) {
+  function handleEvents(
+    req: IncomingMessage,
+    res: ServerResponse,
+    auth: { kind: 'master' | 'session'; sessionId: string | null },
+  ): void {
     if (sseClients.size >= maxSseClients) {
       return sendJson(res, 429, { error: 'Too many live event streams.' }, { 'Retry-After': '10' });
     }
@@ -1529,10 +1782,10 @@ function createRemoteGateway(deps = {}) {
     res.write(': connected\n\n');
     writeSseFrame(res, 'ping', { ts: now() });
 
-    const client = { res, sessionId: auth.sessionId, kind: auth.kind };
+    const client: SseClient = { res, sessionId: auth.sessionId, kind: auth.kind };
     sseClients.add(client);
 
-    const cleanup = () => {
+    const cleanup = (): void => {
       sseClients.delete(client);
     };
     req.on('close', cleanup);
@@ -1540,12 +1793,12 @@ function createRemoteGateway(deps = {}) {
     res.on('error', cleanup);
   }
 
-  async function handleRequest(req, res) {
+  async function handleRequest(req: IncomingMessage, res: ServerResponse): Promise<void> {
     if (!isAllowedHostHeader(req.headers.host)) {
       return sendJson(res, 403, { error: 'Invalid Host header.' });
     }
     const method = String(req.method || 'GET').toUpperCase();
-    let urlObj;
+    let urlObj: URL;
     try {
       urlObj = new URL(req.url || '/', 'http://localhost');
     } catch {
@@ -1597,7 +1850,7 @@ function createRemoteGateway(deps = {}) {
 
       if (method === 'GET' && pathname === '/api/chats') {
         const { visible } = await loadVisibleChats();
-        const pendingApprovals = [];
+        const pendingApprovals: SanitizedApproval[] = [];
         for (const chat of visible) {
           if (!Array.isArray(chat.pendingApprovals)) continue;
           for (const a of chat.pendingApprovals) {
@@ -1626,7 +1879,7 @@ function createRemoteGateway(deps = {}) {
 
       const chatDetailMatch = /^\/api\/chats\/([^/]+)$/.exec(pathname);
       if (method === 'GET' && chatDetailMatch) {
-        let chatId;
+        let chatId: string;
         try {
           chatId = decodeURIComponent(chatDetailMatch[1]);
         } catch {
@@ -1639,7 +1892,7 @@ function createRemoteGateway(deps = {}) {
 
       const promptMatch = /^\/api\/chats\/([^/]+)\/prompt$/.exec(pathname);
       if (method === 'POST' && promptMatch) {
-        let chatId;
+        let chatId: string;
         try {
           chatId = decodeURIComponent(promptMatch[1]);
         } catch {
@@ -1663,7 +1916,7 @@ function createRemoteGateway(deps = {}) {
 
       const approvalMatch = /^\/api\/approvals\/([^/]+)$/.exec(pathname);
       if (method === 'POST' && approvalMatch) {
-        let actionId;
+        let actionId: string;
         try {
           actionId = decodeURIComponent(approvalMatch[1]).trim();
         } catch {
@@ -1692,7 +1945,7 @@ function createRemoteGateway(deps = {}) {
         }
         const always = Boolean(body.always);
         const result = await deps.settleApproval({ actionId, chatId, approved: body.approved, always });
-        if (result === false || (result && result.found === false)) {
+        if (result === false || (result && typeof result === 'object' && result.found === false)) {
           return sendJson(res, 404, { error: 'Approval request not found or already settled.' });
         }
         return sendJson(res, 200, { ok: true, actionId, chatId, approved: body.approved, always, result: result ?? null });
@@ -1704,7 +1957,7 @@ function createRemoteGateway(deps = {}) {
     return sendJson(res, 404, { error: 'Not found.' });
   }
 
-  function status() {
+  function status(): RemoteGatewayStatus {
     pruneExpiredSessions();
     const pairUrl = buildPairUrl();
     return {
@@ -1720,7 +1973,7 @@ function createRemoteGateway(deps = {}) {
     };
   }
 
-  async function start({ scope = 'loopback', port = 0 } = {}) {
+  async function start({ scope = 'loopback', port = 0 }: { scope?: string; port?: number } = {}): Promise<RemoteGatewayStatus> {
     if (running) {
       return status();
     }
@@ -1728,30 +1981,32 @@ function createRemoteGateway(deps = {}) {
     const listenPort = Number.isInteger(port) && port >= 0 && port <= 65535 ? port : 0;
 
     const srv = http.createServer((req, res) => {
-      Promise.resolve(handleRequest(req, res)).catch((err) => {
+      Promise.resolve(handleRequest(req, res)).catch((err: unknown) => {
         if (res.headersSent) {
           try { res.end(); } catch {}
           return;
         }
-        const statusCode = Number.isInteger(err?.statusCode) ? err.statusCode : 500;
-        const message = statusCode < 500 ? err.message : 'Internal server error.';
+        const rawStatus = err && typeof err === 'object' && 'statusCode' in err ? (err as { statusCode?: unknown }).statusCode : undefined;
+        const statusCode = Number.isInteger(rawStatus) ? (rawStatus as number) : 500;
+        const errMsg = err instanceof Error ? err.message : String(err);
+        const message = statusCode < 500 ? errMsg : 'Internal server error.';
         sendJson(res, statusCode, { error: message });
       });
     });
     srv.headersTimeout = 15_000;
     srv.keepAliveTimeout = 30_000;
 
-    srv.on('connection', (socket) => {
+    srv.on('connection', (socket: Socket) => {
       openSockets.add(socket);
       socket.once('close', () => openSockets.delete(socket));
     });
 
-    await new Promise((resolve, reject) => {
-      const onError = (err) => {
+    await new Promise<void>((resolve, reject) => {
+      const onError = (err: Error): void => {
         srv.removeListener('listening', onListening);
         reject(err);
       };
-      const onListening = () => {
+      const onListening = (): void => {
         srv.removeListener('error', onError);
         resolve();
       };
@@ -1782,7 +2037,7 @@ function createRemoteGateway(deps = {}) {
     return status();
   }
 
-  async function stop() {
+  async function stop(): Promise<void> {
     if (heartbeatTimer) {
       clearInterval(heartbeatTimer);
       heartbeatTimer = null;
@@ -1799,7 +2054,7 @@ function createRemoteGateway(deps = {}) {
 
     if (!srv) return;
 
-    await new Promise((resolve) => {
+    await new Promise<void>((resolve) => {
       srv.close(() => resolve());
       if (typeof srv.closeAllConnections === 'function') {
         srv.closeAllConnections();

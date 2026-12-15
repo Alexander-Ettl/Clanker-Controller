@@ -67,7 +67,7 @@ async function main(argv = [], { out = (text) => console.log(text), err = (text)
   const { readQuotas, recordClaudeUsage, claudeUsageAge } = require('./quota-bridge.js');
   const { probeClaudeUsage } = require('./claude-usage.js');
   const { notifyReply } = require('./notify.js');
-  const { CliAccounts } = require('./cli-accounts.js');
+  const { CliAccounts } = require('./cli-accounts.ts');
   const providers = require('./providers');
   const accounts = new CliAccounts({
     store: { get: () => ({ enabled: settings.enabledAgents || providers.ids() }), set: async () => {} },

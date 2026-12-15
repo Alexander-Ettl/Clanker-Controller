@@ -14,7 +14,7 @@ import { chromium } from 'playwright';
 
 const require = createRequire(import.meta.url);
 require('./model-fixture').seedModels();
-const blenderPreview = require('../lib/blender-preview');
+const blenderPreview = require('../lib/blender-preview.ts');
 
 const uri = (file) => ({ fsPath: file, toString: () => `file://${file}` });
 const originalLoad = Module._load;

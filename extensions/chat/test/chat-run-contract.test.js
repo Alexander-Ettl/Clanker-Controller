@@ -19,7 +19,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { ChatStore } = require('../lib/chat-store.ts');
-const { SchedulerQueue } = require('../lib/scheduler-queue');
+const { SchedulerQueue } = require('../lib/scheduler-queue.ts');
 const { AuthGate } = require('../lib/auth-gate');
 const { ProjectRegistry } = require('../lib/projects');
 const { fakeAccounts } = require('./auth-fixture');
@@ -66,7 +66,7 @@ const vscodeStub = {
 
 Module._load = function (request, parent, isMain) {
   if (request === 'vscode') return vscodeStub;
-  if (request === './lib/stream-engine.js') return { StreamEngine: FakeEngine };
+  if (request === './lib/stream-engine.ts') return { StreamEngine: FakeEngine };
   if (request === './lib/quota-bridge.js') {
     return {
       readQuotas: async () => ({ claude: { remaining: 100 }, codex: { remaining: 100 }, gemini: { remaining: 100 } }),

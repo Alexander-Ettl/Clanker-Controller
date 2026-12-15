@@ -37,7 +37,7 @@ test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, b
   const manifest = JSON.parse(fs.readFileSync(path.join(staged, 'package.json'), 'utf8'));
   assert.equal(manifest.main, './extension.bundle.js');
 
-  // Standalone CLIs, worker, copied runtime files, require.resolve targets, and vendor bundles must remain intact on disk.
+  // Standalone CLIs, worker, copied runtime files, and vendor bundles must remain intact on disk.
   for (const rel of [
     '_shared.bundle.js',
     'clanker-agent.js',
@@ -49,15 +49,26 @@ test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, b
     'reaction-mcp.js',
     'run-due-cli.js',
     'spell-worker.js',
-    'stream-engine.js',
     path.join('vendor', 'hunspell', 'index.js'),
     path.join('vendor', 'pdf-lib', 'pdf-lib.min.js'),
   ]) {
     assert.ok(fs.existsSync(path.join(staged, 'lib', rel)), `expected lib/${rel} preserved`);
   }
 
-  // Path-lookup modules refactored to paths.js must be absorbed and pruned (no loose duplicates on disk).
-  for (const rel of ['notify.js', 'auth-prompt.js', 'skills-catalog.js', 'skills-link.js', 'skill-prefs.js', 'stage-manager.js', 'typing-assist.js']) {
+  // Zero `.ts` files (excluding `.d.ts` if any) should remain in staged `lib/` after bundling.
+  const remainingTs = [];
+  const walkTs = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walkTs(full);
+      else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) remainingTs.push(path.relative(staged, full));
+    }
+  };
+  walkTs(path.join(staged, 'lib'));
+  assert.deepEqual(remainingTs, [], `expected 0 .ts files in staged lib/, found: ${remainingTs.join(', ')}`);
+
+  // Path-lookup modules refactored to paths.js (and migrated .ts modules) must be absorbed and pruned (no loose duplicates on disk).
+  for (const rel of ['notify.js', 'auth-prompt.js', 'skills-catalog.js', 'skills-link.js', 'skill-prefs.js', 'stage-manager.js', 'stage-manager.ts', 'stream-engine.ts', 'rust-engine.ts', 'typing-assist.js']) {
     assert.ok(!fs.existsSync(path.join(staged, 'lib', rel)), `expected refactored lib/${rel} pruned`);
   }
 
@@ -93,10 +104,11 @@ test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, b
     const pathsMod = shared['paths.ts']();
     assert.equal(pathsMod.extensionRoot(), staged, 'paths.extensionRoot() must resolve staged root');
 
-    const rustEngine = shared['rust-engine.js']();
-    const { StreamEngine } = require(path.join(staged, 'lib', 'stream-engine.js'));
+    const rustEngine = shared['rust-engine.ts']();
+    const { StreamEngine } = shared['stream-engine.ts']();
     assert.equal(typeof rustEngine.resolveCoreBinary, 'function');
     assert.equal(typeof StreamEngine, 'function');
+    assert.equal(rustEngine.isRealStreamEngine(StreamEngine), true);
 
     const reactionMcp = require(path.join(staged, 'lib', 'reaction-mcp.js'));
     const mcpCfg = JSON.parse(reactionMcp.reactionMcpConfig());

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { SchedulerQueue } = require('../lib/scheduler-queue.js');
+const { SchedulerQueue } = require('../lib/scheduler-queue.ts');
 
 test('staged markup retains its source and hints after the composer files disappear', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sched-markup-'));
@@ -76,7 +76,7 @@ test('changing providers clears only the old provider reset wait and keeps editi
   assert.equal((await queue.getQueue())[0].notBefore, deadline, 'same provider keeps reset');
   await queue.saveDraft(task.id, { text: 'continue', modelId: 'gpt-6.1-sol-high' }, [], true);
   let saved = (await queue.getQueue())[0];
-  const { isDue } = require('../lib/scheduler-queue');
+  const { isDue } = require('../lib/scheduler-queue.ts');
   assert.equal(saved.model, 'codex');
   assert.equal(saved.notBefore, undefined);
   assert.equal(isDue(saved, Date.now()), false, 'never send while user edits');
@@ -93,7 +93,7 @@ test('changing providers clears only the old provider reset wait and keeps editi
 test('switching Antigravity models drops the old reset wait while text-only edits keep it', async t => {
   const { models, seedModels } = require('./model-fixture');
   const { setModelCatalog, setFavoriteModels } = require('../lib/model-catalog');
-  const { parseAgyModels } = require('../lib/cli-tools');
+  const { parseAgyModels } = require('../lib/cli-tools.ts');
   const extra = [...models, ...parseAgyModels('claude-sonnet-5-5-high\tClaude Sonnet 5.5 (High)\ngemini-pro-orchestrator-g1-pro\tOrchestrator')];
   setModelCatalog(extra); setFavoriteModels(extra);
   t.after(seedModels);
@@ -106,7 +106,7 @@ test('switching Antigravity models drops the old reset wait while text-only edit
   assert.equal((await queue.getQueue())[0].notBefore, deadline, 'same Antigravity model keeps reset');
   await queue.saveDraft(task.id, { text: 'continue please', modelId: 'gemini-pro-orchestrator-g1-pro' }, [], false);
   const saved = (await queue.getQueue())[0];
-  const { isDue } = require('../lib/scheduler-queue');
+  const { isDue } = require('../lib/scheduler-queue.ts');
   assert.equal(saved.model, 'gemini');
   assert.equal(saved.modelId, 'gemini-pro-orchestrator-g1-pro');
   assert.equal(saved.dispatchTrigger, 'fixed-time');
@@ -127,7 +127,7 @@ test('scheduled edits preserve their identity, schedule and pictures without mer
   const queue = new SchedulerQueue({ workspaceDir: root, sessionDir: path.join(root, 'session') });
   const first = await queue.enqueue({ model: 'claude', prompt: 'Qt', dispatchTrigger: 'fixed-time', dispatchTime: '2020-01-01T00:00:00Z' }, [image]);
   const second = await queue.enqueue({ model: 'claude', prompt: 'Other', dispatchTrigger: 'quota-reset' });
-  const { isDue } = require('../lib/scheduler-queue');
+  const { isDue } = require('../lib/scheduler-queue.ts');
   await queue.saveDraft(first.id, { text: 'Qt edited' }, [image], true);
   let tasks = await queue.getQueue();
   assert.equal(isDue(tasks[0], Date.now()), false);

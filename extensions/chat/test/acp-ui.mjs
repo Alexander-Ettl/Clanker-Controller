@@ -7,7 +7,7 @@ import { openChat } from './ui-tester/boot.mjs';
 
 const require = createRequire(import.meta.url);
 const { ACP_STARTER_PRESETS, resolveAcpIcon, resolveAcpPreset } = require('../lib/acp-presets.ts');
-const { mapSessionUpdateEvents } = require('../lib/acp-bridge.js');
+const { mapSessionUpdateEvents } = require('../lib/acp-bridge.ts');
 const { formatAcpPlanAsTodo } = require('../lib/acp-tools.js');
 
 const outDir = path.resolve(process.env.ACP_UI_OUT || 'out/ui-acp');
