@@ -989,6 +989,29 @@
     return ticks;
   }
 
+  let cuiUidSeq = 0;
+  function nextUid(prefix) {
+    cuiUidSeq += 1;
+    return `cui-${prefix}-${cuiUidSeq}`;
+  }
+
+  function barTopRoundedPath(x, y, w, h, r, positive = true) {
+    const rad = Math.max(0, Math.min(r, w / 2, h));
+    if (rad <= 0.2) return `M ${x.toFixed(1)} ${y.toFixed(1)} h ${w.toFixed(1)} v ${h.toFixed(1)} h ${(-w).toFixed(1)} Z`;
+    const x2 = x + w;
+    const y2 = y + h;
+    if (positive) {
+      return `M ${x.toFixed(1)} ${y2.toFixed(1)} V ${(y + rad).toFixed(1)} Q ${x.toFixed(1)} ${y.toFixed(1)} ${(x + rad).toFixed(1)} ${y.toFixed(1)} H ${(x2 - rad).toFixed(1)} Q ${x2.toFixed(1)} ${y.toFixed(1)} ${x2.toFixed(1)} ${(y + rad).toFixed(1)} V ${y2.toFixed(1)} Z`;
+    }
+    return `M ${x.toFixed(1)} ${y.toFixed(1)} H ${x2.toFixed(1)} V ${(y2 - rad).toFixed(1)} Q ${x2.toFixed(1)} ${y2.toFixed(1)} ${(x2 - rad).toFixed(1)} ${y2.toFixed(1)} H ${(x + rad).toFixed(1)} Q ${x.toFixed(1)} ${y2.toFixed(1)} ${x.toFixed(1)} ${(y2 - rad).toFixed(1)} Z`;
+  }
+
+  function setRangeFill(input, val, min, max) {
+    const span = max - min;
+    const pct = span > 0 ? Math.max(0, Math.min(100, ((val - min) / span) * 100)) : 0;
+    input.style.setProperty('--cui-pct', `${pct.toFixed(2)}%`);
+  }
+
   function renderChart(spec) {
     const { variant, unit, prefix, decimals, labels, series } = spec;
     const fmt = (v) => formatNumber(v, { decimals, prefix, unit });
@@ -1002,13 +1025,42 @@
       const total = vals.reduce((a, b) => a + b, 0) || 1;
       const box = el('div', 'cui-donut-layout');
       const svg = svgEl('svg', { viewBox: '0 0 180 180', class: 'cui-svg cui-donut-svg', role: 'img', 'aria-label': spec.title || 'Donut chart' });
-      const cx = 90; const cy = 90; const r = 64; const strokeW = 24;
+      const cx = 90; const cy = 90; const r = 68; const strokeW = 18;
       const circ = 2 * Math.PI * r;
+      const gap = vals.filter((v) => v > 0).length > 1 ? 3 : 0;
+      svg.appendChild(svgEl('circle', { cx, cy, r, fill: 'none', class: 'cui-donut-track', 'stroke-width': strokeW }));
       let offset = 0;
       const legend = el('div', 'cui-donut-legend');
+      const segEls = [];
+      const rowEls = [];
+      const centerVal = svgEl('text', { x: cx, y: cy - 1, 'text-anchor': 'middle', class: 'cui-donut-total' });
+      centerVal.textContent = fmt(total);
+      const centerSub = svgEl('text', { x: cx, y: cy + 15, 'text-anchor': 'middle', class: 'cui-donut-sub' });
+      centerSub.textContent = 'Total';
+
+      const setActive = (activeIdx) => {
+        const has = activeIdx >= 0;
+        svg.classList.toggle('has-active', has);
+        legend.classList.toggle('has-active', has);
+        segEls.forEach((s, idx) => s.classList.toggle('is-active', idx === activeIdx));
+        rowEls.forEach((rw, idx) => rw.classList.toggle('is-active', idx === activeIdx));
+        if (has) {
+          const v = vals[activeIdx];
+          const pct = `${((v / total) * 100).toFixed(1)}%`;
+          centerVal.textContent = fmt(v);
+          centerSub.textContent = `${labels[activeIdx].length > 14 ? `${labels[activeIdx].slice(0, 13)}…` : labels[activeIdx]} · ${pct}`;
+          readout.textContent = `${labels[activeIdx]}: ${fmt(v)} (${pct})`;
+        } else {
+          centerVal.textContent = fmt(total);
+          centerSub.textContent = 'Total';
+          readout.textContent = '';
+        }
+      };
+
       vals.forEach((v, i) => {
         const frac = v / total;
-        const dash = frac * circ;
+        const rawDash = frac * circ;
+        const dash = Math.max(0.5, rawDash - gap);
         const color = series[0].itemColors?.[i] || sanitizeColor(null, i);
         const seg = svgEl('circle', {
           cx, cy, r,
@@ -1016,32 +1068,37 @@
           stroke: color,
           'stroke-width': strokeW,
           'stroke-dasharray': `${dash.toFixed(2)} ${(circ - dash).toFixed(2)}`,
-          'stroke-dashoffset': (-offset).toFixed(2),
+          'stroke-dashoffset': (-(offset + gap / 2)).toFixed(2),
           transform: `rotate(-90 ${cx} ${cy})`,
           class: 'cui-donut-seg',
           tabindex: '0',
         });
-        const pct = `${(frac * 100).toFixed(1)}%`;
-        const show = () => { readout.textContent = `${labels[i]}: ${fmt(v)} (${pct})`; };
-        seg.addEventListener('pointerenter', show);
-        seg.addEventListener('focus', show);
+        const pct = `${(frac * 100).toFixed(0)}%`;
+        seg.addEventListener('pointerenter', () => setActive(i));
+        seg.addEventListener('focus', () => setActive(i));
+        seg.addEventListener('pointerleave', () => setActive(-1));
+        seg.addEventListener('blur', () => setActive(-1));
         svg.appendChild(seg);
-        offset += dash;
+        segEls.push(seg);
+        offset += rawDash;
 
         const row = el('div', 'cui-legend-row');
         const dot = el('span', 'cui-swatch');
         dot.style.background = color;
-        row.append(dot, el('span', 'cui-legend-name', labels[i]), el('span', 'cui-legend-val', `${fmt(v)} · ${pct}`));
-        row.addEventListener('pointerenter', show);
+        row.append(
+          dot,
+          el('span', 'cui-legend-name', labels[i]),
+          el('span', 'cui-legend-val', fmt(v)),
+          el('span', 'cui-legend-pct', pct),
+        );
+        row.addEventListener('pointerenter', () => setActive(i));
+        row.addEventListener('pointerleave', () => setActive(-1));
         legend.appendChild(row);
+        rowEls.push(row);
       });
-      const centerVal = svgEl('text', { x: cx, y: cy - 2, 'text-anchor': 'middle', class: 'cui-donut-total' });
-      centerVal.textContent = fmt(total);
-      const centerSub = svgEl('text', { x: cx, y: cy + 14, 'text-anchor': 'middle', class: 'cui-axis-label' });
-      centerSub.textContent = 'Total';
       svg.append(centerVal, centerSub);
       box.append(svg, legend);
-      wrap.append(box, readout);
+      wrap.append(box);
       return wrap;
     }
 
@@ -1066,8 +1123,8 @@
     }
 
     // Cartesian bar / line / area SVG
-    const W = 520; const H = 220;
-    const pad = { top: 14, right: 16, bottom: 32, left: 48 };
+    const W = 520; const H = 204;
+    const pad = { top: 12, right: 12, bottom: 26, left: 42 };
     const plotW = W - pad.left - pad.right;
     const plotH = H - pad.top - pad.bottom;
     const allVals = series.flatMap((s) => s.values);
@@ -1079,12 +1136,22 @@
     const mapY = (v) => pad.top + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
 
     const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'cui-svg', role: 'img', 'aria-label': spec.title || 'Chart' });
+    const defs = svgEl('defs');
+    const seriesGrads = series.map((s, si) => {
+      const id = nextUid(`sg${si}`);
+      const g = svgEl('linearGradient', { id, x1: '0', y1: '0', x2: '0', y2: '1' });
+      g.appendChild(svgEl('stop', { offset: '0%', 'stop-color': s.color, 'stop-opacity': variant === 'bar' ? '0.96' : '0.22' }));
+      g.appendChild(svgEl('stop', { offset: '100%', 'stop-color': s.color, 'stop-opacity': variant === 'bar' ? '0.72' : '0' }));
+      defs.appendChild(g);
+      return id;
+    });
+    svg.appendChild(defs);
 
     const yTickDec = decimals ?? (ticks.some((v) => Math.abs(v - Math.round(v)) > 1e-6) ? 1 : 0);
     for (const t of ticks) {
       const y = mapY(t);
       svg.appendChild(svgEl('line', { x1: pad.left, y1: y.toFixed(1), x2: W - pad.right, y2: y.toFixed(1), class: t === 0 ? 'cui-axis-zero' : 'cui-grid-line' }));
-      const lbl = svgEl('text', { x: pad.left - 7, y: (y + 3.5).toFixed(1), 'text-anchor': 'end', class: 'cui-axis-label' });
+      const lbl = svgEl('text', { x: pad.left - 8, y: (y + 3.5).toFixed(1), 'text-anchor': 'end', class: 'cui-axis-label' });
       lbl.textContent = formatNumber(t, { decimals: yTickDec, prefix });
       svg.appendChild(lbl);
     }
@@ -1094,39 +1161,52 @@
     const labelStride = Math.max(1, Math.ceil(n / 7));
     for (let i = 0; i < n; i += labelStride) {
       const x = variant === 'bar' ? pad.left + (i + 0.5) * stepX : pad.left + (n === 1 ? plotW / 2 : i * stepX);
-      const lbl = svgEl('text', { x: x.toFixed(1), y: H - 10, 'text-anchor': 'middle', class: 'cui-axis-label' });
+      const lbl = svgEl('text', { x: x.toFixed(1), y: H - 6, 'text-anchor': 'middle', class: 'cui-axis-label' });
       lbl.textContent = labels[i].length > 12 ? `${labels[i].slice(0, 11)}…` : labels[i];
       svg.appendChild(lbl);
     }
 
     if (variant === 'bar') {
-      const groupW = stepX * 0.72;
-      const barW = Math.max(4, groupW / series.length - (series.length > 1 ? 2 : 0));
+      const groupW = Math.min(stepX * 0.62, series.length * 36 + (series.length - 1) * 4);
+      const barGap = series.length > 1 ? 3 : 0;
+      const barW = Math.max(6, (groupW - barGap * (series.length - 1)) / series.length);
       const zeroY = mapY(0);
+      const barGroup = svgEl('g', { class: 'cui-bar-group' });
+      const barEls = [];
       series.forEach((s, si) => {
         s.values.forEach((v, i) => {
-          const x = pad.left + (i + 0.5) * stepX - groupW / 2 + si * (barW + 2);
+          const x = pad.left + (i + 0.5) * stepX - groupW / 2 + si * (barW + barGap);
           const y = mapY(Math.max(0, v));
-          const h = Math.max(1.5, Math.abs(mapY(v) - zeroY));
-          const rect = svgEl('rect', {
-            x: x.toFixed(1),
-            y: (v >= 0 ? y : zeroY).toFixed(1),
-            width: barW.toFixed(1),
-            height: h.toFixed(1),
-            rx: 3,
-            fill: s.itemColors?.[i] || s.color,
+          const h = Math.max(2, Math.abs(mapY(v) - zeroY));
+          const d = barTopRoundedPath(x, v >= 0 ? y : zeroY, barW, h, Math.min(4.5, barW * 0.3), v >= 0);
+          const bar = svgEl('path', {
+            d,
+            fill: s.itemColors?.[i] || `url(#${seriesGrads[si]})`,
             class: 'cui-bar',
             tabindex: '0',
           });
-          const show = () => { readout.textContent = `${labels[i]}${series.length > 1 ? ` · ${s.name}` : ''}: ${fmt(v)}`; };
-          rect.addEventListener('pointerenter', show);
-          rect.addEventListener('focus', show);
-          svg.appendChild(rect);
+          const activate = () => {
+            barGroup.classList.add('has-active');
+            barEls.forEach((elBar) => elBar.classList.toggle('is-active', elBar === bar));
+            readout.textContent = `${labels[i]}${series.length > 1 ? ` · ${s.name}` : ''} — ${fmt(v)}`;
+          };
+          const clear = () => {
+            barGroup.classList.remove('has-active');
+            bar.classList.remove('is-active');
+            readout.textContent = '';
+          };
+          bar.addEventListener('pointerenter', activate);
+          bar.addEventListener('focus', activate);
+          bar.addEventListener('pointerleave', clear);
+          bar.addEventListener('blur', clear);
+          barGroup.appendChild(bar);
+          barEls.push(bar);
         });
       });
+      svg.appendChild(barGroup);
     } else {
       const zeroY = mapY(Math.max(yMin, 0));
-      series.forEach((s) => {
+      series.forEach((s, si) => {
         const pts = s.values.map((v, i) => ({
           x: pad.left + (n === 1 ? plotW / 2 : i * stepX),
           y: mapY(v),
@@ -1134,33 +1214,42 @@
           i,
         }));
         const d = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
-        if (variant === 'area' && pts.length >= 2) {
+        if ((variant === 'area' || series.length === 1) && pts.length >= 2) {
           const areaD = `${d} L ${pts[pts.length - 1].x.toFixed(1)} ${zeroY.toFixed(1)} L ${pts[0].x.toFixed(1)} ${zeroY.toFixed(1)} Z`;
-          svg.appendChild(svgEl('path', { d: areaD, fill: s.color, class: 'cui-area-fill' }));
+          svg.appendChild(svgEl('path', { d: areaD, fill: `url(#${seriesGrads[si]})`, class: 'cui-area-grad' }));
         }
-        svg.appendChild(svgEl('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2.2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+        svg.appendChild(svgEl('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2.1, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
         for (const p of pts) {
-          const dot = svgEl('circle', { cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: 3.5, fill: s.color, class: 'cui-pt', tabindex: '0' });
-          const show = () => { readout.textContent = `${labels[p.i]}${series.length > 1 ? ` · ${s.name}` : ''}: ${fmt(p.v)}`; };
+          const dot = svgEl('circle', { cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: 3.2, fill: s.color, class: 'cui-pt', tabindex: '0' });
+          const show = () => { readout.textContent = `${labels[p.i]}${series.length > 1 ? ` · ${s.name}` : ''} — ${fmt(p.v)}`; };
+          const clear = () => { readout.textContent = ''; };
           dot.addEventListener('pointerenter', show);
           dot.addEventListener('focus', show);
+          dot.addEventListener('pointerleave', clear);
+          dot.addEventListener('blur', clear);
           svg.appendChild(dot);
         }
       });
     }
 
-    if (series.length > 1) {
-      const legend = el('div', 'cui-legend-inline');
-      for (const s of series) {
-        const item = el('span', 'cui-legend-chip');
-        const sw = el('span', 'cui-swatch');
-        sw.style.background = s.color;
-        item.append(sw, document.createTextNode(s.name));
-        legend.appendChild(item);
+    if (series.length > 1 || unit) {
+      const metaRow = el('div', 'cui-chart-meta');
+      if (series.length > 1) {
+        const legend = el('div', 'cui-legend-inline');
+        for (const s of series) {
+          const item = el('span', 'cui-legend-chip');
+          const sw = el('span', 'cui-swatch');
+          sw.style.background = s.color;
+          item.append(sw, document.createTextNode(s.name));
+          legend.appendChild(item);
+        }
+        metaRow.appendChild(legend);
       }
-      wrap.appendChild(legend);
+      metaRow.appendChild(readout);
+      wrap.append(metaRow, svg);
+    } else {
+      wrap.append(svg, readout);
     }
-    wrap.append(svg, readout);
     return wrap;
   }
 
@@ -1172,18 +1261,19 @@
     const paramInputs = new Map();
 
     const wrap = el('div', 'cui-plot-wrap');
-    const W = 520; const H = 230;
-    const pad = { top: 14, right: 16, bottom: 30, left: 48 };
+    const W = 520; const H = 208;
+    const pad = { top: 12, right: 12, bottom: 26, left: 40 };
     const plotW = W - pad.left - pad.right;
     const plotH = H - pad.top - pad.bottom;
 
     const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'cui-svg cui-plot-svg', role: 'img', 'aria-label': spec.title || 'Math plot' });
-    const readout = el('div', 'cui-readout', 'Move pointer over plot to inspect coordinates');
-    const SAMPLES = 180;
+    const readout = el('div', 'cui-readout');
+    const SAMPLES = 200;
 
     let currentYMin = -1;
     let currentYMax = 1;
     let crosshair = null;
+    let trackerDots = [];
 
     function paint() {
       svg.replaceChildren();
@@ -1206,7 +1296,6 @@
         const ys = sampled.flatMap((s) => s.pts.map((p) => p.y)).filter(Number.isFinite).sort((a, b) => a - b);
         if (!ys.length) { yMin = -1; yMax = 1; }
         else {
-          // Guard against vertical asymptotes dominating auto-range by trimming extreme 2% tails when huge.
           const lo = ys[Math.floor(ys.length * 0.02)] ?? ys[0];
           const hi = ys[Math.min(ys.length - 1, Math.ceil(ys.length * 0.98))] ?? ys[ys.length - 1];
           const span = Math.max(1e-6, hi - lo);
@@ -1228,46 +1317,71 @@
         const y = mapY(yt);
         if (y < pad.top - 2 || y > pad.top + plotH + 2) continue;
         svg.appendChild(svgEl('line', { x1: pad.left, y1: y.toFixed(1), x2: W - pad.right, y2: y.toFixed(1), class: yt === 0 ? 'cui-axis-zero' : 'cui-grid-line' }));
-        const lbl = svgEl('text', { x: pad.left - 7, y: (y + 3.5).toFixed(1), 'text-anchor': 'end', class: 'cui-axis-label' });
+        const lbl = svgEl('text', { x: pad.left - 8, y: (y + 3.5).toFixed(1), 'text-anchor': 'end', class: 'cui-axis-label' });
         lbl.textContent = formatNumber(yt, { decimals: yDec });
         svg.appendChild(lbl);
       }
       for (const xt of xTicks) {
         if (xt < xMin - 1e-9 || xt > xMax + 1e-9) continue;
         const x = mapX(xt);
-        svg.appendChild(svgEl('line', { x1: x.toFixed(1), y1: pad.top, x2: x.toFixed(1), y2: pad.top + plotH, class: xt === 0 ? 'cui-axis-zero' : 'cui-grid-line' }));
-        const lbl = svgEl('text', { x: x.toFixed(1), y: H - 10, 'text-anchor': 'middle', class: 'cui-axis-label' });
+        svg.appendChild(svgEl('line', { x1: x.toFixed(1), y1: pad.top, x2: x.toFixed(1), y2: pad.top + plotH, class: xt === 0 ? 'cui-axis-zero' : 'cui-grid-line cui-grid-v' }));
+        const lbl = svgEl('text', { x: x.toFixed(1), y: H - 6, 'text-anchor': 'middle', class: 'cui-axis-label' });
         lbl.textContent = formatNumber(xt, { decimals: xDec });
         svg.appendChild(lbl);
       }
 
-      const clipId = `cui-clip-${Math.random().toString(36).slice(2, 8)}`;
+      const clipId = nextUid('clip');
+      const areaGradId = nextUid('pgrad');
       const defs = svgEl('defs');
       const clip = svgEl('clipPath', { id: clipId });
       clip.appendChild(svgEl('rect', { x: pad.left, y: pad.top, width: plotW, height: plotH }));
       defs.appendChild(clip);
+      if (sampled[0]) {
+        const grad = svgEl('linearGradient', { id: areaGradId, x1: '0', y1: '0', x2: '0', y2: '1' });
+        grad.appendChild(svgEl('stop', { offset: '0%', 'stop-color': sampled[0].color, 'stop-opacity': '0.13' }));
+        grad.appendChild(svgEl('stop', { offset: '100%', 'stop-color': sampled[0].color, 'stop-opacity': '0' }));
+        defs.appendChild(grad);
+      }
       svg.appendChild(defs);
 
       const curvesGroup = svgEl('g', { 'clip-path': `url(#${clipId})` });
       const ySpan = currentYMax - currentYMin;
-      for (const s of sampled) {
+      const zeroClampedY = Math.max(pad.top, Math.min(pad.top + plotH, mapY(0)));
+      sampled.forEach((s, si) => {
         let d = '';
+        let firstX = null;
+        let lastX = null;
         let prevY = null;
         for (const p of s.pts) {
           if (!Number.isFinite(p.y) || (prevY !== null && Math.abs(p.y - prevY) > ySpan * 2.5)) {
             prevY = null;
             continue;
           }
+          const px = mapX(p.x);
+          const py = mapY(p.y);
+          if (firstX === null) firstX = px;
+          lastX = px;
           const cmd = prevY === null ? 'M' : 'L';
-          d += `${cmd} ${mapX(p.x).toFixed(1)} ${mapY(p.y).toFixed(1)} `;
+          d += `${cmd} ${px.toFixed(1)} ${py.toFixed(1)} `;
           prevY = p.y;
         }
-        if (d) curvesGroup.appendChild(svgEl('path', { d: d.trim(), fill: 'none', stroke: s.color, 'stroke-width': 2.1, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: 'cui-plot-curve' }));
-      }
+        if (d) {
+          if (si === 0 && firstX !== null && lastX !== null && !d.includes('M ', 2)) {
+            const areaD = `${d.trim()} L ${lastX.toFixed(1)} ${zeroClampedY.toFixed(1)} L ${firstX.toFixed(1)} ${zeroClampedY.toFixed(1)} Z`;
+            curvesGroup.appendChild(svgEl('path', { d: areaD, fill: `url(#${areaGradId})` }));
+          }
+          curvesGroup.appendChild(svgEl('path', { d: d.trim(), fill: 'none', stroke: s.color, 'stroke-width': si === 0 ? 2 : 1.65, 'stroke-dasharray': si > 0 && /envelope/i.test(s.label) ? '4 3' : undefined, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', class: 'cui-plot-curve' }));
+        }
+      });
       svg.appendChild(curvesGroup);
 
       crosshair = svgEl('line', { x1: pad.left, y1: pad.top, x2: pad.left, y2: pad.top + plotH, class: 'cui-crosshair', visibility: 'hidden' });
       svg.appendChild(crosshair);
+      trackerDots = compiled.map((c) => {
+        const dot = svgEl('circle', { cx: pad.left, cy: pad.top, r: 3.8, fill: c.color, class: 'cui-plot-dot', visibility: 'hidden' });
+        svg.appendChild(dot);
+        return dot;
+      });
     }
 
     svg.addEventListener('pointermove', (e) => {
@@ -1282,13 +1396,28 @@
         crosshair.setAttribute('visibility', 'visible');
       }
       const vars = numericStore.get();
-      const bits = compiled.map((c) => `${c.label}: ${formatNumber(c.evalFn({ ...vars, x }), { decimals: 3 })}`);
-      readout.textContent = `x = ${formatNumber(x, { decimals: 3 })} · ${bits.join(' · ')}`;
+      const mapY = (y) => pad.top + plotH - ((y - currentYMin) / (currentYMax - currentYMin)) * plotH;
+      const bits = compiled.map((c, idx) => {
+        const y = c.evalFn({ ...vars, x });
+        const dot = trackerDots[idx];
+        if (dot && Number.isFinite(y) && y >= currentYMin && y <= currentYMax) {
+          dot.setAttribute('cx', sx.toFixed(1));
+          dot.setAttribute('cy', mapY(y).toFixed(1));
+          dot.setAttribute('visibility', 'visible');
+        } else if (dot) {
+          dot.setAttribute('visibility', 'hidden');
+        }
+        return `${c.label} = ${formatNumber(y, { decimals: 3 })}`;
+      });
+      readout.textContent = `x = ${formatNumber(x, { decimals: 2 })} · ${bits.join(' · ')}`;
     });
     svg.addEventListener('pointerleave', () => {
       if (crosshair) crosshair.setAttribute('visibility', 'hidden');
+      for (const dot of trackerDots) dot.setAttribute('visibility', 'hidden');
+      readout.textContent = '';
     });
 
+    const metaRow = el('div', 'cui-chart-meta');
     if (compiled.length > 1) {
       const legend = el('div', 'cui-legend-inline');
       for (const c of compiled) {
@@ -1298,10 +1427,10 @@
         chip.append(sw, document.createTextNode(c.label));
         legend.appendChild(chip);
       }
-      wrap.appendChild(legend);
+      metaRow.appendChild(legend);
     }
-
-    wrap.append(svg, readout);
+    metaRow.appendChild(readout);
+    wrap.append(metaRow, svg);
 
     if (params.length) {
       const controls = el('div', 'cui-controls');
@@ -1318,15 +1447,17 @@
         input.max = String(p.max);
         input.step = String(p.step);
         input.value = String(currentVal);
+        setRangeFill(input, currentVal, p.min, p.max);
         input.dataset.param = p.name;
         if (streaming) input.disabled = true;
         input.addEventListener('input', () => {
           const v = Number(input.value);
+          setRangeFill(input, v, p.min, p.max);
           valEl.textContent = formatNumber(v, { unit: p.unit });
           numericStore.set(p.name, v, input);
           if (!store) paint();
         });
-        paramInputs.set(p.name, { input, valEl, unit: p.unit });
+        paramInputs.set(p.name, { input, valEl, unit: p.unit, min: p.min, max: p.max });
         row.append(head, input);
         controls.appendChild(row);
       }
@@ -1338,6 +1469,7 @@
         const ref = paramInputs.get(name);
         if (ref && source !== ref.input) {
           ref.input.value = String(v);
+          setRangeFill(ref.input, v, ref.min, ref.max);
           ref.valEl.textContent = formatNumber(v, { unit: ref.unit });
         }
         paint();
@@ -1388,16 +1520,18 @@
         input.max = String(inp.max);
         input.step = String(inp.step);
         input.value = String(currentVal);
+        if (inp.kind !== 'number') setRangeFill(input, currentVal, inp.min, inp.max);
         input.dataset.input = inp.name;
         if (streaming) input.disabled = true;
         input.addEventListener('input', () => {
           const v = Number(input.value);
           if (!Number.isFinite(v)) return;
+          if (inp.kind !== 'number') setRangeFill(input, v, inp.min, inp.max);
           valEl.textContent = formatNumber(v, { prefix: inp.prefix, unit: inp.unit });
           numericStore.set(inp.name, v, input);
           if (!store) recompute();
         });
-        inputRefs.set(inp.name, { input, valEl, prefix: inp.prefix, unit: inp.unit });
+        inputRefs.set(inp.name, { input, valEl, prefix: inp.prefix, unit: inp.unit, kind: inp.kind, min: inp.min, max: inp.max });
         row.append(head, input);
         controls.appendChild(row);
       }
@@ -1409,6 +1543,7 @@
         const ref = inputRefs.get(name);
         if (ref && source !== ref.input) {
           ref.input.value = String(v);
+          if (ref.kind !== 'number') setRangeFill(ref.input, v, ref.min, ref.max);
           ref.valEl.textContent = formatNumber(v, { prefix: ref.prefix, unit: ref.unit });
         }
         recompute();
@@ -1449,13 +1584,25 @@
         const lo = Math.min(...nums);
         const hi = Math.max(...nums);
         const span = hi - lo || 1;
-        const svg = svgEl('svg', { viewBox: '0 0 100 24', class: 'cui-sparkline', 'aria-hidden': 'true' });
-        const d = nums.map((n, idx) => {
-          const x = (idx / (nums.length - 1)) * 96 + 2;
-          const y = 21 - ((n - lo) / span) * 18;
-          return `${idx === 0 ? 'M' : 'L'} ${x.toFixed(1)} ${y.toFixed(1)}`;
-        }).join(' ');
-        svg.appendChild(svgEl('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.7, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+        const svg = svgEl('svg', { viewBox: '0 0 100 26', class: `cui-sparkline is-${item.trend}`, 'aria-hidden': 'true' });
+        const gradId = nextUid('spk');
+        const defs = svgEl('defs');
+        const grad = svgEl('linearGradient', { id: gradId, x1: '0', y1: '0', x2: '0', y2: '1' });
+        grad.appendChild(svgEl('stop', { offset: '0%', 'stop-color': 'currentColor', 'stop-opacity': '0.18' }));
+        grad.appendChild(svgEl('stop', { offset: '100%', 'stop-color': 'currentColor', 'stop-opacity': '0' }));
+        defs.appendChild(grad);
+        svg.appendChild(defs);
+        const pts = nums.map((n, idx) => ({
+          x: (idx / (nums.length - 1)) * 92 + 3,
+          y: 21 - ((n - lo) / span) * 16,
+        }));
+        const d = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+        const lastPt = pts[pts.length - 1];
+        const areaD = `${d} L ${lastPt.x.toFixed(1)} 24 L ${pts[0].x.toFixed(1)} 24 Z`;
+        svg.appendChild(svgEl('path', { d: areaD, fill: `url(#${gradId})` }));
+        svg.appendChild(svgEl('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.55, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+        svg.appendChild(svgEl('circle', { cx: lastPt.x.toFixed(1), cy: lastPt.y.toFixed(1), r: 4.5, fill: 'currentColor', opacity: '0.18' }));
+        svg.appendChild(svgEl('circle', { cx: lastPt.x.toFixed(1), cy: lastPt.y.toFixed(1), r: 2.2, fill: 'currentColor' }));
         card.appendChild(svg);
       }
       if (item.note) card.appendChild(el('div', 'cui-metric-note', item.note));
@@ -1604,36 +1751,43 @@
     const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'cui-svg cui-map-svg', role: 'img', 'aria-label': spec.title || 'Offline coordinate map' });
     svg.appendChild(svgEl('rect', { x: 0, y: 0, width: W, height: H, rx: 10, class: 'cui-map-bg' }));
 
-    // Subtle coordinate graticule
-    for (let i = 1; i <= 3; i += 1) {
-      const gx = (W / 4) * i;
-      const gy = (H / 4) * i;
-      svg.appendChild(svgEl('line', { x1: gx, y1: 0, x2: gx, y2: H, class: 'cui-map-grid' }));
-      svg.appendChild(svgEl('line', { x1: 0, y1: gy, x2: W, y2: gy, class: 'cui-map-grid' }));
+    // Quiet cartographic graticule + subtle crosshair intersections
+    for (let i = 1; i <= 5; i += 1) {
+      const gx = (W / 6) * i;
+      svg.appendChild(svgEl('line', { x1: gx.toFixed(1), y1: 0, x2: gx.toFixed(1), y2: H, class: 'cui-map-grid' }));
+    }
+    for (let j = 1; j <= 3; j += 1) {
+      const gy = (H / 4) * j;
+      svg.appendChild(svgEl('line', { x1: 0, y1: gy.toFixed(1), x2: W, y2: gy.toFixed(1), class: 'cui-map-grid' }));
+      for (let i = 1; i <= 5; i += 1) {
+        const gx = (W / 6) * i;
+        svg.appendChild(svgEl('path', { d: `M ${(gx - 2.5).toFixed(1)} ${gy.toFixed(1)} h 5 M ${gx.toFixed(1)} ${(gy - 2.5).toFixed(1)} v 5`, class: 'cui-map-cross' }));
+      }
     }
 
     const projected = pins.map((p, idx) => ({ ...p, ...mapPt(p), idx, color: sanitizeColor(p.color, idx) }));
     let totalKm = 0;
     if (isRoute) {
       const d = projected.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+      svg.appendChild(svgEl('path', { d, fill: 'none', class: 'cui-map-route-glow' }));
       svg.appendChild(svgEl('path', { d, fill: 'none', class: 'cui-map-route' }));
       for (let i = 1; i < pins.length; i += 1) totalKm += haversineKm(pins[i - 1], pins[i]);
     }
 
     const detail = el('div', 'cui-readout');
     const describePin = (p) => {
-      detail.textContent = `${p.label} (${p.lat.toFixed(4)}, ${p.lng.toFixed(4)})${p.note ? ` · ${p.note}` : ''}`;
+      detail.textContent = `${p.label} · ${p.lat.toFixed(4)}, ${p.lng.toFixed(4)}${p.note ? ` · ${p.note}` : ''}`;
     };
     describePin(projected[0]);
 
     for (const p of projected) {
       const g = svgEl('g', { class: 'cui-map-pin', tabindex: '0', role: 'button', 'aria-label': p.label });
-      g.appendChild(svgEl('circle', { cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: 10, fill: p.color, class: 'cui-map-pin-halo' }));
-      g.appendChild(svgEl('circle', { cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: 5.5, fill: p.color, class: 'cui-map-pin-dot' }));
-      const onRight = p.x > W * 0.66;
+      g.appendChild(svgEl('circle', { cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: 10.5, fill: p.color, class: 'cui-map-pin-halo' }));
+      g.appendChild(svgEl('circle', { cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: 5, fill: p.color, class: 'cui-map-pin-dot' }));
+      const onRight = p.x > W * 0.64;
       const tag = svgEl('text', {
-        x: (onRight ? p.x - 10 : p.x + 10).toFixed(1),
-        y: (p.y + 4).toFixed(1),
+        x: (onRight ? p.x - 11 : p.x + 11).toFixed(1),
+        y: (p.y + 3.8).toFixed(1),
         'text-anchor': onRight ? 'end' : 'start',
         class: 'cui-map-pin-label',
       });
@@ -1645,16 +1799,20 @@
       svg.appendChild(g);
     }
 
-    // Scale badge (offline coordinate frame + route distance)
+    // Architectural SVG graphic scale bar + straight-line distance
     const kmPerPx = (111.32 / scale);
-    const barKm = kmPerPx * 72;
-    const scaleText = barKm >= 1 ? `~${formatNumber(barKm, { decimals: barKm < 10 ? 1 : 0 })} km` : `~${Math.round(barKm * 1000)} m`;
-    const scaleLbl = svgEl('text', { x: 14, y: H - 12, class: 'cui-axis-label' });
+    const barPx = 64;
+    const barKm = kmPerPx * barPx;
+    const scaleText = barKm >= 1 ? `${formatNumber(barKm, { decimals: barKm < 10 ? 1 : 0 })} km` : `${Math.round(barKm * 1000)} m`;
+    const scaleY = H - 14;
+    svg.appendChild(svgEl('path', { d: `M 14 ${scaleY - 3} v 3 h ${barPx} v -3`, fill: 'none', class: 'cui-map-scale-bar' }));
+    const scaleLbl = svgEl('text', { x: 14 + barPx + 8, y: scaleY + 0.5, class: 'cui-axis-label' });
     scaleLbl.textContent = isRoute
-      ? `Offline map · ${scaleText} · Straight-line ${formatNumber(totalKm, { decimals: 1 })} km`
-      : `Offline map · ${scaleText}`;
+      ? `${scaleText}  ·  ${formatNumber(totalKm, { decimals: 1 })} km direct`
+      : scaleText;
     svg.appendChild(scaleLbl);
 
+    const foot = el('div', 'cui-map-foot');
     const actions = el('div', 'cui-map-actions');
     for (const link of links) {
       const btn = el('button', 'cui-map-link', `${link.label} ↗`);
@@ -1667,8 +1825,8 @@
       });
       actions.appendChild(btn);
     }
-
-    wrap.append(svg, detail, actions);
+    foot.append(detail, actions);
+    wrap.append(svg, foot);
     return wrap;
   }
 
@@ -1940,7 +2098,7 @@
         const subTitles = el('div', 'cui-titles');
         if (child.title) subTitles.appendChild(el('div', 'cui-subtitle-head', String(child.title)));
         if (child.subtitle) subTitles.appendChild(el('div', 'cui-subtitle', String(child.subtitle)));
-        subHead.append(subTitles, el('span', 'cui-badge', child.type));
+        subHead.appendChild(subTitles);
         sub.appendChild(subHead);
       }
       const childBody = renderLeafBody(child, { openExternal, onPrefillPrompt, streaming, store: groupStore });
@@ -2061,7 +2219,7 @@
       return typeof buildFallback === 'function' ? buildFallback() : null;
     }
 
-    const card = el('section', `cui-card cui-type-${spec.type}${streaming ? ' is-streaming' : ''}`);
+    const card = el('section', `cui-card cui-type-${spec.type}${spec.type === 'group' ? ` cui-layout-${spec.layout}` : ''}${streaming ? ' is-streaming' : ''}`);
     card.dataset.cuiType = spec.type;
     if (streaming) card.dataset.cuiStreaming = '1';
     const head = el('header', 'cui-head');
@@ -2080,14 +2238,16 @@
       tools.appendChild(warn);
     }
     if (body.cuiHeadTool) tools.appendChild(body.cuiHeadTool);
-    tools.appendChild(el('span', 'cui-badge', spec.type === 'group' ? spec.layout : spec.type));
 
     const actionsBar = renderActions(spec.actions, blockStore, { onPrefillPrompt, streaming });
 
     if (!streaming) {
-      const toggleBtn = el('button', 'cui-json-btn', 'JSON');
+      const toggleBtn = el('button', 'cui-json-btn');
       toggleBtn.type = 'button';
+      toggleBtn.title = 'Inspect source JSON';
+      toggleBtn.setAttribute('aria-label', 'Inspect source JSON');
       toggleBtn.setAttribute('aria-expanded', 'false');
+      toggleBtn.appendChild(svgIcon(['M5.8 3.5c-1.1 0-1.5.6-1.5 1.5v1.6c0 .7-.4 1.2-1.1 1.4.7.2 1.1.7 1.1 1.4V11c0 .9.4 1.5 1.5 1.5', 'M10.2 3.5c1.1 0 1.5.6 1.5 1.5v1.6c0 .7.4 1.2 1.1 1.4-.7.2-1.1.7-1.1 1.4V11c0 .9-.4 1.5-1.5 1.5']));
       tools.appendChild(toggleBtn);
       head.append(titles, tools);
 
