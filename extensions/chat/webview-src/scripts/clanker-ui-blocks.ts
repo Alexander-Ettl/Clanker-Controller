@@ -38,12 +38,12 @@
   }
 
   const PALETTE = [
-    'var(--accent, #2563eb)',
-    'var(--claude-color, #d97757)',
-    'var(--fg-green, #16a34a)',
-    'var(--fg-purple, #8b5cf6)',
-    'var(--fg-orange, #ea580c)',
-    'var(--fg-cyan, #0891b2)',
+    'var(--cui-blue, #2f81f7)',
+    'var(--cui-sage, #6aa08c)',
+    'var(--cui-amber, #d6984f)',
+    'var(--cui-slate, #7d8592)',
+    'var(--cui-violet, #8c7be8)',
+    'var(--cui-coral, #dd6b6b)',
   ];
 
   const MATH_CONSTANTS = Object.freeze({
@@ -298,7 +298,8 @@
     } else {
       body = n.toExponential(2);
     }
-    const suffix = unit ? (unit === '%' || unit.startsWith('°') ? unit : ` ${unit}`) : '';
+    const tightSuffix = /^(?:%|°|[kKMBT]|x|×|pp)$/.test(unit);
+    const suffix = unit ? (tightSuffix || unit.startsWith(' ') ? unit : ` ${unit}`) : '';
     return `${prefix}${body}${suffix}`;
   }
 
@@ -722,10 +723,159 @@
     }
 
     if (type === 'chart') {
-      const variant = ['bar', 'hbar', 'line', 'area', 'donut'].includes(spec.variant) ? spec.variant : 'bar';
+      const variant = ['bar', 'hbar', 'line', 'area', 'donut', 'stacked', 'waterfall', 'dumbbell'].includes(spec.variant)
+        ? spec.variant
+        : 'bar';
       const unit = String(spec.unit || '');
       const prefix = String(spec.prefix || '');
       const decimals = Number.isInteger(spec.decimals) ? spec.decimals : undefined;
+      const headline = spec.headline !== undefined && spec.headline !== null && spec.headline !== false && String(spec.headline).trim()
+        ? String(spec.headline).trim().slice(0, 48)
+        : '';
+      const delta = typeof spec.delta === 'string' && spec.delta.trim() ? spec.delta.trim().slice(0, 32) : '';
+      const deltaTrend = ['up', 'down', 'neutral', 'positive', 'negative', 'info'].includes(spec.deltaTrend)
+        ? spec.deltaTrend
+        : (delta.startsWith('+') ? 'up' : delta.startsWith('-') || delta.startsWith('−') ? 'down' : 'neutral');
+      const badge = typeof spec.badge === 'string' && spec.badge.trim() ? spec.badge.trim().slice(0, 32) : '';
+      const note = typeof spec.note === 'string' && spec.note.trim() ? spec.note.trim().slice(0, 260) : '';
+      const highlightIndex = Number.isInteger(spec.highlightIndex) ? spec.highlightIndex : null;
+      const forecastFrom = Number.isInteger(spec.forecastFrom) && spec.forecastFrom >= 0 ? spec.forecastFrom : null;
+      const target = spec.target && typeof spec.target === 'object' && isFiniteValue(spec.target.value)
+        ? {
+          value: Number(spec.target.value),
+          label: String(spec.target.label || '').trim().slice(0, 48),
+          color: spec.target.color ? sanitizeColor(spec.target.color, 1) : 'var(--cui-pos, #34c77b)',
+        }
+        : null;
+      const annotations = Array.isArray(spec.annotations)
+        ? spec.annotations
+          .slice(0, 6)
+          .filter((a) => a && typeof a === 'object' && Number.isInteger(a.index) && String(a.label || '').trim())
+          .map((a) => ({
+            index: Number(a.index),
+            label: String(a.label).trim().slice(0, 48),
+            color: a.color ? sanitizeColor(a.color, 0) : null,
+          }))
+        : [];
+      const breakdown = Array.isArray(spec.breakdown)
+        ? spec.breakdown
+          .slice(0, 8)
+          .filter((b) => b && typeof b === 'object' && isFiniteValue(b.value) && Number(b.value) > 0)
+          .map((b, bi) => ({
+            label: String(b.label || b.name || `Part ${bi + 1}`).trim().slice(0, 36),
+            value: Number(b.value),
+            valueLabel: typeof b.valueLabel === 'string' && b.valueLabel.trim() ? b.valueLabel.trim().slice(0, 24) : '',
+            color: b.color ? sanitizeColor(b.color, bi) : PALETTE[bi % PALETTE.length],
+          }))
+        : [];
+
+      // Dumbbell before/after variant
+      if (variant === 'dumbbell') {
+        const rawRows = Array.isArray(spec.data) ? spec.data.slice(0, 16) : [];
+        const dumbbellRows = [];
+        for (const [idx, d] of rawRows.entries()) {
+          if (!d || typeof d !== 'object' || !isFiniteValue(d.before) || !isFiniteValue(d.after)) {
+            skip(`Row ${idx + 1} requires numeric before and after values`);
+            continue;
+          }
+          const before = Number(d.before);
+          const after = Number(d.after);
+          const rawDelta = typeof d.delta === 'string' && d.delta.trim() ? d.delta.trim().slice(0, 20) : '';
+          const positive = typeof d.positive === 'boolean'
+            ? d.positive
+            : (d.trend === 'up' ? true : d.trend === 'down' ? false : after <= before);
+          dumbbellRows.push({
+            label: String(d.label ?? d.name ?? `Metric ${dumbbellRows.length + 1}`).trim().slice(0, 48),
+            before,
+            after,
+            beforeLabel: typeof d.beforeLabel === 'string' && d.beforeLabel.trim() ? d.beforeLabel.trim().slice(0, 24) : '',
+            afterLabel: typeof d.afterLabel === 'string' && d.afterLabel.trim() ? d.afterLabel.trim().slice(0, 24) : '',
+            delta: rawDelta,
+            positive,
+            unit: typeof d.unit === 'string' ? d.unit : unit,
+            prefix: typeof d.prefix === 'string' ? d.prefix : prefix,
+            decimals: Number.isInteger(d.decimals) ? d.decimals : decimals,
+            color: d.color ? sanitizeColor(d.color, 0) : null,
+          });
+        }
+        if (!dumbbellRows.length) return { ok: false, error: 'Dumbbell chart requires data rows with numeric before and after.' };
+        return {
+          ok: true,
+          skipped,
+          warnings,
+          normalized: {
+            ...spec,
+            type,
+            variant,
+            unit,
+            prefix,
+            decimals,
+            headline,
+            delta,
+            deltaTrend,
+            badge,
+            note,
+            beforeLegend: String(spec.beforeLegend || 'Before').trim().slice(0, 24),
+            afterLegend: String(spec.afterLegend || 'After').trim().slice(0, 24),
+            sharedScale: Boolean(spec.sharedScale),
+            dumbbellRows,
+            labels: dumbbellRows.map((r) => r.label),
+            series: [{ name: 'After', color: PALETTE[0], values: dumbbellRows.map((r) => r.after) }],
+            actions,
+          },
+        };
+      }
+
+      // Waterfall bridge variant
+      if (variant === 'waterfall') {
+        const rawRows = Array.isArray(spec.data) ? spec.data.slice(0, 24) : [];
+        const steps = [];
+        for (const [idx, d] of rawRows.entries()) {
+          if (!d || typeof d !== 'object') { skip(`Step ${idx + 1} invalid`); continue; }
+          const rawKind = d.kind === 'baseline' || d.kind === 'total' || d.kind === 'delta'
+            ? d.kind
+            : (d.isTotal ? 'total' : d.isBaseline ? 'baseline' : null);
+          const hasNum = isFiniteValue(d.value);
+          if (!hasNum && rawKind !== 'total') {
+            skip(`Step ${idx + 1} missing numeric value`);
+            continue;
+          }
+          steps.push({
+            label: String(d.label ?? d.name ?? `Step ${steps.length + 1}`).trim().slice(0, 28),
+            value: hasNum ? Number(d.value) : null,
+            kind: rawKind,
+            color: d.color ? sanitizeColor(d.color, steps.length) : null,
+          });
+        }
+        if (!steps.length) return { ok: false, error: 'Waterfall chart requires non-empty data steps.' };
+        const waterfallSteps = steps.map((st, idx) => ({
+          ...st,
+          kind: st.kind || (idx === 0 ? 'baseline' : 'delta'),
+        }));
+        return {
+          ok: true,
+          skipped,
+          warnings,
+          normalized: {
+            ...spec,
+            type,
+            variant,
+            unit,
+            prefix,
+            decimals,
+            headline,
+            delta,
+            deltaTrend,
+            badge,
+            note,
+            waterfallSteps,
+            labels: waterfallSteps.map((s) => s.label),
+            series: [{ name: String(spec.title || 'Bridge'), color: PALETTE[0], values: waterfallSteps.map((s) => s.value ?? 0) }],
+            actions,
+          },
+        };
+      }
+
       let labels = [];
       let series = [];
 
@@ -772,7 +922,32 @@
         }
       }
       if (!labels.length || !series.length) return { ok: false, error: 'Chart requires non-empty data or series.' };
-      return { ok: true, skipped, warnings, normalized: { ...spec, type, variant, unit, prefix, decimals, labels, series, actions } };
+      return {
+        ok: true,
+        skipped,
+        warnings,
+        normalized: {
+          ...spec,
+          type,
+          variant,
+          unit,
+          prefix,
+          decimals,
+          headline,
+          delta,
+          deltaTrend,
+          badge,
+          note,
+          highlightIndex,
+          forecastFrom,
+          target,
+          annotations,
+          breakdown,
+          labels,
+          series,
+          actions,
+        },
+      };
     }
 
     if (type === 'plot') {
@@ -1012,6 +1187,71 @@
     input.style.setProperty('--cui-pct', `${pct.toFixed(2)}%`);
   }
 
+  function smoothSplinePath(pts) {
+    if (!pts.length) return '';
+    if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+    if (pts.length === 2) {
+      return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)} L ${pts[1].x.toFixed(1)} ${pts[1].y.toFixed(1)}`;
+    }
+    // Fritsch-Carlson monotone cubic Hermite spline: silky curves that never overshoot data bounds.
+    const n = pts.length;
+    const dx = new Array(n - 1);
+    const dy = new Array(n - 1);
+    const m = new Array(n - 1);
+    for (let i = 0; i < n - 1; i += 1) {
+      dx[i] = Math.max(1e-6, pts[i + 1].x - pts[i].x);
+      dy[i] = pts[i + 1].y - pts[i].y;
+      m[i] = dy[i] / dx[i];
+    }
+    const tangents = new Array(n);
+    tangents[0] = m[0];
+    tangents[n - 1] = m[n - 2];
+    for (let i = 1; i < n - 1; i += 1) {
+      if (m[i - 1] * m[i] <= 0) {
+        tangents[i] = 0;
+      } else {
+        const w1 = 2 * dx[i] + dx[i - 1];
+        const w2 = dx[i] + 2 * dx[i - 1];
+        tangents[i] = (w1 + w2) / (w1 / m[i - 1] + w2 / m[i]);
+      }
+    }
+    let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+    for (let i = 0; i < n - 1; i += 1) {
+      const h = dx[i] / 3;
+      const cp1x = pts[i].x + h;
+      const cp1y = pts[i].y + tangents[i] * h;
+      const cp2x = pts[i + 1].x - h;
+      const cp2y = pts[i + 1].y - tangents[i + 1] * h;
+      d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${pts[i + 1].x.toFixed(1)} ${pts[i + 1].y.toFixed(1)}`;
+    }
+    return d;
+  }
+
+  function renderBreakdownStrip(items, fmt) {
+    if (!items || !items.length) return null;
+    const total = items.reduce((acc, it) => acc + Math.max(0, it.value), 0);
+    if (total <= 0) return null;
+    const block = el('div', 'cui-split-block');
+    const bar = el('div', 'cui-split-bar');
+    const legend = el('div', 'cui-split-legend');
+    items.forEach((it) => {
+      const frac = Math.max(0, it.value) / total;
+      const seg = el('span', 'cui-split-seg');
+      seg.style.flexGrow = String(Math.max(0.01, frac));
+      seg.style.background = it.color;
+      bar.appendChild(seg);
+
+      const chip = el('span', 'cui-split-chip');
+      const dot = el('span', 'cui-swatch');
+      dot.style.background = it.color;
+      const valText = it.valueLabel || (fmt ? fmt(it.value) : `${Math.round(frac * 100)}%`);
+      chip.append(dot, el('span', 'cui-split-name', it.label), el('span', 'cui-split-val', valText));
+      legend.appendChild(chip);
+    });
+    block.append(bar, legend);
+    return block;
+  }
+
   function renderChart(spec) {
     const { variant, unit, prefix, decimals, labels, series } = spec;
     const fmt = (v) => formatNumber(v, { decimals, prefix, unit });
@@ -1025,9 +1265,9 @@
       const total = vals.reduce((a, b) => a + b, 0) || 1;
       const box = el('div', 'cui-donut-layout');
       const svg = svgEl('svg', { viewBox: '0 0 180 180', class: 'cui-svg cui-donut-svg', role: 'img', 'aria-label': spec.title || 'Donut chart' });
-      const cx = 90; const cy = 90; const r = 68; const strokeW = 18;
+      const cx = 90; const cy = 90; const r = 68; const strokeW = 15;
       const circ = 2 * Math.PI * r;
-      const gap = vals.filter((v) => v > 0).length > 1 ? 3 : 0;
+      const gap = vals.filter((v) => v > 0).length > 1 ? 3.2 : 0;
       svg.appendChild(svgEl('circle', { cx, cy, r, fill: 'none', class: 'cui-donut-track', 'stroke-width': strokeW }));
       let offset = 0;
       const legend = el('div', 'cui-donut-legend');
@@ -1036,7 +1276,7 @@
       const centerVal = svgEl('text', { x: cx, y: cy - 1, 'text-anchor': 'middle', class: 'cui-donut-total' });
       centerVal.textContent = fmt(total);
       const centerSub = svgEl('text', { x: cx, y: cy + 15, 'text-anchor': 'middle', class: 'cui-donut-sub' });
-      centerSub.textContent = 'Total';
+      centerSub.textContent = 'TOTAL';
 
       const setActive = (activeIdx) => {
         const has = activeIdx >= 0;
@@ -1052,7 +1292,7 @@
           readout.textContent = `${labels[activeIdx]}: ${fmt(v)} (${pct})`;
         } else {
           centerVal.textContent = fmt(total);
-          centerSub.textContent = 'Total';
+          centerSub.textContent = 'TOTAL';
           readout.textContent = '';
         }
       };
@@ -1105,15 +1345,20 @@
     if (variant === 'hbar') {
       const vals = series[0].values;
       const maxVal = Math.max(1e-9, ...vals.map((v) => Math.abs(v)));
+      let peakIdx = spec.highlightIndex;
+      if (peakIdx === null || peakIdx < 0 || peakIdx >= vals.length) {
+        peakIdx = vals.reduce((best, v, idx) => (Math.abs(v) > Math.abs(vals[best]) ? idx : best), 0);
+      }
       const list = el('div', 'cui-hbar-list');
       vals.forEach((v, i) => {
-        const row = el('div', 'cui-hbar-row');
+        const isSpot = i === peakIdx;
+        const row = el('div', `cui-hbar-row${isSpot ? ' is-spotlight' : ''}`);
         const head = el('div', 'cui-hbar-head');
         head.append(el('span', 'cui-hbar-label', labels[i]), el('span', 'cui-hbar-val', fmt(v)));
         const track = el('div', 'cui-hbar-track');
         const fill = el('div', 'cui-hbar-fill');
         fill.style.width = `${Math.max(2, (Math.abs(v) / maxVal) * 100).toFixed(1)}%`;
-        fill.style.background = series[0].itemColors?.[i] || series[0].color;
+        fill.style.background = series[0].itemColors?.[i] || (isSpot ? series[0].color : 'var(--cui-bar-muted, #6a7280)');
         track.appendChild(fill);
         row.append(head, track);
         list.appendChild(row);
@@ -1122,12 +1367,323 @@
       return wrap;
     }
 
-    // Cartesian bar / line / area SVG
-    const W = 520; const H = 204;
-    const pad = { top: 12, right: 12, bottom: 26, left: 42 };
+    if (variant === 'dumbbell') {
+      const rows = spec.dumbbellRows || [];
+      const legend = el('div', 'cui-dumbbell-legend');
+      const beforeItem = el('span', 'cui-dumbbell-leg-item');
+      beforeItem.append(el('span', 'cui-dumbbell-dot is-before'), document.createTextNode(spec.beforeLegend || 'Before'));
+      const afterItem = el('span', 'cui-dumbbell-leg-item');
+      afterItem.append(el('span', 'cui-dumbbell-dot is-after'), document.createTextNode(spec.afterLegend || 'After'));
+      legend.append(beforeItem, afterItem);
+      wrap.appendChild(legend);
+
+      const allNums = rows.flatMap((r) => [r.before, r.after]);
+      const globalMax = Math.max(1e-9, ...allNums.map((v) => Math.abs(v)));
+      const globalMin = Math.min(0, ...allNums);
+      const list = el('div', 'cui-dumbbell-list');
+      rows.forEach((r) => {
+        const rowFmt = (v) => formatNumber(v, { decimals: r.decimals, prefix: r.prefix, unit: r.unit });
+        const bText = r.beforeLabel || rowFmt(r.before);
+        const aText = r.afterLabel || rowFmt(r.after);
+        let deltaText = r.delta;
+        if (!deltaText && r.before !== 0) {
+          const ratio = r.after / r.before;
+          if (ratio >= 2.5) deltaText = `${Math.round(ratio)}×`;
+          else {
+            const pct = Math.round(((r.after - r.before) / Math.abs(r.before)) * 100);
+            deltaText = `${pct > 0 ? '+' : ''}${pct}%`;
+          }
+        }
+        const rowEl = el('div', 'cui-dumbbell-row');
+        rowEl.appendChild(el('div', 'cui-dumbbell-label', r.label));
+
+        // Proportional dumbbell SVG track
+        const lo = spec.sharedScale ? globalMin : Math.min(0, r.before, r.after);
+        const hi = spec.sharedScale ? globalMax : Math.max(1e-9, r.before, r.after) * 1.12;
+        const span = Math.max(1e-9, hi - lo);
+        const TW = 270;
+        const TH = 28;
+        const railL = 56;
+        const railR = TW - 56;
+        const railW = railR - railL;
+        const mapX = (v) => railL + Math.max(0, Math.min(1, (v - lo) / span)) * railW;
+        const bx = mapX(r.before);
+        const ax = mapX(r.after);
+        const cy = TH / 2;
+        const accent = r.color || (r.positive ? 'var(--cui-blue, #2f81f7)' : 'var(--cui-coral, #dd6b6b)');
+
+        const svg = svgEl('svg', { viewBox: `0 0 ${TW} ${TH}`, class: 'cui-dumbbell-svg', 'aria-hidden': 'true' });
+        svg.appendChild(svgEl('line', { x1: railL, y1: cy, x2: railR, y2: cy, class: 'cui-dumbbell-rail' }));
+        svg.appendChild(svgEl('line', { x1: bx.toFixed(1), y1: cy, x2: ax.toFixed(1), y2: cy, stroke: accent, 'stroke-width': 2.2, 'stroke-linecap': 'round' }));
+        svg.appendChild(svgEl('circle', { cx: bx.toFixed(1), cy, r: 4, class: 'cui-dumbbell-before-node' }));
+        svg.appendChild(svgEl('circle', { cx: ax.toFixed(1), cy, r: 4.5, fill: accent }));
+
+        // Place before/after value labels cleanly on outer sides of the two dots so they never collide
+        const beforeIsLeft = bx <= ax;
+        const bLblX = beforeIsLeft ? Math.max(2, bx - 9) : Math.min(TW - 2, bx + 9);
+        const aLblX = beforeIsLeft ? Math.min(TW - 2, ax + 9) : Math.max(2, ax - 9);
+        const bLbl = svgEl('text', {
+          x: bLblX.toFixed(1),
+          y: (cy + 3.6).toFixed(1),
+          'text-anchor': beforeIsLeft ? 'end' : 'start',
+          class: 'cui-dumbbell-val is-before',
+        });
+        bLbl.textContent = bText;
+        const aLbl = svgEl('text', {
+          x: aLblX.toFixed(1),
+          y: (cy + 3.6).toFixed(1),
+          'text-anchor': beforeIsLeft ? 'start' : 'end',
+          class: 'cui-dumbbell-val is-after',
+        });
+        aLbl.textContent = aText;
+        svg.append(bLbl, aLbl);
+        rowEl.appendChild(svg);
+
+        const pill = el('span', `cui-dumbbell-delta ${r.positive ? 'is-pos' : 'is-neg'}`, deltaText || '—');
+        rowEl.appendChild(pill);
+        list.appendChild(rowEl);
+      });
+      wrap.appendChild(list);
+      return wrap;
+    }
+
+    if (variant === 'waterfall') {
+      const steps = spec.waterfallSteps || [];
+      let running = 0;
+      const computed = steps.map((st) => {
+        if (st.kind === 'baseline') {
+          const val = st.value ?? 0;
+          running = val;
+          return { ...st, start: 0, end: val, displayVal: val };
+        }
+        if (st.kind === 'total') {
+          const endVal = st.value !== null ? st.value : running;
+          running = endVal;
+          return { ...st, start: 0, end: endVal, displayVal: endVal };
+        }
+        const delta = st.value ?? 0;
+        const start = running;
+        const end = running + delta;
+        running = end;
+        return { ...st, start, end, displayVal: delta };
+      });
+
+      const W = 520;
+      const H = 204;
+      const pad = { top: 24, right: 12, bottom: 26, left: 12 };
+      const plotW = W - pad.left - pad.right;
+      const plotH = H - pad.top - pad.bottom;
+      const allY = computed.flatMap((c) => [c.start, c.end, 0]);
+      const rawMin = Math.min(0, ...allY);
+      const rawMax = Math.max(0, ...allY);
+      const spanY = Math.max(1e-6, rawMax - rawMin);
+      const yMin = rawMin < 0 ? rawMin - spanY * 0.1 : 0;
+      const yMax = rawMax + spanY * 0.14;
+      const mapY = (v) => pad.top + plotH - ((v - yMin) / (yMax - yMin)) * plotH;
+
+      const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'cui-svg', role: 'img', 'aria-label': spec.title || 'Waterfall chart' });
+      const zeroY = mapY(0);
+      svg.appendChild(svgEl('line', { x1: pad.left, y1: zeroY.toFixed(1), x2: W - pad.right, y2: zeroY.toFixed(1), class: 'cui-axis-zero' }));
+
+      const n = computed.length;
+      const stepX = plotW / Math.max(1, n);
+      const barW = Math.max(18, Math.min(48, stepX * 0.54));
+      const barGroup = svgEl('g', { class: 'cui-bar-group' });
+      const barEls = [];
+
+      computed.forEach((c, i) => {
+        const cx = pad.left + (i + 0.5) * stepX;
+        const x = cx - barW / 2;
+        const topVal = Math.max(c.start, c.end);
+        const botVal = Math.min(c.start, c.end);
+        const yTop = mapY(topVal);
+        const yBot = mapY(botVal);
+        const h = Math.max(3, yBot - yTop);
+
+        let fill = c.color;
+        if (!fill) {
+          if (c.kind === 'baseline') fill = 'var(--cui-slate, #7d8592)';
+          else if (c.kind === 'total') fill = 'var(--cui-blue, #2f81f7)';
+          else fill = c.displayVal >= 0 ? 'var(--cui-sage-pos, #569e7d)' : 'var(--cui-coral, #dd6b6b)';
+        }
+
+        if (i > 0) {
+          const prevXRight = pad.left + (i - 0.5) * stepX + barW / 2;
+          const connY = mapY(c.kind === 'total' ? c.end : c.start);
+          svg.appendChild(svgEl('line', {
+            x1: (prevXRight + 2).toFixed(1),
+            y1: connY.toFixed(1),
+            x2: (x - 2).toFixed(1),
+            y2: connY.toFixed(1),
+            class: 'cui-wf-conn',
+          }));
+        }
+
+        const isFullBase = c.kind === 'baseline' || c.kind === 'total';
+        const d = isFullBase
+          ? barTopRoundedPath(x, yTop, barW, h, Math.min(5, barW * 0.2), c.end >= 0)
+          : null;
+        const bar = d
+          ? svgEl('path', { d, fill, class: 'cui-bar', tabindex: '0' })
+          : svgEl('rect', { x: x.toFixed(1), y: yTop.toFixed(1), width: barW.toFixed(1), height: h.toFixed(1), rx: 4, fill, class: 'cui-bar', tabindex: '0' });
+
+        const valStr = c.kind === 'delta'
+          ? `${c.displayVal >= 0 ? '+' : '−'}${formatNumber(Math.abs(c.displayVal), { decimals: decimals ?? 1, prefix })}`
+          : fmt(c.displayVal);
+        const valCls = c.kind === 'total'
+          ? 'cui-bar-val is-emphasis'
+          : (c.kind === 'delta' ? (c.displayVal >= 0 ? 'cui-bar-val is-pos' : 'cui-bar-val is-neg') : 'cui-bar-val');
+        const valLbl = svgEl('text', { x: cx.toFixed(1), y: Math.max(12, yTop - 6).toFixed(1), 'text-anchor': 'middle', class: valCls });
+        valLbl.textContent = valStr;
+        svg.appendChild(valLbl);
+
+        const xLbl = svgEl('text', { x: cx.toFixed(1), y: H - 6, 'text-anchor': 'middle', class: c.kind === 'total' ? 'cui-axis-label is-emphasis' : 'cui-axis-label' });
+        xLbl.textContent = c.label.length > 10 ? `${c.label.slice(0, 9)}…` : c.label;
+        svg.appendChild(xLbl);
+
+        const activate = () => {
+          barGroup.classList.add('has-active');
+          barEls.forEach((b) => b.classList.toggle('is-active', b === bar));
+          readout.textContent = `${c.label}: ${valStr}${c.kind === 'delta' ? ` → ${fmt(c.end)}` : ''}`;
+        };
+        const clear = () => {
+          barGroup.classList.remove('has-active');
+          bar.classList.remove('is-active');
+          readout.textContent = '';
+        };
+        bar.addEventListener('pointerenter', activate);
+        bar.addEventListener('focus', activate);
+        bar.addEventListener('pointerleave', clear);
+        bar.addEventListener('blur', clear);
+        barGroup.appendChild(bar);
+        barEls.push(bar);
+      });
+      svg.appendChild(barGroup);
+      wrap.append(svg, readout);
+      return wrap;
+    }
+
+    if (variant === 'stacked') {
+      const n = labels.length;
+      const totals = labels.map((_, i) => series.reduce((sum, s) => sum + Math.max(0, s.values[i] ?? 0), 0));
+      const maxTotal = Math.max(1e-9, ...totals);
+      const hasForecast = spec.forecastFrom !== null && spec.forecastFrom < n;
+      const W = 520;
+      const H = 204;
+      const pad = { top: hasForecast ? 34 : 24, right: 12, bottom: 26, left: 12 };
+      const plotW = W - pad.left - pad.right;
+      const plotH = H - pad.top - pad.bottom;
+      const yMax = maxTotal * (hasForecast ? 1.24 : 1.15);
+      const mapY = (v) => pad.top + plotH - (v / yMax) * plotH;
+
+      const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'cui-svg', role: 'img', 'aria-label': spec.title || 'Stacked chart' });
+      const stepX = plotW / Math.max(1, n);
+      const barW = Math.max(16, Math.min(44, stepX * 0.54));
+
+      if (hasForecast) {
+        const hatchId = nextUid('hatch');
+        const defs = svgEl('defs');
+        const pat = svgEl('pattern', { id: hatchId, width: 7, height: 7, patternUnits: 'userSpaceOnUse', patternTransform: 'rotate(45)' });
+        pat.appendChild(svgEl('line', { x1: 0, y1: 0, x2: 0, y2: 7, class: 'cui-hatch-line' }));
+        defs.appendChild(pat);
+        svg.appendChild(defs);
+        const fx = pad.left + spec.forecastFrom * stepX;
+        const fw = W - pad.right - fx;
+        svg.appendChild(svgEl('rect', { x: fx.toFixed(1), y: '2', width: fw.toFixed(1), height: (pad.top + plotH - 2).toFixed(1), rx: 8, fill: `url(#${hatchId})`, class: 'cui-forecast-zone' }));
+        const estLbl = svgEl('text', { x: (W - pad.right - 8).toFixed(1), y: '15.5', 'text-anchor': 'end', class: 'cui-forecast-label' });
+        estLbl.textContent = 'EST.';
+        svg.appendChild(estLbl);
+      }
+
+      svg.appendChild(svgEl('line', { x1: pad.left, y1: (pad.top + plotH).toFixed(1), x2: W - pad.right, y2: (pad.top + plotH).toFixed(1), class: 'cui-axis-zero' }));
+
+      const barGroup = svgEl('g', { class: 'cui-bar-group' });
+      const colEls = [];
+      const segGap = 2.6;
+      const lastIdx = n - 1;
+
+      for (let i = 0; i < n; i += 1) {
+        const cx = pad.left + (i + 0.5) * stepX;
+        const x = cx - barW / 2;
+        const colG = svgEl('g', { class: 'cui-bar', tabindex: '0' });
+        let acc = 0;
+        const parts = [];
+        series.forEach((s) => {
+          const v = Math.max(0, s.values[i] ?? 0);
+          if (v <= 0) return;
+          const yBot = mapY(acc);
+          const yTop = mapY(acc + v);
+          const rawH = yBot - yTop;
+          const h = Math.max(2, rawH - (acc > 0 ? segGap : 0));
+          const y = yBot - h - (acc > 0 ? segGap : 0);
+          colG.appendChild(svgEl('rect', { x: x.toFixed(1), y: y.toFixed(1), width: barW.toFixed(1), height: h.toFixed(1), rx: Math.min(4.2, h / 2), fill: s.color }));
+          parts.push(`${s.name} ${fmt(v)}`);
+          acc += v;
+        });
+
+        const topY = mapY(totals[i]);
+        const totLbl = svgEl('text', {
+          x: cx.toFixed(1),
+          y: Math.max(12, topY - 7).toFixed(1),
+          'text-anchor': 'middle',
+          class: i === lastIdx ? 'cui-bar-val is-emphasis' : 'cui-bar-val',
+        });
+        totLbl.textContent = fmt(totals[i]);
+        svg.appendChild(totLbl);
+
+        const xLbl = svgEl('text', { x: cx.toFixed(1), y: H - 6, 'text-anchor': 'middle', class: i === lastIdx ? 'cui-axis-label is-emphasis' : 'cui-axis-label' });
+        xLbl.textContent = labels[i].length > 10 ? `${labels[i].slice(0, 9)}…` : labels[i];
+        svg.appendChild(xLbl);
+
+        const activate = () => {
+          barGroup.classList.add('has-active');
+          colEls.forEach((c) => c.classList.toggle('is-active', c === colG));
+          readout.textContent = `${labels[i]} (${fmt(totals[i])}) · ${parts.join(' · ')}`;
+        };
+        const clear = () => {
+          barGroup.classList.remove('has-active');
+          colG.classList.remove('is-active');
+          readout.textContent = '';
+        };
+        colG.addEventListener('pointerenter', activate);
+        colG.addEventListener('focus', activate);
+        colG.addEventListener('pointerleave', clear);
+        colG.addEventListener('blur', clear);
+        barGroup.appendChild(colG);
+        colEls.push(colG);
+      }
+      svg.appendChild(barGroup);
+      wrap.appendChild(svg);
+
+      const splitItems = spec.breakdown && spec.breakdown.length
+        ? spec.breakdown
+        : series.map((s) => ({
+          label: s.name,
+          value: Math.max(0, s.values[lastIdx] ?? 0),
+          valueLabel: fmt(s.values[lastIdx] ?? 0),
+          color: s.color,
+        }));
+      const splitStrip = renderBreakdownStrip(splitItems, fmt);
+      if (splitStrip) wrap.appendChild(splitStrip);
+      wrap.appendChild(readout);
+      return wrap;
+    }
+
+    // Cartesian bar / line / area SVG (Right-aligned Y-axis, editorial executive geometry)
+    const isSingleSpotlightBar = variant === 'bar' && series.length === 1;
+    const W = 520;
+    const H = isSingleSpotlightBar ? 196 : 208;
+    const hasAnnotations = (variant === 'line' || variant === 'area') && Array.isArray(spec.annotations) && spec.annotations.length > 0;
+    const pad = {
+      top: hasAnnotations ? 26 : (isSingleSpotlightBar ? 20 : 14),
+      right: isSingleSpotlightBar ? 10 : 48,
+      bottom: 26,
+      left: isSingleSpotlightBar ? 10 : 8,
+    };
     const plotW = W - pad.left - pad.right;
     const plotH = H - pad.top - pad.bottom;
     const allVals = series.flatMap((s) => s.values);
+    if (spec.target) allVals.push(spec.target.value);
     const rawMin = variant === 'bar' ? Math.min(0, ...allVals) : Math.min(...allVals);
     const rawMax = Math.max(0, ...allVals);
     const ticks = niceTicks(rawMin, rawMax, 4);
@@ -1140,55 +1696,99 @@
     const seriesGrads = series.map((s, si) => {
       const id = nextUid(`sg${si}`);
       const g = svgEl('linearGradient', { id, x1: '0', y1: '0', x2: '0', y2: '1' });
-      g.appendChild(svgEl('stop', { offset: '0%', 'stop-color': s.color, 'stop-opacity': variant === 'bar' ? '0.96' : '0.22' }));
-      g.appendChild(svgEl('stop', { offset: '100%', 'stop-color': s.color, 'stop-opacity': variant === 'bar' ? '0.72' : '0' }));
+      g.appendChild(svgEl('stop', { offset: '0%', 'stop-color': s.color, 'stop-opacity': variant === 'bar' ? '0.96' : '0.24' }));
+      g.appendChild(svgEl('stop', { offset: '100%', 'stop-color': s.color, 'stop-opacity': variant === 'bar' ? '0.78' : '0' }));
       defs.appendChild(g);
       return id;
     });
     svg.appendChild(defs);
 
     const yTickDec = decimals ?? (ticks.some((v) => Math.abs(v - Math.round(v)) > 1e-6) ? 1 : 0);
-    for (const t of ticks) {
-      const y = mapY(t);
-      svg.appendChild(svgEl('line', { x1: pad.left, y1: y.toFixed(1), x2: W - pad.right, y2: y.toFixed(1), class: t === 0 ? 'cui-axis-zero' : 'cui-grid-line' }));
-      const lbl = svgEl('text', { x: pad.left - 8, y: (y + 3.5).toFixed(1), 'text-anchor': 'end', class: 'cui-axis-label' });
-      lbl.textContent = formatNumber(t, { decimals: yTickDec, prefix });
-      svg.appendChild(lbl);
+    if (!isSingleSpotlightBar) {
+      for (const t of ticks) {
+        const y = mapY(t);
+        svg.appendChild(svgEl('line', {
+          x1: pad.left,
+          y1: y.toFixed(1),
+          x2: W - pad.right,
+          y2: y.toFixed(1),
+          class: t === 0 ? 'cui-axis-zero' : 'cui-grid-line cui-grid-dotted',
+        }));
+        const lbl = svgEl('text', { x: W - pad.right + 8, y: (y + 3.5).toFixed(1), 'text-anchor': 'start', class: 'cui-axis-label' });
+        lbl.textContent = formatNumber(t, { decimals: yTickDec, prefix });
+        svg.appendChild(lbl);
+      }
     }
 
     const n = labels.length;
     const stepX = plotW / Math.max(1, variant === 'bar' ? n : Math.max(1, n - 1));
-    const labelStride = Math.max(1, Math.ceil(n / 7));
+    const labelStride = Math.max(1, Math.ceil(n / 8));
+    let spotlightIdx = spec.highlightIndex;
+    if (isSingleSpotlightBar && (spotlightIdx === null || spotlightIdx < 0 || spotlightIdx >= n)) {
+      spotlightIdx = series[0].values.reduce((best, v, idx) => (v > series[0].values[best] ? idx : best), 0);
+    }
+
     for (let i = 0; i < n; i += labelStride) {
       const x = variant === 'bar' ? pad.left + (i + 0.5) * stepX : pad.left + (n === 1 ? plotW / 2 : i * stepX);
-      const lbl = svgEl('text', { x: x.toFixed(1), y: H - 6, 'text-anchor': 'middle', class: 'cui-axis-label' });
+      const isEmph = isSingleSpotlightBar && i === spotlightIdx;
+      const lbl = svgEl('text', { x: x.toFixed(1), y: H - 6, 'text-anchor': 'middle', class: isEmph ? 'cui-axis-label is-emphasis' : 'cui-axis-label' });
       lbl.textContent = labels[i].length > 12 ? `${labels[i].slice(0, 11)}…` : labels[i];
       svg.appendChild(lbl);
     }
 
     if (variant === 'bar') {
-      const groupW = Math.min(stepX * 0.62, series.length * 36 + (series.length - 1) * 4);
-      const barGap = series.length > 1 ? 3 : 0;
-      const barW = Math.max(6, (groupW - barGap * (series.length - 1)) / series.length);
       const zeroY = mapY(0);
       const barGroup = svgEl('g', { class: 'cui-bar-group' });
       const barEls = [];
-      series.forEach((s, si) => {
+
+      if (isSingleSpotlightBar) {
+        const s = series[0];
+        const capW = Math.max(10, Math.min(28, stepX * 0.44));
+        const hasNegative = s.values.some((v) => v < 0);
+        const trackTop = pad.top;
+        const trackH = plotH;
         s.values.forEach((v, i) => {
-          const x = pad.left + (i + 0.5) * stepX - groupW / 2 + si * (barW + barGap);
+          const cx = pad.left + (i + 0.5) * stepX;
+          const x = cx - capW / 2;
+          const isSpot = i === spotlightIdx;
+          if (!hasNegative) {
+            svg.appendChild(svgEl('rect', {
+              x: x.toFixed(1),
+              y: trackTop.toFixed(1),
+              width: capW.toFixed(1),
+              height: trackH.toFixed(1),
+              rx: (capW / 2).toFixed(1),
+              class: 'cui-bar-track',
+            }));
+          }
           const y = mapY(Math.max(0, v));
-          const h = Math.max(2, Math.abs(mapY(v) - zeroY));
-          const d = barTopRoundedPath(x, v >= 0 ? y : zeroY, barW, h, Math.min(4.5, barW * 0.3), v >= 0);
-          const bar = svgEl('path', {
-            d,
-            fill: s.itemColors?.[i] || `url(#${seriesGrads[si]})`,
-            class: 'cui-bar',
+          const h = Math.max(capW * 0.7, Math.abs(mapY(v) - zeroY));
+          const clampedY = v >= 0 ? Math.min(zeroY - h, y) : zeroY;
+          const fill = s.itemColors?.[i] || (isSpot ? s.color : 'var(--cui-bar-muted, #3b404c)');
+          const bar = svgEl('rect', {
+            x: x.toFixed(1),
+            y: clampedY.toFixed(1),
+            width: capW.toFixed(1),
+            height: h.toFixed(1),
+            rx: (capW / 2).toFixed(1),
+            fill,
+            class: `cui-bar${isSpot ? ' is-spotlight' : ''}`,
             tabindex: '0',
           });
+          if (n <= 10 && (isSpot || !spec.headline)) {
+            const vLbl = svgEl('text', {
+              x: cx.toFixed(1),
+              y: Math.max(12, clampedY - 6).toFixed(1),
+              'text-anchor': 'middle',
+              class: isSpot ? 'cui-bar-val is-emphasis' : 'cui-bar-val',
+            });
+            vLbl.textContent = fmt(v);
+            svg.appendChild(vLbl);
+          }
           const activate = () => {
             barGroup.classList.add('has-active');
             barEls.forEach((elBar) => elBar.classList.toggle('is-active', elBar === bar));
-            readout.textContent = `${labels[i]}${series.length > 1 ? ` · ${s.name}` : ''} — ${fmt(v)}`;
+            readout.textContent = `${labels[i]} — ${fmt(v)}`;
           };
           const clear = () => {
             barGroup.classList.remove('has-active');
@@ -1202,10 +1802,72 @@
           barGroup.appendChild(bar);
           barEls.push(bar);
         });
-      });
+      } else {
+        const groupW = Math.min(stepX * 0.64, series.length * 34 + (series.length - 1) * 4);
+        const barGap = series.length > 1 ? 3.5 : 0;
+        const barW = Math.max(6, (groupW - barGap * (series.length - 1)) / series.length);
+        series.forEach((s, si) => {
+          s.values.forEach((v, i) => {
+            const x = pad.left + (i + 0.5) * stepX - groupW / 2 + si * (barW + barGap);
+            const y = mapY(Math.max(0, v));
+            const h = Math.max(2, Math.abs(mapY(v) - zeroY));
+            const d = barTopRoundedPath(x, v >= 0 ? y : zeroY, barW, h, Math.min(4.5, barW * 0.35), v >= 0);
+            const bar = svgEl('path', {
+              d,
+              fill: s.itemColors?.[i] || s.color,
+              class: 'cui-bar',
+              tabindex: '0',
+            });
+            const activate = () => {
+              barGroup.classList.add('has-active');
+              barEls.forEach((elBar) => elBar.classList.toggle('is-active', elBar === bar));
+              readout.textContent = `${labels[i]} · ${s.name} — ${fmt(v)}`;
+            };
+            const clear = () => {
+              barGroup.classList.remove('has-active');
+              bar.classList.remove('is-active');
+              readout.textContent = '';
+            };
+            bar.addEventListener('pointerenter', activate);
+            bar.addEventListener('focus', activate);
+            bar.addEventListener('pointerleave', clear);
+            bar.addEventListener('blur', clear);
+            barGroup.appendChild(bar);
+            barEls.push(bar);
+          });
+        });
+      }
       svg.appendChild(barGroup);
     } else {
       const zeroY = mapY(Math.max(yMin, 0));
+
+      if (spec.target) {
+        const ty = mapY(spec.target.value);
+        svg.appendChild(svgEl('line', {
+          x1: pad.left,
+          y1: ty.toFixed(1),
+          x2: W - pad.right,
+          y2: ty.toFixed(1),
+          stroke: spec.target.color,
+          'stroke-width': 1.25,
+          'stroke-dasharray': '4 3.5',
+          opacity: '0.85',
+        }));
+        if (spec.target.label) {
+          const lastVal = series[0]?.values?.[series[0].values.length - 1];
+          const nearEnd = Number.isFinite(lastVal) && Math.abs(mapY(lastVal) - ty) < 18;
+          const tLbl = svgEl('text', {
+            x: (W - pad.right - (nearEnd ? 12 : 4)).toFixed(1),
+            y: (ty - 7).toFixed(1),
+            'text-anchor': 'end',
+            fill: spec.target.color,
+            class: 'cui-target-label',
+          });
+          tLbl.textContent = spec.target.label;
+          svg.appendChild(tLbl);
+        }
+      }
+
       series.forEach((s, si) => {
         const pts = s.values.map((v, i) => ({
           x: pad.left + (n === 1 ? plotW / 2 : i * stepX),
@@ -1213,42 +1875,105 @@
           v,
           i,
         }));
-        const d = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+        const d = smoothSplinePath(pts);
         if ((variant === 'area' || series.length === 1) && pts.length >= 2) {
           const areaD = `${d} L ${pts[pts.length - 1].x.toFixed(1)} ${zeroY.toFixed(1)} L ${pts[0].x.toFixed(1)} ${zeroY.toFixed(1)} Z`;
           svg.appendChild(svgEl('path', { d: areaD, fill: `url(#${seriesGrads[si]})`, class: 'cui-area-grad' }));
         }
-        svg.appendChild(svgEl('path', { d, fill: 'none', stroke: s.color, 'stroke-width': 2.1, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+        svg.appendChild(svgEl('path', {
+          d,
+          fill: 'none',
+          stroke: s.color,
+          'stroke-width': si === 0 ? 2.4 : 1.9,
+          'stroke-linecap': 'round',
+          'stroke-linejoin': 'round',
+        }));
+
+        if (si === 0 && Array.isArray(spec.annotations) && spec.annotations.length) {
+          for (const ann of spec.annotations) {
+            const pt = pts[ann.index];
+            if (!pt) continue;
+            const annColor = ann.color || s.color;
+            svg.appendChild(svgEl('line', {
+              x1: pt.x.toFixed(1),
+              y1: (pad.top - 4).toFixed(1),
+              x2: pt.x.toFixed(1),
+              y2: (pt.y - 5).toFixed(1),
+              class: 'cui-ann-line',
+            }));
+            svg.appendChild(svgEl('circle', { cx: pt.x.toFixed(1), cy: pt.y.toFixed(1), r: 3.4, fill: annColor, class: 'cui-pt-ring' }));
+            const nearRight = pt.x > pad.left + plotW * 0.68;
+            const dotX = nearRight ? pt.x - 4 : pt.x + 5;
+            const txtX = nearRight ? pt.x - 10 : pt.x + 11;
+            svg.appendChild(svgEl('circle', { cx: dotX.toFixed(1), cy: (pad.top - 12).toFixed(1), r: 2.6, fill: annColor }));
+            const aLbl = svgEl('text', {
+              x: txtX.toFixed(1),
+              y: (pad.top - 8.5).toFixed(1),
+              'text-anchor': nearRight ? 'end' : 'start',
+              class: 'cui-ann-label',
+            });
+            aLbl.textContent = ann.label;
+            svg.appendChild(aLbl);
+          }
+        }
+
+        const focusIdx = spec.highlightIndex !== null && spec.highlightIndex >= 0 && spec.highlightIndex < pts.length
+          ? spec.highlightIndex
+          : pts.length - 1;
+        const focusPt = pts[focusIdx];
+        if (focusPt) {
+          if (si === 0) {
+            svg.appendChild(svgEl('circle', { cx: focusPt.x.toFixed(1), cy: focusPt.y.toFixed(1), r: 9.5, fill: s.color, opacity: '0.18', class: 'cui-pt-halo' }));
+            svg.appendChild(svgEl('circle', { cx: focusPt.x.toFixed(1), cy: focusPt.y.toFixed(1), r: 4.4, fill: s.color, class: 'cui-pt-ring' }));
+            svg.appendChild(svgEl('circle', { cx: focusPt.x.toFixed(1), cy: focusPt.y.toFixed(1), r: 2, class: 'cui-pt-core' }));
+          } else {
+            svg.appendChild(svgEl('circle', { cx: focusPt.x.toFixed(1), cy: focusPt.y.toFixed(1), r: 3.4, fill: s.color, class: 'cui-pt-ring' }));
+          }
+        }
+
         for (const p of pts) {
-          const dot = svgEl('circle', { cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: 3.2, fill: s.color, class: 'cui-pt', tabindex: '0' });
-          const show = () => { readout.textContent = `${labels[p.i]}${series.length > 1 ? ` · ${s.name}` : ''} — ${fmt(p.v)}`; };
-          const clear = () => { readout.textContent = ''; };
-          dot.addEventListener('pointerenter', show);
-          dot.addEventListener('focus', show);
-          dot.addEventListener('pointerleave', clear);
-          dot.addEventListener('blur', clear);
-          svg.appendChild(dot);
+          const hit = svgEl('circle', { cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: 9, fill: 'transparent', class: 'cui-pt-hit', tabindex: '0' });
+          const hoverDot = svgEl('circle', { cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: 3.8, fill: s.color, class: 'cui-pt-hover', visibility: 'hidden' });
+          const show = () => {
+            hoverDot.setAttribute('visibility', 'visible');
+            readout.textContent = `${labels[p.i]}${series.length > 1 ? ` · ${s.name}` : ''} — ${fmt(p.v)}`;
+          };
+          const clear = () => {
+            hoverDot.setAttribute('visibility', 'hidden');
+            readout.textContent = '';
+          };
+          hit.addEventListener('pointerenter', show);
+          hit.addEventListener('focus', show);
+          hit.addEventListener('pointerleave', clear);
+          hit.addEventListener('blur', clear);
+          svg.append(hoverDot, hit);
         }
       });
     }
 
-    if (series.length > 1 || unit) {
+    if (series.length > 1) {
       const metaRow = el('div', 'cui-chart-meta');
-      if (series.length > 1) {
-        const legend = el('div', 'cui-legend-inline');
-        for (const s of series) {
-          const item = el('span', 'cui-legend-chip');
-          const sw = el('span', 'cui-swatch');
-          sw.style.background = s.color;
-          item.append(sw, document.createTextNode(s.name));
-          legend.appendChild(item);
+      const legend = el('div', 'cui-legend-inline');
+      for (const s of series) {
+        const item = el('span', 'cui-legend-chip');
+        const sw = el('span', 'cui-swatch');
+        sw.style.background = s.color;
+        const lastVal = s.values[s.values.length - 1];
+        item.append(sw, el('span', 'cui-legend-series-name', s.name));
+        if ((variant === 'line' || variant === 'area') && Number.isFinite(lastVal)) {
+          item.appendChild(el('span', 'cui-legend-series-val', fmt(lastVal)));
         }
-        metaRow.appendChild(legend);
+        legend.appendChild(item);
       }
-      metaRow.appendChild(readout);
+      metaRow.append(legend, readout);
       wrap.append(metaRow, svg);
     } else {
-      wrap.append(svg, readout);
+      wrap.append(svg);
+      if (spec.breakdown && spec.breakdown.length) {
+        const strip = renderBreakdownStrip(spec.breakdown, null);
+        if (strip) wrap.appendChild(strip);
+      }
+      wrap.appendChild(readout);
     }
     return wrap;
   }
@@ -1262,7 +1987,7 @@
 
     const wrap = el('div', 'cui-plot-wrap');
     const W = 520; const H = 208;
-    const pad = { top: 12, right: 12, bottom: 26, left: 40 };
+    const pad = { top: 12, right: 44, bottom: 26, left: 10 };
     const plotW = W - pad.left - pad.right;
     const plotH = H - pad.top - pad.bottom;
 
@@ -1316,8 +2041,8 @@
       for (const yt of yTicks) {
         const y = mapY(yt);
         if (y < pad.top - 2 || y > pad.top + plotH + 2) continue;
-        svg.appendChild(svgEl('line', { x1: pad.left, y1: y.toFixed(1), x2: W - pad.right, y2: y.toFixed(1), class: yt === 0 ? 'cui-axis-zero' : 'cui-grid-line' }));
-        const lbl = svgEl('text', { x: pad.left - 8, y: (y + 3.5).toFixed(1), 'text-anchor': 'end', class: 'cui-axis-label' });
+        svg.appendChild(svgEl('line', { x1: pad.left, y1: y.toFixed(1), x2: W - pad.right, y2: y.toFixed(1), class: yt === 0 ? 'cui-axis-zero' : 'cui-grid-line cui-grid-dotted' }));
+        const lbl = svgEl('text', { x: W - pad.right + 8, y: (y + 3.5).toFixed(1), 'text-anchor': 'start', class: 'cui-axis-label' });
         lbl.textContent = formatNumber(yt, { decimals: yDec });
         svg.appendChild(lbl);
       }
@@ -1593,16 +2318,16 @@
         defs.appendChild(grad);
         svg.appendChild(defs);
         const pts = nums.map((n, idx) => ({
-          x: (idx / (nums.length - 1)) * 92 + 3,
+          x: (idx / (nums.length - 1)) * 90 + 3,
           y: 21 - ((n - lo) / span) * 16,
         }));
-        const d = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+        const d = smoothSplinePath(pts);
         const lastPt = pts[pts.length - 1];
         const areaD = `${d} L ${lastPt.x.toFixed(1)} 24 L ${pts[0].x.toFixed(1)} 24 Z`;
         svg.appendChild(svgEl('path', { d: areaD, fill: `url(#${gradId})` }));
-        svg.appendChild(svgEl('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.55, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
-        svg.appendChild(svgEl('circle', { cx: lastPt.x.toFixed(1), cy: lastPt.y.toFixed(1), r: 4.5, fill: 'currentColor', opacity: '0.18' }));
-        svg.appendChild(svgEl('circle', { cx: lastPt.x.toFixed(1), cy: lastPt.y.toFixed(1), r: 2.2, fill: 'currentColor' }));
+        svg.appendChild(svgEl('path', { d, fill: 'none', stroke: 'currentColor', 'stroke-width': 1.75, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+        svg.appendChild(svgEl('circle', { cx: lastPt.x.toFixed(1), cy: lastPt.y.toFixed(1), r: 5, fill: 'currentColor', opacity: '0.18' }));
+        svg.appendChild(svgEl('circle', { cx: lastPt.x.toFixed(1), cy: lastPt.y.toFixed(1), r: 2.4, fill: 'currentColor' }));
         card.appendChild(svg);
       }
       if (item.note) card.appendChild(el('div', 'cui-metric-note', item.note));
@@ -2488,18 +3213,37 @@
     const wrap = el('div', `cui-group cui-group-${spec.layout}`);
 
     const buildSubcard = (child, { showTitle = true } = {}) => {
-      const sub = el('div', `cui-subcard cui-type-${child.type}`);
+      const sub = el('div', `cui-subcard cui-type-${child.type}${child.variant ? ` cui-variant-${child.variant}` : ''}`);
       sub.dataset.cuiType = child.type;
-      if (showTitle && (child.title || child.subtitle)) {
+      if (showTitle && (child.title || child.subtitle || child.headline || child.delta || child.badge)) {
         const subHead = el('div', 'cui-subhead');
         const subTitles = el('div', 'cui-titles');
-        if (child.title) subTitles.appendChild(el('div', 'cui-subtitle-head', String(child.title)));
-        if (child.subtitle) subTitles.appendChild(el('div', 'cui-subtitle', String(child.subtitle)));
+        if (child.title || child.delta) {
+          const tRow = el('div', 'cui-title-row');
+          if (child.title) tRow.appendChild(el('div', 'cui-subtitle-head', String(child.title)));
+          if (child.delta) {
+            const rawDelta = String(child.delta);
+            const inferred = rawDelta.startsWith('+') ? 'up' : (rawDelta.startsWith('-') || rawDelta.startsWith('−') ? 'down' : 'neutral');
+            const trendKey = child.deltaTrend === 'positive' ? 'up' : child.deltaTrend === 'negative' ? 'down' : (child.deltaTrend || inferred);
+            tRow.appendChild(el('span', `cui-head-delta is-${trendKey}`, rawDelta));
+          }
+          subTitles.appendChild(tRow);
+        }
+        if (child.headline) {
+          const heroRow = el('div', 'cui-hero-row is-compact');
+          heroRow.appendChild(el('span', 'cui-hero-val', String(child.headline)));
+          if (child.subtitle) heroRow.appendChild(el('span', 'cui-hero-sub', String(child.subtitle)));
+          subTitles.appendChild(heroRow);
+        } else if (child.subtitle) {
+          subTitles.appendChild(el('div', 'cui-subtitle', String(child.subtitle)));
+        }
         subHead.appendChild(subTitles);
+        if (child.badge) subHead.appendChild(el('span', 'cui-head-badge', String(child.badge)));
         sub.appendChild(subHead);
       }
       const childBody = renderLeafBody(child, { openExternal, onPrefillPrompt, fetchMapTile, streaming, store: groupStore });
       if (childBody) sub.appendChild(childBody);
+      if (child.type === 'chart' && child.note) sub.appendChild(el('div', 'cui-card-note', String(child.note)));
       const childActions = renderActions(child.actions, groupStore, { onPrefillPrompt, streaming });
       if (childActions) sub.appendChild(childActions);
       return sub;
@@ -2616,13 +3360,30 @@
       return typeof buildFallback === 'function' ? buildFallback() : null;
     }
 
-    const card = el('section', `cui-card cui-type-${spec.type}${spec.type === 'group' ? ` cui-layout-${spec.layout}` : ''}${streaming ? ' is-streaming' : ''}`);
+    const card = el('section', `cui-card cui-type-${spec.type}${spec.type === 'chart' && spec.variant ? ` cui-variant-${spec.variant}` : ''}${spec.type === 'group' ? ` cui-layout-${spec.layout}` : ''}${streaming ? ' is-streaming' : ''}`);
     card.dataset.cuiType = spec.type;
     if (streaming) card.dataset.cuiStreaming = '1';
     const head = el('header', 'cui-head');
     const titles = el('div', 'cui-titles');
-    if (spec.title) titles.appendChild(el('div', 'cui-title', String(spec.title)));
-    if (spec.subtitle) titles.appendChild(el('div', 'cui-subtitle', String(spec.subtitle)));
+    if (spec.title || spec.delta) {
+      const titleRow = el('div', 'cui-title-row');
+      if (spec.title) titleRow.appendChild(el('div', 'cui-title', String(spec.title)));
+      if (spec.delta) {
+        const rawDelta = String(spec.delta);
+        const inferred = rawDelta.startsWith('+') ? 'up' : (rawDelta.startsWith('-') || rawDelta.startsWith('−') ? 'down' : 'neutral');
+        const trendKey = spec.deltaTrend === 'positive' ? 'up' : spec.deltaTrend === 'negative' ? 'down' : (spec.deltaTrend || inferred);
+        titleRow.appendChild(el('span', `cui-head-delta is-${trendKey}`, rawDelta));
+      }
+      titles.appendChild(titleRow);
+    }
+    if (spec.headline) {
+      const heroRow = el('div', 'cui-hero-row');
+      heroRow.appendChild(el('span', 'cui-hero-val', String(spec.headline)));
+      if (spec.subtitle) heroRow.appendChild(el('span', 'cui-hero-sub', String(spec.subtitle)));
+      titles.appendChild(heroRow);
+    } else if (spec.subtitle) {
+      titles.appendChild(el('div', 'cui-subtitle', String(spec.subtitle)));
+    }
     const tools = el('div', 'cui-head-tools');
     if (streaming) {
       const live = el('span', 'cui-stream-pill');
@@ -2637,6 +3398,7 @@
     if (body.cuiHeadTool) tools.appendChild(body.cuiHeadTool);
 
     const actionsBar = renderActions(spec.actions, blockStore, { onPrefillPrompt, streaming });
+    const noteEl = spec.type === 'chart' && spec.note ? el('div', 'cui-card-note', String(spec.note)) : null;
 
     if (!streaming) {
       const toggleBtn = el('button', 'cui-json-btn');
@@ -2646,6 +3408,7 @@
       toggleBtn.setAttribute('aria-expanded', 'false');
       toggleBtn.appendChild(svgIcon(['M5.8 3.5c-1.1 0-1.5.6-1.5 1.5v1.6c0 .7-.4 1.2-1.1 1.4.7.2 1.1.7 1.1 1.4V11c0 .9.4 1.5 1.5 1.5', 'M10.2 3.5c1.1 0 1.5.6 1.5 1.5v1.6c0 .7.4 1.2 1.1 1.4-.7.2-1.1.7-1.1 1.4V11c0 .9-.4 1.5-1.5 1.5']));
       tools.appendChild(toggleBtn);
+      if (spec.badge) tools.appendChild(el('span', 'cui-head-badge', String(spec.badge)));
       head.append(titles, tools);
 
       const rawPre = el('pre', 'cui-raw');
@@ -2657,11 +3420,14 @@
         toggleBtn.setAttribute('aria-expanded', String(open));
       });
       card.append(head, body);
+      if (noteEl) card.appendChild(noteEl);
       if (actionsBar) card.appendChild(actionsBar);
       card.appendChild(rawPre);
     } else {
+      if (spec.badge) tools.appendChild(el('span', 'cui-head-badge', String(spec.badge)));
       head.append(titles, tools);
       card.append(head, body);
+      if (noteEl) card.appendChild(noteEl);
       if (actionsBar) card.appendChild(actionsBar);
     }
     return card;

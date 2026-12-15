@@ -358,3 +358,79 @@ test('map-tiles: validates coordinates, builds keyless Esri/OSM URLs, caches to 
     fs.rmSync(cacheDir, { recursive: true, force: true });
   }
 });
+
+test('prepareSpec: supports executive chart variants (stacked, waterfall, dumbbell) and annotations', () => {
+  const stacked = prepareSpec({
+    type: 'chart',
+    variant: 'stacked',
+    title: 'Addressable market',
+    headline: '$23.2B',
+    delta: '+24% Est.',
+    deltaTrend: 'info',
+    badge: '23–28E',
+    forecastFrom: 4,
+    prefix: '$',
+    unit: 'B',
+    labels: ['23', '24', '25', '26', '27E', '28E'],
+    series: [
+      { name: 'Enterprise', values: [3.2, 4.4, 5.8, 7.2, 8.8, 10.6] },
+      { name: 'Mid-market', values: [2.6, 3.2, 4.1, 5.0, 5.9, 6.9] },
+      { name: 'Edge', values: [1.8, 2.4, 3.1, 3.8, 4.3, 5.7] },
+    ],
+  });
+  assert.equal(stacked.ok, true);
+  assert.equal(stacked.normalized.variant, 'stacked');
+  assert.equal(stacked.normalized.headline, '$23.2B');
+  assert.equal(stacked.normalized.forecastFrom, 4);
+  assert.equal(stacked.normalized.badge, '23–28E');
+
+  const waterfall = prepareSpec({
+    type: 'chart',
+    variant: 'waterfall',
+    title: 'Margin bridge',
+    headline: '18.4%',
+    delta: '+4.6pp',
+    unit: '%',
+    data: [
+      { label: 'FY25', value: 18.4, kind: 'baseline' },
+      { label: 'Price', value: 4.2, kind: 'delta' },
+      { label: 'R&D', value: -1.9, kind: 'delta' },
+      { label: 'FY26', kind: 'total' },
+    ],
+  });
+  assert.equal(waterfall.ok, true);
+  assert.equal(waterfall.normalized.variant, 'waterfall');
+  assert.equal(waterfall.normalized.waterfallSteps.length, 4);
+  assert.equal(waterfall.normalized.waterfallSteps[0].kind, 'baseline');
+  assert.equal(waterfall.normalized.waterfallSteps[3].kind, 'total');
+
+  const dumbbell = prepareSpec({
+    type: 'chart',
+    variant: 'dumbbell',
+    title: 'Platform modernization',
+    data: [
+      { label: 'p95 latency', before: 410, after: 82, unit: 'ms', delta: '-80%', positive: true },
+      { label: 'Throughput', before: 240, after: 2100, beforeLabel: '240/s', afterLabel: '2.1k/s', delta: '9×', positive: true },
+      { label: 'Broken row', before: 'bad', after: 10 },
+    ],
+  });
+  assert.equal(dumbbell.ok, true);
+  assert.equal(dumbbell.skipped, 1);
+  assert.equal(dumbbell.normalized.dumbbellRows.length, 2);
+
+  const annotatedLine = prepareSpec({
+    type: 'chart',
+    variant: 'line',
+    title: 'Inference latency',
+    headline: '42 ms',
+    delta: '-77%',
+    deltaTrend: 'up',
+    target: { value: 50, label: '50 ms SLA target' },
+    annotations: [{ index: 3, label: 'Rust kernel shipped' }],
+    labels: ['v1.0', 'v1.4', 'v1.8', 'v2.0', 'v2.6'],
+    series: [{ name: 'p95', values: [182, 160, 146, 84, 42] }],
+  });
+  assert.equal(annotatedLine.ok, true);
+  assert.equal(annotatedLine.normalized.target.value, 50);
+  assert.equal(annotatedLine.normalized.annotations.length, 1);
+});

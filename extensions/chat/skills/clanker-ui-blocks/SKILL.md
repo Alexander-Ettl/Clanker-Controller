@@ -18,21 +18,30 @@ Emit a fenced ```` ```clanker-ui ```` block containing a single valid JSON objec
 
 Every spec accepts optional `"title"` and `"subtitle"` strings.
 
-### 1. `chart` — Bar, Horizontal Bar, Line, Area, Donut
+### 1. `chart` — Executive Charts (`bar`, `hbar`, `line`, `area`, `donut`, `stacked`, `waterfall`, `dumbbell`)
 
-Single-series (`data`) or multi-series (`labels` + `series`). `variant`: `"bar"` (default), `"hbar"`, `"line"`, `"area"`, `"donut"`. Optional `"prefix"`, `"unit"`, `"decimals"`.
+Single-series (`data`) or multi-series (`labels` + `series`). Optional executive header & annotation keys:
+- `"headline"` (hero KPI number, e.g. `"42 ms"`), `"delta"` (pill badge, e.g. `"-77%"`), `"deltaTrend"` (`"up"|"down"|"info"|"neutral"`), `"badge"` (right-hand context pill, e.g. `"23–28E"`), `"note"` (bottom takeaway caption)
+- `"prefix"`, `"unit"`, `"decimals"`, `"highlightIndex"`
+- On `line`/`area`: `"target": { "value": 50, "label": "50 ms SLA target" }` and `"annotations": [{ "index": 3, "label": "Rust kernel shipped" }]`
+- On `stacked`: `"forecastFrom": 4` (diagonal-hatched `EST.` forecast zone) + automatic bottom proportional split bar
+- On `waterfall`: `data: [{ "label": "FY25", "value": 18.4, "kind": "baseline" }, { "label": "Price", "value": 4.2, "kind": "delta" }, { "label": "FY26", "value": 23.0, "kind": "total" }]`
+- On `dumbbell`: `data: [{ "label": "p95 latency", "before": 410, "after": 82, "unit": " ms", "delta": "-80%", "positive": true }]`
 
 ```clanker-ui
 {
   "type": "chart",
-  "variant": "bar",
-  "title": "Monthly Latency (p95)",
+  "variant": "line",
+  "title": "Inference latency",
+  "headline": "42 ms",
+  "delta": "-77%",
+  "deltaTrend": "up",
+  "subtitle": "v2.6 · Quantized KV cache",
   "unit": " ms",
-  "labels": ["Jan", "Feb", "Mar", "Apr"],
-  "series": [
-    { "name": "Rust core", "values": [42, 38, 31, 27] },
-    { "name": "Legacy", "values": [95, 92, 88, 84] }
-  ]
+  "target": { "value": 50, "label": "50 ms SLA target" },
+  "annotations": [{ "index": 3, "label": "Rust kernel shipped" }],
+  "labels": ["v1.0", "v1.4", "v1.8", "v2.0", "v2.2", "v2.4", "v2.6"],
+  "series": [{ "name": "p95 latency", "values": [182, 160, 146, 84, 62, 48, 42] }]
 }
 ```
 
