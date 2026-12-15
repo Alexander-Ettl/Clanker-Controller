@@ -227,8 +227,33 @@ interface RoutineEvent {
 interface ClankerdRoutineClient {
   dead?: boolean;
   state?: string;
+  isReady?: boolean;
   supportsService?: (service: string, version: number) => boolean;
   routineReduce?: (params: { state: RoutineRunState; event: RoutineEvent }) => Promise<{ state?: RoutineRunState; effects?: RoutineEffect[] } | null>;
+  routineStart?: (params: {
+    sessionDir: string;
+    runId?: string;
+    routine: unknown;
+    parentChatId: string;
+    projectId?: string | null;
+    repoRoot?: string | null;
+    gateTrustApproved?: boolean;
+    defaultAgent?: string;
+    defaultModel?: string;
+    permissionMode?: string;
+    env?: Record<string, string>;
+  }) => Promise<{ run: unknown } | null>;
+  routineList?: (params?: {
+    sessionDir?: string;
+    parentChatId?: string;
+    projectId?: string;
+    activeOnly?: boolean;
+  }) => Promise<{ runs: unknown[] } | null>;
+  routineGet?: (runId: string) => Promise<{ run: unknown | null } | null>;
+  routineEvent?: (runId: string, event: unknown) => Promise<{ run: unknown | null } | null>;
+  on?: (event: string, listener: (...args: unknown[]) => void) => unknown;
+  off?: (event: string, listener: (...args: unknown[]) => void) => unknown;
+  removeListener?: (event: string, listener: (...args: unknown[]) => void) => unknown;
 }
 
 interface RoutineReducerModule {
@@ -356,6 +381,8 @@ interface RoutineRunnerOptions {
   readQuotas?: ReadQuotasFn | null;
   quotaGate?: QuotaGateFn | null;
   clankerdClient?: ClankerdRoutineClient | null;
+  deferReconcile?: boolean;
+  useDaemonOrchestrator?: boolean;
 }
 
 interface StartRoutineOptions {
@@ -366,6 +393,10 @@ interface StartRoutineOptions {
   trustApproved?: boolean;
   readQuotas?: ReadQuotasFn | null;
   quotaGate?: QuotaGateFn | null;
+  defaultAgent?: string;
+  defaultModel?: string;
+  permissionMode?: string;
+  env?: Record<string, string>;
 }
 
 interface TrustFileShape {
@@ -529,6 +560,9 @@ class RoutineRunner {
   readQuotas: ReadQuotasFn | null;
   quotaGate: QuotaGateFn | null;
   clankerdClient: ClankerdRoutineClient | null;
+  deferReconcile: boolean;
+  useDaemonOrchestrator: boolean;
+  daemonOwnedRuns: Set<string>;
   lastReducerSource: 'clankerd' | 'js' | null;
   reducerStats: { clankerd: number; js: number };
   runs: Map<string, RoutineRunState>;
@@ -538,6 +572,8 @@ class RoutineRunner {
   _dispatchQueues: Map<string, Promise<RoutineRunState | null>>;
   _pendingDispatches: Map<string, number>;
   _stateEpoch: Map<string, number>;
+  _subscribedDaemonClient: ClankerdRoutineClient | null;
+  _onDaemonRoutineUpdate: (payload: unknown) => void;
 
   constructor({
     sessionDir,
@@ -546,6 +582,8 @@ class RoutineRunner {
     readQuotas = null,
     quotaGate = null,
     clankerdClient = null,
+    deferReconcile = false,
+    useDaemonOrchestrator = false,
   }: RoutineRunnerOptions = {}) {
     if (!sessionDir) throw new Error('RoutineRunner requires sessionDir.');
     if (!hostAdapter || typeof hostAdapter.runTurn !== 'function') {
@@ -563,6 +601,9 @@ class RoutineRunner {
       ? quotaGate
       : (typeof hostAdapter.quotaGate === 'function' ? hostAdapter.quotaGate : null);
     this.clankerdClient = clankerdClient || hostAdapter.clankerdClient || null;
+    this.deferReconcile = Boolean(deferReconcile);
+    this.useDaemonOrchestrator = Boolean(useDaemonOrchestrator);
+    this.daemonOwnedRuns = new Set();
     this.lastReducerSource = null;
     this.reducerStats = { clankerd: 0, js: 0 };
     this.runs = new Map();
@@ -572,12 +613,59 @@ class RoutineRunner {
     this._dispatchQueues = new Map(); // runId -> Promise
     this._pendingDispatches = new Map(); // runId -> number
     this._stateEpoch = new Map(); // runId -> number
-    this.loadAndReconcile();
+    this._subscribedDaemonClient = null;
+    this._onDaemonRoutineUpdate = (payload: unknown) => {
+      this._handleDaemonRoutineUpdate(payload);
+    };
+    if (this.clankerdClient) {
+      this.subscribeDaemonClient(this.clankerdClient);
+    }
+    if (this.deferReconcile) {
+      this.loadPersistedRuns();
+    } else {
+      this.loadAndReconcile();
+    }
   }
 
-  /** Attaches or detaches a live `ClankerdClient` for daemon-first `clanker/routine.reduce` transitions. */
+  /** Subscribes to live `'routineUpdate'` notifications from a `ClankerdClient`. */
+  subscribeDaemonClient(client: ClankerdRoutineClient | null | undefined): void {
+    const next = client || null;
+    if (this._subscribedDaemonClient === next) return;
+    if (this._subscribedDaemonClient) {
+      if (typeof this._subscribedDaemonClient.off === 'function') {
+        this._subscribedDaemonClient.off('routineUpdate', this._onDaemonRoutineUpdate);
+      } else if (typeof this._subscribedDaemonClient.removeListener === 'function') {
+        this._subscribedDaemonClient.removeListener('routineUpdate', this._onDaemonRoutineUpdate);
+      }
+      this._subscribedDaemonClient = null;
+    }
+    if (next && typeof next.on === 'function') {
+      next.on('routineUpdate', this._onDaemonRoutineUpdate);
+      this._subscribedDaemonClient = next;
+    }
+  }
+
+  /** Attaches or detaches a live `ClankerdClient` for daemon-first routine orchestration & transitions. */
   setClankerdClient(client: ClankerdRoutineClient | null | undefined): void {
     this.clankerdClient = client || null;
+    this.subscribeDaemonClient(this.clankerdClient);
+  }
+
+  _handleDaemonRoutineUpdate(payload: unknown): void {
+    if (!payload || typeof payload !== 'object') return;
+    const rec = payload as Record<string, unknown>;
+    const rawRun = 'run' in rec ? rec.run : rec;
+    if (!rawRun || typeof rawRun !== 'object') return;
+    const run = rawRun as RoutineRunState;
+    if (typeof run.runId !== 'string' || !run.runId) return;
+    const rawEvent = rec.event && typeof rec.event === 'object'
+      ? (rec.event as RoutineEvent)
+      : { type: 'DAEMON_UPDATE' };
+    this.daemonOwnedRuns.add(run.runId);
+    this._stateEpoch.set(run.runId, (this._stateEpoch.get(run.runId) || 0) + 1);
+    this.runs.set(run.runId, run);
+    try { this.hostAdapter.onUpdate?.(run, rawEvent); } catch { /* ignore UI observer errors */ }
+    this.notifyWaiters(run.runId);
   }
 
   _resolveDaemonClient(): ClankerdRoutineClient | null {
@@ -586,6 +674,25 @@ class RoutineRunner {
     if (client.dead || client.state === 'closed') return null;
     if (typeof client.supportsService === 'function' && !client.supportsService('routine', 1)) return null;
     if (typeof client.routineReduce !== 'function') return null;
+    return client;
+  }
+
+  _resolveDaemonOrchestrator(): ClankerdRoutineClient | null {
+    if (!this.useDaemonOrchestrator) return null;
+    const client = this.clankerdClient;
+    if (!client) return null;
+    if (client.dead || client.state === 'closed' || client.isReady === false) return null;
+    if (typeof client.supportsService === 'function' && !client.supportsService('routineOrchestrator', 1)) return null;
+    if (typeof client.routineStart !== 'function') return null;
+    return client;
+  }
+
+  _resolveDaemonEventClient(): ClankerdRoutineClient | null {
+    const client = this.clankerdClient;
+    if (!client) return null;
+    if (client.dead || client.state === 'closed' || client.isReady === false) return null;
+    if (typeof client.supportsService === 'function' && !client.supportsService('routineOrchestrator', 1)) return null;
+    if (typeof client.routineEvent !== 'function') return null;
     return client;
   }
 
@@ -610,6 +717,18 @@ class RoutineRunner {
     return this.loadTrustSet().has(hash);
   }
 
+  /** Loads persisted routine JSONs into memory without running CRASH_RECONCILE. */
+  loadPersistedRuns({ overwrite = true }: { overwrite?: boolean } = {}): void {
+    if (!fs.existsSync(this.routinesDir)) return;
+    for (const name of fs.readdirSync(this.routinesDir)) {
+      if (!name.endsWith('.json')) continue;
+      const loaded = readJsonSafe<RoutineRunState>(path.join(this.routinesDir, name));
+      if (!loaded?.runId || loaded.version !== 1) continue;
+      if (!overwrite && this.runs.has(loaded.runId)) continue;
+      this.runs.set(loaded.runId, loaded);
+    }
+  }
+
   /** Reloads persisted runs on boot and reconciles any interrupted in-flight runs to `paused`. */
   loadAndReconcile(): void {
     if (!fs.existsSync(this.routinesDir)) return;
@@ -625,6 +744,74 @@ class RoutineRunner {
         this.runs.set(loaded.runId, loaded);
       }
     }
+  }
+
+  /**
+   * Reconciles persisted runs against a live `clankerd` `routineOrchestrator` on boot.
+   * Routines still active in `clankerd` are reattached and NEVER auto-paused; genuinely
+   * orphaned/dead runs on disk are cleanly crash-reconciled to `paused`.
+   */
+  async reconcileWithDaemon(client?: ClankerdRoutineClient | null): Promise<{ reattached: string[]; paused: string[] }> {
+    const targetClient = client !== undefined ? client : this.clankerdClient;
+    if (client) {
+      this.setClankerdClient(client);
+    }
+    this.loadPersistedRuns({ overwrite: false });
+
+    const activeDaemonIds = new Set<string>();
+    const reattached: string[] = [];
+    const paused: string[] = [];
+
+    const canQueryDaemon = Boolean(
+      targetClient
+      && !targetClient.dead
+      && targetClient.state !== 'closed'
+      && targetClient.isReady !== false
+      && (typeof targetClient.supportsService !== 'function' || targetClient.supportsService('routineOrchestrator', 1))
+      && typeof targetClient.routineList === 'function',
+    );
+
+    if (canQueryDaemon && targetClient) {
+      let listed: { runs: unknown[] } | null = null;
+      try {
+        listed = await targetClient.routineList!({ sessionDir: this.sessionDir });
+      } catch {
+        listed = null;
+      }
+      const daemonRuns = Array.isArray(listed?.runs) ? listed.runs : [];
+      for (const raw of daemonRuns) {
+        if (!raw || typeof raw !== 'object') continue;
+        const run = raw as RoutineRunState;
+        if (typeof run.runId !== 'string' || !run.runId) continue;
+        this.runs.set(run.runId, run);
+        this._stateEpoch.set(run.runId, (this._stateEpoch.get(run.runId) || 0) + 1);
+        if (!TERMINAL_RUN_STATUSES.has(run.status)) {
+          activeDaemonIds.add(run.runId);
+          this.daemonOwnedRuns.add(run.runId);
+          reattached.push(run.runId);
+          try { this.hostAdapter.onUpdate?.(run, { type: 'DAEMON_REATTACH' }); } catch { /* ignore UI observer errors */ }
+          this.notifyWaiters(run.runId);
+        } else {
+          // Run may have completed while the host was reloading; notify UI of its fresh terminal state.
+          try { this.hostAdapter.onUpdate?.(run, { type: 'DAEMON_REATTACH' }); } catch { /* ignore UI observer errors */ }
+          this.notifyWaiters(run.runId);
+        }
+      }
+    }
+
+    for (const [runId, loaded] of this.runs.entries()) {
+      if ((loaded.status === 'running' || loaded.status === 'waiting_quota') && !activeDaemonIds.has(runId)) {
+        const { state } = reduceRoutine(loaded, { type: 'CRASH_RECONCILE', now: this.now() });
+        this.runs.set(state.runId, state);
+        this._stateEpoch.set(state.runId, (this._stateEpoch.get(state.runId) || 0) + 1);
+        atomicWriteJson(this.runFile(state.runId), state);
+        paused.push(state.runId);
+        try { this.hostAdapter.onUpdate?.(state, { type: 'CRASH_RECONCILE' }); } catch { /* ignore UI observer errors */ }
+        this.notifyWaiters(state.runId);
+      }
+    }
+
+    return { reattached, paused };
   }
 
   get(runId: string): RoutineRunState | null {
@@ -691,30 +878,147 @@ class RoutineRunner {
     return this.runs.get(runId);
   }
 
-  /** Starts a new routine run via `dispatchAsync` (using live `clankerd` `routine.reduce` when attached). */
+  /**
+   * Starts a new routine run via `clankerd`'s `routineOrchestrator` when `useDaemonOrchestrator` is
+   * active and no custom JS-only quota hook is supplied, falling back transparently to local JS execution.
+   */
   async startAsync(opts: StartRoutineOptions = {}): Promise<RoutineRunState | undefined> {
+    const {
+      routine,
+      parentChatId,
+      projectId = null,
+      repoRoot = null,
+      trustApproved = false,
+      readQuotas = null,
+      quotaGate = null,
+      defaultAgent,
+      defaultModel,
+      permissionMode,
+      env: explicitEnv,
+    } = opts;
+
+    const hasCustomQuotaHooks = Boolean(
+      typeof readQuotas === 'function'
+      || typeof quotaGate === 'function'
+      || this.readQuotas
+      || this.quotaGate,
+    );
+    const orchestrator = !hasCustomQuotaHooks ? this._resolveDaemonOrchestrator() : null;
+
+    if (orchestrator) {
+      if (!routine || routine.version !== 1) throw new Error('Invalid routine IR.');
+      if (!parentChatId) throw new Error('parentChatId is required to start a routine.');
+      if (routine.stagingBranch && PROTECTED_BRANCHES.has(routine.stagingBranch.toLowerCase())) {
+        throw new Error(`Staging branch cannot be a protected branch ("${routine.stagingBranch}").`);
+      }
+      const runId = makeRunId(routine.id);
+      const resolvedRepoRoot = repoRoot ? path.resolve(repoRoot) : null;
+      const previewInitial = createRunState({
+        runId,
+        routine,
+        parentChatId,
+        projectId,
+        repoRoot: resolvedRepoRoot,
+        gateTrustApproved: Boolean(trustApproved),
+        now: this.now(),
+      });
+      const gateTrustApproved = Boolean(
+        previewInitial.gateTrustApproved
+        || (previewInitial.gateTrustHash && this.isGateTrusted(previewInitial.gateTrustHash)),
+      );
+      const mediaInfo = typeof this.hostAdapter.getMediaBinEnv === 'function'
+        ? (this.hostAdapter.getMediaBinEnv(previewInitial) || {})
+        : {};
+      const mergedEnv: Record<string, string> = {
+        ...(mediaInfo.CLANKER_MEDIA_DIR ? { CLANKER_MEDIA_DIR: mediaInfo.CLANKER_MEDIA_DIR } : {}),
+        ...(mediaInfo.CLANKER_MEDIA_MANIFEST ? { CLANKER_MEDIA_MANIFEST: mediaInfo.CLANKER_MEDIA_MANIFEST } : {}),
+        ...(explicitEnv || {}),
+      };
+      try {
+        const res = await orchestrator.routineStart!({
+          sessionDir: this.sessionDir,
+          runId,
+          routine,
+          parentChatId,
+          projectId,
+          repoRoot: resolvedRepoRoot,
+          gateTrustApproved,
+          ...(defaultAgent ? { defaultAgent } : {}),
+          ...(defaultModel ? { defaultModel } : {}),
+          ...(permissionMode ? { permissionMode } : {}),
+          ...(Object.keys(mergedEnv).length > 0 ? { env: mergedEnv } : {}),
+        });
+        const daemonRun = (res && typeof res === 'object' && 'run' in res ? res.run : res) as RoutineRunState | null;
+        if (daemonRun && typeof daemonRun === 'object' && typeof daemonRun.runId === 'string') {
+          this.daemonOwnedRuns.add(daemonRun.runId);
+          this._stateEpoch.set(daemonRun.runId, (this._stateEpoch.get(daemonRun.runId) || 0) + 1);
+          this.runs.set(daemonRun.runId, daemonRun);
+          try { this.hostAdapter.onUpdate?.(daemonRun, { type: 'START' }); } catch { /* ignore UI observer errors */ }
+          this.notifyWaiters(daemonRun.runId);
+          return daemonRun;
+        }
+      } catch {
+        // Transparently fall back to local JS execution below when daemon fails.
+      }
+    }
+
     const runId = this._prepareInitialRun(opts);
     await this.dispatchAsync(runId, { type: 'START' });
     return this.runs.get(runId);
+  }
+
+  _forwardDaemonControl(runId: string, event: RoutineEvent): RoutineRunState | null {
+    const prev = this.runs.get(runId) || null;
+    const svc = this._resolveDaemonEventClient();
+    if (!svc || !this.daemonOwnedRuns.has(runId)) {
+      return this.dispatch(runId, event);
+    }
+    const stampedEvent: RoutineEvent = { ...event, now: this.now() };
+    this._pendingDispatches.set(runId, (this._pendingDispatches.get(runId) || 0) + 1);
+    const tail: Promise<unknown> = this._dispatchQueues.get(runId) || Promise.resolve();
+    const next = tail.catch(() => {}).then(async (): Promise<RoutineRunState | null> => {
+      try {
+        const res = await svc.routineEvent!(runId, stampedEvent);
+        const updated = (res && typeof res === 'object' && 'run' in res ? res.run : res) as RoutineRunState | null;
+        if (updated && typeof updated === 'object' && typeof updated.runId === 'string') {
+          this._stateEpoch.set(updated.runId, (this._stateEpoch.get(updated.runId) || 0) + 1);
+          this.runs.set(updated.runId, updated);
+          try { this.hostAdapter.onUpdate?.(updated, event); } catch { /* ignore UI observer errors */ }
+          this.notifyWaiters(updated.runId);
+          return updated;
+        }
+        return this.runs.get(runId) || null;
+      } catch {
+        return this.runs.get(runId) || null;
+      }
+    }).finally(() => {
+      const remaining = (this._pendingDispatches.get(runId) || 1) - 1;
+      if (remaining > 0) this._pendingDispatches.set(runId, remaining);
+      else this._pendingDispatches.delete(runId);
+      if (this._dispatchQueues.get(runId) === next) this._dispatchQueues.delete(runId);
+      this.notifyWaiters(runId);
+    });
+    this._dispatchQueues.set(runId, next);
+    return prev;
   }
 
   approveGateTrust(runId: string, { remember = false }: { remember?: boolean } = {}): RoutineRunState | null {
     const run = this.runs.get(runId);
     if (!run) throw new Error(`Unknown routine run "${runId}".`);
     if (remember && run.gateTrustHash) this.saveTrustHash(run.gateTrustHash);
-    return this.dispatch(runId, { type: 'APPROVE_GATE_TRUST' });
+    return this._forwardDaemonControl(runId, { type: 'APPROVE_GATE_TRUST' });
   }
 
   rejectGateTrust(runId: string): RoutineRunState | null {
-    return this.dispatch(runId, { type: 'REJECT_GATE_TRUST' });
+    return this._forwardDaemonControl(runId, { type: 'REJECT_GATE_TRUST' });
   }
 
-  pause(runId: string): RoutineRunState | null { return this.dispatch(runId, { type: 'PAUSE' }); }
-  resume(runId: string): RoutineRunState | null { return this.dispatch(runId, { type: 'RESUME' }); }
-  cancel(runId: string, reason = 'Cancelled by user.'): RoutineRunState | null { return this.dispatch(runId, { type: 'CANCEL', reason }); }
-  retryStep(runId: string, { stepId = null, laneId = null }: { stepId?: string | null; laneId?: string | null } = {}): RoutineRunState | null { return this.dispatch(runId, { type: 'RETRY_STEP', stepId, laneId }); }
-  skipStep(runId: string): RoutineRunState | null { return this.dispatch(runId, { type: 'SKIP_STEP' }); }
-  conflictResolved(runId: string): RoutineRunState | null { return this.dispatch(runId, { type: 'CONFLICT_RESOLVED' }); }
+  pause(runId: string): RoutineRunState | null { return this._forwardDaemonControl(runId, { type: 'PAUSE' }); }
+  resume(runId: string): RoutineRunState | null { return this._forwardDaemonControl(runId, { type: 'RESUME' }); }
+  cancel(runId: string, reason = 'Cancelled by user.'): RoutineRunState | null { return this._forwardDaemonControl(runId, { type: 'CANCEL', reason }); }
+  retryStep(runId: string, { stepId = null, laneId = null }: { stepId?: string | null; laneId?: string | null } = {}): RoutineRunState | null { return this._forwardDaemonControl(runId, { type: 'RETRY_STEP', stepId, laneId }); }
+  skipStep(runId: string): RoutineRunState | null { return this._forwardDaemonControl(runId, { type: 'SKIP_STEP' }); }
+  conflictResolved(runId: string): RoutineRunState | null { return this._forwardDaemonControl(runId, { type: 'CONFLICT_RESOLVED' }); }
   quotaHold(runId: string, { agent, resetsAt, reason }: { agent?: string; resetsAt?: string | null; reason?: string }): RoutineRunState | null { return this.dispatch(runId, { type: 'QUOTA_HOLD', agent, resetsAt, reason }); }
   quotaResumed(runId: string): RoutineRunState | null { return this.dispatch(runId, { type: 'QUOTA_RESUMED' }); }
   updateLanePreview(runId: string, laneId: string, preview: Record<string, unknown>): RoutineRunState | null { return this.dispatch(runId, { type: 'LANE_PREVIEW_UPDATE', laneId, preview }); }
