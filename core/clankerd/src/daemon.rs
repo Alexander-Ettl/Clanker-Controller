@@ -12,17 +12,23 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use clanker_core::routine_reducer::RoutineEvent;
 use clanker_core::{DriverRegistry, Multiplexer};
 use clanker_protocol::{
-    Command, Envelope, FramingError, Handshake, NdjsonReader, QueueClearParams, QueueGetParams,
-    QueueSyncParams, RpcError, ServiceCapabilities, METHOD_QUEUE_CLEAR, METHOD_QUEUE_GET,
-    METHOD_QUEUE_SYNC, PROTOCOL_VERSION,
+    Command, CtlIssueTokenParams, CtlRevokeTokenParams, CtlRevokeTokenResult, Envelope,
+    FramingError, Handshake, NdjsonReader, QueueClearParams, QueueGetParams, QueueSyncParams,
+    RoutineEventParams, RoutineGetParams, RoutineListParams, RoutineListResult, RoutineRunResult,
+    RoutineStartParams, RpcError, ServiceCapabilities, METHOD_CTL_INFO, METHOD_CTL_ISSUE_TOKEN,
+    METHOD_CTL_REVOKE_TOKEN, METHOD_QUEUE_CLEAR, METHOD_QUEUE_GET, METHOD_QUEUE_SYNC,
+    METHOD_ROUTINE_EVENT, METHOD_ROUTINE_GET, METHOD_ROUTINE_LIST, METHOD_ROUTINE_START,
+    PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
 use thiserror::Error;
 
 use crate::auth::{self, AuthOutcome, Token, ERR_UNAUTHENTICATED};
 use crate::config::Config;
+use crate::ctl_server::CtlServer;
 use crate::frames::{
     self, Inbound, ERR_DAEMON_DRAINING, ERR_INVALID_PARAMS, FALLBACK_FRAME_ID,
     METHOD_ATTACH_SESSION, METHOD_DETACH_SESSION, METHOD_DRAIN, METHOD_LIST_SESSIONS,
@@ -31,6 +37,7 @@ use crate::hub::{
     lock, ApprovalDisposition, ChannelReader, DrainPoll, Hub, IdlePoll, MuxInput, RouterWriter,
     CLIENT_QUEUE_FRAMES, HOST_REQ_TIMEOUT,
 };
+use crate::routine_orchestrator::RoutineOrchestrator;
 use crate::services::ServicePool;
 use crate::signals;
 use crate::state::{self, SharedDaemonState, StateFileGuard};
@@ -131,6 +138,8 @@ struct ConnCtx {
     token: Token,
     hub: Arc<Hub>,
     services: Arc<ServicePool>,
+    ctl: Arc<CtlServer>,
+    orchestrator: Arc<RoutineOrchestrator>,
     mux_tx: Sender<MuxInput>,
     auth_timeout: Duration,
     shared: bool,
@@ -179,6 +188,11 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
     let latch = Arc::new(ShutdownLatch::default());
     let (mux_tx, mux_rx) = mpsc::channel::<MuxInput>();
     let hub = Arc::new(Hub::with_mux_tx(mux_tx.clone()));
+    let orchestrator = Arc::new(RoutineOrchestrator::new(Arc::clone(&hub), mux_tx.clone()));
+    let ctl = CtlServer::start(Arc::clone(&hub), Arc::clone(&orchestrator))
+        .map_err(io_err("cannot start daemon clanker-ctl server"))?;
+    orchestrator.set_ctl_server(Arc::downgrade(&ctl));
+    hub.set_routine_orchestrator(Arc::downgrade(&orchestrator));
     let binary_sha256 = state::compute_current_exe_sha256();
     let draining = Arc::new(AtomicBool::new(false));
     let drain_started_at: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
@@ -258,6 +272,8 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
         token,
         hub: Arc::clone(&hub),
         services: Arc::clone(&services),
+        ctl: Arc::clone(&ctl),
+        orchestrator: Arc::clone(&orchestrator),
         mux_tx: mux_tx.clone(),
         auth_timeout: config.auth_timeout,
         shared: config.shared,
@@ -331,6 +347,8 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
         &mux_tx,
         mux_thread,
         &hub,
+        &ctl,
+        &orchestrator,
         &stop_accept,
         accept_thread,
     );
@@ -338,16 +356,23 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
     Ok(reason)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn teardown(
     reason: ShutdownReason,
     mux_tx: &Sender<MuxInput>,
     mux_thread: JoinHandle<()>,
     hub: &Hub,
+    ctl: &CtlServer,
+    orchestrator: &RoutineOrchestrator,
     stop_accept: &AtomicBool,
     accept_thread: JoinHandle<()>,
 ) {
     eprintln!("clankerd: shutting down ({})", reason.as_str());
     stop_accept.store(true, Ordering::SeqCst);
+
+    // Stop the ctl IPC socket & file-mailbox server and cancel active routine gates.
+    ctl.shutdown();
+    orchestrator.shutdown();
 
     // EOF on the host stream: the multiplexer kills every child process tree and returns.
     let _ = mux_tx.send(MuxInput::Eof);
@@ -571,6 +596,12 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
                         }
                         continue;
                     }
+                    if is_ctl_or_routine_rpc(&method) {
+                        if !handle_ctl_or_routine_rpc(ctx, &out, id, &method, params) {
+                            break;
+                        }
+                        continue;
+                    }
                     if !ctx.services.submit(id, method, params, out.clone()) {
                         break;
                     }
@@ -677,7 +708,9 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
                     ctx.hub.touch();
                     if let Ok(val) = serde_json::from_str::<Value>(&line) {
                         if let Some(req_id) = val.get("id").and_then(Value::as_str) {
-                            ctx.hub.note_host_response(req_id);
+                            if ctx.hub.note_host_response_value(req_id, &val) {
+                                continue;
+                            }
                         }
                     }
                     let mut raw = line.into_bytes();
@@ -797,6 +830,182 @@ fn is_hub_queue_rpc(method: &str) -> bool {
         method,
         METHOD_QUEUE_SYNC | METHOD_QUEUE_GET | METHOD_QUEUE_CLEAR
     )
+}
+
+fn is_ctl_or_routine_rpc(method: &str) -> bool {
+    matches!(
+        method,
+        METHOD_CTL_INFO
+            | METHOD_CTL_ISSUE_TOKEN
+            | METHOD_CTL_REVOKE_TOKEN
+            | METHOD_ROUTINE_START
+            | METHOD_ROUTINE_LIST
+            | METHOD_ROUTINE_GET
+            | METHOD_ROUTINE_EVENT
+    )
+}
+
+fn handle_ctl_or_routine_rpc(
+    ctx: &ConnCtx,
+    out: &SyncSender<Vec<u8>>,
+    id: String,
+    method: &str,
+    params: Value,
+) -> bool {
+    let env = match method {
+        METHOD_CTL_INFO => {
+            let info = ctx.ctl.info();
+            Envelope::ok_res(id, serde_json::to_value(info).unwrap_or_else(|_| json!({})))
+        }
+        METHOD_CTL_ISSUE_TOKEN => match serde_json::from_value::<CtlIssueTokenParams>(params) {
+            Ok(parsed) if !parsed.chat_id.trim().is_empty() => {
+                let issued = ctx.ctl.issue_token(parsed);
+                Envelope::ok_res(
+                    id,
+                    serde_json::to_value(issued).unwrap_or_else(|_| json!({})),
+                )
+            }
+            Ok(_) => Envelope::err_res(
+                id,
+                RpcError::new(
+                    ERR_INVALID_PARAMS,
+                    "clanker/ctl.issue_token requires a non-empty chatId",
+                ),
+            ),
+            Err(err) => Envelope::err_res(
+                id,
+                RpcError::new(
+                    ERR_INVALID_PARAMS,
+                    format!("invalid clanker/ctl.issue_token params: {err}"),
+                ),
+            ),
+        },
+        METHOD_CTL_REVOKE_TOKEN => match serde_json::from_value::<CtlRevokeTokenParams>(params) {
+            Ok(parsed) => {
+                let revoked = ctx.ctl.revoke_token(&parsed.token);
+                Envelope::ok_res(
+                    id,
+                    serde_json::to_value(CtlRevokeTokenResult { revoked })
+                        .unwrap_or_else(|_| json!({})),
+                )
+            }
+            Err(err) => Envelope::err_res(
+                id,
+                RpcError::new(
+                    ERR_INVALID_PARAMS,
+                    format!("invalid clanker/ctl.revoke_token params: {err}"),
+                ),
+            ),
+        },
+        METHOD_ROUTINE_START => match serde_json::from_value::<RoutineStartParams>(params) {
+            Ok(parsed) => match ctx.orchestrator.start_run(parsed) {
+                Ok(run) => {
+                    let run_val = serde_json::to_value(&run).ok();
+                    Envelope::ok_res(
+                        id,
+                        serde_json::to_value(RoutineRunResult { run: run_val })
+                            .unwrap_or_else(|_| json!({})),
+                    )
+                }
+                Err(err) => Envelope::err_res(id, RpcError::new(ERR_INVALID_PARAMS, err)),
+            },
+            Err(err) => Envelope::err_res(
+                id,
+                RpcError::new(
+                    ERR_INVALID_PARAMS,
+                    format!("invalid clanker/routine.start params: {err}"),
+                ),
+            ),
+        },
+        METHOD_ROUTINE_LIST => match serde_json::from_value::<RoutineListParams>(params) {
+            Ok(parsed) => {
+                let runs: Vec<Value> = ctx
+                    .orchestrator
+                    .list_runs(&parsed)
+                    .into_iter()
+                    .filter_map(|r| serde_json::to_value(&r).ok())
+                    .collect();
+                Envelope::ok_res(
+                    id,
+                    serde_json::to_value(RoutineListResult { runs }).unwrap_or_else(|_| json!({})),
+                )
+            }
+            Err(err) => Envelope::err_res(
+                id,
+                RpcError::new(
+                    ERR_INVALID_PARAMS,
+                    format!("invalid clanker/routine.list params: {err}"),
+                ),
+            ),
+        },
+        METHOD_ROUTINE_GET => match serde_json::from_value::<RoutineGetParams>(params) {
+            Ok(parsed) if !parsed.run_id.trim().is_empty() => {
+                let run_val = ctx
+                    .orchestrator
+                    .get_run(parsed.run_id.trim())
+                    .and_then(|r| serde_json::to_value(&r).ok());
+                Envelope::ok_res(
+                    id,
+                    serde_json::to_value(RoutineRunResult { run: run_val })
+                        .unwrap_or_else(|_| json!({})),
+                )
+            }
+            Ok(_) => Envelope::err_res(
+                id,
+                RpcError::new(
+                    ERR_INVALID_PARAMS,
+                    "clanker/routine.get requires a non-empty runId",
+                ),
+            ),
+            Err(err) => Envelope::err_res(
+                id,
+                RpcError::new(
+                    ERR_INVALID_PARAMS,
+                    format!("invalid clanker/routine.get params: {err}"),
+                ),
+            ),
+        },
+        METHOD_ROUTINE_EVENT => match serde_json::from_value::<RoutineEventParams>(params) {
+            Ok(parsed) if !parsed.run_id.trim().is_empty() => {
+                match serde_json::from_value::<RoutineEvent>(parsed.event) {
+                    Ok(ev) => match ctx.orchestrator.dispatch_event(parsed.run_id.trim(), ev) {
+                        Ok(run) => {
+                            let run_val = run.and_then(|r| serde_json::to_value(&r).ok());
+                            Envelope::ok_res(
+                                id,
+                                serde_json::to_value(RoutineRunResult { run: run_val })
+                                    .unwrap_or_else(|_| json!({})),
+                            )
+                        }
+                        Err(err) => Envelope::err_res(id, RpcError::new(ERR_INVALID_PARAMS, err)),
+                    },
+                    Err(err) => Envelope::err_res(
+                        id,
+                        RpcError::new(
+                            ERR_INVALID_PARAMS,
+                            format!("invalid clanker/routine.event payload: {err}"),
+                        ),
+                    ),
+                }
+            }
+            Ok(_) => Envelope::err_res(
+                id,
+                RpcError::new(
+                    ERR_INVALID_PARAMS,
+                    "clanker/routine.event requires a non-empty runId",
+                ),
+            ),
+            Err(err) => Envelope::err_res(
+                id,
+                RpcError::new(
+                    ERR_INVALID_PARAMS,
+                    format!("invalid clanker/routine.event params: {err}"),
+                ),
+            ),
+        },
+        _ => Envelope::err_res(id, RpcError::method_not_implemented(method)),
+    };
+    out.try_send(encode(&env)).is_ok()
 }
 
 fn handle_queue_rpc(

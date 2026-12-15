@@ -27,6 +27,15 @@ pub const METHOD_PROJECTS_SAVE: &str = "clanker/projects.save";
 pub const METHOD_QUEUE_SYNC: &str = "clanker/queue.sync";
 pub const METHOD_QUEUE_GET: &str = "clanker/queue.get";
 pub const METHOD_QUEUE_CLEAR: &str = "clanker/queue.clear";
+pub const METHOD_CTL_INFO: &str = "clanker/ctl.info";
+pub const METHOD_CTL_ISSUE_TOKEN: &str = "clanker/ctl.issue_token";
+pub const METHOD_CTL_REVOKE_TOKEN: &str = "clanker/ctl.revoke_token";
+pub const METHOD_CTL_FORWARD: &str = "clanker/ctl.forward";
+pub const METHOD_ROUTINE_START: &str = "clanker/routine.start";
+pub const METHOD_ROUTINE_LIST: &str = "clanker/routine.list";
+pub const METHOD_ROUTINE_GET: &str = "clanker/routine.get";
+pub const METHOD_ROUTINE_EVENT: &str = "clanker/routine.event";
+pub const METHOD_ROUTINE_UPDATE: &str = "clanker/routine.update";
 
 pub const SERVICE_PREFIX: &str = "clanker/";
 
@@ -58,6 +67,10 @@ pub struct ServiceCapabilities {
     pub projects: u32,
     #[serde(default)]
     pub queue: u32,
+    #[serde(default)]
+    pub ctl: u32,
+    #[serde(default)]
+    pub routine_orchestrator: u32,
 }
 
 impl ServiceCapabilities {
@@ -73,6 +86,8 @@ impl ServiceCapabilities {
             routine: 1,
             projects: 1,
             queue: 1,
+            ctl: 1,
+            routine_orchestrator: 1,
         }
     }
 }
@@ -548,6 +563,127 @@ pub struct QueueStateResult {
     pub active_queue_id: Option<String>,
 }
 
+// ---- Daemon-hosted `clanker-ctl` & Routine Orchestrator RPC payloads (Phase 3) ----
+
+/// Result payload of `clanker/ctl.info`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CtlInfoResult {
+    pub socket_path: String,
+    #[serde(default)]
+    pub active_tokens: usize,
+}
+
+/// Request payload of `clanker/ctl.issue_token`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CtlIssueTokenParams {
+    pub chat_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_root: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_dir: Option<String>,
+    #[serde(default)]
+    pub is_worker: bool,
+}
+
+/// Result payload of `clanker/ctl.issue_token`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CtlIssueTokenResult {
+    pub token: String,
+    pub socket_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mailbox_dir: Option<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+}
+
+/// Request payload of `clanker/ctl.revoke_token`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CtlRevokeTokenParams {
+    pub token: String,
+}
+
+/// Result payload of `clanker/ctl.revoke_token`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CtlRevokeTokenResult {
+    pub revoked: bool,
+}
+
+/// Request payload of `clanker/routine.start`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineStartParams {
+    pub session_dir: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_id: Option<String>,
+    pub routine: Value,
+    pub parent_chat_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_root: Option<String>,
+    #[serde(default)]
+    pub gate_trust_approved: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_agent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub permission_mode: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub env: BTreeMap<String, String>,
+}
+
+/// Request payload of `clanker/routine.list`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineListParams {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_chat_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
+    #[serde(default)]
+    pub active_only: bool,
+}
+
+/// Request payload of `clanker/routine.get`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineGetParams {
+    pub run_id: String,
+}
+
+/// Request payload of `clanker/routine.event`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineEventParams {
+    pub run_id: String,
+    pub event: Value,
+}
+
+/// Result payload of `clanker/routine.start`, `clanker/routine.get`, and `clanker/routine.event`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineRunResult {
+    pub run: Option<Value>,
+}
+
+/// Result payload of `clanker/routine.list`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RoutineListResult {
+    #[serde(default)]
+    pub runs: Vec<Value>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -564,12 +700,23 @@ mod tests {
         assert!(is_service_rpc_method(METHOD_QUEUE_SYNC));
         assert!(is_service_rpc_method(METHOD_QUEUE_GET));
         assert!(is_service_rpc_method(METHOD_QUEUE_CLEAR));
+        assert!(is_service_rpc_method(METHOD_CTL_INFO));
+        assert!(is_service_rpc_method(METHOD_CTL_ISSUE_TOKEN));
+        assert!(is_service_rpc_method(METHOD_CTL_REVOKE_TOKEN));
+        assert!(is_service_rpc_method(METHOD_CTL_FORWARD));
+        assert!(is_service_rpc_method(METHOD_ROUTINE_START));
+        assert!(is_service_rpc_method(METHOD_ROUTINE_LIST));
+        assert!(is_service_rpc_method(METHOD_ROUTINE_GET));
+        assert!(is_service_rpc_method(METHOD_ROUTINE_EVENT));
+        assert!(is_service_rpc_method(METHOD_ROUTINE_UPDATE));
         assert!(!is_service_rpc_method("clankerd/list_sessions"));
 
         let caps = ServiceCapabilities::current();
         assert_eq!(caps.routine, 1);
         assert_eq!(caps.projects, 1);
         assert_eq!(caps.queue, 1);
+        assert_eq!(caps.ctl, 1);
+        assert_eq!(caps.routine_orchestrator, 1);
         let json = serde_json::to_string(&caps).unwrap();
         let back: ServiceCapabilities = serde_json::from_str(&json).unwrap();
         assert_eq!(back, caps);

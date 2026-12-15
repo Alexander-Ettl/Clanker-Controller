@@ -63,10 +63,7 @@ impl Token {
 
     /// Generates a 256-bit token from the OS CSPRNG, hex encoded.
     pub fn generate() -> io::Result<Self> {
-        let mut bytes = [0u8; GENERATED_TOKEN_BYTES];
-        os_random(&mut bytes)?;
-        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
-        Ok(Self(hex))
+        Ok(Self(random_hex(GENERATED_TOKEN_BYTES)?))
     }
 
     /// Constant-time comparison via `subtle::ConstantTimeEq`.
@@ -171,6 +168,13 @@ pub fn authenticate(line: &str, token: &Token) -> AuthOutcome {
         return reject(&id, "invalid bearer token");
     }
     AuthOutcome::Accepted { id }
+}
+
+/// Generates `num_bytes` of OS CSPRNG bytes formatted as lowercase hex.
+pub(crate) fn random_hex(num_bytes: usize) -> io::Result<String> {
+    let mut bytes = vec![0u8; num_bytes];
+    os_random(&mut bytes)?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
 #[cfg(unix)]

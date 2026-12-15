@@ -17,20 +17,23 @@ use std::time::{Duration, Instant, SystemTime};
 use clanker_protocol::{
     ActivePidsResult, ChatDeleteParams, ChatDeleteResult, ChatLoadParams, ChatLoadResult,
     ChatSaveParams, ChatSaveResult, ChatsListParams, ChatsListResult, Command, CostBatchParams,
-    CostBatchResult, Envelope, FramingError, GatewayStartParams, GatewayStatusResult, Handshake,
-    NdjsonReader, NdjsonWriter, ProjectsListParams, ProjectsListResult, ProjectsSaveParams,
-    ProjectsSaveResult, QueueClearParams, QueueGetParams, QueueStateResult, QueueSyncParams,
-    RoutineReduceParams, RoutineReduceResult, RpcError, SchedulerEvaluateParams,
-    SchedulerEvaluateResult, SchedulerListParams, SchedulerListResult, SchedulerRemoveParams,
-    SchedulerRemoveResult, SchedulerUpsertParams, SchedulerUpsertResult, SearchMessagesParams,
-    SearchMessagesResult, ServiceCapabilities, ServicePingResult, ShutdownResult,
-    UsageSummarizeParams, MAX_FRAME_BYTES, METHOD_CHATS_DELETE, METHOD_CHATS_LIST,
-    METHOD_CHATS_LOAD, METHOD_CHATS_SAVE, METHOD_COST_BATCH, METHOD_GATEWAY_START,
-    METHOD_GATEWAY_STATUS, METHOD_GATEWAY_STOP, METHOD_PROJECTS_LIST, METHOD_PROJECTS_SAVE,
-    METHOD_QUEUE_CLEAR, METHOD_QUEUE_GET, METHOD_QUEUE_SYNC, METHOD_ROUTINE_REDUCE,
-    METHOD_SCHEDULER_EVALUATE, METHOD_SCHEDULER_LIST, METHOD_SCHEDULER_REMOVE,
-    METHOD_SCHEDULER_UPSERT, METHOD_SEARCH_MESSAGES, METHOD_SERVICE_PING, METHOD_USAGE_SUMMARIZE,
-    PROTOCOL_VERSION,
+    CostBatchResult, CtlInfoResult, CtlIssueTokenParams, CtlIssueTokenResult, CtlRevokeTokenParams,
+    CtlRevokeTokenResult, Envelope, FramingError, GatewayStartParams, GatewayStatusResult,
+    Handshake, NdjsonReader, NdjsonWriter, ProjectsListParams, ProjectsListResult,
+    ProjectsSaveParams, ProjectsSaveResult, QueueClearParams, QueueGetParams, QueueStateResult,
+    QueueSyncParams, RoutineEventParams, RoutineGetParams, RoutineListParams, RoutineListResult,
+    RoutineReduceParams, RoutineReduceResult, RoutineRunResult, RoutineStartParams, RpcError,
+    SchedulerEvaluateParams, SchedulerEvaluateResult, SchedulerListParams, SchedulerListResult,
+    SchedulerRemoveParams, SchedulerRemoveResult, SchedulerUpsertParams, SchedulerUpsertResult,
+    SearchMessagesParams, SearchMessagesResult, ServiceCapabilities, ServicePingResult,
+    ShutdownResult, UsageSummarizeParams, MAX_FRAME_BYTES, METHOD_CHATS_DELETE, METHOD_CHATS_LIST,
+    METHOD_CHATS_LOAD, METHOD_CHATS_SAVE, METHOD_COST_BATCH, METHOD_CTL_INFO,
+    METHOD_CTL_ISSUE_TOKEN, METHOD_CTL_REVOKE_TOKEN, METHOD_GATEWAY_START, METHOD_GATEWAY_STATUS,
+    METHOD_GATEWAY_STOP, METHOD_PROJECTS_LIST, METHOD_PROJECTS_SAVE, METHOD_QUEUE_CLEAR,
+    METHOD_QUEUE_GET, METHOD_QUEUE_SYNC, METHOD_ROUTINE_EVENT, METHOD_ROUTINE_GET,
+    METHOD_ROUTINE_LIST, METHOD_ROUTINE_REDUCE, METHOD_ROUTINE_START, METHOD_SCHEDULER_EVALUATE,
+    METHOD_SCHEDULER_LIST, METHOD_SCHEDULER_REMOVE, METHOD_SCHEDULER_UPSERT,
+    METHOD_SEARCH_MESSAGES, METHOD_SERVICE_PING, METHOD_USAGE_SUMMARIZE, PROTOCOL_VERSION,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -799,6 +802,85 @@ impl ClankerdClient {
         let (val, _) = self.request_rpc(METHOD_QUEUE_CLEAR, raw)?;
         serde_json::from_value(val)
             .map_err(|e| ClientError::Protocol(format!("invalid queue_clear result: {e}")))
+    }
+
+    /// Queries the daemon-hosted `clanker-ctl` socket path and token count (`clanker/ctl.info`).
+    pub fn ctl_info(&mut self) -> Result<CtlInfoResult, ClientError> {
+        let (val, _) = self.request_rpc(METHOD_CTL_INFO, json!({}))?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid ctl_info result: {e}")))
+    }
+
+    /// Issues a scoped per-turn `clanker-ctl` token (`clanker/ctl.issue_token`).
+    pub fn ctl_issue_token(
+        &mut self,
+        params: &CtlIssueTokenParams,
+    ) -> Result<CtlIssueTokenResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode ctl_issue_token params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_CTL_ISSUE_TOKEN, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid ctl_issue_token result: {e}")))
+    }
+
+    /// Revokes a previously issued `clanker-ctl` token (`clanker/ctl.revoke_token`).
+    pub fn ctl_revoke_token(
+        &mut self,
+        params: &CtlRevokeTokenParams,
+    ) -> Result<CtlRevokeTokenResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode ctl_revoke_token params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_CTL_REVOKE_TOKEN, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid ctl_revoke_token result: {e}")))
+    }
+
+    /// Starts a daemon-orchestrated Routine v1 run (`clanker/routine.start`).
+    pub fn routine_start(
+        &mut self,
+        params: &RoutineStartParams,
+    ) -> Result<RoutineRunResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode routine_start params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_ROUTINE_START, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid routine_start result: {e}")))
+    }
+
+    /// Lists daemon-orchestrated and persisted routine runs (`clanker/routine.list`).
+    pub fn routine_list(
+        &mut self,
+        params: &RoutineListParams,
+    ) -> Result<RoutineListResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode routine_list params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_ROUTINE_LIST, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid routine_list result: {e}")))
+    }
+
+    /// Fetches a single routine run by `run_id` (`clanker/routine.get`).
+    pub fn routine_get(
+        &mut self,
+        params: &RoutineGetParams,
+    ) -> Result<RoutineRunResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode routine_get params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_ROUTINE_GET, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid routine_get result: {e}")))
+    }
+
+    /// Dispatches a control/lifecycle event into a daemon-orchestrated routine (`clanker/routine.event`).
+    pub fn routine_event(
+        &mut self,
+        params: &RoutineEventParams,
+    ) -> Result<RoutineRunResult, ClientError> {
+        let raw = serde_json::to_value(params)
+            .map_err(|e| ClientError::Protocol(format!("encode routine_event params: {e}")))?;
+        let (val, _) = self.request_rpc(METHOD_ROUTINE_EVENT, raw)?;
+        serde_json::from_value(val)
+            .map_err(|e| ClientError::Protocol(format!("invalid routine_event result: {e}")))
     }
 
     /// Requests a clean daemon shutdown (reaping all managed CLI process trees).
