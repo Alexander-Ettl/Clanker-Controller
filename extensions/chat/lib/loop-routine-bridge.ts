@@ -15,7 +15,7 @@ interface RoutineParserDefaults {
   worktreeMode: string;
 }
 
-const { DEFAULTS: ROUTINE_DEFAULTS, sha256, slugId } = require('./routine-parser.js') as {
+const { DEFAULTS: ROUTINE_DEFAULTS, sha256, slugId } = require('./routine-parser.ts') as {
   DEFAULTS: RoutineParserDefaults;
   sha256: (text: string) => string;
   slugId: (raw: unknown, fallback?: string) => string;

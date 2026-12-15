@@ -10,13 +10,13 @@ Secret Drop lets you hand a password, API key, or token to an agent-invoked comm
 ## Adding a secret
 
 1. Click **+ → Secret Drop…** in the composer, or open **Settings → Safety & Privacy → Secret Drop → Add secret…**.
-2. Clanker opens an isolated VS Code WebviewPanel (`clankerSecretDrop`) with a strict Content Security Policy that discards itself on close or tab switch. The secret value never passes through the chat webview. [Isolated panel](../../../extensions/chat/lib/secret-drop-panel.js#L1-L98)
+2. Clanker opens an isolated VS Code WebviewPanel (`clankerSecretDrop`) with a strict Content Security Policy that discards itself on close or tab switch. The secret value never passes through the chat webview. [Isolated panel](../../../extensions/chat/lib/secret-drop-panel.ts#L1-L98)
 3. Enter a secret name matching `/^[A-Z][A-Z0-9_]{1,63}$/` (auto-uppercased as you type), an optional short purpose note, and the masked secret value. Reserved system environment variables (`PATH`, `HOME`, `LD_PRELOAD`, `LD_LIBRARY_PATH`, `DYLD_*`, `NODE_OPTIONS`, `PYTHONPATH`, `IFS`, `SHELL`, `USER`, `COMSPEC`, `PATHEXT`) are rejected. [Name validation](../../../extensions/chat/lib/secret-drop.ts#L109-L133)
 4. Click **Save secret**. The value is written to VS Code `SecretStorage`, non-secret metadata (`name`, `description`, `createdAt`, `useCount`) is written atomically (`0o600` on POSIX) to `<sessionDir>/secret-drop-meta.json`, and the panel wipes its fields and closes. When opened from the composer, you can optionally insert only the safe reference ``Secret `NAME` stored in Secret Drop (use `clanker-secret run NAME -- <command>`)``. [Vault storage](../../../extensions/chat/lib/secret-drop.ts#L406-L443)
 
 ## Running a command with a secret
 
-Clanker publishes the standalone `~/.clanker/clanker-secret` shim (plus `.js` and `.cmd` on Windows) alongside `clanker-ctl` on activation. [CLI bridge](../../../extensions/chat/lib/clanker-secret.js#L1-L149)
+Clanker publishes the standalone `~/.clanker/clanker-secret` shim (plus `.js` and `.cmd` on Windows) alongside `clanker-ctl` on activation. [CLI bridge](../../../extensions/chat/lib/clanker-secret.ts#L1-L149)
 
 - `clanker-secret list` — prints available secret names (and optional notes) over the authenticated local IPC socket. Secret values are never returned. Claude Code can also list names via `clanker_inspect` (`target: "secrets"`).
 - `clanker-secret run <NAME> [--cwd <dir>] [--timeout <sec>] -- <command...>` — connects to the running Clanker extension host, shows a modal **Allow once** approval dialog displaying the secret name, exact command, and working directory, and—only if you approve—spawns the command directly (`shell: false`) with `env[NAME]` injected solely into that child process.
@@ -30,4 +30,4 @@ Clanker publishes the standalone `~/.clanker/clanker-secret` shim (plus `.js` an
 
 ## Verification
 
-Unit, CLI IPC, and Playwright dark/light UI coverage live in [secret-drop.test.js](../../../extensions/chat/test/secret-drop.test.js#L1-L260) and [secret01-ui.mjs](../../../extensions/chat/test/secret01-ui.mjs#L1-L132).
+Unit, CLI IPC, and Playwright dark/light UI coverage live in [secret-drop.test.js](../../../extensions/chat/test/secret-drop.test.ts#L1-L260) and [secret01-ui.mjs](../../../extensions/chat/test/secret01-ui.mts#L1-L132).

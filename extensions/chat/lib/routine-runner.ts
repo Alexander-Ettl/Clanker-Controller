@@ -407,13 +407,13 @@ type MergeTreePrecheck =
   | { supported: false }
   | { supported: true; ok: boolean; out: string; err: string };
 
-const chatWorktree = require('./chat-worktree.js') as ChatWorktreeModule;
+const chatWorktree = require('./chat-worktree.ts') as ChatWorktreeModule;
 const gitTree = require('./git-tree.ts') as GitTreeModule;
 const {
   verifyPathScope,
   expandEnvTemplates,
   slugId,
-} = require('./routine-parser.js') as RoutineParserModule;
+} = require('./routine-parser.ts') as RoutineParserModule;
 const {
   TERMINAL_RUN_STATUSES,
   createRunState,

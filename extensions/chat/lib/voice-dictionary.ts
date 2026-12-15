@@ -18,12 +18,12 @@
 const fs = require('node:fs') as typeof import('node:fs');
 const os = require('node:os') as typeof import('node:os');
 const path = require('node:path') as typeof import('node:path');
-const { looksLikeTerm, titleRuns, projectBrandWords } = require('./voice-scan') as {
+const { looksLikeTerm, titleRuns, projectBrandWords } = require('./voice-scan.ts') as {
   looksLikeTerm: (token: string) => boolean;
   titleRuns: (text: string) => string[];
   projectBrandWords: (name: string) => string[];
 };
-const { stripLinks } = require('./voice-learn') as {
+const { stripLinks } = require('./voice-learn.ts') as {
   stripLinks: (text: string) => string;
 };
 

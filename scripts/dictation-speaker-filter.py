@@ -1,4 +1,4 @@
-"""Offline speaker-filter experiment for compare-dictation.mjs (16 kHz PCM WAV)."""
+"""Offline speaker-filter experiment for compare-dictation.mts (16 kHz PCM WAV)."""
 import argparse
 import json
 from pathlib import Path

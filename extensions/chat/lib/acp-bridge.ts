@@ -60,17 +60,17 @@ interface AcpHostCapabilitiesConstructor {
   canHandleMethod(method: string, clientCapabilities: AcpClientCapabilities): boolean;
 }
 
-const { unixBinDirs } = require('./binary-locator.js') as {
+const { unixBinDirs } = require('./binary-locator.ts') as {
   unixBinDirs: () => string[];
 };
-const { prepareCliEnv } = require('./cli-env.js') as {
+const { prepareCliEnv } = require('./cli-env.ts') as {
   prepareCliEnv: (env: NodeJS.ProcessEnv) => NodeJS.ProcessEnv;
 };
 const { NdjsonByteFramer, MAX_FRAME_BYTES } = require('./clankerd-client.ts') as {
   NdjsonByteFramer: new (maxBytes?: number) => NdjsonByteFramerLike;
   MAX_FRAME_BYTES: number;
 };
-const { extractAcpToolDetails } = require('./acp-tools.js') as {
+const { extractAcpToolDetails } = require('./acp-tools.ts') as {
   extractAcpToolDetails: (update: Record<string, unknown>, cwd?: string) => AcpToolDetails | null;
 };
 const {
@@ -81,7 +81,7 @@ const {
   killChildTree,
   resolveSpawnSpec,
   resolveWorkspacePath,
-} = require('./acp-host-capabilities.js') as {
+} = require('./acp-host-capabilities.ts') as {
   AcpHostCapabilities: AcpHostCapabilitiesConstructor;
   ERR_INTERNAL: number;
   ERR_INVALID_PARAMS: number;

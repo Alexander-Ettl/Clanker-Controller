@@ -42,7 +42,12 @@ function voiceRouterDir({ env = process.env, fromDir = __dirname }: PathLookupOp
   ];
   for (const dir of candidates) {
     if (!dir) continue;
-    if (fs.existsSync(path.join(dir, 'lib', 'quota-reader.mjs')) || fs.existsSync(path.join(dir, 'lib', 'native-capture.cjs'))) {
+    if (
+      fs.existsSync(path.join(dir, 'lib', 'quota-reader.mts'))
+      || fs.existsSync(path.join(dir, 'lib', 'native-capture.cts'))
+      || fs.existsSync(path.join(dir, 'lib', 'quota-reader.mjs'))
+      || fs.existsSync(path.join(dir, 'lib', 'native-capture.cjs'))
+    ) {
       return dir;
     }
   }

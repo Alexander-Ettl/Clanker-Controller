@@ -9,7 +9,7 @@ Pick one with **Preferences: Color Theme** (`Ctrl+K Ctrl+T`).
 
 ## How the colours were chosen
 
-Surfaces, rules, the accent and the selection colour are the values from the site's stylesheet. Syntax text has to reach a 4.5:1 contrast ratio on the editor background. The site's orange, violet and blue do not do that on paper, so Clanker Paper darkens them until they do. Clanker Ink needs no change. The build script (`clanker-theme/build.mjs` in the repository) fails if any syntax colour drops below 4.5:1.
+Surfaces, rules, the accent and the selection colour are the values from the site's stylesheet. Syntax text has to reach a 4.5:1 contrast ratio on the editor background. The site's orange, violet and blue do not do that on paper, so Clanker Paper darkens them until they do. Clanker Ink needs no change. The build script (`extensions/theme/build.mts` in the repository) fails if any syntax colour drops below 4.5:1.
 
 | Role | Paper | Ink |
 |---|---|---|

@@ -12,7 +12,7 @@ Choose **Dictation with reduced effects** to see how dictation signals microphon
 
 ## Build a radio
 
-Follow the ten-turn radio chat from an industrial design sketch to a board layout, enclosure, firmware and wake-up chime. Select **Explore design stages** to change the finish, inspect the PCB, orbit the enclosure, review firmware or trim the chime. Scroll the chat to the PCB drawing or enclosure file to load its CAD preview. The browser fixture checks DXF, OBJ, STL and STEP previews, the OBJ part list and the **+** and model menus. [Radio walkthrough checks](../../../extensions/chat/test/atlas-stories.mjs#L49-L124)
+Follow the ten-turn radio chat from an industrial design sketch to a board layout, enclosure, firmware and wake-up chime. Select **Explore design stages** to change the finish, inspect the PCB, orbit the enclosure, review firmware or trim the chime. Scroll the chat to the PCB drawing or enclosure file to load its CAD preview. The browser fixture checks DXF, OBJ, STL and STEP previews, the OBJ part list and the **+** and model menus. [Radio walkthrough checks](../../../extensions/chat/test/atlas-stories.mts#L49-L124)
 
 ## Consultant brief
 

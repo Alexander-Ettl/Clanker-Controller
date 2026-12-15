@@ -31,7 +31,7 @@ interface AcpHostCapabilitiesStatic {
   isCapabilityMethod(method: unknown): boolean;
 }
 
-const { resolveShim } = require('./binary-locator.js') as {
+const { resolveShim } = require('./binary-locator.ts') as {
   resolveShim: (binPath: string) => ShimResolution | null;
 };
 const { coreTargetDirs } = require('./paths.ts') as {
@@ -42,7 +42,7 @@ const {
   ERR_METHOD_NOT_FOUND,
   formatCapabilityRpcError,
   rpcError,
-} = require('./acp-host-capabilities.js') as {
+} = require('./acp-host-capabilities.ts') as {
   AcpHostCapabilities: AcpHostCapabilitiesStatic;
   ERR_METHOD_NOT_FOUND: number;
   formatCapabilityRpcError: (err: unknown) => RpcErrorPayload;

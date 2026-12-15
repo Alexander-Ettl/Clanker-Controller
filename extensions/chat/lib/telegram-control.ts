@@ -4,7 +4,7 @@ const { makeDockKeyboard, escapeHtml } = require('./telegram-bridge.ts') as {
   makeDockKeyboard: (options?: { chatTitle?: string | null; isNewChat?: boolean; model?: string }) => unknown;
   escapeHtml: (text: unknown) => string;
 };
-const providers = require('./providers') as {
+const providers = require('./providers/index.ts') as {
   ids: () => string[];
 };
 

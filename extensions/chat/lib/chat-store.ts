@@ -1,7 +1,22 @@
 'use strict';
 
 import type { Chat, ChatMessage, ChatSummary } from '../types/chat';
-import type { ChatRecovery } from './chat-recovery';
+
+interface ChatRecovery {
+  list(): string[];
+  deleted(file: string): boolean;
+  read<T>(file: string, validate: (bytes: Buffer) => T): T;
+  readAsync<T>(file: string, validate: (bytes: Buffer) => T): Promise<T>;
+  restore<T>(file: string, validate: (bytes: Buffer) => T): T | null;
+  delete(file: string): void;
+  undelete(file: string): void;
+  signed(value: string | Buffer | Array<string | Buffer>): Buffer;
+  signParts(value: string | Buffer | Array<string | Buffer>): Buffer[];
+  signCheckpoint(value: string | Buffer | Array<string | Buffer>): Promise<Buffer[]>;
+  enqueue(file: string, validate: (bytes: Buffer) => any, options?: { seed?: boolean; checkpoint?: boolean; chat?: any }): void;
+  restoreAssets(chat: any): void;
+  flush(): Promise<void>;
+}
 
 const crypto = require('node:crypto') as typeof import('node:crypto');
 const fs = require('node:fs') as typeof import('node:fs');
@@ -44,17 +59,17 @@ const { ChatSearchIndex, extractSearchableMessages, matchMessages } = require('.
   extractSearchableMessages: (messages: Array<{ role?: string; compact?: boolean; agent?: string | null; text?: unknown }> | null | undefined) => SearchableMessage[];
   matchMessages: (messages: Array<{ role?: string; compact?: boolean; agent?: string | null; text?: unknown }>, query: string) => SearchHit | null;
 };
-const providers = require('./providers') as { has: (agent: string) => boolean };
+const providers = require('./providers/index.ts') as { has: (agent: string) => boolean };
 const { ToolOutputStore } = require('./tool-output-store.ts') as {
   ToolOutputStore: new (chatDir: string) => ToolOutputStoreLike;
 };
-const { renderTranscript } = require('./chat-transcript') as {
+const { renderTranscript } = require('./chat-transcript.ts') as {
   renderTranscript: (chat: Chat) => { text: string; locate: unknown; turnOf: unknown };
 };
-const { readStored } = require('./work-context') as {
+const { readStored } = require('./work-context.ts') as {
   readStored: (workContext: unknown) => ChatSummary['workContext'];
 };
-const { normalize } = require('./chat-find') as {
+const { normalize } = require('./chat-find.ts') as {
   normalize: (value: unknown) => string;
 };
 
@@ -545,7 +560,7 @@ class ChatStore {
     } catch (error) {
       this.indexDirty = true;
       try { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); } catch { /* ignore */ }
-      require('./log.js').error('chat store', 'Could not write the chat summary index:', error);
+      require('./log.ts').error('chat store', 'Could not write the chat summary index:', error);
     }
   }
 
@@ -561,7 +576,7 @@ class ChatStore {
     } catch (error) {
       this.indexDirty = true;
       await fs.promises.unlink(temporary).catch(() => {});
-      require('./log.js').error('chat store', 'Could not write the chat summary index:', error);
+      require('./log.ts').error('chat store', 'Could not write the chat summary index:', error);
     }
   }
 
@@ -637,7 +652,7 @@ class ChatStore {
       }
       return { file, locate: model.locate, turnOf: model.turnOf };
     } catch (error) {
-      require('./log.js').error('chat store', 'Could not write chat transcript:', error);
+      require('./log.ts').error('chat store', 'Could not write chat transcript:', error);
       return null;
     }
   }
@@ -672,11 +687,11 @@ class ChatStore {
         try {
           const restored = this.recovery.restore(file, validateChat(file));
           if (restored) {
-            require('./log.js').info('chat recovery', 'Restored chat snapshot', path.basename(file));
+            require('./log.ts').info('chat recovery', 'Restored chat snapshot', path.basename(file));
             return restored;
           }
         } catch (error) {
-          if (codeOf(error) !== 'ENOENT') require('./log.js').error('chat recovery', 'Could not restore chat:', error);
+          if (codeOf(error) !== 'ENOENT') require('./log.ts').error('chat recovery', 'Could not restore chat:', error);
         }
       }
       try { return readChat(file + '.bak', this.recovery); } catch { return null; }
@@ -690,11 +705,11 @@ class ChatStore {
         try {
           const restored = this.recovery.restore(file, validateChat(file));
           if (restored) {
-            require('./log.js').info('chat recovery', 'Restored chat snapshot', path.basename(file));
+            require('./log.ts').info('chat recovery', 'Restored chat snapshot', path.basename(file));
             return { chat: restored, recovered: true };
           }
         } catch (error) {
-          if (codeOf(error) !== 'ENOENT') require('./log.js').error('chat recovery', 'Could not restore chat:', error);
+          if (codeOf(error) !== 'ENOENT') require('./log.ts').error('chat recovery', 'Could not restore chat:', error);
         }
       }
       try { return { chat: await readChatAsync(file + '.bak', this.recovery), recovered: true }; } catch { return null; }
@@ -766,7 +781,7 @@ class ChatStore {
         this.writeCost.set(id, Math.min(2000, Math.round((Date.now() - started) * 1.5)));
       }
     })().catch(error => {
-      require('./log.js').error('chat store', 'Could not checkpoint chat:', error);
+      require('./log.ts').error('chat store', 'Could not checkpoint chat:', error);
       // Keep failed work flushable at shutdown or the next explicit save.
       write.error = error;
     }).finally(() => { if (!write.error && this.writes.get(id) === write) this.writes.delete(id); });
@@ -1355,7 +1370,7 @@ class ChatStore {
           fs.renameSync(temp, metaFile);
         } finally { if (fs.existsSync(temp)) fs.unlinkSync(temp); }
       } catch (error) {
-        require('./log.js').error('chat trash', 'Could not archive deleted chat:', error);
+        require('./log.ts').error('chat trash', 'Could not archive deleted chat:', error);
       }
     }
     if (exists) this.recovery?.delete(file);
@@ -1454,7 +1469,7 @@ class ChatStore {
       this.recovery?.restoreAssets(chat);
       return this.outputs.decode(chat);
     } catch (error) {
-      require('./log.js').error('chat trash', 'Could not restore deleted chat:', error);
+      require('./log.ts').error('chat trash', 'Could not restore deleted chat:', error);
       return null;
     }
   }

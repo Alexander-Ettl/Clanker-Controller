@@ -23,8 +23,8 @@ interface PathsModule {
   extensionRoot: () => string;
 }
 
-const { isLoopbackHttpUrl, redactPreviewUrl, renderLivePreviewHtml } = require('./live-preview.js') as LivePreviewModule;
-const { fetchGithubImageDataUrl } = require('./github-refs.js') as GithubRefsModule;
+const { isLoopbackHttpUrl, redactPreviewUrl, renderLivePreviewHtml } = require('./live-preview.ts') as LivePreviewModule;
+const { fetchGithubImageDataUrl } = require('./github-refs.ts') as GithubRefsModule;
 const { extensionRoot } = require('./paths.ts') as PathsModule;
 
 interface GithubViewAssets {

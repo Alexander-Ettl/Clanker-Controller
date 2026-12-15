@@ -4,7 +4,7 @@ name: CLI drift
 # (extensions/chat/test/fixtures/provider-flags.json). It only runs `--version` and `--help`. CI cannot sign in and sends no prompts,
 # so a green run says nothing about whether a turn still works; it only catches a renamed or removed flag.
 # Antigravity (agy) and GitHub Copilot are not installed here: agy has no npm package, so check those on a dev machine with
-# `node scripts/verify-cli-flags.mjs agy`.
+# `node scripts/verify-cli-flags.mts agy`.
 
 on:
   schedule:
@@ -29,7 +29,7 @@ jobs:
         id: flags
         run: |
           set +e
-          node scripts/verify-cli-flags.mjs claude codex | tee drift.txt
+          node scripts/verify-cli-flags.mts claude codex | tee drift.txt
           echo "status=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
       - name: Open an issue on drift
         if: steps.flags.outputs.status != '0'
@@ -38,7 +38,7 @@ jobs:
         run: |
           title="A CLI changed a flag Clanker passes"
           existing=$(gh issue list --state open --search "in:title \"$title\"" --json number --jq '.[0].number')
-          body=$(printf 'The weekly CLI drift check failed.\n\n```\n%s\n```\n\nRun `node scripts/verify-cli-flags.mjs` locally, fix the command line in `extensions/chat/lib/stream-engine.js` and update `extensions/chat/test/fixtures/provider-flags.json`. Workflow run: %s/%s/actions/runs/%s' "$(cat drift.txt)" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
+          body=$(printf 'The weekly CLI drift check failed.\n\n```\n%s\n```\n\nRun `node scripts/verify-cli-flags.mts` locally, fix the command line in `extensions/chat/lib/stream-engine.ts` and update `extensions/chat/test/fixtures/provider-flags.json`. Workflow run: %s/%s/actions/runs/%s' "$(cat drift.txt)" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID")
           if [ -n "$existing" ]; then gh issue comment "$existing" --body "$body"; else gh issue create --title "$title" --body "$body"; fi
       - name: Fail the run on drift
         if: steps.flags.outputs.status != '0'

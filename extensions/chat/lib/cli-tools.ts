@@ -8,23 +8,23 @@
 
 const { execFile } = require('node:child_process') as typeof import('node:child_process');
 const https = require('node:https') as typeof import('node:https');
-const { locate, resolveShim, headlessEnv } = require('./binary-locator.js') as {
+const { locate, resolveShim, headlessEnv } = require('./binary-locator.ts') as {
   locate: (agent: string) => { path: string | null };
   resolveShim: (file: string) => { command: string; args: string[] } | null;
   headlessEnv: (file: string) => Record<string, string>;
 };
-const { cliTelemetry } = require('./cli-telemetry.js') as {
+const { cliTelemetry } = require('./cli-telemetry.ts') as {
   cliTelemetry: (agent?: string) => { args: string[]; env: Record<string, string> };
 };
-const { accountEnv } = require('./gemini-accounts.js') as {
+const { accountEnv } = require('./gemini-accounts.ts') as {
   accountEnv: (agent?: string) => Record<string, string>;
 };
-const desktopApps = require('./desktop-apps.js') as DesktopAppsModule;
-const { MODEL_CATALOG, normalizeModels, setModelCatalog, setFavoriteModels, setEnabledAgents } = require('./model-catalog.js') as ModelCatalogModule;
+const desktopApps = require('./desktop-apps.ts') as DesktopAppsModule;
+const { MODEL_CATALOG, normalizeModels, setModelCatalog, setFavoriteModels, setEnabledAgents } = require('./model-catalog.ts') as ModelCatalogModule;
 const { withPrompt, cleanPrompt, promptFor } = require('../webview-src/scripts/model-prompts.ts') as ModelPromptsModule;
 
-const providers = require('./providers') as ProvidersRegistry; // what to run per provider: lib/providers/<id>.js
-const { parseVersion } = require('./providers/shared.js') as { parseVersion: (text: string) => string | null };
+const providers = require('./providers/index.ts') as ProvidersRegistry; // what to run per provider: lib/providers/<id>.js
+const { parseVersion } = require('./providers/shared.ts') as { parseVersion: (text: string) => string | null };
 
 interface ModelEntry {
   id: string;
@@ -467,7 +467,7 @@ async function fetchModels(enabled: string[] = providers.ids()): Promise<Record<
       });
       return [provider.id, found ? normalizeModels(found) : null];
     } catch (error: unknown) {
-      (require('./log.js') as { error: (...args: unknown[]) => void }).error('model discovery', `${provider.name || provider.id}:`, error);
+      (require('./log.ts') as { error: (...args: unknown[]) => void }).error('model discovery', `${provider.name || provider.id}:`, error);
       return [provider.id, { error: errorMessageOf(error) }];
     }
   }));

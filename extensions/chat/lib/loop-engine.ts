@@ -407,12 +407,12 @@ interface LoopDeps {
   now?: () => number;
 }
 
-const { git, run, nodeCommand } = require('./loop-exec') as {
+const { git, run, nodeCommand } = require('./loop-exec.ts') as {
   git: (cwd: string, args: string[], options?: GitOptions) => string;
   run: ExecFn;
   nodeCommand: () => { command: string; env?: NodeJS.ProcessEnv };
 };
-const { detectProfile } = require('./loop-profile') as {
+const { detectProfile } = require('./loop-profile.ts') as {
   detectProfile: (checkout: string) => LoopProfile;
 };
 const { prepareWorkspace, addWorktree, removeWorktree, dirty, revert, head, baselineOf } = require('./loop-workspace') as {
@@ -424,14 +424,14 @@ const { prepareWorkspace, addWorktree, removeWorktree, dirty, revert, head, base
   head: (cwd: string) => string;
   baselineOf: (cwd: string) => string;
 };
-const { readContents, recentChanges, buildAspectPacket, excerptAround, digest } = require('./loop-source') as {
+const { readContents, recentChanges, buildAspectPacket, excerptAround, digest } = require('./loop-source.ts') as {
   readContents: (checkout: string) => Map<string, string>;
   recentChanges: (root: string) => { files: string[]; diff: string };
   buildAspectPacket: (contents: Map<string, string>, aspect: ScoutAspect, options: { budget: number; cycle: number; recent: string[] }) => AspectPacket;
   excerptAround: (contents: Map<string, string>, evidence: EvidenceItem[]) => string;
   digest: (text: string) => string;
 };
-const { ASPECTS, COMPLIANCE_ASPECT, FIND_SCHEMA, CONFIRM_SCHEMA, JUDGE_SCHEMA, VISION_SCHEMA, scoutTask, schemaNote, CONFIRM_TASK, JUDGE_TASK, VISION_TASK } = require('./loop-aspects') as {
+const { ASPECTS, COMPLIANCE_ASPECT, FIND_SCHEMA, CONFIRM_SCHEMA, JUDGE_SCHEMA, VISION_SCHEMA, scoutTask, schemaNote, CONFIRM_TASK, JUDGE_TASK, VISION_TASK } = require('./loop-aspects.ts') as {
   ASPECTS: ScoutAspect[];
   COMPLIANCE_ASPECT: ScoutAspect;
   FIND_SCHEMA: unknown;
@@ -444,17 +444,17 @@ const { ASPECTS, COMPLIANCE_ASPECT, FIND_SCHEMA, CONFIRM_SCHEMA, JUDGE_SCHEMA, V
   JUDGE_TASK: string;
   VISION_TASK: string;
 };
-const { redactPersonalData, redactText, scanCompliance } = require('./loop-compliance') as {
+const { redactPersonalData, redactText, scanCompliance } = require('./loop-compliance.ts') as {
   redactPersonalData: (contents: Map<string, string>) => { contents: Map<string, string>; [key: string]: unknown };
   redactText: (text: string) => string;
   scanCompliance: (contents: Map<string, string>, redacted: unknown) => LoopFinding[];
 };
-const agents = require('./loop-agents') as {
+const agents = require('./loop-agents.ts') as {
   analyze: <T = Record<string, unknown>>(params: Record<string, unknown>) => Promise<AnalyzeResult<T>>;
   edit: (params: Record<string, unknown>) => Promise<EditResult>;
   createPool: (options: { limit: number; slots: unknown; signal: AbortSignal; onRetry?: (error: Error, attempt: number) => void }) => AgentPool;
 };
-const visual = require('./loop-visual') as {
+const visual = require('./loop-visual.ts') as {
   capture: (params: Record<string, unknown>) => Promise<VisualCaptureMeta>;
 };
 

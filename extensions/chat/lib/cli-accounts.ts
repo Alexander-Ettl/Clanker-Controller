@@ -1,7 +1,7 @@
 'use strict';
 
 // Clanker stores provider choices, never credentials. The CLIs own account creation and browser sign-in.
-const { locate, refresh, resolveShim, unixBinDirs } = require('./binary-locator') as {
+const { locate, refresh, resolveShim, unixBinDirs } = require('./binary-locator.ts') as {
   locate: (agent: string) => { path: string | null };
   refresh: () => void;
   resolveShim: (file: string) => { command: string; args: string[] } | null;
@@ -11,13 +11,13 @@ const fs = require('node:fs') as typeof import('node:fs');
 const os = require('node:os') as typeof import('node:os');
 const path = require('node:path') as typeof import('node:path');
 const { runCli } = require('./cli-tools.ts') as { runCli: RunCliFn };
-const { callLanguageServer } = require('./antigravity-quota') as {
+const { callLanguageServer } = require('./antigravity-quota.ts') as {
   callLanguageServer: (...args: unknown[]) => Promise<unknown>;
 };
-const providers = require('./providers') as ProvidersRegistry; // name, sign-in, install line and auth check per provider: lib/providers/<id>.js
-const { launchFailure } = require('./providers/shared.js') as { launchFailure: (text: string) => string };
-const { accountEnv } = require('./gemini-accounts.js') as { accountEnv: (agent: string) => Record<string, string> };
-const { pasteLogin } = require('./paste-login.js') as { pasteLogin: PasteLoginFn };
+const providers = require('./providers/index.ts') as ProvidersRegistry; // name, sign-in, install line and auth check per provider: lib/providers/<id>.js
+const { launchFailure } = require('./providers/shared.ts') as { launchFailure: (text: string) => string };
+const { accountEnv } = require('./gemini-accounts.ts') as { accountEnv: (agent: string) => Record<string, string> };
+const { pasteLogin } = require('./paste-login.ts') as { pasteLogin: PasteLoginFn };
 
 interface CliRunResult {
   ok: boolean;

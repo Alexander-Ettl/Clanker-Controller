@@ -1,2 +1,2 @@
 #!/usr/bin/env bash
-exec node "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/router.cjs" "$@"
+exec node "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/scripts/router.cts" "$@"

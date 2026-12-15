@@ -84,11 +84,11 @@ jobs:
           }
 
           JS=$(match '^(extensions/|packages/|scripts/|package(-lock)?\.json$|tsconfig\.json$|\.github/workflows/ci\.yml$)')
-          RUST=$(match '^(core/|extensions/chat/lib/routine-reducer\.js$|extensions/chat/test/routine-differential\.test\.js$|\.github/workflows/ci\.yml$)')
+          RUST=$(match '^(core/|extensions/chat/lib/routine-reducer\.ts$|extensions/chat/test/routine-differential\.test\.ts$|\.github/workflows/ci\.yml$)')
           DESKTOP=$(match '^(apps/desktop/|core/clanker-protocol/|core/clanker-client/|\.github/workflows/ci\.yml$)')
-          VSIX=$(match '^(core/|extensions/chat/(package\.json|extension\.js|\.vscodeignore|media/.*|test/vscode-smoke\.mjs)$|scripts/(build-rust-core|package-marketplace|bundle-extension|sync-pdfjs)\.mjs$|\.github/workflows/ci\.yml$)')
+          VSIX=$(match '^(core/|extensions/chat/(package\.json|extension\.js|\.vscodeignore|media/.*|test/vscode-smoke\.mjs)$|scripts/(build-rust-core|package-marketplace|bundle-extension|sync-pdfjs)\.mts$|\.github/workflows/ci\.yml$)')
           PREVIEW=$(match '^(extensions/chat/lib/(clanker-preview|cad-programs)\.(js|ts)$|extensions/chat/(media|webview-src/scripts)/cad-.*\.(js|ts)$|extensions/chat/test/clanker-preview.*|\.github/workflows/ci\.yml$)')
-          ATLAS=$(match '^(apps/atlas/|docs/wiki/|scripts/(atlas-wiki|verify-atlas-wiki)\.mjs$|\.github/workflows/ci\.yml$)')
+          ATLAS=$(match '^(apps/atlas/|docs/wiki/|scripts/(atlas-wiki|verify-atlas-wiki)\.mts$|\.github/workflows/ci\.yml$)')
 
           # Windows JS runs on every `main` JS push and on PRs touching OS/process/shell/path/voice/packaging paths.
           # Pure webview CSS/UI or platform-agnostic PR edits stay fast on Linux only.
@@ -232,7 +232,7 @@ jobs:
         working-directory: .
         run: |
           cargo build --example routine_diff_cli --manifest-path core/Cargo.toml
-          CLANKER_ROUTINE_DIFF_CLI="$PWD/core/target/debug/examples/routine_diff_cli" node --test extensions/chat/test/routine-differential.test.js
+          CLANKER_ROUTINE_DIFF_CLI="$PWD/core/target/debug/examples/routine_diff_cli" node --test extensions/chat/test/routine-differential.test.ts
 
   desktop:
     name: desktop (${{ matrix.os }})
@@ -292,7 +292,7 @@ jobs:
           workspaces: core
           key: clanker-core-${{ matrix.target }}
       - name: Build stripped static clanker-core + clankerd (${{ matrix.target }})
-        run: node scripts/build-rust-core.mjs --target "${{ matrix.target }}" --out-dir "${{ runner.temp }}/clanker-bin" --verify
+        run: node scripts/build-rust-core.mts --target "${{ matrix.target }}" --out-dir "${{ runner.temp }}/clanker-bin" --verify
       - name: Upload Rust binaries (${{ matrix.platform_key }})
         uses: actions/upload-artifact@v7
         with:
@@ -326,9 +326,9 @@ jobs:
           name: ci-clanker-core-win32-x64
           path: ${{ runner.temp }}/clanker-bin/win32-x64
       - name: Generate and verify bin/manifest.json
-        run: node scripts/build-rust-core.mjs --out-dir "${{ runner.temp }}/clanker-bin" --manifest-only --verify --require-platforms linux-x64,win32-x64
+        run: node scripts/build-rust-core.mts --out-dir "${{ runner.temp }}/clanker-bin" --manifest-only --verify --require-platforms linux-x64,win32-x64
       - name: Stage universal ai-chat-panel VSIX
-        run: node scripts/package-marketplace.mjs --publisher clanker-controller --only chat --bin-dir "${{ runner.temp }}/clanker-bin" --stage "${{ runner.temp }}/clanker-stage"
+        run: node scripts/package-marketplace.mts --publisher clanker-controller --only chat --bin-dir "${{ runner.temp }}/clanker-bin" --stage "${{ runner.temp }}/clanker-stage"
       - name: Upload staged ai-chat-panel VSIX
         uses: actions/upload-artifact@v7
         with:
@@ -356,7 +356,7 @@ jobs:
           name: ci-ai-chat-panel-vsix
           path: ${{ runner.temp }}/vsix
       - name: Extract VSIX and verify bin/manifest.json + clanker-core/clankerd --version
-        run: node scripts/build-rust-core.mjs --verify-vsix "${{ runner.temp }}/vsix" --require-platforms linux-x64,win32-x64
+        run: node scripts/build-rust-core.mts --verify-vsix "${{ runner.temp }}/vsix" --require-platforms linux-x64,win32-x64
 
   # Installs the staged VSIX into a clean real VS Code on each OS and requires the sidebar chat to finish loading.
   # Catches "installs fine, sidebar spins forever", which unit tests and the binary-only vsix-smoke cannot see.
@@ -394,9 +394,9 @@ jobs:
         run: |
           VSIX=$(ls "${{ runner.temp }}"/vsix/ai-chat-panel-*.vsix | head -n 1)
           if [ "$RUNNER_OS" = "Linux" ]; then
-            xvfb-run -a node extensions/chat/test/vscode-smoke.mjs --vsix "$VSIX" --out out/vscode-smoke
+            xvfb-run -a node extensions/chat/test/vscode-smoke.mts --vsix "$VSIX" --out out/vscode-smoke
           else
-            node extensions/chat/test/vscode-smoke.mjs --vsix "$VSIX" --out out/vscode-smoke
+            node extensions/chat/test/vscode-smoke.mts --vsix "$VSIX" --out out/vscode-smoke
           fi
       - name: Upload screenshots and logs
         if: always()

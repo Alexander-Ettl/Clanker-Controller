@@ -3,7 +3,7 @@
   // plus a Durable Object that keeps presenter and viewer on the same slide.
   // Deploy from this directory with: npx wrangler deploy
   "name": "clanker-v1-proposal",
-  "main": "src/worker.js",
+  "main": "src/worker.ts",
   "compatibility_date": "2026-11-01",
   "assets": {
     "directory": "./public",

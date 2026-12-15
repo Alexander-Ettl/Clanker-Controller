@@ -9,15 +9,15 @@
 
 const { execFile } = require('node:child_process') as typeof import('node:child_process');
 const { stripVTControlCharacters } = require('node:util') as typeof import('node:util');
-const { locate, resolveShim, headlessEnv } = require('./binary-locator.js') as {
+const { locate, resolveShim, headlessEnv } = require('./binary-locator.ts') as {
   locate: (agent: string) => { path: string | null };
   resolveShim: (cmdFile: string) => { command: string; args: string[] } | null;
   headlessEnv: (file: string) => Record<string, string | undefined>;
 };
-const { accountEnv } = require('./provider-accounts.js') as {
+const { accountEnv } = require('./provider-accounts.ts') as {
   accountEnv: (agent: string) => Record<string, string | undefined>;
 };
-const { cliTelemetry } = require('./cli-telemetry.js') as {
+const { cliTelemetry } = require('./cli-telemetry.ts') as {
   cliTelemetry: (agent: string) => { args: string[]; env: Record<string, string | undefined> };
 };
 

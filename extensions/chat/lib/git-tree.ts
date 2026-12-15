@@ -8,10 +8,10 @@
 const fs = require('node:fs') as typeof import('node:fs');
 const path = require('node:path') as typeof import('node:path');
 const { execFile } = require('node:child_process') as typeof import('node:child_process');
-const { repairGitConfigEnv } = require('./git-env.js') as {
+const { repairGitConfigEnv } = require('./git-env.ts') as {
   repairGitConfigEnv: (env: NodeJS.ProcessEnv) => void;
 };
-const chatWorktree = require('./chat-worktree.js') as {
+const chatWorktree = require('./chat-worktree.ts') as {
   managedRoot: (env?: NodeJS.ProcessEnv) => string;
   isUnder: (target: string, root: string) => boolean;
   worktreeStatusAsync: (opts: { path: string }) => Promise<{ dirty: number }>;

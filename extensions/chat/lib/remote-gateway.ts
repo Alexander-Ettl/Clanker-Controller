@@ -8,7 +8,7 @@ import type { IncomingMessage, OutgoingHttpHeaders, Server, ServerResponse } fro
 import type { Socket } from 'node:net';
 import type { NetworkInterfaceInfo } from 'node:os';
 
-const { renderQrSvg } = require('./qr-svg') as {
+const { renderQrSvg } = require('./qr-svg.ts') as {
   renderQrSvg: (text: string, opts?: { ecc?: string; size?: number }) => string;
 };
 

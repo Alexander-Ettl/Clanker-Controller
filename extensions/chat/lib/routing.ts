@@ -1,15 +1,15 @@
 'use strict';
 
-const { GROQ_MODELS, localChat, supportsVision } = require('./local-chat') as {
+const { GROQ_MODELS, localChat, supportsVision } = require('./local-chat.ts') as {
   GROQ_MODELS: readonly string[];
   localChat: (fetchImpl: typeof fetch, model: string, payload: Record<string, unknown>, prompt: string) => Promise<unknown>;
   supportsVision: (model: string) => boolean;
 };
-const { visionSupported, quotaPoolKey } = require('./model-catalog') as {
+const { visionSupported, quotaPoolKey } = require('./model-catalog.ts') as {
   visionSupported: (model: RouterModel) => boolean;
   quotaPoolKey: (model: RouterModel, agent?: string) => string | null | undefined;
 };
-const { autoCompacts } = require('./providers') as {
+const { autoCompacts } = require('./providers/index.ts') as {
   autoCompacts: (agent: string) => boolean;
 };
 const { createHash } = require('node:crypto') as typeof import('node:crypto');

@@ -11,7 +11,7 @@ const { spawn: nodeSpawn } = require('node:child_process') as typeof import('nod
 const crypto = require('node:crypto') as typeof import('node:crypto');
 const fs = require('node:fs') as typeof import('node:fs');
 const path = require('node:path') as typeof import('node:path');
-const { redactSecrets } = require('./share-redact') as {
+const { redactSecrets } = require('./share-redact.ts') as {
   redactSecrets: (text: string) => string;
 };
 

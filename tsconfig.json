@@ -23,7 +23,7 @@
     "extensions/chat/lib/acp-models.ts",
     "extensions/chat/lib/acp-presets.ts",
     "extensions/chat/lib/acp-quota.ts",
-    "extensions/chat/lib/acp-tools.js",
+    "extensions/chat/lib/acp-tools.ts",
     "extensions/chat/lib/provider-catalog.ts",
     "extensions/chat/lib/cad-programs.ts",
     "extensions/chat/lib/chat-folders.ts",

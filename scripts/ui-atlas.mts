@@ -1,0 +1,137 @@
+#!/usr/bin/env node
+// Local-only Clanker Controller UI Atlas & Style Guide server.
+// Binds strictly to 127.0.0.1 so it is NEVER exposed to the network or deployed publicly.
+// Usage: npm run ui:atlas   (or: node scripts/ui-atlas.mts [--port=4173])
+import { buildWiki } from './atlas-wiki.mts';
+import { compareStream } from './atlas-compare-stream.mts';
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const atlasDir = path.join(root, 'apps', 'atlas');
+const deckPublic = path.join(root, 'apps', 'proposal', 'public');
+const panelMedia = path.join(root, 'extensions', 'chat', 'media');
+
+// The chat UI is rebuilt from ai-chat-panel/media on every start, so the Atlas always shows the current version.
+const realUi = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-atlas-ui-'));
+execFileSync(process.execPath, [path.join(root, 'scripts', 'build-deck-ui.mts'), `--out=${realUi}`], { stdio: 'ignore' });
+const cleanup = () => fs.rmSync(realUi, { recursive: true, force: true });
+process.on('exit', cleanup);
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(0));
+
+const portArg = process.argv.find((a) => a.startsWith('--port='));
+const PORT = portArg ? Number(portArg.split('=')[1]) : Number(process.env.ATLAS_PORT || 4173);
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.md': 'text/plain; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.woff2': 'font/woff2',
+  '.obj': 'text/plain; charset=utf-8',
+  '.stl': 'application/octet-stream',
+  '.step': 'text/plain; charset=utf-8',
+  '.dxf': 'text/plain; charset=utf-8',
+  '.wav': 'audio/wav',
+};
+
+function safeJoin(base, rel) {
+  const clean = path.normalize(rel).replace(/^(\.\.(\/|\\|$))+/, '');
+  const full = path.join(base, clean);
+  if (!full.startsWith(base)) return null;
+  return full;
+}
+
+function serveFile(res, filePath, transform) {
+  if (!filePath || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+    res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+    res.end('Not found');
+    return;
+  }
+  const ext = path.extname(filePath).toLowerCase();
+  res.writeHead(200, {
+    'Content-Type': MIME[ext] || 'application/octet-stream',
+    'Cache-Control': 'no-store',
+  });
+  if (transform) {
+    res.end(transform(fs.readFileSync(filePath, 'utf8')));
+  } else {
+    fs.createReadStream(filePath).pipe(res);
+  }
+}
+
+let wikiFiles;
+const server = http.createServer((req, res) => {
+  const url = new URL(req.url || '/', 'http://127.0.0.1');
+  if (compareStream(req, res, url)) return;
+  const p = decodeURIComponent(url.pathname);
+
+  // 1. Atlas UI files
+  if (p === '/atlas/wiki' || p.startsWith('/atlas/wiki/')) {
+    if (!p.endsWith('/') && !path.extname(p)) {
+      res.writeHead(308, { Location: p + '/' }); return res.end();
+    }
+    try {
+      const key = p.slice('/atlas/wiki/'.length) + (p.endsWith('/') ? 'index.html' : '');
+      if (!wikiFiles || key.endsWith('index.html')) wikiFiles = buildWiki();
+      const data = wikiFiles.get(key);
+      res.writeHead(data === undefined ? 404 : 200, { 'Content-Type': MIME[path.extname(key)] || 'text/plain', 'Cache-Control': 'no-store' });
+      return res.end(data ?? 'Not found');
+    } catch (error) { res.writeHead(500); return res.end(error.message); }
+  }
+  if (p === '/' || p === '/atlas/' || p === '/index.html') {
+    return serveFile(res, path.join(atlasDir, 'index.html'));
+  }
+  // Auto routing flowchart (source of truth lives in docs/).
+  if (p === '/model-selector-flow.html') {
+    return serveFile(res, path.join(root, 'docs', 'model-selector-flow.html'));
+  }
+  if (p === '/atlas-bridge.js') {
+    return serveFile(res, safeJoin(atlasDir, p.slice(1)));
+  }
+
+  // 2. The real chat UI (built above, with the local bridge injected in memory)
+  if (p === '/real-ui/' || p === '/real-ui/index.html') {
+    const htmlPath = path.join(realUi, 'index.html');
+    return serveFile(res, htmlPath, (html) =>
+      html.replace('</head>', '<script src="/atlas-bridge.js"></script>\n</head>')
+    );
+  }
+  if (p.startsWith('/real-ui/')) {
+    return serveFile(res, safeJoin(realUi, p.slice('/real-ui/'.length)));
+  }
+
+  // 3. Shared scenario data & project icons
+  if (p === '/scenario.json' || p === '/favicon.svg' || p.startsWith('/img/')) {
+    return serveFile(res, safeJoin(deckPublic, p.slice(1)));
+  }
+
+  // 4. Direct read-only access to ai-chat-panel/media (for real icon/logo inspection in Style Guide)
+  if (p.startsWith('/media/')) {
+    return serveFile(res, safeJoin(panelMedia, p.slice('/media/'.length)));
+  }
+
+  // 5. Fallback inside tools/ui-atlas
+  const localFile = safeJoin(atlasDir, p.slice(1));
+  if (localFile && fs.existsSync(localFile) && !fs.statSync(localFile).isDirectory()) {
+    return serveFile(res, localFile);
+  }
+
+  res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end('Not found');
+});
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`Clanker UI Atlas (local only) running at http://127.0.0.1:${server.address().port}`);
+});

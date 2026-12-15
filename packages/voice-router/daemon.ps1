@@ -1,9 +1,9 @@
-<#
+﻿<#
 Voice Router background daemon.
 
 Registers a global toggle hotkey (default Ctrl+Alt+Space). First press starts
 recording from the configured microphone; second press stops it, runs the
-recording through router.mjs (Groq Whisper -> cleanup/classification ->
+recording through router.mts (Groq Whisper -> cleanup/classification ->
 quota-aware routing), and dispatches the result.
 
 Dispatch safety rule: auto-paste + auto-submit (Enter) ONLY fires when a
@@ -106,10 +106,10 @@ function Stop-Recording {
 function Invoke-Router {
     param([string]$WavPath)
 
-    $routerPath = Join-Path $script:Root 'router.mjs'
+    $routerPath = Join-Path $script:Root 'router.mts'
     $raw = & $script:Config.nodePath $routerPath '--audio' $WavPath '--json'
     if ($LASTEXITCODE -ne 0) {
-        throw "router.mjs exited with code $LASTEXITCODE"
+        throw "router.mts exited with code $LASTEXITCODE"
     }
     return ($raw -join "`n") | ConvertFrom-Json
 }

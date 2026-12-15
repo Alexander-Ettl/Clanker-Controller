@@ -267,7 +267,7 @@ const getStreamEngine = (): StreamEngineConstructor => (_StreamEngine ||= (requi
 let _AcpClient: AcpClientConstructor | null = null;
 const getAcpClientClass = (): AcpClientConstructor => (_AcpClient ||= (require('./acp-bridge.ts') as { AcpClient: AcpClientConstructor }).AcpClient);
 let _agyQuestion: AgyQuestionModule | null = null;
-const getAgyQuestion = (): AgyQuestionModule => (_agyQuestion ||= require('./agy-question.js') as AgyQuestionModule);
+const getAgyQuestion = (): AgyQuestionModule => (_agyQuestion ||= require('./agy-question.ts') as AgyQuestionModule);
 const readQuestion = (conversationId: string | undefined, stepIndex: number): Promise<unknown> | unknown => getAgyQuestion().readQuestion(conversationId, stepIndex);
 const readThoughts = (conversationId: string | undefined, after: number, before: number): unknown => getAgyQuestion().readThoughts(conversationId, after, before);
 const readContext = (conversationId: string | undefined): { tokens?: unknown; limit?: unknown } | null | undefined => getAgyQuestion().readContext(conversationId);
@@ -275,27 +275,27 @@ const readCallUsage = (conversationId: string | undefined, afterIdx: number): un
 const readLatestCallIdx = (conversationId: string | undefined): number => getAgyQuestion().readLatestCallIdx(conversationId);
 const reactionMcpConfigFile = (...args: unknown[]): string => (require('./reaction-mcp.js') as { reactionMcpConfigFile: (...a: unknown[]) => string }).reactionMcpConfigFile(...args);
 
-const { locate, resolveShim } = require('./binary-locator.js') as {
+const { locate, resolveShim } = require('./binary-locator.ts') as {
   locate: (agent: string) => LocateResult;
   resolveShim: (file: string) => ShimSpec | null;
 };
-const { accountEnv, accountId } = require('./gemini-accounts.js') as {
+const { accountEnv, accountId } = require('./gemini-accounts.ts') as {
   accountEnv: (agent: string) => Record<string, string | undefined>;
   accountId: (agent: string) => string | null;
 };
-const { cliTelemetry } = require('./cli-telemetry.js') as {
+const { cliTelemetry } = require('./cli-telemetry.ts') as {
   cliTelemetry: (agent: string) => { args: string[]; env?: Record<string, string | undefined> };
 };
-const { defaultModel } = require('./model-catalog.js') as {
+const { defaultModel } = require('./model-catalog.ts') as {
   defaultModel: (agent: string) => { model?: string } | undefined;
 };
 const { getCurrent: geminiApiKeys } = require('./gemini-api-keys.ts') as {
   getCurrent: () => { plan: (model: string | undefined, billing?: Record<string, unknown> | null) => KeyPlanLike | null } | null | undefined;
 };
-const { BridgeAgents } = require('./bridge-agents.js') as {
+const { BridgeAgents } = require('./bridge-agents.ts') as {
   BridgeAgents: new (chatId: string | null, emit: (event: Record<string, unknown>) => void) => BridgeAgentsLike;
 };
-const { prepareCliEnv } = require('./cli-env.js') as {
+const { prepareCliEnv } = require('./cli-env.ts') as {
   prepareCliEnv: (env: Record<string, string | undefined>) => NodeJS.ProcessEnv;
 };
 const {
@@ -362,7 +362,7 @@ const {
   ERR_METHOD_NOT_FOUND,
   formatCapabilityRpcError,
   rpcError,
-} = require('./acp-host-capabilities.js') as {
+} = require('./acp-host-capabilities.ts') as {
   AcpHostCapabilities: AcpHostCapabilitiesConstructor;
   ERR_METHOD_NOT_FOUND: number;
   formatCapabilityRpcError: (error: unknown) => { code: string | number; message: string; data?: unknown };

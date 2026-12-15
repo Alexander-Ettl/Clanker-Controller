@@ -10,7 +10,7 @@ Voice-to-LLM quota-aware router.
 Speak a prompt, and it transcribes (Groq Whisper), cleans it up and classifies
 its intent (Groq `openai/gpt-oss-120b`), then routes it to Claude, Codex, or
 Gemini based on the task type and your live token quotas — reading the same
-caches as [`extensions/chat/lib/quota-sources.js`](../../extensions/chat/lib/quota-sources.js).
+caches as [`extensions/chat/lib/quota-sources.ts`](../../extensions/chat/lib/quota-sources.ts).
 
 Two ways to use it: a manual CLI, or a background hotkey daemon.
 
@@ -38,10 +38,10 @@ Two ways to use it: a manual CLI, or a background hotkey daemon.
 ## CLI
 
 ```bash
-node router.mjs --text "add a new button to the styleguide with glassmorphism"
-node router.mjs --audio some-clip.wav
-node router.mjs --text "..." --file site/src/content.config.ts   # extra context
-node router.mjs --text "..." --json                              # raw contract output
+node router.mts --text "add a new button to the styleguide with glassmorphism"
+node router.mts --audio some-clip.wav
+node router.mts --text "..." --file site/src/content.config.ts   # extra context
+node router.mts --text "..." --json                              # raw contract output
 ```
 
 Prints the routing decision and copies the cleaned prompt to your clipboard.
@@ -53,12 +53,12 @@ Edit" flow, or any hand-written JSON array of `{ prompt, file }` objects) into
 one master directive per target model, instead of routing them one at a time:
 
 ```bash
-node router.mjs --batch                                   # defaults to site/.astro/session/batch-tasks.json
-node router.mjs --batch path/to/tasks.json
-node router.mjs --batch path/to/tasks.json --json          # raw packages/breakdown/quotasUsed
+node router.mts --batch                                   # defaults to site/.astro/session/batch-tasks.json
+node router.mts --batch path/to/tasks.json
+node router.mts --batch path/to/tasks.json --json          # raw packages/breakdown/quotasUsed
 ```
 
-Classification (`lib/batch-synthesizer.mjs`) is a deterministic keyword/file
+Classification (`lib/batch-synthesizer.mts`) is a deterministic keyword/file
 classifier, not an LLM call — same UI/backend/planning buckets as the
 single-prompt pipeline, plus the same `< 20%` Claude-quota failover to Codex.
 Prints a breakdown and every synthesized package, then copies the first
@@ -140,8 +140,8 @@ one is processed (gitignored either way).
 ## Tests
 
 ```bash
-node test/test-scenarios.mjs           # single-prompt routing matrix + quota-reader smoke test
-node test/test-batch-synthesizer.mjs   # batch classifier + package synthesis + quota failover
+node test/test-scenarios.mts           # single-prompt routing matrix + quota-reader smoke test
+node test/test-batch-synthesizer.mts   # batch classifier + package synthesis + quota failover
 ```
 
 Both are deterministic — no network call, no API key needed. The Groq call

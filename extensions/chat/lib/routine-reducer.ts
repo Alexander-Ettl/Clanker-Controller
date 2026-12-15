@@ -3,7 +3,7 @@
 // Pure deterministic state machine for Routine runs (LOOP-04 / LOOP-05).
 // Zero I/O, zero Date.now() — all timestamps come from event.now. Ready for 1:1 Rust port in Slice 2.
 
-const { gateTrustFingerprint } = require('./routine-parser.js') as {
+const { gateTrustFingerprint } = require('./routine-parser.ts') as {
   gateTrustFingerprint: (routine: RoutineSpec) => string | null;
 };
 

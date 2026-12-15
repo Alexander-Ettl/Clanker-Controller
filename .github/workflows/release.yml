@@ -65,7 +65,7 @@ jobs:
           workspaces: core
           key: clanker-core-${{ matrix.target }}
       - name: Build stripped static clanker-core + clankerd (${{ matrix.target }})
-        run: node scripts/build-rust-core.mjs --target "${{ matrix.target }}" --out-dir "${{ runner.temp }}/clanker-bin" --verify
+        run: node scripts/build-rust-core.mts --target "${{ matrix.target }}" --out-dir "${{ runner.temp }}/clanker-bin" --verify
       - name: Upload Rust binaries (${{ matrix.platform_key }})
         uses: actions/upload-artifact@v7
         with:
@@ -150,24 +150,24 @@ jobs:
           path: ${{ runner.temp }}/clanker-bin/win32-x64
 
       - name: Generate and verify bin/manifest.json
-        run: node scripts/build-rust-core.mjs --out-dir "${{ runner.temp }}/clanker-bin" --manifest-only --verify --require-platforms linux-x64,win32-x64
+        run: node scripts/build-rust-core.mts --out-dir "${{ runner.temp }}/clanker-bin" --manifest-only --verify --require-platforms linux-x64,win32-x64
 
       - name: Build the packages
         run: |
           # Per-platform VSIXs ship only their own native clankerd binary; the universal fallback (--no-bin)
           # covers macOS / ARM64 with the pure-JS engine. Heavy optional vendor assets (OCCT WASM + PDF.js
           # cmaps/standard_fonts) are stripped into vendor-manifest.json and cached on demand via SHA-256.
-          node scripts/package-marketplace.mjs --publisher "$PUBLISHER" --only chat --target linux-x64 --bin-dir "$RUNNER_TEMP/clanker-bin" --stage "$RUNNER_TEMP/clanker-publish"
-          node scripts/package-marketplace.mjs --publisher "$PUBLISHER" --only chat --target win32-x64 --bin-dir "$RUNNER_TEMP/clanker-bin" --stage "$RUNNER_TEMP/clanker-publish"
-          node scripts/package-marketplace.mjs --publisher "$PUBLISHER" --only chat --no-bin --stage "$RUNNER_TEMP/clanker-publish"
-          node scripts/package-marketplace.mjs --publisher "$PUBLISHER" --only theme --stage "$RUNNER_TEMP/clanker-publish"
+          node scripts/package-marketplace.mts --publisher "$PUBLISHER" --only chat --target linux-x64 --bin-dir "$RUNNER_TEMP/clanker-bin" --stage "$RUNNER_TEMP/clanker-publish"
+          node scripts/package-marketplace.mts --publisher "$PUBLISHER" --only chat --target win32-x64 --bin-dir "$RUNNER_TEMP/clanker-bin" --stage "$RUNNER_TEMP/clanker-publish"
+          node scripts/package-marketplace.mts --publisher "$PUBLISHER" --only chat --no-bin --stage "$RUNNER_TEMP/clanker-publish"
+          node scripts/package-marketplace.mts --publisher "$PUBLISHER" --only theme --stage "$RUNNER_TEMP/clanker-publish"
 
       - name: Smoke-test packaged ai-chat-panel VSIXs
         run: |
           version=$(node -p "require('./extensions/chat/package.json').version")
-          node scripts/build-rust-core.mjs --verify-vsix "${{ runner.temp }}/clanker-publish/out/ai-chat-panel-${version}-linux-x64.vsix" --require-platforms linux-x64
-          node scripts/build-rust-core.mjs --verify-vsix "${{ runner.temp }}/clanker-publish/out/ai-chat-panel-${version}-win32-x64.vsix" --require-platforms win32-x64
-          node scripts/build-rust-core.mjs --verify-vsix "${{ runner.temp }}/clanker-publish/out/ai-chat-panel-${version}.vsix" --skip-bin
+          node scripts/build-rust-core.mts --verify-vsix "${{ runner.temp }}/clanker-publish/out/ai-chat-panel-${version}-linux-x64.vsix" --require-platforms linux-x64
+          node scripts/build-rust-core.mts --verify-vsix "${{ runner.temp }}/clanker-publish/out/ai-chat-panel-${version}-win32-x64.vsix" --require-platforms win32-x64
+          node scripts/build-rust-core.mts --verify-vsix "${{ runner.temp }}/clanker-publish/out/ai-chat-panel-${version}.vsix" --skip-bin
 
       - uses: actions/upload-artifact@v7
         with:

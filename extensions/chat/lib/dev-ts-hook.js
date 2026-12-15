@@ -75,12 +75,12 @@ function installDevTsHook() {
   if (installed) return;
   installed = true;
   if (hasNativeTypeStripping()) return;
-  if (Module._extensions && Module._extensions['.ts']) return;
+  if (Module._extensions && Module._extensions['.ts'] && Module._extensions['.cts']) return;
   const esbuild = loadEsbuild();
   if (!esbuild || typeof esbuild.transformSync !== 'function') return;
   const tsCacheDir = path.join(externalBuildCacheBase(), 'ts-cache');
   let tsCacheReady = false;
-  Module._extensions['.ts'] = function compileTs(mod, filename) {
+  const compileTs = function compileTs(mod, filename) {
     let stat = null;
     let cacheFile = '';
     let header = '';
@@ -118,6 +118,8 @@ function installDevTsHook() {
     }
     mod._compile(result.code, filename);
   };
+  if (!Module._extensions['.ts']) Module._extensions['.ts'] = compileTs;
+  if (!Module._extensions['.cts']) Module._extensions['.cts'] = compileTs;
 }
 
 installDevTsHook();

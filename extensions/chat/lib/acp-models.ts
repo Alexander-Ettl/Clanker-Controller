@@ -21,7 +21,7 @@ const fs = require('node:fs') as typeof import('node:fs');
 const os = require('node:os') as typeof import('node:os');
 const path = require('node:path') as typeof import('node:path');
 const { execFile } = require('node:child_process') as typeof import('node:child_process');
-const { resolveShim } = require('./binary-locator.js') as {
+const { resolveShim } = require('./binary-locator.ts') as {
   resolveShim: (cmd: string) => { command: string; args: string[] } | null;
 };
 const { resolveAcpPreset } = require('./acp-catalog.ts') as {

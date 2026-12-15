@@ -42,8 +42,8 @@ interface SchedulerDaemonClientLike {
   } | null>;
 }
 
-const providers = require('./providers') as ProvidersModule;
-const { ATTACHMENT_LIMIT_MIB, MAX_ATTACHMENT_BYTES } = require('./attachments') as AttachmentsModule;
+const providers = require('./providers/index.ts') as ProvidersModule;
+const { ATTACHMENT_LIMIT_MIB, MAX_ATTACHMENT_BYTES } = require('./attachments.ts') as AttachmentsModule;
 
 type DispatchTrigger = 'quota-reset' | 'fixed-time';
 type TaskStatus = 'pending' | 'dispatched' | 'interrupted' | 'done' | 'cancelled' | 'failed' | 'attachment-missing';
@@ -412,7 +412,7 @@ class SchedulerQueue {
     await this.load();
     return this.withWrite(async () => {
       let applied = 0;
-      const modelCatalog = require('./model-catalog') as ModelCatalogModule;
+      const modelCatalog = require('./model-catalog.ts') as ModelCatalogModule;
       for (const change of Array.isArray(changes) ? changes : []) {
         const id = String(change?.modelId || '');
         const option = id === 'auto' ? null : modelCatalog.modelOption(id);
@@ -562,7 +562,7 @@ class SchedulerQueue {
           destination = path.join(targetDir, name);
         }
         await fs.copyFile(sourcePath, destination);
-        const { readMarkup, writeMarkup } = require('./markup') as MarkupModule;
+        const { readMarkup, writeMarkup } = require('./markup.ts') as MarkupModule;
         const markup = readMarkup(sourcePath);
         if (markup) {
           const original = path.join(targetDir, `${name}.original${path.extname(markup.original)}`);
@@ -646,7 +646,7 @@ class SchedulerQueue {
         task.model = 'auto';
       } else {
         if (turn?.modelId) task.modelId = String(turn.modelId);
-        const model = (require('./model-catalog') as ModelCatalogModule).modelOption(task.modelId)?.agent;
+        const model = (require('./model-catalog.ts') as ModelCatalogModule).modelOption(task.modelId)?.agent;
         if (model && MODELS.has(model)) {
           const modelChanged = Boolean(previousModelId && task.modelId !== previousModelId);
           // Antigravity models span separate quota pools and individual model caps, so switching to another Antigravity model drops the old reset wait too.

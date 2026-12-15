@@ -4,17 +4,17 @@ const fs = require('node:fs') as typeof import('node:fs');
 const path = require('node:path') as typeof import('node:path');
 const crypto = require('node:crypto') as typeof import('node:crypto');
 const { EventEmitter } = require('node:events') as typeof import('node:events');
-const { usageTotal } = require('./investigation-runner') as {
+const { usageTotal } = require('./investigation-runner.ts') as {
   usageTotal: (usage: unknown) => number | null;
 };
 const { removeTree } = require('./loop-workspace') as {
   removeTree: (dir: string) => void;
 };
-const { Semaphore, sleep } = require('./loop-exec') as {
+const { Semaphore, sleep } = require('./loop-exec.ts') as {
   Semaphore: new (size: number) => SemaphoreLike;
   sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
 };
-const { ROLES } = require('./loop-roles') as {
+const { ROLES } = require('./loop-roles.ts') as {
   ROLES: readonly string[];
 };
 

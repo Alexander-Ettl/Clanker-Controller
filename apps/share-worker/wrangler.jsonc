@@ -2,7 +2,7 @@
   // Zero-knowledge AES-256-GCM encrypted share link Worker (SHARE-02).
   // Decryption keys stay in the URL fragment (#k=) and never reach Cloudflare.
   "name": "clanker-share-worker",
-  "main": "./worker.js",
+  "main": "./worker.ts",
   "compatibility_date": "2026-11-01",
   "kv_namespaces": [
     {

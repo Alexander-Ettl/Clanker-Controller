@@ -492,42 +492,42 @@ interface KillTreeOptions {
   sigkillDelayMs?: number;
 }
 
-const { locate, resolveShim, headlessEnv } = require('./binary-locator.js') as {
+const { locate, resolveShim, headlessEnv } = require('./binary-locator.ts') as {
   locate: (agent: string) => LocateResult;
   resolveShim: (file: string) => ShimSpec | null;
   headlessEnv: (command: string) => Record<string, string | undefined>;
 };
-const { prepareCliEnv } = require('./cli-env.js') as {
+const { prepareCliEnv } = require('./cli-env.ts') as {
   prepareCliEnv: (env: Record<string, string | undefined>) => NodeJS.ProcessEnv;
 };
-const { accountEnv, accountId, accountLabel, verifyUrl } = require('./gemini-accounts.js') as {
+const { accountEnv, accountId, accountLabel, verifyUrl } = require('./gemini-accounts.ts') as {
   accountEnv: (agent: string) => Record<string, string | undefined>;
   accountId: (agent: string) => string | null;
   accountLabel: () => string;
   verifyUrl: () => string;
 };
-const { isBlocked: accountBlocked, VERIFY: ACCOUNT_VERIFY } = require('./antigravity-quota.js') as {
+const { isBlocked: accountBlocked, VERIFY: ACCOUNT_VERIFY } = require('./antigravity-quota.ts') as {
   isBlocked: () => boolean;
   VERIFY: RegExp;
 };
-const { cliTelemetry } = require('./cli-telemetry.js') as {
+const { cliTelemetry } = require('./cli-telemetry.ts') as {
   cliTelemetry: (agent: string) => { args: string[]; env: Record<string, string | undefined> };
 };
-const { CodexAppServer } = require('./codex-app-server.js') as {
+const { CodexAppServer } = require('./codex-app-server.ts') as {
   CodexAppServer: new (options: Record<string, unknown>) => CodexServerLike;
 };
-const { AVAILABLE_MODELS, defaultModel } = require('./model-catalog.js') as {
+const { AVAILABLE_MODELS, defaultModel } = require('./model-catalog.ts') as {
   AVAILABLE_MODELS: ModelCatalogEntry[];
   defaultModel: (agent: string) => ModelCatalogEntry | undefined;
 };
-const { fromRateLimitEvent } = require('./claude-usage.js') as {
+const { fromRateLimitEvent } = require('./claude-usage.ts') as {
   fromRateLimitEvent: (raw: unknown) => unknown;
 };
-const { attachmentPrompt, codexAttachmentInput } = require('./attachments.js') as {
+const { attachmentPrompt, codexAttachmentInput } = require('./attachments.ts') as {
   attachmentPrompt: (prompt: string, attachments: string[]) => string;
   codexAttachmentInput: (prompt: string, attachments: string[]) => unknown;
 };
-const { readQuestion, readThoughts, readContext, readCallUsage, readLatestCallIdx } = require('./agy-question.js') as {
+const { readQuestion, readThoughts, readContext, readCallUsage, readLatestCallIdx } = require('./agy-question.ts') as {
   readQuestion: (conversationId: string | undefined, stepIndex: number) => Promise<unknown> | unknown;
   readThoughts: (conversationId: string | undefined, after: number, before: number) => AgyThoughtEntry[] | null | undefined;
   readContext: (conversationId: string | undefined) => AgyContext | null | undefined;
@@ -537,33 +537,33 @@ const { readQuestion, readThoughts, readContext, readCallUsage, readLatestCallId
 const { getCurrent: geminiApiKeys } = require('./gemini-api-keys.ts') as {
   getCurrent: () => KeyPoolLike | null | undefined;
 };
-const { turnCost: defaultTurnCost, usageRise } = require('./api-cost.js') as {
+const { turnCost: defaultTurnCost, usageRise } = require('./api-cost.ts') as {
   turnCost: CostPricer;
   usageRise: (prior: AgyUsage | null, current: AgyUsage) => AgyUsage | null;
 };
-const { AgySubagents } = require('./agy-subagents.js') as {
+const { AgySubagents } = require('./agy-subagents.ts') as {
   AgySubagents: new (opts: { emit: (event: Record<string, unknown>) => void; describe: (name: string, params?: Record<string, unknown>) => string }) => AgySubagentsLike;
 };
-const agyStepOutput = require('./agy-step-output.js') as AgyStepOutputLike;
+const agyStepOutput = require('./agy-step-output.ts') as AgyStepOutputLike;
 const { isLimitNotice } = require('../webview-src/scripts/limit-notice.ts') as {
   isLimitNotice: (text: unknown) => boolean;
 };
-const providers = require('./providers') as {
+const providers = require('./providers/index.ts') as {
   get: (agent: string) => ProviderDefinition | undefined;
 };
-const { silentTurnMessage } = require('./provider-health.js') as {
+const { silentTurnMessage } = require('./provider-health.ts') as {
   silentTurnMessage: (opts: { agent: string; code: number | null; unrecognized: number; diagnostic?: string }) => string;
 };
 // Stderr that means the CLI has no sign-in at all (it then exits non-zero without a reply).
 const SIGNED_OUT_STDERR = /\bNo authentication information found\b/i;
 const PROVIDER_ERROR_NAMES: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', copilot: 'GitHub Copilot', grok: 'Grok' };
-const { LOCAL_MODELS } = require('./local-chat') as {
+const { LOCAL_MODELS } = require('./local-chat.ts') as {
   LOCAL_MODELS: string[];
 };
-const { NETWORK_RE } = require('./provider-access.js') as {
+const { NETWORK_RE } = require('./provider-access.ts') as {
   NETWORK_RE: RegExp;
 };
-const unrenderedTracker = require('./unrendered-tracker.js') as {
+const unrenderedTracker = require('./unrendered-tracker.ts') as {
   record: (agent: string, raw: unknown, event: NormalizedEvent | NormalizedEvent[] | null) => { flagInChat?: boolean; key: string; kind: string; signature: string; keys: string[] } | null;
 };
 const { REACTION_TOOL_RE, QUALIFIED_TOOL: QUALIFIED_REACTION_TOOL, cleanEmoji, reactionMcpConfigFile } = require('./reaction-mcp.js') as {
@@ -1522,7 +1522,7 @@ class StreamEngine extends EventEmitter {
     this.codexIdleTimer = null; // idle TTL timer that closes codexServer to save RAM
     this.lastWarmAt = 0;
     if (pollBridgeAgents) {
-      const { BridgeAgents } = require('./bridge-agents') as {
+      const { BridgeAgents } = require('./bridge-agents.ts') as {
         BridgeAgents: new (chatId: string | null, emit: (event: Record<string, unknown>) => void) => BridgeAgentsLike;
       };
       this.bridgeAgents = new BridgeAgents(chatId, (event) => this.emit('event', event));

@@ -132,7 +132,7 @@ jobs:
             VERSION="${GITHUB_REF_NAME#desktop-v}"
           fi
           ARGS=(
-            scripts/package-desktop.mjs
+            scripts/package-desktop.mts
             --platform "${{ matrix.platform }}"
             --arch "${{ matrix.arch }}"
             --bin "apps/desktop/target/release/clanker-desktop${{ matrix.exe_ext }}"

@@ -5,8 +5,8 @@
   "license": "MPL-2.0",
   "type": "module",
   "description": "Voice-to-LLM quota-aware router prototype (docs/voice-quota-router-spec.md).",
-  "main": "router.mjs",
+  "main": "router.mts",
   "scripts": {
-    "test": "node test/test-scenarios.mjs"
+    "test": "node test/test-scenarios.mts"
   }
 }
