@@ -168,6 +168,55 @@ interface QueueStateResult {
   [key: string]: unknown;
 }
 
+interface CtlInfoResult {
+  socketPath: string;
+  activeTokens: number;
+  [key: string]: unknown;
+}
+
+interface CtlIssueTokenParams {
+  chatId: string;
+  projectId?: string | null;
+  repoRoot?: string | null;
+  workspaceDir?: string | null;
+  isWorker?: boolean;
+}
+
+interface CtlIssueTokenResult {
+  token: string;
+  socketPath: string;
+  mailboxDir?: string | null;
+  env: Record<string, string>;
+  [key: string]: unknown;
+}
+
+type CtlForwardHandler = (
+  op: string,
+  params: Record<string, unknown>,
+  ctx: Record<string, unknown>,
+) => Promise<unknown> | unknown;
+
+interface RoutineStartParams {
+  sessionDir: string;
+  runId?: string;
+  routine: unknown;
+  parentChatId: string;
+  projectId?: string | null;
+  repoRoot?: string | null;
+  gateTrustApproved?: boolean;
+  defaultAgent?: string;
+  defaultModel?: string;
+  permissionMode?: string;
+  env?: Record<string, string>;
+}
+
+interface RoutineListParams {
+  sessionDir?: string;
+  parentChatId?: string;
+  projectId?: string;
+  activeOnly?: boolean;
+}
+
 interface ActiveDaemonSessionInfo {
   chatId: string;
   daemon: {
@@ -928,6 +977,7 @@ class ClankerdClient extends EventEmitter {
   _authReject: ((err: Error) => void) | null;
   _connectTimer: ReturnType<typeof setTimeout> | null;
   _authTimer: ReturnType<typeof setTimeout> | null;
+  _ctlForwardHandler: CtlForwardHandler | null;
   _onProcessExit: () => void;
 
   constructor(options: ClankerdClientOptions = {}) {
@@ -1010,6 +1060,7 @@ class ClankerdClient extends EventEmitter {
     this._authReject = null;
     this._connectTimer = null;
     this._authTimer = null;
+    this._ctlForwardHandler = null;
     this._onProcessExit = () => {
       this.shutdownNow();
     };
@@ -1185,9 +1236,14 @@ class ClankerdClient extends EventEmitter {
       this.engines.delete(chatId);
     }
     this.trackedChildPids.delete(chatId);
-    if (this.engines.size === 0) {
+    if (this.engines.size === 0 && !this._ctlForwardHandler && this.listenerCount('routineUpdate') === 0) {
       this.shutdownGraceful({ shutdownDaemon: this.ownsDaemon });
     }
+  }
+
+  /** Registers or clears the async host handler for daemon-forwarded `clanker/ctl.forward` ops. */
+  setCtlForwardHandler(fn: CtlForwardHandler | null | undefined): void {
+    this._ctlForwardHandler = typeof fn === 'function' ? fn : null;
   }
 
   sendCommand(
@@ -1388,6 +1444,111 @@ class ClankerdClient extends EventEmitter {
     return true;
   }
 
+  async ctlInfo(): Promise<CtlInfoResult | null> {
+    if (!this.supportsService('ctl', 1)) return null;
+    const raw = (await this.sendRpc('clanker/ctl.info', {})) as Record<string, unknown> | null;
+    if (!raw || typeof raw !== 'object' || typeof raw.socketPath !== 'string' || !raw.socketPath) return null;
+    return {
+      ...raw,
+      socketPath: raw.socketPath,
+      activeTokens: Number.isFinite(raw.activeTokens) ? Number(raw.activeTokens) : 0,
+    };
+  }
+
+  async ctlIssueToken(params: CtlIssueTokenParams): Promise<CtlIssueTokenResult | null> {
+    if (!params || typeof params.chatId !== 'string' || !params.chatId) return null;
+    if (!this.supportsService('ctl', 1)) return null;
+    const raw = (await this.sendRpc('clanker/ctl.issue_token', {
+      chatId: params.chatId,
+      projectId: params.projectId ?? null,
+      repoRoot: params.repoRoot ?? null,
+      workspaceDir: params.workspaceDir ?? null,
+      isWorker: Boolean(params.isWorker),
+    })) as Record<string, unknown> | null;
+    if (!raw || typeof raw !== 'object' || typeof raw.token !== 'string' || !raw.token) return null;
+    const socketPath = typeof raw.socketPath === 'string' ? raw.socketPath : '';
+    if (!socketPath) return null;
+    const mailboxDir = typeof raw.mailboxDir === 'string' && raw.mailboxDir ? raw.mailboxDir : null;
+    const rawEnv = raw.env && typeof raw.env === 'object' ? (raw.env as Record<string, unknown>) : null;
+    const env: Record<string, string> = {};
+    if (rawEnv) {
+      for (const [key, val] of Object.entries(rawEnv)) {
+        if (typeof val === 'string') env[key] = val;
+      }
+    }
+    if (!env.CLANKER_CTL_SOCKET) env.CLANKER_CTL_SOCKET = socketPath;
+    if (!env.CLANKER_CTL_TOKEN) env.CLANKER_CTL_TOKEN = raw.token;
+    if (mailboxDir && !env.CLANKER_CTL_MAILBOX) env.CLANKER_CTL_MAILBOX = mailboxDir;
+    return {
+      ...raw,
+      token: raw.token,
+      socketPath,
+      mailboxDir,
+      env,
+    };
+  }
+
+  async ctlRevokeToken(token: string): Promise<boolean> {
+    if (typeof token !== 'string' || !token) return false;
+    if (!this.supportsService('ctl', 1)) return false;
+    const raw = (await this.sendRpc('clanker/ctl.revoke_token', { token })) as Record<string, unknown> | null;
+    if (raw && typeof raw === 'object' && typeof raw.revoked === 'boolean') return raw.revoked;
+    return true;
+  }
+
+  async routineStart(params: RoutineStartParams): Promise<{ run: unknown } | null> {
+    if (!params || typeof params.sessionDir !== 'string' || !params.sessionDir || typeof params.parentChatId !== 'string' || !params.parentChatId || !params.routine) {
+      return null;
+    }
+    if (!this.supportsService('routineOrchestrator', 1)) return null;
+    const payload: Record<string, unknown> = {
+      sessionDir: params.sessionDir,
+      routine: params.routine,
+      parentChatId: params.parentChatId,
+      projectId: params.projectId ?? null,
+      repoRoot: params.repoRoot ?? null,
+      gateTrustApproved: Boolean(params.gateTrustApproved),
+      ...(params.runId ? { runId: params.runId } : {}),
+      ...(params.defaultAgent ? { defaultAgent: params.defaultAgent } : {}),
+      ...(params.defaultModel ? { defaultModel: params.defaultModel } : {}),
+      ...(params.permissionMode ? { permissionMode: params.permissionMode } : {}),
+      ...(params.env ? { env: params.env } : {}),
+    };
+    const raw = (await this.sendRpc('clanker/routine.start', payload)) as Record<string, unknown> | null;
+    if (!raw || typeof raw !== 'object') return null;
+    return { run: 'run' in raw ? raw.run : raw };
+  }
+
+  async routineList(params?: RoutineListParams): Promise<{ runs: unknown[] } | null> {
+    if (!this.supportsService('routineOrchestrator', 1)) return null;
+    const payload: Record<string, unknown> = {};
+    if (params && typeof params === 'object') {
+      if (typeof params.sessionDir === 'string' && params.sessionDir) payload.sessionDir = params.sessionDir;
+      if (typeof params.parentChatId === 'string' && params.parentChatId) payload.parentChatId = params.parentChatId;
+      if (typeof params.projectId === 'string' && params.projectId) payload.projectId = params.projectId;
+      if (typeof params.activeOnly === 'boolean') payload.activeOnly = params.activeOnly;
+    }
+    const raw = (await this.sendRpc('clanker/routine.list', payload)) as Record<string, unknown> | null;
+    if (!raw || typeof raw !== 'object') return null;
+    return { runs: Array.isArray(raw.runs) ? raw.runs : [] };
+  }
+
+  async routineGet(runId: string): Promise<{ run: unknown | null } | null> {
+    if (typeof runId !== 'string' || !runId) return null;
+    if (!this.supportsService('routineOrchestrator', 1)) return null;
+    const raw = (await this.sendRpc('clanker/routine.get', { runId })) as Record<string, unknown> | null;
+    if (!raw || typeof raw !== 'object') return { run: null };
+    return { run: 'run' in raw ? (raw.run ?? null) : raw };
+  }
+
+  async routineEvent(runId: string, event: unknown): Promise<{ run: unknown | null } | null> {
+    if (typeof runId !== 'string' || !runId || !event) return null;
+    if (!this.supportsService('routineOrchestrator', 1)) return null;
+    const raw = (await this.sendRpc('clanker/routine.event', { runId, event })) as Record<string, unknown> | null;
+    if (!raw || typeof raw !== 'object') return { run: null };
+    return { run: 'run' in raw ? (raw.run ?? null) : raw };
+  }
+
   sendCapabilityResponse(id: string | undefined, ok: boolean, resultOrError: unknown): void {
     if (!this.isReady || !this.socket?.writable) return;
     const frame = ok
@@ -1548,6 +1709,14 @@ class ClankerdClient extends EventEmitter {
     }
 
     if (frame.kind === 'req') {
+      if (frame.method === 'clanker/routine.update') {
+        this.emit('routineUpdate', frame.params || {});
+        return;
+      }
+      if (frame.method === 'clanker/ctl.forward') {
+        void this._handleCtlForwardRequest(frame);
+        return;
+      }
       void this._handleCapabilityRequest(frame);
     }
   }
@@ -1626,6 +1795,37 @@ class ClankerdClient extends EventEmitter {
     }
 
     resolveAuth(this.handshake);
+  }
+
+  async _handleCtlForwardRequest(frame: IncomingFrame): Promise<void> {
+    const { id, params: rawParams } = frame;
+    const op = typeof rawParams?.op === 'string' ? rawParams.op : '';
+    const opParams = rawParams?.params && typeof rawParams.params === 'object'
+      ? (rawParams.params as Record<string, unknown>)
+      : {};
+    const ctx = rawParams?.ctx && typeof rawParams.ctx === 'object'
+      ? (rawParams.ctx as Record<string, unknown>)
+      : {};
+
+    if (!this._ctlForwardHandler) {
+      this.emit('ctlForward', { op, params: opParams, ctx, handled: false });
+      this.sendCapabilityResponse(id, false, {
+        code: 'NO_HOST_CLIENT',
+        message: `No host ctl forward handler registered for "${op || 'unknown'}"`,
+      });
+      return;
+    }
+
+    this.emit('ctlForward', { op, params: opParams, ctx, handled: true });
+    try {
+      const result = await this._ctlForwardHandler(op, opParams, ctx);
+      this.sendCapabilityResponse(id, true, result === undefined ? {} : result);
+    } catch (error) {
+      this.sendCapabilityResponse(id, false, {
+        code: 'CTL_ERROR',
+        message: errorMessage(error),
+      });
+    }
   }
 
   async _handleCapabilityRequest(frame: IncomingFrame): Promise<void> {
@@ -2750,6 +2950,7 @@ async function disconnectLocalDaemon(): Promise<void> {
 
   for (const client of clients) {
     if (!client || client.dead || client.state === 'closed') continue;
+    client.setCtlForwardHandler(null);
     const chatIds = [...client.engines.keys()];
     client.engines.clear();
     if (client.isReady) {
