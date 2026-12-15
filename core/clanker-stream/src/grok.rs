@@ -1206,6 +1206,7 @@ mod tests {
                 env: BTreeMap::from([("XAI_API_KEY".to_owned(), "xai-test-key".to_owned())]),
                 binary_path: Some("/usr/bin/grok".to_owned()),
                 agy_home: None,
+                session_dir: None,
             },
         }
     }

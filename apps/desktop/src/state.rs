@@ -1944,6 +1944,8 @@ mod tests {
             model: Some("claude-sonnet-5-5-high".into()),
             replayed: vec![delta_env.clone(), approval_env.clone()],
             pending_approvals: vec![approval_env.clone()],
+            dropped_count: 0,
+            snapshot: None,
         };
 
         app.apply_attach_result(attach1.clone());
@@ -1981,6 +1983,8 @@ mod tests {
             model: Some("claude-sonnet-5-5-high".into()),
             replayed: vec![delta_env, approval_env, settled_env, delta2_env],
             pending_approvals: vec![],
+            dropped_count: 0,
+            snapshot: None,
         };
 
         app.apply_attach_result(attach2);

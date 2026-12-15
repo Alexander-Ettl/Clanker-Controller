@@ -16,20 +16,30 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{self, Read, Write};
-use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
+use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use clanker_protocol::{Envelope, NdjsonFramer, RespondApprovalCommand, StreamEvent};
+use clanker_protocol::{
+    Envelope, NdjsonFramer, RespondApprovalCommand, RpcError, StreamEvent,
+    METHOD_AGY_TRAJECTORY_READ,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::transport::Conn;
+use crate::turn_journal::{
+    TurnAccumulator, TurnJournalWriter, TurnSnapshot, DETACHED_CHECKPOINT_INTERVAL,
+};
 
 /// Frames queued per client before it is considered too slow and dropped.
 pub const CLIENT_QUEUE_FRAMES: usize = 4096;
 /// Maximum number of recent envelopes retained per chat for replay on attach.
-pub const SESSION_BUFFER_LIMIT: usize = 512;
+pub const SESSION_BUFFER_LIMIT: usize = 2048;
+/// How long a parked non-`agy_trajectory_read` host capability request waits
+/// for a UI client to reconnect before synthesizing `NO_HOST_CLIENT`.
+pub const HOST_REQ_TIMEOUT: Duration = Duration::from_secs(15);
+pub const ERR_NO_HOST_CLIENT: &str = "NO_HOST_CLIENT";
 pub const PROBE_ID_PREFIX: &str = "clankerd:probe:";
 /// Prefix of client-namespaced command ids inside the daemon.
 pub const CLIENT_TAG_PREFIX: &str = "clankerd-c";
@@ -145,6 +155,10 @@ pub struct AttachSessionResult {
     pub model: Option<String>,
     pub replayed: Vec<Envelope>,
     pub pending_approvals: Vec<Envelope>,
+    #[serde(default)]
+    pub dropped_count: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snapshot: Option<TurnSnapshot>,
 }
 
 /// Payload returned by `clankerd/detach_session`.
@@ -166,15 +180,27 @@ pub enum ApprovalDisposition {
 }
 
 #[derive(Debug, Clone)]
+struct PendingHostReq {
+    id: String,
+    frame: Vec<u8>,
+    parked_at: Instant,
+}
+
+#[derive(Debug, Clone)]
 struct SessionState {
     chat_id: String,
     active: bool,
     turn_id: Option<String>,
     agent: Option<String>,
     model: Option<String>,
+    session_dir: Option<String>,
     buffer: VecDeque<Envelope>,
+    dropped_count: u64,
+    accumulator: TurnAccumulator,
+    last_checkpoint: Option<Instant>,
     pending_approvals: BTreeMap<String, Envelope>,
     settled_approvals: HashSet<String>,
+    pending_host_reqs: BTreeMap<String, PendingHostReq>,
     subscribers: BTreeSet<u64>,
 }
 
@@ -186,9 +212,14 @@ impl SessionState {
             turn_id: None,
             agent: None,
             model: None,
+            session_dir: None,
             buffer: VecDeque::new(),
+            dropped_count: 0,
+            accumulator: TurnAccumulator::default(),
+            last_checkpoint: None,
             pending_approvals: BTreeMap::new(),
             settled_approvals: HashSet::new(),
+            pending_host_reqs: BTreeMap::new(),
             subscribers: BTreeSet::new(),
         }
     }
@@ -196,6 +227,7 @@ impl SessionState {
     fn push_event(&mut self, env: Envelope) {
         if self.buffer.len() >= SESSION_BUFFER_LIMIT {
             self.buffer.pop_front();
+            self.dropped_count += 1;
         }
         self.buffer.push_back(env);
     }
@@ -218,6 +250,7 @@ impl SessionState {
             && self.subscribers.is_empty()
             && self.buffer.is_empty()
             && self.pending_approvals.is_empty()
+            && self.pending_host_reqs.is_empty()
     }
 }
 
@@ -245,6 +278,13 @@ fn encode_frame(env: &Envelope) -> Vec<u8> {
     let mut bytes = serde_json::to_vec(env).unwrap_or_default();
     bytes.push(b'\n');
     bytes
+}
+
+fn no_host_client_frame(req_id: &str) -> Vec<u8> {
+    encode_frame(&Envelope::err_res(
+        req_id,
+        RpcError::new(ERR_NO_HOST_CLIENT, "no UI host attached"),
+    ))
 }
 
 /// Splits `clankerd-c<client>:<original>` into its parts.
@@ -297,9 +337,12 @@ fn event_agent_and_model(event: &StreamEvent) -> (Option<&str>, Option<&str>) {
 struct HubState {
     clients: HashMap<u64, ClientSlot>,
     sessions: BTreeMap<String, SessionState>,
+    orphan_pending_host_reqs: BTreeMap<String, PendingHostReq>,
     next_client: u64,
     /// Start of the current no-clients / no-children period.
     idle_since: Instant,
+    /// Timestamp of the latest turn start/completion transition (for fresh drain probes).
+    last_active_change: Instant,
     probe_seq: u64,
     probe_sent: Option<Instant>,
     /// When the last probe answer arrived and how many child PIDs it listed.
@@ -322,12 +365,15 @@ impl HubState {
         });
     }
 
-    fn deliver_to_subscribers(&mut self, subscribers: &[u64], frame: &[u8]) {
+    fn deliver_to_subscribers(&mut self, subscribers: &[u64], frame: &[u8]) -> usize {
         let mut dead = Vec::new();
+        let mut delivered = 0usize;
         for &client_id in subscribers {
             match self.clients.get(&client_id) {
                 Some(slot) => {
-                    if !deliver(slot, frame.to_vec()) {
+                    if deliver(slot, frame.to_vec()) {
+                        delivered += 1;
+                    } else {
                         dead.push(client_id);
                     }
                 }
@@ -335,16 +381,21 @@ impl HubState {
             }
         }
         self.drop_dead_clients(&dead);
+        delivered
     }
 
-    fn broadcast_all(&mut self, frame: &[u8]) {
+    fn broadcast_all(&mut self, frame: &[u8]) -> usize {
         let mut dead = Vec::new();
+        let mut delivered = 0usize;
         for (&client_id, slot) in &self.clients {
-            if !deliver(slot, frame.to_vec()) {
+            if deliver(slot, frame.to_vec()) {
+                delivered += 1;
+            } else {
                 dead.push(client_id);
             }
         }
         self.drop_dead_clients(&dead);
+        delivered
     }
 }
 
@@ -356,8 +407,20 @@ pub enum IdlePoll {
     Idle,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum DrainPoll {
+    /// Active sessions remain or we are waiting for a fresh `active_pids` probe.
+    Waiting,
+    /// Send this NDJSON `active_pids` probe line to the multiplexer.
+    Probe(Vec<u8>),
+    /// Zero active sessions and fresh `active_pids == 0`: ready to exit cleanly.
+    Drained,
+}
+
 pub struct Hub {
     state: Mutex<HubState>,
+    mux_tx: Option<Sender<MuxInput>>,
+    journal: TurnJournalWriter,
 }
 
 /// Alias emphasizing `Hub`'s role as the authoritative multi-client session hub.
@@ -371,16 +434,29 @@ impl Default for Hub {
 
 impl Hub {
     pub fn new() -> Self {
+        Self::create(None)
+    }
+
+    pub fn with_mux_tx(mux_tx: Sender<MuxInput>) -> Self {
+        Self::create(Some(mux_tx))
+    }
+
+    fn create(mux_tx: Option<Sender<MuxInput>>) -> Self {
+        let now = Instant::now();
         Self {
             state: Mutex::new(HubState {
                 clients: HashMap::new(),
                 sessions: BTreeMap::new(),
+                orphan_pending_host_reqs: BTreeMap::new(),
                 next_client: 1,
-                idle_since: Instant::now(),
+                idle_since: now,
+                last_active_change: now,
                 probe_seq: 0,
                 probe_sent: None,
                 probe_answer: None,
             }),
+            mux_tx,
+            journal: TurnJournalWriter::start(),
         }
     }
 
@@ -414,6 +490,19 @@ impl Hub {
         lock(&self.state).clients.len()
     }
 
+    pub fn active_session_count(&self) -> usize {
+        lock(&self.state)
+            .sessions
+            .values()
+            .filter(|s| s.active)
+            .count()
+    }
+
+    /// Drains all queued durable write-through snapshots and stops the journal worker.
+    pub fn flush_journal(&self) {
+        self.journal.shutdown();
+    }
+
     /// Records client activity (resets the idle timer).
     pub fn touch(&self) {
         lock(&self.state).idle_since = Instant::now();
@@ -438,8 +527,10 @@ impl Hub {
         turn_id: Option<&str>,
         agent: &str,
         model: Option<&str>,
+        session_dir: Option<&str>,
     ) {
         let mut st = lock(&self.state);
+        let now = Instant::now();
         let session = st
             .sessions
             .entry(chat_id.to_owned())
@@ -448,11 +539,29 @@ impl Hub {
         session.turn_id = turn_id.map(str::to_owned);
         session.agent = Some(agent.to_owned());
         session.model = model.map(str::to_owned);
+        session.session_dir = session_dir
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
         session.buffer.clear();
+        session.dropped_count = 0;
+        session.accumulator.reset(Some(agent), model);
+        session.last_checkpoint = None;
         session.pending_approvals.clear();
         session.settled_approvals.clear();
+        session.pending_host_reqs.clear();
         session.subscribers.insert(client_id);
-        st.idle_since = Instant::now();
+        st.idle_since = now;
+        st.last_active_change = now;
+    }
+
+    /// Clears a parked host capability request once a client forwards its `res`.
+    pub fn note_host_response(&self, req_id: &str) {
+        let mut st = lock(&self.state);
+        st.orphan_pending_host_reqs.remove(req_id);
+        for session in st.sessions.values_mut() {
+            session.pending_host_reqs.remove(req_id);
+        }
     }
 
     /// Ensures `client_id` is subscribed to `chat_id` (e.g. when sending a
@@ -589,14 +698,36 @@ impl Hub {
                 Vec::new()
             },
             pending_approvals: session.pending_approvals.values().cloned().collect(),
+            dropped_count: session.dropped_count,
+            snapshot: session
+                .accumulator
+                .has_data()
+                .then(|| session.accumulator.snapshot()),
         };
+        let parked_reqs: Vec<Vec<u8>> = session
+            .pending_host_reqs
+            .values()
+            .map(|r| r.frame.clone())
+            .collect();
         let payload = serde_json::to_value(result).unwrap_or_else(|_| json!({}));
         let frame = encode_frame(&Envelope::ok_res(req_id, payload));
 
-        let delivered = match st.clients.get(&client_id) {
+        let mut delivered = match st.clients.get(&client_id) {
             Some(slot) => deliver(slot, frame),
             None => false,
         };
+        if delivered {
+            for req_frame in parked_reqs {
+                let ok = match st.clients.get(&client_id) {
+                    Some(slot) => deliver(slot, req_frame),
+                    None => false,
+                };
+                if !ok {
+                    delivered = false;
+                    break;
+                }
+            }
+        }
         if !delivered {
             st.drop_dead_clients(&[client_id]);
         }
@@ -688,67 +819,152 @@ impl Hub {
                 } => {
                     let mut frame = line.into_bytes();
                     frame.push(b'\n');
-                    let mut st = lock(&self.state);
-                    let is_new = !st.sessions.contains_key(chat_id);
-                    let session = st
-                        .sessions
-                        .entry(chat_id.clone())
-                        .or_insert_with(|| SessionState::new(chat_id.clone()));
+                    let now = Instant::now();
+                    let flush_job = {
+                        let mut st = lock(&self.state);
+                        let is_new = !st.sessions.contains_key(chat_id);
+                        let session = st
+                            .sessions
+                            .entry(chat_id.clone())
+                            .or_insert_with(|| SessionState::new(chat_id.clone()));
 
-                    if let Some(tid) = turn_id {
-                        session.turn_id = Some(tid.clone());
-                    }
-                    let (ev_agent, ev_model) = event_agent_and_model(event);
-                    if let Some(a) = ev_agent {
-                        if session.agent.is_none() {
-                            session.agent = Some(a.to_owned());
+                        if let Some(tid) = turn_id {
+                            session.turn_id = Some(tid.clone());
                         }
-                    }
-                    if let Some(m) = ev_model {
-                        session.model = Some(m.to_owned());
-                    }
-
-                    match event {
-                        StreamEvent::ApprovalRequired(payload) => {
-                            if is_new {
-                                session.active = true;
-                            }
-                            session.settled_approvals.remove(&payload.action_id);
-                            session
-                                .pending_approvals
-                                .insert(payload.action_id.clone(), env.clone());
-                        }
-                        StreamEvent::ApprovalCancelled { action_id, .. } => {
-                            session.pending_approvals.remove(action_id);
-                        }
-                        StreamEvent::TurnComplete(_) => {
-                            session.active = false;
-                            session.pending_approvals.clear();
-                        }
-                        _ => {
-                            if is_new {
-                                session.active = true;
+                        let (ev_agent, ev_model) = event_agent_and_model(event);
+                        if let Some(a) = ev_agent {
+                            if session.agent.is_none() {
+                                session.agent = Some(a.to_owned());
                             }
                         }
-                    }
+                        if let Some(m) = ev_model {
+                            session.model = Some(m.to_owned());
+                        }
 
-                    session.push_event(env);
-                    let subscribers: Vec<u64> = session.subscribers.iter().copied().collect();
-                    st.deliver_to_subscribers(&subscribers, &frame);
+                        session.accumulator.apply(event);
+
+                        let is_turn_complete = matches!(event, StreamEvent::TurnComplete(_));
+                        match event {
+                            StreamEvent::ApprovalRequired(payload) => {
+                                if is_new {
+                                    session.active = true;
+                                }
+                                session.settled_approvals.remove(&payload.action_id);
+                                session
+                                    .pending_approvals
+                                    .insert(payload.action_id.clone(), env.clone());
+                            }
+                            StreamEvent::ApprovalCancelled { action_id, .. } => {
+                                session.pending_approvals.remove(action_id);
+                            }
+                            StreamEvent::TurnComplete(_) => {
+                                session.active = false;
+                                session.pending_approvals.clear();
+                            }
+                            _ => {
+                                if is_new {
+                                    session.active = true;
+                                }
+                            }
+                        }
+
+                        let cid = chat_id.clone();
+                        session.push_event(env);
+                        let subscribers: Vec<u64> = session.subscribers.iter().copied().collect();
+
+                        // Detached durable write-through when no UI client is attached.
+                        let job = if subscribers.is_empty() {
+                            if let Some(dir) = session.session_dir.clone() {
+                                let checkpoint_due = session.accumulator.is_dirty()
+                                    && session.last_checkpoint.is_none_or(|t| {
+                                        now.saturating_duration_since(t)
+                                            >= DETACHED_CHECKPOINT_INTERVAL
+                                    });
+                                if is_turn_complete || checkpoint_due {
+                                    let snap = session.accumulator.snapshot();
+                                    session.accumulator.mark_flushed();
+                                    session.last_checkpoint = Some(now);
+                                    Some((dir, cid, snap))
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+
+                        if is_turn_complete || is_new {
+                            st.last_active_change = now;
+                        }
+                        st.deliver_to_subscribers(&subscribers, &frame);
+                        job
+                    };
+                    if let Some((session_dir, cid, snap)) = flush_job {
+                        self.journal.enqueue(session_dir, cid, snap);
+                    }
                     return;
                 }
-                Envelope::Req { ref chat_id, .. } => {
+                Envelope::Req {
+                    ref id,
+                    ref chat_id,
+                    ref method,
+                    ..
+                } => {
                     let mut frame = line.into_bytes();
                     frame.push(b'\n');
-                    let mut st = lock(&self.state);
-                    let targets: Option<Vec<u64>> = chat_id
-                        .as_deref()
-                        .and_then(|cid| st.sessions.get(cid))
-                        .filter(|s| !s.subscribers.is_empty())
-                        .map(|s| s.subscribers.iter().copied().collect());
-                    match targets {
-                        Some(subs) => st.deliver_to_subscribers(&subs, &frame),
-                        None => st.broadcast_all(&frame),
+                    let synth_reply = {
+                        let mut st = lock(&self.state);
+                        let delivered = if st.clients.is_empty() {
+                            0
+                        } else {
+                            let targets: Option<Vec<u64>> = chat_id
+                                .as_deref()
+                                .and_then(|cid| st.sessions.get(cid))
+                                .filter(|s| !s.subscribers.is_empty())
+                                .map(|s| s.subscribers.iter().copied().collect());
+                            match targets {
+                                Some(subs) => {
+                                    let n = st.deliver_to_subscribers(&subs, &frame);
+                                    if n == 0 && !st.clients.is_empty() {
+                                        st.broadcast_all(&frame)
+                                    } else {
+                                        n
+                                    }
+                                }
+                                None => st.broadcast_all(&frame),
+                            }
+                        };
+                        if delivered == 0 {
+                            if method == METHOD_AGY_TRAJECTORY_READ {
+                                Some(no_host_client_frame(id))
+                            } else {
+                                let parked = PendingHostReq {
+                                    id: id.clone(),
+                                    frame,
+                                    parked_at: Instant::now(),
+                                };
+                                match chat_id.as_deref().filter(|s| !s.trim().is_empty()) {
+                                    Some(cid) => {
+                                        let session = st
+                                            .sessions
+                                            .entry(cid.to_owned())
+                                            .or_insert_with(|| SessionState::new(cid.to_owned()));
+                                        session.pending_host_reqs.insert(id.clone(), parked);
+                                    }
+                                    None => {
+                                        st.orphan_pending_host_reqs.insert(id.clone(), parked);
+                                    }
+                                }
+                                None
+                            }
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(reply_bytes) = synth_reply {
+                        self.send_to_mux(reply_bytes);
                     }
                     return;
                 }
@@ -759,6 +975,109 @@ impl Hub {
         let mut frame = line.into_bytes();
         frame.push(b'\n');
         self.broadcast(frame);
+    }
+
+    fn send_to_mux(&self, frame: Vec<u8>) {
+        if let Some(tx) = &self.mux_tx {
+            let _ = tx.send(MuxInput::Data(frame));
+        }
+    }
+
+    /// Sweeps parked host capability requests that waited longer than `timeout`
+    /// with no client answering, synthesizing `NO_HOST_CLIENT` responses into
+    /// `mux_tx` so detached turns never hang indefinitely.
+    pub fn sweep_expired_host_reqs(&self, now: Instant, timeout: Duration) -> usize {
+        let expired_ids: Vec<String> = {
+            let mut st = lock(&self.state);
+            let mut expired = Vec::new();
+            st.orphan_pending_host_reqs.retain(|_, req| {
+                if now.saturating_duration_since(req.parked_at) >= timeout {
+                    expired.push(req.id.clone());
+                    false
+                } else {
+                    true
+                }
+            });
+            for session in st.sessions.values_mut() {
+                session.pending_host_reqs.retain(|_, req| {
+                    if now.saturating_duration_since(req.parked_at) >= timeout {
+                        expired.push(req.id.clone());
+                        false
+                    } else {
+                        true
+                    }
+                });
+            }
+            expired
+        };
+        let count = expired_ids.len();
+        for id in expired_ids {
+            self.send_to_mux(no_host_client_frame(&id));
+        }
+        count
+    }
+
+    /// Flushes any detached sessions whose accumulated turn state is dirty and
+    /// due for a periodic checkpoint.
+    pub fn flush_due_checkpoints(&self, now: Instant) {
+        let jobs: Vec<(String, String, TurnSnapshot)> = {
+            let mut st = lock(&self.state);
+            let mut out = Vec::new();
+            for session in st.sessions.values_mut() {
+                if !session.subscribers.is_empty() || !session.accumulator.is_dirty() {
+                    continue;
+                }
+                let Some(dir) = session.session_dir.clone() else {
+                    continue;
+                };
+                if session.last_checkpoint.is_some_and(|t| {
+                    now.saturating_duration_since(t) < DETACHED_CHECKPOINT_INTERVAL
+                }) {
+                    continue;
+                }
+                let snap = session.accumulator.snapshot();
+                session.accumulator.mark_flushed();
+                session.last_checkpoint = Some(now);
+                out.push((dir, session.chat_id.clone(), snap));
+            }
+            out
+        };
+        for (dir, cid, snap) in jobs {
+            self.journal.enqueue(dir, cid, snap);
+        }
+    }
+
+    /// Advances the drain-and-recycle state machine once `clankerd/drain` has
+    /// been called: exits immediately once zero sessions are active AND a fresh
+    /// `active_pids` probe reports `0`, without waiting for the idle timeout.
+    pub fn drain_poll(&self, now: Instant, drain_started_at: Instant) -> DrainPoll {
+        let mut st = lock(&self.state);
+        if st.sessions.values().any(|s| s.active) {
+            return DrainPoll::Waiting;
+        }
+        let since = drain_started_at.max(st.last_active_change);
+        let fresh_zero = matches!(
+            st.probe_answer,
+            Some((at, 0)) if at >= since && now.saturating_duration_since(at) <= PROBE_FRESHNESS
+        );
+        if fresh_zero {
+            return DrainPoll::Drained;
+        }
+        if st
+            .probe_sent
+            .is_none_or(|t| t < since || now.saturating_duration_since(t) >= PROBE_INTERVAL)
+        {
+            st.probe_seq += 1;
+            st.probe_sent = Some(now);
+            let frame = format!(
+                r#"{{"v":1,"kind":"cmd","id":"{PROBE_ID_PREFIX}{}","command":{{"type":"active_pids"}}}}"#,
+                st.probe_seq
+            );
+            let mut bytes = frame.into_bytes();
+            bytes.push(b'\n');
+            return DrainPoll::Probe(bytes);
+        }
+        DrainPoll::Waiting
     }
 
     fn send_to(&self, client: u64, frame: Vec<u8>) {
@@ -932,7 +1251,7 @@ mod tests {
         let (c1, rx1) = register_mock(&hub);
         let (c2, rx2) = register_mock(&hub);
 
-        hub.note_start_turn(c1, "chat-1", Some("turn-1"), "claude", Some("sonnet"));
+        hub.note_start_turn(c1, "chat-1", Some("turn-1"), "claude", Some("sonnet"), None);
         let ev1 = Envelope::event(
             "chat-1",
             Some("turn-1".into()),
@@ -1004,7 +1323,7 @@ mod tests {
     fn buffer_is_bounded_to_session_buffer_limit() {
         let hub = SessionHub::new();
         let (c1, _rx1) = register_mock(&hub);
-        hub.note_start_turn(c1, "chat-ring", Some("t1"), "claude", None);
+        hub.note_start_turn(c1, "chat-ring", Some("t1"), "claude", None, None);
 
         for i in 0..(SESSION_BUFFER_LIMIT + 25) {
             let ev = Envelope::event(
@@ -1031,6 +1350,8 @@ mod tests {
         };
         let attached: AttachSessionResult = serde_json::from_value(val).unwrap();
         assert_eq!(attached.replayed.len(), SESSION_BUFFER_LIMIT);
+        assert_eq!(attached.dropped_count, 25);
+        assert!(attached.snapshot.is_some());
         let first_text = match &attached.replayed[0] {
             Envelope::Event {
                 event: StreamEvent::Delta { text, .. },
@@ -1047,7 +1368,7 @@ mod tests {
         let (c1, rx1) = register_mock(&hub);
         let (c2, rx2) = register_mock(&hub);
 
-        hub.note_start_turn(c1, "chat-ap", Some("t1"), "claude", None);
+        hub.note_start_turn(c1, "chat-ap", Some("t1"), "claude", None, None);
         assert!(hub.attach_session_and_reply(c2, "a2".into(), "chat-ap", true));
         let _ = rx2.try_recv().unwrap(); // attach res
 
@@ -1104,5 +1425,141 @@ mod tests {
             hub.note_approval_response(c1, Some("chat-ap"), &reply_cmd),
             ApprovalDisposition::AlreadySettled
         );
+    }
+
+    #[test]
+    fn agy_trajectory_read_with_zero_clients_synthesizes_no_host_client_immediately() {
+        let (mux_tx, mux_rx) = mpsc::channel();
+        let hub = SessionHub::with_mux_tx(mux_tx);
+
+        let req = Envelope::req(
+            "agy-thoughts-1",
+            Some("chat-gem".into()),
+            Some("turn-1".into()),
+            METHOD_AGY_TRAJECTORY_READ,
+            json!({ "mode": "thoughts", "conversationId": "conv-1" }),
+        );
+        hub.route_outbound(serde_json::to_string(&req).unwrap());
+
+        let MuxInput::Data(bytes) = mux_rx.try_recv().expect("synthetic NO_HOST_CLIENT reply")
+        else {
+            panic!("expected MuxInput::Data");
+        };
+        let env = decode(bytes);
+        match env {
+            Envelope::Res {
+                id,
+                ok: false,
+                error: Some(err),
+                ..
+            } => {
+                assert_eq!(id, "agy-thoughts-1");
+                assert_eq!(err.code, ERR_NO_HOST_CLIENT);
+            }
+            other => panic!("expected NO_HOST_CLIENT err_res, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn non_agy_host_req_parks_replays_on_attach_and_sweeps_on_timeout() {
+        let (mux_tx, mux_rx) = mpsc::channel();
+        let hub = SessionHub::with_mux_tx(mux_tx);
+
+        // 1. Park a non-agy request while 0 clients are connected; nothing sent to mux yet.
+        let req1 = Envelope::req(
+            "cap-fs-1",
+            Some("chat-cap".into()),
+            Some("turn-1".into()),
+            "fs/read_text_file",
+            json!({ "path": "/tmp/a.txt" }),
+        );
+        hub.route_outbound(serde_json::to_string(&req1).unwrap());
+        assert!(mux_rx.try_recv().is_err(), "non-agy req must be parked");
+
+        // 2. Client attaches and receives attach_session res + replayed req1.
+        let (c1, rx1) = register_mock(&hub);
+        assert!(hub.attach_session_and_reply(c1, "att-cap".into(), "chat-cap", true));
+        let _att_res = decode(rx1.try_recv().unwrap());
+        let replayed_req = decode(rx1.try_recv().expect("parked req must replay on attach"));
+        assert_eq!(replayed_req, req1);
+
+        // Clearing on host response prevents timeout sweep from firing.
+        hub.note_host_response("cap-fs-1");
+        assert_eq!(
+            hub.sweep_expired_host_reqs(Instant::now() + Duration::from_secs(60), HOST_REQ_TIMEOUT),
+            0
+        );
+        assert!(mux_rx.try_recv().is_err());
+
+        // 3. Disconnect all clients, park another req, and verify timeout sweep synthesizes NO_HOST_CLIENT.
+        hub.unregister(c1);
+        let req2 = Envelope::req(
+            "cap-term-2",
+            Some("chat-cap".into()),
+            Some("turn-1".into()),
+            "terminal/create",
+            json!({ "command": "ls" }),
+        );
+        hub.route_outbound(serde_json::to_string(&req2).unwrap());
+        assert!(mux_rx.try_recv().is_err());
+
+        assert_eq!(
+            hub.sweep_expired_host_reqs(Instant::now() + Duration::from_secs(16), HOST_REQ_TIMEOUT),
+            1
+        );
+        let MuxInput::Data(bytes) = mux_rx
+            .try_recv()
+            .expect("expired req must synthesize reply")
+        else {
+            panic!("expected MuxInput::Data");
+        };
+        match decode(bytes) {
+            Envelope::Res {
+                id,
+                ok: false,
+                error: Some(err),
+                ..
+            } => {
+                assert_eq!(id, "cap-term-2");
+                assert_eq!(err.code, ERR_NO_HOST_CLIENT);
+            }
+            other => panic!("expected NO_HOST_CLIENT err_res, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn drain_poll_waits_for_active_turn_then_exits_after_fresh_zero_probe() {
+        let hub = SessionHub::new();
+        let (c1, _rx1) = register_mock(&hub);
+        hub.note_start_turn(c1, "chat-d", Some("t1"), "claude", None, None);
+
+        let drain_at = Instant::now();
+        // While a turn is active, drain_poll stays Waiting even with a stale zero probe.
+        assert_eq!(hub.drain_poll(drain_at, drain_at), DrainPoll::Waiting);
+
+        // Complete the turn: now drain_poll immediately requests a fresh active_pids probe
+        // even though c1 is still connected.
+        let done = Envelope::event(
+            "chat-d",
+            Some("t1".into()),
+            StreamEvent::TurnComplete(Box::default()),
+        );
+        hub.route_outbound(serde_json::to_string(&done).unwrap());
+        assert!(matches!(
+            hub.drain_poll(Instant::now(), drain_at),
+            DrainPoll::Probe(_)
+        ));
+
+        // Fresh non-zero PIDs keep it waiting; fresh zero PIDs trigger Drained immediately.
+        hub.route_outbound(
+            r#"{"v":1,"kind":"res","id":"clankerd:probe:1","ok":true,"result":{"pids":[123]}}"#
+                .into(),
+        );
+        assert_eq!(hub.drain_poll(Instant::now(), drain_at), DrainPoll::Waiting);
+
+        hub.route_outbound(
+            r#"{"v":1,"kind":"res","id":"clankerd:probe:2","ok":true,"result":{"pids":[]}}"#.into(),
+        );
+        assert_eq!(hub.drain_poll(Instant::now(), drain_at), DrainPoll::Drained);
     }
 }

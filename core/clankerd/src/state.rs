@@ -4,15 +4,43 @@
 //! with `0600` permissions on Unix so multiple local hosts (e.g. VS Code +
 //! GPUI desktop app) can discover and authenticate against one shared daemon.
 
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Computes the lowercase hex SHA-256 digest of a file by streaming 64 KiB chunks.
+pub fn compute_file_sha256(path: &Path) -> io::Result<String> {
+    let mut file = File::open(path)?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        use std::fmt::Write as _;
+        let _ = write!(&mut hex, "{byte:02x}");
+    }
+    Ok(hex)
+}
+
+/// Computes the SHA-256 hex digest of the running `clankerd` executable once at startup.
+pub fn compute_current_exe_sha256() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    compute_file_sha256(&exe).ok()
+}
 
 /// JSON payload persisted to the per-user shared daemon state file.
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -23,6 +51,12 @@ pub struct SharedDaemonState {
     pub pid: u32,
     pub protocol_version: u32,
     pub started_at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub binary_sha256: Option<String>,
+    #[serde(default)]
+    pub draining: bool,
 }
 
 impl std::fmt::Debug for SharedDaemonState {
@@ -33,6 +67,9 @@ impl std::fmt::Debug for SharedDaemonState {
             .field("pid", &self.pid)
             .field("protocol_version", &self.protocol_version)
             .field("started_at", &self.started_at)
+            .field("version", &self.version)
+            .field("binary_sha256", &self.binary_sha256)
+            .field("draining", &self.draining)
             .finish()
     }
 }
@@ -106,31 +143,32 @@ impl StateFileGuard {
     }
 
     /// Removes the state file now if it still belongs to this daemon instance.
-    pub fn remove_now(&mut self) {
+    /// Returns `true` if this call actually unlinked the state file.
+    pub fn remove_now(&mut self) -> bool {
         if self.removed {
-            return;
+            return false;
         }
         self.removed = true;
 
         #[cfg(unix)]
         if let Some(expected) = self.identity {
             use std::os::unix::fs::MetadataExt;
-            match fs::symlink_metadata(&self.path) {
+            return match fs::symlink_metadata(&self.path) {
                 Ok(meta) if (meta.dev(), meta.ino()) == expected => {
-                    let _ = fs::remove_file(&self.path);
+                    fs::remove_file(&self.path).is_ok()
                 }
-                _ => {}
-            }
-            return;
+                _ => false,
+            };
         }
 
         if let Ok(raw) = fs::read_to_string(&self.path) {
             if let Ok(state) = serde_json::from_str::<SharedDaemonState>(&raw) {
                 if state.pid == self.pid && state.endpoint == self.endpoint {
-                    let _ = fs::remove_file(&self.path);
+                    return fs::remove_file(&self.path).is_ok();
                 }
             }
         }
+        false
     }
 }
 
@@ -230,6 +268,9 @@ mod tests {
             pid,
             protocol_version: 1,
             started_at: 1_700_000_000_000,
+            version: Some("0.5.7".to_owned()),
+            binary_sha256: Some("b".repeat(64)),
+            draining: false,
         }
     }
 

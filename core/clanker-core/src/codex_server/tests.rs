@@ -91,6 +91,7 @@ fn make_turn_request(cwd: &str, turn: &Value) -> DriverTurnRequest {
             env: BTreeMap::new(),
             binary_path: Some("codex-fixture".to_owned()),
             agy_home: None,
+            session_dir: None,
         },
     }
 }

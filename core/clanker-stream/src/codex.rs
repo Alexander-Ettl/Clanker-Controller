@@ -787,6 +787,7 @@ mod tests {
                 env: BTreeMap::new(),
                 binary_path: Some("/usr/bin/codex".into()),
                 agy_home: None,
+                session_dir: None,
             },
         };
         let spec = CodexDriver::spawn_spec(&req);

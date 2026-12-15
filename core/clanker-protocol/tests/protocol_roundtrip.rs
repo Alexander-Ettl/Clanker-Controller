@@ -174,6 +174,7 @@ fn commands_capabilities_responses_and_handshake_roundtrip() {
                 env: BTreeMap::new(),
                 binary_path: None,
                 agy_home: None,
+                session_dir: None,
             })),
         ),
         Envelope::cmd(

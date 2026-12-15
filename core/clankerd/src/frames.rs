@@ -14,12 +14,14 @@ use crate::INTERNAL_ID_PREFIX;
 pub const METHOD_LIST_SESSIONS: &str = "clankerd/list_sessions";
 pub const METHOD_ATTACH_SESSION: &str = "clankerd/attach_session";
 pub const METHOD_DETACH_SESSION: &str = "clankerd/detach_session";
+pub const METHOD_DRAIN: &str = "clankerd/drain";
 
 pub const ERR_INVALID_FRAME: &str = "INVALID_FRAME";
 pub const ERR_UNSUPPORTED_VERSION: &str = "UNSUPPORTED_VERSION";
 pub const ERR_RESERVED_ID: &str = "RESERVED_ID";
 pub const ERR_FRAME_TOO_LARGE: &str = "FRAME_TOO_LARGE";
 pub const ERR_INVALID_PARAMS: &str = "INVALID_PARAMS";
+pub const ERR_DAEMON_DRAINING: &str = "DAEMON_DRAINING";
 /// `res` id used when a rejected frame carried no usable `id`.
 pub const FALLBACK_FRAME_ID: &str = "clankerd:frame";
 
@@ -49,7 +51,7 @@ pub enum Inbound {
 pub fn is_session_rpc_method(method: &str) -> bool {
     matches!(
         method,
-        METHOD_LIST_SESSIONS | METHOD_ATTACH_SESSION | METHOD_DETACH_SESSION
+        METHOD_LIST_SESSIONS | METHOD_ATTACH_SESSION | METHOD_DETACH_SESSION | METHOD_DRAIN
     )
 }
 
@@ -206,6 +208,7 @@ mod tests {
             (METHOD_LIST_SESSIONS, "{}"),
             (METHOD_ATTACH_SESSION, r#"{"chatId":"c1","replay":true}"#),
             (METHOD_DETACH_SESSION, r#"{"chatId":"c1"}"#),
+            (METHOD_DRAIN, "{}"),
         ] {
             let line = format!(
                 r#"{{"v":1,"kind":"req","id":"r-1","method":"{method}","params":{params}}}"#

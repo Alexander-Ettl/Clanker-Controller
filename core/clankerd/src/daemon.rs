@@ -23,16 +23,16 @@ use thiserror::Error;
 use crate::auth::{self, AuthOutcome, Token, ERR_UNAUTHENTICATED};
 use crate::config::Config;
 use crate::frames::{
-    self, Inbound, ERR_INVALID_PARAMS, METHOD_ATTACH_SESSION, METHOD_DETACH_SESSION,
-    METHOD_LIST_SESSIONS,
+    self, Inbound, ERR_DAEMON_DRAINING, ERR_INVALID_PARAMS, FALLBACK_FRAME_ID,
+    METHOD_ATTACH_SESSION, METHOD_DETACH_SESSION, METHOD_DRAIN, METHOD_LIST_SESSIONS,
 };
 use crate::hub::{
-    lock, ApprovalDisposition, ChannelReader, Hub, IdlePoll, MuxInput, RouterWriter,
-    CLIENT_QUEUE_FRAMES,
+    lock, ApprovalDisposition, ChannelReader, DrainPoll, Hub, IdlePoll, MuxInput, RouterWriter,
+    CLIENT_QUEUE_FRAMES, HOST_REQ_TIMEOUT,
 };
 use crate::services::ServicePool;
 use crate::signals;
-use crate::state::{self, SharedDaemonState};
+use crate::state::{self, SharedDaemonState, StateFileGuard};
 use crate::transport::{self, Conn, Listener};
 use crate::watchdog::ParentWatch;
 use crate::AUTH_METHOD;
@@ -54,6 +54,8 @@ pub enum ShutdownReason {
     ParentExited,
     /// No clients and no child CLIs for the idle timeout.
     IdleTimeout,
+    /// `clankerd/drain` completed with zero active turns and zero child CLIs.
+    Drained,
     /// SIGTERM/SIGINT/SIGHUP or a console control event.
     Signal,
 }
@@ -64,6 +66,7 @@ impl ShutdownReason {
             Self::ShutdownCommand => "shutdown_command",
             Self::ParentExited => "parent_exited",
             Self::IdleTimeout => "idle_timeout",
+            Self::Drained => "drained",
             Self::Signal => "signal",
         }
     }
@@ -129,7 +132,31 @@ struct ConnCtx {
     services: Arc<ServicePool>,
     mux_tx: Sender<MuxInput>,
     auth_timeout: Duration,
-    welcome: serde_json::Value,
+    shared: bool,
+    binary_sha256: Option<String>,
+    draining: Arc<AtomicBool>,
+    drain_started_at: Arc<Mutex<Option<Instant>>>,
+    state_guard: Arc<Mutex<Option<StateFileGuard>>>,
+}
+
+impl ConnCtx {
+    fn welcome_payload(&self) -> Value {
+        let mut payload = json!({
+            "daemon": "clankerd",
+            "version": env!("CARGO_PKG_VERSION"),
+            "protocolVersion": PROTOCOL_VERSION,
+            "pid": std::process::id(),
+            "shared": self.shared,
+            "draining": self.draining.load(Ordering::SeqCst),
+            "activeSessions": self.hub.active_session_count(),
+            "core": Handshake::v04_default(env!("CARGO_PKG_VERSION")),
+            "services": ServiceCapabilities::current(),
+        });
+        if let Some(sha) = &self.binary_sha256 {
+            payload["binarySha256"] = Value::String(sha.clone());
+        }
+        payload
+    }
 }
 
 /// Runs the daemon until a shutdown reason fires. Writes one JSON "ready" line to
@@ -148,8 +175,11 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
     let endpoint = listener.endpoint().to_owned();
 
     let latch = Arc::new(ShutdownLatch::default());
-    let hub = Arc::new(Hub::new());
     let (mux_tx, mux_rx) = mpsc::channel::<MuxInput>();
+    let hub = Arc::new(Hub::with_mux_tx(mux_tx.clone()));
+    let binary_sha256 = state::compute_current_exe_sha256();
+    let draining = Arc::new(AtomicBool::new(false));
+    let drain_started_at: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
 
     let mux_thread = {
         let hub = Arc::clone(&hub);
@@ -192,26 +222,8 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
 
     let token_for_state = token.expose().to_owned();
     let services = Arc::new(ServicePool::start());
-    let ctx = Arc::new(ConnCtx {
-        token,
-        hub: Arc::clone(&hub),
-        services: Arc::clone(&services),
-        mux_tx: mux_tx.clone(),
-        auth_timeout: config.auth_timeout,
-        welcome: json!({
-            "daemon": "clankerd",
-            "version": env!("CARGO_PKG_VERSION"),
-            "protocolVersion": PROTOCOL_VERSION,
-            "pid": std::process::id(),
-            "shared": config.shared,
-            "core": Handshake::v04_default(env!("CARGO_PKG_VERSION")),
-            "services": ServiceCapabilities::current(),
-        }),
-    });
-    let stop_accept = Arc::new(AtomicBool::new(false));
-    let accept_thread = spawn_acceptor(listener, Arc::clone(&stop_accept), ctx)?;
 
-    let mut state_guard = if config.shared || config.state_file.is_some() {
+    let state_guard_initial = if config.shared || config.state_file.is_some() {
         let state_path = config
             .state_file
             .clone()
@@ -222,6 +234,9 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
             pid: std::process::id(),
             protocol_version: PROTOCOL_VERSION,
             started_at: state::now_unix_ms(),
+            version: Some(env!("CARGO_PKG_VERSION").to_owned()),
+            binary_sha256: binary_sha256.clone(),
+            draining: false,
         };
         Some(
             state::write_atomic(&state_path, &shared_state).map_err(io_err(format!(
@@ -232,6 +247,25 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
     } else {
         None
     };
+    let state_file_for_ready = state_guard_initial
+        .as_ref()
+        .map(|g| g.path().to_string_lossy().into_owned());
+    let state_guard = Arc::new(Mutex::new(state_guard_initial));
+
+    let ctx = Arc::new(ConnCtx {
+        token,
+        hub: Arc::clone(&hub),
+        services: Arc::clone(&services),
+        mux_tx: mux_tx.clone(),
+        auth_timeout: config.auth_timeout,
+        shared: config.shared,
+        binary_sha256: binary_sha256.clone(),
+        draining: Arc::clone(&draining),
+        drain_started_at: Arc::clone(&drain_started_at),
+        state_guard: Arc::clone(&state_guard),
+    });
+    let stop_accept = Arc::new(AtomicBool::new(false));
+    let accept_thread = spawn_acceptor(listener, Arc::clone(&stop_accept), ctx)?;
 
     let ready_line = json!({
         "name": "clankerd",
@@ -242,8 +276,9 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
         "endpoint": endpoint,
         "authMethod": AUTH_METHOD,
         "shared": config.shared,
+        "binarySha256": binary_sha256,
         "tokenFile": token_file.as_ref().map(|f| f.0.to_string_lossy().into_owned()),
-        "stateFile": state_guard.as_ref().map(|g| g.path().to_string_lossy().into_owned()),
+        "stateFile": state_file_for_ready,
     });
     if let Err(err) = writeln!(ready, "{ready_line}").and_then(|()| ready.flush()) {
         eprintln!("clankerd: could not write ready line: {err}");
@@ -257,8 +292,23 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
             latch.request(ShutdownReason::Signal);
             continue;
         }
-        if let Some(idle_timeout) = config.idle_timeout {
-            match hub.idle_poll(Instant::now(), idle_timeout) {
+        let now = Instant::now();
+        hub.sweep_expired_host_reqs(now, HOST_REQ_TIMEOUT);
+        hub.flush_due_checkpoints(now);
+
+        let drain_since = *lock(&drain_started_at);
+        if draining.load(Ordering::SeqCst) {
+            if let Some(started_at) = drain_since {
+                match hub.drain_poll(now, started_at) {
+                    DrainPoll::Drained => latch.request(ShutdownReason::Drained),
+                    DrainPoll::Probe(frame) => {
+                        let _ = mux_tx.send(MuxInput::Data(frame));
+                    }
+                    DrainPoll::Waiting => {}
+                }
+            }
+        } else if let Some(idle_timeout) = config.idle_timeout {
+            match hub.idle_poll(now, idle_timeout) {
                 IdlePoll::Idle => latch.request(ShutdownReason::IdleTimeout),
                 IdlePoll::Probe(frame) => {
                     let _ = mux_tx.send(MuxInput::Data(frame));
@@ -270,7 +320,7 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
 
     // Remove the shared discovery file immediately so new clients do not attach
     // to a shutting-down daemon while teardown drains.
-    if let Some(mut guard) = state_guard.take() {
+    if let Some(mut guard) = lock(&state_guard).take() {
         guard.remove_now();
     }
 
@@ -308,6 +358,10 @@ fn teardown(
     } else {
         eprintln!("clankerd: multiplexer did not stop within {MUX_EXIT_GRACE:?}");
     }
+
+    // Ensure any queued detached turn write-throughs (e.g. final TurnComplete)
+    // land on disk before the daemon exits.
+    hub.flush_journal();
 
     // Let writers flush what the multiplexer queued (e.g. the `shutdown` ack).
     hub.close_all();
@@ -488,7 +542,7 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
         }
         AuthOutcome::Accepted { id } => {
             if out
-                .try_send(encode(&Envelope::ok_res(id, ctx.welcome.clone())))
+                .try_send(encode(&Envelope::ok_res(id, ctx.welcome_payload())))
                 .is_err()
             {
                 return;
@@ -519,7 +573,7 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
                 } => {
                     rejects = 0;
                     ctx.hub.touch();
-                    if !handle_daemon_rpc(client_id, &ctx.hub, &out, id, chat_id, &method, params) {
+                    if !handle_daemon_rpc(client_id, ctx, &out, id, chat_id, &method, params) {
                         break;
                     }
                     continue;
@@ -538,7 +592,21 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
                     {
                         match command {
                             Command::StartTurn(start) => {
-                                if let Some(cid) =
+                                if ctx.draining.load(Ordering::SeqCst) {
+                                    should_forward = false;
+                                    let reply_id =
+                                        id.clone().unwrap_or_else(|| FALLBACK_FRAME_ID.to_owned());
+                                    let err_frame = encode(&Envelope::err_res(
+                                        reply_id,
+                                        RpcError::new(
+                                            ERR_DAEMON_DRAINING,
+                                            "daemon is draining for upgrade",
+                                        ),
+                                    ));
+                                    if out.try_send(err_frame).is_err() {
+                                        break;
+                                    }
+                                } else if let Some(cid) =
                                     chat_id.as_deref().filter(|s| !s.trim().is_empty())
                                 {
                                     ctx.hub.note_start_turn(
@@ -547,6 +615,7 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
                                         turn_id.as_deref(),
                                         &start.agent,
                                         start.model.as_deref(),
+                                        start.session_dir.as_deref(),
                                     );
                                 }
                             }
@@ -597,6 +666,11 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
                 Inbound::Response => {
                     rejects = 0;
                     ctx.hub.touch();
+                    if let Ok(val) = serde_json::from_str::<Value>(&line) {
+                        if let Some(req_id) = val.get("id").and_then(Value::as_str) {
+                            ctx.hub.note_host_response(req_id);
+                        }
+                    }
                     let mut raw = line.into_bytes();
                     raw.push(b'\n');
                     if ctx.mux_tx.send(MuxInput::Data(raw)).is_err() {
@@ -621,14 +695,44 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
 
 fn handle_daemon_rpc(
     client_id: u64,
-    hub: &Hub,
+    ctx: &ConnCtx,
     out: &SyncSender<Vec<u8>>,
     id: String,
     envelope_chat_id: Option<String>,
     method: &str,
     params: Value,
 ) -> bool {
+    let hub = &ctx.hub;
     match method {
+        METHOD_DRAIN => {
+            ctx.draining.store(true, Ordering::SeqCst);
+            let state_file_removed = {
+                let mut guard_slot = lock(&ctx.state_guard);
+                if let Some(mut guard) = guard_slot.take() {
+                    guard.remove_now()
+                } else {
+                    false
+                }
+            };
+            let active_sessions = hub.active_session_count();
+            let frame = encode(&Envelope::ok_res(
+                id,
+                json!({
+                    "draining": true,
+                    "activeSessions": active_sessions,
+                    "stateFileRemoved": state_file_removed,
+                }),
+            ));
+            let sent = out.try_send(frame).is_ok();
+            // Arm the supervisor's drain exit check after queuing the RPC reply
+            // so the caller is guaranteed to receive the drain response before
+            // teardown closes connections.
+            let mut started = lock(&ctx.drain_started_at);
+            if started.is_none() {
+                *started = Some(Instant::now());
+            }
+            sent
+        }
         METHOD_LIST_SESSIONS => {
             let sessions = hub.list_sessions();
             let frame = encode(&Envelope::ok_res(id, json!({ "sessions": sessions })));
