@@ -4355,8 +4355,12 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
   padding: 7px 14px 7px 8px;
 }
 .msg-pending.is-tool:has(.pending-detail:not(:empty)) {
-  border-radius: 16px;
-  padding-bottom: 8px;
+  border-radius: var(--pill);
+  padding: 8px 20px 8px 14px;
+}
+.msg-pending.is-tool:has(.pending-detail:not(:empty)) .pending-progress {
+  left: 22px;
+  right: 22px;
 }
 .msg-pending.is-tool:focus-visible {
   outline: 2px solid var(--accent);
@@ -4390,6 +4394,10 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
   width: 16px;
   height: 16px;
   color: var(--agent);
+}
+.msg-pending.is-tool:has(.pending-detail:not(:empty)) .pending-tool-icon {
+  grid-row: 1 / span 2;
+  align-self: center;
 }
 .pending-tool-icon::before {
   content: '';
@@ -10912,6 +10920,20 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.msg:not(.msg-us
   background: var(--chat-bg);
   box-shadow: 0 0 0 3px var(--chat-bg), inset 0 0 0 1.5px var(--rail);
   animation: rail-node 1.8s ease-in-out infinite;
+}
+
+/* Center the active bookspine node vertically on the trailing Thinking / Running-tool pill. */
+.turn:not(.is-done):has(> .msg-pending:last-child:not(.is-waiting))::before {
+  bottom: 18px;
+}
+.turn:not(.is-done):has(> .msg-pending:last-child:not(.is-waiting))::after {
+  bottom: 11.5px;
+}
+.turn:not(.is-done):has(> .msg-pending.is-tool:last-child .pending-detail:not(:empty))::before {
+  bottom: 27px;
+}
+.turn:not(.is-done):has(> .msg-pending.is-tool:last-child .pending-detail:not(:empty))::after {
+  bottom: 21.2px;
 }
 
 @keyframes rail-flow {
