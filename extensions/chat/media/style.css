@@ -10216,6 +10216,16 @@ body.vscode-light .question-other {
   color: var(--notice-icon);
 }
 .chat-notice-text { flex: 0 1 auto; max-width: calc(100% - 22px); overflow-wrap: anywhere; }
+/* Top-level notices outside a .turn (e.g. "Continue is scheduled for when usage resets."):
+   center the 14px icon directly under the 8px turn spine (1px + 7px = 8px) and keep the
+   message text flush with the 28px turn prose column (1px + 14px + 13px = 28px). */
+.transcript > .chat-notice {
+  padding-left: 1px;
+  gap: 1px 13px;
+}
+.transcript > .chat-notice .chat-notice-text {
+  max-width: calc(100% - 27px);
+}
 .chat-notice-text strong { color: var(--text-primary); font-weight: 600; }
 .chat-notice:is(.is-memory, .is-provider-warning) { --notice-icon: var(--fg-amber, var(--accent)); }
 .chat-notice.is-subagent-error { --notice-icon: var(--fg-red); color: var(--fg-red); }
