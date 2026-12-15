@@ -1124,7 +1124,7 @@ test('the chat host records quota errors against the model that actually ran', a
   run.streamEngine.emit('event', { type: 'delta', agent: 'gemini', text: `Gemini error: ${detail}` });
   assert.deepEqual(recorded, []);
   run.streamEngine.emit('event', { type: 'delta', agent: 'gemini', text: `Gemini error: ${detail}`, agyQuotaError: detail });
-  assert.deepEqual(recorded, [['antigravityClaudeGpt', detail]]);
+  assert.deepEqual(recorded, [['antigravityClaudeGpt', detail, { account: 'default' }]]);
 });
 
 test('usage limits automatically schedule Continue without a window, preserve the model and resume after reset', async t => {
