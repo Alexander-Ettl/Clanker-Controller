@@ -103,7 +103,7 @@
 
   // Lightweight synchronous extension detectors so main.js knows when to lazy-load the ~450 KB rich-media bundle.
   const INLINE_AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'm4b', 'm4r', 'aac', 'flac', 'aiff', 'aif', 'wma', 'weba', 'mka', 'amr', 'caf', 'alac', 'mp2', 'ac3']);
-  const INLINE_VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov', 'ogv', 'mkv', 'avi', 'mts', 'm2ts']);
+  const INLINE_VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov', 'ogv', 'mkv', 'avi', 'm2ts']);
   const INLINE_CAD_EXTS = new Set(['stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'blend', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos']);
   const DOC_TEXT_RE = /\.(jsonl?|md|markdown|txt|log|ya?ml|toml|xml|html?|css|scss|[cm]?js|jsx|tsx?|py|ps1|sh|bat|cmd|sql|ini|cfg|conf|env|rs|go|java|kt|cs|c|h|cpp|hpp|rb|php|lua|swift|vue|svelte|astro)$/i;
   function inlineMediaKindForExt(ext) {
@@ -13252,10 +13252,10 @@
   // Which FILE_ICONS glyph an extension gets; anything unlisted is a plain doc.
   const FILE_KIND = Object.fromEntries([
     ['pdf', 'pdf'],
-    ...['js', 'mjs', 'cjs', 'ts', 'tsx', 'jsx', 'astro', 'css', 'scss', 'sass', 'less', 'html', 'htm', 'json', 'jsonc', 'jsonl', 'py', 'ps1', 'psm1', 'psd1', 'sh', 'bash', 'zsh', 'fish', 'bat', 'cmd', 'yml', 'yaml', 'toml', 'rs', 'go', 'c', 'h', 'cpp', 'cc', 'cxx', 'hpp', 'hxx', 'ino', 'java', 'kt', 'kts', 'swift', 'rb', 'php', 'sql', 'xml', 'vue', 'svelte', 'qml', 'qrc', 'ui', 'cmake', 'mk', 'gradle', 'dart', 'zig', 'nim', 'lua', 'r', 'ipynb', 'proto', 'graphql', 'gql', 'prisma', 'tf', 'hcl', 'nix', 'glsl', 'wgsl', 'hlsl', 'cs', 'fs', 'vb', 'ex', 'exs', 'erl', 'hs', 'ml', 'clj', 'scala', 'groovy', 'pl', 'awk', 'sed', 'ini', 'cfg', 'conf', 'service', 'socket', 'timer', 'desktop', 'rules', 'gitignore', 'gitattributes', 'gitmodules', 'editorconfig', 'dockerignore', 'npmrc', 'nvmrc', 'eslintrc', 'prettierrc', 'makefile', 'gnumakefile', 'dockerfile', 'containerfile', 'justfile', 'env'].map((ext) => [ext, 'code']),
+    ...['js', 'mjs', 'cjs', 'ts', 'mts', 'cts', 'tsx', 'jsx', 'astro', 'css', 'scss', 'sass', 'less', 'html', 'htm', 'json', 'jsonc', 'jsonl', 'py', 'ps1', 'psm1', 'psd1', 'sh', 'bash', 'zsh', 'fish', 'bat', 'cmd', 'yml', 'yaml', 'toml', 'rs', 'go', 'c', 'h', 'cpp', 'cc', 'cxx', 'hpp', 'hxx', 'ino', 'java', 'kt', 'kts', 'swift', 'rb', 'php', 'sql', 'xml', 'vue', 'svelte', 'qml', 'qrc', 'ui', 'cmake', 'mk', 'gradle', 'dart', 'zig', 'nim', 'lua', 'r', 'ipynb', 'proto', 'graphql', 'gql', 'prisma', 'tf', 'hcl', 'nix', 'glsl', 'wgsl', 'hlsl', 'cs', 'fs', 'vb', 'ex', 'exs', 'erl', 'hs', 'ml', 'clj', 'scala', 'groovy', 'pl', 'awk', 'sed', 'ini', 'cfg', 'conf', 'service', 'socket', 'timer', 'desktop', 'rules', 'gitignore', 'gitattributes', 'gitmodules', 'editorconfig', 'dockerignore', 'npmrc', 'nvmrc', 'eslintrc', 'prettierrc', 'makefile', 'gnumakefile', 'dockerfile', 'containerfile', 'justfile', 'env'].map((ext) => [ext, 'code']),
     ...[...CHAT_IMAGE_EXTS, 'tif', 'tiff', 'heic', 'psd'].map((ext) => [ext, 'image']),
     ...['wav', 'mp3', 'ogg', 'flac', 'm4a', 'aac', 'opus', 'wma', 'aiff'].map((ext) => [ext, 'audio']),
-    ...['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v', 'ogv', 'mts', 'm2ts', 'otio'].map((ext) => [ext, 'video']),
+    ...['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v', 'ogv', 'm2ts', 'otio'].map((ext) => [ext, 'video']),
     ...['zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'deb', 'rpm', 'dmg', 'apk', 'vsix', 'iso'].map((ext) => [ext, 'archive']),
     ...['stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'blend', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos'].map((ext) => [ext, 'cad']),
     ['dir', 'folder'],

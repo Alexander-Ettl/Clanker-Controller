@@ -1686,7 +1686,7 @@ const blendToGlb = lazyFn(getBlenderPreviewMod, 'blendToGlb');
 const renderBlenderPreview = lazyFn(getBlenderPreviewMod, 'renderBlenderPreview');
 const ATTACHMENT_TYPES = {
   '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.png': 'image/png', '.apng': 'image/apng', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp', '.avif': 'image/avif', '.ico': 'image/x-icon',
-  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.ogv': 'video/ogg', '.mkv': 'video/x-matroska', '.avi': 'video/x-msvideo', '.mts': 'video/mp2t', '.m2ts': 'video/mp2t',
+  '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.ogv': 'video/ogg', '.mkv': 'video/x-matroska', '.avi': 'video/x-msvideo', '.m2ts': 'video/mp2t',
   '.otio': 'application/vnd.opentimelineio+json',
   '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.oga': 'audio/ogg', '.opus': 'audio/ogg', '.m4a': 'audio/mp4', '.m4b': 'audio/mp4', '.m4r': 'audio/mp4', '.aac': 'audio/aac', '.flac': 'audio/flac', '.aiff': 'audio/aiff', '.aif': 'audio/aiff', '.wma': 'audio/x-ms-wma', '.weba': 'audio/webm', '.mka': 'audio/x-matroska', '.amr': 'audio/amr', '.caf': 'audio/x-caf', '.alac': 'audio/mp4', '.mp2': 'audio/mpeg', '.ac3': 'audio/ac3',
   '.doc': 'application/msword', '.xls': 'application/vnd.ms-excel', '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',

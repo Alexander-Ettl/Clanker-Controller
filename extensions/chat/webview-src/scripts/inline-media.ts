@@ -5,7 +5,7 @@
   'use strict';
 
   const AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'm4b', 'm4r', 'aac', 'flac', 'aiff', 'aif', 'wma', 'weba', 'mka', 'amr', 'caf', 'alac', 'mp2', 'ac3']);
-  const VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov', 'ogv', 'mkv', 'avi', 'mts', 'm2ts']);
+  const VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov', 'ogv', 'mkv', 'avi', 'm2ts']);
   const OTIO_EXTS = new Set(['otio']);
   const PDF_EXTS = new Set(['pdf']);
   const TABLE_EXTS = new Set(['csv', 'tsv']);
