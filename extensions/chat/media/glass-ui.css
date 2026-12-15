@@ -356,14 +356,19 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     box-shadow: inset 0 0 0 1px var(--accent), var(--gc-lit-soft);
     color: var(--text-primary);
   }
-  & :is(.image-lightbox-open, .image-lightbox-markup, .image-lightbox-close, .image-lightbox-download, .image-lightbox-step) {
+  & :is(.image-lightbox-open, .image-lightbox-markup, .preview-point-tool, .image-lightbox-close, .image-lightbox-download, .image-lightbox-step) {
     border-color: transparent;
     background: var(--gc-sheen), rgb(var(--panel) / 0.9);
     color: var(--text-primary);
     box-shadow: var(--shadow-control), var(--gc-hair), var(--gc-lit);
   }
-  & :is(.image-lightbox-open, .image-lightbox-markup, .image-lightbox-close, .image-lightbox-download, .image-lightbox-step):not([aria-disabled="true"]):hover {
+  & :is(.image-lightbox-open, .image-lightbox-markup, .preview-point-tool, .image-lightbox-close, .image-lightbox-download, .image-lightbox-step):not([aria-disabled="true"]):hover {
     background: var(--gc-sheen), rgb(var(--panel-raised) / 0.96);
+  }
+  & :is(.preview-review, .pdf-preview-controls) {
+    border-color: transparent;
+    background: var(--gc-sheen), rgb(var(--panel) / 0.9);
+    box-shadow: var(--shadow-control), var(--gc-hair), var(--gc-lit);
   }
   & .attachment-doc:not(.has-frame) {
     background: var(--gc-sheen-soft), rgb(var(--ink) / 0.045);

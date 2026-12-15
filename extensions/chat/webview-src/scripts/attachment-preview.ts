@@ -5,17 +5,27 @@
     pages: number;
   }
 
-  interface PdfRenderedPage {
-    pageNumber: number;
-    numPages: number;
-    dataUrl: string;
-    width: number;
-    height: number;
-  }
-
   interface PdfViewerOptions {
     onSave?: (marks: any[]) => Promise<void> | void;
   }
+
+  const ICONS = {
+    highlight: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9.6 2.6 3.8 3.8-5.6 5.6H4v-3.8l5.6-5.6Z"/><path d="M2.5 13.8h11" stroke-width="1.6"/></svg>',
+    strike: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 8h11"/><path d="M10.7 5.2c-.3-1.2-1.4-2-2.8-2-1.5 0-2.6.8-2.6 2 0 .9.5 1.5 1.6 1.8"/><path d="M5.2 10.9c.4 1.2 1.5 1.9 2.9 1.9 1.6 0 2.7-.8 2.7-2.1 0-.5-.2-.9-.5-1.2"/></svg>',
+    comment: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3.5h10A1.5 1.5 0 0 1 14.5 5v5.5A1.5 1.5 0 0 1 13 12H7.2L4 14.2V12H3a1.5 1.5 0 0 1-1.5-1.5V5A1.5 1.5 0 0 1 3 3.5Z"/><path d="M5.2 6.8h5.6M5.2 9.2h3.4"/></svg>',
+    undo: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.5 4 2.5 7l3 3"/><path d="M3 7h6.2a3.5 3.5 0 1 1 0 7H7.5"/></svg>',
+    attach: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.8 7.6 7.5 12.9a3 3 0 0 1-4.2-4.2l5.7-5.7a2 2 0 1 1 2.8 2.8L6.2 11.4a1 1 0 0 1-1.4-1.4l4.8-4.8"/></svg>',
+    prev: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.8 3.8 5.6 8l4.2 4.2"/></svg>',
+    next: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 3.8 10.4 8l-4.2 4.2"/></svg>',
+    zoomOut: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3.5 8h9"/></svg>',
+    zoomIn: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>',
+    fitPage: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 5.5V3.5a1 1 0 0 1 1-1h2M10.5 2.5h2a1 1 0 0 1 1 1v2M13.5 10.5v2a1 1 0 0 1-1 1h-2M5.5 13.5h-2a1 1 0 0 1-1-1v-2"/><rect x="5.5" y="4.8" width="5" height="6.4" rx="0.8"/></svg>',
+  };
+
+  const ZOOM_MIN = 0.25;
+  const ZOOM_MAX = 3.0;
+  const ZOOM_STEP = 0.2;
+  const MAX_CANVAS_PX = 2400;
 
   const scriptSrc = (document.currentScript as HTMLScriptElement | null)?.src || '';
   const base = new URL('vendor/pdfjs/', window.CLANKER_LAZY_ASSETS?.mediaRoot || scriptSrc || window.location.href).href;
@@ -79,11 +89,15 @@
       isEvalSupported: false,
     });
   }
-  async function render(pdf, number, width, page = null) {
+  async function render(pdf, number, width, page = null, targetCanvas: HTMLCanvasElement | null = null) {
     page ||= await pdf.getPage(number);
-    const viewport = page.getViewport({ scale: width / page.getViewport({ scale: 1 }).width });
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.ceil(viewport.width); canvas.height = Math.ceil(viewport.height);
+    const baseVp = page.getViewport({ scale: 1 });
+    const rawScale = width / baseVp.width;
+    const clampedScale = Math.min(rawScale, MAX_CANVAS_PX / Math.max(baseVp.width, baseVp.height));
+    const viewport = page.getViewport({ scale: Math.max(0.2, clampedScale) });
+    const canvas = targetCanvas || document.createElement('canvas');
+    canvas.width = Math.ceil(viewport.width);
+    canvas.height = Math.ceil(viewport.height);
     const ctx = canvas.getContext('2d');
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
@@ -118,47 +132,201 @@
   function viewer(uri: string, name: string, unit = 'page', { onSave }: PdfViewerOptions = {}) {
     const element = document.createElement('div'); element.className = 'pdf-preview';
     const content = document.createElement('div'); content.className = 'pdf-preview-page';
-    const status = document.createElement('span'); status.setAttribute('role', 'status'); status.textContent = 'Loading PDF…';
+    const status = document.createElement('span'); status.className = 'pdf-page-status'; status.setAttribute('role', 'status'); status.textContent = 'Loading PDF…';
+
     const controls = document.createElement('div'); controls.className = 'pdf-preview-controls';
-    const previous = document.createElement('button'); previous.type = 'button'; previous.textContent = '‹'; previous.setAttribute('aria-label', 'Previous ' + unit);
-    const next = document.createElement('button'); next.type = 'button'; next.textContent = '›'; next.setAttribute('aria-label', 'Next ' + unit);
-    controls.append(previous, status, next); element.append(content, controls);
-    let pdf, task, number = 1, disposed = false, busy = false, currentCanvas = null, inflight = null;
-    let reviewPage, resize, textLayer;
+    const pageGroup = node('div', 'pdf-ctrl-group pdf-page-group');
+    const previous = iconButton(ICONS.prev, '', 'pdf-ctrl-icon', 'Previous ' + unit);
+    const next = iconButton(ICONS.next, '', 'pdf-ctrl-icon', 'Next ' + unit);
+    pageGroup.append(previous, status, next);
+
+    const divider = node('span', 'pdf-ctrl-sep');
+    divider.setAttribute('aria-hidden', 'true');
+
+    const zoomGroup = node('div', 'pdf-ctrl-group pdf-zoom-group');
+    const zoomOut = iconButton(ICONS.zoomOut, '', 'pdf-ctrl-icon', 'Zoom out (-)');
+    const zoomSlider = document.createElement('input');
+    zoomSlider.type = 'range';
+    zoomSlider.className = 'pdf-zoom-slider';
+    zoomSlider.min = String(Math.round(ZOOM_MIN * 100));
+    zoomSlider.max = String(Math.round(ZOOM_MAX * 100));
+    zoomSlider.step = '5';
+    zoomSlider.value = '100';
+    zoomSlider.setAttribute('aria-label', 'Zoom level');
+    const zoomReadout = node('span', 'pdf-zoom-pct', '100%');
+    const zoomIn = iconButton(ICONS.zoomIn, '', 'pdf-ctrl-icon', 'Zoom in (+)');
+    const fitBtn = iconButton(ICONS.fitPage, 'Fit', 'pdf-ctrl-fit', 'Fit whole page (0)');
+    fitBtn.setAttribute('aria-pressed', 'true');
+    zoomGroup.append(zoomOut, zoomSlider, zoomReadout, zoomIn, fitBtn);
+
+    controls.append(pageGroup, divider, zoomGroup);
+    element.append(content, controls);
+
+    let pdf, task, number = 1, disposed = false, busy = false, currentCanvas: HTMLCanvasElement | null = null, inflight = null;
+    let currentSheet: HTMLElement | null = null, baseViewport: any = null, renderedWidth = 0;
+    let zoomMode: 'fit' | 'manual' = 'fit', manualScale = 1, activeScale = 1, sharpenTimer = 0;
+    let reviewPage, resize, stageResize, textLayer;
+
     const review = onSave ? reviewTools(onSave, content, () => reviewPage, () => number, () => buttons()) : null;
     if (review) element.prepend(review.element);
-    const buttons = () => { previous.disabled = busy || !pdf || review?.isEditing() || number === 1; next.disabled = busy || !pdf || review?.isEditing() || number === pdf.numPages; };
+
+    const clampZoom = (s) => Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, s));
+    const computeFitScale = (vp) => {
+      if (!vp) return 1;
+      const pad = 28;
+      const availW = Math.max(180, (content.clientWidth || Math.min(920, window.innerWidth - 72)) - pad);
+      const availH = Math.max(180, (content.clientHeight || Math.max(260, window.innerHeight - 210)) - pad);
+      return clampZoom(Math.min(availW / vp.width, availH / vp.height));
+    };
+
+    const syncZoomUi = () => {
+      const pct = Math.round(activeScale * 100);
+      const clampedPct = Math.max(Math.round(ZOOM_MIN * 100), Math.min(Math.round(ZOOM_MAX * 100), pct));
+      zoomSlider.value = String(clampedPct);
+      const fillPct = ((clampedPct - ZOOM_MIN * 100) / ((ZOOM_MAX - ZOOM_MIN) * 100)) * 100;
+      zoomSlider.style.setProperty('--pdf-zoom-pct', `${Math.max(0, Math.min(100, fillPct)).toFixed(1)}%`);
+      zoomReadout.textContent = `${pct}%`;
+      const disabled = !pdf || !baseViewport;
+      zoomSlider.disabled = disabled;
+      zoomOut.disabled = disabled || activeScale <= ZOOM_MIN + 0.005;
+      zoomIn.disabled = disabled || activeScale >= ZOOM_MAX - 0.005;
+      fitBtn.disabled = disabled;
+      fitBtn.setAttribute('aria-pressed', String(zoomMode === 'fit'));
+    };
+
+    const scheduleSharpen = () => {
+      clearTimeout(sharpenTimer);
+      if (disposed || busy || !pdf || !baseViewport || !currentCanvas) return;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const minCrispWidth = Math.min(1000, Math.round(baseViewport.width * 1.35)) * dpr;
+      const desiredWidth = Math.max(Math.round(baseViewport.width * activeScale * dpr), minCrispWidth);
+      if (renderedWidth > 0 && desiredWidth <= renderedWidth * 1.18 && desiredWidth >= renderedWidth * 0.65) return;
+      const pageNum = number;
+      const target = currentCanvas;
+      sharpenTimer = setTimeout(async () => {
+        if (disposed || busy || !pdf || number !== pageNum || currentCanvas !== target) return;
+        try {
+          const fresh = await render(pdf, pageNum, desiredWidth);
+          if (disposed || number !== pageNum || currentCanvas !== target) return;
+          target.width = fresh.width;
+          target.height = fresh.height;
+          target.getContext('2d').drawImage(fresh, 0, 0);
+          renderedWidth = desiredWidth;
+        } catch { /* keep existing crisp canvas */ }
+      }, 140);
+    };
+
+    const applyZoom = ({ sharpen = false } = {}) => {
+      if (!baseViewport || !currentSheet) { syncZoomUi(); return; }
+      activeScale = zoomMode === 'fit' ? computeFitScale(baseViewport) : clampZoom(manualScale);
+      const displayW = Math.max(120, Math.round(baseViewport.width * activeScale));
+      const displayH = Math.max(80, Math.round(baseViewport.height * activeScale));
+      currentSheet.style.width = `${displayW}px`;
+      currentSheet.style.height = `${displayH}px`;
+      content.classList.toggle('is-fit-page', zoomMode === 'fit');
+      syncZoomUi();
+      if (sharpen) scheduleSharpen();
+    };
+
+    const setManualZoom = (nextScale) => {
+      if (!baseViewport) return;
+      zoomMode = 'manual';
+      manualScale = clampZoom(nextScale);
+      applyZoom({ sharpen: true });
+    };
+
+    const setFitPage = () => {
+      if (!baseViewport) return;
+      zoomMode = 'fit';
+      applyZoom({ sharpen: true });
+      content.scrollTop = 0;
+      content.scrollLeft = 0;
+    };
+
+    zoomOut.onclick = () => setManualZoom(Math.round((activeScale - ZOOM_STEP) * 20) / 20);
+    zoomIn.onclick = () => setManualZoom(Math.round((activeScale + ZOOM_STEP) * 20) / 20);
+    fitBtn.onclick = () => setFitPage();
+    zoomSlider.oninput = () => setManualZoom(Number(zoomSlider.value) / 100);
+
+    const onWheel = (event: WheelEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || !baseViewport) return;
+      event.preventDefault();
+      const factor = event.deltaY < 0 ? 1.12 : 1 / 1.12;
+      setManualZoom(activeScale * factor);
+    };
+    content.addEventListener('wheel', onWheel, { passive: false });
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (disposed || !baseViewport || !element.isConnected) return;
+      const target = event.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      if (event.key === '+' || event.key === '=') { event.preventDefault(); setManualZoom(activeScale + ZOOM_STEP); }
+      else if (event.key === '-' || event.key === '_') { event.preventDefault(); setManualZoom(activeScale - ZOOM_STEP); }
+      else if (event.key === '0') { event.preventDefault(); setFitPage(); }
+    };
+    document.addEventListener('keydown', onKeyDown);
+
+    stageResize = new ResizeObserver(() => {
+      if (zoomMode === 'fit' && baseViewport && currentSheet) applyZoom({ sharpen: false });
+    });
+    stageResize.observe(content);
+
+    const buttons = () => {
+      previous.disabled = busy || !pdf || review?.isEditing() || number === 1;
+      next.disabled = busy || !pdf || review?.isEditing() || number === pdf.numPages;
+      syncZoomUi();
+    };
+
     const draw = () => {
-      busy = true; buttons();
+      busy = true;
+      clearTimeout(sharpenTimer);
+      buttons();
       inflight = (async () => {
         try {
-          const width = Math.min(1000, Math.max(240, window.innerWidth - 80)) * Math.min(window.devicePixelRatio || 1, 2);
           resize?.disconnect();
           textLayer?.cancel();
           review?.resetPage();
           reviewPage = null;
           const page = await pdf.getPage(number);
-          const canvas = await render(pdf, number, width, page);
-          canvas.setAttribute('role', 'img'); canvas.setAttribute('aria-label', `${name}, ${unit} ${number}`);
+          const viewport = page.getViewport({ scale: 1 });
+          baseViewport = viewport;
+          activeScale = zoomMode === 'fit' ? computeFitScale(viewport) : clampZoom(manualScale);
+          const dpr = Math.min(window.devicePixelRatio || 1, 2);
+          const targetPx = Math.max(Math.round(viewport.width * activeScale * dpr), Math.min(1000, Math.max(480, content.clientWidth || 720)) * dpr);
+          const canvas = await render(pdf, number, targetPx, page);
+          renderedWidth = targetPx;
+          canvas.setAttribute('role', 'img');
+          canvas.setAttribute('aria-label', `${name}, ${unit} ${number}`);
           if (disposed) return;
           currentCanvas = canvas;
           status.textContent = `${unit === 'slide' ? 'Slide' : 'Page'} ${number} of ${pdf.numPages}`;
-          if (!review) { content.replaceChildren(canvas); return; }
-          const frame = node('div', 'pdf-review-sheet');
+
+          const frame = node('div', review ? 'pdf-review-sheet' : 'pdf-preview-sheet');
+          currentSheet = frame;
+          if (!review) {
+            frame.append(canvas);
+            content.replaceChildren(frame);
+            applyZoom({ sharpen: false });
+            content.scrollTop = 0;
+            return;
+          }
           const text = node('div', 'pdf-review-text');
           const marks = node('div', 'pdf-review-marks');
-          const viewport = page.getViewport({ scale: 1 });
           const rotation = { 90: 'rotate(90deg) translateY(-100%)', 180: 'rotate(180deg) translate(-100%, -100%)', 270: 'rotate(270deg) translateX(-100%)' }[viewport.rotation] || '';
-          const scale = () => text.style.transform = `scale(${frame.clientWidth / viewport.width}, ${frame.clientHeight / viewport.height}) ${rotation}`;
+          const scaleText = () => {
+            if (!frame.clientWidth || !frame.clientHeight) return;
+            text.style.transform = `scale(${frame.clientWidth / viewport.width}, ${frame.clientHeight / viewport.height}) ${rotation}`;
+          };
           text.style.setProperty('--total-scale-factor', viewport.scale * (viewport.userUnit || 1));
           text.style.setProperty('--scale-round-x', '1px');
           text.style.setProperty('--scale-round-y', '1px');
           frame.append(canvas, text, marks);
           content.replaceChildren(frame);
+          applyZoom({ sharpen: false });
           content.scrollTop = 0;
-          resize = new ResizeObserver(scale);
+          resize = new ResizeObserver(scaleText);
           resize.observe(frame);
-          scale();
+          scaleText();
           const { TextLayer } = await pdfLibrary();
           if (disposed) return;
           textLayer = new TextLayer({ textContentSource: page.streamTextContent(), container: text, viewport });
@@ -190,7 +358,21 @@
       if (!currentCanvas || !pdf) return null;
       return { pageNumber: number, numPages: pdf.numPages, dataUrl: currentCanvas.toDataURL('image/png'), width: currentCanvas.width, height: currentCanvas.height };
     };
-    return { element, capturePage, dispose: () => { disposed = true; review?.dispose(); resize?.disconnect(); textLayer?.cancel(); if (task) void task.destroy(); } };
+    return {
+      element,
+      capturePage,
+      dispose: () => {
+        disposed = true;
+        clearTimeout(sharpenTimer);
+        document.removeEventListener('keydown', onKeyDown);
+        content.removeEventListener('wheel', onWheel);
+        review?.dispose();
+        resize?.disconnect();
+        stageResize?.disconnect();
+        textLayer?.cancel();
+        if (task) void task.destroy();
+      },
+    };
   }
   function node(tag, name, text = '') {
     const element = document.createElement(tag);
@@ -201,6 +383,19 @@
   function button(label, className = '') {
     const element = node('button', className, label);
     element.type = 'button';
+    return element;
+  }
+  function iconButton(iconSvg: string, label: string, className = '', ariaLabel = '') {
+    const element = document.createElement('button');
+    element.type = 'button';
+    if (className) element.className = className;
+    element.innerHTML = label ? `${iconSvg}<span>${label}</span>` : iconSvg;
+    if (ariaLabel) {
+      element.setAttribute('aria-label', ariaLabel);
+      element.title = ariaLabel;
+    } else if (label) {
+      element.title = label;
+    }
     return element;
   }
 
@@ -233,15 +428,24 @@
     const element = node('section', 'preview-review');
     element.setAttribute('aria-label', 'PDF review');
     const tools = node('div', 'preview-review-tools');
-    const highlight = button('Highlight');
-    const strike = button('Strike through');
-    const comment = button('Comment');
-    const undo = button('Undo');
-    const attach = button('Attach reviewed PDF', 'preview-review-primary');
-    const status = node('div', 'preview-review-status', 'Select text to mark it, or add a comment.');
+    const highlight = iconButton(ICONS.highlight, 'Highlight', 'preview-tool-btn is-highlight');
+    highlight.title = 'Highlight selected text';
+    const strike = iconButton(ICONS.strike, 'Strike through', 'preview-tool-btn is-strike');
+    strike.title = 'Strike through selected text';
+    const comment = iconButton(ICONS.comment, 'Comment', 'preview-tool-btn is-comment');
+    comment.title = 'Comment on selection or click a spot';
+    const undo = iconButton(ICONS.undo, '', 'preview-tool-btn is-icon', 'Undo');
+    const sep = node('span', 'preview-review-sep');
+    sep.setAttribute('aria-hidden', 'true');
+    const status = node('div', 'preview-review-status', '');
     status.setAttribute('role', 'status');
-    tools.append(highlight, strike, comment, undo, attach);
-    element.append(tools, status);
+    const attach = iconButton(ICONS.attach, 'Attach reviewed PDF', 'preview-tool-btn preview-review-primary');
+    const attachCount = node('span', 'preview-review-count', '');
+    attachCount.setAttribute('aria-hidden', 'true');
+    attachCount.hidden = true;
+    attach.append(attachCount);
+    tools.append(highlight, strike, comment, sep, undo, status, attach);
+    element.append(tools);
     const marks = [];
     let armed = false, note = null, pending = null, saving = false, savedCount = 0, disposed = false;
     function selectedRange() {
@@ -285,6 +489,8 @@
       comment.setAttribute('aria-pressed', String(armed));
       undo.disabled = saving || !marks.length || Boolean(note);
       attach.disabled = saving || !marks.length || Boolean(note) || marks.length === savedCount;
+      attachCount.hidden = marks.length === 0;
+      attachCount.textContent = marks.length ? String(marks.length) : '';
       content.classList.toggle('is-commenting', armed);
       if (!current) return;
       const { marks: layer, viewport, saved } = current;
@@ -328,7 +534,7 @@
     for (const action of [highlight, strike, comment]) action.onmousedown = event => event.preventDefault();
     function change(message = '') {
       savedCount = -1;
-      status.textContent = message || (marks.length ? `${marks.length} ${marks.length === 1 ? 'mark' : 'marks'}` : 'Select text to mark it, or add a comment.');
+      status.textContent = message || (marks.length ? `${marks.length} ${marks.length === 1 ? 'mark' : 'marks'}` : '');
       paint();
     }
     function addMark(kind) {
@@ -376,7 +582,7 @@
         return;
       }
       armed = !armed;
-      status.textContent = armed ? 'Click the spot you want to comment on.' : '';
+      status.textContent = armed ? 'Click a spot on the page to comment.' : '';
       paint();
     };
     content.addEventListener('click', event => {

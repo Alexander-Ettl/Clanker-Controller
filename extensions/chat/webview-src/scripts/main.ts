@@ -5875,7 +5875,8 @@
         navigation = window.attachmentMarkup.imageNavigation(viewport, image);
       } else frame.replaceChildren(toolbar, image);
       if (sourcePath && !pdf && window.previewReview && (!viewer || viewer.captureView || image.querySelector('.doc-preview-body'))) {
-        const annotate = lightboxButton('preview-point-tool', 'Comment on a spot', REPLY_ICON, 'Comment');
+        const COMMENT_BUBBLE_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5A1.5 1.5 0 0 1 4 2h8a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 12 11H6.6L3.4 13.7c-.4.3-.9 0-.9-.5V3.5z"/><path d="M5.5 5.6h5M5.5 8h3.4"/></svg>';
+        const annotate = lightboxButton('preview-point-tool', 'Comment on a spot', COMMENT_BUBBLE_ICON, 'Comment');
         toolbar.prepend(annotate);
         const area = viewer ? image : image.parentElement;
         let armed = false, note, pin, start;
