@@ -40,7 +40,7 @@
     return turnSource(el) || 'AI';
   }
 
-  function targetsAt(el, { selection = '', revealLabel } = {}) {
+  function targetsAt(el: any, { selection = '', revealLabel }: { selection?: string; revealLabel?: string } = {}) {
     if (!el?.closest) return [];
     if (el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return []; // typing fields keep the native menu
     const revealText = revealLabel || (typeof window !== 'undefined' && window.FILE_MANAGER_LABEL) || 'Reveal in File Manager';

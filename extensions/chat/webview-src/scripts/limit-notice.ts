@@ -19,9 +19,10 @@
     return ((Number(m[1] || 0) * 24 + Number(m[2] || 0)) * 60 + Number(m[3] || 0)) * 60000 + Number(m[4] || 0) * 1000;
   }
   /** Does the notice itself say the limit is still in force? true/false when it names a reset time (sent at `at`), null when it does not. */
-  function limitActive(raw, at = Date.now(), now = Date.now()) {
+  function limitActive(raw: unknown, at: number | string = Date.now(), now = Date.now()) {
     const ms = resetsInMs(raw);
-    return ms === null ? null : (Number.isFinite(Date.parse(at)) ? Date.parse(at) : at) + ms > now;
+    const parsedAt = Date.parse(String(at));
+    return ms === null ? null : (Number.isFinite(parsedAt) ? parsedAt : Number(at)) + ms > now;
   }
 
   const api = { isLimitNotice, LIMIT_RE, resetsInMs, limitActive };

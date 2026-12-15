@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { mask, predictionTarget } = require('../media/prose-mask');
+const { mask, predictionTarget } = require('../webview-src/scripts/prose-mask.ts');
 const { preferences, suggestionsEnabled, predictions, spellTargets, suggestFromVocabulary, TypingAssist } = require('../lib/typing-assist');
 
 test('spelling offsets survive Markdown, paths, commands, mentions, identifiers and mixed German prose', () => {

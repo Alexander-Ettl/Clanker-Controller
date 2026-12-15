@@ -32,7 +32,7 @@ const {
   compileMath,
   parseSpec,
   prepareSpec,
-} = require('../media/clanker-ui-blocks.js') as {
+} = require('../webview-src/scripts/clanker-ui-blocks.ts') as {
   MAX_JSON_BYTES: number;
   utf8ByteLength: (text: string) => number;
   compileMath: (expr: string) => (vars: Record<string, number>) => number;

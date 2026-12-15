@@ -15,7 +15,7 @@ interface CadProgramDefault {
   note: string;
 }
 
-const { listCadProgramDefaults } = require('../media/cad-parsers.js') as {
+const { listCadProgramDefaults } = require('../webview-src/scripts/cad-parsers.ts') as {
   listCadProgramDefaults: () => CadProgramDefault[];
 };
 

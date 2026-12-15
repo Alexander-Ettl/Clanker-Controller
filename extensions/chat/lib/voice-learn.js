@@ -12,7 +12,7 @@ const COMMON = new Set('the and for with that this from have what when your you 
  * Pasted links, e-mail addresses and file paths. Their pieces (host names, slugs, ids) are not words Whisper misheard, so
  * they must never reach the dictionary, whether the text was dictated, edited or typed.
  */
-const { stripLinks } = require('../media/prose-mask');
+const { stripLinks } = require('../webview-src/scripts/prose-mask.ts');
 
 const words = (text) => (stripLinks(text).match(WORD) || []).slice(0, MAX_TOKENS);
 

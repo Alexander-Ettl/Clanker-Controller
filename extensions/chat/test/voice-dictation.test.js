@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { fromKeyEvent, parse } = require('../media/voice-hotkey.js');
+const { fromKeyEvent, parse } = require('../webview-src/scripts/voice-hotkey.ts');
 const { createHotkeyHandlers, MIN_HOLD_MS } = require('../lib/voice-hotkey.js');
 const { parseDuration, parseRateHeaders, GroqAccount } = require('../lib/groq-account.js');
 

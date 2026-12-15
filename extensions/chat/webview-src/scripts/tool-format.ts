@@ -90,7 +90,8 @@
   /** Claude's Read: "  12\ttext" (older builds use an arrow); Gemini's view: "12: text". null unless the whole body is numbered. */
   function parseNumbered(text) {
     const lines = normalize(text).split('\n');
-    for (const [separator, minimum] of [[/^\s*(\d{1,7})(?:\t|\u2192)(.*)$/, 1], [/^\s*(\d{1,7}): ?(.*)$/, 3]]) {
+    const patterns: Array<[RegExp, number]> = [[/^\s*(\d{1,7})(?:\t|\u2192)(.*)$/, 1], [/^\s*(\d{1,7}): ?(.*)$/, 3]];
+    for (const [separator, minimum] of patterns) {
       const head = [], rows = [], tail = [];
       let ok = true;
       for (const line of lines) {

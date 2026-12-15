@@ -9,7 +9,7 @@ const {
   hitTestLayers,
   cycleLayerAtPoint,
   findOverlappingStack,
-} = require('../media/office-parsers');
+} = require('../webview-src/scripts/office-parsers.ts');
 const { packStoredZip } = require('../lib/office-preview');
 
 const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';

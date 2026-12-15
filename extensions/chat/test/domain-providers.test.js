@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { StreamEngine } = require('../lib/stream-engine.js');
-const { isLimitNotice, resetsInMs, limitActive } = require('../media/limit-notice.js');
+const { isLimitNotice, resetsInMs, limitActive } = require('../webview-src/scripts/limit-notice.ts');
 
 const QUOTA = 'RESOURCE_EXHAUSTED (code 429): Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 4h43m1s.';
 
@@ -2023,7 +2023,7 @@ test('grok billing mode and investigation-fixer parseLine work', () => {
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { isLimitNotice } = require('../media/limit-notice');
+const { isLimitNotice } = require('../webview-src/scripts/limit-notice.ts');
 
 test('Claude limit notices at the end of long partial replies are recognized', () => {
   for (const period of ['5-hour', '5\u2011hour']) {
@@ -2138,7 +2138,7 @@ test('release checks retain network and HTTP failures and recover for every prov
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { withPrompt, promptFor, permissionFor, modelRows, retiredPrompts, appendInstructions, resolveSystemPrompt, DEFAULT_SYSTEM_PROMPT, MAX_PROMPT } = require('../media/model-prompts.js');
+const { withPrompt, promptFor, permissionFor, modelRows, retiredPrompts, appendInstructions, resolveSystemPrompt, DEFAULT_SYSTEM_PROMPT, MAX_PROMPT } = require('../webview-src/scripts/model-prompts.ts');
 
 const catalog = [
   { id: 'claude-sonnet-5-5-high', agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high', label: 'Claude Sonnet 5.5 High' },

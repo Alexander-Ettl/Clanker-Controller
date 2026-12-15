@@ -113,7 +113,7 @@
       for (let i = 0; i < entriesPerSector; i++) fat.push(view.getUint32(off + i * 4, true));
     }
 
-    function readChain(startSec, maxBytes) {
+    function readChain(startSec: number, maxBytes?: number | null) {
       const chunks = [];
       let total = 0;
       let sec = startSec;
@@ -1425,7 +1425,7 @@
    * Parses a PowerPoint slide XML into exact stacking-order layers (`zIndex` 0 = backmost .. N-1 = frontmost),
    * nested `p:grpSp` groups with composed child transforms, legacy `items`, and speaker `notes`.
    */
-  function parsePptxSlide(slideXml, options = {}) {
+  function parsePptxSlide(slideXml: string, options: Record<string, any> = {}) {
     const slideCx = Number(options.slideWidthEmu) > 0 ? Number(options.slideWidthEmu) : DEFAULT_SLIDE_CX;
     const slideCy = Number(options.slideHeightEmu) > 0 ? Number(options.slideHeightEmu) : DEFAULT_SLIDE_CY;
     const slideIndex = Number.isInteger(options.slideIndex) ? options.slideIndex : 0;

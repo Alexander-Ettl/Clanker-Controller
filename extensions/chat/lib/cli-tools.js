@@ -13,7 +13,7 @@ const { cliTelemetry } = require('./cli-telemetry.js');
 const { accountEnv } = require('./gemini-accounts.js');
 const desktopApps = require('./desktop-apps.js');
 const { MODEL_CATALOG, normalizeModels, setModelCatalog, setFavoriteModels, setEnabledAgents } = require('./model-catalog.js');
-const { withPrompt, cleanPrompt, promptFor } = require('../media/model-prompts.js');
+const { withPrompt, cleanPrompt, promptFor } = require('../webview-src/scripts/model-prompts.ts');
 
 const providers = require('./providers'); // what to run per provider: lib/providers/<id>.js
 const { parseVersion } = require('./providers/shared.js');

@@ -627,7 +627,7 @@ test('ChatStore.trimMemory keeps scheduleStates and preserves settled heads on s
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { chatTime, chatDayGroup } = require('../media/chat-time.js');
+const { chatTime, chatDayGroup } = require('../webview-src/scripts/chat-time.ts');
 
 const opts = { locale: 'en-US', hourCycle: 'h23' };
 const now = new Date(2026, 9, 1, 15, 30).getTime(); // Oct 1 2026, 15:30
@@ -637,7 +637,7 @@ const MIN = 60000;
 const HOUR = 60 * MIN;
 
 test('cached date formatting preserves locale, hour cycle and invalid-date handling', () => {
-  const { formatDate } = require('../media/chat-time.js');
+  const { formatDate } = require('../webview-src/scripts/chat-time.ts');
   const date = new Date(2026, 9, 1, 15, 30);
   for (const locale of ['en-US', 'de-DE', 'ja-JP']) for (const hourCycle of ['h12', 'h23']) {
     const options = { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle };
@@ -703,7 +703,7 @@ test('chatDayGroup: the headings the list is divided by', () => {
 });
 
 test('messageTime: the clock today, then Yesterday, then the date', () => {
-  const { messageTime } = require('../media/chat-time.js');
+  const { messageTime } = require('../webview-src/scripts/chat-time.ts');
   assert.equal(messageTime(at(2026, 9, 1, 9, 5), { now, ...opts }), '09:05');
   assert.equal(messageTime(ago(30 * 1000), { now, ...opts }), '15:29');
   assert.equal(messageTime(at(2026, 8, 30, 18, 56), { now, ...opts }), 'Yesterday, 18:56');

@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const cad = require('../media/cad-parsers.js');
+const cad = require('../webview-src/scripts/cad-parsers.ts');
 const { cleanMarkup, writeMarkup, markupPrompt } = require('../lib/markup.js');
 
 function makeBinaryStlCube(size = 20) {

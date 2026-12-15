@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 const { loadModule } = require('./vendor/hunspell');
-const { fold } = require('../media/prose-mask');
+const { fold } = require('../webview-src/scripts/prose-mask.ts');
 const { TECH_DICTIONARY } = require('./tech-dictionary');
 
 const dictionaries = [

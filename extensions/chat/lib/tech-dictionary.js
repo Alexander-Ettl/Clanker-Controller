@@ -1,6 +1,6 @@
 'use strict';
 
-const { fold, words } = require('../media/prose-mask');
+const { fold, words } = require('../webview-src/scripts/prose-mask.ts');
 
 // Curated modern AI, software, web, platform, hardware, everyday tech, and bilingual EN/DE
 // developer vocabulary that older general-prose Hunspell dictionaries omit.

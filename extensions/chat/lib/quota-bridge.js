@@ -5,7 +5,7 @@
 
 const { getQuotas, cachedQuotas: rawCachedQuotas, onDidChangeQuotas: onRawQuotas, republishQuotas, pollQuotas } = require('./quota-sources.js');
 const { DEFAULT: DEFAULT_ACCOUNT, accountId, accountLabel } = require('./gemini-accounts.js');
-const { resetsInMs } = require('../media/limit-notice.js');
+const { resetsInMs } = require('../webview-src/scripts/limit-notice.ts');
 
 // Our own reset clock. A provider's usage file only updates when that CLI runs,
 // so after a limit it can say "0% left, resets 18:30" (or nothing at all) long

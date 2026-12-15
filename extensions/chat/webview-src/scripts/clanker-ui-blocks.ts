@@ -284,7 +284,7 @@
     return PALETTE[index % PALETTE.length];
   }
 
-  function formatNumber(n, { decimals, prefix = '', unit = '' } = {}) {
+  function formatNumber(n: number, { decimals, prefix = '', unit = '' }: { decimals?: number; prefix?: string; unit?: string } = {}) {
     if (!Number.isFinite(n)) return '—';
     let body;
     if (Number.isInteger(decimals) && decimals >= 0 && decimals <= 8) {
@@ -638,7 +638,7 @@
         if (sanitizeIdent(k) && isFiniteValue(v)) values[k] = Number(v);
       }
     }
-    const listeners = new Set();
+    const listeners = new Set<(name: string, val: number, source: any) => void>();
     return {
       get: () => values,
       read: (name) => (Object.prototype.hasOwnProperty.call(values, name) ? values[name] : undefined),
@@ -1570,7 +1570,7 @@
     return scroller;
   }
 
-  function renderMap(spec, { openExternal, streaming = false } = {}) {
+  function renderMap(spec: any, { openExternal, streaming = false }: { openExternal?: (url: string) => void; streaming?: boolean } = {}) {
     const { pins, isRoute } = spec;
     const links = buildMapLinks(pins, { route: isRoute });
 
@@ -1672,7 +1672,7 @@
     return wrap;
   }
 
-  function renderActions(actions, store, { onPrefillPrompt, streaming = false } = {}) {
+  function renderActions(actions: any, store: any, { onPrefillPrompt, streaming = false }: { onPrefillPrompt?: (text: string) => void; streaming?: boolean } = {}) {
     if (!Array.isArray(actions) || !actions.length) return null;
     const bar = el('div', 'cui-actions');
     for (const [idx, action] of actions.entries()) {
@@ -1732,7 +1732,7 @@
    * state, and the field is emptied once saved. `body.cuiHeadTool` is the eye button that explains how it works, placed
    * in the card header.
    */
-  function renderSecure(spec, { onSecureSave, getSecureRecipients = null, streaming = false } = {}) {
+  function renderSecure(spec: any, { onSecureSave, getSecureRecipients = null, streaming = false }: { onSecureSave?: (payload: any) => Promise<any>; getSecureRecipients?: (() => Promise<any>) | null; streaming?: boolean } = {}) {
     const wrap = el('div', 'cui-secure');
     const eye = el('button', 'cui-secure-eye');
     eye.type = 'button';
@@ -1859,7 +1859,7 @@
     const bar = el('div', 'cui-secure-bar');
     bar.append(reveal, save);
 
-    const setStatus = (message, kind) => {
+    const setStatus = (message: string, kind?: string) => {
       status.textContent = message;
       status.className = `cui-secure-status${kind ? ` is-${kind}` : ''}`;
     };
@@ -1908,7 +1908,7 @@
     return wrap;
   }
 
-  function renderLeafBody(spec, { openExternal, onPrefillPrompt, onSecureSave, getSecureRecipients, streaming = false, store = null } = {}) {
+  function renderLeafBody(spec: any, { openExternal, onPrefillPrompt, onSecureSave, getSecureRecipients, streaming = false, store = null }: { openExternal?: any; onPrefillPrompt?: any; onSecureSave?: any; getSecureRecipients?: any; streaming?: boolean; store?: any } = {}) {
     if (spec.type === 'secure') return renderSecure(spec, { onSecureSave, getSecureRecipients, streaming });
     if (spec.type === 'chart') return renderChart(spec);
     if (spec.type === 'plot') return renderPlot(spec, { streaming, store });
@@ -1919,7 +1919,7 @@
     return null;
   }
 
-  function renderGroup(spec, { openExternal, onPrefillPrompt, streaming = false, store = null } = {}) {
+  function renderGroup(spec: any, { openExternal, onPrefillPrompt, streaming = false, store = null }: { openExternal?: any; onPrefillPrompt?: any; streaming?: boolean; store?: any } = {}) {
     const groupStore = store || createNumericStore(spec.state);
     // Pre-seed state from all child params/inputs so sibling expressions see every variable on first paint.
     for (const child of spec.items) {
