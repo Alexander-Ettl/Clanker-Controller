@@ -20829,9 +20829,13 @@
     const sign = { '+': '+', '-': '−' };
     const rows = tvRows(info.diffLines.map((line) => ({ label: sign[line[0]] || '', text: line.slice(1), kind: line[0] === '+' ? 'add' : line[0] === '-' ? 'del' : '' })), { lang });
     const add = info.diffLines.filter((line) => line[0] === '+').length, del = info.diffLines.filter((line) => line[0] === '-').length;
-    const stat = tvEl('span', 'tv-label');
-    stat.append(Object.assign(tvEl('span', 'diff-add'), { textContent: `+${add}` }), ' ', Object.assign(tvEl('span', 'diff-del'), { textContent: `−${del}` }));
-    return tvFrame({ left: [...(lang ? [tvChip(langLabel(lang))] : []), stat], content: rows.el, painters: [rows.paint], copy: info.diffLines.join('\n'), wrap: info.previewOnly, expand: big ? null : expand });
+    const left = [...(lang ? [tvChip(langLabel(lang))] : [])];
+    if (add > 0 || del > 0) {
+      const stat = tvEl('span', 'tv-label');
+      stat.append(Object.assign(tvEl('span', 'diff-add'), { textContent: `+${add}` }), ' ', Object.assign(tvEl('span', 'diff-del'), { textContent: `−${del}` }));
+      left.push(stat);
+    }
+    return tvFrame({ left, content: rows.el, painters: [rows.paint], copy: info.diffLines.join('\n'), wrap: info.previewOnly, expand: big ? null : expand });
   }
 
   // path:line:text matches, grouped under their file; a file header or a line number opens the editor there.
@@ -21619,22 +21623,26 @@
     trail.append(meta, time, state);
 
     if (output && (typeof output.added === 'number' || typeof output.removed === 'number')) {
-      const stat = document.createElement('span');
-      stat.className = 'diff-stat';
-      const add = document.createElement('span');
-      add.className = 'diff-add';
-      add.textContent = `+${output.added || 0}`;
-      const del = document.createElement('span');
-      del.className = 'diff-del';
-      del.textContent = `-${output.removed || 0}`;
-      stat.append(add, del);
-      trail.appendChild(stat);
+      const added = Number(output.added) || 0;
+      const removed = Number(output.removed) || 0;
+      if (added > 0 || removed > 0) {
+        const stat = document.createElement('span');
+        stat.className = 'diff-stat';
+        const add = document.createElement('span');
+        add.className = 'diff-add';
+        add.textContent = `+${added}`;
+        const del = document.createElement('span');
+        del.className = 'diff-del';
+        del.textContent = `-${removed}`;
+        stat.append(add, del);
+        trail.appendChild(stat);
+      }
     }
     const chevron = document.createElement('span');
     chevron.className = 'tool-chevron';
     chevron.setAttribute('aria-hidden', 'true');
     chevron.appendChild(cloneHtmlFragment('<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>'));
-    summary.append(icon, tool, label, ...(peekButton ? [peekButton] : []), trail, chevron);
+    summary.append(icon, tool, label, trail, ...(peekButton ? [peekButton] : []), chevron);
     details.appendChild(summary);
     if (kind === 'task' && decorateTaskCard(details, command, [typeof error === 'string' ? error : '', output?.text || ''].join('\n'))) details.classList.remove('is-error');
 
@@ -22057,6 +22065,8 @@
         const delEl = stat.querySelector('.diff-del');
         if (addEl) addEl.textContent = `+${added}`;
         if (delEl) delEl.textContent = `-${removed}`;
+      } else if (trail) {
+        trail.querySelector('.diff-stat')?.remove();
       }
     }
     if (info?.kind === 'web' && name) {

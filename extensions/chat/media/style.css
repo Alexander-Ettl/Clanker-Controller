@@ -4728,7 +4728,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .tv-shell > .tv-bar {
 .diff-stat {
   margin-left: auto;
   display: flex;
-  gap: 8px;
+  gap: 6px;
   font: 600 11px var(--font-mono);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
@@ -4736,7 +4736,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .tv-shell > .tv-bar {
 
 .diff-stat .diff-add,
 .diff-stat .diff-del {
-  min-width: 5ch;
+  min-width: 3.5ch;
   text-align: right;
 }
 
@@ -7931,7 +7931,7 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) :is(.detail-slider, 
 .tool-name { flex-shrink: 0; font: 500 12px var(--font-text); color: var(--text-secondary); }
 .tool-card .tool-label { flex: 1; min-width: 0; font: 11.5px var(--font-mono); color: var(--text-secondary); }
 /* No mark on a finished step; the spot only shows a spinner while running or red on error. */
-.tool-card .tool-label.is-path { display: flex; align-items: baseline; gap: 6px; font: 12px var(--vscode-font-family, var(--font-text)); }
+.tool-card .tool-label.is-path { display: flex; align-items: center; gap: 6px; font: 12px/1.35 var(--vscode-font-family, var(--font-text)); }
 /* Update To-Dos / Todo checklists belong to the same calm narrative family as thought cards, not monospace code output. */
 .tool-card.tool-todo {
   position: relative;
@@ -9897,7 +9897,7 @@ body.vscode-light .media-vol-pop {
 .tool-body .tool-hit { color: inherit; text-decoration-color: rgb(var(--ink) / 0.22); }
 .tool-body .tool-hit:hover { color: var(--accent); }
 .tool-trail { display: inline-flex; align-items: center; justify-content: flex-end; gap: 7px; flex-shrink: 0; }
-.tool-card summary:has(.tool-peek) .tool-trail { min-width: 80px; }
+.tool-card:not(.is-running):not(.is-error) .tool-trail:not(:has(> .diff-stat, > .tool-meta:not(:empty), > .tool-time:not(:empty))) { display: none; }
 .tool-trail .diff-stat { margin-left: 0; }
 .tool-chevron { display: inline-grid; place-items: center; flex-shrink: 0; width: 14px; height: 14px; color: var(--text-tertiary); opacity: 0.62; transition: transform 0.18s var(--eo-ease), opacity 0.15s var(--eo-ease), color 0.15s var(--eo-ease); }
 .tool-chevron svg { width: 12px; height: 12px; }
@@ -13808,7 +13808,7 @@ button.turn-queue-combined-badge:focus-visible { outline: 1px solid var(--accent
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden;
   font: 11.5px/1.5 var(--font-mono); color: var(--text-secondary); overflow-wrap: anywhere; pointer-events: none;
 }
-.th-sub.is-path { display: flex; align-items: baseline; flex-wrap: nowrap; gap: 6px; font: 12px/1.35 var(--vscode-font-family, var(--font-text)); overflow: hidden; }
+.th-sub.is-path { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; font: 12px/1.35 var(--vscode-font-family, var(--font-text)); overflow: hidden; }
 .th-sub.is-inline { flex: 1 1 auto; min-width: 0; }
 .th-sub .tool-file { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-primary); font-weight: 600; }
 .th-sub .tool-dir { flex: 0 1000 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-tertiary); font-size: 11px; direction: ltr; }
