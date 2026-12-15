@@ -68,6 +68,24 @@ pub fn normalize_project_path(raw: &str) -> Option<String> {
         return Some(format!("{drive}:\\{}", parts.join("\\")));
     }
 
+    if trimmed.starts_with('/') {
+        let mut parts: Vec<&str> = Vec::new();
+        for seg in trimmed.split('/') {
+            if seg.is_empty() || seg == "." {
+                continue;
+            }
+            if seg == ".." {
+                parts.pop();
+            } else {
+                parts.push(seg);
+            }
+        }
+        if parts.is_empty() {
+            return Some("/".into());
+        }
+        return Some(format!("/{}", parts.join("/")));
+    }
+
     let mut out = PathBuf::new();
     let mut has_root = false;
     for comp in Path::new(trimmed).components() {
