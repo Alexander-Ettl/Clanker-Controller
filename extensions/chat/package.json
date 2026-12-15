@@ -24,7 +24,7 @@
         "onUri",
         "onWebviewPanel:aiChatPanel.chatWindow"
     ],
-    "main": "./extension.js",
+    "main": "./out/extension.js",
     "capabilities": {
         "untrustedWorkspaces": {
             "supported": "limited",

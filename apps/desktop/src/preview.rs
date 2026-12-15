@@ -237,9 +237,14 @@ impl PreviewSurface for HybridPreviewSurface {
 
 fn find_preview_launcher(repo_root: Option<&Path>) -> Option<PathBuf> {
     if let Some(root) = repo_root {
-        let local = root.join("extensions/chat/lib/clanker-preview.js");
-        if local.is_file() {
-            return Some(local);
+        for rel in [
+            "extensions/chat/out/lib/clanker-preview.js",
+            "extensions/chat/lib/clanker-preview.ts",
+        ] {
+            let local = root.join(rel);
+            if local.is_file() {
+                return Some(local);
+            }
         }
     }
     if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {

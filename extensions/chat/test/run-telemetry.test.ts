@@ -339,10 +339,10 @@ test('QUOTA-02: ChatRun persists runTelemetry on chat.messages, emits on turn_co
     }
     return originalLoad.call(this, request, parent, isMain);
   };
-  const extPath = require.resolve('../extension');
+  const extPath = require.resolve('../extension.ts');
   const prevCached = require.cache[extPath];
   delete require.cache[extPath];
-  const { ChatWindowManager, ChatWindowHost, setStreamEngineForTests } = require('../extension');
+  const { ChatWindowManager, ChatWindowHost, setStreamEngineForTests } = require('../extension.ts');
   Module._load = originalLoad;
   t.after(() => {
     if (prevCached) require.cache[extPath] = prevCached;

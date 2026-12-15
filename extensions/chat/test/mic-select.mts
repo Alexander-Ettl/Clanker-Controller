@@ -13,7 +13,7 @@ Module._load = function (request, parent, isMain) {
   if (request === 'vscode') return { env: { language: 'en' }, Uri: { file: uri, joinPath: (base, ...parts) => uri(path.join(String(base), ...parts)) }, workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) } };
   return originalLoad.call(this, request, parent, isMain);
 };
-const { ChatWindowHost } = require('../extension');
+const { ChatWindowHost } = require('../extension.ts');
 Module._load = originalLoad;
 const media = path.resolve(fileURLToPath(new URL('../media/', import.meta.url)));
 const shotDir = fileURLToPath(new URL('../../../out/screenshots/', import.meta.url));

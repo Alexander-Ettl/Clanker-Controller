@@ -9,7 +9,7 @@ const { execFileSync } = require('node:child_process');
 
 const { createCadLiveTracker, detectCadActivityStart, detectCadArtifact } = require('../lib/cad-live-preview.ts');
 const { resolveFileRef, isInsideRoot, clearFileListCache } = require('../lib/file-links.ts');
-const { publishLauncher } = require('../lib/clanker-ctl.js');
+const { publishLauncher } = require('../lib/clanker-ctl.ts');
 const { describeAppUpdate } = require('../lib/desktop-apps.ts');
 const { checkWorkspaceTrustForAgentRun } = require('../lib/repo-trust.ts');
 

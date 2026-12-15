@@ -166,8 +166,8 @@ test('formats the time left for the rail chip', () => {
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { defaults, plan, due, slots, estimate, credential, HOUR } = require('../lib/cloud-warmup-plan');
-const { execute, bucketStore, invoke } = require('../cloud-warmup/runner');
+const { defaults, plan, due, slots, estimate, credential, HOUR } = require('../lib/cloud-warmup-plan.ts');
+const { execute, bucketStore, invoke } = require('../cloud-warmup/runner.ts');
 const { CloudWarmup } = require('../lib/cloud-warmup.ts');
 
 const clone = value => value == null ? value : JSON.parse(JSON.stringify(value));
@@ -377,7 +377,7 @@ test('deployment builds only the runner sources and never runs a model prompt', 
     if (args[0] === 'builds') {
       const dir = args[2];
       const files = fs.readdirSync(dir).sort();
-      assert.deepEqual(files, ['Dockerfile', 'build.json', 'cloud-warmup-plan.js', 'runner.js']);
+      assert.deepEqual(files, ['Dockerfile', 'build.json', 'cloud-warmup-plan.ts', 'runner.ts']);
       const build = JSON.parse(fs.readFileSync(path.join(dir, 'build.json'), 'utf8'));
       assert.equal(build.options.logging, 'GCS_ONLY');
       assert.ok(args.some(a => a.startsWith('--service-account=')));
@@ -2038,7 +2038,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const reaction = require('../lib/reaction-mcp');
+const reaction = require('../lib/reaction-mcp.ts');
 const { StreamEngine, normalizeEvents } = require('../lib/stream-engine.ts');
 
 test('cleanEmoji keeps one emoji grapheme and rejects words', () => {
@@ -2053,7 +2053,7 @@ test('cleanEmoji keeps one emoji grapheme and rejects words', () => {
 });
 
 test('the MCP server lists the react tool and answers calls over stdio', async () => {
-  const child = spawn(process.execPath, [path.join(__dirname, '../lib/reaction-mcp.js')], { stdio: ['pipe', 'pipe', 'inherit'] });
+  const child = spawn(process.execPath, [path.join(__dirname, '../lib/reaction-mcp.ts')], { stdio: ['pipe', 'pipe', 'inherit'] });
   const lines = [];
   child.stdout.setEncoding('utf8');
   let buffer = '';
@@ -2080,7 +2080,7 @@ test('Claude gets the react tool only when reactions are on, before --model', ()
   const at = cmd.args.indexOf('--mcp-config');
   assert.ok(at >= 0);
   const config = JSON.parse(fs.readFileSync(cmd.args[at + 1], 'utf8'));
-  assert.equal(config.mcpServers.clanker.args[0], require.resolve('../lib/reaction-mcp.js'));
+  assert.equal(config.mcpServers.clanker.args[0], require.resolve('../lib/reaction-mcp.ts'));
   assert.equal(config.mcpServers.clanker.env.ELECTRON_RUN_AS_NODE, '1');
   assert.equal(cmd.args[cmd.args.indexOf('--allowedTools') + 1], 'mcp__clanker__react', 'never prompts for permission');
   assert.ok(cmd.args.indexOf('--allowedTools') < cmd.args.indexOf('--model'));

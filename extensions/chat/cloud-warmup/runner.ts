@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
-const { plan, due, credential, SUPPORTED, HOUR } = require('../lib/cloud-warmup-plan');
+const { plan, due, credential, SUPPORTED, HOUR } = require('../lib/cloud-warmup-plan.ts');
 
 async function request(url, options = {}, fetchImpl = fetch) {
   const r = await fetchImpl(url, { ...options, signal: AbortSignal.timeout(20000) });

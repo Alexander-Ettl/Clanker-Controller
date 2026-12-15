@@ -15,7 +15,7 @@ try {
   const narrow = process.argv.includes('--narrow');
   const { page, problems } = await openChat(browser, { width: narrow ? 390 : 900, height: 850, realTime: true });
   if (narrow) await page.evaluate(() => document.body.classList.replace('vscode-dark', 'vscode-light'));
-  const { ChatWindowHost } = require('../extension');
+  const { ChatWindowHost } = require('../extension.ts');
   const emit = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
   const sessionDir = path.join(root, 'session');
   await fs.mkdir(sessionDir);

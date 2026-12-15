@@ -98,7 +98,7 @@ try {
     assert(Math.abs(message.review[2].point[1] - 120) < 3);
     assert(Math.abs(message.review[0].quads[0][0] - 32) < 3);
     assert(Math.abs(message.review[0].quads[0][1] - 157) < 7);
-    const { ChatWindowHost } = require('../extension');
+    const { ChatWindowHost } = require('../extension.ts');
     const stage = path.join(dir, light ? 'light' : 'dark');
     const host = Object.assign(Object.create(ChatWindowHost.prototype), {
       deps: { chatWindowManager: { runFor: () => ({ chat: { id: 'preview-review' }, deps: { workspaceDir: dir, attachmentsDir: stage } }) } },

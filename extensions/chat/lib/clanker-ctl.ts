@@ -1,6 +1,6 @@
 'use strict';
 
-const STANDALONE_ENTRY_FILE = require('node:path').join(__dirname, 'clanker-ctl.js');
+const STANDALONE_ENTRY_FILE = __filename;
 // Minimal-token CLI & client library for controlling Clanker Controller from any AI agent (Claude, Codex, Gemini).
 // Publishes ~/.clanker/clanker-ctl (+ .js + .cmd on Windows) on extension activation.
 // Uses authenticated Unix socket / Windows named pipe first, with automatic atomic file-mailbox fallback.

@@ -273,7 +273,7 @@ const readThoughts = (conversationId: string | undefined, after: number, before:
 const readContext = (conversationId: string | undefined): { tokens?: unknown; limit?: unknown } | null | undefined => getAgyQuestion().readContext(conversationId);
 const readCallUsage = (conversationId: string | undefined, afterIdx: number): unknown => getAgyQuestion().readCallUsage(conversationId, afterIdx);
 const readLatestCallIdx = (conversationId: string | undefined): number => getAgyQuestion().readLatestCallIdx(conversationId);
-const reactionMcpConfigFile = (...args: unknown[]): string => (require('./reaction-mcp.js') as { reactionMcpConfigFile: (...a: unknown[]) => string }).reactionMcpConfigFile(...args);
+const reactionMcpConfigFile = (...args: unknown[]): string => (require('./reaction-mcp.ts') as { reactionMcpConfigFile: (...a: unknown[]) => string }).reactionMcpConfigFile(...args);
 
 const { locate, resolveShim } = require('./binary-locator.ts') as {
   locate: (agent: string) => LocateResult;

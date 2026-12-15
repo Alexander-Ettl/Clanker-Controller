@@ -6,8 +6,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { run, shimmed } = require('./loop-exec.ts');
 const { cheapestModel } = require('./session-warmup.ts');
-const { defaults, plan, estimate, credential, SUPPORTED } = require('./cloud-warmup-plan');
-const { bucketStore } = require('../cloud-warmup/runner');
+const { defaults, plan, estimate, credential, SUPPORTED } = require('./cloud-warmup-plan.ts');
+const { bucketStore } = require('../cloud-warmup/runner.ts');
 const { extensionRoot } = require('./paths.ts');
 
 const ID = 'clanker-warmup';
@@ -167,7 +167,7 @@ class CloudWarmup {
       let docker = fs.readFileSync(path.join(extRoot, 'cloud-warmup', 'Dockerfile'), 'utf8');
       docker = docker.replace('ARG CODEX_VERSION', `ARG CODEX_VERSION=${version}`);
       fs.writeFileSync(path.join(dir, 'Dockerfile'), docker);
-      for (const [source, target] of [[path.join(extRoot, 'lib', 'cloud-warmup-plan.js'), 'cloud-warmup-plan.js'], [path.join(extRoot, 'cloud-warmup', 'runner.js'), 'runner.js']]) fs.copyFileSync(source, path.join(dir, target));
+      for (const [source, target] of [[path.join(extRoot, 'lib', 'cloud-warmup-plan.ts'), 'cloud-warmup-plan.ts'], [path.join(extRoot, 'cloud-warmup', 'runner.ts'), 'runner.ts']]) fs.copyFileSync(source, path.join(dir, target));
       fs.writeFileSync(path.join(dir, 'build.json'), JSON.stringify({ steps: [{ name: 'gcr.io/cloud-builders/docker', args: ['build', '-t', image, '.'] }], images: [image], options: { logging: 'GCS_ONLY' }, timeout: '900s' }));
       await cmd(['builds', 'submit', dir, `--config=${path.join(dir, 'build.json')}`, `--service-account=projects/${project}/serviceAccounts/${builder}`, `--gcs-source-staging-dir=gs://${buildBucket}/source`, `--gcs-log-dir=gs://${buildBucket}/logs`, `--region=${REGION}`, '--suppress-logs'], { timeoutMs: 1000000, cwd: dir });
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }

@@ -14,7 +14,7 @@ try {
   Module._load = function (request, ...args) {
     return request === 'vscode' ? { env: { language: 'en' }, workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) } } : load.call(this, request, ...args);
   };
-  ({ ChatWindowHost } = require('../extension'));
+  ({ ChatWindowHost } = require('../extension.ts'));
 } finally {
   Module._load = load;
 }

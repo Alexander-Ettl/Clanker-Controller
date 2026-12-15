@@ -76,7 +76,7 @@ Module._load = function (request, parent, isMain) {
   }
   return originalLoad.call(this, request, parent, isMain);
 };
-const { ChatWindowManager, ChatWindowHost, setStreamEngineForTests } = require('../extension');
+const { ChatWindowManager, ChatWindowHost, setStreamEngineForTests } = require('../extension.ts');
 Module._load = originalLoad;
 setStreamEngineForTests(FakeEngine);
 

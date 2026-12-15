@@ -9,6 +9,7 @@
   "scripts": {
     "postinstall": "node scripts/sync-pdfjs.mts",
     "sync:pdfjs": "node scripts/sync-pdfjs.mts",
+    "build:host": "node scripts/build-host.mts",
     "build:webview": "node scripts/build-webview.mts",
     "watch:webview": "node scripts/build-webview.mts --watch",
     "install:extension": "node scripts/install-extension.mts",

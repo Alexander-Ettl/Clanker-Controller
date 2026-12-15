@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { BridgeAgents } = require('../lib/bridge-agents.ts');
-const { start } = require('../lib/clanker-agent');
+const { start } = require('../lib/clanker-agent.ts');
 
 test('bridge viewer isolates chats, tracks model and detached completion, and restores jobs', async () => {
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'bridge-view-'));

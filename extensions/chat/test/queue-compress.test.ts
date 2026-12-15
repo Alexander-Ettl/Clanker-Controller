@@ -22,7 +22,7 @@ function loadExtension() {
     return originalLoad.call(this, request, parent, isMain);
   };
   try {
-    return require('../extension');
+    return require('../extension.ts');
   } finally {
     Module._load = originalLoad;
   }

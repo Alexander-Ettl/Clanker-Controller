@@ -20,7 +20,7 @@ try {
   Module._load = function (request, ...args) {
     return request === 'vscode' ? vscode : load.call(this, request, ...args);
   };
-  ({ ChatWindowHost } = require('../extension'));
+  ({ ChatWindowHost } = require('../extension.ts'));
 } finally {
   Module._load = load;
 }

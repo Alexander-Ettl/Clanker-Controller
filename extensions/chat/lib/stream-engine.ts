@@ -566,7 +566,7 @@ const { NETWORK_RE } = require('./provider-access.ts') as {
 const unrenderedTracker = require('./unrendered-tracker.ts') as {
   record: (agent: string, raw: unknown, event: NormalizedEvent | NormalizedEvent[] | null) => { flagInChat?: boolean; key: string; kind: string; signature: string; keys: string[] } | null;
 };
-const { REACTION_TOOL_RE, QUALIFIED_TOOL: QUALIFIED_REACTION_TOOL, cleanEmoji, reactionMcpConfigFile } = require('./reaction-mcp.js') as {
+const { REACTION_TOOL_RE, QUALIFIED_TOOL: QUALIFIED_REACTION_TOOL, cleanEmoji, reactionMcpConfigFile } = require('./reaction-mcp.ts') as {
   REACTION_TOOL_RE: RegExp;
   QUALIFIED_TOOL: string;
   cleanEmoji: (value: unknown) => string;

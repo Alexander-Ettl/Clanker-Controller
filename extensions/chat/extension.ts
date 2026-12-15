@@ -2,7 +2,7 @@
 
 import type { Chat, ChatMessage, ChatSummary, QueuedTurn, ToolEvent } from './types/chat';
 
-require('./lib/dev-ts-hook');
+require('./lib/dev-ts-hook.ts');
 
 const vscode = require('vscode') as typeof import('vscode');
 const fs = require('node:fs') as typeof import('node:fs');
@@ -781,8 +781,8 @@ const buildRunTelemetry = lazyFn(getRunTelemetryMod, 'buildRunTelemetry');
 const queueCompress = lazyProxy(() => require('./lib/queue-compress.ts'));
 const getAuthGateMod = lazyMod(() => require('./lib/auth-gate.ts'));
 const AuthGate = lazyCtor(getAuthGateMod, 'AuthGate');
-const clankerAgent = lazyProxy(() => require('./lib/clanker-agent.js'));
-const clankerPreview = lazyProxy(() => require('./lib/clanker-preview.js'));
+const clankerAgent = lazyProxy(() => require('./lib/clanker-agent.ts'));
+const clankerPreview = lazyProxy(() => require('./lib/clanker-preview.ts'));
 const getLivePreviewMod = lazyMod(() => require('./lib/live-preview.ts'));
 const createPreviewTracker = lazyFn(getLivePreviewMod, 'createPreviewTracker');
 const detectLivePreview = lazyFn(getLivePreviewMod, 'detectLivePreview');
@@ -812,7 +812,7 @@ const getRunnerLockMod = lazyMod(() => require('./lib/runner-lock.ts'));
 const IdePresence = lazyCtor(getRunnerLockMod, 'IdePresence');
 const runnerActive = lazyFn(getRunnerLockMod, 'runnerActive');
 const headlessRunner = lazyProxy(() => require('./lib/headless-runner.ts'));
-const runDueCli = lazyProxy(() => require('./lib/run-due-cli.js'));
+const runDueCli = lazyProxy(() => require('./lib/run-due-cli.ts'));
 const runnerService = lazyProxy(() => require('./lib/runner-service.ts'));
 const getSessionWarmupMod = lazyMod(() => require('./lib/session-warmup.ts'));
 const SessionWarmup = lazyCtor(getSessionWarmupMod, 'SessionWarmup');
@@ -915,8 +915,8 @@ const getRoutineRunnerMod = lazyMod(() => require('./lib/routine-runner.ts'));
 const RoutineRunner = lazyCtor(getRoutineRunnerMod, 'RoutineRunner');
 const getCtlSocketMod = lazyMod(() => require('./lib/ctl-socket.ts'));
 const CtlSocketServer = lazyCtor(getCtlSocketMod, 'CtlSocketServer');
-const clankerCtl = lazyProxy(() => require('./lib/clanker-ctl.js'));
-const clankerSecret = lazyProxy(() => require('./lib/clanker-secret.js'));
+const clankerCtl = lazyProxy(() => require('./lib/clanker-ctl.ts'));
+const clankerSecret = lazyProxy(() => require('./lib/clanker-secret.ts'));
 const getRemoteGatewayMod = lazyMod(() => require('./lib/remote-gateway.ts'));
 const createRemoteGateway = lazyFn(getRemoteGatewayMod, 'createRemoteGateway');
 const detectBindTargets = lazyFn(getRemoteGatewayMod, 'detectBindTargets');

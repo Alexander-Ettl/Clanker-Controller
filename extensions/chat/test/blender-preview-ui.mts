@@ -29,7 +29,7 @@ Module._load = function (request, parent, isMain) {
   }
   return originalLoad.call(this, request, parent, isMain);
 };
-const { ChatWindowHost } = require('../extension');
+const { ChatWindowHost } = require('../extension.ts');
 Module._load = originalLoad;
 
 // Check Blender availability

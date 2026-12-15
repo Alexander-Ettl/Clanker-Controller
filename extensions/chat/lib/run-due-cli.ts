@@ -1,6 +1,6 @@
 'use strict';
 
-const STANDALONE_ENTRY_FILE = require('node:path').join(__dirname, 'run-due-cli.js');
+const STANDALONE_ENTRY_FILE = __filename;
 // `node ~/.clanker/clanker-run-due.js` : runs the scheduled turns that are due and exits. The editor writes the launcher
 // and the settings it needs (lib/headless-runner.js publishSettings); a timer from lib/runner-service.js calls it every
 // few minutes. With the editor open it does nothing, so a timer left installed is harmless.
@@ -86,6 +86,10 @@ async function main(argv = [], { out = (text) => console.log(text), err = (text)
   }).finally(() => accounts.dispose());
   if (!quiet || result.ran.length) out(result.skipped ? `Nothing run: ${result.skipped}.` : `Ran ${result.ran.length} scheduled turn${result.ran.length === 1 ? '' : 's'}${result.ran.length ? ` (${result.ran.map((item) => item.status).join(', ')})` : ''}.`);
   return result.ran.some((item) => item.status === 'failed') ? 1 : 0;
+}
+
+if (require.main === module) {
+  main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (err) => { console.error(err?.message || String(err)); process.exitCode = 1; });
 }
 
 module.exports = { main, publishLauncher, publishSettings, LAUNCHER };

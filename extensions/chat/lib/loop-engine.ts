@@ -415,7 +415,7 @@ const { git, run, nodeCommand } = require('./loop-exec.ts') as {
 const { detectProfile } = require('./loop-profile.ts') as {
   detectProfile: (checkout: string) => LoopProfile;
 };
-const { prepareWorkspace, addWorktree, removeWorktree, dirty, revert, head, baselineOf } = require('./loop-workspace') as {
+const { prepareWorkspace, addWorktree, removeWorktree, dirty, revert, head, baselineOf } = require('./loop-workspace.ts') as {
   prepareWorkspace: (root: string, workspace: string, options: { signal: AbortSignal }) => Promise<string>;
   addWorktree: (checkout: string, workspace: string, root: string, id: string) => string;
   removeWorktree: (checkout: string, worktree: string, id: string) => void;

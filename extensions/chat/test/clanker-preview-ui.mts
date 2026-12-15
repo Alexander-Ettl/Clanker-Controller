@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
-const preview = require('../lib/clanker-preview.js');
+const preview = require('../lib/clanker-preview.ts');
 
 function readPngDimensions(file) {
   const buf = fs.readFileSync(file);

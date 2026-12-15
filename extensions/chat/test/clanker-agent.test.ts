@@ -11,7 +11,7 @@ const { spawnSync } = require('node:child_process');
 const locator = require('../lib/binary-locator.ts');
 locator.locate = (agent) => ({ agent, path: `C:\\fake\\${agent}.exe`, checked: [] });
 const { researchSpec, fixerSpec, parseLine } = require('../lib/investigation-fixer.ts');
-const agent = require('../lib/clanker-agent');
+const agent = require('../lib/clanker-agent.ts');
 
 const SPEC = path.join(__dirname, 'clanker-agent-spec.ts');
 const made = [];

@@ -16,10 +16,7 @@ test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, b
   const chatSrc = path.join(repoRoot, 'extensions', 'chat');
   const staged = path.join(tmp, 'chat');
   fs.mkdirSync(staged, { recursive: true });
-  fs.copyFileSync(path.join(chatSrc, 'extension.js'), path.join(staged, 'extension.js'));
-  if (fs.existsSync(path.join(chatSrc, 'extension.ts'))) {
-    fs.copyFileSync(path.join(chatSrc, 'extension.ts'), path.join(staged, 'extension.ts'));
-  }
+  fs.copyFileSync(path.join(chatSrc, 'extension.ts'), path.join(staged, 'extension.ts'));
   fs.copyFileSync(path.join(chatSrc, 'package.json'), path.join(staged, 'package.json'));
   fs.cpSync(path.join(chatSrc, 'lib'), path.join(staged, 'lib'), { recursive: true });
   fs.cpSync(path.join(chatSrc, 'media'), path.join(staged, 'media'), { recursive: true });
@@ -48,7 +45,7 @@ test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, b
     'clanker-ctl.js',
     'clanker-preview.js',
     'clanker-secret.js',
-    'cloud-warmup-plan.js',
+    'cloud-warmup-plan.ts',
     'loop-workspace.js',
     'reaction-mcp.js',
     'run-due-cli.js',
@@ -59,13 +56,16 @@ test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, b
     assert.ok(fs.existsSync(path.join(staged, 'lib', rel)), `expected lib/${rel} preserved`);
   }
 
-  // Zero `.ts` files (excluding `.d.ts` if any) should remain in staged `lib/` after bundling.
+  // Zero `.ts` files (excluding `.d.ts` and verbatim Docker cloud-warmup-plan.ts) should remain in staged `lib/` after bundling.
   const remainingTs = [];
   const walkTs = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walkTs(full);
-      else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) remainingTs.push(path.relative(staged, full));
+      else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.d.ts')) {
+        const rel = path.relative(staged, full).split(path.sep).join('/');
+        if (rel !== 'lib/cloud-warmup-plan.ts') remainingTs.push(rel);
+      }
     }
   };
   walkTs(path.join(staged, 'lib'));

@@ -6,7 +6,7 @@
 //   the repo or synced cloud folders), cutting cold-load of extension.ts by >5x.
 // - On runtimes without native TypeScript type-stripping (e.g. older Electron Node inside VS Code
 //   `--link` installs), installs an mtime+size-cached esbuild `.ts` loader in
-//   ~/dev/clanker-build/ts-cache while preserving `__dirname` and `__filename` via `mod._compile`.
+//   ~/dev/clanker-build/ts-cache while preserving module directory & file paths via `mod._compile`.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');

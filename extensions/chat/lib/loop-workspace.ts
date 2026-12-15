@@ -1,6 +1,6 @@
 'use strict';
 
-const STANDALONE_ENTRY_FILE = require('node:path').join(__dirname, 'loop-workspace.js');
+const STANDALONE_ENTRY_FILE = __filename;
 // The loop's private copy of a project. Everything the loop edits, builds or serves happens here, never in the real checkout.
 // The copy is a plain git repository (a "baseline" commit, then one commit per accepted fix), so a stopped run can be rewound
 // to a clean state and the accumulated work can be written out as one patch.
@@ -178,6 +178,8 @@ function removeWorktree(checkout, dir, id) {
   git(checkout, ['worktree', 'prune'], { allowFail: true });
   git(checkout, ['branch', '-D', branchOf(id)], { allowFail: true });
 }
+
+if (require.main === module && process.argv.includes('--prepare')) _runPrepareCli();
 
 module.exports = { _runPrepareCli, removeTree, unlinkJunctions, listProjectFiles, snapshotProject, linkDependencies, prepareWorkspace, cleanupWorktrees, addWorktree, removeWorktree,
   dirty, revert, head, baselineOf, inside, SECRETS, SKIP_DIRS };

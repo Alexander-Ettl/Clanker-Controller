@@ -6,6 +6,7 @@ import Module, { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as esbuild from 'esbuild';
 
 const require = createRequire(import.meta.url);
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -20,7 +21,7 @@ Module._load = function (request, parent, isMain) {
   if (request === 'vscode') return { env: { language: 'en' }, Uri: { file: uri, joinPath: (base, ...parts) => uri(path.join(String(base), ...parts)) }, workspace: { getConfiguration: () => ({ get: (key, fallback) => fallback }) } };
   return originalLoad.call(this, request, parent, isMain);
 };
-const { ChatWindowHost } = require(path.join(panel, 'extension'));
+const { ChatWindowHost } = require(path.join(panel, 'extension.ts'));
 const host = Object.assign(Object.create(ChatWindowHost.prototype), { extensionUri: '/panel', panel: { sidebar: true }, deps: { getModels: () => ({}) }, run: null, activeModelId: 'auto', activeAgent: 'auto', lastRoutedAgent: 'codex' });
 const extraCopies = new Map();
 let html = host.renderHtml({
@@ -42,6 +43,7 @@ fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
 fs.cpSync(path.join(panel, 'media'), out, { recursive: true, filter: src => !src.includes(`${path.sep}vendor${path.sep}pdfjs`) && !src.endsWith('.test.js') });
 for (const [base, src] of extraCopies) fs.copyFileSync(src, path.join(out, base));
-fs.copyFileSync(path.join(root, 'scripts', 'deck-host.js'), path.join(out, 'deck-host.js'));
+const deckHostJs = esbuild.transformSync(fs.readFileSync(path.join(root, 'scripts', 'deck-host.ts'), 'utf8'), { loader: 'ts', target: 'es2022', sourcefile: 'deck-host.ts' }).code;
+fs.writeFileSync(path.join(out, 'deck-host.js'), deckHostJs);
 fs.writeFileSync(path.join(out, 'index.html'), html);
 console.log('real-ui written:', path.relative(root, out), `(${Math.round(html.length / 1024)} KB html)`);

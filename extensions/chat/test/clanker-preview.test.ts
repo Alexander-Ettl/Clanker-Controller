@@ -10,7 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const preview = require('../lib/clanker-preview.js');
+const preview = require('../lib/clanker-preview.ts');
 
 test('parseArgs handles shorthand render, sheet, section, and validation flags', () => {
   const a = preview.parseArgs(['part.stl']);

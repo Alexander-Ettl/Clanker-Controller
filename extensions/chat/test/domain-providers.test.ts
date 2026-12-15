@@ -2789,7 +2789,7 @@ test('LauncherViewProvider requestUsageHistory resolves registered project names
     return origLoad.call(this, req, parent, isMain);
   };
   try {
-    const { LauncherViewProvider } = require('../extension.js');
+    const { LauncherViewProvider } = require('../extension.ts');
     const posted = [];
     const fakeStore = {
       list: () => [{ id: 'c1', updatedAt: '2026-12-10T10:00:00Z', messageCount: 2, projectId: projId }],

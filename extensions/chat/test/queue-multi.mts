@@ -26,7 +26,7 @@ Module._load = function (request, parent, isMain) {
   }
   return originalLoad.call(this, request, parent, isMain);
 };
-const { ChatWindowHost } = require('../extension');
+const { ChatWindowHost } = require('../extension.ts');
 Module._load = originalLoad;
 
 const media = path.resolve(fileURLToPath(new URL('../media/', import.meta.url)));

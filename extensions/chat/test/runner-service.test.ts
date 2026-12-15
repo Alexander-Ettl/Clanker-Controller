@@ -57,7 +57,7 @@ test('Windows gets a Task Scheduler task that runs every five minutes', () => {
 });
 
 test('the launcher is written once, runs, and says how to set up when the editor never published', () => {
-  const { publishLauncher } = require('../lib/run-due-cli');
+  const { publishLauncher } = require('../lib/run-due-cli.ts');
   const home = tmp();
   const file = publishLauncher({ home });
   const first = fs.statSync(file).mtimeMs;

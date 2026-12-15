@@ -4,6 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as esbuild from 'esbuild';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const atlasDir = path.join(root, 'apps', 'atlas');
@@ -144,7 +145,12 @@ for (const [name, content] of wikiFiles) writeText(path.join(publicDir, 'atlas/w
 // Atlas sub-site and its standalone assets
 fs.mkdirSync(path.join(publicDir, 'atlas'), { recursive: true });
 fs.copyFileSync(path.join(atlasDir, 'index.html'), path.join(publicDir, 'atlas', 'index.html'));
-for (const file of ['atlas-data.js', 'atlas-bridge.js', 'compare-composer.js', 'components.html', 'alarm-clock.html']) {
+for (const tsName of ['atlas-data', 'atlas-bridge', 'compare-composer']) {
+  const src = fs.readFileSync(path.join(atlasDir, `${tsName}.ts`), 'utf8');
+  const js = esbuild.transformSync(src, { loader: 'ts', target: 'es2022', sourcefile: `${tsName}.ts` }).code;
+  fs.writeFileSync(path.join(publicDir, `${tsName}.js`), js, 'utf8');
+}
+for (const file of ['components.html', 'alarm-clock.html']) {
   fs.copyFileSync(path.join(atlasDir, file), path.join(publicDir, file));
 }
 fs.copyFileSync(path.join(root, 'docs', 'model-selector-flow.html'), path.join(publicDir, 'model-selector-flow.html'));

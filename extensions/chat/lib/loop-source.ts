@@ -8,7 +8,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { git } = require('./loop-exec.ts');
-const { SECRETS, SKIP_DIRS, inside, listProjectFiles } = require('./loop-workspace');
+const { SECRETS, SKIP_DIRS, inside, listProjectFiles } = require('./loop-workspace.ts');
 
 const TEXT_EXT = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|py|rb|php|go|rs|swift|kt|java|cs|c|cc|cpp|h|hpp|m|mm|css|scss|less|html?|md|mdx|json|ya?ml|toml|sh|ps1|sql|graphql|prisma|xml|plist|gradle|csproj)$/i;
 const NOISE = /(?:^|\/)(?:vendor|third[_-]?party|dist|build|out|coverage|public\/vendor|\.astro|\.visor)(?:\/|$)|\.min\.|\.bundle\.|\.map$|(?:^|\/)(?:package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|poetry\.lock|composer\.lock)$/i;

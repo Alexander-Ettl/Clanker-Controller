@@ -79,7 +79,7 @@ test('ChatWindowManager.deleteChat supports branch-only deletion (re-parenting +
     }
     return originalLoad.call(this, request, parent, isMain);
   };
-  const { ChatWindowManager } = require('../extension');
+  const { ChatWindowManager } = require('../extension.ts');
   Module._load = originalLoad;
 
   const { ChatStore } = require('../lib/chat-store.ts');

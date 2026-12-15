@@ -7,7 +7,7 @@ const { EventEmitter } = require('node:events') as typeof import('node:events');
 const { usageTotal } = require('./investigation-runner.ts') as {
   usageTotal: (usage: unknown) => number | null;
 };
-const { removeTree } = require('./loop-workspace') as {
+const { removeTree } = require('./loop-workspace.ts') as {
   removeTree: (dir: string) => void;
 };
 const { Semaphore, sleep } = require('./loop-exec.ts') as {

@@ -5,7 +5,7 @@
 //     placed in `lib/` so any top-level `lib/*.js` using `__dirname` keeps `__dirname === <ext>/lib`)
 //   - In-place bundled standalone CLI / worker entrypoints under `lib/` (preserving exact `__filename`
 //     and `require.main === module` behavior)
-//   - Untouched verbatim assets (`cloud-warmup-plan.js`, pre-minified `vendor/` bundles)
+//   - Untouched verbatim assets (`cloud-warmup-plan.ts`, pre-minified `vendor/` bundles)
 //
 // Zero `lib/` modules are duplicated between `extension.bundle.js` and `lib/`.
 import fs from 'node:fs';
@@ -20,21 +20,28 @@ const REQUIRE_RESOLVE_RE = /\brequire\.resolve\s*\(\s*(['"])(\.[^'"]+)\1\s*\)/g;
 
 const SHARED_BUNDLE_NAME = '_shared.bundle.js';
 const BUNDLED_STANDALONES = [
-  'clanker-agent.js',
-  'clanker-ctl.js',
-  'clanker-preview.js',
-  'clanker-secret.js',
-  'loop-workspace.js',
-  'reaction-mcp.js',
-  'run-due-cli.js',
-  'spell-worker.js',
+  'clanker-agent.ts',
+  'clanker-ctl.ts',
+  'clanker-preview.ts',
+  'clanker-secret.ts',
+  'loop-workspace.ts',
+  'reaction-mcp.ts',
+  'run-due-cli.ts',
+  'spell-worker.ts',
 ];
 const VERBATIM_LIB_FILES = [
-  'cloud-warmup-plan.js',
   path.join('vendor', 'hunspell', 'index.js'),
   path.join('vendor', 'pdf-lib', 'pdf-lib.min.js'),
 ];
+// Source files that are bundled for Electron runtime AND preserved on disk (e.g. copied verbatim into Docker builds).
+const KEEP_ON_DISK_LIB_FILES = [
+  'cloud-warmup-plan.ts',
+];
 const EXTERNAL_ASSET_DIRS = ['media', 'cloud-warmup'];
+
+function standaloneOutPath(file) {
+  return file.endsWith('.ts') ? `${file.slice(0, -3)}.js` : file;
+}
 
 function walkFiles(dir) {
   if (!fs.existsSync(dir)) return [];
@@ -118,7 +125,9 @@ function collectLibReachable(startFile, libDir, stopSet) {
  */
 export async function bundleStagedChatExtension(dest) {
   const rootDir = path.resolve(dest);
-  const entryFile = path.join(rootDir, 'extension.js');
+  const entryFile = fs.existsSync(path.join(rootDir, 'extension.ts'))
+    ? path.join(rootDir, 'extension.ts')
+    : path.join(rootDir, 'extension.js');
   const libDir = path.join(rootDir, 'lib');
   const bundleFile = path.join(rootDir, 'extension.bundle.js');
   const sharedBundleFile = path.join(libDir, SHARED_BUNDLE_NAME);
@@ -133,13 +142,20 @@ export async function bundleStagedChatExtension(dest) {
   // 1. Classify files that must remain at their exact path under `lib/`.
   const bundledStandaloneSet = new Set();
   for (const rel of BUNDLED_STANDALONES) {
-    const p = path.join(libDir, rel);
-    if (fs.existsSync(p)) bundledStandaloneSet.add(p);
+    const pTs = path.join(libDir, rel);
+    const pJs = path.join(libDir, rel.replace(/\.ts$/, '.js'));
+    if (fs.existsSync(pTs)) bundledStandaloneSet.add(pTs);
+    else if (fs.existsSync(pJs)) bundledStandaloneSet.add(pJs);
   }
   const verbatimSet = new Set();
   for (const rel of VERBATIM_LIB_FILES) {
     const p = path.join(libDir, rel);
     if (fs.existsSync(p)) verbatimSet.add(p);
+  }
+  const keepOnDiskSet = new Set();
+  for (const rel of KEEP_ON_DISK_LIB_FILES) {
+    const p = path.join(libDir, rel);
+    if (fs.existsSync(p)) keepOnDiskSet.add(p);
   }
 
   // Any JS `lib/` target referenced via `require.resolve('./...')` is kept at its exact path as a
@@ -252,7 +268,8 @@ export async function bundleStagedChatExtension(dest) {
           const resolved = resolveLocalModule(args.importer, args.path);
           if (!resolved) return null;
           if (keepExactFileSet.has(resolved)) {
-            return { path: toRelImport(libDir, resolved), external: true };
+            const target = bundledStandaloneSet.has(resolved) ? standaloneOutPath(resolved) : resolved;
+            return { path: toRelImport(libDir, target), external: true };
           }
           return null;
         });
@@ -301,7 +318,8 @@ export async function bundleStagedChatExtension(dest) {
           const resolved = resolveLocalModule(args.importer, args.path);
           if (!resolved || resolved === selfEntry) return null;
           if (keepExactFileSet.has(resolved)) {
-            return { path: toRelImport(outDir, resolved), external: true };
+            const target = bundledStandaloneSet.has(resolved) ? standaloneOutPath(resolved) : resolved;
+            return { path: toRelImport(outDir, target), external: true };
           }
           if (sharedSet.has(resolved)) {
             return { path: sharedIdOf(resolved), namespace: 'clanker-shared-shim' };
@@ -337,11 +355,12 @@ export async function bundleStagedChatExtension(dest) {
     if (!input.startsWith('<')) bundledInputs.add(path.resolve(input));
   }
 
-  // 6. Bundle standalone CLI / worker entrypoints in-place under `lib/` (preserving exact filenames,
-  //    shebangs, permissions, `__filename`, and `require.main === module`).
+  // 6. Bundle standalone CLI / worker entrypoints under `lib/` (emitting `.js` and pruning `.ts`,
+  //    preserving shebangs, permissions, `__filename`, and `require.main === module`).
   const standaloneOutputs = [];
   for (const file of bundledStandaloneSet) {
     const outDir = path.dirname(file);
+    const outFile = standaloneOutPath(file);
     const mode = fs.statSync(file).mode;
     const saResult = await esbuild.build({
       entryPoints: [file],
@@ -357,23 +376,24 @@ export async function bundleStagedChatExtension(dest) {
       logLevel: 'warning',
     });
     const code = saResult.outputFiles[0].text;
-    new vm.Script(code, { filename: path.basename(file) });
-    standaloneOutputs.push({ file, code, mode });
+    new vm.Script(code, { filename: path.basename(outFile) });
+    standaloneOutputs.push({ srcFile: file, outFile, code, mode });
     for (const input of Object.keys(saResult.metafile?.inputs || {})) {
       if (!input.startsWith('<')) bundledInputs.add(path.resolve(input));
     }
   }
-  for (const { file, code, mode } of standaloneOutputs) {
-    fs.writeFileSync(file, code, 'utf8');
+  for (const { srcFile, outFile, code, mode } of standaloneOutputs) {
+    fs.writeFileSync(outFile, code, 'utf8');
+    if (srcFile !== outFile) fs.rmSync(srcFile, { force: true });
     if (process.platform !== 'win32') {
-      try { fs.chmodSync(file, mode); } catch { /* ignore */ }
+      try { fs.chmodSync(outFile, mode); } catch { /* ignore */ }
     }
   }
 
-  // 7. Prune absorbed `lib/*.{js,ts}` files that are not exact-path externals or `_shared.bundle.js`.
+  // 7. Prune absorbed `lib/*.{js,ts}` files that are not exact-path externals, preserved assets, or `_shared.bundle.js`.
   let prunedCount = 0;
   for (const file of allLibJs) {
-    if (bundledInputs.has(file) && !keepExactFileSet.has(file) && file !== sharedBundleFile) {
+    if (bundledInputs.has(file) && !keepExactFileSet.has(file) && !keepOnDiskSet.has(file) && file !== sharedBundleFile) {
       fs.rmSync(file, { force: true });
       prunedCount++;
     }

@@ -96,7 +96,7 @@ test('previewFile keeps resource roots fixed when previewing files from other fo
     }
     return originalLoad.call(this, request, parent, isMain);
   };
-  const { ChatWindowHost } = require('../extension');
+  const { ChatWindowHost } = require('../extension.ts');
   Module._load = originalLoad;
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-media-'));
@@ -197,7 +197,7 @@ test('previewFile transcodes .m4a automatically and supports on-demand .mp3 fall
     }
     return originalLoad.call(this, request, parent, isMain);
   };
-  const { ChatWindowHost } = require('../extension');
+  const { ChatWindowHost } = require('../extension.ts');
   Module._load = originalLoad;
 
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-audio-transcode-'));

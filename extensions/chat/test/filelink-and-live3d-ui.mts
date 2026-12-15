@@ -42,7 +42,7 @@ try {
     { name: 'narrow-light', width: 390, height: 840, light: true },
   ]) {
     const { page, problems } = await openChat(browser, { width: variant.width, height: variant.height, realTime: true });
-    const { ChatWindowHost } = require('../extension');
+    const { ChatWindowHost } = require('../extension.ts');
     if (variant.light) await page.evaluate(() => { document.body.classList.remove('vscode-dark'); document.body.classList.add('vscode-light'); });
     const emit = (data) => page.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
     const served = new Map();
@@ -150,7 +150,7 @@ try {
   // ---- Part 2: LIVE3D-01 (real Blender .blend -> interactive 3D + failed build actionable error) ----
   const hasBlender = spawnSync('blender', ['--version'], { stdio: 'ignore' }).status === 0;
   const { page, problems } = await openChat(browser, { width: 640, height: 840, realTime: true });
-  const { ChatWindowHost } = require('../extension');
+  const { ChatWindowHost } = require('../extension.ts');
   const emit = (data) => page.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
   const served = new Map();
   await page.route('http://127.0.0.1/live3d-test/**', (route) => {

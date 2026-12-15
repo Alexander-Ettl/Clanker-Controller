@@ -1,5 +1,6 @@
 'use strict';
 
+const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { Worker } = require('node:worker_threads');
@@ -108,7 +109,13 @@ class TypingAssist {
   spell(payload, signal) {
     signal?.throwIfAborted();
     if (!this.worker) {
-      this.worker = new Worker(path.join(extensionRoot(), 'lib', 'spell-worker.js'), { workerData: this.cache });
+      const ext = extensionRoot();
+      const workerFile = [
+        path.join(ext, 'lib', 'spell-worker.js'),
+        path.join(ext, 'out', 'lib', 'spell-worker.js'),
+        path.join(ext, 'lib', 'spell-worker.ts'),
+      ].find((p) => fs.existsSync(p)) || path.join(ext, 'lib', 'spell-worker.ts');
+      this.worker = new Worker(workerFile, { workerData: this.cache });
       this.worker.on('message', ({ id, result, error }) => {
         const finish = this.pending.get(id);
         this.pending.delete(id);

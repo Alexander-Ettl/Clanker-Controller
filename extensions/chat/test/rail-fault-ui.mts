@@ -15,7 +15,7 @@ Module._load = function (request, parent, isMain) {
   if (request === 'vscode') return { env: { language: 'en' }, Uri: { file: uri, joinPath: (base, ...parts) => uri(path.join(String(base), ...parts)) }, workspace: { getConfiguration: () => ({ get: (_key, fallback) => fallback }) } };
   return originalLoad.call(this, request, parent, isMain);
 };
-const { ChatWindowHost } = require('../extension');
+const { ChatWindowHost } = require('../extension.ts');
 const { AuthGate } = require('../lib/auth-gate.ts');
 const { fakeAccounts } = require('./auth-fixture.ts');
 Module._load = originalLoad;

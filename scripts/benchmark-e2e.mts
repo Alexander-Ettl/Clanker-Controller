@@ -62,7 +62,7 @@ function walk(dir, out = []) {
 
 function measureFootprint() {
   const groups = {
-    extensionJs: ['extensions/chat/extension.js'],
+    extensionTs: ['extensions/chat/extension.ts'],
     chatLib: walk(path.join(root, 'extensions/chat/lib')),
     chatMediaJs: walk(path.join(root, 'extensions/chat/media')).filter(f => /\.(js|mjs)$/.test(f) && !f.includes('/vendor/')),
     chatMediaCss: walk(path.join(root, 'extensions/chat/media')).filter(f => f.endsWith('.css') && !f.includes('/vendor/')),
@@ -112,7 +112,7 @@ function measureHostColdLoad() {
     };
     const mem0 = process.memoryUsage();
     const t0 = performance.now();
-    require('./extensions/chat/extension.js');
+    require('./extensions/chat/extension.ts');
     const ms = performance.now() - t0;
     const mem1 = process.memoryUsage();
     console.log(JSON.stringify({

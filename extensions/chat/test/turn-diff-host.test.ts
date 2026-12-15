@@ -22,7 +22,7 @@ const vscodeStub = {
 };
 const load = Module._load;
 Module._load = function (request, parent, isMain) { return request === 'vscode' ? vscodeStub : load.call(this, request, parent, isMain); };
-const { ChatWindowHost } = require('../extension');
+const { ChatWindowHost } = require('../extension.ts');
 Module._load = load;
 const { snapshotText, parseSnapshotQuery, SCHEME } = require('../lib/turn-diff.ts');
 

@@ -19,7 +19,7 @@ function project(t, files = {}) {
   const all = { 'package.json': JSON.stringify({ name: 'demo', scripts: { test: 'node t.js' } }), 'src/a.js': 'function add(a, b) {\n  return a - b;\n}\nmodule.exports = { add };\n', 'src/b.js': 'module.exports = 1;\n', ...files };
   for (const [name, body] of Object.entries(all)) { fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true }); fs.writeFileSync(path.join(root, name), body); }
   git(root, 'init', '-q');
-  t.after(() => { try { require('../lib/loop-workspace').removeTree(path.join(dir, 'investigations', 'workspaces')); } catch { /* best effort */ } fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { try { require('../lib/loop-workspace.ts').removeTree(path.join(dir, 'investigations', 'workspaces')); } catch { /* best effort */ } fs.rmSync(dir, { recursive: true, force: true }); });
   return { dir, root };
 }
 

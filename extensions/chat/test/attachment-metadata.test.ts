@@ -12,7 +12,7 @@ try {
     if (request === 'vscode') return { env: { language: 'en' }, Uri: { file: file => ({ fsPath: file }) } };
     return originalLoad.call(this, request, parent, isMain);
   };
-  ({ ChatWindowHost } = require('../extension'));
+  ({ ChatWindowHost } = require('../extension.ts'));
 } finally { Module._load = originalLoad; }
 
 test('attachment metadata recognizes SVG/PDF from picker, upload and restored history', t => {

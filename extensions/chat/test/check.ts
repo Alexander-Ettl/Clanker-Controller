@@ -25,29 +25,8 @@ const files = [
   }),
 ];
 
-// Explicit allowlist for the tiny set of .js files that cannot be raw .ts:
-// - Bootstrap CJS shims required by VS Code / standalone CLI entrypoints
-// - Remote Node-22 cloud-warmup scripts copied verbatim into Docker images
-// - Static browser <script> files loaded directly by HTML pages without a bundler
-const ALLOWED_JS_FILES = new Set([
-  'apps/atlas/atlas-bridge.js',
-  'apps/atlas/atlas-data.js',
-  'apps/atlas/compare-composer.js',
-  'apps/atlas/wiki/search.js',
-  'extensions/chat/cloud-warmup/runner.js',
-  'extensions/chat/extension.js',
-  'extensions/chat/lib/clanker-agent.js',
-  'extensions/chat/lib/clanker-ctl.js',
-  'extensions/chat/lib/clanker-preview.js',
-  'extensions/chat/lib/clanker-secret.js',
-  'extensions/chat/lib/cloud-warmup-plan.js',
-  'extensions/chat/lib/dev-ts-hook.js',
-  'extensions/chat/lib/loop-workspace.js',
-  'extensions/chat/lib/reaction-mcp.js',
-  'extensions/chat/lib/run-due-cli.js',
-  'extensions/chat/lib/spell-worker.js',
-  'scripts/deck-host.js',
-]);
+// Strict zero-JS policy: zero first-party .js/.mjs/.cjs files are allowed anywhere outside vendored assets.
+const ALLOWED_JS_FILES = new Set<string>([]);
 
 const SKIP_POLICY_DIRS = new Set([
   '.git',

@@ -32,7 +32,7 @@ try {
         }
       : origModuleLoad.call(this, request, ...args);
   };
-  ({ ChatWindowHost, ChatWindowManager, LauncherViewProvider } = require('../extension'));
+  ({ ChatWindowHost, ChatWindowManager, LauncherViewProvider } = require('../extension.ts'));
 } finally {
   Module._load = origModuleLoad;
 }

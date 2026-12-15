@@ -25,7 +25,7 @@ function chatHtml(sidebar, glassRendering, reducedEffects) {
     return originalLoad.call(this, request, parent, isMain);
   };
   try {
-    const { ChatWindowHost } = require(path.join(here, '..', '..', 'extension'));
+    const { ChatWindowHost } = require(path.join(here, '..', '..', 'extension.ts'));
     const host = Object.assign(Object.create(ChatWindowHost.prototype), { extensionUri: '/panel', panel: { sidebar }, deps: { getModels: () => ({}) }, run: null, activeModelId: 'auto', activeAgent: 'auto', lastRoutedAgent: 'codex' });
     const webviewBundle = resolveWebviewBundle();
     const devOutDir = path.resolve(externalWebviewOutDir());

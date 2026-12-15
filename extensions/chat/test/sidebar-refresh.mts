@@ -19,7 +19,7 @@ Module._load = function (request, parent, isMain) {
   }) }, ConfigurationTarget: { Global: 1 }, window: { showErrorMessage() {} } };
   return originalLoad.call(this, request, parent, isMain);
 };
-const { ChatWindowHost, LauncherViewProvider } = require('../extension');
+const { ChatWindowHost, LauncherViewProvider } = require('../extension.ts');
 Module._load = originalLoad;
 
 const settings = Object.create(LauncherViewProvider.prototype);

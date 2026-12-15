@@ -10,6 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import * as esbuild from 'esbuild';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const atlasDir = path.join(root, 'apps', 'atlas');
@@ -53,7 +54,7 @@ function safeJoin(base, rel) {
   return full;
 }
 
-function serveFile(res, filePath, transform) {
+function serveFile(res, filePath, transform, contentTypeOverride) {
   if (!filePath || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Not found');
@@ -61,7 +62,7 @@ function serveFile(res, filePath, transform) {
   }
   const ext = path.extname(filePath).toLowerCase();
   res.writeHead(200, {
-    'Content-Type': MIME[ext] || 'application/octet-stream',
+    'Content-Type': contentTypeOverride || MIME[ext] || 'application/octet-stream',
     'Cache-Control': 'no-store',
   });
   if (transform) {
@@ -98,7 +99,8 @@ const server = http.createServer((req, res) => {
     return serveFile(res, path.join(root, 'docs', 'model-selector-flow.html'));
   }
   if (p === '/atlas-bridge.js') {
-    return serveFile(res, safeJoin(atlasDir, p.slice(1)));
+    const tsFile = safeJoin(atlasDir, 'atlas-bridge.ts');
+    return serveFile(res, tsFile, (src) => esbuild.transformSync(src, { loader: 'ts', target: 'es2022', sourcefile: 'atlas-bridge.ts' }).code, 'application/javascript; charset=utf-8');
   }
 
   // 2. The real chat UI (built above, with the local bridge injected in memory)
@@ -122,10 +124,16 @@ const server = http.createServer((req, res) => {
     return serveFile(res, safeJoin(panelMedia, p.slice('/media/'.length)));
   }
 
-  // 5. Fallback inside tools/ui-atlas
+  // 5. Fallback inside tools/ui-atlas (transpile .ts when a .js asset is requested)
   const localFile = safeJoin(atlasDir, p.slice(1));
   if (localFile && fs.existsSync(localFile) && !fs.statSync(localFile).isDirectory()) {
     return serveFile(res, localFile);
+  }
+  if (p.endsWith('.js')) {
+    const tsFallback = safeJoin(atlasDir, p.slice(1, -3) + '.ts');
+    if (tsFallback && fs.existsSync(tsFallback) && !fs.statSync(tsFallback).isDirectory()) {
+      return serveFile(res, tsFallback, (src) => esbuild.transformSync(src, { loader: 'ts', target: 'es2022', sourcefile: path.basename(tsFallback) }).code, 'application/javascript; charset=utf-8');
+    }
   }
 
   res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });

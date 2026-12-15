@@ -96,7 +96,7 @@ test('host exports the reviewed snapshot only, rechecks project privacy, and for
     return request === 'vscode' ? vscode : originalLoad.call(this, request, ...rest);
   };
   let Host;
-  try { ({ ChatWindowHost: Host } = require('../extension')); }
+  try { ({ ChatWindowHost: Host } = require('../extension.ts')); }
   finally { Module._load = originalLoad; }
   const chat = { id: 'original', projectId: 'p1', title: 'Share test', messages: sample.map(row => ({ ...row })) };
   const chatStore = { loadAsync: async () => chat, create: () => ({ id: 'fork' }), save: value => { saved.push(value); return value; } };

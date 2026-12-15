@@ -39,7 +39,7 @@ Module._load = function (request, parent, isMain) {
   if (request === './lib/quota-bridge.ts') return { readQuotas: async () => quotaHook ? quotaHook() : quotas, cachedQuotas: () => quotaHook ? quotaHook() : quotas, claudeUsageAge: () => 0, recordClaudeUsage() {}, recordUsageLimit() {}, recordAntigravityLimit: (...args) => antigravityLimitHook?.(...args) }; // age 0: the watchdog never probes the real claude CLI
   return load.call(this, request, parent, isMain);
 };
-const { ChatWindowManager, ChatWindowHost, SchedulerWatchdog, LauncherViewProvider, setStreamEngineForTests } = require('../extension');
+const { ChatWindowManager, ChatWindowHost, SchedulerWatchdog, LauncherViewProvider, setStreamEngineForTests } = require('../extension.ts');
 Module._load = load;
 setStreamEngineForTests(Engine);
 
@@ -2474,7 +2474,7 @@ test('a stale selected model reports an error before starting any CLI',async t=>
 
 test('downloadAttachment and copyAttachment preserve image.png or renamed filenames and guard attachment paths', async t => {
   const f = fixture(t), run = f.chat(), host = f.host(run);
-  const { cleanAttachmentName } = require('../extension');
+  const { cleanAttachmentName } = require('../extension.ts');
   assert.equal(cleanAttachmentName('1794686684460_image.png'), 'image.png');
   assert.equal(cleanAttachmentName('b7efae68-a440-4c03-a48f-994b89991baf_1794686684460_wordmark.png'), 'wordmark.png');
   const rawImg = path.join(f.deps.attachmentsDir, '1794686684460_image.png');

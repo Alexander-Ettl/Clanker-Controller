@@ -19,7 +19,12 @@ function realDir(dir: string = __dirname): string {
 /** Root of the chat extension (`extensions/chat` in source checkout, or VSIX install dir). */
 function extensionRoot(fromDir: string = __dirname): string {
   const real = realDir(fromDir);
-  return path.basename(real) === 'lib' ? path.dirname(real) : real;
+  const base = path.basename(real);
+  if (base === 'lib' || base === 'out') {
+    const parent = path.dirname(real);
+    return path.basename(parent) === 'out' ? path.dirname(parent) : parent;
+  }
+  return real;
 }
 
 /** Monorepo root (`<repo>`) when running from `extensions/chat`, or parent fallback in packaged installs. */
@@ -32,7 +37,9 @@ function repoRoot(fromDir: string = __dirname): string {
 
 /** Candidate directories for `packages/voice-router` (packaged bundle wins over monorepo checkout). */
 function voiceRouterDir({ env = process.env, fromDir = __dirname }: PathLookupOptions = {}): string {
-  const extLogical = path.basename(fromDir) === 'lib' ? path.dirname(fromDir) : fromDir;
+  const base = path.basename(fromDir);
+  let extLogical = (base === 'lib' || base === 'out') ? path.dirname(fromDir) : fromDir;
+  if (path.basename(extLogical) === 'out') extLogical = path.dirname(extLogical);
   const root = repoRoot(fromDir);
   const candidates = [
     env.VOICE_ROUTER_DIR,

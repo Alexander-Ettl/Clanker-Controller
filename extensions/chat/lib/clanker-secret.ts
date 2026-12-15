@@ -1,6 +1,6 @@
 'use strict';
 
-const STANDALONE_ENTRY_FILE = require('node:path').join(__dirname, 'clanker-secret.js');
+const STANDALONE_ENTRY_FILE = __filename;
 // Standalone CLI bridge for SECRET-01 · Secret Drop.
 // Publishes ~/.clanker/clanker-secret (+ .js + .cmd on Windows) on extension activation.
 // Connects to the running Clanker Controller host over the authenticated clanker-ctl IPC socket/mailbox.
@@ -9,7 +9,7 @@ const STANDALONE_ENTRY_FILE = require('node:path').join(__dirname, 'clanker-secr
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { ctlRequest } = require('./clanker-ctl');
+const { ctlRequest } = require('./clanker-ctl.ts');
 const { validateSecretName } = require('./secret-drop.ts');
 
 const HOME_DIR = () => path.join(os.homedir(), '.clanker');

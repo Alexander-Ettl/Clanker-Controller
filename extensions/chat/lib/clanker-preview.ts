@@ -1,6 +1,6 @@
 'use strict';
 
-const STANDALONE_ENTRY_FILE = require('node:path').join(__dirname, 'clanker-preview.js');
+const STANDALONE_ENTRY_FILE = __filename;
 // clanker-preview: lets any AI agent running in Clanker Controller use Clanker's built-in 2D & 3D
 // preview engine (cad-parsers.js + cad-viewer.js + bundled OCCT WASM) from the shell for crisp
 // screenshots, multi-angle contact sheets, geometry inspection, and automated CAD validation.

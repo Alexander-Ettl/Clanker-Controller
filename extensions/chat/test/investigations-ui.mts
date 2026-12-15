@@ -17,7 +17,7 @@ Module._load = function (request, parent, isMain) {
   if (request === 'vscode') return { env: { language: 'en' }, Uri: { file: uri, joinPath: (base, ...parts) => uri(path.join(String(base), ...parts)) }, workspace: { getConfiguration: () => ({ get: (key, fallback) => key === 'sidebarControls' && Array.isArray(fallback) ? [...new Set([...fallback, 'scheduled', 'loops'])] : fallback }) } };
   return originalLoad.call(this, request, parent, isMain);
 };
-const { ChatWindowHost } = require('../extension');
+const { ChatWindowHost } = require('../extension.ts');
 Module._load = originalLoad;
 const media = path.resolve(fileURLToPath(new URL('../media/', import.meta.url)));
 const origin = 'http://127.0.0.1';

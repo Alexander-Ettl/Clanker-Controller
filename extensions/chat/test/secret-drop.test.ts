@@ -9,9 +9,9 @@ const path = require('node:path');
 const secretDrop = require('../lib/secret-drop.ts');
 const { handleSecretDropMessage, handleSecretCtlOp } = require('../lib/secret-drop-host.ts');
 const { renderSecretDrop } = require('../lib/secret-drop-panel.ts');
-const clankerSecret = require('../lib/clanker-secret');
+const clankerSecret = require('../lib/clanker-secret.ts');
 const { CtlSocketServer } = require('../lib/ctl-socket.ts');
-const reactionMcp = require('../lib/reaction-mcp');
+const reactionMcp = require('../lib/reaction-mcp.ts');
 
 function makeMemorySecrets() {
   const map = new Map();

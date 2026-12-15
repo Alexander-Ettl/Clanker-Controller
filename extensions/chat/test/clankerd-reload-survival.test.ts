@@ -626,7 +626,7 @@ test('Boot recovery skips recoverInterruptedChat for live clankerd sessions and 
     }
     return origLoad.call(this, request, parent, isMain);
   };
-  const { ChatWindowManager, setStreamEngineForTests } = require('../extension');
+  const { ChatWindowManager, setStreamEngineForTests } = require('../extension.ts');
   Module._load = origLoad;
 
   // Use real RustStreamEngine for ChatRun inside this test!

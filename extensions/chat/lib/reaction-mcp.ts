@@ -1,6 +1,6 @@
 'use strict';
 
-const STANDALONE_ENTRY_FILE = require('node:path').join(__dirname, 'reaction-mcp.js');
+const STANDALONE_ENTRY_FILE = __filename;
 // A one-tool MCP server Clanker hands to Claude Code, so the agent can react to the user's prompt with an emoji
 // (👍 "read it, on it"), like Claude does in the desktop app's threads and its Slack/Telegram channels.
 // The tool does nothing itself: the panel reads the call from the stream-json output and pins the emoji to the prompt.
@@ -95,7 +95,7 @@ function handle(message, env = process.env) {
         : { content: [{ type: 'text', text: 'Pass exactly one emoji, e.g. "👍".' }], isError: true };
     }
     if (name === INSPECT_TOOL_NAME || name === APPLY_TOOL_NAME) {
-      const { ctlRequest } = require('./clanker-ctl.js');
+      const { ctlRequest } = require('./clanker-ctl.ts');
       const args = params?.arguments || {};
       const op = name === INSPECT_TOOL_NAME
         ? ({ routine: 'routine.status', queue: 'queue.inspect', wt: 'wt.list', tree: 'tree.summary', 'vscode.commands': 'vscode.commands', secrets: 'secret.list' }[args.target] || '')

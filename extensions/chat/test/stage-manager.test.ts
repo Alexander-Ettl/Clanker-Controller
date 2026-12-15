@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createStageManager } = require('../lib/stage-manager.ts');
 const { GithubRefService, normalizeComments, normalizeChecks, normalizeRelease } = require('../lib/github-refs.ts');
-const { parseCliArgs } = require('../lib/clanker-ctl.js');
+const { parseCliArgs } = require('../lib/clanker-ctl.ts');
 
 function createMockVscode() {
   const panels = [];

@@ -462,7 +462,7 @@ test('end-to-end ChatRun: deterministic targeted UI hint (no cloud LLM), 0-token
   };
 
   // Freshly load extension.js with stubbed vscode and FakeEngine
-  const extPath = require.resolve('../extension.js');
+  const extPath = require.resolve('../extension.ts');
   const prevCache = require.cache[extPath];
   delete require.cache[extPath];
   Module._load = function (request, parent, isMain) {
@@ -483,7 +483,7 @@ test('end-to-end ChatRun: deterministic targeted UI hint (no cloud LLM), 0-token
   let ChatWindowManager;
   let setStreamEngineForTests;
   try {
-    ({ ChatWindowManager, setStreamEngineForTests } = require('../extension.js'));
+    ({ ChatWindowManager, setStreamEngineForTests } = require('../extension.ts'));
   } finally {
     Module._load = load;
     if (prevCache) require.cache[extPath] = prevCache;

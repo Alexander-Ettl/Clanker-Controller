@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { readStatus, indexedJobs, readJobMetadata } = require('./clanker-agent');
+const { readStatus, indexedJobs, readJobMetadata } = require('./clanker-agent.ts');
 const { normalizeEvent: normalizeCopilot } = require('./providers/copilot.ts');
 const { normalizeEvent: normalizeGrok } = require('./providers/grok.ts');
 

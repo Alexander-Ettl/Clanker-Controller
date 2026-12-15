@@ -1,6 +1,10 @@
 * text=auto
 *.js text eol=lf
 *.mjs text eol=lf
+*.ts text eol=lf linguist-language=TypeScript
+*.tsx text eol=lf linguist-language=TypeScript
+*.mts text eol=lf linguist-language=TypeScript
+*.cts text eol=lf linguist-language=TypeScript
 *.json text eol=lf
 *.md text eol=lf
 *.ps1 text eol=crlf

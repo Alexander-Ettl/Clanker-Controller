@@ -43,7 +43,7 @@ Module._load = function (request, parent, isMain) {
   if (request === './lib/quota-bridge.ts') return { readQuotas: async () => ({ claude: { remaining: 100 } }), claudeUsageAge: () => 0, recordClaudeUsage() {} };
   return load.call(this, request, parent, isMain);
 };
-const { ChatWindowManager, ChatWindowHost, setStreamEngineForTests } = require('../extension');
+const { ChatWindowManager, ChatWindowHost, setStreamEngineForTests } = require('../extension.ts');
 Module._load = load;
 setStreamEngineForTests(Engine);
 

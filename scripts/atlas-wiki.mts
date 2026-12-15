@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as esbuild from 'esbuild';
 import MarkdownIt from 'markdown-it';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -88,6 +89,9 @@ export function buildWiki(wikiDir = path.join(root, 'docs/wiki')) {
   }
   files.set('catalog.md', [...pages.values()].map(p => '- [' + p.title + '](' + base + 'raw/' + p.rel + ') — ' + p.summary).join('\n') + '\n');
   files.set('search.json', JSON.stringify(rows));
-  for (const asset of ['search.js', 'wiki.css']) files.set(asset, fs.readFileSync(path.join(root, 'apps/atlas/wiki', asset), 'utf8'));
+  const searchSrc = fs.readFileSync(path.join(root, 'apps/atlas/wiki/search.ts'), 'utf8');
+  const searchJs = esbuild.transformSync(searchSrc, { loader: 'ts', format: 'esm', target: 'es2022', sourcefile: 'search.ts' }).code;
+  files.set('search.js', searchJs);
+  files.set('wiki.css', fs.readFileSync(path.join(root, 'apps/atlas/wiki/wiki.css'), 'utf8'));
   return files;
 }

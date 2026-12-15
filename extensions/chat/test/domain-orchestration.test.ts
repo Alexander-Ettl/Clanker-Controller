@@ -905,7 +905,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { snapshotProject, prepareWorkspace, addWorktree, removeWorktree, removeTree, head, dirty } = require('../lib/loop-workspace');
+const { snapshotProject, prepareWorkspace, addWorktree, removeWorktree, removeTree, head, dirty } = require('../lib/loop-workspace.ts');
 const { git } = require('../lib/loop-exec.ts');
 
 test('snapshot waits for shared destination directories before copying parallel files across batches', async t => {
@@ -1564,8 +1564,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const { CtlSocketServer } = require('../lib/ctl-socket.ts');
-const clankerCtl = require('../lib/clanker-ctl.js');
-const reactionMcp = require('../lib/reaction-mcp.js');
+const clankerCtl = require('../lib/clanker-ctl.ts');
+const reactionMcp = require('../lib/reaction-mcp.ts');
 const { RoutineRunner } = require('../lib/routine-runner.ts');
 const { compileAdHocSplit } = require('../lib/routine-parser.ts');
 const chatWorktree = require('../lib/chat-worktree.ts');
@@ -1707,7 +1707,7 @@ const { parseRoutineMarkdown } = require('../lib/routine-parser.ts');
 const { RoutineRunner } = require('../lib/routine-runner.ts');
 const { detectLanePreviewFromEvent, buildLaneHandoffPrompt, buildSupervisorPrompt, LaneSupervisor } = require('../lib/lane-supervisor.ts');
 const { CtlSocketServer } = require('../lib/ctl-socket.ts');
-const { runCli } = require('../lib/clanker-ctl.js');
+const { runCli } = require('../lib/clanker-ctl.ts');
 
 const SAMPLE_MD = `---
 title: Radio Multi-Discipline Build

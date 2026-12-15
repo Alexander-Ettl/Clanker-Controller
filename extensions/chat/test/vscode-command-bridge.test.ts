@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const bridge = require('../lib/vscode-command-bridge.ts');
 const settingsFile = require('../lib/settings-file.ts');
-const reactionMcp = require('../lib/reaction-mcp');
+const reactionMcp = require('../lib/reaction-mcp.ts');
 
 test('VSCMD-01: allowlist matching, prefix filtering, and hard-deny overrides even wildcard allowlist', () => {
   const all = [

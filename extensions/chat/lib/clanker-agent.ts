@@ -1,6 +1,6 @@
 'use strict';
 
-const STANDALONE_ENTRY_FILE = require('node:path').join(__dirname, 'clanker-agent.js');
+const STANDALONE_ENTRY_FILE = __filename;
 // clanker-agent: lets an AI agent hand a task to Claude, Codex, Antigravity or Copilot and get
 // the answer back as a file. Every agent already has a shell, so this is a shell command, not a tool of any one vendor.
 //
