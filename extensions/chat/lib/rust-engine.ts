@@ -60,6 +60,7 @@ interface CoreClientLike {
   transport: string;
   dead: boolean;
   isReady?: boolean;
+  acpHostCapabilities?: boolean;
   pid: number | null;
   handshake?: CoreHandshake | null;
   providers: Set<string>;
@@ -75,6 +76,10 @@ interface CoreClientLike {
   connect?(): Promise<unknown>;
   attachSession?(chatId: string, opts?: { replay?: boolean }): Promise<unknown>;
   detachSession?(chatId: string): Promise<unknown>;
+  supportsService?(name: string, minVersion?: number): boolean;
+  syncQueue?(params: Record<string, unknown>): Promise<Record<string, unknown> | null>;
+  getQueue?(chatId: string): Promise<Record<string, unknown> | null>;
+  clearQueue?(chatId: string): Promise<boolean>;
   shutdownNow?(): void;
   shutdownGraceful?(): void;
 }
@@ -220,6 +225,7 @@ interface StartTurnOptions {
   autoCompact?: boolean;
   billing?: Record<string, unknown> | null;
   sessionDir?: string | null;
+  workspaceRoots?: string[] | null;
   [key: string]: unknown;
 }
 
@@ -306,6 +312,8 @@ const {
   ensureSharedDaemon,
   ensureLocalDaemon,
   getLocalDaemon,
+  getReadyDaemonClient,
+  getActiveServiceClient,
   disconnectLocalDaemon,
   stopLocalDaemon,
   restartLocalDaemon,
@@ -329,6 +337,8 @@ const {
   ensureSharedDaemon: unknown;
   ensureLocalDaemon: unknown;
   getLocalDaemon: () => { endpoint?: string; token?: string } | null | undefined;
+  getReadyDaemonClient: (endpoint: string | null | undefined) => CoreClientLike | null;
+  getActiveServiceClient: (serviceName?: string | null, minVersion?: number) => CoreClientLike | null;
   disconnectLocalDaemon: () => Promise<void>;
   stopLocalDaemon: unknown;
   restartLocalDaemon: unknown;
@@ -1208,6 +1218,26 @@ class RustStreamEngine extends EventEmitter {
     return this._client?.pid || null;
   }
 
+  /** Returns the active `ClankerdClient` for this engine when using daemon transport, or `null`. */
+  getDaemonClient(): CoreClientLike | null {
+    if (this._transport === 'daemon' && this._client && !this._client.dead) {
+      return this._client;
+    }
+    if (this.isolatedSidecar) return null;
+    const target = this._resolveActiveDaemonTarget();
+    if (target?.endpoint) {
+      const ready = getReadyDaemonClient(target.endpoint);
+      if (ready) return ready;
+    }
+    return null;
+  }
+
+  /** True when connected to a `clankerd` daemon that natively handles ACP `fs/*` & `terminal/*` capabilities. */
+  get daemonHandlesAcpCapabilities(): boolean {
+    const client = this.getDaemonClient();
+    return Boolean(client && client.acpHostCapabilities === true);
+  }
+
   _getNodeEngine(): StreamEngineLike {
     if (this._nodeEngine) {
       this._nodeEngine.cwd = this.cwd;
@@ -1746,11 +1776,18 @@ class RustStreamEngine extends EventEmitter {
     const effectiveSessionDir = (typeof opts.sessionDir === 'string' && opts.sessionDir)
       ? opts.sessionDir
       : this.sessionDir;
+    const rawWorkspaceRoots = Array.isArray(opts.workspaceRoots) && opts.workspaceRoots.length > 0
+      ? opts.workspaceRoots
+      : (Array.isArray(this.workspaceRoots) && this.workspaceRoots.length > 0
+          ? this.workspaceRoots
+          : (this.cwd ? [this.cwd] : []));
+    const effectiveWorkspaceRoots = rawWorkspaceRoots.filter((r): r is string => typeof r === 'string' && r.length > 0);
     const command: Record<string, unknown> & { agent: string } = {
       type: 'start_turn',
       agent,
       prompt: String(prompt ?? ''),
       cwd: this.cwd,
+      ...(effectiveWorkspaceRoots.length ? { workspaceRoots: effectiveWorkspaceRoots } : {}),
       ...(effectiveSessionDir ? { sessionDir: effectiveSessionDir } : {}),
       ...(attachments?.length ? { attachments: [...attachments] } : {}),
       ...(this.attachmentsDir ? { attachmentsDir: this.attachmentsDir } : {}),
@@ -1997,6 +2034,7 @@ class RustStreamEngine extends EventEmitter {
     turnId: string | null;
     agent: string | null;
     model: string | null;
+    activeQueueId: string | null;
     snapshot: unknown;
     replayedCount: number;
     pendingApprovalCount: number;
@@ -2013,6 +2051,7 @@ class RustStreamEngine extends EventEmitter {
         turnId: null,
         agent: null,
         model: null,
+        activeQueueId: null,
         snapshot: null,
         replayedCount: 0,
         pendingApprovalCount: 0,
@@ -2040,6 +2079,7 @@ class RustStreamEngine extends EventEmitter {
         turnId: null,
         agent: null,
         model: null,
+        activeQueueId: null,
         snapshot: null,
         replayedCount: 0,
         pendingApprovalCount: 0,
@@ -2079,6 +2119,7 @@ class RustStreamEngine extends EventEmitter {
         turnId: null,
         agent: null,
         model: null,
+        activeQueueId: null,
         snapshot: null,
         replayedCount: 0,
         pendingApprovalCount: 0,
@@ -2089,6 +2130,7 @@ class RustStreamEngine extends EventEmitter {
     const turnId = typeof res.turnId === 'string' && res.turnId ? res.turnId : null;
     const agent = typeof res.agent === 'string' && res.agent ? res.agent : this._activeAgent;
     const model = typeof res.model === 'string' && res.model ? res.model : null;
+    const activeQueueId = typeof res.activeQueueId === 'string' && res.activeQueueId ? res.activeQueueId : null;
     const snapshot = res.snapshot ?? null;
 
     const unwrapEvent = (item: unknown): { event: Record<string, any>; turnId: string | null } | null => {
@@ -2124,6 +2166,7 @@ class RustStreamEngine extends EventEmitter {
       agent,
       model,
       active,
+      activeQueueId,
       snapshot,
       daemonEndpoint: endpoint,
       replayedCount: replayed.length,
@@ -2177,6 +2220,7 @@ class RustStreamEngine extends EventEmitter {
       turnId,
       agent,
       model,
+      activeQueueId,
       snapshot,
       replayedCount: replayed.length,
       pendingApprovalCount: pendingApprovals.length,
@@ -2440,6 +2484,8 @@ module.exports = {
   ensureSharedDaemon,
   ensureLocalDaemon,
   getLocalDaemon,
+  getReadyDaemonClient,
+  getActiveServiceClient,
   disconnectLocalDaemon,
   stopLocalDaemon,
   restartLocalDaemon,

@@ -54,6 +54,7 @@ interface DaemonHandshakeCapabilities {
   reservedHostRpc?: string[];
   acpEvents?: boolean;
   acpClient?: boolean;
+  acpHostCapabilities?: boolean;
   [key: string]: unknown;
 }
 
@@ -74,6 +75,7 @@ interface DaemonWelcome {
   pid?: number;
   protocolVersion?: number;
   binarySha256?: string;
+  acpHostCapabilities?: boolean;
   core?: Partial<DaemonHandshake> & Record<string, unknown>;
   handshake?: Partial<DaemonHandshake> & Record<string, unknown>;
   services?: Record<string, number | string>;
@@ -110,9 +112,59 @@ interface DaemonSessionSummary {
   turnId?: string | null;
   agent?: string | null;
   model?: string | null;
+  activeQueueId?: string | null;
   subscribers?: number;
   bufferedEvents?: number;
   pendingApprovals?: number;
+  [key: string]: unknown;
+}
+
+interface QueueTurnDispatch {
+  agent: string;
+  model?: string | null;
+  prompt: string;
+  cwd: string;
+  workspaceRoots?: string[];
+  permissionMode?: string | null;
+  planMode?: boolean;
+  env?: Record<string, string>;
+  attachments?: string[];
+  inheritSessionId?: boolean;
+  resume?: string | null;
+  effort?: string | null;
+  acpCommand?: string | null;
+  acpCommandArgs?: string[];
+  [key: string]: unknown;
+}
+
+interface QueueTurnItem {
+  id: string;
+  text: string;
+  modelId?: string | null;
+  pauseBefore?: boolean;
+  priority?: boolean;
+  editing?: boolean;
+  attachments?: unknown[];
+  dispatch?: QueueTurnDispatch | null;
+  [key: string]: unknown;
+}
+
+interface QueueSyncParams {
+  chatId: string;
+  sessionDir?: string | null;
+  paused?: boolean;
+  order?: string[];
+  turns: QueueTurnItem[];
+  [key: string]: unknown;
+}
+
+interface QueueStateResult {
+  chatId: string;
+  paused: boolean;
+  order: string[];
+  turns: QueueTurnItem[];
+  dispatchedIds: string[];
+  activeQueueId: string | null;
   [key: string]: unknown;
 }
 
@@ -809,6 +861,32 @@ function makeClientError(message: string, code: string, cause: unknown = null): 
   return err;
 }
 
+function normalizeQueueState(raw: unknown, fallbackChatId: string): QueueStateResult | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const rec = raw as Record<string, unknown>;
+  const chatId = typeof rec.chatId === 'string' && rec.chatId ? rec.chatId : fallbackChatId;
+  const paused = Boolean(rec.paused);
+  const order = Array.isArray(rec.order)
+    ? rec.order.filter((x): x is string => typeof x === 'string')
+    : [];
+  const turns = Array.isArray(rec.turns) ? (rec.turns as QueueTurnItem[]) : [];
+  const dispatchedIds = Array.isArray(rec.dispatchedIds)
+    ? rec.dispatchedIds.filter((x): x is string => typeof x === 'string' && x.length > 0)
+    : [];
+  const activeQueueId = typeof rec.activeQueueId === 'string' && rec.activeQueueId
+    ? rec.activeQueueId
+    : null;
+  return {
+    ...rec,
+    chatId,
+    paused,
+    order,
+    turns,
+    dispatchedIds,
+    activeQueueId,
+  };
+}
+
 /**
  * Authenticated NDJSON client for `clankerd` over a Unix domain socket or Windows named pipe.
  * Implements the same command/event/capability interface as `CoreSidecarClient` so
@@ -819,6 +897,7 @@ class ClankerdClient extends EventEmitter {
   token: string;
   handshake: DaemonHandshake;
   welcome: DaemonWelcome | null;
+  acpHostCapabilities: boolean;
   providers: Set<string>;
   connectTimeoutMs: number;
   authTimeoutMs: number;
@@ -900,6 +979,7 @@ class ClankerdClient extends EventEmitter {
       },
     };
     this.welcome = null;
+    this.acpHostCapabilities = false;
     this.providers = new Set(this.handshake.providers || DEFAULT_PROVIDERS);
     this.connectTimeoutMs = Number.isFinite(connectTimeoutMs) ? connectTimeoutMs : DEFAULT_CONNECT_TIMEOUT_MS;
     this.authTimeoutMs = Number.isFinite(authTimeoutMs) ? authTimeoutMs : DEFAULT_AUTH_TIMEOUT_MS;
@@ -1286,6 +1366,28 @@ class ClankerdClient extends EventEmitter {
     return this.sendRpc('clanker/projects.save', params || {});
   }
 
+  async syncQueue(params: QueueSyncParams): Promise<QueueStateResult | null> {
+    if (!params || typeof params.chatId !== 'string' || !params.chatId) return null;
+    if (!this.supportsService('queue', 1)) return null;
+    const raw = await this.sendRpc('clanker/queue.sync', params as Record<string, unknown>);
+    return normalizeQueueState(raw, params.chatId);
+  }
+
+  async getQueue(chatId: string): Promise<QueueStateResult | null> {
+    if (typeof chatId !== 'string' || !chatId) return null;
+    if (!this.supportsService('queue', 1)) return null;
+    const raw = await this.sendRpc('clanker/queue.get', { chatId });
+    return normalizeQueueState(raw, chatId);
+  }
+
+  async clearQueue(chatId: string): Promise<boolean> {
+    if (typeof chatId !== 'string' || !chatId) return false;
+    if (!this.supportsService('queue', 1)) return false;
+    const raw = (await this.sendRpc('clanker/queue.clear', { chatId })) as Record<string, unknown> | null;
+    if (raw && typeof raw === 'object' && typeof raw.cleared === 'boolean') return raw.cleared;
+    return true;
+  }
+
   sendCapabilityResponse(id: string | undefined, ok: boolean, resultOrError: unknown): void {
     if (!this.isReady || !this.socket?.writable) return;
     const frame = ok
@@ -1479,6 +1581,12 @@ class ClankerdClient extends EventEmitter {
     const hs: Partial<DaemonHandshake> & Record<string, unknown> = (result.core && typeof result.core === 'object')
       ? result.core
       : ((result.handshake && typeof result.handshake === 'object') ? result.handshake : result);
+    this.acpHostCapabilities = result.acpHostCapabilities === true
+      || Boolean(
+        hs.capabilities
+        && typeof hs.capabilities === 'object'
+        && (hs.capabilities as Record<string, unknown>).acpHostCapabilities === true,
+      );
 
     const reportedVersion = result.protocolVersion ?? hs.protocolVersion;
     if (reportedVersion !== undefined && reportedVersion !== PROTOCOL_VERSION) {
@@ -2356,7 +2464,12 @@ function extractSessionsArray(listed: unknown): DaemonSessionSummary[] {
   if (!listed || typeof listed !== 'object') return [];
   const raw = (listed as { sessions?: unknown }).sessions;
   if (!Array.isArray(raw)) return [];
-  return raw.filter((item): item is DaemonSessionSummary => Boolean(item && typeof item === 'object' && typeof (item as { chatId?: unknown }).chatId === 'string'));
+  return raw
+    .filter((item): item is DaemonSessionSummary => Boolean(item && typeof item === 'object' && typeof (item as { chatId?: unknown }).chatId === 'string'))
+    .map((item) => ({
+      ...item,
+      activeQueueId: typeof item.activeQueueId === 'string' && item.activeQueueId ? item.activeQueueId : null,
+    }));
 }
 
 /**
@@ -2532,6 +2645,16 @@ async function ensureSharedDaemon(options: SpawnLocalDaemonOptions = {}): Promis
 function getLocalDaemon(): LocalDaemonHandle | null {
   if (!hostDaemonHandle || hostDaemonHandle.dead || !hostDaemonHandle.endpoint) return null;
   return hostDaemonHandle;
+}
+
+/**
+ * Returns an already-connected, ready `ClankerdClient` for `endpoint`, or `null` if none is ready.
+ */
+function getReadyDaemonClient(endpoint: string | null | undefined): ClankerdClient | null {
+  if (!endpoint) return null;
+  const client = sharedDaemonClients.get(endpoint);
+  if (!client || client.dead || !client.isReady) return null;
+  return client;
 }
 
 /**
@@ -2941,6 +3064,7 @@ module.exports = {
   ensureSharedDaemon,
   ensureLocalDaemon,
   getLocalDaemon,
+  getReadyDaemonClient,
   getActiveServiceClient,
   getDaemonGatewayBridge,
   disconnectLocalDaemon,

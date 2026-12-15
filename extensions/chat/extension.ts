@@ -495,6 +495,7 @@ const isRustCoreEnabled = lazyFn(getRustEngineMod, 'isRustCoreEnabled');
 const isClankerdEnabled = lazyFn(getRustEngineMod, 'isClankerdEnabled');
 const ensureLocalDaemon = lazyFn(getRustEngineMod, 'ensureLocalDaemon');
 const getLocalDaemon = lazyFn(getRustEngineMod, 'getLocalDaemon');
+const getActiveServiceClient = lazyFn(getRustEngineMod, 'getActiveServiceClient');
 const disconnectLocalDaemon = lazyFn(getRustEngineMod, 'disconnectLocalDaemon');
 const stopLocalDaemon = lazyFn(getRustEngineMod, 'stopLocalDaemon');
 const restartLocalDaemon = lazyFn(getRustEngineMod, 'restartLocalDaemon');
@@ -2024,7 +2025,10 @@ class ChatRun {
   _reattachDiskText?: string;
   _reattachReplayOffset?: number;
   _reattachReplaying?: boolean;
+  _reattachReconciling?: boolean;
   _reattachedDaemon?: AnyRecord | null;
+  _daemonQueueSyncTimer?: ReturnType<typeof setTimeout> | null;
+  _daemonQueueReadyClient?: any;
   reattachPromise?: Promise<AnyRecord> | null;
 
   constructor(chat: ExtensionChat, deps: AnyRecord) {
@@ -2151,12 +2155,13 @@ class ChatRun {
     this._reattachDiskText = typeof reply.text === 'string' ? reply.text : '';
     this._reattachReplayOffset = 0;
     this._reattachReplaying = true;
+    this._reattachReconciling = true;
     this._reattachedDaemon = daemonSession.daemon;
 
     this.reattachPromise = Promise.resolve()
       .then(() => {
         if (typeof this.streamEngine?.attachToExistingTurn !== 'function') {
-          return { attached: false, active: false };
+          return { attached: false, active: false, activeQueueId: null };
         }
         return this.streamEngine.attachToExistingTurn({
           chatId: this.chat.id,
@@ -2165,16 +2170,34 @@ class ChatRun {
           replay: true,
         });
       })
-      .then((res: AnyRecord) => {
+      .then(async (res: AnyRecord) => {
         this._reattachReplaying = false;
         this._reattachDiskText = '';
         this._reattachReplayOffset = 0;
+
+        let daemonQueueState: AnyRecord | null = null;
+        const queueClient = this.daemonQueueClient();
+        if (queueClient && typeof queueClient.getQueue === 'function') {
+          try {
+            daemonQueueState = await queueClient.getQueue(this.chat.id);
+          } catch {
+            daemonQueueState = null;
+          }
+        }
+        const activeQueueId = (typeof res?.activeQueueId === 'string' && res.activeQueueId)
+          || (typeof daemonSession.session?.activeQueueId === 'string' && daemonSession.session.activeQueueId)
+          || null;
+        this.reconcileDaemonQueueState(daemonQueueState, { activeQueueId });
+        this._reattachReconciling = false;
+
         if (!res || !res.attached) {
           this._handleFailedReattach();
           return res;
         }
         if (!res.active && this.activeAssistantMessage?.inProgress) {
           this.handleStreamEvent({ type: 'turn_complete', agent: this.turnAgent || res.agent || 'claude' });
+        } else if (!this.turn && this.queue.length && !this.queuePaused) {
+          void this.drain();
         }
         this.deps.onActivityChanged?.();
         this.deps.notifyHistory?.();
@@ -2182,6 +2205,7 @@ class ChatRun {
       })
       .catch((error) => {
         this._reattachReplaying = false;
+        this._reattachReconciling = false;
         this._reattachDiskText = '';
         this._reattachReplayOffset = 0;
         log.warn('clankerd', `Could not reattach chat ${this.chat.id} to clankerd: ${error?.message || error}`);
@@ -2189,6 +2213,53 @@ class ChatRun {
         return { attached: false, active: false };
       });
     return this.reattachPromise;
+  }
+
+  /**
+   * Reconciles `this.queue` and `this.queuePaused` against `clankerd`'s authoritative queue state
+   * after reattaching, removing any turns already dispatched or currently running on the daemon
+   * and adopting `paused: true` if the daemon paused due to an error or `pauseBefore` barrier.
+   */
+  reconcileDaemonQueueState(queueState: AnyRecord | null, { activeQueueId = null }: { activeQueueId?: string | null } = {}) {
+    const removedIds = new Set<string>();
+    if (Array.isArray(queueState?.dispatchedIds)) {
+      for (const id of queueState.dispatchedIds) {
+        if (typeof id === 'string' && id) removedIds.add(id);
+      }
+    }
+    if (typeof queueState?.activeQueueId === 'string' && queueState.activeQueueId) {
+      removedIds.add(queueState.activeQueueId);
+    }
+    if (typeof activeQueueId === 'string' && activeQueueId) {
+      removedIds.add(activeQueueId);
+    }
+
+    let changed = false;
+    if (removedIds.size > 0) {
+      const beforeQueueLen = this.queue.length;
+      this.queue = this.queue.filter((item) => !(item && typeof item.id === 'string' && removedIds.has(item.id)));
+      if (this.queue.length !== beforeQueueLen) changed = true;
+
+      const beforeOrderLen = this.queueOrder.length;
+      this.queueOrder = this.queueOrder.filter((key) => {
+        const sep = key.indexOf(':');
+        const id = sep >= 0 ? key.slice(sep + 1) : key;
+        return !removedIds.has(id);
+      });
+      if (this.queueOrder.length !== beforeOrderLen) changed = true;
+    }
+
+    if (queueState && queueState.paused === true && !this.queuePaused) {
+      this.queuePaused = true;
+      changed = true;
+    }
+
+    if (changed) {
+      this.chat.turnQueue = this.queueState();
+      this.saveSoon();
+      this.notifyQueueChanged();
+    }
+    return { changed, removedIds: [...removedIds], paused: this.queuePaused };
   }
 
   _handleFailedReattach() {
@@ -2390,6 +2461,7 @@ class ChatRun {
     // Ensure a scoped ChatRun-lifetime control-plane token is present before spawning warm or fresh CLI processes.
     this.ensureCtlEnv();
     this.streamEngine.start(run);
+    this.syncQueueToDaemon({ immediate: true });
     if (!reply.compact) this.deps.routing?.router.recordDestination?.(agent);
     // What "Undo turn" goes back to: the repos as this turn found them.
     const bases = this.streamEngine.turnBases;
@@ -2555,6 +2627,248 @@ class ChatRun {
 
   /** The extension owns the queue; closing or switching a webview never stops it. */
   queueState() { return { turns: this.queue.filter((next) => next.queued), paused: this.queuePaused, ...(this.queueOrder.length ? { order: this.queueOrder } : {}) }; }
+  _rawDaemonClient() {
+    const engine = this.streamEngine;
+    if (!engine) return null;
+    const client = typeof engine.getDaemonClient === 'function'
+      ? engine.getDaemonClient()
+      : (engine._transport === 'daemon' && engine._client && !engine._client.dead ? engine._client : null);
+    return client && !client.dead ? client : null;
+  }
+  daemonQueueClient() {
+    const client = this._rawDaemonClient();
+    if (!client) return null;
+    if (typeof client.supportsService === 'function' && client.supportsService('queue', 1)) {
+      return client;
+    }
+    return null;
+  }
+  resolveDaemonQueueTurnDispatch(turn: AnyRecord, attachmentPaths: string[]) {
+    if (!turn || turn.routineSpec || turn.pipeline) return null;
+    const DAEMON_NATIVE_AGENTS = new Set(['claude', 'codex', 'copilot', 'gemini', 'grok']);
+    const rawTurnModelId = typeof turn.modelId === 'string' ? turn.modelId.trim() : '';
+    if (rawTurnModelId === 'auto') return null;
+
+    let candidateModelId: string | null = rawTurnModelId || null;
+    if (!candidateModelId) {
+      const chatModelId = typeof this.chat.modelId === 'string' ? this.chat.modelId.trim() : '';
+      if (chatModelId === 'auto') return null;
+      if (chatModelId) candidateModelId = chatModelId;
+    }
+
+    let resolved: {
+      agent: string;
+      model: string | null;
+      effort?: string | null;
+      option?: AnyRecord | null;
+      acpCommand?: string | null;
+      acpCommandArgs?: string[];
+    } | null = null;
+
+    if (candidateModelId) {
+      const opt = modelOption(candidateModelId) || resolveModel(candidateModelId);
+      if (opt && opt.agent) {
+        if (opt.isAcp) {
+          if (this.streamEngine?.daemonHandlesAcpCapabilities && typeof opt.acpCommand === 'string' && opt.acpCommand.trim()) {
+            const acpAgent = opt.agent.startsWith('acp:') ? opt.agent : `acp:${opt.agent}`;
+            resolved = {
+              agent: acpAgent,
+              model: opt.model || null,
+              effort: opt.effort || null,
+              option: opt,
+              acpCommand: opt.acpCommand.trim(),
+              acpCommandArgs: Array.isArray(opt.acpArgs) ? [...opt.acpArgs] : [],
+            };
+          } else {
+            return null;
+          }
+        } else if (DAEMON_NATIVE_AGENTS.has(opt.agent)) {
+          resolved = {
+            agent: opt.agent,
+            model: opt.model || null,
+            effort: opt.effort || null,
+            option: opt,
+          };
+        } else {
+          return null;
+        }
+      } else {
+        const colonIdx = candidateModelId.indexOf(':');
+        if (colonIdx > 0) {
+          const prefix = candidateModelId.slice(0, colonIdx).trim();
+          const rest = candidateModelId.slice(colonIdx + 1).trim();
+          if (DAEMON_NATIVE_AGENTS.has(prefix) && rest) {
+            resolved = { agent: prefix, model: rest, option: null };
+          } else if (prefix === 'acp' && rest && this.streamEngine?.daemonHandlesAcpCapabilities) {
+            const spec = this.streamEngine?.acpAgents?.[rest];
+            if (spec && typeof spec === 'object' && typeof spec.command === 'string' && spec.command.trim()) {
+              resolved = {
+                agent: candidateModelId,
+                model: typeof spec.model === 'string' && spec.model ? spec.model : null,
+                option: null,
+                acpCommand: spec.command.trim(),
+                acpCommandArgs: Array.isArray(spec.args) ? [...spec.args] : [],
+              };
+            } else {
+              return null;
+            }
+          } else {
+            return null;
+          }
+        } else {
+          return null;
+        }
+      }
+    } else {
+      const fallbackAgent = this.turnAgent
+        || this.chat.messages.findLast((m) => m.role === 'assistant' && m.agent)?.agent
+        || null;
+      if (fallbackAgent && DAEMON_NATIVE_AGENTS.has(fallbackAgent)) {
+        const fallbackOpt = chatModelFor(this.chat, fallbackAgent) || defaultModel(fallbackAgent);
+        const fallbackModel = (typeof this.turnModel === 'string' && this.turnModel)
+          || fallbackOpt?.model
+          || null;
+        resolved = {
+          agent: fallbackAgent,
+          model: fallbackModel,
+          effort: fallbackOpt?.effort || null,
+          option: fallbackOpt || null,
+        };
+      } else {
+        return null;
+      }
+    }
+
+    if (!resolved) return null;
+    const cwd = this.streamEngine?.cwd || this.deps.workspaceDir || process.cwd();
+    const rawRoots = Array.isArray(this.streamEngine?.workspaceRoots) && this.streamEngine.workspaceRoots.length > 0
+      ? this.streamEngine.workspaceRoots
+      : (cwd ? [cwd] : []);
+    const workspaceRoots = rawRoots.filter((r): r is string => typeof r === 'string' && r.length > 0);
+    const basePermission = this.deps.getPermissionMode?.() || this.streamEngine?.permissionMode || 'fullAccess';
+    const permissionMode = permissionFor(this.deps.getModelSettings?.(), resolved.option || null, basePermission)
+      || (typeof this.streamEngine?.effectivePermissionMode === 'function'
+        ? this.streamEngine.effectivePermissionMode(resolved.agent)
+        : basePermission);
+    const env: Record<string, string> = {};
+    if (this.streamEngine?.chatEnv && typeof this.streamEngine.chatEnv === 'object') {
+      for (const [k, v] of Object.entries(this.streamEngine.chatEnv)) {
+        if (typeof v === 'string') env[k] = v;
+      }
+    }
+    const resume = this.chat.sessions?.[resolved.agent]?.id || null;
+    return {
+      agent: resolved.agent,
+      model: resolved.model || null,
+      ...(resolved.effort ? { effort: resolved.effort } : {}),
+      prompt: String(turn.text || ''),
+      cwd,
+      workspaceRoots,
+      permissionMode,
+      planMode: Boolean(turn.planMode),
+      env,
+      attachments: attachmentPaths,
+      inheritSessionId: true,
+      resume,
+      ...(resolved.acpCommand ? { acpCommand: resolved.acpCommand } : {}),
+      ...(resolved.acpCommandArgs?.length ? { acpCommandArgs: resolved.acpCommandArgs } : {}),
+    };
+  }
+  buildDaemonQueuePayload() {
+    const queuedTurns = this.queue.filter((next) => next && next.queued && typeof next.id === 'string' && next.id);
+    const order = this.queueOrder.length
+      ? [...this.queueOrder]
+      : queuedTurns.map((t) => `turn:${t.id}`);
+    const turns = queuedTurns.map((turn) => {
+      const rawAttachments = Array.isArray(turn.attachments) ? turn.attachments : [];
+      const attachmentPaths = rawAttachments
+        .map((att) => {
+          if (typeof att === 'string') return att;
+          if (att && typeof att === 'object') {
+            if (typeof att.path === 'string' && att.path) return att.path;
+            if (typeof att.absolutePath === 'string' && att.absolutePath) return att.absolutePath;
+            if (typeof att.filePath === 'string' && att.filePath) return att.filePath;
+          }
+          return null;
+        })
+        .filter((p): p is string => typeof p === 'string' && p.length > 0);
+      const dispatch = this.resolveDaemonQueueTurnDispatch(turn, attachmentPaths);
+      return {
+        id: String(turn.id),
+        text: String(turn.text || ''),
+        modelId: typeof turn.modelId === 'string' ? turn.modelId : null,
+        pauseBefore: Boolean(turn.pauseBefore || !dispatch),
+        priority: Boolean(turn.priority),
+        editing: Boolean(turn.editing),
+        attachments: rawAttachments,
+        dispatch,
+      };
+    });
+    return {
+      chatId: this.chat.id,
+      sessionDir: this.deps.sessionDir || this.streamEngine?.sessionDir || null,
+      paused: Boolean(this.queuePaused),
+      order,
+      turns,
+    };
+  }
+  clearDaemonQueueSyncTimer() {
+    if (this._daemonQueueSyncTimer) {
+      clearTimeout(this._daemonQueueSyncTimer);
+      this._daemonQueueSyncTimer = null;
+    }
+  }
+  syncQueueToDaemon({ immediate = false, allowWhenDisposed = false }: { immediate?: boolean; allowWhenDisposed?: boolean } = {}) {
+    if (this.disposed && !allowWhenDisposed) return null;
+    const client = this.daemonQueueClient();
+    if (!client) {
+      const raw = this._rawDaemonClient();
+      if (raw && !raw.isReady && !raw.dead && typeof raw.once === 'function' && this._daemonQueueReadyClient !== raw) {
+        this._daemonQueueReadyClient = raw;
+        raw.once('ready', () => {
+          if (this._daemonQueueReadyClient === raw) this._daemonQueueReadyClient = null;
+          if (!this.disposed) void this.syncQueueToDaemon({ immediate: true });
+        });
+      }
+      return null;
+    }
+    if (typeof client.syncQueue !== 'function') return null;
+
+    const flush = () => {
+      this._daemonQueueSyncTimer = null;
+      if (this.disposed && !allowWhenDisposed) return Promise.resolve(null);
+      const activeClient = this.daemonQueueClient();
+      if (!activeClient || typeof activeClient.syncQueue !== 'function') return Promise.resolve(null);
+      try {
+        const payload = this.buildDaemonQueuePayload();
+        return Promise.resolve(activeClient.syncQueue(payload)).catch(() => null);
+      } catch {
+        return Promise.resolve(null);
+      }
+    };
+
+    if (immediate) {
+      this.clearDaemonQueueSyncTimer();
+      return flush();
+    }
+
+    this.clearDaemonQueueSyncTimer();
+    this._daemonQueueSyncTimer = setTimeout(() => {
+      void flush();
+    }, 50);
+    this._daemonQueueSyncTimer.unref?.();
+    return null;
+  }
+  clearDaemonQueue() {
+    this.clearDaemonQueueSyncTimer();
+    const client = this.daemonQueueClient();
+    if (!client || typeof client.clearQueue !== 'function') return Promise.resolve(false);
+    try {
+      return Promise.resolve(client.clearQueue(this.chat.id)).catch(() => false);
+    } catch {
+      return Promise.resolve(false);
+    }
+  }
   /** The strip shows queued turns and scheduled prompts as one list; this is the order the user dragged it into ("turn:<id>" / "scheduled:<id>"). */
   setQueueOrder(order) {
     this.queueOrder = cleanQueueOrder(order);
@@ -2562,10 +2876,11 @@ class ChatRun {
     this.queueChanged();
     void this.drain();
   }
-  queueChanged() {
+  queueChanged({ immediateDaemonSync = false }: { immediateDaemonSync?: boolean } = {}) {
     this.chat.turnQueue = this.queueState();
     this.saveSoon();
     this.notifyQueueChanged();
+    this.syncQueueToDaemon({ immediate: immediateDaemonSync });
   }
   notifyQueueChanged() {
     this.syncAwake();
@@ -2723,7 +3038,7 @@ class ChatRun {
     this.queuePaused = Boolean(paused);
     if (!this.queuePaused && this.usageWait) { clearTimeout(this.usageTimer); this.usageWait = null; } // Resume tries again now
     if (!this.queuePaused && !this._resumingFromConnectionRetry && this.connectionRetry) this.clearConnectionRetry({ reason: 'resumed' });
-    this.queueChanged();
+    this.queueChanged({ immediateDaemonSync: true });
     if (!this.queuePaused) {
       void this.drain();
       this.deps.onQueueResumed?.(this.chat.id);
@@ -3306,7 +3621,7 @@ class ChatRun {
   }
 
   drain() {
-    if (this.disposed || this.turn || this.starting || this.runningPostTurnCheck || this.schedulingReset || this.externalCodexTurn || this.waitingQuestion || this.authHold || !this.queue.length) return;
+    if (this.disposed || this.turn || this.starting || this._reattachReconciling || this.runningPostTurnCheck || this.schedulingReset || this.externalCodexTurn || this.waitingQuestion || this.authHold || !this.queue.length) return;
     if (this.deps.chatWindowManager?.routines?.activeRunForChat(this.chat.id)) return;
     const priority = this.queue[0]?.priority === true;
     if (this.queuePaused && !priority) return;
@@ -11395,6 +11710,14 @@ class ChatWindowManager {
   deleteSingleChatRecord(id) {
     this.evictIdleChat(id);
     const run = this.runs.get(id);
+    if (run) {
+      run.clearDaemonQueue?.();
+    } else {
+      const svc = getActiveServiceClient('queue', 1);
+      if (svc && typeof svc.clearQueue === 'function') {
+        svc.clearQueue(id).catch(() => {});
+      }
+    }
     if (run && !run.host) { run.revokeCtlEnv?.(); run.streamEngine.dispose(); this.runs.delete(id); }
     this.releaseWorktree(run?.chat || this.deps.chatStore.load(id));
     this.deps.chatStore.delete(id);
@@ -11771,13 +12094,18 @@ class ChatWindowManager {
     // Invalidate pending routing and stop queues before closing the webviews.
     const daemonSurviving = new Set();
     for (const run of this.runs.values()) {
+      const surviving = Boolean(run.streamEngine?.isSurvivingInDaemon?.());
+      const daemonQueueSurviving = surviving && Boolean(run.daemonQueueClient?.());
+      if (daemonQueueSurviving) {
+        run.syncQueueToDaemon?.({ immediate: true, allowWhenDisposed: true });
+      }
+      run.clearDaemonQueueSyncTimer?.();
       run.disposed = true;
       run.clearConnectionRetry?.({ silent: true });
       run.syncAwake();
       run.startVersion++;
-      if (run.queue.length) run.queuePaused = true;
+      if (!daemonQueueSurviving && run.queue.length) run.queuePaused = true;
       run.chat.turnQueue = run.queueState();
-      const surviving = Boolean(run.streamEngine?.isSurvivingInDaemon?.());
       if (surviving) {
         daemonSurviving.add(run);
         if (run.activeAssistantMessage) {
