@@ -272,6 +272,7 @@ fn minimal_start_cmd(
         binary_path: bin,
         agy_home: None,
         session_dir: None,
+        workspace_roots: None,
     }
 }
 

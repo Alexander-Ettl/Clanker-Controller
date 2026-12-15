@@ -403,6 +403,7 @@ impl DesktopSessionRuntime {
             binary_path: req.binary_path,
             agy_home: None,
             session_dir: None,
+            workspace_roots: None,
         }));
 
         self.send_tracked_command(

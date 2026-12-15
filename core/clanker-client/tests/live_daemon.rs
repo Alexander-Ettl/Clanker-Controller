@@ -395,6 +395,7 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"s1","is_error
                 binary_path: Some(script.to_string_lossy().into_owned()),
                 agy_home: None,
                 session_dir: None,
+                workspace_roots: None,
             })),
         )
         .expect("send start_turn");

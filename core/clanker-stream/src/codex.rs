@@ -788,6 +788,7 @@ mod tests {
                 binary_path: Some("/usr/bin/codex".into()),
                 agy_home: None,
                 session_dir: None,
+                workspace_roots: None,
             },
         };
         let spec = CodexDriver::spawn_spec(&req);

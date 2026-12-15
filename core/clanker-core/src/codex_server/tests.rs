@@ -92,6 +92,7 @@ fn make_turn_request(cwd: &str, turn: &Value) -> DriverTurnRequest {
             binary_path: Some("codex-fixture".to_owned()),
             agy_home: None,
             session_dir: None,
+            workspace_roots: None,
         },
     }
 }

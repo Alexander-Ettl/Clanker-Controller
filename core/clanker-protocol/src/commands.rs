@@ -114,6 +114,8 @@ pub struct StartTurnCommand {
     pub agy_home: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_dir: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_roots: Option<Vec<String>>,
 }
 
 /// Payload for `respond_approval`. Supports ACP option IDs (`optionId` + `outcome`)

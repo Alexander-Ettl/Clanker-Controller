@@ -105,6 +105,11 @@
         "sessionDir": {
           "type": ["string", "null"],
           "description": "Optional absolute ChatStore session directory for detached durable turn write-through."
+        },
+        "workspaceRoots": {
+          "type": ["array", "null"],
+          "items": { "type": "string" },
+          "description": "Optional workspace root directories permitted for daemon-hosted ACP fs/* and terminal/* capabilities."
         }
       }
     },

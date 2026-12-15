@@ -14,8 +14,9 @@ use std::time::{Duration, Instant};
 
 use clanker_core::{DriverRegistry, Multiplexer};
 use clanker_protocol::{
-    Command, Envelope, FramingError, Handshake, NdjsonReader, RpcError, ServiceCapabilities,
-    PROTOCOL_VERSION,
+    Command, Envelope, FramingError, Handshake, NdjsonReader, QueueClearParams, QueueGetParams,
+    QueueSyncParams, RpcError, ServiceCapabilities, METHOD_QUEUE_CLEAR, METHOD_QUEUE_GET,
+    METHOD_QUEUE_SYNC, PROTOCOL_VERSION,
 };
 use serde_json::{json, Value};
 use thiserror::Error;
@@ -149,6 +150,7 @@ impl ConnCtx {
             "shared": self.shared,
             "draining": self.draining.load(Ordering::SeqCst),
             "activeSessions": self.hub.active_session_count(),
+            "acpHostCapabilities": true,
             "core": Handshake::v04_default(env!("CARGO_PKG_VERSION")),
             "services": ServiceCapabilities::current(),
         });
@@ -359,6 +361,9 @@ fn teardown(
         eprintln!("clankerd: multiplexer did not stop within {MUX_EXIT_GRACE:?}");
     }
 
+    // Kill any remaining daemon-hosted ACP terminal process trees cleanly.
+    hub.shutdown_acp_host();
+
     // Ensure any queued detached turn write-throughs (e.g. final TurnComplete)
     // land on disk before the daemon exits.
     hub.flush_journal();
@@ -560,6 +565,12 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
                 Inbound::ServiceReq { id, method, params } => {
                     rejects = 0;
                     ctx.hub.touch();
+                    if is_hub_queue_rpc(&method) {
+                        if !handle_queue_rpc(ctx, &out, id, &method, params) {
+                            break;
+                        }
+                        continue;
+                    }
                     if !ctx.services.submit(id, method, params, out.clone()) {
                         break;
                     }
@@ -609,13 +620,11 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
                                 } else if let Some(cid) =
                                     chat_id.as_deref().filter(|s| !s.trim().is_empty())
                                 {
-                                    ctx.hub.note_start_turn(
+                                    ctx.hub.note_start_turn_cmd(
                                         client_id,
                                         cid,
                                         turn_id.as_deref(),
-                                        &start.agent,
-                                        start.model.as_deref(),
-                                        start.session_dir.as_deref(),
+                                        start,
                                     );
                                 }
                             }
@@ -781,6 +790,87 @@ fn handle_daemon_rpc(
             out.try_send(frame).is_ok()
         }
     }
+}
+
+fn is_hub_queue_rpc(method: &str) -> bool {
+    matches!(
+        method,
+        METHOD_QUEUE_SYNC | METHOD_QUEUE_GET | METHOD_QUEUE_CLEAR
+    )
+}
+
+fn handle_queue_rpc(
+    ctx: &ConnCtx,
+    out: &SyncSender<Vec<u8>>,
+    id: String,
+    method: &str,
+    params: Value,
+) -> bool {
+    let hub = &ctx.hub;
+    let env = match method {
+        METHOD_QUEUE_SYNC => match serde_json::from_value::<QueueSyncParams>(params) {
+            Ok(parsed) if !parsed.chat_id.trim().is_empty() => {
+                let res = hub.queue_sync(parsed);
+                Envelope::ok_res(id, serde_json::to_value(res).unwrap_or_else(|_| json!({})))
+            }
+            Ok(_) => Envelope::err_res(
+                id,
+                RpcError::new(
+                    ERR_INVALID_PARAMS,
+                    "clanker/queue.sync requires a non-empty chatId",
+                ),
+            ),
+            Err(err) => Envelope::err_res(
+                id,
+                RpcError::new(
+                    ERR_INVALID_PARAMS,
+                    format!("invalid clanker/queue.sync params: {err}"),
+                ),
+            ),
+        },
+        METHOD_QUEUE_GET => match serde_json::from_value::<QueueGetParams>(params) {
+            Ok(parsed) if !parsed.chat_id.trim().is_empty() => {
+                let res = hub.queue_get(parsed.chat_id.trim());
+                Envelope::ok_res(id, serde_json::to_value(res).unwrap_or_else(|_| json!({})))
+            }
+            Ok(_) => Envelope::err_res(
+                id,
+                RpcError::new(
+                    ERR_INVALID_PARAMS,
+                    "clanker/queue.get requires a non-empty chatId",
+                ),
+            ),
+            Err(err) => Envelope::err_res(
+                id,
+                RpcError::new(
+                    ERR_INVALID_PARAMS,
+                    format!("invalid clanker/queue.get params: {err}"),
+                ),
+            ),
+        },
+        METHOD_QUEUE_CLEAR => match serde_json::from_value::<QueueClearParams>(params) {
+            Ok(parsed) if !parsed.chat_id.trim().is_empty() => {
+                let res = hub.queue_clear(parsed.chat_id.trim());
+                Envelope::ok_res(id, serde_json::to_value(res).unwrap_or_else(|_| json!({})))
+            }
+            Ok(_) => Envelope::err_res(
+                id,
+                RpcError::new(
+                    ERR_INVALID_PARAMS,
+                    "clanker/queue.clear requires a non-empty chatId",
+                ),
+            ),
+            Err(err) => Envelope::err_res(
+                id,
+                RpcError::new(
+                    ERR_INVALID_PARAMS,
+                    format!("invalid clanker/queue.clear params: {err}"),
+                ),
+            ),
+        },
+        _ => Envelope::err_res(id, RpcError::method_not_implemented(method)),
+    };
+    out.try_send(encode(&env)).is_ok()
 }
 
 fn extract_chat_id(params: &Value, fallback: Option<&str>) -> Option<String> {
