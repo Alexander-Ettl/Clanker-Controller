@@ -16,8 +16,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::io::{self, Read, Write};
-use std::sync::mpsc::{Receiver, Sender, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -30,6 +30,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::acp_host::{self, AcpHostManager};
+use crate::routine_orchestrator::RoutineOrchestrator;
 use crate::transport::Conn;
 use crate::turn_journal::{
     JournalOp, TurnAccumulator, TurnJournalWriter, TurnSnapshot, DETACHED_CHECKPOINT_INTERVAL,
@@ -48,6 +49,12 @@ pub const PROBE_ID_PREFIX: &str = "clankerd:probe:";
 pub const CLIENT_TAG_PREFIX: &str = "clankerd-c";
 /// Prefix of daemon-initiated queued turn command ids.
 pub const QUEUE_CMD_ID_PREFIX: &str = "clankerd-q:";
+/// Prefix of daemon-initiated `clanker/ctl.forward` requests to attached UI clients.
+pub const CTL_FORWARD_ID_PREFIX: &str = "clankerd-ctl:";
+/// Prefix of daemon fire-and-forget notification requests (`clanker/routine.update`, etc.).
+pub const NOTIFY_ID_PREFIX: &str = "clankerd-notify:";
+/// Prefix of daemon-initiated routine lane `StartTurn` command ids.
+pub const ROUTINE_CMD_ID_PREFIX: &str = "clankerd-rtn:";
 const MAX_DISPATCHED_IDS_HISTORY: usize = 256;
 const PROBE_INTERVAL: Duration = Duration::from_millis(250);
 const PROBE_FRESHNESS: Duration = Duration::from_secs(1);
@@ -194,6 +201,13 @@ struct PendingHostReq {
     id: String,
     frame: Vec<u8>,
     parked_at: Instant,
+}
+
+struct PendingDaemonHostReq {
+    chat_id: Option<String>,
+    frame: Vec<u8>,
+    reply_tx: Sender<Result<Value, RpcError>>,
+    delivered_to: Option<u64>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -392,6 +406,9 @@ struct HubState {
     queues: BTreeMap<String, DaemonChatQueue>,
     queue_cmd_seq: u64,
     pending_queue_cmds: HashMap<String, String>,
+    ctl_req_seq: u64,
+    notify_seq: u64,
+    pending_daemon_host_reqs: BTreeMap<String, PendingDaemonHostReq>,
     orphan_pending_host_reqs: BTreeMap<String, PendingHostReq>,
     next_client: u64,
     /// Start of the current no-clients / no-children period.
@@ -418,6 +435,79 @@ impl HubState {
             }
             !session.is_prunable()
         });
+        for req in self.pending_daemon_host_reqs.values_mut() {
+            if req.delivered_to.is_some_and(|cid| dead.contains(&cid)) {
+                req.delivered_to = None;
+            }
+        }
+    }
+
+    /// Delivers any undelivered daemon-originated host requests (e.g. `clanker/ctl.forward`)
+    /// to a connected UI client, preferring a subscriber of `req.chat_id` when available.
+    fn redeliver_pending_daemon_host_reqs(&mut self) {
+        if self.clients.is_empty() {
+            return;
+        }
+        let mut dead = Vec::new();
+        let req_keys: Vec<String> = self
+            .pending_daemon_host_reqs
+            .iter()
+            .filter(|(_, r)| r.delivered_to.is_none())
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in req_keys {
+            let Some(chat_id) = self
+                .pending_daemon_host_reqs
+                .get(&key)
+                .and_then(|r| r.chat_id.clone())
+            else {
+                // No chat_id: pick first alive client.
+                let frame = self.pending_daemon_host_reqs[&key].frame.clone();
+                let mut sent_to = None;
+                let client_ids: Vec<u64> = self.clients.keys().copied().collect();
+                for cid in client_ids {
+                    if let Some(slot) = self.clients.get(&cid) {
+                        if deliver(slot, frame.clone()) {
+                            sent_to = Some(cid);
+                            break;
+                        } else {
+                            dead.push(cid);
+                        }
+                    }
+                }
+                if let Some(req) = self.pending_daemon_host_reqs.get_mut(&key) {
+                    req.delivered_to = sent_to;
+                }
+                continue;
+            };
+
+            let frame = self.pending_daemon_host_reqs[&key].frame.clone();
+            let mut candidates: Vec<u64> = self
+                .sessions
+                .get(&chat_id)
+                .map(|s| s.subscribers.iter().copied().collect())
+                .unwrap_or_default();
+            for &cid in self.clients.keys() {
+                if !candidates.contains(&cid) {
+                    candidates.push(cid);
+                }
+            }
+            let mut sent_to = None;
+            for cid in candidates {
+                if let Some(slot) = self.clients.get(&cid) {
+                    if deliver(slot, frame.clone()) {
+                        sent_to = Some(cid);
+                        break;
+                    } else {
+                        dead.push(cid);
+                    }
+                }
+            }
+            if let Some(req) = self.pending_daemon_host_reqs.get_mut(&key) {
+                req.delivered_to = sent_to;
+            }
+        }
+        self.drop_dead_clients(&dead);
     }
 
     fn deliver_to_subscribers(&mut self, subscribers: &[u64], frame: &[u8]) -> usize {
@@ -477,6 +567,7 @@ pub struct Hub {
     mux_tx: Option<Sender<MuxInput>>,
     journal: TurnJournalWriter,
     acp_host: Arc<AcpHostManager>,
+    routine_orchestrator: Mutex<Option<Weak<RoutineOrchestrator>>>,
 }
 
 /// Alias emphasizing `Hub`'s role as the authoritative multi-client session hub.
@@ -506,6 +597,9 @@ impl Hub {
                 queues: BTreeMap::new(),
                 queue_cmd_seq: 0,
                 pending_queue_cmds: HashMap::new(),
+                ctl_req_seq: 0,
+                notify_seq: 0,
+                pending_daemon_host_reqs: BTreeMap::new(),
                 orphan_pending_host_reqs: BTreeMap::new(),
                 next_client: 1,
                 idle_since: now,
@@ -517,7 +611,23 @@ impl Hub {
             mux_tx,
             journal: TurnJournalWriter::start(),
             acp_host: Arc::new(AcpHostManager::new()),
+            routine_orchestrator: Mutex::new(None),
         }
+    }
+
+    pub fn set_routine_orchestrator(&self, orch: Weak<RoutineOrchestrator>) {
+        *lock(&self.routine_orchestrator) = Some(orch);
+    }
+
+    fn routine_orchestrator(&self) -> Option<Arc<RoutineOrchestrator>> {
+        lock(&self.routine_orchestrator)
+            .as_ref()
+            .and_then(Weak::upgrade)
+    }
+
+    fn has_active_routines(&self) -> bool {
+        self.routine_orchestrator()
+            .is_some_and(|o| o.active_run_count() > 0)
     }
 
     /// Adds an authenticated client that can send commands and subscribe to sessions.
@@ -531,6 +641,7 @@ impl Hub {
         st.next_client += 1;
         st.clients.insert(id, ClientSlot { tx, conn });
         st.idle_since = Instant::now();
+        st.redeliver_pending_daemon_host_reqs();
         id
     }
 
@@ -543,6 +654,12 @@ impl Hub {
             session.subscribers.remove(&id);
             !session.is_prunable()
         });
+        for req in st.pending_daemon_host_reqs.values_mut() {
+            if req.delivered_to == Some(id) {
+                req.delivered_to = None;
+            }
+        }
+        st.redeliver_pending_daemon_host_reqs();
         st.idle_since = Instant::now();
     }
 
@@ -580,6 +697,115 @@ impl Hub {
         for session in st.sessions.values_mut() {
             session.subscribers.clear();
         }
+        for (_, req) in std::mem::take(&mut st.pending_daemon_host_reqs) {
+            let _ = req.reply_tx.send(Err(RpcError::new(
+                ERR_NO_HOST_CLIENT,
+                "daemon is shutting down",
+            )));
+        }
+    }
+
+    /// Broadcasts a fire-and-forget daemon notification (`Envelope::Req` with
+    /// `clankerd-notify:rtn:<seq>`) to all connected UI clients.
+    pub fn broadcast_notification(&self, chat_id: Option<String>, method: &str, params: Value) {
+        let mut st = lock(&self.state);
+        if st.clients.is_empty() {
+            return;
+        }
+        st.notify_seq += 1;
+        let id = format!("{NOTIFY_ID_PREFIX}rtn:{}", st.notify_seq);
+        let env = Envelope::req(id, chat_id, None, method, params);
+        let frame = encode_frame(&env);
+        st.broadcast_all(&frame);
+    }
+
+    /// Sends an outbound `Envelope::Req` (e.g. `clanker/ctl.forward`) to an attached
+    /// UI client and blocks up to `timeout` for its matching `Envelope::Res`.
+    /// If 0 clients are currently attached, parks the request and delivers it immediately
+    /// when a UI client connects within `timeout`.
+    pub fn request_host_client(
+        &self,
+        chat_id: Option<&str>,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, RpcError> {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        let req_id = {
+            let mut st = lock(&self.state);
+            st.ctl_req_seq += 1;
+            let req_id = format!("{CTL_FORWARD_ID_PREFIX}{}", st.ctl_req_seq);
+            let env = Envelope::req(
+                req_id.clone(),
+                chat_id.map(str::to_owned),
+                None,
+                method,
+                params,
+            );
+            let frame = encode_frame(&env);
+            st.pending_daemon_host_reqs.insert(
+                req_id.clone(),
+                PendingDaemonHostReq {
+                    chat_id: chat_id.map(str::to_owned),
+                    frame,
+                    reply_tx,
+                    delivered_to: None,
+                },
+            );
+            st.redeliver_pending_daemon_host_reqs();
+            req_id
+        };
+
+        match reply_rx.recv_timeout(timeout) {
+            Ok(res) => res,
+            Err(_) => {
+                lock(&self.state).pending_daemon_host_reqs.remove(&req_id);
+                Err(RpcError::new(
+                    ERR_NO_HOST_CLIENT,
+                    "no attached UI host answered before timeout",
+                ))
+            }
+        }
+    }
+
+    /// Records the start of a daemon-initiated routine lane turn so session metadata
+    /// (`cwd`, `workspace_roots`, `active`) is available to native ACP host capabilities.
+    pub fn note_daemon_turn_start(
+        &self,
+        chat_id: &str,
+        turn_id: Option<&str>,
+        start: &StartTurnCommand,
+    ) {
+        let mut st = lock(&self.state);
+        let now = Instant::now();
+        let session = st
+            .sessions
+            .entry(chat_id.to_owned())
+            .or_insert_with(|| SessionState::new(chat_id.to_owned()));
+        session.active = true;
+        session.turn_id = turn_id.map(str::to_owned);
+        session.agent = Some(start.agent.clone());
+        session.model = start.model.clone();
+        session.active_queue_id = None;
+        if !start.cwd.trim().is_empty() {
+            session.cwd = Some(start.cwd.clone());
+        }
+        let cleaned_roots =
+            normalize_workspace_roots(start.workspace_roots.as_deref(), session.cwd.as_deref());
+        if !cleaned_roots.is_empty() {
+            session.workspace_roots = cleaned_roots;
+        }
+        session.buffer.clear();
+        session.dropped_count = 0;
+        session
+            .accumulator
+            .reset(Some(&start.agent), start.model.as_deref());
+        session.last_checkpoint = None;
+        session.pending_approvals.clear();
+        session.settled_approvals.clear();
+        session.pending_host_reqs.clear();
+        st.idle_since = now;
+        st.last_active_change = now;
     }
 
     /// Records the start of a new turn on `chat_id`, resets the per-turn replay
@@ -762,6 +988,46 @@ impl Hub {
         for session in st.sessions.values_mut() {
             session.pending_host_reqs.remove(req_id);
         }
+    }
+
+    /// Processes an inbound client `Envelope::Res` frame:
+    /// - If `req_id` matches a daemon-originated host RPC (`request_host_client`), completes
+    ///   its waiting channel and returns `true` so the caller does NOT forward it to `mux_tx`.
+    /// - Otherwise clears any parked multiplexer capability request and returns `false`.
+    pub fn note_host_response_value(&self, req_id: &str, val: &Value) -> bool {
+        let waiter = {
+            let mut st = lock(&self.state);
+            if let Some(pending) = st.pending_daemon_host_reqs.remove(req_id) {
+                Some(pending.reply_tx)
+            } else {
+                st.orphan_pending_host_reqs.remove(req_id);
+                for session in st.sessions.values_mut() {
+                    session.pending_host_reqs.remove(req_id);
+                }
+                None
+            }
+        };
+        if let Some(tx) = waiter {
+            let ok = val.get("ok").and_then(Value::as_bool).unwrap_or(false);
+            let outcome = if ok {
+                Ok(val.get("result").cloned().unwrap_or(Value::Null))
+            } else {
+                let err = val
+                    .get("error")
+                    .and_then(|e| serde_json::from_value::<RpcError>(e.clone()).ok())
+                    .unwrap_or_else(|| {
+                        let msg = val
+                            .get("error")
+                            .and_then(Value::as_str)
+                            .unwrap_or("Host client returned an error");
+                        RpcError::new("HOST_ERROR", msg)
+                    });
+                Err(err)
+            };
+            let _ = tx.send(outcome);
+            return true;
+        }
+        false
     }
 
     /// Ensures `client_id` is subscribed to `chat_id` (e.g. when sending a
@@ -1003,6 +1269,12 @@ impl Hub {
                         self.record_probe_answer(ok, pids);
                         return;
                     }
+                    if id.starts_with(ROUTINE_CMD_ID_PREFIX) {
+                        if let Some(orch) = self.routine_orchestrator() {
+                            orch.on_dispatch_response(&id, ok, error);
+                        }
+                        return;
+                    }
                     if id.starts_with(QUEUE_CMD_ID_PREFIX) {
                         let pause_op = {
                             let mut st = lock(&self.state);
@@ -1063,6 +1335,9 @@ impl Hub {
                     let mut frame = line.into_bytes();
                     frame.push(b'\n');
                     let now = Instant::now();
+                    let orch_hook = self
+                        .routine_orchestrator()
+                        .map(|orch| (orch, chat_id.clone(), event.clone()));
                     let (journal_ops, next_turn_frame) = {
                         let mut st = lock(&self.state);
                         let is_new = !st.sessions.contains_key(chat_id);
@@ -1184,6 +1459,9 @@ impl Hub {
                     }
                     if let Some(cmd_frame) = next_turn_frame {
                         self.send_to_mux(cmd_frame);
+                    }
+                    if let Some((orch, cid, ev)) = orch_hook {
+                        orch.on_stream_event(&cid, &ev);
                     }
                     return;
                 }
@@ -1373,8 +1651,9 @@ impl Hub {
     /// been called: exits immediately once zero sessions are active AND a fresh
     /// `active_pids` probe reports `0`, without waiting for the idle timeout.
     pub fn drain_poll(&self, now: Instant, drain_started_at: Instant) -> DrainPoll {
+        let active_routines = self.has_active_routines();
         let mut st = lock(&self.state);
-        if st.sessions.values().any(|s| s.active) {
+        if st.sessions.values().any(|s| s.active) || active_routines {
             return DrainPoll::Waiting;
         }
         let since = drain_started_at.max(st.last_active_change);
@@ -1432,8 +1711,9 @@ impl Hub {
     /// Advances the idle state machine. Idle means: no authenticated client and
     /// a fresh `active_pids` answer reporting no children, continuously for `timeout`.
     pub fn idle_poll(&self, now: Instant, timeout: Duration) -> IdlePoll {
+        let active_routines = self.has_active_routines();
         let mut st = lock(&self.state);
-        if !st.clients.is_empty() {
+        if !st.clients.is_empty() || active_routines {
             st.idle_since = now;
             return IdlePoll::Busy;
         }

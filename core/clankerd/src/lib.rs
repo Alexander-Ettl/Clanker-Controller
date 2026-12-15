@@ -17,11 +17,13 @@
 pub mod acp_host;
 pub mod auth;
 pub mod config;
+pub mod ctl_server;
 pub mod daemon;
 pub mod frames;
 pub mod hub;
 pub mod hub_core;
 pub mod remote_gateway;
+pub mod routine_orchestrator;
 pub mod services;
 pub mod signals;
 pub mod state;
@@ -35,6 +37,7 @@ pub use config::{
     parse_args, parse_args_with_shared_env, Action, Config, ConfigError,
     DEFAULT_SHARED_IDLE_TIMEOUT, SHARED_ENV,
 };
+pub use ctl_server::{timing_safe_eq, CtlServer, TokenContext, WORKER_FORBIDDEN_OPS};
 pub use daemon::{run, DaemonError, ShutdownReason};
 pub use frames::{
     ERR_DAEMON_DRAINING, METHOD_ATTACH_SESSION, METHOD_DETACH_SESSION, METHOD_DRAIN,
@@ -48,6 +51,7 @@ pub use hub_core::{
     ApprovalId, AttachOutcome, ClientDeliveryState, ClientId, HubApprovalDisposition, HubCore,
     HubEventKind, Seq, SequencedEvent,
 };
+pub use routine_orchestrator::{summarize_run, RoutineOrchestrator};
 pub use state::{compute_current_exe_sha256, default_shared_state_path, SharedDaemonState};
 pub use turn_journal::{JournalOp, ToolCallSnapshot, TurnAccumulator, TurnSnapshot};
 
