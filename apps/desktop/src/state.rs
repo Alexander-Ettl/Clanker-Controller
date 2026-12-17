@@ -831,7 +831,6 @@ impl DesktopAppState {
         }
     }
 
-
     /// Inserts one character at `composer_cursor` (char index) and advances cursor.
     pub fn insert_char(&mut self, ch: char) {
         let clamped = self.clamp_cursor();
@@ -1040,7 +1039,6 @@ impl DesktopAppState {
     fn clamp_cursor(&self) -> usize {
         self.composer_cursor.min(self.composer_text.chars().count())
     }
-
 
     /// Merges a `clankerd/list_sessions` snapshot into local `chats` without
     /// discarding local transcript history.
@@ -1478,7 +1476,6 @@ impl DesktopAppState {
         &mut self.routines[idx]
     }
 }
-
 
 fn char_to_byte_index(text: &str, char_idx: usize) -> usize {
     text.char_indices()

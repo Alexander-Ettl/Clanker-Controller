@@ -4,7 +4,7 @@ This guide describes what Clanker Controller 0.5.10 does, workflow by workflow, 
 
 ## Version and coverage
 
-This edition describes Clanker Controller **0.5.10** (prepared on 2026-12-14). [Product inventory](../capabilities.md#L7-L48) · [Command and settings index](operations/entry-point-index.md) · [Rust core facade](../../extensions/chat/lib/rust-engine.ts#L209-L227) · [clankerd IPC client](../../extensions/chat/lib/clankerd-client.ts#L197-L240) · [Extension esbuild bundler](../../scripts/bundle-extension.mts#L1-L40) · [Webview lazy loader](../../extensions/chat/webview-src/platform/lazy-loader.ts#L1-L94)
+This edition describes Clanker Controller **0.5.10** (prepared on 2026-12-14). [Product inventory](../capabilities.md#L7-L48) · [Command and settings index](operations/entry-point-index.md) · [Rust core facade](../../extensions/chat/lib/rust-engine.ts#L209-L227) · [clankerd IPC client](../../extensions/chat/lib/clankerd-client.ts#L197-L240) · [Extension esbuild bundler](../../scripts/bundle-extension.mts#L1-L40) · [Webview lazy loader](../../extensions/chat/webview-src/platform/lazy-loader.ts#L1-L91)
 
 ### Highlights
 
