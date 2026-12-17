@@ -745,6 +745,7 @@
       }
 
       trigger.append(titleRow, modelEl, stateEl);
+      bindActions(trigger, run.runId, lane.id);
       col.append(spine, node, trigger);
 
       // Per-lane live preview thumbnail / status tile (ORCH-01 Slice 1: CAD, PCB, Web, Video, Test)
@@ -897,29 +898,10 @@
 
       trigger.append(titleRow, summary);
 
-      const acts = document.createElement('div');
-      acts.className = 'rtn-lane-actions';
-      acts.style.display = 'flex'; // always visible on the overflow bundle so Agents jump is 1 click
-      const toggleBtn = document.createElement('button');
-      toggleBtn.type = 'button';
-      toggleBtn.className = 'rtn-mini';
-      toggleBtn.textContent = isOpen ? 'Hide list' : 'List';
-      toggleBtn.addEventListener('click', () => {
-        if (expandedOverflows.has(drawerKey)) expandedOverflows.delete(drawerKey);
-        else expandedOverflows.add(drawerKey);
-        renderCardContents(card, run);
-      });
-      acts.appendChild(toggleBtn);
-      if (typeof onOpenAgents === 'function') {
-        const agBtn = document.createElement('button');
-        agBtn.type = 'button';
-        agBtn.className = 'rtn-mini is-accent';
-        agBtn.textContent = 'Agents';
-        agBtn.addEventListener('click', () => onOpenAgents(run.runId, overflowDefs[0]?.id || null));
-        acts.appendChild(agBtn);
-      }
-
-      col.append(spine, node, trigger, acts);
+      window.bindAgentContext(trigger, 'Worktree list actions', () => [
+        { action: 'openAgents', text: 'Open agents', run: () => onOpenAgents?.(run.runId, overflowDefs[0]?.id || null) },
+      ]);
+      col.append(spine, node, trigger);
       return col;
     }
 
@@ -1090,33 +1072,16 @@
       return STATUS_LABELS[run.status] || run.status;
     }
 
-    function inspector(runId, laneId) {
+    function inspectorEntries(runId, laneId, anchor) {
       const current = runs.get(runId);
-      if (!current) return null;
+      if (!current) return [];
       const lane = laneId ? current.lanes?.[laneId] : null;
       const step = (current.routine?.steps || []).find((item) =>
         item.id === laneId || (item.kind === 'split' && item.lanes?.some((part) => part.id === laneId)));
       const siblings = (step?.lanes || []).filter((item) => item.id !== laneId).map((item) => current.lanes?.[item.id] || item);
       const sup = current.supervisor || {};
-      const details = document.createElement('details');
-      details.className = 'rtn-inspector-actions';
-      details.open = document.body.dataset.detailLevel === '5';
-      details.dataset.signature = JSON.stringify([runId, laneId, current.status, current.stagingBranch, sup.enabled,
-        sup.status, lane?.status, lane?.title, lane?.worktree?.path, lane?.chatId, siblings.map((item) => [item.id, item.title])]);
-      const summary = document.createElement('summary');
-      summary.textContent = 'Advanced actions';
-      const actions = document.createElement('div');
-      actions.className = 'rtn-inspector-buttons';
-      const add = (action, label, runAction, cls = '') => {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = `rtn-mini ${cls}`;
-        button.dataset.inspectAction = action;
-        button.textContent = label;
-        button.addEventListener('click', () => runAction(button));
-        actions.appendChild(button);
-        return button;
-      };
+      const entries: { action: string; text: string; run: () => void; danger: boolean }[] = [];
+      const add = (action, text, runAction, cls = '') => entries.push({ action, text, danger: cls === 'is-danger', run: () => runAction(anchor) });
       const runAction = (action) => () => postAction(action, { runId });
       const laneAction = (action, extra = {}) => () => postAction(action, { runId, laneId, ...extra });
 
@@ -1134,16 +1099,17 @@
       if (current.stagingBranch) add('openStaging', 'Open staging', runAction('openStaging'));
       if (Object.keys(current.lanes || {}).length > 1 && !TERMINAL_STATUSES.has(current.status)) {
         const label = sup.enabled ? (sup.status === 'inspecting' ? 'Supervisor inspecting…' : sup.status === 'resolving_conflict' ? 'Supervisor resolving…' : 'Supervisor on') : 'Supervise';
-        const supervisor = add('toggleSupervisor', label, runAction('toggleSupervisor'));
-        supervisor.setAttribute('aria-pressed', String(Boolean(sup.enabled)));
+        add('toggleSupervisor', label, runAction('toggleSupervisor'));
         if (sup.enabled && sup.status !== 'inspecting') add('supervisorTick', 'Check now', runAction('supervisorTick'));
       }
       if (current.status === 'running') add('pause', 'Pause routine', runAction('pause'));
       if (current.status === 'paused' || current.status === 'waiting_quota') add('resume', 'Resume routine', runAction('resume'), 'is-accent');
       if (!TERMINAL_STATUSES.has(current.status) && current.status !== 'awaiting_gate_trust') add('cancel', 'Cancel routine', runAction('cancel'), 'is-danger');
-      if (!actions.childElementCount) return null;
-      details.append(summary, actions);
-      return details;
+      return entries;
+    }
+
+    function bindActions(anchor: HTMLElement, runId: string, laneId: string | null) {
+      window.bindAgentContext(anchor, 'Routine actions', () => inspectorEntries(runId, laneId, anchor));
     }
 
     function renderCardContents(card, run) {
@@ -1168,8 +1134,12 @@
 
       const titleGroup = document.createElement('div');
       titleGroup.className = 'rtn-head-main';
-      const title = document.createElement('span');
+      const title = document.createElement('button');
+      title.type = 'button';
       title.className = 'rtn-title';
+      title.setAttribute('aria-label', 'Inspect ' + (run.title || 'routine'));
+      title.addEventListener('click', () => onOpenAgents?.(run.runId, null));
+      bindActions(title, run.runId, null);
       title.textContent = run.title || run.routineId;
       const statusText = document.createElement('span');
       statusText.className = `rtn-status is-${runTone}`;
@@ -1190,18 +1160,7 @@
         titleGroup.appendChild(stgBtn);
       }
 
-      const controls = document.createElement('div');
-      controls.className = 'rtn-controls';
-      if (typeof onOpenAgents === 'function') {
-        const inspect = document.createElement('button');
-        inspect.type = 'button';
-        inspect.className = 'rtn-ghost-btn rtn-inspect';
-        inspect.textContent = 'Inspect';
-        inspect.setAttribute('aria-label', `Inspect ${run.title || 'routine'}`);
-        inspect.addEventListener('click', () => onOpenAgents(run.runId, null));
-        controls.appendChild(inspect);
-      }
-      head.append(headNode, titleGroup, controls);
+      head.append(headNode, titleGroup);
       card.appendChild(head);
 
       // Quiet supervisor status line directly on the spine when watching
@@ -1244,14 +1203,15 @@
           const stageEl = document.createElement('div');
           stageEl.className = 'rtn-parallel-stage';
           stageEl.dataset.stepId = step.id;
+          stageEl.classList.toggle('is-unbranched', laneDefs.length < 2);
           stageEl.style.setProperty('--rtn-cols', String(Math.max(1, colCount)));
           addWorktreeStageLabel(stageEl, laneDefs.length);
 
           for (const laneDef of inline) stageEl.appendChild(buildLaneColumn(run, step, laneDef));
           if (overflow.length) stageEl.appendChild(buildOverflowBundleColumn(run, step, overflow, card));
 
-          const forkManifold = createManifold('fork', { kind: 'fork', stageEl });
-          flow.append(forkManifold, stageEl);
+          if (laneDefs.length > 1) flow.appendChild(createManifold('fork', { kind: 'fork', stageEl }));
+          flow.appendChild(stageEl);
 
           if (overflow.length && expandedOverflows.has(`${run.runId}:${step.id}`)) {
             flow.appendChild(buildOverflowDrawer(run, overflow));
@@ -1267,7 +1227,7 @@
           // If no merge step follows this split, close the fork visually at the end of the flow
           const hasFollowingMerge = steps.slice(i + 1).some((s) => s.kind === 'merge');
           if (!hasFollowingMerge) {
-            flow.appendChild(createManifold('merge', { kind: 'merge', stageEl, mergedSet: null }));
+            if (laneDefs.length > 1) flow.appendChild(createManifold('merge', { kind: 'merge', stageEl, mergedSet: null }));
             openStage = null;
           }
           continue;
@@ -1278,7 +1238,7 @@
           const mergedSet = fromIds.length ? new Set(fromIds) : null;
           const continuingDefs = [];
           if (openStage) {
-            flow.appendChild(createManifold('merge', { kind: 'merge', stageEl: openStage.stageEl, mergedSet }));
+            if (!openStage.stageEl.classList.contains('is-unbranched')) flow.appendChild(createManifold('merge', { kind: 'merge', stageEl: openStage.stageEl, mergedSet }));
             if (mergedSet) {
               for (const [id, def] of openStage.defs.entries()) {
                 if (!mergedSet.has(id)) continuingDefs.push(def);
@@ -1477,7 +1437,7 @@
 
       // If any continuing lanes remained open at the end of the routine, close them gracefully
       if (openStage) {
-        flow.appendChild(createManifold('merge', { kind: 'merge', stageEl: openStage.stageEl, mergedSet: null }));
+        if (!openStage.stageEl.classList.contains('is-unbranched')) flow.appendChild(createManifold('merge', { kind: 'merge', stageEl: openStage.stageEl, mergedSet: null }));
       }
 
       card.appendChild(flow);
@@ -1766,7 +1726,7 @@
       getRun(runId) {
         return runs.get(runId) || null;
       },
-      inspector,
+      bindActions,
       getRunsForChat(chatId = currentChatId) {
         return [...runs.values()].filter((r) => r.parentChatId === chatId);
       },

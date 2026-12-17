@@ -445,6 +445,31 @@
       ).join('')}</div>`;
     };
 
+    type ReviewAction = { action: string; text: string; run: () => void; open?: boolean };
+    function reviewActions(c: Rec, item: Rec): ReviewAction[] {
+      const out: ReviewAction[] = [];
+      const landed = item.landed, gh = item.github, snap = item.githubStatus || {};
+      const base = gh && /^[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+$/.test(gh.repository) ? 'https://github.com/' + gh.repository : '';
+      const add = (action: string, text: string, run: () => void, open = false) => out.push({ action, text, run, open });
+      const invoke = (action: string, args: Rec) => () => { void call(action, args).then(r => {
+        if (r.error) flash(r.error, 'error');
+        else if (action === 'refreshGithubDelivery' && r.status === 'awaiting PR') flash('Waiting for the pull request.');
+      }); };
+      const worktree = (action: string, extras: Rec = {}) => () => vscode.postMessage({ type: 'gitTreeAction', action, contactId: c.id, ...extras });
+      if (base && Number.isSafeInteger(snap.prNumber)) add('openPR', 'Open PR #' + snap.prNumber, invoke('openUrl', { url: base + '/pull/' + snap.prNumber }), true);
+      if (landed?.worktree) add('diffWorktree', 'Open changes', worktree('diffWorktree', { worktreePath: landed.worktree, diffBase: landed.diffBase || '' }), true);
+      if (base && Number.isSafeInteger(snap.issueNumber)) add('openIssue', 'Open issue #' + snap.issueNumber, invoke('openUrl', { url: base + '/issues/' + snap.issueNumber }), true);
+      if (base && item.githubPatch && item.taskStatus === 'done' && !landed && !snap.prNumber) add('inspectGithubPatch', 'Review patch', invoke('inspectGithubPatch', { contactId: c.id, planId: gh.id }), true);
+      if (landed?.worktree) {
+        add('openWorktreeChat', 'Open worktree chat', worktree('openWorktreeChat', { worktreePath: landed.worktree, branch: landed.branch || '' }), true);
+        if (!base && !landed.applied) {
+          if (landed.diffBase) add('applyDot', 'Apply changes', worktree('applyDot', { taskId: item.taskId }));
+          else if (landed.branch) add('merge', 'Merge worktree', worktree('merge', { branch: landed.branch }));
+        }
+      }
+      if (base) add('refreshGithubDelivery', 'Refresh delivery', invoke('refreshGithubDelivery', { contactId: c.id, planId: gh.id }));
+      return out;
+    }
     function renderItem(c: Rec, item: Rec, opts: { groupedTop?: boolean; groupedBottom?: boolean } = {}): string {
       const time = `<time>${esc(when(item.ts))}</time>`;
       const receipt = renderReceipt(c, item);
@@ -513,14 +538,12 @@
         const gh = item.github;
         const snapshot = item.githubStatus || {};
         const ghUrl = gh && /^[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+$/.test(gh.repository) ? 'https://github.com/' + gh.repository : '';
-        const ghActions = ghUrl ? `<div class="pp-msg-actions">
-          ${Number.isSafeInteger(snapshot.issueNumber) ? `<button class="pp-act" data-url="${ghUrl}/issues/${snapshot.issueNumber}">Issue #${snapshot.issueNumber}</button>` : ''}
-          ${Number.isSafeInteger(snapshot.prNumber) ? `<button class="pp-act is-primary" data-url="${ghUrl}/pull/${snapshot.prNumber}">PR #${snapshot.prNumber}</button>` : ''}
-          ${item.githubPatch && item.taskStatus === 'done' && !item.landed && !snapshot.prNumber ? `<button class="pp-act" data-github-inspect="${esc(gh.id)}">Review patch</button>` : ''}
-          <button class="pp-act" data-github-refresh="${esc(gh.id)}">Refresh</button>
-        </div>` : '';
+        const actions = reviewActions(c, item);
+        const primary = actions.find(action => action.open);
         if (ghUrl) {
           chips.push(gh.repository);
+          if (Number.isSafeInteger(snapshot.prNumber)) chips.push('PR #' + snapshot.prNumber);
+          if (Number.isSafeInteger(snapshot.issueNumber)) chips.push('Issue #' + snapshot.issueNumber);
           if (snapshot.status) chips.push(snapshot.status);
           if (snapshot.currentChecks) chips.push('CI ' + snapshot.currentChecks + ' · ' + String(snapshot.headSha).slice(0, 7));
         }
@@ -539,26 +562,19 @@
           : '';
         const error = item.landError || item.landed?.applyError;
         const errHtml = error ? `<div class="pp-job-err">${esc(error)}</div>` : '';
-        const wtBtns = item.landed?.worktree
-          ? `<div class="pp-msg-actions">
-              <button type="button" class="pp-act is-primary" data-wt-action="diffWorktree" data-wt-base="${esc(item.landed.diffBase || '')}" data-wt-path="${esc(item.landed.worktree)}"><span>Inspect diff</span></button>
-              ${ghUrl || item.landed.applied ? '' : item.landed.diffBase ? `<button type="button" class="pp-act" data-wt-action="applyDot" data-wt-task="${esc(item.taskId)}"><span>Apply</span></button>` : item.landed.branch ? `<button type="button" class="pp-act" data-wt-action="merge" data-wt-branch="${esc(item.landed.branch)}"><span>Merge</span></button>` : ''}
-              <button type="button" class="pp-act" data-wt-action="openWorktreeChat" data-wt-path="${esc(item.landed.worktree)}" data-wt-branch="${esc(item.landed.branch || '')}"><span>Open chat</span></button>
-            </div>`
-          : '';
         return `<div class="pp-msg is-me is-job is-task" data-msg-id="${esc(item.id)}" data-task-status="${esc(tStatus)}">
           <div class="pp-job-card">
             <div class="pp-job-head">
               <span class="pp-job-eyebrow">${ICON.bolt}${ghUrl ? 'GitHub' : item.batchId ? 'Batch task' : 'Dot task'}<span class="pp-task-reference">· ${esc(shortId)}</span></span>
               <span class="pp-job-pill is-${esc(tStatus === 'ready' || tStatus === 'applied' ? 'finished' : tStatus === 'working' ? 'started' : tStatus)}">${esc(statusLabels[tStatus] || tStatus)}</span>
             </div>
-            <div class="pp-job-title">${esc(item.title || 'Task for Dot')}</div>
+            <${primary ? 'button type="button"' : 'span'} class="pp-job-title" data-review-title${actions.length ? ' aria-haspopup="menu" tabindex="0"' : ''}>${esc(item.title || 'Task for Dot')}</${primary ? 'button' : 'span'}>
             <div class="pp-job-prompt pp-task-input">${esc(ghUrl ? gh.summary : item.prompt || '')}</div>
             ${chips.length ? `<div class="pp-job-chips">${chips.map((ch) => `<span>${esc(ch)}</span>`).join('')}</div>` : ''}
             ${outcome}${checks}${blockers}
-            ${ghActions}${attChips}${overlapHtml}${errHtml}
+            ${attChips}${overlapHtml}${errHtml}
           </div>
-          ${wtBtns}${reactions}${picker}
+          ${reactions}${picker}
           <div class="pp-meta">${reactBtn}${time}${receipt}</div>
         </div>`;
       }
@@ -827,6 +843,30 @@
       }
     }
 
+    const actionsForTitle = (node: HTMLElement) => {
+      const c = contact();
+      const id = node.closest<HTMLElement>('[data-msg-id]')?.dataset.msgId;
+      const item = id && thread?.items?.find((row: Rec) => row.type === 'task' && row.id === id);
+      return c && item ? reviewActions(c, item) : [];
+    };
+    const openReviewMenu = (event: MouseEvent | KeyboardEvent) => {
+      const target = event.target as HTMLElement;
+      if (event instanceof KeyboardEvent && !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) return;
+      if (target.closest('button:not([data-review-title]), a, textarea, input')) return;
+      const title = target.closest('.is-task')?.querySelector<HTMLElement>('[data-review-title]');
+      if (!title) return;
+      const entries = actionsForTitle(title);
+      if (!entries.length) return;
+      event.stopPropagation(); event.preventDefault();
+      title.focus({ preventScroll: true });
+      const rect = title.getBoundingClientRect();
+      const point = event instanceof MouseEvent && (event.clientX || event.clientY) ? [event.clientX, event.clientY] : [rect.left, rect.bottom];
+      window.showClankerContextMenu(point[0], point[1], 'Handoff actions', entries.map(({ action, text }) => ({
+        action, text, run: () => { if (title.isConnected) actionsForTitle(title).find(x => x.action === action)?.run(); },
+      })));
+    };
+    body.addEventListener('contextmenu', openReviewMenu);
+    body.addEventListener('keydown', openReviewMenu);
     const selectedProjects = (): string[] => [...pane.querySelectorAll<HTMLInputElement>('[data-project]')].filter((i) => i.checked).map((i) => i.dataset.project as string);
 
     body.addEventListener('click', (event) => {
@@ -840,6 +880,7 @@
       }
       const d = el.dataset;
       const c = contact();
+      if (d.reviewTitle !== undefined) { actionsForTitle(el).find(action => action.open)?.run(); return; }
       if (d.remove === undefined) confirmRemove = false;
       if (d.reactOpen === undefined && d.reactRef === undefined && reactOpenRef) reactOpenRef = '';
       if (d.attachMenu === undefined && attachMenuOpen) attachMenuOpen = false;
@@ -849,19 +890,6 @@
       if (d.open) { void open(d.open); return; }
       if (d.back !== undefined) { const id = selected; selected = ''; thread = null; render(); sections.querySelector<HTMLElement>(`[data-open="${CSS.escape(id)}"]`)?.focus(); return; }
       if (d.copy !== undefined) { void call('copy', { text: d.copy }).then((r) => flash(r.error || 'Copied.', r.error ? 'error' : '')); return; }
-      if (d.githubInspect && c) {
-        void call('inspectGithubPatch', { contactId: c.id, planId: d.githubInspect }).then((result) => {
-          if (result.error) flash(result.error, 'error');
-        });
-        return;
-      }
-      if (d.githubRefresh && c) {
-        void call('refreshGithubDelivery', { contactId: c.id, planId: d.githubRefresh }).then((result) => {
-          if (result.error) flash(result.error, 'error');
-          else if (result.status === 'awaiting PR') flash('Waiting for the pull request.');
-        });
-        return;
-      }
       if (d.githubReview && c) {
         void call('reviewGithubDelivery', { contactId: c.id, planId: d.githubReview }).then((result) => {
           if (result.error) flash(result.error, 'error');
@@ -909,18 +937,6 @@
       if (d.revoke !== undefined) { token = null; pairing = null; funnelIssue = null; void run('revoke', 'revokeAgent', { contactId: c.id }, `${c.name} is disconnected.`).then(() => load()); return; }
       if (d.handle) { void run(`handle:${d.ref}`, 'handle', { contactId: c.id, ref: d.ref, choice: d.handle }); return; }
       if (d.jobAction && d.jobId) { void run(`job:${d.jobId}`, 'jobAction', { contactId: c.id, jobId: d.jobId, choice: d.jobAction }); return; }
-      if (d.wtAction) {
-        vscode.postMessage({
-          type: 'gitTreeAction',
-          action: d.wtAction,
-          contactId: c.id,
-          taskId: d.wtTask,
-          diffBase: d.wtBase,
-          ...(d.wtPath ? { worktreePath: d.wtPath } : {}),
-          ...(d.wtBranch ? { branch: d.wtBranch } : {}),
-        });
-        return;
-      }
       if (d.shareChat !== undefined) { void run('share', 'shareChat', { contactId: c.id }).then((r) => { if (r.url) flash('Link copied. It opens in any browser and is end-to-end encrypted.'); }); return; }
       if (d.shareSkill !== undefined) {
         skillsMode = 'share';

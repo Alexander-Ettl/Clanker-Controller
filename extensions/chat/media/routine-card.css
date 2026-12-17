@@ -470,7 +470,7 @@ body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-flow 
 body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-parallel-stage {
   grid-template-columns: repeat(var(--rtn-cols, 2), minmax(0, 1fr));
   gap: 6px;
-  margin-left: 22px;
+  margin-left: 0;
   padding: 7px 8px 8px;
   border: 1px solid rgb(var(--ink) / 0.12);
   border-radius: 9px;
@@ -493,7 +493,7 @@ body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-lane-
   background: rgb(var(--ink) / 0.08);
 }
 
-@container compact-routine (max-width: 350px) {
+@container compact-routine (max-width: 265px) {
   body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-head {
     flex-wrap: wrap;
   }
@@ -741,27 +741,6 @@ body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-lane-
   padding-top: 0;
   padding-bottom: 0;
   min-height: 24px;
-}
-
-/* Detail-level rules: levels 1-2 ultra-minimal, level 3 clean core, levels 4-5 full inline detail */
-body:is([data-detail-level='1'], [data-detail-level='2']) .rtn-lane-state,
-body:is([data-detail-level='1'], [data-detail-level='2']) .rtn-lane-detail,
-body:is([data-detail-level='1'], [data-detail-level='2']) .rtn-lane-actions,
-body:is([data-detail-level='1'], [data-detail-level='2']) .rtn-step-sub,
-body:is([data-detail-level='1'], [data-detail-level='2']) .rtn-branch-chip {
-  display: none;
-}
-body[data-detail-level='3'] .rtn-lane-detail,
-body[data-detail-level='3'] .rtn-lane-actions {
-  display: none;
-}
-body[data-detail-level='4'] .rtn-lane-allow {
-  display: none;
-}
-/* Default when no data-detail-level attribute is set (matches level 3 default) */
-body:not([data-detail-level]) .rtn-lane-detail,
-body:not([data-detail-level]) .rtn-lane-actions {
-  display: none;
 }
 
 /* High-scale overflow drawer (20+ agents: compact bounded list when expanded inline) */
@@ -1551,64 +1530,10 @@ body.lg-lightweight .rtn-manifold-path.is-fork-draw,
 body.lg-lightweight .rtn-manifold-pulse,
 body.lg-lightweight .rtn-sup-dot.is-live { animation: none !important; stroke-dashoffset: 0; }
 
-/* Compact Routine summaries share the other agent surfaces' one-line identity and status.
-   Failed verification, approval and conflict decisions stay within reach; powers sit in Inspector. */
-.rtn-plain-status { display: none; }
-body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-plain-status {
-  display: inline;
-  color: var(--text-secondary);
-  font-size: 11px;
-}
-body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-plain-status.is-intervention {
-  color: var(--warning);
-  font-weight: 650;
-}
-body:is([data-detail-level='1'], [data-detail-level='2']) #transcript :is(.rtn-status, .rtn-branch-chip, .rtn-sup-note, .rtn-lane-model, .rtn-lane-orch-badge, .rtn-lane-preview) {
-  display: none;
-}
-body[data-detail-level='1'] #transcript .routine-block .rtn-head {
-  padding: 6px 8px;
-  min-height: 34px;
-  background: rgb(var(--ink) / 0.045);
-  border-radius: var(--radius-md);
-}
-body[data-detail-level='1'] #transcript .routine-block .rtn-head-main {
-  flex: 1 1 135px;
-  min-width: 0;
-}
-body[data-detail-level='1'] #transcript .routine-block:not(:has(.rtn-gate-row.is-err, .rtn-spine-step[data-kind='gate'] > .rtn-lane-err)) .rtn-flow,
-body[data-detail-level='1'] #transcript .routine-block .rtn-flow > :not(.rtn-spine-step[data-kind='gate']:has(.rtn-gate-row.is-err, .rtn-lane-err)),
-body[data-detail-level='1'] #transcript .rtn-flow :is(.rtn-gate-cmd, .rtn-gate-dur, .rtn-gate-log, .rtn-gate-top .rtn-mini) {
-  display: none;
-}
-body[data-detail-level='1'] #transcript .routine-block .rtn-flow:has(.rtn-gate-row.is-err, .rtn-spine-step[data-kind='gate'] > .rtn-lane-err) {
-  margin-block-start: 4px;
-}
-#transcript .rtn-lane-plain { display: none; }
-body[data-detail-level='2'] #transcript .rtn-lane-plain {
-  display: inline;
-  margin-left: auto;
-  white-space: nowrap;
-  color: var(--text-secondary);
-  font-size: 10px;
-}
-body[data-detail-level='3'] #transcript :is(.rtn-branch-chip, .rtn-sup-note, .rtn-lane-model) { display: none; }
-body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) #transcript .rtn-step-model { display: none; }
-.rtn-inspect:focus-visible, .rtn-inspector-actions :is(summary, button):focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.rtn-inspector-actions {
-  margin: 4px 2px 6px;
-  padding: 4px 8px;
-  border: 1px solid var(--eo-border);
-  border-radius: var(--radius-sm);
-}
-.rtn-inspector-actions > summary {
-  cursor: pointer;
-  max-width: 100%;
-  color: var(--text-secondary);
-  font: 600 11px/1.5 var(--font-text);
-}
-.rtn-inspector-buttons { display: flex; flex-wrap: wrap; gap: 5px; padding-block: 4px; }
-.rtn-inspector-buttons .rtn-mini { min-height: 28px; }
+/* Summary status and full lane facts are stable across transcript levels. */
+#transcript :is(.rtn-plain-status, .rtn-lane-plain) { display:none; }
+#transcript .rtn-plain-status.is-intervention { display:inline; color:var(--warning); }
+#transcript :is(.rtn-head, .rtn-spine-notice, .rtn-sup-note, .rtn-spine-step)::before,
+#transcript :is(.rtn-head-node, .rtn-step-node) { display:none; }
+#transcript .routine-block:not(:has(.rtn-manifold))::before,
+#transcript .rtn-parallel-stage.is-unbranched :is(.rtn-lane-spine, .rtn-lane-node) { display:none; }

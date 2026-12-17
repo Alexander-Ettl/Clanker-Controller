@@ -1405,62 +1405,33 @@ body.vscode-light .ia-group.is-swarm .ia-col-btn.is-err {
   opacity: 1;
 }
 
-/* Transcript-only agency detail: one stable summary at 1, names/status at 2,
-   original BookSpline at 3 and richer tool/model evidence above it. */
+/* Keep the same agent facts at all five levels. Only real forks earn connectors. */
 .ia-agent-identity, .ia-plain-status, .ia-head-simple, .ia-roster-row { display: none; }
-body[data-detail-level='1'] #transcript .ia-group {
-  padding: 4px 6px;
-  border-radius: var(--radius-md);
-  background: rgb(var(--ink) / 0.04);
+#transcript .ia-head-open, #transcript .rtn-title:is(button) {
+  appearance: none; background: none; border: 0; border-radius: 2px; padding: 0;
+  color: inherit; text-align: start; cursor: pointer; min-width: 0;
 }
-body[data-detail-level='1'] #transcript .ia-group :is(.ia-swarm-body, .ia-swarm-bar, .ia-head-title, .ia-kind-badge),
-body[data-detail-level='1'] #transcript .ia-single :is(.ia-single-model, .ia-spinner, .ia-col-status-label, .ia-status-text) {
-  display: none;
+#transcript .ia-head-open.ia-head-title { font: 600 12.5px/1.3 var(--font-text); flex: 0 1 auto; }
+#transcript .ia-head-open:hover, #transcript button.rtn-title:hover { text-decoration: underline; }
+#transcript :is(.ia-head-open,.rtn-title,.dots-worktree-bar):focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
 }
-body[data-detail-level='1'] #transcript :is(.ia-agent-identity, .ia-plain-status, .ia-head-simple) { display: inline; }
-body[data-detail-level='1'] #transcript .ia-agent-identity {
-  color: var(--text-secondary);
-  font-size: 10px;
-  white-space: nowrap;
+#transcript .dots-worktree-bar {
+  display: grid; width: min(100%, 32rem); grid-template-columns: 19px minmax(0, 1fr) auto;
+  align-items: center; gap: 1px 9px; color: var(--text-primary); font: inherit;
+  background: transparent; padding: 8px 0; border: 0;
+  border-block: 1px solid var(--eo-border); border-radius: 0; cursor: pointer; text-align: left;
 }
-body[data-detail-level='1'] #transcript .ia-single-btn { min-height: 34px; }
-body[data-detail-level='1'] #transcript .ia-plain-status { white-space: nowrap; }
-body:is([data-detail-level='2'], [data-detail-level='3']) #transcript .ia-roster-row {
-  display: flex;
-  min-width: 0;
-  align-items: baseline;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 2px 6px;
-  text-align: left;
-}
-body[data-detail-level='2'] #transcript .ia-roster-name { min-width: 0; overflow-wrap: anywhere; }
-body[data-detail-level='2'] #transcript .ia-roster-status { color: var(--text-secondary); white-space: nowrap; }
-body[data-detail-level='2'] #transcript .ia-col-btn > :not(.ia-roster-row),
-body[data-detail-level='2'] #transcript .ia-single :is(.ia-single-model, .ia-status-text):not(:only-child),
-body[data-detail-level='3'] #transcript :is(.ia-col-telemetry, .ia-col-model, .ia-col-swarm-sub, .ia-col-top, .ia-single-model) { display: none; }
-body[data-detail-level='2'] #transcript .ia-single .ia-status-pill:has(.ia-col-status-label[hidden]) .ia-status-text { display: inline; }
-body[data-detail-level='2'] #transcript .ia-col-btn { min-height: 32px; }
-/* At higher detail, wrap model evidence under the summary instead of dropping
-   it when the sidebar's content container is especially narrow. */
+#transcript .dots-worktree-bar:hover .dots-worktree-name { text-decoration: underline; }
+.dots-worktree-mark { grid-row: span 2; color: var(--text-secondary); }
+.dots-worktree-mark svg { display: block; width: 16px; height: 16px; }
+.dots-worktree-name { font: 600 12px/1.35 var(--font-text); }
+.dots-worktree-state { font: 500 10px/1.3 var(--font-text); color: var(--text-secondary); }
+.dots-worktree-branch { grid-column: 2 / -1; overflow-wrap: anywhere; color: var(--text-secondary); font: 11px/1.4 var(--font-mono); }
 @container (max-width: 340px) {
-  body:is([data-detail-level='4'], [data-detail-level='5']) #transcript .ia-single-btn:has(.ia-single-model:not([hidden])) {
-    display: inline-grid;
-    grid-template-columns: minmax(0, 1fr) auto auto;
-    gap: 2px 6px;
-  }
-  body:is([data-detail-level='4'], [data-detail-level='5']) #transcript .ia-single-model:not([hidden]) {
-    display: inline-flex;
-    grid-row: 2;
-    grid-column: 1 / -1;
-  }
+  #transcript .ia-single-btn:has(.ia-single-model:not([hidden])) { display: inline-grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 6px; }
+  #transcript .ia-single-model:not([hidden]) { display: inline-flex; grid-row: 2; grid-column: 1 / -1; }
 }
-
-body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) #transcript .dots-worktree-branch { display: none; }
-.dots-worktree-extras > summary { cursor: pointer; color: var(--text-secondary); font-size: 11px; }
-.dots-worktree-extras > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-#transcript .ia-head-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-
 
 @keyframes ia-diamond-breathe {
   0%, 100% { transform: rotate(45deg) scale(0.9); opacity: 0.78; }
@@ -8148,13 +8119,10 @@ body.vscode-light .live-preview-card.is-stopped {
 /* ---------- 5-Level Real-Time Content Detail Cutoff (1 Minimal .. 5 Everything) ---------- */
 /* No decorative BookSpline in the compact transcript; the Agents inspector still floors at detail 3. */
 .ia-head-count { display: none; }
-body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .turn::before,
-body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .turn::after {
-  display: none;
-}
-body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .turn:has(> .msg-group-user) {
-  background-image: none;
-}
+#transcript .turn::before, #transcript .turn::after,
+#transcript :is(.ia-node-diamond, .ia-single)::before,
+#transcript .ia-single .ia-node-diamond { display: none; }
+#transcript .turn:has(> .msg-group-user) { background-image: none; }
 body:is([data-detail-level='1'], [data-detail-level='2']) #transcript :is(.ia-node-diamond, .ia-manifold, .ia-col-spine),
 body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .ia-single::before {
   display: none;
@@ -8171,7 +8139,7 @@ body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .ia-group 
   border-radius: 9px;
 }
 body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .ia-group:not(.is-swarm) .ia-grid {
-  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(122px, 100%), 1fr));
   gap: 6px;
 }
 body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .ia-col {

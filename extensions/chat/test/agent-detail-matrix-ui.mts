@@ -62,90 +62,99 @@ try {
         await send({ type: 'detailLevel', level });
         await page.waitForFunction(t => document.body.dataset.detailLevel === String(t), level);
         await page.clock.runFor(130);
-        assert.equal(await solo.locator('.ia-agent-identity').isVisible(), level === 1);
-        assert.equal(await solo.locator('.ia-single-model').isVisible(), level >= 4);
-        assert.equal(await council.locator('.ia-swarm-body').isVisible(), level > 1);
-        assert.equal(await council.locator('.ia-roster-row').first().isVisible(), level === 2 || level === 3);
-        assert.equal(await routine.locator('.rtn-parallel-stage').isVisible(), level > 1);
-        assert.equal(await routine.locator('.rtn-lane-plain').first().isVisible(), level === 2);
-        assert.equal(await routine.locator('.rtn-lane-model').first().isVisible(), level >= 4);
+        assert.ok(await solo.locator('.ia-single-model').isVisible(), 'full solo identity');
+        assert.ok(await council.locator('.ia-swarm-body').isVisible(), 'reviewers retained');
+        assert.ok(await council.locator('.ia-col-model').first().isVisible(), 'model visible');
+        assert.ok(await routine.locator('.rtn-parallel-stage').isVisible());
+        assert.ok(await routine.locator('.rtn-lane-model').first().isVisible());
+        assert.ok(await routine.locator('.rtn-lane-state').first().isVisible());
         assert.equal(await routine.locator('.rtn-manifold').first().isVisible(), level >= 3);
-        assert.equal(await routine.locator('[data-kind="turn"]').isVisible(), level > 1);
-        assert.equal(await routine.locator('.rtn-step-model').isVisible(), level >= 4);
-        assert.equal(await result.locator('.dots-worktree-branch').first().isVisible(), level >= 4);
-        assert.equal(await routine.getByRole('button', { name: /Supervise|Pause routine|Cancel routine|Steer lane|Pass context/ }).count(), 0);
-        assert.equal(await result.getByRole('button', { name: 'Apply' }).isVisible(), false);
+        assert.equal(await council.locator('.ia-manifold.is-fork').isVisible(), level >= 3);
+        assert.equal(await council.locator('.ia-manifold.is-converge').isVisible(), level >= 3);
+        assert.ok(await routine.locator('[data-kind="turn"]').isVisible());
+        assert.ok(await routine.locator('.rtn-step-model').isVisible());
+        assert.ok(await result.locator('.dots-worktree-branch').isVisible());
+        assert.equal(await chat.getByText('Report back', { exact: true }).count(), 0);
+        assert.equal(await result.locator('button').count(), 0, 'single primary link, no inner action pills');
+        assert.equal(await chat.locator('.rtn-inspector-buttons,.rtn-ghost-btn.rtn-inspect').count(), 0);
         assert.ok(await chat.evaluate(el => el.scrollWidth <= el.clientWidth + 2), 'no transcript overflow at ' + width + ' px, L' + level);
+        if ([1,3].includes(level)) {
+          await council.screenshot({ path:path.join(output, 'council-' + theme + '-L' + level + (width === 390 ? '' : '-900') + '.png'), animations:'disabled' });
+          await routine.locator('.rtn-parallel-stage').first().screenshot({ path:path.join(output, 'lanes-' + theme + '-L' + level + (width === 390 ? '' : '-900') + '.png'), animations:'disabled' });
+        }
         await chat.evaluate(el => { el.scrollTop = el.scrollHeight; });
         await page.screenshot({ path: path.join(output, `L${level}-${theme}-${width}.png`), animations: 'disabled' });
         checks.push({ level, width, theme });
       }
     }
 
+    const menu = page.getByRole('menu');
+    const lane = routine.locator('.rtn-lane-trigger').first();
     const open = routine.getByRole('button', { name: /Inspect Sidebar verification/ });
-    // Level 5 goes directly to the advanced Inspector, unlike the collapsed low-detail entry.
-    await open.click();
-    const highInspector = page.locator('#agentsModal');
-    assert.equal(await highInspector.locator('.rtn-inspector-actions').evaluate((el: HTMLDetailsElement) => el.open), true);
-    await page.screenshot({ path: path.join(output, `L5-inspector-${theme}-390.png`), animations: 'disabled' });
-    await highInspector.locator('.fs-modal-close').click();
-
-    // The low-detail Inspector path is usable using Tab/Enter; actions are not lost.
     await send({ type: 'detailLevel', level: 1 });
-    await open.focus();
-    await page.keyboard.press('Enter');
+    await result.focus(); await page.keyboard.press('Shift+F10');
+    assert.ok(await menu.getByRole('menuitem', { name: 'Apply changes' }).isVisible());
+    await page.keyboard.press('Escape');
+    assert.ok(await result.evaluate(el => el === document.activeElement));
+    await result.press('Enter');
+    assert.ok(await page.evaluate(() => (window as any).sent.some(msg => msg.type === 'gitTreeAction' && msg.action === 'diffWorktree')));
+    assert.equal(await page.evaluate(() => (window as any).sent.some(msg => msg.type === 'gitTreeAction' && ['applyDot','merge'].includes(msg.action))), false);
+    await open.click();
     const modal = page.locator('#agentsModal');
     await modal.waitFor();
-    let controls = modal.locator('.rtn-inspector-actions');
-    const summary = controls.locator('summary');
-    await summary.focus();
-    await page.keyboard.press('Enter');
-    assert.equal(await controls.evaluate((el: HTMLDetailsElement) => el.open), true);
-    for (const action of ['focusLane', 'diffLane', 'steer', 'pass', 'pause', 'cancel', 'toggleSupervisor']) {
-      assert.equal(await controls.locator('[data-inspect-action="' + action + '"]').isVisible(), true, action + ' is accessible in Inspector');
+    assert.equal(await modal.getByRole('button', { name: 'Pause routine' }).count(), 0);
+    const anchor = modal.locator('.agents-title').first();
+    const show = async () => { await anchor.focus(); await page.keyboard.press('Shift+F10'); await menu.waitFor(); };
+    await show();
+    for (const action of ['Open chat', 'Inspect diff', 'Steer lane', 'Pass context', 'Pause routine', 'Cancel routine', 'Supervise']) {
+      assert.ok(await menu.getByRole('menuitem', { name: action, exact: true }).isVisible(), action);
     }
-    const steer = controls.locator('[data-inspect-action="steer"]');
-    await steer.focus();
-    await page.keyboard.press('Enter');
+    await menu.getByRole('menuitem', { name: 'Steer lane' }).click();
     await modal.getByRole('textbox', { name: 'Steering instruction' }).waitFor();
     await page.keyboard.press('Escape');
-    assert.equal(await modal.isVisible(), true, 'closing the lane popover does not close Inspector');
-    assert.equal(await steer.evaluate(el => el === document.activeElement), true, 'keyboard focus returns to lane control');
-    if (theme === 'dark') await page.screenshot({ path: path.join(output, 'L1-keyboard-inspector-dark-390.png'), animations: 'disabled' });
-    await controls.locator('[data-inspect-action="pause"]').click();
+    assert.ok(await modal.isVisible());
+    assert.ok(await anchor.evaluate(el => el === document.activeElement));
+    await show(); await menu.getByRole('menuitem', { name: 'Pause routine' }).click();
     assert.ok(await page.evaluate(() => (window as any).sent.some(msg => msg.type === 'routineAction' && msg.action === 'pause' && msg.runId === 'example-routine')));
-    await send({ type: 'routineSnapshot', chatId, run: { ...run, status: 'paused', lanes: { ...run.lanes, spacing: { ...run.lanes.spacing, status: 'paused' } } } });
-    await controls.getByRole('button', { name: 'Resume routine' }).waitFor();
-    assert.equal(await controls.locator('summary').evaluate(el => el === document.activeElement), true, 'focus stays inside Inspector after the active action disappears');
-    assert.equal(await controls.getByRole('button', { name: 'Retry lane' }).isVisible(), true);
     for (const [status, label] of [['paused', 'Paused'], ['pending', 'Pending'], ['queued', 'Queued']]) {
       await send({ type: 'routineSnapshot', chatId, run: { ...run, status: 'paused', lanes: { ...run.lanes, spacing: { ...run.lanes.spacing, status } } } });
       await modal.locator('.agents-status.is-' + status).waitFor();
       assert.match(await modal.locator('.agents-status').innerText(), new RegExp('^' + label + ' · '));
       assert.equal(await modal.locator('.fs-modal-count').innerText(), '1 running · 2 waiting · 3 done');
-      assert.equal(await modal.locator('.agents-log .agents-turn').evaluate(el => el.classList.contains('is-done')), false);
       assert.equal(await modal.locator('.agents-log').getByText('Thinking', { exact: true }).count(), 0);
+      await show(); assert.ok(await menu.getByRole('menuitem', { name: 'Resume routine' }).isVisible()); await page.keyboard.press('Escape');
     }
     await modal.locator('.fs-modal-close').click();
-
-    // A real decision signal remains inline even at level 1; only nonessential controls moved.
+    await lane.click({ button: 'right' }); assert.ok(await menu.getByRole('menuitem', { name: 'Resume routine' }).isVisible());
+    await page.keyboard.press('Escape');
+    // Use real host snapshots and the real control positions, not a staged animation.
+    await send({ type: 'detailLevel', level: 3 });
+    let reference: number[] | undefined;
+    for (const [i, state] of ['running', 'paused', 'running', 'done'].entries()) {
+      await send({type: 'routineSnapshot', chatId, run: {...run, status: state, lanes: {...run.lanes, spacing: {...run.lanes.spacing, status: state}}}});
+      await page.clock.runFor(250);
+      const positions = await routine.evaluate(el => {
+        const box = el.getBoundingClientRect();
+        return Array.from(el.querySelectorAll('.rtn-title,.rtn-lane-trigger')).flatMap(a => {
+          const r = a.getBoundingClientRect(); return [r.x - box.x, r.y - box.y];
+        });
+      });
+      if (!reference) reference = positions;
+      assert.equal(positions.length, 6);
+      assert.ok(positions.every((p,j) => Math.abs(p - reference![j]) <= 1), 'stationary title and lane targets: ' + JSON.stringify({state, positions, reference}));
+      await routine.screenshot({path: path.join(output, 'state-' + theme + '-' + i + '.png'), animations:'disabled'});
+    }
+    for (const steps of [[serial], [{id:'single', kind:'split', lanes:[laneA]}, serial]]) {
+      await send({type: 'routineSnapshot', chatId, run: {...run, routine:{steps}}});
+      await page.clock.runFor(160);
+      assert.equal(await routine.locator('.rtn-manifold').count(), 0, 'no invented fork or return');
+      assert.equal(await routine.locator('.rtn-lane-spine:visible').count(), 0);
+    }
     await send({ type: 'routineSnapshot', chatId, run: { ...run, status: 'awaiting_gate_trust', routine: { steps: [...run.routine.steps, { id: 'check', kind: 'gate', commands: ['npm run check'] }] } } });
     await page.clock.runFor(100);
-    assert.equal(await routine.getByText('Needs you', { exact: true }).isVisible(), true);
-    assert.equal(await routine.getByRole('button', { name: /approve|allow/i }).first().isVisible(), true);
-    await page.screenshot({ path: path.join(output, `L1-decision-${theme}-390.png`), animations: 'disabled' });
-
-    // A routine with no lane yet must not retain stale operation buttons.
-    const emptyRun = { ...run, runId: 'example-empty-run', title: 'Validate draft inputs', lanes: {}, routine: { steps: [] } };
-    await send({ type: 'routineSnapshot', chatId, run: emptyRun });
-    await chat.getByRole('button', { name: 'Inspect Validate draft inputs' }).click();
-    await modal.locator('.rtn-inspector-actions > summary').click();
-    await modal.getByRole('button', { name: 'Pause routine' }).focus();
-    await send({ type: 'routineSnapshot', chatId, run: { ...emptyRun, status: 'done' } });
-    assert.equal(await modal.getByRole('button', { name: 'Pause routine' }).count(), 0);
-    assert.equal(await modal.locator('.fs-modal-close').evaluate(el => el === document.activeElement), true);
-    await modal.locator('.fs-modal-close').click();
-
+    assert.ok(await routine.getByText('Needs you', { exact: true }).isVisible());
+    assert.ok(await routine.getByRole('button', { name: /approve|allow/i }).first().isVisible());
+    await routine.screenshot({path: path.join(output, 'gate-' + theme + '.png'), animations:'disabled'});
     // The real People card uses the same tiers; a blocker is never hidden with optional detail.
     const dot = { id: 'example-dot', name: 'Example Dot', kind: 'agent', vendor: 'openai-dots', unread: 0, agent: { connected: true } };
     const peopleTask = {
@@ -178,17 +187,22 @@ try {
       await send({ type: 'detailLevel', level });
       await page.waitForFunction(t => document.body.dataset.detailLevel === String(t), level);
       assert.equal(await task.locator('.pp-task-blocker').isVisible(), true);
-      assert.equal(await task.getByRole('button', { name: 'Inspect diff' }).isVisible(), true);
-      assert.equal(await task.locator('.pp-task-update').isVisible(), level > 1);
-      assert.equal(await task.locator('.pp-task-input').isVisible(), level > 2);
-      assert.equal(await task.locator('.pp-task-atts').isVisible(), level > 2);
-      assert.equal(await task.locator('.pp-task-checks').isVisible(), level > 3);
-      assert.equal(await task.locator('.pp-job-chips').isVisible(), level > 3);
-      assert.equal(await task.locator('.pp-overlap-summary').isVisible(), level < 5);
-      assert.equal(await task.locator('.pp-overlap-detail').isVisible(), level === 5);
+      assert.equal(await task.getByRole('button', { name: 'Inspect diff' }).count(), 0);
+      for (const sel of ['.pp-task-update','.pp-task-input','.pp-task-atts','.pp-task-checks','.pp-job-chips','.pp-overlap-detail']) assert.ok(await task.locator(sel).isVisible(), sel);
+      assert.equal(await task.locator('.pp-overlap-summary').isVisible(), false);
       assert.ok(await task.evaluate(el => el.scrollWidth <= el.clientWidth + 2), 'no Dot task overflow, L' + level);
-      await task.getByRole('button', { name: 'Inspect diff' }).scrollIntoViewIfNeeded();
-      await page.screenshot({ path: path.join(output, `L${level}-People-${theme}-390.png`), animations: 'disabled' });
+      const title = task.locator('[data-review-title]');
+      await title.scrollIntoViewIfNeeded();
+      if (level === 1) {
+        const card = task.locator('.pp-job-card');
+        await card.screenshot({ path: path.join(output, 'handoff-' + theme + '-390.png'), animations:'disabled' });
+        await title.focus(); await page.keyboard.press('Shift+F10');
+        assert.ok(await menu.getByRole('menuitem',{name:'Open changes'}).isVisible());
+        assert.ok(await menu.getByRole('menuitem',{name:'Apply changes'}).isVisible());
+        await page.keyboard.press('Escape');
+        await title.click();
+        assert.ok(await page.evaluate(() => (window as any).sent.some(msg => msg.type === 'gitTreeAction' && msg.action === 'diffWorktree' && msg.contactId === 'example-dot')));
+      }
     }
     assert.deepEqual(problems, []);
     await page.close();

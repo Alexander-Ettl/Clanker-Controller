@@ -191,7 +191,7 @@
       SPLIT_SVG: ROUTINE_SPLIT_SVG,
       setChatId(id) { chatId = id; instance?.setChatId(id); },
       getRun(id) { return instance?.getRun?.(id) || null; },
-      inspector(runId, laneId) { return instance?.inspector?.(runId, laneId) || null; },
+      bindActions(anchor: HTMLElement, runId: string, laneId: string | null) { instance?.bindActions?.(anchor, runId, laneId); },
       getRunsForChat(id) { return instance?.getRunsForChat?.(id) || []; },
       onSnapshot(run, opts) {
         const ready = create();
@@ -5710,6 +5710,28 @@
     (enabled.find(item => item.classList.contains('is-selected')) || enabled[0])?.focus({ preventScroll: true });
   }
   window.showClankerContextMenu = showContextMenu;
+  // Return focus to the actual row, not a disappearing menu button. Re-read state on
+  // activation: a new snapshot may have finished, paused or superseded the task.
+  function bindAgentContext(anchor: HTMLElement, label: string, entriesFor: () => { action: string; text: string; run: () => void; danger?: boolean }[]) {
+    anchor.setAttribute('aria-haspopup', 'menu');
+    const open = (event: MouseEvent | KeyboardEvent) => {
+      if (event instanceof KeyboardEvent && !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) return;
+      const entries = entriesFor();
+      if (!entries.length) return;
+      event.stopPropagation(); event.preventDefault();
+      anchor.focus({ preventScroll: true });
+      const rect = anchor.getBoundingClientRect();
+      const viaMouse = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0);
+      showContextMenu(viaMouse ? event.clientX : rect.left, viaMouse ? event.clientY : rect.bottom,
+        label, entries.map(({ action, text, danger }) => ({ action, text, danger,
+          run: () => { if (anchor.isConnected) entriesFor().find(entry => entry.action === action)?.run(); },
+        })));
+    };
+    anchor.oncontextmenu = open;
+    anchor.onkeydown = open;
+  }
+  window.bindAgentContext = bindAgentContext;
+
 
   function showConfirmDialog(options = {}) {
     if (window.ClankerUi?.dialog?.showConfirmDialog) {
@@ -16011,7 +16033,7 @@
       return;
     }
     if (refs.forkWrap && refs.forkWrap.hidden) refs.forkWrap.hidden = false;
-    const colCount = width < 360 ? 1 : width < 540 ? Math.min(count, 2) : width >= 680 && count >= 4 ? 4 : Math.min(count, 3);
+    const colCount = width < 245 ? 1 : width < 540 ? Math.min(count, 2) : width >= 680 && count >= 4 ? 4 : Math.min(count, 3);
     if (refs.grid.style.getPropertyValue('--ia-cols') !== String(colCount)) {
       refs.grid.style.setProperty('--ia-cols', String(colCount));
     }
@@ -16345,7 +16367,7 @@
     if (group.mode !== 'group') {
       group.mode = 'group';
       group.colsById.clear();
-      group.el.innerHTML = `<div class="ia-group"><div class="ia-head"><span class="ia-node-diamond" aria-hidden="true"></span><div class="ia-head-main"><span class="ia-head-lead"><span class="ia-head-icon" aria-hidden="true"></span><span class="ia-head-title"></span><span class="ia-head-simple"></span></span><span class="ia-kind-badge">Report back</span><span class="ia-head-count"></span><span class="ia-head-status"></span></div><button type="button" class="ia-head-open">Inspect</button></div><div class="ia-swarm-bar" hidden aria-hidden="true"><span class="ia-swarm-seg is-ok"></span><span class="ia-swarm-seg is-err"></span><span class="ia-swarm-seg is-run"></span></div><div class="ia-manifold is-fork"><svg aria-hidden="true"></svg></div><div class="ia-swarm-body"><div class="ia-grid"></div><div class="ia-swarm-fold" hidden><button type="button" class="ia-swarm-toggle" aria-expanded="false"><span class="ia-swarm-chevron" aria-hidden="true"></span><span class="ia-swarm-toggle-label"></span><span class="ia-swarm-toggle-meta"></span></button><div class="ia-grid is-done-grid" hidden></div></div></div><div class="ia-manifold is-converge" hidden><svg aria-hidden="true"></svg></div></div>`;
+      group.el.innerHTML = `<div class="ia-group"><div class="ia-head"><span class="ia-node-diamond" aria-hidden="true"></span><div class="ia-head-main"><span class="ia-head-lead"><span class="ia-head-icon" aria-hidden="true"></span><button type="button" class="ia-head-open ia-head-title"></button><span class="ia-head-simple"></span></span><span class="ia-head-count"></span><span class="ia-head-status"></span></div></div><div class="ia-swarm-bar" hidden aria-hidden="true"><span class="ia-swarm-seg is-ok"></span><span class="ia-swarm-seg is-err"></span><span class="ia-swarm-seg is-run"></span></div><div class="ia-manifold is-fork"><svg aria-hidden="true"></svg></div><div class="ia-swarm-body"><div class="ia-grid"></div><div class="ia-swarm-fold" hidden><button type="button" class="ia-swarm-toggle" aria-expanded="false"><span class="ia-swarm-chevron" aria-hidden="true"></span><span class="ia-swarm-toggle-label"></span><span class="ia-swarm-toggle-meta"></span></button><div class="ia-grid is-done-grid" hidden></div></div></div><div class="ia-manifold is-converge" hidden><svg aria-hidden="true"></svg></div></div>`;
       const openBtn = group.el.querySelector('.ia-head-open');
       openBtn.addEventListener('click', () => {
         const target = group.agents.find((a) => a.status === 'failed') || group.agents.find(agentWorking) || group.agents[0];
@@ -17006,26 +17028,11 @@
   }
 
   function refreshRoutineInspector(runId, laneId, pane = agentPane) {
-    const current = pane.querySelector<HTMLDetailsElement>('.rtn-inspector-actions');
-    const next: HTMLDetailsElement | null = routineUI.inspector(runId, laneId);
-    if (!next) {
-      if (current?.contains(document.activeElement)) agentsModal.el.querySelector<HTMLElement>('.fs-modal-close')?.focus();
-      current?.remove();
-      return;
-    }
-    if (!current) { pane.appendChild(next); return; }
-    if (current.dataset.signature === next.dataset.signature) return;
-    next.open = current.open;
-    const active = document.activeElement as HTMLElement | null;
-    const restore = current.contains(active);
-    const action = active?.dataset.inspectAction;
-    current.replaceWith(next);
-    if (restore) {
-      const replacement = action
-        ? [...next.querySelectorAll<HTMLElement>('[data-inspect-action]')].find((item) => item.dataset.inspectAction === action)
-        : null;
-      (replacement || next.querySelector('summary'))?.focus({ preventScroll: true });
-    }
+    const anchor = pane.querySelector<HTMLElement>('.agents-title') || pane.parentElement?.querySelector<HTMLElement>('.agents-title');
+    if (!anchor) return;
+    anchor.tabIndex = 0;
+    routineUI.bindActions(anchor, runId, laneId);
+
   }
 
   function showAgent(id, { preserveScroll = false } = {}) {
@@ -17076,8 +17083,8 @@
         wtBar.appendChild(fc);
       }
       detailHead.appendChild(wtBar);
-      const actions = routineUI.inspector(agent.routineRunId, agent.laneId);
-      if (actions) detailHead.appendChild(actions);
+      title.tabIndex = 0;
+      routineUI.bindActions(title, agent.routineRunId, agent.laneId);
     }
     agentLog?.disposeBubbles?.();
     const log = document.createElement('div');
@@ -21071,35 +21078,25 @@
   };
   function appendDotsResult(targetBubble, message) {
     targetBubble.querySelector('.dots-worktree-bar')?.remove();
-    const bar = document.createElement('div');
-    bar.className = 'post-turn-share-bar dots-worktree-bar agent-overview';
-    const head = document.createElement('div');
-    head.className = 'post-turn-share-head';
-    head.innerHTML = `${MENTION_KIND_ICONS.branch}<span>Dot · ${message.applied ? 'Applied locally' : 'Ready to review'}<span class="dots-worktree-branch">${message.branch ? ` · ${escapeHtml(message.branch)}` : ''}</span></span><span class="post-turn-share-badge dots-worktree-branch">${message.applied ? 'Uncommitted' : 'Review worktree'}</span>`;
-    const controls = document.createElement('div');
-    controls.className = 'post-turn-share-controls';
-    const mkBtn = (label, cls, onClick) => {
-      const b = document.createElement('button');
-      b.type = 'button'; b.className = `post-turn-share-btn${cls ? ` ${cls}` : ''}`; b.textContent = label;
-      b.addEventListener('click', onClick);
-      return b;
-    };
-    const wtPath = String(message.worktree);
+    const bar = document.createElement('button');
+    bar.type = 'button';
+    bar.className = 'dots-worktree-bar';
     const branch = String(message.branch || '');
-    controls.append(mkBtn('Inspect diff', 'is-primary', () => vscode.postMessage({ type: 'gitTreeAction', action: 'diffWorktree', worktreePath: wtPath, diffBase: message.diffBase })));
-    const extras = document.createElement('details');
-    extras.className = 'dots-worktree-extras';
-    const summary = document.createElement('summary');
-    summary.textContent = 'More actions';
-    extras.append(summary);
-    const details = document.createElement('div');
-    details.className = 'post-turn-share-controls';
-    details.append(
-      ...(!message.applied && branch ? [mkBtn(message.diffBase ? 'Apply' : 'Merge', '', () => vscode.postMessage({ type: 'gitTreeAction', action: message.diffBase ? 'applyDot' : 'merge', branch, contactId: message.contactId, taskId: message.taskId }))] : []),
-      mkBtn('Open chat', '', () => vscode.postMessage({ type: 'gitTreeAction', action: 'openWorktreeChat', worktreePath: wtPath, branch })),
-    );
-    extras.append(details);
-    bar.append(head, controls, extras);
+    const wtPath = String(message.worktree);
+    const openDiff = () => vscode.postMessage({ type: 'gitTreeAction', action: 'diffWorktree', worktreePath: wtPath, diffBase: message.diffBase });
+    bar.setAttribute('aria-label', 'Open Dot changes' + (branch ? ': ' + branch : ''));
+    bar.title = 'Open changes. Right-click or Shift+F10 for actions.';
+    bar.innerHTML = '<span class="dots-worktree-mark" aria-hidden="true">' + MENTION_KIND_ICONS.branch + '</span>'
+      + '<span class="dots-worktree-name">Dot changes</span><span class="dots-worktree-state"></span><span class="dots-worktree-branch"></span>';
+    bar.querySelector('.dots-worktree-state').textContent = message.applied ? 'Applied locally' : 'Ready to review';
+    bar.querySelector('.dots-worktree-branch').textContent = branch;
+    bar.addEventListener('click', openDiff);
+    bindAgentContext(bar, 'Dot change actions', () => [
+      { action: 'diffWorktree', text: 'Open changes', run: openDiff },
+      { action: 'openWorktreeChat', text: 'Open worktree chat', run: () => vscode.postMessage({ type: 'gitTreeAction', action: 'openWorktreeChat', worktreePath: wtPath, branch }) },
+      ...(!message.applied && branch ? [{ action: message.diffBase ? 'applyDot' : 'merge', text: message.diffBase ? 'Apply changes' : 'Merge worktree',
+        run: () => vscode.postMessage({ type: 'gitTreeAction', action: message.diffBase ? 'applyDot' : 'merge', branch, contactId: message.contactId, taskId: message.taskId }) }] : []),
+    ]);
     targetBubble.appendChild(bar);
   }
 
