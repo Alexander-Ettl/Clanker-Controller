@@ -233,11 +233,19 @@
       }
     });
     document.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
-        if (!orchPopover.hidden) { event.preventDefault(); closeOrchPopover(true); }
-        if (!hoverCard.hidden) hideHoverCard(true);
+      if (event.key !== 'Escape') return;
+      if (!orchPopover.hidden) {
+        const ownerModal = orchPopover.closest('.fs-modal');
+        if (ownerModal?.hasAttribute('hidden')) {
+          closeOrchPopover(false);
+        } else {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          closeOrchPopover(true);
+        }
       }
-    });
+      if (!hoverCard.hidden) hideHoverCard(true);
+    }, true);
 
     function positionOrchPopover(anchor) {
       if (!anchor?.isConnected) return;
@@ -254,6 +262,7 @@
 
     function openSteerPopover(anchor, run, lane) {
       hideHoverCard(true);
+      (anchor.closest('#agentsModal') || document.body).appendChild(orchPopover);
       orchReturnFocus = anchor;
       orchPopover.replaceChildren();
       orchPopover.setAttribute('aria-label', `Steer ${lane.title || lane.id}`);
@@ -310,6 +319,7 @@
 
     function openHandoffPopover(anchor, run, lane, siblingLanes) {
       hideHoverCard(true);
+      (anchor.closest('#agentsModal') || document.body).appendChild(orchPopover);
       if (!siblingLanes.length) return;
       orchReturnFocus = anchor;
       orchPopover.replaceChildren();
@@ -396,6 +406,7 @@
     }
 
     function showLaneHoverCard(anchor, run, step, laneDef, lane) {
+      if (Number(document.body.dataset.detailLevel || 3) < 4) return;
       clearTimeout(hoverHideTimer);
       clearTimeout(hoverShowTimer);
       hoverShowTimer = setTimeout(() => {
@@ -469,55 +480,6 @@
           hoverCard.appendChild(err);
         }
 
-        const acts = document.createElement('div');
-        acts.className = 'rtn-hover-actions';
-        const chatBtn = document.createElement('button');
-        chatBtn.type = 'button';
-        chatBtn.className = 'rtn-mini is-accent';
-        chatBtn.textContent = 'Open chat';
-        chatBtn.addEventListener('click', () => {
-          hideHoverCard(true);
-          postAction('focusLane', { runId: run.runId, laneId: lane.id });
-        });
-        acts.appendChild(chatBtn);
-
-        if (lane.worktree?.path) {
-          const diffBtn = document.createElement('button');
-          diffBtn.type = 'button';
-          diffBtn.className = 'rtn-mini';
-          diffBtn.textContent = 'Diff';
-          diffBtn.addEventListener('click', () => {
-            hideHoverCard(true);
-            postAction('diffLane', { runId: run.runId, laneId: lane.id });
-          });
-          acts.appendChild(diffBtn);
-        }
-
-        if (typeof onOpenAgents === 'function') {
-          const agBtn = document.createElement('button');
-          agBtn.type = 'button';
-          agBtn.className = 'rtn-mini';
-          agBtn.textContent = 'Agents';
-          agBtn.addEventListener('click', () => {
-            hideHoverCard(true);
-            onOpenAgents(run.runId, lane.id);
-          });
-          acts.appendChild(agBtn);
-        }
-
-        if (lane.status === 'failed' || lane.status === 'paused') {
-          const retryBtn = document.createElement('button');
-          retryBtn.type = 'button';
-          retryBtn.className = 'rtn-mini is-accent';
-          retryBtn.textContent = 'Retry';
-          retryBtn.addEventListener('click', () => {
-            hideHoverCard(true);
-            postAction('retry', { runId: run.runId, stepId: step.id, laneId: lane.id });
-          });
-          acts.appendChild(retryBtn);
-        }
-
-        hoverCard.appendChild(acts);
         hoverCard.hidden = false;
         positionHoverCard(anchor);
       }, 150);
@@ -722,7 +684,8 @@
       trigger.setAttribute('aria-label', `${lane.title || lane.id} · ${shortModel(modelId)} · ${STATUS_LABELS[lane.status] || lane.status}`);
       trigger.addEventListener('click', () => {
         hideHoverCard(true);
-        postAction('focusLane', { runId: run.runId, laneId: lane.id });
+        if (Number(document.body.dataset.detailLevel || 3) < 3 && typeof onOpenAgents === 'function') onOpenAgents(run.runId, lane.id);
+        else postAction('focusLane', { runId: run.runId, laneId: lane.id });
       });
 
       const titleRow = document.createElement('div');
@@ -733,7 +696,10 @@
       const titleEl = document.createElement('span');
       titleEl.className = 'rtn-lane-title';
       titleEl.textContent = lane.title || lane.id;
-      titleRow.append(wtIcon, titleEl);
+      const plain = document.createElement('span');
+      plain.className = 'rtn-lane-plain';
+      plain.textContent = STATUS_LABELS[lane.status] || lane.status;
+      titleRow.append(wtIcon, titleEl, plain);
 
       const modelEl = document.createElement('div');
       modelEl.className = 'rtn-lane-model';
@@ -843,30 +809,6 @@
         col.appendChild(badge);
       }
 
-      // 1-click Steer & Pass context controls right on the lane card (ORCH-01 Slice 1)
-      const siblingLanes = (step.lanes || []).filter((d) => d.id !== lane.id).map((d) => run.lanes?.[d.id] || d);
-      if (!TERMINAL_STATUSES.has(run.status)) {
-        const orchBar = document.createElement('div');
-        orchBar.className = 'rtn-lane-orch-bar';
-        const steerBtn = document.createElement('button');
-        steerBtn.type = 'button';
-        steerBtn.className = 'rtn-orch-btn rtn-orch-trigger';
-        steerBtn.innerHTML = `${STEER_SVG}<span>Steer</span>`;
-        steerBtn.title = `Steer ${lane.title || lane.id} mid-flight`;
-        steerBtn.addEventListener('click', (e) => { e.stopPropagation(); openSteerPopover(steerBtn, run, lane); });
-        orchBar.appendChild(steerBtn);
-        if (siblingLanes.length) {
-          const passBtn = document.createElement('button');
-          passBtn.type = 'button';
-          passBtn.className = 'rtn-orch-btn rtn-orch-trigger';
-          passBtn.innerHTML = `${HANDOFF_SVG}<span>Pass</span>`;
-          passBtn.title = `Pass context from ${lane.title || lane.id} to a sibling lane`;
-          passBtn.addEventListener('click', (e) => { e.stopPropagation(); openHandoffPopover(passBtn, run, lane, siblingLanes); });
-          orchBar.appendChild(passBtn);
-        }
-        col.appendChild(orchBar);
-      }
-
       // Detail-level 4 & 5 inline metadata
       if (lane.worktree?.branch || laneDef.allow?.length) {
         const detail = document.createElement('div');
@@ -892,35 +834,6 @@
         err.textContent = lane.violations?.length ? lane.violations.join('; ') : lane.error;
         col.appendChild(err);
       }
-
-      // Detail-level 4 & 5 inline quick actions (always reachable on hover popover at levels 1-3 too)
-      const acts = document.createElement('div');
-      acts.className = 'rtn-lane-actions';
-      if (lane.chatId || lane.worktree?.path) {
-        const chatBtn = document.createElement('button');
-        chatBtn.type = 'button';
-        chatBtn.className = 'rtn-mini';
-        chatBtn.textContent = 'Chat';
-        chatBtn.addEventListener('click', () => postAction('focusLane', { runId: run.runId, laneId: lane.id }));
-        acts.appendChild(chatBtn);
-      }
-      if (lane.worktree?.path && (lane.changedFiles?.length || lane.status === 'done' || lane.status === 'failed')) {
-        const diffBtn = document.createElement('button');
-        diffBtn.type = 'button';
-        diffBtn.className = 'rtn-mini';
-        diffBtn.textContent = 'Diff';
-        diffBtn.addEventListener('click', () => postAction('diffLane', { runId: run.runId, laneId: lane.id }));
-        acts.appendChild(diffBtn);
-      }
-      if (lane.status === 'failed' || lane.status === 'paused') {
-        const retryBtn = document.createElement('button');
-        retryBtn.type = 'button';
-        retryBtn.className = 'rtn-mini is-accent';
-        retryBtn.textContent = 'Retry';
-        retryBtn.addEventListener('click', () => postAction('retry', { runId: run.runId, stepId: step.id, laneId: lane.id }));
-        acts.appendChild(retryBtn);
-      }
-      if (acts.childElementCount) col.appendChild(acts);
 
       col.addEventListener('mouseenter', () => showLaneHoverCard(col, run, step, laneDef, lane));
       col.addEventListener('mouseleave', () => hideHoverCard(false));
@@ -1170,6 +1083,69 @@
       }
     }
 
+    function routinePlainStatus(run) {
+      if (run.status === 'awaiting_gate_trust' || run.status === 'waiting_conflict') return 'Needs you';
+      if (run.status === 'waiting_quota' || run.status === 'paused') return 'Waiting';
+      if (run.status === 'running') return 'Working';
+      return STATUS_LABELS[run.status] || run.status;
+    }
+
+    function inspector(runId, laneId) {
+      const current = runs.get(runId);
+      if (!current) return null;
+      const lane = laneId ? current.lanes?.[laneId] : null;
+      const step = (current.routine?.steps || []).find((item) =>
+        item.id === laneId || (item.kind === 'split' && item.lanes?.some((part) => part.id === laneId)));
+      const siblings = (step?.lanes || []).filter((item) => item.id !== laneId).map((item) => current.lanes?.[item.id] || item);
+      const sup = current.supervisor || {};
+      const details = document.createElement('details');
+      details.className = 'rtn-inspector-actions';
+      details.open = document.body.dataset.detailLevel === '5';
+      details.dataset.signature = JSON.stringify([runId, laneId, current.status, current.stagingBranch, sup.enabled,
+        sup.status, lane?.status, lane?.title, lane?.worktree?.path, lane?.chatId, siblings.map((item) => [item.id, item.title])]);
+      const summary = document.createElement('summary');
+      summary.textContent = 'Advanced actions';
+      const actions = document.createElement('div');
+      actions.className = 'rtn-inspector-buttons';
+      const add = (action, label, runAction, cls = '') => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = `rtn-mini ${cls}`;
+        button.dataset.inspectAction = action;
+        button.textContent = label;
+        button.addEventListener('click', () => runAction(button));
+        actions.appendChild(button);
+        return button;
+      };
+      const runAction = (action) => () => postAction(action, { runId });
+      const laneAction = (action, extra = {}) => () => postAction(action, { runId, laneId, ...extra });
+
+      if (lane) {
+        add('focusLane', 'Open chat', laneAction('focusLane'), 'is-accent');
+        if (lane.worktree?.path) add('diffLane', 'Inspect diff', laneAction('diffLane'));
+        if (step && (lane.status === 'failed' || lane.status === 'paused')) {
+          add('retry', 'Retry lane', laneAction('retry', { stepId: step.id }));
+        }
+        if (!TERMINAL_STATUSES.has(current.status)) {
+          add('steer', 'Steer lane', (button) => openSteerPopover(button, current, lane), 'rtn-orch-trigger');
+          if (siblings.length) add('pass', 'Pass context', (button) => openHandoffPopover(button, current, lane, siblings), 'rtn-orch-trigger');
+        }
+      }
+      if (current.stagingBranch) add('openStaging', 'Open staging', runAction('openStaging'));
+      if (Object.keys(current.lanes || {}).length > 1 && !TERMINAL_STATUSES.has(current.status)) {
+        const label = sup.enabled ? (sup.status === 'inspecting' ? 'Supervisor inspecting…' : sup.status === 'resolving_conflict' ? 'Supervisor resolving…' : 'Supervisor on') : 'Supervise';
+        const supervisor = add('toggleSupervisor', label, runAction('toggleSupervisor'));
+        supervisor.setAttribute('aria-pressed', String(Boolean(sup.enabled)));
+        if (sup.enabled && sup.status !== 'inspecting') add('supervisorTick', 'Check now', runAction('supervisorTick'));
+      }
+      if (current.status === 'running') add('pause', 'Pause routine', runAction('pause'));
+      if (current.status === 'paused' || current.status === 'waiting_quota') add('resume', 'Resume routine', runAction('resume'), 'is-accent');
+      if (!TERMINAL_STATUSES.has(current.status) && current.status !== 'awaiting_gate_trust') add('cancel', 'Cancel routine', runAction('cancel'), 'is-danger');
+      if (!actions.childElementCount) return null;
+      details.append(summary, actions);
+      return details;
+    }
+
     function renderCardContents(card, run) {
       if (hoverTargetEl && card.contains(hoverTargetEl)) hideHoverCard(true);
       card.replaceChildren();
@@ -1198,79 +1174,33 @@
       const statusText = document.createElement('span');
       statusText.className = `rtn-status is-${runTone}`;
       statusText.textContent = `${STATUS_LABELS[run.status] || run.status} · ${doneCount}/${steps.length}`;
-      titleGroup.append(title, statusText);
+      const plain = document.createElement('span');
+      plain.className = `rtn-plain-status is-${runTone}`;
+      const needsYou = run.status === 'awaiting_gate_trust' || run.status === 'waiting_conflict';
+      plain.textContent = needsYou ? 'Needs you' : [routinePlainStatus(run), totalLanes ? `${totalLanes} ${totalLanes === 1 ? 'agent' : 'agents'}` : ''].filter(Boolean).join(' · ');
+      if (needsYou) plain.classList.add('is-intervention');
+      titleGroup.append(title, statusText, plain);
 
       if (run.stagingBranch) {
-        const stgBtn = document.createElement('button');
-        stgBtn.type = 'button';
+        const stgBtn = document.createElement('span');
         stgBtn.className = 'rtn-branch-chip';
-        stgBtn.innerHTML = `${WORKTREE_SVG}<span>${run.stagingBranch.replace(/^clanker\//, '')}</span>`;
+        stgBtn.innerHTML = `${WORKTREE_SVG}<span></span>`;
+        stgBtn.querySelector('span').textContent = run.stagingBranch.replace(/^clanker\//, '');
         stgBtn.title = `Staging worktree: ${run.stagingBranch}${run.stagingWorktree?.path ? `\n${run.stagingWorktree.path}` : ''}`;
-        stgBtn.addEventListener('click', () => postAction('openStaging', { runId: run.runId }));
         titleGroup.appendChild(stgBtn);
       }
 
       const controls = document.createElement('div');
       controls.className = 'rtn-controls';
-      if (totalLanes > 1 && !TERMINAL_STATUSES.has(run.status)) {
-        const sup = run.supervisor || {};
-        const supBtn = document.createElement('button');
-        supBtn.type = 'button';
-        supBtn.className = `rtn-ghost-btn rtn-sup-btn${sup.enabled ? ' is-watching' : ''}`;
-        const supLabel = sup.enabled
-          ? (sup.status === 'inspecting' ? 'Inspecting…' : sup.status === 'resolving_conflict' ? 'Resolving…' : `Supervisor${sup.tickCount ? ` #${sup.tickCount}` : ''}`)
-          : 'Supervise';
-        supBtn.innerHTML = `${SUPERVISOR_SVG}<span>${supLabel}</span>`;
-        supBtn.title = sup.enabled
-          ? `AI Supervisor active (${shortModel(sup.model || 'gemini:gemini-4-neon-high')}, every ${sup.intervalSec || 45}s). Click to pause.`
-          : 'Start AI Supervisor to watch lanes, catch mismatches, and auto-resolve conflicts';
-        supBtn.setAttribute('aria-pressed', String(Boolean(sup.enabled)));
-        supBtn.addEventListener('click', () => postAction('toggleSupervisor', { runId: run.runId }));
-        controls.appendChild(supBtn);
-        if (sup.enabled && sup.status !== 'inspecting') {
-          const tickBtn = document.createElement('button');
-          tickBtn.type = 'button';
-          tickBtn.className = 'rtn-ghost-btn';
-          tickBtn.textContent = 'Check';
-          tickBtn.title = 'Run a supervisor inspection tick now';
-          tickBtn.addEventListener('click', () => postAction('supervisorTick', { runId: run.runId }));
-          controls.appendChild(tickBtn);
-        }
+      if (typeof onOpenAgents === 'function') {
+        const inspect = document.createElement('button');
+        inspect.type = 'button';
+        inspect.className = 'rtn-ghost-btn rtn-inspect';
+        inspect.textContent = 'Inspect';
+        inspect.setAttribute('aria-label', `Inspect ${run.title || 'routine'}`);
+        inspect.addEventListener('click', () => onOpenAgents(run.runId, null));
+        controls.appendChild(inspect);
       }
-      if (totalLanes > 0 && typeof onOpenAgents === 'function') {
-        const agBtn = document.createElement('button');
-        agBtn.type = 'button';
-        agBtn.className = 'rtn-ghost-btn';
-        agBtn.innerHTML = `${AGENTS_SVG}<span>${totalLanes}</span>`;
-        agBtn.title = `Open ${totalLanes} worktree agent${totalLanes === 1 ? '' : 's'} in Agents panel`;
-        agBtn.setAttribute('aria-label', `Inspect ${totalLanes} worktree agents`);
-        agBtn.addEventListener('click', () => onOpenAgents(run.runId, null));
-        controls.appendChild(agBtn);
-      }
-      if (run.status === 'running') {
-        const pauseBtn = document.createElement('button');
-        pauseBtn.type = 'button';
-        pauseBtn.className = 'rtn-ghost-btn';
-        pauseBtn.textContent = 'Pause';
-        pauseBtn.addEventListener('click', () => postAction('pause', { runId: run.runId }));
-        controls.appendChild(pauseBtn);
-      } else if (run.status === 'paused' || run.status === 'waiting_quota') {
-        const resumeBtn = document.createElement('button');
-        resumeBtn.type = 'button';
-        resumeBtn.className = 'rtn-ghost-btn is-accent';
-        resumeBtn.textContent = 'Resume';
-        resumeBtn.addEventListener('click', () => postAction('resume', { runId: run.runId }));
-        controls.appendChild(resumeBtn);
-      }
-      if (!TERMINAL_STATUSES.has(run.status) && run.status !== 'awaiting_gate_trust') {
-        const cancelBtn = document.createElement('button');
-        cancelBtn.type = 'button';
-        cancelBtn.className = 'rtn-ghost-btn is-danger';
-        cancelBtn.textContent = 'Cancel';
-        cancelBtn.addEventListener('click', () => postAction('cancel', { runId: run.runId }));
-        controls.appendChild(cancelBtn);
-      }
-
       head.append(headNode, titleGroup, controls);
       card.appendChild(head);
 
@@ -1431,7 +1361,11 @@
           tTitle.textContent = step.title || step.id;
           const tMeta = document.createElement('span');
           tMeta.className = 'rtn-step-meta';
-          tMeta.textContent = `${shortModel(lane.model || step.model)} · ${STATUS_LABELS[lane.status] || lane.status}`;
+          const tModel = document.createElement('span');
+          tModel.className = 'rtn-step-model';
+          const model = shortModel(lane.model || step.model);
+          tModel.textContent = model ? model + ' · ' : '';
+          tMeta.append(tModel, document.createTextNode(STATUS_LABELS[lane.status] || lane.status));
           tHead.append(tTitle, tMeta);
           turnRow.append(tNode, tHead);
           flow.appendChild(turnRow);
@@ -1832,6 +1766,7 @@
       getRun(runId) {
         return runs.get(runId) || null;
       },
+      inspector,
       getRunsForChat(chatId = currentChatId) {
         return [...runs.values()].filter((r) => r.parentChatId === chatId);
       },

@@ -497,15 +497,15 @@
         const result = item.taskResult || {};
         const finished = ['done', 'failed', 'cancelled', 'blocked'].includes(item.taskStatus);
         const seenText = new Set<string>();
-        const row = (value: unknown, label = '') => {
+        const row = (value: unknown, kind: 'update' | 'checks' | 'blocker', label = '') => {
           const valueText = typeof value === 'string' ? value.trim() : '';
           if (!valueText || seenText.has(valueText)) return '';
           seenText.add(valueText);
-          return `<div class="pp-job-prompt">${esc(label + valueText)}</div>`;
+          return `<div class="pp-job-prompt pp-task-${kind}">${esc(label + valueText)}</div>`;
         };
-        const outcome = finished ? row(result.summary) + row(item.taskText) : row(item.taskText) + row(result.summary);
-        const checks = row(result.tests, 'Checks: ');
-        const blockers = row(result.blockers, 'Blockers: ');
+        const blockers = row(result.blockers, 'blocker', 'Blockers: ');
+        const outcome = finished ? row(result.summary, 'update') + row(item.taskText, 'update') : row(item.taskText, 'update') + row(result.summary, 'update');
+        const checks = row(result.tests, 'checks', 'Checks: ');
         const shortId = String(item.taskId || item.id).slice(0, 8);
         const chips: string[] = [];
         if (item.intent === 'review') chips.push('Text-only review');
@@ -535,7 +535,7 @@
           : '';
         const overlaps: Rec[] = Array.isArray(item.landed?.overlaps) ? item.landed.overlaps : [];
         const overlapHtml = overlaps.length
-          ? `<div class="pp-task-overlap">${overlaps.map((o) => `Overlaps <code>${esc(o.branch || String(o.taskId || '').slice(0, 8))}</code> on ${esc((o.paths || []).slice(0, 3).join(', '))}`).join(' · ')}</div>`
+          ? `<div class="pp-task-overlap"><span class="pp-overlap-summary">Changes overlap another task.</span><span class="pp-overlap-detail">${overlaps.map((o) => `Overlaps <code>${esc(o.branch || String(o.taskId || '').slice(0, 8))}</code> on ${esc((o.paths || []).slice(0, 3).join(', '))}`).join(' · ')}</span></div>`
           : '';
         const error = item.landError || item.landed?.applyError;
         const errHtml = error ? `<div class="pp-job-err">${esc(error)}</div>` : '';
@@ -549,11 +549,11 @@
         return `<div class="pp-msg is-me is-job is-task" data-msg-id="${esc(item.id)}" data-task-status="${esc(tStatus)}">
           <div class="pp-job-card">
             <div class="pp-job-head">
-              <span class="pp-job-eyebrow">${ICON.bolt}${ghUrl ? 'GitHub' : item.batchId ? 'Batch task' : 'Dot task'} · ${esc(shortId)}</span>
+              <span class="pp-job-eyebrow">${ICON.bolt}${ghUrl ? 'GitHub' : item.batchId ? 'Batch task' : 'Dot task'}<span class="pp-task-reference">· ${esc(shortId)}</span></span>
               <span class="pp-job-pill is-${esc(tStatus === 'ready' || tStatus === 'applied' ? 'finished' : tStatus === 'working' ? 'started' : tStatus)}">${esc(statusLabels[tStatus] || tStatus)}</span>
             </div>
             <div class="pp-job-title">${esc(item.title || 'Task for Dot')}</div>
-            <div class="pp-job-prompt">${esc(ghUrl ? gh.summary : item.prompt || '')}</div>
+            <div class="pp-job-prompt pp-task-input">${esc(ghUrl ? gh.summary : item.prompt || '')}</div>
             ${chips.length ? `<div class="pp-job-chips">${chips.map((ch) => `<span>${esc(ch)}</span>`).join('')}</div>` : ''}
             ${outcome}${checks}${blockers}
             ${ghActions}${attChips}${overlapHtml}${errHtml}

@@ -1550,3 +1550,65 @@ body.lg-lightweight .split-popover {
 body.lg-lightweight .rtn-manifold-path.is-fork-draw,
 body.lg-lightweight .rtn-manifold-pulse,
 body.lg-lightweight .rtn-sup-dot.is-live { animation: none !important; stroke-dashoffset: 0; }
+
+/* Compact Routine summaries share the other agent surfaces' one-line identity and status.
+   Failed verification, approval and conflict decisions stay within reach; powers sit in Inspector. */
+.rtn-plain-status { display: none; }
+body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-plain-status {
+  display: inline;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-plain-status.is-intervention {
+  color: var(--warning);
+  font-weight: 650;
+}
+body:is([data-detail-level='1'], [data-detail-level='2']) #transcript :is(.rtn-status, .rtn-branch-chip, .rtn-sup-note, .rtn-lane-model, .rtn-lane-orch-badge, .rtn-lane-preview) {
+  display: none;
+}
+body[data-detail-level='1'] #transcript .routine-block .rtn-head {
+  padding: 6px 8px;
+  min-height: 34px;
+  background: rgb(var(--ink) / 0.045);
+  border-radius: var(--radius-md);
+}
+body[data-detail-level='1'] #transcript .routine-block .rtn-head-main {
+  flex: 1 1 135px;
+  min-width: 0;
+}
+body[data-detail-level='1'] #transcript .routine-block:not(:has(.rtn-gate-row.is-err, .rtn-spine-step[data-kind='gate'] > .rtn-lane-err)) .rtn-flow,
+body[data-detail-level='1'] #transcript .routine-block .rtn-flow > :not(.rtn-spine-step[data-kind='gate']:has(.rtn-gate-row.is-err, .rtn-lane-err)),
+body[data-detail-level='1'] #transcript .rtn-flow :is(.rtn-gate-cmd, .rtn-gate-dur, .rtn-gate-log, .rtn-gate-top .rtn-mini) {
+  display: none;
+}
+body[data-detail-level='1'] #transcript .routine-block .rtn-flow:has(.rtn-gate-row.is-err, .rtn-spine-step[data-kind='gate'] > .rtn-lane-err) {
+  margin-block-start: 4px;
+}
+#transcript .rtn-lane-plain { display: none; }
+body[data-detail-level='2'] #transcript .rtn-lane-plain {
+  display: inline;
+  margin-left: auto;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 10px;
+}
+body[data-detail-level='3'] #transcript :is(.rtn-branch-chip, .rtn-sup-note, .rtn-lane-model) { display: none; }
+body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) #transcript .rtn-step-model { display: none; }
+.rtn-inspect:focus-visible, .rtn-inspector-actions :is(summary, button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.rtn-inspector-actions {
+  margin: 4px 2px 6px;
+  padding: 4px 8px;
+  border: 1px solid var(--eo-border);
+  border-radius: var(--radius-sm);
+}
+.rtn-inspector-actions > summary {
+  cursor: pointer;
+  max-width: 100%;
+  color: var(--text-secondary);
+  font: 600 11px/1.5 var(--font-text);
+}
+.rtn-inspector-buttons { display: flex; flex-wrap: wrap; gap: 5px; padding-block: 4px; }
+.rtn-inspector-buttons .rtn-mini { min-height: 28px; }

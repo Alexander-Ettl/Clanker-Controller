@@ -40,7 +40,7 @@ try {
   } });
   const main = page.locator('#transcript');
   await main.locator('.ia-group').waitFor();
-  await main.locator('.rtn-parallel-stage').nth(1).waitFor();
+  await main.locator('.rtn-parallel-stage').nth(1).waitFor({ state: 'attached' });
 
   for (const [level, width] of [[1, 820], [2, 380], [1, 380], [2, 820]]) {
     await page.setViewportSize({ width, height: width < 400 ? 1100 : 900 });
@@ -52,6 +52,7 @@ try {
       const text = (selector) => [...root.querySelectorAll(selector)].map((el) => el.innerText);
       const connectors = [...root.querySelectorAll('.ia-manifold, .ia-col-spine, .ia-node-diamond, .rtn-manifold, .rtn-lane-spine, .rtn-lane-node, .rtn-head-node')];
       const groups = [...root.querySelectorAll('.ia-group, .rtn-parallel-stage')];
+      const levelName = (node) => node.ownerDocument.body.dataset.detailLevel === '1' ? '.ia-head-simple' : '.ia-head-title';
       return {
         railHidden: ['::before', '::after'].every((pseudo) => getComputedStyle(turn, pseudo).display === 'none'),
         ringHidden: getComputedStyle(turn).backgroundImage === 'none',
@@ -59,23 +60,27 @@ try {
         connectorCount: connectors.length,
         connectorsHidden: connectors.every(hidden),
         solo: text('.ia-single-name'),
-        council: text('.ia-head-title'),
+        council: text(levelName(root)),
+        groupBodiesVisible: groups.slice(1).every((group) => group.getBoundingClientRect().height > 0) && root.querySelector('.ia-swarm-body').getBoundingClientRect().height > 0,
         reviewers: text('.ia-head-count'),
         reviewSeats: root.querySelectorAll('.ia-col-btn').length,
         stageLabels: text('.rtn-stage-label'),
         laneNames: text('.rtn-lane-title'),
         laneGroups: groups.map((group) => group.querySelectorAll('.rtn-lane-trigger, .ia-col-btn').length),
         groupOverflow: groups.some((group) => group.scrollWidth > group.clientWidth + 1),
-        headersSeparated:
-          root.querySelector('.rtn-head-main').getBoundingClientRect().bottom
-            <= root.querySelector('.rtn-controls').getBoundingClientRect().top + 1,
+        headersSeparated: (() => {
+          const label = root.querySelector('.rtn-head-main').getBoundingClientRect();
+          const control = root.querySelector('.rtn-controls').getBoundingClientRect();
+          return label.bottom <= control.top + 1 || label.right <= control.left + 1;
+        })(),
         overflow: root.scrollWidth > root.clientWidth + 1,
       };
     });
     assert.ok(state.railHidden && state.ringHidden && state.tapHidden);
     assert.ok(state.connectorCount > 0 && state.connectorsHidden);
     assert.deepEqual(state.solo, ['Layout audit']);
-    assert.deepEqual(state.council, ['Council · Layout review']);
+    assert.deepEqual(state.council, [level === 1 ? 'Review team · Layout review' : 'Council · Layout review']);
+    assert.equal(state.groupBodiesVisible, level === 2, 'level 1 is summary-only; level 2 restores lanes and roster');
     assert.deepEqual(state.reviewers, ['2 reviewers']);
     assert.equal(state.reviewSeats, 2);
     assert.deepEqual(state.stageLabels, ['Parallel worktrees · 2', 'Parallel worktrees · 2']);

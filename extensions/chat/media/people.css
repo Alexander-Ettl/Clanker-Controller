@@ -1084,3 +1084,12 @@ body.vscode-light .pp-attach-menu {
   .pp-react-pill:hover, .pp-react-opt:hover, .pp-send:hover, .pp-att-img:hover { transform: none; }
   .pp-voice-bar.is-processing .pp-wave-bar { animation: none; }
 }
+
+/* People is the Inspector for Dot work. Keep real review/apply affordances and blockers
+   visible, while showing the growing context and receipts at the user's chosen detail. */
+body[data-detail-level='1'] #peopleModal .pp-msg[data-task-status] .pp-task-update,
+body:is([data-detail-level='1'], [data-detail-level='2']) #peopleModal .pp-msg[data-task-status] :is(.pp-task-input, .pp-task-atts),
+body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) #peopleModal .pp-msg[data-task-status] :is(.pp-job-chips, .pp-task-checks, .pp-task-reference),
+#peopleModal .pp-overlap-summary { display: none; }
+body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3'], [data-detail-level='4']) #peopleModal .pp-overlap-detail { display: none; }
+body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3'], [data-detail-level='4']) #peopleModal .pp-overlap-summary { display: inline; }

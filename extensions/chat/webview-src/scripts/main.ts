@@ -191,6 +191,7 @@
       SPLIT_SVG: ROUTINE_SPLIT_SVG,
       setChatId(id) { chatId = id; instance?.setChatId(id); },
       getRun(id) { return instance?.getRun?.(id) || null; },
+      inspector(runId, laneId) { return instance?.inspector?.(runId, laneId) || null; },
       getRunsForChat(id) { return instance?.getRunsForChat?.(id) || []; },
       onSnapshot(run, opts) {
         const ready = create();
@@ -14985,7 +14986,7 @@
   // instead of in the transcript. The robot chip counts the ones still working; its sheet
   // shows each one's task, reply and steps, and how long ago it last did anything.
   const AGENT_QUIET_MS = 90000; // a working agent silent this long reads as "quiet", worth a look
-  const AGENT_STATUS = { running: 'Working', background: 'Working in the background', reconnecting: 'Reconnecting', done: 'Done', failed: 'Failed', stopped: 'Stopped', ended: 'Ended with the session' };
+  const AGENT_STATUS = { running: 'Working', background: 'Working in the background', reconnecting: 'Reconnecting', paused: 'Paused', pending: 'Pending', queued: 'Queued', done: 'Done', failed: 'Failed', stopped: 'Stopped', ended: 'Ended with the session' };
   const agentsBtn = document.getElementById('agentsBtn');
   const agentsModal = createModal('agentsModal', 'Agents');
   agentsModal.body.classList.add('agents-body');
@@ -15063,8 +15064,10 @@
     if (el.textContent !== text) el.textContent = text;
   }
 
-  const AGENT_SHORT_STATUS = { running: 'Running', background: 'Background', reconnecting: 'Reconnecting', quiet: 'Quiet', done: 'Done', failed: 'Failed', stopped: 'Stopped', ended: 'Ended' };
+  const AGENT_SHORT_STATUS = { running: 'Running', background: 'Background', reconnecting: 'Reconnecting', quiet: 'Quiet', paused: 'Paused', pending: 'Pending', queued: 'Queued', done: 'Done', failed: 'Failed', stopped: 'Stopped', ended: 'Ended' };
+  const WAITING_ROUTINE_LANES = new Set(['paused', 'pending', 'queued']);
   const agentWorking = (agent) => agent.status === 'running' || agent.status === 'background';
+  const agentWaiting = (agent) => agent.isWorktreeLane && WAITING_ROUTINE_LANES.has(agent.status);
   function parseReconnectNotice(text, explicitKind = '') {
     const raw = String(text || '').trim();
     if (!raw) return null;
@@ -15400,7 +15403,7 @@
     if (status === 'running' || status === 'verifying') return 'running';
     if (status === 'done' || status === 'merged') return 'done';
     if (status === 'failed' || status === 'conflict') return 'failed';
-    if (status === 'paused' || status === 'pending' || status === 'queued') return 'background';
+    if (WAITING_ROUTINE_LANES.has(status)) return status;
     return 'ended';
   }
 
@@ -15471,7 +15474,12 @@
       }
       if (shownAgentId === id && !agentsModal.el.hidden) {
         syncAgentLogStatus(agent);
+        refreshRoutineInspector(run.runId, laneId);
       }
+    }
+    const runOnly = agentPane.querySelector<HTMLElement>('[data-routine-only]');
+    if (!agentsModal.el.hidden && !shownAgentId && runOnly?.dataset.routineOnly === run.runId) {
+      refreshRoutineInspector(run.runId, null, runOnly);
     }
     if (changed) {
       refreshAgents();
@@ -15500,9 +15508,23 @@
     const targetId = laneId && subagents.has(`${prefix}${laneId}`)
       ? `${prefix}${laneId}`
       : [...subagents.keys()].find((k) => k.startsWith(prefix)) || null;
-    if (targetId) shownAgentId = targetId;
     openModal(agentsModal);
-    if (shownAgentId && subagents.has(shownAgentId)) showAgent(shownAgentId);
+    if (targetId) {
+      showAgent(targetId);
+    } else if (run) {
+      shownAgentId = null;
+      agentLog?.disposeBubbles?.();
+      agentLog = null;
+      const title = document.createElement('h3');
+      title.className = 'agents-title';
+      title.textContent = run.title || 'Routine';
+      const runOnly = document.createElement('div');
+      runOnly.dataset.routineOnly = runId;
+      agentPane.replaceChildren(title, runOnly);
+      refreshRoutineInspector(runId, null, runOnly);
+      renderAgentTabs();
+    }
+    agentsModal.el.querySelector<HTMLElement>('.fs-modal-close')?.focus({ preventScroll: true });
     refreshAgents();
   }
 
@@ -15739,6 +15761,15 @@
       meta,
       fullText: [label, statsText, timeText].filter(Boolean).join(' · '),
     };
+  }
+  function inlineAgentPlainStatus(agent) {
+    if (agent.reconnecting) return 'Reconnecting';
+    if (agent.status === 'background') return 'Working in background';
+    if (agentWorking(agent)) return 'Working';
+    if (agent.status === 'failed') return 'Failed';
+    if (agent.status === 'stopped') return 'Stopped';
+    if (agent.status === 'cancelled' || agent.status === 'canceled') return 'Cancelled';
+    return 'Done';
   }
   function inlineAgentTone(agent) {
     const cls = agentState(agent).cls;
@@ -16261,13 +16292,15 @@
       if (group.mode !== 'single') {
         group.mode = 'single';
         group.colsById.clear();
-        group.el.innerHTML = `<div class="ia-single"><span class="ia-node-diamond" aria-hidden="true"></span><button type="button" class="ia-single-btn"><span class="ia-single-name"></span><span class="ia-single-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-single-sub"></span></span><span class="ia-status-pill"><span class="pending-orb ia-spinner" aria-hidden="true" hidden></span><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-status-text"></span></span>${IA_OPEN_SVG}</button></div>`;
+        group.el.innerHTML = `<div class="ia-single"><span class="ia-node-diamond" aria-hidden="true"></span><button type="button" class="ia-single-btn"><span class="ia-agent-identity"></span><span class="ia-single-name"></span><span class="ia-single-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-single-sub"></span></span><span class="ia-status-pill"><span class="pending-orb ia-spinner" aria-hidden="true" hidden></span><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-status-text"></span><span class="ia-plain-status"></span></span>${IA_OPEN_SVG}</button></div>`;
         const btn = group.el.querySelector('.ia-single-btn');
         btn.addEventListener('click', () => openAgentById(btn.dataset.agentId));
         group.refs = {
           diamond: group.el.querySelector('.ia-node-diamond'),
           btn,
           name: btn.querySelector('.ia-single-name'),
+          identity: btn.querySelector('.ia-agent-identity'),
+          plainStatus: btn.querySelector('.ia-plain-status'),
           modelWrap: btn.querySelector('.ia-single-model'),
           mark: btn.querySelector('.ia-mark'),
           sub: btn.querySelector('.ia-single-sub'),
@@ -16285,8 +16318,12 @@
       const activity = inlineAgentActivity(agent);
       refs.btn.dataset.agentId = agent.id;
       refs.btn.dataset.agent = agent.provider || 'claude';
-      refs.btn.setAttribute('aria-label', `Open agent ${name} (${activity.fullText})`);
-      refs.btn.title = `${name}${sub ? ` · ${sub}` : ''} — click to inspect agent`;
+      const plain = inlineAgentPlainStatus(agent);
+      const identity = providerDisplayName(agent.provider) || 'Agent';
+      refs.btn.setAttribute('aria-label', `Inspect ${identity}: ${name} · ${plain}`);
+      refs.btn.title = 'Inspect agent';
+      setAgentText(refs.identity, identity);
+      setAgentText(refs.plainStatus, plain);
       refs.diamond.className = `ia-node-diamond${tone ? ` ${tone}` : ''}`;
       paintInlineMark(refs.mark, agent);
       setAgentText(refs.name, name);
@@ -16308,7 +16345,7 @@
     if (group.mode !== 'group') {
       group.mode = 'group';
       group.colsById.clear();
-      group.el.innerHTML = `<div class="ia-group"><div class="ia-head"><span class="ia-node-diamond" aria-hidden="true"></span><div class="ia-head-main"><span class="ia-head-lead"><span class="ia-head-icon" aria-hidden="true"></span><span class="ia-head-title"></span></span><span class="ia-kind-badge">Report back</span><span class="ia-head-count"></span><span class="ia-head-status"></span></div><button type="button" class="ia-head-open">Inspect</button></div><div class="ia-swarm-bar" hidden aria-hidden="true"><span class="ia-swarm-seg is-ok"></span><span class="ia-swarm-seg is-err"></span><span class="ia-swarm-seg is-run"></span></div><div class="ia-manifold is-fork"><svg aria-hidden="true"></svg></div><div class="ia-swarm-body"><div class="ia-grid"></div><div class="ia-swarm-fold" hidden><button type="button" class="ia-swarm-toggle" aria-expanded="false"><span class="ia-swarm-chevron" aria-hidden="true"></span><span class="ia-swarm-toggle-label"></span><span class="ia-swarm-toggle-meta"></span></button><div class="ia-grid is-done-grid" hidden></div></div></div><div class="ia-manifold is-converge" hidden><svg aria-hidden="true"></svg></div></div>`;
+      group.el.innerHTML = `<div class="ia-group"><div class="ia-head"><span class="ia-node-diamond" aria-hidden="true"></span><div class="ia-head-main"><span class="ia-head-lead"><span class="ia-head-icon" aria-hidden="true"></span><span class="ia-head-title"></span><span class="ia-head-simple"></span></span><span class="ia-kind-badge">Report back</span><span class="ia-head-count"></span><span class="ia-head-status"></span></div><button type="button" class="ia-head-open">Inspect</button></div><div class="ia-swarm-bar" hidden aria-hidden="true"><span class="ia-swarm-seg is-ok"></span><span class="ia-swarm-seg is-err"></span><span class="ia-swarm-seg is-run"></span></div><div class="ia-manifold is-fork"><svg aria-hidden="true"></svg></div><div class="ia-swarm-body"><div class="ia-grid"></div><div class="ia-swarm-fold" hidden><button type="button" class="ia-swarm-toggle" aria-expanded="false"><span class="ia-swarm-chevron" aria-hidden="true"></span><span class="ia-swarm-toggle-label"></span><span class="ia-swarm-toggle-meta"></span></button><div class="ia-grid is-done-grid" hidden></div></div></div><div class="ia-manifold is-converge" hidden><svg aria-hidden="true"></svg></div></div>`;
       const openBtn = group.el.querySelector('.ia-head-open');
       openBtn.addEventListener('click', () => {
         const target = group.agents.find((a) => a.status === 'failed') || group.agents.find(agentWorking) || group.agents[0];
@@ -16324,6 +16361,8 @@
         diamond: group.el.querySelector('.ia-node-diamond'),
         headIcon: group.el.querySelector('.ia-head-icon'),
         headTitle: group.el.querySelector('.ia-head-title'),
+        headSimple: group.el.querySelector('.ia-head-simple'),
+        headOpen: openBtn,
         headCount: group.el.querySelector('.ia-head-count'),
         headStatus: group.el.querySelector('.ia-head-status'),
         swarmBar: group.el.querySelector('.ia-swarm-bar'),
@@ -16367,10 +16406,14 @@
       : group.council
         ? `Council · ${agents.length} ${agents.length === 1 ? 'reviewer' : 'reviewers'}`
         : `Parallel agents · ${agents.length}`;
+    const simpleKind = group.council ? 'Review team' : 'Parallel agents';
+    const simpleTitle = sharedTopic ? `${simpleKind} · ${sharedTopic}` : simpleKind;
+    setAgentText(refs.headSimple, simpleTitle);
     setAgentText(refs.headTitle, title);
+    refs.headOpen.setAttribute('aria-label', `Inspect ${simpleTitle}`);
     refs.headTitle.title = title;
     // Topic headings omit the count; preserve it in the compact, spline-free view.
-    setAgentText(refs.headCount, sharedTopic ? `${agents.length} ${group.council ? 'reviewers' : 'agents'}` : '');
+    setAgentText(refs.headCount,  `${agents.length} ${group.council ? 'reviewers' : 'agents'}`);
     const statusSummary = workingCount && doneCount
       ? (failedCount
         ? [ `${failedCount} failed`, `${workingCount} running`, okCount ? `${okCount} reported` : '' ].filter(Boolean).join(' · ')
@@ -16419,7 +16462,7 @@
         const colEl = document.createElement('div');
         colEl.className = 'ia-col';
         colEl.dataset.agentId = agent.id;
-        colEl.innerHTML = `<span class="ia-col-spine" aria-hidden="true"></span><button type="button" class="ia-col-btn"><span class="ia-col-top"><span class="ia-col-swarm-mark" aria-hidden="true"></span><span class="ia-col-name"></span><span class="ia-col-dur"></span><span class="pending-orb ia-spinner ia-top-spinner" aria-hidden="true" hidden></span><span class="ia-dot ia-top-dot" aria-hidden="true"></span>${IA_OPEN_SVG}</span><span class="ia-col-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-col-model-text"></span><span class="ia-col-model-open" aria-hidden="true">${IA_OPEN_SVG}</span></span><span class="ia-col-swarm-sub"></span><span class="ia-col-meta"><span class="pending-orb ia-spinner" aria-hidden="true" hidden></span><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-col-meta-text"></span></span><span class="ia-col-telemetry"><span class="ia-col-stats"></span><span class="ia-col-time"></span></span></button>`;
+        colEl.innerHTML = `<span class="ia-col-spine" aria-hidden="true"></span><button type="button" class="ia-col-btn"><span class="ia-roster-row"><span class="ia-roster-name"></span><span class="ia-roster-status"></span></span><span class="ia-col-top"><span class="ia-col-swarm-mark" aria-hidden="true"></span><span class="ia-col-name"></span><span class="ia-col-dur"></span><span class="pending-orb ia-spinner ia-top-spinner" aria-hidden="true" hidden></span><span class="ia-dot ia-top-dot" aria-hidden="true"></span>${IA_OPEN_SVG}</span><span class="ia-col-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-col-model-text"></span><span class="ia-col-model-open" aria-hidden="true">${IA_OPEN_SVG}</span></span><span class="ia-col-swarm-sub"></span><span class="ia-col-meta"><span class="pending-orb ia-spinner" aria-hidden="true" hidden></span><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-col-meta-text"></span></span><span class="ia-col-telemetry"><span class="ia-col-stats"></span><span class="ia-col-time"></span></span></button>`;
         const btn = colEl.querySelector('.ia-col-btn');
         btn.addEventListener('click', () => openAgentById(colEl.dataset.agentId || agent.id));
         col = {
@@ -16427,6 +16470,8 @@
           spine: colEl.querySelector('.ia-col-spine'),
           btn,
           top: colEl.querySelector('.ia-col-top'),
+          rosterName: colEl.querySelector('.ia-roster-name'),
+          rosterStatus: colEl.querySelector('.ia-roster-status'),
           swarmMark: colEl.querySelector('.ia-col-swarm-mark'),
           name: colEl.querySelector('.ia-col-name'),
           dur: colEl.querySelector('.ia-col-dur'),
@@ -16462,7 +16507,11 @@
       col.btn.classList.toggle('is-err', tone === 'is-err');
       col.btn.classList.toggle('is-run', tone === 'is-run');
       col.spine.className = `ia-col-spine${tone ? ` ${tone}` : ''}`;
-      col.btn.setAttribute('aria-label', `Open ${seatName}${modelLabel ? ` (${modelLabel})` : ''} · ${activity.fullText}`);
+      const plain = inlineAgentPlainStatus(agent);
+      const identity = providerDisplayName(agent.provider) || 'Agent';
+      setAgentText(col.rosterName, sharedTopic ? identity : `${identity} · ${seatName}`);
+      setAgentText(col.rosterStatus, plain);
+      col.btn.setAttribute('aria-label', `Inspect ${identity}: ${seatName} · ${plain}`);
       col.btn.title = `${seatName}${modelLabel ? ` · ${modelLabel}` : ''} — click to inspect`;
       paintInlineMark(col.mark, agent);
       if (isSwarm) paintInlineMark(col.swarmMark, agent);
@@ -16549,6 +16598,8 @@
   function refreshAgents() {
     const all = [...subagents.values()];
     const working = all.filter(agentWorking);
+    const waiting = all.filter(agentWaiting).length;
+    const done = all.length - working.length - waiting;
     const hasWorktrees = all.some((agent) => agent.isWorktreeLane);
     const hasAgents = all.length > 0;
     agentsBtn.hidden = !hasAgents && !enabledSidebarControls.has('agents');
@@ -16561,17 +16612,23 @@
       badge.hidden = !hasAgents;
       setAgentText(badge, String(working.length || all.length));
     }
-    const label = !hasAgents ? 'Agents' : working.length ? `${working.length} ${working.length === 1 ? 'agent' : 'agents'} working` : `${all.length} ${all.length === 1 ? 'agent' : 'agents'} finished`;
+    const label = !hasAgents ? 'Agents'
+      : waiting ? [working.length && `${working.length} working`, `${waiting} waiting`, done && `${done} finished`].filter(Boolean).join(', ')
+      : working.length ? `${working.length} ${working.length === 1 ? 'agent' : 'agents'} working`
+      : `${done} ${done === 1 ? 'agent' : 'agents'} finished`;
     if (agentsBtn.getAttribute('aria-label') !== label) {
       agentsBtn.title = hasAgents ? `${label}: click to watch` : 'Agents';
       agentsBtn.setAttribute('aria-label', label);
     }
     const tip = agentsBtn.querySelector('.round-btn-tip');
-    if (tip) setAgentText(tip, hasAgents ? `${working.length ? `${working.length} running` : `${all.length} agents`}` : 'Agents');
+    if (tip) setAgentText(tip, hasAgents ? working.length ? `${working.length} running` : waiting ? `${waiting} waiting` : `${all.length} agents` : 'Agents');
     contextualRail?.update();
     scheduleInlineAgentCards();
-    const done = all.length - working.length;
-    setAgentText(agentsModal.count, !all.length ? '' : working.length && done ? `${working.length} running · ${done} done` : working.length ? `${working.length} running` : `${done} done`);
+    setAgentText(agentsModal.count, [
+      working.length && `${working.length} running`,
+      waiting && `${waiting} waiting`,
+      done && `${done} done`,
+    ].filter(Boolean).join(' · '));
     // Refresh relative times while the sheet or an active inline agent is visible.
     const tick = !document.hidden && (!agentsModal.el.hidden || working.length > 0);
     if (tick && !agentsTicker) agentsTicker = setInterval(refreshAgents, 1000);
@@ -16930,11 +16987,11 @@
   function syncAgentLogStatus(agent) {
     const turn = agentLog?.turn;
     if (!turn) return;
-    const working = agentWorking(agent);
+    const continuing = agentWorking(agent) || agentWaiting(agent);
     const wasDone = turn.classList.contains('is-done');
-    turn.classList.toggle('is-done', !working);
+    turn.classList.toggle('is-done', !continuing);
     syncAgentPending(agent);
-    if (working) return;
+    if (continuing) return;
     if (!wasDone) {
       foldSteps(turn);
       syncTurnSteps(turn);
@@ -16946,6 +17003,29 @@
       else turn.prepend(summary);
     }
     finalizeAgentAssistantBubbles(turn, agent);
+  }
+
+  function refreshRoutineInspector(runId, laneId, pane = agentPane) {
+    const current = pane.querySelector<HTMLDetailsElement>('.rtn-inspector-actions');
+    const next = routineUI.inspector(runId, laneId);
+    if (!next) {
+      if (current?.contains(document.activeElement)) agentsModal.el.querySelector<HTMLElement>('.fs-modal-close')?.focus();
+      current?.remove();
+      return;
+    }
+    if (!current) { pane.appendChild(next); return; }
+    if (current.dataset.signature === next.dataset.signature) return;
+    next.open = current.open;
+    const active = document.activeElement as HTMLElement | null;
+    const restore = current.contains(active);
+    const action = active?.dataset.inspectAction;
+    current.replaceWith(next);
+    if (restore) {
+      const replacement = action
+        ? [...next.querySelectorAll<HTMLElement>('[data-inspect-action]')].find((item) => item.dataset.inspectAction === action)
+        : null;
+      (replacement || next.querySelector('summary'))?.focus({ preventScroll: true });
+    }
   }
 
   function showAgent(id, { preserveScroll = false } = {}) {
@@ -16995,26 +17075,9 @@
         fc.textContent = `${agent.changedFiles.length} file${agent.changedFiles.length === 1 ? '' : 's'} changed`;
         wtBar.appendChild(fc);
       }
-      const openChatBtn = document.createElement('button');
-      openChatBtn.type = 'button';
-      openChatBtn.className = 'rtn-mini is-accent';
-      openChatBtn.textContent = 'Open chat';
-      openChatBtn.addEventListener('click', () => {
-        closeModal(agentsModal);
-        vscode.postMessage({ type: 'routineAction', action: 'focusLane', runId: agent.routineRunId, laneId: agent.laneId });
-      });
-      wtBar.appendChild(openChatBtn);
-      if (agent.worktreePath) {
-        const diffBtn = document.createElement('button');
-        diffBtn.type = 'button';
-        diffBtn.className = 'rtn-mini';
-        diffBtn.textContent = 'Diff';
-        diffBtn.addEventListener('click', () => {
-          vscode.postMessage({ type: 'routineAction', action: 'diffLane', runId: agent.routineRunId, laneId: agent.laneId });
-        });
-        wtBar.appendChild(diffBtn);
-      }
       detailHead.appendChild(wtBar);
+      const actions = routineUI.inspector(agent.routineRunId, agent.laneId);
+      if (actions) detailHead.appendChild(actions);
     }
     agentLog?.disposeBubbles?.();
     const log = document.createElement('div');
@@ -21009,10 +21072,10 @@
   function appendDotsResult(targetBubble, message) {
     targetBubble.querySelector('.dots-worktree-bar')?.remove();
     const bar = document.createElement('div');
-    bar.className = 'post-turn-share-bar dots-worktree-bar';
+    bar.className = 'post-turn-share-bar dots-worktree-bar agent-overview';
     const head = document.createElement('div');
     head.className = 'post-turn-share-head';
-    head.innerHTML = `${MENTION_KIND_ICONS.branch}<span>${message.applied ? 'Applied locally' : 'Ready to review'}${message.branch ? ` · ${escapeHtml(message.branch)}` : ''}</span><span class="post-turn-share-badge">${message.applied ? 'Uncommitted' : 'Review worktree'}</span>`;
+    head.innerHTML = `${MENTION_KIND_ICONS.branch}<span>Dot · ${message.applied ? 'Applied locally' : 'Ready to review'}<span class="dots-worktree-branch">${message.branch ? ` · ${escapeHtml(message.branch)}` : ''}</span></span><span class="post-turn-share-badge dots-worktree-branch">${message.applied ? 'Uncommitted' : 'Review worktree'}</span>`;
     const controls = document.createElement('div');
     controls.className = 'post-turn-share-controls';
     const mkBtn = (label, cls, onClick) => {
@@ -21023,12 +21086,20 @@
     };
     const wtPath = String(message.worktree);
     const branch = String(message.branch || '');
-    controls.append(
-      mkBtn('Inspect diff', 'is-primary', () => vscode.postMessage({ type: 'gitTreeAction', action: 'diffWorktree', worktreePath: wtPath, diffBase: message.diffBase })),
+    controls.append(mkBtn('Inspect diff', 'is-primary', () => vscode.postMessage({ type: 'gitTreeAction', action: 'diffWorktree', worktreePath: wtPath, diffBase: message.diffBase })));
+    const extras = document.createElement('details');
+    extras.className = 'dots-worktree-extras';
+    const summary = document.createElement('summary');
+    summary.textContent = 'More actions';
+    extras.append(summary);
+    const details = document.createElement('div');
+    details.className = 'post-turn-share-controls';
+    details.append(
       ...(!message.applied && branch ? [mkBtn(message.diffBase ? 'Apply' : 'Merge', '', () => vscode.postMessage({ type: 'gitTreeAction', action: message.diffBase ? 'applyDot' : 'merge', branch, contactId: message.contactId, taskId: message.taskId }))] : []),
       mkBtn('Open chat', '', () => vscode.postMessage({ type: 'gitTreeAction', action: 'openWorktreeChat', worktreePath: wtPath, branch })),
     );
-    bar.append(head, controls);
+    extras.append(details);
+    bar.append(head, controls, extras);
     targetBubble.appendChild(bar);
   }
 
