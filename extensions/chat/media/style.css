@@ -4844,15 +4844,18 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
 .msg-pending.is-emote:not(.is-emote-only) .pending-label {
   min-width: 0;
 }
-/* Compact activity gets one true capsule; only the three small marks breathe. */
-.pending-activity-dots { display: none; }
+/* Compact Emote: the emoji is the only content inside the Glass Rim. */
 .msg-pending.is-emote.is-emote-only {
+  --compact-cue: color-mix(in srgb, var(--agent) 55%, var(--text-secondary));
+  --compact-quiet: color-mix(in srgb, var(--compact-cue) 31%, transparent);
   display: inline-flex;
+  box-sizing: border-box;
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-height: 30px;
-  padding: 5px 10px;
+  inline-size: 62px;
+  block-size: 30px;
+  padding: 0 8px;
   border-radius: var(--pill);
   animation: none;
 }
@@ -4867,32 +4870,32 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
   height: 18px;
   animation: none;
 }
-.msg-pending.is-emote.is-emote-only .pending-activity-dots {
-  display: inline-flex;
-  align-items: center;
-  flex: none;
-  gap: 3px;
-  color: var(--text-secondary);
+
+/* Keep movement at the edge to leave the glyph readable. */
+@property --compact-rim-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 25deg;
 }
-.pending-activity-dots i {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: currentColor;
-  opacity: 0.54;
+.msg-pending.is-emote.is-emote-only.is-compact-active::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  background: conic-gradient(from var(--compact-rim-angle), transparent 3%, var(--compact-quiet) 13%, var(--compact-cue) 22%, transparent 36%);
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
 }
-.is-compact-active .pending-activity-dots i { animation: compact-activity-wave 1.65s ease-in-out infinite; }
-.is-compact-active .pending-activity-dots i:nth-child(2) { animation-delay: 0.14s; }
-.is-compact-active .pending-activity-dots i:nth-child(3) { animation-delay: 0.28s; }
-@keyframes compact-activity-wave {
-  0%, 62%, 100% { opacity: 0.46; }
-  27% { opacity: 0.9; }
+@keyframes compact-rim-turn { to { --compact-rim-angle: 385deg; } }
+
+/* A waiting, hidden or reduced-motion pill never starts the rim animation. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-effects], [data-webview-hidden]) .msg-pending.is-emote.is-emote-only.is-compact-active::before {
+    animation: compact-rim-turn 3.4s linear infinite;
+  }
 }
-@media (prefers-reduced-motion: reduce) {
-  .is-compact-active .pending-activity-dots i { animation: none; }
-}
-[data-reduced-effects] .is-compact-active .pending-activity-dots i,
-[data-webview-hidden] .is-compact-active .pending-activity-dots i { animation: none; }
 .msg-pending.is-emote.is-emote-only :is(
   .pending-orb,
   .pending-tool-icon,

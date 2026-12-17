@@ -9401,7 +9401,7 @@
   function createPendingIndicator() {
     const el = document.createElement('div');
     el.className = 'msg-pending';
-    el.innerHTML = '<span class="pending-orb" aria-hidden="true"></span><span class="pending-emote" aria-hidden="true" hidden></span><span class="pending-activity-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="pending-tool-icon" aria-hidden="true" hidden></span><span class="pending-head"><span class="pending-label" aria-hidden="true">Thinking</span><span class="pending-time" aria-hidden="true"></span><span class="pending-total-time" aria-hidden="true"></span></span><span class="pending-detail"></span><span class="pending-tokens"></span><span class="pending-progress" role="progressbar" aria-label="Getting ready" hidden><i></i></span><span class="pending-live" role="status" aria-live="polite" aria-atomic="true"></span>';
+    el.innerHTML = '<span class="pending-orb" aria-hidden="true"></span><span class="pending-emote" aria-hidden="true" hidden></span><span class="pending-tool-icon" aria-hidden="true" hidden></span><span class="pending-head"><span class="pending-label" aria-hidden="true">Thinking</span><span class="pending-time" aria-hidden="true"></span><span class="pending-total-time" aria-hidden="true"></span></span><span class="pending-detail"></span><span class="pending-tokens"></span><span class="pending-progress" role="progressbar" aria-label="Getting ready" hidden><i></i></span><span class="pending-live" role="status" aria-live="polite" aria-atomic="true"></span>';
     return el;
   }
   const pendingEl = createPendingIndicator();

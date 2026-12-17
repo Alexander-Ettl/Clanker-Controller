@@ -9,30 +9,65 @@ if (out) fs.mkdirSync(out, { recursive: true });
 
 const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
 try {
-  for (const theme of ['dark', 'light'] as const) {
-    const { page, problems } = await openChat(browser, { width: 290, height: 600, scale: 2 });
+  for (const { theme, width } of [
+    { theme: 'dark', width: 390 }, { theme: 'light', width: 390 },
+    { theme: 'dark', width: 250 }, { theme: 'light', width: 250 },
+  ] as const) {
+    const { page, problems } = await openChat(browser, { width, height: 600, scale: 2 });
     const send = (data: object) => page.evaluate(msg => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
     if (theme === 'light') {
       await page.evaluate(() => {
         document.body.classList.remove('vscode-dark');
         document.body.classList.add('vscode-light');
         document.documentElement.style.setProperty('--vscode-editor-background', '#f2f1ed');
+        document.documentElement.style.setProperty('--vscode-sideBar-background', '#f2f1ed');
         document.documentElement.style.setProperty('--vscode-editor-foreground', '#1f1f1f');
         document.documentElement.style.setProperty('--vscode-foreground', '#1f1f1f');
       });
     }
     await send({ type: 'detailLevel', level: 1 });
     await send({ type: 'statusWording', mode: 'emote' });
+
     const pill = page.locator('#transcript .msg-pending');
-    const dots = pill.locator('.pending-activity-dots');
     const emote = pill.locator('.pending-emote');
     const live = pill.locator('.pending-live');
+    const rimStyle = (property: string) => pill.evaluate((el, prop) => getComputedStyle(el, '::before').getPropertyValue(prop), property);
+    const animations = () => pill.evaluate(el => el.getAnimations({ subtree: true }).map(a => (a as CSSAnimation).animationName));
 
-    // No motion for a waiting, not-yet-started prompt.
+    async function checkRim(active: boolean) {
+      const geometry = await pill.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const text = el.querySelector('.pending-emote')!.getBoundingClientRect();
+        return {
+          x: box.x, right: box.right, w: box.width, h: box.height,
+          radius: parseFloat(getComputedStyle(el).borderTopLeftRadius),
+          textLeft: text.left, textRight: text.right, htmlWidth: document.documentElement.clientWidth,
+        };
+      });
+      assert.ok(geometry.x >= 0 && geometry.right <= geometry.htmlWidth && geometry.radius >= geometry.h / 2, JSON.stringify(geometry));
+      assert.ok(geometry.textLeft > geometry.x && geometry.textRight < geometry.right);
+      assert.equal(geometry.h, 30);
+      assert.equal(geometry.w, 62);
+      assert.equal(await pill.locator('.pending-orb').isVisible(), false);
+      assert.equal((await rimStyle('background-image')).includes('conic-gradient'), active);
+    }
+
+    async function shot(state: string) {
+      if (!out || width !== 390) return;
+      const bounds = await pill.boundingBox();
+      assert.ok(bounds);
+      await page.screenshot({ path: path.join(out, `${theme}-${state}.png`), clip: {
+        x: Math.max(0, Math.floor(bounds.x) - 6), y: Math.max(0, Math.floor(bounds.y) - 7), width: 74, height: 44,
+      } });
+    }
+
+    // An approved but not started prompt shows a stationary, distinct cue.
     await send({ type: 'startWaiting', source: 'turn', stage: 'loading', label: 'Getting ready' });
     await pill.waitFor({ state: 'visible' });
     assert.equal(await live.textContent(), 'Getting ready');
-    assert.equal(await dots.locator('i').first().evaluate(el => getComputedStyle(el).animationName), 'none');
+    await checkRim(false);
+    assert.deepEqual(await animations(), []);
+    await shot('waiting');
     await send({ type: 'startWaiting', source: 'turn' });
     await page.clock.runFor(250);
     await pill.waitFor({ state: 'detached' });
@@ -46,17 +81,15 @@ try {
     await pill.waitFor({ state: 'visible' });
     assert.equal(await emote.textContent(), '💡');
     assert.equal(await live.textContent(), 'Working');
-
-    // Bridge words in a command/output do not turn a shell action into a bridge contact.
+    // Bridge words in shell arguments/output do not count as bridge contacts.
     await send({ type: 'tool_start', toolId: 'shell-1', name: 'Bash', command: 'echo clanker_read_file', output: 'clanker_send_message', startedAt: (await now()) - 3000 });
     await page.clock.runFor(3400);
-    assert.ok(['🔧', '🔨'].includes((await emote.textContent())!), `actual status: ${await live.textContent()} ${await emote.textContent()}`);
+    assert.ok(['🔧', '🔨'].includes((await emote.textContent())!));
     assert.equal(await live.textContent(), 'Running command');
     assert.equal(await pill.locator('.pending-detail').textContent(), '');
     await send({ type: 'tool_end', toolId: 'shell-1', name: 'Bash', output: '' });
     await send({ type: 'tool_start', toolId: 'bridge-1', name: 'mcp__clanker__clanker_check_messages', startedAt: (await now()) - 3000 });
-    // Keep the glyph through an immediate tool transition, then settle to the new context.
-    assert.equal(await live.textContent(), 'Running command');
+    assert.equal(await live.textContent(), 'Running command', 'automatic emotes still dwell during a tool change');
     await page.clock.runFor(3200);
     assert.equal(await emote.textContent(), '📡');
     assert.equal(await live.textContent(), 'Contacting Clanker');
@@ -65,42 +98,40 @@ try {
     await pill.focus();
     assert.equal(await pill.evaluate(el => document.activeElement === el && el.matches(':focus-visible')), true);
     await pill.blur();
-    assert.equal(await dots.getAttribute('aria-hidden'), 'true');
-    assert.equal(await dots.locator('i').count(), 3);
 
-    const geometry = await pill.evaluate(el => {
-      const box = el.getBoundingClientRect();
-      const bounds = (sel: string) => el.querySelector(sel)!.getBoundingClientRect().toJSON();
-      return { x: box.x, y: box.y, w: box.width, h: box.height,
-        radius: parseFloat(getComputedStyle(el).borderTopLeftRadius),
-        shapeAnimation: getComputedStyle(el).animationName, emote: bounds('.pending-emote'), dots: bounds('.pending-activity-dots') };
-    });
-    assert.ok(geometry.radius >= geometry.h / 2 && geometry.w >= 56 && geometry.x + geometry.w < 290, JSON.stringify(geometry));
-    assert.ok(geometry.emote.right < geometry.dots.left && geometry.dots.right < geometry.x + geometry.w);
-    assert.equal(geometry.shapeAnimation, 'none');
-    const animations = () => dots.locator('i').evaluateAll(elements => elements.map(el => {
-      const style = getComputedStyle(el);
-      return [style.animationName, style.animationDelay];
-    }));
-    assert.deepEqual(await animations(), [['compact-activity-wave', '0s'], ['compact-activity-wave', '0.14s'], ['compact-activity-wave', '0.28s']]);
-
-    if (out) {
-      await page.screenshot({ path: path.join(out, `Compact-Activity-${theme}.png`), clip: {
-        x: Math.max(0, Math.floor(geometry.x) - 5), y: Math.max(0, Math.floor(geometry.y) - 6),
-        width: Math.ceil(geometry.w) + 10, height: Math.ceil(geometry.h) + 12,
-      } });
+    await checkRim(true);
+    assert.deepEqual(await animations(), ['compact-rim-turn']);
+    await shot('working');
+    if (out && width === 390) {
+      // Sample actual browser-rendered phases; publish crops, not the fixture transcript.
+      for (let frame = 0; frame < 16; frame++) {
+        await pill.evaluate((el, phase) => {
+          const motion = el.getAnimations({ subtree: true })[0];
+          motion.pause();
+          motion.currentTime = phase * 3400 / 16;
+        }, frame);
+        await shot(`phase-${String(frame).padStart(2, '0')}`);
+      }
+      await pill.evaluate(el => el.getAnimations({ subtree: true })[0].play());
     }
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    assert.deepEqual((await animations()).map(a => a[0]), ['none', 'none', 'none']);
-    assert.equal(await dots.isVisible(), true);
+    assert.deepEqual(await animations(), []);
+    await checkRim(true);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
-    await page.evaluate(() => document.documentElement.setAttribute('data-reduced-effects', ''));
-    assert.deepEqual((await animations()).map(a => a[0]), ['none', 'none', 'none']);
-    await page.evaluate(() => document.documentElement.removeAttribute('data-reduced-effects'));
+    for (const [hide, show] of [
+      [{ type: 'reducedEffects', enabled: true }, { type: 'reducedEffects', enabled: false }],
+      [{ type: 'webviewVisibility', visible: false }, { type: 'webviewVisibility', visible: true }],
+    ]) {
+      await send(hide);
+      assert.equal(await rimStyle('animation-name'), 'none');
+      assert.deepEqual(await animations(), []);
+      await send(show);
+      assert.equal(await rimStyle('animation-name'), 'compact-rim-turn');
+    }
 
-    for (const level of [2, 4]) {
+    for (const level of [2, 3, 4, 5]) {
       await send({ type: 'detailLevel', level });
-      assert.equal(await dots.isVisible(), false);
+      assert.notEqual(await rimStyle('animation-name'), 'compact-rim-turn');
       assert.equal(await emote.textContent(), '🔌');
       const label = (await pill.locator('.pending-label').textContent())!;
       if (level === 2) assert.equal(label, 'Connecting');
@@ -109,16 +140,16 @@ try {
 
     await send({ type: 'detailLevel', level: 1 });
     await send({ type: 'statusWording', mode: 'plain' });
-    assert.equal(await dots.isVisible(), false);
+    assert.notEqual(await rimStyle('animation-name'), 'compact-rim-turn');
     await send({ type: 'statusWording', mode: 'emote' });
-    assert.equal(await dots.isVisible(), true);
+    assert.equal(await rimStyle('animation-name'), 'compact-rim-turn');
     await send({ type: 'tool_end', toolId: 'bridge-1', name: 'mcp__clanker__clanker_check_messages', output: '' });
     await send({ type: 'turn_complete' });
     await pill.waitFor({ state: 'detached' });
     assert.deepEqual(problems, []);
     await page.close();
   }
-  console.log('compact-activity-ui passed (dark, light, narrow, reduced motion, details 2/4)');
+  console.log('compact-activity-ui passed: Glass Rim at 390/250px, dark/light, working/waiting, motion, keyboard, detail 2–5');
 } finally {
   await browser.close();
 }
