@@ -1,0 +1,5 @@
+surface,fixture,fresh_pairs,stock_visible_s,fast_visible_s,stock_full_s,fast_full_s,median_peak_rss_delta_pct,exact_full_scene_sha256
+chat,SO101-Assembly.step,2,40.4511,22.3794,40.4403,22.3711,0.597,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+stage,SO101-Assembly.step,2,36.3948,21.4545,36.3867,21.447,-0.132,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+stage,Voron-MiniSB_Bowden.step,1,21.5922,14.9014,21.5821,14.8831,-1.35,eaacc1fa104fabedf164fb988f6c090a7e6ba4124184f58c9e8e48112b8750a4
+chat,as1-oc-214.stp,1,3.8454,3.5429,3.8399,3.5292,-0.053,d2d81cb3fef4aa83ed7c6ae382cf52d6a641d330156d259257aaaa9bf8f0aeb6
