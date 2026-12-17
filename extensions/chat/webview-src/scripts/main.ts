@@ -17007,7 +17007,7 @@
 
   function refreshRoutineInspector(runId, laneId, pane = agentPane) {
     const current = pane.querySelector<HTMLDetailsElement>('.rtn-inspector-actions');
-    const next = routineUI.inspector(runId, laneId);
+    const next: HTMLDetailsElement | null = routineUI.inspector(runId, laneId);
     if (!next) {
       if (current?.contains(document.activeElement)) agentsModal.el.querySelector<HTMLElement>('.fs-modal-close')?.focus();
       current?.remove();
