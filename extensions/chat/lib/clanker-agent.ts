@@ -33,7 +33,18 @@ const VENDOR_TARGET = new RegExp(`^(${AGENTS.join('|')})(?::(.*))?$`, 'i');
 const homeDir = () => process.env.CLANKER_HOME || path.join(os.homedir(), '.clanker');
 const now = () => new Date().toISOString();
 const readJson = (file, fallback = null) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return fallback; } };
-const writeJson = (file, value) => fs.writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
+// Write then rename: a reader polling status.json (wait/status) must never see a truncated file.
+const writeJson = (file, value) => {
+  const tmp = `${file}.${process.pid}.${Date.now().toString(36)}.tmp`;
+  fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`);
+  for (let attempt = 0; ; attempt++) {
+    try { fs.renameSync(tmp, file); return; } catch (error) {
+      // Windows can refuse the replace for a moment while another process holds the file open.
+      if (attempt >= 20 || !['EPERM', 'EACCES', 'EBUSY'].includes(error?.code)) { fs.rmSync(tmp, { force: true }); throw error; }
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+    }
+  }
+};
 const slug = (text) => String(text || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 48);
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; } };

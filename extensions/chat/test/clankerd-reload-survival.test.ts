@@ -464,6 +464,8 @@ test('Binary drift with an unknown session count drains instead of shutting down
   };
   const old = await startFakeSharedDaemon({ binarySha256: hashFileSha256(binPath), stateFile: statePath, onRpc: failList });
   fs.writeFileSync(binPath, 'dummy-daemon-new');
+  const later = new Date(Date.now() + 60_000);
+  fs.utimesSync(binPath, later, later); // hashFileSha256 caches by path + mtime; a coarse clock could reuse the old hash
   const sha = hashFileSha256(binPath);
   const fresh = await startFakeSharedDaemon({ binarySha256: sha });
   t.after(async () => {
@@ -501,6 +503,8 @@ test('Binary drift with a stalled session listing drains after a bounded wait', 
   const stallList = (frame) => frame.method === 'clankerd/list_sessions';
   const old = await startFakeSharedDaemon({ binarySha256: hashFileSha256(binPath), stateFile: statePath, onRpc: stallList });
   fs.writeFileSync(binPath, 'dummy-daemon-new');
+  const later = new Date(Date.now() + 60_000);
+  fs.utimesSync(binPath, later, later); // hashFileSha256 caches by path + mtime; a coarse clock could reuse the old hash
   const sha = hashFileSha256(binPath);
   const fresh = await startFakeSharedDaemon({ binarySha256: sha });
   t.after(async () => {
@@ -534,6 +538,8 @@ test('Binary drift with a stalled drain still hands over to the new daemon witho
   const stallDrain = (frame) => frame.method === 'clankerd/drain';
   const old = await startFakeSharedDaemon({ binarySha256: hashFileSha256(binPath), stateFile: statePath, sessions: [{ chatId: 'busy', active: true }], onRpc: stallDrain });
   fs.writeFileSync(binPath, 'dummy-daemon-new');
+  const later = new Date(Date.now() + 60_000);
+  fs.utimesSync(binPath, later, later); // hashFileSha256 caches by path + mtime; a coarse clock could reuse the old hash
   const sha = hashFileSha256(binPath);
   const fresh = await startFakeSharedDaemon({ binarySha256: sha });
   t.after(async () => {

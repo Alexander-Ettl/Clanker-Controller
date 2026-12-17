@@ -216,7 +216,10 @@ function runPolicyHook({
   if (!cmd) return Promise.resolve({ blocked: false, reason: '', injectedContext: '' });
   const cwd = workspaceDir && fs.existsSync(workspaceDir) ? workspaceDir : os.homedir();
   const shell = process.platform === 'win32' ? (process.env.COMSPEC || 'cmd.exe') : '/bin/sh';
-  const args = process.platform === 'win32' ? ['/d', '/s', '/c', cmd] : ['-c', cmd];
+  // cmd.exe needs the line verbatim (as Node's own shell: true does), or Node escapes inner quotes as \" and
+  // a command like "C:\path\node.exe" -e "..." is not found.
+  const isWin = process.platform === 'win32';
+  const args = isWin ? ['/d', '/s', '/c', `"${cmd}"`] : ['-c', cmd];
   const payload = `${JSON.stringify({
     event: 'PrePrompt',
     prompt: String(prompt || ''),
@@ -230,7 +233,7 @@ function runPolicyHook({
     const child = execFile(
       shell,
       args,
-      { cwd, encoding: 'utf8', timeout: Math.max(1000, Math.min(30_000, Number(timeoutMs) || 10_000)), maxBuffer: 512 * 1024, windowsHide: true },
+      { cwd, encoding: 'utf8', timeout: Math.max(1000, Math.min(30_000, Number(timeoutMs) || 10_000)), maxBuffer: 512 * 1024, windowsHide: true, windowsVerbatimArguments: isWin },
       (error, stdout, stderr) => {
         const outStr = String(stdout || '').trim();
         const errStr = String(stderr || '').trim();

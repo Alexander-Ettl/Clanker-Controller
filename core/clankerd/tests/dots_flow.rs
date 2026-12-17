@@ -97,6 +97,8 @@ fn setup(name: &str, with_remote: bool) -> Setup {
         ],
     );
     git(&work, &["init", "-q", "-b", "main"]);
+    // Byte-exact assertions: a Windows runner's global core.autocrlf=true would check files out as CRLF.
+    git(&work, &["config", "core.autocrlf", "false"]);
     git(&work, &["config", "user.name", "Dev"]);
     git(&work, &["config", "user.email", "dev@example.com"]);
     fs::write(work.join("README.md"), "hello\n").unwrap();
