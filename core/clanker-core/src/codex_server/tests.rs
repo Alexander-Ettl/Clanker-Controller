@@ -70,7 +70,7 @@ fn make_turn_request(cwd: &str, turn: &Value) -> DriverTurnRequest {
             auto_compact: None,
             keep_agy_warm: None,
             agy_idle_ms: None,
-            codex_idle_ms: None,
+            codex_idle_ms: turn.get("codexIdleMs").and_then(Value::as_u64),
             prompt_reactions: None,
             codex_command: turn
                 .get("codexCommand")
@@ -1211,4 +1211,76 @@ fn writer_lock_on_turn_start_retries_same_prompt_until_one_acceptance() {
             .count(),
         1
     );
+}
+
+#[test]
+fn explicit_stop_arms_owned_server_expiry_but_retry_and_replacement_do_not() {
+    let mut h = boot_ready_harness(true, Some(PermissionMode::Ask));
+    let req = make_turn_request(
+        "/tmp/ws",
+        &json!({
+            "prompt": "Synthetic task", "resume": "t-1", "codexIdleMs": 250
+        }),
+    );
+    let actions = h.driver.start_turn(&req).unwrap();
+    h.collect(actions);
+    let start = h.take_matching(|m| m["method"] == "turn/start", "start");
+    h.send_server_json(&json!({ "id": start["id"], "result": { "turn": { "id": "owned-turn" } } }));
+    let actions = h.driver.cancel(true);
+    assert!(actions
+        .iter()
+        .any(|a| matches!(a, DriverAction::ArmIdleWarm { idle_ms: 250 })));
+    h.collect(actions);
+    let interrupt = h.take_matching(|m| m["method"] == "turn/interrupt", "owned interrupt");
+    assert_eq!(interrupt["params"]["turnId"], "owned-turn");
+    assert!(
+        h.driver.cancel(true).is_empty(),
+        "repeated Stop must not postpone expiry"
+    );
+    h.send_server_json(&json!({ "id": interrupt["id"], "result": {} }));
+    let actions = h.driver.start_turn(&req).unwrap();
+    h.collect(actions);
+    let start = h.take_matching(|m| m["method"] == "turn/start", "start");
+    h.send_server_json(&json!({ "id": start["id"], "error": { "code": -32000, "message": "thread already has an active writer" } }));
+    let (_, retry) = h.retries.pop().unwrap();
+    let actions = h.driver.start_turn(&retry).unwrap();
+    assert!(!actions
+        .iter()
+        .any(|a| matches!(a, DriverAction::ArmIdleWarm { .. })));
+    h.collect(actions);
+    let resume = h.take_matching(|m| m["method"] == "thread/resume", "retry resume");
+    h.send_server_json(&json!({ "id": resume["id"], "error": { "code": -32000, "message": "thread already has an active writer" } }));
+    let actions = h.driver.cancel(false);
+    assert!(actions
+        .iter()
+        .any(|a| matches!(a, DriverAction::ArmIdleWarm { idle_ms: 250 })));
+    h.collect(actions);
+    assert_eq!(
+        h.method_order
+            .iter()
+            .filter(|m| *m == "turn/interrupt")
+            .count(),
+        1
+    );
+    assert_eq!(h.kills, 0);
+}
+
+#[test]
+fn lock_on_warm_thread_without_explicit_resume_retries_that_thread() {
+    let mut h = boot_ready_harness(true, Some(PermissionMode::Ask));
+    let req = make_turn_request("/tmp/ws", &json!({ "prompt": "Same chat" }));
+    let actions = h.driver.start_turn(&req).unwrap();
+    h.collect(actions);
+    let start = h.take_matching(|m| m["method"] == "turn/start", "warm");
+    assert_eq!(start["params"]["threadId"], "t-1");
+    h.send_server_json(&json!({ "id": start["id"], "error": { "code": -32000, "message": "thread already has an active writer" } }));
+    let (_, retry) = h.retries.pop().unwrap();
+    let actions = h.driver.start_turn(&retry).unwrap();
+    h.collect(actions);
+    let resume = h.take_matching(|m| m["method"] == "thread/resume", "same chat");
+    assert_eq!(resume["params"]["threadId"], "t-1");
+    assert!(!h.method_order.iter().any(|m| m == "thread/start"));
+    h.send_server_json(&json!({ "id": resume["id"], "result": { "thread": { "id": "t-1" } } }));
+    let start = h.take_matching(|m| m["method"] == "turn/start", "retry");
+    assert_eq!(start["params"]["input"][0]["text"], "Same chat");
 }

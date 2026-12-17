@@ -529,7 +529,10 @@ impl<W: Write> Multiplexer<W> {
             session.paused_actions.clear();
             session.paused_stdout.clear();
             session.pending_finish = None;
-            session.warm_state = None;
+            // A repeated Stop on an already idle chat must not erase its release deadline.
+            if !session.is_idle_warm() {
+                session.warm_state = None;
+            }
             session.driver.cancel(mode == StopMode::Interrupt)
         } else {
             Vec::new()
