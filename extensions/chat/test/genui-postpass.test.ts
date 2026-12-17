@@ -552,6 +552,24 @@ test('end-to-end ChatRun: deterministic targeted UI hint (no cloud LLM), 0-token
   assert.match(p2, /Visual UI hint:.*type "calc"/, 'follow-up short German calc prompt on resumed session must receive compact calc hint');
   run1.streamEngine.complete(false);
 
+  capabilitiesHintFlag = true;
+  await run1.startTurn({ text: 'Draw a flowchart of the review workflow', modelId: 'gpt-6.1-sol-high' });
+  const flowPrompt = run1.streamEngine.runs[2].prompt;
+  assert.match(flowPrompt, /Visual UI hint:.*type "flowchart".*"nodes".*"edges"/);
+  assert.equal(run1.lastTurnSteering, null, 'a schema hint never gets a second reminder');
+  run1.streamEngine.complete(false);
+  await run1.startTurn({ text: 'Help me decide between Postgres, SQLite, and DuckDB', modelId: 'gpt-6.1-sol-high' });
+  const [rule] = run1.lastTurnSteering.evaluated;
+  assert.equal(rule.rule_id, 'ui-block-inline-schema');
+  assert.equal(run1.streamEngine.runs[3].prompt.includes('clanker-ui'), rule.included);
+  run1.streamEngine.emit('event', { type: 'delta', text: '```clanker-ui\n{"type":"flowchart","nodes":[]}\n```' });
+  run1.streamEngine.complete(false);
+  const outcome = JSON.parse(fs.readFileSync(path.join(run1.deps.sessionDir, 'scaffolding-telemetry.jsonl'), 'utf8').trim());
+  assert.equal(outcome.rule_id, rule.rule_id);
+  assert.equal(outcome.adopted, true);
+  assert.equal(outcome.schema_valid, false);
+  capabilitiesHintFlag = false;
+
   // 3. Ordinary coding / debugging prompt -> ZERO extra tokens!
   const runCode = newChat();
   await runCode.startTurn({ text: 'fix the chart component CSS alignment bug', modelId: 'gpt-6.1-sol-high' });

@@ -138,8 +138,8 @@ Automatically populated from `unrendered-events.json` (privacy-safe schema signa
 | `codex` | `unmapped_event` | `item/commandExecution/terminalInteraction` | 170 | 2026-12-07 | `threadId, turnId, itemId, processId, stdin` |
 | `gemini` | `unmapped_event` | `step_update:error_message` | 130 | 2026-12-08 | `conversation_id, step_index, state, step_type` |
 | `codex` | `unmapped_event` | `thread/readState/changed` | 129 | 2026-12-03 | `threadId, readState` |
-| `codex` | `unmapped_event` | `thread/settings/updated` | 119 | 2026-12-07 | `threadId, threadSettings` |
-| `codex` | `unmapped_event` | `remoteControl/status/changed` | 114 | 2026-12-07 | `status, serverName, installationId, environmentId` |
+| `codex` | `unmapped_event` | `thread/settings/updated` | 120 | 2026-12-17 | `threadId, threadSettings` |
+| `codex` | `unmapped_event` | `remoteControl/status/changed` | 115 | 2026-12-17 | `status, serverName, installationId, environmentId` |
 | `claude` | `unmapped_event` | `system:commands_changed` | 100 | 2026-12-05 | `type, subtype, commands, uuid, session_id` |
 | `codex` | `unmapped_event` | `deprecationNotice` | 81 | 2026-12-07 | `summary, details` |
 | `codex` | `unmapped_event` | `thread/goal/cleared` | 81 | 2026-12-07 | `threadId` |
@@ -147,7 +147,7 @@ Automatically populated from `unrendered-events.json` (privacy-safe schema signa
 | `gemini` | `unmapped_event` | `step_update:system_message` | 60 | 2026-11-27 | `conversation_id, step_index, state, step_type, duration_seconds` |
 | `claude` | `dropped_block` | `tool_result:image` | 36 | 2026-11-27 | `contentTypes` |
 | `gemini` | `unmapped_event` | `step_update:subagent` | 34 | 2026-12-07 | `conversation_id, step_index, state, step_type, tool_name, subagent_info` |
-| `codex` | `unmapped_event` | `skills/changed` | 32 | 2026-12-07 | — |
+| `codex` | `unmapped_event` | `skills/changed` | 33 | 2026-12-17 | — |
 | `claude` | `unmapped_event` | `system:vcs_state_changed` | 27 | 2026-12-07 | `type, subtype, kind, cwd, uuid, session_id` |
 | `gemini` | `unmapped_event` | `step_update:user_input` | 17 | 2026-11-27 | `conversation_id, step_index, state, step_type` |
 | `claude` | `unmapped_event` | `system:api_retry` | 11 | 2026-11-30 | `type, subtype, attempt, max_retries, retry_delay_ms, error_status` |

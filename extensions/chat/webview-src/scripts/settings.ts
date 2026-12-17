@@ -1102,7 +1102,7 @@
           <div class="cs-row cs-row-wrap">
             <div class="cs-info">
               <span class="cs-title">Execution mode</span>
-              <span class="cs-desc" data-role="permissionDesc">Execution permissions for Claude, Codex, and Gemini.</span>
+              <span class="cs-desc" data-role="permissionDesc">Execution permissions for every agent: CLIs, ACP agents, and Dots.</span>
             </div>
             <div class="permission-mode-picker pill-track" role="radiogroup" aria-label="Permission mode">
               <button class="permission-pill" data-mode="ask" type="button" title="Ask when the provider can show approval prompts; headless Gemini skips blocked actions">Ask</button>
@@ -1121,7 +1121,23 @@
             </div>
             <div class="cs-support-item">
               <span class="cs-support-name" data-agent="gemini">${LOGO.gemini}Gemini (Antigravity)</span>
-              <span class="cs-support-status" data-role="geminiPerm">Supported</span>
+              <span class="cs-support-status is-ok" data-role="geminiPerm">Supported</span>
+            </div>
+            <div class="cs-support-item">
+              <span class="cs-support-name" data-agent="copilot">${LOGO.copilot || ICON.cube}GitHub Copilot</span>
+              <span class="cs-support-status is-ok" data-role="copilotPerm">Supported</span>
+            </div>
+            <div class="cs-support-item">
+              <span class="cs-support-name" data-agent="grok">${LOGO.grok}Grok</span>
+              <span class="cs-support-status is-ok" data-role="grokPerm">Supported</span>
+            </div>
+            <div class="cs-support-item">
+              <span class="cs-support-name" data-agent="acp">${ICON.plug}ACP agents</span>
+              <span class="cs-support-status is-ok" data-role="acpPerm">Supported</span>
+            </div>
+            <div class="cs-support-item">
+              <span class="cs-support-name" data-agent="dots">${LOGO.dots}Dots</span>
+              <span class="cs-support-status is-ok" data-role="dotsPerm">Supported</span>
             </div>
           </div>
           <div class="cs-row">
@@ -2929,27 +2945,50 @@
     const permissionPills = stage.querySelectorAll('.permission-pill');
     const PERM_LABELS = { ask: 'Ask', auto: 'Auto', fullAccess: 'Full Access' };
 
+    // [status class, text] per agent and mode. Keep in sync with each provider's commandFor() and the ACP approval path.
+    const PERM_SUPPORT: Record<string, Record<string, [string, string]>> = {
+      ask: {
+        claude: ['is-ok', 'Supported (prompt on action)'],
+        codex: ['is-ok', 'Supported (on-request approval)'],
+        gemini: ['is-warn', 'No headless prompts — blocked actions skipped'],
+        copilot: ['is-warn', 'No headless prompts — tools not pre-approved'],
+        grok: ['is-ok', 'Supported (accept edits)'],
+        acp: ['is-ok', 'Supported (prompt on action)'],
+        dots: ['is-ok', 'Supported (review results in People)'],
+      },
+      auto: {
+        claude: ['is-ok', 'Supported (auto classifier)'],
+        codex: ['is-ok', 'Supported (auto-review sandbox)'],
+        gemini: ['is-warn', 'No auto review — blocked actions skipped'],
+        copilot: ['is-warn', 'No auto review — all tools allowed'],
+        grok: ['is-warn', 'No auto review — always approve'],
+        acp: ['is-ok', 'Supported (prompt on action)'],
+        dots: ['is-ok', 'Supported (review results in People)'],
+      },
+      fullAccess: {
+        claude: ['is-ok', 'Supported (bypass permissions)'],
+        codex: ['is-ok', 'Supported (danger-full-access)'],
+        gemini: ['is-ok', 'Supported (auto-approve all)'],
+        copilot: ['is-ok', 'Supported (allow all tools)'],
+        grok: ['is-ok', 'Supported (always approve)'],
+        acp: ['is-ok', 'Supported (auto-approve requests)'],
+        dots: ['is-ok', 'Supported (clean patches auto-apply)'],
+      },
+    };
+    const PERM_DESC: Record<string, string> = {
+      ask: 'Ask when an agent needs approval. Headless Gemini and Copilot skip blocked actions.',
+      auto: 'Automated risk review where supported. Others fall back as shown below.',
+      fullAccess: 'Full execution access for every agent without confirmation prompts. Dots apply clean patches automatically.',
+    };
+
     function renderPermissionSupport(mode = 'fullAccess') {
-      setTabMeta('tabMetaSafety', PERM_LABELS[mode] || 'Full Access');
-      const claude = $('claudePerm');
-      const codex = $('codexPerm');
-      const gemini = $('geminiPerm');
+      const key = PERM_SUPPORT[mode] ? mode : 'fullAccess';
+      setTabMeta('tabMetaSafety', PERM_LABELS[key] || 'Full Access');
       const desc = $('permissionDesc');
-      if (mode === 'ask') {
-        if (desc) desc.textContent = 'Ask when a provider needs approval. Headless Gemini skips blocked actions.';
-        if (claude) { claude.className = 'cs-support-status is-ok'; claude.textContent = 'Supported (prompt on action)'; }
-        if (codex) { codex.className = 'cs-support-status is-ok'; codex.textContent = 'Supported (on-request approval)'; }
-        if (gemini) { gemini.className = 'cs-support-status is-warn'; gemini.textContent = 'No headless prompts — blocked actions skipped'; }
-      } else if (mode === 'auto') {
-        if (desc) desc.textContent = 'Automated risk review where supported. Headless Gemini skips blocked actions.';
-        if (claude) { claude.className = 'cs-support-status is-ok'; claude.textContent = 'Supported (auto classifier)'; }
-        if (codex) { codex.className = 'cs-support-status is-ok'; codex.textContent = 'Supported (auto-review sandbox)'; }
-        if (gemini) { gemini.className = 'cs-support-status is-warn'; gemini.textContent = 'No auto review — blocked actions skipped'; }
-      } else {
-        if (desc) desc.textContent = 'Full execution access across all providers without confirmation prompts.';
-        if (claude) { claude.className = 'cs-support-status is-ok'; claude.textContent = 'Supported (bypass permissions)'; }
-        if (codex) { codex.className = 'cs-support-status is-ok'; codex.textContent = 'Supported (danger-full-access)'; }
-        if (gemini) { gemini.className = 'cs-support-status is-ok'; gemini.textContent = 'Supported (auto-approve all)'; }
+      if (desc) desc.textContent = PERM_DESC[key];
+      for (const [agent, [cls, text]] of Object.entries(PERM_SUPPORT[key])) {
+        const node = $(`${agent}Perm`);
+        if (node) { node.className = `cs-support-status ${cls}`; node.textContent = text; }
       }
     }
 

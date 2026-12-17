@@ -1667,11 +1667,11 @@ class StreamEngine extends EventEmitter {
     return 'fullAccess';
   }
 
-  /** Normalized agy --effort flag, omitted when the model id already bakes in the same level (e.g. gemini-4-neon-high). */
+  /** Normalized agy --effort flag, omitted when the model id already bakes in any effort level (e.g. gemini-4-neon-high). */
   agyEffortFlag(model: string | null | undefined, effort: string | null | undefined): string | null {
     const level = String(effort || '').trim().toLowerCase();
     if (!AGY_EFFORTS.has(level)) return null;
-    if (model && new RegExp(`-${level}$`, 'i').test(String(model).trim())) return null;
+    if (model && /-(?:minimal|low|medium|high|xhigh|max)$/i.test(String(model).trim())) return null;
     return level;
   }
 

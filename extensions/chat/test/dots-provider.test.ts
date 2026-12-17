@@ -81,6 +81,8 @@ test('Dot CLI honours full access and plan mode, and sends actual attachments', 
     for (const extra of [{ permissionMode: 'ask' }, { permissionMode: 'auto' }, { choice: { planMode: true } }]) {
       assert.ok(!provider.commandFor({ ...spec, ...extra }).args.includes('--auto-apply'));
     }
+    assert.deepEqual(provider.commandFor({ ...spec, choice: { planMode: true } }).args.slice(-4),
+      ['--intent', 'review', '--attachment', '/tmp/file.png']);
     const result = normalizeEvent({ type: 'result', worktree: '/tmp/dots', applied: true, diffBase: 'a'.repeat(40) });
     assert.match(result[0].text, /Applied to your working tree/);
     assert.equal(result[1].applied, true);
@@ -95,5 +97,6 @@ test('both queue shapes preserve the prompt and staged attachment paths', () => 
   for (const item of [{ text: 'fix', attachments: [file] }, { prompt: 'fix', attachments: [{ absolutePath: file }] }, { prompt: 'fix', attachments: [{ relativePath: 'sample.png' }] }]) {
     assert.deepEqual(queueItem('q', item, root), { sourceQueueId: 'q', title: 'fix', prompt: 'fix', attachmentPaths: [file] });
   }
+  assert.equal(queueItem('q', { prompt: 'review it', planMode: true }, root).intent, 'review');
   assert.throws(() => queueItem('q', { prompt: 'fix', attachments: [{}] }, root), /missing/);
 });

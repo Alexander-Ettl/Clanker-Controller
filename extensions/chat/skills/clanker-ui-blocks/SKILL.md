@@ -1,6 +1,6 @@
 ---
 name: clanker-ui-blocks
-description: Render rich interactive charts, math plots, live calculators, KPI metric cards, comparison matrices, timelines, clause diffs, stateful checklists, and offline coordinate/route maps directly inside Clanker Controller replies using strict-CSP fenced `clanker-ui` JSON blocks. Use when a visual, interactive control, data comparison, schedule, redline review, triage checklist, function curve, or location/route preview communicates better than plain prose or Markdown tables.
+description: Render rich interactive flowcharts, charts, math plots, live calculators, KPI metric cards, comparison matrices, timelines, clause diffs, stateful checklists, and offline coordinate/route maps directly inside Clanker Controller replies using strict-CSP fenced `clanker-ui` JSON blocks. Use when a visual, interactive control, data comparison, schedule, redline review, triage checklist, function curve, or location/route preview communicates better than plain prose or Markdown tables.
 ---
 
 # Clanker UI Blocks
@@ -9,7 +9,7 @@ Emit a fenced ```` ```clanker-ui ```` block containing a single valid JSON objec
 
 ## When to Use (and When Not to)
 
-- **Use** when the user asks to compare options, visualize numbers, plot a function, explore a formula with sliders, inspect KPIs, or view coordinates/routes.
+- **Use** when the user asks to show workflows, trace branches, compare options, visualize numbers, plot a function, explore a formula with sliders, inspect KPIs, or view coordinates/routes.
 - **Skip** for plain prose, code snippets, or tiny 2-number answers where a sentence is faster to read.
 - Always pair the block with a concise 1–2 sentence takeaway outside the fence; never repeat every table cell or chart number in prose.
 - Every block includes a built-in `JSON` toggle and falls back cleanly to a plain code block if malformed.
@@ -284,6 +284,25 @@ Use for clinical SOAP/triage gates, DFM pre-flight checks, contract sign-off, or
     { "id": "wall", "label": "Uniform nominal wall thickness (2.2 mm ± 15%)", "checked": false, "severity": "blocker", "badge": "Moldflow" },
     { "id": "gate", "label": "Gate vestige outside cosmetic A-surface", "checked": false, "severity": "warn" }
   ]
+}
+```
+
+### 12. `flowchart` — Workflows and decisions
+
+Prefer a flowchart over a text diagram when steps branch, rejoin or loop. For trade-offs use `compare` instead. Keep the diagram small. Give each node a unique string `id`, a short `label` and optional `detail` or `kind: "decision"`. Use 2–32 nodes and 1–64 directed edges. Each edge is `[fromId, toId, optionalLabel]`. Use brief labels such as Yes and No. Reuse a source for forks and a destination for joins. Select a step to highlight its paths and press Escape to clear.
+
+```clanker-ui
+{
+  "type": "flowchart",
+  "title": "Change review",
+  "nodes": [
+    {"id":"plan","label":"Plan"},
+    {"id":"local","label":"Local edits"},
+    {"id":"remote","label":"Pull request"},
+    {"id":"review","label":"Ready?","kind":"decision"},
+    {"id":"merge","label":"Merge"}
+  ],
+  "edges": [["plan","local"],["plan","remote"],["local","review"],["remote","review"],["review","remote","Revise"],["review","merge","Yes"]]
 }
 ```
 

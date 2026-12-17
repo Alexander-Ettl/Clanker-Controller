@@ -21,7 +21,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use clanker_core::projects::load_projects;
-use clanker_core::redact::{looks_synthetic, redact, sensitive_matches};
+use clanker_core::redact::{looks_synthetic, redact, redacted_excerpt, sensitive_matches};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
@@ -40,7 +40,7 @@ const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
 static REPO_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
 
-fn repo_lock(root: &Path) -> Arc<Mutex<()>> {
+pub(crate) fn repo_lock(root: &Path) -> Arc<Mutex<()>> {
     let key = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let map = REPO_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut guard = map
@@ -54,6 +54,33 @@ fn repo_lock(root: &Path) -> Arc<Mutex<()>> {
 
 fn str_of<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str).filter(|s| !s.is_empty())
+}
+
+/// Appended to `repo.instructions` when the owner dispatched an edit task in Full Access.
+pub(crate) const APPLY_ON_DONE: &str = " The owner sent this in Full Access and already approved execution: \
+implement it now without a review step or confirmation question, submit the patch via clanker_submit_patch, \
+then mark the task done. Clanker applies clean changes to the local checkout automatically; patches pasted \
+into messages are never applied. Report blockers only if you cannot finish.";
+
+pub(crate) fn task_intent(value: Option<&str>) -> Result<&'static str, String> {
+    match value {
+        None | Some("edit") => Ok("edit"),
+        Some("review") => Ok("review"),
+        _ => Err("Task intent must be review or edit.".into()),
+    }
+}
+
+pub(crate) fn task_brief(context: &Value, chat_id: &str) -> Value {
+    let mut brief = json!({});
+    for (key, max) in [("goal", 240), ("constraints", 300), ("decisions", 360)] {
+        if let Some(value) = str_of(context, key) {
+            brief[key] = json!(redacted_excerpt(value, max));
+        }
+    }
+    if !chat_id.is_empty() {
+        brief["optionalChatId"] = json!(chat_id);
+    }
+    brief
 }
 
 fn normalized(value: &str) -> String {
@@ -116,7 +143,7 @@ fn remote_of(root: &Path) -> Option<(String, String)> {
 
 /// Centralized project authorization matching `agent_bridge::visible_projects`:
 /// verifies contact is connected, project is granted, non-private, and not excluded by `routing-config.json`.
-fn authorize_project(
+pub(crate) fn authorize_project(
     session_dir: &Path,
     contact_id: &str,
     project_id: &str,
@@ -688,6 +715,7 @@ pub fn dispatch_batch(params: &Value) -> Result<Value, String> {
         }
     }
     let auto_apply = params["autoApply"] == true;
+    let brief = task_brief(&params["contextCard"], chat_id);
 
     let batch_id = format!("batch_{}", &new_id().replace('-', "")[..12]);
     let mut base_delta_att: Option<Value> = None;
@@ -736,6 +764,7 @@ pub fn dispatch_batch(params: &Value) -> Result<Value, String> {
         title: String,
         prompt: String,
         attachment_paths: Vec<String>,
+        intent: &'static str,
         duplicate: bool,
     }
     let mut planned: Vec<Planned> = Vec::new();
@@ -773,6 +802,7 @@ pub fn dispatch_batch(params: &Value) -> Result<Value, String> {
                     .collect()
             })
             .unwrap_or_default();
+        let intent = task_intent(item["intent"].as_str())?;
         // Attachments are part of the payload: an attachment-only edit is a new task, not a duplicate.
         // Prompts without attachments keep the original key so earlier dispatches still dedupe.
         let dispatch_key = if !source_id.is_empty() {
@@ -782,6 +812,13 @@ pub fn dispatch_batch(params: &Value) -> Result<Value, String> {
                 sorted.sort();
                 material.push_str("\0attachments\0");
                 material.push_str(&sorted.join("\0"));
+            }
+            if intent == "review" {
+                material.push_str("\0review");
+            }
+            if params["contextCard"].is_object() {
+                material.push_str("\0brief\0");
+                material.push_str(&brief.to_string());
             }
             if let Some(sha) = &context_sha {
                 material.push_str("\0handoff-v1\0");
@@ -800,6 +837,7 @@ pub fn dispatch_batch(params: &Value) -> Result<Value, String> {
                     title,
                     prompt,
                     attachment_paths: att_paths,
+                    intent,
                     duplicate: true,
                 });
                 continue;
@@ -812,6 +850,7 @@ pub fn dispatch_batch(params: &Value) -> Result<Value, String> {
             title,
             prompt,
             attachment_paths: att_paths,
+            intent,
             duplicate: false,
         });
     }
@@ -854,19 +893,48 @@ pub fn dispatch_batch(params: &Value) -> Result<Value, String> {
             continue;
         }
         let short = &p.task_id[..8.min(p.task_id.len())];
-        let return_mode = if auto_apply || base_delta_att.is_some() || snap.sync_mode == "mcp-only"
-        {
-            "patch"
+        let apply_task = auto_apply && p.intent == "edit";
+        let (return_mode, guidance) = if p.intent == "review" {
+            (
+                "text",
+                "Return findings and checks as text; no code artifacts.",
+            )
+        } else if apply_task || base_delta_att.is_some() || snap.sync_mode == "mcp-only" {
+            (
+                "patch",
+                "Return only your changes against the task snapshot; submit the patch before done.",
+            )
         } else {
-            "branch"
+            (
+                "branch",
+                "Return your changes on the assigned branch and report its commit.",
+            )
         };
+        let mut instructions = guidance.to_owned();
+        if apply_task {
+            // Dots otherwise defaults to cautious review-only replies (patches pasted into messages,
+            // which never land). Spell out that the owner already approved execution.
+            instructions.push_str(APPLY_ON_DONE);
+        }
+        if base_delta_att.is_some() {
+            instructions.push_str(" Verify the delta SHA-256 once per workspace and use it with baseSha; never push the snapshot. If read_attachment is unavailable, use read_file at attachments/<id> and nextStartLine.");
+        } else if snap.sync_mode == "mcp-only" {
+            instructions.push_str(
+                " Project reads are live, not a frozen snapshot; label conclusions accordingly.",
+            );
+        }
         let mut repo = json!({
-            "workBranch": format!("dots/{short}"),
             "baseSha": base.base_sha,
             "syncMode": snap.sync_mode,
             "returnMode": return_mode,
-            "instructions": "Read contextAttachmentId when present. Give every Astra worker the same context and snapshot. Check out baseSha, then if present read baseDeltaAttachmentId in pages via clanker_read_attachment (if your tool list lacks it, call clanker_read_file with path \"attachments/<attachmentId>\" and page with startLine = nextStartLine), verify baseDeltaSha256 and apply it once before editing. In mcp-only mode use project file reads. For returnMode patch submit only changes since that snapshot via clanker_submit_patch before done. Never push the snapshot. Check baseDeltaExcluded and use granted project reads for missing context.",
+            "instructions": instructions,
         });
+        if p.intent == "edit" {
+            repo["workBranch"] = json!(format!("dots/{short}"));
+        }
+        if apply_task {
+            repo["applyOnDone"] = json!(true);
+        }
         if let Some(url) = &base.remote_url {
             repo["remote"] = json!(url);
         }
@@ -913,13 +981,22 @@ pub fn dispatch_batch(params: &Value) -> Result<Value, String> {
             "prompt": p.prompt,
             "repo": repo,
             "via": "local",
-            "autoApply": auto_apply,
+            "autoApply": apply_task,
+            "intent": p.intent,
             "checkoutHead": base.head_sha,
             "checkoutBranch": base.base_branch,
             "checkoutRoot": root,
             "dotName": str_of(params, "dotName").unwrap_or("Dot"),
-            "followsTaskId": str_of(params, "followsTaskId"),
         });
+        if brief != json!({}) {
+            event["brief"] = brief.clone();
+        }
+        if let Some(previous) = str_of(params, "followsTaskId")
+            .and_then(|id| crate::agent_bridge_work::predecessor(&existing_events, project_id, id))
+        {
+            event["followsTaskId"] = previous["taskId"].clone();
+            event["predecessor"] = previous;
+        }
         if !chat_id.is_empty() {
             event["chatId"] = json!(chat_id);
         }
@@ -1073,6 +1150,9 @@ pub fn apply_review(session: &Path, contact: &str, task_id: &str) -> Result<Valu
     let people = session.join("people");
     let events = read_events(&people, contact);
     let task = find_task(&events, task_id).ok_or("Unknown task.")?;
+    if task["repo"]["syncMode"] == "github" {
+        return Err("Review and merge GitHub deliveries on the pull request.".into());
+    }
     let (_, root) = authorize_project(
         session,
         contact,
@@ -1500,7 +1580,26 @@ mod tests {
         let same = dispatch_batch(&args).unwrap();
         assert_ne!(previous["tasks"][0]["taskId"], next["tasks"][0]["taskId"]);
         assert_eq!(same["tasks"][0]["duplicate"], true);
+        args["contextCard"] = json!({"goal": "Review rather than edit"});
+        let with_card = dispatch_batch(&args).unwrap();
+        assert_ne!(with_card["tasks"][0]["taskId"], next["tasks"][0]["taskId"]);
+        args["items"][0]["intent"] = json!("review");
+        args["autoApply"] = json!(true);
+        let review = dispatch_batch(&args).unwrap();
+        assert_ne!(
+            review["tasks"][0]["taskId"],
+            with_card["tasks"][0]["taskId"]
+        );
+        assert_eq!(
+            dispatch_batch(&args).unwrap()["tasks"][0]["duplicate"],
+            true
+        );
         let events = read_events(&people, contact);
+        let reviewed = find_task(&events, review["tasks"][0]["taskId"].as_str().unwrap()).unwrap();
+        assert_eq!(reviewed["brief"]["goal"], "Review rather than edit");
+        assert_eq!(reviewed["repo"]["returnMode"], "text");
+        assert_eq!(reviewed["autoApply"], false);
+        assert_eq!(reviewed["attachments"][0]["kind"], "handoff-brief");
         let first = find_task(&events, next["tasks"][0]["taskId"].as_str().unwrap()).unwrap();
         let second = find_task(&events, next["tasks"][1]["taskId"].as_str().unwrap()).unwrap();
         let brief = &first["attachments"][0];
@@ -1647,6 +1746,10 @@ mod tests {
         let t2_id = tasks[1]["taskId"].as_str().unwrap();
         let t1 = find_task(&events, t1_id).unwrap();
         assert_eq!(t1["repo"]["returnMode"], "patch");
+        assert!(
+            t1["repo"].get("applyOnDone").is_none(),
+            "only Full Access dispatch pre-approves execution"
+        );
         let delta_id = t1["repo"]["baseDeltaAttachmentId"].as_str().unwrap();
         let (delta_res, _) = crate::agent_bridge_work::read_attachment(
             &people_dir,

@@ -1138,8 +1138,9 @@ body.vscode-light .cs-field { border-color: rgba(15, 23, 42, 0.11); background-c
   gap: 7px;
   font: 500 11.5px var(--font-text);
   color: var(--text-secondary);
+  white-space: nowrap;
 }
-.cs-support-name .agent-logo { width: 13px; height: 13px; flex: none; }
+.cs-support-name > svg { width: 13px; height: 13px; flex: none; }
 .cs-support-name[data-agent='claude'] .agent-logo { color: var(--claude-color); }
 .cs-support-name[data-agent='codex'] .agent-logo { color: var(--codex-color); }
 .cs-support-name[data-agent='gemini'] .agent-logo { color: var(--gemini-color); }

@@ -146,6 +146,7 @@ struct ConnCtx {
     binary_sha256: Option<String>,
     draining: Arc<AtomicBool>,
     drain_started_at: Arc<Mutex<Option<Instant>>>,
+    shutdown_requested_at: Arc<Mutex<Option<Instant>>>,
     state_guard: Arc<Mutex<Option<StateFileGuard>>>,
 }
 
@@ -268,6 +269,7 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
         .map(|g| g.path().to_string_lossy().into_owned());
     let state_guard = Arc::new(Mutex::new(state_guard_initial));
 
+    let shutdown_requested_at: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
     let ctx = Arc::new(ConnCtx {
         token,
         hub: Arc::clone(&hub),
@@ -280,6 +282,7 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
         binary_sha256: binary_sha256.clone(),
         draining: Arc::clone(&draining),
         drain_started_at: Arc::clone(&drain_started_at),
+        shutdown_requested_at: Arc::clone(&shutdown_requested_at),
         state_guard: Arc::clone(&state_guard),
     });
     let stop_accept = Arc::new(AtomicBool::new(false));
@@ -311,6 +314,14 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
             continue;
         }
         let now = Instant::now();
+        // Fallback if a `shutdown` command was forwarded to a wedged multiplexer thread:
+        // force daemon teardown after 1.5s even if the multiplexer never processes it.
+        if let Some(requested_at) = *lock(&shutdown_requested_at) {
+            if now.saturating_duration_since(requested_at) >= Duration::from_millis(1500) {
+                latch.request(ShutdownReason::ShutdownCommand);
+                continue;
+            }
+        }
         hub.sweep_expired_host_reqs(now, HOST_REQ_TIMEOUT);
         hub.flush_due_checkpoints(now);
 
@@ -693,9 +704,13 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
                             Command::DisposeChat { chat_id: target } => {
                                 ctx.hub.note_dispose_chat(target);
                             }
-                            Command::ReleaseIdleWarm { .. }
-                            | Command::ActivePids { .. }
-                            | Command::Shutdown { .. } => {}
+                            Command::ReleaseIdleWarm { .. } | Command::ActivePids { .. } => {}
+                            Command::Shutdown { .. } => {
+                                let mut slot = lock(&ctx.shutdown_requested_at);
+                                if slot.is_none() {
+                                    *slot = Some(Instant::now());
+                                }
+                            }
                         }
                     }
                     if should_forward {

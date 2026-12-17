@@ -77,10 +77,10 @@ function reduceThread(events) {
     if (event.type === 'ack' || event.type === 'task-update' || (event.type === 'message' && event.from === 'agent' && event.via === 'bridge')) {
       lastAuthenticatedActivityAt = Math.max(lastAuthenticatedActivityAt, Number(event.ts) || 0);
     }
-    if (event.type === 'message' || event.type === 'share' || event.type === 'job-request' || event.type === 'task') {
+    if (event.type === 'message' || event.type === 'share' || event.type === 'job-request' || event.type === 'task' || event.type === 'github-plan') {
       const item = {
         ...event,
-        from: event.type === 'task' ? 'me' : event.from,
+        from: event.type === 'task' || event.type === 'github-plan' ? 'me' : event.from,
         delivered: (event.type === 'message' || event.type === 'job-request') && event.from !== 'me',
         acked: false,
         read: false,
@@ -90,17 +90,35 @@ function reduceThread(events) {
         ...(event.type === 'job-request' ? { jobStatus: 'pending_approval', modelUsed: null, budgetSpend: null, artifactRef: null, jobError: null } : {}),
         ...(event.type === 'task' ? { taskStatus: 'queued', taskText: '', landed: null, landError: null } : {}),
       };
+      if (event.type === 'task' && event.githubPlanId) {
+        const receipt = byId.get(event.githubPlanId);
+        if (receipt?.type === 'github-plan' && receipt.projectId === event.projectId) {
+          item.github = receipt.plan;
+          item.overlaps = receipt.overlaps;
+          const stagedAt = items.indexOf(receipt);
+          if (stagedAt >= 0) items.splice(stagedAt, 1);
+        }
+      }
       items.push(item);
       byId.set(event.id, item);
       if (event.type === 'job-request' && event.jobId && event.jobId !== event.id) byId.set(event.jobId, item);
       if (event.type === 'task' && event.taskId && event.taskId !== event.id) byId.set(event.taskId, item);
+    } else if (event.type === 'task-patch') {
+      const item = byId.get(event.taskId);
+      if (item?.github) item.githubPatch = true;
+    } else if (event.type === 'github-status') {
+      const item = byId.get('gh-' + event.planId);
+      if (item?.github) item.githubStatus = event.snapshot;
     } else if (event.type === 'task-update') {
       const item = byId.get(event.taskId);
       if (item && item.type === 'task') {
         const terminal = ['done', 'failed', 'cancelled'].includes(item.taskStatus);
-        if (!terminal && event.status) item.taskStatus = event.status;
-        if (!terminal && event.text) item.taskText = event.text;
-        if (!terminal && event.result) item.taskResult = event.result;
+        if (!terminal) {
+          if (event.status) item.taskStatus = event.status;
+          const finished = ['done', 'failed', 'cancelled'].includes(item.taskStatus);
+          if (event.text || finished || item.taskStatus === 'blocked') item.taskText = event.text || '';
+          if (event.result || finished || item.taskStatus === 'blocked') item.taskResult = event.result || {};
+        }
         item.delivered = true;
         addReader(item, 'agent');
       }
@@ -223,7 +241,7 @@ function reduceThread(events) {
   const last = items[items.length - 1] || null;
   let lastText = '';
   if (last) {
-    lastText = last.text || last.summary || last.title || '';
+    lastText = last.text || last.summary || last.title || (last.type === 'github-plan' ? last.plan?.title : '') || '';
     if (!lastText && Array.isArray(last.attachments) && last.attachments.length) {
       const first = last.attachments[0];
       lastText = first.kind === 'image' ? `Photo: ${first.name || 'image'}` : first.kind === 'skill' ? `Skill: ${first.name || 'skill'}` : `File: ${first.name || 'attachment'}`;

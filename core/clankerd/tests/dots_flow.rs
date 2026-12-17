@@ -389,6 +389,12 @@ fn unattended_batch_replays_only_task_changes_and_preserves_a_conflicting_siblin
     assert_eq!(items.len(), 3);
     for task in items {
         assert_eq!(task["repo"]["returnMode"], "patch");
+        // Full Access dispatch tells Dot to execute and submit, not to wait for review.
+        assert_eq!(task["repo"]["applyOnDone"], true);
+        assert!(task["repo"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("without a review step"));
         assert_eq!(
             task["repo"]["baseDeltaSha256"],
             items[0]["repo"]["baseDeltaSha256"]
@@ -495,4 +501,85 @@ fn full_access_picker_sends_local_snapshot_and_lands_without_a_merge() {
         "edited locally\nfrom dot\n"
     );
     assert_eq!(git(&s.work, &["diff", "--cached", "--name-only"]), "");
+}
+
+#[test]
+fn review_packet_and_followup_return_text_and_a_small_checkpoint() {
+    let s = setup("review-checkpoint", true);
+    let mut first_id = String::new();
+    let events = run_turn_with_args(
+        &s,
+        &["--intent", "review", "--auto-apply"],
+        "Review README",
+        |task| {
+            assert_eq!(task["intent"], "review");
+            assert_eq!(task["repo"]["syncMode"], "clean");
+            assert_eq!(task["repo"]["returnMode"], "text");
+            assert!(task["repo"].get("workBranch").is_none());
+            assert_eq!(task["brief"]["optionalChatId"], "chat-1");
+            first_id = task["taskId"].as_str().unwrap().to_owned();
+            call(s.port, "clanker_ack", json!({"eventIds":[task["eventId"]]}));
+            call(
+                s.port,
+                "clanker_task_update",
+                json!({"taskId":first_id, "status":"done","text":"README is clear",
+                  "result":{"summary":"README is clear", "tests":"Static review", "blockers":"None",
+                    "decisions":"Retain examples", "openQuestions":"Check links"}}),
+            );
+        },
+    );
+    let text: String = events
+        .iter()
+        .filter(|e| e["type"] == "text")
+        .filter_map(|e| e["text"].as_str())
+        .collect();
+    assert_eq!(text.matches("README is clear").count(), 1);
+    assert!(text.contains("Static review") && text.contains("Blockers: None"));
+    assert!(events.iter().all(|e| e["type"] != "result"));
+    let events = run_turn_with_args(
+        &s,
+        &["--intent", "review", "--task", first_id.as_str()],
+        "And the links",
+        |task| {
+            assert_eq!(task["followsTaskId"], first_id);
+            assert_eq!(task["predecessor"]["summary"], "README is clear");
+            assert_eq!(task["predecessor"]["decisions"], "Retain examples");
+            assert_eq!(task["predecessor"]["openQuestions"], "Check links");
+            assert!(task["predecessor"].get("prompt").is_none());
+            call(
+                s.port,
+                "clanker_task_update",
+                json!({"taskId":task["taskId"], "status":"done",
+                "result":{"summary":"Links checked"}}),
+            );
+        },
+    );
+    assert!(events
+        .iter()
+        .any(|e| e["type"] == "text" && e["text"] == "Links checked\n\n"));
+}
+
+#[test]
+fn queue_brief_is_bounded_and_context_attachment_is_optional() {
+    let s = setup("queue-brief", true);
+    clankerd::dots_batch::dispatch_batch(&json!({
+        "sessionDir":s.session, "contactId":CONTACT, "projectId":"proj-1", "chatId":"chat-1",
+        "contextCard":{"goal":"Keep examples usable","constraints":"x".repeat(501), "decisions":"Keep API"},
+        "items":[{"prompt":"Review examples","intent":"review"},{"prompt":"Update README"}]
+    })).unwrap();
+    let inbox = call(s.port, "clanker_check_messages", json!({"compact":true}));
+    let items = inbox["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["brief"], items[1]["brief"]);
+    assert_eq!(items[0]["brief"]["goal"], "Keep examples usable");
+    assert_eq!(
+        items[0]["brief"]["constraints"]
+            .as_str()
+            .unwrap()
+            .chars()
+            .count(),
+        300
+    );
+    assert_eq!(items[0]["brief"]["decisions"], "Keep API");
+    assert!(items.iter().all(|task| task.get("attachments").is_none()));
 }

@@ -419,12 +419,29 @@ fn stop_systemd_scope(unit: &str) {
     if !cfg!(target_os = "linux") || unit.is_empty() {
         return;
     }
-    let _ = Command::new("systemctl")
+    let Ok(mut child) = Command::new("systemctl")
         .args(["--user", "stop", "--no-block", unit])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
+        .spawn()
+    else {
+        return;
+    };
+    let deadline = Instant::now() + Duration::from_millis(1500);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) | Err(_) => return,
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.try_wait();
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(15));
+            }
+        }
+    }
 }
 
 #[cfg(unix)]
@@ -487,8 +504,25 @@ fn kill_tree_unix_managed(
     send_signal_group_and_pids(pid, &survivors, libc::SIGKILL);
 
     if !managed.reaped {
-        let _ = managed.child.wait();
-        managed.reaped = true;
+        let wait_deadline = Instant::now() + Duration::from_millis(500);
+        loop {
+            match managed.child.try_wait() {
+                Ok(Some(_)) => {
+                    managed.reaped = true;
+                    break;
+                }
+                Ok(None) => {
+                    if Instant::now() >= wait_deadline {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(15));
+                }
+                Err(_) => {
+                    managed.reaped = true;
+                    break;
+                }
+            }
+        }
     }
 
     // Brief spin so PID 1 / kernel finishes reaping reparented grandchildren after SIGKILL.

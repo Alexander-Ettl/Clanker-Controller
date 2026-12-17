@@ -4,6 +4,7 @@
   "benchmarkFocus": "build",
   "defaultVisuals": [
     "compare",
+    "flowchart",
     "chart",
     "metric"
   ],
@@ -16,5 +17,5 @@
     "ship-check"
   ],
   "maxSkills": 3,
-  "lensNote": "Software workspace: prioritize small verified diffs, tests, and code-first answers; reserve clanker-ui blocks for benchmarks, architecture comparisons, or metrics."
+  "lensNote": "Software workspace: prioritize small verified diffs, tests, and code-first answers; reserve clanker-ui blocks for workflows, benchmarks, architecture comparisons, or metrics."
 }

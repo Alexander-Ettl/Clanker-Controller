@@ -353,7 +353,7 @@
         <div class="pp-setup-sec"><h4>Connect your Dot</h4>
           ${bridge.available === false ? '<p class="pp-hint">Needs the Clanker background service (clankerd). Reload the window if it stays unavailable.</p>' : ''}
           ${c.agent?.events?.subscribed ? `<div class="pp-live-banner">${ICON.bolt}<span><strong>Instant wake active</strong> — subscribed to <code>clanker.inbox</code>; new messages wake ${esc(c.name)} within seconds.</span></div>` : ''}
-          ${c.agent?.needsRefresh ? `<div class="pp-refresh-banner"><strong>Refresh plugin in ChatGPT</strong> — ${esc(c.name)} is checking messages without acknowledging them. Refresh the Clanker connector in ChatGPT (or click Pair again below) to unlock all 12 tools and instant wake.</div>` : ''}
+          ${c.agent?.needsRefresh ? `<div class="pp-refresh-banner"><strong>Refresh plugin in ChatGPT</strong> — ${esc(c.name)} is checking messages without acknowledging them. Refresh the Clanker connector in ChatGPT (or click Pair again below) to use the latest tools and instant wake.</div>` : ''}
           ${issue ? `<div class="pp-issue" role="alert"><p>${esc(issue.message)}</p>${issue.actionUrl ? `<button type="button" class="cs-btn" data-url="${esc(issue.actionUrl)}">${issue.step === 'install' ? 'Get Tailscale' : issue.step === 'login' ? 'Sign in to Tailscale' : 'Open Tailscale settings'}</button>` : ''}</div>` : ''}
           ${pair ? `<ol class="pp-steps">
             <li><span>In ChatGPT, open Plugins → <strong>+</strong> → Add custom MCP server and paste this URL. Authentication: <strong>OAuth</strong>.</span>${copyRow(pair.url, 'connector URL')}
@@ -463,6 +463,25 @@
             ${mail ? `<button type="button" class="pp-mini-btn" data-url="${esc(mail)}" title="Email ${esc(c.email)}" aria-label="Email link">${ICON.mail}</button>` : ''}
           </span></div>${reactions}${picker}<div class="pp-meta">${reactBtn}${time}${receipt}</div></div>`;
       }
+      if (item.type === 'github-plan') {
+        const plan = item.plan || {};
+        const repo = String(plan.repository || '');
+        const sha = String(plan.baseSha || '');
+        const link = /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/.test(repo) && /^[a-f0-9]{40}$/.test(sha)
+          ? `https://github.com/${repo}/commit/${sha}` : '';
+        const warning = Array.isArray(item.overlaps) && item.overlaps.length
+          ? '<div class="pp-task-overlap">Selected paths overlap another staged GitHub plan.</div>' : '';
+        return `<div class="pp-msg is-me is-job is-task" data-msg-id="${esc(item.id)}">
+          <div class="pp-job-card">
+            <div class="pp-job-head"><span class="pp-job-eyebrow">GitHub plan</span><span class="pp-job-pill">Not sent or published</span></div>
+            <div class="pp-job-title">${esc(plan.title || 'GitHub delivery')}</div>
+            <div class="pp-job-prompt">${esc(repo)} · ${esc(plan.headRef || '')}</div>
+            <div class="pp-job-prompt">${esc(plan.summary || '')}</div>
+            ${warning}
+            ${link ? `<button type="button" class="pp-act" data-url="${esc(link)}">View published base</button>` : ''}
+            <button type="button" class="pp-act" data-github-review="${esc(item.id)}">Review delivery</button>
+          </div></div>`;
+      }
       if (item.type === 'task') {
         const tStatus = item.landed?.applied ? 'applied' : item.landed ? 'ready' : String(item.taskStatus || 'queued');
         const statusLabels: Record<string, string> = {
@@ -475,13 +494,40 @@
           failed: 'Failed',
           cancelled: 'Cancelled',
         };
+        const result = item.taskResult || {};
+        const finished = ['done', 'failed', 'cancelled', 'blocked'].includes(item.taskStatus);
+        const seenText = new Set<string>();
+        const row = (value: unknown, label = '') => {
+          const valueText = typeof value === 'string' ? value.trim() : '';
+          if (!valueText || seenText.has(valueText)) return '';
+          seenText.add(valueText);
+          return `<div class="pp-job-prompt">${esc(label + valueText)}</div>`;
+        };
+        const outcome = finished ? row(result.summary) + row(item.taskText) : row(item.taskText) + row(result.summary);
+        const checks = row(result.tests, 'Checks: ');
+        const blockers = row(result.blockers, 'Blockers: ');
         const shortId = String(item.taskId || item.id).slice(0, 8);
         const chips: string[] = [];
+        if (item.intent === 'review') chips.push('Text-only review');
         const syncMode = item.repo?.syncMode;
+        const gh = item.github;
+        const snapshot = item.githubStatus || {};
+        const ghUrl = gh && /^[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+$/.test(gh.repository) ? 'https://github.com/' + gh.repository : '';
+        const ghActions = ghUrl ? `<div class="pp-msg-actions">
+          ${Number.isSafeInteger(snapshot.issueNumber) ? `<button class="pp-act" data-url="${ghUrl}/issues/${snapshot.issueNumber}">Issue #${snapshot.issueNumber}</button>` : ''}
+          ${Number.isSafeInteger(snapshot.prNumber) ? `<button class="pp-act is-primary" data-url="${ghUrl}/pull/${snapshot.prNumber}">PR #${snapshot.prNumber}</button>` : ''}
+          ${item.githubPatch && item.taskStatus === 'done' && !item.landed && !snapshot.prNumber ? `<button class="pp-act" data-github-inspect="${esc(gh.id)}">Review patch</button>` : ''}
+          <button class="pp-act" data-github-refresh="${esc(gh.id)}">Refresh</button>
+        </div>` : '';
+        if (ghUrl) {
+          chips.push(gh.repository);
+          if (snapshot.status) chips.push(snapshot.status);
+          if (snapshot.currentChecks) chips.push('CI ' + snapshot.currentChecks + ' · ' + String(snapshot.headSha).slice(0, 7));
+        }
         if (syncMode === 'base-patch') chips.push('Base + local diff');
         else if (syncMode === 'clean') chips.push('Clean base');
         else if (syncMode === 'mcp-only') chips.push('MCP-only');
-        if (item.landed?.branch || item.repo?.workBranch) chips.push(String(item.landed?.branch || item.repo?.workBranch));
+        if (!ghUrl && (item.landed?.branch || item.repo?.workBranch)) chips.push(String(item.landed?.branch || item.repo?.workBranch));
         if (item.landed?.changedPaths?.length) chips.push(`${item.landed.changedPaths.length} file${item.landed.changedPaths.length === 1 ? '' : 's'}`);
         const rawAtts: Rec[] = (Array.isArray(item.attachments) ? item.attachments : []).filter((a) => a && a.kind !== 'base-patch' && a.kind !== 'context');
         const attChips = rawAtts.length
@@ -496,22 +542,21 @@
         const wtBtns = item.landed?.worktree
           ? `<div class="pp-msg-actions">
               <button type="button" class="pp-act is-primary" data-wt-action="diffWorktree" data-wt-base="${esc(item.landed.diffBase || '')}" data-wt-path="${esc(item.landed.worktree)}"><span>Inspect diff</span></button>
-              ${item.landed.applied ? '' : item.landed.diffBase ? `<button type="button" class="pp-act" data-wt-action="applyDot" data-wt-task="${esc(item.taskId)}"><span>Apply</span></button>` : item.landed.branch ? `<button type="button" class="pp-act" data-wt-action="merge" data-wt-branch="${esc(item.landed.branch)}"><span>Merge</span></button>` : ''}
+              ${ghUrl || item.landed.applied ? '' : item.landed.diffBase ? `<button type="button" class="pp-act" data-wt-action="applyDot" data-wt-task="${esc(item.taskId)}"><span>Apply</span></button>` : item.landed.branch ? `<button type="button" class="pp-act" data-wt-action="merge" data-wt-branch="${esc(item.landed.branch)}"><span>Merge</span></button>` : ''}
               <button type="button" class="pp-act" data-wt-action="openWorktreeChat" data-wt-path="${esc(item.landed.worktree)}" data-wt-branch="${esc(item.landed.branch || '')}"><span>Open chat</span></button>
             </div>`
           : '';
         return `<div class="pp-msg is-me is-job is-task" data-msg-id="${esc(item.id)}" data-task-status="${esc(tStatus)}">
           <div class="pp-job-card">
             <div class="pp-job-head">
-              <span class="pp-job-eyebrow">${ICON.bolt}${item.batchId ? 'Batch task' : 'Dot task'} · ${esc(shortId)}</span>
+              <span class="pp-job-eyebrow">${ICON.bolt}${ghUrl ? 'GitHub' : item.batchId ? 'Batch task' : 'Dot task'} · ${esc(shortId)}</span>
               <span class="pp-job-pill is-${esc(tStatus === 'ready' || tStatus === 'applied' ? 'finished' : tStatus === 'working' ? 'started' : tStatus)}">${esc(statusLabels[tStatus] || tStatus)}</span>
             </div>
             <div class="pp-job-title">${esc(item.title || 'Task for Dot')}</div>
-            <div class="pp-job-prompt">${esc(item.prompt || '')}</div>
+            <div class="pp-job-prompt">${esc(ghUrl ? gh.summary : item.prompt || '')}</div>
             ${chips.length ? `<div class="pp-job-chips">${chips.map((ch) => `<span>${esc(ch)}</span>`).join('')}</div>` : ''}
-            ${item.taskText || item.taskResult?.summary ? `<div class="pp-job-prompt">${esc(item.taskText || item.taskResult.summary)}</div>` : ''}
-            ${item.taskResult?.tests ? `<div class="pp-job-prompt">${esc(item.taskResult.tests)}</div>` : ''}
-            ${attChips}${overlapHtml}${errHtml}
+            ${outcome}${checks}${blockers}
+            ${ghActions}${attChips}${overlapHtml}${errHtml}
           </div>
           ${wtBtns}${reactions}${picker}
           <div class="pp-meta">${reactBtn}${time}${receipt}</div>
@@ -804,6 +849,25 @@
       if (d.open) { void open(d.open); return; }
       if (d.back !== undefined) { const id = selected; selected = ''; thread = null; render(); sections.querySelector<HTMLElement>(`[data-open="${CSS.escape(id)}"]`)?.focus(); return; }
       if (d.copy !== undefined) { void call('copy', { text: d.copy }).then((r) => flash(r.error || 'Copied.', r.error ? 'error' : '')); return; }
+      if (d.githubInspect && c) {
+        void call('inspectGithubPatch', { contactId: c.id, planId: d.githubInspect }).then((result) => {
+          if (result.error) flash(result.error, 'error');
+        });
+        return;
+      }
+      if (d.githubRefresh && c) {
+        void call('refreshGithubDelivery', { contactId: c.id, planId: d.githubRefresh }).then((result) => {
+          if (result.error) flash(result.error, 'error');
+          else if (result.status === 'awaiting PR') flash('Waiting for the pull request.');
+        });
+        return;
+      }
+      if (d.githubReview && c) {
+        void call('reviewGithubDelivery', { contactId: c.id, planId: d.githubReview }).then((result) => {
+          if (result.error) flash(result.error, 'error');
+        });
+        return;
+      }
       if (d.url) { void call('openUrl', { url: d.url }).then((r) => r.error && flash(r.error, 'error')); return; }
       if (!c) return;
       if (d.reactOpen !== undefined) {

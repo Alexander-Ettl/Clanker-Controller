@@ -50,24 +50,11 @@ const READ_BUDGET: usize = 48 * 1024;
 const DEFAULT_TURNS: u64 = 3;
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 
-const INSTRUCTIONS: &str = "Clanker is the developer's local coding harness. Start with clanker_overview: the \
-projects you may see, their recent chats and their git remotes. clanker_read_chat pages through a chat; \
-clanker_list_files, clanker_read_file, clanker_search and clanker_git read a granted project (git-tracked files, \
-secrets excluded). Work arrives through clanker_check_messages as items with an eventId: messages, tasks \
-(taskId, prompt, repo remote, baseSha, workBranch; followsTaskId when it continues a finished task, always use the new snapshot instead of \
-that task's branch), steering and cancel requests, each with a per-task seq. Items come back on every check \
-until you call clanker_ack with their eventIds, so ack once you have durably recorded them (this marks them read \
-with double checkmarks in Clanker). Use clanker_react_message with a single emoji (e.g. 👍, 👀, ✅) to quickly \
-acknowledge or approve messages and tasks so the developer and local agents can tell at a glance you saw them. \
-Report progress \
-and results for a task with clanker_task_update (one taskId throughout; on done give branch and commitSha, or \
-upload a patch with clanker_submit_patch first). Follow repo.instructions for every worker. Full-access tasks can apply clean changes locally \
-without confirmation. When read-only tools cannot answer a request, use clanker_request_local_job \
-(with a unique requestId, projectId, summary, prompt, optional exact provider/model and caps) to queue an approval \
-card in Clanker People; check its correlated receipts with clanker_job_status. When a message in clanker_check_messages \
-includes attachments (photos, files, or skills), call clanker_read_attachment with the attachment id to inspect them. \
-If the events capability is offered, subscribe to clanker.inbox to \
-be woken when something is waiting; on any wake call clanker_check_messages.";
+const INSTRUCTIONS: &str = "Check inbox on wake (compact mode if supported). ACK confirms receipt, not acceptance. \
+Use task intent and snapshot; open only relevant evidence. For prior results use clanker_task_get or read_file \
+at tasks/<id>. Reviews report a text result; edits follow returnMode. Skills are optional. \
+A local job request does not start work until approved. Tasks with repo.applyOnDone are owner-approved: \
+implement immediately, submit via clanker_submit_patch and mark done; Clanker applies them. Never paste patches into messages.";
 
 /// One `agents[]` entry of `bridge.json`, written by the extension only.
 #[derive(Debug, Clone)]
@@ -883,7 +870,13 @@ fn handle_rpc(ctx: &BridgeCtx, agent: &AgentEntry, msg: Value) -> Option<Value> 
                     &ctx.people_dir(),
                     &agent.contact_id,
                     &visible_ids(ctx, agent),
+                    &args,
                 ),
+                "clanker_task_get" => task_get(ctx, agent, &args, None),
+                "clanker_read_file" if task_alias(&args).is_some() => {
+                    let task_id = task_alias(&args).unwrap_or_default();
+                    task_get(ctx, agent, &args, Some(task_id))
+                }
                 "clanker_read_file" if attachment_alias(&args).is_some() => {
                     let outcome = read_attachment_via_file_alias(ctx, agent, &args);
                     return Some(rpc_result(id, tool_result_media(outcome)));
@@ -982,6 +975,36 @@ fn handle_rpc(ctx: &BridgeCtx, agent: &AgentEntry, msg: Value) -> Option<Value> 
         }
         _ => rpc_error(id, -32601, "Method not found"),
     })
+}
+
+fn task_alias(args: &Value) -> Option<&str> {
+    args["path"]
+        .as_str()?
+        .trim()
+        .strip_prefix("tasks/")
+        .filter(|id| crate::agent_bridge_work::is_valid_task_id(id))
+}
+
+fn task_get(
+    ctx: &BridgeCtx,
+    agent: &AgentEntry,
+    args: &Value,
+    alias: Option<&str>,
+) -> Result<Value, String> {
+    let task_id = alias
+        .or_else(|| args["taskId"].as_str())
+        .unwrap_or_default();
+    let project = args["projectId"].as_str();
+    if alias.is_some() && project.is_none() {
+        return Err("projectId is required.".into());
+    }
+    crate::agent_bridge_work::task_get(
+        &ctx.people_dir(),
+        &agent.contact_id,
+        &visible_ids(ctx, agent),
+        task_id,
+        project,
+    )
 }
 
 fn tool_result(outcome: Result<Value, String>) -> Value {
@@ -1111,7 +1134,7 @@ fn tool_definitions() -> Value {
         {
             "name": "clanker_read_file",
             "title": "Read a project file",
-            "description": "Read a text file of a project you may see, with line numbers (secrets redacted). Page with startLine = nextStartLine. Path \"attachments/<attachmentId>\" reads a message or task attachment, like clanker_read_attachment.",
+            "description": "Read a text file of a project you may see, with line numbers (secrets redacted). Page with startLine = nextStartLine. Path \"attachments/<attachmentId>\" reads an attachment; \"tasks/<taskId>\" reads a scoped task checkpoint.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1181,15 +1204,22 @@ fn tool_definitions() -> Value {
         {
             "name": "clanker_check_messages",
             "title": "Check Clanker for work and messages",
-            "description": "Fetch everything the developer left for you that you have not acknowledged: messages, tasks (taskId, prompt, projectId, repo with remote, baseSha and workBranch), steering and cancel requests. Each item has an eventId; items are returned again until you call clanker_ack.",
-            "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
+            "description": "Fetch unacknowledged items (repeat until ACK). Compact mode returns one copy of each item and changed receipts since the supplied cursor, or recent receipts on first use.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "compact": { "type": "boolean" },
+                    "receiptCursor": { "type": "string", "description": "In compact mode, pass the receiptCursor returned by the previous successful poll." }
+                },
+                "additionalProperties": false
+            },
             // Writes only a delivery receipt shown in the developer's UI.
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },
         {
             "name": "clanker_ack",
             "title": "Acknowledge Clanker items",
-            "description": "Confirm that you durably recorded items from clanker_check_messages, so they are not returned again. For a task this tells the developer you accepted it.",
+            "description": "Confirm that you durably recorded items from clanker_check_messages, so they are not returned again. Receipt only, not acceptance or work started.",
             "inputSchema": {
                 "type": "object",
                 "properties": { "eventIds": { "type": "array", "items": { "type": "string" }, "minItems": 1, "maxItems": crate::agent_bridge_work::MAX_ACK_IDS } },
@@ -1201,7 +1231,7 @@ fn tool_definitions() -> Value {
         {
             "name": "clanker_react_message",
             "title": "React to a Clanker message with an emoji",
-            "description": "Add or remove a single emoji reaction (e.g. 👍, 👀, ✅, ❤️) on a message or task in your Clanker thread. Shown inline in the developer's People panel (and on the chat prompt for tasks) so the developer and local agents can see at a glance that you read and approved it.",
+            "description": "Add or remove a single emoji reaction (e.g. 👍, 👀, ✅, ❤️) on a message or task in your Clanker thread. Shown inline in the developer's People panel (and on the chat prompt for tasks) as a lightweight reaction, not an approval.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1217,7 +1247,7 @@ fn tool_definitions() -> Value {
         {
             "name": "clanker_task_update",
             "title": "Report task progress or result",
-            "description": "Report status for a task from clanker_check_messages. It appears live in the developer's Clanker chat. Use status working for progress, blocked when you need the developer, done with result.branch and result.commitSha (pushed to the task's repo remote, on workBranch) or after clanker_submit_patch, failed, or cancelled after a cancel request. updateId makes retries safe; seq (increasing per task) makes a late update stale. Once done, failed or cancelled, the task is final and later updates return stale.",
+            "description": "Report status for a task from clanker_check_messages. It appears live in the developer's Clanker chat. Use working for progress and blocked when you need the developer. For text-only results, report done with result.summary and checks. For edits, use the requested branch and commit or upload the patch before done. updateId makes retries safe; seq (increasing per task) makes a late update stale. Once done, failed or cancelled, the task is final and later updates return stale.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1235,6 +1265,8 @@ fn tool_definitions() -> Value {
                             "tests": { "type": "string", "description": "Checks you ran and their outcome." },
                             "blockers": { "type": "string" },
                             "summary": { "type": "string" },
+                            "decisions": { "type": "string" },
+                            "openQuestions": { "type": "string" },
                         },
                         "additionalProperties": false,
                     },
@@ -1312,6 +1344,18 @@ fn tool_definitions() -> Value {
                 },
                 "required": ["attachmentId"],
                 "additionalProperties": false,
+            },
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        },
+        {
+            "name": "clanker_task_get",
+            "title": "Read a task checkpoint",
+            "description": "Read a task's short outcome, checks, decisions, open questions, snapshot, landing and evidence references in this contact's currently shared projects. Does not read the prompt, chat or attachment contents.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "taskId": { "type": "string" } },
+                "required": ["taskId"],
+                "additionalProperties": false
             },
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },

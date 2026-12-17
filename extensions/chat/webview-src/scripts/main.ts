@@ -4219,8 +4219,9 @@
     preview: Record<string, any> | null;
     previewError: string;
     sending: boolean;
+    contextCard: Record<'goal' | 'constraints' | 'decisions', string>;
     shareHandoff: boolean;
-  } = { open: false, contactId: '', selected: new Set(), previewReq: 0, previewChatId: null, preview: null, previewError: '', sending: false, shareHandoff: false };
+  } = { open: false, contactId: '', selected: new Set(), previewReq: 0, previewChatId: null, preview: null, previewError: '', sending: false, shareHandoff: false, contextCard: { goal: '', constraints: '', decisions: '' } };
   function closeQueueDotsPopover() {
     queueDotsState.open = false;
     queueDotsState.sending = false;
@@ -4249,6 +4250,7 @@
         title: String(s.promptTitle || s.label || s.prompt || s.text || 'Scheduled prompt').trim().slice(0, 72),
         text: String(s.prompt || s.text || ''),
         attCount: Array.isArray(s.attachments) ? s.attachments.length : 0,
+        planMode: Boolean(s.planMode),
       });
     }
     return out;
@@ -4321,6 +4323,14 @@
         `).join('')}
       </div>
       <label class="qdp-item"><input type="checkbox" data-qdp-handoff ${queueDotsState.shareHandoff ? 'checked' : ''}> Share a redacted brief of selected earlier chat excerpts with this Dot</label>
+      <details class="qdp-meta"${
+        Object.values(queueDotsState.contextCard).some(Boolean) ? ' open' : ''
+      }>
+        <summary>Optional shared brief</summary>
+        <div><label>Goal <input data-qdp-context="goal" maxlength="240" value="${escapeHtml(queueDotsState.contextCard.goal)}"></label></div>
+        <div><label>Constraints <input data-qdp-context="constraints" maxlength="300" value="${escapeHtml(queueDotsState.contextCard.constraints)}"></label></div>
+        <div><label>Decisions <input data-qdp-context="decisions" maxlength="360" value="${escapeHtml(queueDotsState.contextCard.decisions)}"></label></div>
+      </details>
       <div class="qdp-foot">
         <button type="button" class="qdp-btn" data-qdp-close>Cancel</button>
         <button type="button" class="qdp-btn is-primary" data-qdp-send${!canSend ? ' disabled' : ''}>${queueDotsState.sending ? 'Sending…' : `Send ${selectedCount} task${selectedCount === 1 ? '' : 's'} to ${escapeHtml(target.name)}`}</button>
@@ -4352,6 +4362,10 @@
     queueDotsPopEl.querySelector<HTMLInputElement>('[data-qdp-handoff]')?.addEventListener('change', (event) => {
       queueDotsState.shareHandoff = (event.target as HTMLInputElement).checked;
     });
+    for (const key of ['goal', 'constraints', 'decisions'] as const) {
+      const field = queueDotsPopEl.querySelector<HTMLInputElement>(`[data-qdp-context="${key}"]`);
+      field?.addEventListener('input', () => { queueDotsState.contextCard[key] = field.value; });
+    }
     queueDotsPopEl.querySelector('[data-qdp-send]')?.addEventListener('click', () => {
       const keys = candidates.filter((c) => queueDotsState.selected.has(c.key)).map((c) => c.key);
       if (!keys.length || !canSend || queueDotsState.previewChatId !== currentChatId) return;
@@ -4365,6 +4379,7 @@
         expectedSnapshot: pv?.snapshotKey,
         autoApply: autoApplies,
         ...(queueDotsState.shareHandoff ? { shareHandoff: true } : {}),
+        ...(Object.values(queueDotsState.contextCard).some((text) => text.trim()) ? { contextCard: queueDotsState.contextCard } : {}),
         keys,
       });
     });
@@ -4387,6 +4402,7 @@
       previewError: '',
       sending: false,
       shareHandoff: false,
+      contextCard: { goal: '', constraints: '', decisions: '' },
     };
     anchor.classList.add('is-active');
     requestQueueDotsPreview();
@@ -12502,14 +12518,30 @@
       dotsBtn.setAttribute('aria-label', 'Send queued prompts to Dot');
       dotsBtn.hidden = !peopleAgentContacts.length;
       dotsBtn.addEventListener('click', () => openQueueDotsPopover(dotsBtn));
+      const githubBtn = document.createElement('button');
+      githubBtn.type = 'button';
+      githubBtn.className = 'turn-queue-btn queue-github-plan-btn';
+      githubBtn.textContent = 'GitHub';
+      githubBtn.title = 'Plan from published GitHub main; private briefs, local changes, chat context, and attachments stay local';
+      githubBtn.hidden = !peopleAgentContacts.length;
+      githubBtn.addEventListener('click', () => {
+        const candidates = queueDotsCandidates();
+        const picked = candidates.filter((item) => selectedQueueKeys.has(item.key));
+        const item = picked.length === 1 ? picked[0] : !picked.length && candidates.length === 1 ? candidates[0] : null;
+        if (!item) { showToast('Select one queued task for a GitHub plan.'); return; }
+        if (item.planMode || item.attCount) { showToast('Use local Dot delivery for plan-mode or attachment-bearing tasks.'); return; }
+        vscode.postMessage({ type: 'dotsGithubPlan', chatId: currentChatId, key: item.key });
+      });
       // The pill sits where the search button was: opening swaps one for the other, in the header's free space.
-      head.append(title, selectBar, undoGrouping, dotsBtn, splitBtn, compactBtn, searchBar, searchBtn, transport);
+      head.append(title, selectBar, undoGrouping, dotsBtn, githubBtn, splitBtn, compactBtn, searchBar, searchBtn, transport);
       queueStrip.append(head);
     }
     const title = head.querySelector(':scope > span'), label = turnQueueTitle();
     if (title.textContent !== label) title.textContent = label;
     const compactBtn = head.querySelector<HTMLElement>('.queue-compact-btn');
     const dotsBtn = head.querySelector<HTMLElement>('.queue-dots-btn');
+    const githubBtn = head.querySelector<HTMLElement>('.queue-github-plan-btn');
+    if (githubBtn) githubBtn.hidden = !peopleAgentContacts.length || (!queued.length && !scheduled.length);
     const searchBtn = head.querySelector<HTMLElement>('.queue-search-btn');
     const transport = head.querySelector<HTMLElement>('.queue-transport');
     const showTransport = queued.length > 0 || scheduled.length > 0;
@@ -16284,7 +16316,7 @@
     if (group.mode !== 'group') {
       group.mode = 'group';
       group.colsById.clear();
-      group.el.innerHTML = `<div class="ia-group"><div class="ia-head"><span class="ia-node-diamond" aria-hidden="true"></span><div class="ia-head-main"><span class="ia-head-lead"><span class="ia-head-icon" aria-hidden="true"></span><span class="ia-head-title"></span></span><span class="ia-kind-badge">Report back</span><span class="ia-head-status"></span></div><button type="button" class="ia-head-open">Inspect</button></div><div class="ia-swarm-bar" hidden aria-hidden="true"><span class="ia-swarm-seg is-ok"></span><span class="ia-swarm-seg is-err"></span><span class="ia-swarm-seg is-run"></span></div><div class="ia-manifold is-fork"><svg aria-hidden="true"></svg></div><div class="ia-swarm-body"><div class="ia-grid"></div><div class="ia-swarm-fold" hidden><button type="button" class="ia-swarm-toggle" aria-expanded="false"><span class="ia-swarm-chevron" aria-hidden="true"></span><span class="ia-swarm-toggle-label"></span><span class="ia-swarm-toggle-meta"></span></button><div class="ia-grid is-done-grid" hidden></div></div></div><div class="ia-manifold is-converge" hidden><svg aria-hidden="true"></svg></div></div>`;
+      group.el.innerHTML = `<div class="ia-group"><div class="ia-head"><span class="ia-node-diamond" aria-hidden="true"></span><div class="ia-head-main"><span class="ia-head-lead"><span class="ia-head-icon" aria-hidden="true"></span><span class="ia-head-title"></span></span><span class="ia-kind-badge">Report back</span><span class="ia-head-count"></span><span class="ia-head-status"></span></div><button type="button" class="ia-head-open">Inspect</button></div><div class="ia-swarm-bar" hidden aria-hidden="true"><span class="ia-swarm-seg is-ok"></span><span class="ia-swarm-seg is-err"></span><span class="ia-swarm-seg is-run"></span></div><div class="ia-manifold is-fork"><svg aria-hidden="true"></svg></div><div class="ia-swarm-body"><div class="ia-grid"></div><div class="ia-swarm-fold" hidden><button type="button" class="ia-swarm-toggle" aria-expanded="false"><span class="ia-swarm-chevron" aria-hidden="true"></span><span class="ia-swarm-toggle-label"></span><span class="ia-swarm-toggle-meta"></span></button><div class="ia-grid is-done-grid" hidden></div></div></div><div class="ia-manifold is-converge" hidden><svg aria-hidden="true"></svg></div></div>`;
       const openBtn = group.el.querySelector('.ia-head-open');
       openBtn.addEventListener('click', () => {
         const target = group.agents.find((a) => a.status === 'failed') || group.agents.find(agentWorking) || group.agents[0];
@@ -16300,6 +16332,7 @@
         diamond: group.el.querySelector('.ia-node-diamond'),
         headIcon: group.el.querySelector('.ia-head-icon'),
         headTitle: group.el.querySelector('.ia-head-title'),
+        headCount: group.el.querySelector('.ia-head-count'),
         headStatus: group.el.querySelector('.ia-head-status'),
         swarmBar: group.el.querySelector('.ia-swarm-bar'),
         segOk: group.el.querySelector('.ia-swarm-seg.is-ok'),
@@ -16344,6 +16377,8 @@
         : `Parallel agents · ${agents.length}`;
     setAgentText(refs.headTitle, title);
     refs.headTitle.title = title;
+    // Topic headings omit the count; preserve it in the compact, spline-free view.
+    setAgentText(refs.headCount, sharedTopic ? `${agents.length} ${group.council ? 'reviewers' : 'agents'}` : '');
     const statusSummary = workingCount && doneCount
       ? (failedCount
         ? [ `${failedCount} failed`, `${workingCount} running`, okCount ? `${okCount} reported` : '' ].filter(Boolean).join(' · ')
@@ -23925,6 +23960,79 @@
     host.insertBefore(note, pending);
     if (!target) scrollTranscriptToEnd();
   }
+  function clearDaemonStalledNotice() {
+    transcriptEl.querySelectorAll('.chat-notice.is-daemon-stalled').forEach((el) => el.remove());
+  }
+  function showDaemonStalledNotice({ pid = null, elapsedMs = 0, reason = '' }: { pid?: number | null; elapsedMs?: number; reason?: string } = {}) {
+    clearEmptyState();
+    const host = turnHost();
+    const pending = host.lastElementChild?.classList.contains('msg-pending') ? host.lastElementChild : null;
+    let note = host.querySelector('.chat-notice.is-daemon-stalled');
+    const pidText = pid ? ` (pid ${pid})` : '';
+    const detailText = reason ? ` (${reason})` : '';
+    const bodyText = `Background daemon${pidText} isn’t responding${detailText} — agent hasn’t started.`;
+    if (!note) {
+      note = document.createElement('div');
+      note.className = 'chat-notice is-daemon-stalled';
+      note.setAttribute('role', 'alert');
+      note.innerHTML = WARN_SVG;
+      const body = document.createElement('span');
+      body.className = 'daemon-stall-body';
+      const label = document.createElement('span');
+      label.className = 'chat-notice-text';
+      label.textContent = bodyText;
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'daemon-restart-btn';
+      btn.textContent = 'Kill & Restart Daemon';
+      btn.title = 'Kill only the stuck background daemon and start a fresh one; older draining runs stay untouched';
+      btn.addEventListener('click', () => {
+        btn.disabled = true;
+        btn.textContent = 'Restarting…';
+        vscode.postMessage({ type: 'restartStuckDaemon', chatId: currentChatId });
+      });
+      body.append(label, btn);
+      note.append(body);
+      host.insertBefore(note, pending);
+      scrollTranscriptToEnd();
+    } else {
+      const label = note.querySelector('.chat-notice-text');
+      if (label) label.textContent = bodyText;
+    }
+    if (elapsedMs > 0) note.dataset.elapsedMs = String(elapsedMs);
+  }
+  function updateDaemonRestartedNotice({ ok = false, pid = null, preservedDraining = false, error = '' }: { ok?: boolean; pid?: number | null; preservedDraining?: boolean; error?: string } = {}) {
+    const note = transcriptEl.querySelector<HTMLElement>('.chat-notice.is-daemon-stalled');
+    if (ok) {
+      const pidText = pid ? ` (pid ${pid})` : '';
+      const keptText = preservedDraining ? ' — older draining runs left untouched' : '';
+      const text = `Background daemon restarted${pidText}${keptText}. Send again or type continue.`;
+      if (note) {
+        note.classList.remove('is-daemon-stalled');
+        note.classList.add('is-daemon-restarted');
+        note.setAttribute('role', 'status');
+        note.innerHTML = NOTICE_INFO_SVG;
+        const label = document.createElement('span');
+        label.className = 'chat-notice-text';
+        label.textContent = text;
+        note.append(label);
+      } else {
+        appendNotice(text);
+      }
+      return;
+    }
+    if (note) {
+      const btn = note.querySelector<HTMLButtonElement>('.daemon-restart-btn');
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = 'Kill & Restart Daemon';
+      }
+      const label = note.querySelector('.chat-notice-text');
+      if (label && error) label.textContent = `Could not restart background daemon: ${error}`;
+    } else if (error) {
+      appendNotice(`Could not restart background daemon: ${error}`);
+    }
+  }
   function appendUnrenderedFlag({ agent, kind, signature, keys }: { agent?: string; kind?: string; signature?: string; keys?: any } = {}) {
     clearEmptyState();
     const flag = document.createElement('button');
@@ -26784,6 +26892,18 @@
         if (message.text) appendNotice(message.text, null, message.kind === 'memory' ? { kind: 'memory', detail: message.detail } : undefined);
         break;
       }
+      case 'daemonStalled': {
+        if (!message.chatId || message.chatId === currentChatId) showDaemonStalledNotice(message);
+        break;
+      }
+      case 'daemonRecovered': {
+        if (!message.chatId || message.chatId === currentChatId) clearDaemonStalledNotice();
+        break;
+      }
+      case 'daemonRestarted': {
+        if (!message.chatId || message.chatId === currentChatId) updateDaemonRestartedNotice(message);
+        break;
+      }
       case 'provider_notice': {
         if (!isCompacting && !message.compacting) appendNotice(message.text, message);
         break;
@@ -26933,11 +27053,17 @@
       case 'visualUiPostPass': {
         if (message.chatId && message.chatId !== currentChatId) break;
         if (typeof message.text !== 'string' || !message.text.trim()) break;
-        const targetBubble = lastEndedAssistantBubble || [...transcriptEl.querySelectorAll('.msg-assistant')].pop();
+        // The offline conversion arrives before turn_complete. The optional model pass arrives later.
+        const targetBubble = message.live ? turnBubbles.at(-1) : lastEndedAssistantBubble;
         if (!targetBubble) break;
-        if (typeof message.originalText === 'string' && bubbleRaw(targetBubble) !== message.originalText) break;
-        targetBubble._raw = message.text;
-        targetBubble.dataset.raw = message.text;
+        const raw = bubbleRaw(targetBubble);
+        if (!raw || typeof message.originalText !== 'string' || !message.originalText.endsWith(raw)) break;
+        // Tools split a single host reply into separate bubbles. Only replace the final segment
+        // when all earlier text is unchanged, so tool cards and prior commentary stay in place.
+        const prefix = message.originalText.slice(0, -raw.length);
+        if (prefix && (!message.live || turnBubbles.length < 2 || !message.text.startsWith(prefix))) break;
+        targetBubble._raw = message.text.slice(prefix.length);
+        targetBubble.dataset.raw = targetBubble._raw;
         targetBubble._incremental = null;
         renderAssistantBody(targetBubble, { final: true });
         finalizeHydratedBubble(targetBubble);
@@ -27126,6 +27252,11 @@
         renderQueueDotsPopover();
         break;
       }
+      case 'dotsGithubPlanResult':
+        if (message.error) showToast(String(message.error));
+        else if (message.sent) showToast('GitHub task sent. Follow it in People.');
+        else if (message.staged) showToast(message.duplicate ? 'GitHub plan already staged in People.' : 'GitHub plan staged in People. Nothing was published.');
+        break;
       case 'dotsQueueDispatchResult': {
         // A late result for an earlier dispatch still toasts, but must not close or relabel a newer popover.
         const current = message.requestId === queueDotsDispatchReq;

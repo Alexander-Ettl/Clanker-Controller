@@ -1886,7 +1886,7 @@ async function planTurn(run, message, deps) {
     const check = shouldMatchSkills(text, { restartRecovery: Boolean(message.restartRecovery), slashCommand: Boolean(slashAgent || codexCommand) });
     const shortUiHit = check.skip && check.reason === 'short_or_ack' && detectUiIntent(text).matched;
     if (!check.skip || shortUiHit) {
-      const skillCatalog = discoverSkills({ workspaceDir: deps.workspaceDir, bundledDir: path.join(__dirname, 'skills'), teamSkillRoots: deps.knowledge?.skillRootsFor?.(run.chat.projectId) });
+      const skillCatalog = discoverSkills({ workspaceDir: deps.workspaceDir, teamSkillRoots: deps.knowledge?.skillRootsFor?.(run.chat.projectId) });
       discoveredSkillList = skillCatalog.skills;
       activeSkillPrefs = deps.getSkillPrefs ? deps.getSkillPrefs() : normalizeSkillPrefs();
       if (!check.skip && autoSkillOn && deps.routing) {
@@ -1995,14 +1995,14 @@ async function planTurn(run, message, deps) {
   // pipeline's suffix, which asks for the last step. A slash command goes as typed.
   const systemPrompt = deps.getSystemPrompt?.() || '';
   const modelPrompt = promptFor(deps.getModelPrompts?.(), used);
-  const skillNotes = !slashAgent ? resolveAttachedSkillNotes(promptText, dispatch.agent, { workspaceDir: deps.workspaceDir, bundledDir: path.join(__dirname, 'skills'), teamSkillRoots: deps.knowledge?.skillRootsFor?.(run.chat.projectId) }) : '';
+  const skillNotes = !slashAgent ? resolveAttachedSkillNotes(promptText, dispatch.agent, { workspaceDir: deps.workspaceDir, teamSkillRoots: deps.knowledge?.skillRootsFor?.(run.chat.projectId) }) : '';
   // Knowledge bases linked to this project (lib/knowledge.js): their paths each turn, their top level when the session is new.
   const knowledgeNote = !slashAgent ? deps.knowledge?.promptNote(run.chat.projectId, { fresh: routingDecision?.action === 'new' || !run.chat.sessions?.[dispatch.agent]?.id }) || '' : '';
   // A new session gets a ~100-word capability index (visual blocks, renders, Secure Text Transfer, ...) and resumes with that memory afterwards; turned off by aiChatPanel.capabilitiesHint.
   const freshSession = routingDecision?.action === 'new' || !run.chat.sessions?.[dispatch.agent]?.id;
   const capHintOn = Boolean(vscode.workspace.getConfiguration('aiChatPanel').get('capabilitiesHint', true));
   const uiBlocksNote = !slashAgent && capHintOn && freshSession
-    ? capabilitiesHint(path.join(__dirname, 'skills', 'clanker-controller', 'SKILL.md')) : '';
+    ? capabilitiesHint(path.join(getPathsMod().extensionRoot(), 'skills', 'clanker-controller', 'SKILL.md')) : '';
   // GENUI-02: Ultra-compact (~45-55 token) inline schema hint when deterministic UI intent or clanker-ui-blocks matched.
   // Zero tokens on ordinary code/debugging/prose prompts; strictly respects autoMatch['clanker-ui-blocks'] === false.
   const uiBlocksOptedOut = activeSkillPrefs?.autoMatch?.['clanker-ui-blocks'] === false;
@@ -2014,39 +2014,35 @@ async function planTurn(run, message, deps) {
         autoMatch: activeSkillPrefs?.autoMatch || {},
       })
     : '';
-  // Slice 3: Adaptive workspace domain lens & intelligence-tier scaffolding (T1/T2/T3 + 15% holdout telemetry).
+  // Borderline visual requests can get a short, optional reminder. Explicit matches already
+  // have a schema above. Never add a second cue or count those turns as unhinted controls.
   let adaptiveSteeringNote = '';
   run.lastTurnSteering = null;
-  if (!slashAgent && !codexCommand && !message.restartRecovery && !message.questionAnswer && capHintOn) {
+  if (capHintOn && !targetedUiHint && !autoSkill && !uiBlocksOptedOut &&
+      discoveredSkillList?.some(skill => skill.name === 'clanker-ui-blocks' && !skill.disableModelInvocation) &&
+      detectUiIntent(text).ambiguous) {
     try {
       const scaffolding = getScaffoldingMod();
       const domainId = cachedWorkspaceDomain(deps.workspaceDir);
-      const triggers: string[] = [];
-      if (domainId !== 'general' && domainId !== 'software') triggers.push('domain_detected');
-      if (targetedUiHint && !uiBlocksOptedOut) triggers.push('ui_intent_positive');
-      if (dispatch.agent === 'claude') triggers.push('mcp_present_available');
       const turnIndex = (run.chat.messages || []).filter((m) => m.role === 'user').length;
       const composed = scaffolding.composeTurnSteering({
         domainId,
         model: used,
         benchmarks: deps.routing?.router?.getBenchmarks?.() || null,
         freshSession,
-        triggers,
+        triggers: ['visual_opportunity'],
         sessionId: run.chat.id || 'default',
         turnIndex,
       });
-      if (composed?.evaluated?.length) {
+      const evaluated = composed.evaluated.filter(r => r.rule_id === 'ui-block-inline-schema');
+      if (evaluated.length) {
         run.lastTurnSteering = {
           domainId,
-          modelFamily: used?.model || used?.id || dispatch.agent,
+          modelFamily: composed.modelFamily,
           band: composed.band,
-          evaluated: composed.evaluated,
+          evaluated,
         };
-        // Avoid duplicating targetedUiHint if already injected; emit non-UI domain/MCP steering lines cleanly.
-        const extraLines = composed.evaluated
-          .filter((r) => r.injected && r.text && !(targetedUiHint && r.ruleId === 'ui-block-inline-schema'))
-          .map((r) => r.text);
-        if (extraLines.length) adaptiveSteeringNote = extraLines.join('\n');
+        adaptiveSteeringNote = evaluated.filter(r => r.included).map(r => r.text).join('\n');
       }
     } catch { /* adaptive steering is strictly fail-open */ }
   }
@@ -2074,6 +2070,7 @@ async function planTurn(run, message, deps) {
   let transcript;
   const transcriptFile = () => (transcript === undefined ? (transcript = deps.chatStore?.transcript?.(run.chat) || null) : transcript);
   const bounded = vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('boundedHandoff', false);
+  // Dot gets its scoped project/task reference, never a replay of local provider context.
   const briefing = from => dispatch.agent === 'dots' ? '' : providerBriefing(run.chat.messages, dispatch.agent, from, projectLabel, transcriptFile, bounded);
   const compose = (handoff, fresh) => [fresh ? dispatch.directive : '', dispatch.contract, handoff, promptText].filter(Boolean).join('\n\n');
   const prompt = codexCommand ? codexCommand.prompt : slashAgent ? promptText : session?.id ? compose(briefing(session.seen || 0), false) : compose(briefing(0), true);
@@ -4141,7 +4138,19 @@ class ChatRun {
       || defaultModel('codex')
       || defaultModel('gemini');
     const agent = chosen?.agent || this.turnAgent || 'claude';
-    const model = chosen?.model || (typeof this.turnModel === 'string' ? this.turnModel : undefined);
+    const rawModel = chosen?.model || (typeof this.turnModel === 'string' ? this.turnModel : undefined);
+    const bakedEffortRe = /-(?:minimal|low|medium|high|xhigh|max)$/i;
+    let model = rawModel;
+    let sideEffort: string | null = 'low';
+    if (agent === 'gemini' && model && bakedEffortRe.test(model)) {
+      // agy rejects `--effort low` when `--model` already carries a baked effort suffix (e.g. gemini-4-neon-high).
+      const lowCandidate = model.replace(bakedEffortRe, '-low');
+      const lowSibling = getAvailableModels().find((m) => m.agent === 'gemini' && m.model?.toLowerCase() === lowCandidate.toLowerCase());
+      if (lowSibling) {
+        model = lowSibling.model;
+      }
+      sideEffort = null;
+    }
     const label = chosen?.label || providers.get(agent)?.name || agent;
 
     const sideEngine = makeStreamEngine({
@@ -4191,7 +4200,7 @@ class ChatRun {
         prompt,
         attachments: [],
         model: model || null,
-        effort: 'low',
+        effort: sideEffort,
         planMode: true,
         permissionMode: 'ask',
         interactive: false,
@@ -4697,6 +4706,24 @@ class ChatRun {
       // The live process ended or the bridge dropped: say so, and fall back to per-turn runs.
       if (event.state === 'ended' && this.remote) { this.remote = null; this.post({ type: 'remoteState', on: false }); this.post({ type: 'notice', text: 'Remote Control ended (the Claude process exited). Send /remote-control to start it again.' }); }
       if ((event.state === 'disconnected' || event.state === 'failed') && this.remote) this.post({ type: 'notice', text: `Remote Control ${event.state}; Claude Code reconnects on its own when it can.` });
+      return;
+    }
+    if (event.type === 'daemon_stalled') {
+      const pidLabel = event.pid ? ` (pid ${event.pid})` : '';
+      const secs = event.elapsedMs ? `${Math.round(event.elapsedMs / 1000)}s` : '';
+      const detail = event.reason ? ` (${event.reason})` : secs ? ` after ${secs}` : '';
+      log('warn', `Background daemon${pidLabel} did not acknowledge turn start${detail}.`);
+      this.post({
+        type: 'daemonStalled',
+        chatId: this.chat.id,
+        pid: event.pid ?? null,
+        elapsedMs: event.elapsedMs ?? 0,
+        reason: event.reason || '',
+      });
+      return;
+    }
+    if (event.type === 'daemon_recovered') {
+      this.post({ type: 'daemonRecovered', chatId: this.chat.id });
       return;
     }
     if (event.type === 'context_reset') { if (event.agent === this.turnAgent) this.recordContextReset(event); return; }
@@ -5570,7 +5597,7 @@ class ChatRun {
               blockTypes: lifted.blockTypes,
             };
             this.save();
-            this.post({ type: 'visualUiPostPass', chatId: this.chat.id, text: lifted.text, originalText: finishedReplyText });
+            this.post({ type: 'visualUiPostPass', live: true, chatId: this.chat.id, text: lifted.text, originalText: finishedReplyText });
           }
         } catch (err) {
           log.warn('genui-postpass', `deterministic lift failed: ${err?.message || err}`);
@@ -5590,15 +5617,21 @@ class ChatRun {
       if (this.lastTurnSteering?.evaluated?.length && !event.interrupted && !event.error && reply && !reply.compact && this.deps.sessionDir) {
         try {
           const scaffolding = getScaffoldingMod();
-          const hasUiBlock = /```clanker-ui\b/i.test(finishedReplyText);
+          const visuals = getGenUiPostPassMod();
+          const extracted = visuals.extractClankerUiBlocks(finishedReplyText);
+          const hasUiBlock = extracted.blocks.length > 0;
+          const schemaValid = hasUiBlock && extracted.ok && extracted.blocks.every(({ raw }) => {
+            try { return visuals.validateUiBlockSpec(JSON.parse(raw), { rawJson: raw }).ok; }
+            catch { return false; }
+          });
           for (const rule of this.lastTurnSteering.evaluated) {
             scaffolding.recordScaffoldingOutcome(this.deps.sessionDir, {
               modelFamily: this.lastTurnSteering.modelFamily,
               band: this.lastTurnSteering.band,
-              ruleId: rule.ruleId,
+              ruleId: rule.rule_id,
               arm: rule.arm,
-              adopted: rule.ruleId === 'ui-block-inline-schema' || rule.ruleId === 'clanker-present-cue' ? hasUiBlock : true,
-              schemaValid: hasUiBlock,
+              adopted: hasUiBlock,
+              schemaValid,
             });
           }
         } catch { /* telemetry must never affect turn completion */ }
@@ -6444,6 +6477,32 @@ class ChatWindowHost {
       case 'setRoutingMode': void this.deps.routing?.setMode(message.mode).catch(() => this.pushRoutingMode()); break;
       case 'requestRoutingMode': void this.pushRoutingMode(); break;
       case 'send': await this.startTurn(message); break;
+      case 'restartStuckDaemon': {
+        const postResult = (payload: AnyRecord) => this.panel?.webview.postMessage({ type: 'daemonRestarted', chatId: this.chat.id, ...payload });
+        try {
+          const allRuns = [...(this.deps.chatWindowManager?.runs?.values() || [])];
+          for (const run of allRuns) {
+            if (run?.streamEngine?._daemonStalled || (run === this.run && run.turn)) {
+              run.stop();
+            }
+          }
+          const result = await restartLocalDaemon({ force: true, scope: 'primary', allowDevTarget: true });
+          this.deps.onDaemonDrainChanged?.();
+          if (!result?.handle) {
+            postResult({ ok: false, error: 'No clankerd binary found; using stdio fallback.' });
+            break;
+          }
+          postResult({
+            ok: true,
+            previousPid: result.previousPid ?? null,
+            pid: result.handle.pid ?? null,
+            preservedDraining: Boolean(result.preservedDraining),
+          });
+        } catch (err) {
+          postResult({ ok: false, error: err?.message || String(err) });
+        }
+        break;
+      }
       case 'steerWithoutInterrupt': await this.run.steerWithoutInterrupt(message); break;
       case 'setReplyReaction': {
         if (message.chatId && message.chatId !== this.chat.id) break;
@@ -6798,6 +6857,97 @@ class ChatWindowHost {
       case 'pauseTurnQueue': this.deps.chatWindowManager.runFor(message.chatId)?.pauseQueue(message.paused); break;
       case 'setQueuedPauseBefore': this.deps.chatWindowManager.runFor(message.chatId)?.setQueuedPauseBefore(message.id, message.pauseBefore === true); break;
       case 'removeQueuedTurn': this.deps.chatWindowManager.runFor(message.chatId)?.removeQueuedTurn(message.id); break;
+      case 'dotsGithubPlan': {
+        let reserved;
+        const post = (payload: AnyRecord) => this.panel?.webview.postMessage({ type: 'dotsGithubPlanResult', ...payload });
+        try {
+          const chatId = String(message.chatId || '');
+          const run = this.deps.chatWindowManager.runFor(chatId);
+          const projectId = String(run?.chat?.projectId || '');
+          if (!projectId || run.chat.private || run.chat.isPrivate || run.chat.worktree?.path) {
+            throw Error('Open the original, non-private project chat to plan GitHub delivery.');
+          }
+          const key = String(message.key || '');
+          const selected = () => {
+            if (key.startsWith('turn:')) return (run.queue || []).find((item) => item?.queued && !item.editing && `turn:${item.id}` === key);
+            const scheduler = this.deps.schedulerQueue;
+            return scheduler?.loaded && (scheduler.tasks || []).find((item) =>
+              item?.chatId === chatId && !item.editing && !item.recurring && !item.recurrence && !item.quotaResume
+              && ['pending', 'queued'].includes(item.status) && `scheduled:${item.id}` === key);
+          };
+          const item = selected();
+          if (!item || (item.projectId && item.projectId !== projectId)) throw Error('Choose one queued task in this project.');
+          if (item.planMode || item.attachments?.length) throw Error('Keep plan-mode and attachment-bearing tasks in the local Dot lane.');
+          // The queued prompt is only compared locally for staleness. It is never copied into the GitHub plan.
+          const version = JSON.stringify([item.prompt || item.text || '', item.planMode, item.attachments]);
+          const sessionDir = peopleSessionDir(this.deps);
+          const agents = require('./lib/providers/dots.ts').connectedAgents(sessionDir);
+          if (!agents.length) throw Error('Connect a Dot first.');
+          const picks = agents.map((agent) => ({ label: agent.name, contactId: agent.contactId }));
+          const target = picks.length === 1 ? picks[0] : await vscode.window.showQuickPick(picks, { title: 'Dot for the GitHub delivery plan' });
+          if (!target) { post({ cancelled: true }); break; }
+          const client = getClankerdClientMod().getActiveServiceClient('agentBridge', 1);
+          if (!client || typeof client.dotsGithubPreview !== 'function' || typeof client.dotsGithubStage !== 'function') {
+            throw Error('The Clanker service does not support GitHub planning.');
+          }
+          const input = (title: string, prompt: string, limit: number, optional = false) => vscode.window.showInputBox({
+            title, prompt, ignoreFocusOut: true,
+            validateInput: (text) => text.length > limit ? `Use at most ${limit} characters.` : !optional && !text.trim() ? 'Enter a value.' : undefined,
+          });
+          const title = await input('GitHub plan: public title', 'Enter a title intended for a public issue and draft pull request.', 120);
+          if (title === undefined) { post({ cancelled: true }); break; }
+          const summary = await input('GitHub plan: public summary', 'Describe the work for Dot and GitHub. The queued prompt and history stay local.', 1200);
+          if (summary === undefined) { post({ cancelled: true }); break; }
+          const scope = await input('GitHub plan: allowed paths', 'Comma-separated repository-relative files or directories.', 2400);
+          if (scope === undefined) { post({ cancelled: true }); break; }
+          const todo = await input('GitHub plan: delegated TODO IDs', 'Optional IDs in TODO.md. Sync only these entries when GitHub status changes.', 384, true);
+          if (todo === undefined) { post({ cancelled: true }); break; }
+          const list = (text: string) => text.split(',').map((value) => value.trim()).filter(Boolean);
+          const params = { sessionDir, contactId: target.contactId, projectId, sourceQueueId: key, title, summary, paths: list(scope), todoIds: list(todo) };
+          const preview: AnyRecord = await client.dotsGithubPreview(params);
+          if (preview.status !== 'preview' || typeof preview.previewKey !== 'string' || preview.plan?.publishingEnabled !== false || preview.plan?.sendEnabled !== false) {
+            throw Error('The public GitHub destination could not be verified.');
+          }
+          const plan = preview.plan;
+          const detail = [
+            `Public repo: ${plan.repository}`, `Published main: ${plan.baseSha}`, `Planned branch: ${plan.headRef}`,
+            `Title: ${plan.title}`, `Summary: ${plan.summary}`, `Paths: ${plan.paths.join(', ')}`,
+            plan.todos?.length ? `TODO IDs: ${plan.todos.map((entry) => entry.id).join(', ')}` : '',
+            preview.overlaps?.length ? 'Warning: selected paths overlap another staged GitHub plan.' : '',
+            'Private briefs, chat context, uncommitted changes, and attachments stay local. Send to Dot authorizes this public brief, one issue, a branch and a draft PR. Dot may publish code and visual evidence. No merge or local apply. Stage plan saves a local preview only. Nothing is published when staging.',
+          ].filter(Boolean).join('\n');
+          const answer = await vscode.window.showWarningMessage('Delegate to ' + target.label + ' on GitHub?', { modal: true, detail }, 'Send to Dot', 'Stage plan');
+          if (answer !== 'Stage plan' && answer !== 'Send to Dot') { post({ cancelled: true }); break; }
+          const current = selected();
+          if (!current || run.chat.projectId !== projectId || run.chat.private || run.chat.isPrivate || run.chat.worktree?.path
+            || JSON.stringify([current.prompt || current.text || '', current.planMode, current.attachments]) !== version) {
+            throw Error('The queued task or project changed. Prepare it again.');
+          }
+          if (run.dotsDispatching) throw Error('This queue is already being sent.');
+          reserved = run;
+          run.dotsDispatching = true;
+          const confirmed = { ...params, expectedPreviewKey: preview.previewKey };
+          const staged: AnyRecord = await client.dotsGithubStage(confirmed);
+          if (staged.status !== 'staged' || staged.plan?.publishingEnabled !== false || staged.plan?.sendEnabled !== false) throw Error('No local GitHub plan was staged.');
+          this.settingsPane?.broadcastPeople?.(true);
+          if (answer === 'Stage plan') { post({ staged: true, duplicate: staged.duplicate === true }); break; }
+          const receipt = await require('./lib/dots-github-host.ts').githubCommand('send', confirmed);
+          if (!receipt.taskId || receipt.planId !== plan.id) throw Error('Check People before retrying this task.');
+          const remaining = selected();
+          if (remaining && JSON.stringify([remaining.prompt || remaining.text || '', remaining.planMode, remaining.attachments]) === version) {
+            if (key.startsWith('turn:')) run.removeQueuedTurn(key.slice(5));
+            else { await this.deps.schedulerQueue.dequeue(key.slice(10)); this.deps.notifySchedulerQueue?.(); }
+          }
+          this.settingsPane?.broadcastPeople?.(true);
+          await require('./lib/dots-github-host.ts').track({ sessionDir, contactId: target.contactId, projectId, planId: receipt.planId });
+          post({ sent: true, duplicate: receipt.duplicate });
+        } catch (error) {
+          post({ error: error?.message || 'Could not send this GitHub task.' });
+        } finally {
+          if (reserved) { reserved.dotsDispatching = false; void reserved.drain?.(); }
+        }
+        break;
+      }
       case 'dotsQueuePreview': {
         const requestId = message.requestId;
         const postRes = (payload) => this.panel?.webview.postMessage({ type: 'dotsQueuePreviewResult', requestId, ...payload });
@@ -6878,7 +7028,8 @@ class ChatWindowHost {
             // Bound to what the popover showed; clankerd refuses if the repository moved since.
             expectedSnapshot: typeof message.expectedSnapshot === 'string' ? message.expectedSnapshot : '',
             // Never more automatic than the popover promised (policy may have changed since the preview).
-            autoApply: autoApply && message.autoApply === true && !wantedKeys.some((key) => turnMap.get(key)?.planMode),
+            autoApply: autoApply && message.autoApply === true && !items.some((item) => item.intent === 'review'),
+            contextCard: message.contextCard,
             ...(message.shareHandoff === true ? {
               handoffLedger: require('./lib/handoff-ledger.ts').buildLedger(run.chat.messages, { mode: 'share' }),
             } : {}),
@@ -15103,6 +15254,63 @@ class LauncherViewProvider {
           return post({ ...this.peopleSummary(), projects: projects(), bridge });
         }
         case 'thread': return post({ thread: openThread(contactOf(message.contactId).id) });
+        case 'inspectGithubPatch':
+        case 'refreshGithubDelivery': {
+          const contact = contactOf(message.contactId);
+          const planId = String(message.planId || '');
+          const task = people.thread(sessionDir, contact.id).items.find((item) => item.type === 'task' && item.githubPlanId === planId);
+          if (!task || !projects().some(p => p.id === task.projectId)) throw Error('Unknown GitHub delivery.');
+          if (message.action === 'inspectGithubPatch') {
+            if (!task.githubPatch || task.taskStatus !== 'done' || task.autoApply !== false || task.repo?.syncMode !== 'github') throw Error('A completed GitHub patch is required.');
+            const answer = await vscode.window.showWarningMessage('Open the returned patch in a separate review worktree?', { modal: true, detail: task.title }, 'Create worktree');
+            if (answer !== 'Create worktree') return post({ cancelled: true });
+            const client = getClankerdClientMod().getActiveServiceClient('agentBridge', 1);
+            if (!client) throw Error('Start the Clanker service to inspect the patch.');
+            await client.dotsLandTask({ sessionDir, contactId: contact.id, taskId: task.taskId });
+            this.broadcastPeople(true);
+            return post({ ok: true });
+          }
+          const status = await require('./lib/dots-github-host.ts').refresh({ sessionDir, contactId: contact.id, projectId: task.projectId, planId });
+          this.broadcastPeople(true);
+          return post({ ok: true, status: status.status });
+        }
+        case 'reviewGithubDelivery': {
+          const contact = contactOf(message.contactId);
+          if (contact.kind !== 'agent') throw Error('Select the paired Dot for this GitHub plan.');
+          const planId = String(message.planId || '');
+          if (!/^[a-f0-9]{24}$/.test(planId)) throw Error('Unknown staged GitHub plan.');
+          const entry = people.thread(sessionDir, contact.id).items.find((item) => item.type === 'github-plan' && item.id === planId);
+          const projectId = String(entry?.projectId || '');
+          if (!projectId || !projects().some((project) => project.id === projectId)) {
+            throw Error('This GitHub plan is not from a visible registered project.');
+          }
+          const client = getClankerdClientMod().getActiveServiceClient('agentBridge', 1);
+          if (!client || typeof client.dotsGithubReview !== 'function') throw Error('This version cannot revalidate GitHub delivery plans.');
+          // The shared service can only return read-only facts. A caller flag, disk event or
+          // task text cannot substitute for a native owner confirmation or scoped publisher.
+          const review: AnyRecord = await client.dotsGithubReview({ sessionDir, contactId: contact.id, projectId, planId });
+          if (review.status !== 'review-only' || review.ownerApprovalRecorded !== false || review.sendEnabled !== false
+            || review.publishingEnabled !== false || review.reconciliation?.status !== 'publisher-unavailable') {
+            throw Error('The review-only GitHub boundary could not be verified.');
+          }
+          const envelope = review.workerPreview;
+          const repo = envelope?.repo;
+          const scope = envelope?.scope;
+          const plan = entry.plan;
+          if (!plan || !repo || !scope || !Array.isArray(scope.paths)
+            || repo.name !== plan.repository || repo.baseSha !== plan.baseSha
+            || repo.headRef !== 'refs/heads/dots/' + planId || scope.title !== plan.title || scope.summary !== plan.summary
+            || JSON.stringify(scope.paths) !== JSON.stringify(plan.paths)) {
+            throw Error('The review envelope no longer matches the staged plan.');
+          }
+          const detail = [
+            `Public repo: ${repo.name}`, `Published main: ${repo.baseSha}`, `Planned head: ${repo.headRef}`,
+            `Title: ${scope.title}`, `Summary: ${scope.summary}`, `Paths: ${scope.paths.join(', ')}`,
+            'This is a local preview. To send, select the same task in the queue and choose GitHub. Closing this review records no approval.',
+          ].join('\n');
+          await vscode.window.showWarningMessage('Review GitHub delivery', { modal: true, detail }, 'Close review');
+          return post({ ok: true, status: 'review-only', ownerApprovalRecorded: false, sendEnabled: false, publishingEnabled: false });
+        }
         case 'add': {
           const raw = message.contact || {};
           const kind = raw.kind === 'agent' ? 'agent' : 'person';
@@ -16066,7 +16274,7 @@ function activate(context: import('vscode').ExtensionContext) {
   try { clankerSecret.publishLauncher(); } catch (error) { log.warn('secret', 'Could not publish clanker-secret launcher:', error?.message || error); }
   // Every agent CLI sees the bundled skills (clanker-ui-blocks, clanker-orchestrate, ...); a stale link from an older install is repaired.
   try {
-    if (vscode.workspace.getConfiguration('aiChatPanel').get('linkBundledSkills', true)) linkBundledSkills({ bundledDir: path.join(__dirname, 'skills'), log: line => log.info('skills-link', line) });
+    if (vscode.workspace.getConfiguration('aiChatPanel').get('linkBundledSkills', true)) linkBundledSkills({ log: line => log.info('skills-link', line) });
   } catch (error) { log.warn('skills-link', 'Could not link bundled skills:', error?.message || error); }
   feedbackService.watchReplies();
   const recovery = new ChatRecovery(SESSION_DIR);
@@ -16647,21 +16855,30 @@ function activate(context: import('vscode').ExtensionContext) {
         primaryLive: false,
       }));
       const activeCount = snap?.sessions instanceof Map ? snap.sessions.size : 0;
+      const drainingCount = Number(snap?.drainingActiveCount) || 0;
       let force = false;
-      if (activeCount > 0) {
+      let scope: 'primary' | 'all' = 'primary';
+      if (activeCount > 0 || drainingCount > 0) {
+        const KILL_CURRENT_LABEL = 'Kill Current Daemon';
         const DRAIN_LABEL = 'Drain & Start New';
-        const FORCE_LABEL = 'Force Restart';
+        const FORCE_ALL_LABEL = 'Force Restart All';
+        const buttons = drainingCount > 0
+          ? [KILL_CURRENT_LABEL, DRAIN_LABEL, FORCE_ALL_LABEL]
+          : [DRAIN_LABEL, KILL_CURRENT_LABEL];
+        const detail = drainingCount > 0
+          ? `${activeCount} active run${activeCount === 1 ? '' : 's'} (${drainingCount} finishing on an older draining daemon). "Kill Current Daemon" stops only the current daemon and leaves older draining runs untouched; "Drain & Start New" lets all runs finish; "Force Restart All" stops every daemon.`
+          : `${activeCount} active run${activeCount === 1 ? '' : 's'} ${activeCount === 1 ? 'is' : 'are'} currently running in the background daemon. "Drain & Start New" lets them finish on the older daemon while new turns use a fresh daemon; "Kill Current Daemon" stops the current daemon immediately (even if frozen).`;
         const choice = await vscode.window.showWarningMessage(
-          `Clanker Controller: ${activeCount} active run${activeCount === 1 ? '' : 's'} ${activeCount === 1 ? 'is' : 'are'} currently running in the background daemon. "Drain & Start New" lets them finish on the older daemon while new turns use a fresh daemon; "Force Restart" stops them immediately.`,
+          `Clanker Controller: ${detail}`,
           { modal: true },
-          DRAIN_LABEL,
-          FORCE_LABEL,
+          ...buttons,
         );
-        if (choice !== DRAIN_LABEL && choice !== FORCE_LABEL) return;
-        force = choice === FORCE_LABEL;
+        if (choice !== DRAIN_LABEL && choice !== KILL_CURRENT_LABEL && choice !== FORCE_ALL_LABEL) return;
+        force = choice === KILL_CURRENT_LABEL || choice === FORCE_ALL_LABEL;
+        scope = choice === FORCE_ALL_LABEL ? 'all' : 'primary';
       }
       try {
-        const result = await restartLocalDaemon({ force, allowDevTarget: true });
+        const result = await restartLocalDaemon({ force, scope, allowDevTarget: true });
         void syncDrainingStatus();
         if (result?.handle && !chatManagerDisposed) {
           void chatWindowManager?.connectDaemonServiceClient({ timeoutMs: 1200 }).catch(() => null);
@@ -16675,6 +16892,8 @@ function activate(context: import('vscode').ExtensionContext) {
           void vscode.window.showInformationMessage(result.drainConfirmed
             ? `Clanker Controller: Started a fresh background daemon (pid ${result.handle.pid}); ${runs} will finish on the older daemon.`
             : `Clanker Controller: Started a fresh background daemon (pid ${result.handle.pid}). The older daemon did not confirm the handoff; ${runs} keep running there but may need a check.`);
+        } else if (result.mode === 'forced' && result.preservedDraining) {
+          void vscode.window.showInformationMessage(`Clanker Controller: Killed stuck daemon${result.previousPid ? ` (pid ${result.previousPid})` : ''} and started a fresh one (pid ${result.handle.pid}); older draining runs were left untouched.`);
         } else {
           void vscode.window.showInformationMessage(`Clanker Controller: Background daemon restarted (pid ${result.handle.pid}).`);
         }
@@ -17908,6 +18127,7 @@ function activate(context: import('vscode').ExtensionContext) {
     });
     context.subscriptions.push({ dispose: () => { clearTimeout(refreshTimer); watcher.close(); } });
   } catch { /* no watcher: a reload shows an icon that was set outside Settings */ }
+  require('./lib/dots-github-host.ts').start(context, SESSION_DIR);
   // People & Agents: a Dot writing through the agent bridge (clankerd) appends to people/<id>.jsonl; light up the rail row.
   try {
     let peopleTimer;

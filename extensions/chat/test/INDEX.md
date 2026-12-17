@@ -20,3 +20,17 @@ Playwright UI tests use `.mts` (usually `*-ui.mts`, e.g. `node extensions/chat/t
 | `domain-voice-typing.test.ts` | `dictate-command`, `dictate-socket`, `voice-capture`, `voice-dictionary-limits`, `voice-dictionary-projects`, `voice-hotkey-diagnostics`, `voice-learn`, `voice-scan` |
 
 Standalone unit tests (e.g. `typing-assist.test.ts`, `turn-queue.test.ts`, `auth-hold.test.ts`, `api-cost.test.ts`, `chat-share.test.ts`, `chat-run-contract.test.ts`, `cli-accounts.test.ts`, `agy-thoughts.test.ts`) keep their own `extensions/chat/test/<name>.test.ts` files.
+
+## Feature tests outside the domain suites
+
+| File | Covers |
+|---|---|
+| `flowchart-ui.mts` | Flowchart routing, branch highlighting, narrow themes and live visual conversion after tools |
+| `people.test.ts`, `people-ui.mts`, `dots-connect.test.ts`, `dots-provider.test.ts`, `cargo test -p clankerd --test dots_flow --test agent_bridge` (from `core/`) | People & Dot bridge: contact UI, pairing, provider handoff, and daemon integration. |
+| `clankerd-reload-survival.test.ts` | Daemon lifecycle: reload, reattach, drain, and restart. |
+| `cad-scene-cache.test.ts`, `occt-loader-csp.test.ts`, `cad-perf-bench.mts` | CAD scene caching and OCCT under CSP. The opt-in real-GPU benchmark supports `--revisions N`, `--profile`, and `--shots DIR`. |
+| `clanker-agent.test.ts` | Background agents. |
+| `policy-hook-okf.test.ts`, `policy-hook-ui.mts` | Policy hook behavior and UI. |
+| `reply-reactions.test.ts`, `reply-reactions-ui.mts`, `side-reply.test.ts` | Reply reactions and side replies. |
+| `apps-hub.test.ts`, `apps-hub-ui.mts` | Apps Hub behavior and UI. |
+| `whisper-filter.test.ts` | Voice: Whisper transcript filtering in `packages/voice-router`. |

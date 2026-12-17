@@ -17,7 +17,7 @@ const QUALIFIED_TOOL = `mcp__${SERVER_NAME}__${TOOL_NAME}`;
 const PRESENT_TOOL_RE = /__(?:clanker_present|present)$/;
 const QUALIFIED_PRESENT_TOOL = `mcp__${SERVER_NAME}__${PRESENT_TOOL_NAME}`;
 
-const PRESENT_KINDS = ['chart', 'plot', 'calc', 'metric', 'compare', 'map', 'timeline', 'diff', 'checklist', 'group'];
+const PRESENT_KINDS = ['chart', 'plot', 'calc', 'metric', 'compare', 'map', 'flowchart', 'timeline', 'diff', 'checklist', 'group'];
 const PRESENT_KIND_SET = new Set(PRESENT_KINDS);
 const FORBIDDEN_SPEC_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const MAX_PRESENT_JSON_BYTES = 64 * 1024;
@@ -29,6 +29,7 @@ const PRESENT_SCHEMA_HINTS = {
   calc: 'calc spec: { inputs: [{ name, label, min, max, step, value, unit?, prefix? }], outputs: [{ label, expr, prefix?, unit?, decimals?, highlight? }] }',
   metric: 'metric spec: { items: [{ label, value, delta?, trend?: "up"|"down"|"neutral", sparkline?: number[], note? }] }',
   compare: 'compare spec: { featureLabel?, columns: [{ label, badge?, highlight? }], rows: [{ feature, values: (string|number|boolean)[] }] }',
+  flowchart: 'flowchart spec: { nodes: [{ id, label, detail?, kind?: "decision" }], edges: [[fromId, toId, label?]] }',
   map: 'map spec: { route?: boolean, pins: [{ label, lat: number, lng: number, note? }] }',
   timeline: 'timeline spec: { events: [{ label, start, end?, status?, note? }] OR tracks: [{ label, items: [{ label, start, end?, status? }] }] }',
   diff: 'diff spec: { before: string, after: string, language?, beforeLabel?, afterLabel? } OR { hunks: [{ header?, lines: string[] }] }',
@@ -166,6 +167,11 @@ function validatePresentArgs(args) {
     case 'chart':
       if (!hasNonEmptyArray(spec, 'data') && !(hasNonEmptyArray(spec, 'labels') && hasNonEmptyArray(spec, 'series'))) {
         missing = 'Missing chart data: provide non-empty "data" or both "labels" and "series".';
+      }
+      break;
+    case 'flowchart':
+      if (!hasNonEmptyArray(spec, 'nodes') || !hasNonEmptyArray(spec, 'edges')) {
+        missing = 'Missing flowchart fields: provide non-empty "nodes" and "edges".';
       }
       break;
     case 'compare':

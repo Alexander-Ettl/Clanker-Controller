@@ -82,8 +82,24 @@ test('compileMath: rejects forbidden identifiers, unknown functions, syntax erro
   assert.equal(Number.isNaN(evalMath('sqrt(-1)')), true);
 });
 
+test('flowcharts retain branching, labels and cycles, rejecting malformed or oversized graphs', () => {
+  const nodes = [{ id: 'check', label: 'Ready?', kind: 'decision' }, { id: 'retry', label: 'Retry' }, { id: 'send', label: 'Send' }];
+  const spec = { type: 'flowchart', nodes, edges: [['check', 'retry', 'No'], { from: 'check', to: 'send', label: 'Yes' }, ['retry', 'check']] };
+  const flow = prepareSpec(spec);
+  assert.equal(flow.ok, true);
+  assert.equal(flow.normalized.nodes[0].decision, true);
+  assert.deepEqual(flow.normalized.edges.map(e => e.label), ['No', 'Yes', '']);
+  assert.equal(prepareSpec({ type: 'group', items: [spec] }).ok, true);
+  for (const invalid of [
+    { nodes: [...nodes, nodes[0]] }, { nodes: Array.from({ length: 33 }, (_, i) => ({ id: String(i), label: 'X' })) },
+    { edges: [] }, { edges: [['check', 'missing']] }, { edges: [['check', 'check']] },
+    { edges: [null] }, { edges: [['check', 'send', {}]] }, { edges: Array(65).fill(['check', 'retry']) },
+    { edges: [['check', 'send'], ['check', 'send']] }, { nodes: [null, nodes[0]] },
+  ]) assert.equal(prepareSpec({ ...spec, ...invalid }).ok, false);
+});
+
 test('parseSpec: validates types, object shape, JSON syntax, and 64 KiB cap', () => {
-  assert.deepEqual([...SUPPORTED_TYPES].sort(), ['calc', 'chart', 'checklist', 'compare', 'diff', 'group', 'map', 'metric', 'plot', 'secure', 'timeline']);
+  assert.deepEqual([...SUPPORTED_TYPES].sort(), ['calc', 'chart', 'checklist', 'compare', 'diff', 'flowchart', 'group', 'map', 'metric', 'plot', 'secure', 'timeline']);
 
   const ok = parseSpec(JSON.stringify({ type: 'Chart', variant: 'bar', data: [{ label: 'A', value: 1 }] }));
   assert.equal(ok.ok, true);

@@ -1,4 +1,4 @@
-/* Clanker Intelligent UI (Executive Boardroom Edition): strict-CSP inline interactive figures */
+/* Clanker Intelligent UI: strict-CSP inline interactive figures */
 
 .cui-card {
   --cui-blue: #2f81f7;
@@ -10,22 +10,22 @@
   --cui-coral: #df6969;
   --cui-pos: #35c77c;
   --cui-neg: #e26b6b;
-  --cui-bar-muted: #383c47;
-  --cui-surface: color-mix(in srgb, var(--chat-bg, #131418) 74%, #252831);
-  --cui-recessed: rgb(255 255 255 / 0.036);
-  --cui-hairline: rgb(255 255 255 / 0.085);
-  --cui-hairline-soft: rgb(255 255 255 / 0.055);
+  --cui-bar-muted: rgb(var(--ink, 255 255 255) / 0.22);
+  --cui-surface: var(--chat-bg, #111216);
+  --cui-recessed: rgb(var(--ink, 255 255 255) / 0.04);
+  --cui-hairline: rgb(var(--ink, 255 255 255) / 0.11);
+  --cui-hairline-soft: rgb(var(--ink, 255 255 255) / 0.07);
   --cui-map-surface: color-mix(in srgb, var(--chat-bg, #141519) 88%, rgb(var(--ink, 255 255 255)));
   margin: 14px 0 16px;
-  padding: 18px 20px 16px;
-  border-radius: 16px;
-  border: 1px solid var(--cui-hairline);
-  background: var(--cui-surface);
-  box-shadow: 0 2px 10px rgb(0 0 0 / 0.18), inset 0 1px 0 rgb(255 255 255 / 0.055);
+  padding: 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
   color: var(--text-primary);
   display: flex;
   flex-direction: column;
-  gap: 13px;
+  gap: 8px;
   min-width: 0;
   max-width: 100%;
   position: relative;
@@ -40,14 +40,29 @@ body.vscode-light .cui-card {
   --cui-coral: #d14c4c;
   --cui-pos: #1a8c50;
   --cui-neg: #c94444;
-  --cui-bar-muted: #cfd4de;
-  --cui-surface: #ffffff;
-  --cui-recessed: rgb(18 24 36 / 0.035);
-  --cui-hairline: rgb(18 24 36 / 0.095);
-  --cui-hairline-soft: rgb(18 24 36 / 0.06);
+  --cui-bar-muted: rgb(var(--ink, 22 24 30) / 0.18);
+  --cui-surface: var(--chat-bg, #eef0f3);
+  --cui-recessed: rgb(var(--ink, 22 24 30) / 0.04);
+  --cui-hairline: rgb(var(--ink, 22 24 30) / 0.14);
+  --cui-hairline-soft: rgb(var(--ink, 22 24 30) / 0.075);
   --cui-map-surface: color-mix(in srgb, var(--chat-bg, #fff) 94%, rgb(var(--ink, 22 24 30)));
+}
+body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cui-card {
+  --cui-hairline: var(--vscode-contrastBorder, rgb(var(--ink) / 0.65));
+  --cui-hairline-soft: var(--vscode-contrastBorder, rgb(var(--ink) / 0.45));
+}
+
+/* Collapse empty headers (e.g. untitled compare tables) while keeping hover JSON inspect reachable. */
+.cui-card:not(.is-streaming) > .cui-head:has(> .cui-titles:empty):not(:has(.cui-head-badge, .cui-warn, .cui-secure-eye)) {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.cui-card:not(.is-streaming) > .cui-head:has(> .cui-titles:empty):not(:has(.cui-head-badge, .cui-warn, .cui-secure-eye)) .cui-json-btn {
+  pointer-events: auto;
   background: var(--cui-surface);
-  box-shadow: 0 2px 12px rgb(15 23 42 / 0.048), 0 1px 2px rgb(15 23 42 / 0.03);
 }
 
 .cui-head {
@@ -71,8 +86,8 @@ body.vscode-light .cui-card {
   min-width: 0;
 }
 .cui-title {
-  font: 590 13.5px/1.3 var(--font-text);
-  letter-spacing: -0.014em;
+  font: 590 13px/1.3 var(--font-text);
+  letter-spacing: -0.012em;
   color: var(--text-primary);
 }
 .cui-head-delta {
@@ -226,13 +241,6 @@ body.vscode-light .cui-card {
 @media (prefers-reduced-motion: reduce) {
   .cui-pending-dot { animation: none; }
 }
-.cui-card.is-streaming {
-  border-color: color-mix(in srgb, var(--accent, #2563eb) 32%, var(--cui-hairline));
-}
-.cui-card.is-streaming.cui-type-metric,
-.cui-card.is-streaming.cui-type-compare {
-  border-top-color: color-mix(in srgb, var(--accent, #2563eb) 42%, var(--cui-hairline));
-}
 .cui-card.is-streaming .cui-controls,
 .cui-card.is-streaming .cui-map-actions,
 .cui-card.is-streaming .cui-actions,
@@ -271,7 +279,7 @@ body.vscode-light .cui-card {
 .cui-map-wrap {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 .cui-chart-meta {
   display: flex;
@@ -643,7 +651,7 @@ body.vscode-light .cui-card {
   align-items: center;
   gap: 8px;
   padding: 5px 6px;
-  margin: 0 -6px;
+  margin: 0;
   border-radius: 7px;
   font: 460 12px/1.25 var(--font-text);
   cursor: default;
@@ -681,7 +689,7 @@ body.vscode-light .cui-card {
 .cui-hbar-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
 }
 .cui-hbar-row {
   display: flex;
@@ -720,21 +728,21 @@ body.vscode-light .cui-card {
   opacity: 0.95;
 }
 
-/* ---------- Precision recessed sliders & calculator ("Desk atmosphere" tactile craft) ---------- */
+/* ---------- Inline sliders & calculator controls ---------- */
 .cui-controls {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
-  gap: 10px 12px;
+  gap: 10px 18px;
   padding-top: 2px;
 }
 .cui-slider-row {
   display: flex;
   flex-direction: column;
-  gap: 7px;
-  padding: 10px 13px 9px;
-  border-radius: 12px;
-  border: 1px solid var(--cui-hairline-soft);
-  background: var(--cui-recessed);
+  gap: 5px;
+  padding: 4px 0;
+  border-radius: 0;
+  border: 0;
+  background: transparent;
   min-width: 0;
 }
 .cui-slider-head {
@@ -822,7 +830,7 @@ body.vscode-light .cui-range::-webkit-slider-thumb {
   padding: 0 9px;
   border-radius: 8px;
   border: 1px solid var(--cui-hairline);
-  background: var(--cui-surface);
+  background: var(--cui-recessed);
   color: var(--text-primary);
   font: 500 12px/1 var(--font-text);
   font-variant-numeric: tabular-nums;
@@ -927,7 +935,47 @@ body.vscode-light .cui-range::-webkit-slider-thumb {
   color: var(--text-tertiary, var(--text-secondary));
 }
 
-/* ---------- Executive Compare Matrix ---------- */
+/* Flowcharts keep text at transcript scale. Only the diagram scrolls on very wide forks. */
+.cui-flow { overflow-x: auto; min-width: 0; }
+.cui-flow-board { position: relative; box-sizing: border-box; padding: 5px 0; max-width: 660px; margin: auto; }
+.cui-flow-row { display: flex; justify-content: center; gap: clamp(8px, 3%, 20px); padding: 0 4px; }
+.cui-flow-row + .cui-flow-row { margin-top: 32px; }
+.cui-flow-row.has-label { margin-top: 46px; }
+.cui-flow-slot, .cui-flow-node { flex: 1 1 0; min-width: 0; max-width: 266px; box-sizing: border-box; }
+.cui-flow-slot { padding-inline: 8px; }
+.cui-flow-node {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 9px 7px;
+  appearance: none;
+  border: 1px solid color-mix(in srgb, var(--flow-tone) 35%, var(--cui-hairline));
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--flow-tone) 7%, var(--cui-surface));
+  color: var(--text-primary);
+  font: 600 13px/1.35 var(--font-text);
+  text-align: center;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  cursor: pointer;
+}
+.cui-flow-title, .cui-flow-detail { max-width: 100%; }
+.cui-flow-title svg { width: 14px; height: 14px; margin-right: 5px; vertical-align: -2px; color: var(--flow-tone); }
+.cui-flow-detail { font: 400 12px/1.35 var(--font-text); color: var(--text-secondary); white-space: pre-line; }
+.cui-flow-node:is(:hover, :focus-visible, [aria-pressed=true]) {
+  background: color-mix(in srgb, var(--flow-tone) 15%, var(--cui-surface));
+  border-color: var(--flow-tone);
+  outline: 2px solid color-mix(in srgb, var(--flow-tone) 35%, transparent);
+  outline-offset: 1px;
+}
+.cui-flow-links { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; color: var(--cui-slate); }
+.cui-flow-links text { font: 550 11px var(--font-text); fill: var(--text-primary); stroke: var(--cui-surface); stroke-width: 5px; paint-order: stroke; }
+.cui-flow-links .is-traced { color: var(--cui-blue); }
+.cui-flow .is-muted:not(:hover, :focus-visible) { opacity: 0.44; }
+
+/* ---------- Inline Compare Matrix (matches flat editorial Markdown tables + highlighted columns) ---------- */
 .cui-table-scroll {
   width: 100%;
   overflow-x: auto;
@@ -935,15 +983,18 @@ body.vscode-light .cui-range::-webkit-slider-thumb {
 .cui-compare-table {
   width: 100%;
   border-collapse: collapse;
-  font: 450 12.5px/1.45 var(--font-text);
+  font: 430 12.5px/1.5 var(--font-text);
   font-variant-numeric: tabular-nums;
 }
 .cui-compare-table th,
 .cui-compare-table td {
-  padding: 9px 12px;
+  padding: 9px 10px;
   text-align: left;
   border-bottom: 1px solid var(--cui-hairline-soft);
   vertical-align: middle;
+}
+.cui-compare-table td {
+  color: color-mix(in srgb, var(--text-primary) 84%, var(--text-secondary));
 }
 .cui-compare-table th:first-child,
 .cui-compare-table td:first-child {
@@ -957,31 +1008,36 @@ body.vscode-light .cui-range::-webkit-slider-thumb {
   border-bottom: 0;
 }
 .cui-compare-table th {
-  padding-top: 6px;
-  padding-bottom: 9px;
+  padding-top: 4px;
+  padding-bottom: 8px;
   border-bottom-color: var(--cui-hairline);
   font-size: 11.5px;
-  font-weight: 590;
-  color: var(--text-primary);
-}
-.cui-compare-table .cui-th-feature,
-.cui-compare-table .cui-td-feature {
+  font-weight: 540;
   color: var(--text-secondary);
-  font-weight: 470;
+}
+.cui-compare-table .cui-th-feature {
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+.cui-compare-table .cui-td-feature {
+  color: color-mix(in srgb, var(--text-primary) 84%, var(--text-secondary));
+  font-weight: 450;
 }
 .cui-compare-table th.is-highlight,
 .cui-compare-table td.is-highlight {
-  padding-left: 12px;
-  padding-right: 12px;
-  background: color-mix(in srgb, var(--cui-blue) 5%, transparent);
+  padding-left: 11px;
+  padding-right: 11px;
+  background: color-mix(in srgb, var(--cui-blue) 6%, transparent);
+  color: var(--text-primary);
 }
 .cui-compare-table th.is-highlight {
-  border-top-left-radius: 8px;
-  border-top-right-radius: 8px;
+  font-weight: 600;
+  border-top-left-radius: 7px;
+  border-top-right-radius: 7px;
 }
 .cui-compare-table tbody tr:last-child td.is-highlight {
-  border-bottom-left-radius: 8px;
-  border-bottom-right-radius: 8px;
+  border-bottom-left-radius: 7px;
+  border-bottom-right-radius: 7px;
 }
 .cui-col-badge {
   display: inline-block;
@@ -1064,7 +1120,7 @@ body.vscode-light .cui-range::-webkit-slider-thumb {
 .cui-map-wrap {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 .cui-map-stage {
@@ -1415,7 +1471,7 @@ body.vscode-light .cui-map-attrib {
 .cui-subcard {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   padding: 12px 0 0;
   border: 0;
   border-top: 1px solid var(--cui-hairline-soft);
@@ -1465,13 +1521,13 @@ body.vscode-light .cui-map-attrib {
 }
 .cui-tab.is-active {
   color: var(--text-primary);
-  background: var(--eo-surface-solid, var(--chat-bg, #181a1f));
-  box-shadow: 0 1px 3px rgb(0 0 0 / 0.16), 0 0 0 1px rgb(var(--ink, 128 128 128) / 0.08);
+  background: var(--eo-surface-raised, color-mix(in srgb, var(--chat-bg, #111216) 84%, #ffffff));
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.14), 0 0 0 1px var(--cui-hairline-soft);
   font-weight: 580;
 }
 body.vscode-light .cui-tab.is-active {
-  background: #ffffff;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 0 0 1px rgb(var(--ink, 22 24 30) / 0.07);
+  background: color-mix(in srgb, var(--chat-bg, #eef0f3) 45%, #ffffff);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.06), 0 0 0 1px var(--cui-hairline-soft);
 }
 .cui-tab:focus-visible {
   outline: 2px solid var(--accent, #2563eb);
@@ -1532,7 +1588,13 @@ body.vscode-light .cui-tab.is-active {
   cursor: default;
 }
 
-/* ---------- Secure Text Transfer box ---------- */
+/* ---------- Secure Text Transfer box (subtle recessed boundary for local-only secret input) ---------- */
+.cui-card.cui-type-secure {
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid var(--cui-hairline);
+  background: var(--cui-recessed);
+}
 .cui-secure { display: flex; flex-direction: column; gap: 9px; min-width: 0; }
 .cui-secure-eye {
   appearance: none; display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0;
@@ -1568,7 +1630,7 @@ body.vscode-light .cui-tab.is-active {
 .cui-timeline {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 .cui-tl-legend {
@@ -1825,7 +1887,7 @@ body.vscode-light .cui-tl-item:hover:not(:disabled) {
 .cui-diff {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 .cui-diff-summary {

@@ -310,6 +310,7 @@ fn notifications_batches_and_errors() {
             "clanker_request_local_job",
             "clanker_job_status",
             "clanker_read_attachment",
+            "clanker_task_get",
         ]
     );
 
@@ -850,6 +851,63 @@ fn read_file_attachment_alias_serves_task_attachments_for_clients_with_a_cached_
             "clanker_read_file",
             json!({ "projectId": "proj-allowed", "path": "attachments/../bridge.json" })
         )["isError"],
+        true
+    );
+}
+
+#[test]
+fn task_checkpoint_and_cached_alias_share_project_scope() {
+    let f = fixture("task-checkpoint");
+    let rows = [
+        json!({"id":"task-event", "type":"task", "taskId":"task-public", "projectId":"proj-allowed",
+            "prompt":"Long prompt not included", "chatId":"chat-allowed", "intent":"review",
+            "repo":{"baseSha":"0123456789abcdef", "syncMode":"clean", "instructions":"omit this"},
+            "attachments":[{"id":"att_readme", "name":"README.md", "kind":"file"}]}),
+        json!({"id":"private-task-event", "type":"task", "taskId":"task-private", "projectId":"proj-private"}),
+        json!({"id":"completion", "type":"task-update", "taskId":"task-public", "status":"done",
+            "result":{"summary":"Reviewed", "tests":"Static check", "decisions":"Use stable API", "openQuestions":"Test Windows"}}),
+        json!({"id":"landing", "type":"task-landed", "taskId":"task-public", "branch":"dots/task",
+            "worktree":"/local/path-not-returned"}),
+    ];
+    let log: String = rows.iter().map(|row| format!("{row}\n")).collect();
+    fs::write(f.dir.join(format!("people/{CONTACT}.jsonl")), log).unwrap();
+    let direct = call(f.port, "clanker_task_get", json!({"taskId":"task-public"}));
+    let alias = call(
+        f.port,
+        "clanker_read_file",
+        json!({"projectId":"proj-allowed","path":"tasks/task-public"}),
+    );
+    assert_eq!(direct["structuredContent"], alias["structuredContent"]);
+    let state = &direct["structuredContent"];
+    assert_eq!(state["status"], "done");
+    assert_eq!(state["summary"], "Reviewed");
+    assert_eq!(state["decisions"], "Use stable API");
+    assert_eq!(state["openQuestions"], "Test Windows");
+    assert_eq!(state["tests"], "Static check");
+    assert_eq!(state["snapshot"]["syncMode"], "clean");
+    assert_eq!(state["landing"]["status"], "ready");
+    assert_eq!(state["evidence"]["attachments"][0]["id"], "att_readme");
+    assert!(state.get("prompt").is_none());
+    assert!(state["landing"].get("worktree").is_none());
+    for (tool, args) in [
+        ("clanker_task_get", json!({"taskId":"task-private"})),
+        (
+            "clanker_read_file",
+            json!({"projectId":"proj-private","path":"tasks/task-private"}),
+        ),
+        (
+            "clanker_read_file",
+            json!({"projectId":"proj-hidden","path":"tasks/task-public"}),
+        ),
+    ] {
+        assert_eq!(call(f.port, tool, args)["isError"], true);
+    }
+    write_json(
+        &f.dir.join("routing-config.json"),
+        &json!({"never_send":["proj-allowed"]}),
+    );
+    assert_eq!(
+        call(f.port, "clanker_task_get", json!({"taskId":"task-public"}))["isError"],
         true
     );
 }

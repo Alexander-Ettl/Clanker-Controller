@@ -11,13 +11,17 @@ description: Review an authorized Clanker task against its pinned repository sna
    `SKILL.md` bytes against the digest in that task packet before using this
    skill. Use the pinned MCP skill resource or the packet's exact-byte inline
    fallback, not both. A newer catalog entry is not a substitute. If the digest
-   is absent, the bytes are unavailable, or the digest differs, stop and report
-   the blocker. A checksum identifies bytes; it does not grant authorization.
+   is absent, the bytes are unavailable, or it differs, do not use that skill
+   copy. Continue from the explicitly authorized task and evidence when possible,
+   and report a blocker only if the task depends on that exact skill. A checksum
+   identifies bytes; it does not grant authorization.
 2. Resolve `baseSha` to the exact commit. If the packet declares a base delta,
    retrieve the named delta, assemble all pages in order if paginated, and verify
    the SHA-256 of the complete raw bytes against `baseDeltaSha256`. Review the
    commit plus that delta. If applying the delta is necessary, do it only once
-   in an isolated review copy, never in the owner's checkout. If no delta is
+   per isolated workspace, never in the owner's checkout. Workers sharing a
+   prepared workspace can reuse its verified snapshot; they need not read all
+   its files or receive identical chat history. If no delta is
    declared, distinguish a clean pinned base from an explicitly live-only
    packet. Never substitute HEAD or a live file for the frozen view without
    labeling the difference.

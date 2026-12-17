@@ -455,6 +455,56 @@ body.vscode-light:not(.vscode-high-contrast-light) .rtn-trust-cmds {
 .rtn-lane-col[data-agent='auto'] { --lane-color: var(--auto-color); --agent: var(--auto-color); }
 .rtn-lane-col.is-bundle { --lane-color: var(--fg-cyan); }
 
+/* Compact routines use labeled groups and individual lane cards instead of connectors. */
+.rtn-stage-label { display: none; }
+body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .routine-block {
+  container: compact-routine / inline-size;
+}
+body:is([data-detail-level='1'], [data-detail-level='2']) #transcript :is(.routine-block, .rtn-head, .rtn-spine-notice, .rtn-spine-step, .rtn-sup-note, .rtn-parallel-stage)::before,
+body:is([data-detail-level='1'], [data-detail-level='2']) #transcript :is(.rtn-manifold, .rtn-head-node, .rtn-lane-node, .rtn-lane-spine, .rtn-step-node) {
+  display: none;
+}
+body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-flow {
+  gap: 6px;
+}
+body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-parallel-stage {
+  grid-template-columns: repeat(var(--rtn-cols, 2), minmax(0, 1fr));
+  gap: 6px;
+  margin-left: 22px;
+  padding: 7px 8px 8px;
+  border: 1px solid rgb(var(--ink) / 0.12);
+  border-radius: 9px;
+}
+body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-stage-label {
+  display: block;
+  grid-column: 1 / -1;
+  font: 560 11.5px/1.3 var(--font-text);
+  color: var(--text-secondary);
+}
+body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-lane-col {
+  padding: 0;
+}
+body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-lane-trigger {
+  margin: 0;
+  padding: 5px 8px;
+  background: rgb(var(--ink) / 0.035);
+}
+body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-lane-trigger:hover {
+  background: rgb(var(--ink) / 0.08);
+}
+
+@container compact-routine (max-width: 350px) {
+  body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-head {
+    flex-wrap: wrap;
+  }
+  body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-head-main {
+    flex-basis: 100%;
+  }
+  body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-parallel-stage {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 /* Vertical book-spine inside each parallel worktree column (center at x = 6.75px inside col) */
 .rtn-lane-spine {
   position: absolute;

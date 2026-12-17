@@ -23,7 +23,7 @@ const MAX_PROMPT_BYTES: usize = 80 * 1024;
 const POLL: Duration = Duration::from_millis(1000);
 const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
-pub const USAGE: &str = "clankerd dots run --session-dir <dir> --contact <contactId> [--project <id>] [--chat <id>] [--task <taskId>] [--cwd <dir>] [--name <label>] [--auto-apply] [--attachment <file> ...]  (prompt on stdin)";
+pub const USAGE: &str = "clankerd dots run --session-dir <dir> --contact <contactId> [--project <id>] [--chat <id>] [--task <taskId>] [--cwd <dir>] [--name <label>] [--auto-apply] [--intent review|edit] [--attachment <file> ...]  (prompt on stdin)";
 
 struct Args {
     session_dir: PathBuf,
@@ -34,6 +34,7 @@ struct Args {
     cwd: PathBuf,
     name: String,
     auto_apply: bool,
+    intent: &'static str,
     attachments: Vec<String>,
 }
 
@@ -52,6 +53,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
         cwd: std::env::current_dir().unwrap_or_default(),
         name: "your Dot".into(),
         auto_apply: false,
+        intent: "edit",
         attachments: Vec::new(),
     };
     let mut it = args[1..].iter();
@@ -69,6 +71,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
             "--task" => out.task = Some(value()?).filter(|t| !t.is_empty()),
             "--cwd" => out.cwd = PathBuf::from(value()?),
             "--auto-apply" => out.auto_apply = true,
+            "--intent" => out.intent = crate::dots_batch::task_intent(Some(&value()?))?,
             "--attachment" => out.attachments.push(value()?),
             "--name" => out.name = value()?,
             other => return Err(format!("unknown flag {other}\n{USAGE}")),
@@ -173,11 +176,14 @@ fn submit(
                 && matches!(str_of(e, "status"), Some("done" | "failed" | "cancelled"))
         })
     };
-    // A follow-up to a finished task is a new task that names the earlier one; an open task gets steered.
-    let follows = a
-        .task
-        .as_deref()
-        .filter(|t| is_valid_task_id(t) && find_task(&events, t).is_some() && finished(t));
+    // A terminal task or a change of intent gets a fresh task and a same-project checkpoint.
+    let follows = a.task.as_deref().filter(|t| {
+        is_valid_task_id(t)
+            && find_task(&events, t).is_some_and(|event| {
+                event["projectId"] == project
+                    && (finished(t) || str_of(event, "intent").unwrap_or("edit") != a.intent)
+            })
+    });
     if let Some(task_id) = a
         .task
         .as_deref()
@@ -217,7 +223,7 @@ fn submit(
             "sessionDir": a.session_dir, "contactId": a.contact, "projectId": project,
             "chatId": a.chat, "followsTaskId": follows, "dotName": a.name,
             "autoApply": a.auto_apply,
-            "items": [{ "prompt": prompt, "attachmentPaths": a.attachments }]
+            "items": [{ "prompt": prompt, "attachmentPaths": a.attachments, "intent": a.intent }]
         }))?;
         let task = &batch["tasks"][0];
         let id = str_of(task, "taskId").ok_or("No task id returned.")?;
@@ -248,15 +254,19 @@ fn submit(
                 .ok_or("Could not send attachment.")
             })
             .collect::<Result<Vec<_>, _>>()?;
-        append_event_sized(
-            people,
-            &a.contact,
-            &json!({
-                "id": event_id, "ts": now_ms(), "type": "task", "taskId": task_id, "projectId": project,
-                "prompt": prompt, "via": "local", "chatId": a.chat, "followsTaskId": follows, "attachments": attachments
-            }),
-            TASK_LINE_MAX,
-        )?;
+        let mut event = json!({
+            "id": event_id, "ts": now_ms(), "type": "task", "taskId": task_id, "projectId": project,
+            "prompt": prompt, "via": "local", "chatId": a.chat, "followsTaskId": follows,
+            "attachments": attachments, "intent": a.intent,
+            "repo": {"syncMode": "mcp-only", "returnMode": "text",
+                "instructions": "No Git snapshot is available. Label any project reads live; report a text result."}
+        });
+        if let Some(previous) =
+            follows.and_then(|id| crate::agent_bridge_work::predecessor(&events, project, id))
+        {
+            event["predecessor"] = previous;
+        }
+        append_event_sized(people, &a.contact, &event, TASK_LINE_MAX)?;
         emit(&json!({ "type": "session", "sessionId": task_id }));
         (task_id, event_id)
     };
@@ -289,6 +299,18 @@ fn await_landing(people: &Path, contact: &str, task_id: &str) -> Result<Value, S
 }
 
 pub fn run(args: &[String]) -> i32 {
+    if args == ["github-send"] || args == ["github-status"] {
+        return match crate::dots_github::host_send::run(args[0] == "github-status") {
+            Ok(v) => {
+                emit(&v);
+                0
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        };
+    }
     let a = match parse(args) {
         Ok(a) => a,
         Err(e) => {
@@ -318,6 +340,11 @@ pub fn run(args: &[String]) -> i32 {
         );
         return 1;
     }
+    if let Err(message) = crate::dots_batch::authorize_project(&a.session_dir, &a.contact, &project)
+    {
+        emit(&json!({ "type": "error", "message": message }));
+        return 1;
+    }
     let mut prompt = String::new();
     let _ = std::io::stdin()
         .take(MAX_PROMPT_BYTES as u64 + 1)
@@ -337,6 +364,7 @@ pub fn run(args: &[String]) -> i32 {
     };
     let mut seen: HashSet<String> = HashSet::new();
     let mut has_patch = false;
+    let mut last_text = String::new();
     loop {
         if crate::signals::requested() {
             emit(
@@ -392,22 +420,44 @@ pub fn run(args: &[String]) -> i32 {
                 }
                 "task-update" if str_of(e, "taskId") == Some(task_id.as_str()) => {
                     let status = str_of(e, "status").unwrap_or("working");
-                    let text = str_of(e, "text").unwrap_or("");
-                    if !text.is_empty() {
+                    let result = &e["result"];
+                    let text = str_of(e, "text").map(str::trim).unwrap_or("");
+                    let headline = if matches!(status, "done" | "failed" | "cancelled" | "blocked")
+                    {
+                        str_of(result, "summary")
+                            .map(str::trim)
+                            .filter(|s| !s.is_empty())
+                            .unwrap_or(text)
+                    } else {
+                        text
+                    };
+                    if !headline.is_empty() && headline != last_text {
+                        say(&format!("{headline}\n\n"));
+                        last_text = headline.to_owned();
+                    }
+                    if !text.is_empty() && text != headline {
                         say(&format!("{text}\n\n"));
                     }
-                    let result = e.get("result").cloned().unwrap_or_else(|| json!({}));
                     match status {
                         "done" => {
-                            let has_code = str_of(&result, "commitSha").is_some() || has_patch;
+                            let has_code = str_of(result, "commitSha").is_some() || has_patch;
                             let mut lines: Vec<String> = Vec::new();
                             if let Some(paths) =
                                 result.get("changedPaths").and_then(Value::as_array)
                             {
                                 lines.push(format!("Changed files: {}", paths.len()));
                             }
-                            if let Some(tests) = str_of(&result, "tests") {
+                            if let Some(tests) = str_of(result, "tests")
+                                .filter(|s| s.trim() != headline && s.trim() != text)
+                            {
                                 lines.push(format!("Checks reported by {}: {tests}", a.name));
+                            }
+                            if let Some(blockers) = str_of(result, "blockers").filter(|s| {
+                                s.trim() != headline
+                                    && s.trim() != text
+                                    && Some(s.trim()) != str_of(result, "tests").map(str::trim)
+                            }) {
+                                lines.push(format!("Blockers: {blockers}"));
                             }
                             if has_code {
                                 match await_landing(&people, &a.contact, &task_id) {
@@ -429,8 +479,17 @@ pub fn run(args: &[String]) -> i32 {
                             return 0;
                         }
                         "failed" | "cancelled" | "blocked" => {
-                            if let Some(b) = str_of(&result, "blockers") {
-                                say(&format!("Blockers: {b}"));
+                            if let Some(tests) = str_of(result, "tests")
+                                .filter(|s| s.trim() != headline && s.trim() != text)
+                            {
+                                say(&format!("Checks reported by {}: {tests}\n\n", a.name));
+                            }
+                            if let Some(b) = str_of(result, "blockers").filter(|s| {
+                                s.trim() != headline
+                                    && s.trim() != text
+                                    && Some(s.trim()) != str_of(result, "tests").map(str::trim)
+                            }) {
+                                say(&format!("Blockers: {b}\n\n"));
                             }
                             if status == "blocked" {
                                 say(&format!("{} needs your input. Reply in this chat; it goes to the same task.", a.name));

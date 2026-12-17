@@ -1033,6 +1033,13 @@
       return drawer;
     }
 
+    function addWorktreeStageLabel(stage: HTMLElement, count: number, continuing = false) {
+      const label = document.createElement('div');
+      label.className = 'rtn-stage-label';
+      label.textContent = `${continuing ? 'Continuing worktrees' : 'Parallel worktrees'} · ${count}`;
+      stage.appendChild(label);
+    }
+
     function createManifold(kind: string, meta: Record<string, any> = {}) {
       const wrap = document.createElement('div') as HTMLDivElement & { _manifoldMeta?: Record<string, any> };
       wrap.className = `rtn-manifold is-${kind}`;
@@ -1308,6 +1315,7 @@
           stageEl.className = 'rtn-parallel-stage';
           stageEl.dataset.stepId = step.id;
           stageEl.style.setProperty('--rtn-cols', String(Math.max(1, colCount)));
+          addWorktreeStageLabel(stageEl, laneDefs.length);
 
           for (const laneDef of inline) stageEl.appendChild(buildLaneColumn(run, step, laneDef));
           if (overflow.length) stageEl.appendChild(buildOverflowBundleColumn(run, step, overflow, card));
@@ -1387,6 +1395,7 @@
             const contStage = document.createElement('div');
             contStage.className = 'rtn-parallel-stage has-left-stem';
             contStage.style.setProperty('--rtn-cols', String(Math.min(inlineCap, continuingDefs.length)));
+            addWorktreeStageLabel(contStage, continuingDefs.length, true);
             for (const def of continuingDefs.slice(0, inlineCap)) {
               contStage.appendChild(buildLaneColumn(run, step, def));
             }

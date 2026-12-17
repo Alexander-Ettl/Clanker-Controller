@@ -118,6 +118,10 @@ test('contacts carry kind, vendor and colour; people default to person', () => {
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+const peopleWindow = {
+  showInputBox: async () => undefined,
+  showWarningMessage: async () => undefined,
+};
 function peopleHost(dir) {
   const Module = require('node:module');
   const original = Module._load;
@@ -133,6 +137,7 @@ function peopleHost(dir) {
     Module._load = function (request, ...args) {
       if (request === 'vscode') return {
         env: { language: 'en', clipboard: { writeText: () => {} } },
+        window: peopleWindow,
         workspace: { getConfiguration: () => ({ get: () => 'https://share.example.test' }) },
       };
       return original.call(this, request, ...args);
@@ -474,12 +479,15 @@ test('Send queue to Dot reserves mixed work and removes only confirmed prompts',
       return { tasks: [{ taskId: 'task-1', sourceQueueId: 'scheduled:s1' }] };
     },
   }));
-  const message = { type: 'dotsQueueDispatch', chatId: chat.id, contactId: ID, keys: ['turn:q1', 'scheduled:s1'], autoApply: true };
+  const contextCard = { goal: 'Keep examples clear', constraints: 'No breaking changes', decisions: 'Keep the API' };
+  const message = { type: 'dotsQueueDispatch', chatId: chat.id, contactId: ID, keys: ['turn:q1', 'scheduled:s1'], autoApply: true, contextCard };
   await host.handleMessage(message);
   assert.equal(replies.at(-1).error, undefined);
   assert.equal(sent[0].autoApply, true);
   assert.equal(sent[0].context, undefined, 'legacy automatic history is removed');
   assert.equal(sent[0].handoffLedger, undefined, 'historic excerpts are opt-in');
+  assert.equal(sent[0].chatId, chat.id);
+  assert.deepEqual(sent[0].contextCard, contextCard);
   assert.deepEqual(sent[0].items.map(i => i.prompt), ['first', 'second']);
   assert.deepEqual(sent[0].items[1].attachmentPaths, [file]);
   assert.equal(tasks.length, 0);
@@ -492,9 +500,13 @@ test('Send queue to Dot reserves mixed work and removes only confirmed prompts',
   host.deps.getModelSettings = () => ({});
   await host.handleMessage({ ...message, keys: ['turn:q1'], autoApply: false });
   assert.equal(sent[2].autoApply, false);
-  await host.handleMessage({ ...message, keys: ['turn:q1'], autoApply: false, shareHandoff: true });
-  assert.equal(sent[3].autoApply, false);
+  tasks.push({ id: 'local-review', chatId: chat.id, prompt: 'Review only', status: 'pending', planMode: true });
+  await host.handleMessage({ ...message, keys: ['turn:q1', 'scheduled:local-review'], shareHandoff: true });
+  assert.equal(sent[3].autoApply, false, 'scheduled review blocks automatic application for the batch');
+  assert.equal(sent[3].items[1].intent, 'review');
+  assert.deepEqual(sent[3].contextCard, contextCard);
   assert.equal(JSON.parse(sent[3].handoffLedger).evidence[0].text, 'background');
+  tasks.pop();
   assert.equal(JSON.parse(sent[3].handoffLedger).mode, 'share');
   chat['private'] = true;
   await host.handleMessage({ ...message, keys: ['turn:q1'], shareHandoff: true });
@@ -574,4 +586,175 @@ test('attached project chats use shared Dot pairing for preview, dispatch and re
   people.revokeAgent(sessionDir, contact.id);
   await host.handleMessage({ type: 'dotsQueuePreview', ...request });
   assert.match(replies.at(-1).error, /not connected/i);
+});
+
+test('GitHub planning is explicit, does not send local context, and leaves the queue in place', async t => {
+  const sessionDir = tmp();
+  t.after(() => fs.rmSync(sessionDir, { recursive: true, force: true }));
+  const { ask } = peopleHost(sessionDir);
+  const { contact } = await ask('add', { contact: { kind: 'agent', name: 'Test Dot' } });
+  people.issueAgentToken(sessionDir, contact.id, ['p1']);
+  const { ChatWindowHost } = require('../extension.ts');
+  const services = require('../lib/clankerd-client.ts');
+  const host = Object.create(ChatWindowHost.prototype);
+  const replies = [];
+  host.panel = { webview: { postMessage: (msg) => replies.push(msg) } };
+  const chat = { id: 'chat-1', projectId: 'p1', messages: [{ role: 'user', text: 'private transcript' }] };
+  const item = { id: 'q1', queued: true, text: 'private queued prompt' };
+  const run = { chat, queue: [item] };
+  host.deps = { sessionDir, chatWindowManager: { runFor: () => run }, getPermissionMode: () => 'ask' };
+  const inputs = () => ['Public title', 'Public summary', 'src/main.rs,docs', 'DOC-7'];
+  let values = inputs();
+  t.mock.method(peopleWindow, 'showInputBox', async () => values.shift());
+  const confirm = t.mock.method(peopleWindow, 'showWarningMessage', async (_title, options) => {
+    assert.match(options.detail, /Private briefs, chat context, uncommitted changes, and attachments stay local/);
+    assert.match(options.detail, /Nothing is published/);
+    return 'Stage plan';
+  });
+  const calls = [];
+  const plan = {
+    repository: 'Sample/Public', baseSha: 'a'.repeat(40), headRef: 'refs/heads/dots/stable',
+    title: 'Public title', summary: 'Public summary', paths: ['src/main.rs', 'docs'],
+    todos: [{ id: 'DOC-7', status: 'planned' }], publishingEnabled: false, sendEnabled: false,
+  };
+  t.mock.method(services, 'getActiveServiceClient', () => ({
+    dotsGithubPreview: async params => { calls.push(['preview', params]); return { status: 'preview', previewKey: 'key-1', plan }; },
+    dotsGithubStage: async params => { calls.push(['stage', params]); return { status: 'staged', plan }; },
+    dotsDispatchBatch: () => assert.fail('GitHub planning never dispatches Dot'),
+    dotsPreviewBatch: () => assert.fail('GitHub planning never snapshots the checkout'),
+  }));
+  const message = {
+    type: 'dotsGithubPlan', chatId: chat.id, key: 'turn:q1',
+    shareHandoff: true, handoffLedger: 'local-ledger-canary', contextCard: { goal: 'local-card-canary' },
+  };
+  await host.handleMessage(message);
+  assert.equal(replies.at(-1).staged, true);
+  assert.equal(run.queue[0], item);
+  assert.deepEqual(calls.map(([method]) => method), ['preview', 'stage']);
+  assert.deepEqual(Object.keys(calls[0][1]).sort(),
+    ['contactId', 'paths', 'projectId', 'sessionDir', 'sourceQueueId', 'summary', 'title', 'todoIds']);
+  assert.equal(calls[1][1].expectedPreviewKey, 'key-1');
+  assert.doesNotMatch(JSON.stringify(calls), /private transcript|private queued prompt|autoApply|shareHandoff|handoffLedger|contextCard|local-(ledger|card)-canary/);
+  values = inputs();
+  confirm.mock.mockImplementation(async () => undefined);
+  await host.handleMessage(message);
+  assert.deepEqual(calls.map(([method]) => method), ['preview', 'stage', 'preview']);
+  assert.equal(replies.at(-1).cancelled, true);
+  item.planMode = true;
+  await host.handleMessage(message);
+  assert.match(replies.at(-1).error, /plan-mode/);
+  item.planMode = false;
+  item.attachments = ['/tmp/example.png'];
+  await host.handleMessage(message);
+  assert.match(replies.at(-1).error, /attachment-bearing/);
+  assert.equal(calls.length, 3);
+
+  item.attachments = [];
+  values = inputs();
+  plan.id = 'b'.repeat(24);
+  confirm.mock.mockImplementation(async () => 'Send to Dot');
+  let removed = '';
+  run.removeQueuedTurn = id => { removed = id; };
+  const submit = t.mock.method(require('../lib/dots-github-host.ts'), 'githubCommand', async (action, params) => {
+    assert.equal(action, 'send');
+    assert.equal(params.expectedPreviewKey, 'key-1');
+    assert.doesNotMatch(JSON.stringify(params), /private transcript|private queued prompt|autoApply|shareHandoff|handoffLedger|contextCard|local-(ledger|card)-canary/);
+    assert.equal(removed, '');
+    return { taskId: 'gh-' + plan.id, planId: plan.id };
+  });
+  await host.handleMessage(message);
+  assert.equal(submit.mock.callCount(), 1);
+  assert.equal(removed, 'q1');
+  assert.equal(replies.at(-1).sent, true);
+
+  const state = people.reduceThread([{ id: 'plan-1', type: 'github-plan', plan }]);
+  assert.equal(state.unread, 0);
+  assert.equal(state.items[0].plan.publishingEnabled, false);
+  assert.equal(state.lastText, 'Public title');
+});
+
+
+test('staged GitHub readback uses the native review modal, never records owner approval', async t => {
+  const sessionDir = tmp();
+  t.after(() => fs.rmSync(sessionDir, { recursive: true, force: true }));
+  const { ask } = peopleHost(sessionDir);
+  const { contact } = await ask('add', { contact: { kind: 'agent', name: 'Test Dot' } });
+  people.issueAgentToken(sessionDir, contact.id, ['public']);
+  const planId = 'c'.repeat(24);
+  const plan = { id: planId, repository: 'Example/Repo', baseSha: 'b'.repeat(40),
+    title: 'Reviewed title', summary: 'Public summary', paths: ['src/parser.rs'] };
+  people.appendEvent(sessionDir, contact.id, { id: planId, type: 'github-plan', projectId: 'public', plan });
+  const services = require('../lib/clankerd-client.ts');
+  const calls = [];
+  let review = {
+    status: 'review-only', ownerApprovalRecorded: false, sendEnabled: false, publishingEnabled: false,
+    reconciliation: { status: 'publisher-unavailable' },
+    workerPreview: {
+      repo: { name: 'Example/Repo', baseSha: 'b'.repeat(40), headRef: 'refs/heads/dots/' + planId },
+      scope: { title: 'Reviewed title', summary: 'Public summary', paths: ['src/parser.rs'] },
+    },
+  };
+  t.mock.method(services, 'getActiveServiceClient', () => ({
+    dotsGithubReview: async (params) => { calls.push(params); return review; },
+    dotsGithubStage: () => assert.fail('Review does not stage again'),
+    dotsDispatchBatch: () => assert.fail('Review does not launch a worker'),
+  }));
+  const modal = t.mock.method(peopleWindow, 'showWarningMessage', async (title, options, button) => {
+    assert.equal(title, 'Review GitHub delivery');
+    assert.equal(options.modal, true);
+    assert.match(options.detail, /local preview/);
+    assert.match(options.detail, /records no approval/);
+    assert.equal(button, 'Close review');
+    return 'Close review';
+  });
+  const result = await ask('reviewGithubDelivery', { contactId: contact.id, planId, ownerApprovalRecorded: true });
+  assert.equal(result.status, 'review-only');
+  assert.equal(result.ownerApprovalRecorded, false);
+  assert.equal(result.sendEnabled, false);
+  assert.equal(result.publishingEnabled, false);
+  assert.deepEqual(calls, [{ sessionDir, contactId: contact.id, projectId: 'public', planId }]);
+  assert.equal(modal.mock.callCount(), 1);
+  assert.equal(people.readEvents(sessionDir, contact.id).length, 1, 'no approval event is persisted');
+
+  review = { ...review, workerPreview: { ...review.workerPreview,
+    repo: { ...review.workerPreview.repo, baseSha: 'a'.repeat(40) } } };
+  const mismatch = await ask('reviewGithubDelivery', { contactId: contact.id, planId });
+  assert.match(mismatch.error, /no longer matches/);
+  review = { ...review, sendEnabled: true };
+  const error = await ask('reviewGithubDelivery', { contactId: contact.id, planId });
+  assert.match(error.error, /review-only.*could not be verified/);
+  assert.equal(modal.mock.callCount(), 1);
+});
+
+test('GitHub task, fallback patch and CI snapshot fold into one card without inbox noise', () => {
+  const events = [
+    { type: 'github-plan', id: 'a', projectId: 'p', plan: { repository: 'Org/Repo', title: 'Update' } },
+    { type: 'task', id: 'b', projectId: 'p', taskId: 'gh-a', githubPlanId: 'a', title: 'Update', autoApply: false },
+    { type: 'task-patch', taskId: 'gh-a' },
+    { type: 'github-status', planId: 'a', snapshot: { prNumber: 23, currentChecks: 'pending' } },
+    { type: 'task-update', taskId: 'gh-a', status: 'done' },
+    { type: 'github-status', planId: 'a', snapshot: { prNumber: 23, currentChecks: 'passed' } },
+  ];
+  const state = people.reduceThread(events);
+  assert.equal(state.items.length, 1);
+  assert.equal(state.items[0].github.repository, 'Org/Repo');
+  assert.equal(state.items[0].githubStatus.currentChecks, 'passed');
+  assert.equal(state.items[0].githubPatch, true);
+  assert.equal(state.items[0].taskStatus, 'done');
+  assert.equal(state.unread, 0);
+});
+
+test('a summary-only terminal task replaces stale progress, with checks and blockers intact', () => {
+  const view = people.reduceThread([
+    { id: 'event-1', taskId: 'task-001', type: 'task', intent: 'review' },
+    { type: 'task-update', taskId: 'task-001', status: 'working', text: 'Old progress' },
+    { type: 'task-update', taskId: 'task-001', status: 'done',
+      result: { summary: 'Reviewed', tests: 'Static check', blockers: 'Runtime not checked' } },
+    { type: 'task-update', taskId: 'task-001', status: 'working', text: 'Late progress' },
+  ]).items[0];
+  assert.equal(view.taskStatus, 'done');
+  assert.equal(view.taskText, '');
+  assert.equal(view.taskResult.summary, 'Reviewed');
+  assert.equal(view.taskResult.tests, 'Static check');
+  assert.equal(view.taskResult.blockers, 'Runtime not checked');
 });

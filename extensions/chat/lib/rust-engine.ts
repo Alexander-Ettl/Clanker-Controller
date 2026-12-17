@@ -243,6 +243,7 @@ interface RustStreamEngineOptions {
   promptReactions?: boolean | (() => boolean) | null;
   agyIdleMs?: number;
   codexIdleMs?: number;
+  daemonStartAckTimeoutMs?: number;
   wrapSpawn?: unknown;
   stopScope?: unknown;
   spawnImpl?: SpawnFn;
@@ -1067,6 +1068,10 @@ class RustStreamEngine extends EventEmitter {
   _acpAgents: Record<string, AcpAgentSpecEntry> | null;
   _daemonConfig: DaemonConfig;
   _daemonFallbackToStdio: boolean;
+  _daemonStartAckTimeoutMs: number;
+  _startAckTimer: ReturnType<typeof setTimeout> | null;
+  _startAckTurnId: string | null;
+  _daemonStalled: boolean;
   _pendingDaemonStart: PendingDaemonStart | null;
   _transport: 'daemon' | 'stdio' | 'acp' | 'node' | string | null;
   chatId: string;
@@ -1116,6 +1121,7 @@ class RustStreamEngine extends EventEmitter {
       promptReactions = null,
       agyIdleMs = AGY_IDLE_MS,
       codexIdleMs = CODEX_IDLE_MS,
+      daemonStartAckTimeoutMs = 12000,
       wrapSpawn = null,
       stopScope = null,
       spawnImpl = spawn,
@@ -1170,6 +1176,10 @@ class RustStreamEngine extends EventEmitter {
 
     this._daemonConfig = resolveDaemonConfig(options);
     this._daemonFallbackToStdio = false;
+    this._daemonStartAckTimeoutMs = Number.isFinite(daemonStartAckTimeoutMs) ? Math.max(0, Number(daemonStartAckTimeoutMs)) : 12000;
+    this._startAckTimer = null;
+    this._startAckTurnId = null;
+    this._daemonStalled = false;
     this._pendingDaemonStart = null;
     this._transport = null; // 'daemon' | 'stdio' | 'acp' | 'node' | null
 
@@ -1414,8 +1424,44 @@ class RustStreamEngine extends EventEmitter {
     return this._ensureStdioClient();
   }
 
+  _clearStartAckWatchdog({ recovered = false }: { recovered?: boolean } = {}): void {
+    if (this._startAckTimer) {
+      clearTimeout(this._startAckTimer);
+      this._startAckTimer = null;
+    }
+    this._startAckTurnId = null;
+    if (recovered && this._daemonStalled) {
+      this._daemonStalled = false;
+      this.emit('event', { type: 'daemon_recovered', chatId: this.chatId });
+    } else if (!recovered) {
+      this._daemonStalled = false;
+    }
+  }
+
+  _armStartAckWatchdog(turnId: string, client: CoreClientLike): void {
+    this._clearStartAckWatchdog();
+    if (client.transport !== 'daemon' || this._daemonStartAckTimeoutMs <= 0) return;
+    this._startAckTurnId = turnId;
+    const timeoutMs = this._daemonStartAckTimeoutMs;
+    this._startAckTimer = setTimeout(() => {
+      this._startAckTimer = null;
+      if (this._disposed || !this._activeTurn || this._startAckTurnId !== turnId) return;
+      this._daemonStalled = true;
+      this.emit('event', {
+        type: 'daemon_stalled',
+        chatId: this.chatId,
+        turnId,
+        pid: client.pid ?? null,
+        elapsedMs: timeoutMs,
+        ...(this._activeAgent ? { agent: this._activeAgent } : {}),
+      });
+    }, timeoutMs);
+    this._startAckTimer.unref?.();
+  }
+
   _handleDaemonConnectFailure(daemonClient: CoreClientLike, error: unknown): void {
     if (this._disposed || this._client !== daemonClient) return;
+    this._clearStartAckWatchdog();
     const pending = this._pendingDaemonStart;
     this._pendingDaemonStart = null;
     this._client = null;
@@ -1854,9 +1900,38 @@ class RustStreamEngine extends EventEmitter {
       ? { turnId, command, opts }
       : null;
 
-    client.sendCommand(this.chatId, turnId, command, { expectReply: true })?.catch(() => {
-      // Unexpected crash or pre-ready daemon fallback is handled centrally.
-    });
+    this._armStartAckWatchdog(turnId, client);
+    client.sendCommand(this.chatId, turnId, command, { expectReply: true })?.then(
+      () => {
+        if (this._startAckTurnId === turnId) {
+          this._clearStartAckWatchdog({ recovered: true });
+        }
+      },
+      (err: unknown) => {
+        // Unexpected crash or pre-ready daemon fallback is handled centrally; if the daemon
+        // socket stayed open and rejected `start_turn`, surface a stalled alert rather than hanging silently.
+        if (
+          !this._disposed
+          && this._activeTurn
+          && this._currentTurnId === turnId
+          && client.transport === 'daemon'
+          && client.isReady
+          && !this._daemonStalled
+        ) {
+          this._clearStartAckWatchdog();
+          this._daemonStalled = true;
+          this.emit('event', {
+            type: 'daemon_stalled',
+            chatId: this.chatId,
+            turnId,
+            pid: client.pid ?? null,
+            elapsedMs: 0,
+            reason: errorMessage(err),
+            ...(this._activeAgent ? { agent: this._activeAgent } : {}),
+          });
+        }
+      },
+    );
     return null;
   }
 
@@ -1956,6 +2031,7 @@ class RustStreamEngine extends EventEmitter {
       return this._activeAcpClient.cancel();
     }
     if (!this._activeTurn) return false;
+    this._clearStartAckWatchdog();
     const agent = this._activeAgent;
     if (this._currentTurnId) this._retireTurnId(this._currentTurnId);
     this._currentTurnId = null;
@@ -1987,6 +2063,7 @@ class RustStreamEngine extends EventEmitter {
   }
 
   _cancelRust(): void {
+    this._clearStartAckWatchdog();
     if (this._currentTurnId) this._retireTurnId(this._currentTurnId);
     this._currentTurnId = null;
     this._activeTurn = false;
@@ -2283,6 +2360,19 @@ class RustStreamEngine extends EventEmitter {
       this._onCoreEvent(bufferedLive.event, bufferedLive.turnId);
     }
 
+    if (this._activeTurn && client.transport === 'daemon') {
+      const probeTurnId = this._currentTurnId || turnId || `reattach-${this.chatId}`;
+      this._armStartAckWatchdog(probeTurnId, client);
+      client.sendCommand(this.chatId, null, { type: 'active_pids' }, { expectReply: true })?.then(
+        () => {
+          if (this._startAckTurnId === probeTurnId) {
+            this._clearStartAckWatchdog({ recovered: true });
+          }
+        },
+        () => { /* handled by watchdog or close handler */ },
+      );
+    }
+
     return {
       attached: true,
       active: this._activeTurn,
@@ -2314,6 +2404,7 @@ class RustStreamEngine extends EventEmitter {
     const shouldDetach = detach || this.isSurvivingInDaemon();
     this._disposed = true;
     clearInterval(this.bridgeTimer);
+    this._clearStartAckWatchdog();
     this._pendingDaemonStart = null;
     this._attachingLiveBuffer = null;
     this._activeTurn = false;
@@ -2394,6 +2485,10 @@ class RustStreamEngine extends EventEmitter {
     // Drop stale events belonging to an already-interrupted/cancelled turn.
     if (turnId && (this._retiredTurnIds.has(turnId) || (this._currentTurnId && turnId !== this._currentTurnId))) {
       return;
+    }
+
+    if (this._startAckTimer || this._daemonStalled) {
+      this._clearStartAckWatchdog({ recovered: true });
     }
 
     if (event.type === 'turn_bases') {
