@@ -18338,70 +18338,99 @@
   // liquid silhouette, then draw the untouched original back on top (text stays crisp).
   document.body.insertAdjacentHTML('beforeend', '<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><filter id="msg-goo" x="-10%" y="-10%" width="120%" height="130%" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="5" result="blur"/><feColorMatrix in="blur" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 18 -7" result="goo"/><feComposite in="SourceGraphic" in2="goo" operator="atop"/></filter><filter id="tip-goo" filterUnits="userSpaceOnUse" x="-320" y="-40" width="420" height="140" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="5" result="blur"/><feColorMatrix in="blur" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 18 -7" result="goo"/><feComposite in="SourceGraphic" in2="goo" operator="atop"/></filter></svg>'); // tip-goo: same goo, a wide fixed region for a tag hanging off a 32px button
 
-  // Prompts and quoted answers each have a height budget and share the Show more / Show less toggle.
-  // Dynamic: the clamp follows the text. Resizing the panel, loading a font or revealing a hidden chat re-measures it, so the
-  // toggle appears only while there is more to show, and goes away when the whole block fits.
-  function clampTarget(container, host, body) {
-    container.classList.add('is-clamped');
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'msg-clamp-toggle';
-    toggle.textContent = 'Show more';
-    toggle.setAttribute('aria-expanded', 'false');
-    if (body.id) toggle.setAttribute('aria-controls', body.id);
-    toggle.addEventListener('click', (event) => {
-      event.stopPropagation();
-      const expanded = container.classList.toggle('is-expanded');
-      toggle.textContent = expanded ? 'Show less' : 'Show more';
-      toggle.setAttribute('aria-expanded', String(expanded));
-    });
-    host.append(toggle);
-  }
-
-  function unclampTarget(container, host) {
-    container.classList.remove('is-clamped', 'is-expanded');
-    host.querySelector(':scope > .msg-clamp-toggle')?.remove();
-  }
-
-  const userClampTargets = new Map<HTMLElement, any>(); // body -> { container, host, lines }
+  // Observe the natural content, not the viewport that the disclosure clips.
+  // Measuring the clipped element lets font/width or scrollbar changes undo a user’s choice.
+  type UserClamp = {
+    container: HTMLElement; host: HTMLElement; viewport: HTMLElement; lines: number;
+    open: boolean; toggle?: HTMLButtonElement;
+  };
+  const userClampTargets = new Map<HTMLElement, UserClamp>();
   const dirtyUserClamps = new Set<HTMLElement>();
   let userClampFrame = 0;
+  let nextClampId = 0;
+
+  function setUserClampOpen(entry: UserClamp, open: boolean) {
+    entry.open = open;
+    entry.container.classList.toggle('is-expanded', open);
+    entry.toggle.textContent = open ? 'Show less' : 'Show more';
+    entry.toggle.setAttribute('aria-expanded', String(open));
+  }
+
+  function clampTarget(entry: UserClamp) {
+    entry.container.classList.add('is-clamped');
+    if (!entry.toggle) {
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'msg-clamp-toggle';
+      toggle.setAttribute('aria-controls', entry.viewport.id);
+      toggle.addEventListener('click', (event) => {
+        event.stopPropagation();
+        setUserClampOpen(entry, !entry.open);
+        if (!entry.open && document.activeElement === toggle) toggle.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      });
+      entry.toggle = toggle;
+    }
+    setUserClampOpen(entry, entry.open);
+    entry.host.append(entry.toggle);
+  }
+
+  function unclampTarget(entry: UserClamp) {
+    entry.container.classList.remove('is-clamped', 'is-expanded');
+    if (entry.toggle === document.activeElement) {
+      entry.viewport.tabIndex = -1;
+      entry.viewport.focus({ preventScroll: true });
+    }
+    entry.toggle.remove();
+  }
+
   function settleUserClamps() {
     userClampFrame = 0;
     const bodies = [...dirtyUserClamps];
     dirtyUserClamps.clear();
-    // Read every height first, then change classes: one layout for the whole batch.
-    let sharedLineHeight = 0;
+    // Batch the reads before writing any classes. Each body has its own font and line height.
     const verdicts = bodies.map((body) => {
       const entry = userClampTargets.get(body);
-      const container = entry?.container;
-      const hidden = !container?.isConnected || !body.clientWidth; // hidden (another tab, collapsed): nothing to measure, keep as is
-      if (!hidden && !sharedLineHeight) sharedLineHeight = parseFloat(getComputedStyle(body).lineHeight) || 20;
-      return { body, entry, hidden, overflows: !hidden && body.scrollHeight > (sharedLineHeight || 20) * (entry.lines || 3) + 4 };
+      if (!entry?.container.isConnected || !body.clientWidth) return { body, entry, budget: 0, overflows: false };
+      const style = getComputedStyle(body);
+      const line = parseFloat(style.lineHeight) || (parseFloat(style.fontSize) || 14) * 1.4;
+      const budget = Math.ceil(line * entry.lines);
+      return { body, entry, budget, overflows: body.scrollHeight > budget + 1 };
     });
-    for (const { body, entry, hidden, overflows } of verdicts) {
-      if (!entry?.container?.isConnected) { userClampObserver.unobserve(body); userClampTargets.delete(body); continue; }
-      if (hidden) continue;
+    for (const { body, entry, budget, overflows } of verdicts) {
+      if (!entry?.container.isConnected) { userClampObserver.unobserve(body); userClampTargets.delete(body); continue; }
+      if (!budget) continue;
+      const height = `${budget}px`;
+      if (entry.viewport.style.getPropertyValue('--msg-clamp-height') !== height) {
+        entry.viewport.style.setProperty('--msg-clamp-height', height);
+      }
       const clamped = entry.container.classList.contains('is-clamped');
-      if (overflows && !clamped) clampTarget(entry.container, entry.host, body);
-      else if (!overflows && clamped) unclampTarget(entry.container, entry.host);
+      if (overflows && !clamped) clampTarget(entry);
+      else if (!overflows && clamped) unclampTarget(entry);
     }
   }
   const userClampObserver = new ResizeObserver((records) => {
     for (const { target } of records) dirtyUserClamps.add(target as HTMLElement);
-    if (!userClampFrame) userClampFrame = requestAnimationFrame(settleUserClamps); // not in the observer: a class change resizes the box
+    if (!userClampFrame) userClampFrame = requestAnimationFrame(settleUserClamps);
   });
-  function queueUserClamp(container, body, host = container?.querySelector('.msg-user-content'), lines = 3) {
-    if (!container || !body || !host) return;
-    // Short single-paragraph prompts cannot overflow `lines` lines; skip ResizeObserver overhead on them.
-    const raw = typeof container._raw === 'string' ? container._raw : (body.textContent || '');
-    if (raw.length <= lines * 32) {
-      let nl = 0;
-      for (let i = 0; i < raw.length; i++) if (raw.charCodeAt(i) === 10 && ++nl >= lines) break;
-      if (nl < lines) return;
-    }
-    userClampTargets.set(body, { container, host, lines });
-    userClampObserver.observe(body); // also reports once straight away, which does the first measurement
+  function queueUserClamp(container: HTMLElement, body: HTMLElement, host: HTMLElement, lines: number) {
+    if (!body.textContent?.trim() && !body.querySelector('img, video, audio')) return;
+    const viewport = document.createElement('div');
+    viewport.className = 'msg-clamp-viewport';
+    viewport.id = `${body.id || `message-fold-${++nextClampId}`}-viewport`;
+    body.replaceWith(viewport);
+    viewport.append(body);
+    const entry: UserClamp = { container, host, viewport, lines, open: false };
+    // Keyboard links clipped out of sight must be revealed before the user acts on them.
+    viewport.addEventListener('focusin', (event) => {
+      const target = event.target as HTMLElement;
+      if (target !== viewport && !entry.open && entry.toggle?.isConnected
+          && target.getBoundingClientRect().bottom > viewport.getBoundingClientRect().bottom + 1) {
+        setUserClampOpen(entry, true);
+        target.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      }
+    });
+    userClampTargets.set(body, entry);
+    userClampObserver.observe(body);
   }
 
   // Claude woke up on its own (a background agent reported back). Nobody typed it, so it is a quiet divider, not a bubble.
@@ -18915,18 +18944,14 @@
     const actions = messageActions(at, () => text, extraActions);
     group.append(bubble, actions);
     if (reaction) setPromptReaction(group, reaction);
-    queueUserClamp(bubble, body);
-    quoteCards.forEach(({ card, quote }, quoteIndex) => {
-      if (!card.matches('.quote-card.is-reply:not(.is-media)')) return;
-      const quoteBody = card.querySelector('.quote-card-body');
-      const quoteMain = card.querySelector('.quote-card-main');
+    queueUserClamp(bubble, body, content, 3);
+    quoteCards.forEach(({ card }, quoteIndex) => {
+      if (!(card instanceof HTMLElement) || !card.matches('.quote-card.is-reply:not(.is-media)')) return;
+      const quoteBody = card.querySelector<HTMLElement>('.quote-card-body');
+      const quoteMain = card.querySelector<HTMLElement>('.quote-card-main');
       if (!quoteBody || !quoteMain) return;
       if (userIndex !== null) quoteBody.id = `message-quote-${userIndex}-${quoteIndex}`;
-      const excerpt = document.createElement('div');
-      excerpt.className = 'quote-card-excerpt reply-quote-text';
-      excerpt.textContent = queuePromptExcerpt(quote.text);
-      quoteBody.before(excerpt);
-      queueUserClamp(card, quoteBody, quoteMain, 2);
+      queueUserClamp(card, quoteBody, quoteMain, 3);
     });
     return { group, bubble, body, quoteCards };
   }

@@ -32,12 +32,13 @@ export async function messageDock(page, { expanded = false, dock = false } = {})
   assert.equal(idle.painted, false, 'attachment focus must not leave an empty dock outline');
   const toggle = bubble.locator('.msg-clamp-toggle');
   await toggle.waitFor({ state: 'visible' });
-  const bounds = await toggle.boundingBox(), text = await group.locator('.msg-user-text').boundingBox();
-  assert.ok(Math.abs(bounds.x - text.x) < 8 && bounds.y >= text.y + text.height - 1, 'Show more belongs cleanly below the clamped text without overlapping it');
+  const viewport = group.locator('.msg-user-content > .msg-clamp-viewport');
+  const bounds = await toggle.boundingBox(), text = await viewport.boundingBox();
+  assert.ok(Math.abs(bounds.x + bounds.width - text.x - text.width) < 2 && bounds.y >= text.y + text.height + 1, 'Show more owns a full row below the text and aligns to the trailing edge');
   await toggle.click();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'true');
   assert.equal(await toggle.textContent(), 'Show less');
-  const expandedText = await group.locator('.msg-user-text').boundingBox();
+  const expandedText = await viewport.boundingBox();
   assert.ok(expandedText.height > text.height + 5, 'expanding must reveal the hidden text');
   await toggle.click();
   assert.equal(await toggle.getAttribute('aria-expanded'), 'false');
