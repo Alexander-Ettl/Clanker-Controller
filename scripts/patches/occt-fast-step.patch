@@ -1,10 +1,160 @@
+--- a/occt-import-js/src/importer-utils.cpp
++++ b/occt-import-js/src/importer-utils.cpp
+@@ -0,0 +1,7 @@
++#include <BRep_Builder.hxx>
++#include <TopoDS_Compound.hxx>
++#include <TopoDS_Iterator.hxx>
++#include <algorithm>
++#include <unordered_map>
++#include <unordered_set>
++#include <vector>
+@@ -118 +125,112 @@
+-bool TriangulateShape (TopoDS_Shape& shape, const ImportParams& params)
++namespace {
++class MeshComponentSets
++{
++public:
++    explicit MeshComponentSets (std::size_t count) : roots (count)
++    {
++        for (std::size_t i = 0; i < count; ++i) roots[i] = i;
++    }
++
++    std::size_t Find (std::size_t i)
++    {
++        while (roots[i] != i) {
++            roots[i] = roots[roots[i]];
++            i = roots[i];
++        }
++        return i;
++    }
++
++    void Join (std::size_t a, std::size_t b)
++    {
++        a = Find (a);
++        b = Find (b);
++        if (a != b) roots[std::max (a, b)] = std::min (a, b);
++    }
++
++private:
++    std::vector<std::size_t> roots;
++};
++
++static bool CollectMeshCandidates (const TopoDS_Shape& shape, int depth,
++                                   std::vector<TopoDS_Shape>& candidates)
++{
++    if (candidates.size () >= 4096 || depth >= 128 || shape.IsNull ()) return false;
++    if (shape.ShapeType () == TopAbs_COMPOUND) {
++        bool hasChild = false;
++        for (TopoDS_Iterator it (shape, Standard_True, Standard_True); it.More (); it.Next ()) {
++            hasChild = true;
++            if (!CollectMeshCandidates (it.Value (), depth + 1, candidates)) return false;
++        }
++        if (hasChild) return true;
++    }
++    candidates.push_back (shape);
++    return true;
++}
++
++static std::vector<std::vector<std::size_t>> BuildMeshComponentGroups (const std::vector<TopoDS_Shape>& candidates)
++{
++    MeshComponentSets sets (candidates.size ());
++    std::unordered_map<const TopoDS_TShape*, std::size_t> owner;
++    std::unordered_set<const TopoDS_TShape*> local;
++    std::vector<TopoDS_Shape> pending;
++    for (std::size_t i = 0; i < candidates.size (); ++i) {
++        // BRep_Builder::Add freezes its children. Only regroup children that
++        // are already frozen, so temporary compounds don't alter their flags.
++        if (candidates[i].Free ()) return {};
++        local.clear ();
++        pending.push_back (candidates[i]);
++        while (!pending.empty ()) {
++            const TopoDS_Shape shape = pending.back ();
++            pending.pop_back ();
++            const TopoDS_TShape* key = shape.TShape ().get ();
++            if (!key || !local.insert (key).second) continue;
++            // Triangulation is attached to the underlying TShape. Keep all
++            // occurrences of shared topology together, ignoring placement for
++            // grouping only. Each mesher input keeps its original placement.
++            const auto existing = owner.emplace (key, i);
++            if (!existing.second) sets.Join (i, existing.first->second);
++            if (owner.size () > 1600000) return {};
++            for (TopoDS_Iterator it (shape, Standard_False, Standard_False); it.More (); it.Next ())
++                pending.push_back (it.Value ());
++        }
++    }
++
++    std::vector<std::vector<std::size_t>> groups;
++    std::vector<int> byRep (candidates.size (), -1);
++    for (std::size_t i = 0; i < candidates.size (); ++i) {
++        const std::size_t rep = sets.Find (i);
++        if (byRep[rep] < 0) {
++            byRep[rep] = static_cast<int> (groups.size ());
++            groups.emplace_back ();
++        }
++        groups[byRep[rep]].push_back (i);
++    }
++    return groups;
++}
++
++static bool TryMeshIndependentComponents (const TopoDS_Shape& root, double deflection, double angle)
++{
++    if (root.ShapeType () != TopAbs_COMPOUND) return false;
++    std::vector<TopoDS_Shape> candidates;
++    if (!CollectMeshCandidates (root, 0, candidates) || candidates.size () < 2) return false;
++    const auto groups = BuildMeshComponentGroups (candidates);
++    if (groups.size () < 2) return false;
++
++    // Keep original order within each group. Each mesh model's temporary
++    // working set is destroyed before the next group is processed.
++    BRep_Builder builder;
++    for (const auto& group : groups) {
++        TopoDS_Shape input = candidates[group.front ()];
++        if (group.size () > 1) {
++            TopoDS_Compound ordered;
++            builder.MakeCompound (ordered);
++            for (std::size_t i : group) builder.Add (ordered, candidates[i]);
++            input = ordered;
++        }
++        BRepMesh_IncrementalMesh mesh (input, deflection, Standard_False, angle);
++    }
++    return true;
++}
++} // namespace
++
++static bool TriangulateShapeImpl (TopoDS_Shape& shape, const ImportParams& params, bool splitComponents)
+@@ -144,3 +262,17 @@
+-    BRepMesh_IncrementalMesh mesh (shape, linDeflection, Standard_False, angDeflection);
+-    return true;
+-}
++    // Absolute deflection is derived once from the original free root above,
++    // not from the individual group bounds.
++    if (!splitComponents || !TryMeshIndependentComponents (shape, linDeflection, angDeflection)) {
++        BRepMesh_IncrementalMesh mesh (shape, linDeflection, Standard_False, angDeflection);
++    }
++    return true;
++}
++
++bool TriangulateShape (TopoDS_Shape& shape, const ImportParams& params)
++{
++    return TriangulateShapeImpl (shape, params, false);
++}
++
++bool TriangulateIndependentComponents (TopoDS_Shape& shape, const ImportParams& params)
++{
++    return TriangulateShapeImpl (shape, params, true);
++}
+--- a/occt-import-js/src/importer-utils.hpp
++++ b/occt-import-js/src/importer-utils.hpp
+@@ -41,0 +42 @@
++bool TriangulateIndependentComponents (TopoDS_Shape& shape, const ImportParams& params);
 --- a/occt-import-js/src/importer-xcaf.cpp
 +++ b/occt-import-js/src/importer-xcaf.cpp
-@@ -1,0 +2,3 @@
+@@ -1,0 +2,4 @@
++#include "importer-step.hpp"
 +#include <XCAFDoc_ShapeMapTool.hxx>
 +#include <XCAFDoc_DataMapOfShapeLabel.hxx>
 +#include <memory>
-@@ -81,0 +85,72 @@
+@@ -81,0 +86,72 @@
 +// Capture the same first matching label at each Search step, for faces only.
 +// Cache lives exclusively inside one frozen-document export; no hierarchy/geometry rewrites.
 +class ExportColorIndex {
@@ -77,9 +227,31 @@
 +    out=st->AddSubShape(ix.simpleParents.Find(s),s);
 +    return !out.IsNull();
 +}
-@@ -85 +160 @@
+@@ -85 +161 @@
 -    if (!shapeTool->Search (shape, shapeLabel)) {
 +    if (!ExportColorSearch (shape, shapeLabel, shapeTool)) {
+@@ -310 +386,2 @@
+-    XcafRootNode (const Handle (XCAFDoc_ShapeTool)& shapeTool, const Handle (XCAFDoc_ColorTool)& colorTool, const ImportParams& params) :
++    XcafRootNode (const Handle (XCAFDoc_ShapeTool)& shapeTool, const Handle (XCAFDoc_ColorTool)& colorTool,
++                  const ImportParams& params, bool splitMeshComponents) :
+@@ -313 +390,2 @@
+-        params (params)
++        params (params),
++        splitMeshComponents (splitMeshComponents)
+@@ -332,3 +410,4 @@
+-                if (!TriangulateShape (shape, params)) {
+-                    continue;
+-                }
++                const bool triangulated = splitMeshComponents
++                    ? TriangulateIndependentComponents (shape, params)
++                    : TriangulateShape (shape, params);
++                if (!triangulated) continue;
+@@ -357,0 +437 @@
++    const bool splitMeshComponents;
+@@ -391 +471,2 @@
+-    rootNode = std::make_shared<const XcafRootNode> (shapeTool, colorTool, params);
++    rootNode = std::make_shared<const XcafRootNode> (
++        shapeTool, colorTool, params, dynamic_cast<const ImporterStep*>(this) != nullptr);
 --- a/occt-import-js/src/js-interface.cpp
 +++ b/occt-import-js/src/js-interface.cpp
 @@ -7,0 +8,2 @@

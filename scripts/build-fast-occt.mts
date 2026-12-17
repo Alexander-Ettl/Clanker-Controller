@@ -34,7 +34,7 @@ function cmd(exe: string, argv: string[], cwd = work) {
 }
 const digest = (file: string) => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const checkedPatch = path.join(root,'scripts','patches','occt-fast-step.patch');
-if (digest(checkedPatch) !== 'd99ee2e553e541b09a590d44fcba4b1f62beba3bba143982d8618c13840ea5b3') throw Error('The indexed STEP patch digest has changed.');
+if (digest(checkedPatch) !== '0e62189b5ed857c627d65ae200d19736a45146b3ad968960eafb071c5ecd84c1') throw Error('The indexed STEP patch digest has changed.');
 const releases = [
   ['sdk.tar.xz','https://storage.googleapis.com/webassembly/emscripten-releases-builds/linux/8fe01288bc35668c13316324336ea00195dfb814/wasm-binaries.tar.xz','24a786666e6f48ed3c3944b44df5cf146c45cf4faece4cb2686312a3d052a00c','sdk','-xJf'],
   ['cmake.tar.gz','https://cmake.org/files/v3.31/cmake-3.31.6-linux-x86_64.tar.gz','5a1133ff103c71eb5120e2cc3de922733e7d8a26a98ae716397e8676adb367bf','cmake','-xzf'],
