@@ -4844,8 +4844,7 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
 .msg-pending.is-emote:not(.is-emote-only) .pending-label {
   min-width: 0;
 }
-/* Compact Emote experiments. The body data attribute selects a skin, not an activity state. */
-.pending-compact-meter, .pending-compact-orbit { display: none; }
+/* Compact Emote: the emoji is the only content inside the Glass Rim. */
 .msg-pending.is-emote.is-emote-only {
   --compact-cue: color-mix(in srgb, var(--agent) 55%, var(--text-secondary));
   --compact-quiet: color-mix(in srgb, var(--compact-cue) 31%, transparent);
@@ -4872,13 +4871,13 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
   animation: none;
 }
 
-/* V1 · glass rim: accent is confined to the hairline, not a second spinner. */
+/* Keep movement at the edge to leave the glyph readable. */
 @property --compact-rim-angle {
   syntax: '<angle>';
   inherits: false;
   initial-value: 25deg;
 }
-body[data-compact-variant="v1"] .msg-pending.is-emote-only.is-compact-active::before {
+.msg-pending.is-emote.is-emote-only.is-compact-active::before {
   content: '';
   position: absolute;
   inset: -1px;
@@ -4891,131 +4890,10 @@ body[data-compact-variant="v1"] .msg-pending.is-emote-only.is-compact-active::be
 }
 @keyframes compact-rim-turn { to { --compact-rim-angle: 385deg; } }
 
-/* V2 · a miniature Clanker orb, filled while working and hollow when waiting. */
-body[data-compact-variant="v2"] .msg-pending.is-emote.is-emote-only > .pending-orb {
-  display: block;
-  order: 1;
-  width: 8px;
-  height: 8px;
-  margin: 0;
-  border: 1px solid var(--compact-cue);
-  background: transparent;
-  box-shadow: none;
-}
-body[data-compact-variant="v2"] .msg-pending.is-emote-only > .pending-orb::before,
-body[data-compact-variant="v2"] .msg-pending.is-emote-only > .pending-orb::after { content: none; }
-body[data-compact-variant="v2"] .msg-pending.is-emote-only.is-compact-active > .pending-orb {
-  background: radial-gradient(circle at 30% 25%, rgb(var(--sheen) / 0.46), transparent 62%), var(--compact-cue);
-  box-shadow: 0 0 4px var(--compact-quiet);
-}
-@keyframes compact-orb-breath {
-  0%, 100% { opacity: 0.62; }
-  52% { opacity: 1; }
-}
-
-/* V3 · a short upright meter, with one continuous low baseline when waiting. */
-body[data-compact-variant="v3"] .msg-pending.is-emote-only > .pending-compact-meter {
-  display: inline-flex;
-  position: relative;
-  align-items: flex-end;
-  gap: 2px;
-  flex: none;
-  inline-size: 10px;
-  block-size: 9px;
-}
-.pending-compact-meter i {
-  inline-size: 2px;
-  block-size: 5px;
-  border-radius: 2px;
-  background: var(--compact-cue);
-  transform-origin: center bottom;
-}
-.pending-compact-meter i:nth-child(2) { block-size: 9px; }
-.pending-compact-meter i:nth-child(3) { block-size: 6px; }
-.msg-pending.is-emote-only:not(.is-compact-active) .pending-compact-meter i { visibility: hidden; }
-.msg-pending.is-emote-only:not(.is-compact-active) .pending-compact-meter::before {
-  content: '';
-  position: absolute;
-  inset: auto 0 0;
-  block-size: 1.5px;
-  border-radius: 2px;
-  background: var(--compact-quiet);
-}
-@keyframes compact-meter-sway {
-  0%, 100% { transform: scaleY(0.7); opacity: 0.64; }
-  44% { transform: scaleY(1); opacity: 1; }
-}
-
-/* V4 · emoji only, with a quiet trace low in the glass. */
-body[data-compact-variant="v4"] .msg-pending.is-emote-only::after {
-  content: '';
-  position: absolute;
-  inset: auto 12px 2px;
-  block-size: 1.5px;
-  border-radius: 2px;
-  background: linear-gradient(90deg, transparent, var(--compact-quiet), transparent);
-  pointer-events: none;
-}
-body[data-compact-variant="v4"] .msg-pending.is-emote-only.is-compact-active::after {
-  background: linear-gradient(90deg, transparent 10%, var(--compact-cue) 48%, transparent 70%) 50% 0 / 190% 100% no-repeat;
-  opacity: 0.68;
-}
-@keyframes compact-trace-pass {
-  0%, 100% { background-position: 0% 0; opacity: 0.38; }
-  55% { background-position: 100% 0; opacity: 0.82; }
-}
-
-/* V5 · a small medallion and a single vector arc. The waiting ring remains closed. */
-body[data-compact-variant="v5"] .msg-pending.is-emote-only {
-  inline-size: 32px;
-  block-size: 32px;
-  padding: 0;
-}
-body[data-compact-variant="v5"] .msg-pending.is-emote-only > .pending-compact-orbit {
-  display: block;
-  position: absolute;
-  inset: 0;
-  inline-size: 100%;
-  block-size: 100%;
-  color: var(--compact-quiet);
-  pointer-events: none;
-}
-.pending-compact-orbit circle {
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.5;
-  vector-effect: non-scaling-stroke;
-}
-.msg-pending.is-emote-only.is-compact-active .pending-compact-orbit {
-  color: var(--compact-cue);
-  transform: rotate(-80deg);
-}
-.msg-pending.is-emote-only.is-compact-active .pending-compact-orbit circle {
-  stroke-dasharray: 26 74;
-  stroke-linecap: round;
-}
-@keyframes compact-orbit-turn { to { transform: rotate(280deg); } }
-
-/* Animation is opt-in: quiet waiting/hidden/reduced states never start these effects. */
+/* A waiting, hidden or reduced-motion pill never starts the rim animation. */
 @media (prefers-reduced-motion: no-preference) {
-  :root:not([data-reduced-effects], [data-webview-hidden]) {
-    & body[data-compact-variant="v1"] .msg-pending.is-emote-only.is-compact-active::before {
-      animation: compact-rim-turn 3.4s linear infinite;
-    }
-    & body[data-compact-variant="v2"] .msg-pending.is-emote-only.is-compact-active > .pending-orb {
-      animation: compact-orb-breath 2.45s ease-in-out infinite;
-    }
-    & body[data-compact-variant="v3"] .msg-pending.is-emote-only.is-compact-active .pending-compact-meter i {
-      animation: compact-meter-sway 1.8s ease-in-out infinite;
-      &:nth-child(2) { animation-delay: -0.5s; }
-      &:nth-child(3) { animation-delay: -0.85s; }
-    }
-    & body[data-compact-variant="v4"] .msg-pending.is-emote-only.is-compact-active::after {
-      animation: compact-trace-pass 2.8s ease-in-out infinite;
-    }
-    & body[data-compact-variant="v5"] .msg-pending.is-emote-only.is-compact-active > .pending-compact-orbit {
-      animation: compact-orbit-turn 2.9s linear infinite;
-    }
+  :root:not([data-reduced-effects], [data-webview-hidden]) .msg-pending.is-emote.is-emote-only.is-compact-active::before {
+    animation: compact-rim-turn 3.4s linear infinite;
   }
 }
 .msg-pending.is-emote.is-emote-only :is(
