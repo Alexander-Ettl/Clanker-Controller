@@ -13,14 +13,15 @@ function writerFixture(t, rejectOn = 'thread/resume') {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_700_000_000_000 });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-writer-test-'));
   const engine = new StreamEngine({ cwd: dir, pollBridgeAgents: false });
-  let locked = true;
+  let locked = true, createdThreads = 0;
   const calls = [], events = [];
   const server = {
     connect: async () => {},
     request: async (method, params) => {
       calls.push({ method, params });
       if (locked && method === rejectOn) throw new Error('thread fixture-thread already has an active writer');
-      if (method === 'thread/resume') return { thread: { id: 'fixture-thread' } };
+      if (method === 'thread/start') return { thread: { id: 'created-' + ++createdThreads } };
+      if (method === 'thread/resume') return { thread: { id: params.threadId } };
       if (method === 'turn/start') return { turn: { id: 'accepted-turn' } };
       throw new Error('Unexpected mocked RPC: ' + method);
     },
@@ -28,7 +29,7 @@ function writerFixture(t, rejectOn = 'thread/resume') {
   engine.getCodexServer = () => server;
   engine.on('event', event => events.push(event));
   t.after(() => { engine.dispose(); fs.rmSync(dir, { recursive: true, force: true }); });
-  const start = () => engine.startCodex({ prompt: 'Original user prompt', resume: 'fixture-thread', model: 'gpt-test',
+  const start = (resume = 'fixture-thread') => engine.startCodex({ prompt: 'Original user prompt', resume, model: 'gpt-test',
     codexProfile: { id: 'fixture-account', env: {} }, attachments: [] });
   return { engine, calls, events, start, unlock: () => { locked = false; } };
 }
@@ -218,4 +219,19 @@ test('Stop releases only its owned idle writer and a waiting chat delivers its o
   assert.equal(started[0].params.input[0].text, 'Original task');
   assert.deepEqual(owner.calls.filter(call => call.method === 'turn/interrupt').map(call => call.params.turnId), ['owner-turn']);
   assert.ok(waiter.calls.every(call => call.method === 'thread/resume' || call.method === 'turn/start'));
+});
+
+test('a lock on turn/start retries the thread issued by the server, not a second new chat', async t => {
+  const mock = writerFixture(t, 'turn/start');
+  mock.start(null);
+  await flush();
+  assert.ok(mock.engine.codexWriterWait);
+  mock.unlock();
+  t.mock.timers.tick(5000);
+  await flush();
+  assert.deepEqual(mock.calls.map(c => c.method), ['thread/start', 'turn/start', 'thread/resume', 'turn/start']);
+  const retry = mock.calls.at(-1);
+  assert.equal(retry.params.threadId, 'created-1');
+  assert.equal(retry.params.input[0].text, 'Original user prompt');
+  assert.equal(mock.engine.codexWriterWait, null);
 });

@@ -1953,6 +1953,7 @@ class StreamEngine extends EventEmitter {
     const turn: StreamTurnState = { agent: 'codex', prompt, attachments, model, effort, resume, freshPrompt, codexCommand, attempt, permissionMode, compact: Boolean(compact), autoCompact: Boolean(autoCompact), writerWaiting, compactAtTokens, codexProfile };
     this.resetCodexTurn(turn);
     const run = async (): Promise<void> => {
+      let attemptedThreadId: string | null = null;
       try {
         if (interrupting) await interrupting;
         if (generation !== this.codexGeneration || !this.codexActive) return;
@@ -1977,8 +1978,9 @@ class StreamEngine extends EventEmitter {
             ? { type: 'dangerFullAccess' }
             : { type: 'workspaceWrite', writableRoots: [this.cwd], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
           const approvalPolicy = permMode === 'fullAccess' ? 'never' : (this.interactive ? 'on-request' : 'never');
+          attemptedThreadId = this.codexThreadId;
           const result = await server.request('turn/start', {
-            threadId: this.codexThreadId,
+            threadId: attemptedThreadId,
             input: codexAttachmentInput(turn.prompt, attachments),
             cwd: this.cwd,
             model,
@@ -2003,6 +2005,7 @@ class StreamEngine extends EventEmitter {
           // A different app can hold the writer lease even when its last answer is complete. No input was accepted here.
           this.codexActive = false;
           this.codexAcceptEvents = false;
+          if (attemptedThreadId) turn.resume = attemptedThreadId;
           this.codexThreadId = null;
           const now = Date.now();
           const since = this.codexWriterWait?.since ?? now;

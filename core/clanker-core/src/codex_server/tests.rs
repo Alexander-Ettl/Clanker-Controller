@@ -1264,3 +1264,23 @@ fn explicit_stop_arms_owned_server_expiry_but_retry_and_replacement_do_not() {
     );
     assert_eq!(h.kills, 0);
 }
+
+#[test]
+fn lock_on_warm_thread_without_explicit_resume_retries_that_thread() {
+    let mut h = boot_ready_harness(true, Some(PermissionMode::Ask));
+    let req = make_turn_request("/tmp/ws", &json!({ "prompt": "Same chat" }));
+    let actions = h.driver.start_turn(&req).unwrap();
+    h.collect(actions);
+    let start = h.take_matching(|m| m["method"] == "turn/start", "warm");
+    assert_eq!(start["params"]["threadId"], "t-1");
+    h.send_server_json(&json!({ "id": start["id"], "error": { "code": -32000, "message": "thread already has an active writer" } }));
+    let (_, retry) = h.retries.pop().unwrap();
+    let actions = h.driver.start_turn(&retry).unwrap();
+    h.collect(actions);
+    let resume = h.take_matching(|m| m["method"] == "thread/resume", "same chat");
+    assert_eq!(resume["params"]["threadId"], "t-1");
+    assert!(!h.method_order.iter().any(|m| m == "thread/start"));
+    h.send_server_json(&json!({ "id": resume["id"], "result": { "thread": { "id": "t-1" } } }));
+    let start = h.take_matching(|m| m["method"] == "turn/start", "retry");
+    assert_eq!(start["params"]["input"][0]["text"], "Same chat");
+}

@@ -980,6 +980,14 @@ impl CodexAppServerDriver {
         let Some(meta) = self.in_flight.remove(&key) else {
             return;
         };
+        if let InFlightRequest::TurnStart { generation } = &meta {
+            if *generation == self.generation && self.codex_active && is_writer_lock_error(message)
+            {
+                if let Some(turn) = &mut self.current_turn {
+                    turn.cmd.resume.clone_from(&self.codex_thread_id);
+                }
+            }
+        }
         match meta {
             InFlightRequest::TurnInterrupt => {
                 // Interrupt barrier resolves even if turn/interrupt failed.
