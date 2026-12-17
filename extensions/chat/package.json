@@ -870,8 +870,9 @@
         }
     },
     "scripts": {
-        "check": "node test/check.js",
-        "test": "node test/check.js && node --test test/*.test.js"
+        "check": "node test/check.ts",
+        "test": "npm run test:offline-smoke",
+        "test:offline-smoke": "node test/check.ts && node --test test/repo-checks.test.ts"
     },
     "extensionKind": [
         "ui"

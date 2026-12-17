@@ -1,6 +1,6 @@
 'use strict';
 
-// Dictation pipeline (lib/voice-archive.js): work during the recording, never lose a chunk. And silence trimming.
+// Dictation pipeline (lib/voice-archive.ts): work during the recording, never lose a chunk. And silence trimming.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

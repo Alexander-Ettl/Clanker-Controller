@@ -1,12 +1,8 @@
 'use strict';
 
-// P17-U: syntax check for every extension, lib, media, and TypeScript script, plus
-// the Rust-first / TypeScript-only policy guard (rejects unallowlisted .js/.mjs/.cjs files).
-// Parses in-process (no `node --check` subprocess per file), prints nothing on
-// success, and names the file and error on failure.
-
 const fs = require('node:fs');
 const Module = require('node:module');
+const { execFileSync } = require('node:child_process');
 const path = require('node:path');
 const vm = require('node:vm');
 
@@ -25,10 +21,9 @@ const files = [
   }),
 ];
 
-// Strict zero-JS policy: zero first-party .js/.mjs/.cjs files are allowed anywhere outside vendored assets.
-const ALLOWED_JS_FILES = new Set<string>([]);
+const isVendoredBundle = (rel: string) => /^(?:extensions\/chat\/(?:lib|media)\/vendor)\//.test(rel);
 
-const SKIP_POLICY_DIRS = new Set([
+const UNPACKED_BUILD_DIRS = new Set([
   '.git',
   '.vscode-test',
   '.worktrees',
@@ -37,26 +32,30 @@ const SKIP_POLICY_DIRS = new Set([
   'out',
   'dist',
   'target',
-  'vendor',
-  'public',
 ]);
 
 function checkNoNewJsPolicy(): string[] {
   const violations: string[] = [];
   if (!fs.existsSync(path.join(repoRoot, 'package.json'))) return violations;
+  if (fs.existsSync(path.join(repoRoot, '.git'))) {
+    // Committed files must still be checked when they match an ignore rule.
+    const paths: string = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--',
+      '*.js', '*.mjs', '*.cjs'], { cwd: repoRoot, encoding: 'utf8' });
+    return paths.split('\0').filter((rel) => rel && !isVendoredBundle(rel));
+  }
+  // An unpacked source archive has no Git index or ignore rules.
   const walk = (dir: string, relPrefix: string) => {
     let entries: import('node:fs').Dirent[];
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
     for (const entry of entries) {
       if (entry.isDirectory()) {
-        if (SKIP_POLICY_DIRS.has(entry.name) || entry.name.startsWith('.')) continue;
-        // Skip generated/gitignored webview runtime outputs under extensions/chat/media
+        if (UNPACKED_BUILD_DIRS.has(entry.name)) continue;
         const nextRel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
-        if (nextRel === 'extensions/chat/media') continue;
+        if (isVendoredBundle(nextRel + '/') || nextRel === 'apps/proposal/public/real-ui') continue;
         walk(path.join(dir, entry.name), nextRel);
       } else if (/\.(?:js|mjs|cjs)$/.test(entry.name)) {
         const rel = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
-        if (!ALLOWED_JS_FILES.has(rel)) violations.push(rel);
+        violations.push(rel);
       }
     }
   };

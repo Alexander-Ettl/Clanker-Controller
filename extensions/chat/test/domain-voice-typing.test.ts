@@ -1,6 +1,5 @@
 'use strict';
 
-// === Consolidated from dictate-command.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -22,9 +21,8 @@ test('the in-editor dictation key is contributed, registered, and leaves F9 in t
 
 })();
 
-// === Consolidated from voice-capture.test.js ===
 (() => {
-// lib/voice-capture.js: microphone listing and ffmpeg recording on Windows (dshow), Linux (pulse) and macOS, against fake processes.
+// lib/voice-capture.ts: microphone listing and ffmpeg recording on Windows (dshow), Linux (pulse) and macOS, against fake processes.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -361,7 +359,6 @@ test('startMonitor() streams 40 ms s16le PCM frames without writing WAV files an
 
 })();
 
-// === Consolidated from voice-dictionary-limits.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -481,7 +478,6 @@ test('dictated and sent words are remembered per project', () => withDictionary(
 
 })();
 
-// === Consolidated from voice-dictionary-projects.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -728,7 +724,6 @@ test('recurring terms stay unlearned, correction aliases persist, and project sc
 
 })();
 
-// === Consolidated from voice-hotkey-diagnostics.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -955,7 +950,6 @@ test('DictateSocket relays portal down/up edges and ensureDesktopEntry writes va
 
 })();
 
-// === Consolidated from voice-learn.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1070,7 +1064,6 @@ test('learnedCorrections: editing the anchor of a pasted link is not a correctio
 
 })();
 
-// === Consolidated from voice-scan.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1139,7 +1132,6 @@ test('a scan keeps doc proper nouns even when code uses them in lowercase, extra
 
 })();
 
-// === Consolidated from dictate-socket.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');

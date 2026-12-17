@@ -1,6 +1,6 @@
 'use strict';
 
-// Offline round-trip tests for `ai-chat-panel/lib/acp-bridge.js`:
+// Offline round-trip tests for `extensions/chat/lib/acp-bridge.ts`:
 // - Golden fixture parity against `fixtures/acp/v1-session-lifecycle.{jsonl,expected.json}`
 // - `session/load` history replay (`user_message_chunk`, failed `tool_call_update`, fallback to `session/new`)
 // - `session/request_permission` ACP & legacy response variants + cancellation

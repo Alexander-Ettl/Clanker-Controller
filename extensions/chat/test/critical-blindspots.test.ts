@@ -1,12 +1,12 @@
 'use strict';
 
 // High-signal regression tests for critical modules that previously had zero unit coverage:
-//   - lib/routing-command.js  (authenticated local IPC server, oversize frame drop, smoke gate, busy lock, cleanup)
-//   - lib/pdf-review.js       (untrusted review mark sanitization, real pdf-lib annotation embedding, prompt budgeting)
-//   - lib/editor-theme.js     (JSONC parsing with URLs/comments/BOM, include cycle guard, theme customization merge)
-//   - lib/pty-session.js      (AgentSession & TerminalSessionManager start/reuse/recreate/chaining/dispose)
-//   - lib/api-prices.js       (pricing table & alias referential/rate integrity)
-//   - lib/paths.js            (monorepo path resolution invariants)
+//   - lib/routing-command.ts  (authenticated local IPC server, oversize frame drop, smoke gate, busy lock, cleanup)
+//   - lib/pdf-review.ts       (untrusted review mark sanitization, real pdf-lib annotation embedding, prompt budgeting)
+//   - lib/editor-theme.ts     (JSONC parsing with URLs/comments/BOM, include cycle guard, theme customization merge)
+//   - lib/pty-session.ts      (AgentSession & TerminalSessionManager start/reuse/recreate/chaining/dispose)
+//   - lib/api-prices.ts       (pricing table & alias referential/rate integrity)
+//   - lib/paths.ts            (monorepo path resolution invariants)
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

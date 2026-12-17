@@ -1,6 +1,5 @@
 'use strict';
 
-// === Consolidated from blender-preview.test.js ===
 (() => {
 const assert = require('node:assert/strict');
 const test = require('node:test');
@@ -39,7 +38,6 @@ test('blender-preview exposes supported 3D extensions including .blend', () => {
 
 })();
 
-// === Consolidated from cad-live-preview.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -194,7 +192,6 @@ test('detectCadArtifact captures inline MCP screenshots and CAD render images', 
 
 })();
 
-// === Consolidated from cad-orientation.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -533,7 +530,6 @@ test('CAD program orientation library ships 50+ doc-verified 2026 standards with
 
 })();
 
-// === Consolidated from copy-targets.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -701,7 +697,6 @@ test('right-clicking an edited tool card puts Answer first ahead of file actions
 
 })();
 
-// === Consolidated from drop-zone.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -901,7 +896,6 @@ test('Linux Dolphin/GTK drags with Files + text/uri-list attach files; Explorer 
 
 })();
 
-// === Consolidated from file-links.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1036,7 +1030,6 @@ test('fallbackRefs resolves folder-scoped candidates in order and handles symlin
 
 })();
 
-// === Consolidated from markup.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1157,7 +1150,6 @@ test('sketch markup preserves sketch flag and formats sketch prompt cleanly', ()
 
 })();
 
-// === Consolidated from media-pause.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1266,7 +1258,6 @@ test('Linux media pause does nothing without busctl, and a resume during the pau
 
 })();
 
-// === Consolidated from office-parsers.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1600,7 +1591,6 @@ test('Snappy, IWA protobuf, legacy XML, and directory-bundle Apple iWork (.pages
 
 })();
 
-// === Consolidated from preview-image-size.test.js ===
 (() => {
 const assert = require('node:assert/strict');
 const test = require('node:test');
@@ -1618,7 +1608,6 @@ test('preview sizes come from headers without decoding the image', () => {
 
 })();
 
-// === Consolidated from video-compat.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1664,7 +1653,6 @@ test('ffmpegArgs copies H.264 and writes a fast-start MP4', () => {
 
 })();
 
-// === Consolidated from video-harness.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');

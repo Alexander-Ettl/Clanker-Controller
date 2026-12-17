@@ -1,6 +1,6 @@
 'use strict';
 
-// lib/log.js feeds the Logs popup and the output channel; media/error-report.js feeds it from the webview.
+// lib/log.ts feeds the Logs popup and the output channel; media/error-report.js feeds it from the webview.
 
 const test = require('node:test');
 const assert = require('node:assert');

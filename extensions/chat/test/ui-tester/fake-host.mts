@@ -1,5 +1,5 @@
 // The fake VS Code host for the chat page: the state the loops manager would publish, and answers shaped like
-// lib/investigation-bridge.js. Shared by investigations-ui.mjs and the interface tester. Runs inside the page (addInitScript),
+// lib/investigation-bridge.ts. Shared by investigations-ui.mjs and the interface tester. Runs inside the page (addInitScript),
 // so it must stay self-contained.
 export function installFakeHost() {
   window.sent = [];

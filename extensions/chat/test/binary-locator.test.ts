@@ -1,6 +1,6 @@
 'use strict';
 
-// lib/binary-locator.js: finding a bundled CLI across IDE extension folders.
+// lib/binary-locator.ts: finding a bundled CLI across IDE extension folders.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

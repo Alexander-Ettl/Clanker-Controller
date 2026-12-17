@@ -1,7 +1,7 @@
 'use strict';
 
-// Offline tests for `ai-chat-panel/lib/clankerd-client.js` and optional `clankerd` wiring in
-// `ai-chat-panel/lib/rust-engine.js`:
+// Offline tests for `extensions/chat/lib/clankerd-client.ts` and optional `clankerd` wiring in
+// `extensions/chat/lib/rust-engine.ts`:
 // - Authenticated Unix domain socket / Windows named-pipe NDJSON round-trip against a fake daemon
 // - Bearer-token rejection & protocol version mismatch rejection
 // - Byte-safe split UTF-8, CRLF, and oversized frame handling

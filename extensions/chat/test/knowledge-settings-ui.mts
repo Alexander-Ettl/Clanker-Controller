@@ -1,6 +1,6 @@
 // Settings > Knowledge: add form, linked repos in every state (synced, downloading, offline, sign-in needed on GitHub
 // Enterprise, local changes, chosen projects) and the actions they send. Pictures: out/ui-review/knowledge/.
-// Run: node ai-chat-panel/test/knowledge-settings-ui.mjs
+// Run: node extensions/chat/test/knowledge-settings-ui.mts
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';

@@ -1,5 +1,5 @@
 // Drives Chat Settings > Loops in the real chat page (the same HTML the extension serves) against a fake host, and
-// takes pictures of it at wide and narrow sizes. Run: node ai-chat-panel/test/investigations-ui.mjs
+// takes pictures of it at wide and narrow sizes. Run: npm run test:loops-ui
 // It sends nothing to a real CLI or model: the "host" is a script in the page that answers investigation requests.
 import assert from 'node:assert/strict';
 import Module, { createRequire } from 'node:module';

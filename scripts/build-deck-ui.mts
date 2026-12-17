@@ -1,7 +1,7 @@
 // Builds the REAL chat page (the HTML, stylesheets and scripts the extension serves) into the proposal deck, so the "Now" half of the
 // Now vs Goal slide is the product's own UI, not a drawing of it. A tiny fake host feeds it invented data (public/scenario.json).
 //   node scripts/build-deck-ui.mts
-// Output: site-v1-proposal/public/real-ui/  (generated; rerun after changing ai-chat-panel/media). Hover works, clicks do nothing.
+// Output: apps/proposal/public/real-ui/ (generated; rerun after changing extensions/chat/media). Hover works, clicks do nothing.
 import Module, { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';

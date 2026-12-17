@@ -1,6 +1,5 @@
 'use strict';
 
-// === Consolidated from agent-titles.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -60,7 +59,6 @@ test('only Antigravity (gemini) chats have a readable agent title', async () => 
 
 })();
 
-// === Consolidated from investigation-bridge.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -216,7 +214,6 @@ test('options offer Flash for diagnosis and every other connected model for revi
 
 })();
 
-// === Consolidated from investigation-fixloop.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -404,7 +401,6 @@ test('deleting a task mid-run stops the run, then cleans up the workspace', asyn
 
 })();
 
-// === Consolidated from investigations.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -752,7 +748,6 @@ test('Gemini scout startup does not count as a model response, and status reache
 
 })();
 
-// === Consolidated from loop-command.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -795,7 +790,6 @@ test('a prompt that merely starts with a dash is not read as a flag', () => {
 
 })();
 
-// === Consolidated from loop-compliance.test.js ===
 (() => {
 const assert = require('node:assert/strict');
 const test = require('node:test');
@@ -898,7 +892,6 @@ test('stored personal data is reported without its value', () => {
 
 })();
 
-// === Consolidated from loop-workspace.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1044,7 +1037,6 @@ test('long paths survive snapshot staging, resumed cleanup and fix worktrees wit
 
 })();
 
-// === Consolidated from routine-parser.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1149,7 +1141,6 @@ test('gateTrustFingerprint changes whenever any gate command or env changes', ()
 
 })();
 
-// === Consolidated from routine-reducer.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1241,7 +1232,6 @@ test('reducer enforces wall-clock cap, turn cap, quota hold, and crash reconcili
 
 })();
 
-// === Consolidated from scheduler-queue.test.js ===
 (() => {
 // SchedulerQueue: staged attachments, FIFO order, priority, interrupted tasks and quota-reset waits.
 
@@ -1365,7 +1355,6 @@ test('a scheduled title survives reload and is discarded when the prompt changes
 
 })();
 
-// === Consolidated from subagent-details.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1392,7 +1381,6 @@ test('a restored agent gets its saved answer and the model from Claude Code\'s s
 
 })();
 
-// === Consolidated from turn-diff.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1552,7 +1540,6 @@ test('formatDiffReviewComment uses dynamic backtick fences, note before diff, pu
 
 })();
 
-// === Consolidated from clanker-ctl.test.js ===
 (() => {
 // Tests for Phase 3: authenticated clanker-ctl socket, atomic file-mailbox fallback,
 // worker privilege restriction, terse routine/queue/wt/tree JSON, Claude MCP facade, and launcher publish.
@@ -1695,7 +1682,6 @@ test('publishLauncher creates clanker-ctl, clanker-ctl.js, and clanker-ctl.cmd i
 
 })();
 
-// === Consolidated from orch-supervisor.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1949,7 +1935,6 @@ test('clanker-ctl CLI routes lane inspect|steer|handoff and supervisor start|tic
 
 })();
 
-// === Consolidated from routine-runner.test.js ===
 (() => {
 // End-to-end offline tests for RoutineRunner on real temporary git repos with a fake HostAdapter.
 
@@ -2171,7 +2156,6 @@ test('crash reconciliation pauses persisted running routine on reboot and refuse
 
 })();
 
-// === Consolidated from routine-schedule.test.js ===
 (() => {
 // Phase 4 verification: validates docs/plans/v0.5-slice2-routine.md parses cleanly,
 // dry-runs against a real temp git repo + fake HostAdapter, and verifies SchedulerQueue recurring routine launches.
@@ -2285,7 +2269,6 @@ test('SchedulerQueue persists recurring routinePath launches with bounded recurr
 
 })();
 
-// === Consolidated from loop-routine-bridge.test.js (LOOP-01..05 -> Routine Engine) ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');

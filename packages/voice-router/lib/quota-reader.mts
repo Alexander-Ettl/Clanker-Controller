@@ -1,16 +1,7 @@
 'use strict';
 
-// Synchronous port of tools/ai-chat-panel/lib/quota-sources.js.
-// The panel reads async (fs.promises) because VS Code doesn't mind
-// the latency; the router needs the same data inline in its <5ms quota-read stage,
-// so every read here uses the *Sync fs variants instead.
-//
-// P12-F: the actual *parsing* (as opposed to the sync-vs-async file I/O,
-// which genuinely has to differ) is no longer duplicated here -- it's
-// require()'d straight from quota-sources.js (CommonJS, loadable from this ESM
-// module via createRequire) so a bug fix like P11-I's weekly-quota
-// fallback lands here automatically instead of needing a second,
-// hand-applied patch to a second copy of the same logic.
+// Routing needs synchronous quota reads. Share the extension's parsers so the
+// router and panel still agree on remaining capacity.
 
 import fs from 'node:fs';
 import os from 'node:os';
@@ -19,7 +10,7 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 const require = createRequire(import.meta.url);
-// A source checkout has the panel as a sibling (../../ai-chat-panel/lib); a packaged extension bundles this folder
+// A source checkout has the panel as a sibling (`extensions/chat/lib`); a packaged extension bundles this folder
 // at <extension>/voice-router/lib, next to the panel's own lib (../../lib).
 const here = path.dirname(fileURLToPath(import.meta.url));
 const quotaSourcesPath = [
@@ -37,10 +28,6 @@ function claudeConfigDir() {
   return process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), 'Nextcloud', 'ClaudeConfig');
 }
 
-// Thin adapters: usage.js's canonical parsers return the full shape
-// (windowMinutes, resetsAt, etc.) this module's own two call sites below
-// have never needed -- they only ever read `.remaining`, so the adapter
-// just narrows the return value rather than duplicating the parse itself.
 function parseClaudeCache(value) {
   const parsed = parseClaudeCacheCanonical(value);
   return parsed ? { used: parsed.used, remaining: parsed.remaining } : null;

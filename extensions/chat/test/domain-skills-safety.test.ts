@@ -1,6 +1,5 @@
 'use strict';
 
-// === Consolidated from feedback.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -219,7 +218,6 @@ test('diagnostics never include the home folder or secrets', async () => {
 
 })();
 
-// === Consolidated from skill-files.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -284,7 +282,6 @@ test('reports a missing file and a missing skill folder', () => {
 
 })();
 
-// === Consolidated from skill-import.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -406,7 +403,6 @@ test('repository stats are cached, skip unsafe names and stop at the first rate 
 
 })();
 
-// === Consolidated from skill-matcher.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -676,7 +672,6 @@ test('matchSkillStandalone routes manual-model turns via Local Decision or Cloud
 
 })();
 
-// === Consolidated from skill-prefs.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -864,7 +859,6 @@ test('cli-extensions honors CLAUDE_CONFIG_DIR, project-local MCPs, BOM JSON, and
 
 })();
 
-// === Consolidated from skills-catalog.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');

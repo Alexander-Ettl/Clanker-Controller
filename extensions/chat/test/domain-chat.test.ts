@@ -1,6 +1,5 @@
 'use strict';
 
-// === Consolidated from chat-find.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -155,7 +154,6 @@ test('findHistoryMatch searches user prompts and AI replies only, preferring the
 
 })();
 
-// === Consolidated from chat-folders.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -252,7 +250,6 @@ test('normalizeFolders sanitizes malformed input and prevents duplicate chat mem
 
 })();
 
-// === Consolidated from chat-history.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -341,7 +338,6 @@ test('an idle chat is last active at its newest message, not at its last save', 
 
 })();
 
-// === Consolidated from chat-store.test.js ===
 (() => {
 // ChatStore and the session folder: persistence, Manage Chats previews and activity, legacy folder migration.
 
@@ -623,7 +619,6 @@ test('ChatStore.trimMemory keeps scheduleStates and preserves settled heads on s
 
 })();
 
-// === Consolidated from chat-time.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -714,7 +709,6 @@ test('messageTime: the clock today, then Yesterday, then the date', () => {
 
 })();
 
-// === Consolidated from chat-title.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -772,9 +766,8 @@ test('chat titles preserve language and reject refusals before shortening', asyn
 
 })();
 
-// === Consolidated from chat-transcript.test.js ===
 (() => {
-// lib/chat-transcript.js: the readable Markdown transcript and its line index.
+// lib/chat-transcript.ts: the readable Markdown transcript and its line index.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -843,7 +836,6 @@ test('chat transcript: ChatStore writes it beside the chats, rewrites only on ch
 
 })();
 
-// === Consolidated from chat-trash.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -957,7 +949,6 @@ test('storage sweep keeps attachments referenced by recoverable trashed chats', 
 
 })();
 
-// === Consolidated from project-folders.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1081,7 +1072,6 @@ test('dissolveIfLonely removes a folder a drag left with one project or none, bu
 
 })();
 
-// === Consolidated from git-env.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1112,7 +1102,6 @@ test('a missing key or a bad count drops the whole set; a healthy set is untouch
 
 })();
 
-// === Consolidated from git-tree.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');

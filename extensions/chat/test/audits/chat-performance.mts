@@ -6,8 +6,8 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { openChat } from '../ui-tester/boot.mts';
-const { historyPage } = createRequire(import.meta.url)('../../lib/chat-history');
-const { ChatStore } = createRequire(import.meta.url)('../../lib/chat-store');
+const { historyPage } = createRequire(import.meta.url)('../../lib/chat-history.ts');
+const { ChatStore } = createRequire(import.meta.url)('../../lib/chat-store.ts');
 
 export function historyFixture(turns = 100) {
   return Array.from({ length: turns }, (_, i) => [

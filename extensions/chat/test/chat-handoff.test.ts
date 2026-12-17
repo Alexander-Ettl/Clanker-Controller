@@ -1,6 +1,6 @@
 'use strict';
 
-// lib/chat-handoff.js: cross-agent briefings, their size budget, omission pointers into the transcript, and compaction checkpoints.
+// lib/chat-handoff.ts: cross-agent briefings, their size budget, omission pointers into the transcript, and compaction checkpoints.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

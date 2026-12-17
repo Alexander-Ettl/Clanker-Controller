@@ -1,5 +1,7 @@
 # Chat Extension Test Map
 
+From `extensions/chat/`, `npm test` runs only the offline repository-guard smoke tests. Run `npm test` at the repository root for the full CI unit and fake-CLI suites.
+
 Run one unit test file fast (avoid full 73s `npm test` for scoped edits):
 ```bash
 node --test extensions/chat/test/<file>.test.ts

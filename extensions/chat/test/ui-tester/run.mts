@@ -1,8 +1,8 @@
-﻿#!/usr/bin/env node
+#!/usr/bin/env node
 // Interface tester, deterministic layer. Visits every scenario at several widths, with and without long text, and measures:
 // layout geometry (overlap, clipping, covered controls, overflow), the accessibility tree, console errors, failed requests,
 // and a pixel diff against the last accepted picture. It uses no model tokens. Run:
-//   node ai-chat-panel/test/ui-tester/run.mjs [--only=<scenario id>] [--update | --accept] [--out=<dir>] [--baseline=<dir>]
+//   npm run test:ui -- [--only=<scenario id>] [--update | --accept] [--out=<dir>] [--baseline=<dir>]
 // First run records baselines. Later runs report what changed. --update replaces the baseline without comparing; --accept compares first, then adopts the current pictures.
 // Output: <out>/report.json, report.md and crops/ (only regions that need a look). Exit code 1 when a NEW error was found.
 import fs from 'node:fs';
@@ -86,6 +86,8 @@ export async function openUrl(browser, url, { width, height }) {
 }
 
 export async function runTester({ scenarios, outDir, baselineDir, only = null, update = false, accept = false, widths = WIDTHS, channel = process.platform === 'win32' ? 'msedge' : undefined, log = () => {} }) {
+  const selected = only === null ? scenarios : scenarios.filter(item => item.id === only);
+  if (!selected.length) throw new Error(only === null ? 'No UI scenarios configured' : `Unknown UI scenario: ${only}`);
   fs.mkdirSync(path.join(outDir, 'shots'), { recursive: true }); fs.mkdirSync(path.join(outDir, 'crops'), { recursive: true }); fs.mkdirSync(baselineDir, { recursive: true });
   // --accept stages the next baseline in the output folder; the caller adopts it once it has finished with the report.
   const writeDir = accept ? path.join(outDir, "next-baseline") : baselineDir; fs.mkdirSync(writeDir, { recursive: true });
@@ -95,7 +97,7 @@ export async function runTester({ scenarios, outDir, baselineDir, only = null, u
   const states = [], seen = new Set();
   try {
     const scratch = await browser.newPage();
-    for (const scenario of scenarios.filter(item => !only || item.id === only)) {
+    for (const scenario of selected) {
       for (const width of widths) {
         const height = scenario.height || 900;
         let page, problems = [];

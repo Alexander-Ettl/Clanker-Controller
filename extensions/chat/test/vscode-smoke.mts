@@ -8,7 +8,7 @@
 // This is the test that catches "installs fine, sidebar spins forever" on a clean machine, which the
 // unit tests and the binary-only vsix-smoke job cannot see.
 //
-// Usage: node extensions/chat/test/vscode-smoke.mjs --vsix <file.vsix> [--vscode-exe <path>] [--workspace <dir>]
+// Usage: node extensions/chat/test/vscode-smoke.mts --vsix <file.vsix> [--vscode-exe <path>] [--workspace <dir>]
 //        [--out <dir>] [--timeout-ms 90000]
 // Env:   VSCODE_EXE overrides the editor; otherwise the latest stable is downloaded via @vscode/test-electron.
 import assert from 'node:assert/strict';

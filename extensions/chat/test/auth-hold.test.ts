@@ -1,7 +1,7 @@
 'use strict';
 
-// Queued, scheduled and "continue" prompts look at the CLI's sign-in before they go out (lib/auth-gate.js), through the real
-// chat/queue lifecycle. No model, no IDE, no popup, no real CLI: `status` is what the CLI's own status command would say, on the real CliAccounts (test/auth-fixture.js).
+// Queued, scheduled and "continue" prompts look at the CLI's sign-in before they go out (lib/auth-gate.ts), through the real
+// chat/queue lifecycle. No model, no IDE, no popup, no real CLI: `status` is what the CLI's own status command would say, on the real CliAccounts (test/auth-fixture.ts).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
