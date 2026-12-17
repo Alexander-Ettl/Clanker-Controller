@@ -1,52 +1,18 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import fs from 'node:fs';
-import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { startAtlasServer } from './atlas-test-server.mts';
 
 const root = path.resolve(fileURLToPath(new URL('../../..', import.meta.url)));
 const outDir = path.join(root, 'out', 'ui-review', 'atlas-alarm-clock');
 fs.mkdirSync(outDir, { recursive: true });
 
-function getFreePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer();
-    srv.unref();
-    srv.on('error', reject);
-    srv.listen(0, '127.0.0.1', () => {
-      const { port } = srv.address();
-      srv.close(() => resolve(port));
-    });
-  });
-}
-
-async function waitForServer(url, timeoutMs = 8000) {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
-    try {
-      const res = await fetch(url);
-      if (res.ok) return;
-    } catch {}
-    await new Promise((r) => setTimeout(r, 120));
-  }
-  throw new Error(`Atlas server did not become ready at ${url}`);
-}
-
-const port = await getFreePort();
-const origin = `http://127.0.0.1:${port}`;
-const server = spawn(process.execPath, [path.join(root, 'scripts', 'ui-atlas.mjs'), `--port=${port}`], {
-  cwd: root,
-  stdio: ['ignore', 'pipe', 'pipe'],
-});
-
-let serverStderr = '';
-server.stderr.on('data', (chunk) => { serverStderr += chunk.toString(); });
+const { origin, close } = await startAtlasServer();
 
 let browser;
 try {
-  await waitForServer(`${origin}/alarm-clock.html`);
   browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
 
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
@@ -149,6 +115,5 @@ try {
   console.log('atlas-alarm-clock: PASS (all 5 stages, Ink + Paper themes, desktop + 390x844 mobile)');
 } finally {
   if (browser) await browser.close();
-  server.kill('SIGTERM');
-  if (serverStderr.trim()) console.error(serverStderr);
+  close();
 }
