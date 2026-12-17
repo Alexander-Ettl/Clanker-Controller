@@ -92,8 +92,11 @@ function refresh() { cache.clear(); }
 function resolveShim(cmdFile) {
   let text;
   try { text = fs.readFileSync(cmdFile, 'utf8'); } catch { return null; }
-  const script = /"%dp0%\\([^"%]+\.[cm]?js)"/i.exec(text)?.[1];
-  const node = onPath('node').find((file) => /\.exe$/i.test(file));
+  // xAI's Windows npm bin is extensionless, unlike most npm node launchers.
+  const grok = /"%dp0%\\(node_modules\\@xai-official\\grok\\bin\\grok)"/i.exec(text)?.[1];
+  const script = grok || /"%dp0%\\([^"%]+\.[cm]?js)"/i.exec(text)?.[1];
+  const adjacent = path.join(path.dirname(cmdFile), 'node.exe');
+  const node = grok && isFile(adjacent) ? adjacent : onPath('node').find((file) => /\.exe$/i.test(file));
   if (!script || !node) return null;
   const entry = path.join(path.dirname(cmdFile), script);
   return isFile(entry) ? { command: node, args: [entry] } : null;
@@ -143,6 +146,19 @@ const headlessEnv = (file) => {
   // On Linux and macOS the npm shim is `<prefix>/bin/codex`, a symlink into node_modules/@openai/codex; the IDE's native
   // binary and a standalone install resolve elsewhere and keep their own update path.
   if (/(?:^|[\\/])codex\.cmd$/i.test(String(file)) || isNpmCodex(file)) return { ...withNode, CODEX_MANAGED_BY_NPM: '1' };
+  if (!WIN && /(?:^|\/)grok$/.test(String(file))) {
+    // Official npm packages may expose a native executable via symlink. Mark
+    // this specific installation as npm before any stale Grok installer config.
+    let npmGrok = false;
+    try { npmGrok = /\/node_modules\/@xai-official\/grok(?:-(?:darwin|linux)-(?:arm64|x64))?\//.test(fs.realpathSync(file)); } catch {}
+    if (npmGrok) {
+      const dir = path.dirname(file);
+      const dirs = (process.env.PATH || '').split(path.delimiter);
+      const samePrefix = isExecutable(path.join(dir, 'node')) && isExecutable(path.join(dir, 'npm'));
+      const npmPath = samePrefix ? { PATH: [dir, ...dirs.filter((entry) => entry && entry !== dir)].join(path.delimiter) } : withNode;
+      return { ...npmPath, GROK_MANAGED_BY_NPM: '1' };
+    }
+  }
   return withNode;
 };
 const isNpmCodex = (file) => {
