@@ -293,8 +293,8 @@
           if (el === lazy || !el.querySelector(':scope > summary')?.contains(target)) el.open = true;
         }
       }
-      const clamped = range?.startContainer.parentElement?.closest('.msg-user.is-clamped:not(.is-expanded)');
-      clamped?.querySelector('.msg-clamp-toggle')?.click(); // the match is in the folded part of a long prompt
+      const viewport: Element | null = range?.startContainer.parentElement?.closest('.msg-clamp-viewport');
+      viewport?.parentElement?.querySelector<HTMLElement>(':scope > .msg-clamp-toggle[aria-expanded="false"]')?.click(); // reveal this body, not a sibling quote
       reveal(range, turnEl);
       paint();
     }

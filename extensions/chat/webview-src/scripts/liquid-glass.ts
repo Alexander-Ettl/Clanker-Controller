@@ -198,7 +198,6 @@
     { sel: '.project-pill', bezel: 22, depth: 12, chroma: 0, spec: 0.28, blur: 0.6, saturate: 1.35, brightness: 1.01 },
     { sel: '.image-context-menu', bezel: 20, depth: 12, chroma: 0, spec: 0.6, blur: 2, saturate: 1.6, brightness: 1.06 },
     // "Show more" on a long prompt: a small clear pill over the faded text, so the lines under it bend through its rim.
-    { sel: '.msg-clamp-toggle', bezel: 13, depth: 9, chroma: 0, spec: 0.85, frost: 1.5, blur: 0, saturate: 1.5, brightness: 1.08 },
     { sel: '.history-list', bezel: 24, depth: 6, chroma: 0, spec: 0.22, blur: 0.6, saturate: 1.35, brightness: 1.01 },
     // Floating popup bars and pills (glass-ui.css): frosted interior before the lens, crisp curved rim and specular edge.
     { sel: '.history-tools .history-search, .history-filter-btn, .history-folder-add-btn, .project-gallery-search, .project-gallery-quota, .inv-bar, .cs-route-status', bezel: 18, depth: 16, chroma: 0, spec: 0.85, frost: 2.2, blur: 0, saturate: 1.55, brightness: 1.04 },
@@ -550,8 +549,6 @@
     // never hold one, so they must not wake the scan.
     // The filter graphs this script keeps in its own <defs> are no surface either: every refraction adds and drops a few.
     const quiet = (node) => node === defs || (!!node.closest && !!node.closest('#transcript, .island-glass'));
-    // A "Show more" toggle is added inside the transcript once a prompt has been measured, so it is the one node that may wake it.
-    const isToggle = (node) => !!node.classList && node.classList.contains('msg-clamp-toggle');
     cleanup(() => {
       clearTimeout(scanTimer);
       if (scanIdle) { if (root.cancelIdleCallback) root.cancelIdleCallback(scanIdle); else clearTimeout(scanIdle); scanIdle = 0; }
@@ -565,7 +562,7 @@
       pending.clear();
     });
     const mutations = observe(new MutationObserver((list) => {
-      if (scanTimer || scanIdle || !list.some((m) => (m.addedNodes.length || m.removedNodes.length) && (!quiet(m.target) || [...m.addedNodes].some(isToggle)))) return;
+      if (scanTimer || scanIdle || !list.some((m) => (m.addedNodes.length || m.removedNodes.length) && !quiet(m.target))) return;
       scanTimer = setTimeout(() => {
         scanTimer = 0;
         const run = () => { scanIdle = 0; if (!signal.aborted) scan(); };
