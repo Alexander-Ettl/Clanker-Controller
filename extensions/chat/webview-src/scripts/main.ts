@@ -9372,6 +9372,7 @@
       turnLastToolEndAt = 0;
       turnHadTools = false;
       activeTurnEmote = '';
+      compactPending = undefined;
     }
     renderComposerState(); syncPending(); renderProjectList();
     if (changed) renderTurnQueue();
@@ -9394,12 +9395,13 @@
   let turnHadTools = false;
   let pendingSwapTimer = 0;
   let pendingEmoteSwapTimer = 0;
+  let compactPending: { key: string; state: { activity: string; since: number } } | undefined;
 
   // One status follows the active turn, including work hidden inside folded steps.
   function createPendingIndicator() {
     const el = document.createElement('div');
     el.className = 'msg-pending';
-    el.innerHTML = '<span class="pending-orb" aria-hidden="true"></span><span class="pending-emote" aria-hidden="true" hidden></span><span class="pending-tool-icon" aria-hidden="true" hidden></span><span class="pending-head"><span class="pending-label" aria-hidden="true">Thinking</span><span class="pending-time" aria-hidden="true"></span><span class="pending-total-time" aria-hidden="true"></span></span><span class="pending-detail"></span><span class="pending-tokens"></span><span class="pending-progress" role="progressbar" aria-label="Getting ready" hidden><i></i></span><span class="pending-live" role="status" aria-live="polite" aria-atomic="true"></span>';
+    el.innerHTML = '<span class="pending-orb" aria-hidden="true"></span><span class="pending-emote" aria-hidden="true" hidden></span><span class="pending-activity-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="pending-tool-icon" aria-hidden="true" hidden></span><span class="pending-head"><span class="pending-label" aria-hidden="true">Thinking</span><span class="pending-time" aria-hidden="true"></span><span class="pending-total-time" aria-hidden="true"></span></span><span class="pending-detail"></span><span class="pending-tokens"></span><span class="pending-progress" role="progressbar" aria-label="Getting ready" hidden><i></i></span><span class="pending-live" role="status" aria-live="polite" aria-atomic="true"></span>';
     return el;
   }
   const pendingEl = createPendingIndicator();
@@ -9485,9 +9487,8 @@
       const tip = preparing.source === 'scheduler' ? 'Clanker sends scheduled prompts once their checks pass.'
         : (turnQueue.length || busy) ? 'Your queued prompts send as soon as this finishes.' : 'Your prompt sends as soon as this finishes.';
       if (pendingEl.title !== tip) pendingEl.title = tip;
-    } else {
-      if (pendingEl.dataset.stage !== undefined) delete pendingEl.dataset.stage;
-      if (pendingEl.title) pendingEl.title = '';
+    } else if (pendingEl.dataset.stage !== undefined) {
+      delete pendingEl.dataset.stage;
     }
     let ms = preparing ? Math.max(0, now - preparing.since) : turnStartedAt ? now - turnStartedAt : 0;
     let totalClock = '';
@@ -9500,35 +9501,60 @@
       const totalMs = Math.max(turnStartedAt ? now - turnStartedAt : 0, ms);
       if (totalMs >= 1000) totalClock = `${formatDuration(totalMs)} total`;
     }
-    const streamState = liveThought
-      ? 'reasoning'
-      : (turnLastDeltaAt && now - turnLastDeltaAt < 3500)
-        ? 'writing'
-        : (turnLastToolEndAt && now - turnLastToolEndAt < 3500)
-          ? 'reading_results'
-          : (turnHadTools && turnLastToolEndAt && now - turnLastToolEndAt < 12000)
-            ? 'planning'
-            : 'idle';
-    const toolDisplay = tool ? toolDisplayName(tool.name, kind) : '';
-    const narrow = typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 260;
-    const picked = window.ClankerStatusWords?.pickStatusWord({
-      mode: statusWordingMode,
-      narrow,
-      preparing: Boolean(preparing),
-      wait: Boolean(wait),
-      toolKind: kind,
-      toolDisplay,
-      state: streamState,
-      elapsedMs: ms,
-      seed: `${currentChatId || ''}:${turnStartedAt || 0}:${turnStatusNonce || freshStatusNonce()}`,
-      liveEmote: activeTurnEmote,
-      detailLevel: effectiveDetailLevel(),
-    }) || {
-      label: preparing ? 'Getting ready' : wait ? 'Timer'
-        : kind === 'shell' ? 'Running command' : toolDisplay ? `Running tool · ${toolDisplay}` : 'Thinking',
-      announced: preparing ? 'Getting ready' : wait ? 'Timer'
-        : kind === 'shell' ? 'Running command' : toolDisplay ? `Running tool: ${toolDisplay}` : 'Thinking',
-    };
+    const words = window.ClankerStatusWords;
+    const detailLevel = effectiveDetailLevel();
+    const compact = detailLevel === 1 && statusWordingMode === 'emote' && Boolean(words?.classifyCompactActivity);
+    const seed = `${currentChatId || ''}:${turnStartedAt || 0}:${turnStatusNonce || freshStatusNonce()}`;
+    const writing = Boolean(turnLastDeltaAt && now - turnLastDeltaAt < 3500);
+    let picked;
+    if (compact) {
+      // Only tool identifiers/protocol kinds and receipt of a reply delta are inputs.
+      // Avoid tool.kind here: its existing display-oriented classification can use argument text.
+      const candidate = words.classifyCompactActivity({
+        preparing: Boolean(preparing),
+        waiting: Boolean(wait),
+        toolName: tool?.name || '',
+        toolKind: tool ? toolKind(tool.name, tool.acpKind) : '',
+        writing,
+      });
+      const state = words.settleCompactActivity(compactPending?.key === seed ? compactPending.state : undefined, candidate, now);
+      compactPending = { key: seed, state };
+      picked = words.compactActivityWord(state.activity, seed, activeTurnEmote);
+    } else {
+      compactPending = undefined;
+      const streamState = liveThought
+        ? 'reasoning'
+        : writing
+          ? 'writing'
+          : (turnLastToolEndAt && now - turnLastToolEndAt < 3500)
+            ? 'reading_results'
+            : (turnHadTools && turnLastToolEndAt && now - turnLastToolEndAt < 12000)
+              ? 'planning'
+              : 'idle';
+      const toolDisplay = tool ? toolDisplayName(tool.name, kind) : '';
+      const narrow = typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 260;
+      picked = words?.pickStatusWord({
+        mode: statusWordingMode,
+        narrow,
+        preparing: Boolean(preparing),
+        wait: Boolean(wait),
+        toolKind: kind,
+        toolDisplay,
+        state: streamState,
+        elapsedMs: ms,
+        seed,
+        liveEmote: activeTurnEmote,
+        detailLevel,
+      }) || {
+        label: preparing ? 'Getting ready' : wait ? 'Timer'
+          : kind === 'shell' ? 'Running command' : toolDisplay ? `Running tool · ${toolDisplay}` : 'Thinking',
+        announced: preparing ? 'Getting ready' : wait ? 'Timer'
+          : kind === 'shell' ? 'Running command' : toolDisplay ? `Running tool: ${toolDisplay}` : 'Thinking',
+      };
+    }
+    pendingEl.classList.toggle('is-compact-active', compact && busy && !preparing && !wait);
+    const compactTip = compact ? picked.announced : '';
+    if (!preparing && pendingEl.title !== compactTip) pendingEl.title = compactTip;
     const nextEmoji = typeof picked.emoji === 'string' ? picked.emoji : '';
     const isEmote = Boolean(nextEmoji);
     const isEmoteOnly = Boolean(isEmote && picked.emoteOnly);
@@ -9538,7 +9564,7 @@
       pendingEmote.hidden = !isEmote;
       if (isEmote && pendingEmote.textContent !== nextEmoji) {
         pendingEmote.textContent = nextEmoji;
-        if (pendingEl.isConnected && !REDUCED_MOTION.matches && !window.ClankerEffects?.enabled()) {
+        if (!compact && pendingEl.isConnected && !REDUCED_MOTION.matches && !window.ClankerEffects?.enabled()) {
           pendingEmote.classList.remove('is-popping');
           void pendingEmote.offsetWidth;
           pendingEmote.classList.add('is-popping');
@@ -9552,7 +9578,7 @@
     }
     if (pendingLabel.textContent !== picked.label) {
       pendingLabel.textContent = picked.label;
-      if (pendingEl.isConnected && !REDUCED_MOTION.matches && !window.ClankerEffects?.enabled()) {
+      if (!compact && pendingEl.isConnected && !REDUCED_MOTION.matches && !window.ClankerEffects?.enabled()) {
         pendingLabel.classList.remove('is-swapping');
         void pendingLabel.offsetWidth;
         pendingLabel.classList.add('is-swapping');
@@ -9564,7 +9590,7 @@
     if (pendingLive && pendingLive.textContent !== picked.announced) pendingLive.textContent = picked.announced;
     const pct = preparing && preparing.progress !== null ? Math.round(preparing.progress * 100) : null;
     const detail = preparing ? [preparing.label, pct !== null ? `${pct}%` : ''].filter(Boolean).join(' ')
-      : tool ? (activeTool.querySelector('.tool-label')?.textContent || tool.command).trim() : '';
+      : !compact && tool ? (activeTool.querySelector('.tool-label')?.textContent || tool.command).trim() : '';
     if (pendingDetail.textContent !== detail) pendingDetail.textContent = detail;
     const hoverTool = tool ? activeTool : null;
     if (pendingHoverTool !== hoverTool) {
@@ -9574,6 +9600,13 @@
       if (hoverTool) pendingEl.tabIndex = 0;
       else pendingEl.removeAttribute('tabindex');
       if (hoverAnchor === pendingEl) closeToolHover();
+    }
+    if (compact && hoverTool) {
+      if (pendingEl.getAttribute('role') !== 'group') pendingEl.setAttribute('role', 'group');
+      if (pendingEl.getAttribute('aria-label') !== picked.announced) pendingEl.setAttribute('aria-label', picked.announced);
+    } else if (pendingEl.hasAttribute('role')) {
+      pendingEl.removeAttribute('role');
+      pendingEl.removeAttribute('aria-label');
     }
     const hasProgress = pct !== null;
     if (pendingProgress.hidden !== !hasProgress) pendingProgress.hidden = !hasProgress;

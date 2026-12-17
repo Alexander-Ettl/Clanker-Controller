@@ -418,6 +418,59 @@
     return VALID_MODES.includes(value) ? value : 'expressive';
   }
 
+  // The compact pill consumes only visible activity metadata. Never pass a tool title,
+  // arguments, output, or chat/reasoning text into this classifier.
+  const COMPACT_ACTIVITIES = {
+    working: { label: 'Working', emotes: ['💡'] },
+    preparing: { label: 'Getting ready', emotes: ['⏳'] },
+    waiting: { label: 'Waiting on timer', emotes: ['⏱️'] },
+    bridge: { label: 'Contacting Clanker', emotes: ['📡'] },
+    writing: { label: 'Writing reply', emotes: ['✍️', '📝'] },
+    shell: { label: 'Running command', emotes: ['🔧', '🔨'] },
+    read: { label: 'Reading files', emotes: ['📖', '📄'] },
+    edit: { label: 'Editing files', emotes: ['✏️', '🛠️'] },
+    search: { label: 'Searching files', emotes: ['🔍', '🔎'] },
+    web: { label: 'Working with the web', emotes: ['🌐', '🧭'] },
+    test: { label: 'Running tests', emotes: ['🧪', '🔬'] },
+    agent: { label: 'Coordinating agents', emotes: ['🤝', '🤖'] },
+    other: { label: 'Running tool', emotes: ['⚙️'] },
+  };
+  type CompactActivity = keyof typeof COMPACT_ACTIVITIES;
+  const COMPACT_MIN_DWELL_MS = 2400;
+  // Accept known bridge operations and known MCP namespace aliases only. A title,
+  // third-party lookalike or internal Clanker reaction/presentation tool is not a bridge call.
+  const BRIDGE_TOOL = /^(?:(?:mcp__)?(?:clanker|clanker-controller|clanker_controller|codex_apps__clanker_controller)__)?clanker_(?:overview|read_chat|send_message|check_messages|ack|react_message|task_update|submit_patch|list_files|read_file|search|git|read_attachment|task_get|request_local_job|job_status)$/i;
+  function classifyCompactActivity({ preparing = false, waiting = false, toolName = '', toolKind = '', writing = false }): CompactActivity {
+    if (preparing) return 'preparing';
+    if (waiting) return 'waiting';
+    if (toolName.length <= 96 && toolName === toolName.trim() && BRIDGE_TOOL.test(toolName)) return 'bridge';
+    switch (toolKind) {
+      case 'shell': case 'read': case 'search': case 'web': case 'test': return toolKind;
+      case 'edit': case 'delete': case 'move': return 'edit';
+      case 'agent': case 'handback': return 'agent';
+      case '': return toolName ? 'other' : writing ? 'writing' : 'working';
+      default: return 'other';
+    }
+  }
+
+  type CompactActivityState = { activity: CompactActivity; since: number };
+  function settleCompactActivity(previous: CompactActivityState | undefined, activity: CompactActivity, now: number): CompactActivityState {
+    if (!previous || now < previous.since) return { activity, since: now };
+    if (previous.activity === activity) return previous;
+    // Preparation/stated waits are exact facts, not decorative emote changes.
+    if (activity === 'preparing' || activity === 'waiting' || previous.activity === 'preparing' || previous.activity === 'waiting'
+        || now - previous.since >= COMPACT_MIN_DWELL_MS) return { activity, since: now };
+    return previous;
+  }
+
+  function compactActivityWord(activity: CompactActivity, seed: string | number, explicitEmote = '') {
+    const { label, emotes } = COMPACT_ACTIVITIES[activity];
+    // Honor existing explicit presentation events while no concrete activity is visible.
+    // The automatic contextual signal does not request or depend on those events.
+    const emoji = (activity === 'working' && explicitEmote) || emotes[hashSeed(seed, activity) % emotes.length];
+    return { label: emoji, announced: label, decorative: true, phase: 'compact', emoji, emoteOnly: true };
+  }
+
   function pickDeterministicEmote({ preparing, wait, toolKind, toolDisplay, state, ms, seed }) {
     if (preparing) return EMOTE_STATE_MAP.preparing;
     if (wait) return EMOTE_STATE_MAP.wait;
@@ -630,5 +683,8 @@
     pickFromShuffledDeck,
     normalizeMode,
     pickStatusWord,
+    classifyCompactActivity,
+    settleCompactActivity,
+    compactActivityWord,
   };
 });
