@@ -4221,7 +4221,8 @@
     previewError: string;
     sending: boolean;
     contextCard: Record<'goal' | 'constraints' | 'decisions', string>;
-  } = { open: false, contactId: '', selected: new Set(), previewReq: 0, previewChatId: null, preview: null, previewError: '', sending: false, contextCard: { goal: '', constraints: '', decisions: '' } };
+    shareHandoff: boolean;
+  } = { open: false, contactId: '', selected: new Set(), previewReq: 0, previewChatId: null, preview: null, previewError: '', sending: false, shareHandoff: false, contextCard: { goal: '', constraints: '', decisions: '' } };
   function closeQueueDotsPopover() {
     queueDotsState.open = false;
     queueDotsState.sending = false;
@@ -4310,7 +4311,7 @@
         <div class="qdp-title"><strong>Send queue to</strong> ${dotPicker}</div>
         <button type="button" class="qdp-close" data-qdp-close aria-label="Close">×</button>
       </div>
-      <div class="qdp-meta">${syncBadge}<span class="qdp-hint">Chat and attachments are available when needed. ${autoApplies ? 'Clean changes apply automatically. Conflicts stay in review.' : 'Review each result before applying changes.'}</span></div>
+      <div class="qdp-meta">${syncBadge}<span class="qdp-hint">Prior chat excerpts are not shared by default. ${autoApplies ? 'Clean changes apply automatically. Conflicts stay in review.' : 'Review each result before applying changes.'}</span></div>
       <div class="qdp-list">
         ${candidates.map((item) => `
           <label class="qdp-item">
@@ -4322,6 +4323,7 @@
           </label>
         `).join('')}
       </div>
+      <label class="qdp-item"><input type="checkbox" data-qdp-handoff ${queueDotsState.shareHandoff ? 'checked' : ''}> Share a redacted brief of selected earlier chat excerpts with this Dot</label>
       <details class="qdp-meta"${
         Object.values(queueDotsState.contextCard).some(Boolean) ? ' open' : ''
       }>
@@ -4346,6 +4348,7 @@
     queueDotsPopEl.querySelectorAll('[data-qdp-close]').forEach((b) => b.addEventListener('click', () => closeQueueDotsPopover()));
     queueDotsPopEl.querySelector<HTMLSelectElement>('.qdp-select')?.addEventListener('change', (ev) => {
       queueDotsState.contactId = (ev.target as HTMLSelectElement).value;
+      queueDotsState.shareHandoff = false;
       requestQueueDotsPreview();
       renderQueueDotsPopover();
     });
@@ -4356,6 +4359,9 @@
         else queueDotsState.selected.delete(key);
         renderQueueDotsPopover();
       });
+    });
+    queueDotsPopEl.querySelector<HTMLInputElement>('[data-qdp-handoff]')?.addEventListener('change', (event) => {
+      queueDotsState.shareHandoff = (event.target as HTMLInputElement).checked;
     });
     for (const key of ['goal', 'constraints', 'decisions'] as const) {
       const field = queueDotsPopEl.querySelector<HTMLInputElement>(`[data-qdp-context="${key}"]`);
@@ -4373,6 +4379,7 @@
         contactId: queueDotsState.contactId,
         expectedSnapshot: pv?.snapshotKey,
         autoApply: autoApplies,
+        ...(queueDotsState.shareHandoff ? { shareHandoff: true } : {}),
         ...(Object.values(queueDotsState.contextCard).some((text) => text.trim()) ? { contextCard: queueDotsState.contextCard } : {}),
         keys,
       });
@@ -4395,6 +4402,7 @@
       preview: null,
       previewError: '',
       sending: false,
+      shareHandoff: false,
       contextCard: { goal: '', constraints: '', decisions: '' },
     };
     anchor.classList.add('is-active');

@@ -5,6 +5,7 @@ const { spawn } = require('node:child_process');
 const { locate, resolveShim, headlessEnv } = require('./binary-locator.ts');
 const { prepareCliEnv } = require('./cli-env.ts');
 const { cliTelemetry } = require('./cli-telemetry.ts');
+const { normalizeCompactAtTokens } = require('./compaction-policy.ts');
 const { launchFailure } = require('./providers/shared.ts');
 
 const REQUEST_TIMEOUT_MS = 30000;
@@ -36,20 +37,23 @@ function commandsForMethods(methods) {
     .map(({ name, description }) => ({ name, description }));
 }
 
-function processSpec(binary) {
+function processSpec(binary, compactAtTokens: unknown = 0) {
+  const tokens = normalizeCompactAtTokens(compactAtTokens);
+  const compactArgs = tokens ? ['-c', `model_auto_compact_token_limit=${tokens}`] : [];
   const shim = process.platform === 'win32' && /\.cmd$/i.test(binary) ? resolveShim(binary) : null;
   const shell = process.platform === 'win32' && /\.cmd$/i.test(binary) && !shim;
   return {
     command: shim?.command || (shell ? `"${binary}"` : binary),
-    args: [...(shim?.args || []), 'app-server', '--stdio', ...cliTelemetry('codex').args],
+    args: [...(shim?.args || []), 'app-server', '--stdio', ...cliTelemetry('codex').args, ...compactArgs],
     shell,
   };
 }
 
 class CodexAppServer extends EventEmitter {
-  constructor({ cwd, env = process.env, locateImpl = locate, spawnImpl = spawn, timeoutMs = REQUEST_TIMEOUT_MS, wrapSpawn = null, stopScope = null, killTree = null }: Record<string, any> = {}) {
+  constructor({ cwd, env = process.env, locateImpl = locate, spawnImpl = spawn, timeoutMs = REQUEST_TIMEOUT_MS, wrapSpawn = null, stopScope = null, killTree = null, compactAtTokens = 0 }: Record<string, any> = {}) {
     super();
     this.cwd = cwd || process.cwd();
+    this.compactAtTokens = normalizeCompactAtTokens(compactAtTokens);
     this.env = env;
     this.locate = locateImpl;
     this.spawn = spawnImpl;
@@ -96,7 +100,7 @@ class CodexAppServer extends EventEmitter {
       error.code = 'CODEX_BINARY_MISSING';
       throw error;
     }
-    const spec = processSpec(binary);
+    const spec = processSpec(binary, this.compactAtTokens);
     this.stdoutBuffer = '';
     this.stderrBuffer = '';
     this.stderrTail = [];

@@ -1053,7 +1053,7 @@ fn read_attachment_via_file_alias(
         &ctx.people_dir(),
         &agent.contact_id,
         &visible_ids(ctx, agent),
-        &json!({ "attachmentId": att_id, "offset": offset }),
+        &json!({ "attachmentId": att_id, "offset": offset, "projectId": args.get("projectId") }),
     )?;
     if let Some(next) = data.get("nextOffset").and_then(Value::as_u64) {
         data["nextStartLine"] = json!(next + 1);

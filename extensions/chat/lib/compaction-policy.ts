@@ -9,12 +9,18 @@ const MIN_COMPACT_THRESHOLD_PERCENT = 50;
 const MAX_COMPACT_THRESHOLD_PERCENT = 95;
 const MAX_FOCUS_CHARS = 400;
 
+function normalizeCompactAtTokens(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 32_000 && value <= 1_000_000
+    ? value : 0;
+}
+
 interface ShouldAutoCompactInput {
   tokens?: number;
   limit?: number;
   thresholdPercent?: unknown;
   nativeAutoCompacts?: boolean;
   interrupted?: boolean;
+  compactAtTokens?: unknown;
 }
 
 /** Clamps a configured compaction threshold percentage into `50..95` (default `90`). */
@@ -37,10 +43,13 @@ function shouldAutoCompact({
   thresholdPercent = DEFAULT_COMPACT_THRESHOLD_PERCENT,
   nativeAutoCompacts = false,
   interrupted = false,
+  compactAtTokens = 0,
 }: ShouldAutoCompactInput = {}): boolean {
   if (interrupted || nativeAutoCompacts) return false;
   if (!Number.isFinite(tokens) || !Number.isFinite(limit) || limit <= 0 || tokens <= 0) return false;
-  return tokens >= limit * compactThresholdRatio(thresholdPercent);
+  const absolute = normalizeCompactAtTokens(compactAtTokens);
+  const existing = limit * compactThresholdRatio(thresholdPercent);
+  return tokens >= (absolute ? Math.min(existing, absolute) : existing);
 }
 
 /** Formats the compaction directive, appending an optional user focus note for manual `/compact <focus>`. */
@@ -60,6 +69,7 @@ module.exports = {
   MAX_FOCUS_CHARS,
   normalizeCompactThresholdPercent,
   compactThresholdRatio,
+  normalizeCompactAtTokens,
   shouldAutoCompact,
   buildCompactDirective,
 };
