@@ -4844,27 +4844,57 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
 .msg-pending.is-emote:not(.is-emote-only) .pending-label {
   min-width: 0;
 }
+/* Compact Emote: the emoji is the only content inside the Glass Rim. */
 .msg-pending.is-emote.is-emote-only {
+  --compact-cue: color-mix(in srgb, var(--agent) 55%, var(--text-secondary));
+  --compact-quiet: color-mix(in srgb, var(--compact-cue) 31%, transparent);
   display: inline-flex;
+  box-sizing: border-box;
   align-items: center;
   justify-content: center;
-  gap: 0;
-  min-width: 38px;
-  min-height: 30px;
-  padding: 5px 11px;
-  border-radius: 18px 18px 18px 6px;
-  font-size: 16px;
-  animation: pending-emote-bubble-breathe var(--pending-loop) ease-in-out infinite;
-}
-.msg-pending.is-emote.is-emote-only .pending-emote {
-  font-size: 16px;
-  line-height: 1;
-  width: auto;
-  height: auto;
+  gap: 7px;
+  inline-size: 62px;
+  block-size: 30px;
+  padding: 0 8px;
+  border-radius: var(--pill);
   animation: none;
 }
-.msg-pending.is-emote.is-emote-only .pending-emote.is-popping {
-  animation: pending-emote-pop 0.26s cubic-bezier(0.22, 1.35, 0.36, 1) both;
+.msg-pending.is-emote.is-emote-only.is-waiting {
+  border: 1px solid var(--passive-border);
+  background: var(--pending-top, var(--passive-top)), var(--pending-fill, var(--passive-fill));
+}
+.msg-pending.is-emote.is-emote-only .pending-emote {
+  font-size: 15px;
+  line-height: 1;
+  width: 18px;
+  height: 18px;
+  animation: none;
+}
+
+/* Keep movement at the edge to leave the glyph readable. */
+@property --compact-rim-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 25deg;
+}
+.msg-pending.is-emote.is-emote-only.is-compact-active::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  background: conic-gradient(from var(--compact-rim-angle), transparent 3%, var(--compact-quiet) 13%, var(--compact-cue) 22%, transparent 36%);
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+@keyframes compact-rim-turn { to { --compact-rim-angle: 385deg; } }
+
+/* A waiting, hidden or reduced-motion pill never starts the rim animation. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-effects], [data-webview-hidden]) .msg-pending.is-emote.is-emote-only.is-compact-active::before {
+    animation: compact-rim-turn 3.4s linear infinite;
+  }
 }
 .msg-pending.is-emote.is-emote-only :is(
   .pending-orb,
@@ -4953,11 +4983,6 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
 @keyframes pending-emote-breathe {
   0%, 100% { transform: scale(1); opacity: 0.94; }
   50% { transform: scale(1.07); opacity: 1; }
-}
-
-@keyframes pending-emote-bubble-breathe {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.03); }
 }
 
 @keyframes pending-emote-pop {
