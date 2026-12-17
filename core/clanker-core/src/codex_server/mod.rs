@@ -34,7 +34,7 @@ const MAX_RETIRED_TURNS: usize = 64;
 const DEFAULT_CODEX_IDLE_MS: u64 = 5 * 60 * 1000;
 const WRITER_LOCK_RETRY_MS: u64 = 5_000;
 const BACKOFF_MS: &[u64] = &[2_000, 4_000];
-const WRITER_LOCK_NOTICE: &str = "This conversation is open in another Codex app. Close it in that app, or quit the app if the lock stays. Clanker keeps your prompt and retries without touching the other session. Stop cancels this waiting send.";
+const WRITER_LOCK_NOTICE: &str = "This conversation is open in another Codex app. Close it in that app, or quit the app if the lock stays. Your prompt is kept. Clanker retries without touching the other session. Stop cancels this waiting send.";
 
 fn writer_wait_event(wait: Option<(u64, u64)>) -> StreamEvent {
     // Keep the existing wire Notice variant for older daemons and panels.

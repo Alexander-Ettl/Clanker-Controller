@@ -2009,7 +2009,7 @@ class StreamEngine extends EventEmitter {
             finally { this.preservingCodexWriterWait = false; }
           }, delay);
           this.setCodexWriterWait({ since, retryAt: now + delay });
-          if (!writerWaiting) this.emit('event', { type: 'notice', agent: 'codex', text: 'This conversation is open in another Codex app. Close it in that app, or quit the app if the lock stays. Clanker keeps your prompt and retries without touching the other session. Stop cancels this waiting send.' });
+          if (!writerWaiting) this.emit('event', { type: 'notice', agent: 'codex', text: 'This conversation is open in another Codex app. Close it in that app, or quit the app if the lock stays. Your prompt is kept. Clanker retries without touching the other session. Stop cancels this waiting send.' });
           return;
         }
         if (error?.code === 'CODEX_BINARY_MISSING') {
