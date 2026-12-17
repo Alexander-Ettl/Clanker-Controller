@@ -1448,6 +1448,18 @@ class ClankerdClient extends EventEmitter {
     return this.sendRpc('clanker/dots.dispatchBatch', params || {});
   }
 
+  dotsGithubPreview(params: Record<string, unknown>): Promise<unknown> {
+    return this.sendRpc('clanker/dots.githubPreview', params);
+  }
+
+  dotsGithubReview(params: Record<string, unknown>): Promise<unknown> {
+    return this.sendRpc('clanker/dots.githubReview', params);
+  }
+
+  dotsGithubStage(params: Record<string, unknown>): Promise<unknown> {
+    return this.sendRpc('clanker/dots.githubStage', params);
+  }
+
   dotsLandTask(params?: Record<string, unknown>): Promise<unknown> {
     return this.sendRpc('clanker/dots.landTask', params || {});
   }

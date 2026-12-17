@@ -26,6 +26,7 @@ pub mod ctl_server;
 pub mod daemon;
 pub mod dots_batch;
 pub mod dots_cli;
+mod dots_github;
 pub mod frames;
 pub mod hub;
 pub mod hub_core;

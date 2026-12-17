@@ -94,9 +94,22 @@ Each read checks the project selection, private flags and `routing-config.json` 
 
 For a live check, use a throwaway contact with no projects selected. Have the Dot send a test message and fetch a reply. Then grant one disposable project, verify that it alone appears in the overview and disconnect. Confirm that the old URL no longer works.
 
+## GitHub delivery for a queued edit
+
+Use **GitHub** in the queue header for one selected task. Pause the queue first if the task might start locally during setup. Enter the public title, description, allowed paths and optional backlog IDs. The native confirmation names the paired Dot, public repository, current main commit and assigned branch. **Stage plan** saves a local preview in People and keeps the original queued. **Send to Dot** starts work on the public brief and removes the unchanged queued item after a durable receipt. Full Access does not silently publish an ordinary local task.
+
+GitHub delivery supports public github.com repositories with main as their default branch. The local service verifies the Git origin and published commit through the public GitHub API using curl. Plan mode, private projects, linked worktree chats and attachments stay in the local workflow. The delivery contains no local diff, history, attachment, TODO text or local credential. Review the public fields for private information before sending.
+
+The shared service handles `clanker/dots.githubPreview`, `githubStage` and `githubReview`. The native host calls `clankerd dots github-send` separately. It rechecks the approved destination and fingerprint and sends a single task to the existing Dot inbox. The Dot is asked to use its own authorized connection for an issue, a dedicated `dots/<id>` branch and a draft PR targeting main, with `Closes #<issue>` in the description. It should refine the same PR, fix failed checks, and include tight hosted screenshots plus a GIF for motion. Branch permissions and the agent's own approval policy still apply. The selected paths are instructions and a verification check, not a GitHub access control.
+
+If Dot cannot publish, it should submit the diff against the pinned base using `clanker_submit_patch` and finish the task. **Review patch** in People creates an isolated review worktree. The operator can inspect the diff there, run tests, capture evidence and publish the reviewed changes to the assigned branch. Do not publish a local working tree snapshot. The workflow never auto-applies GitHub deliveries, merges a PR or cuts a release.
+
+**Refresh** uses a signed-in GitHub CLI to check the assigned branch. The host checks active deliveries every three minutes for up to 30 days while the extension runs. The card displays the latest observed PR state, commit and check rollup. An incomplete path list, renames, multiple matches or an unexpected repository require manual inspection. A PR can appear without an issue link if it lacks exactly one same-repository closing reference. A green rollup describes that commit only.
+
+For backlog sync, select existing IDs such as `PERF-3D-01` on lines beginning with `- **PERF-3D-01 ·` in the project root's TODO.md. Only a generated suffix for that delivery is updated. Backlog entries are never uploaded, checked off or removed. Closed and merged PRs stop automatic checks.
+
 ## Later
 
 - Live pilot with the Dot after the daemon restarts on the new build: capability listing, then one harmless task, a duplicate after restart, a stale SHA, out-of-order steering, and a cancel after completion.
-- GitHub lane: recognise branches and PRs pushed by Dot sub-agents outside a Clanker task and offer *Review in worktree*.
 - More agents: Grok Bot, Claude Managed Agents and Antigravity remote agents reuse the same bridge (one grant per agent).
 - Live co-working with people (presence, shared threads) needs a relay: `SERVER-01`.

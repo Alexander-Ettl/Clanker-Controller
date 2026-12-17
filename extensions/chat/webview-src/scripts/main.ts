@@ -12494,14 +12494,30 @@
       dotsBtn.setAttribute('aria-label', 'Send queued prompts to Dot');
       dotsBtn.hidden = !peopleAgentContacts.length;
       dotsBtn.addEventListener('click', () => openQueueDotsPopover(dotsBtn));
+      const githubBtn = document.createElement('button');
+      githubBtn.type = 'button';
+      githubBtn.className = 'turn-queue-btn queue-github-plan-btn';
+      githubBtn.textContent = 'GitHub';
+      githubBtn.title = 'Plan from published GitHub main; private briefs, local changes, chat context, and attachments stay local';
+      githubBtn.hidden = !peopleAgentContacts.length;
+      githubBtn.addEventListener('click', () => {
+        const candidates = queueDotsCandidates();
+        const picked = candidates.filter((item) => selectedQueueKeys.has(item.key));
+        const item = picked.length === 1 ? picked[0] : !picked.length && candidates.length === 1 ? candidates[0] : null;
+        if (!item) { showToast('Select one queued task for a GitHub plan.'); return; }
+        if (item.planMode || item.attCount) { showToast('Use local Dot delivery for plan-mode or attachment-bearing tasks.'); return; }
+        vscode.postMessage({ type: 'dotsGithubPlan', chatId: currentChatId, key: item.key });
+      });
       // The pill sits where the search button was: opening swaps one for the other, in the header's free space.
-      head.append(title, selectBar, undoGrouping, dotsBtn, splitBtn, compactBtn, searchBar, searchBtn, transport);
+      head.append(title, selectBar, undoGrouping, dotsBtn, githubBtn, splitBtn, compactBtn, searchBar, searchBtn, transport);
       queueStrip.append(head);
     }
     const title = head.querySelector(':scope > span'), label = turnQueueTitle();
     if (title.textContent !== label) title.textContent = label;
     const compactBtn = head.querySelector<HTMLElement>('.queue-compact-btn');
     const dotsBtn = head.querySelector<HTMLElement>('.queue-dots-btn');
+    const githubBtn = head.querySelector<HTMLElement>('.queue-github-plan-btn');
+    if (githubBtn) githubBtn.hidden = !peopleAgentContacts.length || (!queued.length && !scheduled.length);
     const searchBtn = head.querySelector<HTMLElement>('.queue-search-btn');
     const transport = head.querySelector<HTMLElement>('.queue-transport');
     const showTransport = queued.length > 0 || scheduled.length > 0;
@@ -27118,6 +27134,11 @@
         renderQueueDotsPopover();
         break;
       }
+      case 'dotsGithubPlanResult':
+        if (message.error) showToast(String(message.error));
+        else if (message.sent) showToast('GitHub task sent. Follow it in People.');
+        else if (message.staged) showToast(message.duplicate ? 'GitHub plan already staged in People.' : 'GitHub plan staged in People. Nothing was published.');
+        break;
       case 'dotsQueueDispatchResult': {
         // A late result for an earlier dispatch still toasts, but must not close or relabel a newer popover.
         const current = message.requestId === queueDotsDispatchReq;

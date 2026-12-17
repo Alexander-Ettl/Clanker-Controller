@@ -6770,6 +6770,97 @@ class ChatWindowHost {
       case 'pauseTurnQueue': this.deps.chatWindowManager.runFor(message.chatId)?.pauseQueue(message.paused); break;
       case 'setQueuedPauseBefore': this.deps.chatWindowManager.runFor(message.chatId)?.setQueuedPauseBefore(message.id, message.pauseBefore === true); break;
       case 'removeQueuedTurn': this.deps.chatWindowManager.runFor(message.chatId)?.removeQueuedTurn(message.id); break;
+      case 'dotsGithubPlan': {
+        let reserved;
+        const post = (payload: AnyRecord) => this.panel?.webview.postMessage({ type: 'dotsGithubPlanResult', ...payload });
+        try {
+          const chatId = String(message.chatId || '');
+          const run = this.deps.chatWindowManager.runFor(chatId);
+          const projectId = String(run?.chat?.projectId || '');
+          if (!projectId || run.chat.private || run.chat.isPrivate || run.chat.worktree?.path) {
+            throw Error('Open the original, non-private project chat to plan GitHub delivery.');
+          }
+          const key = String(message.key || '');
+          const selected = () => {
+            if (key.startsWith('turn:')) return (run.queue || []).find((item) => item?.queued && !item.editing && `turn:${item.id}` === key);
+            const scheduler = this.deps.schedulerQueue;
+            return scheduler?.loaded && (scheduler.tasks || []).find((item) =>
+              item?.chatId === chatId && !item.editing && !item.recurring && !item.recurrence && !item.quotaResume
+              && ['pending', 'queued'].includes(item.status) && `scheduled:${item.id}` === key);
+          };
+          const item = selected();
+          if (!item || (item.projectId && item.projectId !== projectId)) throw Error('Choose one queued task in this project.');
+          if (item.planMode || item.attachments?.length) throw Error('Keep plan-mode and attachment-bearing tasks in the local Dot lane.');
+          // The queued prompt is only compared locally for staleness. It is never copied into the GitHub plan.
+          const version = JSON.stringify([item.prompt || item.text || '', item.planMode, item.attachments]);
+          const sessionDir = peopleSessionDir(this.deps);
+          const agents = require('./lib/providers/dots.ts').connectedAgents(sessionDir);
+          if (!agents.length) throw Error('Connect a Dot first.');
+          const picks = agents.map((agent) => ({ label: agent.name, contactId: agent.contactId }));
+          const target = picks.length === 1 ? picks[0] : await vscode.window.showQuickPick(picks, { title: 'Dot for the GitHub delivery plan' });
+          if (!target) { post({ cancelled: true }); break; }
+          const client = getClankerdClientMod().getActiveServiceClient('agentBridge', 1);
+          if (!client || typeof client.dotsGithubPreview !== 'function' || typeof client.dotsGithubStage !== 'function') {
+            throw Error('The Clanker service does not support GitHub planning.');
+          }
+          const input = (title: string, prompt: string, limit: number, optional = false) => vscode.window.showInputBox({
+            title, prompt, ignoreFocusOut: true,
+            validateInput: (text) => text.length > limit ? `Use at most ${limit} characters.` : !optional && !text.trim() ? 'Enter a value.' : undefined,
+          });
+          const title = await input('GitHub plan: public title', 'Enter a title intended for a public issue and draft pull request.', 120);
+          if (title === undefined) { post({ cancelled: true }); break; }
+          const summary = await input('GitHub plan: public summary', 'Describe the work for Dot and GitHub. The queued prompt and history stay local.', 1200);
+          if (summary === undefined) { post({ cancelled: true }); break; }
+          const scope = await input('GitHub plan: allowed paths', 'Comma-separated repository-relative files or directories.', 2400);
+          if (scope === undefined) { post({ cancelled: true }); break; }
+          const todo = await input('GitHub plan: delegated TODO IDs', 'Optional IDs in TODO.md. Sync only these entries when GitHub status changes.', 384, true);
+          if (todo === undefined) { post({ cancelled: true }); break; }
+          const list = (text: string) => text.split(',').map((value) => value.trim()).filter(Boolean);
+          const params = { sessionDir, contactId: target.contactId, projectId, sourceQueueId: key, title, summary, paths: list(scope), todoIds: list(todo) };
+          const preview: AnyRecord = await client.dotsGithubPreview(params);
+          if (preview.status !== 'preview' || typeof preview.previewKey !== 'string' || preview.plan?.publishingEnabled !== false || preview.plan?.sendEnabled !== false) {
+            throw Error('The public GitHub destination could not be verified.');
+          }
+          const plan = preview.plan;
+          const detail = [
+            `Public repo: ${plan.repository}`, `Published main: ${plan.baseSha}`, `Planned branch: ${plan.headRef}`,
+            `Title: ${plan.title}`, `Summary: ${plan.summary}`, `Paths: ${plan.paths.join(', ')}`,
+            plan.todos?.length ? `TODO IDs: ${plan.todos.map((entry) => entry.id).join(', ')}` : '',
+            preview.overlaps?.length ? 'Warning: selected paths overlap another staged GitHub plan.' : '',
+            'Private briefs, chat context, uncommitted changes, and attachments stay local. Send to Dot authorizes this public brief, one issue, a branch and a draft PR. Dot may publish code and visual evidence. No merge or local apply. Stage plan saves a local preview only. Nothing is published when staging.',
+          ].filter(Boolean).join('\n');
+          const answer = await vscode.window.showWarningMessage('Delegate to ' + target.label + ' on GitHub?', { modal: true, detail }, 'Send to Dot', 'Stage plan');
+          if (answer !== 'Stage plan' && answer !== 'Send to Dot') { post({ cancelled: true }); break; }
+          const current = selected();
+          if (!current || run.chat.projectId !== projectId || run.chat.private || run.chat.isPrivate || run.chat.worktree?.path
+            || JSON.stringify([current.prompt || current.text || '', current.planMode, current.attachments]) !== version) {
+            throw Error('The queued task or project changed. Prepare it again.');
+          }
+          if (run.dotsDispatching) throw Error('This queue is already being sent.');
+          reserved = run;
+          run.dotsDispatching = true;
+          const confirmed = { ...params, expectedPreviewKey: preview.previewKey };
+          const staged: AnyRecord = await client.dotsGithubStage(confirmed);
+          if (staged.status !== 'staged' || staged.plan?.publishingEnabled !== false || staged.plan?.sendEnabled !== false) throw Error('No local GitHub plan was staged.');
+          this.settingsPane?.broadcastPeople?.(true);
+          if (answer === 'Stage plan') { post({ staged: true, duplicate: staged.duplicate === true }); break; }
+          const receipt = await require('./lib/dots-github-host.ts').githubCommand('send', confirmed);
+          if (!receipt.taskId || receipt.planId !== plan.id) throw Error('Check People before retrying this task.');
+          const remaining = selected();
+          if (remaining && JSON.stringify([remaining.prompt || remaining.text || '', remaining.planMode, remaining.attachments]) === version) {
+            if (key.startsWith('turn:')) run.removeQueuedTurn(key.slice(5));
+            else { await this.deps.schedulerQueue.dequeue(key.slice(10)); this.deps.notifySchedulerQueue?.(); }
+          }
+          this.settingsPane?.broadcastPeople?.(true);
+          await require('./lib/dots-github-host.ts').track({ sessionDir, contactId: target.contactId, projectId, planId: receipt.planId });
+          post({ sent: true, duplicate: receipt.duplicate });
+        } catch (error) {
+          post({ error: error?.message || 'Could not send this GitHub task.' });
+        } finally {
+          if (reserved) { reserved.dotsDispatching = false; void reserved.drain?.(); }
+        }
+        break;
+      }
       case 'dotsQueuePreview': {
         const requestId = message.requestId;
         const postRes = (payload) => this.panel?.webview.postMessage({ type: 'dotsQueuePreviewResult', requestId, ...payload });
@@ -15075,6 +15166,63 @@ class LauncherViewProvider {
           return post({ ...this.peopleSummary(), projects: projects(), bridge });
         }
         case 'thread': return post({ thread: openThread(contactOf(message.contactId).id) });
+        case 'inspectGithubPatch':
+        case 'refreshGithubDelivery': {
+          const contact = contactOf(message.contactId);
+          const planId = String(message.planId || '');
+          const task = people.thread(sessionDir, contact.id).items.find((item) => item.type === 'task' && item.githubPlanId === planId);
+          if (!task || !projects().some(p => p.id === task.projectId)) throw Error('Unknown GitHub delivery.');
+          if (message.action === 'inspectGithubPatch') {
+            if (!task.githubPatch || task.taskStatus !== 'done' || task.autoApply !== false || task.repo?.syncMode !== 'github') throw Error('A completed GitHub patch is required.');
+            const answer = await vscode.window.showWarningMessage('Open the returned patch in a separate review worktree?', { modal: true, detail: task.title }, 'Create worktree');
+            if (answer !== 'Create worktree') return post({ cancelled: true });
+            const client = getClankerdClientMod().getActiveServiceClient('agentBridge', 1);
+            if (!client) throw Error('Start the Clanker service to inspect the patch.');
+            await client.dotsLandTask({ sessionDir, contactId: contact.id, taskId: task.taskId });
+            this.broadcastPeople(true);
+            return post({ ok: true });
+          }
+          const status = await require('./lib/dots-github-host.ts').refresh({ sessionDir, contactId: contact.id, projectId: task.projectId, planId });
+          this.broadcastPeople(true);
+          return post({ ok: true, status: status.status });
+        }
+        case 'reviewGithubDelivery': {
+          const contact = contactOf(message.contactId);
+          if (contact.kind !== 'agent') throw Error('Select the paired Dot for this GitHub plan.');
+          const planId = String(message.planId || '');
+          if (!/^[a-f0-9]{24}$/.test(planId)) throw Error('Unknown staged GitHub plan.');
+          const entry = people.thread(sessionDir, contact.id).items.find((item) => item.type === 'github-plan' && item.id === planId);
+          const projectId = String(entry?.projectId || '');
+          if (!projectId || !projects().some((project) => project.id === projectId)) {
+            throw Error('This GitHub plan is not from a visible registered project.');
+          }
+          const client = getClankerdClientMod().getActiveServiceClient('agentBridge', 1);
+          if (!client || typeof client.dotsGithubReview !== 'function') throw Error('This version cannot revalidate GitHub delivery plans.');
+          // The shared service can only return read-only facts. A caller flag, disk event or
+          // task text cannot substitute for a native owner confirmation or scoped publisher.
+          const review: AnyRecord = await client.dotsGithubReview({ sessionDir, contactId: contact.id, projectId, planId });
+          if (review.status !== 'review-only' || review.ownerApprovalRecorded !== false || review.sendEnabled !== false
+            || review.publishingEnabled !== false || review.reconciliation?.status !== 'publisher-unavailable') {
+            throw Error('The review-only GitHub boundary could not be verified.');
+          }
+          const envelope = review.workerPreview;
+          const repo = envelope?.repo;
+          const scope = envelope?.scope;
+          const plan = entry.plan;
+          if (!plan || !repo || !scope || !Array.isArray(scope.paths)
+            || repo.name !== plan.repository || repo.baseSha !== plan.baseSha
+            || repo.headRef !== 'refs/heads/dots/' + planId || scope.title !== plan.title || scope.summary !== plan.summary
+            || JSON.stringify(scope.paths) !== JSON.stringify(plan.paths)) {
+            throw Error('The review envelope no longer matches the staged plan.');
+          }
+          const detail = [
+            `Public repo: ${repo.name}`, `Published main: ${repo.baseSha}`, `Planned head: ${repo.headRef}`,
+            `Title: ${scope.title}`, `Summary: ${scope.summary}`, `Paths: ${scope.paths.join(', ')}`,
+            'This is a local preview. To send, select the same task in the queue and choose GitHub. Closing this review records no approval.',
+          ].join('\n');
+          await vscode.window.showWarningMessage('Review GitHub delivery', { modal: true, detail }, 'Close review');
+          return post({ ok: true, status: 'review-only', ownerApprovalRecorded: false, sendEnabled: false, publishingEnabled: false });
+        }
         case 'add': {
           const raw = message.contact || {};
           const kind = raw.kind === 'agent' ? 'agent' : 'person';
@@ -17878,6 +18026,7 @@ function activate(context: import('vscode').ExtensionContext) {
     });
     context.subscriptions.push({ dispose: () => { clearTimeout(refreshTimer); watcher.close(); } });
   } catch { /* no watcher: a reload shows an icon that was set outside Settings */ }
+  require('./lib/dots-github-host.ts').start(context, SESSION_DIR);
   // People & Agents: a Dot writing through the agent bridge (clankerd) appends to people/<id>.jsonl; light up the rail row.
   try {
     let peopleTimer;

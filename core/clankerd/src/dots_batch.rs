@@ -39,7 +39,7 @@ const NULL_DEVICE: &str = if cfg!(windows) { "NUL" } else { "/dev/null" };
 
 static REPO_LOCKS: OnceLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> = OnceLock::new();
 
-fn repo_lock(root: &Path) -> Arc<Mutex<()>> {
+pub(crate) fn repo_lock(root: &Path) -> Arc<Mutex<()>> {
     let key = fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
     let map = REPO_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut guard = map
@@ -115,7 +115,7 @@ fn remote_of(root: &Path) -> Option<(String, String)> {
 
 /// Centralized project authorization matching `agent_bridge::visible_projects`:
 /// verifies contact is connected, project is granted, non-private, and not excluded by `routing-config.json`.
-fn authorize_project(
+pub(crate) fn authorize_project(
     session_dir: &Path,
     contact_id: &str,
     project_id: &str,
@@ -970,6 +970,9 @@ pub fn apply_review(session: &Path, contact: &str, task_id: &str) -> Result<Valu
     let people = session.join("people");
     let events = read_events(&people, contact);
     let task = find_task(&events, task_id).ok_or("Unknown task.")?;
+    if task["repo"]["syncMode"] == "github" {
+        return Err("Review and merge GitHub deliveries on the pull request.".into());
+    }
     let (_, root) = authorize_project(
         session,
         contact,
