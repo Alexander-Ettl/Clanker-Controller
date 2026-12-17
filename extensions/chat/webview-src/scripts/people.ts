@@ -521,61 +521,66 @@
         };
         const result = item.taskResult || {};
         const finished = ['done', 'failed', 'cancelled', 'blocked'].includes(item.taskStatus);
-        const seenText = new Set<string>();
+        const seen = new Set<string>();
         const row = (value: unknown, kind: 'update' | 'checks' | 'blocker', label = '') => {
-          const valueText = typeof value === 'string' ? value.trim() : '';
-          if (!valueText || seenText.has(valueText)) return '';
-          seenText.add(valueText);
-          return `<div class="pp-job-prompt pp-task-${kind}">${esc(label + valueText)}</div>`;
+          const content = typeof value === 'string' ? value.trim() : '';
+          if (!content || seen.has(content)) return '';
+          seen.add(content);
+          return `<p class="pp-task-${kind}">${label ? `<strong>${label}</strong> ` : ''}${esc(content)}</p>`;
         };
-        const blockers = row(result.blockers, 'blocker', 'Blockers: ');
+        const blockers = row(result.blockers, 'blocker');
         const outcome = finished ? row(result.summary, 'update') + row(item.taskText, 'update') : row(item.taskText, 'update') + row(result.summary, 'update');
-        const checks = row(result.tests, 'checks', 'Checks: ');
+        const checks = row(result.tests, 'checks', 'Checks:');
         const shortId = String(item.taskId || item.id).slice(0, 8);
-        const chips: string[] = [];
-        if (item.intent === 'review') chips.push('Text-only review');
+        const source = item.landed?.branch || item.repo?.workBranch;
+        const facts: string[] = [];
+        if (item.intent === 'review') facts.push('Text-only review');
         const syncMode = item.repo?.syncMode;
         const gh = item.github;
         const snapshot = item.githubStatus || {};
-        const ghUrl = gh && /^[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+$/.test(gh.repository) ? 'https://github.com/' + gh.repository : '';
+        const ghUrl = gh && /^[a-zA-Z0-9_-]+\/[a-zA-Z0-9_.-]+$/.test(gh.repository);
         const actions = reviewActions(c, item);
         const primary = actions.find(action => action.open);
         if (ghUrl) {
-          chips.push(gh.repository);
-          if (Number.isSafeInteger(snapshot.prNumber)) chips.push('PR #' + snapshot.prNumber);
-          if (Number.isSafeInteger(snapshot.issueNumber)) chips.push('Issue #' + snapshot.issueNumber);
-          if (snapshot.status) chips.push(snapshot.status);
-          if (snapshot.currentChecks) chips.push('CI ' + snapshot.currentChecks + ' · ' + String(snapshot.headSha).slice(0, 7));
+          if (Number.isSafeInteger(snapshot.prNumber)) facts.push('PR #' + snapshot.prNumber);
+          if (Number.isSafeInteger(snapshot.issueNumber)) facts.push('Issue #' + snapshot.issueNumber);
+          if (snapshot.status) facts.push(snapshot.status);
+          if (snapshot.currentChecks) facts.push('CI ' + snapshot.currentChecks + (snapshot.headSha ? ' at ' + String(snapshot.headSha).slice(0, 7) : ''));
         }
-        if (syncMode === 'base-patch') chips.push('Base + local diff');
-        else if (syncMode === 'clean') chips.push('Clean base');
-        else if (syncMode === 'mcp-only') chips.push('MCP-only');
-        if (!ghUrl && (item.landed?.branch || item.repo?.workBranch)) chips.push(String(item.landed?.branch || item.repo?.workBranch));
-        if (item.landed?.changedPaths?.length) chips.push(`${item.landed.changedPaths.length} file${item.landed.changedPaths.length === 1 ? '' : 's'}`);
+        if (syncMode === 'base-patch') facts.push('Base + local diff');
+        else if (syncMode === 'clean') facts.push('Clean base');
+        else if (syncMode === 'mcp-only') facts.push('MCP-only');
+        if (item.landed?.changedPaths?.length) facts.push(`${item.landed.changedPaths.length} changed file${item.landed.changedPaths.length === 1 ? '' : 's'}`);
+        const sourceText = ghUrl ? gh.repository : source;
+        const request = String(ghUrl ? gh.summary || '' : item.prompt || '').trim();
         const rawAtts: Rec[] = (Array.isArray(item.attachments) ? item.attachments : []).filter((a) => a && a.kind !== 'base-patch' && a.kind !== 'context');
-        const attChips = rawAtts.length
-          ? `<div class="pp-task-atts">${rawAtts.map((a) => `<button type="button" class="pp-att-file" data-open-att="${esc(a.id)}"><span class="pp-att-file-ic">${a.kind === 'image' ? ICON.photo : ICON.file}</span><span class="pp-att-file-meta"><strong>${esc(a.name || 'Attachment')}</strong><span>${esc(fmtBytes(a.size))}</span></span></button>`).join('')}</div>`
-          : '';
+        const attachments = rawAtts.map((a) => {
+          const name = esc(a.name || 'Attachment');
+          return `<button type="button" class="pp-task-file" data-open-att="${esc(a.id)}" title="${name}"><span>${name}</span><small>${esc(fmtBytes(a.size))}</small></button>`;
+        }).join('');
         const overlaps: Rec[] = Array.isArray(item.landed?.overlaps) ? item.landed.overlaps : [];
-        const overlapHtml = overlaps.length
-          ? `<div class="pp-task-overlap"><span class="pp-overlap-summary">Changes overlap another task.</span><span class="pp-overlap-detail">${overlaps.map((o) => `Overlaps <code>${esc(o.branch || String(o.taskId || '').slice(0, 8))}</code> on ${esc((o.paths || []).slice(0, 3).join(', '))}`).join(' · ')}</span></div>`
-          : '';
+        const overlapHtml = overlaps.length ? `<div class="pp-task-overlap"><div class="pp-overlap-summary">Also changed in other worktrees</div><ul class="pp-overlap-detail">${overlaps.map(o => {
+          const files: string[] = Array.isArray(o.paths) ? o.paths : [];
+          return `<li><strong>${esc(o.branch || String(o.taskId || '').slice(0, 8) || 'Another worktree')}</strong>${files.slice(0, 3).map(file => `<code>${esc(file)}</code>`).join('')}${files.length > 3 ? `<span>and ${files.length - 3} more</span>` : ''}</li>`;
+        }).join('')}</ul></div>` : '';
         const error = item.landError || item.landed?.applyError;
-        const errHtml = error ? `<div class="pp-job-err">${esc(error)}</div>` : '';
+        const errHtml = error ? `<p class="pp-task-error">${esc(error)}</p>` : '';
+        const eyebrow = item.batchId ? 'Batch' : 'Task';
+        const title = esc(item.title || 'Task for Dot');
         return `<div class="pp-msg is-me is-job is-task" data-msg-id="${esc(item.id)}" data-task-status="${esc(tStatus)}">
           <div class="pp-job-card">
-            <div class="pp-job-head">
-              <span class="pp-job-eyebrow">${ICON.bolt}${ghUrl ? 'GitHub' : item.batchId ? 'Batch task' : 'Dot task'}<span class="pp-task-reference">· ${esc(shortId)}</span></span>
-              <span class="pp-job-pill is-${esc(tStatus === 'ready' || tStatus === 'applied' ? 'finished' : tStatus === 'working' ? 'started' : tStatus)}">${esc(statusLabels[tStatus] || tStatus)}</span>
+            <div class="pp-task-heading">
+              <${primary ? `button type="button" title="${esc(primary.text)}"` : 'span'} class="pp-job-title" data-review-title${actions.length ? ' aria-haspopup="menu" tabindex="0"' : ''}>
+                <span>${title}</span>${primary ? `<span class="pp-task-open-mark" aria-hidden="true">${ICON.link}</span>` : ''}
+              </${primary ? 'button' : 'span'}>
+              <div class="pp-task-state"><strong>${esc(statusLabels[tStatus] || tStatus)}</strong><span>${eyebrow} ${esc(shortId)}</span></div>
             </div>
-            <${primary ? 'button type="button"' : 'span'} class="pp-job-title" data-review-title${actions.length ? ' aria-haspopup="menu" tabindex="0"' : ''}>${esc(item.title || 'Task for Dot')}</${primary ? 'button' : 'span'}>
-            <div class="pp-job-prompt pp-task-input">${esc(ghUrl ? gh.summary : item.prompt || '')}</div>
-            ${chips.length ? `<div class="pp-job-chips">${chips.map((ch) => `<span>${esc(ch)}</span>`).join('')}</div>` : ''}
-            ${outcome}${checks}${blockers}
-            ${attChips}${overlapHtml}${errHtml}
+            ${(outcome || checks || request) ? `<div class="pp-task-copy">${outcome}${checks}${request ? `<p class="pp-job-prompt pp-task-input"><strong>Request:</strong> ${esc(request)}</p>` : ''}</div>` : ''}
+            ${sourceText || facts.length ? `<div class="pp-job-chips">${sourceText ? `<code class="pp-task-source">${esc(sourceText)}</code>` : ''}${facts.length ? `<span>${esc(facts.join(' · '))}</span>` : ''}</div>` : ''}
+            ${(blockers || errHtml || overlapHtml) ? `<div class="pp-task-notice"><strong class="pp-task-section-title">Needs attention</strong>${blockers}${errHtml}${overlapHtml}</div>` : ''}
+            ${attachments ? `<div class="pp-task-atts"><strong class="pp-task-section-title">Attachments</strong>${attachments}</div>` : ''}
           </div>
-          ${reactions}${picker}
-          <div class="pp-meta">${reactBtn}${time}${receipt}</div>
+          <div class="pp-task-footer">${reactions}${picker}<div class="pp-meta">${reactBtn}${time}${receipt}</div></div>
         </div>`;
       }
       if (item.type === 'job-request') {

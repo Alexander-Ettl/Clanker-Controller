@@ -189,7 +189,7 @@ try {
       assert.equal(await task.locator('.pp-task-blocker').isVisible(), true);
       assert.equal(await task.getByRole('button', { name: 'Inspect diff' }).count(), 0);
       for (const sel of ['.pp-task-update','.pp-task-input','.pp-task-atts','.pp-task-checks','.pp-job-chips','.pp-overlap-detail']) assert.ok(await task.locator(sel).isVisible(), sel);
-      assert.equal(await task.locator('.pp-overlap-summary').isVisible(), false);
+      assert.equal(await task.locator('.pp-overlap-summary').isVisible(), true);
       assert.ok(await task.evaluate(el => el.scrollWidth <= el.clientWidth + 2), 'no Dot task overflow, L' + level);
       const title = task.locator('[data-review-title]');
       await title.scrollIntoViewIfNeeded();
