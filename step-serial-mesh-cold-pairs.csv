@@ -1,0 +1,13 @@
+surface,public_fixture,cold_attempt,first_full_submit_ms,visible_proxy_ms,sampled_peak_rss_kib,kernel_phase_ms,ordered_ccs_sha256,fast_wasm_selected,CSP_errors,runtime_errors
+chat,SO101-Assembly.step,control-1,23609.6,23621.3,1955228,16648.8,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd,True,0,0
+chat,SO101-Assembly.step,split-1,22122.1,22136.8,2039940,16163.3,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd,True,0,0
+chat,SO101-Assembly.step,split-2,21564.3,21586.8,1994108,15369.7,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd,True,0,0
+chat,SO101-Assembly.step,control-2,22737.5,22746.8,1987760,17131.5,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd,True,0,0
+stage,SO101-Assembly.step,control-1,21227.3,21236.3,1915676,17708.7,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd,True,0,0
+stage,SO101-Assembly.step,split-1,19880.7,19892.8,1852600,16578.8,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd,True,0,0
+stage,SO101-Assembly.step,split-2,19799.8,19810.1,1861048,16616.2,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd,True,0,0
+stage,SO101-Assembly.step,control-2,20470.2,20484.3,1839240,16447.3,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd,True,0,0
+stage,Voron-MiniSB_Bowden.step,control-smoke,15628,15646,1030864,13858.7,eaacc1fa104fabedf164fb988f6c090a7e6ba4124184f58c9e8e48112b8750a4,True,0,0
+stage,Voron-MiniSB_Bowden.step,split-smoke,14439,14441.8,980492,12891,eaacc1fa104fabedf164fb988f6c090a7e6ba4124184f58c9e8e48112b8750a4,True,0,0
+chat,as1-oc-214.stp,control-smoke,3796.7,3804.3,661156,862.5,d2d81cb3fef4aa83ed7c6ae382cf52d6a641d330156d259257aaaa9bf8f0aeb6,False,0,0
+chat,as1-oc-214.stp,split-smoke,3207.9,3226,661452,715.2,d2d81cb3fef4aa83ed7c6ae382cf52d6a641d330156d259257aaaa9bf8f0aeb6,False,0,0
