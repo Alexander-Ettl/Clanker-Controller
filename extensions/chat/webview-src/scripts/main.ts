@@ -9213,6 +9213,7 @@
   composerActions.insertBefore(stopBtn, sendBtn);
 
   let busy = false;
+  let codexWriterWait: { stage: 'codex-lock'; since: number; retryAt: number; progress: null } | null = null;
   let isCompacting = false;
   let activeCompactDivider = null;
   let queuePaused = false;
@@ -9373,6 +9374,8 @@
       : queueing ? (queuePaused ? `Add to the paused queue (Enter). ${ctrlLabel}.` : (!busy && !turnQueue.length && otherScheduled ? `Queue behind scheduled prompts (Enter). ${ctrlLabel}.` : `Queue for after this turn (Enter). ${ctrlLabel}. Right-click for options.`))
       : editingQueue ? (promptInput.value.trim() || attachments.length || replyQuotes.length || selectedSkills.length ? `Save queue edits (Enter). ${ctrlLabel}.` : 'Nothing left: delete this queued prompt (Enter)') : 'Send';
     if (sendBtn.title !== nextTitle) sendBtn.title = nextTitle;
+    if (busy && hasText && !editingQueue && !scheduleArmed && !sendDisabled) sendBtn.setAttribute('aria-haspopup', 'menu');
+    else sendBtn.removeAttribute('aria-haspopup');
     const polishDisabled = micWrap.classList.contains('is-polishing') || !promptInput.value.trim();
     if (polishBtn.disabled !== polishDisabled) polishBtn.disabled = polishDisabled;
     syncSkillPins();
@@ -9383,6 +9386,7 @@
     busy = next;
     document.body.classList.toggle('is-turn-busy', next);
     if (!next) {
+      codexWriterWait = null;
       railWorking = null;
       turnLastDeltaAt = 0;
       turnLastToolEndAt = 0;
@@ -9462,7 +9466,40 @@
     if (event.animationName === 'pending-in') pendingEl.classList.remove('is-entering');
   });
   const startWaits: { turn: { state?: any; timer?: ReturnType<typeof setTimeout> | null }; scheduler: { state?: any; timer?: ReturnType<typeof setTimeout> | null } } = { turn: {}, scheduler: {} };
-  const startWait = () => startWaits.turn.state || startWaits.scheduler.state;
+  const startWait = () => codexWriterWait || startWaits.turn.state || startWaits.scheduler.state;
+  function setCodexWriterWait(value: { since?: number; retryAt?: number } | null, paint = true) {
+    codexWriterWait = value && Number.isFinite(value.since) && Number.isFinite(value.retryAt)
+      ? { stage: 'codex-lock', since: value.since, retryAt: value.retryAt, progress: null } : null;
+    if (paint) { syncPending(); renderPendingClock(); syncPendingClockTick(); }
+  }
+  function renderCodexWriterClock({ since, retryAt }: { since: number; retryAt: number }, now: number) {
+    const elapsed = Math.max(0, now - since);
+    const retrySeconds = Math.ceil((retryAt - now) / 1000);
+    const label = elapsed >= 60_000 ? 'Codex lock still held' : 'Waiting for Codex lock';
+    const set = (node: HTMLElement, value: string) => { if (node.textContent !== value) node.textContent = value; };
+    pendingEl.classList.add('is-waiting');
+    pendingEl.classList.remove('is-tool', 'is-timer', 'is-emote', 'is-emote-only', 'is-compact-active');
+    if (pendingEl.dataset.stage !== 'codex-lock') pendingEl.dataset.stage = 'codex-lock';
+    pendingEl.removeAttribute('role');
+    pendingEl.removeAttribute('aria-label');
+    pendingEl.title = 'Close this conversation in the other Codex app. Stop cancels only this waiting send.';
+    pendingToolIcon.hidden = true;
+    delete pendingToolIcon.dataset.kind;
+    pendingEmote.hidden = true;
+    pendingProgress.hidden = true;
+    pendingProgress.removeAttribute('aria-valuenow');
+    if (pendingHoverTool) {
+      pendingHoverTool.classList.remove('is-in-pending');
+      pendingHoverTool = null;
+      pendingEl.removeAttribute('tabindex');
+      if (hoverAnchor === pendingEl) closeToolHover();
+    }
+    set(pendingLabel, label);
+    set(pendingLive, label);
+    set(pendingDetail, retrySeconds > 0 ? 'Retry in ' + retrySeconds + 's' : 'Checking lock…');
+    set(pendingTime, elapsed >= 1000 ? formatDuration(elapsed) : '');
+    set(pendingTotalTime, '');
+  }
   // Monetary comparisons live in Settings, including the current chat's estimate.
   function renderChatCost(usd) {
     chatSettings.chatCost(usd);
@@ -9470,6 +9507,9 @@
   // Show the oldest active tool once it has been running for two seconds, so quick tool calls don't flash.
   function renderPendingClock() {
     const now = Date.now();
+    // Writer lock is explicitly before any accepted turn; leave tool and
+    // normal/compact activity rendering untouched.
+    if (codexWriterWait) { renderCodexWriterClock(codexWriterWait, now); return; }
     const preparing = startWait();
     const host = !preparing && pendingEl.isConnected ? turnHost() : null;
     let activeTool: HTMLElement | null = null;
@@ -12803,21 +12843,50 @@
   }
 
   sendBtn.addEventListener('click', () => sendPrompt());
-  sendBtn.addEventListener('contextmenu', (event) => {
-    if (!busy || sendBtn.disabled || editingQueue || scheduleArmed) return;
-    const hasReviewQuotes = replyQuotes.some((q) => q.kind === 'diff-review' || q.kind === 'comment');
-    if (!promptInput.value.trim() && !selectedSkills.length && !hasReviewQuotes) return;
-    event.preventDefault();
-    event.stopPropagation();
+  function canOpenSendOptions() {
+    return busy && !sendBtn.hidden && !sendBtn.disabled && !editingQueue && !scheduleArmed
+      && Boolean(promptInput.value.trim() || selectedSkills.length || replyQuotes.some(q => q.kind === 'diff-review' || q.kind === 'comment'));
+  }
+  function showSendOptions(x: number, y: number) {
     const mod = isMac ? '⌘' : 'Ctrl+';
-    const steerHint = ctrlEnterBehavior === 'steer' ? `${mod}↵` : `${mod}⇧↵`;
-    const interruptHint = ctrlEnterBehavior === 'interrupt' ? `${mod}↵` : `${mod}⇧↵`;
-    showContextMenu(event.clientX, event.clientY, 'Send options', [
+    const keepsRunning = ctrlEnterBehavior === 'steer';
+    const steerHint = keepsRunning ? mod + '↵' : mod + '⇧↵';
+    const interruptHint = keepsRunning ? mod + '⇧↵' : mod + '↵';
+    const chat = currentChatId, turn = turnStartedAt, draft = composedPromptText(), model = pendingModelId || activeModelId;
+    const files = attachments.map(file => file.path || file.requestId);
+    const uploadsPending = () => attachments.some(file => file.pending)
+      || [...pendingUriDrops.values()].some(drop => drop.chatId === currentChatId);
+    let used = false;
+    function interruptDraft() {
+      if (used || !canOpenSendOptions() || chat !== currentChatId || turn !== turnStartedAt
+        || draft !== composedPromptText() || model !== (pendingModelId || activeModelId)
+        || files.length !== attachments.length || files.some((file, i) => file !== (attachments[i].path || attachments[i].requestId))
+        || uploadsPending()) return; // nothing is interrupted or cleared for a stale menu/upload
+      used = true;
+      void sendPrompt({ steer: true, steerMode: 'interrupt' });
+    }
+    const anchor = sendBtn.getBoundingClientRect();
+    showContextMenu(x, y, 'Send options', [
       { icon: QUEUE_ICONS.steer, text: 'Send without interrupting', hint: steerHint, action: 'sendSteer', run: () => { void sendPrompt({ steer: true, steerMode: 'steer' }); } },
-      { icon: QUEUE_ICONS.interrupt, text: 'Send & interrupt', hint: interruptHint, action: 'sendInterrupt', run: () => { void sendPrompt({ steer: true, steerMode: 'interrupt' }); } },
+      { icon: QUEUE_ICONS.interrupt, text: keepsRunning ? 'Interrupt & send now' : 'Send & interrupt', hint: interruptHint, action: 'sendInterrupt',
+        disabled: uploadsPending(), title: uploadsPending() ? 'Wait for attachments to finish' : 'Interrupt this Clanker turn only, then send this draft', run: interruptDraft },
       { divider: true },
       { icon: QUEUE_ICONS.send, text: 'Add to queue', hint: '↵', action: 'queue', run: () => { void sendPrompt({ steer: false }); } },
-    ], sendBtn, { className: 'is-queue-menu' });
+    ], sendBtn, { className: 'is-queue-menu', anchor });
+  }
+  sendBtn.addEventListener('contextmenu', (event) => {
+    if (!canOpenSendOptions()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const box = sendBtn.getBoundingClientRect();
+    showSendOptions(event.clientX || box.left, event.clientY || box.bottom);
+  });
+  sendBtn.addEventListener('keydown', (event) => {
+    if ((event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) || !canOpenSendOptions()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const box = sendBtn.getBoundingClientRect();
+    showSendOptions(box.left, box.top);
   });
   stopBtn.addEventListener('click', () => { stopTurn(); promptInput.focus(); });
   scheduleBtn.addEventListener('click', renderComposerState);
@@ -26453,6 +26522,7 @@
         chatLoadingQueueCount = !schedulerQueueLoaded && (pendingScheduled === null || (typeof pendingScheduled === 'number' && pendingScheduled > 0)) ? pendingScheduled : 0;
         const isSameChatSync = message.type === 'chatSynced' && message.chat?.id === currentChatId;
         busy = false;
+        setCodexWriterWait(message.running ? message.writerWait || null : null, false);
         resetThought();
         if (isSameChatSync) {
           // Preserve live `subagents` across same-chat `chatSynced` until `subagentReplay` replaces them cleanly;
@@ -26494,6 +26564,10 @@
       }
       case 'svgPreviewChanged': refreshSvgPreview(message); break;
       case 'documentPreviewChanged': void refreshDocumentPreview(message.path); break;
+      case 'codexWriterWait': {
+        if (!isChatSwitching && message.chatId === currentChatId && busy) setCodexWriterWait(message.wait || null);
+        break;
+      }
       case 'startWaiting': {
         if (isChatSwitching || (message.chatId && message.chatId !== currentChatId)) break;
         showStartWait(message);

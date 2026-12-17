@@ -1531,6 +1531,8 @@ class StreamEngine extends EventEmitter {
   codexTurnId: string | null;
   codexActive: boolean;
   codexGeneration: number;
+  codexWriterWait: { since: number; retryAt: number } | null;
+  preservingCodexWriterWait: boolean;
   codexAcceptEvents: boolean;
   codexInterrupting: Promise<void> | null;
   codexRetiredTurns: Set<string>;
@@ -1650,6 +1652,8 @@ class StreamEngine extends EventEmitter {
     this.codexTurnId = null;
     this.codexActive = false;
     this.codexGeneration = 0;
+    this.codexWriterWait = null;
+    this.preservingCodexWriterWait = false;
     this.codexAcceptEvents = false;
     this.codexInterrupting = null;
     this.codexRetiredTurns = new Set();
@@ -1950,7 +1954,8 @@ class StreamEngine extends EventEmitter {
         if (generation !== this.codexGeneration || !this.codexActive) return;
         try { await this.ensureCodexThread(server, { resume, model, permissionMode }); }
         catch (error: any) {
-          if (!resume || !/missing session/i.test(error.message) && !RESUME_FAILED.test(error.message)) throw error;
+          if (/already has an active writer/i.test(error.message)
+              || !resume || !/missing session/i.test(error.message) && !RESUME_FAILED.test(error.message)) throw error;
           this.codexThreadId = null;
           this.emit('event', { type: 'context_reset', kind: 'resume', agent: 'codex' });
           await this.ensureCodexThread(server, { resume: null, model, permissionMode });
@@ -1979,22 +1984,32 @@ class StreamEngine extends EventEmitter {
             return;
           }
           this.codexTurnId = result?.turn?.id || this.codexTurnId;
+          this.setCodexWriterWait(null);
           // Codex can fold new input into the interrupted native turn. An
           // accepted start makes that returned id current again.
           if (this.codexTurnId) this.codexRetiredTurns.delete(this.codexTurnId);
         }
       } catch (error: any) {
         if (generation !== this.codexGeneration || !this.codexActive) return;
-        if (/already has an active writer/i.test(error.message) && !this.sawOutput && !this.codexTurnId) {
+        if (!codexCommand && /already has an active writer/i.test(error.message) && !this.sawOutput && !this.codexTurnId) {
           // A different app can hold the writer lease even when its last answer is complete. No input was accepted here.
           this.codexActive = false;
           this.codexAcceptEvents = false;
           this.codexThreadId = null;
-          if (!writerWaiting) this.emit('event', { type: 'notice', agent: 'codex', text: 'Waiting for another Codex app to release this chat. Close this conversation in ChatGPT, or quit ChatGPT if it stays locked. Your prompt is kept; Clanker retries automatically every 5 seconds. Stop cancels the waiting send.' });
+          const now = Date.now();
+          const since = this.codexWriterWait?.since ?? now;
+          const delay = now - since >= 60_000 ? 15_000 : 5_000;
           this.retryTimer = setTimeout(() => {
             this.retryTimer = null;
-            if (generation === this.codexGeneration) this.startCodex({ ...turn, writerWaiting: true });
-          }, 5000);
+            if (generation !== this.codexGeneration) return;
+            // Keep the factual wait across the synchronous retry setup only.
+            // New sends and Stop still clear it through cancel().
+            this.preservingCodexWriterWait = true;
+            try { this.startCodex({ ...turn, writerWaiting: true }); }
+            finally { this.preservingCodexWriterWait = false; }
+          }, delay);
+          this.setCodexWriterWait({ since, retryAt: now + delay });
+          if (!writerWaiting) this.emit('event', { type: 'notice', agent: 'codex', text: 'This conversation is open in another Codex app. Close it in that app, or quit the app if the lock stays. Clanker keeps your prompt and retries without touching the other session. Stop cancels this waiting send.' });
           return;
         }
         if (error?.code === 'CODEX_BINARY_MISSING') {
@@ -2006,6 +2021,12 @@ class StreamEngine extends EventEmitter {
     };
     queueMicrotask(run);
     return null;
+  }
+
+  setCodexWriterWait(wait: { since: number; retryAt: number } | null): void {
+    if (this.codexWriterWait === wait) return;
+    this.codexWriterWait = wait;
+    this.emit('event', { type: 'codexWriterWait', agent: 'codex', wait });
   }
 
   async runCodexCommand(server: CodexServerLike, name: string, prompt: string, generation: number): Promise<void> {
@@ -2075,6 +2096,7 @@ class StreamEngine extends EventEmitter {
       this.emit('event', { type: 'context_reset', kind: 'native', agent: 'codex', trigger: 'auto', preTokens: this.lastContextTokens || 0 });
     }
     if (method === 'turn/started') {
+      this.setCodexWriterWait(null);
       this.codexTurnId = params.turn?.id || this.codexTurnId;
       this.codexBases = repoSnapshots(this.cwd);
     }
@@ -2113,6 +2135,7 @@ class StreamEngine extends EventEmitter {
       return;
     }
     if (method === 'turn/completed') {
+      this.setCodexWriterWait(null);
       this.retireCodexTurn(turnId || this.codexTurnId);
       this.codexActive = false;
       this.codexAcceptEvents = false;
@@ -2141,6 +2164,7 @@ class StreamEngine extends EventEmitter {
 
   finishCodexTurn(error = '', info: unknown = null): void {
     if (!this.codexActive) return;
+    this.setCodexWriterWait(null);
     if (error && !this.turn?.codexCommand && transientCodexError(error, info)) {
       this.retireCodexTurn(this.codexTurnId);
       // This attempt has ended: do not interrupt it again or accept late events.
@@ -3967,6 +3991,10 @@ class StreamEngine extends EventEmitter {
   }
 
   cancel(): void {
+    if (!this.preservingCodexWriterWait && this.codexWriterWait) {
+      this.codexGeneration += 1; // invalidate an outstanding timer even when no native turn started
+      this.setCodexWriterWait(null);
+    }
     this.groqTurn = null;
     this.backgroundCommands.clear();
     clearTimeout(this.retryTimer ?? undefined);
@@ -4016,6 +4044,11 @@ class StreamEngine extends EventEmitter {
 
   /** P17-F: the user's Stop / Steer Now. Ends the running turn now and says so, unlike a silent cancel(). */
   interrupt(): boolean {
+    if (this.codexWriterWait) {
+      this.cancel();
+      this.emit('event', { type: 'turn_complete', interrupted: true, agent: 'codex' });
+      return true;
+    }
     if (this.codexActive) {
       const threadId = this.codexThreadId;
       const turnId = this.codexTurnId;
