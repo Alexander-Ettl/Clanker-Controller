@@ -113,9 +113,12 @@ function reduceThread(events) {
       const item = byId.get(event.taskId);
       if (item && item.type === 'task') {
         const terminal = ['done', 'failed', 'cancelled'].includes(item.taskStatus);
-        if (!terminal && event.status) item.taskStatus = event.status;
-        if (!terminal && event.text) item.taskText = event.text;
-        if (!terminal && event.result) item.taskResult = event.result;
+        if (!terminal) {
+          if (event.status) item.taskStatus = event.status;
+          const finished = ['done', 'failed', 'cancelled'].includes(item.taskStatus);
+          if (event.text || finished || item.taskStatus === 'blocked') item.taskText = event.text || '';
+          if (event.result || finished || item.taskStatus === 'blocked') item.taskResult = event.result || {};
+        }
         item.delivered = true;
         addReader(item, 'agent');
       }

@@ -233,6 +233,13 @@ test('matchSkillStandalone pre-filters large catalogs to <= 8 candidates before 
   assert.deepEqual(hit, { name: 'solidcraft-modeling', confidence: 0.91 });
 });
 
+test('comparison matrices allow an empty row heading, but require named alternatives', () => {
+  const reply = 'Use the local tools for interactive work and GitHub for independent changes.\n\n| | Local | Remote |\n|---|---|---|\n| Editing | Yes | No |\n| Reviewing | Yes | Yes |';
+  const result = liftDeterministicVisual('Explain the tradeoffs', reply);
+  assert.equal(result.reason, 'lifted_table_compare');
+  assert.equal(liftDeterministicVisual('Compare', reply.replace('Local', '')).applied, false);
+});
+
 test('liftDeterministicVisual lifts >=3-col Markdown tables to compare and 2-col numeric tables to chart', () => {
   // 1. >=3-col Markdown comparison table -> compare block (replaces table, keeps prose + URL + caveat verbatim)
   const compareReply = [

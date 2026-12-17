@@ -81,6 +81,7 @@ test('the capability index names each feature, protects secrets and points at th
   const hint = capabilitiesHint('/ext/skills/clanker-controller/SKILL.md');
   assert.match(hint, /```clanker-ui/);
   assert.match(hint, /chart.*plot.*calculator.*KPI.*comparison.*map/i);
+  assert.match(hint, /flowchart/i);
   assert.match(hint, /--mode cartoon/);
   assert.match(hint, /Secure Text Transfer/);
   assert.match(hint, /never ask for secrets in chat/);

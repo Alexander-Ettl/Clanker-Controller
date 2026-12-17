@@ -149,16 +149,20 @@ pub fn effective_permission_mode(mode: Option<PermissionMode>) -> PermissionMode
     mode.unwrap_or(PermissionMode::FullAccess)
 }
 
-/// Normalized `agy` `--effort` flag, omitted when the model id already bakes in the same level
-/// (e.g. `gemini-4-neon-high` with effort `high`).
+/// Normalized `agy` `--effort` flag, omitted when the model id already bakes in any effort level
+/// (e.g. `gemini-4-neon-high` with effort `high` or `low`), because `agy` rejects `--effort`
+/// alongside a baked-effort model slug.
 pub fn agy_effort_flag(model: Option<&str>, effort: Option<&str>) -> Option<String> {
     let level = effort?.trim().to_ascii_lowercase();
     if !matches!(level.as_str(), "low" | "medium" | "high" | "xhigh" | "max") {
         return None;
     }
     if let Some(m) = model.map(str::trim).filter(|m| !m.is_empty()) {
-        let suffix = format!("-{level}");
-        if m.to_ascii_lowercase().ends_with(&suffix) {
+        let lower = m.to_ascii_lowercase();
+        if ["-minimal", "-low", "-medium", "-high", "-xhigh", "-max"]
+            .iter()
+            .any(|suffix| lower.ends_with(suffix))
+        {
             return None;
         }
     }
@@ -2743,6 +2747,15 @@ mod tests {
         assert!(
             !spec.args.contains(&"--effort".to_owned()),
             "baked -high effort must be omitted"
+        );
+
+        // Conflicting effort (e.g. side reply requesting low on a baked -high model) must also omit --effort.
+        let mut conflicting = cmd.clone();
+        conflicting.effort = Some("low".to_owned());
+        let conflict_spec = command_for(&conflicting).unwrap();
+        assert!(
+            !conflict_spec.args.contains(&"--effort".to_owned()),
+            "conflicting --effort must be omitted when model already bakes an effort suffix"
         );
         assert!(spec
             .args

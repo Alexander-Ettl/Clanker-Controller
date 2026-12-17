@@ -12,7 +12,7 @@
 function capabilitiesHint(skillPath) {
   return [
     'You run inside Clanker Controller, which can show and do more than text:',
-    'a fenced ```clanker-ui JSON block renders an interactive chart, plot, calculator, KPI card, comparison or map (use it when numbers, options or a formula read better visually; skip it for code and quick facts);',
+    'a fenced ```clanker-ui JSON block renders an interactive chart, plot, calculator, KPI card, comparison, map or flowchart. Prefer flowchart for workflows over ASCII and compare for decisions. Skip for code and quick facts;',
     '`~/.clanker/clanker-preview` renders and validates CAD, PCB and drawings, with `--mode cartoon` for cartoon-style renders;',
     'an absolute file path in your reply becomes a preview badge;',
     'to hand someone a secret, reply with a ```clanker-ui {"type":"secure"} block, an inline Secure Text Transfer box that encrypts what the user types for a recipient, so you never see it (never ask for secrets in chat);',

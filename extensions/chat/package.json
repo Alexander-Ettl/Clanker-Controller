@@ -535,7 +535,7 @@
                     "type": "string",
                     "enum": ["ask", "auto", "fullAccess"],
                     "default": "fullAccess",
-                    "markdownDescription": "Permission mode across Claude, Codex, and Gemini: `ask` requests approval where the provider supports prompts, `auto` uses automated risk review where supported, and `fullAccess` allows automatic execution. Headless Gemini skips actions requiring approval in `ask` and `auto`."
+                    "markdownDescription": "Permission mode for every agent (Claude, Codex, Gemini, Copilot, Grok, ACP agents and Dots): `ask` requests approval where the agent supports prompts, `auto` uses automated risk review where supported, and `fullAccess` allows automatic execution, including auto-applying clean Dots patches. Headless Gemini skips actions requiring approval in `ask` and `auto`."
                 },
                 "aiChatPanel.verifyCommand": {
                     "type": "string",

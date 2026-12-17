@@ -1886,7 +1886,7 @@ async function planTurn(run, message, deps) {
     const check = shouldMatchSkills(text, { restartRecovery: Boolean(message.restartRecovery), slashCommand: Boolean(slashAgent || codexCommand) });
     const shortUiHit = check.skip && check.reason === 'short_or_ack' && detectUiIntent(text).matched;
     if (!check.skip || shortUiHit) {
-      const skillCatalog = discoverSkills({ workspaceDir: deps.workspaceDir, bundledDir: path.join(__dirname, 'skills'), teamSkillRoots: deps.knowledge?.skillRootsFor?.(run.chat.projectId) });
+      const skillCatalog = discoverSkills({ workspaceDir: deps.workspaceDir, teamSkillRoots: deps.knowledge?.skillRootsFor?.(run.chat.projectId) });
       discoveredSkillList = skillCatalog.skills;
       activeSkillPrefs = deps.getSkillPrefs ? deps.getSkillPrefs() : normalizeSkillPrefs();
       if (!check.skip && autoSkillOn && deps.routing) {
@@ -1995,14 +1995,14 @@ async function planTurn(run, message, deps) {
   // pipeline's suffix, which asks for the last step. A slash command goes as typed.
   const systemPrompt = deps.getSystemPrompt?.() || '';
   const modelPrompt = promptFor(deps.getModelPrompts?.(), used);
-  const skillNotes = !slashAgent ? resolveAttachedSkillNotes(promptText, dispatch.agent, { workspaceDir: deps.workspaceDir, bundledDir: path.join(__dirname, 'skills'), teamSkillRoots: deps.knowledge?.skillRootsFor?.(run.chat.projectId) }) : '';
+  const skillNotes = !slashAgent ? resolveAttachedSkillNotes(promptText, dispatch.agent, { workspaceDir: deps.workspaceDir, teamSkillRoots: deps.knowledge?.skillRootsFor?.(run.chat.projectId) }) : '';
   // Knowledge bases linked to this project (lib/knowledge.js): their paths each turn, their top level when the session is new.
   const knowledgeNote = !slashAgent ? deps.knowledge?.promptNote(run.chat.projectId, { fresh: routingDecision?.action === 'new' || !run.chat.sessions?.[dispatch.agent]?.id }) || '' : '';
   // A new session gets a ~100-word capability index (visual blocks, renders, Secure Text Transfer, ...) and resumes with that memory afterwards; turned off by aiChatPanel.capabilitiesHint.
   const freshSession = routingDecision?.action === 'new' || !run.chat.sessions?.[dispatch.agent]?.id;
   const capHintOn = Boolean(vscode.workspace.getConfiguration('aiChatPanel').get('capabilitiesHint', true));
   const uiBlocksNote = !slashAgent && capHintOn && freshSession
-    ? capabilitiesHint(path.join(__dirname, 'skills', 'clanker-controller', 'SKILL.md')) : '';
+    ? capabilitiesHint(path.join(getPathsMod().extensionRoot(), 'skills', 'clanker-controller', 'SKILL.md')) : '';
   // GENUI-02: Ultra-compact (~45-55 token) inline schema hint when deterministic UI intent or clanker-ui-blocks matched.
   // Zero tokens on ordinary code/debugging/prose prompts; strictly respects autoMatch['clanker-ui-blocks'] === false.
   const uiBlocksOptedOut = activeSkillPrefs?.autoMatch?.['clanker-ui-blocks'] === false;
@@ -2014,39 +2014,35 @@ async function planTurn(run, message, deps) {
         autoMatch: activeSkillPrefs?.autoMatch || {},
       })
     : '';
-  // Slice 3: Adaptive workspace domain lens & intelligence-tier scaffolding (T1/T2/T3 + 15% holdout telemetry).
+  // Borderline visual requests can get a short, optional reminder. Explicit matches already
+  // have a schema above. Never add a second cue or count those turns as unhinted controls.
   let adaptiveSteeringNote = '';
   run.lastTurnSteering = null;
-  if (!slashAgent && !codexCommand && !message.restartRecovery && !message.questionAnswer && capHintOn) {
+  if (capHintOn && !targetedUiHint && !autoSkill && !uiBlocksOptedOut &&
+      discoveredSkillList?.some(skill => skill.name === 'clanker-ui-blocks' && !skill.disableModelInvocation) &&
+      detectUiIntent(text).ambiguous) {
     try {
       const scaffolding = getScaffoldingMod();
       const domainId = cachedWorkspaceDomain(deps.workspaceDir);
-      const triggers: string[] = [];
-      if (domainId !== 'general' && domainId !== 'software') triggers.push('domain_detected');
-      if (targetedUiHint && !uiBlocksOptedOut) triggers.push('ui_intent_positive');
-      if (dispatch.agent === 'claude') triggers.push('mcp_present_available');
       const turnIndex = (run.chat.messages || []).filter((m) => m.role === 'user').length;
       const composed = scaffolding.composeTurnSteering({
         domainId,
         model: used,
         benchmarks: deps.routing?.router?.getBenchmarks?.() || null,
         freshSession,
-        triggers,
+        triggers: ['visual_opportunity'],
         sessionId: run.chat.id || 'default',
         turnIndex,
       });
-      if (composed?.evaluated?.length) {
+      const evaluated = composed.evaluated.filter(r => r.rule_id === 'ui-block-inline-schema');
+      if (evaluated.length) {
         run.lastTurnSteering = {
           domainId,
-          modelFamily: used?.model || used?.id || dispatch.agent,
+          modelFamily: composed.modelFamily,
           band: composed.band,
-          evaluated: composed.evaluated,
+          evaluated,
         };
-        // Avoid duplicating targetedUiHint if already injected; emit non-UI domain/MCP steering lines cleanly.
-        const extraLines = composed.evaluated
-          .filter((r) => r.injected && r.text && !(targetedUiHint && r.ruleId === 'ui-block-inline-schema'))
-          .map((r) => r.text);
-        if (extraLines.length) adaptiveSteeringNote = extraLines.join('\n');
+        adaptiveSteeringNote = evaluated.filter(r => r.included).map(r => r.text).join('\n');
       }
     } catch { /* adaptive steering is strictly fail-open */ }
   }
@@ -2073,7 +2069,8 @@ async function planTurn(run, message, deps) {
   // Whatever a briefing shortens stays readable in the chat's transcript file (written once, only when a briefing is needed).
   let transcript;
   const transcriptFile = () => (transcript === undefined ? (transcript = deps.chatStore?.transcript?.(run.chat) || null) : transcript);
-  const briefing = from => providerBriefing(run.chat.messages, dispatch.agent, from, projectLabel, transcriptFile);
+  // Dot has a scoped chat reference and a task checkpoint; avoid replaying the full cross-provider briefing.
+  const briefing = from => dispatch.agent === 'dots' ? '' : providerBriefing(run.chat.messages, dispatch.agent, from, projectLabel, transcriptFile);
   const compose = (handoff, fresh) => [fresh ? dispatch.directive : '', dispatch.contract, handoff, promptText].filter(Boolean).join('\n\n');
   const prompt = codexCommand ? codexCommand.prompt : slashAgent ? promptText : session?.id ? compose(briefing(session.seen || 0), false) : compose(briefing(0), true);
   const freshPrompt = codexCommand || slashAgent ? null : session?.id ? compose(briefing(0), true) : null;
@@ -4138,7 +4135,19 @@ class ChatRun {
       || defaultModel('codex')
       || defaultModel('gemini');
     const agent = chosen?.agent || this.turnAgent || 'claude';
-    const model = chosen?.model || (typeof this.turnModel === 'string' ? this.turnModel : undefined);
+    const rawModel = chosen?.model || (typeof this.turnModel === 'string' ? this.turnModel : undefined);
+    const bakedEffortRe = /-(?:minimal|low|medium|high|xhigh|max)$/i;
+    let model = rawModel;
+    let sideEffort: string | null = 'low';
+    if (agent === 'gemini' && model && bakedEffortRe.test(model)) {
+      // agy rejects `--effort low` when `--model` already carries a baked effort suffix (e.g. gemini-4-neon-high).
+      const lowCandidate = model.replace(bakedEffortRe, '-low');
+      const lowSibling = getAvailableModels().find((m) => m.agent === 'gemini' && m.model?.toLowerCase() === lowCandidate.toLowerCase());
+      if (lowSibling) {
+        model = lowSibling.model;
+      }
+      sideEffort = null;
+    }
     const label = chosen?.label || providers.get(agent)?.name || agent;
 
     const sideEngine = makeStreamEngine({
@@ -4188,7 +4197,7 @@ class ChatRun {
         prompt,
         attachments: [],
         model: model || null,
-        effort: 'low',
+        effort: sideEffort,
         planMode: true,
         permissionMode: 'ask',
         interactive: false,
@@ -4670,6 +4679,24 @@ class ChatRun {
       // The live process ended or the bridge dropped: say so, and fall back to per-turn runs.
       if (event.state === 'ended' && this.remote) { this.remote = null; this.post({ type: 'remoteState', on: false }); this.post({ type: 'notice', text: 'Remote Control ended (the Claude process exited). Send /remote-control to start it again.' }); }
       if ((event.state === 'disconnected' || event.state === 'failed') && this.remote) this.post({ type: 'notice', text: `Remote Control ${event.state}; Claude Code reconnects on its own when it can.` });
+      return;
+    }
+    if (event.type === 'daemon_stalled') {
+      const pidLabel = event.pid ? ` (pid ${event.pid})` : '';
+      const secs = event.elapsedMs ? `${Math.round(event.elapsedMs / 1000)}s` : '';
+      const detail = event.reason ? ` (${event.reason})` : secs ? ` after ${secs}` : '';
+      log('warn', `Background daemon${pidLabel} did not acknowledge turn start${detail}.`);
+      this.post({
+        type: 'daemonStalled',
+        chatId: this.chat.id,
+        pid: event.pid ?? null,
+        elapsedMs: event.elapsedMs ?? 0,
+        reason: event.reason || '',
+      });
+      return;
+    }
+    if (event.type === 'daemon_recovered') {
+      this.post({ type: 'daemonRecovered', chatId: this.chat.id });
       return;
     }
     if (event.type === 'context_reset') { if (event.agent === this.turnAgent) this.recordContextReset(event); return; }
@@ -5542,7 +5569,7 @@ class ChatRun {
               blockTypes: lifted.blockTypes,
             };
             this.save();
-            this.post({ type: 'visualUiPostPass', chatId: this.chat.id, text: lifted.text, originalText: finishedReplyText });
+            this.post({ type: 'visualUiPostPass', live: true, chatId: this.chat.id, text: lifted.text, originalText: finishedReplyText });
           }
         } catch (err) {
           log.warn('genui-postpass', `deterministic lift failed: ${err?.message || err}`);
@@ -5562,15 +5589,21 @@ class ChatRun {
       if (this.lastTurnSteering?.evaluated?.length && !event.interrupted && !event.error && reply && !reply.compact && this.deps.sessionDir) {
         try {
           const scaffolding = getScaffoldingMod();
-          const hasUiBlock = /```clanker-ui\b/i.test(finishedReplyText);
+          const visuals = getGenUiPostPassMod();
+          const extracted = visuals.extractClankerUiBlocks(finishedReplyText);
+          const hasUiBlock = extracted.blocks.length > 0;
+          const schemaValid = hasUiBlock && extracted.ok && extracted.blocks.every(({ raw }) => {
+            try { return visuals.validateUiBlockSpec(JSON.parse(raw), { rawJson: raw }).ok; }
+            catch { return false; }
+          });
           for (const rule of this.lastTurnSteering.evaluated) {
             scaffolding.recordScaffoldingOutcome(this.deps.sessionDir, {
               modelFamily: this.lastTurnSteering.modelFamily,
               band: this.lastTurnSteering.band,
-              ruleId: rule.ruleId,
+              ruleId: rule.rule_id,
               arm: rule.arm,
-              adopted: rule.ruleId === 'ui-block-inline-schema' || rule.ruleId === 'clanker-present-cue' ? hasUiBlock : true,
-              schemaValid: hasUiBlock,
+              adopted: hasUiBlock,
+              schemaValid,
             });
           }
         } catch { /* telemetry must never affect turn completion */ }
@@ -6416,6 +6449,32 @@ class ChatWindowHost {
       case 'setRoutingMode': void this.deps.routing?.setMode(message.mode).catch(() => this.pushRoutingMode()); break;
       case 'requestRoutingMode': void this.pushRoutingMode(); break;
       case 'send': await this.startTurn(message); break;
+      case 'restartStuckDaemon': {
+        const postResult = (payload: AnyRecord) => this.panel?.webview.postMessage({ type: 'daemonRestarted', chatId: this.chat.id, ...payload });
+        try {
+          const allRuns = [...(this.deps.chatWindowManager?.runs?.values() || [])];
+          for (const run of allRuns) {
+            if (run?.streamEngine?._daemonStalled || (run === this.run && run.turn)) {
+              run.stop();
+            }
+          }
+          const result = await restartLocalDaemon({ force: true, scope: 'primary', allowDevTarget: true });
+          this.deps.onDaemonDrainChanged?.();
+          if (!result?.handle) {
+            postResult({ ok: false, error: 'No clankerd binary found; using stdio fallback.' });
+            break;
+          }
+          postResult({
+            ok: true,
+            previousPid: result.previousPid ?? null,
+            pid: result.handle.pid ?? null,
+            preservedDraining: Boolean(result.preservedDraining),
+          });
+        } catch (err) {
+          postResult({ ok: false, error: err?.message || String(err) });
+        }
+        break;
+      }
       case 'steerWithoutInterrupt': await this.run.steerWithoutInterrupt(message); break;
       case 'setReplyReaction': {
         if (message.chatId && message.chatId !== this.chat.id) break;
@@ -6928,8 +6987,6 @@ class ChatWindowHost {
           // What was sent, per source: a prompt edited during the await (text, files or plan mode) stays queued.
           const payloadRev = (item) => JSON.stringify([item?.prompt || item?.text || '', item?.attachments || [], Boolean(item?.planMode)]);
           const sentRev = new Map(wantedKeys.map((key) => [key, payloadRev(turnMap.get(key) || schedMap.get(key))]));
-          const recent = run.chat.messages.filter((m) => ['user', 'assistant'].includes(m.role) && m.text)
-            .slice(-12).map((m) => `${m.role}: ${m.text}`).join('\n\n').slice(-32000);
           const client = getClankerdClientMod().getActiveServiceClient('agentBridge', 1);
           if (!client || typeof client.dotsDispatchBatch !== 'function') throw Error('The Clanker background service (clankerd) is not running.');
           if (run.dotsDispatching) throw Error('This queue is already being sent.');
@@ -6943,8 +7000,8 @@ class ChatWindowHost {
             // Bound to what the popover showed; clankerd refuses if the repository moved since.
             expectedSnapshot: typeof message.expectedSnapshot === 'string' ? message.expectedSnapshot : '',
             // Never more automatic than the popover promised (policy may have changed since the preview).
-            autoApply: autoApply && message.autoApply === true && !wantedKeys.some((key) => turnMap.get(key)?.planMode),
-            context: recent,
+            autoApply: autoApply && message.autoApply === true && !items.some((item) => item.intent === 'review'),
+            contextCard: message.contextCard,
             items,
           });
           // Only remove prompts from local queues AFTER Rust durably confirmed each taskId.
@@ -16186,7 +16243,7 @@ function activate(context: import('vscode').ExtensionContext) {
   try { clankerSecret.publishLauncher(); } catch (error) { log.warn('secret', 'Could not publish clanker-secret launcher:', error?.message || error); }
   // Every agent CLI sees the bundled skills (clanker-ui-blocks, clanker-orchestrate, ...); a stale link from an older install is repaired.
   try {
-    if (vscode.workspace.getConfiguration('aiChatPanel').get('linkBundledSkills', true)) linkBundledSkills({ bundledDir: path.join(__dirname, 'skills'), log: line => log.info('skills-link', line) });
+    if (vscode.workspace.getConfiguration('aiChatPanel').get('linkBundledSkills', true)) linkBundledSkills({ log: line => log.info('skills-link', line) });
   } catch (error) { log.warn('skills-link', 'Could not link bundled skills:', error?.message || error); }
   feedbackService.watchReplies();
   const recovery = new ChatRecovery(SESSION_DIR);
@@ -16767,21 +16824,30 @@ function activate(context: import('vscode').ExtensionContext) {
         primaryLive: false,
       }));
       const activeCount = snap?.sessions instanceof Map ? snap.sessions.size : 0;
+      const drainingCount = Number(snap?.drainingActiveCount) || 0;
       let force = false;
-      if (activeCount > 0) {
+      let scope: 'primary' | 'all' = 'primary';
+      if (activeCount > 0 || drainingCount > 0) {
+        const KILL_CURRENT_LABEL = 'Kill Current Daemon';
         const DRAIN_LABEL = 'Drain & Start New';
-        const FORCE_LABEL = 'Force Restart';
+        const FORCE_ALL_LABEL = 'Force Restart All';
+        const buttons = drainingCount > 0
+          ? [KILL_CURRENT_LABEL, DRAIN_LABEL, FORCE_ALL_LABEL]
+          : [DRAIN_LABEL, KILL_CURRENT_LABEL];
+        const detail = drainingCount > 0
+          ? `${activeCount} active run${activeCount === 1 ? '' : 's'} (${drainingCount} finishing on an older draining daemon). "Kill Current Daemon" stops only the current daemon and leaves older draining runs untouched; "Drain & Start New" lets all runs finish; "Force Restart All" stops every daemon.`
+          : `${activeCount} active run${activeCount === 1 ? '' : 's'} ${activeCount === 1 ? 'is' : 'are'} currently running in the background daemon. "Drain & Start New" lets them finish on the older daemon while new turns use a fresh daemon; "Kill Current Daemon" stops the current daemon immediately (even if frozen).`;
         const choice = await vscode.window.showWarningMessage(
-          `Clanker Controller: ${activeCount} active run${activeCount === 1 ? '' : 's'} ${activeCount === 1 ? 'is' : 'are'} currently running in the background daemon. "Drain & Start New" lets them finish on the older daemon while new turns use a fresh daemon; "Force Restart" stops them immediately.`,
+          `Clanker Controller: ${detail}`,
           { modal: true },
-          DRAIN_LABEL,
-          FORCE_LABEL,
+          ...buttons,
         );
-        if (choice !== DRAIN_LABEL && choice !== FORCE_LABEL) return;
-        force = choice === FORCE_LABEL;
+        if (choice !== DRAIN_LABEL && choice !== KILL_CURRENT_LABEL && choice !== FORCE_ALL_LABEL) return;
+        force = choice === KILL_CURRENT_LABEL || choice === FORCE_ALL_LABEL;
+        scope = choice === FORCE_ALL_LABEL ? 'all' : 'primary';
       }
       try {
-        const result = await restartLocalDaemon({ force, allowDevTarget: true });
+        const result = await restartLocalDaemon({ force, scope, allowDevTarget: true });
         void syncDrainingStatus();
         if (result?.handle && !chatManagerDisposed) {
           void chatWindowManager?.connectDaemonServiceClient({ timeoutMs: 1200 }).catch(() => null);
@@ -16795,6 +16861,8 @@ function activate(context: import('vscode').ExtensionContext) {
           void vscode.window.showInformationMessage(result.drainConfirmed
             ? `Clanker Controller: Started a fresh background daemon (pid ${result.handle.pid}); ${runs} will finish on the older daemon.`
             : `Clanker Controller: Started a fresh background daemon (pid ${result.handle.pid}). The older daemon did not confirm the handoff; ${runs} keep running there but may need a check.`);
+        } else if (result.mode === 'forced' && result.preservedDraining) {
+          void vscode.window.showInformationMessage(`Clanker Controller: Killed stuck daemon${result.previousPid ? ` (pid ${result.previousPid})` : ''} and started a fresh one (pid ${result.handle.pid}); older draining runs were left untouched.`);
         } else {
           void vscode.window.showInformationMessage(`Clanker Controller: Background daemon restarted (pid ${result.handle.pid}).`);
         }

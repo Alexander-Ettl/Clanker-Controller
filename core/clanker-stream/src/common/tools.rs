@@ -645,6 +645,7 @@ pub fn extract_present_markdown(input: &Value) -> Option<String> {
             | "calc"
             | "metric"
             | "compare"
+            | "flowchart"
             | "map"
             | "timeline"
             | "diff"
@@ -667,6 +668,9 @@ pub fn extract_present_markdown(input: &Value) -> Option<String> {
         }
         "compare" => {
             has_non_empty_array(spec_map, "columns") && has_non_empty_array(spec_map, "rows")
+        }
+        "flowchart" => {
+            has_non_empty_array(spec_map, "nodes") && has_non_empty_array(spec_map, "edges")
         }
         "metric" | "checklist" | "group" => has_non_empty_array(spec_map, "items"),
         "plot" => has_non_empty_array(spec_map, "curves"),
@@ -1286,6 +1290,16 @@ mod tests {
         let parsed: Value = serde_json::from_str(inner).unwrap();
         assert_eq!(parsed["type"], "chart");
         assert_eq!(parsed["title"], "Latency");
+
+        let mut flow = json!({"kind": "flowchart", "spec": {
+            "nodes": [{"id":"a","label":"Start"},{"id":"b","label":"Finish"}],
+            "edges": [["a", "b"]]
+        }});
+        assert!(extract_present_markdown(&flow)
+            .unwrap()
+            .contains("flowchart"));
+        flow["spec"]["edges"] = json!([]);
+        assert!(extract_present_markdown(&flow).is_none());
 
         // Does not overwrite an existing non-empty spec.title
         let keeps_spec_title = json!({

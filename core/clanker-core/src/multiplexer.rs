@@ -960,13 +960,41 @@ impl<W: Write> Multiplexer<W> {
         }
 
         let status = match self.processes.take_active(chat_id) {
-            Some(mut child) => match child.wait() {
-                Ok(exit) => DriverFinish {
-                    exit_code: exit.code(),
-                    signal: exit_signal_string(&exit),
-                },
-                Err(_) => DriverFinish::default(),
-            },
+            Some(mut child) => {
+                // Bounded reap: both stdout & stderr hit EOF, so a well-behaved child exits
+                // within milliseconds. Never block the single multiplexer thread forever if a
+                // child closed stdio pipes while lingering alive.
+                let deadline = Instant::now() + Duration::from_millis(500);
+                let mut exit = None;
+                loop {
+                    match child.try_wait() {
+                        Ok(Some(st)) => {
+                            exit = Some(st);
+                            break;
+                        }
+                        Ok(None) => {
+                            if Instant::now() >= deadline {
+                                break;
+                            }
+                            thread::sleep(Duration::from_millis(15));
+                        }
+                        Err(_) => break,
+                    }
+                }
+                if exit.is_none() {
+                    child.kill_tree(Duration::from_millis(500));
+                    if let Ok(Some(st)) = child.try_wait() {
+                        exit = Some(st);
+                    }
+                }
+                match exit {
+                    Some(st) => DriverFinish {
+                        exit_code: st.code(),
+                        signal: exit_signal_string(&st),
+                    },
+                    None => DriverFinish::default(),
+                }
+            }
             None => DriverFinish::default(),
         };
 

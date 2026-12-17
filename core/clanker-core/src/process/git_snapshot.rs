@@ -5,13 +5,19 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use clanker_protocol::TurnBaseEntry;
 use clanker_stream::common::diff::{basename_any, cap_diff, diff_body, edit_diff_strings};
 
 use super::env::current_cli_env;
+
+const GIT_SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(5);
+const GIT_SNAPSHOT_MAX_BYTES: u64 = 1024 * 1024;
 
 fn run_git(args: &[&str], cwd: &Path) -> Option<String> {
     let env = current_cli_env(&BTreeMap::new(), None);
@@ -31,11 +37,44 @@ fn run_git(args: &[&str], cwd: &Path) -> Option<String> {
         cmd.creation_flags(CREATE_NO_WINDOW);
     }
 
-    let out = cmd.output().ok()?;
-    if !out.status.success() {
+    let mut child = cmd.spawn().ok()?;
+    let stdout_pipe = child.stdout.take();
+    let reader = stdout_pipe.map(|pipe| {
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = pipe.take(GIT_SNAPSHOT_MAX_BYTES).read_to_end(&mut buf);
+            buf
+        })
+    });
+
+    let deadline = Instant::now() + GIT_SNAPSHOT_TIMEOUT;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break Some(st),
+            Ok(None) => {
+                if Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break None;
+                }
+                thread::sleep(Duration::from_millis(15));
+            }
+            Err(_) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                break None;
+            }
+        }
+    };
+
+    let bytes = reader
+        .and_then(|handle| handle.join().ok())
+        .unwrap_or_default();
+    let status = status?;
+    if !status.success() {
         return None;
     }
-    Some(String::from_utf8_lossy(&out.stdout).into_owned())
+    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Resolves the canonical git top-level root containing `dir`, or `None` outside a git repo.

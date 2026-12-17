@@ -30,14 +30,20 @@ const SAMPLE_SKILLS = [
 
 test('exports expected constants and API surface from ui-intent and skill-matcher', () => {
   assert.equal(UI_SKILL_NAME, 'clanker-ui-blocks');
-  assert.deepEqual(UI_BLOCK_TYPES, ['chart', 'plot', 'calc', 'metric', 'compare', 'map']);
+  assert.deepEqual(UI_BLOCK_TYPES, ['chart', 'plot', 'calc', 'metric', 'compare', 'map', 'flowchart']);
   assert.equal(skillMatcher.UI_SKILL_NAME, 'clanker-ui-blocks');
   assert.equal(skillMatcher.detectUiIntent, detectUiIntent);
   assert.equal(skillMatcher.matchUiBlocksIntent, matchUiBlocksIntent);
 });
 
-test('detectUiIntent matches English and German positive cases for all 6 block types', () => {
+test('detectUiIntent matches English and German positive cases for all routed block types', () => {
   const cases = [
+    ['Draw a flowchart of the pull request workflow', 'flowchart'],
+    ['Show the workflow from idea to release', 'flowchart'],
+    ['What should the workflow look like?', 'flowchart'],
+    ['Zeichne ein Flussdiagramm für die Freigabe', 'flowchart'],
+    ['Is our current approach the best one, or would it be better to delegate through GitHub?', 'compare'],
+    ['Explain what these buttons do. Why do we have them at lower detail levels?', 'compare'],
     // plot (EN + DE)
     ['plot sin(x) from -pi to pi', 'plot'],
     ['graph y = x^2 - 4x + 3', 'plot'],
@@ -110,6 +116,12 @@ test('detectUiIntent enforces strict false-positive guardrails (0 false positive
     '',
     '   ',
     'fix the chart component CSS',
+    'fix the flowchart renderer',
+    'add flowcharts to the generative UI',
+    'What is a flowchart?',
+    'Draw the workflow as Mermaid',
+    'Show the pipeline in ASCII',
+    'update our CI workflow',
     'refactor map() in array',
     'git diff compare branches',
     'unit test for calc.js',
@@ -524,7 +536,7 @@ test('skill-matcher.matchSkillStandalone escalates borderline UI intents to rout
   assert.equal(hit?.source, 'local-decision');
 });
 
-test('formatUiBlockHint returns ultra-compact (~40-60 token) inline directives for all 6 block types', () => {
+test('formatUiBlockHint returns ultra-compact (~40-60 token) inline directives for all routed block types', () => {
   for (const type of UI_BLOCK_TYPES) {
     const hint = formatUiBlockHint(type);
     assert.ok(hint.includes(`type "${type}"`), `hint for ${type} should name the matched blockType`);

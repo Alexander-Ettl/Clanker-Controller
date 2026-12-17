@@ -30,11 +30,11 @@ test('reaction-mcp exports clanker_present constants, compact schema, and friend
 
   // Compact lazy schema lists the 10 allowed kinds and never 'secure'
   const kinds = reactionMcp.PRESENT_TOOL.inputSchema.properties.kind.enum;
-  assert.deepEqual(kinds, ['chart', 'plot', 'calc', 'metric', 'compare', 'map', 'timeline', 'diff', 'checklist', 'group']);
+  assert.deepEqual(kinds, ['chart', 'plot', 'calc', 'metric', 'compare', 'map', 'flowchart', 'timeline', 'diff', 'checklist', 'group']);
   assert.equal(kinds.includes('secure'), false);
 });
 
-test('clanker_present validates all 10 kinds and returns lazy 1-line schema hints on error', () => {
+test('clanker_present validates all kinds and returns lazy 1-line schema hints on error', () => {
   const validCases: Array<{ kind: string; title?: string; spec: Record<string, unknown> }> = [
     { kind: 'chart', title: 'Latency', spec: { variant: 'bar', data: [{ label: 'v1', value: 180 }, { label: 'v2', value: 42 }] } },
     { kind: 'chart', spec: { variant: 'line', labels: ['v1', 'v2'], series: [{ name: 'p95', values: [180, 42] }] } },
@@ -42,6 +42,7 @@ test('clanker_present validates all 10 kinds and returns lazy 1-line schema hint
     { kind: 'calc', spec: { inputs: [{ name: 'x', label: 'X', min: 1, max: 10, value: 5 }], outputs: [{ label: '2x', expr: '2*x' }] } },
     { kind: 'metric', spec: { items: [{ label: 'p95', value: '42 ms', delta: '-77%', trend: 'up' }] } },
     { kind: 'compare', spec: { columns: [{ label: 'Rust' }, { label: 'TS' }], rows: [{ feature: 'Zero copy', values: [true, false] }] } },
+    { kind: 'flowchart', spec: { nodes: [{ id: 'a', label: 'Start' }, { id: 'b', label: 'End' }], edges: [['a', 'b']] } },
     { kind: 'map', spec: { route: true, pins: [{ label: 'Marienplatz', lat: 48.1371, lng: 11.5754 }] } },
     { kind: 'timeline', spec: { events: [{ label: 'Kickoff', start: '2026-01-01' }] } },
     { kind: 'timeline', spec: { tracks: [{ label: 'Backend', items: [{ label: 'API', start: '2026-01-01' }] }] } },
@@ -68,6 +69,7 @@ test('clanker_present validates all 10 kinds and returns lazy 1-line schema hint
     { args: { kind: 'metric', spec: { items: [] } }, mustMention: 'items' },
     { args: { kind: 'plot', spec: {} }, mustMention: 'curves' },
     { args: { kind: 'calc', spec: { inputs: [{ name: 'x' }] } }, mustMention: 'outputs' },
+    { args: { kind: 'flowchart', spec: { nodes: [] } }, mustMention: 'edges' },
     { args: { kind: 'map', spec: {} }, mustMention: 'pins' },
     { args: { kind: 'timeline', spec: {} }, mustMention: 'tracks' },
     { args: { kind: 'diff', spec: { before: 'only before' } }, mustMention: 'hunks' },

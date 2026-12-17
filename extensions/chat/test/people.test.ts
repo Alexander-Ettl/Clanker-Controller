@@ -479,11 +479,14 @@ test('Send queue to Dot reserves mixed work and removes only confirmed prompts',
       return { tasks: [{ taskId: 'task-1', sourceQueueId: 'scheduled:s1' }] };
     },
   }));
-  const message = { type: 'dotsQueueDispatch', chatId: chat.id, contactId: ID, keys: ['turn:q1', 'scheduled:s1'], autoApply: true };
+  const contextCard = { goal: 'Keep examples clear', constraints: 'No breaking changes', decisions: 'Keep the API' };
+  const message = { type: 'dotsQueueDispatch', chatId: chat.id, contactId: ID, keys: ['turn:q1', 'scheduled:s1'], autoApply: true, contextCard };
   await host.handleMessage(message);
   assert.equal(replies.at(-1).error, undefined);
   assert.equal(sent[0].autoApply, true);
-  assert.equal(sent[0].context, 'user: background');
+  assert.equal(sent[0].context, undefined, 'chat is a reference, not a copied transcript');
+  assert.equal(sent[0].chatId, chat.id);
+  assert.deepEqual(sent[0].contextCard, contextCard);
   assert.deepEqual(sent[0].items.map(i => i.prompt), ['first', 'second']);
   assert.deepEqual(sent[0].items[1].attachmentPaths, [file]);
   assert.equal(tasks.length, 0);
@@ -570,7 +573,6 @@ test('attached project chats use shared Dot pairing for preview, dispatch and re
   await host.handleMessage({ type: 'dotsQueuePreview', ...request });
   assert.match(replies.at(-1).error, /not connected/i);
 });
-
 
 test('GitHub planning is explicit, does not send local context, and leaves the queue in place', async t => {
   const sessionDir = tmp();
@@ -723,4 +725,19 @@ test('GitHub task, fallback patch and CI snapshot fold into one card without inb
   assert.equal(state.items[0].githubPatch, true);
   assert.equal(state.items[0].taskStatus, 'done');
   assert.equal(state.unread, 0);
+});
+
+test('a summary-only terminal task replaces stale progress, with checks and blockers intact', () => {
+  const view = people.reduceThread([
+    { id: 'event-1', taskId: 'task-001', type: 'task', intent: 'review' },
+    { type: 'task-update', taskId: 'task-001', status: 'working', text: 'Old progress' },
+    { type: 'task-update', taskId: 'task-001', status: 'done',
+      result: { summary: 'Reviewed', tests: 'Static check', blockers: 'Runtime not checked' } },
+    { type: 'task-update', taskId: 'task-001', status: 'working', text: 'Late progress' },
+  ]).items[0];
+  assert.equal(view.taskStatus, 'done');
+  assert.equal(view.taskText, '');
+  assert.equal(view.taskResult.summary, 'Reviewed');
+  assert.equal(view.taskResult.tests, 'Static check');
+  assert.equal(view.taskResult.blockers, 'Runtime not checked');
 });

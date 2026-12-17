@@ -353,7 +353,7 @@
         <div class="pp-setup-sec"><h4>Connect your Dot</h4>
           ${bridge.available === false ? '<p class="pp-hint">Needs the Clanker background service (clankerd). Reload the window if it stays unavailable.</p>' : ''}
           ${c.agent?.events?.subscribed ? `<div class="pp-live-banner">${ICON.bolt}<span><strong>Instant wake active</strong> — subscribed to <code>clanker.inbox</code>; new messages wake ${esc(c.name)} within seconds.</span></div>` : ''}
-          ${c.agent?.needsRefresh ? `<div class="pp-refresh-banner"><strong>Refresh plugin in ChatGPT</strong> — ${esc(c.name)} is checking messages without acknowledging them. Refresh the Clanker connector in ChatGPT (or click Pair again below) to unlock all 12 tools and instant wake.</div>` : ''}
+          ${c.agent?.needsRefresh ? `<div class="pp-refresh-banner"><strong>Refresh plugin in ChatGPT</strong> — ${esc(c.name)} is checking messages without acknowledging them. Refresh the Clanker connector in ChatGPT (or click Pair again below) to use the latest tools and instant wake.</div>` : ''}
           ${issue ? `<div class="pp-issue" role="alert"><p>${esc(issue.message)}</p>${issue.actionUrl ? `<button type="button" class="cs-btn" data-url="${esc(issue.actionUrl)}">${issue.step === 'install' ? 'Get Tailscale' : issue.step === 'login' ? 'Sign in to Tailscale' : 'Open Tailscale settings'}</button>` : ''}</div>` : ''}
           ${pair ? `<ol class="pp-steps">
             <li><span>In ChatGPT, open Plugins → <strong>+</strong> → Add custom MCP server and paste this URL. Authentication: <strong>OAuth</strong>.</span>${copyRow(pair.url, 'connector URL')}
@@ -494,8 +494,21 @@
           failed: 'Failed',
           cancelled: 'Cancelled',
         };
+        const result = item.taskResult || {};
+        const finished = ['done', 'failed', 'cancelled', 'blocked'].includes(item.taskStatus);
+        const seenText = new Set<string>();
+        const row = (value: unknown, label = '') => {
+          const valueText = typeof value === 'string' ? value.trim() : '';
+          if (!valueText || seenText.has(valueText)) return '';
+          seenText.add(valueText);
+          return `<div class="pp-job-prompt">${esc(label + valueText)}</div>`;
+        };
+        const outcome = finished ? row(result.summary) + row(item.taskText) : row(item.taskText) + row(result.summary);
+        const checks = row(result.tests, 'Checks: ');
+        const blockers = row(result.blockers, 'Blockers: ');
         const shortId = String(item.taskId || item.id).slice(0, 8);
         const chips: string[] = [];
+        if (item.intent === 'review') chips.push('Text-only review');
         const syncMode = item.repo?.syncMode;
         const gh = item.github;
         const snapshot = item.githubStatus || {};
@@ -542,8 +555,7 @@
             <div class="pp-job-title">${esc(item.title || 'Task for Dot')}</div>
             <div class="pp-job-prompt">${esc(ghUrl ? gh.summary : item.prompt || '')}</div>
             ${chips.length ? `<div class="pp-job-chips">${chips.map((ch) => `<span>${esc(ch)}</span>`).join('')}</div>` : ''}
-            ${item.taskText || item.taskResult?.summary ? `<div class="pp-job-prompt">${esc(item.taskText || item.taskResult.summary)}</div>` : ''}
-            ${item.taskResult?.tests ? `<div class="pp-job-prompt">${esc(item.taskResult.tests)}</div>` : ''}
+            ${outcome}${checks}${blockers}
             ${ghActions}${attChips}${overlapHtml}${errHtml}
           </div>
           ${wtBtns}${reactions}${picker}

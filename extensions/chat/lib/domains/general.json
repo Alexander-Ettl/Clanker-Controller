@@ -4,6 +4,7 @@
   "benchmarkFocus": "general",
   "defaultVisuals": [
     "compare",
+    "flowchart",
     "metric",
     "chart"
   ],
@@ -14,5 +15,5 @@
     "anti-ai-slop-writing"
   ],
   "maxSkills": 2,
-  "lensNote": "General workspace: keep replies concise and direct; use visual clanker-ui blocks only when numbers, trade-offs, or formulas read better visually."
+  "lensNote": "General workspace: keep replies concise and direct; use visual clanker-ui blocks only when workflows, numbers, trade-offs, or formulas read better visually."
 }

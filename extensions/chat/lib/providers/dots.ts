@@ -122,7 +122,8 @@ function createDotsProvider({ sessionDir, binary }: { sessionDir: string | null;
     commandFor({ command, fullPrompt, model, resume, cwd, attachments = [], permissionMode, choice }: { command: string; attachments?: string[]; permissionMode?: string; choice?: { planMode?: boolean }; fullPrompt: string; model?: string | null; resume?: string | null; cwd?: string }) {
       const contact = ID_RE.test(String(model || '')) ? String(model) : connectedAgents(sessionDir)[0]?.contactId || '';
       const args = ['dots', 'run', '--session-dir', String(sessionDir || ''), '--contact', contact, '--name', names().get(contact) || 'Dot'];
-      if (permissionMode === 'fullAccess' && !choice?.planMode) args.push('--auto-apply');
+      if (choice?.planMode) args.push('--intent', 'review');
+      else if (permissionMode === 'fullAccess') args.push('--auto-apply');
       for (const file of attachments) args.push('--attachment', file);
       if (resume && ID_RE.test(resume)) args.push('--task', resume);
       if (cwd) args.push('--cwd', cwd);
@@ -140,6 +141,7 @@ function queueItem(sourceQueueId: string, item: Record<string, any>, workspace: 
     sourceQueueId,
     title: String(item.promptTitle || item.label || prompt).slice(0, 80),
     prompt,
+    ...(item.planMode ? { intent: 'review' } : {}),
     attachmentPaths: (item.attachments || []).map((a: any) => {
       const file = typeof a === 'string' ? a : a?.absolutePath || a?.relativePath;
       if (!file) throw Error('A queued attachment is missing.');

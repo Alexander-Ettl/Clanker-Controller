@@ -21,6 +21,7 @@
     'calc',
     'metric',
     'compare',
+    'flowchart',
     'map',
     'timeline',
     'diff',
@@ -1224,6 +1225,34 @@
           : rawRecipient;
       const note = typeof spec.note === 'string' ? spec.note.trim().slice(0, 240) : '';
       return { ok: true, skipped, warnings, normalized: { ...spec, type, title: String(spec.title || 'Secure Text Transfer').slice(0, 60), recipient, note, actions: [] } };
+    }
+
+    if (type === 'flowchart') {
+      if (!Array.isArray(spec.nodes) || spec.nodes.length < 2 || spec.nodes.length > 32 ||
+          !Array.isArray(spec.edges) || !spec.edges.length || spec.edges.length > 64 || containsForbiddenProtoKey(spec)) {
+        return { ok: false, error: 'Flowchart requires 2–32 nodes and 1–64 edges.' };
+      }
+      const ids = new Set<string>();
+      const nodes = [];
+      const edges = [];
+      for (const n of spec.nodes) {
+        if (typeof n?.id !== 'string' || !n.id.trim() || n.id.length > 64 || ids.has(n.id) ||
+            typeof n.label !== 'string' || !n.label.trim() || n.label.length > 100 ||
+            (n.detail != null && (typeof n.detail !== 'string' || n.detail.length > 200))) {
+          return { ok: false, error: 'Each flowchart step needs a unique id and a short label.' };
+        }
+        ids.add(n.id);
+        nodes.push({ id: n.id, label: n.label.trim(), detail: n.detail?.trim() || '', decision: n.kind === 'decision' });
+      }
+      for (const e of spec.edges) {
+        const [from, to, label = ''] = Array.isArray(e) ? e : [e?.from, e?.to, e?.label];
+        if ((Array.isArray(e) && e.length > 3) || !ids.has(from) || !ids.has(to) || from === to || typeof label !== 'string' || label.length > 40 ||
+            edges.some(edge => edge.from === from && edge.to === to)) {
+          return { ok: false, error: 'Flowchart edges must connect distinct known steps once.' };
+        }
+        edges.push({ from, to, label: label.trim() });
+      }
+      return { ok: true, skipped, warnings, normalized: { ...spec, type, nodes, edges, actions } };
     }
 
     if (type === 'compare') {
@@ -2739,6 +2768,167 @@
     return a.str.localeCompare(b.str, undefined, { numeric: true, sensitivity: 'base' });
   }
 
+  function renderFlowchart(spec, { streaming = false } = {}) {
+    const wrap = el('div', 'cui-flow');
+    const board = el('div', 'cui-flow-board');
+    wrap.append(board);
+    board.setAttribute('role', 'group');
+    board.setAttribute('aria-label', spec.title || 'Flowchart');
+    const nodes = spec.nodes.map(n => ({ ...n, rank: 0, visiting: false, visited: false }));
+    const byId = new Map<string, any>(nodes.map(n => [n.id, n]));
+    const edges = spec.edges.map(e => ({ ...e, source: byId.get(e.from), target: byId.get(e.to), points: [] }));
+
+    // Rank the acyclic part in topological order. Return arrows get their own outside track.
+    const order = [];
+    function visit(n) {
+      if (n.visited) return;
+      n.visiting = true;
+      for (const e of edges) {
+        if (e.source !== n) continue;
+        if (e.target.visiting) e.back = true;
+        else visit(e.target);
+      }
+      n.visiting = false;
+      n.visited = true;
+      order.push(n);
+    }
+    nodes.filter(n => !edges.some(e => e.target === n)).forEach(visit);
+    nodes.forEach(visit);
+    for (const n of order.reverse()) {
+      for (const e of edges) {
+        if (e.source === n && !e.back) e.target.rank = Math.max(e.target.rank, n.rank + 1);
+      }
+    }
+    const returns = edges.filter(e => e.back);
+    const gutter = returns.length ? 18 + returns.length * 18 : 0;
+    if (returns.length) board.style.paddingBlock = '18px';
+    board.style.paddingRight = gutter + 'px';
+    const svg = svgEl('svg', { class: 'cui-flow-links', 'aria-hidden': 'true' });
+    board.append(svg);
+    const rows = Array.from({ length: Math.max(...nodes.map(n => n.rank)) + 1 }, (_, i) =>
+      nodes.filter(n => n.rank === i));
+    // Reserve a slot through each intermediate rank so long arrows never run through a node.
+    for (const edge of edges) {
+      let prev = edge.source;
+      for (let r = prev.rank + 1; r < edge.target.rank; r++) {
+        const slot = { element: el('span', 'cui-flow-slot') };
+        rows[r].splice(rows[r - 1].indexOf(prev), 0, slot);
+        edge.points.push(slot);
+        prev = slot;
+      }
+    }
+    const columns = Math.max(...rows.map(row => row.length));
+    board.style.minWidth = (columns * 110 + gutter + 8) + 'px';
+    let selected = null;
+    function select(node) {
+      selected = selected === node ? null : node;
+      const active = new Set([selected]);
+      for (const [from, to] of [['source', 'target'], ['target', 'source']]) {
+        const seen = new Set([selected]);
+        for (const step of seen) {
+          for (const edge of edges) {
+            if (edge[from] === step) {
+              active.add(edge);
+              active.add(edge[to]);
+              if (!edge.back) seen.add(edge[to]);
+            }
+          }
+        }
+      }
+      for (const item of [...nodes, ...edges]) {
+        item.element.classList.toggle('is-muted', !!selected && !active.has(item));
+        item.element.classList.toggle('is-traced', !!selected && active.has(item));
+      }
+      for (const n of nodes) n.element.setAttribute('aria-pressed', String(n === selected));
+    }
+    board.addEventListener('keydown', event => { if (event.key === 'Escape') select(null); });
+    for (const [i, row] of rows.entries()) {
+      const line = el('div', 'cui-flow-row');
+      if (i && edges.some(e => e.target.rank === i && e.label && !e.back)) line.classList.add('has-label');
+      board.append(line);
+      for (const [j, n] of row.entries()) {
+        if (n.element) { line.append(n.element); continue; }
+        const incoming = edges.filter(e => e.target === n && !e.back);
+        const outgoing = edges.filter(e => e.source === n);
+        const end = !outgoing.length;
+        const btn = el('button', 'cui-flow-node');
+        btn.type = 'button';
+        btn.disabled = streaming;
+        btn.style.setProperty('--flow-tone', end ? 'var(--cui-sage-pos)' : n.decision ? 'var(--cui-amber)' : PALETTE[row.length === 1 ? 0 : [4, 1, 2, 5][j % 4]]);
+        const title = el('span', 'cui-flow-title', n.label);
+        const icon = n.decision ? 'M8 1.5 14.5 8 8 14.5 1.5 8Z' : end ? 'M3 8l3.5 3.5L13 5' :
+          !incoming.length ? 'M5 2.5 13 8 5 13.5Z' : incoming.length > 1 ? 'M3 2v3l5 4 5-4V2M8 9v5' :
+          'M3 8h10m-4-4 4 4-4 4';
+        title.prepend(svgIcon([icon]));
+        btn.append(title);
+        if (n.detail) btn.append(el('span', 'cui-flow-detail', n.detail));
+        btn.setAttribute('aria-pressed', 'false');
+        const next = outgoing.map(e => [e.label, e.target.label].filter(Boolean).join(' → '));
+        btn.setAttribute('aria-label', [n.label, n.detail, next.length && 'Next: ' + next.join(', ')].filter(Boolean).join('. '));
+        btn.title = 'Highlight path through ' + n.label;
+        btn.addEventListener('click', () => select(n));
+        n.element = btn;
+        line.append(btn);
+      }
+    }
+    for (const e of edges) {
+      e.element = svgEl('g');
+      e.path = svgEl('path', { fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5 });
+      e.tip = svgEl('path', { fill: 'currentColor', d: 'M-4 -6L0 0L4 -6Z' });
+      e.element.append(e.path, e.tip);
+      if (e.label) {
+        e.text = svgEl('text', { 'text-anchor': 'middle', 'dominant-baseline': 'central' });
+        e.text.textContent = e.label;
+        e.element.append(e.text);
+      }
+      svg.append(e.element);
+    }
+    // Measure real wrapped text in CSS pixels, including after a sidebar resize or a hidden tab opens.
+    function draw() {
+      if (!board.offsetWidth) return;
+      const center = n => n.element.offsetLeft + n.element.offsetWidth / 2;
+      const top = n => n.element.offsetTop;
+      const bottom = n => top(n) + n.element.offsetHeight;
+      for (const e of edges) {
+        let x = center(e.source), y = bottom(e.source);
+        let d = 'M' + x + ' ' + y;
+        let tx, ty;
+        if (e.back) {
+          const right = board.clientWidth - 12 - returns.indexOf(e) * 18;
+          x = center(e.target);
+          const endY = top(e.target) - 12;
+          d += ' v12 H' + right + ' V' + endY + ' H' + x;
+          tx = right;
+          ty = (y + endY) / 2;
+          e.text?.setAttribute('transform', 'rotate(-90 ' + tx + ' ' + ty + ')');
+        } else {
+          for (const step of [...e.points, e.target]) {
+            const dx = center(step) - x;
+            const mid = Math.round((top(step) + y) / 2);
+            const bend = Math.sign(dx) * Math.min(7, Math.abs(dx) / 2);
+            if (dx) d += ' V' + (mid - 7) + ' q0 7 ' + bend + ' 7 h' + (dx - 2 * bend) + ' q' + bend + ' 0 ' + bend + ' 7';
+            tx = (x + center(step)) / 2;
+            ty = mid;
+            x = center(step);
+            y = bottom(step);
+            if (step !== e.target) d += ' V' + y;
+          }
+        }
+        const tipY = top(e.target) - 2;
+        e.path.setAttribute('d', d + ' V' + (tipY - 4));
+        e.tip.setAttribute('transform', 'translate(' + x + ' ' + tipY + ')');
+        if (e.text) {
+          e.text.setAttribute('x', tx);
+          e.text.setAttribute('y', ty);
+        }
+      }
+    }
+    const observer = new ResizeObserver(draw);
+    observer.observe(board);
+    nodes.forEach(n => observer.observe(n.element));
+    return wrap;
+  }
+
   function renderCompare(spec, { streaming = false } = {}) {
     const { cols, rows, sortable } = spec;
 
@@ -4030,6 +4220,7 @@
     if (spec.type === 'calc') return renderCalc(spec, { streaming, store, emitState });
     if (spec.type === 'metric') return renderMetric(spec, { store });
     if (spec.type === 'compare') return renderCompare(spec, { streaming });
+    if (spec.type === 'flowchart') return renderFlowchart(spec, { streaming });
     if (spec.type === 'map') return renderMap(spec, { openExternal, fetchMapTile, streaming });
     if (spec.type === 'timeline') return renderTimeline(spec, { streaming, emitState });
     if (spec.type === 'diff') return renderDiff(spec, { streaming, emitState });

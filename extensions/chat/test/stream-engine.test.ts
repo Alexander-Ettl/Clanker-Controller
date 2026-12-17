@@ -216,6 +216,8 @@ test('composer model picker: each catalog entry reaches its CLI as model + effor
   const e = new StreamEngine({ interactive: true });
   const claude = e.commandFor('claude', 'hi', [], modelOption('claude-opus-5-5-medium')).args;
   assert.deepEqual(claude.slice(claude.indexOf('--model')), ['--model', 'claude-opus-5-5', '--effort', 'medium']);
+  assert.equal(e.agyEffortFlag('gemini-4-neon-high', 'low'), null, 'baked effort model slug must never emit conflicting --effort');
+  assert.equal(e.agyEffortFlag('gemini-4-neon', 'low'), 'low');
   const codex = e.commandFor('codex', 'hi', [], modelOption('gpt-6.1-sol-high')).args;
   assert.deepEqual(codex.slice(-5), ['-m', 'gpt-6.1-sol', '-c', 'model_reasoning_effort="high"', '-']);
   const gemini = e.commandFor('gemini', 'hi', [], modelOption('gemini-3.8-flash-high')).args;

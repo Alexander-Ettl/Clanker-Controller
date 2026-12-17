@@ -47,7 +47,7 @@ const MAX_REPLY_CHARS = 16000;
 const MAX_POSTPASS_BLOCKS = 4;
 
 /** Allowed visual block types for post-pass (`secure` is explicitly forbidden). */
-const ALLOWED_POSTPASS_TYPES = Object.freeze(['chart', 'plot', 'calc', 'metric', 'compare', 'map', 'group']);
+const ALLOWED_POSTPASS_TYPES = Object.freeze(['chart', 'plot', 'calc', 'metric', 'compare', 'map', 'flowchart', 'group']);
 const ALLOWED_POSTPASS_TYPE_SET = new Set<string>(ALLOWED_POSTPASS_TYPES);
 
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -87,6 +87,7 @@ const POSTPASS_SYSTEM_PROMPT = [
   'calc: {"type":"calc","title":"...","inputs":[{"name":"x","label":"...","min":0,"max":100,"step":1,"value":10}],"outputs":[{"label":"...","expr":"x*12","highlight":true}]}',
   'metric: {"type":"metric","title":"...","items":[{"label":"...","value":"...","delta":"+5%","trend":"up|down|flat","sparkline":[1,2]}]}',
   'compare: {"type":"compare","title":"...","columns":[{"label":"A","highlight":true},{"label":"B"}],"rows":[{"feature":"...","values":[true,"..."]}]}',
+  'flowchart: {"type":"flowchart","nodes":[{"id":"a","label":"Start"},{"id":"b","label":"Review"}],"edges":[["a","b"]]} Preserve every branch and its direction.',
   'map: {"type":"map","title":"...","route":true,"pins":[{"label":"...","lat":48.137,"lng":11.575}]}',
   'group: {"type":"group","layout":"stack|grid|tabs","title":"...","items":[<1-6 non-group/non-secure blocks>]}',
   'Never invent numbers or coordinates not present in the reply.',
@@ -174,6 +175,7 @@ function shouldRunVisualPostPass(
 
   const promptText = typeof prompt === 'string' ? prompt : '';
   const uiIntent = promptText.trim() ? detectUiIntent(promptText) : { matched: false, ambiguous: false, blockType: null, reason: 'empty' };
+  if (uiIntent.reason === 'requested_format') return { run: false, reason: uiIntent.reason, suggestedType: null };
   if (CODE_GUARDRAIL_REASONS.has(uiIntent.reason) && code.hasCodeFence) {
     return { run: false, reason: 'code_task', suggestedType: null };
   }
@@ -960,6 +962,8 @@ function extractMarkdownTableCandidate(
     }
 
     const cleanHeaders = header.map(stripInlineMd);
+    // A blank corner above row names is common in comparison matrices. Keep option headers mandatory.
+    if (header.length >= 3 && !header[0]) cleanHeaders[0] = 'Criteria';
     if (cleanHeaders.some((h) => !h || hasUnsafeCellContent(h))) {
       i = endLine;
       continue;
@@ -1034,6 +1038,7 @@ function extractMarkdownTableCandidate(
       spec: {
         type: 'compare',
         title,
+        featureLabel: cleanHeaders[0],
         columns,
         rows,
       },
@@ -1224,6 +1229,7 @@ function liftDeterministicVisual(
   const uiIntent = promptText.trim()
     ? detectUiIntent(promptText)
     : { matched: false, ambiguous: false, blockType: null, reason: 'empty' };
+  if (uiIntent.reason === 'requested_format') return done(false, originalReply, uiIntent.reason);
   if (CODE_GUARDRAIL_REASONS.has(uiIntent.reason) && code.hasCodeFence) {
     return done(false, originalReply, 'code_task');
   }

@@ -418,6 +418,8 @@ interface RestartDaemonResult {
   activeSessions: number;
   /** For `drained`: the old daemon acknowledged clankerd/drain. */
   drainConfirmed?: boolean;
+  /** True when draining daemons were left untouched (`scope: 'primary'`). */
+  preservedDraining?: boolean;
   previousPid: number | null;
   handle: LocalDaemonHandle | null;
 }
@@ -2471,6 +2473,40 @@ function removeStateFileIfMatching(statePath: string, expectedEndpoint: string):
   }
 }
 
+async function forceKillPid(pid: number | null | undefined, timeoutMs = 800): Promise<boolean> {
+  if (!pid || !Number.isInteger(pid) || pid <= 1 || pid === process.pid) return true;
+  if (!isPidAlive(pid)) return true;
+  if (process.platform === 'win32') {
+    try {
+      execFileSync('taskkill', ['/PID', String(pid), '/T', '/F'], {
+        stdio: 'ignore',
+        timeout: 2000,
+        windowsHide: true,
+      });
+    } catch { /* ignore */ }
+    return !isPidAlive(pid);
+  }
+  try {
+    process.kill(pid, 'SIGTERM');
+  } catch {
+    return !isPidAlive(pid);
+  }
+  const termDeadline = Date.now() + Math.max(100, Math.min(timeoutMs, 500));
+  while (Date.now() < termDeadline) {
+    if (!isPidAlive(pid)) return true;
+    await sleepMs(30);
+  }
+  try {
+    process.kill(pid, 'SIGKILL');
+  } catch { /* ignore */ }
+  const killDeadline = Date.now() + 300;
+  while (Date.now() < killDeadline) {
+    if (!isPidAlive(pid)) return true;
+    await sleepMs(30);
+  }
+  return !isPidAlive(pid);
+}
+
 async function sendShutdownToEndpoint(
   endpoint: string,
   token: string,
@@ -2478,10 +2514,12 @@ async function sendShutdownToEndpoint(
     pid = null,
     reason = 'restart',
     timeoutMs = 2000,
+    hardKill = false,
   }: {
     pid?: number | null;
     reason?: string;
     timeoutMs?: number;
+    hardKill?: boolean;
   } = {},
 ): Promise<void> {
   const client = new ClankerdClient({
@@ -2491,14 +2529,22 @@ async function sendShutdownToEndpoint(
     authTimeoutMs: Math.min(timeoutMs, 1500),
     ownsDaemon: false,
   });
+  let targetPid: number | null = pid;
+  let exited = false;
   try {
     await client.connect();
-    const targetPid = client.pid ?? pid;
+    targetPid = client.pid ?? pid;
     client.sendCommand(null, null, { type: 'shutdown', reason }, { expectReply: false });
     client.shutdownGraceful({ shutdownDaemon: false });
-    await waitForDaemonExit({ pid: targetPid, client, timeoutMs });
+    exited = await waitForDaemonExit({ pid: targetPid, client, timeoutMs });
   } catch {
     client.shutdownNow({ shutdownDaemon: false });
+  }
+  if (hardKill && (!exited || (targetPid && isPidAlive(targetPid)))) {
+    await forceKillPid(targetPid);
+    if (process.platform !== 'win32' && endpoint.startsWith('/') && (!targetPid || !isPidAlive(targetPid))) {
+      try { fs.unlinkSync(endpoint); } catch { /* ignore */ }
+    }
   }
 }
 
@@ -3066,10 +3112,11 @@ async function stopLocalDaemon(): Promise<void> {
  * and spawns a fresh shared `clankerd` instance.
  */
 async function restartLocalDaemon(
-  options: SpawnLocalDaemonOptions & { force?: boolean } = {},
+  options: SpawnLocalDaemonOptions & { force?: boolean; scope?: 'primary' | 'all' } = {},
 ): Promise<RestartDaemonResult> {
   const {
     force = false,
+    scope = 'all',
     platform = process.platform,
     env = process.env,
     statePath: explicitStatePath = null,
@@ -3091,6 +3138,7 @@ async function restartLocalDaemon(
 
   let activeSessions = 0;
   let drainConfirmed = false;
+  let preservedDraining = false;
   let previousPid: number | null = current?.pid ?? null;
   let mode: RestartDaemonResult['mode'] = 'restarted';
 
@@ -3099,14 +3147,28 @@ async function restartLocalDaemon(
   if (force) {
     mode = 'forced';
     if (current) {
-      await sendShutdownToEndpoint(current.endpoint, current.token, { pid: current.pid, reason: 'force_restart', timeoutMs: 2000 });
+      await sendShutdownToEndpoint(current.endpoint, current.token, {
+        pid: current.pid,
+        reason: scope === 'primary' ? 'kill_stuck_daemon' : 'force_restart',
+        timeoutMs: scope === 'primary' ? 1200 : 2000,
+        hardKill: true,
+      });
       removeStateFileIfMatching(statePath, current.endpoint);
     }
-    const draining = readDrainingDaemons(drainingPath);
-    await Promise.all(draining.map((entry) =>
-      sendShutdownToEndpoint(entry.endpoint, entry.token, { pid: entry.pid, reason: 'force_restart', timeoutMs: 1500 }),
-    ));
-    writeDrainingDaemons([], drainingPath);
+    if (scope !== 'primary') {
+      const draining = readDrainingDaemons(drainingPath);
+      await Promise.all(draining.map((entry) =>
+        sendShutdownToEndpoint(entry.endpoint, entry.token, {
+          pid: entry.pid,
+          reason: 'force_restart',
+          timeoutMs: 1500,
+          hardKill: true,
+        }),
+      ));
+      writeDrainingDaemons([], drainingPath);
+    } else {
+      preservedDraining = readDrainingDaemons(drainingPath).length > 0;
+    }
   } else if (current) {
     const probe = new ClankerdClient({
       endpoint: current.endpoint,
@@ -3151,9 +3213,9 @@ async function restartLocalDaemon(
   hostDaemonHandle = null;
   const handle = await ensureLocalDaemon({ ...options, shared: true, statePath, drainingPath });
   if (!handle) {
-    return { mode: 'unavailable', activeSessions, drainConfirmed, previousPid, handle: null };
+    return { mode: 'unavailable', activeSessions, drainConfirmed, preservedDraining, previousPid, handle: null };
   }
-  return { mode, activeSessions, drainConfirmed, previousPid, handle };
+  return { mode, activeSessions, drainConfirmed, preservedDraining, previousPid, handle };
 }
 
 /**
