@@ -785,6 +785,7 @@ impl Hub {
 
     /// Sends an outbound `Envelope::Req` (e.g. `clanker/ctl.forward`) to an attached
     /// UI client and blocks up to `timeout` for its matching `Envelope::Res`.
+    /// If 0 clients are currently attached, parks the request and delivers it immediately
     /// when a UI client connects within `timeout`.
     pub fn request_host_client(
         &self,
@@ -831,6 +832,7 @@ impl Hub {
         }
     }
 
+    /// Records the start of a daemon-initiated routine lane turn so session metadata
     /// (`cwd`, `workspace_roots`, `active`) is available to native ACP host capabilities.
     pub fn note_daemon_turn_start(
         &self,
@@ -872,6 +874,7 @@ impl Hub {
 
     /// Records the start of a new turn on `chat_id`, resets the per-turn replay
     /// buffer and pending approvals, and subscribes `client_id` while keeping any
+    /// already-attached clients subscribed.
     pub fn note_start_turn(
         &self,
         client_id: u64,
@@ -896,6 +899,7 @@ impl Hub {
 
     /// Records the start of a new turn directly from a [`StartTurnCommand`],
     /// preserving `cwd`, `workspace_roots`, and `resume` for native ACP host
+    /// capabilities and detached queue session inheritance.
     pub fn note_start_turn_cmd(
         &self,
         client_id: u64,
@@ -1113,9 +1117,11 @@ impl Hub {
     /// Tracks an inbound `respond_approval` from any attached client:
     /// - If `action_id` is pending: clears it from `pending_approvals`, marks it
     ///   settled, records and broadcasts an `approval_cancelled` settlement event
+    ///   to all subscribers of that chat so no second client double-answers, and
     ///   returns [`ApprovalDisposition::Forward`].
     /// - If `action_id` was already settled by another client: returns
     ///   [`ApprovalDisposition::AlreadySettled`] so the multiplexer is not
+    ///   answered twice.
     pub fn note_approval_response(
         &self,
         client_id: u64,
@@ -1195,7 +1201,10 @@ impl Hub {
     /// Atomically subscribes `client_id` to `chat_id`, captures the replay buffer
     /// and pending approvals, and queues the `clankerd/attach_session` response
     /// frame directly to `client_id` while holding the hub lock so no live
+    /// broadcast can be missed or duplicated across the replay boundary.
+    ///
     /// Returns `false` if `client_id`'s outbound queue failed and the connection
+    /// should close.
     pub fn attach_session_and_reply(
         &self,
         client_id: u64,
@@ -1283,6 +1292,7 @@ impl Hub {
 
     /// Rewrites a client `cmd` line so its `id` is namespaced by `client`
     /// (`clankerd-c<client>:<id>`); the matching `res` is routed back to that
+    /// client only, with the original id restored. Lines without an id pass through.
     pub fn tag_command(client: u64, line: String) -> Vec<u8> {
         if !line.contains("\"id\"") {
             let mut bytes = line.into_bytes();
@@ -1318,7 +1328,10 @@ impl Hub {
         bytes
     }
 
+    /// Routes one line written by the multiplexer: probe answers are consumed,
     /// tagged `res` frames go back to their client, `event` frames update
+    /// per-chat session state and fan out to subscribers, and other frames
+    /// broadcast to connected clients.
     pub fn route_outbound(&self, line: String) {
         if let Ok(env) = serde_json::from_str::<Envelope>(&line) {
             match env {
@@ -1739,6 +1752,7 @@ impl Hub {
     }
 
     /// Advances the drain-and-recycle state machine once `clankerd/drain` has
+    /// been called: exits immediately once zero sessions are active AND a fresh
     /// `active_pids` probe reports `0`, without waiting for the idle timeout.
     pub fn drain_poll(&self, now: Instant, drain_started_at: Instant) -> DrainPoll {
         let active_routines = self.has_active_routines();
@@ -1798,6 +1812,7 @@ impl Hub {
         }
     }
 
+    /// Advances the idle state machine. Idle means: no authenticated client and
     /// a fresh `active_pids` answer reporting no children, continuously for `timeout`.
     pub fn idle_poll(&self, now: Instant, timeout: Duration) -> IdlePoll {
         let active_routines = self.has_active_routines();
@@ -1911,6 +1926,7 @@ fn normalize_workspace_roots(roots: Option<&[String]>, cwd: Option<&str>) -> Vec
 /// Selects the next runnable queued turn index using `clanker_core::chat_run` ordering
 /// rules: priority turns first (bypassing `paused`), else lowest rank in `order` matching
 /// `turn:<id>` (with FIFO tie-breaker). Returns `None` if paused (without priority), empty,
+/// or if the head turn is currently being edited or empty.
 fn select_next_queue_head(queue: &DaemonChatQueue) -> Option<usize> {
     if queue.turns.is_empty() {
         return None;

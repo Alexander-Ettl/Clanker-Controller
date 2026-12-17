@@ -165,7 +165,9 @@ impl ConnCtx {
     }
 }
 
+/// Runs the daemon until a shutdown reason fires. Writes one JSON "ready" line to
 /// `ready` once the endpoint accepts connections. All child CLIs are reaped
+/// before this returns.
 pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, DaemonError> {
     signals::install();
 
@@ -385,6 +387,8 @@ fn teardown(
 
     hub.shutdown_acp_host();
 
+    // Ensure any queued detached turn write-throughs (e.g. final TurnComplete)
+    // land on disk before the daemon exits.
     hub.flush_journal();
 
     hub.close_all();
@@ -762,6 +766,8 @@ fn handle_daemon_rpc(
                 }),
             ));
             let sent = out.try_send(frame).is_ok();
+            // Queue the RPC response before arming the drain exit check:
+            // teardown can close the connection once the check is armed.
             let mut started = lock(&ctx.drain_started_at);
             if started.is_none() {
                 *started = Some(Instant::now());

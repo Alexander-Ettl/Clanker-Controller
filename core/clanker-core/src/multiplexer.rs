@@ -804,6 +804,8 @@ impl<W: Write> Multiplexer<W> {
 
     fn drain_paused_stdout(&mut self, chat_id: &str) {
         loop {
+            // First flush any same-batch actions deferred behind completed capability requests
+            // (so e.g. thoughts/usage always land before the step's first delta or tool_start).
             let deferred_actions = {
                 let Some(session) = self.sessions.get_mut(chat_id) else {
                     return;
@@ -1498,7 +1500,8 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    /// and verify every ACP session/update and prompt stopReason deserializes into a frozen `StreamEvent`.
+    /// Replays the synthetic ACP v1 fixture to verify session updates and prompt stop reasons
+    /// against the frozen `StreamEvent` protocol.
     #[test]
     fn acp_v1_fixture_replays_into_frozen_stream_events() {
         let fixture_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))

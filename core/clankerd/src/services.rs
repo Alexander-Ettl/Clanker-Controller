@@ -121,6 +121,7 @@ impl ServicePool {
         }
     }
 
+    /// Enqueues a service RPC onto the worker pool without blocking the connection reader thread.
     /// Returns `false` only if the client's outbound queue is already closed/full on an immediate rejection.
     pub fn submit(
         &self,

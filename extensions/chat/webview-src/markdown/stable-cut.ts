@@ -1,3 +1,5 @@
+// Freeze completed DOM blocks during streaming: it avoids quadratic reparsing
+// and preserves text selection while the unfinished suffix changes.
 
 export const FENCE_OPEN_LINE = /^[ \t]{0,3}(`{3,})([^`]*)$/;
 export const NO_INCREMENTAL = /\[\^|<details/i;

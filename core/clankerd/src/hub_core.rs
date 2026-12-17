@@ -180,6 +180,7 @@ impl HubCore {
         self.idle_timeout_elapsed = false;
     }
 
+    /// Marks the completion of an active child run, clears stale pending approvals,
     /// and emits a sequenced `TurnComplete` event to attached subscribers.
     pub fn finish_run(&mut self) -> Option<SequencedEvent> {
         if !self.run_active {
@@ -192,6 +193,7 @@ impl HubCore {
 
     /// Atomically attaches `client_id` and replays buffered events strictly after
     /// `last_seen_seq` (clamped to the client's already-delivered cursor if it is
+    /// re-attaching while still subscribed, preventing duplicate delivery).
     pub fn attach(&mut self, client_id: ClientId, last_seen_seq: Seq) -> AttachOutcome {
         self.idle_timeout_elapsed = false;
         self.probe_idle_confirmed = false;
@@ -250,10 +252,12 @@ impl HubCore {
     }
 
     /// Emits a live `Delta` event into the session log and broadcasts to all
+    /// currently attached clients.
     pub fn emit_delta(&mut self) -> SequencedEvent {
         self.record_and_broadcast(HubEventKind::Delta)
     }
 
+    /// Records a new pending approval request and broadcasts it to attached clients.
     /// Returns `None` if `approval_id` is already pending or already settled.
     pub fn emit_approval_required(&mut self, approval_id: ApprovalId) -> Option<SequencedEvent> {
         if self.pending_approvals.contains(&approval_id)
@@ -318,6 +322,7 @@ impl HubCore {
     }
 
     /// Returns `true` iff the daemon is safe to shut down for idleness:
+    /// zero attached clients, no active child run, fresh zero-PID probe, and
     /// idle timeout elapsed.
     pub fn can_idle_shutdown(&self) -> bool {
         self.attached_client_count() == 0

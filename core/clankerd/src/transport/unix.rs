@@ -93,6 +93,7 @@ impl Drop for Listener {
     }
 }
 
+/// Refuses to start over a live daemon; removes a dead socket left by a crash.
 /// Never deletes anything that is not a socket.
 fn remove_stale_socket(path: &Path) -> io::Result<()> {
     let meta = match fs::symlink_metadata(path) {
@@ -119,6 +120,7 @@ static STAGE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Binds a Unix socket with mode 0600 without mutating process-wide `umask`.
 /// When the staged path fits comfortably inside `sun_path` (<= 96 bytes), the
+/// socket is created inside a private 0700 sibling directory, chmod'd to 0600,
 /// and atomically renamed into `path` before removing the staging directory.
 fn bind_private_0600(path: &Path) -> io::Result<UnixListener> {
     if let Some(parent) = path.parent().filter(|p| !p.as_os_str().is_empty()) {

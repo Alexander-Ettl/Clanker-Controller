@@ -19,6 +19,7 @@ fn classify(res: Result<String, FramingError>) -> FrameEvent {
     }
 }
 
+/// Simple whole-input reference model for NdjsonFramer:
 /// split on `\n`, strip at most one trailing `\r`, enforce `max_line_bytes` before UTF-8 decode.
 fn reference_frame(input: &[u8], max_line_bytes: usize) -> Vec<FrameEvent> {
     let mut out = Vec::new();

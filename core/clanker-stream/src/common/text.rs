@@ -108,6 +108,7 @@ pub fn agy_limit(text: &str) -> Option<String> {
     }
 }
 
+/// Tracks paragraph-break transitions across whole-block, per-step, and streamed deltas
 /// (exact port of `StreamEngine#dispatchNormalizedEvent` delta spacing).
 #[derive(Debug, Default, Clone)]
 pub struct ProviderTextState {

@@ -17,9 +17,12 @@ pub enum FramingError {
     Io(#[from] io::Error),
 }
 
+/// Length- and newline-safe incremental NDJSON byte framer.
+///
 /// Buffers raw bytes until `\n` so multi-byte UTF-8 sequences split across
 /// arbitrary read chunks never fail decoding, strips `\r\n` (CRLF), and enforces
 /// a strict upper bound (default 16 MiB) while recovering cleanly on the next
+/// newline if an oversized line is encountered.
 #[derive(Debug, Clone)]
 pub struct NdjsonFramer {
     buf: Vec<u8>,

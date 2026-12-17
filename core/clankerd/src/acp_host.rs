@@ -479,6 +479,7 @@ impl AcpHostManager {
     }
 
     /// Executes one ACP host capability RPC (`fs/*` or `terminal/*`).
+    /// Safe to run concurrently on background worker threads.
     pub fn handle_request(
         &self,
         chat_id: &str,

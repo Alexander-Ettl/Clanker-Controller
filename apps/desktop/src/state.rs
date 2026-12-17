@@ -222,6 +222,7 @@ impl ChatSession {
         self.pending_approvals.first()
     }
 
+    /// Total pending approvals on this chat, combining attached approval payloads
     /// and `clankerd/list_sessions` summary counts for unattached background chats.
     pub fn pending_approval_count(&self) -> usize {
         self.pending_approvals
@@ -687,6 +688,7 @@ impl ChatSession {
         }
     }
 
+    /// Exports this chat as a zero-dependency, inert standalone HTML page
     /// matching Clanker Controller's `chat-share.js` `shareHtml` output.
     pub fn export_inert_html(&self) -> String {
         let mut body = String::new();
@@ -882,6 +884,7 @@ impl DesktopAppState {
         self.composer_cursor = 0;
     }
 
+    /// Takes the current composer text if non-empty after trimming, clearing the
     /// draft and resetting `composer_cursor` to `0`.
     pub fn take_submit_prompt(&mut self) -> Option<String> {
         let trimmed = self.composer_text.trim().to_owned();
@@ -1040,6 +1043,7 @@ impl DesktopAppState {
 
 
     /// Merges a `clankerd/list_sessions` snapshot into local `chats` without
+    /// discarding local transcript history.
     pub fn apply_session_list(&mut self, sessions: Vec<SessionSummary>) {
         let mut seen = HashSet::with_capacity(sessions.len());
         for summary in sessions {
@@ -1080,6 +1084,7 @@ impl DesktopAppState {
 
     /// Idempotently loads an `AttachSessionResult` (replayed envelopes + active
     /// `pending_approvals`) into the matching chat without duplicating items or
+    /// cards across reconnects.
     pub fn apply_attach_result(&mut self, result: AttachSessionResult) {
         let chat_id = result.chat_id.clone();
         let incoming_key = result
@@ -1098,6 +1103,9 @@ impl DesktopAppState {
             });
 
             if incoming_key.is_some() && chat.applied_turn_key == incoming_key {
+                // Same turn replayed on reconnect: roll back to the turn boundary
+                // before re-applying so items, diffs, and preview cards stay
+                // strictly deduplicated.
                 chat.items.truncate(chat.turn_base_items);
                 chat.diff_cards.truncate(chat.turn_base_diffs);
                 chat.preview_cards.truncate(chat.turn_base_previews);
@@ -1167,6 +1175,7 @@ impl DesktopAppState {
 
     /// Applies a single `clanker_protocol::Envelope` from `clankerd`.
     /// Returns `Some(next_queued)` if a `TurnComplete` freed a chat that has a
+    /// queued prompt waiting to run.
     pub fn apply_envelope(&mut self, envelope: &Envelope) -> Option<QueuedPrompt> {
         if let Envelope::Event {
             chat_id,

@@ -252,6 +252,8 @@ async function ensureBundle<T>(
 }
 
 export async function ensureCadViewer(): Promise<Record<string, unknown> | null> {
+  // The viewport rules (.cad-stage grid, canvas, HUD) live in attachment-docs.css. Live CAD cards
+  // can mount before any other rich preview has loaded it, so load it alongside the scripts.
   const css = window.CLANKER_LAZY_ASSETS?.attachmentDocsCss
     ? loadStylesheetOnce('attachmentDocsCss').catch(() => {})
     : Promise.resolve();

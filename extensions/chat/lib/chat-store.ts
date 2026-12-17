@@ -302,6 +302,8 @@ async function writeChatAsync(
       for (const part of parts) await fd.writeFile(part, 'utf8');
       await fd.sync();
     } finally { await fd.close(); }
+    // The commit is synchronous and guarded: an intervening final save, delete or
+    // shutdown flush invalidates this checkpoint before it can replace newer data.
     if (!isCurrent()) return false;
     commitChat(file, temporary, options);
     committed = true;
@@ -324,6 +326,8 @@ function deriveFallbackTitle(messages: ChatMessage[] | undefined): string {
   return words.slice(0, 5).join(' ');
 }
 
+// The rail sorts chats by `updatedAt`, which has millisecond precision; saves within one millisecond tied and came out in
+// directory order, so cleanup could drop a newer draft. Every stamp this process issues is later than the one before.
 let lastStamp = 0;
 function stamp(): string {
   lastStamp = Math.max(Date.now(), lastStamp + 1);

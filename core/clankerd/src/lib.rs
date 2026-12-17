@@ -63,8 +63,10 @@ pub use routine_orchestrator::{summarize_run, RoutineOrchestrator};
 pub use state::{compute_current_exe_sha256, default_shared_state_path, SharedDaemonState};
 pub use turn_journal::{JournalOp, ToolCallSnapshot, TurnAccumulator, TurnSnapshot};
 
+/// Environment variable the parent uses to hand over the bearer token.
 /// `clankerd` removes it from its own environment so child CLIs never inherit it.
 pub const TOKEN_ENV: &str = "CLANKERD_TOKEN";
 
+/// Prefix reserved for correlation IDs the daemon injects itself (idle probes,
 /// auth fallbacks). Client `cmd` frames using it are rejected.
 pub const INTERNAL_ID_PREFIX: &str = "clankerd:";

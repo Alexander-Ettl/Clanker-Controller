@@ -63,6 +63,7 @@ pub struct SendTurnRequest {
 }
 
 impl SendTurnRequest {
+    /// Builds a standard interactive turn request, inferring the provider agent
     /// from `model_id` (e.g. `claude-*` -> `"claude"`, `gpt-*` -> `"codex"`).
     pub fn from_model(
         chat_id: impl Into<String>,
@@ -162,6 +163,8 @@ pub struct DesktopSessionRuntime {
 impl DesktopSessionRuntime {
     /// Discovers a live shared per-user `clankerd` (or spawns one detached),
     /// lists live sessions, optionally attaches to `initial_chat_id` (or the
+    /// first live session) with replay enabled, and starts the background
+    /// envelope reader thread.
     pub fn connect_shared(
         opts: SharedDaemonOptions,
         initial_chat_id: Option<&str>,
@@ -271,6 +274,8 @@ impl DesktopSessionRuntime {
     }
 
     /// Drains pending runtime events, folds them into `state`, and automatically
+    /// starts any queued prompt popped when a turn completes. Returns the number
+    /// of runtime events processed.
     pub fn drain_and_apply(&self, state: &mut DesktopAppState) -> usize {
         let events = self.drain_events();
         let count = events.len();
@@ -460,6 +465,7 @@ impl DesktopSessionRuntime {
         )
     }
 
+    /// Detaches the currently attached chat without interrupting active turns
     /// or stopping the shared `clankerd`.
     pub fn detach(&self) -> Result<(), ClientError> {
         let current = lock(&self.attached_chat_id).take();
@@ -521,6 +527,7 @@ impl Drop for DesktopSessionRuntime {
 
 /// Applies one [`SessionRuntimeEvent`] to [`DesktopAppState`].
 /// Returns `Some(QueuedPrompt)` when a `TurnComplete` frees a chat with a
+/// queued prompt waiting to dispatch.
 pub fn apply_runtime_event(
     state: &mut DesktopAppState,
     event: SessionRuntimeEvent,

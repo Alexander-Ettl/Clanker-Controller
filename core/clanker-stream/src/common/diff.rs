@@ -106,6 +106,7 @@ pub fn diff_body(text: &str) -> Vec<String> {
         .collect()
 }
 
+/// Strips the workspace root prefix from absolute paths in tool/approval cards
 /// (matches `StreamEngine#relative`).
 pub fn relative_to_cwd(text: &str, cwd: &str) -> String {
     if text.is_empty() || cwd.is_empty() {

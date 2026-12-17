@@ -2860,6 +2860,8 @@ async function ensureSharedDaemon(options: SpawnLocalDaemonOptions = {}): Promis
           return reusedHandle;
         }
 
+        // Binary drift detected: check active sessions before deciding recycle vs drain.
+        // Unknown (list failed or timed out) counts as busy: draining is safe, a shutdown would kill live runs.
         const activeCount = await countActiveSessionsWithin(probeClient);
 
         const oldPid = probeClient.pid ?? existingState.pid ?? null;

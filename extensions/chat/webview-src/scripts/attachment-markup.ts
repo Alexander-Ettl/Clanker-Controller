@@ -704,6 +704,8 @@
         image.style.height = `${(H / extH) * 100}%`;
         stage.classList.toggle('is-extended', isExtended(ext));
       } else if (forceReset) {
+        // Reassigning canvas.width resets the 2D backing store and unconditionally marks the GPU canvas layer dirty
+        // in Chromium/Electron, preventing stale compositor textures after Ctrl+Z / Undo / Redo / Clear.
         canvas.width = extW;
       }
     }

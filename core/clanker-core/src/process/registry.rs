@@ -150,6 +150,8 @@ impl Drop for ParentDeathGuard {
 }
 
 /// Blocks reading `reader` until EOF (or I/O error) and then calls `registry.kill_all()`.
+///
+/// Designed for sidecar parent-death detection when the extension host closes stdin or crashes.
 pub fn reap_on_eof<R: Read>(mut reader: R, registry: &ProcessRegistry) {
     let mut buf = [0u8; 256];
     loop {

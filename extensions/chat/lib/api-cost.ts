@@ -14,6 +14,8 @@ const FEED_URL = 'https://raw.githubusercontent.com/BerriAI/litellm/main/model_p
 const GOOGLE_PRICING_URL = 'https://ai.google.dev/gemini-api/docs/pricing';
 const FEED_MAX_AGE = 24 * 60 * 60 * 1000;
 const PER = 1e6;
+// Claude Code's own cost figure over the same turns' tokens at Anthropic's published prices: 343 / 192 for 479 Sonnet 5.5
+// turns matched against its session logs (2026-11-15). Applied to the figures saved before turns were priced from tokens.
 const CLI_FIGURE_FACTOR = 0.56;
 
 const USAGE_KEYS = ['fresh', 'cachedInput', 'cacheWrite', 'output'];
@@ -31,6 +33,7 @@ function usageRise(prev, cur) {
   return Object.fromEntries(USAGE_KEYS.map((key) => [key, num(cur[key]) - num(prev[key])]));
 }
 
+/** Replies saved before the fresh part was kept have fresh 0; their token count (fresh input + output) gives it back. */
 function withFresh(usage, tokens) {
   if (!usage || usage.fresh > 0 || !(tokens > 0)) return usage;
   return { ...usage, fresh: Math.max(0, tokens - num(usage.output)) };
@@ -129,6 +132,7 @@ function fromGooglePricingHtml(html) {
     const { id, index } = sections[i];
     const end = i + 1 < sections.length ? Math.min(sections[i + 1].index, index + 4500) : index + 4500;
     const rawChunk = text.slice(index, end);
+    // Stop before Batch / Priority tabs so we strictly parse the Standard Paid Tier table.
     const batchIdx = rawChunk.search(/title="(?:Batch|Priority|Flex)"/i);
     const chunk = batchIdx > 0 ? rawChunk.slice(0, batchIdx) : rawChunk;
     const inputMatch = /Input price([\s\S]{0,420}?)(?:Output price|Context caching|---)/i.exec(chunk);
