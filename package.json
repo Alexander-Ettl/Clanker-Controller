@@ -31,6 +31,7 @@
     "test:ui": "node extensions/chat/test/ui-tester/run.mts",
     "test:ui-tester": "node extensions/chat/test/ui-tester.mts",
     "ui:atlas": "node scripts/ui-atlas.mts",
+    "capture:atlas": "node extensions/chat/test/atlas-baseline.mts",
     "build:proposal-ui": "node scripts/build-deck-ui.mts",
     "sync:dashboard": "node scripts/build-dev-dashboard.mts"
   },
