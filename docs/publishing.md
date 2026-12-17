@@ -66,7 +66,15 @@ node scripts/package-marketplace.mts --publisher <id> --only chat --no-bin \
 
 The packager rejects hashes that do not match the reviewed pair. Nothing
 downloads the added kernel at runtime. It is included only with this flag,
-and only STEP files of at least 1 MiB try it. Share the corresponding upstream
-source, patch, build recipe and notices when distributing it. Do not commit the
+and only STEP files of at least 1 MiB try it. From 16 through 64 MiB on
+a browser with at least four logical CPUs, the optional reader can mesh
+independent topology groups in four short-lived workers. The other STEP inputs
+use the serial path. IGES and sub-1-MiB STEP keep the stock importer. Worker
+failure discards the partial import and retries the stock kernel; closing
+the preview cancels rather than retrying. No editor-host file reader,
+cross-origin isolation or shared WASM memory is required.
+
+See the [cold benchmark, limits and reproduction steps](benchmarks/step-group-workers.md).
+Share the corresponding upstream source, both patches, build recipe and notices when distributing it. Do not commit the
 built WASM. Run the cold Chat and Stage benchmark before considering rollout;
 cache reopens do not measure importer performance.

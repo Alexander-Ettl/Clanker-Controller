@@ -51,6 +51,9 @@ for (const [file,url,sha,into,tarMode] of releases) {
 }
 const src = path.join(work,'src');
 cmd('patch',['--batch','--forward','--fuzz=0','-p1','-i',checkedPatch],src);
+const meshPatch=path.join(root,'scripts','patches','occt-step-mesh-groups.patch');
+if(digest(meshPatch)!=='5c3e9f48e5671bc9d463b7b97ed6af37704567c1ca056d8d590bc0a975612f80') throw Error('The mesh-group patch digest has changed.');
+cmd('patch',['--batch','--forward','--fuzz=0','-p1','-i',meshPatch],src);
 const cmakeSource = path.join(src,'CMakeLists.txt');
 const old = fs.readFileSync(cmakeSource,'utf8');
 const needle = 'target_compile_options (OcctImportJS PUBLIC "$<$<CONFIG:Release>:-Oz>")';

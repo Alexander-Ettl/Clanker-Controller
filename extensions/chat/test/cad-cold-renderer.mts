@@ -44,14 +44,32 @@ const readRss = (ids: number[]) => {
 };
 const browserCdp=await browser.newBrowserCDPSession();
 let rssBusy=false;
+const cpus=new Map<number,number>();
+async function cpuSeconds(){
+ try{const response=await browserCdp.send('SystemInfo.getProcessInfo');for(const p of response.processInfo)cpus.set(p.id,Math.max(cpus.get(p.id)||0,p.cpuTime));}catch{}
+ return +[...cpus.values()].reduce((a,b)=>a+b,0).toFixed(3);
+}
 const rssTimer=setInterval(async ()=>{
  if (rssBusy) return;
  rssBusy=true;
- try { const r=await browserCdp.send('SystemInfo.getProcessInfo'); readRss(r.processInfo.map(x=>x.id)); } catch {}
+ try { const r=await browserCdp.send('SystemInfo.getProcessInfo'); readRss(r.processInfo.map(x=>x.id));for(const p of r.processInfo)cpus.set(p.id,Math.max(cpus.get(p.id)||0,p.cpuTime)); } catch {}
  finally {rssBusy=false;}
 }, 100);
 async function install(page: any) {
  const packets: any[]=[];
+ if (process.env.CLANKER_TEST_STEP_FAULT==='lane') {
+  await page.route('**/cad-import-worker.js',async (route:any)=>{
+   const source=await fs.readFile(path.join(externalWebviewOutDir(),'cad-import-worker.js'),'utf8');
+   // This hook lives exclusively in the test. The next stock parent never creates a mesh lane.
+   const injected=`{const RealWorker=globalThis.Worker;globalThis.Worker=class extends RealWorker {
+    postMessage(data,...args){
+      if(data?.stepLaneModule){queueMicrotask(()=>this.onmessage?.({data:{stepError:true,note:'synthetic lane exit'}}));return;}
+      return super.postMessage(data,...args);
+    }
+   };}`;
+   await route.fulfill({contentType:'text/javascript',body:source+'\n'+injected});
+  });
+ }
  const assets: string[]=[];
  await page.exposeFunction('cadBenchPost', async (msg: any)=>{
   const reply=(value: any)=>page.evaluate((data: any)=>window.dispatchEvent(new MessageEvent('message',{data})),value);
@@ -81,6 +99,7 @@ async function install(page: any) {
   w.CLANKER_CAD_FRAME_TIMING=true; w.CLANKER_FAKE_SCENE_CACHE=false;
   w._cold={first:null,visible:null,cache:[],put:null,long:[],cspErrors:[]};
   document.addEventListener('securitypolicyviolation',(ev)=>w._cold.cspErrors.push([ev.violatedDirective,ev.blockedURI]));
+  document.addEventListener('clanker:cad-step-lanes',()=>w._cold.lanes=true);
   document.addEventListener('clanker:cad-scene-cache',(e)=>w._cold.cache.push((e as CustomEvent).detail));
   new PerformanceObserver(list=>{for(const t of list.getEntries()) w._cold.long.push([t.startTime,t.duration]);}).observe({type:'longtask',buffered:true});
   document.addEventListener('clanker:cad-first-frame-submitted',(e)=>{
@@ -140,19 +159,42 @@ try {
  if(host){host.panelDisposed=true; for(const [f,onChange] of host.documentPreviewWatches||[]) unwatchFile(f,onChange);}
 }
 async function collect(page:any,t0:number,setup:any,problems:any[]) {
+ if(process.env.CLANKER_TEST_STEP_FAULT==='close'){
+  // Wait for creation of the actual optimized worker (and therefore its pagehide listener).
+  const worker=page.workers()[0] || await page.waitForEvent('worker',{timeout:30000});
+  const stopped=worker.waitForEvent('close',{timeout:10000});
+  await page.evaluate(()=>window.dispatchEvent(new Event('pagehide')));
+  await stopped;
+  await page.waitForTimeout(1400);
+  const state=await page.evaluate(()=>({frame:!!(window as any)._cold.first,put:!!(window as any)._cold.put}));
+  if(state.frame||state.put||setup.assets.includes('stock-wasm')||!setup.assets.includes('fast-wasm'))throw Error('preview cancellation published or restarted an import');
+  console.log(JSON.stringify({fixture:name,surface,aborted:true,...state,assets:setup.assets}));return;
+ }
  await page.waitForFunction(()=>Boolean((window as any)._cold.visible),null,{timeout:160000}).catch(async (err: unknown)=>{
   console.error(JSON.stringify({surface,file:name,problems,state:await page.evaluate(()=>(window as any)._cold).catch(()=>null)}));throw err;
  });
- const frame=await page.evaluate(()=>{const b=(window as any)._cold;return {first:b.first,visible:b.visible,cache:b.cache,long:b.long,cspErrors:b.cspErrors};});
- const peakAtFrameKiB=peakBrowserRssKiB;
+ const frame=await page.evaluate(()=>{const b=(window as any)._cold;return {first:b.first,visible:b.visible,lanes:b.lanes||false,cache:b.cache,long:b.long,cspErrors:b.cspErrors};});
+ const peakAtFrameKiB=peakBrowserRssKiB, browserCpuAtFrameS=await cpuSeconds();
  await page.waitForFunction(()=>Boolean((window as any)._cold.put),null,{timeout:10000}).catch(()=>{});
  const stored=await page.evaluate(()=>((window as any)._cold.put||null));
- const report={surface,fixture:name,attempt,variant:variantDir ? path.basename(vendor):'stock',headlessVersion:browser.version(),
+ const report={surface,lanes:frame.lanes,fixture:name,attempt,variant:variantDir ? path.basename(vendor):'stock',headlessVersion:browser.version(),
   bytes,submittedMs:size(frame.first.at-t0),visibleAfterTwoRafMs:size(frame.visible-t0),sceneAvailableMs:size(frame.first.sceneAvailableMs),renderer:frame.first.renderer,triangles:frame.first.triangles,
-  peakAtFrameKiB,peakBrowserRssKiB,samples,stored,captures:setup.captures,lookup:setup.packets,assets:setup.assets,cache:frame.cache,cspErrors:frame.cspErrors,problems};
+  peakAtFrameKiB,peakBrowserRssKiB,browserCpuAtFrameS,browserCpuEndS:await cpuSeconds(),samples,stored,captures:setup.captures,lookup:setup.packets,assets:setup.assets,cache:frame.cache,cspErrors:frame.cspErrors,problems};
  console.log(JSON.stringify(report));
  if(frame.cspErrors.length || !frame.cache.some((x:any)=>x.outcome==='miss') || !setup.captures.length || !frame.first.triangles) throw Error('did not verify true cold successful full scene render');
  const expectFast=Boolean(fastOcct) && bytes>=1048576 && /\.st(?:p|ep)$/i.test(file);
+ const fixtures:Record<string,[string,number]>={
+  'f754be35708382b05ce65768ae33c612f91dca11ad19d14807dc637eb944ba3d':['f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd',57325912],
+  'd19b2896e3f22074ceb3c5a2b80cca682de1942b57017a8f0d1e833dd3be3d4f':['eaacc1fa104fabedf164fb988f6c090a7e6ba4124184f58c9e8e48112b8750a4',16406848],
+  '038be659c54b16c9f3da8d7b2da7b63e3fd8879d3abe5b7826108336a7c0bae9':['d2d81cb3fef4aa83ed7c6ae382cf52d6a641d330156d259257aaaa9bf8f0aeb6',775032],
+ };
+ const fixture=fixtures[sha(await fs.readFile(file))];
+ if(fixture && !setup.captures.some((c:any)=>c.hash===fixture[0] && c.bytes===fixture[1]))throw Error('wrong full serialized scene');
+ const logicalCpus=await page.evaluate(()=>navigator.hardwareConcurrency);
+ if(variantDir && fixture?.[1]===57325912 && logicalCpus>=4 && !frame.lanes && !badFast && !process.env.CLANKER_TEST_STEP_FAULT)throw Error('Missing grouped production route');
  if(expectFast !== setup.assets.includes('fast-wasm')) throw Error('incorrect kernel selection');
- if((!expectFast || badFast) !== setup.assets.includes('stock-wasm')) throw Error('incorrect fallback selection');
+ if(problems.length)throw Error('renderer reported an unexpected error');
+ const failedLane=process.env.CLANKER_TEST_STEP_FAULT==='lane';
+ if(failedLane && (frame.lanes || setup.captures.length!==1 || setup.captures[0].key!==setup.packets.at(-1)?.key))throw Error('partial result or wrong recovery cache namespace');
+ if((!expectFast || badFast || failedLane) !== setup.assets.includes('stock-wasm')) throw Error('incorrect fallback selection');
 }

@@ -327,23 +327,33 @@
     const needsOcct = /^(stp|step|igs|iges)$/.test(ext);
     const [workerUrl, occtAsset] = await Promise.all([workerUri, needsOcct ? loadOcctWasm(fast) : null]);
     const worker = new Worker(workerUrl, { type: 'module' });
+    let watchdog: ReturnType<typeof setTimeout>;
+    let onHide: (()=>void)|undefined;
     try {
       return await new Promise((resolve, reject) => {
+        if(fast){
+          watchdog=setTimeout(()=>reject(new Error('Optimized STEP import timed out.')),90000);
+          onHide=()=>reject(new DOMException('CAD preview closed.','AbortError'));
+          window.addEventListener('pagehide',onHide,{once:true});
+        }
         worker.onmessage = ({ data }) => {
           if (data.needWasmBytes) worker.postMessage({ wasmBytes: occtAsset?.wasmBinary || null });
           else if (data.error) reject(new Error(data.error));
           // The unchanged worker emits a CCS blob only after a full OCCT import.
           // A fast-kernel parse failure must retry stock, not silently take a partial JS preview.
           else if (fast && !data.cacheBytes) reject(new Error('Optimized STEP import did not produce a complete scene.'));
-          else resolve({ scene: data.scene, cacheBytes: data.cacheBytes || null });
+          else {
+            if(data.stepMeshRoute==='isolated')document.dispatchEvent(new CustomEvent('clanker:cad-step-lanes'));
+            resolve({ scene:data.scene,cacheBytes:data.cacheBytes||null });
+          }
         };
         worker.onerror = event => reject(new Error(event.message || 'Could not start CAD import'));
         const wasmUrl = occtAsset?.wasmUrl || new URL('vendor/occt/occt-import-js.wasm', mediaBase).href;
         const wasmModule = occtAsset?.wasmModule || null;
         const wasmBinary = wasmModule ? null : occtAsset?.wasmBinary || null;
-        worker.postMessage({ body, name, formatOverride, wasmUrl, wasmBinary, wasmModule, wantCacheBytes: wantCacheBytes || Boolean(fast) }, [body as unknown as Transferable]);
+        worker.postMessage({ body, name, formatOverride, useStepLanes: Boolean(fast), wasmUrl, wasmBinary, wasmModule, wantCacheBytes: wantCacheBytes || Boolean(fast) }, [body as unknown as Transferable]);
       });
-    } finally { worker.terminate(); }
+    } finally { if(watchdog)clearTimeout(watchdog);if(onHide)window.removeEventListener('pagehide',onHide);worker.terminate(); }
   }
 
   // ---------- Persistent scene cache (STEP/IGES) ----------
@@ -453,7 +463,7 @@
     try {
       imported = await load(fast);
     } catch (error) {
-      if (!fast) throw error;
+      if (!fast || error?.name==='AbortError') throw error;
       optimizedKernelFailed = true; // Avoid paying a repeated failed startup on this webview.
       key = stockKey; // Never store stock recovery under a fast engine's cache key.
       imported = await load(null);

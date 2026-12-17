@@ -32,6 +32,7 @@ export function stageFastOcct(source: string, stagedExtension: string, pin?: Pai
     for (const notice of ['license.occt-import-js.txt','license.occt.txt']) fs.copyFileSync(path.join(vendor,'occt',notice),path.join(tmp,notice));
     fs.copyFileSync(path.join(source,'OCCT_LGPL_EXCEPTION.txt'),path.join(tmp,'OCCT_LGPL_EXCEPTION.txt'));
     fs.copyFileSync(path.join(root,'patches','occt-fast-step.patch'),path.join(tmp,'occt-fast-step.patch'));
+    fs.copyFileSync(path.join(root,'patches','occt-step-mesh-groups.patch'),path.join(tmp,'occt-step-mesh-groups.patch'));
     fs.copyFileSync(path.join(root,'patches','occt-fast-source.txt'),path.join(tmp,'SOURCE.txt'));
     fs.renameSync(tmp,target);
   } finally { fs.rmSync(tmp,{force:true,recursive:true}); }

@@ -31,5 +31,6 @@ try {
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(fast,'manifest.json'),'utf8')),{schemaVersion:1,...pin});
   assert(fs.existsSync(path.join(fast,'SOURCE.txt')));
   assert(fs.existsSync(path.join(fast,'occt-fast-step.patch')));
+  assert(fs.existsSync(path.join(fast,'occt-step-mesh-groups.patch')));
   console.log('verified package staging, hash refusal, manifest, and untouched original');
 } finally {fs.rmSync(root,{force:true,recursive:true});}

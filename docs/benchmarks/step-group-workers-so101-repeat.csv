@@ -1,0 +1,13 @@
+build,fixture,surface,arm,run,first_full_submit_ms,first_visible_ms,browser_peak_through_frame_KiB,browser_peak_through_cache_capture_KiB,browser_cpu_through_frame_s,browser_cpu_through_cache_capture_s,four_mesh_lanes,triangles,ccs_bytes,ccs_sha256
+marketplace-repeat,SO101,stage,stock,stock-repeat-0,38013.2,38024.9,1864548,1864548,46.94,56.12,false,396672,57325912,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+marketplace-repeat,SO101,stage,opt-in,ship-repeat-1,17635.4,17646.4,975864,1791452,30.58,40.47,true,396672,57325912,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+marketplace-repeat,SO101,stage,opt-in,ship-repeat-2,16721.3,16735,949128,1859300,28.44,37.61,true,396672,57325912,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+marketplace-repeat,SO101,stage,stock,stock-repeat-3,38565.5,38569.5,1853128,1873804,49.85,57.64,false,396672,57325912,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+marketplace-repeat,SO101,stage,stock,stock-repeat-4,37758.2,37764.1,1851392,1851392,46.09,54.87,false,396672,57325912,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+marketplace-repeat,SO101,stage,opt-in,ship-repeat-5,16788.8,16808.5,932552,1843848,29.25,39.21,true,396672,57325912,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+marketplace-repeat,SO101,stage,opt-in,ship-repeat-6,17345,17367.3,977424,1851928,29.88,39.76,true,396672,57325912,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+marketplace-repeat,SO101,stage,stock,stock-repeat-7,36045.4,36061.9,1860528,1903536,44.51,52.9,false,396672,57325912,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+marketplace-repeat,SO101,stage,opt-in,ship-repeat-8,17069.3,17075.5,968540,1828384,28.75,38.16,true,396672,57325912,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+marketplace-repeat,SO101,stage,stock,stock-repeat-9,36032.6,36041.6,1878700,1879268,44.55,52.31,false,396672,57325912,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+marketplace-repeat,SO101,stage,stock,stock-repeat-10,36980.5,36988.1,1882920,1898320,46.59,56.2,false,396672,57325912,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+marketplace-repeat,SO101,stage,opt-in,ship-repeat-11,17460,17476.7,914300,1840696,29.87,39.45,true,396672,57325912,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
