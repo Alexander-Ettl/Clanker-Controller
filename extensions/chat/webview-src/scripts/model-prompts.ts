@@ -27,7 +27,6 @@
     return next;
   }
 
-  /** The text to send with a message answered by `option` (a catalog entry), or ''. */
   function promptFor(prompts, option) {
     if (option?.id && Object.prototype.hasOwnProperty.call(prompts || {}, option.id)) return prompts[option.id]?.text || '';
     return (option?.model && prompts?.[option.model]?.text) || '';
@@ -38,7 +37,6 @@
     return ['ask', 'auto', 'fullAccess'].includes(mode) ? mode : fallback;
   }
 
-  /** One row per model, whatever its effort levels: the picker's "Claude Sonnet 5.5 High" and "... Medium" are one model. */
   function modelRows(catalog) {
     const rows = new Map();
     for (const entry of catalog || []) {

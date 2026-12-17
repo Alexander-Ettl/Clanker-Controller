@@ -1,6 +1,6 @@
 'use strict';
 
-// Phase 3 integration tests for `RustStreamEngine` (`ai-chat-panel/lib/rust-engine.js`):
+// Phase 3 integration tests for `RustStreamEngine` (`extensions/chat/lib/rust-engine.ts`):
 // - Mid-turn SIGKILL crash recovery (zero orphans, no duplicate sends, clean Node fallback)
 // - Silent-fallback guard (`requireRustCore: true`) vs graceful missing-binary fallback (`false`)
 // - Per-turn Node routing for v0.4 Node-only turns (Groq)
@@ -227,7 +227,6 @@ test('RustStreamEngine lazy Node fallback does not spawn a duplicate BridgeAgent
     if (ev?.type === 'subagent_start') starts.push(ev);
   });
 
-  // Initial poll on RustStreamEngine discovers the historical job once (tagged historical: true).
   engine.bridgeAgents.poll(cwd);
   assert.equal(starts.length, 1, 'parent BridgeAgents emits historical job once');
   assert.equal(starts[0].historical, true, 'completed job discovered on poll is tagged historical');

@@ -1,4 +1,3 @@
-// Real composer with a deliberately delayed host acknowledgement; no model calls.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { openChat } from './ui-tester/boot.mts';

@@ -22,7 +22,6 @@ use super::is_pid_alive;
 /// Default grace period between `SIGTERM` and `SIGKILL` escalation on Unix.
 pub const DEFAULT_SIGKILL_DELAY: Duration = Duration::from_millis(2000);
 
-/// Options for spawning a managed child process.
 #[derive(Debug, Clone)]
 pub struct SpawnOptions {
     pub command: String,
@@ -123,7 +122,6 @@ mod win_job {
     }
 }
 
-/// A spawned child process managed for orphan-free process-tree termination.
 #[derive(Debug)]
 pub struct ManagedChild {
     child: Child,
@@ -189,7 +187,6 @@ impl ManagedChild {
         Ok(status)
     }
 
-    /// True if the direct child process has not yet exited.
     pub fn is_running(&mut self) -> bool {
         if self.reaped {
             return false;
@@ -204,7 +201,6 @@ impl ManagedChild {
         }
     }
 
-    /// Terminates this child and its entire descendant tree, waiting until the direct child is reaped.
     pub fn kill_tree(&mut self, sigkill_delay: Duration) {
         self.close_stdin();
 
@@ -236,7 +232,6 @@ impl Drop for ManagedChild {
     }
 }
 
-/// Spawns a child process configured for reliable process-tree cleanup across platforms.
 pub fn spawn_managed(opts: &SpawnOptions) -> io::Result<ManagedChild> {
     let resolved = resolve_spawn_command(&opts.command, &opts.args, &opts.env);
 
@@ -326,7 +321,6 @@ pub fn spawn_managed(opts: &SpawnOptions) -> io::Result<ManagedChild> {
 }
 
 /// Collects all descendant PIDs below `root_pid`.
-///
 /// On Linux this reads `/proc` directly with zero subprocess overhead; on other Unix platforms
 /// it falls back to `pgrep -P`.
 #[cfg(target_os = "linux")]
@@ -494,7 +488,6 @@ fn kill_tree_unix_managed(
         std::thread::sleep(Duration::from_millis(20));
     }
 
-    // Escalate to SIGKILL for any survivors (including any newly spawned grandchildren).
     let mut survivors = descendants;
     for extra in descendant_pids(pid) {
         if !survivors.contains(&extra) {
@@ -525,7 +518,6 @@ fn kill_tree_unix_managed(
         }
     }
 
-    // Brief spin so PID 1 / kernel finishes reaping reparented grandchildren after SIGKILL.
     let reap_deadline = Instant::now() + Duration::from_millis(500);
     while Instant::now() < reap_deadline && survivors.iter().any(|&p| is_pid_alive(p)) {
         std::thread::sleep(Duration::from_millis(15));

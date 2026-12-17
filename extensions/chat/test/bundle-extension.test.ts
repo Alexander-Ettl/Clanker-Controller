@@ -25,7 +25,6 @@ test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, b
 
   const { bundleStagedChatExtension } = await import(pathToFileURL(path.join(repoRoot, 'scripts', 'bundle-extension.mts')).href);
   const stats = await bundleStagedChatExtension(staged);
-  // Mirror `.vscodeignore` (VSIX excludes `webview-src/`): prove bundles have zero runtime dependency on `webview-src/`.
   fs.rmSync(path.join(staged, 'webview-src'), { recursive: true, force: true });
 
   assert.ok(fs.existsSync(stats.bundleFile), 'extension.bundle.js must exist');
@@ -56,7 +55,6 @@ test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, b
     assert.ok(fs.existsSync(path.join(staged, 'lib', rel)), `expected lib/${rel} preserved`);
   }
 
-  // Zero `.ts` files (excluding `.d.ts` and verbatim Docker cloud-warmup-plan.ts) should remain in staged `lib/` after bundling.
   const remainingTs = [];
   const walkTs = (dir) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -76,7 +74,6 @@ test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, b
     assert.ok(!fs.existsSync(path.join(staged, 'lib', rel)), `expected refactored lib/${rel} pruned`);
   }
 
-  // Smoke-import the bundled extension.bundle.js and lib/_shared.bundle.js in a clean child Node process.
   const smokeScript = `
     'use strict';
     const assert = require('node:assert/strict');
@@ -128,7 +125,6 @@ test('bundleStagedChatExtension deduplicates lib modules into a shared bundle, b
   `;
   execFileSync(process.execPath, ['-e', smokeScript, staged], { stdio: 'pipe' });
 
-  // Smoke-run standalone CLI entrypoints directly from staged lib/.
   for (const [script, expected] of [
     ['clanker-ctl.js', /clanker-ctl/i],
     ['clanker-agent.js', /clanker-agent/i],

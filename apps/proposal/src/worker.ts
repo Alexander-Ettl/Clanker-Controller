@@ -1,9 +1,3 @@
-// Clanker v1 proposal deck: static assets plus one tiny live-sync room.
-//
-// /sync upgrades to a WebSocket handled by one Durable Object room. The room
-// only remembers the current slide number and relays "go" messages, so a
-// presenter and a viewer who are both "synced" always see the same slide while
-// each browser renders the deck itself (no video stream, no quality loss).
 
 interface WorkerWebSocket {
   readonly readyState: number;
@@ -62,7 +56,6 @@ export class PresentationRoom {
 
   constructor(ctx: DurableObjectStateLike) {
     this.ctx = ctx;
-    // Keep-alive pings are answered without waking the object.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
   }
 
@@ -74,7 +67,7 @@ export class PresentationRoom {
     const text = JSON.stringify(message);
     for (const ws of this.open()) {
       if (ws !== except) {
-        try { ws.send(text); } catch { /* socket is closing */ }
+        try { ws.send(text); } catch {   }
       }
     }
   }
@@ -113,7 +106,7 @@ export class PresentationRoom {
   }
 
   webSocketClose(ws: WorkerWebSocket): void {
-    try { ws.close(); } catch { /* already closed */ }
+    try { ws.close(); } catch {   }
     this.broadcast({ type: 'peers', n: this.open().length });
   }
 
@@ -128,7 +121,6 @@ export default {
     if (url.pathname === '/sync') {
       const origin = request.headers.get('Origin');
       if (origin && new URL(origin).host !== url.host) return new Response('Forbidden', { status: 403 });
-      // One room for everyone: there is a single link, and anyone who opens it (with or without a query string) is in the same room.
       return env.ROOM.get(env.ROOM.idFromName('main')).fetch(request);
     }
     return env.ASSETS.fetch(request);

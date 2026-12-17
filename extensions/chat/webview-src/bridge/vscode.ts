@@ -1,6 +1,3 @@
-// Typed VS Code webview host bridge singleton.
-// Reuses the memoized `acquireVsCodeApi()` shim emitted by extension.js so multiple
-// TypeScript modules and legacy scripts share a single VS Code API instance.
 
 export interface VsCodeWebviewApi<State = unknown> {
   postMessage(message: unknown): void;

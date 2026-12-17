@@ -1,6 +1,6 @@
 'use strict';
 
-// Dictation pipeline (lib/voice-archive.js): work during the recording, never lose a chunk. And silence trimming.
+// Dictation pipeline (lib/voice-archive.ts): work during the recording, never lose a chunk. And silence trimming.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -35,7 +35,7 @@ const fakePipeline = (dir, overrides = {}) => {
 
 test('while recording, finished parts are transcribed and stable text is cleaned; the part being written is left alone', async () => {
   const dir = archive.newRecordingDir(tempRoot());
-  addSegments(dir, 2); // seg-001 is the one ffmpeg is still writing
+  addSegments(dir, 2);
   const { pipeline, calls } = fakePipeline(dir);
   await pipeline.poll();
   assert.deepEqual(calls.transcribe, ['seg-000.wav']);
@@ -140,7 +140,6 @@ test('short parts and a missing ffmpeg send the original audio', async () => {
 test('ffmpeg cuts long pauses from the upload, leaves the archived audio alone and skips pure silence', { skip: !hasFfmpeg && 'ffmpeg is not installed' }, async () => {
   const dir = archive.newRecordingDir(tempRoot());
   const wav = path.join(dir, 'seg-000.wav');
-  // 3 s tone, 40 s silence, 3 s tone
   const made = spawnSync('ffmpeg', ['-y', '-loglevel', 'error', '-f', 'lavfi', '-i', 'sine=frequency=300:duration=3', '-f', 'lavfi', '-i', 'anullsrc=r=16000:cl=mono', '-filter_complex', '[1]atrim=0:40[s];[0][s][0]concat=n=3:v=0:a=1,aformat=sample_rates=16000:channel_layouts=mono', '-ar', '16000', '-ac', '1', wav]);
   assert.equal(made.status, 0, String(made.stderr));
   const before = fs.statSync(wav).size;

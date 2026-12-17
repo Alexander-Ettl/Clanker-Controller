@@ -12,7 +12,6 @@ const {
   createRemoteGateway,
 } = require('../lib/remote-gateway.ts');
 
-// Helper: simple HTTP request without auto-following redirects so we inspect 302 & Set-Cookie directly.
 function requestHttp(baseUrl, pathname, { method = 'GET', headers = {}, body = null } = {}) {
   return new Promise((resolve, reject) => {
     const target = new URL(pathname, baseUrl);
@@ -48,14 +47,12 @@ function extractCookiePair(setCookieHeader) {
   return null;
 }
 
-// Minimal independent QR decoder verifier for Versions 1-6 (checks format info, unmasking, payload round-trip & RS syndromes).
 function verifyQrRoundTrip(qr, expectedText) {
   const { version, size, ecc, mask, matrix } = qr;
   assert.equal(size, 17 + 4 * version);
   assert.equal(matrix.length, size);
   for (const row of matrix) assert.equal(row.length, size);
 
-  // Verify 7x7 finder patterns at all 3 corners
   const checkFinder = (top, left) => {
     for (let r = 0; r < 7; r++) {
       for (let c = 0; c < 7; c++) {
@@ -68,10 +65,8 @@ function verifyQrRoundTrip(qr, expectedText) {
   checkFinder(0, size - 7);
   checkFinder(size - 7, 0);
 
-  // Verify fixed dark module at (4*version + 9, 8)
   assert.equal(matrix[4 * version + 9][8], true);
 
-  // Verify alignment pattern for v2+
   if (version >= 2) {
     const center = 4 * version + 10;
     for (let dr = -2; dr <= 2; dr++) {
@@ -81,7 +76,6 @@ function verifyQrRoundTrip(qr, expectedText) {
     }
   }
 
-  // Read both copies of 15-bit format info and verify they match each other & BCH(15,5)
   const readBits = (coords) => {
     let v = 0;
     for (let i = 0; i < coords.length; i++) {
@@ -108,7 +102,6 @@ function verifyQrRoundTrip(qr, expectedText) {
   assert.equal((unmaskedFmt >> 10) & 0b111, mask);
   assert.equal((unmaskedFmt >> 13) & 0b11, ecc === 'L' ? 0b01 : 0b00);
 
-  // Build function mask to read back data bits
   const isFunc = Array.from({ length: size }, () => new Array(size).fill(false));
   const markRect = (r0, c0, r1, c1) => {
     for (let r = Math.max(0, r0); r <= Math.min(size - 1, r1); r++) {
@@ -162,7 +155,6 @@ function verifyQrRoundTrip(qr, expectedText) {
     codewords.push(b);
   }
 
-  // De-interleave & verify RS syndromes for every block
   const SPECS = {
     L: [null, [26, 7, 1], [44, 10, 1], [70, 15, 1], [100, 20, 1], [134, 26, 1], [172, 18, 2]],
     M: [null, [26, 10, 1], [44, 16, 1], [70, 26, 1], [100, 18, 2], [134, 24, 2], [172, 16, 4]],
@@ -171,7 +163,6 @@ function verifyQrRoundTrip(qr, expectedText) {
   assert.equal(codewords.length, totalCw);
   const dataPerBlock = (totalCw - ecPerBlock * blocks) / blocks;
 
-  // Build GF(256) exp table to check syndromes
   const gfExp = new Uint8Array(512);
   const gfLog = new Uint8Array(256);
   let x = 1;
@@ -206,7 +197,6 @@ function verifyQrRoundTrip(qr, expectedText) {
     }
   }
 
-  // Extract byte mode header + payload bytes from recoveredData
   const dataBits = [];
   for (const byte of recoveredData) {
     for (let i = 7; i >= 0; i--) dataBits.push((byte >> i) & 1);
@@ -225,7 +215,6 @@ function verifyQrRoundTrip(qr, expectedText) {
   assert.equal(Buffer.from(outBytes).toString('utf8'), expectedText);
 }
 
-// --- QR Code tests ---
 
 test('qr-svg: encodes versions 1 through 6 with valid finders, format bits, RS syndromes, and round-trip payload', () => {
   const samples = [
@@ -250,7 +239,7 @@ test('qr-svg: renderQrSvg produces valid SVG with viewBox and quiet zone, and re
   const qr = encodeQrMatrix(url, { ecc: 'M' });
   const svg = renderQrSvg(url, { ecc: 'M', size: 240 });
 
-  const expectedView = qr.size + 8; // default quiet zone = 4 on each side
+  const expectedView = qr.size + 8;
   assert.match(svg, /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg"/);
   assert.ok(svg.includes(`viewBox="0 0 ${expectedView} ${expectedView}"`));
   assert.ok(svg.includes('width="240" height="240"'));
@@ -261,7 +250,6 @@ test('qr-svg: renderQrSvg produces valid SVG with viewBox and quiet zone, and re
   assert.throws(() => encodeQrMatrix('hi', { ecc: 'Z' }), RangeError);
 });
 
-// --- Bind target discovery tests ---
 
 test('remote-gateway: detectBindTargets finds Tailscale CGNAT & LAN RFC1918 and rejects 0.0.0.0', () => {
   const mockIfaces = {
@@ -276,7 +264,6 @@ test('remote-gateway: detectBindTargets finds Tailscale CGNAT & LAN RFC1918 and 
   assert.equal(targets.tailscale.available, true);
   assert.equal(targets.tailscale.host, '100.88.12.34');
   assert.equal(targets.lan.available, true);
-  // Prefers real Wi-Fi interface over docker bridge
   assert.equal(targets.lan.host, '192.168.1.44');
 
   assert.throws(() => resolveBindTarget('0.0.0.0', mockIfaces), /never 0\.0\.0\.0/i);
@@ -284,7 +271,6 @@ test('remote-gateway: detectBindTargets finds Tailscale CGNAT & LAN RFC1918 and 
   assert.throws(() => resolveBindTarget('lan', { lo: mockIfaces.lo }), /No private LAN/i);
 });
 
-// --- End-to-end HTTP + SSE gateway tests ---
 
 test('remote-gateway: enforces auth, single-use pairing, brute-force 429, private filtering, API actions, SSE, and revocation', async () => {
   const promptCalls = [];
@@ -360,7 +346,6 @@ test('remote-gateway: enforces auth, single-use pairing, brute-force 429, privat
     assert.equal(started.activeSessions, 0);
     assert.ok(typeof started.expiresAt === 'number' && started.expiresAt > Date.now());
 
-    // 1. GET / serves portrait mobile continuity HTML with strict CSP & security headers
     const home = await requestHttp(started.url, '/');
     assert.equal(home.status, 200);
     assert.match(home.headers['content-type'], /text\/html/i);
@@ -375,12 +360,10 @@ test('remote-gateway: enforces auth, single-use pairing, brute-force 429, privat
     assert.ok(home.text.includes("EventSource('/api/events')"));
     assert.ok(!home.text.includes('https://'), 'Must not load external CDNs');
 
-    // 2. Unauthenticated /api/chats returns 401
     const unauth = await requestHttp(started.url, '/api/chats');
     assert.equal(unauth.status, 401);
     assert.equal(unauth.headers['x-frame-options'], 'DENY');
 
-    // 3. Valid /pair?code=... returns 302 + HttpOnly; SameSite=Strict cookie; single-use!
     const pairCode = new URL(started.pairUrl).searchParams.get('code');
     assert.ok(pairCode);
 
@@ -402,7 +385,6 @@ test('remote-gateway: enforces auth, single-use pairing, brute-force 429, privat
     assert.equal(reuse.status, 403);
     assert.equal(gateway.status().activeSessions, 1);
 
-    // 4. Authenticated /api/chats filters out private chats & private-project chats
     const listRes = await requestHttp(started.url, '/api/chats', {
       headers: { cookie: cookieHeader },
     });
@@ -413,7 +395,6 @@ test('remote-gateway: enforces auth, single-use pairing, brute-force 429, privat
     assert.equal(listRes.json.pendingApprovals.length, 1);
     assert.equal(listRes.json.pendingApprovals[0].actionId, 'act-42');
 
-    // Direct access to private chats returns 404
     const priv1 = await requestHttp(started.url, '/api/chats/chat-private-flag', {
       headers: { cookie: cookieHeader },
     });
@@ -423,7 +404,6 @@ test('remote-gateway: enforces auth, single-use pairing, brute-force 429, privat
     });
     assert.equal(priv2.status, 404);
 
-    // Detail for non-private chat returns messages and pendingApprovals
     const detail = await requestHttp(started.url, '/api/chats/chat-1', {
       headers: { cookie: cookieHeader },
     });
@@ -432,7 +412,6 @@ test('remote-gateway: enforces auth, single-use pairing, brute-force 429, privat
     assert.equal(detail.json.pendingApprovals.length, 1);
     assert.equal(detail.json.pendingApprovals[0].actionId, 'act-42');
 
-    // 5. POST /api/chats/:id/prompt invokes sendPrompt cleanly and blocks private chats
     const promptRes = await requestHttp(started.url, '/api/chats/chat-1/prompt', {
       method: 'POST',
       headers: { cookie: cookieHeader },
@@ -457,7 +436,6 @@ test('remote-gateway: enforces auth, single-use pairing, brute-force 429, privat
     });
     assert.equal(privPrompt.status, 404);
 
-    // 6. POST /api/approvals/:actionId settles approval cleanly
     const approveRes = await requestHttp(started.url, '/api/approvals/act-42', {
       method: 'POST',
       headers: { cookie: cookieHeader },
@@ -468,13 +446,11 @@ test('remote-gateway: enforces auth, single-use pairing, brute-force 429, privat
     assert.equal(approvalCalls.length, 1);
     assert.deepEqual(approvalCalls[0], { actionId: 'act-42', chatId: 'chat-1', approved: true, always: false });
 
-    // Bearer master token also authenticates
     const bearerRes = await requestHttp(started.url, '/api/chats', {
       headers: { authorization: `Bearer ${gateway.getMasterToken()}` },
     });
     assert.equal(bearerRes.status, 200);
 
-    // 7. GET /api/events receives live SSE broadcast from gateway.broadcast(...) and filters private chat events
     const sseResult = await new Promise((resolve, reject) => {
       const target = new URL('/api/events', started.url);
       let buffer = '';
@@ -487,10 +463,8 @@ test('remote-gateway: enforces auth, single-use pairing, brute-force 429, privat
           buffer += chunk;
           if (!broadcasted && buffer.includes('event: ping')) {
             broadcasted = true;
-            // Private chat event should be suppressed
             const privSent = gateway.broadcast({ type: 'delta', chatId: 'chat-private-proj', text: 'SECRET' });
             assert.equal(privSent, 0);
-            // Public chat event should arrive
             const pubSent = gateway.broadcast({ type: 'delta', chatId: 'chat-1', text: 'hello mobile' });
             assert.equal(pubSent, 1);
           }
@@ -510,7 +484,6 @@ test('remote-gateway: enforces auth, single-use pairing, brute-force 429, privat
     assert.ok(sseResult.includes('"hello mobile"'));
     assert.ok(!sseResult.includes('SECRET'));
 
-    // 8. revokeAllSessions() immediately invalidates existing cookies (401) and rotates pairing code
     const prevPairUrl = gateway.status().pairUrl;
     const revoked = gateway.revokeAllSessions();
     assert.equal(revoked.revokedCount, 1);
@@ -536,7 +509,6 @@ test('remote-gateway: brute-force invalid pairing codes triggers 429 rate limit 
 
   const started = await gateway.start({ scope: 'loopback', port: 0 });
   try {
-    // 10 bad attempts return 403
     for (let i = 0; i < 10; i++) {
       const bad = await requestHttp(started.url, `/pair?code=wrong-${i}`);
       assert.equal(bad.status, 403, `attempt ${i + 1} should return 403`);
@@ -546,7 +518,6 @@ test('remote-gateway: brute-force invalid pairing codes triggers 429 rate limit 
     assert.equal(blocked.status, 429);
     assert.ok(Number(blocked.headers['retry-after']) >= 1);
 
-    // Open a live SSE connection on a fresh gateway and verify stop() closes it cleanly without hanging
     const sseGateway = createRemoteGateway({ heartbeatMs: 5000 });
     const sseStarted = await sseGateway.start({ scope: 'loopback', port: 0 });
     const closedPromise = new Promise((resolve, reject) => {
@@ -555,7 +526,6 @@ test('remote-gateway: brute-force invalid pairing codes triggers 429 rate limit 
         { headers: { authorization: `Bearer ${sseGateway.getMasterToken()}` } },
         (res) => {
           res.once('data', () => {
-            // Once connected and initial ping received, stop the gateway
             sseGateway.stop().catch(reject);
           });
           res.on('end', () => resolve('ended'));
@@ -593,7 +563,6 @@ test('remote-gateway: pairing code respects 5-minute TTL, rotatePairingCode inva
     const expiredRes = await requestHttp(started.url, `/pair?code=${encodeURIComponent(initialCode)}`);
     assert.equal(expiredRes.status, 403);
 
-    // Rotate produces fresh code and invalidates any previous one
     const rot1 = gateway.rotatePairingCode();
     const code1 = new URL(rot1.pairUrl).searchParams.get('code');
     const rot2 = gateway.rotatePairingCode();
@@ -601,7 +570,6 @@ test('remote-gateway: pairing code respects 5-minute TTL, rotatePairingCode inva
     assert.notEqual(code1, code2);
     assert.equal((await requestHttp(started.url, `/pair?code=${encodeURIComponent(code1)}`)).status, 403);
 
-    // Pair with code2, then revoke via POST /api/revoke-all
     const pairOk = await requestHttp(started.url, `/pair?code=${encodeURIComponent(code2)}`);
     assert.equal(pairOk.status, 302);
     const cookie = extractCookiePair(pairOk.headers['set-cookie']);
@@ -653,11 +621,9 @@ test('remote-gateway: security hardening (session TTL expiry, Host header DNS-re
 
   const started = await gateway.start({ scope: 'loopback', port: 0 });
   try {
-    // 1. DNS rebinding Host header guard rejects mismatched Host with 403
     const rebind = await requestHttp(started.url, '/', { headers: { host: 'evil.example:9999' } });
     assert.equal(rebind.status, 403);
 
-    // 2. Pair and verify Max-Age cookie attribute
     const code1 = new URL(started.pairUrl).searchParams.get('code');
     const pair1 = await requestHttp(started.url, `/pair?code=${encodeURIComponent(code1)}`);
     assert.equal(pair1.status, 302);
@@ -665,7 +631,6 @@ test('remote-gateway: security hardening (session TTL expiry, Host header DNS-re
     assert.match(setCookieStr, /Max-Age=60\b/);
     const cookie1 = extractCookiePair(pair1.headers['set-cookie']);
 
-    // 3. Cross-site Sec-Fetch-Site and Origin: null are rejected with 403 on cookie POSTs
     const crossSite = await requestHttp(started.url, '/api/revoke-all', {
       method: 'POST',
       headers: { cookie: cookie1, 'sec-fetch-site': 'cross-site' },
@@ -693,7 +658,6 @@ test('remote-gateway: security hardening (session TTL expiry, Host header DNS-re
     });
     assert.equal(pubApprove.status, 200);
 
-    // 5. maxSessions=2 evicts oldest session when a 3rd device pairs
     const c2 = new URL(gateway.rotatePairingCode().pairUrl).searchParams.get('code');
     const p2 = await requestHttp(started.url, `/pair?code=${encodeURIComponent(c2)}`);
     const cookie2 = extractCookiePair(p2.headers['set-cookie']);
@@ -705,7 +669,6 @@ test('remote-gateway: security hardening (session TTL expiry, Host header DNS-re
     assert.equal((await requestHttp(started.url, '/api/chats', { headers: { cookie: cookie2 } })).status, 200);
     assert.equal((await requestHttp(started.url, '/api/chats', { headers: { cookie: cookie3 } })).status, 200);
 
-    // 6. Session expires automatically after sessionTtlMs
     fakeNow += 60_001;
     assert.equal(gateway.status().activeSessions, 0);
     assert.equal((await requestHttp(started.url, '/api/chats', { headers: { cookie: cookie3 } })).status, 401);

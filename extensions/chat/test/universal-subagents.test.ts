@@ -110,20 +110,15 @@ test('enforces max 24 subagents, max 60 events per subagent, and <= 220 KB total
 test('hydrates historical settled agents cleanly and settles unfinished running/background agents without stuck spinners', () => {
   const t0 = Date.parse('2026-12-15T19:00:00.000Z');
   const log = [
-    // 1. Settled done agent
     { type: 'subagent_start', id: 'done-1', agent: 'gemini', model: 'gemini-4-neon', effort: 'high', description: 'Done worker', subagentType: 'research', launchedAt: t0, at: t0 },
     { type: 'subagent_end', id: 'done-1', agent: 'gemini', at: t0 + 3000, durationMs: 3000, output: 'Finished cleanly.' },
-    // 2. Settled failed agent with summary
     { type: 'subagent_start', id: 'fail-1', agent: 'claude', model: 'claude-opus-4-7', description: 'Failed worker', subagentType: 'review', launchedAt: t0 + 100, at: t0 + 100 },
     { type: 'subagent_end', id: 'fail-1', agent: 'claude', error: true, at: t0 + 2500, durationMs: 2400, output: 'Build failed.' },
     { type: 'subagent_status', id: 'fail-1', agent: 'claude', status: 'failed', summary: 'Exit code 1', at: t0 + 2501 },
-    // 3. Running foreground agent with an open tool_start when VS Code reloaded mid-turn
     { type: 'subagent_start', id: 'mid-run', agent: 'codex', model: 'gpt-6.2-sol', description: 'Mid-flight worker', subagentType: 'code', launchedAt: t0 + 200, at: t0 + 200 },
     { type: 'subagent_event', id: 'mid-run', agent: 'codex', at: t0 + 500, event: { type: 'tool_start', toolId: 'open-tool', name: 'Bash', command: 'cargo test' } },
-    // 4. Background external agent still running on reload
     { type: 'subagent_start', id: 'bg-1', agent: 'opencode', model: 'opencode/zen', description: 'Background ACP worker', subagentType: 'acp', external: true, launchedAt: t0 + 300, at: t0 + 300 },
     { type: 'subagent_end', id: 'bg-1', agent: 'opencode', launched: true, external: true, at: t0 + 350 },
-    // 5. Stopped agent
     { type: 'subagent_start', id: 'stop-1', agent: 'grok', model: 'grok-4.7', description: 'Stopped worker', subagentType: 'research', launchedAt: t0 + 400, at: t0 + 400 },
     { type: 'subagent_status', id: 'stop-1', agent: 'grok', status: 'stopped', at: t0 + 900 },
   ];
@@ -214,7 +209,6 @@ test('multi-provider round-trip preserves Gemini, Claude, Codex, Copilot, Grok, 
   const persisted = buildSubagentSnapshot(log);
   assert.equal(persisted.length, providers.length);
 
-  // Simulate JSON disk write + read + ChatRun hydration
   const reloadedJson = JSON.parse(JSON.stringify(persisted));
   const hydratedLog = hydrateSubagentLog(reloadedJson);
   const reSnapshotted = buildSubagentSnapshot(hydratedLog);
@@ -248,7 +242,6 @@ test('subagent_settle settles foreground running agents while leaving external a
   assert.equal(snapshot.find((a: any) => a.id === 'fg')?.status, 'stopped');
   assert.equal(snapshot.find((a: any) => a.id === 'ext')?.status, 'running');
 
-  // After a reload/hydration, even external running agents settle to ended (no stuck spinners).
   const hydrated = buildSubagentSnapshot(hydrateSubagentLog(snapshot));
   assert.equal(hydrated.find((a: any) => a.id === 'fg')?.status, 'stopped');
   assert.equal(hydrated.find((a: any) => a.id === 'ext')?.status, 'ended');

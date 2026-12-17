@@ -45,14 +45,12 @@ try {
     const sent = type => page.evaluate(type => window.sent.filter(message => message.type === type), type);
     const modal = page.locator('#feedbackModal');
 
-    // The command palette entry opens the popup too.
     await send({ type: 'openFeedback', kind: 'feature' });
     await modal.waitFor({ state: 'visible' });
     assert.equal(await modal.getByRole('radio', { name: /Request a feature/ }).getAttribute('aria-checked'), 'true');
     await modal.getByRole('radio', { name: /Report a bug/ }).click();
     assert.equal((await sent('feedbackInit')).length, 1, 'opening asks the host for sign-in state and reports');
 
-    // Nothing can be sent before the report has a title and some detail.
     const submit = modal.locator('.fb-submit');
     assert.equal(await submit.isDisabled(), true);
     await send({ type: 'feedbackState', gh: { available: true, login: 'octocat' }, diagnostics: 'Clanker Controller 0.2.5\nEditor: Code 1.147.0\nOS: linux 7.0 (x64)', reports: [] });
@@ -68,19 +66,16 @@ try {
     assert.match(await modal.locator('.fb-pre').innerText(), /Editor: Code 1\.147\.0/);
     await shot(page, `feedback-form-${theme}.png`);
 
-    // Switching kind keeps each draft apart.
     await modal.getByRole('radio', { name: /Request a feature/ }).click();
     assert.equal(await modal.getByRole('textbox', { name: /Summary/ }).inputValue(), '');
     await modal.getByRole('radio', { name: /Report a bug/ }).click();
     assert.match(await modal.getByRole('textbox', { name: /Summary/ }).inputValue(), /Chat freezes/);
 
-    // Clicking anywhere on "Add screenshots or files" opens the file chooser like a button.
     const dropBtn = modal.getByRole('button', { name: /Add screenshots or files/ });
     const [chooser] = await Promise.all([
       page.waitForEvent('filechooser'),
       dropBtn.locator('b').click(),
     ]);
-    // A file switches the flow to the browser and shows a thumbnail with a remove button.
     const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg==', 'base64');
     await chooser.setFiles({ name: 'screenshot.png', mimeType: 'image/png', buffer: png });
     await modal.locator('.fb-file').waitFor();
@@ -90,7 +85,6 @@ try {
     await modal.getByRole('button', { name: 'Remove screenshot.png' }).click();
     assert.match(await submit.innerText(), /Send to GitHub/);
 
-    // Capturing the live Clanker Controller view opens the built-in markup editor and attaches the annotated PNG.
     await modal.getByRole('button', { name: /Capture view/ }).click();
     const markupEditor = page.locator('.markup-editor');
     await markupEditor.waitFor({ state: 'visible', timeout: 5000 });
@@ -110,7 +104,6 @@ try {
     await modal.locator('.fb-remove').click();
     assert.match(await submit.innerText(), /Send to GitHub/);
 
-    // Pick view minimizes Feedback into a floating capture bar and restores on Cancel.
     await modal.getByRole('button', { name: /Pick view/ }).click();
     await modal.waitFor({ state: 'hidden' });
     const capBar = page.locator('.fb-capture-bar');
@@ -128,7 +121,6 @@ try {
     assert.match(await modal.locator('.fb-done h3').innerText(), /Report #41 is live/);
     await shot(page, `feedback-done-${theme}.png`);
 
-    // Your reports: status, edit, withdraw.
     const pending = { id: 'r2', type: 'feature', title: 'Pin a model per project', description: 'A longer description of the idea.', state: 'pending', created: Date.now() - 3600e3 };
     const closed = { id: 'r3', type: 'bug', title: 'Settings search loses focus', state: 'closed', reason: 'completed', number: 12, url: 'https://github.com/x/y/issues/12', created: Date.now() - 5 * 86400e3, comments: 2 };
     await send({ type: 'feedbackDone', op: 'feedbackRefresh', ok: true, reports: [issue, pending, closed] });
@@ -154,7 +146,6 @@ try {
     await send({ type: 'feedbackDone', op: 'feedbackWithdraw', ok: true, mode: 'cli', reports: [{ ...issue, state: 'closed', reason: 'not_planned' }] });
     assert.match(await modal.locator('.fb-status').innerText(), /Closed/);
 
-    // Errors stay on the form and can be retried.
     await modal.getByRole('tab', { name: 'New' }).click();
     await modal.getByRole('textbox', { name: /Summary/ }).fill('Another thing');
     await modal.getByRole('textbox', { name: 'Details' }).fill('Something else that went wrong today.');
@@ -164,7 +155,6 @@ try {
     assert.equal(await modal.locator('.fb-submit').isEnabled(), true);
     assert.equal(await modal.getByRole('textbox', { name: /Summary/ }).inputValue(), 'Another thing', 'nothing typed is lost');
 
-    // Without the CLI the browser flow is explained and there is no "instead" button.
     await send({ type: 'feedbackState', gh: { available: false }, diagnostics: 'x', reports: [] });
     assert.match(await modal.locator('.fb-submit').innerText(), /Continue on GitHub/);
     assert.equal(await modal.getByRole('button', { name: 'Open in browser instead' }).isVisible(), false);
@@ -173,7 +163,6 @@ try {
     assert.match(await modal.locator('.fb-done').innerText(), /Submit new issue[\s\S]*folder[\s\S]*clipboard/);
     await shot(page, `feedback-browser-${theme}.png`);
 
-    // Escape closes the popup.
     await page.keyboard.press('Escape');
     await modal.waitFor({ state: 'hidden' });
     assert.deepEqual(errors, [], `no page errors (${theme})`);

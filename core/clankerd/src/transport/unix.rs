@@ -202,7 +202,6 @@ fn peer_is_same_user(stream: &UnixStream) -> io::Result<bool> {
     target_os = "dragonfly"
 )))]
 fn peer_is_same_user(_stream: &UnixStream) -> io::Result<bool> {
-    // Socket mode 0600 already limits who can connect.
     Ok(true)
 }
 

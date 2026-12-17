@@ -1,9 +1,5 @@
 'use strict';
 
-// Detects when an AI turn is actively building or rendering a CAD / 3D model
-// (Blender, SolidCraft MCP, build123d, CadQuery, OpenSCAD, FreeCAD, text-to-cad, or 3D file exports)
-// and emits live progress / revision descriptors so Clanker Controller can render an interactive
-// live 3D preview inline while the model is still being worked on.
 
 const fs = require('node:fs') as typeof import('node:fs');
 const path = require('node:path') as typeof import('node:path');
@@ -94,12 +90,10 @@ interface CadArtifactDescriptor {
   imageDataUri: string;
 }
 
-// Interactive 3D / CAD formats supported directly by Clanker's built-in 3D viewer (plus .blend -> GLB).
 const LIVE_CAD_MODEL_EXTS = new Set<string>([
   '.glb', '.gltf', '.blend', '.3mf', '.step', '.stp', '.stl', '.obj', '.ply', '.iges', '.igs', '.dxf',
 ]);
 
-// Priority order when a single tool step writes multiple 3D formats (prefer rich multi-part/material formats).
 const FORMAT_PRIORITY: readonly string[] = [
   '.glb', '.gltf', '.blend', '.3mf', '.step', '.stp', '.stl', '.obj', '.ply', '.iges', '.igs', '.dxf',
 ];
@@ -130,8 +124,8 @@ function createCadLiveTracker(): CadLiveTracker {
     engine: '',
     revision: 0,
     sessionStartedAt: 0,
-    activeTools: new Map<string, ActiveCadTool>(), // toolId -> { engine, stepLabel, isCadTool, startedAt, targetFile }
-    seenFiles: new Map<string, SeenFileRecord>(), // resolvedPath -> { mtimeMs, size }
+    activeTools: new Map<string, ActiveCadTool>(),
+    seenFiles: new Map<string, SeenFileRecord>(),
     lastModelPath: '',
     lastRenderPath: '',
   };
@@ -163,8 +157,6 @@ function humanizeMcpStep(server: string, fn: string): string {
   return `${brand} ${op.replace(/[_-]+/g, ' ').trim()}`.trim();
 }
 
-// Split a shell command into top-level executable segments (respecting quotes and escapes so
-// quoted arguments like `rg "solidcraft|blender"` stay inside one segment).
 function splitShellSegments(command: string): string[] {
   const src = String(command || '');
   const segments: string[] = [];
@@ -373,7 +365,6 @@ function classifyShellSegment(segment: string): ShellStepMatch | null {
     return null;
   }
 
-  // Python / uv / pipx running CAD builders or 3D export scripts.
   const isPython = /^(?:python(?:\d+(?:\.\d+)?)?|py)(?:\.exe)?$/.test(execBase);
   const isPyRunner = (execBase === 'uv' || execBase === 'uv.exe' || execBase === 'pipx' || execBase === 'pipx.exe')
     && String(args[0] || '').toLowerCase() === 'run';
@@ -426,10 +417,6 @@ function classifyShellStep(command: string): ShellStepMatch | null {
   return null;
 }
 
-/**
- * Inspects a `tool_start` event and returns `{ active: true, engine, stepLabel, targetFile }`
- * when the tool is actively building, editing, or rendering a CAD / 3D model.
- */
 function detectCadActivityStart(event: CadToolEvent | null | undefined, tracker: CadLiveTracker | null = null): CadActivityStart | null {
   if (!event || isImageGenEvent(event)) return null;
   const name = String(event.name || '').trim();
@@ -440,7 +427,6 @@ function detectCadActivityStart(event: CadToolEvent | null | undefined, tracker:
 
   let match: CadActivityStart | null = null;
 
-  // 1. CAD / 3D MCP tools (SolidCraft, build123d, Blender MCP, text-to-cad, Onshape, etc.)
   const mcp = CAD_MCP_RE.exec(name);
   if (mcp && CAD_MCP_SERVERS_RE.test(mcp[1])) {
     const srv = mcp[1].toLowerCase();
@@ -453,13 +439,11 @@ function detectCadActivityStart(event: CadToolEvent | null | undefined, tracker:
     match = { active: true, engine: 'cad', stepLabel: 'Building CAD model', targetFile: file };
   }
 
-  // 2. Shell / bash / command execution running Blender, CAD builders, or 3D export scripts
   if (!match && /^(?:bash|shell|run_command|execute_command|terminal|command|exec)$/i.test(lowName)) {
     const shell = classifyShellStep(command);
     if (shell) match = { active: true, ...shell, targetFile: '' };
   }
 
-  // 3. Direct edits / writes to CAD / 3D files or scripts during an active CAD session
   if (!match && /^(?:edit|edit_file|write|write_file|create|create_file|patch|apply_patch|replace_file_content|multi_replace_file_content)$/i.test(lowName)) {
     const target = file || command;
     const base = path.basename(target);
@@ -566,7 +550,7 @@ function resolveCandidatePath(raw: string | null | undefined, baseDirs: readonly
     try {
       const st = fs.statSync(full);
       if (st.isFile() && st.size > 0) return full;
-    } catch { /* try next */ }
+    } catch {   }
   }
   return '';
 }
@@ -606,10 +590,6 @@ function hasFileChanged(resolved: string, stat: import('node:fs').Stats, tracker
   return prev.mtimeMs !== stat.mtimeMs || prev.size !== stat.size;
 }
 
-/**
- * Inspects a `tool_end` event and returns a live preview update descriptor when a 3D/CAD model file
- * was created or updated on disk, or when a CAD/3D tool produced a rendered preview image / screenshot.
- */
 function detectCadArtifact(event: CadToolEvent | null | undefined, tracker: CadLiveTracker | null = null, workspaceDir: string = ''): CadArtifactDescriptor | null {
   if (!event || isImageGenEvent(event)) return null;
   const toolId = String(event.toolId || '');
@@ -630,7 +610,6 @@ function detectCadArtifact(event: CadToolEvent | null | undefined, tracker: CadL
     ...extractCandidatePaths(event.command),
   ];
 
-  // Deduplicate resolved existing files, separating 3D models from rendered preview images.
   const seenResolved = new Set<string>();
   const models: ResolvedCadCandidate[] = [];
   const images: ResolvedCadCandidate[] = [];
@@ -674,7 +653,6 @@ function detectCadArtifact(event: CadToolEvent | null | undefined, tracker: CadL
     }
   }
 
-  // 1. Prefer a newly created or updated interactive 3D / CAD model file.
   const changedModels = models.filter((m) => m.changed);
   if (changedModels.length) {
     changedModels.sort((a, b) => {
@@ -704,7 +682,6 @@ function detectCadArtifact(event: CadToolEvent | null | undefined, tracker: CadL
     };
   }
 
-  // 2. Inline image returned directly by a CAD/3D MCP tool (e.g. SolidCraft `screenshot` or build123d `render_view`).
   if (isCadTool && Array.isArray(event.images) && event.images.length) {
     const img = event.images.find((entry): entry is ToolInlineImage & { data: string } => Boolean(entry?.data && typeof entry.data === 'string'));
     if (img) {
@@ -730,7 +707,6 @@ function detectCadArtifact(event: CadToolEvent | null | undefined, tracker: CadL
     }
   }
 
-  // 3. Rendered preview PNG/JPG/WebP written by a CAD/3D tool (Blender render, clanker-preview, review-shots).
   const changedImages = images.filter((m) => m.changed);
   if (isCadTool && changedImages.length) {
     changedImages.sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);

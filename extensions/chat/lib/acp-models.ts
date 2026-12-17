@@ -107,7 +107,6 @@ interface AcpCatalogModelEntry {
   acpMode?: string;
 }
 
-/** Extract the command basename without extension (lowercase). */
 function commandBasename(command: string | undefined | null): string {
   const raw = String(command || '').trim();
   if (!raw) return '';
@@ -116,7 +115,6 @@ function commandBasename(command: string | undefined | null): string {
   return base.replace(/\.(?:exe|cmd|bat|ps1|sh|mjs|cjs|js)$/i, '').toLowerCase();
 }
 
-/** True when this ACP agent ID or command corresponds to OpenCode. */
 function isOpenCodeAgent(id: string, spec: AcpAgentSpec | null | undefined): boolean {
   const normId = String(id || '').trim().toLowerCase();
   if (normId === 'opencode' || normId.startsWith('opencode-')) return true;
@@ -124,7 +122,6 @@ function isOpenCodeAgent(id: string, spec: AcpAgentSpec | null | undefined): boo
   return base === 'opencode';
 }
 
-/** Strip `//` and `/* ... *\/` comments from JSONC safely without breaking URLs inside strings. */
 function stripJsoncComments(raw: string): string {
   let out = '';
   let inString = false;
@@ -164,10 +161,6 @@ function stripJsoncComments(raw: string): string {
   return out.replace(/,\s*([}\]])/g, '$1');
 }
 
-/**
- * Turn a raw model slug (e.g. `anthropic/claude-sonnet-4-5` or `openai/gpt-5.1-codex`)
- * into a crisp human-readable model name (`Claude Sonnet 4.5`, `GPT-5.1 Codex`).
- */
 function formatModelIdentity(modelId: string, explicitName?: string): { label: string; shortLabel: string; upstreamProvider: string; company: string | null } {
   const raw = String(modelId || '').trim();
   const slashIdx = raw.indexOf('/');
@@ -179,7 +172,6 @@ function formatModelIdentity(modelId: string, explicitName?: string): { label: s
 
   let label = typeof explicitName === 'string' && explicitName.trim() ? explicitName.trim() : '';
   if (!label) {
-    // Join numeric minor versions like `4-5` -> `4.5`, `2-5` -> `2.5` while keeping model words spaced.
     const versionJoined = tail
       .replace(/\b(\d+)-(\d+)\b/g, '$1.$2')
       .replace(/[-_]+/g, ' ')
@@ -198,7 +190,6 @@ function formatModelIdentity(modelId: string, explicitName?: string): { label: s
         return word.charAt(0).toUpperCase() + word.slice(1);
       })
       .join(' ') || raw;
-    // Normalize `GPT 5` -> `GPT-5` when appropriate
     label = label.replace(/^GPT (\d)/, 'GPT-$1');
   }
 
@@ -214,12 +205,6 @@ function formatModelIdentity(modelId: string, explicitName?: string): { label: s
   };
 }
 
-/**
- * Extract model entries from ACP `initialize`, `session/new`, `session/load`, or `config_option_update` payloads.
- * Supports:
- *  - `configOptions` entries where `category === 'model'` or `id === 'model'` (flat and grouped `options`)
- *  - `models` object (`{ currentModelId, availableModels: [...] }`) or direct array
- */
 function extractModelsFromAcpResult(payload: unknown): { models: RawDiscoveredAcpModel[]; currentModelId: string | null } {
   if (!payload || typeof payload !== 'object') {
     return { models: [], currentModelId: null };
@@ -240,7 +225,6 @@ function extractModelsFromAcpResult(payload: unknown): { models: RawDiscoveredAc
     });
   };
 
-  // 1. ACP `configOptions` (standard ACP v1 model selector config option)
   const configOptions = Array.isArray(obj.configOptions) ? obj.configOptions : [];
   for (const opt of configOptions) {
     if (!opt || typeof opt !== 'object') continue;
@@ -254,7 +238,6 @@ function extractModelsFromAcpResult(payload: unknown): { models: RawDiscoveredAc
     for (const item of rawOptions) {
       if (!item || typeof item !== 'object') continue;
       if (Array.isArray(item.options)) {
-        // Grouped config options: `{ group, name, options: [{ value, name, description }] }`
         for (const sub of item.options) {
           if (!sub || typeof sub !== 'object') continue;
           const val = sub.value ?? sub.id ?? sub.modelId;
@@ -279,7 +262,6 @@ function extractModelsFromAcpResult(payload: unknown): { models: RawDiscoveredAc
     }
   }
 
-  // 2. ACP `models` (`{ currentModelId, availableModels: [{ modelId, name, description }] }` or array)
   const rawModels = obj.models;
   if (rawModels && typeof rawModels === 'object' && !Array.isArray(rawModels)) {
     if (typeof rawModels.currentModelId === 'string' && rawModels.currentModelId.trim()) {
@@ -317,7 +299,6 @@ function extractModelsFromAcpResult(payload: unknown): { models: RawDiscoveredAc
     }
   }
 
-  // Also accept direct `availableModels` array at top level (e.g. from `AcpClient` instance snapshot)
   if (Array.isArray(obj.availableModels)) {
     if (typeof obj.currentModelId === 'string' && obj.currentModelId.trim()) {
       currentModelId = currentModelId || obj.currentModelId.trim();
@@ -353,7 +334,6 @@ function extractModelsFromAcpResult(payload: unknown): { models: RawDiscoveredAc
   return { models, currentModelId };
 }
 
-/** Parse `opencode models` CLI output (plain `provider/model` lines, table lines, or JSON output). */
 function parseOpenCodeModelsOutput(stdout: string): RawDiscoveredAcpModel[] {
   const cleaned = String(stdout || '').replace(ANSI_ESCAPE_RE, '').trim();
   if (!cleaned) return [];
@@ -371,7 +351,6 @@ function parseOpenCodeModelsOutput(stdout: string): RawDiscoveredAcpModel[] {
     }
   };
 
-  // Attempt JSON parse first (in case JSON output was emitted)
   if (cleaned.startsWith('[') || cleaned.startsWith('{')) {
     try {
       const parsed = JSON.parse(cleaned);
@@ -408,17 +387,14 @@ function parseOpenCodeModelsOutput(stdout: string): RawDiscoveredAcpModel[] {
         if (byId.size > 0) return [...byId.values()];
       }
     } catch {
-      // Fall through to line-by-line parser (verbose `opencode models` mixes header lines + JSON blocks)
     }
   }
 
-  // Standard `opencode models` emits one `provider/model` per line (or `provider/model  Display Name` / followed by indented JSON)
   const lines = cleaned.split(/\r?\n/);
   let currentLineModel: string | null = null;
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
     if (!trimmed) continue;
-    // Skip JSON metadata lines in `--verbose` mode, but peek at `"name": "..."` for the current model
     if (trimmed.startsWith('{') || trimmed.startsWith('}') || trimmed.startsWith('"') || trimmed.startsWith(']') || trimmed.startsWith('[')) {
       if (currentLineModel) {
         const nameMatch = /^"name"\s*:\s*"([^"]+)"/.exec(trimmed);
@@ -429,9 +405,7 @@ function parseOpenCodeModelsOutput(stdout: string): RawDiscoveredAcpModel[] {
       }
       continue;
     }
-    // Ignore log/warning/status prefixes
     if (/^(?:info|warn|error|debug|usage:|options:|commands:)/i.test(trimmed)) continue;
-    // Match `provider/model-id` as first whitespace token
     const tokenMatch = /^([a-z0-9][a-z0-9._-]*\/[a-z0-9][a-z0-9._:@/-]*)(?:\s+(.*))?$/i.exec(trimmed);
     if (tokenMatch) {
       const modelId = tokenMatch[1];
@@ -445,10 +419,6 @@ function parseOpenCodeModelsOutput(stdout: string): RawDiscoveredAcpModel[] {
   return [...byId.values()];
 }
 
-/**
- * Read OpenCode local configuration (`opencode.json` / `opencode.jsonc`) from workspace or XDG config dir
- * to discover the default model, explicitly configured provider models, and enabled/disabled provider filters.
- */
 function readOpenCodeLocalConfig(
   { home = os.homedir(), cwd = '', env = process.env }: { home?: string; cwd?: string; env?: NodeJS.ProcessEnv } = {},
 ): {
@@ -513,7 +483,6 @@ function readOpenCodeLocalConfig(
         }
       }
     } catch {
-      // Ignore unreadable or invalid user config files
     }
   }
 
@@ -598,7 +567,6 @@ function formatAcpModelEntries(
   return list;
 }
 
-/** Run a CLI command asynchronously and capture stdout/stderr without throwing on exit code. */
 function runCommandCapture(
   command: string,
   args: string[],
@@ -714,7 +682,6 @@ async function discoverAcpAgentModels({
     }
   };
 
-  // 0. Extract any models already returned in an existing `probeResult`
   if (probeResult && typeof probeResult === 'object') {
     const fromProbe = extractModelsFromAcpResult(probeResult);
     if (fromProbe.models.length) {
@@ -724,7 +691,6 @@ async function discoverAcpAgentModels({
     }
   }
 
-  // 1. OpenCode zero-prompt discovery: `opencode models` + local `opencode.json`
   const openCode = isOpenCodeAgent(id, spec);
   if (openCode) {
     const localCfg = readOpenCodeLocalConfig({ home, cwd, env: mergedEnv });
@@ -759,7 +725,6 @@ async function discoverAcpAgentModels({
     }
   }
 
-  // 2. ACP protocol discovery (`initialize` + `session/new` `configOptions` / `models`)
   if (resolved.found && !skipAcpSession && (collected.size === 0 || !openCode)) {
     const client = createClient({
       agent: id,
@@ -801,11 +766,10 @@ async function discoverAcpAgentModels({
         error = err instanceof Error ? err.message : String(err);
       }
     } finally {
-      try { client.dispose?.(); } catch { /* ignore */ }
+      try { client.dispose?.(); } catch {   }
     }
   }
 
-  // Ensure explicit configured `spec.model` is always present if set
   if (spec.model && !collected.has(spec.model) && collected.size > 0) {
     collected.set(spec.model, { modelId: spec.model, isDefault: true });
   }

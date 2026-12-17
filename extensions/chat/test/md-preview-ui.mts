@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 import { openChat } from './ui-tester/boot.mts';
 
-// A .md attachment opens formatted (headings, bold, tables, code); "Source" shows the numbered lines.
 const shots = path.resolve(fileURLToPath(new URL('../../../out/ui-review/', import.meta.url)));
 fs.mkdirSync(shots, { recursive: true });
 const MD = '# Agent Handoff Specification\n\n**Last Verified:** December 1, 2026\n\n---\n\n## 1. Overview\n\nUse a **two-tier** strategy with `code`:\n\n1. **Tier 1** — hubs\n2. **Tier 2** — feeds\n\n| Hub | Endpoint | Cadence |\n| :--- | :--- | :--- |\n| **BenchLeader** | `https://www.benchleader.com/data.json` | Hourly |\n| **llm.ing** | `https://llm.ing/benchmarks` | Daily |\n\n<script>unsafe()</script>\n';

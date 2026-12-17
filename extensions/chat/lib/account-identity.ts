@@ -13,8 +13,6 @@ const jwtClaims = (token) => {
 };
 const email = (value) => (typeof value === 'string' && /^[^\s@]+@[^\s@]+$/.test(value.trim()) ? value.trim() : null);
 
-// agy keeps an added profile's token in a file (with its email); the sign-in already on the computer sits in the system keyring,
-// so for that one the newest log line "authenticated successfully as …" names it.
 const AUTH_LINE = /authenticated successfully as (\S+@\S+)/g;
 function geminiLogEmail(dir) {
   let names;
@@ -34,7 +32,6 @@ function geminiLogEmail(dir) {
   return null;
 }
 
-/** { key, text } for the account a profile directory is signed in to, or null. `dir`: HOME (gemini) or the CLI's own home. */
 function identityOf(agent, dir, { keyring = false } = {}) {
   if (!dir) return null;
   let text = null;
@@ -43,7 +40,6 @@ function identityOf(agent, dir, { keyring = false } = {}) {
     text = email(readJson(path.join(cli, 'antigravity-oauth-token'))?.id_token_email);
     if (!text && keyring) {
       const lastSignIn = geminiLogEmail(path.join(cli, 'log'));
-      // The OAuth log records who signed in at the time, not who the keyring is using now.
       if (lastSignIn) return { text: lastSignIn, verified: false };
     }
   } else if (agent === 'codex') {

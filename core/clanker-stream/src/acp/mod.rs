@@ -59,7 +59,6 @@ enum PendingRpcKind {
     SessionPrompt,
 }
 
-/// Native Rust ACP v1 stdio JSON-RPC 2.0 driver.
 pub struct AcpDriver {
     agent_id: String,
     host_capabilities: AcpClientCapabilities,
@@ -258,7 +257,6 @@ impl AcpDriver {
         };
         let agent = self.agent_id.clone();
 
-        // ACP v2 / nested child routing: route updates tagged with parentToolCallId to their subagent card.
         if let Some(parent_id) = extract_parent_tool_call_id(params, update) {
             if self.started_subagent_ids.contains(&parent_id)
                 && matches!(
@@ -286,12 +284,10 @@ impl AcpDriver {
             }
         }
 
-        // ACP v2 native subagent_update upsert.
         if kind == "subagent_update" {
             return self.handle_subagent_update(update);
         }
 
-        // ACP v1 delegated subagent tool_call / tool_call_update interception.
         if kind == "tool_call" && is_acp_subagent_tool(update) {
             let tool_id = str_field(update, "toolCallId").unwrap_or_default();
             if !tool_id.is_empty() {
@@ -1941,7 +1937,6 @@ mod tests {
             other => panic!("expected initialize request, got {other:?}"),
         };
 
-        // 1. initialize response -> session/new
         let after_init = drv.feed_jsonrpc(JsonRpcMessage::Response {
             id: init_id,
             result: json!({
@@ -1957,7 +1952,6 @@ mod tests {
             other => panic!("expected session/new, got {other:?}"),
         };
 
-        // 2. session/new response -> session + mode_change + session/prompt
         let after_new = drv.feed_jsonrpc(JsonRpcMessage::Response {
             id: new_id,
             result: json!({
@@ -1982,7 +1976,6 @@ mod tests {
             other => panic!("expected session/prompt, got {other:?}"),
         };
 
-        // 3. Streaming updates: thought, tool_call, permission request, approval response, tool_end w/ diff, plan, delta
         let thought = drv.feed_stdout(&json!({
             "jsonrpc": "2.0",
             "method": "session/update",
@@ -2108,7 +2101,6 @@ mod tests {
         let mut drv = AcpDriver::new("acp:cline");
         let start = drv.start_turn(&sample_req("Inspect files", None)).unwrap();
 
-        // initialize advertises fs.readTextFile, fs.writeTextFile, and terminal = true
         match &start[1] {
             DriverAction::SendJsonRpc(JsonRpcMessage::Request { method, params, .. }) => {
                 assert_eq!(method, "initialize");
@@ -2123,7 +2115,6 @@ mod tests {
             other => panic!("expected initialize request, got {other:?}"),
         }
 
-        // 1. fs/read_text_file -> RequestCapability -> ok response -> JSON-RPC Response
         let read_req = drv.feed_stdout(
             &json!({
                 "jsonrpc": "2.0",
@@ -2150,7 +2141,6 @@ mod tests {
             }) if s == "fs-read-1" && result["content"] == "hello\n"
         ));
 
-        // 2. fs/write_text_file path-escape error preserves JSON-RPC -32602
         let escape_req = drv.feed_stdout(
             &json!({
                 "jsonrpc": "2.0",
@@ -2186,7 +2176,6 @@ mod tests {
                 && error.data.is_none()
         ));
 
-        // 3. All 5 terminal/* methods forward and roundtrip
         for (idx, (method, params, reply)) in [
             (
                 "terminal/create",
@@ -2267,7 +2256,6 @@ mod tests {
             other => panic!("expected initialize request, got {other:?}"),
         }
 
-        // Read is forwarded
         let read = drv.feed_stdout(
             &json!({
                 "jsonrpc": "2.0",
@@ -2282,7 +2270,6 @@ mod tests {
             DriverAction::RequestCapability { method, .. } if method == "fs/read_text_file"
         ));
 
-        // Write and terminal are rejected with -32601
         for method in ["fs/write_text_file", "terminal/create"] {
             let rej = drv.feed_stdout(
                 &json!({
@@ -2326,7 +2313,6 @@ mod tests {
             other => panic!("expected session/new, got {other:?}"),
         };
 
-        // session/new returns code + plan modes; plan_mode=true triggers session/set_mode first.
         let after_new = drv.feed_jsonrpc(JsonRpcMessage::Response {
             id: new_id,
             result: json!({
@@ -2355,7 +2341,6 @@ mod tests {
             other => panic!("expected session/set_mode, got {other:?}"),
         };
 
-        // Agent returns -32601 for session/set_mode -> driver ignores gracefully and advances to session/set_model.
         let after_mode_err = drv.feed_jsonrpc(JsonRpcMessage::ErrorResponse {
             id: set_mode_id,
             error: clanker_protocol::JsonRpcError {
@@ -2383,7 +2368,6 @@ mod tests {
             other => panic!("expected session/set_model, got {other:?}"),
         };
 
-        // session/set_model succeeds -> driver sends session/prompt.
         let after_model = drv.feed_jsonrpc(JsonRpcMessage::Response {
             id: set_model_id,
             result: json!({}),
@@ -2398,7 +2382,6 @@ mod tests {
     fn single_shot_terminal_tool_call_meta_name_raw_output_and_usage_update() {
         let mut drv = AcpDriver::new("acp:kimi");
 
-        // Single-shot completed tool_call with _meta.claudeCode.toolName and rawOutput object
         let single_shot = drv.feed_stdout(
             &json!({
                 "jsonrpc": "2.0",
@@ -2435,7 +2418,6 @@ mod tests {
             if p.name.as_deref() == Some("Bash") && p.error == Some(false) && p.output.as_deref() == Some("3 passed\n1 warning")
         ));
 
-        // usage_update emits StreamEvent::Usage
         let usage = drv.feed_stdout(
             &json!({
                 "jsonrpc": "2.0",
@@ -2460,7 +2442,6 @@ mod tests {
             })
         ));
 
-        // config_option_update & session_info_update handled cleanly without error
         let cfg = drv.feed_stdout(
             &json!({
                 "jsonrpc": "2.0",
@@ -2526,7 +2507,6 @@ mod tests {
                 .collect()
         };
 
-        // 1. ACP v1 delegated subagent tool_call -> subagent_start (raw tool_start suppressed)
         let start = emit_vals(
             drv.feed_stdout(
                 &json!({
@@ -2559,7 +2539,6 @@ mod tests {
         assert_eq!(start[0]["prompt"], "List all unprotected endpoints");
         assert_eq!(start[0]["agent"], "opencode");
 
-        // 2. Child routing via parentToolCallId (message chunk + child tool_call)
         let child_msg = emit_vals(
             drv.feed_stdout(
                 &json!({
@@ -2609,7 +2588,6 @@ mod tests {
         assert_eq!(child_tool[0]["event"]["type"], "tool_start");
         assert_eq!(child_tool[0]["event"]["toolId"], "inner-read-1");
 
-        // 3. ACP v1 tool_call_update progress & completion
         let prog = emit_vals(
             drv.feed_stdout(
                 &json!({
@@ -2658,7 +2636,6 @@ mod tests {
         assert_eq!(end[0]["error"], false);
         assert_eq!(end[0]["launched"], false);
 
-        // 4. Normal update_plan tool_call stays a normal tool_start (NOT subagent)
         let plan_tool = emit_vals(
             drv.feed_stdout(
                 &json!({
@@ -2680,7 +2657,6 @@ mod tests {
         assert_eq!(plan_tool.len(), 1);
         assert_eq!(plan_tool[0]["type"], "tool_start");
 
-        // 5. ACP v2 native subagent_update upsert lifecycle
         let v2_start = emit_vals(
             drv.feed_stdout(
                 &json!({

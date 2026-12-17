@@ -49,8 +49,6 @@ impl NdjsonFramer {
         self.max_line_bytes
     }
 
-    /// Feeds arbitrary bytes (including partial multi-byte UTF-8 sequences) and
-    /// returns every complete line (or per-line framing error) found in order.
     pub fn push(&mut self, chunk: &[u8]) -> Vec<Result<String, FramingError>> {
         let mut out = Vec::new();
         let mut rest = chunk;
@@ -109,7 +107,6 @@ impl NdjsonFramer {
         out
     }
 
-    /// Flushes any trailing unterminated line at EOF.
     pub fn finish(&mut self) -> Option<Result<String, FramingError>> {
         if self.discarding_oversized {
             self.discarding_oversized = false;
@@ -133,7 +130,6 @@ impl NdjsonFramer {
     }
 }
 
-/// Streaming NDJSON reader with a strict per-line byte bound.
 pub struct NdjsonReader<R> {
     reader: R,
     max_line_bytes: usize,

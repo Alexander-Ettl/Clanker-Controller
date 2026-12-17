@@ -37,7 +37,6 @@ function pathEntries(raw) {
     .filter(Boolean);
 }
 
-/** True when `name` is already executable on `env`'s PATH. */
 function hasOnPath(name, env = process.env, { platform = process.platform } = {}) {
   const dirs = pathEntries(env[pathKeyOf(env, platform)]);
   const candidates = platform === 'win32' ? [`${name}.exe`, `${name}.cmd`] : [name];
@@ -49,7 +48,6 @@ function hasOnPath(name, env = process.env, { platform = process.platform } = {}
   return false;
 }
 
-// Newest-first `<base>/<prefix>*/resources/app` directories (e.g. ~/.local/opt/vscode-1.147.0/resources/app).
 function versionedAppRoots(base, prefix) {
   let names;
   try { names = fs.readdirSync(base); } catch { return []; }
@@ -96,13 +94,11 @@ function ripgrepSubdirs(platform = process.platform, arch = process.arch) {
   ];
 }
 
-/** Register the running IDE's `vscode.env.appRoot` so bundled ripgrep lookup hits it first. */
 function configureAppRoot(appRoot) {
   configuredAppRoot = typeof appRoot === 'string' ? appRoot.trim() : '';
   rgDirCache.clear();
 }
 
-/** Locates a directory containing VS Code / Antigravity's bundled `rg` binary, or null. */
 function findBundledRipgrepDir({ appRoot = configuredAppRoot, platform = process.platform, arch = process.arch, home = os.homedir(), env = process.env, skipCache = false } = {}) {
   const key = `${appRoot || ''}|${platform}|${arch}|${home}`;
   if (!skipCache && rgDirCache.has(key)) return rgDirCache.get(key);

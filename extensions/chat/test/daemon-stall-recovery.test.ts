@@ -1,7 +1,5 @@
 'use strict';
 
-// Tests for daemon freeze detection (`daemon_stalled` / `daemon_recovered`) and targeted
-// primary-only hard-kill restart (`restartLocalDaemon({ force: true, scope: 'primary' })`).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -56,7 +54,7 @@ function makeFakeDaemonClient(pid: number, onSendCommand: (cmd: any) => Promise<
 
 test('RustStreamEngine emits daemon_stalled when daemon never acknowledges start_turn and clears on recovery', async () => {
   const events: any[] = [];
-  const fakeClient = makeFakeDaemonClient(664294, () => new Promise(() => { /* intentionally wedged */ }));
+  const fakeClient = makeFakeDaemonClient(664294, () => new Promise(() => {   }));
   const engine = new RustStreamEngine({
     chatId: 'stall-test-1',
     daemonStartAckTimeoutMs: 60,
@@ -73,7 +71,6 @@ test('RustStreamEngine emits daemon_stalled when daemon never acknowledges start
   assert.equal(stalled.pid, 664294);
   assert.equal(stalled.chatId, 'stall-test-1');
 
-  // If an event later arrives from the daemon, emit daemon_recovered.
   engine._onCoreEvent({ type: 'delta', text: 'recovered', agent: 'claude' }, engine._currentTurnId);
   assert.ok(events.some((e) => e.type === 'daemon_recovered'), 'should emit daemon_recovered on subsequent event');
 
@@ -123,7 +120,6 @@ test('RustStreamEngine attachToExistingTurn probes active_pids and detects a wed
           socket.write(`${JSON.stringify({ v: 1, kind: 'res', id: msg.id, ok: true, result: { chatId: msg.params.chatId, active: true, turnId: 'turn-reattached-1', agent: 'claude', model: 'claude-opus-4-6', replayed: [], pendingApprovals: [] } })}\n`);
         } else if (msg.kind === 'cmd') {
           receivedCmds.push(msg.command);
-          // Intentionally ignore `active_pids` to simulate a wedged multiplexer thread!
         }
       }
     });
@@ -166,13 +162,11 @@ test('restartLocalDaemon({ force: true, scope: "primary" }) hard-kills an unresp
   const fakeSocket = path.join(tmpDir, 'stuck.sock');
   fs.writeFileSync(fakeSocket, '');
 
-  // Spawn a real dummy process that ignores SIGTERM (simulating a completely frozen daemon).
   const stuckProc = spawn(
     process.execPath,
     ['-e', "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000);"],
     { stdio: 'ignore' },
   );
-  // Spawn a second dummy process representing a healthy older draining daemon.
   const drainingProc = spawn(
     process.execPath,
     ['-e', 'setInterval(() => {}, 1000);'],

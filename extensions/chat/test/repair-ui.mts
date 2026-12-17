@@ -5,7 +5,6 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
-// Settings > Developer: the Reset & repair row. Repair posts at once; Reset asks in place first; the result lands in the status line.
 const { resolveMediaScriptPath } = createRequire(import.meta.url)('../lib/webview-assets.ts');
 const media = path.resolve(fileURLToPath(new URL('../media/', import.meta.url)));
 const shots = path.resolve(fileURLToPath(new URL('../../../out/ui-review/', import.meta.url)));
@@ -47,7 +46,6 @@ try {
   await result({ action: 'repair', ok: true, fixed: ['removed 2 leftover temporary files', 'cleared 1 stale lock'] });
   assert.match(await status.innerText(), /Repaired: removed 2 leftover temporary files; cleared 1 stale lock\./);
 
-  // Reset asks first, and Cancel / Escape send nothing.
   await reset.click();
   const confirm = page.locator('.cs-confirm[data-for=reset]');
   assert.equal(await confirm.isVisible(), true);
@@ -76,7 +74,7 @@ try {
     const card = page.locator('[data-role=repairClanker]').locator('xpath=ancestor::section');
     const row = page.locator('[data-role=repairClanker]').locator('xpath=ancestor::div[contains(@class,"cs-row")]');
     await card.scrollIntoViewIfNeeded();
-    await page.waitForTimeout(1500); // the pane fades in
+    await page.waitForTimeout(1500);
     await card.screenshot({ path: path.join(shots, `repair-card-${name}.png`) });
     await page.locator('.cs-confirm[data-for=reset] [data-act=cancel]').click();
     await page.evaluate(() => window.api.repairResult({ action: 'repair', ok: true, fixed: ['removed 2 leftover temporary files', 'cleared 1 stale lock'] }));

@@ -25,7 +25,6 @@ test('LIVE3D-01: detectCadArtifact finds Blender 5.x basename-only .blend saves 
   detectCadActivityStart({ name: 'bash', command: 'blender -b --python build_scene.py', toolId: 'bl1' }, tracker);
   fs.writeFileSync(blendPath, 'BLENDER-v501-fake-scene-bytes');
 
-  // Blender 5.x prints only the basename: `Info: Saved as "product_hero.blend"`
   const hit1 = detectCadArtifact({
     toolId: 'bl1',
     name: 'bash',
@@ -38,7 +37,6 @@ test('LIVE3D-01: detectCadArtifact finds Blender 5.x basename-only .blend saves 
   assert.equal(hit1.filePath, blendPath);
   assert.equal(hit1.revision, 1);
 
-  // Silent script save (stdout mentions no filename at all) still picks up newly written .blend in project subfolder.
   const blendPath2 = path.join(sub, 'product_v2.blend');
   detectCadActivityStart({ name: 'bash', command: 'blender -b --python build_v2.py', toolId: 'bl2' }, tracker);
   fs.writeFileSync(blendPath2, 'BLENDER-v501-second-scene-bytes');
@@ -73,7 +71,6 @@ test('FILELINK-01: resolveFileRef resolves bare names against dirHint and enforc
   fs.writeFileSync(pdfInDrawings, '%PDF-1.4\n');
   fs.writeFileSync(pdfInArchive, '%PDF-1.4\n');
   fs.writeFileSync(outsidePdf, '%PDF-1.4\n');
-  // Make archive copy newer to prove dirHint takes precedence over global recency.
   const newer = new Date(Date.now() + 5000);
   fs.utimesSync(pdfInArchive, newer, newer);
 
@@ -84,7 +81,6 @@ test('FILELINK-01: resolveFileRef resolves bare names against dirHint and enforc
   assert.equal(hit, pdfInDrawings, 'dirHint resolves inside the named folder first');
   assert.equal(isInsideRoot(hit, root), true);
 
-  // Absolute path or .. traversal outside root is rejected when withinRootOnly is true.
   assert.equal(await resolveFileRef(outsidePdf, root, { withinRootOnly: true }), null);
   assert.equal(await resolveFileRef('../secret.pdf', root, { withinRootOnly: true }), null);
   assert.equal(await resolveFileRef('missing.pdf', root, { dirHint: 'Projekt/05_Zeichnungen', withinRootOnly: true }), null);
@@ -101,7 +97,6 @@ test('FILELINK-01: resolveFileRef resolves bare names against dirHint and enforc
 });
 
 test('TRUST-01: checkWorkspaceTrustForAgentRun blocks untrusted runs and prompts interactively', async () => {
-  // Trusted workspace proceeds immediately without prompting.
   assert.deepEqual(await checkWorkspaceTrustForAgentRun({ isTrusted: true, workspaceDir: '/proj' }), { allowed: true });
 
   // Queued/background run in untrusted workspace is blocked silently (no modal).
@@ -116,7 +111,6 @@ test('TRUST-01: checkWorkspaceTrustForAgentRun blocks untrusted runs and prompts
   assert.equal(prompted, false);
   assert.match(queuedRes.notice, /Restricted Mode/);
 
-  // Interactive run opens Manage Workspace Trust; if user trusts it, run proceeds.
   let trustedNow = false;
   let ranCmd = '';
   const approvedRes = await checkWorkspaceTrustForAgentRun({
@@ -156,16 +150,13 @@ test('Launcher fallback: clanker-ctl.js uses realpath and recovers from a delete
   publishLauncher({ home: clankerHome, sourceFile: staleTarget });
   const launcher = path.join(clankerHome, 'clanker-ctl.js');
 
-  // Remove the stale target (simulating deleted /tmp/clanker-vscode-smoke-*).
   fs.rmSync(staleDir, { recursive: true, force: true });
 
-  // Without any installed extension, launcher exits 3 with a clear reload hint.
   assert.throws(
     () => execFileSync(process.execPath, [launcher], { env: { ...process.env, HOME: fakeHome, USERPROFILE: fakeHome }, stdio: 'pipe' }),
     (err) => err.status === 3 && /Reload the editor window/.test(String(err.stderr)),
   );
 
-  // With a real installed extension under ~/.vscode/extensions, launcher recovers automatically.
   const extLib = path.join(fakeHome, '.vscode', 'extensions', 'clanker-controller.ai-chat-panel-0.5.7', 'lib');
   fs.mkdirSync(extLib, { recursive: true });
   fs.writeFileSync(path.join(extLib, 'clanker-ctl.js'), 'exports.main = () => console.log("RECOVERED_FROM_EXT");\n');

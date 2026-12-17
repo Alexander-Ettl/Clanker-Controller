@@ -75,7 +75,6 @@ test('Linux: the setup terminal installs through sh for the CLIs that have an of
   assert.match(terminalSpec('codex', null, 'linux').shellArgs[1], /(^|; )npm install -g @openai\/codex@latest && codex login/);
   assert.match(terminalSpec('copilot', null, 'linux').shellArgs[1], /(^|; )npm install -g @github\/copilot@latest/);
   assert.match(terminalSpec('gemini', null, 'linux').shellArgs[1], /(^|; )curl -fsSL https:\/\/antigravity\.google\/cli\/install\.sh \| bash/, "Antigravity's official script");
-  // A non-interactive `bash -c` skips ~/.bashrc, so the line carries the folders nvm and friends keep npm in.
   const line = terminalSpec('copilot', null, 'linux').shellArgs[1];
   const fs = require('node:fs');
   const nodeDir = fs.realpathSync(require('node:path').dirname(process.execPath));
@@ -99,7 +98,6 @@ test('Linux: an nvm install is searched, and a copy the user owns wins over a ro
   for (const version of ['v22.1.0', 'v24.22.3']) fs.mkdirSync(path.join(home, '.nvm', 'versions', 'node', version, 'bin'), { recursive: true });
   const mine = path.join(home, '.nvm', 'versions', 'node', 'v24.22.3', 'bin', 'codex');
   fs.writeFileSync(mine, '', { mode: 0o755 });
-  // A folder that is not writable stands in for /usr/lib/chatgpt/resources.
   const bundledDir = path.join(home, 'app'); fs.mkdirSync(bundledDir);
   fs.writeFileSync(path.join(bundledDir, 'codex'), '', { mode: 0o755 }); fs.chmodSync(bundledDir, 0o555);
   Object.assign(process.env, { HOME: home, PATH: bundledDir });
@@ -130,8 +128,8 @@ test('Linux: the Antigravity language server is found by its token in /proc and 
   assert.deepEqual([...parseSsListeners(ss)], [[1234, [43211, 43212]], [900, [22]]]);
   const files = {
     '/proc/1234/cmdline': ['/opt/antigravity/language_server_linux_x64', '--enable_lsp', '--csrf_token', 'abc-123'].join('\0') + '\0',
-    '/proc/55/cmdline': ['/usr/bin/agy', 'chat'].join('\0') + '\0', // a CLI session: no token, skipped
-    '/proc/900/cmdline': ['/usr/sbin/sshd', '--csrf_token', 'nope'].join('\0'), // wrong program
+    '/proc/55/cmdline': ['/usr/bin/agy', 'chat'].join('\0') + '\0',
+    '/proc/900/cmdline': ['/usr/sbin/sshd', '--csrf_token', 'nope'].join('\0'),
   };
   const found = await discoverLinux({
     readdir: () => ['1', '55', '900', '1234', 'self'], readFile: (file) => { if (!(file in files)) throw new Error('ENOENT'); return files[file]; },
@@ -150,11 +148,11 @@ test('Linux: a hub Clanker started for another Google account is not taken for t
     '/proc/10/environ': ['PATH=/bin', 'HOME=/home/a/.config/Code/User/globalStorage/local.ai-chat-panel/gemini-accounts/ab12/home'].join('\0') + '\0',
     '/proc/20/cmdline': ['/home/a/.local/bin/agy', '--hub', '--hub-port', '42000', '--csrf_token', 'bbb-222'].join('\0') + '\0',
     '/proc/20/environ': ['PATH=/bin', 'HOME=/home/a'].join('\0') + '\0',
-    '/proc/40/cmdline': ['/opt/antigravity/resources/bin/language_server', '--standalone', '--read_host_bridge_token_from_stdin'].join('\0') + '\0', // Antigravity 2.x: the token is in the environment
+    '/proc/40/cmdline': ['/opt/antigravity/resources/bin/language_server', '--standalone', '--read_host_bridge_token_from_stdin'].join('\0') + '\0',
     '/proc/40/environ': ['HOME=/home/a', 'ANTIGRAVITY_SERVER_CSRF_TOKEN=dddd-4444'].join('\0') + '\0',
-    '/proc/50/cmdline': ['/opt/antigravity/resources/bin/language_server', '--standalone'].join('\0') + '\0', // no token anywhere
+    '/proc/50/cmdline': ['/opt/antigravity/resources/bin/language_server', '--standalone'].join('\0') + '\0',
     '/proc/50/environ': 'HOME=/home/a\0',
-    '/proc/30/cmdline': ['/opt/antigravity/language_server', '--csrf_token', 'ccc-333'].join('\0') + '\0', // environ unreadable: kept
+    '/proc/30/cmdline': ['/opt/antigravity/language_server', '--csrf_token', 'ccc-333'].join('\0') + '\0',
   };
   const found = await discoverLinux({
     home: '/home/a', readdir: () => ['10', '20', '30', '40', '50'],

@@ -33,7 +33,6 @@ try {
     const pill = page.locator('.msg-pending');
     await pill.waitFor({ state: 'visible' });
 
-    // Accessibility: no nested role="status", decorative label hidden from AT, single live region stays stable.
     const a11y = await pill.evaluate((el) => ({
       outerRole: el.getAttribute('role'),
       nestedStatusCount: el.querySelectorAll('[role="status"]').length,
@@ -53,8 +52,6 @@ try {
       clip: { x: Math.max(0, pillBox.x - 12), y: Math.max(0, pillBox.y - 10), width: Math.min(720, pillBox.width + 24), height: pillBox.height + 20 },
     });
 
-    // Honest state: thought stream hides the pill while the live thought block is shown,
-    // then streaming text folds the thought and brings the pill back with "Working".
     await send({ type: 'thought', text: 'Inspecting parser tokens.' });
     await page.clock.runFor(200);
     assert.equal(await pill.count(), 0, 'pill hides while live thought block is open');
@@ -65,13 +62,11 @@ try {
     assert.equal(await pill.locator('.pending-label').textContent(), 'Working');
     assert.equal(await pill.locator('.pending-live').textContent(), 'Working');
 
-    // Fact always wins: active shell command after 2s -> Running command.
     await send({ type: 'tool_start', toolId: 't-sh', name: 'run_command', command: 'npm test', startedAt: (await page.evaluate(() => Date.now())) - 3000 });
     await page.clock.runFor(1100);
     assert.equal(await pill.locator('.pending-label').textContent(), 'Running command');
     assert.equal(await pill.locator('.pending-live').textContent(), 'Running command');
 
-    // Tool finishes -> Reading results (0-3.5s), then Planning next step (3.5-12s).
     await send({ type: 'tool_end', toolId: 't-sh', output: 'ok' });
     await page.clock.runFor(2600);
     assert.equal(await pill.locator('.pending-label').textContent(), 'Reading results');
@@ -80,7 +75,6 @@ try {
     assert.equal(await pill.locator('.pending-label').textContent(), 'Planning next step');
     assert.equal(await pill.locator('.pending-live').textContent(), 'Planning next step');
 
-    // Switching statusWording to silly / unhinged / plain updates live immediately while keeping calm AT announcements.
     await send({ type: 'statusWording', mode: 'silly' });
     const sillyLabel = await pill.locator('.pending-label').textContent();
     assert.ok(sillyLabel && sillyLabel !== 'Planning next step', `silly mode shows fun phrase, got "${sillyLabel}"`);
@@ -164,16 +158,13 @@ try {
     await page.clock.runFor(200);
     assert.equal(await pill.evaluate((el) => el.classList.contains('is-entering')), false, 'pill must not flicker back in with .is-entering mid-turn');
 
-    // Settings > Appearance exposes escalating Plain / Expressive / Silly / Unhinged slider and posts setStatusWording.
     await send({ type: 'openSettings', tab: 'look' });
     const row = page.locator('[data-role="statusWordingRow"]');
     await row.waitFor({ state: 'visible' });
     await row.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
 
-    // Preview pill is intentionally removed from Settings.
     assert.equal(await row.locator('[data-role="statusWordingPreview"]').count(), 0, 'preview pill must not be rendered');
 
-    // Drag/step slider through all 5 stops and capture escalating progression on dark & light.
     for (const [idx, mode] of [[0, 'plain'], [1, 'emote'], [2, 'expressive'], [3, 'silly'], [4, 'unhinged']]) {
       await row.locator(`[data-status-wording="${mode}"]`).click();
       await page.clock.runFor(220);

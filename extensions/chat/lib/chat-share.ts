@@ -145,7 +145,6 @@ function parseShare(text, { markdown = false } = {}) {
 }
 
 function literal(text) {
-  // CommonMark indented code blocks keep shared content inert, including HTML, links and inner fences.
   return text.replace(/\r\n?/g, '\n').split('\n').map(line => '    ' + line).join('\n');
 }
 
@@ -208,11 +207,6 @@ function shareSlug(title) {
   return clean || 'shared-chat';
 }
 
-/**
- * Renders a standalone, zero-dependency, inert HTML transcript (Ink/Paper Liquid Glass theme)
- * that opens in any browser with zero network requests and embeds the canonical `.clanker-share`
- * JSON bundle for one-click download and re-import into Clanker Controller.
- */
 function shareHtml(bundle) {
   const title = String(bundle?.title || 'Shared chat').replace(/[\r\n]+/g, ' ').slice(0, 200);
   const turns = Array.isArray(bundle?.turns) ? bundle.turns : [];

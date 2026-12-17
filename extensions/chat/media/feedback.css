@@ -1,4 +1,3 @@
-/* Send feedback popup (media/feedback.js). Matches Settings (.cs-*) surfaces, typography, and flat hierarchy. */
 
 #feedbackModal .fs-modal-sheet {
   container: fb-modal / inline-size;
@@ -37,7 +36,6 @@
 }
 @keyframes fb-in { from { opacity: 0; transform: translateY(4px); } }
 
-/* Top bar: New / Your reports pill track (matches Settings .pill-track) */
 .fb-topbar {
   display: flex;
   flex-wrap: wrap;
@@ -114,7 +112,6 @@ body.vscode-light .fb-tabs::before {
   color: var(--text-secondary);
 }
 
-/* Kind selector: flat Settings-aligned radio tiles */
 .fb-types { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .fb-type {
   display: flex;
@@ -171,7 +168,6 @@ body.vscode-light .fb-type[data-kind='feature'], body.vscode-light .fb-kind.is-f
 .fb-type-copy b { font: 600 12.5px/1.3 var(--font-text); color: var(--text-primary); }
 .fb-type-copy span { font: 400 11.5px/1.35 var(--font-text); color: var(--text-secondary); }
 
-/* Grouped Settings-style fields card */
 .fb-fields-card {
   display: flex;
   flex-direction: column;
@@ -230,7 +226,6 @@ body.vscode-light #feedbackModal .fb-input, body.vscode-light #feedbackModal .fb
 .fb-outline:hover { text-decoration: underline; }
 .fb-outline:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 
-/* Visuals & attachments card (Capture view, Pick view, Sketch + Drop/Browse + Markup thumbnails) */
 .fb-media-card {
   display: flex;
   flex-direction: column;
@@ -407,7 +402,6 @@ button.fb-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset
 .fb-file-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .fb-file-btn svg { width: 13px; height: 13px; }
 
-/* Floating capture bar when user picks a view inside Clanker Controller */
 .fb-capture-bar {
   position: fixed;
   top: 12px;
@@ -445,7 +439,6 @@ button.fb-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset
 .fb-capture-hint b { color: var(--text-primary); font-weight: 600; }
 .fb-capture-bar .cs-btn { height: 26px; padding: 0 10px; border-radius: 999px; font-size: 11.5px; }
 
-/* Diagnostics card */
 .fb-diag .cs-row { min-height: 0; }
 .fb-diag-details {
   padding: 8px 16px 12px;
@@ -476,7 +469,6 @@ button.fb-thumb:focus-visible { outline: 2px solid var(--accent); outline-offset
 }
 body.vscode-light .fb-pre { background: rgb(15 23 42 / 0.04); }
 
-/* Footer */
 .fb-foot {
   display: flex;
   flex-direction: column;
@@ -539,7 +531,6 @@ body.vscode-light .fb-live.is-ok { color: #047857; }
 .fb-done-copy b { color: var(--text-primary); }
 .fb-done .fb-actions { justify-content: flex-start; }
 
-/* Your reports */
 .fb-list { display: flex; flex-direction: column; gap: 10px; }
 .fb-list-note { margin: 0 2px; font: 400 11.5px/1.45 var(--font-text); color: var(--text-secondary); }
 .fb-report { display: flex; flex-direction: column; gap: 10px; padding: 12px 14px; animation: fb-in 0.22s var(--eo-ease); }

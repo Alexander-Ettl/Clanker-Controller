@@ -16,7 +16,7 @@ Secret Drop lets you hand a password, API key, or token to an agent-invoked comm
 
 ## Running a command with a secret
 
-Clanker publishes the standalone `~/.clanker/clanker-secret` shim (plus `.js` and `.cmd` on Windows) alongside `clanker-ctl` on activation. [CLI bridge](../../../extensions/chat/lib/clanker-secret.ts#L1-L149)
+Clanker publishes the standalone `~/.clanker/clanker-secret` shim (plus `.js` and `.cmd` on Windows) alongside `clanker-ctl` on activation. [CLI bridge](../../../extensions/chat/lib/clanker-secret.ts#L1-L148)
 
 - `clanker-secret list` — prints available secret names (and optional notes) over the authenticated local IPC socket. Secret values are never returned. Claude Code can also list names via `clanker_inspect` (`target: "secrets"`).
 - `clanker-secret run <NAME> [--cwd <dir>] [--timeout <sec>] -- <command...>` — connects to the running Clanker extension host, shows a modal **Allow once** approval dialog displaying the secret name, exact command, and working directory, and—only if you approve—spawns the command directly (`shell: false`) with `env[NAME]` injected solely into that child process.
@@ -30,4 +30,4 @@ Clanker publishes the standalone `~/.clanker/clanker-secret` shim (plus `.js` an
 
 ## Verification
 
-Unit, CLI IPC, and Playwright dark/light UI coverage live in [secret-drop.test.js](../../../extensions/chat/test/secret-drop.test.ts#L1-L260) and [secret01-ui.mjs](../../../extensions/chat/test/secret01-ui.mts#L1-L132).
+Unit, CLI IPC, and Playwright dark/light UI coverage live in [secret-drop.test.js](../../../extensions/chat/test/secret-drop.test.ts#L1-L260) and [secret01-ui.mjs](../../../extensions/chat/test/secret01-ui.mts#L1-L122).

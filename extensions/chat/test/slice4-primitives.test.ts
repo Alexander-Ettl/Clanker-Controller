@@ -16,7 +16,6 @@ test('SUPPORTED_TYPES includes timeline, diff, and checklist', () => {
 });
 
 test('timeline: validates and normalizes multi-track numeric, timecode, ISO date, and flat events', () => {
-  // Multi-track numeric Gantt + milestone + per-item recovery
   const numericRes = prepareSpec({
     type: 'timeline',
     title: 'PLC Pick-and-Place Cycle',
@@ -26,8 +25,8 @@ test('timeline: validates and normalizes multi-track numeric, timecode, ISO date
         label: 'X-Axis Servo',
         items: [
           { label: 'Approach', start: 0, end: 120, status: 'done', note: 'S-curve accel' },
-          { label: 'Pick trigger', start: 120, status: 'active' }, // milestone (no end)
-          { label: '', start: 50, end: 90 }, // invalid: missing label -> skipped
+          { label: 'Pick trigger', start: 120, status: 'active' },
+          { label: '', start: 50, end: 90 },
         ],
       },
       {
@@ -55,7 +54,6 @@ test('timeline: validates and normalizes multi-track numeric, timecode, ISO date
   assert.equal(numericRes.normalized.tracks[1].items[1].status, 'info');
   assert.ok(numericRes.skipped >= 3, 'invalid item + empty track should be counted in skipped');
 
-  // Timecode HH:MM tracks (film shot-list / call-sheet)
   const timeRes = prepareSpec({
     type: 'timeline',
     title: 'Location Shoot Call-Sheet',
@@ -74,7 +72,6 @@ test('timeline: validates and normalizes multi-track numeric, timecode, ISO date
   assert.equal(timeRes.normalized.tracks[0].items[0].startDisplay, '07:30');
   assert.equal(timeRes.normalized.tracks[0].items[0].endDisplay, '09:00');
 
-  // ISO date tracks
   const dateRes = prepareSpec({
     type: 'timeline',
     title: 'Clinical Trial Schedule',
@@ -91,14 +88,13 @@ test('timeline: validates and normalizes multi-track numeric, timecode, ISO date
   assert.equal(dateRes.ok, true);
   assert.equal(dateRes.normalized.axisKind, 'date');
 
-  // Flat milestone events mode
   const eventsRes = prepareSpec({
     type: 'timeline',
     title: 'Case Chronology',
     events: [
       { label: 'Complaint filed', at: '2025-10-01', status: 'done', note: 'District Court' },
       { label: 'Discovery cutoff', at: '2026-02-15', status: 'risk' },
-      { label: 'Missing timestamp' }, // skipped
+      { label: 'Missing timestamp' },
     ],
   });
   assert.equal(eventsRes.ok, true);
@@ -106,7 +102,6 @@ test('timeline: validates and normalizes multi-track numeric, timecode, ISO date
   assert.equal(eventsRes.normalized.events.length, 2);
   assert.equal(eventsRes.skipped, 1);
 
-  // Empty timeline fails
   assert.equal(prepareSpec({ type: 'timeline', tracks: [], events: [] }).ok, false);
 });
 
@@ -145,7 +140,6 @@ test('diff: validates and normalizes multi-clause items, before/after shorthand,
   assert.equal(multiRes.normalized.items[1].id, 'clause-2');
   assert.equal(multiRes.skipped, 1);
 
-  // Shorthand before/after
   const shortRes = prepareSpec({
     type: 'diff',
     title: 'Torque Spec Rev B',
@@ -157,11 +151,9 @@ test('diff: validates and normalizes multi-clause items, before/after shorthand,
   assert.equal(shortRes.normalized.beforeLabel, 'Before');
   assert.equal(shortRes.normalized.afterLabel, 'After');
 
-  // Empty diff fails
   assert.equal(prepareSpec({ type: 'diff', items: [] }).ok, false);
   assert.equal(prepareSpec({ type: 'diff', before: '  ', after: '' }).ok, false);
 
-  // Word diff highlights exact changed spans
   const wd = computeWordDiff('Invoices are due Net 30 days.', 'Invoices are due Net 45 days.');
   assert.ok(wd.before.some((s) => s.op === 'del' && s.text.includes('30')));
   assert.ok(wd.after.some((s) => s.op === 'ins' && s.text.includes('45')));
@@ -176,8 +168,8 @@ test('checklist: validates and normalizes items, severities, checked defaults, a
       { id: 'draft', label: 'Draft angle >= 1.5 deg', detail: 'SPI-B2 texture', checked: true, severity: 'blocker', badge: 'CAD' },
       { label: 'Nominal wall 2.2 mm', severity: 'WARN' },
       { label: 'Gate location cleared', severity: 'info' },
-      { label: '   ' }, // invalid -> skipped
-      null, // invalid -> skipped
+      { label: '   ' },
+      null,
     ],
   });
   assert.equal(res.ok, true);
@@ -207,7 +199,6 @@ test('security: rejects forbidden prototype keys across timeline, diff, and chec
   assert.equal(protoChecklist.ok, true);
   assert.equal(prepareSpec(protoChecklist.spec).ok, false);
 
-  // Forbidden item id on diff & checklist is rejected/skipped
   const badDiffIds = prepareSpec({
     type: 'diff',
     items: [
@@ -260,7 +251,6 @@ test('group composition and streaming partial healing work for timeline, diff, a
   assert.equal(grp.normalized.items.length, 3);
   assert.deepEqual(grp.normalized.items.map((i) => i.type), ['timeline', 'diff', 'checklist']);
 
-  // Partial streaming JSON for checklist heals cleanly once first item is complete
   const partialRaw = '{"type":"checklist","title":"Triage","items":[{"label":"Airway patent","checked":true,"severity":"blocker"},{"label":"SpO2 che';
   const parsedPartial = parsePartialSpec(partialRaw);
   assert.equal(parsedPartial.ok, true);

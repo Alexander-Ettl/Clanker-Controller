@@ -1,4 +1,3 @@
-// Detail level 3: the current stretch of steps is one strip (chevron, count, facts) that folds its cards.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { chromium } from 'playwright';

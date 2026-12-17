@@ -607,7 +607,6 @@ fn routine_reducer_stale_attempt_guard_blocks_events_after_quota_hold_and_retry(
             ..Default::default()
         },
     );
-    // Before start (attempts == 0, status == Pending), attempt=Some(1) is ignored.
     let pre = reduce_routine(
         &run,
         RoutineEvent {
@@ -621,7 +620,6 @@ fn routine_reducer_stale_attempt_guard_blocks_events_after_quota_hold_and_retry(
     );
     assert_eq!(pre.state.lanes["work"].current_tool, None);
 
-    // Start -> attempt 1
     run = reduce_routine(
         &run,
         RoutineEvent {
@@ -632,7 +630,6 @@ fn routine_reducer_stale_attempt_guard_blocks_events_after_quota_hold_and_retry(
     .state;
     assert_eq!(run.lanes["work"].attempts, 1);
 
-    // QuotaHold resets lane to Pending -> attempt 1 event arriving during WaitingQuota is stale.
     run = reduce_routine(
         &run,
         RoutineEvent {
@@ -661,7 +658,6 @@ fn routine_reducer_stale_attempt_guard_blocks_events_after_quota_hold_and_retry(
     assert_eq!(during_hold.state.lanes["work"].status, LaneStatus::Pending);
     assert_eq!(during_hold.state.lanes["work"].summary, None);
 
-    // QuotaResumed dispatches attempt 2 -> attempt 1 is still stale, attempt 2 succeeds.
     run = reduce_routine(
         &run,
         RoutineEvent {

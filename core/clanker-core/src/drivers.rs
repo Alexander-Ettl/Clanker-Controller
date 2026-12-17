@@ -46,12 +46,10 @@ impl DriverRegistry {
         None
     }
 
-    /// Lists registered provider IDs in deterministic sorted order.
     pub fn provider_ids(&self) -> Vec<String> {
         self.factories.keys().cloned().collect()
     }
 
-    /// Returns the default registry containing the built-in CLI providers and ACP driver.
     pub fn default_v04() -> Self {
         let mut reg = Self::new();
         reg.register("claude", || Box::new(ClaudeDriver::new()));

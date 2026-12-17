@@ -1,9 +1,5 @@
 'use strict';
 
-// Scripted fake-CLI differential test suite.
-// Exercises Claude, Copilot, Codex (app-server), and Gemini (including warm agy reuse),
-// bidirectional approvals & questions, Stop / process-tree kill (child + grandchild reaping),
-// and stderr + non-zero exit handling through `engine-adapter.js`.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -169,7 +165,6 @@ test('Copilot: streaming turn and signed-out exitCode 1 stderr handling', async 
 test('Codex (app-server): persistent thread across turns, bidirectional approvals/questions, interrupt barrier, and retired-turn filtering', async (t) => {
   const { engine } = makeTestEnv(t, { interactive: true, permissionMode: 'ask', codexIdleMs: 60000 });
 
-  // Turn 1 & Turn 2 reuse one live Codex app-server OS process & thread.
   const turn1 = await runTurn(engine, { agent: 'codex', prompt: 'First codex turn', model: 'gpt-6.1-sol', effort: 'high' });
   assertEventsInSchema(turn1, 'codex-turn-1');
   const threadId = turn1.find((e) => e.type === 'session')?.sessionId;
@@ -188,7 +183,6 @@ test('Codex (app-server): persistent thread across turns, bidirectional approval
   assert.equal(pid2, pid1, 'Codex app-server reused the same OS process across turns');
   assert.match(delta2, /turn=2/);
 
-  // Bidirectional approvals & question over real stdio JSONL.
   const interactiveEvents = await runTurn(engine, { agent: 'codex', prompt: 'APPROVAL_AND_QUESTION', model: 'gpt-6.1-sol', resume: threadId }, {
     onEvent: (event) => {
       if (event.type === 'approval_required' && event.tool === 'bash') {
@@ -208,7 +202,6 @@ test('Codex (app-server): persistent thread across turns, bidirectional approval
     modeAnswer: ['Thorough'],
   });
 
-  // Interrupt barrier + retired-turn stale delta/completion filtering over real stdio pipe.
   const slowEvents = [];
   const sawSlowDelta = new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('timed out waiting for slow codex delta')), 5000);
@@ -257,7 +250,6 @@ test('Gemini (agy): warm process reuse, activeChildPids, releaseIdleWarm, recycl
     },
   });
 
-  // Turn 1 starts warm agy process and invokes thought/context trajectory callbacks.
   const t1 = await runTurn(engine, { agent: 'gemini', prompt: 'First Gemini turn', model: 'gemini-4-neon' });
   assertEventsInSchema(t1, 'gemini-turn-1');
   const convId = t1.find((e) => e.type === 'session')?.sessionId;
@@ -270,7 +262,6 @@ test('Gemini (agy): warm process reuse, activeChildPids, releaseIdleWarm, recycl
   assert.ok(thoughtCalls.length >= 1 && contextCalls.length >= 1);
   assert.ok(engine.activeChildPids().includes(pid1), 'warm agy PID is reported by activeChildPids()');
 
-  // Turn 2 reuses the exact same warm OS process.
   const t2 = await runTurn(engine, { agent: 'gemini', prompt: 'Second Gemini turn', model: 'gemini-4-neon', resume: convId });
   assertEventsInSchema(t2, 'gemini-turn-2');
   const d2 = t2.find((e) => e.type === 'delta')?.text || '';
@@ -278,7 +269,6 @@ test('Gemini (agy): warm process reuse, activeChildPids, releaseIdleWarm, recycl
   assert.equal(pid2, pid1, 'warm agy process was reused across turns');
   assert.match(d2, /turn=2/);
 
-  // Model change recycles the warm process to a new PID.
   const t3 = await runTurn(engine, { agent: 'gemini', prompt: 'Switch model', model: 'gemini-3.8-flash', resume: convId });
   assertEventsInSchema(t3, 'gemini-turn-3');
   const d3 = t3.find((e) => e.type === 'delta')?.text || '';
@@ -286,12 +276,10 @@ test('Gemini (agy): warm process reuse, activeChildPids, releaseIdleWarm, recycl
   assert.notEqual(pid3, pid1, 'model switch spawned a new warm agy process');
   await waitUntil(() => !isPidAlive(pid1), { timeoutMs: 4000, label: `previous warm agy pid ${pid1} to exit` });
 
-  // releaseIdleWarm() closes the idle warm agy process and reaps its PID.
   assert.equal(engine.releaseIdleWarm(), true);
   await waitUntil(() => !isPidAlive(pid3), { timeoutMs: 4000, label: `released warm agy pid ${pid3} to exit` });
   assert.equal(engine.releaseIdleWarm(), false);
 
-  // Hidden ask_question triggers agyQuestionReader callback and closes turn cleanly.
   const qEvents = await runTurn(engine, { agent: 'gemini', prompt: 'HIDDEN_QUESTION', model: 'gemini-4-neon' });
   assertEventsInSchema(qEvents, 'gemini-hidden-question');
   const qCard = qEvents.find((e) => e.type === 'question_required');
@@ -308,7 +296,7 @@ for (const agent of ['claude', 'copilot', 'gemini']) {
     let grandchildPid = null;
     t.after(() => {
       if (grandchildPid && isPidAlive(grandchildPid)) {
-        try { process.kill(grandchildPid, 'SIGKILL'); } catch { /* already gone */ }
+        try { process.kill(grandchildPid, 'SIGKILL'); } catch {   }
       }
     });
 
@@ -379,7 +367,6 @@ test('Stderr isolation & non-zero exit handling across providers', async (t) => 
     { timeoutMs: 2000, label: 'claude stderr diagnostic' },
   );
 
-  // 2. Non-zero exit with stderr and no stdout surfaces stderr diagnostic cleanly.
   const failClaude = await runTurn(engine, { agent: 'claude', prompt: 'STDERR_FAIL_ONLY', model: 'claude-sonnet-5-5' });
   assertEventsInSchema(failClaude, 'claude-stderr-fail');
   assert.match(failClaude.find((e) => e.type === 'delta')?.text || '', /invalid session state/);
@@ -395,7 +382,6 @@ test('Stderr isolation & non-zero exit handling across providers', async (t) => 
   assert.match(failCodex.find((e) => e.type === 'delta')?.text || '', /simulated crash|exited with code 2/i);
   assert.equal(failCodex.at(-1).type, 'turn_complete');
 
-  // 3. Gemini quota failure on stderr after partial output emits agyQuotaError delta + turn_complete.
   const quotaAgy = await runTurn(engine, { agent: 'gemini', prompt: 'TRIGGER_QUOTA_EXIT', model: 'gemini-4-neon' });
   assertEventsInSchema(quotaAgy, 'gemini-quota-exit');
   const deltas = quotaAgy.filter((e) => e.type === 'delta');

@@ -6,8 +6,8 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { openChat } from '../ui-tester/boot.mts';
-const { historyPage } = createRequire(import.meta.url)('../../lib/chat-history');
-const { ChatStore } = createRequire(import.meta.url)('../../lib/chat-store');
+const { historyPage } = createRequire(import.meta.url)('../../lib/chat-history.ts');
+const { ChatStore } = createRequire(import.meta.url)('../../lib/chat-store.ts');
 
 export function historyFixture(turns = 100) {
   return Array.from({ length: turns }, (_, i) => [
@@ -17,7 +17,6 @@ export function historyFixture(turns = 100) {
   ]).flat();
 }
 
-// Mirrors historyLookahead() in media/main.js.
 const lookahead = (page) => page.locator('#transcript').evaluate(element => Math.min(2400, Math.max(900, element.clientHeight * 2)));
 const send = (page, data) => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
 
@@ -47,7 +46,6 @@ export async function pagedHistory(page) {
   await page.locator('#transcript').evaluate(element => { element.scrollTop = 0; });
   await page.clock.runFor(60);
   assert.equal(await page.evaluate(() => window.sent.filter(message => message.type === 'requestChatHistory').length), 1, 'only one older page may be in flight');
-  // A delta can land while the host is fetching the previous page.
   await send(page, { type: 'delta', model: 'codex', text: '\n\nStill working on the latest change.' });
   const older = historyPage(messages, request.before);
   const position = await page.locator('.msg-group-user').first().evaluate(element => element.getBoundingClientRect().top);
@@ -69,7 +67,6 @@ export async function pagedHistory(page) {
   await send(page, { type: 'turn_complete', agent: 'codex' });
   await send(page, { type: 'userMessage', text: 'After compaction' });
   assert.equal(await page.locator('.msg-group-user').last().getAttribute('data-user-index'), '102');
-  // Navigate away while an older request is pending, then deliver it late.
   await page.clock.runFor(60);
   await page.locator('#transcript').evaluate(element => { element.scrollTop = 180; });
   await page.waitForFunction(() => window.sent.filter(message => message.type === 'requestChatHistory').length === 2);
@@ -78,7 +75,6 @@ export async function pagedHistory(page) {
   await send(page, { type: 'chatLoaded', chat: { id: 'other', messages: [{ role: 'user', text: 'Another chat' }] } });
   await send(page, { type: 'chatHistory', chatId: 'long-history', requestId: stale.requestId, ...historyPage(messages, stale.before) });
   assert.equal(await page.locator('.msg-group-user').count(), 1);
-  // Exhaustion stops loading, even when scrolling to the beginning repeatedly.
   const small = historyFixture(13);
   await send(page, { type: 'chatLoaded', chat: { id: 'small-history', ...historyPage(small) } });
   await page.clock.runFor(100);
@@ -92,7 +88,6 @@ export async function pagedHistory(page) {
   await page.clock.runFor(100);
   assert.equal(await page.locator('.msg-group-user').count(), 13);
   assert.equal(await page.evaluate(() => window.sent.filter(message => message.type === 'requestChatHistory' && message.chatId === 'small-history').length), 1);
-  // Short pages fill the viewport, then stop without fetching the entire history.
   const compact = Array.from({ length: 100 }, () => [
     { role: 'user', compact: true, text: '' }, { role: 'assistant', compact: true, text: '' },
   ]).flat();
@@ -106,7 +101,6 @@ export async function pagedHistory(page) {
   assert.equal(await page.evaluate(() => window.sent.filter(message => message.type === 'requestChatHistory' && message.chatId === 'compact-history').length), 1, 'stop filling once the viewport overflows');
   assert.equal(await page.locator('.compact-divider').count(), 18);
   assert.equal(await page.locator('#transcript').evaluate(element => element.scrollHeight - element.scrollTop - element.clientHeight < 2), true, 'automatic viewport filling keeps the recent tail visible');
-  // Finish the visual scenario at the first loaded turn; scrolling has already requested the next batch.
   await send(page, { type: 'chatLoaded', chat: { id: 'long-history', ...historyPage(messages) } });
   await page.clock.runFor(100);
   await page.waitForTimeout(80);

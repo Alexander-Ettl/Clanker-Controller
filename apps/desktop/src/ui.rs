@@ -387,7 +387,6 @@ impl Render for ClankerWindow {
             .on_key_down(view_cx.listener(|this, event: &KeyDownEvent, _window, cx| {
                 this.handle_key_down(event, cx);
             }))
-            // Compact solid sidebar rail: sessions, attention-ring banner, routines
             .child(
                 div()
                     .flex()
@@ -399,7 +398,6 @@ impl Render for ClankerWindow {
                     .bg(palette.sidebar)
                     .border_r_1()
                     .border_color(palette.border_subtle)
-                    // Brand & theme toggle row
                     .child(
                         div()
                             .flex()
@@ -456,7 +454,6 @@ impl Render for ClankerWindow {
                                     }),
                             ),
                     )
-                    // Daemon status & quick session controls
                     .child(
                         div()
                             .flex()
@@ -516,11 +513,9 @@ impl Render for ClankerWindow {
                                     ),
                             ),
                     )
-                    // Attention-ring jump banner when any session awaits approval
                     .children((attention.total_pending_approvals > 0).then(|| {
                         render_sidebar_attention_banner(&palette, &attention, view_cx)
                     }))
-                    // Compact section heading
                     .child(
                         div()
                             .flex()
@@ -541,7 +536,6 @@ impl Render for ClankerWindow {
                                     .child(format!("{session_count}")),
                             ),
                     )
-                    // Sessions list
                     .child(
                         div()
                             .id("sidebar-sessions")
@@ -657,7 +651,6 @@ impl Render for ClankerWindow {
                                     }))
                             })),
                     )
-                    // Routine status strip in sidebar
                     .children((!routines_snapshot.is_empty()).then(|| {
                         div()
                             .flex()
@@ -727,7 +720,6 @@ impl Render for ClankerWindow {
                             }))
                     })),
             )
-            // Main chat column
             .child(
                 div()
                     .flex()
@@ -737,7 +729,6 @@ impl Render for ClankerWindow {
                     .px(px(20.0))
                     .py(px(14.0))
                     .gap(px(12.0))
-                    // Compact Header
                     .child(
                         div()
                             .flex()
@@ -800,7 +791,6 @@ impl Render for ClankerWindow {
                                     ),
                             ),
                     )
-                    // Streaming transcript + inline diff & 3D PreviewSurface cards
                     .child(
                         div()
                             .id("transcript-scroll")
@@ -959,7 +949,6 @@ impl Render for ClankerWindow {
                             })
                             .collect::<Vec<_>>()
                             })
-                            // Any diff/preview cards without an item_index
                             .children(
                                 diff_cards
                                     .into_iter()
@@ -973,7 +962,6 @@ impl Render for ClankerWindow {
                                     .map(|card| render_preview_card(&palette, card, view_cx)),
                             ),
                     )
-                    // Interactive Approval bar
                     .children(pending_approvals.first().cloned().map(|approval| {
                         let extra_count = pending_approvals.len().saturating_sub(1);
                         let action_once = approval.action_id.clone();
@@ -1125,7 +1113,6 @@ impl Render for ClankerWindow {
                                     ),
                             )
                     }))
-                    // Live streaming Dynamic Island composer dock
                     .child(
                         div()
                             .flex()

@@ -1,4 +1,3 @@
-// The agent's emoji reaction to a prompt: restored from history, added live, replaced, and kept clear of the text.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,7 +26,6 @@ try {
     assert.equal(await groups.first().locator('.msg-reaction').getAttribute('aria-label'), 'Claude reacted 👍');
     assert.equal(await groups.nth(1).locator('.msg-reaction').count(), 0);
 
-    // Live: the host names the prompt by its user index.
     await send(page, { type: 'promptReaction', userIndex: 1, reaction: { emoji: '👀', agent: 'claude' } });
     const live = groups.nth(1).locator('.msg-reaction');
     await live.waitFor();

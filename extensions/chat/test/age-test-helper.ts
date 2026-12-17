@@ -1,6 +1,5 @@
 'use strict';
 
-// A small, independent age X25519 decryptor for tests, so encryption can be checked without the `age` program installed.
 const crypto = require('node:crypto');
 const { bech32Encode } = require('../lib/age-x25519.ts');
 

@@ -42,7 +42,6 @@ try {
     assert.match(await card.locator('.cui-secure-status').textContent(), /Enter the text/);
     assert.equal(await page.evaluate(() => window.sent.filter((m) => m.type === 'secureTransferSave').length), 0);
 
-    // The text is masked until Show is pressed; save posts key and text to the host once.
     const text = card.locator('textarea');
     await text.fill('gibberish xyzzy 123');
     assert.equal(await text.evaluate((node) => node.classList.contains('is-masked')), true);
@@ -62,7 +61,6 @@ try {
     assert.equal(await page.locator('body').evaluate((body) => body.textContent.includes('gibberish xyzzy')), false, 'the text is nowhere on the page');
     await card.screenshot({ path: path.join(out, `secure-${theme}-saved.png`), animations: 'disabled' });
 
-    // A host error keeps the text so nothing is lost.
     await text.fill('second try');
     await card.getByRole('button', { name: 'Encrypt and save' }).click();
     await page.waitForFunction(() => window.sent.filter((m) => m.type === 'secureTransferSave').length === 2);

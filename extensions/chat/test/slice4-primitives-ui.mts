@@ -120,11 +120,9 @@ try {
     const checklistCard = page.locator('.cui-card.cui-type-checklist');
     await checklistCard.waitFor();
 
-    // Strict XSS check
     assert.equal(await page.locator('.cui-card img, .cui-card script, .cui-card iframe').count(), 0);
     assert.match(await timelineCard.locator('.cui-subtitle').textContent() || '', /<img src=x onerror=alert\(1\)>/);
 
-    // 1. Timeline interaction: clicking a bar pins detail readout & spawns .ui-delta-chip
     const riskBar = timelineCard.locator('.cui-tl-item.is-risk');
     await riskBar.click();
     assert.equal(await riskBar.getAttribute('aria-pressed'), 'true');
@@ -135,7 +133,6 @@ try {
     assert.match(await deltaChip.textContent() || '', /UI delta/);
     assert.match(await deltaChip.textContent() || '', /Rack 1\.8m → 0\.9m/);
 
-    // 2. Diff interaction: click Flag on Clause 4.2 + Accept on Clause 8.1
     assert.ok((await diffCard.locator('.cui-diff-del').count()) >= 1, 'redline deletions highlighted');
     assert.ok((await diffCard.locator('.cui-diff-ins').count()) >= 1, 'redline additions highlighted');
     const clause4 = diffCard.locator('.cui-diff-hunk[data-diff-id="clause-4.2"]');
@@ -146,18 +143,15 @@ try {
     assert.match(await diffCard.locator('.cui-diff-summary').textContent() || '', /1 flagged · 1 accepted/);
     assert.match(await deltaChip.textContent() || '', /1 flagged/);
 
-    // 3. Checklist interaction: toggle second item -> 2 / 3 done & updates .ui-delta-chip
     assert.equal(await checklistCard.locator('.cui-check-progress-text').textContent(), '1 / 3 done');
     const wallRow = checklistCard.locator('.cui-check-row[data-check-id="wall"]');
     await wallRow.locator('input[type="checkbox"]').click();
     assert.equal(await checklistCard.locator('.cui-check-progress-text').textContent(), '2 / 3 done');
     assert.match(await deltaChip.textContent() || '', /2\/3 checked/);
 
-    // Verify tooltip contains full structured details
     const tooltip = await deltaChip.getAttribute('title');
     assert.ok(tooltip && tooltip.includes('MSA Redline Review') && tooltip.includes('Injection-Molding DFM Pre-Flight'));
 
-    // Capture tight individual card screenshots (centered cleanly away from top scroll fade)
     const centerAndShot = async (loc: ReturnType<typeof page.locator>, file: string) => {
       await loc.evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
       await page.waitForTimeout(40);
@@ -175,16 +169,13 @@ try {
       await centerAndShot(checklistCard, 'checklist-light.png');
     }
 
-    // 4. Verify clear × button removes the chip cleanly, then re-toggle to test send attachment
     await deltaChip.locator('.ui-delta-chip-clear').click();
     assert.equal(await deltaChip.count(), 0, 'clearing UI delta chip removes it from composer');
 
-    // Re-trigger one interaction (toggle gate item on checklist)
     await checklistCard.locator('.cui-check-row[data-check-id="gate"] input[type="checkbox"]').click();
     await deltaChip.waitFor();
     assert.match(await deltaChip.textContent() || '', /3\/3 checked/);
 
-    // 5. Existing action prefill still works without auto-sending
     const sentBeforePrefill = await page.evaluate(() => (window as any).sent.filter((m: any) => m.type === 'send').length);
     await diffCard.locator('.cui-action-btn.is-primary').click();
     assert.equal(
@@ -194,7 +185,6 @@ try {
     const sentAfterPrefill = await page.evaluate(() => (window as any).sent.filter((m: any) => m.type === 'send').length);
     assert.equal(sentAfterPrefill, sentBeforePrefill, 'action button must prefill only');
 
-    // 6. Sending the prompt attaches [UI state delta — ...] and clears .ui-delta-chip
     await page.locator('#promptInput').fill('Please proceed with the updated gate state.');
     await page.locator('#sendBtn').click();
     await page.waitForFunction((prev) => (window as any).sent.filter((m: any) => m.type === 'send').length > prev, sentAfterPrefill);
@@ -204,7 +194,6 @@ try {
     assert.match(lastSent.text, /\[UI state delta — Injection-Molding DFM Pre-Flight: 3\/3 checked/);
     assert.equal(await deltaChip.count(), 0, 'UI delta chip clears automatically after send');
 
-    // Zero horizontal overflow inside cards
     const overflows = await page.evaluate(() =>
       [...document.querySelectorAll('.cui-card')].some((c) => c.scrollWidth > c.clientWidth + 2),
     );

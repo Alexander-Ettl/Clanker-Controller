@@ -142,7 +142,6 @@ pub struct RespondApprovalCommand {
     pub always: Option<bool>,
 }
 
-/// Normalized approval decision usable by both legacy providers (Claude/Codex) and ACP drivers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ResolvedApproval {
     AllowOnce { option_id: Option<String> },

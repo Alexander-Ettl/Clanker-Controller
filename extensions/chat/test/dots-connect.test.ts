@@ -20,7 +20,6 @@ const funnelJson = (proxy: string | null, allow = true) => JSON.stringify(proxy
   ? { Web: { [`${DNS}:443`]: { Handlers: { '/': { Proxy: proxy } } } }, AllowFunnel: { [`${DNS}:443`]: allow } }
   : {});
 
-/** A fake `exec`: `routes` maps "file arg0 arg1" prefixes to results (functions may change over calls). */
 function fakeExec(routes: Record<string, any>) {
   const calls: string[] = [];
   const exec = async (file: string, args: string[]) => {
@@ -160,10 +159,10 @@ test('writePairing replaces the contact\'s older code and prunes expired ones', 
     const a = 'a'.repeat(64), b = 'b'.repeat(64), c = 'c'.repeat(64);
     dc.writePairing(dir, 'contact-0001', a, 1000, 0);
     dc.writePairing(dir, 'contact-0002', b, 10_000, 0);
-    dc.writePairing(dir, 'contact-0001', c, 1000, 5000); // contact-0001's old code is replaced, nothing else expired yet
+    dc.writePairing(dir, 'contact-0001', c, 1000, 5000);
     let codes = JSON.parse(fs.readFileSync(path.join(dir, 'people', 'pairing.json'), 'utf8')).codes;
     assert.deepEqual(codes.map((x: any) => x.codeSha256).sort(), [b, c]);
-    dc.writePairing(dir, 'contact-0003', a, 1000, 20_000); // both earlier codes have expired by now
+    dc.writePairing(dir, 'contact-0003', a, 1000, 20_000);
     codes = JSON.parse(fs.readFileSync(path.join(dir, 'people', 'pairing.json'), 'utf8')).codes;
     assert.deepEqual(codes.map((x: any) => x.contactId), ['contact-0003']);
     if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(dir, 'people', 'pairing.json')).mode & 0o777, 0o600);

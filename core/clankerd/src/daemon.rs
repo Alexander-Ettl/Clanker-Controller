@@ -47,11 +47,8 @@ use crate::AUTH_METHOD;
 
 const SUPERVISOR_TICK: Duration = Duration::from_millis(50);
 const WATCHDOG_SLICE: Duration = Duration::from_millis(250);
-/// How long teardown waits for the multiplexer to reap children.
 const MUX_EXIT_GRACE: Duration = Duration::from_secs(20);
-/// How long teardown lets client writers flush queued frames.
 const CLIENT_FLUSH_GRACE: Duration = Duration::from_secs(2);
-/// Consecutive rejected frames before a client is disconnected.
 const MAX_CONSECUTIVE_REJECTS: u32 = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,7 +61,6 @@ pub enum ShutdownReason {
     IdleTimeout,
     /// `clankerd/drain` completed with zero active turns and zero child CLIs.
     Drained,
-    /// SIGTERM/SIGINT/SIGHUP or a console control event.
     Signal,
 }
 
@@ -95,7 +91,6 @@ fn io_err(context: impl Into<String>) -> impl FnOnce(io::Error) -> DaemonError {
     move |source| DaemonError::Io { context, source }
 }
 
-/// First-reason-wins shutdown latch.
 #[derive(Default)]
 struct ShutdownLatch {
     reason: Mutex<Option<ShutdownReason>>,
@@ -125,7 +120,6 @@ impl ShutdownLatch {
     }
 }
 
-/// Deletes a file we created when dropped.
 struct RemoveOnDrop(PathBuf);
 
 impl Drop for RemoveOnDrop {
@@ -209,8 +203,6 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
                     ChannelReader::new(mux_rx),
                     RouterWriter::new(hub),
                 );
-                // Only a `shutdown` command ends the multiplexer while we still hold
-                // the input sender; on every other path the latch is already set.
                 latch.request(ShutdownReason::ShutdownCommand);
             })
             .map_err(io_err("cannot start multiplexer thread"))?
@@ -347,8 +339,6 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
         }
     };
 
-    // Remove the shared discovery file immediately so new clients do not attach
-    // to a shutting-down daemon while teardown drains.
     if let Some(mut guard) = lock(&state_guard).take() {
         guard.remove_now();
     }
@@ -381,11 +371,9 @@ fn teardown(
     eprintln!("clankerd: shutting down ({})", reason.as_str());
     stop_accept.store(true, Ordering::SeqCst);
 
-    // Stop the ctl IPC socket & file-mailbox server and cancel active routine gates.
     ctl.shutdown();
     orchestrator.shutdown();
 
-    // EOF on the host stream: the multiplexer kills every child process tree and returns.
     let _ = mux_tx.send(MuxInput::Eof);
     let deadline = Instant::now() + MUX_EXIT_GRACE;
     while !mux_thread.is_finished() && Instant::now() < deadline {
@@ -397,21 +385,18 @@ fn teardown(
         eprintln!("clankerd: multiplexer did not stop within {MUX_EXIT_GRACE:?}");
     }
 
-    // Kill any remaining daemon-hosted ACP terminal process trees cleanly.
     hub.shutdown_acp_host();
 
     // Ensure any queued detached turn write-throughs (e.g. final TurnComplete)
     // land on disk before the daemon exits.
     hub.flush_journal();
 
-    // Let writers flush what the multiplexer queued (e.g. the `shutdown` ack).
     hub.close_all();
     let deadline = Instant::now() + CLIENT_FLUSH_GRACE;
     while ACTIVE_WRITERS.load(Ordering::SeqCst) > 0 && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(10));
     }
 
-    // Dropping the listener (inside the accept thread) removes the socket file.
     let _ = accept_thread.join();
 }
 
@@ -522,8 +507,6 @@ fn spawn_reader(conn: Conn) -> io::Result<mpsc::Receiver<ReadEvent>> {
     Ok(rx)
 }
 
-/// Drains the client's queue into the socket. Closing the queue (all senders
-/// dropped) flushes the remaining frames and then shuts the connection down.
 fn spawn_writer(mut conn: Conn) -> io::Result<SyncSender<Vec<u8>>> {
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(CLIENT_QUEUE_FRAMES);
     ACTIVE_WRITERS.fetch_add(1, Ordering::SeqCst);
@@ -574,7 +557,6 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
     };
     match outcome {
         AuthOutcome::Rejected { id, reason } => {
-            // `out` drops on return: the writer flushes this frame, then closes.
             let _ = out.try_send(encode(&Envelope::err_res(
                 id,
                 RpcError::new(ERR_UNAUTHENTICATED, reason),
@@ -593,7 +575,6 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
 
     let client_id = ctx.hub.register(out.clone(), conn);
 
-    // --- Authenticated session. ---
     let mut rejects = 0u32;
     while let Ok(event) = lines.recv() {
         let rejection = match event {
@@ -766,7 +747,6 @@ fn handle_daemon_rpc(
     match method {
         METHOD_DRAIN => {
             ctx.draining.store(true, Ordering::SeqCst);
-            // Release the fixed-port agent bridge immediately so the replacement daemon can bind it without waiting for drain exit.
             ctx.services.stop_agent_bridge();
             let state_file_removed = {
                 let mut guard_slot = lock(&ctx.state_guard);
@@ -786,9 +766,8 @@ fn handle_daemon_rpc(
                 }),
             ));
             let sent = out.try_send(frame).is_ok();
-            // Arm the supervisor's drain exit check after queuing the RPC reply
-            // so the caller is guaranteed to receive the drain response before
-            // teardown closes connections.
+            // Queue the RPC response before arming the drain exit check:
+            // teardown can close the connection once the check is armed.
             let mut started = lock(&ctx.drain_started_at);
             if started.is_none() {
                 *started = Some(Instant::now());

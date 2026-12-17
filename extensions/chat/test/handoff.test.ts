@@ -1,6 +1,5 @@
 'use strict';
 
-// lib/handoff.js: the capped micro-handoff summary written between batches.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

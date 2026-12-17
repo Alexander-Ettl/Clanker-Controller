@@ -77,7 +77,7 @@ try {
     const x = box.x + box.width / 2 + grabOffset;
     await page.mouse.move(x, 260);
     await page.mouse.down();
-    await page.mouse.move(x - 5, 260); // clear the drag gesture's initial movement threshold
+    await page.mouse.move(x - 5, 260);
     await page.mouse.move(x + width - target, 260, { steps: 8 });
     await page.mouse.up();
     await page.mouse.move(100, 100);

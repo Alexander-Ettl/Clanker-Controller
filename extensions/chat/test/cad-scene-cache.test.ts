@@ -44,7 +44,6 @@ test('scene codec keeps typed arrays, Map, Set, non-finite numbers and holes', (
   const back = cad.decodeScene(bytes);
   assert.deepEqual(back, scene);
   assert.deepEqual([...back.offsetView], [1.25, 2.5]);
-  // Misaligned input (a view at an odd offset) still decodes, via a copy.
   const shifted = new Uint8Array(bytes.length + 3);
   shifted.set(bytes, 3);
   assert.deepEqual(cad.decodeScene(shifted.subarray(3)), scene);
@@ -69,7 +68,6 @@ test('cache stores, looks up and refuses unsafe keys or non-scene bytes', async 
   assert.equal(await cache.lookup('../../etc/passwd'), null);
   assert.equal(await cache.store(key('b'), new Uint8Array(64)), false, 'no CCS1 magic');
   assert.deepEqual(fs.readdirSync(dir), [`${key('a')}.ccs`]);
-  // Pruning touches only files the cache names.
   fs.writeFileSync(path.join(dir, 'notes.txt'), 'keep');
   const staleTemp = path.join(dir, `${key('e')}.abc123.tmp`);
   fs.writeFileSync(staleTemp, 'x');

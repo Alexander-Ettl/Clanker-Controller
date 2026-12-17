@@ -47,7 +47,7 @@ test('a job started under another --cwd than the chat folder still shows in that
   try {
     const home = path.join(root, 'home');
     const chatFolder = path.join(root, 'project');
-    const elsewhere = path.join(root, 'project', 'Research'); // where the agent pointed --cwd: no _work/clanker under chatFolder itself
+    const elsewhere = path.join(root, 'project', 'Research');
     fs.mkdirSync(elsewhere, { recursive: true });
     await start({ cwd: elsewhere, from: 'chat-a', to: 'gemini:fake', task: 'web-search', prompt: 'Search' }, { inline: true, catalog: [], home });
     const events = [];
@@ -165,7 +165,6 @@ test('the bridge viewer streams reconnect notices, provider notices, deltas, and
     assert.equal(codexEvents.filter((e) => e.type === 'notice' && e.kind === 'reconnecting').length, 2);
     assert.equal(codexEvents.find((e) => e.type === 'provider_notice')?.warning, true);
 
-    // Silent log growth (e.g. Claude thinking_tokens heartbeat) still advances activity so the agent does not appear Quiet.
     const beforeCount = events.length;
     fs.appendFileSync(path.join(claudeJob.dir, 'log.jsonl'), `${JSON.stringify({ type: 'system', subtype: 'thinking_tokens', estimated_tokens: 100 })}\n`);
     fs.writeFileSync(path.join(claudeJob.dir, 'status.json'), JSON.stringify({ id: claudeJob.id, state: 'running', pid: process.pid, startedAt: '2026-12-05T12:00:00.000Z', lastActivityAt: '2026-12-05T12:02:00.000Z' }));
@@ -198,7 +197,6 @@ test('the bridge viewer settles a running job if its task folder is cleaned up b
     assert.equal(events.length, countBeforeTransient);
     fs.writeFileSync(statusPath, savedStatus);
 
-    // Deleting the whole job folder settles the card cleanly once and stops active polling.
     fs.rmSync(job.dir, { recursive: true, force: true });
     viewer.poll(cwd);
     assert.equal(viewer.active, false);
@@ -211,7 +209,6 @@ test('the bridge viewer settles a running job if its task folder is cleaned up b
     assert.equal(settled[1].launched, false);
     assert.equal(settled[1].effort, 'high');
 
-    // Subsequent polls do not duplicate settlement events.
     viewer.poll(cwd);
     assert.equal(events.length, countBeforeTransient + 2);
   } finally { fs.rmSync(cwd, { recursive: true, force: true }); }

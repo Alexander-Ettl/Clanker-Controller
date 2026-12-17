@@ -176,7 +176,6 @@ test('Phase 3 ClankerdClient RPCs and notifications', async (t) => {
   const eventRes = await client.routineEvent('r1', { type: 'PAUSE' });
   assert.equal(eventRes.run.status, 'paused');
 
-  // Test notifications
   const updates = [];
   client.on('routineUpdate', u => updates.push(u));
   daemon.pushRoutineUpdate({ run: { runId: 'r2' } });
@@ -185,7 +184,6 @@ test('Phase 3 ClankerdClient RPCs and notifications', async (t) => {
   assert.equal(updates.length, 1);
   assert.equal(updates[0].run.runId, 'r2');
 
-  // Test ctl.forward
   const unhandledFwd = await daemon.pushCtlForward({ op: 'test', params: {}, ctx: {} });
   assert.equal(unhandledFwd.ok, false);
   assert.equal(unhandledFwd.error.code, 'NO_HOST_CLIENT');
@@ -223,7 +221,7 @@ test('RoutineRunner.reconcileWithDaemon avoids auto-pausing live runs and recove
 
   const runner = new RoutineRunner({
     sessionDir: tmp,
-    deferReconcile: true, // Phase 3 opt-in
+    deferReconcile: true,
     useDaemonOrchestrator: true,
     hostAdapter: { runTurn: () => {} },
   });

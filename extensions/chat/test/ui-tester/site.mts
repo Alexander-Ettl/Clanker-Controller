@@ -2,7 +2,7 @@
 // Visual tester for any web page, used by the loop. Same measurements as run.mjs (overlap, clipping, covered controls, overflow,
 // accessibility tree, console errors, failed requests, pixel diff against the last accepted run), but on addresses instead of the
 // chat window. No model is used. Run from this extension folder so `playwright` resolves:
-//   node ai-chat-panel/test/ui-tester/site.mjs --base=http://127.0.0.1:4321 --routes=/,/about --out=<dir> --baseline=<dir> [--accept] [--widths=1280,768,390]
+//   node extensions/chat/test/ui-tester/site.mts --base=http://127.0.0.1:4321 --routes=/,/about --out=<dir> --baseline=<dir> [--accept] [--widths=1280,768,390]
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

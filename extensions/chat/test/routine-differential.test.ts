@@ -1,11 +1,5 @@
 'use strict';
 
-// VERIFY-01 Phase 1: JS <-> Rust differential test harness for routine_reducer.
-// Runs 150 deterministic seeded randomized action traces through BOTH:
-//   - JS:   extensions/chat/lib/routine-reducer.js
-//   - Rust: core/clanker-core/examples/routine_diff_cli.rs
-// and asserts exact structural state + per-step effects equivalence, plus
-// stale-attempt guard and safety invariants on every step.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -36,17 +30,14 @@ let cachedDiffCli = undefined;
 
 function resolveDiffCli(cargoBin) {
   if (cachedDiffCli !== undefined) return cachedDiffCli;
-  // 1. Explicit prebuilt binary (used by CI rust job or local dev)
   if (process.env.CLANKER_ROUTINE_DIFF_CLI && fs.existsSync(process.env.CLANKER_ROUTINE_DIFF_CLI)) {
     cachedDiffCli = process.env.CLANKER_ROUTINE_DIFF_CLI;
     return cachedDiffCli;
   }
-  // 2. Skip cold cargo builds in JS-only CI jobs (the `rust` CI job builds & runs full differential directly)
   if (process.env.SKIP_RUST_DIFF === '1') {
     cachedDiffCli = null;
     return null;
   }
-  // 3. Reuse an already-built binary in CARGO_TARGET_DIR when up-to-date
   const ext = process.platform === 'win32' ? '.exe' : '';
   const targetDir = process.env.CARGO_TARGET_DIR || path.join(require('node:os').homedir(), 'dev', 'clanker-cargo-target');
   const prebuilt = path.join(targetDir, 'debug', 'examples', `routine_diff_cli${ext}`);
@@ -123,11 +114,6 @@ function runRustTraces(cliPath, traces) {
   return JSON.parse(res.stdout);
 }
 
-/**
- * Strip JS-only UI metadata fields (`supervisor`, `preview`, `steers`, `handoffs`)
- * and `routine` (whose optional omitted keys Rust serializes via skip_serializing_if)
- * so the remaining protocol-core RoutineRun state is compared 1-to-1.
- */
 function normalizeState(raw) {
   const copy = JSON.parse(JSON.stringify(raw));
   delete copy.supervisor;
@@ -142,7 +128,6 @@ function normalizeState(raw) {
   return copy;
 }
 
-/** Deterministic Mulberry32 PRNG. */
 function makeRng(seed) {
   let a = seed >>> 0;
   return function next() {
@@ -303,7 +288,6 @@ function makeRoutine(rng, traceIdx) {
       },
     ];
   } else {
-    // Gate-free routine (tests gateTrustHash === null path).
     base.steps = [
       {
         kind: 'turn',
@@ -368,11 +352,11 @@ function collectIds(routine) {
 function chooseAttempt(rng, lane) {
   const cur = lane ? lane.attempts : 0;
   const r = rng();
-  if (r < 0.25) return undefined; // backwards-compat omitted attempt
-  if (r < 0.65) return cur > 0 ? cur : 1; // usually current attempt
-  if (r < 0.80) return Math.max(0, cur - 1); // stale previous attempt (or 0)
-  if (r < 0.90) return 0; // explicitly invalid attempt 0
-  return cur + 1; // stale future attempt
+  if (r < 0.25) return undefined;
+  if (r < 0.65) return cur > 0 ? cur : 1;
+  if (r < 0.80) return Math.max(0, cur - 1);
+  if (r < 0.90) return 0;
+  return cur + 1;
 }
 
 function buildTrace(traceIdx) {
@@ -402,7 +386,6 @@ function buildTrace(traceIdx) {
   const actions = [];
 
   for (let i = 0; i < actionCount; i++) {
-    // Occasional big time jump to hit wall-clock cap on some traces.
     now += rng() < 0.04 ? 90 * 60_000 : randInt(rng, 100, 5_000);
     const laneId = pick(rng, laneIds);
     const lane = shadow.lanes[laneId];
@@ -610,7 +593,6 @@ test(`JS <-> Rust routine_reducer exact differential equivalence across ${TRACE_
     traces.push(buildTrace(i));
   }
 
-  // Run all traces in Rust in a single batch invocation when available (JS-only CI sets SKIP_RUST_DIFF=1 and runs full Rust diff in the `rust` job).
   const rustResults = DIFF_CLI ? runRustTraces(DIFF_CLI, traces) : null;
   if (rustResults) assert.equal(rustResults.length, TRACE_COUNT);
 
@@ -630,7 +612,6 @@ test(`JS <-> Rust routine_reducer exact differential equivalence across ${TRACE_
       jsStepEffects.push(tr.effects);
       totalActions += 1;
 
-      // Safety invariants checked on every single step:
       const unapprovedGate = Boolean(jsState.gateTrustHash) && !jsState.gateTrustApproved;
       if (unapprovedGate) {
         assert.equal(
@@ -725,11 +706,8 @@ test('JS <-> Rust stale-attempt guard rejects old epochs after RetryStep and aut
     now: 1000,
     routine,
     actions: [
-      // Pre-start attempt 1 is stale (attempts == 0)
       { type: 'LANE_TOOL_PROGRESS', laneId: 'work', tool: 'Read', attempt: 1, now: 1001 },
-      // Start dispatches attempt 1
       { type: 'START', now: 1002 },
-      // Matching attempt 1 progress is accepted
       { type: 'LANE_TOOL_PROGRESS', laneId: 'work', tool: 'Edit', attempt: 1, now: 1003 },
       // Attempt 1 fails -> auto-retry dispatches attempt 2
       { type: 'LANE_TURN_FAILED', laneId: 'work', error: 'transient', attempt: 1, now: 1004 },
@@ -738,9 +716,7 @@ test('JS <-> Rust stale-attempt guard rejects old epochs after RetryStep and aut
       { type: 'LANE_TURN_DONE', laneId: 'work', summary: 'stale', headCommit: 'old-sha', attempt: 1, now: 1006 },
       { type: 'LANE_FILES_VERIFIED', laneId: 'work', ok: false, violations: ['stale'], attempt: 1, now: 1007 },
       { type: 'LANE_TURN_FAILED', laneId: 'work', error: 'stale-fail', noRetry: true, attempt: 1, now: 1008 },
-      // RetryStep bumps attempt to 3
       { type: 'RETRY_STEP', stepId: 'work', laneId: 'work', now: 1009 },
-      // Stale attempt 2 ignored; fresh attempt 3 accepted
       { type: 'LANE_TURN_DONE', laneId: 'work', summary: 'stale-2', attempt: 2, now: 1010 },
       { type: 'LANE_TURN_DONE', laneId: 'work', summary: 'fresh-3', headCommit: 'sha3', attempt: 3, now: 1011 },
       { type: 'LANE_FILES_VERIFIED', laneId: 'work', ok: true, changedFiles: ['ok.rs'], attempt: 3, now: 1012 },

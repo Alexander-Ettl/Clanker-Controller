@@ -1,5 +1,3 @@
-// Dictation start: the click is answered at once (flat dashes + breathing mic), the dashes turn upright into the live meter
-// when the host says "recording", and the start cue plays on that message only. Set VOICE_START_SHOTS=<dir> to keep frames.
 import assert from 'node:assert/strict';
 import Module, { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -60,7 +58,6 @@ try {
   }));
   const hasRedRim = () => composer.evaluate(el => getComputedStyle(el, '::after').content !== 'none');
 
-  // Click: answered before the host says anything.
   await mic.hover();
   await mic.click();
   assert.equal(await composer.evaluate(el => el.classList.contains('is-voice-starting')), true, 'the composer shows the loading state on the click itself');
@@ -69,7 +66,6 @@ try {
   assert.deepEqual(await page.evaluate(() => window.sent.filter(m => m.type === 'micToggle')), [{ type: 'micToggle' }]);
   assert.equal(await page.evaluate(() => window.cues.length), 0, 'no cue while the microphone is still opening');
 
-  // The host confirms "starting": nothing restarts.
   await send({ type: 'micState', state: 'starting' });
   await page.waitForTimeout(250);
   await shot('1-loading-a');
@@ -83,7 +79,6 @@ try {
   assert.equal(await hasRedRim(), false, 'still no red rim while loading');
   assert.equal(await page.evaluate(() => window.cues.length), 0, 'still no cue');
 
-  // Microphone live: cue plays now, red rim activates, and the dashes turn upright into the meter.
   await page.clock.pauseAt(new Date(startTime.getTime() + 60000));
   await send({ type: 'micState', state: 'recording', cue: true, device: 'Test mic' });
   assert.ok(await page.evaluate(() => window.cues.length) >= 2, 'the start cue plays when the host reports recording');
@@ -117,7 +112,6 @@ try {
   await page.waitForTimeout(115);
   assert.ok((await bars())[15].h < crest - 9, 'the display follows a dip within a syllable');
 
-  // A failed start unlocks everything.
   await send({ type: 'micState', state: 'idle' });
   await page.waitForTimeout(400);
   await page.evaluate(() => { window.sent.length = 0; });

@@ -1,10 +1,5 @@
 'use strict';
 
-// JS <-> Rust differential & live-daemon integration tests for CORE-01 services:
-//   - clanker/ping
-//   - clanker/search.messages (via ChatStore.searchMessages + direct RPC)
-//   - clanker/usage.summarize (via UsageHistoryAggregator.computeFromStoreAsync + direct RPC)
-//   - clanker/cost.batch (exact differential parity against api-cost.js)
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -58,7 +53,6 @@ test('CORE-01: live clankerd Rust services match JS usage-history, api-cost, and
   });
   await client.connect();
 
-  // 1. Welcome & ping advertise all v1 services
   assert.equal(client.supportsService('ping', 1), true);
   assert.equal(client.supportsService('search', 1), true);
   assert.equal(client.supportsService('usage', 1), true);
@@ -73,7 +67,6 @@ test('CORE-01: live clankerd Rust services match JS usage-history, api-cost, and
   assert.equal(ping.services.routine, 1);
   assert.equal(ping.services.projects, 1);
 
-  // 2. Differential parity: clanker/cost.batch vs JS turnCost
   const now = Date.parse('2026-12-10T12:00:00.000Z');
   const items = [
     { model: 'claude-opus-5-5-high', usage: { fresh: 100000, cachedInput: 900000, cacheWrite: 50000, output: 20000 }, now },
@@ -169,20 +162,17 @@ test('CORE-01: live clankerd Rust services match JS usage-history, api-cost, and
   assert.equal(rsSummary.byProject.length, jsSummary.byProject.length);
   assert.equal(rsSummary.series.length, jsSummary.series.length);
 
-  // 4. Differential parity: ChatStore.searchMessages via Rust daemon vs JS inverted index
   const rsSearch = await store.searchMessages('worker pool', { daemonClient: client });
   const jsSearch = await store.searchMessages('worker pool', { daemonClient: null });
   assert.deepEqual([...rsSearch.keys()], ['chat-a']);
   assert.deepEqual([...rsSearch.keys()], [...jsSearch.keys()]);
   assert.equal(rsSearch.get('chat-a').matchCount, jsSearch.get('chat-a').matchCount);
 
-  // Unicode German search + live chat overlay
   const liveChats = new Map([['live-1', { id: 'live-1', messages: [{ role: 'user', text: 'Erkläre Übersicht live' }] }]]);
   const rsUni = await store.searchMessages('erkläre übersicht', { liveChats, daemonClient: client });
   assert.equal(rsUni.has('chat-b'), true);
   assert.equal(rsUni.has('live-1'), true);
 
-  // 5. Tier 2: Durable Rust ChatStore RPCs (save, list, load, private project filter, delete)
   const saved = await client.chatsSave({
     sessionDir: store.dir,
     chat: {
@@ -201,7 +191,6 @@ test('CORE-01: live clankerd Rust services match JS usage-history, api-cost, and
   const loaded = await client.chatsLoad({ sessionDir: store.dir, chatId: 'chat-secret' });
   assert.equal(loaded.chat.title, 'Private Project');
 
-  // 6. Tier 2: Durable Rust Scheduler RPCs (upsert, list, evaluate, remove)
   const schedFile = path.join(tmp, 'scheduler-queue.json');
   const up = await client.schedulerUpsert({
     file: schedFile,
@@ -219,7 +208,6 @@ test('CORE-01: live clankerd Rust services match JS usage-history, api-cost, and
   assert.equal(evalRes.due.length, 1);
   assert.equal(evalRes.due[0].id, 'sched-tier2');
 
-  // 7. Tier 2: Tokio HTTP Remote Gateway (loopback default, LAN guard, bearer auth, private isolation)
   await assert.rejects(() => client.gatewayStart({
     bind: '0.0.0.0',
     port: 0,
@@ -263,7 +251,6 @@ test('CORE-01: live clankerd Rust services match JS usage-history, api-cost, and
   const stopped = await client.gatewayStop();
   assert.equal(stopped.running, false);
 
-  // 8. Tier 3: Host-facing ChatStore, SchedulerQueue, and Gateway bridge helpers
   const viaStoreList = await store.listSummariesViaDaemon({ excludeProjectIds: ['p-private'], daemonClient: client });
   assert.equal(viaStoreList.source, 'clankerd');
   assert.equal(viaStoreList.chats.some((c) => c.id === 'chat-secret'), false);
@@ -287,7 +274,6 @@ test('CORE-01: live clankerd Rust services match JS usage-history, api-cost, and
   assert.equal((await client.schedulerRemove({ file: schedFile, id: 'sched-tier2' })).removed, true);
   assert.equal((await client.chatsDelete({ sessionDir: store.dir, chatId: 'chat-secret' })).deleted, true);
 
-  // 9. Differential parity: clanker/routine.reduce via live clankerd vs JS reduceRoutine
   const routineDef = {
     version: 1,
     id: 'routine-rpc-test',
@@ -348,7 +334,6 @@ test('CORE-01: live clankerd Rust services match JS usage-history, api-cost, and
   assert.equal(savedProj.projects[1].private, true);
   assert.deepEqual(savedProj.projects[1].folders, ['/tmp/beta/sub']);
 
-  // Second save creates .bak; corrupt primary -> clankerd quarantines and recovers from .bak
   await reg.saveViaDaemon([{ id: 'proj-a', name: 'Alpha v2', root: '/tmp/alpha' }], { daemonClient: client });
   fs.writeFileSync(reg.file, '{corrupt-projects', 'utf8');
   const recoveredProj = await reg.listViaDaemon({ daemonClient: client });
@@ -448,7 +433,6 @@ test('Multi-call clankerd core binary resolution, handshake, and stdio NDJSON co
     assert.deepEqual(fallbackTarget.prefixArgs, ['core']);
   }
 
-  // 3. Direct multi-call target `{ binary: clankerd, prefixArgs: ['core'] }` passes sync & async handshakes.
   const multiTarget = { binary: bin, prefixArgs: ['core'] };
   const hsSync = verifyCoreHandshake(multiTarget);
   assert.equal(hsSync.protocolVersion, 1);
@@ -457,7 +441,6 @@ test('Multi-call clankerd core binary resolution, handshake, and stdio NDJSON co
   const hsAsync = await verifyCoreHandshakeAsync(multiTarget);
   assert.deepEqual(hsAsync, hsSync);
 
-  // 4. CoreSidecarClient spawns `clankerd core` over stdio NDJSON and answers `active_pids`.
   const sidecar = new CoreSidecarClient(multiTarget, hsSync, { sharedKey: null });
   t.after(() => sidecar.shutdownNow());
   sidecar.ensureStarted();
@@ -500,7 +483,6 @@ test('Rust clankerd RPCs stay active when ChatRecovery has normal mirrored backu
   });
   await recovery.flush();
 
-  // Recovery holds a mirrored backup, yet every backed-up chat also lives in `store.dir`.
   assert.equal(recovery.list().length, 1);
   assert.equal(store.hasAnyChats(), true);
   assert.equal(store.hasRecoveryOnlySnapshots(), false);
@@ -557,7 +539,6 @@ test('Rust clankerd RPCs stay active when ChatRecovery has normal mirrored backu
   assert.equal(fallbackList.source, 'js');
   assert.equal(fallbackList.chats.some((c) => c.id === 'chat-mirrored'), true);
 
-  // `list()` restores the missing file from recovery, so unlink again to test usage & load fallbacks independently.
   if (fs.existsSync(liveFile)) fs.unlinkSync(liveFile);
   if (fs.existsSync(bak)) fs.unlinkSync(bak);
   assert.equal(store.hasRecoveryOnlySnapshots(), true);
@@ -575,7 +556,6 @@ test('Rust clankerd RPCs stay active when ChatRecovery has normal mirrored backu
   assert.equal(fallbackLoad.source, 'js');
   assert.equal(fallbackLoad.chat?.id, 'chat-mirrored', 'JS fallback must return the loaded chat object, not null');
 
-  // Once JS recovery restores the live file, `hasRecoveryOnlySnapshots()` clears and clankerd re-engages.
   assert.equal(store.hasRecoveryOnlySnapshots(), false);
   const restoredList = await store.listSummariesViaDaemon({ daemonClient: fakeDaemon });
   assert.equal(calls.list, 2);
@@ -598,12 +578,10 @@ test('ProjectRegistry caches list() in memory and invalidates on write or extern
   first[0].name = 'Mutated';
   assert.equal(reg.get(p1.id).name, 'Alpha');
 
-  // Writing via registry updates the cache immediately.
   const p2 = reg.add('Beta', folderB);
   assert.equal(reg.list().length, 2);
   assert.equal(reg.get(p2.id).name, 'Beta');
 
-  // External file modification invalidates cache via stat stamp.
   const external = [{ id: p1.id, name: 'ExternalAlpha', root: p1.root }];
   fs.writeFileSync(reg.file, JSON.stringify(external, null, 2) + '\n', 'utf8');
   assert.equal(reg.list().length, 1);
@@ -627,7 +605,6 @@ test('Phase 4B: live clankerd advertises grok + acpClient and runs native GrokDr
     await daemon.stop().catch(() => {});
   });
 
-  // 1. Handshake advertises grok + acpClient + all 7 ACP host capability RPCs
   const probeClient = new ClankerdClient({ endpoint: daemon.endpoint, token: daemon.token });
   const hs = await probeClient.connect();
   assert.ok(hs.providers.includes('grok'), 'clankerd must advertise grok provider');
@@ -636,7 +613,6 @@ test('Phase 4B: live clankerd advertises grok + acpClient and runs native GrokDr
   assert.ok(hs.capabilities.hostRpc.includes('terminal/create'));
   probeClient.shutdownNow({ shutdownDaemon: false });
 
-  // 2. Native Rust GrokDriver through RustStreamEngine -> clankerd
   const fakeGrok = path.join(tmp, process.platform === 'win32' ? 'fake-grok.cmd' : 'fake-grok.sh');
   const fakeGrokJs = path.join(tmp, 'fake-grok.js');
   fs.writeFileSync(fakeGrokJs, `
@@ -693,7 +669,6 @@ test('Phase 4B: live clankerd advertises grok + acpClient and runs native GrokDr
   assert.equal(tc.costUsd, 0.0125);
   assert.equal(tc.totalTokens, 175);
 
-  // 3. Native Rust AcpDriver host callbacks through clankerd daemon transport
   const acpScript = path.join(tmp, 'mock-daemon-acp.js');
   fs.writeFileSync(acpScript, `
     const rl = require('node:readline').createInterface({ input: process.stdin });

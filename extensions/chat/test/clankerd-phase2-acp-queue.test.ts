@@ -214,7 +214,7 @@ async function startFakePhase2Daemon({
     },
     async close() {
       for (const s of [...sockets]) {
-        try { s.destroy(); } catch { /* ignore */ }
+        try { s.destroy(); } catch {   }
       }
       await new Promise((resolve) => server.close(() => resolve()));
       if (dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
@@ -301,10 +301,8 @@ test('ClankerdClient parses acpHostCapabilities, speaks queue RPCs, and degrades
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
   });
 
-  // 1. Modern daemon: acpHostCapabilities=true + queue v1 RPCs
   const client = new ClankerdClient({ endpoint: modernDaemon.endpoint, token: modernDaemon.token, ownsDaemon: false });
   assert.equal(client.acpHostCapabilities, false);
-  // Disconnected calls degrade safely without throwing
   assert.equal(await client.syncQueue({ chatId: 'chat-q', turns: [] }), null);
   assert.equal(await client.getQueue('chat-q'), null);
   assert.equal(await client.clearQueue('chat-q'), false);
@@ -361,11 +359,9 @@ test('ClankerdClient parses acpHostCapabilities, speaks queue RPCs, and degrades
   assert.equal(modernDaemon.queueStore.has('chat-q'), false);
   client.shutdownGraceful({ shutdownDaemon: false });
 
-  // Verify listAllActiveSessions parses activeQueueId on session summaries
   const activeSnap = await listAllActiveSessions({ statePath, includeDraining: false, timeoutMs: 1500 });
   assert.equal(activeSnap.sessions.get('chat-q')?.session.activeQueueId, 'q-running');
 
-  // 2. Older daemon: acpHostCapabilities=false, queue RPCs return null/false without hitting wire
   const legacyClient = new ClankerdClient({ endpoint: legacyDaemon.endpoint, token: legacyDaemon.token, ownsDaemon: false });
   await legacyClient.connect();
   assert.equal(legacyClient.acpHostCapabilities, false);
@@ -406,7 +402,6 @@ test('RustStreamEngine forwards workspaceRoots on start_turn, exposes daemonHand
     onCommand: (frame, send) => {
       if (frame.command?.type === 'start_turn') {
         if (frame.id) send({ v: 1, kind: 'res', id: frame.id, ok: true, result: { started: true, pids: [] } });
-        // Simulate older clankerd forwarding fs/read_text_file back to host
         send({
           v: 1,
           kind: 'req',
@@ -429,7 +424,6 @@ test('RustStreamEngine forwards workspaceRoots on start_turn, exposes daemonHand
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
   });
 
-  // 1. Explicit workspaceRoots + daemonHandlesAcpCapabilities === true
   const engine = new RustStreamEngine({
     cwd: rootA,
     workspaceRoots: [rootA, rootB],
@@ -445,7 +439,6 @@ test('RustStreamEngine forwards workspaceRoots on start_turn, exposes daemonHand
   const start1 = modernDaemon.receivedCommands.find((c) => c.command?.type === 'start_turn');
   assert.deepEqual(start1.command.workspaceRoots, [rootA, rootB]);
 
-  // Verify attachToExistingTurn parses activeQueueId on both return value and reattached event
   const reattachedEvents = [];
   engine.on('event', (ev) => { if (ev.type === 'reattached') reattachedEvents.push(ev); });
   const attachRes = await engine.attachToExistingTurn({ chatId: 'chat-ws', daemonEndpoint: modernDaemon.endpoint, daemonToken: modernDaemon.token });
@@ -570,7 +563,6 @@ test('ChatRun.buildDaemonQueuePayload maps concrete models, pauses before Auto/u
   assert.deepEqual(payload.order, ['turn:q1', 'turn:q2', 'turn:q3', 'turn:q4']);
   assert.equal(payload.turns.length, 4);
 
-  // q1: concrete catalog model, attachments mapped to string paths on dispatch while preserving metadata on turn
   const t1 = payload.turns[0];
   assert.equal(t1.id, 'q1');
   assert.equal(t1.pauseBefore, false);
@@ -585,7 +577,6 @@ test('ChatRun.buildDaemonQueuePayload maps concrete models, pauses before Auto/u
   assert.equal(t1.dispatch.inheritSessionId, true);
   assert.equal(t1.dispatch.resume, 'sess-claude-99');
 
-  // q2: provider:model format, editing: true preserved, planMode: true preserved
   const t2 = payload.turns[1];
   assert.equal(t2.id, 'q2');
   assert.equal(t2.editing, true);
@@ -594,19 +585,16 @@ test('ChatRun.buildDaemonQueuePayload maps concrete models, pauses before Auto/u
   assert.equal(t2.dispatch.model, 'claude-sonnet-4-6');
   assert.equal(t2.dispatch.planMode, true);
 
-  // q3: Auto -> pauseBefore: true, dispatch: null
   const t3 = payload.turns[2];
   assert.equal(t3.id, 'q3');
   assert.equal(t3.pauseBefore, true);
   assert.equal(t3.dispatch, null);
 
-  // q4: Unresolvable -> pauseBefore: true, dispatch: null
   const t4 = payload.turns[3];
   assert.equal(t4.id, 'q4');
   assert.equal(t4.pauseBefore, true);
   assert.equal(t4.dispatch, null);
 
-  // Verify live sync over daemon RPC
   await run.streamEngine.connectDaemon();
   await run.syncQueueToDaemon({ immediate: true });
   const syncRpc = daemon.receivedRpcs.find((r) => r.method === 'clanker/queue.sync' && r.params?.chatId === run.chat.id);
@@ -658,7 +646,7 @@ test('ChatRun reattach reconciles daemon dispatchedIds, activeQueueId, and pause
     queueStates: {
       'chat-rec-1': {
         chatId: 'chat-rec-1',
-        paused: true, // e.g., paused due to detached error or pauseBefore
+        paused: true,
         order: ['turn:q3'],
         turns: [{ id: 'q3', text: 'Third prompt', modelId: 'claude-sonnet-5-5' }],
         dispatchedIds: ['q1'],
@@ -765,7 +753,6 @@ test('ChatRun reattach reconciles daemon dispatchedIds, activeQueueId, and pause
 
   manager.recoverCrashedChats(activeMap);
 
-  // Case 1: chat-rec-1 strips q1 (dispatchedIds) & q2 (activeQueueId), adopts paused: true, keeps q3
   const run1 = manager.runs.get('chat-rec-1');
   assert.ok(run1);
   let queueNotified = 0;
@@ -841,7 +828,6 @@ test('Reload/deactivate detach preserves daemon queue without clearQueue, wherea
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
   });
 
-  // 1. Active surviving run with queued follow-up -> manager.dispose() (reload/deactivate)
   const survivingRun = manager.runFor(null);
   const survivingId = survivingRun.chat.id;
   await survivingRun.streamEngine.connectDaemon();
@@ -849,7 +835,6 @@ test('Reload/deactivate detach preserves daemon queue without clearQueue, wherea
   survivingRun.turn = { agentId: 'claude', startedAt: Date.now() };
   survivingRun.enqueue({ id: 'q-survive', text: 'Keep running after close', modelId: 'claude-sonnet-5-5', attachments: [], queued: true });
 
-  // Dispose manager (simulates VS Code reload / deactivate)
   manager.dispose();
   await disconnectLocalDaemon();
   await waitUntil(() => daemon.receivedRpcs.some((r) => r.method === 'clankerd/detach_session' && r.params?.chatId === survivingId));

@@ -5,8 +5,6 @@ const path = require('node:path');
 const os = require('node:os');
 const { accountEnv } = require('./gemini-accounts.ts');
 
-// AGY omits ask_question from stream-json (step_type: unknown). The original
-// tool call is still stored in its local SQLite trajectory, as a protobuf Step.
 function fields(bytes, ints = null) {
   const result = new Map();
   let offset = 0;
@@ -60,7 +58,6 @@ function decodeThought(payload) {
 }
 
 const CONVERSATION_ID = /^[a-f0-9-]{36}$/i;
-/** Resolves an agy conversation DB under the active Antigravity account's HOME first, falling back to os.homedir(). */
 function conversationDbPath(conversationId) {
   if (!CONVERSATION_ID.test(conversationId || '')) return null;
   const acctHome = accountEnv('gemini')?.HOME;
@@ -79,13 +76,11 @@ function openConversation(conversationId) {
   return new DatabaseSync(dbPath, { readOnly: true });
 }
 
-/** New thinking summaries of the current turn with a step index above `after` and below `before`, oldest first: [{ idx, text }]. */
 function readThoughts(conversationId, after, before) {
   if (!Number.isSafeInteger(after) || !Number.isSafeInteger(before)) return [];
   const db = openConversation(conversationId);
   if (!db) return [];
   try {
-    // A resumed conversation's file holds every earlier turn's thinking too: this turn starts at its last user message.
     const turnStart = db.prepare('SELECT MAX(idx) AS idx FROM steps WHERE step_type = ? AND idx < ?').get(USER_STEP, before)?.idx ?? -1;
     const rows = db.prepare('SELECT idx, step_payload FROM steps WHERE step_type = ? AND idx > ? AND idx < ? ORDER BY idx').all(PLANNER_STEP, Math.max(after, turnStart), before);
     return rows.map((row) => ({ idx: row.idx, text: decodeThought(Buffer.from(row.step_payload)) })).filter((entry) => entry.text);
@@ -111,14 +106,13 @@ function decodeContext(payload) {
   return { tokens, ...(limit >= 32000 ? { limit } : {}) };
 }
 
-/** What the conversation weighs now, from its last model call: { tokens, limit? }, or null before the first call. */
 function readContext(conversationId) {
   const db = openConversation(conversationId);
   if (!db) return null;
   try {
     for (const row of db.prepare('SELECT data FROM gen_metadata WHERE length(data) > 0 ORDER BY idx DESC LIMIT 3').all()) {
       let context = null;
-      try { context = decodeContext(Buffer.from(row.data)); } catch { /* a row in another layout: try the one before */ }
+      try { context = decodeContext(Buffer.from(row.data)); } catch {   }
       if (context) return context;
     }
     return null;
@@ -139,7 +133,6 @@ function decodeCallUsage(payload) {
   return { fresh, output, cachedInput, total };
 }
 
-/** Latest `gen_metadata` row index for a conversation, or -1 if none/unreadable. */
 function readLatestCallIdx(conversationId) {
   const db = openConversation(conversationId);
   if (!db) return -1;
@@ -150,7 +143,6 @@ function readLatestCallIdx(conversationId) {
   finally { db.close(); }
 }
 
-/** Sums per-call usage in `gen_metadata` after `afterIdx`, avoiding cumulative double-counting. */
 function readCallUsage(conversationId, afterIdx = -1) {
   const db = openConversation(conversationId);
   if (!db) return null;
@@ -159,7 +151,7 @@ function readCallUsage(conversationId, afterIdx = -1) {
     let calls = 0, lastIdx = afterIdx, fresh = 0, cachedInput = 0, output = 0, peakPrompt = 0, lastCall = null;
     for (const row of rows) {
       let decoded = null;
-      try { decoded = decodeCallUsage(Buffer.from(row.data)); } catch { /* skip unknown row */ }
+      try { decoded = decodeCallUsage(Buffer.from(row.data)); } catch {   }
       if (!decoded) continue;
       calls += 1;
       lastIdx = row.idx;

@@ -1,7 +1,3 @@
-// Runs the Linux code paths against the real desktop (no fakes): notify, clipboard, keep-awake, media pause, tree kill.
-//   node scripts/linux/system-check.cts
-// It pops one notification and puts a 8x8 red image on your clipboard. Works on X11 and Wayland; reading the notification back
-// needs dunst, so on other desktops that line is informational.
 const { execFileSync, spawn, spawnSync } = require('child_process');
 const fs = require('fs');
 const os = require('os');
@@ -17,14 +13,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const sh = (c) => { try { return execFileSync('sh', ['-c', c], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim(); } catch (e) { return 'ERR ' + (e.stdout || '') + (e.stderr || ''); } };
 const ok = (name, cond, extra = '') => console.log(cond ? 'PASS' : 'FAIL', name, extra);
 (async () => {
-  // 1. notification + chime
   notifyReply({ appName: 'Visual Studio Code', chime: true, toast: { agent: 'claude', text: 'The build is fixed. More detail follows.', chatTitle: 'Linux' } });
   await sleep(1500);
   if (!sh('command -v dunstctl').startsWith('ERR')) {
     const hist = sh('dunstctl history');
     ok('notify-send reached the notification daemon', /Claude replied/.test(hist) && /The build is fixed\./.test(hist), JSON.stringify(hist.slice(0, 160)));
   } else console.log('INFO  notification sent; this desktop has no dunstctl to read it back, so look for a "Claude replied" toast');
-  // 2. image clipboard (Wayland via wl-copy, X11 via xclip)
   const pic = path.join(tmp, 'pic.png');
   fs.writeFileSync(pic, execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=red:s=8x8', '-frames:v', '1', '-f', 'image2', '-c:v', 'png', '-']));
   await copyImageToClipboard(pic);
@@ -33,7 +27,6 @@ const ok = (name, cond, extra = '') => console.log(cond ? 'PASS' : 'FAIL', name,
   const targets = sh(wayland ? 'wl-paste --list-types' : 'xclip -selection clipboard -t TARGETS -o');
   const bytes = wayland ? spawnSync('wl-paste', ['--type', 'image/png']).stdout : spawnSync('xclip', ['-selection', 'clipboard', '-t', 'image/png', '-o']).stdout;
   ok('image on the clipboard (' + (wayland ? 'wayland' : 'x11') + ')', /image\/png/.test(targets) && bytes.slice(1, 4).toString() === 'PNG', targets.replace(/\n/g, ','));
-  // 3. keep awake. The running editor may hold its own inhibitor, so count ours before and after.
   const held = () => (sh('systemd-inhibit --list --no-pager').match(/Clanker Controller/g) || []).length;
   const heldBefore = held();
   let changes = 0;
@@ -45,7 +38,6 @@ const ok = (name, cond, extra = '') => console.log(cond ? 'PASS' : 'FAIL', name,
   await sleep(1500);
   ok('inhibitor released', held() === heldBefore);
   ok('keep-awake leaves no watcher loop behind', sh(`pgrep -f '[k]ill -0 ${process.pid} ' | wc -l`) === '0', sh(`pgrep -af '[k]ill -0 ${process.pid} '`));
-  // 4. media pause against a real MPRIS player on the session bus
   const player = spawn('python3', [path.join(__dirname, 'fake-mpris.py')], { stdio: ['ignore', 'pipe', 'inherit'] });
   await new Promise((r) => player.stdout.once('data', r));
   const media = new MediaPause({ platform: 'linux' });
@@ -57,7 +49,6 @@ const ok = (name, cond, extra = '') => console.log(cond ? 'PASS' : 'FAIL', name,
   const after = status();
   ok('media paused then resumed', /Playing/.test(before) && /Paused/.test(during) && /Playing/.test(after), `${before} -> ${during} -> ${after} (pause took ${pauseMs} ms)`);
   player.kill();
-  // 5. tree kill: a "CLI" that started a grandchild, like a dev server run from a tool
   const cli = spawn('sh', ['-c', 'sh -c "sleep 300" & sleep 301'], { stdio: 'ignore' });
   await sleep(500);
   const alive = () => sh('pgrep -f "sleep 30[01]" | wc -l');

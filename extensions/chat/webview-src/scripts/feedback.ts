@@ -1,8 +1,3 @@
-/**
- * Send feedback popup: report a bug or request a feature, capture and mark up Clanker Controller views directly,
- * and keep track of what you sent. The host (lib/feedback.js) files the issue under the user's own GitHub account.
- *   window.initFeedback({ vscode, body, modal?, hideForCapture?, restoreAfterCapture? }) -> { show(kind?), captureCurrentView() }
- */
 (function () {
   'use strict';
 
@@ -81,7 +76,6 @@
     return days < 30 ? `${days} day${days === 1 ? '' : 's'} ago` : new Date(time).toLocaleDateString();
   };
 
-  // Capture the live Clanker Controller viewport (excluding the feedback modal & capture chrome) into a crisp PNG data URL.
   const CAPTURE_PROPS = [
     'display', 'position', 'top', 'right', 'bottom', 'left', 'z-index', 'box-sizing',
     'width', 'height', 'min-width', 'max-width', 'min-height', 'max-height',
@@ -257,7 +251,6 @@
       event.preventDefault(); setTab(tab === 'new' ? 'list' : 'new'); (tab === 'new' ? newTab : listTab).focus();
     });
 
-    // ---------- capture & markup helpers ----------
     function cleanupPickBar() {
       pickingView = false;
       if (captureKeyHandler) { window.removeEventListener('keydown', captureKeyHandler, true); captureKeyHandler = null; }
@@ -372,7 +365,6 @@
       window.addEventListener('keydown', captureKeyHandler, true);
     }
 
-    // ---------- new report ----------
     function render() {
       stage.replaceChildren();
       const countBadge = listTab.querySelector('.fb-count') as HTMLElement;
@@ -458,7 +450,6 @@
         const picker = h('input'); picker.type = 'file'; picker.multiple = true; picker.hidden = true;
         picker.addEventListener('change', () => { void addFiles([...picker.files]); picker.value = ''; });
         dropzone.addEventListener('click', () => picker.click());
-        // The whole form takes the drop (and keeps it from the composer's window-wide attach zone behind this popup).
         const hasFiles = (event) => [...(event.dataTransfer?.types || [])].includes('Files');
         const over = (event) => { if (!hasFiles(event)) return; event.preventDefault(); event.stopPropagation(); event.dataTransfer.dropEffect = 'copy'; dropzone.classList.add('is-over'); };
         form.addEventListener('dragenter', over);
@@ -630,7 +621,6 @@
       return card;
     }
 
-    // ---------- your reports ----------
     const STATE = { open: ['Open', 'is-open'], closed: ['Closed', 'is-closed'], pending: ['Waiting for GitHub', 'is-wait'], gone: ['Deleted on GitHub', 'is-gone'] };
     function renderList() {
       const wrap = h('div', 'fb-list');
@@ -674,7 +664,6 @@
       return wrap;
     }
 
-    // ---------- host messages ----------
     return {
       show(next) {
         cleanupPickBar();

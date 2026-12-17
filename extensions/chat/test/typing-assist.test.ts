@@ -25,7 +25,6 @@ test('project vocabulary completes words and recent prompts supply the next word
   assert.equal(preferences({}).prediction, 'off');
   assert.equal(preferences({}).suggestions, false);
   assert.equal(suggestionsEnabled(preferences({})), false);
-  // Legacy config with prediction set but no suggestions key stays enabled
   const legacy = preferences({ prediction: 'ghost' });
   assert.equal(legacy.suggestions, true);
   assert.equal(suggestionsEnabled(legacy), true);
@@ -111,10 +110,8 @@ test('grammar backs off quietly when LanguageTool is offline and reconnects afte
   const signal = new AbortController().signal;
   await assert.rejects(() => typing.grammar('First sentence.', 'auto', signal), /ECONNREFUSED/);
   assert.equal(calls, 1);
-  // During cooldown, returns [] quietly without hitting localhost again.
   assert.deepEqual(await typing.grammar('Second sentence.', 'auto', signal), []);
   assert.equal(calls, 1);
-  // Once cooldown expires and server is online, reconnects automatically.
   typing.grammarRetryAt = 0;
   online = true;
   assert.deepEqual(await typing.grammar('Ihc bin hier.', 'auto', signal), [
@@ -140,7 +137,6 @@ test('vocabulary suggestions fix phonetic dictation slips, typos, possessives, a
   assert.equal(suggestFromVocabulary('Antropik')[0], 'Anthropic');
   assert.equal(suggestFromVocabulary('Kubernetis')[0], 'Kubernetes');
   assert.equal(suggestFromVocabulary('Antigravty')[0], 'Antigravity');
-  // Custom project/voice-dictionary terms also match when the typo is at the start of the word.
   assert.equal(suggestFromVocabulary('Morkflow', ['Zorkflow'])[0], 'Zorkflow');
   // Ordinary prose typos are left to Hunspell rather than polluted with unrelated tech words.
   assert.deepEqual(suggestFromVocabulary('grammer'), []);

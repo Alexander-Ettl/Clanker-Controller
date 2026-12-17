@@ -1,5 +1,3 @@
-/* Zero-dependency binary/archive parsers for legacy Office (.doc, .xls), OpenXML helpers (.docx, .pptx),
-   and Apple iWork (.pages, .numbers, .key). Runs in both browser webview (window.officeParsers) and Node tests. */
 (() => {
   'use strict';
 
@@ -23,7 +21,6 @@
     return IMAGE_MIMES[ext] || null;
   }
 
-  /** Resolves an OpenXML `.rels` target path relative to its owning part (e.g. `ppt/slides/slide1.xml` + `../media/image1.png`). */
   function resolveRelPath(basePart, target) {
     if (!target || /^(?:https?:|mailto:|#)/i.test(target)) return null;
     const cleanTarget = String(target).replaceAll('\\', '/');
@@ -64,7 +61,6 @@
       bytes[4] === 0xa1 && bytes[5] === 0xb1 && bytes[6] === 0x1a && bytes[7] === 0xe1;
   }
 
-  // ---------- OLE2 / Compound File Binary Format (CFBF) ----------
   const ENDOFCHAIN = 0xfffffffe;
   const FREESECT = 0xffffffff;
 
@@ -87,7 +83,6 @@
     const maxSectors = Math.max(1, Math.floor((bytes.length - sectorSize) / sectorSize) + 2);
     const sectorOffset = (sec) => (sec + 1) * sectorSize;
 
-    // Collect FAT sector numbers from header (109 inline DIFAT slots) + chained DIFAT sectors.
     const fatSectors = [];
     for (let i = 0; i < 109; i++) {
       const s = view.getUint32(76 + i * 4, true);
@@ -105,7 +100,6 @@
       difatSec = view.getUint32(off + (entriesPerSector - 1) * 4, true);
     }
 
-    // Build FAT table.
     const fat = [];
     for (const sec of fatSectors) {
       const off = sectorOffset(sec);
@@ -135,13 +129,11 @@
       return out;
     }
 
-    // Build MiniFAT.
     const miniFatRaw = miniFatStart !== ENDOFCHAIN && miniFatStart !== FREESECT ? readChain(miniFatStart) : new Uint8Array(0);
     const miniFatView = new DataView(miniFatRaw.buffer, miniFatRaw.byteOffset, miniFatRaw.byteLength);
     const miniFat = [];
     for (let i = 0; i + 4 <= miniFatRaw.length; i += 4) miniFat.push(miniFatView.getUint32(i, true));
 
-    // Read Directory entries.
     const dirBytes = readChain(dirStartSector);
     const dirView = new DataView(dirBytes.buffer, dirBytes.byteOffset, dirBytes.byteLength);
     const entries = new Map();
@@ -290,9 +282,7 @@
     return { format: 'rtf', blocks };
   }
 
-  // ---------- Legacy Word (.doc) ----------
   function cleanDocText(raw) {
-    // Strip Word field codes: \x13 <instruction> \x14 <display> \x15  -> keep <display>
     let stripped = '';
     let fieldDepth = 0;
     let inResult = [];
@@ -326,7 +316,6 @@
     for (let i = 0; i < cleaned.length && blocks.length < MAX_BLOCKS; i++) {
       const code = cleaned.charCodeAt(i);
       if (code === 0x07) {
-        // Cell mark; if buffer is empty and we already have cells, this second \x07 marks end-of-row.
         if (buf === '' && currentRow.length > 0) {
           tableRows.push(currentRow);
           currentRow = [];
@@ -391,7 +380,6 @@
     const tableStream = cfb.stream(tableName) || cfb.stream(tableName === '1Table' ? '0Table' : '1Table');
     let rawText = '';
 
-    // Word 97+ (nFib >= 193): read Piece Table (PlcPcd) via fcClx / lcbClx in FibRgFcLcb97 (offset 0x01A2).
     if (tableStream && wordDoc.length >= 0x01aa && nFib >= 193) {
       const fcClx = view.getUint32(0x01a2, true);
       const lcbClx = view.getUint32(0x01a6, true);
@@ -399,7 +387,6 @@
         const tv = new DataView(tableStream.buffer, tableStream.byteOffset, tableStream.byteLength);
         let p = fcClx;
         const clxEnd = fcClx + lcbClx;
-        // Skip optional Prc records (clxt === 0x01).
         while (p < clxEnd && tableStream[p] === 0x01) {
           if (p + 3 > clxEnd) break;
           const cbGrpprl = tv.getUint16(p + 1, true);
@@ -410,7 +397,7 @@
           const pcdBase = p + 5;
           if (lcbPcd >= 16 && pcdBase + lcbPcd <= clxEnd) {
             const pieceCount = Math.floor((lcbPcd - 4) / 12);
-            const ccpText = view.getUint32(0x004c, true); // main document character count (excludes footnotes/headers if present)
+            const ccpText = view.getUint32(0x004c, true);
             const cpBase = pcdBase;
             const descBase = pcdBase + (pieceCount + 1) * 4;
             let charsRead = 0;
@@ -454,13 +441,12 @@
     return { format: 'doc', blocks };
   }
 
-  // ---------- Legacy Excel (.xls BIFF8 / BIFF5) ----------
   const XLS_ERRORS = { 0x00: '#NULL!', 0x07: '#DIV/0!', 0x0f: '#VALUE!', 0x17: '#REF!', 0x1d: '#NAME?', 0x24: '#NUM!', 0x2a: '#N/A' };
 
   function decodeRk(rk) {
     let val;
     if (rk & 0x02) {
-      val = rk >> 2; // signed 30-bit integer
+      val = rk >> 2;
     } else {
       const buf = new ArrayBuffer(8);
       const dv = new DataView(buf);
@@ -507,7 +493,6 @@
     return { text, next: Math.min(bytes.length, end + richRuns * 4 + phoneticBytes) };
   }
 
-  /** Parses BIFF8 SST (0x00FC) across one or more CONTINUE (0x003C) records with proper boundary flag handling. */
   function parseSst(chunks) {
     if (!chunks.length || chunks[0].length < 8) return [];
     const firstView = new DataView(chunks[0].buffer, chunks[0].byteOffset, chunks[0].byteLength);
@@ -559,7 +544,6 @@
       while (remaining > 0 && ci < chunks.length) {
         if (pos >= chunks[ci].length) {
           if (!advanceChunk()) break;
-          // At the start of a CONTINUE record mid-string, 1 byte carries the new compression flag!
           if (chunks[ci].length > 0) isUtf16 = Boolean(chunks[ci][pos++] & 0x01);
         }
         const availBytes = chunks[ci].length - pos;
@@ -581,7 +565,6 @@
 
   function parseHtmlOrXmlSpreadsheet(text) {
     const sheets = [];
-    // Excel 2003 SpreadsheetML XML (<Worksheet ss:Name="..."><Table><Row><Cell><Data>...)
     if (/<Worksheet\b/i.test(text)) {
       const wsRe = /<Worksheet\b[^>]*?(?:ss:Name|Name)=["']([^"']*)["'][^>]*>([\s\S]*?)<\/Worksheet>/gi;
       let m;
@@ -603,7 +586,6 @@
       }
       if (sheets.length) return { format: 'xml-xls', sheets };
     }
-    // HTML table saved with .xls extension
     const rows = [];
     const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
     let tm;
@@ -639,7 +621,6 @@
     const sheetDefs = [];
     let shared = [];
 
-    // Walk Workbook Globals substream.
     let p = 0;
     while (p + 4 <= workbook.length) {
       const recType = view.getUint16(p, true);
@@ -649,19 +630,16 @@
       p = bodyEnd;
 
       if (recType === 0x0809 && recLen >= 2) {
-        // BOF: version 0x0600 = BIFF8, 0x0500 = BIFF5
         const version = view.getUint16(bodyStart, true);
         if (version < 0x0600) biff8 = false;
       } else if (recType === 0x002f) {
         throw new Error('This Excel workbook is password-protected');
       } else if (recType === 0x0085 && recLen >= 8) {
-        // BOUNDSHEET
         const lbPlyPos = view.getUint32(bodyStart, true);
-        const sheetType = workbook[bodyStart + 5]; // 0 = worksheet
+        const sheetType = workbook[bodyStart + 5];
         const { text: name } = readBiffString(workbook, bodyStart + 6, true, biff8);
         if (sheetType === 0) sheetDefs.push({ name: name || `Sheet ${sheetDefs.length + 1}`, offset: lbPlyPos });
       } else if (recType === 0x00fc) {
-        // SST + any immediately following CONTINUE (0x003C) records
         const chunks = [workbook.subarray(bodyStart, bodyEnd)];
         while (p + 4 <= workbook.length && view.getUint16(p, true) === 0x003c) {
           const cLen = view.getUint16(p + 2, true);
@@ -672,14 +650,14 @@
         }
         shared = parseSst(chunks);
       } else if (recType === 0x000a) {
-        break; // EOF of Workbook Globals
+        break;
       }
     }
 
     if (!sheetDefs.length) throw new Error('This workbook has no sheets');
 
     const sheets = sheetDefs.map((def) => {
-      const grid = new Map(); // rowIdx -> sparse array
+      const grid = new Map();
       let maxRow = -1;
       let sp = def.offset;
       let pendingFormulaCell = null;
@@ -699,9 +677,8 @@
         const sEnd = Math.min(workbook.length, sStart + recLen);
         sp = sEnd;
 
-        if (recType === 0x000a) break; // EOF
+        if (recType === 0x000a) break;
         if (recType === 0x0207 && pendingFormulaCell) {
-          // STRING result for previous FORMULA record
           const { text } = readBiffString(workbook, sStart, false, biff8);
           setCell(pendingFormulaCell.r, pendingFormulaCell.c, text);
           pendingFormulaCell = null;
@@ -710,25 +687,20 @@
         pendingFormulaCell = null;
 
         if (recType === 0x00fd && recLen >= 10) {
-          // LABELSST
           const r = view.getUint16(sStart, true), c = view.getUint16(sStart + 2, true);
           const idx = view.getUint32(sStart + 6, true);
           setCell(r, c, shared[idx] ?? '');
         } else if ((recType === 0x0204 || recType === 0x00d6) && recLen >= 8) {
-          // LABEL / RSTRING
           const r = view.getUint16(sStart, true), c = view.getUint16(sStart + 2, true);
           const { text } = readBiffString(workbook, sStart + 6, false, biff8);
           setCell(r, c, text);
         } else if (recType === 0x0203 && recLen >= 14) {
-          // NUMBER
           const r = view.getUint16(sStart, true), c = view.getUint16(sStart + 2, true);
           setCell(r, c, formatNumber(view.getFloat64(sStart + 6, true)));
         } else if (recType === 0x027e && recLen >= 10) {
-          // RK
           const r = view.getUint16(sStart, true), c = view.getUint16(sStart + 2, true);
           setCell(r, c, decodeRk(view.getUint32(sStart + 6, true)));
         } else if (recType === 0x00bd && recLen >= 12) {
-          // MULRK
           const r = view.getUint16(sStart, true);
           const colFirst = view.getUint16(sStart + 2, true);
           const colLast = view.getUint16(sEnd - 2, true);
@@ -738,12 +710,10 @@
             setCell(r, c, decodeRk(view.getUint32(rkOff, true)));
           }
         } else if (recType === 0x0205 && recLen >= 8) {
-          // BOOLERR
           const r = view.getUint16(sStart, true), c = view.getUint16(sStart + 2, true);
           const val = workbook[sStart + 6], isErr = workbook[sStart + 7];
           setCell(r, c, isErr ? (XLS_ERRORS[val] || '#ERR') : (val ? 'TRUE' : 'FALSE'));
         } else if (recType === 0x0006 && recLen >= 14) {
-          // FORMULA cached result
           const r = view.getUint16(sStart, true), c = view.getUint16(sStart + 2, true);
           if (workbook[sStart + 12] === 0xff && workbook[sStart + 13] === 0xff) {
             const kind = workbook[sStart + 6];
@@ -768,7 +738,6 @@
     return { format: 'xls', sheets };
   }
 
-  // ---------- Snappy + Apple iWork (.pages, .numbers, .key) ----------
   function readVarint(bytes, state) {
     let result = 0;
     let shift = 0;
@@ -781,7 +750,6 @@
     return result;
   }
 
-  /** Standard Snappy block decompressor (used inside Apple iWork .iwa streams). */
   function uncompressSnappy(src, limit = MAX_DECOMPRESSED) {
     const state = { pos: 0 };
     const uncompressedLen = readVarint(src, state);
@@ -794,7 +762,6 @@
       const tag = src[state.pos++];
       const type = tag & 0x03;
       if (type === 0) {
-        // Literal
         let len = (tag >>> 2) + 1;
         if (len > 60) {
           const extraBytes = len - 60;
@@ -835,7 +802,6 @@
     return out.subarray(0, dp);
   }
 
-  /** Decompresses an Apple iWork `.iwa` Snappy-framed file into raw protobuf archive bytes. */
   function decompressIwa(bytes, limit = MAX_DECOMPRESSED) {
     const chunks = [];
     let total = 0;
@@ -852,7 +818,6 @@
         chunks.push(dec);
         total += dec.length;
       } else if (chunkType === 0x01) {
-        // Uncompressed chunk (if ever used)
         chunks.push(payload);
         total += payload.length;
       }
@@ -864,7 +829,6 @@
     return out;
   }
 
-  /** Minimal protobuf wire walker returning fields as `{ field, wire, value }`. */
   function readProtoFields(bytes, start = 0, end = bytes.length) {
     const fields = [];
     const state = { pos: start };
@@ -895,7 +859,6 @@
     return fields;
   }
 
-  /** Extracts readable paragraphs and Numbers string-table entries from a decompressed `.iwa` stream. */
   function extractIwaContent(raw) {
     const paragraphs = [];
     const tableStrings = [];
@@ -925,7 +888,6 @@
         const msgSlice = raw.subarray(state.pos, state.pos + mi.length);
         state.pos += mi.length;
 
-        // TSWP.StorageArchive (type 2001): field 3 holds UTF-8 paragraph text.
         if (mi.type === 2001) {
           for (const f of readProtoFields(msgSlice)) {
             if (f.field === 3 && f.wire === 2) {
@@ -937,7 +899,6 @@
             }
           }
         } else if (mi.type === 6005) {
-          // TST.TableDataList (type 6005): field 3 repeated ListEntry -> field 3 = string value
           for (const f of readProtoFields(msgSlice)) {
             if (f.field === 3 && f.wire === 2) {
               for (const ef of readProtoFields(f.value)) {
@@ -954,11 +915,9 @@
     return { paragraphs, tableStrings };
   }
 
-  /** Extracts text from legacy iWork '09 XML (`index.xml` / `index.apxl`). */
   function extractLegacyIworkXml(xmlText) {
     const paragraphs = [];
     const seen = new Set();
-    // Pages / Keynote '09 text paragraphs live inside <sf:p> or <sf:text-body>.
     const re = /<sf:p\b[^>]*>([\s\S]*?)<\/sf:p>/gi;
     let m;
     while ((m = re.exec(xmlText)) !== null && paragraphs.length < MAX_BLOCKS) {
@@ -968,12 +927,6 @@
     return paragraphs;
   }
 
-  /**
-   * Inspects an Apple iWork ZIP archive (`.pages`, `.numbers`, `.key`) for:
-   *  - embedded QuickLook PDF (`QuickLook/Preview.pdf`)
-   *  - embedded preview image (`preview.jpg` / `preview-web.jpg` / `QuickLook/Thumbnail.jpg`)
-   *  - native text/slides from `Index/*.iwa` (Snappy + Protobuf) or legacy `index.xml` / `index.apxl`.
-   */
   async function parseIworkZip(zip, ext = 'pages') {
     const names = typeof zip.names === 'function' ? zip.names() : [];
     const findCI = (re) => names.find((n) => re.test(n)) || null;
@@ -990,16 +943,14 @@
     const tableStrings = [];
     const slides = [];
 
-    // Legacy iWork '09 XML
     const legacyXml = findCI(/(?:^|\/)index\.(?:xml|apxl)$/i);
     if (legacyXml) {
       try {
         const text = await zip.text(legacyXml);
         if (text) paragraphs.push(...extractLegacyIworkXml(text));
-      } catch { /* ignore malformed legacy xml */ }
+      } catch {   }
     }
 
-    // Modern iWork '13+ IWA streams
     const iwaFiles = names.filter((n) => /\.iwa$/i.test(n));
     const slideIwas = iwaFiles.filter((n) => /(?:^|\/)index\/slide[^/]*\.iwa$/i.test(n)).sort();
     const docIwas = iwaFiles
@@ -1016,7 +967,7 @@
           if (!raw || raw.length > 4 * 1024 * 1024) continue;
           const content = extractIwaContent(decompressIwa(raw));
           if (content.paragraphs.length) slides.push({ paragraphs: content.paragraphs });
-        } catch { /* skip unreadable slide */ }
+        } catch {   }
       }
     }
 
@@ -1028,15 +979,14 @@
         const content = extractIwaContent(decompressIwa(raw));
         for (const p of content.paragraphs) if (paragraphs.length < MAX_BLOCKS) paragraphs.push(p);
         for (const s of content.tableStrings) if (tableStrings.length < MAX_ROWS * MAX_COLS) tableStrings.push(s);
-      } catch { /* skip metadata/non-text IWA */ }
+      } catch {   }
     }
 
     return { format: ext, pdfPart, imagePart, paragraphs, tableStrings, slides };
   }
 
-  // ---------- PowerPoint (.pptx) XML & Layer Stack Parser ----------
-  const DEFAULT_SLIDE_CX = 12192000; // 13.333 in (16:9 widescreen)
-  const DEFAULT_SLIDE_CY = 6858000;  // 7.5 in
+  const DEFAULT_SLIDE_CX = 12192000;
+  const DEFAULT_SLIDE_CY = 6858000;
   const EMU_PER_INCH = 914400;
 
   const PPTX_SCHEME_COLORS = {
@@ -1131,7 +1081,6 @@
     };
   }
 
-  /** Lightweight, zero-dependency XML tree parser that runs identically in Node and browsers. */
   function parseXmlTree(source) {
     const src = String(source || '').replace(/^\uFEFF/, '');
     const root = makeXmlNode('#document', {}, {});
@@ -1403,7 +1352,6 @@
     return xPct >= bounds.x && xPct <= bounds.x + bounds.w && yPct >= bounds.y && yPct <= bounds.y + bounds.h;
   }
 
-  /** Annotates each layer with `coveredBy` (higher-zIndex overlapping non-group layerIds) and `isCovered`. */
   function annotateLayerCoverage(layers) {
     for (let i = 0; i < layers.length; i++) {
       const layer = layers[i];
@@ -1421,10 +1369,6 @@
     return layers;
   }
 
-  /**
-   * Parses a PowerPoint slide XML into exact stacking-order layers (`zIndex` 0 = backmost .. N-1 = frontmost),
-   * nested `p:grpSp` groups with composed child transforms, legacy `items`, and speaker `notes`.
-   */
   function parsePptxSlide(slideXml: string, options: Record<string, any> = {}) {
     const slideCx = Number(options.slideWidthEmu) > 0 ? Number(options.slideWidthEmu) : DEFAULT_SLIDE_CX;
     const slideCy = Number(options.slideHeightEmu) > 0 ? Number(options.slideHeightEmu) : DEFAULT_SLIDE_CY;
@@ -1495,7 +1439,6 @@
           } else if (paragraphs.length) {
             kind = 'text';
           } else {
-            // Skip completely empty invisible structural placeholders with neither text nor fill/stroke/bounds
             if (!bounds.hasExplicitBounds) continue;
             kind = 'shape';
           }
@@ -1645,7 +1588,6 @@
             emittedIds.push(layerId);
             if (rows.length) items.push({ kind: 'table', rows, layerId, zIndex, bounds, name: layer.name });
           } else if (bounds.hasExplicitBounds) {
-            // Chart or SmartArt graphicFrame
             const isChart = Boolean(node.firstDescendant('chart'));
             kindCounts.shape++;
             const fallbackLabel = isChart ? `Chart ${kindCounts.shape}` : `Graphic ${kindCounts.shape}`;
@@ -1757,7 +1699,6 @@
 
     walkChildren(spTree, identityTransform, null, 0);
 
-    // Assign clean automatic stacked bounds to any layers that lacked explicit xfrm coordinates.
     const boundless = layers.filter((l) => !l.bounds.hasExplicitBounds && l.kind !== 'group');
     if (boundless.length) {
       let curY = 7;
@@ -1777,7 +1718,6 @@
 
     annotateLayerCoverage(layers);
 
-    // Speaker notes
     let notes = '';
     if (notesXml) {
       try {
@@ -1794,7 +1734,7 @@
           }
         }
         notes = lines.join('\n');
-      } catch { /* ignore broken notes */ }
+      } catch {   }
     }
 
     return {
@@ -1812,10 +1752,6 @@
     };
   }
 
-  /**
-   * Orders slide layers for a top-to-bottom Layers panel: frontmost at top, backmost at bottom,
-   * keeping each group's children directly beneath it in front-to-back order.
-   */
   function orderLayersForPanel(layers) {
     if (!Array.isArray(layers) || !layers.length) return [];
     const byParent = new Map();
@@ -1837,7 +1773,6 @@
     return ordered;
   }
 
-  /** Returns all layers covering `(xPct, yPct)` sorted frontmost first (descending `zIndex`). */
   function hitTestLayers(layers, xPct, yPct, { includeGroups = false } = {}) {
     if (!Array.isArray(layers) || !Number.isFinite(xPct) || !Number.isFinite(yPct)) return [];
     const hits = [];
@@ -1849,10 +1784,6 @@
     return hits.sort((a, b) => b.zIndex - a.zIndex);
   }
 
-  /**
-   * Cycles through layers overlapping `(xPct, yPct)` from frontmost to backmost, wrapping around.
-   * Used for Alt+Click and the "Cycle underneath" action on covered slide objects.
-   */
   function cycleLayerAtPoint(layers, xPct, yPct, currentLayerId = null, options = {}) {
     const hits = hitTestLayers(layers, xPct, yPct, options);
     if (!hits.length) return { layer: null, hits, index: -1 };
@@ -1861,7 +1792,6 @@
     return { layer: hits[nextIdx], hits, index: nextIdx };
   }
 
-  /** Returns the overlapping stack (frontmost first) intersecting a given layer's bounding box. */
   function findOverlappingStack(layers, targetLayerId) {
     if (!Array.isArray(layers) || !targetLayerId) return [];
     const target = layers.find((l) => l.layerId === targetLayerId);
@@ -1875,7 +1805,6 @@
       .sort((a, b) => b.zIndex - a.zIndex);
   }
 
-  /** Parses `ppt/presentation.xml` + rels to return slide dimensions and ordered slide part paths. */
   function parsePptxPresentation(presXml, relsXml = null, zipNames = null) {
     const rels = new Map();
     if (relsXml) {
@@ -1913,7 +1842,6 @@
     };
   }
 
-  /** Parses a `.pptx` ZIP reader (`{ names(), text(part), bytes(part), has(part) }`) into structured slides + layers. */
   async function parsePptxZip(zip) {
     const names = typeof zip.names === 'function' ? zip.names() : [];
     const presXml = await zip.text('ppt/presentation.xml');
@@ -1955,7 +1883,6 @@
     return { slideSize: pres.slideSize, slides };
   }
 
-  /** Opens a `.pptx` ZIP byte buffer (stored or deflate) in either Node or browser and parses all slides + layers. */
   async function parsePptxBytes(bytes) {
     const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     if (!isZipMagic(arr)) throw new Error('This is not a readable PowerPoint (.pptx) file');

@@ -37,11 +37,9 @@ test('recordThought + finishThought coalesce deltas, separate discrete blocks, d
   assert.equal(saved.durationMs, 2500);
   assert.equal(saved.done, true);
 
-  // Compaction turns are skipped.
   const compactReply = { role: 'assistant', text: '', compact: true };
   assert.equal(recordThought(chat, null, { text: 'Skip me' }, { reply: compactReply, now: 4000 }), null);
 
-  // Long thoughts are capped cleanly keeping head and tail.
   const huge = 'A'.repeat(13000) + 'MIDDLE' + 'Z'.repeat(5000);
   let big = recordThought(chat, null, { text: huge, agent: 'gemini' }, { reply, now: 5000 });
   finishThought(chat, big, { now: 6000 });
@@ -66,22 +64,18 @@ test('thoughts survive ChatStore round-trip, recoverInterruptedChat, and stay ex
     const loaded = store.load(chat.id);
     assert.equal(loaded.messages[2].role, 'thought');
 
-    // Interrupt recovery marks unfinished thought done + interrupted.
     assert.equal(recoverInterruptedChat(loaded), true);
     assert.equal(loaded.messages[2].done, true);
     assert.equal(loaded.messages[2].interrupted, true);
 
-    // Summary excludes thoughts from messageCount and lastMessage.
     const summary = store.list().find(c => c.id === chat.id);
     assert.equal(summary.messageCount, 2);
     assert.equal(summary.lastMessage?.text, 'BeforeAfter');
 
-    // History paging keeps user indices exact.
     const page = historyPage(loaded.messages);
     assert.equal(page.historyUserStart, 0);
     assert.equal(page.historyUserEnd, 1);
 
-    // Transcript and cross-vendor handoff exclude thoughts completely.
     const turns = turnsOf(loaded.messages);
     assert.equal(turns.length, 1);
     const transcript = renderTranscript(loaded).text;
@@ -89,12 +83,10 @@ test('thoughts survive ChatStore round-trip, recoverInterruptedChat, and stay ex
     const briefing = providerBriefing(loaded.messages, 'codex', 0, 'Demo', () => null);
     assert.ok(!briefing.includes('SentinelThoughtXYZ'));
 
-    // ChatFind: includes thoughts when repliesOnly=false, excludes when repliesOnly=true.
     const finder = new ChatFind();
     assert.deepEqual(finder.find(loaded.messages, 'SentinelThoughtXYZ', { repliesOnly: false }), [[0, 1]]);
     assert.deepEqual(finder.find(loaded.messages, 'SentinelThoughtXYZ', { repliesOnly: true }), []);
 
-    // textAfterLastTool respects thought offset and stops at next user.
     const nextTurn = [...loaded.messages, { role: 'user', text: 'Next' }, { role: 'thought', text: 'Later', offset: 99 }];
     assert.equal(textAfterLastTool(nextTurn[1], nextTurn), 'After');
   } finally {

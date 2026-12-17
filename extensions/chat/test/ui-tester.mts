@@ -1,5 +1,3 @@
-// Tests the interface tester's deterministic layer against small pages that are broken (or not) on purpose.
-// Run: node ai-chat-panel/test/ui-tester.mjs      No model, no CLI.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';

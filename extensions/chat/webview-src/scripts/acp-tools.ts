@@ -1,15 +1,5 @@
 'use strict';
 
-/**
- * Shared ACP v1 tool normalization, classification, display naming, detail extraction,
- * and plan-to-todo conversion for Clanker Controller.
- *
- * Works identically in Node (`require('../webview-src/scripts/acp-tools.ts')`) and the webview (`window.ClankerAcpTools`)
- * with zero Node built-in dependencies so `lib/acp-bridge.js` and `webview-src/scripts/main.ts` share one
- * source of truth across all major ACP v1 agents (OpenCode, Goose, Kimi CLI, Cline, Qwen Code,
- * Gemini CLI, Mistral Vibe, Kiro CLI, Auggie/Augment, Amp, Factory Droid, Cursor Agent,
- * JetBrains Junie, Docker cagent, Pi, Claude-ACP, Codex-ACP, Copilot-ACP).
- */
 (() => {
   type AcpToolKind = 'read' | 'edit' | 'delete' | 'move' | 'search' | 'execute' | 'think' | 'fetch' | 'switch_mode' | 'other';
   type UiToolKind = 'shell' | 'edit' | 'delete' | 'move' | 'read' | 'search' | 'web' | 'image' | 'agent' | 'todo' | 'plan' | 'question' | 'skill' | 'think' | 'mode' | 'memory' | 'lsp' | 'git' | 'plug' | 'task' | 'schedule' | 'monitor' | 'stop' | 'worktree' | 'remote' | 'message' | 'handback' | 'other';
@@ -66,11 +56,8 @@
     other: 'other',
   });
 
-  // Editor tools that perform multiple actions (view/create/str_replace/insert/delete) depending on
-  // `rawInput.command` and ACP `kind`.
   const MULTI_MODE_EDITOR_RE = /^(?:strreplaceeditor|texteditor)$/i;
 
-  // Compact alphanumeric canonical patterns (matched after lowercasing and stripping `_` / `-` / spaces).
   const SHELL_RE = /^(?:bash|powershell|pwsh|shell|sh|zsh|cmd|terminal|execute|exec|runcommand|runshellcommand|runterminalcommand|runterminalcmd|runinterminal|runscript|runtests|commandexecution|execcommand|shellcommand|localshell|executecommand|executebash|executeshell|launchprocess|writeprocess|automationscript|systemshell|(?:read|write|list)(?:bash|powershell))$/;
   const DELETE_RE = /^(?:delete|deletefile|deletefiles|removefile|removefiles|unlink|rm|fsdelete|erasefile)$/;
   const MOVE_RE = /^(?:move|movefile|movefiles|mv|rename|renamefile|fsmove|fsrename)$/;
@@ -99,7 +86,6 @@
   const WORKTREE_RE = /^(?:enterworktree|exitworktree)$/;
   const REMOTE_RE = /^(?:remotetrigger)$/;
 
-  // Display-name sub-category matchers (after stripping namespace and separators).
   const LIST_DISPLAY_RE = /^(?:list|ls|listdir|listdirectory|listfiles|listcodedefinitionnames)$/;
   const GREP_DISPLAY_RE = /^(?:grep|grepsearch|searchinfile|searchfilecontent|ripgrep|rg|textsearch)$/;
   const GLOB_DISPLAY_RE = /^(?:glob|findbyname|findfile|findfiles|filesearch)$/;
@@ -194,7 +180,6 @@
   function matchCompactTool(compact: string, acpKind: AcpToolKind | undefined): UiToolKind | null {
     if (!compact || compact === 'other' || compact === 'tool' || compact === 'unknown') return null;
 
-    // Multi-mode editor tools honor ACP `read` / `delete` / `move` hints when provided.
     if (MULTI_MODE_EDITOR_RE.test(compact)) {
       if (acpKind === 'read') return 'read';
       if (acpKind === 'delete') return 'delete';
@@ -254,7 +239,6 @@
       if (/[_-]/.test(candidate)) return candidate;
     }
 
-    // Form 2: Entire title is a single programmatic identifier (`bash`, `ReadFile`, `developer__shell`).
     if (/^[A-Za-z][A-Za-z0-9_.:-]{1,63}$/.test(text)) {
       const parsed = parseToolName(text);
       if (parsed.isMcp || parsed.namespace || matchCompactTool(compactName(parsed.base), undefined)) {
@@ -262,7 +246,6 @@
       }
     }
 
-    // Form 3: Known tool name followed by space + target (`Read src/app.js`, `Grep "foo"`, `Bash npm test`).
     const leadWord = /^([A-Za-z][A-Za-z0-9_.:-]{1,63})\s+\S/.exec(text);
     if (leadWord) {
       const candidate = leadWord[1];
@@ -290,19 +273,13 @@
       const parsed = parseToolName(raw);
       if (parsed.isMcp) return 'plug';
 
-      // Explicit prefix families (git_*, git-*, lsp_*, browser_*, mcp_*)
       if (/^git(?:[_:-]|__)/i.test(raw)) return 'git';
       if (/^lsp(?:[_:-]|__)/i.test(raw)) return 'lsp';
       if (/^browser(?:[_:-]|__)/i.test(raw)) return 'web';
 
-      // Extension-scoped tools (Goose `developer__shell`, `todo__todo_write`, `memory__search`, `computercontroller__web_scrape`, etc.)
       if (parsed.namespace) {
-        // Domain-specific namespaces (`memory__*`, `todo__*`, `extensionmanager__*`, `subagent__*`, `git__*`, `lsp__*`, etc.)
-        // own generic sub-verbs like `search`, `read`, `write`, `delete`.
         const nsKind = NAMESPACE_FALLBACK_KIND[parsed.namespace];
         if (nsKind) return nsKind;
-        // Container namespaces (`developer__*`, `computercontroller__*`, `platform__*`, `container.*`, etc.)
-        // classify by their concrete base tool name.
         const baseMatch = matchCompactTool(compactName(parsed.base), validAcpKind);
         if (baseMatch) return baseMatch;
         if (parsed.namespace === 'computercontroller') return validAcpKind ? ACP_KIND_TO_UI[validAcpKind] : 'shell';
@@ -312,7 +289,6 @@
       if (direct) return direct;
     }
 
-    // Try recovering a known tool name from title when `name` was absent or generic.
     if (title) {
       const fromTitle = extractToolNameFromTitle(title);
       if (fromTitle && fromTitle.toLowerCase() !== raw.toLowerCase()) {
@@ -366,7 +342,6 @@
     const parsed = parseToolName(raw);
     const clean = compactName(parsed.base);
 
-    // MCP tools always show `MCP · server · tool` (or `MCP · server`).
     if (parsed.isMcp) {
       if (parsed.mcpServer && parsed.mcpTool) return `MCP · ${parsed.mcpServer} · ${parsed.mcpTool}`;
       if (parsed.mcpServer) return `MCP · ${parsed.mcpServer}`;
@@ -466,7 +441,6 @@
         raw = decodeURIComponent(raw.replace(/^file:\/\//i, ''));
         if (/^\/[A-Za-z]:\//.test(raw)) raw = raw.slice(1);
       } catch {
-        // Keep raw if malformed URI encoding.
       }
     }
     if (typeof cwd !== 'string' || !cwd.trim()) return raw;
@@ -476,7 +450,6 @@
     const tgtNorm = norm(raw);
     if (!cwdNorm) return raw;
 
-    // Detect Windows drive-letter paths for case-insensitive root comparison.
     const isWin = /^[A-Za-z]:\//.test(cwdNorm) || /^[A-Za-z]:\//.test(tgtNorm);
     const cwdCmp = isWin ? cwdNorm.toLowerCase() : cwdNorm;
     const tgtCmp = isWin ? tgtNorm.toLowerCase() : tgtNorm;
@@ -549,8 +522,6 @@
     const raw = String(patchText || '').replace(/\r\n/g, '\n').trim();
     if (!raw) return '';
 
-    // Cline SEARCH/REPLACE block format:
-    // <<<<<<< SEARCH\n...\n=======\n...\n>>>>>>> REPLACE
     if (raw.includes('<<<<<<< SEARCH') && raw.includes('=======') && raw.includes('>>>>>>> REPLACE')) {
       const diffs = [];
       const re = /<<<<<<< SEARCH\n([\s\S]*?)\n=======\n([\s\S]*?)\n>>>>>>> REPLACE/g;
@@ -653,7 +624,6 @@
       }
     }
 
-    // New file write/create: preview content as `+` additions (bounded to avoid huge memory spikes).
     const clean = compactName(parseToolName(toolName).base);
     const isCreateOrWrite = uiKind === 'edit' && (
       /^(?:write|writefile|writetofile|create|createfile|savefile|fswrite)$/.test(clean)
@@ -1060,7 +1030,6 @@
       if (!cNorm) continue;
       if (cNorm === cmdNorm || cNorm === fileNorm || cNorm === nameNorm || cNorm === dispNorm) continue;
 
-      // Skip boilerplate titles like `"Read src/app.js"`, `"read_file: src/app.js"`, `"Bash: npm test"`.
       const stripped = trimmed
         .replace(/^[A-Za-z][A-Za-z0-9_.:-]{0,63}\s*(?::\s*|\s+)/, '')
         .trim();
@@ -1089,7 +1058,6 @@
     const { obj: rawInputObj, str: rawInputStr } = parseRawInput(rec.rawInput);
     const extracted = extractContentBlocks(rec.content);
 
-    // 1. Recover programmatic tool name across all ACP agent conventions.
     const meta = rec._meta && typeof rec._meta === 'object' && !Array.isArray(rec._meta)
       ? (rec._meta as Record<string, unknown>)
       : null;
@@ -1119,7 +1087,6 @@
     const uiKind = classifyAcpTool(toolName, effectiveAcpKind, title);
     const displayName = displayNameForAcpTool(toolName, uiKind, effectiveAcpKind, title);
 
-    // 2. Resolve file path (relativized against cwd).
     const pathList = pickStringArray(rawInputObj, ['paths', 'files', 'file_paths', 'filePaths']);
     const moveOldRaw = pickString(rawInputObj, ['old_path', 'oldPath', 'source', 'source_path', 'src', 'from', 'from_path']);
     const moveNewRaw = pickString(rawInputObj, ['new_path', 'newPath', 'destination', 'dest', 'dest_path', 'to', 'to_path']);
@@ -1139,7 +1106,6 @@
     );
     const file = relativizePath(rawFile, cwd);
 
-    // 3. Extract Todo/Checklist payload when present in rawInput.
     let todo: FormattedPlanTodo | undefined;
     if (uiKind === 'todo' && rawInputObj) {
       const todoArr = rawInputObj.todos || rawInputObj.steps || rawInputObj.entries || rawInputObj.items || rawInputObj.tasks;
@@ -1149,7 +1115,6 @@
       }
     }
 
-    // 4. Resolve primary `command` / target string tailored to the tool's UI kind.
     let command: string | undefined;
     if (uiKind === 'shell') {
       command = pickCommandLike(rawInputObj, ['command', 'cmd', 'commandLine', 'CommandLine', 'script', 'code', 'bash', 'shell_command'])
@@ -1221,7 +1186,6 @@
       output = todo.text;
     }
 
-    // 7. Summary: concise human title/description when distinct from command & file.
     const summary = computeSummary(title, rawInputObj, command, file, toolName, displayName);
 
     return {

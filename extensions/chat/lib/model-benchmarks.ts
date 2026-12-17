@@ -1,24 +1,5 @@
 'use strict';
 
-// Objective third-party benchmark data for the Auto model router (routing.js, auto-router.js).
-//
-// Bundled table (verified 2026-12-01):
-//   - Artificial Analysis Intelligence Index v5 (intelligence, 0..100; speed tier)
-//   - Artificial Analysis Coding Agent Index / CursorBench 4.1 / SWE-bench composite (coding, 0..100)
-//   - Terminal-Bench 4.1 (terminal, % accuracy on CLI & multi-step terminal engineering)
-//   - WebDev Arena / LMArena (frontend, Elo rating for visual UI & web application builds)
-//
-// Live feeds (benchmark-feeds.js, filtered to model families in the user's catalog) add `metrics`, per-effort
-// scores (`efforts`), and live blended pricing (`pricePerMtok`):
-//   Daily:  BenchLeader (CC-BY-4.0, no key), Epoch AI (CC-BY, no key), LMArena (CC-BY-4.0, no key),
-//           Artificial Analysis free/Pro tier (optional key).
-//   Weekly: BenchCAD 2.1, EEBench (atopile), PCBBench (complete 120/120 runs), Spline Arena,
-//           Design Arena via llm.ing (3D, GameDev, UI, DataViz).
-//
-// Resolution order (best first):
-//   1. User/AI-edited overrides in `routing-config.json` (`benchmarks`) or `<session>/routing-benchmarks.json`
-//   2. Live feeds (exact reasoning-effort match first, then family best)
-//   3. Bundled verified table below (BENCHMARKS)
 
 const fs = require('node:fs') as typeof import('node:fs');
 
@@ -138,7 +119,6 @@ const SOURCES: readonly string[] = Object.freeze([
   'Spline Arena',
   'Design Arena (llm.ing)',
 ]);
-// Free tier endpoint; `/api/v2/language/models` is Pro+ only.
 const AA_API_URL = 'https://artificialanalysis.ai/api/v2/language/models/free';
 const FEED_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const WEEKLY_FEED_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -147,9 +127,7 @@ const EFFORTS: readonly EffortLevel[] = ['none', 'minimal', 'low', 'medium', 'hi
 const EFFORT_DELTA: Readonly<Record<string, number>> = Object.freeze({ none: -3, minimal: -2.5, low: -2, medium: 0, high: 1, xhigh: 2, max: 2.5, ultra: 2.5 });
 const SPEED_SCORE: Readonly<Record<SpeedTier, number>> = Object.freeze({ fast: 92, medium: 66, slow: 38 });
 
-// Normalized family rows: scores reflect standard high/default reasoning settings; effortDelta nudges variants.
 const BENCHMARKS: Readonly<Record<string, BundledBenchmarkRow>> = Object.freeze({
-  // Google / Antigravity
   'gemini-4-neon':   { intelligence: 61, coding: 94, terminal: 65.2, frontend: 1765, speed: 'fast',   summary: 'Frontier coding, agentic tool use & reasoning with fast efficiency (1M ctx)' },
   'gemini-4-carbon': { intelligence: 60, coding: 91, terminal: 63.5, frontend: 1769, speed: 'medium', summary: 'Frontier generalist & strong UI/long-context reasoning (1M ctx)' },
   'gemini-4-hydrogen':{ intelligence: 56, coding: 86, terminal: 60.0, frontend: 1735, speed: 'fast',   summary: 'Fast mid-tier Gemini 4 for everyday coding and research (1M ctx)' },
@@ -161,7 +139,6 @@ const BENCHMARKS: Readonly<Record<string, BundledBenchmarkRow>> = Object.freeze(
   'gemini-2.5-pro':  { intelligence: 41, coding: 70, terminal: 44.0, frontend: 1630, speed: 'medium', summary: 'Older Pro generation' },
   'gemini-2.5-flash':{ intelligence: 34, coding: 60, terminal: 35.0, frontend: 1560, speed: 'fast',   summary: 'Older lightweight Flash generation' },
 
-  // Anthropic / Claude
   'claude-fable-5-2': { intelligence: 64, coding: 96, terminal: 66.5, frontend: 1822, speed: 'slow',   summary: 'Top frontier reasoning, architecture & frontend design' },
   'claude-fable-5-1': { intelligence: 62, coding: 94, terminal: 65.5, frontend: 1815, speed: 'slow',   summary: 'Frontier flagship for complex builds & design' },
   'claude-fable-5':   { intelligence: 60, coding: 92, terminal: 64.5, frontend: 1805, speed: 'slow',   summary: 'Heavy flagship for architecture & deep tasks' },
@@ -176,7 +153,6 @@ const BENCHMARKS: Readonly<Record<string, BundledBenchmarkRow>> = Object.freeze(
   'claude-sonnet-4-5':{ intelligence: 48, coding: 80, terminal: 53.0, frontend: 1705, speed: 'fast',   summary: 'Older Sonnet coding model' },
   'claude-haiku-4-5': { intelligence: 42, coding: 72, terminal: 44.0, frontend: 1620, speed: 'fast',   summary: 'Ultra-fast lightweight model for simple edits & lookup' },
 
-  // OpenAI / Codex
   'gpt-6.2-astra': { intelligence: 62, coding: 93, terminal: 64.5, frontend: 1764, speed: 'slow',   summary: 'Frontier reasoning, science & complex backend engineering' },
   'gpt-6-astra':   { intelligence: 60, coding: 91, terminal: 63.0, frontend: 1761, speed: 'slow',   summary: 'High-reasoning flagship for architecture & deep debugging' },
   'gpt-6.2-sol':   { intelligence: 58, coding: 89, terminal: 61.5, frontend: 1755, speed: 'fast',   summary: 'Fast high-capability coding & backend workhorse' },
@@ -216,15 +192,12 @@ function extractEffort(entry: string | ModelLike | null | undefined): string {
   return match ? match[1] : '';
 }
 
-/** Normalizes any CLI model id, OpenRouter slug, BenchLeader config id, or display label into a canonical family key. */
 function normalizeBenchmarkId(modelOrEntry: string | ModelLike | null | undefined): string {
   const raw = typeof modelOrEntry === 'string'
     ? modelOrEntry
     : (modelOrEntry?.model || modelOrEntry?.id || modelOrEntry?.label || '');
   let id = String(raw).trim().toLowerCase();
-  // Strip cross-provider route prefix (`gemini:`, `copilot:`) or OpenRouter/vendor org prefix (`openai/`, `anthropic/`, `google/`).
   id = id.replace(/^(?:claude|codex|gemini|copilot|openai|anthropic|google|deepseek|moonshot|zhipu|x-ai|meta-llama|qwen)[:/]/, '');
-  // Strip BenchLeader `@effort` suffix and parenthetical / middle-dot effort labels.
   id = id.replace(/@[a-z0-9._-]+$/, '').replace(/\s*·\s*antigravity\b/g, ' ').replace(/[()·]/g, ' ');
   id = id.replace(/[\s_]+/g, '-').replace(/-+/g, '-').replace(/^-|-$/g, '');
   for (let i = 0; i < 3; i++) {
@@ -235,7 +208,6 @@ function normalizeBenchmarkId(modelOrEntry: string | ModelLike | null | undefine
   return ALIASES[id] || id;
 }
 
-/** Extracts `{ family, effort }` from any benchmark publisher model string (e.g. `claude-fable-5-2@max`, `GPT-6.2 Astra · xhigh`). */
 function parseModelVariant(name: unknown, explicitEffort = ''): { family: string; effort: string } {
   const effort = extractEffort({ effort: explicitEffort }) || extractEffort(String(name || ''));
   return { family: normalizeBenchmarkId(String(name || '')), effort };
@@ -264,7 +236,6 @@ function sanitizeRow(row: unknown): BenchmarkRow | null {
   return out;
 }
 
-// Live metric registry. `s` (0..100) is relative to the fetched population: 0 = median, 100 = leader.
 const METRICS: Readonly<Record<string, MetricDefinition>> = Object.freeze({
   intelligence:     { label: 'AA-Intelligence', unit: '', source: 'Artificial Analysis Intelligence Index' },
   coding:           { label: 'Coding', unit: '', source: 'Artificial Analysis Coding Index / CursorBench / SWE-bench' },
@@ -334,7 +305,6 @@ const FALLBACK: Readonly<Record<string, string>> = Object.freeze({
   spatial_3d: 'frontend', design_3d: 'frontend', gamedev: 'coding', design_ui: 'frontend', dataviz: 'frontend',
 });
 
-// Task focus -> benchmark weights. Missing axes are skipped and the remaining weights renormalized.
 const FOCUS: Readonly<Record<string, FocusDefinition>> = Object.freeze({
   visual:   { label: 'Visual design and UI', weights: { webdev: 0.35, design_ui: 0.15, coding: 0.15, arena_coding: 0.05, intelligence: 0.10, vision: 0.10, speed: 0.10 } },
   backend:  { label: 'Backend and debugging', weights: { terminal: 0.25, frontierswe: 0.15, coding: 0.20, cursorbench: 0.10, bl_coding: 0.10, bl_agentic: 0.05, arena_coding: 0.05, intelligence: 0.05, speed: 0.05 } },
@@ -359,10 +329,8 @@ const FOCUS: Readonly<Record<string, FocusDefinition>> = Object.freeze({
 });
 const CATEGORY_WEIGHTS: Readonly<Record<string, Readonly<Record<string, number>>>> = Object.freeze(Object.fromEntries(Object.entries(FOCUS).map(([id, f]) => [id, f.weights])));
 
-// Router task-profile purpose -> focus. Custom profiles whose id is a focus id map to it directly.
 const PURPOSE_FOCUS: Readonly<Record<string, string>> = Object.freeze({ visual: 'visual', backend: 'backend', build: 'build', information: 'research', unspecified: 'general' });
 
-// `word*` matches a prefix. Domain focuses beat task profiles; secondary focuses only refine an unspecified purpose.
 const kw = (words: string[]): RegExp => new RegExp(`(?<![\\p{L}\\p{N}])(?:${words.map((w) => w.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*$/, '[\\p{L}\\p{N}]*')).join('|')})(?![\\p{L}\\p{N}])`, 'iu');
 const DOMAIN_FOCUS: ReadonlyArray<readonly [string, RegExp]> = Object.freeze([
   ['security', kw(['security', 'vulnerab*', 'exploit*', 'cve', 'xss', 'csrf', 'sql injection', 'pentest*', 'malware', 'threat model', 'sicherheitslücke*', 'schwachstelle*'])],
@@ -385,7 +353,6 @@ const SECONDARY_FOCUS: ReadonlyArray<readonly [string, RegExp]> = Object.freeze(
   ['research', kw(['research', 'look up', 'find out', 'compare', 'sources', 'recherch*', 'vergleich*'])],
 ]);
 
-/** Picks the benchmark focus for a request: specific domains first, then the task profile, then softer cues. */
 function benchmarkFocus(prompt: unknown, purpose = 'unspecified'): string {
   const text = String(prompt || '');
   const domain = DOMAIN_FOCUS.find(([, re]) => re.test(text));
@@ -400,7 +367,6 @@ const focusOf = (focus?: string | null, purpose?: string): string => (focus && F
 function focusWeights(focus: string, { screenshot = false, difficulty = 0.5 }: { screenshot?: boolean; difficulty?: number } = {}): Record<string, number> {
   const weights: Record<string, number> = { ...(FOCUS[focus] || FOCUS.general).weights };
   if (screenshot) { weights.screenshot_to_ui = (weights.screenshot_to_ui || 0) + 0.15; weights.vision = (weights.vision || 0) + 0.10; }
-  // Trivial requests prefer fast models.
   if (difficulty <= 0.3 && focus !== 'research') weights.speed = (weights.speed || 0) + 0.25;
   return weights;
 }
@@ -470,7 +436,6 @@ function benchmarkFor(modelOrEntry: string | ModelLike | null | undefined, overr
   base ||= {};
 
   const effort = extractEffort(modelOrEntry);
-  // Exact reasoning-effort scores override the family-best metric when published for this effort tier.
   const mergedMetrics: Record<string, MetricScore> = { ...(metrics || {}), ...(effort && efforts?.[effort] ? efforts[effort] : {}) };
   const delta = effort ? (EFFORT_DELTA[effort] ?? 0) : 0;
   const nudge = (val: number | undefined, scale = 1, max = 100): number | null => (val == null ? null : Number(Math.max(0, Math.min(max, val + delta * scale)).toFixed(1)));
@@ -489,7 +454,6 @@ function benchmarkFor(modelOrEntry: string | ModelLike | null | undefined, overr
   };
 }
 
-// Normalize the bundled scales onto 0..100 for category weighting.
 const LEGACY_NORM: Readonly<Record<LegacyAxis, (v: number) => number>> = Object.freeze({
   intelligence: (v: number) => Math.max(0, Math.min(100, ((v - 30) / 40) * 100)),
   coding: (v: number) => Math.max(0, Math.min(100, v)),
@@ -532,14 +496,12 @@ function tableAxes(benches: Array<ResolvedBenchmark | null>, weights: Record<str
   return axes;
 }
 
-/** All available benchmark axes that at least one model has data for (no local task pre-classification). */
 function allTableAxes(benches: Array<ResolvedBenchmark | null>): string[] {
   return Object.keys(METRICS).filter((axis) => benches.some((b) => axisValue(b, axis)));
 }
 
 const CORE_AXES = ['intelligence', 'coding', 'terminal', 'frontend'];
 
-/** Compact one-line benchmark summary for a single candidate's description sent to Clef/Groq. */
 function benchmarkBrief(
   model: string | ModelLike,
   { quotaPct = null, overrides = null, focus = 'general', screenshot = false }: {
@@ -566,10 +528,6 @@ function benchmarkBrief(
   return parts.join('; ');
 }
 
-/**
- * Objective, easy-to-read table handed to Clef / Groq: only eligible candidates plus real remaining quota.
- * When `focus` is null (Clef), includes every available benchmark column so Clef classifies the task itself.
- */
 function benchmarkTable(
   models: Array<ModelLike & { id: string }> | null | undefined,
   { quotaPctFor = () => null, overrides = null, focus = 'general', screenshot = false, maxColumns = 5 }: {
@@ -601,7 +559,6 @@ function benchmarkTable(
   };
 }
 
-/** Relative price of a turn: live blended API price ($1.50/M = x1) when known, else light 1 / standard 3 / premium 5, nudged by reasoning effort. */
 const COST_TIERS: ReadonlyArray<readonly [RegExp, number]> = [[/opus|fable|astra|neon|carbon|-pro\b/, 5], [/haiku|flash|luna/, 1]];
 function modelCost(model: string | ModelLike, overrides: Record<string, BenchmarkRow> | null = null): number {
   const effort = extractEffort(model);
@@ -617,10 +574,6 @@ function modelCost(model: string | ModelLike, overrides: Record<string, Benchmar
 }
 const costLabel = (model: string | ModelLike, overrides: Record<string, BenchmarkRow> | null = null): string => `x${Number(modelCost(model, overrides).toFixed(1))}`;
 
-/**
- * Objective 0..100 fit score for a model on a given task focus (or router purpose), difficulty (0..1), and remaining quota (%).
- * Returns null if the model has no benchmark data.
- */
 function categoryFitScore(
   model: string | ModelLike,
   { purpose = 'unspecified', focus = null, difficulty = 0.5, quotaPct = null, overrides = null, screenshot = false }: {
@@ -642,11 +595,9 @@ function categoryFitScore(
     const r = w > 0 ? resolveAxis(b, axis) : null;
     if (r) { weighted += r.score * w; totalWeight += w; measured ||= axis !== 'speed'; }
   }
-  // Speed alone says nothing about quality: without a benchmark result for this focus the model has no fit score.
   if (!measured) return null;
   let score = weighted / totalWeight;
 
-  // Quota health modulation: keep high-capability models ahead when healthy, gently steer away as quota gets tight.
   if (typeof quotaPct === 'number' && Number.isFinite(quotaPct)) {
     if (quotaPct <= 0) score -= 100;
     else if (quotaPct < 15) score -= 18;
@@ -714,14 +665,12 @@ const AA_METRICS: Readonly<Record<string, string>> = Object.freeze({
   engineering: 'artificial_analysis_engineering_index',
   economics: 'artificial_analysis_economics_index',
   strategy: 'artificial_analysis_strategy_and_ops_index',
-  // Pro tier only; used when the key has them.
   security: 'artificial_analysis_cyber_index',
   long_context: 'aa_lcr',
   multilingual: 'artificial_analysis_multilingual_index',
 });
 const pct = (v: unknown): unknown => (v != null && Number(v) <= 1 ? Number(v) * 100 : v);
 
-/** Parses Artificial Analysis Data API v2 responses (`{ data: [...] }`) into Clanker's override map. */
 function parseArtificialAnalysisResponse(payload: AAPayloadLike | AAItemLike[] | null | undefined): Record<string, BenchmarkRow> {
   const list: AAItemLike[] = Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : [];
   const rows: Record<string, BenchmarkRow> = {};
@@ -746,7 +695,6 @@ function parseArtificialAnalysisResponse(payload: AAPayloadLike | AAItemLike[] |
       speed: speed || existing.speed,
       summary: existing.summary,
     });
-    // Several AA variants (e.g. reasoning on/off) share a family; keep the strongest.
     if (row && (!rows[slug] || (row.intelligence ?? 0) > (rows[slug].intelligence ?? 0))) rows[slug] = { ...row, source: 'artificial-analysis-live' };
     for (const [metric, field] of Object.entries(AA_METRICS)) {
       const value = Number(metric === 'long_context' ? pct(evals[field]) : evals[field]);
@@ -779,7 +727,6 @@ async function fetchArtificialAnalysis(apiKey: string, fetchImpl: typeof fetch =
   return parseArtificialAnalysisResponse({ data });
 }
 
-/** Reads an optional user/AI-edited JSON override file (`<session>/routing-benchmarks.json`). */
 function loadOverrideFile(file: string | null | undefined): Record<string, BenchmarkRow> {
   if (!file) return {};
   try {

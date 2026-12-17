@@ -1,7 +1,5 @@
 'use strict';
 
-// The host side of "open this changed file as a diff": the page sends a list index, the host rebuilds the turn's file list
-// from its own record and opens the editor's diff. A stub editor records what it was asked to open.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -47,7 +45,6 @@ async function fixture() {
 test('opening each changed file asks the editor for a diff with the pre-turn copy on the left', async () => {
   calls.length = 0;
   const { root, snapshot, host } = await fixture();
-  // Sorted: a.txt (edited), fresh.txt (new), gone.txt (deleted)
   await ChatWindowHost.prototype.openTurnDiff.call(host, 0);
   const [command, before, now, title] = calls.at(-1);
   assert.equal(command, 'vscode.diff');

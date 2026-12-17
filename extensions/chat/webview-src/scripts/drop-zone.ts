@@ -28,8 +28,6 @@
     return !!(dt.items && [...dt.items].some((item) => item.kind === 'file'));
   }
 
-  // Every file/folder/project URI on a drag or clipboard payload (VS Code Explorer, Open Editors, TreeViews,
-  // CodeFiles, KDE Dolphin, GTK).
   function droppedUris(dataTransfer) {
     if (!dataTransfer) return [];
     const get = (type) => { try { return dataTransfer.getData(type) || ''; } catch { return ''; } };
@@ -65,15 +63,15 @@
       if (/^file:/i.test(text)) found.add(text);
     }
     for (const type of ['ResourceURLs', 'resourceurls', 'CodeFiles', 'codefiles']) {
-      try { for (const item of JSON.parse(get(type) || '[]')) add(item); } catch { /* not JSON */ }
+      try { for (const item of JSON.parse(get(type) || '[]')) add(item); } catch {   }
     }
     for (const type of ['CodeEditors', 'codeeditors']) {
-      try { for (const item of JSON.parse(get(type) || '[]')) add(item); } catch { /* not JSON */ }
+      try { for (const item of JSON.parse(get(type) || '[]')) add(item); } catch {   }
     }
     const types = dataTransfer.types ? [...dataTransfer.types] : [];
     for (const type of types) {
       if (/^application\/vnd\.code\.tree\./i.test(type)) {
-        try { walkTree(JSON.parse(get(type) || 'null')); } catch { /* not JSON */ }
+        try { walkTree(JSON.parse(get(type) || 'null')); } catch {   }
       }
     }
     if (!found.size && !(dataTransfer.files && dataTransfer.files.length)) {
@@ -125,10 +123,6 @@
     };
     const leftWindow = (event) => event.clientX <= 0 || event.clientY <= 0 || event.clientX >= win.innerWidth || event.clientY >= win.innerHeight;
 
-    // Calling preventDefault + stopPropagation on document prevents VS Code's outer contentWindow dragenter/dragover
-    // listeners from forwarding `drag-start` / `drag { shiftKey: false }` and locking the iframe with pointer-events: none.
-    // That lets external OS file drops land directly in the webview without holding Shift (and fixes Wayland where shiftKey
-    // is not propagated during external drags).
     doc.addEventListener('dragenter', (event) => {
       if (!isAttachmentDrag(event)) return;
       event.preventDefault();

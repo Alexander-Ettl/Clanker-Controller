@@ -19,16 +19,15 @@
     30: '#ff9e64', 40: '#f6c16a', 90: '#4ade80', 140: '#38bdf8', 210: '#c084fc',
   };
 
-  // Standard AutoCAD ACI (1..255): 1..9 tuned above, 10..249 are 24 hue families x 5 values x 2 saturations, 250..255 grayscale.
   const ACI_GRAYS = ['#333333', '#505050', '#696969', '#828282', '#bebebe', '#ffffff'];
   function resolveAciColor(aci) {
     const idx = Math.abs(aci | 0);
     if (idx < 1 || idx > 255) return null;
     if (ACI_COLORS[idx]) return ACI_COLORS[idx];
     if (idx >= 250) return ACI_GRAYS[idx - 250];
-    const hueIdx = Math.floor((idx - 10) / 10); // 0..23 -> 0..345 deg
+    const hueIdx = Math.floor((idx - 10) / 10);
     const sub = (idx - 10) % 10;
-    const valRow = Math.floor(sub / 2); // 0..4
+    const valRow = Math.floor(sub / 2);
     const pastel = sub % 2 === 1;
     const h = (hueIdx * 15) % 360;
     const vTable = [1.0, 0.74, 0.56, 0.42, 0.28];
@@ -124,14 +123,7 @@
     return [nx, ny, nz];
   }
 
-  // Standard 3D orientation library covering the 65 most widely used CAD, CAM, slicer, BIM/AEC,
-  // DCC/sculpting, game-engine, photogrammetry, and ECAD programs in 2026, ordered specific -> generic.
-  // Each defaultUpAxis is verified against official 2025/2026 documentation (and empirical CLI probes
-  // for installed tools such as Blender 5.0.1 and SolidCraft 0.52.0).
-  // GLB/glTF exports are pre-rotated from glTF Y-up to Z-up inside parseGLTF; formatUpAxis captures
-  // format-specific exporter defaults (e.g. Blender's Wavefront OBJ exporter defaults to Y-up).
   const SOURCE_PROGRAM_RULES = [
-    // --- Mechanical & Parametric CAD ---
     { id: 'solidcraft', label: 'SolidCraft', category: 'CAD', defaultUpAxis: 'z', exts: ['sc', 'solidcraft'], note: 'Z-up (XY ground plane)', re: /\bsolidcraft\b/i },
     { id: 'solidworks', label: 'SOLIDWORKS', category: 'CAD', defaultUpAxis: 'y', exts: ['sldprt', 'sldasm'], note: 'Y-up default (Z-up templates added in 2025+)', re: /\bsolidworks\b/i },
     { id: 'fusion', label: 'Autodesk Fusion', category: 'CAD', defaultUpAxis: 'z', exts: ['f3d', 'f3z'], note: 'Z-up default (Y-up optional in Preferences)', re: /\b(?:autodesk\s+fusion|fusion\s*360|fusion360)\b/i },
@@ -159,7 +151,6 @@
     { id: 'zwcad', label: 'ZWCAD', category: 'CAD', defaultUpAxis: 'z', note: 'Z-up (DWG WCS)', re: /\b(?:zwcad|zw3d|zwsoft)\b/i },
     { id: 'nanocad', label: 'nanoCAD', category: 'CAD', defaultUpAxis: 'z', note: 'Z-up (DWG WCS)', re: /\bnanocad\b/i },
 
-    // --- CAM, CNC & 3D Printing Slicers ---
     { id: 'bambu-studio', label: 'Bambu Studio', category: 'CAM & Slicers', defaultUpAxis: 'z', note: 'Z-up (build plate XY)', re: /\b(?:bambu\s*studio|bambustudio|bambu\s*lab)\b/i },
     { id: 'orcaslicer', label: 'OrcaSlicer', category: 'CAM & Slicers', defaultUpAxis: 'z', note: 'Z-up (build plate XY)', re: /\b(?:orca\s*slicer|orcaslicer)\b/i },
     { id: 'prusaslicer', label: 'PrusaSlicer', category: 'CAM & Slicers', defaultUpAxis: 'z', note: 'Z-up (build plate XY)', re: /\b(?:prusa\s*slicer|prusaslicer|slic3r|superslicer)\b/i },
@@ -169,7 +160,6 @@
     { id: 'stepcraft', label: 'Stepcraft', category: 'CAM & Slicers', defaultUpAxis: 'z', note: 'Z-up (CNC spindle Z)', re: /\b(?:stepcraft|uccnc|winpc-?nc)\b/i },
     { id: 'mastercam', label: 'Mastercam', category: 'CAM & Slicers', defaultUpAxis: 'z', note: 'Z-up (CNC WCS spindle Z)', re: /\bmastercam\b/i },
 
-    // --- BIM & Architecture (AEC) ---
     { id: 'sketchup', label: 'SketchUp', category: 'BIM & Architecture', defaultUpAxis: 'z', exts: ['skp'], note: 'Z-up (blue Z vertical)', re: /\bsketchup\b/i },
     { id: 'revit', label: 'Autodesk Revit', category: 'BIM & Architecture', defaultUpAxis: 'z', exts: ['rvt', 'rfa'], note: 'Z-up (building elevations)', re: /\b(?:autodesk\s+revit|\brevit\b)\b/i },
     { id: 'archicad', label: 'Archicad', category: 'BIM & Architecture', defaultUpAxis: 'z', exts: ['pln'], note: 'Z-up (story levels along Z)', re: /\b(?:graphisoft\s+archicad|archicad)\b/i },
@@ -181,7 +171,6 @@
     { id: 'allplan', label: 'Allplan', category: 'BIM & Architecture', defaultUpAxis: 'z', note: 'Z-up', re: /\b(?:nemetschek\s+allplan|\ballplan\b)\b/i },
     { id: 'navisworks', label: 'Autodesk Navisworks', category: 'BIM & Architecture', defaultUpAxis: 'z', exts: ['nwd', 'nwc'], note: 'Z-up', re: /\bnavisworks\b/i },
 
-    // --- 3D Modeling, Animation & Sculpting (DCC) ---
     { id: 'blender', label: 'Blender', category: '3D & Sculpting', defaultUpAxis: 'z', formatUpAxis: { OBJ: 'y' }, exts: ['blend'], note: 'Z-up native/STL (OBJ export Y-up)', re: /\b(?:blender|clankercontroller-blenderpreview|khronos gltf blender)\b/i },
     { id: 'maya', label: 'Autodesk Maya', category: '3D & Sculpting', defaultUpAxis: 'y', exts: ['ma', 'mb'], note: 'Y-up default (right-handed)', re: /\b(?:autodesk\s+maya|\bmaya\b)\b/i },
     { id: '3dsmax', label: 'Autodesk 3ds Max', category: '3D & Sculpting', defaultUpAxis: 'z', exts: ['max'], note: 'Z-up', re: /\b(?:3ds\s*max|3dsmax)\b/i },
@@ -202,7 +191,6 @@
     { id: 'lightwave', label: 'LightWave 3D', category: '3D & Sculpting', defaultUpAxis: 'y', exts: ['lwo', 'lws'], note: 'Y-up', re: /\blightwave\b/i },
     { id: 'spline', label: 'Spline', category: '3D & Sculpting', defaultUpAxis: 'y', note: 'Y-up (WebGL / Three.js)', re: /\bspline\s*3d\b|\bspline\.design\b/i },
 
-    // --- Game Engines, Rendering & Photogrammetry ---
     { id: 'unreal', label: 'Unreal Engine', category: 'Game & Rendering', defaultUpAxis: 'z', note: 'Z-up (left-handed, +X forward)', re: /\b(?:unreal\s+engine|epic\s+games\s+unreal|\bue[45]\b)\b/i },
     { id: 'unity', label: 'Unity', category: 'Game & Rendering', defaultUpAxis: 'y', note: 'Y-up (left-handed, +Z forward)', re: /\b(?:unity\s*3d|unity\s+technologies|\bunity\b)\b/i },
     { id: 'godot', label: 'Godot', category: 'Game & Rendering', defaultUpAxis: 'y', note: 'Y-up (right-handed, -Z forward)', re: /\bgodot(?:\s+engine)?\b/i },
@@ -213,7 +201,6 @@
     { id: 'metashape', label: 'Agisoft Metashape', category: 'Game & Rendering', defaultUpAxis: 'z', note: 'Z-up (GIS/photogrammetry elevation)', re: /\b(?:agisoft|metashape|photoscan)\b/i },
     { id: 'realitycapture', label: 'RealityCapture', category: 'Game & Rendering', defaultUpAxis: 'z', note: 'Z-up (photogrammetry / laser scan)', re: /\b(?:realitycapture|capturing\s+reality)\b/i },
 
-    // --- ECAD 3D & Scientific / Kernel Fallbacks ---
     { id: 'kicad', label: 'KiCad', category: 'ECAD & Simulation', defaultUpAxis: 'z', exts: ['kicad_pcb'], note: 'Z-up (PCB on XY plane, components +Z)', re: /\bkicad\b/i },
     { id: 'altium', label: 'Altium Designer', category: 'ECAD & Simulation', defaultUpAxis: 'z', note: 'Z-up (PCB on XY plane, components +Z)', re: /\baltium(?:\s+designer)?\b/i },
     { id: 'salome', label: 'SALOME', category: 'ECAD & Simulation', defaultUpAxis: 'z', note: 'Z-up (Open CASCADE kernel)', re: /\bsalome\b/i },
@@ -341,7 +328,6 @@
     const topMinU = [Infinity, Infinity, Infinity], topMaxU = [-Infinity, -Infinity, -Infinity];
     const topMinV = [Infinity, Infinity, Infinity], topMaxV = [-Infinity, -Infinity, -Infinity];
 
-    // If single part has multiple disconnected shells (triGroups), track per-shell min bounds for coplanarity.
     const useShellBodies = (scene.parts?.length || 0) < 2 && scene.triGroups && scene.triGroups.length >= triCount;
     const shellMins = useShellBodies ? new Map() : null;
 
@@ -418,7 +404,6 @@
     }
     const centroid = [cSum[0] / totalArea, cSum[1] / totalArea, cSum[2] / totalArea];
 
-    // Collect multi-body min planes (parts or disconnected shells).
     const bodyMins = [];
     if ((scene.parts?.length || 0) >= 2) {
       for (const p of scene.parts) {
@@ -428,7 +413,6 @@
       for (const sm of shellMins.values()) bodyMins.push(sm);
     }
 
-    // Origin ground alignment exclusivity check.
     const sitsOnZero = [false, false, false];
     const straddlesZero = [false, false, false];
     let zeroCount = 0;
@@ -522,13 +506,6 @@
     };
   }
 
-  /**
-   * Resolves the best orientation for a 3D scene using:
-   *  1. Per-program user-saved orientation in programOrientations (highest priority, overwrites defaults)
-   *  2. Built-in documented standard orientation for the detected CAD/3D program (library default)
-   *  3. Algorithmic geometry auto-orientation (when the source program is unknown and autoOrient !== false)
-   *  4. Global defaultUpAxis
-   */
   function resolveSceneOrientation(scene, { programOrientations = null, defaultUpAxis = 'z', autoOrient = true, sourceHint = '', name = '' } = {}) {
     const fallbackGlobal = normUpAxisName(defaultUpAxis);
     const program = scene?.sourceProgram || (sourceHint || name ? detectSourceProgram(sourceHint, { name, format: scene?.format || '' }) : null);
@@ -810,7 +787,7 @@
 
       const sigs = computePartGeoSignatures(partList, positions, triParts);
       const protoColors = new Map();
-      const clusters = []; // { sig, color }
+      const clusters = [];
       for (let i = 0; i < partList.length; i++) {
         const p = partList[i];
         if (p.color) continue;
@@ -973,7 +950,6 @@
         if (c && c.part != null) c.part = Math.max(0, remap[c.part]);
       }
     }
-    // Remap or infer hierarchical assembly tree (subassemblies -> child subassemblies / parts).
     const cleanTreeNodes = (nodes) => {
       const out = [];
       for (const node of Array.isArray(nodes) ? nodes : []) {
@@ -1010,7 +986,6 @@
     };
     const remappedTree = Array.isArray(assemblyTree) && assemblyTree.length ? cleanTreeNodes(assemblyTree) : null;
     const finalTree = remappedTree?.some((n) => n.kind === 'assembly') ? remappedTree : inferPathTree(nonEmptyParts);
-    // Explode groups: disconnected shells of a single-body mesh (e.g. an STL assembly) move independently.
     let triGroups = null;
     if (triGroupsList && triGroupsList.length >= triCount && triCount > 0) {
       triGroups = Int32Array.from(triGroupsList.subarray ? triGroupsList.subarray(0, triCount) : triGroupsList.slice(0, triCount));
@@ -1047,7 +1022,6 @@
     };
   }
 
-  // Union-find over exactly shared vertices: one group per connected shell, numbered by first appearance.
   function stlShellGroups(triList) {
     const triCount = Math.floor(triList.length / 10);
     if (triCount < 2) return null;
@@ -1124,7 +1098,6 @@
     return regionDefs;
   }
 
-  // ---------- Synchronous RFC 1951 Inflate + Minimal ZIP Reader (for 3MF) ----------
   function buildHuff(lengths) {
     const maxBits = lengths.reduce((m, l) => (l > m ? l : m), 0);
     if (maxBits === 0) return { table: new Int32Array(1), maxBits: 1 };
@@ -1267,7 +1240,6 @@
     if (eocd >= 0) {
       let count = dv.getUint16(eocd + 10, true);
       let off = dv.getUint32(eocd + 16, true);
-      // ZIP64 (Bambu Studio / PrusaSlicer exports): real count and directory offset sit in the zip64 end record.
       if ((count === 0xffff || off === 0xffffffff) && eocd >= 20 && dv.getUint32(eocd - 20, true) === 0x07064b50) {
         const z64 = Number(dv.getBigUint64(eocd - 12, true));
         if (z64 + 56 <= bytes.length && dv.getUint32(z64, true) === 0x06064b50) {
@@ -1286,7 +1258,6 @@
         let localOff = dv.getUint32(off + 42, true);
         const entryName = dec.decode(bytes.subarray(off + 46, off + 46 + nameLen)).replace(/^\/+/, '');
         if (compSize === 0xffffffff || uncompSize === 0xffffffff || localOff === 0xffffffff) {
-          // The zip64 extra field carries only the values whose 32-bit slot is 0xFFFFFFFF, in this fixed order.
           let e = off + 46 + nameLen;
           const eEnd = Math.min(bytes.length, e + extraLen);
           while (e + 4 <= eEnd) {
@@ -1315,7 +1286,6 @@
     return files;
   }
 
-  // ---------- Cox-de Boor NURBS Curve & Surface Evaluators (shared by STEP & IGES) ----------
   function findKnotSpan(n, degree, u, knots) {
     if (u >= knots[n + 1]) return n;
     if (u <= knots[degree]) return degree;
@@ -1444,7 +1414,6 @@
     }
   }
 
-  // ---------- 3D Polygon Triangulation (with Inner Hole Bridging) ----------
   function cleanRing3D(pts) {
     const clean = [];
     for (const p of pts || []) {
@@ -1474,7 +1443,6 @@
     const eps = 1e-8;
     const area2 = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
 
-    // Cast a +X ray from the hole's rightmost vertex M to find the closest outer edge intersection I.
     let bestEdge = -1, bestX = Infinity, hitVertex = -1;
     for (let i = 0; i < outer.length; i++) {
       const a = outer[i], b = outer[(i + 1) % outer.length];
@@ -1505,7 +1473,7 @@
         if (v[0] < M[0] - eps) continue;
         const prev = outer[(i - 1 + outer.length) % outer.length];
         const next = outer[(i + 1) % outer.length];
-        if (area2(prev, v, next) >= -eps) continue; // only reflex vertices can block M->P
+        if (area2(prev, v, next) >= -eps) continue;
         const c1 = area2(M, I, v), c2 = area2(I, P, v), c3 = area2(P, M, v);
         const inside = ccw ? (c1 >= -eps && c2 >= -eps && c3 >= -eps) : (c1 <= eps && c2 <= eps && c3 <= eps);
         if (!inside) continue;
@@ -1619,7 +1587,6 @@
     return tris;
   }
 
-  // ---------- STL ----------
   function parseSTL(input, name = 'model.stl') {
     const bytes = input instanceof Uint8Array ? input : new TextEncoder().encode(String(input || ''));
     const isBinary = (() => {
@@ -1696,7 +1663,6 @@
     return finalizeScene({ mode: '3d', format: 'STL', parts, triList, triGroupsList, sourceProgram });
   }
 
-  // ---------- OBJ ----------
   function objReader(name) {
     const verts = [];
     const triList = [];
@@ -1799,7 +1765,6 @@
     return obj.finish();
   }
 
-  // ---------- 3MF (Bambu Studio / PrusaSlicer native archive) ----------
   function parse3MF(input, name = 'model.3mf') {
     const bytes = input instanceof Uint8Array ? input : new TextEncoder().encode(String(input || ''));
     const dec = new TextDecoder();
@@ -1824,7 +1789,7 @@
         try {
           const cfg = dec.decode(files.get(k).subarray(0, Math.min(4096, files.get(k).length)));
           if (cfg) mfHints.push(cfg.slice(0, 512));
-        } catch { /* ignore unreadable 3MF metadata */ }
+        } catch {   }
       }
     }
 
@@ -1971,7 +1936,6 @@
     return finalizeScene({ mode: '3d', format: '3MF', unit, parts, triList, assemblyTree, sourceProgram });
   }
 
-  // ---------- PLY (ASCII + Binary LE/BE) ----------
   function parsePLY(input, name = 'model.ply') {
     const bytes = input instanceof Uint8Array ? input : new TextEncoder().encode(String(input || ''));
     const dec = new TextDecoder();
@@ -2079,7 +2043,6 @@
     return finalizeScene({ mode: '3d', format: 'PLY', parts, triList, sourceProgram });
   }
 
-  // ---------- glTF 2.0 / GLB ----------
   function decodeDataUriBytes(uri) {
     const m = /^data:[^;,]*;base64,(.+)$/i.exec(String(uri || '').trim());
     if (!m) return null;
@@ -2187,9 +2150,8 @@
     };
 
     const parts = [];
-    const triChunks = []; // one preallocated Float64Array per primitive, joined once at the end
-    // glTF is Y-up; rotate +90deg around X so CAD Z-up matches standard view presets: (x, y, z) -> (x, -z, y).
-    const worldCache = new Map(); // POSITION accessor + node matrix -> transformed Z-up vertices
+    const triChunks = [];
+    const worldCache = new Map();
     const worldPositions = (posIdx, pos, m) => {
       const key = `${posIdx}:${Array.prototype.join.call(m, ',')}`;
       let w = worldCache.get(key);
@@ -2220,7 +2182,6 @@
         const col = Array.isArray(cf) && cf.length >= 3 ? rgbHex(cf[0] * 255, cf[1] * 255, cf[2] * 255) : '';
         const pIdx = parts.length;
         parts.push({ id: `gltf-${pIdx + 1}`, name: mesh.name || label || `Mesh ${pIdx + 1}`, color: col, protoKey: `gltf:${meshIdx}:${pi}` });
-        // Transform each vertex once (indexed meshes reuse a vertex ~6x), then copy triangles out.
         const w = worldPositions(prim.attributes.POSITION, pos, worldMat);
         const id = idx?.data;
         const nTris = Math.floor((idx ? idx.count : pos.count) / 3);
@@ -2274,7 +2235,6 @@
     return finalizeScene({ mode: '3d', format: fmt, unit: 'm', parts, triList, assemblyTree, sourceProgram });
   }
 
-  // ---------- OFF ----------
   function parseOFF(text, name = 'model.off') {
     const lines = String(text || '').split(/\r?\n/).map((l) => l.replace(/#.*$/, '').trim()).filter(Boolean);
     let li = 0;
@@ -2299,7 +2259,6 @@
     return finalizeScene({ mode: '3d', format: 'OFF', parts, triList });
   }
 
-  // ---------- AMF ----------
   function parseAMF(text, name = 'model.amf') {
     const xml = String(text || '');
     const unitMap = { millimeter: 'mm', inch: 'in', feet: 'ft', meter: 'm', micron: 'µm' };
@@ -2347,7 +2306,6 @@
     return finalizeScene({ mode: '3d', format: 'AMF', unit, parts, triList, sourceProgram });
   }
 
-  // ---------- STEP (ISO 10303-21 with Complex Entities, Analytic Surfaces, NURBS & Exact Features) ----------
   function splitStepArgs(str) {
     const out = [];
     let cur = '', depth = 0, inStr = false;
@@ -2438,7 +2396,6 @@
     const body = dataIdx >= 0 ? cleanText.slice(dataIdx + 5) : cleanText;
     const entities = new Map();
 
-    // Parse both simple `#1 = TYPE(...);` and complex `#1 = ( TYPE1(...) TYPE2(...) );` statements.
     let idx = 0;
     while (idx < body.length) {
       const hash = body.indexOf('#', idx);
@@ -2923,7 +2880,6 @@
         if (surf.subs?.has('RATIONAL_B_SPLINE_SURFACE')) {
           weights = stepNestedList(surf.subs.get('RATIONAL_B_SPLINE_SURFACE')[0]).map(stepNums);
         }
-        // STEP control grids are ordered [u][v]; transpose to [v][u] for evalNurbsSurface
         const nU = ctrlGrid.length, nV = ctrlGrid[0].length;
         const gridVU = Array.from({ length: nV }, (_, v) => Array.from({ length: nU }, (__, u) => ctrlGrid[u][v]));
         const weightsVU = weights && weights.length === nU ? Array.from({ length: nV }, (_, v) => Array.from({ length: nU }, (__, u) => weights[u]?.[v] ?? 1)) : null;
@@ -3040,7 +2996,6 @@
       }
     }
 
-    // Keep only crisp crease edges; drop smooth G1 tangent fillet seams.
     for (const rec of stepEdgeFaces.values()) {
       if (rec.faces.length >= 2) {
         const mid = rec.pts.length === 2
@@ -3081,7 +3036,6 @@
     return finalizeScene({ mode: '3d', format: 'STEP', unit, parts, triList, triFacesList, edges, cadFeatures: { faces: cadFaces, circles: cadCircles }, sourceProgram });
   }
 
-  // ---------- IGES (Full NURBS, Surfaces of Revolution, Tabulated Cylinders, Trimmed Surfaces & Features) ----------
   function igesNum(tok) {
     return Number(String(tok || '').trim().replace(/[dD](?=[+-]?\d)/, 'e'));
   }
@@ -3392,7 +3346,6 @@
     return finalizeScene({ mode: '3d', format: 'IGES', unit, parts, triList, triFacesList, edges, cadFeatures: { faces: cadFaces, circles: cadCircles }, sourceProgram });
   }
 
-  // ---------- DXF ----------
   const DXF_INSUNITS = {
     1: 'in', 2: 'ft', 3: 'mi', 4: 'mm', 5: 'cm', 6: 'm', 7: 'km', 8: 'µin', 9: 'mil', 10: 'yd', 14: 'dm',
   };
@@ -3420,7 +3373,6 @@
     return pts;
   }
 
-  // DXF Arbitrary Axis Algorithm: convert OCS point into WCS given extrusion vector (210, 220, 230).
   function makeOcsTransform(nx, ny, nz) {
     if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nz)) return null;
     if (Math.abs(nx) < 1e-6 && Math.abs(ny) < 1e-6) {
@@ -3431,13 +3383,11 @@
     if (len < 1e-9) return null;
     const zx = nx / len, zy = ny / len, zz = nz / len;
     const useY = Math.abs(zx) < 1 / 64 && Math.abs(zy) < 1 / 64;
-    // Ax = normalize((useY ? Y : Z) x N)
     let ax = useY ? zz : -zy;
     let ay = useY ? 0 : zx;
     let az = useY ? -zx : 0;
     const aLen = Math.hypot(ax, ay, az) || 1;
     ax /= aLen; ay /= aLen; az /= aLen;
-    // Ay = N x Ax
     const bx = zy * az - zz * ay;
     const by = zz * ax - zx * az;
     const bz = zx * ay - zy * ax;
@@ -3447,7 +3397,6 @@
     };
   }
 
-  // 3x4 row-major affine matrix helpers for composing nested INSERT transforms.
   function makeInsertMatrix({ tx = 0, ty = 0, tz = 0, sx = 1, sy = 1, sz = 1, rot = 0, bx = 0, by = 0, bz = 0 }) {
     const c = Math.cos(rot), s = Math.sin(rot);
     const m00 = c * sx, m01 = -s * sy, m02 = 0;
@@ -3583,7 +3532,6 @@
     const sampleEllipse = (cx, cy, cz, mx, my, mz, ratio, a0, a1, extr) => {
       const aSpan = a1 <= a0 ? a1 + Math.PI * 2 - a0 : a1 - a0;
       const segs = Math.max(16, Math.min(64, Math.ceil((aSpan / (Math.PI * 2)) * 64)));
-      // Minor axis = (extr x major) * ratio
       let ex = 0, ey = 0, ez = 1;
       if (extr) {
         const el = Math.hypot(extr[0], extr[1], extr[2]);
@@ -3615,7 +3563,6 @@
         k += 1;
         const ring = [];
         if ((pathType & 2) !== 0) {
-          // Polyline boundary loop
           let isClosed = true;
           let vCount = 0;
           while (k < codes.length && codes[k][0] !== 93) {
@@ -3647,7 +3594,6 @@
             }
           }
         } else {
-          // Edge boundary loop
           while (k < codes.length && codes[k][0] !== 93) k += 1;
           if (k >= codes.length) break;
           const edgeCount = Math.min(2048, Math.max(0, Number(codes[k][1]) | 0));
@@ -3716,7 +3662,6 @@
           }
         }
         if (ring.length >= 3) rings.push(ring);
-        // Advance past source boundary object handles (97 / 330)
         if (k < codes.length && codes[k][0] === 97) {
           const nSrc = Math.max(0, Number(codes[k][1]) | 0);
           k += 1;
@@ -3878,7 +3823,6 @@
           : rc;
         const a = toWcs(ra), b = toWcs(rb), c = toWcs(rc), d = toWcs(rd);
         const isQuad = Math.hypot(d[0] - c[0], d[1] - c[1], d[2] - c[2]) > 1e-7;
-        // DXF SOLID vertices follow bowtie/Z order: perimeter is A -> B -> D -> C.
         const ring = isQuad ? [a, b, d, c] : [a, b, c];
         const zMin = Math.min(a[2], b[2], c[2], d[2]), zMax = Math.max(a[2], b[2], c[2], d[2]);
         if (zMax - zMin > 1e-4) {
@@ -4062,7 +4006,6 @@
         const segs = [];
         for (const [c, v] of ent.codes) if (c === 49) segs.push(Number(v) || 0);
         if (ltName && segs.length >= 2) {
-          // Convert DXF dash/gap lengths into normalized screen-friendly pattern ratios.
           const absVals = segs.map((s) => Math.abs(s));
           const maxLen = Math.max(...absVals, 1e-4);
           const dash = segs.map((s) => (s === 0 ? 1.5 : Math.max(1.5, Math.min(14, (Math.abs(s) / maxLen) * 10))));
@@ -4104,7 +4047,6 @@
         const ent = readEntity(i);
         emitEntity(ent, null, 0);
         i = ent.next;
-        // Consume ATTRIB entities following an INSERT with entities-follow flag (66 = 1).
         if (ent.type === 'INSERT' && Number(getOne(ent.codes, 66, 0)) === 1) {
           while (i < pairs.length && pairs[i][0] === 0) {
             const sub = readEntity(i);
@@ -4139,7 +4081,6 @@
     });
   }
 
-  // ---------- DWG ----------
   function bytesToBase64(bytes) {
     let bin = '';
     const chunk = 0x8000;
@@ -4221,7 +4162,6 @@
     });
   }
 
-  // ---------- Gerber RS-274X / X2 (Copper, Mask, Silkscreen, Outline, Solder Paste) ----------
   function circleRing2D(cx, cy, r, segs = 28) {
     const pts = [];
     for (let i = 0; i < segs; i++) {
@@ -4346,7 +4286,6 @@
   function parseGerber(text, name = 'layer.gtl') {
     const ext = extOf(name);
     const src = String(text || '');
-    // Tokenize into extended commands (%...%) and regular commands (...*)
     const tokens = [];
     for (let i = 0; i < src.length;) {
       const ch = src[i];
@@ -4373,8 +4312,8 @@
     let isClear = false;
     let curAperFunc = '';
     let curAperture = null;
-    let interp = 'G01'; // G01 | G02 | G03
-    let multiQuad = true; // G75 default in modern Gerber; G74 sets single-quadrant
+    let interp = 'G01';
+    let multiQuad = true;
     let inRegion = false;
     let regionRings = [];
     let curRing = [];
@@ -4388,7 +4327,6 @@
     const fills = [];
     const cadCircles = [];
 
-    // Pre-scan %TF.FileFunction so layer naming & color are ready immediately
     for (const tok of tokens) {
       if (tok.ext && tok.body.startsWith('TF.FileFunction,')) {
         fileFunc = tok.body.slice('TF.FileFunction,'.length).replace(/\*$/, '');
@@ -4457,10 +4395,9 @@
         }
         const fields = line.split(',').map((s) => s.trim());
         const code = Number(fields[0]);
-        if (code === 0) continue; // comment
+        if (code === 0) continue;
         const vals = fields.slice(1).map((f) => evalMacroExpr(f, vars));
         if (code === 1 && vals.length >= 4) {
-          // Circle: exposure, dia, cx, cy[, rot]
           if (vals[0] === 0) continue;
           const r = vals[1] / 2;
           if (r > 0) {
@@ -4471,7 +4408,6 @@
             approxDia = Math.max(approxDia, vals[1]);
           }
         } else if (code === 4 && vals.length >= 6) {
-          // Outline: exposure, nVerts, x0, y0, ..., xn, yn, rot
           if (vals[0] === 0) continue;
           const nVerts = Math.max(0, vals[1] | 0);
           const rot = ((vals[2 + (nVerts + 1) * 2] || 0) * Math.PI) / 180;
@@ -4483,7 +4419,6 @@
           }
           if (ring.length >= 3) rings.push(ring);
         } else if ((code === 20 || code === 2) && vals.length >= 6) {
-          // Vector line: exposure, width, sx, sy, ex, ey, rot
           if (vals[0] === 0) continue;
           const w = vals[1];
           const rot = ((vals[6] || 0) * Math.PI) / 180;
@@ -4497,19 +4432,16 @@
             approxDia = Math.max(approxDia, w);
           }
         } else if (code === 21 && vals.length >= 5) {
-          // Center rectangle: exposure, w, h, cx, cy[, rot]
           if (vals[0] === 0) continue;
           const rot = ((vals[5] || 0) * Math.PI) / 180;
           rings.push(rectRing2D(vals[3], vals[4], vals[1], vals[2], rot));
           approxDia = Math.max(approxDia, Math.min(vals[1], vals[2]));
         } else if (code === 22 && vals.length >= 5) {
-          // Lower-left rectangle: exposure, w, h, lx, ly[, rot]
           if (vals[0] === 0) continue;
           const rot = ((vals[5] || 0) * Math.PI) / 180;
           rings.push(rectRing2D(vals[3] + vals[1] / 2, vals[4] + vals[2] / 2, vals[1], vals[2], rot));
           approxDia = Math.max(approxDia, Math.min(vals[1], vals[2]));
         } else if (code === 5 && vals.length >= 5) {
-          // Regular polygon: exposure, nVerts, cx, cy, dia[, rot]
           if (vals[0] === 0) continue;
           const nV = Math.max(3, vals[1] | 0);
           const r = vals[4] / 2, rot = ((vals[5] || 0) * Math.PI) / 180;
@@ -4649,7 +4581,7 @@
       }
 
       const cmd = tok.body;
-      if (cmd.startsWith('G04')) continue; // comment
+      if (cmd.startsWith('G04')) continue;
       if (cmd === 'M02' || cmd === 'M00') break;
       if (cmd === 'G70') { unit = 'in'; continue; }
       if (cmd === 'G71') { unit = 'mm'; continue; }
@@ -4668,7 +4600,6 @@
         continue;
       }
 
-      // Extract leading G-codes (e.g. G01X... or G54D10)
       let rest = cmd;
       while (true) {
         const gm = /^G0?([123]|54|55|74|75)/.exec(rest);
@@ -4682,14 +4613,12 @@
         rest = rest.slice(gm[0].length);
       }
 
-      // Pure aperture select (D10+)
       const selOnly = /^D(\d+)$/.exec(rest);
       if (selOnly && Number(selOnly[1]) >= 10) {
         curAperture = apertures.get(Number(selOnly[1])) || curAperture;
         continue;
       }
 
-      // Parse X, Y, I, J, D
       const xm = /X([+-]?\d+)/.exec(rest);
       const ym = /Y([+-]?\d+)/.exec(rest);
       const im = /I([+-]?\d+)/.exec(rest);
@@ -4747,13 +4676,12 @@
     });
   }
 
-  // ---------- Excellon NC Drill (.drl / .xln) ----------
   const DRILL_PALETTE = ['#38bdf8', '#e040fb', '#ffd740', '#4ade80', '#ff6b6b', '#fb923c', '#a78bfa', '#2dd4bf'];
 
   function parseExcellon(text, name = 'drill.drl') {
     const lines = String(text || '').split(/\r?\n/);
     let unit = 'mm';
-    let zeroMode = 'TZ'; // TZ = trailing zeros omitted (leading present), LZ = leading zeros omitted
+    let zeroMode = 'TZ';
     let intDig = 3, decDig = 3;
     let absMode = true;
     let inHeader = false;
@@ -4762,7 +4690,7 @@
     let fileIsNpth = /npth/i.test(name);
     let pendingAperHint = '';
 
-    const tools = new Map(); // toolNum -> { dia, hint }
+    const tools = new Map();
     const parts = [];
     const toolPartMap = new Map();
     const edges = [];
@@ -4856,14 +4784,12 @@
       if (line === 'M71') { unit = 'mm'; continue; }
       if (line === 'M72') { unit = 'in'; continue; }
 
-      // Tool definition: T01C0.300 (with optional F/S parameters)
       const tDef = /^T0*(\d+)[^C]*C([0-9.]+)/i.exec(line);
       if (tDef) {
         tools.set(Number(tDef[1]), { dia: Number(tDef[2]) || 0.5, hint: pendingAperHint });
         pendingAperHint = '';
         continue;
       }
-      // Tool select: T01 / T1
       const tSel = /^T0*(\d+)$/i.exec(line);
       if (tSel && !inHeader) {
         curTool = Number(tSel[1]);
@@ -4871,7 +4797,6 @@
       }
       if (inHeader) continue;
 
-      // Routed slot: X1Y1G85X2Y2
       const slot = /X([+-]?[0-9.]+)?(?:Y([+-]?[0-9.]+))?G85(?:X([+-]?[0-9.]+))?(?:Y([+-]?[0-9.]+))?/i.exec(line);
       if (slot) {
         const x1 = slot[1] ? (absMode ? parseDrillCoord(slot[1]) : curX + parseDrillCoord(slot[1])) : curX;
@@ -4883,7 +4808,6 @@
         continue;
       }
 
-      // Standard drill hit: X...Y...
       const xm = /X([+-]?[0-9.]+)/i.exec(line);
       const ym = /Y([+-]?[0-9.]+)/i.exec(line);
       if (xm || ym) {
@@ -4906,7 +4830,6 @@
     });
   }
 
-  // ---------- Pick-and-Place / Centroid (.pos) ----------
   function estimatePackageSize(pkg, unit) {
     const p = String(pkg || '').toUpperCase();
     let w = 2.0, h = 1.4;
@@ -4989,7 +4912,6 @@
         const pkg = csvCols.pkg >= 0 ? (cols[csvCols.pkg] || '') : '';
         if (ref && Number.isFinite(x) && Number.isFinite(y)) rows.push({ ref, pkg, x, y, rot, bottom: /bot|b\.cu|^b$/i.test(side) });
       } else {
-        // KiCad ASCII .pos: Ref Val Package PosX PosY Rot Side (whitespace-separated, last 4 tokens are X Y Rot Side)
         const toks = line.split(/\s+/);
         if (toks.length >= 5) {
           const sideTok = toks[toks.length - 1];
@@ -5022,7 +4944,6 @@
       const ring = rectRing2D(r.x, r.y, w, h, rad);
       fills.push({ part: pIdx, color: col, rings: [ring], opacity: 0.16 });
       edges.push({ part: pIdx, color: col, closed: true, points: [...ring, ring[0]] });
-      // Orientation arrow along local +X (rotation angle) from center to edge
       const c = Math.cos(rad), s = Math.sin(rad);
       const tipX = r.x + c * (w * 0.45), tipY = r.y + s * (w * 0.45);
       edges.push({ part: pIdx, color: col, points: [[r.x, r.y, 0], [tipX, tipY, 0]] });
@@ -5064,7 +4985,6 @@
     throw new Error(`Unsupported CAD format: .${ext || 'unknown'}`);
   }
 
-  // Same grouping as the viewer's explodeGroups (shell ids when present, else part ids).
   function meshExplodeGroups(scene) {
     const triCount = scene.triParts.length;
     const byShell = !!(scene.triGroups && scene.triGroups.length === triCount);
@@ -5074,8 +4994,6 @@
     return { ids, count: Math.max(1, count), byShell };
   }
 
-  // Smoothed vertex normals, AO, per-vertex part/group ids and feature edges for the GPU.
-  // Pure on scene data, so the import worker runs it off the main thread and the scene cache stores it.
   function buildMeshData(scene) {
     const triCount = scene.triParts.length;
     const pos = scene.positions;
@@ -5213,10 +5131,6 @@
     };
   }
 
-  // Binary scene cache codec ('CCS1'): JSON metadata plus 8-byte aligned typed-array payloads.
-  // Layout: magic(4) · u32 jsonBytes · json (space-padded so data starts 8-aligned) · data.
-  // Lossless for everything a structured clone of a scene carries that JSON would not:
-  // typed arrays, Map, Set, NaN/±Infinity and undefined array slots.
   const SCENE_CODEC_TYPES = {
     Float32Array, Float64Array, Int8Array, Int16Array, Int32Array, Uint8Array, Uint16Array, Uint32Array, Uint8ClampedArray,
   };

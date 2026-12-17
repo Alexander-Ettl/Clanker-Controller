@@ -1,9 +1,3 @@
-// Real Playwright verification for UI-01:
-// 1. Compiled TypeScript webview foundation (`window.ClankerUi`) loads under strict CSP with zero errors.
-// 2. Extracted TS `stableCut` / `NO_INCREMENTAL` streaming cut parity.
-// 3. Native `<dialog>.showModal()` confirm dialog (Escape + Confirm + focus restore + tight crop).
-// 4. Native `<details class="cs-prompt-row">` in Settings -> Models (open/close + tight crop).
-// 5. Native `popover="auto"` + CSS Anchor Positioning on `#worktreePopover`.
 
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -19,7 +13,6 @@ try {
   const { page, problems } = await openChat(browser, { width: 900, height: 820, realTime: true });
   const emit = (data) => page.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
 
-  // 1. Verify TypeScript + Preact/@preact/signals runtime + Phase 2/3 lazy-loader loaded cleanly under real CSP
   const runtimeInfo = await page.evaluate(() => {
     let cssRules = 0;
     for (const s of document.styleSheets) {
@@ -106,7 +99,6 @@ try {
   assert.equal(runtimeInfo.features?.nativeDialog, true);
   assert.equal(runtimeInfo.features?.nativePopover, true);
 
-  // 1b. Verify inline CAD card lazy-hydration path (ensureRichMedia -> hydrateCard -> ensureCadViewer -> hydrateCard)
   const inlineCadHydrated = await page.evaluate(async () => {
     await window.clankerLazy.ensureRichMedia();
     const card = window.inlineMedia.buildCard({ file: '/tmp/cube.stl', ext: 'stl', label: 'cube.stl', kind: 'cad' });
@@ -124,7 +116,6 @@ try {
   });
   assert.deepEqual(inlineCadHydrated, { started: true, ready: true, hasCad: true }, 'inline CAD card must lazy-load rich media + cadViewer and finish hydrating');
 
-  // 1c. Verify on-demand lazy loading hydrates officeParsers and ClankerGithubView (+ github-view.css before glass-ui.css) cleanly
   const lazyLoaded = await page.evaluate(async () => {
     const [office, gh, cad] = await Promise.all([
       window.clankerLazy.ensureOfficeParsers(),
@@ -143,7 +134,6 @@ try {
   });
   assert.deepEqual(lazyLoaded, { hasOffice: true, hasGithub: true, hasCad: true, ghCssBeforeGlass: true });
 
-  // 1e. Verify KaTeX lazy-loads and hydrates math nodes automatically when a message contains math delimiters
   await emit({
     type: 'chatLoaded',
     chat: {
@@ -164,13 +154,11 @@ try {
   assert.ok(katexCheck.renderedNodes >= 2, 'Both block and inline math must hydrate into .katex nodes');
   assert.equal(katexCheck.remainingFallback, 0, 'No pending math fallbacks should remain after hydration');
 
-  // 1f. Verify Chat Find lazy-loads cleanly on Find button click
   await page.locator('#findBtn').click();
   await page.locator('.chat-find-input').waitFor({ state: 'visible', timeout: 5000 });
   assert.equal(await page.evaluate(() => typeof window.createChatFind === 'function'), true);
   await page.keyboard.press('Escape');
 
-  // 1d. Verify loadStylesheetOnce & loadAssetGroup reuse already-loaded stylesheets without duplicating <link> tags
   const lazyCssCheck = await page.evaluate(async () => {
     const firstSheet = document.querySelector('link[rel="stylesheet"]');
     const href = firstSheet?.getAttribute('href') || '';
@@ -183,7 +171,6 @@ try {
   assert.equal(lazyCssCheck.after, lazyCssCheck.before, 'loadStylesheetOnce must not duplicate an already-loaded stylesheet');
   assert.equal(lazyCssCheck.isLoaded, true);
 
-  // 2. Streaming cut parity via TS stableCut
   const cutChecks = await page.evaluate(() => {
     const { stableCut, NO_INCREMENTAL } = window.ClankerUi.markdown;
     const closedFence = 'Intro paragraph\n\n```js\nconst x = 1;\n```\n\nTail still streaming';
@@ -205,7 +192,6 @@ try {
   assert.equal(cutChecks.footnoteFlag, true);
   assert.equal(cutChecks.detailsFlag, true);
 
-  // 3. Native <dialog>.showModal() confirm modal + Escape + Confirm + visual crop
   await page.evaluate(() => {
     window.__confirmResult = window.showClankerConfirm({
       title: 'Delete archived chat?',
@@ -225,7 +211,6 @@ try {
   assert.equal(await page.evaluate(() => window.__confirmResult), false, 'Escape cancels native <dialog>');
   assert.equal(await dialog.count(), 0, 'native <dialog> removed after close');
 
-  // Confirm button resolves true
   await page.evaluate(() => {
     window.__confirmResult2 = window.showClankerConfirm({ title: 'Proceed?', confirmText: 'Yes' });
   });
@@ -233,7 +218,6 @@ try {
   await dialog.locator('[data-action="confirm"]').click();
   assert.equal(await page.evaluate(() => window.__confirmResult2), true);
 
-  // 4. Native <details class="cs-prompt-row"> in Settings -> Models
   await emit({ type: 'openSettings', tab: 'models' });
   await page.locator('#settingsModal').waitFor({ state: 'visible' });
   await emit({
@@ -258,7 +242,6 @@ try {
   assert.equal(await firstPromptRow.evaluate((el) => el.tagName === 'DETAILS' && !el.open), true);
   await firstPromptRow.locator('summary.cs-prompt-head').click();
   assert.equal(await firstPromptRow.evaluate((el) => el.open), true, 'clicking <summary> opens native <details>');
-  // Verify Preact/@preact/signals reactive Save button state when editing model prompt
   const saveBtn = firstPromptRow.locator('button.cs-btn.is-primary');
   assert.equal(await saveBtn.isDisabled(), true, 'Save is disabled while draft equals saved prompt');
   const promptArea = firstPromptRow.locator('textarea.cs-prompt-text');
@@ -269,7 +252,6 @@ try {
   await firstPromptRow.locator('summary.cs-prompt-head').click();
   assert.equal(await firstPromptRow.evaluate((el) => el.open), false, 'clicking <summary> again closes native <details>');
 
-  // 4b. Preact/@preact/signals Settings -> Remote (Mobile Continuity Local Gateway island) in dark + light
   await page.locator('.cs-tab[data-tab="remote"]').click();
   const rgCard = page.locator('[data-role="remoteGatewayCard"][data-island="settings-remote"]');
   await rgCard.waitFor({ state: 'visible', timeout: 5000 });
@@ -309,7 +291,6 @@ try {
   await rgCard.screenshot({ path: path.join(outDir, 'settings-remote-island-light.png') });
   await page.evaluate(() => { document.body.classList.remove('vscode-light'); document.body.classList.add('vscode-dark'); });
 
-  // 4c. Preact/@preact/signals Settings -> Developer island (Diagnostics + Configuration & Recovery) in dark + light
   await page.locator('.cs-tab[data-tab="developer"]').click();
   const devIsland = page.locator('[data-pane="developer"][data-island="settings-developer"]');
   await devIsland.waitFor({ state: 'visible', timeout: 5000 });
@@ -322,7 +303,6 @@ try {
   await fmtSwitch.click();
   assert.equal(await fmtSwitch.getAttribute('aria-checked'), 'true');
 
-  // Reset confirmation dialog renders reactively and dismisses cleanly on Escape with focus restore
   const resetBtn = devIsland.locator('[data-role="resetClanker"]');
   await resetBtn.click();
   const resetConfirm = devIsland.locator('.cs-confirm[data-for="reset"][role="alertdialog"]');
@@ -345,7 +325,6 @@ try {
 
   await page.keyboard.press('Escape');
 
-  // 5. Native popover="auto" + Preact/@preact/signals WorktreePopover island (including live filter)
   const wtInfo = await page.evaluate(() => {
     const el = document.getElementById('worktreePopover');
     return { exists: Boolean(el), popover: el?.getAttribute('popover') };

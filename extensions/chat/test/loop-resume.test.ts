@@ -94,7 +94,7 @@ test('foreground work pauses between calls of the full loop but never aborts it'
   const manager = f.open({ isForegroundBusy: () => busy, runner: async ({ gate, signal }) => { await started; await gate(signal); gated = true; done(); return { tokens: 1, findings: [] }; } });
   const job = manager.create({ projectId: 'p', recipe: 'full' }); manager.job(job.id).enabled = true; manager.job(job.id).forced = true; void manager.tick();
   await until(() => manager.active);
-  manager.job(job.id).forced = false; go(); // the user is working: the gate waits
+  manager.job(job.id).forced = false; go();
   await new Promise(resolve => setTimeout(resolve, 75));
   assert.equal(gated, false); assert.equal(manager.active.run.status, 'running', 'still running while the user chats');
   busy = false; await finished; assert.equal(gated, true);
@@ -189,7 +189,7 @@ test('a cycle blocked on editor quota is not a run: nothing is charged, the loop
   let calls = 0, floors = [];
   const manager = f.open({ readQuota: async () => ({ remaining: 90, observedAt: f.clock.now }),
     runner: async context => { calls++; floors.push(typeof context.quotaLow, context.quotaLow()); return calls === 1 ? { skipped: true, waiting: true, reason: 'Claude is short on quota for fixes; nothing was scanned', retryAt: resetsAt } : { tokens: 10, findings: [], done: true, finishedReason: 'Finished: nothing left to fix', shards: 1 }; } });
-  const job = manager.create({ projectId: 'p', recipe: 'full', limits: OVERNIGHT_LIMITS }); manager.start(job.id); // start() already ticks
+  const job = manager.create({ projectId: 'p', recipe: 'full', limits: OVERNIGHT_LIMITS }); manager.start(job.id);
   await until(() => calls === 1 && manager.job(job.id).nextRunAt === resetsAt);
   assert.equal(manager.job(job.id).enabled, true, 'still armed'); assert.equal(manager.job(job.id).completedRuns, 0); assert.equal(manager.job(job.id).nextRunAt, resetsAt);
   assert.match(manager.job(job.id).reason, /short on quota.*waiting until/); assert.equal(manager.snapshot().runs.length, 0); assert.equal(manager.snapshot().ledger['2026-10-08'].tokens, 0);

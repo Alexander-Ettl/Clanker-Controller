@@ -1,6 +1,5 @@
 'use strict';
 
-// === Consolidated from agy-limit.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -119,7 +118,6 @@ test('agy: the third-party quota wording is a limit notice with a reset time', (
 
 })();
 
-// === Consolidated from agy-question.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -244,7 +242,6 @@ test('agy ask_question becomes a deferred question card that ends the turn inste
 
 })();
 
-// === Consolidated from agy-step-output.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -457,7 +454,6 @@ test('agy-step-output resolves subagent roles for send_message/manage_subagents 
 
 })();
 
-// === Consolidated from agy-subagents.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -629,7 +625,6 @@ test('agy 1.5.30 step_type: subagent with subagent_info + log_uri launches, tail
 
 })();
 
-// === Consolidated from auth-gate.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -638,7 +633,7 @@ const { AuthGate } = require('../lib/auth-gate.ts');
 const { showAuthPrompt } = require('../lib/auth-prompt.ts');
 const { fakeAccounts } = require('./auth-fixture.ts');
 
-// The gate runs on the real CliAccounts, the object behind the rail's rings; only the CLI process is faked (test/auth-fixture.js).
+// The gate runs on the real CliAccounts, the object behind the rail's rings; only the CLI process is faked (test/auth-fixture.ts).
 function fixture({ pollMs = 5, ...options } = {}) {
   const f = fakeAccounts(options);
   const prompts = [];
@@ -848,7 +843,7 @@ test('the Windows popup passes its text through the environment and maps the exi
     spawned.push({ cmd, args, options, child });
     return child;
   };
-  assert.equal(showAuthPrompt({ title: 'x' }, { platform: 'darwin' }), null); // Linux has its own notification popup: test/linux-integration.test.js
+  assert.equal(showAuthPrompt({ title: 'x' }, { platform: 'darwin' }), null); // Linux has its own notification popup: test/linux-integration.test.ts
   const prompt = showAuthPrompt({ title: 'Codex is signed out', message: 'it is `$(calc)` "quoted"', steps: ['one', 'two'], button: 'Sign in to Codex' }, { platform: 'win32', spawnImpl });
   const { cmd, args, options } = spawned[0];
   assert.equal(cmd, 'powershell.exe');
@@ -870,7 +865,6 @@ test('the Windows popup passes its text through the environment and maps the exi
 
 })();
 
-// === Consolidated from billing-mode.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -908,7 +902,6 @@ test('Antigravity counts as a subscription unless a Google API key or Vertex is 
 
 })();
 
-// === Consolidated from claude-files.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -931,7 +924,6 @@ test('Claude state: CLAUDE_CONFIG_DIR wins, then ~/.claude.json, then the synced
 
 })();
 
-// === Consolidated from cli-tools.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1127,10 +1119,9 @@ test('CLI hub reports a discovery error and drops that provider\'s cached list i
 
 })();
 
-// === Consolidated from codex-app-server-fixtures.test.js ===
 (() => {
 // Replays deterministic bidirectional Codex `app-server` JSON-RPC fixtures
-// (ai-chat-panel/test/fixtures/codex-app-server/*.json) through the real
+// (extensions/chat/test/fixtures/codex-app-server/*.json) through the real
 // `CodexAppServer` stdio transport and `StreamEngine`.
 
 const test = require('node:test');
@@ -1396,7 +1387,6 @@ for (const file of FIXTURE_FILES) {
 
 })();
 
-// === Consolidated from codex-thread-titles.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1491,7 +1481,6 @@ test('a settled name is not sent again after a restart, and a thread this comput
 
 })();
 
-// === Consolidated from gemini-api-keys.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1810,7 +1799,6 @@ test('refresh() reconciles live in-flight spend, clears expired cooldowns, merge
 
 })();
 
-// === Consolidated from grok.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -2020,7 +2008,6 @@ test('grok billing mode and investigation-fixer parseLine work', () => {
 
 })();
 
-// === Consolidated from limit-notice.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -2050,7 +2037,6 @@ test('Codex limit errors appended to a long partial reply are recognized', () =>
 
 })();
 
-// === Consolidated from model-discovery.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -2173,7 +2159,6 @@ test('release checks retain network and HTTP failures and recover for every prov
 
 })();
 
-// === Consolidated from model-prompts.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -2270,7 +2255,6 @@ test('resolveSystemPrompt: on by default with built-in prompt, customizable, and
 
 })();
 
-// === Consolidated from provider-access.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -2362,7 +2346,6 @@ test('checkOnline resolves online/offline states cleanly via injectable DNS prob
 
 })();
 
-// === Consolidated from provider-health.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -2400,7 +2383,6 @@ test('the engine counts JSON lines it does not recognise, not the ones it does',
 
 })();
 
-// === Consolidated from providers.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -2567,7 +2549,6 @@ test('the copilot model probe removes only its own empty session folder', () => 
 
 })();
 
-// === Consolidated from usage-history.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -2824,7 +2805,6 @@ test('LauncherViewProvider requestUsageHistory resolves registered project names
 
 })();
 
-// === Consolidated from agy-wrapper.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -3112,9 +3092,8 @@ test('image-only attachmentPrompt omits redundant document-reading boilerplate',
 
 })();
 
-// === Consolidated from provider-flags.test.js ===
 (() => {
-// scripts/verify-cli-flags.mjs against fake CLIs: it must pass when --help lists every flag Clanker passes, fail on a rename,
+// scripts/verify-cli-flags.mts against fake CLIs: it must pass when --help lists every flag Clanker passes, fail on a rename,
 // and say "skipped" (not "ok") for a CLI that is not installed. No real CLI is run.
 
 const test = require('node:test');

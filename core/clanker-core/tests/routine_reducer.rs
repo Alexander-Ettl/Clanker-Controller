@@ -8,7 +8,6 @@ const IR: &str = include_str!("../../protocol/fixtures/routine/slice2-sample.exp
 
 #[test]
 fn slice2_matches_the_js_reducer_golden_trace() {
-    // The effect order and final snapshot were recorded from ai-chat-panel/lib/routine-reducer.js.
     let golden: Value =
         serde_json::from_str(include_str!("fixtures/slice2-reducer.expected.json")).unwrap();
     let raw_ir: Value = serde_json::from_str(IR).unwrap();

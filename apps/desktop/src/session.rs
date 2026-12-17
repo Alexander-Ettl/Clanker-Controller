@@ -42,7 +42,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Scope for an interactive approval response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApprovalScope {
     Once,
@@ -256,7 +255,6 @@ impl DesktopSessionRuntime {
         lock(&self.attached_chat_id).clone()
     }
 
-    /// Non-blocking poll for the next runtime event.
     pub fn try_recv(&self) -> Option<SessionRuntimeEvent> {
         lock(&self.rx).try_recv().ok()
     }
@@ -266,7 +264,6 @@ impl DesktopSessionRuntime {
         lock(&self.rx).recv_timeout(timeout).ok()
     }
 
-    /// Drains all currently queued runtime events without blocking.
     pub fn drain_events(&self) -> Vec<SessionRuntimeEvent> {
         let rx = lock(&self.rx);
         let mut out = Vec::new();
@@ -769,10 +766,6 @@ mod tests {
             let gate_file = dir.join("turn.gate");
             let stdin_log = dir.join("approval-stdin.log");
 
-            // Fake Claude CLI that:
-            // 1. Emits init + delta ("Hello ") + approval_required ("req-desk-1")
-            // 2. Waits for control_response on stdin (logs it) AND gate_file
-            // 3. Emits delta ("world!") + result & exits.
             let script = write_script(
                 &dir,
                 "fake-claude-desktop.sh",
@@ -808,7 +801,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-d1","is_
                 connect_timeout: Duration::from_secs(5),
             };
 
-            // Runtime 1 spawns shared clankerd and starts a live turn on chat-alpha.
             let rt1 = DesktopSessionRuntime::connect_shared(opts.clone(), None)
                 .expect("connect_shared rt1");
             assert!(rt1.spawned_daemon());
@@ -829,7 +821,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-d1","is_
             })
             .expect("send_turn");
 
-            // Wait until Runtime 1 sees both the first delta and the pending approval.
             assert!(
                 wait_until(Duration::from_secs(6), || {
                     rt1.drain_and_apply(&mut state1);
@@ -841,7 +832,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-d1","is_
                 "rt1 did not receive initial delta + pending approval"
             );
 
-            // Runtime 2 attaches to the SAME shared daemon and switches to chat-alpha with replay!
             let rt2 = DesktopSessionRuntime::connect_shared(opts.clone(), Some("chat-alpha"))
                 .expect("connect_shared rt2");
             assert!(
@@ -880,7 +870,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-d1","is_
                 "reconnect replay must not duplicate"
             );
 
-            // Runtime 2 settles the approval; Runtime 1 receives the settlement broadcast!
             rt2.respond_approval("req-desk-1", true, ApprovalScope::Once)
                 .expect("respond_approval");
             assert!(
@@ -909,7 +898,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-d1","is_
             let logged = std::fs::read_to_string(&stdin_log).unwrap();
             assert_eq!(logged.lines().count(), 1);
 
-            // Clean up runtime 2 and shut down the isolated test shared daemon.
             drop(rt2);
             shutdown_shared_daemon(&state_file);
             let _ = std::fs::remove_dir_all(&dir);
@@ -1052,7 +1040,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-d1","is_
                                         res_id,
                                         json!({ "ok": true }),
                                     ));
-                                    // Emit TurnComplete so queued prompt auto-dispatches!
                                     let _ = writer.write_frame(&Envelope::event(
                                         cid,
                                         None,
@@ -1096,7 +1083,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-d1","is_
             assert_eq!(state.active_chat_id, "chat-a");
             assert_eq!(state.chats["chat-a"].items[0].text, "from-a");
 
-            // Switch to chat-b -> detaches chat-a without killing it and attaches chat-b with replay.
             runtime.switch_session("chat-b").unwrap();
             assert!(wait_until(Duration::from_secs(3), || {
                 runtime.drain_and_apply(&mut state);
@@ -1107,7 +1093,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-d1","is_
                         .any(|i| i.text == "from-b")
             }));
 
-            // Approve always + enqueue a prompt on busy chat-b, then stop_turn triggers TurnComplete -> auto-dispatch!
             runtime
                 .respond_approval("act-42", true, ApprovalScope::Always)
                 .unwrap();

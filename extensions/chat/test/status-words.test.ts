@@ -57,14 +57,12 @@ test('honest orchestration states beat workshop seasoning in expressive mode wit
 });
 
 test('workshop seasoning respects 3s/20s/60s thresholds, deterministic seeding, and non-spammy announcements', () => {
-  // First 3 seconds always stay Thinking to avoid flashing on fast turns.
   for (let i = 0; i < 20; i++) {
     const res = pickStatusWord({ elapsedMs: EARLY_DELAY_MS - 1, seed: `turn-${i}` });
     assert.equal(res.label, 'Thinking');
     assert.equal(res.announced, 'Thinking');
   }
 
-  // Deterministic per seed across early / mid / deep phases.
   const earlyA = pickStatusWord({ elapsedMs: EARLY_DELAY_MS + 1000, seed: 'chat:12345' });
   const earlyB = pickStatusWord({ elapsedMs: EARLY_DELAY_MS + 5000, seed: 'chat:12345' });
   assert.equal(earlyA.label, earlyB.label, 'same turn seed stays steady within a phase');
@@ -79,7 +77,6 @@ test('workshop seasoning respects 3s/20s/60s thresholds, deterministic seeding, 
   assert.ok(PHASE_DEEP.includes(deep.label));
   assert.equal(deep.announced, 'Thinking', 'cosmetic deep wording does not spam screen readers');
 
-  // Across 100 seeds, early phase includes both weighted Thinking (~40%) and workshop verbs.
   let thinkingCount = 0;
   const earlySeen = new Set();
   for (let i = 0; i < 100; i++) {
@@ -107,7 +104,6 @@ test('silly and unhinged opt-in modes walk a non-repeating shuffled deck across 
   ]) {
     const fullPool = [...new Set([...early, ...mid, ...deep, ...Object.values(states)])];
 
-    // Walking one full cycle visits every phrase exactly once (zero repeats).
     const cycle1 = [];
     for (let step = 0; step < fullPool.length; step++) {
       const res = pickStatusWord({ mode, elapsedMs: step * FUN_STEP_MS, seed: 'jonas-17' });
@@ -134,7 +130,6 @@ test('silly and unhinged opt-in modes walk a non-repeating shuffled deck across 
       assert.equal(a.announced, STATE_LABELS[stateKey], 'screen reader stays calm and truthful');
     }
 
-    // Different turn seeds produce varied starting phrases.
     const starts = new Set();
     for (let i = 0; i < 40; i++) {
       starts.add(pickStatusWord({ mode, elapsedMs: 0, seed: `turn-${i}` }).label);

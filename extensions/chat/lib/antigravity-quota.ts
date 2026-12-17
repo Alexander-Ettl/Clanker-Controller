@@ -1,7 +1,5 @@
 'use strict';
 
-// Antigravity's own language server knows the Gemini quota. Find its process, its CSRF token and its
-// listening port, then ask it over Connect RPC. Ported from the retired usage status-bar extension.
 
 const { execFile, spawn } = require('node:child_process');
 const crypto = require('node:crypto');
@@ -11,13 +9,11 @@ const { discoverLinux } = require('./process-scan.ts');
 const { DEFAULT: DEFAULT_ACCOUNT, accountEnv, accountId } = require('./gemini-accounts.ts');
 
 const QUOTA_RPC = '/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary';
-// Discovery shells out (PowerShell + netstat), so a miss (Antigravity closed) is not retried on every poll.
 const DISCOVERY_RETRY_MS = 30_000;
 
-// Per account: { connection, pending, retryAt }. A reading is tagged with the account it was taken for.
 const states = new Map();
 const stateOf = (account) => { if (!states.has(account)) states.set(account, { connection: null, pending: null, retryAt: 0, gen: 0 }); return states.get(account); };
-let ownHub = null; // { child, port, csrfToken, account } while the hub Clanker started itself is alive
+let ownHub = null;
 const OWN_HUB_RETRY_MS = 2 * 60_000; // a hub that never signed in is not tried again for a while
 const USER_STATUS_RPC = '/exa.language_server_pb.LanguageServerService/GetUserStatus';
 const FIVE_HOURS_S = 5 * 3600;
@@ -55,11 +51,6 @@ function postConnectRpc(port, path, csrfToken, postData = '{}', timeoutMs = 1200
   });
 }
 
-/**
- * The processes that may serve the quota RPC, best first, from the candidates PowerShell or /proc listed: the classic
- * `language_server*` (token as `--csrf_token <value>`) or the newer `agy.exe --hub --hub-port=<port> --csrf_token=<value>`.
- * Other agy.exe processes (CLI sessions) carry no token and are skipped.
- */
 function rankLanguageServers(procs) {
   const withToken = (procs || []).filter((p) => p?.CommandLine && /--csrf_token[=\s]+[a-f0-9-]+/i.test(p.CommandLine));
   const rank = (p) => (p.CommandLine.includes('--enable_lsp') ? 0 : p.CommandLine.includes('--hub') ? 1 : 2);
@@ -76,7 +67,6 @@ function rankLanguageServers(procs) {
 
 const pickLanguageServer = (procs) => rankLanguageServers(procs)[0] || null;
 
-/** Every candidate server with the ports to ask it on: its own when /proc named them, else every listener found. */
 async function discoverLanguageServers() {
   if (process.platform !== 'win32' && process.platform !== 'linux') return null;
   try {
@@ -109,7 +99,6 @@ async function discoverLanguageServers() {
     return rankLanguageServers(rawProcs).map((server) => ({
       pid: server.pid,
       csrfToken: server.csrfToken,
-      // The hub port first: it is the one that answers; the other listeners can be HTTPS-only.
       candidatePorts: [...new Set([server.hubPort, ...(server.ports || rawPorts)].map(Number).filter((port) => Number.isFinite(port) && port > 0))],
     }));
   } catch {
@@ -137,11 +126,10 @@ function userStatusGroups(status, now = Date.now()) {
 
 const VERIFY = /Verify your account|not eligible for Antigravity/i;
 const SUMMARY_REFUSED = /Verify your account|not eligible for Antigravity|PERMISSION_DENIED|UNIMPLEMENTED|HTTP (?:403|404|501)\b/i;
-const blocked = new Set(); // accounts Google refuses until they are verified
+const blocked = new Set();
 const isBlocked = (account = accountId('gemini')) => blocked.has(account);
-const refusedUntil = new Map(); // port → when to try the refused summary call again
+const refusedUntil = new Map();
 
-/** The summary call alone; it is what tells a refused (unverified) account apart. */
 async function readSummary({ port, csrfToken }, account, timeoutMs) {
   try {
     const data = await postConnectRpc(port, QUOTA_RPC, csrfToken, '{}', timeoutMs);
@@ -174,7 +162,6 @@ async function readQuota({ port, csrfToken }, timeoutMs = 1500, account = accoun
   throw new Error(summaryError || 'No quota');
 }
 
-/** The first discovered server that answers the quota call on one of its ports; null when none does. */
 async function probeAndConnect(servers) {
   for (const { candidatePorts, csrfToken, pid } of servers || []) {
     for (const port of candidatePorts) {
@@ -182,17 +169,12 @@ async function probeAndConnect(servers) {
         const data: any = await postConnectRpc(port, QUOTA_RPC, csrfToken, '{}', 800);
         if (data && (data.response?.groups || data.groups)) return { port, csrfToken, pid, initialData: data };
       } catch {
-        // Try the next port.
       }
     }
   }
   return null;
 }
 
-// ---- Own hub (Linux) ----------------------------------------------------------------------------------------
-// The `agy` CLI keeps its CSRF token to itself (it is in no command line and no file), so with only the CLI running
-// there is no language server to ask. `agy --hub --hub-port <p> --csrf_token <t>` serves the same RPCs on a port and
-// token we choose, and sends no prompt. It insists on a terminal, so it runs under `script`, which supplies a pty.
 
 function freePort() {
   return new Promise((resolve, reject) => {
@@ -204,7 +186,6 @@ function freePort() {
 
 const shellQuote = (text) => `'${String(text).replace(/'/g, `'\\''`)}'`;
 
-/** The `script -qfc` command line that runs the hub under a pty. */
 function hubCommand(agyPath, port, csrfToken) {
   return { file: 'script', args: ['-qfc', `${shellQuote(agyPath)} --hub --hub-port ${port} --csrf_token ${csrfToken}`, '/dev/null'] };
 }
@@ -243,8 +224,7 @@ async function spawnHub({ agyPath, spawnFn = spawn, env: profileEnv = {} }) {
   try { return { child: spawnFn(file, args, { stdio: 'ignore', detached: true, env }), port, csrfToken }; } catch { return null; }
 }
 
-// The hub runs as a process-group leader: `script` and the `agy` under it both get the signal.
-const killHub = (child) => { try { process.kill(-child.pid, 'SIGTERM'); } catch { try { child.kill('SIGTERM'); } catch { /* already gone */ } } };
+const killHub = (child) => { try { process.kill(-child.pid, 'SIGTERM'); } catch { try { child.kill('SIGTERM'); } catch {   } } };
 
 async function startOwnHub({ agyPath = locateAgy(), spawnFn = spawn, account = accountId('gemini') } = {}) {
   if (process.platform !== 'linux' || !agyPath || account !== accountId('gemini')) return null;
@@ -256,10 +236,9 @@ async function startOwnHub({ agyPath = locateAgy(), spawnFn = spawn, account = a
   const hub = { child, port, csrfToken, account };
   for (const event of ['error', 'exit']) child.on(event, () => { if (ownHub === hub) ownHub = null; });
   ownHub = hub;
-  // Ready once a quota answers; the hub needs a few seconds to sign in.
   for (let attempt = 0; attempt < 20 && ownHub === hub; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 750));
-    try { return { ...hub, initialData: await readQuota(hub, 1500, account) }; } catch { /* not listening yet */ }
+    try { return { ...hub, initialData: await readQuota(hub, 1500, account) }; } catch {   }
   }
   if (ownHub === hub) stopOwnHub();
   return null;
@@ -269,7 +248,6 @@ process.once('exit', stopOwnHub);
 
 async function connect(account, gen) {
   let connection = null;
-  // The IDE's language server belongs to the default sign-in only.
   if (account === DEFAULT_ACCOUNT) {
     connection = await probeAndConnect(await discoverLanguageServers());
   }
@@ -285,7 +263,6 @@ async function connect(account, gen) {
   return { data, port: connection.port, pid: connection.pid, account };
 }
 
-/** The active account's quota, `{ data, port, pid, account }`, or null. Concurrent callers share one discovery. */
 async function fetchQuotaSummary() {
   const account = accountId('gemini');
   const state = stateOf(account);

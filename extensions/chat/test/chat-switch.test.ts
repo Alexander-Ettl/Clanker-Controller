@@ -88,7 +88,6 @@ test('webviewMessages skips lazy .gz reads and defers large edit diffs with exac
   assert.equal(lite[3].event.diffRemoved, 45);
   assert.equal(loaded.messages[3].event.diff, bigDiff, 'stored chat diff stays untouched');
 
-  // Find in chat still reports lazy matches inside deferred diffs.
   const lazy = [];
   const turns = new ChatFind().find(loaded.messages, 'added line 99', { previewMax: 2000, previewChars: 1200, onLazyToolMatch: (...args) => lazy.push(args) });
   assert.deepEqual(turns, [[0, 1]]);
@@ -147,7 +146,6 @@ test('ChatWindowManager caches recent idle chats in a bounded LRU and invalidate
   assert.equal(manager.hasWarmChat(ids[0]), false, 'oldest idle chat was evicted');
   assert.equal(manager.hasWarmChat(ids[4]), true, 'newest idle chat stays warm');
 
-  // Switching back to a warm idle chat hits memory without calling chatStore.load().
   let diskLoads = 0;
   const origLoad = store.load.bind(store);
   t.mock.method(store, 'load', (id) => { diskLoads++; return origLoad(id); });
@@ -155,7 +153,6 @@ test('ChatWindowManager caches recent idle chats in a bounded LRU and invalidate
   assert.equal(diskLoads, 0, 'warm idle chat reused without disk load');
   assert.equal(warmRun.chat.messages[0].text, 'Chat 4');
 
-  // External change on disk invalidates the cached idle entry.
   const external = origLoad(ids[3]);
   external.messages.push({ role: 'assistant', text: 'Updated externally', at: '2026-12-01T10:02:00Z' });
   store.save(external);
@@ -163,7 +160,6 @@ test('ChatWindowManager caches recent idle chats in a bounded LRU and invalidate
   assert.equal(diskLoads, 1, 'external modification forced a fresh disk load');
   assert.equal(reloaded.chat.messages.length, 2);
 
-  // Memory trim drops all cached idle chats.
   manager.clearIdleChats();
   assert.equal(manager.idleChats.size, 0);
   assert.equal(manager.idleChatBytes, 0);
@@ -228,7 +224,6 @@ test('ChatWindowManager.open({ detached: true }) pops out sidebar chat into an e
     return detachedHost;
   };
 
-  // Non-detached open still reveals the sidebar showing chat-a.
   const reusedSidebar = manager.open('chat-a', { detached: false });
   assert.equal(reusedSidebar, sidebarHost);
   assert.equal(sidebarHost.panel.revealed, 1);
@@ -247,7 +242,6 @@ test('ChatWindowManager.open({ detached: true }) pops out sidebar chat into an e
   assert.equal(createdPanels.length, 1);
   assert.equal(popped.panel.revealed, 1);
 
-  // Both ChatWindowHost and LauncherViewProvider route popOutChat to open(id, { detached: true }).
   const openCalls = [];
   const stubManager = { open: (id, opts) => openCalls.push({ id, opts }) };
   await ChatWindowHost.prototype.handleMessage.call({ deps: { chatWindowManager: stubManager } }, { type: 'popOutChat', id: 'chat-a' });

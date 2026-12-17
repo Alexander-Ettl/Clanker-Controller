@@ -31,12 +31,10 @@ try {
     const strip = page.locator('.compose-row > .composer-context-strip');
     const chip = page.locator('.suggested-file-chip');
 
-    // No open file: no recommendation and context strip stays hidden.
     await send({ type: 'activeEditorFile', enabled: true, file: null });
     assert.equal(await chip.count(), 0, 'no suggestion when no file is open');
     assert.equal(await strip.isVisible(), false, 'empty context strip stays hidden');
 
-    // Open code file: dashed ghost recommendation appears above the composer.
     const ino = {
       uri: 'file:///repo/firmware/Blink/Blink.ino',
       fsPath: '/repo/firmware/Blink/Blink.ino',
@@ -54,7 +52,6 @@ try {
       await page.locator('.compose-row').screenshot({ path: path.join(out, `suggest-only-${tag}.png`) });
     }
 
-    // Clicking the suggestion posts attachSuggestedFile and turns into an attached mention chip.
     await chip.click();
     const req = await page.evaluate(() => window.sent.filter(m => m.type === 'attachSuggestedFile').at(-1));
     assert.ok(req && req.uri === ino.uri, 'clicking posts attachSuggestedFile');
@@ -63,7 +60,6 @@ try {
     assert.equal(await chip.count(), 0, 'suggestion hides once the open file is attached');
     assert.equal(await page.locator('.mention-chip').count(), 1, 'attached mention chip is rendered');
 
-    // Switching to another open file shows the new suggestion right alongside the already-attached file.
     const pic = {
       uri: 'file:///repo/docs/wiring-diagram.png',
       fsPath: '/repo/docs/wiring-diagram.png',
@@ -79,7 +75,6 @@ try {
       await page.locator('.compose-row').screenshot({ path: path.join(out, `attached-plus-suggest-${tag}.png`) });
     }
 
-    // Clicking the image suggestion attaches it as a real attachment chip and hides the suggestion.
     await chip.click();
     await send({
       type: 'attachmentSaved',
@@ -98,7 +93,6 @@ try {
     assert.equal(await chip.count(), 0, 'image suggestion hides once attached');
     assert.equal(await page.locator('.attachment-chip').count(), 1, 'image attachment chip is shown');
 
-    // Removing the attached image restores the open-file suggestion.
     await page.locator('.attachment-chip .attachment-remove').click();
     await chip.waitFor({ state: 'visible' });
     assert.equal(await chip.locator('.suggested-file-name').textContent(), 'wiring-diagram.png');
@@ -120,7 +114,6 @@ try {
       await page.locator('.compose-row').screenshot({ path: path.join(out, 'narrow-long.png') });
     }
 
-    // Disabling the setting immediately hides the suggestion.
     await send({ type: 'activeEditorFile', enabled: false, file: null });
     assert.equal(await chip.count(), 0, 'disabling the setting removes the suggestion');
 
@@ -128,7 +121,6 @@ try {
     await page.close();
   }
 
-  // 2. Settings > Chats & Sound toggle.
   {
     const html = `<!doctype html><meta charset="utf-8"><style>${['style.css', 'launcher.css', 'settings.css'].map(readMedia).join('\n')}</style>
 <body class="vscode-dark" style="margin:0;padding:12px;width:460px"><div class="fs-modal" style="position:static;display:block"><div class="fs-modal-sheet glass"><div class="fs-modal-body" id="csBody"></div></div></div>

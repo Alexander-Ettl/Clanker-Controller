@@ -119,7 +119,6 @@ try {
     assert.notEqual(byAction.viewBranches.svg, byAction.forkChat.svg, `${theme}: View branches should have its own icon`);
     assert.ok(byAction.popOutChat.height <= 34, `${theme}: desktop row height should be compact (got ${byAction.popOutChat.height}px)`);
 
-    // Hover Pop out cleanly for visual inspection
     await menu.locator('[data-action="popOutChat"]').hover();
     await page.waitForTimeout(140);
 
@@ -136,19 +135,16 @@ try {
       animations: 'disabled',
     });
 
-    // Click Pop out -> verify popOutChat message posted
     await page.evaluate(() => { window.sent.length = 0; });
     await menu.locator('[data-action="popOutChat"]').click();
     const popMsg = await page.evaluate(() => window.sent.find((m) => m.type === 'popOutChat'));
     assert.deepEqual(popMsg, { type: 'popOutChat', id: 'chat-main' }, `${theme}: Pop out posts popOutChat`);
 
-    // Reopen and verify Work category… posts setChatCategory
     await target.click({ button: 'right' });
     await menu.locator('[data-action="setChatCategory"]').click();
     const catMsg = await page.evaluate(() => window.sent.find((m) => m.type === 'setChatCategory'));
     assert.deepEqual(catMsg, { type: 'setChatCategory', id: 'chat-main' }, `${theme}: Work category posts setChatCategory`);
 
-    // Reopen and verify Move to folder… opens submenu with selected checkmark + Remove from folder
     await target.click({ button: 'right' });
     await menu.locator('[data-action="moveChatToFolder"]').click();
     const folderMenu = page.locator('.image-context-menu.is-chat-menu');

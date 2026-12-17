@@ -1,6 +1,3 @@
-// On-demand script loader for heavy media/viewer modules (UI-01 Phase 3).
-// Defers parsing ~722 KB of CAD/Office/GitHub scripts until a preview actually opens,
-// while preserving strict CSP compliance (same-origin webview URI + inherited script nonce).
 
 export interface LazyAssetMap {
   cadParsers?: string;

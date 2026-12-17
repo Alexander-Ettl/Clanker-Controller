@@ -42,7 +42,6 @@ impl Timestamp {
     }
 }
 
-// Proleptic Gregorian conversion, using the same March-based 400-year cycles as the stream parser.
 fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let days = days + 719_468;
     let era = days.div_euclid(146_097);

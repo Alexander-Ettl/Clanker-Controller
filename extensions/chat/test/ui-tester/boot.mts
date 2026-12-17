@@ -1,5 +1,3 @@
-// Opens the REAL chat page (the HTML the extension serves, with its real stylesheets and scripts) in a browser page,
-// against the fake host. Nothing is sent to a CLI or a model.
 import Module, { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -46,7 +44,6 @@ function chatHtml(sidebar, glassRendering, reducedEffects) {
   return cachedHtml.get(key);
 }
 
-/** A page showing the chat window. `problems` collects page errors, console errors and failed requests as they happen. */
 export async function openChat(browser, { width, height, sidebar = false, scale = 1, queueLoading, realTime = false, glassRendering = 'auto', reducedEffects = false, hasTouch = false }) {
   const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: scale, hasTouch });
   const problems = [];
@@ -87,13 +84,10 @@ export async function openChat(browser, { width, height, sidebar = false, scale 
     problems.push({ kind: 'request-failed', detail: `404 ${pathname}` });
     return route.fulfill({ status: 404 });
   });
-  // A pinned wall clock, so times and "in 20m" read the same on every run and pictures and trees can be compared.
   if (!realTime) await page.clock.install({ time: new Date(2026, 2, 2, 8, 0, 0) }); // realTime: benchmarks measure the real timers, not a fake clock's wrapper
   await page.addInitScript(installFakeHost);
   await page.goto(origin);
   await page.locator('#stopBtn').waitFor({ state: 'attached' });
-  // The page stays inert (and invisible) until its styles are confirmed, two frames after start-up. Typing or clicking before
-  // that goes nowhere: scenarios that filled the composer straight away lost the text in about one run in four.
   await page.waitForFunction(() => !document.body.inert && !document.documentElement.hasAttribute('data-ui-loading'));
   return { page, problems };
 }

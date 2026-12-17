@@ -1,6 +1,5 @@
 'use strict';
 
-// lib/chat-handoff.js: cross-agent briefings, their size budget, omission pointers into the transcript, and compaction checkpoints.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -14,7 +13,6 @@ function withTranscript(messages) {
   return { transcript: { file: 'C:\\tmp\\session\\chats\\transcripts\\c-1.md', locate: model.locate, turnOf: model.turnOf }, text: model.text, lines: model.text.split('\n') };
 }
 const markersOf = (text) => text.match(/\[\.\.\.[^\]]*?\.\.\.\]/g) || [];
-// Everything after the briefing's explanatory header paragraph (which quotes a marker as an example).
 const bodyOf = (handoff) => handoff.slice(handoff.indexOf('\n\n'));
 const POINTER = /^\[\.\.\.(\d+) chars omitted; full text: C:\/tmp\/session\/chats\/transcripts\/c-1\.md line (\d+), turn (\d+), (?:message \d+|user message)\.\.\.\]$/;
 
@@ -46,12 +44,10 @@ test('chat memory: final replies survive intermediate messages in both handoff f
     { role: 'assistant', text: `Ergebnis: ${'y'.repeat(6000)}\n${conclusion}`, agent: 'claude' },
   ];
   for (const structured of [false, true]) {
-    // Also exercise the ordinary 4000-character limit on an older turn.
     for (const newer of [[], [{ role: 'user', text: 'ja' }, { role: 'assistant', text: 'Erledigt.' }]]) {
       const handoff = buildHandoff([...messages, ...newer], 'codex', { structured });
       assert.ok(handoff.includes(conclusion));
       assert.ok(handoff.includes('y'.repeat(1200)), 'at least the final 1200 characters survive');
-      // Intermediate messages shrink to a one-line digest each; their bodies are what is omitted.
       assert.match(handoff, /message 1: Zwischenmeldung 0:/);
       assert.match(handoff, /message 20: Zwischenmeldung 19:/);
       assert.doesNotMatch(handoff, /Zwischenmeldung 0: x/);
@@ -145,7 +141,6 @@ test('chat memory: a numbered list is cut at item boundaries, so no entry betwee
       assert.ok(handoff.includes('Review of the diff, ten findings:'), 'the introduction survives');
     }
   }
-  // Direct, at several budgets: all ten numbers each time, and the critical item's body wins the spare budget.
   for (const max of [3000, 2000, 1500, 900]) {
     const clipped = clipText(answer, max).text;
     for (let n = 1; n <= 10; n += 1) assert.ok(clipped.includes(`${n}. **Finding ${n}**`), `item ${n} at ${max} chars`);
@@ -154,7 +149,6 @@ test('chat memory: a numbered list is cut at item boundaries, so no entry betwee
   const body = (text, n) => text.slice(text.indexOf(`${n}. **Finding`), text.indexOf(`${n + 1}. **Finding`)).split('Detail').length;
   const tight = clipText(answer, 2000).text;
   assert.ok(body(tight, 7) > body(tight, 1) && body(tight, 7) > body(tight, 3), 'the critical finding keeps more of its body than the others');
-  // Code blocks inside an item are not mistaken for items.
   const fenced = clipText(`Intro\n\n1. First\n\`\`\`\n# not a heading\n- not an item\n\`\`\`\n${'filler line\n'.repeat(80)}\n2. Second\n3. Third\n${'more filler\n'.repeat(80)}`, 700).text;
   for (const item of ['1. First', '2. Second', '3. Third']) assert.ok(fenced.includes(item));
 });

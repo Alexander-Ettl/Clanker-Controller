@@ -1,6 +1,5 @@
 'use strict';
 
-// lib/repair.js and the settings file's repair()/resetAll(): "Reset & repair" in Settings > Developer.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

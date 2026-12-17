@@ -46,8 +46,6 @@ const foundationOptions = {
 
 const scriptsSrcDir = path.join(extRoot, 'webview-src', 'scripts');
 
-// Exact classic-script load orders matching extensions/chat/extension.ts renderHtml().
-// Emitted alongside individual compiled scripts so unit tests & fallbacks keep working 100%.
 const STARTUP_CHAT_SCRIPTS = [
   'error-report',
   'theme-palette',

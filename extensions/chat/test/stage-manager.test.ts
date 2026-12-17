@@ -66,7 +66,6 @@ test('StageManager supports multiple simultaneous web slots and bounded eviction
   assert.equal(vscode.panels[0].disposed, false);
   assert.equal(vscode.panels[0].showOptions.preserveFocus, true);
 
-  // Third distinct slot evicts oldest slot (web:3000).
   const s3 = stage.openWeb({ url: 'http://127.0.0.1:3002/', title: 'Docs' });
   assert.equal(s3.slot, 'web:3002');
   assert.equal(stage.list().length, 2);
@@ -87,14 +86,12 @@ test('StageManager CAD Stage updates live in place and enforces worker close gua
   assert.equal(opened.revision, 1);
   assert.equal(vscode.panels.length, 1);
 
-  // Live rebuild reuses the same CAD Stage panel and increments revision without closing it.
   const updated = await stage.updateCadIfOpen({ filePath: '/tmp/bracket.stl', name: 'bracket.stl' });
   assert.equal(updated.revision, 2);
   assert.equal(vscode.panels.length, 1);
   assert.equal(vscode.panels[0].posted.at(-1).type, 'updateCad');
   assert.equal(vscode.panels[0].posted.at(-1).revision, 2);
 
-  // 3D selection quote routes back to originating chat.
   await vscode.panels[0].emitMessage({ type: 'quoteCadSelection', path: '/tmp/bracket.stl', name: 'bracket.stl', cad: { point: [10, 20, 30], note: 'Fillet edge' } });
   assert.equal(quotes.length, 1);
   assert.equal(quotes[0].chatId, 'chat-a');
@@ -104,7 +101,6 @@ test('StageManager CAD Stage updates live in place and enforces worker close gua
   assert.deepEqual(stage.close('cad:primary', { requesterOwner: 'worker-b', isWorker: true }), { closed: false, reason: 'forbidden' });
   assert.equal(stage.list().length, 1);
 
-  // Owner (or main agent) can close its own Stage slot.
   assert.equal(stage.close('cad:primary', { requesterOwner: 'chat-a', isWorker: false }).closed, true);
   assert.equal(stage.list().length, 0);
 });

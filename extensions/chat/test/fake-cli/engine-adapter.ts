@@ -1,8 +1,5 @@
 'use strict';
 
-// Engine-selection interface for the fake-CLI differential test suite.
-// Runs the exact same tests against Node `StreamEngine` (default) or
-// `RustStreamEngine` (`CLANKER_TEST_ENGINE=rust` or `CLANKER_RUST_CORE=1`).
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -38,10 +35,6 @@ function loadRustEngineConstructor() {
   return Ctor;
 }
 
-/**
- * Materializes real OS-executable shims in `binDir` so both Node `StreamEngine`
- * and Rust `clanker-core` spawn the exact same fake CLIs via OS process creation.
- */
 function createFakeCliBins(binDir) {
   fs.mkdirSync(binDir, { recursive: true });
   const binaryPaths = {};
@@ -51,7 +44,6 @@ function createFakeCliBins(binDir) {
       const entryPath = path.join(binDir, entryName);
       fs.writeFileSync(entryPath, `'use strict';\nrequire(${JSON.stringify(scriptPath)});\n`, 'utf8');
       const cmdPath = path.join(binDir, `fake-${agent}.cmd`);
-      // Compatible with both cmd.exe and binary-locator.js#resolveShim (`"%dp0%\<file>.js"`).
       fs.writeFileSync(cmdPath, `@ECHO off\r\nSET "dp0=%~dp0"\r\n"${process.execPath}" "%dp0%\\${entryName}" %*\r\n`, 'utf8');
       binaryPaths[agent] = cmdPath;
     } else {

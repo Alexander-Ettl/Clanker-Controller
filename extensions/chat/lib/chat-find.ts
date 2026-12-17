@@ -10,26 +10,23 @@ const { lazyOutputRef } = require('./tool-output-store.ts');
 
 const LINK = /!?\[([^\]\r\n]*)\]\((?:<([^<>\r\n]+)>|((?:[^()\r\n]|\([^()\r\n]*\))+?))\)/g;
 
-/** Markdown as the reader sees it: no fences, emphasis markers, link targets, list or heading marks. */
 function plainText(markdown) {
   return String(markdown || '')
-    .replace(/^\s*(```|~~~)[^\n]*$/gm, ' ') // fence lines and their language tags
-    .replace(LINK, '$1') // links and images: their label or alt text
+    .replace(/^\s*(```|~~~)[^\n]*$/gm, ' ')
+    .replace(LINK, '$1')
     .replace(/<((?:https?:\/\/|mailto:)[^>]+)>/gi, '$1')
-    .replace(/<\/?[a-z][\w-]*(?=[\s/>])[^>]*>/gi, ' ') // inline HTML tags
-    .replace(/^\s{0,3}(#{1,6}|>+|[-*+]|\d+[.)])\s+/gm, '') // heading, quote and list marks
-    .replace(/\*\*|__|~~|`/g, '') // strong, strike and code marks
-    .replace(/(^|[^\w*])\*(?=\S)([^*\n]+?)\*(?!\w)/g, '$1$2') // *emphasis*
-    .replace(/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/gm, ' ') // table rules
-    .replace(/\|/g, ' '); // table cells
+    .replace(/<\/?[a-z][\w-]*(?=[\s/>])[^>]*>/gi, ' ')
+    .replace(/^\s{0,3}(#{1,6}|>+|[-*+]|\d+[.)])\s+/gm, '')
+    .replace(/\*\*|__|~~|`/g, '')
+    .replace(/(^|[^\w*])\*(?=\S)([^*\n]+?)\*(?!\w)/g, '$1$2')
+    .replace(/^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$/gm, ' ')
+    .replace(/\|/g, ' ');
 }
 
-/** What both sides compare: lower case, every run of whitespace one space. */
 function normalize(text) {
   return String(text).toLowerCase().replace(/\s+/g, ' ');
 }
 
-/** Non-overlapping occurrences, the way a find bar steps through them. */
 function countIn(haystack, needle) {
   if (!needle) return 0;
   let count = 0;
@@ -45,7 +42,6 @@ class ChatFind {
     this.tools = new WeakMap();
   }
 
-  /** Drops cached normalised text and tool outputs so GC can reclaim RAM under pressure. */
   clear() {
     this.texts = new WeakMap();
     this.tools = new WeakMap();
@@ -61,7 +57,7 @@ class ChatFind {
     const aliases = [...raw.matchAll(LINK)].map(([, label, wrapped, target]) => {
       let destination = (wrapped || target).trim().replace(/^([^\s]+)\s+["'][\s\S]*["']$/, '$1');
       if (!/^(https?|mailto):/i.test(destination)) {
-        try { destination = decodeURIComponent(destination); } catch { /* keep the original path */ }
+        try { destination = decodeURIComponent(destination); } catch {   }
         destination = destination.replace(/^file:\/\/(?:localhost)?/i, '').replace(/^\/(?=[a-z]:\/)/i, '');
       }
       return [normalize(destination), normalize(plainText(label))];
@@ -97,10 +93,6 @@ class ChatFind {
     return entry;
   }
 
-  /**
-   * [[turn, count], ...] for every turn with a match, oldest first. Hidden turns (a compaction the window shows as a
-   * divider) and the record of a compaction's summary are skipped, as the window skips them.
-   */
   find(messages = [], query = '', { onLazyToolMatch, previewMax = Infinity, previewChars = 0, repliesOnly = false }: Record<string, any> = {}) {
     const needle = normalize(query);
     if (!needle.trim()) return [];
@@ -138,10 +130,6 @@ class ChatFind {
   }
 }
 
-/**
- * The stored records from the start of turn `fromTurn` up to `before`: kept for callers that want the full stretch.
- * Same shape as historyPage(). Null when the turn is not before `before`.
- */
 function historyRange(messages = [], fromTurn, before) {
   if (!Number.isSafeInteger(fromTurn) || fromTurn < 0) return null;
   const end = Math.min(before, messages.length);
@@ -155,11 +143,6 @@ function historyRange(messages = [], fromTurn, before) {
   return null;
 }
 
-/**
- * A small window of whole turns around `targetTurn` inside the unloaded stretch `[rangeStart, rangeEnd)`.
- * Keeps jumps instant and memory flat on huge chats: only the target turn plus a few neighbours cross IPC,
- * leaving any remaining stretch as a lazy gap the reader can scroll or click into.
- */
 function historyWindow(messages = [], targetTurn, rangeStart = 0, rangeEnd = messages.length, { beforeTurns = 1, afterTurns = 4, maxRecords = 120 } = {}) {
   if (!Number.isSafeInteger(targetTurn) || targetTurn < 0) return null;
   const lo = Number.isSafeInteger(rangeStart) ? Math.max(0, Math.min(rangeStart, messages.length)) : 0;
@@ -180,7 +163,6 @@ function historyWindow(messages = [], targetTurn, rangeStart = 0, rangeEnd = mes
   while (right + 1 < turnStarts.length && right - pos < afterTurns && endOf(right + 1) - turnStarts[left].index <= maxRecords) right++;
   while (left > 0 && pos - left < beforeTurns && endOf(right) - turnStarts[left - 1].index <= maxRecords) left--;
 
-  // Avoid leaving tiny 1-2 turn stub gaps when the edge is already right next to the window.
   const snapBudget = Math.round(maxRecords * 1.5);
   if (left > 0 && left <= 2 && endOf(right) - turnStarts[0].index <= snapBudget) left = 0;
   if (right < turnStarts.length - 1 && turnStarts.length - 1 - right <= 2 && hi - turnStarts[left].index <= snapBudget) right = turnStarts.length - 1;
@@ -192,10 +174,6 @@ function historyWindow(messages = [], targetTurn, rangeStart = 0, rangeEnd = mes
   return { messages: messages.slice(start, end), historyStart: start, historyEnd: end, historyUserStart: userStart, historyUserEnd: userEnd, rangeStart: lo, rangeEnd: hi };
 }
 
-/**
- * Extracts a compact, word-aligned snippet around the first occurrence of `needle` inside `clean`
- * (single-line plain text) so Manage Chats can show where the searched term appears.
- */
 function buildMatchSnippet(clean, needle, { maxLen = 190, lead = 48 } = {}) {
   if (!clean || clean.length <= maxLen) return clean;
   const lower = clean.toLowerCase();

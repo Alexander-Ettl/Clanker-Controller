@@ -123,12 +123,10 @@ try {
     await send({ type: 'userMessage', text: 'Show me all Clanker UI blocks.' });
     await send({ type: 'routing', agentId: 'gemini', modelLabel: 'Gemini 4' });
 
-    // 1a. Early unclosed fence (before any valid items) shows informative pending pill with type + title
     await send({ type: 'delta', text: 'Working...\n\n```clanker-ui\n{"type":"metric","title":"Streaming Health","items":[' });
     await page.locator('.cui-pending').waitFor();
     assert.match(await page.locator('.cui-pending-text').textContent(), /Rendering metric · Streaming Health/);
 
-    // 1b. Once first item arrives mid-stream (still unclosed fence), card renders progressively with Live pill
     await send({ type: 'delta', text: '{"label":"Status","value":"OK","trend":"up"},{"label":"Next","val' });
     const liveCard = page.locator('.cui-card.is-streaming');
     await liveCard.waitFor();
@@ -162,7 +160,6 @@ try {
     assert.equal(await page.locator('.cui-type-compare').count(), 1);
     assert.equal(await page.locator('.cui-type-map').count(), 1);
 
-    // Per-item recovery card rendered valid curve + compact "1 skipped" badge
     const recCard = page.locator('.cui-type-plot').nth(1);
     assert.equal(await recCard.locator('path.cui-plot-curve').count(), 1, 'only valid curve plotted');
     assert.equal(await recCard.locator('.cui-warn').textContent(), '1 skipped');
@@ -179,11 +176,9 @@ try {
     await page.waitForFunction(() => document.querySelectorAll('.cui-pending').length === 0);
     assert.equal(await page.locator('.code-block code[data-lang="clanker-ui"]').count(), 2, 'malformed + cut-off unclosed fence both fell back to code blocks');
 
-    // Strict XSS check: literal <img ...> stayed escaped text, zero injected <img>/<script> inside cards
     assert.equal(await page.locator('.cui-card img, .cui-card script, .cui-card iframe').count(), 0);
     assert.match(await page.locator('.cui-type-metric').nth(1).locator('.cui-title').textContent(), /<img src=x onerror=alert\(1\)>/);
 
-    // Interactive plot slider updates SVG path live
     const plotCard = page.locator('.cui-type-plot').first();
     const pathBefore = await plotCard.locator('path.cui-plot-curve').first().getAttribute('d');
     const freqSlider = plotCard.locator('input[data-param="w"]');
@@ -192,7 +187,6 @@ try {
     const pathAfter = await plotCard.locator('path.cui-plot-curve').first().getAttribute('d');
     assert.notEqual(pathAfter, pathBefore, 'plot SVG path must update when slider moves');
 
-    // Interactive calc slider updates computed outputs live
     const calcCard = page.locator('.cui-card.cui-type-calc').first();
     assert.equal(await calcCard.locator('.cui-calc-out-val').first().textContent(), '$900');
     const mtokSlider = calcCard.locator('input[data-input="mtok"]');
@@ -200,7 +194,6 @@ try {
     await mtokSlider.dispatchEvent('input');
     assert.equal(await calcCard.locator('.cui-calc-out-val').first().textContent(), '$1,800');
 
-    // Keyless map handoff posts standard openUrl message
     const mapCard = page.locator('.cui-type-map');
     assert.equal(await mapCard.locator('.cui-map-link').count(), 3);
     await mapCard.locator('.cui-map-link[data-map-provider="google"]').click();
@@ -208,18 +201,15 @@ try {
     assert.ok(opened, 'clicking Google Maps handoff should post openUrl');
     assert.match(opened.url, /^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&origin=48\.137100%2C11\.575400&destination=48\.164200%2C11\.605600/);
 
-    // JSON toggle opens & closes cleanly
     const jsonBtn = plotCard.locator('.cui-json-btn');
     await jsonBtn.click();
     assert.equal(await plotCard.locator('.cui-raw').isVisible(), true);
     await jsonBtn.click();
     assert.equal(await plotCard.locator('.cui-raw').isVisible(), false);
 
-    // No horizontal overflow inside cards
     const overflows = await page.evaluate(() => [...document.querySelectorAll('.cui-card')].some((c) => c.scrollWidth > c.clientWidth + 2));
     assert.equal(overflows, false, `no card overflow in ${theme} (${width}px)`);
 
-    // Phase 2: stateful group (grid), tabs group, composer-prefill action, and compare column sorting
     const phase2Message = [
       fence({
         type: 'group',
@@ -290,7 +280,6 @@ try {
     await send({ type: 'turn_complete' });
     await page.locator('.cui-type-group').nth(1).waitFor();
 
-    // Shared group state: moving calc slider updates sibling plot SVG curve AND sibling live metric KPI
     const gridGroup = page.locator('.cui-type-group').first();
     const grpPathBefore = await gridGroup.locator('path.cui-plot-curve').first().getAttribute('d');
     const qBefore = await gridGroup.locator('.cui-metric-val').first().textContent();
@@ -303,7 +292,6 @@ try {
     assert.notEqual(grpPathAfter, grpPathBefore, 'group calc slider must repaint sibling plot curve');
     assert.equal(qAfter, '2.20', 'group calc slider must recompute sibling metric expr live');
 
-    // Composer-prefill action interpolates live state and prefills #promptInput without sending
     const sentBeforeAction = await page.evaluate(() => window.sent.filter((m) => m.type === 'send').length);
     await gridGroup.locator('.cui-action-btn.is-primary').click();
     const prefilled = await page.locator('#promptInput').inputValue();
@@ -311,7 +299,6 @@ try {
     const sentAfterAction = await page.evaluate(() => window.sent.filter((m) => m.type === 'send').length);
     assert.equal(sentAfterAction, sentBeforeAction, 'action button must prefill only, never auto-send');
 
-    // Tabs group switches panels via click & keyboard ArrowRight
     const tabsGroup = page.locator('.cui-type-group').nth(1);
     assert.equal(await tabsGroup.locator('.cui-tab').nth(0).getAttribute('aria-selected'), 'true');
     await tabsGroup.locator('.cui-tab').nth(0).focus();
@@ -319,24 +306,22 @@ try {
     assert.equal(await tabsGroup.locator('.cui-tab').nth(1).getAttribute('aria-selected'), 'true');
     assert.equal(await tabsGroup.locator('.cui-tab-panel').nth(1).isVisible(), true);
 
-    // Compare column sorting cycles asc -> desc -> none (restores original order)
     const compareCard = page.locator('.cui-type-compare').first();
     const firstRowTexts = () => compareCard.locator('tbody tr td.cui-td-feature').allTextContents();
     const origRows = await firstRowTexts();
     const featSortBtn = compareCard.locator('.cui-sort-btn[data-sort-col="-1"]');
-    await featSortBtn.click(); // asc
+    await featSortBtn.click();
     assert.equal(await compareCard.locator('th[aria-sort="ascending"]').count(), 1);
     const ascRows = await firstRowTexts();
     assert.deepEqual(ascRows, [...origRows].sort((a, b) => a.localeCompare(b)));
-    await featSortBtn.click(); // desc
+    await featSortBtn.click();
     assert.equal(await compareCard.locator('th[aria-sort="descending"]').count(), 1);
-    await featSortBtn.click(); // reset
+    await featSortBtn.click();
     assert.deepEqual(await firstRowTexts(), origRows);
 
     const overflowsAll = await page.evaluate(() => [...document.querySelectorAll('.cui-card')].some((c) => c.scrollWidth > c.clientWidth + 2));
     assert.equal(overflowsAll, false, `no card overflow after Phase 2 in ${theme} (${width}px)`);
 
-    // Capture tight cropped screenshots of key cards
     if (theme === 'dark') {
       await plotCard.screenshot({ path: path.join(out, 'plot-dark.png'), animations: 'disabled' });
       await mapCard.screenshot({ path: path.join(out, 'map-dark.png'), animations: 'disabled' });

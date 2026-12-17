@@ -13,11 +13,9 @@ const { accountEnv } = require('./provider-accounts.ts');
 const set = (env, ...names) => names.some((name) => String(env[name] ?? '').trim() && !/^(0|false)$/i.test(String(env[name]).trim()));
 const readJson = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8').replace(/^﻿/, '')); } catch { return null; } };
 
-/** true when `agent` is signed in with a subscription and nothing makes it bill per token. */
 function subscriptionBilled(agent, { env = process.env, home = os.homedir(), readFile = readJson } = {}) {
   if (agent === 'claude') {
     if (set(env, 'ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_USE_BEDROCK', 'CLAUDE_CODE_USE_VERTEX', 'CLAUDE_CODE_USE_FOUNDRY')) return false;
-    // The same folders the quota reader tries: the configured one, Claude's default, and the synced config folder.
     const dirs = [env.CLAUDE_CONFIG_DIR, path.join(home, '.claude'), path.join(home, 'Nextcloud', 'ClaudeConfig')].filter(Boolean);
     const settings = dirs.map((dir) => readFile(path.join(dir, 'settings.json')));
     if (settings.some((item) => item?.apiKeyHelper || item?.env?.ANTHROPIC_API_KEY || item?.env?.ANTHROPIC_AUTH_TOKEN)) return false;

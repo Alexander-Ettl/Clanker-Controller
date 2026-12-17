@@ -1,6 +1,5 @@
 'use strict';
 
-// lib/binary-locator.js: finding a bundled CLI across IDE extension folders.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -10,7 +9,6 @@ const os = require('node:os');
 
 test('P16-I: binary-locator finds the newest bundled CLI across IDE extension dirs and reports every path checked', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'locator-'));
-  // Off Windows the locator looks for executable files without `.exe`, and Codex ships a linux-* folder.
   const win = process.platform === 'win32';
   const native = (rel) => (win ? rel : rel.replace(/\.exe$/, '').replace('windows-x86_64', `linux-${process.arch === 'arm64' ? 'aarch64' : 'x86_64'}`));
   const make = (rel) => { const file = path.join(home, native(rel)); fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, '', { mode: 0o755 }); return file; };

@@ -29,8 +29,8 @@ function makeTarGz(entries) {
     header.write('0000000\0', 116, 8, 'ascii');
     header.write(`${data.length.toString(8).padStart(11, '0')}\0`, 124, 12, 'ascii');
     header.write(`${Math.floor(Date.now() / 1000).toString(8).padStart(11, '0')}\0`, 136, 12, 'ascii');
-    header.fill(0x20, 148, 156); // checksum field spaces before computing
-    header.write('0', 156, 1, 'ascii'); // regular file
+    header.fill(0x20, 148, 156);
+    header.write('0', 156, 1, 'ascii');
     header.write('ustar\0', 257, 6, 'ascii');
     header.write('00', 263, 2, 'ascii');
     let sum = 0;
@@ -146,7 +146,6 @@ test('downloads occt wasm from mock HTTP server, verifies SHA-256, reuses cache,
   assert.ok(fs.existsSync(first.filePath));
   assert.deepEqual(fs.readFileSync(first.filePath), wasmBytes);
 
-  // Fresh cache instance verifies SHA-256 on disk and reuses without hitting network.
   const cache2 = createVendorAssetCache({ extensionRoot: extRoot, globalStorageDir: storageDir, manifest });
   const second = await cache2.ensureAsset('occt');
   assert.equal(second.source, 'cache');
@@ -316,7 +315,6 @@ test('deduplicates concurrent requests via single-flight download', async (t) =>
 test('returns clean OFFLINE error when host is unreachable', async (t) => {
   const { extRoot, storageDir } = makeTempWorkspace(t);
 
-  // Reserve and immediately close an ephemeral port so connections fail deterministically with ECONNREFUSED.
   const closedServer = await startMockServer((_req, res) => res.end());
   const deadUrl = `${closedServer.baseUrl}/occt.wasm`;
   await closedServer.close();

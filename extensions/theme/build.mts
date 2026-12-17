@@ -10,9 +10,7 @@ import { fileURLToPath } from 'node:url';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 
-// site.css :root
 const SITE = { paper: '#eeebe3', ink: '#121212', mute: '#5e5b53', accent: '#ff5a1f', claude: '#d97757', codex: '#7a6cf0', agy: '#2f9be0' };
-// site.css .band (the dark section): label grey, body grey, code text
 const BAND = { label: '#9d998e', soft: '#b5b1a6', code: '#ece9e0' };
 
 type ThemeKind = 'paper' | 'ink';
@@ -69,7 +67,6 @@ const rgb = (h: string): RgbTuple => [parseInt(h.slice(1, 3), 16), parseInt(h.sl
 const mix = (a: string, b: string, t: number): string => { const x = rgb(a), y = rgb(b); return hex([x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t, x[2] + (y[2] - x[2]) * t]); };
 const lum = (h: string): number => { const [r, g, b] = rgb(h).map(v => { v /= 255; return v <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
 export const contrast = (a: string, b: string): number => { const [hi, lo] = [lum(a), lum(b)].sort((p, q) => q - p); return (hi + .05) / (lo + .05); };
-/** Moves `c` toward `toward` in small steps until it reads at `min`:1 on every background in `bgs`. Colours that already pass are returned unchanged. */
 const readable = (c: string, bgs: string | readonly string[], toward: string, min = 4.6): string => {
   const list = Array.isArray(bgs) ? bgs : [bgs];
   for (let t = 0; t <= 1.0001; t += .01) {
@@ -84,8 +81,8 @@ function palette(kind: ThemeKind): ThemePalette {
   const light = kind === 'paper';
   const bg = light ? SITE.paper : SITE.ink;
   const fg = light ? SITE.ink : SITE.paper;
-  const soft = light ? mix(SITE.paper, SITE.ink, .08) : mix(SITE.ink, SITE.paper, .07); // a tint of the page for inactive tabs, hovers, active line and code blocks
-  const pull = fg; // direction that raises contrast
+  const soft = light ? mix(SITE.paper, SITE.ink, .08) : mix(SITE.ink, SITE.paper, .07);
+  const pull = fg;
   const hue = (c: string, min = 4.6): string => readable(c, [bg, soft], pull, min);
   const green = hue(light ? '#2f8a5b' : '#4cc38a');
   const red = hue(light ? '#d03a1a' : '#ff6b4a');
@@ -97,12 +94,11 @@ function palette(kind: ThemeKind): ThemePalette {
     soft,
     deep: light ? mix(SITE.paper, SITE.ink, .14) : mix(SITE.ink, SITE.paper, .13),
     rule: light ? SITE.ink : BAND.label,
-    hair: light ? alpha(SITE.ink, .2) : alpha(SITE.paper, .2), // site.css --rule
+    hair: light ? alpha(SITE.ink, .2) : alpha(SITE.paper, .2),
     accent: SITE.accent,
     accentFill: readable(SITE.accent, '#ffffff', '#000000', 4.6),
     accentHover: readable(mix(SITE.accent, '#000000', .12), '#ffffff', '#000000', 4.6),
     onAccent: '#ffffff',
-    // syntax: site accent + agent & semantic hues, all verified on both editor.background and textCodeBlock.background
     keyword: hue(SITE.accent), string: green, func: hue(SITE.codex), type: hue(SITE.agy),
     number: yellow, property: hue(SITE.claude), regex: cyan,
     comment: readable(light ? SITE.mute : BAND.label, [bg, soft], pull, 4.5),
@@ -121,34 +117,28 @@ function theme(kind: ThemeKind): BuiltTheme {
     'button.background': accentFill, 'button.foreground': onAccent, 'button.border': p.light ? SITE.ink : accentFill, 'button.hoverBackground': accentHover,
     'button.secondaryBackground': soft, 'button.secondaryForeground': fg, 'button.secondaryHoverBackground': deep,
     'badge.background': accentFill, 'badge.foreground': onAccent, 'progressBar.background': accent,
-    // inputs
     'input.background': p.light ? '#f7f5f0' : '#1b1b1b', 'input.foreground': fg, 'input.border': rule, 'input.placeholderForeground': mute,
     'inputOption.activeBorder': accent, 'inputOption.activeBackground': alpha(accent, .25), 'inputValidation.errorBorder': p.red, 'inputValidation.warningBorder': p.yellow, 'inputValidation.infoBorder': p.type,
     'dropdown.background': bg, 'dropdown.foreground': fg, 'dropdown.border': rule, 'dropdown.listBackground': bg,
     'checkbox.background': bg, 'checkbox.border': rule, 'checkbox.foreground': fg,
-    // lists and trees
     'list.activeSelectionBackground': accentFill, 'list.activeSelectionForeground': onAccent, 'list.activeSelectionIconForeground': onAccent,
     'list.inactiveSelectionBackground': deep, 'list.inactiveSelectionForeground': fg,
     'list.hoverBackground': soft, 'list.hoverForeground': fg, 'list.focusBackground': deep, 'list.focusOutline': accent,
     'list.highlightForeground': p.keyword, 'list.errorForeground': p.red, 'list.warningForeground': p.yellow, 'list.dropBackground': alpha(accent, .2),
     'tree.indentGuidesStroke': hair,
-    // window chrome: ink bars, as the site's dark band and code blocks
     'titleBar.activeBackground': SITE.ink, 'titleBar.activeForeground': SITE.paper, 'titleBar.inactiveBackground': SITE.ink, 'titleBar.inactiveForeground': BAND.label, 'titleBar.border': SITE.ink,
     'menubar.selectionBackground': accentFill, 'menubar.selectionForeground': onAccent,
     'menu.background': bg, 'menu.foreground': fg, 'menu.selectionBackground': accentFill, 'menu.selectionForeground': onAccent, 'menu.separatorBackground': rule, 'menu.border': rule,
     'statusBar.background': SITE.ink, 'statusBar.foreground': SITE.paper, 'statusBar.border': SITE.ink, 'statusBar.noFolderBackground': SITE.ink, 'statusBar.noFolderForeground': SITE.paper,
     'statusBar.debuggingBackground': accentFill, 'statusBar.debuggingForeground': onAccent,
     'statusBarItem.hoverBackground': '#ffffff22', 'statusBarItem.remoteBackground': accentFill, 'statusBarItem.remoteForeground': onAccent, 'statusBarItem.prominentBackground': accentFill, 'statusBarItem.prominentForeground': onAccent,
-    // activity bar and side bar
     'activityBar.background': bg, 'activityBar.foreground': fg, 'activityBar.inactiveForeground': mute, 'activityBar.border': rule,
     'activityBar.activeBorder': accent, 'activityBar.activeBackground': soft, 'activityBarBadge.background': accentFill, 'activityBarBadge.foreground': onAccent,
     'sideBar.background': bg, 'sideBar.foreground': fg, 'sideBar.border': rule, 'sideBarTitle.foreground': fg,
     'sideBarSectionHeader.background': soft, 'sideBarSectionHeader.foreground': fg, 'sideBarSectionHeader.border': rule,
-    // editor groups and tabs
     'editorGroup.border': rule, 'editorGroupHeader.tabsBackground': soft, 'editorGroupHeader.tabsBorder': rule, 'editorGroupHeader.noTabsBackground': bg,
     'tab.activeBackground': bg, 'tab.activeForeground': fg, 'tab.activeBorderTop': accent, 'tab.inactiveBackground': soft, 'tab.inactiveForeground': mute,
     'tab.border': rule, 'tab.hoverBackground': bg, 'tab.unfocusedActiveBackground': bg, 'tab.unfocusedInactiveBackground': soft, 'tab.unfocusedActiveForeground': mute,
-    // editor
     'editor.background': bg, 'editor.foreground': fg, 'editorLineNumber.foreground': p.light ? mix(SITE.mute, SITE.paper, .35) : mix(BAND.label, SITE.ink, .35), 'editorLineNumber.activeForeground': fg,
     'editor.selectionBackground': sel, 'editor.inactiveSelectionBackground': alpha(accent, .16), 'editor.selectionHighlightBackground': alpha(accent, .16),
     'editor.wordHighlightBackground': alpha(p.type, .2), 'editor.wordHighlightStrongBackground': alpha(accent, .24),
@@ -168,12 +158,10 @@ function theme(kind: ThemeKind): BuiltTheme {
     'breadcrumb.foreground': mute, 'breadcrumb.focusForeground': fg, 'breadcrumb.activeSelectionForeground': fg, 'breadcrumbPicker.background': bg,
     'scrollbar.shadow': '#00000000', 'scrollbarSlider.background': alpha(p.light ? SITE.ink : SITE.paper, .22), 'scrollbarSlider.hoverBackground': alpha(p.light ? SITE.ink : SITE.paper, .38), 'scrollbarSlider.activeBackground': alpha(accent, .7),
     'minimap.background': bg, 'minimap.selectionHighlight': accent, 'minimap.findMatchHighlight': accent,
-    // diff and git
     'diffEditor.insertedTextBackground': alpha(p.green, .2), 'diffEditor.removedTextBackground': alpha(p.red, .2),
     'gitDecoration.modifiedResourceForeground': p.yellow, 'gitDecoration.addedResourceForeground': p.green, 'gitDecoration.untrackedResourceForeground': p.green, 'gitDecoration.deletedResourceForeground': p.red,
     'gitDecoration.conflictingResourceForeground': p.keyword, 'gitDecoration.ignoredResourceForeground': mute,
     'editorGutter.addedBackground': p.green, 'editorGutter.modifiedBackground': p.type, 'editorGutter.deletedBackground': p.red,
-    // panel, terminal, notifications, quick input
     'panel.background': bg, 'panel.border': rule, 'panelTitle.activeForeground': fg, 'panelTitle.activeBorder': accent, 'panelTitle.inactiveForeground': mute,
     'terminal.background': bg, 'terminal.foreground': fg, 'terminalCursor.foreground': accent, 'terminal.selectionBackground': sel,
     'terminal.ansiBlack': SITE.ink, 'terminal.ansiRed': p.red, 'terminal.ansiGreen': p.green, 'terminal.ansiYellow': p.yellow, 'terminal.ansiBlue': p.type, 'terminal.ansiMagenta': p.func, 'terminal.ansiCyan': p.cyan, 'terminal.ansiWhite': p.light ? SITE.mute : SITE.paper,

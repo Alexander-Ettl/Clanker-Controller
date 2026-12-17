@@ -1,15 +1,5 @@
 'use strict';
 
-// RUST-01 Slice 1 executable parity oracle for ChatRun.
-// Drives ChatRun strictly through its typed command/event surface with a deterministic fake StreamEngine
-// so a Rust implementation of Slice 1 can be checked against the exact same behavioral contract:
-//   1. Send, stream, tool lifecycle, and transcript reload
-//   2. Queue order, edit, reorder, pause/resume, and explicit project-root preservation
-//   3. Quota resets and auto-Continue scheduling (plus opt-out)
-//   4. Cross-provider handoff briefing and native session resume on return
-//   5. Explicit cancellation (Stop pauses follow-ups, preserves partial reply, freezes open tools)
-//   6. Crash recovery (inProgress reply recovery, Continue ahead of queue, intentional pause, opt-out)
-//   7. Auth-hold (signed-out CLI holds queued prompt without burning it, resumes on authResolved)
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -282,7 +272,6 @@ test('contract 4 · cross-provider handoff carries prior turns and resumes nativ
   const h = createHarness(t);
   const { run, engine } = h.openChat();
 
-  // Turn 1 on Claude
   await run.startTurn({ text: 'Design the retry backoff cap', modelId: CLAUDE });
   await flush();
   engine.emitStep({ type: 'session', sessionId: 'claude-sess-42', agent: 'claude' });
@@ -290,7 +279,6 @@ test('contract 4 · cross-provider handoff carries prior turns and resumes nativ
   engine.complete(false);
   await flush();
 
-  // Turn 2 switches to Codex -> receives handoff briefing with turn 1 context
   await run.startTurn({ text: 'Write a unit test for the 30s cap', modelId: CODEX });
   await flush();
   assert.equal(engine.runs.length, 2);
@@ -303,7 +291,6 @@ test('contract 4 · cross-provider handoff carries prior turns and resumes nativ
   engine.complete(false);
   await flush();
 
-  // Turn 3 switches back to Claude -> resumes claude-sess-42 and briefs only the missed Codex turn
   await run.startTurn({ text: 'Review the new test', modelId: CLAUDE });
   await flush();
   assert.equal(engine.runs.length, 3);
@@ -341,7 +328,6 @@ test('contract 5 · cancellation stops active turn, settles open tools, preserve
   assert.equal(openTool.done, false, 'interrupted tool stays done:false instead of claiming normal completion');
   assert.ok(Number.isFinite(openTool.durationMs), 'interrupted tool freezes its elapsed duration');
 
-  // Removing a queued turn leaves the rest intact.
   assert.ok(run.removeQueuedTurn('after-stop'));
   assert.equal(run.queue.length, 0);
 });
@@ -349,7 +335,6 @@ test('contract 5 · cancellation stops active turn, settles open tools, preserve
 test('contract 6 · crash recovery enqueues Continue ahead of queue, keeps session, respects pause and opt-out', async (t) => {
   const h = createHarness(t);
 
-  // Case A: crashed turn with waiting queue -> Continue inserted ahead of queue, reuses saved session.
   const crashed = h.chatStore.save({
     ...h.chatStore.create(),
     projectId: h.projA.id,
@@ -387,7 +372,6 @@ test('contract 6 · crash recovery enqueues Continue ahead of queue, keeps sessi
   assert.equal(recovered.streamEngine.runs[0].resume, 'claude-live-7');
   assert.match(recovered.streamEngine.runs[0].prompt, /continue/i);
 
-  // Case B: intentionally paused queue stays paused on crash recovery.
   const pausedCrashed = h.chatStore.save({
     ...h.chatStore.create(),
     projectId: h.projA.id,
@@ -405,7 +389,6 @@ test('contract 6 · crash recovery enqueues Continue ahead of queue, keeps sessi
   await flush();
   assert.equal(pausedRun.streamEngine.runs.length, 0, 'intentionally paused queue does not auto-run recovery Continue');
 
-  // Case C: continueAfterCrash = false does not enqueue recovery Continue.
   configOverrides.continueAfterCrash = false;
   const optOutCrashed = h.chatStore.save({
     ...h.chatStore.create(),
@@ -434,7 +417,6 @@ test('contract 7 · auth-hold pauses queued turn on signed-out CLI and resumes o
   assert.ok(host.events.some((e) => e.type === 'authHold' && !e.cleared && e.held === 1));
   assert.deepEqual(run.queue.map((q) => q.id), ['need-auth']);
 
-  // Signing back in clears the hold and drains the held prompt automatically.
   h.authState.claude = 'connected';
   await waitFor(() => engine.runs.length === 1);
   assert.equal(run.authHold, null);

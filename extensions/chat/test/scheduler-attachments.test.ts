@@ -50,7 +50,7 @@ test('Claude prompts for one reset share a conservative deadline across enqueue 
   await queue.enqueue({ ...base, prompt: 'Third', notBefore: early });
   let tasks = await queue.getQueue();
   assert.deepEqual(tasks.map(task => task.notBefore), [later, later, later]);
-  tasks[0].notBefore = early; // Old on-disk state shown in the screenshot.
+  tasks[0].notBefore = early;
   fs.writeFileSync(queue.filePath, JSON.stringify(tasks));
   const restored = new SchedulerQueue(options);
   assert.deepEqual((await restored.getQueue()).map(task => task.notBefore), [later, later, later]);

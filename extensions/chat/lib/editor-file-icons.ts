@@ -1,9 +1,5 @@
 'use strict';
 
-// Resolves file & folder icons from the editor's active `workbench.iconTheme` (ICON-01).
-// Supports both font-based themes (e.g. VS Code's built-in Seti, served via asWebviewUri +
-// localResourceRoots) and SVG/image themes (e.g. VS Code Modern Icons, Antigravity Symbols,
-// Material Icon Theme, via data URIs or asWebviewUri), across dark, light, and high-contrast themes.
 
 const fs = require('node:fs');
 const path = require('node:path');
@@ -80,7 +76,6 @@ const BUILTIN_FILENAME_TO_LANG = Object.freeze({
   'tsconfig.json': 'jsonc',
 });
 
-/** Tolerant JSONC parser for VS Code theme JSON files (strips //, /* * /, and trailing commas). */
 function parseJsonc(raw) {
   let out = '';
   let inStr = false;
@@ -294,7 +289,6 @@ function loadIconThemePayload({
     });
   }
 
-  // Merge base maps with active light / highContrast overrides (same precedence as VS Code).
   const variantOverrides = [];
   if (themeKind === 'light' || themeKind === 'hc-light') {
     if (json.light && typeof json.light === 'object') variantOverrides.push(json.light);
@@ -323,7 +317,6 @@ function loadIconThemePayload({
   const defaultFolder = mergeScalar('folder');
   const defaultFile = mergeScalar('file');
 
-  // Collect only icon definition IDs that are actually referenced by the merged maps.
   const usedDefIds = new Set<any>([
     ...Object.values(fileNames),
     ...Object.values(fileExtensions),
@@ -375,7 +368,6 @@ function loadIconThemePayload({
 
   const { extToLang, fileNameToLang } = collectLanguageMaps(extensions);
 
-  // Deduplicate resourceDirs to the extension root when multiple subdirectories exist (cleaner localResourceRoots).
   const resourceDirs = resourceDirSet.size > 1
     ? [manifest.dir]
     : [...resourceDirSet];
@@ -416,9 +408,7 @@ function resolveIconFromPayload(payload, rawPath, { isDir = false } = {}) {
     return (defId && payload.definitions[defId]) || null;
   }
 
-  // 1. Exact filename match
   let defId = payload.fileNames?.[base] || '';
-  // 2. Multi-dot extensions (longest first: e.g. "foo.spec.ts" -> "spec.ts", then "ts")
   if (!defId) {
     let dot = base.indexOf('.');
     while (dot >= 0 && dot < base.length - 1) {
@@ -453,7 +443,6 @@ function resolveIconFromPayload(payload, rawPath, { isDir = false } = {}) {
 }
 
 function themeKindName(vscodeColorThemeKind) {
-  // vscode.ColorThemeKind: Light=1, Dark=2, HighContrast=3, HighContrastLight=4
   if (vscodeColorThemeKind === 1) return 'light';
   if (vscodeColorThemeKind === 3) return 'hc-dark';
   if (vscodeColorThemeKind === 4) return 'hc-light';

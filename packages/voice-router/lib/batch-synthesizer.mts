@@ -1,13 +1,5 @@
 'use strict';
 
-/**
- * Batch Task Staging & Multi-Agent Synthesizer (docs/batch-synthesis-workflow.md)
- *
- * Takes N staged tasks (from the Content Editor's walkthrough or Voice Router),
- * groups them into model-specific packages (Claude, Codex, Gemini) using quota-aware
- * semantic rules, and synthesizes each package into a single master architectural
- * directive with a unified game plan.
- */
 
 import { readQuotas, LOW_QUOTA_THRESHOLD } from './quota-reader.mts';
 
@@ -39,9 +31,6 @@ function matchesKeyword(text, keyword) {
   return text.includes(keyword);
 }
 
-/**
- * Classifies a task based on keyword signatures and AST metadata.
- */
 export function classifyTask(task) {
   const prompt = (task.prompt || task.rawPrompt || '').toLowerCase();
   const file = (task.file || task.activeFile || '').toLowerCase();
@@ -62,13 +51,6 @@ export function classifyTask(task) {
   return 'backend_ast';
 }
 
-// P17-C: high-reasoning escalation. Deep structural work (AST/schema
-// migrations, compiler and parser extensions, test harness engineering,
-// refactors spanning several files) is flagged for Claude Opus 5.5; styling,
-// copy, translation sync and asset swaps stay on the fast tier. It is only a
-// suggestion: the pre-flight sheet shows it as a toggle, so nothing runs on
-// the ~2x tier unseen. Prices and the multiplier are the Phase 17 benchmark
-// table's in docs/content-editor-todo.md, not live API pricing.
 const DEEP_REASONING = /\b(ast|schemas?|migrat\w*|compilers?|parsers?|codemods?|test harness)\b/i;
 const REFACTOR = /\brefactor\w*/i;
 export const OPUS_ESCALATION = { target: 'opus', label: 'Claude Opus 5.5', pricePerMTok: { input: 4, output: 20 }, costMultiplier: 2 };
@@ -116,12 +98,6 @@ function dualSyncDirectiveLines(phaseTasks) {
   return ['**Dual-Source Content Sync:**', ...notes, ''];
 }
 
-/**
- * Best-effort page/component boundary for a task, used to keep tasks that
- * belong to the same page (or the same dual-sourced project, see P12-G)
- * adjacent in the same phase even when they touch two different files
- * (e.g. a project's `.astro` transcript and its `.mdx` prose).
- */
 function affinitySlug(task) {
   if (task.pageSlug) return task.pageSlug;
   const file = task.file || task.activeFile || '';
@@ -134,12 +110,6 @@ function affinitySlug(task) {
   return dir || file;
 }
 
-/**
- * Sequencing weight for "structural AST/schema changes first, then visual
- * styling, then prose" -- lower runs earlier. Used both to order tasks
- * inside one phase and to decide which phase (of several for the same
- * model) should be numbered Phase 1.
- */
 function structuralWeight(task) {
   if (task.structural) return 0;
   const file = (task.file || task.activeFile || '').toLowerCase();
@@ -164,8 +134,6 @@ function structuralWeight(task) {
 export function sliceIntoAffinityBatches(tasks, { cap = BATCH_CAP } = {}) {
   if (!Array.isArray(tasks) || tasks.length === 0) return [];
 
-  // 1. File Locality First: tasks touching the same source file are
-  //    strictly locked into the same group before anything else groups.
   const fileGroups = new Map();
   for (const task of tasks) {
     const key = task.file || task.activeFile || `__unmapped_${affinitySlug(task)}_${fileGroups.size}`;
@@ -173,9 +141,6 @@ export function sliceIntoAffinityBatches(tasks, { cap = BATCH_CAP } = {}) {
     fileGroups.get(key).push(task);
   }
 
-  // 2. Component/Page Affinity: merge file-groups sharing a page slug or
-  //    component boundary, so e.g. a dual-sourced project's .astro + .mdx
-  //    pair stay in the same phase.
   const pageGroups = new Map();
   for (const groupTasks of fileGroups.values()) {
     const slug = affinitySlug(groupTasks[0]);
@@ -200,8 +165,6 @@ export function sliceIntoAffinityBatches(tasks, { cap = BATCH_CAP } = {}) {
     else rawBatches.push([...group]);
   }
 
-  // Structural-first phase ordering: the phase containing the most
-  // structural work (lowest average weight) is numbered Phase 1.
   const withWeight = rawBatches.map((batchTasks) => ({
     tasks: [...batchTasks].sort((a, b) => structuralWeight(a) - structuralWeight(b)),
   }));
@@ -364,10 +327,6 @@ export function synthesizeBatch(tasks, options = {}) {
   }
 
   const quotas = options.quotas || readQuotas();
-  // The live reader returns `claude5hRemainingPct` (see quota-reader.mts) --
-  // there is no `claude5h` field. Reading the wrong key here silently
-  // disabled the entire failover path, always falling back to the `?? 100`
-  // default regardless of real quota.
   const claude5hRemainingPct = quotas.claude5hRemainingPct ?? 100;
   const isClaudeThrottled = claude5hRemainingPct < LOW_QUOTA_THRESHOLD;
 

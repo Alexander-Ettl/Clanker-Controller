@@ -6,8 +6,6 @@ import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
 
-// Settings > Loops in a real browser with the real settings.js and stylesheets: the two loop switches send the right
-// messages and follow the saved setting, the old Compliance tab is gone, and nothing overflows the narrow window. Pictures go to a temp folder for a human look (the Loops pane, light and dark).
 const { resolveMediaScriptPath } = createRequire(import.meta.url)('../lib/webview-assets.ts');
 const media = path.resolve(fileURLToPath(new URL('../media/', import.meta.url)));
 const read = (file) => {
@@ -40,7 +38,7 @@ try {
     assert.equal(await page.locator('[data-pane=usage]').isVisible(), false);
     assert.match(await page.locator('[data-pane=safety] .cs-note').first().innerText(), /not legal advice/);
 
-    await page.click('.cs-tab[data-tab=usage]'); // auto Continue lives under Usage & Limits
+    await page.click('.cs-tab[data-tab=usage]');
     const autoContinue = page.locator('[data-role=autoContinueOnLimit]');
     assert.equal(await autoContinue.getAttribute('aria-checked'), 'true');
     await autoContinue.click();
@@ -53,7 +51,6 @@ try {
     assert.equal(await autoContinue.getAttribute('aria-checked'), 'true');
     await page.click('.cs-tab[data-tab=safety]');
 
-    // Both switches default on, send their message, and follow what the host reports.
     for (const [role, key] of [['complianceScout', 'scout'], ['complianceRedact', 'redact']]) {
       assert.equal(await page.locator(`[data-role=${role}]`).getAttribute('aria-checked'), 'true', `${role} is on by default`);
       await page.click(`[data-role=${role}]`);

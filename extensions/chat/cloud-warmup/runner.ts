@@ -37,7 +37,6 @@ function bucketStore(bucket, getToken, fetchImpl = fetch) {
 function invoke(agent, entry, home, auth, spawnChild = spawn) {
   if (agent !== 'codex') throw Error('Cloud warm-up supports Codex only.');
   const env = { PATH: process.env.PATH, HOME: home, LANG: 'C.UTF-8', CODEX_HOME: path.join(home, '.codex') };
-  // Cloud Run lacks Codex's kernel sandbox. Disable command execution and search in the disposable, project-free container.
   const args = ['exec', '--json', '--skip-git-repo-check', '--dangerously-bypass-approvals-and-sandbox', '-c', 'features.shell_tool=false', '-c', 'web_search="disabled"', '-c', `model_reasoning_effort="${entry.effort || 'low'}"`, '-c', 'cli_auth_credentials_store="file"', '--model', entry.model, '-'];
   return new Promise(resolve => {
     let output = '', overflow = false;
@@ -74,7 +73,6 @@ async function execute({ store, now = () => Date.now(), invokeCli = invoke }) {
       if (!entry?.model) continue;
       const record = await store.get(`state/${agent}.json`), previous = record.value || {};
       if (previous.slot === slot || previous.next > now() || previous.status === 'reconnect') continue;
-      // Check the kill switch immediately before each CLI starts, including after a slow preceding provider.
       const live = (await store.get('config.json')).value;
       if (!live?.enabled || live.revision !== cfg.revision || live.expiresAt < now()) break;
       const at = now();
@@ -87,7 +85,6 @@ async function execute({ store, now = () => Date.now(), invokeCli = invoke }) {
         try { auth = credential(agent, secret.value); } catch { status = { status: 'reconnect' }; continue; }
         if (agent === 'codex') { await fs.mkdir(path.join(home, '.codex')); await fs.writeFile(path.join(home, '.codex', 'auth.json'), JSON.stringify(auth), { mode: 0o600 }); }
         status = await invokeCli(agent, entry, home, auth);
-        // Persist rotating tokens after every run, even a rate-limit response. Conditional write prevents a reconnect overwrite.
         if (agent === 'codex') {
           const updated = credential(agent, JSON.parse(await fs.readFile(path.join(home, '.codex', 'auth.json'), 'utf8')));
           try { await store.put(`auth/${agent}.json`, updated, secret.generation); } catch (e) { if (e.status !== 412) throw e; }
@@ -96,7 +93,6 @@ async function execute({ store, now = () => Date.now(), invokeCli = invoke }) {
       finally {
         await fs.rm(home, { recursive: true, force: true });
         const latest = await store.get(`state/${agent}.json`);
-        // An explicit reconnect resets state; don't overwrite that newer state with this older result.
         if (latest.value?.at === at) await store.put(`state/${agent}.json`, { ...latest.value, ...status }, latest.generation);
       }
     }

@@ -1,5 +1,3 @@
-// Capability detection for modern HTML/CSS platform features used across Clanker Controller's webview.
-// Keeps progressive enhancement explicit across VS Code 1.85+ (Chromium 114) through 1.107+ (Chromium 142).
 
 export interface WebviewFeatures {
   readonly nativeDialog: boolean;

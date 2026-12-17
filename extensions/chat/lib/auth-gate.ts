@@ -42,7 +42,6 @@ class AuthGate extends EventEmitter {
     return this.settle(agent);
   }
 
-  /** A turn failed with a login error although the status check passed: the sign-in ended mid-run. */
   expired(agent, detail = '') {
     if (this.disposed || !providers.has(agent)) return null;
     this.accounts.markSignedOut(agent, detail);
@@ -51,14 +50,12 @@ class AuthGate extends EventEmitter {
 
   incident(agent) { const open = this.incidents.get(agent); return open ? this.describe(open) : null; }
 
-  /** The single answer: the CLI's fault opens (or keeps) the incident, no fault closes it and releases what was held. */
   settle(agent) {
     const inc = this.incidents.get(agent);
     if (!this.accounts.fault(agent)) { if (inc) this.resolve(inc); return null; }
     return this.describe(inc || this.open(agent));
   }
 
-  /** The popup's / banner's / rail's main button: the same `fix` for all three. */
   async act(agent) {
     const inc = this.incidents.get(agent);
     if (inc?.busy) return;
@@ -66,13 +63,12 @@ class AuthGate extends EventEmitter {
     let result;
     try { result = await this.accounts.fix(agent); } catch (error) { result = { ok: false, error: String(error?.message || error).slice(0, 200) }; }
     const now = this.incidents.get(agent);
-    if (!now) return; // pressed in the rail with nothing held: the rail's own state shows the outcome
+    if (!now) return;
     now.busy = false; now.error = result.error || '';
-    this.settle(agent); // fixed: releases what was held
+    this.settle(agent);
     this.changed(now);
   }
 
-  /** "I signed in myself": look now, and if the CLI answers, send what was held. A reactive incident trusts you. */
   async recheck(agent) {
     const state = await this.accounts.verify(agent).catch(() => 'unknown');
     if (OK.has(state)) this.accounts.trustSignIn(agent);
@@ -110,7 +106,6 @@ class AuthGate extends EventEmitter {
     if (sig !== inc.sig) { inc.sig = sig; this.emit('change', block); }
   }
 
-  // The popup. 'later' keeps the incident (banner, held prompts, polling); a failed sign-in asks again with the reason.
   async ask(inc) {
     while (!inc.closed && this.showPrompt) {
       const handle = this.showPrompt({ ...this.describe(inc), error: inc.error });
@@ -124,7 +119,6 @@ class AuthGate extends EventEmitter {
     }
   }
 
-  // Sign-ins also happen elsewhere (the CLI's own app, the rail, a terminal): look often while prompts wait.
   poll(inc) {
     inc.timer = setTimeout(async () => {
       if (inc.closed || this.disposed) return;
@@ -142,7 +136,7 @@ class AuthGate extends EventEmitter {
     this.incidents.delete(inc.agent);
     inc.popup?.close();
     this.emit('resolved', inc.agent);
-    void this.accounts.check?.(); // the rail and the model list catch up
+    void this.accounts.check?.();
   }
 
   dispose() {

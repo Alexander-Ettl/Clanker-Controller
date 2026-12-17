@@ -151,7 +151,6 @@ pub fn classify(line: &str) -> Inbound {
     }
 }
 
-/// Error response for a line the NDJSON reader could not frame.
 pub fn framing_rejection(err: &FramingError) -> (String, RpcError) {
     let code = match err {
         FramingError::LineTooLarge { .. } => ERR_FRAME_TOO_LARGE,
@@ -218,7 +217,6 @@ mod tests {
                 "expected DaemonReq for {method}"
             );
         }
-        // Reserved id prefix on daemon RPC is rejected.
         assert_eq!(
             code(
                 r#"{"v":1,"kind":"req","id":"clankerd:x","method":"clankerd/list_sessions","params":{}}"#

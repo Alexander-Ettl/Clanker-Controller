@@ -1,7 +1,3 @@
-// End-to-end visual & functional verification for:
-// 1) Top-right / rail #agentsBtn (removed from composer, contextual badge alongside #treeBtn)
-// 2) Inline single spawned-agent button in .turn (diamond anchor + dashed tap, opens exact agent)
-// 3) Inline 3-vendor Council dashed book-spline fork & converge card (distinct from Worktree Routines)
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -27,15 +23,12 @@ try {
     const send = (data) => page.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
     const now = await page.evaluate(() => Date.now());
 
-    // Start a live turn so currentTurnEl is connected and active.
     await send({ type: 'chatLoaded', chat: { id: `inline-${theme}`, modelId: 'gemini:gemini-4-neon-high', branchCount: 3, messages: [] } });
     await send({ type: 'detailLevel', level: 3 });
 
-    // Trigger a live turn via userMessage + streaming prose + single agent + prose + 3-vendor council!
     await send({ type: 'userMessage', text: 'Inspect the layout and convene a 3-vendor council before we ship.' });
     await send({ type: 'delta', text: 'First, I will run a quick targeted codebase check in a subagent.', model: 'gemini' });
 
-    // 1) Single reporting subagent spawns inline right after the first sentence.
     await send({
       type: 'subagent_start',
       id: 'solo-audit',
@@ -71,10 +64,8 @@ try {
       output: 'Confirmed `.turn::before` sits at `x = 7.75px` and `.launcher-actions` hosts top-right actions.',
     });
 
-    // Prose continues AFTER the single agent button -> verifies exact chronological interleaving!
     await send({ type: 'delta', text: 'Audit confirmed the spine geometry. Convening the 3-vendor Council now:', model: 'gemini' });
 
-    // 2) 3-vendor Council burst (2 finished, 1 actively running -> shows both fork & partial converge splines!)
     const councilAt = now - 8_000;
     await send({
       type: 'subagent_start',
@@ -157,8 +148,6 @@ try {
 
     await page.waitForTimeout(260);
 
-    // Assertions:
-    // A. #agentsBtn is in top-right launcher rail, NOT inside .composer, and sits next to #treeBtn.
     const railCheck = await page.evaluate(() => {
       const btn = document.getElementById('agentsBtn');
       const tree = document.getElementById('treeBtn');
@@ -181,8 +170,6 @@ try {
     assert.equal(railCheck.badgeHidden, false, `${theme}: badge visible`);
     assert.equal(railCheck.badgeText, '1', `${theme}: badge shows 1 running agent`);
 
-    // B. Inline cards appear inside .turn in chronological order:
-    //    prose 1 -> single inline agent -> prose 2 -> Council spline card
     const inlineCheck = await page.evaluate(() => {
       const turn = document.querySelector('#transcript > .turn');
       const children = [...turn.children].map((el) => el.className);
@@ -297,7 +284,6 @@ try {
     assert.equal(inlineCheck.forkPaths, 3, `${theme}: 3 dashed fork Bezier splines`);
     assert.equal(inlineCheck.convergePaths, 2, `${theme}: 2 dashed converge Bezier splines for the 2 finished reviewers`);
 
-    // Capture full-panel review screenshot + tightly cropped top-right rail + tightly cropped inline turn + tight council crop
     await page.screenshot({ path: path.join(outDir, `inline-agents-full-${theme}.png`) });
 
     const councilBox = await page.locator('.ia-group').first().boundingBox();
@@ -333,7 +319,6 @@ try {
       },
     });
 
-    // C. Clicking the single inline agent opens #agentsModal directly on 'solo-audit'!
     await page.locator('.ia-single-btn').click();
     await page.waitForTimeout(120);
     assert.equal(await page.locator('#agentsModal').isHidden(), false, `${theme}: modal opens from single inline button`);
@@ -342,7 +327,6 @@ try {
     await page.evaluate(() => document.activeElement?.blur?.());
     await page.waitForTimeout(100);
 
-    // D. Clicking the Codex council column opens #agentsModal directly on 'council-codex'!
     await page.locator('.ia-col[data-agent-id="council-codex"] .ia-col-btn').click();
     await page.waitForTimeout(120);
     assert.equal(await page.locator('#agentsModal').isHidden(), false, `${theme}: modal opens from council column`);
@@ -385,7 +369,6 @@ try {
     await page.close();
   }
 
-  // Also verify non-sidebar (popped-out topbar) placement of #agentsBtn!
   const { page: panelPage, problems: panelProblems } = await openChat(browser, { width: 760, height: 640, sidebar: false });
   await panelPage.evaluate(() => {
     window.dispatchEvent(new MessageEvent('message', { data: { type: 'chatLoaded', chat: { id: 'panel-1', modelId: 'auto', messages: [] } } }));
@@ -404,8 +387,6 @@ try {
   assert.deepEqual(panelProblems, [], 'panel mode: no page errors');
   await panelPage.close();
 
-  // Regression: opening a chat replays its whole subagent log (a real one: 657 events, 22 agents, 2 MB). Rendering the inline
-  // cards and splines per event re-laid out the page hundreds of times and froze the window for seconds; one render per frame.
   const { page: replayPage, problems: replayProblems } = await openChat(browser, { width: 820, height: 860, sidebar: true });
   await replayPage.clock.resume();
   const replayMs = await replayPage.evaluate(() => {
@@ -438,7 +419,6 @@ try {
   const t1 = Date.parse('2026-12-08T01:20:00.000Z');
   const t2 = Date.parse('2026-12-08T01:40:00.000Z');
 
-  // Initial tail load (historyStart: 4 -> Turn 0 & Routine 0 are in unloaded earlier history!)
   await sendHist({
     type: 'chatLoaded',
     chat: {
@@ -477,7 +457,6 @@ try {
   });
   await sendHist({ type: 'detailLevel', level: 3 });
 
-  // Replay historical routine from unloaded Turn 0 with appendIfMissing: false (matching extension.js postRoutineSnapshots)
   const oldRoutine = {
     runId: 'rtn-old-slice2',
     routineId: 'slice2',
@@ -492,7 +471,6 @@ try {
   };
   await sendHist({ type: 'routineSnapshot', chatId: 'hist-1', run: oldRoutine, appendIfMissing: false });
 
-  // Replay subagents from BOTH unloaded Turn 0 and loaded Turn 1!
   await sendHist({
     type: 'subagentReplay',
     events: [
@@ -534,7 +512,6 @@ try {
   assert.equal(histCheck.unloadedAgentRendered, false, 'hist: agent from unloaded Turn 0 is NOT dumped onto Turn 1/2');
   assert.equal(histCheck.agentsBadge, '4', 'hist: top-right Agents badge still counts all chat agents including unloaded history');
 
-  // Capture tightly cropped screenshot of the multi-turn reload!
   const histTurnsBox = await histPage.evaluate(() => {
     const turns = [...document.querySelectorAll('#transcript > .turn')];
     const r1 = turns[0].getBoundingClientRect();
@@ -551,7 +528,6 @@ try {
     },
   });
 
-  // Now simulate scrolling up and receiving Turn 0 + Routine 0 via chatHistory prepend!
   await histPage.evaluate(() => {
     const t = document.getElementById('transcript');
     t.scrollTop = 0;
@@ -636,8 +612,6 @@ try {
   assert.deepEqual(histProblems, [], 'hist: no page errors');
   await histPage.close();
 
-  // Universal Subagents:
-  // (a) 3 parallel Gemini 4 Neon High subagents running live inline with live tool activity + Agents sheet inspection
   for (const theme of ['dark', 'light']) {
     const { page: gemPage, problems: gemProblems } = await openChat(browser, { width: 820, height: 860, sidebar: true });
     if (theme === 'light') {
@@ -749,7 +723,6 @@ try {
     await gemPage.close();
   }
 
-  // (b) Multi-provider parallel subagents (Claude + Codex + OpenCode ACP + Grok) + chatSynced + subagentReplay round-trip
   const { page: multiPage, problems: multiProblems } = await openChat(browser, { width: 820, height: 860, sidebar: true });
   const sendMulti = (data) => multiPage.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
   const multiNow = await multiPage.evaluate(() => Date.now());
@@ -832,7 +805,6 @@ try {
   assert.equal(afterSync.colCount, 4, 'chatSynced: preserves all 4 live inline subagents without wiping');
   assert.equal(afterSync.badgeText, '2', 'chatSynced: preserves live running badge count');
 
-  // Follow-up subagentReplay (e.g. settled hydrated history) replaces cleanly with zero stuck spinners!
   await sendMulti({
     type: 'subagentReplay',
     events: [

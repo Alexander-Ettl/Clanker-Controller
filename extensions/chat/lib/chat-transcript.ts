@@ -8,10 +8,8 @@
 // The file is derived data: it is rebuilt from the chat's messages (the chat
 // snapshot and tool-output blobs stay the source of truth) and never edited.
 
-/** recordToolEnd keeps at most this many characters of a tool's output. */
 const RECORDED_OUTPUT_CHARS = 16000;
 
-/** Messages grouped into turns: one user message plus what followed it. */
 function turnsOf(messages) {
   const turns = [];
   for (const message of messages) {
@@ -66,8 +64,8 @@ function renderTranscript(chat: Record<string, any> = {}) {
     chunks.push(text);
     for (let at = text.indexOf('\n'); at !== -1; at = text.indexOf('\n', at + 1)) line += 1;
   };
-  const messages = new Map(); // message -> { turn, number, segments: [{ start, end, line }] }
-  const turnInfo = new Map(); // user message -> { turn, line, toolLine }
+  const messages = new Map();
+  const turnInfo = new Map();
 
   emit(`# Clanker chat transcript: ${oneLine(chat.title, 120) || 'untitled chat'}\n\n`);
   emit(`- chat id: ${chat.id || 'unknown'}\n- started: ${chat.createdAt || 'unknown'}\n`);
@@ -91,7 +89,6 @@ function renderTranscript(chat: Record<string, any> = {}) {
     const files = (turn.user.attachments || []).map(file => (typeof file === 'string' ? file : file?.path || file?.name)).filter(Boolean);
     if (files.length) emit(`Attachments: ${files.join(', ')}\n\n`);
 
-    // A tool belongs to the assistant message that was streaming when it started (`offset`: how much reply text came first).
     const toolsOf = new Map();
     let current = null;
     for (const item of turn.items) {

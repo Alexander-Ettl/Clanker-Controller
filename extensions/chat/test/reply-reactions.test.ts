@@ -55,7 +55,6 @@ test('formatReplyReactionsContext formats undelivered reactions once and respect
   assert.equal(messages[1].userReaction.delivered, true);
   assert.equal(messages[3].userReaction.delivered, true);
 
-  // Subsequent turn produces zero overhead when no new reactions were added.
   const second = replyReactions.formatReplyReactionsContext(messages);
   assert.equal(second.text, '');
   assert.deepEqual(second.messageIndices, []);

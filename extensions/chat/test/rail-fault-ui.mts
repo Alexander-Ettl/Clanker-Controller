@@ -1,5 +1,3 @@
-// The sidebar ring of a signed-out CLI, fed by the real CliAccounts.snapshot() (the same object the send gate reads), and its
-// button: it sends `fixCli`, the same browser sign-in the Windows popup offers. Screenshots go to out/rail-fault. No CLI, no IDE.
 import assert from 'node:assert/strict';
 import Module, { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -60,7 +58,7 @@ try {
     await send(accounts.snapshot());
     assert.equal(await card.evaluate(el => el.classList.contains('is-faulty')), true, `${name}: the ring is red`);
     await card.locator('.ring').hover();
-    await page.waitForTimeout(700); // the pill springs out
+    await page.waitForTimeout(700);
     assert.equal(await card.locator('.ring-fault-title').innerText(), title);
     assert.equal(await card.locator('.ring-fault-btn').innerText(), 'Sign in');
     await page.screenshot({ path: path.join(out, `rail-${name}.png`) });
@@ -68,7 +66,6 @@ try {
     await card.locator('.ring-fault-btn').click();
     assert.deepEqual(await page.evaluate(() => window.sent.filter(m => m.type === 'fixCli')), [{ type: 'fixCli', agent: 'codex' }], `${name}: the button is the same browser sign-in as the popup`);
   }
-  // Mid-browser-sign-in the rail says so, the same state the popup is waiting on.
   accounts.signingIn.add('codex');
   await send(accounts.snapshot());
   assert.equal(await card.locator('.ring-fault-btn').innerText(), 'Waiting for sign-in…');

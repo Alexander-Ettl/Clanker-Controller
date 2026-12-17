@@ -157,7 +157,6 @@ impl ServicePool {
         }
     }
 
-    /// Stops the optional agent bridge listener immediately so a replacement daemon can take its fixed port during drain.
     pub fn stop_agent_bridge(&self) {
         self.state
             .agent_bridge

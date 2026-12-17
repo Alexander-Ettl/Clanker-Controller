@@ -20,7 +20,6 @@ struct RegistryInner {
     warm_agy: WarmAgyCache,
 }
 
-/// Shared, thread-safe registry of active and warm child processes across chats.
 #[derive(Debug, Clone, Default)]
 pub struct ProcessRegistry {
     inner: Arc<Mutex<RegistryInner>>,
@@ -119,7 +118,6 @@ impl ProcessRegistry {
         killed
     }
 
-    /// Terminates every tracked active and warm process tree immediately.
     pub fn kill_all(&self) {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let active = std::mem::take(&mut guard.active);
@@ -130,7 +128,6 @@ impl ProcessRegistry {
     }
 }
 
-/// Scope guard that reaps all tracked child process trees on drop (including on stdin EOF or panic).
 #[derive(Debug)]
 pub struct ParentDeathGuard {
     registry: ProcessRegistry,

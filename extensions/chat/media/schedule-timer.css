@@ -1,8 +1,4 @@
-/* The composer clock's scheduling modes (schedule-timer.js). Clicking the clock steps through Usage reset, Timer and
-   Calendar (then off); the clock wears the icon of the mode it is in, and its value. Clicking or hovering it opens that mode's
-   picker as a menu above the composer. */
 
-/* The clock: the icon of the mode, and the value beside it once there is one (a time, a delay, the live countdown). */
 .schedule-toggle svg.sc-ico { display: none; }
 .schedule-toggle[data-mode='off'] .sc-ico-off,
 .schedule-toggle[data-mode='reset'] .sc-ico-reset,
@@ -23,9 +19,6 @@
    never changes the clock's width. Centred, so a short label sits evenly. */
 .schedule-toggle.has-time .schedule-time { display: inline-block; min-width: var(--time-w, 0); text-align: center; }
 .schedule-probe { position: absolute; visibility: hidden; pointer-events: none; white-space: nowrap; font: 600 11.5px var(--font-text); font-variant-numeric: tabular-nums; }
-/* The picker is a menu on the composer's upper glass slab, the same surface as the model and permission menus (.model-menu,
-   main.js createIslandMenu; the slab and its fillets are drawn by liquid-glass.js). This card is its only content; the menu
-   supplies the material, the corners and the open/close motion. */
 .model-menu.schedule-menu { width: 248px; overflow: visible; max-height: none; }
 .timer-card [hidden] { display: none; }
 .timer-card {
@@ -57,7 +50,6 @@
 .timer-off:hover { background: rgb(var(--ink) / 0.14); color: var(--text-primary); }
 .timer-body { display: flex; flex-direction: column; }
 
-/* Round quiet buttons inside the pill. */
 .timer-nav {
   display: grid;
   place-items: center;
@@ -93,12 +85,10 @@
 .timer-chip:focus-visible { outline: none; box-shadow: 0 0 0 1.5px rgba(100, 210, 255, 0.7); }
 .timer-chip.is-sel:focus-visible { box-shadow: inset 0 0 0 1px rgba(100, 210, 255, 0.5), 0 0 0 1.5px rgba(100, 210, 255, 0.7); }
 
-/* Foot: a line about what is chosen at the left, the clock's own slot at the right. */
 .timer-foot { display: flex; align-items: center; min-height: 0; }
 .timer-note { color: var(--text-secondary); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .timer-note:empty { display: none; }
 
-/* Usage reset: the limits it can wait for, as the sidebar's usage rows (bar, % left, time to reset). One is picked. */
 .timer-windows { width: 100%; display: flex; flex-direction: column; gap: 6px; }
 .timer-window {
   display: grid;
@@ -128,7 +118,6 @@
 .timer-window-pct { text-align: right; font-weight: 600; color: var(--text-primary); }
 .timer-window-eta { text-align: right; white-space: nowrap; }
 
-/* Calendar: a month, past days off, then the time. */
 .timer-calendar { width: 100%; display: flex; flex-direction: column; gap: 8px; }
 .timer-day {
   height: 26px;
@@ -148,7 +137,6 @@
 .timer-day:disabled { opacity: 0.25; cursor: default; }
 .timer-day.is-today:not(.is-sel) { box-shadow: inset 0 0 0 1px rgba(100, 210, 255, 0.6); }
 
-/* ‹ 14 › : ‹ 35 › */
 .timer-time { display: flex; align-items: center; justify-content: center; gap: 4px; }
 .timer-time > b { font-size: 18px; font-weight: 600; color: var(--text-secondary); }
 .timer-field { display: flex; align-items: center; gap: 2px; }

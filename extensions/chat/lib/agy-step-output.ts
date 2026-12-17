@@ -14,8 +14,8 @@ const path = require('node:path');
  */
 const ROOT_DIRS = ['antigravity-cli', 'antigravity-ide'];
 const ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const MAX_READ = 256 * 1024; // of a step's result; a longer one arrives as a preview and the card fetches the rest when opened
-const TRANSCRIPT_TAIL = 768 * 1024; // how far back from the end of the transcript to look for a step
+const MAX_READ = 256 * 1024;
+const TRANSCRIPT_TAIL = 768 * 1024;
 
 const at = (x) => (typeof x === 'string' ? x : '');
 
@@ -23,12 +23,11 @@ function brainDir(conversationId, home = os.homedir()) {
   if (!ID.test(at(conversationId))) return null;
   for (const root of ROOT_DIRS) {
     const dir = path.join(home, '.gemini', root, 'brain', conversationId, '.system_generated');
-    try { if (fs.statSync(dir).isDirectory()) return dir; } catch { /* not in this root */ }
+    try { if (fs.statSync(dir).isDirectory()) return dir; } catch {   }
   }
   return null;
 }
 
-/** The first `max` bytes of a file, or its last `max` bytes with `fromEnd`. */
 function readPart(file, max, fromEnd = false) {
   const fd = fs.openSync(file, 'r');
   try {
@@ -40,12 +39,10 @@ function readPart(file, max, fromEnd = false) {
   } finally { fs.closeSync(fd); }
 }
 
-/** A result without the "Created At / Completed At" lines agy puts on top of it. */
 function cleanResult(text) {
   return at(text).replace(/\r\n/g, '\n').split('\n').filter((line) => !/^(Created|Completed) At:/.test(line)).join('\n').trim();
 }
 
-/** "…task id: <conversation>/task-262\nTask Description: <command>\nTask logs are available at…" -> { id, description }. */
 function parseBackgroundTask(text) {
   const id = /background task with task id:\s*(\S+)/.exec(text)?.[1];
   if (!id) return null;
@@ -61,28 +58,24 @@ function readStepResult(conversationId, stepIndex, { home }: Record<string, any>
   const dir = brainDir(conversationId, home);
   if (!dir || !Number.isSafeInteger(stepIndex) || stepIndex < 0) return null;
   let text = null;
-  try { text = readPart(path.join(dir, 'steps', String(stepIndex), 'output.txt'), MAX_READ).text; } catch { /* no output file for this step */ }
+  try { text = readPart(path.join(dir, 'steps', String(stepIndex), 'output.txt'), MAX_READ).text; } catch {   }
   if (text === null) {
     try {
       const { text: tail, whole } = readPart(path.join(dir, 'logs', 'transcript_full.jsonl'), TRANSCRIPT_TAIL, true);
       const lines = tail.split('\n');
-      if (!whole) lines.shift(); // starts mid-line
+      if (!whole) lines.shift();
       for (let i = lines.length - 1; i >= 0; i--) {
         if (!lines[i].includes(`"step_index":${stepIndex},`) && !lines[i].includes(`"step_index": ${stepIndex},`)) continue;
         let entry;
         try { entry = JSON.parse(lines[i]); } catch { continue; }
         if (entry?.step_index === stepIndex && entry.type === 'GENERIC' && typeof entry.content === 'string') { text = entry.content; break; }
       }
-    } catch { /* no transcript either */ }
+    } catch {   }
   }
   if (text === null) return null;
   return { text: cleanResult(text), task: parseBackgroundTask(text) };
 }
 
-/**
- * Reads an `ERROR_MESSAGE` step's text from agy's transcript (`logs/transcript.jsonl` or `logs/transcript_full.jsonl`).
- * agy emits `step_update` with `step_type: "error_message"` without the error string; the actual API error lives here.
- */
 function readStepError(conversationId, stepIndex, { home }: Record<string, any> = {}) {
   const dir = brainDir(conversationId, home);
   if (!dir || !Number.isSafeInteger(stepIndex) || stepIndex < 0) return null;
@@ -100,15 +93,13 @@ function readStepError(conversationId, stepIndex, { home }: Record<string, any> 
           if (msg) return msg;
         }
       }
-    } catch { /* try next transcript file */ }
+    } catch {   }
   }
   return null;
 }
 
-/** The number that ends a task id: "<conversation>/task-262" -> "task-262". */
 const shortTaskId = (id) => at(id).split('/').pop();
 
-/** The last (or with `head` the first) `lines` lines a background task has printed, '' when there is none. */
 function readTaskLog(conversationId, taskId, { home, lines = 12, head = false }: Record<string, any> = {}) {
   const dir = brainDir(conversationId, home);
   const name = shortTaskId(taskId);
@@ -116,14 +107,12 @@ function readTaskLog(conversationId, taskId, { home, lines = 12, head = false }:
   try {
     const { text } = readPart(path.join(dir, 'tasks', `${name}.log`), 32 * 1024, !head);
     const kept = text.replace(/\r\n/g, '\n').split('\n').map((line) => line.slice(line.lastIndexOf('\r') + 1)).filter((line) => line.trim());
-    return (head ? kept.slice(0, lines) : kept.slice(-lines)).join('\n'); // head: how it began (what it is), else how it is doing
+    return (head ? kept.slice(0, lines) : kept.slice(-lines)).join('\n');
   } catch { return ''; }
 }
 
-// Setup lines a command opens with that say nothing about what it does: PATH exports, cd, shell options, comments.
 const PREAMBLE = /^(export\s+\w+=|\$env:\w+\s*=|set\s+-|cd\s|pushd\s|source\s|\.\s|#|unset\s)/i;
 
-/** One line to call a task by: the first real line of what it runs, else of what it has printed. */
 function taskLabel(description, log) {
   const lines = (at(description) || at(log)).split('\n').map((l) => l.trim()).filter(Boolean);
   const line = (lines.find((l) => !PREAMBLE.test(l)) || lines[0] || '').replace(/\s*<<-?\s*['"]?\w+['"]?\s*$/, '');
@@ -148,7 +137,7 @@ function findTaskDescription(conversationId, taskId, { home }: Record<string, an
       const task = parseBackgroundTask(at(entry?.content));
       if (task?.id === taskId) return task.description;
     }
-  } catch { /* no transcript */ }
+  } catch {   }
   return '';
 }
 
@@ -161,7 +150,7 @@ function transcriptFilePath(conversationId, { home }: Record<string, any> = {}) 
   if (!dir) return null;
   for (const name of ['transcript.jsonl', 'transcript_full.jsonl']) {
     const file = path.join(dir, 'logs', name);
-    try { if (fs.statSync(file).isFile()) return file; } catch { /* try next */ }
+    try { if (fs.statSync(file).isFile()) return file; } catch {   }
   }
   return null;
 }
@@ -243,7 +232,7 @@ function readStepSystemMessage(conversationId, stepIndex, { home }: Record<strin
           if (msg) return msg;
         }
       }
-    } catch { /* try next transcript file */ }
+    } catch {   }
   }
   return null;
 }
@@ -266,7 +255,7 @@ function findSubagentRole(conversationId, subagentId, { home }: Record<string, a
           if (cid.toLowerCase() === target && role) return role;
         }
       }
-    } catch { /* try next transcript file */ }
+    } catch {   }
   }
   return '';
 }

@@ -1,4 +1,3 @@
-/* global cadParsers, occtimportjs, MeshoptSimplifier */
 'use strict';
 
 interface CadImportBucket {
@@ -17,7 +16,6 @@ interface CadImportWorkerPayload {
   wasmBinary?: ArrayBuffer | Uint8Array;
   /** Compiled once by the page: workers sharing it reuse V8's tiered-up code instead of starting cold. */
   wasmModule?: WebAssembly.Module;
-  /** Also return the scene encoded for the persistent scene cache (STEP/IGES only). */
   wantCacheBytes?: boolean;
 }
 
@@ -148,8 +146,6 @@ async function simplifyScene(scene: ClankerCadScene, budget = 500000): Promise<C
     let outVerts: Float32Array<ArrayBufferLike> = rawVertices;
     let indices = null;
     if (target < triCount) {
-      // Weld shared positions before QEM simplification so meshopt_simplify collapses coplanar/dense
-      // triangles cleanly while preserving sharp CAD creases, slots, and flat faces (unlike simplifySloppy).
       const welded = weldBucketVertices(rawVertices, triCount);
       outVerts = welded.vertices;
       indices = welded.indices;

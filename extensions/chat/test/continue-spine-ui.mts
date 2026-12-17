@@ -1,8 +1,4 @@
 #!/usr/bin/env node
-// Verifies that standalone "continue" prompts keep the bookspine and prompt->response chain
-// unbroken inside the preceding .turn (both on history restore and live sends), annotate
-// model switches cleanly without duplicating identical role headers, preserve revert indices,
-// and avoid horizontal overflow at narrow sidebar widths.
 import assert from 'node:assert/strict';
 import { chromium } from 'playwright';
 import { openChat } from './ui-tester/boot.mts';
@@ -63,7 +59,6 @@ try {
   assert.deepEqual(restored.userIndices, ['0', '1', '2'], 'user indices stay aligned for revert/fork');
   assert.equal(restored.turnDone, true);
 
-  // Live continue + clientTurnId deduplication re-opens the same turn
   await send({ type: 'userMessage', text: 'continue', clientTurnId: 'live-c1', at: '2026-12-15T22:38:00Z' });
   await send({ type: 'userMessage', text: 'continue', clientTurnId: 'live-c1', at: '2026-12-15T22:38:00Z' });
   await send({ type: 'streamStart', agent: 'claude', modelLabel: 'Claude Sonnet 4.6' });
@@ -81,7 +76,6 @@ try {
   assert.equal(live.isDone, false, 'live continue re-activates the flowing spine');
   assert.deepEqual(live.modelChips, ['Claude Sonnet 4.6'], 'continuing with same Claude model does not repeat chip');
 
-  // Narrow sidebar layout check (no horizontal overflow)
   await page.setViewportSize({ width: 340, height: 800 });
   await raf();
   const overflow = await page.evaluate(() => {

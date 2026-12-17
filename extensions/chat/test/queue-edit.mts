@@ -192,12 +192,10 @@ try {
   await page.waitForTimeout(260);
   await page.locator('.compose-row').screenshot({ path: 'out/ui-review/queue-behind-scheduled.png', animations: 'disabled' });
 
-  // Ctrl+Enter still allows explicitly steering immediately when desired.
   await input.fill('Urgent override');
   await input.press('Control+Enter');
   assert.equal(await page.evaluate(() => window.sent.findLast(item => item.type === 'send')?.text), 'Urgent override');
 
-  // Editing a queued prompt and attaching a quoted Answer preserves the quote + photo on save, clears the composer quote chip, shows both badges in the queue row, and restores both on re-edit.
   await send({
     type: 'chatLoaded',
     chat: {
@@ -223,11 +221,9 @@ try {
   await page.locator('.turn-queue-item[data-id="q-3d"] .turn-queue-text').dblclick();
   assert.equal(await input.inputValue(), 'continue on the 3D Viewer');
   assert.equal(await page.locator('.attachment-strip .attachment-chip').count(), 1);
-  // Right-click previous user message -> Answer
   await page.locator('.msg-user .msg-user-text').first().click({ button: 'right' });
   await page.locator('.image-context-menu button[data-action="answer"]').click();
   assert.equal(await page.locator('.reply-strip .reply-quote-chip').count(), 1, 'Answer quote chip attaches while editing queued message');
-  // Click the checkmark button to save back to queue
   assert.equal(await page.locator('#sendBtn').getAttribute('data-mode'), 'edit');
   await page.locator('#sendBtn').click();
   assert.equal(await page.locator('.reply-strip .reply-quote-chip').count(), 0, 'quote chip clears from composer after saving edit');
@@ -242,7 +238,6 @@ try {
   await page.waitForTimeout(240);
   await page.locator('.compose-row').screenshot({ path: 'out/ui-review/queue-edit-attachments.png', animations: 'disabled' });
 
-  // Re-editing the saved queued prompt restores BOTH the quote chip and the photo attachment cleanly!
   await q3dRow.locator('.turn-queue-text').dblclick();
   assert.equal(await input.inputValue(), 'continue on the 3D Viewer');
   assert.equal(await page.locator('.reply-strip .reply-quote-chip').count(), 1, 're-editing restores the attached quote chip');
@@ -250,15 +245,14 @@ try {
   assert.equal(await page.locator('.attachment-strip .attachment-chip').count(), 1, 're-editing restores the attached photo');
   await page.locator('#sendBtn').click();
 
-  // Auto mode stays Auto when scheduling (and does not auto-arm for one spent provider) and renders Auto pills in the queue strip.
   await send({ type: 'chatLoaded', chat: { id: 'auto-sched-chat', modelId: 'auto', messages: [{ role: 'user', text: 'Initial' }, { role: 'assistant', agent: 'claude', text: 'Done' }] } });
   await send({ type: 'quotas', quotas: { claude: { remaining: 0, resetsAt: Date.now() / 1000 + 3600 }, codex: { remaining: 90, resetsAt: Date.now() / 1000 + 18000 } } });
   await send({ type: 'schedulerQueue', queue: [] });
   await send({ type: 'turnQueue', chatId: 'auto-sched-chat', turns: [], paused: false });
   assert.equal(await page.locator('.composer.is-scheduled').count(), 0, 'Auto mode does not auto-arm scheduling when only one provider is out of usage');
   await page.evaluate(() => { window.sent = []; });
-  await page.locator('#scheduleBtn').click(); // reset
-  await page.locator('#scheduleBtn').click(); // timer
+  await page.locator('#scheduleBtn').click();
+  await page.locator('#scheduleBtn').click();
   await input.fill('Check metrics in 2 hours');
   await page.locator('#sendBtn').click();
   const autoScheduled = await page.evaluate(() => window.sent.findLast(item => item.type === 'scheduleTask')?.task);
@@ -296,7 +290,6 @@ try {
   await page.waitForTimeout(260);
   await page.locator('.turn-queue-strip').screenshot({ path: 'out/ui-review/auto-queue-strip.png', animations: 'disabled' });
 
-  // Double-left-clicking a queued prompt brings it straight into the composer for editing.
   await page.evaluate(() => { window.sent = []; });
   await autoQueuedRow.locator('.turn-queue-text').dblclick();
   assert.equal(await input.inputValue(), 'Follow up after that', 'double-clicking a queued row moves it into the composer');
@@ -306,7 +299,6 @@ try {
   await page.locator('#sendBtn').click();
   assert.equal(await page.locator('.turn-queue-item[data-id="auto-queued"]').count(), 1);
 
-  // Quick touch double-tap on a queued prompt also brings it into the composer.
   await page.evaluate(() => {
     const text = document.querySelector('.turn-queue-item[data-id="auto-queued"] .turn-queue-text');
     const r = text.getBoundingClientRect();
@@ -319,7 +311,6 @@ try {
   assert.equal(await input.inputValue(), 'Follow up after that', 'double-tapping a queued row moves it into the composer');
   await page.locator('#sendBtn').click();
 
-  // Double-left-clicking a scheduled prompt sends unscheduleToComposer exactly once.
   await page.evaluate(() => { window.sent = []; });
   await autoScheduledRow.locator('.turn-queue-text').dblclick();
   const unscheduled = await page.evaluate(() => window.sent.filter(item => item.type === 'unscheduleToComposer' && item.taskId === 'auto-later'));

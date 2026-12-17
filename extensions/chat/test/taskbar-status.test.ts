@@ -27,13 +27,11 @@ test('resolveLinuxDesktopUri selects matching .desktop file for VS Code, Insider
 });
 
 test('summarizeActivity reports idle, single running tool, multi-run, and prioritizes approvals/gates over running', () => {
-  // 1. Idle
   const idle = summarizeActivity({ runs: [], routines: [] });
   assert.equal(idle.state, 'idle');
   assert.equal(idle.statusBar.visible, false);
   assert.deepEqual(idle.taskbar, { state: 'idle', count: 0, runningCount: 0 });
 
-  // 2. Single running tool
   const runningOne = summarizeActivity({
     runs: [{
       chat: { id: 'c1', title: 'Rust Slice 2' },
@@ -50,7 +48,6 @@ test('summarizeActivity reports idle, single running tool, multi-run, and priori
   assert.equal(runningOne.statusBar.targetChatId, 'c1');
   assert.deepEqual(runningOne.taskbar, { state: 'running', count: 0, runningCount: 1 });
 
-  // 3. Multiple running chats
   const runningMany = summarizeActivity({
     runs: [
       { chat: { id: 'c1', title: 'Lane 1' }, state: 'running', pending: new Map(), activeToolName: 'Bash' },
@@ -60,7 +57,6 @@ test('summarizeActivity reports idle, single running tool, multi-run, and priori
   assert.equal(runningMany.statusBar.text, '$(loading~spin) Clanker · 2 running');
   assert.equal(runningMany.taskbar.runningCount, 2);
 
-  // 4. Approval & routine gate override running state with warning highlight and numeric badge count
   const approval = summarizeActivity({
     runs: [
       { chat: { id: 'c1', title: 'Main chat' }, state: 'waiting', pending: new Map([['a1', {}]]), waitingQuestion: null },
@@ -106,10 +102,8 @@ test('createTaskbarBridge lazily spawns on Linux/Windows, deduplicates payloads,
     bridge.update({ state: 'idle', count: 0 });
     assert.equal(spawned.length, 0, `${platform}: idle must not spawn helper`);
 
-    // On Linux, running stays silent on the OS taskbar (no KDE JobView popup, no helper spawn);
-    // on Windows, running spawns the quiet 16x16 corner overlay helper.
     bridge.update({ state: 'running', count: 0 });
-    bridge.update({ state: 'running', count: 0 }); // duplicate ignored
+    bridge.update({ state: 'running', count: 0 });
     if (platform === 'linux') {
       assert.equal(spawned.length, 0, 'linux: running must not spawn helper or show KDE job popup');
     } else {
@@ -119,19 +113,16 @@ test('createTaskbarBridge lazily spawns on Linux/Windows, deduplicates payloads,
       assert.equal(lines[0].state, 'running');
     }
 
-    // Approval sends count badge on both platforms
     bridge.update({ state: 'approval', count: 2 });
     assert.equal(spawned.length, 1, `${platform}: helper spawned for approval`);
     assert.equal(spawned[0].cmd, platform === 'linux' ? 'python3' : 'powershell.exe');
     assert.equal(lines.at(-1).state, 'approval');
     assert.equal(lines.at(-1).count, 2);
 
-    // Turning off setting sends idle clear
     isEnabled = false;
     bridge.update({ state: 'approval', count: 2 });
     assert.equal(lines.at(-1).state, 'idle');
 
-    // Dispose sends quit cleanly
     bridge.dispose();
     assert.equal(lines.at(-1).cmd, 'quit');
   }

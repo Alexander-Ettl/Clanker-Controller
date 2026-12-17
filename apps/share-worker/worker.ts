@@ -3,13 +3,13 @@
 
 const SHARE_VERSION = 1;
 const SHARE_ALG = 'A256GCM';
-const MIN_TTL_SECONDS = 3600; // 1 hour
-const MAX_TTL_SECONDS = 2592000; // 30 days
-const DEFAULT_TTL_SECONDS = 604800; // 7 days
+const MIN_TTL_SECONDS = 3600;
+const MAX_TTL_SECONDS = 2592000;
+const DEFAULT_TTL_SECONDS = 604800;
 const MAX_BODY_BYTES = 6 * 1024 * 1024; // 6 MiB
 const IV_BYTES = 12;
 const TAG_BYTES = 16;
-const ID_BYTES = 12; // 16 base64url chars
+const ID_BYTES = 12;
 const REVOKE_TOKEN_BYTES = 32;
 const BASE64URL_RE = /^[A-Za-z0-9_-]+$/;
 const SHARE_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
@@ -56,9 +56,6 @@ interface BoundedTextResult {
   text: string;
 }
 
-/**
- * In-memory KV-compatible store for local unit testing when no Cloudflare KV binding is supplied.
- */
 export function createMemoryKv(now: () => number = () => Date.now()): MemoryKv {
   const store = new Map<string, MemoryKvEntry>();
   return {
@@ -639,7 +636,6 @@ async function handleGetShare(id: string, env: ShareWorkerEnv, kv: ShareKvStore)
     return jsonResponse({ error: 'Share not found or expired.' }, 404, env);
   }
 
-  // Strictly omit revokeHash from public responses.
   return jsonResponse({
     version: record.version,
     alg: record.alg,

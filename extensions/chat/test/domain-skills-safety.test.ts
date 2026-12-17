@@ -1,6 +1,5 @@
 'use strict';
 
-// === Consolidated from feedback.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -219,7 +218,6 @@ test('diagnostics never include the home folder or secrets', async () => {
 
 })();
 
-// === Consolidated from skill-files.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -284,7 +282,6 @@ test('reports a missing file and a missing skill folder', () => {
 
 })();
 
-// === Consolidated from skill-import.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -406,7 +403,6 @@ test('repository stats are cached, skip unsafe names and stop at the first rate 
 
 })();
 
-// === Consolidated from skill-matcher.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -514,15 +510,12 @@ test('alreadyUsedSkillsInSession deduplicates within the active CLI session only
 test('readSkillChoice and decideSkill enforce confidence, margin, none, and dedup gates', () => {
   const names = ['2d-visual-design', 'solidcraft-modeling'];
 
-  // Clear match passes
   const good = readSkillChoice({ choice: '2d-visual-design', probabilities: { '2d-visual-design': 0.88, none: 0.09, 'solidcraft-modeling': 0.03 } }, names);
   assert.deepEqual(decideSkill(good), { name: '2d-visual-design', confidence: 0.88 });
 
-  // None wins -> attach nothing
   const nonePick = readSkillChoice({ choice: 'none', probabilities: { none: 0.84, '2d-visual-design': 0.12, 'solidcraft-modeling': 0.04 } }, names);
   assert.equal(decideSkill(nonePick), null);
 
-  // Below minProbability (0.75) -> attach nothing
   const lowConf = readSkillChoice({ choice: '2d-visual-design', probabilities: { '2d-visual-design': 0.72, none: 0.22, 'solidcraft-modeling': 0.06 } }, names);
   assert.equal(decideSkill(lowConf), null);
 
@@ -530,11 +523,9 @@ test('readSkillChoice and decideSkill enforce confidence, margin, none, and dedu
   const close = readSkillChoice({ choice: '2d-visual-design', probabilities: { '2d-visual-design': 0.56, 'solidcraft-modeling': 0.41, none: 0.03 } }, names);
   assert.equal(decideSkill(close), null);
 
-  // Margin vs none too small (< 0.20) -> attach nothing
   const closeToNone = readSkillChoice({ choice: '2d-visual-design', probabilities: { '2d-visual-design': 0.76, none: 0.60, 'solidcraft-modeling': 0.01 } }, names);
   assert.equal(decideSkill(closeToNone), null);
 
-  // Already used in this session -> suppress re-attaching
   assert.equal(decideSkill(good, { alreadyUsed: new Set(['2d-visual-design']) }), null);
 
   // Unknown skill id outside allowlist -> ignored
@@ -590,7 +581,6 @@ test('Router.route piggybacks questions.skill into a single System-One forward p
 test('matchSkillStandalone routes manual-model turns via Local Decision or Cloudflare Clef and fails open', async () => {
   const eligible = eligibleSkills(SAMPLE_SKILLS, {});
 
-  // Local decision backend
   const localRouter = new Router({
     getDecisionBackend: () => 'local',
     getLocalDecisionModel: () => 'h2o-lightning-4b',
@@ -615,7 +605,6 @@ test('matchSkillStandalone routes manual-model turns via Local Decision or Cloud
   });
   assert.deepEqual(localHit, { name: 'solidcraft-modeling', confidence: 0.89 }, 'local decision works even for private projects');
 
-  // Cloudflare Clef backend respects privateProject and uses clef-flash
   let cfUrl = '';
   const cfRouter = new Router({
     getDecisionBackend: () => 'cloudflare',
@@ -659,7 +648,6 @@ test('matchSkillStandalone routes manual-model turns via Local Decision or Cloud
   assert.deepEqual(cfHit, { name: '2d-visual-design', confidence: 0.86 });
   assert.match(cfUrl, /@cf\/cloudflare\/clef-flash$/);
 
-  // Fail-open on backend error
   const brokenRouter = new Router({
     getDecisionBackend: () => 'local',
     localDecision: { async decide() { throw new Error('server crashed'); } },
@@ -676,7 +664,6 @@ test('matchSkillStandalone routes manual-model turns via Local Decision or Cloud
 
 })();
 
-// === Consolidated from skill-prefs.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -703,7 +690,6 @@ test('presetIcons loads all 97 safe monochrome SVGs and sanitizes untrusted SVG'
   for (const [id, svg] of Object.entries(presets)) {
     assert.ok(sanitizeSkillSvg(svg).includes('<svg'), `preset ${id} survives SVG sanitizer`);
   }
-  // Ensure picker presets do not reuse the sidebar rail button path data (WorkTree, Settings, Find, Agents).
   const extSrc = fs.readFileSync(path.join(__dirname, '..', 'extension.ts'), 'utf8');
   const railSlice = extSrc.slice(extSrc.indexOf('const CHAT_BUTTONS'), extSrc.indexOf('function railMarkup') + 3500);
   const railPaths = new Set([...railSlice.matchAll(/\bd="([^"]{12,})"/g)].map((m) => m[1].replace(/\s+/g, ' ').trim()));
@@ -864,7 +850,6 @@ test('cli-extensions honors CLAUDE_CONFIG_DIR, project-local MCPs, BOM JSON, and
 
 })();
 
-// === Consolidated from skills-catalog.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1107,19 +1092,14 @@ test('discoverSkills scans enabled Claude and Codex plugins and skips disabled/u
     assert.ok(byName.get('print3d').file.includes('0.11.21'), 'picks latest Codex plugin version');
     assert.equal(byName.get('pdf').origin, 'builtin');
 
-    // Cross-agent attached skill resolution:
-    // - Gemini does not have text-to-cad natively -> receives exact SKILL.md path.
     const forGemini = resolveAttachedSkillNotes('use skill cad\nuse skill print3d\n\nBuild a bracket', 'gemini', { home, env: {}, bundledDir: path.join(tmp, 'empty') });
     assert.ok(forGemini.includes('Attached skill "cad":'), 'injects cad path for Gemini');
     assert.ok(forGemini.includes('Attached skill "print3d":'), 'injects print3d path for Gemini');
     assert.ok(forGemini.includes('SKILL.md'));
-    // - Codex has cad and print3d natively -> no redundant note injected.
     const forCodex = resolveAttachedSkillNotes('use skill cad\nuse skill print3d\n\nBuild a bracket', 'codex', { home, env: {}, bundledDir: path.join(tmp, 'empty') });
     assert.equal(forCodex, '');
-    // - Codex running Claude-only fea -> receives exact SKILL.md path.
     const feaForCodex = resolveAttachedSkillNotes('use skill fea\n\nCheck stress', 'codex', { home, env: {}, bundledDir: path.join(tmp, 'empty') });
     assert.ok(feaForCodex.includes(path.join(claudePluginDir, 'skills', 'fea', 'SKILL.md')));
-    // - Normal prompt without skill chip -> empty string.
     assert.equal(resolveAttachedSkillNotes('Just a normal prompt', 'gemini', { home, env: {}, bundledDir: path.join(tmp, 'empty') }), '');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

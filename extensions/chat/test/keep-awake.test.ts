@@ -101,7 +101,6 @@ test('Linux docked setup with closed lid and external monitor never locks or tog
     child.stdout.emit('data', 'awake\n');
     await wait(60);
     assert.deepEqual(calls, [], 'docked closed lid must never lock session or blank external monitor');
-    // Unplugging the external monitor while lid remains closed locks and blanks the internal panel.
     docked = false;
     await wait(50);
     assert.deepEqual(calls.slice(0, 2), ['lock', 'off']);

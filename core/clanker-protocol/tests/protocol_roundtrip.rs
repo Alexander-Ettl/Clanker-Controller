@@ -54,7 +54,6 @@ fn all_13_provider_golden_fixtures_roundtrip_without_drift() {
                 "round-trip drift in {file:?}[{idx}]"
             );
 
-            // Also verify Envelope::Event round-trip.
             let env = Envelope::event("chat-oracle", Some("turn-1".into()), parsed);
             let line = serde_json::to_string(&env).unwrap();
             let decoded: Envelope = serde_json::from_str(&line).unwrap();
@@ -92,7 +91,6 @@ fn synthetic_acp_fixture_events_frames_and_jsonl_roundtrip() {
     )
     .unwrap();
 
-    // Every line in the ACP JSONL fixture parses cleanly via JsonRpcMessage::parse_line.
     let lines: Vec<&str> = jsonl.lines().filter(|l| !l.trim().is_empty()).collect();
     assert_eq!(lines.len(), 22);
     for (idx, line) in lines.iter().enumerate() {
@@ -103,7 +101,6 @@ fn synthetic_acp_fixture_events_frames_and_jsonl_roundtrip() {
         assert_eq!(reparsed, parsed);
     }
 
-    // Every mapped frozen command frame deserializes into Envelope.
     for entry in expected["wireMapping"].as_array().unwrap() {
         if let Some(frames) = entry.get("frozenFrames").and_then(Value::as_array) {
             for frame in frames {
@@ -113,14 +110,12 @@ fn synthetic_acp_fixture_events_frames_and_jsonl_roundtrip() {
         }
     }
 
-    // Every expected frozen event round-trips cleanly.
     let events = expected["events"].as_array().unwrap();
     assert!(!events.is_empty());
     for (idx, ev) in events.iter().enumerate() {
         let parsed: StreamEvent = serde_json::from_value(ev.clone())
             .unwrap_or_else(|err| panic!("ACP event[{idx}] failed: {err}"));
         let round = serde_json::to_value(&parsed).unwrap();
-        // `input: null` on AvailableCommand omits when None on reserialize; verify all non-null fields match.
         let reparsed: StreamEvent = serde_json::from_value(round).unwrap();
         assert_eq!(reparsed, parsed);
     }
@@ -263,7 +258,6 @@ fn commands_capabilities_responses_and_handshake_roundtrip() {
         assert_eq!(decoded, frame);
     }
 
-    // Approval resolution helpers.
     let by_opt = RespondApprovalCommand {
         action_id: "1".into(),
         option_id: Some("allow-always".into()),
@@ -299,7 +293,6 @@ fn commands_capabilities_responses_and_handshake_roundtrip() {
     };
     assert!(invalid_approval.validate().is_err());
 
-    // Verify `cacheWrite1h` camelCase field spelling on UsageDetail.
     let detail_json = serde_json::to_value(clanker_protocol::UsageDetail {
         fresh: 10,
         cached_input: 20,
@@ -312,7 +305,6 @@ fn commands_capabilities_responses_and_handshake_roundtrip() {
     .unwrap();
     assert_eq!(detail_json["cacheWrite1h"], 15);
 
-    // All 5 agy_trajectory_read modes.
     let modes = [
         AgyTrajectoryReadParams::Question {
             conversation_id: "00000000-0000-4000-8000-000000000001".into(),
@@ -374,7 +366,6 @@ fn unknown_optional_event_fields_roundtrip_without_loss() {
 
 #[test]
 fn ndjson_framer_handles_split_utf8_crlf_large_and_oversized_lines() {
-    // 1. Split multi-byte UTF-8 (emoji + CJK + German umlaut) fed 1 byte at a time with CRLF.
     let payload =
         "{\"type\":\"delta\",\"text\":\"Grüße 🚀 日本語\"}\r\n{\"type\":\"turn_complete\"}\n";
     let mut framer = NdjsonFramer::default();
@@ -392,7 +383,6 @@ fn ndjson_framer_handles_split_utf8_crlf_large_and_oversized_lines() {
     );
     assert_eq!(lines[1], "{\"type\":\"turn_complete\"}");
 
-    // 2. Exact max_line_bytes boundary with split CRLF across chunks + oversized recovery.
     let mut small = NdjsonFramer::new(4);
     assert!(small.push(b"abcd\r").is_empty());
     let boundary = small.push(b"\n");
@@ -435,7 +425,6 @@ fn ndjson_framer_handles_split_utf8_crlf_large_and_oversized_lines() {
 
 #[test]
 fn jsonrpc_peer_handles_both_dialects_out_of_order_and_server_requests() {
-    // 1. Codex App Server dialect omits "jsonrpc".
     let mut codex = JsonRpcPeer::new(WireDialect::CodexAppServer);
     let (id1, line1) = codex.prepare_request("initialize", json!({})).unwrap();
     let (id2, line2) = codex.prepare_request("thread/start", json!({})).unwrap();
@@ -443,7 +432,6 @@ fn jsonrpc_peer_handles_both_dialects_out_of_order_and_server_requests() {
     assert!(!line2.contains("jsonrpc"));
     assert_eq!(codex.pending_count(), 2);
 
-    // Out-of-order response: id2 arrives before id1!
     let r2 = codex
         .feed_line(&format!(
             "{{\"id\":{},\"result\":{{\"thread\":{{\"id\":\"t1\"}}}}}}",
@@ -474,7 +462,6 @@ fn jsonrpc_peer_handles_both_dialects_out_of_order_and_server_requests() {
     );
     assert_eq!(codex.pending_count(), 0);
 
-    // Server -> Client request & error rejection.
     let srv = codex
         .feed_line("{\"id\":101,\"method\":\"item/commandExecution/requestApproval\",\"params\":{\"command\":\"npm test\"}}")
         .unwrap();
@@ -491,7 +478,6 @@ fn jsonrpc_peer_handles_both_dialects_out_of_order_and_server_requests() {
         .unwrap();
     assert!(!reject_line.contains("jsonrpc"));
 
-    // 2. ACP v1 JSON-RPC 2.0 dialect includes "jsonrpc": "2.0".
     let mut acp = JsonRpcPeer::new(WireDialect::JsonRpc2);
     let (_acp_id, acp_line) = acp
         .prepare_request("initialize", json!({"protocolVersion": 1}))

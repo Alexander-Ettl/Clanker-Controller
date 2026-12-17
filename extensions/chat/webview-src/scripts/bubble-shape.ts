@@ -9,13 +9,11 @@
 // so bubble and dock share one outline instead of two touching ones.
 (() => {
   const N = 5;
-  const STEPS = 16; // points per corner
+  const STEPS = 16;
   const RADIUS = 20; // the tile's corner, for a 40px square
   // How far the tail hangs below the body; .msg-user reserves the room as padding (keep the two equal). The tile's tail
   // is 6px; the same tail is drawn a little larger so it reads at message size.
   const TAIL = 10;
-  // The charcoal of the composer and the model menu, and its rim: fallbacks only, the live colours come from the
-  // stylesheet's --charcoal / --charcoal-rim (they change with the IDE's light or dark theme, see themeColors).
   const FILL = 'rgb(26,28,34)';
   const RIM = '#2b2d32';
   interface BubbleBox {
@@ -50,9 +48,8 @@
     const K = tail / 6;
     const body = h - tail;
     const r = Math.min(RADIUS, w / 2, body / 2);
-    const xv = w - 9 * K; // the tail's straight edge, and its left foot 8.6 * K further in: as the tile's 31 and 22.4 of 40
+    const xv = w - 9 * K;
     const xl = xv - 8.6 * K;
-    // The bottom edge's height at x: level, or lifted through the corner.
     const bottom = (x) => {
       const dx = x - (w - r);
       return dx <= 0 ? body : body - r + r * (1 - (dx / r) ** N) ** (1 / N);
@@ -63,7 +60,6 @@
       const s = Math.sin(t);
       return [cx + r * Math.sign(c) * Math.abs(c) ** (2 / N), cy + r * Math.sign(s) * Math.abs(s) ** (2 / N)];
     });
-    // Clockwise from the top edge: top right, bottom right, bottom left, top left.
     const points = [
       ...corner(w - r, r, 1.5 * Math.PI),
       ...corner(w - r, body - r, 0),
@@ -74,7 +70,6 @@
     let d = '';
     let tailDone = false;
     for (const [x, y] of points) {
-      // The tail replaces the stretch of the bottom edge between its two feet.
       if (y > body - r && x < xv && x > xl) {
         if (!tailDone) d += `L${f(xv, bottom(xv))}L${f(xv, body + 4.6 * K)}Q${f(xv, body + 6.4 * K)} ${f(xv - 1.4 * K, body + 5.3 * K)}L${f(xl, bottom(xl))}`;
         tailDone = true;
@@ -85,7 +80,6 @@
     return `${d}Z`;
   }
 
-  /** A rounded rectangle with a radius per corner (top left, top right, bottom right, bottom left) as an SVG path. */
   const roundedRect = (x, y, w, h, [tl, tr, br, bl]) => `M${x + tl} ${y}H${x + w - tr}${tr ? `A${tr} ${tr} 0 0 1 ${x + w} ${y + tr}` : ''}V${y + h - br}${br ? `A${br} ${br} 0 0 1 ${x + w - br} ${y + h}` : ''}H${x + bl}${bl ? `A${bl} ${bl} 0 0 1 ${x} ${y + h - bl}` : ''}V${y + tl}${tl ? `A${tl} ${tl} 0 0 1 ${x + tl} ${y}` : ''}Z`;
 
   /**
@@ -113,29 +107,26 @@
     const stroke = `fill="none" stroke="${RIM_COLOR}" stroke-width="2" stroke-linejoin="round"`;
     let rim = `${a} ${stroke}/>`;
     if (dock) {
-      // The dock's pill hangs off the bubble's lower right: flush with its right edge (which then runs straight down
-      // into it) and reaching up to where the corner starts, so the corner is absorbed and no seam is left.
       const bodyBottom = bubble.y + bubble.h - TAIL;
       const r = Math.min(RADIUS, bubble.w / 2, (bubble.h - TAIL) / 2);
       const top = bodyBottom - r;
       const right = bubble.x + bubble.w;
       const bottom = dock.y + dock.h;
       const round = Math.min(dock.h / 2, 14);
-      const f = 8; // radius of the curve where pill and bubble meet
+      const f = 8;
       let left = right - dock.w;
       const ears = [];
       let tl = 0;
       if (left >= bubble.x + r + f) {
-        ears.push(fillet([left, bodyBottom], [-1, 0], [0, 1], f)); // the pill starts under the bubble's bottom edge
+        ears.push(fillet([left, bodyBottom], [-1, 0], [0, 1], f));
       } else if (left >= bubble.x - 0.5) {
-        left = bubble.x; // about as wide as the bubble: flush with it on the left too
+        left = bubble.x;
       } else {
-        tl = round; // wider than the bubble: it sticks out to the left, and meets the bubble's left edge above itself
+        tl = round;
         ears.push(fillet([bubble.x, top], [0, -1], [-1, 0], f));
       }
       const b = `<path d="${roundedRect(left, top, right - left, bottom - top, [tl, 0, round, round])}"`;
       const shapes = ears.map((ear) => `<path d="${ear.shape}"/><path d="${ear.hidden}"/>`).join('');
-      // Each rim is hidden where it lies inside the other shape (or a fillet), so only the outside of the union keeps one.
       const hide = (paths) => `<mask maskUnits="userSpaceOnUse" x="0" y="0" width="${W}" height="${H}" id="MASK"><rect width="${W}" height="${H}" fill="#fff"/><g fill="#000">${paths}</g></mask>`;
       // The pill's rim is hidden inside the bubble, but not within 2px of the pill's own sides: where a side runs along
       // the bubble's edge or its corner, the bubble's shape would otherwise swallow the pill's rim there, leaving a gap.
@@ -146,14 +137,11 @@
       defs += hide(`${b}/>${shapes}`).replace('</g></mask>', `</g>${upper}</mask>`).replace('MASK', 'nb') + hide(`${a}/>${shapes}`).replace('</g></mask>', `</g>${lower}</mask>`).replace('MASK', 'na');
       body += `${b} fill="${FILL_COLOR}"/>${shapes.replaceAll('<path', `<path fill="${FILL_COLOR}"`)}`;
       clip += `${b}/>${shapes}`;
-      // (The bubble's stroke sits in a group of its own: a mask is placed by the coordinates of the element it is on,
-      // and the bubble path carries a translate.)
       rim = `<g mask="url(#nb)">${a} ${stroke}/></g>${b} ${stroke} mask="url(#na)"/>${ears.map((ear) => `<path d="${ear.arc}" ${stroke}/>`).join('')}`;
     }
     return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}"><defs><clipPath id="u">${clip}</clipPath>${defs}</defs><g clip-path="url(#u)">${body}${rim}</g></svg>`;
   }
 
-  /** A Manage Chats card is a bubble on its own: same outline, its colours from the card's --card-fill and --card-rim. */
   function measureCard(card: HTMLElement): BubbleSurface | undefined {
     if (!card.offsetWidth) return;
     const style = getComputedStyle(card);
@@ -172,12 +160,10 @@
     const bounds: BubbleBox = { x: bubble.offsetLeft, y: bubble.offsetTop, w: bubble.offsetWidth, h: bubble.offsetHeight };
     const colors = themeColors(group);
     const image = (dock: BubbleBox | null): string => `url("data:image/svg+xml,${encodeURIComponent(groupImage(group.offsetWidth, group.offsetHeight, bounds, dock, colors))}")`;
-    // CSS selects both the contour and the controls from one state.
     return { group, bubble: image(null), dock: image(dockEl && { x: dockEl.offsetLeft, y: dockEl.offsetTop, w: dockEl.offsetWidth, h: dockEl.offsetHeight }) };
   }
 
   function paintAll(groups: Iterable<Element>): void {
-    // Read every box before writing any surface, avoiding a style/layout flush per history card.
     const surfaces = [...groups].map((g) => measure(g as HTMLElement)).filter((s): s is BubbleSurface => Boolean(s));
     for (const { group, card, bubble, dock } of surfaces) {
       if (card) group.style.backgroundImage = card;
@@ -219,9 +205,8 @@
       for (const child of group.querySelectorAll('.msg-user, .msg-actions')) sizes.observe(child);
     }
   };
-  // The cards of the Manage Chats list are made by main.js, outside the transcript: it hands each one over.
   window.shapeBubbleCard = (card) => sizes.observe(card);
-  window.bubbleOutline = bubblePath; // the rail's hover preview draws the same outline at its own width
+  window.bubbleOutline = bubblePath;
   const watchedTranscripts = new WeakMap();
   window.watchBubbleTranscript = (el) => {
     if (!el || el.nodeType !== 1) return () => {};
@@ -247,7 +232,6 @@
   document.addEventListener('pointermove', event => {
     pointer = { x: event.clientX, y: event.clientY };
     if (!document.hidden && root.classList.contains('is-window-blurred')) root.classList.remove('is-window-blurred');
-    // While a button is down (orbiting a CAD view, dragging a rail item) the target may be a capturing element: settle on release.
     if (event.buttons) return;
     if (hoverFrame) { cancelAnimationFrame(hoverFrame); hoverFrame = 0; }
     const target = event.target as Element | null;
@@ -263,10 +247,8 @@
   document.addEventListener('visibilitychange', () => { if (document.hidden) leave(); root.classList.toggle('is-window-blurred', document.hidden || !document.hasFocus()); });
   const transcript = document.getElementById('transcript');
   if (!transcript) return;
-  // Chromium can retain :hover after content scrolls beneath a stationary pointer.
   window.watchBubbleTranscript(transcript);
   window.addEventListener('resize', scheduleHoverSync, { passive: true });
-  // Images bake in their colours: the palette adapter also signals switches between two themes of the same kind.
   const themeOf = () => [...document.body.classList].filter((name) => name.startsWith('vscode-')).join(' ');
   let theme = themeOf();
   window.addEventListener('clanker-theme-changed', () => {

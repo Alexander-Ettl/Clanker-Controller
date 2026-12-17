@@ -1,8 +1,3 @@
-// Ambient TypeScript declarations shared by the classic webview core scripts
-// (`main.ts`, `settings.ts`, `launcher.ts`). Kept in a dedicated `.d.ts` file under
-// `webview-src/scripts/` so it is automatically included by `tsconfig.scripts.json`
-// without colliding with `globals.d.ts`. Classic-script mode (`module: "None"`):
-// do NOT add top-level `import` or `export` statements here.
 
 declare const COMPOSER_FEATURES: ReadonlyArray<readonly [string, string, string]>;
 

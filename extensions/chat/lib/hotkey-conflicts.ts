@@ -1,8 +1,5 @@
 'use strict';
 
-// Read-only hotkey conflict scanner for Settings > Voice (VOICE-01).
-// Pure `scanConflicts` takes file text / extension manifests / platform and returns structured warnings grouped by
-// scope (`desktop-global`, `editor-always`, `editor-scoped`, `chord-prefix`), plus an honest list of unchecked sources.
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -29,8 +26,6 @@ const KEY_ALIAS = {
   semicolon: ';', quote: "'", apostrophe: "'", bracketleft: '[', bracketright: ']', backslash: '\\',
 };
 
-// Curated VS Code default shortcuts most likely to collide with dictation keys (since VS Code does not expose its
-// default keybinding table to extensions). Labeled honestly as "VS Code default".
 const VSCODE_DEFAULTS = [
   { key: 'f9', command: 'editor.debug.action.toggleBreakpoint', label: 'Toggle Breakpoint', when: 'editorTextFocus' },
   { key: 'shift+f9', command: 'editor.debug.action.toggleInlineBreakpoint', label: 'Inline Breakpoint', when: 'editorTextFocus' },
@@ -72,7 +67,6 @@ const OS_RESERVED = {
 function normalizeSingleStroke(raw) {
   const s = String(raw || '').trim();
   if (!s || /^none$/i.test(s)) return null;
-  // Match leading modifiers followed by the final key (handles literal `+` in `Meta++` and `ctrl+=`).
   const mods = new Set();
   let rest = s;
   for (;;) {
@@ -82,23 +76,20 @@ function normalizeSingleStroke(raw) {
     rest = m[2];
   }
   let key = rest.trim();
-  // VS Code scan-code bracket form: [KeyA], [Backquote], [Space]
   const scan = /^\[([A-Za-z0-9]+)\]$/.exec(key);
   if (scan && KEYS[scan[1]]) key = KEYS[scan[1]].name;
   const low = key.toLowerCase();
-  if (MOD_ALIAS[low] && !mods.size) return null; // modifier-only entry in KDE
+  if (MOD_ALIAS[low] && !mods.size) return null;
   const canonicalKey = KEY_ALIAS[low] || low;
   if (!canonicalKey) return null;
   const ordered = MOD_ORDER.filter((m) => mods.has(m));
   return [...ordered, canonicalKey].join('+');
 }
 
-/** Parses a VS Code keybinding string (possibly a 2-stroke chord like "ctrl+k ctrl+s") into normalized strokes. */
 function parseVscodeStrokes(raw) {
   return String(raw || '').trim().split(/\s+/).map(normalizeSingleStroke).filter(Boolean);
 }
 
-/** Normalizes a Clanker hotkey string ("Ctrl+Alt+Space" -> "ctrl+alt+space"), or null if invalid. */
 function normalizeClankerHotkey(hotkey) {
   const parsed = parseClankerHotkey(hotkey);
   if (!parsed) return null;
@@ -108,7 +99,6 @@ function normalizeClankerHotkey(hotkey) {
   return [...ordered, key].join('+');
 }
 
-/** Splits a KDE KConfig shortcut value (`active,default,Friendly Name`) without breaking on literal `Meta+,` keys. */
 function splitKdeColumns(value) {
   const cols = [];
   let cur = '';
@@ -131,7 +121,6 @@ function splitKdeColumns(value) {
   return cols;
 }
 
-/** Parses `~/.config/kglobalshortcutsrc` into active shortcut entries, skipping `_k_*` metadata and Clanker's own app group. */
 function parseKdeShortcuts(iniText, { ownAppId = 'dev.clanker.Controller' } = {}) {
   const entries = [];
   const ownLower = String(ownAppId || '').toLowerCase();
@@ -192,10 +181,6 @@ function friendlyCommand(cmd) {
   return String(cmd || '').replace(/^workbench\.action\./, '').replace(/^editor\.action\./, '').replace(/\./g, ' ');
 }
 
-/**
- * Pure conflict scan across VS Code defaults, installed extensions, user keybindings.json, OS reserved keys, and KDE.
- * Returns { chord, conflicts, editorKey, uncheckedSources }.
- */
 function scanConflicts({ hotkey, platform = process.platform, layers = {}, sources = {} }: Record<string, any> = {}) {
   const chord = normalizeClankerHotkey(hotkey);
   const uncheckedSources = [];
@@ -206,7 +191,6 @@ function scanConflicts({ hotkey, platform = process.platform, layers = {}, sourc
 
   if (!chord) return { chord: null, conflicts: [], editorKey: null, uncheckedSources };
 
-  // 1. Collect editor bindings in VS Code resolution order: defaults -> extensions -> user keybindings.json.
   let editorBindings = [];
   for (const def of sources.defaults || VSCODE_DEFAULTS) {
     const strokes = parseVscodeStrokes(platformKeyOf(def, platform));
@@ -283,14 +267,12 @@ function scanConflicts({ hotkey, platform = process.platform, layers = {}, sourc
     conflicts.push(entry);
   };
 
-  // 2. OS reserved shortcuts.
   for (const res of OS_RESERVED[platform] || []) {
     if (normalizeSingleStroke(res.key) === chord) {
       push({ category: 'desktop-global', severity: 'warn', label: res.label, scope: 'system shortcut', source: 'OS' });
     }
   }
 
-  // 3. KDE global shortcuts (Linux).
   if (sources.kdeIniText) {
     for (const kde of parseKdeShortcuts(sources.kdeIniText)) {
       if (kde.stroke !== chord) continue;
@@ -304,7 +286,6 @@ function scanConflicts({ hotkey, platform = process.platform, layers = {}, sourc
     }
   }
 
-  // 4. Editor bindings (VS Code defaults, extensions, user keybindings).
   const globalActive = Boolean(layers.windowsGlobal || layers.portalActive);
   for (const b of editorBindings) {
     const exact = b.strokes.length === 1 && b.strokes[0] === chord;
@@ -321,7 +302,6 @@ function scanConflicts({ hotkey, platform = process.platform, layers = {}, sourc
       continue;
     }
     const { scope, editorTextOnly, note } = classifyWhenScope(b.when);
-    // In-editor-only layer (`!editorTextFocus`) does not collide with `editorTextFocus`-only bindings like F9 breakpoint.
     if (editorTextOnly && !globalActive && layers.editorOnly) continue;
     push({
       category: scope,
@@ -332,7 +312,6 @@ function scanConflicts({ hotkey, platform = process.platform, layers = {}, sourc
     });
   }
 
-  // Sort strongest warnings first: desktop-global -> editor-always -> chord-prefix -> editor-scoped.
   const rank = { 'desktop-global': 0, 'editor-always': 1, 'chord-prefix': 2, 'editor-scoped': 3 };
   conflicts.sort((a, b) => (rank[a.category] ?? 9) - (rank[b.category] ?? 9));
 
@@ -345,8 +324,8 @@ function readConflictSources({ globalStorageFsPath = null, extensions = [], plat
   let hasProfiles = false;
   const userDir = globalStorageFsPath ? path.resolve(globalStorageFsPath, '..', '..') : null;
   if (userDir) {
-    try { userJsonText = fs.readFileSync(path.join(userDir, 'keybindings.json'), 'utf8'); } catch { /* missing is normal */ }
-    try { hasProfiles = fs.existsSync(path.join(userDir, 'profiles')); } catch { /* ignore */ }
+    try { userJsonText = fs.readFileSync(path.join(userDir, 'keybindings.json'), 'utf8'); } catch {   }
+    try { hasProfiles = fs.existsSync(path.join(userDir, 'profiles')); } catch {   }
   }
   const extEntries = [];
   for (const ext of extensions || []) {
@@ -358,7 +337,7 @@ function readConflictSources({ globalStorageFsPath = null, extensions = [], plat
   let kdeIniText = null;
   if (platform === 'linux') {
     const cfgHome = env.XDG_CONFIG_HOME || path.join(homedir, '.config');
-    try { kdeIniText = fs.readFileSync(path.join(cfgHome, 'kglobalshortcutsrc'), 'utf8'); } catch { /* not KDE */ }
+    try { kdeIniText = fs.readFileSync(path.join(cfgHome, 'kglobalshortcutsrc'), 'utf8'); } catch {   }
   }
   return { userJsonText, extensions: extEntries, kdeIniText, hasProfiles };
 }

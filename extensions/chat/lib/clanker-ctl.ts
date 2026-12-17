@@ -22,7 +22,7 @@ function sendViaSocket(socketPath, payload, timeoutMs = 600_000): Promise<any> {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      try { socket.destroy(); } catch { /* ignore */ }
+      try { socket.destroy(); } catch {   }
       if (err) reject(err);
       else resolve(val);
     };
@@ -66,14 +66,14 @@ function sendViaMailbox(mailboxDir, payload, timeoutMs = 600_000): Promise<any> 
         clearInterval(poll);
         try {
           const text = fs.readFileSync(resPath, 'utf8');
-          try { fs.unlinkSync(resPath); } catch { /* ignore */ }
+          try { fs.unlinkSync(resPath); } catch {   }
           resolve(JSON.parse(text));
         } catch (err) {
           reject(err);
         }
       } else if (Date.now() > deadline) {
         clearInterval(poll);
-        try { fs.unlinkSync(reqPath); } catch { /* ignore */ }
+        try { fs.unlinkSync(reqPath); } catch {   }
         reject(new Error(`Timed out waiting for mailbox response (${timeoutMs}ms).`));
       }
     }, 60);
@@ -81,7 +81,6 @@ function sendViaMailbox(mailboxDir, payload, timeoutMs = 600_000): Promise<any> 
   });
 }
 
-/** Sends one authenticated request over socket, falling back to mailbox when socket is unreachable. */
 async function ctlRequest(op, params = {}, { env = process.env, timeoutMs = 600_000 } = {}) {
   const token = env.CLANKER_CTL_TOKEN || '';
   const socketPath = env.CLANKER_CTL_SOCKET || '';
@@ -386,18 +385,17 @@ function writeIfChanged(filePath, content, mode = null) {
       if (mode !== null && process.platform !== 'win32') fs.chmodSync(filePath, mode);
       return;
     }
-  } catch { /* rewrite */ }
+  } catch {   }
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, content, 'utf8');
   if (mode !== null && process.platform !== 'win32') {
-    try { fs.chmodSync(filePath, mode); } catch { /* ignore */ }
+    try { fs.chmodSync(filePath, mode); } catch {   }
   }
 }
 
-/** Publishes ~/.clanker/clanker-ctl (+ .js + .cmd) so every CLI agent can invoke it reliably. */
 function publishLauncher({ home = HOME_DIR(), sourceFile = STANDALONE_ENTRY_FILE } = {}) {
   let target = path.resolve(sourceFile);
-  try { target = fs.realpathSync(sourceFile); } catch { /* keep resolved */ }
+  try { target = fs.realpathSync(sourceFile); } catch {   }
   const scriptBase = path.basename(target);
   const jsContent = [
     '#!/usr/bin/env node',

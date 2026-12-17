@@ -126,7 +126,6 @@ test('liveEmote overrides deterministic emoji across all detail levels and idle 
   assert.equal(liveL4.emoji, '🚀');
   assert.equal(liveL4.label, 'Running tool · Patch');
 
-  // After EARLY_DELAY_MS, idle emote rotates across the full EMOTE_THINK_DECK without repeats in a cycle.
   const seen = new Set();
   for (let step = 0; step < EMOTE_THINK_DECK.length; step++) {
     const res = pickStatusWord({

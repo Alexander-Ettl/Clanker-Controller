@@ -16,7 +16,6 @@ const { cliTelemetry } = require('./cli-telemetry.ts');
 
 const MONTHS = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 
-/** "Sep 25, 5:40am" / "Sep 25, 18:30" / "Sep 25, 3pm" / "5:40am" / "18:30" in local time -> epoch seconds, or null. */
 function parseResetTime(text, now = new Date()) {
   const m = /^(?:([A-Za-z]{3})[a-z]*\s+(\d{1,2}),?\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(String(text).trim());
   if (!m) return null;
@@ -34,11 +33,10 @@ function parseResetTime(text, now = new Date()) {
   if (month === undefined) return null;
   const at = new Date(now.getFullYear(), month, day, hour, min);
   if (!m[1] && !m[2] && at.getTime() < now.getTime() - 60000) at.setDate(at.getDate() + 1);
-  if (at.getTime() < now.getTime() - 183 * 86400000) at.setFullYear(at.getFullYear() + 1); // "Jan 2" seen in December
+  if (at.getTime() < now.getTime() - 183 * 86400000) at.setFullYear(at.getFullYear() + 1);
   return Math.floor(at.getTime() / 1000);
 }
 
-/** The /usage screen's text -> { fiveHour, sevenDay } windows ({ used, resetsAt }), or null if it isn't there. */
 function parseUsageText(text, now = new Date()) {
   const line = (label) => new RegExp(`${label}[^:\\n]*:\\s*(\\d{1,3})%\\s*used(?:\\s*·\\s*resets\\s+([^(\\n]+?)\\s*(?:\\(|$))?`, 'im').exec(String(text));
   const session = line('Current session');
@@ -49,7 +47,6 @@ function parseUsageText(text, now = new Date()) {
   return fiveHour || sevenDay ? { fiveHour, sevenDay } : null;
 }
 
-/** A turn's rate_limit_event (rate_limit_info.unifiedWindows, utilization 0..1) -> the same shape. */
 function fromRateLimitEvent(event) {
   const windows = event?.rate_limit_info?.unifiedWindows;
   if (!windows) return null;
@@ -60,7 +57,6 @@ function fromRateLimitEvent(event) {
 }
 
 let disabled = false;
-/** Runs `claude -p "/usage"` headless; resolves the parsed windows or null. */
 function probeClaudeUsage(cwd) {
   const binary = locate('claude').path;
   if (disabled || !binary) return Promise.resolve(null);
@@ -68,7 +64,7 @@ function probeClaudeUsage(cwd) {
   return new Promise((resolve) => {
     let out = '';
     let child;
-    const timer = setTimeout(() => { try { child?.kill(); } catch { /* gone */ } resolve(null); }, 45000);
+    const timer = setTimeout(() => { try { child?.kill(); } catch {   } resolve(null); }, 45000);
     try {
       child = spawn(shim?.command || binary, [...(shim?.args || []), '-p', '/usage', '--output-format', 'stream-json', '--verbose'], { cwd, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, ...cliTelemetry('claude').env } });
     } catch { clearTimeout(timer); return resolve(null); }

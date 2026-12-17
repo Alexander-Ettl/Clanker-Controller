@@ -1,7 +1,5 @@
 'use strict';
 
-// A prompt that repeats (`/loop 5m <prompt>`): every finished run leaves the next one, bounded by a run limit and an expiry,
-// and cancelling the waiting one (or `/loop stop`) ends it. Real queue on a temp folder; no CLI, no model.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

@@ -93,7 +93,6 @@
     }
     return [a, b];
   }
-  // Smooth a freehand arrow path into a clean rounded curve (light RDP de-jitter + 2 Chaikin passes, preserving exact start/tip).
   function smoothArrowPoints(raw, size) {
     if (!raw || raw.length <= 2) return raw ? raw.slice() : [];
     const eps = Math.max(2.6, (size || 4) * 0.72);
@@ -194,7 +193,6 @@
           ctx.lineTo(b[0], b[1]);
         }
         ctx.stroke();
-        // Keep the arrowhead crisp and solid even when the shaft is dashed or dotted.
         const wings = arrowWings(p, item.size);
         if (wings) {
           ctx.setLineDash([]);
@@ -283,8 +281,6 @@
     return p.slice(1).some((q, i) => segmentDistance(point, p[i], q) <= reach);
   }
 
-  // The HSV colour wheel popover: a hue/saturation disc, a brightness slider, a hex field and presets. The markup editor
-  // and the image preview's fill and background controls share it. onPick fires for the user's own picks only.
   interface ColorWheelOptions {
     color?: string;
     presets?: ReadonlyArray<readonly [string, string]>;
@@ -358,7 +354,6 @@
       thumb.style.left = `${50 + Math.cos(rad) * hsv.s * 50}%`;
       thumb.style.top = `${50 + Math.sin(rad) * hsv.s * 50}%`;
       thumb.style.background = current;
-      // Keep the spectrum disc readable at low brightness so picking a new hue stays intuitive.
       dim.style.opacity = String(((1 - hsv.v) * 0.62).toFixed(3));
       valTrack.style.background = `linear-gradient(90deg, #000000 0%, ${hsvToHex(hsv.h, hsv.s, 1)} 100%)`;
       valThumb.style.left = `${(hsv.v * 100).toFixed(2)}%`;
@@ -368,7 +363,6 @@
       if (!fromHexInput && document.activeElement !== hex) hex.value = current.toUpperCase();
       presetButtons.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.color === current)));
     }
-    // fromHex: the value arrived as hex (the field or a preset), so the disc position is derived from it.
     function pick(value, { fromHex = false, fromHexInput = false } = {}) {
       const clean = normalizeHex(value);
       if (!clean) return;
@@ -458,7 +452,6 @@
       open: (target) => setOpen(true, target),
       close: () => setOpen(false),
       toggle: (target) => setOpen(!isOpen || Boolean(target && target !== anchor), target),
-      // Sets the colour from outside without firing onPick; returns the normalised hex, or null when it isn't one.
       setColor(value) {
         const clean = normalizeHex(value);
         if (!clean) return null;
@@ -564,13 +557,6 @@
     return sheet.toDataURL('image/png');
   }
 
-  /**
-   * options: { src?, name, items, sketch?, confirmLabel?, onDone({ dataUrl, blankDataUrl?, markup }), onCancel }
-   * `items` are the marks from an earlier session (coordinates anchored to the original image's top-left corner).
-   * When `sketch` is true and `src` is omitted, starts from a blank white sheet with black ink.
-   * Drawing or typing outside [0..W, 0..H] automatically expands the canvas.
-   * Done with no marks returns { dataUrl: null } so the caller can put the original back.
-   */
   async function open({ src, name = 'image', items = [], initialView, confirmLabel, sketch = false, onDone, onCancel }) {
     const previousFocus = document.activeElement;
     const isSketch = Boolean(sketch);
@@ -629,7 +615,6 @@
       const prevActive = document.activeElement;
       syncingUndoSink = true;
       try {
-        // Blur + refocus breaks Blink's TypingCommand coalescing so each stroke is always its own native undo entry.
         if (document.activeElement === undoSink) undoSink.blur();
         undoSink.focus({ preventScroll: true });
         undoSink.setSelectionRange(undoSink.value.length, undoSink.value.length);
@@ -648,7 +633,6 @@
       try {
         undoSink.focus({ preventScroll: true });
         document.execCommand(dir === 'redo' ? 'redo' : 'undo');
-        // If Chromium coalesced earlier entries and emptied the sink while markup history remains, re-arm one step.
         if (dir === 'undo' && history.length > 0 && !undoSink.value) {
           const token = `${(++undoSinkSeq % 2) ? 'a' : 'b'}\n`;
           document.execCommand('insertText', false, token);
@@ -846,7 +830,6 @@
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.clearRect(0, 0, extW, extH);
       if (isExtended(ext)) {
-        // Fill only the newly extended area outside [0..W, 0..H] so transparent originals keep their checkerboard.
         ctx.save();
         ctx.beginPath();
         ctx.rect(0, 0, extW, extH);
@@ -880,12 +863,10 @@
       cancelScheduled();
       applyBounds(computeBounds(marks), { forceReset });
       redraw();
-      // Kick one rAF repaint after destructive history/clear updates so Electron's compositor commits the frame at once.
       if (forceReset) schedule();
     };
     const remember = () => { history.push(JSON.stringify(marks)); if (history.length > MAX_HISTORY) history.shift(); redoStack.length = 0; armUndoSinkStep(); sync(); };
 
-    // ---------- toolbar & color wheel ----------
     const toolButtons: Record<string, HTMLButtonElement> = {};
     const group = (label, cls = 'markup-group') => { const g = el('div', cls); g.setAttribute('role', 'group'); g.setAttribute('aria-label', label); return g; };
     let suppressNextStageDown = false;
@@ -942,7 +923,6 @@
     }
     bar.append(tools, colors, sizes, styles);
 
-    // Top studio header: history (left), subtle title + count (center), actions (right)
     const historyPill = group('History', 'markup-pill glass');
     const undo = button('markup-act', 'Undo (Ctrl+Z)', ICONS.undo);
     const redo = button('markup-act', 'Redo (Ctrl+Shift+Z)', ICONS.redo);
@@ -1039,7 +1019,6 @@
       } else if (inputType === 'historyRedo') {
         performRedo({ fromSink: true });
       } else if (history.length > 0) {
-        // Keep stray non-history input from polluting the sink.
         armUndoSinkStep();
       } else {
         syncingUndoSink = true;
@@ -1051,7 +1030,6 @@
     redo.addEventListener('click', (e) => { performRedo(); if (e.detail > 0) focusUndoSink(); });
     clear.addEventListener('click', (e) => { commitText(); if (!marks.length) return; remember(); marks = []; active = null; refreshBoundsAndRedraw({ forceReset: true }); sync(); if (e.detail > 0) focusUndoSink(); });
 
-    // ---------- pointer ----------
     const pointOf = (event) => {
       const r = canvas.getBoundingClientRect();
       const extW = ext.right - ext.left, extH = ext.bottom - ext.top;
@@ -1114,7 +1092,7 @@
     function erase(point) {
       const radius = base * 2.5 / Math.max(0.5, navigation.scale), left = marks.filter(m => !hits(ctx, m, point, radius));
       if (left.length === marks.length) return;
-      if (!active.remembered) { remember(); active.remembered = true; } // one undo step per drag
+      if (!active.remembered) { remember(); active.remembered = true; }
       marks = left; refreshBoundsAndRedraw({ forceReset: true }); sync();
     }
     stageWrap.addEventListener('pointerdown', (event) => {
@@ -1130,7 +1108,6 @@
       active = { kind: tool, color, size: Math.max(1, Math.round(base * thick / Math.max(0.5, navigation.scale) * (tool === 'highlight' ? 5 : 1))), ...(strokeStyle !== 'solid' ? { dash: strokeStyle } : {}), points: [point], free: [point], to: point };
       schedule();
     });
-    // Shift draws a straight line from where the stroke began; Shift+Ctrl also locks it to 45° steps.
     const straighten = (from, to, lock) => {
       if (!lock) return to;
       const dx = to[0] - from[0], dy = to[1] - from[1], len = Math.hypot(dx, dy), step = Math.PI / 4, angle = Math.round(Math.atan2(dy, dx) / step) * step;
@@ -1184,7 +1161,6 @@
     stageWrap.addEventListener('pointerup', lift); stageWrap.addEventListener('pointercancel', lift);
     stageWrap.addEventListener('lostpointercapture', (event) => { if (active) lift(event); });
 
-    // ---------- finish ----------
     function exportPng() {
       commitText();
       const b = computeBounds(marks);

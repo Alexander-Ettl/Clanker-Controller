@@ -1,15 +1,9 @@
 'use strict';
-// Pointer-driven drag and drop for the launcher rail's projects and project folders.
-// HTML5 drag and drop felt clunky here. It showed a grey snapshot as the ghost, and VS Code's own drop overlay could take
-// the drop. A folder group also swallowed every drop inside it, so a project could not be dragged back out. This module
-// lifts the tile under the pointer instead and says in words what releasing will do ("Move out of Homework", "Hold to make
-// a folder"). It highlights the target, springs collapsed folders open after a short hold and scrolls the rail near its
-// edges. Escape, or dropping somewhere with no meaning, sends the tile back home.
 (() => {
-  const THRESHOLD = 5; // px the pointer travels before a press becomes a drag; a plain click still clicks
-  const DWELL_MS = 520; // hold time before "make a folder" or "open this folder" becomes the drop
-  const EDGE = 16; // px from the scroller's top or bottom edge (its fade) that scroll the rail; less than half a tile
-  const EDGE_DELAY_MS = 220; // how long the pointer rests there before scrolling starts
+  const THRESHOLD = 5;
+  const DWELL_MS = 520;
+  const EDGE = 16;
+  const EDGE_DELAY_MS = 220;
   const motion = () => window.ClankerEffects?.motion ?? window.matchMedia('(prefers-reduced-motion: reduce)');
   const reduced = () => motion().matches;
 
@@ -137,7 +131,6 @@
       const el = document.elementFromPoint(drag.x, drag.y);
       const intent = el ? resolve(source, { x: drag.x, y: drag.y, el, ready }) : null;
       drag.intent = intent;
-      // Hold-to-act: a new dwell key restarts the clock; the same key keeps it running.
       const key = intent?.dwell?.key || '';
       if (key !== drag.dwellKey) {
         clearTimeout(drag.dwellTimer);
@@ -174,7 +167,6 @@
       note.textContent = intent?.note || '';
       note.hidden = !intent?.note;
       const hold = caption.querySelector('.rail-drag-hold') as HTMLElement;
-      // A small ring fills while a hold is counting down (make a folder, open a folder).
       const holding = Boolean(intent?.dwell?.hint && !drag.dwellReady);
       const holdKey = holding ? intent.dwell.key : '';
       if (holding && hold.dataset.key !== holdKey) { hold.hidden = false; hold.style.animation = 'none'; void hold.offsetWidth; hold.style.animation = ''; }
@@ -238,7 +230,6 @@
       document.documentElement.classList.remove('is-rail-dragging');
       root.closest('.rail')?.classList.remove('is-dragging');
       const act = commit && d.intent?.commit && d.intent.tone !== 'hold' && d.intent.tone !== 'none' && d.intent.tone !== 'blocked' ? d.intent.commit : null;
-      // Landing: the tile drops into its target, or glides back home when nothing happens.
       const to = act ? d.marks[0]?.[0]?.getBoundingClientRect() : d.source.el.isConnected ? d.source.el.getBoundingClientRect() : d.home;
       if (act) act();
       if (reduced() || !to) { d.ghost.remove(); return; }

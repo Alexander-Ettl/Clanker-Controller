@@ -39,7 +39,6 @@ test('QUOTA-02: normalizeStopReason maps all canonical reasons, aliases, and pre
   assert.deepEqual(normalizeStopReason({ maxTurns: true }), { reason: 'max_turns', label: 'Max turns reached', abnormal: true });
   assert.deepEqual(normalizeStopReason({ error: 'upstream 503' }), { reason: 'error', label: 'Failed', abnormal: true });
 
-  // Aliases & string shorthand
   assert.equal(normalizeStopReason('api_cap').reason, 'quota_limit');
   assert.equal(normalizeStopReason('rate-limit').reason, 'quota_limit');
   assert.equal(normalizeStopReason('host_shutdown').reason, 'interrupted');
@@ -47,7 +46,6 @@ test('QUOTA-02: normalizeStopReason maps all canonical reasons, aliases, and pre
   assert.equal(normalizeStopReason('max-turns').reason, 'max_turns');
   assert.equal(normalizeStopReason('failed').reason, 'error');
 
-  // Precedence: API cap / quota limit wins over interrupted when both are set
   assert.equal(normalizeStopReason({ interrupted: true, quotaLimited: true }).reason, 'quota_limit');
   assert.equal(normalizeStopReason({ interrupted: true, stopReason: 'api_cap' }).reason, 'quota_limit');
   assert.equal(Object.keys(STOP_REASON_LABELS).length, 6);
@@ -76,13 +74,11 @@ test('QUOTA-02: elapsed time calculation and formatting handle ms, seconds, minu
   assert.equal(t.modelLabel, 'Claude Opus 4.6');
   assert.equal(t.accountLabel, 'Work');
 
-  // Negative clock skew clamps to 0
   const skewed = buildRunTelemetry({ startedAt: 2000, endedAt: 1000 });
   assert.equal(skewed.elapsedMs, 0);
 });
 
 test('QUOTA-02: perRun marks attributable ONLY when directly measured tokens/cost exist', () => {
-  // Detailed provider token usage + cost
   const measured = normalizePerRunConsumption({
     tokenUsage: { fresh: 12_000, output: 4_200, cachedInput: 32_000, cacheWrite: 0 },
     costUsd: 0.184,
@@ -91,13 +87,11 @@ test('QUOTA-02: perRun marks attributable ONLY when directly measured tokens/cos
   assert.deepEqual(measured.tokens, { input: 12_000, output: 4_200, cacheRead: 32_000, cacheWrite: 0, total: 48_200 });
   assert.equal(measured.costUsd, 0.184);
 
-  // Numeric total only
   const totalOnly = normalizePerRunConsumption({ tokenUsage: 15_000 });
   assert.equal(totalOnly.attributable, true);
   assert.equal(totalOnly.tokens.total, 15_000);
   assert.equal(totalOnly.costUsd, null);
 
-  // Cost only (directly reported)
   const costOnly = normalizePerRunConsumption({ costUsd: 0.042 });
   assert.equal(costOnly.attributable, true);
   assert.equal(costOnly.tokens, null);
@@ -109,7 +103,6 @@ test('QUOTA-02: perRun marks attributable ONLY when directly measured tokens/cos
   assert.equal(none.tokens, null);
   assert.equal(none.costUsd, null);
 
-  // Zero usage -> not attributable
   const zero = normalizePerRunConsumption({ tokenUsage: { input: 0, output: 0 }, costUsd: 0 });
   assert.equal(zero.attributable, false);
   assert.equal(zero.tokens, null);
@@ -128,7 +121,6 @@ test('QUOTA-02: accountQuota always tags scope account-wide, flags concurrent ru
   const nowMs = Date.parse('2026-12-14T18:00:00.000Z');
   const resetsAtSec = Math.floor((nowMs + (3 * 3600 + 12 * 60) * 1000) / 1000);
 
-  // 1. Exhausted 0% finite quota with 2 concurrent runs
   const exhausted = normalizeAccountQuota(
     { remaining: 0, used: 100, resetsAt: resetsAtSec, windowMinutes: 300, windowLabel: '5h' },
     { agent: 'gemini', accountLabel: 'Personal', activeConcurrentRuns: 2 },
@@ -143,7 +135,6 @@ test('QUOTA-02: accountQuota always tags scope account-wide, flags concurrent ru
   assert.equal(exhausted.resetsAt, resetsAtSec * 1000);
   assert.match(formatAccountQuotaCompact(exhausted, { now: nowMs }), /^Account-wide \(2 concurrent runs\): 0% left, resets in 3h 12m$/);
 
-  // 2. Finite healthy quota on single run
   const healthy = normalizeAccountQuota(
     { remaining: 62, used: 38, resetsAt: resetsAtSec, windowLabel: '5h', secondary: { remaining: 80, windowLabel: '7d' } },
     { agent: 'claude', accountLabel: 'Work', activeConcurrentRuns: 1 },
@@ -156,7 +147,6 @@ test('QUOTA-02: accountQuota always tags scope account-wide, flags concurrent ru
   assert.equal(healthy.secondary.remainingPercent, 80);
   assert.equal(healthy.secondary.windowLabel, '7d');
 
-  // 3. Unlimited quota
   const unlimited = normalizeAccountQuota(
     { state: 'unlimited', unlimited: true, remaining: null, resetsAt: null },
     { agent: 'grok', accountLabel: 'Heavy', activeConcurrentRuns: 1 },
@@ -168,7 +158,6 @@ test('QUOTA-02: accountQuota always tags scope account-wide, flags concurrent ru
   assert.equal(unlimited.remainingPercent, null);
   assert.equal(formatAccountQuotaCompact(unlimited), 'Account-wide: Unlimited');
 
-  // 4. Unavailable quota (distinct from 0% and unlimited)
   const unavailable = normalizeAccountQuota(
     { state: 'unavailable', unavailable: true, reason: 'Plan usage is not reported by CLI' },
     { agent: 'grok', accountLabel: 'Default', activeConcurrentRuns: 3 },
@@ -181,7 +170,6 @@ test('QUOTA-02: accountQuota always tags scope account-wide, flags concurrent ru
   assert.equal(unavailable.sharedWithConcurrent, true);
   assert.equal(formatAccountQuotaCompact(unavailable), 'Account-wide (3 concurrent runs): Quota unavailable');
 
-  // 5. Missing / empty quota snapshot -> null
   assert.equal(normalizeAccountQuota(null), null);
   assert.equal(normalizeAccountQuota({}), null);
 });
@@ -190,7 +178,6 @@ test('QUOTA-02: compact & details formatting and inline visibility threshold', (
   const nowMs = Date.parse('2026-12-14T18:00:00.000Z');
   const resetsAtClock = Date.parse('2026-12-14T21:00:00.000Z');
 
-  // Long completed run with attributable tokens + clock reset
   const longRun = buildRunTelemetry({
     startedAt: nowMs - 134_000,
     endedAt: nowMs,
@@ -208,7 +195,6 @@ test('QUOTA-02: compact & details formatting and inline visibility threshold', (
   const compactLong = formatRunTelemetryCompact(longRun, { now: nowMs, resetStyle: 'clock', hourCycle: 'h23', timeZone: 'UTC' });
   assert.equal(compactLong, '2m 14s · Claude Opus 4.6 (Work) · 48k tok · $0.18 · Account-wide: 62% left (resets 21:00)');
 
-  // Quota-stopped concurrent run without attributable per-run usage
   const stoppedRun = buildRunTelemetry({
     startedAt: nowMs - 245_000,
     endedAt: nowMs,
@@ -233,7 +219,6 @@ test('QUOTA-02: compact & details formatting and inline visibility threshold', (
   assert.match(detailsStopped, /Account-wide \(shared across 2 concurrent runs\): 0% left/);
   assert.match(detailsStopped, /reflects all concurrent runs on this account, not solely this run/);
 
-  // Short routine completed turn (< 15s) stays collapsed by default
   const shortRun = buildRunTelemetry({
     startedAt: nowMs - (LONG_RUN_THRESHOLD_MS - 3000),
     endedAt: nowMs,
@@ -252,7 +237,6 @@ test('QUOTA-02: compact & details formatting and inline visibility threshold', (
   });
   assert.equal(shouldShowRunTelemetryInline(shortInterrupted), true);
 
-  // Helper formatting sanity
   assert.equal(formatTokenCount(850), '850 tok');
   assert.equal(formatTokenCount(48_200), '48.2k tok');
   assert.equal(formatTokenCount(1_250_000), '1.3M tok');
@@ -273,7 +257,6 @@ test('QUOTA-02: turn-record concurrent run tracking captures overlapping peers o
   assert.equal(noteConcurrentAccountRuns(allRuns, runA, { agent: 'gemini', accountId: 'personal' }), 1);
   assert.equal(runA.turnPeakConcurrentRuns, 1);
 
-  // Second run starts on the same provider + account -> bumps BOTH runA and runB to 2
   allRuns.push(runB);
   assert.equal(noteConcurrentAccountRuns(allRuns, runB, { agent: 'gemini', accountId: 'personal' }), 2);
   assert.equal(runA.turnPeakConcurrentRuns, 2);
@@ -394,7 +377,6 @@ test('QUOTA-02: ChatRun persists runTelemetry on chat.messages, emits on turn_co
     return host;
   };
 
-  // Start two concurrent runs on the same Claude account
   const run1 = manager.runFor(null, proj.id);
   const run2 = manager.runFor(null, proj.id);
   const host1 = makeHost(run1);
@@ -420,13 +402,11 @@ test('QUOTA-02: ChatRun persists runTelemetry on chat.messages, emits on turn_co
   assert.equal(tc1.runTelemetry.accountQuota.concurrentRuns, 2);
   assert.equal(tc1.runTelemetry.accountQuota.sharedWithConcurrent, true);
 
-  // Persisted cleanly on chat.messages
   chatStore.flush();
   const saved1 = chatStore.load(run1.chat.id);
   const assistant1 = saved1.messages.findLast((m) => m.role === 'assistant');
   assert.deepEqual(assistant1.runTelemetry, tc1.runTelemetry);
 
-  // Finish run2 as a quota-stopped run with no per-run token counts
   run2.streamEngine.emitStep({ type: 'delta', text: "You've hit your session limit. Resets in 2h 0m.", agent: 'claude' });
   run2.streamEngine.complete({ agent: 'claude' });
 
@@ -441,7 +421,6 @@ test('QUOTA-02: ChatRun persists runTelemetry on chat.messages, emits on turn_co
   assert.equal(tc2.runTelemetry.accountQuota.sharedWithConcurrent, true);
   assert.equal(tc2.runTelemetry.accountQuota.concurrentRuns, 2);
 
-  // Backwards compatibility: legacy saved chat without runTelemetry loads cleanly
   const legacyChat = chatStore.create(proj.id);
   legacyChat.messages.push(
     { role: 'user', text: 'Legacy prompt', at: new Date().toISOString() },

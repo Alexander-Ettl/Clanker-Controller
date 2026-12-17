@@ -1,6 +1,3 @@
-// Ambient declarations for dual-use UMD/shared webview scripts under `webview-src/scripts/*.ts`.
-// Kept in a dedicated `.d.ts` file so sibling webview declarations stay untouched.
-// Classic-script mode (`module: "None"`): do NOT add top-level `import` or `export` statements here.
 
 declare const require: ((id: string) => any) | undefined;
 

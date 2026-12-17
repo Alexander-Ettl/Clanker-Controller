@@ -27,7 +27,6 @@ try {
     const send = (data: any) => page.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
     await applyTheme(page, theme);
 
-    // Open Settings -> Safety & Privacy
     await send({ type: 'openSettingsTab', tab: 'safety' });
     await page.clock.runFor(160);
 
@@ -36,7 +35,6 @@ try {
     const configRow = page.locator('[data-role="policyHookConfig"]');
     assert.equal(await configRow.isVisible(), false, 'Policy script command row hidden when disabled');
 
-    // Toggle ON -> reveals script input, Browse, and Save
     await page.evaluate(() => { (window as any).sent.length = 0; });
     await toggle.click();
     await page.clock.runFor(100);

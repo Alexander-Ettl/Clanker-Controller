@@ -1,6 +1,3 @@
-/* Inline media players and compact document peeks for AI-sent audio, video, PDF, and CSV/TSV files.
-   Built with zero dependencies on top of browser <audio>/<video>, Web Audio waveform decoding,
-   and the already-bundled PDF.js and table viewers. */
 (() => {
   'use strict';
 
@@ -73,7 +70,6 @@
     return `${(n / 1048576).toFixed(1)} MB`;
   }
 
-  /** Downsample raw PCM channel samples into normalized [0.12..1.0] peak bars for waveform rendering. */
   function computePeaks(samples, barCount = WAVE_BARS) {
     const count = Math.max(8, Math.min(256, Math.round(Number(barCount) || WAVE_BARS)));
     const out = new Array(count).fill(0.18);
@@ -349,7 +345,6 @@
     return card;
   }
 
-  // Global Clanker Controller media volume (0..100%), synced with Settings > General and every open player.
   const volumeListeners = new Set<{ isConnected: () => boolean; sync: (vol: number) => void }>();
   const clampVol = (v) => {
     const n = Number(v);
@@ -616,7 +611,6 @@
     actions.append(popout);
     top.append(title, meta, actions);
 
-    // Interactive waveform + drag-to-select time range (click to seek, drag to pick a range → Answer).
     const row = el('div', 'media-scrub-row is-waveform');
     const waveWrap = el('div', 'media-wave-wrap');
     waveWrap.title = 'Click to seek · Drag or use Shift+Left/Right to select a range';
@@ -645,7 +639,7 @@
     card.replaceChildren(audio, playBtn, main);
 
     let peaks = fallbackPeaks(name, WAVE_BARS);
-    let selA = null, selB = null; // normalized [0..1]
+    let selA = null, selB = null;
     let dragging = false, dragOriginX = 0, dragOriginFrac = 0, dragMoved = false;
     let playingRange = false;
     let rafId = 0;
@@ -947,7 +941,6 @@
     const overlay = iconBtn('chat-video-overlay', `Play ${name}`, ICONS.play);
     stage.append(video, overlay);
 
-    // Optional synced A/B compare pane (paired with reply.compareUri or another video card in the same turn)
     let compareVideo = null;
     let compareMode = false;
     const compareBtn = el('button', 'media-pill media-ab-btn', 'A/B');
@@ -1080,7 +1073,6 @@
       controls.append(pipBtn);
     }
 
-    // Drag-to-select time range bar (mirrors audio range quoting → Answer in composer).
     const rangeBar = el('div', 'media-range-bar');
     rangeBar.hidden = true;
     const rangeLabel = el('span', 'media-range-label');
@@ -1143,7 +1135,6 @@
       }
     });
 
-    // Shift-drag on the video seek bar selects a time range directly.
     let draggingRange = false;
     const fracFromPointer = (event) => {
       const rect = scrubWrap.getBoundingClientRect();
@@ -1205,7 +1196,6 @@
     });
     rangeClearBtn.addEventListener('click', (event) => { event.stopPropagation(); clearSelection(); });
 
-    // Optional clickable word-level transcript strip (Slice 2)
     let transcriptWrap = null;
     const wordButtons = [];
     const words = Array.isArray(reply.transcript?.words) ? reply.transcript.words : [];

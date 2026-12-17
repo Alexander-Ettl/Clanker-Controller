@@ -1,12 +1,12 @@
 'use strict';
 
 // High-signal regression tests for critical modules that previously had zero unit coverage:
-//   - lib/routing-command.js  (authenticated local IPC server, oversize frame drop, smoke gate, busy lock, cleanup)
-//   - lib/pdf-review.js       (untrusted review mark sanitization, real pdf-lib annotation embedding, prompt budgeting)
-//   - lib/editor-theme.js     (JSONC parsing with URLs/comments/BOM, include cycle guard, theme customization merge)
-//   - lib/pty-session.js      (AgentSession & TerminalSessionManager start/reuse/recreate/chaining/dispose)
-//   - lib/api-prices.js       (pricing table & alias referential/rate integrity)
-//   - lib/paths.js            (monorepo path resolution invariants)
+//   - lib/routing-command.ts  (authenticated local IPC server, oversize frame drop, smoke gate, busy lock, cleanup)
+//   - lib/pdf-review.ts       (untrusted review mark sanitization, real pdf-lib annotation embedding, prompt budgeting)
+//   - lib/editor-theme.ts     (JSONC parsing with URLs/comments/BOM, include cycle guard, theme customization merge)
+//   - lib/pty-session.ts      (AgentSession & TerminalSessionManager start/reuse/recreate/chaining/dispose)
+//   - lib/api-prices.ts       (pricing table & alias referential/rate integrity)
+//   - lib/paths.ts            (monorepo path resolution invariants)
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -50,7 +50,6 @@ test('routing-command IPC enforces token auth, frame limits, smoke precondition,
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  // Wait for endpoint JSON to be written
   const endpointFile = path.join(dir, 'router-endpoint.json');
   for (let i = 0; i < 40 && !fs.existsSync(endpointFile); i++) {
     await new Promise((r) => setTimeout(r, 10));
@@ -58,7 +57,6 @@ test('routing-command IPC enforces token auth, frame limits, smoke precondition,
   const { pipe, token } = JSON.parse(fs.readFileSync(endpointFile, 'utf8'));
   assert.ok(token && token.length === 64, '64-hex-char random token generated');
 
-  // 1. Wrong token rejected
   const unauth = JSON.parse(await sendIpc(pipe, { token: 'wrong', command: 'confirm-smoke' }));
   assert.match(unauth.error, /Unauthorized/);
 
@@ -66,27 +64,22 @@ test('routing-command IPC enforces token auth, frame limits, smoke precondition,
   const oversize = await sendIpc(pipe, 'x'.repeat(5000));
   assert.equal(oversize, '');
 
-  // 3. confirm-smoke blocked until a smoke report exists
   const noReport = JSON.parse(await sendIpc(pipe, { token, command: 'confirm-smoke' }));
   assert.match(noReport.error, /smoke report first/i);
 
-  // 4. confirm-smoke succeeds once smoke report is present
   state.set('routingSmokeReport', '/tmp/report.html');
   const ok = JSON.parse(await sendIpc(pipe, { token, command: 'confirm-smoke' }));
   assert.equal(state.get('routingSmokeConfirmed'), true);
   assert.ok(Array.isArray(ok.checklist) && ok.checklist.length === 1);
 
-  // 5. Unknown command rejected cleanly
   const unknown = JSON.parse(await sendIpc(pipe, { token, command: 'exec-shell' }));
   assert.match(unknown.error, /Unknown command/);
 
-  // 6. dispose removes endpoint file
   handle.dispose();
   assert.equal(fs.existsSync(endpointFile), false, 'endpoint cleaned up on dispose');
 });
 
 test('pdf-review sanitizes untrusted marks, embeds real PDF annotations, and enforces prompt budget', async () => {
-  // 1. cleanReview strips invalid kinds, non-positive pages, NaN/out-of-bounds coords, missing quads/comments
   const cleaned = cleanReview([
     { kind: 'javascript', page: 1, quads: [[0, 0, 10, 0, 0, 10, 10, 10]] },
     { kind: 'highlight', page: 0, quads: [[0, 0, 10, 0, 0, 10, 10, 10]] },
@@ -100,7 +93,6 @@ test('pdf-review sanitizes untrusted marks, embeds real PDF annotations, and enf
   assert.equal(cleaned[0].text, 'hello world');
   assert.equal(cleaned[2].kind, 'comment');
 
-  // 2. Real pdf-lib round-trip embedding Highlight, StrikeOut, and Comment
   const { PDFDocument } = require('../lib/vendor/pdf-lib/pdf-lib.min.js');
   const src = await PDFDocument.create();
   src.addPage([612, 792]);
@@ -110,13 +102,11 @@ test('pdf-review sanitizes untrusted marks, embeds real PDF annotations, and enf
   const annots = reloaded.getPages()[0].node.Annots();
   assert.equal(annots.size(), 3, 'all 3 review annotations embedded in PDF');
 
-  // 3. Out-of-range page throws explicit error
   await assert.rejects(
     () => annotatePdf(bytes, [{ kind: 'comment', page: 99, comment: 'bad', point: [1, 1] }]),
     /page no longer exists/i,
   );
 
-  // 4. reviewPrompt prioritizes comments first and truncates cleanly at 3600-char budget
   const prompt = reviewPrompt(cleaned);
   const lines = prompt.split('\n');
   assert.match(lines[1], /comment: Fix typo here/, 'comments ordered before highlights');
@@ -132,7 +122,6 @@ test('pdf-review sanitizes untrusted marks, embeds real PDF annotations, and enf
 });
 
 test('editor-theme parses JSONC safely, guards include cycles, and merges customizations', (t) => {
-  // 1. parseJsonc preserves // and /* inside strings, strips comments, trailing commas, and UTF-8 BOM
   const parsed = parseJsonc(`{
     // line comment
     "url": "https://example.com/*not-a-comment*/",
@@ -145,7 +134,6 @@ test('editor-theme parses JSONC safely, guards include cycles, and merges custom
   assert.equal(parsed.escaped, 'quote " // still string');
   assert.deepEqual(parsed.items, [1, 2]);
 
-  // 2. loadThemeFile follows includes and stops safely on circular include chains (depth < 8)
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-theme-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const baseFile = path.join(dir, 'base.json');
@@ -161,7 +149,6 @@ test('editor-theme parses JSONC safely, guards include cycles, and merges custom
   assert.equal(loaded.tokenColors.length, 2);
   assert.equal(loadThemeFile(cycleFile).colors['editor.background'], '#222222');
 
-  // 3. customizationRules + resolveEditorTheme merges global + per-theme overrides
   assert.equal(customizationRules(null).length, 0);
   const mockVscode = {
     workspace: {
@@ -225,7 +212,6 @@ test('pty-session manages terminal lifecycle, reuse, recreation on close, and su
   const claude = mgr.get('claude');
   assert.ok(claude instanceof AgentSession);
 
-  // Start + reuse
   const t1 = claude.ensureStarted();
   assert.equal(claude.ensureStarted(), t1, 'reuses live terminal');
   claude.focus();
@@ -233,13 +219,11 @@ test('pty-session manages terminal lifecycle, reuse, recreation on close, and su
   claude.send('hello', false);
   assert.deepEqual(sentByTerm.get(t1).at(-1), { text: 'hello', submit: false });
 
-  // Supervised fresh-session chaining sends /clear then handoff + batch prompt
   claude.runNextBatchInCleanSession('Summary of batch 1', 'Start batch 2');
   const tail = sentByTerm.get(t1).slice(-2);
   assert.deepEqual(tail[0], { text: '/clear', submit: true });
   assert.equal(tail[1].text, 'Summary of batch 1\n\n---\n\nStart batch 2');
 
-  // Closing terminal + refreshing command recreates with updated command on next start
   terminals.splice(terminals.indexOf(t1), 1);
   mgr.handleTerminalClosed(t1);
   mgr.refreshCommands([{ id: 'claude', command: '/usr/local/bin/claude' }]);
@@ -288,14 +272,12 @@ test('GitHub Actions workflows preserve concurrency, surgical path filters, comp
   const release = fs.readFileSync(path.join(wfDir, 'release.yml'), 'utf8');
   const desktopRelease = fs.readFileSync(path.join(wfDir, 'desktop-release.yml'), 'utf8');
 
-  // No deprecated Node 20 GitHub actions or invalid `if: ... secrets.*` across any workflow
   for (const name of fs.readdirSync(wfDir).filter((f) => f.endsWith('.yml'))) {
     const src = fs.readFileSync(path.join(wfDir, name), 'utf8');
     assert.doesNotMatch(src, /actions\/(checkout|setup-node|cache|upload-artifact|download-artifact)@v4\b/, `${name}: deprecated Node 20 action`);
     assert.doesNotMatch(src, /^\s*if:.*secrets\./m, `${name}: invalid secrets.* reference in if: expression`);
   }
 
-  // ci.yml: concurrency, path filter, npm cache, and ci-gate covers EVERY non-gate job
   assert.match(ci, /^concurrency:\s*\n\s+group:/m, 'ci.yml defines concurrency group');
   assert.match(ci, /cancel-in-progress:/, 'ci.yml cancels superseded PR runs');
   assert.match(ci, /cache:\s*npm/, 'ci.yml enables npm cache');
@@ -309,7 +291,6 @@ test('GitHub Actions workflows preserve concurrency, surgical path filters, comp
     assert.ok(gateNeeds.includes(id), `ci-gate must depend on "${id}" so skipped downstream jobs cannot mask failures`);
   }
 
-  // release.yml: preserves every release gate & shares Rust cache key with ci.yml
   assert.match(release, /docs\/release-notes\/\$\{GITHUB_REF_NAME\}\.md/, 'release.yml requires release notes file');
   assert.match(release, /no-visual-changes/, 'release.yml enforces hosted visual collage or explicit no-visual opt-out');
   assert.match(release, /ovsx publish/, 'release.yml publishes to Open VSX');
@@ -317,6 +298,5 @@ test('GitHub Actions workflows preserve concurrency, surgical path filters, comp
   assert.match(release, /gh release (create|upload)/, 'release.yml attaches to GitHub Release');
   assert.match(release, /key:\s*clanker-core-\$\{\{\s*matrix\.target\s*\}\}/, 'release.yml shares Rust cache key with ci.yml');
 
-  // desktop-release.yml: caches Rust workspace
   assert.match(desktopRelease, /Swatinem\/rust-cache@v2/, 'desktop-release.yml caches Rust dependencies');
 });

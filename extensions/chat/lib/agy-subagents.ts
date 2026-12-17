@@ -4,16 +4,10 @@ const os = require('node:os');
 const path = require('node:path');
 const { fileURLToPath } = require('node:url');
 
-/**
- * agy starts a subagent with `invoke_subagent` and returns at once; the subagent is its own conversation that
- * appends every step to <brain>/<conversation id>/.system_generated/logs/transcript.jsonl. headless agy streams
- * nothing of it, so this follows that file and turns its steps into the same `subagent_*` events Claude's
- * subagents produce, which is all the robot chip and its Agents sheet need.
- */
 const POLL_MS = 1500;
 const FIND_MS = 90000; // how long to look for a transcript that never shows up
-const IDLE_MS = 10 * 60000; // a transcript that stops growing this long is treated as ended
-const SEND_MESSAGE_SETTLE_MS = 3000; // complete promptly after send_message to parent finishes with no follow-up tool calls
+const IDLE_MS = 10 * 60000;
+const SEND_MESSAGE_SETTLE_MS = 3000;
 const ROOT_DIRS = ['antigravity-cli', 'antigravity-ide'];
 const at = (x) => (typeof x === 'string' ? x : '');
 const isSendMessageTool = (name) => at(name).replace(/[-_]/g, '').toLowerCase() === 'sendmessage';
@@ -25,25 +19,19 @@ function fileUriToPath(raw) {
   try { return fileURLToPath(trimmed); } catch { return null; }
 }
 
-/** Tool arguments arrive JSON-encoded a second time ("\"C:\\\\x\""): undo that so the card shows the plain value. */
 function plainArgs(args = {}) {
   const out: Record<string, any> = {};
   for (const [key, value] of Object.entries(args || {})) {
-    if (typeof value === 'string' && /^".*"$/s.test(value)) { try { out[key] = JSON.parse(value); continue; } catch { /* keep as is */ } }
+    if (typeof value === 'string' && /^".*"$/s.test(value)) { try { out[key] = JSON.parse(value); continue; } catch {   } }
     out[key] = value;
   }
   return out;
 }
 
-/** The result text of a tool step, without the "Created At / Completed At" header lines agy puts on it. */
 function stepOutput(content) {
   return at(content).split('\n').filter((line) => !/^(Created|Completed) At:/.test(line)).join('\n').trim().slice(0, 2000);
 }
 
-/**
- * One transcript step -> the events for the viewer. `state.pending` holds the tool calls still waiting for their
- * result step (results come back one step each, in call order). Returns { events, finished }.
- */
 function transcriptEvents(entry, state, describe) {
   const events = [];
   let finished = false;
@@ -118,11 +106,10 @@ class AgySubagents {
     this.describe = describe || (() => '');
     this.roots = ROOT_DIRS.map((dir) => path.join(home, '.gemini', dir, 'brain'));
     this.pollMs = pollMs; this.findMs = findMs; this.idleMs = idleMs; this.sendMessageSettleMs = sendMessageSettleMs; this.now = now;
-    this.watchers = new Map(); // viewer id -> { file, offset, partial, state, timer, startedAt, lastGrowth, ... }
+    this.watchers = new Map();
     this.claimed = new Set(); // transcripts already followed, so two launches never share one
   }
 
-  /** A subagent was launched: `id` names it in the viewer, `parentId` is the conversation that started it. */
   launch({ id, parentId, conversationId, logPath = null, role, typeName, prompt, model = '' }) {
     if (this.watchers.has(id)) return;
     const cleanModel = at(model).trim();
@@ -159,10 +146,9 @@ class AgySubagents {
     this.poll(watcher);
   }
 
-  /** The launch call came back: the subagent keeps working after it. */
   launched(id, conversationId, logPath = null) {
     const watcher = this.watchers.get(id);
-    if (!watcher) return; // it already finished (or was stopped) before its launch call reported back
+    if (!watcher) return;
     if (conversationId && !watcher.conversationId) watcher.conversationId = conversationId;
     if (logPath && !watcher.logPath) watcher.logPath = fileUriToPath(logPath);
     if (!watcher.launchedEmitted) {
@@ -203,7 +189,6 @@ class AgySubagents {
     this.emit({ type: 'subagent_end', id, output: at(output), error: true, launched: false });
   }
 
-  /** The transcript that belongs to this launch: direct logPath, else by conversation id, else the newest one whose first message is from the parent with this prompt. */
   findTranscript(watcher) {
     if (watcher.logPath && fs.existsSync(watcher.logPath)) return watcher.logPath;
     const suffix = path.join('.system_generated', 'logs', 'transcript.jsonl');
@@ -211,7 +196,7 @@ class AgySubagents {
       for (const root of this.roots) { const file = path.join(root, watcher.conversationId, suffix); if (fs.existsSync(file)) return file; }
       return null;
     }
-    const probe = JSON.stringify(watcher.prompt.slice(0, 120)).slice(1, -1); // as the transcript's first line spells it
+    const probe = JSON.stringify(watcher.prompt.slice(0, 120)).slice(1, -1);
     for (const root of this.roots) {
       let names = [];
       try { names = fs.readdirSync(root); } catch { continue; }
@@ -265,7 +250,7 @@ class AgySubagents {
     } catch { return; }
     watcher.offset = size;
     const lines = (watcher.partial + text).split('\n');
-    watcher.partial = lines.pop(); // the last line may still be half written
+    watcher.partial = lines.pop();
     for (const line of lines) {
       if (!line.trim()) continue;
       let entry;
@@ -291,7 +276,6 @@ class AgySubagents {
     this.watchers.delete(id);
   }
 
-  /** The agy process is gone and took its subagents along: read what they wrote last, then close whatever is unfinished. */
   endAll(status) {
     for (const watcher of [...this.watchers.values()]) {
       if (status !== 'stopped') this.poll(watcher);

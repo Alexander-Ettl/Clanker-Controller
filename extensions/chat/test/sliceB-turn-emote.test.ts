@@ -93,7 +93,6 @@ test('deterministicEmote scans thought cues only when no active tool is matched'
     assert.equal(cleanEmoji(res.emoji), res.emoji);
   }
 
-  // Active tool wins over thought cues.
   assert.equal(
     deterministicEmote({ toolKind: 'edit', thoughtText: 'All tests passed and shipped!' }).emoji,
     '🔨',
@@ -125,7 +124,6 @@ test('parseEmoteResponse handles valid JSON, fenced JSON, bare emoji, rejections
   assert.deepEqual(parseEmoteResponse(' 🎯 '), { emoji: '🎯', tapback: '' });
   assert.deepEqual(parseEmoteResponse('"🔍"'), { emoji: '🔍', tapback: '' });
 
-  // Non-emoji rejections
   for (const bad of ['', '   ', 'thinking', ':thumbsup:', 'ok', '123', 'two 🎉 emojis', null, undefined, 42]) {
     assert.deepEqual(parseEmoteResponse(bad), { emoji: '', tapback: '' }, `expected rejection for ${String(bad)}`);
   }
@@ -154,9 +152,9 @@ test('TurnEmoteTracker emits deterministic tool emotes immediately and dedupes c
   });
 
   tracker.observeTool({ toolKind: 'read', toolName: 'read_file' });
-  tracker.observeTool({ toolKind: 'view', toolName: 'view_file' }); // same emoji 📖 -> deduped
+  tracker.observeTool({ toolKind: 'view', toolName: 'view_file' });
   tracker.observeTool({ toolKind: 'edit', toolName: 'edit_file' });
-  tracker.observeTool({ toolKind: 'edit', toolName: 'edit_file', error: true }); // error -> 🐛
+  tracker.observeTool({ toolKind: 'edit', toolName: 'edit_file', error: true });
 
   assert.deepEqual(emotes, [
     { emoji: '📖', label: 'Reading', source: 'deterministic' },
@@ -172,9 +170,9 @@ test('TurnEmoteTracker sends compact 250-char payload, enforces debounce, maxCal
   const emotes: Array<{ emoji: string; label?: string; source: string }> = [];
   const responses = [
     '{"emoji":"🔬","tapback":""}',
-    '{"emoji":"🔬","tapback":""}', // duplicate emoji -> should not re-emit
+    '{"emoji":"🔬","tapback":""}',
     '{"emoji":"🚀","tapback":""}',
-    '{"emoji":"🎉","tapback":""}', // would be 4th call -> blocked by cap
+    '{"emoji":"🎉","tapback":""}',
   ];
 
   const tracker = new TurnEmoteTracker({
@@ -190,12 +188,10 @@ test('TurnEmoteTracker sends compact 250-char payload, enforces debounce, maxCal
     onEmote: (ev: { emoji: string; label?: string; source: string }) => emotes.push(ev),
   });
 
-  // Short thought (< 40 chars): emits instant deterministic emote, makes 0 LLM calls.
   tracker.observeThought('Checking files...');
   assert.equal(payloads.length, 0);
   assert.deepEqual(emotes, [{ emoji: '💡', label: 'Thinking', source: 'deterministic' }]);
 
-  // Long thought (> 250 chars): fires call #1 immediately with only the last 250 chars.
   const longThought = `${'A'.repeat(300)}TAIL_MARKER_${'b'.repeat(60)}`;
   tracker.observeThought(longThought);
   await sleep(10);
@@ -209,7 +205,6 @@ test('TurnEmoteTracker sends compact 250-char payload, enforces debounce, maxCal
   assert.equal(payloads[0].messages[1].content.length, 250);
   assert.ok(payloads[0].messages[1].content.includes('TAIL_MARKER_'));
 
-  // Same tail again after debounce window -> fingerprint unchanged -> no new LLM call.
   clock = 5000;
   tracker.observeThought(longThought);
   await sleep(10);
@@ -220,19 +215,16 @@ test('TurnEmoteTracker sends compact 250-char payload, enforces debounce, maxCal
   tracker.observeThought('Second distinct reasoning thought that is definitely over forty characters long.');
   assert.equal(payloads.length, 1);
 
-  // Advance clock past debounceMs -> cancels timer and fires call #2 (returns same emoji 🔬 -> deduped).
   clock = 5000;
   tracker.observeThought('Third distinct reasoning thought that is definitely over forty characters long.');
   await sleep(10);
   assert.equal(payloads.length, 2);
 
-  // Advance clock past debounceMs -> fires call #3 (returns 🚀 -> emitted).
   clock = 10000;
   tracker.observeThought('Fourth distinct reasoning thought that is definitely over forty characters long.');
   await sleep(10);
   assert.equal(payloads.length, 3);
 
-  // Advance clock again -> capped at maxCallsPerTurn = 3 (no 4th call).
   clock = 20000;
   tracker.observeThought('Fifth distinct reasoning thought that should be capped and never sent to cloud.');
   await sleep(10);
@@ -244,7 +236,6 @@ test('TurnEmoteTracker sends compact 250-char payload, enforces debounce, maxCal
     { emoji: '🚀', source: 'llm' },
   ]);
 
-  // reset() restores full per-turn budget.
   tracker.reset();
   clock = 21000;
   tracker.observeThought('Fresh turn reasoning thought that is well over forty characters long to trigger.');
@@ -269,7 +260,6 @@ test('TurnEmoteTracker coalesces rapid streaming chunks via real debounce timer'
   await sleep(5);
   assert.equal(sent.length, 1);
 
-  // Rapid burst within debounceMs: only the latest tail should be sent once the timer fires.
   tracker.observeThought('Intermediate chunk A long enough to queue');
   tracker.observeThought('Intermediate chunk B long enough to replace A');
   tracker.observeThought('Final coalesced chunk C long enough to send');
@@ -305,7 +295,6 @@ test('TurnEmoteTracker caps early tapback to at most 1 per turn and ignores late
   await sleep(10);
   assert.equal(tapbacks.length, 0);
 
-  // Early thought (isEarly: true) triggers tapback once.
   clock = 3000;
   tracker.observeThought('Early thought agreeing with the user idea clearly!', { isEarly: true });
   await sleep(10);
@@ -390,24 +379,20 @@ test('TurnEmoteTracker is strictly fail-open on timeouts, rejected errors, inval
     onEmote: (ev: { emoji: string; label?: string; source: string }) => emotes.push(ev),
   });
 
-  // Attempt 1: times out cleanly without throwing.
   tracker.observeThought('Attempt one thought that triggers a hung cloud call');
   await sleep(55);
   assert.equal(tracker.inFlight, false);
 
-  // Attempt 2: rejects cleanly without throwing.
   clock = 2000;
   tracker.observeThought('Attempt two thought that triggers a rejected error');
   await sleep(15);
   assert.equal(tracker.inFlight, false);
 
-  // Attempt 3: malformed non-emoji output is ignored.
   clock = 3000;
   tracker.observeThought('Attempt three thought that gets garbage text output');
   await sleep(15);
   assert.equal(tracker.inFlight, false);
 
-  // Attempt 4: tracker still recovers and emits valid LLM emoji.
   clock = 4000;
   tracker.observeThought('Attempt four thought that succeeds after prior errors');
   await sleep(15);

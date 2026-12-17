@@ -10,7 +10,6 @@ const { shapeQuotas } = require('../lib/quota-bridge.ts');
 const { getQuotas } = require('../lib/quota-sources.ts');
 
 const NOW = Date.parse('2026-11-25T12:00:00Z');
-// The reply's shape for a Copilot Free account, as GitHub returned it (identifiers removed).
 const FREE = {
   access_type_sku: 'free_limited_copilot', copilot_plan: 'individual', quota_reset_date_utc: '2026-12-01T00:00:00.000Z',
   quota_snapshots: {
@@ -87,7 +86,7 @@ test('the request carries the token only to api.github.com, is cached, and stays
 test('the Copilot CLI sign-in is read from its config, comment lines and all; other hosts do not count', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'copilot-home-'));
   const saved = process.env.COPILOT_HOME;
-  delete process.env.COPILOT_HOME; // this test is about the default folder
+  delete process.env.COPILOT_HOME;
   try {
     fs.mkdirSync(path.join(home, '.copilot'));
     const write = (config) => fs.writeFileSync(path.join(home, '.copilot', 'config.json'), `// User settings belong in settings.json.\n// This file is managed automatically.\n${JSON.stringify(config)}`);

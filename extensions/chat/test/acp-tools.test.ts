@@ -112,7 +112,6 @@ test('classifyAcpTool: Block Goose namespaced toolset', () => {
 
 test('classifyAcpTool: Kimi CLI, Cline, Qwen Code / Gemini CLI, Mistral Vibe', () => {
   const cases = [
-    // Kimi CLI
     ['Shell', 'execute', 'shell'],
     ['ReadFile', 'read', 'read'],
     ['ReadMediaFile', 'read', 'read'],
@@ -126,7 +125,6 @@ test('classifyAcpTool: Kimi CLI, Cline, Qwen Code / Gemini CLI, Mistral Vibe', (
     ['Task', 'other', 'agent'],
     ['AskUserQuestion', 'other', 'question'],
     ['Think', 'think', 'think'],
-    // Cline
     ['execute_command', 'execute', 'shell'],
     ['read_file', 'read', 'read'],
     ['write_to_file', 'edit', 'edit'],
@@ -142,7 +140,6 @@ test('classifyAcpTool: Kimi CLI, Cline, Qwen Code / Gemini CLI, Mistral Vibe', (
     ['new_task', 'other', 'agent'],
     ['plan_mode_respond', 'other', 'plan'],
     ['load_mcp_documentation', 'other', 'plug'],
-    // Qwen Code / Gemini CLI
     ['run_shell_command', 'execute', 'shell'],
     ['read_many_files', 'read', 'read'],
     ['write_file', 'edit', 'edit'],
@@ -153,7 +150,6 @@ test('classifyAcpTool: Kimi CLI, Cline, Qwen Code / Gemini CLI, Mistral Vibe', (
     ['web_fetch', 'fetch', 'web'],
     ['save_memory', 'other', 'memory'],
     ['write_todos', 'other', 'todo'],
-    // Mistral Vibe
     ['search_replace', 'edit', 'edit'],
     ['todo', 'other', 'todo'],
     ['ask_user_question', 'other', 'question'],
@@ -165,7 +161,6 @@ test('classifyAcpTool: Kimi CLI, Cline, Qwen Code / Gemini CLI, Mistral Vibe', (
 
 test('classifyAcpTool: Kiro, Auggie, Amp, Factory Droid, Junie, Cursor, Codex, Claude, Copilot', () => {
   const cases = [
-    // Kiro
     ['fs_read', 'read', 'read'],
     ['fsRead', 'read', 'read'],
     ['fs_write', 'edit', 'edit'],
@@ -175,7 +170,6 @@ test('classifyAcpTool: Kiro, Auggie, Amp, Factory Droid, Junie, Cursor, Codex, C
     ['thinking', 'think', 'think'],
     ['knowledge', 'other', 'memory'],
     ['use_aws', 'other', 'plug'],
-    // Auggie / Augment
     ['str-replace-editor', 'edit', 'edit'],
     ['str-replace-editor', 'read', 'read'],
     ['save-file', 'edit', 'edit'],
@@ -189,7 +183,6 @@ test('classifyAcpTool: Kiro, Auggie, Amp, Factory Droid, Junie, Cursor, Codex, C
     ['github-api', 'other', 'git'],
     ['diagnostics', 'other', 'lsp'],
     ['get_diagnostics', 'other', 'lsp'],
-    // Amp
     ['oracle', 'other', 'agent'],
     ['librarian', 'other', 'agent'],
     ['finder', 'search', 'search'],
@@ -197,14 +190,12 @@ test('classifyAcpTool: Kiro, Auggie, Amp, Factory Droid, Junie, Cursor, Codex, C
     ['read_web_page', 'fetch', 'web'],
     ['create_file', 'edit', 'edit'],
     ['edit_file', 'edit', 'edit'],
-    // Factory Droid
     ['Execute', 'execute', 'shell'],
     ['LS', 'read', 'read'],
     ['Create', 'edit', 'edit'],
     ['ApplyPatch', 'edit', 'edit'],
     ['FetchUrl', 'fetch', 'web'],
     ['MCP:linear', 'other', 'plug'],
-    // File ops / Git / Mode / MCP / Clanker specialized
     ['Delete', 'delete', 'delete'],
     ['Move', 'move', 'move'],
     ['Rename', 'move', 'move'],
@@ -344,7 +335,7 @@ test('extractAcpToolDetails: Claude-ACP _meta.claudeCode.toolName + shell summar
   assert.equal(editDetails.uiKind, 'edit');
   assert.equal(editDetails.file, 'src/app.js');
   assert.equal(editDetails.command, 'src/app.js');
-  assert.equal(editDetails.summary, undefined); // redundant with `Edit src/app.js`
+  assert.equal(editDetails.summary, undefined);
   assert.equal(editDetails.diff, '-const port = 3000;\n+const port = 8080;');
 });
 
@@ -388,7 +379,6 @@ test('extractAcpToolDetails: Goose developer__text_editor (view vs str_replace) 
 });
 
 test('extractAcpToolDetails: OpenCode edit/multiedit/todowrite, Kimi StrReplaceFile, Cline SEARCH/REPLACE, Codex apply_patch', () => {
-  // OpenCode edit (oldString / newString)
   const ocEdit = extractAcpToolDetails({
     name: 'edit',
     kind: 'edit',
@@ -397,7 +387,6 @@ test('extractAcpToolDetails: OpenCode edit/multiedit/todowrite, Kimi StrReplaceF
   assert.equal(ocEdit.file, 'a.ts');
   assert.equal(ocEdit.diff, '-a = 1\n+a = 2');
 
-  // OpenCode multiedit
   const ocMulti = extractAcpToolDetails({
     name: 'multiedit',
     kind: 'edit',
@@ -411,7 +400,6 @@ test('extractAcpToolDetails: OpenCode edit/multiedit/todowrite, Kimi StrReplaceF
   }, '/proj');
   assert.equal(ocMulti.diff, '-x\n+y\n-m\n+n');
 
-  // OpenCode todowrite
   const ocTodo = extractAcpToolDetails({
     name: 'todowrite',
     kind: 'other',
@@ -426,7 +414,6 @@ test('extractAcpToolDetails: OpenCode edit/multiedit/todowrite, Kimi StrReplaceF
   assert.equal(ocTodo.command, 'Write tests (2/2)');
   assert.equal(ocTodo.output, '✓ Read schema\n▸ Write tests');
 
-  // Kimi StrReplaceFile ({ path, edit: { old, new } })
   const kimiEdit = extractAcpToolDetails({
     name: 'StrReplaceFile',
     kind: 'edit',
@@ -435,7 +422,6 @@ test('extractAcpToolDetails: OpenCode edit/multiedit/todowrite, Kimi StrReplaceF
   assert.equal(kimiEdit.file, 'main.py');
   assert.equal(kimiEdit.diff, '-print(1)\n+print(2)');
 
-  // Cline replace_in_file (<<<<<<< SEARCH ... ======= ... >>>>>>> REPLACE)
   const clineEdit = extractAcpToolDetails({
     title: 'replace_in_file: src/ui.tsx',
     kind: 'edit',
@@ -447,7 +433,6 @@ test('extractAcpToolDetails: OpenCode edit/multiedit/todowrite, Kimi StrReplaceF
   assert.equal(clineEdit.toolName, 'replace_in_file');
   assert.equal(clineEdit.diff, '-const x = 1;\n+const x = 2;');
 
-  // Codex apply_patch (*** Begin Patch)
   const codexPatch = extractAcpToolDetails({
     name: 'apply_patch',
     kind: 'edit',
@@ -500,7 +485,6 @@ test('extractAcpToolDetails: move, read_many_files, search_files, argv commands,
   }, '/proj');
   assert.equal(argvShell.command, 'git commit -m "hello world"');
 
-  // Rich content blocks: text, resource, resource_link, wrapped & direct image, explicit diff, terminal
   const rich = extractAcpToolDetails({
     toolCallId: 'rich_1',
     name: 'edit',

@@ -69,7 +69,6 @@ test('reactionMcpEntry returns ACP v1 stdio MCP descriptor with defaults and ove
 });
 
 test('extractInlineReaction and stripInlineReactBlocks handle valid, mixed, malformed, and non-emoji blocks safely', () => {
-  // Leading react block + prose
   const lead = '```clanker-ui\n{"type":"react","emoji":"👍"}\n```\n\nOn it right away.';
   assert.deepEqual(reactionMcp.extractInlineReaction(lead), {
     emoji: '👍',
@@ -77,18 +76,15 @@ test('extractInlineReaction and stripInlineReactBlocks handle valid, mixed, malf
   });
   assert.equal(reactionMcp.stripInlineReactBlocks(lead), 'On it right away.');
 
-  // Multi-codepoint single grapheme emoji (ZWJ / skin tone / flag)
   assert.equal(reactionMcp.extractInlineReaction('```clanker-ui\n{"type":"react","emoji":"👩‍💻"}\n```').emoji, '👩‍💻');
   assert.equal(reactionMcp.extractInlineReaction('```clanker-ui\n{"type":"react","emoji":"👍🏽"}\n```').emoji, '👍🏽');
   assert.equal(reactionMcp.extractInlineReaction('```clanker-ui\n{"type":"react","emoji":"🇦🇹"}\n```').emoji, '🇦🇹');
 
-  // Standalone react block strips cleanly to empty string
   assert.deepEqual(
     reactionMcp.extractInlineReaction('```clanker-ui\n{"type":"react","emoji":"🎉"}\n```'),
     { emoji: '🎉', cleaned: '' },
   );
 
-  // Mixed react + chart blocks: strips react, collapses blank lines, keeps chart 100% intact
   const mixed = [
     'Here are the results:',
     '',
@@ -107,27 +103,22 @@ test('extractInlineReaction and stripInlineReactBlocks handle valid, mixed, malf
     'Here are the results:\n\n```clanker-ui\n{"type":"chart","variant":"bar","data":[{"label":"v1","value":120},{"label":"v2","value":45}]}\n```',
   );
 
-  // Multiple valid react blocks: first emoji wins, all valid react blocks stripped
   const multi = '```clanker-ui\n{"type":"react","emoji":"👍"}\n```\n\nDone!\n\n```clanker-ui\n{"type":"react","emoji":"🎉"}\n```';
   assert.deepEqual(reactionMcp.extractInlineReaction(multi), { emoji: '👍', cleaned: 'Done!' });
 
-  // Malformed JSON is left completely untouched
   const malformed = 'Intro\n\n```clanker-ui\n{"type":"react","emoji":\n```';
   assert.deepEqual(reactionMcp.extractInlineReaction(malformed), { emoji: '', cleaned: malformed });
 
-  // Non-emoji strings & multi-emoji strings are rejected and left untouched
   for (const badEmoji of ['ok', ':thumbsup:', '👍👍', '']) {
     const md = `Hello\n\n\`\`\`clanker-ui\n{"type":"react","emoji":"${badEmoji}"}\n\`\`\``;
     assert.deepEqual(reactionMcp.extractInlineReaction(md), { emoji: '', cleaned: md });
   }
 
-  // Non-react clanker-ui block only is untouched verbatim
   const chartOnly = '```clanker-ui\n{"type":"metric","items":[{"label":"p95","value":"42ms"}]}\n```\n';
   assert.deepEqual(reactionMcp.extractInlineReaction(chartOnly), { emoji: '', cleaned: chartOnly });
 });
 
 test('AcpClient passes clanker MCP server when promptReactions is enabled without duplicating', async () => {
-  // Enabled via constructor option
   const harnessOn = createMockAcpHarness();
   const clientOn = new AcpClient({
     agent: 'acp:mock',
@@ -147,7 +138,6 @@ test('AcpClient passes clanker MCP server when promptReactions is enabled withou
     assert.equal(newReq.params.mcpServers[0].name, 'docs');
     assert.deepEqual(newReq.params.mcpServers[1], reactionMcp.reactionMcpEntry());
 
-    // Passing an existing 'clanker' server does NOT duplicate it
     await clientOn.loadSession('acp-sess-old', {
       cwd: '/work',
       mcpServers: [{ name: 'clanker', command: '/custom/node', args: ['/custom.js'], env: [] }],
@@ -160,7 +150,6 @@ test('AcpClient passes clanker MCP server when promptReactions is enabled withou
     clientOn.dispose();
   }
 
-  // Disabled by default (and overrideable per prompt/ensureSession call)
   const harnessOff = createMockAcpHarness();
   const clientOff = new AcpClient({
     agent: 'acp:mock',
@@ -176,7 +165,6 @@ test('AcpClient passes clanker MCP server when promptReactions is enabled withou
     clientOff.dispose();
   }
 
-  // Pure helper deduplication check
   const merged = mergeReactionMcpServer([{ name: 'clanker', command: 'x', args: [], env: [] }], true);
   assert.equal(merged.length, 1);
 });
@@ -195,7 +183,6 @@ test('ACP bridge intercepts reaction and clanker_present tool_call/tool_call_upd
 
   harness.setOnPrompt((req) => {
     const sid = req.params.sessionId;
-    // 1. Reaction tool call via _meta.toolName + follow-up completed tool_call_update (without title/_meta)
     harness.sendFromAgent({
       method: 'session/update',
       params: {
@@ -223,7 +210,6 @@ test('ACP bridge intercepts reaction and clanker_present tool_call/tool_call_upd
       },
     });
 
-    // 2. Bare `react` title with deferred rawInput arriving only on tool_call_update
     harness.sendFromAgent({
       method: 'session/update',
       params: {
@@ -249,7 +235,6 @@ test('ACP bridge intercepts reaction and clanker_present tool_call/tool_call_upd
       },
     });
 
-    // 3. clanker_present tool call -> emits clean fenced clanker-ui delta, suppresses tool_start & tool_end
     harness.sendFromAgent({
       method: 'session/update',
       params: {
@@ -279,7 +264,6 @@ test('ACP bridge intercepts reaction and clanker_present tool_call/tool_call_upd
       },
     });
 
-    // 4. Normal non-reaction tool call still renders normally
     harness.sendFromAgent({
       method: 'session/update',
       params: {
@@ -319,7 +303,6 @@ test('ACP bridge intercepts reaction and clanker_present tool_call/tool_call_upd
     client.dispose();
   }
 
-  // Pure mapper check for channel-style __add_reaction
   const mapped = mapSessionUpdateEvents({
     update: {
       sessionUpdate: 'tool_call',
@@ -348,7 +331,6 @@ test('StreamEngine supports reactions across Claude, Copilot, and inline fallbac
     const parsedCfg = JSON.parse(fs.readFileSync(cfgPath, 'utf8'));
     assert.equal(parsedCfg.mcpServers.clanker.args[0], require.resolve('../lib/reaction-mcp.ts'));
 
-    // Copilot MCP tool.execution_start for clanker/react becomes reaction and suppresses tool_end
     const copilotEvents: Array<Record<string, any>> = [];
     copilotOn.on('event', (ev: Record<string, any>) => copilotEvents.push(ev));
     for (const ev of normalizeEvents({
@@ -360,7 +342,6 @@ test('StreamEngine supports reactions across Claude, Copilot, and inline fallbac
     copilotOn.dispatchNormalizedEvent({ type: 'tool_end', toolId: 'cp-r1', output: 'Reacted 🔥', error: false, diff: '', agent: 'copilot' }, {}, 'copilot');
     assert.deepEqual(copilotEvents, [{ type: 'reaction', toolId: 'cp-r1', emoji: '🔥', agent: 'copilot' }]);
 
-    // 2. Non-MCP streaming CLI (Codex / Gemini): inline react block split across incremental deltas
     const engine = new StreamEngine({ cwd: process.cwd(), promptReactions: () => true });
     const seen: Array<Record<string, any>> = [];
     engine.on('event', (ev: Record<string, any>) => seen.push(ev));
@@ -373,7 +354,6 @@ test('StreamEngine supports reactions across Claude, Copilot, and inline fallbac
     assert.deepEqual(seen.filter((e) => e.type === 'reaction'), [{ type: 'reaction', emoji: '👀', agent: 'codex' }]);
     assert.deepEqual(seen.filter((e) => e.type === 'delta').map((e) => e.text), ['Looking into that now.']);
 
-    // 3. Non-MCP single-block CLI (Gemini / Grok): inline react block + chart block preserved
     const gemSeen: Array<Record<string, any>> = [];
     const gemEngine = new StreamEngine({ cwd: process.cwd(), promptReactions: () => true });
     gemEngine.on('event', (ev: Record<string, any>) => gemSeen.push(ev));
@@ -406,7 +386,6 @@ test('StreamEngine supports reactions across Claude, Copilot, and inline fallbac
 });
 
 test('RustStreamEngine forwards promptReactions to ACP agents, Rust ACP turns, and filters inline reactions', async () => {
-  // 1. JS ACP bridge via RustStreamEngine.acpAgents
   const harness = createMockAcpHarness();
   const acpClient = new AcpClient({
     agent: 'acp:mock',
@@ -449,7 +428,6 @@ test('RustStreamEngine forwards promptReactions to ACP agents, Rust ACP turns, a
     assert.deepEqual(events.filter((e) => e.type === 'reaction'), [{ type: 'reaction', emoji: '🙌', agent: 'acp:mock' }]);
     assert.deepEqual(events.filter((e) => e.type === 'delta').map((e) => e.text), ['All set!']);
 
-    // 2. Inline react filtering on Rust core events (non-MCP CLIs like Gemini/Codex)
     const coreEvents: Array<Record<string, any>> = [];
     const coreEngine = new RustStreamEngine({ cwd: '/work', promptReactions: () => true });
     coreEngine.on('event', (ev: Record<string, any>) => coreEvents.push(ev));
@@ -460,7 +438,6 @@ test('RustStreamEngine forwards promptReactions to ACP agents, Rust ACP turns, a
     assert.deepEqual(coreEvents.filter((e) => e.type === 'reaction'), [{ type: 'reaction', emoji: '✨', agent: 'gemini' }]);
     assert.deepEqual(coreEvents.filter((e) => e.type === 'delta').map((e) => e.text), ['Ready to help.']);
 
-    // 3. Rust ACP start_turn command sets promptReactions & CLANKER_REACTION_MCP_CONFIG
     const sentCommands: Array<Record<string, any>> = [];
     const fakeClient = {
       transport: 'stdio',

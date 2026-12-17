@@ -1,7 +1,5 @@
 'use strict';
 
-// Dependency-free OpenTimelineIO (.otio) parser & summary builder for Clanker Controller's inline OTIO card
-// and agent handoff validation (DaVinci Resolve / Premiere Pro / Remotion v4.0.544+).
 
 const fs = require('node:fs');
 const path = require('node:path');

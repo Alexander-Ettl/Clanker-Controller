@@ -1,15 +1,3 @@
-// QUOTA-02 visual & DOM verification against the real webview harness (no CLI, no model calls).
-// Verifies:
-//   1. No separate bottom .run-telemetry strip or .run-telemetry-toggle button is rendered.
-//   2. Completed turns place time · tokens · cost inline inside .msg-actions before the action buttons
-//      (Copy, Reply, Undo), omitting redundant elapsed/model/provider/account text from the row.
-//   3. Non-attributable runs keep the timestamp only (zero fabricated tokens/cost) while still exposing
-//      full stats on hover (title) and right-click "Copy stats".
-//   4. Hovering non-button areas of .msg-actions exposes full debug details via title, while action
-//      buttons retain their own button titles; right-clicking non-button areas shows "Copy stats" and
-//      copies the full details text (buttons do not show "Copy stats").
-//   5. Live turn_complete and saved-chat restore both work cleanly, including legacy turns without telemetry.
-// Saves tight dark & light crops to out/ui-review/quota02/.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -133,11 +121,9 @@ try {
       ],
     },
   });
-  // Attach Undo button to the latest turn so we verify exact order: time · tokens · cost · Copy · Reply · Undo
   await send({ type: 'undoOffer', count: 1 });
   await page.waitForTimeout(150);
 
-  // 1. No separate bottom strip or toggle button exists anywhere
   assert.equal(await page.locator('.run-telemetry').count(), 0, 'separate bottom .run-telemetry strip must be removed');
   assert.equal(await page.locator('.run-telemetry-toggle').count(), 0, 'separate .run-telemetry-toggle must be removed');
 
@@ -147,12 +133,9 @@ try {
   const stoppedActions = turns.nth(2).locator('.msg-assistant .msg-actions');
   const longActions = turns.nth(3).locator('.msg-assistant .msg-actions');
 
-  // Legacy turn has no run telemetry metadata
   assert.equal(await legacyActions.evaluate((el) => el.classList.contains('has-run-telemetry')), false);
   assert.equal(await legacyActions.getAttribute('data-run-stats'), null);
 
-  // Detail slider gating: levels 1-3 hide inline tokens & cost (keeping timestamp, hover details & Copy stats);
-  // levels 4-5 show inline time · tokens · cost.
   for (const lvl of [1, 2, 3]) {
     await send({ type: 'detailLevel', level: lvl });
     await page.waitForTimeout(40);
@@ -161,7 +144,6 @@ try {
     assert.equal(await longActions.locator('.msg-meta-stats .msg-time').isVisible(), true, `level ${lvl} keeps timestamp`);
   }
 
-  // Capture tight Level 3 (Balanced default) crop before switching to Level 4
   const longTurn = turns.nth(3);
   await longTurn.scrollIntoViewIfNeeded();
   await page.waitForTimeout(80);
@@ -194,11 +176,9 @@ try {
   await send({ type: 'detailLevel', level: 4 });
   await page.waitForTimeout(40);
 
-  // Short turn shows time · 1.5k tok · $0.01 before buttons at level 4
   assert.equal(await shortActions.locator('.msg-meta-stats .rt-tokens').textContent(), '1.5k tok');
   assert.equal(await shortActions.locator('.msg-meta-stats .rt-cost').textContent(), '$0.01');
 
-  // Non-attributable quota-stopped turn does NOT fabricate tokens or cost, but still exposes full details on hover
   assert.equal(await stoppedActions.evaluate((el) => el.classList.contains('has-run-telemetry')), true);
   assert.equal(await stoppedActions.locator('.rt-tokens').count(), 0, 'non-attributable run must not fabricate tokens');
   assert.equal(await stoppedActions.locator('.rt-cost').count(), 0, 'non-attributable run must not fabricate cost');
@@ -207,7 +187,6 @@ try {
   assert.match(stoppedTitle, /Per-run token\/cost consumption not reported by provider/);
   assert.match(stoppedTitle, /shared across 2 concurrent runs/);
 
-  // Long turn order & content: [time · 48.2k tok · $0.18] followed by Copy, Reply, Undo buttons
   assert.equal(await longActions.locator('.msg-meta-stats .rt-tokens').textContent(), '48.2k tok');
   assert.equal(await longActions.locator('.msg-meta-stats .rt-cost').textContent(), '$0.18');
   const longMetaText = (await longActions.locator('.msg-meta-stats').textContent()) || '';
@@ -222,7 +201,6 @@ try {
   assert.equal(childOrder[3], 'React to this reply', 'React button follows Reply');
   assert.match(String(childOrder[4]), /^Undo this turn:/, 'Undo button stays at the end');
 
-  // Hover title on row/meta vs button titles
   const longTitle = (await longActions.getAttribute('title')) || '';
   assert.match(longTitle, /Elapsed: 2m 14s/);
   assert.match(longTitle, /Model: Claude Opus 4\.6 · Account: Work/);
@@ -249,7 +227,6 @@ try {
   await setTheme(true);
   await captureCrop('run-telemetry-light.png');
 
-  // Right-click on the timestamp inside .msg-meta-stats -> opens "Copy stats", capture menu crop, then click to copy
   await setTheme(false);
   await longActions.locator('.msg-time').click({ button: 'right' });
   await page.waitForTimeout(80);
@@ -262,7 +239,6 @@ try {
   assert.equal(copied.length, 1);
   assert.equal(copied[0], longTitle, 'Copy stats must copy the exact multi-line debug details');
 
-  // Constrained sidebar width check: zero horizontal overflow
   await page.setViewportSize({ width: 340, height: 860 });
   await page.waitForTimeout(60);
   const overflowPx = await longActions.evaluate((el) => el.scrollWidth - el.clientWidth);
@@ -270,7 +246,6 @@ try {
   await page.setViewportSize({ width: 820, height: 860 });
   await page.waitForTimeout(40);
 
-  // Also test live turn_complete event delivery
   await send({ type: 'userMessage', text: 'Live telemetry turn', at: new Date(nowMs).toISOString() });
   await send({ type: 'routing', agentId: 'claude', modelLabel: 'Claude Opus 4.6' });
   await send({ type: 'delta', text: 'Finished live turn cleanly.', agent: 'claude', modelLabel: 'Claude Opus 4.6' });

@@ -7,15 +7,12 @@ const MPRIS = 'org.mpris.MediaPlayer2.';
 const OBJECT = '/org/mpris/MediaPlayer2';
 const PLAYER = 'org.mpris.MediaPlayer2.Player';
 
-// Windows: the helper owns the exact sessions it paused. Closing stdin restores them,
-// including when the extension host exits unexpectedly.
-// Linux: every MPRIS player (browsers, Spotify, VLC, mpv) that is playing gets Pause, and exactly those get Play on resume.
 class MediaPause {
   constructor({ spawnImpl = spawn, platform = process.platform, timeoutMs = 4000 } = {}) {
     Object.assign(this, { spawn: spawnImpl, platform, timeoutMs });
     this.child = null;
-    this.paused = []; // Linux: bus names this instance paused
-    this.generation = 0; // a resume() that arrives while pause() is still asking players cancels it
+    this.paused = [];
+    this.generation = 0;
   }
 
   pause() {
@@ -46,7 +43,7 @@ class MediaPause {
     const child = this.child;
     this.child = null;
     // Do not kill the helper: its finally block must restore playback.
-    try { child?.stdin.end(); } catch { /* an exited helper already restored playback */ }
+    try { child?.stdin.end(); } catch {   }
   }
 
   /** Runs a command, resolves with its stdout ('' when it is missing, fails or takes too long). */
@@ -55,7 +52,7 @@ class MediaPause {
       let child;
       let out = '';
       try { child = this.spawn(command, args, { stdio: ['ignore', 'pipe', 'ignore'] }); } catch { resolve(''); return; }
-      const timer = setTimeout(() => { try { child.kill(); } catch { /* gone */ } resolve(out); }, this.timeoutMs);
+      const timer = setTimeout(() => { try { child.kill(); } catch {   } resolve(out); }, this.timeoutMs);
       child.stdout?.on('data', chunk => { out += chunk.toString('utf8'); });
       child.once('error', () => { clearTimeout(timer); resolve(''); });
       child.once('close', () => { clearTimeout(timer); resolve(out); });
@@ -71,7 +68,7 @@ class MediaPause {
     const playing = (await Promise.all(names.map(async name => /"Playing"/.test(await this.bus('get-property', name, OBJECT, PLAYER, 'PlaybackStatus')) ? name : null))).filter(Boolean);
     this.paused = playing;
     await Promise.all(playing.map(name => this.bus('call', name, OBJECT, PLAYER, 'Pause')));
-    if (generation !== this.generation) this.resumeMpris(); // the recording failed to start while we were pausing
+    if (generation !== this.generation) this.resumeMpris();
   }
 
   resumeMpris() {

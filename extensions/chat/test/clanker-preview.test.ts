@@ -1,8 +1,5 @@
 'use strict';
 
-// Fast unit tests for `clanker-preview` CLI parsing, size clamping, validation rules,
-// render lock serialization, and published wrapper script.
-// Full headless Chromium 3D/2D rendering E2E lives in `clanker-preview-ui.mjs` (`npm run test:preview-ui`).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

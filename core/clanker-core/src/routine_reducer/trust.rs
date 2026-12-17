@@ -62,7 +62,6 @@ pub fn gate_trust_fingerprint(routine: &Routine) -> Option<String> {
     )
 }
 
-// SHA-256 compression and padding (FIPS 180-4), used only for the existing gate trust format.
 fn sha256(mut bytes: Vec<u8>) -> [u32; 8] {
     const K: [u32; 64] = [
         0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4,

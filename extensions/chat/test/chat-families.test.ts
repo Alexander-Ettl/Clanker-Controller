@@ -33,7 +33,6 @@ test('collapseForkFamilies shows strictly 1 representative per family even when 
   assert.deepEqual(family.models, ['codex', 'gemini', 'claude']);
   assert.deepEqual(family.branchTitles, ['Second revert', 'First revert', 'Main chat']);
 
-  // When an older branch is actively selected, that branch becomes the single representative.
   const withSelected = sessions.map((s) => ({ ...s, selected: s.id === 'fork1' }));
   const collapsedSelected = collapseForkFamilies(withSelected);
   assert.equal(collapsedSelected.length, 2);
@@ -116,7 +115,6 @@ test('ChatWindowManager.deleteChat supports branch-only deletion (re-parenting +
       runFor(id) { return { chat: { id: id || 'fresh-chat', projectId: null } }; },
     });
 
-    // listChats collapses the 3-branch family into 1 entry.
     const listedBefore = manager.listChats();
     assert.equal(listedBefore.length, 2);
     const famBefore = listedBefore.find((c) => c.familyRootId === root.id);
@@ -124,18 +122,15 @@ test('ChatWindowManager.deleteChat supports branch-only deletion (re-parenting +
     assert.equal(famBefore.branchCount, 3);
     assert.equal(famBefore.pinned, true);
 
-    // Deleting only the middle branch re-parents leaf -> root, transfers pin -> root, and switches open host -> root.
     await manager.deleteChat(mid.id, { scope: 'branch' });
     assert.equal(store.load(mid.id), null);
     assert.equal(store.load(leaf.id).forkedFrom, root.id, 'child is re-parented to deleted node parent');
     assert.deepEqual(restoredCalls, [root.id], 'open host falls back to parent branch');
     assert.deepEqual(pins, [root.id], 'pin transfers to fallback branch');
 
-    // Unpinning the leaf unpins the whole family even though root held the pin.
     await manager.pinChat(leaf.id, false);
     assert.deepEqual(pins, []);
 
-    // Deleting the entire remaining family removes both root and leaf, leaving solo intact.
     await manager.deleteChat(root.id, { scope: 'family' });
     assert.equal(store.load(root.id), null);
     assert.equal(store.load(leaf.id), null);
@@ -159,7 +154,6 @@ test('collapseForkFamilies and activeBranchCount exclude merged routine lanes fr
   assert.equal(collapsed.length, 1);
   assert.equal(collapsed[0].branchCount, 1, 'family branchCount returns to 1 after lanes merge');
 
-  // When 1 of the 3 lanes is still unmerged, active branchCount is 2 (Main + 1 open lane)
   const partial = sessions.map((s) => (s.id === 'w3' ? { ...s, mergedInto: null } : s));
   assert.equal(activeBranchCount(partial), 2);
 });

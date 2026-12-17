@@ -1,7 +1,5 @@
 'use strict';
 
-// Deterministic Markdown -> Routine IR v1 compiler (LOOP-05).
-// Zero external dependencies; matches rust/protocol/schema/routine.schema.json.
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
@@ -54,7 +52,6 @@ function unwrapPromptBody(rawBody) {
   return m ? m[1].trim() : trimmed;
 }
 
-/** Converts a POSIX glob (`*`, `**`, `?`) into a RegExp and tests a normalized relative path. */
 function globMatch(filePath, pattern) {
   const normFile = String(filePath || '').replace(/\\/g, '/').replace(/^\.\//, '');
   const normPat = String(pattern || '').replace(/\\/g, '/').replace(/^\.\//, '');
@@ -84,7 +81,6 @@ function globMatch(filePath, pattern) {
   return new RegExp(re).test(normFile);
 }
 
-/** Checks a list of changed repo-relative files against optional `allow` and `deny` glob arrays. */
 function verifyPathScope(files, { allow = [], deny = [] } = {}) {
   const violations = [];
   for (const rawFile of files || []) {
@@ -101,7 +97,6 @@ function verifyPathScope(files, { allow = [], deny = [] } = {}) {
   return { ok: violations.length === 0, violations };
 }
 
-/** Expands `${VAR}` placeholders in an env map using `vars` (single-pass, safe). */
 function expandEnvTemplates(envMap, vars = {}) {
   const out = {};
   for (const [k, raw] of Object.entries(envMap || {})) {
@@ -114,7 +109,6 @@ function expandEnvTemplates(envMap, vars = {}) {
   return out;
 }
 
-/** Deterministic SHA-256 fingerprint covering every shell command and env map in gate steps. */
 function gateTrustFingerprint(routine) {
   const gates = (routine?.steps || []).filter((s) => s.kind === 'gate');
   if (!gates.length) return null;
@@ -190,7 +184,6 @@ function parseRoutineMarkdown(markdown, { sourcePath = null, baseDir = null, rea
 
   let cursor = 0;
   const fm = new Map();
-  // Optional leading frontmatter
   if (lines[0]?.trim() === '---') {
     let end = -1;
     for (let i = 1; i < lines.length; i++) {
@@ -273,7 +266,6 @@ function parseRoutineMarkdown(markdown, { sourcePath = null, baseDir = null, rea
     };
   }
 
-  // Locate step sections (`## [...]`), skipping headings inside fenced code blocks.
   const stepBlocks = [];
   let inFence = false;
   let preambleLines = [];
@@ -341,7 +333,6 @@ function parseRoutineMarkdown(markdown, { sourcePath = null, baseDir = null, rea
     }
 
     if (blk.kind === 'split') {
-      // Split-level directives appear before the first `### <lane>` heading.
       const laneStarts = [];
       let fence = false;
       for (let i = 0; i < slice.length; i++) {
@@ -498,7 +489,6 @@ function parseRoutineMarkdown(markdown, { sourcePath = null, baseDir = null, rea
   return { ok: true, routine, errors: [] };
 }
 
-/** Compiles an ad-hoc parallel queue split (composer UI / clanker-ctl) into Routine IR v1. */
 function compileAdHocSplit({
   id = null,
   title = 'Parallel Split',

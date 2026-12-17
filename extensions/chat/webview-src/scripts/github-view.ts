@@ -1,6 +1,3 @@
-/* Shared GitHub Flavored Markdown, Discussion Timeline, Image Lightbox & Clanker Quote Renderer.
- * Used identically by GitHub Stage (stage-manager.js) and the Clanker Inspect Modal (main.js).
- */
 (() => {
   const OCTICONS = {
     issueOpen: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z"/><path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Z"/></svg>',
@@ -129,10 +126,8 @@
 
     let s = String(raw || '');
 
-    // 1. Inline code spans first so contents aren't parsed as HTML or markdown.
     s = s.replace(/`([^`\n]+)`/g, (_, code) => stash(`<code>${esc(code)}</code>`));
 
-    // 2. HTML <a href="..."><img ...></a> and standalone <img ...> tags (super common on GitHub!).
     s = s.replace(/<a\b([^>]*)>\s*(<img\b[^>]*\/?>)\s*<\/a>/gi, (_, aAttrs, imgTag) => {
       const src = parseHtmlAttr(imgTag, 'src');
       const alt = parseHtmlAttr(imgTag, 'alt');
@@ -150,7 +145,6 @@
       return markup ? stash(markup) : '';
     });
 
-    // 3. Markdown linked images [![alt](img)](href) & standalone ![alt](img)
     s = s.replace(/\[!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)\]\(([^)\s]+)\)/g, (_, alt, imgUrl) => {
       const markup = renderImageMarkup(imgUrl, alt);
       return markup ? stash(markup) : '';
@@ -160,7 +154,6 @@
       return markup ? stash(markup) : '';
     });
 
-    // 4. Safe inline HTML tags (<br>, <kbd>, <a>, <strong>, <em>, <sub>, <sup>, <del>, <code>)
     s = s.replace(/<br\s*\/?>/gi, () => stash('<br>'));
     s = s.replace(/<kbd>([\s\S]*?)<\/kbd>/gi, (_, inner) => stash(`<kbd>${esc(inner.trim())}</kbd>`));
     s = s.replace(/<(sub|sup)>([\s\S]*?)<\/\1>/gi, (_, tag, inner) => stash(`<${tag.toLowerCase()}>${esc(inner)}</${tag.toLowerCase()}>`));
@@ -170,20 +163,16 @@
       return stash(`<a href="${esc(href)}" data-gh-external="1">${esc(inner.replace(/<[^>]+>/g, ''))}</a>`);
     });
 
-    // 5. Markdown links [label](url)
     s = s.replace(/\[([^\]]+)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (_, label, href) => {
       const clean = safeHttpUrl(href);
       if (!clean) return esc(label);
       return stash(`<a href="${esc(clean)}" data-gh-external="1">${renderInlinePlain(label)}</a>`);
     });
 
-    // Strip benign wrapper tags like <picture>, </picture>, <source ...>, <p align="...">, </p>
     s = s.replace(/<\/?(?:picture|source|p|div|span|center)\b[^>]*>/gi, '');
 
-    // Escape remaining literal text
     s = esc(s);
 
-    // 6. Autolinks (bare https:// URLs)
     s = s.replace(/(^|[\s(])((?:https?:\/\/)[^\s<)"']+)/g, (_, pre, url) => {
       const trimmed = url.replace(/[.,;:!?)]+$/, '');
       const trail = url.slice(trimmed.length);
@@ -193,14 +182,12 @@
       return `${pre}<a href="${esc(clean)}" data-gh-external="1">${esc(label)}</a>${trail}`;
     });
 
-    // 7. Bold, italic, strikethrough
     s = s.replace(/\*\*([^*\n]+(?:\*(?!\*)[^*\n]+)*)\*\*/g, '<strong>$1</strong>');
     s = s.replace(/__([^_\n]+)__/g, '<strong>$1</strong>');
     s = s.replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
     s = s.replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?:;]|$)/g, '$1<em>$2</em>');
     s = s.replace(/(^|[\s(])_([^_\n]+)_(?=[\s).,!?:;]|$)/g, '$1<em>$2</em>');
 
-    // 8. @mentions & #123 references
     s = s.replace(/(^|[\s(])(@[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)/g, '$1<span class="ghv-mention">$2</span>');
     s = s.replace(/(^|[\s(])(#\d{1,7})\b/g, '$1<span class="ghv-ref-token">$2</span>');
 
@@ -226,7 +213,6 @@
     const text = String(source || '').replace(/\r\n?/g, '\n').trim();
     if (!text) return '';
 
-    // Handle <details><summary>...</summary>...</details> blocks cleanly by stashing them.
     const detailBlocks = [];
     const prepared = text.replace(/<details\b[^>]*>([\s\S]*?)<\/details>/gi, (_, inner) => {
       const sumMatch = /<summary\b[^>]*>([\s\S]*?)<\/summary>/i.exec(inner);
@@ -254,7 +240,6 @@
         continue;
       }
 
-      // Fenced code block
       const fence = /^(`{3,}|~{3,})([A-Za-z0-9_.+-]*)\s*$/.exec(trimmed);
       if (fence) {
         const delim = fence[1];
@@ -275,14 +260,12 @@
         continue;
       }
 
-      // Horizontal rule
       if (/^(?:---+|\*\*\*+|___+)$/.test(trimmed)) {
         out.push('<hr>');
         i += 1;
         continue;
       }
 
-      // ATX Heading
       const heading = /^(#{1,6})\s+(.+?)\s*#*$/.exec(trimmed);
       if (heading) {
         const level = heading[1].length;
@@ -291,7 +274,6 @@
         continue;
       }
 
-      // Blockquote & GitHub Alerts (> [!NOTE] / [!TIP] / [!IMPORTANT] / [!WARNING] / [!CAUTION])
       if (/^\s*>\s?/.test(line)) {
         const qLines = [];
         while (i < lines.length && (/^\s*>\s?/.test(lines[i]) || (lines[i].trim() && qLines.length && !/^(?:#{1,6}\s|```|~~~|[-*+]\s|\d+\.\s)/.test(lines[i].trim())))) {
@@ -310,7 +292,6 @@
         continue;
       }
 
-      // GFM Table
       if (line.includes('|') && i + 1 < lines.length && isTableSep(lines[i + 1])) {
         const headers = splitTableRow(line);
         const aligns = splitTableRow(lines[i + 1]).map((c) => {
@@ -330,7 +311,6 @@
         continue;
       }
 
-      // Unordered / Task List
       if (/^\s*[-*+]\s+/.test(line)) {
         const items = [];
         let hasTasks = false;
@@ -350,7 +330,6 @@
         continue;
       }
 
-      // Ordered List
       if (/^\s*\d+\.\s+/.test(line)) {
         const items = [];
         while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
@@ -361,7 +340,6 @@
         continue;
       }
 
-      // Paragraph
       const pLines = [];
       while (i < lines.length) {
         const cur = lines[i];
@@ -382,7 +360,6 @@
     return out.join('');
   }
 
-  /** Clean plain-text excerpt for hover cards (strips raw <img> tags and markdown syntax). */
   function plainTextExcerpt(markdown, maxLen = 150) {
     const clean = String(markdown || '')
       .replace(/```[\s\S]*?```/g, ' [code] ')
@@ -583,7 +560,6 @@
     let pendingAuthor = '';
     let toastTimer = null;
 
-    // Floating Clanker Liquid Glass Selection Bar
     const bar = document.createElement('div');
     bar.className = 'ghv-quote-bar';
     bar.hidden = true;
@@ -595,7 +571,6 @@
       + `<button type="button" class="ghv-qb-btn is-icon" data-ghv-act="copy" title="Copy selection" aria-label="Copy selection">${OCTICONS.copy}</button>`;
     document.body.appendChild(bar);
 
-    // Floating Clanker Liquid Glass Toast confirmation
     const toast = document.createElement('div');
     toast.className = 'ghv-toast';
     toast.hidden = true;
@@ -604,7 +579,6 @@
     toast.innerHTML = '<span class="ghv-toast-dot" aria-hidden="true"></span><span class="ghv-toast-text"></span>';
     document.body.appendChild(toast);
 
-    // Image Lightbox
     const lightbox = document.createElement('div');
     lightbox.className = 'ghv-lightbox';
     lightbox.hidden = true;
@@ -762,7 +736,6 @@
 
     container.addEventListener('click', (e) => {
       const clickTarget = e.target as Element | null;
-      // External links
       const link = clickTarget?.closest('a[data-gh-external="1"]');
       if (link) {
         e.preventDefault();
@@ -771,7 +744,6 @@
         return;
       }
 
-      // Copy code block
       const copyBtn = clickTarget?.closest('[data-gh-copy-code="1"]');
       if (copyBtn) {
         const code = copyBtn.closest('.ghv-code-block')?.querySelector('pre code')?.textContent || '';
@@ -781,7 +753,6 @@
         return;
       }
 
-      // Image zoom lightbox
       const imgWrap = clickTarget?.closest('[data-gh-img-wrap="1"]') as HTMLElement | null;
       if (imgWrap) {
         const img = imgWrap.querySelector('img');
@@ -790,7 +761,6 @@
         return;
       }
 
-      // Header Quote whole PR/Issue/Release button
       const wholeBtn = clickTarget?.closest('[data-gh-quote-whole="1"]');
       if (wholeBtn) {
         const d = getDetail();
@@ -804,7 +774,6 @@
         return;
       }
 
-      // Per-comment Quote button
       const commentBtn = clickTarget?.closest('[data-gh-quote-comment]') as HTMLElement | null;
       if (commentBtn) {
         const d = getDetail();
@@ -820,9 +789,7 @@
       }
     });
 
-    /** Wire image error fallbacks (host-authenticated proxy for private GitHub assets + graceful chip). */
     function hydrateMedia() {
-      // Avatar errors hide broken img cleanly so crisp monogram remains
       for (const av of container.querySelectorAll('img[data-gh-avatar="1"]')) {
         av.addEventListener('error', () => { av.remove(); }, { once: true });
       }

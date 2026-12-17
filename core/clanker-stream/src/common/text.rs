@@ -2,7 +2,6 @@ use std::sync::OnceLock;
 
 use regex_lite::Regex;
 
-/// Strips ANSI / VT100 control escape sequences (CSI, OSC, and 2-byte ESC sequences).
 pub fn strip_vt(text: &str) -> String {
     static VT_RE: OnceLock<Regex> = OnceLock::new();
     let re = VT_RE.get_or_init(|| {

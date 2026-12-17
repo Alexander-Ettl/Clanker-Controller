@@ -16,10 +16,8 @@ test('reaction-mcp exports clanker_present constants, compact schema, and friend
   assert.equal(reactionMcp.PRESENT_TOOL_RE.test('mcp__clanker__react'), false);
   assert.equal(reactionMcp.PRESENT_TOOL_RE.test('represent'), false);
 
-  // React tool description no longer discourages natural tapbacks
   assert.equal(/use it sparingly/i.test(reactionMcp.TOOL.description), false);
 
-  // tools/list always advertises react + clanker_present
   const baseTools = reactionMcp.handle({ id: 1, method: 'tools/list' }, {}).tools;
   assert.deepEqual(baseTools.map((t: any) => t.name), ['react', 'clanker_present']);
   const ctlTools = reactionMcp.handle(
@@ -62,7 +60,6 @@ test('clanker_present validates all kinds and returns lazy 1-line schema hints o
     assert.equal(res.content[0].text, 'Rendered visual block inline.');
   }
 
-  // Lazy schema-on-error: missing required fields produce a single-line repair hint
   const invalidCases = [
     { args: { kind: 'chart', spec: {} }, mustMention: 'labels' },
     { args: { kind: 'compare', spec: { columns: [{ label: 'A' }] } }, mustMention: 'rows' },
@@ -89,7 +86,6 @@ test('clanker_present validates all kinds and returns lazy 1-line schema hints o
     assert.ok(text.includes(mustMention), `hint "${text}" should mention "${mustMention}"`);
   }
 
-  // Rejects `secure` and prototype-pollution keys
   const secureTop = reactionMcp.validatePresentArgs({ kind: 'secure', spec: {} });
   assert.equal(secureTop.ok, false);
   const secureNested = reactionMcp.validatePresentArgs({
@@ -106,7 +102,6 @@ test('clanker_present validates all kinds and returns lazy 1-line schema hints o
 });
 
 test('ToolSignalSniffer detects benchmark, table, compare, coords, diff, and ignores plain output', () => {
-  // Plain build/test output
   const plain = sniffToolOutput('Compiling clanker-stream v0.6.2\ntest result: ok. 48 passed; 0 failed; finished in 0.04s\n');
   assert.deepEqual(plain, {
     hasBenchmarkDelta: false,
@@ -116,12 +111,10 @@ test('ToolSignalSniffer detects benchmark, table, compare, coords, diff, and ign
     suggestedBlock: null,
   });
 
-  // Benchmark delta
   const bench = sniffToolOutput('p95 latency: 410ms -> 82ms (-80%)\nThroughput: 3.4x faster\n');
   assert.equal(bench.hasBenchmarkDelta, true);
   assert.equal(bench.suggestedBlock, 'metric');
 
-  // Before / After across separate tool outputs
   const multi = new ToolSignalSniffer();
   multi.observeToolOutput('Before: 1.4 MB\n');
   multi.observeToolOutput('After: 620 KB\n');
@@ -132,12 +125,10 @@ test('ToolSignalSniffer detects benchmark, table, compare, coords, diff, and ign
   assert.equal(multi.observations, 0);
   assert.equal(multi.summary().suggestedBlock, null);
 
-  // Markdown pipe numeric table
   const pipe = sniffToolOutput('| Release | p95 ms |\n|---|---|\n| v1.0 | 182 |\n| v2.0 | 84 |\n| v2.6 | 42 |\n');
   assert.equal(pipe.hasNumericTable, true);
   assert.equal(pipe.suggestedBlock, 'chart');
 
-  // CSV & TSV numeric tables
   const csv = sniffToolOutput('model,latency,cost\nsonnet,420,3.0\nopus,890,15.0\nhaiku,140,0.8\n');
   assert.equal(csv.hasNumericTable, true);
   assert.equal(csv.suggestedBlock, 'chart');
@@ -146,12 +137,10 @@ test('ToolSignalSniffer detects benchmark, table, compare, coords, diff, and ign
   assert.equal(tsv.hasNumericTable, true);
   assert.equal(tsv.suggestedBlock, 'chart');
 
-  // Comparison matrix table
   const compare = sniffToolOutput('| Feature | SVG | Iframe |\n|---|---|---|\n| Strict CSP | yes | yes |\n| Zero CDN | ✓ | — |\n| Offline | true | false |\n');
   assert.equal(compare.hasNumericTable, false);
   assert.equal(compare.suggestedBlock, 'compare');
 
-  // Coordinate pairs (JSON & bare)
   const jsonCoords = sniffToolOutput('{"lat": 48.1371, "lng": 11.5754}\n{"lat": 48.1497, "lng": 11.5679}\n');
   assert.equal(jsonCoords.hasCoords, true);
   assert.equal(jsonCoords.suggestedBlock, 'map');
@@ -161,10 +150,8 @@ test('ToolSignalSniffer detects benchmark, table, compare, coords, diff, and ign
   assert.equal(bareCoords.hasNumericTable, false);
   assert.equal(bareCoords.suggestedBlock, 'map');
 
-  // Single coordinate is not enough
   assert.equal(sniffToolOutput('48.1371, 11.5754\n').hasCoords, false);
 
-  // Unified diff & clause redline
   const diff = sniffToolOutput('diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,2 +1,2 @@\n-old\n+new\n');
   assert.equal(diff.hasDiffRedline, true);
   assert.equal(diff.suggestedBlock, 'diff');
@@ -192,7 +179,6 @@ test('StreamEngine allows clanker_present alongside react and suppresses tool ca
   assert.equal(cmd.args[allowIdx + 2], 'mcp__clanker__clanker_present');
   assert.ok(allowIdx + 2 < cmd.args.indexOf('--model'));
 
-  // 1. Invalid call: suppresses tool_start, emits NO delta, and suppresses error tool_end
   const engine = new StreamEngine({ cwd: process.cwd() });
   const seen: any[] = [];
   engine.on('event', (ev: any) => seen.push(ev));

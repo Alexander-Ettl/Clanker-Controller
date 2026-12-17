@@ -88,9 +88,6 @@ function runTurn(engine, startOptions, { timeoutMs = 10000 } = {}) {
   });
 }
 
-// ===========================================================================
-// 1. Split multi-byte UTF-8 sequences (2-, 3-, and 4-byte) across chunk boundaries
-// ===========================================================================
 
 test('1a. NdjsonByteFramer decodes 2-, 3-, and 4-byte UTF-8 split across 1-, 2-, 3-, and 5-byte chunks + split CRLF', () => {
   const payload1 = 'Umlauts: äöüÄÖÜß | CJK: 日本語中文한국어€✓ | Emoji: 🚀🔥👨‍👩‍👧‍👦🎉';
@@ -197,7 +194,7 @@ test('2a. NdjsonByteFramer accepts exact 16 MiB (LF & split CRLF), rejects > 16 
   const onError = (e) => errors.push(e.message);
 
   // 1. Exact 16 MiB with LF
-  const exactLf = Buffer.alloc(MAX_FRAME_BYTES + 1, 0x61); // 'a'
+  const exactLf = Buffer.alloc(MAX_FRAME_BYTES + 1, 0x61);
   exactLf[MAX_FRAME_BYTES] = 0x0a;
   framer.push(exactLf, onLine, onError);
   assert.equal(errors.length, 0, 'exact 16 MiB LF must succeed');
@@ -205,7 +202,7 @@ test('2a. NdjsonByteFramer accepts exact 16 MiB (LF & split CRLF), rejects > 16 
   assert.equal(lines[0].length, MAX_FRAME_BYTES);
 
   // 2. Exact 16 MiB with CRLF split across two chunks (\r at end of chunk 1, \n in chunk 2)
-  const exactCr = Buffer.alloc(MAX_FRAME_BYTES + 1, 0x62); // 'b'
+  const exactCr = Buffer.alloc(MAX_FRAME_BYTES + 1, 0x62);
   exactCr[MAX_FRAME_BYTES] = 0x0d;
   framer.push(exactCr, onLine, onError);
   assert.equal(errors.length, 0, 'exact 16 MiB + CR waiting for LF must not error');
@@ -216,7 +213,7 @@ test('2a. NdjsonByteFramer accepts exact 16 MiB (LF & split CRLF), rejects > 16 
   assert.equal(lines[1].length, MAX_FRAME_BYTES);
 
   // 3. 16 MiB + 1 byte (without CR) -> must error, then recover cleanly on next CRLF line
-  const overOne = Buffer.alloc(MAX_FRAME_BYTES + 2, 0x63); // 'c'
+  const overOne = Buffer.alloc(MAX_FRAME_BYTES + 2, 0x63);
   overOne[MAX_FRAME_BYTES + 1] = 0x0a;
   framer.push(overOne, onLine, onError);
   assert.equal(errors.length, 1, '16 MiB + 1 must report error');
@@ -304,9 +301,6 @@ process.stdin.on('end', () => {
   assert.equal(events.at(-1).type, 'turn_complete');
 });
 
-// ===========================================================================
-// 3. Interleaved high-volume stderr bursts during active streaming
-// ===========================================================================
 
 test('3. Interleaved high-volume stderr bursts never drop stdout, never block completion, and route only to diagnostic', { skip: !CORE_BIN }, async (t) => {
   const root = makeTempDir('clanker-adv-stderr-');
@@ -361,7 +355,6 @@ process.stdin.on('end', () => {
     { timeoutMs: 12000 },
   );
 
-  // Give the independent stderr pipe a brief moment to finish draining remaining diagnostics.
   await waitUntil(
     () => allDiagnostics.filter((d) => String(d.text).startsWith('NOISE_STDERR_')).length >= stdoutCount * stderrPerStep,
     { timeoutMs: 4000, label: 'all stderr burst diagnostics drained' },
@@ -383,9 +376,6 @@ process.stdin.on('end', () => {
   assert.equal(events.at(-1).type, 'turn_complete');
 });
 
-// ===========================================================================
-// 4. Double Stop & rapid same-tick cancel-then-send / interrupt-then-send races
-// ===========================================================================
 
 test('4a. Double Stop (interrupt() called twice back-to-back) emits exactly one interrupted turn_complete and reaps child', { skip: !CORE_BIN }, async (t) => {
   const root = makeTempDir('clanker-adv-double-stop-');
@@ -439,7 +429,6 @@ process.stdin.on('end', () => {
   const childPid = Number(fs.readFileSync(pidFile, 'utf8').trim());
   assert.ok(isPidAlive(childPid), 'child must be alive before interrupt');
 
-  // Double Stop back-to-back on the exact same tick!
   const first = engine.interrupt();
   const second = engine.interrupt();
   assert.equal(first, true, 'first interrupt() must return true');
@@ -465,7 +454,6 @@ test('4b. Rapid same-tick cancel-then-send & interrupt-then-send races leak zero
   fs.mkdirSync(cwd, { recursive: true });
   const fakeBins = createFakeCliBins(binDir);
 
-  // Custom Claude script: slow spammy turn vs clean fast replacement.
   const raceClaude = writeExecutableScript(
     root,
     'race-claude',
@@ -492,7 +480,6 @@ process.stdin.on('end', () => {
 `,
   );
 
-  // Subcase 1: Claude cancel() + same-tick start(), then interrupt() + same-tick start().
   {
     const engine = new RustStreamEngine({
       cwd,
@@ -521,7 +508,6 @@ process.stdin.on('end', () => {
       engine.start({ agent: 'claude', prompt: 'SPAM_OLD', model: 'claude-sonnet-5-5' });
       await started;
 
-      // Capture all events starting right before the same-tick cancel/interrupt + replacement start.
       const replacementEvents = [];
       let interruptedCount = 0;
       const done = new Promise((resolve, reject) => {
@@ -541,7 +527,6 @@ process.stdin.on('end', () => {
         engine.on('event', onEv);
       });
 
-      // Exact same tick: cancel/interrupt immediately followed by replacement start!
       if (mode === 'cancel') engine.cancel();
       else engine.interrupt();
       engine.start({ agent: 'claude', prompt: `FRESH_${mode}`, model: 'claude-sonnet-5-5' });
@@ -566,7 +551,6 @@ process.stdin.on('end', () => {
     }
   }
 
-  // Subcase 2: Codex persistent app-server interrupt() + same-tick start() against stale notification injection.
   {
     const engine = new RustStreamEngine({
       cwd,
@@ -635,7 +619,6 @@ process.stdin.on('end', () => {
     );
   }
 
-  // Subcase 3: Codex same-tick start() + interrupt() + start() BEFORE initialize completes!
   {
     const engine = new RustStreamEngine({
       cwd,
@@ -669,7 +652,6 @@ process.stdin.on('end', () => {
       engine.on('event', onEv);
     });
 
-    // Fire start -> interrupt -> start all synchronously on the exact same tick before app-server init finishes!
     engine.start({ agent: 'codex', prompt: 'PREINIT_ABORTED_TURN', model: 'gpt-5.4' });
     assert.equal(engine.interrupt(), true);
     assert.equal(engine.interrupt(), false, 'double interrupt during pre-init race returns false');
@@ -692,9 +674,6 @@ process.stdin.on('end', () => {
   t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 40 }));
 });
 
-// ===========================================================================
-// 5. Late approval/question responses (API level + raw NDJSON to `clanker-core`)
-// ===========================================================================
 
 test('5a. RustStreamEngine rejects late respondToApproval and respondToQuestion after interrupt, duplicate, and completion', { skip: !CORE_BIN }, async (t) => {
   const root = makeTempDir('clanker-adv-late-api-');
@@ -737,7 +716,6 @@ test('5a. RustStreamEngine rejects late respondToApproval and respondToQuestion 
   assert.equal(engine.respondToApproval(interruptedActionId, true), false, 'late approval after interrupt must return false');
   assert.equal(engine.respondToQuestion('req-question', { 'Which format?': 'JSON' }), false, 'late question after interrupt must return false');
 
-  // Part 2: Complete full interactive approval+question turn, checking duplicate & post-complete rejections.
   let dupApprovalResult = null;
   let capturedQuestionId = null;
   let capturedApprovalId = null;
@@ -769,7 +747,6 @@ test('5a. RustStreamEngine rejects late respondToApproval and respondToQuestion 
   assert.equal(engine.respondToApproval(capturedApprovalId, true), false, 'late approval after completion must return false');
   assert.equal(engine.respondToQuestion(capturedQuestionId, { 'Which format?': 'Markdown' }), false, 'late question after completion must return false');
 
-  // Verify zero state corruption: subsequent normal turn succeeds cleanly.
   const follow = await runTurn(engine, { agent: 'claude', prompt: 'Healthy follow-up', model: 'claude-sonnet-5-5' });
   assert.ok(follow.events.some((e) => e.type === 'delta' && e.text.includes('Healthy follow-up')));
 });
@@ -816,12 +793,11 @@ test('5b. Raw late respond_approval & respond_question NDJSON commands sent dire
 
   t.after(() => {
     if (proc.exitCode === null && proc.signalCode === null) {
-      try { proc.kill('SIGKILL'); } catch { /* gone */ }
+      try { proc.kill('SIGKILL'); } catch {   }
     }
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 40 });
   });
 
-  // 1. Start interactive Claude turn and wait for approval_required.
   send({
     v: 1,
     kind: 'cmd',
@@ -840,12 +816,10 @@ test('5b. Raw late respond_approval & respond_question NDJSON commands sent dire
   });
   await waitForFrame((f) => f.kind === 'event' && f.event?.type === 'approval_required', 'approval_required');
 
-  // 2. Interrupt the turn.
   send({ v: 1, kind: 'cmd', id: 'raw-stop', chatId: 'raw-chat', command: { type: 'stop_turn', mode: 'interrupt' } });
   const stopRes = await waitForFrame((f) => f.kind === 'res' && f.id === 'raw-stop', 'stop_turn res');
   assert.equal(stopRes.ok, true);
 
-  // 3. Send RAW late respond_approval and respond_question directly to clanker-core!
   send({
     v: 1,
     kind: 'cmd',
@@ -868,7 +842,6 @@ test('5b. Raw late respond_approval & respond_question NDJSON commands sent dire
   assert.equal(lateQRes.ok, false);
   assert.equal(lateQRes.error?.code, 'QUESTION_FAILED');
 
-  // 4. Send respond_approval for nonexistent chatId -> clean rejection.
   send({
     v: 1,
     kind: 'cmd',
@@ -880,7 +853,6 @@ test('5b. Raw late respond_approval & respond_question NDJSON commands sent dire
   assert.equal(ghostRes.ok, false);
   assert.equal(ghostRes.error?.code, 'APPROVAL_FAILED');
 
-  // 5. Confirm clanker-core is still healthy: complete a clean turn, then reject another late approval after completion.
   send({
     v: 1,
     kind: 'cmd',
@@ -917,8 +889,6 @@ test('5b. Raw late respond_approval & respond_question NDJSON commands sent dire
   assert.equal(postRes.ok, false);
   assert.equal(postRes.error?.code, 'APPROVAL_FAILED');
 
-  // 6. Also verify late approval/question rejection on Codex app-server after interrupt,
-  //    followed by a healthy turn on the same Codex chat.
   send({
     v: 1,
     kind: 'cmd',
@@ -992,7 +962,6 @@ test('5b. Raw late respond_approval & respond_question NDJSON commands sent dire
     'follow-up Codex turn after late approval/question must succeed',
   );
 
-  // Clean shutdown exits 0.
   send({ v: 1, kind: 'cmd', id: 'raw-shutdown', command: { type: 'shutdown', reason: 'test' } });
   const exitCode = await new Promise((resolve) => proc.once('exit', (code) => resolve(code)));
   assert.equal(exitCode, 0, 'clanker-core must shut down cleanly with exit code 0');
@@ -1056,7 +1025,7 @@ process.stdin.on('end', () => {
     engine.dispose();
     for (const pid of [childPid, grandchildPid]) {
       if (pid && isPidAlive(pid)) {
-        try { process.kill(pid, 'SIGKILL'); } catch { /* gone */ }
+        try { process.kill(pid, 'SIGKILL'); } catch {   }
       }
     }
     fs.rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 40 });
@@ -1109,7 +1078,6 @@ process.stdin.on('end', () => {
   assert.equal(isPidAlive(childPid), true, 'child alive before SIGKILL');
   assert.equal(isPidAlive(grandchildPid), true, 'grandchild alive before SIGKILL');
 
-  // Force SIGKILL clanker-core mid-turn!
   process.kill(corePid, 'SIGKILL');
 
   const done = await sawCrashComplete;
@@ -1127,7 +1095,6 @@ process.stdin.on('end', () => {
   await waitUntil(() => !isPidAlive(childPid), { timeoutMs: 4000, label: 'child reaped after SIGKILL' });
   await waitUntil(() => !isPidAlive(grandchildPid), { timeoutMs: 4000, label: 'grandchild reaped after SIGKILL' });
 
-  // Confirm zero automatic duplicate turn dispatch.
   await new Promise((r) => setTimeout(r, 250));
   assert.equal(Number(fs.readFileSync(dispatchCountFile, 'utf8').trim()), 1, 'must NEVER auto-re-dispatch crashed turn');
   assert.equal(crashEvents.filter((e) => e.type === 'turn_complete').length, 1);
@@ -1260,16 +1227,11 @@ process.stdin.resume();
   }
 });
 
-// ===========================================================================
-// 8. ACP Readiness (Node side): unknown optional event fields round-trip through RustStreamEngine
-// ===========================================================================
 
 test('8. ACP readiness: RustStreamEngine preserves ACP events + unknown forward-compatible fields without loss and rejects reserved host RPCs', async (t) => {
   const root = makeTempDir('clanker-adv-acp-node-');
   const dummyCli = writeExecutableScript(root, 'dummy-cli', `process.exit(0);`);
 
-  // Synthetic sidecar emitting ACP v1 events with extra unknown forward-compatible fields
-  // plus a v0.5 reserved capability request (`fs/read_text_file`).
   const mockCore = writeExecutableScript(
     root,
     'mock-acp-core',

@@ -1,5 +1,3 @@
-// Verifies THOUGHT-01 restored thought folds: chronological interleaving, N steps bundles, deferred Markdown hydration,
-// copy button, live mid-turn reattach, and dark/light rendering.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { chromium } from 'playwright';
@@ -30,12 +28,10 @@ try {
     await send(page, { type: 'chatLoaded', chat: { id: 'c-thought', messages, historyStart: 0, historyEnd: messages.length, historyUserStart: 0, historyUserEnd: 1 } });
     await page.waitForTimeout(200);
 
-    // Outer turn fold starts collapsed above the assistant reply (distinct from the non-interactive "Worked for" row).
     const outer = page.locator('.turn > .work-summary:not(.is-empty)').first();
     assert.equal(await outer.count(), 1, 'restored turn collapses into outer work-summary');
     assert.equal(await outer.evaluate((el) => el.open), false);
 
-    // Expand outer work-summary: 2 collapsed thoughts + 2 bundled tool groups ('2 steps', '1 step').
     await outer.locator(':scope > summary').click();
     await page.waitForTimeout(150);
     const thoughts = outer.locator('.thought-fold');
@@ -48,12 +44,10 @@ try {
     const stepBundles = outer.locator('.work-summary.is-thought-steps .work-label');
     assert.deepEqual(await stepBundles.allTextContents(), ['2 steps', '1 step'], 'interleaved tool bundles match live order');
 
-    // Deferred hydration: before opening, body holds plain text (searchable by Ctrl+F); opening hydrates Markdown + truncation note.
     assert.equal(await thoughts.nth(0).locator('.thought-body strong').count(), 0, 'Markdown deferred while collapsed');
     await thoughts.nth(0).locator(':scope > summary').click();
     await page.waitForTimeout(100);
     assert.equal(await thoughts.nth(0).locator('.thought-body strong').textContent(), 'Step 1:', 'Markdown hydrated on first open');
-    // Untitled open thought: no copy/chevron buttons, text sits beside the icon (no gap row), clicking the text folds it.
     assert.equal(await thoughts.nth(0).locator('.thought-copy').count(), 0, 'no copy button');
     const iconBox = await thoughts.nth(0).locator('.thought-icon').boundingBox();
     const bodyBox = await thoughts.nth(0).locator('.thought-body').boundingBox();
@@ -69,10 +63,8 @@ try {
     assert.equal(await thoughts.nth(1).locator('.thought-body').evaluate((el) => getComputedStyle(el).borderLeftWidth), '0px', 'no left spine line on thought body');
     assert.match(await thoughts.nth(1).locator('.thought-truncated').textContent(), /19,400 characters/, 'truncation note shown');
 
-    // Tight crop of the titled thought card (matches user review surface).
     await thoughts.nth(1).screenshot({ path: `${out}/titled-thought-${theme}.png`, animations: 'disabled' });
 
-    // Screenshot of expanded restored turn showing interleaved thoughts + step bundles.
     const turnBox = await page.locator('.turn').first().boundingBox();
     assert.ok(turnBox, 'turn visible');
     await page.screenshot({
@@ -80,7 +72,6 @@ try {
       clip: { x: Math.max(0, turnBox.x - 10), y: Math.max(0, turnBox.y - 10), width: Math.min(560, turnBox.width + 20), height: Math.min(720, turnBox.height + 24) },
     });
 
-    // Mid-turn live reattach: an open trailing thought stays live and lifts standalone heading on newline.
     const liveMessages = [
       { role: 'user', text: 'Run checks', at: '2026-12-06T12:05:00Z' },
       { role: 'assistant', text: '', agent: 'codex', modelLabel: 'GPT 6.2 Sol', inProgress: true },

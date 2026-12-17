@@ -38,7 +38,6 @@ try {
     });
     await page.clock.runFor(80);
 
-    // 1. Server is live -> card renders full Live Preview bar.
     await send({
       type: 'livePreview',
       chatId: 'lp-demo',
@@ -64,7 +63,6 @@ try {
     await card.locator('.live-preview-inline-btn').click();
     assert.equal(await card.locator('.live-preview-stage').isHidden(), false, 'inline stage opens');
 
-    // 2. Server stops -> auto-collapses to quiet single-line row and tears down iframe.
     await send({ type: 'livePreviewState', chatId: 'lp-demo', url, live: false });
     await page.clock.runFor(60);
 
@@ -89,7 +87,6 @@ try {
       clip: { x: Math.max(0, stoppedBox.x - 10), y: Math.max(0, stoppedBox.y - 10), width: Math.min(680, stoppedBox.width + 20), height: stoppedBox.height + 20 },
     });
 
-    // 3. Clicking Check re-probes host and live:true re-expands cleanly.
     const sentBefore = (await getSent()).length;
     await card.locator('.live-preview-check-btn').click();
     const probeMsg = (await getSent()).slice(sentBefore).find((m) => m.type === 'probeLivePreview');
@@ -99,7 +96,6 @@ try {
     assert.equal(await card.evaluate((el) => el.classList.contains('is-stopped')), false, 'live:true expands card back');
     assert.equal(await card.locator('.live-preview-btn.is-primary').isVisible(), true);
 
-    // 4. Historical restored preview defaults collapsed and probes asynchronously.
     const sentBeforeRestore = (await getSent()).length;
     await send({
       type: 'chatLoaded',

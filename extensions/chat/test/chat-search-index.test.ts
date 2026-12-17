@@ -26,18 +26,15 @@ test('SEARCH-01: matchMessages supports exact phrases, multi-term AND across tur
     { role: 'assistant', compact: true, text: 'COMPACT_HIDDEN_TEXT' },
   ];
 
-  // Exact substring
   const exact = matchMessages(msgs, 'ring eviction');
   assert.equal(exact?.role, 'assistant');
   assert.equal(exact?.agent, 'gemini');
   assert.match(exact?.snippet || '', /ring eviction/i);
 
-  // Multi-term AND across user + assistant messages
   const multi = matchMessages(msgs, 'stateright eviction');
   assert.ok(multi);
   assert.equal(multi.matchCount, 2);
 
-  // Prefix typing on last term
   const prefix = matchMessages(msgs, 'hubcore state');
   assert.ok(prefix);
 
@@ -51,7 +48,6 @@ test('SEARCH-01: ChatStore persistent inverted index avoids re-reading unchanged
   const dir = makeTempDir(t);
   const store = new ChatStore(dir);
 
-  // Populate 200 synthetic chats; only 2 contain the target multi-term tokens.
   for (let i = 0; i < 200; i++) {
     const chat = store.create();
     chat.messages.push(
@@ -69,7 +65,6 @@ test('SEARCH-01: ChatStore persistent inverted index avoids re-reading unchanged
   store.searchIndex.flushSync();
   assert.ok(fs.existsSync(path.join(dir, 'chat-search-index.json')), 'search index persisted on disk');
 
-  // Fresh ChatStore (cold restart) loads persisted index and skips non-matching chat files!
   const reloaded = new ChatStore(dir);
   let snapshotReads = 0;
   const origRead = reloaded.readSnapshotAsync.bind(reloaded);
@@ -86,7 +81,6 @@ test('SEARCH-01: ChatStore persistent inverted index avoids re-reading unchanged
   assert.ok(snapshotReads <= 2, `expected <= 2 candidate snapshot reads on cold restart, got ${snapshotReads}`);
   assert.ok(elapsedMs < 250, `expected fast indexed query across 200 chats, took ${elapsedMs.toFixed(1)}ms`);
 
-  // Verify standalone ChatSearchIndex candidate narrowing + pruning
   const idx = new ChatSearchIndex(path.join(dir, 'chat-search-index.json'));
   const cands = idx.candidateFiles('tailscale qr');
   assert.equal(cands?.size, 1);

@@ -24,7 +24,6 @@ function readBoundedText(file, maxBytes) {
   } catch { return ''; } finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 
-/** Reads the full original task prompt from `prompt.md` (untruncated), falling back to `request.task`. */
 function readFullPrompt(dir, request) {
   const raw = readBoundedText(path.join(dir, 'prompt.md'), MAX_PROMPT_BYTES);
   if (raw) {
@@ -37,7 +36,6 @@ function readFullPrompt(dir, request) {
   return typeof request?.task === 'string' ? request.task : '';
 }
 
-/** Reads the finished markdown answer written to `result.md` (or custom `status.resultFile`). */
 function readResultFile(dir, status) {
   const name = typeof status?.resultFile === 'string' && status.resultFile ? path.basename(status.resultFile) : 'result.md';
   return readBoundedText(path.join(dir, name), MAX_RESULT_BYTES);
@@ -51,8 +49,6 @@ function relativeToCwd(value, cwd) {
   return value;
 }
 
-// The worker appends complete JSON lines for every vendor (Claude, Codex, Gemini, Copilot).
-// A bounded read keeps a large tool result from blocking the extension host.
 function readJobLog(dir, agent, cwd, cursor, terminal, emit) {
   let fd;
   try {
@@ -70,7 +66,6 @@ function readJobLog(dir, agent, cwd, cursor, terminal, emit) {
     const end = buffer.subarray(0, bytes).lastIndexOf(10) + 1;
     const atEnd = cursor.offset + bytes >= size;
     cursor.offset += terminal && atEnd ? bytes : end || (bytes === buffer.length && !atEnd ? bytes : 0);
-    // Lazy require avoids circular load with stream-engine.js.
     const normalizeEvents = (agent === 'copilot' || agent === 'grok') ? null : require('./stream-engine.ts').normalizeEvents;
     const started = cursor.startedTools || (cursor.startedTools = new Set());
     const emitStep = (event) => {
@@ -140,7 +135,7 @@ function readJobLog(dir, agent, cwd, cursor, terminal, emit) {
         for (const event of Array.isArray(normalized) ? normalized : normalized ? [normalized] : []) emitOrCoalesce(event);
         continue;
       }
-      if (raw?.parent_tool_use_id && raw?.type !== 'tool_progress') continue; // skip nested sub-subagents in Claude logs
+      if (raw?.parent_tool_use_id && raw?.type !== 'tool_progress') continue;
       for (const event of normalizeEvents(raw, agent)) {
         if (agent === 'gemini' && event.type === 'tool_end') {
           const step = raw?.step_update;
@@ -157,7 +152,6 @@ function readJobLog(dir, agent, cwd, cursor, terminal, emit) {
   } finally { fs.closeSync(fd); }
 }
 
-// Poll durable job files so detached workers also survive a host reload.
 class BridgeAgents {
   chatId: any;
   emit: any;
@@ -165,11 +159,10 @@ class BridgeAgents {
   seen: Map<string, any>;
   active: boolean;
   constructor(chatId, emit, { home }: Record<string, any> = {}) { this.chatId = chatId; this.emit = emit; this.home = home; this.seen = new Map(); this.active = false; }
-  /** The job folders to look at: the project's own `_work/clanker`, plus every job this chat started under any other --cwd. */
   jobDirs(cwd) {
     const root = path.resolve(cwd, '_work', 'clanker');
     const dirs = new Set(indexedJobs(this.chatId, this.home));
-    try { for (const name of fs.readdirSync(root)) dirs.add(path.join(root, name)); } catch { /* no local jobs */ }
+    try { for (const name of fs.readdirSync(root)) dirs.add(path.join(root, name)); } catch {   }
     return dirs;
   }
   poll(cwd) {

@@ -42,7 +42,6 @@ test('shouldRunVisualPostPass skips short, errored, interrupted, already-visual,
     'Note: all figures are approximate and exclude enterprise refunds.',
   ].join('\n');
 
-  // Interrupted / error / compact
   assert.equal(shouldRunVisualPostPass('show revenue', numericReply, { interrupted: true }).run, false);
   assert.equal(shouldRunVisualPostPass('show revenue', numericReply, { error: true }).run, false);
   assert.equal(shouldRunVisualPostPass('show revenue', numericReply, { compact: true }).run, false);
@@ -50,17 +49,14 @@ test('shouldRunVisualPostPass skips short, errored, interrupted, already-visual,
   // Too short (< 120 chars)
   assert.equal(shouldRunVisualPostPass('show revenue', 'Q1: 120, Q2: 145, Q3: 162.').reason, 'too_short');
 
-  // Provider error banner
   assert.equal(
     shouldRunVisualPostPass('show revenue', 'Claude error: rate limit exceeded while trying to answer your request. Please retry later once your usage window resets cleanly.').reason,
     'provider_error',
   );
 
-  // Already contains a clanker-ui block
   const alreadyVisual = `${numericReply}\n\n\`\`\`clanker-ui\n{"type":"chart","data":[{"label":"Q1","value":120}]}\n\`\`\``;
   assert.equal(shouldRunVisualPostPass('show revenue', alreadyVisual).reason, 'already_visual');
 
-  // Code-heavy reply (>= 45% fenced code)
   const codeReply = [
     'Here is the refactored function:',
     '```js',
@@ -74,7 +70,6 @@ test('shouldRunVisualPostPass skips short, errored, interrupted, already-visual,
   ].join('\n');
   assert.equal(shouldRunVisualPostPass('refactor computeRevenue', codeReply).reason, 'code_or_diff_heavy');
 
-  // Diff reply
   const diffReply = [
     'Applied the fix to the calculation helper:',
     'diff --git a/src/calc.js b/src/calc.js',
@@ -87,7 +82,6 @@ test('shouldRunVisualPostPass skips short, errored, interrupted, already-visual,
   ].join('\n');
   assert.equal(shouldRunVisualPostPass('fix calc.js', diffReply).reason, 'code_or_diff_heavy');
 
-  // Plain prose with no structured visual data
   const plainProse = 'In JavaScript, async functions always return a Promise. When you await an expression inside an async function, execution pauses until that Promise settles, then resumes with the resolved value or throws the rejection reason inside a try/catch block.';
   assert.equal(shouldRunVisualPostPass('explain async/await in JavaScript', plainProse).reason, 'no_structured_visual_data');
 });
@@ -134,7 +128,6 @@ test('runVisualPostPass is strictly no-op when disabled (default off)', async ()
   const res = await runVisualPostPass({
     prompt: 'show quarterly revenue',
     reply,
-    // enabled defaults to false
     complete: async () => {
       called += 1;
       return '{"enhance":true,"blocks":[]}';
@@ -148,7 +141,6 @@ test('runVisualPostPass is strictly no-op when disabled (default off)', async ()
 });
 
 test('runVisualPostPass enhances chart, compare, and calc replies cleanly while preserving all facts and links', async () => {
-  // 1. Chart enhancement via { enhance: true, blocks: [...] }
   const chartReply = [
     'Quarterly revenue grew steadily across 2025 (see https://example.com/q4-report and file:///tmp/report.csv):',
     '- Q1: 120',
@@ -192,7 +184,6 @@ test('runVisualPostPass enhances chart, compare, and calc replies cleanly while 
   assert.ok(chartRes.text.includes('file:///tmp/report.csv'));
   assert.ok(chartRes.text.includes('```clanker-ui'));
 
-  // 2. Compare enhancement via { enhance: true, markdown: "..." }
   const compareReply = [
     'Comparison of SQLite vs DuckDB for local storage (docs: https://duckdb.org/docs):',
     '',
@@ -234,7 +225,6 @@ test('runVisualPostPass enhances chart, compare, and calc replies cleanly while 
   assert.equal(compareRes.applied, true);
   assert.deepEqual(compareRes.blockTypes, ['compare']);
 
-  // 3. Calc enhancement via { enhance: true, blocks: [...] }
   const calcReply = [
     'At 10M input tokens per day and $3 per 1M tokens, your daily spend is $30 and monthly spend (30 days) is $900.',
     'You can scale this linearly as daily volume or unit pricing changes.',
@@ -287,7 +277,6 @@ test('validatePostPassOutput & runVisualPostPass reject invalid schemas, fabrica
     'However, Q4 figures are approximate pending final audit sign-off.',
   ].join('\n');
 
-  // 1. Fabricated top-level secure block -> rejected
   const secRes = await runVisualPostPass({
     prompt: 'show quarterly revenue',
     reply: orig,
@@ -298,7 +287,6 @@ test('validatePostPassOutput & runVisualPostPass reject invalid schemas, fabrica
   assert.equal(secRes.text, orig);
   assert.match(secRes.reason, /forbidden_secure_block/);
 
-  // 2. Fabricated secure block nested inside a group -> rejected
   assert.equal(
     validateUiBlockSpec({
       type: 'group',
@@ -311,13 +299,11 @@ test('validatePostPassOutput & runVisualPostPass reject invalid schemas, fabrica
     false,
   );
 
-  // 3. Prototype-pollution key in JSON -> rejected
   const protoCandidate = `${orig}\n\n\`\`\`clanker-ui\n{"type":"chart","__proto__":{"polluted":true},"data":[{"label":"Q1","value":120}]}\n\`\`\``;
   const protoCheck = validatePostPassOutput(orig, protoCandidate);
   assert.equal(protoCheck.ok, false);
   assert.equal(protoCheck.reason, 'forbidden_prototype_key');
 
-  // 4. Unsafe JS code in calc/plot expression -> rejected
   assert.equal(
     validateUiBlockSpec({
       type: 'calc',
@@ -335,7 +321,6 @@ test('validatePostPassOutput & runVisualPostPass reject invalid schemas, fabrica
     false,
   );
 
-  // 5. Compare column/row length mismatch -> rejected
   assert.equal(
     validateUiBlockSpec({
       type: 'compare',
@@ -345,7 +330,6 @@ test('validatePostPassOutput & runVisualPostPass reject invalid schemas, fabrica
     false,
   );
 
-  // 6. Dropped https:// or file:// URL -> rejected
   const droppedUrlCandidate = [
     'Quarterly revenue grew from 120 in Q1, 145 in Q2, 162 in Q3 to 190 in Q4. However, Q4 figures are approximate.',
     '```clanker-ui',
@@ -356,7 +340,6 @@ test('validatePostPassOutput & runVisualPostPass reject invalid schemas, fabrica
   assert.equal(urlCheck.ok, false);
   assert.equal(urlCheck.reason, 'dropped_url');
 
-  // 7. Dropped caveat prose -> rejected
   const droppedCaveatCandidate = [
     'Quarterly revenue breakdown (source: https://metrics.example.com/2025 and file:///data/q4.json): Q1 120, Q2 145, Q3 162, Q4 190.',
     '```clanker-ui',
@@ -367,7 +350,6 @@ test('validatePostPassOutput & runVisualPostPass reject invalid schemas, fabrica
   assert.equal(caveatCheck.ok, false);
   assert.equal(caveatCheck.reason, 'dropped_caveats');
 
-  // 8. Dropped numbers -> rejected
   const droppedNumCandidate = [
     'Quarterly revenue grew nicely (source: https://metrics.example.com/2025 and file:///data/q4.json). However, figures are approximate.',
     '```clanker-ui',
@@ -461,7 +443,6 @@ test('end-to-end ChatRun: deterministic targeted UI hint (no cloud LLM), 0-token
     },
   };
 
-  // Freshly load extension.js with stubbed vscode and FakeEngine
   const extPath = require.resolve('../extension.ts');
   const prevCache = require.cache[extPath];
   delete require.cache[extPath];
@@ -535,7 +516,6 @@ test('end-to-end ChatRun: deterministic targeted UI hint (no cloud LLM), 0-token
 
   const newChat = () => manager.runFor(chatStore.save({ ...chatStore.create(), projectId: project.id }).id);
 
-  // 1. Short high-confidence visual prompt ("plot sin(x)") triggers deterministic targeted hint with ZERO cloud/local LLM!
   const run1 = newChat();
   await run1.startTurn({ text: 'plot sin(x)', modelId: 'gpt-6.1-sol-high' });
   const p1 = run1.streamEngine.runs[0].prompt;
@@ -543,7 +523,6 @@ test('end-to-end ChatRun: deterministic targeted UI hint (no cloud LLM), 0-token
   assert.match(p1, /"curves"/, 'plot hint should include minimal required keys');
   assert.ok(p1.endsWith('plot sin(x)'));
 
-  // 2. Follow-up visual prompt on a resumed session (clanker-ui-blocks already used!) STILL gets targeted inline hint for the new type!
   run1.streamEngine.emit('event', { type: 'session', sessionId: 'sess-1', agent: 'codex' });
   run1.streamEngine.emit('event', { type: 'delta', text: 'Here is the sine wave plot.' });
   run1.streamEngine.complete(false);
@@ -570,7 +549,6 @@ test('end-to-end ChatRun: deterministic targeted UI hint (no cloud LLM), 0-token
   assert.equal(outcome.schema_valid, false);
   capabilitiesHintFlag = false;
 
-  // 3. Ordinary coding / debugging prompt -> ZERO extra tokens!
   const runCode = newChat();
   await runCode.startTurn({ text: 'fix the chart component CSS alignment bug', modelId: 'gpt-6.1-sol-high' });
   const pCode = runCode.streamEngine.runs[0].prompt;
@@ -578,7 +556,6 @@ test('end-to-end ChatRun: deterministic targeted UI hint (no cloud LLM), 0-token
   assert.equal(pCode, 'PROJECT: GenUI\n\nfix the chart component CSS alignment bug');
   runCode.streamEngine.complete(false);
 
-  // 4. Explicit opt-out autoMatch['clanker-ui-blocks'] === false -> ZERO extra tokens even on explicit chart prompt!
   skillPrefs = { favorites: [], icons: {}, autoMatch: { 'clanker-ui-blocks': false } };
   const runOptOut = newChat();
   await runOptOut.startTurn({ text: 'show a bar chart of Q1: 120, Q2: 145, Q3: 162, Q4: 190', modelId: 'gpt-6.1-sol-high' });
@@ -587,7 +564,6 @@ test('end-to-end ChatRun: deterministic targeted UI hint (no cloud LLM), 0-token
   assert.equal(pOptOut, 'PROJECT: GenUI\n\nshow a bar chart of Q1: 120, Q2: 145, Q3: 162, Q4: 190');
   runOptOut.streamEngine.complete(false);
 
-  // 5. Post-pass OFF by default -> zero calls on completed numeric reply
   const numericReply = [
     'Quarterly revenue summary for 2025:',
     '- Q1: $120k',
@@ -603,7 +579,6 @@ test('end-to-end ChatRun: deterministic targeted UI hint (no cloud LLM), 0-token
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(postPassCalls, 0, 'post-pass must never run when visualUiPostPass is false');
 
-  // 6. Post-pass ON -> enhances reply, updates saved message, posts webview visualUiPostPass event
   visualPostPassFlag = true;
   postPassMock = async () => JSON.stringify({
     enhance: true,
@@ -642,7 +617,6 @@ test('end-to-end ChatRun: deterministic targeted UI hint (no cloud LLM), 0-token
   assert.ok(webviewEvent, 'webview should receive live visualUiPostPass update');
   assert.equal(webviewEvent.text, assistantMsg.text);
 
-  // 7. Post-pass ON + fabricated secure block -> strictly rejected, original reply stays verbatim
   postPassMock = async () => JSON.stringify({ enhance: true, blocks: [{ type: 'secure' }] });
   const posted2 = [];
   const runReject = newChat();

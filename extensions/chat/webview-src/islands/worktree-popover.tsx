@@ -1,6 +1,3 @@
-// Reactive Preact + @preact/signals island for the Git Worktree Popover (UI-01 Phase 2).
-// Renders inside the host's native `popover="auto"` + CSS Anchor Positioned `#worktreePopover`
-// container so top-layer modality, light-dismiss, and Liquid Glass styling stay 100% CSS-native.
 
 import { render } from 'preact';
 import { computed, signal } from '@preact/signals';

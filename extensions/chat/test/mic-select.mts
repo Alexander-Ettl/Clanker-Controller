@@ -87,7 +87,6 @@ try {
   assert.equal(await testBtn.innerText(), 'Test mic');
   assert.equal(await testPanel.isVisible(), false, 'mic test panel stays hidden when idle');
 
-  // Test mic loopback flow: click -> starting -> running -> live PCM chunks -> switch mic restarts -> stop.
   await testBtn.click();
   assert.deepEqual(await page.evaluate(() => window.sent.filter(m => m.type === 'startMicTest')), [{ type: 'startMicTest', device: '' }]);
   assert.equal(await testBtn.innerText(), 'Starting…');
@@ -99,10 +98,8 @@ try {
   const samplePcm = Buffer.alloc(1280, 0x20).toString('base64');
   await send({ type: 'micTestChunk', pcm: samplePcm, level: 0.64, sampleRate: 16000 });
   assert.equal(await page.evaluate(() => window.audioPlayStarts), 1, 'PCM loopback chunk scheduled on Web Audio');
-  // Tightly cropped screenshot of the Recording card while live testing.
   const recordingCard = page.locator('.cs-mic-row').locator('xpath=ancestor::section[1]');
   await recordingCard.screenshot({ path: path.join(shotDir, 'mic-test-active-dark.png'), animations: 'disabled' });
-  // Switching microphones while testing restarts the test on the newly selected mic.
   await trigger.click();
   await options.nth(2).click();
   assert.deepEqual(await page.evaluate(() => window.sent.filter(m => m.type === 'startMicTest').at(-1)), { type: 'startMicTest', device: 'Headset (WH-1000XM5 Hands-Free)' });
@@ -112,14 +109,12 @@ try {
   assert.equal(await testPanel.isVisible(), false);
   assert.equal(await page.evaluate(() => window.sent.some(m => m.type === 'stopMicTest')), true);
   assert.ok(await page.evaluate(() => window.audioSuspends >= 1), 'stopping mic test suspends AudioContext to release OS audio stream');
-  // Error state shows clearly without a live meter bar.
   await send({ type: 'micTestState', state: 'error', error: 'Could not open microphone: device busy' });
   assert.equal(await testPanel.isVisible(), true);
   assert.equal(await page.locator('[data-role="micTestMeterTrack"]').isVisible(), false);
   assert.match(await testStatus.innerText(), /device busy/);
   await send({ type: 'micTestState', state: 'idle', reason: 'stopped' });
 
-  // Reset to Automatic and continue dropdown keyboard/disconnect assertions.
   await trigger.click();
   await options.nth(0).click();
   await trigger.click();

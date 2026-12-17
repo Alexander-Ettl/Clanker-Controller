@@ -7,18 +7,15 @@ const USER = '/user.slice/user-1000.slice/user@1000.service';
 const EDITOR = `${USER}/app.slice/app-code-466155.scope`;
 const AGENT_SCOPE = `${USER}/${AGENT_SLICE}/clanker-agent-claude-10-1.scope`;
 
-// A /proc with the editor's scope, a language server inside it, desktop apps, a terminal, the desktop shell, a user service
-// and a root-protected process. Writes below the floor fail with EACCES, like the kernel's oom_score_adj_min check.
 function fakeSystem({ floor = 100, memTotalKb = 16000000, memAvailableKb = 8000000, editorUnit = EDITOR, extraProcs = [] } = {}) {
   const files = new Map();
-  // [pid, ppid, cgroup, cmdline, adj, rssMb]
   const procs = [
-    [10, 11, editorUnit, '/opt/vscode/code --type=utility --utility-sub-type=node.mojom.NodeService', 200, 300], // extension host (self)
+    [10, 11, editorUnit, '/opt/vscode/code --type=utility --utility-sub-type=node.mojom.NodeService', 200, 300],
     [11, 1, editorUnit, '/opt/vscode/code', 200, 200],
     [12, 11, editorUnit, '/opt/vscode/code --type=renderer', 300, 250],
     [13, 10, editorUnit, '/opt/vscode/code ms-python.vscode-pylance-2026.4.1/dist/server.bundle.js', 200, 500],
     [14, 10, editorUnit, '/home/user/.local/bin/claude -p --input-format stream-json', 200, 250],
-    [15, 14, editorUnit, '/bin/bash -c grep -rn tsserver vscode-pylance src', 200, 10], // a tool call that only mentions one
+    [15, 14, editorUnit, '/bin/bash -c grep -rn tsserver vscode-pylance src', 200, 10],
     [20, 1, `${USER}/app.slice/app-ChatGPT-77.scope`, '/usr/lib/chatgpt/ChatGPT', 300, 200],
     [21, 1, `${USER}/app.slice/app-bitwarden@abc.service`, '/opt/Bitwarden/bitwarden-app', 300, 120],
     [22, 1, `${USER}/app.slice/app-org.kde.konsole@1.service`, '/usr/bin/konsole', 200, 80],
@@ -72,7 +69,7 @@ function guard(system, extra = {}) {
 test('editor core and agent CLIs drop to floor; language servers go to 500; child tools are never shielded and runaway tools go to 800', () => {
   const system = fakeSystem({
     extraProcs: [
-      [16, 14, AGENT_SCOPE, '/usr/bin/node test/leak.mjs', 200, 4500], // >20% of 16GB -> runaway child tool
+      [16, 14, AGENT_SCOPE, '/usr/bin/node test/leak.mjs', 200, 4500],
     ],
   });
   const { g } = guard(system);
@@ -105,7 +102,7 @@ test('a pid reused by another process is not "restored"', () => {
   let work = true;
   const { g } = guard(system, { hasWork: () => work });
   g.tick();
-  system.files.set('/proc/20/stat', `20 (y) S 1 ${Array(17).fill(1).join(' ')} 999999 0`); // ChatGPT ended; something else got pid 20
+  system.files.set('/proc/20/stat', `20 (y) S 1 ${Array(17).fill(1).join(' ')} 999999 0`);
   work = false;
   g.tick();
   assert.equal(system.adj(20), 1000, 'left alone: it is not the process that was raised');
@@ -157,7 +154,7 @@ test('wrapSpawn isolates Linux agent CLIs in memory-capped clanker-agents.slice 
 test('active memory watchdog trims caches at 85% and stops the largest runaway child tool at 95%', () => {
   const system = fakeSystem({
     memTotalKb: 16000000,
-    memAvailableKb: 2000000, // 87.5% used (>= 85% trim tier, < 95% emergency tier)
+    memAvailableKb: 2000000,
     extraProcs: [
       [16, 14, AGENT_SCOPE, '/usr/bin/node ai-chat-panel/test/cad-3d-tools.mjs', 200, 9500],
       [17, 14, AGENT_SCOPE, '/usr/bin/chrome-headless', 200, 300],
@@ -178,18 +175,15 @@ test('active memory watchdog trims caches at 85% and stops the largest runaway c
     now: () => clock,
   });
 
-  // Tier 1 (87.5% >= 85%, < 90%): soft trim with 60s cooldown, does NOT kill anything.
   g.checkMemory();
   assert.equal(released, 1);
   assert.deepEqual(trimCalls, [{ critical: false }]);
   assert.equal(signals.length, 0);
 
-  // Within the 60s soft-trim cooldown (15s later), Tier 1 does not thrash caches again.
   clock += 15000;
   g.checkMemory();
   assert.equal(trimCalls.length, 1);
 
-  // Tier 3 (96.9% >= 95%): critical trim runs after 10s and emergency brake stops PID 16 (9500 MB node runaway).
   system.files.set('/proc/meminfo', 'MemTotal: 16000000 kB\nMemAvailable: 500000 kB\n');
   g.checkMemory();
   assert.deepEqual(trimCalls, [{ critical: false }, { critical: true }]);
@@ -201,7 +195,7 @@ test('active memory watchdog trims caches at 85% and stops the largest runaway c
 });
 
 test('queued work waits for memory at 90%+; interactive sends pass below 95% and gate at 95%', async () => {
-  const system = fakeSystem({ memTotalKb: 16000000, memAvailableKb: 300 * 1024 }); // ~98% used
+  const system = fakeSystem({ memTotalKb: 16000000, memAvailableKb: 300 * 1024 });
   let clock = 0, released = 0, trimmed = 0, recovers = true;
   const { g } = guard(system, {
     maxRamPercent: () => 95,
@@ -219,8 +213,7 @@ test('queued work waits for memory at 90%+; interactive sends pass below 95% and
   assert.equal(result.waitedMs, 30000);
   assert.ok(result.availableMb > 3000);
 
-  // At 92% used: interactive send passes immediately without waiting; queued waits.
-  system.files.set('/proc/meminfo', 'MemTotal: 16000000 kB\nMemAvailable: 1280000 kB\n'); // 92% used
+  system.files.set('/proc/meminfo', 'MemTotal: 16000000 kB\nMemAvailable: 1280000 kB\n');
   const interactiveOk = await g.waitForMemory({ interactive: true });
   assert.equal(interactiveOk.waitedMs, 0);
 

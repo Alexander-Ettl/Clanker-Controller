@@ -11,10 +11,8 @@ const { ChatStore } = require('../lib/chat-store.ts');
 const { ProjectRegistry } = require('../lib/projects.ts');
 const { SchedulerQueue, isDue, resetObserved, freedBySwitch } = require('../lib/scheduler-queue.ts');
 require('./model-fixture.ts').seedModels();
-// The naming default may run on fake turn completion. Only the title tests install a fake Groq transport.
 process.env.GROQ_API_KEY = '';
 
-// Run the real chat/queue lifecycle and persistence without spawning a model or an IDE.
 class Engine extends EventEmitter {
   constructor(options = {}) { super(); this.cwd = options.cwd; }
   runs = [];
@@ -24,7 +22,7 @@ class Engine extends EventEmitter {
   dispose() { this.disposed = true; }
 }
 let quotaHook, antigravityLimitHook, chatNames, railChats, continueAfterCrash;
-const agentTitles = {}; // what Antigravity "wrote" per conversation id
+const agentTitles = {};
 const quotas ={ claude: { remaining: 100 }, codex: { remaining: 100 }, gemini: { remaining: 100 } };
 const load = Module._load;
 const vscodeStub = {
@@ -362,7 +360,6 @@ test('a reset Continue on Antigravity Claude/GPT switched to Orchestrator fires 
   assert.equal(autoSaved.modelId, 'auto');
   assert.equal(autoSaved.dispatchTrigger, 'fixed-time');
   assert.equal(autoSaved.notBefore, undefined);
-  // Usage flips before the task is actually sent: Auto decides at dispatch time using the new usage.
   run.deps.chooseAutoModel = async () => null;
   quotaHook = () => ({ gemini: { remaining: 0 }, claude: { remaining: 0 }, opus: { remaining: 0 }, codex: { remaining: 95 }, antigravityClaudeGpt: { remaining: 0 }, antigravityArgon: { remaining: 0 } });
   run.streamEngine.complete();
@@ -423,7 +420,7 @@ test('a usage reset that comes early frees the prompt waiting for the old reset 
     await watcher.tick();
     assert.equal(await waitingFor(), notBefore, `still waiting at ${JSON.stringify(still)}`);
   }
-  quotaHook = () => ({ codex: { remaining: 100, resetsAt: oldEnd + 18000 } }); // a manual reset: a new window, usage back
+  quotaHook = () => ({ codex: { remaining: 100, resetsAt: oldEnd + 18000 } });
   await watcher.tick();
   assert.ok(Date.parse(await waitingFor()) <= Date.now(), 'the saved reset time no longer holds it back');
   assert.equal(isDue((await queue.getQueue())[0], Date.now()), true);
@@ -526,7 +523,7 @@ test('each restored pop-out replays its own chat after the webview becomes ready
     return host;
   };
   for (const run of [first, second]) restarted.restore({ webview: {} }, run.chat.id);
-  for (const host of restored) host.messages.length = 0; // startup messages arrived before JS loaded
+  for (const host of restored) host.messages.length = 0;
   for (const host of restored.reverse()) await host.handleMessage({ type: 'chatReady' });
   assert.equal(restored[0].messages.find(m => m.type === 'chatLoaded').chat.id, second.chat.id);
   assert.equal(restored[0].messages.find(m => m.type === 'chatLoaded').chat.draft, second.chat.draft);
@@ -893,7 +890,6 @@ test('moveChatToProject moves chat + fork family with attachments, resets CLI se
   runA.queue = runA.chat.turnQueue.turns;
   runA.save();
 
-  // Create a fork sibling in the same family
   const forkChat = f.deps.chatStore.save({
     ...f.deps.chatStore.create(),
     title: 'Auth fork',
@@ -925,7 +921,6 @@ test('moveChatToProject moves chat + fork family with attachments, resets CLI se
   assert.equal(fs.readFileSync(afterA.queue[0].attachments[0].path, 'utf8'), 'queue-bytes');
   assert.ok(fs.existsSync(msgImg), 'source attachment kept non-destructively for undo');
 
-  // Undo restores original project, sessions, attachment paths, and fork sibling
   const undone = f.manager.undoChatProjectMove(moved.token);
   assert.equal(undone.ok, true);
   const restoredA = f.manager.runFor(runA.chat.id);
@@ -1224,7 +1219,7 @@ test('a limit after a long Codex reply schedules Continue, the prompt that never
 
 test('the watchdog hands a chat one scheduled prompt at a time and only once the model has finished the previous one', async t => {
   const f = fixture(t), run = f.chat(), modelId = 'gpt-6.1-sol-high';
-  quotaHook = undefined; // earlier tests leave their own quota numbers behind
+  quotaHook = undefined;
   const queue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
   const base = { model: 'codex', modelId, chatId: run.chat.id, dispatchTrigger: 'quota-reset' };
   await queue.enqueue({ ...base, prompt: 'Simplify the code' });
@@ -1233,8 +1228,8 @@ test('the watchdog hands a chat one scheduled prompt at a time and only once the
   const watchdog = new SchedulerWatchdog({ queue, workspaceDir: f.deps.workspaceDir, getModels: () => ({}), chatStore: f.deps.chatStore, onQueueChange() {},
     resumeInChat: task => f.manager.resumeChat(task), isChatBusy: id => f.manager.isChatBusy(id) });
   t.after(() => watchdog.engine.dispose());
-  const flush = async () => { for (let i = 0; i < 12; i++) await tick(); }; // planning a turn takes a few ticks
-  const live = () => f.manager.runs.get(run.chat.id); // an idle run is replaced when the chat is next resumed
+  const flush = async () => { for (let i = 0; i < 12; i++) await tick(); };
+  const live = () => f.manager.runs.get(run.chat.id);
   const sent = () => live().chat.messages.filter(message => message.role === 'user').map(message => message.text);
   const pending = async () => (await queue.getQueue()).filter(task => task.status === 'pending').map(task => task.prompt);
   await watchdog.tick(); await flush();
@@ -1403,7 +1398,6 @@ test('deferred question answer sends immediately ahead of pending scheduled prom
   assert.deepEqual(run.queue.map(q => q.id), ['later'], 'earlier queued prompt remains queued behind the answer');
   assert.equal(firstPrompt(run.queueState(), [scheduledTask])?.id, scheduledTask.id, 'after answer starts, original scheduled order is preserved');
 
-  // 2. Paused queue: answering a question still sends immediately while leaving the rest of the queue paused.
   const f2 = fixture(t), run2 = f2.chat(), host2 = f2.host(run2);
   await run2.startTurn({ text: 'Ask while paused', modelId: 'gemini-3.8-flash-high' });
   run2.enqueue(turn('paused-later'));
@@ -1747,7 +1741,6 @@ test('a draft is retained in the last default rail slot and removed with its bac
   const draft = store.save({ ...store.create(), draft: 'Unsent idea' });
   store.save(draft);
   const addNewer = i => store.save({ ...store.create(), updatedAt: new Date().toISOString(), messages: [{ role: 'user', text: `Sent ${i}` }] });
-  // Give the draft an unambiguous older timestamp without depending on clock resolution.
   const file = store.fileFor(draft.id);
   fs.writeFileSync(file, JSON.stringify({ ...draft, updatedAt: '2000-01-01T00:00:00Z' }));
   for (let i = 0; i < 2; i++) addNewer(i);
@@ -1769,7 +1762,6 @@ test('pinned chats lead the list in pin order and their pins are dropped when th
   f.manager.deps.notifyHistory = () => { notified++; };
   const make = (i, at) => store.save({ ...store.create(), updatedAt: at, messages: [{ role: 'user', text: `Sent ${i}` }] });
   const [oldest, middle, newest] = [make(0, '2026-01-01T00:00:00Z'), make(1, '2026-01-02T00:00:00Z'), make(2, '2026-01-03T00:00:00Z')];
-  // save() stamps the time itself; put the dates back so the unpinned order is known.
   for (const [chat, at] of [[oldest, '2026-01-01T00:00:00Z'], [middle, '2026-01-02T00:00:00Z'], [newest, '2026-01-03T00:00:00Z']]) fs.writeFileSync(store.fileFor(chat.id), JSON.stringify({ ...store.load(chat.id), updatedAt: at }));
   assert.deepEqual(f.manager.listChats().map(chat => chat.id), [newest.id, middle.id, oldest.id]);
   assert.ok(f.manager.listChats().every(chat => chat.pinned === false));
@@ -1778,7 +1770,7 @@ test('pinned chats lead the list in pin order and their pins are dropped when th
   assert.deepEqual(saved, [oldest.id, middle.id]);
   assert.equal(notified, 2, 'the lists are told');
   assert.deepEqual(f.manager.listChats().map(chat => [chat.id, chat.pinned]), [[oldest.id, true], [middle.id, true], [newest.id, false]]);
-  await f.manager.pinChat(oldest.id, true); // pinning twice keeps one pin
+  await f.manager.pinChat(oldest.id, true);
   assert.deepEqual(saved, [middle.id, oldest.id]);
   await f.manager.pinChat('missing-chat', true);
   await f.manager.pinChat(newest.id, 'yes');
@@ -2092,7 +2084,6 @@ test('Codex and Claude queues drain independently in parallel while a third chat
   assert.notEqual(codex.streamEngine, claude.streamEngine);
   assert.equal(codex.streamEngine.running && claude.streamEngine.running, true);
   assert.equal(codex.hosts.size + claude.hosts.size, 0);
-  // Different completion speeds: the shorter queue finishes while the longer one continues.
   for (let i = 0; i < 8; i++) {
     if (i < 5) claude.streamEngine.complete();
     codex.streamEngine.complete();
@@ -2282,13 +2273,13 @@ test('streaming without a window saves text, tool steps and session IDs before t
   const f = fixture(t), run = f.chat();
   const saved = () => f.deps.chatStore.load(run.chat.id);
   await run.startTurn({ text: 'Long task', modelId: 'gpt-6.1-sol-high' });
-  run.handleStreamEvent({ type: 'session', agent: 'codex', sessionId: 'durable-thread' }); // written off the host thread, straight away
+  run.handleStreamEvent({ type: 'session', agent: 'codex', sessionId: 'durable-thread' });
   assert.equal((await until(saved, c => c.sessions?.codex?.id === 'durable-thread')).sessions.codex.id, 'durable-thread');
   run.handleStreamEvent({ type: 'delta', agent: 'codex', text: 'Saved progress' });
   const progress = await until(saved, c => c.messages.at(-1).text === 'Saved progress');
   assert.equal(progress.messages.at(-1).text, 'Saved progress');
   assert.equal(progress.messages.at(-1).inProgress, true);
-  run.handleStreamEvent({ type: 'tool_start', name: 'shell', toolId: 'step' }); // tool boundaries share the checkpoint's off-thread write
+  run.handleStreamEvent({ type: 'tool_start', name: 'shell', toolId: 'step' });
   const stepped = await until(saved, c => c.messages.at(-1).offset === 'Saved progress'.length);
   assert.equal(stepped.messages.at(-1).offset, 'Saved progress'.length);
   run.streamEngine.complete();
@@ -2535,10 +2526,8 @@ test('chatLoading and chatLoaded report pending scheduled/queued counts while sc
   assert.equal(host.messages.findLast(m => m.type === 'chatLoaded').chat.scheduledPending, null);
   await scheduler.enqueue({ model: 'codex', modelId: 'gpt-6.1-sol-high', chatId: second.chat.id, prompt: 'Scheduled on second', dispatchTrigger: 'fixed-time', dispatchTime: new Date(Date.now() + 600000).toISOString() });
   second.queue.push({ id: 'q1', text: 'Queued on second', modelId: 'gpt-6.1-sol-high', queued: true });
-  // Empty chat after scheduler loaded omits scheduledPending.
   host.replay();
   assert.equal(host.messages.findLast(m => m.type === 'chatLoaded').chat.scheduledPending, undefined);
-  // Switching to second chat sends combined queueCount on chatLoading and exact scheduledPending on chatLoaded.
   host.restoreChat(second.chat.id);
   const loading = host.messages.findLast(m => m.type === 'chatLoading');
   const loaded = host.messages.findLast(m => m.type === 'chatLoaded');
@@ -2618,14 +2607,14 @@ test('a name you typed is never replaced by the agent title', async t => {
 
 test('reply text is sent to the windows in batches without changing order or content', async t => {
   const f = fixture(t), run = f.chat();
-  const seen = []; // what the first window received
+  const seen = [];
   const secondSeen = [];
   const window = log => ({ panel: { webview: { postMessage: message => { log.push(message); } } } });
   const first = window(seen), second = window(secondSeen);
   run.hosts.add(first);
   const text = () => seen.filter(m => m.type === 'delta').map(m => m.text).join('');
   const delta = word => run.postEvent({ type: 'delta', agent: 'codex', model: 'codex', text: word });
-  delta('One '); // leaves at once
+  delta('One ');
   assert.equal(seen.length, 1);
   delta('two '); delta('three ');
   assert.equal(seen.length, 1, 'the next chunks wait for the batch');
@@ -2742,7 +2731,6 @@ test("a CLI's own compaction and an unexplained fall of the gauge both leave a d
   assert.deepEqual(reply.contextResets.map(entry => entry.kind), ['native'], 'the drop after an announced compaction is not news again');
   engine.complete(); await settle();
 
-  // Nothing announced it this time (Gemini): the fall itself is the evidence.
   run.chat.context = { agent: 'claude', tokens: 400000, limit: 1000000 };
   await run.startTurn({ text: 'more work', modelId: 'claude-sonnet-5-5-high' });
   run.streamEngine.emit('event', { type: 'usage', agent: 'claude', contextTokens: 120000 });
@@ -2778,7 +2766,7 @@ test('pausing a scheduled Continue before reset holds it until Resume', async t 
   await watchdog.tick();
   assert.equal((await queue.getQueue()).find(item => item.id === task.id).notBefore, notBefore);
 
-  remaining = 100; // fresh usage makes the watchdog release the old reset time
+  remaining = 100;
   await watchdog.tick(); await settle();
   assert.equal(run.streamEngine.runs.length, 0, 'the reset does not send a paused Continue');
   assert.equal(run.queue.length, 0, 'Continue remains in the scheduler');
@@ -2902,7 +2890,6 @@ test('a queued prompt for another model waits behind auto-scheduled Continue unt
   assert.equal(run.streamEngine.runs.length, 1, 'Gemini stays queued behind scheduled Continue');
   assert.equal(run.queue[0]?.id, 'neon-next');
 
-  // Changing Continue to another model lets that model finish the previous task first, then Gemini runs next.
   quotaHook = () => ({ claude: { remaining: 0, resetsAt }, codex: { remaining: 100 }, gemini: { remaining: 100 } });
   await host.handleMessage({ type: 'saveScheduledDraft', taskId: tasks[0].id, turn: { text: 'continue', modelId: 'gpt-6.1-sol-high', attachments: [] }, editing: false });
   const watchdog = new SchedulerWatchdog({ queue, workspaceDir: f.deps.workspaceDir, getModels: () => ({}), chatStore: f.deps.chatStore, onQueueChange() {},
@@ -2943,7 +2930,6 @@ test('a due scheduled prompt for another model waits behind auto-scheduled and m
     resumeInChat: task => f.manager.resumeChat(task), isChatBusy: (id, task) => f.manager.isChatBusy(id, task),
     getQueueState: id => f.manager.runs.get(id)?.queueState() || {} });
   t.after(() => watchdog.engine.dispose());
-  // Even if the watchdog ticks before readQuotas() resolves, schedulingReset holds the chat busy.
   await watchdog.tick();
   assert.equal(run.streamEngine.runs.length, 1, 'due Gemini task does not fire during reset scheduling');
 
@@ -2957,7 +2943,6 @@ test('a due scheduled prompt for another model waits behind auto-scheduled and m
   assert.deepEqual(pending.map(task => task.prompt), ['continue', 'Scheduled Gemini follow-up']);
   assert.equal(run.queueOrder[0], `scheduled:${pending[0].id}`);
 
-  // Manual Continue also lands at #1 in queueOrder even when another prompt was already ranked.
   const run2 = f.chat(), host2 = f.host(run2); host2.deps.schedulerQueue = queue;
   run2.queuePaused = true;
   run2.enqueue({ id: 'ranked-neon', text: 'Next Neon prompt', modelId: 'gemini-3.8-flash-high', attachments: [], queued: true });
@@ -3046,7 +3031,6 @@ test('Wi-Fi or upstream failure pauses the queue unchanged instead of sending an
   assert.ok(host2.messages.some(m => m.type === 'upstream_error'), 'outputs an upstream_error card even on silent retry exhaustion');
   assert.match(host2.messages.findLast(m => m.type === 'notice').text, /Connection error.*Queue paused/i);
 
-  // A direct CLI network error line (e.g. Codex stream disconnect) also pauses the queue unchanged.
   const run3 = f.chat(), host3 = f.host(run3);
   await run3.startTurn({ text: 'Codex task', modelId: 'gpt-6.1-sol-high' });
   run3.enqueue({ id: 'q3', text: 'Queued Claude prompt', modelId: 'claude-opus-5-5-medium', attachments: [], queued: true });
@@ -3357,7 +3341,6 @@ test('queueing a different-model prompt behind scheduled reset tasks keeps it in
   assert.equal(run.streamEngine.runs.length, 0, 'non-steer startTurn queues behind pending scheduled prompts');
   assert.equal(run.queue.length, 2);
 
-  // When a queued turn hits out-of-usage on drain, the queue pauses and stops sending further prompts.
   const { Router, config } = require('../lib/routing.ts');
   const run2 = f.chat();
   run2.deps.routing = { router: new Router({ getConfig: () => ({ tiers: ['deterministic'] }) }), getConfig: () => config() };
@@ -3415,7 +3398,7 @@ test('with every model out of usage the Auto queue waits instead of pausing, and
   assert.equal(run.queuePaused, false, 'not paused: nothing for you to resume');
   assert.ok(run.usageWait.until > Date.now() + 3500000, 'waits for the first reset');
   assert.deepEqual(run.queue.map(turn => turn.text), ['Write the migration']);
-  run.usageChanged(current); // a reading that still shows everything spent changes nothing
+  run.usageChanged(current);
   assert.ok(run.usageWait);
   current = state(100);
   run.usageChanged(current);
@@ -3431,7 +3414,6 @@ test('scheduled Auto prompts keep Auto until send time and route using current u
   host.deps.schedulerQueue = queue;
   run.deps.routing = { router: new Router({ getConfig: () => ({ tiers: ['deterministic'] }) }), getConfig: () => config(), prepareSummary: async () => {} };
 
-  // When queued (6 hours earlier): Claude has 100% usage and Codex is at 0%.
   const pools = (values) => Object.fromEntries(['claude', 'opus', 'codex', 'gemini', 'antigravityClaudeGpt', 'antigravityArgon', 'copilot'].map(pool => [pool, { remaining: values[pool] ?? 0, resetsAt: Math.ceil(Date.now() / 1000) + 3600 }]));
   let currentQuotas = pools({ claude: 100, opus: 100 });
   quotaHook = () => currentQuotas;
@@ -3439,7 +3421,6 @@ test('scheduled Auto prompts keep Auto until send time and route using current u
   const sixHoursLater = new Date(Date.now() + 6 * 3600000).toISOString();
   assert.equal(await host.scheduleTask({ task: { model: 'auto', modelId: 'auto', prompt: 'Audit the backend queue', dispatchTrigger: 'fixed-time', dispatchTime: sixHoursLater, resumeHere: true }, attachments: [], run }), true);
 
-  // Also test converting a queued Auto turn and /loop while Auto is selected.
   run.pauseQueue(true);
   run.enqueue({ id: 'queued-auto', text: 'Convert me later', modelId: 'auto', attachments: [], queued: true });
   await host.handleMessage({ type: 'scheduleQueuedTurn', chatId: run.chat.id, id: 'queued-auto', task: { model: 'auto', dispatchTrigger: 'fixed-time', dispatchTime: sixHoursLater } });
@@ -3452,12 +3433,10 @@ test('scheduled Auto prompts keep Auto until send time and route using current u
     assert.equal(item.modelId, 'auto', `task "${item.prompt}" keeps modelId=auto`);
   }
 
-  // Unscheduling back to composer preserves Auto.
   await host.takeScheduledTask(stored[0].id, false);
   assert.equal(host.messages.findLast(m => m.type === 'restoreScheduledDraft')?.modelId, 'auto');
   await queue.update(stored[0].id, item => { item.editing = false; });
 
-  // 6 hours later when the prompt becomes due: Claude is now 0%, Codex is 100%.
   currentQuotas = pools({ codex: 100 });
   run.pauseQueue(false);
   await queue.update(stored[0].id, item => { item.dispatchTime = new Date(Date.now() - 1000).toISOString(); });
@@ -3510,7 +3489,6 @@ test('queued prompts auto-name in Model fallback mode, strip skill prefixes, and
   };
   run.queuePaused = true;
 
-  // Short prompt (<36 chars) stays unnamed; substantive prompt with skill prefix gets named with skill stripped
   run.enqueue({ id: 'q-short', text: 'fix typo', queued: true, modelId: 'auto', attachments: [] });
   run.enqueue({ id: 'q-long', text: 'use skill 2d-visual-design\n\nmake it so i can click on a skill to view its content as a grid', queued: true, modelId: 'auto', attachments: [] });
   for (let i = 0; i < 25 && !run.queue.find(x => x.id === 'q-long')?.promptTitle; i++) await new Promise(r => setTimeout(r, 15));
@@ -3549,7 +3527,6 @@ test('editing a queued prompt keeps its title while updating and refreshes it im
   for (let i = 0; i < 25 && run.queue[0].promptTitle !== 'Fix queue badge spacing'; i++) await new Promise(r => setTimeout(r, 15));
   assert.equal(run.queue[0].promptTitle, 'Fix queue badge spacing');
 
-  // Interactive typing: clear text mid-edit, type new prompt, then save (editing: false)
   response = 'Queue badge spacing and tooltips';
   run.editQueuedTurn({ turn: { id, text: original, promptTitle: 'Fix queue badge spacing', modelId: 'auto', attachments: [] }, editing: true });
   run.editQueuedTurn({ turn: { id, text: '', modelId: 'auto', attachments: [] }, editing: true });
@@ -3557,7 +3534,6 @@ test('editing a queued prompt keeps its title while updating and refreshes it im
   run.editQueuedTurn({ turn: { id, text: updated, modelId: 'auto', attachments: [] }, editing: true });
   run.editQueuedTurn({ turn: { id, text: updated, modelId: 'auto', attachments: [] }, editing: false });
 
-  // While the refreshed title is in flight, the previous title stays visible (no raw-text flash)
   assert.equal(run.queue[0].promptTitle, 'Fix queue badge spacing');
   assert.equal(run.queue[0].promptTitleStale, true);
   for (let i = 0; i < 25 && !releaseSecond; i++) await new Promise(r => setTimeout(r, 15));
@@ -3602,13 +3578,11 @@ test('editing a queued prompt keeps its title when usage is exhausted and drops 
   assert.equal(run.queue[0].promptTitle, 'Slow queue refresh', 'existing title stays when naming provider is out of usage');
   assert.equal(run.queue[0].promptTitleStale, true);
 
-  // Once usage returns, retrying auto-naming refreshes the stale title
   failTransient = false;
   await run.autoNameQueuedTurns();
   assert.equal(run.queue[0].promptTitle, 'Refreshed title after reset');
   assert.equal(run.queue[0].promptTitleStale, undefined);
 
-  // Shortening to a trivial one-line prompt drops the stale title on save
   run.editQueuedTurn({ turn: { id, text: 'fix typo', modelId: 'auto', attachments: [] }, editing: false });
   assert.equal(run.queue[0].promptTitle, undefined);
   assert.equal(run.queue[0].promptTitleStale, undefined);
@@ -3629,7 +3603,6 @@ test('pauseBefore lets earlier queued prompts auto-fire and pauses right before 
   assert.equal(run.setQueuedPauseBefore('p2', true), true);
   assert.equal(run.queue.find(q => q.id === 'p2').pauseBefore, true);
 
-  // Resume: p1 fires, then drain hits p2's barrier, clears it, and pauses the queue without firing p2 or p3.
   run.pauseQueue(false);
   await run.drain();
   assert.deepEqual(started, ['p1']);
@@ -3637,7 +3610,6 @@ test('pauseBefore lets earlier queued prompts auto-fire and pauses right before 
   assert.equal(run.queue[0].id, 'p2');
   assert.equal(run.queue[0].pauseBefore, undefined, 'one-shot barrier is consumed once tripped');
 
-  // Resuming again now lets p2 fire.
   run.pauseQueue(false);
   assert.deepEqual(started, ['p1', 'p2']);
 });
@@ -3661,7 +3633,7 @@ test('unscheduleToQueue preserves attachments, pauseBefore, slot order, and chat
   const scheduled = await queue.getQueue();
   assert.equal(scheduled.length, 2);
   await host.handleMessage({ type: 'setScheduledPauseBefore', taskId: scheduled[0].id, pauseBefore: true });
-  run.queueOrder = []; // simulate no prior custom order
+  run.queueOrder = [];
 
   await host.handleMessage({ type: 'unscheduleToQueue', chatId: run.chat.id, taskId: scheduled[0].id });
 
@@ -3711,7 +3683,6 @@ test('connection outages auto-retry 5 times immediately then every 5 minutes and
   assert.equal(run.connectionRetry?.pollCount, 1);
   assert.equal(host.messages.filter(m => m.type === 'upstream_error').length, 1, 'does not spam duplicate error cards during retries');
 
-  // Poll #1 also fails -> stays in poll phase with pollCount = 2 and singleAttempt = true
   await until(() => run.streamEngine.runs.length, (n) => n === 7);
   assert.equal(run.streamEngine.runs.at(-1).singleAttempt, true, 'poll probe uses singleAttempt to avoid 5-burst spam');
   run.streamEngine.emit('event', { type: 'upstream_error', agent: 'codex', retries: 0, detail: 'ECONNRESET' });
@@ -3721,7 +3692,6 @@ test('connection outages auto-retry 5 times immediately then every 5 minutes and
   assert.equal(run.connectionRetry?.pollCount, 2);
   assert.equal(host.messages.filter(m => m.type === 'upstream_error').length, 1, 'poll failure updates countdown instead of adding another error card');
 
-  // Poll #2 succeeds -> automatically unpauses and runs the queued overnight follow-up!
   await until(() => run.streamEngine.runs.length, (n) => n === 8);
   run.streamEngine.emit('event', { type: 'delta', agent: 'codex', text: 'Overnight task completed!' });
   run.streamEngine.complete();
@@ -3796,14 +3766,12 @@ test('user-typed "continue" schedules after past limits, while dispatched, for f
   const queue = run.deps.schedulerQueue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });
   const host = f.host(run); host.deps.schedulerQueue = queue;
 
-  // Prior history already had a limit notice followed by a user "continue".
   run.chat.messages.push(
     { role: 'assistant', agent: 'gemini', text: "You've hit your usage limit" },
     { role: 'user', text: 'continue' },
     { role: 'assistant', agent: 'gemini', text: 'Done with earlier step.' },
   );
 
-  // 1. Stale limit-reset button (fromLimit: true) is still ignored after that limit was already continued.
   assert.equal(await host.scheduleTask({ task: { model: 'gemini', prompt: 'continue', dispatchTrigger: 'quota-reset', fromLimit: true, resumeHere: true } }), true);
   assert.equal((await queue.getQueue()).length, 0, 'stale fromLimit Continue stays skipped');
 
@@ -3813,13 +3781,11 @@ test('user-typed "continue" schedules after past limits, while dispatched, for f
   assert.equal(tasks.filter((task) => task.status === 'pending' && task.prompt === 'continue').length, 1, 'user-typed continue schedules cleanly');
   const firstId = tasks[0].id;
 
-  // 3. Fixed-time "continue" is not swallowed by an existing quota-reset "continue" and does not jump to #1.
   const future = new Date(Date.now() + 3600000).toISOString();
   assert.equal(await host.scheduleTask({ task: { model: 'gemini', prompt: 'continue', dispatchTrigger: 'fixed-time', dispatchTime: future, resumeHere: true } }), true);
   tasks = await queue.getQueue();
   assert.deepEqual(tasks.map((task) => task.dispatchTrigger), ['quota-reset', 'fixed-time']);
 
-  // 4. While the first quota-reset "continue" is currently dispatched (running), a new user-typed "continue" still schedules.
   await queue.markDispatched(firstId);
   assert.equal(await host.scheduleTask({ task: { model: 'gemini', prompt: 'continue', dispatchTrigger: 'quota-reset', resumeHere: true } }), true);
   tasks = await queue.getQueue();

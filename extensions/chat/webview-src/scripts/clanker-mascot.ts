@@ -27,7 +27,6 @@
         oscillator.start(start);
         oscillator.stop(start + 0.16);
       });
-      // Release the OS playback stream once the fanfare completes so KDE Plasma clears the taskbar speaker badge.
       const totalMs = Math.ceil(((notes.length - 1) * 0.065 + 0.16) * 1000) + 180;
       audioSuspendTimer = setTimeout(() => {
         audioSuspendTimer = 0;
@@ -57,9 +56,6 @@
     transcript?: HTMLElement | null;
   }
 
-  // Every moving part is one number in a pose. Springs ease the pose toward a goal built from the state's static pose
-  // plus its procedural layer, so no state change, loop start or loop end ever snaps.
-  // fx/fy face, gx/gy eye gaze, ry right eye drop, bl*/br* brows, l*/r* eye scale, c* body, s*/so scanline, ha/ho clock hands.
   const REST: MascotPose = { fx: 0, fy: 0, gx: 0, gy: 0, ry: 0, bly: 0, blr: 0, bry: 0, brr: 0, lsx: 1, lsy: 1, rsx: 1, rsy: 1, cr: 0, cy: 0, cs: 1, sy: 0, so: 0, ha: 0, ho: 0, fl: 0, shut: 0, wk: 0, bt: 0, bx: 0 };
   const POSE = {
     focus: { fy: 7.5, bly: -3, bry: -5, brr: 4 },
@@ -72,22 +68,20 @@
     decode: { fy: 3, bly: -1, bry: -6, brr: 6 },
     scheduling: { fy: -2, bly: -3, blr: -2, bry: -6, brr: 6, rsx: 1.12, rsy: 1.12 },
   };
-  const SOFT = [16, 0.85]; // [stiffness rad/s, damping ratio]
-  const SPRING = { gx: [34, 0.8], gy: [34, 0.8], ha: [38, 0.42] }; // quick glances; a clock hand that ticks and settles
-  const DIRECT = new Set(['sy', 'so', 'ho', 'fl', 'shut', 'wk', 'bt', 'bx']); // already eased by the layer weight
+  const SOFT = [16, 0.85];
+  const SPRING = { gx: [34, 0.8], gy: [34, 0.8], ha: [38, 0.42] };
+  const DIRECT = new Set(['sy', 'so', 'ho', 'fl', 'shut', 'wk', 'bt', 'bx']);
   const ONE_SHOT = { model: true, image: true };
   const TAU = Math.PI * 2;
-  // The right eye as a 10x10 pixel grid (the same stair-stepped octagon as the solid shape): [first column, last column] per row.
   const EYE = { x: 208.41, y: 78.93, w: 5.7, h: 5.677, cy: 107.3, rows: [[3, 6], [2, 7], [1, 8], [0, 9], [0, 9], [0, 9], [0, 9], [1, 8], [2, 7], [3, 6]] };
-  const EYE_L = { x: 112.89, y: 96.38, w: 5.46, h: 5.55, rows: [[2, 4], [1, 5], [0, 6], [0, 6], [0, 6], [1, 5], [2, 4]] }; // the left eye, 7x7
-  const BLINK = { close: 0.09, hold: 0.05, open: 0.13, steps: 4, gap: 0.6 }; // a blink drops rows outside-in in steps, so it reads as pixels
+  const EYE_L = { x: 112.89, y: 96.38, w: 5.46, h: 5.55, rows: [[2, 4], [1, 5], [0, 6], [0, 6], [0, 6], [1, 5], [2, 4]] };
+  const BLINK = { close: 0.09, hold: 0.05, open: 0.13, steps: 4, gap: 0.6 };
   const cellsOf = grid => grid.rows.map(([a, b], r) => Array.from({ length: b - a + 1 }, (_, i) => `<rect data-r="${r}" data-c="${a + i}"/>`).join('')).join('');
-  const LINE = 3.2; // the closed eye is a thin arc, thinner than a pixel
-  const ARC = [6, 5, 5, 4, 4, 4, 4, 5, 5, 6]; // per column, the row that survives: a happy ^ eye
-  // Easter egg: while you type, the visor now and then turns into a ticker that scrolls a short message as ASCII bits.
+  const LINE = 3.2;
+  const ARC = [6, 5, 5, 4, 4, 4, 4, 5, 5, 6];
   const BITS = { 0: ['111', '101', '101', '101', '111'], 1: ['010', '110', '010', '010', '111'] };
   const MESSAGES = ['NO U', 'BONK', 'HI MOM', 'SUDO'];
-  const BIT = { cell: 4.4, advance: 4.4 * 4.5, byteGap: 4.4 * 1.6, top: 95.5, speed: 190, visor: 300, start: 335 }; // viewBox units, units per second
+  const BIT = { cell: 4.4, advance: 4.4 * 4.5, byteGap: 4.4 * 1.6, top: 95.5, speed: 190, visor: 300, start: 335 };
   const bitStream = text => [...text].map(ch => ch.charCodeAt(0).toString(2).padStart(8, '0'));
   const bitWidth = text => bitStream(text).length * (8 * BIT.advance + BIT.byteGap);
   const bitPath = text => {
@@ -106,7 +100,7 @@
   const ANIM = {
     thinking(g, t, w) {
       g.fx += w * 9.5 * Math.sin(t * TAU / 2.4);
-      g.gx += w * 3 * Math.sin((t + 0.15) * TAU / 2.4); // the eyes lead the head
+      g.gx += w * 3 * Math.sin((t + 0.15) * TAU / 2.4);
       const phase = (t / 1.8) % 1;
       g.sy = 45 + 137 * phase;
       g.so = w * 0.95 * Math.min(1, phase / 0.12, (1 - phase) / 0.12);
@@ -116,11 +110,11 @@
       const [x, y] = GLANCE[Math.floor(t / 1.05) % GLANCE.length];
       g.cr += w * 1.4 * breath; g.cy -= w * 2 * breath; g.cs += w * 0.015 * breath;
       g.lsx += w * 0.08 * pulse; g.lsy += w * 0.08 * pulse; g.rsx += w * 0.08 * pulse; g.rsy += w * 0.08 * pulse;
-      g.gx += w * x; g.gy += w * y; g.fx += w * x * 0.35; // looks around the room, head half a beat behind
+      g.gx += w * x; g.gy += w * y; g.fx += w * x * 0.35;
     },
     scheduling(g, t, w, layer) {
       const steps = Math.floor(t * 2), bump = Math.exp(-((t * 2) % 1) * 7);
-      g.steps = layer.base + steps; // the right eye turns into a ticking clock face
+      g.steps = layer.base + steps;
       g.gy += w * 1.5 * bump; g.cy -= w * 0.8 * bump;
       g.ho += w;
     },
@@ -128,7 +122,7 @@
       g.bt = w;
       g.bx = BIT.start - t * BIT.speed;
     },
-    image(g, t) { // looks down at the + button, the shutter clicks with a visor flash, then it beams at the shot
+    image(g, t) {
       const look = t < 0.3 ? ease(t / 0.3) : t < 0.9 ? 1 : 1 - ease(Math.min(1, (t - 0.9) / 0.4));
       const click = t < 0.55 ? 0 : t < 0.62 ? (t - 0.55) / 0.07 : t < 0.8 ? 1 - (t - 0.62) / 0.18 : 0;
       const pop = t < 0.75 ? 0 : ease(Math.min(1, (t - 0.75) / 0.2)) * (1 - ease(Math.min(1, Math.max(0, (t - 1.3) / 0.5))));
@@ -138,7 +132,7 @@
       for (const key of ['lsx', 'lsy', 'rsx', 'rsy']) g[key] += 0.2 * pop;
       g.bly -= 3 * pop; g.bry -= 3 * pop;
     },
-    model(g, t, w) { // wink: the right eye squeezes into a happy arc, the cheek lifts, then it opens again
+    model(g, t, w) {
       const c = t < 0.24 ? ease(t / 0.24) : t < 0.7 ? 1 : t < 1.05 ? 1 - ease((t - 0.7) / 0.35) : 0;
       g.wk = c * w;
       g.bry += 4 * c; g.brr -= 3 * c; g.bly -= 2 * c; g.lsx += 0.06 * c; g.lsy += 0.06 * c;
@@ -245,7 +239,6 @@
     const cancel = timer => { clearTimeout(timer); timers.delete(timer); };
     const listen = (el, type, fn) => el?.addEventListener(type, fn, { signal: abort.signal });
 
-    // Blink and shutter: rows drop out from the outside in; the last step squashes what is left into a thin line.
     function blinkPixels(eye, level) {
       const on = level > 0;
       eye.solid.style.display = on ? 'none' : '';
@@ -273,7 +266,7 @@
       solid.style.display = 'none';
       pixelBox.setAttribute('visibility', 'visible');
       const gap = Math.min(1, wk * 6) * 0.9;
-      const squeeze = Math.round(Math.min(1, Math.max(0, (wk - 0.74) / 0.22)) * 3) / 3; // steps, so it reads as pixels shrinking
+      const squeeze = Math.round(Math.min(1, Math.max(0, (wk - 0.74) / 0.22)) * 3) / 3;
       const h = EYE.h - (EYE.h - LINE) * squeeze, g = gap * (1 - squeeze);
       for (const p of pixels) {
         const gone = !p.arc && wk > p.at;
@@ -357,7 +350,6 @@
       apply();
       if (moving) raf = requestAnimationFrame(tick);
     }
-    // The visibility observer is the one signal that can get stuck (a webview restored while hidden); real interaction overrules it.
     function recheck() {
       if (!visible && alive && root.isConnected && mark.getBoundingClientRect().width > 0) { visible = true; root.classList.toggle('mascot-paused', !live()); }
     }
@@ -469,7 +461,6 @@
     listen(modelPicker, 'click', () => react('model', 1100));
     listen(modelPicker, 'clanker:model-change', () => react('model', 1100));
     if (schedule) {
-      // Armed, or merely hovered: Clanker checks the clock.
       const sync = () => { armed = schedule.getAttribute('aria-pressed') === 'true'; };
       sync();
       armObserver = new MutationObserver(() => { sync(); if (live()) settle(); });
@@ -519,7 +510,6 @@
       react,
       launch() {
         if (!alive || !root.isConnected) { dispose(); root.remove(); return; }
-        // The send-message sound and launch leap only play in a completely new chat where the Clanker controller is visible.
         const hasExistingChat = Boolean(transcript?.querySelector('.msg-user, .msg-assistant, .compact-divider, .chat-turn, .chat-notice'));
         if (hasExistingChat) { dispose(); root.remove(); return; }
         const rect = root.getBoundingClientRect();

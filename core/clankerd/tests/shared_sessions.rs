@@ -79,13 +79,11 @@ fn shared_mode_persists_state_file_survives_parent_exit_and_cleans_up() {
         "shared daemon must survive parent exit"
     );
 
-    // Authenticate with the token discovered from the state file.
     let mut client = daemon.connect();
     let welcome = client.request(&auth_frame("a-shared", token));
     assert_eq!(welcome["ok"], true, "{welcome}");
     assert_eq!(welcome["result"]["shared"], true);
 
-    // Clean shutdown removes the state file.
     let bye = client.request(&cmd("bye", json!({ "type": "shutdown" })));
     assert_eq!(bye["ok"], true, "{bye}");
     daemon.expect_clean_exit(EXIT_TIMEOUT);
@@ -163,10 +161,6 @@ mod unix_multi_client {
         let gate_file = dir.join("resume.gate");
         let count_file = dir.join("runs.log");
 
-        // Fake Claude stream-json CLI:
-        // 1. Logs one invocation line to count_file (proves zero duplicate execution).
-        // 2. Emits init + first assistant delta ("chunk-one ").
-        // 3. Waits for gate_file before emitting "chunk-two" + result and exiting.
         let script = write_script(
             &dir,
             "fake-claude-gated.sh",
@@ -201,7 +195,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-1","is_e
         let mut client1 = daemon.authed();
         let mut client2 = daemon.authed();
 
-        // Client 1 starts a turn on chat-multi.
         client1.send(&json!({
             "v": 1,
             "kind": "cmd",
@@ -218,7 +211,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-1","is_e
             }
         }));
 
-        // Wait until Client 1 sees the first delta live.
         loop {
             let frame = client1.recv().expect("frame for client1");
             if frame["kind"] == "event"
@@ -229,7 +221,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-1","is_e
             }
         }
 
-        // Client 2 lists sessions before attaching.
         let list = client2.request(&rpc("ls-1", "clankerd/list_sessions", json!({})));
         assert_eq!(list["ok"], true, "{list}");
         let sessions = list["result"]["sessions"].as_array().unwrap();
@@ -241,7 +232,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-1","is_e
         assert_eq!(sessions[0]["subscribers"], 1);
         assert!(sessions[0]["bufferedEvents"].as_u64().unwrap() >= 1);
 
-        // Client 2 attaches with replay=true and catches up immediately.
         let attach = client2.request(&rpc(
             "att-1",
             "clankerd/attach_session",
@@ -272,7 +262,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-1","is_e
             "client1 disconnect was not reflected in subscriber count"
         );
 
-        // Release the fake CLI gate so chunk-two + turn_complete stream live to Client 2.
         std::fs::write(&gate_file, "go").unwrap();
 
         let mut saw_chunk_two = false;
@@ -297,7 +286,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-1","is_e
         }
         assert!(saw_chunk_two, "client2 must receive live chunk-two delta");
 
-        // Detach Client 2 and verify latest turn replay is still available to a third client.
         let det = client2.request(&rpc(
             "det-1",
             "clankerd/detach_session",
@@ -318,7 +306,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-1","is_e
             .iter()
             .any(|e| e["event"]["type"] == "turn_complete"));
 
-        // Verify the fake CLI ran exactly ONCE (zero duplicate execution).
         let runs = std::fs::read_to_string(&count_file).unwrap();
         assert_eq!(runs.lines().count(), 1, "CLI must execute exactly once");
 
@@ -335,11 +322,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-1","is_e
         let state_path = dir.join("session.json");
         let stdin_log = dir.join("stdin.log");
 
-        // Fake interactive Claude CLI:
-        // 1. Emits init + a control_request (`can_use_tool`) with request_id "req-99".
-        // 2. Reads stdin lines (the control_response from clanker-core) and logs them.
-        // 3. After reading the first control_response, sleeps briefly so any
-        //    spurious second response would also be logged, then emits result & exits.
         let script = write_script(
             &dir,
             "fake-claude-approval.sh",
@@ -401,7 +383,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"result":"
             }
         }));
 
-        // Client 1 receives the pending ApprovalRequired event.
         loop {
             let frame = client1.recv().expect("frame for client1");
             if frame["kind"] == "event"
@@ -412,7 +393,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"result":"
             }
         }
 
-        // Client 2 attaches mid-turn and immediately sees req-99 in pendingApprovals.
         let attach = client2.request(&rpc(
             "att-ap",
             "clankerd/attach_session",
@@ -423,7 +403,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"result":"
         assert_eq!(pending.len(), 1, "{pending:?}");
         assert_eq!(pending[0]["event"]["actionId"], "req-99");
 
-        // Client 2 settles the approval first.
         let res2 = client2.request(&json!({
             "v": 1,
             "kind": "cmd",
@@ -438,7 +417,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"result":"
         }));
         assert_eq!(res2["ok"], true, "{res2}");
 
-        // Client 1 receives the settlement broadcast (`approval_cancelled` with settled=true).
         loop {
             let frame = client1.recv().expect("settlement for client1");
             if frame["kind"] == "event"
@@ -451,7 +429,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"result":"
             }
         }
 
-        // If Client 1 still attempts to double-answer, clankerd absorbs it cleanly.
         let res1 = client1.request(&json!({
             "v": 1,
             "kind": "cmd",
@@ -467,7 +444,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"result":"
         assert_eq!(res1["ok"], true, "{res1}");
         assert_eq!(res1["result"]["alreadySettled"], true);
 
-        // Wait for turn_complete on Client 2.
         loop {
             let frame = client2.recv().expect("turn_complete for client2");
             if frame["kind"] == "event" && frame["event"]["type"] == "turn_complete" {
@@ -475,7 +451,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","is_error":false,"result":"
             }
         }
 
-        // Verify the fake CLI only received ONE control_response on stdin.
         let logged = std::fs::read_to_string(&stdin_log).unwrap();
         assert_eq!(
             logged.lines().count(),

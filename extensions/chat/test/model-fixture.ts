@@ -1,6 +1,5 @@
 'use strict';
 
-// Recorded CLI discovery for tests that exercise routing without real CLIs.
 const { parseClaudeModels, parseCodexModels, parseAgyModels } = require('../lib/cli-tools.ts');
 const { setModelCatalog, setFavoriteModels } = require('../lib/model-catalog.ts');
 const models = [

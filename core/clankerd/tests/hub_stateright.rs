@@ -59,9 +59,6 @@ impl Model for HubCoreModel {
 
     fn actions(&self, state: &Self::State, actions: &mut Vec<Self::Action>) {
         let hub = &state.hub;
-        // FinishRun emits a sequenced TurnComplete event, so bound StartRun to keep
-        // the total sequence space strictly finite while still allowing FinishRun
-        // whenever a run is active.
         if !hub.is_run_active() {
             if hub.latest_seq() + 1 < self.max_seq {
                 actions.push(HubAction::StartRun);

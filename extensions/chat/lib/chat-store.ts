@@ -134,8 +134,6 @@ const messageOf = (error: unknown): string => (error instanceof Error ? error.me
 
 function safeId(value: unknown): string { return String(value).replace(/[^a-zA-Z0-9_-]/g, ''); }
 
-// Same-folder temp file, then rename. An agent reading the transcript on Windows can hold it open,
-// which makes the rename fail; then the file is rewritten in place (the content is only a copy).
 function writeTranscript(file: string, text: string): void {
   const temporary = `${file}.${crypto.randomUUID()}.tmp`;
   let renamed = false;
@@ -210,13 +208,13 @@ function validateChat(file: string): (bytes: Buffer) => Chat {
 // backup (only a few hundred milliseconds older than the file itself) is refreshed at most every BACKUP_EVERY_MS.
 const BACKUP_EVERY_MS = 15000;
 const CHECKPOINT_MS = 250;
-const HEAD_MAX_AGE_MS = 60000; // the cached history is rebuilt at least this often, a bound on any staleness
+const HEAD_MAX_AGE_MS = 60000;
 const HEAD_MAX_ENTRIES = 2; // bound in-memory serialised head buffers so multi-chat usage never hoards RAM
 // A head over this size is not kept, so every checkpoint stringifies the whole chat again on the extension host's thread
 // (about 700 ms for a 94 MB chat, every ~2 s while a turn runs). The open chat's objects already take several times
 // their serialised size, so keeping its bytes costs little; the OOM guard's trimMemory() drops them under pressure.
 const HEAD_MAX_BYTES = 256 * 1024 * 1024;
-const SUMMARY_SCHEMA = 3; // bump when the shape of a cached summary changes, so an older index is ignored
+const SUMMARY_SCHEMA = 3;
 const SEARCH_TEXT_SCHEMA = 1;
 const SEARCH_TEXT_SEP = '\x1e';
 const SEARCH_TEXT_MAX_CHAT_CHARS = 512 * 1024;
@@ -241,7 +239,7 @@ function commitChat(file: string, temporary: string, { trusted = null, recovery 
   // Never overwrite a good backup with a damaged primary snapshot.
   if (exists) {
     let fresh = false;
-    if (trusted) try { fresh = Date.now() - fs.statSync(file + '.bak').mtimeMs < BACKUP_EVERY_MS; } catch { /* no backup yet */ }
+    if (trusted) try { fresh = Date.now() - fs.statSync(file + '.bak').mtimeMs < BACKUP_EVERY_MS; } catch {   }
     if (!fresh) fs.copyFileSync(file, file + '.bak');
   }
   try {
@@ -336,8 +334,6 @@ function stamp(): string {
   return new Date(lastStamp).toISOString();
 }
 
-// A save stamps `updatedAt` even when nothing was said (closing a chat, switching away, the IDE shutting down), which made
-// day-old chats read "Just now". When the chat is idle, "last active" is its newest message's own time instead.
 function lastActivityAt(chat: Chat): string | undefined {
   const messages = chat.messages || [];
   if (messages.some((message) => message.inProgress)) return chat.updatedAt;
@@ -430,7 +426,6 @@ function buildPackedSnippet(flatText: string, index: number, matchLen: number): 
   return slice.length > SEARCH_SNIPPET_MAX ? `${slice.slice(0, SEARCH_SNIPPET_MAX - 1)}…` : slice;
 }
 
-/** Matches a normalized query against a packed chat record with exact parity to `matchMessages`. */
 function matchPackedMessages(packed: { flat: string; meta: string[]; lower?: string }, needle: string): SearchHit | null {
   if (!packed.flat || !needle) return null;
   const lower = packed.lower ?? (packed.lower = packed.flat.toLowerCase());
@@ -503,22 +498,20 @@ class ChatStore {
     this.recovery = recovery;
     this.checkpoints = new Map();
     this.writes = new Map();
-    this.stamps = new Map(); // file -> what its files looked like after this store's own last commit
-    this.paths = new Map(); // chat id -> its snapshot file
-    this.heads = new Map(); // chat id -> serialised settled messages, see serialise()
-    this.writeCost = new Map(); // chat id -> how long its last checkpoint took, so long chats are written less often
+    this.stamps = new Map();
+    this.paths = new Map();
+    this.heads = new Map();
+    this.writeCost = new Map();
     this.outputs = new ToolOutputStore(this.dir);
     this.summaries = new Map(); // metadata only; never retain full transcripts or tool output
-    this.searchCache = new Map(); // lightweight user/assistant text only (no tool outputs), keyed by snapshot file
-    this.searchTexts = new Map(); // compact stamp-validated searchable text cache, persisted beside chat-search-index.json
+    this.searchCache = new Map();
+    this.searchTexts = new Map();
     this.searchTextFile = path.join(sessionDir, 'chat-search-texts.json');
     this.searchTextsLoaded = false;
     this.searchTextsDirty = false;
     this.searchIndex = new ChatSearchIndex(path.join(sessionDir, 'chat-search-index.json'));
-    this.scheduleStates = new Map(); // lightweight scheduler gate state, keyed by chat id + file stamp
-    this.transcripts = new Map(); // chat id -> hash of the transcript last written, so an unchanged chat is not rewritten
-    // The summaries are also kept on disk, keyed by each snapshot's stamp. Without it the first listing after a restart parsed every
-    // saved chat (about 2.4 s for 285 chats, 350 MB) on the extension host's thread; with it a listing only re-reads what changed.
+    this.scheduleStates = new Map();
+    this.transcripts = new Map();
     this.indexFile = path.join(sessionDir, 'chat-summaries.json');
     this.indexLoaded = false;
     this.indexDirty = false;
@@ -535,7 +528,7 @@ class ChatStore {
       for (const [name, entry] of Object.entries(index.entries as Record<string, any>)) {
         if (entry && typeof entry.stamp === 'string' && typeof entry.summary?.id === 'string' && Array.isArray(entry.files) && Array.isArray(entry.summary.models)) this.summaries.set(path.join(this.dir, name), entry as CachedSummary);
       }
-    } catch { /* no index yet, or damaged: summaries are rebuilt from the snapshots */ }
+    } catch {   }
   }
 
   scheduleIndex(): void {
@@ -544,7 +537,6 @@ class ChatStore {
     this.indexTimer.unref?.();
   }
 
-  /** Writes the summaries synchronously (atomic cache write, no fsync) after a cold rebuild. */
   writeIndexSync(): void {
     if (this.indexTimer) {
       clearTimeout(this.indexTimer);
@@ -559,12 +551,11 @@ class ChatStore {
       fs.renameSync(temporary, this.indexFile);
     } catch (error) {
       this.indexDirty = true;
-      try { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); } catch { /* ignore */ }
+      try { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); } catch {   }
       require('./log.ts').error('chat store', 'Could not write the chat summary index:', error);
     }
   }
 
-  /** Writes the summaries (a cache: no fsync, and a failure costs only the next cold listing). */
   async writeIndex(): Promise<void> {
     this.indexDirty = false;
     const entries: Record<string, CachedSummary> = {};
@@ -591,10 +582,9 @@ class ChatStore {
           this.searchTexts.set(path.join(this.dir, name), { stamp: entry[0], id: entry[1], flat: entry[2], meta: entry[3] as string[] });
         }
       }
-    } catch { /* missing or damaged cache: rebuilt lazily from snapshots */ }
+    } catch {   }
   }
 
-  /** Persists the compact searchable-text cache atomically (no fsync; regenerable from snapshots). */
   writeSearchTextsSync(): void {
     if (!this.searchTextsDirty) return;
     this.searchTextsDirty = false;
@@ -608,7 +598,7 @@ class ChatStore {
       fs.renameSync(temporary, this.searchTextFile);
     } catch {
       this.searchTextsDirty = true;
-      try { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); } catch { /* ignore */ }
+      try { if (fs.existsSync(temporary)) fs.unlinkSync(temporary); } catch {   }
     }
   }
 
@@ -633,7 +623,6 @@ class ChatStore {
     return entry;
   }
 
-  /** The plain-text transcript of a chat, beside the snapshots: `chats/transcripts/<id>.md`. A subfolder, so neither list() nor the storage sweep sees it. */
   transcriptFile(id: string): string { return path.join(this.dir, 'transcripts', `${safeId(id)}.md`); }
 
   /**
@@ -670,7 +659,6 @@ class ChatStore {
     return match ? path.join(this.dir, match) : path.join(this.dir, `${Date.now()}_${clean}.json`);
   }
 
-  /** Seed only existing files. Subsequent backups come from a verified Clanker commit. */
   seedRecovery(): void {
     if (!this.recovery) return;
     for (const name of fs.readdirSync(this.dir).filter(name => /\.json(?:\.bak)?$/.test(name)).sort().reverse()) {
@@ -782,15 +770,10 @@ class ChatStore {
       }
     })().catch(error => {
       require('./log.ts').error('chat store', 'Could not checkpoint chat:', error);
-      // Keep failed work flushable at shutdown or the next explicit save.
       write.error = error;
     }).finally(() => { if (!write.error && this.writes.get(id) === write) this.writes.delete(id); });
   }
 
-  /**
-   * The snapshot (text, or zero-copy Buffer parts when the settled history is reused). With `settled`, the first
-   * `settled` messages come from the previous serialisation without copying or reallocating the settled Buffer.
-   */
   serialise(chat: Chat, settled: number): string | Buffer[] {
     const messages = chat.messages || [];
     if (!(settled > 0 && settled <= messages.length)) { this.heads.delete(chat.id); return JSON.stringify(this.outputs.encode(chat)); }
@@ -805,7 +788,6 @@ class ChatStore {
         this.pruneHeads();
       }
     } else {
-      // Refresh LRU order.
       this.heads.delete(chat.id);
       this.heads.set(chat.id, head);
     }
@@ -814,7 +796,6 @@ class ChatStore {
     const at = shell.indexOf(`"${MESSAGES_TOKEN}"`);
     if (at < 0) return JSON.stringify(this.outputs.encode(chat));
     const rest = tail.messages.map(message => JSON.stringify(message)).join(',');
-    // Zero-copy byte slices: the settled buffer is written directly without concatenating multi-MB snapshots.
     return [
       Buffer.from(`${shell.slice(0, at)}[`, 'utf8'),
       head.bytes,
@@ -822,7 +803,6 @@ class ChatStore {
     ];
   }
 
-  /** The chat's file without listing the folder each time; a missing file is looked up again. */
   cachedFile(id: string): string {
     const known = this.paths.get(id);
     if (known && fs.existsSync(known)) return known;
@@ -853,7 +833,6 @@ class ChatStore {
     return { file, stamp: `${primary}|${backup}`, bytes };
   }
 
-  /** Keeps cached serialised head buffers within count and byte budgets. */
   pruneHeads(): void {
     let total = 0;
     for (const entry of this.heads.values()) total += entry.bytes.length;
@@ -879,7 +858,6 @@ class ChatStore {
     this.outputs.clearCache();
   }
 
-  /** Updates the in-memory schedule-state entry after a local turnQueue mutation without waiting for async disk commit. */
   noteScheduleState(chat: Chat): void {
     if (!chat?.id) return;
     const file = this.cachedFile(chat.id);
@@ -961,7 +939,6 @@ class ChatStore {
       lastRunAt: chat.lastRunAt, telegramTopicId: chat.telegramTopicId, telegramChatId: chat.telegramChatId,
       preview: title,
       models: [...modelSet],
-      // `models` lists agents by first appearance; the rail shows who actually worked last (Claude, Codex, Claude: Claude).
       latestAgent,
       workContext: readStored(chat.workContext),
       messageCount,
@@ -990,7 +967,6 @@ class ChatStore {
     return cached;
   }
 
-  /** `projectOf(file)` names the project a file belongs to; each chat then lists the projects its tools touched, latest first. */
   list(projectOf: ((file: string) => string | null | undefined) | null = null): Array<ChatSummary & { touchedProjectIds: Array<string | null | undefined> }> {
     this.loadIndex();
     let rawEntries: string[];
@@ -1038,7 +1014,7 @@ class ChatStore {
           workContext: summary.workContext && { ...summary.workContext },
           touchedProjectIds: projectOf ? [...new Set(files.map(projectOf).filter(Boolean))] : [],
         });
-      } catch { /* skip unreadable snapshot */ }
+      } catch {   }
     }
     for (const file of this.summaries.keys()) {
       if (!present.has(file)) {
@@ -1068,7 +1044,7 @@ class ChatStore {
           const clean = name.replace(/\.bak$/, '');
           if (!this.recovery?.deleted(path.join(this.dir, clean))) return true;
         }
-      } catch { /* ignore unreadable dir */ }
+      } catch {   }
     }
     if (this.recovery && typeof this.recovery.list === 'function') {
       for (const name of this.recovery.list() || []) {
@@ -1215,7 +1191,7 @@ class ChatStore {
           }
           this.searchCache.set(file, { stamp: stampVal, id: loaded.chat.id, messages: slim });
           reindexed++;
-        } catch { /* skip unreadable snapshot */ }
+        } catch {   }
       }));
     }
     if (signal?.aborted) return results;
@@ -1225,7 +1201,6 @@ class ChatStore {
       ? [...candidates].filter((f) => present.has(f) && !this.recovery?.deleted(f))
       : [...present].filter((f) => !this.recovery?.deleted(f));
 
-    // Synchronous fast path for cache-hit files (zero Promise/microtask overhead when warm or persisted).
     const uncachedFiles: string[] = [];
     for (let i = 0; i < targetFiles.length; i++) {
       if (signal?.aborted) return results;
@@ -1270,7 +1245,7 @@ class ChatStore {
           if (checkedIds.has(entry.id)) return;
           const hit = nextPacked ? matchPackedMessages(nextPacked, needle) : matchMessages(entry.messages, needle);
           if (hit) results.set(entry.id, hit);
-        } catch { /* skip unreadable snapshot */ }
+        } catch {   }
       }));
     }
     if (reindexed > 0) this.searchIndex.flushSync();
@@ -1299,10 +1274,6 @@ class ChatStore {
     } catch { return null; }
   }
 
-  /**
-   * Non-blocking chat load for interactive chat switching: reads and verifies the snapshot asynchronously
-   * so the extension host stays responsive while a large chat loads from disk.
-   */
   async loadAsync(id: string): Promise<Chat | null> {
     const file = this.cachedFile(id);
     const before = snapshotStamp(file);
@@ -1388,7 +1359,6 @@ class ChatStore {
     return exists;
   }
 
-  /** Drops trashed chats past the 7-day recovery window. */
   pruneDeleted(now: number = Date.now()): number {
     if (!fs.existsSync(this.trashDir)) return 0;
     let removed = 0;
@@ -1409,17 +1379,16 @@ class ChatStore {
           referenced.add(fileName);
         }
       } catch {
-        try { fs.unlinkSync(metaFile); removed++; } catch { /* ignore */ }
+        try { fs.unlinkSync(metaFile); removed++; } catch {   }
       }
     }
     for (const name of fs.readdirSync(this.trashDir)) {
       if (name.endsWith('.meta.json') || referenced.has(name)) continue;
-      try { fs.unlinkSync(path.join(this.trashDir, name)); } catch { /* ignore */ }
+      try { fs.unlinkSync(path.join(this.trashDir, name)); } catch {   }
     }
     return removed;
   }
 
-  /** Lists recoverable deleted chats (newest deletion first) after pruning expired ones. */
   listDeleted(projectOf: ((file: string) => string | null | undefined) | null = null, now: number = Date.now()): Array<any> {
     this.pruneDeleted(now);
     if (!fs.existsSync(this.trashDir)) return [];
@@ -1439,12 +1408,11 @@ class ChatStore {
           deletedAt: meta.deletedAt,
           expiresAt: meta.expiresAt,
         });
-      } catch { /* skip unreadable meta */ }
+      } catch {   }
     }
     return items.sort((a, b) => String(b.deletedAt || '').localeCompare(String(a.deletedAt || '')));
   }
 
-  /** Restores a trashed chat back into the active store if still within the 7-day window. */
   restoreDeleted(id: string, now: number = Date.now()): Chat | null {
     const metaFile = this.trashMetaFile(id);
     if (!fs.existsSync(metaFile)) return null;
@@ -1478,7 +1446,7 @@ class ChatStore {
     const metaFile = this.trashMetaFile(id);
     if (!fs.existsSync(metaFile)) return false;
     let fileName = '';
-    try { fileName = path.basename(String(JSON.parse(fs.readFileSync(metaFile, 'utf8'))?.fileName || '')); } catch { /* ignore */ }
+    try { fileName = path.basename(String(JSON.parse(fs.readFileSync(metaFile, 'utf8'))?.fileName || '')); } catch {   }
     const trashFile = fileName ? path.join(this.trashDir, fileName) : '';
     for (const target of [trashFile, metaFile]) if (target && fs.existsSync(target)) fs.unlinkSync(target);
     return true;
@@ -1489,7 +1457,7 @@ class ChatStore {
     let removed = 0;
     for (const name of fs.readdirSync(this.trashDir)) {
       if (name.endsWith('.meta.json')) removed++;
-      try { fs.unlinkSync(path.join(this.trashDir, name)); } catch { /* ignore */ }
+      try { fs.unlinkSync(path.join(this.trashDir, name)); } catch {   }
     }
     return removed;
   }
@@ -1559,7 +1527,6 @@ class ChatStore {
 const ACTIVE_WINDOW_MS = 5 * 60 * 1000;
 const DELETED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** Manage Chats: a chat is active while an agent runs in it (`live`: id -> 'running' | 'waiting'), or ran one in the last five minutes. */
 function markActive<S extends { id: string; lastRunAt?: string }>(
   sessions: S[],
   live: Map<string, string> = new Map(),

@@ -1,7 +1,5 @@
-// Type-checks the files that start with `// @ts-check` (TS-01 pilot). TypeScript is installed outside the synced folder:
+// Keep the TypeScript toolchain outside the synced checkout:
 //   npm.cmd install --prefix C:\Dev\tools\ts typescript@5 @types/node@22 @types/vscode@1.85   (Linux: npm install --prefix ~/dev/tools/ts ...)
-// Set TS_TOOLS to use another location. Prints a hint and exits 0 when not installed locally,
-// but fails loudly (exit 1) when running in CI or when TS_TOOLS is explicitly set.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -26,7 +24,10 @@ const configs = [
   { label: 'webview-scripts', file: path.join(root, 'extensions', 'chat', 'webview-src', 'tsconfig.scripts.json'), extraArgs: [] },
 ];
 for (const cfg of configs) {
-  if (!fs.existsSync(cfg.file)) continue;
+  if (!fs.existsSync(cfg.file)) {
+    console.error(`typecheck failed: missing ${path.relative(root, cfg.file)}`);
+    process.exit(1);
+  }
   const run = spawnSync(process.execPath, [tsc, '-p', cfg.file, ...cfg.extraArgs], { cwd: root, stdio: 'inherit' });
   if ((run.status ?? 1) !== 0) process.exit(run.status ?? 1);
 }

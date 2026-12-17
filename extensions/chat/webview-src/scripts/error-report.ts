@@ -1,10 +1,3 @@
-/**
- * Loaded first in the chat webview: sends uncaught errors, rejected promises and console.error/warn to the
- * extension's log (lib/log.js), so the Logs popup shows what went wrong when a button does nothing. Each click is
- * logged at debug level too, and an error that follows a click within a few seconds names that click.
- *
- * A webview may acquire the VS Code API only once, so this takes it and hands the same object to the later scripts.
- */
 (function () {
   'use strict';
   if (typeof acquireVsCodeApi !== 'function') return;
@@ -32,13 +25,13 @@
   }
 
   const CLICK_WINDOW_MS = 4000;
-  let lastClick: ClickContext | null = null; // { label, time }
+  let lastClick: ClickContext | null = null;
   let sentThisSecond = 0, second = 0; // a render loop that throws on every frame must not flood the host
   let sending = false;
 
   const describe = (node: any): string => {
     const target = node?.closest?.('button, a, [role="button"], [role="tab"], [role="menuitem"], [role="option"], input, select, label, summary, [data-role]') || node;
-    if (!target || target.nodeType !== 1 || target.closest('#logsModal')) return ''; // reading the log is not news
+    if (!target || target.nodeType !== 1 || target.closest('#logsModal')) return '';
     const text = (target.getAttribute('aria-label') || target.getAttribute('title') || target.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
     const id = target.id ? `#${target.id}` : '';
     const role = target.dataset?.role ? `[data-role=${target.dataset.role}]` : '';
@@ -52,7 +45,7 @@
   };
 
   function report(level: string, source: string, message: unknown, stack = '', details = ''): void {
-    if (sending) return; // posting failed and logged again: stop the loop
+    if (sending) return;
     const now = Date.now();
     if (Math.floor(now / 1000) !== second) { second = Math.floor(now / 1000); sentThisSecond = 0; }
     if (++sentThisSecond > 20) return;
@@ -60,19 +53,17 @@
       details = `${details ? `${details}\n` : ''}${Math.round((now - lastClick.time) / 100) / 10}s after clicking ${lastClick.label}`;
     }
     sending = true;
-    try { api.postMessage({ type: 'clientLog', level, source, message: String(message).slice(0, 8000), stack: String(stack || '').slice(0, 8000), details }); } catch { /* the host is gone */ }
+    try { api.postMessage({ type: 'clientLog', level, source, message: String(message).slice(0, 8000), stack: String(stack || '').slice(0, 8000), details }); } catch {   }
     sending = false;
   }
-  window.clankerLog = report; // other scripts can log a message of their own: clankerLog('warn', 'voice', 'No microphone')
+  window.clankerLog = report;
 
   window.addEventListener('error', (event) => {
-    // The browser's note that a layout observer's reaction was painted a frame later. Nothing failed.
     if (/^ResizeObserver loop (?:completed with undelivered notifications|limit exceeded)/.test(event.message || '')) { event.stopImmediatePropagation(); return; }
     if (event.error || event.message) {
       const where = event.filename ? `${event.filename.split('/').pop()}:${event.lineno}:${event.colno}` : '';
       report('error', 'uncaught', event.error ? text(event.error) : event.message, event.error?.stack || where, where && event.error ? `at ${where}` : '');
     } else if (event.target && event.target !== window) {
-      // A resource (image, script, stylesheet) failed to load; these do not bubble, hence the capture listener.
       const node = event.target as HTMLElement & { src?: string; href?: string };
       report('warn', 'resource', `Could not load ${node.tagName?.toLowerCase() || 'resource'}`, '', node.src || node.href || '');
     }

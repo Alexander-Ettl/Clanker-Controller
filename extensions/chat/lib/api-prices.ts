@@ -21,7 +21,6 @@ const openai = (input, cachedInput, cacheWrite, output, long?: any) => ({ input,
 const FLASH = { input: 0.75, cachedInput: 0.075, output: 3.75, until: '2026-12-31', then: { input: 1.5, cachedInput: 0.15, output: 7.5 } };
 
 const PRICES = {
-  // Anthropic
   'claude-fable-5-1': claude(10, 0.25, 12.5, 50),
   'claude-fable-5': claude(10, 1, 12.5, 50),
   'claude-opus-5-5': claude(4, 0.2, 5, 20),
@@ -35,7 +34,6 @@ const PRICES = {
   'claude-sonnet-4-6': claude(3, 0.3, 3.75, 15),
   'claude-sonnet-4-5': claude(3, 0.3, 3.75, 15),
   'claude-haiku-4-5': claude(1, 0.1, 1.25, 5),
-  // OpenAI (Codex)
   'gpt-6.1-sol': openai(2, 0.1, 2.5, 10, { input: 4, cachedInput: 0.2, cacheWrite: 5, output: 15 }),
   'gpt-6-astra': openai(10, 1, 12.5, 50, { input: 20, cachedInput: 2, cacheWrite: 25, output: 75 }),
   'gpt-6-luna': openai(0.1, 0.01, 0.125, 0.5, { input: 0.2, cachedInput: 0.02, cacheWrite: 0.25, output: 0.75 }),
@@ -44,11 +42,10 @@ const PRICES = {
   'gpt-5.6-terra': openai(2, 0.2, 2.5, 12, { input: 4, cachedInput: 0.4, cacheWrite: 5, output: 18 }),
   'gpt-5.6-luna': openai(0.2, 0.02, 0.25, 1.2, { input: 0.4, cachedInput: 0.04, cacheWrite: 0.5, output: 1.8 }),
   'gpt-5.5': { ...openai(5, 0.5, undefined, 30), feed: true },
-  // Google (Antigravity)
   'gemini-3.8-flash': FLASH,
   'gemini-3.7-flash': FLASH,
   'gemini-3.6-flash': FLASH,
-  'gemini-4-neon': { input: 3, cachedInput: 0.15, output: 15, feed: true }, // secondary sources, 2026-12-02; the live table normally prices it
+  'gemini-4-neon': { input: 3, cachedInput: 0.15, output: 15, feed: true },
   'gemini-4-argon': { input: 2, cachedInput: 0.1, output: 10, until: '2026-11-30', then: { input: 4, cachedInput: 0.2, output: 20 } },
   'gemini-3.1-pro': { input: 2, cachedInput: 0.2, output: 12, longContext: { above: 200000, input: 4, cachedInput: 0.4, output: 18 } },
   'gemini-2.5-pro': { input: 1.25, cachedInput: 0.3125, output: 5, longContext: { above: 200000, input: 2.5, cachedInput: 0.625, output: 10 } },
@@ -56,7 +53,6 @@ const PRICES = {
   'gemini-2.0-flash': { input: 0.1, cachedInput: 0.025, output: 0.4 },
 };
 
-// Names a CLI uses for a model listed above under another name.
 const ALIASES = {
   'gemini-3.1-pro-preview': 'gemini-3.1-pro',
   'gemini-flash': 'gemini-3.8-flash',

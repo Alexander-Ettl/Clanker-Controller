@@ -1,7 +1,5 @@
 'use strict';
 
-// Scenarios across modules: each module has its own tests, but past bugs sat in the hand-off between two of them
-// (storage cleanup and the scheduler's reload). These drive the real modules together on a temp folder.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -79,9 +77,8 @@ test('a usage-limit notice spends that CLI at once, so Auto routes the next turn
   let usage = {};
   const router = new Router({ getConfig: () => ({ router_mode: 'auto', tiers: ['deterministic'] }), secrets: { get: async () => '' }, store: { get: () => usage, set: value => { usage = value; } }, fetchImpl: async () => { throw new Error('no network in tests'); }, log() {} });
   const equal = [{ id: 'claude', agent: 'claude', effort: 'low', context: 10000, vision: true, complexity: 0.25 }, { id: 'codex', agent: 'codex', effort: 'low', context: 10000, vision: true, complexity: 0.25 }];
-  // The last usage file still says Claude has plenty left; the limit notice arrived after it.
   const readings = { claude: { used: 10, remaining: 90, resetsAt: soon, windowMinutes: 300 }, codex: { used: 10, remaining: 90, resetsAt: soon, windowMinutes: 300 } };
-  for (let i = 0; i < 3; i++) router.recordDestination('codex'); // balance alone would pick Claude
+  for (let i = 0; i < 3; i++) router.recordDestination('codex');
   assert.equal((await router.route({ prompt: 'Simple edit' }, equal, shapeQuotas(readings))).pick, 'claude');
 
   recordUsageLimit('claude', { resetsAtMs: soon * 1000 });

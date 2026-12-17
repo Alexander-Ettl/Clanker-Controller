@@ -26,6 +26,6 @@ test('requestSubagentDetails answers from the saved chat through the real host',
   const host = Object.create(ChatWindowHost.prototype);
   Object.assign(host, { run: { chat, streamEngine: { cwd: '/work/app' } }, panel: { webview: { postMessage: (message) => posted.push(message) } } });
   await host.handleMessage({ type: 'requestSubagentDetails', chatId: 'c1', id: 'toolu_1' });
-  for (let i = 0; i < 100 && !posted.length; i++) await new Promise((resolve) => setTimeout(resolve, 10)); // the model lookup reads the disk
+  for (let i = 0; i < 100 && !posted.length; i++) await new Promise((resolve) => setTimeout(resolve, 10));
   assert.deepEqual(posted, [{ type: 'subagentDetails', chatId: 'c1', id: 'toolu_1', output, model: '' }]);
 });

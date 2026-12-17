@@ -41,13 +41,11 @@ function defaultAcpLabel(id: string): string {
     .join(' ') || 'ACP Agent';
 }
 
-/** Validate and normalize an ACP agent ID slug. */
 function normalizeAcpAgentId(raw: unknown): string | null {
   const slug = String(raw || '').trim().toLowerCase();
   return ACP_AGENT_ID_RE.test(slug) ? slug : null;
 }
 
-/** Parse a whitespace-separated CLI argument string with single/double quote support. */
 function parseArgsString(input: unknown): string[] {
   if (Array.isArray(input)) {
     return input.map((v) => String(v)).filter((v) => v.length > 0);
@@ -91,7 +89,6 @@ function parseArgsString(input: unknown): string[] {
   return out;
 }
 
-/** Format an args array back into a clean editable string. */
 function formatArgsString(args: unknown): string {
   if (!Array.isArray(args)) return '';
   return args
@@ -102,10 +99,6 @@ function formatArgsString(args: unknown): string {
     .join(' ');
 }
 
-/**
- * Validate and normalize a single ACP agent entry.
- * Returns `null` when required fields (`id`, `command`) are invalid.
- */
 function sanitizeAcpAgentEntry(rawId: unknown, rawSpec: unknown): { id: string; spec: AcpAgentSpec } | null {
   const id = normalizeAcpAgentId(rawId);
   if (!id || !rawSpec || typeof rawSpec !== 'object' || Array.isArray(rawSpec)) return null;
@@ -140,7 +133,6 @@ function sanitizeAcpAgentEntry(rawId: unknown, rawSpec: unknown): { id: string; 
   return { id, spec };
 }
 
-/** Sanitize an entire `aiChatPanel.acpAgents` map. */
 function sanitizeAcpAgents(raw: unknown): Record<string, AcpAgentSpec> {
   const out: Record<string, AcpAgentSpec> = {};
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
@@ -151,7 +143,6 @@ function sanitizeAcpAgents(raw: unknown): Record<string, AcpAgentSpec> {
   return out;
 }
 
-/** Build the model-catalog entry for a custom ACP agent. */
 function acpModelEntry(id: string, spec: AcpAgentSpec) {
   const preset = resolveAcpPreset(id);
   const label = spec.label || preset?.label || defaultAcpLabel(id);
@@ -173,7 +164,6 @@ function acpModelEntry(id: string, spec: AcpAgentSpec) {
   };
 }
 
-/** Build a runtime provider descriptor accepted by `lib/providers/index.js`. */
 function buildAcpProviderDescriptor(id: string, spec: AcpAgentSpec) {
   const preset = resolveAcpPreset(id);
   const name = spec.label || preset?.label || defaultAcpLabel(id);
@@ -254,7 +244,6 @@ function syncAcpProviders(
   return { agents: clean, customIds, models };
 }
 
-/** Return a UI-friendly array of configured ACP agents for Settings. */
 function listAcpAgentsForUi(acpAgents: Record<string, AcpAgentSpec> | null | undefined) {
   const clean = sanitizeAcpAgents(acpAgents);
   return Object.entries(clean).map(([id, spec]) => {

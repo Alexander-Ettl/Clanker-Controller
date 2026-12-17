@@ -10,7 +10,6 @@ const copilot = require('../lib/providers/copilot.ts');
 const { CliAccounts } = require('../lib/cli-accounts.ts');
 const { AuthGate } = require('../lib/auth-gate.ts');
 
-// Recorded from copilot 1.0.121 with no sign-in: stdout is only a result line (exitCode 1); the reason is on stderr.
 const STDOUT = fs.readFileSync(path.join(__dirname, 'fixtures/providers/copilot/1.0.121/signed-out.jsonl'), 'utf8');
 const STDERR = [
   'Error: No authentication information found.',
@@ -54,16 +53,13 @@ test('Copilot ACP sign-in check distinguishes signed-in, signed-out, offline, br
     fs.mkdirSync(sessionDir, { recursive: true });
     fs.writeFileSync(path.join(sessionDir, 'workspace.yaml'), 'client_name: github/acp\n');
 
-    // Signed-in: id=2 includes `models`, even though id=1 authMethods mentions `copilot login`.
     const okOut = `${ACP_INIT}\n${JSON.stringify({ jsonrpc: '2.0', id: 2, result: { sessionId: sid, models: { availableModels: [{ modelId: 'gpt-5', name: 'GPT-5' }] } } })}\n`;
     assert.equal(copilot.authStatus.interpret({ ok: true, code: 0, stdout: okOut, stderr: '' }, { env: { COPILOT_HOME: copilotHome } }), 'connected');
     assert.equal(fs.existsSync(sessionDir), false, 'empty ACP probe session folder is removed');
 
-    // Signed-out / invalid token: id=2 succeeds without `models`.
     const noAuthOut = `${ACP_INIT}\n${JSON.stringify({ jsonrpc: '2.0', id: 2, result: { sessionId: 'bbbbbbbb-bbbb-4ccc-8ddd-eeeeeeeeeeee', modes: {} } })}\n`;
     assert.equal(copilot.authStatus.interpret({ ok: true, code: 0, stdout: noAuthOut, stderr: '' }, { env: { COPILOT_HOME: copilotHome } }), 'signin');
 
-    // Explicit ACP auth error (-32000 or 401).
     const rpcAuthErr = `${ACP_INIT}\n${JSON.stringify({ jsonrpc: '2.0', id: 2, error: { code: -32000, message: 'Authentication required' } })}\n`;
     assert.equal(copilot.authStatus.interpret({ ok: true, code: 0, stdout: rpcAuthErr, stderr: '' }), 'signin');
 
@@ -71,10 +67,8 @@ test('Copilot ACP sign-in check distinguishes signed-in, signed-out, offline, br
     const offlineErr = `${ACP_INIT}\n${JSON.stringify({ jsonrpc: '2.0', id: 2, error: { code: -32603, message: 'error sending request: Connection refused [ECONNREFUSED]', data: { category: 'connection', status: null } } })}\n`;
     assert.equal(copilot.authStatus.interpret({ ok: true, code: 0, stdout: offlineErr, stderr: '' }), 'unknown');
 
-    // Only id=1 answered with no id=2 (e.g. interrupted): unknown, not false signin from authMethods text.
     assert.equal(copilot.authStatus.interpret({ ok: true, code: 0, stdout: `${ACP_INIT}\n`, stderr: '' }), 'unknown');
 
-    // Broken binary / missing shim.
     assert.equal(copilot.authStatus.interpret({ ok: false, code: 1, stdout: '', stderr: 'Cannot find module something' }), 'broken');
     assert.equal(copilot.authStatus.interpret({ ok: false, code: 127, stdout: '', stderr: 'GitHub Copilot CLI was not found.' }), 'missing');
   } finally {

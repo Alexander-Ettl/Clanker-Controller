@@ -1,5 +1,3 @@
-// Renders the "queue is held, sign in" card (media/main.js renderAuthHold) in the real chat webview at three widths.
-// Screenshots go to out/auth-hold-review. No CLI, no IDE.
 import assert from 'node:assert/strict';
 import Module, { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -23,7 +21,6 @@ fs.mkdirSync(out, { recursive: true });
 const origin = 'http://127.0.0.1';
 const host = Object.assign(Object.create(ChatWindowHost.prototype), { extensionUri: '/panel', panel: {}, deps: { getModels: () => ({}) }, run: null, activeModelId: 'auto', activeAgent: 'auto', lastRoutedAgent: 'codex' });
 const html = host.renderHtml({ cspSource: origin, asWebviewUri: value => origin + '/' + path.relative('/panel/media', value.fsPath).replaceAll('\\', '/') });
-// The message is built by the real gate on the real CliAccounts, so the card shows exactly what the rail and the popup say.
 const { AuthGate } = require('../lib/auth-gate.ts');
 const { fakeAccounts } = require('./auth-fixture.ts');
 const gateFor = (options) => { const { accounts } = fakeAccounts(options); return new AuthGate({ accounts, pending: () => 3, pollMs: 60000 }); };
@@ -64,7 +61,7 @@ try {
     await send(expired);
     const card = page.locator('.auth-hold');
     await card.waitFor();
-    await page.waitForTimeout(400); // the entrance animation
+    await page.waitForTimeout(400);
     assert.match(await card.innerText(), /Codex · Sign-in expired/);
     assert.equal(await card.locator('button').count(), 2);
     await card.scrollIntoViewIfNeeded();
@@ -78,7 +75,6 @@ try {
     await card.getByRole('button', { name: 'Check again' }).click();
     assert.deepEqual(await page.evaluate(() => window.sent.filter(item => item.type === 'authRecheck')), [{ type: 'authRecheck', agent: 'codex' }]);
 
-    // Waiting for the browser, then a failed attempt with its reason; the same card is updated, not stacked.
     await send({ ...expired, busy: true });
     assert.equal(await page.locator('.auth-hold').count(), 1);
     assert.equal(await card.locator('.auth-hold-primary').isDisabled(), true);
@@ -86,10 +82,8 @@ try {
     assert.match(await card.innerText(), /did not finish/);
     if (width === 420) await page.screenshot({ path: path.join(out, 'held-error-420.png') });
 
-    // Antigravity signs in from its own setup terminal, so its hold has the button too.
     await send(antigravity);
     assert.deepEqual(await card.locator('button').allInnerTexts(), ['Sign in to Gemini / Antigravity', 'Check again']);
-    // A kind without a button (a CLI with no sign-in at all) still offers "Check again".
     await send({ ...antigravity, action: 'none', button: '' });
     assert.deepEqual(await card.locator('button').allInnerTexts(), ['Check again']);
 

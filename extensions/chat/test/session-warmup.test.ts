@@ -91,7 +91,7 @@ test('every connected CLI whose window is not running gets one ping, then again 
   assert.equal(f.saved().claude.tokens, 12);
   assert.equal(f.saved().claude.label, 'Claude Haiku 5.5 Low');
   assert.deepEqual(await f.warmup.tick(), []);
-  f.setTime(new Date(2026, 9, 19, 7, 41)); // codex reported a window until 7:40
+  f.setTime(new Date(2026, 9, 19, 7, 41));
   f.quotas = {};
   assert.deepEqual(await f.warmup.tick(), ['codex'], 'a running window is looked at again once it ends');
   f.setTime(new Date(2026, 9, 19, 10, 0));
@@ -112,7 +112,7 @@ test('a provider with a prompt queued for its usage reset is not pinged: that pr
   assert.deepEqual(await f.warmup.tick(), ['codex']);
   assert.deepEqual(Object.keys(f.saved()), ['codex'], 'nothing is recorded for the others, so they are looked at again');
   assert.deepEqual(await f.warmup.tick(), []);
-  f.scheduled = []; // the queued prompt ran or was cancelled
+  f.scheduled = [];
   assert.deepEqual(await f.warmup.tick(), ['claude', 'gemini']);
 });
 
@@ -206,7 +206,6 @@ test('Gemini 4 Argon gets its own weekly warm-up on the cheapest Argon model, sk
   assert.ok(f.calls[1].args.includes('gemini-4-argon-low'));
   assert.equal(f.saved().antigravityArgon.next - f.saved().antigravityArgon.at, WEEK_MS);
 
-  // Ultra plans report a Gemini pool and no separate Argon pool: Argon is not pinged separately.
   const ultra = fixture({ agents: ['gemini'], quotas: { gemini: { remaining: 90, resetsAt: null }, antigravityArgon: null } });
   ultra.warmup.models = () => argonCatalog;
   assert.deepEqual(await ultra.warmup.tick(), ['gemini']);

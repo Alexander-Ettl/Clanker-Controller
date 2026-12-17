@@ -39,8 +39,8 @@ function preparedPrimaryCount(norm) {
 test('compileMath & evalMath: operator precedence, unary minus vs power, implicit mul, functions, constants', () => {
   assert.equal(evalMath('2 + 3 * 4'), 14);
   assert.equal(evalMath('(2 + 3) * 4'), 20);
-  assert.equal(evalMath('2^3^2'), 512); // right-associative
-  assert.equal(evalMath('-x^2', { x: 3 }), -9); // -(x^2), standard mathematical precedence
+  assert.equal(evalMath('2^3^2'), 512);
+  assert.equal(evalMath('-x^2', { x: 3 }), -9);
   assert.equal(evalMath('(-x)^2', { x: 3 }), 9);
   assert.equal(evalMath('2x + 3(x - 1)', { x: 4 }), 17);
   assert.equal(evalMath('2pi', {}), 2 * Math.PI);
@@ -160,7 +160,6 @@ test('bundled clanker-ui-blocks skill is discovered and delivered to all provide
       assert.ok(note.includes(skillFile), `expected exact SKILL.md path for ${provider}`);
     }
 
-    // If a user also installs a copy natively in ~/.claude/skills, Claude skips redundant note while others still get the path.
     const claudeSkillDir = path.join(emptyHome, '.claude', 'skills', 'clanker-ui-blocks');
     fs.mkdirSync(claudeSkillDir, { recursive: true });
     fs.writeFileSync(path.join(claudeSkillDir, 'SKILL.md'), '---\nname: clanker-ui-blocks\ndescription: Local override\n---\n', 'utf8');
@@ -287,7 +286,7 @@ test('Phase 2 helpers: numeric store pub/sub, template interpolation, and compar
   assert.equal(store.read('__proto__'), undefined);
   const seen = [];
   store.subscribe((k, v) => seen.push([k, v]));
-  store.seed('d', 0.9); // does not overwrite existing
+  store.seed('d', 0.9);
   assert.equal(store.read('d'), 0.2);
   store.seed('w', 2.5);
   store.set('d', 0.5);
@@ -320,7 +319,7 @@ test('map-tiles: validates coordinates, builds keyless Esri/OSM URLs, caches to 
 
   assert.deepEqual(normalizeTileRequest({ theme: 'dark', z: 4, x: 8, y: 5 }), { theme: 'dark', z: 4, x: 8, y: 5 });
   assert.equal(normalizeTileRequest({ theme: 'evil', z: 4, x: 8, y: 5 }), null);
-  assert.equal(normalizeTileRequest({ theme: 'dark', z: 2, x: 4, y: 1 }), null); // out of range for z=2
+  assert.equal(normalizeTileRequest({ theme: 'dark', z: 2, x: 4, y: 1 }), null);
   assert.equal(normalizeTileRequest({ theme: 'light', z: -1, x: 0, y: 0 }), null);
   assert.equal(normalizeTileRequest({ theme: 'light', z: 1.5, x: 0, y: 0 }), null);
 
@@ -346,13 +345,11 @@ test('map-tiles: validates coordinates, builds keyless Esri/OSM URLs, caches to 
     assert.ok(first.dataUrl.startsWith('data:image/png;base64,'));
     assert.equal(calls, 1);
 
-    // Memory cache hit
     const second = await fetchMapTile({ theme: 'dark', z: 4, x: 8, y: 5 }, { cacheDir, fetchImpl: mockFetch });
     assert.equal(second.ok, true);
     assert.equal(second.dataUrl, first.dataUrl);
     assert.equal(calls, 1);
 
-    // Disk cache hit after memory clear
     clearMapTileCache();
     await new Promise((r) => setTimeout(r, 40));
     const third = await fetchMapTile({ theme: 'dark', z: 4, x: 8, y: 5 }, { cacheDir, fetchImpl: mockFetch });
@@ -360,7 +357,6 @@ test('map-tiles: validates coordinates, builds keyless Esri/OSM URLs, caches to 
     assert.equal(third.dataUrl, first.dataUrl);
     assert.equal(calls, 1);
 
-    // Rejects non-PNG payload cleanly
     const badBuf = Buffer.from('not-a-png');
     const badFetch = async () => ({
       ok: true,

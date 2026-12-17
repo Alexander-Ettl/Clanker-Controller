@@ -57,7 +57,6 @@ test('extractAskWindow preserves opening and closing directives on 10-page promp
   assert.ok(!win.askWindow.includes('sampleRow30'), 'middle fenced code stripped from askWindow');
   assert.ok(win.pastedBody.includes('sampleRow30'), 'stripped code fence preserved in pastedBody');
 
-  // End-to-end with detectUiIntent: page-10 compare instruction is detected and middle .map() does NOT poison it.
   const intent = detectUiIntent(tenPagePrompt);
   assert.equal(intent.matched, true, `expected tail compare directive to match, got ${JSON.stringify(intent)}`);
   assert.equal(intent.blockType, 'compare');
@@ -83,7 +82,6 @@ test('extractAskWindow guarantees O(1) bounded output on 50-page documents and p
 });
 
 test('ui-intent softens file/code-fence vetoes for explicit visual requests while keeping hard vetoes strict', () => {
-  // Soft vetoes yield when explicit visual request is present in askWindow
   const softenedPositives = [
     ['benchmark stream-engine.ts before/after and chart the latency delta', 'chart'],
     ['compare core/clanker-core vs stream-engine.ts', 'compare'],
@@ -103,7 +101,6 @@ test('ui-intent softens file/code-fence vetoes for explicit visual requests whil
     assert.equal(res.blockType, expectedType, `wrong blockType for "${prompt}": ${JSON.stringify(res)}`);
   }
 
-  // Hard vetoes and non-visual code tasks stay strictly rejected
   const strictNegatives = [
     'fix bug in foo.ts',
     'refactor stream-engine.ts to reduce allocations',
@@ -167,7 +164,6 @@ test('preFilterSkills caps 40+ skill catalogs to top 8 with accurate EN/DE top-1
     assert.ok(q.criteria[expectedTop1], `question criteria must include "${expectedTop1}"`);
   }
 
-  // Multi-page prompt with tail instruction still recalls top-1 skill and bounds buildStandalonePayload
   const longPrompt = `${'Boilerplate specification paragraph without relevant keywords. '.repeat(250)}\n\nPlease build an Anki flashcard deck from these lecture notes.`;
   const longTop8 = preFilterSkills(longPrompt, catalog, { limit: 8 });
   assert.equal(longTop8[0].name, 'anki-deck-builder');
@@ -180,7 +176,6 @@ test('preFilterSkills caps 40+ skill catalogs to top 8 with accurate EN/DE top-1
   assert.ok(payload.state.latest_request.length <= LIMITS.promptChars);
   assert.ok(payload.state.latest_request.includes('Anki flashcard deck'), 'tail instruction preserved in standalone payload');
 
-  // Performance check (fast local BM25, resilient to parallel test runner CPU contention)
   for (let w = 0; w < 10; w++) preFilterSkills(queries[w % queries.length][0], catalog, { limit: 8 });
   const iters = 100;
   const start = performance.now();
@@ -241,7 +236,6 @@ test('comparison matrices allow an empty row heading, but require named alternat
 });
 
 test('liftDeterministicVisual lifts >=3-col Markdown tables to compare and 2-col numeric tables to chart', () => {
-  // 1. >=3-col Markdown comparison table -> compare block (replaces table, keeps prose + URL + caveat verbatim)
   const compareReply = [
     'Here is how the three embedded databases compare for local desktop workloads (docs: https://duckdb.org/docs):',
     '',
@@ -271,7 +265,6 @@ test('liftDeterministicVisual lifts >=3-col Markdown tables to compare and 2-col
   assert.equal(compareSpec.rows[0].values[2], true);
   assert.equal(compareSpec.rows[2].values[2], false);
 
-  // 2. Strictly 2-col purely numeric table -> chart (bar/hbar)
   const twoColNumericReply = [
     '### Stream Engine Benchmark Latency',
     'Measured median frame parse latency across four build stages (approximate across 5 runs):',
@@ -303,7 +296,6 @@ test('liftDeterministicVisual lifts >=3-col Markdown tables to compare and 2-col
   assert.equal(chartSpec.data[0].value, 142);
   assert.equal(chartSpec.data[3].value, 29);
 
-  // 3. Table with URL inside a cell -> appends compare block without dropping the URL
   const tableWithUrl = [
     'Comparison of hosting options for static sites:',
     '',
@@ -319,7 +311,6 @@ test('liftDeterministicVisual lifts >=3-col Markdown tables to compare and 2-col
 });
 
 test('liftDeterministicVisual lifts KPI delta lists to metric and labeled coordinates to map', () => {
-  // 1. Structured KPI delta list (>=3 lines with label + value + +/-% delta) -> metric block (appended)
   const kpiReply = [
     'Release v0.5.10 health summary across our main stability indicators (source: https://status.example.com/v0510):',
     '- Unit tests: 540 (+28%)',
@@ -346,7 +337,6 @@ test('liftDeterministicVisual lifts KPI delta lists to metric and labeled coordi
   assert.equal(metricSpec.items[1].delta, '-19%');
   assert.equal(metricSpec.items[1].trend, 'down');
 
-  // 2. Structured geo coordinates (>=2 explicit labeled lat/lng points) -> map block (appended)
   const geoReply = [
     'Key stops along the Munich sprint route with their exact WGS84 coordinates:',
     'Marienplatz (48.1371, 11.5754), TUM Main Campus (48.1497, 11.5679), and Englischer Garten (48.1642, 11.6056).',
@@ -370,7 +360,6 @@ test('liftDeterministicVisual lifts KPI delta lists to metric and labeled coordi
   assert.equal(mapSpec.pins[1].label, 'TUM Main Campus');
   assert.equal(mapSpec.pins[2].label, 'Englischer Garten');
 
-  // 3. Explicit lat/lng bulleted coordinates
   const latLngBullets = [
     'European office locations for the onsite workshop:',
     '- Munich HQ: lat 48.1371, lng 11.5754',
@@ -386,7 +375,6 @@ test('liftDeterministicVisual lifts KPI delta lists to metric and labeled coordi
 });
 
 test('liftDeterministicVisual strictly fails closed on code/diff/already-visual/malformed/non-finite replies', () => {
-  // 1. Code-heavy reply
   const codeReply = [
     'Here is the updated benchmark helper:',
     '```ts',
@@ -412,7 +400,6 @@ test('liftDeterministicVisual strictly fails closed on code/diff/already-visual/
   ].join('\n');
   assert.equal(liftDeterministicVisual('show a markdown table example', fencedTableReply).applied, false);
 
-  // 3. Unified diff reply
   const diffReply = [
     'Updated the timeout value in stream-engine.ts:',
     'diff --git a/extensions/chat/lib/stream-engine.ts b/extensions/chat/lib/stream-engine.ts',
@@ -439,7 +426,6 @@ test('liftDeterministicVisual strictly fails closed on code/diff/already-visual/
   assert.equal(alreadyRes.applied, false);
   assert.equal(alreadyRes.reason, 'already_visual');
 
-  // 5. Malformed table (wrong column count in row)
   const malformedTable = [
     'Here is the broken comparison table from the parser output:',
     '',
@@ -450,7 +436,6 @@ test('liftDeterministicVisual strictly fails closed on code/diff/already-visual/
   ].join('\n');
   assert.equal(liftDeterministicVisual('compare engines', malformedTable).applied, false);
 
-  // 6. Non-finite cell value (NaN / Infinity)
   const nanTable = [
     'Benchmark metrics with invalid readings:',
     '',
@@ -473,7 +458,6 @@ test('liftDeterministicVisual strictly fails closed on code/diff/already-visual/
   ].join('\n');
   assert.equal(liftDeterministicVisual('show metrics', mixedUnits).applied, false);
 
-  // 8. Interrupted / error / compact flags -> strictly rejected
   const validKpi = [
     'Release health metrics across our main indicators:',
     '- Unit tests: 540 (+28%)',

@@ -1,15 +1,5 @@
 'use strict';
 
-// Deterministic, zero-dependency vocabulary scoping and post-cleanup artifact guards
-// for dictation cleanup and composer Polish (FORMAT-01).
-//
-// Two responsibilities:
-// 1. Pre-prompt scoping: select only vocabulary terms and phonetic aliases relevant to
-//    <input> so large background dictionaries (especially seeded AI model labels) do not
-//    bleed into unrelated dictations or Polish drafts.
-// 2. Post-cleanup guard: catch unsolicited Markdown pipe tables and ungrounded/hallucinated
-//    model identifiers introduced by the formatting LLM, while preserving genuine tables,
-//    spoken model names, bullet lists, inline code, file paths, and EN/DE punctuation.
 
 const DEFAULT_MAX_PROMPT_TERMS = 24;
 const DEFAULT_MAX_PROMPT_ALIASES = 12;
@@ -63,25 +53,17 @@ const COVERAGE_STOPWORDS = new Set([
   'dort', 'fuer', 'mit', 'von', 'auf', 'aus', 'bei', 'nach', 'ueber', 'unter',
 ]);
 
-// Explicit table-intent cues (EN & DE). English "table(s)" requires a word boundary so
-// words like "stable" or "notable" do not match; German allows compound prefixes such
-// as "Vergleichstabelle" or "Übersichtstabelle".
 const TABLE_INTENT_RE = /(?:^|[^\p{L}])(?:tables?|tabular|columns?|matrix|spreadsheets?|tabellarisch\w*|\p{L}*tabelle\w*|(?:tabellen?)?spalten?)(?=$|[^\p{L}])/iu;
 
-// Canonical AI model identifier patterns used to extract model mentions from cleanup output.
 const CANONICAL_MODEL_RE = new RegExp(
   [
-    // Claude family
     '\\bClaude(?:[\\s-]+(?:Opus|Sonnet|Haiku|Instant))?(?:[\\s-]+v?\\d+(?:\\.\\d+){0,2}[a-z]?)?(?:[\\s-]+(?:Opus|Sonnet|Haiku))?(?:[\\s-]+(?:High|Medium|Low|Fast|Max|Thinking|Lite))?\\b',
-    // OpenAI Codex / ChatGPT / GPT / gpt-oss
     '\\bCodex(?:[\\s-]+(?:GPT[\\s-]*\\d+(?:\\.\\d+)*[a-z]?|\\d+(?:\\.\\d+)*[a-z]?|mini|max|high|medium|low|spark))?(?:[\\s-]+(?:mini|max|high|medium|low))?\\b',
     '\\bChatGPT(?:[\\s-]+\\d+(?:\\.\\d+)*[a-z]?)?\\b',
     '\\b(?:openai\\/)?GPT[\\s-]*(?:oss[\\s-]*\\d+[bB]|\\d+(?:\\.\\d+)*[a-z]?)(?:[\\s-]+(?:mini|nano|turbo|pro|codex|preview|oss|high|medium|low|chat|latest|\\d+[bB]))*\\b',
     '\\b(?:OpenAI[\\s-]+)?o[134](?:[\\s-]+(?:mini|pro|preview|high|medium|low))+\\b',
     '\\bOpenAI[\\s-]+o[134]\\b',
-    // Gemini family
     '\\bGemini(?:[\\s-]+\\d+(?:\\.\\d+)*[a-z]?)?(?:[\\s-]+(?:Pro|Flash|Ultra|Nano|Neon|Hydrogen|Thinking|Lite|Exp))?(?:[\\s-]+(?:High|Medium|Low|Fast|Lite|Preview))?\\b',
-    // Grok / Llama / Qwen / DeepSeek / Mistral / Mixtral / Whisper
     '\\bGrok(?:[\\s-]+\\d+(?:\\.\\d+)*[a-z]?)?(?:[\\s-]+(?:mini|fast|heavy|code|beta))?\\b',
     '\\bLlama(?:[\\s-]+\\d+(?:\\.\\d+)*)?(?:[\\s-]+\\d+(?:\\.\\d+)?[bB])?(?:[\\s-]+(?:Instruct|Scout|Maverick|Versatile|Instant|Turbo))*\\b',
     '\\bQwen(?:[\\s-]*\\d+(?:\\.\\d+)?)?(?:[\\s-]+(?:Coder|Max|Plus|Turbo|Instruct|VL|\\d+(?:\\.\\d+)?[bB]))+\\b',
@@ -89,7 +71,6 @@ const CANONICAL_MODEL_RE = new RegExp(
     '\\bMistral(?:[\\s-]+(?:Large|Medium|Small|Nemo|Saba|\\d+(?:\\.\\d+)?[bB]))\\b',
     '\\b(?:Mixtral(?:[\\s-]+\\d+x\\d+[bB])?|Codestral|Devstral)\\b',
     '\\bWhisper(?:[\\s-]+(?:large|medium|small|base|tiny|turbo|v\\d+|\\d+))+\\b',
-    // Standalone distinctive Claude sub-model with version (e.g. "Opus 4.6", "Haiku 3.5")
     '\\b(?:Opus|Sonnet|Haiku)[\\s-]+\\d+(?:\\.\\d+)*\\b',
   ].join('|'),
   'gi',
@@ -108,14 +89,6 @@ function foldDiacritics(str) {
     .toLowerCase();
 }
 
-/**
- * Lightweight EN/DE phonetic folder for speech-to-text similarity.
- * Examples:
- * - "Claude" / "klod" / "cloud" -> "klod"
- * - "Groq" / "Grok" / "grock" -> "grok"
- * - "Codex" / "code x" -> "kodeks"
- * - "SimTalk" / "sim talk" -> "simtalk"
- */
 function phoneticFold(text) {
   let s = foldDiacritics(text).replace(/[^a-z0-9]/g, '');
   if (!s) return '';
@@ -143,7 +116,6 @@ function phoneticFold(text) {
   return s;
 }
 
-/** Converts spoken EN/DE small numbers & decimal words into digit forms for version matching. */
 function normalizeSpokenNumbers(text) {
   const folded = foldDiacritics(text);
   const replaced = folded.replace(/\b[a-z]+\b/g, (word) => SPOKEN_DIGITS[word] ?? word);
@@ -201,7 +173,6 @@ function isVersionToken(tok) {
   return /^(?:v?\d+(?:\.\d+)*[a-z]?|\d+[a-z])$/i.test(tok);
 }
 
-/** Returns true if a vocabulary term looks like an AI model identifier. */
 function isModelLikeTerm(term) {
   const s = String(term || '').trim();
   if (!s) return false;
@@ -209,8 +180,6 @@ function isModelLikeTerm(term) {
   for (const part of parts) {
     if (MODEL_FAMILIES.has(part) || DISTINCTIVE_SUBMODELS.has(part)) return true;
   }
-  // Catch synthetic/unfamiliar model-version identifiers like "Nebula-7B-Instruct" or "Zephyr-3.2-Mini"
-  // while avoiding filenames (with .js/.ts/.md) or measurements ("2.5 mm").
   if (/\.[a-z]{2,4}$/i.test(s) || /^\d/.test(s)) return false;
   return MODEL_VERSION_SHAPE_RE.test(s);
 }
@@ -263,7 +232,6 @@ function buildInputIndex(rawInput) {
     }
   }
 
-  // Build version-token index including spoken adjacent single digits ("4 6" -> "4.6", "46")
   const versionSet = new Set();
   for (let i = 0; i < rawTokens.length; i += 1) {
     const t = rawTokens[i];
@@ -317,12 +285,10 @@ function versionMatchesIndex(verToken, index) {
   const clean = foldDiacritics(verToken).replace(/^v/i, '');
   if (!clean) return true;
   if (index.versionSet.has(clean) || index.tokenNorms.has(clean)) return true;
-  // Handle "4.6" matching spoken "4 6" or "46"
   if (clean.includes('.')) {
     const compact = clean.replace(/\./g, '');
     if (index.versionSet.has(compact) || index.tokenNorms.has(compact)) return true;
   }
-  // Handle "3b" / "70b" when input has "70" + "b"
   const bMatch = clean.match(/^(\d+(?:\.\d+)?)b$/i);
   if (bMatch && index.tokenNorms.has(bMatch[1]) && (index.tokenNorms.has('b') || index.tokenNorms.has('billion'))) {
     return true;
@@ -378,7 +344,6 @@ function scoreModelTerm(term, index, { strict = true } = {}) {
       if (s > anchorScore) anchorScore = s;
     }
   }
-  // Also allow a distinctive submodel (e.g. "Opus" in input -> "Claude Opus") when no version is invented.
   let subAnchorScore = 0;
   for (const sub of submodels) {
     const s = bestTokenMatchScore(sub, index);
@@ -410,7 +375,6 @@ function scoreModelTerm(term, index, { strict = true } = {}) {
     }
   }
 
-  // Also check custom brand anchors for synthetic model terms like "Nebula-7B-Instruct".
   for (const brand of otherBrands) {
     const score = bestTokenMatchScore(brand, index);
     if (score < 0.78) return 0;
@@ -424,7 +388,6 @@ function scoreGeneralTerm(term, index) {
   const clean = foldDiacritics(term).trim();
   if (!clean || clean.length < 2) return 0;
 
-  // Exact word/phrase substring match (word-bounded for short tokens).
   if (clean.length >= 4 && index.foldedRaw.includes(clean)) {
     return 1.2;
   }
@@ -432,7 +395,6 @@ function scoreGeneralTerm(term, index) {
     return 1.2;
   }
 
-  // Concatenated phonetic match (catches "sim talk" -> "SimTalk", "tech no matrix" -> "Tecnomatix").
   const concatFold = phoneticFold(clean);
   if (concatFold.length >= 3) {
     if (index.windowFoldSet.has(concatFold)) return 1.05;
@@ -446,7 +408,6 @@ function scoreGeneralTerm(term, index) {
     if (bestConcat >= threshold) return bestConcat;
   }
 
-  // Multi-word term: require at least one distinctive non-generic word to match strongly.
   const parts = splitParts(clean).filter((p) => p.length >= 4 && !GENERIC_MODIFIERS.has(p) && !COVERAGE_STOPWORDS.has(p));
   if (parts.length >= 2) {
     let hits = 0;
@@ -465,10 +426,6 @@ function scoreGeneralTerm(term, index) {
   return 0;
 }
 
-/**
- * Filters and ranks background vocabulary terms against `rawInput`, returning only
- * phonetically or lexically relevant hints capped at `maxTerms`.
- */
 function selectRelevantVocabulary(rawInput, terms = [], { maxTerms = DEFAULT_MAX_PROMPT_TERMS, projectName = '' } = {}) {
   if (!Array.isArray(terms) || !terms.length) return [];
   const index = buildInputIndex(rawInput);
@@ -484,7 +441,6 @@ function selectRelevantVocabulary(rawInput, terms = [], { maxTerms = DEFAULT_MAX
     const k = term.toLowerCase();
     if (seen.has(k)) continue;
     seen.add(k);
-    // Avoid duplicating the active projectName already announced on its own line.
     if (projectKey && foldDiacritics(term) === projectKey) continue;
 
     const score = isModelLikeTerm(term)
@@ -499,10 +455,6 @@ function selectRelevantVocabulary(rawInput, terms = [], { maxTerms = DEFAULT_MAX
   return scored.slice(0, Math.max(0, maxTerms)).map((item) => item.term);
 }
 
-/**
- * Filters learned `[misheard, correct]` aliases to those relevant to `rawInput`
- * (or targeting the active `projectName`), capped at `maxAliases`.
- */
 function selectRelevantAliases(rawInput, aliases = [], { maxAliases = DEFAULT_MAX_PROMPT_ALIASES, projectName = '' } = {}) {
   if (!Array.isArray(aliases) || !aliases.length) return [];
   const index = buildInputIndex(rawInput);
@@ -545,11 +497,9 @@ function isTableSeparatorLine(line) {
 function isTableRowLine(line) {
   const trimmed = line.trim();
   if (!trimmed || !trimmed.includes('|')) return false;
-  // Require at least one non-pipe, non-space character so bare pipes don't qualify.
   return /[^|\s]/.test(trimmed);
 }
 
-/** Finds line-index ranges `[start, end)` of Markdown GFM pipe tables outside fenced code blocks. */
 function findMarkdownTableRanges(text) {
   const lines = String(text || '').split(/\r?\n/);
   const ranges = [];
@@ -605,7 +555,6 @@ function stripMarkdownTables(text) {
   return kept.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-/** Extracts canonical AI model identifiers plus any verbatim model-like terms from `vocabulary`. */
 function extractModelMentions(text, vocabulary = []) {
   const source = String(text || '');
   if (!source) return [];
@@ -640,17 +589,14 @@ function extractModelMentions(text, vocabulary = []) {
   return found;
 }
 
-/** Returns true if `mention` is phonetically or lexically grounded in `rawInput` (or an explicit alias). */
 function isModelMentionGrounded(mention, rawInput, aliases = []) {
   const cleanMention = String(mention || '').trim();
   if (!cleanMention) return true;
   const index = buildInputIndex(rawInput);
   if (!index.rawTokens.length) return false;
 
-  // Direct substring match in rawInput.
   if (index.foldedRaw.includes(foldDiacritics(cleanMention))) return true;
 
-  // Check if a learned alias explicitly maps a spoken mishearing present in rawInput to this mention.
   if (Array.isArray(aliases)) {
     const mentionFold = foldDiacritics(cleanMention);
     for (const pair of aliases) {
@@ -664,7 +610,6 @@ function isModelMentionGrounded(mention, rawInput, aliases = []) {
   return scoreModelTerm(cleanMention, index, { strict: true }) > 0;
 }
 
-/** Finds model identifiers present in `output` that have no grounding in `rawInput`. */
 function findHallucinatedModelMentions(rawInput, output, { dictionaryTerms = [], aliases = [] } = {}) {
   const mentions = extractModelMentions(output, dictionaryTerms);
   const ungrounded = [];
@@ -687,14 +632,6 @@ function contentCoverage(rawInput, candidateOutput) {
   return covered / rawTokens.length;
 }
 
-/**
- * Deterministic post-cleanup guard.
- * Protects against:
- * 1. Unsolicited Markdown pipe tables when neither rawInput nor customPrompt has a table or table-intent cue.
- * 2. Ungrounded / hallucinated model identifiers bled in from background vocabulary or LLM priors.
- *
- * Returns `{ text, triggered, reasons, action, blockedModels }`.
- */
 function guardCleanupOutput(rawInput, cleanedOutput, { dictionaryTerms = [], aliases = [], customPrompt = '' } = {}) {
   const raw = String(rawInput || '').trim();
   const out = String(cleanedOutput || '').trim();

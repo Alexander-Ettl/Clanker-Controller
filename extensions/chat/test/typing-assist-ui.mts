@@ -40,11 +40,9 @@ try {
       await input.press(ch === ' ' ? 'Space' : ch);
       assert.equal(await page.locator('.typing-spell').innerText(), 'grammer', `underline disappeared while typing "${ch}"`);
     }
-    // Inserting text before the misspelled word shifts its underline in place with zero flicker.
     await input.evaluate(el => { el.setSelectionRange(0, 0); });
     await input.type('Now ', { delay: 10 });
     assert.equal(await page.locator('.typing-spell').innerText(), 'grammer', 'underline stayed attached after inserting prefix text');
-    // Word-boundary check fires immediately and still applies in-flight results even if the user kept typing.
     await input.fill('Fix the grammer ');
     const boundaryReq = await page.waitForFunction(() => window.sent.findLast(msg => msg.type === 'typingCheck' && msg.text === 'Fix the grammer '), null, { timeout: 250 }).then(handle => handle.jsonValue());
     await input.evaluate(el => { el.setSelectionRange(el.value.length, el.value.length); });
@@ -52,7 +50,6 @@ try {
     await send({ type: 'typingResult', id: boundaryReq.id, spelling: [{ start: 8, end: 15, word: 'grammer' }] });
     assert.equal(await page.locator('.typing-spell').innerText(), 'grammer', 'in-flight spelling result rebases and shows while still typing');
 
-    // Restore original text + completions for the Tab/Ctrl+Z and correction popup tests below.
     await input.fill(text);
     const restoreReq = await page.waitForFunction(({ text, id }) => window.sent.findLast(msg => msg.type === 'typingCheck' && msg.text === text && msg.id !== id), { text, id: request.id }).then(handle => handle.jsonValue());
     await send({ type: 'typingResult', id: restoreReq.id, target: { start: text.length - 4, prefix: 'comp' },
@@ -66,7 +63,6 @@ try {
     const fresh = await page.waitForFunction(({ text, id }) => window.sent.findLast(msg => msg.type === 'typingCheck' && msg.text === text && msg.id !== id), restoreReq).then(handle => handle.jsonValue());
     await send({ type: 'typingResult', id: fresh.id, spelling: [{ start: 8, end: 15, word: 'grammer' }] });
 
-    // Clicking a misspelled word opens the popup passively: focus and arrow-key cursor navigation stay in #promptInput.
     const markBox = await page.locator('.typing-spell').boundingBox();
     assert(markBox, 'misspelled mark is visible');
     await page.mouse.click(markBox.x + markBox.width * 0.5, markBox.y + markBox.height * 0.5);
@@ -83,7 +79,6 @@ try {
     const caretAfterRight = await input.evaluate(el => el.selectionStart);
     assert.equal(caretAfterRight, caretBefore, 'ArrowRight moves the text cursor instead of navigating the popup');
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'promptInput', 'focus remains in textarea after arrow adjustments');
-    // Explicitly entering the popup with Ctrl+. transfers keyboard focus into it; arrows then navigate popup buttons.
     await input.press('Control+.');
     assert.equal(await page.evaluate(() => document.activeElement?.textContent), 'grammar', 'Ctrl+. enters popup keyboard navigation');
     await page.keyboard.press('ArrowRight');
@@ -92,7 +87,6 @@ try {
     assert.equal(await page.evaluate(() => document.activeElement?.id), 'promptInput', 'Escape returns focus to textarea');
     assert.equal(await popup.isVisible(), false, 'Escape closes the popup');
 
-    // Moving the cursor past the word closes a passive popup automatically.
     await page.mouse.click(markBox.x + markBox.width * 0.5, markBox.y + markBox.height * 0.5);
     const clickAsk2 = await page.waitForFunction(prevId => window.sent.findLast(msg => msg.type === 'typingCheck' && msg.suggest === 'grammer' && msg.id !== prevId), clickAsk.id).then(handle => handle.jsonValue());
     await send({ type: 'typingResult', id: clickAsk2.id, suggestions: ['grammar', 'grammars'] });
@@ -100,7 +94,6 @@ try {
     for (let i = 0; i < 10; i++) await input.press('ArrowLeft');
     assert.equal(await popup.isVisible(), false, 'leaving the misspelled word with arrow keys closes the passive popup');
 
-    // Re-open with Ctrl+. for the existing replacement & screenshot check.
     await input.press('Control+.');
     const ask = await page.waitForFunction(prevId => window.sent.findLast(msg => msg.type === 'typingCheck' && msg.suggest === 'grammer' && msg.id !== prevId), clickAsk2.id).then(handle => handle.jsonValue());
     await send({ type: 'typingResult', id: ask.id, suggestions: ['grammar', 'grammars'] });

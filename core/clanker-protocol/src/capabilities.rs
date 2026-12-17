@@ -3,7 +3,6 @@ use serde_json::Value;
 
 pub const METHOD_AGY_TRAJECTORY_READ: &str = "agy_trajectory_read";
 
-/// ACP v1 host-proxied filesystem and terminal RPC names (implemented in v0.5+; constant name kept for v1 compat).
 pub const RESERVED_ACP_CAPABILITIES: &[&str] = &[
     "fs/read_text_file",
     "fs/write_text_file",
@@ -14,7 +13,6 @@ pub const RESERVED_ACP_CAPABILITIES: &[&str] = &[
     "terminal/release",
 ];
 
-/// Alias for the 7 ACP v1 host-proxied filesystem & terminal capability RPC methods.
 pub const ACP_HOST_CAPABILITIES: &[&str] = RESERVED_ACP_CAPABILITIES;
 
 /// Filesystem flags advertised by the host during ACP `initialize`.

@@ -1,6 +1,3 @@
-// Clanker Controller Webview TypeScript + Preact Runtime Entry (UI-01 Phase 2).
-// Exposes typed platform, bridge, incremental Markdown, and Preact/@preact/signals islands
-// onto `window.ClankerUi` so migrated islands and legacy main.js/settings.js coexist cleanly.
 
 import { getVsCodeApi, postHostMessage } from './bridge/vscode';
 import {

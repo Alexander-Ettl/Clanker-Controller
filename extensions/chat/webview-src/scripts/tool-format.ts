@@ -1,7 +1,3 @@
-/* How a tool card's output is read before it is drawn (the drawing is in main.js). Pure functions, no DOM, so they are
-   unit-tested. Each parser answers "is this output shaped like X?" and returns the pieces, or null so the card falls
-   back to plain text. Shapes: line-numbered file reads, Grep matches, file lists, Web search results, ANSI-coloured
-   terminal output, unified diffs, JSON. */
 (() => {
   'use strict';
 
@@ -17,20 +13,17 @@
   };
   const IMAGE = /\.(?:png|jpe?g|gif|webp|bmp|avif|svg|ico)$/i;
 
-  /** The Shiki language for a file name or path, '' when the bundle has none. */
   function langFor(file) {
     const name = String(file || '').split(/[\\/]/).pop().toLowerCase();
     if (name === 'dockerfile' || name === 'makefile') return '';
     return LANGS[name.includes('.') ? name.split('.').pop() : ''] || '';
   }
 
-  /** "a/b/c.js" -> { name: 'c.js', dir: 'a/b' }. */
   function splitPath(file) {
     const match = String(file || '').match(/^(.*[\\/])?([^\\/]*)$/);
     return { name: match[2], dir: (match[1] || '').replace(/[\\/]$/, '') };
   }
 
-  /** Line endings and spinner overwrites (a bare \r redraws the line) folded away. */
   function normalize(text) {
     return String(text ?? '').replace(/\r\n/g, '\n').split('\n').map((line) => {
       const at = line.lastIndexOf('\r');
@@ -45,7 +38,6 @@
   const OTHER_ESC = /\u001b(?:\][^\u0007\u001b]*(?:\u0007|\u001b\\)|[()][A-Za-z0-9]|[=>78])/g;
   const hasAnsi = (text) => text.includes('\u001b');
 
-  /** Text with colour escapes -> lines of { text, cls }. cls is '' or e.g. 'an-31 an-b' (see the an-* rules in style.css). */
   function parseAnsi(text) {
     const lines = [];
     let fg = '', bold = false, dim = false, italic = false, underline = false;
@@ -61,7 +53,7 @@
       while ((match = ANSI.exec(raw))) {
         push(raw.slice(last, match.index));
         last = match.index + match[0].length;
-        if (match[2] !== 'm') continue; // cursor movement and erasing mean nothing in a log
+        if (match[2] !== 'm') continue;
         const codes = match[1] === '' ? [0] : match[1].split(/[;:]/).map(Number);
         for (let i = 0; i < codes.length; i++) {
           const code = codes[i];
@@ -75,7 +67,7 @@
           else if (code === 24) underline = false;
           else if ((code >= 30 && code <= 37) || (code >= 90 && code <= 97)) fg = String(code);
           else if (code === 39) fg = '';
-          else if (code === 38 || code === 48) i += codes[i + 1] === 5 ? 2 : codes[i + 1] === 2 ? 4 : 0; // 256 / true colour: skipped, the theme's own colours stay readable
+          else if (code === 38 || code === 48) i += codes[i + 1] === 5 ? 2 : codes[i + 1] === 2 ? 4 : 0;
         }
       }
       push(raw.slice(last));
@@ -112,8 +104,6 @@
     return null;
   }
 
-  // ---------- Searches ----------
-  /** Grep content mode: "path:12:text" matches, "path-12-text" context, "--" gaps. Grouped by file; null when it isn't that shape. */
   function parseGrep(text) {
     const lines = normalize(text).split('\n');
     while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
@@ -141,7 +131,6 @@
     return { groups, hits, files: files.size, loose };
   }
 
-  /** A line that is just a path, as Glob prints: "src\\a.js", "C:\\x\\y.png", "Makefile", ".gitignore". Paths may hold spaces. */
   const KNOWN_BARE_FILE = /^(?:\.[\w.-]+|Makefile|GNUmakefile|Dockerfile|Containerfile|Justfile|Jenkinsfile|Vagrantfile|Gemfile|Rakefile|Brewfile|Procfile|Caddyfile|LICENSE|LICENCE|README|CHANGELOG|AUTHORS|NOTICE|COPYING|BUILD|WORKSPACE|CODEOWNERS)$/i;
   function pathLine(line) {
     const text = String(line || '').trim();
@@ -152,7 +141,6 @@
     return { type: IMAGE.test(text) ? 'image' : 'file', value: text };
   }
 
-  /** Glob and directory listings: every line a path (a short note after them is kept as `tail`). */
   function parseFileList(text) {
     const lines = normalize(text).split('\n').filter((line) => line.trim());
     const items = [];
@@ -163,7 +151,6 @@
     return { items, tail };
   }
 
-  /** WebSearch: 'Links: [{"title","url"},...]' followed by the model's own summary. */
   function parseSearch(text) {
     const source = normalize(text);
     const start = source.indexOf('Links: [');
@@ -187,8 +174,6 @@
   }
   const hostOf = (url) => { try { return new URL(url).hostname.replace(/^www\./, ''); } catch { return ''; } };
 
-  // ---------- Terminal output ----------
-  /** The script inside a wrapper like `powershell.exe -Command "..."` or `bash -lc '...'`, and the shell that runs it. */
   function unwrapCommand(name, command) {
     const text = String(command || '');
     const wrapped = text.match(/^(.*?)\s-(?:Command|c|lc)\s+(['"])([\s\S]*)\2\s*$/i);
@@ -198,7 +183,6 @@
     return { script, lang };
   }
 
-  /** One log line's tone: failures red, warnings amber, successes green; '' for everything else. Only starts of lines count. */
   function lineTone(line) {
     if (/^\s*(?:npm (?:ERR|error)!|error(?:\s|:|\[)|fatal:|Traceback \(|(?:\w+)?Error:|FAIL(?:ED)?\b|✗|✘|×|not ok\b)/i.test(line) && !/^\s*error handling/i.test(line)) return 'err';
     if (/^\s*(?:warn(?:ing)?\b|npm (?:WARN|warn)\b|deprecat)/i.test(line)) return 'warn';
@@ -206,7 +190,6 @@
     return '';
   }
 
-  /** A unified diff somewhere in a command's output (git diff, patch). */
   function looksLikeDiff(text) {
     return /^diff --git /m.test(text) || (/^--- .+\n\+\+\+ /m.test(text) && /^@@ .* @@/m.test(text));
   }
@@ -218,17 +201,12 @@
     return '';
   }
 
-  /** Output that is one JSON document (an object or an array), worth colouring as such. */
   function looksLikeJson(text) {
     const trimmed = String(text).trim();
     if (trimmed.length < 2 || trimmed.length > 100000 || !/^[[{]/.test(trimmed)) return false;
     try { JSON.parse(trimmed); return true; } catch { return false; }
   }
 
-  /**
-   * Structured subagent / worker / task status rows (v0.3 clean-card philosophy inside v0.2's tool frame).
-   * Replaces walls of raw JSON from manage_subagents, manage_task, swarm, or Codex collab_tool_call.
-   */
   function parseStatusList(text) {
     const trimmed = String(text || '').trim();
     if (trimmed.length < 2 || trimmed.length > 100000 || !/^[[{]/.test(trimmed)) return null;
@@ -258,7 +236,6 @@
     return items.length ? { items } : null;
   }
 
-  /** What a Stop card (TaskStop / KillShell / KillBash) stopped: the stopped command or description, falling back to its task/shell id. */
   function stopTarget(output, fallback = '') {
     const raw = String(output || '').trim();
     const oneLine = (value) => String(value || '').replace(/\s+/g, ' ').trim();
@@ -280,7 +257,6 @@
           }
         }
       } catch {
-        // Long outputs arrive truncated to a preview; pull the stopped command or id straight from the JSON text.
         const cmd = raw.match(/"(?:command|description|summary)"\s*:\s*"((?:\\.|[^"\\])+)/);
         if (cmd) return unescapeJson(cmd[1]);
         const msg = raw.match(/"message"\s*:\s*"[^"]*?stopped\s+(?:task|shell|process)\s*:?\s*[\w-]+\s*\(((?:\\.|[^"\\])+)/i);

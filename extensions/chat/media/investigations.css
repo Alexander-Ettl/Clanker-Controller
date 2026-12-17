@@ -1,5 +1,3 @@
-/* Chat Settings > Loops (see investigations.js). Cards, tags, buttons and fields come from settings.css; this file
-   only adds what that tab has alone: the status line, stage strip, facts grid, findings and the emerging forms. */
 
 .inv { gap: 14px; }
 .inv > * { flex-shrink: 0; }
@@ -11,7 +9,6 @@
 .inv .cs-icon svg { width: 17px; height: 17px; }
 .inv .is-mono, .inv code { font-family: var(--font-mono); font-size: 11px; }
 
-/* A live region under the tabs, then a bar that stays at the top of the popup while anything is armed. */
 .inv-status { margin: 0; padding: 8px 12px; border-radius: 12px; background: rgb(var(--ink) / 0.06); box-shadow: 0 0 0 1px var(--eo-border); font: 500 12px/1.45 var(--font-text); color: var(--text-primary); }
 .inv-status.is-ok { background: rgba(52, 211, 153, 0.1); box-shadow: 0 0 0 1px rgba(52, 211, 153, 0.3); color: var(--fg-mint-pale); }
 .inv-status.is-error { background: rgba(255, 138, 128, 0.1); box-shadow: 0 0 0 1px rgba(255, 138, 128, 0.35); color: var(--fg-red-pale); }
@@ -26,8 +23,6 @@
 .inv-overview .inv-actions { padding-top: 0; }
 .inv-ico + span { min-width: 0; }
 
-/* The form and the editors grow out of the control that opened them: the same spring as the composer's buds, from
-   the top edge they hang from, in the panel's opaque charcoal. */
 .inv-form { position: relative; margin-top: -8px; border-color: rgb(var(--ink) / 0.14); background: var(--island-surface, var(--charcoal)); }
 .inv-form::before { content: ''; position: absolute; top: 0; left: 28px; width: 34px; height: 1px; background: rgb(var(--ink) / 0.28); }
 .inv-bud { transform-origin: 40px 0; animation: inv-bud 0.5s cubic-bezier(0.34, 1.36, 0.64, 1) both; }
@@ -66,7 +61,6 @@ details[open] > .inv-more > svg { transform: none; }
 .inv-more:hover { background: rgb(var(--ink) / 0.03); }
 .inv-more:focus-visible, .inv-run-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; border-radius: 12px; }
 
-/* Tasks */
 .cs-tag.is-bad { background: rgba(255, 138, 128, 0.15); color: var(--fg-red-pale); }
 .cs-tag.is-run { background: rgba(10, 132, 255, 0.18); color: light-dark(#004fad, #7cb8ff); }
 .inv-job[data-state='running'] { border-color: rgba(10, 132, 255, 0.45); }
@@ -84,14 +78,12 @@ details[open] > .inv-more > svg { transform: none; }
 @keyframes inv-breathe { 50% { opacity: 0.62; } }
 .inv-earlier > summary { border-radius: 18px; }
 
-/* Allowance */
 .inv-ledger { display: flex; flex-direction: column; gap: 12px; padding: 12px 14px 4px; }
 .inv-ledger .cs-connection-note { padding: 0 0 10px; }
 .inv-meter { display: flex; flex-direction: column; gap: 6px; }
 .inv-meter-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; font: 500 12px var(--font-text); color: var(--text-secondary); }
 .inv-meter-head b { font-weight: 600; color: var(--text-primary); font-variant-numeric: tabular-nums; }
 
-/* Reports */
 .inv-empty { padding: 10px 14px; border: 1px dashed var(--eo-border); border-radius: 14px; }
 .inv-run-summary { list-style: none; cursor: pointer; }
 .inv-run-summary::-webkit-details-marker { display: none; }
@@ -121,7 +113,6 @@ details[open] > .inv-more > svg { transform: none; }
 .inv-finding-title { margin: 0; font: 600 13.5px/1.35 var(--font-text); color: var(--text-primary); overflow-wrap: anywhere; }
 .inv-files { display: flex; flex-wrap: wrap; gap: 4px; }
 
-/* The fix loop's report: counts first, then each group as short rows. */
 .inv-loop { display: flex; flex-direction: column; gap: 10px; padding: 12px; border: 1px solid var(--eo-border); border-radius: 14px; background: rgb(var(--ink) / 0.03); }
 .inv-loop-counts { display: flex; flex-wrap: wrap; gap: 6px; }
 .inv-loop-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 5px; }
@@ -149,7 +140,6 @@ details[open] > .inv-more > svg { transform: none; }
 }
 .inv-form .cs-note { padding: 10px 14px 4px; }
 
-/* Scouts and fixes of a full loop: one small chip each, tinted by state. */
 .inv-chips { display: flex; flex-wrap: wrap; gap: 5px; margin: 2px 0 0; }
 .inv-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 3px 9px; border-radius: var(--pill); font: 500 11px var(--font-text); color: var(--text-secondary); background: rgb(var(--ink) / 0.06); box-shadow: 0 0 0 1px var(--eo-border); }
 .inv-chip.is-running, .inv-chip.is-fixing { color: var(--text-primary); background: rgba(124, 156, 255, 0.16); box-shadow: 0 0 0 1px rgba(124, 156, 255, 0.4); animation: inv-pulse 1.6s ease-in-out infinite; }

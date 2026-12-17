@@ -1,8 +1,5 @@
 'use strict';
 
-// The real CliAccounts (the object behind the rail's rings) with only the CLI process faked, so the sign-in gate and the rail
-// are tested on the one state they share. `status` is what each CLI's own status command says right now:
-// 'connected' | 'signin' | 'broken' | 'missing' | 'unknown' (the check itself fails). Nothing here starts a real CLI.
 
 const os = require('node:os');
 const path = require('node:path');
@@ -21,7 +18,7 @@ function fakeAccounts({ agents = ['codex'], status = {}, signIn = async () => ({
     store: { get: () => ({ enabled: agents, completed: true }), set: async () => {} },
     vscode: { window: { terminals: [], createTerminal: () => { calls.terminals++; return { show() {}, dispose() {} }; } } },
     find: (agent) => ({ path: state[agent] === 'missing' ? null : `C:/bin/${agent}.exe` }), reset() {}, broadcast: (message) => messages.push(message),
-    spec: (agent, file) => terminalSpec(agent, file, 'win32'), // the fake paths are Windows ones, on any host
+    spec: (agent, file) => terminalSpec(agent, file, 'win32'),
     run: async (file, args) => {
       const agent = agentOf(file);
       if (args.includes('status') || args[0] === 'models') {

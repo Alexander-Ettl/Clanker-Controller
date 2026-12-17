@@ -1,6 +1,4 @@
 #!/usr/bin/env node
-// Renders the host composites (compose.html) at each screenshot's native size into apps/proposal/public/img/hosts/.
-// Needs the atlas server: npm run ui:atlas (default port 4173, or ATLAS_PORT).
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';

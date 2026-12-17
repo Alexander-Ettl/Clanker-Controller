@@ -1,5 +1,4 @@
 'use strict';
-// Knowledge bases against real git and local bare repos (file://), so nothing touches the network.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

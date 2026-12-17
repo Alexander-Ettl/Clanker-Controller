@@ -1,6 +1,5 @@
 'use strict';
 
-// === Consolidated from agent-titles.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -18,7 +17,6 @@ test('an Antigravity annotation yields its title', () => {
 });
 
 test('non-ASCII titles written as escaped UTF-8 bytes decode back', () => {
-  // "Größe ändern" as protobuf text writes it
   assert.equal(parseAnnotationTitle('title:"Gr\\303\\266\\303\\237e \\303\\244ndern"'), 'Größe ändern');
   assert.equal(parseAnnotationTitle('title:"Gr\\xc3\\xb6\\xc3\\x9fe"'), 'Größe');
   assert.equal(parseAnnotationTitle('title:"Größe"'), 'Größe');
@@ -41,7 +39,7 @@ test('readAgyTitle reads <id>.pbtxt and ignores anything that is not a conversat
     fs.writeFileSync(path.join(dir, `${ID}.pbtxt`), 'title:"Role Boundary Test"');
     fs.writeFileSync(path.join(dir, 'secret.pbtxt'), 'title:"Should not be read"');
     assert.equal(await readAgyTitle(ID, { dir }), 'Role Boundary Test');
-    assert.equal(await readAgyTitle('4e448a65-ee1c-4975-8698-1b998c135574', { dir }), ''); // no file yet
+    assert.equal(await readAgyTitle('4e448a65-ee1c-4975-8698-1b998c135574', { dir }), '');
     assert.equal(await readAgyTitle('../secret', { dir }), '');
     assert.equal(await readAgyTitle('', { dir }), '');
     assert.equal(await readAgyTitle(undefined, { dir }), '');
@@ -60,7 +58,6 @@ test('only Antigravity (gemini) chats have a readable agent title', async () => 
 
 })();
 
-// === Consolidated from investigation-bridge.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -216,7 +213,6 @@ test('options offer Flash for diagnosis and every other connected model for revi
 
 })();
 
-// === Consolidated from investigation-fixloop.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -234,7 +230,7 @@ const finding = (title, area, extra = {}) => ({ title, severity: 'high', status:
 
 function project(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-fixloop-test-'));
-  t.after(() => { try { removeTree(path.join(dir, 'storage', 'investigations', 'workspaces', 'x')); } catch { /* may not exist */ } fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { try { removeTree(path.join(dir, 'storage', 'investigations', 'workspaces', 'x')); } catch {   } fs.rmSync(dir, { recursive: true, force: true }); });
   const root = path.join(dir, 'project');
   for (const [file, body] of [[BACKEND, 'const queue = bad();\n'], [VISUAL, '.pill { color: red; }\n'], [ANCHOR, '// entry\n'], ['ai-chat-panel/test/check.js', ''], ['package.json', '{}']]) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true }); fs.writeFileSync(path.join(root, file), body);
@@ -266,7 +262,7 @@ test('a cycle finds, routes each prompt, fixes in a copy, verifies from the diff
       return { reply: 'fixed: changed it', tokens: 1234 };
     },
   });
-  assert.equal(fixes.length, 3, 'only the first fixesPerCycle findings are attempted'); // F1 high backend, F2 high visual, F3 low backend
+  assert.equal(fixes.length, 3, 'only the first fixesPerCycle findings are attempted');
   const claude = fixes.find(fix => fix.agent === 'claude'); assert.match(claude.prompt, /Pill is the wrong colour/); assert.match(claude.prompt, /Fix: Pill is the wrong colour/);
   assert.equal(fixes.filter(fix => fix.agent === 'codex').length, 2);
   assert.equal(prompts.length, 2); assert.equal(prompts[1].maxTokens, job.limits.maxTokensPerRun - 100000);
@@ -284,7 +280,7 @@ test('a cycle finds, routes each prompt, fixes in a copy, verifies from the diff
   assert.equal(result.done, false); assert.equal(result.cleanStreak, 0);
   const patch = path.join(p.directory, 'changes.patch');
   assert.ok(result.artifacts.includes(patch));
-  execFileSync('git', ['apply', '--check', patch], { cwd: p.root, windowsHide: true }); // the user can apply it to the real checkout
+  execFileSync('git', ['apply', '--check', patch], { cwd: p.root, windowsHide: true });
 });
 
 test('a change that breaks the syntax check is reverted, retried once, then given up on', async t => {
@@ -404,7 +400,6 @@ test('deleting a task mid-run stops the run, then cleans up the workspace', asyn
 
 })();
 
-// === Consolidated from investigations.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -486,7 +481,6 @@ test('restart keeps an armed loop armed, marks its run resumable and does not re
   assert.equal(recovered.snapshot().runs[0].status, 'interrupted'); assert.equal(recovered.job(f.job.id).enabled, true);
   assert.equal(recovered.job(f.job.id).resumeRunId, 'lost'); assert.match(recovered.job(f.job.id).reason, /Resuming/);
   assert.equal(recovered.snapshot().ledger['2026-10-04'].tokens, 40000); recovered.dispose();
-  // A loop the user had already paused stays paused after a restart.
   const paused = new InvestigationManager({ storageDir: path.dirname(f.manager.dir), projects: f.manager.projects, now: f.manager.now });
   paused.state.runs.push({ id: 'lost2', jobId: f.job.id, status: 'running', chargedTokens: 0, findings: [] }); paused.job(f.job.id).enabled = false; paused.job(f.job.id).resumeRunId = undefined; paused.persist(); paused.dispose();
   const again = new InvestigationManager({ storageDir: path.dirname(f.manager.dir), projects: f.manager.projects, now: f.manager.now });
@@ -752,7 +746,6 @@ test('Gemini scout startup does not count as a model response, and status reache
 
 })();
 
-// === Consolidated from loop-command.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -795,7 +788,6 @@ test('a prompt that merely starts with a dash is not read as a flag', () => {
 
 })();
 
-// === Consolidated from loop-compliance.test.js ===
 (() => {
 const assert = require('node:assert/strict');
 const test = require('node:test');
@@ -898,7 +890,6 @@ test('stored personal data is reported without its value', () => {
 
 })();
 
-// === Consolidated from loop-workspace.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -965,7 +956,6 @@ test('preparation and resumed cleanup leave the host free to handle other work',
   fs.mkdirSync(root);
   fs.writeFileSync(path.join(root, 'source.js'), 'original');
 
-  // Any of these synchronous operations on the host would block chats on a large tree.
   const mocks = ['readdirSync', 'lstatSync', 'mkdirSync', 'rmSync', 'symlinkSync'].map(name => {
     const original = fs[name];
     return t.mock.method(fs, name, (target, ...args) => {
@@ -993,7 +983,6 @@ test('preparation and resumed cleanup leave the host free to handle other work',
 
 test('preparation can be cancelled without leaving a background copy running', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-cancel-copy-'));
-  // Windows may briefly retain file handles after the worker and Git have been killed.
   const cleanup = () => fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   t.after(cleanup);
   const root = path.join(dir, 'project'), workspace = path.join(dir, 'workspace');
@@ -1044,7 +1033,6 @@ test('long paths survive snapshot staging, resumed cleanup and fix worktrees wit
 
 })();
 
-// === Consolidated from routine-parser.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1149,7 +1137,6 @@ test('gateTrustFingerprint changes whenever any gate command or env changes', ()
 
 })();
 
-// === Consolidated from routine-reducer.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1193,13 +1180,11 @@ test('reducer enforces maxParallel concurrency and advances split -> merge -> ga
   const wtEffects = res.effects.filter((e) => e.type === 'CREATE_LANE_WORKTREE');
   assert.deepEqual(wtEffects.map((e) => e.laneId), ['a', 'b'], 'only maxParallel=2 lanes start at once');
 
-  // Complete lane a -> lane c should immediately be scheduled
   res = reduceRoutine(res.state, { type: 'LANE_WORKTREE_READY', laneId: 'a', worktree: { path: '/wt/a', branch: 'clanker/a', managed: true }, now: 1003 });
   res = reduceRoutine(res.state, { type: 'LANE_TURN_DONE', laneId: 'a', summary: 'done a', now: 1004 });
   res = reduceRoutine(res.state, { type: 'LANE_FILES_VERIFIED', laneId: 'a', ok: true, changedFiles: ['a.txt'], now: 1005 });
   assert.equal(res.effects.some((e) => e.type === 'CREATE_LANE_WORKTREE' && e.laneId === 'c'), true, 'lane c starts once a slot frees');
 
-  // Complete b and c -> should trigger MERGE_LANES
   for (const id of ['b', 'c']) {
     res = reduceRoutine(res.state, { type: 'LANE_WORKTREE_READY', laneId: id, worktree: { path: `/wt/${id}`, branch: `clanker/${id}`, managed: true }, now: 1010 });
     res = reduceRoutine(res.state, { type: 'LANE_TURN_DONE', laneId: id, summary: `done ${id}`, now: 1011 });
@@ -1227,13 +1212,11 @@ test('reducer enforces wall-clock cap, turn cap, quota hold, and crash reconcili
   assert.equal(res.state.lanes.a.status, 'running');
   assert.equal(res.state.lanes.b.status, 'pending');
 
-  // Quota hold -> waiting_quota -> crash reconcile -> paused
   res = reduceRoutine(res.state, { type: 'QUOTA_HOLD', agent: 'claude', reason: '5h limit', now: 2000 });
   assert.equal(res.state.status, 'waiting_quota');
   res = reduceRoutine(res.state, { type: 'CRASH_RECONCILE', now: 3000 });
   assert.equal(res.state.status, 'paused');
 
-  // Resume past wall-clock cap -> capped
   res = reduceRoutine(res.state, { type: 'RESUME', now: 1000 + 6 * 60_000 });
   assert.equal(res.state.status, 'capped');
   assert.match(res.state.endReason, /Wall-clock cap/);
@@ -1241,9 +1224,7 @@ test('reducer enforces wall-clock cap, turn cap, quota hold, and crash reconcili
 
 })();
 
-// === Consolidated from scheduler-queue.test.js ===
 (() => {
-// SchedulerQueue: staged attachments, FIFO order, priority, interrupted tasks and quota-reset waits.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1296,7 +1277,6 @@ test('P16-K: SchedulerQueue reorder sets dispatch priority and editPrompt only t
   assert.equal(await queue.reorder([c.id, a.id, b.id]), true);
   assert.deepEqual((await queue.getQueue()).map((task) => task.prompt), ['C', 'A', 'B']);
   assert.equal((await queue.getNextPendingForModel('claude')).id, c.id);
-  // survives a reload from disk
   const reloaded = new SchedulerQueue({ workspaceDir: root });
   assert.deepEqual((await reloaded.getQueue()).map((task) => task.prompt), ['C', 'A', 'B']);
   assert.equal(await queue.editPrompt(a.id, '  A, clarified  '), true);
@@ -1365,7 +1345,6 @@ test('a scheduled title survives reload and is discarded when the prompt changes
 
 })();
 
-// === Consolidated from subagent-details.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1392,7 +1371,6 @@ test('a restored agent gets its saved answer and the model from Claude Code\'s s
 
 })();
 
-// === Consolidated from turn-diff.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1417,7 +1395,7 @@ async function turnRepo() {
   write(root, 'keep.txt', 'k\n');
   run(['add', '.'], root);
   run(['commit', '-qm', 'base'], root);
-  write(root, 'mine.txt', 'mine\n'); // your own untracked file
+  write(root, 'mine.txt', 'mine\n');
   await sleep(60);
   const startedAt = Date.now();
   const snapshot = run(['stash', 'create'], root) || run(['rev-parse', 'HEAD'], root);
@@ -1439,10 +1417,10 @@ test('countLines handles a trailing newline, none, empty and binary', () => {
 
 test('a turn that edits, creates and deletes lists all three, and undo touches exactly the same files', async () => {
   const { root, startedAt, snapshot } = await turnRepo();
-  write(root, 'a.txt', 'a1\nA2\na3\na4\n'); // +2 -1
-  fs.rmSync(path.join(root, 'gone.txt')); // -2
-  write(root, 'src/new.txt', 'n1\nn2\nn3\n'); // +3
-  write(root, 'mine.txt', 'mine\nplus\n'); // your untracked file: not listed, like undo
+  write(root, 'a.txt', 'a1\nA2\na3\na4\n');
+  fs.rmSync(path.join(root, 'gone.txt'));
+  write(root, 'src/new.txt', 'n1\nn2\nn3\n');
+  write(root, 'mine.txt', 'mine\nplus\n');
   const summary = summarizeTurn([[root, snapshot]], startedAt, root);
   assert.deepEqual(summary.files.map((f) => [f.path, f.status, f.add, f.del]), [['a.txt', 'M', 2, 1], ['gone.txt', 'D', 0, 2], ['src/new.txt', 'A', 3, 0]]);
   assert.deepEqual([summary.count, summary.add, summary.del], [3, 5, 3]);
@@ -1552,7 +1530,6 @@ test('formatDiffReviewComment uses dynamic backtick fences, note before diff, pu
 
 })();
 
-// === Consolidated from clanker-ctl.test.js ===
 (() => {
 // Tests for Phase 3: authenticated clanker-ctl socket, atomic file-mailbox fallback,
 // worker privilege restriction, terse routine/queue/wt/tree JSON, Claude MCP facade, and launcher publish.
@@ -1585,7 +1562,7 @@ function makeTempRepo(t) {
   fs.writeFileSync(path.join(repo, 'README.md'), 'hi\n');
   git(['add', '.'], repo);
   git(['commit', '-qm', 'init'], repo);
-  t.after(() => { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* windows temp cleanup */ } });
+  t.after(() => { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {   } });
   return { base, repo, sessionDir, gitEnv: { ...process.env, CLANKER_WORKTREES: managed } };
 }
 
@@ -1625,7 +1602,6 @@ test('CtlSocketServer enforces token auth, worker privilege restriction, and sup
   const mainTok = server.issueTurnToken({ chatId: 'c1', projectId: 'p1', repoRoot: f.repo, workspaceDir: f.repo, isWorker: false });
   const workerTok = server.issueTurnToken({ chatId: 'c-w1', projectId: 'p1', repoRoot: f.repo, workspaceDir: f.repo, isWorker: true });
 
-  // 1. Bad token rejected
   const unauth = await clankerCtl.ctlRequest('wt.list', {}, { env: { CLANKER_CTL_SOCKET: server.socketPath, CLANKER_CTL_TOKEN: 'wrong' } });
   assert.equal(unauth.ok, false);
   assert.match(unauth.error, /Unauthorized/);
@@ -1638,7 +1614,6 @@ test('CtlSocketServer enforces token auth, worker privilege restriction, and sup
   assert.equal(allowedRead.ok, true);
   assert.equal(allowedRead.result.worktrees.length, 1);
 
-  // 3. CLI `queue split` -> `routine wait` over socket
   let out = '';
   const code1 = await clankerCtl.runCli(
     ['queue', 'split', '--title', 'Two Lanes', '--lanes-json', JSON.stringify([{ id: 'w1', prompt: 'a' }, { id: 'w2', prompt: 'b' }])],
@@ -1677,7 +1652,6 @@ test('CtlSocketServer enforces token auth, worker privilege restriction, and sup
   assert.equal(mcpRes.isError, undefined);
   assert.ok(JSON.parse(mcpRes.content[0].text).worktrees.length >= 2);
 
-  // 6. Token revocation blocks subsequent calls
   server.revokeTurnToken(mainTok.token);
   const afterRevoke = await clankerCtl.ctlRequest('wt.list', {}, { env: mainTok.env });
   assert.equal(afterRevoke.ok, false);
@@ -1695,7 +1669,6 @@ test('publishLauncher creates clanker-ctl, clanker-ctl.js, and clanker-ctl.cmd i
 
 })();
 
-// === Consolidated from orch-supervisor.test.js ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1799,7 +1772,6 @@ test('RoutineRunner reducer persists lane previews, steers, handoffs, and LaneSu
     const parsed = parseRoutineMarkdown(SAMPLE_MD, 'radio.md');
     assert.equal(parsed.errors.length, 0);
 
-    // Keep lanes in-flight via unresolved promises until we finish inspecting & ticking
     const resolvers = [];
     const runner = new RoutineRunner({
       sessionDir: tmp,
@@ -1863,7 +1835,6 @@ test('RoutineRunner reducer persists lane previews, steers, handoffs, and LaneSu
     assert.ok(supTurns[0].prompt.includes('clanker-ctl lane handoff'));
     assert.equal(runner.get(run.runId).supervisor.lastNote, 'Verified CAD hole pitch matches PCB outline.');
 
-    // Prompt builder check
     const promptCheck = buildSupervisorPrompt({ run: runner.get(run.runId), inspections: [{ id: 'cad', title: 'CAD', status: 'running' }] });
     assert.ok(promptCheck.includes('AI Supervisor Tick #2'));
 
@@ -1949,9 +1920,7 @@ test('clanker-ctl CLI routes lane inspect|steer|handoff and supervisor start|tic
 
 })();
 
-// === Consolidated from routine-runner.test.js ===
 (() => {
-// End-to-end offline tests for RoutineRunner on real temporary git repos with a fake HostAdapter.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -1984,7 +1953,7 @@ function makeFixture(t) {
   write(repo, 'shared.txt', 'line 1\n');
   git(['add', '.'], repo);
   git(['commit', '-qm', 'initial'], repo);
-  t.after(() => { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* windows temp cleanup */ } });
+  t.after(() => { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {   } });
   return { base, repo, sessionDir, gitEnv: { ...process.env, CLANKER_WORKTREES: managedDir } };
 }
 
@@ -2049,7 +2018,6 @@ Write w3.
   assert.equal(done.stepStates.check.gateResults[0].ok, true);
   assert.equal(fs.existsSync(done.stepStates.check.gateResults[0].logPath), true, 'gate log file saved under _work/');
 
-  // Second run with the same gate fingerprint should be auto-trusted!
   const second = runner.start({ routine: parsed.routine, parentChatId: 'parent-1', projectId: 'proj-1', repoRoot: f.repo });
   assert.equal(second.status, 'running', 'remembered trust hash auto-approves identical gates');
   const secondDone = await runner.waitForSettled(second.runId, { timeoutMs: 15_000 });
@@ -2107,12 +2075,10 @@ test('merge conflict pauses in waiting_conflict with conflicted files and resume
   assert.equal(conflicted.conflict.laneId, 'w2');
   assert.ok(conflicted.conflict.files.includes('shared.txt'), `expected shared.txt in ${JSON.stringify(conflicted.conflict.files)}`);
 
-  // Manually resolve conflict on w2 by merging staging into w2 with ours/theirs, then resume!
   const w2Path = conflicted.lanes.w2.worktree.path;
   write(w2Path, 'shared.txt', 'conflict edit from w1\n');
   git(['add', '-A'], w2Path);
   git(['commit', '-qm', 'align with w1'], w2Path);
-  // Make w2 fast-forwardable by resetting to staging branch + clean commit
   git(['reset', '--hard', conflicted.stagingWorktree.branch], w2Path);
   write(w2Path, 'shared.txt', 'resolved cleanly\n');
   git(['add', '-A'], w2Path);
@@ -2134,7 +2100,6 @@ test('crash reconciliation pauses persisted running routine on reboot and refuse
   });
   assert.throws(() => runner1.start({ routine: ir, parentChatId: 'p1', repoRoot: f.repo }), /protected branch/);
 
-  // Simulate an in-flight persisted run before crash
   const safeIr = compileAdHocSplit({ lanes: [{ id: 'w1', prompt: 'hi' }], merge: false });
   let releaseTurn;
   let turnStartedResolve;
@@ -2149,11 +2114,9 @@ test('crash reconciliation pauses persisted running routine on reboot and refuse
     },
   });
   const running = runner2.start({ routine: safeIr, parentChatId: 'p1', repoRoot: f.repo });
-  // Wait deterministically until staging + lane worktree creation finish and runTurn is in flight
   await turnStarted;
   assert.equal(runner2.get(running.runId).status, 'running');
 
-  // Boot a fresh RoutineRunner against the same sessionDir (simulates window reload/crash)
   const runner3 = new RoutineRunner({
     sessionDir: f.sessionDir,
     hostAdapter: { gitEnv: f.gitEnv, async runTurn() { return { ok: true }; } },
@@ -2162,7 +2125,6 @@ test('crash reconciliation pauses persisted running routine on reboot and refuse
   assert.equal(recovered.status, 'paused');
   assert.match(recovered.endReason, /Interrupted by window reload or restart/);
 
-  // Resume on runner3 completes cleanly
   runner3.resume(running.runId);
   const done = await runner3.waitForSettled(running.runId, { timeoutMs: 10_000 });
   assert.equal(done.status, 'done');
@@ -2171,10 +2133,7 @@ test('crash reconciliation pauses persisted running routine on reboot and refuse
 
 })();
 
-// === Consolidated from routine-schedule.test.js ===
 (() => {
-// Phase 4 verification: validates docs/plans/v0.5-slice2-routine.md parses cleanly,
-// dry-runs against a real temp git repo + fake HostAdapter, and verifies SchedulerQueue recurring routine launches.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -2198,7 +2157,6 @@ test('docs/plans/v0.5-slice2-routine.md parses cleanly and dry-runs end-to-end o
   assert.deepEqual(parsed.routine.steps.map((s) => s.kind), ['split', 'merge', 'gate']);
   assert.equal(parsed.routine.steps[0].lanes.length, 3);
 
-  // Swap gate commands to a portable offline Node check for the temp-repo dry run (works on Linux & Windows)
   const dryRoutine = JSON.parse(JSON.stringify(parsed.routine));
   dryRoutine.steps[2].commands = [
     'node -e "const fs=require(\'fs\'); for (const f of [\'rust/clankerd/src/lib.rs\',\'rust/clanker-core/src/run.rs\',\'ai-chat-panel/lib/acp-bridge.js\']) if (!fs.existsSync(f)) process.exit(1)"',
@@ -2210,7 +2168,7 @@ test('docs/plans/v0.5-slice2-routine.md parses cleanly and dry-runs end-to-end o
   const managed = path.join(base, 'managed');
   fs.mkdirSync(repo, { recursive: true });
   fs.mkdirSync(sessionDir, { recursive: true });
-  t.after(() => { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* windows temp cleanup */ } });
+  t.after(() => { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {   } });
 
   git(['init', '-q', '-b', 'main'], repo);
   git(['config', 'user.email', 't@t'], repo);
@@ -2249,7 +2207,7 @@ test('docs/plans/v0.5-slice2-routine.md parses cleanly and dry-runs end-to-end o
 
 test('SchedulerQueue persists recurring routinePath launches with bounded recurrence and cancellation', async (t) => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'rtn-sched-'));
-  t.after(() => { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* windows temp cleanup */ } });
+  t.after(() => { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {   } });
   const queue = new SchedulerQueue({ workspaceDir: base, sessionDir: path.join(base, 'session') });
   const firstAt = new Date(Date.now() + 60_000).toISOString();
   const saved = await queue.enqueue({
@@ -2267,7 +2225,6 @@ test('SchedulerQueue persists recurring routinePath launches with bounded recurr
   assert.equal(saved.recurrence.everyMinutes, 60);
   assert.equal(saved.recurrence.maxRuns, 5);
 
-  // Completing occurrence #1 schedules occurrence #2 carrying the same routinePath
   await queue.markDispatched(saved.id);
   await queue.markCompleted(saved.id, 'Started routine (rtn_1)');
   await queue.reload();
@@ -2276,7 +2233,6 @@ test('SchedulerQueue persists recurring routinePath launches with bounded recurr
   assert.equal(next.recurrence.run, 2);
   assert.equal(next.routinePath, SLICE2_ROUTINE);
 
-  // Stopping repeating tasks cancels future occurrences cleanly
   const stopped = await queue.stopRepeating('c1');
   assert.equal(stopped, 1);
   await queue.reload();
@@ -2285,7 +2241,6 @@ test('SchedulerQueue persists recurring routinePath launches with bounded recurr
 
 })();
 
-// === Consolidated from loop-routine-bridge.test.js (LOOP-01..05 -> Routine Engine) ===
 (() => {
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -2306,7 +2261,6 @@ const { RoutineRunner } = require('../lib/routine-runner.ts');
 const git = (args, cwd) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 
 test('investigationToRoutine compiles single-discipline and multi-discipline loops with fixLoop, overnight schedule, worktree isolation, and verifyCommand', () => {
-  // 1. Single-discipline read-only loop
   const single = investigationToRoutine({
     topic: 'Audit auth token refresh',
     model: 'gemini-3.8-flash-high',
@@ -2326,7 +2280,6 @@ test('investigationToRoutine compiles single-discipline and multi-discipline loo
   assert.equal(single.steps[0].worktree, 'shared');
   assert.equal(single.steps[0].model, 'gemini-3.8-flash-high');
 
-  // 2. Multi-discipline overnight fix-loop with isolated worktrees + verify gate + roles
   const multi = investigationToRoutine({
     id: 'nightly-hardening',
     name: 'Nightly Hardening',
@@ -2362,7 +2315,6 @@ test('investigationToRoutine compiles single-discipline and multi-discipline loo
   assert.equal(multi.metadata.overnight, true);
   assert.equal(multi.metadata.fixLoop, true);
 
-  // 3. /loop command entrypoint delegation preserves compatibility
   const fromCmd = toRoutineSpec('15m --max 4 check build health');
   assert.equal(fromCmd.source, 'loop-bridge');
   assert.equal(fromCmd.schedule.everyMinutes, 15);
@@ -2413,7 +2365,6 @@ test('renderLoopAsRoutineMarkdown round-trips cleanly through parseRoutineMarkdo
     }
   }
 
-  // Command-string markdown export also round-trips cleanly
   const cmdMd = renderRoutineMarkdown('10m --max 3 verify status bar');
   const cmdParsed = parseRoutineMarkdown(cmdMd);
   assert.equal(cmdParsed.ok, true, JSON.stringify(cmdParsed.errors));
@@ -2432,7 +2383,6 @@ test('evaluateQuotaBudgetGate enforces live quota reserve floors and token/USD b
     claude: { remaining: 10, resetsAt: resetsAtSec },
   };
 
-  // Healthy quota + within budget -> allow
   const ok = evaluateQuotaBudgetGate({
     quotas: healthyQuotas,
     budget: { reservePercent: 25, maxTokens: 300000, maxUsd: 5 },
@@ -2443,7 +2393,6 @@ test('evaluateQuotaBudgetGate enforces live quota reserve floors and token/USD b
   assert.equal(ok.allow, true);
   assert.equal(ok.waitForReset, false);
 
-  // Below reserve floor -> block & waitForReset
   const low = evaluateQuotaBudgetGate({
     quotas: lowQuotas,
     budget: { reservePercent: 25, maxTokens: 300000 },
@@ -2455,7 +2404,6 @@ test('evaluateQuotaBudgetGate enforces live quota reserve floors and token/USD b
   assert.match(low.reason, /reserve floor/i);
   assert.ok(low.resetsAt);
 
-  // Editor role respects editorReservePercent
   const editorLow = evaluateQuotaBudgetGate({
     quotas: lowQuotas,
     budget: { reservePercent: 25, editorReservePercent: 15 },
@@ -2466,7 +2414,6 @@ test('evaluateQuotaBudgetGate enforces live quota reserve floors and token/USD b
   assert.equal(editorLow.waitForReset, true);
   assert.match(editorLow.reason, /10%.*15%/);
 
-  // Token cap exhausted -> hard stop (waitForReset: false)
   const tokenCap = evaluateQuotaBudgetGate({
     quotas: healthyQuotas,
     budget: { reservePercent: 25, maxTokens: 100000 },
@@ -2477,7 +2424,6 @@ test('evaluateQuotaBudgetGate enforces live quota reserve floors and token/USD b
   assert.equal(tokenCap.waitForReset, false);
   assert.match(tokenCap.reason, /Token budget exhausted/i);
 
-  // USD cap exhausted -> hard stop (waitForReset: false)
   const usdCap = evaluateQuotaBudgetGate({
     quotas: healthyQuotas,
     budget: { reservePercent: 25, maxUsd: 2.0 },
@@ -2497,7 +2443,7 @@ test('RoutineRunner executes a consolidated loop spec with fake readQuotas (norm
   const managed = path.join(base, 'managed');
   fs.mkdirSync(repo, { recursive: true });
   fs.mkdirSync(sessionDir, { recursive: true });
-  t.after(() => { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* cleanup */ } });
+  t.after(() => { try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {   } });
 
   git(['init', '-q', '-b', 'main'], repo);
   git(['config', 'user.email', 't@t'], repo);
@@ -2518,7 +2464,6 @@ test('RoutineRunner executes a consolidated loop spec with fake readQuotas (norm
     roles: { scout: 'gemini-3.8-flash-high', editor: 'claude-sonnet-4-6' },
   });
 
-  // Scenario A: Normal completion with healthy quotas + summary projection
   const runnerHealthy = new RoutineRunner({
     sessionDir: path.join(sessionDir, 'healthy'),
     readQuotas: async () => ({
@@ -2558,7 +2503,6 @@ test('RoutineRunner executes a consolidated loop spec with fake readQuotas (norm
   assert.ok(Math.abs(summary.budgetUsed.usd - 0.16) < 1e-6);
   assert.ok(summary.worktreePath);
 
-  // Scenario B: Quota drops below reserve floor -> clean waiting_quota pause without calling runTurn, then resumes after recovery
   let quotaRemaining = 10;
   let turnsCalled = 0;
   const resetsAtIso = new Date(Date.now() + 1800_000).toISOString();
@@ -2597,14 +2541,12 @@ test('RoutineRunner executes a consolidated loop spec with fake readQuotas (norm
   assert.equal(heldSummary.status, 'waiting_quota');
   assert.equal(heldSummary.quotaBlocked, true);
 
-  // Quota recovers -> resume completes cleanly
   quotaRemaining = 90;
   runnerQuota.quotaResumed(startedPaused.runId);
   const resumedDone = await runnerQuota.waitForSettled(startedPaused.runId, { timeoutMs: 10_000 });
   assert.equal(resumedDone.status, 'done');
   assert.equal(turnsCalled, 1);
 
-  // Scenario C: Token budget exhausted mid-run -> stops cleanly before fix turn (waitForReset: false)
   let fixAttempted = false;
   const budgetLoop = investigationToRoutine({
     id: 'budget-capped-loop',

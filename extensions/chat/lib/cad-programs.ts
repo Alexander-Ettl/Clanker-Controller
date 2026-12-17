@@ -1,7 +1,5 @@
 'use strict';
 
-// Fast, non-spawning detection of locally installed CAD / 3D / slicer / DCC programs
-// mapped to the canonical orientation catalog in `media/cad-parsers.js`.
 
 const fs = require('node:fs') as typeof import('node:fs');
 const os = require('node:os') as typeof import('node:os');
@@ -82,7 +80,6 @@ function exists(target: string): boolean {
   try { return Boolean(target) && fs.existsSync(target); } catch { return false; }
 }
 
-/** Checks whether a binary exists in PATH or common user bin dirs without spawning processes. */
 function findBinaryInDirs(bins: string[], searchDirs: string[]): string {
   for (const dir of searchDirs) {
     if (!dir) continue;

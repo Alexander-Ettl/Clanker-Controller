@@ -43,7 +43,6 @@ const LLMING_DESIGN_BASE = 'https://llm.ing/benchmarks/';
 const ARENA_MAX_RANK = 150;
 const ARENA_LANGUAGES = Object.freeze({ de: 'german', fr: 'french', es: 'spanish', ja: 'japanese', ko: 'korean', zh: 'chinese', ru: 'russian', pl: 'polish', en: 'english' });
 
-// Arena config -> { category: metric key }. `language` is filled in from the editor's display language.
 const ARENA_METRICS = Object.freeze({
   text: {
     overall: 'arena_overall', coding: 'arena_coding', math: 'arena_math', creative_writing: 'writing',
@@ -59,7 +58,6 @@ const ARENA_METRICS = Object.freeze({
   document: { overall: 'documents' },
 });
 
-// Epoch CSV -> metric key. Only files that track current frontier releases.
 const EPOCH_METRICS = Object.freeze({
   'gpqa_diamond.csv': 'science',
   'frontiermath_tiers_1_3_v2.csv': 'math',
@@ -72,7 +70,6 @@ const EPOCH_METRICS = Object.freeze({
   'apex_agents_external.csv': 'apex_agents',
 });
 
-// BenchLeader row field -> metric key.
 const BENCHLEADER_METRICS = Object.freeze({
   index: 'bl_index',
   reasoning: 'bl_reasoning',
@@ -82,7 +79,6 @@ const BENCHLEADER_METRICS = Object.freeze({
   knowledge: 'bl_knowledge',
 });
 
-// llm.ing Design Arena category slug -> metric key.
 const DESIGN_ARENA_SLUGS = Object.freeze({
   'design-arena-3d': 'design_3d',
   'design-arena-gamedev': 'gamedev',
@@ -109,7 +105,6 @@ const FEED_ORDER = Object.freeze([
 
 const ORGS = Object.freeze({ gemini: 'google', claude: 'anthropic', gpt: 'openai' });
 
-/** Benchmark family keys for the models in the user's catalog. */
 function catalogFamilies(models) {
   const out = new Set();
   for (const m of models || []) {
@@ -121,7 +116,6 @@ function catalogFamilies(models) {
   return out;
 }
 
-/** Arena names look like `Claude Opus 5.5 (High)` or `GPT-5.5`; Epoch uses `claude-opus-5-5_max`. */
 const familyOf = (name) => parseModelVariant(name).family;
 
 const keepFamilies = (models, families) => (families?.size
@@ -131,7 +125,6 @@ const keepFamilies = (models, families) => (families?.size
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const speedTierFromTps = (tps) => (Number.isFinite(tps) && tps > 0 ? (tps >= 85 ? 'fast' : tps >= 40 ? 'medium' : 'slow') : null);
 
-/** GET JSON, retrying transient 5xx/429/timeouts (notably Hugging Face datasets-server). */
 async function getJson(fetchImpl, url, { attempts = 3, timeout = 30000, delayMs = 2500 } = {}) {
   let error;
   for (let attempt = 0; attempt < attempts; attempt++) {
@@ -152,7 +145,6 @@ async function getText(fetchImpl, url, { timeout = 20000 } = {}) {
   return typeof response.text === 'function' ? await response.text() : JSON.stringify(await response.json());
 }
 
-/** BenchLeader: top 100 configurations (per reasoning effort), aggregated from 300+ benchmarks, plus live API pricing & speed. */
 async function fetchBenchLeader({ families, fetchImpl = globalThis.fetch, delayMs }: Record<string, any> = {}) {
   const payload = await getJson(fetchImpl, BENCHLEADER_URL, { attempts: 2, timeout: 20000, delayMs: delayMs ?? 1000 });
   const rows = Array.isArray(payload?.rows) ? payload.rows : [];
@@ -179,7 +171,6 @@ async function fetchBenchLeader({ families, fetchImpl = globalThis.fetch, delayM
   return keepFamilies(scored, families);
 }
 
-/** LMArena: only the categories Clanker scores, the top ranks, and the organisations the user has models from. */
 async function fetchArena({ families, language = '', fetchImpl = globalThis.fetch, delayMs }: Record<string, any> = {}) {
   const lang = ARENA_LANGUAGES[String(language).slice(0, 2).toLowerCase()];
   const configs = { ...ARENA_METRICS, text: { ...ARENA_METRICS.text, [lang && lang !== 'english' ? lang : 'non_english']: 'language' } };
@@ -221,13 +212,12 @@ async function fetchArena({ families, language = '', fetchImpl = globalThis.fetc
           if (Number.isFinite(val)) entries.push({ family, effort, metric, value: val });
         }
       }
-    } catch { /* rethrow original HF failures below */ }
+    } catch {   }
   }
   if (!entries.length && failures.length) throw new Error(failures.join('; '));
   return keepFamilies(scorePopulation(entries), families);
 }
 
-/** Minimal ZIP reader (stored + deflate) so the Epoch archive needs no dependency. */
 function unzipEntries(buffer, wanted) {
   let eocd = -1;
   for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 65557); i--) if (buffer.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
@@ -250,7 +240,6 @@ function unzipEntries(buffer, wanted) {
   return out;
 }
 
-/** RFC 4180 CSV -> array of objects keyed by header. */
 function parseCsv(text) {
   const rows = [];
   let row = [], field = '', quoted = false;
@@ -289,7 +278,6 @@ async function fetchEpoch({ families, fetchImpl = globalThis.fetch }: Record<str
   return keepFamilies(scorePopulation(entries), families);
 }
 
-/** BenchCAD 2.1: parses per-effort parametric CAD scores from the published SVG benchmark points. */
 async function fetchBenchCAD({ families, fetchImpl = globalThis.fetch }: Record<string, any> = {}) {
   const html = await getText(fetchImpl, BENCHCAD_URL);
   const entries = [];
@@ -305,7 +293,6 @@ async function fetchBenchCAD({ families, fetchImpl = globalThis.fetch }: Record<
   return keepFamilies(scorePopulation(entries), families);
 }
 
-/** EEBench (atopile): parses SPICE-verified electrical engineering scores from the static leaderboard JS payload. */
 async function fetchEEBench({ families, fetchImpl = globalThis.fetch }: Record<string, any> = {}) {
   const text = await getText(fetchImpl, EEBENCH_URL);
   const start = text.indexOf('{');
@@ -323,7 +310,6 @@ async function fetchEEBench({ families, fetchImpl = globalThis.fetch }: Record<s
   return keepFamilies(scorePopulation(entries), families);
 }
 
-/** PCBBench: parses KiCad PCB design pass rates, keeping only complete runs (e.g. 120 / 120) per spec. */
 async function fetchPCBBench({ families, fetchImpl = globalThis.fetch }: Record<string, any> = {}) {
   const html = await getText(fetchImpl, PCBBENCH_URL);
   const entries = [];
@@ -363,7 +349,6 @@ async function fetchSplineArena({ families, fetchImpl = globalThis.fetch }: Reco
   return keepFamilies(scorePopulation(entries), families);
 }
 
-/** Design Arena categories mirrored cleanly by llm.ing (3D, GameDev, UI Component, DataViz). */
 async function fetchDesignArena({ families, fetchImpl = globalThis.fetch }: Record<string, any> = {}) {
   const entries = [];
   const failures = [];
@@ -393,7 +378,6 @@ async function fetchAA({ apiKey, families, fetchImpl = globalThis.fetch }: Recor
   return keepFamilies(await fetchArtificialAnalysis(apiKey, fetchImpl) || {}, families);
 }
 
-/** Merges source maps into one override map: later sources win per field, metrics and per-effort metrics are unioned. */
 function mergeFeeds(...maps) {
   const out = {};
   for (const map of maps) {
@@ -416,11 +400,6 @@ function mergeFeeds(...maps) {
   return out;
 }
 
-/**
- * Refreshes feeds according to their cadence (daily vs weekly). A failing feed keeps its previous data
- * (`previous.sources[name]`) and marks `stale: true`. Fresh weekly feeds reuse cached values without network calls.
- * Returns the new cache object `{ fetchedAt, families, sources }`.
- */
 async function refreshFeeds({ models, language, aaKey, previous = null, fetchImpl = globalThis.fetch, now = Date.now(), force = false, delayMs }: Record<string, any> = {}) {
   const families = catalogFamilies(models);
   const prevFamilies = new Set(previous?.families || []);
@@ -446,7 +425,6 @@ async function refreshFeeds({ models, language, aaKey, previous = null, fetchImp
     }
     try {
       const data = await job();
-      // Keep previous values for anything this run missed (e.g. one flaky arena), but only for current families.
       sources[name] = data ? { at: now, stale: false, models: mergeFeeds(keepFamilies(prev?.models || {}, families), data) } : null;
     } catch (error) {
       sources[name] = { ...(prev || {}), stale: true, error: String(error?.message || error).slice(0, 200), failedAt: now };
@@ -455,7 +433,6 @@ async function refreshFeeds({ models, language, aaKey, previous = null, fetchImp
   return { fetchedAt: now, families: [...families].sort(), sources };
 }
 
-/** Combined override map from a cache object. */
 const feedModels = (cache) => mergeFeeds(...FEED_ORDER.map((k) => cache?.sources?.[k]?.models));
 
 module.exports = {

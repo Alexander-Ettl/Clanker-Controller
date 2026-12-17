@@ -1,7 +1,7 @@
 'use strict';
 
-// Offline tests for `ai-chat-panel/lib/clankerd-client.js` and optional `clankerd` wiring in
-// `ai-chat-panel/lib/rust-engine.js`:
+// Offline tests for `extensions/chat/lib/clankerd-client.ts` and optional `clankerd` wiring in
+// `extensions/chat/lib/rust-engine.ts`:
 // - Authenticated Unix domain socket / Windows named-pipe NDJSON round-trip against a fake daemon
 // - Bearer-token rejection & protocol version mismatch rejection
 // - Byte-safe split UTF-8, CRLF, and oversized frame handling
@@ -53,7 +53,6 @@ function makeTestEndpoint(prefix = 'clankerd-test') {
   return { endpoint: path.join(dir, 'daemon.sock'), dir };
 }
 
-/** Lightweight offline fake `clankerd` server speaking v1 auth + NDJSON envelopes. */
 async function startFakeClankerd({
   token = 'secret-test-token',
   protocolVersion = 1,
@@ -145,7 +144,6 @@ async function startFakeClankerd({
             onCommand(frame, send, socket);
             return;
           }
-          // Default echo behavior for `start_turn` and standard acks.
           if (frame.command?.type === 'start_turn') {
             if (frame.id) send({ v: 1, kind: 'res', id: frame.id, ok: true, result: { started: true, pids: [] } });
             send({
@@ -174,7 +172,7 @@ async function startFakeClankerd({
     server.once('error', reject);
     server.listen(endpoint, () => {
       if (process.platform !== 'win32') {
-        try { fs.chmodSync(endpoint, 0o600); } catch { /* ignore */ }
+        try { fs.chmodSync(endpoint, 0o600); } catch {   }
       }
       resolve();
     });
@@ -187,12 +185,12 @@ async function startFakeClankerd({
     sockets,
     dropAllClients() {
       for (const s of [...sockets]) {
-        try { s.destroy(); } catch { /* ignore */ }
+        try { s.destroy(); } catch {   }
       }
     },
     async close() {
       for (const s of [...sockets]) {
-        try { s.destroy(); } catch { /* ignore */ }
+        try { s.destroy(); } catch {   }
       }
       await new Promise((resolve) => server.close(() => resolve()));
       if (dir) fs.rmSync(dir, { recursive: true, force: true });
@@ -232,7 +230,6 @@ test('defaultClankerdEndpoint and resolveDaemonConfig preserve v0.4 stdio defaul
   // Default config without daemon opt-in MUST stay stdio.
   assert.deepEqual(resolveDaemonConfig({}, {}), { enabled: false, mode: 'stdio' });
 
-  // Explicit opt-in via clankerd object enables daemon mode.
   const cfg = resolveDaemonConfig({ clankerd: { endpoint: '/tmp/test.sock', token: 'tok' } }, {});
   assert.equal(cfg.enabled, true);
   assert.equal(cfg.mode, 'auto');
@@ -247,7 +244,6 @@ test('NdjsonByteFramer handles split multi-byte UTF-8, CRLF, and oversized frame
   const errors = [];
 
   const emoji = Buffer.from('{"t":"🚀"}\r\n', 'utf8');
-  // Split right inside the 4-byte UTF-8 sequence for 🚀.
   framer.push(emoji.subarray(0, 8), (l) => lines.push(l), (e) => errors.push(e));
   framer.push(emoji.subarray(8), (l) => lines.push(l), (e) => errors.push(e));
 
@@ -293,7 +289,6 @@ test('ClankerdClient authenticates, handles host capability RPCs, and rejects re
     token: 'cap-token',
     onCommand(frame, send) {
       if (frame.command?.type === 'active_pids') {
-        // Trigger both an implemented capability RPC and a reserved ACP host capability RPC.
         send({
           v: 1,
           kind: 'req',
@@ -468,7 +463,6 @@ test('RustStreamEngine multiplexes concurrent chats over fake clankerd and recov
   assert.equal(evA.find((e) => e.type === 'delta')?.text, 'daemon-ok:FIRST_DAEMON_TURN');
   assert.equal(evB.find((e) => e.type === 'delta')?.text, 'daemon-ok:SECOND_DAEMON_TURN');
 
-  // Now simulate mid-turn daemon disconnect on engineA.
   const crashEvents = [];
   const sawTool = new Promise((resolve) => {
     const onEv = (ev) => {
@@ -540,7 +534,6 @@ test('RustStreamEngine transparently falls back from unreachable clankerd to std
   const diagnostics = [];
   engine.on('diagnostic', (d) => diagnostics.push(d.text));
 
-  // Start synchronously without pre-connecting; the queued turn should transparently replay onto stdio clanker-core (or Node).
   const events = await runTurn(engine, {
     agent: 'claude',
     prompt: 'FALLBACK_OVER_STDIO',

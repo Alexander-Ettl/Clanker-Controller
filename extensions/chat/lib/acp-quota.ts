@@ -96,7 +96,6 @@ function clampPercent(value: unknown): number | null {
   return Math.round(Math.min(100, Math.max(0, n)));
 }
 
-/** Normalize epoch timestamp (seconds, ms, or ISO string) into epoch seconds. */
 function normalizeEpochSeconds(value: unknown): number | null {
   if (value === null || value === undefined || value === '') return null;
   if (typeof value === 'number' && Number.isFinite(value)) {
@@ -111,7 +110,6 @@ function normalizeEpochSeconds(value: unknown): number | null {
   return null;
 }
 
-/** Format an ACP `{ amount, currency }` cost object for compact UI display. */
 function formatSessionCost(cost: { amount?: unknown; currency?: unknown } | null | undefined): string {
   const amount = finiteNum(cost?.amount);
   if (amount === null || amount < 0) return '';
@@ -122,7 +120,6 @@ function formatSessionCost(cost: { amount?: unknown; currency?: unknown } | null
   return `${symbol}${amount.toFixed(2)}`;
 }
 
-/** Format token counts compactly (e.g. `24k`, `1.2M`). */
 function formatCompactTokens(tokens: number | null | undefined): string {
   const n = finiteNum(tokens);
   if (n === null || n <= 0) return '0';
@@ -131,10 +128,6 @@ function formatCompactTokens(tokens: number | null | undefined): string {
   return String(Math.round(n));
 }
 
-/**
- * Parse a quota object reported by an ACP event or local OpenCode quota file.
- * Supports `remainingPercent` / `remaining` / `remainingFraction` / `usedPercent` / `used`+`limit`.
- */
 function normalizeAcpQuotaWindow(
   raw: unknown,
   { source = null, nowMs = Date.now() }: { source?: string | null; nowMs?: number } = {},
@@ -166,7 +159,6 @@ function normalizeAcpQuotaWindow(
     ? obj.windowLabel.trim()
     : (windowMinutes >= 28 * 24 * 60 ? 'month' : windowMinutes >= 7 * 24 * 60 ? '7d' : `${Math.max(1, Math.round(windowMinutes / 60))}h`);
 
-  // If the reset window has already passed, treat the window as refilled.
   if (resetsAt !== null && resetsAt * 1000 <= nowMs) {
     return {
       remaining: 100,
@@ -192,7 +184,6 @@ function normalizeAcpQuotaWindow(
   };
 }
 
-/** Record an ACP `usage_update` (or normalized `usage` event) for an ACP provider. */
 function recordAcpUsage(
   agentId: string,
   usage: Record<string, any> | null | undefined,
@@ -260,7 +251,6 @@ function recordAcpUsage(
   return existing;
 }
 
-/** Record a rate-limit condition on an ACP provider (e.g. HTTP 429 / provider throttle error). */
 function recordAcpRateLimit(
   agentId: string,
   detail: string = 'Rate limit reached',
@@ -290,21 +280,15 @@ function recordAcpRateLimit(
   return existing;
 }
 
-/** Clear stored ACP telemetry (all agents or one agent). */
 function clearAcpTelemetry(agentId?: string): void {
   if (agentId) telemetryByAgent.delete(String(agentId).trim().toLowerCase());
   else telemetryByAgent.clear();
 }
 
-/** Get the raw in-memory telemetry for an ACP agent. */
 function getAcpTelemetry(agentId: string): AcpAgentTelemetry | null {
   return telemetryByAgent.get(String(agentId || '').trim().toLowerCase()) || null;
 }
 
-/**
- * Read optional local OpenCode quota file (`~/.local/share/opencode/quota.json` or `$XDG_DATA_HOME/opencode/quota.json`).
- * Returns null if no local quota file exists or does not contain remaining quota data.
- */
 function readOpenCodeLocalQuota(
   { home = os.homedir(), env = process.env, nowMs = Date.now() }: { home?: string; env?: NodeJS.ProcessEnv; nowMs?: number } = {},
 ): AcpReportedQuotaWindow | null {
@@ -320,7 +304,6 @@ function readOpenCodeLocalQuota(
       const win = normalizeAcpQuotaWindow(parsed?.quota ?? parsed?.primary ?? parsed, { source: file, nowMs });
       if (win) return win;
     } catch {
-      // Ignore missing/corrupt optional local files
     }
   }
   return null;
@@ -400,7 +383,6 @@ function readAcpQuota(
   };
 }
 
-/** Read quota snapshots for every registered ACP provider ID. */
 function readAllAcpQuotas(
   acpAgentIds: ReadonlyArray<string>,
   opts: { home?: string; env?: NodeJS.ProcessEnv; nowMs?: number } = {},
@@ -413,7 +395,6 @@ function readAllAcpQuotas(
   return out;
 }
 
-/** Build a clear, honest tooltip description for an ACP provider's usage ring / status. */
 function formatAcpQuotaTooltip(agentName: string, reading: AcpQuotaReading | null | undefined): string {
   const who = agentName || reading?.agent || 'ACP Agent';
   if (!reading) return `${who}: Quota unavailable`;

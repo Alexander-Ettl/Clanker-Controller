@@ -215,7 +215,6 @@ fn scan_dir(dir: &Path, depth: usize, stats: &mut ScanStats) {
         }
         entries.push((name, entry.path(), ft.is_dir()));
     }
-    // Deterministic traversal order across OS/filesystems.
     entries.sort_by(|a, b| a.0.cmp(&b.0));
 
     let mut subdirs = Vec::new();
@@ -258,7 +257,6 @@ fn classify_file(name: &str, stats: &mut ScanStats) {
         }
     }
 
-    // Multi-part extensions checked first.
     if lower.ends_with(".fhir.json") {
         *stats.clinical_exts.entry(".fhir.json").or_insert(0) += 1;
         return;
@@ -303,7 +301,6 @@ fn classify_file(name: &str, stats: &mut ScanStats) {
         }
     }
 
-    // Avoid mistaking source code filenames (e.g. `protocol.rs`, `contract.ts`) for legal/clinical docs.
     if !is_software_source {
         let tokens = filename_tokens(stem_lower);
         let clinical_hits = match_lexemes(
@@ -398,14 +395,12 @@ pub fn fingerprint_workspace(root: &Path) -> DomainFingerprint {
     let doc_count: usize = stats.doc_exts.values().sum();
     let clinical_ext_count: usize = stats.clinical_exts.values().sum();
 
-    // 1. Mechatronics score
     let mut mech_score = mechatronics_manifest_count as f64 * 6.5
         + scaled_count_weight(mechatronics_file_count, 3.0, 12);
     if mechatronics_manifest_count > 0 && mechatronics_file_count > 0 {
         mech_score += 2.5;
     }
 
-    // 2. Filmmaking score
     let media_ratio = film_media_count as f64 / total_files;
     let mut film_score = scaled_count_weight(film_proj_count, 3.6, 10);
     if film_media_count >= 2 && media_ratio >= 0.40 {
@@ -414,7 +409,6 @@ pub fn fingerprint_workspace(root: &Path) -> DomainFingerprint {
         film_score += scaled_count_weight(film_media_count, 1.2, 10);
     }
 
-    // 3. Legal score (suppressed when code manifests exist)
     let mut legal_score = 0.0;
     if stats.legal_doc_files > 0 || (!stats.legal_lexemes.is_empty() && doc_count > 0) {
         legal_score = scaled_count_weight(stats.legal_doc_files, 3.6, 10)
@@ -431,7 +425,6 @@ pub fn fingerprint_workspace(root: &Path) -> DomainFingerprint {
         legal_score *= 0.35;
     }
 
-    // 4. Clinical score (data files strong; lexemes require low/zero code manifests)
     let mut clinical_score = scaled_count_weight(clinical_ext_count, 4.2, 10);
     let mut clinical_lex_score = 0.0;
     if stats.clinical_doc_files > 0 || (!stats.clinical_lexemes.is_empty() && doc_count > 0) {
@@ -450,10 +443,8 @@ pub fn fingerprint_workspace(root: &Path) -> DomainFingerprint {
     }
     clinical_score += clinical_lex_score;
 
-    // 5. Software score
     let mut sw_score =
         code_manifest_count as f64 * 5.5 + scaled_count_weight(software_file_count, 1.15, 25);
-    // Firmware/mechatronics repos often contain C/C++/Python alongside CAD/PCB/PlatformIO.
     if mechatronics_manifest_count > 0 && code_manifest_count == 0 {
         sw_score *= 0.55;
     }
@@ -734,7 +725,6 @@ mod tests {
         touch(&dir, ".git/objects/foo.step");
         // Depth 4 (depth 0=root, 1=a, 2=b, 3=c -> not entered) must be skipped.
         touch(&dir, "a/b/c/deep_hidden.step");
-        // Depth 2 file IS seen.
         touch(&dir, "notes.txt");
 
         let fp = fingerprint_workspace(&dir);

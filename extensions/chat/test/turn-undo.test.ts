@@ -9,7 +9,7 @@ const { execFileSync } = require('node:child_process');
 const { planUndo, applyUndo, fileCount, parseNameStatus } = require('../lib/turn-undo.ts');
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const read = (root, name) => fs.readFileSync(path.join(root, name), 'utf8').replace(/\r\n/g, '\n'); // git may check out CRLF on Windows
+const read = (root, name) => fs.readFileSync(path.join(root, name), 'utf8').replace(/\r\n/g, '\n');
 const run = (args, cwd) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
 
 test('parseNameStatus: NUL-separated status and path pairs', () => {
@@ -27,8 +27,8 @@ test('undo: puts back what the turn changed and leaves the rest alone', async ()
     fs.writeFileSync(path.join(root, 'c.txt'), 'c1\n');
     run(['add', '.'], root);
     run(['commit', '-qm', 'base'], root);
-    fs.writeFileSync(path.join(root, 'b.txt'), 'b-dirty\n'); // your own unfinished edit before the turn
-    fs.writeFileSync(path.join(root, 'mine.txt'), 'mine\n'); // your own untracked file
+    fs.writeFileSync(path.join(root, 'b.txt'), 'b-dirty\n');
+    fs.writeFileSync(path.join(root, 'mine.txt'), 'mine\n');
     await sleep(60);
     const startedAt = Date.now();
     const snapshot = run(['stash', 'create'], root);
@@ -36,10 +36,10 @@ test('undo: puts back what the turn changed and leaves the rest alone', async ()
     // right after startedAt can look older than the turn. A real agent never writes that fast.
     await sleep(60);
 
-    fs.writeFileSync(path.join(root, 'a.txt'), 'a-agent\n'); // edited
-    fs.rmSync(path.join(root, 'b.txt')); // deleted
-    fs.writeFileSync(path.join(root, 'new.txt'), 'n\n'); // created
-    fs.writeFileSync(path.join(root, 'mine.txt'), 'mine+agent\n'); // your untracked file, edited by it
+    fs.writeFileSync(path.join(root, 'a.txt'), 'a-agent\n');
+    fs.rmSync(path.join(root, 'b.txt'));
+    fs.writeFileSync(path.join(root, 'new.txt'), 'n\n');
+    fs.writeFileSync(path.join(root, 'mine.txt'), 'mine+agent\n');
 
     const plans = planUndo([[root, snapshot]], startedAt);
     assert.equal(fileCount(plans), 3);

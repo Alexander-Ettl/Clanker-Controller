@@ -217,7 +217,6 @@ test('conversational text input auto-routes to active chat and selected model wi
   const manager = { listChats: () => [{ id: run.chat.id, preview: 'My Work' }], runs: new Map([[run.chat.id, run]]), runFor: () => run };
   bindTelegramControls(bridge, { manager, watchdog: {}, queue: { getQueue: async () => [] }, readQuotas: async () => ({}), models: [{ id: 'gpt-current', agent: 'codex' }], resolveTarget: () => ({ agentId: 'codex', modelId: 'gpt-current' }), notifyQueue() {} });
   
-  // Send plain conversational message without slash
   await bridge.handleUpdate(user('Hello from my phone, fix the styling'));
   assert.equal(queued.length, 1);
   assert.equal(queued[0].text, 'Hello from my phone, fix the styling');
@@ -234,7 +233,6 @@ test('dock buttons render graphical cockpit with unicode quota meters and intera
     models: [{ id: 'codex', agent: 'codex' }], resolveTarget: () => ({ agentId: 'codex' }), notifyQueue() {}
   });
 
-  // Tap Cockpit dock button
   await bridge.handleUpdate(user('📊 Cockpit'));
   const lastCall = calls.at(-1);
   assert.match(lastCall.text, /HOME WORKSTATION COCKPIT/);
@@ -242,7 +240,6 @@ test('dock buttons render graphical cockpit with unicode quota meters and intera
   assert.match(lastCall.text, /80%/);
   assert.match(lastCall.text, /Codex/);
   assert.match(lastCall.text, /100%/);
-  // Verify inline buttons attached
   assert.ok(lastCall.reply_markup?.inline_keyboard?.length >= 3);
 });
 
@@ -254,13 +251,11 @@ test('inline callback navigation updates message in-place and switches models', 
     readQuotas: async () => ({}), models: [{ id: 'codex', agent: 'codex' }], resolveTarget: () => ({ agentId: 'codex' }), notifyQueue() {}
   });
 
-  // Tap models nav
   await bridge.handleUpdate(tap('nav:models'));
   const editCall = calls.findLast((c) => c.method === 'editMessageText');
   assert.ok(editCall);
   assert.match(editCall.text, /MODEL SELECTOR/);
 
-  // Switch model to claude
   await bridge.handleUpdate(tap('model:set:claude'));
   const lastEdit = calls.findLast((c) => c.method === 'editMessageText');
   assert.match(lastEdit.text, /CLAUDE/);
@@ -297,7 +292,6 @@ test('dynamic dock updates button label with active chat title and model', async
     readQuotas: async () => ({}), models: [{ id: 'codex', agent: 'codex' }], resolveTarget: () => ({ agentId: 'codex' }), notifyQueue() {}
   });
 
-  // Tap dynamic chat switcher button
   await bridge.handleUpdate(user('💬 Portfolio ▾'));
   const switcherCall = calls.at(-1);
   assert.match(switcherCall.text, /SELECT CHAT TARGET/);
@@ -339,14 +333,12 @@ test('clean-slate new chat mode spawns fresh session on next conversational prom
     readQuotas: async () => ({}), models: [{ id: 'codex', agent: 'codex' }], resolveTarget: () => ({ agentId: 'codex' }), notifyQueue() {}
   });
 
-  // Tap start fresh chat
   await bridge.handleUpdate(tap('chat:new'));
   const dividerCall = calls.findLast((c) => c.text && c.text.includes('NEW CHAT SESSION (Clean Slate)'));
   assert.ok(dividerCall);
   const kb = dividerCall.reply_markup?.keyboard?.[0];
   assert.equal(kb[1].text, '➕ New Chat');
 
-  // Send prompt
   await bridge.handleUpdate(user('Build a contact form'));
   assert.equal(created, 1);
   assert.match(calls.at(-1).text, /Dispatched to workstation/);
@@ -566,7 +558,6 @@ test('/status from owner in supergroup dynamically adopts supergroup and updates
     notifyQueue() {}
   });
 
-  // 1. Stranger in supergroup sends /status -> ignored
   await bridge.handleUpdate({
     message: {
       message_id: 1,
@@ -578,7 +569,6 @@ test('/status from owner in supergroup dynamically adopts supergroup and updates
   assert.equal(bridge.chatId, '42');
   assert.equal(calls.length, 0);
 
-  // 2. Verified owner sends /status in supergroup -> auto-adopts
   await bridge.handleUpdate({
     message: {
       message_id: 2,
@@ -592,7 +582,6 @@ test('/status from owner in supergroup dynamically adopts supergroup and updates
   assert.equal(bridge.isForum, true);
   assert.equal(adoptedChatId, '-1008888888');
 
-  // Verify cockpit reply was sent to the new supergroup
   const cockpitCall = calls.find((c) => c.method === 'sendMessage' && c.chat_id === '-1008888888');
   assert.ok(cockpitCall);
   assert.match(cockpitCall.text, /HOME WORKSTATION COCKPIT/);
@@ -630,7 +619,6 @@ test('replies to bot topic welcome messages or slash commands are not rejected a
     notifyQueue() {}
   });
 
-  // Message in topic 36 that replies to the bot's topic intro message (message_id: 100, is_bot: true)
   await bridge.handleUpdate({
     message: {
       message_id: 101,
@@ -689,7 +677,6 @@ test('unauthenticated or non-owner sender in group or private is strictly droppe
   // Non-owner message must not be enqueued
   assert.equal(enqueued.length, 0);
 
-  // Message from verified owner (user ID 42)
   await bridge.handleUpdate({
     message: {
       message_id: 202,
