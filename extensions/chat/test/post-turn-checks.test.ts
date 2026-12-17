@@ -27,13 +27,11 @@ function makeTempDir(t) {
     try {
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     } catch {
-      // Best-effort cleanup if Windows delays releasing a killed grandchild's cwd handle.
     }
   });
   return dir;
 }
 
-// ---------- 1. Config normalization ----------
 
 test('normalizePostTurnConfig applies safe defaults for missing or invalid input', () => {
   const expected = {
@@ -76,14 +74,12 @@ test('normalizePostTurnConfig trims, clamps maxBounces 0..3, caps command length
   assert.equal(normalizePostTurnConfig({ mode: 'Skill', skill: ' anti-ai-slop-writing ' }).skill, 'anti-ai-slop-writing');
 });
 
-// ---------- 2. Store persistence, isolation & admin policy precedence ----------
 
 test('createPostTurnStore persists atomically per project with full isolation and clean remove', (t) => {
   const dir = makeTempDir(t);
   const storeFile = path.join(dir, 'nested', 'post-turn.json');
   const store = createPostTurnStore(storeFile);
 
-  // Missing file yields defaults and empty map.
   assert.equal(store.get('proj-a').mode, 'off');
   assert.deepEqual(store.getAll(), {});
 
@@ -95,11 +91,9 @@ test('createPostTurnStore persists atomically per project with full isolation an
 
   store.set('proj-b', { mode: 'skill', skill: 'anti-ai-slop-writing', onlySubstantive: false });
 
-  // No leftover temp files from atomic writes.
   const entries = fs.readdirSync(path.dirname(storeFile));
   assert.deepEqual(entries, ['post-turn.json']);
 
-  // Fresh store instance reads persisted state accurately.
   const reloaded = createPostTurnStore(storeFile);
   assert.equal(reloaded.get('proj-a').command, 'npm run check');
   assert.equal(reloaded.get('proj-b').skill, 'anti-ai-slop-writing');
@@ -140,20 +134,17 @@ test('resolveForProject enforces admin-lock precedence, constraints, and legacy 
   const dir = makeTempDir(t);
   const store = createPostTurnStore(path.join(dir, 'post-turn.json'));
 
-  // Default (no stored entry, no legacy)
   const def = store.resolveForProject('proj-1');
   assert.equal(def.mode, 'off');
   assert.equal(def.locked, false);
   assert.equal(def.source, 'default');
 
-  // Legacy verifyCommand prefills command while staying off by default
   const legacyPrefill = store.resolveForProject('proj-1', { legacyVerifyCommand: 'npm test' });
   assert.equal(legacyPrefill.mode, 'off');
   assert.equal(legacyPrefill.command, 'npm test');
   assert.equal(legacyPrefill.source, 'legacy');
   assert.equal(legacyPrefill.locked, false);
 
-  // Opt-in legacy activation
   const legacyActive = store.resolveForProject('proj-1', { legacyVerifyCommand: 'npm test', legacyVerifyEnabled: true });
   assert.equal(legacyActive.mode, 'command');
   assert.equal(legacyActive.command, 'npm test');
@@ -168,7 +159,6 @@ test('resolveForProject enforces admin-lock precedence, constraints, and legacy 
   assert.equal(projFallback.maxBounces, 3);
   assert.equal(projFallback.source, 'project');
 
-  // ENT-01 locked adminPolicy overrides project config completely
   const lockedSkill = store.resolveForProject('proj-1', {
     legacyVerifyCommand: 'npm run check',
     adminPolicy: {
@@ -185,7 +175,6 @@ test('resolveForProject enforces admin-lock precedence, constraints, and legacy 
   assert.equal(lockedSkill.source, 'admin');
   assert.equal(lockedSkill.lockReason, 'Mandatory legal review policy');
 
-  // Admin can also lock mode to 'off'
   const lockedOff = store.resolveForProject('proj-1', {
     adminPolicy: { locked: true, mode: 'off', reason: 'Post-turn checks disabled by IT' },
   });
@@ -193,7 +182,6 @@ test('resolveForProject enforces admin-lock precedence, constraints, and legacy 
   assert.equal(lockedOff.locked, true);
   assert.equal(lockedOff.source, 'admin');
 
-  // Non-locking admin constraints clamp project settings without marking locked
   const constrained = store.resolveForProject('proj-1', {
     legacyVerifyCommand: 'npm run check',
     adminPolicy: {
@@ -217,10 +205,8 @@ test('resolveForProject enforces admin-lock precedence, constraints, and legacy 
   assert.equal(disallowed.locked, false);
 });
 
-// ---------- 3. Substantive-turn heuristic ----------
 
 test('isSubstantiveTurn filters recursion, interrupted/failed turns, and trivial Q&A replies', () => {
-  // Guard exclusions always return false even if files were edited or onlySubstantive is false
   assert.equal(isSubstantiveTurn(null), false);
   assert.equal(isSubstantiveTurn({ isPostTurnCheck: true, editedFiles: ['a.js'], onlySubstantive: false }), false);
   assert.equal(isSubstantiveTurn({ postTurnMeta: { kind: POST_TURN_META_KIND }, editedFiles: ['a.js'] }), false);
@@ -230,20 +216,16 @@ test('isSubstantiveTurn filters recursion, interrupted/failed turns, and trivial
   assert.equal(isSubstantiveTurn({ ok: false, editedFiles: ['a.js'] }), false);
   assert.equal(isSubstantiveTurn({ error: 'network timeout', editedFiles: ['a.js'] }), false);
 
-  // Short plain-text Q&A reply with zero edits/tools -> false when onlySubstantive is true
   assert.equal(isSubstantiveTurn({ replyText: 'Use const instead of var.', editedFiles: [], toolCalls: 0 }), false);
   assert.equal(isSubstantiveTurn({ replyText: 'Yes.', onlySubstantive: true, mode: 'skill' }), false);
 
-  // Same short reply passes when onlySubstantive is explicitly false
   assert.equal(isSubstantiveTurn({ replyText: 'Yes.', onlySubstantive: false }), true);
 
-  // File edits or tool calls are always substantive
   assert.equal(isSubstantiveTurn({ editedFiles: ['src/app.js'], replyText: 'Done.' }), true);
   assert.equal(isSubstantiveTurn({ hasFileEdits: true, replyText: '' }), true);
   assert.equal(isSubstantiveTurn({ toolCalls: ['bash'], replyText: 'Checked.' }), true);
   assert.equal(isSubstantiveTurn({ commandsRun: 1, replyText: 'Ran tests.' }), true);
 
-  // Long authored prose counts as substantive for Skill mode (and mode-agnostic), but not Command mode without edits/tools
   const longProse = 'This contract section defines the obligations of both parties in clear detail. '.repeat(8);
   assert.ok(longProse.length >= SUBSTANTIVE_PROSE_MIN_CHARS);
   assert.equal(isSubstantiveTurn({ mode: 'skill', replyText: longProse, editedFiles: [], toolCalls: 0 }), true);
@@ -345,7 +327,6 @@ test('runPostTurnCommand uses cmd.exe on win32 and handles injected spawnImpl er
   assert.match(errRes.output, /ENOENT/);
 });
 
-// ---------- 5. Bounce prompt builder ----------
 
 test('buildPostTurnBouncePrompt constructs bounded tagged prompts for command and skill modes', () => {
   const hugeOutput = `HEADER\n${'E'.repeat(12000)}\nFOOTER`;
@@ -388,7 +369,6 @@ test('buildPostTurnBouncePrompt constructs bounded tagged prompts for command an
   assert.throws(() => buildPostTurnBouncePrompt({ mode: 'off' }), RangeError);
 });
 
-// ---------- 6. Pure decision planner & ironclad loop protection ----------
 
 test('planPostTurnAction drives command mode with bounded auto-fix and stops at maxBounces', () => {
   const cfg = normalizePostTurnConfig({
@@ -399,19 +379,16 @@ test('planPostTurnAction drives command mode with bounded auto-fix and stops at 
     onlySubstantive: true,
   });
 
-  // Short non-substantive Q&A skipped
   assert.equal(
     planPostTurnAction({ config: cfg, turnSummary: { replyText: 'Short answer' }, bounceDepth: 0 }).action,
     'none',
   );
 
-  // Substantive user turn -> run command
   const userTurn = { editedFiles: ['extensions/chat/lib/post-turn-checks.js'], replyText: 'Implemented module.' };
   const step1 = planPostTurnAction({ config: cfg, turnSummary: userTurn, bounceDepth: 0 });
   assert.equal(step1.action, 'run-command');
   assert.equal(step1.command, 'npm run check');
 
-  // Command passes -> done
   const passStep = planPostTurnAction({
     config: cfg,
     turnSummary: userTurn,
@@ -421,7 +398,6 @@ test('planPostTurnAction drives command mode with bounded auto-fix and stops at 
   assert.equal(passStep.action, 'none');
   assert.equal(passStep.reason, 'command-passed');
 
-  // Command fails on bounce 0 (< maxBounces=2) -> enqueue fix #1
   const failRes = { ok: false, exitCode: 1, timedOut: false, output: 'SyntaxError: unexpected token', durationMs: 55 };
   const fix1 = planPostTurnAction({ config: cfg, turnSummary: userTurn, bounceDepth: 0, commandResult: failRes });
   assert.equal(fix1.action, 'enqueue-fix');
@@ -430,24 +406,20 @@ test('planPostTurnAction drives command mode with bounded auto-fix and stops at 
   assert.equal(fix1.meta.bounceIndex, 1);
   assert.match(fix1.prompt, /SyntaxError/);
 
-  // Fix #1 turn completes (bounceDepth=1 < maxBounces=2) -> re-run command to verify fix
   const fix1Turn = { editedFiles: ['a.js'], isPostTurnCheck: true, postTurnMeta: fix1.meta };
   const recheck1 = planPostTurnAction({ config: cfg, turnSummary: fix1Turn, bounceDepth: 1 });
   assert.equal(recheck1.action, 'run-command');
   assert.equal(recheck1.reason, 'recheck-after-fix');
 
-  // Still fails on bounce 1 (< maxBounces=2) -> enqueue fix #2
   const fix2 = planPostTurnAction({ config: cfg, turnSummary: fix1Turn, bounceDepth: 1, commandResult: failRes });
   assert.equal(fix2.action, 'enqueue-fix');
   assert.equal(fix2.meta.bounceIndex, 2);
 
-  // Fix #2 completes (bounceDepth=2 >= maxBounces=2) -> HARD STOP (no infinite loop)
   const fix2Turn = { editedFiles: ['a.js'], isPostTurnCheck: true, postTurnMeta: fix2.meta };
   const stopAfterFix2 = planPostTurnAction({ config: cfg, turnSummary: fix2Turn, bounceDepth: 2 });
   assert.equal(stopAfterFix2.action, 'none');
   assert.equal(stopAfterFix2.reason, 'max-bounces-reached');
 
-  // Direct commandResult at bounceDepth >= maxBounces -> HARD STOP
   const stopOnFail = planPostTurnAction({ config: cfg, turnSummary: fix2Turn, bounceDepth: 2, commandResult: failRes });
   assert.equal(stopOnFail.action, 'none');
   assert.equal(stopOnFail.reason, 'max-bounces-reached');
@@ -459,7 +431,6 @@ test('planPostTurnAction drives command mode with bounded auto-fix and stops at 
   assert.equal(noFix.action, 'none');
   assert.equal(noFix.reason, 'autofix-disabled');
 
-  // maxBounces: 0 -> still runs command once on turn 0, but blocks auto-fix bounce
   const zeroBounce = { ...cfg, maxBounces: 0 };
   assert.equal(planPostTurnAction({ config: zeroBounce, turnSummary: userTurn, bounceDepth: 0 }).action, 'run-command');
   const blockedZero = planPostTurnAction({ config: zeroBounce, turnSummary: userTurn, bounceDepth: 0, commandResult: failRes });
@@ -474,13 +445,11 @@ test('planPostTurnAction invokes Skill mode on substantive turns with zero self-
     onlySubstantive: true,
   });
 
-  // Short Q&A skipped
   assert.equal(
     planPostTurnAction({ config: cfg, turnSummary: { replyText: 'Sure thing.' }, bounceDepth: 0 }).action,
     'none',
   );
 
-  // Interrupted or failed turns skipped
   assert.equal(
     planPostTurnAction({ config: cfg, turnSummary: { editedFiles: ['doc.md'], interrupted: true }, bounceDepth: 0 }).action,
     'none',
@@ -490,7 +459,6 @@ test('planPostTurnAction invokes Skill mode on substantive turns with zero self-
     'none',
   );
 
-  // Substantive long prose invokes skill once
   const proseTurn = { replyText: 'A thoughtfully drafted customer announcement paragraph. '.repeat(12) };
   const invoked = planPostTurnAction({ config: cfg, turnSummary: proseTurn, bounceDepth: 0 });
   assert.equal(invoked.action, 'enqueue-skill');
@@ -503,7 +471,6 @@ test('planPostTurnAction invokes Skill mode on substantive turns with zero self-
     bounceIndex: 1,
   });
 
-  // Zero self-recursion via bounceDepth >= 1, isPostTurnCheck, or postTurnMeta
   const afterSkillByDepth = planPostTurnAction({ config: cfg, turnSummary: proseTurn, bounceDepth: 1 });
   assert.equal(afterSkillByDepth.action, 'none');
   assert.equal(afterSkillByDepth.reason, 'skill-recursion-blocked');
@@ -525,7 +492,6 @@ test('planPostTurnAction invokes Skill mode on substantive turns with zero self-
   assert.equal(afterSkillByMeta.reason, 'skill-recursion-blocked');
 });
 
-// ---------- 7. Composer pill label formatting ----------
 
 test('postTurnPillLabel formats active command/skill labels and returns empty string when off or unconfigured', () => {
   assert.equal(postTurnPillLabel(null), '');

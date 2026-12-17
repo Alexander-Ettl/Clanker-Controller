@@ -407,7 +407,6 @@ impl<W: Write> Multiplexer<W> {
     ) {
         let agent = cmd.agent.clone();
 
-        // Ensure a driver registered for `agent` exists for this chat; switch cleanly if changed.
         let needs_new = self
             .sessions
             .get(&chat_id)
@@ -446,7 +445,6 @@ impl<W: Write> Multiplexer<W> {
                 .insert(chat_id.clone(), ChatSession::new(agent.clone(), driver));
         }
 
-        // Capture git repo snapshots for Undo Turn on fresh attempts.
         if cmd.attempt.unwrap_or(0) == 0 && !cmd.cwd.trim().is_empty() {
             let bases = repo_snapshots(Path::new(&cmd.cwd));
             if !bases.is_empty() {
@@ -806,8 +804,6 @@ impl<W: Write> Multiplexer<W> {
 
     fn drain_paused_stdout(&mut self, chat_id: &str) {
         loop {
-            // First flush any same-batch actions deferred behind completed capability requests
-            // (so e.g. thoughts/usage always land before the step's first delta or tool_start).
             let deferred_actions = {
                 let Some(session) = self.sessions.get_mut(chat_id) else {
                     return;
@@ -851,7 +847,6 @@ impl<W: Write> Multiplexer<W> {
             self.execute_actions(chat_id, actions);
         }
 
-        // If the child exited while capability responses were in flight, run finish now.
         let pending_finish = {
             let Some(session) = self.sessions.get_mut(chat_id) else {
                 return;
@@ -1301,7 +1296,6 @@ impl<W: Write> Multiplexer<W> {
             }
         }
 
-        // 2. Reap expired idle warm processes.
         let expired_warm: Vec<String> = self
             .sessions
             .iter()
@@ -1338,7 +1332,6 @@ impl<W: Write> Multiplexer<W> {
             );
         }
 
-        // 4. Periodic provider-neutral polling (e.g. background subagent transcript tailing).
         if now.saturating_duration_since(self.last_poll) >= POLL_INTERVAL {
             self.last_poll = now;
             let active_chats: Vec<String> = self
@@ -1505,9 +1498,7 @@ mod tests {
     use std::fs;
     use std::path::PathBuf;
 
-    /// Phase 3 Exit Gate: replay the synthetic ACP v1 fixture through the frozen protocol types
     /// and verify every ACP session/update and prompt stopReason deserializes into a frozen `StreamEvent`.
-    /// No ACP driver ships in v0.4.0.
     #[test]
     fn acp_v1_fixture_replays_into_frozen_stream_events() {
         let fixture_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -1744,12 +1735,9 @@ mod tests {
         mux.handle_start_turn(None, "c1".to_owned(), Some("t1".to_owned()), cmd);
         let child_gen = mux.sessions.get("c1").unwrap().child_gen;
 
-        // Feed chunk 1 (triggers 2 parallel capability requests + Delta("Everything i"))
-        // and chunk 2 ("s verified") back-to-back before Host replies.
         mux.handle_child_stdout("c1", child_gen, "chunk1".to_owned());
         mux.handle_child_stdout("c1", child_gen, "s verified".to_owned());
 
-        // Inspect frames written so far: ONLY the 2 Req frames — zero Deltas yet!
         let before_reply = String::from_utf8(mux.writer.into_inner()).unwrap();
         let frames_before: Vec<Envelope> = before_reply
             .lines()
@@ -1774,7 +1762,6 @@ mod tests {
             "Delta must NOT be emitted before capability replies arrive"
         );
 
-        // Reset writer to collect frames emitted once Host replies to both capabilities.
         mux.writer = NdjsonWriter::new(Vec::<u8>::new());
         mux.handle_capability_response(&req_ids[0], true, Some(json!({})), None);
         mux.handle_capability_response(&req_ids[1], true, Some(json!({})), None);
@@ -1788,7 +1775,6 @@ mod tests {
             })
             .collect();
 
-        // Exact causal order: Thought -> Usage -> Delta("Everything i") -> Delta("s verified") -> TurnComplete.
         assert_eq!(
             events.len(),
             5,

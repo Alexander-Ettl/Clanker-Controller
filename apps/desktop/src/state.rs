@@ -218,12 +218,10 @@ impl ChatSession {
         self.applied_turn_key = None;
     }
 
-    /// Returns the first pending approval awaiting user action, if any.
     pub fn primary_pending_approval(&self) -> Option<&PendingApproval> {
         self.pending_approvals.first()
     }
 
-    /// Total pending approvals on this chat, combining attached approval payloads
     /// and `clankerd/list_sessions` summary counts for unattached background chats.
     pub fn pending_approval_count(&self) -> usize {
         self.pending_approvals
@@ -236,7 +234,6 @@ impl ChatSession {
         self.pending_approval_count() > 0
     }
 
-    /// Clears a pending approval locally right after the user clicks Allow/Reject.
     pub fn settle_approval_locally(&mut self, action_id: &str) -> bool {
         let before = self.pending_approvals.len();
         self.pending_approvals.retain(|p| p.action_id != action_id);
@@ -690,7 +687,6 @@ impl ChatSession {
         }
     }
 
-    /// Exports this chat as a zero-dependency, inert standalone HTML page
     /// matching Clanker Controller's `chat-share.js` `shareHtml` output.
     pub fn export_inert_html(&self) -> String {
         let mut body = String::new();
@@ -716,8 +712,6 @@ impl ChatSession {
     }
 }
 
-/// Cross-session attention state for the desktop sidebar/header attention ring
-/// and jump-to-waiting-approval banner.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct AttentionSummary {
     pub total_pending_approvals: usize,
@@ -728,7 +722,6 @@ pub struct AttentionSummary {
     pub next_waiting_title: Option<String>,
 }
 
-/// Top-level desktop app state shared between the GPUI view and daemon runtime.
 #[derive(Debug, Clone)]
 pub struct DesktopAppState {
     pub theme: ThemeMode,
@@ -836,9 +829,6 @@ impl DesktopAppState {
         }
     }
 
-    // -------------------------------------------------------------------------
-    // Interactive Composer & Queueing
-    // -------------------------------------------------------------------------
 
     /// Inserts one character at `composer_cursor` (char index) and advances cursor.
     pub fn insert_char(&mut self, ch: char) {
@@ -892,7 +882,6 @@ impl DesktopAppState {
         self.composer_cursor = 0;
     }
 
-    /// Takes the current composer text if non-empty after trimming, clearing the
     /// draft and resetting `composer_cursor` to `0`.
     pub fn take_submit_prompt(&mut self) -> Option<String> {
         let trimmed = self.composer_text.trim().to_owned();
@@ -904,7 +893,6 @@ impl DesktopAppState {
         Some(trimmed)
     }
 
-    /// Enqueues a prompt for the active chat while a turn is running.
     pub fn enqueue_prompt(&mut self, text: impl Into<String>) -> QueuedPrompt {
         let id = format!("q-{}", self.next_queue_seq);
         self.next_queue_seq += 1;
@@ -990,8 +978,6 @@ impl DesktopAppState {
         self.active_chat().is_some_and(|chat| chat.running)
     }
 
-    /// Computes cross-session attention-ring metrics and the next waiting chat
-    /// to jump to when any session has pending approvals.
     pub fn attention_summary(&self) -> AttentionSummary {
         let mut total_pending_approvals = 0usize;
         let mut waiting_ids: Vec<&str> = Vec::new();
@@ -1052,12 +1038,8 @@ impl DesktopAppState {
         self.composer_cursor.min(self.composer_text.chars().count())
     }
 
-    // -------------------------------------------------------------------------
-    // Shared Session Sync, Replay & Stream Reduction
-    // -------------------------------------------------------------------------
 
     /// Merges a `clankerd/list_sessions` snapshot into local `chats` without
-    /// discarding local transcript history.
     pub fn apply_session_list(&mut self, sessions: Vec<SessionSummary>) {
         let mut seen = HashSet::with_capacity(sessions.len());
         for summary in sessions {
@@ -1098,7 +1080,6 @@ impl DesktopAppState {
 
     /// Idempotently loads an `AttachSessionResult` (replayed envelopes + active
     /// `pending_approvals`) into the matching chat without duplicating items or
-    /// cards across reconnects.
     pub fn apply_attach_result(&mut self, result: AttachSessionResult) {
         let chat_id = result.chat_id.clone();
         let incoming_key = result
@@ -1117,20 +1098,14 @@ impl DesktopAppState {
             });
 
             if incoming_key.is_some() && chat.applied_turn_key == incoming_key {
-                // Same turn replayed on reconnect: roll back to the turn boundary
-                // before re-applying so items, diffs, and preview cards stay
-                // strictly deduplicated.
                 chat.items.truncate(chat.turn_base_items);
                 chat.diff_cards.truncate(chat.turn_base_diffs);
                 chat.preview_cards.truncate(chat.turn_base_previews);
                 chat.pending_approvals.clear();
             } else if chat.applied_turn_key.is_none() && chat.items.len() == chat.turn_base_items {
-                // Fresh chat or immediately after local push_user_prompt.
                 chat.applied_turn_key = incoming_key.clone();
                 chat.pending_approvals.clear();
             } else if !result.replayed.is_empty() || !result.pending_approvals.is_empty() {
-                // New remote turn started since our last attach: preserve prior
-                // turns and establish a new turn boundary here.
                 chat.turn_base_items = chat.items.len();
                 chat.turn_base_diffs = chat.diff_cards.len();
                 chat.turn_base_previews = chat.preview_cards.len();
@@ -1192,7 +1167,6 @@ impl DesktopAppState {
 
     /// Applies a single `clanker_protocol::Envelope` from `clankerd`.
     /// Returns `Some(next_queued)` if a `TurnComplete` freed a chat that has a
-    /// queued prompt waiting to run.
     pub fn apply_envelope(&mut self, envelope: &Envelope) -> Option<QueuedPrompt> {
         if let Envelope::Event {
             chat_id,
@@ -1252,7 +1226,6 @@ impl DesktopAppState {
             .is_some_and(|chat| chat.settle_approval_locally(action_id))
     }
 
-    /// Refreshes thumbnail status for every 3D/CAD preview card on the active chat.
     pub fn refresh_active_previews(&mut self, surface: &dyn PreviewSurface) {
         if let Some(chat) = self.active_chat_mut() {
             chat.refresh_preview_thumbnails(surface);
@@ -1497,9 +1470,6 @@ impl DesktopAppState {
     }
 }
 
-// -----------------------------------------------------------------------------
-// Helper Functions
-// -----------------------------------------------------------------------------
 
 fn char_to_byte_index(text: &str, char_idx: usize) -> usize {
     text.char_indices()
@@ -1852,7 +1822,6 @@ mod tests {
         assert!(!app.is_busy());
         assert_eq!(app.selected_model, "auto");
 
-        // Unicode-safe insert, backspace, newline, cursor navigation.
         for ch in "Hello 🌍".chars() {
             app.insert_char(ch);
         }
@@ -1865,14 +1834,12 @@ mod tests {
         app.insert_str("Ship it");
         assert_eq!(app.composer_text, "Hello !\nShip it");
 
-        // Model cycling updates both app and active chat.
         assert_eq!(app.cycle_model(), "claude-sonnet-5-5-high");
         assert_eq!(
             app.active_chat().unwrap().model_id,
             "claude-sonnet-5-5-high"
         );
 
-        // Submit while idle sends immediately and marks chat busy.
         let sub1 = app.submit_composer().expect("first submission");
         assert!(matches!(
             sub1,
@@ -1883,7 +1850,6 @@ mod tests {
         assert!(app.composer_text.is_empty());
         assert_eq!(app.composer_cursor, 0);
 
-        // Empty/whitespace submit returns None.
         app.insert_str("   \n ");
         assert_eq!(app.take_submit_prompt(), None);
         app.clear_composer();
@@ -1895,7 +1861,6 @@ mod tests {
         assert_eq!(app.queued_prompts.len(), 1);
         assert_eq!(app.queued_count_for("chat-1"), 1);
 
-        // Turn completion pops the queued prompt for dispatch.
         let popped = app
             .apply_stream_event("chat-1", &ev(json!({ "type": "turn_complete" })))
             .expect("queued prompt should pop on turn_complete");
@@ -1955,13 +1920,11 @@ mod tests {
         assert_eq!(app.chats["shared-1"].items[0].text, "Part 1 ");
         assert_eq!(app.chats["shared-1"].pending_approvals.len(), 1);
 
-        // Reconnect with the exact same snapshot: zero duplication!
         app.apply_attach_result(attach1);
         assert_eq!(app.chats["shared-1"].items.len(), 1);
         assert_eq!(app.chats["shared-1"].items[0].text, "Part 1 ");
         assert_eq!(app.chats["shared-1"].pending_approvals.len(), 1);
 
-        // Reconnect with an extended snapshot including settlement + part 2:
         let settled_env = Envelope::event(
             "shared-1",
             Some("turn-7".into()),
@@ -2062,7 +2025,6 @@ mod tests {
             &[PathBuf::from("/workspace/cad/models/gearbox.glb")]
         );
 
-        // Also verify HybridPreviewSurface resolves Pending cleanly.
         let hybrid = HybridPreviewSurface::new(std::env::temp_dir(), None);
         app.refresh_active_previews(&hybrid);
         assert_eq!(
@@ -2144,7 +2106,6 @@ mod tests {
         assert_eq!(app.attention_summary(), AttentionSummary::default());
         assert_eq!(app.jump_to_next_waiting_approval(), None);
 
-        // Background remote session reports 2 pending approvals before attach.
         app.apply_session_list(vec![SessionSummary {
             chat_id: "chat-remote".into(),
             active: true,
@@ -2157,7 +2118,6 @@ mod tests {
             pending_approvals: 2,
         }]);
 
-        // Another attached chat receives a local ApprovalRequired event.
         app.apply_stream_event(
             "chat-z",
             &ev(json!({
@@ -2175,7 +2135,6 @@ mod tests {
         assert_eq!(summary.other_sessions_waiting, 2);
         assert_eq!(summary.next_waiting_chat_id.as_deref(), Some("chat-remote"));
 
-        // First jump goes to chat-remote, second jump cycles to chat-z.
         assert_eq!(
             app.jump_to_next_waiting_approval().as_deref(),
             Some("chat-remote")
@@ -2187,7 +2146,6 @@ mod tests {
         );
         assert_eq!(app.active_chat_id, "chat-z");
 
-        // Settling the approval clears chat-z attention cleanly.
         assert!(app.settle_approval_locally(Some("chat-z"), "act-z1"));
         assert!(!app.chats.get("chat-z").unwrap().needs_attention());
         let after_settle = app.attention_summary();

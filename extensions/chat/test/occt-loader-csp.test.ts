@@ -1,8 +1,5 @@
 'use strict';
 
-// The chat webview's CSP allows 'wasm-unsafe-eval' but not 'unsafe-eval'. The stock occt-import-js loader builds its
-// embind invokers with `new Function`, which made every IGES and assembly STEP preview fail with a CSP error.
-// media/vendor/occt/occt-import-js.js carries closure-based invokers instead; this runs it with string evaluation off.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');

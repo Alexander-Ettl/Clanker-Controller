@@ -1,5 +1,3 @@
-/* ATT-01/02/04: previews for text, tables, Word, Excel, audio and video, and the image markup editor.
-   Colours go through the theme tokens in style.css so the light theme follows the IDE. */
 .attachment-doc { --tile: var(--accent); --tile-size: 32px; position: relative; flex: 0 0 var(--tile-size); width: var(--tile-size); height: var(--tile-size); display: flex; flex-direction: column; justify-content: center; gap: 3px; padding: 5px 5px 8px; overflow: hidden; border-radius: 6px; background: rgb(var(--ink) / 0.07); box-shadow: inset 0 0 0 1px rgb(var(--ink) / 0.08); }
 .attachment-doc.is-docx, .attachment-doc.is-doc { --tile: #3b82f6; }
 .attachment-doc.is-xlsx, .attachment-doc.is-xls, .attachment-doc.is-numbers, .attachment-doc.is-table { --tile: #22a559; }
@@ -63,7 +61,6 @@
 .doc-docx-media { text-align: center; margin: 1em 0; }
 .doc-docx-img { display: block; max-width: 100%; max-height: 420px; width: auto; height: auto; margin: 0.65em auto; border-radius: 8px; box-shadow: 0 4px 16px rgb(0 0 0 / calc(0.22 * var(--shadow-k))); }
 
-/* Native slide deck (.pptx, .key) and Apple iWork visual preview */
 .doc-slides { display: flex; flex-direction: column; min-height: 360px; height: 100%; }
 .doc-slide-stage { flex: 1 1 auto; display: grid; place-items: center; padding: 20px 24px; background: rgb(var(--ink) / 0.03); overflow: auto; }
 .doc-slide-card {
@@ -101,7 +98,6 @@ body.vscode-light:not(.vscode-high-contrast-light) .doc-slide-card {
 .doc-slide-notes-body { padding: 0 14px 10px; color: var(--text-secondary); white-space: pre-wrap; line-height: 1.5; max-height: 120px; overflow: auto; }
 .doc-slide-controls { flex-shrink: 0; align-self: center; margin: 10px auto 12px; }
 
-/* ATT-03: PowerPoint (.pptx) interactive layer selection, Layers panel & fanned-out stack */
 .doc-slides.is-pptx-deck { min-height: 420px; }
 .pptx-workspace { flex: 1 1 auto; min-height: 0; display: flex; overflow: hidden; }
 .pptx-main { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; min-height: 0; }
@@ -176,7 +172,6 @@ body.vscode-light:not(.vscode-high-contrast-light) .pptx-layer-body.is-table { b
 .pptx-layer-text p { margin: 0 0 0.25em; }
 .pptx-layer-text p:last-child { margin-bottom: 0; }
 
-/* Always-on-top selection outline in flat mode (reveals covered objects cleanly) */
 .pptx-selection-overlay { position: absolute; inset: 0; z-index: 999; pointer-events: none; overflow: visible; }
 .pptx-selection-box {
   position: absolute;
@@ -228,7 +223,6 @@ body.vscode-light:not(.vscode-high-contrast-light) .pptx-layer-body.is-table { b
 .pptx-handle.is-sw { left: -4px; bottom: -4px; }
 .pptx-handle.is-se { right: -4px; bottom: -4px; }
 
-/* Miniature z badge & floating selection label used in Fanned-Out view */
 .pptx-fan-chip {
   display: none;
   position: absolute;
@@ -261,7 +255,6 @@ body.vscode-light .pptx-fan-chip { background: rgb(15 23 42 / 0.78); color: #fff
   pointer-events: none;
 }
 
-/* Fanned-Out (exploded) 3D stack mode */
 .doc-slides.is-fanned .pptx-stage {
   perspective: 1150px;
   padding: 58px 66px;
@@ -324,7 +317,6 @@ body.vscode-light:not(.vscode-high-contrast-light) .doc-slides.is-fanned .pptx-l
 }
 .doc-slides.is-fanned .pptx-layer.is-selected > .pptx-layer-float-tag { display: inline-flex; }
 
-/* Reduced motion & reduced effects: disable 3D transitions and use flat diagonal card offsets */
 @media (prefers-reduced-motion: reduce) {
   .pptx-slide-card, .pptx-layer, .pptx-layer-row, .pptx-ctrl-btn, .pptx-sel-btn { transition: none !important; }
   .doc-slides.is-fanned .pptx-stage { perspective: none; padding: 48px 56px; }
@@ -361,7 +353,6 @@ body.reduced-effects .doc-slides.is-fanned .pptx-layer:not(.is-kind-group),
   ) rotate(var(--layer-rot, 0deg));
 }
 
-/* Selection detail bar beneath the slide */
 .pptx-selection-bar {
   flex-shrink: 0;
   display: flex;
@@ -451,7 +442,6 @@ body:not(.vscode-light) .pptx-sel-covered { color: #fbbf24; }
 }
 .pptx-sel-close:hover { background: rgb(var(--ink) / 0.1); color: var(--text-primary); }
 
-/* Collapsible right-hand Layers panel */
 .pptx-layers-panel {
   flex: 0 0 228px;
   width: 228px;
@@ -569,7 +559,6 @@ body:not(.vscode-light) .pptx-row-covered { color: #fbbf24; }
   line-height: 1.3;
 }
 
-/* Toolbar overrides for PPTX controls (keeps ‹/› circular nav + adds compact Layers / Fan out / Cycle buttons) */
 .pptx-controls { padding: 5px 10px; gap: 6px; flex-wrap: wrap; max-width: calc(100% - 20px); }
 .pptx-controls .pptx-slide-status { padding: 0 4px; font-variant-numeric: tabular-nums; }
 .pptx-controls-sep { width: 1px; height: 16px; background: rgb(var(--ink) / 0.14); margin: 0 2px; flex-shrink: 0; }
@@ -679,7 +668,6 @@ body:not(.vscode-light) .markup-bar .markup-swatch:not(.is-light)[aria-pressed="
 .markup-wheel-btn-dot { width: 9px; height: 9px; border-radius: 50%; background: rgb(var(--panel)); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.14); pointer-events: none; transition: width 0.15s var(--eo-ease), height 0.15s var(--eo-ease), background 0.15s var(--eo-ease); }
 .markup-wheel-btn.has-custom .markup-wheel-btn-dot { width: 12px; height: 12px; background: var(--custom-color); box-shadow: inset 0 0 0 0.75px rgb(var(--ink) / 0.18), 0 0 0 1.5px rgb(var(--panel)); }
 
-/* Image preview colours: the markup pill, wheel button and hex field under the image. */
 .image-color-bar { align-self: center; max-width: 100%; padding: 4px 6px; gap: 2px; }
 .image-color-group { gap: 6px; padding-left: 4px; }
 .image-color-label { color: var(--text-secondary); font: 500 11.5px/1 var(--vscode-font-family, var(--font-text)); white-space: nowrap; user-select: none; cursor: pointer; }
@@ -995,7 +983,6 @@ body .markup-editor .markup-stage.is-live-extending { box-shadow: none; }
 .cad-assembly-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px 6px; border-bottom: 1px solid rgb(var(--ink) / 0.09); }
 .cad-assembly-head-right { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
 .cad-assembly-head .cad-assembly-title { flex: none; white-space: nowrap; }
-/* With "Show all" present the header has no room for the count, which the Assembly button already shows ("1/38"). */
 .cad-assembly-head-right:has(.cad-layers-showall:not([hidden])) .cad-assembly-sub { display: none; }
 .cad-layers-showall, .cad-tree-expand-all { height: 18px; padding: 0 6px; font-size: 9.5px; }
 .cad-assembly-title { font: 600 11px/1 var(--vscode-font-family, var(--font-text)); color: var(--text-primary); letter-spacing: 0.01em; }
@@ -1069,7 +1056,6 @@ body .markup-editor .markup-stage.is-live-extending { box-shadow: none; }
 .chat-media-card.is-office .chat-pdf-badge { color: var(--accent); background: rgb(var(--ink) / .08); }
 .office-preview.is-slides .pdf-preview-page canvas { height: 100%; object-fit: contain; }
 
-/* Markdown files open formatted (a chat-message body); the toggle switches to the numbered source. */
 .doc-md { padding: 16px 22px 22px; font-size: 13px; line-height: 1.6; overflow-wrap: anywhere; }
 .doc-md > :first-child { margin-top: 0; }
 .doc-md table { display: block; max-width: 100%; overflow-x: auto; }
@@ -1080,7 +1066,6 @@ body .markup-editor .markup-stage.is-live-extending { box-shadow: none; }
 .doc-md-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) { .doc-md-btn { transition: none; } }
 
-/* PDF review controls and the compact note editor shared by the attachment previews. */
 .preview-review {
   flex: none;
   padding: 5px 7px;
@@ -1236,9 +1221,6 @@ body .markup-editor .markup-stage.is-live-extending { box-shadow: none; }
 .pdf-review-mark { position: absolute; }
 .pdf-review-mark.is-highlight { background: rgb(255 203 44 / .40); mix-blend-mode: multiply; }
 .pdf-review-mark.is-strike::after { content: ''; position: absolute; top: 50%; inset-inline: 0; height: 2px; background: #d42136; }
-/* Review pin: a thin white ring around an amber core. The dark hairlines on both sides of the ring keep it
-   readable on light, dark and busy surfaces, and the small core leaves the picked spot itself visible.
-   The 3D viewer draws the same shape on its canvas (the review point in cad-viewer.js). */
 .preview-review-pin {
   position: absolute;
   pointer-events: auto;
@@ -1272,7 +1254,6 @@ button.preview-review-pin:focus-visible::before { box-shadow: 0 0 0 1px rgb(24 1
 @keyframes review-pin-core { from { transform: scale(0); } }
 @media (prefers-reduced-motion: reduce) { .preview-review-pin::before, .preview-review-pin::after { animation: none; } }
 .preview-point-pin { position: fixed; z-index: 3; pointer-events: none; }
-/* Custom top-left pointer + comment speech-bubble cursor (32x32, hotspot 3 2) with high-contrast white halo for light & dark media. */
 .is-commenting {
   --comment-cursor: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='32' height='32' viewBox='0 0 32 32'%3E%3Cdefs%3E%3Cfilter id='s' x='-20%25' y='-20%25' width='150%25' height='150%25'%3E%3CfeDropShadow dx='0' dy='1' stdDeviation='0.9' flood-color='%23000' flood-opacity='0.34'/%3E%3C/filter%3E%3C/defs%3E%3Cg filter='url(%23s)'%3E%3Cpath d='M3.5 2.5 L3.5 15.6 L7 12.6 L9.4 17.2 L11.4 16.1 L9 11.6 L13.4 11.6 Z' fill='%2316181d' stroke='%23ffffff' stroke-width='1.75' stroke-linejoin='round' paint-order='stroke fill'/%3E%3Cpath d='M14.8 15.2 h11.4 a3 3 0 0 1 3 3 v5.6 a3 3 0 0 1 -3 3 h-6.4 l-3.3 2.5 v-2.5 h-1.7 a3 3 0 0 1 -3 -3 v-5.6 a3 3 0 0 1 3 -3 Z' fill='%2316181d' stroke='%23ffffff' stroke-width='1.65' stroke-linejoin='round' paint-order='stroke fill'/%3E%3Cpath d='M16.2 19.6 h8.6 M16.2 22.7 h5.6' fill='none' stroke='%23ffffff' stroke-width='1.55' stroke-linecap='round'/%3E%3C/g%3E%3C/svg%3E") 3 2, crosshair;
   cursor: var(--comment-cursor) !important;

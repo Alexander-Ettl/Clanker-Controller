@@ -36,7 +36,7 @@ let html = host.renderHtml({
 });
 Module._load = originalLoad;
 
-html = html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, ''); // the deck is a normal web page
+html = html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
 html = html.replace('<head>', '<head>\n<script src="/real-ui/deck-host.js"></script>');
 
 fs.rmSync(out, { recursive: true, force: true });

@@ -1,6 +1,5 @@
 'use strict';
 
-// Quota readings: quota-sources (Codex session logs, limit notices) and quota-bridge (5h/7d windows, stale readings, Claude /usage).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -9,12 +8,11 @@ const path = require('node:path');
 const os = require('node:os');
 require('./model-fixture.ts').seedModels();
 
-// Quota tests get their own reset cache and resets in the future (the bridge treats past resets as fresh windows).
 const quotaCache = (name) => { process.env.AI_CHAT_PANEL_QUOTA_CACHE = path.join(os.tmpdir(), `ai-chat-panel-test-${name}-${process.pid}.json`); };
 const SOON = Math.floor(Date.now() / 1000) + 3600;
 
 test('missing quota readings report every provider as unknown', () => {
-  process.env.AI_CHAT_PANEL_QUOTA_CACHE = path.join(os.tmpdir(), `ai-chat-panel-test-unknown-${process.pid}.json`); // nothing remembered either
+  process.env.AI_CHAT_PANEL_QUOTA_CACHE = path.join(os.tmpdir(), `ai-chat-panel-test-unknown-${process.pid}.json`);
   const { shapeQuotas } = require('../lib/quota-bridge.ts');
   assert.deepEqual(shapeQuotas({}), { claude: null, claudeWeekly: null, claudeOpus: null, opus: null, codex: null, gemini: null, copilot: null, grok: null, antigravityClaudeGpt: null, antigravityArgon: null, antigravityAccount: { id: 'default', label: '', needsVerify: false } });
 });
@@ -47,7 +45,6 @@ test('quota-sources: a usage_limit_exceeded turn after a 99% reading means the w
   const { findLatestCodexRateLimit } = require('../lib/quota-sources.ts');
   const reading = (primary, secondary = 45) => JSON.stringify({ timestamp: '2026-10-27T10:48:01.396Z', payload: { type: 'token_count', rate_limits: {
     limit_id: 'codex', primary: { used_percent: primary, window_minutes: 300, resets_at: 1793104807 }, secondary: { used_percent: secondary, window_minutes: 10080, resets_at: 1793607427 } } } });
-  // Codex then logs a reading with no windows and ends the turn with the error.
   const premium = JSON.stringify({ timestamp: '2026-10-27T10:48:01.868Z', payload: { type: 'token_count', rate_limits: { limit_id: 'premium', primary: null, secondary: null } } });
   const limitError = JSON.stringify({ timestamp: '2026-10-27T10:48:01.897Z', payload: { type: 'task_complete', error: { message: 'You’ve hit your usage limit.', codex_error_info: 'usage_limit_exceeded' } } });
   const echoed = JSON.stringify({ payload: { type: 'function_call_output', output: 'match: "codex_error_info":"usage_limit_exceeded"' } });
@@ -109,7 +106,7 @@ test('quota bridge: a fresh "0% used" reading with no reset time beats the statu
   const { shapeQuotas, recordClaudeUsage } = require('../lib/quota-bridge.ts');
   const stale = { claude: { used: 100, remaining: 0, resetsAt: null, windowMinutes: 300 } };
   assert.equal(shapeQuotas(stale).claude.remaining, 0, 'nothing newer: still 0% left');
-  recordClaudeUsage({ fiveHour: { used: 0, resetsAt: null }, sevenDay: null }); // /usage right after a reset: no "resets ..." yet
+  recordClaudeUsage({ fiveHour: { used: 0, resetsAt: null }, sevenDay: null });
   assert.equal(shapeQuotas(stale).claude.remaining, 100, 'after the probe: the new window, so a waiting task may fire');
 });
 

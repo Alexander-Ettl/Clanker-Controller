@@ -23,11 +23,9 @@ try {
     const send = (d) => page.evaluate((m) => window.dispatchEvent(new MessageEvent('message', { data: m })), d);
     const now = await page.evaluate(() => Date.now());
 
-    // Simulate main chat set to minimal Detail Level 1 (the exact bug repro!).
     await send({ type: 'chatLoaded', chat: { id: `agents-steps-${theme}`, modelId: 'gemini:gemini-4-neon-high', messages: [] } });
     await send({ type: 'detailLevel', level: 1 });
 
-    // Launch a 42-step agent with an early thought + 41 finished tools + 1 live running Web Search!
     await send({
       type: 'subagent_start',
       id: 'bridge:g1',
@@ -74,7 +72,6 @@ try {
     await page.locator('#agentsBtn').click();
     await page.waitForTimeout(200);
 
-    // 1. Even with main chat at detailLevel=1 AND an earlier thought present, .step-strip ("42 steps") is visible!
     const modalState = await page.evaluate(() => {
       const log = document.querySelector('#agentsModal .agents-log');
       const turn = log.querySelector('.agents-turn');
@@ -99,14 +96,12 @@ try {
     assert.equal(modalState.cardCount, 42);
     assert.equal(modalState.pendingIsLast, true, `${theme}: pending indicator stays after all tool cards`);
 
-    // Capture collapsed state crop
     const paneBox = await page.locator('#agentsModal .agents-pane').boundingBox();
     await page.screenshot({
       path: path.join(outDir, `agents-collapsed-${theme}.png`),
       clip: { x: Math.max(0, paneBox.x - 8), y: Math.max(0, paneBox.y - 8), width: paneBox.width + 16, height: Math.min(420, paneBox.height + 16) },
     });
 
-    // 2. Clicking "42 steps" expands all 42 tool cards cleanly inside the Agents modal!
     await page.locator('#agentsModal .agents-turn > .step-strip').click();
     await page.waitForTimeout(100);
     const visibleCards = await page.evaluate(() => [...document.querySelectorAll('#agentsModal .agents-turn > .tool-card')].filter((c) => getComputedStyle(c).display !== 'none').length);
@@ -117,7 +112,6 @@ try {
       clip: { x: Math.max(0, paneBox.x - 8), y: Math.max(0, paneBox.y - 8), width: paneBox.width + 16, height: Math.min(520, paneBox.height + 16) },
     });
 
-    // 3. Streaming delta token chunks concatenate smoothly without splitting words into separate paragraphs.
     await send({ type: 'subagent_event', id: 'bridge:g1', agent: 'gemini', at: now - 1000, event: { type: 'tool_end', toolId: 't42', output: 'done' } });
     await send({ type: 'subagent_event', id: 'bridge:g1', agent: 'gemini', at: now - 500, event: { type: 'delta', text: 'Land' } });
     await send({ type: 'subagent_event', id: 'bridge:g1', agent: 'gemini', at: now - 400, event: { type: 'delta', text: 'scape ' } });

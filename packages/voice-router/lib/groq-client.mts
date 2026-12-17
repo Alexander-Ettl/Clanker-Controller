@@ -1,10 +1,5 @@
 'use strict';
 
-// Stage 2/3 of the pipeline (docs/voice-quota-router-spec.md §3): one Groq
-// call cleans the transcript and classifies intent. The quota-threshold
-// arithmetic in §5 is deliberately NOT delegated to the model — it runs as
-// plain, unit-testable JS in routeDecision() below, so the routing half of
-// the contract stays deterministic regardless of what the LLM returns.
 
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -52,14 +47,12 @@ const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
 const GROQ_TRANSCRIPTION_URL = 'https://api.groq.com/openai/v1/audio/transcriptions';
 const DEFAULT_CHAT_MODEL = 'openai/gpt-oss-120b';
 const DEFAULT_TRANSCRIPTION_MODEL = 'whisper-large-v3-turbo';
-// The same open model on Cloudflare Workers AI: free within 10,000 Neurons a day, without training on prompts.
 const CLOUDFLARE_CHAT_MODEL = '@cf/openai/gpt-oss-120b';
 const CLOUDFLARE_WHISPER_MODEL = '@cf/openai/whisper-large-v3-turbo';
-const CLOUDFLARE_MAX_TOKENS = 2048; // the model reasons first, and reasoning counts against the limit
+const CLOUDFLARE_MAX_TOKENS = 2048;
 const DEFAULT_CUSTOM_CHAT_MODEL = 'gpt-4o-mini';
 const DEFAULT_CUSTOM_WHISPER_MODEL = 'whisper-1';
 
-/** Minimal reasoning effort for fast Groq chat tasks (dictation cleanup, titles, routing). */
 function fastReasoningEffort(model) {
   const id = String(model || '');
   if (id.startsWith('openai/gpt-oss-')) return 'low';
@@ -67,7 +60,6 @@ function fastReasoningEffort(model) {
   return undefined;
 }
 
-/** Validates and normalizes an OpenAI-compatible base URL (rejects non-HTTP schemes and inline credentials). */
 export function normalizeCustomBaseUrl(raw) {
   const trimmed = String(raw || '').trim().replace(/\/+$/, '');
   if (!trimmed) return '';
@@ -80,16 +72,12 @@ export function normalizeCustomBaseUrl(raw) {
 const customBaseUrl = () => normalizeCustomBaseUrl(process.env.OPENAI_COMPAT_BASE_URL);
 const customReady = () => Boolean(customBaseUrl());
 
-// Every Groq call goes through here so a host (the chat panel's Settings) can count requests and read the daily limit
-// Groq reports in the response headers. The listener gets { kind: 'chat' | 'transcription', status, headers }.
 let rateLimitListener = null;
 export function setRateLimitListener(listener) { rateLimitListener = listener; }
 export function reportRateLimit(event) {
   try { rateLimitListener?.(event); } catch { /* accounting must never break a request */ }
 }
 
-// The host (the chat panel's router) tells chat calls when Groq is nearly used up and learns what they spend, so this
-// hosted calls use the router's budgets for both providers. Without a host, chat calls go to Groq first and move on a failure.
 let chatSpill = { shouldSpill: () => false, onGroqTokens: () => {}, callChat: null };
 export function setChatSpill(hooks) { chatSpill = { ...chatSpill, ...hooks }; }
 let groqPausedUntil = 0; // after a 429, Groq is skipped for a minute instead of being asked once per call
@@ -115,7 +103,7 @@ async function cloudflareFetch(init) {
   });
   if (!response.ok) return response;
   const data = await response.json();
-  const payload = data?.result?.choices ? data.result : data; // the REST API sometimes wraps the answer in { result }
+  const payload = data?.result?.choices ? data.result : data;
   return { ok: true, status: response.status, json: async () => payload, text: async () => JSON.stringify(payload) };
 }
 
@@ -138,8 +126,6 @@ async function customChatFetch(init) {
   });
 }
 
-// Chat calls (dictation cleanup, titles, Auto) use Groq by default, spilling to Cloudflare Workers AI or a configured
-// custom OpenAI-compatible endpoint when Groq is unconfigured, paused, or returns 429/413/5xx.
 async function chatFetch(url, init, { timeoutMs, groqOnly = false, onModel } = {}) {
   if (chatSpill.callChat && process.env.CHAT_PROVIDER !== 'custom') {
     const content = await chatSpill.callChat(JSON.parse(init.body), { timeoutMs, ...(groqOnly && { groqOnly }), ...(init.signal && { signal: init.signal }), ...(onModel && { onModel }) });
@@ -176,7 +162,6 @@ async function chatFetch(url, init, { timeoutMs, groqOnly = false, onModel } = {
   throw lastError || new Error('All chat providers failed.');
 }
 
-/** One-token chat request: the cheapest way to make Groq report the current limits (it counts as one request). */
 export async function probeRateLimits() {
   const response = await groqFetch(GROQ_CHAT_URL, {
     method: 'POST',
@@ -262,11 +247,8 @@ export function buildDictationUserPrompt(rawTranscript, context) {
   return lines.join('\n');
 }
 
-// A long recording is cleaned a part at a time. One request for ten minutes of speech outgrows Groq's per-minute token
-// allowance and takes longer than a routing call may, and the model drifts into summarising when the text is long.
 export const DICTATION_CHUNK_CHARS = 3500;
 
-/** Cuts a transcript into parts of at most `size` characters, at the last sentence end in the back half, else at a space. */
 export function splitTranscript(text, size = DICTATION_CHUNK_CHARS) {
   const parts = [];
   let rest = String(text).trim();
@@ -282,7 +264,6 @@ export function splitTranscript(text, size = DICTATION_CHUNK_CHARS) {
   return parts;
 }
 
-/** Ask AI's dictation cleanup pass: same models, the real documented v1.1 prompt, plain text out. */
 export async function cleanDictation(rawTranscript, context = {}) {
   const parts = context.written ? [rawTranscript] : splitTranscript(rawTranscript);
   if (parts.length <= 1) return cleanPart(rawTranscript, context);
@@ -427,7 +408,6 @@ async function cleanPart(rawTranscript, context, responseFormat) {
   return finalContent;
 }
 
-/** The key a chat call needs: Groq's, Cloudflare's, or a custom OpenAI-compatible endpoint. */
 function requireChatKey() {
   if (chatSpill.callChat && process.env.CHAT_PROVIDER !== 'custom') return 'host-managed';
   if (process.env.GROQ_API_KEY) return process.env.GROQ_API_KEY;
@@ -573,7 +553,7 @@ async function customTranscribeBuffer(buffer, filePath, options, { timeoutMs, wa
   try {
     const parsed = JSON.parse(raw);
     if (typeof parsed?.text === 'string') return filterVerboseWhisperResult(parsed, { vocabularyPrompt: options.vocabularyPrompt || '' }).text;
-  } catch { /* plain text response */ }
+  } catch {   }
   return scrubWhisperText(raw, { vocabularyPrompt: options.vocabularyPrompt || '' }).text;
 }
 
@@ -619,7 +599,6 @@ export async function transcribeAudio(filePath, options = {}) {
   throw lastError;
 }
 
-/** Stage 2/3: single-pass cleaner + intent classifier via Groq chat completions. */
 export async function classify(rawTranscript, context = {}) {
   const apiKey = requireChatKey();
 
@@ -672,10 +651,6 @@ export async function classify(rawTranscript, context = {}) {
   };
 }
 
-/**
- * Deterministic quota-aware routing matrix (spec §5). Pure and synchronous —
- * no network, no LLM — so it is exhaustively unit-testable.
- */
 export function routeDecision({ primaryIntent, confidence, quotas }) {
   const { claude5hRemainingPct, codex5hRemainingPct } = quotas;
 
@@ -738,7 +713,6 @@ export function routeDecision({ primaryIntent, confidence, quotas }) {
   }
 }
 
-/** Assembles the full RoutingDecisionOutput contract (spec §4.2). */
 export function buildRoutingOutput({ cleanedPrompt, primaryIntent, confidence, quotas }) {
   const decision = routeDecision({ primaryIntent, confidence, quotas });
   return {
@@ -748,7 +722,6 @@ export function buildRoutingOutput({ cleanedPrompt, primaryIntent, confidence, q
   };
 }
 
-/** Runs the full Stage 2/3 pipeline: classify via Groq, then route deterministically. */
 export async function runPipeline(rawTranscript, { context = {}, quotas }) {
   const { cleanedPrompt, primaryIntent, confidence } = await classify(rawTranscript, context);
   return buildRoutingOutput({ cleanedPrompt, primaryIntent, confidence, quotas });
@@ -764,7 +737,6 @@ Strict rules:
 - Return ONLY the plain text title, no punctuation at the end, no quotes, no markdown, and no prefixes like "Topic:" or "Title:".
 - Preserve technical terms and proper casing (e.g. CSS, AST, Groq, VS Code).`;
 
-/** Select an exact id from the live favorites, without fixed provider roles. */
 export async function selectFavoriteModel(task, candidates, quotas = {}, context = []) {
   const model = process.env.GROQ_MODEL || DEFAULT_CHAT_MODEL;
   const response = await chatFetch(GROQ_CHAT_URL, {
@@ -788,7 +760,6 @@ export async function selectFavoriteModel(task, candidates, quotas = {}, context
   return JSON.parse(payload?.choices?.[0]?.message?.content || '{}').modelId;
 }
 
-/** Turn an initial prompt into a concise topic title (at most 5 words). */
 export async function generateTopicTitle(promptText, { groqOnly = false } = {}) {
   const apiKey = groqOnly && !chatSpill.callChat ? requireApiKey() : requireChatKey();
   const text = String(promptText || '').trim().slice(0, 1500);
@@ -804,8 +775,6 @@ export async function generateTopicTitle(promptText, { groqOnly = false } = {}) 
     body: JSON.stringify({
       model,
       temperature: 0,
-      // Reasoning models (e.g. openai/gpt-oss-120b) spend tokens on chain-of-thought before emitting the 5-word title;
-      // 300 tokens caused finish_reason='length' with empty content.
       max_tokens: 1024,
       ...(fastReasoningEffort(model) ? { reasoning_effort: fastReasoningEffort(model) } : {}),
       messages: [

@@ -10,7 +10,6 @@ const require = createRequire(import.meta.url);
 require('./model-fixture.ts').seedModels();
 const { SchedulerQueue } = require('../lib/scheduler-queue.ts');
 
-// 1. Unit-verify SchedulerQueue.restore brings a cancelled scheduled prompt back at its exact index.
 {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-sched-restore-'));
   try {
@@ -27,7 +26,6 @@ const { SchedulerQueue } = require('../lib/scheduler-queue.ts');
   }
 }
 
-// 2. Playwright UI verification: hover move up/down + right-click 7-item menu + double-click edit + Ctrl+Z delete undo.
 const uri = file => ({ fsPath: file, toString: () => file });
 const originalLoad = Module._load;
 Module._load = function (request, parent, isMain) {
@@ -79,7 +77,6 @@ try {
   await send({ type: 'turnQueue', chatId: 'q-chat', turns: structuredClone(turns), paused: true });
   await page.waitForTimeout(260);
 
-  // 1. Hover middle row: Prompt actions and Send Now are the only controls on the row (no up, down, delete or edit buttons).
   const row2 = page.locator('.turn-queue-item[data-id="q2"]');
   await row2.hover();
   await page.waitForTimeout(240);
@@ -87,14 +84,12 @@ try {
   assert.deepEqual(actionLabels, ['Prompt actions', 'Send Now']);
   assert.equal(await row2.locator('.turn-queue-actions button[aria-label="Move back into the composer"]').count(), 0, 'inline edit button is removed');
 
-  // Capture hovered row screenshot
   const rowBox = await row2.boundingBox();
   await page.screenshot({
     path: path.join(outDir, 'queue-hover-light.png'),
     clip: { x: Math.max(0, Math.floor(rowBox.x - 6)), y: Math.max(0, Math.floor(rowBox.y - 6)), width: Math.ceil(rowBox.width + 12), height: Math.ceil(rowBox.height + 12) },
   });
 
-  // 2. Right-click the middle row and check the streamlined, compact queue context menu.
   await row2.locator('.turn-queue-text').click({ button: 'right' });
   await page.waitForTimeout(160);
   const menu = page.locator('.image-context-menu.is-queue-menu');
@@ -116,19 +111,16 @@ try {
     path: path.join(outDir, 'queue-context-menu-light.png'),
     clip: { x: clipX, y: clipY, width: clipRight - clipX, height: clipBottom - clipY },
   });
-  // Tightly cropped menu-only shot for inline visual review.
   await page.screenshot({
     path: path.join(outDir, 'queue-menu-tight-light.png'),
     clip: { x: Math.max(0, Math.floor(menuBox.x - 10)), y: Math.max(0, Math.floor(menuBox.y - 10)), width: Math.ceil(menuBox.width + 20), height: Math.ceil(menuBox.height + 20) },
   });
 
-  // 2b. Test Pause before from the context menu -> sends setQueuedPauseBefore and shows amber pause badge on row.
   await menu.locator('[data-action="pauseBefore"]').click();
   await page.waitForTimeout(120);
   const pauseMsg = await page.evaluate(() => window.sent.findLast(m => m.type === 'setQueuedPauseBefore'));
   assert.deepEqual({ id: pauseMsg.id, pauseBefore: pauseMsg.pauseBefore }, { id: 'q2', pauseBefore: true });
   assert.equal(await row2.locator('.turn-queue-pause-badge').isVisible(), true, 'pause-before badge appears on row');
-  // Re-open menu on paused row -> shows "Remove pause" and clicking clears it.
   await row2.locator('.turn-queue-text').click({ button: 'right' });
   await page.waitForTimeout(120);
   assert.equal(await page.locator('.image-context-menu [data-action="pauseBefore"] span').textContent(), 'Remove pause');
@@ -136,7 +128,6 @@ try {
   await page.waitForTimeout(100);
   assert.equal(await row2.locator('.turn-queue-pause-badge').count(), 0, 'Remove pause clears the pause barrier');
 
-  // 2c. Test Schedule prompt -> opens 3-mode popover (Reset / Timer / Calendar), switch all 3 tabs, and schedule via Timer.
   await row2.locator('.turn-queue-text').click({ button: 'right' });
   await page.waitForTimeout(120);
   await page.locator('.image-context-menu [data-action="schedulePrompt"]').click();
@@ -162,15 +153,12 @@ try {
   assert.equal(schedMsg.task.dispatchTrigger, 'fixed-time');
   assert.ok(Date.parse(schedMsg.task.dispatchTime) > Date.now());
 
-  // Re-open menu for remaining Copy / Move / Delete / Undo checks.
   await row2.locator('.turn-queue-text').click({ button: 'right' });
   await page.waitForTimeout(100);
 
-  // 3. Test Copy from context menu.
   await menu.locator('[data-action="copy"]').click();
   assert.equal(await page.evaluate(() => window.copied.at(-1)), turns[1].text);
 
-  // 4. Test Move up from the menu -> q2 moves to index 0, then Move down puts it back at index 1.
   await row2.locator('.turn-queue-text').click({ button: 'right' });
   await page.locator('.image-context-menu [data-action="moveUp"]').click();
   await page.waitForTimeout(120);
@@ -180,7 +168,6 @@ try {
   await page.waitForTimeout(120);
   assert.deepEqual(await page.locator('.turn-queue-item').evaluateAll(rs => rs.map(r => r.dataset.id)), ['q1', 'q2', 'q3']);
 
-  // 5. Delete the middle prompt (#2) from the menu, then press Ctrl+Z -> restored to exact slot #2 with attachments intact!
   await page.locator('.turn-queue-item[data-id="q2"] .turn-queue-text').click({ button: 'right' });
   await page.locator('.image-context-menu [data-action="delete"]').click();
   await page.waitForTimeout(80);
@@ -195,7 +182,6 @@ try {
   assert.equal(restoreMsg.index, 1);
   assert.deepEqual(restoreMsg.turn.attachments, ['/tmp/shot.png']);
 
-  // 6. Test Change model from right-click menu opens the floating queue model picker and updates the row.
   await page.locator('.turn-queue-item[data-id="q2"] .turn-queue-text').click({ button: 'right' });
   await page.locator('.image-context-menu [data-action="changeModel"]').click();
   await page.waitForTimeout(160);
@@ -205,7 +191,6 @@ try {
   await page.waitForTimeout(160);
   assert.equal(await page.evaluate(() => window.sent.some(m => m.type === 'setQueuedTurnModels' || m.type === 'setQueuedModels')), true, 'picking a model updates the queued turn');
 
-  // 7. Test scheduled prompt context menu -> Change schedule shows Remove button (unscheduleToQueue), and Delete + Ctrl+Z restores.
   const sched = { id: 's1', chatId: 'q-chat', model: 'claude', prompt: 'Scheduled nightly check', status: 'pending', dispatchTrigger: 'quota-reset', attachments: [] };
   await send({ type: 'schedulerQueue', queue: [sched] });
   await page.waitForTimeout(100);
@@ -225,7 +210,6 @@ try {
   await page.waitForTimeout(80);
   assert.equal(await page.evaluate(() => window.sent.findLast(m => m.type === 'restoreScheduledTask')?.taskId), 's1');
 
-  // 8. Also capture dark-theme compact menu + pause-before badge for visual review.
   await page.evaluate(() => { document.body.classList.remove('vscode-light'); document.body.classList.add('vscode-dark'); });
   await row2.locator('.turn-queue-text').click({ button: 'right' });
   await page.waitForTimeout(120);

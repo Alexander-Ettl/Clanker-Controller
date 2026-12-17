@@ -23,7 +23,6 @@ pub type ApprovalId = u8;
 /// Monotonic 1-based sequence number assigned to every session event.
 pub type Seq = u64;
 
-/// Kind of event recorded in the session event log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum HubEventKind {
     Delta,
@@ -35,7 +34,6 @@ pub enum HubEventKind {
     TurnComplete,
 }
 
-/// One sequenced event in the session log.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SequencedEvent {
     pub seq: Seq,
@@ -47,23 +45,19 @@ pub struct SequencedEvent {
 pub enum HubApprovalDisposition {
     /// First valid answer for a pending approval: forward once to the multiplexer.
     Forward,
-    /// Approval was already settled by another client: absorb without double-forwarding.
     AlreadySettled,
     /// Approval ID is not currently pending and was never settled.
     Unknown,
 }
 
-/// Result returned when a client attaches (or re-attaches) to the session.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AttachOutcome {
     /// Events replayed atomically upon attach (`seq > effective_cursor`).
     pub replayed: Vec<SequencedEvent>,
-    /// Currently pending approvals at the exact attach snapshot.
     pub pending_approvals: BTreeSet<ApprovalId>,
     /// `true` if older events between `last_seen_seq` and the retained ring buffer
     /// head were evicted due to `buffer_limit`.
     pub truncated: bool,
-    /// Highest sequence number evicted before the start of the ring buffer (0 if none).
     pub dropped_through: Seq,
 }
 
@@ -73,11 +67,9 @@ pub struct ClientDeliveryState {
     pub attached: bool,
     /// Highest contiguous sequence number delivered to this client so far (`0` = none).
     pub cursor: Seq,
-    /// Total number of event frames delivered to this client (replay + live).
     pub delivered_count: u64,
     /// Set to `true` if a non-eviction gap or duplicate sequence was ever delivered.
     pub delivery_violation: bool,
-    /// Whether this client ever experienced bounded ring-buffer truncation on reconnect.
     pub saw_truncation: bool,
 }
 
@@ -134,7 +126,6 @@ impl HubCore {
         }
     }
 
-    /// Maximum number of recent events retained in the replay ring buffer.
     pub fn buffer_limit(&self) -> usize {
         self.buffer_limit
     }
@@ -149,17 +140,14 @@ impl HubCore {
         self.dropped_through
     }
 
-    /// Number of currently attached clients.
     pub fn attached_client_count(&self) -> usize {
         self.clients.values().filter(|c| c.attached).count()
     }
 
-    /// Whether a client is currently attached.
     pub fn is_attached(&self, client_id: ClientId) -> bool {
         self.clients.get(&client_id).is_some_and(|c| c.attached)
     }
 
-    /// Per-client delivery tracker.
     pub fn clients(&self) -> &BTreeMap<ClientId, ClientDeliveryState> {
         &self.clients
     }
@@ -169,12 +157,10 @@ impl HubCore {
         &self.event_log
     }
 
-    /// Approvals currently awaiting a client decision.
     pub fn pending_approvals(&self) -> &BTreeSet<ApprovalId> {
         &self.pending_approvals
     }
 
-    /// Approvals already settled.
     pub fn settled_approvals(&self) -> &BTreeSet<ApprovalId> {
         &self.settled_approvals
     }
@@ -184,19 +170,16 @@ impl HubCore {
         &self.approval_forward_counts
     }
 
-    /// Whether a child CLI run is currently active.
     pub fn is_run_active(&self) -> bool {
         self.run_active
     }
 
-    /// Marks the start of an active child run.
     pub fn start_run(&mut self) {
         self.run_active = true;
         self.probe_idle_confirmed = false;
         self.idle_timeout_elapsed = false;
     }
 
-    /// Marks the completion of an active child run, clears stale pending approvals,
     /// and emits a sequenced `TurnComplete` event to attached subscribers.
     pub fn finish_run(&mut self) -> Option<SequencedEvent> {
         if !self.run_active {
@@ -209,7 +192,6 @@ impl HubCore {
 
     /// Atomically attaches `client_id` and replays buffered events strictly after
     /// `last_seen_seq` (clamped to the client's already-delivered cursor if it is
-    /// re-attaching while still subscribed, preventing duplicate delivery).
     pub fn attach(&mut self, client_id: ClientId, last_seen_seq: Seq) -> AttachOutcome {
         self.idle_timeout_elapsed = false;
         self.probe_idle_confirmed = false;
@@ -268,12 +250,10 @@ impl HubCore {
     }
 
     /// Emits a live `Delta` event into the session log and broadcasts to all
-    /// currently attached clients.
     pub fn emit_delta(&mut self) -> SequencedEvent {
         self.record_and_broadcast(HubEventKind::Delta)
     }
 
-    /// Records a new pending approval request and broadcasts it to attached clients.
     /// Returns `None` if `approval_id` is already pending or already settled.
     pub fn emit_approval_required(&mut self, approval_id: ApprovalId) -> Option<SequencedEvent> {
         if self.pending_approvals.contains(&approval_id)
@@ -333,14 +313,11 @@ impl HubCore {
         }
     }
 
-    /// Advances logical time past the idle shutdown threshold.
-    /// Only takes effect when no clients are attached and no child run is active.
     pub fn advance_idle_timeout(&mut self) {
         self.idle_timeout_elapsed = self.attached_client_count() == 0 && !self.run_active;
     }
 
     /// Returns `true` iff the daemon is safe to shut down for idleness:
-    /// zero attached clients, no active child run, fresh zero-PID probe, and
     /// idle timeout elapsed.
     pub fn can_idle_shutdown(&self) -> bool {
         self.attached_client_count() == 0
@@ -393,7 +370,6 @@ mod tests {
         assert_eq!(hub.clients()[&1].delivered_count, 3);
         assert!(!hub.clients()[&1].delivery_violation);
 
-        // Disconnect client 1, emit e4 & e5, reconnect from cursor 3.
         assert!(hub.disconnect(1));
         let e4 = hub.emit_delta();
         let e5 = hub.emit_delta();
@@ -434,7 +410,6 @@ mod tests {
         hub.advance_idle_timeout();
         assert!(!hub.can_idle_shutdown());
 
-        // Disconnect while run is still active -> still NOT idle.
         hub.disconnect(1);
         hub.record_probe(true, 0);
         hub.advance_idle_timeout();

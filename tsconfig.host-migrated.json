@@ -53,6 +53,7 @@
     "extensions/chat/lib/chat-families.ts",
     "extensions/chat/lib/chat-find.ts",
     "extensions/chat/lib/chat-handoff.ts",
+    "extensions/chat/lib/handoff-ledger.ts",
     "extensions/chat/lib/chat-history.ts",
     "extensions/chat/lib/chat-recovery.ts",
     "extensions/chat/lib/chat-share.ts",

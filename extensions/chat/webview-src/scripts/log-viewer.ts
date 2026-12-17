@@ -1,8 +1,3 @@
-/**
- * The Logs popup: what lib/log.js has recorded (extension errors, failed webview messages, uncaught webview errors,
- * console warnings, and at Debug level each click and message). main.js gives it a modal; the extension answers
- * `logsSubscribe` with `logEntries` and then streams `logEntry` until `logsUnsubscribe`.
- */
 (function () {
   'use strict';
 
@@ -152,7 +147,6 @@
         open = false;
         vscode.postMessage({ type: 'logsUnsubscribe' });
       },
-      /** Handles the extension's log messages; returns whether the message was one. */
       handle(message) {
         if (message.type === 'logEntries') { entries = (message.entries || []).slice(-LIMIT); render(); return true; }
         if (message.type === 'logEntry') {

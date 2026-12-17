@@ -67,7 +67,6 @@ fn is_not_a_directory(err: &io::Error) -> bool {
     }
     #[cfg(windows)]
     {
-        // ERROR_DIRECTORY (267) / ERROR_PATH_NOT_FOUND (3)
         matches!(err.raw_os_error(), Some(3) | Some(267))
     }
     #[cfg(not(any(unix, windows)))]
@@ -217,8 +216,6 @@ fn resolve_deepest_real(
         if let Some(real_link) = try_realpath(&cur) {
             return Ok(join_segments(real_link, &trailing_segments));
         }
-        // Dangling symlink: resolve its link target relative to its parent directory
-        // and verify containment (including chained dangling symlinks).
         let link_target = fs::read_link(&cur)
             .map_err(|_| invalid_params(format!("Cannot read symlink: {target_path}")))?;
         let link_parent = cur.parent().unwrap_or_else(|| Path::new("."));
@@ -482,7 +479,6 @@ impl AcpHostManager {
     }
 
     /// Executes one ACP host capability RPC (`fs/*` or `terminal/*`).
-    /// Safe to run concurrently on background worker threads.
     pub fn handle_request(
         &self,
         chat_id: &str,
@@ -682,7 +678,6 @@ impl AcpHostManager {
                 Ok(json!({ "terminalId": terminal_id }))
             }
             Err(err) => {
-                // Mirror Node `spawn` error event behavior: record exited terminal with exitCode 1.
                 let mut output = BoundedOutput::new(limit);
                 output.append(format!("{err}\n").as_bytes());
                 let inner = Arc::new(TerminalInner {
@@ -823,7 +818,6 @@ impl AcpHostManager {
         kill_terminal_list(victims);
     }
 
-    /// Kills and removes all active terminal child trees across all chats and clears cache.
     pub fn shutdown(&self) {
         let victims: Vec<Arc<TerminalInner>> = {
             let mut st = lock(&self.state);
@@ -1025,7 +1019,6 @@ fn handle_write_text_file(
     if let Some(parent) = resolved.parent() {
         fs::create_dir_all(parent).map_err(|e| capability_error(e.to_string()))?;
     }
-    // Re-validate after mkdir to prevent symlink races.
     let resolved_str = resolved.to_string_lossy().into_owned();
     let verified = resolve_workspace_path(&resolved_str, cwd, workspace_roots, true)?;
     fs::write(&verified, content).map_err(|e| capability_error(e.to_string()))?;
@@ -1065,7 +1058,6 @@ mod tests {
         let roots = vec![cwd.clone()];
         let mgr = AcpHostManager::new();
 
-        // Write nested file inside workspace.
         let write_res = mgr
             .handle_request(
                 "chat-1",
@@ -1080,7 +1072,6 @@ mod tests {
             .expect("write inside workspace");
         assert_eq!(write_res, json!({}));
 
-        // Read full file.
         let full = mgr
             .handle_request(
                 "chat-1",
@@ -1104,7 +1095,6 @@ mod tests {
             .expect("read sliced");
         assert_eq!(sliced["content"], "line2\nline3");
 
-        // Reject invalid line/limit.
         assert_invalid_params(
             mgr.handle_request(
                 "chat-1",
@@ -1166,15 +1156,12 @@ mod tests {
         let secret = outside.join("secret.txt");
         fs::write(&secret, "top-secret").unwrap();
 
-        // 1. Existing symlink pointing outside workspace.
         symlink(&secret, ws.join("escape-read.txt")).unwrap();
-        // 2. Dangling symlink pointing to non-existent file outside workspace.
         symlink(
             outside.join("future-write.txt"),
             ws.join("escape-dangling.txt"),
         )
         .unwrap();
-        // 3. Symlink directory pointing outside workspace (for nested write).
         symlink(&outside, ws.join("escape-dir")).unwrap();
 
         let cwd = ws.to_string_lossy().into_owned();
@@ -1236,7 +1223,6 @@ mod tests {
         let roots = vec![cwd.clone()];
         let mgr = AcpHostManager::new();
 
-        // 1. Run short command with env + bounded output truncation.
         let created = mgr
             .handle_request(
                 "chat-term",
@@ -1282,7 +1268,6 @@ mod tests {
         assert_eq!(out["output"], "89ABCDEF");
         assert_eq!(out["exitStatus"]["exitCode"], 0);
 
-        // Release and verify late terminal/output still serves cached result.
         let rel = mgr
             .handle_request(
                 "chat-term",
@@ -1308,7 +1293,6 @@ mod tests {
         assert_eq!(late_out["truncated"], true);
         assert_eq!(late_out["exitStatus"]["exitCode"], 0);
 
-        // 2. Spawn long-running child, verify dispose_chat kills its PID cleanly.
         let pid_file = ws.join("sleeper.pid");
         let long = mgr
             .handle_request(
@@ -1325,7 +1309,6 @@ mod tests {
         let long_id = long["terminalId"].as_str().unwrap().to_owned();
         assert_eq!(mgr.active_terminal_count(), 1);
 
-        // Wait for PID file to appear.
         let mut child_pid = None;
         for _ in 0..80 {
             if let Ok(raw) = fs::read_to_string(&pid_file) {
@@ -1354,7 +1337,6 @@ mod tests {
         mgr.dispose_chat("chat-dispose");
         assert_eq!(mgr.active_terminal_count(), 0);
 
-        // Confirm child process is dead.
         let mut dead = false;
         for _ in 0..60 {
             if !clanker_core::process::is_pid_alive(child_pid) {

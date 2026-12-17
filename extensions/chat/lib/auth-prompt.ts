@@ -10,7 +10,6 @@ const { extensionRoot } = require('./paths.ts');
 const SCRIPT = path.join(extensionRoot(), 'lib', 'auth-prompt.ps1');
 const ICON = path.join(extensionRoot(), 'media', 'icon-toast.png');
 
-/** Linux: a desktop notification with the fix as its action button; `--wait` holds until it is clicked or closed and prints the action. */
 function showLinuxPrompt(block, spawnImpl) {
   const body = [block.message, ...(block.steps || []).map((step) => `• ${step}`)].filter(Boolean).join('\n');
   const args = ['--app-name', 'Clanker Controller', '--icon', ICON, '--urgency', 'critical', '--wait'];
@@ -21,10 +20,10 @@ function showLinuxPrompt(block, spawnImpl) {
     try { child = spawnImpl('notify-send', args, { stdio: ['ignore', 'pipe', 'ignore'] }); } catch { resolve('later'); return; }
     let out = '';
     child.stdout?.on('data', (chunk) => { out += chunk; });
-    child.on('error', () => resolve('later')); // no notify-send or no notification daemon: the in-chat banner still shows
+    child.on('error', () => resolve('later'));
     child.on('close', () => resolve(/^act\s*$/m.test(out) ? 'act' : 'later'));
   });
-  return { result, close() { try { child?.kill(); } catch { /* already gone */ } } };
+  return { result, close() { try { child?.kill(); } catch {   } } };
 }
 
 /** @returns {{ result: Promise<'act' | 'later'>, close(): void } | null} null on systems with neither Windows nor a Linux desktop to show it on. */
@@ -43,7 +42,7 @@ function showAuthPrompt(block, { platform = process.platform, spawnImpl = spawn,
     child.on('error', () => resolve('later'));
     child.on('close', () => resolve(/^act\s*$/m.test(out) ? 'act' : 'later'));
   });
-  return { result, close() { try { child?.kill(); } catch { /* already gone */ } } };
+  return { result, close() { try { child?.kill(); } catch {   } } };
 }
 
 module.exports = { showAuthPrompt, SCRIPT, ICON };

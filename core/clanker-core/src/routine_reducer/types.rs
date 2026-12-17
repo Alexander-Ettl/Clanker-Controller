@@ -4,7 +4,6 @@ use std::collections::BTreeMap;
 
 pub type Env = BTreeMap<String, String>;
 
-/// The frozen protocol version, serialized as the number 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
 pub struct V1;

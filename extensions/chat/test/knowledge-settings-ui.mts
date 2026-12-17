@@ -1,6 +1,3 @@
-// Settings > Knowledge: add form, linked repos in every state (synced, downloading, offline, sign-in needed on GitHub
-// Enterprise, local changes, chosen projects) and the actions they send. Pictures: out/ui-review/knowledge/.
-// Run: node extensions/chat/test/knowledge-settings-ui.mts
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -51,7 +48,6 @@ try {
 
     if (width === 900) {
       await pane.screenshot({ path: path.join(outDir, `pane-${theme}.png`) });
-      // Unlinking a project, switching to All projects, Sync now, Discard and Remove go to the host.
       await rows.nth(1).locator('.cs-skill-chip', { hasText: 'Design System' }).click();
       await rows.nth(1).locator('.cs-skill-chip', { hasText: 'All projects' }).click();
       await rows.nth(0).locator('.cs-kb-icon-btn').first().click();
@@ -62,7 +58,6 @@ try {
       assert.deepEqual(sent[0], { type: 'knowledge', action: 'links', id: 's2', scope: 'projects', projects: ['p1'] });
       assert.deepEqual(sent[1], { type: 'knowledge', action: 'links', id: 's2', scope: 'all' });
 
-      // Add form: empty input is refused in place; chosen projects start with this chat's project.
       await pane.locator('.cs-kb-add button[type="submit"]').click();
       assert.match(await pane.locator('[data-role="kbAddError"]').innerText(), /Enter a repo/);
       await pane.locator('[data-role="kbUrl"]').fill('https://ghe.acme-corp.com/platform/engineering-specs');
@@ -76,12 +71,10 @@ try {
       await send({ type: 'knowledgeError', text: 'That does not look like a GitHub repo address.' });
       assert.match(await pane.locator('[data-role="kbAddError"]').innerText(), /does not look like/);
 
-      // Empty state.
       await send({ ...STATE, sources: [] });
       assert.match(await pane.locator('.cs-kb-empty').innerText(), /No repos yet/);
       await send(STATE);
     } else {
-      // Narrow and light: nothing spills past the card.
       const overflow = await pane.evaluate((root) => [...root.querySelectorAll('.cs-kb-row, .cs-kb-add')].some((node) => node.scrollWidth > node.clientWidth + 1));
       assert.equal(overflow, false, 'rows fit at 400 px');
       await pane.screenshot({ path: path.join(outDir, `pane-${theme}-narrow.png`) });

@@ -191,6 +191,7 @@
       SPLIT_SVG: ROUTINE_SPLIT_SVG,
       setChatId(id) { chatId = id; instance?.setChatId(id); },
       getRun(id) { return instance?.getRun?.(id) || null; },
+      bindActions(anchor: HTMLElement, runId: string, laneId: string | null) { instance?.bindActions?.(anchor, runId, laneId); },
       getRunsForChat(id) { return instance?.getRunsForChat?.(id) || []; },
       onSnapshot(run, opts) {
         const ready = create();
@@ -4220,7 +4221,8 @@
     previewError: string;
     sending: boolean;
     contextCard: Record<'goal' | 'constraints' | 'decisions', string>;
-  } = { open: false, contactId: '', selected: new Set(), previewReq: 0, previewChatId: null, preview: null, previewError: '', sending: false, contextCard: { goal: '', constraints: '', decisions: '' } };
+    shareHandoff: boolean;
+  } = { open: false, contactId: '', selected: new Set(), previewReq: 0, previewChatId: null, preview: null, previewError: '', sending: false, shareHandoff: false, contextCard: { goal: '', constraints: '', decisions: '' } };
   function closeQueueDotsPopover() {
     queueDotsState.open = false;
     queueDotsState.sending = false;
@@ -4309,7 +4311,7 @@
         <div class="qdp-title"><strong>Send queue to</strong> ${dotPicker}</div>
         <button type="button" class="qdp-close" data-qdp-close aria-label="Close">×</button>
       </div>
-      <div class="qdp-meta">${syncBadge}<span class="qdp-hint">Chat and attachments are available when needed. ${autoApplies ? 'Clean changes apply automatically. Conflicts stay in review.' : 'Review each result before applying changes.'}</span></div>
+      <div class="qdp-meta">${syncBadge}<span class="qdp-hint">Prior chat excerpts are not shared by default. ${autoApplies ? 'Clean changes apply automatically. Conflicts stay in review.' : 'Review each result before applying changes.'}</span></div>
       <div class="qdp-list">
         ${candidates.map((item) => `
           <label class="qdp-item">
@@ -4321,6 +4323,7 @@
           </label>
         `).join('')}
       </div>
+      <label class="qdp-item"><input type="checkbox" data-qdp-handoff ${queueDotsState.shareHandoff ? 'checked' : ''}> Share a redacted brief of selected earlier chat excerpts with this Dot</label>
       <details class="qdp-meta"${
         Object.values(queueDotsState.contextCard).some(Boolean) ? ' open' : ''
       }>
@@ -4345,6 +4348,7 @@
     queueDotsPopEl.querySelectorAll('[data-qdp-close]').forEach((b) => b.addEventListener('click', () => closeQueueDotsPopover()));
     queueDotsPopEl.querySelector<HTMLSelectElement>('.qdp-select')?.addEventListener('change', (ev) => {
       queueDotsState.contactId = (ev.target as HTMLSelectElement).value;
+      queueDotsState.shareHandoff = false;
       requestQueueDotsPreview();
       renderQueueDotsPopover();
     });
@@ -4355,6 +4359,9 @@
         else queueDotsState.selected.delete(key);
         renderQueueDotsPopover();
       });
+    });
+    queueDotsPopEl.querySelector<HTMLInputElement>('[data-qdp-handoff]')?.addEventListener('change', (event) => {
+      queueDotsState.shareHandoff = (event.target as HTMLInputElement).checked;
     });
     for (const key of ['goal', 'constraints', 'decisions'] as const) {
       const field = queueDotsPopEl.querySelector<HTMLInputElement>(`[data-qdp-context="${key}"]`);
@@ -4372,6 +4379,7 @@
         contactId: queueDotsState.contactId,
         expectedSnapshot: pv?.snapshotKey,
         autoApply: autoApplies,
+        ...(queueDotsState.shareHandoff ? { shareHandoff: true } : {}),
         ...(Object.values(queueDotsState.contextCard).some((text) => text.trim()) ? { contextCard: queueDotsState.contextCard } : {}),
         keys,
       });
@@ -4394,6 +4402,7 @@
       preview: null,
       previewError: '',
       sending: false,
+      shareHandoff: false,
       contextCard: { goal: '', constraints: '', decisions: '' },
     };
     anchor.classList.add('is-active');
@@ -5709,6 +5718,28 @@
     (enabled.find(item => item.classList.contains('is-selected')) || enabled[0])?.focus({ preventScroll: true });
   }
   window.showClankerContextMenu = showContextMenu;
+  // Return focus to the actual row, not a disappearing menu button. Re-read state on
+  // activation: a new snapshot may have finished, paused or superseded the task.
+  function bindAgentContext(anchor: HTMLElement, label: string, entriesFor: () => { action: string; text: string; run: () => void; danger?: boolean }[]) {
+    anchor.setAttribute('aria-haspopup', 'menu');
+    const open = (event: MouseEvent | KeyboardEvent) => {
+      if (event instanceof KeyboardEvent && !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) return;
+      const entries = entriesFor();
+      if (!entries.length) return;
+      event.stopPropagation(); event.preventDefault();
+      anchor.focus({ preventScroll: true });
+      const rect = anchor.getBoundingClientRect();
+      const viaMouse = event instanceof MouseEvent && (event.clientX !== 0 || event.clientY !== 0);
+      showContextMenu(viaMouse ? event.clientX : rect.left, viaMouse ? event.clientY : rect.bottom,
+        label, entries.map(({ action, text, danger }) => ({ action, text, danger,
+          run: () => { if (anchor.isConnected) entriesFor().find(entry => entry.action === action)?.run(); },
+        })));
+    };
+    anchor.oncontextmenu = open;
+    anchor.onkeydown = open;
+  }
+  window.bindAgentContext = bindAgentContext;
+
 
   function showConfirmDialog(options = {}) {
     if (window.ClankerUi?.dialog?.showConfirmDialog) {
@@ -9213,6 +9244,7 @@
   composerActions.insertBefore(stopBtn, sendBtn);
 
   let busy = false;
+  let codexWriterWait: { stage: 'codex-lock'; since: number; retryAt: number; progress: null } | null = null;
   let isCompacting = false;
   let activeCompactDivider = null;
   let queuePaused = false;
@@ -9373,6 +9405,8 @@
       : queueing ? (queuePaused ? `Add to the paused queue (Enter). ${ctrlLabel}.` : (!busy && !turnQueue.length && otherScheduled ? `Queue behind scheduled prompts (Enter). ${ctrlLabel}.` : `Queue for after this turn (Enter). ${ctrlLabel}. Right-click for options.`))
       : editingQueue ? (promptInput.value.trim() || attachments.length || replyQuotes.length || selectedSkills.length ? `Save queue edits (Enter). ${ctrlLabel}.` : 'Nothing left: delete this queued prompt (Enter)') : 'Send';
     if (sendBtn.title !== nextTitle) sendBtn.title = nextTitle;
+    if (busy && hasText && !editingQueue && !scheduleArmed && !sendDisabled) sendBtn.setAttribute('aria-haspopup', 'menu');
+    else sendBtn.removeAttribute('aria-haspopup');
     const polishDisabled = micWrap.classList.contains('is-polishing') || !promptInput.value.trim();
     if (polishBtn.disabled !== polishDisabled) polishBtn.disabled = polishDisabled;
     syncSkillPins();
@@ -9383,11 +9417,13 @@
     busy = next;
     document.body.classList.toggle('is-turn-busy', next);
     if (!next) {
+      codexWriterWait = null;
       railWorking = null;
       turnLastDeltaAt = 0;
       turnLastToolEndAt = 0;
       turnHadTools = false;
       activeTurnEmote = '';
+      compactPending = undefined;
     }
     renderComposerState(); syncPending(); renderProjectList();
     if (changed) renderTurnQueue();
@@ -9410,6 +9446,7 @@
   let turnHadTools = false;
   let pendingSwapTimer = 0;
   let pendingEmoteSwapTimer = 0;
+  let compactPending: { key: string; state: { activity: string; since: number } } | undefined;
 
   // One status follows the active turn, including work hidden inside folded steps.
   function createPendingIndicator() {
@@ -9462,7 +9499,40 @@
     if (event.animationName === 'pending-in') pendingEl.classList.remove('is-entering');
   });
   const startWaits: { turn: { state?: any; timer?: ReturnType<typeof setTimeout> | null }; scheduler: { state?: any; timer?: ReturnType<typeof setTimeout> | null } } = { turn: {}, scheduler: {} };
-  const startWait = () => startWaits.turn.state || startWaits.scheduler.state;
+  const startWait = () => codexWriterWait || startWaits.turn.state || startWaits.scheduler.state;
+  function setCodexWriterWait(value: { since?: number; retryAt?: number } | null, paint = true) {
+    codexWriterWait = value && Number.isFinite(value.since) && Number.isFinite(value.retryAt)
+      ? { stage: 'codex-lock', since: value.since, retryAt: value.retryAt, progress: null } : null;
+    if (paint) { syncPending(); renderPendingClock(); syncPendingClockTick(); }
+  }
+  function renderCodexWriterClock({ since, retryAt }: { since: number; retryAt: number }, now: number) {
+    const elapsed = Math.max(0, now - since);
+    const retrySeconds = Math.ceil((retryAt - now) / 1000);
+    const label = elapsed >= 60_000 ? 'Codex lock still held' : 'Waiting for Codex lock';
+    const set = (node: HTMLElement, value: string) => { if (node.textContent !== value) node.textContent = value; };
+    pendingEl.classList.add('is-waiting');
+    pendingEl.classList.remove('is-tool', 'is-timer', 'is-emote', 'is-emote-only', 'is-compact-active');
+    if (pendingEl.dataset.stage !== 'codex-lock') pendingEl.dataset.stage = 'codex-lock';
+    pendingEl.removeAttribute('role');
+    pendingEl.removeAttribute('aria-label');
+    pendingEl.title = 'Close this conversation in the other Codex app. Stop cancels only this waiting send.';
+    pendingToolIcon.hidden = true;
+    delete pendingToolIcon.dataset.kind;
+    pendingEmote.hidden = true;
+    pendingProgress.hidden = true;
+    pendingProgress.removeAttribute('aria-valuenow');
+    if (pendingHoverTool) {
+      pendingHoverTool.classList.remove('is-in-pending');
+      pendingHoverTool = null;
+      pendingEl.removeAttribute('tabindex');
+      if (hoverAnchor === pendingEl) closeToolHover();
+    }
+    set(pendingLabel, label);
+    set(pendingLive, label);
+    set(pendingDetail, retrySeconds > 0 ? 'Retry in ' + retrySeconds + 's' : 'Checking lock…');
+    set(pendingTime, elapsed >= 1000 ? formatDuration(elapsed) : '');
+    set(pendingTotalTime, '');
+  }
   // Monetary comparisons live in Settings, including the current chat's estimate.
   function renderChatCost(usd) {
     chatSettings.chatCost(usd);
@@ -9470,6 +9540,9 @@
   // Show the oldest active tool once it has been running for two seconds, so quick tool calls don't flash.
   function renderPendingClock() {
     const now = Date.now();
+    // Writer lock is explicitly before any accepted turn; leave tool and
+    // normal/compact activity rendering untouched.
+    if (codexWriterWait) { renderCodexWriterClock(codexWriterWait, now); return; }
     const preparing = startWait();
     const host = !preparing && pendingEl.isConnected ? turnHost() : null;
     let activeTool: HTMLElement | null = null;
@@ -9501,9 +9574,8 @@
       const tip = preparing.source === 'scheduler' ? 'Clanker sends scheduled prompts once their checks pass.'
         : (turnQueue.length || busy) ? 'Your queued prompts send as soon as this finishes.' : 'Your prompt sends as soon as this finishes.';
       if (pendingEl.title !== tip) pendingEl.title = tip;
-    } else {
-      if (pendingEl.dataset.stage !== undefined) delete pendingEl.dataset.stage;
-      if (pendingEl.title) pendingEl.title = '';
+    } else if (pendingEl.dataset.stage !== undefined) {
+      delete pendingEl.dataset.stage;
     }
     let ms = preparing ? Math.max(0, now - preparing.since) : turnStartedAt ? now - turnStartedAt : 0;
     let totalClock = '';
@@ -9516,35 +9588,60 @@
       const totalMs = Math.max(turnStartedAt ? now - turnStartedAt : 0, ms);
       if (totalMs >= 1000) totalClock = `${formatDuration(totalMs)} total`;
     }
-    const streamState = liveThought
-      ? 'reasoning'
-      : (turnLastDeltaAt && now - turnLastDeltaAt < 3500)
-        ? 'writing'
-        : (turnLastToolEndAt && now - turnLastToolEndAt < 3500)
-          ? 'reading_results'
-          : (turnHadTools && turnLastToolEndAt && now - turnLastToolEndAt < 12000)
-            ? 'planning'
-            : 'idle';
-    const toolDisplay = tool ? toolDisplayName(tool.name, kind) : '';
-    const narrow = typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 260;
-    const picked = window.ClankerStatusWords?.pickStatusWord({
-      mode: statusWordingMode,
-      narrow,
-      preparing: Boolean(preparing),
-      wait: Boolean(wait),
-      toolKind: kind,
-      toolDisplay,
-      state: streamState,
-      elapsedMs: ms,
-      seed: `${currentChatId || ''}:${turnStartedAt || 0}:${turnStatusNonce || freshStatusNonce()}`,
-      liveEmote: activeTurnEmote,
-      detailLevel: effectiveDetailLevel(),
-    }) || {
-      label: preparing ? 'Getting ready' : wait ? 'Timer'
-        : kind === 'shell' ? 'Running command' : toolDisplay ? `Running tool · ${toolDisplay}` : 'Thinking',
-      announced: preparing ? 'Getting ready' : wait ? 'Timer'
-        : kind === 'shell' ? 'Running command' : toolDisplay ? `Running tool: ${toolDisplay}` : 'Thinking',
-    };
+    const words = window.ClankerStatusWords;
+    const detailLevel = effectiveDetailLevel();
+    const compact = detailLevel === 1 && statusWordingMode === 'emote' && Boolean(words?.classifyCompactActivity);
+    const seed = `${currentChatId || ''}:${turnStartedAt || 0}:${turnStatusNonce || freshStatusNonce()}`;
+    const writing = Boolean(turnLastDeltaAt && now - turnLastDeltaAt < 3500);
+    let picked;
+    if (compact) {
+      // Only tool identifiers/protocol kinds and receipt of a reply delta are inputs.
+      // Avoid tool.kind here: its existing display-oriented classification can use argument text.
+      const candidate = words.classifyCompactActivity({
+        preparing: Boolean(preparing),
+        waiting: Boolean(wait),
+        toolName: tool?.name || '',
+        toolKind: tool ? toolKind(tool.name, tool.acpKind) : '',
+        writing,
+      });
+      const state = words.settleCompactActivity(compactPending?.key === seed ? compactPending.state : undefined, candidate, now);
+      compactPending = { key: seed, state };
+      picked = words.compactActivityWord(state.activity, seed, activeTurnEmote);
+    } else {
+      compactPending = undefined;
+      const streamState = liveThought
+        ? 'reasoning'
+        : writing
+          ? 'writing'
+          : (turnLastToolEndAt && now - turnLastToolEndAt < 3500)
+            ? 'reading_results'
+            : (turnHadTools && turnLastToolEndAt && now - turnLastToolEndAt < 12000)
+              ? 'planning'
+              : 'idle';
+      const toolDisplay = tool ? toolDisplayName(tool.name, kind) : '';
+      const narrow = typeof window !== 'undefined' && window.innerWidth > 0 && window.innerWidth < 260;
+      picked = words?.pickStatusWord({
+        mode: statusWordingMode,
+        narrow,
+        preparing: Boolean(preparing),
+        wait: Boolean(wait),
+        toolKind: kind,
+        toolDisplay,
+        state: streamState,
+        elapsedMs: ms,
+        seed,
+        liveEmote: activeTurnEmote,
+        detailLevel,
+      }) || {
+        label: preparing ? 'Getting ready' : wait ? 'Timer'
+          : kind === 'shell' ? 'Running command' : toolDisplay ? `Running tool · ${toolDisplay}` : 'Thinking',
+        announced: preparing ? 'Getting ready' : wait ? 'Timer'
+          : kind === 'shell' ? 'Running command' : toolDisplay ? `Running tool: ${toolDisplay}` : 'Thinking',
+      };
+    }
+    pendingEl.classList.toggle('is-compact-active', compact && busy && !preparing && !wait);
+    const compactTip = compact ? picked.announced : '';
+    if (!preparing && pendingEl.title !== compactTip) pendingEl.title = compactTip;
     const nextEmoji = typeof picked.emoji === 'string' ? picked.emoji : '';
     const isEmote = Boolean(nextEmoji);
     const isEmoteOnly = Boolean(isEmote && picked.emoteOnly);
@@ -9554,7 +9651,7 @@
       pendingEmote.hidden = !isEmote;
       if (isEmote && pendingEmote.textContent !== nextEmoji) {
         pendingEmote.textContent = nextEmoji;
-        if (pendingEl.isConnected && !REDUCED_MOTION.matches && !window.ClankerEffects?.enabled()) {
+        if (!compact && pendingEl.isConnected && !REDUCED_MOTION.matches && !window.ClankerEffects?.enabled()) {
           pendingEmote.classList.remove('is-popping');
           void pendingEmote.offsetWidth;
           pendingEmote.classList.add('is-popping');
@@ -9568,7 +9665,7 @@
     }
     if (pendingLabel.textContent !== picked.label) {
       pendingLabel.textContent = picked.label;
-      if (pendingEl.isConnected && !REDUCED_MOTION.matches && !window.ClankerEffects?.enabled()) {
+      if (!compact && pendingEl.isConnected && !REDUCED_MOTION.matches && !window.ClankerEffects?.enabled()) {
         pendingLabel.classList.remove('is-swapping');
         void pendingLabel.offsetWidth;
         pendingLabel.classList.add('is-swapping');
@@ -9580,7 +9677,7 @@
     if (pendingLive && pendingLive.textContent !== picked.announced) pendingLive.textContent = picked.announced;
     const pct = preparing && preparing.progress !== null ? Math.round(preparing.progress * 100) : null;
     const detail = preparing ? [preparing.label, pct !== null ? `${pct}%` : ''].filter(Boolean).join(' ')
-      : tool ? (activeTool.querySelector('.tool-label')?.textContent || tool.command).trim() : '';
+      : !compact && tool ? (activeTool.querySelector('.tool-label')?.textContent || tool.command).trim() : '';
     if (pendingDetail.textContent !== detail) pendingDetail.textContent = detail;
     const hoverTool = tool ? activeTool : null;
     if (pendingHoverTool !== hoverTool) {
@@ -9590,6 +9687,13 @@
       if (hoverTool) pendingEl.tabIndex = 0;
       else pendingEl.removeAttribute('tabindex');
       if (hoverAnchor === pendingEl) closeToolHover();
+    }
+    if (compact && hoverTool) {
+      if (pendingEl.getAttribute('role') !== 'group') pendingEl.setAttribute('role', 'group');
+      if (pendingEl.getAttribute('aria-label') !== picked.announced) pendingEl.setAttribute('aria-label', picked.announced);
+    } else if (pendingEl.hasAttribute('role')) {
+      pendingEl.removeAttribute('role');
+      pendingEl.removeAttribute('aria-label');
     }
     const hasProgress = pct !== null;
     if (pendingProgress.hidden !== !hasProgress) pendingProgress.hidden = !hasProgress;
@@ -12803,21 +12907,50 @@
   }
 
   sendBtn.addEventListener('click', () => sendPrompt());
-  sendBtn.addEventListener('contextmenu', (event) => {
-    if (!busy || sendBtn.disabled || editingQueue || scheduleArmed) return;
-    const hasReviewQuotes = replyQuotes.some((q) => q.kind === 'diff-review' || q.kind === 'comment');
-    if (!promptInput.value.trim() && !selectedSkills.length && !hasReviewQuotes) return;
-    event.preventDefault();
-    event.stopPropagation();
+  function canOpenSendOptions() {
+    return busy && !sendBtn.hidden && !sendBtn.disabled && !editingQueue && !scheduleArmed
+      && Boolean(promptInput.value.trim() || selectedSkills.length || replyQuotes.some(q => q.kind === 'diff-review' || q.kind === 'comment'));
+  }
+  function showSendOptions(x: number, y: number) {
     const mod = isMac ? '⌘' : 'Ctrl+';
-    const steerHint = ctrlEnterBehavior === 'steer' ? `${mod}↵` : `${mod}⇧↵`;
-    const interruptHint = ctrlEnterBehavior === 'interrupt' ? `${mod}↵` : `${mod}⇧↵`;
-    showContextMenu(event.clientX, event.clientY, 'Send options', [
+    const keepsRunning = ctrlEnterBehavior === 'steer';
+    const steerHint = keepsRunning ? mod + '↵' : mod + '⇧↵';
+    const interruptHint = keepsRunning ? mod + '⇧↵' : mod + '↵';
+    const chat = currentChatId, turn = turnStartedAt, draft = composedPromptText(), model = pendingModelId || activeModelId;
+    const files = attachments.map(file => file.path || file.requestId);
+    const uploadsPending = () => attachments.some(file => file.pending)
+      || [...pendingUriDrops.values()].some(drop => drop.chatId === currentChatId);
+    let used = false;
+    function interruptDraft() {
+      if (used || !canOpenSendOptions() || chat !== currentChatId || turn !== turnStartedAt
+        || draft !== composedPromptText() || model !== (pendingModelId || activeModelId)
+        || files.length !== attachments.length || files.some((file, i) => file !== (attachments[i].path || attachments[i].requestId))
+        || uploadsPending()) return; // nothing is interrupted or cleared for a stale menu/upload
+      used = true;
+      void sendPrompt({ steer: true, steerMode: 'interrupt' });
+    }
+    const anchor = sendBtn.getBoundingClientRect();
+    showContextMenu(x, y, 'Send options', [
       { icon: QUEUE_ICONS.steer, text: 'Send without interrupting', hint: steerHint, action: 'sendSteer', run: () => { void sendPrompt({ steer: true, steerMode: 'steer' }); } },
-      { icon: QUEUE_ICONS.interrupt, text: 'Send & interrupt', hint: interruptHint, action: 'sendInterrupt', run: () => { void sendPrompt({ steer: true, steerMode: 'interrupt' }); } },
+      { icon: QUEUE_ICONS.interrupt, text: keepsRunning ? 'Interrupt & send now' : 'Send & interrupt', hint: interruptHint, action: 'sendInterrupt',
+        disabled: uploadsPending(), title: uploadsPending() ? 'Wait for attachments to finish' : 'Interrupt this Clanker turn only, then send this draft', run: interruptDraft },
       { divider: true },
       { icon: QUEUE_ICONS.send, text: 'Add to queue', hint: '↵', action: 'queue', run: () => { void sendPrompt({ steer: false }); } },
-    ], sendBtn, { className: 'is-queue-menu' });
+    ], sendBtn, { className: 'is-queue-menu', anchor });
+  }
+  sendBtn.addEventListener('contextmenu', (event) => {
+    if (!canOpenSendOptions()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const box = sendBtn.getBoundingClientRect();
+    showSendOptions(event.clientX || box.left, event.clientY || box.bottom);
+  });
+  sendBtn.addEventListener('keydown', (event) => {
+    if ((event.key !== 'ContextMenu' && !(event.key === 'F10' && event.shiftKey)) || !canOpenSendOptions()) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const box = sendBtn.getBoundingClientRect();
+    showSendOptions(box.left, box.top);
   });
   stopBtn.addEventListener('click', () => { stopTurn(); promptInput.focus(); });
   scheduleBtn.addEventListener('click', renderComposerState);
@@ -14985,7 +15118,7 @@
   // instead of in the transcript. The robot chip counts the ones still working; its sheet
   // shows each one's task, reply and steps, and how long ago it last did anything.
   const AGENT_QUIET_MS = 90000; // a working agent silent this long reads as "quiet", worth a look
-  const AGENT_STATUS = { running: 'Working', background: 'Working in the background', reconnecting: 'Reconnecting', done: 'Done', failed: 'Failed', stopped: 'Stopped', ended: 'Ended with the session' };
+  const AGENT_STATUS = { running: 'Working', background: 'Working in the background', reconnecting: 'Reconnecting', paused: 'Paused', pending: 'Pending', queued: 'Queued', done: 'Done', failed: 'Failed', stopped: 'Stopped', ended: 'Ended with the session' };
   const agentsBtn = document.getElementById('agentsBtn');
   const agentsModal = createModal('agentsModal', 'Agents');
   agentsModal.body.classList.add('agents-body');
@@ -15063,8 +15196,10 @@
     if (el.textContent !== text) el.textContent = text;
   }
 
-  const AGENT_SHORT_STATUS = { running: 'Running', background: 'Background', reconnecting: 'Reconnecting', quiet: 'Quiet', done: 'Done', failed: 'Failed', stopped: 'Stopped', ended: 'Ended' };
+  const AGENT_SHORT_STATUS = { running: 'Running', background: 'Background', reconnecting: 'Reconnecting', quiet: 'Quiet', paused: 'Paused', pending: 'Pending', queued: 'Queued', done: 'Done', failed: 'Failed', stopped: 'Stopped', ended: 'Ended' };
+  const WAITING_ROUTINE_LANES = new Set(['paused', 'pending', 'queued']);
   const agentWorking = (agent) => agent.status === 'running' || agent.status === 'background';
+  const agentWaiting = (agent) => agent.isWorktreeLane && WAITING_ROUTINE_LANES.has(agent.status);
   function parseReconnectNotice(text, explicitKind = '') {
     const raw = String(text || '').trim();
     if (!raw) return null;
@@ -15400,7 +15535,7 @@
     if (status === 'running' || status === 'verifying') return 'running';
     if (status === 'done' || status === 'merged') return 'done';
     if (status === 'failed' || status === 'conflict') return 'failed';
-    if (status === 'paused' || status === 'pending' || status === 'queued') return 'background';
+    if (WAITING_ROUTINE_LANES.has(status)) return status;
     return 'ended';
   }
 
@@ -15471,7 +15606,12 @@
       }
       if (shownAgentId === id && !agentsModal.el.hidden) {
         syncAgentLogStatus(agent);
+        refreshRoutineInspector(run.runId, laneId);
       }
+    }
+    const runOnly = agentPane.querySelector<HTMLElement>('[data-routine-only]');
+    if (!agentsModal.el.hidden && !shownAgentId && runOnly?.dataset.routineOnly === run.runId) {
+      refreshRoutineInspector(run.runId, null, runOnly);
     }
     if (changed) {
       refreshAgents();
@@ -15500,9 +15640,23 @@
     const targetId = laneId && subagents.has(`${prefix}${laneId}`)
       ? `${prefix}${laneId}`
       : [...subagents.keys()].find((k) => k.startsWith(prefix)) || null;
-    if (targetId) shownAgentId = targetId;
     openModal(agentsModal);
-    if (shownAgentId && subagents.has(shownAgentId)) showAgent(shownAgentId);
+    if (targetId) {
+      showAgent(targetId);
+    } else if (run) {
+      shownAgentId = null;
+      agentLog?.disposeBubbles?.();
+      agentLog = null;
+      const title = document.createElement('h3');
+      title.className = 'agents-title';
+      title.textContent = run.title || 'Routine';
+      const runOnly = document.createElement('div');
+      runOnly.dataset.routineOnly = runId;
+      agentPane.replaceChildren(title, runOnly);
+      refreshRoutineInspector(runId, null, runOnly);
+      renderAgentTabs();
+    }
+    agentsModal.el.querySelector<HTMLElement>('.fs-modal-close')?.focus({ preventScroll: true });
     refreshAgents();
   }
 
@@ -15739,6 +15893,15 @@
       meta,
       fullText: [label, statsText, timeText].filter(Boolean).join(' · '),
     };
+  }
+  function inlineAgentPlainStatus(agent) {
+    if (agent.reconnecting) return 'Reconnecting';
+    if (agent.status === 'background') return 'Working in background';
+    if (agentWorking(agent)) return 'Working';
+    if (agent.status === 'failed') return 'Failed';
+    if (agent.status === 'stopped') return 'Stopped';
+    if (agent.status === 'cancelled' || agent.status === 'canceled') return 'Cancelled';
+    return 'Done';
   }
   function inlineAgentTone(agent) {
     const cls = agentState(agent).cls;
@@ -15980,7 +16143,7 @@
       return;
     }
     if (refs.forkWrap && refs.forkWrap.hidden) refs.forkWrap.hidden = false;
-    const colCount = width < 360 ? 1 : width < 540 ? Math.min(count, 2) : width >= 680 && count >= 4 ? 4 : Math.min(count, 3);
+    const colCount = width < 245 ? 1 : width < 540 ? Math.min(count, 2) : width >= 680 && count >= 4 ? 4 : Math.min(count, 3);
     if (refs.grid.style.getPropertyValue('--ia-cols') !== String(colCount)) {
       refs.grid.style.setProperty('--ia-cols', String(colCount));
     }
@@ -16261,13 +16424,15 @@
       if (group.mode !== 'single') {
         group.mode = 'single';
         group.colsById.clear();
-        group.el.innerHTML = `<div class="ia-single"><span class="ia-node-diamond" aria-hidden="true"></span><button type="button" class="ia-single-btn"><span class="ia-single-name"></span><span class="ia-single-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-single-sub"></span></span><span class="ia-status-pill"><span class="pending-orb ia-spinner" aria-hidden="true" hidden></span><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-status-text"></span></span>${IA_OPEN_SVG}</button></div>`;
+        group.el.innerHTML = `<div class="ia-single"><span class="ia-node-diamond" aria-hidden="true"></span><button type="button" class="ia-single-btn"><span class="ia-agent-identity"></span><span class="ia-single-name"></span><span class="ia-single-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-single-sub"></span></span><span class="ia-status-pill"><span class="pending-orb ia-spinner" aria-hidden="true" hidden></span><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-status-text"></span><span class="ia-plain-status"></span></span>${IA_OPEN_SVG}</button></div>`;
         const btn = group.el.querySelector('.ia-single-btn');
         btn.addEventListener('click', () => openAgentById(btn.dataset.agentId));
         group.refs = {
           diamond: group.el.querySelector('.ia-node-diamond'),
           btn,
           name: btn.querySelector('.ia-single-name'),
+          identity: btn.querySelector('.ia-agent-identity'),
+          plainStatus: btn.querySelector('.ia-plain-status'),
           modelWrap: btn.querySelector('.ia-single-model'),
           mark: btn.querySelector('.ia-mark'),
           sub: btn.querySelector('.ia-single-sub'),
@@ -16285,8 +16450,12 @@
       const activity = inlineAgentActivity(agent);
       refs.btn.dataset.agentId = agent.id;
       refs.btn.dataset.agent = agent.provider || 'claude';
-      refs.btn.setAttribute('aria-label', `Open agent ${name} (${activity.fullText})`);
-      refs.btn.title = `${name}${sub ? ` · ${sub}` : ''} — click to inspect agent`;
+      const plain = inlineAgentPlainStatus(agent);
+      const identity = providerDisplayName(agent.provider) || 'Agent';
+      refs.btn.setAttribute('aria-label', `Inspect ${identity}: ${name} · ${plain}`);
+      refs.btn.title = 'Inspect agent';
+      setAgentText(refs.identity, identity);
+      setAgentText(refs.plainStatus, plain);
       refs.diamond.className = `ia-node-diamond${tone ? ` ${tone}` : ''}`;
       paintInlineMark(refs.mark, agent);
       setAgentText(refs.name, name);
@@ -16308,7 +16477,7 @@
     if (group.mode !== 'group') {
       group.mode = 'group';
       group.colsById.clear();
-      group.el.innerHTML = `<div class="ia-group"><div class="ia-head"><span class="ia-node-diamond" aria-hidden="true"></span><div class="ia-head-main"><span class="ia-head-lead"><span class="ia-head-icon" aria-hidden="true"></span><span class="ia-head-title"></span></span><span class="ia-kind-badge">Report back</span><span class="ia-head-count"></span><span class="ia-head-status"></span></div><button type="button" class="ia-head-open">Inspect</button></div><div class="ia-swarm-bar" hidden aria-hidden="true"><span class="ia-swarm-seg is-ok"></span><span class="ia-swarm-seg is-err"></span><span class="ia-swarm-seg is-run"></span></div><div class="ia-manifold is-fork"><svg aria-hidden="true"></svg></div><div class="ia-swarm-body"><div class="ia-grid"></div><div class="ia-swarm-fold" hidden><button type="button" class="ia-swarm-toggle" aria-expanded="false"><span class="ia-swarm-chevron" aria-hidden="true"></span><span class="ia-swarm-toggle-label"></span><span class="ia-swarm-toggle-meta"></span></button><div class="ia-grid is-done-grid" hidden></div></div></div><div class="ia-manifold is-converge" hidden><svg aria-hidden="true"></svg></div></div>`;
+      group.el.innerHTML = `<div class="ia-group"><div class="ia-head"><span class="ia-node-diamond" aria-hidden="true"></span><div class="ia-head-main"><span class="ia-head-lead"><span class="ia-head-icon" aria-hidden="true"></span><button type="button" class="ia-head-open ia-head-title"></button><span class="ia-head-simple"></span></span><span class="ia-head-count"></span><span class="ia-head-status"></span></div></div><div class="ia-swarm-bar" hidden aria-hidden="true"><span class="ia-swarm-seg is-ok"></span><span class="ia-swarm-seg is-err"></span><span class="ia-swarm-seg is-run"></span></div><div class="ia-manifold is-fork"><svg aria-hidden="true"></svg></div><div class="ia-swarm-body"><div class="ia-grid"></div><div class="ia-swarm-fold" hidden><button type="button" class="ia-swarm-toggle" aria-expanded="false"><span class="ia-swarm-chevron" aria-hidden="true"></span><span class="ia-swarm-toggle-label"></span><span class="ia-swarm-toggle-meta"></span></button><div class="ia-grid is-done-grid" hidden></div></div></div><div class="ia-manifold is-converge" hidden><svg aria-hidden="true"></svg></div></div>`;
       const openBtn = group.el.querySelector('.ia-head-open');
       openBtn.addEventListener('click', () => {
         const target = group.agents.find((a) => a.status === 'failed') || group.agents.find(agentWorking) || group.agents[0];
@@ -16324,6 +16493,8 @@
         diamond: group.el.querySelector('.ia-node-diamond'),
         headIcon: group.el.querySelector('.ia-head-icon'),
         headTitle: group.el.querySelector('.ia-head-title'),
+        headSimple: group.el.querySelector('.ia-head-simple'),
+        headOpen: openBtn,
         headCount: group.el.querySelector('.ia-head-count'),
         headStatus: group.el.querySelector('.ia-head-status'),
         swarmBar: group.el.querySelector('.ia-swarm-bar'),
@@ -16367,10 +16538,14 @@
       : group.council
         ? `Council · ${agents.length} ${agents.length === 1 ? 'reviewer' : 'reviewers'}`
         : `Parallel agents · ${agents.length}`;
+    const simpleKind = group.council ? 'Review team' : 'Parallel agents';
+    const simpleTitle = sharedTopic ? `${simpleKind} · ${sharedTopic}` : simpleKind;
+    setAgentText(refs.headSimple, simpleTitle);
     setAgentText(refs.headTitle, title);
+    refs.headOpen.setAttribute('aria-label', `Inspect ${simpleTitle}`);
     refs.headTitle.title = title;
     // Topic headings omit the count; preserve it in the compact, spline-free view.
-    setAgentText(refs.headCount, sharedTopic ? `${agents.length} ${group.council ? 'reviewers' : 'agents'}` : '');
+    setAgentText(refs.headCount,  `${agents.length} ${group.council ? 'reviewers' : 'agents'}`);
     const statusSummary = workingCount && doneCount
       ? (failedCount
         ? [ `${failedCount} failed`, `${workingCount} running`, okCount ? `${okCount} reported` : '' ].filter(Boolean).join(' · ')
@@ -16419,7 +16594,7 @@
         const colEl = document.createElement('div');
         colEl.className = 'ia-col';
         colEl.dataset.agentId = agent.id;
-        colEl.innerHTML = `<span class="ia-col-spine" aria-hidden="true"></span><button type="button" class="ia-col-btn"><span class="ia-col-top"><span class="ia-col-swarm-mark" aria-hidden="true"></span><span class="ia-col-name"></span><span class="ia-col-dur"></span><span class="pending-orb ia-spinner ia-top-spinner" aria-hidden="true" hidden></span><span class="ia-dot ia-top-dot" aria-hidden="true"></span>${IA_OPEN_SVG}</span><span class="ia-col-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-col-model-text"></span><span class="ia-col-model-open" aria-hidden="true">${IA_OPEN_SVG}</span></span><span class="ia-col-swarm-sub"></span><span class="ia-col-meta"><span class="pending-orb ia-spinner" aria-hidden="true" hidden></span><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-col-meta-text"></span></span><span class="ia-col-telemetry"><span class="ia-col-stats"></span><span class="ia-col-time"></span></span></button>`;
+        colEl.innerHTML = `<span class="ia-col-spine" aria-hidden="true"></span><button type="button" class="ia-col-btn"><span class="ia-roster-row"><span class="ia-roster-name"></span><span class="ia-roster-status"></span></span><span class="ia-col-top"><span class="ia-col-swarm-mark" aria-hidden="true"></span><span class="ia-col-name"></span><span class="ia-col-dur"></span><span class="pending-orb ia-spinner ia-top-spinner" aria-hidden="true" hidden></span><span class="ia-dot ia-top-dot" aria-hidden="true"></span>${IA_OPEN_SVG}</span><span class="ia-col-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-col-model-text"></span><span class="ia-col-model-open" aria-hidden="true">${IA_OPEN_SVG}</span></span><span class="ia-col-swarm-sub"></span><span class="ia-col-meta"><span class="pending-orb ia-spinner" aria-hidden="true" hidden></span><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-col-meta-text"></span></span><span class="ia-col-telemetry"><span class="ia-col-stats"></span><span class="ia-col-time"></span></span></button>`;
         const btn = colEl.querySelector('.ia-col-btn');
         btn.addEventListener('click', () => openAgentById(colEl.dataset.agentId || agent.id));
         col = {
@@ -16427,6 +16602,8 @@
           spine: colEl.querySelector('.ia-col-spine'),
           btn,
           top: colEl.querySelector('.ia-col-top'),
+          rosterName: colEl.querySelector('.ia-roster-name'),
+          rosterStatus: colEl.querySelector('.ia-roster-status'),
           swarmMark: colEl.querySelector('.ia-col-swarm-mark'),
           name: colEl.querySelector('.ia-col-name'),
           dur: colEl.querySelector('.ia-col-dur'),
@@ -16462,7 +16639,11 @@
       col.btn.classList.toggle('is-err', tone === 'is-err');
       col.btn.classList.toggle('is-run', tone === 'is-run');
       col.spine.className = `ia-col-spine${tone ? ` ${tone}` : ''}`;
-      col.btn.setAttribute('aria-label', `Open ${seatName}${modelLabel ? ` (${modelLabel})` : ''} · ${activity.fullText}`);
+      const plain = inlineAgentPlainStatus(agent);
+      const identity = providerDisplayName(agent.provider) || 'Agent';
+      setAgentText(col.rosterName, sharedTopic ? identity : `${identity} · ${seatName}`);
+      setAgentText(col.rosterStatus, plain);
+      col.btn.setAttribute('aria-label', `Inspect ${identity}: ${seatName} · ${plain}`);
       col.btn.title = `${seatName}${modelLabel ? ` · ${modelLabel}` : ''} — click to inspect`;
       paintInlineMark(col.mark, agent);
       if (isSwarm) paintInlineMark(col.swarmMark, agent);
@@ -16549,6 +16730,8 @@
   function refreshAgents() {
     const all = [...subagents.values()];
     const working = all.filter(agentWorking);
+    const waiting = all.filter(agentWaiting).length;
+    const done = all.length - working.length - waiting;
     const hasWorktrees = all.some((agent) => agent.isWorktreeLane);
     const hasAgents = all.length > 0;
     agentsBtn.hidden = !hasAgents && !enabledSidebarControls.has('agents');
@@ -16561,17 +16744,23 @@
       badge.hidden = !hasAgents;
       setAgentText(badge, String(working.length || all.length));
     }
-    const label = !hasAgents ? 'Agents' : working.length ? `${working.length} ${working.length === 1 ? 'agent' : 'agents'} working` : `${all.length} ${all.length === 1 ? 'agent' : 'agents'} finished`;
+    const label = !hasAgents ? 'Agents'
+      : waiting ? [working.length && `${working.length} working`, `${waiting} waiting`, done && `${done} finished`].filter(Boolean).join(', ')
+      : working.length ? `${working.length} ${working.length === 1 ? 'agent' : 'agents'} working`
+      : `${done} ${done === 1 ? 'agent' : 'agents'} finished`;
     if (agentsBtn.getAttribute('aria-label') !== label) {
       agentsBtn.title = hasAgents ? `${label}: click to watch` : 'Agents';
       agentsBtn.setAttribute('aria-label', label);
     }
     const tip = agentsBtn.querySelector('.round-btn-tip');
-    if (tip) setAgentText(tip, hasAgents ? `${working.length ? `${working.length} running` : `${all.length} agents`}` : 'Agents');
+    if (tip) setAgentText(tip, hasAgents ? working.length ? `${working.length} running` : waiting ? `${waiting} waiting` : `${all.length} agents` : 'Agents');
     contextualRail?.update();
     scheduleInlineAgentCards();
-    const done = all.length - working.length;
-    setAgentText(agentsModal.count, !all.length ? '' : working.length && done ? `${working.length} running · ${done} done` : working.length ? `${working.length} running` : `${done} done`);
+    setAgentText(agentsModal.count, [
+      working.length && `${working.length} running`,
+      waiting && `${waiting} waiting`,
+      done && `${done} done`,
+    ].filter(Boolean).join(' · '));
     // Refresh relative times while the sheet or an active inline agent is visible.
     const tick = !document.hidden && (!agentsModal.el.hidden || working.length > 0);
     if (tick && !agentsTicker) agentsTicker = setInterval(refreshAgents, 1000);
@@ -16930,11 +17119,11 @@
   function syncAgentLogStatus(agent) {
     const turn = agentLog?.turn;
     if (!turn) return;
-    const working = agentWorking(agent);
+    const continuing = agentWorking(agent) || agentWaiting(agent);
     const wasDone = turn.classList.contains('is-done');
-    turn.classList.toggle('is-done', !working);
+    turn.classList.toggle('is-done', !continuing);
     syncAgentPending(agent);
-    if (working) return;
+    if (continuing) return;
     if (!wasDone) {
       foldSteps(turn);
       syncTurnSteps(turn);
@@ -16946,6 +17135,14 @@
       else turn.prepend(summary);
     }
     finalizeAgentAssistantBubbles(turn, agent);
+  }
+
+  function refreshRoutineInspector(runId, laneId, pane = agentPane) {
+    const anchor = pane.querySelector<HTMLElement>('.agents-title') || pane.parentElement?.querySelector<HTMLElement>('.agents-title');
+    if (!anchor) return;
+    anchor.tabIndex = 0;
+    routineUI.bindActions(anchor, runId, laneId);
+
   }
 
   function showAgent(id, { preserveScroll = false } = {}) {
@@ -16995,26 +17192,9 @@
         fc.textContent = `${agent.changedFiles.length} file${agent.changedFiles.length === 1 ? '' : 's'} changed`;
         wtBar.appendChild(fc);
       }
-      const openChatBtn = document.createElement('button');
-      openChatBtn.type = 'button';
-      openChatBtn.className = 'rtn-mini is-accent';
-      openChatBtn.textContent = 'Open chat';
-      openChatBtn.addEventListener('click', () => {
-        closeModal(agentsModal);
-        vscode.postMessage({ type: 'routineAction', action: 'focusLane', runId: agent.routineRunId, laneId: agent.laneId });
-      });
-      wtBar.appendChild(openChatBtn);
-      if (agent.worktreePath) {
-        const diffBtn = document.createElement('button');
-        diffBtn.type = 'button';
-        diffBtn.className = 'rtn-mini';
-        diffBtn.textContent = 'Diff';
-        diffBtn.addEventListener('click', () => {
-          vscode.postMessage({ type: 'routineAction', action: 'diffLane', runId: agent.routineRunId, laneId: agent.laneId });
-        });
-        wtBar.appendChild(diffBtn);
-      }
       detailHead.appendChild(wtBar);
+      title.tabIndex = 0;
+      routineUI.bindActions(title, agent.routineRunId, agent.laneId);
     }
     agentLog?.disposeBubbles?.();
     const log = document.createElement('div');
@@ -18158,70 +18338,99 @@
   // liquid silhouette, then draw the untouched original back on top (text stays crisp).
   document.body.insertAdjacentHTML('beforeend', '<svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false"><filter id="msg-goo" x="-10%" y="-10%" width="120%" height="130%" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="5" result="blur"/><feColorMatrix in="blur" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 18 -7" result="goo"/><feComposite in="SourceGraphic" in2="goo" operator="atop"/></filter><filter id="tip-goo" filterUnits="userSpaceOnUse" x="-320" y="-40" width="420" height="140" color-interpolation-filters="sRGB"><feGaussianBlur in="SourceGraphic" stdDeviation="5" result="blur"/><feColorMatrix in="blur" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 18 -7" result="goo"/><feComposite in="SourceGraphic" in2="goo" operator="atop"/></filter></svg>'); // tip-goo: same goo, a wide fixed region for a tag hanging off a 32px button
 
-  // Prompts and quoted answers each have a height budget and share the Show more / Show less toggle.
-  // Dynamic: the clamp follows the text. Resizing the panel, loading a font or revealing a hidden chat re-measures it, so the
-  // toggle appears only while there is more to show, and goes away when the whole block fits.
-  function clampTarget(container, host, body) {
-    container.classList.add('is-clamped');
-    const toggle = document.createElement('button');
-    toggle.type = 'button';
-    toggle.className = 'msg-clamp-toggle';
-    toggle.textContent = 'Show more';
-    toggle.setAttribute('aria-expanded', 'false');
-    if (body.id) toggle.setAttribute('aria-controls', body.id);
-    toggle.addEventListener('click', (event) => {
-      event.stopPropagation();
-      const expanded = container.classList.toggle('is-expanded');
-      toggle.textContent = expanded ? 'Show less' : 'Show more';
-      toggle.setAttribute('aria-expanded', String(expanded));
-    });
-    host.append(toggle);
-  }
-
-  function unclampTarget(container, host) {
-    container.classList.remove('is-clamped', 'is-expanded');
-    host.querySelector(':scope > .msg-clamp-toggle')?.remove();
-  }
-
-  const userClampTargets = new Map<HTMLElement, any>(); // body -> { container, host, lines }
+  // Observe the natural content, not the viewport that the disclosure clips.
+  // Measuring the clipped element lets font/width or scrollbar changes undo a user’s choice.
+  type UserClamp = {
+    container: HTMLElement; host: HTMLElement; viewport: HTMLElement; lines: number;
+    open: boolean; toggle?: HTMLButtonElement;
+  };
+  const userClampTargets = new Map<HTMLElement, UserClamp>();
   const dirtyUserClamps = new Set<HTMLElement>();
   let userClampFrame = 0;
+  let nextClampId = 0;
+
+  function setUserClampOpen(entry: UserClamp, open: boolean) {
+    entry.open = open;
+    entry.container.classList.toggle('is-expanded', open);
+    entry.toggle.textContent = open ? 'Show less' : 'Show more';
+    entry.toggle.setAttribute('aria-expanded', String(open));
+  }
+
+  function clampTarget(entry: UserClamp) {
+    entry.container.classList.add('is-clamped');
+    if (!entry.toggle) {
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'msg-clamp-toggle';
+      toggle.setAttribute('aria-controls', entry.viewport.id);
+      toggle.addEventListener('click', (event) => {
+        event.stopPropagation();
+        setUserClampOpen(entry, !entry.open);
+        if (!entry.open && document.activeElement === toggle) toggle.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      });
+      entry.toggle = toggle;
+    }
+    setUserClampOpen(entry, entry.open);
+    entry.host.append(entry.toggle);
+  }
+
+  function unclampTarget(entry: UserClamp) {
+    entry.container.classList.remove('is-clamped', 'is-expanded');
+    if (entry.toggle === document.activeElement) {
+      entry.viewport.tabIndex = -1;
+      entry.viewport.focus({ preventScroll: true });
+    }
+    entry.toggle.remove();
+  }
+
   function settleUserClamps() {
     userClampFrame = 0;
     const bodies = [...dirtyUserClamps];
     dirtyUserClamps.clear();
-    // Read every height first, then change classes: one layout for the whole batch.
-    let sharedLineHeight = 0;
+    // Batch the reads before writing any classes. Each body has its own font and line height.
     const verdicts = bodies.map((body) => {
       const entry = userClampTargets.get(body);
-      const container = entry?.container;
-      const hidden = !container?.isConnected || !body.clientWidth; // hidden (another tab, collapsed): nothing to measure, keep as is
-      if (!hidden && !sharedLineHeight) sharedLineHeight = parseFloat(getComputedStyle(body).lineHeight) || 20;
-      return { body, entry, hidden, overflows: !hidden && body.scrollHeight > (sharedLineHeight || 20) * (entry.lines || 3) + 4 };
+      if (!entry?.container.isConnected || !body.clientWidth) return { body, entry, budget: 0, overflows: false };
+      const style = getComputedStyle(body);
+      const line = parseFloat(style.lineHeight) || (parseFloat(style.fontSize) || 14) * 1.4;
+      const budget = Math.ceil(line * entry.lines);
+      return { body, entry, budget, overflows: body.scrollHeight > budget + 1 };
     });
-    for (const { body, entry, hidden, overflows } of verdicts) {
-      if (!entry?.container?.isConnected) { userClampObserver.unobserve(body); userClampTargets.delete(body); continue; }
-      if (hidden) continue;
+    for (const { body, entry, budget, overflows } of verdicts) {
+      if (!entry?.container.isConnected) { userClampObserver.unobserve(body); userClampTargets.delete(body); continue; }
+      if (!budget) continue;
+      const height = `${budget}px`;
+      if (entry.viewport.style.getPropertyValue('--msg-clamp-height') !== height) {
+        entry.viewport.style.setProperty('--msg-clamp-height', height);
+      }
       const clamped = entry.container.classList.contains('is-clamped');
-      if (overflows && !clamped) clampTarget(entry.container, entry.host, body);
-      else if (!overflows && clamped) unclampTarget(entry.container, entry.host);
+      if (overflows && !clamped) clampTarget(entry);
+      else if (!overflows && clamped) unclampTarget(entry);
     }
   }
   const userClampObserver = new ResizeObserver((records) => {
     for (const { target } of records) dirtyUserClamps.add(target as HTMLElement);
-    if (!userClampFrame) userClampFrame = requestAnimationFrame(settleUserClamps); // not in the observer: a class change resizes the box
+    if (!userClampFrame) userClampFrame = requestAnimationFrame(settleUserClamps);
   });
-  function queueUserClamp(container, body, host = container?.querySelector('.msg-user-content'), lines = 3) {
-    if (!container || !body || !host) return;
-    // Short single-paragraph prompts cannot overflow `lines` lines; skip ResizeObserver overhead on them.
-    const raw = typeof container._raw === 'string' ? container._raw : (body.textContent || '');
-    if (raw.length <= lines * 32) {
-      let nl = 0;
-      for (let i = 0; i < raw.length; i++) if (raw.charCodeAt(i) === 10 && ++nl >= lines) break;
-      if (nl < lines) return;
-    }
-    userClampTargets.set(body, { container, host, lines });
-    userClampObserver.observe(body); // also reports once straight away, which does the first measurement
+  function queueUserClamp(container: HTMLElement, body: HTMLElement, host: HTMLElement, lines: number) {
+    if (!body.textContent?.trim() && !body.querySelector('img, video, audio')) return;
+    const viewport = document.createElement('div');
+    viewport.className = 'msg-clamp-viewport';
+    viewport.id = `${body.id || `message-fold-${++nextClampId}`}-viewport`;
+    body.replaceWith(viewport);
+    viewport.append(body);
+    const entry: UserClamp = { container, host, viewport, lines, open: false };
+    // Keyboard links clipped out of sight must be revealed before the user acts on them.
+    viewport.addEventListener('focusin', (event) => {
+      const target = event.target as HTMLElement;
+      if (target !== viewport && !entry.open && entry.toggle?.isConnected
+          && target.getBoundingClientRect().bottom > viewport.getBoundingClientRect().bottom + 1) {
+        setUserClampOpen(entry, true);
+        target.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+      }
+    });
+    userClampTargets.set(body, entry);
+    userClampObserver.observe(body);
   }
 
   // Claude woke up on its own (a background agent reported back). Nobody typed it, so it is a quiet divider, not a bubble.
@@ -18735,18 +18944,14 @@
     const actions = messageActions(at, () => text, extraActions);
     group.append(bubble, actions);
     if (reaction) setPromptReaction(group, reaction);
-    queueUserClamp(bubble, body);
-    quoteCards.forEach(({ card, quote }, quoteIndex) => {
-      if (!card.matches('.quote-card.is-reply:not(.is-media)')) return;
-      const quoteBody = card.querySelector('.quote-card-body');
-      const quoteMain = card.querySelector('.quote-card-main');
+    queueUserClamp(bubble, body, content, 3);
+    quoteCards.forEach(({ card }, quoteIndex) => {
+      if (!(card instanceof HTMLElement) || !card.matches('.quote-card.is-reply:not(.is-media)')) return;
+      const quoteBody = card.querySelector<HTMLElement>('.quote-card-body');
+      const quoteMain = card.querySelector<HTMLElement>('.quote-card-main');
       if (!quoteBody || !quoteMain) return;
       if (userIndex !== null) quoteBody.id = `message-quote-${userIndex}-${quoteIndex}`;
-      const excerpt = document.createElement('div');
-      excerpt.className = 'quote-card-excerpt reply-quote-text';
-      excerpt.textContent = queuePromptExcerpt(quote.text);
-      quoteBody.before(excerpt);
-      queueUserClamp(card, quoteBody, quoteMain, 2);
+      queueUserClamp(card, quoteBody, quoteMain, 3);
     });
     return { group, bubble, body, quoteCards };
   }
@@ -21008,27 +21213,25 @@
   };
   function appendDotsResult(targetBubble, message) {
     targetBubble.querySelector('.dots-worktree-bar')?.remove();
-    const bar = document.createElement('div');
-    bar.className = 'post-turn-share-bar dots-worktree-bar';
-    const head = document.createElement('div');
-    head.className = 'post-turn-share-head';
-    head.innerHTML = `${MENTION_KIND_ICONS.branch}<span>${message.applied ? 'Applied locally' : 'Ready to review'}${message.branch ? ` · ${escapeHtml(message.branch)}` : ''}</span><span class="post-turn-share-badge">${message.applied ? 'Uncommitted' : 'Review worktree'}</span>`;
-    const controls = document.createElement('div');
-    controls.className = 'post-turn-share-controls';
-    const mkBtn = (label, cls, onClick) => {
-      const b = document.createElement('button');
-      b.type = 'button'; b.className = `post-turn-share-btn${cls ? ` ${cls}` : ''}`; b.textContent = label;
-      b.addEventListener('click', onClick);
-      return b;
-    };
-    const wtPath = String(message.worktree);
+    const bar = document.createElement('button');
+    bar.type = 'button';
+    bar.className = 'dots-worktree-bar';
     const branch = String(message.branch || '');
-    controls.append(
-      mkBtn('Inspect diff', 'is-primary', () => vscode.postMessage({ type: 'gitTreeAction', action: 'diffWorktree', worktreePath: wtPath, diffBase: message.diffBase })),
-      ...(!message.applied && branch ? [mkBtn(message.diffBase ? 'Apply' : 'Merge', '', () => vscode.postMessage({ type: 'gitTreeAction', action: message.diffBase ? 'applyDot' : 'merge', branch, contactId: message.contactId, taskId: message.taskId }))] : []),
-      mkBtn('Open chat', '', () => vscode.postMessage({ type: 'gitTreeAction', action: 'openWorktreeChat', worktreePath: wtPath, branch })),
-    );
-    bar.append(head, controls);
+    const wtPath = String(message.worktree);
+    const openDiff = () => vscode.postMessage({ type: 'gitTreeAction', action: 'diffWorktree', worktreePath: wtPath, diffBase: message.diffBase });
+    bar.setAttribute('aria-label', 'Open Dot changes' + (branch ? ': ' + branch : ''));
+    bar.title = 'Open changes. Right-click or Shift+F10 for actions.';
+    bar.innerHTML = '<span class="dots-worktree-mark" aria-hidden="true">' + MENTION_KIND_ICONS.branch + '</span>'
+      + '<span class="dots-worktree-name">Dot changes</span><span class="dots-worktree-state"></span><span class="dots-worktree-branch"></span>';
+    bar.querySelector('.dots-worktree-state').textContent = message.applied ? 'Applied locally' : 'Ready to review';
+    bar.querySelector('.dots-worktree-branch').textContent = branch;
+    bar.addEventListener('click', openDiff);
+    bindAgentContext(bar, 'Dot change actions', () => [
+      { action: 'diffWorktree', text: 'Open changes', run: openDiff },
+      { action: 'openWorktreeChat', text: 'Open worktree chat', run: () => vscode.postMessage({ type: 'gitTreeAction', action: 'openWorktreeChat', worktreePath: wtPath, branch }) },
+      ...(!message.applied && branch ? [{ action: message.diffBase ? 'applyDot' : 'merge', text: message.diffBase ? 'Apply changes' : 'Merge worktree',
+        run: () => vscode.postMessage({ type: 'gitTreeAction', action: message.diffBase ? 'applyDot' : 'merge', branch, contactId: message.contactId, taskId: message.taskId }) }] : []),
+    ]);
     targetBubble.appendChild(bar);
   }
 
@@ -22145,6 +22348,7 @@
   function closeToolHover() {
     clearTimeout(hoverTimer); clearTimeout(hoverLeaveTimer);
     cancelAnimationFrame(hoverFrame); hoverFrame = 0;
+    if (pendingEl.getAttribute('aria-describedby') === toolHover.id) pendingEl.removeAttribute('aria-describedby');
     hoverCard = hoverAnchor = null;
     if (toolHover.hidden) return;
     hoverClosedAt = performance.now();
@@ -22267,6 +22471,11 @@
     hoverCard = card; hoverAnchor = anchor;
     toolHover.classList.toggle('is-pending-preview', anchor === pendingEl);
     if (!drawToolHover()) { closeToolHover(); return; }
+    if (anchor === pendingEl && toolInfo.get(card)?.kind === 'shell') {
+      pendingEl.setAttribute('aria-describedby', toolHover.id);
+    } else if (pendingEl.getAttribute('aria-describedby') === toolHover.id) {
+      pendingEl.removeAttribute('aria-describedby');
+    }
     placeToolHover();
     toolHover.classList.toggle('is-switching', wasShown);
     if (!wasShown) { toolHover.classList.remove('is-in'); void toolHover.offsetWidth; toolHover.classList.add('is-in'); }
@@ -22646,7 +22855,14 @@
     chevron.className = 'tool-chevron';
     chevron.setAttribute('aria-hidden', 'true');
     chevron.appendChild(cloneHtmlFragment('<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>'));
-    summary.append(icon, tool, label, trail, ...(peekButton ? [peekButton] : []), chevron);
+    summary.append(icon, tool, label);
+    if (kind === 'shell') {
+      summary.append(
+        tvEl('span', 'tool-shell-running', 'Running command'),
+        tvEl('span', 'tool-shell-failed', 'Command failed'),
+      );
+    }
+    summary.append(trail, ...(peekButton ? [peekButton] : []), chevron);
     details.appendChild(summary);
     if (kind === 'task' && decorateTaskCard(details, command, [typeof error === 'string' ? error : '', output?.text || ''].join('\n'))) details.classList.remove('is-error');
 
@@ -26453,6 +26669,7 @@
         chatLoadingQueueCount = !schedulerQueueLoaded && (pendingScheduled === null || (typeof pendingScheduled === 'number' && pendingScheduled > 0)) ? pendingScheduled : 0;
         const isSameChatSync = message.type === 'chatSynced' && message.chat?.id === currentChatId;
         busy = false;
+        setCodexWriterWait(message.running ? message.writerWait || null : null, false);
         resetThought();
         if (isSameChatSync) {
           // Preserve live `subagents` across same-chat `chatSynced` until `subagentReplay` replaces them cleanly;
@@ -26494,6 +26711,10 @@
       }
       case 'svgPreviewChanged': refreshSvgPreview(message); break;
       case 'documentPreviewChanged': void refreshDocumentPreview(message.path); break;
+      case 'codexWriterWait': {
+        if (!isChatSwitching && message.chatId === currentChatId && busy) setCodexWriterWait(message.wait || null);
+        break;
+      }
       case 'startWaiting': {
         if (isChatSwitching || (message.chatId && message.chatId !== currentChatId)) break;
         showStartWait(message);

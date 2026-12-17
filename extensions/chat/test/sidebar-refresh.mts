@@ -1,4 +1,3 @@
-// End-to-end verification: top-right sidebar Refresh button re-renders open chats, refreshes usage/history/queues/CLI state.
 import assert from 'node:assert/strict';
 import Module, { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -30,7 +29,6 @@ await settings.handleMessage({ type: 'setSidebarControl', id: 'popout', enabled:
 assert.deepEqual(configuration.get('sidebarControls'), ['new', 'popout', 'history', 'settings', 'detail', 'usage', 'tree']);
 configuration.clear();
 
-// 1. Host check: ChatWindowHost.refreshSidebar() replays every open host, refreshes history, quotas, routing, scheduler, theme & CLI state.
 {
   const calls = [];
   const posted = [];
@@ -63,7 +61,6 @@ configuration.clear();
   assert.ok(posted.some(([who, type]) => who === 'sidebar' && type === 'apiValue'), 'refreshes API cost meter');
 }
 
-// 2. Browser UI check in dark & light themes.
 const outDir = path.resolve(fileURLToPath(new URL('../../../out/ui-review', import.meta.url)));
 fs.mkdirSync(outDir, { recursive: true });
 const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
@@ -173,7 +170,6 @@ try {
     await page.evaluate(() => window.dispatchEvent(new MessageEvent('message', { data: { type: 'sidebarControls', value: [...window.SIDEBAR_ENABLED, 'refresh'] } })));
     const refreshBtn = page.locator('#refreshBtn');
     await refreshBtn.waitFor({ state: 'visible' });
-    // Tight crop of the bottom rail buttons (Settings + Refresh) at rest.
     const settingsBox = await page.locator('#settingsBtn').boundingBox();
     const refreshBox = await refreshBtn.boundingBox();
     await page.screenshot({
@@ -188,7 +184,6 @@ try {
     await refreshBtn.hover();
     await page.waitForTimeout(180);
 
-    // Capture a tightly cropped screenshot of the top-right sidebar action rail with Refresh button hovered!
     const actionsBox = await page.locator('.launcher-actions').boundingBox();
     const tipBox = await refreshBtn.locator('.round-btn-tip').boundingBox();
     const clipX = Math.max(0, Math.floor(Math.min(actionsBox.x, tipBox.x) - 18));
@@ -203,7 +198,6 @@ try {
       },
     });
 
-    // Click Refresh -> posts refreshSidebar, enters spinning state, and settles cleanly on sidebarRefreshed.
     await refreshBtn.click();
     assert.equal(await refreshBtn.evaluate((el) => el.classList.contains('is-refreshing')), true, 'button spins while refreshing');
     const sent = await page.evaluate(() => window.sent.filter((m) => m.type === 'refreshSidebar').length);

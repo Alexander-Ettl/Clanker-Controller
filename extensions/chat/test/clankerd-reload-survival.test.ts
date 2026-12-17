@@ -1,7 +1,5 @@
 'use strict';
 
-// Tests for Phase 1 background `clankerd --shared` reload/close survival, Windows shadow-copy
-// launcher, binary drift detection, drain-and-recycle, detach without killing, and boot reattach.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -57,10 +55,6 @@ function makeTestEndpoint(prefix = 'clankerd-surv') {
   return { endpoint: path.join(dir, 'daemon.sock'), dir };
 }
 
-/**
- * Lightweight fake `clankerd` IPC server supporting auth, binarySha256 welcome,
- * list_sessions, attach_session, detach_session, drain, start_turn, and shutdown.
- */
 async function startFakeSharedDaemon({
   token = 'a'.repeat(64),
   binarySha256 = '1'.repeat(64),
@@ -142,7 +136,7 @@ async function startFakeSharedDaemon({
               try {
                 fs.unlinkSync(stateFile);
                 stateFileRemoved = true;
-              } catch { /* ignore */ }
+              } catch {   }
             }
             const activeCount = sessions.filter((s) => s.active !== false).length;
             send({ v: 1, kind: 'res', id: frame.id, ok: true, result: { draining: true, activeSessions: activeCount, stateFileRemoved } });
@@ -176,7 +170,7 @@ async function startFakeSharedDaemon({
           if (frame.command?.type === 'shutdown') {
             shutdownRequested = true;
             if (stateFile && fs.existsSync(stateFile)) {
-              try { fs.unlinkSync(stateFile); } catch { /* ignore */ }
+              try { fs.unlinkSync(stateFile); } catch {   }
             }
             socket.end();
             server.close();
@@ -226,7 +220,7 @@ async function startFakeSharedDaemon({
     },
     async close() {
       for (const s of [...sockets]) {
-        try { s.destroy(); } catch { /* ignore */ }
+        try { s.destroy(); } catch {   }
       }
       await new Promise((resolve) => server.close(() => resolve()));
       if (dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
@@ -243,7 +237,7 @@ test('DEFAULT_SHARED_IDLE_TIMEOUT_MS is 15 minutes and hashFileSha256 caches by 
   fs.writeFileSync(bin, 'binary-v1');
   const expected1 = crypto.createHash('sha256').update('binary-v1').digest('hex');
   assert.equal(hashFileSha256(bin), expected1);
-  assert.equal(hashFileSha256(bin), expected1); // cache hit
+  assert.equal(hashFileSha256(bin), expected1);
 
   fs.writeFileSync(bin, 'binary-v2-longer');
   const expected2 = crypto.createHash('sha256').update('binary-v2-longer').digest('hex');
@@ -258,10 +252,8 @@ test('Windows shadow-copy launcher copies to hashed path, reuses existing hash, 
   const localAppData = path.join(tmp, 'LocalAppData');
   fs.writeFileSync(srcBin, 'fake-win-binary-v1');
 
-  // Unix returns binPath unchanged
   assert.equal(prepareDaemonLaunchBinary(srcBin, { platform: 'linux' }), srcBin);
 
-  // First win32 call copies into %LOCALAPPDATA%\clanker\bin\clankerd-<sha12>.exe
   const expectedSha12 = hashFileSha256(srcBin).slice(0, 12);
   const shadow1 = prepareDaemonLaunchBinary(srcBin, {
     platform: 'win32',
@@ -271,7 +263,6 @@ test('Windows shadow-copy launcher copies to hashed path, reuses existing hash, 
   assert.equal(shadow1, path.join(shadowDir, `clankerd-${expectedSha12}.exe`));
   assert.equal(fs.readFileSync(shadow1, 'utf8'), 'fake-win-binary-v1');
 
-  // Calling again reuses the existing shadow copy without rewriting it
   const beforeMtime = fs.statSync(shadow1).mtimeMs;
   const shadow1Again = prepareDaemonLaunchBinary(srcBin, {
     platform: 'win32',
@@ -280,7 +271,6 @@ test('Windows shadow-copy launcher copies to hashed path, reuses existing hash, 
   assert.equal(shadow1Again, shadow1);
   assert.equal(fs.statSync(shadow1Again).mtimeMs, beforeMtime);
 
-  // Place two older shadow copies: one unlocked, one simulated EBUSY locked
   const oldUnlocked = path.join(shadowDir, 'clankerd-000000000001.exe');
   const oldLocked = path.join(shadowDir, 'clankerd-000000000002.exe');
   fs.writeFileSync(oldUnlocked, 'old-unlocked');
@@ -297,7 +287,6 @@ test('Windows shadow-copy launcher copies to hashed path, reuses existing hash, 
   };
   t.after(() => { fs.unlinkSync = origUnlink; });
 
-  // Update binary to v2 -> copies to new hashed path, prunes oldUnlocked & shadow1, silently skips oldLocked
   fs.writeFileSync(srcBin, 'fake-win-binary-v2-updated');
   const expectedSha12V2 = hashFileSha256(srcBin).slice(0, 12);
   const shadow2 = prepareDaemonLaunchBinary(srcBin, {
@@ -328,7 +317,6 @@ test('Binary drift detection: matching hash reuses daemon; mismatch + 0 active r
     fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
   });
 
-  // 1. Same hash -> reuse immediately, zero spawn
   let spawnCalls = 0;
   const reused = await ensureSharedDaemon({
     daemonBinaryPath: binPath,
@@ -346,13 +334,11 @@ test('Binary drift detection: matching hash reuses daemon; mismatch + 0 active r
   assert.equal(daemon1.wasShutdown(), false);
   assert.equal(daemon1.isDraining(), false);
 
-  // 2. Different hash + 0 active sessions -> shutdown old daemon and spawn fresh
   fs.writeFileSync(binPath, 'dummy-daemon-v2-idle-recycle');
   const shaV2 = hashFileSha256(binPath);
   const daemon2 = await startFakeSharedDaemon({ binarySha256: shaV2, pid: process.pid, sessions: [{ chatId: 'chat-busy-1', active: true, agent: 'claude', turnId: 'turn-1' }] });
   t.after(async () => { await daemon2.close(); });
 
-  // Also test stale lockfile cleanup right before recycle
   const lockPath = path.join(tmp, 'clankerd-shared.lock');
   fs.writeFileSync(lockPath, JSON.stringify({ pid: 99999999, acquiredAt: Date.now() - 60_000 }));
 
@@ -394,7 +380,6 @@ test('Binary drift detection: matching hash reuses daemon; mismatch + 0 active r
   assert.equal(daemon1.isDraining(), false);
   assert.deepEqual(readDrainingDaemons(drainPath), []);
 
-  // 3. Different hash + >0 active sessions -> call clankerd/drain, record draining endpoint, spawn new side-by-side
   fs.writeFileSync(binPath, 'dummy-daemon-v3-active-drain');
   const shaV3 = hashFileSha256(binPath);
   const daemon3 = await startFakeSharedDaemon({ binarySha256: shaV3, sessions: [] });
@@ -442,7 +427,6 @@ test('Binary drift detection: matching hash reuses daemon; mismatch + 0 active r
   assert.equal(drainingEntries[0].endpoint, daemon2.endpoint);
   assert.equal(drainingEntries[0].binarySha256, shaV2);
 
-  // listAllActiveSessions discovers the active session on the draining daemon!
   const allActive = await listAllActiveSessions({ statePath, drainingPath: drainPath, timeoutMs: 1500 });
   assert.equal(allActive.primaryLive, true);
   assert.equal(allActive.drainingActiveCount, 1);
@@ -465,7 +449,7 @@ test('Binary drift with an unknown session count drains instead of shutting down
   const old = await startFakeSharedDaemon({ binarySha256: hashFileSha256(binPath), stateFile: statePath, onRpc: failList });
   fs.writeFileSync(binPath, 'dummy-daemon-new');
   const later = new Date(Date.now() + 60_000);
-  fs.utimesSync(binPath, later, later); // hashFileSha256 caches by path + mtime; a coarse clock could reuse the old hash
+  fs.utimesSync(binPath, later, later);
   const sha = hashFileSha256(binPath);
   const fresh = await startFakeSharedDaemon({ binarySha256: sha });
   t.after(async () => {
@@ -504,7 +488,7 @@ test('Binary drift with a stalled session listing drains after a bounded wait', 
   const old = await startFakeSharedDaemon({ binarySha256: hashFileSha256(binPath), stateFile: statePath, onRpc: stallList });
   fs.writeFileSync(binPath, 'dummy-daemon-new');
   const later = new Date(Date.now() + 60_000);
-  fs.utimesSync(binPath, later, later); // hashFileSha256 caches by path + mtime; a coarse clock could reuse the old hash
+  fs.utimesSync(binPath, later, later);
   const sha = hashFileSha256(binPath);
   const fresh = await startFakeSharedDaemon({ binarySha256: sha });
   t.after(async () => {
@@ -539,7 +523,7 @@ test('Binary drift with a stalled drain still hands over to the new daemon witho
   const old = await startFakeSharedDaemon({ binarySha256: hashFileSha256(binPath), stateFile: statePath, sessions: [{ chatId: 'busy', active: true }], onRpc: stallDrain });
   fs.writeFileSync(binPath, 'dummy-daemon-new');
   const later = new Date(Date.now() + 60_000);
-  fs.utimesSync(binPath, later, later); // hashFileSha256 caches by path + mtime; a coarse clock could reuse the old hash
+  fs.utimesSync(binPath, later, later);
   const sha = hashFileSha256(binPath);
   const fresh = await startFakeSharedDaemon({ binarySha256: sha });
   t.after(async () => {
@@ -595,14 +579,12 @@ test('disconnectLocalDaemon and RustStreamEngine.detach/dispose detach without k
   await engine.connectDaemon();
   engine.start({ agent: 'claude', prompt: 'Keep running after reload', model: 'claude-sonnet-5-5' });
 
-  // Wait briefly for start_turn frame to hit fake daemon
   await new Promise((resolve) => setTimeout(resolve, 60));
   const startCmd = daemon.receivedCommands.find((c) => c.command?.type === 'start_turn');
   assert.ok(startCmd, 'start_turn command must be sent');
   assert.equal(startCmd.command.sessionDir, sessionDir, 'start_turn must include sessionDir for detached write-through');
   assert.equal(engine.isSurvivingInDaemon(), true);
 
-  // Detach (simulating window close) + disconnectLocalDaemon()
   engine.detach();
   await disconnectLocalDaemon();
   await new Promise((resolve) => setTimeout(resolve, 60));
@@ -667,18 +649,15 @@ test('RustStreamEngine.attachToExistingTurn restores snapshot text, buffered eve
   assert.equal(res.active, true);
   assert.equal(events[0].type, 'reattached');
 
-  // Verify synthetic missing prefix + replayed delta reconstruct full text without duplication
   const deltaTextBeforeLive = events.filter((e) => e.type === 'delta').map((e) => e.text).join('');
   assert.equal(deltaTextBeforeLive, 'Snapshot prefix + buffered');
   assert.ok(events.some((e) => e.type === 'tool_start' && e.toolId === 't-1'));
   assert.ok(events.some((e) => e.type === 'approval_required' && e.actionId === 'act-42'));
 
-  // Responding to the restored pending approval sends respond_approval over daemon IPC
   assert.equal(engine.respondToApproval('act-42', true), true);
   await new Promise((resolve) => setTimeout(resolve, 40));
   assert.ok(daemon.receivedCommands.some((c) => c.command?.type === 'respond_approval' && c.command?.actionId === 'act-42' && c.command?.approved === true));
 
-  // Subsequent live events stream cleanly through to turn_complete
   daemon.broadcast({ v: 1, kind: 'event', chatId: 'chat-reattach-1', turnId: 'turn-7', event: { type: 'delta', text: ' + live!', agent: 'claude' } });
   daemon.broadcast({ v: 1, kind: 'event', chatId: 'chat-reattach-1', turnId: 'turn-7', event: { type: 'turn_complete', agent: 'claude' } });
   await new Promise((resolve) => setTimeout(resolve, 50));
@@ -716,7 +695,6 @@ test('Boot recovery skips recoverInterruptedChat for live clankerd sessions and 
     },
   });
 
-  // Load ChatWindowManager with minimal vscode stub
   const origLoad = Module._load;
   const vscodeStub = {
     env: { language: 'en', appName: 'VS Code' },
@@ -744,7 +722,6 @@ test('Boot recovery skips recoverInterruptedChat for live clankerd sessions and 
   const { ChatWindowManager, setStreamEngineForTests } = require('../extension.ts');
   Module._load = origLoad;
 
-  // Use real RustStreamEngine for ChatRun inside this test!
   class TestRustStreamEngine extends RustStreamEngine {
     constructor(opts) {
       super({
@@ -806,13 +783,11 @@ test('Boot recovery skips recoverInterruptedChat for live clankerd sessions and 
 
   manager.recoverCrashedChats(activeMap);
 
-  // 1. Dead chat went through recoverInterruptedChat() immediately
   const deadAfter = store.load('chat-dead');
   assert.equal(deadAfter.messages[1].inProgress, undefined);
   assert.equal(deadAfter.messages[1].interrupted, true);
   assert.equal(deadAfter.messages[1].interruptionReason, 'host_shutdown');
 
-  // 2. Live chat skipped recoverInterruptedChat() and stayed registered in manager.runs
   const liveRun = manager.runs.get('chat-live');
   assert.ok(liveRun, 'live chat must stay registered in manager.runs');
   await liveRun.reattachPromise;
@@ -822,7 +797,6 @@ test('Boot recovery skips recoverInterruptedChat for live clankerd sessions and 
   assert.equal(liveRun.activeAssistantMessage.text, 'Hello world', 'disk checkpoint prefix "Hello " must not be duplicated on replay');
   assert.ok(liveRun.pending.has('boot-act-1'), 'pending approval must be restored on ChatRun');
 
-  // 3. Live delta + turn_complete finishes the reattached turn cleanly!
   daemon.broadcast({ v: 1, kind: 'event', chatId: 'chat-live', turnId: 'turn-9', event: { type: 'delta', text: '!', agent: 'claude' } });
   daemon.broadcast({ v: 1, kind: 'event', chatId: 'chat-live', turnId: 'turn-9', event: { type: 'turn_complete', agent: 'claude' } });
   await new Promise((resolve) => setTimeout(resolve, 60));
@@ -844,7 +818,6 @@ test('Real clankerd binary survives disconnectLocalDaemon in shared mode and pru
   const statePath = path.join(tmp, 'clankerd-shared.json');
   const drainPath = drainingStatePath({ statePath });
 
-  // Verify pruneDrainingDaemons cleans up dead PIDs
   recordDrainingDaemon({ endpoint: path.join(tmp, 'gone.sock'), token: 'dead-tok', pid: 99999998, drainedAt: Date.now() }, drainPath);
   const pruned = pruneDrainingDaemons({ filePath: drainPath });
   assert.equal(pruned.removed.length, 1);
@@ -871,12 +844,10 @@ test('Real clankerd binary survives disconnectLocalDaemon in shared mode and pru
   client1.shutdownGraceful({ shutdownDaemon: false });
   await disconnectLocalDaemon();
 
-  // Wait briefly and verify a brand-new client can still connect and list sessions
   await new Promise((resolve) => setTimeout(resolve, 100));
   const listed = await listAllActiveSessions({ statePath, drainingPath: drainPath, timeoutMs: 2000 });
   assert.equal(listed.primaryLive, true, 'real shared clankerd must remain alive after disconnectLocalDaemon');
 
-  // Calling restartLocalDaemon on an idle real clankerd recycles cleanly to a new PID
   const restarted = await restartLocalDaemon({
     daemonBinaryPath: bin,
     statePath,

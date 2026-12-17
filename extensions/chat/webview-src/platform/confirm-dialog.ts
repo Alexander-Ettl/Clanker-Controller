@@ -1,6 +1,3 @@
-// Native <dialog>.showModal() confirmation controller (UI-01).
-// Replaces manual backdrop div, focus-trap arrays, and global Escape keydown plumbing with
-// native top-layer modality, ::backdrop blur, and @starting-style transitions.
 
 export interface ConfirmChoice<T = string> {
   label: string;
@@ -72,7 +69,7 @@ export function showConfirmDialog<T = boolean>(
       settled = true;
       if (activeClose === finish) activeClose = null;
       if (dialog.open) {
-        try { dialog.close(); } catch { /* detached */ }
+        try { dialog.close(); } catch {   }
       }
       dialog.remove();
       if (priorFocus && document.contains(priorFocus)) {

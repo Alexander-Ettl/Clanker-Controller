@@ -55,7 +55,6 @@ export function buildWiki(wikiDir = path.join(root, 'docs/wiki')) {
     for (const token of page.tokens.flatMap(t => t.children || [])) {
       if (token.type !== 'link_open') continue;
       const href = token.attrGet('href');
-      // External pages and Atlas routes (`/atlas/...`) pass through unchanged.
       if (/^(?:https?:\/\/|\/atlas\/)/.test(href)) continue;
       const [file, anchor] = decodeURIComponent(href).split('#');
       const target = file ? path.resolve(path.dirname(page.file), file) : page.file;

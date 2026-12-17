@@ -32,7 +32,7 @@ test('legacy snapshots migrate on save, preserve full output, forks and backup r
   assert.equal(loaded.messages[1].event.output, output(1));
   assert.equal(JSON.parse(JSON.stringify(loaded)).messages[1].event.output, output(1), 'exports contain complete output');
   const fork = store.save({ ...loaded, id: store.create().id });
-  store.save(loaded); // backup now also contains references
+  store.save(loaded);
   fs.writeFileSync(file, '{broken');
   assert.equal(store.load(chat.id).messages[1].event.output, output(1));
   store.delete(chat.id);
@@ -100,7 +100,6 @@ test('a checkpoint cannot overwrite a final save, flush or resurrect a deleted c
   const flushing = store.writes.get(chat.id).promise;
   store.flush(); releaseFlush(); await flushing;
   assert.equal(store.load(chat.id).draft, 'flush');
-  // Leave the next async write in flight, then delete synchronously.
   let releaseDelete;
   const deleteBlock = new Promise(resolve => { releaseDelete = resolve; });
   gate = deleteBlock;
@@ -142,10 +141,9 @@ test('async checkpoints recheck cross-window ownership at commit time', async t 
   release(); await pending;
   assert.match(store.writes.get(chat.id).error.message, /another IDE window/);
   assert.equal(store.load(chat.id).messages[0].text, 'Other IDE');
-  store.cancelCheckpoint(chat.id); // do not flush across the other owner's snapshot
+  store.cancelCheckpoint(chat.id);
 });
 
-// Waits until the throttled checkpoint has run and its write has finished.
 async function written(store, id) {
   for (let i = 0; i < 200 && (store.checkpoints.has(id) || store.writes.has(id)); i++) await delay(10);
   assert.equal(store.checkpoints.has(id) || store.writes.has(id), false, 'the checkpoint finished');

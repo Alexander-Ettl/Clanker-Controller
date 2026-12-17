@@ -1,4 +1,3 @@
-// Apps & MCP backend (lib/cli-extensions.ts): writes each harness's own config and reads it back.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

@@ -53,12 +53,10 @@ pub struct AssetMetadata {
     pub bounds_mm: Option<[f64; 3]>,
 }
 
-/// Strategy-agnostic 3D/2D preview surface used by the GPUI desktop UI.
 pub trait PreviewSurface: Send + Sync {
     /// Returns a cached PNG card path if already rendered, or `Pending`.
     fn thumbnail(&self, asset_path: &Path) -> Result<ThumbnailState, PreviewError>;
 
-    /// Renders (or refreshes) the thumbnail PNG into the cache and returns its path.
     fn render_thumbnail(
         &self,
         asset_path: &Path,
@@ -73,7 +71,6 @@ pub trait PreviewSurface: Send + Sync {
     fn open_inspector(&self, asset_path: &Path) -> Result<(), PreviewError>;
 }
 
-/// Classifies a file extension into our supported 3D/2D/Blender preview pipeline.
 pub fn classify_asset(path: &Path) -> Option<PreviewKind> {
     let ext = path.extension()?.to_str()?.to_ascii_lowercase();
     match ext.as_str() {
@@ -207,7 +204,6 @@ impl PreviewSurface for HybridPreviewSurface {
     fn open_inspector(&self, asset_path: &Path) -> Result<(), PreviewError> {
         let _ = classify_asset(asset_path)
             .ok_or_else(|| PreviewError::UnsupportedFormat(asset_path.display().to_string()))?;
-        // Opens the rendered card or hands off to the OS default viewer / browser inspector.
         let card = match self.thumbnail(asset_path)? {
             ThumbnailState::Cached(path) => path,
             ThumbnailState::Pending => self.render_thumbnail(asset_path, "iso", "studio")?,

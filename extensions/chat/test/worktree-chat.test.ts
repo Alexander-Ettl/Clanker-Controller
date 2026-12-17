@@ -1,8 +1,5 @@
 'use strict';
 
-// WORKTREE-01, the chat side: /worktree new|remove, the working root of live and queued runs, deleting a chat, the hint.
-// The real chat manager, project registry, chat store and git (temp repositories); the stream engine is a stand-in that records
-// where it was told to work, so no CLI or model runs.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -84,7 +81,7 @@ function fixture(t) {
     for (const h of hosts) { h.worktreeWatcher?.dispose?.(); h.gitTreeWatcher?.dispose?.(); }
     clearTimeout(manager.openTimer); for (const run of manager.runs.values()) run.streamEngine.dispose(); deps.chatStore.flush();
     if (previous === undefined) delete process.env.CLANKER_WORKTREES; else process.env.CLANKER_WORKTREES = previous;
-    try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch { /* windows temp cleanup */ }
+    try { fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }); } catch {   }
   });
   return { base, repo, project, deps, manager, chat, host, notices };
 }
@@ -103,7 +100,6 @@ test('/worktree new moves the chat\'s working root into its own worktree, and qu
   assert.equal(run.deps.projectRoot, f.repo, 'the project stays its parent');
   assert.deepEqual(saved.sessions, {}, 'the agent\'s old session was for another folder');
   assert.match(f.notices(host).at(-1), /own worktree on clanker\/fix-the-login-bug/);
-  // A turn queued afterwards runs in the worktree too.
   run.enqueue({ id: 'q1', text: 'edit a.txt', modelId: MODEL, queued: true });
   await flush();
   assert.equal(run.streamEngine.runs.length, 1);
@@ -237,28 +233,23 @@ test('handleGitTreeAction createWorktree, adopt external worktree, detach, and n
   assert.equal(host.run.chat.worktree.managed, true);
   assert.match(host.run.chat.worktree.branch, /^clanker\/tree-wt/);
 
-  // 2. External worktree adoption via openWorktreeChat + safe detach + safe chat delete.
   const extPath = path.join(f.base, 'user-ext-wt');
   git(['worktree', 'add', '-b', 'user/ext-branch', extPath, 'HEAD'], f.repo);
   await host.handleGitTreeAction({ action: 'openWorktreeChat', worktreePath: extPath, branch: 'user/ext-branch' });
   const adoptedChat = host.run.chat;
   assert.equal(adoptedChat.worktree.managed, false);
   assert.equal(adoptedChat.worktree.branch, 'user/ext-branch');
-  // Refuses /worktree remove on external worktree
   await host.worktreeCommand('remove');
   assert.match(f.notices(host).at(-1), /external worktree.*\/worktree detach/i);
   assert.equal(fs.existsSync(extPath), true);
-  // Deleting chat leaves external worktree untouched
   f.manager.deleteSingleChatRecord(adoptedChat.id);
   assert.equal(fs.existsSync(extPath), true, 'deleting adopted chat never removes external worktree');
 
-  // Re-adopt and test /worktree detach
   await host.handleGitTreeAction({ action: 'openWorktreeChat', worktreePath: extPath, branch: 'user/ext-branch' });
   await host.worktreeCommand('detach');
   assert.equal(f.deps.chatStore.load(host.run.chat.id).worktree, undefined);
   assert.equal(fs.existsSync(extPath), true, 'detach leaves external worktree untouched');
 
-  // Remove a managed worktree FROM INSIDE that active worktree (cwd === worktree path)
   await host.handleGitTreeAction({ action: 'createWorktree', name: 'self-remove', startPoint: 'HEAD' });
   const selfWtPath = host.run.chat.worktree.path;
   assert.equal(fs.existsSync(selfWtPath), true);

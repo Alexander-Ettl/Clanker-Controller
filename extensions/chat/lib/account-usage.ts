@@ -1,9 +1,5 @@
 'use strict';
 
-// "Show usage" on an account pill: how much is left on one account, read without switching to it. The active account
-// uses the same readers as the usage rings; another one gets a one-off read under its own profile (its own token, its
-// own home), which is closed again straight after. Nothing here signs in, refreshes a second token or changes the
-// active account.
 const { DEFAULT } = require('./provider-accounts.ts');
 const { readQuotaOnce, fetchQuotaSummary } = require('./antigravity-quota.ts');
 const { parseAntigravityQuota } = require('./quota-sources.ts');
@@ -32,10 +28,6 @@ function geminiWindows(data) {
   return rows.filter(Boolean);
 }
 
-/**
- * { windows: [{ group, span, remaining (percent left), resetsAt (unix s | null) }], plan } for one account, or
- * { error } with a reason the card can show. `deps` is for tests.
- */
 async function readAccountUsage({ agent, manager, id }: Record<string, any>, deps: Record<string, any> = {}) {
   const { quotaOnce = readQuotaOnce, quotaActive = fetchQuotaSummary, codexOnce = fetchLive, codexActive = readCodexLiveUsage,
     copilotOnce = fetchCopilotUsage, copilotActive = readCopilotUsage,
@@ -90,7 +82,6 @@ async function readAccountUsage({ agent, manager, id }: Record<string, any>, dep
   }
 }
 
-// One read per account at a time: a second click while it loads waits for the same answer.
 const inflight = new Map();
 function accountUsage(request, deps) {
   const key = `${request.agent}:${request.id}`;

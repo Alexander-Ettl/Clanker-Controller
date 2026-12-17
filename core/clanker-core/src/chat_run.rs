@@ -73,7 +73,6 @@ pub enum QueueHead {
     Routine(String),
 }
 
-/// A ticket is valid through asynchronous planning only while the queue revision stays current.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StartTicket {
     chat_id: String,
@@ -108,10 +107,8 @@ pub enum Command {
     CancelEdit(String),
     /// Set explicit mixed queue ranks using `turn:`, `scheduled:` and `routine:` keys.
     Reorder(Vec<String>),
-    /// Change the FIFO order of queued turns without altering their mixed queue ranks.
     ReorderTurns(Vec<String>),
     Pause(bool),
-    /// Updates the external scheduler's pending rows in its stable order.
     SetScheduled(Vec<String>),
     HandoffScheduled {
         ticket: StartTicket,
@@ -265,7 +262,6 @@ impl ChatRun {
         })
     }
 
-    /// The caller can evaluate this without a filesystem or a live provider.
     pub fn apply(&self, command: Command) -> Result<Transition, QueueError> {
         let mut state = self.clone();
         let effect = state.apply_command(command)?;
@@ -328,7 +324,6 @@ impl ChatRun {
             Command::Pause(paused) => self.turn_queue.paused = paused,
             Command::SetScheduled(ids) => {
                 let pending: HashSet<_> = ids.iter().collect();
-                // Keep receipts while the scheduler still reports the row as pending.
                 self.handed_off.retain(|id| pending.contains(id));
                 let mut seen = HashSet::new();
                 self.scheduled = ids
@@ -356,7 +351,6 @@ impl ChatRun {
                 self.check_turn_id(&turn.id)?;
                 self.record_handoff(&turn.id)?;
                 turn.scheduled = true;
-                // Keep an unranked scheduler head ahead of the other unranked rows after handoff.
                 let key = format!("scheduled:{}", turn.id);
                 if !self.turn_queue.order.contains(&key) {
                     self.turn_queue.order.insert(0, key);

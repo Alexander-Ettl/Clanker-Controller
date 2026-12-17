@@ -361,17 +361,43 @@ function withRefills(usage, nowMs) {
 
 let inFlightQuotas = null;
 
+type QuotaFlight = { result: Promise<unknown>; expired: boolean };
+const quotaFlights = new WeakMap<object, QuotaFlight>();
+const QUOTA_SOURCE_DEADLINE_MS = 15_000;
+
+// A wedged provider cannot hold all the other rings. Continue polling healthy
+// sources, but do not pile up another request while the timed-out source runs.
+function boundedQuotaRead<T>(read: () => T | Promise<T>, fallback: T, ms = QUOTA_SOURCE_DEADLINE_MS, source: object = read): Promise<T> {
+  const existing = quotaFlights.get(source);
+  if (existing) return existing.expired ? Promise.resolve(fallback) : existing.result as Promise<T>;
+  let resolve: (value: T) => void;
+  const result = new Promise<T>(done => { resolve = done; });
+  const flight: QuotaFlight = { result, expired: false };
+  quotaFlights.set(source, flight);
+  const timer = setTimeout(() => { flight.expired = true; resolve(fallback); }, ms);
+  const settle = (value: T) => {
+    clearTimeout(timer);
+    quotaFlights.delete(source);
+    resolve(value);
+  };
+  void Promise.resolve().then(read).then(settle, () => settle(fallback));
+  return result;
+}
+
 async function readAllQuotas({ readAntigravity = readAntigravityUsage, readGemini, readCopilot = readGemini ? async () => null : readCopilotUsage, readCodexLive = readGemini ? async () => null : readCodexLiveUsage, readGrok = readGemini ? async () => null : readGrokUsage, readAcp = null }: Record<string, any> = {}) {
   const codexAccount = require('./provider-accounts.ts').accountId('codex');
   const [antigravity, claudeState, codexLogged, codexLive, copilotUsage, grokUsage] = await Promise.all([
-    readGemini ? readGemini().then(gemini => ({ gemini })) : readAntigravity(), readClaudeState(), readCodexUsage(), readCodexLive().catch(() => null), readCopilot().catch(() => null), readGrok().catch(() => null),
+    readGemini ? boundedQuotaRead(readGemini, null).then((gemini): Record<string, any> => ({ gemini })) : boundedQuotaRead(readAntigravity, {} as Record<string, any>),
+    boundedQuotaRead(readClaudeState, null), boundedQuotaRead(readCodexUsage, null), boundedQuotaRead(readCodexLive, null),
+    boundedQuotaRead(readCopilot, null), boundedQuotaRead(readGrok, null),
   ]);
   // The logs only move while a turn runs; the live read sees a reset redeemed elsewhere. The newer reading wins.
   const codexLiveTagged = codexLive
     ? { ...codexLive, live: true, observedAtMs: codexLive.observedAtMs || Date.now(), ...(codexLive.secondary ? { secondary: { ...codexLive.secondary, live: true, observedAtMs: codexLive.observedAtMs || Date.now() } } : {}) }
     : null;
   const codexUsage = codexLiveTagged && !((codexLogged?.observedAtMs || 0) > codexLiveTagged.observedAtMs) ? codexLiveTagged : codexLogged;
-  const claudeUsage = await readClaudeUsage(claudeState);
+  // The snapshot closure changes every poll, but the Claude reader is one source.
+  const claudeUsage = await boundedQuotaRead(() => readClaudeUsage(claudeState), null, QUOTA_SOURCE_DEADLINE_MS, readClaudeUsage);
   const now = Date.now();
   const copilotLive = copilotUsage ? { ...copilotUsage, live: true, observedAtMs: copilotUsage.observedAtMs || now } : null;
   const grokLive = grokUsage ? { ...grokUsage, live: true, observedAtMs: grokUsage.observedAtMs || now } : null;
@@ -461,6 +487,7 @@ function onDidChangeQuotas(listener) {
 
 module.exports = {
   getQuotas,
+  boundedQuotaRead,
   cachedQuotas,
   onDidChangeQuotas,
   republishQuotas,

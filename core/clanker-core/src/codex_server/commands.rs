@@ -4,7 +4,6 @@ use std::collections::HashSet;
 
 use serde_json::{json, Value};
 
-/// One composer slash command backed by stable Codex App Server JSON-RPC methods.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AppServerCommandSpec {
     pub name: &'static str,

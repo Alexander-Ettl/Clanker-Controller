@@ -24,7 +24,6 @@ use crate::common::usage::{token_counts_of, TokenAccumulator};
 
 pub const CODEX_AGENT: &str = "codex";
 
-/// Supported bidirectional App Server server->client request methods.
 pub const APP_SERVER_APPROVAL_METHODS: &[&str] = &[
     "item/commandExecution/requestApproval",
     "item/fileChange/requestApproval",
@@ -84,8 +83,6 @@ impl CodexTextState {
                 self.block_count += 1;
                 format!("block-{}", self.block_count)
             } else {
-                // Matches `new StreamEngine()` raw `consumeLine` replay where `this.blockCount`
-                // starts `undefined` (`++undefined` -> `NaN` -> `"block-NaN"`).
                 "block-NaN".to_owned()
             }
         } else {

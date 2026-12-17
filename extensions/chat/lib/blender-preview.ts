@@ -123,7 +123,7 @@ async function ensureDriverScript(prefix: string, content: string): Promise<stri
   try {
     const stat = await fsp.stat(scriptPath);
     if (stat.isFile() && stat.size === Buffer.byteLength(content, 'utf8')) return scriptPath;
-  } catch { /* write below */ }
+  } catch {   }
   const tmp = `${scriptPath}.${process.pid}.${Date.now()}.tmp`;
   await fsp.writeFile(tmp, content, { encoding: 'utf8', mode: 0o600 });
   await fsp.rename(tmp, scriptPath);
@@ -146,7 +146,7 @@ function candidateBlenderBinaries(): string[] {
           .map((d) => d.name)
           .sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
         for (const name of dirs) list.push(path.join(root, name, 'blender.exe'));
-      } catch { /* not installed here */ }
+      } catch {   }
     }
     list.push('blender.exe', 'blender');
   } else if (process.platform === 'darwin') {
@@ -242,7 +242,6 @@ function runBlender(args: readonly string[], { timeoutMs = 120000, signal = null
 
 const GLB_CACHE_KEEP = 24;
 
-/** Live previews write one GLB per saved revision; keep only the most recent ones. */
 async function pruneGlbCache(keepPath: string): Promise<void> {
   try {
     const dir = cacheRoot();
@@ -257,10 +256,9 @@ async function pruneGlbCache(keepPath: string): Promise<void> {
     await Promise.all(entries.slice(GLB_CACHE_KEEP)
       .filter((e) => e.p !== keepPath)
       .map((e) => fsp.rm(e.p, { force: true }).catch(() => {})));
-  } catch { /* best effort */ }
+  } catch {   }
 }
 
-/** Exports a `.blend` file to a cached `.glb` so Clanker's interactive 3D viewer can orbit, measure, and inspect it. */
 async function blendToGlb(blendPath: string, { limit = 64 * 1048576, signal = null }: BlendToGlbOptions = {}): Promise<BlendToGlbResult> {
   const resolved = path.resolve(blendPath);
   if (path.extname(resolved).toLowerCase() !== '.blend') throw new Error('Expected a .blend file.');
@@ -273,7 +271,7 @@ async function blendToGlb(blendPath: string, { limit = 64 * 1048576, signal = nu
   try {
     const cached = await fsp.stat(outPath);
     if (cached.size > 64) return { path: outPath, size: cached.size, cached: true };
-  } catch { /* cache miss */ }
+  } catch {   }
 
   const existing = pendingGlb.get(tag);
   if (existing) return existing;
@@ -668,7 +666,6 @@ print("CLANKER_BLENDER_META:" + json.dumps({
 `;
 }
 
-/** Renders a photorealistic Cycles studio preview of a 3D file (`.blend`, `.glb`, `.stl`, `.obj`, `.ply`, `.fbx`, `.usd`). */
 async function renderBlenderPreview(filePath: string, opts: RenderOptions = {}): Promise<RenderBlenderPreviewResult> {
   const resolved = path.resolve(filePath);
   const ext = path.extname(resolved).toLowerCase();
@@ -697,7 +694,7 @@ async function renderBlenderPreview(filePath: string, opts: RenderOptions = {}):
         meta: { ...(JSON.parse(metaText) as RenderMeta), cached: true },
       };
     }
-  } catch { /* cache miss */ }
+  } catch {   }
 
   const existingRender = !opts.signal ? pendingRender.get(key) : undefined;
   if (existingRender) return existingRender;

@@ -112,7 +112,6 @@ class ChatRecovery {
     return this.signingKey;
   }
 
-  /** Normalizes a snapshot (string, Buffer, or zero-copy Buffer[] parts) into non-empty body slices without the trailing `}`. */
   bodyParts(value: SnapshotInput): Buffer[] {
     const raw = Array.isArray(value)
       ? value.map(part => (Buffer.isBuffer(part) ? part : Buffer.from(part)))
@@ -125,7 +124,6 @@ class ChatRecovery {
     return parts;
   }
 
-  /** Zero-copy synchronous signing for multi-part snapshots (avoids concatenating 90+ MB buffers). */
   signParts(value: SnapshotInput): Buffer[] {
     const parts = this.bodyParts(value);
     const hmac = crypto.createHmac('sha256', this.key);
@@ -324,7 +322,7 @@ class ChatRecovery {
         const source = fs.realpathSync(path.join(sidecarRoot, original));
         const resolved = path.relative(fs.realpathSync(sidecarRoot), source);
         if (attachment.test(resolved) && fs.statSync(source).isFile()) assets.add(original);
-      } catch { /* A missing original does not prevent recovery of the flattened copy. */ }
+      } catch {   }
     }
     return assets;
   }
@@ -369,8 +367,6 @@ class ChatRecovery {
         const raw = process.platform === 'win32' ? fs.readFileSync(file) : await fs.promises.readFile(file);
         const { bytes, sealed } = await this.inspectAsync(raw);
         if (!sealed && (!seed || fs.existsSync(archive + '.bak'))) continue;
-        // A sealed snapshot just committed by ChatStore already has its validated in-memory `chat`; skip a
-        // duplicate 90+ MB JSON.parse (+445 MB V8 heap spike) when the verified filename ID matches.
         const expectedId = path.basename(file).replace(/^\d+_/, '').replace(/\.json(?:\.bak)?$/, '');
         const chat = sealed && knownChat && knownChat.id === expectedId && Array.isArray(knownChat.messages)
           ? knownChat

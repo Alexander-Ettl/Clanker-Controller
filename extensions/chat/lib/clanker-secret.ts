@@ -128,7 +128,6 @@ async function runCli(argv, io: Record<string, any> = {}) {
     }
     const runCwd = path.resolve(parsed.cwd || defaultCwd);
     const timeoutMs = parsed.timeoutSec > 0 ? Math.min(600_000, Math.max(1_000, Math.round(parsed.timeoutSec * 1000))) : 60_000;
-    // Allow generous IPC wait time so the user can review and click the editor approval modal.
     const ipcTimeoutMs = Math.max(timeoutMs + 120_000, 300_000);
     const res = await request('secret.run', {
       name: check.name,
@@ -177,18 +176,17 @@ function writeIfChanged(filePath, content, mode = null) {
       if (mode !== null && process.platform !== 'win32') fs.chmodSync(filePath, mode);
       return;
     }
-  } catch { /* rewrite */ }
+  } catch {   }
   fs.mkdirSync(path.dirname(filePath), { recursive: true });
   fs.writeFileSync(filePath, content, 'utf8');
   if (mode !== null && process.platform !== 'win32') {
-    try { fs.chmodSync(filePath, mode); } catch { /* ignore */ }
+    try { fs.chmodSync(filePath, mode); } catch {   }
   }
 }
 
-/** Publishes ~/.clanker/clanker-secret (+ .js + .cmd) alongside clanker-ctl so every CLI agent can invoke it reliably. */
 function publishLauncher({ home = HOME_DIR(), sourceFile = STANDALONE_ENTRY_FILE } = {}) {
   let target = path.resolve(sourceFile);
-  try { target = fs.realpathSync(sourceFile); } catch { /* keep resolved */ }
+  try { target = fs.realpathSync(sourceFile); } catch {   }
   const scriptBase = path.basename(target);
   const jsContent = [
     '#!/usr/bin/env node',

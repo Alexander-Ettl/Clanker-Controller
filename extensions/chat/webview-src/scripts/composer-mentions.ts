@@ -52,7 +52,6 @@
       .filter(Boolean);
   }
 
-  /** Fuzzy-matches a model query against the available model catalog (same semantics as clanker-agent.js). */
   function matchModels(query, catalog = []) {
     const q = String(query || '').trim();
     const list = (Array.isArray(catalog) ? catalog : []).filter((m) => m && m.id && m.id !== 'auto' && m.agent !== 'auto');
@@ -78,11 +77,6 @@
     return scored.map(([entry]) => entry);
   }
 
-  /**
-   * Caps a ranked model list for the `@` menu without letting one provider crowd out the rest: the same model is offered by
-   * several providers (Claude Sonnet through Claude Code and through Antigravity), and five effort levels of the first one
-   * used to fill the whole list. Keeps the ranking order, at most `perAgent` per provider and `total` overall.
-   */
   function limitModelMatches(hits, { perAgent = 5, total = 12 } = {}) {
     const seen = new Map();
     const out = [];
@@ -101,16 +95,9 @@
     return `@${slugModelToken(entry.label || entry.id || entry.model)}`;
   }
 
-  /**
-   * Detects active mention trigger at caret:
-   * - `@query` (supports spaces only inside quoted `@"..."` or right after `@` for non-space tokens)
-   * - `#query` (PR / Issue / Branch / Commit lookup)
-   * - `$query` (Skill lookup)
-   */
   function triggerAtCaret(text, caret) {
     const pos = Math.max(0, Math.min(Number.isFinite(caret) ? caret : String(text || '').length, String(text || '').length));
     const before = String(text || '').slice(0, pos);
-    // Avoid triggering inside email addresses (word char immediately before @) or URL fragments (non-space before #)
     const m = /(^|[\s([{"'])([@#$])([^\s@#$]*)$/.exec(before);
     if (!m) return null;
     const sigil = m[2];
@@ -119,7 +106,6 @@
     return { sigil, query, start, end: pos };
   }
 
-  /** Parses GitHub PR or Issue URLs (used for paste-to-chip and inline URL recognition). */
   function parseGitHubRefUrl(raw) {
     const text = String(raw || '').trim();
     const m = /^https?:\/\/github\.com\/([A-Za-z0-9_.-]+)\/([A-Za-z0-9_.-]+)\/(pull|issues)\/(\d+)(?:[/?#].*)?$/i.exec(text);
@@ -138,12 +124,8 @@
     return String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   }
 
-  /**
-   * Tracks typed composer entities as non-overlapping spans inside a plain `<textarea>`.
-   * Survives arbitrary user edits by re-locating each entity's token nearest its previous offset.
-   */
   function createMentionStore() {
-    let entries = []; // { id, kind, token, label, meta, start, end }
+    let entries = [];
     const makeId = (kind, token) => `${kind}:${String(token || '').toLowerCase()}`;
 
     function add(entity) {
@@ -197,7 +179,6 @@
       }
     }
 
-    /** Re-syncs tracked entities against current textarea text and computes exact non-overlapping spans. */
     function syncWithText(text, { contacts = [] } = {}) {
       const value = String(text || '');
       let changed = false;
@@ -210,7 +191,6 @@
         if (entry.start >= 0 && value.slice(entry.start, entry.start + tok.length) === tok) {
           idx = entry.start;
         } else {
-          // Find occurrence nearest previous start
           let pos = value.indexOf(tok);
           let best = -1;
           let bestDist = Infinity;
@@ -235,7 +215,6 @@
         spans.push({ start: entry.start, end: entry.end, kind: entry.kind, token: entry.token, label: entry.label, entity: entry });
       }
       entries = kept;
-      // Also recognize standalone typed context chips, #123 PR refs, $skills, and known @person handles
       const contactHandles = new Set((Array.isArray(contacts) ? contacts : []).map((c) => String(c?.handle || '').toLowerCase()).filter(Boolean));
       const autoRe = /(^|[\s([{"'])(@(?:selection|problems|diff|terminal|view|council)\b|#[1-9]\d{0,6}\b|\$[a-z0-9][a-z0-9_-]{1,40}\b|@[A-Za-z][A-Za-z0-9._-]{1,39}\b)/gi;
       let m;
@@ -265,7 +244,6 @@
       return { changed, entities: entries.slice(), spans: clean };
     }
 
-    /** Finds a tracked entity immediately before `caret` for atomic Backspace removal. */
     function entityBeforeCaret(text, caret) {
       const value = String(text || '');
       const pos = Number.isFinite(caret) ? caret : 0;
@@ -320,7 +298,6 @@
       };
     };
 
-    // 1. Explicit @handle directive (works even before the contact is added).
     const atRe = /\b(share(?:\s+(?:this|it|the\s+(?:result|answer|reply|summary|output|pr)))?\s+with|send(?:\s+(?:a\s+message|this|it|the\s+(?:result|answer|reply|summary|output|pr)))?\s+to|forward(?:\s+(?:this|it))?\s+to|hand(?:\s+(?:this|it))?\s+off\s+to|ask|message|tell|ping|notify|teile(?:\s+(?:das|die\s+antwort|das\s+ergebnis))?\s+mit|schick(?:e)?(?:\s+(?:das|es|eine\s+nachricht))?\s+an|frag(?:e)?|schreib(?:e)?|sag(?:e)?|benachrichtige)\s+@([A-Za-z0-9][A-Za-z0-9._-]{0,39})\b/i;
     const atMatch = atRe.exec(clean);
     if (atMatch) {
@@ -330,7 +307,6 @@
       return makeResult(handle, findContact(handle), atMatch[0], mode);
     }
 
-    // 2. Natural-language directive matching a known contact name/handle or "DOTS" / "my Dot".
     const targets = [];
     const seen = new Set();
     for (const c of list) {
@@ -348,7 +324,6 @@
         targets.push({ label: kw, contact: defaultAgent() });
       }
     }
-    // Longest names first so "Research Dot" matches before "Dot".
     targets.sort((a, b) => b.label.length - a.label.length);
     if (!targets.length) return null;
     const targetAlt = targets.map((t) => escapeRegex(t.label)).join('|');
@@ -370,17 +345,11 @@
     return null;
   }
 
-  /**
-   * Resolves spoken dictation phrases like:
-   *   "add style.css", "add Claude Opus 5.5", "add Sam", "add council", "füge main.js hinzu"
-   * into non-destructive mention suggestion pills for the composer.
-   */
   function extractVoiceMentionCandidates(text, { files = [], models = [], contacts = [], skills = [], worktrees = [] } = {}) {
     const raw = String(text || '');
     if (!raw.trim()) return [];
     const out = [];
     const seenSpan = new Set();
-    // Match English "add <phrase>" or German "füge <phrase> hinzu" / "ergänze <phrase>"
     const re = /\b(?:add|mention|ask|include|with)\s+([A-Za-z0-9_./:-]+(?:\s+[A-Za-z0-9_.-]+){0,3})/gi;
     let m;
     while ((m = re.exec(raw))) {
@@ -388,25 +357,21 @@
       const tail = m[1].trim();
       const fullStart = m.index;
       const words = tail.split(/\s+/);
-      // Try longest prefix down to 1 word so "add Claude Opus 5.5 about this" matches "Claude Opus 5.5"!
       let matched = null;
       for (let len = words.length; len >= 1; len--) {
         const cand = words.slice(0, len).join(' ').replace(/[.,;:!?]+$/, '');
         if (!cand || cand.length < 2) continue;
         const low = cand.toLowerCase();
 
-        // 1. Council
         if (low === 'council' || low === 'the council') {
           matched = { kind: 'council', token: '@council', label: 'Council (3 vendors)', phraseLen: words.slice(0, len).join(' ').length };
           break;
         }
-        // 2. Context keywords
         if (CONTEXT_BY_ID.has(low)) {
           const ctx = CONTEXT_BY_ID.get(low);
           matched = { kind: 'context', token: ctx.token, label: ctx.label, phraseLen: words.slice(0, len).join(' ').length };
           break;
         }
-        // 3. Exact or strong model match (at least 2 chars; avoid matching generic English words like "auto" or "high")
         if (len >= 2 || /^(?:claude|opus|sonnet|haiku|codex|gpt|gemini|neon|argon|hydrogen|sol|astra)/i.test(cand)) {
           const hits = matchModels(cand, models);
           if (hits.length) {
@@ -421,7 +386,6 @@
             break;
           }
         }
-        // 4. Contacts (@person)
         const contact = (contacts || []).find((c) => {
           const h = String(c.handle || '').toLowerCase();
           const n = String(c.name || '').toLowerCase();
@@ -454,14 +418,12 @@
             break;
           }
         }
-        // 6. Skills
         const skillHit = (skills || []).find((s) => String(s.name || s).toLowerCase() === low);
         if (skillHit && verb !== 'ask') {
           const name = String(skillHit.name || skillHit);
           matched = { kind: 'skill', token: `$${name}`, label: name, meta: { name }, phraseLen: words.slice(0, len).join(' ').length };
           break;
         }
-        // 7. Worktrees
         const wtHit = (worktrees || []).find((w) => String(w.branch || '').toLowerCase() === low);
         if (wtHit && verb !== 'ask') {
           matched = { kind: 'worktree', token: `@wt:${wtHit.branch}`, label: wtHit.branch, meta: { branch: wtHit.branch, path: wtHit.path }, phraseLen: words.slice(0, len).join(' ').length };
@@ -492,15 +454,10 @@
     return out;
   }
 
-  /**
-   * Builds compact, deterministic host prompt directives from typed mentions on a submitted turn.
-   * Keeps the user's visible message clean while giving the active model exact tool targets & context.
-   */
   function buildMentionDirectives({ text = '', entities = [], models = [], resolvedRefs = [], resolvedContexts = [], resolvedProjects = [], resolvedChats = [], resolvedWorktrees = [], resolvedClips = [], resolvedTimecodes = [], resolvedShots = [], videoHarness = null, shareIntent = null } = {}) {
     const sections = [];
     const list = Array.isArray(entities) ? entities : [];
 
-    // 1. @model & @council -> clanker-load-agent / parallel fan-out directives
     const modelEntities = [];
     const seenModelIds = new Set();
     const wantsCouncil = /(?:\B[@$]council\b|^use skill council[ \t]*$)/im.test(text)
@@ -516,7 +473,6 @@
       seenModelIds.add(key);
       modelEntities.push(target);
     }
-    // Resolve typed model tokens alongside picker mentions without re-resolving a picked token.
     const pickedTokens = new Set(list.filter(e => e.kind === 'model').map(e => String(e.token || '').toLowerCase()));
     const tokenRe = /(^|[\s([{"'])@([A-Za-z][A-Za-z0-9._:-]{2,48})\b/g;
     let m;
@@ -557,7 +513,6 @@
       );
     }
 
-    // 2. #PR / #Issue / local branch or commit refs
     if (Array.isArray(resolvedRefs) && resolvedRefs.length) {
       const blocks = resolvedRefs.map((ref) => {
         const head = ref.kind === 'pr'
@@ -576,13 +531,11 @@
       sections.push(`REFERENCED GITHUB / GIT ITEMS:\n${blocks.join('\n---\n')}`);
     }
 
-    // 3. Live IDE & CAD context chips (@selection, @problems, @diff, @terminal, @view)
     if (Array.isArray(resolvedContexts) && resolvedContexts.length) {
       const blocks = resolvedContexts.map((ctx) => `[${ctx.token}] ${ctx.summary || ''}${ctx.content ? `\n${ctx.content}` : ''}`);
       sections.push(`ATTACHED LIVE WORKSPACE CONTEXT:\n${blocks.join('\n\n')}`);
     }
 
-    // 4. Projects, chats, and worktrees/lanes
     if (Array.isArray(resolvedProjects) && resolvedProjects.length) {
       sections.push(`REFERENCED PROJECTS:\n${resolvedProjects.map((p) => `- ${p.name}: ${p.root}`).join('\n')}`);
     }
@@ -593,7 +546,6 @@
       sections.push(`REFERENCED WORKTREES / LANES:\n${resolvedWorktrees.map((w) => `- ${w.branch || w.label}: ${w.path || ''}${w.dirty ? ` (${w.dirty} dirty)` : ''}`).join('\n')}`);
     }
 
-    // 4b. Video Media Bin clips (@clip), timecodes (@tc), shots (@shot), and VIDEO_HARNESS.md
     if (Array.isArray(resolvedClips) && resolvedClips.length) {
       sections.push(`REFERENCED MEDIA BIN CLIPS (read-only originals; never copy into git or overwrite):\n${resolvedClips.map((c) => {
         const meta = [c.probe?.width && c.probe?.height ? `${c.probe.width}x${c.probe.height}` : '', c.probe?.fps ? `${c.probe.fps}fps${c.probe.vfr ? ' VFR' : ''}` : '', c.probe?.duration ? `${c.probe.duration}s` : ''].filter(Boolean).join(' · ');

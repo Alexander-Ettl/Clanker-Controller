@@ -44,7 +44,6 @@ for (const def of USER_REPLY_REACTIONS) {
   REACTION_BY_CANONICAL.set(def.emoji.replace(STRIP_VS, ''), def);
 }
 
-/** Validates and canonicalizes a user reply reaction emoji (accepts bare ❤ / ‼ variants). */
 function normalizeReplyReaction(value: unknown): string {
   if (typeof value !== 'string') return '';
   const trimmed = value.trim();
@@ -69,10 +68,6 @@ function shortExcerpt(text: unknown, maxChars = 96): string {
   return `${collapsed.slice(0, Math.max(12, maxChars - 1)).trimEnd()}…`;
 }
 
-/**
- * Finds the array index in `messages` for the N-th non-compact assistant reply
- * (matching the 0-based `assistantIndex` rendered in the webview).
- */
 function findAssistantMessageAt(messages: any[], assistantIndex: number): number {
   if (!Array.isArray(messages) || !Number.isInteger(assistantIndex) || assistantIndex < 0) return -1;
   let seen = 0;
@@ -86,7 +81,6 @@ function findAssistantMessageAt(messages: any[], assistantIndex: number): number
   return -1;
 }
 
-/** Collects up to `maxCount` most recent undelivered user reactions on assistant replies. */
 function collectPendingReplyReactions(messages: any[], { maxCount = 3 }: { maxCount?: number } = {}): PendingReplyReaction[] {
   if (!Array.isArray(messages) || !messages.length) return [];
   const limit = Math.max(1, Math.floor(maxCount || 3));
@@ -114,10 +108,6 @@ function collectPendingReplyReactions(messages: any[], { maxCount = 3 }: { maxCo
   return pending.length > limit ? pending.slice(-limit) : pending;
 }
 
-/**
- * Builds a concise context note for the agent's next turn summarizing any new
- * emoji reactions the user placed on previous AI replies. Returns `''` if none.
- */
 function formatReplyReactionsContext(messages: any[], { maxCount = 3 }: { maxCount?: number } = {}): { text: string; messageIndices: number[] } {
   const pending = collectPendingReplyReactions(messages, { maxCount });
   if (!pending.length) return { text: '', messageIndices: [] };
@@ -133,7 +123,6 @@ function formatReplyReactionsContext(messages: any[], { maxCount = 3 }: { maxCou
   return { text, messageIndices: pending.map((item) => item.messageIndex) };
 }
 
-/** Marks the specified assistant message reactions as delivered so they are only injected once. */
 function markReplyReactionsDelivered(messages: any[], messageIndices: number[]): boolean {
   if (!Array.isArray(messages) || !Array.isArray(messageIndices) || !messageIndices.length) return false;
   let changed = false;

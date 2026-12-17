@@ -2,7 +2,6 @@ use std::sync::OnceLock;
 
 use regex_lite::Regex;
 
-/// Strips ANSI / VT100 control escape sequences (CSI, OSC, and 2-byte ESC sequences).
 pub fn strip_vt(text: &str) -> String {
     static VT_RE: OnceLock<Regex> = OnceLock::new();
     let re = VT_RE.get_or_init(|| {
@@ -109,7 +108,6 @@ pub fn agy_limit(text: &str) -> Option<String> {
     }
 }
 
-/// Tracks paragraph-break transitions across whole-block, per-step, and streamed deltas
 /// (exact port of `StreamEngine#dispatchNormalizedEvent` delta spacing).
 #[derive(Debug, Default, Clone)]
 pub struct ProviderTextState {

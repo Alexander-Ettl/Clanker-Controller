@@ -1,4 +1,3 @@
-// Design tokens and specimens for the Atlas style guide, plus the competitor matrix. Colors and type come from ai-chat-panel/media/style.css.
 const svgWrap = (paths) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
 const UI_ICONS = [
   ['new-chat', svgWrap('<path d="M8 3.2v9.6M3.2 8h9.6"/>')],
@@ -108,7 +107,6 @@ const COMPETITOR_PROVIDERS = [
   { id: 'copilot', label: 'Copilot', color: '#3fcf8e' },
 ];
 
-// Provider notes describe behavior exposed in this checkout. Standalone products were not benchmarked.
 const UNVERIFIED = ['unknown', 'Unverified'];
 
 const COMPETITOR_MATRIX = [

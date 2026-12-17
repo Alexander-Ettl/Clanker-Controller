@@ -101,7 +101,6 @@ test('Codex App Server drops a server that stops answering mid-session so the re
     child.kill = () => { child.killed = true; };
     child.stdin.write = (line) => {
       const message = JSON.parse(line);
-      // Answers initialize only; thread/start hangs like the real server did.
       if (message.method === 'initialize') queueMicrotask(() => child.stdout.emit('data', Buffer.from(`${JSON.stringify({ id: message.id, result: {} })}\n`)));
       return true;
     };
@@ -529,7 +528,6 @@ test('slash command ownership stays with the explicitly selected provider', asyn
   assert.equal(await catalog.owner('/compact', 'auto'), null);
   assert.equal((await catalog.list()).some(({ name }) => name === 'compact'), false);
 
-  // Antigravity (Gemini) exclusivity & aliases
   assert.equal(await catalog.owner('/goal', 'gemini'), 'gemini');
   assert.equal(await catalog.owner('/grill-me', 'gemini'), 'gemini');
   assert.equal(await catalog.owner('/grillme', 'gemini'), 'gemini');
@@ -554,7 +552,6 @@ test('Codex App Server thread/start, thread/resume, and turn/start follow permis
     dispose() {}
   }
 
-  // Test Auto mode on Codex App Server
   const autoServer = new MockCodexServer();
   const autoEngine = new StreamEngine({ cwd: TEST_CWD, interactive: true, permissionMode: 'auto', codexServerFactory: () => autoServer });
   autoEngine.start({ agent: 'codex', prompt: 'check code' });
@@ -574,7 +571,6 @@ test('Codex App Server thread/start, thread/resume, and turn/start follow permis
   assert.equal(autoServer.calls[1].params.approvalPolicy, 'on-request');
   assert.equal(autoServer.calls[1].params.approvalsReviewer, 'auto_review');
 
-  // Test Ask mode on Codex App Server (with resume)
   const askServer = new MockCodexServer();
   const askEngine = new StreamEngine({ cwd: TEST_CWD, interactive: true, permissionMode: 'ask', codexServerFactory: () => askServer });
   askEngine.start({ agent: 'codex', prompt: 'edit file', resume: 'existing-thread-99' });

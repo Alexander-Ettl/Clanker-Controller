@@ -22,15 +22,12 @@ test('the in-editor dictation key is contributed, registered, and leaves F9 in t
 })();
 
 (() => {
-// lib/voice-capture.ts: microphone listing and ffmpeg recording on Windows (dshow), Linux (pulse) and macOS, against fake processes.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-// P16-L: fake ffmpeg -- `-list_devices` prints the given devices; a recording
-// either exits at once (missing device), keeps running, or dies mid-recording.
 function fakeFfmpeg({ devices, recording, audioAfterMs = 30 }) {
   const { EventEmitter } = require('node:events');
   const spawned = [];
@@ -46,12 +43,12 @@ function fakeFfmpeg({ devices, recording, audioAfterMs = 30 }) {
       return proc;
     }
     const device = args[args.indexOf('-i') + 1].slice('audio='.length);
-    const wav = (args.find((a) => typeof a === 'string' && a.endsWith('.wav')) || args[args.length - 1]).replace('%03d', '000'); // the segment pattern's first file
+    const wav = (args.find((a) => typeof a === 'string' && a.endsWith('.wav')) || args[args.length - 1]).replace('%03d', '000');
     if (!devices.includes(device) || recording === 'exit-now') {
       setTimeout(() => { proc.stderr.emit('data', Buffer.from(`Could not find audio only device with name [${device}]\n`)); proc.exitCode = 1; proc.emit('exit', 1); proc.emit('close', 1); }, 20);
     } else {
       fs.writeFileSync(wav, Buffer.alloc(2000));
-      if (audioAfterMs !== null) setTimeout(() => proc.stdout.emit('data', Buffer.alloc(3200)), audioAfterMs); // the first PCM: the device is really open
+      if (audioAfterMs !== null) setTimeout(() => proc.stdout.emit('data', Buffer.alloc(3200)), audioAfterMs);
       if (recording === 'crash') setTimeout(() => { proc.exitCode = 1; proc.emit('exit', 1); proc.emit('close', 1); }, (audioAfterMs ?? 0) + 60);
     }
     return proc;
@@ -59,7 +56,6 @@ function fakeFfmpeg({ devices, recording, audioAfterMs = 30 }) {
   return { spawnImpl, spawned };
 }
 
-// A fake `pactl` + `ffmpeg` pair for the Linux path. `state.sources` and `state.defaultSource` can change between recordings.
 function fakePulse(state, { stuck = false, stuckOnStop = false, failDevices = [], killed = [] } = {}) {
   const { EventEmitter } = require('node:events');
   const spawned = [];
@@ -130,7 +126,7 @@ test('P16-L: stop() settles immediately when ffmpeg already crashed mid-recordin
   const { spawnImpl } = fakeFfmpeg({ devices: ['Mic A'], recording: 'crash' });
   const capture = new VoiceCapture({ platform: 'win32', config: { micDevice: 'Mic A' }, spawnImpl });
   await capture.start();
-  await new Promise((r) => setTimeout(r, 120)); // crash happens during "recording"
+  await new Promise((r) => setTimeout(r, 120));
   const settled = await Promise.race([capture.stop().then(() => 'resolved', () => 'rejected'), new Promise((r) => setTimeout(() => r('hung'), 300))]);
   assert.notEqual(settled, 'hung');
 });
@@ -240,12 +236,10 @@ test('Linux: pactl sources become microphones, speaker monitors do not, and ffmp
   assert.ok(!record.args.includes('dshow') && !record.args.some((arg) => String(arg).startsWith('audio=')));
   await capture.stop();
   fs.rmSync(capture.dir, { recursive: true, force: true });
-  // The headset is unplugged and the system default changes: the next recording follows it without a reload.
   state.sources = sources.slice(0, 2); state.defaultSource = 'alsa_input.usb-Anker.mono';
   assert.equal(await capture.start(), 'Anker PowerConf C200');
   await capture.stop();
   fs.rmSync(capture.dir, { recursive: true, force: true });
-  // A mic chosen in Settings still wins over the system default.
   capture.setPreferred('Headset'); state.sources = sources; state.defaultSource = 'alsa_input.usb-Anker.mono';
   assert.equal(await capture.start(), 'Headset');
   await capture.stop();
@@ -347,11 +341,9 @@ test('startMonitor() streams 40 ms s16le PCM frames without writing WAV files an
   assert.equal(chunks[0].pcm.length, MONITOR_CHUNK_BYTES);
   assert.equal(chunks[0].sampleRate, MONITOR_SAMPLE_RATE);
 
-  // Starting real dictation automatically stops the active monitor first.
   assert.equal(await capture.start(), 'Yeti Stereo');
   assert.equal(capture.isMonitoring(), false);
   assert.equal(capture.isRecording(), true);
-  // Attempting to monitor during dictation rejects cleanly.
   await assert.rejects(() => capture.startMonitor(), /Stop dictation before testing/);
   await capture.stop();
   fs.rmSync(capture.dir, { recursive: true, force: true });
@@ -520,7 +512,7 @@ test('a project is offered its own words and the shared ones, never another proj
   assert.deepEqual(await dictionary.vocabulary(paths, noDatabase, { projectId: 'visor' }), ['ChatGPT'], 'a project with no words still gets the shared ones');
   assert.deepEqual(dictionary.listEnabledTerms(paths, 'plant').sort(), ['ChatGPT', 'Tecnomatix']);
   dictionary.addTerm(paths, 'plantbridge', { projectId: 'plant' });
-  dictionary.addTerm(paths, 'PlantBridge'); // the same word shared: the project's spelling wins and it is listed once
+  dictionary.addTerm(paths, 'PlantBridge');
   const words = await dictionary.vocabulary(paths, noDatabase, { projectId: 'plant' });
   assert.equal(words.filter((word) => word.toLowerCase() === 'plantbridge').length, 1);
   assert.ok(words.includes('plantbridge'));
@@ -529,7 +521,7 @@ test('a project is offered its own words and the shared ones, never another proj
 test('shared words never take more than their share of the slots', () => withDictionary(async (paths, noDatabase) => {
   const now = Date.UTC(2026, 9, 13);
   fs.writeFileSync(paths.dictionaryFile, JSON.stringify({ version: 2, terms: [
-    ...Array.from({ length: 60 }, (_, index) => entry(`Shared${index}`, { uses: 50, lastUsedAt: now, addedAt: 0 })), // heavily used everywhere
+    ...Array.from({ length: 60 }, (_, index) => entry(`Shared${index}`, { uses: 50, lastUsedAt: now, addedAt: 0 })),
     ...Array.from({ length: 60 }, (_, index) => entry(`Own${index}`, { projectId: 'plant', source: 'scan', weight: 0.6, addedAt: 0 })),
   ] }));
   const words = await dictionary.vocabulary(paths, noDatabase, { projectId: 'plant', now });
@@ -585,7 +577,7 @@ test('a project word used in other projects is offered for sharing, and an unfam
 test('a rescan refreshes a project\'s scanned words and never touches the ones people chose', () => withDictionary((paths) => {
   const first = dictionary.applyScan(paths, 'plant', [{ term: 'Alpha', weight: 3 }, { term: 'Beta', weight: 2 }, { term: 'Gamma', weight: 1 }], { projectName: 'Plant Sim' });
   assert.deepEqual([first.added, first.removed], [3, 0]);
-  dictionary.addTerm(paths, 'Beta', { projectId: 'plant' }); // now the user's word
+  dictionary.addTerm(paths, 'Beta', { projectId: 'plant' });
   dictionary.recordUse(paths, 'Gamma works', { projectId: 'plant' });
   const second = dictionary.applyScan(paths, 'plant', [{ term: 'Alpha', weight: 1.5 }, { term: 'Delta', weight: 2 }], { projectName: 'Plant Sim' });
   assert.deepEqual([second.added, second.updated, second.removed, second.kept], [1, 1, 0, 1]);
@@ -694,7 +686,6 @@ test('voice scan applies the source read budget to manifests', () => withDiction
 }));
 
 test('recurring terms stay unlearned, correction aliases persist, and project scans respect the refresh interval', () => withDictionary(async (paths, noDatabase, dir) => {
-  // Active project name and distinctive brand word lead even before any scan has run.
   const cold = await dictionary.vocabulary(paths, noDatabase, { projectId: 'clanker', projectName: 'Clanker Controller' });
   assert.deepEqual(cold.slice(0, 2), ['Clanker Controller', 'Clanker']);
   const prompt = dictionary.whisperPrompt(cold, { projectName: 'Clanker Controller' });
@@ -707,12 +698,10 @@ test('recurring terms stay unlearned, correction aliases persist, and project sc
 
   assert.ok(!dictionary.suggestions(paths).add.some(item => item.term === 'web-frontend-design'));
 
-  // Correction alias memory works even when the term already exists in the dictionary.
   dictionary.addTerm(paths, 'Clanker Controller', { projectId: 'visor' });
   dictionary.recordCorrection(paths, { term: 'Clanker Controller', misheard: 'Clinker Controller', projectId: 'visor', now: now + 2000 });
   assert.deepEqual(dictionary.learnedAliases(paths, 'visor', { now: now + 2000 }), [['Clinker Controller', 'Clanker Controller']]);
 
-  // Periodic scan scheduler: unscanned first (active prioritized), skips recent, re-queues stale.
   const dirA = path.join(dir, 'a'); const dirB = path.join(dir, 'b');
   fs.mkdirSync(dirA); fs.mkdirSync(dirB);
   const reg = [{ id: 'a', name: 'Alpha', root: dirA }, { id: 'b', name: 'Beta', root: dirB }, { id: 'c', name: 'None', root: '' }];
@@ -772,7 +761,6 @@ test('hotkey-conflicts parses KDE kglobalshortcutsrc, user keybindings.json remo
 
   assert.equal(normalizeClankerHotkey('Ctrl+Alt+Space'), 'ctrl+alt+space');
 
-  // Ctrl+Alt+Space catches Claude Desktop in KDE.
   const claudeHit = scanConflicts({
     hotkey: 'Ctrl+Alt+Space',
     platform: 'linux',
@@ -783,7 +771,6 @@ test('hotkey-conflicts parses KDE kglobalshortcutsrc, user keybindings.json remo
   assert.equal(claudeHit.conflicts[0].category, 'desktop-global');
   assert.match(claudeHit.conflicts[0].label, /Claude/);
 
-  // F9: editor-only (!editorTextFocus) suppresses editorTextFocus-only Toggle Breakpoint; Windows global keeps it as info.
   const f9EditorOnly = scanConflicts({
     hotkey: 'F9',
     platform: 'linux',
@@ -801,7 +788,6 @@ test('hotkey-conflicts parses KDE kglobalshortcutsrc, user keybindings.json remo
   assert.ok(f9Win.conflicts.some((c) => c.label === 'Toggle Breakpoint' && c.category === 'editor-scoped'));
   assert.ok(f9Win.uncheckedSources.some((s) => /Other Windows apps/.test(s)));
 
-  // User keybindings.json removal `-editor.debug.action.toggleBreakpoint` removes the default warning.
   const f9Removed = scanConflicts({
     hotkey: 'F9',
     platform: 'win32',
@@ -813,7 +799,6 @@ test('hotkey-conflicts parses KDE kglobalshortcutsrc, user keybindings.json remo
   });
   assert.ok(!f9Removed.conflicts.some((c) => c.label === 'Toggle Breakpoint'));
 
-  // Ctrl+K detects chord-prefix + extension.
   const ctrlK = scanConflicts({
     hotkey: 'Ctrl+K',
     platform: 'linux',
@@ -847,7 +832,6 @@ test('hotkey-dispatch deduplicates across sources within 250ms and probe swallow
   assert.equal(disp.dispatch('editor', 'down').handled, 'deduped');
   assert.equal(begins, 1);
 
-  // Refuses to arm probe while recording.
   assert.equal(disp.armProbe().ok, false);
   t += 400;
   disp.dispatch('editor', 'down');
@@ -862,7 +846,7 @@ test('hotkey-dispatch deduplicates across sources within 250ms and probe swallow
   assert.equal(begins, 1, 'probe never starts microphone');
   assert.equal(hits.length, 1);
   assert.equal(hits[0].source, 'portal');
-  t += 20000; // probe expired before release
+  t += 20000;
   assert.equal(disp.dispatch('portal', 'up').handled, 'swallowed-up');
   assert.equal(finishes, 1);
   disp.dispose();
@@ -1027,18 +1011,15 @@ test('createMicMeter: stays at 0 on hot-mic room noise and tracks voice dynamics
   const silent = hot(makeChunk(0.14, 500, 0.1));
   assert.equal(silent.level, 0, 'hot-mic silence settles to 0');
   assert.equal(silent.displayLevel, 0);
-  // Speaking clearly above room noise produces strong live levels.
   const spoken = hot(makeChunk(0.55, 650, 0.1));
   assert.ok(spoken.level > 0.5, `hot-mic speech rises clearly (got ${spoken.level})`);
   const held = Array.from({ length: 60 }, () => hot(makeChunk(0.55, 650, 0.1))).at(-1);
   const accented = hot(makeChunk(0.83, 650, 0.1));
   assert.ok(held.displayLevel > 0.35, 'a sustained syllable does not become room noise');
   assert.ok(accented.displayLevel > held.displayLevel + 0.08 && accented.displayLevel < 1, 'loud accents keep visible headroom');
-  // Pausing returns straight to 0.
   const paused = hot(makeChunk(0.14, 500, 0.1));
   assert.equal(paused.level, 0, 'pausing after speech drops back to 0');
 
-  // Quiet low-gain mic: classic Windows profile stays silent at 0.002 and reacts to 0.04 speech.
   const quiet = createMicMeter();
   for (let i = 0; i < 6; i++) quiet(makeChunk(0.002, 500, 0));
   assert.equal(quiet(makeChunk(0.002, 500, 0)).level, 0);
@@ -1049,11 +1030,8 @@ test('createMicMeter: stays at 0 on hot-mic room noise and tracks voice dynamics
 
 test('learnedCorrections: only words dictation or Polish wrote can be learned', () => {
   const dictated = 'open the technomatrix model';
-  // Fixing a dictated word still teaches the dictionary.
   assert.deepEqual(learnedTerms('the technomatrix model', 'the Tecnomatix model', dictated), ['Tecnomatix']);
-  // Rewording text the user typed teaches nothing, even inside a dictated draft.
   assert.deepEqual(learnedTerms('check Controls now', 'check Auto now', dictated), []);
-  // No dictation or Polish in this draft: nothing is learned at all.
   assert.deepEqual(learnedTerms('the technomatrix model', 'the Tecnomatix model', ''), []);
 });
 
@@ -1189,7 +1167,7 @@ test('sockets of dead windows are swept, live ones are kept', { skip: !linux && 
   const dir = tmp();
   fs.writeFileSync(path.join(dir, 'clanker-dictate-1-999999999.sock'), '');
   fs.writeFileSync(path.join(dir, `clanker-dictate-1-${process.ppid}.sock`), '');
-  fs.writeFileSync(path.join(dir, 'clanker-dictate-2-999999998.sock'), ''); // another user's: left alone
+  fs.writeFileSync(path.join(dir, 'clanker-dictate-2-999999998.sock'), '');
   const socket = new DictateSocket({ file: path.join(dir, 'clanker-dictate-1-5.sock'), commands: {} });
   socket.start();
   assert.deepEqual(fs.readdirSync(dir).filter((name) => !name.endsWith('-5.sock')).sort(), [`clanker-dictate-1-${process.ppid}.sock`, 'clanker-dictate-2-999999998.sock'].sort());
@@ -1215,7 +1193,7 @@ test('the shortcut script reaches the window used last and skips dead sockets', 
     await new Promise((resolve) => setTimeout(resolve, 80));
     fs.writeFileSync(path.join(dir, `clanker-dictate-${uid}-1.sock`), ''); // not a socket
     await new Promise((resolve) => setTimeout(resolve, 20));
-    older.touch(); // the older window was focused last
+    older.touch();
     assert.equal(await run(), 0);
     assert.deepEqual(hits, ['older']);
   } finally { older.stop(); newer.stop(); }

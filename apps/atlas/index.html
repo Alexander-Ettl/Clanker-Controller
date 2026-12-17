@@ -5,9 +5,6 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Clanker Atlas</title>
   <link rel="icon" href="/favicon.svg" />
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
   <script src="/real-ui/agent-icons.js"></script>
   <script src="/atlas-data.js"></script>
   <script defer src="/media/composer-features.js"></script>
@@ -434,7 +431,8 @@
   </div>
   <div class="toast" id="toast" role="status"></div>
 
-  <script>
+  <script type="module">
+    import { ATLAS_EXTRA_SCREENS } from "/baseline-manifest.js";
     const SCREENS = [
       { id: 'empty', guide: 'chat/composer-and-editor-input/', group: 'Start', title: 'Start a chat', sub: 'Project, starters and composer', state: 'empty',
         lede: 'A calm start: the project you are in, starters that fit it, and the composer.', next: ['active'] },
@@ -456,8 +454,8 @@
         lede: 'Inspect live Antigravity, Claude and Copilot subagents, multi-lane Routines and Council runs inline and from the top-right Agents button — with human-readable send_message role labels, inline subagent error notices, and a vertical icon rail when narrow.', next: ['acp', 'loops'] },
       { id: 'acp', guide: 'providers/turns-and-handoffs/#custom-acp-v1-agents', group: 'Agents', title: 'Unified ACP v1 providers', sub: 'OpenCode + 32 presets, model discovery & usage rings', state: 'settings-acp',
         lede: 'Browse built-in CLIs, OpenCode and 32 ACP v1 Registry presets in one unified Accounts & onboarding flow with individual model discovery (via OpenCode attribution), context/cost/quota rings, and workspace-confined Rust & Node fs/terminal callbacks.', next: ['loops', 'safety'] },
-      { id: 'safety', guide: 'safety/secret-drop/', group: 'Workflow & Safety', title: 'Safety, keys & Secret Drop', sub: 'Secret Drop vault, age keypairs & in-memory decrypt', state: 'settings-safety',
-        lede: 'Store agent credentials in OS keychain via Secret Drop (clanker-secret run behind per-use approval and output scrubbing) and manage age1… recipients, one-time X25519 keypairs, and in-memory .age decryption in Settings → Safety & Privacy.', next: ['settings', 'repair'] },
+      { id: 'safety', guide: 'safety/secret-drop/', group: 'Workflow & Safety', title: 'Safety, keys & Secret Drop', sub: 'Secret Drop and Secure Transfer settings', state: 'settings-safety',
+        lede: 'Inspect the empty Secret Drop and Secure Transfer settings. This fixture has no stored information or recipients.', next: ['settings', 'repair'] },
       { id: 'loops', guide: 'operations/investigations/', group: 'Agents', title: 'Loops and investigations', sub: 'Review and fix cycles', state: 'loops',
         lede: 'Long review and fix cycles show the current round, what was verified, and how much quota they keep in reserve.', next: [] },
       { id: 'voice', guide: 'voice/dictation-and-recovery/', group: 'Input', title: 'Voice and dictation', sub: 'Mic loopback test, transcription and dictionary', state: 'voice',
@@ -474,6 +472,7 @@
         lede: 'Manage unified CLI & ACP accounts, Gemini API key pools, Safety & Privacy (Secret Drop & age key manager), Usage History across 30+ projects, per-project Post-Turn checks, Remote Gateway QR pairing, Auto-Routing, Typing assist and Voice in a responsive left-rail Settings sheet.', next: [] },
       { id: 'repair', guide: 'operations/host-and-background-services/#reset-and-repair', group: 'Organize', title: 'Reset and repair', sub: 'Fix a broken install from Settings', state: 'settings-developer',
         lede: 'Settings → Developer → Reset & repair. Repair clears crash leftovers and sets damaged files aside. Reset asks first and keeps a backup. Chats, projects and accounts stay.', next: [] },
+      ...ATLAS_EXTRA_SCREENS,
     ];
 
     const HOSTS = [
@@ -486,12 +485,12 @@
         regions: [[1452, 46, 438, 852], [1892, 552, 36, 40], [998, 264, 208, 94]],
         details: 'Clanker chat panel, launcher tile, and the marker on the parts Clanker is reading.',
         lede: 'In Onshape, Clanker opens as a right-hand panel like the built-in ones. The parts you select are what it reads, and its answer can become a feature.',
-        how: 'Real Onshape Part Studio screenshot from the Onshape help centre. The panel is drawn in Onshape\'s font and controls (tools/ui-atlas/hosts/compose.html).' },
+        how: 'Real Onshape Part Studio screenshot from the Onshape help centre. The panel is drawn in Onshape\'s font and controls (apps/atlas/hosts/compose.html).' },
       { id: 'ableton', title: 'Ableton Live', sub: 'A Max for Live device', size: [2559, 1364],
         regions: [[14, 1112, 1150, 209], [1005, 337, 81, 104], [1005, 105, 81, 14]],
         details: 'Clanker device, selected vocal passage, and its marker in the timeline ruler.',
         lede: 'In Live, Clanker is a device on the track. Select a time range, say what bothers you, and only that range changes. Locked stems stay untouched.',
-        how: 'Real Ableton Live 12 screenshot (Wikimedia Commons, CC0). Clips and the device are drawn in Live\'s style over the empty set (tools/ui-atlas/hosts/compose.html).' },
+        how: 'Real Ableton Live 12 screenshot (Wikimedia Commons, CC0). Clips and the device are drawn in Live\'s style over the empty set (apps/atlas/hosts/compose.html).' },
     ];
 
     const STORY_IDS = new Set(['radio', 'consultant']);

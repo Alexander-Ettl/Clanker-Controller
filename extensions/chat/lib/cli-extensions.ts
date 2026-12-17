@@ -61,7 +61,6 @@ function readTomlMcpServersDetailed(file) {
       const mcpMatch = sec.match(/^mcp_servers\.(.+)$/);
       if (mcpMatch) {
         const rest = mcpMatch[1].trim();
-        // Match quoted or bare server name, optionally followed by .env / .http_headers
         const nameMatch = rest.match(/^(?:"([^"]+)"|'([^']+)'|([^.\s]+))(\..+)?$/);
         if (nameMatch) {
           const name = (nameMatch[1] || nameMatch[2] || nameMatch[3] || '').trim();
@@ -365,7 +364,7 @@ function readCodexCachedPluginMeta(codexPluginsDir) {
             || readJson(path.join(plugPath, version, 'plugin.json'));
           if (manifest && typeof manifest.description === 'string') description = manifest.description.trim();
         }
-      } catch { /* ignore */ }
+      } catch {   }
       meta.set(id, { id, name: plug.name, source: src.name, version, description });
     }
   }
@@ -383,11 +382,9 @@ function discoverExtensionsHub(opts: Record<string, any> = {}) {
     if (!mpByName.has(m.name.toLowerCase())) mpByName.set(m.name.toLowerCase(), m);
   }
 
-  // Enrich installed plugins (including disabled plugins so users can toggle them back on!)
   const installedPlugins = [];
   const seenPluginKeys = new Set();
 
-  // 1. Claude plugins (combine installed_plugins.json + settings.json enabledPlugins)
   const claudeInstalled = readJson(path.join(paths.claudePluginsDir, 'installed_plugins.json'))?.plugins || {};
   const claudeSettingsFiles = [paths.claudeSettings, path.join(path.dirname(paths.claudeSettings), 'settings.local.json')];
   if (workspace) claudeSettingsFiles.push(...['settings.json', 'settings.local.json'].map((f) => path.join(workspace, '.claude', f)));
@@ -426,7 +423,6 @@ function discoverExtensionsHub(opts: Record<string, any> = {}) {
     });
   }
 
-  // 2. Codex plugins (config.toml [plugins."..."] + cached plugin metadata)
   const codexStates = readCodexPluginStates(paths.codexConfig);
   const codexCached = readCodexCachedPluginMeta(paths.codexPlugins);
   const allCodexPluginIds = new Set([...codexStates.keys()]);
@@ -455,7 +451,6 @@ function discoverExtensionsHub(opts: Record<string, any> = {}) {
     });
   }
 
-  // 3. Copilot & Grok plugins
   for (const p of base.plugins) {
     if (p.provider === 'claude' || p.provider === 'codex') continue;
     const key = `${p.provider}:${String(p.name).toLowerCase()}`;
@@ -478,7 +473,6 @@ function discoverExtensionsHub(opts: Record<string, any> = {}) {
     });
   }
 
-  // Group installed MCPs by normalized server name while preserving per-harness instances
   const mcpGroups = new Map();
   for (const m of base.mcps) {
     const norm = String(m.name || '').toLowerCase();
@@ -510,7 +504,6 @@ function discoverExtensionsHub(opts: Record<string, any> = {}) {
     if (!group.summary && m.summary) group.summary = m.summary;
   }
 
-  // Annotate featured connectors with connected state across MCPs & plugins
   const installedMcpNames = new Set(base.mcps.map((m) => String(m.name || '').toLowerCase()));
   const installedPluginShortNames = new Set(installedPlugins.filter((p) => p.enabled).map((p) => p.name.toLowerCase()));
   const connectors = FEATURED_CONNECTORS.map((c) => {
@@ -564,7 +557,6 @@ function searchMarketplacePlugins(opts: Record<string, any> = {}, { query = '', 
     return `${item.name} ${item.displayName} ${item.description} ${item.author} ${item.category}`.toLowerCase().includes(q);
   });
 
-  // Sort: external MCP integrations & popular curated names first when no query, then alphabetical
   filtered.sort((a, b) => {
     if (a.isExternalMcp !== b.isExternalMcp) return a.isExternalMcp ? -1 : 1;
     return a.displayName.localeCompare(b.displayName);

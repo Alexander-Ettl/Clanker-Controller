@@ -24,11 +24,9 @@ test('CONTEXT-03: normalizeCompactThresholdPercent clamps 50..95 and defaults to
 });
 
 test('CONTEXT-03: shouldAutoCompact respects custom threshold, native compaction, and interrupted turns', () => {
-  // Default 90%
   assert.equal(shouldAutoCompact({ tokens: 179_999, limit: 200_000 }), false);
   assert.equal(shouldAutoCompact({ tokens: 180_000, limit: 200_000 }), true);
 
-  // Lowered to 70% triggers early compaction
   assert.equal(shouldAutoCompact({ tokens: 140_000, limit: 200_000, thresholdPercent: 70 }), true);
   assert.equal(shouldAutoCompact({ tokens: 139_999, limit: 200_000, thresholdPercent: 70 }), false);
 

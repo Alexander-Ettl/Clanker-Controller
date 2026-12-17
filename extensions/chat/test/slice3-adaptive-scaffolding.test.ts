@@ -151,7 +151,6 @@ test('fingerprintWorkspace classifies all 6 professions offline and delegates to
     }
   }
 
-  // Daemon RPC delegation path.
   const mocked = await fingerprintWorkspace('/tmp/anything', {
     daemonClient: {
       supportsService: (name) => name === 'workspace',
@@ -179,7 +178,6 @@ test('capabilityBandForModel maps Luna to T1, Sol/Sonnet to T2, and Astra to T3 
   assert.equal(capabilityBandForModel('claude-fable-5-2'), 'T3');
   assert.equal(capabilityBandForModel('gemini-4-neon'), 'T3');
 
-  // Dynamic override support via benchmark table.
   assert.equal(
     capabilityBandForModel('custom-mini', { 'custom-mini': { intelligence: 36, coding: 64, terminal: 38 } }),
     'T1',
@@ -213,7 +211,6 @@ test('composeTurnSteering enforces fresh/resumed budgets, band fallbacks, lens s
   assert.ok(freshT1.hintedRuleIds.includes('ui-block-inline-schema'));
   assert.ok(freshT1.text.includes('Mechatronics & Hardware'));
 
-  // Resumed session strictly enforces <= 140 token budget.
   const resumedT1 = composeTurnSteering({
     domainId: 'mechatronics',
     model: 'Luna',
@@ -227,7 +224,6 @@ test('composeTurnSteering enforces fresh/resumed budgets, band fallbacks, lens s
   assert.ok(resumedT1.usedTokens <= RESUMED_SESSION_MAX_TOKENS, `usedTokens=${resumedT1.usedTokens}`);
   assert.ok(!resumedT1.hintedRuleIds.includes('domain-lens-pointer'));
 
-  // Frontier T3 degrades ui-block-inline-schema to pointer_only and skips visual-screenshot-cue.
   const freshT3 = composeTurnSteering({
     domainId: 'legal',
     model: 'Astra',
@@ -242,11 +238,9 @@ test('composeTurnSteering enforces fresh/resumed budgets, band fallbacks, lens s
   assert.ok(uiEval);
   assert.equal(uiEval.mode, 'pointer_only');
   assert.ok(uiEval.token_cost < 30);
-  // Legal lens suppresses cad-preview-cue and visual-screenshot-cue.
   assert.ok(!freshT3.hintedRuleIds.includes('cad-preview-cue'));
   assert.ok(!freshT3.hintedRuleIds.includes('visual-screenshot-cue'));
 
-  // Deterministic 15% holdout stability & distribution.
   assert.equal(
     selectHoldoutArm('sess-holdout', 17, 'ui-block-inline-schema', 0.15),
     selectHoldoutArm('sess-holdout', 17, 'ui-block-inline-schema', 0.15),
@@ -312,18 +306,12 @@ test('recordScaffoldingOutcome writes anonymized JSONL with zero prompt text, an
       }
     };
 
-    // PRUNE: holdout 90% >= 80%
     recordMany('r-prune', 'gpt-6.2-astra', 'T3', 18, 2, 9, 1);
-    // LOWER_MAX_BAND: T3 lift 0%, T1 lift +40%
     recordMany('r-lower', 'gpt-6.2-astra', 'T3', 16, 4, 8, 2);
     recordMany('r-lower', 'gpt-6-luna', 'T1', 16, 4, 4, 6);
-    // REWRITE: hinted 30% < 45%
     recordMany('r-rewrite', 'gpt-6-luna', 'T1', 6, 14, 1, 4);
-    // KEEP: hinted 80% vs holdout 30% (+50% lift)
     recordMany('r-keep', 'gpt-6-luna', 'T1', 16, 4, 3, 7);
-    // EXPIRED_UNMEASURED: 0 events and 7 months old (>= 6)
 
-    // Verify strict privacy: zero prompt/response leakage in JSONL file.
     const rawLog = fs.readFileSync(path.join(sessionDir, TELEMETRY_FILENAME), 'utf8');
     assert.ok(!rawLog.includes('SECRET USER PROMPT'));
     assert.ok(!rawLog.includes('SECRET RESPONSE'));

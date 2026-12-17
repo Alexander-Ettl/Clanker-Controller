@@ -29,7 +29,6 @@ pub(super) fn send(raw: &Value, api: &impl PublicMetadata) -> Result<Value, Stri
         .expected_preview_key
         .as_deref()
         .ok_or("Confirm the public preview first.")?;
-    // Use only regenerated public fields, even if a stored event is edited.
     let verified = process(raw, api, false)?;
     if verified["previewKey"] != key {
         return Err("The destination or plan changed. Preview again.".into());

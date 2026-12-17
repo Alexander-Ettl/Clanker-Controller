@@ -106,7 +106,6 @@ const applyLightTheme = (page) => page.evaluate(() => {
 
 const browser = await chromium.launch({ headless: true });
 try {
-  // 1. Settings -> Accounts: Unified Searchable Provider Catalog (Dark & Light)
   for (const theme of ['dark', 'light']) {
     const { page, problems } = await openChat(browser, { width: 880, height: 820 });
     const send = (data) => page.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
@@ -168,7 +167,6 @@ try {
       animations: 'disabled',
     });
 
-    // Verify search finds both built-ins and non-featured ACP presets
     await group.locator('[data-role="unifiedProviderSearch"]').fill('gitlab');
     await page.clock.runFor(60);
     assert.equal(await group.locator('.cs-up-row').count(), 1);
@@ -238,7 +236,6 @@ try {
     });
     await page.clock.runFor(200);
 
-    // Open the chat model picker above the composer
     await page.locator('#modelPill').click();
     await page.clock.runFor(150);
 
@@ -297,7 +294,6 @@ try {
     await page.close();
   }
 
-  // 3. First-run onboarding: OpenCode searchable & unlocks "Next: favorite models" without a built-in CLI
   {
     const { page, problems } = await openChat(browser, { width: 820, height: 760 });
     const send = (data) => page.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
@@ -312,7 +308,6 @@ try {
       },
     });
     await page.clock.runFor(150);
-    // Advance welcome -> style -> accounts step
     await page.locator('[data-role="setupDemoNext"]').click();
     await page.locator('[data-role="setupStyleNext"]').click();
     await send({

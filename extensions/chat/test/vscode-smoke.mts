@@ -51,7 +51,6 @@ fs.writeFileSync(path.join(userDataDir, 'User', 'settings.json'), JSON.stringify
   'window.titleBarStyle': 'custom',
 }, null, 2));
 
-// When launched from inside VS Code (or any Electron host) these make the editor binary behave as plain node.
 const cleanEnv = () => {
   const env = { ...process.env };
   for (const key of Object.keys(env)) if (key === 'ELECTRON_RUN_AS_NODE' || key.startsWith('VSCODE_') || key === 'ELECTRON_NO_ATTACH_CONSOLE') delete env[key];
@@ -72,7 +71,6 @@ async function resolveEditor() {
 }
 
 function installVsix({ cli, cliArgs }) {
-  // On Windows the CLI is a .cmd file, which needs a shell; quote every argument so paths with spaces survive.
   const win = process.platform === 'win32';
   const quote = (value) => (win && /[\s&()^%!]/.test(value) ? `"${value}"` : value);
   const result = cp.spawnSync(quote(cli), [
@@ -118,7 +116,6 @@ const freePort = () => new Promise((resolve, reject) => {
   server.listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); });
   server.on('error', reject);
 });
-// Playwright's electron launcher passes --inspect, which VS Code's fuses reject; drive it over CDP instead.
 const cdpPort = await freePort();
 const child = cp.spawn(editor.exe, [
   workspace,
@@ -132,7 +129,7 @@ child.stdout.on('data', (d) => mainLog.push(String(d)));
 child.stderr.on('data', (d) => mainLog.push(String(d)));
 const killEditor = () => {
   if (process.platform === 'win32') cp.spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore' });
-  else { try { child.kill('SIGKILL'); } catch { /* gone */ } }
+  else { try { child.kill('SIGKILL'); } catch {   } }
 };
 let browser;
 for (let i = 0; i < 120 && !browser; i++) {
@@ -162,13 +159,11 @@ try {
     log('declined the workspace trust prompt (Restricted Mode)');
   }
 
-  // The activity bar icon is only a doorway; it focuses aiChatPanel.chatView in the secondary sidebar.
   const icon = page.locator('.activitybar a.action-label[aria-label*="Clanker"], .activitybar .action-item[aria-label*="Clanker"] a').first();
   await icon.waitFor({ state: 'visible', timeout: timeoutMs });
   await icon.click();
   log('clicked Clanker activity bar icon');
 
-  // Wait for the chat webview: nested iframes are flattened by page.frames().
   const deadline = Date.now() + timeoutMs;
   let ready = null;
   let lastState = 'no frame with #promptInput yet';

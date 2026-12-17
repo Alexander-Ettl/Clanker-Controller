@@ -27,7 +27,6 @@ try {
     if (theme === 'light') await page.evaluate(() => { document.body.classList.remove('vscode-dark'); document.body.classList.add('vscode-light'); });
     const settle = () => page.clock.runFor(400);
     const send = (data: any) => page.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
-    // Answer the popup's host requests from the real library against the fixture home.
     const answer = async () => {
       const asks = await page.evaluate(() => { const w = window as any; const out = w.sent.filter((m: any) => m.type === 'appsHub' && !m.__done); out.forEach((m: any) => { m.__done = true; }); return out; });
       for (const ask of asks) {
@@ -52,7 +51,6 @@ try {
     assert.match(await page.locator('.ah-card[data-open="github"]').innerText(), /Connected/, 'GitHub marked connected from fixture config');
     await page.screenshot({ path: path.join(outDir, `discover-${theme}.png`) });
 
-    // Detail: Linear → connect to Claude + Codex writes both configs.
     await page.locator('.ah-card[data-open="linear"]').click();
     await page.locator('.ah-detail').waitFor();
     await settle();
@@ -75,7 +73,6 @@ try {
     await settle();
     await page.screenshot({ path: path.join(outDir, `custom-${theme}.png`) });
 
-    // Narrow pane: nothing overflows sideways.
     await page.setViewportSize({ width: 380, height: 720 });
     await page.locator('[data-tab="discover"]').click();
     const overflow = await page.evaluate(() => { const v = document.querySelector('.ah-view') as HTMLElement; return v.scrollWidth - v.clientWidth; });

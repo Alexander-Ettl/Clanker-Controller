@@ -121,7 +121,6 @@ if (includeStrategy) {
   fs.copyFileSync(path.join(root, 'docs', 'plans', 'funding-and-business-model.html'), path.join(publicDir, 'strategy', 'index.html'));
 }
 
-// Presentation sub-site and shared static assets
 fs.mkdirSync(path.join(publicDir, 'presentation'), { recursive: true });
 fs.copyFileSync(path.join(deckPublic, 'index.html'), path.join(publicDir, 'presentation', 'index.html'));
 for (const file of ['favicon.svg', 'scenario.json', 'v1-ui.html', 'v1-visuals.html', 'v02-mock.html']) {
@@ -142,7 +141,6 @@ if (fs.existsSync(realUiIndex)) {
 
 for (const [name, content] of wikiFiles) writeText(path.join(publicDir, 'atlas/wiki', name), content);
 
-// Atlas sub-site and its standalone assets
 fs.mkdirSync(path.join(publicDir, 'atlas'), { recursive: true });
 fs.copyFileSync(path.join(atlasDir, 'index.html'), path.join(publicDir, 'atlas', 'index.html'));
 for (const tsName of ['atlas-data', 'atlas-bridge', 'compare-composer']) {
@@ -161,7 +159,6 @@ if (fs.existsSync(path.join(atlasDir, 'assets'))) {
   copyDir(path.join(atlasDir, 'assets'), path.join(publicDir, 'assets'));
 }
 
-// Real chat styles, CAD engine, markup editor, icons, and logos referenced under /media/
 fs.mkdirSync(path.join(publicDir, 'media'), { recursive: true });
 for (const file of ['clanker-dark.svg', 'clanker.svg', 'style.css', 'settings.css', 'attachment-docs.css', 'glass-ui.css', 'launcher.css', 'routine-card.css', 'schedule-timer.css', 'git-tree.css', 'agent-icons.js', 'cad-parsers.js', 'cad-viewer.js', 'cad-import-worker.js', 'attachment-markup.js', 'composer-features.js']) {
   const src = path.join(panelMedia, file);
@@ -169,7 +166,6 @@ for (const file of ['clanker-dark.svg', 'clanker.svg', 'style.css', 'settings.cs
 }
 for (const library of ['meshoptimizer', 'occt']) copyDir(path.join(panelMedia, 'vendor', library), path.join(publicDir, 'media', 'vendor', library));
 
-// Bare Dev Dashboard home page at /
 writeText(path.join(publicDir, 'index.html'), `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -322,7 +318,6 @@ writeText(path.join(publicDir, 'index.html'), `<!DOCTYPE html>
 </html>
 `);
 
-// Live v1.0 Progress Tracker at /progress/
 writeText(path.join(publicDir, 'progress', 'index.html'), `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -497,7 +492,6 @@ writeText(path.join(publicDir, 'progress', 'index.html'), `<!DOCTYPE html>
 </html>
 `);
 
-// Cloudflare Worker entry (free static assets + /sync live presentation room + clean subpath redirects)
 writeText(path.join(targetDir, 'src', 'worker.js'), `const MAX_SLIDE = 99;
 
 export class PresentationRoom {

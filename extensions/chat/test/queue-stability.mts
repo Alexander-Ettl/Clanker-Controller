@@ -12,7 +12,7 @@ export async function queueStability(page) {
     { id: 'verify', text: 'Verify the translated pages.', modelId: 'auto', attachments: [], files: [] },
   ];
   await send({ type: 'chatLoaded', chat: { id: 'queue-stability', messages: [{ role: 'user', text: 'Work on the site.' }], turnQueue: { turns, paused: true } }, running: { agentId: 'claude', startedAt: Date.now() } });
-  await page.waitForTimeout(700); // CSS animation time is independent of the fake host's clock.
+  await page.waitForTimeout(700);
   await page.waitForFunction(() => !document.querySelector('.turn-queue-item.is-entering'));
   await page.evaluate(() => {
     const strip = document.querySelector('.turn-queue-strip');
@@ -76,7 +76,7 @@ export async function queueStability(page) {
   const restarts = await page.evaluate(() => window.queueRestarts);
   await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
   await page.mouse.down();
-  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 + 10, { steps: 2 }); // the row lifts after a few pixels, a plain click does not
+  await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2 + 10, { steps: 2 });
   turns[2].text = 'Updated while dragging';
   await send({ type: 'turnQueue', chatId: 'queue-stability', turns: structuredClone(turns), paused: true });
   await send({ type: 'schedulerQueue', queue: [task] });
@@ -98,7 +98,6 @@ export async function queueStability(page) {
   const scrollTop = await page.locator('.turn-queue-strip').evaluate(strip => { strip.scrollTop = 60; return strip.scrollTop; });
   await send({ type: 'turnQueue', chatId: 'queue-stability', turns: structuredClone(many), paused: true });
   assert.equal(await page.locator('.turn-queue-strip').evaluate(strip => strip.scrollTop), scrollTop, 'host echoes must preserve the queue scroll position');
-  // Numbers, arrows and the fixed two-line row. extra-0 .. extra-7 follow translate (agenda is gone; verify was deleted).
   const order = () => page.locator('.turn-queue-item').evaluateAll(rows => rows.map(row => row.dataset.id));
   const numbers = () => page.locator('.turn-queue-num').allTextContents();
   const ids = await order();
@@ -120,14 +119,12 @@ export async function queueStability(page) {
   await menuMove(rows.first(), 'moveDown');
   assert.deepEqual(await order(), ids, 'Move down puts it back');
   assert.deepEqual(await numbers(), ids.map((_, i) => `#${i + 1}`));
-  // Finish with the same two-row dock as the attached screenshot, settled after its single entrance animation.
   await send({ type: 'turnQueue', chatId: 'queue-stability', turns: turns.slice(0, 2), paused: false });
   await input.fill('');
   await page.mouse.move(5, 5);
   await page.waitForTimeout(700);
 }
 
-/** Scheduled-only chats can pause before a reset and resume after it. */
 export async function scheduledQueueTransport(page) {
   const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
   const now = await page.evaluate(() => Date.now());
@@ -155,7 +152,6 @@ export async function scheduledQueueTransport(page) {
   await transport.click();
   assert.deepEqual(await lastAction(), { type: 'pauseTurnQueue', chatId, paused: false });
 
-  // A fixed-time prompt also exposes Pause before it is due.
   await send({ type: 'schedulerQueue', queue: [{ ...task, dispatchTrigger: 'fixed-time', dispatchTime: new Date(now + 30 * 60000).toISOString() }] });
   assert.equal(await heading.textContent(), '1 scheduled');
   assert.equal(await transport.isVisible(), true);

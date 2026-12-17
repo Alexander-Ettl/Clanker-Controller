@@ -32,7 +32,6 @@ Module._load = function (request, parent, isMain) {
 const { ChatWindowHost } = require('../extension.ts');
 Module._load = originalLoad;
 
-// Check Blender availability
 const hasBlender = spawnSync('blender', ['--version'], { encoding: 'utf8' }).status === 0;
 if (!hasBlender) {
   console.log('blender-preview-ui: Blender binary not installed; skipping live render check.');
@@ -45,7 +44,6 @@ const kitDir = path.join(root, 'lib');
 const outDir = path.resolve(root, '..', '..', 'out', 'ui-review', 'blender-preview');
 fs.mkdirSync(outDir, { recursive: true });
 
-// 1. Build a real .blend industrial dial controller scene with blender_kit.py
 const workDir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-blend-ui-'));
 const blendFile = path.join(workDir, 'studio-dial.blend');
 const buildPy = `
@@ -77,7 +75,6 @@ const made = spawnSync('blender', ['--background', '--python-expr', buildPy], { 
 assert.equal(made.status, 0, made.stderr || made.stdout);
 assert.ok(fs.existsSync(blendFile), '.blend fixture created');
 
-// 2. Verify host blendToGlb + renderBlenderPreview directly
 const glb = await blenderPreview.blendToGlb(blendFile);
 assert.ok(fs.existsSync(glb.path) && glb.size > 500, 'blendToGlb produced a real GLB');
 
@@ -182,12 +179,10 @@ try {
       },
     });
 
-    // Wait for inline 3D card to hydrate from .blend -> .glb
     const card = page.locator('.chat-media-card').first();
     await card.locator('.cad-viewport:not(.is-loading)').waitFor({ timeout: 25000 });
     assert.equal(await card.locator('.cad-format-badge').textContent(), 'BLEND');
 
-    // Open Blender Cycles drawer inside the 3D viewer
     const blBtn = card.locator('[data-action="blender"]');
     await blBtn.waitFor({ state: 'visible' });
     await blBtn.click();
@@ -198,20 +193,17 @@ try {
       await card.screenshot({ path: path.join(outDir, 'blender-drawer-dark.png') });
     }
 
-    // Switch to Daylight editorial studio and run real Cycles render
     await drawer.locator('[data-blender-style="daylight_editorial"]').click();
     await drawer.locator('[data-action="run-blender-render"]').click();
     await card.locator('.cad-blender-layer:not([hidden]) .cad-blender-img').waitFor({ state: 'visible', timeout: 60000 });
     await page.waitForTimeout(200);
     await card.screenshot({ path: path.join(outDir, `blender-render-${theme}.png`) });
 
-    // Switch to Split comparison mode (3D viewport left | Cycles render right)
     await card.locator('[data-blender-view="split"]').click();
     await card.locator('.cad-blender-divider').waitFor({ state: 'visible' });
     await page.waitForTimeout(150);
     await card.screenshot({ path: path.join(outDir, `blender-split-${theme}.png`) });
 
-    // Switch to 3D mode hides the overlay while keeping the bar ready
     await card.locator('[data-blender-view="3d"]').click();
     assert.equal(await card.locator('.cad-blender-layer').isHidden(), true);
 

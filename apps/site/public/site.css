@@ -29,7 +29,6 @@ a { color: inherit; }
 .wrap { width: min(1160px, 100% - 48px); margin-inline: auto; }
 .mono { font-family: var(--mono); font-size: 13px; letter-spacing: .04em; text-transform: uppercase; }
 
-/* top bar */
 header { border-bottom: 1px solid var(--ink); }
 header .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 68px; }
 .brand { white-space: nowrap; display: flex; align-items: center; gap: 12px; text-decoration: none; font-weight: 700; font-size: 20px; letter-spacing: -.01em; }
@@ -38,7 +37,6 @@ header .wrap { display: flex; align-items: center; justify-content: space-betwee
 .nav a { text-decoration: none; padding: 4px 0; border-bottom: 2px solid transparent; transition: border-color .15s; }
 .nav a:hover { border-bottom-color: var(--accent); }
 
-/* hero */
 .hero { padding: clamp(40px, 7vw, 88px) 0 clamp(48px, 7vw, 96px); }
 h1 {
   margin: 0;
@@ -78,7 +76,6 @@ figure { margin: 0; }
 figcaption { margin-top: 22px; color: var(--mute); font-size: 14px; line-height: 1.5; max-width: 46ch; }
 figcaption b { font-family: var(--mono); font-weight: 600; color: var(--ink); margin-right: 8px; }
 
-/* sections */
 .sec { border-top: 1px solid var(--ink); padding: 28px 0 clamp(64px, 9vw, 120px); }
 .sec > .wrap { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 24px 48px; }
 .label { color: var(--mute); padding-top: 12px; }
@@ -94,7 +91,6 @@ h2 { margin: 0 0 clamp(28px, 4vw, 48px); font-size: clamp(32px, 5.2vw, 60px); li
 .split p { margin: 0 0 16px; max-width: 32em; }
 .split p.small { color: var(--mute); font-size: 15px; }
 
-/* cost band */
 .sec.band { background: var(--ink); color: var(--paper); border-top: 0; padding: clamp(64px, 9vw, 120px) 0; }
 .band .label { color: #9d998e; }
 .big { margin: 0; font-size: clamp(76px, 15vw, 210px); line-height: .82; font-weight: 800; letter-spacing: -.06em; }
@@ -108,7 +104,6 @@ h2 { margin: 0 0 clamp(28px, 4vw, 48px); font-size: clamp(32px, 5.2vw, 60px); li
 .bar .name { font-family: var(--mono); font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: #b5b1a6; }
 .band small { display: block; margin-top: 32px; max-width: 58ch; color: #9d998e; font-size: 14px; line-height: 1.55; }
 
-/* install */
 .reqs { margin: 0 0 28px; padding: 0; list-style: none; border-top: 1px solid var(--rule); max-width: 640px; }
 .reqs li { padding: 12px 0; border-bottom: 1px solid var(--rule); }
 pre {
@@ -146,7 +141,6 @@ a:focus-visible, .btn:focus-visible { outline: 3px solid var(--accent); outline-
   * { transition: none !important; }
 }
 
-/* legal pages (Impressum, Datenschutz) */
 .legal { padding: clamp(40px, 6vw, 80px) 0 clamp(64px, 9vw, 120px); }
 .legal h1 { font-size: clamp(40px, 7vw, 84px); line-height: .98; max-width: none; margin-bottom: 20px; }
 .legal .meta { margin: 0 0 clamp(28px, 4vw, 48px); color: var(--mute); }
@@ -161,7 +155,6 @@ a:focus-visible, .btn:focus-visible { outline: 3px solid var(--accent); outline-
 .legal a:hover { border-bottom-color: var(--accent); }
 .legal .stand { color: var(--mute); font-size: 15px; }
 
-/* theme page */
 .theme-hero { padding: clamp(40px, 7vw, 88px) 0 clamp(40px, 6vw, 72px); }
 .theme-hero h1 { font-size: clamp(40px, 7.4vw, 104px); max-width: 12em; }
 .theme-hero .lede { margin-top: clamp(24px, 4vw, 40px); }
@@ -179,10 +172,8 @@ a:focus-visible, .btn:focus-visible { outline: 3px solid var(--accent); outline-
 .note { color: var(--mute); font-size: 15px; max-width: 46em; margin: 0 0 14px; }
 .note code { font-family: var(--mono); font-size: 13px; color: var(--ink); overflow-wrap: anywhere; }
 
-/* grid children may shrink below their content, so a wide code block scrolls inside itself */
 .sec > .wrap > *, .split > *, .hero-body > * { min-width: 0; }
 
-/* 2026-12 refresh */
 .lede.sub { color: var(--mute); font-size: 17px; margin-bottom: 28px; }
 .note.big-note { font-size: 18px; max-width: 34em; margin-bottom: 28px; color: var(--ink); }
 .rows + .note { margin-top: 24px; }

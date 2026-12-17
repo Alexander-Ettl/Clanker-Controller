@@ -105,7 +105,6 @@ try {
     const pxTile = '.project-item[data-id="px"] > .project-tile';
     const hwTile = '.project-item[data-folder-id="hw"] > .project-tile';
 
-    // 1. Drag idle chat onto Project X -> ghost data-kind="chat", caption, is-drop-chat, commit posts moveChatToProject
     await drag(idleChatSel, pxTile, { release: false });
     assert.equal(await page.locator('.rail-drag-ghost').getAttribute('data-kind'), 'chat');
     const capText = await page.locator('.rail-drag-caption').innerText();
@@ -117,7 +116,6 @@ try {
     const moveMsg = await page.evaluate(() => window.sent.findLast((m) => m.type === 'moveChatToProject'));
     assert.deepEqual(moveMsg, { type: 'moveChatToProject', chatId: 'chat-idle', projectId: 'px' });
 
-    // Host acknowledges move -> Undo toast appears and clicking Undo posts undoChatProjectMove
     await send({ type: 'chatMoved', ok: true, token: 'mv-tok-1', chatId: 'chat-idle', projectId: 'px', targetName: 'Project X', title: 'Auth refactor', movedCount: 1 });
     await page.locator('.rail-undo-toast').waitFor({ state: 'visible' });
     assert.match(await page.locator('.rail-undo-toast').innerText(), /Moved “Auth refactor” to Project X/);
@@ -125,7 +123,6 @@ try {
     const undoMsg = await page.evaluate(() => window.sent.findLast((m) => m.type === 'undoChatProjectMove'));
     assert.deepEqual(undoMsg, { type: 'undoChatProjectMove', token: 'mv-tok-1' });
 
-    // 2. Drag worktree-blocked chat -> blocked tone, zero moveChatToProject messages on release
     const movesBefore = await page.evaluate(() => window.sent.filter((m) => m.type === 'moveChatToProject').length);
     await drag(wtChatSel, pxTile, { release: false });
     assert.equal(await page.locator('.rail-drag-caption').getAttribute('data-tone'), 'blocked');
@@ -135,7 +132,6 @@ try {
     const movesAfter = await page.evaluate(() => window.sent.filter((m) => m.type === 'moveChatToProject').length);
     assert.equal(movesAfter, movesBefore, 'blocked chat drop never posts moveChatToProject');
 
-    // 3. Drag idle chat over collapsed folder -> dwell opens folder so Course 1 appears
     await drag(idleChatSel, hwTile, { hold: 680, release: false });
     assert.equal(await page.locator('.project-branch[data-id="c1"]').count(), 1, 'dwelling chat over collapsed folder opens it');
     await page.keyboard.press('Escape');

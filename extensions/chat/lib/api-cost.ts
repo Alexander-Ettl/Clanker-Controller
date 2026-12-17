@@ -14,8 +14,6 @@ const FEED_URL = 'https://raw.githubusercontent.com/BerriAI/litellm/main/model_p
 const GOOGLE_PRICING_URL = 'https://ai.google.dev/gemini-api/docs/pricing';
 const FEED_MAX_AGE = 24 * 60 * 60 * 1000;
 const PER = 1e6;
-// Claude Code's own cost figure over the same turns' tokens at Anthropic's published prices: 343 / 192 for 479 Sonnet 5.5
-// turns matched against its session logs (2026-11-15). Applied to the figures saved before turns were priced from tokens.
 const CLI_FIGURE_FACTOR = 0.56;
 
 const USAGE_KEYS = ['fresh', 'cachedInput', 'cacheWrite', 'output'];
@@ -33,13 +31,11 @@ function usageRise(prev, cur) {
   return Object.fromEntries(USAGE_KEYS.map((key) => [key, num(cur[key]) - num(prev[key])]));
 }
 
-/** Replies saved before the fresh part was kept have fresh 0; their token count (fresh input + output) gives it back. */
 function withFresh(usage, tokens) {
   if (!usage || usage.fresh > 0 || !(tokens > 0)) return usage;
   return { ...usage, fresh: Math.max(0, tokens - num(usage.output)) };
 }
 
-/** Turns one running total into per-turn figures, remembering the previous reply of the conversation. */
 function agyRiser() {
   let prevUsage = null;
   let prevTokens = null;
@@ -56,7 +52,6 @@ function agyRiser() {
   };
 }
 
-/** The turn's own usage for `current` (a reply in `messages` carrying the running total `usage` / `tokens`). */
 function agyTurnUsage(messages, current, usage, tokens) {
   const rise = agyRiser();
   for (const entry of messages || []) {
@@ -68,23 +63,19 @@ function agyTurnUsage(messages, current, usage, tokens) {
   return rise(usage, tokens);
 }
 
-/** The id a price table knows: lower case, without the CLI's effort or variant suffix ("gemini-3.8-flash-high"). */
 function normalizeModel(model) {
   let id = String(model || '').trim().toLowerCase().replace(/\s+/g, '-');
   for (let i = 0; i < 3; i++) id = id.replace(/-(low|medium|high|xhigh|max|ultra|minimal|thinking|\d{8})$/, '');
-  // The picker's label says "Claude Opus 5.5", Anthropic's ids say "claude-opus-5-5" (OpenAI and Google keep the dot).
   if (id.startsWith('claude-')) id = id.replace(/(\d)\.(\d)/g, '$1-$2');
   return ALIASES[id] || id;
 }
 
-/** Candidates for a model in a table, most specific first. */
 const idsFor = (model) => [...new Set([
   String(model || '').toLowerCase().trim(),
   String(model || '').toLowerCase().trim().replace(/\s+/g, '-'),
   normalizeModel(model),
 ])].filter(Boolean);
 
-/** One model's rates out of LiteLLM's table ($ per token there; per million here), or null. First-party entries only. */
 function fromLitellm(table, model) {
   for (const id of idsFor(model)) {
     for (const key of [id, `gemini/${id}`, `anthropic/${id}`, `openai/${id}`]) {
@@ -117,11 +108,6 @@ function fromLitellm(table, model) {
   return null;
 }
 
-/**
- * Extracts official Gemini API Standard Paid Tier rates ($ per 1M tokens) directly from
- * Google's live pricing page (`ai.google.dev/gemini-api/docs/pricing`), so Gemini pricing
- * updates immediately even before LiteLLM or a new Clanker Controller release ships.
- */
 function fromGooglePricingHtml(html) {
   if (typeof html !== 'string' || !html) return {};
   const text = html
@@ -143,7 +129,6 @@ function fromGooglePricingHtml(html) {
     const { id, index } = sections[i];
     const end = i + 1 < sections.length ? Math.min(sections[i + 1].index, index + 4500) : index + 4500;
     const rawChunk = text.slice(index, end);
-    // Stop before Batch / Priority tabs so we strictly parse the Standard Paid Tier table.
     const batchIdx = rawChunk.search(/title="(?:Batch|Priority|Flex)"/i);
     const chunk = batchIdx > 0 ? rawChunk.slice(0, batchIdx) : rawChunk;
     const inputMatch = /Input price([\s\S]{0,420}?)(?:Output price|Context caching|---)/i.exec(chunk);
@@ -171,17 +156,12 @@ function fromGooglePricingHtml(html) {
   return out;
 }
 
-/** The rates for `model`: the live table's when it has them, else the bundled ones, else null. */
 function priceFor(model, live = {}) {
   for (const id of idsFor(model)) if (live[id]) return { ...live[id], source: 'live' };
   for (const id of idsFor(model)) if (PRICES[id]) return { ...PRICES[id], source: 'bundled' };
   return null;
 }
 
-/**
- * USD for one turn's tokens at `price`. usage: { fresh, cachedInput, cacheWrite, cacheWrite1h (part of cacheWrite), output } (output includes thinking).
- * A dated change (until/then) applies from the day after `until`; a long prompt is priced at the long-context rates.
- */
 function costOf(price, usage, now = Date.now()) {
   if (!price || !usage) return null;
   let rates = price;
@@ -198,8 +178,6 @@ function costOf(price, usage, now = Date.now()) {
     const output = total - cachedInput - freshInput;
     return (freshInput * rates.input + cachedInput * (rates.cachedInput ?? rates.input) + output * rates.output) / PER;
   }
-  // Long-context rates are per request: the largest single prompt of the turn decides. A turn's summed tokens span many
-  // requests, so without a peak (usage.peakPrompt) the standard rates apply.
   if (price.longContext && n(usage.peakPrompt) > price.longContext.above) rates = { ...rates, ...price.longContext };
   const usd = (n(usage.fresh) * rates.input + n(usage.cachedInput) * (rates.cachedInput ?? rates.input)
     + (n(usage.cacheWrite) - n(usage.cacheWrite1h)) * (rates.cacheWrite ?? rates.input)
@@ -207,7 +185,6 @@ function costOf(price, usage, now = Date.now()) {
   return usd;
 }
 
-/** One turn's API value: the tokens at the model's rates; Claude Code's own (inflated, see above) figure only without them. */
 function turnCost({ model, reportedUsd, usage, live, now }: Record<string, any>) {
   const price = priceFor(model, live);
   const usd = price ? costOf(price, usage, now) : null;
@@ -216,10 +193,9 @@ function turnCost({ model, reportedUsd, usage, live, now }: Record<string, any>)
   return null;
 }
 
-const LEDGER_VERSION = 6; // bump when pricing changes: the saved ledger is rebuilt from the chats on the next start
+const LEDGER_VERSION = 6;
 const emptyLedger = (now) => ({ v: LEDGER_VERSION, since: new Date(now).toISOString(), totalUsd: 0, turns: 0, unpriced: 0, byAgent: {}, byMonth: {}, byBilling: { apiKey: { totalUsd: 0, byAgent: {}, byMonth: {} } } });
 
-/** The ledger after one more turn (a new object). `usd` null: the turn could not be priced. */
 function addTurn(ledger, { agent, usd, billing = 'subscription' }, now = Date.now()) {
   const next = ledger
     ? {
@@ -251,10 +227,6 @@ function addTurn(ledger, { agent, usd, billing = 'subscription' }, now = Date.no
   return next;
 }
 
-/**
- * A chat's replies as { agent, usd (null: unpriced), at }. A saved figure from Claude Code ("reported", or a running
- * costUsd whose rises are the turns) is corrected by CLI_FIGURE_FACTOR; everything else is priced from tokens.
- */
 function chatTurns(chat, live = {}, now = Date.now()) {
   const turns = [];
   let prevClaude = 0;
@@ -266,9 +238,8 @@ function chatTurns(chat, live = {}, now = Date.now()) {
     let usd = null;
     const tokens = Number.isFinite(entry.tokens) ? entry.tokens : entry.totalTokens;
     if (agent === 'gemini' && (entry.usage || tokens > 0)) {
-      // Saved figures priced the running total as if it were this turn's: always price the rise.
       const rise = agyRise(entry.usage, tokens);
-      if (!rise || (typeof rise === 'object' ? USAGE_KEYS.every((key) => !num(rise[key])) : !(rise > 0))) continue; // a repeated total: nothing new ran
+      if (!rise || (typeof rise === 'object' ? USAGE_KEYS.every((key) => !num(rise[key])) : !(rise > 0))) continue;
       const model = entry.apiCost?.model || entry.model || entry.modelLabel || entry.modelId || chat?.modelId;
       usd = turnCost({ model, usage: rise, live, now: at })?.usd ?? null;
     } else if (Number.isFinite(entry.apiCost?.usd) && entry.apiCost.usd > 0) {
@@ -291,20 +262,14 @@ function chatTurns(chat, live = {}, now = Date.now()) {
 /** A chat's total from its replies (current prices and corrections), never from the figure saved with it. */
 function chatTotal(chat, live = {}, now = Date.now()) {
   const total = chatTurns(chat, live, now).reduce((sum, turn) => sum + (turn.usd > 0 ? turn.usd : 0), 0);
-  // Replies gone (a trimmed chat) leave only the saved figure, which for Claude chats came from the inflated CLI total.
   return total || (chat?.apiCostUsd > 0 ? chat.apiCostUsd * ((chat.agent || 'claude') === 'claude' ? CLI_FIGURE_FACTOR : 1) : 0);
 }
 
-/** Total pay-per-token API cost for a single chat: the saved running figure when it is current, else rebuilt from the replies. */
 function chatCost(chat, livePrices = {}, now = Date.now()) {
   if (chat?.apiCostV === LEDGER_VERSION && Number.isFinite(chat.apiCostUsd) && chat.apiCostUsd > 0) return chat.apiCostUsd;
   return chatTotal(chat, livePrices, now);
 }
 
-/**
- * Keeps the running total, the live price copy and its age. store/priceStore: { get(), set(value) } (globalState).
- * broadcast: posts to every chat window. livePrices(): whether fetching the table is allowed (a setting).
- */
 class CostMeter {
   store: any;
   priceStore: any;
@@ -328,7 +293,6 @@ class CostMeter {
     this.broadcast(this.message());
   }
 
-  /** Chats from before the meter: their totals, added once, so the figure starts with the history it can know. */
   seed(chats, { force = false } = {}) {
     if (this.ledger && !force) return;
     let ledger = emptyLedger(this.now());
@@ -380,7 +344,7 @@ class CostMeter {
         const table = await litellmRes.value.json();
         for (const id of wanted) { const price = fromLitellm(table, id); if (price) prices[id] = price; }
         updated = true;
-      } catch { /* ignore malformed feed */ }
+      } catch {   }
     }
     if (googleRes.status === 'fulfilled' && googleRes.value?.ok && typeof googleRes.value.text === 'function') {
       try {
@@ -391,7 +355,7 @@ class CostMeter {
           if (match) prices[id] = { ...match, official: true };
         }
         if (Object.keys(official).length) updated = true;
-      } catch { /* ignore parse error; LiteLLM or bundled table stands */ }
+      } catch {   }
     }
     if (!updated) return false;
     this.live = { fetchedAt: this.now(), prices: { ...this.live.prices, ...prices } };

@@ -19,14 +19,13 @@ function project(t, files = {}) {
   const all = { 'package.json': JSON.stringify({ name: 'demo', scripts: { test: 'node t.js' } }), 'src/a.js': 'function add(a, b) {\n  return a - b;\n}\nmodule.exports = { add };\n', 'src/b.js': 'module.exports = 1;\n', ...files };
   for (const [name, body] of Object.entries(all)) { fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true }); fs.writeFileSync(path.join(root, name), body); }
   git(root, 'init', '-q');
-  t.after(() => { try { require('../lib/loop-workspace.ts').removeTree(path.join(dir, 'investigations', 'workspaces')); } catch { /* best effort */ } fs.rmSync(dir, { recursive: true, force: true }); });
+  t.after(() => { try { require('../lib/loop-workspace.ts').removeTree(path.join(dir, 'investigations', 'workspaces')); } catch {   } fs.rmSync(dir, { recursive: true, force: true }); });
   return { dir, root };
 }
 
 const finding = (extra = {}) => ({ title: 'add subtracts instead of adding', severity: 'high', status: 'observed', kind: 'bug', area: 'backend', confidence: 9,
   evidence: [{ file: 'src/a.js', line: 2, detail: 'returns a - b' }], expected: 'add returns the sum', observed: 'add returns the difference', fixPrompt: 'Make add return a + b in src/a.js.', ...extra });
 
-/** Fakes for everything that would call a model, start a browser or run project code. */
 function harness({ dir, root }, { mode = 'fix', scoutFindings = { bugs: [finding()] }, failTest = () => false, editBody = (cwd, item) => fs.writeFileSync(path.join(cwd, 'src', 'a.js'), 'function add(a, b) {\n  return a + b;\n}\nmodule.exports = { add };\n'), roles = {} } = {}) {
   const calls = { scouts: [], prompts: [], confirm: 0, judge: 0, edits: [], checks: [] };
   const job = { id: 'job1', root, mode, recipe: 'full', limits: validateLimits({ ...FULL_DEFAULTS }), options: {}, backlog: [], handled: [], fingerprints: {}, cycles: 0 };
@@ -259,11 +258,10 @@ test('a low Gemini pool stops new model calls, and the incomplete cycle is neith
 test('a finding that failed once is retried by the stronger editor', async t => {
   const p = project(t); const picks = [];
   const h = harness(p, { editBody: () => {} });
-  // The quota probe before scanning passes no `escalate`; only a real fix does.
   const ask = async (role, extra) => { if (role === 'editor' && extra && 'escalate' in extra) picks.push(extra.escalate); return role === 'scout' ? { target: { agent: 'gemini', model: 'gemini-4-hydrogen-high' }, skipped: [] } : { target: { agent: 'claude', model: extra?.escalate ? 'claude-opus' : 'claude-sonnet' }, skipped: [] }; };
   const first = await fullCycle(h.context({}, { resolveRole: ask }), h.deps);
   assert.deepEqual(picks, [false], 'Sonnet first'); assert.equal(first.backlog.length, 1); assert.equal(first.backlog[0].attempts, 1);
-  const second = harness(project(t), { editBody: () => {}, scoutFindings: {} }); // scouts are told what is already in the backlog
+  const second = harness(project(t), { editBody: () => {}, scoutFindings: {} });
   second.job.backlog = first.backlog;
   await fullCycle(second.context({ id: 'run2' }, { resolveRole: ask }), second.deps);
   assert.equal(picks.at(-1), true, 'Opus on the second attempt');

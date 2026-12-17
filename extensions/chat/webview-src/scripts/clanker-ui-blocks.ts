@@ -151,10 +151,6 @@
     return tokens;
   }
 
-  /**
-   * Compiles a safe arithmetic/trigonometric expression into a pure evaluator function `(vars) => number`.
-   * Zero `eval` or `Function`; strict CSP safe.
-   */
   function compileMath(expr) {
     const tokens = tokenizeMath(expr);
     let pos = 0;
@@ -245,7 +241,7 @@
           if (!Object.prototype.hasOwnProperty.call(MATH_FUNCS, name)) {
             throw new Error(`Unsupported math function "${name}".`);
           }
-          take(); // '('
+          take();
           const args = [];
           if (peek()?.kind !== ')') {
             args.push(parseExpr(depth + 1));
@@ -346,7 +342,6 @@
     return out;
   }
 
-  /** Builds keyless, zero-API-key Google Maps, Apple Maps, and OpenStreetMap handoff URLs. */
   function buildMapLinks(pins, { route = false } = {}) {
     const clean = normalizePins(pins);
     if (!clean.length) return [];
@@ -375,11 +370,6 @@
     ];
   }
 
-  /**
-   * Attempts to heal an incomplete streaming JSON object prefix into parseable JSON.
-   * Closes open strings (trimming dangling escapes), pops incomplete trailing tokens/keys/colons/commas,
-   * and closes open arrays/objects. Returns healed JSON text or `null` if structurally invalid.
-   */
   function healPartialJson(raw) {
     const src = String(raw || '').trimStart();
     if (!src || src[0] !== '{') return null;
@@ -393,7 +383,7 @@
     while (i < len) {
       const ch = src[i];
       if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') { i += 1; continue; }
-      if (stack.length === 0 && tokens.length > 0) return null; // trailing tokens after root '}'
+      if (stack.length === 0 && tokens.length > 0) return null;
 
       if (ch === '{' || ch === '[') {
         if (stack.length >= MAX_JSON_DEPTH) return null;
@@ -520,7 +510,6 @@
       tokens.pop();
     }
 
-    // Trim dangling commas, colons, and keyless object property names until closeable.
     let changed = true;
     while (changed && tokens.length > 0) {
       changed = false;
@@ -550,7 +539,6 @@
     return out;
   }
 
-  /** Parses and validates a complete `clanker-ui` JSON block. Returns `{ ok, spec, error }`. */
   function parseSpec(raw) {
     const text = String(raw || '').trim();
     if (!text) return { ok: false, error: 'Empty block.' };
@@ -569,7 +557,6 @@
     return { ok: true, spec: { ...data, type }, partial: false };
   }
 
-  /** Parses either a complete or partial streaming `clanker-ui` JSON block. */
   function parsePartialSpec(raw) {
     const strict = parseSpec(raw);
     if (strict.ok) return strict;
@@ -673,7 +660,6 @@
     const splitTokens = (s) => (s ? s.split(/(\s+)/).filter((t) => t.length > 0) : []);
     const a = splitTokens(aStr);
     const b = splitTokens(bStr);
-    // Bound LCS matrix size for strict performance guarantees on large clauses
     if (a.length * b.length > 48000) {
       return {
         before: aStr ? [{ op: 'del', text: aStr }] : [],
@@ -905,7 +891,6 @@
           }))
         : [];
 
-      // Dumbbell before/after variant
       if (variant === 'dumbbell') {
         const rawRows = Array.isArray(spec.data) ? spec.data.slice(0, 16) : [];
         const dumbbellRows = [];
@@ -962,7 +947,6 @@
         };
       }
 
-      // Waterfall bridge variant
       if (variant === 'waterfall') {
         const rawRows = Array.isArray(spec.data) ? spec.data.slice(0, 24) : [];
         const steps = [];
@@ -1800,7 +1784,6 @@
         const rowEl = el('div', 'cui-dumbbell-row');
         rowEl.appendChild(el('div', 'cui-dumbbell-label', r.label));
 
-        // Proportional dumbbell SVG track
         const lo = spec.sharedScale ? globalMin : Math.min(0, r.before, r.after);
         const hi = spec.sharedScale ? globalMax : Math.max(1e-9, r.before, r.after) * 1.12;
         const span = Math.max(1e-9, hi - lo);
@@ -2072,7 +2055,6 @@
       return wrap;
     }
 
-    // Cartesian bar / line / area SVG (Right-aligned Y-axis, editorial executive geometry)
     const isSingleSpotlightBar = variant === 'bar' && series.length === 1;
     const W = 520;
     const H = isSingleSpotlightBar ? 196 : 208;
@@ -2778,7 +2760,6 @@
     const byId = new Map<string, any>(nodes.map(n => [n.id, n]));
     const edges = spec.edges.map(e => ({ ...e, source: byId.get(e.from), target: byId.get(e.to), points: [] }));
 
-    // Rank the acyclic part in topological order. Return arrows get their own outside track.
     const order = [];
     function visit(n) {
       if (n.visited) return;
@@ -2883,7 +2864,6 @@
       }
       svg.append(e.element);
     }
-    // Measure real wrapped text in CSS pixels, including after a sidebar resize or a hidden tab opens.
     function draw() {
       if (!board.offsetWidth) return;
       const center = n => n.element.offsetLeft + n.element.offsetWidth / 2;
@@ -2938,8 +2918,8 @@
     const trHead = document.createElement('tr');
     const tbody = document.createElement('tbody');
 
-    let sortCol = null; // -1 for feature col, 0..cols.length-1 for value cols
-    let sortDir = 'none'; // 'none' | 'asc' | 'desc'
+    let sortCol = null;
+    let sortDir = 'none';
     const headerButtons = [];
 
     function renderRows() {
@@ -3114,7 +3094,6 @@
     const attrib = el('div', 'cui-map-attrib', '© Esri · © OpenStreetMap');
     attrib.hidden = true;
 
-    // Bottom-right floating Liquid Glass map HUD (Fit / + / −)
     const hud = el('div', 'cui-map-hud');
     const fitBtn = el('button', 'cui-map-hud-btn cui-map-fit-btn');
     fitBtn.type = 'button';
@@ -3186,7 +3165,6 @@
     }
     selectPin(0);
 
-    // Viewport state (initialized lazily once stage width/height are known)
     let centerLat = styledPins[0].lat;
     let centerLng = styledPins[0].lng;
     let zoom = 12;
@@ -3327,7 +3305,6 @@
               ctx.drawImage(cached, drawX, drawY, drawW, drawH);
               tilesPaintedThisFrame += 1;
             } else {
-              // Parent tile preview while crisp target-zoom tile loads
               let drewParent = false;
               for (let dz = 1; dz <= 2 && tileZ - dz >= MAP_MIN_ZOOM; dz += 1) {
                 const pz = tileZ - dz;
@@ -3363,7 +3340,6 @@
         ctx.restore();
       }
 
-      // Project all pins to screen coordinates (closest wrapped copy to viewport center)
       const worldCenterX = mapLngToWorldX(centerLng, zoom);
       const worldCenterY = mapLatToWorldY(centerLat, zoom);
       const worldSize = MAP_TILE_SIZE * Math.pow(2, zoom);
@@ -3384,7 +3360,6 @@
         }
       }
 
-      // Update SVG route polyline
       if (isRoute && routeGlow && routePath) {
         overlay.setAttribute('viewBox', `0 0 ${w} ${h}`);
         const d = screenPts.map((pt, i) => `${i === 0 ? 'M' : 'L'} ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`).join(' ');
@@ -3392,7 +3367,6 @@
         routePath.setAttribute('d', d);
       }
 
-      // Dynamic Mercator scale bar
       const metersPerPx = (156543.03392 * Math.cos((centerLat * Math.PI) / 180)) / Math.pow(2, zoom);
       const targetKm = (metersPerPx * 72) / 1000;
       const nice = niceScaleKm(targetKm);
@@ -3426,7 +3400,6 @@
       scheduleRender();
     };
 
-    // Pointer drag-pan
     let dragging = false;
     let dragStartX = 0;
     let dragStartY = 0;
@@ -3442,7 +3415,7 @@
       dragWorldX = mapLngToWorldX(centerLng, zoom);
       dragWorldY = mapLatToWorldY(centerLat, zoom);
       stage.classList.add('is-dragging');
-      try { stage.setPointerCapture(ev.pointerId); } catch { /* ignore */ }
+      try { stage.setPointerCapture(ev.pointerId); } catch {   }
     });
     stage.addEventListener('pointermove', (ev) => {
       if (!dragging) return;
@@ -3455,7 +3428,7 @@
       if (!dragging) return;
       dragging = false;
       stage.classList.remove('is-dragging');
-      if (ev) { try { stage.releasePointerCapture(ev.pointerId); } catch { /* ignore */ } }
+      if (ev) { try { stage.releasePointerCapture(ev.pointerId); } catch {   } }
     };
     stage.addEventListener('pointerup', endDrag);
     stage.addEventListener('pointercancel', endDrag);
@@ -3493,7 +3466,6 @@
     zoomInBtn.addEventListener('click', () => zoomBy(1));
     zoomOutBtn.addEventListener('click', () => zoomBy(-1));
 
-    // Responsive sizing & theme switching
     if (typeof ResizeObserver !== 'undefined') {
       const ro = new ResizeObserver(() => {
         if (!stage.isConnected) { ro.disconnect(); return; }
@@ -3514,7 +3486,6 @@
       mo.observe(document.body, { attributes: true, attributeFilter: ['class'] });
     }
 
-    // Initial synchronous fit + frame (then ResizeObserver refines once laid out in DOM)
     fitAllPins(stageW, stageH);
     scheduleRender();
 
@@ -3675,7 +3646,6 @@
         select.value = '__custom__';
         if (target !== '__custom__') key.value = target;
       } else if (spec.recipient && !AGE_RECIPIENT.test(spec.recipient)) {
-        // Unresolved saved name from block spec: show custom input prefilled so host can still resolve or user can pick.
         select.value = '__custom__';
         key.value = spec.recipient;
       } else {
@@ -3757,7 +3727,7 @@
       if (result && result.ok) {
         text.value = '';
         if (AGE_RECIPIENT.test(recipient)) {
-          try { localStorage.setItem('clanker.secureTransfer.recipient', recipient); } catch { /* optional */ }
+          try { localStorage.setItem('clanker.secureTransfer.recipient', recipient); } catch {   }
         }
         setStatus(`Saved encrypted file: ${result.file}`, 'ok');
       } else {
@@ -3869,7 +3839,6 @@
         trackLbl.title = tr.label;
         const lane = el('div', 'cui-tl-lane');
 
-        // Quiet vertical hairline guides matching axis ticks
         for (let i = 1; i < tickCount; i += 1) {
           const guide = el('span', 'cui-tl-guide');
           guide.style.left = `${((i / tickCount) * 100).toFixed(2)}%`;
@@ -4230,7 +4199,6 @@
 
   function renderGroup(spec: any, { openExternal, onPrefillPrompt, fetchMapTile, streaming = false, store = null, onStateChange = null, blockId = '' }: { openExternal?: any; onPrefillPrompt?: any; fetchMapTile?: any; streaming?: boolean; store?: any; onStateChange?: any; blockId?: string } = {}) {
     const groupStore = store || createNumericStore(spec.state);
-    // Pre-seed state from all child params/inputs so sibling expressions see every variable on first paint.
     for (const child of spec.items) {
       if (child.type === 'plot' && Array.isArray(child.params)) {
         for (const p of child.params) groupStore.seed(p.name, p.value);
@@ -4283,7 +4251,7 @@
               summary: String(summary || '').trim(),
               values: values && typeof values === 'object' ? values : {},
             });
-          } catch { /* ignore listener errors */ }
+          } catch {   }
         }
         : null;
       const childBody = renderLeafBody(child, { openExternal, onPrefillPrompt, fetchMapTile, streaming, store: groupStore, emitState: childEmitState });
@@ -4405,7 +4373,7 @@
             summary: String(summary || '').trim(),
             values: values && typeof values === 'object' ? values : {},
           });
-        } catch { /* ignore listener errors */ }
+        } catch {   }
       }
       : null;
 

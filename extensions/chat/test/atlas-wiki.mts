@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
-import { spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { chromium } from 'playwright';
+import { startAtlasServer } from './atlas-test-server.mts';
 
 const packagedOrigin = process.argv[2];
-const server = packagedOrigin ? null : spawn(process.execPath, ['scripts/ui-atlas.mts', '--port=0'], { stdio: ['ignore', 'pipe', 'inherit'] });
+const server = packagedOrigin ? null : await startAtlasServer();
 let browser;
 try {
-  const origin = packagedOrigin || String((await once(server.stdout, 'data'))[0]).match(/http:\/\/127\.0\.0\.1:\d+/)[0];
+  const origin = packagedOrigin || server!.origin;
   browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : undefined });
   const page = await browser.newPage({ viewport: { width: 1200, height: 900 }, colorScheme: 'dark' });
   const out = 'out/screenshots';
@@ -70,7 +69,7 @@ try {
   const evidence = await page.getByRole('link', { name: 'Read the regression test' }).getAttribute('href');
   const excerpt = await page.request.get(origin + evidence);
   assert.ok(excerpt.ok());
-  assert.match(await excerpt.text(), /^extensions\/chat\/test\/turn-queue\.test\.js#L\d+-L\d+\n\n\d+  test\('reopening the editor mid-turn/);
+  assert.match(await excerpt.text(), /^extensions\/chat\/test\/turn-queue\.test\.ts#L\d+-L\d+\n\n\d+  test\('reopening the editor mid-turn/);
   const raw = await page.getByRole('link', { name: 'Markdown' }).getAttribute('href');
   assert.match(await (await page.request.get(origin + raw)).text(), /^# Scheduled turn handoff/);
   await search.fill('no-such-wiki-entry-xyz');
@@ -101,5 +100,5 @@ try {
   console.log('Atlas wiki passed search, navigation, evidence, raw Markdown and narrow-screen checks.');
 } finally {
   await browser?.close();
-  server?.kill();
+  server?.close();
 }

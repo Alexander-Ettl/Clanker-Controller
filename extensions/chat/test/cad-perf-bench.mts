@@ -1,11 +1,3 @@
-// PERF-3D-01 benchmark (opt-in, not part of npm test): loads real CAD files through the real chat page and
-// host preview path, then reports first-frame timing, main-thread long tasks while loading, frame pacing while
-// orbiting and idle rendering afterwards.
-//   node extensions/chat/test/cad-perf-bench.mts <file.step|stl|...> [more files] [--runs 3] [--json out.json] [--no-scene-cache] [--revisions N]
-// --revisions N: after each run's first load, open N byte-edited copies in the same page (a live edit loop:
-// every copy misses the scene cache, so this times repeat imports with a warm page).
-// STEP/IGES go through the real persistent scene cache (lib/cad-scene-cache.ts) in a fresh temp dir per file:
-// run 0 is the cold import that fills it, later runs are reopens that should hit it.
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import { unwatchFile } from 'node:fs';
@@ -22,7 +14,7 @@ const jsonOut = flag('--json', '');
 const profile = args.includes('--profile') ? (args.splice(args.indexOf('--profile'), 1), true) : false;
 const useSceneCache = !args.includes('--no-scene-cache');
 const revisions = Number(flag('--revisions', '0'));
-const shotsDir = flag('--shots', ''); // canvas screenshot per run, to compare cold vs cached renders
+const shotsDir = flag('--shots', '');
 const files = args.filter(a => !a.startsWith('--'));
 if (!files.length) { console.error('usage: cad-perf-bench.mts <cad files...> [--runs N] [--json out.json]'); process.exit(2); }
 
@@ -48,7 +40,7 @@ function printTopSelf(title: string, prof: any) {
   for (const [k, v] of [...total].filter(([k]) => !skip.test(k) && /cad-viewer|cad-parsers|main\.js/.test(k)).sort((a, b) => b[1] - a[1]).slice(0, 14)) console.log(`  total ${v.toFixed(1).padStart(7)}  ${k}`);
 }
 
-const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : undefined, args: ['--use-angle=gl', '--enable-gpu', '--ignore-gpu-blocklist'] /* real GPU; the default is SwiftShader (CPU) */ });
+const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : undefined, args: ['--use-angle=gl', '--enable-gpu', '--ignore-gpu-blocklist']   });
 const report: any[] = [];
 try {
   for (const file of files) {
@@ -57,7 +49,6 @@ try {
     const { createCadSceneCache } = require('../lib/cad-scene-cache.ts');
     const cacheDir = await fs.mkdtemp(path.join(os.tmpdir(), 'cad-scene-cache-bench-'));
     const sceneCache = createCadSceneCache({ dir: cacheDir });
-    // Revision copies live beside a copy of the file so the host resolves them like the original.
     const served = new Map([[path.basename(abs), abs]]);
     const workDir = revisions > 0 ? await fs.mkdtemp(path.join(os.tmpdir(), 'cad-bench-rev-')) : path.dirname(abs);
     if (revisions > 0) {
@@ -80,7 +71,6 @@ try {
         panel: { webview: { postMessage: emit, asWebviewUri: (uri) => `http://127.0.0.1/cad-bench/${encodeURIComponent(path.basename(uri.fsPath))}` } },
       });
       await page.exposeFunction('serveCadPreview', message => host.previewFile(message.path, message.requestId, false, false, message.fallbackPaths, message.imageSize));
-      // Scene cache over HTTP routes: exposeFunction would JSON-encode a 50 MB buffer.
       await page.route('http://127.0.0.1/cad-scene-cache/**', async (route) => {
         const key = decodeURIComponent(new URL(route.request().url()).pathname.split('/').pop() || '');
         if (route.request().method() === 'POST') {
@@ -106,7 +96,7 @@ try {
             if (message.type === 'previewFile') void window.serveCadPreview(message);
             else if (message.type === 'cadSceneCacheGet') {
               const reply = uri => window.dispatchEvent(new MessageEvent('message', { data: { type: 'cadSceneCacheResult', requestId: message.requestId, key: message.key, uri } }));
-              if (!useSceneCache) continue; // the webview times out to a miss, like a host without the cache
+              if (!useSceneCache) continue;
               void window.cadSceneCacheHas(message.key).then(has => reply(has ? `http://127.0.0.1/cad-scene-cache/${message.key}` : null));
             } else if (message.type === 'cadSceneCachePut' && useSceneCache) {
               window._benchPuts.push(fetch(`http://127.0.0.1/cad-scene-cache/${message.key}`, { method: 'POST', body: message.bytes }).then(r => r.status, () => 0));
@@ -129,7 +119,6 @@ try {
         await loadCdp.detach();
       }
 
-      // Orbit for ~2 s with a pointer drag and record frame intervals plus long tasks.
       const canvas = page.locator('.cad-canvas').first();
       if (shotsDir) { await page.waitForTimeout(600); await canvas.screenshot({ path: path.join(shotsDir, `${path.basename(abs)}-run${run}.png`) }); }
       const box = await canvas.boundingBox();
@@ -153,12 +142,10 @@ try {
         const { profile: prof } = await cdp.send('Profiler.stop');
         printTopSelf('top self time during orbit (ms):', prof);
       }
-      // Hover sweep without buttons: picking runs on pointermove.
       const hoverStart = await page.evaluate(() => performance.now());
       for (let i = 0; i < 60; i++) await page.mouse.move(box.x + 10 + (i / 60) * (box.width - 20), cy + Math.sin(i / 5) * 30);
       const hover = await page.evaluate((start) => ({ lt: window._bench.longTasks.filter(t => t.start >= start), dur: performance.now() - start }), hoverStart);
 
-      // Idle: does anything keep the main thread busy after interaction stops?
       await page.waitForTimeout(400);
       const idle = await page.evaluate(async () => {
         const start = performance.now();
@@ -189,7 +176,6 @@ try {
         orbitLongTaskMs: round(orbit.lt.reduce((a, t) => a + t.dur, 0)),
         hoverLongTaskMs: round(hover.lt.reduce((a, t) => a + t.dur, 0)), hoverMs: round(hover.dur),
         idleBusyMs: round(idle.busyMs),
-        // The viewer's own decode outcome (clanker:cad-scene-cache), plus whether a miss was actually stored.
         sceneCache: await page.evaluate(async () => {
           await new Promise(r => setTimeout(r, 0));
           const puts = await Promise.all(window._benchPuts);

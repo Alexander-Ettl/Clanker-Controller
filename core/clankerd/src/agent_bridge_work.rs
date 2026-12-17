@@ -571,6 +571,7 @@ pub(crate) fn read_attachment(
     }
     let events = read_events(dir, contact);
     let mut found: Option<(String, String, String)> = None;
+    let mut handoff_digest = None;
     for e in &events {
         let authorized = match str_of(e, "type") {
             Some("message") => str_of(e, "from") == Some("me"),
@@ -592,6 +593,16 @@ pub(crate) fn read_attachment(
         if let Some(atts) = e.get("attachments").and_then(Value::as_array) {
             for a in atts {
                 if str_of(a, "id") == Some(att_id) {
+                    if a["kind"] == "handoff-brief" {
+                        // Only the directly authorized task can grant a pinned brief.
+                        if e["type"] != "task"
+                            || str_of(args, "projectId")
+                                .is_some_and(|p| str_of(e, "projectId") != Some(p))
+                        {
+                            continue;
+                        }
+                        handoff_digest = str_of(a, "sha256").map(str::to_owned);
+                    }
                     found = Some((
                         str_of(a, "name").unwrap_or("attachment").to_owned(),
                         str_of(a, "mime")
@@ -652,6 +663,41 @@ pub(crate) fn read_attachment(
     let meta = fs::metadata(&path).map_err(|_| "Could not read attachment metadata.".to_owned())?;
     let total_size = meta.len() as usize;
 
+    if kind == "handoff-brief" {
+        use std::io::Read;
+        const STALE: &str = "Shared handoff brief is missing, stale or corrupted.";
+        let limit = crate::dots_batch::MAX_HANDOFF_BYTES;
+        if total_size > limit || args["offset"].as_u64().unwrap_or(0) != 0 {
+            return Err(STALE.into());
+        }
+        if args["maxBytes"]
+            .as_u64()
+            .is_some_and(|n| n < total_size as u64)
+        {
+            return Err("Read the entire handoff brief from offset zero.".into());
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(&path)
+            .map_err(|_| STALE)?
+            .take(limit as u64 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| STALE)?;
+        let sha = format!("{:x}", Sha256::digest(&bytes));
+        if bytes.len() > limit
+            || handoff_digest.as_deref() != Some(sha.as_str())
+            || att_id != format!("brief_{}", &sha[..56])
+        {
+            return Err(STALE.into());
+        }
+        let text = std::str::from_utf8(&bytes).map_err(|_| STALE)?;
+        return Ok((
+            json!({
+                "ok": true, "id": att_id, "name": name, "kind": kind, "mime": mime,
+                "sha256": sha, "size": bytes.len(), "offset": 0, "text": text, "truncated": false,
+            }),
+            None,
+        ));
+    }
     if kind == "image" || is_supported_image_mime(&mime) {
         if total_size > MAX_READ_IMAGE_BYTES {
             return Err(format!(

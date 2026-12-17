@@ -1,4 +1,3 @@
-// Steps and the checklist read as flat rows on the transcript (Atlas v0.3): no card around them, no icon chip, no divider boxes.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { chromium } from 'playwright';
@@ -26,7 +25,7 @@ try {
     await send(page, { type: 'tool_start', toolId: 'r1', name: 'read_file', command: 'ai-chat-panel/media/main.js', file: 'ai-chat-panel/media/main.js', agent: 'gemini' });
     await send(page, { type: 'tool_end', toolId: 'r1', output: 'x', agent: 'gemini' });
     await page.waitForTimeout(500);
-    await page.locator('.tool-card:not(.tool-todo) > summary').nth(1).click(); // open the shell step to see its body
+    await page.locator('.tool-card:not(.tool-todo) > summary').nth(1).click();
     await page.waitForTimeout(400);
 
     if (tag === 'after') {
@@ -44,7 +43,6 @@ try {
     assert.deepEqual(problems, []);
     await page.close();
   }
-  // Narrow window: a failed step, a folded group and a closed checklist stay flat and readable.
   {
     const { page, problems } = await openChat(browser, { width: 390, height: 560, scale: 2 });
     await page.evaluate(() => { document.body.dataset.detailLevel = '5'; });

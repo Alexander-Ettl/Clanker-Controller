@@ -304,7 +304,6 @@ test('parses IGES Fortran D exponents, NURBS surface (128), and surface of revol
 
 test('parses deflated 3MF archive, ASCII/binary PLY, binary GLB, OFF, and AMF', () => {
   const zlib = require('node:zlib');
-  // 1. Deflated 3MF ZIP archive
   const modelXml = `<?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter">
   <resources>
@@ -338,13 +337,11 @@ test('parses deflated 3MF archive, ASCII/binary PLY, binary GLB, OFF, and AMF', 
   assert.equal(mf.parts[0].name, 'Clock_Shell');
   assert.equal(mf.parts[0].color, '#1f9d97');
 
-  // 2. PLY ASCII
   const ply = `ply\nformat ascii 1.0\nelement vertex 4\nproperty float x\nproperty float y\nproperty float z\nelement face 1\nproperty list uchar int vertex_indices\nend_header\n0 0 0\n10 0 0\n10 10 0\n0 10 0\n4 0 1 2 3\n`;
   const plyScene = cad.parseCad(ply, 'plate.ply');
   assert.equal(plyScene.format, 'PLY');
   assert.equal(plyScene.stats.triangles, 2);
 
-  // 3. Binary GLB (glTF 2.0)
   const positions = new Float32Array([0, 0, 0, 10, 0, 0, 0, 10, 0]);
   const binPad = Buffer.from(positions.buffer);
   const gltfJson = Buffer.from(JSON.stringify({
@@ -372,7 +369,6 @@ test('parses deflated 3MF archive, ASCII/binary PLY, binary GLB, OFF, and AMF', 
   assert.equal(glbScene.stats.triangles, 1);
   assert.equal(glbScene.parts[0].name, 'Tri_Part');
 
-  // 4. OFF & AMF
   const offScene = cad.parseCad('OFF\n4 1 0\n0 0 0\n8 0 0\n8 8 0\n0 8 0\n4 0 1 2 3\n', 'quad.off');
   assert.equal(offScene.format, 'OFF');
   assert.equal(offScene.stats.triangles, 2);
@@ -425,8 +421,7 @@ test('parses indexed GLB primitives sharing one POSITION accessor (Blender live-
   const scene = cad.parseGLTF(new Uint8Array(glb), 'live.glb');
   assert.equal(scene.stats.triangles, 3);
   assert.deepEqual(scene.parts.map((p) => [p.name, p.color, p.triCount]), [['Quad', '#ff0000', 1], ['Quad', '#0000ff', 1], ['Strided', scene.parts[2].color, 1]]);
-  // glTF (x, y, z) + translation -> CAD Z-up (x, -z, y): vertex 2 (1, 1, 0) lands at (11, -30, 21).
-  const tri = (i) => Array.from(scene.positions.slice(i * 9, i * 9 + 9), (v) => v + 0); // drop -0
+  const tri = (i) => Array.from(scene.positions.slice(i * 9, i * 9 + 9), (v) => v + 0);
   assert.deepEqual(tri(0), [10, -30, 20, 11, -30, 20, 11, -30, 21]);
   assert.deepEqual(tri(1), [10, -30, 20, 11, -30, 21, 10, -30, 21]);
   assert.deepEqual(tri(2), [0, 0, 0, 1, 0, 0, 1, 0, 1]);
@@ -490,18 +485,13 @@ test('parses DXF text-only layers, 2D SOLID fills, NURBS SPLINE, HATCH, DIMENSIO
     '40', '0', '40', '0', '40', '0', '40', '0', '40', '1', '40', '1', '40', '1', '40', '1',
     '10', '0', '20', '0', '10', '10', '20', '20', '10', '30', '20', '20', '10', '40', '20', '0',
     '11', '0', '21', '0', '11', '20', '21', '15', '11', '40', '21', '0',
-    // HATCH solid polyline fill
     '0', 'HATCH', '8', 'TRUECOL', '70', '1', '91', '1', '92', '2', '72', '0', '73', '1', '93', '4',
     '10', '50', '20', '0', '10', '60', '20', '0', '10', '60', '20', '10', '10', '50', '20', '10',
-    // Mirrored circle via OCS extrusion (0, 0, -1): x=15 in OCS -> x=-15 in WCS
     '0', 'CIRCLE', '8', 'HIDDEN_L', '10', '15', '20', '5', '40', '3', '210', '0', '220', '0', '230', '-1',
-    // Nested INSERT with layer inheritance + ATTRIB
     '0', 'INSERT', '8', 'TRUECOL', '66', '1', '2', 'OUTER_BLK', '10', '5', '20', '5',
     '0', 'ATTRIB', '8', 'TRUECOL', '10', '5', '20', '3', '40', '2', '1', 'REV-B',
     '0', 'SEQEND',
-    // DIMENSION referencing *D1
     '0', 'DIMENSION', '8', 'DIMS', '2', '*D1',
-    // POINT
     '0', 'POINT', '8', 'TRUECOL', '10', '25', '20', '25',
     '0', 'ENDSEC', '0', 'EOF',
   ].join('\n');
@@ -523,11 +513,9 @@ test('parses DXF text-only layers, 2D SOLID fills, NURBS SPLINE, HATCH, DIMENSIO
   const hiddenPart = scene.parts.find((p) => p.name === 'HIDDEN_L');
   assert.equal(hiddenPart.hidden, true, 'negative ACI marks layer hidden');
 
-  // Mirrored circle center should be at x = -15
   const mirroredCircle = scene.cadFeatures.circles.find((c) => Math.abs(c.radius - 3) < 1e-6);
   assert.ok(mirroredCircle && Math.abs(mirroredCircle.center[0] + 15) < 1e-4, `expected mirrored circle at x=-15, got ${mirroredCircle?.center}`);
 
-  // 2D SOLID bowtie order: (0,0) -> (10,0) -> (10,5) -> (0,5)
   assert.equal(scene.fills.length, 2, 'SOLID and HATCH produce 2D fills');
   assert.deepEqual(scene.fills[0].rings[0].map((p) => [p[0], p[1]]), [[0, 0], [10, 0], [10, 5], [0, 5]]);
 
@@ -538,11 +526,9 @@ test('parses DXF text-only layers, 2D SOLID fills, NURBS SPLINE, HATCH, DIMENSIO
     assert.ok(splineEdge.points[i][0] >= splineEdge.points[i - 1][0] - 1e-6, 'spline X must not zig-zag between ctrl and fit points');
   }
 
-  // Nested INSERT with block base point + bulge polyline -> translated to (15, 25)..(25, 25)
   const blkPoly = scene.edges.find((e) => e.points.length >= 16 && e.part === scene.parts.indexOf(trueColPart) && Math.abs(e.points[0][0] - 15) < 1e-3 && Math.abs(e.points[0][1] - 25) < 1e-3);
   assert.ok(blkPoly, 'nested INSERT applies block base point, inherits layer 0, and expands bulge POLYLINE');
 
-  // ATTRIB + DIMENSION text
   assert.ok(scene.texts.some((t) => t.text === 'REV-B'), 'ATTRIB after INSERT parsed');
   assert.ok(scene.texts.some((t) => t.text === '40.00Ø'), 'DIMENSION anonymous block expanded with %%c -> Ø');
   assert.equal(scene.points.length, 1, 'POINT entity parsed');
@@ -679,7 +665,6 @@ test('parses a ZIP64 3MF with production-extension components and transforms', (
   assert.equal(scene.format, '3MF');
   assert.equal(scene.stats.triangles, 36, 'three component instances of a 12-triangle box');
   assert.equal(scene.parts[0].color, '#1f9d97');
-  // Bounds: x 5..(5+40+10)=60 for the second post, rotated third post reaches x 5+50-10..; z up to 30+30 offset for the rotated post.
   assert.ok(Math.abs(scene.bounds.min[0] - 5) < 1e-6 && Math.abs(scene.bounds.min[1] - 5) < 1e-6);
   assert.ok(Math.abs(scene.bounds.max[0] - 55) < 1e-6, `max x ${scene.bounds.max[0]}`);
 });
@@ -724,7 +709,6 @@ test('Gerber G36/G37 sets union=true and finalizeScene remaps cadFeatures.circle
 });
 
 test('extracts hierarchical assemblyTree from 3MF components and slash-delimited OBJ paths', () => {
-  // 1. 3MF nested component subassembly -> assemblyTree
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
   <resources>
@@ -745,7 +729,6 @@ test('extracts hierarchical assemblyTree from 3MF components and slash-delimited
   assert.equal(mfScene.assemblyTree[0].children[0].name, 'Sub_Sub_Assembly');
   assert.equal(mfScene.assemblyTree[0].children[0].children.length, 2);
 
-  // 2. OBJ path-delimited subassemblies -> inferred assemblyTree
   const obj = [
     'v 0 0 0', 'v 5 0 0', 'v 0 5 0',
     'v 0 0 5', 'v 5 0 5', 'v 0 5 5',
@@ -787,7 +770,6 @@ test('assigns identical colors to identical 3D parts regardless of translation, 
     }
   };
   const pushScrew = (triList, partIdx, shankLen, transform) => {
-    // Two-stage socket-head cap screw approximation (head + shank)
     pushBox(triList, partIdx, 5.5, 5.5, 3.0, ([x, y, z]) => transform([x, y, z + shankLen / 2 + 1.5]));
     pushBox(triList, partIdx, 3.0, 3.0, shankLen, transform);
   };
@@ -799,7 +781,6 @@ test('assigns identical colors to identical 3D parts regardless of translation, 
   const compose = (f, g) => (p) => f(g(p));
   const translate = (dx, dy, dz) => ([x, y, z]) => [x + dx, y + dy, z + dz];
 
-  // 1. Assembly with explicit-colored motor & plate, 4 identical M3x10 screws (2 rotated arbitrarily), and 2 longer M3x16 screws
   const parts = [
     { name: 'Motor Body', color: '#55606e' },
     { name: 'Mounting Plate', color: '#cfd5de' },
@@ -831,7 +812,6 @@ test('assigns identical colors to identical 3D parts regardless of translation, 
   assert.notEqual(scene.parts[2].color, '#55606e', 'avoids clashing with explicit motor color');
   assert.notEqual(scene.parts[2].color, '#cfd5de', 'avoids clashing with explicit plate color');
 
-  // 2. 3MF instanced components share color via protoKey even under different transforms
   const xml3mf = `<?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
   <resources>

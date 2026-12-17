@@ -42,12 +42,10 @@ test('VSCMD-01: allowlist matching, prefix filtering, and hard-deny overrides ev
   assert.ok(!wildcard.commands.includes('aiChatPanel.openSettings'));
   assert.ok(wildcard.commands.includes('editor.action.formatDocument'));
 
-  // Refusal names the setting to change for non-hard-denied commands.
   const unallowed = bridge.evaluateCommandPolicy('editor.action.formatDocument', bridge.DEFAULT_ALLOWED_VSCODE_COMMANDS);
   assert.equal(unallowed.allowed, false);
   assert.match(unallowed.reason, /aiChatPanel\.allowedVscodeCommands/);
 
-  // Hard-denied command clearly states permanent refusal.
   const sendSeq = bridge.evaluateCommandPolicy('workbench.action.terminal.sendSequence', ['*']);
   assert.equal(sendSeq.allowed, false);
   assert.equal(sendSeq.hardDenied, true);
@@ -59,7 +57,6 @@ test('VSCMD-01: args validation, permissionMode prompts, session pattern caching
   const auditEvents = [];
   const sessionPatterns = new Set();
 
-  // Bad args (non-array)
   const badArgs = await bridge.executeAllowedCommand({
     id: 'arduino.closeSerialMonitor',
     args: 'not-an-array',
@@ -72,7 +69,6 @@ test('VSCMD-01: args validation, permissionMode prompts, session pattern caching
   assert.match(badArgs.error, /array/i);
   assert.equal(auditEvents.at(-1).decision, 'invalid-args');
 
-  // Asking mode prompts once and caches pattern when user selects 'pattern'
   let promptCalls = 0;
   let execCalls = 0;
   const runAsk = (id) => bridge.executeAllowedCommand({

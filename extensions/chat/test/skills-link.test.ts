@@ -16,10 +16,10 @@ function fixture(t) {
     fs.mkdirSync(path.join(bundled, name), { recursive: true });
     fs.writeFileSync(path.join(bundled, name, 'SKILL.md'), `---\nname: ${name}\ndescription: x\n---\n`);
   }
-  fs.mkdirSync(path.join(bundled, 'not-a-skill'), { recursive: true }); // no SKILL.md
+  fs.mkdirSync(path.join(bundled, 'not-a-skill'), { recursive: true });
   const home = path.join(root, 'home');
   fs.mkdirSync(path.join(home, '.claude'), { recursive: true });
-  fs.mkdirSync(path.join(home, '.codex'), { recursive: true }); // .gemini, .copilot and .grok are not installed
+  fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
   return { root, bundled, home, link: (extra = {}) => linkBundledSkills({ bundledDir: bundled, home, env: {}, ...extra }) };
 }
 
@@ -47,7 +47,7 @@ test('a link left dangling by an older install is repaired, but a working link o
   const f = fixture(t);
   const gone = path.join(f.root, 'old-install', 'skills', 'clanker-ui-blocks');
   fs.mkdirSync(path.join(f.home, '.claude', 'skills'), { recursive: true });
-  fs.symlinkSync(gone, path.join(f.home, '.claude', 'skills', 'clanker-ui-blocks'), 'dir'); // target does not exist
+  fs.symlinkSync(gone, path.join(f.home, '.claude', 'skills', 'clanker-ui-blocks'), 'dir');
   const mine = path.join(f.home, '.codex', 'skills', 'clanker-ui-blocks');
   fs.mkdirSync(mine, { recursive: true });
   fs.writeFileSync(path.join(mine, 'SKILL.md'), 'my own copy');

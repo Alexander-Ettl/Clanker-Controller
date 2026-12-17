@@ -1,7 +1,5 @@
 'use strict';
 
-// Queued, scheduled and "continue" prompts look at the CLI's sign-in before they go out (lib/auth-gate.ts), through the real
-// chat/queue lifecycle. No model, no IDE, no popup, no real CLI: `status` is what the CLI's own status command would say, on the real CliAccounts (test/auth-fixture.ts).
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -41,9 +39,9 @@ Module._load = load;
 setStreamEngineForTests(Engine);
 
 const tick = () => new Promise(resolve => setImmediate(resolve));
-const flush = async () => { for (let i = 0; i < 12; i++) await tick(); }; // planning a turn takes a few ticks
+const flush = async () => { for (let i = 0; i < 12; i++) await tick(); };
 const MODEL = 'gpt-6.1-sol-high';
-const until = async condition => { for (let i = 0; i < 100 && !(await condition()); i++) await new Promise(resolve => setTimeout(resolve, 10)); }; // file writes need real time
+const until = async condition => { for (let i = 0; i < 100 && !(await condition()); i++) await new Promise(resolve => setTimeout(resolve, 10)); };
 
 function fixture(t, state = 'signin') {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-auth-hold-'));
@@ -208,7 +206,7 @@ test('a sign-in that ends mid-turn re-queues the failed prompt behind the sign-i
   assert.equal(run.authHold.agent, 'codex');
   const banner = host.messages.findLast(message => message.type === 'authHold');
   assert.equal(banner.expired, true); assert.match(banner.title, /Sign-in expired/); assert.equal(banner.held, 2, 'the failed prompt and the one behind it');
-  await f.gate.recheck('codex'); await flush(); // signed in again
+  await f.gate.recheck('codex'); await flush();
   assert.equal(run.streamEngine.runs.length, 2);
   assert.match(run.streamEngine.runs[1].prompt, /Build it/, 'the prompt that hit the 401 is sent again, first');
   assert.deepEqual(run.queue.map(turn => turn.text), ['Then this']);

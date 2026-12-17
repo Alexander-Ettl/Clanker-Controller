@@ -7,7 +7,6 @@
 
   function isLimitNotice(raw) {
     const text = String(raw || '').trim();
-    // A cut-off reply may contain substantial work before the CLI appends its own limit line.
     const lastLine = text.split(/\r?\n/).map(line => line.trim()).filter(Boolean).at(-1) || '';
     return lastLine.length > 0 && lastLine.length <= 400 && /^(?:(?:claude|codex|gemini) error:\s*)?(?:you['\u2019]ve hit your (?:session|usage|weekly|daily|\d+[-\u2011\u2013 ]hour) limit\b|(?:(?:usage|session|weekly|daily|rate)\s+)?limit (?:reached|exceeded)\b|(?:(?:individual|third[- ]party)\s+)?quota (?:reached|exceeded|exhausted)\b|RESOURCE_EXHAUSTED\b|(?:you(?: are|'re) )?out of (?:usage|credits)\b)/i.test(lastLine);
   }
@@ -18,7 +17,6 @@
     if (!m || !(m[1] || m[2] || m[3] || m[4])) return null;
     return ((Number(m[1] || 0) * 24 + Number(m[2] || 0)) * 60 + Number(m[3] || 0)) * 60000 + Number(m[4] || 0) * 1000;
   }
-  /** Does the notice itself say the limit is still in force? true/false when it names a reset time (sent at `at`), null when it does not. */
   function limitActive(raw: unknown, at: number | string = Date.now(), now = Date.now()) {
     const ms = resetsInMs(raw);
     const parsedAt = Date.parse(String(at));

@@ -14,7 +14,6 @@ const { packStoredZip } = require('../lib/office-preview.ts');
 
 const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
 
-// 1x1 blue PNG
 const TINY_PNG = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPj/HwADBwIAMCbHYQAAAABJRU5ErkJggg==',
   'base64',
@@ -190,7 +189,6 @@ test('parsePptxBytes preserves stacking order, nested groups, images, shapes, ta
   assert.equal(s1.notes, 'Mention the hidden KPI box behind the summary card.');
   assert.equal(s1.layers.length, 7, 'should extract image + covered text + card + group + 2 group children + table (skipping empty sldNum)');
 
-  // Exact stacking order 0..6
   assert.deepEqual(
     s1.layers.map((l) => [l.zIndex, l.kind, l.rawName]),
     [
@@ -204,24 +202,20 @@ test('parsePptxBytes preserves stacking order, nested groups, images, shapes, ta
     ],
   );
 
-  // Stable unique layerIds
   const ids = new Set(s1.layers.map((l) => l.layerId));
   assert.equal(ids.size, 7);
 
-  // Human-readable names include concise text preview when available
   const coveredText = s1.layers[1];
   assert.equal(coveredText.name, 'Secret KPI Note — Q4 Revenue: $4.2M (+28% YoY)');
   assert.equal(coveredText.textPreview, 'Q4 Revenue: $4.2M (+28% YoY)');
   assert.equal(coveredText.isCovered, true);
   assert.ok(coveredText.coveredBy.includes(s1.layers[2].layerId), 'Summary Card covers Secret KPI Note');
 
-  // Image media path resolved cleanly through slide .rels
   const hero = s1.layers[0];
   assert.equal(hero.rId, 'rId1');
   assert.equal(hero.mediaPath, 'ppt/media/hero.png');
   assert.equal(hero.isCovered, true);
 
-  // Group child transform composition (chOff/chExt -> off/ext)
   const group = s1.layers[3];
   const badge = s1.layers[4];
   const caption = s1.layers[5];
@@ -231,7 +225,6 @@ test('parsePptxBytes preserves stacking order, nested groups, images, shapes, ta
   assert.equal(badge.depth, 1);
   assert.equal(caption.depth, 1);
 
-  // Group is at x=65%, y=20%, w=30%, h=40%. Badge is local (0..50%, 0..40%) -> slide x=65%, y=20%, w=15%, h=16%
   assert.equal(group.bounds.x, 65);
   assert.equal(group.bounds.y, 20);
   assert.equal(group.bounds.w, 30);
@@ -240,13 +233,11 @@ test('parsePptxBytes preserves stacking order, nested groups, images, shapes, ta
   assert.equal(badge.bounds.y, 20);
   assert.equal(badge.bounds.w, 15);
   assert.equal(badge.bounds.h, 16);
-  // Caption is local (0..100%, 50..100%) -> slide x=65%, y=40%, w=30%, h=20%
   assert.equal(caption.bounds.x, 65);
   assert.equal(caption.bounds.y, 40);
   assert.equal(caption.bounds.w, 30);
   assert.equal(caption.bounds.h, 20);
 
-  // Table rows & preview
   const tbl = s1.layers[6];
   assert.deepEqual(tbl.rows, [['Metric', 'Value'], ['ARR', '$12M']]);
   assert.equal(tbl.isCovered, false);
@@ -283,11 +274,9 @@ test('hitTestLayers, cycleLayerAtPoint, and findOverlappingStack select covered 
   const { slides } = await parsePptxBytes(buildSyntheticPptxBuffer());
   const layers = slides[0].layers;
 
-  // Point (30%, 40%) is inside Summary Card (z=2), Secret KPI Note (z=1), and Hero Backdrop (z=0)
   const hits = hitTestLayers(layers, 30, 40);
   assert.deepEqual(hits.map((l) => l.rawName), ['Summary Card', 'Secret KPI Note', 'Hero Backdrop']);
 
-  // Alt+Click / Cycle underneath steps cleanly through all three layers and wraps around
   const step1 = cycleLayerAtPoint(layers, 30, 40, null);
   assert.equal(step1.layer.rawName, 'Summary Card');
   const step2 = cycleLayerAtPoint(layers, 30, 40, step1.layer.layerId);
@@ -297,12 +286,10 @@ test('hitTestLayers, cycleLayerAtPoint, and findOverlappingStack select covered 
   const step4 = cycleLayerAtPoint(layers, 30, 40, step3.layer.layerId);
   assert.equal(step4.layer.rawName, 'Summary Card');
 
-  // findOverlappingStack on the covered text box returns the full overlapping stack
   const secretId = layers[1].layerId;
   const overlap = findOverlappingStack(layers, secretId);
   assert.deepEqual(overlap.map((l) => l.rawName), ['Summary Card', 'Secret KPI Note', 'Hero Backdrop']);
 
-  // Point inside Callout Group -> Badge Pill (70%, 28%) hits Badge Pill then Hero Backdrop (skips group container by default)
   const groupChildHits = hitTestLayers(layers, 70, 28);
   assert.deepEqual(groupChildHits.map((l) => l.rawName), ['Badge Pill', 'Hero Backdrop']);
 });
@@ -335,7 +322,6 @@ test('parsePptxSlide handles nested groups inside groups and XML entities cleanl
   assert.equal(leaf.depth, 2);
   assert.equal(leaf.parentGroupId, inner.layerId);
   assert.equal(leaf.text, 'R&D <Q4>');
-  // Outer occupies x: 0..50%, y: 0..100%; inner occupies bottom-right quarter -> x: 25..50%, y: 50..100%
   assert.equal(leaf.bounds.x, 25);
   assert.equal(leaf.bounds.y, 50);
   assert.equal(leaf.bounds.w, 25);

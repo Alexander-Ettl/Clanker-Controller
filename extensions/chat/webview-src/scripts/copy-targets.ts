@@ -1,13 +1,9 @@
-/* What a right-click should copy. Given the element under the pointer (and any selected text it landed on), returns the
-   entries for the context menu, most specific first: selection, file, link, code, table, text block, whole message.
-   Entries are plain data: { kind: 'copy' | 'copyPath' | 'copyFile' | 'openFile' | 'editFile' | 'openUrl' | 'download', label, ... }. */
 (() => {
   'use strict';
   const MAX_TEXT = 200000;
   const clean = (text) => String(text ?? '').replace(/\u00a0/g, ' ').replace(/\r\n?/g, '\n').slice(0, MAX_TEXT);
   const tidy = (text) => clean(text).replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 
-  /** Rows of cell text to tab-separated lines, which paste into a spreadsheet as a grid. */
   function toTsv(rows) {
     return rows.map((row) => row.map((cell) => String(cell).replace(/[\t\r\n]+/g, ' ').trim()).join('\t')).join('\n');
   }
@@ -42,7 +38,7 @@
 
   function targetsAt(el: any, { selection = '', revealLabel }: { selection?: string; revealLabel?: string } = {}) {
     if (!el?.closest) return [];
-    if (el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return []; // typing fields keep the native menu
+    if (el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return [];
     const revealText = revealLabel || (typeof window !== 'undefined' && window.FILE_MANAGER_LABEL) || 'Reveal in File Manager';
     const out = [];
     const add = (entry) => {
@@ -84,7 +80,7 @@
 
     const badge = el.closest('.file-badge');
     if (badge?.dataset.path) {
-      if (inMessage && !selection.trim()) { // answer about the file itself, with its line when the link names one
+      if (inMessage && !selection.trim()) {
         const file = badge.dataset.path;
         const isDir = badge.dataset.dir === '1';
         const ext = isDir ? '' : (String(file).split(/[\\/]/).pop().split('.').slice(1).pop() || '').toLowerCase();
@@ -110,7 +106,7 @@
     }
 
     const chip = el.closest('.attachment-chip');
-    if (chip?._attachment && !chip.querySelector('img:not([hidden])')) { // images have their own menu
+    if (chip?._attachment && !chip.querySelector('img:not([hidden])')) {
       const name = chip.querySelector('.attachment-name')?.textContent || '';
       if (chip._attachment.path && chip.closest('.msg')) {
         const ext = (String(name || chip._attachment.path).split('.').pop() || '').toLowerCase();
@@ -130,8 +126,8 @@
       const mail = /^mailto:/i.test(href);
       const recipient = mail ? href.slice(7).split('?')[0] : '';
       let address = recipient;
-      try { address = decodeURIComponent(recipient); } catch { /* copy the original recipient */ }
-      if (inMessage && !selection.trim()) { // answer about the link: its words and where it goes
+      try { address = decodeURIComponent(recipient); } catch {   }
+      if (inMessage && !selection.trim()) {
         const words = tidy(link.textContent);
         const target = mail ? address : href;
         add({ kind: 'answer', label: 'Answer', text: words && words !== target ? `${words} (${target})` : target, source });
@@ -142,10 +138,10 @@
     }
 
     const selectionEntries = selection.trim() ? ((inMessage || thoughtCard || toolCard) ? 2 : 1) : 0;
-    const specific = out.length > selectionEntries; // a file or link was hit: its own entries are the point
+    const specific = out.length > selectionEntries;
     const block = el.closest('.code-block');
     const pre = el.closest('pre');
-    let precise = specific || Boolean(selection.trim()); // a selection already says which text
+    let precise = specific || Boolean(selection.trim());
     let answerSnippet = '';
     if (block || pre) {
       const code = (block?.querySelector('pre') || pre).textContent.replace(/\n$/, '');
@@ -186,7 +182,7 @@
     if (message && !specific) {
       const raw = message._raw ?? message.dataset.raw ?? message.querySelector('.msg-body, .msg-user-text')?.innerText ?? '';
       const last = out[out.length - 1];
-      if (last && last.kind === 'copy' && BLOCKS.some(([, label]) => label === last.label) && tidy(last.text) === tidy(raw)) last.label = 'Copy message'; // the block is the message
+      if (last && last.kind === 'copy' && BLOCKS.some(([, label]) => label === last.label) && tidy(last.text) === tidy(raw)) last.label = 'Copy message';
       else copy('Copy message', tidy(raw), 'message');
       if (!selection.trim()) {
         const snippet = tidy(answerSnippet || raw);
@@ -214,10 +210,9 @@
       }
     }
 
-    if (!out.length) { // tool cards, thoughts, approvals, notices: their visible text
+    if (!out.length) {
       const card = el.closest('.tool-card, .thought-fold, .approval-card, .question-card, .notice, .toast');
       const text = card ? tidy(card.innerText ?? card.textContent) : '';
-      // Cards in the chat can be answered like a message; a toast is gone in a moment, so it only copies.
       if (text && !card.closest('.toast') && card.closest('#transcript, .turn')) add({ kind: 'answer', label: 'Answer', text, source: '' });
       if (card) copy('Copy', text, 'text');
     }

@@ -1,12 +1,5 @@
 'use strict';
 
-// ACP v1 JSON-RPC 2.0 client adapter for Clanker Controller.
-// Implements the full wire mapping documented in `rust/protocol/ACP-MAPPING.md` onto the
-// frozen Clanker Core v1 event schema (`rust/protocol/schema/events.schema.json`):
-//   - Client -> Agent: `initialize`, `session/new`, `session/load`, `session/prompt`, `session/cancel`
-//   - Agent -> Client: `session/update` (`agent_message_chunk`, `agent_thought_chunk`,
-//     `user_message_chunk`, `tool_call`, `tool_call_update`, `plan`, `current_mode_update`,
-//     `available_commands_update`) and `session/request_permission`.
 
 const { EventEmitter } = require('node:events') as typeof import('node:events');
 const { spawn } = require('node:child_process') as typeof import('node:child_process');
@@ -503,7 +496,6 @@ function getErrorData(err: unknown): unknown {
   return err && typeof err === 'object' && 'data' in err ? (err as { data?: unknown }).data : undefined;
 }
 
-/** Relativizes `targetPath` against `cwd` when inside `cwd` (works for POSIX paths on Windows too). */
 function relativizePath(targetPath: unknown, cwd?: unknown): string | undefined {
   if (typeof targetPath !== 'string' || !targetPath) return undefined;
   if (typeof cwd !== 'string' || !cwd) return targetPath;
@@ -524,7 +516,6 @@ function splitDiffLines(text: unknown): string[] {
   return trimmed.length === 0 ? [] : trimmed.split('\n');
 }
 
-/** Formats an ACP `{ type: "diff", oldText, newText }` block into a compact `-`/`+` diff string. */
 function formatAcpDiff(oldText: unknown, newText: unknown): string {
   const oldLines = splitDiffLines(oldText);
   const newLines = splitDiffLines(newText);
@@ -707,7 +698,6 @@ function normalizeAvailableModes(modes: unknown): AcpModeInfo[] | undefined {
   return out;
 }
 
-/** Maps a `session/new` response into frozen Clanker Core events (`session` + optional `mode_change`). */
 function mapSessionNewResult(result: AcpSessionResult | null | undefined, { agent }: { agent?: string } = {}): AcpCoreEvent[] {
   const events: AcpCoreEvent[] = [];
   if (!result || typeof result !== 'object') return events;
@@ -731,7 +721,6 @@ function mapSessionNewResult(result: AcpSessionResult | null | undefined, { agen
   return events;
 }
 
-/** Maps a `session/load` response into frozen Clanker Core events (`session` + optional `mode_change`). */
 function mapSessionLoadResult(
   result: AcpSessionResult | null | undefined,
   sessionId: string,
@@ -744,7 +733,6 @@ function mapSessionLoadResult(
   );
 }
 
-/** Maps a `session/prompt` response into a frozen `turn_complete` event. */
 function mapPromptResult(result: AcpPromptResult | null | undefined, { agent }: { agent?: string } = {}): AcpCoreEvent {
   const stopReason = (result && typeof result.stopReason === 'string' && STOP_REASONS.has(result.stopReason))
     ? result.stopReason
@@ -784,7 +772,6 @@ function mapSessionUpdateEvents(
   const update = rawUpdate as Record<string, unknown>;
   const variant = update.sessionUpdate;
 
-  // Route updates tagged with parentToolCallId matching a tracked subagent ID into subagent_event.
   const parentToolCallId = extractAcpParentToolCallId(params, update);
   if (
     parentToolCallId
@@ -818,7 +805,6 @@ function mapSessionUpdateEvents(
     }));
   }
 
-  // ACP v2 native subagent_update upsert.
   if (variant === 'subagent_update') {
     const id = pickNonEmptyString(update, ['subagentId', 'subagent_id', 'sessionId', 'session_id', 'toolCallId', 'id']);
     if (!id) return [];
@@ -1302,7 +1288,6 @@ function mapSessionUpdateEvents(
   return [];
 }
 
-/** Maps an ACP `session/update` notification payload into a frozen Clanker Core event (or `null` if non-text/ignored). */
 function mapSessionUpdate(
   params: Record<string, unknown> | null | undefined,
   opts: {
@@ -1315,7 +1300,6 @@ function mapSessionUpdate(
   return events.length > 0 ? events[0] : null;
 }
 
-/** Maps an incoming ACP `session/request_permission` JSON-RPC request into an `approval_required` event + pending record. */
 function mapPermissionRequest(
   id: string | number,
   params: Record<string, unknown> | null | undefined,
@@ -1375,7 +1359,6 @@ function mapPermissionRequest(
   };
 }
 
-/** Builds an ACP `session/request_permission` result payload from ACP (`optionId`/`outcome`) or legacy (`approved`/`always`) inputs. */
 function buildPermissionResponse(pending: Pick<PendingPermission, 'options'> | null | undefined, decision: PermissionDecision = {}): PermissionOutcome {
   if (!decision || typeof decision !== 'object') {
     return { outcome: { outcome: 'cancelled' } };
@@ -1412,7 +1395,6 @@ function buildPermissionResponse(pending: Pick<PendingPermission, 'options'> | n
   return { outcome: { outcome: 'cancelled' } };
 }
 
-/** Converts a prompt string (or prebuilt ContentBlock array) + attachments into ACP `ContentBlock[]`. */
 function buildPromptBlocks(
   prompt: unknown,
   attachments: unknown[] = [],
@@ -1457,11 +1439,11 @@ function buildPromptBlocks(
         const data = fs.readFileSync(resolved).toString('base64');
         blocks.push({ type: 'image', mimeType: imageMime, data });
         continue;
-      } catch { /* fall through to resource link */ }
+      } catch {   }
     }
 
     let uri = resolved;
-    try { uri = pathToFileURL(resolved).href; } catch { /* keep raw path */ }
+    try { uri = pathToFileURL(resolved).href; } catch {   }
     blocks.push({
       type: 'resource_link',
       uri,
@@ -1496,9 +1478,6 @@ function normalizeClientCapabilities(raw: AcpClientOptions['clientCapabilities']
   };
 }
 
-/**
- * Resolves a command binary path using direct path checks, PATH, and standard Unix install directories.
- */
 function resolveCommandPath(
   command: unknown,
   env: Record<string, string | undefined> | null = null,
@@ -1559,10 +1538,6 @@ function resolveCommandPath(
   return { found: false, resolvedPath: null };
 }
 
-/**
- * Bidirectional JSON-RPC 2.0 ACP v1 client over either a spawned stdio agent process
- * or injected readable/writable streams.
- */
 class AcpClient extends EventEmitter {
   agent: string;
   command: string | null;
@@ -1683,9 +1658,9 @@ class AcpClient extends EventEmitter {
     this.sessionInfo = null;
 
     this._nextId = 1;
-    this._pendingRequests = new Map(); // String(id) -> { resolve, reject, timer, method }
-    this._pendingPermissions = new Map(); // actionId -> { rawId, actionId, sessionId, options }
-    this._suppressedTools = new Map(); // toolCallId -> { kind: 'reaction' | 'present', emitted }
+    this._pendingRequests = new Map();
+    this._pendingPermissions = new Map();
+    this._suppressedTools = new Map();
     this._subagents = { active: new Set(), started: new Set() };
     this._hostCapabilities = new AcpHostCapabilities({
       getCwd: () => this.cwd,
@@ -1696,7 +1671,7 @@ class AcpClient extends EventEmitter {
     });
     this._terminals = this._hostCapabilities._terminals;
     this._releasedTerminalOutputs = this._hostCapabilities._releasedTerminalOutputs;
-    this._activePrompt = null; // { id, sessionId, cancelTimer, cancelled, settled }
+    this._activePrompt = null;
     this._framer = new NdjsonByteFramer(this.maxFrameBytes);
     this._connected = false;
     this._closed = false;
@@ -2177,7 +2152,7 @@ class AcpClient extends EventEmitter {
     if (targetSession && this._connected && !this._closed) {
       try {
         this.notify('session/cancel', { sessionId: targetSession });
-      } catch { /* transport already gone */ }
+      } catch {   }
     }
 
     if (active && !active.settled && !active.cancelTimer && this.cancelGraceMs > 0) {
@@ -2191,7 +2166,7 @@ class AcpClient extends EventEmitter {
         if (this.child) {
           this.killTree(this.child);
         } else if (this._stdin && typeof this._stdin.end === 'function') {
-          try { this._stdin.end(); } catch { /* ignore */ }
+          try { this._stdin.end(); } catch {   }
         }
       }, this.cancelGraceMs);
       active.cancelTimer.unref?.();
@@ -2200,7 +2175,6 @@ class AcpClient extends EventEmitter {
     return true;
   }
 
-  /** Responds to a pending `session/request_permission` request by `actionId`. */
   respondToPermission(actionId: string | number, decision: PermissionDecision): boolean {
     const key = String(actionId);
     const pending = this._pendingPermissions.get(key);
@@ -2212,7 +2186,6 @@ class AcpClient extends EventEmitter {
     return true;
   }
 
-  /** Compatibility alias matching `StreamEngine.respondToApproval(actionId, approved, opts)`. */
   respondToApproval(
     actionId: string | number,
     approved: boolean,
@@ -2310,14 +2283,14 @@ class AcpClient extends EventEmitter {
     const params = msg.params || {};
     const safeRespond = (res: unknown): void => {
       if (this._closed || !this._connected) return;
-      try { this.respond(id, res); } catch { /* transport gone */ }
+      try { this.respond(id, res); } catch {   }
     };
     const safeError = (err: unknown): void => {
       if (this._closed || !this._connected) return;
       const rawCode = getErrorCode(err);
       const code = Number.isInteger(rawCode) ? (rawCode as number) : ERR_INTERNAL;
       const message = getErrorMessage(err);
-      try { this.respondError(id, code, message, getErrorData(err)); } catch { /* transport gone */ }
+      try { this.respondError(id, code, message, getErrorData(err)); } catch {   }
     };
 
     try {
@@ -2354,17 +2327,17 @@ class AcpClient extends EventEmitter {
     this._stderr = null;
 
     if (stdin && typeof stdin.end === 'function') {
-      try { stdin.end(); } catch { /* ignore */ }
+      try { stdin.end(); } catch {   }
     }
     if (stdout && typeof stdout.destroy === 'function') {
-      try { stdout.destroy(); } catch { /* ignore */ }
+      try { stdout.destroy(); } catch {   }
     }
     if (stderr && typeof stderr.destroy === 'function') {
-      try { stderr.destroy(); } catch { /* ignore */ }
+      try { stderr.destroy(); } catch {   }
     }
     if (child) {
       this.killTree(child);
-      try { child.unref?.(); } catch { /* ignore */ }
+      try { child.unref?.(); } catch {   }
     }
   }
 
@@ -2374,7 +2347,7 @@ class AcpClient extends EventEmitter {
       if (sendCancelled && this._connected && !this._closed) {
         try {
           this.respond(pending.rawId, { outcome: { outcome: 'cancelled' } });
-        } catch { /* transport gone */ }
+        } catch {   }
       }
       this.emit('event', { type: 'approval_cancelled', actionId, agent: this.agent });
     }
@@ -2393,7 +2366,6 @@ class AcpClient extends EventEmitter {
     const hasId = Object.prototype.hasOwnProperty.call(msg, 'id') && msg.id !== null && msg.id !== undefined;
     const hasMethod = typeof msg.method === 'string' && msg.method.length > 0;
 
-    // 1. Response to one of our outgoing requests.
     if (hasId && !hasMethod) {
       const key = String(msg.id);
       const pending = this._pendingRequests.get(key);
@@ -2419,7 +2391,6 @@ class AcpClient extends EventEmitter {
       return;
     }
 
-    // 2. Incoming Agent -> Client request.
     if (hasId && hasMethod) {
       const reqId = msg.id as string | number;
       const reqMethod = msg.method as string;
@@ -2451,7 +2422,6 @@ class AcpClient extends EventEmitter {
       return;
     }
 
-    // 3. Incoming Agent -> Client notification.
     if (hasMethod) {
       if (msg.method === 'session/update') {
         const params = msg.params || {};
@@ -2510,10 +2480,6 @@ class AcpClient extends EventEmitter {
   }
 }
 
-/**
- * Live-probes an ACP v1 stdio agent by resolving its binary on PATH, spawning a short-lived
- * `AcpClient`, running `initialize()`, capturing agent capabilities & latency, and disposing cleanly.
- */
 async function probeAcpAgent({
   id = 'acp-probe',
   command,

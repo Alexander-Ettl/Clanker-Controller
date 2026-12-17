@@ -1,10 +1,5 @@
 'use strict';
 
-/**
- * Groups connected `forkedFrom` chat trees into families so every chat list
- * (sidebar rail and Manage Chats) shows strictly one representative per family,
- * while the full lineage stays available in the branch tree.
- */
 
 /** @param {string} id @param {Map<string, any>} byId */
 function familyRootId(id, byId) {
@@ -41,7 +36,6 @@ function groupForkFamilies(sessions) {
   return { families, rootOf, byId };
 }
 
-/** Returns all chats in `targetId`'s connected fork family, newest first. */
 function familyMembers(sessions, targetId) {
   if (!targetId) return [];
   const { families, rootOf } = groupForkFamilies(sessions);
@@ -50,14 +44,12 @@ function familyMembers(sessions, targetId) {
   return [...(families.get(rootId) || [])].sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')));
 }
 
-/** Counts unmerged active branches in a fork family (minimum 1 so the root always counts). */
 function activeBranchCount(members) {
   const list = Array.isArray(members) ? members : [];
   if (!list.length) return 1;
   return Math.max(1, list.filter((m) => !m?.mergedInto).length);
 }
 
-/** Picks the single representative for a fork family: selected branch if open, else latest unmerged updated branch. */
 function pickRepresentative(members) {
   const selected = members.find((m) => m.selected);
   if (selected) return selected;
@@ -72,11 +64,6 @@ function pickRepresentative(members) {
   return sorted[0];
 }
 
-/**
- * Collapses each fork family into strictly one entry for chat lists (sidebar & Manage Chats).
- * Preserves the latest/selected branch as the representative and aggregates family metadata
- * (branchCount, branchIds, branchTitles, pinned/running/recent status).
- */
 function collapseForkFamilies(sessions, now = Date.now()) {
   const { families } = groupForkFamilies(sessions);
   const collapsed = [];
@@ -125,7 +112,6 @@ function collapseForkFamilies(sessions, now = Date.now()) {
   });
 }
 
-/** Remaps chat folder member IDs to each fork family's current representative ID without duplicates. */
 function remapFoldersToFamilies(folders, rawSessions, collapsedSessions) {
   if (!Array.isArray(folders) || !folders.length) return [];
   const { rootOf } = groupForkFamilies(rawSessions);

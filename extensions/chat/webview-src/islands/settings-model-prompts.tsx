@@ -1,6 +1,3 @@
-// Reactive Preact + @preact/signals island for Settings > Models > Per-Model Prompts (UI-01 Phase 2).
-// Preserves native `<details class="cs-prompt-row"><summary>` + `interpolate-size: allow-keywords`
-// animation, Settings search DOM selectors, and keyboard accessibility.
 
 import { Fragment, render } from 'preact';
 import { signal } from '@preact/signals';

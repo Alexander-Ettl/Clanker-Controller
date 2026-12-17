@@ -138,7 +138,6 @@ export function installFakeHost() {
       } }));
     }
   };
-  // In-page stand-in for the host's persistent CAD scene cache (lib/cad-scene-cache.ts): same messages, blob URLs.
   const sceneCache = new Map();
   const answerSceneCache = (message) => {
     if (message.type === 'cadSceneCachePut') {

@@ -98,7 +98,6 @@ try {
   assert.deepEqual(await menu.locator('.image-context-item').allTextContents(), ['Use this account', 'Show usage', 'Sign in without switching', 'Rename', 'Sign out', 'Remove']);
   const box = await page.locator('.cs-provider[data-agent="gemini"]', { has: page.locator('.cs-accounts') }).boundingBox();
   await page.screenshot({ path: path.join(outDir, 'account-menu.png'), clip: { x: box.x, y: box.y, width: Math.min(box.width, 460), height: box.height + 140 } });
-  // Light-mode screenshot of the account dropdown menu
   await page.evaluate(() => document.body.classList.add('vscode-light'));
   await page.waitForTimeout(80);
   await page.screenshot({ path: path.join(outDir, 'account-menu-light.png'), clip: { x: box.x, y: box.y, width: Math.min(box.width, 460), height: box.height + 140 } });
@@ -107,7 +106,6 @@ try {
   assert.deepEqual(await page.evaluate(() => window.sent.findLast((m) => m.type === 'geminiAccount')), { type: 'geminiAccount', op: 'signIn', id: 'g1' });
   assert.equal(await gemini.getByRole('button', { name: 'Default', exact: true }).getAttribute('aria-pressed'), 'true', 'active account stays pressed when signing into another account');
 
-  // Verify background paste-login panel clearly names the target account while active stays unchanged
   await send({
     ...connections,
     providers: {

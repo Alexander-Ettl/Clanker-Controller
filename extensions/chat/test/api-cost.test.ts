@@ -31,7 +31,7 @@ test('costOf: each kind of token at its own rate (Claude Sonnet 5.5: 2 / 0.10 / 
 
 test('costOf: long-context rates follow the largest single prompt, not the turn total (GPT-6.1 Sol 2/10 -> 4/15)', () => {
   const price = priceFor('gpt-6.1-sol');
-  close(costOf(price, { fresh: 300000, output: 10000 }, OCT), (300000 * 2 + 10000 * 10) / M); // many small requests
+  close(costOf(price, { fresh: 300000, output: 10000 }, OCT), (300000 * 2 + 10000 * 10) / M);
   close(costOf(price, { fresh: 300000, output: 10000, peakPrompt: 200000 }, OCT), (300000 * 2 + 10000 * 10) / M);
   close(costOf(price, { fresh: 300000, output: 10000, peakPrompt: 300000 }, OCT), (300000 * 4 + 10000 * 15) / M);
 });
@@ -118,7 +118,6 @@ test('formatRange: the estimate plus and minus 20%', () => {
 
 test('costOf: prices total token count with 95/4/1 prompt cache blend', () => {
   const price = priceFor('gemini-3.8-flash');
-  // 1M tokens: 40k fresh * 0.75 + 950k cached * 0.075 + 10k output * 3.75 = 0.03 + 0.07125 + 0.0375 = 0.13875
   close(costOf(price, M, OCT), 0.13875);
   close(costOf(price, { tokens: M }, OCT), 0.13875);
 });
@@ -190,10 +189,8 @@ test('Antigravity: a reply carries the conversation\'s running total, so a turn 
   close(turns[0].usd, 10 * 0.15 + 1 * 15);
   close(turns[1].usd, 2 * 0.15 + 0.2 * 15);
   close(chatTotal(chat, {}, Date.parse('2026-12-02T00:00:00Z')), 10 * 0.15 + 15 + 2 * 0.15 + 3);
-  // The live path prices the same rise from the messages before the reply.
   const current = { role: 'assistant', agent: 'gemini', usage: total(14 * M, 1.4 * M) };
   assert.deepEqual(agyTurnUsage([...chat.messages, current], current, current.usage, 0), total(2 * M, 0.2 * M));
-  // Replies saved before the fresh part was kept get it back from their token count.
   const old = { agent: 'gemini', messages: [{ role: 'assistant', agent: 'gemini', modelLabel: 'Gemini 4 Neon High', usage: total(0, 1 * M), tokens: 5 * M }] };
   close(chatTotal(old, {}, OCT), 4 * 3 + 15);
 });

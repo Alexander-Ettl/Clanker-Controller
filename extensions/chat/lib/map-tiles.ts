@@ -1,13 +1,11 @@
 'use strict';
-// Host-side proxy & disk/memory cache for keyless raster basemap tiles used by `clanker-ui` map blocks.
-// Keeps the chat webview CSP locked down (zero direct external network requests or cookies).
 const fs = require('node:fs');
 const path = require('node:path');
 
 const VALID_THEMES = new Set(['dark', 'light']);
 const MAX_ZOOM = 18;
 const MAX_TILE_BYTES = 256 * 1024;
-const CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000; // 14 days
+const CACHE_TTL_MS = 14 * 24 * 60 * 60 * 1000;
 const MEM_CACHE_LIMIT = 256;
 const MAX_CONCURRENT_FETCHES = 8;
 const FETCH_TIMEOUT_MS = 6000;
@@ -90,7 +88,6 @@ async function readDiskTile(basePath: string): Promise<string | null> {
       if (!mime) continue;
       return `data:${mime};base64,${buf.toString('base64')}`;
     } catch {
-      // Try next extension
     }
   }
   return null;
@@ -104,7 +101,6 @@ async function writeDiskTile(basePath: string, mime: 'image/png' | 'image/jpeg',
     await fs.promises.writeFile(tmp, buf);
     await fs.promises.rename(tmp, filePath);
   } catch {
-    // Cache persistence is best-effort; ignore disk errors.
   }
 }
 

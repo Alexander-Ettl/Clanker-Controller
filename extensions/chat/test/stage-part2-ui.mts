@@ -22,7 +22,6 @@ try {
     const send = (data) => page.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
     const now = new Date().toISOString();
 
-    // 1) Attention-state ring + jump-to-waiting-agent button & Alt+Shift+U shortcut
     await send({
       type: 'history',
       sessions: [
@@ -47,13 +46,11 @@ try {
     const restoredByKey = await page.evaluate(() => window.sent.findLast((m) => m.type === 'restoreChat'));
     assert.equal(restoredByKey?.id, 'chat-wait', 'Alt+Shift+U jumps to waiting chat');
 
-    // Move cursor off the button so the hover tooltip closes cleanly before cropping the rail.
     await page.mouse.move(10, 10);
     await page.waitForTimeout(120);
     const railTop = page.locator('.rail-top');
     await railTop.screenshot({ path: path.join(out, `rail-attention-${theme}.png`), animations: 'disabled' });
 
-    // 2) 1-click GitHub Stage links from PR/Issue URLs and #N mention hover card
     await send({
       type: 'githubRefs',
       items: [{
@@ -87,13 +84,11 @@ try {
     assert.equal(openedStage?.number, 42);
     assert.equal(openedStage?.url, 'https://github.com/Alexander-Ettl/Clanker-Controller/pull/42');
 
-    // Shift+click still opens external browser
     await page.evaluate(() => { window.sent.length = 0; });
     await prLink.click({ modifiers: ['Shift'] });
     const openedExternal = await page.evaluate(() => window.sent.findLast((m) => m.type === 'openUrl'));
     assert.equal(openedExternal?.url, 'https://github.com/Alexander-Ettl/Clanker-Controller/pull/42');
 
-    // Hover #42 chip -> 1-click "Open in Stage" button
     const refChip = page.locator('.sent-mention[data-ref-num="42"]').first();
     await refChip.hover();
     const hoverStageBtn = page.locator('[data-gh-act="stage"]');

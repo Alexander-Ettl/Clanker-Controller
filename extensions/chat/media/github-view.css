@@ -1,8 +1,3 @@
-/* Shared GitHub Discussion / PR / Issue / Release renderer used identically by
- * GitHub Stage (full width) and Clanker Inspect Modal (compact scale).
- * Looks like GitHub's conversation timeline while speaking Clanker Controller's
- * Liquid Glass, warm/cool IDE palette, and highlight-to-quote language.
- */
 
 body {
   --ghv-font: var(--font-text, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif);
@@ -60,7 +55,6 @@ body.vscode-high-contrast-light {
   -webkit-font-smoothing: antialiased;
 }
 
-/* Compact Inspect Modal scale — exact same layout, scaled cleanly for Clanker's pane width */
 .ghv-root.is-inspect {
   --ghv-avatar: 28px;
   --ghv-gutter: 10px;
@@ -75,7 +69,6 @@ body.vscode-high-contrast-light {
   background: color-mix(in srgb, var(--ghv-accent) 28%, transparent);
 }
 
-/* ---------- Header (GitHub Issue / PR / Release Title + Status + Meta) ---------- */
 .ghv-head {
   display: flex;
   flex-direction: column;
@@ -157,7 +150,6 @@ body.vscode-high-contrast-light {
   color: var(--ghv-fg-2);
 }
 
-/* Authentic GitHub solid state pill */
 .ghv-state-pill {
   display: inline-flex;
   align-items: center;
@@ -256,7 +248,6 @@ body.vscode-high-contrast-light .ghv-label,
 
 .ghv-stale-banner svg { width: 14px; height: 14px; flex: none; }
 
-/* ---------- GitHub Timeline Thread (OP + Comments connected by rail) ---------- */
 .ghv-timeline {
   position: relative;
   display: flex;
@@ -435,7 +426,6 @@ body.vscode-high-contrast-light .ghv-label,
   color: var(--ghv-fg-2);
 }
 
-/* Divider heading between OP and comments (GitHub timeline style) */
 .ghv-timeline-sep {
   position: relative;
   display: flex;
@@ -465,7 +455,6 @@ body.vscode-high-contrast-light .ghv-label,
   border: 2px solid var(--ghv-border);
 }
 
-/* ---------- GitHub Flavored Markdown Typography ---------- */
 .ghv-md {
   color: var(--ghv-fg);
   font: 400 var(--ghv-text-size)/1.62 var(--ghv-font);
@@ -576,7 +565,6 @@ body.vscode-high-contrast-light .ghv-label,
 }
 .ghv-md blockquote > :last-child { margin-bottom: 0; }
 
-/* GitHub Alert callouts (> [!NOTE], > [!TIP], > [!IMPORTANT], > [!WARNING], > [!CAUTION]) */
 .ghv-md .ghv-alert {
   --alert-c: var(--ghv-accent);
   margin: 0 0 10px;
@@ -600,7 +588,6 @@ body.vscode-high-contrast-light .ghv-label,
 }
 .ghv-md .ghv-alert-title svg { width: 14px; height: 14px; flex: none; }
 
-/* Fenced Code Blocks */
 .ghv-code-block {
   margin: 0 0 10px;
   border-radius: 9px;
@@ -642,7 +629,6 @@ body.vscode-high-contrast-light .ghv-label,
   font-size: inherit;
 }
 
-/* GFM Tables */
 .ghv-table-wrap {
   margin: 0 0 10px;
   overflow-x: auto;
@@ -667,7 +653,6 @@ body.vscode-high-contrast-light .ghv-label,
   font-weight: 600;
 }
 
-/* Collapsible <details> */
 .ghv-md details.ghv-details {
   margin: 0 0 10px;
   padding: 7px 11px;
@@ -682,7 +667,6 @@ body.vscode-high-contrast-light .ghv-label,
 }
 .ghv-md details.ghv-details[open] > summary { margin-bottom: 8px; }
 
-/* Viewable GitHub Images (both ![alt](url) and <img ... />) */
 .ghv-img-frame {
   position: relative;
   display: inline-block;
@@ -725,7 +709,6 @@ body.vscode-high-contrast-light .ghv-label,
 }
 .ghv-img-fallback a { font-weight: 600; }
 
-/* ---------- PR Checks, Changed Files, Unified Diff ---------- */
 .ghv-section {
   margin-top: 16px;
 }
@@ -835,7 +818,6 @@ body.vscode-high-contrast-light .ghv-label,
 .ghv-diff-line.is-del { color: var(--ghv-closed-fg); background: color-mix(in srgb, var(--ghv-closed) 12%, transparent); }
 .ghv-diff-line.is-hunk { color: var(--ghv-accent); background: color-mix(in srgb, var(--ghv-accent) 9%, transparent); font-weight: 550; }
 
-/* ---------- Clanker Liquid Glass Floating Highlight-to-Quote Bar ---------- */
 .ghv-quote-bar {
   position: fixed;
   z-index: 90;
@@ -905,7 +887,6 @@ body.vscode-high-contrast-light .ghv-quote-bar,
   margin: 0 1px;
 }
 
-/* Clanker-style Liquid Glass confirmation toast when a quote is sent */
 .ghv-toast {
   position: fixed;
   left: 50%;
@@ -942,7 +923,6 @@ body.vscode-high-contrast-light .ghv-quote-bar,
   white-space: nowrap;
 }
 
-/* ---------- Image Lightbox Overlay ---------- */
 .ghv-lightbox {
   position: fixed;
   inset: 0;

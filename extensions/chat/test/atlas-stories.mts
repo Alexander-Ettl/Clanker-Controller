@@ -33,7 +33,7 @@ async function waitForServer(url, timeoutMs = 8000) {
 
 const port = await getFreePort();
 const origin = `http://127.0.0.1:${port}`;
-const server = spawn(process.execPath, [path.join(root, 'scripts', 'ui-atlas.mjs'), `--port=${port}`], {
+const server = spawn(process.execPath, [path.join(root, 'scripts', 'ui-atlas.mts'), `--port=${port}`], {
   cwd: root, stdio: ['ignore', 'pipe', 'pipe'],
 });
 

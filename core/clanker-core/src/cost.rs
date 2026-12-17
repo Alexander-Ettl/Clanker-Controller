@@ -11,7 +11,6 @@ use serde_json::Value;
 
 pub const PRICES_VERIFIED: &str = "2026-11-15";
 pub const PER_MILLION: f64 = 1_000_000.0;
-/// Claude Code's built-in cost figure vs Anthropic published rates (2026-11-15 calibration).
 pub const CLI_FIGURE_FACTOR: f64 = 0.56;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -106,7 +105,6 @@ fn val_f64(v: &Value, key: &str) -> Option<f64> {
     v.get(key).and_then(Value::as_f64).filter(|n| n.is_finite())
 }
 
-/// Parses either a structured usage object or scalar token count from JSON.
 pub fn parse_usage_input(usage: Option<&Value>, scalar_tokens: Option<f64>) -> Option<UsageInput> {
     if let Some(u) = usage {
         if let Some(n) = u.as_f64() {
@@ -193,7 +191,6 @@ pub fn extract_tokens(usage: Option<&UsageInput>) -> TokenCounts {
     }
 }
 
-/// Stateful per-conversation converter from Antigravity/Gemini cumulative running totals to per-turn deltas.
 #[derive(Debug, Default)]
 pub struct AgyRiser {
     prev_usage: Option<StructuredUsage>,
@@ -404,7 +401,6 @@ fn flash_price() -> ModelPrice {
 /// Bundled fallback price table (exact parity with `extensions/chat/lib/api-prices.js`).
 pub fn bundled_price(id: &str) -> Option<ModelPrice> {
     let p = match id {
-        // Anthropic
         "claude-fable-5-1" => claude_price(10.0, 0.25, 12.5, 50.0),
         "claude-fable-5" => claude_price(10.0, 1.0, 12.5, 50.0),
         "claude-opus-5-5" => claude_price(4.0, 0.2, 5.0, 20.0),
@@ -413,7 +409,6 @@ pub fn bundled_price(id: &str) -> Option<ModelPrice> {
         "claude-sonnet-5-5" | "claude-sonnet-5" => claude_price(2.0, 0.1, 2.5, 10.0),
         "claude-sonnet-4-6" | "claude-sonnet-4-5" => claude_price(3.0, 0.3, 3.75, 15.0),
         "claude-haiku-4-5" => claude_price(1.0, 0.1, 1.25, 5.0),
-        // OpenAI (Codex)
         "gpt-6.1-sol" => openai_price(2.0, 0.1, Some(2.5), 10.0, Some((4.0, 0.2, 5.0, 15.0))),
         "gpt-6-astra" => openai_price(10.0, 1.0, Some(12.5), 50.0, Some((20.0, 2.0, 25.0, 75.0))),
         "gpt-6-luna" => openai_price(0.1, 0.01, Some(0.125), 0.5, Some((0.2, 0.02, 0.25, 0.75))),
@@ -422,7 +417,6 @@ pub fn bundled_price(id: &str) -> Option<ModelPrice> {
         "gpt-5.6-terra" => openai_price(2.0, 0.2, Some(2.5), 12.0, Some((4.0, 0.4, 5.0, 18.0))),
         "gpt-5.6-luna" => openai_price(0.2, 0.02, Some(0.25), 1.2, Some((0.4, 0.04, 0.5, 1.8))),
         "gpt-5.5" => openai_price(5.0, 0.5, None, 30.0, None),
-        // Google (Antigravity)
         "gemini-3.8-flash" | "gemini-3.7-flash" | "gemini-3.6-flash" => flash_price(),
         "gemini-4-neon" => ModelPrice {
             input: 3.0,
@@ -605,7 +599,6 @@ pub fn parse_iso_timestamp_ms(s: &str) -> Option<i64> {
     Some(ms)
 }
 
-/// Howard Hinnant's civil-to-days algorithm (UTC days since 1970-01-01).
 pub fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
     if !(1..=12).contains(&month) || !(1..=31).contains(&day) {
         return None;
@@ -620,7 +613,6 @@ pub fn days_from_civil(year: i64, month: u32, day: u32) -> Option<i64> {
     Some(era * 146_097 + doe as i64 - 719_468)
 }
 
-/// Howard Hinnant's days-to-civil algorithm: UTC days since 1970-01-01 -> (year, month, day).
 pub fn civil_from_days(z: i64) -> (i64, u32, u32) {
     let z = z + 719_468;
     let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
@@ -782,11 +774,9 @@ mod tests {
             peak_prompt: 100_000.0,
         });
         let res = turn_cost("claude-opus-5-5", None, Some(&u), &live, 1_795_000_000_000).unwrap();
-        // (0.1*4 + 0.9*0.2 + 0.05*5 + 0.02*20) = 0.4 + 0.18 + 0.25 + 0.4 = 1.23
         assert!((res.usd - 1.23).abs() < 1e-9, "got {}", res.usd);
         assert_eq!(res.source, "bundled");
 
-        // Dated change on gemini-4-argon (2026-12-02 > 2026-11-30 -> doubled rates)
         let after = parse_iso_timestamp_ms("2026-12-02T12:00:00Z").unwrap();
         let g = UsageInput::Structured(StructuredUsage {
             fresh: 1_000_000.0,
@@ -820,7 +810,6 @@ mod tests {
         assert_eq!(c2.input, 50.0);
         assert_eq!(c2.cache_read, 400.0);
         assert_eq!(c2.output, 25.0);
-        // Drop resets to full value
         let t3 = riser
             .next(
                 Some(&json!({ "fresh": 40, "cachedInput": 100, "output": 10 })),

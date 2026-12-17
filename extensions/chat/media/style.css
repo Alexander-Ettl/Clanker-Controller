@@ -1405,6 +1405,34 @@ body.vscode-light .ia-group.is-swarm .ia-col-btn.is-err {
   opacity: 1;
 }
 
+/* Keep the same agent facts at all five levels. Only real forks earn connectors. */
+.ia-agent-identity, .ia-plain-status, .ia-head-simple, .ia-roster-row { display: none; }
+#transcript .ia-head-open, #transcript .rtn-title:is(button) {
+  appearance: none; background: none; border: 0; border-radius: 2px; padding: 0;
+  color: inherit; text-align: start; cursor: pointer; min-width: 0;
+}
+#transcript .ia-head-open.ia-head-title { font: 600 12.5px/1.3 var(--font-text); flex: 0 1 auto; }
+#transcript .ia-head-open:hover, #transcript button.rtn-title:hover { text-decoration: underline; }
+#transcript :is(.ia-head-open,.rtn-title,.dots-worktree-bar):focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+#transcript .dots-worktree-bar {
+  display: grid; width: min(100%, 32rem); grid-template-columns: 19px minmax(0, 1fr) auto;
+  align-items: center; gap: 1px 9px; color: var(--text-primary); font: inherit;
+  background: transparent; padding: 8px 0; border: 0;
+  border-block: 1px solid var(--eo-border); border-radius: 0; cursor: pointer; text-align: left;
+}
+#transcript .dots-worktree-bar:hover .dots-worktree-name { text-decoration: underline; }
+.dots-worktree-mark { grid-row: span 2; color: var(--text-secondary); }
+.dots-worktree-mark svg { display: block; width: 16px; height: 16px; }
+.dots-worktree-name { font: 600 12px/1.35 var(--font-text); }
+.dots-worktree-state { font: 500 10px/1.3 var(--font-text); color: var(--text-secondary); }
+.dots-worktree-branch { grid-column: 2 / -1; overflow-wrap: anywhere; color: var(--text-secondary); font: 11px/1.4 var(--font-mono); }
+@container (max-width: 340px) {
+  #transcript .ia-single-btn:has(.ia-single-model:not([hidden])) { display: inline-grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 2px 6px; }
+  #transcript .ia-single-model:not([hidden]) { display: inline-flex; grid-row: 2; grid-column: 1 / -1; }
+}
+
 @keyframes ia-diamond-breathe {
   0%, 100% { transform: rotate(45deg) scale(0.9); opacity: 0.78; }
   50% { transform: rotate(45deg) scale(1.08); opacity: 1; }
@@ -3901,7 +3929,7 @@ html[data-reduced-effects="true"] .reply-react-picker {
   margin: 0 calc(var(--bubble-pad-y) - var(--bubble-pad-x));
 }
 /* Attachment-only prompts (skill, file, image, or quote without body text) need no gap below the strip, so all four sides match --bubble-pad-y. */
-.msg-user:has(> .msg-user-content > .msg-user-text:empty) > .attachment-strip.msg-attachments,
+.msg-user:has(> .msg-user-content .msg-user-text:empty) > .attachment-strip.msg-attachments,
 .msg-user > .attachment-strip.msg-attachments:last-child {
   padding-bottom: 0;
 }
@@ -3928,45 +3956,37 @@ html[data-reduced-effects="true"] .reply-react-picker {
 .msg-attachments .skill-chip-mark.is-monogram { font-size: 14px; }
 .msg-attachments .attachment-chip img { width: 40px; height: 40px; border-radius: calc(var(--bubble-radius) - var(--bubble-pad-y) - var(--chip-pad)); }
 .msg-attachments .attachment-chip > span:not(.skill-chip-mark) { padding-right: 4px; }
-.msg-user.is-clamped .msg-user-text {
-  max-height: 4.5em;
-  overflow: hidden;
-  -webkit-mask-image: linear-gradient(180deg, #000 62%, transparent);
-  mask-image: linear-gradient(180deg, #000 62%, transparent);
-  transition: max-height 0.4s var(--eo-ease);
+/* Text remains its natural size; only the outer viewport is clipped. */
+.msg-clamp-viewport { display: flow-root; min-inline-size: 0; }
+.msg-clamp-viewport > :is(.msg-user-text, .quote-card-body) { display: flow-root; }
+.quote-card.is-clamped .msg-clamp-viewport > .quote-card-body { color: var(--text-primary); }
+.msg-user.is-clamped:not(.is-expanded) > .msg-user-content > .msg-clamp-viewport,
+.quote-card.is-clamped:not(.is-expanded) > .quote-card-main > .msg-clamp-viewport {
+  max-block-size: var(--msg-clamp-height);
+  overflow: clip;
 }
-.msg-user-content { position: relative; }
-.msg-user.is-clamped .msg-user-content { padding-bottom: 34px; }
-.msg-user.is-clamped.is-expanded .msg-user-text {
-  max-height: none;
-  -webkit-mask-image: none;
-  mask-image: none;
-}
-/* Always visible below the clamped text, so expanding the prompt never overlaps readable lines or depends on the hover dock. */
 .msg-user .msg-clamp-toggle {
-  position: absolute;
-  left: 0;
-  bottom: 0;
-  display: inline-flex;
+  /* The action fills its own row, without driving the bubble's intrinsic width. */
+  contain: inline-size;
+  display: flex;
+  justify-content: flex-end;
   align-items: center;
   gap: 7px;
-  min-height: 28px;
-  padding: 4px 10px;
-  border: 1px solid rgb(var(--ink) / 0.14);
-  border-radius: 10px;
-  background: rgb(var(--panel) / 0.86);
-  backdrop-filter: blur(4px);
-  box-shadow: 0 2px 8px rgb(0 0 0 / calc(0.18 * var(--shadow-k)));
+  inline-size: 100%;
+  min-block-size: 24px;
+  margin-block-start: 2px;
+  padding: 0 3px;
+  border: 0;
+  border-radius: 2px;
+  background: transparent;
   color: var(--text-primary);
-  font: 600 11px var(--font-text);
-  white-space: nowrap;
+  font: 600 12px var(--font-text);
   cursor: pointer;
-  transition: background 0.15s var(--eo-ease), border-color 0.15s var(--eo-ease);
 }
 .msg-clamp-toggle::after { content: ''; width: 5px; height: 5px; border: solid currentColor; border-width: 0 1.4px 1.4px 0; transform: translateY(-1px) rotate(45deg); }
 .msg-clamp-toggle[aria-expanded='true']::after { transform: translateY(1px) rotate(225deg); }
-.msg-user .msg-clamp-toggle:hover { background: rgb(var(--panel-raised) / 0.94); border-color: rgb(var(--ink) / 0.24); }
-.msg-clamp-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.msg-user .msg-clamp-toggle:hover { text-decoration: underline; text-underline-offset: 3px; }
+.msg-clamp-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* Inline file references follow the surrounding text and keep their file-type icon. */
 .file-badge {
@@ -4525,7 +4545,7 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
 
 @media (prefers-reduced-motion: reduce) {
   .msg, .msg-group-user { animation: none; }
-  .msg-group-user .msg-actions, .msg-clamp-toggle { transform: none; }
+  .msg-group-user .msg-actions { transform: none; }
 }
 
 .msg-time:not(:empty) {
@@ -4844,27 +4864,57 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
 .msg-pending.is-emote:not(.is-emote-only) .pending-label {
   min-width: 0;
 }
+/* Compact Emote: the emoji is the only content inside the Glass Rim. */
 .msg-pending.is-emote.is-emote-only {
+  --compact-cue: color-mix(in srgb, var(--agent) 55%, var(--text-secondary));
+  --compact-quiet: color-mix(in srgb, var(--compact-cue) 31%, transparent);
   display: inline-flex;
+  box-sizing: border-box;
   align-items: center;
   justify-content: center;
-  gap: 0;
-  min-width: 38px;
-  min-height: 30px;
-  padding: 5px 11px;
-  border-radius: 18px 18px 18px 6px;
-  font-size: 16px;
-  animation: pending-emote-bubble-breathe var(--pending-loop) ease-in-out infinite;
-}
-.msg-pending.is-emote.is-emote-only .pending-emote {
-  font-size: 16px;
-  line-height: 1;
-  width: auto;
-  height: auto;
+  gap: 7px;
+  inline-size: 62px;
+  block-size: 30px;
+  padding: 0 8px;
+  border-radius: var(--pill);
   animation: none;
 }
-.msg-pending.is-emote.is-emote-only .pending-emote.is-popping {
-  animation: pending-emote-pop 0.26s cubic-bezier(0.22, 1.35, 0.36, 1) both;
+.msg-pending.is-emote.is-emote-only.is-waiting {
+  border: 1px solid var(--passive-border);
+  background: var(--pending-top, var(--passive-top)), var(--pending-fill, var(--passive-fill));
+}
+.msg-pending.is-emote.is-emote-only .pending-emote {
+  font-size: 15px;
+  line-height: 1;
+  width: 18px;
+  height: 18px;
+  animation: none;
+}
+
+/* Keep movement at the edge to leave the glyph readable. */
+@property --compact-rim-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 25deg;
+}
+.msg-pending.is-emote.is-emote-only.is-compact-active::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  background: conic-gradient(from var(--compact-rim-angle), transparent 3%, var(--compact-quiet) 13%, var(--compact-cue) 22%, transparent 36%);
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+@keyframes compact-rim-turn { to { --compact-rim-angle: 385deg; } }
+
+/* A waiting, hidden or reduced-motion pill never starts the rim animation. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-effects], [data-webview-hidden]) .msg-pending.is-emote.is-emote-only.is-compact-active::before {
+    animation: compact-rim-turn 3.4s linear infinite;
+  }
 }
 .msg-pending.is-emote.is-emote-only :is(
   .pending-orb,
@@ -4953,11 +5003,6 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
 @keyframes pending-emote-breathe {
   0%, 100% { transform: scale(1); opacity: 0.94; }
   50% { transform: scale(1.07); opacity: 1; }
-}
-
-@keyframes pending-emote-bubble-breathe {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.03); }
 }
 
 @keyframes pending-emote-pop {
@@ -8091,13 +8136,10 @@ body.vscode-light .live-preview-card.is-stopped {
 /* ---------- 5-Level Real-Time Content Detail Cutoff (1 Minimal .. 5 Everything) ---------- */
 /* No decorative BookSpline in the compact transcript; the Agents inspector still floors at detail 3. */
 .ia-head-count { display: none; }
-body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .turn::before,
-body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .turn::after {
-  display: none;
-}
-body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .turn:has(> .msg-group-user) {
-  background-image: none;
-}
+#transcript .turn::before, #transcript .turn::after,
+#transcript :is(.ia-node-diamond, .ia-single)::before,
+#transcript .ia-single .ia-node-diamond { display: none; }
+#transcript .turn:has(> .msg-group-user) { background-image: none; }
 body:is([data-detail-level='1'], [data-detail-level='2']) #transcript :is(.ia-node-diamond, .ia-manifold, .ia-col-spine),
 body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .ia-single::before {
   display: none;
@@ -8114,7 +8156,7 @@ body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .ia-group 
   border-radius: 9px;
 }
 body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .ia-group:not(.is-swarm) .ia-grid {
-  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(122px, 100%), 1fr));
   gap: 6px;
 }
 body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .ia-col {
@@ -8160,6 +8202,33 @@ body[data-detail-level='2'] .transcript:not([data-detail-level]) .unrendered-fla
 /* Level 2 hides the steps between failures, so a failure only closes up with another failure beside it. */
 body[data-detail-level='2'] .transcript:not([data-detail-level]) .turn > .tool-card.is-error { margin-top: 0; }
 body[data-detail-level='2'] .transcript:not([data-detail-level]) .turn > .tool-card.is-error + .tool-card.is-error { margin-top: -9px; }
+
+/* Quiet shell steps keep a named status and the ordinary error/output controls, not inline command text.
+   This only applies to the main chat; the Agents inspector and intentional previews keep their detail. */
+.tool-shell > summary > :is(.tool-shell-running, .tool-shell-failed) {
+  display: none;
+  flex: 1;
+  min-width: 0;
+  font: 500 12px var(--font-text);
+  color: var(--text-secondary);
+}
+.tool-shell > summary > .tool-shell-failed { color: var(--fg-red); }
+body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) #transcript
+  :is(.msg-pending.is-tool:has(> .pending-tool-icon[data-kind='shell']) > .pending-detail,
+      .tool-shell.is-running > summary > :is(.tool-name, .tool-label),
+      .tool-shell.is-running > .tool-body .tv-cmd),
+body:is([data-detail-level='1'], [data-detail-level='2']) #transcript
+  :is(.tool-shell.is-error:not(.is-running) > summary > :is(.tool-name, .tool-label),
+      .tool-shell.is-error:not(.is-running) > .tool-body .tv-cmd) { display: none; }
+body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) #transcript .tool-shell.is-running > summary > .tool-shell-running,
+body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .tool-shell.is-error:not(.is-running) > summary > .tool-shell-failed { display: inline; }
+body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) #transcript
+  .msg-pending.is-tool:not(.is-emote-only):has(> .pending-tool-icon[data-kind='shell']) {
+  border-radius: var(--pill);
+  padding: 6px 12px 6px 10px;
+}
+body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) #transcript
+  .msg-pending.is-tool:has(> .pending-tool-icon[data-kind='shell']) :is(.pending-tool-icon, .pending-emote) { grid-row: 1; }
 
 /* Level 3 shows the current thought and active stretch of tools; earlier thoughts and steps roll into one collapsed "N steps" row. */
 :is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .turn > .tool-card:not(.tool-todo):not(.has-mcp-app):has(~ :is(.msg-assistant, .tool-todo, .thought-fold)),
@@ -9398,26 +9467,6 @@ body.vscode-light .msg-user blockquote {
 .quote-card-body > :last-child { margin-bottom: 0; }
 .quote-card-body :is(ul, ol) { margin: 3px 0; padding-left: 18px; }
 .quote-card-body :is(h1, h2, h3, h4, h5, h6) { font: 600 1em/1.35 var(--font-text); margin: 3px 0; color: var(--text-primary); }
-.quote-card-excerpt { display: none; }
-.quote-card.is-clamped:not(.is-expanded) .quote-card-excerpt { display: block; }
-.quote-card.is-clamped:not(.is-expanded) .quote-card-body {
-  max-height: 0;
-  overflow: hidden;
-  visibility: hidden;
-}
-.quote-card.is-clamped:not(.is-expanded) .quote-card-eyebrow {
-  max-width: calc(100% - 72px);
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-.msg-user .quote-card.is-clamped:not(.is-expanded) .msg-clamp-toggle {
-  inset: 0 0 auto auto;
-  min-height: 22px;
-  padding: 2px 6px;
-  box-shadow: none;
-}
-.quote-card.is-clamped.is-expanded .quote-card-main { padding-bottom: 34px; }
 .quote-wave-bars {
   display: inline-flex;
   align-items: center;
@@ -12533,7 +12582,7 @@ body.lg-on:not(.has-rail, .vscode-high-contrast, .vscode-high-contrast-light) .t
   padding-top: 58px;
 }
 
-body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.round-btn, .msg-user .msg-clamp-toggle) {
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .round-btn {
   border-color: transparent;
   background: var(--lg-top), rgb(var(--panel) / var(--lg-fill));
   -webkit-backdrop-filter: var(--lg-bd, blur(14px) saturate(165%));
@@ -12554,7 +12603,7 @@ body.lg-on.has-rail.vscode-light:not(.vscode-high-contrast-light) .rail .round-b
   --lg-fill: 0.56;
   --lg-fill-hover: 0.76;
 }
-body.lg-on.vscode-light:not(.vscode-high-contrast-light) :is(.round-btn, .msg-user .msg-clamp-toggle) {
+body.lg-on.vscode-light:not(.vscode-high-contrast-light) .round-btn {
   box-shadow: 0 4px 12px -2px rgb(0 0 0 / 0.075), 0 1px 2px rgb(0 0 0 / 0.045), var(--lg-rim);
 }
 /* Passive rail trays stay sheer and quiet in Liquid Glass mode so interactive tiles carry the visual focus. */
@@ -12565,10 +12614,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .rail :is(.pr
   backdrop-filter: var(--lg-bd, blur(14px) saturate(135%));
   box-shadow: var(--passive-shadow);
 }
-body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.round-btn, .msg-user .msg-clamp-toggle):hover { background: var(--lg-top), rgb(var(--panel-raised) / var(--lg-fill-hover)); }
-/* Show more: a pill of glass, not a rounded box; the lit rim replaces its border. */
-body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .msg-user .msg-clamp-toggle { --lg-fill: 0.2; border-color: transparent; border-radius: 999px; padding-inline: 12px; }
-body.lg-on.vscode-light:not(.vscode-high-contrast-light) .msg-user .msg-clamp-toggle { --lg-fill: 0.42; }
+body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .round-btn:hover { background: var(--lg-top), rgb(var(--panel-raised) / var(--lg-fill-hover)); }
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .image-context-menu { -webkit-backdrop-filter: var(--lg-bd, blur(15px) saturate(165%)); backdrop-filter: var(--lg-bd, blur(15px) saturate(165%)); }
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) .round-btn:focus-visible { box-shadow: 0 0 0 2px var(--accent), var(--lg-rim); }
 
@@ -12577,7 +12623,7 @@ body.lg-on.lg-lightweight:not(.vscode-high-contrast, .vscode-high-contrast-light
   --lg-fill-hover: 0.46;
 }
 body.lg-on.lg-lightweight.vscode-light { --lg-fill: 0.42; --lg-fill-hover: 0.62; }
-.lg-lightweight :is(.round-btn, .msg-clamp-toggle, .rail :is(.project-pill, .history-list, .api-value-figure)) { --lg-bd: none; }
+.lg-lightweight :is(.round-btn, .rail :is(.project-pill, .history-list, .api-value-figure)) { --lg-bd: none; }
 .lg-lightweight :is(.detail-slider, .msg-pending) { -webkit-backdrop-filter: none; backdrop-filter: none; }
 /* Pause decorative infinite shimmers/pulses in lightweight mode to keep idle/streaming GPU load minimal (pending-spin stays active). */
 body.lg-lightweight :is(.thought-fold.is-live .thought-icon, .tool-thumb.is-loading, .todo-step-halo, .todo-step-core) { animation: none; }

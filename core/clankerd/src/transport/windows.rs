@@ -170,7 +170,6 @@ fn current_user_sid() -> io::Result<String> {
     if needed == 0 {
         return Err(io::Error::last_os_error());
     }
-    // u64 backing store keeps TOKEN_USER suitably aligned.
     let mut buf = vec![0u64; (needed as usize).div_ceil(8)];
     // SAFETY: `buf` holds at least `needed` bytes.
     if unsafe {
@@ -207,7 +206,6 @@ pub struct Listener {
     name: Vec<u16>,
     display: String,
     sd: SecurityDescriptor,
-    /// Next instance, created ahead of time so clients rarely see ERROR_PIPE_BUSY.
     pending: Mutex<Option<OwnedHandle>>,
 }
 
@@ -221,7 +219,6 @@ impl Listener {
         }
         let sd = SecurityDescriptor::current_user_only()?;
         let name = wide(endpoint);
-        // FILE_FLAG_FIRST_PIPE_INSTANCE fails if anyone else already owns this name.
         let first = create_instance(&name, &sd, true)?;
         Ok(Self {
             name,
@@ -300,8 +297,6 @@ struct PipeInner {
     closed: AtomicBool,
 }
 
-/// One connected pipe instance. Clones share the handle; it closes when the last
-/// clone drops (data already written stays readable by the client).
 #[derive(Clone)]
 pub struct Conn(Arc<PipeInner>);
 

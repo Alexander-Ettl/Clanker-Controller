@@ -14,7 +14,6 @@ use crate::common::text::is_resume_failed;
 const PER_FILE_PREVIEW_BYTES: usize = 8 * 1024;
 const TOTAL_PREVIEW_BYTES: usize = 24 * 1024;
 
-/// Prompt injected on bounded partial-turn recovery after a transient Codex failure.
 pub const CODEX_CONTINUE: &str = "Continue the unfinished task in this thread after a temporary service failure. First inspect saved work and completed tool results. Preserve completed changes and continue only the remaining steps; do not repeat completed actions or restart the task.";
 
 /// Returns true when a Codex error message or `codexErrorInfo` denotes a transient service failure.
@@ -43,7 +42,6 @@ pub fn is_missing_session_error(message: &str) -> bool {
     missing.is_match(message) || is_resume_failed(message)
 }
 
-/// Returns true when Codex reports another app holds the writer lease on a thread.
 pub fn is_writer_lock_error(message: &str) -> bool {
     static WRITER_RE: OnceLock<Regex> = OnceLock::new();
     WRITER_RE

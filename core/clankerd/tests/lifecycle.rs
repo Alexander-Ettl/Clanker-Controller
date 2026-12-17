@@ -173,7 +173,6 @@ mod unix_only {
         let child = read_child_pid(&pid_file);
         drop(client);
 
-        // Detached but a child CLI is still running: not idle.
         std::thread::sleep(Duration::from_millis(1200));
         assert!(pid_alive(child));
         assert!(
@@ -181,7 +180,6 @@ mod unix_only {
             "idle shutdown fired while a child CLI ran"
         );
 
-        // Once the child finishes, the idle timer runs out.
         let stderr = daemon.expect_clean_exit(EXIT_TIMEOUT);
         assert!(stderr.contains("idle_timeout"), "{stderr}");
     }
@@ -194,14 +192,12 @@ mod unix_only {
         let mut second = start_raw(&Spawn::default(), &daemon.endpoint);
         let status = second.wait().unwrap();
         assert!(!status.success(), "second daemon must refuse a live socket");
-        // The first daemon still serves.
         let mut client = daemon.authed();
         assert_eq!(
             client.request(&cmd("q", json!({"type":"active_pids"})))["ok"],
             true
         );
 
-        // A dead socket file left behind by a crash is replaced.
         let dir = common::temp_dir("clankerd-stale");
         let path = dir.join("stale.sock");
         drop(std::os::unix::net::UnixListener::bind(&path).unwrap());

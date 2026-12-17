@@ -43,7 +43,6 @@ test('a Neon turn runs on a pool key in its own environment and API-provider set
   assert.equal(process.env.GEMINI_API_KEY, undefined, 'never process-wide');
   assert.equal(subscriptionBilled('gemini', { env: {} }), true, 'warm-up pings stay on the subscription');
 
-  // Key one fills up: the next turn takes key two, and a warm process on key one is not reused.
   await keys.record(spec.apiKeyId, 8);
   const next = engine.commandFor('gemini', 'hi', [], { model: 'gemini-4-neon-high' });
   assert.equal(next.env.GEMINI_API_KEY, KEY_B);
@@ -52,7 +51,6 @@ test('a Neon turn runs on a pool key in its own environment and API-provider set
   engine.warmAgy.agyWarmConfig = next.agyWarmConfig;
   assert.equal(engine.canReuseWarmAgy({ model: 'gemini-4-neon-high' }), true);
 
-  // Other Gemini models and other agents are untouched.
   const carbon = engine.commandFor('gemini', 'hi', [], { model: 'gemini-4-carbon-high' });
   assert.equal(carbon.env, undefined);
   assert.ok(!carbon.args.includes('modelProvider'));
@@ -86,7 +84,6 @@ test('automation opt-in keeps Auto/queued/scheduled turns on subscription by def
   t.after(() => { setCurrent(null); fs.rmSync(cwd, { recursive: true, force: true }); });
   const engine = new StreamEngine({ cwd, permissionMode: 'fullAccess', locateImpl: () => ({ agent: 'gemini', path: '/fake/agy', checked: [] }) });
 
-  // Automation off by default: auto/queued/scheduled stay on subscription.
   assert.equal(keys.plan('gemini-4-neon-high', { source: 'auto' }).use, false);
   assert.equal(keys.plan('gemini-4-neon-high', { source: 'queued' }).use, false);
   assert.equal(keys.plan('gemini-4-neon-high', { source: 'scheduled' }).use, false);
@@ -114,7 +111,7 @@ test('mid-turn cap stop halts a running agy turn when live usage crosses the key
   const { EventEmitter } = require('node:events');
   const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-gemini-midcap-'));
   const keys = await pool();
-  await keys.setCap(1); // $1 cap per key
+  await keys.setCap(1);
   setCurrent(keys);
   t.after(() => { setCurrent(null); fs.rmSync(cwd, { recursive: true, force: true }); });
 
@@ -142,7 +139,6 @@ test('mid-turn cap stop halts a running agy turn when live usage crosses the key
   const events = [];
   engine.on('event', (e) => events.push(e));
   engine.start({ agent: 'gemini', prompt: 'heavy task', model: 'gemini-4-neon-high' });
-  // Emit a step whose usage costs $1.05 (350k input -> $1.05 > $1 cap).
   fakeChild.stdout.emit('data', Buffer.from(JSON.stringify({
     event: 'step_update',
     step_update: { step_index: 1, step_type: 'tool', state: 'DONE', usage: { input_tokens: 350000, output_tokens: 0 } },
@@ -182,7 +178,6 @@ test('cumulative agy result.usage does not double-count earlier turns in the key
     fakeChild = child;
     return child;
   };
-  // Each turn actually costs $1.50 in trajectory DB (500k fresh input at $3/M), while agy result.usage is cumulative ($1.50, then $3.00).
   const engine = new StreamEngine({
     cwd,
     keepAgyWarm: false,
@@ -193,7 +188,6 @@ test('cumulative agy result.usage does not double-count earlier turns in the key
     costPricer: ({ usage }) => ({ usd: ((usage.fresh || 0) * 3 + (usage.cachedInput || 0) * 0.15 + (usage.output || 0) * 15) / 1e6, source: 'test' }),
   });
 
-  // Turn 1: actual $1.50, cumulative result.usage $1.50
   turnNumber = 1;
   engine.start({ agent: 'gemini', prompt: 'turn 1', model: 'gemini-4-neon-high', resume: '11111111-1111-4111-8111-111111111111' });
   fakeChild.stdout.emit('data', Buffer.from(JSON.stringify({ event: 'result', result: { status: 'OK', usage: { input_tokens: 500000, cache_read_tokens: 0, output_tokens: 0 } } }) + '\n'));
@@ -250,7 +244,6 @@ test('api-cost CostMeter separates subscription value from paid API key spend', 
 test('agy usage parsing never double-counts thinking_tokens already included in output_tokens', () => {
   const { StreamEngine: Engine } = require('../lib/stream-engine.ts');
   const eng = new Engine({ cwd: os.tmpdir(), keepAgyWarm: false });
-  // In real agy gen_metadata (2,009/2,009 calls), output_tokens (f3) === thinking_tokens (f9) + response_tokens (f10).
   const parsed = eng.parseAgyUsage({ input_tokens: 10000, cache_read_tokens: 200000, output_tokens: 1888, thinking_tokens: 647 });
   assert.deepEqual(parsed, { fresh: 10000, cachedInput: 200000, output: 1888 });
   const fallback = eng.parseAgyUsage({ input_tokens: 1000, cache_read_tokens: 0, output_tokens: 0, thinking_tokens: 420 });
@@ -290,10 +283,10 @@ test('resumed API-key turn with missing pre-turn DB baseline never re-bills prio
     keepAgyWarm: false,
     locateImpl: () => ({ agent: 'gemini', path: '/fake/agy', checked: [] }),
     spawnImpl,
-    agyLatestIdxReader: () => -1, // simulates unreadable/missing pre-turn DB on resumed conversation
+    agyLatestIdxReader: () => -1,
     agyUsageReader: () => {
       usageReaderCalled = true;
-      return { calls: 99, lastIdx: 98, fresh: 900000, cachedInput: 0, output: 0 }; // would falsely charge $2.70!
+      return { calls: 99, lastIdx: 98, fresh: 900000, cachedInput: 0, output: 0 };
     },
     costPricer: ({ usage }) => ({ usd: ((usage.fresh || 0) * 3 + (usage.cachedInput || 0) * 0.15 + (usage.output || 0) * 15) / 1e6, source: 'test' }),
   });
@@ -310,7 +303,6 @@ test('resumed API-key turn with missing pre-turn DB baseline never re-bills prio
   fakeChild.emit('close', 0);
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(usageReaderCalled, false, 'must not sum gen_metadata from -1 on a resumed conversation');
-  // 20k*$3 + 400k*$0.15 + 4k*$15 = $0.06 + $0.06 + $0.06 = $0.18 (NOT $2.70!)
   assert.equal(keys.snapshot().spentUsd, 0.18);
 });
 
@@ -436,7 +428,6 @@ test('step_update error_message post-error silence watchdog terminates hung agy 
 
 test('silent error_message + empty result on resumed API-key turn probes AI Studio error, emits api_cap, and bills $0', async (t) => {
   const { probeGeminiApiKeyHealth } = require('../lib/google-spend-cap.ts');
-  // Unit-check probeGeminiApiKeyHealth directly with a mocked 429 response.
   const probed = await probeGeminiApiKeyHealth(KEY_A, {
     fetchImpl: async () => ({
       ok: false,
@@ -491,7 +482,6 @@ test('silent error_message + empty result on resumed API-key turn probes AI Stud
     event: 'step_update',
     step_update: { conversation_id: '55555555-5555-4555-8555-555555555555', step_index: 51, state: 'DONE', step_type: 'error_message' },
   }) + '\n'));
-  // 4 seconds later agy emits result with huge cumulative tokens from previous subscription turns and 0 new text.
   fakeChild.stdout.emit('data', Buffer.from(JSON.stringify({
     event: 'result',
     usage: { input_tokens: 400000, cache_read_tokens: 9000000, output_tokens: 20000 },

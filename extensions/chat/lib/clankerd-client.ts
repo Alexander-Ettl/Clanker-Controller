@@ -416,9 +416,7 @@ interface LocalDaemonHandle {
 interface RestartDaemonResult {
   mode: 'restarted' | 'drained' | 'forced' | 'unavailable';
   activeSessions: number;
-  /** For `drained`: the old daemon acknowledged clankerd/drain. */
   drainConfirmed?: boolean;
-  /** True when draining daemons were left untouched (`scope: 'primary'`). */
   preservedDraining?: boolean;
   previousPid: number | null;
   handle: LocalDaemonHandle | null;
@@ -462,10 +460,10 @@ const DEFAULT_LOCK_STALE_MS = 15000;
 const DEFAULT_DRAINING_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_PROVIDERS = Object.freeze(['claude', 'codex', 'copilot', 'gemini', 'grok'] as const);
 
-const sharedDaemonClients = new Map<string, ClankerdClient>(); // endpoint -> ClankerdClient
-const daemonHandshakeCache = new Map<string, DaemonHandshakeCacheEntry>(); // binPath -> { mtimeMs, handshake }
-const daemonHandshakeInFlight = new Map<string, Promise<DaemonHandshake>>(); // binPath -> Promise<handshake>
-const fileSha256Cache = new Map<string, FileSha256CacheEntry>(); // resolvedPath -> { mtimeMs, size, sha256 }
+const sharedDaemonClients = new Map<string, ClankerdClient>();
+const daemonHandshakeCache = new Map<string, DaemonHandshakeCacheEntry>();
+const daemonHandshakeInFlight = new Map<string, Promise<DaemonHandshake>>();
+const fileSha256Cache = new Map<string, FileSha256CacheEntry>();
 let hostDaemonHandle: LocalDaemonHandle | null = null;
 let hostDaemonPromise: Promise<LocalDaemonHandle | null> | null = null;
 let hostDaemonExitHooked = false;
@@ -487,7 +485,6 @@ function sleepMs(ms: number): Promise<void> {
   });
 }
 
-/** Computes the SHA-256 hex digest of a file on disk, cached by resolved path + mtimeMs + size. */
 function hashFileSha256(filePath: string): string {
   const resolved = path.resolve(filePath);
   const stat = fs.statSync(resolved);
@@ -540,7 +537,7 @@ function prepareDaemonLaunchBinary(
     if (dstStat.isFile() && dstStat.size === srcStat.size) {
       alreadyPresent = true;
     }
-  } catch { /* not present yet */ }
+  } catch {   }
 
   if (!alreadyPresent) {
     const tmpPath = path.join(targetDir, `${targetName}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`);
@@ -549,28 +546,26 @@ function prepareDaemonLaunchBinary(
       try {
         fs.renameSync(tmpPath, shadowPath);
       } catch (renameErr) {
-        // Another window may have finished writing the exact same content-addressed copy concurrently.
         let existsNow = false;
-        try { existsNow = fs.statSync(shadowPath).isFile(); } catch { /* ignore */ }
+        try { existsNow = fs.statSync(shadowPath).isFile(); } catch {   }
         if (!existsNow) throw renameErr;
       }
     } finally {
       try {
         if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath);
-      } catch { /* ignore */ }
+      } catch {   }
     }
   }
 
-  // Best-effort prune older unused shadow binaries; silently skip locked (EBUSY/EPERM) files.
   try {
     for (const entry of fs.readdirSync(targetDir)) {
       if (entry === targetName) continue;
       if (!/^clankerd-[0-9a-fA-F]{6,64}\.exe$/i.test(entry)) continue;
       try {
         fs.unlinkSync(path.join(targetDir, entry));
-      } catch { /* EBUSY / EPERM / EACCES / ENOENT: skip locked or gone files */ }
+      } catch {   }
     }
-  } catch { /* best effort */ }
+  } catch {   }
 
   return shadowPath;
 }
@@ -630,7 +625,6 @@ class NdjsonByteFramer {
       }
 
       if (this.chunks.length === 0) {
-        // Zero-allocation fast path: scan lines directly in the incoming Buffer without subarray/concat.
         let end = nl;
         if (end > offset && data[end - 1] === 0x0d) end--;
         const lineLen = end - offset;
@@ -674,7 +668,6 @@ function isWindowsPipe(endpoint: unknown): boolean {
   return typeof endpoint === 'string' && /^\\\\\.\\pipe\\/.test(endpoint);
 }
 
-/** Computes a platform-appropriate local IPC endpoint path (Unix socket or Windows named pipe). */
 function defaultClankerdEndpoint({
   env = process.env,
   platform = process.platform,
@@ -758,7 +751,7 @@ function writeJsonAtomic(filePath: string, data: unknown): void {
     fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(tmp, filePath);
   } finally {
-    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch { /* ignore */ }
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {   }
   }
 }
 
@@ -795,7 +788,7 @@ function writeDrainingDaemons(entries: DrainingDaemonEntry[], filePath: string =
   if (entries.length === 0) {
     try {
       if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
-    } catch { /* ignore */ }
+    } catch {   }
     return;
   }
   writeJsonAtomic(filePath, entries);
@@ -955,11 +948,6 @@ function normalizeQueueState(raw: unknown, fallbackChatId: string): QueueStateRe
   };
 }
 
-/**
- * Authenticated NDJSON client for `clankerd` over a Unix domain socket or Windows named pipe.
- * Implements the same command/event/capability interface as `CoreSidecarClient` so
- * `RustStreamEngine` can swap transports seamlessly without altering provider or UI behavior.
- */
 class ClankerdClient extends EventEmitter {
   endpoint: string | null;
   token: string;
@@ -1061,15 +1049,15 @@ class ClankerdClient extends EventEmitter {
 
     this.transport = 'daemon';
     this.socket = null;
-    this.state = 'idle'; // 'idle' | 'connecting' | 'authenticating' | 'ready' | 'closed'
+    this.state = 'idle';
     this.dead = false;
     this.intentionalShutdown = false;
     this.daemonPid = null;
 
-    this.engines = new Map(); // chatId -> RustStreamEngine
-    this.pendingCmds = new Map(); // cmdId -> { resolve, reject, chatId }
-    this.trackedChildPids = new Map(); // chatId -> Set<number>
-    this.outboundQueue = []; // { payload, id, chatId, command, turnId }
+    this.engines = new Map();
+    this.pendingCmds = new Map();
+    this.trackedChildPids = new Map();
+    this.outboundQueue = [];
     this.cmdSeq = 0;
     this.framer = new NdjsonByteFramer(this.maxFrameBytes);
 
@@ -1134,7 +1122,7 @@ class ClankerdClient extends EventEmitter {
         }
         process.removeListener('exit', this._onProcessExit);
         if (this.socket && !this.socket.destroyed) {
-          try { this.socket.destroy(); } catch { /* ignore */ }
+          try { this.socket.destroy(); } catch {   }
         }
         this.socket = null;
         this._rejectAllPending(err);
@@ -1260,7 +1248,6 @@ class ClankerdClient extends EventEmitter {
     }
   }
 
-  /** Registers or clears the async host handler for daemon-forwarded `clanker/ctl.forward` ops. */
   setCtlForwardHandler(fn: CtlForwardHandler | null | undefined): void {
     this._ctlForwardHandler = typeof fn === 'function' ? fn : null;
   }
@@ -1362,7 +1349,6 @@ class ClankerdClient extends EventEmitter {
     };
   }
 
-  /** Returns true when the connected `clankerd` advertised `services.<name> >= minVersion` in its welcome payload. */
   supportsService(name: string, minVersion: number = 1): boolean {
     if (!this.isReady || this.dead || this.state === 'closed') return false;
     const version = Number(this.welcome?.services?.[name] || 0);
@@ -1429,7 +1415,6 @@ class ClankerdClient extends EventEmitter {
     return this.sendRpc('clanker/gateway.stop', {});
   }
 
-  /** People & Agents bridge: loopback MCP endpoint for 24/7 cloud agents (core/clankerd/src/agent_bridge.rs). */
   agentBridgeStart(params?: Record<string, unknown>): Promise<unknown> {
     return this.sendRpc('clanker/agentBridge.start', params || {});
   }
@@ -1618,7 +1603,7 @@ class ClankerdClient extends EventEmitter {
         };
     try {
       this.socket.write(`${JSON.stringify(frame)}\n`);
-    } catch { /* socket gone */ }
+    } catch {   }
   }
 
   updateTrackedPids(chatId: string, pids: unknown): void {
@@ -1653,11 +1638,11 @@ class ClankerdClient extends EventEmitter {
         socket.write(`${JSON.stringify({ v: PROTOCOL_VERSION, kind: 'cmd', command: { type: 'shutdown', reason: 'idle' } })}\n`);
       }
       socket.end();
-    } catch { /* already closed */ }
+    } catch {   }
 
     const timer = setTimeout(() => {
       if (!socket.destroyed) {
-        try { socket.destroy(); } catch { /* ignore */ }
+        try { socket.destroy(); } catch {   }
       }
     }, 1000);
     timer.unref?.();
@@ -1685,7 +1670,7 @@ class ClankerdClient extends EventEmitter {
     const socket = this.socket;
     this.socket = null;
     if (socket && !socket.destroyed) {
-      try { socket.destroy(); } catch { /* ignore */ }
+      try { socket.destroy(); } catch {   }
     }
     this._rejectAllPending(makeClientError('clankerd client closed', 'DAEMON_SHUTDOWN'));
   }
@@ -1782,7 +1767,6 @@ class ClankerdClient extends EventEmitter {
     const resolveAuth = this._authResolve;
     if (!rejectAuth || !resolveAuth) return;
 
-    // Accept both standard v1 ResponseFrame (`kind: 'res', ok: true/false`) and simple `{ ok, ... }` replies.
     if (frame.ok === false || frame.kind === 'auth_error' || frame.error) {
       const errObj = typeof frame.error === 'object' && frame.error ? frame.error : undefined;
       const code = errObj?.code || 'UNAUTHORIZED';
@@ -1989,10 +1973,6 @@ function shutdownSharedDaemons({ shutdownDaemon = false }: { shutdownDaemon?: bo
   sharedDaemonClients.clear();
 }
 
-/**
- * Attempts to connect and authenticate to `clankerd`, falling back cleanly to a stdio
- * `clanker-core` client factory when the daemon is unavailable and `requireDaemon` is false.
- */
 async function connectWithFallback({
   endpoint,
   token = '',
@@ -2071,7 +2051,6 @@ async function connectWithFallback({
   };
 }
 
-/** Resolves whether the local `clankerd` daemon is enabled via env override or setting. */
 function isClankerdEnabled(getSetting: () => unknown = () => true, env: NodeJS.ProcessEnv = process.env): boolean {
   const raw = env.CLANKER_USE_DAEMON ?? env.CLANKERD_ENABLED;
   if (raw !== undefined && raw !== '') {
@@ -2095,10 +2074,6 @@ function resolveDaemonSpawn(binPath: string, args: string[] = []): { command: st
   return { command: `"${binPath}"`, args, shell: true };
 }
 
-/**
- * Resolves the `clankerd` binary path for the current platform/arch.
- * Returns `null` when no matching binary exists.
- */
 function resolveDaemonBinary({
   daemonBinaryPath = null,
   allowDevTarget = false,
@@ -2123,7 +2098,6 @@ function resolveDaemonBinary({
   }
 
   const candidates: string[] = [];
-  // Packaged VSIX binary location: ai-chat-panel/bin/<platform>-<arch>/clankerd[.exe]
   candidates.push(path.join(__dirname, '..', 'bin', `${process.platform}-${process.arch}`, binName));
 
   const devAllowed = allowDevTarget
@@ -2143,7 +2117,7 @@ function resolveDaemonBinary({
     try {
       const stat = fs.statSync(candidate);
       if (stat.isFile()) return candidate;
-    } catch { /* continue */ }
+    } catch {   }
   }
   return null;
 }
@@ -2164,7 +2138,6 @@ function parseDaemonHandshake(binPath: string, raw: unknown): DaemonHandshake {
   return handshake;
 }
 
-/** Verifies `clankerd --version` JSON handshake synchronously and caches by path + mtime. */
 function verifyDaemonHandshake(binPath: string): DaemonHandshake {
   const stat = fs.statSync(binPath);
   const cached = daemonHandshakeCache.get(binPath);
@@ -2183,7 +2156,6 @@ function verifyDaemonHandshake(binPath: string): DaemonHandshake {
   return handshake;
 }
 
-/** Non-blocking `clankerd --version` handshake verifier sharing `daemonHandshakeCache` with sync callers. */
 async function verifyDaemonHandshakeAsync(binPath: string): Promise<DaemonHandshake> {
   const stat = await fs.promises.stat(binPath);
   const cached = daemonHandshakeCache.get(binPath);
@@ -2216,11 +2188,6 @@ async function verifyDaemonHandshakeAsync(binPath: string): Promise<DaemonHandsh
   return pending;
 }
 
-/**
- * Spawns a supervised `clankerd` process (`--parent-pid`) with a fresh 256-bit bearer token
- * passed exclusively via `CLANKERD_TOKEN` (wiped immediately by `clankerd` at startup).
- * Resolves with `{ endpoint, token, pid, version, transport, authMethod, binPath, child, dead, stop }`.
- */
 async function spawnLocalDaemon({
   daemonBinaryPath = null,
   allowDevTarget = false,
@@ -2295,7 +2262,7 @@ async function spawnLocalDaemon({
           child.once('exit', finish);
           const hardTimer = setTimeout(() => {
             if (child.exitCode === null && child.signalCode === null) {
-              try { child.kill('SIGKILL'); } catch { /* gone */ }
+              try { child.kill('SIGKILL'); } catch {   }
             }
             finish();
           }, 1500);
@@ -2311,7 +2278,7 @@ async function spawnLocalDaemon({
       clearTimeout(timer);
       handle.dead = true;
       if (child.exitCode === null && child.signalCode === null) {
-        try { child.kill('SIGKILL'); } catch { /* gone */ }
+        try { child.kill('SIGKILL'); } catch {   }
       }
       reject(err);
     };
@@ -2369,7 +2336,6 @@ async function spawnLocalDaemon({
   });
 }
 
-/** Acquires an exclusive lockfile beside `statePath` with stale-PID and age cleanup. */
 async function acquireSharedLock(
   lockPath: string,
   {
@@ -2403,8 +2369,7 @@ async function acquireSharedLock(
             fs.unlinkSync(lockPath);
           }
         } catch {
-          // Best-effort cleanup if unreadable or already gone.
-          try { fs.unlinkSync(lockPath); } catch { /* ignore */ }
+          try { fs.unlinkSync(lockPath); } catch {   }
         }
       };
     } catch (error) {
@@ -2431,7 +2396,7 @@ async function acquireSharedLock(
       }
 
       if (stale) {
-        try { fs.unlinkSync(lockPath); } catch { /* raced with another cleaner */ }
+        try { fs.unlinkSync(lockPath); } catch {   }
         continue;
       }
 
@@ -2469,7 +2434,7 @@ async function waitForDaemonExit(
 function removeStateFileIfMatching(statePath: string, expectedEndpoint: string): void {
   const current = readSharedDaemonState(statePath);
   if (current && current.endpoint === expectedEndpoint) {
-    try { fs.unlinkSync(statePath); } catch { /* ignore */ }
+    try { fs.unlinkSync(statePath); } catch {   }
   }
 }
 
@@ -2483,7 +2448,7 @@ async function forceKillPid(pid: number | null | undefined, timeoutMs = 800): Pr
         timeout: 2000,
         windowsHide: true,
       });
-    } catch { /* ignore */ }
+    } catch {   }
     return !isPidAlive(pid);
   }
   try {
@@ -2498,7 +2463,7 @@ async function forceKillPid(pid: number | null | undefined, timeoutMs = 800): Pr
   }
   try {
     process.kill(pid, 'SIGKILL');
-  } catch { /* ignore */ }
+  } catch {   }
   const killDeadline = Date.now() + 300;
   while (Date.now() < killDeadline) {
     if (!isPidAlive(pid)) return true;
@@ -2543,7 +2508,7 @@ async function sendShutdownToEndpoint(
   if (hardKill && (!exited || (targetPid && isPidAlive(targetPid)))) {
     await forceKillPid(targetPid);
     if (process.platform !== 'win32' && endpoint.startsWith('/') && (!targetPid || !isPidAlive(targetPid))) {
-      try { fs.unlinkSync(endpoint); } catch { /* ignore */ }
+      try { fs.unlinkSync(endpoint); } catch {   }
     }
   }
 }
@@ -2678,13 +2643,13 @@ async function spawnSharedDaemon({
     const framer = new NdjsonByteFramer(MAX_FRAME_BYTES);
 
     const detachChild = (): void => {
-      try { child.stdout?.removeAllListeners(); } catch { /* ignore */ }
-      try { child.stderr?.removeAllListeners(); } catch { /* ignore */ }
-      try { child.stdout?.destroy(); } catch { /* ignore */ }
-      try { child.stderr?.destroy(); } catch { /* ignore */ }
-      try { child.removeAllListeners('error'); } catch { /* ignore */ }
-      try { child.removeAllListeners('exit'); } catch { /* ignore */ }
-      try { child.unref(); } catch { /* ignore */ }
+      try { child.stdout?.removeAllListeners(); } catch {   }
+      try { child.stderr?.removeAllListeners(); } catch {   }
+      try { child.stdout?.destroy(); } catch {   }
+      try { child.stderr?.destroy(); } catch {   }
+      try { child.removeAllListeners('error'); } catch {   }
+      try { child.removeAllListeners('exit'); } catch {   }
+      try { child.unref(); } catch {   }
     };
 
     const fail = (err: Error): void => {
@@ -2692,7 +2657,7 @@ async function spawnSharedDaemon({
       settled = true;
       clearTimeout(timer);
       if (child.exitCode === null && child.signalCode === null) {
-        try { child.kill('SIGKILL'); } catch { /* gone */ }
+        try { child.kill('SIGKILL'); } catch {   }
       }
       detachChild();
       reject(err);
@@ -2810,10 +2775,6 @@ function extractSessionsArray(listed: unknown): DaemonSessionSummary[] {
     }));
 }
 
-/**
- * Connects to an existing live shared `clankerd` (or recycles/drains on binary drift and spawns a fresh detached one).
- * Serialized across VS Code windows and desktop apps via an atomic lockfile (`clankerd-shared.lock`).
- */
 async function ensureSharedDaemon(options: SpawnLocalDaemonOptions = {}): Promise<LocalDaemonHandle | null> {
   const {
     daemonBinaryPath = null,
@@ -2899,22 +2860,17 @@ async function ensureSharedDaemon(options: SpawnLocalDaemonOptions = {}): Promis
           return reusedHandle;
         }
 
-        // Binary drift detected: check active sessions before deciding recycle vs drain.
-        // Unknown (list failed or timed out) counts as busy: draining is safe, a shutdown would kill live runs.
         const activeCount = await countActiveSessionsWithin(probeClient);
 
         const oldPid = probeClient.pid ?? existingState.pid ?? null;
 
         if (activeCount === 0) {
-          // Idle old daemon -> shut down cleanly, wait up to 2s, and spawn fresh.
           probeClient.sendCommand(null, null, { type: 'shutdown', reason: 'binary_update' }, { expectReply: false });
           probeClient.shutdownGraceful({ shutdownDaemon: false });
           await waitForDaemonExit({ pid: oldPid, client: probeClient, timeoutMs: 2000 });
           removeStateFileIfMatching(statePath, existingState.endpoint);
           recycledPrevious = true;
         } else {
-          // Active sessions on old daemon -> drain it and launch fresh daemon side-by-side!
-          // Older daemon without clankerd/drain, or a stalled one: the state file is removed below either way.
           await drainWithin(probeClient);
           removeStateFileIfMatching(statePath, existingState.endpoint);
           recordDrainingDaemon({
@@ -2930,7 +2886,6 @@ async function ensureSharedDaemon(options: SpawnLocalDaemonOptions = {}): Promis
           drainedPrevious = true;
         }
       } else {
-        // Stale state file: clear it so the new daemon owns it cleanly.
         removeStateFileIfMatching(statePath, existingState.endpoint);
       }
     }
@@ -2970,15 +2925,11 @@ async function ensureSharedDaemon(options: SpawnLocalDaemonOptions = {}): Promis
   }
 }
 
-/** Returns the active host-managed `clankerd` handle synchronously if ready, else `null`. */
 function getLocalDaemon(): LocalDaemonHandle | null {
   if (!hostDaemonHandle || hostDaemonHandle.dead || !hostDaemonHandle.endpoint) return null;
   return hostDaemonHandle;
 }
 
-/**
- * Returns an already-connected, ready `ClankerdClient` for `endpoint`, or `null` if none is ready.
- */
 function getReadyDaemonClient(endpoint: string | null | undefined): ClankerdClient | null {
   if (!endpoint) return null;
   const client = sharedDaemonClients.get(endpoint);
@@ -2986,10 +2937,6 @@ function getReadyDaemonClient(endpoint: string | null | undefined): ClankerdClie
   return client;
 }
 
-/**
- * Returns an already-connected, ready `ClankerdClient` that advertises the requested
- * `clanker/*` service (e.g. `'search'`, `'usage'`, `'cost'`), or `null` if none is active.
- */
 function getActiveServiceClient(serviceName: string | null = null, minVersion: number = 1): ClankerdClient | null {
   for (const client of sharedDaemonClients.values()) {
     if (!client || client.dead || !client.isReady) continue;
@@ -2998,11 +2945,6 @@ function getActiveServiceClient(serviceName: string | null = null, minVersion: n
   return null;
 }
 
-/**
- * Ensures a local `clankerd` daemon is running for this extension host.
- * Defaults to detached shared mode (`shared !== false`) so active turns survive window reloads/closes.
- * Pass `{ shared: false }` for isolated unit tests that want a supervised per-process daemon.
- */
 function ensureLocalDaemon(options: SpawnLocalDaemonOptions = {}): Promise<LocalDaemonHandle | null> {
   const existing = getLocalDaemon();
   if (existing && (options.shared === false ? !existing.shared : true)) {
@@ -3026,7 +2968,7 @@ function ensureLocalDaemon(options: SpawnLocalDaemonOptions = {}): Promise<Local
       const active = hostDaemonHandle;
       hostDaemonHandle = null;
       if (active && !active.shared && !active.dead && active.child && active.child.exitCode === null) {
-        try { active.child.kill('SIGTERM'); } catch { /* ignore */ }
+        try { active.child.kill('SIGTERM'); } catch {   }
       }
     });
   }
@@ -3054,10 +2996,6 @@ function ensureLocalDaemon(options: SpawnLocalDaemonOptions = {}): Promise<Local
   return hostDaemonPromise;
 }
 
-/**
- * CORE-01 Tier 3: Returns a lightweight controller for `clankerd`'s embedded Tokio HTTP
- * remote gateway when the daemon advertises the `gateway` service (or `null` if unavailable).
- */
 function getDaemonGatewayBridge(daemonClient: ClankerdClient | null = null): DaemonGatewayBridge | null {
   const svc = daemonClient || getActiveServiceClient('gateway', 1);
   if (!svc || typeof svc.gatewayStart !== 'function') return null;
@@ -3068,10 +3006,6 @@ function getDaemonGatewayBridge(daemonClient: ClankerdClient | null = null): Dae
   };
 }
 
-/**
- * Disconnects all local `ClankerdClient` sockets and detaches registered sessions cleanly
- * WITHOUT sending `shutdown` or killing `clankerd` (used during editor reload/close).
- */
 async function disconnectLocalDaemon(): Promise<void> {
   hostDaemonHandle = null;
   const clients = [...sharedDaemonClients.values()];
@@ -3086,14 +3020,13 @@ async function disconnectLocalDaemon(): Promise<void> {
       for (const chatId of chatIds) {
         try {
           client.detachSession(chatId).catch(() => {});
-        } catch { /* ignore */ }
+        } catch {   }
       }
     }
     client.shutdownGraceful({ shutdownDaemon: false });
   }
 }
 
-/** Stops the host-managed local `clankerd` daemon and disconnects shared clients. */
 async function stopLocalDaemon(): Promise<void> {
   const pending = hostDaemonPromise;
   if (pending) {
@@ -3183,10 +3116,8 @@ async function restartLocalDaemon(
       const counted = await countActiveSessionsWithin(probe, Math.min(authTimeoutMs, 2000));
       activeSessions = counted ?? 0;
 
-      // Unknown counts as busy: draining is safe, a shutdown would kill live runs.
       if (counted !== 0) {
         mode = 'drained';
-        // Older daemon without clankerd/drain, or a stalled one: it keeps running, but nothing confirmed the handoff.
         drainConfirmed = await drainWithin(probe, Math.min(authTimeoutMs, 3000));
         removeStateFileIfMatching(statePath, current.endpoint);
         recordDrainingDaemon({
@@ -3355,7 +3286,6 @@ async function listAllActiveSessions({
         }
       }
     } catch {
-      // Only an unreachable daemon is gone. One that authenticated but could not list may still run sessions.
       if (candidate.draining && !connected) {
         removeDrainingDaemon(candidate.endpoint, drainingPath);
       }

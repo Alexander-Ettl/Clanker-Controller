@@ -1,7 +1,3 @@
-// Playwright visual + behavioral verification for SECRET-01:
-// 1. Composer + menu -> Secret Drop… item next to Secure Text Transfer…
-// 2. Safe reference insertion & in-chat audit notices (zero secret values)
-// 3. Settings -> Safety & Privacy -> Secret Drop card (dark + light screenshots)
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -24,7 +20,6 @@ try {
       document.body.classList.add('vscode-' + t);
     }, theme);
 
-    // 1. Composer + menu has Secret Drop… right next to Secure Text Transfer…
     await page.locator('#attachBtn').click();
     const plusMenu = page.locator('#plusMenu');
     await plusMenu.waitFor({ state: 'visible' });
@@ -59,7 +54,6 @@ try {
     assert.match(transcriptText, /Secret Drop: WINDOWS_VM_PW/);
     assert.match(transcriptText, /Secret Drop: STRIPE_TEST_KEY/);
 
-    // 3. Open Settings -> Safety & Privacy -> Secret Drop
     await send({ type: 'openSettings', tab: 'safety' });
     await page.locator('#settingsModal').waitFor({ state: 'visible' });
     await page.waitForFunction(() => window.sent.some((m) => m.type === 'secretDropList'));
@@ -100,23 +94,19 @@ try {
     await send({ type: 'secretDropState', secrets: initialSecrets, audit: initialAudit });
     assert.equal(await group.locator('.cs-sd-item').count(), 3);
 
-    // Expand Recent audit log so visual review covers both stored secrets and audit entries
     const auditDetails = group.locator('[data-role="sdAuditDetails"]');
     await auditDetails.locator('summary').click();
     assert.equal(await group.locator('.cs-sd-audit-row').count(), 4);
 
-    // Tight crop screenshot of Settings -> Safety & Privacy -> Secret Drop
     await group.scrollIntoViewIfNeeded();
     await group.screenshot({
       path: path.join(out, `settings-secret-drop-${theme}.png`),
       animations: 'disabled',
     });
 
-    // Verify Add secret… button posts openSecretDrop with fromSettings: true
     await group.locator('[data-role="sdAddBtn"]').click();
     await page.waitForFunction(() => window.sent.some((m) => m.type === 'openSecretDrop' && m.fromSettings === true));
 
-    // Verify Revoke button posts secretDropRevoke and UI updates cleanly
     await group.locator('[data-role="sdRevokeBtn"][data-name="DEPLOY_SSH_PASSPHRASE"]').click();
     await page.waitForFunction(() => window.sent.some((m) => m.type === 'secretDropRevoke' && m.name === 'DEPLOY_SSH_PASSPHRASE'));
 
@@ -132,7 +122,6 @@ try {
     assert.equal(await group.locator('.cs-sd-item').count(), 2);
     assert.match(await group.locator('[data-role="sdStatus"]').textContent(), /Revoked "DEPLOY_SSH_PASSPHRASE"/);
 
-    // Verify no horizontal overflow or runtime errors
     const hasOverflow = await page.evaluate(() => {
       const sheet = document.querySelector('#settingsModal .fs-modal-sheet');
       const card = document.querySelector('[data-role="secretDropCard"]');

@@ -62,7 +62,6 @@ try {
       await emit({ type: 'filePreview', requestId: request.requestId, ...pdfFile, kind: 'pdf' });
     }
     const select = async phrase => {
-      // PDF.js spans have no child wrapper. Select their text directly to exercise the exact Range geometry.
       await pdf.locator('.pdf-review-text').getByText(phrase, { exact: true }).evaluate(el => {
         const range = document.createRange();
         range.selectNodeContents(el);

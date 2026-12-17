@@ -19,10 +19,6 @@ function normalizeName(value: unknown): string {
   return cleaned.slice(0, MAX_NAME_LENGTH);
 }
 
-/**
- * Normalizes a persisted folder array: drops malformed records, deduplicates folder IDs,
- * enforces that each chat belongs to at most one folder, and optionally drops deleted chat IDs.
- */
 function normalizeFolders(raw: unknown, existingChatIds: Set<string> | null = null): ChatFolder[] {
   if (!Array.isArray(raw)) return [];
   const seenFolders = new Set<string>();
@@ -95,7 +91,6 @@ function renameFolder(folders: ChatFolder[], folderId: string, name: string, now
   return normalizeFolders(folders).map(folder => (folder.id === folderId ? { ...folder, name: cleanName, updatedAt: iso } : folder));
 }
 
-/** Deletes only the folder wrapper; chats inside become ungrouped again. */
 function deleteFolder(folders: ChatFolder[], folderId: string): ChatFolder[] {
   return normalizeFolders(folders).filter(folder => folder.id !== folderId);
 }
@@ -109,7 +104,6 @@ function pinFolder(folders: ChatFolder[], folderId: string, pinned: boolean, now
   });
 }
 
-/** Moves a chat into `folderId`, or removes it from any folder when `folderId` is null/empty. */
 function setChatFolder(
   folders: ChatFolder[],
   chatId: string,
@@ -131,7 +125,6 @@ function setChatFolder(
   });
 }
 
-/** Bulk-updates the chats inside `folderId`. Any chat added here is moved out of its previous folder. */
 function setFolderChats(
   folders: ChatFolder[],
   folderId: string,
@@ -157,7 +150,6 @@ function setFolderChats(
   });
 }
 
-/** Removes deleted chat IDs from every folder. */
 function pruneDeletedChats(folders: ChatFolder[], existingChatIds: Set<string>): { folders: ChatFolder[]; changed: boolean } {
   const before = normalizeFolders(folders);
   const after = normalizeFolders(before, existingChatIds);

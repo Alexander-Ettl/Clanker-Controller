@@ -46,7 +46,6 @@ fn wrong_token_is_rejected_and_connection_closed() {
     assert_eq!(frames.len(), 1, "{frames:?}");
     assert_rejected(&frames[0], "a1", "UNAUTHENTICATED");
 
-    // The daemon itself is unaffected.
     let mut ok = daemon.authed();
     assert_eq!(
         ok.request(&cmd("q", json!({"type":"active_pids"})))["ok"],
@@ -128,7 +127,6 @@ fn malformed_frames_after_auth_get_errors_and_session_survives() {
     client.send(&cmd("clankerd:probe:1", json!({"type":"active_pids"})));
     assert_rejected(&client.recv().unwrap(), "clankerd:probe:1", "RESERVED_ID");
 
-    // CRLF terminators and blank keep-alive lines are tolerated.
     client.send_raw("");
     client.send_raw(&format!("{}\r", cmd("crlf", json!({"type":"active_pids"}))));
     let res = client.recv_res("crlf");

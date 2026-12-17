@@ -55,12 +55,10 @@ try {
     });
     await page.clock.runFor(140);
 
-    // Restored reaction on first reply renders immediately.
     const firstBadge = page.locator('.msg-assistant').nth(0).locator('.reply-user-reaction');
     await firstBadge.waitFor({ state: 'visible' });
     assert.equal(await firstBadge.textContent(), '❤️', 'restored user reaction renders on saved reply');
 
-    // Open the 6-emoji floating picker on the latest reply.
     const latestReply = page.locator('.msg-assistant').nth(1);
     const reactBtn = latestReply.locator('.msg-react-btn');
     await reactBtn.waitFor({ state: 'visible' });
@@ -72,7 +70,6 @@ try {
     const emojis = await picker.locator('.reply-react-opt').allTextContents();
     assert.deepEqual(emojis, ['❤️', '👍', '👎', '‼️', '😂', '✅'], 'picker shows exact 6 Dot emojis');
 
-    // Screenshot 1: floating picker open above latest reply footer
     const pickerBox = await picker.boundingBox();
     const replyBox = await latestReply.boundingBox();
     assert.ok(pickerBox && replyBox, 'picker and reply bounding boxes present');
@@ -88,7 +85,6 @@ try {
       },
     });
 
-    // Click 👎 -> pins badge, posts setReplyReaction, does NOT auto-send, and shows optional "Ask to redo" chip.
     await picker.locator('.reply-react-opt[data-emoji="👎"]').click();
     await page.clock.runFor(120);
     assert.equal(await page.locator('.reply-react-picker').count(), 0, 'picker closes on selection');
@@ -106,7 +102,6 @@ try {
       'reacting with 👎 does not auto-send a turn blindly',
     );
 
-    // Screenshot 2: pinned 👎 tapback + whisper-quiet "Ask to redo" chip on latest reply
     const afterBox = await latestReply.boundingBox();
     assert.ok(afterBox, 'reply box after reaction');
     await page.screenshot({
@@ -119,7 +114,6 @@ try {
       },
     });
 
-    // Clicking the pinned 👎 badge reopens picker with 👎 highlighted; clicking 👎 again removes it.
     await latestReply.locator('.reply-user-reaction').click();
     await page.clock.runFor(100);
     assert.equal(await page.locator('.reply-react-opt[data-emoji="👎"].is-active').count(), 1, 'active emoji highlighted');

@@ -1,6 +1,3 @@
-// Reactive Preact + @preact/signals island for Settings > Developer pane (UI-01).
-// Covers Diagnostics (flag unrendered events, formatting log, agent terminal) and
-// Configuration & Recovery (recommended settings, JSON settings file, reset & repair).
 
 import { render } from 'preact';
 import { signal } from '@preact/signals';

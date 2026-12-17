@@ -143,11 +143,9 @@ test('subscription limit spill preserves attachments and does not let queued tur
   await run.startTurn({ text: 'Inspect this diagram', modelId: NEON, attachments: [shot] });
   assert.equal(run.streamEngine.runs.length, 1);
 
-  // Queue a follow-up while the first turn is running.
   await run.startTurn({ text: 'Follow up after diagram', modelId: NEON, steer: false });
   assert.equal(run.queue.length, 1);
 
-  // First turn hits Antigravity subscription limit immediately (unrun prompt).
   run.streamEngine.emitStep({ type: 'delta', agent: 'gemini', text: 'Usage limit reached. Your quota will reset in 2 hours.' });
   run.streamEngine.complete(false);
 
@@ -175,7 +173,6 @@ test('API-key upstream RESOURCE_EXHAUSTED cools down that key and fails over to 
   await run.startTurn({ text: 'Run work', modelId: NEON, apiKeyId: keyA.id });
   assert.equal(run.streamEngine.runs.length, 1);
 
-  // Turn ran on Key A, spent $2.14, then hit Google Cloud monthly spending cap (RESOURCE_EXHAUSTED).
   run.streamEngine.emitStep({ type: 'api_key_spend', agent: 'gemini', keyId: keyA.id, label: 'Primary', usd: 2.14, estimated: false });
   run.streamEngine.emitStep({ type: 'delta', agent: 'gemini', text: 'Gemini error: RESOURCE_EXHAUSTED, Details: []' });
   run.streamEngine.complete(false);
@@ -210,7 +207,6 @@ test('mid-turn api_cap async readQuotas auto-switch aborts if user starts a new 
   setCurrent(keys);
   const { run } = makeRun(t, { geminiApiKeys: keys });
 
-  // Simulate an active turn hitting its API cap with no nextKey, kicking off async readQuotas().
   run.chat.modelId = NEON;
   run.streamEngine.emitStep({
     type: 'api_cap',
@@ -227,7 +223,6 @@ test('mid-turn api_cap async readQuotas auto-switch aborts if user starts a new 
   run.streamEngine.complete(true);
   assert.ok(resolveQuotas, 'readQuotas was called for mid-turn auto-switch');
 
-  // Before readQuotas resolves, the user sends a fresh turn.
   const previousResolve = resolveQuotas;
   quotaImpl = async () => ({ gemini: { remaining: 100 } });
   await run.startTurn({ text: 'Never mind, do something else', modelId: NEON });

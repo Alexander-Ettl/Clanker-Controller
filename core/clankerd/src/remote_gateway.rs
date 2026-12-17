@@ -118,7 +118,6 @@ impl GatewayManager {
                 .to_owned(),
         };
 
-        // Stop any existing gateway cleanly before starting the replacement.
         self.stop();
 
         let cfg = Arc::new(GatewayConfig {

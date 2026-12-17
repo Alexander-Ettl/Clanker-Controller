@@ -56,7 +56,6 @@ fn main() -> ExitCode {
         return ExitCode::from(u8::try_from(clankerd::dots_cli::run(&args[1..])).unwrap_or(1));
     }
 
-    // Take daemon-only env vars before any thread or child exists.
     let env_token = match take_token_from_env() {
         Ok(token) => token,
         Err(err) => {

@@ -2,7 +2,6 @@
 
 const path = require('node:path');
 
-/** Extracts a local `file:` URI from a VS Code tab input (text, custom editor, notebook, or diff). */
 function extractTabFileUri(tab) {
   const input = tab?.input;
   if (!input || typeof input !== 'object') return null;
@@ -22,7 +21,6 @@ function isClankerWebviewTab(tab) {
   return typeof input.viewType === 'string' && /aiChatPanel/i.test(input.viewType);
 }
 
-/** Formats a resolved `file:` URI into the compact payload sent to the chat webview. */
 function formatActiveFile(uri, workspaceDir = '') {
   if (!uri || uri.scheme !== 'file' || typeof uri.fsPath !== 'string' || !uri.fsPath) return null;
   const fsPath = uri.fsPath;
@@ -70,8 +68,6 @@ function resolveActiveFileUri({ activeTextEditor = null, tabGroups = null, lastF
     return null;
   }
   if (tabGroups && Array.isArray(tabGroups.all)) {
-    // Tab groups API is present, and the active group has no active tab (no open files in this group).
-    // Check if another group still has a visible file tab (e.g. during transient focus changes).
     const visible = [];
     for (const group of tabGroups.all) {
       const candidate = extractTabFileUri(group?.activeTab);
@@ -91,7 +87,6 @@ function resolveActiveFileUri({ activeTextEditor = null, tabGroups = null, lastF
   return null;
 }
 
-/** Stateful wrapper that remembers the most recently active file URI across focuses on Clanker's popped-out tab. */
 function createActiveEditorTracker(windowApi) {
   let lastFileUri = null;
   function currentUri() {

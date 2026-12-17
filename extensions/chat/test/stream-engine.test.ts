@@ -1,6 +1,5 @@
 'use strict';
 
-// StreamEngine: the CLI command lines, vendor stream normalization, interactive approvals, permission modes and turn lifecycle.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -155,7 +154,6 @@ test('codex command unwrap/exit code, agy tool steps and denied_actions notice',
     assert.equal(emitted.at(-2).detail, 'The stream was interrupted.');
   }
 
-  // Quota failures still produce the limit notice for scheduling.
   const e3 = new StreamEngine({});
   const deltas3 = [];
   e3.on('event', (ev) => { if (ev.type === 'delta') deltas3.push(ev.text); });
@@ -190,7 +188,6 @@ test('edit tool starts carry a diff; Gemini reads are not edits', () => {
   assert.equal(gem('write_to_file', { TargetFile: 'b.txt', CodeContent: 'hi' }).diff, '+hi');
   const claude = normalizeEvent({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't', name: 'MultiEdit', input: { file_path: 'x', edits: [{ old_string: 'a', new_string: 'b' }] } }] } }, 'claude');
   assert.equal(claude.diff, '-a\n+b');
-  // Codex: a new file's lines come from the file itself.
   const { StreamEngine } = require('../lib/stream-engine.ts');
   const dir = require('node:fs').mkdtempSync(require('node:path').join(require('node:os').tmpdir(), 'codex-diff-'));
   require('node:fs').writeFileSync(require('node:path').join(dir, 'n.txt'), 'hi\n');
@@ -277,7 +274,6 @@ test('P17-F: interrupt() ends the turn visibly, kills the whole process tree, an
   calls.length = 0;
   killTree({ ...child, exitCode: 0 }, (file, args) => calls.push([file, ...args]));
   assert.equal(calls.length, 0, 'an exited process is left alone');
-  // Linux/macOS: the CLI's own subprocesses go too, deepest first, after the CLI itself.
   const signalled = [];
   killTree(child, () => {}, { platform: 'linux', descendants: () => [10, 11, 12], signal: (pid, name) => signalled.push(`${name} ${pid}`) });
   assert.deepEqual(calls, [['kill']]);
@@ -336,7 +332,6 @@ test('Claude subagent lines become subagent events, never part of the main reply
 
   const start = events.find((ev) => ev.type === 'subagent_start');
   assert.deepEqual([start.id, start.description, start.subagentType, start.prompt], ['call1', 'Audit the site', 'Explore', 'Find X']);
-  // The Agent call itself still shows as a step in the main chat.
   assert.ok(events.some((ev) => ev.type === 'tool_start' && ev.toolId === 'call1'));
   const inner = events.filter((ev) => ev.type === 'subagent_event').map((ev) => ev.event.type);
   assert.deepEqual(inner, ['task', 'delta', 'tool_start']);
@@ -375,7 +370,6 @@ test('A turn that ends with background agents running keeps its Claude process u
   line({ type: 'result', session_id: 's1' });
   assert.equal(ended, 0);
 
-  // The agent finishing lets the process go.
   line({ type: 'system', subtype: 'task_notification', tool_use_id: 'bg1', status: 'completed' });
   assert.equal(ended, 1, 'no agents left and the turn is over: the process may close');
   assert.equal(e.lingering, null);
@@ -433,7 +427,6 @@ test('late Claude output reopens persistence even when the CLI did not announce 
 test('unified permission selector: effectivePermissionMode, CLI flags, fallback, and resumed chats', () => {
   const { StreamEngine } = require('../lib/stream-engine.ts');
 
-  // 1. effectivePermissionMode logic & defaults
   const defaultEngine = new StreamEngine();
   assert.equal(defaultEngine.effectivePermissionMode('claude'), 'auto', 'claude defaults to auto when unset');
   assert.equal(defaultEngine.effectivePermissionMode('codex'), 'fullAccess', 'codex defaults to fullAccess when unset');
@@ -455,7 +448,6 @@ test('unified permission selector: effectivePermissionMode, CLI flags, fallback,
   assert.equal(fullEngine.effectivePermissionMode('codex'), 'fullAccess');
   assert.equal(fullEngine.effectivePermissionMode('gemini'), 'fullAccess');
 
-  // 2. Claude command line across modes (interactive and non-interactive)
   const interactiveAsk = new StreamEngine({ interactive: true, permissionMode: 'ask' });
   const claudeInteractiveAsk = interactiveAsk.commandFor('claude', 'test prompt');
   assert.ok(claudeInteractiveAsk.args.includes('--permission-mode'));
@@ -481,7 +473,6 @@ test('unified permission selector: effectivePermissionMode, CLI flags, fallback,
   assert.ok(!claudeInteractiveFull.args.includes('--permission-prompt-tool'));
   assert.equal(claudeInteractiveFull.keepStdinOpen, true);
 
-  // Claude non-interactive
   const nonInteractiveAsk = new StreamEngine({ interactive: false, permissionMode: 'ask' });
   const claudeNonInteractiveAsk = nonInteractiveAsk.commandFor('claude', 'test prompt');
   assert.ok(claudeNonInteractiveAsk.args.includes('--permission-mode'));
@@ -494,13 +485,11 @@ test('unified permission selector: effectivePermissionMode, CLI flags, fallback,
   assert.ok(claudeNonInteractiveFull.args.includes('--dangerously-skip-permissions'));
   assert.ok(!claudeNonInteractiveFull.keepStdinOpen);
 
-  // Claude resume across modes
   const claudeResume = interactiveAsk.commandFor('claude', 'test prompt', [], { resume: 'session-xyz' });
   assert.ok(claudeResume.args.includes('--resume'));
   assert.equal(claudeResume.args[claudeResume.args.indexOf('--resume') + 1], 'session-xyz');
   assert.ok(claudeResume.args.includes('--permission-mode'));
 
-  // 3. Codex command line across modes
   const codexFull = fullEngine.commandFor('codex', 'test prompt');
   assert.deepEqual(codexFull.args.slice(1, 4), ['--json', '--sandbox', 'danger-full-access']);
   assert.ok(!codexFull.args.includes('--approve-for-me'));
@@ -516,7 +505,6 @@ test('unified permission selector: effectivePermissionMode, CLI flags, fallback,
   assert.ok(codexAsk.args.includes('approval_policy="on-request"'));
   assert.ok(codexAsk.args.includes('approvals_reviewer="user"'));
 
-  // Codex resume
   const codexResume = askEngine.commandFor('codex', 'test prompt', [], { resume: 'thread-xyz' });
   assert.equal(codexResume.args[0], 'exec');
   assert.equal(codexResume.args[1], 'resume');
@@ -530,7 +518,6 @@ test('unified permission selector: effectivePermissionMode, CLI flags, fallback,
   assert.ok(codexFullResume.args.includes('sandbox_mode="danger-full-access"'));
   assert.ok(codexFullResume.args.includes('approval_policy="never"'));
 
-  // 4. Gemini (Antigravity) command line across modes
   const geminiFull = fullEngine.commandFor('gemini', 'test prompt');
   assert.ok(geminiFull.args.includes('--dangerously-skip-permissions'), 'fullAccess grants --dangerously-skip-permissions to Gemini');
 
@@ -540,7 +527,6 @@ test('unified permission selector: effectivePermissionMode, CLI flags, fallback,
   const geminiAuto = autoEngine.commandFor('gemini', 'test prompt');
   assert.ok(!geminiAuto.args.includes('--dangerously-skip-permissions'), 'auto mode leaves Gemini restricted; headless denied actions are skipped');
 
-  // Gemini resume across modes
   const geminiResume = autoEngine.commandFor('gemini', 'test prompt', [], { resume: 'conv-123' });
   assert.ok(geminiResume.args.includes('--conversation'));
   assert.equal(geminiResume.args[geminiResume.args.indexOf('--conversation') + 1], 'conv-123');

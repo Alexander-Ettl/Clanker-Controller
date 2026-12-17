@@ -14,7 +14,7 @@ const { runCli } = require('./cli-tools.ts') as { runCli: RunCliFn };
 const { callLanguageServer } = require('./antigravity-quota.ts') as {
   callLanguageServer: (...args: unknown[]) => Promise<unknown>;
 };
-const providers = require('./providers/index.ts') as ProvidersRegistry; // name, sign-in, install line and auth check per provider: lib/providers/<id>.js
+const providers = require('./providers/index.ts') as ProvidersRegistry;
 const { launchFailure } = require('./providers/shared.ts') as { launchFailure: (text: string) => string };
 const { accountEnv } = require('./gemini-accounts.ts') as { accountEnv: (agent: string) => Record<string, string> };
 const { pasteLogin } = require('./paste-login.ts') as { pasteLogin: PasteLoginFn };
@@ -273,7 +273,6 @@ function terminalSpec(agent: string, file: string | null, platform: NodeJS.Platf
   if (!file) {
     if (platform !== 'win32') {
       if (!provider.installPosix) throw new Error('Install this CLI from its official website, then check connections.');
-      // The terminal stays open afterwards, like -NoExit does for PowerShell.
       const shell = process.env.SHELL || '/bin/sh';
       return { shellPath: shell, shellArgs: ['-c', `${posixPathPrefix()}${provider.installPosix}; exec "${shell}"`] };
     }
@@ -376,15 +375,12 @@ class CliAccounts {
     this.confirmOpen = confirmOpen;
     this.onLoginShown = onLoginShown;
     this.onSignedIn = onSignedIn;
-    // A paste sign-in under way (agent -> { stage: starting | waiting | verifying | failed, url, error }), drawn by Settings as
-    // the code field on the provider's card. usagePending: signed in, the first usage reading has not arrived (the ring spins).
     this.logins = new Map<string, ActiveLoginState>();
     this.usagePending = new Map<string, number>();
     this.usageTimers = new Map<string, ReturnType<typeof setTimeout>>();
     const saved = store.get();
     const coreIds = (): string[] => providers.ids().filter((agent) => !providers.get(agent)?.optional);
     this.enabled = new Set((saved?.enabled || (existingUser ? coreIds() : [])).filter((agent) => providers.has(agent)));
-    // Added but unusable: the plan ended, credits ran out, the sign-in was rejected. agent -> { kind, reason, detail, at }
     this.unavailable = Object.fromEntries(Object.entries(saved?.unavailable || {}).filter(([agent]) => this.enabled.has(agent)));
     this.completed = saved?.completed === true || (!saved && existingUser);
     this.auth = {};
@@ -395,8 +391,6 @@ class CliAccounts {
     this.terminalMeta = new WeakMap<VscodeTerminalLike, TerminalMeta>();
     this.checking = false;
     this.pendingCheck = null;
-    // Sign-in ended while Clanker was working: the status command may still say "logged in" for a token the server dropped, so
-    // this stays until a sign-in is seen (agent -> { detail, sawBad }). checkedAt: when each CLI's status was last read.
     this.expired = {};
     this.checkedAt = {};
     this.looking = new Map<string, Promise<string>>();
@@ -470,7 +464,6 @@ class CliAccounts {
     }
     const expired = this.expired[agent];
     if (!expired && this.auth[agent] !== 'signin') return null;
-    // Antigravity has no sign-in command: its bare CLI asks for a login method (terminalLogin), and the next look notices.
     const inTerminal = !login.length && Boolean(provider.terminalLogin);
     return {
       kind: 'signin',
@@ -488,13 +481,9 @@ class CliAccounts {
     };
   }
 
-  // "Enabled" is what the rest of Clanker asks (picker, Auto, scheduler, rail): added and not known to be out of access.
-  // `connectedAgents` is what you added, which Settings lists and the setup flow checks.
-  // Custom ACP agents (`isAcp: true`) are explicitly user-configured and enabled immediately without a built-in CLI sign-in.
   connectedAgents(): string[] { return providers.ids().filter((agent) => !providers.get(agent)?.isAcp && this.enabled.has(agent)); }
   enabledAgents(): string[] {
     const builtin = this.connectedAgents().filter((agent) => !this.unavailable[agent]);
-    // ACP agents and self-enabling providers (Dots: enabled while People has a connected agent) need no sign-in here.
     const acp = providers.ids().filter((agent) => (providers.get(agent)?.isAcp || providers.get(agent)?.autoEnabled) && !this.unavailable[agent]);
     return [...builtin, ...acp];
   }
@@ -517,7 +506,7 @@ class CliAccounts {
     if (!this.unavailable[agent]) return;
     delete this.unavailable[agent];
     await this.save();
-    await this.check(); // a plan that is still missing is flagged again straight away
+    await this.check();
   }
   snapshot(): CliConnectionsSnapshot {
     const geminiApiKeys = require('./gemini-api-keys.ts') as { getCurrent?: () => { snapshot(): unknown } | null };
@@ -599,7 +588,7 @@ class CliAccounts {
     const target = this.profileTarget(agent, accountId);
     if (!target.background) {
       this.enabled.add(agent);
-      delete this.unavailable[agent]; // signing in again is how an account gets fixed; the next failed turn would flag it anew
+      delete this.unavailable[agent];
       await this.save();
       if (!force && ['connected', 'ready'].includes(this.auth[agent])) return;
     } else if (!this.enabled.has(agent)) {
@@ -608,7 +597,7 @@ class CliAccounts {
     }
     const login = this.logins.get(agent);
     if (login && login.stage !== 'failed') {
-      if (!target.id || login.accountId === target.id) { this.onLoginShown?.(agent); return; } // the code field is already waiting: show it again
+      if (!target.id || login.accountId === target.id) { this.onLoginShown?.(agent); return; }
       this.cancelLogin(agent, { quiet: true });
     }
     const previous = this.terminals.get(agent);
@@ -621,7 +610,6 @@ class CliAccounts {
     }
     // A damaged install cannot sign in: the CLI dies before it asks anything. Show why, and run the install line to repair it.
     const file = this.find(agent).path;
-    // Just found signed out (not broken), or signing into another account while active is ready: skip second status run.
     const skipProbe = this.auth[agent] === 'signin' || (target.background && ['connected', 'ready'].includes(this.auth[agent]));
     const damage = file && !skipProbe ? await this.probe(agent, file) : '';
     // A CLI that prints its sign-in link and reads the code back signs in without a terminal; one that does not falls through.
@@ -647,12 +635,6 @@ class CliAccounts {
     }
     this.push();
   }
-  /**
-   * Browser sign-in with the code pasted into Clanker (provider `pasteLogin`, e.g. `agy acp --login`). The CLI prints the Google
-   * link and opens it itself (with "ask before opening external links" on, Clanker asks first); Settings shows the code field on
-   * the provider's card (`logins`), and the CLI stores the token as it always does. Resolves once the link is up ({ started })
-   * or the attempt ended before it ({ noLink } for a CLI without this, { cancelled }, { ok: false, error }).
-   */
   pasteSignIn(agent: string, file: string, target: ProfileTarget = this.profileTarget(agent)): Promise<PasteLoginResult> {
     const provider = providers.get(agent)!;
     return new Promise<PasteLoginResult>((resolveStart) => {
@@ -681,7 +663,7 @@ class CliAccounts {
         let result: PasteLoginResult;
         try { result = await this.loginWithCode({ file, args: provider.pasteLogin || [], cwd: this.cwd, env: { ...process.env, ...target.env }, askCode }); }
         catch (error: unknown) { result = { ok: false, error: String(error instanceof Error ? error.message : error) }; }
-        if (this.logins.get(agent) !== login) { resolveStart(result); return; } // cancelled, or the account changed meanwhile
+        if (this.logins.get(agent) !== login) { resolveStart(result); return; }
         this.signingIn.delete(agent);
         if (result.ok) {
           this.logins.delete(agent);
@@ -704,7 +686,6 @@ class CliAccounts {
       })();
     });
   }
-  /** The code (or callback address) pasted into Settings. False when no sign-in is waiting for one. */
   submitLoginCode(agent: string, code: string): boolean {
     const login = this.logins.get(agent);
     const value = String(code || '').trim();
@@ -720,10 +701,9 @@ class CliAccounts {
     if (!login) return;
     this.logins.delete(agent);
     this.signingIn.delete(agent);
-    login.resolve?.(''); // ends the CLI's wait (lib/paste-login.js kills it)
+    login.resolve?.('');
     if (!quiet) this.push();
   }
-  /** Signed in: the rail's ring spins until a live usage reading arrives (usageArrived), or 90s at most. */
   waitForUsage(agent: string, ms: number = 90_000): void {
     this.usagePending.set(agent, this.now());
     const prevTimer = this.usageTimers.get(agent);
@@ -913,8 +893,6 @@ class CliAccounts {
     this.pendingCheck = this.checkAccounts().finally(() => { this.checking = false; this.pendingCheck = null; this.push(); });
     return this.pendingCheck;
   }
-  // The plan behind a sign-in (providers' `entitlement`). What it finds is shown like a failed-turn flag, but it clears itself
-  // once the plan is back, so only a flag that came from a failed turn waits for "Try again".
   async checkEntitlement(agent: string, result: CliRunResult): Promise<void> {
     const provider = providers.get(agent);
     let found: UnavailableFailure | null | undefined = null;
@@ -956,7 +934,7 @@ class CliAccounts {
       this.auth[agent] = status;
       this.codes[agent] = result.code;
       this.checkedAt[agent] = this.now();
-      const gone = this.expired[agent]; // a sign-in that really ended is over once the CLI has been seen signed out and then signed in again
+      const gone = this.expired[agent];
       if (gone) { if (!['connected', 'ready'].includes(this.auth[agent])) gone.sawBad = true; else if (gone.sawBad) delete this.expired[agent]; }
       await this.checkEntitlement(agent, result);
       if (['connected', 'ready'].includes(this.auth[agent])) this.notes[agent] = '';
@@ -973,14 +951,12 @@ class CliAccounts {
       this.notes[agent] = 'Could not check this CLI. Try again.';
     }
   }
-  /** Asks again after the next wait of the schedule; a real answer from every CLI starts the schedule over. */
   scheduleRecheck(): void {
     if (this.disposed || this.recheckTimer) return;
     const wait = this.recheckMs[Math.min(this.recheckCount++, this.recheckMs.length - 1)];
     this.recheckTimer = setTimeout(() => { this.recheckTimer = null; void this.check(); }, wait);
     this.recheckTimer.unref?.();
   }
-  // One CLI's sign-in, checked now (the CLI's own status command, no prompt sent). 'unknown' means the check itself failed.
   verify(agent: string): Promise<string> {
     const existing = this.looking.get(agent);
     if (existing) return existing;
@@ -995,22 +971,18 @@ class CliAccounts {
     if (this.dirty) { this.dirty = false; await this.save(); } else this.push();
     return inconclusive ? 'unknown' : this.auth[agent];
   }
-  // Same, but not again if the last look is recent: most of the time you are signed in, so a send costs one look, not one per prompt.
   async ensureFresh(agent: string, maxAgeMs: number = 30000): Promise<string> {
     const known = this.auth[agent];
     if (known && known !== 'unknown' && this.now() - (this.checkedAt[agent] || 0) < maxAgeMs) return known;
     return this.verify(agent);
   }
-  // A turn failed with a login error although the status command said "logged in": the rail shows the same fault from now on.
   markSignedOut(agent: string, detail: string = ''): void {
     if (!this.enabled.has(agent)) return;
     this.expired[agent] = { detail, sawBad: false };
     this.push();
     this.onChange?.();
   }
-  // "I signed in myself": believe it without waiting for the status command to change its mind.
   trustSignIn(agent: string): void { if (this.expired[agent]) { delete this.expired[agent]; this.push(); } }
-  // Signs in without a terminal: the CLI opens the browser itself and exits once the sign-in has been handed back to it.
   async signIn(agent: string, { timeoutMs = 300000 }: { timeoutMs?: number } = {}): Promise<{ ok: boolean }> {
     const file = this.find(agent).path;
     const login = providers.get(agent)?.login;
@@ -1018,9 +990,6 @@ class CliAccounts {
     const result = await this.run(file, login, timeoutMs, undefined, '', agent);
     return { ok: result.ok };
   }
-  // The one button behind the fault, wherever it is pressed (rail, chat banner, Windows popup): sign in through the browser,
-  // repair or install in the setup terminal, or try the plan again. { ok: true } once the CLI works; `error` only for a
-  // browser sign-in that did not finish. The caller keeps watching for the rest.
   async fix(agent: string): Promise<{ ok: boolean; error?: string }> {
     const fault = this.fault(agent);
     if (!fault) return { ok: true };
@@ -1033,8 +1002,7 @@ class CliAccounts {
     }
     if (fault.action !== 'fixCli') { await this.connect(agent); return { ok: false }; }
     const provider = providers.get(agent);
-    // A sign-in that asks questions (device code, where to store the token) runs in the setup terminal; closing it checks again.
-    if (provider?.terminalLogin) { await this.connect(agent, { force: true }); return { ok: !this.fault(agent) }; } // a pasted code has finished by now
+    if (provider?.terminalLogin) { await this.connect(agent, { force: true }); return { ok: !this.fault(agent) }; }
     this.signingIn.add(agent);
     this.push();
     let result: { ok: boolean };
@@ -1064,7 +1032,6 @@ class CliAccounts {
         void Promise.resolve(this.onSignedIn?.(agent, meta.accountId, { background: true })).catch(() => {}).finally(() => this.push());
         continue;
       }
-      // A terminal sign-in finishing clears a reactive "expired" flag; the check() right after confirms the actual sign-in state.
       if (providers.get(agent)?.terminalLogin) delete this.expired[agent];
       void this.check();
     }

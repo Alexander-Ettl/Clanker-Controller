@@ -82,10 +82,8 @@ try {
     await page.waitForTimeout(300);
     const folderGroup = id => page.locator(`.project-folder-group[data-folder-id="${id}"]`);
     const folderTile = id => page.locator(`.project-item[data-folder-id="${id}"] .project-tile`);
-    // A real pointer drag (media/rail-drag.js): press on the source tile, travel to the target tile, release.
     const dnd = async (sourceSel, targetSel) => {
       const box = async (sel) => { const b = await page.locator(sel).first().boundingBox(); return { x: b.x + b.width / 2, y: b.y + Math.min(b.height, 34) / 2 }; };
-      // Both tiles on screen in the rail's scroll area, as a person would have them before dragging.
       for (const sel of [targetSel, sourceSel]) await page.locator(sel).first().evaluate(el => el.scrollIntoView({ block: 'nearest' }));
       const a = await box(sourceSel);
       await page.mouse.move(a.x, a.y);
@@ -99,14 +97,11 @@ try {
     const sent = type => page.evaluate(t => window.sent.filter(m => m.type === t), type);
     if (wide) assert.ok(await page.locator('.project-wide-info').first().isVisible(), 'the extended rail reveals names');
 
-    // 1. Only the top level shows; nothing below is rendered until its folder opens.
     assert.equal(await page.locator('.project-folder-group[data-depth="0"]').count(), 2, 'two top-level folders');
     assert.equal(await page.locator('.project-folder-group[data-depth="1"]').count(), 0, 'subfolders stay hidden inside a closed folder');
-    // The deep project's waiting state rolls up through two levels to the top-level tile.
     assert.equal(await folderTile('pp').evaluate(el => el.classList.contains('is-waiting')), true, 'Personal Projects rolls up a waiting chat three levels down');
     assert.equal(await folderTile('hw').evaluate(el => el.classList.contains('is-waiting')), false);
 
-    // 2. Open Personal Projects: its subfolders appear, one level deeper, closed.
     await folderTile('pp').click({ force: true });
     await page.waitForTimeout(240);
     assert.equal(await folderGroup('sa').count(), 1);
@@ -116,7 +111,6 @@ try {
     assert.equal(await folderTile('sa').evaluate(el => el.classList.contains('is-waiting')), true, 'the waiting state is shown on the subfolder that holds it');
     assert.equal(await page.locator('.project-branch[data-id="px"]').count(), 0, 'Subfolder A is closed, so Project X is not shown');
 
-    // 3. Several folders open at once (Explorer style): Homework opens beside Personal Projects, and closes on its own.
     await folderTile('hw').click({ force: true });
     await page.waitForTimeout(240);
     assert.equal(await page.locator('.project-branch[data-id="c1"]').count(), 1);
@@ -126,7 +120,6 @@ try {
     assert.equal(await page.locator('.project-branch[data-id="c1"]').count(), 0, 'Homework closes on its own');
     assert.equal(await folderGroup('sa').count(), 1, 'and leaves Personal Projects open');
 
-    // 4. Go three levels down.
     await folderTile('sa').click({ force: true });
     await page.waitForTimeout(200);
     assert.equal(await page.locator('.project-branch[data-id="px"]').count(), 1);
@@ -136,7 +129,6 @@ try {
     assert.equal(await page.locator('.project-branch[data-id="pz"]').count(), 1, 'Project Z, three folders deep');
     assert.equal(await page.locator('.project-branch[data-id="pz"] .project-item').getAttribute('aria-level'), '4');
 
-    // 5. Collapsing a parent keeps its children's open/closed state for next time, like the Explorer.
     await folderTile('pp').click({ force: true });
     await page.waitForTimeout(240);
     assert.equal(await folderGroup('sa').count(), 0);
@@ -145,14 +137,12 @@ try {
     assert.equal(await page.locator('.project-branch[data-id="pz"]').count(), 1, 'reopening restores the nested state');
     assert.ok((await page.evaluate(() => window.savedState?.railExpandedFolderIds || [])).includes('ar'), 'open folders are remembered');
 
-    // Screenshot of the full tree
     const toolbar = await page.locator('.project-toolbar.is-rail').boundingBox();
     const railBox = await page.locator('.rail').boundingBox();
     await page.mouse.move(380, 780);
     await page.waitForTimeout(200);
     await page.screenshot({ path: path.join(outDir, `tree-${tag}.png`), clip: { x: Math.max(0, railBox.x - 6), y: Math.max(0, toolbar.y - 8), width: Math.ceil(railBox.width + 12), height: Math.min(820 - Math.max(0, toolbar.y - 8), Math.ceil(toolbar.height + 16)) } });
 
-    // 6. Keyboard: Left closes an open folder, Left again on a closed one steps up to its parent, Right reopens.
     await folderTile('ar').focus();
     await page.keyboard.press('ArrowLeft');
     await page.waitForTimeout(200);
@@ -166,7 +156,6 @@ try {
     await page.waitForTimeout(200);
     assert.equal(await page.locator('.project-branch[data-id="pz"]').count(), 1, 'Right arrow reopens Archive');
 
-    // 7. Right-click menus.
     await page.locator('.project-item[data-folder-id="sb"]').click({ button: 'right', force: true });
     const menuTexts = await page.locator('.image-context-menu .image-context-item span').allTextContents();
     assert.ok(menuTexts.includes('New subfolder'), `folder menu offers New subfolder: ${menuTexts}`);
@@ -187,8 +176,7 @@ try {
     assert.ok(projMenu.includes('Remove from Subfolder A') && projMenu.includes('Move to Personal Projects / Subfolder B'), `project menu uses folder paths: ${projMenu}`);
     await page.keyboard.press('Escape');
 
-    // 8. Drag and drop: a folder onto another folder nests it; onto its own descendant does nothing.
-    await folderTile('hw').click({ force: true }); // open Homework so it can take the drop
+    await folderTile('hw').click({ force: true });
     await page.waitForTimeout(220);
     await dnd('.project-item[data-folder-id="sb"] > .project-tile', '.project-item[data-folder-id="hw"] > .project-tile');
     assert.deepEqual((await sent('setProjectFolderParent')).at(-1), { type: 'setProjectFolderParent', id: 'sb', parentId: 'hw' }, 'dropping a folder on a folder nests it');
@@ -196,7 +184,6 @@ try {
     await dnd('.project-item[data-folder-id="pp"] > .project-tile', '.project-item[data-folder-id="ar"] > .project-tile');
     assert.equal((await sent('setProjectFolderParent')).length, before, 'a folder cannot be dropped into its own subfolder');
 
-    // 9. Flat mode lists projects directly and keeps folder commands out of the rail.
     const flatRail = { type: 'railLimits', value: { projects: 3, chats: 3, projectFolders: false } };
     await send(flatRail);
     assert.equal(await page.locator('.project-folder-group').count(), 0);
@@ -212,10 +199,9 @@ try {
     await page.waitForTimeout(300);
     await page.locator('.project-toolbar.is-rail').screenshot({ path: path.join(outDir, `flat-${tag}.png`) });
 
-    // 10. All Projects keeps nested sections in flat mode, and its folder editor still works.
     if (!wide) {
       await page.keyboard.press('Escape');
-      await page.locator('#allProjectsBtn').dispatchEvent('click'); // a hover peek can sit over the button, so skip the pointer
+      await page.locator('#allProjectsBtn').dispatchEvent('click');
       const sheet = page.locator('#projectsModal');
       await sheet.locator('.project-folder-card').first().waitFor();
       await page.waitForTimeout(250);

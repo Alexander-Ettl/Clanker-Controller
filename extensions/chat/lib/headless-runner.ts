@@ -203,9 +203,6 @@ async function runTask({ task, queue, chatStore, projects, knowledge, settings, 
     option = (chosen?.agent === agent ? chosen : defaultModel(agent)) || {};
   }
   const permissionMode = permissionFor(settings?.modelSettings, option, settings?.permissionMode || 'fullAccess');
-  const engine = createEngine({ cwd: workspaceDir, models: settings?.models || {}, permissionMode });
-  engine.knowledgeDirs = knowledge?.dirsFor(projectId) || [];
-
   const reply: Record<string, any> = { role: 'assistant', text: '', agent, ...(option.id ? { modelId: option.id, modelLabel: option.label } : {}), inProgress: true, hostPid: process.pid };
   const user = { role: 'user', text: task.prompt, at: new Date().toISOString(), agent, ...(task.modelId ? { modelId: task.modelId } : {}), scheduled: true };
   let chat = existing || { ...chatStore.create(), projectId, title: `Scheduled: ${task.prompt.slice(0, 40)}`, messages: [] };
@@ -213,6 +210,8 @@ async function runTask({ task, queue, chatStore, projects, knowledge, settings, 
   const history = chat.messages.slice();
   chat.messages.push(user, reply);
   chat = chatStore.save(chat);
+  const engine = createEngine({ cwd: workspaceDir, models: settings?.models || {}, permissionMode, chatId: chat.id });
+  engine.knowledgeDirs = knowledge?.dirsFor(projectId) || [];
   // The turn the agent sees: its own session when the chat has one; otherwise the chat so far, so it still knows what "continue" means.
   const systemPrompt = resolveSystemPrompt({ enabled: settings?.systemPromptEnabled !== false, text: settings?.systemPrompt || '' });
   const skillNotes = resolveAttachedSkillNotes(task.prompt, agent, { workspaceDir: task.workspaceDir || workspaceDir, bundledDir: path.join(extensionRoot(), 'skills'), teamSkillRoots: knowledge?.skillRootsFor(projectId) });
@@ -220,12 +219,15 @@ async function runTask({ task, queue, chatStore, projects, knowledge, settings, 
   const text = [skillNotes, knowledgeNote, appendInstructions(task.prompt, { systemPrompt, modelPrompt: promptFor(settings?.modelPrompts, option) })].filter(Boolean).join('\n\n');
   let transcript;
   const transcriptFile = () => transcript ??= chatStore.transcript(chat);
-  const compose = from => [providerBriefing(history, agent, from, project.name || workspaceDir, transcriptFile), text].join('\n\n');
+  const compose = from => [
+    agent === 'dots' ? '' : providerBriefing(history, agent, from, project.name || workspaceDir, transcriptFile, settings?.boundedHandoff === true),
+    text,
+  ].filter(Boolean).join('\n\n');
   const start = {
     agent,
     prompt: compose(session?.id ? session.seen || 0 : 0),
     freshPrompt: session?.id ? compose(0) : null,
-    model: option.model, effort: option.effort, permissionMode,
+    model: option.model, effort: option.effort, permissionMode, compactAtTokens: settings?.compactAtTokens,
     resume: session?.id || null,
     attachments: (task.attachments || []).map((attachment) => path.resolve(task.workspaceDir || queue.workspaceDir, attachment.absolutePath || attachment.relativePath)),
   };

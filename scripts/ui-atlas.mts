@@ -3,6 +3,7 @@
 // Binds strictly to 127.0.0.1 so it is NEVER exposed to the network or deployed publicly.
 // Usage: npm run ui:atlas   (or: node scripts/ui-atlas.mts [--port=4173])
 import { buildWiki } from './atlas-wiki.mts';
+import { createRequire } from 'node:module';
 import { compareStream } from './atlas-compare-stream.mts';
 import http from 'node:http';
 import fs from 'node:fs';
@@ -17,12 +18,24 @@ const atlasDir = path.join(root, 'apps', 'atlas');
 const deckPublic = path.join(root, 'apps', 'proposal', 'public');
 const panelMedia = path.join(root, 'extensions', 'chat', 'media');
 
-// The chat UI is rebuilt from ai-chat-panel/media on every start, so the Atlas always shows the current version.
-const realUi = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-atlas-ui-'));
-execFileSync(process.execPath, [path.join(root, 'scripts', 'build-deck-ui.mts'), `--out=${realUi}`], { stdio: 'ignore' });
-const cleanup = () => fs.rmSync(realUi, { recursive: true, force: true });
-process.on('exit', cleanup);
+// Build both layers from this checkout; Atlas cannot rely on stale VSIX or dev output.
+const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-atlas-ui-'));
+const realUi = path.join(staging, 'real-ui');
+const webviewBuild = path.join(staging, 'webview');
+process.on('exit', () => fs.rmSync(staging, { recursive: true, force: true }));
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => process.exit(0));
+execFileSync(process.execPath, [path.join(root, 'scripts', 'build-webview.mts'), `--out=${webviewBuild}`], { stdio: ['ignore', 'ignore', 'inherit'] });
+execFileSync(process.execPath, [path.join(root, 'scripts', 'build-deck-ui.mts'), `--out=${realUi}`], {
+  env: { ...process.env, CLANKER_WEBVIEW_OUT: webviewBuild }, stdio: ['ignore', 'ignore', 'inherit'],
+});
+// The proposal deck intentionally omits PDF.js. Atlas previews real documents from the pinned
+// development dependency, copied to this temporary fixture only (no clean-checkout side effects).
+const pdfPackage = path.dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
+const pdfRuntime = path.join(realUi, 'vendor', 'pdfjs');
+fs.mkdirSync(pdfRuntime, { recursive: true });
+for (const name of ['pdf.min.mjs', 'pdf.worker.min.mjs']) fs.copyFileSync(path.join(pdfPackage, 'build', name), path.join(pdfRuntime, name));
+for (const name of ['standard_fonts', 'cmaps']) fs.cpSync(path.join(pdfPackage, name), path.join(pdfRuntime, name), { recursive: true });
+
 
 const portArg = process.argv.find((a) => a.startsWith('--port='));
 const PORT = portArg ? Number(portArg.split('=')[1]) : Number(process.env.ATLAS_PORT || 4173);
@@ -45,6 +58,7 @@ const MIME = {
   '.step': 'text/plain; charset=utf-8',
   '.dxf': 'text/plain; charset=utf-8',
   '.wav': 'audio/wav',
+  '.wasm': 'application/wasm',
 };
 
 function safeJoin(base, rel) {
@@ -119,12 +133,15 @@ const server = http.createServer((req, res) => {
     return serveFile(res, safeJoin(deckPublic, p.slice(1)));
   }
 
-  // 4. Direct read-only access to ai-chat-panel/media (for real icon/logo inspection in Style Guide)
+  // 4. Published media and generated webview scripts used by the Style Guide and Compare.
   if (p.startsWith('/media/')) {
-    return serveFile(res, safeJoin(panelMedia, p.slice('/media/'.length)));
+    const name = p.slice('/media/'.length);
+    const mediaFile = safeJoin(panelMedia, name);
+    if (mediaFile && fs.existsSync(mediaFile)) return serveFile(res, mediaFile);
+    return serveFile(res, safeJoin(webviewBuild, name));
   }
 
-  // 5. Fallback inside tools/ui-atlas (transpile .ts when a .js asset is requested)
+  // 5. Atlas route source (transpile .ts when a .js asset is requested)
   const localFile = safeJoin(atlasDir, p.slice(1));
   if (localFile && fs.existsSync(localFile) && !fs.statSync(localFile).isDirectory()) {
     return serveFile(res, localFile);

@@ -1,5 +1,3 @@
-// Chat image cards show only the image: no file-name/actions strip. Name, Download, Mark up and
-// Open in VS Code are in the right-click menu (also Shift+F10 on the focused image) and the enlarged view.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { unwatchFile } from 'node:fs';
@@ -56,7 +54,6 @@ try {
     assert.equal(await card.locator('.chat-image-stage').getAttribute('title'), 'inbox-dark.png', 'file name stays available as a tooltip');
     await card.screenshot({ path: path.join(outDir, `card-${theme}.png`) });
 
-    // Right-click: name heading plus the actions the header used to carry.
     const box = await img.boundingBox();
     await page.mouse.click(box.x + 60, box.y + 40, { button: 'right' });
     const menu = page.locator('.image-context-menu');
@@ -73,7 +70,6 @@ try {
     const opened = await page.evaluate(() => window.sent.filter(m => m.type === 'openFile').map(m => m.path));
     assert.ok(opened.some(p => p.endsWith('inbox-dark.png')), `Open in VS Code posts openFile: ${opened}`);
 
-    // Keyboard: Shift+F10 on the focused image opens the same menu; Escape returns focus.
     await card.locator('.chat-image-stage').focus();
     await page.keyboard.press('Shift+F10');
     await menu.waitFor();
@@ -81,7 +77,6 @@ try {
     await page.keyboard.press('Escape');
     await menu.waitFor({ state: 'detached' });
 
-    // Enlarged view still opens on click.
     await card.locator('.chat-image-stage').click();
     await page.locator('.image-lightbox.is-open').waitFor();
     await page.keyboard.press('Escape');

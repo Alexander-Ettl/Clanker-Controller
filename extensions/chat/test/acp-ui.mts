@@ -38,7 +38,6 @@ const sampleAgents = [
 
 const browser = await chromium.launch({ headless: true });
 try {
-  // 1. Settings > Models > ACP v1 Agents (dark + light)
   for (const theme of ['dark', 'light']) {
     const { page, problems } = await openChat(browser, { width: 820, height: 760 });
     const send = (data) => page.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
@@ -104,7 +103,6 @@ try {
       await group.screenshot({ path: path.join(outDir, 'acp-settings-light.png'), animations: 'disabled' });
     }
 
-    // Open "+ N more" catalog and verify search filter + all 32 SVGs render cleanly.
     const moreBtn = group.locator('[data-role="acpMoreToggle"]');
     await moreBtn.click();
     await page.clock.runFor(100);
@@ -126,7 +124,6 @@ try {
     assert.equal(await group.locator('[data-role="acpMorePresets"] .cs-acp-chip').count(), 1);
     assert.match(await group.locator('[data-role="acpMorePresets"] .cs-acp-chip').textContent(), /GitLab Duo/);
 
-    // Verify Test button posts testAcpAgent.
     await group.locator('[data-acp-id="goose"] button', { hasText: 'Test' }).click();
     const sentProbe = await page.evaluate(() => window.sent.findLast((m) => m.type === 'testAcpAgent'));
     assert.equal(sentProbe?.id, 'goose');
@@ -136,7 +133,6 @@ try {
     await page.close();
   }
 
-  // 2. Chat Transcript: Real ACP wire events -> rendered Clanker tool cards + plan checklist + brand icon
   {
     const { page, problems } = await openChat(browser, { width: 640, height: 900 });
     const send = (data) => page.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
@@ -234,7 +230,6 @@ try {
       for (const ev of events) await send(ev);
     }
 
-    // Also render an ACP plan as Clanker's interactive checklist card.
     const todo = formatAcpPlanAsTodo([
       { content: 'Pull real SVG brand marks from ACP Registry', status: 'completed' },
       { content: 'Wire fs/* and terminal/* client capabilities', status: 'in_progress' },

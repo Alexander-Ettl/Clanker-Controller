@@ -58,13 +58,11 @@ test('a turn reads only the thinking after its own user message, even when its f
     db.exec('CREATE TABLE steps (idx INTEGER, step_type INTEGER, step_payload BLOB)');
     const add = db.prepare('INSERT INTO steps VALUES (?, ?, ?)');
     const planner = (text) => field(20, field(3, text));
-    // turn one: user 0, planner 1 ("old"), tool 2; turn two: user 3, planner 4 ("new"), tools 5 and 6
     [[0, 14, Buffer.alloc(0)], [1, 15, planner('old turn')], [2, 132, Buffer.alloc(0)], [3, 14, Buffer.alloc(0)], [4, 15, planner('new turn')], [5, 132, Buffer.alloc(0)], [6, 132, Buffer.alloc(0)]]
       .forEach((row) => add.run(...row));
     db.close();
     process.env.HOME = home;
     process.env.USERPROFILE = home;
-    // The first tool this turn streamed is step 5; its thinking is the planner just before it, at 4.
     assert.deepEqual(readThoughts(CONVERSATION, -1, 5).map((t) => t.text), ['new turn']);
     assert.deepEqual(readThoughts(CONVERSATION, 4, 7), []);
   } finally {
@@ -77,7 +75,6 @@ test('a turn reads only the thinking after its own user message, even when its f
 test('thinking shows ahead of the step it explains, once, and never from an earlier turn', async () => {
   const calls = [];
   const stored = [{ idx: 3, text: 'old turn' }, { idx: 6, text: 'Look at the config first.' }, { idx: 9, text: 'Now run it.' }];
-  // The real reader also floors `after` at the turn's user message (idx 5 here).
   const reader = (id, after, before) => { calls.push([id, after, before]); return stored.filter((t) => t.idx > Math.max(after, 5) && t.idx < before); };
   const e = new StreamEngine({ agyThoughtReader: reader });
   const child = e.child = fakeChild();

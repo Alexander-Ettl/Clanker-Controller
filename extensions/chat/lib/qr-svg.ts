@@ -11,7 +11,6 @@ const ECC_FORMAT_BITS = {
   M: 0b00,
 };
 
-// ISO/IEC 18004 Table 9 codeword & block parameters for Versions 1-6 (ECC L & M).
 const VERSION_TABLE = {
   L: [
     { version: 1, totalCodewords: 26, ecPerBlock: 7, blocks: 1 },
@@ -31,7 +30,6 @@ const VERSION_TABLE = {
   ],
 };
 
-// GF(256) lookup tables using ISO/IEC 18004 primitive polynomial x^8 + x^4 + x^3 + x^2 + 1 (0x11D).
 const GF_EXP = new Uint8Array(512);
 const GF_LOG = new Uint8Array(256);
 {
@@ -99,7 +97,6 @@ function selectVersion(byteLength, ecc) {
   const specs = VERSION_TABLE[ecc];
   for (const spec of specs) {
     const dataCodewords = spec.totalCodewords - spec.ecPerBlock * spec.blocks;
-    // Byte mode header for Versions 1-9: 4-bit mode indicator + 8-bit character count = 12 bits.
     const maxBytes = Math.floor((dataCodewords * 8 - 12) / 8);
     if (byteLength <= maxBytes) {
       return { ...spec, dataCodewords, maxBytes };
@@ -121,18 +118,13 @@ function encodeDataCodewords(bytes, dataCodewords) {
     }
   };
 
-  // Mode indicator: 0100 (Byte mode)
   pushBits(0b0100, 4);
-  // Character count indicator (8 bits for Versions 1-9)
   pushBits(bytes.length, 8);
-  // Payload bytes
   for (let i = 0; i < bytes.length; i++) {
     pushBits(bytes[i], 8);
   }
-  // Terminator (up to 4 zero bits)
   const terminatorLen = Math.min(4, totalBits - bits.length);
   for (let i = 0; i < terminatorLen; i++) bits.push(0);
-  // Pad to byte boundary
   while (bits.length % 8 !== 0) bits.push(0);
 
   const out = new Uint8Array(dataCodewords);
@@ -143,7 +135,6 @@ function encodeDataCodewords(bytes, dataCodewords) {
     out[byteIdx++] = b;
   }
 
-  // Alternating pad codewords 0xEC, 0x11
   let padToggle = 0;
   while (byteIdx < dataCodewords) {
     out[byteIdx++] = padToggle === 0 ? 0xec : 0x11;
@@ -217,12 +208,10 @@ function reserveFunctionPatterns(version) {
   const modules = createGrid(size, false);
   const isFunction = createGrid(size, false);
 
-  // 3 Finder patterns + 1-module white separators
   drawFinderPattern(modules, isFunction, 0, 0);
   drawFinderPattern(modules, isFunction, 0, size - 7);
   drawFinderPattern(modules, isFunction, size - 7, 0);
 
-  // Timing patterns
   for (let i = 8; i < size - 8; i++) {
     const dark = i % 2 === 0;
     modules[6][i] = dark;
@@ -231,17 +220,14 @@ function reserveFunctionPatterns(version) {
     isFunction[i][6] = true;
   }
 
-  // Alignment pattern for Versions 2-6 (single non-overlapping center at 4*version + 10)
   if (version >= 2) {
     const center = 4 * version + 10;
     drawAlignmentPattern(modules, isFunction, center, center);
   }
 
-  // Fixed dark module at (4*version + 9, 8)
   modules[4 * version + 9][8] = true;
   isFunction[4 * version + 9][8] = true;
 
-  // Reserve format information cells (populated per candidate mask)
   for (let i = 0; i <= 5; i++) isFunction[i][8] = true;
   isFunction[7][8] = true;
   isFunction[8][8] = true;
@@ -260,7 +246,7 @@ function placeCodewords(modules, isFunction, codewords) {
   let upward = true;
 
   for (let right = size - 1; right >= 1; right -= 2) {
-    if (right === 6) right = 5; // Skip vertical timing column
+    if (right === 6) right = 5;
     for (let step = 0; step < size; step++) {
       const row = upward ? size - 1 - step : step;
       for (let j = 0; j < 2; j++) {
@@ -293,14 +279,12 @@ function drawFormatBits(modules, ecc, mask) {
   const bits = computeFormatBits(ecc, mask);
   const bit = (i) => ((bits >> i) & 1) === 1;
 
-  // Copy 1 (around top-left finder)
   for (let i = 0; i <= 5; i++) modules[i][8] = bit(i);
   modules[7][8] = bit(6);
   modules[8][8] = bit(7);
   modules[8][7] = bit(8);
   for (let i = 9; i < 15; i++) modules[8][14 - i] = bit(i);
 
-  // Copy 2 (top-right and bottom-left)
   for (let i = 0; i < 8; i++) modules[8][size - 1 - i] = bit(i);
   for (let i = 8; i < 15; i++) modules[size - 15 + i][8] = bit(i);
 }
@@ -333,7 +317,6 @@ function applyMask(baseModules, isFunction, ecc, mask) {
 }
 
 function hasFinderLikeAt(line, start) {
-  // 10111010000 or 00001011101
   const p1 = [true, false, true, true, true, false, true, false, false, false, false];
   const p2 = [false, false, false, false, true, false, true, true, true, false, true];
   let m1 = true;
@@ -351,7 +334,6 @@ function computePenalty(modules) {
   const size = modules.length;
   let penalty = 0;
 
-  // Rule 1 & Rule 3 across rows
   for (let r = 0; r < size; r++) {
     const row = modules[r];
     let runColor = row[0];
@@ -372,7 +354,6 @@ function computePenalty(modules) {
     }
   }
 
-  // Rule 1 & Rule 3 across columns
   const colBuf = new Array(size);
   for (let c = 0; c < size; c++) {
     for (let r = 0; r < size; r++) colBuf[r] = modules[r][c];
@@ -394,7 +375,6 @@ function computePenalty(modules) {
     }
   }
 
-  // Rule 2: 2x2 uniform blocks
   for (let r = 0; r < size - 1; r++) {
     for (let c = 0; c < size - 1; c++) {
       const color = modules[r][c];
@@ -404,7 +384,6 @@ function computePenalty(modules) {
     }
   }
 
-  // Rule 4: dark/light balance
   let darkCount = 0;
   for (let r = 0; r < size; r++) {
     for (let c = 0; c < size; c++) {

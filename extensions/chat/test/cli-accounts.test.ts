@@ -16,7 +16,7 @@ function fixture(saved, existingUser = false) {
       const terminal = { options, show() {}, dispose() { terminals.splice(terminals.indexOf(terminal), 1); } };
       terminals.push(terminal); return terminal;
     } } },
-    find: agent => ({ path: paths[agent] }), reset() {}, spec: (agent, file) => terminalSpec(agent, file, 'win32'), // these flows are the Windows ones
+    find: agent => ({ path: paths[agent] }), reset() {}, spec: (agent, file) => terminalSpec(agent, file, 'win32'),
     broadcast: message => messages.push(message),
     run: async (file, args) => { checks.push({ file, args }); return { ok: true, stdout: file.includes('agy') ? 'gemini-flash\tGemini Flash' : '{"loggedIn":true,"secret":"never sent"}' }; },
   });
@@ -103,7 +103,7 @@ test('an older Antigravity without a sign-in link signs in from its own terminal
   try {
     const f = fixture({ enabled: ['gemini'] });
     f.paths.gemini = '/home/me/.local/bin/agy';
-    f.accounts.loginWithCode = async () => ({ ok: false, noLink: true }); // no `agy acp --login` in this version
+    f.accounts.loginWithCode = async () => ({ ok: false, noLink: true });
     let signedIn = false; const sent = [];
     f.accounts.run = async () => (signedIn ? { ok: true, stdout: 'gemini-flash\tGemini Flash' } : { ok: false, stdout: '', stderr: 'Please sign in to view available models.' });
     await f.accounts.check();
@@ -113,9 +113,9 @@ test('an older Antigravity without a sign-in link signs in from its own terminal
     assert.deepEqual(await f.accounts.fix('gemini'), { ok: false });
     assert.equal(f.terminals.length, 1);
     assert.equal(f.terminals[0].options.shellPath, '/home/me/.local/bin/agy');
-    timers.shift().fn(); // Enter on "Google OAuth"
+    timers.shift().fn();
     assert.deepEqual(sent, [['', true]]);
-    await timers.shift().fn(); // still signed out: keep watching
+    await timers.shift().fn();
     assert.equal(f.terminals.length, 1);
     signedIn = true;
     await timers.shift().fn();
@@ -238,7 +238,7 @@ test('a signed-in CLI whose plan ended is hidden up front, and comes back once t
 
     await f.accounts.markUnavailable('codex', { kind: 'credits', reason: 'x', detail: '' });
     writeAuth('free');
-    await f.accounts.restore('codex'); // Try again while the plan is still missing
+    await f.accounts.restore('codex');
     assert.equal(f.accounts.isUnavailable('codex'), true);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });
@@ -254,7 +254,7 @@ test('Antigravity is checked through its language server: a tier that unlocks no
   answer = status('TEAMS_TIER_FREE', [['TEAMS_TIER_PRO'], ['TEAMS_TIER_TEAMS']]);
   await f.accounts.check();
   assert.equal(f.accounts.unavailable.gemini.kind, 'plan');
-  answer = null; // Antigravity not running: no verdict, the flag stays as it was
+  answer = null;
   await f.accounts.check();
   assert.equal(f.accounts.isUnavailable('gemini'), true);
   answer = status('TEAMS_TIER_PRO', [['TEAMS_TIER_PRO']]);
@@ -323,7 +323,6 @@ test('VS Code\'s copilot shim without the real CLI is "not installed", and sign-
     await accounts.fix('copilot');
     assert.deepEqual(terminals.map(t => t.options.shellArgs), [['login']], 'the shim is run in a terminal, where it offers to install');
 
-    // Installed but signed out: ACP session/new omits models, so check() catches it before any turn is sent.
     terminals.length = 0; accounts.terminals.clear(); reply = signedOut;
     await accounts.check();
     assert.equal(accounts.fault('copilot').kind, 'signin');
@@ -497,7 +496,7 @@ test('a rejected code stays on the card with Try again; Cancel, a switch of acco
   assert.equal(f.accounts.snapshot().providers.gemini.settingUp, false);
   let ended = null;
   f.accounts.loginWithCode = async ({ askCode }) => { const code = await askCode('https://accounts.google.com/y'); ended = code; return { ok: false, cancelled: true }; };
-  await f.accounts.connect('gemini', { force: true }); // Try again starts a fresh sign-in
+  await f.accounts.connect('gemini', { force: true });
   assert.equal(f.accounts.snapshot().providers.gemini.login.stage, 'waiting');
   f.accounts.cancelLogin('gemini');
   await new Promise((r) => setImmediate(r));
@@ -593,7 +592,6 @@ test('signing into a non-active account runs in its isolated profile without swi
   const signedInEvents = [];
   f.accounts.onSignedIn = (agent, accountId, opts) => signedInEvents.push({ agent, accountId, opts });
 
-  // 1. Background paste login on Antigravity (gemini)
   let capturedEnv = null;
   f.accounts.loginWithCode = async ({ env, askCode }) => {
     capturedEnv = env;
@@ -622,7 +620,6 @@ test('signing into a non-active account runs in its isolated profile without swi
   assert.equal(f.checks.length, 0, 'completing background login does not trigger active check');
   assert.deepEqual(signedInEvents, [{ agent: 'gemini', accountId: altGemini, opts: { background: true } }]);
 
-  // 2. Background terminal login on Codex
   await f.accounts.connect('codex', { force: true, accountId: altCodex });
   assert.equal(codexProfiles.active, 'default', 'active Codex account stays default');
   assert.equal(f.accounts.auth.codex, 'connected');
@@ -636,7 +633,6 @@ test('signing into a non-active account runs in its isolated profile without swi
   assert.equal(f.checks.length, 0, 'closing background terminal does not run active check');
   assert.deepEqual(signedInEvents[1], { agent: 'codex', accountId: altCodex, opts: { background: true } });
 
-  // 3. Background signOut (used when a background sign-in turns out to be a duplicate)
   const altToken = path.join(geminiProfiles.homeOf(altGemini), '.gemini/antigravity-cli/antigravity-oauth-token');
   fs.mkdirSync(path.dirname(altToken), { recursive: true });
   fs.writeFileSync(altToken, '{"id_token_email":"dup@example.com"}');

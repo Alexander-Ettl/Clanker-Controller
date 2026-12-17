@@ -1,4 +1,3 @@
-/* Attachment viewers. Office and text page layouts are rendered by the extension host. */
 (() => {
   const TEXT_EXT = /\.(jsonl?|md|markdown|txt|log|ya?ml|toml|xml|html?|css|scss|[cm]?js|jsx|tsx?|py|ps1|sh|bat|cmd|sql|ini|cfg|conf|env|rs|go|java|kt|cs|c|h|cpp|hpp|rb|php|lua|swift|vue|svelte|astro)$/i;
   const TEXT_LIMIT = 256 * 1024, THUMB_LIMIT = 64 * 1024, OFFICE_LIMIT = 25 * 1024 * 1024, PART_LIMIT = 16 * 1024 * 1024;
@@ -8,7 +7,6 @@
   const CAD_EXT = /\.(stl|obj|step|stp|igs|iges|3mf|ply|glb|gltf|off|amf|blend|dxf|dwg|gtl|gbl|gts|gbs|gto|gbo|gko|gtp|gbp|gm1|gm2|g1|g2|g3|g4|gbr|drl|xln|pos)$/i;
   const LARGE_CAD_THUMBNAIL = 16 * 1024 * 1024;
 
-  /** What kind of preview an attachment gets, or null (images and PDFs have their own viewers). */
   function kind(attachment) {
     if (!attachment?.uri) return null;
     const name = String(attachment.name || ''), mime = attachment.mime || '';
@@ -50,7 +48,6 @@
     return h ? `${h}:${String(m).padStart(2, '0')}:${r}` : `${m}:${r}`;
   };
 
-  // ---------- reading ----------
   async function readBytes(uri, limit) {
     const response = await fetch(uri);
     if (!response.ok) throw new Error(`Could not read the file (${response.status})`);
@@ -88,14 +85,12 @@
   }
   const lineCount = (text) => (text ? text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').length : 0);
 
-  // ---------- CSV / TSV ----------
   function delimiterFor(name, text) {
     if (/\.tsv$/i.test(name)) return '\t';
     const first = text.slice(0, text.search(/\r|\n|$/));
     const count = (c) => first.split(c).length - 1;
     return count(';') > count(',') && count(';') >= count('\t') ? ';' : count('\t') > count(',') ? '\t' : ',';
   }
-  /** Quoted fields, doubled quotes and embedded newlines; stops after `maxRows` rows. */
   function parseDelimited(text, delimiter, maxRows) {
     const rows = []; let row = [], field = '', quoted = false;
     const endField = () => { row.push(field); field = ''; };
@@ -117,7 +112,7 @@
   function renderTable(rows, { header = true, letters = false } = {}) {
     const cols = Math.min(MAX_COLS, Math.max(1, ...rows.map(r => r.length)));
     const table = el('table', 'doc-table');
-    const start = header && !letters ? 1 : 0; // the first CSV row is the header; a sheet gets A, B, C instead
+    const start = header && !letters ? 1 : 0;
     if (letters || header) {
       const tr = el('tr'), head = el('thead');
       tr.append(el('th', 'doc-row-no', ''));
@@ -136,7 +131,6 @@
     return wrap;
   }
 
-  // ---------- viewer frame ----------
   function frame(name, info) {
     const root = el('div', 'doc-preview'), head = el('div', 'doc-preview-head');
     const badge = el('span', 'doc-preview-ext', extension(name));
@@ -161,7 +155,6 @@
       code.append(fragment);
       const render = MARKDOWN_EXT.test(name) && typeof window.attachmentDocs?.renderMarkdown === 'function' ? window.attachmentDocs.renderMarkdown : null;
       if (render) {
-        // Markdown opens formatted, like in a chat message; "Source" shows the numbered lines.
         const page = el('div', 'doc-md msg-body');
         try { page.append(render(shown.join('\n'))); } catch { page.replaceChildren(); }
         if (page.childNodes.length) {
@@ -208,7 +201,6 @@
     return { element: view.root, dispose: () => { disposed = true; } };
   }
 
-  // ---------- Word and Excel (a small zip reader; no dependencies) ----------
   async function inflate(raw, limit) {
     const reader = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader(), chunks = [];
     let total = 0;
@@ -296,7 +288,7 @@
         const resolved = resolveRel(basePart, target);
         if (id && resolved) rels.set(id, { part: resolved, type });
       }
-    } catch { /* ignore broken rels */ }
+    } catch {   }
     return rels;
   }
 
@@ -323,7 +315,7 @@
         if (!data || !data.length) continue;
         urls.set(rId, { url: makeBlobUrl(data, mime, bucket), name: target.split('/').at(-1) || 'image' });
         loaded++;
-      } catch { /* skip unreadable media */ }
+      } catch {   }
     }
     return urls;
   }
@@ -525,7 +517,6 @@
     return { element: view.root, dispose: () => { disposed = true; delegate?.dispose?.(); } };
   }
 
-  // ---------- PowerPoint (.pptx) native slide reader & layer inspector ----------
   const PPTX_KIND_ICONS = {
     text: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3.5h10M8 3.5v9M5.75 12.5h4.5"/></svg>',
     shape: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linejoin="round" aria-hidden="true"><rect x="2.75" y="3.5" width="10.5" height="9" rx="1.8"/></svg>',
@@ -683,7 +674,7 @@
           }
         }
         notes = lines.join('\n');
-      } catch { /* ignore broken notes */ }
+      } catch {   }
     }
     return { items, layers, notes, background: null, slideSize: { cx: 12192000, cy: 6858000, aspectRatio: 16 / 9 } };
   }
@@ -841,10 +832,8 @@
       content.append(el('span', '', layer.rawName || 'Chart'));
     }
 
-    // Miniature z-index pill shown on each separated plane in Fanned-Out mode
     const zChip = el('span', 'pptx-fan-chip', `z${layer.zIndex}`);
     zChip.setAttribute('aria-hidden', 'true');
-    // Floating selection tag attached to the layer itself when Fanned-Out mode is active
     const floatTag = el('span', 'pptx-layer-float-tag');
     buildLayerTagContent(floatTag, layer);
     floatTag.setAttribute('aria-hidden', 'true');
@@ -920,7 +909,6 @@
     card.style.setProperty('--slide-ar', String(Math.max(1.1, Math.min(2.4, aspectRatio || 16 / 9))));
     stage.append(card);
 
-    // Selection detail bar (unobtrusive strip beneath slide stage)
     const selBar = el('div', 'pptx-selection-bar');
     selBar.hidden = true;
     selBar.setAttribute('role', 'region');
@@ -934,7 +922,6 @@
 
     mainCol.append(stage, selBar, notesWrap);
 
-    // Collapsible right-hand Layers panel
     const panel = el('aside', 'pptx-layers-panel');
     panel.setAttribute('aria-label', 'Slide layers');
     const panelHead = el('div', 'pptx-layers-head');
@@ -953,7 +940,6 @@
 
     workspace.append(mainCol, panel);
 
-    // Toolbar controls (slide nav + Layers toggle + Fan out toggle + Cycle underneath)
     const controls = el('div', 'pdf-preview-controls doc-slide-controls pptx-controls');
     const prev = el('button', 'pptx-nav-btn', '‹'); prev.type = 'button'; prev.setAttribute('aria-label', 'Previous slide');
     const status = el('span', 'pptx-slide-status'); status.setAttribute('role', 'status');
@@ -1257,7 +1243,7 @@
           const slot = layer.kind === 'group' ? Math.max(0, visualIdx - 0.35) : visualIdx++;
           const node = buildPptxLayerElement(layer, slot, totalVisual);
           node.addEventListener('click', (e) => {
-            if (!fannedOut) return; // Flat mode uses coordinate hit-testing on canvas so Alt+Click cycles covered layers cleanly
+            if (!fannedOut) return;
             e.stopPropagation();
             selectLayer(layer.layerId, { scrollRow: true });
           });
@@ -1455,7 +1441,6 @@
     return { element: view.root, dispose: () => { disposed = true; cleanupDeck?.(); revokeAll(blobUrls); } };
   }
 
-  // ---------- Apple iWork (.pages, .numbers, .key) ----------
   function iworkViewer(attachment, name, fmt) {
     const ext = (/\.([a-z0-9]+)$/i.exec(name || '')?.[1] || 'pages').toLowerCase();
     const appLabel = ext === 'numbers' ? 'Numbers spreadsheet' : ext === 'key' ? 'Keynote presentation' : 'Pages document';
@@ -1636,15 +1621,12 @@
     return { element: view.root, dispose: () => { disposed = true; } };
   }
 
-  // ---------- audio and video ----------
   const mediaInfo = new Map();
   let playableResolver = null;
-  /** The host's playable copy of an attachment the editor could not decode (WebM, MKV, AAC in MP4), or null. */
   function playableFallback(attachment, failedUri) {
     if (!playableResolver || !attachment?.path) return Promise.resolve(null);
     return Promise.resolve(playableResolver(attachment.path)).then((uri) => (uri && uri !== failedUri ? uri : null), () => null);
   }
-  /** Duration, and for video one still frame, read from the file's metadata without playing it. */
   function inspectMedia(attachment: any, video: boolean) {
     if (!mediaInfo.has(attachment.uri)) {
       const result = new Promise((resolve, reject) => {
@@ -1749,11 +1731,10 @@
         media.muted = Boolean(srcVideo.muted);
         media.loop = Boolean(srcVideo.loop);
         if (Number.isFinite(srcVideo.currentTime) && srcVideo.currentTime > 0 && srcVideo.currentTime < (media.duration || Infinity)) {
-          try { media.currentTime = srcVideo.currentTime; } catch { /* ignore unseekable streams */ }
+          try { media.currentTime = srcVideo.currentTime; } catch {   }
         }
       }
     });
-    // Videos go through the host first: it hands back a converted MP4 when the editor would fail or play it silently.
     if (isVideo && playableResolver && attachment.path) {
       void playableFallback(attachment, null).then((uri) => { if (!disposed) media.src = uri || attachment.uri; });
       converting = true;
@@ -1768,7 +1749,7 @@
           srcVideo.muted = Boolean(media.muted);
           srcVideo.loop = Boolean(media.loop);
           if (Number.isFinite(media.currentTime) && media.currentTime >= 0) {
-            try { srcVideo.currentTime = media.currentTime; } catch { /* ignore */ }
+            try { srcVideo.currentTime = media.currentTime; } catch {   }
           }
         }
         media.pause(); media.removeAttribute('src'); media.load();
@@ -1797,8 +1778,6 @@
     }
     let vp, dispose;
     if (existing) {
-      // Adopt the already-rendered inline CAD viewport directly so camera, section, explode, paint,
-      // visibility, measurements, and GPU buffers carry over instantaneously without re-parsing.
       vp = existing;
       const elNode = vp.element;
       const originParent = elNode.parentNode;
@@ -1938,8 +1917,6 @@
     }
   }
 
-  // ---------- chip thumbnail ----------
-  /** The small tile on a chip, plus a promise for the chip's second line once the file has been read. */
   function thumbnail(attachment, fmt) {
     const type = kind(attachment), tile = el('span', `attachment-doc is-${type}`);
     tile.setAttribute('aria-hidden', 'true');

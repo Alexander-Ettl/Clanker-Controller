@@ -1,8 +1,3 @@
-// Visual + behavioral verification for:
-// 1. Refined PR/Issue hover card (light & dark)
-// 2. Inspect modal matching Open in Stage layout at modal scale (with Markdown, images, timeline, highlight-to-quote)
-// 3. GitHub Stage discussion rendering (proper GFM Markdown, viewable <img> attachments, GitHub timeline, Clanker quote bar)
-// 4. Quoted snippet landing in Clanker's composer reply bud with Issue/PR iconography
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,7 +11,6 @@ const { renderGithubStageHtml } = require('../lib/stage-manager.ts');
 const outDir = path.resolve(process.env.GH_POLISH_OUT || 'out/ui-review/github-polish');
 fs.mkdirSync(outDir, { recursive: true });
 
-// Render a crisp real PNG mimicking Jonas's "Thinking" screenshot attachment in Issue #17
 const ATTACHMENT_URL = 'https://github.com/user-attachments/assets/c20ef4f0-25ab-4dcc-be7e-c93c7f874a36';
 async function makeAttachmentPng(browser) {
   const p = await browser.newPage({ viewport: { width: 164, height: 44 }, deviceScaleFactor: 2 });
@@ -148,7 +142,6 @@ try {
     });
   };
 
-  // Part A: Chat webview — Hover card + Inspect modal + Quote into composer
   for (const theme of ['light', 'dark']) {
     const { page, problems } = await openChat(browser, { width: 860, height: 780, scale: 2, realTime: true });
     await routeGithubMedia(page);
@@ -170,14 +163,12 @@ try {
     await send({ type: 'routing', agentId: 'gemini', modelLabel: 'Gemini 4' });
     await send({ type: 'delta', text: 'Added **Silly** and **Unhinged** opt-in wording modes for #17.' });
 
-    // 1. Hover #17 chip -> refined Liquid Glass hover card
     const chip = page.locator('.sent-mention[data-ref-num="17"]').first();
     await chip.hover();
     const hoverCard = page.locator('.gh-hover-card');
     await hoverCard.waitFor({ state: 'visible' });
     await page.waitForTimeout(80);
 
-    // Assert no raw <img> HTML leaked into hover excerpt
     const hoverText = await hoverCard.innerText();
     assert.ok(!hoverText.includes('<img'), 'hover card excerpt must strip raw <img> HTML');
     assert.match(hoverText, /enhance wording for running prompt/);
@@ -189,13 +180,11 @@ try {
       clip: { x: Math.max(0, hBox.x - 14), y: Math.max(0, hBox.y - 14), width: Math.min(860, hBox.width + 28), height: hBox.height + 56 },
     });
 
-    // 2. Click Inspect -> unified GitHub Stage-parity modal with rendered Markdown, real <img>, discussion timeline
     await hoverCard.locator('[data-gh-act="inspect"]').click();
     const modalSheet = page.locator('#refInspectModal .fs-modal-sheet');
     await modalSheet.waitFor({ state: 'visible' });
     await page.waitForTimeout(100);
 
-    // Verify rendered Markdown & image (NOT raw ** or <img)
     const modalBodyText = await modalSheet.locator('.ref-inspect-body').innerText();
     assert.ok(!modalBodyText.includes('<img'), 'Inspect modal must render <img> as real image, not literal HTML');
     assert.ok(!modalBodyText.includes('**What are you trying to do?**'), 'Inspect modal must render Markdown bold');
@@ -203,7 +192,6 @@ try {
     assert.equal(await modalSheet.locator('.ghv-card').count(), 3, 'Inspect modal renders OP + 2 discussion comments');
     assert.equal(await modalSheet.locator('.fs-modal-count').isVisible(), false, 'Empty modal count circle must be hidden');
 
-    // Highlight text in the first discussion comment (keeping header, OP + image, and discussion in view)
     await page.evaluate(() => {
       const body = document.querySelector('#refInspectModal .ref-inspect-body');
       body.scrollTop = 0;
@@ -227,7 +215,6 @@ try {
       clip: { x: Math.max(0, mBox.x - 10), y: Math.max(0, mBox.y - 10), width: Math.min(860, mBox.width + 20), height: Math.min(780, mBox.height + 20) },
     });
 
-    // Click Ask Clanker -> adds Issue quote chip to composer & closes modal
     await page.locator('.ghv-quote-bar [data-ghv-act="ask"]').click();
     await page.waitForTimeout(80);
     assert.equal(await page.locator('#refInspectModal').isHidden(), true, 'Ask Clanker closes modal smoothly');
@@ -248,7 +235,6 @@ try {
     await page.close();
   }
 
-  // Part B: GitHub Stage full layout with Issue #17 (Markdown, <img>, Discussion timeline, floating Clanker quote bar)
   for (const theme of ['light', 'dark']) {
     const page = await browser.newPage({ viewport: { width: 1020, height: 760 }, deviceScaleFactor: 2 });
     await routeGithubMedia(page);
@@ -277,14 +263,12 @@ try {
     }
     await page.waitForTimeout(80);
 
-    // Assert full Markdown + image + discussion rendering
     const stageText = await page.locator('#ghDetail').innerText();
     assert.ok(!stageText.includes('<img'), 'Stage must render <img> as real image');
     assert.ok(!stageText.includes('**Truthful state first:**'), 'Stage must render bold Markdown in comments');
     assert.equal(await page.locator('#ghDetail .ghv-img-frame img').count(), 1, 'Stage displays inline image');
     assert.equal(await page.locator('#ghDetail .ghv-card').count(), 3, 'Stage shows OP + 2 discussion comments');
 
-    // Highlight text in the first discussion comment (keeping header, OP + image, and discussion in view)
     await page.evaluate(() => {
       const detail = document.querySelector('#ghDetail');
       detail.scrollTop = 0;
@@ -304,7 +288,6 @@ try {
 
     await page.screenshot({ path: path.join(outDir, `stage-${theme}.png`) });
 
-    // Click Quote to Clanker -> verifies postMessage + toast confirmation
     await page.locator('#ghQuotePop').click();
     await page.waitForTimeout(60);
     const msg = posted.at(-1);

@@ -1,14 +1,9 @@
 'use strict';
 
-// The editor's own syntax colours for chat code blocks. VS Code gives webviews
-// UI colours as CSS variables but no token colours, so this reads the active
-// colour theme's file (following its "include" chain) plus the user's
-// editor.tokenColorCustomizations, and hands Shiki a VS Code theme object.
 
 const fs = require('node:fs');
 const path = require('node:path');
 
-/** JSON with comments and trailing commas, as theme files are written. */
 function parseJsonc(text) {
   let out = '';
   for (let i = 0; i < text.length; i += 1) {
@@ -30,19 +25,16 @@ function parseJsonc(text) {
   return JSON.parse(out.replace(/,(\s*[}\]])/g, '$1'));
 }
 
-/** A theme file and everything it includes, included files first. */
 function loadThemeFile(file, depth = 0) {
   const json = parseJsonc(fs.readFileSync(file, 'utf8').replace(/^﻿/, ''));
   const base = json.include && depth < 8 ? loadThemeFile(path.resolve(path.dirname(file), json.include), depth + 1) : { colors: {}, tokenColors: [] };
   return {
     type: json.type || base.type,
     colors: { ...base.colors, ...(json.colors || {}) },
-    // A .tmTheme path (plist) is left out: rare, and Shiki wants rule objects.
     tokenColors: [...base.tokenColors, ...(Array.isArray(json.tokenColors) ? json.tokenColors : [])],
   };
 }
 
-// The simple keys of editor.tokenColorCustomizations, as the scopes VS Code maps them to.
 const SIMPLE_SCOPES = {
   comments: ['comment', 'punctuation.definition.comment'],
   strings: ['string'],

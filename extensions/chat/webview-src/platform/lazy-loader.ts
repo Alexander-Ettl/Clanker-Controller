@@ -1,6 +1,3 @@
-// On-demand script loader for heavy media/viewer modules (UI-01 Phase 3).
-// Defers parsing ~722 KB of CAD/Office/GitHub scripts until a preview actually opens,
-// while preserving strict CSP compliance (same-origin webview URI + inherited script nonce).
 
 export interface LazyAssetMap {
   cadParsers?: string;
@@ -255,8 +252,6 @@ async function ensureBundle<T>(
 }
 
 export async function ensureCadViewer(): Promise<Record<string, unknown> | null> {
-  // The viewport rules (.cad-stage grid, canvas, HUD) live in attachment-docs.css. Live CAD cards
-  // can mount before any other rich preview has loaded it, so load it alongside the scripts.
   const css = window.CLANKER_LAZY_ASSETS?.attachmentDocsCss
     ? loadStylesheetOnce('attachmentDocsCss').catch(() => {})
     : Promise.resolve();

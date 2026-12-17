@@ -31,7 +31,6 @@ await fs.mkdir(sessionDir, { recursive: true });
 
 const browser = await chromium.launch({ channel: process.platform === 'win32' ? 'msedge' : undefined });
 try {
-  // ---- Part 1: FILELINK-01 (wide dark + narrow light) ----
   const doc = await PDFDocument.create();
   doc.addPage([360, 220]).drawText('KT2 Konstruktionsreferenz Mechanik', { x: 24, y: 120 });
   const pdfPath = path.join(drawingsDir, 'KT2_Konstruktionsreferenz_Mechanik.pdf');
@@ -53,7 +52,6 @@ try {
       return route.fulfill({ contentType: ct, path: target });
     });
 
-    // Write a crisp PNG in Projekt/05_Zeichnungen
     const pngUri = await page.evaluate(() => {
       const c = document.createElement('canvas');
       c.width = 240; c.height = 140;
@@ -113,7 +111,6 @@ try {
       await imgCard.waitFor({ timeout: 10000 });
       await page.waitForTimeout(250);
 
-      // Assert both PDF and PNG are clickable file badges, while missing PDF reverted to plain text!
       const badgeCheck = await page.evaluate(() => {
         const badges = [...document.querySelectorAll('.msg-body .file-badge')];
         return {
@@ -131,7 +128,6 @@ try {
       assert.equal(badgeCheck.badges.some((b) => b.text?.includes('Nonexistent_Drawing.pdf')), false, 'missing bare PDF must degrade to plain text');
       assert.match(badgeCheck.bodyText, /Nonexistent_Drawing\.pdf/, 'missing bare PDF text must still appear in message');
 
-      // Assert PDF card has markup/download/expand/open buttons
       assert.ok(await pdfCard.locator('.chat-media-download').count() >= 1);
       assert.ok(await pdfCard.locator('.chat-media-popout').count() >= 2);
 
@@ -147,7 +143,6 @@ try {
     }
   }
 
-  // ---- Part 2: LIVE3D-01 (real Blender .blend -> interactive 3D + failed build actionable error) ----
   const hasBlender = spawnSync('blender', ['--version'], { stdio: 'ignore' }).status === 0;
   const { page, problems } = await openChat(browser, { width: 640, height: 840, realTime: true });
   const { ChatWindowHost } = require('../extension.ts');
@@ -207,13 +202,11 @@ try {
   assert.equal(await page.locator('.live-cad-card .live-cad-retry-btn').isVisible(), true);
   await page.locator('.live-cad-card').screenshot({ path: path.join(outDir, 'live3d-error-dark.png') });
 
-  // 2b. Real Blender 5.x .blend -> GLB interactive preview mounts cleanly!
   if (hasBlender) {
     const blendFile = path.join(root, 'scene_cube.blend');
     const pyFile = path.join(root, 'make_cube.py');
     await fs.writeFile(pyFile, `import bpy\nbpy.ops.wm.save_as_mainfile(filepath=${JSON.stringify(blendFile)})\n`);
     execFileSync('blender', ['--background', '--factory-startup', '-noaudio', '--python', pyFile], { stdio: 'ignore' });
-    // Pre-verify blendToGlb succeeds on Blender 5.x
     const glb = await blendToGlb(blendFile);
     assert.ok(glb.size > 64);
 

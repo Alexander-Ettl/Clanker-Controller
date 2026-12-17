@@ -1,9 +1,5 @@
 'use strict';
 
-// Shared workspace-confined ACP v1 host capability handlers (`fs/*` & `terminal/*`).
-// Used by both `AcpClient` (JS ACP bridge) and `RustStreamEngine` / `CoreSidecarClient` /
-// `ClankerdClient` (when Rust `AcpDriver` forwards host callbacks via `RequestCapability`)
-// so zero path-containment or terminal-cleanup security logic is duplicated.
 
 const { spawn, execFile, execFileSync } = require('node:child_process');
 const crypto = require('node:crypto');
@@ -38,7 +34,6 @@ function rpcError(code, message, data = undefined) {
   return err;
 }
 
-/** Converts an error (including JSON-RPC `-32602` path-escape errors) to a Clanker Core v1 `RpcError` payload. */
 function formatCapabilityRpcError(err) {
   const rawCode = err?.code;
   const message = err?.message || String(err);
@@ -81,11 +76,11 @@ function killChildTree(child) {
   const pid = child.pid;
   if (Number.isInteger(pid) && pid > 1) {
     if (process.platform === 'win32') {
-      try { child.kill(); } catch { /* best effort */ }
+      try { child.kill(); } catch {   }
       try {
         const killer = execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
         killer.unref?.();
-      } catch { /* best effort */ }
+      } catch {   }
       return;
     }
     const descendants = [];
@@ -107,22 +102,22 @@ function killChildTree(child) {
       }
     };
     walk(pid);
-    try { child.kill('SIGTERM'); } catch { /* gone */ }
+    try { child.kill('SIGTERM'); } catch {   }
     for (const d of descendants.reverse()) {
-      try { process.kill(d, 'SIGTERM'); } catch { /* gone */ }
+      try { process.kill(d, 'SIGTERM'); } catch {   }
     }
     const timer = setTimeout(() => {
       if (child.exitCode === null && child.signalCode === null) {
-        try { child.kill('SIGKILL'); } catch { /* gone */ }
+        try { child.kill('SIGKILL'); } catch {   }
       }
       for (const d of descendants) {
-        try { process.kill(d, 'SIGKILL'); } catch { /* gone */ }
+        try { process.kill(d, 'SIGKILL'); } catch {   }
       }
     }, 200);
     timer.unref?.();
     return;
   }
-  try { child.kill('SIGTERM'); } catch { /* gone */ }
+  try { child.kill('SIGTERM'); } catch {   }
 }
 
 function resolveSpawnSpec(command, args = []) {
@@ -146,11 +141,6 @@ function tryRealpath(target) {
   }
 }
 
-/**
- * Resolves `targetPath` relative to `cwd` and strictly validates that both its lexical path
- * and its symlink-resolved real path remain inside `workspaceRoots` (or `[cwd]`).
- * Rejects `..` traversals and symlink escapes with JSON-RPC error `-32602`.
- */
 function resolveWorkspacePath(targetPath, { cwd = process.cwd(), workspaceRoots = null, forWrite = false } = {}) {
   if (typeof targetPath !== 'string' || !targetPath.trim() || targetPath.includes('\0')) {
     throw rpcError(ERR_INVALID_PARAMS, 'Invalid file path');
@@ -207,7 +197,6 @@ function resolveWorkspacePath(targetPath, { cwd = process.cwd(), workspaceRoots 
       if (realLink) {
         resolvedReal = trailingSegments.length ? path.join(realLink, ...trailingSegments) : realLink;
       } else {
-        // Dangling symlink: resolve its link target relative to its directory and verify containment.
         const linkTarget = fs.readlinkSync(cur);
         const linkBase = tryRealpath(path.dirname(cur)) || path.dirname(cur);
         const resolvedLink = path.resolve(linkBase, linkTarget);
@@ -228,7 +217,6 @@ function resolveWorkspacePath(targetPath, { cwd = process.cwd(), workspaceRoots 
   }
 
   if (!forWrite && trailingSegments.length > 0) {
-    // Allow readFile caller to handle ENOENT cleanly after containment passed.
     return resolvedReal;
   }
   return resolvedReal;
@@ -282,7 +270,6 @@ function appendBoundedBuffer(record, chunk) {
 function readBoundedBufferUtf8(record) {
   if (!record.chunks || record.chunks.length === 0) return '';
   const combined = record.chunks.length === 1 ? record.chunks[0] : Buffer.concat(record.chunks);
-  // If truncated mid-UTF-8 sequence, skip leading continuation bytes (10xxxxxx).
   let start = 0;
   if (record.truncated) {
     while (start < combined.length && (combined[start] & 0xc0) === 0x80) start += 1;
@@ -309,10 +296,6 @@ function canHandleMethod(method, clientCapabilities) {
   return false;
 }
 
-/**
- * Stateful host capability executor owning workspace-confined `fs/*` operations and
- * bounded-buffer `terminal/*` child processes for one ACP client or chat engine.
- */
 class AcpHostCapabilities {
   _cwd: any;
   _getCwd: any;
@@ -346,8 +329,8 @@ class AcpHostCapabilities {
     this.spawn = spawnImpl;
     this.killTree = killTree;
 
-    this._terminals = new Map(); // terminalId -> TerminalRecord
-    this._releasedTerminalOutputs = new Map(); // terminalId -> string
+    this._terminals = new Map();
+    this._releasedTerminalOutputs = new Map();
   }
 
   static isCapabilityMethod(method) {
@@ -398,7 +381,7 @@ class AcpHostCapabilities {
     for (const [id, rec] of this._terminals.entries()) {
       this._terminals.delete(id);
       if (!rec.exited && rec.child) {
-        try { this.killTree(rec.child); } catch { /* ignore */ }
+        try { this.killTree(rec.child); } catch {   }
       }
       if (!rec.exited) {
         rec.exited = true;
@@ -441,7 +424,6 @@ class AcpHostCapabilities {
       }
       const resolved = resolveWorkspacePath(params?.path, { ...workspaceOpts, forWrite: true });
       await fs.promises.mkdir(path.dirname(resolved), { recursive: true });
-      // Re-validate after mkdir to prevent symlink races.
       const verified = resolveWorkspacePath(resolved, { ...workspaceOpts, forWrite: true });
       await fs.promises.writeFile(verified, params.content, 'utf8');
       return {};

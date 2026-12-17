@@ -60,7 +60,6 @@ try {
     await page.waitForTimeout(250);
     await cards.screenshot({ path: path.join(outDir, `usage-ring-loader-${theme}.png`) });
 
-    // Once real quotas arrive, loading clears cleanly and real fills render.
     await page.evaluate(() => {
       const now = Date.now() / 1000;
       const win = (remaining, reset, minutes = 300) => ({ remaining, used: 100 - remaining, windowMinutes: minutes, resetsAt: now + reset });

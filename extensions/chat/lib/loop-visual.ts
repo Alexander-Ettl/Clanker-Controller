@@ -24,13 +24,12 @@ const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': '
 const freePort = () => new Promise((resolve, reject) => { const server = net.createServer(); server.once('error', reject); server.listen(0, '127.0.0.1', () => { const { port } = server.address(); server.close(() => resolve(port)); }); });
 const get = async (url, ms = 4000) => { try { const response = await fetch(url, { signal: AbortSignal.timeout(ms), redirect: 'follow' }); return { status: response.status, text: await response.text() }; } catch { return null; } };
 
-/** Serves a folder of static files on a free port. */
 async function serveStatic(root) {
   const base = path.resolve(root);
   const server = http.createServer((request, response) => {
     let file = path.join(base, decodeURIComponent(new URL(request.url, 'http://x').pathname));
     if (!file.startsWith(base)) { response.writeHead(403).end(); return; }
-    try { if (fs.statSync(file).isDirectory()) file = path.join(file, 'index.html'); } catch { /* 404 below */ }
+    try { if (fs.statSync(file).isDirectory()) file = path.join(file, 'index.html'); } catch {   }
     if (!fs.existsSync(file) && fs.existsSync(`${file}.html`)) file = `${file}.html`;
     if (!fs.existsSync(file)) { response.writeHead(404).end('Not found'); return; }
     response.writeHead(200, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream' });
@@ -40,7 +39,6 @@ async function serveStatic(root) {
   return { url: `http://127.0.0.1:${server.address().port}`, stop: () => new Promise(resolve => server.close(resolve)) };
 }
 
-/** Starts the project's own dev script on a free port and waits until it answers. Returns `{url, stop}`. */
 async function startDevServer(profile, checkout, signal, { readyMs = 120000 } = {}) {
   const npm = npmCommand();
   if (!npm) throw new Error('npm was not found, so the dev server cannot start.');
@@ -105,7 +103,6 @@ async function discoverRoutes(profile, checkout, baseUrl, { visorDir = null, sig
   return { routes: [...routes].slice(0, MAX_ROUTES), provider };
 }
 
-/** Which provider fits this project. `choice` is the user's setting: auto, visor, playwright or off. */
 function chooseProvider(profile, choice = 'auto') {
   if (choice === 'off') return { id: 'none', reason: 'Visual checks are turned off for this loop.' };
   if (!fs.existsSync(SITE_SCRIPT)) return { id: 'none', reason: 'The visual test harness is not installed with this extension.' };
@@ -115,10 +112,6 @@ function chooseProvider(profile, choice = 'auto') {
   return { id: 'none', reason: 'No web pages found in this project (no dev script and no index.html).' };
 }
 
-/**
- * Captures the pages and measures them. Resolves `{ok, provider, reason?, captureDir, report, routes, baselineDir}`.
- * `accept` stages this capture's pictures in `<captureDir>/next-baseline` for the caller to adopt.
- */
 async function capture({ profile, checkout, directory, name = 'capture', signal, choice = 'auto', baselineDir, accept = true, visorDir = null, onActivity, server = null }) {
   const picked = chooseProvider(profile, choice);
   if (picked.id === 'none') return { ok: false, skipped: true, provider: 'none', reason: picked.reason };

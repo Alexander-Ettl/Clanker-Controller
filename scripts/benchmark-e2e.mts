@@ -36,7 +36,7 @@ function locateSetiThemeDir() {
           candidates.push(path.join(localOpt, entry, 'resources', 'app', 'extensions', 'theme-seti'));
         }
       }
-    } catch { /* ignore unreadable opt dir */ }
+    } catch {   }
   }
   return candidates.find((dir) => fs.existsSync(path.join(dir, 'package.json'))) || null;
 }
@@ -235,7 +235,6 @@ async function measureWebviewE2E() {
   const { historyPage } = require(path.join(root, 'extensions/chat/lib/chat-history.ts'));
   const browser = await chromium.launch({ headless: true });
   try {
-    // 1. Cold startup (3 fresh pages)
     const startupSamples = [];
     let staticMetrics = null;
     for (let i = 0; i < 3; i++) {
@@ -274,7 +273,6 @@ async function measureWebviewE2E() {
       await page.close();
     }
 
-    // 2. Interactive operations on one live page
     const { page, problems } = await openChat(browser, { width: 1100, height: 900, realTime: true });
     const send = (data) => page.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
     const raf = () => page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
@@ -283,7 +281,6 @@ async function measureWebviewE2E() {
     const paged100 = { id: 'bench-paged', ...historyPage(msgs100) };
     const full100 = { id: 'bench-full', messages: msgs100 };
 
-    // 2a. chatLoaded (paged 100 turns)
     const pagedSamples = [];
     for (let i = 0; i < 5; i++) {
       await send({ type: 'chatLoaded', chat: { id: 'empty', messages: [] } });
@@ -297,7 +294,6 @@ async function measureWebviewE2E() {
       pagedSamples.push(ms);
     }
 
-    // 2b. chatLoaded (full 100 turns)
     const fullSamples = [];
     for (let i = 0; i < 3; i++) {
       await send({ type: 'chatLoaded', chat: { id: 'empty', messages: [] } });
@@ -311,7 +307,6 @@ async function measureWebviewE2E() {
       fullSamples.push(ms);
     }
 
-    // 2c. Live streaming (60 chunks on top of paged 100-turn chat)
     await send({ type: 'chatLoaded', chat: paged100, running: { agentId: 'codex', modelLabel: 'GPT 6.1 Sol Medium', startedAt: Date.now() } });
     await raf();
     const chunks = [
@@ -336,7 +331,6 @@ async function measureWebviewE2E() {
       return times;
     }, chunks);
 
-    // 2d. Chat switching (chatLoading -> chatLoaded x 5)
     const switchSamples = [];
     for (let i = 0; i < 5; i++) {
       const target = { ...paged100, id: `switch-${i}` };
@@ -350,7 +344,6 @@ async function measureWebviewE2E() {
       switchSamples.push(ms);
     }
 
-    // 2e. Find in chat
     const findMs = await page.evaluate(async () => {
       const t0 = performance.now();
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true }));
@@ -365,7 +358,6 @@ async function measureWebviewE2E() {
       return elapsed;
     });
 
-    // 2f. Settings modal open (cold lazy-load + warm reopen) + tab switches
     const settingsTiming = await page.evaluate(async () => {
       const t0 = performance.now();
       window.dispatchEvent(new MessageEvent('message', { data: { type: 'openSettings' } }));
@@ -387,7 +379,6 @@ async function measureWebviewE2E() {
       }
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
       await new Promise(r => requestAnimationFrame(r));
-      // Warm reopen
       const tw0 = performance.now();
       window.dispatchEvent(new MessageEvent('message', { data: { type: 'openSettings' } }));
       await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -397,7 +388,6 @@ async function measureWebviewE2E() {
       return { openMs: Number(openMs.toFixed(2)), warmOpenMs: Number(warmOpenMs.toFixed(2)), tabTimes };
     });
 
-    // 2g. Composer @ mention popup with 2000 workspace files
     const fakeFiles = Array.from({ length: 2000 }, (_, i) => `src/module-${Math.floor(i / 20)}/component-${i}.ts`);
     await send({ type: 'workspaceFiles', root: '/repo', files: fakeFiles });
     const mentionMs = await page.evaluate(async () => {
@@ -415,7 +405,6 @@ async function measureWebviewE2E() {
       return Number(ms.toFixed(2));
     });
 
-    // 2h. Editor file icon theme push on 12-turn rendered transcript
     let iconApplyMs = null;
     const setiExt = locateSetiThemeDir();
     if (setiExt) {

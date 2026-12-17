@@ -5,14 +5,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 static REQUESTED: AtomicBool = AtomicBool::new(false);
 
-/// True once a termination signal arrived.
 pub fn requested() -> bool {
     REQUESTED.load(Ordering::SeqCst)
 }
 
 #[cfg(unix)]
 extern "C" fn on_signal(_signal: libc::c_int) {
-    // Only async-signal-safe work here: a single atomic store.
     REQUESTED.store(true, Ordering::SeqCst);
 }
 

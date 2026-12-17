@@ -484,7 +484,8 @@ test('Send queue to Dot reserves mixed work and removes only confirmed prompts',
   await host.handleMessage(message);
   assert.equal(replies.at(-1).error, undefined);
   assert.equal(sent[0].autoApply, true);
-  assert.equal(sent[0].context, undefined, 'chat is a reference, not a copied transcript');
+  assert.equal(sent[0].context, undefined, 'legacy automatic history is removed');
+  assert.equal(sent[0].handoffLedger, undefined, 'historic excerpts are opt-in');
   assert.equal(sent[0].chatId, chat.id);
   assert.deepEqual(sent[0].contextCard, contextCard);
   assert.deepEqual(sent[0].items.map(i => i.prompt), ['first', 'second']);
@@ -499,6 +500,19 @@ test('Send queue to Dot reserves mixed work and removes only confirmed prompts',
   host.deps.getModelSettings = () => ({});
   await host.handleMessage({ ...message, keys: ['turn:q1'], autoApply: false });
   assert.equal(sent[2].autoApply, false);
+  tasks.push({ id: 'local-review', chatId: chat.id, prompt: 'Review only', status: 'pending', planMode: true });
+  await host.handleMessage({ ...message, keys: ['turn:q1', 'scheduled:local-review'], shareHandoff: true });
+  assert.equal(sent[3].autoApply, false, 'scheduled review blocks automatic application for the batch');
+  assert.equal(sent[3].items[1].intent, 'review');
+  assert.deepEqual(sent[3].contextCard, contextCard);
+  assert.equal(JSON.parse(sent[3].handoffLedger).evidence[0].text, 'background');
+  tasks.pop();
+  assert.equal(JSON.parse(sent[3].handoffLedger).mode, 'share');
+  chat['private'] = true;
+  await host.handleMessage({ ...message, keys: ['turn:q1'], shareHandoff: true });
+  assert.match(replies.at(-1).error, /private chat/);
+  assert.equal(sent.length, 4);
+  delete chat['private'];
   // An attachment-only edit while the dispatch is in flight keeps the prompt queued (it was not what was sent).
   tasks.push({ id: 's2', chatId: chat.id, prompt: 'third', status: 'pending', attachments: [] });
   services.getActiveServiceClient.mock.mockImplementation(() => ({
@@ -609,7 +623,10 @@ test('GitHub planning is explicit, does not send local context, and leaves the q
     dotsDispatchBatch: () => assert.fail('GitHub planning never dispatches Dot'),
     dotsPreviewBatch: () => assert.fail('GitHub planning never snapshots the checkout'),
   }));
-  const message = { type: 'dotsGithubPlan', chatId: chat.id, key: 'turn:q1' };
+  const message = {
+    type: 'dotsGithubPlan', chatId: chat.id, key: 'turn:q1',
+    shareHandoff: true, handoffLedger: 'local-ledger-canary', contextCard: { goal: 'local-card-canary' },
+  };
   await host.handleMessage(message);
   assert.equal(replies.at(-1).staged, true);
   assert.equal(run.queue[0], item);
@@ -617,7 +634,7 @@ test('GitHub planning is explicit, does not send local context, and leaves the q
   assert.deepEqual(Object.keys(calls[0][1]).sort(),
     ['contactId', 'paths', 'projectId', 'sessionDir', 'sourceQueueId', 'summary', 'title', 'todoIds']);
   assert.equal(calls[1][1].expectedPreviewKey, 'key-1');
-  assert.doesNotMatch(JSON.stringify(calls), /private transcript|private queued prompt|autoApply/);
+  assert.doesNotMatch(JSON.stringify(calls), /private transcript|private queued prompt|autoApply|shareHandoff|handoffLedger|contextCard|local-(ledger|card)-canary/);
   values = inputs();
   confirm.mock.mockImplementation(async () => undefined);
   await host.handleMessage(message);
@@ -641,7 +658,7 @@ test('GitHub planning is explicit, does not send local context, and leaves the q
   const submit = t.mock.method(require('../lib/dots-github-host.ts'), 'githubCommand', async (action, params) => {
     assert.equal(action, 'send');
     assert.equal(params.expectedPreviewKey, 'key-1');
-    assert.doesNotMatch(JSON.stringify(params), /private transcript|private queued prompt|autoApply/);
+    assert.doesNotMatch(JSON.stringify(params), /private transcript|private queued prompt|autoApply|shareHandoff|handoffLedger|contextCard|local-(ledger|card)-canary/);
     assert.equal(removed, '');
     return { taskId: 'gh-' + plan.id, planId: plan.id };
   });

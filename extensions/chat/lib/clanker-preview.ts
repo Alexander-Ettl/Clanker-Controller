@@ -1,16 +1,6 @@
 'use strict';
 
 const STANDALONE_ENTRY_FILE = __filename;
-// clanker-preview: lets any AI agent running in Clanker Controller use Clanker's built-in 2D & 3D
-// preview engine (cad-parsers.js + cad-viewer.js + bundled OCCT WASM) from the shell for crisp
-// screenshots, multi-angle contact sheets, geometry inspection, and automated CAD validation.
-//
-//   node ~/.clanker/clanker-preview.js render <file> [options]
-//   node ~/.clanker/clanker-preview.js sheet  <file> [options]
-//   node ~/.clanker/clanker-preview.js inspect <file> [--json]
-//   node ~/.clanker/clanker-preview.js validate <file> [--require-watertight] [--expect-size WxDxH] [--tolerance 0.5]
-//
-// Shorthand: `node ~/.clanker/clanker-preview.js <file>` runs `render`.
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -45,14 +35,13 @@ const slug = (text) => String(text || 'preview').toLowerCase().replace(/[^a-z0-9
 
 function writeIfChanged(file, content, mode = null) {
   let same = false;
-  try { same = fs.readFileSync(file, 'utf8') === content; } catch { /* new file */ }
+  try { same = fs.readFileSync(file, 'utf8') === content; } catch {   }
   if (!same) fs.writeFileSync(file, content, 'utf8');
   if (mode != null && process.platform !== 'win32') {
-    try { fs.chmodSync(file, mode); } catch { /* ignore */ }
+    try { fs.chmodSync(file, mode); } catch {   }
   }
 }
 
-/** Publishes ~/.clanker/clanker-preview.js AND a self-resolving ~/.clanker/clanker-preview wrapper script. */
 function publish({ home = homeDir(), script = STANDALONE_ENTRY_FILE, nodeBin = process.execPath } = {}) {
   fs.mkdirSync(home, { recursive: true });
   const target = fs.realpathSync(script);
@@ -92,7 +81,6 @@ function publish({ home = homeDir(), script = STANDALONE_ENTRY_FILE, nodeBin = p
   const file = path.join(home, LAUNCHER);
   writeIfChanged(file, launcher);
 
-  // Also publish an executable shell wrapper that finds Node even in non-login subshells without nvm on PATH.
   const recordedNode = nodeBin && fs.existsSync(nodeBin) ? fs.realpathSync(nodeBin) : '';
   const shEsc = (s) => `'${String(s || '').replace(/'/g, "'\\''")}'`;
   const posixWrapper = [
@@ -137,7 +125,6 @@ function publish({ home = homeDir(), script = STANDALONE_ENTRY_FILE, nodeBin = p
   return file;
 }
 
-/** Reads the user's CAD orientation settings from clanker-settings.json if present. */
 function readCadOrientationSettings() {
   const candidates = [
     process.env.CLANKER_SETTINGS_FILE,
@@ -155,7 +142,7 @@ function readCadOrientationSettings() {
         ? parsed['aiChatPanel.cadProgramOrientations']
         : {};
       return { upAxis, autoOrient, programOrientations };
-    } catch { /* ignore missing/unreadable settings */ }
+    } catch {   }
   }
   return { upAxis: 'z', autoOrient: true, programOrientations: {} };
 }
@@ -172,7 +159,7 @@ function loadPlaywright() {
     'playwright-core',
   ];
   for (const mod of roots) {
-    try { return require(mod); } catch { /* try next */ }
+    try { return require(mod); } catch {   }
   }
   throw new Error('Playwright is not installed next to Clanker Controller. Run `npm install` in the Clanker Controller repo.');
 }
@@ -185,7 +172,7 @@ async function launchBrowser() {
   } catch (err) {
     // Fallback to system Chrome / Edge if Playwright's bundled Chromium isn't installed.
     for (const channel of process.platform === 'win32' ? ['msedge', 'chrome'] : ['chrome', 'chromium', 'msedge']) {
-      try { return await pw.chromium.launch({ headless: true, channel, args: baseArgs }); } catch { /* try next */ }
+      try { return await pw.chromium.launch({ headless: true, channel, args: baseArgs }); } catch {   }
     }
     throw new Error(`Could not launch headless Chromium for clanker-preview: ${err.message}`);
   }
@@ -231,7 +218,7 @@ async function acquireRenderLock({ timeoutMs = DEFAULT_RENDER_TIMEOUT_MS } = {})
         try {
           const cur = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
           if (cur?.pid === process.pid) fs.unlinkSync(lockFile);
-        } catch { /* already removed */ }
+        } catch {   }
       };
       const onSig = () => { release(); process.exit(130); };
       process.once('SIGINT', onSig);
@@ -243,7 +230,6 @@ async function acquireRenderLock({ timeoutMs = DEFAULT_RENDER_TIMEOUT_MS } = {})
       };
     } catch (err) {
       if (err?.code !== 'EEXIST') return () => {};
-      // Recover automatically from stale or crashed lock holders.
       try {
         const raw = fs.readFileSync(lockFile, 'utf8');
         const info = raw ? JSON.parse(raw) : null;
@@ -251,7 +237,7 @@ async function acquireRenderLock({ timeoutMs = DEFAULT_RENDER_TIMEOUT_MS } = {})
         const age = Date.now() - (info?.startedAt || stat.mtimeMs);
         const holderDead = info?.pid ? !isPidAlive(Number(info.pid)) : age > 5000;
         if (holderDead || age > LOCK_STALE_MS) {
-          try { fs.unlinkSync(lockFile); } catch { /* raced */ }
+          try { fs.unlinkSync(lockFile); } catch {   }
           continue;
         }
       } catch {
@@ -319,7 +305,6 @@ function parseSection(spec) {
   return { axis, frac, absolute, sign };
 }
 
-/** Parses --section-plane nx,ny,nz:offset[:flip] (explicit model-space normal and offset in mm). */
 function parseSectionPlane(spec) {
   if (!spec) return null;
   const parts = String(spec).trim().split(':');
@@ -493,7 +478,7 @@ function maybeConvertDwg(file) {
   try {
     const res = spawnSync('dwg2dxf', ['-o', tmpOut, file], { stdio: 'ignore', timeout: 30000, windowsHide: true });
     if (res.status === 0 && fs.existsSync(tmpOut) && fs.statSync(tmpOut).size > 32) {
-      return { servePath: tmpOut, formatOverride: 'dxf', cleanup: () => { try { fs.unlinkSync(tmpOut); } catch { /* ignore */ } } };
+      return { servePath: tmpOut, formatOverride: 'dxf', cleanup: () => { try { fs.unlinkSync(tmpOut); } catch {   } } };
     }
   } catch { /* dwg2dxf unavailable; cad-parsers will fall back to embedded DWG preview */ }
   return { servePath: file, formatOverride: '', cleanup: null };
@@ -554,7 +539,7 @@ async function withBrowserWatchdog(timeoutMs, fn, sharedBrowser = null) {
     if (timer) clearTimeout(timer);
     if (onDisconnected) browser.off?.('disconnected', onDisconnected);
     if (ownsBrowser) {
-      try { await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 3000))]); } catch { /* ignore */ }
+      try { await Promise.race([browser.close(), new Promise((r) => setTimeout(r, 3000))]); } catch {   }
     }
   }
 }
@@ -695,7 +680,6 @@ async function runCadSession(cmd, file, opts) {
         window.CAD_PROGRAM_ORIENTATIONS = programOrientations;
       }, { theme, upAxis, autoOrient: cadSettings.autoOrient, programOrientations: cadSettings.programOrientations }), crashPromise]);
 
-      // Load the CAD scene through Clanker's exact cad-viewer.js + cad-parsers.js + OCCT WASM worker.
       const report = await Promise.race([page.evaluate(async ({ fileName, formatOverride, size, explicitUpAxis, mode, only, hide, section, sectionPlane, explode }) => {
         const host = document.getElementById('host');
         const vp = window.cadViewer.createViewport({ uri: '/file', name: fileName, format: formatOverride, size });
@@ -712,7 +696,6 @@ async function runCadSession(cmd, file, opts) {
         if (scene.mode === '3d') {
           vp.setRenderMode(mode);
         }
-        // Part / layer filtering (--only / --hide by name substring or 0-based index).
         const matchesFilter = (part, idx, list) => list.some((token) => {
           if (/^\d+$/.test(token)) return Number(token) === idx;
           return String(part.name || '').toLowerCase().includes(token.toLowerCase());
@@ -743,7 +726,6 @@ async function runCadSession(cmd, file, opts) {
           vp.setExplode(true, { amount: explode, instant: true, recomputeAxis: true });
         }
 
-        // Compute thorough 3D mesh health (watertight, manifold, volume, area, degenerate triangles, NaN vertices).
         const round = (n, d = 3) => (Number.isFinite(n) ? Number(n.toFixed(d)) : null);
         let meshHealth = null;
         if (scene.mode === '3d') {
@@ -937,7 +919,6 @@ async function runCadSession(cmd, file, opts) {
           ctx.fillStyle = dark ? '#111419' : '#eef0f4';
           ctx.fillRect(0, 0, totalW, totalH);
 
-          // Header bar
           ctx.fillStyle = dark ? '#f3f4f6' : '#151820';
           ctx.font = '600 16px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
           ctx.fillText(report.file, pad, 29);
@@ -971,7 +952,6 @@ async function runCadSession(cmd, file, opts) {
             ctx.roundRect(x + 0.5, y + 0.5, tileW - 1, tileH - 1, 10);
             ctx.stroke();
 
-            // View badge in top-left corner of each tile
             ctx.font = '700 11px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
             const tw = ctx.measureText(tiles[i].label).width;
             ctx.fillStyle = dark ? 'rgba(17,20,25,0.78)' : 'rgba(255,255,255,0.84)';

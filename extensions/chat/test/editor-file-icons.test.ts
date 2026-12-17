@@ -70,18 +70,15 @@ test('ICON-01: resolves font-based themes (Seti-style) with light/dark overrides
     assert.equal(ino.type, 'glyph');
     assert.equal(ino.char, String.fromCodePoint(0xE01D));
 
-    // Multi-dot extension beats single-dot extension
     const specTs = editorIcons.resolveIconFromPayload(dark.payload, 'src/app.spec.ts');
     assert.equal(specTs.char, String.fromCodePoint(0xE099));
 
-    // Exact filename wins
     const pkg = editorIcons.resolveIconFromPayload(dark.payload, 'package.json');
     assert.equal(pkg.char, String.fromCodePoint(0xE05C));
 
     // Unknown file returns null so Clanker falls back to its built-in glyph
     assert.equal(editorIcons.resolveIconFromPayload(dark.payload, 'unknown.weirdext'), null);
 
-    // Light theme picks up light override color
     const light = editorIcons.loadIconThemePayload({
       themeId: 'vs-seti',
       themeKind: 'light',
@@ -132,7 +129,6 @@ test('ICON-01: resolves SVG themes (data URI + folderNames) and handles null/dis
     assert.equal(srcFolder.type, 'image');
     assert.ok(srcFolder.src.startsWith('data:image/svg+xml;base64,'));
 
-    // Disabled iconTheme (null) returns null payload cleanly
     const disabled = editorIcons.loadIconThemePayload({ themeId: null, extensions });
     assert.equal(disabled.payload, null);
     assert.deepEqual(disabled.resourceDirs, []);

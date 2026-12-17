@@ -12,7 +12,6 @@ import { openChat } from './ui-tester/boot.mts';
 const outDir = path.resolve('out/ui-review/cad-live-preview');
 fs.mkdirSync(outDir, { recursive: true });
 
-// Minimal ASCII STL helpers to create real distinct v1 (base enclosure) and v2 (enclosure + top dial) 3D models.
 function boxTris(x0, y0, z0, x1, y1, z1) {
   const faces = [
     [[0, 0, -1], [x0, y0, z0], [x1, y1, z0], [x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]],
@@ -38,9 +37,7 @@ function cylinderTris(cx, cy, z0, z1, r, segs = 28) {
     const x0 = cx + Math.cos(a0) * r, y0 = cy + Math.sin(a0) * r;
     const x1 = cx + Math.cos(a1) * r, y1 = cy + Math.sin(a1) * r;
     const nx = Math.cos((a0 + a1) / 2), ny = Math.sin((a0 + a1) / 2);
-    // Top cap
     s += `facet normal 0 0 1\nouter loop\nvertex ${cx} ${cy} ${z1}\nvertex ${x0} ${y0} ${z1}\nvertex ${x1} ${y1} ${z1}\nendloop\nendfacet\n`;
-    // Side quad
     s += `facet normal ${nx} ${ny} 0\nouter loop\nvertex ${x0} ${y0} ${z0}\nvertex ${x1} ${y1} ${z0}\nvertex ${x1} ${y1} ${z1}\nendloop\nendfacet\n`;
     s += `facet normal ${nx} ${ny} 0\nouter loop\nvertex ${x0} ${y0} ${z0}\nvertex ${x1} ${y1} ${z1}\nvertex ${x0} ${y0} ${z1}\nendloop\nendfacet\n`;
   }
@@ -91,7 +88,6 @@ try {
     return sample;
   };
 
-  // Intercept previewFile messages pushed to window.sent so revision 1 serves stlV1 and revision 2 serves stlV2.
   await page.evaluate(({ v1Uri, v2Uri, v1Size, v2Size }) => {
     window._cadRev = 1;
     const origPush = window.sent.push.bind(window.sent);
@@ -119,11 +115,9 @@ try {
     };
   }, { v1Uri: stlV1Uri, v2Uri: stlV2Uri, v1Size: stlV1.length, v2Size: stlV2.length });
 
-  // Start an active turn
   await send({ type: 'user_echo', text: 'Design a desk dial controller enclosure in CAD' });
   await send({ type: 'routing', agentId: 'gemini', modelLabel: 'Gemini 4 Neon High' });
 
-  // Stage 1: Building shimmer state (before v1 arrives)
   await send({ type: 'liveCadProgress', active: true, engine: 'solidcraft', stepLabel: 'SolidCraft batch' });
   const card = page.locator('.live-cad-card');
   await card.waitFor({ state: 'visible' });
@@ -139,7 +133,6 @@ try {
   await card.screenshot({ path: path.join(outDir, 'live-cad-building-light.png') });
   await page.evaluate(() => document.body.classList.remove('vscode-light'));
 
-  // Stage 2: v1 3D model lands interactively while AI starts building v2
   await send({
     type: 'liveCadUpdate',
     kind: '3d',
@@ -158,7 +151,6 @@ try {
   await page.waitForTimeout(350);
   assert.equal(await card.locator('.live-cad-rev').textContent(), 'v1');
 
-  // Orbit the user's camera manually to test camera preservation across live v1 -> v2 hot-swap!
   await page.evaluate(() => {
     const vp = document.querySelector('.live-cad-viewport-wrap .cad-viewport')?._cadViewport;
     if (vp) {
@@ -170,7 +162,6 @@ try {
   });
   await page.waitForTimeout(120);
 
-  // AI starts next modeling step while v1 stays live and orbitable
   await send({ type: 'liveCadProgress', active: true, engine: 'solidcraft', stepLabel: 'Adding dial & knobs' });
   await page.evaluate(() => {
     const t = document.querySelector('.live-cad-time');
@@ -185,7 +176,6 @@ try {
   await card.screenshot({ path: path.join(outDir, 'live-cad-updating-light.png') });
   await page.evaluate(() => document.body.classList.remove('vscode-light'));
 
-  // Stage 3: v2 arrives -> hot-swaps geometry while preserving custom camera!
   await page.evaluate(() => { window._cadRev = 2; });
   await send({
     type: 'liveCadUpdate',
@@ -208,7 +198,6 @@ try {
   const camAfter = await page.evaluate(() => document.querySelector('.live-cad-viewport-wrap .cad-viewport')?._cadViewport?.getCamera?.());
   assert.ok(camAfter && Math.abs(camAfter.yaw - 1.05) < 0.02 && Math.abs(camAfter.pitch - 0.48) < 0.02, `expected preserved camera, got ${JSON.stringify(camAfter)}`);
 
-  // Also send a rendered image frame so the 3D | Render switcher appears!
   await send({
     type: 'liveCadUpdate',
     kind: 'image',
@@ -223,7 +212,6 @@ try {
   await page.waitForTimeout(150);
   assert.equal(await card.locator('.live-cad-switch').isVisible(), true);
   assert.equal(await card.locator('.live-cad-rev').textContent(), 'v3');
-  // Switch back to interactive 3D view and settle turn
   await card.locator('[data-mode="3d"]').click();
   await send({ type: 'liveCadProgress', active: false, settled: true });
   await page.waitForTimeout(250);
@@ -250,7 +238,6 @@ try {
   await page.waitForTimeout(80);
   await card.screenshot({ path: path.join(outDir, 'live-cad-ready-light.png') });
 
-  // Open viewer settings drawer to verify detected source program (SolidCraft) + save per-program orientation + Auto pill
   await card.locator('.cad-view-btn[data-action="settings"]').click();
   await page.waitForTimeout(120);
   const drawerText = await card.locator('.cad-tool-drawer').textContent();

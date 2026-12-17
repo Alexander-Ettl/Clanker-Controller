@@ -41,7 +41,6 @@ try {
     });
     await page.clock.runFor(100);
 
-    // Start a live turn with a long-running shell command.
     await send({ type: 'routing', agentId: 'claude', modelLabel: 'Claude Opus 4.6 High' });
     await send({
       type: 'tool_start',
@@ -79,12 +78,10 @@ try {
     await page.keyboard.press('Escape');
     await page.clock.runFor(60);
 
-    // 2. Detail Level 4: inline Background button IS visible on the running tool card!
     await send({ type: 'detailLevel', level: 4 });
     await page.clock.runFor(100);
     assert.equal(await bgBtn.isVisible(), true, 'Level 4 shows inline Background button');
 
-    // 3. Ctrl+Enter while busy sends steerWithoutInterrupt (does NOT interrupt running tool!).
     await clearSent();
     const input = page.locator('#promptInput');
     await input.fill('Hey, is it normal that this release build takes 10 minutes?');
@@ -96,7 +93,6 @@ try {
     assert.equal(sent.some((m: any) => m.type === 'stop'), false, 'Ctrl+Enter must NOT stop the active turn');
     assert.equal(await toolCard.evaluate((el: Element) => el.classList.contains('is-running')), true, 'Running tool card stays running');
 
-    // Simulate live streaming side reply inside the active turn while the build keeps running!
     await send({
       type: 'sideExchangeStart',
       id: 'sx-1',
@@ -117,7 +113,6 @@ try {
     await sideCard.waitFor({ state: 'visible' });
     assert.match(await sideCard.textContent() || '', /8–12 minutes/);
 
-    // Capture tight screenshot of Level 4 running card (with Background button) + inline Side Reply!
     const cardBox = await toolCard.boundingBox();
     const sideBox = await sideCard.boundingBox();
     assert.ok(cardBox && sideBox);
@@ -128,7 +123,6 @@ try {
       clip: { x: 14, y: cropY, width: 632, height: cropH },
     });
 
-    // 4. Clicking the inline Background button posts backgroundShellTool and marks card Backgrounded on ack.
     await clearSent();
     await bgBtn.click();
     await page.clock.runFor(80);
@@ -142,7 +136,6 @@ try {
     assert.equal(await toolCard.locator('.tool-bg-badge').isVisible(), true, 'Backgrounded badge appears after ack');
     assert.equal(await bgBtn.isVisible(), false, 'Background button hides once backgrounded');
 
-    // 5. Queue ••• menu while busy shows BOTH "Send without interrupting" AND "Send & interrupt"!
     await send({
       type: 'turnQueue',
       chatId: `bg-steer-${theme}`,
@@ -176,7 +169,6 @@ try {
       });
     }
 
-    // Verify clicking "Send without interrupting" sends steerQueuedTurn with mode: 'steer'.
     await clearSent();
     await sendSteerItem.click();
     await page.clock.runFor(80);

@@ -39,7 +39,6 @@ const flag = (name, fallback) => args.find((arg) => arg.startsWith(`--${name}=`)
 const name = args.find((arg) => !arg.startsWith('--'));
 const scale = Number(flag('scale', 4));
 
-// The squircle/bubble clip paths launcher.js defines on load: reused as they are, cut out of the file.
 function bubbleSetup() {
   const lines = read('launcher.js').split('\n');
   const start = lines.findIndex((line) => line.includes('defineSquircle'));
@@ -51,7 +50,6 @@ function bubbleSetup() {
 const historyItem = (agent, state, time, running) =>
   `<div class="history-item" ${agent ? `data-agent="${agent}"` : ''}><div class="history-row ${state}"><span class="history-lead">${agent ? `<span class="agent-mark" data-agent="${agent}"></span>` : '<span class="slot-mark"></span>'}</span></div><span class="history-time">${time}</span>${running ? '<span class="pending-orb history-spinner"></span>' : ''}</div>`;
 
-// The usage ring (launcher.js modelCard) and the API value figure, held in their hover state with the class `force`.
 const ringCircles = (r, pct) => `<circle class="ring-track" cx="18" cy="18" r="${r}"/><circle class="ring-fill" style="--pct:${pct}" cx="18" cy="18" r="${r}" pathLength="100"/>`;
 const ringRow = (name, pct, eta) => `<span class="ring-row" style="--pct:${pct}"><span class="ring-row-name">${name}</span><i class="ring-bar"><b></b></i><span class="ring-row-pct">${pct}%</span><span class="ring-row-eta">${eta}</span></span>`;
 const modelCard = (agent, five, week, rate, low, force) =>
@@ -74,7 +72,6 @@ function sidebar(scrolled) {
   </div></aside></div>${scrolled ? '<script>document.querySelector(".rail-scroll").scrollTop = 9999;</script>' : ''}`;
 }
 
-// Sample model lists for the settings fixtures: [agent, label, model, effort].
 const SAMPLE_MODELS = [['claude', 'Claude Opus 5.5 Medium', 'claude-opus-5-5', 'medium'], ['claude', 'Claude Sonnet 5.5 High', 'claude-sonnet-5-5', 'high'], ['codex', 'GPT 6.1 Sol Medium', 'gpt-6.1-sol', 'medium'], ['codex', 'GPT 6.1 Sol High', 'gpt-6.1-sol', 'high'], ['gemini', 'Gemini 3.8 Flash High', 'gemini-3.8-flash-high', null]]
   .map(([agent, label, model, effort]) => ({ id: `${model}-${effort || 'x'}`, agent, label, model, effort }));
 
@@ -131,8 +128,7 @@ const FIXTURES = {
       ${apiValue(true)}
     </div></div>`,
   },
-  // The whole rail in a short window, so it has to scroll: `sidebar` at the top, `sidebar-end` scrolled to the bottom.
-  sidebar: { width: 360, height: 420, body: sidebar(false) }, // (sidebar-end holds its Claude ring open, to show the pill clears the scroller's edge)
+  sidebar: { width: 360, height: 420, body: sidebar(false) },
   'sidebar-end': { width: 360, height: 420, body: sidebar(true) },
   'usage-rest': {
     width: 100,
@@ -141,9 +137,7 @@ const FIXTURES = {
       ${apiValue(false)}
     </div></div>`,
   },
-  // Chat Settings > General's CLI cards, drawn by the real settings.js; `clis-confirm` has Codex's trash can clicked.
   clis: cliFixture(false),
-  // The same cards with a fourth provider that exists only as registry data (no logo, no CSS written for it).
   'clis-four': {
     ...cliFixture(false),
     providers: [...displayList(), { id: 'cursor', name: 'Cursor', company: 'Anysphere', color: '#22d3ee', cli: 'cursor-agent', headlessApprovals: true }],
@@ -154,7 +148,6 @@ const FIXTURES = {
       .replace("gemini: { version: '1.2.14', latest: '1.2.14', outdated: false } }", "gemini: { version: '1.2.14', latest: '1.2.14', outdated: false }, cursor: {} }"),
   },
   'clis-confirm': cliFixture(true),
-  // Chat Settings > Models, with the first favorite open.
   models: {
     width: 440,
     scripts: ['model-prompts.js', 'voice-hotkey.js', 'settings.js'],
@@ -165,7 +158,6 @@ const FIXTURES = {
       api.showTab('models');
       document.querySelector('.cs-prompt-head').click();`,
   },
-  // Chat Settings > Voice, drawn by the real settings.js with sample state.
   voice: {
     width: 440,
     scripts: ['model-prompts.js', 'voice-hotkey.js', 'settings.js'],
@@ -178,7 +170,6 @@ const FIXTURES = {
       const word = (term, source, enabled = true) => ({ term, enabled, addedAt: 1, ...(source ? { source, project: 'Visor' } : {}) });
       api.voiceDictionary({ entries: [word('SimTalk'), word('Tecnomatix'), word('OpenWhispr', 'learned', false), word('Astro'), word('ChatWindowHost', 'scan'), word('voiceDictionary', 'scan'), word('Liquid Glass', 'ai'), word('LauncherViewProvider', 'scan')], usage: { total: 8, enabled: 7, scanned: 3, limits: { entries: 5000 } }, notice: 'Visor: found 41 technical words in 212 files, added 38.' });`,
   },
-  // Chat Settings > Routing: connecting Cloudflare and Groq, drawn by the real settings.js. The mode itself is in the model menu.
   routing: {
     width: 440,
     scripts: ['model-prompts.js', 'voice-hotkey.js', 'settings.js'],
@@ -188,7 +179,6 @@ const FIXTURES = {
       api.fleet({ models: [], clis: {}, services: { routing: { config: ${JSON.stringify(ROUTING_DEFAULTS)}, usage: { neurons: 1200, groq_requests: 86, groq_tokens: 197631 }, models: ${JSON.stringify(SAMPLE_MODELS)}, connected: { cloudflare: ${flag('connected', 'both') !== 'none'}, groq: ${flag('connected', 'both') === 'both'} }, reset: new Date(Date.now() + 5 * 3600e3).toISOString() } } });
       ${flag('open') ? "document.querySelectorAll('.cs-route-hero, .cs-svc').forEach((node) => { node.open = true; });" : ''}`,
   },
-  // The composer picker (main.js renderModelMenu): Auto and models.
   'model-menu': {
     width: 300,
     body: `<div class="model-menu is-open glass" style="position:static;opacity:1;visibility:visible;transform:none;border-radius:16px"><div class="model-group"><button class="model-option" aria-selected="true"><span class="model-option-text"><span class="model-option-label">Auto</span><span class="model-option-hint">Picks a model for each task</span></span></button></div><div class="model-group"><div class="model-group-head">Claude Code</div><button class="model-option" aria-selected="false"><span class="model-option-text"><span class="model-option-label">Claude Sonnet 5.5 High</span></span></button></div></div>`,

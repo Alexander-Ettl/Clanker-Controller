@@ -212,7 +212,7 @@
           target.height = fresh.height;
           target.getContext('2d').drawImage(fresh, 0, 0);
           renderedWidth = desiredWidth;
-        } catch { /* keep existing crisp canvas */ }
+        } catch {   }
       }, 140);
     };
 
@@ -530,7 +530,6 @@
       highlight.disabled = strike.disabled = saving || Boolean(note) || marks.length >= 100 || !selected;
     };
     document.addEventListener('selectionchange', selectionChanged);
-    // Keep the text range while the toolbar takes a pointer click.
     for (const action of [highlight, strike, comment]) action.onmousedown = event => event.preventDefault();
     function change(message = '') {
       savedCount = -1;

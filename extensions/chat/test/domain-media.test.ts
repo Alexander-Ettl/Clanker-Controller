@@ -89,7 +89,6 @@ test('detectCadActivityStart ignores non-CAD shell commands and test suites that
     assert.equal(tracker.hasSession, false);
   }
 
-  // Real invocations wrapped in env/xvfb-run/PowerShell/uv still match cleanly.
   assert.equal(
     detectCadActivityStart({ name: 'bash', command: 'xvfb-run -a env DISPLAY=:99 blender -b scene.blend -f 1', toolId: 'r1' }, createCadLiveTracker())?.stepLabel,
     'Rendering in Blender'
@@ -132,7 +131,6 @@ test('detectCadArtifact emits live revisions when the same 3D file is overwritte
   assert.equal(rev1.ext, 'stl');
   assert.equal(rev1.revision, 1);
 
-  // Repeating the exact same unchanged file does not spam duplicate updates.
   const dup = detectCadArtifact({
     toolId: 'run1b',
     name: 'bash',
@@ -141,7 +139,6 @@ test('detectCadArtifact emits live revisions when the same 3D file is overwritte
   }, tracker, dir);
   assert.equal(dup, null);
 
-  // Overwriting the file with new geometry emits revision 2.
   fs.writeFileSync(stlPath, 'solid v2\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid v2\n');
   const nextMtime = new Date(Date.now() + 3000);
   fs.utimesSync(stlPath, nextMtime, nextMtime);
@@ -174,7 +171,6 @@ test('detectCadArtifact captures inline MCP screenshots and CAD render images', 
   assert.equal(shot.revision, 1);
   assert.match(shot.imageDataUri, /^data:image\/png;base64,/);
 
-  // Blender writing a rendered PNG emits a render update too.
   const heroPng = path.join(dir, 'hero.png');
   fs.writeFileSync(heroPng, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00]));
   detectCadActivityStart({ name: 'bash', command: 'blender -b scene.blend --render-output hero.png -f 1', toolId: 'bl1' }, tracker);
@@ -199,12 +195,12 @@ const cadParsers = require('../webview-src/scripts/cad-parsers.ts');
 
 function pushBox(triList, x0, y0, z0, x1, y1, z1, part = 0) {
   const faces = [
-    [[x0, y0, z0], [x1, y1, z0], [x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]], // -Z
-    [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y0, z1], [x1, y1, z1], [x0, y1, z1]], // +Z
-    [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z0], [x1, y0, z1], [x0, y0, z1]], // -Y
-    [[x0, y1, z0], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [x0, y1, z1], [x1, y1, z1]], // +Y
-    [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y0, z0], [x0, y1, z1], [x0, y1, z0]], // -X
-    [[x1, y0, z0], [x1, y1, z1], [x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]], // +X
+    [[x0, y0, z0], [x1, y1, z0], [x1, y0, z0], [x0, y0, z0], [x0, y1, z0], [x1, y1, z0]],
+    [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y0, z1], [x1, y1, z1], [x0, y1, z1]],
+    [[x0, y0, z0], [x1, y0, z0], [x1, y0, z1], [x0, y0, z0], [x1, y0, z1], [x0, y0, z1]],
+    [[x0, y1, z0], [x1, y1, z1], [x1, y1, z0], [x0, y1, z0], [x0, y1, z1], [x1, y1, z1]],
+    [[x0, y0, z0], [x0, y0, z1], [x0, y1, z1], [x0, y0, z0], [x0, y1, z1], [x0, y1, z0]],
+    [[x1, y0, z0], [x1, y1, z1], [x1, y0, z1], [x1, y0, z0], [x1, y1, z0], [x1, y1, z1]],
   ];
   for (const [a, b, c, d, e, f] of faces) {
     triList.push(...a, ...b, ...c, part, ...d, ...e, ...f, part);
@@ -218,11 +214,8 @@ function pushCylinder(triList, axis, centerU, centerV, lo, hi, r, segs = 32, par
     const a1 = ((i + 1) / segs) * Math.PI * 2;
     const u0 = centerU + Math.cos(a0) * r, v0 = centerV + Math.sin(a0) * r;
     const u1 = centerU + Math.cos(a1) * r, v1 = centerV + Math.sin(a1) * r;
-    // Bottom cap (outward normal = -w)
     triList.push(...pt(centerU, centerV, lo), ...pt(u1, v1, lo), ...pt(u0, v0, lo), part);
-    // Top cap (outward normal = +w)
     triList.push(...pt(centerU, centerV, hi), ...pt(u0, v0, hi), ...pt(u1, v1, hi), part);
-    // Barrel quad (outward normal perpendicular to w)
     triList.push(...pt(u0, v0, lo), ...pt(u1, v1, lo), ...pt(u1, v1, hi), part);
     triList.push(...pt(u0, v0, lo), ...pt(u1, v1, hi), ...pt(u0, v0, hi), part);
   }
@@ -234,7 +227,6 @@ function makeBinaryStl(headerText) {
   buf.set(hdr.subarray(0, 80), 0);
   const dv = new DataView(buf.buffer);
   dv.setUint32(80, 1, true);
-  // 1 triangle on Z=0
   dv.setFloat32(84 + 12, 0, true); dv.setFloat32(84 + 16, 0, true); dv.setFloat32(84 + 20, 0, true);
   dv.setFloat32(84 + 24, 10, true); dv.setFloat32(84 + 28, 0, true); dv.setFloat32(84 + 32, 0, true);
   dv.setFloat32(84 + 36, 0, true); dv.setFloat32(84 + 40, 10, true); dv.setFloat32(84 + 44, 0, true);
@@ -242,7 +234,6 @@ function makeBinaryStl(headerText) {
 }
 
 test('detectSourceProgram extracts creators from STL, OBJ, PLY, STEP, IGES, 3MF, and GLB', () => {
-  // Binary STL headers (Stepcraft & SolidCraft)
   const stlStep = cadParsers.parseSTL(makeBinaryStl('Exported by Stepcraft CAM v2.1'), 'part.stl');
   assert.equal(stlStep.sourceProgram?.id, 'stepcraft');
   assert.equal(stlStep.sourceProgram?.label, 'Stepcraft');
@@ -251,7 +242,6 @@ test('detectSourceProgram extracts creators from STL, OBJ, PLY, STEP, IGES, 3MF,
   assert.equal(stlSc.sourceProgram?.id, 'solidcraft');
   assert.equal(stlSc.sourceProgram?.label, 'SolidCraft');
 
-  // OBJ comments (Blender & SolidWorks)
   const objBlender = cadParsers.parseOBJ('# Blender 4.3.0\nv 0 0 0\nv 10 0 0\nv 0 10 0\nf 1 2 3\n', 'scene.obj');
   assert.equal(objBlender.sourceProgram?.id, 'blender');
 
@@ -259,7 +249,6 @@ test('detectSourceProgram extracts creators from STL, OBJ, PLY, STEP, IGES, 3MF,
   assert.equal(objSw.sourceProgram?.id, 'solidworks');
   assert.equal(objSw.sourceProgram?.defaultUpAxis, 'y');
 
-  // PLY comment
   const ply = cadParsers.parsePLY([
     'ply',
     'format ascii 1.0',
@@ -276,7 +265,6 @@ test('detectSourceProgram extracts creators from STL, OBJ, PLY, STEP, IGES, 3MF,
   ].join('\n'), 'mesh.ply');
   assert.equal(ply.sourceProgram?.id, 'blender');
 
-  // STEP header hints
   const stepHints = cadParsers.extractStepProgramHints([
     'ISO-10303-21;',
     'HEADER;',
@@ -288,12 +276,10 @@ test('detectSourceProgram extracts creators from STL, OBJ, PLY, STEP, IGES, 3MF,
   const stepProg = cadParsers.detectSourceProgram(stepHints, { name: 'part.step', format: 'STEP' });
   assert.equal(stepProg?.id, 'freecad', 'FreeCAD takes precedence over generic Open CASCADE');
 
-  // IGES Global section hints
   const igesLine = '1H,,1H;,12Hbracket.iges,11Hout.iges,10HSolidWorks,12Htranslator;'.padEnd(72, ' ') + 'G      1';
   const igesProg = cadParsers.detectSourceProgram(cadParsers.extractIgesProgramHints(igesLine), { name: 'bracket.iges', format: 'IGES' });
   assert.equal(igesProg?.id, 'solidworks');
 
-  // 3MF XML metadata (Bambu Studio)
   const xml3mf = [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">',
@@ -326,7 +312,6 @@ test('detectSourceProgram extracts creators from STL, OBJ, PLY, STEP, IGES, 3MF,
 });
 
 test('detectAutoOrientation identifies Z-up, Y-up, and X-up across plates, enclosures, tall cylinders, and assemblies', () => {
-  // 1. Flat plate in Z-up, Y-up, X-up
   for (const [axis, box] of [
     ['z', [-50, -30, 0, 50, 30, 4]],
     ['y', [-50, 0, -30, 50, 4, 30]],
@@ -340,32 +325,27 @@ test('detectAutoOrientation identifies Z-up, Y-up, and X-up across plates, enclo
     assert.ok(res.confidence > 0.25);
   }
 
-  // 2. Stepped enclosure + dial (resting flat on base, smaller dial on top)
   const zEncTris = [];
   pushBox(zEncTris, -42, -52, 0, 42, 52, 16, 0);
   pushCylinder(zEncTris, 'z', 0, -10, 16, 31, 24, 32, 1);
   const zEnc = cadParsers.finalizeScene({ mode: '3d', format: 'STL', parts: [{ name: 'Chassis' }, { name: 'Dial' }], triList: zEncTris });
   assert.equal(cadParsers.detectAutoOrientation(zEnc).upAxis, 'z');
 
-  // Same stepped enclosure rotated into Y-up (e.g. SolidWorks/Maya export)
   const yEncTris = [];
   pushBox(yEncTris, -42, 0, -52, 42, 16, 52, 0);
   pushCylinder(yEncTris, 'y', -10, 0, 16, 31, 24, 32, 1);
   const yEnc = cadParsers.finalizeScene({ mode: '3d', format: 'STL', parts: [{ name: 'Chassis' }, { name: 'Dial' }], triList: yEncTris });
   assert.equal(cadParsers.detectAutoOrientation(yEnc).upAxis, 'y');
 
-  // 3. Tall standing bottle/cylinder (height 180, radius 30 -> 3x taller than wide!) along Y, Z, and X
   for (const axis of ['z', 'y', 'x']) {
     const tris = [];
     pushCylinder(tris, axis, 0, 0, 0, 180, 30, 36, 0);
-    // Narrow neck on top so top is smaller than base like a real bottle/flask
     pushCylinder(tris, axis, 0, 0, 180, 220, 11, 24, 0);
     const scene = cadParsers.finalizeScene({ mode: '3d', format: 'STL', parts: [{ name: 'Bottle' }], triList: tris });
     const res = cadParsers.detectAutoOrientation(scene);
     assert.equal(res.upAxis, axis, `tall bottle along ${axis} must stay upright, got ${JSON.stringify(res)}`);
   }
 
-  // 4. Multi-part print plate (5 separate parts resting coplanar on Y=0, spread across X/Z)
   const plateTris = [];
   const plateParts = [];
   const offsets = [[-80, -60], [0, -60], [80, -60], [-40, 50], [50, 50]];
@@ -398,7 +378,6 @@ test('resolveSceneOrientation prioritizes user overrides, then 50+ program libra
     sourceProgram: { id: 'blender', label: 'Blender', defaultUpAxis: 'z' },
   });
 
-  // 1. Saved per-program user override wins over library default and geometry, recalling camera angles
   const saved = cadParsers.resolveSceneOrientation(blenderScene, {
     programOrientations: { blender: { upAxis: 'y', yaw: 1.25, pitch: 0.42, label: 'Blender' } },
     defaultUpAxis: 'x',
@@ -409,7 +388,6 @@ test('resolveSceneOrientation prioritizes user overrides, then 50+ program libra
   assert.equal(saved.yaw, 1.25);
   assert.equal(saved.pitch, 0.42);
 
-  // 2. Without a user override for Blender, built-in standard orientation library applies (Z-up for STL)
   const libDefault = cadParsers.resolveSceneOrientation(blenderScene, {
     programOrientations: { stepcraft: { upAxis: 'x', label: 'Stepcraft' } },
     defaultUpAxis: 'x',
@@ -428,7 +406,6 @@ test('resolveSceneOrientation prioritizes user overrides, then 50+ program libra
   assert.equal(autoFallback.source, 'auto');
   assert.equal(autoFallback.upAxis, 'y');
 
-  // 4. sourceHint recalls saved program orientation even when file has no embedded header
   const hinted = cadParsers.resolveSceneOrientation(unknownScene, {
     programOrientations: { solidcraft: { upAxis: 'x', label: 'SolidCraft' } },
     sourceHint: 'solidcraft',
@@ -458,7 +435,6 @@ test('CAD program orientation library ships 50+ doc-verified 2026 standards with
     assert.ok(p.label && p.category, `missing label/category for ${p.id}`);
   }
 
-  // Spot-check doc-verified orientations across CAD, CAM/slicers, BIM, DCC, ECAD, and game engines
   const expected = {
     blender: 'z',
     solidcraft: 'z',
@@ -500,13 +476,11 @@ test('CAD program orientation library ships 50+ doc-verified 2026 standards with
     assert.equal(byId.get(id)?.defaultUpAxis, axis, `${id} should default to ${axis}-up`);
   }
 
-  // Format-aware export override: Blender native/STL is Z-up, Blender OBJ export defaults to Y-up, GLB is Z-up (normalized)
   assert.equal(cadParsers.detectSourceProgram('# Blender 5.0.1', { name: 'part.obj', format: 'OBJ' })?.defaultUpAxis, 'y');
   assert.equal(cadParsers.detectSourceProgram('Blender', { name: 'part.stl', format: 'STL' })?.defaultUpAxis, 'z');
   assert.equal(cadParsers.detectSourceProgram('Khronos glTF Blender', { name: 'part.glb', format: 'GLB' })?.defaultUpAxis, 'z');
   assert.equal(cadParsers.detectSourceProgram('SolidCraft', { name: 'box.obj', format: 'OBJ' })?.defaultUpAxis, 'z');
 
-  // Local CLI detection helper finds installed binaries without spawning processes
   const { detectInstalledCadPrograms } = require('../lib/cad-programs.ts');
   const fs = require('node:fs');
   const os = require('node:os');
@@ -535,7 +509,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { targetsAt, toTsv } = require('../webview-src/scripts/copy-targets.ts');
 
-// A tiny stand-in for the DOM: `ancestors` maps a selector to the node `closest` should return for it.
 function node(text, ancestors = {}, extra = {}) {
   const self = { textContent: text, innerText: text, dataset: {}, getAttribute: (name) => extra[name] ?? null, querySelector: () => null, ...extra };
   self.closest = (selector) => {
@@ -567,7 +540,6 @@ test('a file badge offers open, reveal in file manager, path, file and name, and
   assert.equal(entries[2].kind, 'revealFile');
   assert.equal(entries[2].path, 'media/main.js');
   assert.equal(entries[5].text, 'main.js');
-  // A selection on the badge answers the selected words; the file is not offered as a second Answer.
   assert.deepEqual(labels(targetsAt(node('main.js', { '.file-badge': badge, '.msg': node('whole message') }), { selection: 'main', revealLabel: 'Reveal in Dolphin' })).filter((l) => l === 'Answer'), ['Answer']);
 });
 
@@ -702,7 +674,6 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createDropZone, QUIET_MS } = require('../webview-src/scripts/drop-zone.ts');
 
-// A document/window stand-in plus a hand-driven clock, so "nothing arrives any more" can be tested without waiting.
 function setup() {
   const listeners = { doc: {}, win: {} };
   const target = (key) => ({ addEventListener: (name, fn) => { (listeners[key][name] ||= []).push(fn); } });
@@ -743,7 +714,7 @@ test('the overlay clears when the drag goes quiet (Shift released, IDE took the 
   const { zone, fire, advance, files } = setup();
   fire('doc', 'dragenter', files);
   advance(QUIET_MS - 1);
-  fire('doc', 'dragover', files); // still hovering: the keep-alive restarts
+  fire('doc', 'dragover', files);
   advance(QUIET_MS - 1);
   assert.equal(zone.isActive(), true);
   advance(2);
@@ -838,7 +809,6 @@ test('Linux Dolphin/GTK drags with Files + text/uri-list attach files; Explorer 
   const png = { name: 'shot.png', type: 'image/png', size: 1234 };
   const kdeUri = 'file:///home/user/Pictures/shot.png';
 
-  // KDE Dolphin / GTK OS drag: carries BOTH Files and text/uri-list (no VS Code IDE MIME types).
   const dolphin = {
     types: ['Files', 'text/uri-list', 'application/x-kde-urilist'],
     files: [png],
@@ -847,7 +817,6 @@ test('Linux Dolphin/GTK drags with Files + text/uri-list attach files; Explorer 
   assert.equal(isAttachmentDrag({ dataTransfer: dolphin }), true);
   assert.deepEqual(classifyDrop(dolphin), { kind: 'files', files: [png], uris: [kdeUri] });
 
-  // Wayland / KIO URI-only OS drag (no File blobs populated, only text/uri-list or x-special/gnome-copied-files).
   const gnome = {
     types: ['x-special/gnome-copied-files'],
     files: [],
@@ -865,7 +834,6 @@ test('Linux Dolphin/GTK drags with Files + text/uri-list attach files; Explorer 
   };
   assert.deepEqual(classifyDrop(folderDrop), { kind: 'uris', uris: ['file:///home/user/docs'] });
 
-  // VS Code Explorer / Editor / CodeFiles / TreeView drags route to ideUris (media attaches, code/folders/projects mention).
   const explorer = {
     types: ['application/vnd.code.uri-list', 'text/uri-list'],
     files: [],
@@ -873,7 +841,6 @@ test('Linux Dolphin/GTK drags with Files + text/uri-list attach files; Explorer 
   };
   assert.deepEqual(classifyDrop(explorer), { kind: 'ideUris', uris: ['file:///home/user/dev/a.js'] });
 
-  // CodeFiles JSON array of raw filesystem paths (folders/projects/files).
   const codeFiles = {
     types: ['CodeFiles'],
     files: [],
@@ -881,7 +848,6 @@ test('Linux Dolphin/GTK drags with Files + text/uri-list attach files; Explorer 
   };
   assert.deepEqual(classifyDrop(codeFiles), { kind: 'ideUris', uris: ['file:///home/user/dev/Visor', 'file:///home/user/dev/model.obj'] });
 
-  // TreeView item drag with resourceUri object.
   const treeDrag = {
     types: ['application/vnd.code.tree.explorer'],
     files: [],
@@ -973,7 +939,6 @@ test('POSIX file:// URIs, spaces, ~/ paths, missing leading slash, project-prefi
     assert.equal(await resolveFileRef(posixUrl, root), html, 'standard file:///path URI with spaces');
     assert.equal(await resolveFileRef(posixUrl.replace('file://', 'file://localhost'), root), html, 'file://localhost/path URI');
     assert.equal(await resolveFileRef(`${posixUrl}#L10-L20`, root), html, 'strips #L line range');
-    // Missing leading slash (e.g. "home/alex/dev/Fingerprint Reader Linux/...") recovers on POSIX and via root-prefix stripping.
     const noLeadingSlash = html.split(path.sep).join('/').replace(/^\//, '');
     assert.equal(await resolveFileRef(noLeadingSlash, root), html, 'recovers path missing leading slash');
     assert.equal(await resolveFileRef('Fingerprint Reader Linux/pressmatch-gui/prototypes/oled-fillet.html', root), html, 'strips overlapping project folder prefix');
@@ -1213,7 +1178,6 @@ test('stopping during helper startup closes stdin so delayed pauses still restor
   assert.equal(h.ended(), 1);
 });
 
-// A fake session bus: three MPRIS players, two playing. `calls` records every Pause/Play.
 function fakeBus(statuses) {
   const calls = [];
   const spawnImpl = (command, args) => {
@@ -1237,7 +1201,7 @@ test('Linux pauses only the MPRIS players that are playing and resumes exactly t
   const media = new MediaPause({ platform: 'linux', spawnImpl });
   await media.pause();
   assert.deepEqual(calls.sort(), ['Pause firefox.instance1', 'Pause spotify']);
-  await media.pause(); // already holding: no second round
+  await media.pause();
   assert.equal(calls.length, 2);
   media.resume(); media.resume();
   await new Promise(resolve => setTimeout(resolve, 20));
@@ -1250,7 +1214,7 @@ test('Linux media pause does nothing without busctl, and a resume during the pau
   const { spawnImpl, calls } = fakeBus({ 'org.mpris.MediaPlayer2.spotify': 'Playing' });
   const media = new MediaPause({ platform: 'linux', spawnImpl });
   const pausing = media.pause();
-  media.resume(); // the microphone failed to open while the players were still being asked
+  media.resume();
   await pausing;
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.deepEqual(calls, ['Pause spotify', 'Play spotify']);
@@ -1279,14 +1243,12 @@ const {
 } = require('../webview-src/scripts/office-parsers.ts');
 const { packStoredZip, packIworkBundle } = require('../lib/office-preview.ts');
 
-/** Builds a minimal valid OLE2/CFBF v3 file (512-byte sectors) containing the given named streams. */
 function buildCfb(streams) {
   const SEC = 512;
   const ENDOFCHAIN = 0xfffffffe;
   const FREESECT = 0xffffffff;
   const FATSECT = 0xfffffffd;
 
-  // Sector 0 = FAT, Sector 1 = Directory, Sector 2+ = stream data (padded to >= 4096 so all use normal FAT)
   const fat = new Uint32Array(SEC / 4).fill(FREESECT);
   fat[0] = FATSECT;
   fat[1] = ENDOFCHAIN;
@@ -1296,7 +1258,6 @@ function buildCfb(streams) {
   const dirEntries = [{ name: 'Root Entry', type: 5, start: ENDOFCHAIN, size: 0 }];
 
   for (const { name, data } of streams) {
-    // Pad stream size in FAT sectors (>= 4096 or at least 1 sector; set miniCutoff high/low via header)
     const count = Math.max(1, Math.ceil(data.length / SEC));
     const start = nextSec;
     for (let i = 0; i < count; i++) {
@@ -1312,22 +1273,20 @@ function buildCfb(streams) {
   // Header (512 bytes)
   const header = Buffer.alloc(SEC);
   Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]).copy(header, 0);
-  header.writeUInt16LE(0x003e, 24); // minor version
-  header.writeUInt16LE(0x0003, 26); // v3
+  header.writeUInt16LE(0x003e, 24);
+  header.writeUInt16LE(0x0003, 26);
   header.writeUInt16LE(0xfffe, 28); // little-endian
-  header.writeUInt16LE(9, 30);      // 512-byte sectors
-  header.writeUInt16LE(6, 32);      // 64-byte mini sectors
-  header.writeUInt32LE(1, 44);      // 1 FAT sector
-  header.writeUInt32LE(1, 48);      // directory at sector 1
-  header.writeUInt32LE(0, 56);      // miniCutoff = 0 so every stream uses standard FAT
-  header.writeUInt32LE(ENDOFCHAIN, 60); // no MiniFAT
-  header.writeUInt32LE(ENDOFCHAIN, 68); // no DIFAT chain
+  header.writeUInt16LE(9, 30);
+  header.writeUInt16LE(6, 32);
+  header.writeUInt32LE(1, 44);
+  header.writeUInt32LE(1, 48);
+  header.writeUInt32LE(0, 56);
+  header.writeUInt32LE(ENDOFCHAIN, 60);
+  header.writeUInt32LE(ENDOFCHAIN, 68);
   for (let i = 0; i < 109; i++) header.writeUInt32LE(i === 0 ? 0 : FREESECT, 76 + i * 4);
 
-  // FAT sector
   const fatBuf = Buffer.from(fat.buffer, fat.byteOffset, fat.byteLength);
 
-  // Directory sector (up to 4 entries in 1 sector)
   const dirBuf = Buffer.alloc(SEC);
   dirEntries.forEach((entry, idx) => {
     const off = idx * 128;
@@ -1335,7 +1294,7 @@ function buildCfb(streams) {
     nameBuf.copy(dirBuf, off);
     dirBuf.writeUInt16LE(nameBuf.length, off + 64);
     dirBuf[off + 66] = entry.type;
-    dirBuf[off + 67] = 1; // black node
+    dirBuf[off + 67] = 1;
     dirBuf.writeUInt32LE(FREESECT, off + 68);
     dirBuf.writeUInt32LE(FREESECT, off + 72);
     dirBuf.writeUInt32LE(idx === 0 && dirEntries.length > 1 ? 1 : FREESECT, off + 76);
@@ -1354,7 +1313,6 @@ function encodeVarint(n) {
   return Buffer.from(out);
 }
 
-/** Encodes raw bytes as a valid Snappy block (literal + optional back-reference copy) wrapped in an IWA chunk. */
 function buildSnappyBlock(raw) {
   const parts = [encodeVarint(raw.length)];
   let pos = 0;
@@ -1369,9 +1327,7 @@ function buildSnappyBlock(raw) {
 function buildIwa(archives) {
   const rawParts = [];
   for (const { id, type, payload } of archives) {
-    // MessageInfo: field 1 = type (varint), field 3 = payload.length (varint)
     const msgInfo = Buffer.concat([Buffer.from([0x08]), encodeVarint(type), Buffer.from([0x18]), encodeVarint(payload.length)]);
-    // ArchiveInfo: field 1 = id (varint), field 2 = msgInfo (len-delimited)
     const header = Buffer.concat([Buffer.from([0x08]), encodeVarint(id), Buffer.from([0x12]), encodeVarint(msgInfo.length), msgInfo]);
     rawParts.push(encodeVarint(header.length), header, payload);
   }
@@ -1398,40 +1354,34 @@ test('resolveRelPath and mimeForImage resolve nested OpenXML media paths cleanly
 });
 
 test('parseDoc decodes legacy Word 97-2003 CFBF Piece Tables (CP1252, UTF-16LE, fields, tables) and RTF fallback', () => {
-  // Piece 1 (compressed CP1252): title + field code + paragraph break
   const p1Str = 'Quarterly Report\rSee \x13HYPERLINK "https://x"\x14Clanker\x15 now.\r';
   const p1Bytes = Buffer.from(p1Str, 'latin1');
-  // Piece 2 (UTF-16LE): Unicode paragraph + 2x2 table
   const p2Str = 'München Café\rCol A\x07Col B\x07\x0710\x0720\x07\x07';
   const p2Bytes = Buffer.from(p2Str, 'utf16le');
 
   const wordDoc = Buffer.alloc(1024 + p1Bytes.length + p2Bytes.length);
-  wordDoc.writeUInt16LE(0xa5ec, 0);   // wIdent
-  wordDoc.writeUInt16LE(193, 2);      // nFib (Word 97+)
-  wordDoc.writeUInt16LE(0x0200, 10);  // fWhichTblStm -> 1Table
-  wordDoc.writeUInt32LE(p1Str.length + p2Str.length, 0x004c); // ccpText
+  wordDoc.writeUInt16LE(0xa5ec, 0);
+  wordDoc.writeUInt16LE(193, 2);
+  wordDoc.writeUInt16LE(0x0200, 10);
+  wordDoc.writeUInt32LE(p1Str.length + p2Str.length, 0x004c);
 
   const p1Offset = 512;
   const p2Offset = 768;
   p1Bytes.copy(wordDoc, p1Offset);
   p2Bytes.copy(wordDoc, p2Offset);
 
-  // Build Clx in 1Table: clxt=0x02, lcbPcd = 4*(2+1) + 8*2 = 28
   const pcdLen = 12 + 16;
   const table = Buffer.alloc(5 + pcdLen);
   table[0] = 0x02;
   table.writeUInt32LE(pcdLen, 1);
-  // aCP: [0, p1.len, p1.len + p2.len]
   table.writeUInt32LE(0, 5);
   table.writeUInt32LE(p1Str.length, 9);
   table.writeUInt32LE(p1Str.length + p2Str.length, 13);
-  // PCD 0 (compressed: fc = (p1Offset << 1) | 0x40000000)
   table.writeUInt32LE(((p1Offset << 1) | 0x40000000) >>> 0, 17 + 2);
-  // PCD 1 (UTF-16LE: fc = p2Offset)
   table.writeUInt32LE(p2Offset, 25 + 2);
 
-  wordDoc.writeUInt32LE(0, 0x01a2);          // fcClx
-  wordDoc.writeUInt32LE(table.length, 0x01a6); // lcbClx
+  wordDoc.writeUInt32LE(0, 0x01a2);
+  wordDoc.writeUInt32LE(table.length, 0x01a6);
 
   const cfbBytes = buildCfb([
     { name: 'WordDocument', data: wordDoc },
@@ -1449,7 +1399,6 @@ test('parseDoc decodes legacy Word 97-2003 CFBF Piece Tables (CP1252, UTF-16LE, 
     { type: 'table', rows: [['Col A', 'Col B'], ['10', '20']] },
   ]);
 
-  // RTF saved as .doc
   const rtf = parseDoc(new Uint8Array(Buffer.from('{\\rtf1\\ansi{\\fonttbl{\\f0 Arial;}}Hello \\u8212? world\\par Second line}')));
   assert.equal(rtf.format, 'rtf');
   assert.deepEqual(rtf.blocks, [
@@ -1457,43 +1406,37 @@ test('parseDoc decodes legacy Word 97-2003 CFBF Piece Tables (CP1252, UTF-16LE, 
     { type: 'paragraph', text: 'Second line' },
   ]);
 
-  // Encrypted .doc throws a clear message
   const encDoc = Buffer.from(wordDoc);
   encDoc.writeUInt16LE(0x0100, 10);
   assert.throws(() => parseDoc(buildCfb([{ name: 'WordDocument', data: encDoc }])), /password-protected/i);
 });
 
 test('parseXls decodes legacy Excel BIFF8 multi-sheet workbooks, SST CONTINUE splits, RK/MULRK, formulas and HTML fallback', () => {
-  // Helper for BIFF8 short string (BOUNDSHEET)
   const shortStr = (s) => Buffer.concat([Buffer.from([s.length, 0x00]), Buffer.from(s, 'latin1')]);
 
-  // SST with 2 strings, where string 1 ("AlphaBeta") is split across a CONTINUE record flipping to UTF-16LE for "Beta"
   const sstPart1 = Buffer.concat([
-    Buffer.alloc(8), // cstTotal=2, cstUnique=2
+    Buffer.alloc(8),
     Buffer.from([5, 0, 0x00]), Buffer.from('ItemA', 'latin1'),
-    Buffer.from([9, 0, 0x00]), Buffer.from('Alpha', 'latin1'), // 4 chars remaining in CONTINUE
+    Buffer.from([9, 0, 0x00]), Buffer.from('Alpha', 'latin1'),
   ]);
   sstPart1.writeUInt32LE(2, 0);
   sstPart1.writeUInt32LE(2, 4);
   const sstCont = Buffer.concat([Buffer.from([0x01]), Buffer.from('Beta', 'utf16le')]);
 
-  // Build Sheet 1 records: BOF, LABELSST(0,0)=0, LABELSST(0,1)=1, NUMBER(1,0)=42.5, MULRK(1,1..2)=[7, 1.25], FORMULA+STRING(2,0)="OK", BOOLERR(2,1)=TRUE, EOF
   const bofSheet = biffRec(0x0809, Buffer.from([0x00, 0x06, 0x10, 0x00]));
   const lbl0 = Buffer.alloc(10); lbl0.writeUInt16LE(0, 0); lbl0.writeUInt16LE(0, 2); lbl0.writeUInt32LE(0, 6);
   const lbl1 = Buffer.alloc(10); lbl1.writeUInt16LE(0, 0); lbl1.writeUInt16LE(1, 2); lbl1.writeUInt32LE(1, 6);
   const num = Buffer.alloc(14); num.writeUInt16LE(1, 0); num.writeUInt16LE(0, 2); num.writeDoubleLE(42.5, 6);
-  // MULRK: row=1, colFirst=1, [xf(2)+rk(4)] x2, colLast=2
   const mulrk = Buffer.alloc(4 + 12 + 2);
   mulrk.writeUInt16LE(1, 0); mulrk.writeUInt16LE(1, 2);
-  mulrk.writeUInt32LE((7 << 2) | 0x02, 4 + 2);         // integer 7
-  mulrk.writeUInt32LE((125 << 2) | 0x03, 4 + 6 + 2);   // integer 125 / 100 = 1.25
+  mulrk.writeUInt32LE((7 << 2) | 0x02, 4 + 2);
+  mulrk.writeUInt32LE((125 << 2) | 0x03, 4 + 6 + 2);
   mulrk.writeUInt16LE(2, 16);
-  // FORMULA string result + STRING record
   const formula = Buffer.alloc(14);
   formula.writeUInt16LE(2, 0); formula.writeUInt16LE(0, 2);
   formula[6] = 0x00; formula[12] = 0xff; formula[13] = 0xff;
   const fStr = Buffer.concat([Buffer.from([2, 0, 0x00]), Buffer.from('OK', 'latin1')]);
-  const boolRec = Buffer.from([2, 0, 1, 0, 0, 0, 1, 0]); // row=2, col=1, TRUE
+  const boolRec = Buffer.from([2, 0, 1, 0, 0, 0, 1, 0]);
   const eof = biffRec(0x000a, Buffer.alloc(0));
 
   const sheet1 = Buffer.concat([
@@ -1501,11 +1444,9 @@ test('parseXls decodes legacy Excel BIFF8 multi-sheet workbooks, SST CONTINUE sp
     biffRec(0x00bd, mulrk), biffRec(0x0006, formula), biffRec(0x0207, fStr), biffRec(0x0205, boolRec), eof,
   ]);
 
-  // Build Sheet 2 records
   const s2Lbl = Buffer.concat([Buffer.from([0, 0, 0, 0, 0, 0]), Buffer.from([4, 0, 0x00]), Buffer.from('Note', 'latin1')]);
   const sheet2 = Buffer.concat([bofSheet, biffRec(0x0204, s2Lbl), eof]);
 
-  // Assemble Workbook Globals with exact BOUNDSHEET offsets
   const bofBook = biffRec(0x0809, Buffer.from([0x00, 0x06, 0x05, 0x00]));
   const bs1Body = Buffer.concat([Buffer.alloc(6), shortStr('Summary')]);
   const bs2Body = Buffer.concat([Buffer.alloc(6), shortStr('Notes')]);
@@ -1529,19 +1470,15 @@ test('parseXls decodes legacy Excel BIFF8 multi-sheet workbooks, SST CONTINUE sp
   assert.deepEqual(parsed.sheets[1].rows, [['Note']]);
   assert.equal(decodeRk((250 << 2) | 0x03), '2.5');
 
-  // HTML table disguised as .xls
   const htmlXls = parseXls(new Uint8Array(Buffer.from('<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>')));
   assert.equal(htmlXls.format, 'html-xls');
   assert.deepEqual(htmlXls.sheets[0].rows, [['A', 'B'], ['1', '2']]);
 });
 
 test('Snappy, IWA protobuf, legacy XML, and directory-bundle Apple iWork (.pages/.numbers/.key) parse cleanly', async t => {
-  // Verify Snappy copy back-reference as well as literal decompression: "ABCABCABC"
-  // varint 9, literal "ABC" (tag 2<<2 = 8), copy1 len=6 offset=3 (tag = ((6-4)<<2)|1 = 9, next byte = 3)
   const snappyRepeat = new Uint8Array([9, 8, 65, 66, 67, 9, 3]);
   assert.equal(Buffer.from(uncompressSnappy(snappyRepeat)).toString('utf8'), 'ABCABCABC');
 
-  // Build real IWA stream with TSWP.StorageArchive (type 2001) + TST.TableDataList (type 6005)
   const textBytes = Buffer.from('Project Proposal\nSecond paragraph with Umlauts: äöü', 'utf8');
   const storagePayload = Buffer.concat([Buffer.from([0x1a]), encodeVarint(textBytes.length), textBytes]);
   const cellBytes = Buffer.from('Revenue Q4', 'utf8');
@@ -1556,11 +1493,9 @@ test('Snappy, IWA protobuf, legacy XML, and directory-bundle Apple iWork (.pages
   assert.deepEqual(extracted.paragraphs, ['Project Proposal', 'Second paragraph with Umlauts: äöü']);
   assert.deepEqual(extracted.tableStrings, ['Revenue Q4']);
 
-  // Legacy iWork '09 XML extraction
   const legacyParas = extractLegacyIworkXml('<sl:document><sf:p>Old Pages Heading</sf:p><sf:p>Body &amp; notes</sf:p></sl:document>');
   assert.deepEqual(legacyParas, ['Old Pages Heading', 'Body & notes']);
 
-  // Pack a macOS directory-bundle .pages folder and parse it via parseIworkZip
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-iwork-'));
   t.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const bundle = path.join(tmp, 'Design.pages');
@@ -1573,7 +1508,6 @@ test('Snappy, IWA protobuf, legacy XML, and directory-bundle Apple iWork (.pages
   const packed = await packIworkBundle(bundle, 10 * 1024 * 1024);
   assert.equal(packed.subarray(0, 4).toString('hex'), '504b0304', 'packed bundle is a valid ZIP');
 
-  // Minimal zip adapter over packed entries using packStoredZip verification
   const fakeZip = {
     names: () => ['Index/Document.iwa', 'QuickLook/Preview.pdf', 'preview.jpg'],
     bytes: async (n) => n === 'Index/Document.iwa' ? iwaBytes : n === 'QuickLook/Preview.pdf' ? new Uint8Array(Buffer.from('%PDF-1.4\n')) : new Uint8Array([0xff, 0xd8]),
@@ -1584,7 +1518,6 @@ test('Snappy, IWA protobuf, legacy XML, and directory-bundle Apple iWork (.pages
   assert.equal(parsed.imagePart, 'preview.jpg');
   assert.deepEqual(parsed.paragraphs, ['Project Proposal', 'Second paragraph with Umlauts: äöü']);
 
-  // Ensure packStoredZip round-trips cleanly
   const z = packStoredZip([{ name: 'a.txt', data: Buffer.from('hello') }]);
   assert.equal(z.readUInt32LE(0), 0x04034b50);
 });
@@ -1740,18 +1673,15 @@ test('media-bin: reference-only registration copies zero raw bytes and resolves 
     assert.equal(clips[0].kind, 'video');
     assert.equal(store.mediaRootFor('proj-video'), rawDir);
 
-    // Ensure no raw video copy exists inside binDir (only small JSON manifest)
     const filesInBin = fs.readdirSync(binDir);
     assert.ok(filesInBin.every((f) => f.endsWith('.json')));
     assert.ok(store.get('proj-video', clips[0].id));
     assert.ok(store.get('proj-video', 'A001_interview.mkv'));
 
-    // Timecode round-trip
     assert.equal(mediaBin.formatTimecode(72.5), '01:12.5');
     assert.equal(mediaBin.parseTimecode('01:12.5'), 72.5);
     assert.equal(mediaBin.parseTimecode('00:01:02.25'), 62.25);
 
-    // Starter VIDEO_HARNESS.md
     const ws = path.join(tmp, 'ws');
     fs.mkdirSync(ws, { recursive: true });
     const written = videoPresets.writeStarterVideoHarness(ws, { projectName: 'Demo Launch' });

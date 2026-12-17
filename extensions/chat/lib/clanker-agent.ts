@@ -22,7 +22,7 @@ const { spawn, spawnSync } = require('node:child_process');
 
 const HEARTBEAT_MS = 5000;
 const NEVER_STARTED_MS = 30000;
-const WAIT_SECONDS = 540; // under the 10 minutes a shell tool usually allows
+const WAIT_SECONDS = 540;
 const RETRY_BACKOFF_MS = [3000, 12000];
 const OFFLINE_POLL_MS = 4000;
 const OFFLINE_WAIT_MS = 5 * 60 * 1000;
@@ -39,7 +39,6 @@ const writeJson = (file, value) => {
   fs.writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`);
   for (let attempt = 0; ; attempt++) {
     try { fs.renameSync(tmp, file); return; } catch (error) {
-      // Windows can refuse the replace for a moment while another process holds the file open.
       if (attempt >= 20 || !['EPERM', 'EACCES', 'EBUSY'].includes(error?.code)) { fs.rmSync(tmp, { force: true }); throw error; }
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
     }
@@ -51,7 +50,6 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch (error
 const seconds = (from, to = Date.now()) => Math.max(0, Math.round((to - Date.parse(from)) / 1000));
 const clock = (total) => (total >= 60 ? `${Math.floor(total / 60)}m${String(total % 60).padStart(2, '0')}s` : `${total}s`);
 
-// ---- models ---------------------------------------------------------------------------------------------------------------
 
 const EFFORT_RE = /^(low|medium|high|xhigh|max|ultra)$/;
 const words = (text) => String(text || '').toLowerCase().replace(/(?<=\d)-(?=\d)/g, '.').replace(/[^a-z0-9.]+/g, ' ').trim().split(' ').filter(Boolean);
@@ -205,7 +203,6 @@ function resolveWorkerAccountEnv(agent, home = homeDir(), baseEnv = process.env)
   return result;
 }
 
-/** The picker as the extension last published it; without that, whatever the CLIs can list quickly (Codex's cache, `agy models`). */
 function readCatalog(home = homeDir()) {
   const published = readJson(path.join(home, 'agent-bridge.json'));
   if (Array.isArray(published?.models) && published.models.length) return Object.assign(published.models, { published: true });
@@ -217,7 +214,7 @@ function readCatalog(home = homeDir()) {
     const codexEnv = resolveWorkerAccountEnv('codex', home);
     const codexHome = codexEnv.CODEX_HOME || process.env.CODEX_HOME || path.join(os.homedir(), '.codex');
     found.push(...providers.get('codex').parseModels(fs.readFileSync(path.join(codexHome, 'models_cache.json'), 'utf8')));
-  } catch { /* no cache */ }
+  } catch {   }
   const agy = locate('gemini').path;
   if (agy) {
     const agyEnv = prepareCliEnv(process.env);
@@ -231,9 +228,7 @@ function readCatalog(home = homeDir()) {
   return found;
 }
 
-// ---- the extension's side -------------------------------------------------------------------------------------------------
 
-/** Called by the extension whenever its model list changes: the catalog for `--to`, and a fixed-path launcher that survives folder moves. */
 function publish({ models = [], faults = {}, accountEnvs = null, defaultHome = '', home = homeDir(), script = STANDALONE_ENTRY_FILE } = {}) {
   fs.mkdirSync(home, { recursive: true });
   const target = fs.realpathSync(script);
@@ -271,13 +266,11 @@ function publish({ models = [], faults = {}, accountEnvs = null, defaultHome = '
     '',
   ].join('\n');
   const catalog = models.filter(({ agent }) => AGENTS.includes(agent)).map(({ id, agent, model, effort, label, company, isDefault }) => ({ id, agent, model, effort: effort || null, label, company, ...(isDefault ? { isDefault: true } : {}) }));
-  const write = (name, body) => { const file = path.join(home, name); try { if (fs.readFileSync(file, 'utf8') === body) return; } catch { /* new file */ } fs.writeFileSync(file, body); };
+  const write = (name, body) => { const file = path.join(home, name); try { if (fs.readFileSync(file, 'utf8') === body) return; } catch {   } fs.writeFileSync(file, body); };
   write('clanker-agent.js', launcher);
-  // `faults`: agent -> { title, detail } for a CLI the sidebar shows as unusable (signed out, plan ended). `start` refuses these at once.
   const known = Object.fromEntries(Object.entries(faults).filter(([, f]) => f).map(([agent, f]: [string, any]) => [agent, { title: String(f.title || '').slice(0, 200), detail: String(f.detail || '').slice(0, 300) }]));
   const cleanAccountEnvs = sanitizeAccountEnvs(accountEnvs);
   const cleanDefaultHome = typeof defaultHome === 'string' && defaultHome.trim() ? defaultHome.trim() : '';
-  // The timestamp only moves when the content does or after 10 minutes, so an unchanged republish leaves the file alone.
   const bridgeFile = path.join(home, 'agent-bridge.json');
   const before = readJson(bridgeFile);
   const payload = {
@@ -293,12 +286,9 @@ function publish({ models = [], faults = {}, accountEnvs = null, defaultHome = '
   return path.join(home, 'clanker-agent.js');
 }
 
-// ---- jobs -----------------------------------------------------------------------------------------------------------------
 
 const jobsRoot = (cwd) => path.join(cwd, '_work', 'clanker');
 
-// A job lives under whatever --cwd it was started with, which is not always the chat's folder. So a job started from a chat
-// (CLANKER_CHAT_ID) also leaves a pointer at <home>/jobs/<chat>/<id>.json; the chat's agents viewer follows these.
 const chatKey = (chatId) => String(chatId).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 80);
 function indexJob(chatId, dir, home = homeDir()) {
   if (!chatId) return;
@@ -307,9 +297,8 @@ function indexJob(chatId, dir, home = homeDir()) {
     fs.mkdirSync(folder, { recursive: true });
     const key = createHash('sha256').update(dir).digest('hex');
     writeJson(path.join(folder, `${key}.json`), { dir });
-  } catch { /* the viewer is a convenience; the job itself already exists */ }
+  } catch {   }
 }
-/** The job folders this chat started, wherever they are. */
 function indexedJobs(chatId, home = homeDir()) {
   if (!chatId) return [];
   const folder = path.join(home, 'jobs', chatKey(chatId));
@@ -326,7 +315,7 @@ function readJobMetadata(file) {
   try {
     const stat = fs.lstatSync(file);
     if (stat.isFile() && stat.size <= 64 * 1024) return readJson(file);
-  } catch { /* missing or being replaced */ }
+  } catch {   }
   return null;
 }
 
@@ -427,7 +416,6 @@ function isTransientConnectionError(error, online) {
   return !online || NETWORK_RE.test(text) || TRANSIENT_UPSTREAM_RE.test(text);
 }
 
-/** Runs one task to its end inside this process (the detached worker, or `--inline`). Always leaves status.json in a final state. */
 async function runJob(dir, deps: Record<string, any> = {}) {
   const request = readJson(path.join(dir, 'request.json'));
   const fixer = deps.fixer || require('./investigation-fixer.ts');
@@ -440,18 +428,18 @@ async function runJob(dir, deps: Record<string, any> = {}) {
   const logFile = path.join(dir, 'log.jsonl');
   const started = now();
   patchStatus(dir, { state: 'running', pid: process.pid, startedAt: started, lastActivityAt: started });
-  const heartbeat = setInterval(() => { try { patchStatus(dir, {}); } catch { /* the folder is gone */ } }, HEARTBEAT_MS);
+  const heartbeat = setInterval(() => { try { patchStatus(dir, {}); } catch {   } }, HEARTBEAT_MS);
   let written = '', lastPartialWrite = 0, lastActivityWrite = Date.now();
   const appendNotice = (text, kind = 'reconnecting') => {
-    try { fs.appendFileSync(logFile, `${JSON.stringify({ type: 'clanker_notice', kind, text })}\n`); } catch { /* best-effort diagnostic */ }
+    try { fs.appendFileSync(logFile, `${JSON.stringify({ type: 'clanker_notice', kind, text })}\n`); } catch {   }
     lastActivityWrite = Date.now();
-    try { patchStatus(dir, { lastActivityAt: now() }); } catch { /* the folder is gone */ }
+    try { patchStatus(dir, { lastActivityAt: now() }); } catch {   }
   };
   const touchActivity = () => {
     const t = Date.now();
     if (t - lastActivityWrite < 5000) return;
     lastActivityWrite = t;
-    try { patchStatus(dir, { lastActivityAt: now() }); } catch { /* the folder is gone */ }
+    try { patchStatus(dir, { lastActivityAt: now() }); } catch {   }
   };
   const saveProgress = (state) => {
     if (!state.partial || state.partial === written || Date.now() - lastPartialWrite < 2000) return;
@@ -559,14 +547,13 @@ function cancel(dir) {
   if (TERMINAL.has(status.state)) return status;
   if (status.pid) {
     if (process.platform === 'win32') spawnSync('taskkill', ['/PID', String(status.pid), '/T', '/F'], { windowsHide: true });
-    else { try { process.kill(-status.pid, 'SIGTERM'); } catch { try { process.kill(status.pid, 'SIGTERM'); } catch { /* already gone */ } } }
+    else { try { process.kill(-status.pid, 'SIGTERM'); } catch { try { process.kill(status.pid, 'SIGTERM'); } catch {   } } }
   }
   const partial = (() => { try { return fs.readFileSync(path.join(dir, 'result.partial.md'), 'utf8').trim(); } catch { return ''; } })();
   fs.writeFileSync(path.join(dir, 'result.md'), `> INCOMPLETE: cancelled by the caller\n${partial ? `\n${partial}\n` : ''}`);
   return patchStatus(dir, { state: 'cancelled', error: 'Cancelled by the caller.', finishedAt: now(), resultFile: 'result.md', partialChars: partial.length });
 }
 
-// ---- command line ---------------------------------------------------------------------------------------------------------
 
 const VALUE_FLAGS = new Set(['to', 'agent', 'model', 'effort', 'task', 'mode', 'cwd', 'prompt', 'prompt-file', 'timeout', 'timeout-min', 'idle-min', 'from']);
 
@@ -595,7 +582,6 @@ async function main(argv, io: Record<string, any> = {}) {
   const [command, ...names] = rest;
   const cwd = path.resolve(flags.cwd || process.cwd());
   try {
-    // CLANKER_AGENT_SPEC_MODULE: a module exporting (request, args) => spec, so tests can run the detached worker against a fake CLI.
     if (command === '_worker') {
       const { readSettings } = require('./headless-runner.ts');
       require('./cli-telemetry.ts').configureCliTelemetry(() => readSettings()?.cliTelemetry);

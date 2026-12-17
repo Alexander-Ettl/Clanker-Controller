@@ -36,18 +36,14 @@ use crate::turn_journal::{
     JournalOp, TurnAccumulator, TurnJournalWriter, TurnSnapshot, DETACHED_CHECKPOINT_INTERVAL,
 };
 
-/// Frames queued per client before it is considered too slow and dropped.
 pub const CLIENT_QUEUE_FRAMES: usize = 4096;
-/// Maximum number of recent envelopes retained per chat for replay on attach.
 pub const SESSION_BUFFER_LIMIT: usize = 2048;
 /// How long a parked non-`agy_trajectory_read` host capability request waits
 /// for a UI client to reconnect before synthesizing `NO_HOST_CLIENT`.
 pub const HOST_REQ_TIMEOUT: Duration = Duration::from_secs(15);
 pub const ERR_NO_HOST_CLIENT: &str = "NO_HOST_CLIENT";
 pub const PROBE_ID_PREFIX: &str = "clankerd:probe:";
-/// Prefix of client-namespaced command ids inside the daemon.
 pub const CLIENT_TAG_PREFIX: &str = "clankerd-c";
-/// Prefix of daemon-initiated queued turn command ids.
 pub const QUEUE_CMD_ID_PREFIX: &str = "clankerd-q:";
 /// Prefix of daemon-initiated `clanker/ctl.forward` requests to attached UI clients.
 pub const CTL_FORWARD_ID_PREFIX: &str = "clankerd-ctl:";
@@ -63,7 +59,6 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Input for the multiplexer's host stream.
 pub enum MuxInput {
     Data(Vec<u8>),
     Eof,
@@ -190,7 +185,6 @@ pub struct DetachSessionResult {
 /// Outcome of recording an inbound `respond_approval` command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApprovalDisposition {
-    /// Forward the approval command to the multiplexer.
     Forward,
     /// Another client already settled this `action_id`; do not double-forward.
     AlreadySettled,
@@ -431,13 +425,10 @@ struct HubState {
     pending_daemon_host_reqs: BTreeMap<String, PendingDaemonHostReq>,
     orphan_pending_host_reqs: BTreeMap<String, PendingHostReq>,
     next_client: u64,
-    /// Start of the current no-clients / no-children period.
     idle_since: Instant,
-    /// Timestamp of the latest turn start/completion transition (for fresh drain probes).
     last_active_change: Instant,
     probe_seq: u64,
     probe_sent: Option<Instant>,
-    /// When the last probe answer arrived and how many child PIDs it listed.
     probe_answer: Option<(Instant, usize)>,
 }
 
@@ -481,7 +472,6 @@ impl HubState {
                 .get(&key)
                 .and_then(|r| r.chat_id.clone())
             else {
-                // No chat_id: pick first alive client.
                 let frame = Arc::clone(&self.pending_daemon_host_reqs[&key].frame);
                 let mut sent_to = None;
                 let client_ids: Vec<u64> = self.clients.keys().copied().collect();
@@ -711,7 +701,6 @@ impl Hub {
             .is_some_and(|o| o.active_run_count() > 0)
     }
 
-    /// Adds an authenticated client that can send commands and subscribe to sessions.
     pub fn register(&self, tx: SyncSender<Vec<u8>>, conn: Conn) -> u64 {
         self.register_slot(tx, Some(conn))
     }
@@ -726,8 +715,6 @@ impl Hub {
         id
     }
 
-    /// Unregisters a disconnected client from all sessions without killing any
-    /// active turn; events continue buffering for remaining or reconnecting clients.
     pub fn unregister(&self, id: u64) {
         let mut st = lock(&self.state);
         st.clients.remove(&id);
@@ -756,22 +743,18 @@ impl Hub {
             .count()
     }
 
-    /// Drains all queued durable write-through snapshots and stops the journal worker.
     pub fn flush_journal(&self) {
         self.journal.shutdown();
     }
 
-    /// Kills all daemon-hosted ACP terminal process trees across every chat.
     pub fn shutdown_acp_host(&self) {
         self.acp_host.shutdown();
     }
 
-    /// Records client activity (resets the idle timer).
     pub fn touch(&self) {
         lock(&self.state).idle_since = Instant::now();
     }
 
-    /// Drops every client queue so writer threads flush what is queued and close.
     pub fn close_all(&self) {
         let mut st = lock(&self.state);
         st.clients.clear();
@@ -802,7 +785,6 @@ impl Hub {
 
     /// Sends an outbound `Envelope::Req` (e.g. `clanker/ctl.forward`) to an attached
     /// UI client and blocks up to `timeout` for its matching `Envelope::Res`.
-    /// If 0 clients are currently attached, parks the request and delivers it immediately
     /// when a UI client connects within `timeout`.
     pub fn request_host_client(
         &self,
@@ -849,7 +831,6 @@ impl Hub {
         }
     }
 
-    /// Records the start of a daemon-initiated routine lane turn so session metadata
     /// (`cwd`, `workspace_roots`, `active`) is available to native ACP host capabilities.
     pub fn note_daemon_turn_start(
         &self,
@@ -891,7 +872,6 @@ impl Hub {
 
     /// Records the start of a new turn on `chat_id`, resets the per-turn replay
     /// buffer and pending approvals, and subscribes `client_id` while keeping any
-    /// already-attached clients subscribed.
     pub fn note_start_turn(
         &self,
         client_id: u64,
@@ -916,7 +896,6 @@ impl Hub {
 
     /// Records the start of a new turn directly from a [`StartTurnCommand`],
     /// preserving `cwd`, `workspace_roots`, and `resume` for native ACP host
-    /// capabilities and detached queue session inheritance.
     pub fn note_start_turn_cmd(
         &self,
         client_id: u64,
@@ -1122,7 +1101,6 @@ impl Hub {
         session.subscribers.insert(client_id);
     }
 
-    /// Removes session state when a chat is explicitly disposed.
     pub fn note_dispose_chat(&self, chat_id: &str) {
         {
             let mut st = lock(&self.state);
@@ -1135,11 +1113,9 @@ impl Hub {
     /// Tracks an inbound `respond_approval` from any attached client:
     /// - If `action_id` is pending: clears it from `pending_approvals`, marks it
     ///   settled, records and broadcasts an `approval_cancelled` settlement event
-    ///   to all subscribers of that chat so no second client double-answers, and
     ///   returns [`ApprovalDisposition::Forward`].
     /// - If `action_id` was already settled by another client: returns
     ///   [`ApprovalDisposition::AlreadySettled`] so the multiplexer is not
-    ///   answered twice.
     pub fn note_approval_response(
         &self,
         client_id: u64,
@@ -1219,10 +1195,7 @@ impl Hub {
     /// Atomically subscribes `client_id` to `chat_id`, captures the replay buffer
     /// and pending approvals, and queues the `clankerd/attach_session` response
     /// frame directly to `client_id` while holding the hub lock so no live
-    /// broadcast can be missed or duplicated across the replay boundary.
-    ///
     /// Returns `false` if `client_id`'s outbound queue failed and the connection
-    /// should close.
     pub fn attach_session_and_reply(
         &self,
         client_id: u64,
@@ -1310,16 +1283,12 @@ impl Hub {
 
     /// Rewrites a client `cmd` line so its `id` is namespaced by `client`
     /// (`clankerd-c<client>:<id>`); the matching `res` is routed back to that
-    /// client only, with the original id restored. Lines without an id pass through.
     pub fn tag_command(client: u64, line: String) -> Vec<u8> {
-        // Fast path: commands without an `"id"` field skip JSON parsing entirely.
         if !line.contains("\"id\"") {
             let mut bytes = line.into_bytes();
             bytes.push(b'\n');
             return bytes;
         }
-        // Zero-DOM fast path: validate JSON syntax without allocating a Value tree, then splice
-        // the ASCII client prefix directly into the top-level `"id"` string value.
         if let Some(insert_at) = find_top_level_string_id_offset(&line) {
             if serde_json::from_str::<serde::de::IgnoredAny>(&line).is_ok() {
                 let prefix = format!("{CLIENT_TAG_PREFIX}{client}:");
@@ -1349,10 +1318,7 @@ impl Hub {
         bytes
     }
 
-    /// Routes one line written by the multiplexer: probe answers are consumed,
     /// tagged `res` frames go back to their client, `event` frames update
-    /// per-chat session state and fan out to subscribers, and other frames
-    /// broadcast to connected clients.
     pub fn route_outbound(&self, line: String) {
         if let Ok(env) = serde_json::from_str::<Envelope>(&line) {
             match env {
@@ -1539,7 +1505,6 @@ impl Hub {
                         let mut ops: Vec<JournalOp> = Vec::new();
                         let mut detached_cid: Option<String> = None;
 
-                        // Detached durable write-through when no UI client is attached.
                         if detached {
                             detached_cid = Some(chat_id.clone());
                             if let Some(dir) = session.session_dir.clone() {
@@ -1567,7 +1532,6 @@ impl Hub {
                         }
                         st.deliver_to_targets(targets, frame);
 
-                        // Detached multi-turn queue auto-advance on TurnComplete when 0 subscribers.
                         let mut dispatch_frame: Option<Vec<u8>> = None;
                         if let (Some(clean), Some(cid)) = (turn_complete_clean, detached_cid) {
                             dispatch_frame =
@@ -1746,8 +1710,6 @@ impl Hub {
         count
     }
 
-    /// Flushes any detached sessions whose accumulated turn state is dirty and
-    /// due for a periodic checkpoint.
     pub fn flush_due_checkpoints(&self, now: Instant) {
         let jobs: Vec<(String, String, TurnSnapshot)> = {
             let mut st = lock(&self.state);
@@ -1777,7 +1739,6 @@ impl Hub {
     }
 
     /// Advances the drain-and-recycle state machine once `clankerd/drain` has
-    /// been called: exits immediately once zero sessions are active AND a fresh
     /// `active_pids` probe reports `0`, without waiting for the idle timeout.
     pub fn drain_poll(&self, now: Instant, drain_started_at: Instant) -> DrainPoll {
         let active_routines = self.has_active_routines();
@@ -1837,7 +1798,6 @@ impl Hub {
         }
     }
 
-    /// Advances the idle state machine. Idle means: no authenticated client and
     /// a fresh `active_pids` answer reporting no children, continuously for `timeout`.
     pub fn idle_poll(&self, now: Instant, timeout: Duration) -> IdlePoll {
         let active_routines = self.has_active_routines();
@@ -1951,7 +1911,6 @@ fn normalize_workspace_roots(roots: Option<&[String]>, cwd: Option<&str>) -> Vec
 /// Selects the next runnable queued turn index using `clanker_core::chat_run` ordering
 /// rules: priority turns first (bypassing `paused`), else lowest rank in `order` matching
 /// `turn:<id>` (with FIFO tie-breaker). Returns `None` if paused (without priority), empty,
-/// or if the head turn is currently being edited or empty.
 fn select_next_queue_head(queue: &DaemonChatQueue) -> Option<usize> {
     if queue.turns.is_empty() {
         return None;
@@ -2147,7 +2106,6 @@ fn maybe_advance_detached_queue(
         }
     };
 
-    // Pop the head turn, remove its rank key, and record its ID as dispatched.
     let (popped, remaining_turn_ids) = {
         let queue = st.queues.get_mut(chat_id)?;
         let popped = queue.turns.remove(head_idx);
@@ -2185,7 +2143,6 @@ fn maybe_advance_detached_queue(
         });
     }
 
-    // Reset session state for the newly dispatched queued turn.
     let session = st
         .sessions
         .entry(chat_id.to_owned())
@@ -2358,11 +2315,9 @@ mod tests {
         );
         hub.route_outbound(serde_json::to_string(&ev1).unwrap());
 
-        // Client 1 receives ev1; Client 2 is not subscribed yet so receives nothing.
         assert_eq!(decode(rx1.try_recv().unwrap()), ev1);
         assert!(rx2.try_recv().is_err());
 
-        // Client 2 lists sessions and attaches with replay=true.
         let sessions = hub.list_sessions();
         assert_eq!(sessions.len(), 1);
         assert_eq!(sessions[0].chat_id, "chat-1");
@@ -2387,7 +2342,6 @@ mod tests {
         assert_eq!(attached.replayed, vec![ev1.clone()]);
         assert!(attached.pending_approvals.is_empty());
 
-        // Client 1 disconnects mid-turn; Client 2 still gets live events through TurnComplete.
         hub.unregister(c1);
         let ev2 = Envelope::event(
             "chat-1",
@@ -2405,7 +2359,6 @@ mod tests {
         assert_eq!(sessions[0].subscribers, 1);
         assert_eq!(sessions[0].buffered_events, 2);
 
-        // Detach does not drop the buffered turn replay.
         let det = hub.detach_session(c2, "chat-1");
         assert!(det.detached);
         assert!(!det.active);
@@ -2463,7 +2416,7 @@ mod tests {
 
         hub.note_start_turn(c1, "chat-ap", Some("t1"), "claude", None, None);
         assert!(hub.attach_session_and_reply(c2, "a2".into(), "chat-ap", true));
-        let _ = rx2.try_recv().unwrap(); // attach res
+        let _ = rx2.try_recv().unwrap();
 
         let approval_ev = Envelope::event(
             "chat-ap",
@@ -2493,7 +2446,6 @@ mod tests {
         );
         assert_eq!(hub.list_sessions()[0].pending_approvals, 0);
 
-        // Both clients receive the settlement event (`approval_cancelled` with settled=true).
         for rx in [&rx1, &rx2] {
             match decode(rx.try_recv().unwrap()) {
                 Envelope::Event {
@@ -2558,7 +2510,6 @@ mod tests {
         let (mux_tx, mux_rx) = mpsc::channel();
         let hub = SessionHub::with_mux_tx(mux_tx);
 
-        // 1. Park a non-agy, non-ACP request while 0 clients are connected; nothing sent to mux yet.
         let req1 = Envelope::req(
             "cap-custom-1",
             Some("chat-cap".into()),
@@ -2569,7 +2520,6 @@ mod tests {
         hub.route_outbound(serde_json::to_string(&req1).unwrap());
         assert!(mux_rx.try_recv().is_err(), "non-agy req must be parked");
 
-        // 2. Client attaches and receives attach_session res + replayed req1.
         let (c1, rx1) = register_mock(&hub);
         assert!(hub.attach_session_and_reply(c1, "att-cap".into(), "chat-cap", true));
         let _att_res = decode(rx1.try_recv().unwrap());
@@ -2627,11 +2577,8 @@ mod tests {
         hub.note_start_turn(c1, "chat-d", Some("t1"), "claude", None, None);
 
         let drain_at = Instant::now();
-        // While a turn is active, drain_poll stays Waiting even with a stale zero probe.
         assert_eq!(hub.drain_poll(drain_at, drain_at), DrainPoll::Waiting);
 
-        // Complete the turn: now drain_poll immediately requests a fresh active_pids probe
-        // even though c1 is still connected.
         let done = Envelope::event(
             "chat-d",
             Some("t1".into()),
@@ -2643,7 +2590,6 @@ mod tests {
             DrainPoll::Probe(_)
         ));
 
-        // Fresh non-zero PIDs keep it waiting; fresh zero PIDs trigger Drained immediately.
         hub.route_outbound(
             r#"{"v":1,"kind":"res","id":"clankerd:probe:1","ok":true,"result":{"pids":[123]}}"#
                 .into(),
@@ -2738,7 +2684,6 @@ mod tests {
             }),
         };
 
-        // 1. Priority turn bypasses paused=true and runs first; editing=true blocks head.
         let mut q = DaemonChatQueue {
             paused: true,
             turns: vec![
@@ -2751,7 +2696,6 @@ mod tests {
         q.turns[1].editing = true;
         assert_eq!(select_next_queue_head(&q), None);
 
-        // 2. Cancelled StopReason pauses queue and does not dispatch.
         hub.note_start_turn(
             c1,
             "chat-cancel",
@@ -2785,7 +2729,6 @@ mod tests {
         );
         assert!(hub.queue_get("chat-cancel").paused);
 
-        // 3. Clean completion dispatches clankerd-q:1; failed res pauses queue & marks inactive.
         let (c2, _rx2) = register_mock(&hub);
         hub.note_start_turn(c2, "chat-qfail", Some("t1"), "claude", Some("sonnet"), None);
         hub.queue_sync(QueueSyncParams {
@@ -2825,7 +2768,6 @@ mod tests {
             Some("q-a")
         );
 
-        // Multiplexer rejects clankerd-q:1 -> session becomes inactive and queue pauses.
         let fail_res = Envelope::err_res(dispatched_id, RpcError::new("SPAWN_FAILED", "no binary"));
         hub.route_outbound(serde_json::to_string(&fail_res).unwrap());
         let state = hub.queue_get("chat-qfail");

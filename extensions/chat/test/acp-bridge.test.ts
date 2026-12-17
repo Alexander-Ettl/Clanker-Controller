@@ -33,7 +33,6 @@ const { NdjsonByteFramer } = require('../lib/clankerd-client.ts');
 
 const ACP_FIXTURE_DIR = path.join(__dirname, 'fixtures', 'acp');
 
-/** Helper creating an in-memory duplex ACP transport with a scripted fake agent callback. */
 function createInMemoryAcpHarness(onClientMessage, clientOptions = {}) {
   const clientToAgent = new PassThrough();
   const agentToClient = new PassThrough();
@@ -70,7 +69,6 @@ test('ACP golden lifecycle fixture round-trips 1-to-1 with v1-session-lifecycle.
     .map((line) => JSON.parse(line));
   const expected = JSON.parse(fs.readFileSync(path.join(ACP_FIXTURE_DIR, 'v1-session-lifecycle.expected.json'), 'utf8'));
 
-  // Group agent lines from the golden fixture by trigger message so the fake agent replays exact wire lines.
   const initRes = rawLines[1];
   const sessionNewRes = rawLines[3];
   const postSessionUpdates = [rawLines[4], rawLines[5]];
@@ -134,20 +132,16 @@ test('ACP golden lifecycle fixture round-trips 1-to-1 with v1-session-lifecycle.
     }
   });
 
-  // Turn 1: triggers initialize + session/new + prompt + permission + tool updates + deltas + end_turn
   const res1 = await client.prompt('Update hello.txt and verify it.');
   assert.equal(res1.stopReason, 'end_turn');
   assert.equal(client.sessionId, 'acp-sess-0001');
   assert.equal(client.agentCapabilities.loadSession, true);
 
-  // Turn 2: reuses open session, streams thought, gets cancelled via `session/cancel`
   const res2 = await client.prompt('Run a full exhaustive audit.');
   assert.equal(res2.stopReason, 'cancelled');
 
-  // Verify the exact frozen event sequence matches `v1-session-lifecycle.expected.json`!
   assert.deepEqual(collectedEvents, expected.events);
 
-  // Verify outgoing wire requests include JSON-RPC 2.0 and expected methods in order.
   const methodsSent = receivedByAgent.filter((m) => m.method).map((m) => m.method);
   assert.deepEqual(methodsSent, [
     'initialize',
@@ -294,7 +288,6 @@ test('ACP permission response mapping supports ACP options, cancellation, legacy
     outcome: { outcome: 'selected', optionId: 'r-once' },
   });
 
-  // Verify unsupported Agent -> Client requests (`fs/read_text_file`, `terminal/create`) get -32601 when disabled.
   const replies = [];
   const { client, sendFromAgent } = createInMemoryAcpHarness((msg, send) => {
     if (msg.method === 'initialize') {
@@ -406,7 +399,6 @@ test('buildPromptBlocks encodes image attachments inline when supported and reso
   assert.equal(blocksNoImage[1].type, 'resource_link');
   assert.equal(blocksNoImage[1].name, 'sample.png');
 
-  // Verify formatAcpDiff and non-text chunk handling (image, resource_link, unknown)
   assert.equal(formatAcpDiff('hello\n', 'hello world\n'), '-hello\n+hello world');
   assert.equal(formatAcpDiff('a\nb\nc\n', 'a\nB\nc\n'), ' a\n-b\n+B\n c');
   const imgDelta = mapSessionUpdate({
@@ -552,7 +544,6 @@ test('acp-presets sanitizes entries, registers dynamic providers, and syncs live
   assert.ok(catalogMsg?.providers?.some((p) => p.id === 'opencode' && p.isAcp === true));
   assert.ok(catalogMsg?.accentCss?.includes('--opencode-color'));
 
-  // Removing the ACP agent unregisters the dynamic provider and strips it from MODEL_CATALOG.
   const removed = syncAcpProviders({}, providers);
   hub.syncAcpModels(removed.models);
   assert.equal(providers.has('opencode'), false);
@@ -657,7 +648,6 @@ test('E2E spawned OpenCode-style ACP agent: initialize -> session/new -> set_mod
   await client.setConfigOption('thinking', 'high');
   assert.equal(client.configOptions[0]?.currentValue, 'high');
 
-  // Verify -32601 on session/set_mode and session/set_model is tolerated gracefully without failing the turn.
   const noModeScript = `
     const rl = require('node:readline').createInterface({ input: process.stdin });
     const send = (m) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', ...m }) + '\\n');
@@ -739,7 +729,7 @@ test('E2E spawned Cline-style ACP agent: workspace-confined fs/read_text_file (l
   let client = null;
   t.after(async () => {
     const pid = client?.pid;
-    try { client?.dispose(); } catch { /* ignore */ }
+    try { client?.dispose(); } catch {   }
     if (Number.isInteger(pid) && pid > 1) {
       const deadline = Date.now() + 1500;
       while (Date.now() < deadline) {
@@ -839,7 +829,7 @@ test('E2E spawned Kimi-style ACP agent: terminal/* lifecycle, bounded output, an
   let client = null;
   t.after(async () => {
     const pid = client?.pid;
-    try { client?.dispose(); } catch { /* ignore */ }
+    try { client?.dispose(); } catch {   }
     if (Number.isInteger(pid) && pid > 1) {
       const deadline = Date.now() + 1500;
       while (Date.now() < deadline) {
@@ -1113,7 +1103,6 @@ test('RustStreamEngine ACP fullAccess auto-approves vs ask prompts UI, forwards 
     });
   `;
 
-  // 1. fullAccess auto-approves immediately without emitting approval_required to UI.
   const fullEngine = new RustStreamEngine({
     cwd: process.cwd(),
     permissionMode: 'fullAccess',
@@ -1150,18 +1139,15 @@ test('RustStreamEngine ACP fullAccess auto-approves vs ask prompts UI, forwards 
   assert.equal(fullInfo.model, 'override-model');
   assert.equal(fullInfo.env, 'yes-env');
 
-  // Verify setAcpMode / setAcpModel passthrough on the warm client.
   assert.equal(await fullEngine.setAcpMode('code', 'acp-auto'), true);
   assert.equal(await fullEngine.setAcpModel('next-model', 'acp-auto'), true);
 
-  // Verify changing acpAgents config cleanly disposes the previous client.
   const prevClient = fullEngine._acpClients.get('acp-auto');
   assert.ok(prevClient && !prevClient._closed);
   fullEngine.acpAgents = {};
   assert.equal(prevClient._closed, true);
   assert.equal(fullEngine._acpClients.size, 0);
 
-  // 2. ask mode surfaces approval_required to UI and waits for respondToApproval.
   const askEngine = new RustStreamEngine({
     cwd: process.cwd(),
     permissionMode: 'ask',
@@ -1261,7 +1247,6 @@ test('RustStreamEngine _handleHostCapability shares workspace-confined fs/*, -32
   const engine = new RustStreamEngine({ cwd: tmp });
   t.after(() => engine.dispose());
 
-  // 1. fs/write_text_file + fs/read_text_file (with line/limit)
   await engine._handleHostCapability('fs/write_text_file', {
     path: 'nested/hello.txt',
     content: 'line1\nline2\nline3\n',
@@ -1291,7 +1276,6 @@ test('RustStreamEngine _handleHostCapability shares workspace-confined fs/*, -32
     if (err?.code !== 'EPERM' && err?.code !== 'EACCES') throw err;
   }
 
-  // 3. terminal/create -> wait_for_exit -> output -> release
   const created = await engine._handleHostCapability('terminal/create', {
     command: process.execPath,
     args: ['-e', 'process.stdout.write("rust-cap-term-ok\\n")'],
@@ -1307,7 +1291,6 @@ test('RustStreamEngine _handleHostCapability shares workspace-confined fs/*, -32
   assert.match(out.output, /rust-cap-term-ok/);
   await engine._handleHostCapability('terminal/release', { terminalId: created.terminalId });
 
-  // 4. Long-lived terminal is killed cleanly on engine.dispose()
   const sleeper = await engine._handleHostCapability('terminal/create', {
     command: process.execPath,
     args: ['-e', 'setTimeout(() => {}, 60000)'],

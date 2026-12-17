@@ -73,7 +73,6 @@ test('routing judges Argon models by the Argon pool, not by the Flash windows', 
   assert.equal(capped(argon, spentFlash), false);
   assert.equal(capped(flash, spentFlash), true);
   assert.equal(capped(argon, { gemini: { remaining: 100 }, antigravityArgon: { remaining: 0 } }), true);
-  // No Argon pool listed (Ultra shares the Gemini one): the agent's windows apply.
   assert.equal(capped(argon, { gemini: { remaining: 0 } }), true);
 });
 
@@ -120,7 +119,6 @@ test('with only the agy CLI running, the quota comes from a hub Clanker starts u
 
 test('Claude/GPT pool parses proto3 zero-omitted 0%, untouched buckets without resetTime, and renamed 3p groups', () => {
   const future = new Date(Date.now() + 3600000).toISOString();
-  // Proto3 JSON omits 0-valued remainingFraction when the 5h window is exhausted.
   const protoZero = {
     response: {
       groups: [{
@@ -138,7 +136,6 @@ test('Claude/GPT pool parses proto3 zero-omitted 0%, untouched buckets without r
   assert.ok(spent.resetsAt > 0);
   assert.equal(spent.secondary.remaining, 50);
 
-  // Untouched bucket with remainingFraction: 1 and no resetTime still reads as 100% (not null / "—").
   const untouched = {
     response: {
       groups: [{
@@ -171,7 +168,6 @@ test('fresh live measurement supersedes synthetic 0% limit hold and clears it fr
   const now = Date.UTC(2026, 11, 15, 1, 0, 0);
   t.mock.timers.enable({ apis: ['Date'], now });
 
-  // 1. Untouched fresh Antigravity reading (100%, resetsAt: null) immediately beats & clears a synthetic agyLimit.
   recordAntigravityLimit('gemini', 'RESOURCE_EXHAUSTED: Individual quota reached. Resets in 4h32m3s.');
   assert.equal(shapeQuotas({}).gemini.remaining, 0, 'missing poll still respects recorded limit');
   const untouched = {
@@ -181,7 +177,6 @@ test('fresh live measurement supersedes synthetic 0% limit hold and clears it fr
   const onDisk1 = JSON.parse(fs.readFileSync(cachePath, 'utf8'));
   assert.equal(onDisk1['agyLimit:gemini'], undefined, 'superseded agyLimit is removed from disk cache');
 
-  // 2. Same-window stale pre-limit poll stays overridden, while a post-grace live server reading with headroom wins.
   const resetsAt = now / 1000 + 3600;
   recordAntigravityLimit('gemini', 'RESOURCE_EXHAUSTED: Individual quota reached. Resets in 1h0m0s.');
   const stalePoll = { gemini: { remaining: 12, used: 88, resetsAt, windowMinutes: 300, live: true, observedAtMs: now - 5000 } };
@@ -189,7 +184,6 @@ test('fresh live measurement supersedes synthetic 0% limit hold and clears it fr
   const freshLivePoll = { gemini: { remaining: 64, used: 36, resetsAt, windowMinutes: 300, live: true, observedAtMs: now + 20_000 } };
   assert.equal(shapeQuotas(freshLivePoll).gemini.remaining, 64, 'post-limit live server measurement overrides synthetic 0%');
 
-  // 3. Same guarantee for usageLimit (e.g. Codex / recordUsageLimit) when a live untouched window is observed.
   recordUsageLimit('codex', { resetsAtMs: now + 4 * 3600_000 });
   assert.equal(shapeQuotas({}).codex.remaining, 0);
   const codexFresh = { codex: { remaining: 100, used: 0, resetsAt: null, windowMinutes: 300, live: true, observedAtMs: now + 1000 } };

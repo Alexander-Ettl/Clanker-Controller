@@ -1,4 +1,3 @@
-/* Composer spelling, grammar and completion controls. The textarea stays the editing surface. */
 (() => {
   interface TypingAssistPrefs {
     spelling?: boolean;
@@ -79,8 +78,6 @@
     const issueKey = (issue, value) => `${issue.start}:${issue.end}:${value.slice(issue.start, issue.end)}`;
     const isWordChar = (ch) => Boolean(ch && /[\p{L}\p{M}\p{N}'’_-]/u.test(ch));
 
-    // Computes the minimal single-edit span transforming `prev` into `next`, then shifts/filters
-    // existing spell & grammar spans so untouched typos stay rock-solid visible while typing.
     function diffRange(prev, next) {
       let start = 0;
       const minLen = Math.min(prev.length, next.length);
@@ -109,7 +106,7 @@
           nextEnd += delta;
           if (issue.start === oldEnd && nextStart > 0 && isWordChar(next[nextStart - 1])) continue;
         } else {
-          continue; // edit touched inside this span; drop until rechecked
+          continue;
         }
         if (nextStart < 0 || nextEnd > next.length || nextEnd <= nextStart) continue;
         const slice = next.slice(nextStart, nextEnd);
@@ -358,8 +355,6 @@
       const hadMenuFocus = menu.contains(document.activeElement);
       menu.replaceChildren(...parts);
       placeMenu();
-      // Only focus inside the popup when explicitly entered via keyboard (e.g. Ctrl+.) or already focused inside it.
-      // Clicking a squiggled word keeps keyboard focus and arrow-key cursor navigation in the textarea.
       if (menuKeyboardActive || hadMenuFocus) menuButtons()[0]?.focus({ preventScroll: true });
     }
     function open(issue, rect, { focusMenu = false } = {}) {

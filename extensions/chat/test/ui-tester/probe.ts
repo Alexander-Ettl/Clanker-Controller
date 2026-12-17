@@ -10,7 +10,6 @@ function probe(options) {
   const MAX = (options && options.max) || 40;
   const INTERACTIVE = 'button, a[href], input:not([type=hidden]), select, textarea, summary, [role=button], [role=tab], [role=menuitem], [role=option], [tabindex]:not([tabindex="-1"])';
   const found = [];
-  // With a popup open, only the popup is judged: the page behind it is covered on purpose.
   const scope = (options && options.scope && document.querySelector(options.scope)) || document.body;
   const rectOf = el => { const r = el.getBoundingClientRect(); return { x: Math.round(r.left + scrollX), y: Math.round(r.top + scrollY), w: Math.round(r.width), h: Math.round(r.height) }; };
   const visible = el => {
@@ -18,7 +17,6 @@ function probe(options) {
     if (style.display === 'none' || style.visibility === 'hidden' || Number(style.opacity) === 0) return false;
     const r = el.getBoundingClientRect();
     if (r.width < 1 || r.height < 1) return false;
-    // Closed <details> keep their content laid out but not rendered; only the summary shows.
     for (let node = el; node && node !== document.documentElement; node = node.parentElement) {
       const s = getComputedStyle(node);
       if (s.display === 'none' || s.visibility === 'hidden' || Number(s.opacity) === 0 || node.hidden) return false;
@@ -55,7 +53,6 @@ function probe(options) {
       && r.top + r.height / 2 >= b.top && r.top + r.height / 2 <= b.bottom;
   };
   const clippedBy = el => {
-    // An ancestor that clips (overflow hidden/clip) and does not contain the element's box.
     const box = el.getBoundingClientRect();
     for (let node = el.parentElement; node && node !== document.documentElement; node = node.parentElement) {
       const s = getComputedStyle(node);
@@ -88,7 +85,6 @@ function probe(options) {
     }
   }
 
-  // Text that does not fit its own box.
   for (const el of scope.querySelectorAll('*')) {
     if (!el.childNodes.length || ![...el.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
     const s = getComputedStyle(el);
@@ -107,7 +103,6 @@ function probe(options) {
   const seen = new Set();
   const compare = (a, b) => {
     if (a === b || a.contains(b) || b.contains(a)) return;
-    // By design (Liquid Glass): the transcript scrolls under the top bar and the composer dock (UI-04).
     const glassOver = el => el.matches?.('.topbar, .compose-row');
     if ((a.id === 'transcript' && glassOver(b)) || (b.id === 'transcript' && glassOver(a))) return;
     const key = selectorOf(a) + '|' + selectorOf(b); if (seen.has(key)) return; seen.add(key);
@@ -116,7 +111,7 @@ function probe(options) {
     if (shared > 16 && shared / smaller > 0.15) add('overlap', 'error', a, { detail: `overlaps ${selectorOf(b)} by ${Math.round(shared / smaller * 100)}%`, other: selectorOf(b) });
   };
   for (const parent of [scope, ...scope.querySelectorAll('*')]) {
-    if (parent.closest('svg')) continue; // icon internals are drawn on top of each other on purpose
+    if (parent.closest('svg')) continue;
     const kids = [...parent.children].filter(child => flow(child) && visible(child) && !/^(script|style|br)$/i.test(child.tagName));
     if (kids.length < 2 || kids.length > 60) continue;
     for (let i = 0; i < kids.length; i++) for (let j = i + 1; j < kids.length; j++) compare(kids[i], kids[j]);
@@ -130,7 +125,6 @@ function probe(options) {
     }
   }
 
-  // Most severe first, capped.
   const order = { error: 0, warn: 1, info: 2 };
   return found.sort((a, b) => order[a.severity] - order[b.severity]).slice(0, MAX);
 }

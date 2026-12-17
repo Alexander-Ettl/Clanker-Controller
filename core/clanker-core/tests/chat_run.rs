@@ -145,7 +145,6 @@ fn scheduled_handoff_preserves_its_slot_and_active_routine_holds_all_dispatch() 
             },
         );
     }
-    // A scheduler acknowledgement can fail after the handoff was committed.
     apply(
         &mut run,
         Command::SetScheduled(vec!["first".into(), "later".into()]),
@@ -260,7 +259,6 @@ fn snapshot_commit_and_crash_reconciliation_preserve_work_and_release_the_lock()
     assert_eq!(committed.queue().turns[0].id, "next");
     drop(writer);
 
-    // A temporary file from an abandoned write does not affect the committed snapshot.
     fs::write(temporary, b"incomplete JSON").unwrap();
     let mut writer = SnapshotWriter::open(&path, initial.clone()).unwrap();
     let recover = Command::CrashReconcile {

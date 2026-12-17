@@ -2,6 +2,7 @@
 
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
 
+const { normalizeCompactAtTokens } = require('./compaction-policy.ts');
 const { EventEmitter } = require('node:events') as typeof import('node:events');
 const { spawn, execFile, execFileSync } = require('node:child_process') as typeof import('node:child_process');
 const { stripVTControlCharacters } = require('node:util') as typeof import('node:util');
@@ -388,6 +389,7 @@ interface KeyTurnState {
 }
 
 interface StreamTurnState {
+  compactAtTokens?: unknown;
   agent: string;
   prompt: string;
   attachments?: string[];
@@ -417,6 +419,7 @@ interface GroqRouterLike {
 }
 
 interface StartOptions {
+  compactAtTokens?: unknown;
   agent: string;
   prompt?: string;
   attachments?: string[];
@@ -439,6 +442,7 @@ interface StartOptions {
 }
 
 interface StartCodexOptions {
+  compactAtTokens?: unknown;
   prompt: string;
   attachments?: string[];
   model?: string | null;
@@ -1531,6 +1535,8 @@ class StreamEngine extends EventEmitter {
   codexTurnId: string | null;
   codexActive: boolean;
   codexGeneration: number;
+  codexWriterWait: { since: number; retryAt: number } | null;
+  preservingCodexWriterWait: boolean;
   codexAcceptEvents: boolean;
   codexInterrupting: Promise<void> | null;
   codexRetiredTurns: Set<string>;
@@ -1543,6 +1549,7 @@ class StreamEngine extends EventEmitter {
   turnUnrendered?: Set<string>;
   unrecognizedLines?: number;
   codexServerAccount?: string | null;
+  codexServerCompactAtTokens?: number;
   codexCompactionAnnounced?: boolean;
   codexTurnBase?: Record<string, number> | null;
   codexError?: string;
@@ -1650,6 +1657,8 @@ class StreamEngine extends EventEmitter {
     this.codexTurnId = null;
     this.codexActive = false;
     this.codexGeneration = 0;
+    this.codexWriterWait = null;
+    this.preservingCodexWriterWait = false;
     this.codexAcceptEvents = false;
     this.codexInterrupting = null;
     this.codexRetiredTurns = new Set();
@@ -1822,17 +1831,19 @@ class StreamEngine extends EventEmitter {
     return { command, args: ['exec', '--json', ...sandboxArgs, ...autoArgs, ...approvalArgs, '--skip-git-repo-check', ...telemetryArgs, ...modelArgs, ...effortArgs, '-'], input: fullPrompt + '\n' };
   }
 
-  getCodexServer(profile: CodexProfile = { id: accountId('codex'), env: accountEnv('codex') }): CodexServerLike {
+  getCodexServer(profile: CodexProfile = { id: accountId('codex'), env: accountEnv('codex') }, compactAtTokens: unknown = 0): CodexServerLike {
     const active = profile.id;
+    const tokens = normalizeCompactAtTokens(compactAtTokens);
     clearTimeout(this.codexIdleTimer ?? undefined);
     this.codexIdleTimer = null;
-    if (this.codexServer && this.codexServerAccount === active) return this.codexServer;
+    if (this.codexServer && this.codexServerAccount === active && this.codexServerCompactAtTokens === tokens) return this.codexServer;
     const previous = this.codexServer;
     this.codexServer = null;
     this.codexThreadId = null;
     previous?.dispose();
     const server = this.codexServerFactory({
       cwd: this.cwd,
+      compactAtTokens: tokens,
       env: prepareCliEnv({ ...process.env, ...cliTelemetry('codex').env, ...this.chatEnv, ...profile.env }),
       wrapSpawn: this.wrapSpawn,
       stopScope: this.stopScope,
@@ -1852,6 +1863,7 @@ class StreamEngine extends EventEmitter {
     });
     this.codexServer = server;
     this.codexServerAccount = active;
+    this.codexServerCompactAtTokens = tokens;
     return server;
   }
 
@@ -1934,23 +1946,24 @@ class StreamEngine extends EventEmitter {
     return this.codexThreadId;
   }
 
-  startCodex({ prompt, attachments = [], model, effort, resume = null, freshPrompt = null, codexCommand = null, attempt = 0, permissionMode = null, compact = false, autoCompact = false, writerWaiting = false, codexProfile = { id: accountId('codex'), env: accountEnv('codex') } }: StartCodexOptions): null {
+  startCodex({ prompt, attachments = [], model, effort, resume = null, freshPrompt = null, codexCommand = null, attempt = 0, permissionMode = null, compact = false, autoCompact = false, writerWaiting = false, compactAtTokens = 0, codexProfile = { id: accountId('codex'), env: accountEnv('codex') } }: StartCodexOptions): null {
     this.cancel();
     const interrupting = this.codexInterrupting;
     const generation = ++this.codexGeneration;
-    const turn: StreamTurnState = { agent: 'codex', prompt, attachments, model, effort, resume, freshPrompt, codexCommand, attempt, permissionMode, compact: Boolean(compact), autoCompact: Boolean(autoCompact), writerWaiting, codexProfile };
+    const turn: StreamTurnState = { agent: 'codex', prompt, attachments, model, effort, resume, freshPrompt, codexCommand, attempt, permissionMode, compact: Boolean(compact), autoCompact: Boolean(autoCompact), writerWaiting, compactAtTokens, codexProfile };
     this.resetCodexTurn(turn);
     const run = async (): Promise<void> => {
       try {
         if (interrupting) await interrupting;
         if (generation !== this.codexGeneration || !this.codexActive) return;
-        const server = this.getCodexServer(codexProfile);
+        const server = this.getCodexServer(codexProfile, compactAtTokens);
         this.codexAcceptEvents = true;
         await server.connect();
         if (generation !== this.codexGeneration || !this.codexActive) return;
         try { await this.ensureCodexThread(server, { resume, model, permissionMode }); }
         catch (error: any) {
-          if (!resume || !/missing session/i.test(error.message) && !RESUME_FAILED.test(error.message)) throw error;
+          if (/already has an active writer/i.test(error.message)
+              || !resume || !/missing session/i.test(error.message) && !RESUME_FAILED.test(error.message)) throw error;
           this.codexThreadId = null;
           this.emit('event', { type: 'context_reset', kind: 'resume', agent: 'codex' });
           await this.ensureCodexThread(server, { resume: null, model, permissionMode });
@@ -1979,22 +1992,32 @@ class StreamEngine extends EventEmitter {
             return;
           }
           this.codexTurnId = result?.turn?.id || this.codexTurnId;
+          this.setCodexWriterWait(null);
           // Codex can fold new input into the interrupted native turn. An
           // accepted start makes that returned id current again.
           if (this.codexTurnId) this.codexRetiredTurns.delete(this.codexTurnId);
         }
       } catch (error: any) {
         if (generation !== this.codexGeneration || !this.codexActive) return;
-        if (/already has an active writer/i.test(error.message) && !this.sawOutput && !this.codexTurnId) {
+        if (!codexCommand && /already has an active writer/i.test(error.message) && !this.sawOutput && !this.codexTurnId) {
           // A different app can hold the writer lease even when its last answer is complete. No input was accepted here.
           this.codexActive = false;
           this.codexAcceptEvents = false;
           this.codexThreadId = null;
-          if (!writerWaiting) this.emit('event', { type: 'notice', agent: 'codex', text: 'Waiting for another Codex app to release this chat. Close this conversation in ChatGPT, or quit ChatGPT if it stays locked. Your prompt is kept; Clanker retries automatically every 5 seconds. Stop cancels the waiting send.' });
+          const now = Date.now();
+          const since = this.codexWriterWait?.since ?? now;
+          const delay = now - since >= 60_000 ? 15_000 : 5_000;
           this.retryTimer = setTimeout(() => {
             this.retryTimer = null;
-            if (generation === this.codexGeneration) this.startCodex({ ...turn, writerWaiting: true });
-          }, 5000);
+            if (generation !== this.codexGeneration) return;
+            // Keep the factual wait across the synchronous retry setup only.
+            // New sends and Stop still clear it through cancel().
+            this.preservingCodexWriterWait = true;
+            try { this.startCodex({ ...turn, writerWaiting: true }); }
+            finally { this.preservingCodexWriterWait = false; }
+          }, delay);
+          this.setCodexWriterWait({ since, retryAt: now + delay });
+          if (!writerWaiting) this.emit('event', { type: 'notice', agent: 'codex', text: 'This conversation is open in another Codex app. Close it in that app, or quit the app if the lock stays. Your prompt is kept. Clanker retries without touching the other session. Stop cancels this waiting send.' });
           return;
         }
         if (error?.code === 'CODEX_BINARY_MISSING') {
@@ -2006,6 +2029,12 @@ class StreamEngine extends EventEmitter {
     };
     queueMicrotask(run);
     return null;
+  }
+
+  setCodexWriterWait(wait: { since: number; retryAt: number } | null): void {
+    if (this.codexWriterWait === wait) return;
+    this.codexWriterWait = wait;
+    this.emit('event', { type: 'codexWriterWait', agent: 'codex', wait });
   }
 
   async runCodexCommand(server: CodexServerLike, name: string, prompt: string, generation: number): Promise<void> {
@@ -2075,6 +2104,7 @@ class StreamEngine extends EventEmitter {
       this.emit('event', { type: 'context_reset', kind: 'native', agent: 'codex', trigger: 'auto', preTokens: this.lastContextTokens || 0 });
     }
     if (method === 'turn/started') {
+      this.setCodexWriterWait(null);
       this.codexTurnId = params.turn?.id || this.codexTurnId;
       this.codexBases = repoSnapshots(this.cwd);
     }
@@ -2113,6 +2143,7 @@ class StreamEngine extends EventEmitter {
       return;
     }
     if (method === 'turn/completed') {
+      this.setCodexWriterWait(null);
       this.retireCodexTurn(turnId || this.codexTurnId);
       this.codexActive = false;
       this.codexAcceptEvents = false;
@@ -2141,6 +2172,7 @@ class StreamEngine extends EventEmitter {
 
   finishCodexTurn(error = '', info: unknown = null): void {
     if (!this.codexActive) return;
+    this.setCodexWriterWait(null);
     if (error && !this.turn?.codexCommand && transientCodexError(error, info)) {
       this.retireCodexTurn(this.codexTurnId);
       // This attempt has ended: do not interrupt it again or accept late events.
@@ -2397,7 +2429,7 @@ class StreamEngine extends EventEmitter {
     this.emit('event', { type: 'turn_complete', agent: 'gemini', interrupted: true, capStop: true });
   }
 
-  start({ agent, prompt = '', attachments = [], model, effort, resume = null, freshPrompt = null, codexCommand = null, codexCommandArgs = [], attempt = 0, live = false, permissionMode = null, planMode = false, codexProfile, compact = false, autoCompact = false, groqRouter = null, billing = null }: StartOptions): ManagedChildProcess | null | undefined {
+  start({ agent, prompt = '', attachments = [], model, effort, resume = null, freshPrompt = null, codexCommand = null, codexCommandArgs = [], attempt = 0, live = false, permissionMode = null, planMode = false, codexProfile, compactAtTokens = 0, compact = false, autoCompact = false, groqRouter = null, billing = null }: StartOptions): ManagedChildProcess | null | undefined {
     this.turnApiKeyId = null;
     if (agent === 'groq') {
       this.cancel();
@@ -2438,7 +2470,7 @@ class StreamEngine extends EventEmitter {
     this.editCache = new Map();
     if (!attempt && !live) { this.turnStartedAt = Date.now(); this.turnBases = repoSnapshots(this.cwd); }
     if (agent !== 'claude' && !attempt) this.codexBases = new Map(this.turnBases || repoSnapshots(this.cwd));
-    if (agent === 'codex') return this.startCodex({ prompt, attachments, model, effort, resume, freshPrompt, codexCommand, codexCommandArgs, attempt, permissionMode, compact, autoCompact, codexProfile });
+    if (agent === 'codex') return this.startCodex({ prompt, attachments, model, effort, resume, freshPrompt, codexCommand, codexCommandArgs, attempt, permissionMode, compact, autoCompact, compactAtTokens, codexProfile });
     this.turnApiKeyId = null; // the API key this turn is billed to, when it runs on one
     const effModel = model || this.models.gemini || defaultModel('gemini')?.model;
     const effectiveBilling = compact || autoCompact ? { ...(billing || {}), skipApiKey: true } : (billing || {});
@@ -3967,6 +3999,10 @@ class StreamEngine extends EventEmitter {
   }
 
   cancel(): void {
+    if (!this.preservingCodexWriterWait && this.codexWriterWait) {
+      this.codexGeneration += 1; // invalidate an outstanding timer even when no native turn started
+      this.setCodexWriterWait(null);
+    }
     this.groqTurn = null;
     this.backgroundCommands.clear();
     clearTimeout(this.retryTimer ?? undefined);
@@ -4016,6 +4052,11 @@ class StreamEngine extends EventEmitter {
 
   /** P17-F: the user's Stop / Steer Now. Ends the running turn now and says so, unlike a silent cancel(). */
   interrupt(): boolean {
+    if (this.codexWriterWait) {
+      this.cancel();
+      this.emit('event', { type: 'turn_complete', interrupted: true, agent: 'codex' });
+      return true;
+    }
     if (this.codexActive) {
       const threadId = this.codexThreadId;
       const turnId = this.codexTurnId;

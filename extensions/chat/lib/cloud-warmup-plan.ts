@@ -1,6 +1,5 @@
 'use strict';
 
-// Shared by the extension and the disposable cloud runner. All wall-clock decisions use the saved IANA timezone.
 const HOUR = 3600000;
 const SUPPORTED = ['codex'];
 const defaults = () => ({ timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC', leadHours: 3,
@@ -13,7 +12,6 @@ function plan(value = defaults()) {
   if (!Array.isArray(value.days) || value.days.length !== 7) throw Error('The calendar must contain all seven days.');
   const days = value.days.map(d => {
     if (!d || typeof d.enabled !== 'boolean' || !Number.isInteger(d.start) || !Number.isInteger(d.end) || d.start < 0 || d.start > 23 || d.end < 1 || d.end > 24 || d.start >= d.end) throw Error('Work hours must start and end on the hour, within the same day.');
-    // A morning warmup on the previous date would be surprising when a day is unchecked.
     if (d.enabled && d.start < value.leadHours) throw Error('Work must start after the early-start offset. Overnight shifts are not supported yet.');
     return { enabled: d.enabled, start: d.start, end: d.end };
   });
@@ -41,7 +39,6 @@ function due(schedule, now = Date.now()) {
 
 function estimate(schedule, count) {
   const callsPerWeek = schedule.days.reduce((n, _, d) => n + slots(schedule, d).length, 0) * count;
-  // One hourly job (minimum one billable minute) + up to 90s for each CLI invocation. Conservative 31-day month.
   return { callsPerWeek, cpuSeconds: 31 * 24 * 60 + Math.ceil(callsPerWeek * 31 / 7) * 90,
     note: 'Estimate only. Other projects share Google’s free allowance. Builds, storage, networking, retries and configuration can incur charges. Budget alerts do not cap spending.' };
 }

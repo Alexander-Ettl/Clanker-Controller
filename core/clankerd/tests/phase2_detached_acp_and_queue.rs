@@ -70,7 +70,6 @@ mod unix_phase2 {
         )
         .unwrap();
 
-        // Mock ACP v1 JSON-RPC agent over stdin/stdout (uses python3 stdlib).
         let mock_acp = write_script(
             &dir,
             "mock-acp.py",
@@ -226,7 +225,6 @@ while True:
             }
         }));
 
-        // Wait until the agent emits its first chunk, then disconnect ALL UI clients.
         loop {
             let frame = client1.recv().expect("acp initial chunk");
             if frame["kind"] == "event"
@@ -240,11 +238,9 @@ while True:
         }
         drop(client1);
 
-        // Let clankerd observe EOF on client1, then release the mock ACP gate.
         std::thread::sleep(Duration::from_millis(150));
         std::fs::write(&gate_file, "go").unwrap();
 
-        // Wait for detached durable write-through to finalize <chatId>.json on disk.
         assert!(
             common::wait_until(Duration::from_secs(15), || {
                 let Ok(raw) = std::fs::read_to_string(&chat_path) else {
@@ -271,7 +267,6 @@ while True:
         );
         assert_eq!(saved["cliSessions"]["acp:mock"], "acp-sess-42");
 
-        // Clean daemon shutdown.
         let mut client2 = daemon.authed();
         let shut = client2.request(&cmd("shut-acp", json!({ "type": "shutdown" })));
         assert_eq!(shut["ok"], true, "{shut}");
@@ -285,9 +280,6 @@ while True:
         std::fs::create_dir_all(&session_dir).unwrap();
         let gate_file = dir.join("q1.gate");
 
-        // Fake Claude CLI that parses --resume and the prompt argument, emits a session_id,
-        // waits on gate_file only for the first turn (when prompt == "TURN_1"), and echoes
-        // resume + prompt in its assistant response. When prompt == "TURN_ERR", emits an error.
         let fake_claude = write_script(
             &dir,
             "fake-claude-queue.sh",
@@ -343,7 +335,6 @@ printf '{{"type":"result","subtype":"success","session_id":"%s","is_error":false
             ..Spawn::default()
         });
 
-        // ---- Case A: 2 queued follow-up turns advance while detached, inheriting session_id ----
         let chat_a = "chat-queue-advance";
         let chat_a_path = session_dir.join(format!("{chat_a}.json"));
         let initial_a = json!({
@@ -366,7 +357,6 @@ printf '{{"type":"result","subtype":"success","session_id":"%s","is_error":false
 
         let mut client1 = daemon.authed();
 
-        // Sync 2 queued turns with explicit order ["turn:q-second", "turn:q-first"] so q-second runs first!
         let sync_res = client1.request(&rpc(
             "q-sync-a",
             "clanker/queue.sync",
@@ -420,7 +410,6 @@ printf '{{"type":"result","subtype":"success","session_id":"%s","is_error":false
         assert_eq!(sync_res["ok"], true, "{sync_res}");
         assert_eq!(sync_res["result"]["turns"].as_array().unwrap().len(), 2);
 
-        // Start turn 1.
         client1.send(&json!({
             "v": 1,
             "kind": "cmd",
@@ -438,7 +427,6 @@ printf '{{"type":"result","subtype":"success","session_id":"%s","is_error":false
             }
         }));
 
-        // Wait until turn 1 has emitted its initial delta, then drop client1 (simulate VS Code close).
         loop {
             let frame = client1.recv().expect("turn 1 initial delta");
             if frame["kind"] == "event"
@@ -455,7 +443,6 @@ printf '{{"type":"result","subtype":"success","session_id":"%s","is_error":false
         std::thread::sleep(Duration::from_millis(150));
         std::fs::write(&gate_file, "go").unwrap();
 
-        // Wait until all 3 turns (6 messages total) are finalized on disk.
         assert!(
             common::wait_until(Duration::from_secs(20), || {
                 let Ok(raw) = std::fs::read_to_string(&chat_a_path) else {
@@ -481,7 +468,6 @@ printf '{{"type":"result","subtype":"success","session_id":"%s","is_error":false
         assert_eq!(msgs[0]["role"], "user");
         assert_eq!(msgs[0]["text"], "TURN_1");
         assert_eq!(msgs[1]["text"], "START:TURN_1|resume=none\n\n|DONE");
-        // q-second was ranked ahead of q-first via order!
         assert_eq!(msgs[2]["role"], "user");
         assert_eq!(msgs[2]["text"], "FOLLOWUP_SECOND");
         assert_eq!(
@@ -498,7 +484,6 @@ printf '{{"type":"result","subtype":"success","session_id":"%s","is_error":false
         assert_eq!(saved_a["turnQueue"]["order"].as_array().unwrap().len(), 0);
         assert_eq!(saved_a["cliSessions"]["claude"], "sess-initial-777");
 
-        // Reconnect and check clanker/queue.get reports both dispatchedIds.
         let mut client2 = daemon.authed();
         let get_a = client2.request(&rpc(
             "q-get-a",
@@ -513,7 +498,6 @@ printf '{{"type":"result","subtype":"success","session_id":"%s","is_error":false
         assert_eq!(get_a["result"]["turns"], json!([]));
         assert_eq!(get_a["result"]["activeQueueId"], Value::Null);
 
-        // ---- Case B: pauseBefore=true pauses queue without dispatching ----
         let _ = std::fs::remove_file(&gate_file);
         let chat_b = "chat-queue-pause-before";
         let chat_b_path = session_dir.join(format!("{chat_b}.json"));
@@ -613,7 +597,6 @@ printf '{{"type":"result","subtype":"success","session_id":"%s","is_error":false
         assert_eq!(get_b["result"]["dispatchedIds"], json!([]));
         assert_eq!(get_b["result"]["turns"].as_array().unwrap().len(), 1);
 
-        // ---- Case C: Error on turn 1 pauses queue without dispatching ----
         let _ = std::fs::remove_file(&gate_file);
         let chat_c = "chat-queue-error-pauses";
         let chat_c_path = session_dir.join(format!("{chat_c}.json"));
@@ -704,7 +687,6 @@ printf '{{"type":"result","subtype":"success","session_id":"%s","is_error":false
         assert_eq!(get_c["result"]["dispatchedIds"], json!([]));
         assert_eq!(get_c["result"]["turns"].as_array().unwrap().len(), 1);
 
-        // Verify clanker/queue.clear empties the queue cleanly.
         let cleared = client4.request(&rpc(
             "q-clear-c",
             "clanker/queue.clear",

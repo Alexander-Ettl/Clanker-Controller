@@ -1,4 +1,3 @@
-/* Onshape-style Versions & History (Conversation + Git Branch Tree) webview controller. */
 (() => {
   'use strict';
 
@@ -51,7 +50,6 @@
     const midY = rowHeight / 2;
     const svg = svgEl('svg', { class: 'gt-svg', viewBox: `0 0 ${width} ${rowHeight}`, preserveAspectRatio: 'xMinYMid meet', 'aria-hidden': 'true' });
 
-    // 1. Passing vertical rails
     for (const p of passingLanes) {
       const x = laneX(p.lane);
       svg.appendChild(svgEl('path', {
@@ -60,7 +58,6 @@
       }));
     }
 
-    // 2. Incoming edges from row above to this node
     for (const edge of inEdges) {
       const x1 = laneX(edge.fromLane);
       const x2 = laneX(edge.toLane);
@@ -72,7 +69,6 @@
       }));
     }
 
-    // 3. Outgoing edges from this node to parent(s) below
     for (const edge of outEdges) {
       const x1 = laneX(edge.fromLane);
       const x2 = laneX(edge.toLane);
@@ -84,7 +80,6 @@
       }));
     }
 
-    // 4. Node glyph (Onshape taxonomy: hollow circle for HEAD / branch tips, filled dot for commits, dashed ring for WIP)
     const cx = laneX(lane);
     const stroke = laneColor(colorIndex);
     if (kind === 'wip') {
@@ -104,7 +99,6 @@
     return svg;
   }
 
-  /** Computes simple multi-lane layout for Chats-only mode using `forkedFrom`. */
   function layoutChatTree(chats) {
     const sorted = [...(chats || [])].sort((a, b) => (Date.parse(b.updatedAt || '') || 0) - (Date.parse(a.updatedAt || '') || 0));
     const byId = new Map(sorted.map((c) => [c.id, c]));
@@ -186,7 +180,6 @@
     return svg;
   }
 
-  /** Returns the set of chat IDs belonging to `focusId`'s connected fork family. */
   function familyIdsFor(chats, focusId) {
     const list = Array.isArray(chats) ? chats : [];
     if (!focusId || !list.length) return new Set();
@@ -231,15 +224,15 @@
 
   window.initGitTree = function initGitTree({ vscode, root, onClose, onSummary }) {
     const state: GitTreeState = {
-      tab: 'all', // 'family' | 'all' | 'active' | 'chats'
+      tab: 'all',
       focusChatId: null,
       query: '',
       data: null,
       loading: false,
       error: '',
-      composerMode: null, // null | 'commit' | 'branch'
+      composerMode: null,
       composerRef: 'HEAD',
-      expandedChanges: new Map(), // sha|'wip' -> { loading, files }
+      expandedChanges: new Map(),
       showMergedWorktrees: false,
       skip: 0,
     };
@@ -658,7 +651,6 @@
         }
       }
 
-      // Banner: error or non-Git init prompt
       bannerEl.className = 'gt-banner';
       bannerEl.replaceChildren();
       if (state.error) {
@@ -704,7 +696,6 @@
       const graphW = Math.max(54, LANE_OFFSET * 2 + maxLane * LANE_SPACING + 8);
       wrap.style.setProperty('--gt-graph-w', `${graphW}px`);
 
-      // Map chats onto their commit SHA (or branch tip SHA) for inline pills
       const branchTipByName = new Map((data.branches || []).filter((b) => !b.isRemote).map((b) => [b.name, b.sha]));
       const chatsBySha = new Map();
       for (const chat of data.chats || []) {
@@ -720,7 +711,6 @@
 
       const q = state.query;
 
-      // 0. Secondary worktrees strip: active worktrees stay visible; clean merged worktrees are labeled and collapsed by default.
       const secondaryWorktrees = (data.worktrees || []).filter((w) => !w.isMain && !w.bare);
       const visibleWorktrees = q
         ? secondaryWorktrees.filter((w) => `${w.branch || ''} ${w.path || ''} ${w.head || ''} worktree ${w.managed ? 'managed' : 'external'} ${w.merged ? 'merged' : ''}`.toLowerCase().includes(q))
@@ -865,7 +855,6 @@
         listEl.appendChild(strip);
       }
 
-      // 1. Synthetic "Working copy" row at the top when dirty (Onshape live workspace model)
       if (dirtyCount > 0 && (!q || 'working copy uncommitted changes'.includes(q) || (data.headBranch || '').toLowerCase().includes(q))) {
         const rowWrap = document.createElement('div');
         rowWrap.className = 'gt-row-wrap is-active';
@@ -932,7 +921,6 @@
         listEl.appendChild(rowWrap);
       }
 
-      // 2. Commit rows
       let shownCount = 0;
       for (let i = 0; i < commits.length; i++) {
         const commit = commits[i];
@@ -1045,7 +1033,6 @@
         const actions = document.createElement('div');
         actions.className = 'gt-row-actions';
 
-        // Switch / Open worktree / Merge for non-current local branch tips
         const switchableBranch = localRefs.find((r) => !r.isCurrent);
         if (switchableBranch) {
           if (switchableBranch.worktreePath) {

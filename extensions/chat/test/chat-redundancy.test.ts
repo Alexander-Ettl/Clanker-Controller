@@ -71,7 +71,6 @@ test('checks the ID and seal, backs up only committed changes, and keeps intenti
   await store.writes.get(first.id).promise;
   assert.equal(open().store.load(first.id).messages[0].text, 'Updated');
 
-  // A missing archive can be rebuilt using the independent copy of its key.
   fs.renameSync(archive, path.join(root, 'lost-archive'));
   const restarted = open();
   restarted.store.seedRecovery();

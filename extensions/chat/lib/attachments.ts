@@ -6,8 +6,6 @@ const ATTACHMENT_LIMIT_MIB = 64;
 const MAX_ATTACHMENT_BYTES = ATTACHMENT_LIMIT_MIB * 1024 * 1024;
 const IMAGE = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
 const TEXT = /\.(jsonl?|md|markdown|txt|csv|tsv|log|ya?ml|toml|xml|html?|svg|css|scss|[cm]?js|jsx|ts|tsx|py|ps1|sh|sql|ini|cfg|conf|env)$/i;
-// Small previews keep large uploads from consuming the conversation window.
-// Byte limits are conservative bounds, not exact model token counts.
 const PER_FILE = 8 * 1024, TOTAL = 24 * 1024;
 
 // Send document contents to the destination, never the external router.

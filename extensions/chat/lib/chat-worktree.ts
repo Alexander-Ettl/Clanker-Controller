@@ -51,14 +51,12 @@ const gitAsync = (cwd, args, { env = process.env, readOnly = false } = {}) => ne
 const SYNCED = /[\\/](Nextcloud|OneDrive|Dropbox)[\\/]/i;
 const DEFAULT_SETUP = ['.env', '.env.local', 'node_modules'];
 
-/** Where managed worktrees go: CLANKER_WORKTREES, else ~/.clanker/worktrees. Refuses a synced folder. */
 function managedRoot(env = process.env) {
   const root = path.resolve(env.CLANKER_WORKTREES || path.join(os.homedir(), '.clanker', 'worktrees'));
   if (SYNCED.test(root + path.sep)) throw new Error(`Worktrees can't live in a synced folder (${root}). Set CLANKER_WORKTREES to a folder outside Nextcloud or OneDrive.`);
   return root;
 }
 
-/** A branch- and folder-safe name from a chat title. */
 function slugify(text) {
   const slug = String(text || '').toLowerCase().replace(/ß/g, 'ss').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/g, '');
   return slug || 'chat';
@@ -68,7 +66,6 @@ const repoTopLevel = (dir, env = process.env) => path.resolve(git(dir, ['rev-par
 const repoCommonDir = (dir, env = process.env) => path.resolve(dir, git(dir, ['rev-parse', '--git-common-dir'], { env, readOnly: true }).trim());
 const branchExists = (repo, branch, env = process.env) => { try { git(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { env, readOnly: true }); return true; } catch { return false; } };
 
-/** Resolves symlinks and Windows 8.3 short paths on the nearest existing ancestor so path comparisons stay reliable. */
 function realPath(file) {
   let current = path.resolve(file), tail = '';
   for (;;) {
@@ -83,15 +80,10 @@ function realPath(file) {
 const fold = (file) => (process.platform === 'win32' ? file.toLowerCase() : file);
 const isUnder = (target, parent) => fold(realPath(target) + path.sep).startsWith(fold(realPath(parent) + path.sep));
 
-/** Dirty files of a working tree (git status --porcelain), as [code, path] pairs. */
 function dirtyFiles(dir, env = process.env) {
   return git(dir, ['status', '--porcelain', '-z', '--untracked-files=all'], { env, readOnly: true }).split('\0').filter(Boolean).filter((entry) => entry.length > 3).map((entry) => [entry.slice(0, 2), entry.slice(3)]);
 }
 
-/**
- * Creates `<managed>/<repo name>/<slug>` on a new branch `clanker/<slug>` (or `branch`) from `base` (default HEAD).
- * Returns { path, branch, base, baseCommit, repoRoot, managed: true, linked, warnings }.
- */
 function createWorktree({ repoRoot, title, chatId, base = 'HEAD', branch: requestedBranch = '', setup = DEFAULT_SETUP, env = process.env }: Record<string, any> = {}) {
   const repo = repoTopLevel(repoRoot, env);
   if (fs.existsSync(path.join(repo, '.gitmodules'))) throw new Error('This repository has submodules, which worktrees don\'t handle well. Work in the project folder instead.');
@@ -163,11 +155,6 @@ async function createWorktreeAsync({ repoRoot, title, chatId, base = 'HEAD', bra
   return { path: target, branch, base, baseCommit, repoRoot: repo, managed: true, linked, warnings };
 }
 
-/**
- * A pattern like `node_modules/` matches directories only, so git sees our symlink to it as an ordinary new file and `git add -A`
- * in the worktree would commit it. The names are already ignored in the project (that is why they were linked), so listing them
- * without the trailing slash in the repository's info/exclude changes nothing there and stops the symlink being staged.
- */
 function ignoreLinks(repo, names, env = process.env) {
   try {
     const common = repoCommonDir(repo, env);
@@ -178,7 +165,7 @@ function ignoreLinks(repo, names, env = process.env) {
     if (!missing.length) return;
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.appendFileSync(file, `${have && !have.endsWith('\n') ? '\n' : ''}# Clanker worktree links (already ignored in this project)\n${missing.join('\n')}\n`);
-  } catch { /* the worktree still works; a link could then be staged by `git add -A` */ }
+  } catch {   }
 }
 
 function normalizeSetupSet(setup = DEFAULT_SETUP) {
@@ -192,13 +179,12 @@ const isLinkedEssential = (dir, file, setup = DEFAULT_SETUP) => {
   try { return fs.lstatSync(path.join(dir, clean)).isSymbolicLink(); } catch { return false; }
 };
 
-/** Branch, dirty files and how far the branch is from its base. Throws when the folder is gone. */
 function worktreeStatus({ path: dir, baseCommit, linked, setup = linked || DEFAULT_SETUP, env = process.env }: Record<string, any>) {
   const branch = git(dir, ['rev-parse', '--abbrev-ref', 'HEAD'], { env, readOnly: true }).trim();
   const dirty = dirtyFiles(dir, env).filter(([, file]) => !isLinkedEssential(dir, file, setup));
   let ahead = null;
   if (baseCommit) {
-    try { ahead = Number(git(dir, ['rev-list', '--count', `${baseCommit}..HEAD`], { env, readOnly: true }).trim()); } catch { /* base unknown */ }
+    try { ahead = Number(git(dir, ['rev-list', '--count', `${baseCommit}..HEAD`], { env, readOnly: true }).trim()); } catch {   }
   }
   return { branch, dirty: dirty.length, ahead, files: dirty.map(([code, file]) => ({ code: code.trim() || '?', file })).slice(0, 200) };
 }
@@ -217,15 +203,11 @@ async function worktreeStatusAsync({ path: dir, baseCommit = null, linked = unde
     .filter(([, file]) => !isLinkedEssential(dir, file, setup));
   let ahead = null;
   if (baseCommit) {
-    try { ahead = Number((await gitAsync(dir, ['rev-list', '--count', `${baseCommit}..HEAD`], { env, readOnly: true })).trim()); } catch { /* base unknown */ }
+    try { ahead = Number((await gitAsync(dir, ['rev-list', '--count', `${baseCommit}..HEAD`], { env, readOnly: true })).trim()); } catch {   }
   }
   return { branch, dirty: dirty.length, ahead, files: dirty.map(([code, file]) => ({ code: code.trim() || '?', file })).slice(0, 200) };
 }
 
-/**
- * Every file that differs from the commit the worktree started from: committed, staged, edited and new (untracked, not ignored).
- * [{ status: 'M' | 'A' | 'D' | 'R', file }], sorted. Clanker's own setup links are excluded; agent-created symlinks are reported.
- */
 function changesAgainstBase({ path: dir, baseCommit, linked, setup = linked || DEFAULT_SETUP, env = process.env }) {
   const found = new Map();
   const ref = baseCommit || 'HEAD';
@@ -240,15 +222,11 @@ function unlinkEssentials(dir, setup) {
   const removed = [];
   for (const name of setup) {
     const full = path.join(dir, name);
-    try { if (fs.lstatSync(full).isSymbolicLink()) { try { fs.rmdirSync(full); } catch { fs.unlinkSync(full); } removed.push(name); } } catch { /* not there */ }
+    try { if (fs.lstatSync(full).isSymbolicLink()) { try { fs.rmdirSync(full); } catch { fs.unlinkSync(full); } removed.push(name); } } catch {   }
   }
   return removed;
 }
 
-/**
- * Deletes a Clanker-managed worktree and its branch when nothing would be lost. Refuses external/adopted worktrees.
- * Returns { removed, branchDeleted, reason }.
- */
 function removeWorktree({ repoRoot, path: dir, branch, baseCommit, managed, force = false, setup = DEFAULT_SETUP, env = process.env }: Record<string, any> = {}) {
   if (managed === false) throw new Error('This is an external worktree not managed by Clanker. Detach it from the chat instead of deleting it.');
   const rawRepo = repoTopLevel(repoRoot, env);
@@ -258,7 +236,7 @@ function removeWorktree({ repoRoot, path: dir, branch, baseCommit, managed, forc
   if (!isUnder(target, managedRoot(env))) throw new Error('That folder is not one of Clanker\'s managed worktrees.');
   if (fs.existsSync(target)) {
     let state = null;
-    try { state = worktreeStatus({ path: target, baseCommit: baseCommit || 'HEAD', setup, env }); } catch { /* an unreadable tree is removed by force only */ }
+    try { state = worktreeStatus({ path: target, baseCommit: baseCommit || 'HEAD', setup, env }); } catch {   }
     if (!force && (!state || state.dirty)) return { removed: false, branchDeleted: false, reason: state ? `${state.dirty} uncommitted file${state.dirty === 1 ? '' : 's'}` : 'its state could not be read' };
     unlinkEssentials(target, setup);
     git(repo, ['worktree', 'remove', ...(force ? ['--force'] : []), target], { env });
@@ -266,7 +244,7 @@ function removeWorktree({ repoRoot, path: dir, branch, baseCommit, managed, forc
   git(repo, ['worktree', 'prune'], { env });
   let branchDeleted = false;
   if (branch && branchExists(repo, branch, env)) {
-    try { git(repo, ['branch', force ? '-D' : '-d', branch], { env }); branchDeleted = true; } catch { /* unmerged commits: the branch stays so they aren't lost */ }
+    try { git(repo, ['branch', force ? '-D' : '-d', branch], { env }); branchDeleted = true; } catch {   }
   }
   return { removed: true, branchDeleted, reason: branchDeleted || !branch ? '' : `the branch ${branch} has commits that are not merged, so it was kept` };
 }
@@ -280,7 +258,7 @@ async function removeWorktreeAsync({ repoRoot, path: dir, branch, baseCommit, ma
   if (!isUnder(target, managedRoot(env))) throw new Error('That folder is not one of Clanker\'s managed worktrees.');
   if (fs.existsSync(target)) {
     let state = null;
-    try { state = await worktreeStatusAsync({ path: target, baseCommit: baseCommit || 'HEAD', setup, env }); } catch { /* unreadable */ }
+    try { state = await worktreeStatusAsync({ path: target, baseCommit: baseCommit || 'HEAD', setup, env }); } catch {   }
     if (!force && (!state || state.dirty)) return { removed: false, branchDeleted: false, reason: state ? `${state.dirty} uncommitted file${state.dirty === 1 ? '' : 's'}` : 'its state could not be read' };
     unlinkEssentials(target, setup);
     await gitAsync(repo, ['worktree', 'remove', ...(force ? ['--force'] : []), target], { env });
@@ -292,14 +270,14 @@ async function removeWorktreeAsync({ repoRoot, path: dir, branch, baseCommit, ma
       await gitAsync(repo, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`], { env, readOnly: true });
       await gitAsync(repo, ['branch', force ? '-D' : '-d', branch], { env });
       branchDeleted = true;
-    } catch { /* missing or unmerged */ }
+    } catch {   }
   }
   return { removed: true, branchDeleted, reason: branchDeleted || !branch ? '' : `the branch ${branch} has commits that are not merged, so it was kept` };
 }
 
 function parsePorcelainList(rawOut, env = process.env) {
   let root = null;
-  try { root = managedRoot(env); } catch { /* custom synced env */ }
+  try { root = managedRoot(env); } catch {   }
   const out = [];
   let entry = null;
   for (const raw of `${rawOut || ''}\n`.split(/\r?\n/)) {
@@ -333,7 +311,6 @@ function parsePorcelainList(rawOut, env = process.env) {
   return out;
 }
 
-/** Every worktree git knows for this repository (main, managed, and external/hand-created). */
 function listAllWorktrees(repoRoot, env = process.env) {
   const repo = repoTopLevel(repoRoot, env);
   return parsePorcelainList(git(repo, ['worktree', 'list', '--porcelain'], { env, readOnly: true }), env);
@@ -344,12 +321,10 @@ async function listAllWorktreesAsync(repoRoot, env = process.env) {
   return parsePorcelainList(await gitAsync(repo, ['worktree', 'list', '--porcelain'], { env, readOnly: true }), env);
 }
 
-/** Managed worktrees git knows for this repository: [{ path, branch, head, missing }]. */
 function listManaged(repoRoot, env = process.env) {
   return listAllWorktrees(repoRoot, env).filter((wt) => wt.managed);
 }
 
-/** Safely adopts an existing non-main, non-prunable git worktree (managed or hand-created) into a chat record. */
 function adoptWorktree({ repoRoot, path: dir, env = process.env }: Record<string, any> = {}) {
   if (!dir) throw new Error('Worktree path is required.');
   const repo = repoTopLevel(repoRoot, env);
@@ -374,10 +349,8 @@ function adoptWorktree({ repoRoot, path: dir, env = process.env }: Record<string
   };
 }
 
-/** Forgets worktrees whose folder was deleted by hand, so `git worktree list` has no stale entry. */
 function pruneStale(repoRoot, env = process.env) { git(repoTopLevel(repoRoot, env), ['worktree', 'prune'], { env }); }
 
-/** A Dot result is committed before the UI opens. Older tasks have no stored base. */
 async function reviewBase(wanted, repoRoot, diffBase, fallback) {
   if (!/^dots\/[a-f0-9]{8}$/i.test(wanted.branch || '')) return fallback || 'HEAD';
   const read = async (...args) => (await gitAsync(wanted.path, args, { readOnly: true })).trim();
@@ -385,7 +358,6 @@ async function reviewBase(wanted, repoRoot, diffBase, fallback) {
     await read('merge-base', '--is-ancestor', diffBase, 'HEAD');
     return diffBase;
   }
-  // Old patch worktrees end with one local Dot commit, possibly on top of a WIP snapshot.
   if ((await read('log', '-1', '--format=%B')).includes('Dots task ')) return read('rev-parse', 'HEAD^');
   const current = (await gitAsync(repoRoot, ['rev-parse', 'HEAD'], { readOnly: true })).trim();
   return read('merge-base', current, 'HEAD');

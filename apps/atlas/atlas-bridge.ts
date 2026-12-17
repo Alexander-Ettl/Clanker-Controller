@@ -1,4 +1,4 @@
-// Local-only bridge injected by scripts/ui-atlas.mjs into /real-ui/ so the real
+// Local-only bridge injected by scripts/ui-atlas.mts into /real-ui/ so the real
 // extension UI can jump directly into any screen or overlay state.
 // Never bundled into the public proposal deck.
 (function () {
@@ -10,8 +10,8 @@
 
   const post = (data) => window.dispatchEvent(new MessageEvent('message', { data }));
   const connected = { enabled: true, unavailable: null, installed: true, auth: 'connected', settingUp: false, note: '', fault: null };
-  const demoCode = 'atlas-demo';
-  const demoSignedOut = { ...connected, auth: 'signin', note: `Try browser sign-in with the Atlas demo code ${demoCode}.` };
+  const demoCode = 'example';
+  const demoSignedOut = { ...connected, auth: 'signin', note: `Local preview only: enter the word ${demoCode}. Nothing is sent to a provider.` };
   let geminiConnection = demoSignedOut;
   const expiredGemini = {
     type: 'authHold', chatId: 'atlas-auth-hold', agent: 'gemini',
@@ -71,6 +71,102 @@
     },
   };
 
+  // Review fixtures only: deliberately fake IDs/content, never forward UI requests to a real service.
+  const REVIEW_PEOPLE = 'atlas-demo-dot';
+  const reviewContacts = (now) => [
+    { id: REVIEW_PEOPLE, handle: 'atlas-demo', name: 'Review Dot', kind: 'agent', vendor: 'openai-dots', unread: 2, lastTs: now - 60_000, lastText: 'The build is ready for review.', agent: { connected: true, lastActivityAt: now - 60_000, projects: ['atlas-fixture'], events: { subscribed: true, liveCount: 1, expiresAt: now + 86_400_000 } } },
+    { id: 'atlas-demo-person', handle: 'sam', name: 'Sam (fixture)', kind: 'person', unread: 0, lastTs: now - 300_000, lastText: 'Checklist updated.' },
+  ];
+  const atlasHub = {
+    hasWorkspace: true, workspaceName: 'Atlas fixture',
+    categories: [{ id: 'all', label: 'All' }, { id: 'dev', label: 'Code & Dev' }, { id: 'productivity', label: 'Productivity' }, { id: 'design', label: 'Design' }],
+    connectors: [
+      { id: 'github', name: 'GitHub', category: 'dev', description: 'Inspect issues and draft pull requests.', accent: '#6e7681', badge: 'Remote', transport: 'http', url: 'https://mcp.example.invalid/github', connected: true, connectedProviders: ['claude'] },
+      { id: 'linear', name: 'Linear', category: 'productivity', description: 'Browse issue status and project work.', accent: '#5e6ad2', badge: 'Remote', auth: 'oauth', transport: 'http', url: 'https://mcp.example.invalid/linear' },
+      { id: 'figma', name: 'Figma', category: 'design', description: 'Read components and design notes.', accent: '#b04efc', badge: 'Remote', transport: 'http', url: 'https://mcp.example.invalid/figma' },
+      { id: 'notion', name: 'Notion', category: 'productivity', description: 'Find team pages and reference notes.', accent: '#787774', badge: 'Remote', transport: 'http', url: 'https://mcp.example.invalid/notion' },
+      { id: 'playwright', name: 'Playwright', category: 'dev', description: 'Inspect a browser preview.', accent: '#2e8660', badge: 'Local', transport: 'stdio', command: 'atlas-fixture-browser' },
+      { id: 'context7', name: 'Context7', category: 'dev', description: 'Look up library documentation.', accent: '#0e7c86', badge: 'Remote', transport: 'http', url: 'https://mcp.example.invalid/context7' },
+    ],
+    mcps: [{ name: 'github', displayName: 'GitHub', transport: 'http', summary: 'Synthetic GitHub connection', supportsOAuth: true, instances: [{ target: 'claude', file: 'fixture/settings.json' }] }],
+    plugins: [{ id: 'design-fixture', displayName: 'Design review', provider: 'claude', description: 'Synthetic installed plugin', version: '1.0', enabled: true, toggleable: false }],
+  };
+  function answerReviewSurface(m) {
+    if (m.type === 'people' && activeState === 'people') {
+      const now = Date.now();
+      const common = { type: 'peopleResult', action: m.action, requestId: m.requestId };
+      if (m.action === 'load') post({ ...common, contacts: reviewContacts(now), unread: 2, projects: [{ id: 'atlas-fixture', name: 'Atlas demo' }], bridge: { available: true, running: true } });
+      else if (m.action === 'thread') post({ ...common, thread: {
+        unread: 2, items: m.contactId === REVIEW_PEOPLE ? [
+          { id: 'atlas-people-out', ts: now - 420_000, type: 'message', from: 'me', text: 'Check the review checklist and flag anything still open.', delivered: true, read: true, readBy: ['Review Dot'], via: 'local' },
+          { id: 'atlas-people-in', ts: now - 120_000, type: 'message', from: 'agent', text: 'The build is ready for review. The visual pass is still open.', delivered: true, read: false, via: 'bridge' },
+          { id: 'atlas-people-job', ts: now - 60_000, type: 'job-request', jobId: 'atlas-review-job', requestId: 'atlas-review-request', from: 'agent', projectId: 'atlas-fixture', summary: 'Inspect the synthetic layout checklist', prompt: 'List the screenshots ready for visual review.', provider: 'claude', model: 'claude-opus-5-5-high', maxRuntimeSec: 120, maxBudgetUsd: 0.25, toolScope: 'readonly', worktree: false, jobStatus: 'pending_approval', delivered: true, read: false, via: 'bridge' },
+        ] : [] },
+      });
+      else post({ ...common, ok: false, error: 'The Atlas previews this action only.' });
+      return true;
+    }
+    if (m.type === 'appsHub' && activeState === 'apps') {
+      const common = { type: 'appsHubResult', action: m.action, requestId: m.requestId };
+      if (m.action === 'load') post({ ...common, hub: atlasHub });
+      else if (m.action === 'search') post({ ...common, search: { catalogTotal: 0, items: [] } });
+      else post({ ...common, error: 'The Atlas does not install or modify integrations.' });
+      return true;
+    }
+    return false;
+  }
+
+  function reviewPdf() {
+    // One deterministic review page; all literal text stays ASCII so byte offsets equal string positions.
+    const stream = 'BT /F1 23 Tf 44 260 Td (Release brief) Tj 0 -35 Td /F1 13 Tf (Synthetic Atlas example) Tj 0 -25 Td (Checks: dark, light and keyboard.) Tj ET';
+    const objects = [
+      '<< /Type /Catalog /Pages 2 0 R >>',
+      '<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+      '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 360 310] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>',
+      '<< /Length ' + stream.length + ' >>\nstream\n' + stream + '\nendstream',
+      '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+    ];
+    let pdf = '%PDF-1.4\n';
+    const offsets = objects.map((item, index) => {
+      const offset = pdf.length;
+      pdf += (index + 1) + ' 0 obj\n' + item + '\nendobj\n';
+      return offset;
+    });
+    const pos = pdf.length;
+    pdf += 'xref\n0 6\n0000000000 65535 f \n' + offsets.map(offset => String(offset).padStart(10, '0') + ' 00000 n \n').join('') +
+      'trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n' + pos + '\n%%EOF\n';
+    return 'data:application/pdf;base64,' + btoa(pdf);
+  }
+
+  function showIntelligentUiSample() {
+    const blocks = [
+      { type: 'metric', title: 'Release readiness', items: [{ label: 'Screens reviewed', value: '18 / 20', delta: '+4', trend: 'up', sparkline: [12, 14, 14, 18] }, { label: 'Open notes', value: '2', delta: '−3', trend: 'down' }] },
+      { type: 'chart', title: 'Screens reviewed by pass', variant: 'bar', labels: ['Draft', 'Dark', 'Light'], series: [{ name: 'Reviewed', values: [12, 18, 19] }] },
+      { type: 'calc', title: 'Review time', inputs: [{ name: 'screens', label: 'Screens', min: 1, max: 30, value: 20 }, { name: 'minutes', label: 'Minutes each', min: 1, max: 15, value: 4 }], outputs: [{ label: 'Total', expr: 'screens * minutes', unit: ' min', highlight: true }] },
+      { type: 'plot', title: 'Response delay', domain: [0, 10], range: [0, 1], curves: [{ label: 'Decay', expr: 'exp(-0.3*x)' }] },
+      { type: 'compare', title: 'Review modes', featureLabel: 'Feature', columns: [{ label: 'Fixture', highlight: true }, 'Live editor'], rows: [{ feature: 'Real styling', values: [true, true] }, { feature: 'No network needed', values: [true, false] }] },
+      { type: 'map', title: 'Sample field checks', route: true, pins: [{ label: 'Start', lat: 48.14, lng: 11.57 }, { label: 'Review point', lat: 48.15, lng: 11.59 }] },
+      { type: 'group', layout: 'tabs', title: 'Evaluation tabs', items: [{ type: 'metric', tabLabel: 'Overview', items: [{ label: 'States', value: '7' }] }, { type: 'compare', tabLabel: 'Checks', columns: ['Dark', 'Light'], rows: [{ feature: 'Readable', values: [true, true] }] }] },
+    ];
+    const text = ['A compact review dashboard for the sample release.', ...blocks.map(item => '```clanker-ui\n' + JSON.stringify(item) + '\n```')].join('\n\n');
+    loadSample('genui', [{ role: 'user', text: 'Summarize the synthetic release review.' }, { role: 'assistant', agent: 'claude', text }], '');
+  }
+
+  function showRoutineSample() {
+    const lanes = [
+      { id: 'copy', title: 'Review captions', model: 'claude-opus-5-5-high', status: 'done' },
+      { id: 'layout', title: 'Check narrow layout', model: 'gpt-6.1-sol-high', status: 'running' },
+    ];
+    loadSample('routine', [{ role: 'user', text: 'Split the review into two worktree lanes.' }, { role: 'assistant', agent: 'claude', text: 'I staged the two checks independently.' }], '');
+    post({ type: 'routineSnapshot', chatId: 'atlas-routine', run: {
+      runId: 'atlas-routine-run', routineId: 'atlas-routine-demo', title: 'Visual review handoff', parentChatId: 'atlas-routine', status: 'running',
+      createdAt: new Date(Date.now() - 3_000).toISOString(),
+      routine: { steps: [{ id: 'check', kind: 'split', lanes }] },
+      lanes: Object.fromEntries(lanes.map(lane => [lane.id, { ...lane, worktree: { branch: 'fixture/' + lane.id } }])),
+    } });
+    post({ type: 'detailLevel', level: 2 });
+  }
+
   let bridgeHooked = false;
   function ensureBridgeInterceptor() {
     if (bridgeHooked || !window.acquireVsCodeApi) return;
@@ -81,6 +177,14 @@
     const origPost = api.postMessage.bind(api);
     api.postMessage = (m) => {
       if (!m || typeof m !== 'object') return origPost(m);
+      if (answerReviewSurface(m)) return;
+      if (m.type === 'ensureVendorAsset') {
+        // Use the fixture's already staged assets. Never ask an installed host to download anything.
+        const ready = m.asset === 'occt' ? { uri: '/real-ui/vendor/occt/occt-import-js.wasm' }
+          : m.asset === 'pdfjs-extras' ? { cMapUrl: '/real-ui/vendor/pdfjs/cmaps/', standardFontDataUrl: '/real-ui/vendor/pdfjs/standard_fonts/' } : null;
+        queueMicrotask(() => post({ type: 'vendorAssetReady', requestId: m.requestId, ok: Boolean(ready), ...ready }));
+        return;
+      }
       if (activeState === 'voice-reduced' && ['micToggle', 'micCancel'].includes(m.type)) {
         const recording = Boolean(dictationSampleTimer);
         clearInterval(dictationSampleTimer);
@@ -226,21 +330,15 @@
       if (m.type === 'secureRecipientsList' || m.type === 'listSecureRecipients') {
         queueMicrotask(() => post({
           type: 'secureRecipientsList',
-          recipients: [
-            { id: 'r-alex', name: 'Alex (Work Mac)', recipient: 'age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p', createdAt: Date.parse('2026-12-10T09:00:00Z') },
-          ],
+          recipients: [],
         }));
         return;
       }
       if (m.type === 'secretDropList' || m.type === 'listSecretDrop' || m.type === 'requestSecretDropState') {
         queueMicrotask(() => post({
           type: 'secretDropState',
-          secrets: [
-            { name: 'WINDOWS_VM_PW', description: 'Local test VM password', createdAt: Date.parse('2026-12-14T16:10:00Z'), useCount: 2, lastUsedAt: Date.parse('2026-12-14T17:15:00Z') },
-          ],
-          audit: [
-            { at: Date.parse('2026-12-14T17:15:00Z'), name: 'WINDOWS_VM_PW', outcome: 'approved', command: 'ssh-copy-id dev@vm.local' },
-          ],
+          secrets: [],
+          audit: [],
         }));
         return;
       }
@@ -280,11 +378,11 @@
             { id: 2, label: 'Prepare the release notes for [email].' },
           ] }));
         } else if (m.action === 'review') {
-          queueMicrotask(() => post({ type: 'chatShare', state: 'review', requestId: rid, bundle, token: 'atlas-reviewed' }));
+          queueMicrotask(() => post({ type: 'chatShare', state: 'review', requestId: rid, bundle, token: 'example' }));
         } else if (m.action === 'copy' || m.action === 'save') {
           queueMicrotask(() => post({ type: 'chatShare', state: m.action === 'copy' ? 'copied' : 'saved', requestId: rid }));
         } else if (m.action === 'import') {
-          queueMicrotask(() => post({ type: 'chatShare', state: 'imported', requestId: rid, bundle, token: 'atlas-imported' }));
+          queueMicrotask(() => post({ type: 'chatShare', state: 'imported', requestId: rid, bundle, token: 'example' }));
         } else if (m.action === 'fork') {
           queueMicrotask(() => post({ type: 'chatShare', state: 'forked', requestId: rid }));
         }
@@ -329,21 +427,21 @@
     format: 'clanker-share', version: 1, title: 'Release notes',
     turns: [[
       { role: 'user', text: 'Prepare the release notes for [email].' },
-      { role: 'assistant', text: 'The release notes are ready. I removed the staging password from the example.' },
-      { role: 'tool', label: 'Search', text: 'STAGING_PASSWORD=[secret]; release notes found' },
+      { role: 'assistant', text: 'The release notes are ready. Contact details are abbreviated in the sample.' },
+      { role: 'tool', label: 'Search', text: 'Release contact: [email]' },
     ]],
   };
 
   function sendKnowledgeSample() {
     const minutesAgo = (m) => new Date(Date.now() - m * 60000).toISOString();
     post({
-      type: 'knowledge', syncMinutes: 30, root: '/home/user/.clanker/knowledge', currentProjectId: 'p1',
+      type: 'knowledge', syncMinutes: 30, root: '/example/knowledge', currentProjectId: 'p1',
       projects: [{ id: 'p1', name: 'Clanker Controller' }, { id: 'p2', name: 'Design System' }, { id: 'p3', name: 'Website' }],
       sources: [
-        { id: 's1', host: 'github.com', owner: 'acme', repo: 'ai-context', branch: '', resolvedBranch: 'main', scope: 'all', projects: [], status: 'ready', message: '', lastSync: minutesAgo(5), commit: 'a1b2c3d', subject: 'Add API spec v3', sizeBytes: 182 * 1024 ** 2, sizeApproximate: false, usesLfs: true, lfsMissing: false, syncing: false, deferred: false, dir: '/home/user/.clanker/knowledge/github.com/acme/ai-context@default', skillsTrust: 'trusted' },
-        { id: 's2', host: 'ghe.acme-corp.com', owner: 'platform', repo: 'engineering-specs', branch: 'release', resolvedBranch: '', scope: 'projects', projects: ['p1', 'p2'], status: 'auth', message: 'Sign-in needed. Run `gh auth login --hostname ghe.acme-corp.com` in a terminal, then Sync now.', lastSync: null, commit: '', subject: '', sizeBytes: null, syncing: false, deferred: false, dir: '' },
-        { id: 's3', host: 'github.com', owner: 'acme', repo: 'design-system-docs', branch: '', resolvedBranch: 'main', scope: 'projects', projects: ['p3'], status: 'offline', message: 'Offline. Using the last downloaded copy.', lastSync: minutesAgo(190), commit: '9f8e7d6', subject: 'Tokens', sizeBytes: 12.4 * 1024 ** 2, lfsMissing: true, syncing: false, deferred: false, dir: '' },
-        { id: 's4', host: 'github.com', owner: 'acme', repo: 'agent-skills', skillsTrust: 'changed', branch: '', resolvedBranch: 'main', scope: 'all', projects: [], status: 'local-changes', message: '2 local changes. Updates wait until they are pushed or discarded.', lastSync: minutesAgo(60 * 26), commit: '4c5d6e7', sizeBytes: 3.1 * 1024 ** 2, syncing: false, deferred: false, dir: '' },
+        { id: 's1', host: 'git.example.invalid', owner: 'example-team', repo: 'ai-context', branch: '', resolvedBranch: 'main', scope: 'all', projects: [], status: 'ready', message: '', lastSync: minutesAgo(5), commit: 'a1b2c3d', subject: 'Add API spec v3', sizeBytes: 182 * 1024 ** 2, sizeApproximate: false, usesLfs: true, lfsMissing: false, syncing: false, deferred: false, dir: '/example/knowledge/git.example.invalid/team/ai-context@default', skillsTrust: 'trusted' },
+        { id: 's2', host: 'enterprise.example.invalid', owner: 'platform', repo: 'engineering-specs', branch: 'release', resolvedBranch: '', scope: 'projects', projects: ['p1', 'p2'], status: 'auth', message: 'Example repository is not connected.', lastSync: null, commit: '', subject: '', sizeBytes: null, syncing: false, deferred: false, dir: '' },
+        { id: 's3', host: 'git.example.invalid', owner: 'example-team', repo: 'design-system-docs', branch: '', resolvedBranch: 'main', scope: 'projects', projects: ['p3'], status: 'offline', message: 'Offline. Using the last downloaded copy.', lastSync: minutesAgo(190), commit: '9f8e7d6', subject: 'Tokens', sizeBytes: 12.4 * 1024 ** 2, lfsMissing: true, syncing: false, deferred: false, dir: '' },
+        { id: 's4', host: 'git.example.invalid', owner: 'example-team', repo: 'agent-skills', skillsTrust: 'changed', branch: '', resolvedBranch: 'main', scope: 'all', projects: [], status: 'local-changes', message: '2 local changes. Updates wait until they are pushed or discarded.', lastSync: minutesAgo(60 * 26), commit: '4c5d6e7', sizeBytes: 3.1 * 1024 ** 2, syncing: false, deferred: false, dir: '' },
       ],
     });
   }
@@ -395,6 +493,39 @@
     activeState = stateName || 'active';
     closeOverlays();
 
+    const detail = /^detail-([1-5])$/.exec(activeState);
+    if (detail) {
+      showLatestSteps();
+      post({ type: 'detailLevel', level: Number(detail[1]) });
+      return;
+    }
+    if (activeState === 'queue') {
+      post({ type: 'chatLoaded', running: { agentId: 'claude', modelLabel: 'Claude Sonnet 5.5', startedAt: Date.now() - 75_000 }, chat: {
+        id: 'atlas-queue', modelId: 'claude-sonnet-5-5-high', draft: 'Ask for the final checklist after these.',
+        messages: [{ role: 'user', text: 'Review the sample release notes.' }, { role: 'assistant', agent: 'claude', modelLabel: 'Claude Sonnet 5.5', text: 'The copy is ready. I’m checking the narrow layout.', inProgress: true }],
+        turnQueue: { paused: true, turns: [
+          { id: 'atlas-queue-1', text: 'Check the light palette at narrow width.', modelId: 'claude-sonnet-5-5-high', attachments: [], files: [] },
+          { id: 'atlas-queue-2', text: 'Summarize the visual changes for review.', modelId: 'claude-sonnet-5-5-high', attachments: [], files: [] },
+          { id: 'atlas-queue-3', text: 'Check keyboard focus on the new cards.', modelId: 'claude-sonnet-5-5-high', attachments: [], files: [] },
+        ] },
+      } });
+      return;
+    }
+    if (activeState === 'retry') {
+      loadSample('retry', [{ role: 'user', text: 'Reopen the completed design notes.' }], '');
+      post({ type: 'connectionRetryState', chatId: 'atlas-retry', active: true, agent: 'gemini', kind: 'upstream', detail: 'The connection timed out (illustrative fixture).', phase: 'immediate', nextAt: Date.now() + 30_000, attempt: 2 });
+      return;
+    }
+    if (activeState === 'genui') { showIntelligentUiSample(); return; }
+    if (activeState === 'routine') { showRoutineSample(); return; }
+    if (activeState === 'apps') { post({ type: 'atlasComposer', feature: 'extensions' }); return; }
+    if (activeState === 'people') {
+      const contacts = reviewContacts(Date.now());
+      post({ type: 'peopleChanged', summary: { contacts, unread: 2 } });
+      requestAnimationFrame(() => document.querySelector('#peopleDock [data-contact="' + REVIEW_PEOPLE + '"]')?.click());
+      return;
+    }
+
     if (activeState === 'active') {
       showLatestSteps();
       return;
@@ -425,7 +556,7 @@
         { id: 0, label: 'Can you check the launch checklist?' },
         { id: 2, label: 'Prepare the release notes for [email].' },
       ] });
-      post({ type: 'chatShare', state: 'review', bundle: ATLAS_SHARE_BUNDLE, token: 'atlas-reviewed' });
+      post({ type: 'chatShare', state: 'review', bundle: ATLAS_SHARE_BUNDLE, token: 'example' });
       return;
     }
 
@@ -502,7 +633,10 @@
             setTimeout(() => {
               if (/\.wav$/i.test(p)) post({ type: 'filePreview', requestId: m.requestId, path: p, uri: makeWav(), mime: 'audio/wav', kind: 'audio', name: 'voiceover-intro.wav', size: 32044 });
               else if (/\.csv$/i.test(p)) post({ type: 'filePreview', requestId: m.requestId, path: p, uri: 'data:text/csv;base64,' + btoa(csvText), mime: 'text/csv', kind: 'table', name: 'benchmarks.csv', size: csvText.length, text: csvText, truncated: false });
-              else if (/\.pdf$/i.test(p)) post({ type: 'filePreview', requestId: m.requestId, path: p, uri: 'data:application/pdf;base64,', mime: 'application/pdf', kind: 'pdf', name: 'release-brief.pdf', size: 184320 });
+              else if (/\.pdf$/i.test(p)) {
+                const uri = reviewPdf();
+                post({ type: 'filePreview', requestId: m.requestId, path: p, uri, mime: 'application/pdf', kind: 'pdf', name: 'release-brief.pdf', size: atob(uri.split(',')[1]).length });
+              }
               else {
                 const c = document.createElement('canvas'); c.width = 320; c.height = 170;
                 const g = c.getContext('2d');
@@ -715,18 +849,12 @@
       queueMicrotask(() => {
         post({
           type: 'secureRecipientsList',
-          recipients: [
-            { id: 'r-alex', name: 'Alex (Work Mac)', recipient: 'age1ql3z7hjy54pw3hyww5ayyfg7zqgvc7w3j2elw8zmrj2kg5sfn9aqmcac8p', createdAt: Date.parse('2026-12-10T09:00:00Z') },
-          ],
+          recipients: [],
         });
         post({
           type: 'secretDropState',
-          secrets: [
-            { name: 'WINDOWS_VM_PW', description: 'Local test VM password', createdAt: Date.parse('2026-12-14T16:10:00Z'), useCount: 2, lastUsedAt: Date.parse('2026-12-14T17:15:00Z') },
-          ],
-          audit: [
-            { at: Date.parse('2026-12-14T17:15:00Z'), name: 'WINDOWS_VM_PW', outcome: 'approved', command: 'ssh-copy-id dev@vm.local' },
-          ],
+          secrets: [],
+          audit: [],
         });
       });
       return;
@@ -827,7 +955,11 @@
     queueMicrotask(() => {
       post(ATLAS_SKILLS_PAYLOAD);
       post({ type: 'typingPrefs', prefs: { spelling: true, prediction: 'off', model: 'off', fallback: 'off', grammar: false, grammarLanguage: 'auto' }, local: { ready: false } });
+      if (window.CLANKER_LAZY_ASSETS?.mediaRoot) {
+        window.CLANKER_LAZY_ASSETS.mediaRoot = new URL('/real-ui/', location.href).href;
+      }
       applyState(activeState);
+      document.body.dataset.atlasReady = activeState;
     });
   }
   window.addEventListener('message', afterDeckChat);

@@ -34,7 +34,26 @@ const MAX_RETIRED_TURNS: usize = 64;
 const DEFAULT_CODEX_IDLE_MS: u64 = 5 * 60 * 1000;
 const WRITER_LOCK_RETRY_MS: u64 = 5_000;
 const BACKOFF_MS: &[u64] = &[2_000, 4_000];
-const WRITER_LOCK_NOTICE: &str = "Waiting for another Codex app to release this chat. Close this conversation in ChatGPT, or quit ChatGPT if it stays locked. Your prompt is kept; Clanker retries automatically every 5 seconds. Stop cancels the waiting send.";
+const WRITER_LOCK_NOTICE: &str = "This conversation is open in another Codex app. Close it in that app, or quit the app if the lock stays. Your prompt is kept. Clanker retries without touching the other session. Stop cancels this waiting send.";
+
+fn writer_wait_event(wait: Option<(u64, u64)>) -> StreamEvent {
+    // Keep the existing wire Notice variant for older daemons and panels.
+    // The new client consumes the structured data; the old client ignores empty notice text.
+    StreamEvent::Notice {
+        text: String::new(),
+        kind: Some("codex_writer_wait".to_owned()),
+        detail: None,
+        agent: Some(CODEX_AGENT.to_owned()),
+        extra: [(
+            "wait".to_owned(),
+            wait.map_or(
+                Value::Null,
+                |(since, retry_at)| json!({ "since": since, "retryAt": retry_at }),
+            ),
+        )]
+        .into(),
+    }
+}
 
 /// Configuration options for `CodexAppServerDriver`.
 #[derive(Debug, Clone)]
@@ -155,7 +174,7 @@ pub struct CodexAppServerDriver {
     codex_error: String,
     codex_error_info: Option<Value>,
 
-    writer_waiting: bool,
+    writer_wait_since_ms: Option<u64>,
     waiting_retry: bool,
     stderr_tail: VecDeque<String>,
 }
@@ -191,7 +210,7 @@ impl CodexAppServerDriver {
             last_context_tokens: 0,
             codex_error: String::new(),
             codex_error_info: None,
-            writer_waiting: false,
+            writer_wait_since_ms: None,
             waiting_retry: false,
             stderr_tail: VecDeque::new(),
         }
@@ -364,7 +383,13 @@ impl CodexAppServerDriver {
         }
     }
 
-    fn reset_codex_turn(&mut self, req: &DriverTurnRequest, preserve_writer_waiting: bool) {
+    fn clear_writer_wait(&mut self, actions: &mut Vec<DriverAction>) {
+        if self.writer_wait_since_ms.take().is_some() {
+            actions.push(DriverAction::Emit(writer_wait_event(None)));
+        }
+    }
+
+    fn reset_codex_turn(&mut self, req: &DriverTurnRequest) {
         let recovering = req.cmd.attempt.unwrap_or(0) > 0 && self.current_turn.is_some();
         let cwd = self.effective_cwd(req).to_owned();
         self.current_turn = Some(req.clone());
@@ -380,7 +405,6 @@ impl CodexAppServerDriver {
         self.approvals.clear();
         self.status_collector = None;
         self.waiting_retry = false;
-        self.writer_waiting = preserve_writer_waiting;
     }
 
     fn proceed_after_barrier(
@@ -542,7 +566,6 @@ impl CodexAppServerDriver {
             );
             return;
         };
-        self.writer_waiting = false;
         actions.push(DriverAction::Emit(session(CODEX_AGENT, &thread_id)));
 
         let Some(req) = self.current_turn.clone() else {
@@ -848,6 +871,7 @@ impl CodexAppServerDriver {
                     self.retire_turn(returned_id);
                     return;
                 }
+                self.clear_writer_wait(actions);
                 if let Some(tid) = returned_id {
                     self.codex_turn_id = Some(tid.to_owned());
                     // Codex can fold follow-up input into an interrupted native turn ID.
@@ -975,7 +999,7 @@ impl CodexAppServerDriver {
                 if generation != self.generation || !self.codex_active {
                     return;
                 }
-                if is_missing_session_error(message) {
+                if !is_writer_lock_error(message) && is_missing_session_error(message) {
                     self.codex_thread_id = None;
                     actions.push(DriverAction::Emit(context_reset(
                         CODEX_AGENT,
@@ -1029,18 +1053,36 @@ impl CodexAppServerDriver {
         if is_writer_lock_error(message)
             && !self.normalizer.saw_output
             && self.codex_turn_id.is_none()
+            && self
+                .current_turn
+                .as_ref()
+                .is_some_and(|req| req.cmd.codex_command.is_none())
         {
             self.codex_active = false;
             self.codex_accept_events = false;
             self.codex_thread_id = None;
-            if !self.writer_waiting {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_millis() as u64;
+            let first = self.writer_wait_since_ms.is_none();
+            let since = *self.writer_wait_since_ms.get_or_insert(now);
+            let delay_ms = if now.saturating_sub(since) >= 60_000 {
+                15_000
+            } else {
+                WRITER_LOCK_RETRY_MS
+            };
+            actions.push(DriverAction::Emit(writer_wait_event(Some((
+                since,
+                now.saturating_add(delay_ms),
+            )))));
+            if first {
                 actions.push(DriverAction::Emit(notice(CODEX_AGENT, WRITER_LOCK_NOTICE)));
             }
-            self.writer_waiting = true;
             self.waiting_retry = true;
             if let Some(req) = self.current_turn.clone() {
                 actions.push(DriverAction::ScheduleRetry {
-                    delay_ms: WRITER_LOCK_RETRY_MS,
+                    delay_ms,
                     request: Box::new(req),
                 });
             }
@@ -1098,6 +1140,7 @@ impl CodexAppServerDriver {
         }
 
         if method == "turn/started" {
+            self.clear_writer_wait(actions);
             if let Some(tid) = params
                 .pointer("/turn/id")
                 .and_then(Value::as_str)
@@ -1170,6 +1213,7 @@ impl CodexAppServerDriver {
         }
 
         if method == "turn/completed" {
+            self.clear_writer_wait(actions);
             let completed_id = turn_id
                 .map(ToOwned::to_owned)
                 .or_else(|| self.codex_turn_id.clone());
@@ -1281,6 +1325,7 @@ impl CodexAppServerDriver {
             return;
         }
 
+        self.clear_writer_wait(actions);
         let err_msg = error.filter(|s| !s.is_empty());
         let is_command = self
             .current_turn
@@ -1401,8 +1446,15 @@ impl CodexAppServerDriver {
         }
     }
 
-    fn cancel_internal(&mut self, interrupt: bool) -> Vec<DriverAction> {
+    fn cancel_internal(
+        &mut self,
+        interrupt: bool,
+        preserve_writer_wait: bool,
+    ) -> Vec<DriverAction> {
         let mut actions = Vec::new();
+        if !preserve_writer_wait {
+            self.clear_writer_wait(&mut actions);
+        }
         self.waiting_barrier_turn = None;
         self.waiting_init_turn = None;
         self.status_collector = None;
@@ -1416,7 +1468,6 @@ impl CodexAppServerDriver {
             self.generation += 1;
             self.approvals.clear();
             self.waiting_retry = false;
-            self.writer_waiting = false;
 
             if let (Some(tid), Some(turn)) = (thread_id, turn_id) {
                 if self.server_state == ServerState::Ready {
@@ -1441,7 +1492,6 @@ impl CodexAppServerDriver {
 
         if self.waiting_retry {
             self.waiting_retry = false;
-            self.writer_waiting = false;
             self.generation += 1;
             self.approvals.clear();
             if interrupt {
@@ -1465,11 +1515,11 @@ impl ProviderDriver for CodexAppServerDriver {
     }
 
     fn start_turn(&mut self, req: &DriverTurnRequest) -> Result<Vec<DriverAction>, DriverError> {
-        let preserve_writer_waiting = self.writer_waiting && self.waiting_retry;
-        let mut actions = self.cancel_internal(false);
+        let same_retry = self.waiting_retry && self.current_turn.as_ref() == Some(req);
+        let mut actions = self.cancel_internal(false, same_retry);
         self.generation += 1;
         let generation = self.generation;
-        self.reset_codex_turn(req, preserve_writer_waiting);
+        self.reset_codex_turn(req);
 
         if self.interrupting_req_id.is_some() {
             self.waiting_barrier_turn = Some((generation, req.clone()));
@@ -1649,7 +1699,7 @@ impl ProviderDriver for CodexAppServerDriver {
     }
 
     fn cancel(&mut self, interrupt: bool) -> Vec<DriverAction> {
-        self.cancel_internal(interrupt)
+        self.cancel_internal(interrupt, false)
     }
 
     fn finish(&mut self, status: DriverFinish) -> Vec<DriverAction> {

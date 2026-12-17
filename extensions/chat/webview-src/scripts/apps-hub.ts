@@ -1,8 +1,3 @@
-/**
- * The Apps & MCP popup: one place to connect Gmail, GitHub, Figma… to every agent, see what each harness already has,
- * toggle plugins and add a custom server. main.js gives it a modal; the extension answers `appsHub` messages with
- * `appsHubResult` (extension.ts handleAppsHub, lib/cli-extensions.ts, lib/mcp-catalog.ts).
- */
 (function () {
   'use strict';
 
@@ -262,7 +257,6 @@
       search.placeholder = tab === 'plugins' ? 'Search plugins' : tab === 'installed' ? 'Filter connected' : 'Search apps';
       const connectedCount = (hub?.connectors || []).filter((c) => c.connected).length;
       (modal.count as HTMLElement).textContent = hub ? `${connectedCount} of ${hub.connectors.length} apps connected` : '';
-      // Keep the custom form's typed values across re-renders (busy state, status flashes).
       const form = view.querySelector<HTMLFormElement>('.ah-form');
       const saved = form ? Object.fromEntries(new FormData(form)) : null;
       const savedKind = form?.querySelector('[data-kind][aria-checked="true"]')?.getAttribute('data-kind');

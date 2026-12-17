@@ -27,7 +27,6 @@ const COMPACT_FENCE_CHARS = 60;
 const COMPACT_FENCE_LINES = 3;
 const SEPARATOR = '\n...\n';
 
-// Short standalone user directives/questions inside a truncated middle region.
 const RE_MIDDLE_IMPERATIVE = /^(?:(?:now|please|also|finally|next|then|can\s+you|could\s+you|would\s+you|bitte|jetzt|dann|kannst\s+du|könntest\s+du)\s+){0,2}(?:compare|contrast|chart|graph|plot|sketch|draw|visualize|visualise|calculate|estimate|summarize|summarise|show|build|create|make|render|map|pin|benchmark|vergleiche|zeichne|plotte|visualisiere|berechne|zeige|erstelle|baue)\b/i;
 const RE_MIDDLE_QUESTION = /^(?:what|which|how|should|can|could|would|is\s+it|are\s+there|was|welche[rs]?|wie|soll(?:te)?|kann|könnte)\b[^]{6,140}\?$/i;
 const RE_MIDDLE_NOISE_PREFIX = /^(?:[|>#+*`{[\t]|\/\/|\/\*|\d{4}-\d{2}-\d{2}|\[?(?:INFO|WARN|ERROR|DEBUG|TRACE)\]?|\s{2,})/;
@@ -125,10 +124,6 @@ function snapTailCut(text: string, budget: number): number {
   return rawStart;
 }
 
-/**
- * Extracts at most a few explicit short imperative/question lines from a truncated middle
- * section, strictly bounded in both count and character length.
- */
 function extractMiddleDirectives(middle: string, charBudget: number): string[] {
   if (!middle || charBudget < 24) return [];
   const lines = middle.split(/\r?\n/);
@@ -155,10 +150,6 @@ function extractMiddleDirectives(middle: string, charBudget: number): string[] {
   return picked;
 }
 
-/**
- * Extracts a bounded O(1) ask window from a user prompt while separating large fenced
- * code blocks and oversized pasted middle bodies into `pastedBody`.
- */
 function extractAskWindow(prompt: string, opts: AskWindowOptions = {}): AskWindowResult {
   if (typeof prompt !== 'string') {
     return { askWindow: '', pastedBody: '', truncated: false, hasPastedBlob: false };
@@ -181,7 +172,6 @@ function extractAskWindow(prompt: string, opts: AskWindowOptions = {}): AskWindo
   const aggressiveFences = trimmed.length > effectiveLimit;
   const { prose, fences, hadLargeFence } = separateFencedBlocks(trimmed, aggressiveFences);
 
-  // Fast path: fits cleanly after fence separation without middle truncation.
   if (prose.length <= effectiveLimit && prose.length <= maxChars) {
     return {
       askWindow: prose,
@@ -191,7 +181,6 @@ function extractAskWindow(prompt: string, opts: AskWindowOptions = {}): AskWindo
     };
   }
 
-  // Rebalance head/tail budgets if their sum exceeds maxChars - SEPARATOR.
   const usable = Math.max(0, maxChars - SEPARATOR.length);
   if (headChars + tailChars > usable) {
     const total = headChars + tailChars || 1;
@@ -199,7 +188,6 @@ function extractAskWindow(prompt: string, opts: AskWindowOptions = {}): AskWindo
     tailChars = Math.max(0, usable - headChars);
   }
 
-  // Tentatively split prose into head, middle, and tail.
   let headEnd = snapHeadCut(prose, headChars);
   let tailStart = snapTailCut(prose, tailChars);
   if (tailStart <= headEnd) {

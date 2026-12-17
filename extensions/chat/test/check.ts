@@ -43,7 +43,6 @@ function checkNoNewJsPolicy(): string[] {
       '*.js', '*.mjs', '*.cjs'], { cwd: repoRoot, encoding: 'utf8' });
     return paths.split('\0').filter((rel) => rel && !isVendoredBundle(rel));
   }
-  // An unpacked source archive has no Git index or ignore rules.
   const walk = (dir: string, relPrefix: string) => {
     let entries: import('node:fs').Dirent[];
     try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { return; }
@@ -74,7 +73,6 @@ for (const file of files) {
         continue;
       }
     }
-    // The CommonJS wrapper, so top-level `return` and `require` parse as they do in Node.
     new vm.Script(`(function (exports, require, module, __filename, __dirname) {${source}\n})`, { filename: file });
   } catch (error: any) {
     failed += 1;

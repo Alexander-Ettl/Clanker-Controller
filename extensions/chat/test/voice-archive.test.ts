@@ -31,7 +31,6 @@ test('every segment is transcribed in order and saved the moment it returns', as
   const seen = [];
   const result = await archive.transcribeRecording(dir, async (wav) => {
     seen.push(path.basename(wav));
-    // by the time segment 2 is asked for, segment 1's text is already on disk and the joined text is current
     if (wav === wavs[1]) assert.match(fs.readFileSync(path.join(dir, 'transcript.raw.txt'), 'utf8'), /^one \[Part 2 /);
     return ` text of ${path.basename(wav, '.wav')} `.replace('text of seg-000', 'one').replace('text of seg-001', 'two').replace('text of seg-002', 'three');
   });
@@ -104,9 +103,9 @@ test('finishing keeps the cleaned text and the status; partial and unfinished re
   const done = archive.newRecordingDir(root, new Date(2026, 10, 8, 10, 0, 0));
   addSegments(done, 1);
   archive.finishRecording(done, { cleaned: 'Clean text.', raw: 'raw text' });
-  const crashed = archive.newRecordingDir(root, new Date(2026, 10, 8, 11, 0, 0)); // still "recording": the IDE died
+  const crashed = archive.newRecordingDir(root, new Date(2026, 10, 8, 11, 0, 0));
   addSegments(crashed, 2);
-  const empty = archive.newRecordingDir(root, new Date(2026, 10, 8, 12, 0, 0)); // no audio at all
+  const empty = archive.newRecordingDir(root, new Date(2026, 10, 8, 12, 0, 0));
   assert.equal(fs.readFileSync(path.join(done, 'transcript.txt'), 'utf8'), 'Clean text.');
   const list = archive.listRecordings(root);
   assert.deepEqual(list.map((entry) => path.basename(entry.dir)), [path.basename(empty), path.basename(crashed), path.basename(done)], 'newest first');
@@ -130,7 +129,7 @@ test('recordings older than seven days are deleted, younger ones and ones still 
   const old = make('old', 8);
   const recent = make('recent', 6);
   const writing = make('writing', 8);
-  fs.writeFileSync(path.join(writing, 'seg-001.wav'), Buffer.alloc(100)); // changed just now: a long recording in progress
+  fs.writeFileSync(path.join(writing, 'seg-001.wav'), Buffer.alloc(100));
   fs.writeFileSync(path.join(root, 'README.txt'), 'x');
   const removed = archive.sweepVoiceArchive(root);
   assert.equal(removed.recordings, 1);

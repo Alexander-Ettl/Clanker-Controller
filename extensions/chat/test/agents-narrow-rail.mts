@@ -1,6 +1,3 @@
-// Visual & functional verification for narrow Agents Panel vertical icon rail,
-// per-agent state badges (spinner/done), parallel group indicators, hover tooltip,
-// and unclipped focus/selection border at wide width.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -26,7 +23,6 @@ async function seedAgents(page) {
         ],
       },
     });
-    // 1. Solo running agent (newest -> top of rail)
     post({
       type: 'subagent_start',
       id: 'ag-running',
@@ -45,7 +41,6 @@ async function seedAgents(page) {
       event: { type: 'delta', text: 'Inspecting CSS container rules for Agents Panel.' },
     });
 
-    // 2. Council group (2 agents launched together: both done)
     const councilAt = now - 12 * 60_000;
     post({
       type: 'subagent_start',
@@ -80,7 +75,6 @@ async function seedAgents(page) {
       at: councilAt + 55_000,
     });
 
-    // 3. Worktree parallel routine (2 lanes: 1 running, 1 done)
     const wtAt = new Date(now - 5 * 60_000).toISOString();
     post({
       type: 'routineSnapshot',
@@ -183,7 +177,6 @@ try {
       assert.equal(layout.wtGroupVisible, true, `${theme} ${width}px: Worktrees parallel group header preserved`);
       assert.equal(layout.overflowX, false, `${theme} ${width}px: zero horizontal overflow`);
 
-      // Hovering a narrow icon tab reveals the floating tooltip cleanly to the right of the rail.
       const wtLane = page.locator('#agentsModal .agents-tab[data-id="routine:rtn-narrow:w1"]');
       await wtLane.hover();
       await page.waitForTimeout(160);
@@ -223,7 +216,6 @@ try {
         });
       }
 
-      // Clicking switches detail pane and dismisses tooltip.
       await wtLane.click();
       await page.waitForTimeout(140);
       assert.equal(await page.locator('#agentsModal .agents-title').innerText(), 'CSS icon rail');
@@ -266,7 +258,6 @@ try {
   assert.ok(wideCheck.leftInset >= 3, `wide: first tab has left breathing room (${wideCheck.leftInset}px)`);
   assert.equal(wideCheck.outlineOffset, '-2px', 'wide: focus outline is inset so it never clips');
 
-  // Keyboard-trigger :focus-visible cleanly for the wide screenshot.
   await widePage.keyboard.press('ArrowDown');
   await widePage.keyboard.press('ArrowUp');
   await widePage.waitForTimeout(180);

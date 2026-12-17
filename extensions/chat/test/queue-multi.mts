@@ -1,8 +1,3 @@
-// Playwright check for acting on several queued prompts at once: dragging a selection as one stack and changing its model.
-// (original header of the harness this was cut from:)
-// multi-select (Ctrl+Click, Shift+Click, Esc), right-click Combine / disabled reason / Split back,
-// header Group similar button, Preview & Confirm modal (edit, toggle, tighten, apply, auto-pause),
-// atomic Ctrl+Z batch undo, and Phase 3 combined-turn Follow-through bar with 1-click Re-queue.
 import assert from 'node:assert/strict';
 import Module, { createRequire } from 'node:module';
 import fs from 'node:fs';
@@ -83,7 +78,6 @@ try {
     const texts = () => page.evaluate(() => [...document.querySelectorAll('.turn-queue-item .turn-queue-text')].map((el) => el.textContent.replace(/\.$/, '')));
     const lastMsg = (type) => page.evaluate((t) => [...window.sent].reverse().find((m) => m.type === t), type);
 
-    // A plain click only highlights one row, and clicking another moves the highlight; nothing else happens.
     const selectedRows = () => page.locator('.turn-queue-item.is-selected');
     await rows.nth(2).click();
     assert.equal(await selectedRows().count(), 1);
@@ -93,7 +87,6 @@ try {
     assert.ok(await rows.nth(4).evaluate((el) => el.classList.contains('is-selected')));
     assert.equal(await page.locator('#promptInput').evaluate((el) => el.value || ''), '');
     await rows.nth(4).screenshot({ path: path.join(outDir, `queue-row-highlight-${theme}.png`) });
-    // Clicking anywhere outside the prompt queue (transcript message or composer) clears the selection like a file list.
     await page.locator('#transcript .msg').first().click();
     assert.equal(await selectedRows().count(), 0, 'clicking the transcript clears queue selection');
     if (theme === 'light') await rows.nth(4).screenshot({ path: path.join(outDir, 'queue-row-unselected-light.png') });
@@ -106,7 +99,6 @@ try {
     await page.keyboard.press('Escape');
     assert.equal(await selectedRows().count(), 0);
 
-    // Select the bottom three with click + Shift+click, then drag the middle one to the top: all three travel together.
     await rows.nth(5).click({ modifiers: ['Control'] });
     await rows.nth(7).click({ modifiers: ['Shift'] });
     assert.equal(await page.locator('.turn-queue-item.is-selected').count(), 3);
@@ -128,7 +120,6 @@ try {
     assert.equal(await page.locator('.turn-queue-item.is-selected').count(), 3, 'the selection survives the move');
     assert.equal(await page.locator('.turn-queue-item.is-dragging, .turn-queue-item.is-drag-follower').count(), 0);
 
-    // Gathering: picked rows that were apart land next to each other at the drop point.
     await page.keyboard.press('Escape');
     await rows.nth(1).click({ modifiers: ['Control'] });
     await rows.nth(4).click({ modifiers: ['Control'] });
@@ -143,7 +134,6 @@ try {
     const after = await texts();
     assert.deepEqual(after.slice(-2), ['Round the attachment chips', 'Align badge spacing'], `picked rows gather at the drop point: ${after.join(' | ')}`);
 
-    // Move to top from the menu.
     await page.keyboard.press('Escape');
     await rows.nth(3).click({ modifiers: ['Control'] });
     await rows.nth(5).click({ modifiers: ['Control'] });
@@ -153,7 +143,6 @@ try {
     await page.waitForTimeout(500);
     assert.deepEqual((await texts()).slice(0, 2), wantTop);
 
-    // Change the model of the three selected prompts from the context menu.
     await page.keyboard.press('Escape');
     await rows.nth(2).click({ modifiers: ['Control'] });
     await rows.nth(4).click({ modifiers: ['Shift'] });
@@ -179,10 +168,9 @@ try {
     const undone = await lastMsg('setQueuedModels');
     assert.ok(undone.changes.every((c) => c.modelId === 'claude-sonnet-5-5:high'), 'Ctrl+Z restores the previous model');
     if (theme === 'dark') {
-      await page.keyboard.press('Control+z'); // nothing else to undo; harmless
+      await page.keyboard.press('Control+z');
     }
 
-    // Clicking a model pill opens the same small menu in place (no composer edit); with a selection it covers every selected prompt.
     await page.keyboard.press('Escape');
     await rows.nth(0).locator('.model-pill').click();
     const pillPicker = page.locator('.image-context-menu.is-model-picker');
@@ -198,7 +186,6 @@ try {
     await page.keyboard.press('Escape');
     await page.keyboard.press('Escape');
 
-    // Scheduled rows remain selectable and reorderable even when there are zero queued prompts.
     const tasks = ['Review the release notes', 'Check the attached screenshot', 'Verify the setup guide', 'Update the changelog']
       .map((prompt, i) => ({
         id: `s-${i}`, chatId, prompt, model: 'claude', modelId: initialTurns[0].modelId,
@@ -226,7 +213,6 @@ try {
     await scheduledRow('s-2').click({ modifiers: ['Shift'] });
     assert.deepEqual(await page.locator('.turn-queue-item.is-selected').evaluateAll(items => items.map(item => item.dataset.queueKey)), mixedOrder.slice(0, 3));
     assert.equal(await page.locator('.qc-combine-btn').isVisible(), false, 'a mixed range keeps its scheduled and queued identities');
-    // Change model on a mixed selection: queued and scheduled rows all get the pick, even ones already on it, and nothing opens the composer.
     for (const pass of [1, 2]) {
       await scheduledRow('s-2').click({ button: 'right' });
       await page.locator('.image-context-item[data-action="changeModelSelected"]').click();
@@ -272,7 +258,7 @@ try {
       setTimeout(() => { clearInterval(timer); resolve(9999); }, 3000);
     }));
     assert.ok(ms < 100, `50 prompts changed on screen in ${ms.toFixed(0)} ms`);
-    await send({ type: 'schedulerQueue', queue: bigTasks }); // the host has not applied the change yet: old model comes back
+    await send({ type: 'schedulerQueue', queue: bigTasks });
     await send({ type: 'turnQueue', chatId, turns: bigTurns, order: bigOrder, paused: true });
     await page.waitForTimeout(150);
     const bigAfter = await page.evaluate(() => [...document.querySelectorAll(".turn-queue-item .model-pill-label")].map((el) => el.textContent));

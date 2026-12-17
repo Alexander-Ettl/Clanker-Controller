@@ -9,6 +9,7 @@
   const names = window.AGENT_NAMES || { claude: 'Claude Code', codex: 'Codex', gemini: 'Antigravity', opus: 'Claude Opus 5.5' };
 
   let lastQuotas = null;
+  let firstUsageExpired = false;
 
   // The iOS app-icon shape for the chat tiles: a superellipse (|x|^5 + |y|^5 = 1), whose curvature flows into the
   // straight edges instead of jumping the way a circular corner radius does. CSS `border-radius` cannot draw it, so it
@@ -159,7 +160,11 @@
     entry.row.classList.toggle('is-pending', entry.state === 'pending');
     entry.row.classList.toggle('is-done', entry.state === 'done');
     entry.row.classList.toggle('is-failed', entry.state === 'failed');
-    entry.row.querySelector('.upd-name').textContent = entry.state === 'done' ? `${name}: update is done` : name;
+    const grok = agent === 'grok' && !entry.app;
+    entry.row.querySelector('.upd-name').textContent = entry.state === 'done'
+      ? (grok && entry.text?.startsWith('Grok is already up to date') ? 'Grok is up to date'
+        : grok && entry.text?.startsWith('No update available') ? 'Grok: no update available' : name + ': update is done')
+      : grok && entry.state === 'failed' ? 'Grok: update failed' : name;
     entry.bar.style.setProperty('--p', progress.toFixed(3));
     entry.pct.textContent = entry.state === 'done' ? '✓' : entry.state === 'failed' ? '!' : entry.queued ? '…' : (!hasRealProgress && progress >= 0.93) ? '…' : `${Math.round(progress * 100)}%`;
     entry.ver.textContent = versionText(entry);
@@ -184,7 +189,8 @@
       : state === 'failed' ? (done.length ? 'Update finished with errors' : 'Update failed') : state === 'done' ? 'Update is done' : '';
     updatesBtn.hidden = !entries.length && !updatesBtn.closest('.launcher-actions');
     updatesBtn.setAttribute('aria-label', state === 'done' ? `${done.map(entry => entry.name).join(' and ')}: update is done`
-      : statusLine.textContent || (entries.length ? `Update ${entries.map(entry => `${entry.name} ${versionText(entry)}`.trim()).join(', ')}` : 'CLI updates'));
+      : state === 'failed' && failed.length === 1 && failed[0].agent === 'grok' && failed[0].text ? failed[0].text
+        : statusLine.textContent || (entries.length ? `Update ${entries.map(entry => `${entry.name} ${versionText(entry)}`.trim()).join(', ')}` : 'CLI updates'));
     clearInterval(updateTick);
     updateTick = running.length ? setInterval(() => renderUpdates(), 300) : null;
   }
@@ -649,11 +655,17 @@
   const candidateAgents = () => (window.PROVIDER_IDS || ['claude', 'codex', 'gemini'])
     .filter((agent) => (favoriteAgents.has(agent) || connections?.[agent]?.unavailable)
       && (!connections || connections[agent]?.enabled || isAcpProvider(agent)));
+  const codexUsageUnavailable = (agent, quotas = lastQuotas) => {
+    if (agent !== 'codex' || hasLiveQuota(agent, quotas) || isUnlimitedQuota(quotas?.[agent])) return false;
+    const connection = connections?.codex;
+    return Boolean(connection?.enabled && ['connected', 'ready'].includes(connection.auth)
+      && !connection.usagePending && !connection.fault && (firstUsageExpired || quotas));
+  };
   // Automatic visibility: keep faulty or loading rings visible, hide unlimited plans and providers without live usage.
   const autoVisibleFor = (agent, quotas = lastQuotas) => {
     if (connections?.[agent]?.fault) return true;
     if (isUnlimitedQuota(quotas?.[agent])) return false;
-    if (!quotas || connections?.[agent]?.usagePending) return true;
+    if ((!quotas && !firstUsageExpired) || connections?.[agent]?.usagePending || codexUsageUnavailable(agent, quotas)) return true;
     return hasLiveQuota(agent, quotas);
   };
   const isRingVisible = (agent, quotas = lastQuotas) => {
@@ -669,7 +681,8 @@
     if (connections?.[agent]?.fault) return 'Error';
     const quota = quotas?.[agent];
     if (isUnlimitedQuota(quota)) return 'Unlimited';
-    if (!quotas || connections?.[agent]?.usagePending) return 'Loading';
+    if (codexUsageUnavailable(agent, quotas)) return 'Unavailable';
+    if ((!quotas && !firstUsageExpired) || connections?.[agent]?.usagePending) return 'Loading';
     if (!hasLiveQuota(agent, quotas)) return 'No quota';
     if (agent === 'gemini') {
       const pools = poolsOf(quotas);
@@ -759,8 +772,11 @@
     countdownActive = resetWithinMinute(quotas);
     syncQuotaSecTimer();
     const agents = usableAgents(quotas);
-    if ([...modelCards.children].map((card) => (card as HTMLElement).dataset.agent).join() !== agents.join()) modelCards.replaceChildren(...agents.map((agent) => modelCard(agent, quotas?.[agent], poolsOf(quotas), connections?.[agent])));
-    else agents.forEach((agent, i) => updateModelCard(modelCards.children[i] as ClankerModelCardElement, quotas?.[agent], poolsOf(quotas), connections?.[agent]));
+    const quotaFor = (agent) => codexUsageUnavailable(agent, quotas)
+      ? { unavailable: true, reason: 'Codex did not report usage. Refresh to try again.' }
+      : quotas?.[agent];
+    if ([...modelCards.children].map((card) => (card as HTMLElement).dataset.agent).join() !== agents.join()) modelCards.replaceChildren(...agents.map((agent) => modelCard(agent, quotaFor(agent), poolsOf(quotas), connections?.[agent])));
+    else agents.forEach((agent, i) => updateModelCard(modelCards.children[i] as ClankerModelCardElement, quotaFor(agent), poolsOf(quotas), connections?.[agent]));
     markSwitching();
   }
   // While an Antigravity account switch is checked, its ring shows the loader instead of the old account's numbers.
@@ -898,6 +914,12 @@
   modelCards.setAttribute('aria-busy', 'true');
   renderModelCards();
   modelCards.querySelectorAll<HTMLElement>('.model-card').forEach((card) => { card.title = 'Loading usage…'; });
+  const firstUsageDeadline = setTimeout(() => {
+    firstUsageExpired = true;
+    modelCards.classList.remove('is-loading');
+    modelCards.removeAttribute('aria-busy');
+    renderModelCards();
+  }, 20_000);
 
   // P17-X: 24h unless the user picks '12h', or 'auto' (the editor language's own convention).
   const TIME_PREFS = window.TIME_PREFS || {};
@@ -1704,7 +1726,8 @@
         renderNotices();
         break;
       case 'quotas':
-        lastQuotas = message.quotas;
+        lastQuotas = message.quotas || {};
+        clearTimeout(firstUsageDeadline);
         modelCards.classList.remove('is-loading');
         modelCards.removeAttribute('aria-busy');
         renderModelCards(lastQuotas);

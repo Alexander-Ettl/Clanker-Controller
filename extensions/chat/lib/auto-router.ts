@@ -90,9 +90,8 @@ async function routeBest(prompt, quotas = {}, available, choose) {
   if (models.length > 1 && choose) {
     try {
       const id = await choose(prompt, models, quotas);
-      // Favorites and CLI connections may change while the classifier is answering.
       selected = candidates(quotas, available).find(model => model.id === id);
-    } catch { /* classification is optional; chatting still works offline */ }
+    } catch {   }
   }
   return dispatch(prompt, selected || fallback(prompt, candidates(quotas, available), quotas));
 }

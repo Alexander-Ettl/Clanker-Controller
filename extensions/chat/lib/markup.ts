@@ -88,7 +88,6 @@ function cleanVideo(raw) {
   };
 }
 
-/** Whatever the webview sent, cut down to the shapes and sizes the prompt and the editor understand. */
 function cleanMarkup(raw) {
   const width = Math.round(Number(raw?.width)), height = Math.round(Number(raw?.height));
   if (!(width > 0 && height > 0 && width <= 20000 && height <= 20000)) return null;
@@ -167,7 +166,6 @@ function regions(markup) {
       found.count++;
     } else out.push({ kind: item.kind, color: item.color, ...(item.dash ? { dash: item.dash } : {}), box, count: 1, text: item.text, points: item.points });
   }
-  // Two regions can grow into each other after merging; one more pass keeps the list short.
   for (let i = 0; i < out.length; i++) for (let j = out.length - 1; j > i; j--) {
     const a = out[i], b = out[j];
     if (MERGEABLE_KINDS.has(a.kind) && a.kind === b.kind && a.color === b.color && (a.dash || '') === (b.dash || '') && touching(a.box, b.box, gap)) {
@@ -179,7 +177,6 @@ function regions(markup) {
 }
 
 const pct = (n, total) => Math.max(0, Math.min(100, Math.round((n / total) * 100)));
-/** One line per region, in percent of the image from its top left corner, for a model that reads the picture. */
 function describeRegions(markup) {
   const { width, height } = markup;
   const list = regions(markup).sort((a, b) => a.box.y0 - b.box.y0 || a.box.x0 - b.box.x0);
@@ -207,7 +204,6 @@ function describeRegions(markup) {
   return lines;
 }
 
-/** The note added to the prompt for one attached file; empty when the file has no markup. */
 function markupPrompt(file) {
   const markup = readMarkup(file);
   if (markup?.review?.length) return `Review of ${markup.original}:\n${reviewPrompt(markup.review)}`;

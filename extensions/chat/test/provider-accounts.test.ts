@@ -337,7 +337,7 @@ test('onSwitched runs once the new account is in place, for a switch but not for
   const accounts = new CodexAccounts({ store: { get: () => null, set: async () => {} }, root: path.join(base, 'codex-accounts'), home,
     onSwitch: async (kind) => { await new Promise((resolve) => setTimeout(resolve, 5)); order.push(`switch:${kind}`); },
     onSwitched: async (id) => { order.push(`switched:${id}`); } });
-  await accounts.add('Work'); // already active; the direct call raises no switch
+  await accounts.add('Work');
   await accounts.act({ op: 'use', id: DEFAULT });
   await accounts.switched;
   assert.deepEqual(order, ['switch:use', `switched:${DEFAULT}`]);

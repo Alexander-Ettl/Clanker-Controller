@@ -1,7 +1,4 @@
 #!/usr/bin/env node
-// Compiles the TypeScript extension host (`extensions/chat/extension.ts`) and standalone CLI/worker
-// entrypoints into gitignored `extensions/chat/out/` for linked VS Code / Antigravity dev installs.
-// Usage: node scripts/build-host.mts
 import fs from 'node:fs';
 import path from 'node:path';
 import vm from 'node:vm';
@@ -111,7 +108,7 @@ export async function buildHost() {
     });
     new vm.Script(fs.readFileSync(outFile, 'utf8'), { filename: path.basename(outFile) });
     if (process.platform !== 'win32') {
-      try { fs.chmodSync(outFile, 0o755); } catch { /* ignore */ }
+      try { fs.chmodSync(outFile, 0o755); } catch {   }
     }
   }
 

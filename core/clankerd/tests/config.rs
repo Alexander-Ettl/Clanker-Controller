@@ -131,7 +131,6 @@ fn shared_flag_and_state_file_and_env_defaults() {
     assert_eq!(cfg_env.state_file, Some(PathBuf::from("/tmp/s.json")));
     assert_eq!(cfg_env.idle_timeout, Some(DEFAULT_SHARED_IDLE_TIMEOUT));
 
-    // Explicit --shared=false overrides env.
     let Action::Run(cfg_off) = parse_args_with_shared_env(["--shared=false"], true).unwrap() else {
         panic!("expected Run");
     };

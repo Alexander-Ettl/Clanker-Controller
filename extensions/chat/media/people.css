@@ -1084,3 +1084,61 @@ body.vscode-light .pp-attach-menu {
   .pp-react-pill:hover, .pp-react-opt:hover, .pp-send:hover, .pp-att-img:hover { transform: none; }
   .pp-voice-bar.is-processing .pp-wave-bar { animation: none; }
 }
+
+/* Dot handoffs: one reading column, with checks and files in document flow. */
+.pp-msg.is-task { max-inline-size:min(100%, 38rem); min-inline-size:0; align-self:stretch; align-items:stretch; }
+.pp-msg.is-task .pp-job-card {
+  display:flex; flex-direction:column; gap:10px; min-inline-size:0;
+  background:none; box-shadow:none; border:0; border-top:1px solid var(--pp-line);
+  border-radius:0; padding:12px 0 8px; color:var(--text-primary);
+}
+.pp-msg.is-task .pp-job-card > * { min-inline-size:0; }
+.pp-msg.is-task .pp-task-heading { display:grid; gap:2px; }
+.pp-msg.is-task .pp-job-title {
+  display:flex; align-items:flex-start; justify-content:space-between; gap:8px;
+  inline-size:100%; min-inline-size:0; border:0; background:none; color:var(--text-primary);
+  padding:0; text-align:start; font:650 15px/1.35 var(--font-text); overflow-wrap:anywhere;
+}
+.pp-msg.is-task button.pp-job-title { cursor:pointer; }
+.pp-msg.is-task button.pp-job-title:hover > span:first-child { text-decoration:underline; text-underline-offset:2px; }
+.pp-msg.is-task .pp-task-open-mark { flex:none; margin-top:3px; color:var(--text-secondary); }
+.pp-msg.is-task .pp-task-open-mark svg { display:block; inline-size:13px; block-size:13px; }
+.pp-msg.is-task :is(.pp-job-title,.pp-task-file):focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+.pp-msg.is-task .pp-task-state { display:flex; flex-wrap:wrap; align-items:baseline; gap:2px 8px; font:12px/1.4 var(--font-text); color:var(--text-secondary); }
+.pp-msg.is-task .pp-task-state strong { font-weight:550; }
+.pp-msg.is-task .pp-task-state span { font-size:11.5px; font-variant-numeric:tabular-nums; color:var(--text-tertiary); }
+.pp-msg.is-task .pp-task-state span::before { content:'·'; margin-inline-end:8px; }
+.pp-msg.is-task .pp-task-copy { display:grid; gap:5px; }
+.pp-msg.is-task .pp-job-card p {
+  margin:0; font:400 12.5px/1.47 var(--font-text); color:var(--text-secondary);
+  white-space:pre-wrap; overflow-wrap:anywhere; min-inline-size:0;
+}
+.pp-msg.is-task .pp-job-card .pp-task-update { color:var(--text-primary); }
+.pp-msg.is-task .pp-task-checks strong, .pp-msg.is-task .pp-task-input strong { font-weight:550; }
+.pp-msg.is-task .pp-job-chips { display:grid; gap:2px; }
+.pp-msg.is-task .pp-job-chips span { padding:0; border:0; background:none; font:11.5px/1.4 var(--font-text); overflow-wrap:anywhere; }
+.pp-msg.is-task .pp-task-source { color:var(--text-secondary); font:11.5px/1.4 var(--font-mono, monospace); overflow-wrap:anywhere; }
+.pp-msg.is-task :is(.pp-task-notice,.pp-task-atts) { display:grid; gap:4px; padding:8px 0 0; border-top:1px solid var(--pp-line); }
+.pp-msg.is-task .pp-task-section-title { display:block; color:var(--text-primary); font:600 12px/1.4 var(--font-text); }
+.pp-msg.is-task .pp-task-notice > .pp-task-section-title { color:#e7ad61; }
+body.vscode-light .pp-msg.is-task .pp-task-notice > .pp-task-section-title { color:#815108; }
+.pp-msg.is-task .pp-task-overlap { padding:0; border:0; border-radius:0; background:none; color:var(--text-secondary); font:12px/1.45 var(--font-text); }
+.pp-msg.is-task .pp-overlap-summary { display:block; }
+.pp-msg.is-task .pp-overlap-detail { display:grid; gap:5px; padding:0; margin:4px 0 0; list-style:none; }
+.pp-msg.is-task .pp-overlap-detail li { display:grid; gap:1px; min-inline-size:0; padding:0; overflow-wrap:anywhere; }
+.pp-msg.is-task .pp-overlap-detail strong { font-weight:550; }
+.pp-msg.is-task .pp-overlap-detail code { color:var(--text-secondary); font:11.5px/1.4 var(--font-mono, monospace); overflow-wrap:anywhere; }
+.pp-msg.is-task .pp-task-file {
+  appearance:none; border:0; background:none; border-radius:4px; padding:3px 0;
+  color:var(--text-primary); text-align:start; cursor:pointer; min-inline-size:0; min-block-size:25px;
+  display:grid; grid-template-columns:minmax(0,1fr) max-content; align-items:baseline; gap:10px;
+}
+.pp-msg.is-task .pp-task-file > span {
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font:500 12.5px/1.4 var(--font-text);
+}
+.pp-msg.is-task .pp-task-file > small { color:var(--text-secondary); font:11px/1.4 var(--font-text); }
+.pp-msg.is-task .pp-task-file:hover > span { text-decoration:underline; text-underline-offset:2px; }
+.pp-msg.is-task .pp-task-footer { display:flex; justify-content:flex-end; align-items:center; flex-wrap:wrap; gap:4px; min-inline-size:0; }
+.pp-msg.is-task .pp-task-footer > .pp-reactions { margin:0; min-inline-size:0; }
+.pp-msg.is-task .pp-task-footer > .pp-react-picker { max-inline-size:100%; flex-wrap:wrap; }
+.pp-msg.is-task .pp-task-footer > .pp-meta { padding-inline-end:0; }

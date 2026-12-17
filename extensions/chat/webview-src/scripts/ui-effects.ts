@@ -1,4 +1,3 @@
-/* Shared visual-effects policy for the whole chat webview. */
 (() => {
   'use strict';
   const page = document.documentElement;
@@ -12,7 +11,6 @@
     if (enabled() === value) return;
     page.toggleAttribute('data-reduced-effects', value);
     if (value) {
-      // CSS finishes on its own. Cancel any already-running programmatic effects.
       for (const animation of document.getAnimations()) {
         if (!(animation instanceof CSSAnimation || animation instanceof CSSTransition)) animation.cancel();
       }

@@ -1,6 +1,5 @@
 'use strict';
 
-// lib/log.ts feeds the Logs popup and the output channel; media/error-report.js feeds it from the webview.
 
 const test = require('node:test');
 const assert = require('node:assert');
@@ -35,7 +34,7 @@ test('the buffer keeps only the newest entries, and listeners hear appends and c
   log.clear();
   stop();
   log.info('x', 'after');
-  assert.strictEqual(heard.length, log.MAX_ENTRIES + 6); // the appends and the clear's null; 'after' came once unsubscribed
+  assert.strictEqual(heard.length, log.MAX_ENTRIES + 6);
   assert.strictEqual(heard.at(-1), null);
 });
 

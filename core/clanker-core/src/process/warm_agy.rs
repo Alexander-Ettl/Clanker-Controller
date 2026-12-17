@@ -185,7 +185,6 @@ impl WarmAgyCache {
         }
     }
 
-    /// Marks an entry idle with an updated TTL and timestamp.
     pub fn arm_idle(&mut self, chat_id: &str, idle_ttl: Duration, now: Instant) {
         if let Some(entry) = self.entries.get_mut(chat_id) {
             entry.turn_completed = true;
@@ -289,7 +288,6 @@ impl WarmAgyCache {
         }
     }
 
-    /// Immediately kills every warm process in the cache.
     pub fn kill_all(&mut self) {
         let all = std::mem::take(&mut self.entries);
         for (_, mut entry) in all {

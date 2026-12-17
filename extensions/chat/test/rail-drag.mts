@@ -112,14 +112,12 @@ try {
     assert.deepEqual((await sent('restoreProjectFolders')).at(-1)?.folders?.map(f => [f.id, f.projectIds]), [['hw', ['c1', 'c2']]], 'Undo restores the folder exactly');
     assert.equal(await page.locator('.rail-drag-ghost').count() <= 1, true);
 
-    // 2. Dropping on a top-level project (not just the empty rail) also takes it out.
     await drag(projectTile('c2'), projectTile('px'), { release: false });
     assert.match(await caption(), /Move out of Homework/);
     assert.match(await caption(), /Hold to make a folder with Project X/);
     await page.mouse.up();
     assert.deepEqual((await sent('setProjectFolder')).at(-1), { type: 'setProjectFolder', projectId: 'c2', folderId: null, tidy: 'hw' });
 
-    // 3. No more accidental folders: a quick drop on another loose project does nothing; holding makes the folder.
     const createdBefore = (await sent('createProjectFolder')).length;
     await drag(projectTile('px'), projectTile('py'), { release: false });
     assert.match(await caption(), /Hold to make a folder\s+with Project Y/);
@@ -134,8 +132,7 @@ try {
     await page.mouse.up();
     assert.deepEqual((await sent('createProjectFolder')).at(-1), { type: 'createProjectFolder', name: 'New folder', projectIds: ['py', 'px'] });
 
-    // 4. Into a folder, and Escape cancels a drag without doing anything.
-    await page.locator(folderTile('hw')).click({ force: true }); // close Homework
+    await page.locator(folderTile('hw')).click({ force: true });
     await page.waitForTimeout(260);
     await drag(projectTile('px'), folderTile('hw'), { release: false });
     assert.match(await caption(), /Move into Homework/);

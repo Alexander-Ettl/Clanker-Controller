@@ -281,7 +281,6 @@ test('readQuotaOnce retries RetrieveUserQuotaSummary after startup ECONNREFUSED 
     const child = new EventEmitter();
     child.pid = 999998;
     child.kill = () => { server?.close(); };
-    // Start listening AFTER the first poll attempt so attempt 0 hits genuine ECONNREFUSED.
     setTimeout(() => {
       server = http.createServer((req, res) => {
         hits.push(req.url);

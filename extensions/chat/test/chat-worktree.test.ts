@@ -1,6 +1,5 @@
 'use strict';
 
-// The git side of one worktree per chat, on real temporary repositories. No CLI, no model, nothing outside the temp folders.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -50,7 +49,6 @@ test('create: a branch under the managed folder, outside the repo, with ignored 
   assert.equal(fs.readFileSync(path.join(made.path, '.env'), 'utf8'), 'SECRET=1\n', 'linked, so the same file, not a copy');
   assert.equal(run(['rev-parse', '--abbrev-ref', 'HEAD'], made.path), 'clanker/fix-the-login-bug');
   assert.deepEqual(made.warnings, []);
-  // the links are not "dirty work"
   assert.deepEqual(wt.worktreeStatus(made), { branch: 'clanker/fix-the-login-bug', dirty: 0, ahead: 0, files: [] });
 });
 
@@ -68,7 +66,7 @@ test('two worktrees edit the same file at once without overwriting each other', 
   const a = wt.createWorktree({ repoRoot: repo, title: 'agent a', env });
   const b = wt.createWorktree({ repoRoot: repo, title: 'agent b', env });
   write(a.path, 'a.txt', 'from A\n'); write(b.path, 'a.txt', 'from B\n');
-  run(['commit', '-qam', 'A'], a.path); run(['commit', '-qam', 'B'], b.path); // no index.lock clash: each tree has its own index
+  run(['commit', '-qam', 'A'], a.path); run(['commit', '-qam', 'B'], b.path);
   assert.equal(fs.readFileSync(path.join(a.path, 'a.txt'), 'utf8'), 'from A\n');
   assert.equal(fs.readFileSync(path.join(b.path, 'a.txt'), 'utf8'), 'from B\n');
   assert.equal(fs.readFileSync(path.join(repo, 'a.txt'), 'utf8'), 'one\n', 'the project folder is untouched');
@@ -147,7 +145,7 @@ test('a worktree folder deleted by hand shows as missing and prunes cleanly', ()
   assert.equal(wt.listManaged(repo, env)[0].missing, true);
   wt.pruneStale(repo);
   assert.equal(wt.listManaged(repo, env).length, 0);
-  const result = wt.removeWorktree({ ...made, env }); // the chat's delete still works afterwards
+  const result = wt.removeWorktree({ ...made, env });
   assert.equal(result.removed, true);
 });
 
@@ -181,7 +179,6 @@ test('listAllWorktrees, adoptWorktree, async API, and managed: false deletion sa
   const { repo, env, base } = fixture();
   const made = await wt.createWorktreeAsync({ repoRoot: repo, title: 'async-wt', env });
   assert.equal(made.managed, true);
-  // Create an external worktree outside managedRoot
   const extPath = path.join(base, 'ext-wt');
   run(['worktree', 'add', '-b', 'ext/feature', extPath, 'HEAD'], repo);
 

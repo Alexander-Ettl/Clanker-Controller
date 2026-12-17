@@ -70,7 +70,6 @@ test('Clef classifies the work and the router picks the cheapest good-enough mod
   });
 
   const quotas = { gemini: { remaining: 88 }, claude: { remaining: 72 }, opus: { remaining: 65 }, codex: { remaining: 64 } };
-  // Writing fit: Sol 84, Neon 83, Sonnet 83, Opus 79, Flash 70. Routine work allows 20 points, so the cheapest (Flash) is good enough.
   const result = await router.route({ prompt: 'Draft an email to the client about the delay' }, FLEET, quotas);
   assert.equal(result.pick, 'gemini-3.8-flash-high');
   assert.equal(result.benchmark_focus, 'writing');
@@ -81,7 +80,6 @@ test('Clef classifies the work and the router picks the cheapest good-enough mod
   assert.equal('task_hint' in state, false, 'Clef does not receive a local keyword task_hint');
   assert.equal('benchmarks' in state, false, 'Clef never compares models');
   assert.equal(questions.pick, undefined);
-  // Expert work allows 5 points: Flash and Opus drop out, and Sonnet or Sol (same price) beat the pricier Neon.
   complexity = 3;
   assert.ok(['claude-sonnet-5-5-high', 'gpt-6.2-sol-high'].includes((await router.route({ prompt: 'Draft an email to the client about the delay' }, FLEET, quotas)).pick));
 });
@@ -101,7 +99,6 @@ test('categoryFitScore and deterministic routing match categories to relevant be
     store: { get: () => ({}), set: () => {} },
   });
 
-  // Visual design picks top WebDev Arena model (Opus 5.5 Max).
   const vis = await router.route({ prompt: 'Redesign the visual layout and CSS styling to look beautiful' }, FLEET, quotas);
   assert.equal(vis.pick, 'claude-opus-5-5-max');
 
@@ -109,11 +106,9 @@ test('categoryFitScore and deterministic routing match categories to relevant be
   const build = await router.route({ prompt: 'Build a new app from scratch with initial architecture' }, [FLEET[1], FLEET[0]], quotas);
   assert.equal(build.pick, 'gemini-4-neon-high');
 
-  // Quick documentation lookup prefers a fast model (Neon/Sonnet/Sol/Flash) over slow Opus.
   const info = await router.route({ prompt: 'Search documentation and look up the config options' }, FLEET, quotas);
   assert.notEqual(info.pick, 'claude-opus-5-5-max');
 
-  // When Gemini quota is depleted (0%), router excludes Gemini models and picks the next strongest model.
   const lowQ = await router.route({ prompt: 'Build a new app from scratch' }, FLEET, { ...quotas, gemini: { remaining: 0 } });
   assert.notEqual(lowQ.pick, 'gemini-4-neon-high');
   assert.equal(lowQ.excluded_models['gemini-4-neon-high'], 'quota exhausted');
@@ -224,7 +219,6 @@ test('benchmark feeds: Epoch zip/CSV and LMArena rows are scored, filtered to ca
   const zlib = require('node:zlib');
   const feeds = require('../lib/benchmark-feeds.ts');
 
-  // Build a one-file deflate zip in memory.
   const csv = 'Model version,mean_score,Notes\n"gemini-4-neon_high",0.96,"a, b"\nclaude-opus-5-5_max,0.90,\nclaude-opus-5-5_low,0.70,\nsome-other-model_high,0.50,\n';
   const name = Buffer.from('gpqa_diamond.csv');
   const data = zlib.deflateRawSync(Buffer.from(csv));
@@ -258,7 +252,6 @@ test('benchmark feeds: Epoch zip/CSV and LMArena rows are scored, filtered to ca
   assert.ok(arenaUrls.some((u) => /"organization"='google' OR "organization"='anthropic'/.test(u)), 'only organisations the user has models from are requested');
   assert.ok(!arenaUrls.some((u) => /'openai'/.test(u)));
 
-  // A failing feed keeps its previous data; others refresh.
   const previous = { sources: { epoch: { at: 1, models: { 'claude-opus-5-5': { metrics: { math: { v: 91, s: 90 } } } } } } };
   const cache = await feeds.refreshFeeds({ models: catalog, previous, now: 5, fetchImpl: async (url) => (/epoch/.test(url) ? { ok: false, status: 503 } : arenaFetch(url)) });
   assert.equal(cache.sources.epoch.error, 'Epoch AI HTTP 503');
@@ -273,13 +266,11 @@ test('benchmark feeds: Epoch zip/CSV and LMArena rows are scored, filtered to ca
 test('canonical normalization, per-effort scores, live pricing and new engineering/3D/gamedev focuses', () => {
   const { benchmarkFocus, costLabel, parseModelVariant, scorePopulation } = require('../lib/model-benchmarks.ts');
 
-  // OpenRouter, BenchLeader and PCBBench identifiers normalize to canonical family keys with effort preserved.
   assert.deepEqual(parseModelVariant('gpt-6-2-astra@max'), { family: 'gpt-6.2-astra', effort: 'max' });
   assert.deepEqual(parseModelVariant('anthropic/claude-opus-5.5', 'high'), { family: 'claude-opus-5-5', effort: 'high' });
   assert.equal(normalizeBenchmarkId('openai/gpt-6.2-sol'), 'gpt-6.2-sol');
   assert.equal(normalizeBenchmarkId('gpt-6-1-sol'), 'gpt-6.1-sol');
 
-  // New professional focuses from the benchmark spec.
   assert.equal(benchmarkFocus('Model a parametric gear enclosure in build123d and export .3mf'), 'cad');
   assert.equal(benchmarkFocus('Route the ESP32 buck converter schematic in KiCad and run DRC'), 'pcb');
   assert.equal(benchmarkFocus('Build an interactive Three.js WebGPU shader scene'), '3d');
@@ -322,7 +313,6 @@ test('two-tier feeds: BenchLeader, BenchCAD, EEBench, PCBBench (120/120 filter),
   ];
   const families = feeds.catalogFamilies(catalog);
 
-  // BenchLeader JSON
   const bl = await feeds.fetchBenchLeader({
     families,
     fetchImpl: async () => ({
@@ -342,7 +332,6 @@ test('two-tier feeds: BenchLeader, BenchCAD, EEBench, PCBBench (120/120 filter),
   assert.equal(bl['gpt-6.2-astra'].efforts.low.bl_coding.v, 62);
   assert.equal(bl['other-model'], undefined);
 
-  // BenchCAD 2.1 HTML SVG titles
   const cad = await feeds.fetchBenchCAD({
     families,
     fetchImpl: async () => ({
@@ -353,7 +342,6 @@ test('two-tier feeds: BenchLeader, BenchCAD, EEBench, PCBBench (120/120 filter),
   assert.equal(cad['gpt-6.2-astra'].efforts.max.cad.v, 82.5);
   assert.equal(cad['gpt-6.2-astra'].efforts.low.cad.v, 42.6);
 
-  // EEBench static JS payload
   const ee = await feeds.fetchEEBench({
     families,
     fetchImpl: async () => ({
@@ -364,7 +352,6 @@ test('two-tier feeds: BenchLeader, BenchCAD, EEBench, PCBBench (120/120 filter),
   assert.equal(ee['gemini-4-neon'].efforts.high.ee.v, 79.2);
   assert.equal(ee['claude-opus-5-5'].efforts.max.ee.v, 75);
 
-  // PCBBench HTML: keeps complete 120 / 120 runs and drops partial 118 / 120 runs
   const pcb = await feeds.fetchPCBBench({
     families,
     fetchImpl: async () => ({
@@ -385,7 +372,6 @@ test('two-tier feeds: BenchLeader, BenchCAD, EEBench, PCBBench (120/120 filter),
   });
   assert.equal(spline['gemini-4-neon'].metrics.spatial_3d.v, 1641);
 
-  // Design Arena via llm.ing
   const design = await feeds.fetchDesignArena({
     families,
     fetchImpl: async () => ({
@@ -413,7 +399,6 @@ test('two-tier feeds: BenchLeader, BenchCAD, EEBench, PCBBench (120/120 filter),
   assert.equal(arenaFallback['gemini-4-neon'].metrics.webdev.v, 1765);
   assert.equal(arenaFallback['gemini-4-neon'].metrics.vision.v, 1490);
 
-  // Weekly cadence skips fresh weekly feeds while refreshing daily feeds
   const hitUrls = [];
   const dayMs = 24 * 60 * 60 * 1000;
   const previous = {
@@ -430,7 +415,7 @@ test('two-tier feeds: BenchLeader, BenchCAD, EEBench, PCBBench (120/120 filter),
   const refreshed = await feeds.refreshFeeds({
     models: catalog,
     previous,
-    now: 1000 + 2 * dayMs, // 2 days later: daily feeds due, weekly feeds still fresh
+    now: 1000 + 2 * dayMs,
     delayMs: 0,
     fetchImpl: async (url) => {
       hitUrls.push(url);

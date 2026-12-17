@@ -61,7 +61,7 @@ try {
       { type: 'applyExperiencePreset', preset: 'simple' },
     );
 
-    // 2. Active turn at Level 1 + Emote: pure DOTS-style emoji bubble (💡 -> 🔨 -> 🧪) + user tapback reaction (👍)
+    // 2. Active turn at Level 1 + Emote: rounded activity pill (💡 -> 🔨 -> 🧪) + user tapback reaction (👍)
     const now = await page.evaluate(() => Date.now());
     await send({
       type: 'chatLoaded',
@@ -79,7 +79,7 @@ try {
     assert.equal(await pill.evaluate((el) => el.classList.contains('is-emote')), true, 'pill has .is-emote');
     assert.equal(await pill.evaluate((el) => el.classList.contains('is-emote-only')), true, 'Level 1 + Emote has .is-emote-only');
     assert.equal(await pill.locator('.pending-emote').textContent(), '💡', 'initial idle DOTS bubble shows 💡');
-    assert.equal(await pill.locator('.pending-live').textContent(), 'Thinking', 'screen reader keeps truthful verb');
+    assert.equal(await pill.locator('.pending-live').textContent(), 'Working', 'screen reader keeps truthful verb');
 
     // Pin user bubble tapback reaction via promptReaction
     await send({ type: 'promptReaction', userIndex: 0, reaction: { emoji: '👍', agent: 'gemini' } });

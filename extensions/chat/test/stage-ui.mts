@@ -9,23 +9,23 @@ import { chromium } from 'playwright';
 const require = createRequire(import.meta.url);
 const { renderGithubStageHtml, renderCadStageHtml } = require('../lib/stage-manager.ts');
 
-const outDir = path.resolve('out/ui-review/stage');
+const outDir = path.resolve(process.env.CLANKER_STAGE_SCREENSHOTS || 'out/ui-review/stage');
 fs.mkdirSync(outDir, { recursive: true });
 
 const SAMPLE_ITEMS = [
   {
-    kind: 'pr', number: 1, title: 'vscode and linux support', state: 'MERGED', author: 'jonas-hecht',
+    kind: 'pr', number: 1, title: 'vscode and linux support', state: 'MERGED', author: 'fixture-reviewer',
     headRefName: 'vscode-and-linux-support', baseRefName: 'main', additions: 223, deletions: 2, changedFiles: 5,
-    url: 'https://github.com/Alexander-Ettl/Clanker-Controller/pull/1',
+    url: 'https://review.example.invalid/atlas-fixture/pull/1',
   },
   {
-    kind: 'pr', number: 3, title: 'add light theme, follow theme of IDE', state: 'MERGED', author: 'jonas-hecht',
+    kind: 'pr', number: 3, title: 'add light theme, follow theme of IDE', state: 'MERGED', author: 'fixture-reviewer',
     headRefName: 'light-theme', baseRefName: 'main', additions: 622, deletions: 474, changedFiles: 9,
-    url: 'https://github.com/Alexander-Ettl/Clanker-Controller/pull/3',
+    url: 'https://review.example.invalid/atlas-fixture/pull/3',
   },
   {
-    kind: 'issue', number: 17, title: 'enhance wording for running prompt', state: 'OPEN', author: 'jonas-hecht',
-    url: 'https://github.com/Alexander-Ettl/Clanker-Controller/issues/17',
+    kind: 'issue', number: 17, title: 'enhance wording for running prompt', state: 'OPEN', author: 'fixture-reviewer',
+    url: 'https://review.example.invalid/atlas-fixture/issues/17',
     body: 'Instead of only showing "Thinking", rotate friendly running verbs while waiting for the model.',
   },
 ];
@@ -40,8 +40,8 @@ const SAMPLE_DETAIL = {
     { path: 'extensions/chat/media/main.js', additions: 70, deletions: 56 },
   ],
   comments: [
-    { author: 'jonas-hecht', createdAt: '2026-12-01T10:15:00Z', body: 'Tested in VS Code Light Modern and Light High Contrast — cards and buttons look crisp.' },
-    { author: 'Alexander-Ettl', createdAt: '2026-12-01T11:40:00Z', body: 'Merged! Love how clean the light surfaces feel now.' },
+    { author: 'fixture-reviewer', createdAt: '2026-12-01T10:15:00Z', body: 'Tested in VS Code Light Modern and Light High Contrast — cards and buttons look crisp.' },
+    { author: 'fixture-owner', createdAt: '2026-12-01T11:40:00Z', body: 'Merged! Love how clean the light surfaces feel now.' },
   ],
   diff: 'diff --git a/extensions/chat/media/style.css b/extensions/chat/media/style.css\n@@ -12,2 +12,4 @@\n+body.vscode-light { --chat-bg: #f6f6f7; }',
 };
@@ -60,7 +60,7 @@ try {
     });
     await page.goto('about:blank');
     const html = renderGithubStageHtml({
-      repoName: 'Alexander-Ettl/Clanker-Controller',
+      repoName: 'example-org/atlas-fixture',
       items: SAMPLE_ITEMS,
       releases: SAMPLE_RELEASES,
       selectedDetail: SAMPLE_DETAIL,
@@ -111,6 +111,7 @@ try {
     if (theme === 'light') await page.evaluate(() => document.body.classList.add('vscode-light'));
     assert.equal(await page.locator('#cadStageTitle').textContent(), 'enclosure_v4.step');
     assert.equal(await page.locator('#cadStageRev').textContent(), 'rev 3');
+    await page.screenshot({ path: path.join(outDir, `cad-stage-${theme}.png`) });
 
     await page.close();
   }

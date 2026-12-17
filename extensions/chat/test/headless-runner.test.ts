@@ -1,7 +1,5 @@
 'use strict';
 
-// SCHED-01: the headless runner runs due scheduled turns with the editor closed. Real queue, chat store and stream
-// engine on a temp session folder; the vendor CLI is a stand-in script, so no real prompt is ever sent.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -15,7 +13,6 @@ const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-headless-'));
 process.env.CLANKER_HOME = path.join(root, 'home');
 process.env.AI_CHAT_PANEL_QUOTA_CACHE = path.join(root, 'quota-cache.json');
 
-// A stand-in `claude`: prints a stream-json reply, records its arguments, and fails when asked to.
 const FAKE = path.join(root, 'bin', 'claude');
 fs.mkdirSync(path.dirname(FAKE), { recursive: true });
 fs.writeFileSync(FAKE, `#!${process.execPath}
@@ -44,7 +41,6 @@ const calls = () => (fs.existsSync(path.join(path.dirname(FAKE), 'calls.log')) ?
 const setMode = (mode) => fs.writeFileSync(path.join(path.dirname(FAKE), 'mode'), mode);
 const quotas = async () => ({ claude: { remaining: 80, used: 20 } });
 
-/** A fresh session folder with one registered project and an empty queue. */
 async function world() {
   fs.rmSync(path.join(path.dirname(FAKE), 'calls.log'), { force: true });
   setMode('ok');
@@ -58,7 +54,6 @@ async function world() {
   const schedule = (extra = {}) => queue.enqueue({ model: 'claude', prompt: 'continue', dispatchTrigger: 'fixed-time', dispatchTime: past(), projectId: project.id, ...extra });
   const settings = { sessionDir, workspaceDir: projectDir, enabledAgents: ['claude'], models: {}, permissionMode: 'fullAccess' };
   const run = (extra = {}) => runDue({ settings, readQuotas: quotas, ...extra });
-  // The runner works on its own copy of the files: reload to see what it wrote.
   const fresh = () => new SchedulerQueue({ workspaceDir: projectDir, sessionDir });
   return { sessionDir, projectDir, project, queue, chats, schedule, settings, run, fresh, past };
 }

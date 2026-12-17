@@ -1,9 +1,5 @@
 'use strict';
 
-// A stand-in for a vendor CLI, used by clanker-agent.test.js. It prints Claude-style stream-json lines.
-//   node clanker-agent-fake.js ok     -> a partial message, then the final result
-//   node clanker-agent-fake.js fail   -> a partial message, then exits 1 saying the sign-in is gone
-//   node clanker-agent-fake.js hang   -> a partial message, then waits for ever
 const mode = process.argv[2];
 const say = (value) => process.stdout.write(`${JSON.stringify(value)}\n`);
 say({ type: 'assistant', message: { content: [{ type: 'text', text: 'Half an answer so far.' }] } });

@@ -1,9 +1,5 @@
 'use strict';
 
-// FORMAT-01 anonymized replay suite: verifies dictation cleanup & composer Polish
-// prompt tightening, background-vocabulary scoping, and deterministic post-cleanup
-// artifact guards against unsolicited Markdown tables and hallucinated model names.
-// All fixtures below are strictly synthetic and anonymized.
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -28,7 +24,6 @@ const {
 
 const loadGroqClient = () => import('../../../packages/voice-router/lib/groq-client.mts');
 
-// Synthetic 150-term background dictionary mimicking a real project + seeded model catalog.
 const SYNTHETIC_LARGE_VOCAB = [
   'Claude Opus 4.6',
   'Claude Sonnet 4.5',
@@ -68,7 +63,6 @@ const SYNTHETIC_ALIASES = [
   ...Array.from({ length: 15 }, (_, i) => [`misheard term ${i + 1}`, `SyntheticTerm${String(i + 1).padStart(3, '0')}`]),
 ];
 
-// ── 1. System prompt contract ───────────────────────────────────────────────
 
 test('FORMAT-01 prompts explicitly forbid unsolicited tables, invented facts, and ungrounded vocabulary bleed', () => {
   assert.ok(DEFAULT_FORMATTING_PROMPT.length < MAX_FORMATTING_PROMPT);
@@ -87,7 +81,6 @@ test('FORMAT-01 prompts explicitly forbid unsolicited tables, invented facts, an
   assert.match(WRITTEN_ADDENDUM, /NEVER introduce unmentioned model names/i);
 });
 
-// ── 2. Failure replays: unsolicited Markdown tables ─────────────────────────
 
 test('failure replay: unsolicited Markdown model comparison table from plain dictated prose is blocked and logged', async () => {
   const { cleanDictation, setChatSpill } = await loadGroqClient();
@@ -171,7 +164,6 @@ test('failure replay: Polish (written mode) blocks unsolicited outer-pipe-less G
   }
 });
 
-// ── 3. Failure replays: hallucinated / unfamiliar model names ───────────────
 
 test('failure replay: unfamiliar model name bled in from background vocabulary is blocked', async () => {
   const { cleanDictation, setChatSpill } = await loadGroqClient();
@@ -192,7 +184,6 @@ test('failure replay: unfamiliar model name bled in from background vocabulary i
     setChatSpill({ callChat: null });
   }
 
-  // Synthetic unfamiliar model name from background vocabulary (non-standard vendor name)
   setChatSpill({ callChat: async () => 'Compare Nebula-7B-Instruct with our current worker setup.' });
   try {
     const out = await cleanDictation(raw, { dictionaryTerms: SYNTHETIC_LARGE_VOCAB });
@@ -275,12 +266,10 @@ test('failure replay: classify() also guards cleanedPrompt against unsolicited t
   }
 });
 
-// ── 4. Failure replay: large background vocabulary pruning ──────────────────
 
 test('failure replay: large 150-term background dictionary is pruned to only relevant phonetic/lexical hints', async () => {
   const { buildDictationUserPrompt } = await loadGroqClient();
 
-  // Case A: Unrelated prose gets zero model names and zero SyntheticTerm noise.
   const promptA = buildDictationUserPrompt('please check the retry backoff in the queue worker', {
     projectName: 'Clanker Controller',
     dictionaryTerms: SYNTHETIC_LARGE_VOCAB,
@@ -308,7 +297,6 @@ test('failure replay: large 150-term background dictionary is pruned to only rel
   );
   assert.deepEqual(pickedGeneric, []);
 
-  // Case D: Alias pruning keeps matching aliases and active project alias, drops unrelated model aliases.
   const pickedAliases = selectRelevantAliases(
     'fix the tech no matrix script',
     SYNTHETIC_ALIASES,
@@ -319,7 +307,6 @@ test('failure replay: large 150-term background dictionary is pruned to only rel
     ['Clinker Controller', 'Clanker Controller'],
   ]);
 
-  // Case E: Hard cap is enforced even when many terms match.
   const manyTerms = Array.from({ length: 60 }, (_, i) => `WorkerItem${i + 1}`);
   const manyInput = manyTerms.join(' ');
   const capped = selectRelevantVocabulary(manyInput, manyTerms);
@@ -352,7 +339,6 @@ test('failure replay: </input> and </background_context> closing tags are escape
   }
 });
 
-// ── 6. Positive preservation replays: genuine tables ────────────────────────
 
 test('positive preservation: explicit EN and DE table requests and existing Polish tables are preserved verbatim', async () => {
   const { cleanDictation, setChatSpill } = await loadGroqClient();
@@ -378,11 +364,9 @@ test('positive preservation: explicit EN and DE table requests and existing Poli
     setChatSpill({ callChat: null });
   }
 
-  // German "tabellarisch" and English "matrix"
   assert.equal(hasExplicitTableIntent('Stelle die Schritte tabellarisch dar.'), true);
   assert.equal(hasExplicitTableIntent('Create a risk matrix for the migration.'), true);
 
-  // Polish editing an existing Markdown table
   const existingTableDraft = 'Bitte korrigiere die Tippfehler:\n\n| Endpoint | Timeout |\n| --- | --- |\n| /helth | 500ms |';
   const polishedTable = 'Bitte korrigiere die Tippfehler:\n\n| Endpoint | Timeout |\n| --- | --- |\n| /health | 500ms |';
   setChatSpill({ callChat: async () => polishedTable });
@@ -392,7 +376,6 @@ test('positive preservation: explicit EN and DE table requests and existing Poli
     setChatSpill({ callChat: null });
   }
 
-  // Custom prompt explicitly requesting tables
   const customGuarded = guardCleanupOutput(
     'summarize option A and option B',
     '| Option | Summary |\n| --- | --- |\n| A | Fast |',
@@ -401,7 +384,6 @@ test('positive preservation: explicit EN and DE table requests and existing Poli
   assert.equal(customGuarded.triggered, false);
 });
 
-// ── 7. Positive preservation replays: spoken model names ────────────────────
 
 test('positive preservation: phonetically dictated real model names are corrected and preserved', () => {
   const cases = [
@@ -422,7 +404,6 @@ test('positive preservation: phonetically dictated real model names are correcte
     assert.equal(result.text, cleaned);
   }
 
-  // Alias-grounded correction
   const aliased = guardCleanupOutput('ask nebula seven to run the test', 'Ask Nebula-7B-Instruct to run the test.', {
     dictionaryTerms: SYNTHETIC_LARGE_VOCAB,
     aliases: SYNTHETIC_ALIASES,
@@ -431,7 +412,6 @@ test('positive preservation: phonetically dictated real model names are correcte
   assert.equal(aliased.text, 'Ask Nebula-7B-Instruct to run the test.');
 });
 
-// ── 8. Positive preservation replays: lists, code, paths, EN/DE punctuation ─
 
 test('positive preservation: bullet lists, inline code, file paths, fenced pipes, and EN/DE punctuation survive intact', async () => {
   const { cleanDictation, setChatSpill } = await loadGroqClient();
@@ -464,7 +444,6 @@ test('positive preservation: bullet lists, inline code, file paths, fenced pipes
   }
 });
 
-// ── 9. Unit checks for helper edge cases ────────────────────────────────────
 
 test('formatting-guard helpers handle phonetic folding, model detection, and table stripping deterministically', () => {
   assert.equal(phoneticFold('Claude'), phoneticFold('klod'));

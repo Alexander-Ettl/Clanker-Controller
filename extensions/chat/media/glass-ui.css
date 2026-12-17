@@ -74,8 +74,6 @@ body.lg-on.vscode-light:not(.vscode-high-contrast-light) {
 
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
 
-  /* ----- The popup. The overlay frosts the chat behind it (one backdrop blur, as before); the sheet is a clear slab on
-     top of that. The sheet's own backdrop blur is dropped: inside the overlay it could only see the overlay. ----- */
   & .fs-modal:not(#cliSetupModal, #settingsModal)::before {
     background: rgb(8 8 10 / calc(0.34 * var(--well-k))); /* no colour washes here: the sheet covers all but a 10px margin, and a big gradient costs paint */
     backdrop-filter: blur(16px) saturate(165%);
@@ -174,7 +172,6 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     scroll-padding-top: 62px;
   }
 
-  /* Segmented controls: a recessed track with a raised 3D glass capsule thumb gliding inside it. */
   & #settingsModal .pill-track, & .pill-track:not(.question-options) {
     background: var(--gc-well-fill);
     box-shadow: var(--gc-well);
@@ -186,7 +183,6 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   }
   & .pill-track > :is([aria-selected='true'], [aria-checked='true'], .active) { color: var(--text-primary); }
 
-  /* ----- Cards and rows ----- */
   & :is(.cs-card, .queue-card, .msg-pending:where(:not(.is-waiting, .is-tool)), .setup-card, .inv-run-card, .inv-loop-item, .project-gallery-open) {
     border-color: transparent;
     background: var(--gc-sheen-soft), rgb(var(--panel) / 0.34);
@@ -220,8 +216,6 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   & .cs-row + .cs-row, & .cs-set + .cs-set, & .cs-set-list, & .cs-dict-scan, & .cs-model-card { border-top-color: transparent; background-image: linear-gradient(90deg, transparent, rgb(var(--ink) / 0.09) 12%, rgb(var(--ink) / 0.09) 88%, transparent); background-size: 100% 1px; background-repeat: no-repeat; background-position: top; }
   & .cs-group > summary:hover, & .cs-project:hover, & .cs-project:focus-within, & .cs-dict-row:hover, & .cs-dict-row:focus-within, & .cs-model-row:hover { background-color: rgb(var(--ink) / 0.045); }
 
-  /* Manage Chats cards are drawn bubbles (bubble-shape.js reads these two tokens when it paints the shape): clear fill,
-     matching card brightness across popups, brighter rim. The current / recent / waiting states keep their own rim colours. */
   & .history-card { --card-fill: var(--gc-card); --card-rim: rgb(var(--ink) / 0.16); }
   & .history-card.is-recent { --card-rim: rgba(100, 210, 255, 0.55); }
   & .history-card.is-current { --card-rim: rgb(var(--ink) / 0.85); }
@@ -240,14 +234,12 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     box-shadow: 0 18px 40px rgb(0 0 0 / calc(0.5 * var(--shadow-k))), var(--gc-hair), var(--gc-lit);
   }
 
-  /* ----- Tiles that hold a logo ----- */
   & :is(.cs-icon, .cs-project-tile) {
     background: var(--gc-sheen-soft), rgb(var(--ink) / 0.055);
     box-shadow: var(--gc-hair), var(--gc-lit-soft);
   }
   & .cs-head-icon { background: var(--gc-sheen), rgb(var(--ink) / 0.055); box-shadow: var(--gc-hair), var(--gc-lit-soft); }
 
-  /* ----- Buttons ----- */
   & .cs-btn:not(.is-primary, .is-quiet) {
     border-color: transparent;
     background: var(--gc-sheen-soft), rgb(var(--ink) / 0.075);
@@ -265,8 +257,6 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   & #settingsModal .cs-btn.is-danger:not(.is-quiet) { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--fg-red) 40%, transparent); }
   & #settingsModal .cs-btn.is-primary { background: var(--strong); box-shadow: none; }
   & #settingsModal .cs-btn.is-primary:hover:not(:disabled) { background: var(--strong-hover); }
-  /* Small icon actions that repeat on a page (row actions, copy/undo, queue controls) are bare glyphs: no fill, rim or
-     shadow at rest, only a soft round highlight under the pointer. */
   & :is(.cs-icon-btn, .history-icon-btn) {
     border-color: transparent;
     background: transparent;
@@ -275,7 +265,6 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   & :is(.cs-icon-btn, .history-icon-btn):hover:not(:disabled) { background: rgb(var(--ink) / 0.1); }
   & .history-icon-btn.is-danger:hover, & .cs-icon-btn.is-danger:hover:not(:disabled) { background: rgba(255, 69, 58, 0.14); }
 
-  /* ----- Inputs: recessed wells ----- */
   & :is(.cs-num, .cs-select, .cs-area, .cs-field, .cs-dd-trigger):not(.project-gallery-search) {
     border-color: transparent;
     background-color: var(--gc-well-fill);
@@ -286,7 +275,6 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   & :is(.cs-num, .cs-select, .cs-area, .cs-field):focus-within,
   & :is(.cs-num, .cs-select, .cs-area, .cs-field):focus { box-shadow: inset 0 0 0 1px var(--accent), var(--gc-well); }
 
-  /* ----- Tags, chips, counters ----- */
   & :is(.cs-tag, .fs-modal-count, .cs-head-count, .cs-dict-source, .inv-chip, .history-chip, .attachment-chip):not(#agentsModal .fs-modal-count) {
     border-color: transparent;
     background: var(--gc-sheen), rgb(var(--ink) / 0.06);
@@ -297,7 +285,6 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   & .cs-tag.is-ok { background: var(--gc-sheen), rgba(52, 211, 153, 0.15); box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.28), var(--gc-lit-soft); }
   & .cs-tag.is-warn { background: var(--gc-sheen), rgba(255, 179, 64, 0.15); box-shadow: inset 0 0 0 1px rgba(255, 179, 64, 0.3), var(--gc-lit-soft); }
 
-  /* ----- Switch: a glass track with a glass bead ----- */
   & .cs-switch {
     background: var(--gc-well-fill);
     box-shadow: var(--gc-well);
@@ -311,7 +298,6 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.48), inset 0 -1.5px 3px rgb(0 0 0 / 0.1), 0 2px 8px -2px color-mix(in srgb, var(--gc-switch-accent, var(--accent)) 48%, transparent);
   }
 
-  /* ----- Menus and toasts ----- */
   & .cs-dd-menu {
     border-color: transparent;
     background: var(--popup-surface);
@@ -329,7 +315,6 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   & .cs-dd-option:hover, & .cs-dd-option:focus-visible { background: var(--gc-sheen-soft), rgb(var(--ink) / 0.09); }
 }
 
-/* Secondary surfaces share the same material, without adding scroll-time backdrop filters. */
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   --user-bubble-rim: rgb(var(--ink) / 0.18);
   --user-bubble-sheen: 0.08;
@@ -389,7 +374,6 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
 }
 body.lg-on:not(.vscode-light):not(.vscode-high-contrast, .vscode-high-contrast-light) { --user-bubble-sheen: 0.035; }
 
-/* Settings and Agents share the quiet Swiss sheet surface and single-ring focus. */
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) #settingsModal {
   & :is(.cs-card, .cs-providers):not(.cs-providers > .cs-provider) { border-radius: 12px; }
   & .cs-providers > .cs-provider { border-radius: 0; }
@@ -401,5 +385,4 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) #agentsModal 
   & .agents-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 }
 
-/* Keyboard focus stays a clear ring on every glass control. */
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) :is(.cs-btn, .cs-icon-btn, .cs-switch, .cs-tab, .fs-modal-close):not(#settingsModal *, #agentsModal *):focus-visible { box-shadow: 0 0 0 2px var(--accent), var(--gc-lit); }

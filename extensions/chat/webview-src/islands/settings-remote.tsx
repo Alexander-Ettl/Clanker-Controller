@@ -1,5 +1,3 @@
-// Reactive Preact + @preact/signals island for Settings > Remote > Mobile Continuity Gateway (UI-01).
-// Preserves all data-role selectors, ARIA radiogroup/status semantics, safe SVG parsing, and message contracts.
 
 import { render } from 'preact';
 import { signal } from '@preact/signals';
@@ -80,7 +78,6 @@ function QrSvgBox({ qrSvg }: { qrSvg: string | null | undefined }) {
             el.append(document.importNode(svg, true));
           }
         } catch {
-          /* ignore malformed SVG */
         }
       }}
     />

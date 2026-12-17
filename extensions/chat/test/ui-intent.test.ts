@@ -44,7 +44,6 @@ test('detectUiIntent matches English and German positive cases for all routed bl
     ['Zeichne ein Flussdiagramm für die Freigabe', 'flowchart'],
     ['Is our current approach the best one, or would it be better to delegate through GitHub?', 'compare'],
     ['Explain what these buttons do. Why do we have them at lower detail levels?', 'compare'],
-    // plot (EN + DE)
     ['plot sin(x) from -pi to pi', 'plot'],
     ['graph y = x^2 - 4x + 3', 'plot'],
     ['plot f(x) = exp(-0.2*x) * cos(2*x)', 'plot'],
@@ -54,7 +53,6 @@ test('detectUiIntent matches English and German positive cases for all routed bl
     ['Funktionsgraph für y = 2x^2 + 1', 'plot'],
     ['Plotte die Ableitung von cos(x)', 'plot'],
 
-    // calc (EN + DE)
     ['build an interactive calculator for compound interest', 'calc'],
     ['loan calculator for 250k at 4.5% over 20 years', 'calc'],
     ['mortgage slider to explore monthly payments', 'calc'],
@@ -64,7 +62,6 @@ test('detectUiIntent matches English and German positive cases for all routed bl
     ['mach mir einen Brutto-Netto-Rechner', 'calc'],
     ['Rechner mit Schiebereglern für monatliche Kosten', 'calc'],
 
-    // chart (EN + DE)
     ['show a bar chart of Q1: 120, Q2: 145, Q3: 162, Q4: 190', 'chart'],
     ['make a pie chart of our cloud budget split', 'chart'],
     ['donut chart of token share: context 42k, output 18k, tools 12k', 'chart'],
@@ -74,7 +71,6 @@ test('detectUiIntent matches English and German positive cases for all routed bl
     ['zeige mir ein Kreisdiagramm der Ausgabenverteilung', 'chart'],
     ['Diagramm für unsere monatlichen Verkaufszahlen', 'chart'],
 
-    // compare (EN + DE)
     ['compare Postgres vs SQLite vs DuckDB', 'compare'],
     ['comparison table of React, Vue, and Svelte', 'compare'],
     ['pros and cons matrix for monolith vs microservices', 'compare'],
@@ -83,7 +79,6 @@ test('detectUiIntent matches English and German positive cases for all routed bl
     ['Vergleiche Claude, Codex und Gemini in einer Tabelle', 'compare'],
     ['Pro- und Contra-Matrix für AWS, GCP und Cloudflare', 'compare'],
 
-    // metric (EN + DE)
     ['show KPI cards for our v0.5.3 release health', 'metric'],
     ['dashboard metrics for uptime 99.98%, p95 140ms, errors 0.02%', 'metric'],
     ['sparkline summary of weekly signups and churn', 'metric'],
@@ -91,7 +86,6 @@ test('detectUiIntent matches English and German positive cases for all routed bl
     ['Kennzahlen-Dashboard für Umsatz, Marge und Konversionsrate', 'metric'],
     ['Sparkline-Übersicht der wöchentlichen Aktivität', 'metric'],
 
-    // map (EN + DE)
     ['show Munich, Vienna, and Prague on a map', 'map'],
     ['route from Munich to Berlin', 'map'],
     ['distance between Paris and London on a map', 'map'],
@@ -257,7 +251,6 @@ test('matchUiBlocksIntent returns immediate heuristic match without calling loca
 test('matchUiBlocksIntent escalates ambiguous prompts to localDecision (true, false, System-One, error, timeout)', async () => {
   const ambiguousPrompt = 'help me decide between Postgres, SQLite, and DuckDB';
 
-  // 1. allowLocalModel: false skips localDecision and returns null
   let skippedCalls = 0;
   const noModelRes = await matchUiBlocksIntent({
     prompt: ambiguousPrompt,
@@ -268,7 +261,6 @@ test('matchUiBlocksIntent escalates ambiguous prompts to localDecision (true, fa
   assert.equal(noModelRes, null);
   assert.equal(skippedCalls, 0);
 
-  // 2. Bounded JSON object response -> true
   let seenPayload = null;
   const jsonTrue = await matchUiBlocksIntent({
     prompt: ambiguousPrompt,
@@ -291,7 +283,6 @@ test('matchUiBlocksIntent escalates ambiguous prompts to localDecision (true, fa
     reason: 'local_model_confirmed',
   });
 
-  // 3. Bounded JSON response -> false
   const jsonFalse = await matchUiBlocksIntent({
     prompt: ambiguousPrompt,
     skills: SAMPLE_SKILLS,
@@ -300,7 +291,6 @@ test('matchUiBlocksIntent escalates ambiguous prompts to localDecision (true, fa
   });
   assert.equal(jsonFalse, null);
 
-  // 4. System-One answers.ui_block response -> confirmed
   const sysOneTrue = await matchUiBlocksIntent({
     prompt: 'break down our Q1-Q4 numbers visually',
     skills: SAMPLE_SKILLS,
@@ -328,7 +318,6 @@ test('matchUiBlocksIntent escalates ambiguous prompts to localDecision (true, fa
     reason: 'local_model_confirmed',
   });
 
-  // 5. System-One low-margin / none -> null
   const sysOneNone = await matchUiBlocksIntent({
     prompt: 'break down our Q1-Q4 numbers visually',
     skills: SAMPLE_SKILLS,
@@ -341,7 +330,6 @@ test('matchUiBlocksIntent escalates ambiguous prompts to localDecision (true, fa
   });
   assert.equal(sysOneNone, null);
 
-  // 6. Error / unavailable model -> fail-open (returns null)
   const errored = await matchUiBlocksIntent({
     prompt: ambiguousPrompt,
     skills: SAMPLE_SKILLS,
@@ -375,7 +363,6 @@ test('matchUiBlocksIntent escalates ambiguous prompts to localDecision (true, fa
 test('matchUiBlocksIntent respects opt-out, skill availability, usedSkills dedup, slash commands, and manual skills', async () => {
   const prompt = 'show a bar chart of Q1: 10, Q2: 20, Q3: 30';
 
-  // Opt-out via autoMatch['clanker-ui-blocks'] === false
   assert.equal(
     await matchUiBlocksIntent({
       prompt,
@@ -385,7 +372,6 @@ test('matchUiBlocksIntent respects opt-out, skill availability, usedSkills dedup
     null,
   );
 
-  // Missing skill in discovered skills list
   assert.equal(
     await matchUiBlocksIntent({
       prompt,
@@ -394,7 +380,6 @@ test('matchUiBlocksIntent respects opt-out, skill availability, usedSkills dedup
     null,
   );
 
-  // Already used in active session (Set and Array)
   assert.equal(
     await matchUiBlocksIntent({
       prompt,
@@ -412,7 +397,6 @@ test('matchUiBlocksIntent respects opt-out, skill availability, usedSkills dedup
     null,
   );
 
-  // Slash command bypass
   assert.equal(
     await matchUiBlocksIntent({
       prompt: '/plan show a bar chart of Q1-Q4',
@@ -421,7 +405,6 @@ test('matchUiBlocksIntent respects opt-out, skill availability, usedSkills dedup
     null,
   );
 
-  // Manual skill attachment bypass
   assert.equal(
     await matchUiBlocksIntent({
       prompt: 'use skill 2d-visual-design\n\nshow a bar chart of Q1-Q4',
@@ -468,7 +451,6 @@ test('LocalDecisionManager.suggestUiBlocks uses local decide() on borderline pro
   const { LocalDecisionManager } = require('../lib/local-decision.ts');
   let decideCalls = 0;
 
-  // Ready via external loopback URL
   const readyMgr = new LocalDecisionManager({
     env: { CLANKER_LOCAL_DECISION_URL: 'http://127.0.0.1:18080' },
     fetchImpl: async (url, opts) => {
@@ -495,7 +477,6 @@ test('LocalDecisionManager.suggestUiBlocks uses local decide() on borderline pro
   assert.equal(hit?.blockType, 'compare');
   assert.equal(hit?.source, 'local-decision');
 
-  // Not ready (no external URL, no installed weights) -> skips model call cleanly
   const unreadyMgr = new LocalDecisionManager({ env: {}, rootDir: '/tmp/clanker-nonexistent-ld-test' });
   const miss = await unreadyMgr.suggestUiBlocks({
     prompt: 'help me decide between Postgres or SQLite for my notes app',
@@ -550,7 +531,6 @@ test('formatUiBlockHint returns ultra-compact (~40-60 token) inline directives f
 });
 
 test('resolveUiBlockHint fires deterministically for visual prompts, respects opt-out and non-UI skills, and adds 0 tokens on code prompts', () => {
-  // 1. Direct match via autoSkill
   const chartHint = resolveUiBlockHint({
     prompt: 'show a bar chart of Q1: 10, Q2: 20',
     autoSkill: { name: UI_SKILL_NAME, blockType: 'chart' },
@@ -559,7 +539,6 @@ test('resolveUiBlockHint fires deterministically for visual prompts, respects op
   });
   assert.match(chartHint, /type "chart"/);
 
-  // 2. Follow-up visual prompt when autoSkill is null (e.g., usedSkills suppressed duplicate skill chip)
   const followUpPlot = resolveUiBlockHint({
     prompt: 'plot sin(x)',
     autoSkill: null,
@@ -568,15 +547,12 @@ test('resolveUiBlockHint fires deterministically for visual prompts, respects op
   });
   assert.match(followUpPlot, /type "plot"/);
 
-  // 3. Leading chart / coordinate-pair map deterministic detection
   assert.equal(detectUiIntent('chart Q1: 120, Q2: 145, Q3: 162, Q4: 190').blockType, 'chart');
   assert.equal(detectUiIntent('map Munich (48.1371, 11.5754) and Berlin (52.5200, 13.4050)').blockType, 'map');
 
-  // 4. Ordinary code/debugging/prose prompts -> 0 tokens
   assert.equal(resolveUiBlockHint({ prompt: 'fix the chart component CSS', autoSkill: null, skills: SAMPLE_SKILLS, autoMatch: {} }), '');
   assert.equal(resolveUiBlockHint({ prompt: 'explain async/await in JavaScript', autoSkill: null, skills: SAMPLE_SKILLS, autoMatch: {} }), '');
 
-  // 5. Explicit user opt-out (autoMatch['clanker-ui-blocks'] === false) -> strictly 0 tokens
   assert.equal(
     resolveUiBlockHint({
       prompt: 'plot sin(x) from -pi to pi',
@@ -587,7 +563,6 @@ test('resolveUiBlockHint fires deterministically for visual prompts, respects op
     '',
   );
 
-  // 6. Another matched skill takes precedence -> 0 tokens
   assert.equal(
     resolveUiBlockHint({
       prompt: 'compare layout A vs layout B on spacing and contrast',

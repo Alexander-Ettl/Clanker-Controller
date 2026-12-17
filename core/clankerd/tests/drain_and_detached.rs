@@ -84,7 +84,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-drain","
         assert_eq!(sha.len(), 64, "binarySha256 must be 64-char hex SHA-256");
         assert_eq!(state["draining"], false);
 
-        // Authenticate and verify welcome metadata.
         let mut client1 = daemon.connect();
         let auth1 = client1.request(&auth_frame("auth-1", TOKEN));
         assert_eq!(auth1["ok"], true, "{auth1}");
@@ -92,7 +91,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-drain","
         assert_eq!(auth1["result"]["draining"], false);
         assert_eq!(auth1["result"]["activeSessions"], 0);
 
-        // Start an active turn on chat-drain-1.
         client1.send(&json!({
             "v": 1,
             "kind": "cmd",
@@ -119,7 +117,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-drain","
             }
         }
 
-        // Issue clankerd/drain while turn-1 is running.
         let drain_res = client1.request(&rpc("drain-1", "clankerd/drain", json!({})));
         assert_eq!(drain_res["ok"], true, "{drain_res}");
         assert_eq!(drain_res["result"]["draining"], true);
@@ -130,7 +127,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-drain","
             "clankerd/drain must unlink clankerd-shared.json immediately"
         );
 
-        // A freshly authenticated client sees live draining=true and activeSessions=1.
         let mut client2 = daemon.connect();
         let auth2 = client2.request(&auth_frame("auth-2", TOKEN));
         assert_eq!(auth2["ok"], true, "{auth2}");
@@ -163,7 +159,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-drain","
             "draining daemon must keep active turn alive"
         );
 
-        // Release the gate and confirm chat-drain-1 completes cleanly.
         std::fs::write(&gate_file, "go").unwrap();
         let mut saw_after_drain = false;
         loop {
@@ -188,7 +183,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-drain","
             "active turn must finish streaming after drain"
         );
 
-        // Once active sessions hit 0 and child CLI exits, daemon exits immediately with ShutdownReason::Drained.
         let stderr = daemon.expect_clean_exit(EXIT_TIMEOUT);
         assert!(
             stderr.contains("shutting down (drained)"),
@@ -205,7 +199,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-drain","
         let chat_id = "chat-detached-2200";
         let chat_path = session_dir.join(format!("{chat_id}.json"));
 
-        // Pre-populate the chat JSON exactly as the host does before starting a turn.
         let initial_chat = json!({
             "id": chat_id,
             "title": "Detached Burst Title",
@@ -222,8 +215,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-drain","
         )
         .unwrap();
 
-        // Fake Claude script: emits one initial delta, waits for gate (after client disconnects),
-        // then streams 2250 delta chunks (> 2048 ring buffer limit) + final result.
         let script = write_script(
             &dir,
             "fake-claude-burst.sh",
@@ -269,7 +260,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-burst","
             }
         }));
 
-        // Wait until first delta is seen, then disconnect ALL clients so turn runs detached.
         loop {
             let frame = client1.recv().expect("first delta");
             if frame["kind"] == "event"
@@ -281,11 +271,9 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-burst","
         }
         drop(client1);
 
-        // Give daemon a moment to observe client1 EOF, then unleash the 2250-event burst.
         std::thread::sleep(Duration::from_millis(150));
         std::fs::write(&gate_file, "go").unwrap();
 
-        // Wait for durable write-through to flush the completed assistant message to disk.
         assert!(
             common::wait_until(Duration::from_secs(15), || {
                 let Ok(raw) = std::fs::read_to_string(&chat_path) else {
@@ -318,7 +306,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-burst","
         assert!(disk_text.contains("w1000 "), "missing middle delta");
         assert!(disk_text.ends_with("w2249 "), "missing tail delta");
 
-        // Reconnect a new client and call attach_session: verify droppedCount > 0 and full snapshot!
         let mut client2 = daemon.authed();
         let attach = client2.request(&rpc(
             "att-burst",
@@ -354,13 +341,6 @@ printf '%s\n' '{{"type":"result","subtype":"success","session_id":"sess-burst","
         let dir = common::temp_dir("clankerd-agy-no-client");
         let gate_file = dir.join("agy.gate");
 
-        // Fake `agy` binary:
-        // 1. Emits init + initial assistant text so client knows turn is active.
-        // 2. Waits on gate_file (client disconnects before gate opens!).
-        // 3. Emits a hidden `step_type: "unknown", state: "DONE"` step_update which causes
-        //    clanker-stream's GeminiDriver to emit an outbound `Envelope::Req` for `agy_trajectory_read`.
-        // 4. Emits final assistant delta + result and exits.
-        // Without the 0-client guard synthesizing NO_HOST_CLIENT, the driver stalls waiting for a host reply!
         let script = write_script(
             &dir,
             "fake-agy.sh",
@@ -404,8 +384,6 @@ printf '%s\n' '{{"event":"result","result":{{"conversation_id":"conv-detached-1"
             }
         }));
 
-        // Wait for the initial delta (answering any capability req while connected),
-        // then disconnect client1 so 0 clients are attached before opening the gate.
         loop {
             let frame = client1.recv().expect("initial gemini delta");
             if frame["kind"] == "req" {

@@ -1,8 +1,6 @@
 'use strict';
 const zlib = require('node:zlib');
 
-// Builds a Bambu/Prusa-style 3MF: a ZIP64 archive whose build item points at component objects in a separate
-// "3D/Objects/*.model" file (production extension), with transforms and an object colour.
 function box(x0, y0, z0, x1, y1, z1) {
   const v = [[x0, y0, z0], [x1, y0, z0], [x1, y1, z0], [x0, y1, z0], [x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]];
   const t = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];

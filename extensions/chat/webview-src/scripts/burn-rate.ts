@@ -1,4 +1,3 @@
-// Average pace in the current quota window. Pure, shared by the rail and tests.
 (function (root) {
   'use strict';
   const HOUR_MS = 3600000;
@@ -6,8 +5,6 @@
   const MAX_LOOKBACK_MS = 480000;
   const MAX_AGE_MS = 120000;
 
-  // Provider readings (not agent counts) drive the forecast. One rounded
-  // percentage point can be quantization noise; use the conservative delta.
   function createRecentTracker() {
     const history = new Map();
     return (key, quota, now = Date.now()) => {
@@ -20,7 +17,6 @@
           !Number.isFinite(reset) || reset <= now || !(windowMs > 0) ||
           !Number.isFinite(at) || at > now || at < reset - windowMs || now - at > MAX_AGE_MS) return quota;
       let state = history.get(key);
-      // Do not allow late responses from a previous window to replace the current one.
       if (state && at < state.samples.at(-1).at) return quota;
       if (!state || state.reset !== reset || state.windowMs !== windowMs) {
         state = { reset, windowMs, samples: [] };
@@ -29,7 +25,7 @@
       }
       const last = state.samples.at(-1);
       if (last && last.at === at && last.remaining !== remaining) return quota;
-      if (last && remaining > last.remaining) state.samples = []; // reset credit / corrected reading
+      if (last && remaining > last.remaining) state.samples = [];
       if (!last || last.at !== at) state.samples.push({ at, remaining });
       state.samples = state.samples.filter((s) => at - s.at <= MAX_LOOKBACK_MS).slice(-128);
       const anchor = state.samples[0];
@@ -56,7 +52,6 @@
     const minutesLeft = remaining / perHour * 60;
     return { perHour, minutesLeft, resetsFirst: minutesLeft * 60000 >= reset - now };
   }
-  // 95 -> "1h 35m", 40 -> "40m", 3000 -> "2d 2h"
   function duration(minutes) {
     const total = Math.max(1, Math.round(minutes));
     const days = Math.floor(total / 1440), hours = Math.floor(total % 1440 / 60), mins = total % 60;

@@ -55,7 +55,6 @@ try {
     await screenshot('-narrow');
     assert.ok(await card.locator('.cui-flow').evaluate(el => el.scrollWidth <= el.clientWidth + 1));
 
-    // The host sends the offline lift before turn_complete, after tools have split the text.
     await send({ type: 'userMessage', text: 'Compare both paths' });
     const prefix = 'Checking both options.';
     const table = '| | Local | Remote |\n|---|---|---|\n| Host | IDE | GitHub |';

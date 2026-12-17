@@ -1,7 +1,3 @@
-// Persistent cache of tessellated STEP/IGES scenes. The webview hashes the CAD
-// file bytes plus its importer sources, asks here for a stored scene, and on a
-// miss hands the encoded scene back after its own OCCT import. Reopening a model
-// (chat reopen, editor reload, scrolling history) then skips OCCT entirely.
 const fs = require('node:fs') as typeof import('node:fs');
 const path = require('node:path') as typeof import('node:path');
 
@@ -22,7 +18,6 @@ function toBytes(value: unknown): Uint8Array | null {
   if (value instanceof Uint8Array) return value;
   if (value instanceof ArrayBuffer) return new Uint8Array(value);
   if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
-  // VS Code may deliver serialized buffers as { type: 'Buffer', data: number[] } on older hosts; too slow to accept.
   return null;
 }
 
@@ -43,7 +38,7 @@ function createCadSceneCache({ dir, maxTotalBytes = DEFAULT_MAX_TOTAL_BYTES, max
       const stat = await fs.promises.stat(file);
       if (!stat.isFile() || stat.size < 16) return null;
       const now = new Date();
-      await fs.promises.utimes(file, now, now).catch(() => {}); // LRU: last use wins
+      await fs.promises.utimes(file, now, now).catch(() => {});
       return file;
     } catch { return null; }
   }
@@ -55,7 +50,6 @@ function createCadSceneCache({ dir, maxTotalBytes = DEFAULT_MAX_TOTAL_BYTES, max
       const full = path.join(dir, name);
       const stat = await fs.promises.stat(full).catch(() => null);
       if (!stat?.isFile()) continue;
-      // Only files this cache names: entries, and stale temps from a crashed write.
       if (TEMP_RE.test(name)) {
         if (Date.now() - stat.mtimeMs > 3600_000) await fs.promises.rm(full, { force: true }).catch(() => {});
         continue;
@@ -71,7 +65,6 @@ function createCadSceneCache({ dir, maxTotalBytes = DEFAULT_MAX_TOTAL_BYTES, max
     }
   }
 
-  // A write landing while a prune is already scanning would be missed by it: run one trailing prune after.
   let prunePending = false;
   function schedulePrune(): Promise<void> {
     if (pruning) { prunePending = true; return pruning; }
@@ -85,16 +78,12 @@ function createCadSceneCache({ dir, maxTotalBytes = DEFAULT_MAX_TOTAL_BYTES, max
     if (!KEY_RE.test(key) || writing.has(key)) return false;
     const bytes = toBytes(value);
     if (!bytes || bytes.byteLength < 16 || bytes.byteLength > maxEntryBytes || bytes.byteLength > maxTotalBytes) return false;
-    // Encoded scenes start with the 'CCS1' magic; refuse anything else.
     if (bytes[0] !== 0x43 || bytes[1] !== 0x43 || bytes[2] !== 0x53 || bytes[3] !== 0x31) return false;
     writing.add(key);
-    // Unique per writer (each editor window is its own process); 'wx' refuses to share a temp.
     const tmp = path.join(dir, `${key}.${process.pid.toString(36)}${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}.tmp`);
     try {
       await fs.promises.mkdir(dir, { recursive: true });
       await fs.promises.writeFile(tmp, bytes, { flag: 'wx', mode: 0o600 });
-      // Windows refuses to replace a file a webview is reading (EPERM/EBUSY): the existing entry has the same
-      // content-addressed key, so keeping it is correct and the temp is dropped below.
       await fs.promises.rename(tmp, fileFor(key));
       await schedulePrune();
       return true;
@@ -105,11 +94,6 @@ function createCadSceneCache({ dir, maxTotalBytes = DEFAULT_MAX_TOTAL_BYTES, max
     } finally { writing.delete(key); }
   }
 
-  /**
-   * Handles `{ type: 'cadSceneCacheGet', requestId, key }` (replies `cadSceneCacheResult`)
-   * and `{ type: 'cadSceneCachePut', key, bytes }` from a webview whose
-   * `localResourceRoots` include `dir`.
-   */
   function handleWebviewMessage(message: unknown, ctx: { webview: WebviewLike; vscodeApi: VscodeLike }): boolean {
     if (!message || typeof message !== 'object') return false;
     const msg = message as { type?: unknown; requestId?: unknown; key?: unknown; bytes?: unknown };

@@ -1,4 +1,3 @@
-/* Adapt IDE colours to Clanker's existing glass tokens. Artwork and provider colours stay independent. */
 (() => {
   'use strict';
   const KEYS = ['editor.background', 'editor.foreground', 'sideBar.background', 'foreground',
@@ -38,8 +37,6 @@
     return target;
   }
 
-  // Keep native IDE syntax tokens intact when they already read clearly on --code-bg,
-  // lifting only tokens that dip below readable contrast against the chat's code surface.
   function tuneSyntaxTheme<T extends ClankerSyntaxTheme | null | undefined>(theme: T, codeBgCss?: string): T {
     if (!theme || typeof theme !== 'object') return theme;
     const rawBg = parse(codeBgCss) || parse(theme.bg) || (theme.type === 'light' ? [244, 245, 248, 1] : [17, 19, 24, 1]);
@@ -89,7 +86,7 @@
   function palette(values: Record<string, string>, highContrast = false, lightMode: boolean | null = null): Record<string, string> {
     const raw = (key: string): RgbaColor | null => parse(values[key]);
     const base = raw('editor.background') || raw('sideBar.background');
-    if (!base) return {}; // Bare browser fixtures and hosts without theme variables retain the built-in palettes.
+    if (!base) return {};
     const bg = solid(base, luminance(base) > .5 ? [255, 255, 255] : [0, 0, 0]);
     const light = lightMode ?? luminance(bg) > .45;
     const colour = (key: string, fallback: RgbaColor): RgbaColor => raw(key) ? solid(raw(key)!, bg) : fallback;

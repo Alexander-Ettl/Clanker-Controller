@@ -1,13 +1,4 @@
 #!/usr/bin/env node
-// Builds stripped static `clanker-core` and `clankerd` release binaries, stages them into
-// `<out-dir>/<platform>-<arch>/{clanker-core,clankerd}[.exe]`, writes `<out-dir>/manifest.json`,
-// and verifies SHA-256 checksums + `--version` protocol handshakes.
-//
-// Usage:
-//   node scripts/build-rust-core.mts [--target <triple|host>] [--out-dir <dir>] [--verify]
-//   node scripts/build-rust-core.mts --manifest-only [--out-dir <dir>] [--verify] [--require-platforms linux-x64,win32-x64]
-//   node scripts/build-rust-core.mts --verify [--out-dir <dir>] [--require-platforms linux-x64,win32-x64]
-//   node scripts/build-rust-core.mts --verify-vsix <file.vsix> [--require-platforms linux-x64,win32-x64]
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -173,7 +164,6 @@ export function generateManifest(outDir, { version = readCargoVersion(), fixUnix
         sha256: sha,
         size: stat.size,
       };
-      // Single multi-call binary: when standalone clanker-core is absent, clankerd serves core via `clankerd core`.
       if (!binaries[platformKey]) {
         binaries[platformKey] = {
           path: `${platformKey}/${daemonName}`,
@@ -533,7 +523,6 @@ function buildTarget(spec, outDir) {
   const absOut = path.resolve(outDir);
   const destDir = path.join(absOut, spec.platformKey);
   fs.mkdirSync(destDir, { recursive: true });
-  // Remove any stale standalone clanker-core binary so only the single multi-call clankerd binary is staged.
   const staleBin = path.join(destDir, spec.binName);
   if (fs.existsSync(staleBin)) fs.rmSync(staleBin, { force: true });
   const destDaemon = path.join(destDir, spec.daemonBinName);

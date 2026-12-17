@@ -1,7 +1,3 @@
-// GROK-01 visual & DOM verification against the real webview harness (no CLI, no model calls).
-// Verifies official xAI Grok SVG mark across surfaces and all 3 Grok usage states:
-// finite (65%), exhausted finite (0%), unavailable, and unlimited (ring hidden + Settings popover).
-// Saves tight dark & light screenshots to out/ui-review/grok01/.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -74,7 +70,6 @@ try {
 
   await send({ type: 'modelCatalog', catalog, available: catalog });
   await send(baseConnections);
-  // Select Grok in the composer so the official Grok mark is visible in the composer pill too.
   await send({ type: 'modelChanged', modelId: 'grok-4.7', agent: 'grok' });
 
   const railBottom = page.locator('.rail-bottom');
@@ -91,7 +86,6 @@ try {
     await page.screenshot({ path: path.join(outDir, file), clip: { x, y, width, height }, animations: 'disabled' });
   };
 
-  // --- State 1: Finite 65% left ---
   const finiteShaped = shapeQuotas({
     claude: stdQuota(92, nowSec + 12000),
     codex: stdQuota(74, nowSec + 14000),
@@ -149,7 +143,6 @@ try {
   assert.equal(await grokCard.locator('.model-card-5h').textContent(), '0%');
   assert.equal(await grokCard.evaluate((el) => el.classList.contains('is-exhausted')), true);
 
-  // --- State 3: Unavailable (auto-hidden by default, toggleable via right-click Usage circles menu) ---
   const unavailableShaped = shapeQuotas({
     claude: stdQuota(92, nowSec + 12000),
     codex: stdQuota(74, nowSec + 14000),
@@ -162,7 +155,6 @@ try {
   assert.equal(await grokCard.count(), 0, 'unavailable Grok circle is auto-hidden by default');
   assert.equal(await page.locator('#modelCards .model-card').count(), 3, 'live provider rings stay visible');
 
-  // Right-click any visible usage circle to configure visibility; toggle Grok on to inspect unavailable state.
   await page.locator('#modelCards .model-card-claude .ring').click({ button: 'right' });
   const usageMenu = page.locator('.image-context-menu.is-usage-menu');
   await usageMenu.waitFor({ state: 'visible', timeout: 4000 });
@@ -181,7 +173,6 @@ try {
   assert.equal(await grokCard.locator('.model-card-reset').textContent(), 'No quota');
   assert.match((await grokCard.getAttribute('title')) || '', /Quota unavailable.*can't show your plan's usage here yet/i);
 
-  // Also test hiding a live provider and resetting to automatic.
   const codexToggle = usageMenu.locator('[data-action="toggleUsageRing:codex"]');
   await codexToggle.click();
   await page.waitForTimeout(60);
@@ -192,7 +183,6 @@ try {
   assert.equal(await page.locator('#modelCards .model-card-codex').count(), 1, 'Reset restores live Codex circle');
   assert.equal(await grokCard.count(), 0, 'Reset re-hides unavailable Grok circle');
 
-  // Re-enable Grok briefly to keep the unavailable screenshot coverage intact, then reset before State 4.
   await send({ type: 'usageRingVisibility', value: { grok: 'show' } });
   await page.waitForTimeout(80);
   await setTheme(false);
@@ -202,7 +192,6 @@ try {
   await send({ type: 'usageRingVisibility', value: {} });
   await page.waitForTimeout(60);
 
-  // --- State 4: Unlimited (usage ring hidden entirely) ---
   const unlimitedShaped = shapeQuotas({
     claude: stdQuota(92, nowSec + 12000),
     codex: stdQuota(74, nowSec + 14000),
@@ -220,7 +209,6 @@ try {
   await setTheme(true);
   await clipRailAndPill('grok-unlimited-hidden-light.png');
 
-  // --- Settings -> Accounts: Official Grok mark + Unlimited usage popover ---
   await setTheme(false);
   await send({ type: 'openSettings', tab: 'general' });
   await send({
@@ -243,7 +231,6 @@ try {
   const settingsPath = await settingsGrokCard.locator('.cs-icon svg path').getAttribute('d');
   assert.ok(settingsPath?.startsWith(OFFICIAL_PATH_PREFIX), `Expected official Grok SVG path in Settings, got: ${settingsPath}`);
 
-  // Right-click Grok account pill -> Show usage -> Unlimited popover
   await settingsGrokCard.locator('.cs-accounts button', { hasText: 'Heavy' }).click({ button: 'right' });
   const ctxMenu = page.locator('.image-context-menu');
   await ctxMenu.locator('[data-action="usage"]').click();

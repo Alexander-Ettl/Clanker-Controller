@@ -43,12 +43,10 @@ interface RawMessageLike {
   text?: unknown;
 }
 
-/** Normalizes text for case-insensitive, whitespace-collapsed matching. */
 function normalizeSearchText(text: unknown): string {
   return String(text ?? '').toLowerCase().replace(/\s+/g, ' ');
 }
 
-/** Extracts unique normalized word tokens (`2..48` chars) from text. */
 function tokenizeInto(text: string, into: Set<string> = new Set(), cap: number = MAX_TOKENS_PER_CHAT): Set<string> {
   if (!text || into.size >= cap) return into;
   const lower = String(text).toLowerCase();
@@ -62,7 +60,6 @@ function tokenizeInto(text: string, into: Set<string> = new Set(), cap: number =
   return into;
 }
 
-/** Splits a search query into unique normalized tokens (up to `MAX_QUERY_TERMS`). */
 function tokenizeQuery(query: string): string[] {
   const seen = new Set<string>();
   const out: string[] = [];
@@ -79,7 +76,6 @@ function tokenizeQuery(query: string): string[] {
   return out;
 }
 
-/** Extracts only non-compact user prompts and assistant replies from raw chat messages. */
 function extractSearchableMessages(messages: RawMessageLike[] | null | undefined): SearchableMessage[] {
   const out: SearchableMessage[] = [];
   if (!Array.isArray(messages)) return out;
@@ -96,7 +92,6 @@ function extractSearchableMessages(messages: RawMessageLike[] | null | undefined
   return out;
 }
 
-/** Builds a concise centered snippet around `index` in `text`. */
 function buildSnippet(text: string, index: number, matchLen: number): string {
   const flat = text.replace(/\s+/g, ' ').trim();
   if (!flat) return '';
@@ -120,7 +115,6 @@ function matchMessages(messages: RawMessageLike[], query: string): SearchHit | n
   const slim = extractSearchableMessages(messages);
   if (!slim.length) return null;
 
-  // Phase 1: exact substring match (preserves exact compatibility for phrases & symbols)
   let matchCount = 0;
   let best: SearchHit | null = null;
   for (let i = slim.length - 1; i >= 0; i--) {
@@ -147,7 +141,6 @@ function matchMessages(messages: RawMessageLike[], query: string): SearchHit | n
     return best;
   }
 
-  // Phase 2: multi-term AND match across user/assistant messages (e.g. "stateright hub")
   const terms = tokenizeQuery(needle);
   if (terms.length < 2) return null;
 
@@ -190,7 +183,6 @@ function matchMessages(messages: RawMessageLike[], query: string): SearchHit | n
   };
 }
 
-/** Persistent incremental inverted index keyed by snapshot file path. */
 class ChatSearchIndex {
   indexFile: string;
   docs: Map<string, IndexedDoc>;
@@ -226,7 +218,6 @@ class ChatSearchIndex {
         this.addDocInternal(file, { stamp, id, tokens });
       }
     } catch {
-      // Corrupt index file is rebuilt lazily from chat snapshots.
     }
   }
 
@@ -264,7 +255,6 @@ class ChatSearchIndex {
     return this.docs.get(file)?.id || null;
   }
 
-  /** Indexes a chat's non-compact user/assistant messages. */
   upsert(file: string, { stamp, id, messages = [] }: { stamp: string; id: string; messages?: RawMessageLike[] }): void {
     this.load();
     if (!file || !id || !stamp) return;
@@ -315,8 +305,6 @@ class ChatSearchIndex {
     for (let i = 0; i < terms.length; i++) {
       const term = terms[i];
       const termMatches = new Set<string>();
-      // Match exact token plus any token containing `term` (supports substring and live prefix typing
-      // like "stater" -> "stateright" or "gateway" -> "remote_gateway" while still scanning only unique vocabulary).
       const exact = this.postings.get(term);
       if (exact) {
         for (const f of exact) termMatches.add(f);
@@ -363,7 +351,6 @@ class ChatSearchIndex {
       fs.writeFileSync(tmp, JSON.stringify({ version: INDEX_VERSION, docs }), 'utf8');
       fs.renameSync(tmp, this.indexFile);
     } catch {
-      // Non-fatal: index is an accelerator and can be rebuilt from snapshots.
     }
   }
 

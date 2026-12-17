@@ -1,4 +1,3 @@
-/* Clanker Intelligent UI: strict-CSP inline interactive figures */
 
 .cui-card {
   --cui-blue: #2f81f7;
@@ -52,7 +51,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cui-card {
   --cui-hairline-soft: var(--vscode-contrastBorder, rgb(var(--ink) / 0.45));
 }
 
-/* Collapse empty headers (e.g. untitled compare tables) while keeping hover JSON inspect reachable. */
 .cui-card:not(.is-streaming) > .cui-head:has(> .cui-titles:empty):not(:has(.cui-head-badge, .cui-warn, .cui-secure-eye)) {
   position: absolute;
   top: 0;
@@ -165,7 +163,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cui-card {
   min-height: 22px;
 }
 
-/* Source JSON inspect trigger: silent at rest, quietly revealed on hover/focus. */
 .cui-json-btn {
   appearance: none;
   display: inline-grid;
@@ -213,7 +210,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cui-card {
   max-height: 220px;
 }
 
-/* Streaming & pending states */
 .cui-pending {
   display: inline-flex;
   align-items: center;
@@ -272,7 +268,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cui-card {
   cursor: help;
 }
 
-/* ---------- Shared SVG charts & plots ---------- */
 .cui-plot-wrap,
 .cui-calc-wrap,
 .cui-chart-wrap,
@@ -462,7 +457,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cui-card {
   flex: none;
 }
 
-/* Proportional breakdown strip (stacked & spotlight bar footer) */
 .cui-split-block {
   display: flex;
   flex-direction: column;
@@ -501,7 +495,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cui-card {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- Dumbbell Before/After Impact Rows ---------- */
 .cui-dumbbell-legend {
   display: flex;
   justify-content: flex-end;
@@ -599,7 +592,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cui-card {
   background: color-mix(in srgb, var(--cui-neg) 13%, transparent);
 }
 
-/* ---------- Donut ---------- */
 .cui-donut-layout {
   display: flex;
   align-items: center;
@@ -685,7 +677,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cui-card {
   flex-shrink: 0;
 }
 
-/* ---------- Horizontal bars ---------- */
 .cui-hbar-list {
   display: flex;
   flex-direction: column;
@@ -728,7 +719,6 @@ body:is(.vscode-high-contrast, .vscode-high-contrast-light) .cui-card {
   opacity: 0.95;
 }
 
-/* ---------- Inline sliders & calculator controls ---------- */
 .cui-controls {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
@@ -840,7 +830,6 @@ body.vscode-light .cui-range::-webkit-slider-thumb {
   outline-offset: 1px;
 }
 
-/* Calculator results band: pure typographic hierarchy, zero decorative accent bars */
 .cui-calc-outputs {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(136px, 1fr));
@@ -870,7 +859,6 @@ body.vscode-light .cui-range::-webkit-slider-thumb {
   color: var(--text-primary);
 }
 
-/* ---------- Executive KPI Metric Strip ---------- */
 .cui-metric-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
@@ -935,7 +923,6 @@ body.vscode-light .cui-range::-webkit-slider-thumb {
   color: var(--text-tertiary, var(--text-secondary));
 }
 
-/* Flowcharts keep text at transcript scale. Only the diagram scrolls on very wide forks. */
 .cui-flow { overflow-x: auto; min-width: 0; }
 .cui-flow-board { position: relative; box-sizing: border-box; padding: 5px 0; max-width: 660px; margin: auto; }
 .cui-flow-row { display: flex; justify-content: center; gap: clamp(8px, 3%, 20px); padding: 0 4px; }
@@ -975,7 +962,6 @@ body.vscode-light .cui-range::-webkit-slider-thumb {
 .cui-flow-links .is-traced { color: var(--cui-blue); }
 .cui-flow .is-muted:not(:hover, :focus-visible) { opacity: 0.44; }
 
-/* ---------- Inline Compare Matrix (matches flat editorial Markdown tables + highlighted columns) ---------- */
 .cui-table-scroll {
   width: 100%;
   overflow-x: auto;
@@ -1066,7 +1052,6 @@ body.vscode-light .cui-range::-webkit-slider-thumb {
   opacity: 0.55;
 }
 
-/* Sortable headers: quiet at rest, revealed on hover or active sort */
 .cui-sort-btn {
   appearance: none;
   border: 0;
@@ -1155,7 +1140,6 @@ body.vscode-light .cui-map-stage {
   display: block;
   pointer-events: none;
 }
-/* Clean dark cartographic palette on neutral World_Topo_Map tiles: cool charcoal-slate land, deep navy water, muted forest parks, crisp labels */
 body:not(.vscode-light) .cui-map-stage.has-tiles .cui-map-canvas {
   filter: invert(0.91) hue-rotate(184deg) brightness(0.92) contrast(1.04) saturate(0.82);
 }
@@ -1286,7 +1270,6 @@ body.vscode-light .cui-map-pin-pill {
   outline-offset: 1px;
 }
 
-/* Floating Liquid Glass corner controls (bottom-right) */
 .cui-map-hud {
   position: absolute;
   right: 10px;
@@ -1455,7 +1438,6 @@ body.vscode-light .cui-map-attrib {
   outline-offset: 1px;
 }
 
-/* ---------- Group Layouts (stack / grid / tabs) — hairline-divided, zero nested boxes ---------- */
 .cui-group {
   display: flex;
   flex-direction: column;
@@ -1492,7 +1474,6 @@ body.vscode-light .cui-map-attrib {
   color: var(--text-secondary);
 }
 
-/* Compact inline segmented control for tabs */
 .cui-tabs {
   display: inline-flex;
   flex-wrap: wrap;
@@ -1541,7 +1522,6 @@ body.vscode-light .cui-tab.is-active {
   padding: 2px 0 0;
 }
 
-/* ---------- Composer-prefill action bar ---------- */
 .cui-actions {
   display: flex;
   flex-wrap: wrap;
@@ -1588,7 +1568,6 @@ body.vscode-light .cui-tab.is-active {
   cursor: default;
 }
 
-/* ---------- Secure Text Transfer box (subtle recessed boundary for local-only secret input) ---------- */
 .cui-card.cui-type-secure {
   padding: 14px 16px;
   border-radius: 12px;
@@ -1626,7 +1605,6 @@ body.vscode-light .cui-tab.is-active {
 .cui-secure-status.is-error { color: var(--fg-red, #dc2626); }
 .cui-secure-status.is-ok { color: var(--fg-green, #16a34a); }
 
-/* ---------- Timeline (Multi-Track Gantt / Flat Chronology) ---------- */
 .cui-timeline {
   display: flex;
   flex-direction: column;
@@ -1803,7 +1781,6 @@ body.vscode-light .cui-tl-item:hover:not(:disabled) {
   box-shadow: 0 0 0 1.5px var(--accent, var(--cui-blue));
 }
 
-/* Flat milestone events rail */
 .cui-tl-events {
   display: flex;
   flex-direction: column;
@@ -1883,7 +1860,6 @@ body.vscode-light .cui-tl-item:hover:not(:disabled) {
   font-variant-numeric: tabular-nums;
 }
 
-/* ---------- Diff (Side-by-Side / Redline Clause Comparison) ---------- */
 .cui-diff {
   display: flex;
   flex-direction: column;
@@ -2053,7 +2029,6 @@ body.vscode-light .cui-tl-item:hover:not(:disabled) {
   overflow-wrap: anywhere;
 }
 
-/* ---------- Checklist (Interactive Stateful Triage / Pre-Flight) ---------- */
 .cui-checklist {
   display: flex;
   flex-direction: column;

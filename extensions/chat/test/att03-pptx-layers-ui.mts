@@ -14,7 +14,6 @@ fs.mkdirSync(shots, { recursive: true });
 
 const NS = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"';
 
-// Clean vector backdrop embedded as an SVG image inside ppt/media/hero.svg
 const HERO_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 720" width="1280" height="720">
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
@@ -206,7 +205,6 @@ try {
     await page.locator('.msg-attachments .attachment-chip').first().click();
     await page.waitForSelector('.pptx-layers-list .pptx-layer-row');
 
-    // Verify top-to-bottom stacking order with indented group children
     const rowsMeta = await page.locator('.pptx-layer-row').evaluateAll((rows) =>
       rows.map((r) => ({
         name: r.querySelector('.pptx-row-name')?.textContent || '',
@@ -232,7 +230,6 @@ try {
     const coveredRowMeta = rowsMeta.find((r) => r.z === 1);
     assert.equal(coveredRowMeta.covered, true, 'Hidden Revenue Note must be flagged as covered');
 
-    // 1. Select the covered text box from the Layers list and confirm it highlights above the covering card
     await page.locator('.pptx-layer-row[data-z-index="1"]').click();
     await page.waitForSelector('.pptx-selection-box');
     const tagText = await page.locator('.pptx-selection-tag').textContent();
@@ -246,10 +243,8 @@ try {
       await page.locator('.doc-preview').first().screenshot({ path: path.join(shots, 'pptx-layers-selected-dark.png') });
     }
 
-    // 2. Verify direct click + Alt+Click cycling underneath on the slide
     const canvasBox = await page.locator('.pptx-canvas').boundingBox();
     assert.ok(canvasBox && canvasBox.width > 300);
-    // Point at (28%, 48%) hits Executive Card (z=2), Hidden Revenue Note (z=1), Hero Backdrop (z=0)
     const hitX = canvasBox.x + canvasBox.width * 0.28;
     const hitY = canvasBox.y + canvasBox.height * 0.48;
     await page.mouse.click(hitX, hitY);
@@ -263,7 +258,6 @@ try {
     await page.locator('.pptx-cycle-btn').click();
     assert.match(await page.locator('.pptx-selection-tag').textContent(), /Hero Backdrop.*z=0/);
 
-    // 3. Verify ArrowUp / ArrowDown keyboard navigation + Escape clears selection
     await page.locator('.pptx-layers-list').focus();
     await page.keyboard.press('ArrowUp');
     assert.match(await page.locator('.pptx-selection-tag').textContent(), /Hidden Revenue Note.*z=1/);
@@ -271,10 +265,8 @@ try {
     assert.equal(await page.locator('.pptx-selection-box').count(), 0);
     assert.equal(await page.locator('.pptx-selection-bar').isHidden(), true);
 
-    // 4. Toggle Fan out: verify layers separate cleanly and covered layer is directly clickable!
     await page.locator('.pptx-ctrl-btn[data-action="toggle-fanout"]').click();
     await page.waitForSelector('.doc-slides.is-fanned');
-    // Wait for CSS fan-out transform to settle
     await page.waitForTimeout(420);
 
     const rects = await page.evaluate(() => {
@@ -289,11 +281,9 @@ try {
     const dy = Math.abs(rects.z2.y - rects.z1.y);
     assert.ok(dx > 12 || dy > 10, `expected fanned layers to separate visually, got dx=${dx.toFixed(1)}, dy=${dy.toFixed(1)}`);
 
-    // Click the covered layer (z=1) directly in fanned-out view via its visually exposed corner/region
     const coveredClickPt = await page.evaluate(() => {
       const target = document.querySelector('.pptx-layer[data-z-index="1"]');
       const r = target.getBoundingClientRect();
-      // Sample a grid across z=1's bounding box to find a point directly hitting z=1 (proving it is unobstructed and clickable!)
       for (let fy = 0.85; fy >= 0.15; fy -= 0.1) {
         for (let fx = 0.12; fx <= 0.88; fx += 0.08) {
           const x = r.left + r.width * fx;
@@ -333,13 +323,11 @@ try {
       assert.equal(reducedCheck.transitionDuration, '0s', 'reduced-effects must disable transitions');
       await page.evaluate(() => document.body.classList.remove('reduced-effects'));
 
-      // 6. Verify Layers panel toggle collapses and expands cleanly
       await page.locator('.pptx-ctrl-btn[data-action="toggle-layers"]').click();
       assert.equal(await page.locator('.pptx-layers-panel').isHidden(), true);
       await page.locator('.pptx-ctrl-btn[data-action="toggle-layers"]').click();
       assert.equal(await page.locator('.pptx-layers-panel').isHidden(), false);
 
-      // 7. Verify Quote in chat inserts selected text into composer
       await page.locator('.pptx-sel-btn[data-action="quote-layer-text"]').click();
       const composerVal = await page.locator('#promptInput').inputValue();
       assert.match(composerVal, /q4-board-review\.pptx.*Slide 1.*Hidden Revenue Note.*z=1/);

@@ -18,7 +18,6 @@
   const AGENT_TITLE = { gemini: 'Gemini', claude: 'Claude', codex: 'Codex' };
   const ROLE_ORDER = ['scout', 'editor', 'visualEditor', 'vision'];
   const LENS_NAMES = { bugs: 'Bug hunt', 'code review': 'Code review', 'security review': 'Security review', simplification: 'Simplify' };
-  // [key, label, unit, min, max, advanced, hint]: ranges mirror validateLimits() in the manager, which checks them again.
   const FIELDS = [
     ['maxRuns', 'Runs in this loop', 'runs', 1, 12, false, 'How many runs (one cycle each in Find and fix) it may start before it stops.'],
     ['maxTokensPerRun', 'Tokens reserved per run', 'tokens', 1000, 500000, false, 'Held against the allowance before a run starts, then corrected to the real figure if the CLI reports one.'],
@@ -29,7 +28,6 @@
     ['hourlyTokens', 'Hourly token allowance', 'tokens', 1000, 2000000, true, 'No run starts if it would take the last hour past this. Shared by every loop.'],
     ['reservePercent', 'Quota to keep free', '% per window', 25, 95, true, 'A run waits unless every Gemini quota window has at least this much left.'],
   ];
-  // The full loop works on larger budgets (see FULL_DEFAULTS in the manager): same fields, wider ranges, and no clock that cuts a run off.
   const FULL_FIELDS = {
     maxRuns: { range: [1, 24], hint: 'How many cycles it may start. A large project is split into parts and each cycle reviews another part.' },
     maxTokensPerRun: { range: [1000, 6000000], hint: 'Held against the allowance before a cycle starts, then corrected to the real figure if the CLIs report one.' },
@@ -80,13 +78,8 @@
     if (text !== undefined) node.textContent = text;
     return node;
   };
-  const icon = (name) => { const wrap = el('span', 'inv-ico'); wrap.innerHTML = ICON[name]; return wrap; }; // static markup from this file only
+  const icon = (name) => { const wrap = el('span', 'inv-ico'); wrap.innerHTML = ICON[name]; return wrap; };
   let ddCount = 0;
-  /**
-   * The settings popup's custom dropdown (cs-dd, styled in settings.css) in place of a native select, whose grey
-   * system popup ignores the panel's look. `groups` is [[heading|'', [[value, text], ...]], ...]; `.value` reads the
-   * choice and `.focus()` focuses the trigger. Ids are labelled by `labelId` so the row's label still names it.
-   */
   function dropdown({ groups, value, label, labelId }: InvestigationDropdownOptions) {
     const root = el('div', 'cs-dd');
     const trigger = el('button', 'cs-dd-trigger');
@@ -146,7 +139,7 @@
       else if (event.key === 'Tab') setOpen(false);
     });
     const away = (event: PointerEvent) => {
-      if (!root.isConnected) document.removeEventListener('pointerdown', away); // the form was redrawn
+      if (!root.isConnected) document.removeEventListener('pointerdown', away);
       else if (!menu.hidden && !root.contains(event.target as Node | null)) setOpen(false);
     };
     document.addEventListener('pointerdown', away);
@@ -155,7 +148,6 @@
     return api;
   }
   const uid = () => Math.random().toString(36).slice(2, 7);
-  /** The settings popup's pill row as a radio group. `set(value)` changes it from code; clicks also call onChange(value, true). */
   function pillGroup(label: string, choices: Array<[string, string]> | string[][], value: string, { keyPrefix = '', onChange = () => {} }: InvestigationPillGroupOptions = {}): InvestigationPillGroupApi {
     const track = el('div', 'time-format-picker pill-track');
     track.setAttribute('role', 'radiogroup'); track.setAttribute('aria-label', label);
@@ -179,7 +171,6 @@
     apply(value);
     return api;
   }
-  /** A settings row: a title and hint on the left, the dropdown on the right. */
   function choiceRow(title, hint, groups, value) {
     const row = el('div', 'cs-set');
     const info = el('div', 'cs-info');
@@ -208,7 +199,6 @@
   const plural = (n, word, many = `${word}s`) => `${count(n)} ${n === 1 ? word : many}`;
   const basename = (file) => String(file).split(/[\\/]/).pop();
   const cap = (text) => text[0].toUpperCase() + text.slice(1);
-  /** "code review: composer and queue behavior" reads as "Code review, composer and queue behavior". */
   const topicName = (topic) => { const [lens, rest] = String(topic).split(': '); return rest ? `${LENS_NAMES[lens] || cap(lens)}, ${rest}` : cap(lens); };
 
   function duration(ms) {
@@ -231,10 +221,10 @@
     let loaded = false;
     let formOpen = false;
     let formNode = null; // the open form is built once, so a state push never wipes what you typed
-    const editors = new Map(); // job id -> its limits editor, kept for the same reason
-    let editing = null; // job id whose limits are being edited
-    let reviewing = null; // run id whose model picker is open
-    let confirmingDelete = null; // job id waiting for the second click
+    const editors = new Map();
+    let editing = null;
+    let reviewing = null;
+    let confirmingDelete = null;
     let showAllRuns = false;
     let statusTimer = 0;
     let seq = 0;
@@ -253,7 +243,6 @@
     const resultsHost = el('div', 'inv-section');
     root.append(status, bar, overview, formHost, jobsHost, resultsHost);
 
-    // ---------- Host requests ----------
     function request(body: Record<string, any>, timeout = 20000): Promise<any> {
       const requestId = `inv-${Date.now().toString(36)}-${++seq}`;
       return new Promise((resolve, reject) => {
@@ -287,7 +276,6 @@
       status.className = `inv-status${tone ? ` is-${tone}` : ''}`;
       if (text && tone !== 'error') statusTimer = setTimeout(() => say(''), 9000);
     }
-    /** Runs one user action: its buttons stay disabled until the host answers, and a failure is said plainly. */
     async function act(key: string, work: () => Promise<any>, success?: string | ((result: any) => string)) {
       if (busy.has(key)) return null;
       busy.add(key);
@@ -310,14 +298,12 @@
       } catch (error) { loaded = true; if (!error.unavailable) say(error.message, 'error'); render(); }
     }
 
-    // ---------- Derived state ----------
     const projectName = (job) => options?.projects?.find((project) => project.id === job.projectId)?.name || basename(job.root);
     const jobRuns = (job) => snapshot.runs.filter((run) => run.jobId === job.id);
     const activeIds = () => snapshot.activeRunIds || (snapshot.activeRunId ? [snapshot.activeRunId] : []);
     const activeRun = (job) => snapshot.runs.find((run) => activeIds().includes(run.id) && run.jobId === job.id);
     const armed = () => snapshot.jobs.filter((job) => job.enabled);
 
-    /** One state per loop, taken from what the backend recorded: its reason, its newest run and the clock. */
     function jobState(job, now) {
       const running = activeRun(job);
       if (running) return { key: 'running', label: 'Running', tone: 'run', detail: 'A run is in progress.' };
@@ -342,11 +328,9 @@
       if (!job.completedRuns) return { key: 'ready', label: 'Not started', tone: '' };
       return { key: 'paused', label: 'Paused', tone: '' };
     }
-    // The full loop has no expiry: it ends when it is done, when it runs out of runs, or when you stop it.
     function expired(job, now) { return job.expiresAt != null && job.expiresAt <= now; }
     const canStart = (job, now) => !expired(job, now) && job.completedRuns < job.limits.maxRuns;
 
-    // ---------- Pieces ----------
     function tag(text, tone) { return el('span', `cs-tag${tone ? ` is-${tone}` : ''}`, text); }
     function button(label, onClick, { className = '', iconName = '', key = '', disabled = false } = {}) {
       const node = el('button', `cs-btn ${className}`);
@@ -381,7 +365,6 @@
       return node;
     }
 
-    /** The limit fields in plain language with units. `read()` returns whole numbers or the first problem found. */
     function limitsForm(values, { withExpiry = false, hours = 8, recipe = 'diagnose' } = {}) {
       const form = el('div', 'inv-fields');
       const inputs = new Map();
@@ -449,10 +432,6 @@
       return { node: form, read };
     }
 
-    /**
-     * What only the full loop has. `top` is always on screen: fix or find only, and the Gemini-edits switch. `advanced` goes behind Options:
-     * who does what, the visual-check choice and how many agents run. `read()` returns { mode, roles, options } for create and configure.
-     */
     const FIX_HINT = { fix: 'Editors fix each confirmed problem in a private copy, and every fix is checked before it stays.', find: 'Reports confirmed problems and edits nothing. Quicker and cheaper.' };
     function fullControls(job) {
       const info = options?.roles || {};
@@ -496,7 +475,6 @@
         options: { visual: visual.select.value, agents: Number(agents.select.value), parallelFixes: Number(parallel.select.value) } }) };
     }
 
-    // ---------- Overview and bar ----------
     function renderBar() {
       bar.replaceChildren();
       if (!snapshot) { bar.hidden = true; return; }
@@ -531,7 +509,6 @@
       }
     }
 
-    // ---------- Create form ----------
     let formApi = null;
     function renderForm() {
       if (!formOpen || !snapshot) { formNode = null; formApi = null; formHost.replaceChildren(); return; }
@@ -615,13 +592,10 @@
       formHost.replaceChildren(card);
     }
 
-    // ---------- Loops ----------
-    /** "Scouts: Gemini · Fixes: Codex" for pinned roles; a full loop with nothing pinned says it follows what is installed. */
     function rolesText(job) {
       const pinned = Object.entries(job.roles || {}).map(([role, value]) => `${options?.roles?.[role]?.name || role}: ${value}`);
       return pinned.length ? pinned.join(' · ') : 'Models chosen automatically';
     }
-    /** One small chip per scout or fix with its state; text only, since titles come from a model. */
     function liveChips(items, title) {
       const box = el('div', 'inv-chips');
       box.setAttribute('role', 'list'); box.setAttribute('aria-label', title);
@@ -748,7 +722,6 @@
       }
     }
 
-    // ---------- Reports ----------
     function runTone(run) {
       return run.status === 'failed' ? 'bad' : run.status === 'interrupted' ? 'warn' : run.status === 'running' ? 'run' : run.status === 'completed' && run.loop?.mode === 'find' ? ((run.loop.found || []).length ? 'warn' : 'ok') : run.status === 'completed' && run.loop ? ((run.loop.unfixed || []).length ? 'warn' : run.loop.fixed.length ? 'ok' : '') : run.status === 'completed' && run.findings.length ? 'warn' : '';
     }
@@ -800,7 +773,6 @@
       const parts = (checks || []).filter((check) => check.name === 'syntax' || check.name === 'tests').map((check) => `${check.name} ${check.exitCode === 0 ? 'passed' : 'failed'}`);
       return parts.length ? `${label}: ${parts.join(', ')}.` : '';
     }
-    /** The fix loop's own report: what was fixed, what was not, and what verification turned up. Titles come from a model, so textContent only. */
     function renderLoop(run) {
       const loop = run.loop;
       const box = el('div', 'inv-loop');
@@ -922,7 +894,6 @@
       if (runs.length > shown.length) resultsHost.append(button(`Show ${runs.length - shown.length} older`, () => { showAllRuns = true; render(); }, { className: 'is-quiet', key: 'older' }));
     }
 
-    // ---------- Whole page ----------
     function renderUnavailable() {
       const card = el('section', 'cs-card inv-unavailable');
       const row = el('div', 'cs-row');
@@ -950,7 +921,6 @@
       if (focused) (root.querySelector(`[data-key="${CSS.escape(focused)}"]`) as HTMLElement | null)?.focus({ preventScroll: true });
     }
 
-    // Relative times ("in 12m") move even when nothing is pushed; only a visible tab redraws.
     const clockTimer = setInterval(() => { if (snapshot && root.offsetParent) render(); }, 15000);
     return {
       message,

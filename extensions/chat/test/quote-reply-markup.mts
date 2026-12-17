@@ -348,11 +348,15 @@ try {
     assert.equal(await quoteToggle.textContent(), 'Show more');
     assert.equal(await quoteToggle.getAttribute('aria-expanded'), 'false');
     const quoteBody = longCard.locator('.quote-card-body');
-    assert.match(await longCard.locator('.quote-card-excerpt').textContent(), /^Why 46 Auto-routing/);
+    const quoteViewport = longCard.locator('.msg-clamp-viewport');
+    assert.match(await quoteBody.textContent(), /^Why 46 Auto-routing/);
+    assert.equal(await quoteToggle.getAttribute('aria-controls'), await quoteViewport.getAttribute('id'));
     assert.equal(await longBubble.locator('.msg-user-text strong').textContent(), 'Fix');
-    const collapsedBox = await quoteBody.boundingBox();
-    const collapsedScroll = await quoteBody.evaluate(el => ({ scroll: el.scrollHeight, client: el.clientHeight }));
-    assert.ok(collapsedScroll.scroll > collapsedScroll.client + 20, `${theme}: long quoted answer must be clamped by default`);
+    const collapsedBox = await quoteViewport.boundingBox();
+    const naturalQuoteHeight = await quoteBody.evaluate(el => el.scrollHeight);
+    const disclosureBox = await quoteToggle.boundingBox();
+    assert.ok(naturalQuoteHeight > collapsedBox.height + 20, `${theme}: long quoted answer must be clamped by default`);
+    assert.ok(disclosureBox.y >= collapsedBox.y + collapsedBox.height + 1, `${theme}: no overlap between the answer and Show more`);
     const reviewDir = path.resolve('out/ui-review');
     fs.mkdirSync(reviewDir, { recursive: true });
     await longBubble.screenshot({ path: path.join(reviewDir, `answer-clamp-collapsed-${theme}.png`) });
@@ -364,10 +368,10 @@ try {
     assert.equal(await quoteToggle.getAttribute('aria-expanded'), 'true');
     assert.match(await quoteBody.locator('pre').textContent(), /const budget = 100/);
     assert.equal(await page.locator('.msg-assistant.quote-jump-target').count(), 0, 'Show more must not jump to the original answer');
-    const expandedBox = await quoteBody.boundingBox();
-    const expandedScroll = await quoteBody.evaluate(el => ({ scroll: el.scrollHeight, client: el.clientHeight }));
+    const expandedBox = await quoteViewport.boundingBox();
     assert.ok(expandedBox.height > collapsedBox.height + 40, `${theme}: Show more must expand the quoted answer`);
-    assert.ok(expandedScroll.scroll <= expandedScroll.client + 2, `${theme}: expanded quoted answer must not be clipped`);
+    const expandedNaturalHeight = await quoteBody.evaluate(el => el.scrollHeight);
+    assert.ok(Math.abs(expandedBox.height - expandedNaturalHeight) <= 2, `${theme}: expanded quote reaches its current unclipped height`);
     await longBubble.screenshot({ path: path.join(reviewDir, `answer-clamp-expanded-${theme}.png`) });
 
     // Clicking Show less collapses back to the truncated view.
@@ -375,7 +379,7 @@ try {
     await page.waitForTimeout(450);
     assert.equal(await quoteToggle.textContent(), 'Show more');
     assert.equal(await quoteToggle.getAttribute('aria-expanded'), 'false');
-    const recollapsedBox = await quoteBody.boundingBox();
+    const recollapsedBox = await quoteViewport.boundingBox();
     assert.ok(Math.abs(recollapsedBox.height - collapsedBox.height) < 4, `${theme}: Show less must restore the truncated height`);
 
     // Assistant markdown blockquotes render as quiet Apple-style typographic quotes (no box/shadow) and override VS Code's default blockquote rule.
