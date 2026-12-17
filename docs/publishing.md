@@ -1,6 +1,6 @@
 # Publishing to the Marketplace and Open VSX
 
-This repo ships **Clanker Controller** (`extensions/chat/`) and **Clanker Paper & Ink** (`extensions/theme/`). The repo keeps `"publisher": "local"` so your installed dev junctions keep their extension ID (`local.ai-chat-panel`) and chat storage. `scripts/package-marketplace.mjs` sets the publisher ID in a staging copy.
+This repo ships **Clanker Controller** (`extensions/chat/`) and **Clanker Paper & Ink** (`extensions/theme/`). The repo keeps `"publisher": "local"` so your installed dev junctions keep their extension ID (`local.ai-chat-panel`) and chat storage. `scripts/package-marketplace.mts` sets the publisher ID in a staging copy.
 
 ## One-time setup
 
@@ -16,17 +16,17 @@ A tag build checks `OVSX_PAT` before packaging. A retry uses the workflow from t
 
 ## Every release
 
-1. Bump `version` in the manifest of each extension you are shipping (and `core/Cargo.toml` + `apps/desktop/Cargo.toml`).
+1. Bump `extensions/chat/package.json` for a new chat extension release. Leave the theme version unchanged unless the theme changed. The `v*` extension workflow does not release the standalone desktop app; `desktop-v*` is a separate workflow.
    Write release notes in `docs/release-notes/v<version>.md` (Highlights, Improvements, Fixes, then the compare link, written for users, not a commit list). When the version includes visual changes, generate a release collage (`docs/release-notes/assets/v<version>-collage.png`) using the `github-ai-disclosure` skill's `scripts/build-collage.mjs` and embed its `https://raw.githubusercontent.com/...` URL (or include `<!-- no-visual-changes -->` for purely non-visual releases). The `Release` workflow refuses a tag without valid release notes and visual proof/opt-out, and uses the file as the GitHub release body.
 2. Check that everything is clean: `npm run check`, `npm run typecheck`, `npm test`.
-3. To package locally, run this command:
+3. Rehearse the full matrix with a manual **Release** workflow run on the candidate **branch** (not a tag). It builds Linux x64 and Windows x64 binaries, packages and verifies their platform-specific VSIXs plus the universal fallback, and uploads artifacts without publishing. For a local chat-only rehearsal without native binaries:
 
    ```bash
-   node scripts/package-marketplace.mjs --publisher <publisher>
+   node scripts/package-marketplace.mts --publisher clanker-controller --only chat --no-bin
    ```
 
-   The `.vsix` files land in `~/dev/clanker-publish/out` on Linux and `C:\Dev\clanker-publish\out` on Windows (`--stage <dir>` changes it; staging inside Nextcloud or OneDrive is refused). Don't pass `--target win32-x64`: Linux is supported, and a platform target hides the extension from Linux users. Only the system-wide dictation hotkey is Windows-only; on Linux a desktop shortcut runs `scripts/linux/clanker-dictate`. `--only chat` or `--only theme` builds one (`theme` is the Clanker Paper & Ink colour themes in `extensions/theme/`).
-4. Look inside before publishing: `cd ~/dev/clanker-publish/ai-chat-panel && npx @vscode/vsce ls --tree`. No `test/`, `.env*`, `types/` or dev `.ps1`/`.sh` scripts should be listed.
+   The default staging root is `clanker-publish` under the OS temp directory on Linux and `C:/Dev/clanker-publish` on Windows. Use `--stage <dir>` to choose another unsynced directory; packages land in its `out/` subdirectory.
+4. Check the actual `.vsix` archive (ZIP) before publishing. The chat bundle and webview must be present; tests, `.env*`, `types/` and developer scripts must not be included.
 5. Push the version tag to publish through GitHub Actions. **Always wait for CI and the `Release` workflow to finish and confirm the release is live before proceeding:**
    - **`CI` (`ci.yml`)** on `main` typically reports in **~1m 10s – 1m 55s** (`ubuntu-latest` ~35–45s, `windows-latest` ~1m 20s – 1m 50s). Wait for it to go green before tagging a new release.
    - **`Release` (`release.yml`)** on tag `v*` typically reports in **~1m 45s – 2m 45s** (allow up to **4m** with runner queue: `check` ~1m 35s + `publish` ~40s). Watch it with `gh run watch` and verify Open VSX, the VS Code Marketplace, and the GitHub Release assets all succeeded before moving on.
@@ -35,7 +35,7 @@ A tag build checks `OVSX_PAT` before packaging. A retry uses the workflow from t
 ## What the packager changes in the staging copy
 
 - Sets `publisher` and removes `"private": true` (vsce refuses to publish a private package).
-- Bundles `packages/voice-router/lib/` into the chat extension. `lib/voice-capture.js` prefers that copy.
+- Bundles `packages/voice-router/lib/` into the chat extension. `lib/voice-capture.ts` prefers that copy.
 - Uses the root `README.md` as the chat extension's page, with relative image and file links rewritten to absolute GitHub URLs. The Marketplace rejects SVG images in a README, so the README uses PNG files in `docs/images/`. `hero.png` is rendered from `hero.svg` and the screenshots come from the Atlas (`npm run ui:atlas`, real renderer on fixture data). Images load from `raw.githubusercontent.com/.../main/`, so push them to `main` before publishing.
 - Copies `LICENSE` and honours each extension's `.vscodeignore`.
 
@@ -43,10 +43,9 @@ A tag build checks `OVSX_PAT` before packaging. A retry uses the workflow from t
 
 Clanker stores session data in `User/globalStorage/clanker-controller-data/session` within the editor's user data. On first start it copies the previous extension's session once, including chats, project icons, attachments and the queue. Start the updated development build once before replacing it to migrate its data before the editor can remove the old extension directory. Remove the dev junction before using the published build because both builds register the same commands and views.
 
-`scripts/router.cjs` and `scripts/handoff-demo.mjs` look for the shared session folder. Set `AI_CHAT_PANEL_SESSION_DIR` to use a custom location.
+`scripts/router.cts` looks for the shared session folder. Set `AI_CHAT_PANEL_SESSION_DIR` to use a custom location.
 
 ## Still open
 
-- Windows only: see the README. A per-platform build (`--target`) is the switch.
 - The extension activates on `*` (startup). The packager passes `--allow-star-activation`; narrowing the activation events is a separate performance task.
 - Personal paths were removed from tests and docs, but **git history still contains them**. Rewriting history means force-pushing and breaking everyone's clones, so it needs a deliberate decision before the repo goes public.
