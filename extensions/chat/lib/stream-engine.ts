@@ -2,6 +2,7 @@
 
 import type { ChildProcess, SpawnOptions } from 'node:child_process';
 
+const { normalizeCompactAtTokens } = require('./compaction-policy.ts');
 const { EventEmitter } = require('node:events') as typeof import('node:events');
 const { spawn, execFile, execFileSync } = require('node:child_process') as typeof import('node:child_process');
 const { stripVTControlCharacters } = require('node:util') as typeof import('node:util');
@@ -388,6 +389,7 @@ interface KeyTurnState {
 }
 
 interface StreamTurnState {
+  compactAtTokens?: unknown;
   agent: string;
   prompt: string;
   attachments?: string[];
@@ -417,6 +419,7 @@ interface GroqRouterLike {
 }
 
 interface StartOptions {
+  compactAtTokens?: unknown;
   agent: string;
   prompt?: string;
   attachments?: string[];
@@ -439,6 +442,7 @@ interface StartOptions {
 }
 
 interface StartCodexOptions {
+  compactAtTokens?: unknown;
   prompt: string;
   attachments?: string[];
   model?: string | null;
@@ -1543,6 +1547,7 @@ class StreamEngine extends EventEmitter {
   turnUnrendered?: Set<string>;
   unrecognizedLines?: number;
   codexServerAccount?: string | null;
+  codexServerCompactAtTokens?: number;
   codexCompactionAnnounced?: boolean;
   codexTurnBase?: Record<string, number> | null;
   codexError?: string;
@@ -1822,17 +1827,19 @@ class StreamEngine extends EventEmitter {
     return { command, args: ['exec', '--json', ...sandboxArgs, ...autoArgs, ...approvalArgs, '--skip-git-repo-check', ...telemetryArgs, ...modelArgs, ...effortArgs, '-'], input: fullPrompt + '\n' };
   }
 
-  getCodexServer(profile: CodexProfile = { id: accountId('codex'), env: accountEnv('codex') }): CodexServerLike {
+  getCodexServer(profile: CodexProfile = { id: accountId('codex'), env: accountEnv('codex') }, compactAtTokens: unknown = 0): CodexServerLike {
     const active = profile.id;
+    const tokens = normalizeCompactAtTokens(compactAtTokens);
     clearTimeout(this.codexIdleTimer ?? undefined);
     this.codexIdleTimer = null;
-    if (this.codexServer && this.codexServerAccount === active) return this.codexServer;
+    if (this.codexServer && this.codexServerAccount === active && this.codexServerCompactAtTokens === tokens) return this.codexServer;
     const previous = this.codexServer;
     this.codexServer = null;
     this.codexThreadId = null;
     previous?.dispose();
     const server = this.codexServerFactory({
       cwd: this.cwd,
+      compactAtTokens: tokens,
       env: prepareCliEnv({ ...process.env, ...cliTelemetry('codex').env, ...this.chatEnv, ...profile.env }),
       wrapSpawn: this.wrapSpawn,
       stopScope: this.stopScope,
@@ -1852,6 +1859,7 @@ class StreamEngine extends EventEmitter {
     });
     this.codexServer = server;
     this.codexServerAccount = active;
+    this.codexServerCompactAtTokens = tokens;
     return server;
   }
 
@@ -1934,17 +1942,17 @@ class StreamEngine extends EventEmitter {
     return this.codexThreadId;
   }
 
-  startCodex({ prompt, attachments = [], model, effort, resume = null, freshPrompt = null, codexCommand = null, attempt = 0, permissionMode = null, compact = false, autoCompact = false, writerWaiting = false, codexProfile = { id: accountId('codex'), env: accountEnv('codex') } }: StartCodexOptions): null {
+  startCodex({ prompt, attachments = [], model, effort, resume = null, freshPrompt = null, codexCommand = null, attempt = 0, permissionMode = null, compact = false, autoCompact = false, writerWaiting = false, compactAtTokens = 0, codexProfile = { id: accountId('codex'), env: accountEnv('codex') } }: StartCodexOptions): null {
     this.cancel();
     const interrupting = this.codexInterrupting;
     const generation = ++this.codexGeneration;
-    const turn: StreamTurnState = { agent: 'codex', prompt, attachments, model, effort, resume, freshPrompt, codexCommand, attempt, permissionMode, compact: Boolean(compact), autoCompact: Boolean(autoCompact), writerWaiting, codexProfile };
+    const turn: StreamTurnState = { agent: 'codex', prompt, attachments, model, effort, resume, freshPrompt, codexCommand, attempt, permissionMode, compact: Boolean(compact), autoCompact: Boolean(autoCompact), writerWaiting, compactAtTokens, codexProfile };
     this.resetCodexTurn(turn);
     const run = async (): Promise<void> => {
       try {
         if (interrupting) await interrupting;
         if (generation !== this.codexGeneration || !this.codexActive) return;
-        const server = this.getCodexServer(codexProfile);
+        const server = this.getCodexServer(codexProfile, compactAtTokens);
         this.codexAcceptEvents = true;
         await server.connect();
         if (generation !== this.codexGeneration || !this.codexActive) return;
@@ -2397,7 +2405,7 @@ class StreamEngine extends EventEmitter {
     this.emit('event', { type: 'turn_complete', agent: 'gemini', interrupted: true, capStop: true });
   }
 
-  start({ agent, prompt = '', attachments = [], model, effort, resume = null, freshPrompt = null, codexCommand = null, codexCommandArgs = [], attempt = 0, live = false, permissionMode = null, planMode = false, codexProfile, compact = false, autoCompact = false, groqRouter = null, billing = null }: StartOptions): ManagedChildProcess | null | undefined {
+  start({ agent, prompt = '', attachments = [], model, effort, resume = null, freshPrompt = null, codexCommand = null, codexCommandArgs = [], attempt = 0, live = false, permissionMode = null, planMode = false, codexProfile, compactAtTokens = 0, compact = false, autoCompact = false, groqRouter = null, billing = null }: StartOptions): ManagedChildProcess | null | undefined {
     this.turnApiKeyId = null;
     if (agent === 'groq') {
       this.cancel();
@@ -2438,7 +2446,7 @@ class StreamEngine extends EventEmitter {
     this.editCache = new Map();
     if (!attempt && !live) { this.turnStartedAt = Date.now(); this.turnBases = repoSnapshots(this.cwd); }
     if (agent !== 'claude' && !attempt) this.codexBases = new Map(this.turnBases || repoSnapshots(this.cwd));
-    if (agent === 'codex') return this.startCodex({ prompt, attachments, model, effort, resume, freshPrompt, codexCommand, codexCommandArgs, attempt, permissionMode, compact, autoCompact, codexProfile });
+    if (agent === 'codex') return this.startCodex({ prompt, attachments, model, effort, resume, freshPrompt, codexCommand, codexCommandArgs, attempt, permissionMode, compact, autoCompact, compactAtTokens, codexProfile });
     this.turnApiKeyId = null; // the API key this turn is billed to, when it runs on one
     const effModel = model || this.models.gemini || defaultModel('gemini')?.model;
     const effectiveBilling = compact || autoCompact ? { ...(billing || {}), skipApiKey: true } : (billing || {});

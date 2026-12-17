@@ -2073,7 +2073,8 @@ async function planTurn(run, message, deps) {
   // Whatever a briefing shortens stays readable in the chat's transcript file (written once, only when a briefing is needed).
   let transcript;
   const transcriptFile = () => (transcript === undefined ? (transcript = deps.chatStore?.transcript?.(run.chat) || null) : transcript);
-  const briefing = from => providerBriefing(run.chat.messages, dispatch.agent, from, projectLabel, transcriptFile);
+  const bounded = vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('boundedHandoff', false);
+  const briefing = from => dispatch.agent === 'dots' ? '' : providerBriefing(run.chat.messages, dispatch.agent, from, projectLabel, transcriptFile, bounded);
   const compose = (handoff, fresh) => [fresh ? dispatch.directive : '', dispatch.contract, handoff, promptText].filter(Boolean).join('\n\n');
   const prompt = codexCommand ? codexCommand.prompt : slashAgent ? promptText : session?.id ? compose(briefing(session.seen || 0), false) : compose(briefing(0), true);
   const freshPrompt = codexCommand || slashAgent ? null : session?.id ? compose(briefing(0), true) : null;
@@ -2577,7 +2578,9 @@ class ChatRun {
       const limit = run.contextWindow || contextLimitOf(agent, this.chat.context);
       const baseTokens = this.chat.context?.agent === agent && this.chat.context.tokens > 0 && this.chat.context.tokens <= limit
         ? this.chat.context.tokens
-        : estimateTokens(buildCompactionHandoff(this.chat.messages, agent));
+        : estimateTokens(buildCompactionHandoff(this.chat.messages, agent, {
+          bounded: vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('boundedHandoff', false),
+        }));
       const promptTokens = estimateTokens(run.prompt || user?.text || '');
       const startingTokens = Math.min(limit, baseTokens + (run.resume ? promptTokens : 0));
       contextEstimate = {
@@ -2653,7 +2656,7 @@ class ChatRun {
     this.streamEngine.knowledgeDirs = this.deps.knowledge?.dirsFor(this.chat.projectId) || [];
     // Ensure a scoped ChatRun-lifetime control-plane token is present before spawning warm or fresh CLI processes.
     void this.ensureCtlEnv();
-    this.streamEngine.start(run);
+    this.streamEngine.start({ ...run, compactAtTokens: vscode.workspace.getConfiguration('aiChatPanel').get('compactAtTokens', 0) });
     this.syncQueueToDaemon({ immediate: true });
     if (!reply.compact) this.deps.routing?.router.recordDestination?.(agent);
     // What "Undo turn" goes back to: the repos as this turn found them.
@@ -4562,6 +4565,30 @@ class ChatRun {
     // Older checkpoints were only ~1k tokens. Re-read the complete stored
     // transcript once so the first rich checkpoint can recover what remains.
     const from = lastCheckpoint?.retainedTokens ? checkpointStart(this.chat.messages) : 0;
+    if (vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('boundedHandoff', false)) {
+      // The execution ledger is already a deterministic checkpoint. No model call is needed.
+      const ledger = buildCompactionHandoff(this.chat.messages, agent, {
+        bounded: true, focus, transcript: this.deps.chatStore.transcript?.(this.chat),
+      });
+      const now = new Date().toISOString();
+      const retainedTokens = Math.ceil(Buffer.byteLength(ledger) / 4);
+      this.chat.messages.push(
+        { role: 'user', text: auto ? 'Auto-compact: bounded checkpoint' : 'Manual compact: bounded checkpoint', compact: true, auto, at: now, agent },
+        { role: 'assistant', text: 'Saved a bounded execution checkpoint. Original messages are unchanged.', agent, modelLabel: used?.label, compact: true, checkpoint: true, executionLedger: true, checkpointFocus: String(focus).slice(0, 400), compactContext: ledger, retainedTokens, at: now },
+      );
+      this.chat.sessions = { ...this.chat.sessions, [agent]: {} };
+      this.chat.context = { agent, tokens: retainedTokens, limit: contextLimitOf(agent, this.chat.context), model: this.chat.context?.model, estimated: true };
+      this.saveSoon();
+      for (const host of this.hosts) host.replay();
+      this.post(usageEventOf(this.chat.context));
+      if (this.afterCompact) {
+        this.queue.unshift(this.afterCompact);
+        this.afterCompact = null;
+        this.queueChanged();
+      }
+      setImmediate(() => this.drain());
+      return;
+    }
     const history = buildCompactionHandoff(this.chat.messages.slice(from), agent);
     const directive = compactionPolicy.buildCompactDirective(getChatHandoffMod().COMPACT_DIRECTIVE, focus);
     const fromTranscript = [history, directive].filter(Boolean).join('\n\n');
@@ -5089,6 +5116,7 @@ class ChatRun {
           tokens: this.chat.context.tokens,
           limit: contextLimitOf(reply.agent, this.chat.context),
           thresholdPercent: vscode.workspace.getConfiguration('aiChatPanel').get('autoCompactThresholdPercent', 90),
+          compactAtTokens: vscode.workspace.getConfiguration('aiChatPanel').get('compactAtTokens', 0),
           nativeAutoCompacts: providers.autoCompacts(reply.agent),
           interrupted: Boolean(event.interrupted),
         })
@@ -6837,8 +6865,6 @@ class ChatWindowHost {
           // What was sent, per source: a prompt edited during the await (text, files or plan mode) stays queued.
           const payloadRev = (item) => JSON.stringify([item?.prompt || item?.text || '', item?.attachments || [], Boolean(item?.planMode)]);
           const sentRev = new Map(wantedKeys.map((key) => [key, payloadRev(turnMap.get(key) || schedMap.get(key))]));
-          const recent = run.chat.messages.filter((m) => ['user', 'assistant'].includes(m.role) && m.text)
-            .slice(-12).map((m) => `${m.role}: ${m.text}`).join('\n\n').slice(-32000);
           const client = getClankerdClientMod().getActiveServiceClient('agentBridge', 1);
           if (!client || typeof client.dotsDispatchBatch !== 'function') throw Error('The Clanker background service (clankerd) is not running.');
           if (run.dotsDispatching) throw Error('This queue is already being sent.');
@@ -6853,7 +6879,9 @@ class ChatWindowHost {
             expectedSnapshot: typeof message.expectedSnapshot === 'string' ? message.expectedSnapshot : '',
             // Never more automatic than the popover promised (policy may have changed since the preview).
             autoApply: autoApply && message.autoApply === true && !wantedKeys.some((key) => turnMap.get(key)?.planMode),
-            context: recent,
+            ...(message.shareHandoff === true ? {
+              handoffLedger: require('./lib/handoff-ledger.ts').buildLedger(run.chat.messages, { mode: 'share' }),
+            } : {}),
             items,
           });
           // Only remove prompts from local queues AFTER Rust durably confirmed each taskId.
@@ -17358,6 +17386,8 @@ function activate(context: import('vscode').ExtensionContext) {
     try {
       const sp = systemPromptConfig();
       headlessRunner.publishSettings({ sessionDir: SESSION_DIR, recoveryDir: recovery.dir, workspaceDir, models: getModels(), permissionMode: getPermissionMode(), systemPromptEnabled: sp.enabled, systemPrompt: sp.text, modelPrompts: cliHub.prompts, modelSettings: cliHub.modelSettings, catalog: cliHub.fetched, favorites: getModelCatalog(),
+        boundedHandoff: vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('boundedHandoff', false),
+        compactAtTokens: vscode.workspace.getConfiguration('aiChatPanel').get('compactAtTokens', 0),
         cliTelemetry: cliTelemetryEnabled(), enabledAgents: providers.ids().filter((agent) => cliAccounts.isEnabled(agent) !== false) });
       runDueCli.publishLauncher();
     } catch { /* the runner is optional */ }

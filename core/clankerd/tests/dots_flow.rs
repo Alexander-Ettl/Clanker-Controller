@@ -377,7 +377,11 @@ fn unattended_batch_replays_only_task_changes_and_preserves_a_conflicting_siblin
     let index = git(&s.work, &["write-tree"]);
     let response = clankerd::dots_batch::dispatch_batch(&json!({
         "sessionDir":s.session, "contactId":CONTACT, "projectId":"proj-1", "autoApply":true,
-        "context":"Earlier work", "items":[{"prompt":"A"}, {"prompt":"B"}, {"prompt":"C"}]
+        "chatId":"chat-1", "handoffLedger":json!({
+            "version":1,"mode":"share","historicalRequests":1,"omittedCandidates":0,
+            "evidence":[{"turn":1,"reply":0,"offset":0,"kind":"firstRequest","text":"Earlier work"}]
+        }).to_string(),
+        "items":[{"prompt":"A"}, {"prompt":"B"}, {"prompt":"C"}]
     }))
     .unwrap();
     let inbox = call(s.port, "clanker_check_messages", json!({}));

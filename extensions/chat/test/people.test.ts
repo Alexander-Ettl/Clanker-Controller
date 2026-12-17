@@ -478,7 +478,8 @@ test('Send queue to Dot reserves mixed work and removes only confirmed prompts',
   await host.handleMessage(message);
   assert.equal(replies.at(-1).error, undefined);
   assert.equal(sent[0].autoApply, true);
-  assert.equal(sent[0].context, 'user: background');
+  assert.equal(sent[0].context, undefined, 'legacy automatic history is removed');
+  assert.equal(sent[0].handoffLedger, undefined, 'historic excerpts are opt-in');
   assert.deepEqual(sent[0].items.map(i => i.prompt), ['first', 'second']);
   assert.deepEqual(sent[0].items[1].attachmentPaths, [file]);
   assert.equal(tasks.length, 0);
@@ -491,6 +492,15 @@ test('Send queue to Dot reserves mixed work and removes only confirmed prompts',
   host.deps.getModelSettings = () => ({});
   await host.handleMessage({ ...message, keys: ['turn:q1'], autoApply: false });
   assert.equal(sent[2].autoApply, false);
+  await host.handleMessage({ ...message, keys: ['turn:q1'], autoApply: false, shareHandoff: true });
+  assert.equal(sent[3].autoApply, false);
+  assert.equal(JSON.parse(sent[3].handoffLedger).evidence[0].text, 'background');
+  assert.equal(JSON.parse(sent[3].handoffLedger).mode, 'share');
+  chat['private'] = true;
+  await host.handleMessage({ ...message, keys: ['turn:q1'], shareHandoff: true });
+  assert.match(replies.at(-1).error, /private chat/);
+  assert.equal(sent.length, 4);
+  delete chat['private'];
   // An attachment-only edit while the dispatch is in flight keeps the prompt queued (it was not what was sent).
   tasks.push({ id: 's2', chatId: chat.id, prompt: 'third', status: 'pending', attachments: [] });
   services.getActiveServiceClient.mock.mockImplementation(() => ({

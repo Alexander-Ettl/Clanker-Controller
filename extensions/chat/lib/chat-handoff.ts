@@ -13,6 +13,8 @@
 const { clipText, digestOf, marker } = require('./handoff-clip.ts');
 const { turnsOf, toolStatus, oneLine } = require('./chat-transcript.ts');
 
+const { buildLedger } = require('./handoff-ledger.ts');
+
 const NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
 const MAX_CHARS = 20000; // ~5k tokens, including the briefing wrapper
 const USER_CHARS = 700;
@@ -263,7 +265,8 @@ function buildHandoff(missed, agent, options: Record<string, any> = {}) {
 }
 
 /** Detailed, bounded source for compaction fallback and checkpoint continuity. */
-function buildCompactionHandoff(messages, agent) {
+function buildCompactionHandoff(messages, agent, options: Record<string, any> = {}) {
+  if (options.bounded) return buildLedger(messages, { ...options, mode: 'execution' });
   return buildHandoff(messages, agent, {
     maxChars: COMPACT_TARGET_CHARS,
     userChars: 12000,
@@ -283,7 +286,16 @@ function checkpointStart(messages) {
   return reply > 0 ? messages.findLastIndex((message, i) => i < reply && message.role === 'user') : 0;
 }
 
-function providerBriefing(messages, agent, from, project, transcript) {
+function providerBriefing(messages, agent, from, project, transcript, bounded = false) {
+  if (bounded) {
+    if (!messages.length) return '';
+    const checkpoint = messages.findLast(m => m.role === 'assistant' && m.checkpoint);
+    const execution = !from && checkpoint?.executionLedger === true;
+    return buildLedger(messages, {
+      mode: execution ? 'execution' : 'briefing', project, seen: from, transcript: transcript(),
+      focus: execution ? checkpoint.checkpointFocus : '',
+    });
+  }
   const missed = messages.slice(Math.max(from, checkpointStart(messages)));
   const reference = missed.length || (!from && messages.length) ? transcript() : null;
   return [
