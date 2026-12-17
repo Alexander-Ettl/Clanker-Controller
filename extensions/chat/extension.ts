@@ -2159,6 +2159,7 @@ class ChatRun {
   sideEngines: Set<any>;
   lastTurnSteering: any;
   streamEngine: any;
+  codexWriterWait: { since: number; retryAt: number } | null;
   afterCompact?: AnyRecord | null;
   autoNamingQueue?: boolean;
   awake?: any;
@@ -2260,6 +2261,7 @@ class ChatRun {
     this._turnHasTools = false;
     this.runningTools = new Map();
     this.pendingSideExchanges = new Map();
+    this.codexWriterWait = null;
     this.sideEngines = new Set();
     this.turnEmoteTracker = this.createTurnEmoteTracker();
     this.lastTurnSteering = null;
@@ -4053,6 +4055,15 @@ class ChatRun {
       }
     }
     const attachments = safeAttachmentPaths(this.deps, message.attachments);
+    if (this.codexWriterWait && message.mode !== 'side_question') {
+      // No running turn can consume this input yet. Keep the requested
+      // non-interrupting behavior without spinning up a separate side model.
+      const id = String(message.exchangeId || crypto.randomUUID());
+      if (this.queue.some(turn => turn.id === id)) return true;
+      this.enqueue({ ...message, id, text, attachments, queued: true });
+      this.post({ type: 'notice', text: 'Codex is waiting on the other app. This follow-up was added to the queue without interrupting.' });
+      return true;
+    }
     const sr = sideReplyMod();
     const explicitMode = message.mode === 'side_question' || message.mode === 'steer' ? message.mode : null;
     const mode = explicitMode || sr.classifyMidTurnMode({
@@ -4671,12 +4682,20 @@ class ChatRun {
   }
 
   handleStreamEvent(event) {
+    if (event.type === 'codexWriterWait' || (event.type === 'notice' && event.kind === 'codex_writer_wait' && event.agent === 'codex')) {
+      this.codexWriterWait = event.wait || null;
+      this.post({ type: 'codexWriterWait', chatId: this.chat.id, wait: this.codexWriterWait });
+      return;
+    }
     if (event.type === 'reattached') {
       if (event.agent && !this.turnAgent) this.turnAgent = event.agent;
       this.post({ type: 'reattached', chatId: this.chat.id, active: Boolean(event.active), agent: event.agent || this.turnAgent });
       return;
     }
-    if (event.type === 'turn_complete') this.streamEngine.bridgeAgents?.poll(this.streamEngine.cwd);
+    if (event.type === 'turn_complete') {
+      this.codexWriterWait = null;
+      this.streamEngine.bridgeAgents?.poll(this.streamEngine.cwd);
+    }
     // Subagents live in the agents viewer + inline transcript cards: kept in memory for live replay
     // and compacted to `chat.subagents` on disk across lifecycle edges so reloads/evictions never lose them.
     if (event.type.startsWith('subagent_')) {
@@ -8121,7 +8140,7 @@ class ChatWindowHost {
       this.panel.webview.postMessage({ type: 'setActive', modelId });
     }
     this.pushEditorFileIcons();
-    this.panel.webview.postMessage({ type: synced ? 'chatSynced' : 'chatLoaded', chat: this.webviewChat(run.chat), running: run.turn || (run.externalCodexTurn ? { agentId: 'codex' } : null) });
+    this.panel.webview.postMessage({ type: synced ? 'chatSynced' : 'chatLoaded', chat: this.webviewChat(run.chat), running: run.turn || (run.externalCodexTurn ? { agentId: 'codex' } : null), writerWait: run.turn ? run.codexWriterWait : null });
     if (run.chat.capHold) this.panel.webview.postMessage({ type: 'apiCapHold', chatId: run.chat.id, ...run.chat.capHold });
     this.postProject();
     this.postTurnQueue();

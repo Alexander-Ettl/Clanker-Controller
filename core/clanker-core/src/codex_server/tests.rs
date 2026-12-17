@@ -795,7 +795,24 @@ fn writer_lock_waits_5s_with_single_notice_and_stop_cancels_without_interrupt() 
     }));
     assert_eq!(h.retries.len(), 1);
     assert_eq!(h.retries[0].0, 5_000);
-    assert_eq!(h.events.iter().filter(|e| e["type"] == "notice").count(), 1);
+    assert_eq!(
+        h.events
+            .iter()
+            .filter(|e| e["type"] == "notice" && e["kind"] != "codex_writer_wait")
+            .count(),
+        1
+    );
+
+    let wait = h
+        .events
+        .iter()
+        .find(|e| e["kind"] == "codex_writer_wait")
+        .unwrap()["wait"]
+        .clone();
+    assert_eq!(
+        wait["retryAt"].as_u64().unwrap() - wait["since"].as_u64().unwrap(),
+        5_000
+    );
 
     // Second attempt while still locked emits NO duplicate notice.
     let retry_req = h.retries.pop().unwrap().1;
@@ -807,16 +824,34 @@ fn writer_lock_waits_5s_with_single_notice_and_stop_cancels_without_interrupt() 
         "error": { "code": -32000, "message": "thread shared-thread already has an active writer" }
     }));
     assert_eq!(
-        h.events.iter().filter(|e| e["type"] == "notice").count(),
+        h.events
+            .iter()
+            .filter(|e| e["type"] == "notice" && e["kind"] != "codex_writer_wait")
+            .count(),
         1,
         "waiting notice emitted only once"
     );
+
+    let waiting: Vec<_> = h
+        .events
+        .iter()
+        .filter(|e| e["kind"] == "codex_writer_wait")
+        .collect();
+    assert_eq!(waiting.len(), 2);
+    assert_eq!(waiting[1]["wait"]["since"], wait["since"]);
 
     // Stop cancels waiting send without ever calling turn/interrupt!
     let actions = h.driver.cancel(true);
     h.collect(actions);
     assert!(!h.method_order.iter().any(|m| m == "turn/interrupt"));
     assert_eq!(h.events.last().unwrap()["interrupted"], true);
+    assert!(h
+        .events
+        .iter()
+        .rev()
+        .find(|e| e["kind"] == "codex_writer_wait")
+        .unwrap()["wait"]
+        .is_null());
 
     // When writer lock later clears, retry succeeds and sends original prompt without forking.
     h.retries.clear();
@@ -1121,4 +1156,59 @@ fn steer_turn_sends_native_codex_turn_steer_without_interrupting() {
 
     h.send_server_json(&json!({ "id": steer_req["id"], "result": { "turnId": "turn-live-1" } }));
     assert!(h.driver.is_active());
+}
+
+#[test]
+fn writer_lock_on_turn_start_retries_same_prompt_until_one_acceptance() {
+    let mut h = boot_ready_harness(true, Some(PermissionMode::Ask));
+    let req = make_turn_request(
+        "/tmp/ws",
+        &json!({
+            "prompt": "Same fixture prompt",
+            "resume": "shared-thread",
+            "model": "gpt-6.1-sol"
+        }),
+    );
+    let mut scheduled = req;
+    for attempt in 0..3 {
+        let actions = h.driver.start_turn(&scheduled).unwrap();
+        h.collect(actions);
+        let resume = h.take_matching(|m| m["method"] == "thread/resume", "resumed");
+        h.send_server_json(&json!({
+            "id": resume["id"],
+            "result": { "thread": { "id": "shared-thread" } }
+        }));
+        let start = h.take_matching(|m| m["method"] == "turn/start", "start");
+        assert_eq!(start["params"]["threadId"], "shared-thread");
+        assert_eq!(start["params"]["input"][0]["text"], "Same fixture prompt");
+        if attempt < 2 {
+            h.send_server_json(&json!({
+                "id": start["id"],
+                "error": { "code": -32000, "message": "thread shared-thread already has an active writer" }
+            }));
+            assert_eq!(h.retries.len(), 1);
+            scheduled = h.retries.pop().unwrap().1;
+        } else {
+            h.send_server_json(&json!({
+                "id": start["id"], "result": { "turn": { "id": "accepted-once" } }
+            }));
+        }
+    }
+    assert!(h.retries.is_empty());
+    assert!(!h.method_order.iter().any(|m| m == "turn/interrupt"));
+    let waits: Vec<_> = h
+        .events
+        .iter()
+        .filter(|e| e["kind"] == "codex_writer_wait")
+        .collect();
+    assert_eq!(waits.len(), 3);
+    assert_eq!(waits[0]["wait"]["since"], waits[1]["wait"]["since"]);
+    assert!(waits[2]["wait"].is_null());
+    assert_eq!(
+        h.events
+            .iter()
+            .filter(|e| e["type"] == "notice" && e["kind"] != "codex_writer_wait")
+            .count(),
+        1
+    );
 }
