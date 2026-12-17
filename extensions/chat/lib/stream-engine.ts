@@ -3999,6 +3999,7 @@ class StreamEngine extends EventEmitter {
   }
 
   cancel(): void {
+    const stoppedCodex = this.codexActive || (this.codexWriterWait && !this.preservingCodexWriterWait);
     if (!this.preservingCodexWriterWait && this.codexWriterWait) {
       this.codexGeneration += 1; // invalidate an outstanding timer even when no native turn started
       this.setCodexWriterWait(null);
@@ -4022,6 +4023,7 @@ class StreamEngine extends EventEmitter {
         this.codexInterrupting = barrier;
       }
     }
+    if (stoppedCodex) this.armCodexIdle();
     if (this.child && this.child === this.live) return; // the Remote Control process outlives turns
     if (this.child) this.agySubagents.endAll('stopped'); // agy's subagents run inside the process that is about to be killed
     if (this.warmAgy && this.warmAgy !== this.child) this.closeWarmAgy(this.warmAgy, { immediate: true });
@@ -4038,9 +4040,9 @@ class StreamEngine extends EventEmitter {
   /** Extension shutdown: the live process goes too. */
   dispose(): void {
     clearInterval(this.bridgeTimer ?? undefined);
+    this.cancel();
     clearTimeout(this.codexIdleTimer ?? undefined);
     this.codexIdleTimer = null;
-    this.cancel();
     this.closeWarmAgy(this.warmAgy, { immediate: true });
     if (this.live) killTree(this.live, execFile, { stopScope: this.stopScope });
     this.live = null;
@@ -4071,6 +4073,7 @@ class StreamEngine extends EventEmitter {
         const barrier: Promise<void> = interrupting.finally(() => { if (this.codexInterrupting === barrier) this.codexInterrupting = null; }).then(() => {});
         this.codexInterrupting = barrier;
       }
+      this.armCodexIdle();
       this.emit('event', { type: 'turn_complete', interrupted: true, agent: 'codex' });
       return true;
     }

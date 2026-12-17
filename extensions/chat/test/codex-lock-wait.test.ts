@@ -150,3 +150,72 @@ test('locked noninterrupting follow-up queues once with its draft and attachment
     assert.match(notices[0].text, /queue.*without interrupting/);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('Stop releases only its owned idle writer and a waiting chat delivers its original prompt once', async t => {
+  const { EventEmitter } = require('node:events');
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1_700_000_000_000 });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-writer-ttl-'));
+  const lease = path.join(dir, 'synthetic-lease');
+  const profile = { id: 'fixture', env: {} };
+  const clients = [];
+  function client(name) {
+    const calls = [];
+    let owns = false;
+    const server = Object.assign(new EventEmitter(), {
+      connect: async () => {},
+      request: async (method, params) => {
+        calls.push({ method, params });
+        if (method === 'thread/resume') {
+          if (!owns) {
+            try { fs.writeFileSync(lease, name, { flag: 'wx' }); }
+            catch (err) {
+              if (err.code !== 'EEXIST') throw err;
+              throw new Error('thread fixture-thread already has an active writer');
+            }
+            owns = true;
+          }
+          return { thread: { id: params.threadId } };
+        }
+        if (method === 'turn/start') return { turn: { id: name + '-turn' } };
+        if (method === 'turn/interrupt') return {};
+        throw new Error('Unexpected mocked RPC: ' + method);
+      },
+      dispose() {
+        if (owns) {
+          assert.equal(fs.readFileSync(lease, 'utf8'), name);
+          fs.unlinkSync(lease);
+          owns = false;
+        }
+      },
+    });
+    const engine = new StreamEngine({ cwd: dir, pollBridgeAgents: false, codexIdleMs: 200, codexServerFactory: () => server });
+    clients.push(engine);
+    return { engine, calls, send: prompt => engine.start({ agent: 'codex', resume: 'fixture-thread', prompt, codexProfile: profile }) };
+  }
+  t.after(() => { for (const engine of clients) engine.dispose(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const owner = client('owner'), waiter = client('waiter');
+  owner.send('First task');
+  await flush();
+  waiter.send('Original task');
+  await flush();
+  t.mock.timers.tick(1000);
+  await flush();
+  assert.ok(waiter.engine.codexWriterWait);
+  assert.equal(fs.readFileSync(lease, 'utf8'), 'owner', 'an active owner does not expire');
+  assert.equal(owner.engine.interrupt(), true);
+  await flush();
+  t.mock.timers.tick(199);
+  assert.equal(fs.readFileSync(lease, 'utf8'), 'owner', 'the configured grace period is respected');
+  t.mock.timers.tick(1);
+  assert.equal(fs.existsSync(lease), false, 'the stopped owner expires even without a completion notification');
+  t.mock.timers.tick(5000);
+  await flush();
+  assert.equal(fs.readFileSync(lease, 'utf8'), 'waiter');
+  assert.equal(waiter.engine.codexWriterWait, null);
+  const started = waiter.calls.filter(call => call.method === 'turn/start');
+  assert.equal(started.length, 1);
+  assert.equal(started[0].params.threadId, 'fixture-thread');
+  assert.equal(started[0].params.input[0].text, 'Original task');
+  assert.deepEqual(owner.calls.filter(call => call.method === 'turn/interrupt').map(call => call.params.turnId), ['owner-turn']);
+  assert.ok(waiter.calls.every(call => call.method === 'thread/resume' || call.method === 'turn/start'));
+});
