@@ -114,7 +114,8 @@ try {
     assert.equal(await page.locator('[data-tool-id="benchmark"]').isVisible(), false, 'the source command is folded');
     assert.equal(await status.locator('.pending-detail').getAttribute('title'), null, 'the native tooltip is gone');
 
-    await status.locator('.pending-detail').hover();
+    assert.equal(await status.locator('.pending-detail').isVisible(), false, 'the inline command is hidden at level 1');
+    await status.hover();
     const hover = page.locator('#tool-hover-card');
     await hover.waitFor({ timeout: 2500 });
     assert.equal(await hover.locator('.th-top .tv-chip').textContent(), 'Running…');

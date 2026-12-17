@@ -22145,6 +22145,7 @@
   function closeToolHover() {
     clearTimeout(hoverTimer); clearTimeout(hoverLeaveTimer);
     cancelAnimationFrame(hoverFrame); hoverFrame = 0;
+    if (pendingEl.getAttribute('aria-describedby') === toolHover.id) pendingEl.removeAttribute('aria-describedby');
     hoverCard = hoverAnchor = null;
     if (toolHover.hidden) return;
     hoverClosedAt = performance.now();
@@ -22267,6 +22268,11 @@
     hoverCard = card; hoverAnchor = anchor;
     toolHover.classList.toggle('is-pending-preview', anchor === pendingEl);
     if (!drawToolHover()) { closeToolHover(); return; }
+    if (anchor === pendingEl && toolInfo.get(card)?.kind === 'shell') {
+      pendingEl.setAttribute('aria-describedby', toolHover.id);
+    } else if (pendingEl.getAttribute('aria-describedby') === toolHover.id) {
+      pendingEl.removeAttribute('aria-describedby');
+    }
     placeToolHover();
     toolHover.classList.toggle('is-switching', wasShown);
     if (!wasShown) { toolHover.classList.remove('is-in'); void toolHover.offsetWidth; toolHover.classList.add('is-in'); }
@@ -22646,7 +22652,14 @@
     chevron.className = 'tool-chevron';
     chevron.setAttribute('aria-hidden', 'true');
     chevron.appendChild(cloneHtmlFragment('<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>'));
-    summary.append(icon, tool, label, trail, ...(peekButton ? [peekButton] : []), chevron);
+    summary.append(icon, tool, label);
+    if (kind === 'shell') {
+      summary.append(
+        tvEl('span', 'tool-shell-running', 'Running command'),
+        tvEl('span', 'tool-shell-failed', 'Command failed'),
+      );
+    }
+    summary.append(trail, ...(peekButton ? [peekButton] : []), chevron);
     details.appendChild(summary);
     if (kind === 'task' && decorateTaskCard(details, command, [typeof error === 'string' ? error : '', output?.text || ''].join('\n'))) details.classList.remove('is-error');
 
