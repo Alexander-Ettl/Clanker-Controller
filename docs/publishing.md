@@ -50,3 +50,23 @@ Clanker stores session data in `User/globalStorage/clanker-controller-data/sessi
 - Windows only: see the README. A per-platform build (`--target`) is the switch.
 - The extension activates on `*` (startup). The packager passes `--allow-star-activation`; narrowing the activation events is a separate performance task.
 - Personal paths were removed from tests and docs, but **git history still contains them**. Rewriting history means force-pushing and breaking everyone's clones, so it needs a deliberate decision before the repo goes public.
+
+### Optional accelerated STEP kernel (review build only)
+
+The normal package and installed stock OCCT path do not change. To stage the
+optional accelerator, build the pinned pair on Linux x64 in a new directory
+outside the checkout. The result is ordinary single-threaded WASM, not a Linux
+sidecar; keep the stock runtime available on every target.
+
+```sh
+node scripts/build-fast-occt.mts --work "$HOME/dev/clanker-fast-occt" --jobs 8
+node scripts/package-marketplace.mts --publisher <id> --only chat --no-bin \
+  --fast-occt-dir "$HOME/dev/clanker-fast-occt/artifact"
+```
+
+The packager rejects hashes that do not match the reviewed pair. Nothing
+downloads the added kernel at runtime. It is included only with this flag,
+and only STEP files of at least 1 MiB try it. Share the corresponding upstream
+source, patch, build recipe and notices when distributing it. Do not commit the
+built WASM. Run the cold Chat and Stage benchmark before considering rollout;
+cache reopens do not measure importer performance.

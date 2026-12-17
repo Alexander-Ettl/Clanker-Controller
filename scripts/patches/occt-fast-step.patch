@@ -1,0 +1,98 @@
+--- a/occt-import-js/src/importer-xcaf.cpp
++++ b/occt-import-js/src/importer-xcaf.cpp
+@@ -1,0 +2,3 @@
++#include <XCAFDoc_ShapeMapTool.hxx>
++#include <XCAFDoc_DataMapOfShapeLabel.hxx>
++#include <memory>
+@@ -81,0 +85,72 @@
++// Capture the same first matching label at each Search step, for faces only.
++// Cache lives exclusively inside one frozen-document export; no hierarchy/geometry rewrites.
++class ExportColorIndex {
++public:
++    const XCAFDoc_ShapeTool* tool = nullptr;
++    XCAFDoc_DataMapOfShapeLabel components;
++    XCAFDoc_DataMapOfShapeLabel simpleParents;
++    bool complete = false;
++    static constexpr int MaxIndexedFaces = 200000;
++    void Build(const Handle (XCAFDoc_ShapeTool)& st) {
++        tool = st.get();
++        complete = false;
++        components.Clear();
++        simpleParents.Clear();
++        TDF_LabelSequence labels;
++        st->GetShapes(labels);
++        for (Standard_Integer i=1; i<=labels.Length(); ++i) {
++            const TDF_Label& l=labels.Value(i);
++            if (!st->IsAssembly(l)) continue;
++            TDF_LabelSequence cs;
++            st->GetComponents(l,cs);
++            for (Standard_Integer j=1; j<=cs.Length(); ++j) {
++                TopoDS_Shape c=st->GetShape(cs.Value(j));
++                if (c.IsNull() || c.ShapeType() != TopAbs_FACE || components.IsBound(c)) continue;
++                if (components.Size() >= MaxIndexedFaces) { components.Clear(); return; }
++                components.Bind(c, cs.Value(j));
++            }
++        }
++        // Match FindMainShape's first direct simple parent and the shape map's IsSame semantics.
++        for (TDF_ChildIterator it(st->Label()); it.More(); it.Next()) {
++            const TDF_Label& l=it.Value();
++            if (!st->IsSimpleShape(l)) continue;
++            Handle(XCAFDoc_ShapeMapTool) m;
++            // Do not change document state merely to build the index. Use exact stock search instead.
++            if (!l.FindAttribute(XCAFDoc_ShapeMapTool::GetID(),m) || m.IsNull()) {
++                simpleParents.Clear(); components.Clear(); return;
++            }
++            const auto& mp=m->GetMap();
++            for(Standard_Integer i=1;i<=mp.Extent();++i) {
++                const auto& q=mp.FindKey(i);
++                if (q.ShapeType()!=TopAbs_FACE || simpleParents.IsBound(q)) continue;
++                if (simpleParents.Size() + components.Size() >= MaxIndexedFaces) {
++                    simpleParents.Clear(); components.Clear(); return;
++                }
++                simpleParents.Bind(q,l);
++            }
++        }
++        complete = true;
++    }
++};
++static thread_local std::unique_ptr<ExportColorIndex> gExportColorIndex;
++void ClankerBeginColorIndex(bool enabled) {
++    if(enabled) gExportColorIndex.reset(new ExportColorIndex);
++}
++void ClankerEndColorIndex() {
++    gExportColorIndex.reset();
++}
++static bool ExportColorSearch(const TopoDS_Shape& s,TDF_Label& out,const Handle(XCAFDoc_ShapeTool)& st) {
++    if (!gExportColorIndex || s.IsNull() || s.ShapeType()!=TopAbs_FACE) return st->Search(s,out);
++    auto& ix=*gExportColorIndex;
++    if (ix.tool!=st.get()) ix.Build(st);
++    if (!ix.complete) return st->Search(s, out);
++    if (!s.Location().IsIdentity()) {
++        if (st->FindShape(s,out,Standard_True)) return true;
++        if(ix.components.IsBound(s)){out=ix.components.Find(s);return true;}
++    }
++    if (st->FindShape(s,out,Standard_False)) return true;
++    if (!ix.simpleParents.IsBound(s)) return false;
++    // Leave stock behavior (including creating missing sublabels) in place.
++    out=st->AddSubShape(ix.simpleParents.Find(s),s);
++    return !out.IsNull();
++}
+@@ -85 +160 @@
+-    if (!shapeTool->Search (shape, shapeLabel)) {
++    if (!ExportColorSearch (shape, shapeLabel, shapeTool)) {
+--- a/occt-import-js/src/js-interface.cpp
++++ b/occt-import-js/src/js-interface.cpp
+@@ -7,0 +8,2 @@
++void ClankerBeginColorIndex(bool enabled);
++void ClankerEndColorIndex();
+@@ -152 +154,4 @@
+-    const std::vector<uint8_t>& bufferArr = emscripten::vecFromJSArray<std::uint8_t> (buffer);
++    // The Clanker worker passes a Uint8Array. Retain the old generic array API.
++    const std::vector<uint8_t>& bufferArr = buffer.instanceof(emscripten::val::global("Uint8Array"))
++        ? emscripten::convertJSArrayToNumberVector<std::uint8_t> (buffer)
++        : emscripten::vecFromJSArray<std::uint8_t> (buffer);
+@@ -163,0 +169,4 @@
++    struct LocalIndexScope {
++        explicit LocalIndexScope(bool enabled) { ClankerBeginColorIndex(enabled); }
++        ~LocalIndexScope() { ClankerEndColorIndex(); }
++    } indexScope(dynamic_cast<ImporterStep*>(importer.get()) != nullptr);
