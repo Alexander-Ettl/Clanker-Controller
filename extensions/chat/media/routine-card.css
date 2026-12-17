@@ -470,7 +470,7 @@ body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-flow 
 body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-parallel-stage {
   grid-template-columns: repeat(var(--rtn-cols, 2), minmax(0, 1fr));
   gap: 6px;
-  margin-left: 22px;
+  margin-left: 0;
   padding: 7px 8px 8px;
   border: 1px solid rgb(var(--ink) / 0.12);
   border-radius: 9px;
@@ -493,7 +493,7 @@ body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-lane-
   background: rgb(var(--ink) / 0.08);
 }
 
-@container compact-routine (max-width: 350px) {
+@container compact-routine (max-width: 265px) {
   body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-head {
     flex-wrap: wrap;
   }
@@ -741,27 +741,6 @@ body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-lane-
   padding-top: 0;
   padding-bottom: 0;
   min-height: 24px;
-}
-
-/* Detail-level rules: levels 1-2 ultra-minimal, level 3 clean core, levels 4-5 full inline detail */
-body:is([data-detail-level='1'], [data-detail-level='2']) .rtn-lane-state,
-body:is([data-detail-level='1'], [data-detail-level='2']) .rtn-lane-detail,
-body:is([data-detail-level='1'], [data-detail-level='2']) .rtn-lane-actions,
-body:is([data-detail-level='1'], [data-detail-level='2']) .rtn-step-sub,
-body:is([data-detail-level='1'], [data-detail-level='2']) .rtn-branch-chip {
-  display: none;
-}
-body[data-detail-level='3'] .rtn-lane-detail,
-body[data-detail-level='3'] .rtn-lane-actions {
-  display: none;
-}
-body[data-detail-level='4'] .rtn-lane-allow {
-  display: none;
-}
-/* Default when no data-detail-level attribute is set (matches level 3 default) */
-body:not([data-detail-level]) .rtn-lane-detail,
-body:not([data-detail-level]) .rtn-lane-actions {
-  display: none;
 }
 
 /* High-scale overflow drawer (20+ agents: compact bounded list when expanded inline) */
@@ -1550,3 +1529,11 @@ body.lg-lightweight .split-popover {
 body.lg-lightweight .rtn-manifold-path.is-fork-draw,
 body.lg-lightweight .rtn-manifold-pulse,
 body.lg-lightweight .rtn-sup-dot.is-live { animation: none !important; stroke-dashoffset: 0; }
+
+/* Summary status and full lane facts are stable across transcript levels. */
+#transcript :is(.rtn-plain-status, .rtn-lane-plain) { display:none; }
+#transcript .rtn-plain-status.is-intervention { display:inline; color:var(--warning); }
+#transcript :is(.rtn-head, .rtn-spine-notice, .rtn-sup-note, .rtn-spine-step)::before,
+#transcript :is(.rtn-head-node, .rtn-step-node) { display:none; }
+#transcript .routine-block:not(:has(.rtn-manifold))::before,
+#transcript .rtn-parallel-stage.is-unbranched :is(.rtn-lane-spine, .rtn-lane-node) { display:none; }

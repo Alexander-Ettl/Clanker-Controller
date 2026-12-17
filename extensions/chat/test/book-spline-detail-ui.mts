@@ -40,7 +40,7 @@ try {
   } });
   const main = page.locator('#transcript');
   await main.locator('.ia-group').waitFor();
-  await main.locator('.rtn-parallel-stage').nth(1).waitFor();
+  await main.locator('.rtn-parallel-stage').nth(1).waitFor({ state: 'attached' });
 
   for (const [level, width] of [[1, 820], [2, 380], [1, 380], [2, 820]]) {
     await page.setViewportSize({ width, height: width < 400 ? 1100 : 900 });
@@ -52,6 +52,7 @@ try {
       const text = (selector) => [...root.querySelectorAll(selector)].map((el) => el.innerText);
       const connectors = [...root.querySelectorAll('.ia-manifold, .ia-col-spine, .ia-node-diamond, .rtn-manifold, .rtn-lane-spine, .rtn-lane-node, .rtn-head-node')];
       const groups = [...root.querySelectorAll('.ia-group, .rtn-parallel-stage')];
+      const levelName = () => '.ia-head-title';
       return {
         railHidden: ['::before', '::after'].every((pseudo) => getComputedStyle(turn, pseudo).display === 'none'),
         ringHidden: getComputedStyle(turn).backgroundImage === 'none',
@@ -59,16 +60,19 @@ try {
         connectorCount: connectors.length,
         connectorsHidden: connectors.every(hidden),
         solo: text('.ia-single-name'),
-        council: text('.ia-head-title'),
+        council: text(levelName()),
+        groupBodiesVisible: groups.slice(1).every((group) => group.getBoundingClientRect().height > 0) && root.querySelector('.ia-swarm-body').getBoundingClientRect().height > 0,
         reviewers: text('.ia-head-count'),
         reviewSeats: root.querySelectorAll('.ia-col-btn').length,
         stageLabels: text('.rtn-stage-label'),
         laneNames: text('.rtn-lane-title'),
         laneGroups: groups.map((group) => group.querySelectorAll('.rtn-lane-trigger, .ia-col-btn').length),
         groupOverflow: groups.some((group) => group.scrollWidth > group.clientWidth + 1),
-        headersSeparated:
-          root.querySelector('.rtn-head-main').getBoundingClientRect().bottom
-            <= root.querySelector('.rtn-controls').getBoundingClientRect().top + 1,
+        headersSeparated: (() => {
+          const label = root.querySelector('.rtn-head-main').getBoundingClientRect();
+          const control = root.querySelector('.rtn-flow').getBoundingClientRect();
+          return label.bottom <= control.top + 1 || label.right <= control.left + 1;
+        })(),
         overflow: root.scrollWidth > root.clientWidth + 1,
       };
     });
@@ -76,6 +80,7 @@ try {
     assert.ok(state.connectorCount > 0 && state.connectorsHidden);
     assert.deepEqual(state.solo, ['Layout audit']);
     assert.deepEqual(state.council, ['Council · Layout review']);
+    assert.equal(state.groupBodiesVisible, true, 'all levels retain lanes and reviewer content');
     assert.deepEqual(state.reviewers, ['2 reviewers']);
     assert.equal(state.reviewSeats, 2);
     assert.deepEqual(state.stageLabels, ['Parallel worktrees · 2', 'Parallel worktrees · 2']);
@@ -108,7 +113,7 @@ try {
         const path = root.querySelector(selector);
         return path?.getBoundingClientRect().width > 0;
       };
-      return getComputedStyle(root.querySelector('.turn'), '::before').display !== 'none'
+      return getComputedStyle(root.querySelector('.turn'), '::before').display === 'none'
         && visiblePath('.ia-manifold.is-fork svg path')
         && visiblePath('.rtn-manifold.is-fork svg path');
     });

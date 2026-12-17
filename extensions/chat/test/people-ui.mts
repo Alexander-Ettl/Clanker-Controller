@@ -232,7 +232,9 @@ try {
     const card = page.locator('[data-msg-id="gh-event"] .pp-job-card');
     await card.waitFor({ timeout: 3500 });
     assert.doesNotMatch(await card.innerText(), /Internal routing/);
-    assert.equal(await card.getByText('PR #19').getAttribute('data-url'), 'https://github.com/Alexander-Ettl/Clanker-Controller/pull/19');
+    await card.locator('[data-review-title]').click();
+    const openedPR = (await asked('openUrl')).at(-1);
+    assert.equal(openedPR?.url, 'https://github.com/Alexander-Ettl/Clanker-Controller/pull/19');
     for (const width of [1000, 380]) {
       await page.setViewportSize({ width, height: 760 }); await settle();
       await card.scrollIntoViewIfNeeded();
@@ -421,7 +423,7 @@ try {
     await bar.waitFor({ timeout: 5000 });
     assert.match(await bar.innerText(), /Applied locally/);
     assert.doesNotMatch(await bar.innerText(), /Merge|Apply\b/);
-    await bar.getByText('Inspect diff').click();
+    await bar.click();
     const diff = await page.evaluate(() => (window as any).sent.filter((m: any) => m.type === 'gitTreeAction').at(-1));
     assert.equal(diff.diffBase, 'a'.repeat(40));
     await bar.screenshot({ path: path.join(outDir, `dot-applied-${theme}.png`) });
@@ -432,7 +434,8 @@ try {
     await settle();
     const restored = page.locator('.dots-worktree-bar').last();
     assert.match(await restored.innerText(), /Ready to review/);
-    await restored.getByText('Apply', { exact: true }).click();
+    await restored.focus(); await page.keyboard.press('Shift+F10');
+    await page.getByRole('menuitem', { name: 'Apply changes' }).click();
     const apply = await page.evaluate(() => (window as any).sent.filter((m: any) => m.type === 'gitTreeAction').at(-1));
     assert.equal(apply.action, 'applyDot');
     assert.equal(apply.taskId, 'task-87654321');
