@@ -4844,15 +4844,19 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
 .msg-pending.is-emote:not(.is-emote-only) .pending-label {
   min-width: 0;
 }
-/* Compact activity gets one true capsule; only the three small marks breathe. */
-.pending-activity-dots { display: none; }
+/* Compact Emote experiments. The body data attribute selects a skin, not an activity state. */
+.pending-compact-meter, .pending-compact-orbit { display: none; }
 .msg-pending.is-emote.is-emote-only {
+  --compact-cue: color-mix(in srgb, var(--agent) 55%, var(--text-secondary));
+  --compact-quiet: color-mix(in srgb, var(--compact-cue) 31%, transparent);
   display: inline-flex;
+  box-sizing: border-box;
   align-items: center;
   justify-content: center;
   gap: 7px;
-  min-height: 30px;
-  padding: 5px 10px;
+  inline-size: 62px;
+  block-size: 30px;
+  padding: 0 8px;
   border-radius: var(--pill);
   animation: none;
 }
@@ -4867,32 +4871,153 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
   height: 18px;
   animation: none;
 }
-.msg-pending.is-emote.is-emote-only .pending-activity-dots {
+
+/* V1 · glass rim: accent is confined to the hairline, not a second spinner. */
+@property --compact-rim-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 25deg;
+}
+body[data-compact-variant="v1"] .msg-pending.is-emote-only.is-compact-active::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  padding: 1px;
+  border-radius: inherit;
+  background: conic-gradient(from var(--compact-rim-angle), transparent 3%, var(--compact-quiet) 13%, var(--compact-cue) 22%, transparent 36%);
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+}
+@keyframes compact-rim-turn { to { --compact-rim-angle: 385deg; } }
+
+/* V2 · a miniature Clanker orb, filled while working and hollow when waiting. */
+body[data-compact-variant="v2"] .msg-pending.is-emote.is-emote-only > .pending-orb {
+  display: block;
+  order: 1;
+  width: 8px;
+  height: 8px;
+  margin: 0;
+  border: 1px solid var(--compact-cue);
+  background: transparent;
+  box-shadow: none;
+}
+body[data-compact-variant="v2"] .msg-pending.is-emote-only > .pending-orb::before,
+body[data-compact-variant="v2"] .msg-pending.is-emote-only > .pending-orb::after { content: none; }
+body[data-compact-variant="v2"] .msg-pending.is-emote-only.is-compact-active > .pending-orb {
+  background: radial-gradient(circle at 30% 25%, rgb(var(--sheen) / 0.46), transparent 62%), var(--compact-cue);
+  box-shadow: 0 0 4px var(--compact-quiet);
+}
+@keyframes compact-orb-breath {
+  0%, 100% { opacity: 0.62; }
+  52% { opacity: 1; }
+}
+
+/* V3 · a short upright meter, with one continuous low baseline when waiting. */
+body[data-compact-variant="v3"] .msg-pending.is-emote-only > .pending-compact-meter {
   display: inline-flex;
-  align-items: center;
+  position: relative;
+  align-items: flex-end;
+  gap: 2px;
   flex: none;
-  gap: 3px;
-  color: var(--text-secondary);
+  inline-size: 10px;
+  block-size: 9px;
 }
-.pending-activity-dots i {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: currentColor;
-  opacity: 0.54;
+.pending-compact-meter i {
+  inline-size: 2px;
+  block-size: 5px;
+  border-radius: 2px;
+  background: var(--compact-cue);
+  transform-origin: center bottom;
 }
-.is-compact-active .pending-activity-dots i { animation: compact-activity-wave 1.65s ease-in-out infinite; }
-.is-compact-active .pending-activity-dots i:nth-child(2) { animation-delay: 0.14s; }
-.is-compact-active .pending-activity-dots i:nth-child(3) { animation-delay: 0.28s; }
-@keyframes compact-activity-wave {
-  0%, 62%, 100% { opacity: 0.46; }
-  27% { opacity: 0.9; }
+.pending-compact-meter i:nth-child(2) { block-size: 9px; }
+.pending-compact-meter i:nth-child(3) { block-size: 6px; }
+.msg-pending.is-emote-only:not(.is-compact-active) .pending-compact-meter i { visibility: hidden; }
+.msg-pending.is-emote-only:not(.is-compact-active) .pending-compact-meter::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 0;
+  block-size: 1.5px;
+  border-radius: 2px;
+  background: var(--compact-quiet);
 }
-@media (prefers-reduced-motion: reduce) {
-  .is-compact-active .pending-activity-dots i { animation: none; }
+@keyframes compact-meter-sway {
+  0%, 100% { transform: scaleY(0.7); opacity: 0.64; }
+  44% { transform: scaleY(1); opacity: 1; }
 }
-[data-reduced-effects] .is-compact-active .pending-activity-dots i,
-[data-webview-hidden] .is-compact-active .pending-activity-dots i { animation: none; }
+
+/* V4 · emoji only, with a quiet trace low in the glass. */
+body[data-compact-variant="v4"] .msg-pending.is-emote-only::after {
+  content: '';
+  position: absolute;
+  inset: auto 12px 2px;
+  block-size: 1.5px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, transparent, var(--compact-quiet), transparent);
+  pointer-events: none;
+}
+body[data-compact-variant="v4"] .msg-pending.is-emote-only.is-compact-active::after {
+  background: linear-gradient(90deg, transparent 10%, var(--compact-cue) 48%, transparent 70%) 50% 0 / 190% 100% no-repeat;
+  opacity: 0.68;
+}
+@keyframes compact-trace-pass {
+  0%, 100% { background-position: 0% 0; opacity: 0.38; }
+  55% { background-position: 100% 0; opacity: 0.82; }
+}
+
+/* V5 · a small medallion and a single vector arc. The waiting ring remains closed. */
+body[data-compact-variant="v5"] .msg-pending.is-emote-only {
+  inline-size: 32px;
+  block-size: 32px;
+  padding: 0;
+}
+body[data-compact-variant="v5"] .msg-pending.is-emote-only > .pending-compact-orbit {
+  display: block;
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  color: var(--compact-quiet);
+  pointer-events: none;
+}
+.pending-compact-orbit circle {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.msg-pending.is-emote-only.is-compact-active .pending-compact-orbit {
+  color: var(--compact-cue);
+  transform: rotate(-80deg);
+}
+.msg-pending.is-emote-only.is-compact-active .pending-compact-orbit circle {
+  stroke-dasharray: 26 74;
+  stroke-linecap: round;
+}
+@keyframes compact-orbit-turn { to { transform: rotate(280deg); } }
+
+/* Animation is opt-in: quiet waiting/hidden/reduced states never start these effects. */
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-reduced-effects], [data-webview-hidden]) {
+    & body[data-compact-variant="v1"] .msg-pending.is-emote-only.is-compact-active::before {
+      animation: compact-rim-turn 3.4s linear infinite;
+    }
+    & body[data-compact-variant="v2"] .msg-pending.is-emote-only.is-compact-active > .pending-orb {
+      animation: compact-orb-breath 2.45s ease-in-out infinite;
+    }
+    & body[data-compact-variant="v3"] .msg-pending.is-emote-only.is-compact-active .pending-compact-meter i {
+      animation: compact-meter-sway 1.8s ease-in-out infinite;
+      &:nth-child(2) { animation-delay: -0.5s; }
+      &:nth-child(3) { animation-delay: -0.85s; }
+    }
+    & body[data-compact-variant="v4"] .msg-pending.is-emote-only.is-compact-active::after {
+      animation: compact-trace-pass 2.8s ease-in-out infinite;
+    }
+    & body[data-compact-variant="v5"] .msg-pending.is-emote-only.is-compact-active > .pending-compact-orbit {
+      animation: compact-orbit-turn 2.9s linear infinite;
+    }
+  }
+}
 .msg-pending.is-emote.is-emote-only :is(
   .pending-orb,
   .pending-tool-icon,

@@ -9382,6 +9382,7 @@
   const isMac = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '');
   const normalizeStatusWording = (mode) => (window.ClankerStatusWords?.normalizeMode ? window.ClankerStatusWords.normalizeMode(mode) : (['plain', 'emote', 'expressive', 'silly', 'unhinged'].includes(mode) ? mode : 'expressive'));
   let statusWordingMode = normalizeStatusWording(window.STATUS_WORDING);
+  document.body.dataset.compactVariant ||= 'v1';
   let ctrlEnterBehavior = window.CTRL_ENTER_BEHAVIOR === 'interrupt' ? 'interrupt' : 'steer';
   window.addEventListener('clanker-ctrl-enter-changed', (ev: Event) => {
     const mode = (ev as CustomEvent)?.detail?.mode;
@@ -9401,7 +9402,7 @@
   function createPendingIndicator() {
     const el = document.createElement('div');
     el.className = 'msg-pending';
-    el.innerHTML = '<span class="pending-orb" aria-hidden="true"></span><span class="pending-emote" aria-hidden="true" hidden></span><span class="pending-activity-dots" aria-hidden="true"><i></i><i></i><i></i></span><span class="pending-tool-icon" aria-hidden="true" hidden></span><span class="pending-head"><span class="pending-label" aria-hidden="true">Thinking</span><span class="pending-time" aria-hidden="true"></span><span class="pending-total-time" aria-hidden="true"></span></span><span class="pending-detail"></span><span class="pending-tokens"></span><span class="pending-progress" role="progressbar" aria-label="Getting ready" hidden><i></i></span><span class="pending-live" role="status" aria-live="polite" aria-atomic="true"></span>';
+    el.innerHTML = '<span class="pending-orb" aria-hidden="true"></span><span class="pending-emote" aria-hidden="true" hidden></span><span class="pending-compact-meter" aria-hidden="true"><i></i><i></i><i></i></span><svg class="pending-compact-orbit" aria-hidden="true" focusable="false" viewBox="0 0 32 32"><circle cx="16" cy="16" r="14.75" pathLength="100"></circle></svg><span class="pending-tool-icon" aria-hidden="true" hidden></span><span class="pending-head"><span class="pending-label" aria-hidden="true">Thinking</span><span class="pending-time" aria-hidden="true"></span><span class="pending-total-time" aria-hidden="true"></span></span><span class="pending-detail"></span><span class="pending-tokens"></span><span class="pending-progress" role="progressbar" aria-label="Getting ready" hidden><i></i></span><span class="pending-live" role="status" aria-live="polite" aria-atomic="true"></span>';
     return el;
   }
   const pendingEl = createPendingIndicator();
