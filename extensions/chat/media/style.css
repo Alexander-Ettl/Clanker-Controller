@@ -8211,6 +8211,33 @@ body[data-detail-level='2'] .transcript:not([data-detail-level]) .unrendered-fla
 body[data-detail-level='2'] .transcript:not([data-detail-level]) .turn > .tool-card.is-error { margin-top: 0; }
 body[data-detail-level='2'] .transcript:not([data-detail-level]) .turn > .tool-card.is-error + .tool-card.is-error { margin-top: -9px; }
 
+/* Quiet shell steps keep a named status and the ordinary error/output controls, not inline command text.
+   This only applies to the main chat; the Agents inspector and intentional previews keep their detail. */
+.tool-shell > summary > :is(.tool-shell-running, .tool-shell-failed) {
+  display: none;
+  flex: 1;
+  min-width: 0;
+  font: 500 12px var(--font-text);
+  color: var(--text-secondary);
+}
+.tool-shell > summary > .tool-shell-failed { color: var(--fg-red); }
+body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) #transcript
+  :is(.msg-pending.is-tool:has(> .pending-tool-icon[data-kind='shell']) > .pending-detail,
+      .tool-shell.is-running > summary > :is(.tool-name, .tool-label),
+      .tool-shell.is-running > .tool-body .tv-cmd),
+body:is([data-detail-level='1'], [data-detail-level='2']) #transcript
+  :is(.tool-shell.is-error:not(.is-running) > summary > :is(.tool-name, .tool-label),
+      .tool-shell.is-error:not(.is-running) > .tool-body .tv-cmd) { display: none; }
+body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) #transcript .tool-shell.is-running > summary > .tool-shell-running,
+body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .tool-shell.is-error:not(.is-running) > summary > .tool-shell-failed { display: inline; }
+body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) #transcript
+  .msg-pending.is-tool:not(.is-emote-only):has(> .pending-tool-icon[data-kind='shell']) {
+  border-radius: var(--pill);
+  padding: 6px 12px 6px 10px;
+}
+body:is([data-detail-level='1'], [data-detail-level='2'], [data-detail-level='3']) #transcript
+  .msg-pending.is-tool:has(> .pending-tool-icon[data-kind='shell']) :is(.pending-tool-icon, .pending-emote) { grid-row: 1; }
+
 /* Level 3 shows the current thought and active stretch of tools; earlier thoughts and steps roll into one collapsed "N steps" row. */
 :is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .turn > .tool-card:not(.tool-todo):not(.has-mcp-app):has(~ :is(.msg-assistant, .tool-todo, .thought-fold)),
 :is(body[data-detail-level='3'] .transcript:not([data-detail-level]), .transcript[data-detail-level='3']) .turn.is-done > .tool-card:not(.tool-todo):not(.has-mcp-app) { display: none; }

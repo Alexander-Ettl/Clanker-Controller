@@ -133,6 +133,8 @@ export const scenarios = [
     await send({ type: 'detailLevel', level: 1 });
     assert.equal(await status.isVisible(), true);
     await send({ type: 'tool_start', name: 'shell', toolId: 'quick', command: 'git status --short' });
+    assert.equal(await status.locator('.pending-detail').isVisible(), false, 'the inline command stays hidden at level 1');
+    await send({ type: 'detailLevel', level: 4 });
     assert.equal(await status.locator('.pending-detail').innerText(), command, 'a newer command cannot hide ongoing work');
     await send({ type: 'tool_end', toolId: 'quick' });
     await send({ type: 'tool_end', toolId: 'benchmark' });
