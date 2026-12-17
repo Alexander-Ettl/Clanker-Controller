@@ -4255,7 +4255,7 @@
       } else if (cli.path && note && (!note.ok || Date.now() - note.completedAt < 5000)) {
         const outcome = document.createElement('p');
         outcome.className = `cs-update-note ${note.ok ? 'is-ok' : 'is-error'} cs-provider-note`;
-        outcome.textContent = note.ok ? 'Update complete.' : note.text;
+        outcome.textContent = note.ok && agent !== 'grok' ? 'Update complete.' : note.text;
         card.append(outcome);
       }
       if (appUpdating) {

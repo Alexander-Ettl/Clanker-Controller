@@ -233,3 +233,175 @@ test('a CLI updater that exits 0 without upgrading surfaces a failure note inste
   assert.equal(snap.notes.claude.ok, false);
   assert.match(snap.notes.claude.text, /up to date.*still v2\.1\.326.*latest v2\.1\.332/i);
 });
+
+// A process fixture records each invocation; running a live Grok binary, installer
+// or network lookup in this suite is never necessary.
+const grokBinary = '/fixture/grok';
+const currentGrok = '1.0.106';
+const latestGrok = '1.0.110';
+const checkGrokArgs = ['--no-auto-update', 'update', '--check', '--json'];
+const installGrokArgs = ['--no-auto-update', 'update'];
+const cliResult = (overrides = {}) => ({ ok: true, code: 0, stdout: '', stderr: '', timedOut: false, signal: null, spawnError: null, ...overrides });
+const grokStatus = (overrides = {}) => cliResult({ stdout: JSON.stringify({
+  currentVersion: currentGrok, latestVersion: latestGrok, updateAvailable: true, installer: 'internal', channel: 'stable', error: null, ...overrides,
+}) });
+function fakeGrok(steps) {
+  let index = 0;
+  return {
+    run: async (file, args, timeout, onLine, input, agent) => {
+      assert.equal(file, grokBinary);
+      assert.equal(agent, 'grok');
+      assert.equal(input, '');
+      const [expected, result, lines = []] = steps[index++] || [];
+      assert.deepEqual(args, expected, 'no unplanned process call');
+      assert.equal(timeout, expected.length === 4 ? 20000 : 180000);
+      lines.forEach(line => onLine?.(line));
+      return result;
+    },
+    done: () => assert.equal(index, steps.length),
+  };
+}
+const { checkGrokUpdate, updateGrok } = require('../lib/cli-tools.ts');
+
+test('Grok uses the selected binary, reported channel and full semver, not global npm latest', async () => {
+  const mock = fakeGrok([[checkGrokArgs, grokStatus({
+    channel: 'alpha', currentVersion: '1.0.110-alpha.1', latestVersion: '1.0.110', updateAvailable: true,
+  })]]);
+  const actual = await checkGrokUpdate(grokBinary, mock.run);
+  assert.deepEqual(actual, { installer: 'internal', version: '1.0.110-alpha.1', latest: '1.0.110', outdated: true, error: null });
+  mock.done();
+});
+
+test('Grok no-op does not launch an updater even when the channel reports a higher but policy-blocked release', async () => {
+  const mock = fakeGrok([[checkGrokArgs, grokStatus({ updateAvailable: false })]]);
+  const result = await updateGrok(grokBinary, undefined, mock.run);
+  assert.equal(result.ok, true);
+  assert.match(result.message, /no update available.*1\.0\.106/i);
+  assert.equal(result.verifiedStatus.outdated, false);
+  mock.done();
+});
+
+test('Grok updates the same installation, verifies the post-update version and hides raw process output', async () => {
+  const mock = fakeGrok([
+    [checkGrokArgs, grokStatus()],
+    [installGrokArgs, cliResult(), ['Downloading package in /fixture/bin', 'Installing now', 'file details withheld']],
+    [checkGrokArgs, grokStatus({ currentVersion: latestGrok, updateAvailable: false })],
+  ]);
+  const progress = [];
+  const result = await updateGrok(grokBinary, line => progress.push(line), mock.run);
+  assert.deepEqual(progress, ['Downloading Grok…', 'Installing Grok…']);
+  assert.deepEqual(result, { ok: true, message: 'Grok updated to 1.0.110.',
+    verifiedStatus: { version: latestGrok, latest: latestGrok, outdated: false, error: null } });
+  mock.done();
+});
+
+test('Grok process failure clears the in-progress state and permits a fresh retry', async () => {
+  const mock = fakeGrok([
+    [checkGrokArgs, grokStatus()],
+    [installGrokArgs, cliResult({ ok: false, timedOut: true, code: null, stderr: '/fixture/private' })],
+    [checkGrokArgs, grokStatus()],
+    [checkGrokArgs, grokStatus()],
+    [installGrokArgs, cliResult()],
+    [checkGrokArgs, grokStatus({ currentVersion: latestGrok, updateAvailable: false })],
+  ]);
+  const f = fixture({ updateCliImpl: (_agent, onLine) => updateGrok(grokBinary, onLine, mock.run),
+    installedVersionImpl: () => { throw new Error('verified Grok status should avoid a separate poll'); },
+    releaseStatusImpl: () => { throw new Error('verified Grok status should avoid a separate poll'); } });
+  f.hub.versions = { grok: { version: currentGrok, latest: latestGrok, outdated: true, error: null } };
+  await f.hub.update('grok');
+  let snap = f.hub.snapshot();
+  assert.equal(snap.updating.grok, undefined);
+  assert.equal(snap.notes.grok.ok, false);
+  assert.match(snap.notes.grok.text, /timed out.*retry/i);
+  assert.doesNotMatch(snap.notes.grok.text, /fixture/);
+  assert.deepEqual(snap.updates, ['grok']);
+  await f.hub.update('grok');
+  snap = f.hub.snapshot();
+  assert.equal(snap.updating.grok, undefined);
+  assert.equal(snap.notes.grok.ok, true);
+  assert.equal(snap.versions.grok.version, latestGrok);
+  assert.deepEqual(snap.updates, []);
+  mock.done();
+});
+
+test('Grok does not claim success when the updater exits 0 but the version is unchanged or unreadable', async () => {
+  for (const [resultAfter, message] of [
+    [grokStatus(), /still on 1\.0\.106/],
+    [cliResult({ stdout: 'could not parse' }), /version could not be verified/],
+    [grokStatus({ currentVersion: '1.0.110', installer: 'npm', updateAvailable: false }), /could not be verified|still/i],
+  ]) {
+    const mock = fakeGrok([[checkGrokArgs, grokStatus()], [installGrokArgs, cliResult()], [checkGrokArgs, resultAfter]]);
+    const result = await updateGrok(grokBinary, undefined, mock.run);
+    assert.equal(result.ok, false);
+    assert.match(result.message, message);
+    mock.done();
+  }
+});
+
+test('unknown version, npm probe errors, and WinGet never switch installers or start a write', async () => {
+  for (const [probe, advice] of [
+    [grokStatus({ currentVersion: null }), /could not confirm/],
+    [grokStatus({ installer: null }), /did not identify its installer/],
+    [grokStatus({ installer: 'npm', latestVersion: null, error: 'program not found (os error 2)' }), /Node\.js and npm on PATH/],
+    [grokStatus({ installer: 'winget' }), /WinGet/],
+  ]) {
+    const mock = fakeGrok([[checkGrokArgs, probe]]);
+    const result = await updateGrok(grokBinary, undefined, mock.run);
+    assert.equal(result.ok, false);
+    assert.equal(result.verifiedStatus.outdated, false);
+    assert.match(result.message, advice);
+    mock.done();
+  }
+});
+
+test('Grok uses the matching npm/Node prefix for a positively identified POSIX npm install', { skip: process.platform === 'win32' }, () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { headlessEnv } = require('../lib/binary-locator.ts');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'grok-npm-'));
+  const bin = path.join(root, 'bin');
+  const pkg = path.join(root, 'lib', 'node_modules', '@xai-official', 'grok', 'bin');
+  const before = process.env.PATH;
+  try {
+    fs.mkdirSync(bin);
+    fs.mkdirSync(pkg, { recursive: true });
+    const target = path.join(pkg, 'grok');
+    // These are inert fixtures. They are never executed.
+    for (const file of [target, path.join(bin, 'node'), path.join(bin, 'npm')]) fs.writeFileSync(file, '', { mode: 0o755 });
+    const npmGrok = path.join(bin, 'grok');
+    fs.symlinkSync(target, npmGrok);
+    process.env.PATH = ['/fixture/other-node/bin', bin].join(path.delimiter);
+    assert.deepEqual(headlessEnv(npmGrok), {
+      PATH: [bin, '/fixture/other-node/bin'].join(path.delimiter), GROK_MANAGED_BY_NPM: '1',
+    });
+    fs.unlinkSync(npmGrok);
+    fs.writeFileSync(npmGrok, '', { mode: 0o755 });
+    assert.equal(headlessEnv(npmGrok).GROK_MANAGED_BY_NPM, undefined);
+  } finally {
+    if (before === undefined) delete process.env.PATH;
+    else process.env.PATH = before;
+    fs.rmSync(root, { force: true, recursive: true });
+  }
+});
+
+test('Grok Windows npm shim resolves the official extensionless launcher through adjacent Node', () => {
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const path = require('node:path');
+  const { resolveShim } = require('../lib/binary-locator.ts');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grok-npm-shim-'));
+  const shim = path.join(dir, 'grok.cmd');
+  const node = path.join(dir, 'node.exe');
+  const relative = 'node_modules\\@xai-official\\grok\\bin\\grok';
+  const launcher = path.join(dir, relative);
+  try {
+    fs.mkdirSync(path.dirname(launcher), { recursive: true });
+    fs.writeFileSync(launcher, '');
+    fs.writeFileSync(node, '');
+    fs.writeFileSync(shim, '"%_prog%" "%dp0%\\' + relative + '" %*');
+    assert.deepEqual(resolveShim(shim), { command: node, args: [launcher] });
+    fs.writeFileSync(shim, '"%_prog%" "%dp0%\\node_modules\\unrelated\\bin\\program" %*');
+    assert.equal(resolveShim(shim), null);
+  } finally { fs.rmSync(dir, { force: true, recursive: true }); }
+});

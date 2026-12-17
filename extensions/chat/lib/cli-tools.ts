@@ -98,6 +98,7 @@ interface AppProgressUpdate {
 interface UpdateOutcome {
   ok: boolean;
   message: string;
+  verifiedStatus?: VersionInfo;
 }
 
 interface UpdateNote {
@@ -400,13 +401,92 @@ function runCli(
 async function installedVersion(agent: string): Promise<string | null> {
   const file = locate(agent).path;
   if (!file) return null;
-  const args = providers.get(agent)?.versionArgs || ['--version'];
+  const args = agent === 'grok' ? ['--no-auto-update', '--version'] : providers.get(agent)?.versionArgs || ['--version'];
   for (const timeout of [10000, 25000]) {
     const { stdout, stderr } = await runCli(file, args, timeout, undefined, '', agent);
     const version = parseVersion(stdout) || parseVersion(stderr);
     if (version) return version;
   }
   return null;
+}
+
+type GrokInstaller = 'internal' | 'npm' | 'gh-release' | 'winget';
+type GrokStatus = VersionInfo & { installer: GrokInstaller | null };
+
+const GROK_CHECK = ['--no-auto-update', 'update', '--check', '--json'];
+const GROK_MANUAL_NPM = 'For an npm install, open a terminal with Node.js and npm on PATH and run npm install -g @xai-official/grok@latest.';
+const GROK_MANUAL_WINGET = 'Quit Grok, then update it through WinGet (xAI.GrokBuild).';
+
+function grokVersion(value: unknown): string | null {
+  return typeof value === 'string' && value.length < 100
+    && /^\d+\.\d+\.\d+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/u.test(value) ? value : null;
+}
+
+function grokFailure(result: CliRunResult, installer: GrokInstaller | null, verb: 'check' | 'update', detail = ''): string {
+  const hint = installer === 'npm' ? GROK_MANUAL_NPM : 'Close other Grok sessions, then retry or run grok update in a terminal.';
+  // Use diagnostics to classify the failure, not to echo CLI output (which may contain private paths or credentials).
+  const output = detail + '\n' + result.stderr;
+  const reason = result.timedOut ? 'timed out'
+    : result.spawnError === 'ENOENT' || /program not found|no such file or directory|command not found|os error 2\b/i.test(output) ? 'could not start a required program'
+      : /permission denied|access is denied|eacces|eperm|sharing violation|os error (?:5|13|32)\b/i.test(output) ? 'could not access the installation'
+        : result.code ? 'failed (exit ' + result.code + ')' : 'could not confirm the installed release';
+  return 'Grok ' + verb + ' ' + reason + '. ' + hint;
+}
+
+// Ask the exact CLI we're using. A global npm dist-tag says nothing about a native,
+// WinGet, alpha, or policy-pinned installation. xAI's JSON can carry "error" even on exit 0.
+async function checkGrokUpdate(file: string, run: typeof runCli = runCli): Promise<GrokStatus> {
+  const result = await run(file, GROK_CHECK, 20000, undefined, '', 'grok');
+  let raw: Record<string, unknown> | null = null;
+  try {
+    const data: unknown = JSON.parse(result.stdout.trim());
+    if (data && typeof data === 'object' && !Array.isArray(data)) raw = data as Record<string, unknown>;
+  } catch { /* Older or broken launchers may not produce JSON. */ }
+  const route = raw?.installer;
+  const installer = route === 'internal' || route === 'npm' || route === 'gh-release' || route === 'winget' ? route : null;
+  const version = grokVersion(raw?.currentVersion);
+  const latest = grokVersion(raw?.latestVersion);
+  const detail = typeof raw?.error === 'string' ? raw.error : '';
+  if (!result.ok || !raw || detail || (raw.error != null && typeof raw.error !== 'string')
+      || !version || !latest || typeof raw.updateAvailable !== 'boolean') {
+    return { version, latest: null, outdated: false, installer, error: grokFailure(result, installer, 'check', detail) };
+  }
+  if (installer === 'winget' && raw.updateAvailable) return { version, latest: null, outdated: false, installer, error: GROK_MANUAL_WINGET };
+  if (!installer && raw.updateAvailable) {
+    return { version, latest: null, outdated: false, installer, error: 'Grok did not identify its installer. Update it using the original installation method.' };
+  }
+  return { version, latest, outdated: raw.updateAvailable, installer, error: null };
+}
+
+async function updateGrok(file: string, onLine?: (line: string) => void, run: typeof runCli = runCli): Promise<UpdateOutcome> {
+  const snapshot = ({ version, latest, error, outdated }: GrokStatus): VersionInfo => ({ version, latest, error, outdated });
+  const before = await checkGrokUpdate(file, run);
+  if (before.error) return { ok: false, message: before.error, verifiedStatus: snapshot(before) };
+  if (!before.outdated) {
+    const message = before.version === before.latest ? 'Grok is already up to date' : 'No update available for this Grok installation';
+    return { ok: true, message: message + ' (' + before.version + ').', verifiedStatus: snapshot(before) };
+  }
+  // Never run an installer script, select a different package or override xAI policy.
+  const result = await run(file, ['--no-auto-update', 'update'], 180000, onLine ? line => {
+    // Official progress can include personal paths. Keep the existing UI progress estimate and use safe phase labels.
+    if (/download/i.test(line)) onLine('Downloading Grok…');
+    else if (/install|extract/i.test(line)) onLine('Installing Grok…');
+  } : undefined, '', 'grok');
+  const after = await checkGrokUpdate(file, run);
+  // A concurrent updater can succeed even if our invocation fails. Require a newly
+  // observed version of the same kind, not just an exit code or a message.
+  const changed = Boolean(after.version && before.version !== after.version && before.installer === after.installer);
+  if (changed && (after.version === before.latest || (!after.error && !after.outdated))) {
+    return { ok: true, message: 'Grok updated to ' + after.version + '.', verifiedStatus: snapshot(after) };
+  }
+  const verifiedStatus = snapshot(after.error && (!after.version || after.version === before.version) ? before : after);
+  const sameInstall = before.installer === after.installer;
+  if (!result.ok) return { ok: false, message: grokFailure(result, before.installer, 'update'), verifiedStatus };
+  const message = after.error || !sameInstall
+    ? 'Grok ran its updater, but the installed version could not be verified. Select Check, then retry if an update is still offered.'
+    : 'Grok is still ' + (!changed ? 'on ' + before.version : 'below the available release')
+      + '. Close other Grok sessions and retry. If it persists, run grok update in a terminal.';
+  return { ok: false, message, verifiedStatus };
 }
 
 /** The newest release: the provider's own `latestVersion(fetch)` when it has one (agy is not on npm), else the npm registry. */
@@ -429,12 +509,24 @@ async function latestVersion(agent: string, fetchImpl: FetchLike = fetchRelease)
 }
 
 async function releaseStatus(agent: string, fetchImpl?: FetchLike): Promise<ReleaseStatusResult> {
+  if (agent === 'grok') {
+    const file = locate(agent).path;
+    if (!file) return { latest: null, error: null };
+    const { latest, error } = await checkGrokUpdate(file);
+    return { latest, error };
+  }
   try { return { latest: await latestVersion(agent, fetchImpl), error: null }; }
   catch (error: unknown) { return { latest: null, error: errorCauseOrMessage(error) }; }
 }
 
 async function checkVersions(): Promise<Record<string, VersionInfo>> {
   const entries = await Promise.all(providers.ids().filter((agent) => !providers.get(agent)?.isAcp).map(async (agent): Promise<[string, VersionInfo]> => {
+    if (agent === 'grok') {
+      const file = locate(agent).path;
+      if (!file) return [agent, { version: null, latest: null, error: null, outdated: false }];
+      const { version, latest, error, outdated } = await checkGrokUpdate(file);
+      return [agent, { version: version || await installedVersion(agent), latest, error, outdated }];
+    }
     const [version, release] = await Promise.all([installedVersion(agent), releaseStatus(agent)]);
     return [agent, { version, ...release, outdated: Boolean(version && release.latest && isNewer(release.latest, version)) }];
   }));
@@ -445,6 +537,7 @@ async function checkVersions(): Promise<Record<string, VersionInfo>> {
 async function updateCli(agent: string, onLine?: (line: string) => void): Promise<UpdateOutcome> {
   const file = locate(agent).path;
   if (!file) return { ok: false, message: 'CLI not found' };
+  if (agent === 'grok') return updateGrok(file, onLine);
   const { ok, stdout, stderr } = await runCli(file, providers.get(agent)?.updateArgs || ['update'], 180000, onLine, '', agent);
   // npm's cleanup warnings are noise; the last line that is not one carries the outcome.
   const lines = (ok ? stdout : stderr || stdout).split(/\r?\n/).map((line) => line.trim()).filter((line) => line && !/^npm warn/i.test(line));
@@ -712,10 +805,11 @@ class CliHub {
     return this.versionCheck;
   }
 
-  setVersion(agent: string, info: VersionInfo): void {
+  setVersion(agent: string, info: VersionInfo, clearResolvedError = true): void {
     this.versions = { ...this.versions, [agent]: info };
     const existingNote = this.notes[agent];
-    if (info.version && info.latest && !isNewer(info.latest, info.version) && typeof existingNote === 'object' && existingNote?.ok === false) {
+    const current = agent === 'grok' ? info.version === info.latest && !info.error && !info.outdated : !isNewer(info.latest, info.version);
+    if (clearResolvedError && info.version && info.latest && current && typeof existingNote === 'object' && existingNote?.ok === false) {
       const { [agent]: _staleNote, ...notes } = this.notes;
       this.notes = notes;
     }
@@ -735,7 +829,8 @@ class CliHub {
       .map(async ([agent, info]) => {
         const version = await this.installedVersion(agent);
         if (!version || this.updating[agent] || this.versions[agent] !== info) return;
-        this.setVersion(agent, { ...info, version, outdated: Boolean(info.latest && isNewer(info.latest, version)) });
+        const outdated = agent === 'grok' ? info.outdated && info.latest !== version : Boolean(info.latest && isNewer(info.latest, version));
+        this.setVersion(agent, { ...info, version, outdated });
       })).finally(() => {
       this.installedCheck = null;
       this.push();
@@ -884,7 +979,12 @@ class CliHub {
     try {
       await this.beforeUpdate(agent);
       result = await this.updateCli(agent, background ? undefined : track);
-      [version, release] = await Promise.all([this.installedVersion(agent), this.releaseStatus(agent)]);
+      if (result.verifiedStatus) {
+        version = result.verifiedStatus.version || previousVersion;
+        release = result.verifiedStatus;
+      } else {
+        [version, release] = await Promise.all([this.installedVersion(agent), this.releaseStatus(agent)]);
+      }
     } catch (error: unknown) {
       const message = errorMessageOf(error);
       result = { ok: false, message };
@@ -895,15 +995,15 @@ class CliHub {
     const { [agent]: _done, ...rest } = this.updating;
     this.updating = rest;
     // Keep the last known release if a post-update network lookup fails.
-    const latest = release.latest || this.versions[agent]?.latest || null;
-    const outdated = Boolean(version && latest && isNewer(latest, version));
+    const latest = result.verifiedStatus ? release.latest : release.latest || this.versions[agent]?.latest || null;
+    const outdated = result.verifiedStatus?.outdated ?? Boolean(version && latest && isNewer(latest, version));
     // A CLI updater can exit 0 without upgrading (e.g. channel lag or a mismatched release track): surface its message instead of claiming success.
-    const unchanged = Boolean(result.ok && outdated && previousVersion && version === previousVersion);
+    const unchanged = !result.verifiedStatus && Boolean(result.ok && outdated && previousVersion && version === previousVersion);
     const noteText = unchanged
       ? (result.message && result.message !== 'Updated' ? `${result.message} (still v${version}, latest v${latest})` : `Still on v${version} after update (latest v${latest})`)
       : result.message;
     this.notes = { ...this.notes, [agent]: { ok: result.ok && !unchanged, text: noteText, completedAt: Date.now() } };
-    this.setVersion(agent, { version, ...release, latest, outdated });
+    this.setVersion(agent, { version, latest, error: release.error, outdated }, !result.verifiedStatus);
     this.push();
   }
 
@@ -1004,4 +1104,4 @@ const checkDesktopApps = (): Promise<Record<string, DesktopAppInfo>> => desktopA
   },
 });
 
-module.exports = { checkDesktopApps, parseVersion, parseAgyLatest, isNewer, parseCodexModels, parseClaudeModels, parseAgyModels, checkVersions, releaseStatus, updateCli, fetchModels, installedVersion, runCli, CliHub, providerBusy };
+module.exports = { checkDesktopApps, parseVersion, parseAgyLatest, isNewer, parseCodexModels, parseClaudeModels, parseAgyModels, checkVersions, releaseStatus, updateCli, fetchModels, installedVersion, runCli, CliHub, providerBusy, checkGrokUpdate, updateGrok };

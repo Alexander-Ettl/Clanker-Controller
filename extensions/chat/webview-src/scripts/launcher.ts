@@ -160,7 +160,11 @@
     entry.row.classList.toggle('is-pending', entry.state === 'pending');
     entry.row.classList.toggle('is-done', entry.state === 'done');
     entry.row.classList.toggle('is-failed', entry.state === 'failed');
-    entry.row.querySelector('.upd-name').textContent = entry.state === 'done' ? `${name}: update is done` : name;
+    const grok = agent === 'grok' && !entry.app;
+    entry.row.querySelector('.upd-name').textContent = entry.state === 'done'
+      ? (grok && entry.text?.startsWith('Grok is already up to date') ? 'Grok is up to date'
+        : grok && entry.text?.startsWith('No update available') ? 'Grok: no update available' : name + ': update is done')
+      : grok && entry.state === 'failed' ? 'Grok: update failed' : name;
     entry.bar.style.setProperty('--p', progress.toFixed(3));
     entry.pct.textContent = entry.state === 'done' ? '✓' : entry.state === 'failed' ? '!' : entry.queued ? '…' : (!hasRealProgress && progress >= 0.93) ? '…' : `${Math.round(progress * 100)}%`;
     entry.ver.textContent = versionText(entry);
@@ -185,7 +189,8 @@
       : state === 'failed' ? (done.length ? 'Update finished with errors' : 'Update failed') : state === 'done' ? 'Update is done' : '';
     updatesBtn.hidden = !entries.length && !updatesBtn.closest('.launcher-actions');
     updatesBtn.setAttribute('aria-label', state === 'done' ? `${done.map(entry => entry.name).join(' and ')}: update is done`
-      : statusLine.textContent || (entries.length ? `Update ${entries.map(entry => `${entry.name} ${versionText(entry)}`.trim()).join(', ')}` : 'CLI updates'));
+      : state === 'failed' && failed.length === 1 && failed[0].agent === 'grok' && failed[0].text ? failed[0].text
+        : statusLine.textContent || (entries.length ? `Update ${entries.map(entry => `${entry.name} ${versionText(entry)}`.trim()).join(', ')}` : 'CLI updates'));
     clearInterval(updateTick);
     updateTick = running.length ? setInterval(() => renderUpdates(), 300) : null;
   }
