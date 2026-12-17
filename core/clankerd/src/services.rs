@@ -32,7 +32,8 @@ use clanker_protocol::{
     SearchMessagesParams, ServiceCapabilities, ServicePingResult, UsageSummarizeParams,
     WorkspaceFingerprintParams, METHOD_AGENT_BRIDGE_START, METHOD_AGENT_BRIDGE_STATUS,
     METHOD_AGENT_BRIDGE_STOP, METHOD_CHATS_DELETE, METHOD_CHATS_LIST, METHOD_CHATS_LOAD,
-    METHOD_CHATS_SAVE, METHOD_COST_BATCH, METHOD_DOTS_DISPATCH_BATCH, METHOD_DOTS_LAND_TASK,
+    METHOD_CHATS_SAVE, METHOD_COST_BATCH, METHOD_DOTS_DISPATCH_BATCH, METHOD_DOTS_GITHUB_PREVIEW,
+    METHOD_DOTS_GITHUB_REVIEW, METHOD_DOTS_GITHUB_STAGE, METHOD_DOTS_LAND_TASK,
     METHOD_DOTS_PREVIEW_BATCH, METHOD_GATEWAY_START, METHOD_GATEWAY_STATUS, METHOD_GATEWAY_STOP,
     METHOD_PROJECTS_LIST, METHOD_PROJECTS_SAVE, METHOD_ROUTINE_REDUCE, METHOD_SCAFFOLDING_AUDIT,
     METHOD_SCHEDULER_EVALUATE, METHOD_SCHEDULER_LIST, METHOD_SCHEDULER_REMOVE,
@@ -531,6 +532,18 @@ fn execute_service_job(state: &SharedServices, id: &str, method: &str, params: V
             Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err)),
         },
         METHOD_DOTS_DISPATCH_BATCH => match crate::dots_batch::dispatch_batch(&params) {
+            Ok(val) => Envelope::ok_res(id, val),
+            Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err)),
+        },
+        METHOD_DOTS_GITHUB_PREVIEW => match crate::dots_github::preview(&params) {
+            Ok(val) => Envelope::ok_res(id, val),
+            Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err)),
+        },
+        METHOD_DOTS_GITHUB_REVIEW => match crate::dots_github::review(&params) {
+            Ok(val) => Envelope::ok_res(id, val),
+            Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err)),
+        },
+        METHOD_DOTS_GITHUB_STAGE => match crate::dots_github::stage(&params) {
             Ok(val) => Envelope::ok_res(id, val),
             Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err)),
         },

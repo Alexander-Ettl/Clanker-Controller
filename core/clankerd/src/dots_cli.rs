@@ -289,6 +289,18 @@ fn await_landing(people: &Path, contact: &str, task_id: &str) -> Result<Value, S
 }
 
 pub fn run(args: &[String]) -> i32 {
+    if args == ["github-send"] || args == ["github-status"] {
+        return match crate::dots_github::host_send::run(args[0] == "github-status") {
+            Ok(v) => {
+                emit(&v);
+                0
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                1
+            }
+        };
+    }
     let a = match parse(args) {
         Ok(a) => a,
         Err(e) => {

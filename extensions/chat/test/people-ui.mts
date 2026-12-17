@@ -218,6 +218,28 @@ try {
     assert.equal(sent.attachments.length, 1);
     await page.screenshot({ path: path.join(outDir, `agent-thread-${theme}.png`) });
 
+    // Real webview, fixed GitHub receipt. No network or CLI use.
+    threads[DOT].push({
+      id: 'gh-event', ts: now, type: 'task', taskId: 'gh-75bcc3e5', from: 'me', taskStatus: 'done',
+      title: 'Show the current activity in compact Emote mode', prompt: 'Internal routing instructions',
+      github: { id: '75bcc3e5', repository: 'Alexander-Ettl/Clanker-Controller', summary: 'Show what the agent is doing and respect reduced motion.' },
+      githubStatus: { prNumber: 19, issueNumber: 18, status: 'open', headSha: '9a038e0', currentChecks: 'passed' },
+      reactions: [], readBy: [], delivered: true, read: true, via: 'local'
+    });
+    await page.locator(`.pp-row[data-open="${JONAS}"]`).click(); await answer(); await settle();
+    await page.locator(`.pp-row[data-open="${DOT}"]`).click();
+    await settle(); await answer(); await settle();
+    const card = page.locator('[data-msg-id="gh-event"] .pp-job-card');
+    await card.waitFor({ timeout: 3500 });
+    assert.doesNotMatch(await card.innerText(), /Internal routing/);
+    assert.equal(await card.getByText('PR #19').getAttribute('data-url'), 'https://github.com/Alexander-Ettl/Clanker-Controller/pull/19');
+    for (const width of [1000, 380]) {
+      await page.setViewportSize({ width, height: 760 }); await settle();
+      await card.scrollIntoViewIfNeeded();
+      assert.ok(await card.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      await card.screenshot({path: path.join(outDir, 'delivery-' + width + '-' + theme + '.png')});
+    }
+    await page.setViewportSize({ width: 1000, height: 760 }); await settle();
     await ta.fill('For the Dot only');
     // Person thread with shares and the skill picker.
     await page.locator(`.pp-row[data-open="${JONAS}"]`).click();
@@ -351,6 +373,7 @@ try {
     ] } });
     const queueDotsBtn = page.locator('.turn-queue-head .queue-dots-btn');
     await queueDotsBtn.waitFor({ state: 'visible' });
+    await page.locator('.turn-queue-head').screenshot({path:path.join(outDir,'lane-'+theme+'.png')});
     await queueDotsBtn.click();
     await page.locator('#queueDotsPopover').waitFor({ state: 'visible' });
     const prevReq = await page.evaluate(() => (window as any).sent.filter((m: any) => m.type === 'dotsQueuePreview').at(-1));
