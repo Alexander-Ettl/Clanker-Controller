@@ -1083,3 +1083,42 @@ fn retired_turns_cap_at_64_and_compaction_announces_once_and_split_bytes_and_exi
     assert!(err_delta.contains("Cannot find module"));
     assert_eq!(h.events.last().unwrap()["type"], "turn_complete");
 }
+
+#[test]
+fn steer_turn_sends_native_codex_turn_steer_without_interrupting() {
+    let mut h = boot_ready_harness(true, Some(PermissionMode::FullAccess));
+    let req = make_turn_request(
+        "/tmp/ws",
+        &json!({
+            "prompt": "Run full benchmark",
+            "model": "gpt-6.1-sol",
+            "resume": "t-1"
+        }),
+    );
+    let actions = h.driver.start_turn(&req).unwrap();
+    h.collect(actions);
+    let ts = h.take_matching(|m| m["method"] == "turn/start", "ts");
+    h.send_server_json(&json!({ "id": ts["id"], "result": { "turn": { "id": "turn-live-1" } } }));
+
+    let steer_actions = h
+        .driver
+        .steer_turn(
+            "Keep running, also save a summary CSV",
+            &[],
+            clanker_protocol::SteerMode::Steer,
+        )
+        .unwrap();
+    h.collect(steer_actions);
+    let steer_req = h.take_matching(|m| m["method"] == "turn/steer", "turn/steer");
+    assert_eq!(steer_req["params"]["threadId"], "t-1");
+    assert_eq!(steer_req["params"]["expectedTurnId"], "turn-live-1");
+    assert_eq!(
+        steer_req["params"]["input"][0]["text"],
+        "Keep running, also save a summary CSV"
+    );
+    assert!(!h.method_order.iter().any(|m| m == "turn/interrupt"));
+    assert!(h.driver.is_active());
+
+    h.send_server_json(&json!({ "id": steer_req["id"], "result": { "turnId": "turn-live-1" } }));
+    assert!(h.driver.is_active());
+}

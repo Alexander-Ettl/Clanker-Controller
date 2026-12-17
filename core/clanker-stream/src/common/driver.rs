@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use clanker_protocol::{
-    AnswerValue, JsonRpcMessage, RespondApprovalCommand, StartTurnCommand, StreamEvent,
+    AnswerValue, JsonRpcMessage, RespondApprovalCommand, StartTurnCommand, SteerMode, StreamEvent,
 };
 use serde_json::Value;
 use thiserror::Error;
@@ -127,6 +127,28 @@ pub trait ProviderDriver: Send {
     ) -> Result<Vec<DriverAction>, DriverError> {
         Err(DriverError::UnsupportedOperation(
             "this provider does not support interactive questions",
+        ))
+    }
+
+    /// Moves a running foreground command/task to the background without interrupting it.
+    fn background_task(
+        &mut self,
+        _tool_use_id: Option<&str>,
+    ) -> Result<Vec<DriverAction>, DriverError> {
+        Err(DriverError::UnsupportedOperation(
+            "this provider does not support moving running tasks to the background",
+        ))
+    }
+
+    /// Sends a mid-turn follow-up or side question without interrupting the active turn.
+    fn steer_turn(
+        &mut self,
+        _prompt: &str,
+        _attachments: &[String],
+        _mode: SteerMode,
+    ) -> Result<Vec<DriverAction>, DriverError> {
+        Err(DriverError::UnsupportedOperation(
+            "this provider does not support non-interrupting mid-turn steering",
         ))
     }
 

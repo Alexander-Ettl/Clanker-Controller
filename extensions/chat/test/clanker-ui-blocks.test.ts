@@ -83,7 +83,7 @@ test('compileMath: rejects forbidden identifiers, unknown functions, syntax erro
 });
 
 test('parseSpec: validates types, object shape, JSON syntax, and 64 KiB cap', () => {
-  assert.deepEqual([...SUPPORTED_TYPES].sort(), ['calc', 'chart', 'compare', 'group', 'map', 'metric', 'plot', 'secure']);
+  assert.deepEqual([...SUPPORTED_TYPES].sort(), ['calc', 'chart', 'checklist', 'compare', 'diff', 'group', 'map', 'metric', 'plot', 'secure', 'timeline']);
 
   const ok = parseSpec(JSON.stringify({ type: 'Chart', variant: 'bar', data: [{ label: 'A', value: 1 }] }));
   assert.equal(ok.ok, true);

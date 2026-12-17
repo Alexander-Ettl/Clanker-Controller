@@ -659,7 +659,10 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
                                     );
                                 }
                             }
-                            Command::StopTurn { .. } | Command::RespondQuestion { .. } => {
+                            Command::StopTurn { .. }
+                            | Command::BackgroundTask { .. }
+                            | Command::SteerTurn { .. }
+                            | Command::RespondQuestion { .. } => {
                                 if let Some(cid) =
                                     chat_id.as_deref().filter(|s| !s.trim().is_empty())
                                 {
@@ -748,6 +751,8 @@ fn handle_daemon_rpc(
     match method {
         METHOD_DRAIN => {
             ctx.draining.store(true, Ordering::SeqCst);
+            // Release the fixed-port agent bridge immediately so the replacement daemon can bind it without waiting for drain exit.
+            ctx.services.stop_agent_bridge();
             let state_file_removed = {
                 let mut guard_slot = lock(&ctx.state_guard);
                 if let Some(mut guard) = guard_slot.take() {

@@ -187,6 +187,24 @@ fn commands_capabilities_responses_and_handshake_roundtrip() {
             },
         ),
         Envelope::cmd(
+            Some("c-bg".into()),
+            Some("chat-1".into()),
+            None,
+            Command::BackgroundTask {
+                tool_use_id: Some("toolu_123".into()),
+            },
+        ),
+        Envelope::cmd(
+            Some("c-steer".into()),
+            Some("chat-1".into()),
+            None,
+            Command::SteerTurn {
+                prompt: "Is this command still healthy?".into(),
+                attachments: vec![],
+                mode: Some(clanker_protocol::SteerMode::SideQuestion),
+            },
+        ),
+        Envelope::cmd(
             None,
             Some("chat-1".into()),
             None,

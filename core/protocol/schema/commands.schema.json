@@ -6,6 +6,8 @@
   "oneOf": [
     { "$ref": "#/$defs/StartTurnCommand" },
     { "$ref": "#/$defs/StopTurnCommand" },
+    { "$ref": "#/$defs/BackgroundTaskCommand" },
+    { "$ref": "#/$defs/SteerTurnCommand" },
     { "$ref": "#/$defs/RespondApprovalCommand" },
     { "$ref": "#/$defs/RespondQuestionCommand" },
     { "$ref": "#/$defs/ReleaseIdleWarmCommand" },
@@ -125,6 +127,39 @@
           "enum": ["interrupt", "cancel"],
           "default": "interrupt",
           "description": "`interrupt` emits `turn_complete { interrupted: true }`; `cancel` aborts silently."
+        }
+      }
+    },
+    "BackgroundTaskCommand": {
+      "type": "object",
+      "description": "Moves a running foreground command/task to the background without interrupting it (Claude Code `background_tasks` / Ctrl+B semantics).",
+      "required": ["type"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "background_task" },
+        "toolUseId": {
+          "type": ["string", "null"],
+          "description": "Optional tool_use_id to background; when omitted, backgrounds all foreground tasks."
+        }
+      }
+    },
+    "SteerTurnCommand": {
+      "type": "object",
+      "description": "Sends a mid-turn follow-up or side question without interrupting the running turn (Codex `turn/steer`, Claude `stream-json` user injection or `side_question`).",
+      "required": ["type", "prompt"],
+      "additionalProperties": false,
+      "properties": {
+        "type": { "const": "steer_turn" },
+        "prompt": { "type": "string", "minLength": 1 },
+        "attachments": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": []
+        },
+        "mode": {
+          "type": ["string", "null"],
+          "enum": ["steer", "side_question", null],
+          "default": "steer"
         }
       }
     },

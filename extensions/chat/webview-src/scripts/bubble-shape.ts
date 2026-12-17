@@ -189,14 +189,17 @@
   let pointer = null;
   let hoveredGroup = null;
   let hoverFrame = 0;
-  function syncHover() {
-    hoverFrame = 0;
-    const target = pointer && document.elementFromPoint(pointer.x, pointer.y);
-    const group = target?.closest('.msg-group-user') || null;
+  function setHovered(group) {
     if (group === hoveredGroup) return;
     hoveredGroup?.classList.remove('is-dock-hovered');
     hoveredGroup = group;
     hoveredGroup?.classList.add('is-dock-hovered');
+  }
+  // Hit-test only when content may have moved under a still pointer (resize/layout); moves use the event target.
+  function syncHover() {
+    hoverFrame = 0;
+    const target = pointer && document.elementFromPoint(pointer.x, pointer.y);
+    setHovered(target?.closest('.msg-group-user') || null);
   }
   function scheduleHoverSync() {
     if (!hoverFrame) hoverFrame = requestAnimationFrame(syncHover);
@@ -244,6 +247,14 @@
   document.addEventListener('pointermove', event => {
     pointer = { x: event.clientX, y: event.clientY };
     if (!document.hidden && root.classList.contains('is-window-blurred')) root.classList.remove('is-window-blurred');
+    // While a button is down (orbiting a CAD view, dragging a rail item) the target may be a capturing element: settle on release.
+    if (event.buttons) return;
+    if (hoverFrame) { cancelAnimationFrame(hoverFrame); hoverFrame = 0; }
+    const target = event.target as Element | null;
+    setHovered(target?.closest?.('.msg-group-user') || null);
+  }, { passive: true });
+  document.addEventListener('pointerup', event => {
+    pointer = { x: event.clientX, y: event.clientY };
     scheduleHoverSync();
   }, { passive: true });
   document.addEventListener('pointerout', event => { if (!event.relatedTarget) leave(); });

@@ -85,6 +85,9 @@ enum InFlightRequest {
     TurnStart {
         generation: u64,
     },
+    TurnSteer {
+        generation: u64,
+    },
     ReviewStart {
         generation: u64,
     },
@@ -852,6 +855,19 @@ impl CodexAppServerDriver {
                     self.unretire_turn(tid);
                 }
             }
+            InFlightRequest::TurnSteer { generation } => {
+                let returned_id = result
+                    .get("turnId")
+                    .and_then(Value::as_str)
+                    .or_else(|| result.pointer("/turn/id").and_then(Value::as_str))
+                    .filter(|s| !s.is_empty());
+                if generation == self.generation && self.codex_active {
+                    if let Some(tid) = returned_id {
+                        self.codex_turn_id = Some(tid.to_owned());
+                        self.unretire_turn(tid);
+                    }
+                }
+            }
             InFlightRequest::ReviewStart { generation } => {
                 let returned_id = result
                     .pointer("/turn/id")
@@ -980,6 +996,14 @@ impl CodexAppServerDriver {
                     return;
                 }
                 self.handle_start_error(generation, message, actions);
+            }
+            InFlightRequest::TurnSteer { generation } => {
+                if generation == self.generation && self.codex_active {
+                    actions.push(DriverAction::Emit(notice(
+                        CODEX_AGENT,
+                        format!("Could not steer active Codex turn: {message}"),
+                    )));
+                }
             }
             InFlightRequest::ThreadStart { generation }
             | InFlightRequest::TurnStart { generation }
@@ -1575,6 +1599,52 @@ impl ProviderDriver for CodexAppServerDriver {
         }
         let mut actions = Vec::new();
         self.send_response(pending.rpc_id, json!({ "answers": by_id }), &mut actions);
+        Ok(actions)
+    }
+
+    fn steer_turn(
+        &mut self,
+        prompt: &str,
+        attachments: &[String],
+        mode: clanker_protocol::SteerMode,
+    ) -> Result<Vec<DriverAction>, DriverError> {
+        if mode == clanker_protocol::SteerMode::SideQuestion {
+            return Err(DriverError::UnsupportedOperation(
+                "Codex app-server does not support out-of-band side questions",
+            ));
+        }
+        let trimmed = prompt.trim();
+        if trimmed.is_empty() && attachments.is_empty() {
+            return Err(DriverError::InvalidState("empty steer prompt".to_owned()));
+        }
+        if !self.codex_active || self.server_state != ServerState::Ready {
+            return Err(DriverError::InvalidState(
+                "no active Codex turn to steer".to_owned(),
+            ));
+        }
+        let Some(thread_id) = self.codex_thread_id.clone() else {
+            return Err(DriverError::InvalidState(
+                "Codex thread is not ready yet".to_owned(),
+            ));
+        };
+        let Some(expected_turn_id) = self.codex_turn_id.clone() else {
+            return Err(DriverError::InvalidState(
+                "Codex turn ID is not ready yet".to_owned(),
+            ));
+        };
+        let mut actions = Vec::new();
+        let params = json!({
+            "threadId": thread_id,
+            "expectedTurnId": expected_turn_id,
+            "input": codex_attachment_input(trimmed, attachments),
+        });
+        let generation = self.generation;
+        self.send_request(
+            "turn/steer",
+            params,
+            InFlightRequest::TurnSteer { generation },
+            &mut actions,
+        )?;
         Ok(actions)
     }
 

@@ -602,6 +602,10 @@ body.vscode-light .cs-card {
 /* A row whose control is wider than the narrow popup leaves room: the description keeps a readable width, and the control wraps below it. */
 .cs-row-wrap { flex-wrap: wrap; }
 .cs-row-wrap > .cs-info { flex: 1 1 150px; }
+.cs-policy-hook-row { flex-direction: column; align-items: stretch; justify-content: flex-start; gap: 10px; }
+.cs-policy-hook-row > .cs-info { flex: none; width: 100%; }
+.cs-policy-hook-controls { display: flex; align-items: center; gap: 6px; width: 100%; }
+.cs-policy-hook-input { flex: 1 1 auto; min-width: 0; font-family: var(--font-mono); font-size: 11.5px; }
 .cs-row-wrap > .pill-track, .cs-row-wrap > .cs-ractions { margin-left: auto; max-width: 100%; }
 .cs-row:has(> .pill-track) { flex-wrap: wrap; }
 .cs-row:has(> .pill-track) > .cs-info { flex: 1 1 150px; }
@@ -1408,7 +1412,7 @@ body.vscode-light .cs-dd-menu {
 .cs-slider input { flex: 1; min-width: 0; accent-color: var(--strong); }
 .cs-slider output { width: 34px; text-align: right; font: 600 12px var(--font-text); font-variant-numeric: tabular-nums; color: var(--text-primary); }
 
-/* Escalating 4-stop Running Status Wording slider (Plain -> Expressive -> Silly -> Unhinged) */
+/* Escalating 5-stop Running Status Wording slider (Plain -> Emote -> Expressive -> Silly -> Unhinged) */
 .status-wording-row {
   flex-direction: column;
   align-items: stretch !important;
@@ -1418,15 +1422,15 @@ body.vscode-light .cs-dd-menu {
 .status-wording-row > .cs-info {
   flex: 0 0 auto;
 }
-.status-wording-row[data-level='2'] {
+.status-wording-row[data-level='3'] {
   background: color-mix(in srgb, #a855f7 5%, transparent);
 }
-.status-wording-row[data-level='3'] {
+.status-wording-row[data-level='4'] {
   background: linear-gradient(105deg, color-mix(in srgb, #ff3b30 8%, transparent), color-mix(in srgb, #f59e0b 6%, transparent) 55%, color-mix(in srgb, #a855f7 7%, transparent));
 }
 
 .status-wording-slider {
-  --sw-pct: 33.33%;
+  --sw-pct: 50%;
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -1448,8 +1452,8 @@ body.vscode-light .cs-dd-menu {
   overflow: visible;
   transition: height 0.2s var(--eo-ease), box-shadow 0.25s var(--eo-ease);
 }
-.status-wording-slider[data-level='2'] .status-wording-track { height: 7px; }
-.status-wording-slider[data-level='3'] .status-wording-track {
+.status-wording-slider[data-level='3'] .status-wording-track { height: 7px; }
+.status-wording-slider[data-level='4'] .status-wording-track {
   height: 8px;
   box-shadow: 0 0 14px color-mix(in srgb, #ff5e3a 36%, transparent);
 }
@@ -1462,10 +1466,13 @@ body.vscode-light .cs-dd-menu {
   transition: width 0.24s var(--eo-ease), background 0.25s var(--eo-ease);
 }
 .status-wording-slider[data-level='0'] .status-wording-fill { background: var(--text-tertiary); }
-.status-wording-slider[data-level='2'] .status-wording-fill {
-  background: linear-gradient(90deg, #38bdf8, #a855f7 58%, #f59e0b);
+.status-wording-slider[data-level='1'] .status-wording-fill {
+  background: linear-gradient(90deg, #38bdf8, #f59e0b);
 }
 .status-wording-slider[data-level='3'] .status-wording-fill {
+  background: linear-gradient(90deg, #38bdf8, #a855f7 58%, #f59e0b);
+}
+.status-wording-slider[data-level='4'] .status-wording-fill {
   background: linear-gradient(90deg, #ff3b30, #ff9500, #ffd60a, #34c759, #0a84ff, #bf5af2, #ff3b30);
   background-size: 200% 100%;
   animation: sw-rainbow 2.4s linear infinite;
@@ -1513,14 +1520,19 @@ body.vscode-light .cs-dd-menu {
   height: 15px;
   border-color: var(--text-tertiary);
 }
-.status-wording-slider[data-level='2'] .status-wording-range::-webkit-slider-thumb {
+.status-wording-slider[data-level='1'] .status-wording-range::-webkit-slider-thumb {
+  width: 17px;
+  height: 17px;
+  border-color: #f59e0b;
+}
+.status-wording-slider[data-level='3'] .status-wording-range::-webkit-slider-thumb {
   width: 19px;
   height: 19px;
   border-color: #a855f7;
   box-shadow: 0 3px 10px color-mix(in srgb, #a855f7 48%, transparent);
   transform: scale(1.04);
 }
-.status-wording-slider[data-level='3'] .status-wording-range::-webkit-slider-thumb {
+.status-wording-slider[data-level='4'] .status-wording-range::-webkit-slider-thumb {
   width: 22px;
   height: 22px;
   border-width: 3px;
@@ -1529,8 +1541,8 @@ body.vscode-light .cs-dd-menu {
   box-shadow: 0 0 0 4px color-mix(in srgb, #ff3b30 26%, transparent), 0 4px 14px color-mix(in srgb, #ff5e3a 58%, transparent);
   animation: sw-wobble 0.45s ease-in-out infinite alternate;
 }
-body.lg-lightweight .status-wording-slider[data-level='3'] .status-wording-fill,
-body.lg-lightweight .status-wording-slider[data-level='3'] .status-wording-range::-webkit-slider-thumb {
+body.lg-lightweight .status-wording-slider[data-level='4'] .status-wording-fill,
+body.lg-lightweight .status-wording-slider[data-level='4'] .status-wording-range::-webkit-slider-thumb {
   animation: none;
 }
 .status-wording-range:focus-visible::-webkit-slider-thumb {
@@ -1539,14 +1551,14 @@ body.lg-lightweight .status-wording-slider[data-level='3'] .status-wording-range
 
 .status-wording-stops {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 4px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2px;
 }
 .status-wording-stop {
   appearance: none;
   border: 0;
   background: transparent;
-  padding: 2px 4px;
+  padding: 2px 3px;
   border-radius: 6px;
   color: var(--text-tertiary);
   font: 500 11.5px/1.2 var(--font-text);
@@ -1554,16 +1566,17 @@ body.lg-lightweight .status-wording-slider[data-level='3'] .status-wording-range
   transition: color 0.16s var(--eo-ease), transform 0.2s var(--eo-ease), letter-spacing 0.2s var(--eo-ease);
 }
 .status-wording-stop[data-idx='0'] { text-align: left; }
-.status-wording-stop[data-idx='1'] { text-align: center; padding-right: 12%; }
-.status-wording-stop[data-idx='2'] { text-align: center; padding-left: 12%; }
-.status-wording-stop[data-idx='3'] { text-align: right; }
+.status-wording-stop[data-idx='1'] { text-align: center; padding-right: 16%; }
+.status-wording-stop[data-idx='2'] { text-align: center; }
+.status-wording-stop[data-idx='3'] { text-align: center; padding-left: 16%; }
+.status-wording-stop[data-idx='4'] { text-align: right; }
 .status-wording-stop:hover { color: var(--text-primary); }
 .status-wording-stop.active { color: var(--text-primary); font-weight: 650; }
-.status-wording-slider[data-level='2'] .status-wording-stop[data-idx='2'].active {
+.status-wording-slider[data-level='3'] .status-wording-stop[data-idx='3'].active {
   color: #a855f7;
   transform: rotate(-2deg) scale(1.06);
 }
-.status-wording-slider[data-level='3'] .status-wording-stop[data-idx='3'].active {
+.status-wording-slider[data-level='4'] .status-wording-stop[data-idx='4'].active {
   color: #ff3b30;
   font-weight: 800;
   font-style: italic;

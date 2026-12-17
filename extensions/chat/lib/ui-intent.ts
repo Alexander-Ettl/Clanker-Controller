@@ -4,13 +4,22 @@
 // for Clanker UI Blocks (`clanker-ui-blocks`).
 //
 // Design:
-// 1. Strict false-positive guardrails reject ordinary coding, debugging, refactoring,
-//    git/VCS, CSS, test, stack-trace, and file-path prompts up front.
+// 1. Hard false-positive guardrails reject ordinary coding, debugging, refactoring,
+//    git/VCS, CSS, test, stack-trace, and pure code-gen prompts up front; soft vetoes
+//    (source filenames or fenced code blobs) yield when an explicit visual request
+//    appears in the bounded ask window.
 // 2. High-precision English & German pattern matchers recognize all 6 UI block types
 //    (`chart`, `plot`, `calc`, `metric`, `compare`, `map`) with zero latency.
 // 3. Borderline/ambiguous prompts are flagged `ambiguous: true` so `matchUiBlocksIntent`
 //    can optionally escalate them to `local-decision.js` with a tight bounded JSON prompt,
 //    always failing open (`null`) on timeout or unavailable model.
+
+const { extractAskWindow } = require('./ask-window.ts') as {
+  extractAskWindow: (
+    prompt: string,
+    opts?: { headChars?: number; tailChars?: number; maxChars?: number },
+  ) => { askWindow: string; pastedBody: string; truncated: boolean; hasPastedBlob: boolean };
+};
 
 type UiBlockType = 'chart' | 'plot' | 'calc' | 'metric' | 'compare' | 'map';
 
@@ -114,18 +123,18 @@ const RE_CALC_DE_ACTION_RECHNER = /\b(?:erstelle|baue|mach(?:e)?(?:\s+mir)?|gib\
 
 // 3. chart: bar, line, area, pie/donut charts & data visualizations
 const RE_CHART_EXPLICIT = /\b(?:bar\s+chart|horizontal\s+bar\s+chart|stacked\s+bar\s+chart|waterfall\s+chart|margin\s+bridge|dumbbell\s+chart|column\s+chart|line\s+chart|line\s+graph|area\s+chart|pie\s+chart|donut\s+chart|doughnut\s+chart|data\s+visualization|balkendiagramm|säulendiagramm|wasserfalldiagramm|liniendiagramm|flächendiagramm|kreisdiagramm|tortendiagramm|ringdiagramm|donutdiagramm|datenvisualisierung)\b/i;
-const RE_CHART_ACTION = /\b(?:show|create|make|draw|generate|build|render|plot|visualize|display|turn\s+(?:this|these|the\s+data)\s+into|erstelle|zeichne|zeige|mach(?:e)?|visualisiere|stelle\b[^.?!]{0,30}\bals)\b[^.?!]{0,45}\b(?:charts?|diagramm(?:e|en)?)\b/i;
-const RE_CHART_VISUALIZE_DATA = /\b(?:visualize|chart|graph|visualisiere)\s+(?:these|this|our|my|the|diese|unsere|meine|die)\s+(?:numbers|data|stats|metrics|revenue|sales|growth|breakdown|distribution|trend|trends|results|figures|spending|expenses|costs|zahlen|daten|umsätze|ausgaben|kosten|werte|verteilung|entwicklung)\b/i;
+const RE_CHART_ACTION = /\b(?:show|create|make|draw|generate|build|render|plot|visualize|display|turn\s+(?:this|these|the\s+data)\s+into|erstelle|zeichne|zeige|mach(?:e)?|visualisiere|stelle\b[^.?!]{0,30}\bals)\b(?:[^.?!]|(?<=\w)\.(?=\w)){0,55}\b(?:charts?|diagramm(?:e|en)?)\b/i;
+const RE_CHART_VISUALIZE_DATA = /\b(?:visualize|chart|graph|visualisiere)\s+(?:these|this|our|my|the|diese|unsere|meine|die)\s+(?:[\w-]+\s+){0,2}?(?:numbers|data|stats|metrics|revenue|sales|growth|breakdown|distribution|trend|trends|results|figures|spending|expenses|costs|latency|delta|deltas|benchmarks?|throughput|timings?|runtimes?|durations?|memory|cpu|scores?|speedup|p50|p95|p99|zahlen|daten|umsätze|ausgaben|kosten|werte|verteilung|entwicklung|latenz|laufzeit)\b/i;
 const RE_CHART_AS = /\b(?:als\s+(?:balken|säulen|linien|flächen|kreis|torten|ring|donut)?diagramm|as\s+a\s+(?:bar|line|area|pie|donut|doughnut)?\s*chart|diagramm\s+(?:für|von|zu|über|der))\b/i;
 const RE_CHART_LEAD = /^(?:chart|graph|diagramm)\s+(?:our|my|the|these|this|monthly|weekly|quarterly|annual|yearly|daily|q[1-4]\b|[\w-]+\s*[:=]?\s*\d)/i;
 
 // 4. compare: structured comparison tables/matrices & multi-option comparisons
 const RE_COMPARE_EXPLICIT = /\b(?:comparison\s+(?:table|matrix|chart|grid|card)|side[- ]by[- ]side\s+(?:comparison|table|matrix|breakdown)|pros?\s+(?:and|&|\/)\s+cons?\s+(?:table|matrix|comparison|grid)|feature\s+(?:comparison|matrix)|decision\s+matrix|vergleichstabelle|vergleichsmatrix|pro(?:\s*-\s*|\s+)(?:und|&|\/)(?:\s*-\s*|\s+)contra(?:\s*-\s*|\s+)(?:tabelle|matrix|vergleich)|entscheidungsmatrix|merkmalstabelle|gegenüberstellung\s+(?:als\s+tabelle|in\s+einer\s+tabelle))\b/i;
 const RE_COMPARE_THREE_WAY = /\b[\w.+#-]+\s+(?:vs\.?|versus)\s+[\w.+#-]+\s+(?:vs\.?|versus)\s+[\w.+#-]+/i;
-const RE_COMPARE_VS = /\b(?:compare|vergleiche)\b[^.?!]{1,90}\b(?:vs\.?|versus)\b/i;
+const RE_COMPARE_VS = /\b(?:compare|vergleiche)\b(?:[^.?!]|(?<=\w)\.(?=\w)){1,90}\b(?:vs\.?|versus)\b/i;
 const RE_COMPARE_LIST_EN = /\bcompare\s+[\w.+#-]+(?:\s*,\s*[\w.+#-]+)+\s*,?\s*(?:and|&)\s+[\w.+#-]+/i;
 const RE_COMPARE_LIST_DE = /\bvergleiche\s+[\wäöüß.+#-]+(?:\s*,\s*[\wäöüß.+#-]+)+\s+(?:und|&)\s+[\wäöüß.+#-]+/i;
-const RE_COMPARE_TABLE_DE = /\bvergleiche\b[^.?!]{1,80}\b(?:in\s+einer\s+tabelle|als\s+tabelle|gegenüber)\b/i;
+const RE_COMPARE_TABLE_DE = /\bvergleiche\b(?:[^.?!]|(?<=\w)\.(?=\w)){1,80}\b(?:in\s+einer\s+tabelle|als\s+tabelle|gegenüber)\b/i;
 
 // Two-way comparisons ("compare A and B on price and speed", "A vs B: features") only count when the prompt also names
 // what to compare, so "compare these two files" or "A vs B" in a code question stay plain text.
@@ -138,7 +147,7 @@ const RE_METRIC_EXPLICIT = /\b(?:kpi\s+(?:cards?|dashboard|summary|overview|tile
 const RE_METRIC_ACTION = /\b(?:show|display|summarize|render|create|build|make|zeige|erstelle)\b[^.?!]{0,40}\b(?:kpis?|key\s+metrics?|scorecard|kennzahlen)\b/i;
 
 // 6. map: geographic coordinates, routes, distances on a map
-const RE_MAP_EXPLICIT = /\b(?:show|display|plot|pin|mark|put|view|render|zeig(?:e)?|markier(?:e)?|zeichne|stelle)\b(?:[^.?!]|(?<=\d)\.(?=\d)){0,55}\b(?:on\s+(?:a|the)\s+map|auf\s+(?:einer|der)\s+karte|als\s+karte|on\s+(?:google|apple)\s+maps?)\b/i;
+const RE_MAP_EXPLICIT = /\b(?:show|display|plot|pin|mark|put|view|render|zeig(?:e)?|markier(?:e)?|zeichne|stelle)\b(?:[^.?!]|(?<=\w)\.(?=\w)){0,55}\b(?:on\s+(?:a|the)\s+map|auf\s+(?:einer|der)\s+karte|als\s+karte|on\s+(?:google|apple)\s+maps?)\b/i;
 const RE_MAP_ROUTE = /\b(?:route\s+(?:from|between)\b[^.?!]{1,60}\b(?:to|and)\b|(?:driving|cycling|walking|flight|trip|travel|sprint)\s+route|itinerary\s+map|coordinate\s+map|pin\s+map|location\s+map|(?:route|strecke)\s+von\b[^.?!]{1,45}\bnach\b)\b/i;
 const RE_MAP_DISTANCE = /\b(?:distance\s+between\b[^.?!]{1,65}\b(?:on\s+(?:a|the)\s+map|with\s+a\s+map|map)|(?:entfernung|distanz)\s+(?:zwischen|von)\b[^.?!]{1,60}\b(?:karte|route|luftlinie))\b/i;
 const RE_MAP_COORDS = /(?:lat(?:itude)?\s*[:=]?\s*-?\d{1,2}\.\d+\s*[,;\s]+(?:lng|lon(?:gitude)?)\s*[:=]?\s*-?\d{1,3}\.\d+|\d{1,2}\.\d+\s*°?\s*[NS]\s*[,;\s]+\d{1,3}\.\d+\s*°?\s*[EW])/i;
@@ -209,6 +218,9 @@ function makeNoMatch(reason: string): { matched: false; confidence: 0; blockType
   };
 }
 
+// Weaker implicit patterns that should NOT override a soft code-file/code-fence veto.
+const SOFT_VETO_NON_EXPLICIT_REASONS = new Set(['two_way_comparison_with_criteria']);
+
 /** Fast (<1ms), zero-dependency, high-precision UI-intent classifier. */
 function detectUiIntent(prompt: string): UiIntentDetection {
   if (typeof prompt !== 'string') return makeNoMatch('empty');
@@ -217,20 +229,33 @@ function detectUiIntent(prompt: string): UiIntentDetection {
   if (RE_SLASH_CMD.test(trimmed)) return makeNoMatch('slash_command');
   if (hasLeadingManualSkill(trimmed)) return makeNoMatch('manual_skill');
 
-  const own = stripLeadingQuote(trimmed).slice(0, MAX_ANALYZE_CHARS);
+  const stripped = stripLeadingQuote(trimmed);
+  if (!stripped.trim()) return makeNoMatch('empty');
+  if (RE_UI_META.test(stripped)) return makeNoMatch('ui_blocks_meta');
+
+  const { askWindow: own, pastedBody } = extractAskWindow(stripped, {
+    headChars: 2000,
+    tailChars: 2000,
+    maxChars: MAX_ANALYZE_CHARS,
+  });
   if (!own.trim()) return makeNoMatch('empty');
 
-  // --- Strict false-positive guardrails ---
+  // --- Hard vetoes (never yield) ---
   if (RE_UI_META.test(own)) return makeNoMatch('ui_blocks_meta');
-  if (RE_CODE_FENCE.test(own)) return makeNoMatch('code_block');
-  if (RE_STACK_TRACE.test(own)) return makeNoMatch('stack_trace');
+  if (RE_STACK_TRACE.test(own) || (stripped.length <= MAX_ANALYZE_CHARS && RE_STACK_TRACE.test(stripped))) {
+    return makeNoMatch('stack_trace');
+  }
   if (RE_GIT_VCS.test(own)) return makeNoMatch('git_vcs');
   if (RE_CODE_SYNTAX.test(own)) return makeNoMatch('code_syntax');
   if (RE_CODE_STANDALONE.test(own)) return makeNoMatch('code_task');
-  if (hasSourceFileReference(own)) return makeNoMatch('code_file_ref');
   if (RE_CODE_GEN.test(own) || RE_CODE_GEN_LANG.test(own)) return makeNoMatch('code_gen_task');
   if (RE_CODE_MOD_VERB.test(own) && RE_CODE_ARTIFACT.test(own)) return makeNoMatch('code_task');
   if (RE_PURE_DEFINITION.test(own) && !RE_ACTION_OVERRIDE.test(own)) return makeNoMatch('definition_question');
+
+  // --- Soft vetoes (yield when an explicit visual request is present in askWindow) ---
+  const hasCodeFenceVeto = RE_CODE_FENCE.test(own) || RE_CODE_FENCE.test(pastedBody);
+  const hasFileRefVeto = hasSourceFileReference(own);
+  const softVetoReason = hasCodeFenceVeto ? 'code_block' : (hasFileRefVeto ? 'code_file_ref' : null);
 
   // --- Score all 6 block types (highest specificity wins) ---
   const candidates: Array<{ blockType: UiBlockType; confidence: number; reason: string }> = [];
@@ -308,15 +333,23 @@ function detectUiIntent(prompt: string): UiIntentDetection {
 
   if (candidates.length > 0) {
     candidates.sort((a, b) => b.confidence - a.confidence);
-    const best = candidates[0];
-    return {
-      matched: true,
-      confidence: round3(best.confidence),
-      blockType: best.blockType,
-      ambiguous: false,
-      reason: best.reason,
-    };
+    const eligible = softVetoReason
+      ? candidates.filter((c) => !SOFT_VETO_NON_EXPLICIT_REASONS.has(c.reason))
+      : candidates;
+    if (eligible.length > 0) {
+      const best = eligible[0];
+      return {
+        matched: true,
+        confidence: round3(best.confidence),
+        blockType: best.blockType,
+        ambiguous: false,
+        reason: best.reason,
+      };
+    }
+    if (softVetoReason) return makeNoMatch(softVetoReason);
   }
+
+  if (softVetoReason) return makeNoMatch(softVetoReason);
 
   // --- Borderline / ambiguous prompts (candidate for optional local-decision check) ---
   if (RE_AMBIG_COMPARE.test(own)) {
@@ -598,7 +631,8 @@ async function matchUiBlocksIntent({
   if (!detection.ambiguous || !allowLocalModel || !localDecision) return null;
   if (signal?.aborted) return null;
 
-  const payload = buildLocalDecisionPayload(stripLeadingQuote(raw), detection.blockType);
+  const { askWindow } = extractAskWindow(stripLeadingQuote(raw), { headChars: 300, tailChars: 300, maxChars: 600 });
+  const payload = buildLocalDecisionPayload(askWindow || stripLeadingQuote(raw), detection.blockType);
 
   try {
     const response = await runWithTimeout((combinedSignal) => {

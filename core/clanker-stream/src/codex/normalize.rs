@@ -228,6 +228,7 @@ pub struct NormalizedCodexEvent {
     pub fallback: bool,
     pub fallback_start: Option<StreamEvent>,
     pub changes: Option<Vec<Value>>,
+    pub collab_item: Option<Value>,
 }
 
 impl NormalizedCodexEvent {
@@ -238,6 +239,7 @@ impl NormalizedCodexEvent {
             fallback: false,
             fallback_start: None,
             changes: None,
+            collab_item: None,
         }
     }
 
@@ -248,6 +250,7 @@ impl NormalizedCodexEvent {
             fallback: false,
             fallback_start: None,
             changes: None,
+            collab_item: None,
         }
     }
 }
@@ -412,6 +415,7 @@ pub fn normalize_codex_value(raw: &Value) -> Option<NormalizedCodexEvent> {
                 fallback: false,
                 fallback_start: None,
                 changes: Some(changes),
+                collab_item: None,
             })
         }
         "web_search" => {
@@ -528,6 +532,7 @@ pub fn normalize_codex_value(raw: &Value) -> Option<NormalizedCodexEvent> {
                 fallback: false,
                 fallback_start: Some(start),
                 changes: None,
+                collab_item: None,
             })
         }
         "mcp_tool_call" => {
@@ -616,6 +621,7 @@ pub fn normalize_codex_value(raw: &Value) -> Option<NormalizedCodexEvent> {
                 fallback: false,
                 fallback_start: Some(start),
                 changes: None,
+                collab_item: None,
             })
         }
         "todo_list" => {
@@ -673,6 +679,7 @@ pub fn normalize_codex_value(raw: &Value) -> Option<NormalizedCodexEvent> {
                 fallback: false,
                 fallback_start: Some(start),
                 changes: None,
+                collab_item: None,
             })
         }
         "image_generation" => {
@@ -756,6 +763,7 @@ pub fn normalize_codex_value(raw: &Value) -> Option<NormalizedCodexEvent> {
                 fallback: false,
                 fallback_start: Some(start),
                 changes: None,
+                collab_item: None,
             })
         }
         "collab_tool_call" => {
@@ -810,7 +818,9 @@ pub fn normalize_codex_value(raw: &Value) -> Option<NormalizedCodexEvent> {
                 ..Default::default()
             });
             if raw_type == "item.started" {
-                return Some(NormalizedCodexEvent::simple(start));
+                let mut ev = NormalizedCodexEvent::simple(start);
+                ev.collab_item = item.cloned();
+                return Some(ev);
             }
             let states = item
                 .and_then(|v| v.get("agentsStates").or_else(|| v.get("agents_states")))
@@ -872,6 +882,7 @@ pub fn normalize_codex_value(raw: &Value) -> Option<NormalizedCodexEvent> {
                 fallback: false,
                 fallback_start: Some(start),
                 changes: None,
+                collab_item: item.cloned(),
             })
         }
         "plan" => {
@@ -903,6 +914,7 @@ pub fn normalize_codex_value(raw: &Value) -> Option<NormalizedCodexEvent> {
                 fallback: false,
                 fallback_start: Some(start),
                 changes: None,
+                collab_item: None,
             })
         }
         "error" => {
@@ -1062,6 +1074,7 @@ pub fn normalize_app_server_notification(
                     fallback: true,
                     fallback_start: None,
                     changes: None,
+                    collab_item: None,
                 });
             }
             let mapped_type = match item_type {
@@ -1183,6 +1196,9 @@ pub struct CodexNormalizer {
     pub diff: CodexDiffState,
     pub started_tool_ids: HashSet<String>,
     pub saw_output: bool,
+    pub parent_thread_id: Option<String>,
+    pub subagent_ids: HashSet<String>,
+    pub started_subagent_ids: HashSet<String>,
 }
 
 impl CodexNormalizer {
@@ -1190,6 +1206,8 @@ impl CodexNormalizer {
         self.cwd = cwd.to_owned();
         if !recovering {
             self.tokens.reset();
+            self.subagent_ids.clear();
+            self.started_subagent_ids.clear();
         }
         self.text.reset_for_turn(recovering);
         self.saw_output = false;
@@ -1201,6 +1219,390 @@ impl CodexNormalizer {
         self.diff.snapshot_repos();
     }
 
+    /// Routes notifications/events carrying a `threadId`/`thread_id` belonging to a tracked
+    /// spawned Codex child thread as `subagent_event` instead of leaking into the main reply.
+    pub fn consume_child_thread_event(&mut self, raw: &Value) -> Option<Vec<StreamEvent>> {
+        let is_app_server = raw
+            .get("__appServer")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
+        let thread_id = if is_app_server {
+            let params = raw.get("params");
+            first_non_empty(&[
+                field_str(params, "threadId"),
+                field_str(params, "thread_id"),
+                params
+                    .and_then(|p| p.pointer("/thread/id"))
+                    .and_then(Value::as_str)
+                    .unwrap_or(""),
+            ])
+        } else {
+            first_non_empty(&[
+                field_str(Some(raw), "thread_id"),
+                field_str(Some(raw), "threadId"),
+            ])
+        };
+        if thread_id.is_empty()
+            || !self.started_subagent_ids.contains(thread_id)
+            || self.parent_thread_id.as_deref() == Some(thread_id)
+        {
+            return None;
+        }
+
+        let mut wrapped = Vec::new();
+        if let Some(mut norm) = normalize_codex_value(raw) {
+            let mut inner_events = Vec::new();
+            if let Some(fb) = norm.fallback_start.take() {
+                inner_events.push(fb);
+            }
+            inner_events.push(norm.event);
+            for mut ev in inner_events {
+                if let StreamEvent::ToolStart(ref mut payload) = ev {
+                    if let Some(ref mut f) = payload.file {
+                        if !f.is_empty() {
+                            *f = relative_to_cwd(f, &self.cwd);
+                        }
+                    }
+                    if let Some(ref mut c) = payload.command {
+                        if !c.is_empty() {
+                            *c = relative_to_cwd(c, &self.cwd);
+                        }
+                    }
+                }
+                let allowed = matches!(
+                    ev,
+                    StreamEvent::Delta { .. }
+                        | StreamEvent::Thought { .. }
+                        | StreamEvent::ToolStart(_)
+                        | StreamEvent::ToolProgress(_)
+                        | StreamEvent::ToolEnd(_)
+                        | StreamEvent::Notice { .. }
+                );
+                if allowed {
+                    if let Ok(event_val) = serde_json::to_value(&ev) {
+                        wrapped.push(StreamEvent::SubagentEvent {
+                            id: thread_id.to_owned(),
+                            event: event_val,
+                            model: None,
+                            agent: Some(CODEX_AGENT.to_owned()),
+                            extra: BTreeMap::new(),
+                        });
+                    }
+                }
+            }
+        }
+        Some(wrapped)
+    }
+
+    pub fn drain_active_subagents(&mut self, failed: bool) -> Vec<StreamEvent> {
+        let mut remaining: Vec<String> = self.subagent_ids.drain().collect();
+        remaining.sort();
+        remaining
+            .into_iter()
+            .map(|id| StreamEvent::SubagentStatus {
+                id,
+                status: if failed { "failed" } else { "ended" }.to_owned(),
+                summary: None,
+                agent: Some(CODEX_AGENT.to_owned()),
+                extra: BTreeMap::new(),
+            })
+            .collect()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn ensure_codex_subagent_started(
+        &mut self,
+        out: &mut Vec<StreamEvent>,
+        tid: &str,
+        desc: &str,
+        stype: &str,
+        prompt: &str,
+        model: &str,
+        mark_active: bool,
+    ) {
+        if tid.is_empty() {
+            return;
+        }
+        if mark_active {
+            self.subagent_ids.insert(tid.to_owned());
+        }
+        if self.started_subagent_ids.insert(tid.to_owned()) {
+            out.push(StreamEvent::SubagentStart {
+                id: tid.to_owned(),
+                description: Some(desc.to_owned()),
+                subagent_type: Some(stype.to_owned()),
+                prompt: (!prompt.is_empty()).then(|| prompt.to_owned()),
+                background: Some(true),
+                model: (!model.is_empty()).then(|| model.to_owned()),
+                agent: Some(CODEX_AGENT.to_owned()),
+                extra: BTreeMap::new(),
+            });
+        }
+    }
+
+    fn emit_collab_subagent_events(&mut self, item: &Value) -> Vec<StreamEvent> {
+        let mut out = Vec::new();
+        let item_id = field_str(Some(item), "id");
+        let action_raw = field_str(Some(item), "tool");
+        let action_norm: String = action_raw
+            .to_ascii_lowercase()
+            .chars()
+            .filter(|c| *c != '_' && *c != '-')
+            .collect();
+        let prompt = field_str(Some(item), "prompt");
+        let first_prompt_line: String = prompt
+            .split('\n')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .chars()
+            .take(72)
+            .collect();
+        let item_desc = {
+            let d = first_non_empty(&[
+                field_str(Some(item), "agent_nickname"),
+                field_str(Some(item), "agentNickname"),
+                field_str(Some(item), "agent_role"),
+                field_str(Some(item), "agentRole"),
+                field_str(Some(item), "role"),
+                &first_prompt_line,
+            ]);
+            if d.is_empty() {
+                "Codex subagent"
+            } else {
+                d
+            }
+        };
+        let item_type = {
+            let t = first_non_empty(&[
+                field_str(Some(item), "agent_type"),
+                field_str(Some(item), "agentType"),
+            ]);
+            if t.is_empty() {
+                CODEX_AGENT
+            } else {
+                t
+            }
+        };
+        let item_model = field_str(Some(item), "model");
+        let receiver_ids: Vec<String> = item
+            .get("receiverThreadIds")
+            .or_else(|| item.get("receiver_thread_ids"))
+            .and_then(Value::as_array)
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(str::trim).filter(|s| !s.is_empty()))
+                    .map(ToOwned::to_owned)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let states_map = item
+            .get("agentsStates")
+            .or_else(|| item.get("agents_states"))
+            .and_then(Value::as_object);
+
+        if action_norm == "spawnagent" || action_norm == "spawn" {
+            if !receiver_ids.is_empty() {
+                for tid in &receiver_ids {
+                    let state_obj = states_map.and_then(|m| m.get(tid));
+                    let desc = first_non_empty(&[
+                        field_str(state_obj, "agent_nickname"),
+                        field_str(state_obj, "agentNickname"),
+                        field_str(state_obj, "name"),
+                        field_str(state_obj, "agent_role"),
+                        field_str(state_obj, "agentRole"),
+                        field_str(state_obj, "role"),
+                        item_desc,
+                    ]);
+                    let stype = first_non_empty(&[
+                        field_str(state_obj, "agent_type"),
+                        field_str(state_obj, "agentType"),
+                        item_type,
+                    ]);
+                    let model = first_non_empty(&[field_str(state_obj, "model"), item_model]);
+                    self.ensure_codex_subagent_started(
+                        &mut out, tid, desc, stype, prompt, model, true,
+                    );
+                }
+            } else if states_map.is_none_or(|m| m.is_empty()) && !item_id.is_empty() {
+                self.ensure_codex_subagent_started(
+                    &mut out, item_id, item_desc, item_type, prompt, item_model, true,
+                );
+            }
+        }
+
+        if action_norm == "sendinput" {
+            let targets: Vec<String> = if !receiver_ids.is_empty() {
+                receiver_ids.clone()
+            } else if let Some(map) = states_map {
+                let mut keys: Vec<String> = map.keys().cloned().collect();
+                keys.sort();
+                keys
+            } else {
+                Vec::new()
+            };
+            for tid in &targets {
+                self.ensure_codex_subagent_started(
+                    &mut out, tid, item_desc, item_type, prompt, item_model, true,
+                );
+                if !prompt.is_empty() {
+                    out.push(StreamEvent::SubagentEvent {
+                        id: tid.clone(),
+                        event: json!({ "type": "task", "text": prompt }),
+                        model: None,
+                        agent: Some(CODEX_AGENT.to_owned()),
+                        extra: BTreeMap::new(),
+                    });
+                }
+            }
+        }
+
+        let mut emitted_stopped: HashSet<String> = HashSet::new();
+        if let Some(map) = states_map {
+            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+            entries.sort_by_key(|(a, _)| *a);
+            for (tid, state) in entries {
+                let raw_status = {
+                    let s = field_str(Some(state), "status");
+                    if !s.is_empty() {
+                        s
+                    } else {
+                        state.as_str().unwrap_or("")
+                    }
+                };
+                let status_norm: String = raw_status
+                    .to_ascii_lowercase()
+                    .chars()
+                    .filter(|c| *c != '_' && *c != '-')
+                    .collect();
+                let message = field_str(Some(state), "message");
+                let state_desc = first_non_empty(&[
+                    field_str(Some(state), "agent_nickname"),
+                    field_str(Some(state), "agentNickname"),
+                    field_str(Some(state), "name"),
+                    field_str(Some(state), "agent_role"),
+                    field_str(Some(state), "agentRole"),
+                    field_str(Some(state), "role"),
+                    item_desc,
+                ]);
+                let state_type = first_non_empty(&[
+                    field_str(Some(state), "agent_type"),
+                    field_str(Some(state), "agentType"),
+                    item_type,
+                ]);
+                let state_model = first_non_empty(&[field_str(Some(state), "model"), item_model]);
+
+                match status_norm.as_str() {
+                    "inprogress" | "running" | "pending" | "queued" | "started" => {
+                        self.ensure_codex_subagent_started(
+                            &mut out,
+                            tid,
+                            state_desc,
+                            state_type,
+                            prompt,
+                            state_model,
+                            true,
+                        );
+                        if !message.is_empty() {
+                            out.push(StreamEvent::SubagentEvent {
+                                id: tid.clone(),
+                                event: json!({ "type": "notice", "text": message }),
+                                model: None,
+                                agent: Some(CODEX_AGENT.to_owned()),
+                                extra: BTreeMap::new(),
+                            });
+                        }
+                    }
+                    "completed" | "done" | "succeeded" => {
+                        self.ensure_codex_subagent_started(
+                            &mut out,
+                            tid,
+                            state_desc,
+                            state_type,
+                            prompt,
+                            state_model,
+                            false,
+                        );
+                        self.subagent_ids.remove(tid);
+                        out.push(StreamEvent::SubagentEnd {
+                            id: tid.clone(),
+                            output: Some(message.to_owned()),
+                            error: Some(false),
+                            launched: Some(false),
+                            model: (!state_model.is_empty()).then(|| state_model.to_owned()),
+                            agent: Some(CODEX_AGENT.to_owned()),
+                            extra: BTreeMap::new(),
+                        });
+                        out.push(StreamEvent::SubagentStatus {
+                            id: tid.clone(),
+                            status: "completed".to_owned(),
+                            summary: (!message.is_empty()).then(|| message.to_owned()),
+                            agent: Some(CODEX_AGENT.to_owned()),
+                            extra: BTreeMap::new(),
+                        });
+                    }
+                    "failed" | "errored" | "error" => {
+                        self.ensure_codex_subagent_started(
+                            &mut out,
+                            tid,
+                            state_desc,
+                            state_type,
+                            prompt,
+                            state_model,
+                            false,
+                        );
+                        self.subagent_ids.remove(tid);
+                        out.push(StreamEvent::SubagentEnd {
+                            id: tid.clone(),
+                            output: Some(message.to_owned()),
+                            error: Some(true),
+                            launched: Some(false),
+                            model: (!state_model.is_empty()).then(|| state_model.to_owned()),
+                            agent: Some(CODEX_AGENT.to_owned()),
+                            extra: BTreeMap::new(),
+                        });
+                        out.push(StreamEvent::SubagentStatus {
+                            id: tid.clone(),
+                            status: "failed".to_owned(),
+                            summary: (!message.is_empty()).then(|| message.to_owned()),
+                            agent: Some(CODEX_AGENT.to_owned()),
+                            extra: BTreeMap::new(),
+                        });
+                    }
+                    "shutdown" | "closed" | "stopped" | "cancelled" | "canceled" => {
+                        self.subagent_ids.remove(tid);
+                        emitted_stopped.insert(tid.clone());
+                        out.push(StreamEvent::SubagentStatus {
+                            id: tid.clone(),
+                            status: "stopped".to_owned(),
+                            summary: (!message.is_empty()).then(|| message.to_owned()),
+                            agent: Some(CODEX_AGENT.to_owned()),
+                            extra: BTreeMap::new(),
+                        });
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        if action_norm == "closeagent" {
+            for tid in &receiver_ids {
+                if !emitted_stopped.contains(tid) {
+                    self.subagent_ids.remove(tid);
+                    out.push(StreamEvent::SubagentStatus {
+                        id: tid.clone(),
+                        status: "stopped".to_owned(),
+                        summary: None,
+                        agent: Some(CODEX_AGENT.to_owned()),
+                        extra: BTreeMap::new(),
+                    });
+                }
+            }
+        }
+
+        out
+    }
+
     pub fn dispatch(&mut self, mut norm: NormalizedCodexEvent) -> Vec<StreamEvent> {
         let mut out = Vec::new();
         if let Some(fallback_start) = norm.fallback_start.take() {
@@ -1210,6 +1612,12 @@ impl CodexNormalizer {
                         out.extend(self.dispatch(NormalizedCodexEvent::simple(fallback_start)));
                     }
                 }
+            }
+        }
+
+        if let StreamEvent::Session { ref session_id, .. } = norm.event {
+            if !session_id.is_empty() && self.parent_thread_id.is_none() {
+                self.parent_thread_id = Some(session_id.clone());
             }
         }
 
@@ -1270,6 +1678,9 @@ impl CodexNormalizer {
         }
 
         out.push(norm.event);
+        if let Some(collab_item) = norm.collab_item.take() {
+            out.extend(self.emit_collab_subagent_events(&collab_item));
+        }
         out
     }
 

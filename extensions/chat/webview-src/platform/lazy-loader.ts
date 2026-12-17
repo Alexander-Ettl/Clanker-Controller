@@ -255,9 +255,15 @@ async function ensureBundle<T>(
 }
 
 export async function ensureCadViewer(): Promise<Record<string, unknown> | null> {
+  // The viewport rules (.cad-stage grid, canvas, HUD) live in attachment-docs.css. Live CAD cards
+  // can mount before any other rich preview has loaded it, so load it alongside the scripts.
+  const css = window.CLANKER_LAZY_ASSETS?.attachmentDocsCss
+    ? loadStylesheetOnce('attachmentDocsCss').catch(() => {})
+    : Promise.resolve();
   if (window.cadViewer && typeof window.cadViewer.createViewport === 'function') {
     loadedScripts.add('cadParsers');
     loadedScripts.add('cadViewer');
+    await css;
     return window.cadViewer;
   }
   if (!window.cadParsers && window.CLANKER_LAZY_ASSETS?.cadParsers) {
@@ -266,6 +272,7 @@ export async function ensureCadViewer(): Promise<Record<string, unknown> | null>
   if (!window.cadViewer && window.CLANKER_LAZY_ASSETS?.cadViewer) {
     await loadScriptOnce('cadViewer');
   }
+  await css;
   return window.cadViewer || null;
 }
 

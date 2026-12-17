@@ -298,6 +298,36 @@ impl<W: Write> Multiplexer<W> {
                 self.handle_stop_turn(id, &cid, mode);
                 false
             }
+            Command::BackgroundTask { tool_use_id } => {
+                let Some(cid) = chat_id.filter(|s| !s.trim().is_empty()) else {
+                    if let Some(req_id) = id {
+                        self.write_envelope(&Envelope::err_res(
+                            req_id,
+                            RpcError::new("INVALID_PARAMS", "background_task requires chatId"),
+                        ));
+                    }
+                    return false;
+                };
+                self.handle_background_task(id, &cid, tool_use_id.as_deref());
+                false
+            }
+            Command::SteerTurn {
+                prompt,
+                attachments,
+                mode,
+            } => {
+                let Some(cid) = chat_id.filter(|s| !s.trim().is_empty()) else {
+                    if let Some(req_id) = id {
+                        self.write_envelope(&Envelope::err_res(
+                            req_id,
+                            RpcError::new("INVALID_PARAMS", "steer_turn requires chatId"),
+                        ));
+                    }
+                    return false;
+                };
+                self.handle_steer_turn(id, &cid, &prompt, &attachments, mode.unwrap_or_default());
+                false
+            }
             Command::RespondApproval(cmd) => {
                 let Some(cid) = chat_id.filter(|s| !s.trim().is_empty()) else {
                     if let Some(req_id) = id {
@@ -519,6 +549,96 @@ impl<W: Write> Multiplexer<W> {
                 req_id,
                 json!({ "ok": true, "pids": pids, "idleWarm": idle_warm }),
             ));
+        }
+    }
+
+    fn handle_background_task(
+        &mut self,
+        id: Option<String>,
+        chat_id: &str,
+        tool_use_id: Option<&str>,
+    ) {
+        let (provider, res) = match self.sessions.get_mut(chat_id) {
+            Some(session) => (
+                Some(session.driver_id.clone()),
+                session.driver.background_task(tool_use_id),
+            ),
+            None => (
+                None,
+                Err(clanker_stream::DriverError::InvalidState(format!(
+                    "no active session for chatId {chat_id}"
+                ))),
+            ),
+        };
+        match res {
+            Ok(actions) => {
+                self.execute_actions(chat_id, actions);
+                if let Some(req_id) = id {
+                    self.write_envelope(&Envelope::ok_res(
+                        req_id,
+                        json!({ "ok": true, "provider": provider }),
+                    ));
+                }
+            }
+            Err(err) => {
+                if let Some(req_id) = id {
+                    let code = match err {
+                        clanker_stream::DriverError::UnsupportedOperation(_) => "UNSUPPORTED",
+                        clanker_stream::DriverError::InvalidState(_) => "INVALID_STATE",
+                        clanker_stream::DriverError::Protocol(_) => "PROTOCOL_ERROR",
+                    };
+                    self.write_envelope(&Envelope::err_res(
+                        req_id,
+                        RpcError::new(code, err.to_string()),
+                    ));
+                }
+            }
+        }
+    }
+
+    fn handle_steer_turn(
+        &mut self,
+        id: Option<String>,
+        chat_id: &str,
+        prompt: &str,
+        attachments: &[String],
+        mode: clanker_protocol::SteerMode,
+    ) {
+        let (provider, res) = match self.sessions.get_mut(chat_id) {
+            Some(session) => (
+                Some(session.driver_id.clone()),
+                session.driver.steer_turn(prompt, attachments, mode),
+            ),
+            None => (
+                None,
+                Err(clanker_stream::DriverError::InvalidState(format!(
+                    "no active session for chatId {chat_id}"
+                ))),
+            ),
+        };
+        match res {
+            Ok(actions) => {
+                self.execute_actions(chat_id, actions);
+                if let Some(req_id) = id {
+                    self.write_envelope(&Envelope::ok_res(
+                        req_id,
+                        json!({ "ok": true, "provider": provider }),
+                    ));
+                }
+            }
+            Err(err) => {
+                if let Some(req_id) = id {
+                    let code = match err {
+                        clanker_stream::DriverError::UnsupportedOperation(_) => "UNSUPPORTED",
+                        clanker_stream::DriverError::InvalidState(_) => "INVALID_STATE",
+                        clanker_stream::DriverError::Protocol(_) => "PROTOCOL_ERROR",
+                    };
+                    self.write_envelope(&Envelope::err_res(
+                        req_id,
+                        RpcError::new(code, err.to_string()),
+                    ));
+                }
+            }
         }
     }
 

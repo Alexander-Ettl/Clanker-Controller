@@ -451,6 +451,115 @@ test('Binary drift detection: matching hash reuses daemon; mismatch + 0 active r
   assert.equal(allActive.sessions.get('chat-busy-1').daemon.draining, true);
 });
 
+test('Binary drift with an unknown session count drains instead of shutting down', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-drift-unknown-'));
+  const binPath = path.join(tmp, 'clankerd-dummy');
+  fs.writeFileSync(binPath, 'dummy-daemon-old');
+  const statePath = path.join(tmp, 'clankerd-shared.json');
+  const drainPath = drainingStatePath({ statePath });
+  const failList = (frame, send) => {
+    if (frame.method !== 'clankerd/list_sessions') return false;
+    send({ v: 1, kind: 'res', id: frame.id, ok: false, error: { code: 'INTERNAL', message: 'list failed' } });
+    return true;
+  };
+  const old = await startFakeSharedDaemon({ binarySha256: hashFileSha256(binPath), stateFile: statePath, onRpc: failList });
+  fs.writeFileSync(binPath, 'dummy-daemon-new');
+  const sha = hashFileSha256(binPath);
+  const fresh = await startFakeSharedDaemon({ binarySha256: sha });
+  t.after(async () => {
+    await disconnectLocalDaemon();
+    shutdownSharedDaemons({ shutdownDaemon: false });
+    await old.close();
+    await fresh.close();
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+  });
+  const handle = await ensureSharedDaemon({
+    daemonBinaryPath: binPath,
+    statePath,
+    drainingPath: drainPath,
+    spawnSharedImpl: async ({ statePath: sp }) => {
+      fs.writeFileSync(sp, JSON.stringify({ endpoint: fresh.endpoint, token: fresh.token, pid: process.pid, protocolVersion: 1, startedAt: Date.now(), binarySha256: sha }));
+      return { endpoint: fresh.endpoint, token: fresh.token, pid: process.pid, version: '0.5.0-fake', transport: 'unix', authMethod: 'clankerd/authenticate', binPath, binarySha256: sha, shared: true, child: null, dead: false, stop: async () => {} };
+    },
+  });
+  assert.equal(handle.drainedPrevious, true);
+  assert.equal(old.isDraining(), true);
+  assert.equal(old.wasShutdown(), false, 'a daemon whose sessions cannot be listed must not be shut down');
+
+  // A drained daemon that authenticates but cannot list stays recorded; only unreachable ones are pruned.
+  assert.equal(readDrainingDaemons(drainPath).length, 1);
+  await listAllActiveSessions({ statePath, drainingPath: drainPath, timeoutMs: 1500 });
+  assert.equal(readDrainingDaemons(drainPath).length, 1, 'list error on a reachable draining daemon keeps its record');
+});
+
+test('Binary drift with a stalled session listing drains after a bounded wait', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-drift-stall-'));
+  const binPath = path.join(tmp, 'clankerd-dummy');
+  fs.writeFileSync(binPath, 'dummy-daemon-old');
+  const statePath = path.join(tmp, 'clankerd-shared.json');
+  const drainPath = drainingStatePath({ statePath });
+  const stallList = (frame) => frame.method === 'clankerd/list_sessions';
+  const old = await startFakeSharedDaemon({ binarySha256: hashFileSha256(binPath), stateFile: statePath, onRpc: stallList });
+  fs.writeFileSync(binPath, 'dummy-daemon-new');
+  const sha = hashFileSha256(binPath);
+  const fresh = await startFakeSharedDaemon({ binarySha256: sha });
+  t.after(async () => {
+    await disconnectLocalDaemon();
+    shutdownSharedDaemons({ shutdownDaemon: false });
+    await old.close();
+    await fresh.close();
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+  });
+  const started = Date.now();
+  const handle = await ensureSharedDaemon({
+    daemonBinaryPath: binPath,
+    statePath,
+    drainingPath: drainPath,
+    spawnSharedImpl: async ({ statePath: sp }) => {
+      fs.writeFileSync(sp, JSON.stringify({ endpoint: fresh.endpoint, token: fresh.token, pid: process.pid, protocolVersion: 1, startedAt: Date.now(), binarySha256: sha }));
+      return { endpoint: fresh.endpoint, token: fresh.token, pid: process.pid, version: '0.5.0-fake', transport: 'unix', authMethod: 'clankerd/authenticate', binPath, binarySha256: sha, shared: true, child: null, dead: false, stop: async () => {} };
+    },
+  });
+  assert.ok(Date.now() - started < 8000, 'the stalled listing is bounded');
+  assert.equal(handle.drainedPrevious, true);
+  assert.equal(old.wasShutdown(), false);
+});
+
+test('Binary drift with a stalled drain still hands over to the new daemon without a shutdown', async (t) => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-drift-drainstall-'));
+  const binPath = path.join(tmp, 'clankerd-dummy');
+  fs.writeFileSync(binPath, 'dummy-daemon-old');
+  const statePath = path.join(tmp, 'clankerd-shared.json');
+  const drainPath = drainingStatePath({ statePath });
+  const stallDrain = (frame) => frame.method === 'clankerd/drain';
+  const old = await startFakeSharedDaemon({ binarySha256: hashFileSha256(binPath), stateFile: statePath, sessions: [{ chatId: 'busy', active: true }], onRpc: stallDrain });
+  fs.writeFileSync(binPath, 'dummy-daemon-new');
+  const sha = hashFileSha256(binPath);
+  const fresh = await startFakeSharedDaemon({ binarySha256: sha });
+  t.after(async () => {
+    await disconnectLocalDaemon();
+    shutdownSharedDaemons({ shutdownDaemon: false });
+    await old.close();
+    await fresh.close();
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 });
+  });
+  const started = Date.now();
+  const handle = await ensureSharedDaemon({
+    daemonBinaryPath: binPath,
+    statePath,
+    drainingPath: drainPath,
+    spawnSharedImpl: async ({ statePath: sp }) => {
+      fs.writeFileSync(sp, JSON.stringify({ endpoint: fresh.endpoint, token: fresh.token, pid: process.pid, protocolVersion: 1, startedAt: Date.now(), binarySha256: sha }));
+      return { endpoint: fresh.endpoint, token: fresh.token, pid: process.pid, version: '0.5.0-fake', transport: 'unix', authMethod: 'clankerd/authenticate', binPath, binarySha256: sha, shared: true, child: null, dead: false, stop: async () => {} };
+    },
+  });
+  assert.ok(Date.now() - started < 8000, 'the stalled drain is bounded');
+  assert.equal(handle.endpoint, fresh.endpoint);
+  assert.equal(handle.drainedPrevious, true);
+  assert.equal(old.wasShutdown(), false);
+  assert.equal(readDrainingDaemons(drainPath).length, 1);
+});
+
 test('disconnectLocalDaemon and RustStreamEngine.detach/dispose detach without killing clankerd and pass sessionDir on start_turn', async (t) => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-detach-'));
   const sessionDir = path.join(tmp, 'sessions');

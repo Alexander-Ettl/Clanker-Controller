@@ -282,31 +282,92 @@
   }
 
   /**
-   * Detects explicit post-turn share intents like:
-   * - "share with @Sam"
-   * - "send this to @Sam"
-   * - "teile das mit @Sam"
-   * Returns `{ handle, contact, phrase }` or null. Never executes outbound sharing automatically.
+   * Detects explicit or natural-language post-turn handoff/share intents like:
+   * - "share with @Sam" / "send this to @Sam" / "teile das mit @Sam"
+   * - "when you're done, ask DOTS about it" / "ask @Research-Dot about this"
+   * - "send a message to Jonas via ClankerController" / "message Jonas" / "tell Jonas"
+   * Returns `{ handle, name, contact, mode: 'ask'|'send', autoSend, phrase }` or null.
+   * Human shares are NEVER auto-sent; connected 24/7 agents (Dots) default to `autoSend: true`
+   * (user can toggle to confirm-first on the composer chip; private projects always block).
    */
   function detectShareDirective(text, contacts = []) {
     const raw = String(text || '');
     if (!raw) return null;
-    const re = /\b(?:share(?:\s+(?:this|the\s+(?:result|answer|reply|summary|output)))?\s+with|send(?:\s+(?:this|the\s+(?:result|answer|reply|summary|output)))?\s+to|teile(?:\s+(?:das|die\s+antwort|das\s+ergebnis))?\s+mit)\s+@([A-Za-z0-9][A-Za-z0-9._-]{0,39})\b/i;
-    const m = re.exec(raw);
-    if (!m) return null;
-    const handle = m[1];
-    const low = handle.toLowerCase();
+    // Strip fenced code blocks so examples inside code never trigger handoff chips.
+    const clean = raw.replace(/```[\s\S]*?```/g, ' ');
     const list = Array.isArray(contacts) ? contacts : [];
-    const contact = list.find((c) =>
-      String(c.handle || '').toLowerCase() === low
-      || String(c.name || '').toLowerCase() === low
-    ) || null;
-    return {
-      handle: contact?.handle || handle,
-      name: contact?.name || handle,
-      contact,
-      phrase: m[0],
+    const findContact = (token) => {
+      const low = String(token || '').trim().replace(/^@+/, '').toLowerCase();
+      if (!low) return null;
+      return list.find((c) =>
+        String(c.handle || '').toLowerCase() === low
+        || String(c.name || '').toLowerCase() === low
+      ) || null;
     };
+    const defaultAgent = () => list.find((c) => c && c.kind === 'agent') || null;
+    const isDotKeyword = (word) => /^(?:dots?|my[\s-]+dot)$/i.test(String(word || '').trim());
+    const makeResult = (handle, contact, phrase, mode) => {
+      const resolved = contact || (isDotKeyword(handle) ? defaultAgent() : null);
+      const isAgent = Boolean(resolved ? resolved.kind === 'agent' : isDotKeyword(handle));
+      return {
+        handle: resolved?.handle || handle,
+        name: resolved?.name || handle,
+        contact: resolved,
+        kind: isAgent ? 'agent' : 'person',
+        mode: mode === 'ask' ? 'ask' : 'send',
+        autoSend: Boolean(resolved && resolved.kind === 'agent'),
+        phrase,
+      };
+    };
+
+    // 1. Explicit @handle directive (works even before the contact is added).
+    const atRe = /\b(share(?:\s+(?:this|it|the\s+(?:result|answer|reply|summary|output|pr)))?\s+with|send(?:\s+(?:a\s+message|this|it|the\s+(?:result|answer|reply|summary|output|pr)))?\s+to|forward(?:\s+(?:this|it))?\s+to|hand(?:\s+(?:this|it))?\s+off\s+to|ask|message|tell|ping|notify|teile(?:\s+(?:das|die\s+antwort|das\s+ergebnis))?\s+mit|schick(?:e)?(?:\s+(?:das|es|eine\s+nachricht))?\s+an|frag(?:e)?|schreib(?:e)?|sag(?:e)?|benachrichtige)\s+@([A-Za-z0-9][A-Za-z0-9._-]{0,39})\b/i;
+    const atMatch = atRe.exec(clean);
+    if (atMatch) {
+      const verb = atMatch[1].toLowerCase();
+      const handle = atMatch[2];
+      const mode = /^(?:ask|frag)/i.test(verb) ? 'ask' : 'send';
+      return makeResult(handle, findContact(handle), atMatch[0], mode);
+    }
+
+    // 2. Natural-language directive matching a known contact name/handle or "DOTS" / "my Dot".
+    const targets = [];
+    const seen = new Set();
+    for (const c of list) {
+      for (const candidate of [c?.name, c?.handle]) {
+        const s = String(candidate || '').trim();
+        if (s.length >= 2 && !seen.has(s.toLowerCase())) {
+          seen.add(s.toLowerCase());
+          targets.push({ label: s, contact: c });
+        }
+      }
+    }
+    for (const kw of ['my Dot', 'the Dot', 'DOTS', 'Dot']) {
+      if (!seen.has(kw.toLowerCase())) {
+        seen.add(kw.toLowerCase());
+        targets.push({ label: kw, contact: defaultAgent() });
+      }
+    }
+    // Longest names first so "Research Dot" matches before "Dot".
+    targets.sort((a, b) => b.label.length - a.label.length);
+    if (!targets.length) return null;
+    const targetAlt = targets.map((t) => escapeRegex(t.label)).join('|');
+    const nlRe = new RegExp(
+      `\\b(share(?:\\s+(?:this|it|the\\s+(?:result|answer|reply|summary|output|pr)))?\\s+with|send(?:\\s+(?:a\\s+message|this|it|the\\s+(?:result|answer|reply|summary|output|pr)))?\\s+to|forward(?:\\s+(?:this|it))?\\s+to|hand(?:\\s+(?:this|it))?\\s+off\\s+to|ask|message|ping|notify|teile(?:\\s+(?:das|die\\s+antwort|das\\s+ergebnis))?\\s+mit|schick(?:e)?(?:\\s+(?:das|es|eine\\s+nachricht))?\\s+an|frag(?:e)?|schreib(?:e)?)\\s+(${targetAlt})(?=$|[\\s.,;:!?)'"])`,
+      'gi',
+    );
+    let nlMatch;
+    while ((nlMatch = nlRe.exec(clean))) {
+      const verb = nlMatch[1].toLowerCase();
+      const matchedLabel = nlMatch[2];
+      // Without `@`, require a multi-word target ("my Dot", "Research Dot") or an uppercase first letter ("DOTS", "Dot", "Jonas")
+      // so lowercase prose like "ask dot notation" or "ask will it work" never triggers an auto-handoff.
+      if (!/\s/.test(matchedLabel) && !/^[A-ZÄÖÜ]/.test(matchedLabel)) continue;
+      const mode = /^(?:ask|frag)/i.test(verb) ? 'ask' : 'send';
+      const hit = targets.find((t) => t.label.toLowerCase() === matchedLabel.toLowerCase());
+      return makeResult(hit?.contact?.handle || matchedLabel, hit?.contact || null, nlMatch[0], mode);
+    }
+    return null;
   }
 
   /**
@@ -549,9 +610,14 @@
       sections.push(`WORKSPACE VIDEO HARNESS SPEC (${videoHarness.name || 'VIDEO_HARNESS.md'}):\n${String(videoHarness.text).slice(0, 4000)}`);
     }
 
-    // 5. Post-turn share note (host-owned, never executed by the model!)
+    // 5. Post-turn share / Dot handoff note (host-owned, never executed by the model!)
     if (shareIntent?.handle) {
-      sections.push(`HOST SHARE NOTICE: After you finish answering, Clanker Controller's host UI will offer the user a redacted confirmation bar to share your reply with @${shareIntent.handle}. Write a clean, self-contained reply suitable for sharing; do NOT attempt to send external messages yourself.`);
+      if (shareIntent.contact?.kind === 'agent' && shareIntent.autoSend !== false) {
+        const verb = shareIntent.mode === 'ask' ? 'ask' : 'send to';
+        sections.push(`HOST HANDOFF NOTICE: After you finish answering, Clanker Controller will automatically forward your redacted reply to ${shareIntent.name || shareIntent.handle} (24/7 agent) to ${verb} it. Write a clean, self-contained summary or question suitable for ${shareIntent.name || shareIntent.handle}; do NOT attempt to send external messages yourself.`);
+      } else {
+        sections.push(`HOST SHARE NOTICE: After you finish answering, Clanker Controller's host UI will offer the user a redacted confirmation bar to share your reply with @${shareIntent.handle}. Write a clean, self-contained reply suitable for sharing; do NOT attempt to send external messages yourself.`);
+      }
     }
 
     return sections.join('\n\n');

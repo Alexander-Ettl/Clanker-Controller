@@ -416,6 +416,8 @@ interface LocalDaemonHandle {
 interface RestartDaemonResult {
   mode: 'restarted' | 'drained' | 'forced' | 'unavailable';
   activeSessions: number;
+  /** For `drained`: the old daemon acknowledged clankerd/drain. */
+  drainConfirmed?: boolean;
   previousPid: number | null;
   handle: LocalDaemonHandle | null;
 }
@@ -1423,6 +1425,31 @@ class ClankerdClient extends EventEmitter {
 
   gatewayStop(): Promise<unknown> {
     return this.sendRpc('clanker/gateway.stop', {});
+  }
+
+  /** People & Agents bridge: loopback MCP endpoint for 24/7 cloud agents (core/clankerd/src/agent_bridge.rs). */
+  agentBridgeStart(params?: Record<string, unknown>): Promise<unknown> {
+    return this.sendRpc('clanker/agentBridge.start', params || {});
+  }
+
+  agentBridgeStatus(): Promise<unknown> {
+    return this.sendRpc('clanker/agentBridge.status', {});
+  }
+
+  agentBridgeStop(): Promise<unknown> {
+    return this.sendRpc('clanker/agentBridge.stop', {});
+  }
+
+  dotsPreviewBatch(params?: Record<string, unknown>): Promise<unknown> {
+    return this.sendRpc('clanker/dots.previewBatch', params || {});
+  }
+
+  dotsDispatchBatch(params?: Record<string, unknown>): Promise<unknown> {
+    return this.sendRpc('clanker/dots.dispatchBatch', params || {});
+  }
+
+  dotsLandTask(params?: Record<string, unknown>): Promise<unknown> {
+    return this.sendRpc('clanker/dots.landTask', params || {});
   }
 
   routineReduce(params?: Record<string, unknown>): Promise<unknown> {
@@ -2675,6 +2702,44 @@ async function spawnSharedDaemon({
   });
 }
 
+/** clankerd/drain with a deadline: true only when the daemon acknowledged. A stalled drain must not block restart. */
+async function drainWithin(client: ClankerdClient, timeoutMs = 3000): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    await Promise.race([
+      client.drain(),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(makeClientError('Timed out draining clankerd', 'DAEMON_DRAIN_TIMEOUT')), timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
+/** Active session count, or null when the daemon cannot say in time: callers must treat null as busy. */
+async function countActiveSessionsWithin(client: ClankerdClient, timeoutMs = 2000): Promise<number | null> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    const listed = await Promise.race([
+      client.listSessions(),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => reject(makeClientError('Timed out querying clankerd sessions', 'DAEMON_LIST_TIMEOUT')), timeoutMs);
+        timer.unref?.();
+      }),
+    ]);
+    return extractSessionsArray(listed).filter((s) => s.active !== false).length;
+  } catch {
+    return null;
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 function extractSessionsArray(listed: unknown): DaemonSessionSummary[] {
   if (!listed || typeof listed !== 'object') return [];
   const raw = (listed as { sessions?: unknown }).sessions;
@@ -2777,14 +2842,8 @@ async function ensureSharedDaemon(options: SpawnLocalDaemonOptions = {}): Promis
         }
 
         // Binary drift detected: check active sessions before deciding recycle vs drain.
-        let activeCount = 0;
-        try {
-          const listed = await probeClient.listSessions();
-          const sessions = extractSessionsArray(listed);
-          activeCount = sessions.filter((s) => s.active !== false).length;
-        } catch {
-          activeCount = 0;
-        }
+        // Unknown (list failed or timed out) counts as busy: draining is safe, a shutdown would kill live runs.
+        const activeCount = await countActiveSessionsWithin(probeClient);
 
         const oldPid = probeClient.pid ?? existingState.pid ?? null;
 
@@ -2797,11 +2856,8 @@ async function ensureSharedDaemon(options: SpawnLocalDaemonOptions = {}): Promis
           recycledPrevious = true;
         } else {
           // Active sessions on old daemon -> drain it and launch fresh daemon side-by-side!
-          try {
-            await probeClient.drain();
-          } catch {
-            // Older daemon without clankerd/drain RPC: remove state file manually so new daemon takes over.
-          }
+          // Older daemon without clankerd/drain, or a stalled one: the state file is removed below either way.
+          await drainWithin(probeClient);
           removeStateFileIfMatching(statePath, existingState.endpoint);
           recordDrainingDaemon({
             endpoint: existingState.endpoint,
@@ -3022,6 +3078,7 @@ async function restartLocalDaemon(
     : (state ? { endpoint: state.endpoint, token: state.token, pid: state.pid, binarySha256: state.binarySha256 || null } : null);
 
   let activeSessions = 0;
+  let drainConfirmed = false;
   let previousPid: number | null = current?.pid ?? null;
   let mode: RestartDaemonResult['mode'] = 'restarted';
 
@@ -3049,18 +3106,14 @@ async function restartLocalDaemon(
     try {
       await probe.connect();
       previousPid = probe.pid ?? previousPid;
-      try {
-        const listed = await probe.listSessions();
-        activeSessions = extractSessionsArray(listed).filter((s) => s.active !== false).length;
-      } catch {
-        activeSessions = 0;
-      }
+      const counted = await countActiveSessionsWithin(probe, Math.min(authTimeoutMs, 2000));
+      activeSessions = counted ?? 0;
 
-      if (activeSessions > 0) {
+      // Unknown counts as busy: draining is safe, a shutdown would kill live runs.
+      if (counted !== 0) {
         mode = 'drained';
-        try {
-          await probe.drain();
-        } catch { /* fallback if older daemon */ }
+        // Older daemon without clankerd/drain, or a stalled one: it keeps running, but nothing confirmed the handoff.
+        drainConfirmed = await drainWithin(probe, Math.min(authTimeoutMs, 3000));
         removeStateFileIfMatching(statePath, current.endpoint);
         recordDrainingDaemon({
           endpoint: current.endpoint,
@@ -3086,9 +3139,9 @@ async function restartLocalDaemon(
   hostDaemonHandle = null;
   const handle = await ensureLocalDaemon({ ...options, shared: true, statePath, drainingPath });
   if (!handle) {
-    return { mode: 'unavailable', activeSessions, previousPid, handle: null };
+    return { mode: 'unavailable', activeSessions, drainConfirmed, previousPid, handle: null };
   }
-  return { mode, activeSessions, previousPid, handle };
+  return { mode, activeSessions, drainConfirmed, previousPid, handle };
 }
 
 /**
@@ -3176,10 +3229,12 @@ async function listAllActiveSessions({
         });
 
     let timer: ReturnType<typeof setTimeout> | null = null;
+    let connected = reuse;
     try {
       const listed = await Promise.race([
         (async () => {
           if (!reuse) await client.connect();
+          connected = true;
           return client.listSessions();
         })(),
         new Promise<never>((_resolve, reject) => {
@@ -3226,7 +3281,8 @@ async function listAllActiveSessions({
         }
       }
     } catch {
-      if (candidate.draining) {
+      // Only an unreachable daemon is gone. One that authenticated but could not list may still run sessions.
+      if (candidate.draining && !connected) {
         removeDrainingDaemon(candidate.endpoint, drainingPath);
       }
     } finally {

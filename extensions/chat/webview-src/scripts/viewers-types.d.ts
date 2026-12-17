@@ -114,6 +114,24 @@ interface ClankerLogViewerApi {
   handle: (message: { type?: string; entries?: ClankerLogEntry[]; entry?: ClankerLogEntry }) => boolean;
 }
 
+interface ClankerAppsHubApi {
+  show: (tab?: string) => void;
+  handle: (message: Record<string, any>) => boolean;
+}
+
+interface ClankerPeopleModal {
+  el?: HTMLElement;
+  body: Element;
+  count: Element;
+}
+
+interface ClankerPeopleApi {
+  hide: () => void;
+  show: (contactId?: string, options?: { add?: boolean }) => void;
+  handle: (message: Record<string, any>) => boolean;
+  setSummary: (summary: Record<string, any>) => void;
+}
+
 interface ClankerRailDragSource {
   el: Element;
   key: string;
@@ -191,6 +209,9 @@ interface ClankerCadParsersGlobal {
   finalizeScene: (input: Record<string, any>) => ClankerCadScene;
   parseOBJStream: (body: ReadableStream<Uint8Array> | BodyInit, name?: string) => Promise<ClankerCadScene>;
   parseCad: (bytes: Uint8Array, name?: string, formatOverride?: string) => ClankerCadScene;
+  encodeScene: (scene: ClankerCadScene) => Uint8Array;
+  decodeScene: (bytes: Uint8Array | ArrayBuffer) => ClankerCadScene;
+  buildMeshData: (scene: ClankerCadScene) => Record<string, any>;
   [key: string]: any;
 }
 
@@ -247,6 +268,7 @@ declare var cadParsers: ClankerCadParsersGlobal;
 declare const occtimportjs: (options?: {
   wasmBinary?: ArrayBuffer | Uint8Array;
   locateFile?: (file: string) => string;
+  instantiateWasm?: (imports: WebAssembly.Imports, done: (instance: WebAssembly.Instance, module: WebAssembly.Module) => void) => object;
   print?: (...args: any[]) => void;
   printErr?: (...args: any[]) => void;
 }) => Promise<ClankerOcctModule>;
@@ -297,6 +319,8 @@ interface Window {
   AGENT_NAMES?: Record<string, string>;
   syncProviders?: (providersList?: ClankerProviderDescriptor[], accentCssText?: string) => void;
   initLogViewer?: (options: { vscode: VsCodeWebviewApi; modal: ClankerLogViewerModal }) => ClankerLogViewerApi;
+  initAppsHub?: (options: { vscode: VsCodeWebviewApi; modal: ClankerLogViewerModal }) => ClankerAppsHubApi;
+  initPeople?: (options: { vscode: VsCodeWebviewApi; modal: ClankerPeopleModal }) => ClankerPeopleApi;
   clankerLog?: (level: string, source: string, message: unknown, stack?: string, details?: string) => void;
   shapeBubbleCard?: (card: Element) => void;
   bubbleOutline?: (w: number, h: number, tail?: number) => string;

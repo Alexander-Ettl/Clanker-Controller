@@ -1671,8 +1671,8 @@ test('CtlSocketServer enforces token auth, worker privilege restriction, and sup
   assert.ok(viaMailbox.result.worktrees.length >= 2);
 
   // 5. Claude MCP facade exposes clanker_inspect & clanker_apply only when CLANKER_CTL_* env is present
-  assert.equal(reactionMcp.handle({ id: 1, method: 'tools/list' }, {}).tools.length, 1);
-  assert.equal(reactionMcp.handle({ id: 1, method: 'tools/list' }, mainTok.env).tools.length, 3);
+  assert.equal(reactionMcp.handle({ id: 1, method: 'tools/list' }, {}).tools.length, 2);
+  assert.equal(reactionMcp.handle({ id: 1, method: 'tools/list' }, mainTok.env).tools.length, 4);
   const mcpRes = await reactionMcp.handle({ id: 2, method: 'tools/call', params: { name: 'clanker_inspect', arguments: { target: 'wt' } } }, mainTok.env);
   assert.equal(mcpRes.isError, undefined);
   assert.ok(JSON.parse(mcpRes.content[0].text).worktrees.length >= 2);

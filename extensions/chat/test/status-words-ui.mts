@@ -173,8 +173,8 @@ try {
     // Preview pill is intentionally removed from Settings.
     assert.equal(await row.locator('[data-role="statusWordingPreview"]').count(), 0, 'preview pill must not be rendered');
 
-    // Drag/step slider through all 4 stops and capture escalating progression on dark & light.
-    for (const [idx, mode] of [[0, 'plain'], [1, 'expressive'], [2, 'silly'], [3, 'unhinged']]) {
+    // Drag/step slider through all 5 stops and capture escalating progression on dark & light.
+    for (const [idx, mode] of [[0, 'plain'], [1, 'emote'], [2, 'expressive'], [3, 'silly'], [4, 'unhinged']]) {
       await row.locator(`[data-status-wording="${mode}"]`).click();
       await page.clock.runFor(220);
       assert.equal(await row.getAttribute('data-level'), String(idx));

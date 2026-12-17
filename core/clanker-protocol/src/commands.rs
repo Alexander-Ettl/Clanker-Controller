@@ -22,6 +22,14 @@ pub enum StopMode {
     Cancel,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SteerMode {
+    #[default]
+    Steer,
+    SideQuestion,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ApprovalOutcome {
@@ -218,6 +226,19 @@ pub enum Command {
     StopTurn {
         #[serde(default)]
         mode: StopMode,
+    },
+    #[serde(rename_all = "camelCase")]
+    BackgroundTask {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        tool_use_id: Option<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    SteerTurn {
+        prompt: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mode: Option<SteerMode>,
     },
     RespondApproval(RespondApprovalCommand),
     #[serde(rename_all = "camelCase")]

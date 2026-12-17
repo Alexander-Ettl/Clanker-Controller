@@ -613,24 +613,25 @@
             <div class="cs-info"><span class="cs-title">Reduce visual effects</span><span class="cs-desc">Use solid surfaces and less motion in all chats. Helps on slower graphics hardware.</span></div>
             <button type="button" class="cs-switch" data-role="reducedEffects" role="switch" aria-label="Reduce visual effects" aria-checked="false"></button>
           </div>
-          <div class="cs-row cs-row-wrap status-wording-row" data-role="statusWordingRow" data-level="1">
+          <div class="cs-row cs-row-wrap status-wording-row" data-role="statusWordingRow" data-level="2">
             <div class="cs-info">
               <span class="cs-title">Running status wording</span>
-              <span class="cs-desc" data-role="statusWordingDesc">Truthful live turn states and calm workshop phrases while an agent thinks.</span>
+              <span class="cs-desc" data-role="statusWordingDesc">Calm, grounded status wording while an agent works.</span>
             </div>
-            <div class="status-wording-slider" data-role="statusWordingPills" data-level="1">
+            <div class="status-wording-slider" data-role="statusWordingPills" data-level="2">
               <div class="status-wording-track-wrap">
                 <div class="status-wording-track" aria-hidden="true">
                   <span class="status-wording-fill"></span>
-                  <span class="status-wording-ticks"><i></i><i></i><i></i><i></i></span>
+                  <span class="status-wording-ticks"><i></i><i></i><i></i><i></i><i></i></span>
                 </div>
-                <input type="range" class="status-wording-range" data-role="statusWordingRange" min="0" max="3" step="1" value="1" aria-label="Running status wording">
+                <input type="range" class="status-wording-range" data-role="statusWordingRange" min="0" max="4" step="1" value="2" aria-label="Running status wording">
               </div>
               <div class="status-wording-stops" role="radiogroup" aria-label="Running status wording presets">
                 <button type="button" class="status-wording-stop" data-status-wording="plain" data-idx="0" role="radio" aria-checked="false">Plain</button>
-                <button type="button" class="status-wording-stop active" data-status-wording="expressive" data-idx="1" role="radio" aria-checked="true">Expressive</button>
-                <button type="button" class="status-wording-stop" data-status-wording="silly" data-idx="2" role="radio" aria-checked="false">Silly</button>
-                <button type="button" class="status-wording-stop" data-status-wording="unhinged" data-idx="3" role="radio" aria-checked="false">Unhinged</button>
+                <button type="button" class="status-wording-stop" data-status-wording="emote" data-idx="1" role="radio" aria-checked="false">Emote</button>
+                <button type="button" class="status-wording-stop active" data-status-wording="expressive" data-idx="2" role="radio" aria-checked="true">Expressive</button>
+                <button type="button" class="status-wording-stop" data-status-wording="silly" data-idx="3" role="radio" aria-checked="false">Silly</button>
+                <button type="button" class="status-wording-stop" data-status-wording="unhinged" data-idx="4" role="radio" aria-checked="false">Unhinged</button>
               </div>
             </div>
           </div>
@@ -642,6 +643,13 @@
               <button type="button" class="format-pill active" data-detail="3" title="Balanced (default): + thoughts & current steps">3</button>
               <button type="button" class="format-pill" data-detail="4" title="Detailed: + unfolded steps & full metadata">4</button>
               <button type="button" class="format-pill" data-detail="5" title="Everything: + diagnostic & raw harness events">5</button>
+            </div>
+          </div>
+          <div class="cs-row cs-row-wrap">
+            <div class="cs-info"><span class="cs-title">Ctrl+Enter while running</span><span class="cs-desc" data-role="ctrlEnterDesc">Sends a follow-up or side question without interrupting the active turn. Ctrl+Shift+Enter interrupts.</span></div>
+            <div class="time-format-picker pill-track" data-role="ctrlEnterPills" role="radiogroup" aria-label="Ctrl+Enter while running">
+              <button type="button" class="format-pill active" data-ctrl-enter="steer" role="radio" aria-checked="true" title="Keep running commands alive and send a mid-turn steer or side question">Keep running</button>
+              <button type="button" class="format-pill" data-ctrl-enter="interrupt" role="radio" aria-checked="false" title="Stop the running turn first and start the new prompt immediately">Interrupt</button>
             </div>
           </div>
           <div class="cs-row">
@@ -1119,6 +1127,29 @@
           <div class="cs-row">
             <div class="cs-info"><span class="cs-title">Confirm external links</span><span class="cs-desc" id="cs-confirm-links-desc">Ask before opening links from chat. When off, links open directly.</span></div>
             <button class="cs-switch" data-role="confirmExternalLinks" role="switch" aria-checked="false" aria-label="Confirm external links" aria-describedby="cs-confirm-links-desc" type="button"></button>
+          </div>
+        </section>
+      </div>
+      <div class="cs-grp">
+        <div class="cs-grp-head"><span class="cs-grp-title">Policy Verification</span></div>
+        <section class="cs-card">
+          <div class="cs-row">
+            <div class="cs-info">
+              <span class="cs-title">Verify prompts with a policy script</span>
+              <span class="cs-desc">Run a company script before every prompt leaves this editor (works across Claude, Codex, Gemini, Copilot, and ACP). Pairs with Open Knowledge Format (OKF) repos linked in Knowledge.</span>
+            </div>
+            <button class="cs-switch" data-role="policyHookEnabled" role="switch" aria-checked="false" aria-label="Verify prompts with a policy script" type="button"></button>
+          </div>
+          <div class="cs-row cs-policy-hook-row" data-role="policyHookConfig" hidden>
+            <div class="cs-info">
+              <span class="cs-title">Policy script command</span>
+              <span class="cs-desc">Receives prompt JSON on stdin (<code>prompt</code>, <code>agent</code>, <code>workspace</code>, <code>knowledgeDirs</code>). Exit <code>0</code> allows (optional JSON <code>{"context":"…"}</code> injects policy context); non-zero blocks with <code>stderr</code>.</span>
+            </div>
+            <div class="cs-policy-hook-controls">
+              <input class="cs-apikeys-input cs-policy-hook-input" data-role="policyHookCommand" type="text" placeholder="./scripts/check-policy.sh" aria-label="Policy verification script command" autocomplete="off" spellcheck="false">
+              <button class="cs-btn is-small" data-role="policyHookBrowse" type="button">Browse…</button>
+              <button class="cs-btn is-small is-primary" data-role="policyHookSave" type="button">Save</button>
+            </div>
           </div>
         </section>
       </div>
@@ -2625,9 +2656,10 @@
     const statusWordingRange = $('statusWordingRange');
     const statusWordingDesc = $('statusWordingDesc');
     const statusWordingStops = stage.querySelectorAll('.status-wording-stop');
-    const STATUS_WORDING_MODES = ['plain', 'expressive', 'silly', 'unhinged'];
+    const STATUS_WORDING_MODES = ['plain', 'emote', 'expressive', 'silly', 'unhinged'];
     const STATUS_WORDING_META = {
       plain: { desc: 'Strictly neutral. Rotates quietly across plain labels like Working and Thinking.' },
+      emote: { desc: 'DOTS-style living emoji bubble that reflects what the AI is thinking and doing.' },
       expressive: { desc: 'Calm, grounded status wording while an agent works.' },
       silly: { desc: 'Modern nonsense, zero corporate dignity. Still safe if your boss walks by.' },
       unhinged: { desc: 'Skibidi rizzing, Mining Bitcoin, and shameless lies. Real tool labels still stay honest.' },
@@ -2638,7 +2670,7 @@
       const level = String(idx);
       statusWordingRow.dataset.level = level;
       statusWordingSlider.dataset.level = level;
-      statusWordingSlider.style.setProperty('--sw-pct', `${(idx / 3) * 100}%`);
+      statusWordingSlider.style.setProperty('--sw-pct', `${(idx / 4) * 100}%`);
       statusWordingRange.value = level;
       statusWordingRange.setAttribute('aria-valuetext', `${clean[0].toUpperCase()}${clean.slice(1)}`);
       statusWordingDesc.textContent = STATUS_WORDING_META[clean].desc;
@@ -5374,9 +5406,11 @@
       renderWarmup(services.sessionWarmup);
       renderCloudWarmup(services.cloudWarmup);
       renderLoops(services.compliance);
+      renderPolicyHook(services.policyHook);
       const currentFormat = services.timeFormat || '24h';
       for (const pill of formatPills) pill.classList.toggle('active', pill.dataset.format === currentFormat);
       renderStatusWordingUi(services.statusWording || 'expressive');
+      syncCtrlEnterSetting(services.ctrlEnterBehavior || window.CTRL_ENTER_BEHAVIOR || 'steer');
       for (const pill of namesPills) {
         const selected = pill.dataset.names === (services.chatNames || 'groq');
         pill.classList.toggle('active', selected);
@@ -5674,6 +5708,32 @@
     }
     window.addEventListener('clanker-detail-changed', (ev) => syncDetailSetting(ev.detail?.level));
     syncDetailSetting(window.DETAIL_LEVEL ?? 3);
+    const CTRL_ENTER_DESC = {
+      steer: 'Sends a follow-up or side question without interrupting the active turn. Ctrl+Shift+Enter interrupts.',
+      interrupt: 'Stops the running turn first and starts your new prompt immediately. Ctrl+Shift+Enter keeps it running.',
+    };
+    const ctrlEnterPills = [...stage.querySelectorAll('[data-ctrl-enter]')];
+    function syncCtrlEnterSetting(mode) {
+      const clean = mode === 'interrupt' ? 'interrupt' : 'steer';
+      for (const pill of ctrlEnterPills) {
+        const active = pill.dataset.ctrlEnter === clean;
+        pill.classList.toggle('active', active);
+        pill.setAttribute('aria-checked', String(active));
+      }
+      const desc = $('ctrlEnterDesc');
+      if (desc) desc.textContent = CTRL_ENTER_DESC[clean];
+    }
+    for (const pill of ctrlEnterPills) {
+      pill.addEventListener('click', () => {
+        const next = pill.dataset.ctrlEnter === 'interrupt' ? 'interrupt' : 'steer';
+        syncCtrlEnterSetting(next);
+        window.CTRL_ENTER_BEHAVIOR = next;
+        window.dispatchEvent(new CustomEvent('clanker-ctrl-enter-changed', { detail: { mode: next } }));
+        vscode.postMessage({ type: 'setCtrlEnterBehavior', mode: next });
+      });
+    }
+    window.addEventListener('clanker-ctrl-enter-changed', (ev) => syncCtrlEnterSetting(ev.detail?.mode));
+    syncCtrlEnterSetting(window.CTRL_ENTER_BEHAVIOR || 'steer');
     $('openFailedToolCards').addEventListener('click', () => {
       const enabled = $('openFailedToolCards').getAttribute('aria-checked') !== 'true';
       $('openFailedToolCards').setAttribute('aria-checked', String(enabled));
@@ -5829,6 +5889,43 @@
       });
     }
     deferPaneRender('safety', 'loops', renderLoops);
+
+    function renderPolicyHook(state: { enabled?: boolean; command?: string } = {}) {
+      const enabled = state.enabled === true;
+      const command = typeof state.command === 'string' ? state.command : '';
+      const toggle = $('policyHookEnabled');
+      const configRow = $('policyHookConfig');
+      const input = $('policyHookCommand');
+      if (toggle) toggle.setAttribute('aria-checked', String(enabled));
+      if (configRow) configRow.hidden = !enabled;
+      if (input && document.activeElement !== input) input.value = command;
+    }
+    $('policyHookEnabled')?.addEventListener('click', () => {
+      const enabled = $('policyHookEnabled').getAttribute('aria-checked') !== 'true';
+      $('policyHookEnabled').setAttribute('aria-checked', String(enabled));
+      const configRow = $('policyHookConfig');
+      if (configRow) configRow.hidden = !enabled;
+      vscode.postMessage({ type: 'setPolicyHook', enabled, command: $('policyHookCommand')?.value || '' });
+    });
+    const savePolicyHookCommand = () => {
+      const command = String($('policyHookCommand')?.value || '').trim();
+      const enabled = $('policyHookEnabled')?.getAttribute('aria-checked') === 'true';
+      vscode.postMessage({ type: 'setPolicyHook', enabled, command });
+      const btn = $('policyHookSave');
+      if (btn) {
+        const prev = btn.textContent;
+        btn.textContent = 'Saved';
+        setTimeout(() => { btn.textContent = prev || 'Save'; }, 1200);
+      }
+    };
+    $('policyHookSave')?.addEventListener('click', savePolicyHookCommand);
+    $('policyHookCommand')?.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Enter') { ev.preventDefault(); savePolicyHookCommand(); }
+    });
+    $('policyHookBrowse')?.addEventListener('click', () => {
+      vscode.postMessage({ type: 'pickPolicyHookScript' });
+    });
+    deferPaneRender('safety', 'policyHook', renderPolicyHook);
 
     // ---------- Voice: the hotkey, how it behaves, the sounds, transcription backend, the Groq key and today's usage ----------
     const modePills = stage.querySelectorAll('.mode-pill');
@@ -10612,7 +10709,7 @@
       if (msg?.error) probeState.error = msg.error;
       renderProbeUi();
     };
-    return { typingPrefs, fleet, resets, quotas, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory, secureRecipientsList, secureRecipientsError, secureKeygenResult, secureDecryptFilePicked, secureDecryptResult, clearSecureDialogs, secretDropState, secretDropError,
+    return { typingPrefs, fleet, resets, quotas, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory, secureRecipientsList, secureRecipientsError, secureKeygenResult, secureDecryptFilePicked, secureDecryptResult, clearSecureDialogs, secretDropState, secretDropError, policyHook: renderPolicyHook,
       localDecision(payload) {
         if (!payload) return;
         renderDecisionEngine({

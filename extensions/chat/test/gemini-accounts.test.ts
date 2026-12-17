@@ -104,6 +104,18 @@ test('adding an account opens the sign-in terminal with that account\'s environm
   assert.equal(messages.at(-1).profiles.gemini.accounts.at(-1).label, 'Work');
 });
 
+test('agy 1.5.32 hubs find an added account\'s token, and the default sign-in never leaks into it', { skip: process.platform === 'win32' }, async () => {
+  const f = fixture();
+  fs.writeFileSync(path.join(f.home, '.gemini/jetski-standalone-oauth-token'), 'default account token');
+  await f.accounts.act({ op: 'add', label: 'Work' });
+  const gemini = path.join(f.accounts.homeOf(f.accounts.active), '.gemini');
+  const hubToken = path.join(gemini, 'jetski-standalone-oauth-token');
+  assert.equal(fs.readlinkSync(hubToken), 'antigravity-cli/antigravity-oauth-token');
+  assert.equal(fs.existsSync(hubToken), false); // not signed in yet: no token, and not the default one
+  fs.writeFileSync(path.join(gemini, 'antigravity-cli/antigravity-oauth-token'), '{"id_token_email":"work@example.com"}');
+  assert.match(fs.readFileSync(hubToken, 'utf8'), /work@example\.com/);
+});
+
 test('sqlite db is never symlinked and settings.json is copied', async () => {
   const f = fixture();
   fs.writeFileSync(path.join(f.home, '.gemini/antigravity-cli/conversation_summaries.db'), 'sqlite');

@@ -15,6 +15,10 @@ interface CadImportWorkerPayload {
   formatOverride?: string;
   wasmUrl?: string;
   wasmBinary?: ArrayBuffer | Uint8Array;
+  /** Compiled once by the page: workers sharing it reuse V8's tiered-up code instead of starting cold. */
+  wasmModule?: WebAssembly.Module;
+  /** Also return the scene encoded for the persistent scene cache (STEP/IGES only). */
+  wantCacheBytes?: boolean;
 }
 
 function buildOcctAssemblyTree(root: ClankerOcctNode | undefined, parts: ClankerCadPart[]): ClankerCadAssemblyNode[] | null {
@@ -188,8 +192,43 @@ async function simplifyScene(scene: ClankerCadScene, budget = 500000): Promise<C
   return reduced;
 }
 
-globalThis.onmessage = async ({ data: { body, name, formatOverride, wasmUrl, wasmBinary } }: MessageEvent<CadImportWorkerPayload>) => {
+// Raw kernel bytes for a failed shared-module instantiate. The page keeps them, so ask instead of refetching
+// by URL (a worker fetch can fail where the page's cached copy is fine).
+let wasmBytesReply: ((bytes: Uint8Array | null) => void) | null = null;
+function requestWasmBytes(): Promise<Uint8Array | null> {
+  return new Promise((resolve) => {
+    wasmBytesReply = resolve;
+    globalThis.postMessage({ needWasmBytes: true });
+  });
+}
+
+function loadOcct(wasmModule: WebAssembly.Module | undefined, wasmBinary: ArrayBuffer | Uint8Array | undefined, wasmUrl: string | undefined) {
+  const quiet = { print() {}, printErr() {} };
+  const fromBytesOrUrl = (bytes = wasmBinary) => occtimportjs({ ...quiet, ...(bytes ? { wasmBinary: bytes } : { locateFile: () => wasmUrl || '' }) });
+  if (!wasmModule) return fromBytesOrUrl();
+  // instantiateWasm has no error callback, so a failed instantiate (or a throw while Emscripten finishes
+  // initializing in done) would hang the import: reject, then retry from the page's bytes.
+  return new Promise<ClankerOcctModule>((resolve, reject) => {
+    occtimportjs({
+      ...quiet,
+      instantiateWasm(imports, done) {
+        WebAssembly.instantiate(wasmModule, imports).then(instance => done(instance, wasmModule)).catch(reject);
+        return {};
+      },
+    }).then(resolve, reject);
+  }).catch(async () => fromBytesOrUrl((await requestWasmBytes()) || undefined));
+}
+
+globalThis.onmessage = async ({ data }: MessageEvent<CadImportWorkerPayload | { wasmBytes: Uint8Array | null }>) => {
+  if ('wasmBytes' in data) {
+    const reply = wasmBytesReply;
+    wasmBytesReply = null;
+    reply?.(data.wasmBytes);
+    return;
+  }
+  const { body, name, formatOverride, wasmUrl, wasmBinary, wasmModule, wantCacheBytes } = data;
   try {
+    let viaOcct = false;
     const ext = (formatOverride || name.split('.').at(-1) || '').replace(/^\./, '').toLowerCase();
     let scene: ClankerCadScene | null | undefined;
     if (ext === 'obj') scene = await cadParsers.parseOBJStream(body, name);
@@ -198,15 +237,26 @@ globalThis.onmessage = async ({ data: { body, name, formatOverride, wasmUrl, was
       const format = /^(igs|iges)$/.test(ext) ? 'IGES' : /^(stp|step)$/.test(ext) ? 'STEP' : '';
       if (format === 'IGES' || format === 'STEP') {
         try {
-          const occt = await occtimportjs({ ...(wasmBinary ? { wasmBinary } : { locateFile: () => wasmUrl }), print() {}, printErr() {} });
+          const occt = await loadOcct(wasmModule, wasmBinary, wasmUrl);
           scene = importBrep(occt, bytes, format, name);
+          viaOcct = Boolean(scene);
         } catch { /* fall back to JS B-Rep parser for partial/synthetic STEP snippets */ }
       }
       scene ||= cadParsers.parseCad(bytes, name, formatOverride);
     }
     scene = await simplifyScene(scene);
     if (!scene.stats.triangles && !scene.stats.edges && !scene.previewImage && !scene.texts.length && !(scene.fills?.length) && !(scene.points?.length) && !scene.stats.note) throw new Error('No displayable geometry in this CAD file.');
-    const transfer = [scene.positions, scene.normals, scene.triParts, scene.triFaces, scene.triGroups].filter(Boolean).map(array => array.buffer);
-    globalThis.postMessage({ scene }, transfer);
+    // GPU-ready normals/AO/edges here instead of a multi-hundred-ms task on the page's main thread.
+    if (scene.mode === '3d' && scene.positions && scene.normals && scene.triParts) {
+      try { scene.meshData = cadParsers.buildMeshData(scene); } catch { delete scene.meshData; }
+    }
+    const meshArrays = scene.meshData ? Object.values(scene.meshData).filter(value => ArrayBuffer.isView(value)) : [];
+    const transfer: Transferable[] = [scene.positions, scene.normals, scene.triParts, scene.triFaces, scene.triGroups, ...meshArrays].filter(Boolean).map(array => array.buffer);
+    // Only a full OCCT import is worth keeping: a JS fallback after a transient kernel failure must not pin a worse scene.
+    let cacheBytes: Uint8Array | null = null;
+    if (wantCacheBytes && viaOcct) {
+      try { cacheBytes = cadParsers.encodeScene(scene); transfer.push(cacheBytes.buffer); } catch { cacheBytes = null; }
+    }
+    globalThis.postMessage({ scene, cacheBytes }, transfer);
   } catch (error) { globalThis.postMessage({ error: error.message }); }
 };

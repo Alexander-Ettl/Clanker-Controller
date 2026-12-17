@@ -4,7 +4,7 @@
 //! (`core/protocol/ACP-MAPPING.md`), enabling `clanker-core`, `clankerd`, and standalone
 //! desktop/IDE clients to drive any ACP v1 coding agent natively without Node.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use clanker_protocol::events::{
     ApprovalRequiredPayload, ToolEndPayload, ToolProgressPayload, ToolStartPayload,
@@ -79,6 +79,8 @@ pub struct AcpDriver {
     pending_rpcs: BTreeMap<String, PendingRpcKind>,
     pending_approvals: BTreeMap<String, PendingApproval>,
     pending_capabilities: BTreeMap<String, PendingCapability>,
+    subagent_ids: HashSet<String>,
+    started_subagent_ids: HashSet<String>,
 }
 
 impl AcpDriver {
@@ -109,6 +111,8 @@ impl AcpDriver {
             pending_rpcs: BTreeMap::new(),
             pending_approvals: BTreeMap::new(),
             pending_capabilities: BTreeMap::new(),
+            subagent_ids: HashSet::new(),
+            started_subagent_ids: HashSet::new(),
         }
     }
 
@@ -254,199 +258,294 @@ impl AcpDriver {
         };
         let agent = self.agent_id.clone();
 
-        match kind {
-            "agent_message_chunk" => {
-                let text = extract_chunk_text(update.get("content"));
-                if text.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![DriverAction::Emit(events::delta(&agent, text))]
-                }
+        // ACP v2 / nested child routing: route updates tagged with parentToolCallId to their subagent card.
+        if let Some(parent_id) = extract_parent_tool_call_id(params, update) {
+            if self.started_subagent_ids.contains(&parent_id)
+                && matches!(
+                    kind,
+                    "agent_message_chunk"
+                        | "agent_thought_chunk"
+                        | "tool_call"
+                        | "tool_call_update"
+                )
+            {
+                let inner_events = map_standard_session_update(&agent, kind, update);
+                return inner_events
+                    .into_iter()
+                    .filter_map(|ev| serde_json::to_value(&ev).ok())
+                    .map(|event_val| {
+                        DriverAction::Emit(StreamEvent::SubagentEvent {
+                            id: parent_id.clone(),
+                            event: event_val,
+                            model: None,
+                            agent: Some(agent.clone()),
+                            extra: BTreeMap::new(),
+                        })
+                    })
+                    .collect();
             }
-            "agent_thought_chunk" => {
-                let text = extract_chunk_text(update.get("content"));
-                if text.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![DriverAction::Emit(events::thought(&agent, text))]
-                }
-            }
-            "user_message_chunk" => {
-                let text = extract_chunk_text(update.get("content"));
-                if text.is_empty() {
-                    Vec::new()
-                } else {
-                    vec![DriverAction::Emit(StreamEvent::UserMessage {
-                        text,
-                        agent: Some(agent),
-                        extra: BTreeMap::new(),
-                    })]
-                }
-            }
-            "tool_call" => {
-                let tool_id = str_field(update, "toolCallId").unwrap_or_default();
-                let title = str_field(update, "title");
-                let tool_kind = parse_tool_kind(str_field(update, "kind").as_deref());
+        }
+
+        // ACP v2 native subagent_update upsert.
+        if kind == "subagent_update" {
+            return self.handle_subagent_update(update);
+        }
+
+        // ACP v1 delegated subagent tool_call / tool_call_update interception.
+        if kind == "tool_call" && is_acp_subagent_tool(update) {
+            let tool_id = str_field(update, "toolCallId").unwrap_or_default();
+            if !tool_id.is_empty() {
                 let status = parse_tool_status(str_field(update, "status").as_deref());
-                let locations = parse_locations(update.get("locations"));
                 let content = parse_tool_content(update.get("content"));
                 let output = extract_tool_output(content.as_deref(), update.get("rawOutput"));
-                let diff = extract_tool_diff(content.as_deref());
-                let raw_input = update.get("rawInput");
-                let file = locations
-                    .as_ref()
-                    .and_then(|l| l.first())
-                    .map(|l| l.path.clone())
-                    .or_else(|| {
-                        raw_str_any(
-                            raw_input,
-                            &[
-                                "path",
-                                "file",
-                                "filePath",
-                                "file_path",
-                                "target",
-                                "new_path",
-                                "old_path",
-                            ],
-                        )
-                    });
-                let command = raw_str_any(
-                    raw_input,
-                    &[
-                        "command",
-                        "cmd",
-                        "commandLine",
-                        "script",
-                        "query",
-                        "pattern",
-                        "url",
-                    ],
-                )
-                .or_else(|| title.clone());
-                let meta_name = extract_meta_tool_name(update);
-                let name = meta_name
-                    .clone()
-                    .or_else(|| tool_kind_name(tool_kind))
-                    .or_else(|| title.clone())
-                    .unwrap_or_else(|| "tool".to_owned());
-
-                let mut actions = vec![DriverAction::Emit(events::tool_start(ToolStartPayload {
-                    tool_id: Some(tool_id.clone()),
-                    name: name.clone(),
-                    command,
-                    file,
-                    title: title.clone(),
-                    kind: tool_kind,
-                    status,
-                    locations: locations.clone(),
-                    content: content.clone(),
-                    output: output.clone(),
-                    diff: diff.clone(),
+                let (description, subagent_type, prompt, background, model) =
+                    extract_acp_subagent_start_fields(update);
+                let terminal = matches!(status, Some(ToolStatus::Completed | ToolStatus::Failed));
+                self.started_subagent_ids.insert(tool_id.clone());
+                if !terminal {
+                    self.subagent_ids.insert(tool_id.clone());
+                } else {
+                    self.subagent_ids.remove(&tool_id);
+                }
+                let mut actions = vec![DriverAction::Emit(StreamEvent::SubagentStart {
+                    id: tool_id.clone(),
+                    description,
+                    subagent_type,
+                    prompt,
+                    background,
+                    model: model.clone(),
                     agent: Some(agent.clone()),
-                    ..Default::default()
-                }))];
-
-                if matches!(status, Some(ToolStatus::Completed | ToolStatus::Failed)) {
-                    actions.push(DriverAction::Emit(events::tool_end(ToolEndPayload {
-                        tool_id: Some(tool_id),
-                        name: Some(name),
+                    extra: BTreeMap::new(),
+                })];
+                if terminal {
+                    actions.push(DriverAction::Emit(StreamEvent::SubagentEnd {
+                        id: tool_id,
                         output,
                         error: Some(status == Some(ToolStatus::Failed)),
-                        diff,
-                        title,
-                        kind: tool_kind,
-                        status,
-                        locations,
-                        content,
+                        launched: Some(false),
+                        model,
                         agent: Some(agent),
-                        ..Default::default()
-                    })));
+                        extra: BTreeMap::new(),
+                    }));
                 }
-                actions
+                return actions;
             }
-            "tool_call_update" => {
-                let tool_id = str_field(update, "toolCallId").unwrap_or_default();
-                let title = str_field(update, "title");
-                let tool_kind = parse_tool_kind(str_field(update, "kind").as_deref());
+        }
+
+        if kind == "tool_call_update" {
+            let tool_id = str_field(update, "toolCallId").unwrap_or_default();
+            let tracked = !tool_id.is_empty()
+                && (self.subagent_ids.contains(&tool_id)
+                    || self.started_subagent_ids.contains(&tool_id));
+            if !tool_id.is_empty() && (tracked || is_acp_subagent_tool(update)) {
                 let status = parse_tool_status(str_field(update, "status").as_deref());
-                let locations = parse_locations(update.get("locations"));
+                let title = str_field(update, "title");
                 let content = parse_tool_content(update.get("content"));
                 let output = extract_tool_output(content.as_deref(), update.get("rawOutput"));
-                let diff = extract_tool_diff(content.as_deref());
-                let meta_name = extract_meta_tool_name(update);
-
-                match status {
-                    Some(ToolStatus::Completed | ToolStatus::Failed) => {
-                        vec![DriverAction::Emit(events::tool_end(ToolEndPayload {
-                            tool_id: Some(tool_id),
-                            name: meta_name,
-                            output,
-                            error: Some(status == Some(ToolStatus::Failed)),
-                            diff,
-                            title,
-                            kind: tool_kind,
-                            status,
-                            locations,
-                            content,
-                            agent: Some(agent),
-                            ..Default::default()
-                        }))]
-                    }
-                    _ => vec![DriverAction::Emit(events::tool_progress(
-                        ToolProgressPayload {
-                            tool_id,
-                            output,
-                            title,
-                            kind: tool_kind,
-                            status,
-                            locations,
-                            content,
-                            agent: Some(agent),
-                            ..Default::default()
-                        },
-                    ))],
+                let mut actions = Vec::new();
+                if self.started_subagent_ids.insert(tool_id.clone()) {
+                    self.subagent_ids.insert(tool_id.clone());
+                    let (description, subagent_type, prompt, background, model) =
+                        extract_acp_subagent_start_fields(update);
+                    actions.push(DriverAction::Emit(StreamEvent::SubagentStart {
+                        id: tool_id.clone(),
+                        description,
+                        subagent_type,
+                        prompt,
+                        background,
+                        model,
+                        agent: Some(agent.clone()),
+                        extra: BTreeMap::new(),
+                    }));
                 }
-            }
-            "plan" => {
-                let entries = parse_plan_entries(update.get("entries"));
-                vec![DriverAction::Emit(events::plan(&agent, entries))]
-            }
-            "current_mode_update" => {
-                if let Some(mode_id) = str_field(update, "currentModeId") {
-                    self.current_mode_id = Some(mode_id.clone());
-                    vec![DriverAction::Emit(events::mode_change(
-                        &agent, mode_id, None,
-                    ))]
-                } else {
-                    Vec::new()
+                if matches!(status, Some(ToolStatus::Completed | ToolStatus::Failed)) {
+                    self.subagent_ids.remove(&tool_id);
+                    actions.push(DriverAction::Emit(StreamEvent::SubagentEnd {
+                        id: tool_id,
+                        output,
+                        error: Some(status == Some(ToolStatus::Failed)),
+                        launched: Some(false),
+                        model: None,
+                        agent: Some(agent),
+                        extra: BTreeMap::new(),
+                    }));
+                } else if let Some(text) = output {
+                    actions.push(DriverAction::Emit(StreamEvent::SubagentEvent {
+                        id: tool_id,
+                        event: json!({ "type": "delta", "text": text }),
+                        model: None,
+                        agent: Some(agent),
+                        extra: BTreeMap::new(),
+                    }));
+                } else if let Some(t) = title {
+                    actions.push(DriverAction::Emit(StreamEvent::SubagentEvent {
+                        id: tool_id,
+                        event: json!({ "type": "notice", "text": t }),
+                        model: None,
+                        agent: Some(agent),
+                        extra: BTreeMap::new(),
+                    }));
                 }
+                return actions;
             }
-            "available_commands_update" => {
-                let commands = parse_available_commands(update.get("availableCommands"));
-                vec![DriverAction::Emit(events::available_commands(
-                    &agent, commands,
-                ))]
-            }
-            "usage_update" => {
-                let context_tokens =
-                    first_u64(update, &["used", "tokens", "contextTokens", "totalTokens"]);
-                let context_window =
-                    first_u64(update, &["size", "limit", "contextWindow", "maxTokens"]);
-                if context_tokens.is_some() || context_window.is_some() {
-                    vec![DriverAction::Emit(events::usage(
-                        &agent,
-                        context_tokens,
-                        context_window,
-                        None,
-                    ))]
-                } else {
-                    Vec::new()
-                }
-            }
-            "config_option_update" | "session_info_update" => Vec::new(),
-            _ => Vec::new(),
         }
+
+        if kind == "current_mode_update" {
+            if let Some(mode_id) = str_field(update, "currentModeId") {
+                self.current_mode_id = Some(mode_id.clone());
+                return vec![DriverAction::Emit(events::mode_change(
+                    &agent, mode_id, None,
+                ))];
+            }
+            return Vec::new();
+        }
+
+        map_standard_session_update(&agent, kind, update)
+            .into_iter()
+            .map(DriverAction::Emit)
+            .collect()
+    }
+
+    fn handle_subagent_update(
+        &mut self,
+        update: &serde_json::Map<String, Value>,
+    ) -> Vec<DriverAction> {
+        let Some(id) = first_str_field(
+            update,
+            &[
+                "subagentId",
+                "subagent_id",
+                "sessionId",
+                "session_id",
+                "toolCallId",
+                "id",
+            ],
+        ) else {
+            return Vec::new();
+        };
+        let agent = self.agent_id.clone();
+        let description = first_str_field(update, &["title", "description", "role", "name"]);
+        let subagent_type = first_str_field(
+            update,
+            &["subagentType", "subagent_type", "agentType", "role"],
+        )
+        .or_else(|| Some("subagent".to_owned()));
+        let prompt = first_str_field(update, &["prompt", "task", "instructions"]);
+        let model = str_field(update, "model");
+        let raw_status = str_field(update, "status").unwrap_or_default();
+        let status_norm: String = raw_status
+            .to_ascii_lowercase()
+            .chars()
+            .filter(|c| *c != '_' && *c != '-')
+            .collect();
+        let content_blocks = parse_tool_content(update.get("content"));
+        let output = extract_tool_output(
+            content_blocks.as_deref(),
+            update.get("output").or_else(|| update.get("rawOutput")),
+        )
+        .or_else(|| {
+            let chunk = extract_chunk_text(update.get("content"));
+            (!chunk.is_empty()).then_some(chunk)
+        })
+        .or_else(|| first_str_field(update, &["text", "summary"]));
+
+        let mut actions = Vec::new();
+        let was_started = self.started_subagent_ids.contains(&id);
+        if !was_started {
+            self.started_subagent_ids.insert(id.clone());
+            self.subagent_ids.insert(id.clone());
+            actions.push(DriverAction::Emit(StreamEvent::SubagentStart {
+                id: id.clone(),
+                description: description.clone(),
+                subagent_type,
+                prompt,
+                background: None,
+                model: model.clone(),
+                agent: Some(agent.clone()),
+                extra: BTreeMap::new(),
+            }));
+        }
+
+        match status_norm.as_str() {
+            "completed" | "done" | "succeeded" => {
+                self.subagent_ids.remove(&id);
+                actions.push(DriverAction::Emit(StreamEvent::SubagentEnd {
+                    id: id.clone(),
+                    output: output.clone(),
+                    error: Some(false),
+                    launched: Some(false),
+                    model,
+                    agent: Some(agent.clone()),
+                    extra: BTreeMap::new(),
+                }));
+                actions.push(DriverAction::Emit(StreamEvent::SubagentStatus {
+                    id,
+                    status: "completed".to_owned(),
+                    summary: output,
+                    agent: Some(agent),
+                    extra: BTreeMap::new(),
+                }));
+            }
+            "failed" | "error" | "errored" => {
+                self.subagent_ids.remove(&id);
+                actions.push(DriverAction::Emit(StreamEvent::SubagentEnd {
+                    id: id.clone(),
+                    output: output.clone(),
+                    error: Some(true),
+                    launched: Some(false),
+                    model,
+                    agent: Some(agent.clone()),
+                    extra: BTreeMap::new(),
+                }));
+                actions.push(DriverAction::Emit(StreamEvent::SubagentStatus {
+                    id,
+                    status: "failed".to_owned(),
+                    summary: output,
+                    agent: Some(agent),
+                    extra: BTreeMap::new(),
+                }));
+            }
+            "cancelled" | "canceled" | "stopped" | "closed" => {
+                self.subagent_ids.remove(&id);
+                actions.push(DriverAction::Emit(StreamEvent::SubagentStatus {
+                    id,
+                    status: "stopped".to_owned(),
+                    summary: output,
+                    agent: Some(agent),
+                    extra: BTreeMap::new(),
+                }));
+            }
+            _ => {
+                if let Some(text) = output {
+                    actions.push(DriverAction::Emit(StreamEvent::SubagentEvent {
+                        id: id.clone(),
+                        event: json!({ "type": "delta", "text": text }),
+                        model,
+                        agent: Some(agent.clone()),
+                        extra: BTreeMap::new(),
+                    }));
+                } else if was_started {
+                    if let Some(desc) = description {
+                        actions.push(DriverAction::Emit(StreamEvent::SubagentEvent {
+                            id: id.clone(),
+                            event: json!({ "type": "notice", "text": desc }),
+                            model,
+                            agent: Some(agent.clone()),
+                            extra: BTreeMap::new(),
+                        }));
+                    } else if !raw_status.is_empty() {
+                        actions.push(DriverAction::Emit(StreamEvent::SubagentStatus {
+                            id,
+                            status: raw_status.to_ascii_lowercase(),
+                            summary: None,
+                            agent: Some(agent),
+                            extra: BTreeMap::new(),
+                        }));
+                    }
+                }
+            }
+        }
+        actions
     }
 
     fn handle_permission_request(
@@ -943,6 +1042,8 @@ impl ProviderDriver for AcpDriver {
         self.pending_turn = None;
         self.pending_approvals.clear();
         self.pending_capabilities.clear();
+        self.subagent_ids.clear();
+        self.started_subagent_ids.clear();
 
         let mut actions = Vec::new();
         if let Some(sid) = self.session_id.clone() {
@@ -984,11 +1085,24 @@ impl ProviderDriver for AcpDriver {
         self.pending_rpcs.clear();
         self.pending_approvals.clear();
         self.pending_capabilities.clear();
+        let mut remaining_subagents: Vec<String> = self.subagent_ids.drain().collect();
+        remaining_subagents.sort();
+        self.started_subagent_ids.clear();
 
         if !was_active {
             return Vec::new();
         }
         let mut actions = Vec::new();
+        let non_zero = status.exit_code.unwrap_or(0) != 0 || status.signal.is_some();
+        for id in remaining_subagents {
+            actions.push(DriverAction::Emit(StreamEvent::SubagentStatus {
+                id,
+                status: if non_zero { "failed" } else { "ended" }.to_owned(),
+                summary: None,
+                agent: Some(self.agent_id.clone()),
+                extra: BTreeMap::new(),
+            }));
+        }
         if let Some(code) = status.exit_code.filter(|c| *c != 0) {
             actions.push(DriverAction::Emit(StreamEvent::Error {
                 code: Some(format!("EXIT_{code}")),
@@ -1009,6 +1123,332 @@ fn str_field(obj: &serde_json::Map<String, Value>, key: &str) -> Option<String> 
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(ToOwned::to_owned)
+}
+
+fn first_str_field(obj: &serde_json::Map<String, Value>, keys: &[&str]) -> Option<String> {
+    for key in keys {
+        if let Some(s) = str_field(obj, key) {
+            return Some(s);
+        }
+    }
+    None
+}
+
+fn is_truthy_json(val: &Value) -> bool {
+    match val {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0),
+        Value::String(s) => {
+            let t = s.trim();
+            !t.is_empty() && !t.eq_ignore_ascii_case("false") && t != "0"
+        }
+        Value::Array(a) => !a.is_empty(),
+        Value::Object(o) => !o.is_empty(),
+    }
+}
+
+fn strip_tool_namespace(name: &str) -> String {
+    let trimmed = name.trim();
+    let after_dunder = trimmed.rsplit("__").next().unwrap_or(trimmed);
+    let after_sep = after_dunder
+        .rsplit(['/', ':', '.'])
+        .next()
+        .unwrap_or(after_dunder);
+    after_sep.trim().to_ascii_lowercase()
+}
+
+pub fn is_acp_subagent_tool_name(name: &str) -> bool {
+    let norm = strip_tool_namespace(name);
+    matches!(
+        norm.as_str(),
+        "task"
+            | "subagent"
+            | "delegate"
+            | "new_task"
+            | "newtask"
+            | "spawn_agent"
+            | "spawnagent"
+            | "spawn_subagent"
+            | "spawnsubagent"
+            | "invoke_subagent"
+            | "invokesubagent"
+            | "run_subagent"
+            | "runsubagent"
+            | "agent"
+    )
+}
+
+fn is_acp_subagent_tool(update: &serde_json::Map<String, Value>) -> bool {
+    if str_field(update, "kind").is_some_and(|k| k.eq_ignore_ascii_case("subagent")) {
+        return true;
+    }
+    if update
+        .get("_meta")
+        .and_then(|m| m.get("subagent"))
+        .is_some_and(is_truthy_json)
+    {
+        return true;
+    }
+    let candidates = [
+        extract_meta_tool_name(update),
+        str_field(update, "toolName"),
+        str_field(update, "name"),
+        str_field(update, "title"),
+    ];
+    for candidate in candidates.into_iter().flatten() {
+        if is_acp_subagent_tool_name(&candidate) {
+            return true;
+        }
+    }
+    false
+}
+
+fn extract_parent_tool_call_id(
+    params: &Value,
+    update: &serde_json::Map<String, Value>,
+) -> Option<String> {
+    if let Some(id) = first_str_field(update, &["parentToolCallId", "parent_tool_call_id"]) {
+        return Some(id);
+    }
+    if let Some(meta) = update.get("_meta").and_then(Value::as_object) {
+        if let Some(id) = first_str_field(meta, &["parentToolCallId", "parent_tool_call_id"]) {
+            return Some(id);
+        }
+    }
+    if let Some(obj) = params.as_object() {
+        if let Some(id) = first_str_field(obj, &["parentToolCallId", "parent_tool_call_id"]) {
+            return Some(id);
+        }
+    }
+    None
+}
+
+type AcpSubagentStartFields = (
+    Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<bool>,
+    Option<String>,
+);
+
+fn extract_acp_subagent_start_fields(
+    update: &serde_json::Map<String, Value>,
+) -> AcpSubagentStartFields {
+    let raw_input = update.get("rawInput");
+    let title = str_field(update, "title");
+    let prompt = raw_str_any(raw_input, &["prompt", "task", "instructions", "message"]);
+    let first_line = prompt
+        .as_deref()
+        .and_then(|p| p.split('\n').next())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(72).collect::<String>());
+    let description = raw_str_any(raw_input, &["description", "role"])
+        .or_else(|| title.clone())
+        .or(first_line);
+    let raw_tool_name = extract_meta_tool_name(update)
+        .or_else(|| str_field(update, "toolName"))
+        .or_else(|| str_field(update, "name"))
+        .or(title);
+    let subagent_type = raw_str_any(
+        raw_input,
+        &["subagent_type", "subagentType", "agent", "type"],
+    )
+    .or_else(|| raw_tool_name.as_deref().map(strip_tool_namespace))
+    .or_else(|| Some("subagent".to_owned()));
+    let background = raw_input
+        .and_then(Value::as_object)
+        .and_then(|o| o.get("run_in_background").or_else(|| o.get("background")))
+        .and_then(Value::as_bool);
+    let model = raw_str_any(raw_input, &["model"]).or_else(|| {
+        update
+            .get("_meta")
+            .and_then(Value::as_object)
+            .and_then(|m| str_field(m, "model"))
+    });
+    (description, subagent_type, prompt, background, model)
+}
+
+fn map_standard_session_update(
+    agent: &str,
+    kind: &str,
+    update: &serde_json::Map<String, Value>,
+) -> Vec<StreamEvent> {
+    match kind {
+        "agent_message_chunk" => {
+            let text = extract_chunk_text(update.get("content"));
+            if text.is_empty() {
+                Vec::new()
+            } else {
+                vec![events::delta(agent, text)]
+            }
+        }
+        "agent_thought_chunk" => {
+            let text = extract_chunk_text(update.get("content"));
+            if text.is_empty() {
+                Vec::new()
+            } else {
+                vec![events::thought(agent, text)]
+            }
+        }
+        "user_message_chunk" => {
+            let text = extract_chunk_text(update.get("content"));
+            if text.is_empty() {
+                Vec::new()
+            } else {
+                vec![StreamEvent::UserMessage {
+                    text,
+                    agent: Some(agent.to_owned()),
+                    extra: BTreeMap::new(),
+                }]
+            }
+        }
+        "tool_call" => {
+            let tool_id = str_field(update, "toolCallId").unwrap_or_default();
+            let title = str_field(update, "title");
+            let tool_kind = parse_tool_kind(str_field(update, "kind").as_deref());
+            let status = parse_tool_status(str_field(update, "status").as_deref());
+            let locations = parse_locations(update.get("locations"));
+            let content = parse_tool_content(update.get("content"));
+            let output = extract_tool_output(content.as_deref(), update.get("rawOutput"));
+            let diff = extract_tool_diff(content.as_deref());
+            let raw_input = update.get("rawInput");
+            let file = locations
+                .as_ref()
+                .and_then(|l| l.first())
+                .map(|l| l.path.clone())
+                .or_else(|| {
+                    raw_str_any(
+                        raw_input,
+                        &[
+                            "path",
+                            "file",
+                            "filePath",
+                            "file_path",
+                            "target",
+                            "new_path",
+                            "old_path",
+                        ],
+                    )
+                });
+            let command = raw_str_any(
+                raw_input,
+                &[
+                    "command",
+                    "cmd",
+                    "commandLine",
+                    "script",
+                    "query",
+                    "pattern",
+                    "url",
+                ],
+            )
+            .or_else(|| title.clone());
+            let meta_name = extract_meta_tool_name(update);
+            let name = meta_name
+                .clone()
+                .or_else(|| tool_kind_name(tool_kind))
+                .or_else(|| title.clone())
+                .unwrap_or_else(|| "tool".to_owned());
+
+            let mut out = vec![events::tool_start(ToolStartPayload {
+                tool_id: Some(tool_id.clone()),
+                name: name.clone(),
+                command,
+                file,
+                title: title.clone(),
+                kind: tool_kind,
+                status,
+                locations: locations.clone(),
+                content: content.clone(),
+                output: output.clone(),
+                diff: diff.clone(),
+                agent: Some(agent.to_owned()),
+                ..Default::default()
+            })];
+
+            if matches!(status, Some(ToolStatus::Completed | ToolStatus::Failed)) {
+                out.push(events::tool_end(ToolEndPayload {
+                    tool_id: Some(tool_id),
+                    name: Some(name),
+                    output,
+                    error: Some(status == Some(ToolStatus::Failed)),
+                    diff,
+                    title,
+                    kind: tool_kind,
+                    status,
+                    locations,
+                    content,
+                    agent: Some(agent.to_owned()),
+                    ..Default::default()
+                }));
+            }
+            out
+        }
+        "tool_call_update" => {
+            let tool_id = str_field(update, "toolCallId").unwrap_or_default();
+            let title = str_field(update, "title");
+            let tool_kind = parse_tool_kind(str_field(update, "kind").as_deref());
+            let status = parse_tool_status(str_field(update, "status").as_deref());
+            let locations = parse_locations(update.get("locations"));
+            let content = parse_tool_content(update.get("content"));
+            let output = extract_tool_output(content.as_deref(), update.get("rawOutput"));
+            let diff = extract_tool_diff(content.as_deref());
+            let meta_name = extract_meta_tool_name(update);
+
+            match status {
+                Some(ToolStatus::Completed | ToolStatus::Failed) => {
+                    vec![events::tool_end(ToolEndPayload {
+                        tool_id: Some(tool_id),
+                        name: meta_name,
+                        output,
+                        error: Some(status == Some(ToolStatus::Failed)),
+                        diff,
+                        title,
+                        kind: tool_kind,
+                        status,
+                        locations,
+                        content,
+                        agent: Some(agent.to_owned()),
+                        ..Default::default()
+                    })]
+                }
+                _ => vec![events::tool_progress(ToolProgressPayload {
+                    tool_id,
+                    output,
+                    title,
+                    kind: tool_kind,
+                    status,
+                    locations,
+                    content,
+                    agent: Some(agent.to_owned()),
+                    ..Default::default()
+                })],
+            }
+        }
+        "plan" => {
+            let entries = parse_plan_entries(update.get("entries"));
+            vec![events::plan(agent, entries)]
+        }
+        "available_commands_update" => {
+            let commands = parse_available_commands(update.get("availableCommands"));
+            vec![events::available_commands(agent, commands)]
+        }
+        "usage_update" => {
+            let context_tokens =
+                first_u64(update, &["used", "tokens", "contextTokens", "totalTokens"]);
+            let context_window =
+                first_u64(update, &["size", "limit", "contextWindow", "maxTokens"]);
+            if context_tokens.is_some() || context_window.is_some() {
+                vec![events::usage(agent, context_tokens, context_window, None)]
+            } else {
+                Vec::new()
+            }
+        }
+        "config_option_update" | "session_info_update" => Vec::new(),
+        _ => Vec::new(),
+    }
 }
 
 fn raw_str_any(val: Option<&Value>, keys: &[&str]) -> Option<String> {
@@ -2036,5 +2476,288 @@ mod tests {
             .to_string(),
         );
         assert!(cfg.is_empty());
+    }
+
+    #[test]
+    fn acp_v1_delegated_subagent_and_v2_native_subagent_and_parent_routing() {
+        // Non-subagent plan/todo tools must NOT be misclassified.
+        for non_sub in [
+            "update_plan",
+            "todowrite",
+            "task_list",
+            "manage_task",
+            "mcp__x__task_list",
+        ] {
+            assert!(
+                !is_acp_subagent_tool_name(non_sub),
+                "misclassified {non_sub}"
+            );
+        }
+        for sub in [
+            "task",
+            "subagent",
+            "delegate",
+            "new_task",
+            "newtask",
+            "spawn_agent",
+            "spawnagent",
+            "spawn_subagent",
+            "spawnsubagent",
+            "invoke_subagent",
+            "invokesubagent",
+            "run_subagent",
+            "runsubagent",
+            "agent",
+            "mcp__opencode__task",
+            "cline/new_task",
+            "goose.delegate",
+        ] {
+            assert!(is_acp_subagent_tool_name(sub), "failed to detect {sub}");
+        }
+
+        let mut drv = AcpDriver::new("opencode");
+        let emit_vals = |actions: Vec<DriverAction>| -> Vec<Value> {
+            actions
+                .into_iter()
+                .filter_map(|a| match a {
+                    DriverAction::Emit(e) => Some(serde_json::to_value(e).unwrap()),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        // 1. ACP v1 delegated subagent tool_call -> subagent_start (raw tool_start suppressed)
+        let start = emit_vals(
+            drv.feed_stdout(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": "s-1",
+                        "update": {
+                            "sessionUpdate": "tool_call",
+                            "toolCallId": "tc-sub-1",
+                            "title": "Research auth",
+                            "status": "in_progress",
+                            "_meta": { "toolName": "mcp__opencode__task" },
+                            "rawInput": {
+                                "description": "Audit auth routes",
+                                "subagent_type": "explorer",
+                                "prompt": "List all unprotected endpoints"
+                            }
+                        }
+                    }
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(start.len(), 1);
+        assert_eq!(start[0]["type"], "subagent_start");
+        assert_eq!(start[0]["id"], "tc-sub-1");
+        assert_eq!(start[0]["description"], "Audit auth routes");
+        assert_eq!(start[0]["subagentType"], "explorer");
+        assert_eq!(start[0]["prompt"], "List all unprotected endpoints");
+        assert_eq!(start[0]["agent"], "opencode");
+
+        // 2. Child routing via parentToolCallId (message chunk + child tool_call)
+        let child_msg = emit_vals(
+            drv.feed_stdout(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": "s-1",
+                        "update": {
+                            "sessionUpdate": "agent_message_chunk",
+                            "parentToolCallId": "tc-sub-1",
+                            "content": { "type": "text", "text": "Checking routes..." }
+                        }
+                    }
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(child_msg.len(), 1);
+        assert_eq!(child_msg[0]["type"], "subagent_event");
+        assert_eq!(child_msg[0]["id"], "tc-sub-1");
+        assert_eq!(child_msg[0]["event"]["type"], "delta");
+        assert_eq!(child_msg[0]["event"]["text"], "Checking routes...");
+
+        let child_tool = emit_vals(
+            drv.feed_stdout(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": "s-1",
+                        "update": {
+                            "sessionUpdate": "tool_call",
+                            "_meta": { "parentToolCallId": "tc-sub-1" },
+                            "toolCallId": "inner-read-1",
+                            "kind": "read",
+                            "title": "Read routes.ts",
+                            "rawInput": { "path": "src/routes.ts" }
+                        }
+                    }
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(child_tool.len(), 1);
+        assert_eq!(child_tool[0]["type"], "subagent_event");
+        assert_eq!(child_tool[0]["id"], "tc-sub-1");
+        assert_eq!(child_tool[0]["event"]["type"], "tool_start");
+        assert_eq!(child_tool[0]["event"]["toolId"], "inner-read-1");
+
+        // 3. ACP v1 tool_call_update progress & completion
+        let prog = emit_vals(
+            drv.feed_stdout(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": "s-1",
+                        "update": {
+                            "sessionUpdate": "tool_call_update",
+                            "toolCallId": "tc-sub-1",
+                            "status": "in_progress",
+                            "rawOutput": { "output": "Found 1 open route" }
+                        }
+                    }
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(prog.len(), 1);
+        assert_eq!(prog[0]["type"], "subagent_event");
+        assert_eq!(prog[0]["id"], "tc-sub-1");
+        assert_eq!(prog[0]["event"]["text"], "Found 1 open route");
+
+        let end = emit_vals(
+            drv.feed_stdout(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": "s-1",
+                        "update": {
+                            "sessionUpdate": "tool_call_update",
+                            "toolCallId": "tc-sub-1",
+                            "status": "completed",
+                            "rawOutput": { "output": "Audit complete" }
+                        }
+                    }
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(end.len(), 1);
+        assert_eq!(end[0]["type"], "subagent_end");
+        assert_eq!(end[0]["id"], "tc-sub-1");
+        assert_eq!(end[0]["output"], "Audit complete");
+        assert_eq!(end[0]["error"], false);
+        assert_eq!(end[0]["launched"], false);
+
+        // 4. Normal update_plan tool_call stays a normal tool_start (NOT subagent)
+        let plan_tool = emit_vals(
+            drv.feed_stdout(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": "s-1",
+                        "update": {
+                            "sessionUpdate": "tool_call",
+                            "toolCallId": "tc-plan",
+                            "title": "update_plan",
+                            "_meta": { "toolName": "update_plan" }
+                        }
+                    }
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(plan_tool.len(), 1);
+        assert_eq!(plan_tool[0]["type"], "tool_start");
+
+        // 5. ACP v2 native subagent_update upsert lifecycle
+        let v2_start = emit_vals(
+            drv.feed_stdout(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": "s-1",
+                        "update": {
+                            "sessionUpdate": "subagent_update",
+                            "subagentId": "sa-v2-1",
+                            "title": "Security Reviewer",
+                            "status": "running",
+                            "prompt": "Review crypto utils",
+                            "model": "qwen3-coder"
+                        }
+                    }
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(v2_start.len(), 1);
+        assert_eq!(v2_start[0]["type"], "subagent_start");
+        assert_eq!(v2_start[0]["id"], "sa-v2-1");
+        assert_eq!(v2_start[0]["description"], "Security Reviewer");
+        assert_eq!(v2_start[0]["model"], "qwen3-coder");
+
+        let v2_mid = emit_vals(
+            drv.feed_stdout(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": "s-1",
+                        "update": {
+                            "sessionUpdate": "subagent_update",
+                            "subagentId": "sa-v2-1",
+                            "status": "running",
+                            "output": "Verified HMAC timing-safe compare"
+                        }
+                    }
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(v2_mid.len(), 1);
+        assert_eq!(v2_mid[0]["type"], "subagent_event");
+        assert_eq!(v2_mid[0]["id"], "sa-v2-1");
+        assert_eq!(
+            v2_mid[0]["event"]["text"],
+            "Verified HMAC timing-safe compare"
+        );
+
+        let v2_done = emit_vals(
+            drv.feed_stdout(
+                &json!({
+                    "jsonrpc": "2.0",
+                    "method": "session/update",
+                    "params": {
+                        "sessionId": "s-1",
+                        "update": {
+                            "sessionUpdate": "subagent_update",
+                            "subagentId": "sa-v2-1",
+                            "status": "completed",
+                            "output": "All crypto checks passed"
+                        }
+                    }
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(v2_done.len(), 2);
+        assert_eq!(v2_done[0]["type"], "subagent_end");
+        assert_eq!(v2_done[0]["id"], "sa-v2-1");
+        assert_eq!(v2_done[0]["output"], "All crypto checks passed");
+        assert_eq!(v2_done[0]["error"], false);
+        assert_eq!(v2_done[1]["type"], "subagent_status");
+        assert_eq!(v2_done[1]["id"], "sa-v2-1");
+        assert_eq!(v2_done[1]["status"], "completed");
     }
 }

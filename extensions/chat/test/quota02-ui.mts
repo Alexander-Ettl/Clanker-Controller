@@ -1,12 +1,14 @@
 // QUOTA-02 visual & DOM verification against the real webview harness (no CLI, no model calls).
 // Verifies:
-//   1. Short routine completed turn stays unobtrusive (collapsed behind a quiet toggle in .msg-actions).
-//   2. Long completed run renders flat inline telemetry: elapsed, model & account, "This run" tokens/cost,
-//      and explicit "Account-wide" quota with remaining % and reset time.
-//   3. Quota-stopped concurrent run renders amber stop badge, elapsed, model & account, omits fabricated
-//      per-run consumption, and renders exhausted "Account-wide (2 concurrent): 0% left · resets in ..."
-//      plus expandable details disclaimer.
-//   4. Saved-chat restore replays runTelemetry cleanly and handles legacy messages without runTelemetry.
+//   1. No separate bottom .run-telemetry strip or .run-telemetry-toggle button is rendered.
+//   2. Completed turns place time · tokens · cost inline inside .msg-actions before the action buttons
+//      (Copy, Reply, Undo), omitting redundant elapsed/model/provider/account text from the row.
+//   3. Non-attributable runs keep the timestamp only (zero fabricated tokens/cost) while still exposing
+//      full stats on hover (title) and right-click "Copy stats".
+//   4. Hovering non-button areas of .msg-actions exposes full debug details via title, while action
+//      buttons retain their own button titles; right-clicking non-button areas shows "Copy stats" and
+//      copies the full details text (buttons do not show "Copy stats").
+//   5. Live turn_complete and saved-chat restore both work cleanly, including legacy turns without telemetry.
 // Saves tight dark & light crops to out/ui-review/quota02/.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -33,6 +35,16 @@ try {
     }, light);
     await page.waitForTimeout(80);
   };
+
+  await page.evaluate(() => {
+    window.__copied = [];
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: {
+        writeText: async (text) => { window.__copied.push(text); },
+      },
+    });
+  });
 
   await send({ type: 'modelCatalog', catalog: models, available: models });
 
@@ -88,16 +100,11 @@ try {
     activeConcurrentRuns: 2,
   });
 
-  // Restore a chat containing:
-  //   Turn 0: legacy message (no runTelemetry) — backwards compatibility
-  //   Turn 1: short routine completed turn (< 15s, collapsed by default behind .run-telemetry-toggle)
-  //   Turn 2: long completed run (inline visible, attributable per-run tokens + cost, Account-wide quota)
-  //   Turn 3: quota-stopped concurrent run (inline visible, amber badge, no fake per-run usage, Account-wide (2 concurrent) 0% left)
   await send({
     type: 'chatLoaded',
     chat: {
       id: 'quota02-demo',
-      title: 'QUOTA-02 Per-Run Telemetry',
+      title: 'QUOTA-02 Inline Footer Stats',
       agent: 'claude',
       modelId: 'claude-sonnet-5-5-high',
       messages: [
@@ -105,93 +112,69 @@ try {
         { role: 'assistant', text: 'Legacy reply without telemetry.', agent: 'claude', modelLabel: 'Claude Sonnet 5.5 High', at: new Date(nowMs - 595_000).toISOString() },
         { role: 'user', text: 'Ping the status endpoint.', at: new Date(nowMs - 400_000).toISOString() },
         { role: 'assistant', text: 'Status endpoint responded 200 OK.', agent: 'codex', modelLabel: 'GPT-6.1 Sol High', at: new Date(nowMs - 396_000).toISOString(), runTelemetry: shortTelemetry },
-        { role: 'user', text: 'Refactor the billing reconciliation pipeline and update the unit tests.', at: new Date(nowMs - 300_000).toISOString() },
+        { role: 'user', text: 'Run the full cross-repo benchmark suite across all workspaces.', at: new Date(nowMs - 250_000).toISOString() },
+        {
+          role: 'assistant',
+          text: 'Completed 14 of 22 benchmark shards before hitting the provider window cap.',
+          agent: 'gemini',
+          modelLabel: 'Gemini 4 Neon High',
+          at: new Date(nowMs - 150_000).toISOString(),
+          runTelemetry: quotaStoppedConcurrentTelemetry,
+        },
+        { role: 'user', text: 'Refactor the billing reconciliation pipeline and update the unit tests.', at: new Date(nowMs - 100_000).toISOString() },
         {
           role: 'assistant',
           text: 'Updated `reconcileLedger()` to isolate per-run usage deltas from shared account quota snapshots, and verified all 42 reconciliation tests pass.',
           agent: 'claude',
           modelLabel: 'Claude Opus 4.6',
-          at: new Date(nowMs - 166_000).toISOString(),
-          runTelemetry: longRunTelemetry,
-        },
-        { role: 'user', text: 'Run the full cross-repo benchmark suite across all workspaces.', at: new Date(nowMs - 250_000).toISOString() },
-        {
-          role: 'assistant',
-          text: 'Completed 14 of 22 benchmark shards before hitting the provider window cap.\n\nIndividual quota reached. Resets in 3h 12m.',
-          agent: 'gemini',
-          modelLabel: 'Gemini 4 Neon High',
           at: new Date(nowMs - 5_000).toISOString(),
-          runTelemetry: quotaStoppedConcurrentTelemetry,
+          runTelemetry: longRunTelemetry,
         },
       ],
     },
   });
+  // Attach Undo button to the latest turn so we verify exact order: time · tokens · cost · Copy · Reply · Undo
+  await send({ type: 'undoOffer', count: 1 });
   await page.waitForTimeout(150);
 
-  // Verify DOM state across all 4 turns
-  const strips = page.locator('.run-telemetry');
-  assert.equal(await strips.count(), 3, 'legacy turn has no strip; 3 telemetry turns have strips');
+  // 1. No separate bottom strip or toggle button exists anywhere
+  assert.equal(await page.locator('.run-telemetry').count(), 0, 'separate bottom .run-telemetry strip must be removed');
+  assert.equal(await page.locator('.run-telemetry-toggle').count(), 0, 'separate .run-telemetry-toggle must be removed');
 
-  // Turn 1 (short routine): collapsed by default, toggle exists in .msg-actions
-  const shortStrip = strips.nth(0);
-  assert.equal(await shortStrip.isHidden(), true, 'short routine completed turn should stay collapsed by default');
-  const shortToggle = page.locator('.run-telemetry-toggle');
-  assert.equal(await shortToggle.count(), 1);
-  assert.equal((await shortToggle.textContent())?.trim(), '4s');
-  await shortToggle.click();
-  assert.equal(await shortStrip.isHidden(), false, 'clicking toggle expands short-turn telemetry');
-  await shortToggle.click();
-  assert.equal(await shortStrip.isHidden(), true, 'clicking toggle again collapses short-turn telemetry');
-
-  // Turn 2 (long completed run): visible inline, no stop badge, attributable per-run, Account-wide quota
-  const longStrip = strips.nth(1);
-  assert.equal(await longStrip.isVisible(), true);
-  assert.equal(await longStrip.locator('.rt-stop').count(), 0, 'completed run should not render an abnormal stop badge');
-  assert.equal(await longStrip.locator('.rt-elapsed').textContent(), '2m 14s');
-  assert.equal(await longStrip.locator('.rt-model').textContent(), 'Claude Opus 4.6');
-  assert.equal(await longStrip.locator('.rt-account').textContent(), 'Work');
-  assert.match((await longStrip.locator('.rt-per-run').textContent()) || '', /This run:\s*48\.2k tok · \$0\.18/);
-  const longQuota = longStrip.locator('.rt-account-quota');
-  assert.equal(await longQuota.getAttribute('data-scope'), 'account-wide');
-  assert.match((await longQuota.textContent()) || '', /Account-wide:\s*62% left · resets in 2h 15m/);
-
-  // Turn 3 (quota-stopped concurrent run): visible inline, amber stop badge, NO fabricated per-run, Account-wide (2 concurrent) 0% left
-  const stoppedStrip = strips.nth(2);
-  assert.equal(await stoppedStrip.isVisible(), true);
-  assert.equal(await stoppedStrip.locator('.rt-stop').textContent(), 'Quota limit reached');
-  assert.equal(await stoppedStrip.locator('.rt-elapsed').textContent(), '4m 05s');
-  assert.equal(await stoppedStrip.locator('.rt-model').textContent(), 'Gemini 4 Neon High');
-  assert.equal(await stoppedStrip.locator('.rt-account').textContent(), 'Personal');
-  assert.equal(await stoppedStrip.locator('.rt-per-run').count(), 0, 'non-attributable run must NOT fabricate per-run usage');
-  const stoppedQuota = stoppedStrip.locator('.rt-account-quota');
-  assert.equal(await stoppedQuota.getAttribute('data-scope'), 'account-wide');
-  assert.equal(await stoppedQuota.evaluate((el) => el.classList.contains('is-exhausted')), true);
-  assert.equal(await stoppedQuota.evaluate((el) => el.classList.contains('is-concurrent')), true);
-  assert.match((await stoppedQuota.textContent()) || '', /Account-wide \(2 concurrent\):\s*0% left · resets in 3h 12m/);
-
-  // Expand Details on Turn 3 to verify explicit concurrent attribution note, and keep it open for screenshot inspection!
-  await stoppedStrip.locator('.rt-more').click();
-  const detailsText = (await stoppedStrip.locator('.run-telemetry-details').textContent()) || '';
-  assert.match(detailsText, /Per-run token\/cost consumption not reported by provider/);
-  assert.match(detailsText, /shared across 2 concurrent runs/);
-  assert.match(detailsText, /not solely this run/);
-
-  // Scroll the long run + quota-stopped run cleanly into view and capture tight crops in dark & light themes
   const turns = page.locator('.turn');
-  const longTurn = turns.nth(2);
-  const stoppedTurn = turns.nth(3);
-  await stoppedTurn.scrollIntoViewIfNeeded();
-  await page.waitForTimeout(100);
+  const legacyActions = turns.nth(0).locator('.msg-assistant .msg-actions');
+  const shortActions = turns.nth(1).locator('.msg-assistant .msg-actions');
+  const stoppedActions = turns.nth(2).locator('.msg-assistant .msg-actions');
+  const longActions = turns.nth(3).locator('.msg-assistant .msg-actions');
 
-  const captureCrop = async (filename) => {
-    const box1 = await longTurn.boundingBox();
-    const box2 = await stoppedTurn.boundingBox();
-    assert.ok(box1 && box2, 'both target turns must have visible bounding boxes');
-    const pad = 16;
-    const x = Math.max(0, Math.min(box1.x, box2.x) - pad);
-    const y = Math.max(0, box1.y - pad);
-    const right = Math.min(820, Math.max(box1.x + box1.width, box2.x + box2.width) + pad);
-    const bottom = Math.min(860, box2.y + box2.height + pad);
+  // Legacy turn has no run telemetry metadata
+  assert.equal(await legacyActions.evaluate((el) => el.classList.contains('has-run-telemetry')), false);
+  assert.equal(await legacyActions.getAttribute('data-run-stats'), null);
+
+  // Detail slider gating: levels 1-3 hide inline tokens & cost (keeping timestamp, hover details & Copy stats);
+  // levels 4-5 show inline time · tokens · cost.
+  for (const lvl of [1, 2, 3]) {
+    await send({ type: 'detailLevel', level: lvl });
+    await page.waitForTimeout(40);
+    assert.equal(await longActions.locator('.msg-meta-stats .rt-tokens').isVisible(), false, `level ${lvl} hides inline tokens`);
+    assert.equal(await longActions.locator('.msg-meta-stats .rt-cost').isVisible(), false, `level ${lvl} hides inline cost`);
+    assert.equal(await longActions.locator('.msg-meta-stats .msg-time').isVisible(), true, `level ${lvl} keeps timestamp`);
+  }
+
+  // Capture tight Level 3 (Balanced default) crop before switching to Level 4
+  const longTurn = turns.nth(3);
+  await longTurn.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(80);
+  const captureCrop = async (filename, includeMenu = false) => {
+    const box = await longTurn.boundingBox();
+    assert.ok(box, 'target turn must have a visible bounding box');
+    const padX = 16;
+    const padTop = 12;
+    const padBottom = includeMenu ? 48 : 14;
+    const x = Math.max(0, box.x - padX);
+    const y = Math.max(0, box.y - padTop);
+    const right = Math.min(820, box.x + box.width + padX);
+    const bottom = Math.min(860, box.y + box.height + padBottom);
     await page.screenshot({
       path: path.join(outDir, filename),
       clip: { x, y, width: right - x, height: bottom - y },
@@ -200,10 +183,92 @@ try {
   };
 
   await setTheme(false);
+  await captureCrop('run-telemetry-level3-dark.png');
+
+  for (const lvl of [4, 5]) {
+    await send({ type: 'detailLevel', level: lvl });
+    await page.waitForTimeout(40);
+    assert.equal(await longActions.locator('.msg-meta-stats .rt-tokens').isVisible(), true, `level ${lvl} shows inline tokens`);
+    assert.equal(await longActions.locator('.msg-meta-stats .rt-cost').isVisible(), true, `level ${lvl} shows inline cost`);
+  }
+  await send({ type: 'detailLevel', level: 4 });
+  await page.waitForTimeout(40);
+
+  // Short turn shows time · 1.5k tok · $0.01 before buttons at level 4
+  assert.equal(await shortActions.locator('.msg-meta-stats .rt-tokens').textContent(), '1.5k tok');
+  assert.equal(await shortActions.locator('.msg-meta-stats .rt-cost').textContent(), '$0.01');
+
+  // Non-attributable quota-stopped turn does NOT fabricate tokens or cost, but still exposes full details on hover
+  assert.equal(await stoppedActions.evaluate((el) => el.classList.contains('has-run-telemetry')), true);
+  assert.equal(await stoppedActions.locator('.rt-tokens').count(), 0, 'non-attributable run must not fabricate tokens');
+  assert.equal(await stoppedActions.locator('.rt-cost').count(), 0, 'non-attributable run must not fabricate cost');
+  const stoppedTitle = (await stoppedActions.getAttribute('title')) || '';
+  assert.match(stoppedTitle, /Status: Quota limit reached/);
+  assert.match(stoppedTitle, /Per-run token\/cost consumption not reported by provider/);
+  assert.match(stoppedTitle, /shared across 2 concurrent runs/);
+
+  // Long turn order & content: [time · 48.2k tok · $0.18] followed by Copy, Reply, Undo buttons
+  assert.equal(await longActions.locator('.msg-meta-stats .rt-tokens').textContent(), '48.2k tok');
+  assert.equal(await longActions.locator('.msg-meta-stats .rt-cost').textContent(), '$0.18');
+  const longMetaText = (await longActions.locator('.msg-meta-stats').textContent()) || '';
+  assert.doesNotMatch(longMetaText, /Claude Opus|Work|2m 14s|Account-wide|This run:/, 'inline row must stay minimal (time · tokens · cost only)');
+
+  const childOrder = await longActions.evaluate((row) =>
+    [...row.children].map((c) => (c.classList.contains('msg-meta-stats') ? 'meta' : c.getAttribute('title') || c.textContent?.trim())),
+  );
+  assert.equal(childOrder[0], 'meta', 'meta stats cluster must come first');
+  assert.equal(childOrder[1], 'Copy', 'Copy button follows meta cluster');
+  assert.equal(childOrder[2], 'Answer this message', 'Reply button follows Copy');
+  assert.equal(childOrder[3], 'React to this reply', 'React button follows Reply');
+  assert.match(String(childOrder[4]), /^Undo this turn:/, 'Undo button stays at the end');
+
+  // Hover title on row/meta vs button titles
+  const longTitle = (await longActions.getAttribute('title')) || '';
+  assert.match(longTitle, /Elapsed: 2m 14s/);
+  assert.match(longTitle, /Model: Claude Opus 4\.6 · Account: Work/);
+  assert.match(longTitle, /This run: 48\.2k tok \(in 12k, out 4\.2k, cache 32k\) · \$0\.18/);
+  assert.match(longTitle, /Account-wide: 62% left \(5h\), resets in 2h 15m/);
+  assert.equal(await longActions.locator('.msg-meta-stats').getAttribute('title'), longTitle);
+  assert.equal(await longActions.locator('button[title="Copy"]').getAttribute('title'), 'Copy');
+
+  // Right-click on a button must NOT show "Copy stats"
+  await longActions.locator('button[title="Copy"]').click({ button: 'right' });
+  await page.waitForTimeout(60);
+  const buttonMenuTexts = await page.locator('.context-menu button, .ctx-menu button').allTextContents();
+  assert.equal(buttonMenuTexts.some((t) => /Copy stats/i.test(t)), false, 'right-clicking action buttons must not offer Copy stats');
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur?.());
+  await page.waitForTimeout(40);
+
+  await longTurn.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(100);
+
+  await setTheme(false);
   await captureCrop('run-telemetry-dark.png');
 
   await setTheme(true);
   await captureCrop('run-telemetry-light.png');
+
+  // Right-click on the timestamp inside .msg-meta-stats -> opens "Copy stats", capture menu crop, then click to copy
+  await setTheme(false);
+  await longActions.locator('.msg-time').click({ button: 'right' });
+  await page.waitForTimeout(80);
+  const copyStatsBtn = page.locator('button', { hasText: 'Copy stats' });
+  assert.equal(await copyStatsBtn.count(), 1, 'right-clicking timestamp/stats row must offer Copy stats');
+  await captureCrop('run-telemetry-contextmenu-dark.png', true);
+  await copyStatsBtn.click();
+  await page.waitForTimeout(80);
+  const copied = await page.evaluate(() => window.__copied);
+  assert.equal(copied.length, 1);
+  assert.equal(copied[0], longTitle, 'Copy stats must copy the exact multi-line debug details');
+
+  // Constrained sidebar width check: zero horizontal overflow
+  await page.setViewportSize({ width: 340, height: 860 });
+  await page.waitForTimeout(60);
+  const overflowPx = await longActions.evaluate((el) => el.scrollWidth - el.clientWidth);
+  assert.ok(overflowPx <= 1, `footer row must wrap cleanly at 340px sidebar width (overflow=${overflowPx}px)`);
+  await page.setViewportSize({ width: 820, height: 860 });
+  await page.waitForTimeout(40);
 
   // Also test live turn_complete event delivery
   await send({ type: 'userMessage', text: 'Live telemetry turn', at: new Date(nowMs).toISOString() });
@@ -211,10 +276,11 @@ try {
   await send({ type: 'delta', text: 'Finished live turn cleanly.', agent: 'claude', modelLabel: 'Claude Opus 4.6' });
   await send({ type: 'turn_complete', agent: 'claude', runTelemetry: longRunTelemetry });
   await page.waitForTimeout(80);
-  assert.equal(await page.locator('.run-telemetry').count(), 4, 'live turn_complete appends runTelemetry strip');
+  assert.equal(await page.locator('.msg-actions.has-run-telemetry').count(), 4, 'live turn_complete attaches inline run stats to .msg-actions');
+  assert.equal(await page.locator('.run-telemetry').count(), 0);
 
   assert.deepEqual(problems, [], `Unexpected webview console/page errors: ${problems.join('; ')}`);
-  console.log('QUOTA-02 UI verification passed:', path.join(outDir, 'run-telemetry-dark.png'), path.join(outDir, 'run-telemetry-light.png'));
+  console.log('QUOTA-02 UI verification passed:', path.join(outDir, 'run-telemetry-dark.png'), path.join(outDir, 'run-telemetry-light.png'), path.join(outDir, 'run-telemetry-contextmenu-dark.png'));
 } finally {
   await browser.close();
 }

@@ -16,7 +16,7 @@ function capabilitiesHint(skillPath) {
     '`~/.clanker/clanker-preview` renders and validates CAD, PCB and drawings, with `--mode cartoon` for cartoon-style renders;',
     'an absolute file path in your reply becomes a preview badge;',
     'to hand someone a secret, reply with a ```clanker-ui {"type":"secure"} block, an inline Secure Text Transfer box that encrypts what the user types for a recipient, so you never see it (never ask for secrets in chat);',
-    '`clanker-ctl` runs worktrees, routines and the Stage; `clanker-agent` calls another vendor\'s model.',
+    '`clanker-ctl` runs worktrees, routines, Stage & `people read|react`; `clanker-agent` calls other vendors.',
     `Read ${skillPath} when one of these fits.`,
   ].join(' ');
 }

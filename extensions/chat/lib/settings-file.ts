@@ -18,7 +18,7 @@ const FILE = 'clanker-settings.json';
 const SCHEMA_FILE = 'clanker-settings.schema.json';
 const PREFIX = 'aiChatPanel.';
 const META_KEYS = new Set(['$schema', '_help']);
-const PROTECTED = new Set(['aiChatPanel.permissionMode', 'aiChatPanel.verifyCommand', 'aiChatPanel.allowedVscodeCommands']);
+const PROTECTED = new Set(['aiChatPanel.permissionMode', 'aiChatPanel.verifyCommand', 'aiChatPanel.allowedVscodeCommands', 'aiChatPanel.policyHookEnabled', 'aiChatPanel.policyHookCommand']);
 const HELP = 'Edit a value and save: Clanker applies it at once. Set a value to null to reset it to its default. '
   + 'Allowed values are listed in clanker-settings.schema.json. permissionMode, verifyCommand, and allowedVscodeCommands are only applied from Settings > Developer > Import.';
 

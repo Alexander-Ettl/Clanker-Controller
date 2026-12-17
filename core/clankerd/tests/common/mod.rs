@@ -88,6 +88,11 @@ pub fn start_raw(spec: &Spawn<'_>, endpoint: &str) -> Child {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    // `--shared` without `--state-file` resolves the per-user default ($XDG_RUNTIME_DIR/clankerd/session.json).
+    // Point it at a scratch dir so a test run never overwrites, then deletes, the live editor daemon's state file.
+    let runtime = temp_dir("clankerd-rt");
+    cmd.env("XDG_RUNTIME_DIR", &runtime)
+        .env("LOCALAPPDATA", &runtime);
     if let Some(token) = spec.token {
         cmd.env("CLANKERD_TOKEN", token);
     }

@@ -1,0 +1,100 @@
+[
+  {
+    "id": "domain-lens-pointer",
+    "tier": "pointer",
+    "domains": ["*"],
+    "minBand": "T1",
+    "maxBand": "T3",
+    "trigger": "fresh_session",
+    "tokenCost": 36,
+    "text": "Workspace domain lens ({domainLabel}): {lensNote}",
+    "fallbackAboveMax": "pointer_only",
+    "pointerText": "Domain lens: {domainLabel}.",
+    "pointerTokenCost": 10,
+    "introducedIn": "2026-12",
+    "reviewAfterMonths": 6,
+    "holdoutRate": 0.15,
+    "sunsetWhen": {
+      "naturalAdoptionRate": 0.85,
+      "minSampleTurns": 20
+    }
+  },
+  {
+    "id": "ui-block-inline-schema",
+    "tier": "inline",
+    "domains": ["*"],
+    "minBand": "T1",
+    "maxBand": "T2",
+    "trigger": "visual_opportunity",
+    "tokenCost": 95,
+    "text": "When comparisons, metrics, charts, or formulas read better visually, emit a fenced ```clanker-ui JSON block using {\"type\":\"compare\"|\"chart\"|\"plot\"|\"calc\"|\"metric\"|\"map\",\"title\":\"...\",...}; keep JSON strict and skip for code-only replies.",
+    "fallbackAboveMax": "pointer_only",
+    "pointerText": "Use fenced ```clanker-ui JSON blocks (compare/chart/plot/calc/metric/map) when structured visuals beat prose.",
+    "pointerTokenCost": 18,
+    "introducedIn": "2026-12",
+    "reviewAfterMonths": 6,
+    "holdoutRate": 0.15,
+    "sunsetWhen": {
+      "naturalAdoptionRate": 0.80,
+      "minSampleTurns": 20
+    }
+  },
+  {
+    "id": "clanker-present-cue",
+    "tier": "cue",
+    "domains": ["*"],
+    "minBand": "T1",
+    "maxBand": "T3",
+    "trigger": "always",
+    "tokenCost": 42,
+    "text": "Reference generated files by absolute path so Clanker Controller renders inline preview badges; never ask for secrets in plain chat (use a ```clanker-ui {\"type\":\"secure\"} block).",
+    "fallbackAboveMax": "pointer_only",
+    "pointerText": "Emit absolute file paths for previews and ```clanker-ui secure blocks for secrets.",
+    "pointerTokenCost": 16,
+    "introducedIn": "2026-12",
+    "reviewAfterMonths": 6,
+    "holdoutRate": 0.15,
+    "sunsetWhen": {
+      "naturalAdoptionRate": 0.80,
+      "minSampleTurns": 20
+    }
+  },
+  {
+    "id": "cad-preview-cue",
+    "tier": "cue",
+    "domains": ["mechatronics"],
+    "minBand": "T1",
+    "maxBand": "T3",
+    "trigger": "cad_workspace",
+    "tokenCost": 45,
+    "text": "Validate STEP/STL/3MF/KiCad deliverables visually with `~/.clanker/clanker-preview` (supports `--mode cartoon`) and link the rendered PNG by absolute path.",
+    "fallbackAboveMax": "pointer_only",
+    "pointerText": "Render CAD/PCB outputs with `~/.clanker/clanker-preview`.",
+    "pointerTokenCost": 14,
+    "introducedIn": "2026-12",
+    "reviewAfterMonths": 6,
+    "holdoutRate": 0.15,
+    "sunsetWhen": {
+      "naturalAdoptionRate": 0.75,
+      "minSampleTurns": 20
+    }
+  },
+  {
+    "id": "visual-screenshot-cue",
+    "tier": "cue",
+    "domains": ["software", "mechatronics", "filmmaking", "general"],
+    "minBand": "T1",
+    "maxBand": "T2",
+    "trigger": "visual_check",
+    "tokenCost": 48,
+    "text": "Before finalizing UI or visual output, inspect a real rendered screenshot to verify layout alignment, contrast, and zero clipped labels.",
+    "fallbackAboveMax": "skip",
+    "introducedIn": "2026-12",
+    "reviewAfterMonths": 6,
+    "holdoutRate": 0.15,
+    "sunsetWhen": {
+      "naturalAdoptionRate": 0.75,
+      "minSampleTurns": 20
+    }
+  }
+]

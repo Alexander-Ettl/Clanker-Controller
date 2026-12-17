@@ -6,6 +6,13 @@
 
 const { launchFailure } = require('./shared.ts');
 const { accountEnv } = require('../provider-accounts.ts');
+const {
+  REACTION_TOOL_RE,
+  PRESENT_TOOL_RE,
+  cleanEmoji,
+  extractPresentMarkdown,
+  reactionMcpConfigFile,
+} = require('../reaction-mcp.ts');
 
 const fs = require('node:fs');
 const os = require('node:os');
@@ -41,7 +48,21 @@ function toolStart(data) {
     return { ...base, name: 'update_plan', command: stepsLabel(todos) || text(data.toolTitle) || 'Todo', file: '', diff: '', ...(checklist ? { checklist, output: checklist } : {}) };
   }
   const command = text(input.command) || text(input.question) || text(input.prompt) || toolTarget(input) || file || text(data.toolTitle);
-  if (data.mcpServerName) return { ...base, name: `mcp__${data.mcpServerName}__${text(data.mcpToolName) || name}`, command, file: '', diff: '' };
+  if (data.mcpServerName) {
+    const qualified = `mcp__${data.mcpServerName}__${text(data.mcpToolName) || name}`;
+    if (REACTION_TOOL_RE.test(qualified)) {
+      const emoji = cleanEmoji(input.emoji ?? input.reaction ?? input.name);
+      return { type: 'reaction', toolId: text(data.toolCallId), emoji, agent: 'copilot' };
+    }
+    if (PRESENT_TOOL_RE.test(qualified)) {
+      const markdown = extractPresentMarkdown(input);
+      if (markdown) {
+        return { type: 'delta', text: `\n\n${markdown}\n\n`, block: true, model: 'copilot', agent: 'copilot', suppressedToolId: text(data.toolCallId) };
+      }
+      return { type: 'present_suppressed', toolId: text(data.toolCallId), agent: 'copilot' };
+    }
+    return { ...base, name: qualified, command, file: '', diff: '' };
+  }
   if (name === 'edit' || name === 'create') {
     return { ...base, name: 'edit', command: file, file, diff: editDiff({ old_string: name === 'edit' ? input.old_str : '', new_string: name === 'edit' ? input.new_str : input.file_text }) };
   }
@@ -270,8 +291,9 @@ module.exports = {
 
   // JSONL session events (`--output-format json`) instead of the text log, whose tool lines and replies are one stream.
   // Streaming off: each reply arrives once, as a whole `assistant.message`.
-  commandFor({ command, fullPrompt, model, resume, permissionMode, cwd }) {
+  commandFor({ command, fullPrompt, model, resume, permissionMode, cwd, promptReactions = false }) {
     const args = ['-p', fullPrompt, '--output-format', 'json', '--stream', 'off'];
+    if (promptReactions) args.push('--additional-mcp-config', `@${reactionMcpConfigFile()}`);
     if (model && model !== 'copilot') args.push('--model', model);
     if (resume) args.push('--resume', resume);
     if (permissionMode === 'fullAccess' || permissionMode === 'auto') args.push('--allow-all-tools');

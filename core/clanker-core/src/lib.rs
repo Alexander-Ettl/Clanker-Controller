@@ -9,10 +9,13 @@ pub mod drivers;
 pub mod multiplexer;
 pub mod process;
 pub mod projects;
+pub mod redact;
 pub mod routine_reducer;
+pub mod scaffolding;
 pub mod scheduler;
 pub mod search;
 pub mod usage_history;
+pub mod workspace_fingerprint;
 
 pub use clanker_stream::{
     DriverAction, DriverError, DriverFinish, DriverTurnRequest, ProviderDriver,

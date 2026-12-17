@@ -26,6 +26,11 @@ const {
   containsMarkdownTable,
   hasExplicitTableIntent,
 } = require('./formatting-guard.cts');
+const {
+  evaluateWhisperSegment,
+  filterVerboseWhisperResult,
+  scrubWhisperText,
+} = require('./whisper-filter.cts');
 
 export {
   DICTATION_SYSTEM_PROMPT as DEFAULT_FORMATTING_PROMPT,
@@ -38,6 +43,9 @@ export {
   findHallucinatedModelMentions,
   containsMarkdownTable,
   hasExplicitTableIntent,
+  evaluateWhisperSegment,
+  filterVerboseWhisperResult,
+  scrubWhisperText,
 };
 
 const GROQ_CHAT_URL = 'https://api.groq.com/openai/v1/chat/completions';
@@ -436,19 +444,21 @@ function requireApiKey() {
   return apiKey;
 }
 
-async function groqTranscribeBuffer(buffer, filePath, options, { timeoutMs, wantVerbose }) {
+async function groqTranscribeOnce(buffer, filePath, options, { timeoutMs, wantVerbose, usePrompt }) {
   const apiKey = requireApiKey();
   const form = new FormData();
   form.append('file', new Blob([buffer]), path.basename(filePath));
   form.append('model', options.model || process.env.GROQ_WHISPER_MODEL || DEFAULT_TRANSCRIPTION_MODEL);
-  form.append('response_format', wantVerbose ? 'verbose_json' : 'text');
+  // Always request verbose_json on Groq (zero extra cost/latency) so we can drop hallucinated
+  // segments via compression_ratio, no_speech_prob, and avg_logprob before returning text.
+  form.append('response_format', 'verbose_json');
   if (options.wordTimestamps) {
     form.append('timestamp_granularities[]', 'word');
     form.append('timestamp_granularities[]', 'segment');
   }
   form.append('temperature', '0');
   if (options.language) form.append('language', options.language);
-  if (options.vocabularyPrompt) form.append('prompt', options.vocabularyPrompt);
+  if (usePrompt && options.vocabularyPrompt) form.append('prompt', options.vocabularyPrompt);
 
   const response = await groqFetch(GROQ_TRANSCRIPTION_URL, {
     method: 'POST',
@@ -462,7 +472,37 @@ async function groqTranscribeBuffer(buffer, filePath, options, { timeoutMs, want
     err.status = response.status;
     throw err;
   }
-  return wantVerbose ? response.json() : (await response.text()).trim();
+  const contentType = String(response.headers?.get?.('content-type') || '');
+  if (wantVerbose) return response.json();
+  if (contentType && !contentType.includes('json')) {
+    const plain = (await response.text()).trim();
+    return { text: plain, segments: null };
+  }
+  const rawBody = await response.text();
+  try {
+    return JSON.parse(rawBody);
+  } catch {
+    return { text: rawBody.trim(), segments: null };
+  }
+}
+
+async function groqTranscribeBuffer(buffer, filePath, options, { timeoutMs, wantVerbose }) {
+  const first = await groqTranscribeOnce(buffer, filePath, options, { timeoutMs, wantVerbose, usePrompt: true });
+  if (wantVerbose) return first;
+  const promptUsed = String(options.vocabularyPrompt || '').trim();
+  const filtered = filterVerboseWhisperResult(first, { vocabularyPrompt: promptUsed });
+  // If Whisper got caught in a prompt-echo/gibberish loop while a vocabulary prompt was set,
+  // retry once cleanly WITHOUT `prompt` to recover the real speech.
+  if (filtered.shouldRetryWithoutPrompt && promptUsed) {
+    try {
+      const retry = await groqTranscribeOnce(buffer, filePath, options, { timeoutMs, wantVerbose: false, usePrompt: false });
+      const retryFiltered = filterVerboseWhisperResult(retry, { vocabularyPrompt: '' });
+      if (retryFiltered.text || !filtered.text) return retryFiltered.text;
+    } catch {
+      // Keep the scrubbed first pass if retry fails.
+    }
+  }
+  return filtered.text;
 }
 
 async function cloudflareTranscribeBuffer(buffer, options, { timeoutMs, wantVerbose }) {
@@ -494,7 +534,7 @@ async function cloudflareTranscribeBuffer(buffer, options, { timeoutMs, wantVerb
   if (wantVerbose) {
     return { text, segments: Array.isArray(result.segments) ? result.segments : [], words: Array.isArray(result.words) ? result.words : [] };
   }
-  return text;
+  return filterVerboseWhisperResult(result, { vocabularyPrompt: options.vocabularyPrompt || '' }).text;
 }
 
 async function customTranscribeBuffer(buffer, filePath, options, { timeoutMs, wantVerbose }) {
@@ -527,14 +567,14 @@ async function customTranscribeBuffer(buffer, filePath, options, { timeoutMs, wa
   if (wantVerbose) return response.json();
   if (contentType.includes('application/json')) {
     const data = await response.json();
-    return String(data?.text || '').trim();
+    return filterVerboseWhisperResult(data, { vocabularyPrompt: options.vocabularyPrompt || '' }).text;
   }
   const raw = (await response.text()).trim();
   try {
     const parsed = JSON.parse(raw);
-    if (typeof parsed?.text === 'string') return parsed.text.trim();
+    if (typeof parsed?.text === 'string') return filterVerboseWhisperResult(parsed, { vocabularyPrompt: options.vocabularyPrompt || '' }).text;
   } catch { /* plain text response */ }
-  return raw;
+  return scrubWhisperText(raw, { vocabularyPrompt: options.vocabularyPrompt || '' }).text;
 }
 
 /**

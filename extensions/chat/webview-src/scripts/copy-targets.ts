@@ -77,6 +77,11 @@
       add({ kind: 'copy', label: 'Copy', text: clean(selection), noun: 'text', hint: 'Ctrl+C' });
     }
 
+    const statsRow = !el.closest('button') ? el.closest('.msg-actions[data-run-stats]') : null;
+    if (statsRow?.dataset?.runStats) {
+      copy('Copy stats', statsRow.dataset.runStats, 'stats');
+    }
+
     const badge = el.closest('.file-badge');
     if (badge?.dataset.path) {
       if (inMessage && !selection.trim()) { // answer about the file itself, with its line when the link names one

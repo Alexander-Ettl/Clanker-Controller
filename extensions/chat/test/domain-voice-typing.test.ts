@@ -539,9 +539,10 @@ test('shared words never take more than their share of the slots', () => withDic
   const words = await dictionary.vocabulary(paths, noDatabase, { projectId: 'plant', now });
   const head = words.slice(0, dictionary.LIMITS.promptTerms);
   const shared = head.filter((word) => word.startsWith('Shared')).length;
-  assert.ok(shared <= Math.ceil(dictionary.LIMITS.sharedShare * dictionary.LIMITS.promptTerms), `shared words in the prompt: ${shared}`);
-  assert.ok(shared >= 8, 'but strong shared words do take their share');
-  assert.ok(head.filter((word) => word.startsWith('Own')).length >= 28, 'the project fills the rest');
+  const maxShared = Math.ceil(dictionary.LIMITS.sharedShare * dictionary.LIMITS.promptTerms);
+  assert.ok(shared <= maxShared, `shared words in the prompt: ${shared}`);
+  assert.ok(shared >= Math.max(1, Math.floor(dictionary.LIMITS.sharedShare * dictionary.LIMITS.promptTerms) - 1), 'but strong shared words do take their share');
+  assert.ok(head.filter((word) => word.startsWith('Own')).length >= dictionary.LIMITS.promptTerms - maxShared, 'the project fills the rest');
   const alone = await dictionary.vocabulary({ ...paths, dictionaryFile: paths.dictionaryFile }, noDatabase, { projectId: 'empty', now });
   assert.equal(alone.length, 60, 'a project without words of its own still gets every shared word, in order');
 }));
@@ -701,7 +702,7 @@ test('recurring terms stay unlearned, correction aliases persist, and project sc
   const cold = await dictionary.vocabulary(paths, noDatabase, { projectId: 'clanker', projectName: 'Clanker Controller' });
   assert.deepEqual(cold.slice(0, 2), ['Clanker Controller', 'Clanker']);
   const prompt = dictionary.whisperPrompt(cold, { projectName: 'Clanker Controller' });
-  assert.match(prompt, /^Project: Clanker Controller\. Clanker/);
+  assert.match(prompt, /^Clanker Controller, Clanker/);
   assert.ok(prompt.length <= dictionary.LIMITS.promptChars);
 
   const now = Date.UTC(2026, 10, 29);

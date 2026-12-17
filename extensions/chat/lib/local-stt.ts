@@ -584,7 +584,15 @@ class LocalSttManager {
         spawnImpl: this.spawnImpl,
         timeoutMs: TRANSCRIBE_TIMEOUT_MS, signal,
       });
-      return cleanWhisperTranscript(stdout);
+      const rawClean = cleanWhisperTranscript(stdout);
+      try {
+        const { scrubWhisperText } = require('../../../packages/voice-router/lib/whisper-filter.cts') as {
+          scrubWhisperText: (text: string, opts?: { vocabularyPrompt?: string }) => { text: string };
+        };
+        return scrubWhisperText(rawClean, { vocabularyPrompt }).text;
+      } catch {
+        return rawClean;
+      }
     } finally {
       if (input.temp) fs.rm(input.file, { force: true }, () => {});
     }

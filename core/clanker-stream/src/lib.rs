@@ -13,4 +13,7 @@ pub use acp::AcpDriver;
 pub use common::driver::{
     DriverAction, DriverError, DriverFinish, DriverTurnRequest, ProviderDriver, SpawnSpec,
 };
+pub use common::tools::{
+    extract_present_markdown, is_present_tool, ToolSignalSniffer, ToolSignalSummary,
+};
 pub use grok::GrokDriver;

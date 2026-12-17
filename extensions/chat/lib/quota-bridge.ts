@@ -6,6 +6,8 @@
 const { getQuotas, cachedQuotas: rawCachedQuotas, onDidChangeQuotas: onRawQuotas, republishQuotas, pollQuotas } = require('./quota-sources.ts');
 const { DEFAULT: DEFAULT_ACCOUNT, accountId, accountLabel } = require('./gemini-accounts.ts');
 const { resetsInMs } = require('../webview-src/scripts/limit-notice.ts');
+const { createRecentTracker } = require('../webview-src/scripts/burn-rate.ts');
+const trackRecentBurn = createRecentTracker();
 
 // Our own reset clock. A provider's usage file only updates when that CLI runs,
 // so after a limit it can say "0% left, resets 18:30" (or nothing at all) long
@@ -292,7 +294,13 @@ function shapeQuotas(raw) {
   // Remembered only for the 5h windows that gate scheduled tasks; a missing weekly/Opus cap means "none on this plan".
   const claudeWeekly = windowOf(quotas.claudeWeekly, '7d');
   const claudeOpus = windowOf(quotas.claudeOpus, '7d');
-  const codex = windowOf(quotas.codex, '5h', scopedKey('codex', accountId('codex')));
+  const codexAccount = accountId('codex');
+  const codexKey = scopedKey('codex', codexAccount);
+  const codex = windowOf(quotas.codex, '5h', codexKey);
+  const codexWeek = windowOf(quotas.codex?.secondary, '7d');
+  // Forecast only, scoped to the account that supplied the reading. No booking
+  // of speculative usage, no extra provider requests, no scheduler changes.
+  const forecast = (key, window) => raw?.codexForecastAccount === codexAccount ? trackRecentBurn(key, window) : window;
   const gemini = windowOf(quotas.gemini, '5h', agyKey('gemini', account));
   const copilot = windowOf(quotas.copilot, 'month', scopedKey('copilot', accountId('copilot')));
   const grok = shapeGrokQuota(quotas.grok, scopedKey('grok', accountId('grok')));
@@ -350,7 +358,10 @@ function shapeQuotas(raw) {
     claudeWeekly,
     claudeOpus,
     opus: withUsageLimit('opus', claude && { ...claude, secondary: claudeOpus || claudeWeekly }),
-    codex: withUsageLimit('codex', codex && { ...codex, secondary: windowOf(quotas.codex?.secondary, '7d') }),
+    codex: withUsageLimit('codex', codex && {
+      ...forecast(codexKey + ':primary', codex),
+      secondary: forecast(codexKey + ':secondary', codexWeek),
+    }),
     gemini: withAntigravityLimit('gemini', gemini, windowOf(quotas.gemini?.secondary, '7d')),
     copilot: withUsageLimit('copilot', copilot),
     grok,

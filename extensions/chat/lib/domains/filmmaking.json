@@ -1,0 +1,19 @@
+{
+  "id": "filmmaking",
+  "label": "Filmmaking & Post-Production",
+  "benchmarkFocus": "3d",
+  "defaultVisuals": [
+    "otio-timeline",
+    "compare",
+    "metric"
+  ],
+  "suppressCapabilities": [
+    "cad-preview-cue"
+  ],
+  "preferredSkills": [
+    "blender",
+    "2d-visual-design"
+  ],
+  "maxSkills": 2,
+  "lensNote": "Filmmaking workspace: preserve timecode, codec, and color-pipeline details; summarize edit timelines, shot lists, and render specs visually."
+}

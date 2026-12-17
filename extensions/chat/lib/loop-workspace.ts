@@ -179,7 +179,7 @@ function removeWorktree(checkout, dir, id) {
   git(checkout, ['branch', '-D', branchOf(id)], { allowFail: true });
 }
 
-if (require.main === module && process.argv.includes('--prepare')) _runPrepareCli();
+if ((require.main === module || require.main?.filename === __filename) && process.argv.includes('--prepare')) _runPrepareCli();
 
 module.exports = { _runPrepareCli, removeTree, unlinkJunctions, listProjectFiles, snapshotProject, linkDependencies, prepareWorkspace, cleanupWorktrees, addWorktree, removeWorktree,
   dirty, revert, head, baselineOf, inside, SECRETS, SKIP_DIRS };

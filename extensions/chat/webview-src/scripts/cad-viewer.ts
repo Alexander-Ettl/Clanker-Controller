@@ -165,7 +165,10 @@
   let activeKeyboardViewport: HTMLElement | null = null;
   const assetRoot = new URL('.', (document.currentScript as HTMLScriptElement | null)?.src || document.baseURI);
   let importWorkerUrl: Promise<string> | null;
-  let occtWasmAsset: Promise<{ wasmUrl: string; wasmBinary: Uint8Array }> | null;
+  let importerSources: Promise<string[]> | null;
+  let importerFingerprint: Promise<string> | null;
+  let sceneCacheReqSeq = 0;
+  let occtWasmAsset: Promise<{ wasmUrl: string; wasmBinary: Uint8Array; wasmModule: WebAssembly.Module | null }> | null;
   let vendorAssetReqSeq = 0;
 
   function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string | null): HTMLElementTagNameMap[K] {
@@ -173,6 +176,17 @@
     if (cls) node.className = cls;
     if (text != null) node.textContent = text;
     return node;
+  }
+
+  function bytesEqual(a: Uint8Array, b: Uint8Array) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
+  }
+  function floatsEqual(a: Float32Array, b: Float32Array) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; // NaN never equal: re-upload, harmless
+    return true;
   }
 
   function formatNum(n, digits = 3) {
@@ -186,13 +200,26 @@
     return is2d ? `${f(dx)} × ${f(dy)}` : `${f(dx)} × ${f(dy)} × ${f(dz)}`;
   }
 
-  function hexToRgb01(hex) {
+  function parseHexRgb01(hex) {
     const clean = String(hex || '#cfd5de').replace('#', '');
     const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
     const n = parseInt(full, 16);
     if (!Number.isFinite(n)) return [0.81, 0.84, 0.87];
     return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
   }
+  // Every frame maps each part's colour through here; memoize (frozen: callers only read).
+  const rgbMemo = new Map<string, readonly number[]>();
+  function hexToRgb01(hex) {
+    const k = String(hex ?? '');
+    let rgb = rgbMemo.get(k);
+    if (!rgb) {
+      if (rgbMemo.size > 4096) rgbMemo.clear();
+      rgb = Object.freeze(parseHexRgb01(hex));
+      rgbMemo.set(k, rgb);
+    }
+    return rgb as number[];
+  }
+
 
   function colorName(hex) {
     const lo = String(hex || '').toLowerCase();
@@ -235,7 +262,10 @@
       if (bytes.length < 4 || bytes[0] !== 0x00 || bytes[1] !== 0x61 || bytes[2] !== 0x73 || bytes[3] !== 0x6d) {
         throw new Error('CAD kernel returned invalid WebAssembly data.');
       }
-      return { wasmUrl, wasmBinary: bytes };
+      // One compiled module for every import worker: fresh workers fed raw bytes recompile at the baseline
+      // tier each time, a shared module keeps the optimized code (repeat imports ~70% faster on small STEP).
+      const wasmModule = await WebAssembly.compile(bytes).catch(() => null);
+      return { wasmUrl, wasmBinary: bytes, wasmModule };
     }).catch((error) => {
       occtWasmAsset = null;
       throw error;
@@ -243,9 +273,9 @@
     return occtWasmAsset;
   }
 
-  async function importScene(body: ReadableStream<Uint8Array>, name: string, formatOverride?: string): Promise<ClankerCadScene> {
+  function loadImporterSources(): Promise<string[]> {
     const mediaBase = window.CLANKER_LAZY_ASSETS?.mediaRoot || assetRoot;
-    importWorkerUrl ||= Promise.all([
+    importerSources ||= Promise.all([
       { label: 'cad-parsers.js', url: window.CLANKER_LAZY_ASSETS?.cadParsers || new URL('cad-parsers.js', assetRoot).href },
       { label: 'vendor/meshoptimizer/meshopt_simplifier.js', url: new URL('vendor/meshoptimizer/meshopt_simplifier.js', mediaBase).href },
       { label: 'vendor/occt/occt-import-js.js', url: new URL('vendor/occt/occt-import-js.js', mediaBase).href },
@@ -254,7 +284,16 @@
       const response = await fetch(url);
       if (!response.ok) throw new Error(`CAD import component unavailable: ${label}`);
       return response.text();
-    })).then(sources => URL.createObjectURL(new Blob([sources.join('\n')], { type: 'text/javascript' }))).catch(error => {
+    })).catch(error => {
+      importerSources = null;
+      throw error;
+    });
+    return importerSources;
+  }
+
+  async function importScene(body: ReadableStream<Uint8Array>, name: string, formatOverride?: string, wantCacheBytes = false): Promise<{ scene: ClankerCadScene; cacheBytes: Uint8Array | null }> {
+    const mediaBase = window.CLANKER_LAZY_ASSETS?.mediaRoot || assetRoot;
+    importWorkerUrl ||= loadImporterSources().then(sources => URL.createObjectURL(new Blob([sources.join('\n')], { type: 'text/javascript' }))).catch(error => {
       importWorkerUrl = null;
       throw error;
     });
@@ -263,19 +302,123 @@
     const [workerUrl, occtAsset] = await Promise.all([importWorkerUrl, needsOcct ? loadOcctWasm() : null]);
     const worker = new Worker(workerUrl, { type: 'module' });
     try {
-      return await new Promise<ClankerCadScene>((resolve, reject) => {
-        worker.onmessage = ({ data }) => data.error ? reject(new Error(data.error)) : resolve(data.scene);
+      return await new Promise((resolve, reject) => {
+        worker.onmessage = ({ data }) => {
+          if (data.needWasmBytes) worker.postMessage({ wasmBytes: occtAsset?.wasmBinary || null });
+          else if (data.error) reject(new Error(data.error));
+          else resolve({ scene: data.scene, cacheBytes: data.cacheBytes || null });
+        };
         worker.onerror = event => reject(new Error(event.message || 'Could not start CAD import'));
         const wasmUrl = occtAsset?.wasmUrl || new URL('vendor/occt/occt-import-js.wasm', mediaBase).href;
-        const wasmBinary = occtAsset?.wasmBinary || null;
-        worker.postMessage({ body, name, formatOverride, wasmUrl, wasmBinary }, [body as unknown as Transferable]);
+        const wasmModule = occtAsset?.wasmModule || null;
+        const wasmBinary = wasmModule ? null : occtAsset?.wasmBinary || null;
+        worker.postMessage({ body, name, formatOverride, wasmUrl, wasmBinary, wasmModule, wantCacheBytes }, [body as unknown as Transferable]);
       });
     } finally { worker.terminate(); }
   }
 
-  function loadScene(uri, name, formatOverride = '', size = 0) {
+  // ---------- Persistent scene cache (STEP/IGES) ----------
+  // The host stores encoded scenes keyed by SHA-256 of (importer sources, format, file bytes),
+  // so a changed file, a renamed copy of the same bytes, or a new importer build all key correctly.
+  function sceneCacheHost() {
+    if (typeof window.acquireVsCodeApi !== 'function' || !globalThis.crypto?.subtle) return null;
+    try {
+      const api = window.acquireVsCodeApi();
+      return api && typeof api.postMessage === 'function' ? api : null;
+    } catch { return null; }
+  }
+
+  const toHex = (buf: ArrayBuffer) => Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
+
+  async function sceneCacheKey(bytes: ArrayBuffer, ext: string): Promise<string> {
+    importerFingerprint ||= loadImporterSources()
+      .then(sources => crypto.subtle.digest('SHA-256', new TextEncoder().encode(sources.join('\n'))))
+      .then(toHex)
+      .catch(error => { importerFingerprint = null; throw error; });
+    const [importer, file] = await Promise.all([importerFingerprint, crypto.subtle.digest('SHA-256', bytes).then(toHex)]);
+    return toHex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`ccs1\0${importer}\0${ext}\0${file}`)));
+  }
+
+  function sceneCacheLookup(api, key: string): Promise<string | null> {
+    const requestId = `ccs-${Date.now()}-${++sceneCacheReqSeq}`;
+    return new Promise((resolve) => {
+      // Hosts without the cache never answer; a miss costs at most this wait.
+      const timer = setTimeout(() => done(null), 1500);
+      function done(uri: string | null) {
+        clearTimeout(timer);
+        window.removeEventListener('message', onMessage);
+        resolve(uri);
+      }
+      function onMessage(event) {
+        const msg = event?.data;
+        if (msg?.type === 'cadSceneCacheResult' && msg.requestId === requestId) done(typeof msg.uri === 'string' ? msg.uri : null);
+      }
+      window.addEventListener('message', onMessage);
+      api.postMessage({ type: 'cadSceneCacheGet', requestId, key });
+    });
+  }
+
+  // A cached scene is only trusted if its arrays agree with each other; anything else re-imports.
+  function checkCachedScene(scene, ext: string): string {
+    const T = scene?.triParts?.length;
+    if (scene?.mode !== '3d' || !Number.isInteger(T) || !Array.isArray(scene.parts) || !scene.bounds?.size) return 'shape';
+    if (scene.format !== (/^(igs|iges)$/.test(ext) ? 'IGES' : 'STEP')) return 'format';
+    if (!(scene.positions instanceof Float32Array) || scene.positions.length !== T * 9) return 'positions';
+    if (!(scene.normals instanceof Float32Array) || scene.normals.length !== T * 3) return 'normals';
+    if (scene.triFaces && scene.triFaces.length !== T) return 'triFaces';
+    if (scene.triGroups && scene.triGroups.length !== T) return 'triGroups';
+    const partCount = scene.parts.length;
+    for (let i = 0; i < T; i++) if (!(scene.triParts[i] >= 0 && scene.triParts[i] < partCount)) return 'triParts';
+    const mesh = scene.meshData;
+    if (mesh && (mesh.triCount !== T || mesh.vNormals?.length !== T * 9 || mesh.vAo?.length !== T * 3 || mesh.vPart?.length !== T * 3 || mesh.vGroup?.length !== T * 3)) return 'meshData';
+    return '';
+  }
+
+  function reportSceneCache(outcome: string, reason = '') {
+    document.dispatchEvent(new CustomEvent('clanker:cad-scene-cache', { detail: { outcome, reason } }));
+  }
+
+  async function importCachedScene(bytes: ArrayBuffer, name: string, formatOverride: string, ext: string): Promise<ClankerCadScene> {
+    const api = sceneCacheHost();
+    const key = api ? await sceneCacheKey(bytes, ext).catch(() => '') : '';
+    let reason = api ? (key ? 'not-found' : 'no-key') : 'no-host';
+    if (key) {
+      const hit = await sceneCacheLookup(api, key);
+      if (hit) {
+        try {
+          const res = await fetch(hit);
+          if (!res.ok) throw new Error(`fetch ${res.status}`);
+          const parsers = globalThis.cadParsers;
+          const scene = parsers.decodeScene(await res.arrayBuffer());
+          const bad = checkCachedScene(scene, ext);
+          if (bad) throw new Error(`invalid ${bad}`);
+          // Same bytes under another name hit the same entry: provenance comes from this file, not the cached one.
+          const hints = scene.format === 'IGES' ? parsers.extractIgesProgramHints(new Uint8Array(bytes)) : parsers.extractStepProgramHints(new Uint8Array(bytes));
+          scene.sourceProgram = parsers.detectSourceProgram(hints, { name, format: scene.format });
+          scene.sceneCache = 'hit';
+          reportSceneCache('hit');
+          return scene;
+        } catch (error) {
+          reason = String(error?.message || error); // corrupt or vanished entry: import afresh and overwrite it
+        }
+      }
+    }
+    reportSceneCache(key ? 'miss' : 'off', reason);
+    const { scene, cacheBytes } = await importScene(new Response(bytes).body, name, formatOverride, Boolean(key));
+    if (key && cacheBytes) {
+      // Posting tens of MB copies on the main thread: wait until the first frame is out and the page is idle.
+      const put = () => api.postMessage({ type: 'cadSceneCachePut', key, bytes: cacheBytes });
+      setTimeout(() => (typeof requestIdleCallback === 'function' ? requestIdleCallback(put, { timeout: 4000 }) : put()), 1000);
+    }
+    scene.sceneCache = key ? 'miss' : 'off';
+    return scene;
+  }
+
+  function loadScene(uri, name, formatOverride = '', size = 0, onSceneCacheLookup?: (reused: boolean) => void) {
     const key = `${formatOverride}:${name}:${uri}`;
-    if (!sceneCache.has(key)) {
+    const reused = sceneCache.has(key);
+    onSceneCacheLookup?.(reused);
+    if (!reused) {
       const job = (async () => {
         const ext = formatOverride || name.split('.').at(-1);
         const maxBytes = /^\.?obj$/i.test(ext) ? window.OBJ_PREVIEW_LIMIT : window.ATTACHMENT_UPLOAD_LIMIT;
@@ -289,7 +432,13 @@
           await res.body?.cancel();
           checkSize(Number(res.headers.get('content-length')));
         }
-        return importScene(res.body, name, formatOverride);
+        const brepExt = String(ext || '').replace(/^\./, '').toLowerCase();
+        if (/^(stp|step|igs|iges)$/.test(brepExt) && globalThis.cadParsers?.decodeScene) {
+          const bytes = await res.arrayBuffer();
+          checkSize(bytes.byteLength);
+          return importCachedScene(bytes, name, formatOverride, brepExt);
+        }
+        return (await importScene(res.body, name, formatOverride)).scene;
       })();
       sceneCache.set(key, job);
       job.catch(() => sceneCache.delete(key));
@@ -1176,144 +1325,9 @@
   // ---------- Mesh GPU Data + BVH + Topology + Geometric Feature Detection ----------
   function prepareMeshData(scene) {
     if (scene._gpuData) return scene._gpuData;
-    const triCount = scene.triParts.length;
-    const pos = scene.positions;
-    const fNorm = scene.normals;
-    const tParts = scene.triParts;
-    const R = Math.max(1e-4, scene.bounds.radius);
-    const quant = 2000 / R;
-    const keyOf = (x, y, z) => `${Math.round(x * quant)},${Math.round(y * quant)},${Math.round(z * quant)}`;
-
-    const vertMap = new Map();
-    const triAreas = new Float32Array(triCount);
-    const triKeys = new Array(triCount * 3);
-    const edgeMap = new Map();
-
-    for (let i = 0; i < triCount; i++) {
-      const p9 = i * 9;
-      const ax = pos[p9], ay = pos[p9 + 1], az = pos[p9 + 2];
-      const bx = pos[p9 + 3], by = pos[p9 + 4], bz = pos[p9 + 5];
-      const cx = pos[p9 + 6], cy = pos[p9 + 7], cz = pos[p9 + 8];
-      const ux = bx - ax, uy = by - ay, uz = bz - az;
-      const vx = cx - ax, vy = cy - ay, vz = cz - az;
-      triAreas[i] = Math.max(1e-9, Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) * 0.5);
-      const part = tParts[i];
-      const ka = keyOf(ax, ay, az), kb = keyOf(bx, by, bz), kc = keyOf(cx, cy, cz);
-      triKeys[i * 3] = ka; triKeys[i * 3 + 1] = kb; triKeys[i * 3 + 2] = kc;
-      for (const k of [ka, kb, kc]) {
-        const vk = `${part}:${k}`;
-        let list = vertMap.get(vk);
-        if (!list) { list = []; vertMap.set(vk, list); }
-        list.push(i);
-      }
-      const pairs = [[ka, kb, ax, ay, az, bx, by, bz], [kb, kc, bx, by, bz, cx, cy, cz], [kc, ka, cx, cy, cz, ax, ay, az]];
-      for (const [k1, k2, x1, y1, z1, x2, y2, z2] of pairs) {
-        if (k1 === k2) continue;
-        const ek = k1 < k2 ? `${part}:${k1}|${k2}` : `${part}:${k2}|${k1}`;
-        let rec = edgeMap.get(ek);
-        if (!rec) {
-          rec = { part, x1, y1, z1, x2, y2, z2, n0: i, count: 1, crease: false };
-          edgeMap.set(ek, rec);
-        } else {
-          rec.count += 1;
-          if (!rec.crease) {
-            const o0 = rec.n0 * 3, o1 = i * 3;
-            const d = fNorm[o0] * fNorm[o1] + fNorm[o0 + 1] * fNorm[o1 + 1] + fNorm[o0 + 2] * fNorm[o1 + 2];
-            if (d < 0.895) rec.crease = true;
-          }
-        }
-      }
-    }
-
-    const vNormals = new Float32Array(triCount * 9);
-    const vAo = new Float32Array(triCount * 3);
-    const vPart = new Float32Array(triCount * 3);
-    const groupIds = explodeGroups(scene).ids;
-    const vGroup = new Float32Array(triCount * 3);
-    const SMOOTH_COS = 0.82;
-
-    for (let i = 0; i < triCount; i++) {
-      const n3 = i * 3;
-      const fnx = fNorm[n3], fny = fNorm[n3 + 1], fnz = fNorm[n3 + 2];
-      const part = tParts[i];
-      for (let c = 0; c < 3; c++) {
-        const k = triKeys[i * 3 + c];
-        const list = vertMap.get(`${part}:${k}`);
-        let sx = 0, sy = 0, sz = 0, dotSum = 0, dotCnt = 0;
-        if (list) {
-          for (let m = 0; m < list.length; m++) {
-            const j = list[m];
-            const jn = j * 3;
-            const nx = fNorm[jn], ny = fNorm[jn + 1], nz = fNorm[jn + 2];
-            const d = fnx * nx + fny * ny + fnz * nz;
-            dotSum += d; dotCnt += 1;
-            if (d >= SMOOTH_COS) {
-              const w = triAreas[j];
-              sx += nx * w; sy += ny * w; sz += nz * w;
-            }
-          }
-        }
-        const len = Math.hypot(sx, sy, sz);
-        const outN = (i * 3 + c) * 3;
-        if (len > 1e-9) { vNormals[outN] = sx / len; vNormals[outN + 1] = sy / len; vNormals[outN + 2] = sz / len; }
-        else { vNormals[outN] = fnx; vNormals[outN + 1] = fny; vNormals[outN + 2] = fnz; }
-
-        const avgDot = dotCnt > 0 ? dotSum / dotCnt : 1;
-        vAo[i * 3 + c] = 0.84 + 0.16 * Math.max(0, Math.min(1, avgDot));
-        vPart[i * 3 + c] = part;
-        vGroup[i * 3 + c] = groupIds[i];
-      }
-    }
-
-    const edgeVerts = [];
-    const edgeParts = [];
-    const edgeGroups = [];
-    const groups = explodeGroups(scene);
-    const isBrep = (scene.format === 'STEP' || scene.format === 'IGES') && (scene.cadFeatures?.faces?.length > 0);
-    if (!isBrep || !(scene.edges && scene.edges.length)) {
-      for (const rec of edgeMap.values()) {
-        if ((!isBrep && rec.count === 1) || rec.crease) {
-          edgeVerts.push(rec.x1, rec.y1, rec.z1, rec.x2, rec.y2, rec.z2);
-          edgeParts.push(rec.part, rec.part);
-          edgeGroups.push(groupIds[rec.n0], groupIds[rec.n0]);
-        }
-      }
-    }
-    for (const edge of scene.edges || []) {
-      const pts = edge.points;
-      for (let k = 0; k + 1 < pts.length; k++) {
-        const ax = pts[k][0], ay = pts[k][1], az = pts[k][2] || 0;
-        const bx = pts[k + 1][0], by = pts[k + 1][1], bz = pts[k + 1][2] || 0;
-        if (!isBrep && triCount > 0) {
-          const k1 = keyOf(ax, ay, az), k2 = keyOf(bx, by, bz);
-          if (k1 === k2) continue;
-          const ek = k1 < k2 ? `${edge.part}:${k1}|${k2}` : `${edge.part}:${k2}|${k1}`;
-          if (edgeMap.has(ek)) continue;
-        }
-        edgeVerts.push(ax, ay, az, bx, by, bz);
-        edgeParts.push(edge.part, edge.part);
-        const eg = groups.byShell ? -1 : edge.part;
-        edgeGroups.push(eg, eg);
-      }
-    }
-
-    const shadows = partShadows(scene, 'z');
-
-    scene._gpuData = {
-      triCount,
-      positions: pos,
-      vNormals,
-      vAo,
-      vPart,
-      triAreas,
-      edgePositions: new Float32Array(edgeVerts),
-      edgeParts: new Float32Array(edgeParts),
-      vGroup,
-      edgeGroups: new Float32Array(edgeGroups),
-      groupCount: groups.count,
-      edgeVertCount: edgeParts.length,
-      shadows,
-    };
+    // The import worker usually precomputed this (and the scene cache stored it); compute here otherwise.
+    const mesh = scene.meshData?.triCount === scene.triParts.length ? scene.meshData : globalThis.cadParsers.buildMeshData(scene);
+    scene._gpuData = { ...mesh, positions: scene.positions, shadows: partShadows(scene, 'z') };
     return scene._gpuData;
   }
 
@@ -3608,6 +3622,7 @@
         { binding: 2, resource: shadowTex.createView() },
       ],
     });
+    let partWritten: Float32Array | null = null;
     let partBuffer, partData, offsetBuffer, offsetData, meshOpaqueBG, meshXrayBG, meshSectionBG, meshSectionBackBG, meshSectionXrayBG, decalBG, decalSectionBG, edgeBG, edgeSectionBG;
     let hairGbufBG, hairGbufFrontBG, hairGbufBackBG, hairEdgeBG;
     let lastOffsetVer = -1, lastShadowScene = null, lastShadowKey = '', shadowMeta = { uMin: 0, vMin: 0, uSpan: 1, vSpan: 1 };
@@ -3658,6 +3673,7 @@
       offsetBuffer?.destroy();
       const gpu = prepareMeshData(scene);
       partData = new Float32Array(scene.parts.length * 4);
+      partWritten = null;
       partBuffer = device.createBuffer({ size: partData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
       offsetData = new Float32Array(Math.max(1, gpu.groupCount) * 4);
       offsetBuffer = device.createBuffer({ size: offsetData.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -3812,10 +3828,14 @@
       meshData[39] = Math.max(1e-4, scene.bounds.size[w] * 0.34);
       for (const [i, part] of scene.parts.entries()) {
         const [r, g, b] = hexToRgb01(part.color);
-        const flag = state.hiddenParts?.has(i) ? 0.5 : (state.selectedParts.has(i) ? 1 : 0);
-        partData.set([r, g, b, flag], i * 4);
+        const o = i * 4;
+        partData[o] = r; partData[o + 1] = g; partData[o + 2] = b;
+        partData[o + 3] = state.hiddenParts?.has(i) ? 0.5 : (state.selectedParts.has(i) ? 1 : 0);
       }
-      device.queue.writeBuffer(partBuffer, 0, partData);
+      if (!partWritten || !floatsEqual(partWritten, partData)) {
+        device.queue.writeBuffer(partBuffer, 0, partData);
+        partWritten = partData.slice();
+      }
       device.queue.writeBuffer(meshU, 0, meshData);
 
 
@@ -4141,6 +4161,9 @@
     };
 
     const partTexture = gl.createTexture();
+    let partScratch: Uint8Array | null = null;
+    let partUploaded: Uint8Array | null = null;
+    let partUploadedW = 0;
     const maxPartWidth = gl.getParameter(gl.MAX_TEXTURE_SIZE);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, partTexture);
@@ -4227,13 +4250,24 @@
 
       const partWidth = Math.min(scene.parts.length, maxPartWidth);
       const partHeight = Math.ceil(scene.parts.length / partWidth);
-      const partData = new Uint8Array(partWidth * partHeight * 4);
+      const partLen = partWidth * partHeight * 4;
+      if (partScratch?.length !== partLen) partScratch = new Uint8Array(partLen);
+      const partData = partScratch;
       for (const [i, part] of scene.parts.entries()) {
         const [r, g, b] = hexToRgb01(part.color);
-        const flag = state.hiddenParts?.has(i) ? 128 : (state.selectedParts.has(i) ? 255 : 0);
-        partData.set([Math.round(r * 255), Math.round(g * 255), Math.round(b * 255), flag], i * 4);
+        const o = i * 4;
+        partData[o] = Math.round(r * 255); partData[o + 1] = Math.round(g * 255); partData[o + 2] = Math.round(b * 255);
+        partData[o + 3] = state.hiddenParts?.has(i) ? 128 : (state.selectedParts.has(i) ? 255 : 0);
       }
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, partWidth, partHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, partData);
+      // Orbiting changes no part state: upload only when colours/hide/select differ from the texture.
+      if (partUploaded?.length !== partLen || partUploadedW !== partWidth) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, partWidth, partHeight, 0, gl.RGBA, gl.UNSIGNED_BYTE, partData);
+        partUploaded = partData.slice();
+        partUploadedW = partWidth;
+      } else if (!bytesEqual(partUploaded, partData)) {
+        gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, partWidth, partHeight, gl.RGBA, gl.UNSIGNED_BYTE, partData);
+        partUploaded.set(partData);
+      }
 
       const bind = (prog, name, b, size) => {
         const loc = gl.getAttribLocation(prog, name);
@@ -6471,6 +6505,51 @@
     warm_tabletop: 'Tabletop',
   };
 
+  interface CadFirstFrameDetails {
+    renderer: string;
+    triangles: number;
+    widthCssPx: number;
+    heightCssPx: number;
+    devicePixelRatio: number;
+  }
+
+  type CadFirstFrameSample = CadFirstFrameDetails & {
+    scenePromiseReused: boolean;
+    sceneAvailableMs: number;
+    viewportReadyMs: number;
+    frameStartMs: number;
+    firstSubmissionMs: number;
+    frameWorkMs: number;
+  };
+
+  // Diagnostic clock, opt-in and read-only. Relative to loadScene, not the host's previewFile request.
+  // Submission is a renderer CPU milestone; it does not wait on GPU completion or actual screen paint.
+  function createCadFirstFrameTiming(now: () => number, publish: (sample: CadFirstFrameSample) => void) {
+    const start = now();
+    let sceneAt: number | null = null;
+    let viewportAt: number | null = null;
+    let sent = false;
+    let reused = false;
+    return {
+      sceneCacheLookup(value: boolean) { reused = value; },
+      sceneAvailable() { if (sceneAt === null) sceneAt = now(); },
+      viewportReady() { if (sceneAt !== null && viewportAt === null) viewportAt = now(); },
+      beginFrame() { return !sent && viewportAt !== null ? now() : null; },
+      finishFrame(frameStart: number | null | undefined, details: CadFirstFrameDetails) {
+        if (sent || sceneAt === null || viewportAt === null || frameStart == null || frameStart < viewportAt) return;
+        const submittedAt = now();
+        if (submittedAt < frameStart) return;
+        sent = true;
+        publish({
+          ...details, scenePromiseReused: reused,
+          sceneAvailableMs: sceneAt - start, viewportReadyMs: viewportAt - start,
+          frameStartMs: frameStart - start, firstSubmissionMs: submittedAt - start,
+          frameWorkMs: submittedAt - frameStart,
+        });
+      },
+    };
+  }
+
   // ---------- Viewport Widget ----------
   function createViewport({ uri, name, filePath = '', formatOverride = '', size, compact = false, initialCamera = null, sourceHint = '', onMarkup, onAttachView, onAnswerSelection, onBlenderRender }) {
     const hooks = { onMarkup, onAttachView, onAnswerSelection, onBlenderRender };
@@ -6753,6 +6832,7 @@
       state.explodeShadows = o ? explodedShadows(scene, o, state.upAxis, state.hiddenParts) : null;
     };
 
+    let firstFrameTiming: ReturnType<typeof createCadFirstFrameTiming> | undefined;
     const draw = () => {
       raf = 0;
       if (disposed || !scene) return;
@@ -6791,6 +6871,9 @@
       const light = isLight();
 
       if (scene.mode === '3d') {
+        // Use the existing layout read; do not time hidden or detached frames.
+        const firstFrameStart = firstFrameTiming && root.isConnected && rect.width > 0 && rect.height > 0
+          ? firstFrameTiming.beginFrame() : null;
         if (!glRenderer) {
           glRenderer = (webGpuCtx ? createWebGPURenderer(canvas, webGpuCtx) : null) || createWebGLRenderer(canvas);
           syncViewButtons();
@@ -6800,6 +6883,14 @@
           lastCam = glRenderer.render(scene, state, w, h, dpr, light);
           gizmoHits = draw3DOverlay(overlay, scene, state, lastCam, w, h, dpr, { light: light || isLineMode(state.renderMode), hoverAxis, hoverHit, hoverFeature });
           overlay.hidden = false;
+          if (firstFrameTiming && firstFrameStart !== null) {
+            firstFrameTiming.finishFrame(firstFrameStart, {
+              renderer: glRenderer.backend,
+              triangles: scene.triParts.length,
+              widthCssPx: w, heightCssPx: h, devicePixelRatio: dpr,
+            });
+            firstFrameTiming = undefined;
+          }
         } else {
           status.hidden = false;
           status.textContent = '3D preview needs WebGL or WebGPU.';
@@ -9408,9 +9499,15 @@
     const mo = typeof MutationObserver === 'function' ? new MutationObserver(() => schedule()) : null;
     mo?.observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
-    const ready = loadScene(uri, name, formatOverride, size).then(async (loaded) => {
+    if ((window as Window & { CLANKER_CAD_FRAME_TIMING?: boolean }).CLANKER_CAD_FRAME_TIMING === true) {
+      firstFrameTiming = createCadFirstFrameTiming(() => performance.now(), (detail) => {
+        root.dispatchEvent(new CustomEvent('clanker:cad-first-frame-submitted', { bubbles: true, detail }));
+      });
+    }
+    const ready = loadScene(uri, name, formatOverride, size, firstFrameTiming?.sceneCacheLookup).then(async (loaded) => {
       if (disposed) return null;
       if (loaded.mode === '3d') {
+        firstFrameTiming?.sceneAvailable();
         webGpuCtx = await getSharedWebGPU();
         if (disposed) return null;
       }
@@ -9457,9 +9554,12 @@
       buildHud();
       buildPartsBar();
       syncSelectionUi();
+      if (scene.mode === '3d') firstFrameTiming?.viewportReady();
+      else firstFrameTiming = undefined;
       schedule();
       return scene;
     }).catch((err) => {
+      firstFrameTiming = undefined;
       if (!disposed) {
         root.classList.remove('is-loading');
         stage.classList.remove('is-loading');
@@ -9472,6 +9572,7 @@
 
     const dispose = () => {
       disposed = true;
+      firstFrameTiming = undefined;
       if (state.blender.controller) { try { state.blender.controller.abort(); } catch {} state.blender.controller = null; }
       fillPreviewScratch = null;
       fillHover = null;

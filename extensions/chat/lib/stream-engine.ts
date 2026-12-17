@@ -160,9 +160,16 @@ interface ProviderDefinition {
     permissionMode: string;
     cwd: string;
     interactive: boolean;
+    promptReactions?: boolean;
     choice: CommandChoice;
   }): CommandSpec;
   usage?(raw: unknown): TokenCounts | null;
+}
+
+interface InlineReactionScannerLike {
+  reset(): void;
+  push(chunk: string): { emoji: string; text: string };
+  flush(): { emoji: string; text: string };
 }
 
 interface CodexServerLike {
@@ -270,6 +277,7 @@ interface NormalizedEvent {
   generatedImage?: string;
   fallbackStart?: NormalizedEvent;
   changes?: CodexFileChange[];
+  collabItem?: Record<string, any>;
   actionId?: string;
   tool?: string;
   description?: string;
@@ -295,6 +303,7 @@ interface NormalizedEvent {
   warning?: boolean;
   url?: string;
   emoji?: string;
+  suppressedToolId?: string;
   costUsd?: number;
   codexTurnId?: string;
   response?: string;
@@ -566,10 +575,27 @@ const { NETWORK_RE } = require('./provider-access.ts') as {
 const unrenderedTracker = require('./unrendered-tracker.ts') as {
   record: (agent: string, raw: unknown, event: NormalizedEvent | NormalizedEvent[] | null) => { flagInChat?: boolean; key: string; kind: string; signature: string; keys: string[] } | null;
 };
-const { REACTION_TOOL_RE, QUALIFIED_TOOL: QUALIFIED_REACTION_TOOL, cleanEmoji, reactionMcpConfigFile } = require('./reaction-mcp.ts') as {
+const {
+  REACTION_TOOL_RE,
+  QUALIFIED_TOOL: QUALIFIED_REACTION_TOOL,
+  PRESENT_TOOL_RE,
+  QUALIFIED_PRESENT_TOOL,
+  cleanEmoji,
+  extractPresentMarkdown,
+  extractInlineReaction,
+  stripInlineReactBlocks,
+  InlineReactionScanner,
+  reactionMcpConfigFile,
+} = require('./reaction-mcp.ts') as {
   REACTION_TOOL_RE: RegExp;
   QUALIFIED_TOOL: string;
+  PRESENT_TOOL_RE: RegExp;
+  QUALIFIED_PRESENT_TOOL: string;
   cleanEmoji: (value: unknown) => string;
+  extractPresentMarkdown: (args: unknown) => string | null;
+  extractInlineReaction: (markdown: string) => { emoji: string; cleaned: string };
+  stripInlineReactBlocks: (markdown: string) => string;
+  InlineReactionScanner: new () => InlineReactionScannerLike;
   reactionMcpConfigFile: () => string;
 };
 
@@ -634,6 +660,33 @@ const SUBAGENT_TOOLS = new Set(['Agent', 'Task']);
 const SELF_STARTED = new Set(['delta', 'tool_start', 'thought', 'approval_required', 'question_required']);
 const SETTLED_TASK = new Set(['completed', 'failed', 'stopped', 'killed']);
 const at = (x: unknown): string => (typeof x === 'string' ? x : '');
+
+function formatClaudeTaskProgress(raw: Record<string, any>, patch: Record<string, any> | null): string {
+  const description = at(raw.description) || at(patch?.description) || at(raw.summary) || at(patch?.summary);
+  const lastTool = at(raw.last_tool_name) || at(patch?.last_tool_name);
+  const usage = (raw.usage && typeof raw.usage === 'object' ? raw.usage : null)
+    || (patch?.usage && typeof patch.usage === 'object' ? patch.usage : null);
+  const parts: string[] = [];
+  if (description) parts.push(description);
+  if (lastTool) parts.push(parts.length ? lastTool : `Using ${lastTool}`);
+  if (usage) {
+    const metrics: string[] = [];
+    const tools = Number(usage.tool_uses);
+    if (Number.isFinite(tools) && usage.tool_uses !== undefined && usage.tool_uses !== null) {
+      metrics.push(tools === 1 ? '1 tool' : `${tools} tools`);
+    }
+    const tokens = Number(usage.total_tokens);
+    if (Number.isFinite(tokens) && usage.total_tokens !== undefined && usage.total_tokens !== null) {
+      metrics.push(tokens >= 1000 ? `${(tokens / 1000).toFixed(1)}k tokens` : `${tokens} tokens`);
+    }
+    const ms = Number(usage.duration_ms);
+    if (Number.isFinite(ms) && usage.duration_ms !== undefined && usage.duration_ms !== null) {
+      metrics.push(ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`);
+    }
+    if (metrics.length) parts.push(metrics.join(', '));
+  }
+  return parts.join(' · ');
+}
 
 /** What a Claude tool call acts on, for its card: the command, a search's pattern and scope, a URL, a query, a todo list. */
 function toolTarget(input: Record<string, unknown> = {}): string {
@@ -1072,6 +1125,14 @@ function vendorEvent(raw: any, agent: string): NormalizedEvent | NormalizedEvent
         // An emoji on the user's prompt (Clanker's own `react` tool, or a channel server's): a tapback, not a tool row.
         const emoji = cleanEmoji(block.input?.emoji ?? block.input?.reaction ?? block.input?.name);
         out.push({ type: 'reaction', toolId: at(block.id), emoji, agent });
+      } else if (block.type === 'tool_use' && PRESENT_TOOL_RE.test(String(block.name || ''))) {
+        // Inline visual block (`clanker_present`): suppress raw tool card and emit clean fenced `clanker-ui` delta when valid.
+        const markdown = extractPresentMarkdown(block.input);
+        if (markdown) {
+          out.push({ type: 'delta', text: `\n\n${markdown}\n\n`, block: true, model: agent, agent, suppressedToolId: at(block.id) });
+        } else {
+          out.push({ type: 'present_suppressed', toolId: at(block.id), agent });
+        }
       } else if (block.type === 'tool_use' && block.name !== 'AskUserQuestion') {
         const input = block.input || {};
         const name = at(block.name) || 'tool';
@@ -1276,7 +1337,7 @@ function vendorEvent(raw: any, agent: string): NormalizedEvent | NormalizedEvent
       const name = /spawn/i.test(action) ? 'invoke_subagent' : 'manage_subagents';
       const receivers = Array.isArray(item.receiverThreadIds || item.receiver_thread_ids) ? (item.receiverThreadIds || item.receiver_thread_ids) : [];
       const command = at(item.prompt).split('\n')[0].slice(0, 120) || [action, ...receivers.map((id: unknown) => String(id).slice(0, 8))].filter(Boolean).join(' ');
-      if (raw.type === 'item.started') return { type: 'tool_start', toolId: at(item.id), name, command, file: '', agent };
+      if (raw.type === 'item.started') return { type: 'tool_start', toolId: at(item.id), name, command, file: '', agent, collabItem: item };
       const states = item.agentsStates || item.agents_states;
       const rows = states && typeof states === 'object'
         ? Object.entries(states).map(([id, state]: [string, any]) => ({
@@ -1288,7 +1349,7 @@ function vendorEvent(raw: any, agent: string): NormalizedEvent | NormalizedEvent
         : [];
       const output = rows.length ? JSON.stringify(rows) : at(item.status);
       const error = item.status === 'failed';
-      return { type: 'tool_end', toolId: at(item.id), output, error, diff: '', fallbackStart: { type: 'tool_start', toolId: at(item.id), name, command, file: '', agent }, agent };
+      return { type: 'tool_end', toolId: at(item.id), output, error, diff: '', fallbackStart: { type: 'tool_start', toolId: at(item.id), name, command, file: '', agent }, agent, collabItem: item };
     }
     if (item.type === 'plan') {
       if (raw.type === 'item.started') return { type: 'tool_start', toolId: at(item.id), name: 'EnterPlanMode', command: 'Plan', file: '', agent };
@@ -1452,7 +1513,13 @@ class StreamEngine extends EventEmitter {
   turnBases: Map<string, string> | null;
   tokens: TokenAccumulator;
   subagentIds: Set<string>;
+  subagentTaskIds: Map<string, string>;
   copilotSubagents: Map<string, string>;
+  copilotSelectedSubagents: Map<string, { displayName: string; agentName: string; model: string; description: string }>;
+  copilotLastSelectedSubagent: { displayName: string; agentName: string; model: string; description: string } | null;
+  copilotSubagentModels: Map<string, string>;
+  codexSubagentIds: Set<string>;
+  codexStartedSubagentIds: Set<string>;
   backgroundCommands: Map<string, string>;
   toolTargetsById: Map<string, string>;
   taskLabels: Map<string, string>;
@@ -1493,6 +1560,9 @@ class StreamEngine extends EventEmitter {
   fallback?: Omit<StartOptions, 'model' | 'effort'> | null;
   agySubagentRoles?: Map<string, string>;
   reactionToolIds?: Set<string>;
+  presentToolIds?: Set<string>;
+  inlineReactionScanner: InlineReactionScannerLike;
+  stripLeadingNewlinesAfterReact: boolean;
 
   /**
    * `interactive`: a person is watching this engine's chat window, so Claude
@@ -1511,6 +1581,8 @@ class StreamEngine extends EventEmitter {
     this.keepAgyWarm = keepAgyWarm !== false;
     // Gives Claude the built-in `react` tool (lib/reaction-mcp.js); a function so a settings change applies to the next turn.
     this.promptReactions = typeof promptReactions === 'function' ? promptReactions : () => promptReactions === true;
+    this.inlineReactionScanner = new InlineReactionScanner();
+    this.stripLeadingNewlinesAfterReact = false;
     this.agyIdleMs = Number.isFinite(agyIdleMs) ? agyIdleMs : AGY_IDLE_MS;
     this.codexIdleMs = Number.isFinite(codexIdleMs) ? codexIdleMs : CODEX_IDLE_MS;
     this.wrapSpawn = wrapSpawn;
@@ -1560,7 +1632,13 @@ class StreamEngine extends EventEmitter {
     this.turnBases = null; // repo root -> snapshot as the turn began, and when (ms): what Undo turn restores
     this.tokens = noTokens();
     this.subagentIds = new Set(); // Agent/Task tool_use ids still running (background ones outlive their call)
+    this.subagentTaskIds = new Map(); // Claude task_id -> spawning tool_use_id
     this.copilotSubagents = new Map(); // Copilot's envelope agent id -> spawning tool call
+    this.copilotSelectedSubagents = new Map();
+    this.copilotLastSelectedSubagent = null;
+    this.copilotSubagentModels = new Map();
+    this.codexSubagentIds = new Set(); // active Codex collab child thread ids
+    this.codexStartedSubagentIds = new Set(); // Codex collab child thread ids that already emitted subagent_start
     this.backgroundCommands = new Map(); // tool_use id -> CLI task id (Bash/Monitor jobs also resume the conversation)
     this.toolTargetsById = new Map(); // tool_use id -> command/description, so TaskStop can name the task while it runs
     this.taskLabels = new Map(); // CLI task id -> command/description of that background task
@@ -1636,6 +1714,7 @@ class StreamEngine extends EventEmitter {
         permissionMode,
         cwd: this.cwd,
         interactive: this.interactive,
+        promptReactions: Boolean(this.promptReactions()),
         choice,
       });
     }
@@ -1687,21 +1766,27 @@ class StreamEngine extends EventEmitter {
       // --name is what `claude --resume` shows for the session; without it a headless session is listed by its first prompt.
       const name = String(this.sessionName || '').replace(/[\r\n"%^&|<>]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
       // Both flags take several values: they come before --model so they never swallow another argument.
-      const reactionArgs = this.promptReactions() ? ['--mcp-config', reactionMcpConfigFile(), '--allowedTools', QUALIFIED_REACTION_TOOL] : [];
+      const reactionArgs = this.promptReactions() ? ['--mcp-config', reactionMcpConfigFile(), '--allowedTools', QUALIFIED_REACTION_TOOL, QUALIFIED_PRESENT_TOOL] : [];
       // Knowledge bases (lib/knowledge.js) are readable without a permission prompt; --add-dir takes several values, so it
       // also comes before --model.
       const knowledgeArgs = this.knowledgeDirs?.length ? ['--add-dir', ...this.knowledgeDirs] : [];
       const modelArgs = [...reactionArgs, ...knowledgeArgs, ...(model && model !== 'claude' ? ['--model', model] : []), ...(effort ? ['--effort', effort] : []), ...(resume ? ['--resume', resume] : []), ...(name ? ['--name', name] : [])];
+      const claudeEnv = process.env.CLAUDE_CODE_FORWARD_SUBAGENT_TEXT === undefined
+        && accountEnv('claude')?.CLAUDE_CODE_FORWARD_SUBAGENT_TEXT === undefined
+        && this.chatEnv?.CLAUDE_CODE_FORWARD_SUBAGENT_TEXT === undefined
+        ? { CLAUDE_CODE_FORWARD_SUBAGENT_TEXT: '1' }
+        : undefined;
       if (permMode === 'fullAccess' && !choice.planMode) {
         if (this.interactive) {
           return {
             command,
             args: ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', ...modelArgs],
             input: JSON.stringify({ type: 'user', message: { role: 'user', content: fullPrompt } }) + '\n',
-            keepStdinOpen: false,
+            keepStdinOpen: true,
+            ...(claudeEnv ? { env: claudeEnv } : {}),
           };
         }
-        return { command, args: ['-p', '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', ...modelArgs], input: fullPrompt + '\n' };
+        return { command, args: ['-p', '--output-format', 'stream-json', '--verbose', '--dangerously-skip-permissions', ...modelArgs], input: fullPrompt + '\n', ...(claudeEnv ? { env: claudeEnv } : {}) };
       }
       const permFlag = choice.planMode ? 'plan' : (permMode === 'ask' ? 'manual' : 'auto');
       if (this.interactive) {
@@ -1711,9 +1796,10 @@ class StreamEngine extends EventEmitter {
           args: ['-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--permission-mode', permFlag, '--permission-prompt-tool', 'stdio', ...modelArgs],
           input: JSON.stringify({ type: 'user', message: { role: 'user', content: fullPrompt } }) + '\n',
           keepStdinOpen: true,
+          ...(claudeEnv ? { env: claudeEnv } : {}),
         };
       }
-      return { command, args: ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', permFlag, ...modelArgs], input: fullPrompt + '\n' };
+      return { command, args: ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', permFlag, ...modelArgs], input: fullPrompt + '\n', ...(claudeEnv ? { env: claudeEnv } : {}) };
     }
     const telemetryArgs = cliTelemetry('codex').args;
     const effortArgs = effort ? ['-c', `model_reasoning_effort="${effort}"`] : [];
@@ -1813,9 +1899,15 @@ class StreamEngine extends EventEmitter {
     this.codexError = '';
     this.codexErrorInfo = null;
     if (!recovering) this.codexPeakPrompt = 0; // the largest prompt across all attempts decides pricing
+    if (!recovering) {
+      this.codexSubagentIds.clear();
+      this.codexStartedSubagentIds.clear();
+    }
     this.codexActive = true;
     this.codexAcceptEvents = !this.codexInterrupting;
     this.approvals.clear();
+    this.inlineReactionScanner.reset();
+    this.stripLeadingNewlinesAfterReact = false;
     this.codexBases = repoSnapshots(this.cwd);
   }
 
@@ -1971,6 +2063,10 @@ class StreamEngine extends EventEmitter {
   handleCodexNotification(message: { method: string; params?: Record<string, any> }): void {
     const { method, params = {} } = message;
     const turnId = params.turnId || params.turn?.id || null;
+    if (params.threadId && this.codexStartedSubagentIds.has(params.threadId) && params.threadId !== this.codexThreadId) {
+      this.consumeCodexChildThreadLine({ __appServer: true, method, params });
+      return;
+    }
     if (params.threadId && this.codexThreadId && params.threadId !== this.codexThreadId) return;
     if (turnId && (!this.codexAcceptEvents || this.codexRetiredTurns.has(turnId) || (this.codexTurnId && this.codexTurnId !== turnId))) return;
     // Codex can compact a long thread mid-turn. Record the event once per turn.
@@ -2313,7 +2409,11 @@ class StreamEngine extends EventEmitter {
         try {
           if (attachments.length || !groqRouter) throw new Error('This fallback only supports text');
           const text = await groqRouter.call(local ? 'local' : 'groq', { messages: [{ role: 'user', content: prompt }], model }, false, !local);
-          if (this.groqTurn === marker) this.emit('event', { type: 'delta', text, agent });
+          if (this.groqTurn === marker) {
+            const { emoji, cleaned } = extractInlineReaction(String(text ?? ''));
+            if (emoji) this.emit('event', { type: 'reaction', emoji, agent });
+            if (cleaned) this.emit('event', { type: 'delta', text: cleaned, agent });
+          }
         } catch {
           if (this.groqTurn === marker) this.emit('event', {
             type: 'delta',
@@ -2441,6 +2541,8 @@ class StreamEngine extends EventEmitter {
     this.blockCount = 0;
     this.lastTextKey = null;
     this.hadText = false;
+    this.inlineReactionScanner.reset();
+    this.stripLeadingNewlinesAfterReact = false;
     let stdoutBuffer = '';
     let stderrBuffer = '';
     let agyInput: Promise<unknown> = Promise.resolve();
@@ -2524,8 +2626,15 @@ class StreamEngine extends EventEmitter {
       }
       // Subagents run inside this process: whatever it didn't report finished ended with it.
       for (const id of this.subagentIds) this.emit('event', { type: 'subagent_status', id, status: code ? 'failed' : 'ended', agent });
+      for (const id of this.codexSubagentIds) this.emit('event', { type: 'subagent_status', id, status: code ? 'failed' : 'ended', agent: 'codex' });
       this.subagentIds.clear();
+      this.subagentTaskIds.clear();
       this.copilotSubagents.clear();
+      this.copilotSelectedSubagents.clear();
+      this.copilotLastSelectedSubagent = null;
+      this.copilotSubagentModels.clear();
+      this.codexSubagentIds.clear();
+      this.codexStartedSubagentIds.clear();
       this.agySubagents.endAll(code ? 'failed' : 'ended');
       this.backgroundCommands.clear();
       if (code && agent === 'gemini' && this.agyLimit && !child.turnCompleted && !this.limitShown) {
@@ -2542,7 +2651,10 @@ class StreamEngine extends EventEmitter {
         if (text) this.emit('event', { type: 'delta', text, model: agent, agent });
       }
       this.child = null;
-      if (!child.turnCompleted) this.emit('event', { type: 'turn_complete', agent });
+      if (!child.turnCompleted) {
+        this.emitFlushedInlineReaction(agent);
+        this.emit('event', { type: 'turn_complete', agent });
+      }
     });
     // End stdin: every CLI here treats it as the whole prompt and would
     // otherwise wait for more input forever.
@@ -2725,6 +2837,8 @@ class StreamEngine extends EventEmitter {
     this.blockCount = 0;
     this.lastTextKey = null;
     this.hadText = false;
+    this.inlineReactionScanner.reset();
+    this.stripLeadingNewlinesAfterReact = false;
     this.sawOutput = false;
     this.turnUnrendered = new Set();
     this.startedToolIds = new Set();
@@ -2733,7 +2847,40 @@ class StreamEngine extends EventEmitter {
     this.limitShown = false;
     this.resumeRetry = null;
     this.fallback = null;
+    this.inlineReactionScanner.reset();
+    this.stripLeadingNewlinesAfterReact = false;
     if (this.child) this.child.turnCompleted = false; // the live or kept-open process this turn runs in
+  }
+
+  scanInlineReaction(text: string): { emoji: string; text: string } {
+    const scanned = this.inlineReactionScanner.push(text);
+    if (scanned.emoji && !this.hadText && !scanned.text) {
+      this.stripLeadingNewlinesAfterReact = true;
+    }
+    let outText = scanned.text;
+    if (outText && this.stripLeadingNewlinesAfterReact && !this.hadText) {
+      outText = outText.replace(/^(?:\r?\n)+/, '');
+      if (outText) this.stripLeadingNewlinesAfterReact = false;
+    }
+    return { emoji: scanned.emoji, text: outText };
+  }
+
+  emitFlushedInlineReaction(agent: string): void {
+    const flushed = this.inlineReactionScanner.flush();
+    let outText = flushed.text;
+    if (outText && this.stripLeadingNewlinesAfterReact && !this.hadText) {
+      outText = outText.replace(/^(?:\r?\n)+/, '');
+    }
+    this.stripLeadingNewlinesAfterReact = false;
+    if (flushed.emoji) {
+      this.sawOutput = true;
+      this.emit('event', { type: 'reaction', emoji: flushed.emoji, agent });
+    }
+    if (outText) {
+      this.hadText = true;
+      this.sawOutput = true;
+      this.emit('event', { type: 'delta', text: outText, model: agent, agent });
+    }
   }
 
   relative(text: string): string {
@@ -3118,7 +3265,15 @@ class StreamEngine extends EventEmitter {
       if (event.emoji) this.emit('event', event);
       return;
     }
-    if (event.type === 'tool_end' && event.toolId && this.reactionToolIds?.delete(event.toolId)) return;
+    if (event.type === 'present_suppressed') {
+      if (event.toolId) (this.presentToolIds ||= new Set()).add(event.toolId);
+      return;
+    }
+    if (event.suppressedToolId) {
+      (this.presentToolIds ||= new Set()).add(event.suppressedToolId);
+      delete event.suppressedToolId;
+    }
+    if (event.type === 'tool_end' && event.toolId && (this.reactionToolIds?.delete(event.toolId) || this.presentToolIds?.delete(event.toolId))) return;
     if (event.type === 'tool_end' && event.fallbackStart) {
       const fallback = event.fallbackStart;
       delete event.fallbackStart;
@@ -3189,6 +3344,7 @@ class StreamEngine extends EventEmitter {
       // Keep the same reply, thinking state and stdin until that continuation actually finishes.
       if (agent === 'claude' && this.backgroundCommands.size && !raw?.is_error && !this.limitShown) return;
       if (agent === 'claude' && (raw?.is_error || this.limitShown)) this.backgroundCommands.clear();
+      this.emitFlushedInlineReaction(agent);
       // Claude Code's cost figure is a running total for its process (one process lives across a chat's turns), so this
       // turn's share is the rise since the last one; a lower figure means a new process that started from zero.
       if (typeof event.costUsd === 'number' && Number.isFinite(event.costUsd) && this.child) {
@@ -3262,11 +3418,20 @@ class StreamEngine extends EventEmitter {
     if (event.type === 'approval_cancelled' && event.actionId) this.approvals.delete(event.actionId);
     // Whole-message text from separate blocks gets a paragraph break between them.
     if (event.type === 'delta') {
+      if (typeof event.text === 'string' && event.text) {
+        const scanned = this.scanInlineReaction(event.text);
+        if (scanned.emoji) {
+          this.sawOutput = true;
+          this.emit('event', { type: 'reaction', emoji: scanned.emoji, agent });
+        }
+        event.text = scanned.text;
+        if (!event.text && !event.images?.length && !event.resourceLink) return;
+      }
       if (agent === 'claude' && isLimitNotice(event.text)) this.limitShown = true;
       if (agent === 'gemini' && /^Gemini error: RESOURCE_EXHAUSTED/i.test(event.text || '')) this.limitShown = true;
       if (this.hadText && /^Gemini error: The stream was interrupted/i.test(event.text || '')) return;
       const key = event.block ? `block-${(this.blockCount = (this.blockCount as number) + 1)}` : event.step != null ? `step-${event.step}` : 'stream';
-      if (this.lastTextKey && this.lastTextKey !== key && this.hadText) event.text = `\n\n${event.text}`;
+      if (this.lastTextKey && this.lastTextKey !== key && this.hadText && !String(event.text || '').startsWith('\n\n')) event.text = `\n\n${event.text}`;
       this.lastTextKey = key;
       this.hadText = true;
       delete event.block;
@@ -3278,11 +3443,17 @@ class StreamEngine extends EventEmitter {
       this.consumeLine(JSON.stringify({ event: 'result', result: { status: 'SUCCESS', response: event.response || '' } }), agent);
       return;
     }
+    if (event.type === 'session' && agent === 'codex' && event.sessionId && !this.codexThreadId) {
+      this.codexThreadId = String(event.sessionId);
+    }
+    const collabItem = event.collabItem;
+    if (collabItem) delete event.collabItem;
     if (event.changes) {
       event.diff = codexDiff(event.changes, this.cwd, (file) => this.fileDiff(file));
       delete event.changes;
     }
     this.emit('event', event);
+    if (collabItem && agent === 'codex') this.emitCodexCollabSubagents(collabItem);
   }
 
   /**
@@ -3294,6 +3465,7 @@ class StreamEngine extends EventEmitter {
   consumeSubagentLine(raw: any, agent: string): boolean {
     if (!raw || typeof raw !== 'object') return false;
     if (agent === 'copilot') return this.consumeCopilotSubagentLine(raw);
+    if (agent === 'codex') return this.consumeCodexChildThreadLine(raw);
     if (agent === 'gemini' && raw.event === 'step_update' && raw.step_update) {
       const su = raw.step_update;
       const normTool = at(su.tool_name).toLowerCase().replace(/[-_]/g, '');
@@ -3359,39 +3531,233 @@ class StreamEngine extends EventEmitter {
         this.emit('event', { type: 'subagent_end', id: at(block.tool_use_id), output, error: block.is_error === true, launched, agent });
       }
     }
-    // Background task lifecycle (task_started / task_progress / task_notification), when the CLI reports it.
+    // Background task lifecycle (task_started / task_progress / task_updated / task_notification), when the CLI reports it.
     if (raw.type === 'system' && /^task_/.test(String(raw.subtype || '')) && (raw.tool_use_id || raw.task_id)) {
-      const id = at(raw.tool_use_id || raw.task_id);
-      const status = at(raw.status) || (raw.subtype === 'task_started' ? 'running' : '');
-      const taskLabel = at(raw.command) || at(raw.description) || at(raw.summary) || this.toolTargetsById.get(at(raw.tool_use_id));
-      if (raw.task_id && taskLabel && !this.taskLabels.has(at(raw.task_id))) this.taskLabels.set(at(raw.task_id), taskLabel);
-      const commandId = this.backgroundCommands.has(id) ? id : [...this.backgroundCommands].find(([, taskId]) => taskId === raw.task_id)?.[0];
+      const toolUseId = at(raw.tool_use_id);
+      const taskId = at(raw.task_id);
+      if (toolUseId && taskId && this.subagentIds.has(toolUseId)) {
+        this.subagentTaskIds.set(taskId, toolUseId);
+      }
+      const id = toolUseId || (taskId && this.subagentTaskIds.get(taskId)) || taskId;
+      const patch = raw.patch && typeof raw.patch === 'object' ? raw.patch : null;
+      const status = at(raw.status) || at(patch?.status) || (raw.subtype === 'task_started' ? 'running' : '');
+      const taskLabel = at(raw.command) || at(raw.description) || at(patch?.description) || at(raw.summary) || at(patch?.summary) || this.toolTargetsById.get(toolUseId);
+      if (taskId && taskLabel && !this.taskLabels.has(taskId)) this.taskLabels.set(taskId, taskLabel);
+      const commandId = this.backgroundCommands.has(id) ? id : [...this.backgroundCommands].find(([, tid]) => tid === raw.task_id)?.[0];
       if (commandId || raw.task_type === 'local_bash') {
         if (SETTLED_TASK.has(status)) this.backgroundCommands.delete(commandId || id);
-        else this.backgroundCommands.set(commandId || id, at(raw.task_id));
+        else this.backgroundCommands.set(commandId || id, taskId);
         return true; // the model's response follows this notification, so don't close stdin here
       }
-      this.emit('event', { type: 'subagent_status', id, agent, status, summary: at(raw.summary) || at(raw.description) });
-      if (SETTLED_TASK.has(status)) { this.subagentIds.delete(id); this.releaseLingering(); }
+      const summary = at(raw.summary) || at(patch?.summary) || at(raw.description) || at(patch?.description);
+      if (raw.subtype === 'task_progress' || raw.subtype === 'task_updated') {
+        if (SETTLED_TASK.has(status)) {
+          this.emit('event', { type: 'subagent_status', id, agent, status, summary });
+          this.subagentIds.delete(id);
+          for (const [tk, mapped] of this.subagentTaskIds) if (mapped === id) this.subagentTaskIds.delete(tk);
+          this.releaseLingering();
+          return true;
+        }
+        if (this.subagentIds.has(id)) {
+          const progress = formatClaudeTaskProgress(raw, patch);
+          if (progress) {
+            this.emit('event', { type: 'subagent_event', id, agent, event: { type: 'notice', text: progress } });
+            return true;
+          }
+        }
+        if (status || summary) {
+          this.emit('event', { type: 'subagent_status', id, agent, status, summary });
+        }
+        return true;
+      }
+      this.emit('event', { type: 'subagent_status', id, agent, status, summary });
+      if (SETTLED_TASK.has(status)) {
+        this.subagentIds.delete(id);
+        for (const [tk, mapped] of this.subagentTaskIds) if (mapped === id) this.subagentTaskIds.delete(tk);
+        this.releaseLingering();
+      }
       return true;
     }
     return false;
+  }
+
+  consumeCodexChildThreadLine(raw: any): boolean {
+    if (!raw || typeof raw !== 'object') return false;
+    const isAppServer = raw.__appServer === true;
+    const params = isAppServer ? (raw.params || {}) : null;
+    const threadId = isAppServer
+      ? (at(params.threadId) || at(params.thread_id) || at(params.thread?.id))
+      : (at(raw.thread_id) || at(raw.threadId));
+    if (!threadId || !this.codexStartedSubagentIds.has(threadId) || threadId === this.codexThreadId) {
+      return false;
+    }
+    let events: NormalizedEvent[] = [];
+    try { events = normalizeEvents(raw, 'codex'); } catch { events = []; }
+    for (const ev of events) {
+      if (!ev) continue;
+      const innerList: NormalizedEvent[] = [];
+      if (ev.fallbackStart) {
+        innerList.push(ev.fallbackStart);
+        delete ev.fallbackStart;
+      }
+      innerList.push(ev);
+      for (const inner of innerList) {
+        if (inner.type === 'tool_start') {
+          for (const key of ['file', 'command'] as const) if (inner[key]) inner[key] = this.relative(inner[key]!);
+        }
+        if (['delta', 'thought', 'tool_start', 'tool_progress', 'tool_end', 'notice'].includes(inner.type)) {
+          this.emit('event', { type: 'subagent_event', id: threadId, event: inner, agent: 'codex' });
+        }
+      }
+    }
+    return true;
+  }
+
+  emitCodexCollabSubagents(item: Record<string, any>): void {
+    const itemId = at(item.id);
+    const actionNorm = at(item.tool).toLowerCase().replace(/[_-]/g, '');
+    const prompt = at(item.prompt);
+    const firstLine = prompt.split('\n')[0].trim().slice(0, 72);
+    const itemDesc = at(item.agent_nickname) || at(item.agentNickname) || at(item.agent_role) || at(item.agentRole) || at(item.role) || firstLine || 'Codex subagent';
+    const itemType = at(item.agent_type) || at(item.agentType) || 'codex';
+    const itemModel = at(item.model);
+    const rawReceivers = item.receiverThreadIds || item.receiver_thread_ids;
+    const receiverIds: string[] = Array.isArray(rawReceivers)
+      ? rawReceivers.map((v: unknown) => (typeof v === 'string' ? v.trim() : '')).filter(Boolean)
+      : [];
+    const statesObj = (item.agentsStates && typeof item.agentsStates === 'object' ? item.agentsStates : null)
+      || (item.agents_states && typeof item.agents_states === 'object' ? item.agents_states : null);
+
+    const ensureStarted = (tid: string, desc: string, stype: string, model: string, markActive: boolean): void => {
+      if (!tid) return;
+      if (markActive) this.codexSubagentIds.add(tid);
+      if (!this.codexStartedSubagentIds.has(tid)) {
+        this.codexStartedSubagentIds.add(tid);
+        this.emit('event', {
+          type: 'subagent_start',
+          id: tid,
+          description: desc,
+          subagentType: stype,
+          ...(prompt ? { prompt } : {}),
+          background: true,
+          ...(model ? { model } : {}),
+          agent: 'codex',
+        });
+      }
+    };
+
+    if (actionNorm === 'spawnagent' || actionNorm === 'spawn') {
+      if (receiverIds.length) {
+        for (const tid of receiverIds) {
+          const st = statesObj?.[tid];
+          const desc = at(st?.agent_nickname) || at(st?.agentNickname) || at(st?.name) || at(st?.agent_role) || at(st?.agentRole) || at(st?.role) || itemDesc;
+          const stype = at(st?.agent_type) || at(st?.agentType) || itemType;
+          const model = at(st?.model) || itemModel;
+          ensureStarted(tid, desc, stype, model, true);
+        }
+      } else if ((!statesObj || !Object.keys(statesObj).length) && itemId) {
+        ensureStarted(itemId, itemDesc, itemType, itemModel, true);
+      }
+    }
+
+    if (actionNorm === 'sendinput') {
+      const targets = receiverIds.length ? receiverIds : (statesObj ? Object.keys(statesObj).sort() : []);
+      for (const tid of targets) {
+        ensureStarted(tid, itemDesc, itemType, itemModel, true);
+        if (prompt) {
+          this.emit('event', { type: 'subagent_event', id: tid, event: { type: 'task', text: prompt }, agent: 'codex' });
+        }
+      }
+    }
+
+    const emittedStopped = new Set<string>();
+    if (statesObj) {
+      for (const tid of Object.keys(statesObj).sort()) {
+        const st = statesObj[tid];
+        const rawStatus = at(st?.status) || (typeof st === 'string' ? st : '');
+        const statusNorm = rawStatus.toLowerCase().replace(/[_-]/g, '');
+        const message = at(st?.message);
+        const desc = at(st?.agent_nickname) || at(st?.agentNickname) || at(st?.name) || at(st?.agent_role) || at(st?.agentRole) || at(st?.role) || itemDesc;
+        const stype = at(st?.agent_type) || at(st?.agentType) || itemType;
+        const model = at(st?.model) || itemModel;
+
+        if (['inprogress', 'running', 'pending', 'queued', 'started'].includes(statusNorm)) {
+          ensureStarted(tid, desc, stype, model, true);
+          if (message) {
+            this.emit('event', { type: 'subagent_event', id: tid, event: { type: 'notice', text: message }, agent: 'codex' });
+          }
+        } else if (['completed', 'done', 'succeeded'].includes(statusNorm)) {
+          ensureStarted(tid, desc, stype, model, false);
+          this.codexSubagentIds.delete(tid);
+          this.emit('event', { type: 'subagent_end', id: tid, output: message, error: false, launched: false, ...(model ? { model } : {}), agent: 'codex' });
+          this.emit('event', { type: 'subagent_status', id: tid, status: 'completed', ...(message ? { summary: message } : {}), agent: 'codex' });
+        } else if (['failed', 'errored', 'error'].includes(statusNorm)) {
+          ensureStarted(tid, desc, stype, model, false);
+          this.codexSubagentIds.delete(tid);
+          this.emit('event', { type: 'subagent_end', id: tid, output: message, error: true, launched: false, ...(model ? { model } : {}), agent: 'codex' });
+          this.emit('event', { type: 'subagent_status', id: tid, status: 'failed', ...(message ? { summary: message } : {}), agent: 'codex' });
+        } else if (['shutdown', 'closed', 'stopped', 'cancelled', 'canceled'].includes(statusNorm)) {
+          this.codexSubagentIds.delete(tid);
+          emittedStopped.add(tid);
+          this.emit('event', { type: 'subagent_status', id: tid, status: 'stopped', ...(message ? { summary: message } : {}), agent: 'codex' });
+        }
+      }
+    }
+
+    if (actionNorm === 'closeagent') {
+      for (const tid of receiverIds) {
+        if (!emittedStopped.has(tid)) {
+          this.codexSubagentIds.delete(tid);
+          this.emit('event', { type: 'subagent_status', id: tid, status: 'stopped', agent: 'codex' });
+        }
+      }
+    }
   }
 
   consumeCopilotSubagentLine(raw: any): boolean {
     const data = raw.data || {};
     const id = at(data.toolCallId);
     const emit = (event: Record<string, unknown>): void => { this.emit('event', { agent: 'copilot', ...event }); };
+    if (raw.type === 'subagent.selected') {
+      const selected = {
+        displayName: at(data.agentDisplayName),
+        agentName: at(data.agentName),
+        model: at(data.model),
+        description: at(data.agentDescription) || at(data.description),
+      };
+      if (id) this.copilotSelectedSubagents.set(id, selected);
+      if (selected.agentName) this.copilotSelectedSubagents.set(selected.agentName, selected);
+      this.copilotLastSelectedSubagent = selected;
+      return true;
+    }
     if (raw.type === 'subagent.started' && id) {
       this.subagentIds.add(id);
       if (raw.agentId) this.copilotSubagents.set(raw.agentId, id);
-      emit({ type: 'subagent_start', id, model: at(data.model), description: at(data.agentDisplayName) || at(data.agentName), subagentType: at(data.agentName) || 'agent' });
+      const agentName = at(data.agentName);
+      const selected = this.copilotSelectedSubagents.get(id)
+        || (agentName ? this.copilotSelectedSubagents.get(agentName) : undefined)
+        || this.copilotLastSelectedSubagent;
+      if (id) this.copilotSelectedSubagents.delete(id);
+      if (agentName) this.copilotSelectedSubagents.delete(agentName);
+      this.copilotLastSelectedSubagent = null;
+      const model = at(data.model) || selected?.model || '';
+      const description = at(data.agentDisplayName) || at(data.description) || selected?.displayName || agentName || selected?.agentName || selected?.description || '';
+      const subagentType = agentName || selected?.agentName || 'agent';
+      const prompt = at(data.prompt) || at(data.agentDescription) || at(data.task) || selected?.description || '';
+      if (model) this.copilotSubagentModels.set(id, model);
+      emit({ type: 'subagent_start', id, model, description, subagentType, ...(prompt ? { prompt } : {}) });
       return true;
     }
     if ((raw.type === 'subagent.completed' || raw.type === 'subagent.failed') && id) {
       if (this.subagentIds.delete(id)) {
-        if (data.error) emit({ type: 'subagent_event', id, event: { type: 'notice', text: at(data.error) } });
-        emit({ type: 'subagent_end', id, model: at(data.model), error: raw.type === 'subagent.failed' });
+        const errText = raw.type === 'subagent.failed'
+          ? (at(data.error) || at(data.errorMessage) || at(data.message))
+          : at(data.error);
+        if (errText) emit({ type: 'subagent_event', id, event: { type: 'notice', text: errText } });
+        const output = at(data.summary) || at(data.output) || at(data.result) || at(data.content) || (raw.type === 'subagent.failed' ? errText : '');
+        const storedModel = this.copilotSubagentModels.get(id) || '';
+        this.copilotSubagentModels.delete(id);
+        emit({ type: 'subagent_end', id, model: at(data.model) || storedModel, ...(output ? { output } : {}), error: raw.type === 'subagent.failed' });
       }
       return true;
     }
@@ -3471,6 +3837,65 @@ class StreamEngine extends EventEmitter {
     if (!child || child.killed || !child.stdin?.writable) return false;
     child.stdin.write(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: actionId, response } }) + '\n');
     return true;
+  }
+
+  /** Moves a running foreground command/task to the background (Claude Code Ctrl+B semantics). */
+  async backgroundTask(toolUseId?: string): Promise<{ ok: boolean; unsupported?: boolean; error?: string }> {
+    const child = this.child;
+    if (this.turn?.agent !== 'claude' || !child || child.killed || !child.stdin?.writable) {
+      return { ok: false, unsupported: true };
+    }
+    const req: { subtype: string; [key: string]: unknown } = { subtype: 'background_tasks' };
+    if (toolUseId && String(toolUseId).trim()) req.tool_use_id = String(toolUseId).trim();
+    try {
+      await this.sendControl(req, child);
+      this.lingering = child;
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: (err as Error)?.message || 'Could not move task to background.' };
+    }
+  }
+
+  /** Sends a mid-turn follow-up or side question without interrupting the active turn. */
+  async steerTurn(
+    prompt: string,
+    { attachments = [], mode = 'steer' }: { attachments?: string[]; mode?: 'steer' | 'side_question' } = {},
+  ): Promise<{ ok: boolean; unsupported?: boolean; answer?: string; error?: string }> {
+    const trimmed = String(prompt || '').trim();
+    if (!trimmed && !attachments.length) return { ok: false, error: 'Empty prompt.' };
+    if (this.turn?.agent === 'claude') {
+      const child = this.child;
+      if (!child || child.killed || !child.stdin?.writable) return { ok: false, unsupported: true };
+      const fullPrompt = attachments.length ? `${trimmed}\n\nAttached files:\n${attachments.map((p) => `- ${p}`).join('\n')}` : trimmed;
+      if (mode === 'side_question') {
+        try {
+          const resp = await this.sendControl({ subtype: 'side_question', question: fullPrompt }, child) as Record<string, unknown> | string | undefined;
+          const answer = typeof resp === 'string'
+            ? resp.trim()
+            : String(resp?.answer ?? resp?.response ?? resp?.text ?? resp?.message ?? '').trim();
+          if (!answer) return { ok: false, error: 'Side question returned no answer.' };
+          return { ok: true, answer };
+        } catch (err) {
+          return { ok: false, error: (err as Error)?.message || 'Side question unavailable.' };
+        }
+      }
+      child.stdin.write(JSON.stringify({ type: 'user', message: { role: 'user', content: fullPrompt } }) + '\n');
+      return { ok: true };
+    }
+    if (this.codexActive && mode === 'steer' && this.codexServer && this.codexThreadId && this.codexTurnId) {
+      try {
+        const input: Array<Record<string, unknown>> = [{ type: 'text', text: trimmed }];
+        await this.codexServer.request('turn/steer', {
+          threadId: this.codexThreadId,
+          expectedTurnId: this.codexTurnId,
+          input,
+        });
+        return { ok: true };
+      } catch (err) {
+        return { ok: false, error: (err as Error)?.message || 'Could not steer Codex turn.' };
+      }
+    }
+    return { ok: false, unsupported: true };
   }
 
   /** Allow / deny a tool request. `always` also applies Claude's own suggested rule (e.g. "accept edits this session"). */
@@ -3568,6 +3993,8 @@ class StreamEngine extends EventEmitter {
     if (this.keyTurn && !this.keyTurn.settled) this.settleKeyTurn();
     clearTimeout(this.child?.watchdog ?? undefined);
     clearTimeout(this.child?.agyErrorHangTimer ?? undefined);
+    this.inlineReactionScanner.reset();
+    this.stripLeadingNewlinesAfterReact = false;
     killTree(this.child, execFile, { stopScope: this.stopScope });
     this.child = null;
   }
@@ -3672,4 +4099,4 @@ function descendantPids(pid: number): number[] {
   return found;
 }
 
-module.exports = { StreamEngine, normalizeEvent, normalizeEvents, killTree, contextTokensOf, contextWindowOf, contextGrowthOf, toolTarget, geminiToolTarget, editDiff, stepsLabel, stepsChecklist, extractInlineImages };
+module.exports = { StreamEngine, normalizeEvent, normalizeEvents, killTree, contextTokensOf, contextWindowOf, contextGrowthOf, toolTarget, geminiToolTarget, editDiff, stepsLabel, stepsChecklist, extractInlineImages, extractInlineReaction, stripInlineReactBlocks };

@@ -1,0 +1,19 @@
+{
+  "id": "clinical",
+  "label": "Clinical & Biomedical",
+  "benchmarkFocus": "medical",
+  "defaultVisuals": [
+    "metric",
+    "chart",
+    "compare"
+  ],
+  "suppressCapabilities": [
+    "cad-preview-cue",
+    "visual-screenshot-cue"
+  ],
+  "preferredSkills": [
+    "latex-paper-en"
+  ],
+  "maxSkills": 2,
+  "lensNote": "Clinical workspace: preserve cohort sizes, units, and protocol constraints verbatim; summarize lab/cohort metrics clearly and avoid leaking PHI."
+}

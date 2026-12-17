@@ -207,3 +207,20 @@ test('listAllWorktrees, adoptWorktree, async API, and managed: false deletion sa
   assert.equal(removed.removed, true);
   assert.equal(fs.existsSync(extPath), true, 'external worktree stays untouched');
 });
+
+test('Inspect diff shows the committed Dot change and excludes the WIP snapshot', async () => {
+  const { repo, base } = fixture();
+  const review = { branch: 'dots/a1b2c3d4', path: path.join(base, 'review') };
+  run(['worktree', 'add', '-b', review.branch, review.path], repo);
+  write(review.path, 'wip', 'unpublished');
+  run(['add', '.'], review.path);
+  run(['commit', '-qm', 'WIP base snapshot'], review.path);
+  const snapshot = run(['rev-parse', 'HEAD'], review.path);
+  write(review.path, 'a.txt', 'done');
+  run(['commit', '-qam', 'Dots task a1b2c3d4.'], review.path);
+  for (const persisted of [snapshot, undefined]) {
+    const baseCommit = await wt.reviewBase(review, repo, persisted, 'HEAD');
+    assert.equal(baseCommit, snapshot);
+    assert.deepEqual(wt.changesAgainstBase({ ...review, baseCommit }), [{ status: 'M', file: 'a.txt' }]);
+  }
+});

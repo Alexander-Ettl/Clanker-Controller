@@ -51,6 +51,10 @@ fn main() -> ExitCode {
     if args.first().map(String::as_str) == Some("core") {
         return run_core_stdio(&args[1..]);
     }
+    // `clankerd dots run ...`: the Dots provider's runner (one chat turn), not the daemon.
+    if args.first().map(String::as_str) == Some("dots") {
+        return ExitCode::from(u8::try_from(clankerd::dots_cli::run(&args[1..])).unwrap_or(1));
+    }
 
     // Take daemon-only env vars before any thread or child exists.
     let env_token = match take_token_from_env() {

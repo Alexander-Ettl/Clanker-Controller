@@ -610,3 +610,374 @@ pub fn find_task_description(conversation_id: &str, task_id: &str, home: Option<
     }
     String::new()
 }
+
+/// Subagent launch metadata recovered from a parent `transcript.jsonl` `GENERIC` step
+/// (`"Created the following subagent(s): ..."`) and its matching `PLANNER_RESPONSE` `invoke_subagent` call.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TranscriptSubagentLaunch {
+    pub conversation_id: String,
+    pub log_uri: String,
+    pub role: String,
+    pub type_name: String,
+    pub prompt: String,
+    pub model: String,
+}
+
+impl TranscriptSubagentLaunch {
+    /// Fills any empty metadata fields from `meta` (e.g. from the preceding `invoke_subagent` call).
+    pub fn fill_from(&mut self, meta: &TranscriptSubagentLaunch) {
+        if self.role.is_empty() && !meta.role.is_empty() {
+            self.role = meta.role.clone();
+        }
+        if self.type_name.is_empty() && !meta.type_name.is_empty() {
+            self.type_name = meta.type_name.clone();
+        }
+        if self.prompt.is_empty() && !meta.prompt.is_empty() {
+            self.prompt = meta.prompt.clone();
+        }
+        if self.model.is_empty() && !meta.model.is_empty() {
+            self.model = meta.model.clone();
+        }
+        if self.conversation_id.is_empty() && !meta.conversation_id.is_empty() {
+            self.conversation_id = meta.conversation_id.clone();
+        }
+        if self.log_uri.is_empty() && !meta.log_uri.is_empty() {
+            self.log_uri = meta.log_uri.clone();
+        }
+    }
+}
+
+/// True when `name` normalizes to `invokesubagent` (e.g. `invoke_subagent`, `invokeSubagent`).
+pub fn is_invoke_subagent_tool_name(name: &str) -> bool {
+    let norm: String = name
+        .chars()
+        .filter(|&c| c != '-' && c != '_')
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    norm == "invokesubagent"
+}
+
+fn unwrap_transcript_arg_str(val: &Value) -> String {
+    let Some(s) = val.as_str() else {
+        return String::new();
+    };
+    if s.len() >= 2 && s.starts_with('"') && s.ends_with('"') {
+        if let Ok(Value::String(parsed)) = serde_json::from_str::<Value>(s) {
+            return parsed;
+        }
+    }
+    // Compact `transcript.jsonl` truncates long double-encoded strings mid-JSON
+    // (e.g. `"\"Hello\\nworld\n<truncated 123 bytes>"`). Unwrap leading quote and common escapes cleanly.
+    if let Some(rest) = s.strip_prefix('"') {
+        if rest.contains("<truncated ") {
+            return rest
+                .replace("\\n", "\n")
+                .replace("\\t", "\t")
+                .replace("\\\"", "\"")
+                .replace("\\\\", "\\");
+        }
+    }
+    s.to_owned()
+}
+
+fn first_arg_str(obj: &serde_json::Map<String, Value>, keys: &[&str]) -> String {
+    for key in keys {
+        if let Some(val) = obj.get(*key) {
+            let s = unwrap_transcript_arg_str(val);
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_owned();
+            }
+        }
+    }
+    String::new()
+}
+
+fn first_json_str(obj: &serde_json::Map<String, Value>, keys: &[&str]) -> String {
+    for key in keys {
+        if let Some(s) = obj.get(*key).and_then(Value::as_str) {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                return trimmed.to_owned();
+            }
+        }
+    }
+    String::new()
+}
+
+/// Extracts `Role`, `TypeName`, `Prompt`, `Model` from a `PLANNER_RESPONSE` `tool_calls` entry
+/// when it represents an `invoke_subagent` call.
+pub fn parse_invoke_subagent_call(call: &Value) -> Option<TranscriptSubagentLaunch> {
+    let name = call.get("name").and_then(Value::as_str)?;
+    if !is_invoke_subagent_tool_name(name) {
+        return None;
+    }
+    let args = call.get("args").and_then(Value::as_object);
+    let (role, type_name, prompt, model) = match args {
+        Some(map) => (
+            first_arg_str(map, &["Role", "role"]),
+            first_arg_str(map, &["TypeName", "type_name", "typeName"]),
+            first_arg_str(
+                map,
+                &["Prompt", "prompt", "initialPrompt", "initial_prompt"],
+            ),
+            first_arg_str(map, &["Model", "model"]),
+        ),
+        None => (String::new(), String::new(), String::new(), String::new()),
+    };
+    Some(TranscriptSubagentLaunch {
+        conversation_id: String::new(),
+        log_uri: String::new(),
+        role,
+        type_name,
+        prompt,
+        model,
+    })
+}
+
+fn fallback_conv_id_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r#"(?i)"conversation_?id"\s*:\s*"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})""#).unwrap()
+    })
+}
+
+fn fallback_log_uri_re() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r#"(?i)"log(?:_?absolute)?_?uri"\s*:\s*"([^"]+)""#).unwrap())
+}
+
+fn launch_from_created_obj(
+    obj: &serde_json::Map<String, Value>,
+) -> Option<TranscriptSubagentLaunch> {
+    let conversation_id = first_json_str(obj, &["conversationId", "conversation_id"]);
+    let log_uri = first_json_str(
+        obj,
+        &["logAbsoluteUri", "log_absolute_uri", "logUri", "log_uri"],
+    );
+    if conversation_id.is_empty() && log_uri.is_empty() {
+        return None;
+    }
+    Some(TranscriptSubagentLaunch {
+        conversation_id,
+        log_uri,
+        role: first_json_str(obj, &["role", "Role"]),
+        type_name: first_json_str(obj, &["typeName", "type_name", "TypeName", "type"]),
+        prompt: first_json_str(
+            obj,
+            &["initialPrompt", "initial_prompt", "prompt", "Prompt"],
+        ),
+        model: first_json_str(obj, &["model", "Model"]),
+    })
+}
+
+/// Parses one or more subagent launches from a `GENERIC` step's `content` containing
+/// `"Created the following subagent"` (single JSON object or JSON array).
+pub fn parse_created_subagents_from_content(content: &str) -> Vec<TranscriptSubagentLaunch> {
+    let lower = content.to_ascii_lowercase();
+    let Some(marker_pos) = lower.find("created the following subagent") else {
+        return Vec::new();
+    };
+    let after = &content[marker_pos..];
+    let mut out = Vec::new();
+    if let Some(json_start) = after.find(['{', '[']) {
+        let slice = &after[json_start..];
+        let mut stream = serde_json::Deserializer::from_str(slice).into_iter::<Value>();
+        if let Some(Ok(val)) = stream.next() {
+            match val {
+                Value::Object(map) => {
+                    if let Some(item) = launch_from_created_obj(&map) {
+                        out.push(item);
+                    }
+                }
+                Value::Array(items) => {
+                    for item in items {
+                        if let Some(map) = item.as_object() {
+                            if let Some(parsed) = launch_from_created_obj(map) {
+                                out.push(parsed);
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if out.is_empty() {
+        let cid = fallback_conv_id_re()
+            .captures(after)
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str().to_owned())
+            .unwrap_or_default();
+        let log_uri = fallback_log_uri_re()
+            .captures(after)
+            .and_then(|c| c.get(1))
+            .map(|m| m.as_str().to_owned())
+            .unwrap_or_default();
+        if !cid.is_empty() || !log_uri.is_empty() {
+            out.push(TranscriptSubagentLaunch {
+                conversation_id: cid,
+                log_uri,
+                ..Default::default()
+            });
+        }
+    }
+    out
+}
+
+fn match_invoke_meta_for_step(
+    entries: &[Value],
+    target_pos: usize,
+    target_step_index: i64,
+) -> Option<TranscriptSubagentLaunch> {
+    let mut generic_before = 0usize;
+    let mut subagent_generic_before = 0usize;
+    for pos in (0..target_pos).rev() {
+        let entry = &entries[pos];
+        match entry.get("type").and_then(Value::as_str) {
+            Some("GENERIC") => {
+                generic_before += 1;
+                let c = entry.get("content").and_then(Value::as_str).unwrap_or("");
+                if c.to_ascii_lowercase()
+                    .contains("created the following subagent")
+                {
+                    subagent_generic_before += 1;
+                }
+            }
+            Some("PLANNER_RESPONSE") => {
+                let Some(calls) = entry
+                    .get("tool_calls")
+                    .and_then(Value::as_array)
+                    .filter(|a| !a.is_empty())
+                else {
+                    continue;
+                };
+                // 1. Exact slot by step_index delta (`target_step_index - planner_step_index - 1`).
+                if let Some(p_idx) = entry.get("step_index").and_then(Value::as_i64) {
+                    if target_step_index > p_idx {
+                        let slot = (target_step_index - p_idx - 1) as usize;
+                        if let Some(meta) = calls.get(slot).and_then(parse_invoke_subagent_call) {
+                            return Some(meta);
+                        }
+                    }
+                }
+                // 2. Positional match among all GENERIC steps after this PLANNER_RESPONSE.
+                if let Some(meta) = calls
+                    .get(generic_before)
+                    .and_then(parse_invoke_subagent_call)
+                {
+                    return Some(meta);
+                }
+                // 3. Positional match among `invoke_subagent` calls only.
+                let invoke_calls: Vec<TranscriptSubagentLaunch> = calls
+                    .iter()
+                    .filter_map(parse_invoke_subagent_call)
+                    .collect();
+                if let Some(meta) = invoke_calls.get(subagent_generic_before) {
+                    return Some(meta.clone());
+                }
+                return invoke_calls.into_iter().next();
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// Reads a `GENERIC` step at `step_index` from `logs/transcript_full.jsonl` or `logs/transcript.jsonl`
+/// (with `steps/<step_index>/output.txt` fallback) and returns any `"Created the following subagent(s)"`
+/// entries enriched with `Role`, `TypeName`, `Prompt`, `Model` from the preceding `PLANNER_RESPONSE`.
+pub fn read_step_subagent_launches(
+    conversation_id: &str,
+    step_index: i64,
+    home: Option<&Path>,
+) -> Vec<TranscriptSubagentLaunch> {
+    if step_index < 0 {
+        return Vec::new();
+    }
+    let Some(dir) = brain_dir(conversation_id, home) else {
+        return Vec::new();
+    };
+    let needle_compact = format!("\"step_index\":{step_index},");
+    let needle_spaced = format!("\"step_index\": {step_index},");
+
+    for file_name in ["transcript_full.jsonl", "transcript.jsonl"] {
+        let transcript_path = dir.join("logs").join(file_name);
+        let Ok((tail, whole)) = read_part(&transcript_path, TRANSCRIPT_TAIL, true) else {
+            continue;
+        };
+        if !tail.contains(&needle_compact) && !tail.contains(&needle_spaced) {
+            continue;
+        }
+        let mut lines: Vec<&str> = tail.split('\n').collect();
+        if !whole && !lines.is_empty() {
+            lines.remove(0);
+        }
+        let mut entries: Vec<Value> = Vec::new();
+        let mut target_pos: Option<usize> = None;
+        for line in lines {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let Ok(entry) = serde_json::from_str::<Value>(line) else {
+                continue;
+            };
+            if entry.get("step_index").and_then(Value::as_i64) == Some(step_index)
+                && entry.get("type").and_then(Value::as_str) == Some("GENERIC")
+            {
+                target_pos = Some(entries.len());
+            }
+            entries.push(entry);
+        }
+        if let Some(pos) = target_pos {
+            let content = entries[pos]
+                .get("content")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let mut launches = parse_created_subagents_from_content(content);
+            if !launches.is_empty() {
+                if let Some(meta) = match_invoke_meta_for_step(&entries, pos, step_index) {
+                    for item in &mut launches {
+                        item.fill_from(&meta);
+                    }
+                }
+                return launches;
+            }
+        }
+    }
+
+    // Fallback: step output file written before transcript flushed.
+    let output_path = dir
+        .join("steps")
+        .join(step_index.to_string())
+        .join("output.txt");
+    if let Ok((raw, _)) = read_part(&output_path, MAX_READ, false) {
+        let mut launches = parse_created_subagents_from_content(&raw);
+        if !launches.is_empty() {
+            for file_name in ["transcript_full.jsonl", "transcript.jsonl"] {
+                let transcript_path = dir.join("logs").join(file_name);
+                let Ok((tail, whole)) = read_part(&transcript_path, TRANSCRIPT_TAIL, true) else {
+                    continue;
+                };
+                let mut lines: Vec<&str> = tail.split('\n').collect();
+                if !whole && !lines.is_empty() {
+                    lines.remove(0);
+                }
+                let entries: Vec<Value> = lines
+                    .into_iter()
+                    .filter(|l| !l.trim().is_empty())
+                    .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+                    .collect();
+                if let Some(meta) = match_invoke_meta_for_step(&entries, entries.len(), step_index)
+                {
+                    for item in &mut launches {
+                        item.fill_from(&meta);
+                    }
+                    break;
+                }
+            }
+            return launches;
+        }
+    }
+    Vec::new()
+}

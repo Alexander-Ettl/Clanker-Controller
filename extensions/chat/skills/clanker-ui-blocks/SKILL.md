@@ -1,6 +1,6 @@
 ---
 name: clanker-ui-blocks
-description: Render rich interactive charts, math plots, live calculators, KPI metric cards, comparison matrices, and offline coordinate/route maps directly inside Clanker Controller replies using strict-CSP fenced `clanker-ui` JSON blocks. Use when a visual, interactive control, data comparison, function curve, or location/route preview communicates better than plain prose or Markdown tables.
+description: Render rich interactive charts, math plots, live calculators, KPI metric cards, comparison matrices, timelines, clause diffs, stateful checklists, and offline coordinate/route maps directly inside Clanker Controller replies using strict-CSP fenced `clanker-ui` JSON blocks. Use when a visual, interactive control, data comparison, schedule, redline review, triage checklist, function curve, or location/route preview communicates better than plain prose or Markdown tables.
 ---
 
 # Clanker UI Blocks
@@ -196,6 +196,100 @@ Shows an inline box where the user pastes a recipient's `age1…` public key and
 ```clanker-ui
 { "type": "secure" }
 ```
+
+### 9. `timeline` — Interactive Multi-Track Schedule or Milestone Chronology
+
+Use for film shot-lists/beats, PLC/mechatronics timing diagrams, legal case chronologies, or clinical treatment courses. Supports either multi-track Gantt/range `"tracks"` (numeric, `HH:MM`, or ISO `YYYY-MM-DD` `start`/`end`) OR flat milestone `"events"` (`at`). Clicking any bar or event pins its detail readout and emits a live UI state delta.
+
+```clanker-ui
+{
+  "type": "timeline",
+  "title": "PLC Pick-and-Place Cycle",
+  "subtitle": "Single 400 ms cycle · servo + pneumatic gripper",
+  "unit": "ms",
+  "tracks": [
+    {
+      "label": "X-Axis Servo",
+      "items": [
+        { "label": "Move to pick", "start": 0, "end": 120, "status": "done", "note": "S-curve accel 4 m/s²" },
+        { "label": "Transit", "start": 160, "end": 310, "status": "active", "note": "Clearance z = +45 mm" }
+      ]
+    },
+    {
+      "label": "Gripper",
+      "items": [
+        { "label": "Close", "start": 115, "end": 165, "status": "risk", "note": "Verify 6 bar pressure switch" },
+        { "label": "Release", "start": 310, "end": 350, "status": "info" }
+      ]
+    }
+  ]
+}
+```
+
+Flat chronology shorthand (`"events"`):
+
+```clanker-ui
+{
+  "type": "timeline",
+  "title": "Contract Dispute Chronology",
+  "events": [
+    { "label": "MSA executed", "at": "2025-11-04", "status": "done", "note": "Signed by both parties" },
+    { "label": "SLA breach notice", "at": "2026-02-18", "status": "risk", "note": "14-day cure window triggered" },
+    { "label": "Cure deadline", "at": "2026-03-04", "status": "active" }
+  ]
+}
+```
+
+### 10. `diff` — Side-by-Side Redline Clause & Revision Comparison
+
+Use for legal redlines, medical protocol revisions, or engineering spec changes. Highlights word-level removals/additions and adds per-item **Accept / Flag** pills that emit live UI state deltas back to the composer. Supports `"items"` (multi-clause) or top-level `"before"` / `"after"` shorthand.
+
+```clanker-ui
+{
+  "type": "diff",
+  "title": "MSA Redline Review",
+  "beforeLabel": "Standard Template",
+  "afterLabel": "Counterparty Markup",
+  "items": [
+    {
+      "id": "clause-4.2",
+      "label": "Clause 4.2 · Liability Cap",
+      "severity": "high",
+      "before": "Aggregate liability shall not exceed 12 months of fees paid.",
+      "after": "Aggregate liability shall be unlimited for indirect and consequential damages.",
+      "note": "Removes standard consequential-damages exclusion."
+    },
+    {
+      "id": "clause-8.1",
+      "label": "Clause 8.1 · Payment Terms",
+      "severity": "low",
+      "before": "Invoices are due Net 30 days.",
+      "after": "Invoices are due Net 45 days."
+    }
+  ]
+}
+```
+
+### 11. `checklist` — Interactive Stateful Triage & Pre-Flight Checklist
+
+Use for clinical SOAP/triage gates, DFM pre-flight checks, contract sign-off, or film call-sheets. Live checkboxes update the progress bar (`3 / 5 done`, open blockers) and emit a UI state delta on every toggle.
+
+```clanker-ui
+{
+  "type": "checklist",
+  "title": "Injection-Molding DFM Pre-Flight",
+  "subtitle": "Housing Rev C · ABS-PC",
+  "items": [
+    { "id": "draft", "label": "Draft angle ≥ 1.5° on textured walls", "detail": "SPI-B2 matte finish requires extra draft", "checked": true, "severity": "blocker", "badge": "CAD" },
+    { "id": "wall", "label": "Uniform nominal wall thickness (2.2 mm ± 15%)", "checked": false, "severity": "blocker", "badge": "Moldflow" },
+    { "id": "gate", "label": "Gate vestige outside cosmetic A-surface", "checked": false, "severity": "warn" }
+  ]
+}
+```
+
+## Bidirectional UI State Deltas
+
+Whenever the user adjusts a `calc` or `plot` slider, toggles a `checklist` box, clicks **Accept / Flag** on a `diff`, or selects a `timeline` item, Clanker surfaces a compact `UI delta` chip in the composer and automatically attaches `[UI state delta — <title>: <summary>]` to the user's next message.
 
 ## Safe Math Expression Syntax (`plot` & `calc`)
 

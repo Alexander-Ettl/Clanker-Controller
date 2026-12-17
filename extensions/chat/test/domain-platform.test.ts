@@ -850,6 +850,28 @@ test('Slice 4: contacts registry, share-with detector, extra redaction rules, an
     const intent = CM.detectShareDirective('Analyze this diff and share with @Sam', contacts.list(file));
     assert.equal(intent.handle, 'Sam');
     assert.equal(intent.contact.name, 'Sam M.');
+    assert.equal(intent.autoSend, false);
+
+    // Natural-language handoff: DOTS auto-sends by default; human contacts stay confirm-first.
+    const allContacts = [
+      ...contacts.list(file),
+      { id: 'dot-1', handle: 'Research-Dot', name: 'Research Dot', kind: 'agent', vendor: 'openai-dots' },
+      { id: 'jonas-1', handle: 'Jonas', name: 'Jonas', kind: 'person', email: 'jonas@example.com' },
+    ];
+    const dotAsk = CM.detectShareDirective("Refactor this and when you're done, ask DOTS about it.", allContacts);
+    assert.equal(dotAsk.contact.kind, 'agent');
+    assert.equal(dotAsk.name, 'Research Dot');
+    assert.equal(dotAsk.mode, 'ask');
+    assert.equal(dotAsk.autoSend, true);
+
+    const jonasSend = CM.detectShareDirective('When the pull request is done, send a message to Jonas via ClankerController.', allContacts);
+    assert.equal(jonasSend.contact.name, 'Jonas');
+    assert.equal(jonasSend.kind, 'person');
+    assert.equal(jonasSend.mode, 'send');
+    assert.equal(jonasSend.autoSend, false);
+
+    assert.equal(CM.detectShareDirective('```js\n// ask DOTS about it\n```', allContacts), null);
+    assert.equal(CM.detectShareDirective('Can you ask dot notation how this works?', allContacts), null);
 
     const scrubbed = scrubWithStats(
       'Host 192.168.1.42 file:///home/user/secret.txt https://hooks.slack.com/services/T000/B000/XXXX ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIMockKeyDataHere1234567890 user@host',

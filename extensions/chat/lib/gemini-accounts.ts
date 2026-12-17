@@ -20,6 +20,12 @@ const SHARED = {
   '.gemini/antigravity-cli': ['conversations', 'brain', 'implicit', 'scratch', 'history.jsonl', 'bin', 'builtin', 'installation_id'],
 };
 const SEEDED = ['.gemini/config/config.json', '.gemini/antigravity-cli/settings.json'];
+// agy >= 1.5.32 in `--hub` mode reads the file token from `.gemini/jetski-standalone-oauth-token`, while sign-in still writes
+// `.gemini/antigravity-cli/antigravity-oauth-token`; without this link an added account's quota hub reports "not logged in".
+const HUB_TOKEN = 'jetski-standalone-oauth-token';
+const CLI_TOKEN = 'antigravity-cli/antigravity-oauth-token';
+// Sign-in files of the default account must never be linked into an added account's home.
+const isToken = (name) => /oauth-token/i.test(name);
 const names = (dir) => { try { return fs.readdirSync(dir); } catch { return []; } };
 
 class GeminiAccounts extends ProviderAccounts {
@@ -32,11 +38,12 @@ class GeminiAccounts extends ProviderAccounts {
     const dir = this.homeOf(id);
     for (const name of names(this.home)) if (name !== '.gemini') linkPath(path.join(this.home, name), path.join(dir, name));
     const gemini = path.join(this.home, '.gemini');
-    for (const name of names(gemini)) if (name !== 'config' && name !== 'antigravity-cli') linkPath(path.join(gemini, name), path.join(dir, '.gemini', name));
+    for (const name of names(gemini)) if (name !== 'config' && name !== 'antigravity-cli' && !isToken(name)) linkPath(path.join(gemini, name), path.join(dir, '.gemini', name));
     for (const [folder, files] of Object.entries(SHARED)) {
       fs.mkdirSync(path.join(dir, folder), { recursive: true });
       for (const name of files) if (fs.existsSync(path.join(this.home, folder, name))) linkPath(path.join(this.home, folder, name), path.join(dir, folder, name));
     }
+    linkPath(CLI_TOKEN, path.join(dir, '.gemini', HUB_TOKEN));
     const db = path.join(dir, '.gemini/antigravity-cli/conversation_summaries.db');
     try { if (fs.lstatSync(db).isSymbolicLink()) fs.unlinkSync(db); } catch {}
     for (const rel of SEEDED) {

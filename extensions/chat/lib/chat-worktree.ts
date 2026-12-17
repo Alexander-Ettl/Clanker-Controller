@@ -377,7 +377,22 @@ function adoptWorktree({ repoRoot, path: dir, env = process.env }: Record<string
 /** Forgets worktrees whose folder was deleted by hand, so `git worktree list` has no stale entry. */
 function pruneStale(repoRoot, env = process.env) { git(repoTopLevel(repoRoot, env), ['worktree', 'prune'], { env }); }
 
+/** A Dot result is committed before the UI opens. Older tasks have no stored base. */
+async function reviewBase(wanted, repoRoot, diffBase, fallback) {
+  if (!/^dots\/[a-f0-9]{8}$/i.test(wanted.branch || '')) return fallback || 'HEAD';
+  const read = async (...args) => (await gitAsync(wanted.path, args, { readOnly: true })).trim();
+  if (/^[a-f0-9]{40,64}$/i.test(diffBase || '')) {
+    await read('merge-base', '--is-ancestor', diffBase, 'HEAD');
+    return diffBase;
+  }
+  // Old patch worktrees end with one local Dot commit, possibly on top of a WIP snapshot.
+  if ((await read('log', '-1', '--format=%B')).includes('Dots task ')) return read('rev-parse', 'HEAD^');
+  const current = (await gitAsync(repoRoot, ['rev-parse', 'HEAD'], { readOnly: true })).trim();
+  return read('merge-base', current, 'HEAD');
+}
+
 module.exports = {
+  reviewBase,
   DEFAULT_SETUP,
   managedRoot,
   slugify,

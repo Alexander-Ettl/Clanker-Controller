@@ -477,7 +477,7 @@ test('unified permission selector: effectivePermissionMode, CLI flags, fallback,
   assert.ok(claudeInteractiveFull.args.includes('--dangerously-skip-permissions'));
   assert.ok(!claudeInteractiveFull.args.includes('--permission-mode'));
   assert.ok(!claudeInteractiveFull.args.includes('--permission-prompt-tool'));
-  assert.equal(claudeInteractiveFull.keepStdinOpen, false);
+  assert.equal(claudeInteractiveFull.keepStdinOpen, true);
 
   // Claude non-interactive
   const nonInteractiveAsk = new StreamEngine({ interactive: false, permissionMode: 'ask' });
@@ -490,6 +490,7 @@ test('unified permission selector: effectivePermissionMode, CLI flags, fallback,
   const nonInteractiveFull = new StreamEngine({ interactive: false, permissionMode: 'fullAccess' });
   const claudeNonInteractiveFull = nonInteractiveFull.commandFor('claude', 'test prompt');
   assert.ok(claudeNonInteractiveFull.args.includes('--dangerously-skip-permissions'));
+  assert.ok(!claudeNonInteractiveFull.keepStdinOpen);
 
   // Claude resume across modes
   const claudeResume = interactiveAsk.commandFor('claude', 'test prompt', [], { resume: 'session-xyz' });

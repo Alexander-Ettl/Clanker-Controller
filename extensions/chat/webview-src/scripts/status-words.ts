@@ -89,7 +89,75 @@
     planning: 'Planning next step',
   };
 
-  const VALID_MODES = ['plain', 'expressive', 'silly', 'unhinged'];
+  const VALID_MODES = ['plain', 'emote', 'expressive', 'silly', 'unhinged'];
+
+  const EMOTE_TOOL_MAP = {
+    shell: '🔨',
+    edit: '✏️',
+    search: '🔍',
+    read: '📖',
+    web: '🌐',
+    image: '🎨',
+    agent: '🤖',
+    handback: '🤖',
+    task: '📋',
+    todo: '📋',
+    plan: '🧭',
+    question: '❓',
+    skill: '✨',
+    schedule: '⏱️',
+    monitor: '📡',
+    worktree: '🌿',
+    remote: '⚡',
+    plug: '🔌',
+    message: '💬',
+    stop: '🛑',
+    test: '🧪',
+    other: '⚙️',
+  };
+
+  const EMOTE_STATE_MAP = {
+    preparing: '⏳',
+    wait: '⏱️',
+    reasoning: '🧠',
+    writing: '✍️',
+    reading_results: '👀',
+    planning: '🧭',
+  };
+
+  const EMOTE_THINK_DECK = ['💡', '🤔', '🧠', '✨'];
+
+  const EMOTE_SHORT_TOOL_VERBS = {
+    shell: 'Running command',
+    edit: 'Editing',
+    search: 'Searching',
+    read: 'Reading',
+    web: 'Searching web',
+    image: 'Creating',
+    agent: 'Coordinating',
+    handback: 'Coordinating',
+    task: 'Checking',
+    todo: 'Checking',
+    plan: 'Planning',
+    question: 'Checking',
+    skill: 'Running skill',
+    schedule: 'Scheduling',
+    monitor: 'Monitoring',
+    worktree: 'Working',
+    remote: 'Running tool',
+    plug: 'Connecting',
+    message: 'Messaging',
+    stop: 'Stopping',
+    test: 'Testing',
+    other: 'Running tool',
+  };
+
+  const EMOTE_SHORT_STATE_VERBS = {
+    reasoning: 'Thinking',
+    writing: 'Writing',
+    reading_results: 'Checking',
+    planning: 'Planning',
+  };
 
   const SILLY_EARLY = [
     'Aura farming',
@@ -350,11 +418,41 @@
     return VALID_MODES.includes(value) ? value : 'expressive';
   }
 
+  function pickDeterministicEmote({ preparing, wait, toolKind, toolDisplay, state, ms, seed }) {
+    if (preparing) return EMOTE_STATE_MAP.preparing;
+    if (wait) return EMOTE_STATE_MAP.wait;
+    if (toolKind && EMOTE_TOOL_MAP[toolKind]) return EMOTE_TOOL_MAP[toolKind];
+    if (toolDisplay) {
+      if (/\btest/i.test(toolDisplay)) return EMOTE_TOOL_MAP.test;
+      return EMOTE_TOOL_MAP.other;
+    }
+    if (state && EMOTE_STATE_MAP[state]) return EMOTE_STATE_MAP[state];
+    if (ms < EARLY_DELAY_MS) return EMOTE_THINK_DECK[0];
+    return pickFromShuffledDeck(
+      EMOTE_THINK_DECK,
+      seed,
+      'emote:think',
+      Math.floor((ms - EARLY_DELAY_MS) / FUN_STEP_MS)
+    );
+  }
+
+  function pickShortEmoteVerb({ preparing, wait, toolKind, toolDisplay, state }) {
+    if (preparing) return 'Getting ready';
+    if (wait) return 'Timer';
+    if (toolKind && EMOTE_SHORT_TOOL_VERBS[toolKind]) return EMOTE_SHORT_TOOL_VERBS[toolKind];
+    if (toolDisplay) {
+      if (/\btest/i.test(toolDisplay)) return 'Testing';
+      return 'Running tool';
+    }
+    if (state && EMOTE_SHORT_STATE_VERBS[state]) return EMOTE_SHORT_STATE_VERBS[state];
+    return 'Thinking';
+  }
+
   /**
    * Computes the status pill wording and screen-reader announcement for an active turn.
    *
    * @param {{
-   *   mode?: 'plain' | 'expressive' | 'silly' | 'unhinged',
+   *   mode?: 'plain' | 'emote' | 'expressive' | 'silly' | 'unhinged',
    *   narrow?: boolean,
    *   preparing?: boolean,
    *   wait?: boolean,
@@ -363,8 +461,10 @@
    *   state?: 'idle' | 'reasoning' | 'writing' | 'reading_results' | 'planning',
    *   elapsedMs?: number,
    *   seed?: string | number,
+   *   liveEmote?: string,
+   *   detailLevel?: number,
    * }} [ctx]
-   * @returns {{ label: string, announced: string, decorative: boolean, phase: string }}
+   * @returns {{ label: string, announced: string, decorative: boolean, phase: string, emoji?: string, emoteOnly?: boolean }}
    */
   function pickStatusWord(ctx: {
     mode?: string;
@@ -376,7 +476,16 @@
     state?: string;
     elapsedMs?: number;
     seed?: string | number;
-  } = {}) {
+    liveEmote?: string;
+    detailLevel?: number;
+  } = {}): {
+    label: string;
+    announced: string;
+    decorative: boolean;
+    phase: string;
+    emoji?: string;
+    emoteOnly?: boolean;
+  } {
     const {
       mode = 'expressive',
       narrow = false,
@@ -387,7 +496,55 @@
       state = 'idle',
       elapsedMs = 0,
       seed = 0,
+      liveEmote = '',
+      detailLevel,
     } = ctx;
+
+    const activeMode = normalizeMode(mode);
+    const ms = Math.max(0, Number(elapsedMs) || 0);
+    const cleanLiveEmote = typeof liveEmote === 'string' ? liveEmote.trim().slice(0, 16) : '';
+    const hasDetailLevel = Number.isFinite(Number(detailLevel)) && Number(detailLevel) > 0;
+    const lvl = hasDetailLevel ? Math.min(5, Math.max(1, Math.round(Number(detailLevel)))) : 3;
+
+    // 0. Emote mode — DOTS-style living emoji bubble (pure emoji at Level 1,
+    //    emoji + short human verb at Level 2, emoji + truthful fact/state label at Level 3+).
+    if (activeMode === 'emote') {
+      const factLabel = preparing
+        ? 'Getting ready'
+        : wait
+          ? 'Timer'
+          : toolKind === 'shell'
+            ? 'Running command'
+            : toolDisplay
+              ? `Running tool · ${toolDisplay}`
+              : '';
+      const factAnnounced = preparing
+        ? 'Getting ready'
+        : wait
+          ? 'Timer'
+          : toolKind === 'shell'
+            ? 'Running command'
+            : toolDisplay
+              ? `Running tool: ${toolDisplay}`
+              : '';
+      const stateLabel = (state && STATE_LABELS[state]) ? STATE_LABELS[state] : '';
+      const truthfulLabel = factLabel || stateLabel || 'Thinking';
+      const announced = factAnnounced || stateLabel || 'Thinking';
+      const phase = factLabel ? 'fact' : stateLabel ? 'state' : (ms < EARLY_DELAY_MS ? 'initial' : 'emote');
+      const emoji = cleanLiveEmote || pickDeterministicEmote({ preparing, wait, toolKind, toolDisplay, state, ms, seed });
+
+      if (hasDetailLevel && lvl === 1) {
+        return { label: emoji, announced, decorative: !factLabel, phase, emoji, emoteOnly: true };
+      }
+      if (hasDetailLevel && lvl === 2) {
+        const shortVerb = narrow && !factLabel
+          ? 'Thinking'
+          : pickShortEmoteVerb({ preparing, wait, toolKind, toolDisplay, state });
+        return { label: shortVerb, announced, decorative: !factLabel, phase, emoji, emoteOnly: false };
+      }
+      const label = narrow && !factLabel ? 'Thinking' : truthfulLabel;
+      return { label, announced, decorative: !factLabel && !stateLabel, phase, emoji, emoteOnly: false };
+    }
 
     // 1. Fact — always wins, never obscured by personality wording.
     if (preparing) return { label: 'Getting ready', announced: 'Getting ready', decorative: false, phase: 'fact' };
@@ -398,13 +555,10 @@
       return { label, announced: `Running tool: ${toolDisplay}`, decorative: false, phase: 'fact' };
     }
 
-    const activeMode = normalizeMode(mode);
-
     // 2. Ultra-narrow panel stays compact; Plain rotates gently across strictly neutral labels.
     if (narrow) {
       return { label: 'Thinking', announced: 'Thinking', decorative: false, phase: 'plain' };
     }
-    const ms = Math.max(0, Number(elapsedMs) || 0);
     if (activeMode === 'plain') {
       const step = Math.floor(ms / FUN_STEP_MS);
       const label = pickFromShuffledDeck(PLAIN_WORDS, seed, 'plain', step);
@@ -453,6 +607,9 @@
   return {
     VALID_MODES,
     PLAIN_WORDS,
+    EMOTE_TOOL_MAP,
+    EMOTE_STATE_MAP,
+    EMOTE_THINK_DECK,
     PHASE_EARLY,
     PHASE_MID,
     PHASE_DEEP,

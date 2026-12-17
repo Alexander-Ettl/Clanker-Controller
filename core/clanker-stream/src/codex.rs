@@ -189,12 +189,17 @@ impl ProviderDriver for CodexDriver {
                 fallback: false,
                 fallback_start: None,
                 changes: None,
+                collab_item: None,
             });
             return events.into_iter().map(DriverAction::Emit).collect();
         };
 
         if field_str(Some(&raw), "type") == "turn.started" {
             state.normalizer.snapshot_repos();
+        }
+
+        if let Some(child_evs) = state.normalizer.consume_child_thread_event(&raw) {
+            return child_evs.into_iter().map(DriverAction::Emit).collect();
         }
 
         let mut actions = Vec::new();
@@ -284,6 +289,10 @@ impl ProviderDriver for CodexDriver {
             return Vec::new();
         }
         let mut actions = Vec::new();
+        let non_zero = status.exit_code.unwrap_or(0) != 0 || status.signal.is_some();
+        for ev in state.normalizer.drain_active_subagents(non_zero) {
+            actions.push(DriverAction::Emit(ev));
+        }
         if !state.normalizer.saw_output {
             if let Some(code) = status.exit_code.filter(|&c| c != 0) {
                 let text = if !state.sign_in_diagnostic.is_empty() {
@@ -799,5 +808,189 @@ mod tests {
             .args
             .contains(&"approvals_reviewer=\"auto_review\"".to_owned()));
         assert_eq!(spec.input, "hi\n");
+    }
+
+    #[test]
+    fn collab_agent_tool_call_multi_agent_lifecycle_and_child_thread_routing() {
+        let mut driver = CodexDriver::new();
+        let collect = |actions: Vec<DriverAction>| -> Vec<Value> {
+            actions
+                .into_iter()
+                .filter_map(|a| match a {
+                    DriverAction::Emit(e) => Some(serde_json::to_value(e).unwrap()),
+                    _ => None,
+                })
+                .collect()
+        };
+
+        // Parent thread starts
+        let _ = driver.feed_stdout(
+            &json!({ "__appServer": true, "method": "thread/started", "params": { "thread": { "id": "parent-thread" } } }).to_string(),
+        );
+
+        // spawnAgent with two receiver threads
+        let spawn_evs = collect(
+            driver.feed_stdout(
+                &json!({
+                    "__appServer": true,
+                    "method": "item/started",
+                    "params": {
+                        "threadId": "parent-thread",
+                        "item": {
+                            "id": "co_spawn",
+                            "type": "collabAgentToolCall",
+                            "tool": "spawnAgent",
+                            "agentNickname": "Researcher",
+                            "agentType": "explorer",
+                            "prompt": "Inspect auth middleware",
+                            "receiverThreadIds": ["child-1", "child-2"]
+                        }
+                    }
+                })
+                .to_string(),
+            ),
+        );
+        let starts: Vec<&Value> = spawn_evs
+            .iter()
+            .filter(|e| e["type"] == "subagent_start")
+            .collect();
+        assert_eq!(starts.len(), 2);
+        assert_eq!(starts[0]["id"], "child-1");
+        assert_eq!(starts[0]["description"], "Researcher");
+        assert_eq!(starts[0]["subagentType"], "explorer");
+        assert_eq!(starts[0]["prompt"], "Inspect auth middleware");
+        assert_eq!(starts[0]["background"], true);
+        assert_eq!(starts[0]["agent"], "codex");
+        assert_eq!(starts[1]["id"], "child-2");
+
+        // Child thread notifications route to subagent_event and never leak into main reply
+        let child_delta = collect(
+            driver.feed_stdout(
+                &json!({
+                    "__appServer": true,
+                    "method": "item/agentMessage/delta",
+                    "params": { "threadId": "child-1", "delta": "Checking JWT parser" }
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(child_delta.len(), 1);
+        assert_eq!(child_delta[0]["type"], "subagent_event");
+        assert_eq!(child_delta[0]["id"], "child-1");
+        assert_eq!(child_delta[0]["event"]["type"], "delta");
+        assert_eq!(child_delta[0]["event"]["text"], "Checking JWT parser");
+
+        let child_tool = collect(
+            driver.feed_stdout(
+                &json!({
+                    "__appServer": true,
+                    "method": "item/started",
+                    "params": {
+                        "threadId": "child-1",
+                        "item": { "id": "cmd-c1", "type": "commandExecution", "command": "rg jwt" }
+                    }
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(child_tool.len(), 1);
+        assert_eq!(child_tool[0]["type"], "subagent_event");
+        assert_eq!(child_tool[0]["id"], "child-1");
+        assert_eq!(child_tool[0]["event"]["type"], "tool_start");
+        assert_eq!(child_tool[0]["event"]["name"], "bash");
+
+        // sendInput emits subagent_event task on target child
+        let input_evs = collect(
+            driver.feed_stdout(
+                &json!({
+                    "__appServer": true,
+                    "method": "item/completed",
+                    "params": {
+                        "threadId": "parent-thread",
+                        "item": {
+                            "id": "co_input",
+                            "type": "collabAgentToolCall",
+                            "tool": "sendInput",
+                            "prompt": "Also check refresh tokens",
+                            "receiverThreadIds": ["child-1"]
+                        }
+                    }
+                })
+                .to_string(),
+            ),
+        );
+        assert!(input_evs.iter().any(|e| e["type"] == "subagent_event"
+            && e["id"] == "child-1"
+            && e["event"]["type"] == "task"
+            && e["event"]["text"] == "Also check refresh tokens"));
+
+        // wait with agentsStates covers inProgress, completed, failed
+        let wait_evs = collect(
+            driver.feed_stdout(
+                &json!({
+                    "__appServer": true,
+                    "method": "item/completed",
+                    "params": {
+                        "threadId": "parent-thread",
+                        "item": {
+                            "id": "co_wait",
+                            "type": "collabAgentToolCall",
+                            "tool": "wait",
+                            "agentsStates": {
+                                "child-1": { "status": "completed", "message": "Auth looks solid" },
+                                "child-2": { "status": "failed", "message": "Timeout reading log" },
+                                "child-3": { "name": "Tester", "status": "inProgress", "message": "Running suite" }
+                            }
+                        }
+                    }
+                })
+                .to_string(),
+            ),
+        );
+        assert!(wait_evs.iter().any(|e| e["type"] == "subagent_end"
+            && e["id"] == "child-1"
+            && e["output"] == "Auth looks solid"
+            && e["error"] == false
+            && e["launched"] == false));
+        assert!(wait_evs.iter().any(|e| e["type"] == "subagent_status"
+            && e["id"] == "child-1"
+            && e["status"] == "completed"));
+        assert!(wait_evs.iter().any(|e| e["type"] == "subagent_end"
+            && e["id"] == "child-2"
+            && e["output"] == "Timeout reading log"
+            && e["error"] == true));
+        assert!(wait_evs.iter().any(|e| e["type"] == "subagent_status"
+            && e["id"] == "child-2"
+            && e["status"] == "failed"));
+        assert!(wait_evs.iter().any(|e| e["type"] == "subagent_start"
+            && e["id"] == "child-3"
+            && e["description"] == "Tester"));
+        assert!(wait_evs.iter().any(|e| e["type"] == "subagent_event"
+            && e["id"] == "child-3"
+            && e["event"]["type"] == "notice"
+            && e["event"]["text"] == "Running suite"));
+
+        // closeAgent emits subagent_status("stopped")
+        let close_evs = collect(
+            driver.feed_stdout(
+                &json!({
+                    "__appServer": true,
+                    "method": "item/completed",
+                    "params": {
+                        "threadId": "parent-thread",
+                        "item": {
+                            "id": "co_close",
+                            "type": "collabAgentToolCall",
+                            "tool": "closeAgent",
+                            "receiverThreadIds": ["child-3"]
+                        }
+                    }
+                })
+                .to_string(),
+            ),
+        );
+        assert!(close_evs.iter().any(|e| e["type"] == "subagent_status"
+            && e["id"] == "child-3"
+            && e["status"] == "stopped"));
     }
 }

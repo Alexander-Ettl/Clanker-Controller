@@ -10,7 +10,9 @@ import { chromium } from 'playwright';
 import { openChat } from './ui-tester/boot.mts';
 
 const outDir = path.resolve(fileURLToPath(new URL('../../../out/ui-review', import.meta.url)));
+const universalOutDir = path.join(outDir, 'inline-agents-universal');
 fs.mkdirSync(outDir, { recursive: true });
+fs.mkdirSync(universalOutDir, { recursive: true });
 
 const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
 try {
@@ -634,7 +636,234 @@ try {
   assert.deepEqual(histProblems, [], 'hist: no page errors');
   await histPage.close();
 
-  console.log('Inline agents & top-right Agents button UI verification passed (dark, light, narrow, panel, replay, multiturn).');
+  // Universal Subagents:
+  // (a) 3 parallel Gemini 4 Neon High subagents running live inline with live tool activity + Agents sheet inspection
+  for (const theme of ['dark', 'light']) {
+    const { page: gemPage, problems: gemProblems } = await openChat(browser, { width: 820, height: 860, sidebar: true });
+    if (theme === 'light') {
+      await gemPage.evaluate(() => {
+        document.body.classList.remove('vscode-dark');
+        document.body.classList.add('vscode-light');
+      });
+    }
+    const sendGem = (data) => gemPage.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
+    const now = await gemPage.evaluate(() => Date.now());
+    await sendGem({ type: 'chatLoaded', chat: { id: `universal-gemini-${theme}`, modelId: 'gemini:gemini-4-neon-high', messages: [] } });
+    await sendGem({ type: 'detailLevel', level: 3 });
+    await sendGem({ type: 'userMessage', text: 'Audit core, host persistence, and webview layout in parallel.', at: new Date(now - 12_000).toISOString() });
+    await sendGem({ type: 'streamStart', agent: 'gemini', modelLabel: 'Gemini 4 Neon High' });
+    await sendGem({ type: 'delta', text: 'Spawning 3 parallel Gemini 4 Neon High subagents to inspect each layer.', model: 'gemini' });
+
+    const gemWorkers = [
+      { id: 'gem-sub-1', desc: 'Core protocol audit', prompt: 'Inspect core/clanker-protocol subagent frames.', toolId: 'gt1', toolName: 'Read', file: 'core/clanker-protocol/src/lib.rs', delta: 'Scanning protocol frame schemas…' },
+      { id: 'gem-sub-2', desc: 'Host persistence check', prompt: 'Verify ChatRun subagent snapshot persistence and hydration.', toolId: 'gt2', toolName: 'Grep', command: 'subagentLog extensions/chat/extension.ts', delta: 'Confirmed chat.subagents snapshot writes on lifecycle edges.' },
+      { id: 'gem-sub-3', desc: 'Webview layout check', prompt: 'Verify inline agent splines and #agentsBtn counts.', toolId: 'gt3', toolName: 'Bash', command: 'node --test extensions/chat/test/universal-subagents.test.ts', delta: 'Checking inline manifold lane colors and badge counters.' },
+    ];
+    for (let i = 0; i < gemWorkers.length; i++) {
+      const w = gemWorkers[i];
+      await sendGem({
+        type: 'subagent_start',
+        id: w.id,
+        agent: 'gemini',
+        model: 'gemini-4-neon',
+        effort: 'high',
+        description: w.desc,
+        subagentType: 'research',
+        prompt: w.prompt,
+        launchedAt: now - 9_000 + i * 250,
+        at: now - 9_000 + i * 250,
+      });
+      await sendGem({
+        type: 'subagent_event',
+        id: w.id,
+        agent: 'gemini',
+        at: now - 6_500 + i * 200,
+        event: { type: 'tool_start', toolId: w.toolId, name: w.toolName, ...(w.file ? { file: w.file } : { command: w.command }) },
+      });
+      await sendGem({
+        type: 'subagent_event',
+        id: w.id,
+        agent: 'gemini',
+        at: now - 3_500 + i * 200,
+        event: { type: 'delta', text: w.delta },
+      });
+    }
+    await gemPage.waitForTimeout(260);
+
+    const gemCheck = await gemPage.evaluate(() => {
+      const btn = document.getElementById('agentsBtn');
+      const badge = btn?.querySelector('.agents-chip-count');
+      const cols = [...document.querySelectorAll('#transcript > .turn .ia-col')];
+      return {
+        btnHidden: btn?.hidden,
+        badgeHidden: badge?.hidden,
+        badgeText: badge?.textContent,
+        colCount: cols.length,
+        providers: cols.map((c) => c.dataset.agent),
+        models: cols.map((c) => c.querySelector('.ia-col-model-text')?.textContent),
+        activities: cols.map((c) => c.querySelector('.ia-col-status-label')?.textContent),
+        allSpinning: cols.every((c) => !c.querySelector('.ia-spinner')?.hidden),
+      };
+    });
+    assert.equal(gemCheck.btnHidden, false, `universal-gemini-${theme}: #agentsBtn visible`);
+    assert.equal(gemCheck.badgeHidden, false, `universal-gemini-${theme}: #agentsBtn badge visible`);
+    assert.equal(gemCheck.badgeText, '3', `universal-gemini-${theme}: #agentsBtn badge shows 3 running`);
+    assert.equal(gemCheck.colCount, 3, `universal-gemini-${theme}: 3 inline Gemini subagent columns`);
+    assert.deepEqual(gemCheck.providers, ['gemini', 'gemini', 'gemini']);
+    assert.ok(gemCheck.models.every((m) => /Gemini 4 Neon High/i.test(m || '')), `universal-gemini-${theme}: models show Gemini 4 Neon High (${JSON.stringify(gemCheck.models)})`);
+    assert.deepEqual(gemCheck.activities, ['Reading files', 'Searching', 'Running command']);
+    assert.equal(gemCheck.allSpinning, true, `universal-gemini-${theme}: all 3 live subagents show running spinner`);
+
+    const gemTurnBox = await gemPage.locator('#transcript > .turn').boundingBox();
+    await gemPage.screenshot({
+      path: path.join(universalOutDir, `parallel-gemini-${theme}.png`),
+      clip: {
+        x: Math.max(0, gemTurnBox.x - 10),
+        y: Math.max(0, gemTurnBox.y - 8),
+        width: Math.min(820 - Math.max(0, gemTurnBox.x - 10), gemTurnBox.width + 20),
+        height: Math.min(860 - Math.max(0, gemTurnBox.y - 8), gemTurnBox.height + 16),
+      },
+    });
+
+    if (theme === 'dark') {
+      await gemPage.locator('.ia-col[data-agent-id="gem-sub-2"] .ia-col-btn').click();
+      await gemPage.waitForTimeout(160);
+      const sheetCheck = await gemPage.evaluate(() => ({
+        hidden: document.getElementById('agentsModal')?.hidden,
+        title: document.querySelector('#agentsModal .agents-title')?.textContent,
+        tabCount: document.querySelectorAll('#agentsModal .agents-tab').length,
+        hasLogText: /Confirmed chat\.subagents snapshot writes/i.test(document.querySelector('#agentsModal .agents-log')?.textContent || ''),
+        hasToolCard: document.querySelectorAll('#agentsModal .agents-log .tool-card').length >= 1,
+      }));
+      assert.equal(sheetCheck.hidden, false, 'agents-sheet: modal opens from Gemini inline card');
+      assert.equal(sheetCheck.title, 'Host persistence check', 'agents-sheet: selects clicked subagent');
+      assert.equal(sheetCheck.tabCount, 3, 'agents-sheet: lists all 3 parallel subagents');
+      assert.equal(sheetCheck.hasLogText, true, 'agents-sheet: shows streamed subagent transcript');
+      assert.equal(sheetCheck.hasToolCard, true, 'agents-sheet: shows live tool activity');
+      await gemPage.screenshot({ path: path.join(universalOutDir, 'agents-sheet-dark.png') });
+      await gemPage.keyboard.press('Escape');
+      await gemPage.waitForTimeout(80);
+    }
+
+    assert.deepEqual(gemProblems, [], `universal-gemini-${theme}: no page errors`);
+    await gemPage.close();
+  }
+
+  // (b) Multi-provider parallel subagents (Claude + Codex + OpenCode ACP + Grok) + chatSynced + subagentReplay round-trip
+  const { page: multiPage, problems: multiProblems } = await openChat(browser, { width: 820, height: 860, sidebar: true });
+  const sendMulti = (data) => multiPage.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
+  const multiNow = await multiPage.evaluate(() => Date.now());
+  const multiTurnAt = new Date(multiNow - 20_000).toISOString();
+
+  await sendMulti({ type: 'chatLoaded', chat: { id: 'universal-multi-1', modelId: 'auto', messages: [] } });
+  await sendMulti({ type: 'detailLevel', level: 3 });
+  await sendMulti({ type: 'userMessage', text: 'Run a 4-provider check with Claude, Codex, OpenCode ACP, and Grok.', at: multiTurnAt });
+  await sendMulti({ type: 'streamStart', agent: 'claude', modelLabel: 'Claude Opus 4.7 High' });
+  await sendMulti({ type: 'delta', text: 'Dispatching Claude, Codex, OpenCode, and Grok in parallel.', model: 'claude' });
+
+  const multiStart = multiNow - 12_000;
+  const multiLiveEvents = [
+    { type: 'subagent_start', id: 'mp-claude', agent: 'claude', model: 'claude-opus-4-7', effort: 'high', external: true, description: 'Claude security audit', subagentType: 'review', prompt: 'Audit auth boundaries.', launchedAt: multiStart, at: multiStart },
+    { type: 'subagent_event', id: 'mp-claude', agent: 'claude', at: multiStart + 900, event: { type: 'tool_start', toolId: 'mc1', name: 'Read', file: 'extensions/chat/extension.ts' } },
+    { type: 'subagent_event', id: 'mp-claude', agent: 'claude', at: multiStart + 1600, event: { type: 'tool_end', toolId: 'mc1', output: 'Auth checks OK.' } },
+    { type: 'subagent_end', id: 'mp-claude', agent: 'claude', external: true, at: multiStart + 3200, durationMs: 3200, output: 'No security regressions found.' },
+
+    { type: 'subagent_start', id: 'mp-codex', agent: 'codex', model: 'gpt-6.2-sol', effort: 'high', external: true, description: 'Codex perf review', subagentType: 'review', prompt: 'Check snapshot byte limits.', launchedAt: multiStart + 150, at: multiStart + 150 },
+    { type: 'subagent_event', id: 'mp-codex', agent: 'codex', at: multiStart + 1100, event: { type: 'tool_start', toolId: 'mx1', name: 'Bash', command: 'node --test extensions/chat/test/universal-subagents.test.ts' } },
+    { type: 'subagent_event', id: 'mp-codex', agent: 'codex', at: multiStart + 2100, event: { type: 'tool_end', toolId: 'mx1', output: 'All tests passed.' } },
+    { type: 'subagent_end', id: 'mp-codex', agent: 'codex', external: true, at: multiStart + 3600, durationMs: 3450, output: 'Snapshot stays well under 220 KB.' },
+
+    { type: 'subagent_start', id: 'mp-opencode', agent: 'opencode', external: true, description: 'OpenCode ACP verification', subagentType: 'acp', prompt: 'Verify ACP bridge events.', launchedAt: multiStart + 300, at: multiStart + 300 },
+    { type: 'subagent_event', id: 'mp-opencode', agent: 'opencode', at: multiStart + 1400, event: { type: 'tool_start', toolId: 'mo1', name: 'Read', file: 'extensions/chat/lib/acp-bridge.ts' } },
+
+    { type: 'subagent_start', id: 'mp-grok', agent: 'grok', model: 'grok-4.7', external: true, description: 'Grok edge-case scan', subagentType: 'research', prompt: 'Scan edge cases on reload.', launchedAt: multiStart + 450, at: multiStart + 450 },
+    { type: 'subagent_event', id: 'mp-grok', agent: 'grok', at: multiStart + 1700, event: { type: 'tool_start', toolId: 'mg1', name: 'Grep', command: 'chatSynced extensions/chat/webview-src/scripts/main.ts' } },
+  ];
+  for (const ev of multiLiveEvents) await sendMulti(ev);
+  await multiPage.waitForTimeout(260);
+
+  const multiCheck = await multiPage.evaluate(() => {
+    const cols = [...document.querySelectorAll('#transcript > .turn .ia-col')];
+    const badge = document.querySelector('#agentsBtn .agents-chip-count');
+    return {
+      colCount: cols.length,
+      providers: cols.map((c) => c.dataset.agent),
+      models: cols.map((c) => c.querySelector('.ia-col-model-text')?.textContent),
+      allHaveSvgMark: cols.every((c) => Boolean(c.querySelector('.ia-mark svg'))),
+      badgeText: badge?.textContent,
+    };
+  });
+  assert.equal(multiCheck.colCount, 4, 'multi-provider: 4 inline columns rendered');
+  assert.deepEqual(multiCheck.providers, ['claude', 'codex', 'opencode', 'grok'], 'multi-provider: distinct provider attributes');
+  assert.equal(multiCheck.models[2], 'OpenCode', 'multi-provider: ACP provider displays clean human name OpenCode');
+  assert.match(multiCheck.models[3] || '', /Grok 4\.7/i, 'multi-provider: Grok model label rendered');
+  assert.equal(multiCheck.allHaveSvgMark, true, 'multi-provider: every provider renders an SVG icon mark');
+  assert.equal(multiCheck.badgeText, '2', 'multi-provider: badge shows 2 actively running agents');
+
+  const multiTurnBox = await multiPage.locator('#transcript > .turn').boundingBox();
+  await multiPage.screenshot({
+    path: path.join(universalOutDir, 'multi-provider-dark.png'),
+    clip: {
+      x: Math.max(0, multiTurnBox.x - 10),
+      y: Math.max(0, multiTurnBox.y - 8),
+      width: Math.min(820 - Math.max(0, multiTurnBox.x - 10), multiTurnBox.width + 20),
+      height: Math.min(860 - Math.max(0, multiTurnBox.y - 8), multiTurnBox.height + 16),
+    },
+  });
+
+  // Same-chat chatSynced MUST preserve live subagents even before subagentReplay arrives!
+  await sendMulti({
+    type: 'chatSynced',
+    running: { agentId: 'claude', modelLabel: 'Claude Opus 4.7 High', startedAt: multiNow - 20_000 },
+    chat: {
+      id: 'universal-multi-1',
+      modelId: 'auto',
+      messages: [
+        { role: 'user', text: 'Run a 4-provider check with Claude, Codex, OpenCode ACP, and Grok.', at: multiTurnAt },
+        { role: 'assistant', agent: 'claude', modelLabel: 'Claude Opus 4.7 High', text: 'Dispatching Claude, Codex, OpenCode, and Grok in parallel.', inProgress: true, at: new Date(multiNow - 15_000).toISOString() },
+      ],
+    },
+  });
+  await multiPage.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const afterSync = await multiPage.evaluate(() => ({
+    colCount: document.querySelectorAll('#transcript > .turn .ia-col').length,
+    badgeText: document.querySelector('#agentsBtn .agents-chip-count')?.textContent,
+  }));
+  assert.equal(afterSync.colCount, 4, 'chatSynced: preserves all 4 live inline subagents without wiping');
+  assert.equal(afterSync.badgeText, '2', 'chatSynced: preserves live running badge count');
+
+  // Follow-up subagentReplay (e.g. settled hydrated history) replaces cleanly with zero stuck spinners!
+  await sendMulti({
+    type: 'subagentReplay',
+    events: [
+      ...multiLiveEvents.map((e) => (e.type === 'subagent_start' ? { ...e, historical: true } : e)),
+      { type: 'subagent_end', id: 'mp-opencode', agent: 'opencode', external: true, at: multiStart + 4200, durationMs: 3900, output: 'ACP subagent replay verified.' },
+      { type: 'subagent_end', id: 'mp-grok', agent: 'grok', external: true, at: multiStart + 4500, durationMs: 4050, output: 'No reload race conditions found.' },
+    ],
+  });
+  await multiPage.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  const afterReplay = await multiPage.evaluate(() => {
+    const cols = [...document.querySelectorAll('#transcript > .turn .ia-col')];
+    return {
+      colCount: cols.length,
+      anySpinning: cols.some((c) => !c.querySelector('.ia-spinner')?.hidden),
+      badgeText: document.querySelector('#agentsBtn .agents-chip-count')?.textContent,
+    };
+  });
+  assert.equal(afterReplay.colCount, 4, 'subagentReplay: all 4 multi-provider cards remain mounted');
+  assert.equal(afterReplay.anySpinning, false, 'subagentReplay: settled historical agents never show stuck spinners');
+  assert.equal(afterReplay.badgeText, '4', 'subagentReplay: badge shows all 4 finished agents');
+
+  await multiPage.locator('.ia-col[data-agent-id="mp-opencode"] .ia-col-btn').click();
+  await multiPage.waitForTimeout(120);
+  assert.equal(await multiPage.locator('#agentsModal').isHidden(), false, 'subagentReplay: clicking OpenCode ACP card opens Agents sheet');
+  assert.equal(await multiPage.locator('#agentsModal .agents-title').innerText(), 'OpenCode ACP verification');
+  assert.match(await multiPage.locator('#agentsModal .agents-log').innerText(), /ACP subagent replay verified/i);
+
+  assert.deepEqual(multiProblems, [], 'multi-provider: no page errors');
+  await multiPage.close();
+
+  console.log('Inline agents & top-right Agents button UI verification passed (dark, light, narrow, panel, replay, multiturn, universal).');
 } finally {
   await browser.close();
 }

@@ -15,24 +15,33 @@ use clanker_core::chat_store::DaemonChatStore;
 use clanker_core::cost::{parse_usage_input, turn_cost};
 use clanker_core::projects::{load_projects, save_projects};
 use clanker_core::routine_reducer::{reduce_routine, RoutineEvent, RoutineRun};
+use clanker_core::scaffolding::{
+    audit_scaffolding, current_utc_ym, load_events_file, load_rules_file, parse_rules_value,
+    TelemetryEvent,
+};
 use clanker_core::scheduler::{evaluate_file, list_tasks, remove_task, upsert_task};
 use clanker_core::search::DaemonSearchIndex;
 use clanker_core::usage_history::DaemonUsageCache;
+use clanker_core::workspace_fingerprint::fingerprint_workspace;
 use clanker_protocol::{
-    ChatDeleteParams, ChatDeleteResult, ChatLoadParams, ChatLoadResult, ChatSaveParams,
-    ChatSaveResult, ChatsListParams, CostBatchEntry, CostBatchParams, CostBatchResult, Envelope,
-    GatewayStartParams, ProjectsListParams, ProjectsSaveParams, RoutineReduceParams,
-    RoutineReduceResult, RpcError, SchedulerEvaluateParams, SchedulerListParams,
-    SchedulerRemoveParams, SchedulerUpsertParams, SearchMessagesParams, ServiceCapabilities,
-    ServicePingResult, UsageSummarizeParams, METHOD_CHATS_DELETE, METHOD_CHATS_LIST,
-    METHOD_CHATS_LOAD, METHOD_CHATS_SAVE, METHOD_COST_BATCH, METHOD_GATEWAY_START,
-    METHOD_GATEWAY_STATUS, METHOD_GATEWAY_STOP, METHOD_PROJECTS_LIST, METHOD_PROJECTS_SAVE,
-    METHOD_ROUTINE_REDUCE, METHOD_SCHEDULER_EVALUATE, METHOD_SCHEDULER_LIST,
-    METHOD_SCHEDULER_REMOVE, METHOD_SCHEDULER_UPSERT, METHOD_SEARCH_MESSAGES, METHOD_SERVICE_PING,
-    METHOD_USAGE_SUMMARIZE,
+    AgentBridgeStartParams, ChatDeleteParams, ChatDeleteResult, ChatLoadParams, ChatLoadResult,
+    ChatSaveParams, ChatSaveResult, ChatsListParams, CostBatchEntry, CostBatchParams,
+    CostBatchResult, Envelope, GatewayStartParams, ProjectsListParams, ProjectsSaveParams,
+    RoutineReduceParams, RoutineReduceResult, RpcError, ScaffoldingAuditParams,
+    SchedulerEvaluateParams, SchedulerListParams, SchedulerRemoveParams, SchedulerUpsertParams,
+    SearchMessagesParams, ServiceCapabilities, ServicePingResult, UsageSummarizeParams,
+    WorkspaceFingerprintParams, METHOD_AGENT_BRIDGE_START, METHOD_AGENT_BRIDGE_STATUS,
+    METHOD_AGENT_BRIDGE_STOP, METHOD_CHATS_DELETE, METHOD_CHATS_LIST, METHOD_CHATS_LOAD,
+    METHOD_CHATS_SAVE, METHOD_COST_BATCH, METHOD_DOTS_DISPATCH_BATCH, METHOD_DOTS_LAND_TASK,
+    METHOD_DOTS_PREVIEW_BATCH, METHOD_GATEWAY_START, METHOD_GATEWAY_STATUS, METHOD_GATEWAY_STOP,
+    METHOD_PROJECTS_LIST, METHOD_PROJECTS_SAVE, METHOD_ROUTINE_REDUCE, METHOD_SCAFFOLDING_AUDIT,
+    METHOD_SCHEDULER_EVALUATE, METHOD_SCHEDULER_LIST, METHOD_SCHEDULER_REMOVE,
+    METHOD_SCHEDULER_UPSERT, METHOD_SEARCH_MESSAGES, METHOD_SERVICE_PING, METHOD_USAGE_SUMMARIZE,
+    METHOD_WORKSPACE_FINGERPRINT,
 };
 use serde_json::{json, Value};
 
+use crate::agent_bridge::AgentBridgeManager;
 use crate::frames::ERR_INVALID_PARAMS;
 use crate::remote_gateway::{GatewayManager, GatewayShared};
 
@@ -51,6 +60,7 @@ struct ServiceJob {
 struct SharedServices {
     data: Arc<GatewayShared>,
     gateway: Mutex<GatewayManager>,
+    agent_bridge: Mutex<AgentBridgeManager>,
 }
 
 impl Default for SharedServices {
@@ -62,6 +72,7 @@ impl Default for SharedServices {
                 chats: Mutex::new(DaemonChatStore::default()),
             }),
             gateway: Mutex::new(GatewayManager::default()),
+            agent_bridge: Mutex::new(AgentBridgeManager::default()),
         }
     }
 }
@@ -145,6 +156,15 @@ impl ServicePool {
         }
     }
 
+    /// Stops the optional agent bridge listener immediately so a replacement daemon can take its fixed port during drain.
+    pub fn stop_agent_bridge(&self) {
+        self.state
+            .agent_bridge
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .stop();
+    }
+
     pub fn shutdown(&mut self) {
         self.tx.take();
         for handle in self.workers.drain(..) {
@@ -156,6 +176,12 @@ impl ServicePool {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         gw.stop();
+        drop(gw);
+        self.state
+            .agent_bridge
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .stop();
     }
 }
 
@@ -464,6 +490,70 @@ fn execute_service_job(state: &SharedServices, id: &str, method: &str, params: V
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             ok_json(id, &gw.stop())
         }
+        METHOD_AGENT_BRIDGE_START => {
+            let parsed: AgentBridgeStartParams = match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(
+                            ERR_INVALID_PARAMS,
+                            format!("invalid agentBridge.start params: {err}"),
+                        ),
+                    );
+                }
+            };
+            let mut bridge = state
+                .agent_bridge
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match bridge.start(&parsed, Arc::clone(&state.data)) {
+                Ok(status) => ok_json(id, &status),
+                Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err)),
+            }
+        }
+        METHOD_AGENT_BRIDGE_STATUS => {
+            let bridge = state
+                .agent_bridge
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            ok_json(id, &bridge.status())
+        }
+        METHOD_AGENT_BRIDGE_STOP => {
+            let mut bridge = state
+                .agent_bridge
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            ok_json(id, &bridge.stop())
+        }
+        METHOD_DOTS_PREVIEW_BATCH => match crate::dots_batch::preview_batch(&params) {
+            Ok(val) => Envelope::ok_res(id, val),
+            Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err)),
+        },
+        METHOD_DOTS_DISPATCH_BATCH => match crate::dots_batch::dispatch_batch(&params) {
+            Ok(val) => Envelope::ok_res(id, val),
+            Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err)),
+        },
+        METHOD_DOTS_LAND_TASK => {
+            let session_dir = params
+                .get("sessionDir")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let contact_id = params
+                .get("contactId")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let task_id = params.get("taskId").and_then(Value::as_str).unwrap_or("");
+            let action = if params["applyReview"] == true {
+                crate::dots_batch::apply_review
+            } else {
+                crate::dots_batch::land_task
+            };
+            match action(Path::new(session_dir), contact_id, task_id) {
+                Ok(val) => Envelope::ok_res(id, val),
+                Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err)),
+            }
+        }
         METHOD_ROUTINE_REDUCE => {
             let parsed: RoutineReduceParams = match serde_json::from_value(params) {
                 Ok(p) => p,
@@ -558,6 +648,157 @@ fn execute_service_job(state: &SharedServices, id: &str, method: &str, params: V
                 Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err.to_string())),
             }
         }
+        METHOD_WORKSPACE_FINGERPRINT => {
+            let parsed: WorkspaceFingerprintParams = match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(
+                            ERR_INVALID_PARAMS,
+                            format!("invalid workspace.fingerprint params: {err}"),
+                        ),
+                    );
+                }
+            };
+            let fp = fingerprint_workspace(Path::new(&parsed.root));
+            ok_json(id, &fp)
+        }
+        METHOD_SCAFFOLDING_AUDIT => {
+            let parsed: ScaffoldingAuditParams = match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(
+                            ERR_INVALID_PARAMS,
+                            format!("invalid scaffolding.audit params: {err}"),
+                        ),
+                    );
+                }
+            };
+            let rules = if let Some(ref path) = parsed.rules_file {
+                match load_rules_file(Path::new(path)) {
+                    Ok(r) => r,
+                    Err(err) => {
+                        return Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err));
+                    }
+                }
+            } else if !parsed.rules.is_empty() {
+                match parse_rules_value(&Value::Array(parsed.rules)) {
+                    Ok(r) => r,
+                    Err(err) => {
+                        return Envelope::err_res(id, RpcError::new(ERR_INVALID_PARAMS, err));
+                    }
+                }
+            } else {
+                Vec::new()
+            };
+            let events = if let Some(ref path) = parsed.events_file {
+                match load_events_file(Path::new(path)) {
+                    Ok(e) => e,
+                    Err(err) => {
+                        return Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err));
+                    }
+                }
+            } else if !parsed.events.is_empty() {
+                let mut out = Vec::with_capacity(parsed.events.len());
+                for (idx, raw) in parsed.events.into_iter().enumerate() {
+                    match serde_json::from_value::<TelemetryEvent>(raw) {
+                        Ok(ev) => out.push(ev),
+                        Err(err) => {
+                            return Envelope::err_res(
+                                id,
+                                RpcError::new(
+                                    ERR_INVALID_PARAMS,
+                                    format!("invalid scaffolding event at index {idx}: {err}"),
+                                ),
+                            );
+                        }
+                    }
+                }
+                out
+            } else {
+                Vec::new()
+            };
+            let now_ym = parsed.now_ym.unwrap_or_else(current_utc_ym);
+            let report = audit_scaffolding(&rules, &events, &now_ym);
+            ok_json(id, &report)
+        }
         _ => Envelope::err_res(id, RpcError::method_not_implemented(method)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn workspace_fingerprint_rpc_classifies_temp_dir() {
+        let dir = std::env::temp_dir().join(format!("clankerd-svc-wf-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("Cargo.toml"), b"[package]\nname = \"x\"\n").unwrap();
+        fs::write(dir.join("main.rs"), b"fn main() {}").unwrap();
+
+        let state = SharedServices::default();
+        let env = execute_service_job(
+            &state,
+            "req-wf-1",
+            METHOD_WORKSPACE_FINGERPRINT,
+            json!({ "root": dir.to_string_lossy() }),
+        );
+        let result = match env {
+            Envelope::Res { ok, result, .. } => {
+                assert!(ok);
+                result.expect("result payload")
+            }
+            other => panic!("unexpected envelope: {other:?}"),
+        };
+        assert_eq!(result["domain"], "software");
+        assert!(result["scanned_files"].as_u64().unwrap_or(0) >= 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn scaffolding_audit_rpc_evaluates_inline_payload() {
+        let state = SharedServices::default();
+        let rules = json!([
+            {
+                "id": "demo-rule",
+                "tier": "inline",
+                "domains": ["*"],
+                "minBand": "T1",
+                "maxBand": "T2",
+                "trigger": "always",
+                "tokenCost": 50,
+                "text": "Demo cue",
+                "fallbackAboveMax": "pointer_only",
+                "introducedIn": "2026-01",
+                "reviewAfterMonths": 6,
+                "holdoutRate": 0.15,
+                "sunsetWhen": { "naturalAdoptionRate": 0.80, "minSampleTurns": 20 }
+            }
+        ]);
+        let env = execute_service_job(
+            &state,
+            "req-audit-1",
+            METHOD_SCAFFOLDING_AUDIT,
+            json!({
+                "rules": rules,
+                "events": [],
+                "nowYm": "2026-08"
+            }),
+        );
+        let result = match env {
+            Envelope::Res { ok, result, .. } => {
+                assert!(ok);
+                result.expect("result payload")
+            }
+            other => panic!("unexpected envelope: {other:?}"),
+        };
+        assert_eq!(result["total_rules"], 1);
+        assert_eq!(result["rows"][0]["verdict"], "EXPIRED_UNMEASURED");
     }
 }

@@ -74,6 +74,24 @@ const { extractAcpToolDetails } = require('./acp-tools.ts') as {
   extractAcpToolDetails: (update: Record<string, unknown>, cwd?: string) => AcpToolDetails | null;
 };
 const {
+  REACTION_TOOL_RE,
+  PRESENT_TOOL_RE,
+  cleanEmoji,
+  extractPresentMarkdown,
+  reactionMcpEntry,
+} = require('./reaction-mcp.ts') as {
+  REACTION_TOOL_RE: RegExp;
+  PRESENT_TOOL_RE: RegExp;
+  cleanEmoji: (value: unknown) => string;
+  extractPresentMarkdown: (args: unknown) => string | null;
+  reactionMcpEntry: (opts?: { execPath?: string; script?: string }) => {
+    name: string;
+    command: string;
+    args: string[];
+    env: Array<{ name: string; value: string }>;
+  };
+};
+const {
   AcpHostCapabilities,
   ERR_INTERNAL,
   ERR_INVALID_PARAMS,
@@ -235,6 +253,7 @@ interface AcpClientOptions {
   env?: NodeJS.ProcessEnv;
   model?: string | null;
   mode?: string | null;
+  promptReactions?: boolean;
   clientInfo?: Partial<AcpClientInfo> | null;
   clientCapabilities?: {
     fs?: { readTextFile?: boolean; writeTextFile?: boolean };
@@ -275,6 +294,172 @@ interface ProbeAcpAgentResult {
 const ACP_PROTOCOL_VERSION = 1;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30000;
 const DEFAULT_CANCEL_GRACE_MS = 2000;
+const ACP_REACTION_TOOL_NAME_RE = /(?:^|__|:|\/)(?:react|add_reaction)$/i;
+const ACP_PRESENT_TOOL_NAME_RE = /(?:^|__|:|\/)(?:clanker_present|present)$/i;
+
+interface AcpSuppressedToolEntry {
+  kind: 'reaction' | 'present';
+  emitted: boolean;
+}
+
+interface AcpSubagentTracker {
+  active: Set<string>;
+  started: Set<string>;
+}
+
+const ACP_SUBAGENT_TOOL_NAMES = new Set<string>([
+  'task',
+  'subagent',
+  'delegate',
+  'new_task',
+  'newtask',
+  'spawn_agent',
+  'spawnagent',
+  'spawn_subagent',
+  'spawnsubagent',
+  'invoke_subagent',
+  'invokesubagent',
+  'run_subagent',
+  'runsubagent',
+  'agent',
+]);
+
+function stripAcpToolNamespace(name: string): string {
+  const trimmed = name.trim();
+  const afterDunder = trimmed.includes('__') ? trimmed.slice(trimmed.lastIndexOf('__') + 2) : trimmed;
+  const parts = afterDunder.split(/[/:.]/);
+  return (parts[parts.length - 1] || afterDunder).trim().toLowerCase();
+}
+
+function isAcpSubagentToolName(name: unknown): boolean {
+  if (typeof name !== 'string' || !name.trim()) return false;
+  return ACP_SUBAGENT_TOOL_NAMES.has(stripAcpToolNamespace(name));
+}
+
+function isTruthyAcpMeta(val: unknown): boolean {
+  if (val === null || val === undefined || val === false || val === 0) return false;
+  if (typeof val === 'string') {
+    const t = val.trim().toLowerCase();
+    return Boolean(t && t !== 'false' && t !== '0');
+  }
+  if (Array.isArray(val)) return val.length > 0;
+  if (typeof val === 'object') return Object.keys(val as Record<string, unknown>).length > 0;
+  return Boolean(val);
+}
+
+function isAcpSubagentTool(update: Record<string, unknown> | null | undefined): boolean {
+  if (!update || typeof update !== 'object') return false;
+  if (typeof update.kind === 'string' && update.kind.trim().toLowerCase() === 'subagent') return true;
+  const meta = update._meta && typeof update._meta === 'object' ? (update._meta as Record<string, unknown>) : undefined;
+  if (meta && isTruthyAcpMeta(meta.subagent)) return true;
+  const candidates = [
+    extractMetaToolName(update),
+    typeof update.toolName === 'string' ? update.toolName : undefined,
+    typeof update.name === 'string' ? update.name : undefined,
+    typeof update.title === 'string' ? update.title : undefined,
+  ];
+  return candidates.some((c) => isAcpSubagentToolName(c));
+}
+
+function pickNonEmptyString(obj: Record<string, unknown> | undefined, keys: string[]): string | undefined {
+  if (!obj) return undefined;
+  for (const key of keys) {
+    const val = obj[key];
+    if (typeof val === 'string' && val.trim()) return val.trim();
+  }
+  return undefined;
+}
+
+function extractAcpParentToolCallId(
+  params: Record<string, unknown> | null | undefined,
+  update: Record<string, unknown>,
+): string | undefined {
+  const fromUpdate = pickNonEmptyString(update, ['parentToolCallId', 'parent_tool_call_id']);
+  if (fromUpdate) return fromUpdate;
+  const meta = update._meta && typeof update._meta === 'object' ? (update._meta as Record<string, unknown>) : undefined;
+  const fromMeta = pickNonEmptyString(meta, ['parentToolCallId', 'parent_tool_call_id']);
+  if (fromMeta) return fromMeta;
+  return pickNonEmptyString(params || undefined, ['parentToolCallId', 'parent_tool_call_id']);
+}
+
+function extractAcpSubagentStartFields(update: Record<string, unknown>): {
+  description?: string;
+  subagentType?: string;
+  prompt?: string;
+  background?: boolean;
+  model?: string;
+} {
+  const rawInput = update.rawInput && typeof update.rawInput === 'object' && !Array.isArray(update.rawInput)
+    ? (update.rawInput as Record<string, unknown>)
+    : undefined;
+  const meta = update._meta && typeof update._meta === 'object' ? (update._meta as Record<string, unknown>) : undefined;
+  const title = typeof update.title === 'string' && update.title.trim() ? update.title.trim() : undefined;
+  const prompt = pickNonEmptyString(rawInput, ['prompt', 'task', 'instructions', 'message']);
+  const firstLine = prompt ? prompt.split('\n')[0].trim().slice(0, 72) || undefined : undefined;
+  const description = pickNonEmptyString(rawInput, ['description', 'role']) || title || firstLine;
+  const rawToolName = extractMetaToolName(update)
+    || (typeof update.toolName === 'string' && update.toolName.trim() ? update.toolName.trim() : undefined)
+    || (typeof update.name === 'string' && update.name.trim() ? update.name.trim() : undefined)
+    || title;
+  const subagentType = pickNonEmptyString(rawInput, ['subagent_type', 'subagentType', 'agent', 'type'])
+    || (rawToolName ? stripAcpToolNamespace(rawToolName) : undefined)
+    || 'subagent';
+  const bgRaw = rawInput?.run_in_background ?? rawInput?.background;
+  const background = typeof bgRaw === 'boolean' ? bgRaw : undefined;
+  const model = pickNonEmptyString(rawInput, ['model']) || pickNonEmptyString(meta, ['model']);
+  return {
+    ...(description ? { description } : {}),
+    ...(subagentType ? { subagentType } : {}),
+    ...(prompt ? { prompt } : {}),
+    ...(background !== undefined ? { background } : {}),
+    ...(model ? { model } : {}),
+  };
+}
+
+function isAcpReactionToolName(...names: Array<string | undefined>): boolean {
+  for (const name of names) {
+    if (typeof name !== 'string') continue;
+    const trimmed = name.trim();
+    if (!trimmed) continue;
+    if (REACTION_TOOL_RE.test(trimmed) || ACP_REACTION_TOOL_NAME_RE.test(trimmed)) return true;
+  }
+  return false;
+}
+
+function isAcpPresentToolName(...names: Array<string | undefined>): boolean {
+  for (const name of names) {
+    if (typeof name !== 'string') continue;
+    const trimmed = name.trim();
+    if (!trimmed) continue;
+    if (PRESENT_TOOL_RE.test(trimmed) || ACP_PRESENT_TOOL_NAME_RE.test(trimmed)) return true;
+  }
+  return false;
+}
+
+function extractAcpReactionEmoji(rawInput: unknown, output = ''): string {
+  if (rawInput && typeof rawInput === 'object' && !Array.isArray(rawInput)) {
+    const input = rawInput as Record<string, unknown>;
+    const fromInput = cleanEmoji(input.emoji ?? input.reaction ?? input.name);
+    if (fromInput) return fromInput;
+  }
+  if (typeof output === 'string' && output) {
+    const match = /^Reacted\s+(.+)$/i.exec(output.trim());
+    if (match) {
+      const fromOutput = cleanEmoji(match[1]);
+      if (fromOutput) return fromOutput;
+    }
+  }
+  return '';
+}
+
+function mergeReactionMcpServer(mcpServers: unknown[] = [], promptReactions = false): unknown[] {
+  const list = Array.isArray(mcpServers) ? [...mcpServers] : [];
+  if (!promptReactions) return list;
+  const entry = reactionMcpEntry();
+  const exists = list.some((srv) => Boolean(srv && typeof srv === 'object' && (srv as Record<string, unknown>).name === entry.name));
+  if (!exists) list.push(entry);
+  return list;
+}
 
 const TOOL_KINDS = new Set<string>([
   'read', 'edit', 'delete', 'move', 'search', 'execute', 'think', 'fetch', 'switch_mode', 'other',
@@ -584,16 +769,166 @@ function mapSessionUpdateEvents(
     agent,
     cwd,
     resolveTerminalOutput,
+    suppressedTools,
+    subagents,
   }: {
     agent?: string;
     cwd?: string;
     resolveTerminalOutput?: ((terminalId: string) => string) | null;
+    suppressedTools?: Map<string, AcpSuppressedToolEntry> | null;
+    subagents?: AcpSubagentTracker | null;
   } = {},
 ): AcpCoreEvent[] {
   const rawUpdate = params?.update;
   if (!rawUpdate || typeof rawUpdate !== 'object') return [];
   const update = rawUpdate as Record<string, unknown>;
   const variant = update.sessionUpdate;
+
+  // Route updates tagged with parentToolCallId matching a tracked subagent ID into subagent_event.
+  const parentToolCallId = extractAcpParentToolCallId(params, update);
+  if (
+    parentToolCallId
+    && subagents?.started.has(parentToolCallId)
+    && (variant === 'agent_message_chunk' || variant === 'agent_thought_chunk' || variant === 'tool_call' || variant === 'tool_call_update')
+  ) {
+    const strippedUpdate: Record<string, unknown> = { ...update };
+    delete strippedUpdate.parentToolCallId;
+    delete strippedUpdate.parent_tool_call_id;
+    if (strippedUpdate._meta && typeof strippedUpdate._meta === 'object') {
+      const strippedMeta = { ...(strippedUpdate._meta as Record<string, unknown>) };
+      delete strippedMeta.parentToolCallId;
+      delete strippedMeta.parent_tool_call_id;
+      strippedUpdate._meta = strippedMeta;
+    }
+    const strippedParams: Record<string, unknown> = { ...(params || {}), update: strippedUpdate };
+    delete strippedParams.parentToolCallId;
+    delete strippedParams.parent_tool_call_id;
+    const innerEvents = mapSessionUpdateEvents(strippedParams, {
+      agent,
+      cwd,
+      resolveTerminalOutput,
+      suppressedTools,
+      subagents: null,
+    });
+    return innerEvents.map((ev) => ({
+      type: 'subagent_event',
+      id: parentToolCallId,
+      event: ev,
+      ...(agent ? { agent } : {}),
+    }));
+  }
+
+  // ACP v2 native subagent_update upsert.
+  if (variant === 'subagent_update') {
+    const id = pickNonEmptyString(update, ['subagentId', 'subagent_id', 'sessionId', 'session_id', 'toolCallId', 'id']);
+    if (!id) return [];
+    const description = pickNonEmptyString(update, ['title', 'description', 'role', 'name']);
+    const subagentType = pickNonEmptyString(update, ['subagentType', 'subagent_type', 'agentType', 'role']) || 'subagent';
+    const prompt = pickNonEmptyString(update, ['prompt', 'task', 'instructions']);
+    const model = pickNonEmptyString(update, ['model']);
+    const rawStatus = pickNonEmptyString(update, ['status']) || '';
+    const statusNorm = rawStatus.toLowerCase().replace(/[_-]/g, '');
+    const contentBlocks = Array.isArray(update.content) ? update.content : undefined;
+    const extractedContent = contentBlocks ? extractToolContent(contentBlocks, { resolveTerminalOutput }) : { output: '', diff: '', images: [] };
+    const chunkText = update.content && typeof update.content === 'object' && !Array.isArray(update.content)
+      && typeof (update.content as Record<string, unknown>).text === 'string'
+      ? ((update.content as Record<string, unknown>).text as string)
+      : (typeof update.content === 'string' ? update.content : '');
+    const output = extractedContent.output
+      || extractRawOutput(update.output ?? update.rawOutput)
+      || chunkText
+      || pickNonEmptyString(update, ['text', 'summary'])
+      || '';
+
+    const events: AcpCoreEvent[] = [];
+    const wasStarted = Boolean(subagents?.started.has(id));
+    if (!wasStarted) {
+      subagents?.started.add(id);
+      subagents?.active.add(id);
+      events.push({
+        type: 'subagent_start',
+        id,
+        ...(description ? { description } : {}),
+        subagentType,
+        ...(prompt ? { prompt } : {}),
+        ...(model ? { model } : {}),
+        ...(agent ? { agent } : {}),
+      });
+    }
+
+    if (statusNorm === 'completed' || statusNorm === 'done' || statusNorm === 'succeeded') {
+      subagents?.active.delete(id);
+      events.push({
+        type: 'subagent_end',
+        id,
+        ...(output ? { output } : {}),
+        error: false,
+        launched: false,
+        ...(model ? { model } : {}),
+        ...(agent ? { agent } : {}),
+      });
+      events.push({
+        type: 'subagent_status',
+        id,
+        status: 'completed',
+        ...(output ? { summary: output } : {}),
+        ...(agent ? { agent } : {}),
+      });
+    } else if (statusNorm === 'failed' || statusNorm === 'error' || statusNorm === 'errored') {
+      subagents?.active.delete(id);
+      events.push({
+        type: 'subagent_end',
+        id,
+        ...(output ? { output } : {}),
+        error: true,
+        launched: false,
+        ...(model ? { model } : {}),
+        ...(agent ? { agent } : {}),
+      });
+      events.push({
+        type: 'subagent_status',
+        id,
+        status: 'failed',
+        ...(output ? { summary: output } : {}),
+        ...(agent ? { agent } : {}),
+      });
+    } else if (statusNorm === 'cancelled' || statusNorm === 'canceled' || statusNorm === 'stopped' || statusNorm === 'closed') {
+      subagents?.active.delete(id);
+      events.push({
+        type: 'subagent_status',
+        id,
+        status: 'stopped',
+        ...(output ? { summary: output } : {}),
+        ...(agent ? { agent } : {}),
+      });
+    } else if (output) {
+      events.push({
+        type: 'subagent_event',
+        id,
+        event: { type: 'delta', text: output },
+        ...(model ? { model } : {}),
+        ...(agent ? { agent } : {}),
+      });
+    } else if (wasStarted) {
+      if (description) {
+        events.push({
+          type: 'subagent_event',
+          id,
+          event: { type: 'notice', text: description },
+          ...(model ? { model } : {}),
+          ...(agent ? { agent } : {}),
+        });
+      } else if (rawStatus) {
+        events.push({
+          type: 'subagent_status',
+          id,
+          status: rawStatus.toLowerCase(),
+          ...(agent ? { agent } : {}),
+        });
+      }
+    }
+    return events;
+  }
 
   if (variant === 'agent_message_chunk') {
     const content = update.content && typeof update.content === 'object' ? (update.content as Record<string, unknown>) : null;
@@ -677,6 +1012,55 @@ function mapSessionUpdateEvents(
     const output = extracted.output || extractRawOutput(update.rawOutput) || (rich?.todo?.text || '');
     const images = extracted.images.length > 0 ? extracted.images : (rich?.images || []);
 
+    if (isAcpReactionToolName(metaToolName, title)) {
+      const emoji = extractAcpReactionEmoji(update.rawInput, output);
+      if (toolId && suppressedTools) {
+        if (status && TERMINAL_TOOL_STATUSES.has(status)) suppressedTools.delete(toolId);
+        else suppressedTools.set(toolId, { kind: 'reaction', emitted: Boolean(emoji) });
+      }
+      return emoji
+        ? [{ type: 'reaction', ...(toolId ? { toolId } : {}), emoji, ...(agent ? { agent } : {}) }]
+        : [];
+    }
+
+    if (isAcpPresentToolName(metaToolName, title)) {
+      const markdown = extractPresentMarkdown(update.rawInput);
+      if (toolId && suppressedTools) {
+        if (status && TERMINAL_TOOL_STATUSES.has(status)) suppressedTools.delete(toolId);
+        else suppressedTools.set(toolId, { kind: 'present', emitted: Boolean(markdown) });
+      }
+      return markdown
+        ? [{ type: 'delta', text: `\n\n${markdown}\n\n`, block: true, ...(agent ? { model: agent, agent } : {}) }]
+        : [];
+    }
+
+    if (toolId && isAcpSubagentTool(update)) {
+      const fields = extractAcpSubagentStartFields(update);
+      const terminal = Boolean(status && TERMINAL_TOOL_STATUSES.has(status));
+      subagents?.started.add(toolId);
+      if (terminal) subagents?.active.delete(toolId);
+      else subagents?.active.add(toolId);
+      const subStart: AcpCoreEvent = {
+        type: 'subagent_start',
+        id: toolId,
+        ...fields,
+        ...(agent ? { agent } : {}),
+      };
+      if (terminal) {
+        const subEnd: AcpCoreEvent = {
+          type: 'subagent_end',
+          id: toolId,
+          ...(output ? { output } : {}),
+          error: status === 'failed',
+          launched: false,
+          ...(fields.model ? { model: fields.model } : {}),
+          ...(agent ? { agent } : {}),
+        };
+        return [subStart, subEnd];
+      }
+      return [subStart];
+    }
+
     const startEvent: AcpCoreEvent = {
       type: 'tool_start',
       ...(toolId ? { toolId } : {}),
@@ -728,6 +1112,82 @@ function mapSessionUpdateEvents(
     const diff = extracted.diff || rich?.diff || '';
     const output = extracted.output || extractRawOutput(update.rawOutput);
     const images = extracted.images.length > 0 ? extracted.images : (rich?.images || []);
+
+    const tracked = toolId && suppressedTools ? suppressedTools.get(toolId) : undefined;
+    const isReaction = tracked?.kind === 'reaction' || isAcpReactionToolName(metaToolName, title);
+    const isPresent = !isReaction && (tracked?.kind === 'present' || isAcpPresentToolName(metaToolName, title));
+
+    if (isReaction) {
+      const outEvents: AcpCoreEvent[] = [];
+      if (!tracked?.emitted) {
+        const emoji = extractAcpReactionEmoji(update.rawInput, output);
+        if (emoji) {
+          outEvents.push({ type: 'reaction', ...(toolId ? { toolId } : {}), emoji, ...(agent ? { agent } : {}) });
+          if (toolId && suppressedTools) suppressedTools.set(toolId, { kind: 'reaction', emitted: true });
+        } else if (toolId && suppressedTools && !tracked) {
+          suppressedTools.set(toolId, { kind: 'reaction', emitted: false });
+        }
+      }
+      if (status && TERMINAL_TOOL_STATUSES.has(status) && toolId) suppressedTools?.delete(toolId);
+      return outEvents;
+    }
+
+    if (isPresent) {
+      const outEvents: AcpCoreEvent[] = [];
+      if (!tracked?.emitted) {
+        const markdown = extractPresentMarkdown(update.rawInput);
+        if (markdown) {
+          outEvents.push({ type: 'delta', text: `\n\n${markdown}\n\n`, block: true, ...(agent ? { model: agent, agent } : {}) });
+          if (toolId && suppressedTools) suppressedTools.set(toolId, { kind: 'present', emitted: true });
+        } else if (toolId && suppressedTools && !tracked) {
+          suppressedTools.set(toolId, { kind: 'present', emitted: false });
+        }
+      }
+      if (status && TERMINAL_TOOL_STATUSES.has(status) && toolId) suppressedTools?.delete(toolId);
+      return outEvents;
+    }
+
+    const trackedSubagent = Boolean(toolId && (subagents?.active.has(toolId) || subagents?.started.has(toolId)));
+    if (toolId && (trackedSubagent || isAcpSubagentTool(update))) {
+      const outEvents: AcpCoreEvent[] = [];
+      if (!trackedSubagent) {
+        const fields = extractAcpSubagentStartFields(update);
+        subagents?.started.add(toolId);
+        subagents?.active.add(toolId);
+        outEvents.push({
+          type: 'subagent_start',
+          id: toolId,
+          ...fields,
+          ...(agent ? { agent } : {}),
+        });
+      }
+      if (status && TERMINAL_TOOL_STATUSES.has(status)) {
+        subagents?.active.delete(toolId);
+        outEvents.push({
+          type: 'subagent_end',
+          id: toolId,
+          ...(output ? { output } : {}),
+          error: status === 'failed',
+          launched: false,
+          ...(agent ? { agent } : {}),
+        });
+      } else if (output) {
+        outEvents.push({
+          type: 'subagent_event',
+          id: toolId,
+          event: { type: 'delta', text: output },
+          ...(agent ? { agent } : {}),
+        });
+      } else if (title) {
+        outEvents.push({
+          type: 'subagent_event',
+          id: toolId,
+          event: { type: 'notice', text: title },
+          ...(agent ? { agent } : {}),
+        });
+      }
+      return outEvents;
+    }
 
     if (status && TERMINAL_TOOL_STATUSES.has(status)) {
       return [{
@@ -1112,6 +1572,7 @@ class AcpClient extends EventEmitter {
   env: NodeJS.ProcessEnv;
   model: string | null;
   mode: string | null;
+  promptReactions: boolean;
   clientInfo: AcpClientInfo;
   clientCapabilities: AcpClientCapabilities;
   requestTimeoutMs: number;
@@ -1146,6 +1607,8 @@ class AcpClient extends EventEmitter {
   _nextId: number;
   _pendingRequests: Map<string, PendingRpcRequest>;
   _pendingPermissions: Map<string, PendingPermission>;
+  _suppressedTools: Map<string, AcpSuppressedToolEntry>;
+  _subagents: AcpSubagentTracker;
   _hostCapabilities: AcpHostCapabilitiesInstance;
   _terminals: Map<string, unknown>;
   _releasedTerminalOutputs: Map<string, string>;
@@ -1166,6 +1629,7 @@ class AcpClient extends EventEmitter {
       env = process.env,
       model = null,
       mode = null,
+      promptReactions = false,
       clientInfo = DEFAULT_CLIENT_INFO,
       clientCapabilities = DEFAULT_CLIENT_CAPABILITIES,
       requestTimeoutMs = DEFAULT_REQUEST_TIMEOUT_MS,
@@ -1186,6 +1650,7 @@ class AcpClient extends EventEmitter {
     this.env = env || process.env;
     this.model = typeof model === 'string' && model.trim() ? model.trim() : null;
     this.mode = typeof mode === 'string' && mode.trim() ? mode.trim() : null;
+    this.promptReactions = Boolean(promptReactions);
     this.clientInfo = { ...DEFAULT_CLIENT_INFO, ...(clientInfo || {}) };
     this.clientCapabilities = normalizeClientCapabilities(clientCapabilities);
     this.requestTimeoutMs = Number.isFinite(requestTimeoutMs) ? requestTimeoutMs : DEFAULT_REQUEST_TIMEOUT_MS;
@@ -1220,6 +1685,8 @@ class AcpClient extends EventEmitter {
     this._nextId = 1;
     this._pendingRequests = new Map(); // String(id) -> { resolve, reject, timer, method }
     this._pendingPermissions = new Map(); // actionId -> { rawId, actionId, sessionId, options }
+    this._suppressedTools = new Map(); // toolCallId -> { kind: 'reaction' | 'present', emitted }
+    this._subagents = { active: new Set(), started: new Set() };
     this._hostCapabilities = new AcpHostCapabilities({
       getCwd: () => this.cwd,
       getWorkspaceRoots: () => this.workspaceRoots,
@@ -1507,11 +1974,15 @@ class AcpClient extends EventEmitter {
     }
   }
 
-  async newSession({ cwd = this.cwd, mcpServers = [] }: { cwd?: string; mcpServers?: unknown[] } = {}): Promise<AcpSessionResult> {
+  async newSession({
+    cwd = this.cwd,
+    mcpServers = [],
+    promptReactions = this.promptReactions,
+  }: { cwd?: string; mcpServers?: unknown[]; promptReactions?: boolean } = {}): Promise<AcpSessionResult> {
     await this.initialize();
     const result = await this.request<AcpSessionResult>('session/new', {
       cwd: cwd || this.cwd,
-      mcpServers: Array.isArray(mcpServers) ? mcpServers : [],
+      mcpServers: mergeReactionMcpServer(mcpServers, Boolean(promptReactions)),
     }, {
       onResult: (res) => {
         if (res && typeof res.sessionId === 'string' && res.sessionId) {
@@ -1528,7 +1999,11 @@ class AcpClient extends EventEmitter {
 
   async loadSession(
     sessionId: string,
-    { cwd = this.cwd, mcpServers = [] }: { cwd?: string; mcpServers?: unknown[] } = {},
+    {
+      cwd = this.cwd,
+      mcpServers = [],
+      promptReactions = this.promptReactions,
+    }: { cwd?: string; mcpServers?: unknown[]; promptReactions?: boolean } = {},
   ): Promise<AcpSessionResult> {
     await this.initialize();
     if (!sessionId || typeof sessionId !== 'string') {
@@ -1537,7 +2012,7 @@ class AcpClient extends EventEmitter {
     const result = await this.request<AcpSessionResult>('session/load', {
       sessionId,
       cwd: cwd || this.cwd,
-      mcpServers: Array.isArray(mcpServers) ? mcpServers : [],
+      mcpServers: mergeReactionMcpServer(mcpServers, Boolean(promptReactions)),
     }, {
       onResult: (res) => {
         this.sessionId = (res && typeof res.sessionId === 'string' && res.sessionId) || sessionId;
@@ -1554,6 +2029,7 @@ class AcpClient extends EventEmitter {
     resume = null,
     cwd = this.cwd,
     mcpServers = [],
+    promptReactions = this.promptReactions,
     mode = this.mode,
     model = this.model,
     planMode = false,
@@ -1561,27 +2037,29 @@ class AcpClient extends EventEmitter {
     resume?: string | null;
     cwd?: string;
     mcpServers?: unknown[];
+    promptReactions?: boolean;
     mode?: string | null;
     model?: string | null;
     planMode?: boolean;
   } = {}): Promise<AcpSessionResult> {
     await this.initialize();
+    const effectiveMcpServers = mergeReactionMcpServer(mcpServers, Boolean(promptReactions));
     let res: AcpSessionResult;
     if (resume && resume === this.sessionId) {
       res = { sessionId: this.sessionId };
     } else if (resume && this.agentCapabilities?.loadSession) {
       try {
-        res = await this.loadSession(resume, { cwd, mcpServers });
+        res = await this.loadSession(resume, { cwd, mcpServers: effectiveMcpServers, promptReactions });
       } catch (err) {
         if (this._closed || !this._connected) throw err;
         this._emitDiagnostic(`ACP session/load("${resume}") failed (${getErrorMessage(err)}); falling back to session/new.`);
         this.sessionId = null;
-        res = await this.newSession({ cwd, mcpServers });
+        res = await this.newSession({ cwd, mcpServers: effectiveMcpServers, promptReactions });
       }
     } else if (this.sessionId && !resume) {
       res = { sessionId: this.sessionId };
     } else {
-      res = await this.newSession({ cwd, mcpServers });
+      res = await this.newSession({ cwd, mcpServers: effectiveMcpServers, promptReactions });
     }
 
     await this._applySessionPreferences({
@@ -1601,6 +2079,7 @@ class AcpClient extends EventEmitter {
       attachments = [],
       cwd = this.cwd,
       mcpServers = [],
+      promptReactions = this.promptReactions,
       timeoutMs = 0,
       mode = this.mode,
       model = this.model,
@@ -1611,6 +2090,7 @@ class AcpClient extends EventEmitter {
       attachments?: unknown[];
       cwd?: string;
       mcpServers?: unknown[];
+      promptReactions?: boolean;
       timeoutMs?: number;
       mode?: string | null;
       model?: string | null;
@@ -1619,10 +2099,11 @@ class AcpClient extends EventEmitter {
   ): Promise<AcpPromptResult> {
     await this.initialize();
     if (cwd) this.cwd = cwd;
+    this._suppressedTools.clear();
 
     let activeSessionId = sessionId;
     if (!activeSessionId) {
-      await this.ensureSession({ resume, cwd: this.cwd, mcpServers, mode, model, planMode });
+      await this.ensureSession({ resume, cwd: this.cwd, mcpServers, promptReactions, mode, model, planMode });
       activeSessionId = this.sessionId;
     } else {
       this.sessionId = activeSessionId;
@@ -1852,6 +2333,9 @@ class AcpClient extends EventEmitter {
     this._closed = true;
     this._connected = false;
     this._clearPendingPermissions(false);
+    this._suppressedTools.clear();
+    this._subagents.active.clear();
+    this._subagents.started.clear();
     this._cleanupTerminals();
     if (this._activePrompt?.cancelTimer) {
       clearTimeout(this._activePrompt.cancelTimer);
@@ -1976,6 +2460,8 @@ class AcpClient extends EventEmitter {
           agent: this.agent,
           cwd: this.cwd,
           resolveTerminalOutput: (terminalId) => this.getTerminalOutput(terminalId),
+          suppressedTools: this._suppressedTools,
+          subagents: this._subagents,
         });
         for (const event of events) {
           this.emit('event', event);
@@ -2015,6 +2501,9 @@ class AcpClient extends EventEmitter {
       this._activePrompt.cancelTimer = null;
     }
     this._clearPendingPermissions(false);
+    this._suppressedTools.clear();
+    this._subagents.active.clear();
+    this._subagents.started.clear();
     this._cleanupTerminals();
     this._rejectAllPending(error || new Error('ACP transport closed'));
     this.emit('close', error || null);
@@ -2102,12 +2591,15 @@ module.exports = {
   buildPromptBlocks,
   extractRawOutput,
   formatAcpDiff,
+  isAcpSubagentTool,
+  isAcpSubagentToolName,
   mapPermissionRequest,
   mapPromptResult,
   mapSessionLoadResult,
   mapSessionNewResult,
   mapSessionUpdate,
   mapSessionUpdateEvents,
+  mergeReactionMcpServer,
   probeAcpAgent,
   relativizePath,
   resolveCommandPath,

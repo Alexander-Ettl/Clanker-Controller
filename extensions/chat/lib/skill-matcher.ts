@@ -11,6 +11,7 @@ const { config: routingConfig, redact, privateProject, splitQuote } = require('.
 const { isSubstantive } = require('./work-context.ts');
 const { extractAttachedSkillNames } = require('./skills-catalog.ts');
 const { isSkillAutoEnabled } = require('./skill-prefs.ts');
+const { extractAskWindow } = require('./ask-window.ts');
 const { UI_SKILL_NAME, detectUiIntent, matchUiBlocksIntent, formatUiBlockHint, resolveUiBlockHint } = require('./ui-intent.ts');
 
 const NONE_ID = 'none';
@@ -20,6 +21,7 @@ const LIMITS = Object.freeze({
   minMargin: 0.20,
   descriptionChars: 160,
   maxSkills: 48,
+  preFilterLimit: 8,
   promptChars: 1800,
   recentMessages: 3,
   recentChars: 300,
@@ -40,6 +42,183 @@ const clip = (text, max) => {
   const value = String(text || '').replace(/\s+/g, ' ').trim();
   return value.length > max ? `${value.slice(0, max - 1)}…` : value;
 };
+
+// Light EN/DE stopwords excluded from BM25 lexical skill pre-filtering.
+const LEXICAL_STOPWORDS = new Set([
+  'the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'your', 'about',
+  'have', 'has', 'are', 'was', 'were', 'been', 'will', 'would', 'could', 'should',
+  'can', 'may', 'might', 'not', 'but', 'all', 'any', 'use', 'using', 'used',
+  'when', 'where', 'what', 'which', 'who', 'how', 'why', 'you', 'our', 'they',
+  'their', 'them', 'also', 'only', 'just', 'more', 'most', 'some', 'such', 'than',
+  'then', 'very', 'please', 'help', 'want', 'need', 'make', 'new', 'like', 'one',
+  'der', 'die', 'das', 'und', 'fur', 'mit', 'von', 'vom', 'zum', 'zur', 'ein',
+  'eine', 'einen', 'einem', 'einer', 'ist', 'sind', 'war', 'den', 'dem', 'des',
+  'ich', 'mir', 'mich', 'wir', 'uns', 'du', 'dir', 'sie', 'ihr', 'auf', 'aus',
+  'bei', 'nach', 'uber', 'unter', 'oder', 'aber', 'auch', 'nicht', 'noch', 'nur',
+  'wie', 'was', 'wer', 'wenn', 'dann', 'bitte', 'kann', 'kannst', 'soll', 'als',
+]);
+
+function foldDiacritics(text) {
+  return String(text || '')
+    .toLowerCase()
+    .replace(/ß/g, 'ss')
+    .replace(/ä/g, 'a')
+    .replace(/ö/g, 'o')
+    .replace(/ü/g, 'u');
+}
+
+function stemLexicalToken(token) {
+  let t = token;
+  if (t.length <= 4) return t;
+  if (t.endsWith('ies') && t.length >= 5) {
+    t = `${t.slice(0, -3)}y`;
+  } else if (t.endsWith('ing') && t.length >= 6) {
+    t = t.slice(0, -3);
+    if (t.length >= 4 && t[t.length - 1] === t[t.length - 2] && /[bdfgklmnprt]/.test(t[t.length - 1])) {
+      t = t.slice(0, -1);
+    }
+  } else if (t.endsWith('ungen') && t.length >= 8) {
+    t = t.slice(0, -5);
+  } else if (t.endsWith('ung') && t.length >= 6) {
+    t = t.slice(0, -3);
+  } else if (t.endsWith('ied') && t.length >= 5) {
+    t = `${t.slice(0, -3)}y`;
+  } else if (t.endsWith('ed') && t.length >= 6) {
+    t = t.slice(0, -2);
+  } else if (/(?:sh|ch|x|z|s)es$/.test(t) && t.length >= 5) {
+    t = t.slice(0, -2);
+  } else if (t.endsWith('s') && t.length >= 4 && !/(?:ss|us|is|os)$/.test(t)) {
+    t = t.slice(0, -1);
+  }
+  if (t.length >= 6 && t.endsWith('en')) {
+    t = t.slice(0, -2);
+  } else if (t.length >= 6 && t.endsWith('er') && !/(?:ter|der|ver|ber)$/.test(t)) {
+    t = t.slice(0, -2);
+  }
+  return t;
+}
+
+function tokenizeLexical(text) {
+  const folded = foldDiacritics(text);
+  const rawMatches = folded.match(/[a-z0-9]+/g) || [];
+  const raw = [];
+  const stemmed = [];
+  for (const tok of rawMatches) {
+    if (tok.length < 2 || LEXICAL_STOPWORDS.has(tok)) continue;
+    raw.push(tok);
+    stemmed.push(stemLexicalToken(tok));
+  }
+  return { raw, stemmed };
+}
+
+/**
+ * Deterministic (<1ms) BM25 lexical pre-filter scoring each skill's name + description
+ * against the stripped askWindow (with light EN/DE normalization) and capping to top `limit`.
+ */
+function preFilterSkills(prompt, skills = [], { limit = LIMITS.preFilterLimit } = {}) {
+  const list = Array.isArray(skills) ? skills : [];
+  const cap = Number.isFinite(limit) && limit >= 1 ? Math.floor(limit) : LIMITS.preFilterLimit;
+  if (list.length <= cap) return list.slice();
+
+  const own = splitQuote(String(prompt || '')).own;
+  const { askWindow } = extractAskWindow(own, {
+    headChars: 900,
+    tailChars: 900,
+    maxChars: LIMITS.promptChars,
+  });
+  const query = tokenizeLexical(askWindow);
+  const queryFreq = new Map();
+  for (const tok of query.stemmed) {
+    queryFreq.set(tok, (queryFreq.get(tok) || 0) + 1);
+  }
+  const queryRawSet = new Set(query.raw);
+  const queryRawLong = query.raw.filter((t) => t.length >= 5);
+
+  const docs = [];
+  const df = new Map();
+  let totalDocLen = 0;
+
+  for (let i = 0; i < list.length; i++) {
+    const skill = list[i];
+    const nameStr = String(skill?.name || '').trim();
+    const descStr = String(skill?.description || '').trim();
+    const nameToks = tokenizeLexical(nameStr);
+    const descToks = tokenizeLexical(descStr);
+
+    const tf = new Map();
+    const seenInDoc = new Set();
+    const addToken = (tok, weight) => {
+      tf.set(tok, (tf.get(tok) || 0) + weight);
+      if (!seenInDoc.has(tok)) {
+        seenInDoc.add(tok);
+        df.set(tok, (df.get(tok) || 0) + 1);
+      }
+    };
+
+    for (const tok of nameToks.stemmed) addToken(tok, 3);
+    for (const tok of descToks.stemmed) addToken(tok, 1);
+
+    const dl = nameToks.stemmed.length * 3 + descToks.stemmed.length;
+    totalDocLen += dl;
+
+    docs.push({
+      skill,
+      index: i,
+      exactName: foldDiacritics(nameStr),
+      nameRawLong: nameToks.raw.filter((t) => t.length >= 4),
+      tf,
+      dl,
+    });
+  }
+
+  const N = docs.length;
+  const avgdl = totalDocLen / Math.max(1, N);
+  const k1 = 1.5;
+  const b = 0.75;
+
+  const scored = docs.map((doc) => {
+    let score = 0;
+
+    if (queryFreq.size > 0) {
+      if (doc.exactName && queryRawSet.has(doc.exactName)) {
+        score += 4.5;
+      }
+
+      for (const [qTok, qCount] of queryFreq.entries()) {
+        const termFreq = doc.tf.get(qTok) || 0;
+        if (termFreq > 0) {
+          const docFreq = df.get(qTok) || 0;
+          const idf = Math.log(1 + (N - docFreq + 0.5) / (docFreq + 0.5));
+          const qWeight = 1 + Math.log(qCount);
+          const denom = termFreq + k1 * (1 - b + (b * doc.dl) / Math.max(1, avgdl));
+          score += qWeight * idf * ((termFreq * (k1 + 1)) / denom);
+        }
+      }
+
+      // Compound / prefix recall boost for German compounds & hyphenated skill names.
+      if (doc.nameRawLong.length > 0 && queryRawLong.length > 0) {
+        let compoundHits = 0;
+        for (const nameTok of doc.nameRawLong) {
+          if (queryRawSet.has(nameTok)) continue;
+          for (const qRaw of queryRawLong) {
+            if (qRaw.includes(nameTok) || (qRaw.length >= 5 && nameTok.includes(qRaw))) {
+              compoundHits += 1;
+              break;
+            }
+          }
+        }
+        if (compoundHits > 0) score += Math.min(3.5, compoundHits * 1.4);
+      }
+    }
+
+    const s = doc.skill || {};
+    const tieRank = s.origin === 'workspace' ? 0 : s.explicitOptIn ? 1 : s.favorite ? 2 : 3;
+    return { skill: doc.skill, score, tieRank, index: doc.index };
+  });
+
+  scored.sort((a, b) => (b.score - a.score) || (a.tieRank - b.tieRank) || (a.index - b.index));
+  return scored.slice(0, cap).map((entry) => entry.skill);
+}
 
 /**
  * Fast pre-check before making any decision call or piggybacking a skill question.
@@ -91,11 +270,16 @@ function eligibleSkills(skills = [], skillPrefs: Record<string, any> = {}, { fav
 
 /**
  * Builds the System-One `choice` question schema shared by piggybacked Auto-Routing
- * and standalone skill matching.
+ * and standalone skill matching. When `prompt` is provided and `skills.length > limit`,
+ * pre-filters to the top `limit` (default 8) lexically relevant candidates while
+ * preserving `"none"`.
  */
-function buildSkillQuestion(skills) {
-  const list = Array.isArray(skills) ? skills : [];
+function buildSkillQuestion(skills, { prompt = '', limit = LIMITS.preFilterLimit } = {}) {
+  let list = Array.isArray(skills) ? skills : [];
   if (!list.length) return null;
+  if (typeof prompt === 'string' && prompt.trim() && list.length > limit) {
+    list = preFilterSkills(prompt, list, { limit });
+  }
   const criteria = { [NONE_ID]: NONE_CRITERION };
   for (const skill of list) {
     const name = String(skill?.name || '').trim();
@@ -192,10 +376,14 @@ function resolvePiggybackedSkill(skillAnswer, eligible, { alreadyUsed = null } =
  */
 function buildStandalonePayload({ prompt, recentWork = [], project = '', projectName = '', stack = '', question, redaction = true, secrets = [] }) {
   if (!question) return null;
-  const own = splitQuote(prompt).own;
-  const quoted = splitQuote(prompt).quoted;
+  const { own, quoted } = splitQuote(prompt);
+  const { askWindow } = extractAskWindow(own, {
+    headChars: 900,
+    tailChars: 900,
+    maxChars: LIMITS.promptChars,
+  });
   const rawState = {
-    latest_request: clip(own, LIMITS.promptChars),
+    latest_request: clip(askWindow, LIMITS.promptChars),
     ...(quoted ? { quoted_reply: clip(quoted, LIMITS.recentChars) } : {}),
     ...(projectName ? { project_name: projectName } : project ? { project } : {}),
     ...(stack ? { stack } : {}),
@@ -245,7 +433,10 @@ async function matchSkillStandalone({
   });
   if (fastUiMatch) return fastUiMatch;
   if (!router) return null;
-  const question = buildSkillQuestion(eligible);
+  const candidates = eligible.length > LIMITS.preFilterLimit
+    ? preFilterSkills(prompt, eligible, { limit: LIMITS.preFilterLimit })
+    : eligible;
+  const question = buildSkillQuestion(candidates);
   if (!question) return null;
   try {
     const c = routingConfig(router.getConfig());
@@ -277,7 +468,7 @@ async function matchSkillStandalone({
         signal,
       }, false, null, false);
     } else if (localOllama) {
-      const validIds = [NONE_ID, ...eligible.map((s) => s.name)];
+      const validIds = [NONE_ID, ...candidates.map((s) => s.name)];
       result = await router.callTier('local', {
         ...payload,
         timeout_ms: Math.max(c.timeout_ms, 10000),
@@ -319,7 +510,7 @@ async function matchSkillStandalone({
       }, false, guard, false);
     }
 
-    const validNames = eligible.map((s) => s.name);
+    const validNames = candidates.map((s) => s.name);
     const choice = readSkillChoice(result, validNames);
     return decideSkill(choice, { alreadyUsed });
   } catch (error) {
@@ -335,6 +526,7 @@ module.exports = {
   SKILL_INSTRUCTIONS,
   shouldMatchSkills,
   eligibleSkills,
+  preFilterSkills,
   buildSkillQuestion,
   alreadyUsedSkillsInSession,
   readSkillChoice,

@@ -201,9 +201,9 @@ const LIMITS = Object.freeze({
   scanned: 1500,          // of those, how many project scans may own, so a scan never crowds out hand-picked words
   scannedPerProject: 150, // and how many one project's scan may own
   perScan: 80,            // words one scan adds
-  promptTerms: 40,        // words in Whisper's `prompt` (it holds ~224 tokens)
-  promptChars: 480,       // identifiers cost several tokens each, so the prompt is also capped by length
-  cleanupTerms: 150,      // words handed to the cleanup model's prompt
+  promptTerms: 12,        // keep Whisper's `prompt` short & surgical so pauses never trigger prompt-echo loops
+  promptChars: 180,       // tight char budget prevents Whisper from hallucinating long vocabulary lists
+  cleanupTerms: 150,      // words handed to the cleanup model's prompt (phonetically gated in formatting-guard)
   sharedShare: 0.25,      // the largest part of any prefix of the ranked list that shared words may take
   suggestAfter: 3,        // separate messages an unfamiliar term must appear in before it is suggested
   pending: 200,           // unfamiliar terms being counted
@@ -719,21 +719,37 @@ function promptTerms(terms: readonly string[]): string[] {
   return picked;
 }
 
-/** Formats Whisper's conditioning prompt: anchors the active project name first, then top terms within the char cap. */
+// AI model labels (e.g. "Claude Opus 4.6", "Claude Haiku High", "Gemini 4 Neon") must NEVER be
+// injected into Whisper's `prompt` (<|startofprev|>): during pauses or non-English speech Whisper
+// auto-completes them into runaway loops ("Claude Opus, Claude Ous, Claude Soneller...").
+// Stage 2 cleanup handles model spellings safely via phonetically-gated `dictionaryTerms`.
+const WHISPER_MODEL_TERM_RE = /\b(?:claude|opus|sonnet|haiku|gemini|codex|chatgpt|gpt[-\s]?\d|gpt[-\s]?oss|grok|llama|qwen|mistral|deepseek|whisper)\b/i;
+
+/** Formats Whisper's conditioning prompt: compact, model-free domain terms within a strict cap. */
 function whisperPrompt(terms: readonly string[], { projectName = '' }: WhisperPromptOptions = {}): string {
   const cleanProject = String(projectName || '').replace(/\s+/g, ' ').trim();
-  const prefix = cleanProject && cleanProject.length <= MAX_TERM_LENGTH ? `Project: ${cleanProject}. ` : '';
-  const budget = LIMITS.promptChars - prefix.length;
-  if (budget <= 0) return prefix.slice(0, LIMITS.promptChars).trim();
-  const filtered = cleanProject ? terms.filter((term) => key(term) !== key(cleanProject)) : terms;
+  const candidates: string[] = [];
+  const seen = new Set<string>();
+  const push = (raw: string) => {
+    const val = String(raw || '').replace(/\s+/g, ' ').trim();
+    if (!val || val.length < 2 || val.length > MAX_TERM_LENGTH) return;
+    if (WHISPER_MODEL_TERM_RE.test(val)) return;
+    const k = key(val);
+    if (seen.has(k)) return;
+    seen.add(k);
+    candidates.push(val);
+  };
+  if (cleanProject && cleanProject.length <= MAX_TERM_LENGTH) push(cleanProject);
+  for (const term of terms || []) push(term);
+
   const picked: string[] = [];
   let chars = 0;
-  for (const term of filtered) {
-    if (picked.length >= LIMITS.promptTerms || chars + term.length + (picked.length ? 2 : 0) > budget) break;
+  for (const term of candidates) {
+    if (picked.length >= LIMITS.promptTerms || chars + term.length + (picked.length ? 2 : 0) > LIMITS.promptChars) break;
     picked.push(term);
     chars += term.length + (picked.length > 1 ? 2 : 0);
   }
-  return `${prefix}${picked.join(', ')}`.trim();
+  return picked.join(', ').trim();
 }
 
 /** What Settings shows: how many words there are, and how they split. Which of them reach a model is decided per recording and not shown. */

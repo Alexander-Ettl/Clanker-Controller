@@ -15,7 +15,20 @@
   const MAX_ACTIONS = 4;
   const MAX_ACTION_PROMPT = 1200;
   const MAX_STATE_KEYS = 16;
-  const SUPPORTED_TYPES = new Set(['chart', 'plot', 'calc', 'metric', 'compare', 'map', 'group', 'secure']);
+  const SUPPORTED_TYPES = new Set([
+    'chart',
+    'plot',
+    'calc',
+    'metric',
+    'compare',
+    'map',
+    'timeline',
+    'diff',
+    'checklist',
+    'group',
+    'secure',
+  ]);
+  const FORBIDDEN_PROTO_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
   const AGE_RECIPIENT = /^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$/;
   const SECURE_MAX_BYTES = 1024 * 1024;
   const UTF8_ENCODER = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
@@ -583,6 +596,128 @@
     return Number.isFinite(Number(v));
   }
 
+  function isForbiddenProtoKey(raw) {
+    return FORBIDDEN_PROTO_KEYS.has(String(raw ?? '').trim());
+  }
+
+  function containsForbiddenProtoKey(val, depth = 0) {
+    if (!val || typeof val !== 'object' || depth > MAX_JSON_DEPTH) return false;
+    if (Array.isArray(val)) {
+      for (let i = 0; i < val.length; i += 1) {
+        if (containsForbiddenProtoKey(val[i], depth + 1)) return true;
+      }
+      return false;
+    }
+    for (const key of Object.keys(val)) {
+      if (FORBIDDEN_PROTO_KEYS.has(key)) return true;
+      if (containsForbiddenProtoKey(val[key], depth + 1)) return true;
+    }
+    return false;
+  }
+
+  function parseTimelinePoint(raw) {
+    if (raw === null || raw === undefined || typeof raw === 'boolean') return null;
+    if (typeof raw === 'number') {
+      return Number.isFinite(raw) ? { kind: 'number', value: raw, display: null } : null;
+    }
+    const text = String(raw).trim();
+    if (!text || text.length > 36) return null;
+    if (/^-?\d+(?:\.\d+)?$/.test(text)) {
+      const n = Number(text);
+      return Number.isFinite(n) ? { kind: 'number', value: n, display: null } : null;
+    }
+    const timeMatch = /^(\d{1,2}):(\d{2})(?::(\d{2}))?$/.exec(text);
+    if (timeMatch) {
+      const hh = Number(timeMatch[1]);
+      const mm = Number(timeMatch[2]);
+      const ss = timeMatch[3] !== undefined ? Number(timeMatch[3]) : 0;
+      if (hh >= 0 && hh <= 48 && mm >= 0 && mm < 60 && ss >= 0 && ss < 60) {
+        return { kind: 'time', value: hh * 3600 + mm * 60 + ss, display: text, hasSeconds: timeMatch[3] !== undefined };
+      }
+    }
+    if (/^\d{4}-\d{2}-\d{2}(?:[T\s]\d{2}:\d{2}(?::\d{2})?(?:Z|[+-]\d{2}:?\d{2})?)?$/.test(text)) {
+      const ms = Date.parse(text);
+      if (Number.isFinite(ms)) return { kind: 'date', value: ms, display: text };
+    }
+    return null;
+  }
+
+  function formatTimelineTick(val, kind, unit) {
+    if (kind === 'time') {
+      const totalSec = Math.max(0, Math.round(val));
+      const hh = Math.floor(totalSec / 3600);
+      const mm = Math.floor((totalSec % 3600) / 60);
+      const ss = totalSec % 60;
+      const pad2 = (n) => String(n).padStart(2, '0');
+      return ss > 0 ? `${pad2(hh)}:${pad2(mm)}:${pad2(ss)}` : `${pad2(hh)}:${pad2(mm)}`;
+    }
+    if (kind === 'date') {
+      const d = new Date(val);
+      if (!Number.isFinite(d.getTime())) return '—';
+      const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+      return `${months[d.getUTCMonth()]} ${d.getUTCDate()}`;
+    }
+    return formatNumber(val, { unit });
+  }
+
+  function computeWordDiff(beforeText, afterText) {
+    const aStr = String(beforeText ?? '');
+    const bStr = String(afterText ?? '');
+    if (aStr === bStr) {
+      return {
+        before: aStr ? [{ op: 'eq', text: aStr }] : [],
+        after: bStr ? [{ op: 'eq', text: bStr }] : [],
+      };
+    }
+    const splitTokens = (s) => (s ? s.split(/(\s+)/).filter((t) => t.length > 0) : []);
+    const a = splitTokens(aStr);
+    const b = splitTokens(bStr);
+    // Bound LCS matrix size for strict performance guarantees on large clauses
+    if (a.length * b.length > 48000) {
+      return {
+        before: aStr ? [{ op: 'del', text: aStr }] : [],
+        after: bStr ? [{ op: 'ins', text: bStr }] : [],
+      };
+    }
+    const n = a.length;
+    const m = b.length;
+    const dp = new Array(n + 1);
+    for (let i = 0; i <= n; i += 1) dp[i] = new Uint16Array(m + 1);
+    for (let i = n - 1; i >= 0; i -= 1) {
+      for (let j = m - 1; j >= 0; j -= 1) {
+        if (a[i] === b[j]) dp[i][j] = dp[i + 1][j + 1] + 1;
+        else dp[i][j] = dp[i + 1][j] >= dp[i][j + 1] ? dp[i + 1][j] : dp[i][j + 1];
+      }
+    }
+    const beforeSegs = [];
+    const afterSegs = [];
+    const pushSeg = (arr, op, text) => {
+      if (!text) return;
+      const last = arr[arr.length - 1];
+      if (last && last.op === op) last.text += text;
+      else arr.push({ op, text });
+    };
+    let i = 0;
+    let j = 0;
+    while (i < n && j < m) {
+      if (a[i] === b[j]) {
+        pushSeg(beforeSegs, 'eq', a[i]);
+        pushSeg(afterSegs, 'eq', b[j]);
+        i += 1;
+        j += 1;
+      } else if (dp[i + 1][j] >= dp[i][j + 1]) {
+        pushSeg(beforeSegs, 'del', a[i]);
+        i += 1;
+      } else {
+        pushSeg(afterSegs, 'ins', b[j]);
+        j += 1;
+      }
+    }
+    while (i < n) { pushSeg(beforeSegs, 'del', a[i]); i += 1; }
+    while (j < m) { pushSeg(afterSegs, 'ins', b[j]); j += 1; }
+    return { before: beforeSegs, after: afterSegs };
+  }
+
   function sanitizeIdent(raw) {
     const clean = String(raw || '').replace(/[^a-zA-Z0-9_]/g, '');
     if (!clean || /^[0-9]/.test(clean) || FORBIDDEN_IDENT.has(clean)) return '';
@@ -1127,6 +1262,245 @@
       }
       if (!pins.length) return { ok: false, error: 'Map block requires at least one pin with valid lat/lng.' };
       return { ok: true, skipped, warnings, normalized: { ...spec, type, pins, isRoute: Boolean(spec.route) && pins.length >= 2, actions } };
+    }
+
+    if (type === 'timeline') {
+      if (containsForbiddenProtoKey(spec)) {
+        return { ok: false, error: 'Timeline block contains a forbidden prototype key.' };
+      }
+      const VALID_STATUS = new Set(['done', 'active', 'risk', 'info']);
+      const unit = typeof spec.unit === 'string' ? spec.unit.trim().slice(0, 16) : '';
+      const rawTracks = Array.isArray(spec.tracks) ? spec.tracks.slice(0, 12) : [];
+      const tracks = [];
+      let axisKind = null;
+      let minVal = Infinity;
+      let maxVal = -Infinity;
+
+      for (const [tIdx, rawTrack] of rawTracks.entries()) {
+        if (!rawTrack || typeof rawTrack !== 'object' || Array.isArray(rawTrack)) {
+          skip(`Track ${tIdx + 1} invalid`);
+          continue;
+        }
+        const trackLabel = String(rawTrack.label ?? rawTrack.name ?? `Track ${tracks.length + 1}`).trim().slice(0, 48);
+        const rawItems = Array.isArray(rawTrack.items) ? rawTrack.items.slice(0, 24) : [];
+        const items = [];
+        for (const [iIdx, rawItem] of rawItems.entries()) {
+          if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) {
+            skip(`Track ${tIdx + 1} item ${iIdx + 1} invalid`);
+            continue;
+          }
+          const label = String(rawItem.label ?? rawItem.name ?? '').trim().slice(0, 72);
+          const startPt = parseTimelinePoint(rawItem.start ?? rawItem.at);
+          if (!label || !startPt) {
+            skip(`Track ${tIdx + 1} item ${iIdx + 1} missing label or valid start`);
+            continue;
+          }
+          if (axisKind === null) axisKind = startPt.kind;
+          else if (axisKind !== startPt.kind) {
+            skip(`Track ${tIdx + 1} item ${iIdx + 1} incompatible start format`);
+            continue;
+          }
+          let endPt = null;
+          if (rawItem.end !== undefined && rawItem.end !== null && rawItem.end !== '') {
+            const parsedEnd = parseTimelinePoint(rawItem.end);
+            if (parsedEnd && parsedEnd.kind === axisKind) {
+              endPt = parsedEnd;
+            } else {
+              skip(`Track ${tIdx + 1} item ${iIdx + 1} invalid end value`);
+            }
+          }
+          const startVal = startPt.value;
+          const endVal = endPt ? Math.max(startVal, endPt.value) : startVal;
+          const isMilestone = !endPt || endVal <= startVal;
+          minVal = Math.min(minVal, startVal);
+          maxVal = Math.max(maxVal, endVal);
+          const rawStatus = String(rawItem.status || 'info').trim().toLowerCase();
+          const status = VALID_STATUS.has(rawStatus) ? rawStatus : 'info';
+          items.push({
+            label,
+            start: startVal,
+            end: endVal,
+            startDisplay: startPt.display || formatTimelineTick(startVal, axisKind, unit),
+            endDisplay: endPt ? (endPt.display || formatTimelineTick(endVal, axisKind, unit)) : '',
+            isMilestone,
+            note: String(rawItem.note ?? rawItem.detail ?? '').trim().slice(0, 220),
+            status,
+          });
+        }
+        if (items.length) {
+          tracks.push({ label: trackLabel, items });
+        } else {
+          skip(`Track "${trackLabel}" has no valid items`);
+        }
+      }
+
+      const rawEvents = Array.isArray(spec.events) ? spec.events.slice(0, 32) : [];
+      const events = [];
+      for (const [eIdx, rawEv] of rawEvents.entries()) {
+        if (!rawEv || typeof rawEv !== 'object' || Array.isArray(rawEv)) {
+          skip(`Event ${eIdx + 1} invalid`);
+          continue;
+        }
+        const label = String(rawEv.label ?? rawEv.name ?? '').trim().slice(0, 88);
+        const rawAt = rawEv.at ?? rawEv.start ?? rawEv.time ?? rawEv.date;
+        const at = rawAt !== undefined && rawAt !== null && typeof rawAt !== 'boolean'
+          ? String(rawAt).trim().slice(0, 36)
+          : '';
+        if (!label || !at) {
+          skip(`Event ${eIdx + 1} missing label or timestamp`);
+          continue;
+        }
+        const rawStatus = String(rawEv.status || 'info').trim().toLowerCase();
+        const status = VALID_STATUS.has(rawStatus) ? rawStatus : 'info';
+        events.push({
+          label,
+          at,
+          note: String(rawEv.note ?? rawEv.detail ?? '').trim().slice(0, 220),
+          status,
+        });
+      }
+
+      if (!tracks.length && !events.length) {
+        return { ok: false, error: 'Timeline block requires at least one valid track item or event.' };
+      }
+
+      const mode = tracks.length ? 'tracks' : 'events';
+      if (mode === 'tracks' && (!Number.isFinite(minVal) || !Number.isFinite(maxVal))) {
+        minVal = 0;
+        maxVal = 1;
+      }
+      if (mode === 'tracks' && maxVal <= minVal) {
+        maxVal = minVal + (axisKind === 'date' ? 86400000 : axisKind === 'time' ? 3600 : 1);
+      }
+
+      return {
+        ok: true,
+        skipped,
+        warnings,
+        normalized: {
+          ...spec,
+          type,
+          mode,
+          unit,
+          axisKind: axisKind || 'number',
+          minVal: Number.isFinite(minVal) ? minVal : 0,
+          maxVal: Number.isFinite(maxVal) ? maxVal : 1,
+          tracks,
+          events,
+          actions,
+        },
+      };
+    }
+
+    if (type === 'diff') {
+      if (containsForbiddenProtoKey(spec)) {
+        return { ok: false, error: 'Diff block contains a forbidden prototype key.' };
+      }
+      const VALID_SEVERITY = new Set(['high', 'medium', 'low']);
+      const beforeLabel = String(spec.beforeLabel || 'Before').trim().slice(0, 36) || 'Before';
+      const afterLabel = String(spec.afterLabel || 'After').trim().slice(0, 36) || 'After';
+      const items = [];
+
+      if (Array.isArray(spec.items) && spec.items.length) {
+        for (const [idx, rawItem] of spec.items.slice(0, 24).entries()) {
+          if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) {
+            skip(`Diff item ${idx + 1} invalid`);
+            continue;
+          }
+          if (rawItem.id !== undefined && isForbiddenProtoKey(rawItem.id)) {
+            skip(`Diff item ${idx + 1} has forbidden id`);
+            continue;
+          }
+          const hasBefore = typeof rawItem.before === 'string';
+          const hasAfter = typeof rawItem.after === 'string';
+          const before = hasBefore ? rawItem.before.slice(0, 1600) : '';
+          const after = hasAfter ? rawItem.after.slice(0, 1600) : '';
+          if (!before.trim() && !after.trim()) {
+            skip(`Diff item ${idx + 1} missing before/after text`);
+            continue;
+          }
+          const id = rawItem.id !== undefined && String(rawItem.id).trim()
+            ? String(rawItem.id).trim().slice(0, 48)
+            : `clause-${items.length + 1}`;
+          const label = String(rawItem.label ?? rawItem.title ?? id).trim().slice(0, 84);
+          const rawSev = typeof rawItem.severity === 'string' ? rawItem.severity.trim().toLowerCase() : '';
+          const severity = VALID_SEVERITY.has(rawSev) ? rawSev : '';
+          const note = String(rawItem.note ?? '').trim().slice(0, 240);
+          items.push({ id, label, before, after, note, severity });
+        }
+      } else if (typeof spec.before === 'string' || typeof spec.after === 'string') {
+        const before = typeof spec.before === 'string' ? spec.before.slice(0, 1600) : '';
+        const after = typeof spec.after === 'string' ? spec.after.slice(0, 1600) : '';
+        if (before.trim() || after.trim()) {
+          const rawSev = typeof spec.severity === 'string' ? spec.severity.trim().toLowerCase() : '';
+          items.push({
+            id: 'diff-1',
+            label: String(spec.label || spec.title || 'Revision').trim().slice(0, 84),
+            before,
+            after,
+            note: String(spec.note || '').trim().slice(0, 240),
+            severity: VALID_SEVERITY.has(rawSev) ? rawSev : '',
+          });
+        }
+      }
+
+      if (!items.length) {
+        return { ok: false, error: 'Diff block requires at least one valid item or before/after text.' };
+      }
+      return {
+        ok: true,
+        skipped,
+        warnings,
+        normalized: { ...spec, type, beforeLabel, afterLabel, items, actions },
+      };
+    }
+
+    if (type === 'checklist') {
+      if (containsForbiddenProtoKey(spec)) {
+        return { ok: false, error: 'Checklist block contains a forbidden prototype key.' };
+      }
+      const VALID_SEVERITY = new Set(['blocker', 'warn', 'info']);
+      const rawItems = Array.isArray(spec.items) ? spec.items.slice(0, 32) : [];
+      const items = [];
+      for (const [idx, rawItem] of rawItems.entries()) {
+        if (!rawItem || typeof rawItem !== 'object' || Array.isArray(rawItem)) {
+          skip(`Checklist item ${idx + 1} invalid`);
+          continue;
+        }
+        if (rawItem.id !== undefined && isForbiddenProtoKey(rawItem.id)) {
+          skip(`Checklist item ${idx + 1} has forbidden id`);
+          continue;
+        }
+        const label = String(rawItem.label ?? rawItem.title ?? '').trim().slice(0, 128);
+        if (!label) {
+          skip(`Checklist item ${idx + 1} missing label`);
+          continue;
+        }
+        const id = rawItem.id !== undefined && String(rawItem.id).trim()
+          ? String(rawItem.id).trim().slice(0, 48)
+          : `item-${items.length + 1}`;
+        const detail = String(rawItem.detail ?? rawItem.note ?? '').trim().slice(0, 240);
+        const rawSev = typeof rawItem.severity === 'string' ? rawItem.severity.trim().toLowerCase() : '';
+        const severity = VALID_SEVERITY.has(rawSev) ? rawSev : '';
+        const badge = String(rawItem.badge ?? '').trim().slice(0, 28);
+        items.push({
+          id,
+          label,
+          detail,
+          checked: Boolean(rawItem.checked),
+          severity,
+          badge,
+        });
+      }
+      if (!items.length) {
+        return { ok: false, error: 'Checklist block requires at least one valid item.' };
+      }
+      return {
+        ok: true,
+        skipped,
+        warnings,
+        normalized: { ...spec, type, items, actions },
+      };
     }
 
     return { ok: false, error: `Unsupported clanker-ui type "${type}".` };
@@ -1978,7 +2352,7 @@
     return wrap;
   }
 
-  function renderPlot(spec, { streaming = false, store = null } = {}) {
+  function renderPlot(spec, { streaming = false, store = null, emitState = null } = {}) {
     const { compiled, xMin, xMax, hasCustomRange, params } = spec;
 
     const numericStore = store || createNumericStore();
@@ -2181,6 +2555,16 @@
           valEl.textContent = formatNumber(v, { unit: p.unit });
           numericStore.set(p.name, v, input);
           if (!store) paint();
+          if (emitState) {
+            const values: Record<string, unknown> = {};
+            const parts = [];
+            for (const pr of params) {
+              const cur = numericStore.read(pr.name) ?? pr.value;
+              values[pr.name] = cur;
+              parts.push(`${pr.name}=${formatNumber(cur, { unit: pr.unit })}`);
+            }
+            emitState(parts.join(', '), values);
+          }
         });
         paramInputs.set(p.name, { input, valEl, unit: p.unit, min: p.min, max: p.max });
         row.append(head, input);
@@ -2205,7 +2589,7 @@
     return wrap;
   }
 
-  function renderCalc(spec, { streaming = false, store = null } = {}) {
+  function renderCalc(spec, { streaming = false, store = null, emitState = null } = {}) {
     const { inputs, outputs } = spec;
 
     const numericStore = store || createNumericStore();
@@ -2255,6 +2639,16 @@
           valEl.textContent = formatNumber(v, { prefix: inp.prefix, unit: inp.unit });
           numericStore.set(inp.name, v, input);
           if (!store) recompute();
+          if (emitState) {
+            const values: Record<string, unknown> = {};
+            const parts = [];
+            for (const item of inputs) {
+              const cur = numericStore.read(item.name) ?? item.value;
+              values[item.name] = cur;
+              parts.push(`${item.name}=${formatNumber(cur, { prefix: item.prefix, unit: item.unit })}`);
+            }
+            emitState(parts.join(', '), values);
+          }
         });
         inputRefs.set(inp.name, { input, valEl, prefix: inp.prefix, unit: inp.unit, kind: inp.kind, min: inp.min, max: inp.max });
         row.append(head, input);
@@ -3188,18 +3582,462 @@
     return wrap;
   }
 
-  function renderLeafBody(spec: any, { openExternal, onPrefillPrompt, onSecureSave, getSecureRecipients, fetchMapTile, streaming = false, store = null }: { openExternal?: any; onPrefillPrompt?: any; onSecureSave?: any; getSecureRecipients?: any; fetchMapTile?: any; streaming?: boolean; store?: any } = {}) {
+  const TIMELINE_STATUS_LABELS: Record<string, string> = {
+    done: 'Done',
+    active: 'Active',
+    risk: 'Risk',
+    info: 'Info',
+  };
+
+  function renderTimeline(spec, { streaming = false, emitState = null } = {}) {
+    const wrap = el('div', 'cui-timeline');
+    const readout = el('div', 'cui-readout cui-tl-detail');
+    readout.setAttribute('aria-live', 'polite');
+
+    const statusSet = new Set<string>();
+    if (spec.mode === 'tracks') {
+      for (const tr of spec.tracks) {
+        for (const it of tr.items) statusSet.add(it.status);
+      }
+    } else {
+      for (const ev of spec.events) statusSet.add(ev.status);
+    }
+
+    if (statusSet.size > 1) {
+      const legend = el('div', 'cui-tl-legend');
+      for (const st of ['done', 'active', 'risk', 'info']) {
+        if (!statusSet.has(st)) continue;
+        const chip = el('span', `cui-tl-leg-item is-${st}`);
+        chip.append(el('span', `cui-tl-dot is-${st}`), document.createTextNode(TIMELINE_STATUS_LABELS[st]));
+        legend.appendChild(chip);
+      }
+      wrap.appendChild(legend);
+    }
+
+    let selectedId: string | null = null;
+    let pinnedText = '';
+    const interactiveButtons: Array<{ id: string; btn: HTMLButtonElement }> = [];
+
+    const setHoverReadout = (text: string) => {
+      readout.textContent = text;
+    };
+    const clearHoverReadout = () => {
+      readout.textContent = pinnedText;
+    };
+
+    const toggleSelect = (id: string, text: string, payload: { label: string; track: string | null; span: string; status: string; note: string }) => {
+      if (streaming) return;
+      if (selectedId === id) {
+        selectedId = null;
+        pinnedText = '';
+      } else {
+        selectedId = id;
+        pinnedText = text;
+      }
+      for (const entry of interactiveButtons) {
+        const active = entry.id === selectedId;
+        entry.btn.classList.toggle('is-selected', active);
+        entry.btn.setAttribute('aria-pressed', String(active));
+      }
+      readout.textContent = pinnedText;
+      if (emitState) {
+        if (selectedId) {
+          emitState(`selected: ${payload.label} (${payload.span})`, {
+            selected: payload.label,
+            track: payload.track,
+            span: payload.span,
+            status: payload.status,
+            note: payload.note,
+          });
+        } else {
+          emitState('', { selected: null });
+        }
+      }
+    };
+
+    if (spec.mode === 'tracks') {
+      const { minVal, maxVal, axisKind, unit, tracks } = spec;
+      const span = Math.max(1e-9, maxVal - minVal);
+      const tickCount = 4;
+      const axisRow = el('div', 'cui-tl-axis-row');
+      axisRow.appendChild(el('div', 'cui-tl-axis-spacer'));
+      const axisTrack = el('div', 'cui-tl-axis-track');
+      for (let i = 0; i <= tickCount; i += 1) {
+        const frac = i / tickCount;
+        const val = minVal + frac * span;
+        const tick = el('span', `cui-tl-tick${i === 0 ? ' is-start' : i === tickCount ? ' is-end' : ''}`, formatTimelineTick(val, axisKind, unit));
+        tick.style.left = `${(frac * 100).toFixed(2)}%`;
+        axisTrack.appendChild(tick);
+      }
+      axisRow.appendChild(axisTrack);
+      wrap.appendChild(axisRow);
+
+      const tracksEl = el('div', 'cui-tl-tracks');
+      tracks.forEach((tr, tIdx) => {
+        const row = el('div', 'cui-tl-track-row');
+        const trackLbl = el('div', 'cui-tl-track-label', tr.label);
+        trackLbl.title = tr.label;
+        const lane = el('div', 'cui-tl-lane');
+
+        // Quiet vertical hairline guides matching axis ticks
+        for (let i = 1; i < tickCount; i += 1) {
+          const guide = el('span', 'cui-tl-guide');
+          guide.style.left = `${((i / tickCount) * 100).toFixed(2)}%`;
+          lane.appendChild(guide);
+        }
+
+        tr.items.forEach((it, iIdx) => {
+          const itemId = `t${tIdx}-i${iIdx}`;
+          const leftPct = Math.max(0, Math.min(100, ((it.start - minVal) / span) * 100));
+          const spanText = it.isMilestone
+            ? it.startDisplay
+            : `${it.startDisplay}–${it.endDisplay}`;
+          const detailText = `${tr.label} · ${it.label} · ${spanText}${it.note ? ` — ${it.note}` : ''}`;
+
+          const btn = el('button', `cui-tl-item is-${it.status}${it.isMilestone ? ' is-milestone' : ' is-bar'}`) as HTMLButtonElement;
+          btn.type = 'button';
+          btn.dataset.tlItem = it.label;
+          btn.setAttribute('aria-pressed', 'false');
+          btn.setAttribute('aria-label', detailText);
+          btn.title = detailText;
+          if (streaming) btn.disabled = true;
+
+          if (it.isMilestone) {
+            btn.style.left = `${leftPct.toFixed(2)}%`;
+            btn.appendChild(el('span', 'cui-tl-diamond'));
+          } else {
+            const rawWidthPct = ((it.end - it.start) / span) * 100;
+            const widthPct = Math.max(3.5, Math.min(100 - leftPct, rawWidthPct));
+            btn.style.left = `${leftPct.toFixed(2)}%`;
+            btn.style.width = `${widthPct.toFixed(2)}%`;
+            btn.appendChild(el('span', 'cui-tl-bar-label', it.label));
+          }
+
+          btn.addEventListener('pointerenter', () => setHoverReadout(detailText));
+          btn.addEventListener('focus', () => setHoverReadout(detailText));
+          btn.addEventListener('pointerleave', clearHoverReadout);
+          btn.addEventListener('blur', clearHoverReadout);
+          btn.addEventListener('click', () => toggleSelect(itemId, detailText, {
+            label: it.label,
+            track: tr.label,
+            span: spanText,
+            status: it.status,
+            note: it.note,
+          }));
+
+          interactiveButtons.push({ id: itemId, btn });
+          lane.appendChild(btn);
+        });
+
+        row.append(trackLbl, lane);
+        tracksEl.appendChild(row);
+      });
+      wrap.appendChild(tracksEl);
+    } else {
+      const list = el('div', 'cui-tl-events');
+      spec.events.forEach((ev, idx) => {
+        const itemId = `e${idx}`;
+        const detailText = `${ev.at} · ${ev.label}${ev.note ? ` — ${ev.note}` : ''}`;
+        const btn = el('button', `cui-tl-event is-${ev.status}`) as HTMLButtonElement;
+        btn.type = 'button';
+        btn.dataset.tlItem = ev.label;
+        btn.setAttribute('aria-pressed', 'false');
+        btn.setAttribute('aria-label', detailText);
+        if (streaming) btn.disabled = true;
+
+        const rail = el('span', 'cui-tl-event-rail');
+        rail.appendChild(el('span', `cui-tl-dot is-${ev.status}`));
+        const body = el('span', 'cui-tl-event-body');
+        const head = el('span', 'cui-tl-event-head');
+        head.append(el('span', 'cui-tl-event-at', ev.at), el('span', 'cui-tl-event-label', ev.label));
+        body.appendChild(head);
+        if (ev.note) body.appendChild(el('span', 'cui-tl-event-note', ev.note));
+        btn.append(rail, body);
+
+        btn.addEventListener('pointerenter', () => setHoverReadout(detailText));
+        btn.addEventListener('focus', () => setHoverReadout(detailText));
+        btn.addEventListener('pointerleave', clearHoverReadout);
+        btn.addEventListener('blur', clearHoverReadout);
+        btn.addEventListener('click', () => toggleSelect(itemId, detailText, {
+          label: ev.label,
+          track: null,
+          span: ev.at,
+          status: ev.status,
+          note: ev.note,
+        }));
+
+        interactiveButtons.push({ id: itemId, btn });
+        list.appendChild(btn);
+      });
+      wrap.appendChild(list);
+    }
+
+    wrap.appendChild(readout);
+    return wrap;
+  }
+
+  function renderDiff(spec, { streaming = false, emitState = null } = {}) {
+    const { items, beforeLabel, afterLabel } = spec;
+    const wrap = el('div', 'cui-diff');
+    const summaryRow = el('div', 'cui-diff-summary');
+    summaryRow.setAttribute('aria-live', 'polite');
+
+    const decisions = new Map<string, 'accepted' | 'flagged'>();
+
+    const updateSummary = (notify = false) => {
+      const accepted: string[] = [];
+      const flagged: string[] = [];
+      const plainDecisions: Record<string, string> = {};
+      for (const it of items) {
+        const d = decisions.get(it.id);
+        if (d === 'accepted') {
+          accepted.push(it.label);
+          plainDecisions[it.id] = 'accepted';
+        } else if (d === 'flagged') {
+          flagged.push(it.label);
+          plainDecisions[it.id] = 'flagged';
+        }
+      }
+      const pending = items.length - accepted.length - flagged.length;
+      const parts: string[] = [];
+      if (flagged.length) parts.push(`${flagged.length} flagged`);
+      if (accepted.length) parts.push(`${accepted.length} accepted`);
+      if (pending > 0) parts.push(`${pending} pending`);
+      summaryRow.textContent = parts.join(' · ') || `${items.length} ${items.length === 1 ? 'change' : 'changes'}`;
+
+      if (notify && emitState) {
+        const deltaParts: string[] = [];
+        if (flagged.length) {
+          const preview = flagged.slice(0, 2).join(', ') + (flagged.length > 2 ? ` +${flagged.length - 2}` : '');
+          deltaParts.push(`${flagged.length} flagged (${preview})`);
+        }
+        if (accepted.length) deltaParts.push(`${accepted.length} accepted`);
+        emitState(deltaParts.join(', '), {
+          accepted,
+          flagged,
+          acceptedCount: accepted.length,
+          flaggedCount: flagged.length,
+          pendingCount: pending,
+          decisions: plainDecisions,
+        });
+      }
+    };
+
+    wrap.appendChild(summaryRow);
+
+    const list = el('div', 'cui-diff-list');
+    for (const item of items) {
+      const hunk = el('div', 'cui-diff-hunk');
+      hunk.dataset.diffId = item.id;
+
+      const hunkHead = el('div', 'cui-diff-hunk-head');
+      const titleGroup = el('div', 'cui-diff-hunk-titles');
+      titleGroup.appendChild(el('span', 'cui-diff-hunk-label', item.label));
+      if (item.severity) {
+        const sevLabel = item.severity[0].toUpperCase() + item.severity.slice(1);
+        titleGroup.appendChild(el('span', `cui-diff-sev is-${item.severity}`, sevLabel));
+      }
+
+      const controls = el('div', 'cui-diff-pills');
+      const acceptBtn = el('button', 'cui-diff-pill is-accept', 'Accept') as HTMLButtonElement;
+      acceptBtn.type = 'button';
+      acceptBtn.dataset.diffAction = 'accept';
+      acceptBtn.setAttribute('aria-pressed', 'false');
+      const flagBtn = el('button', 'cui-diff-pill is-flag', 'Flag') as HTMLButtonElement;
+      flagBtn.type = 'button';
+      flagBtn.dataset.diffAction = 'flag';
+      flagBtn.setAttribute('aria-pressed', 'false');
+      if (streaming) {
+        acceptBtn.disabled = true;
+        flagBtn.disabled = true;
+      }
+
+      const syncHunkState = () => {
+        const cur = decisions.get(item.id) || null;
+        hunk.classList.toggle('is-accepted', cur === 'accepted');
+        hunk.classList.toggle('is-flagged', cur === 'flagged');
+        acceptBtn.classList.toggle('is-active', cur === 'accepted');
+        acceptBtn.setAttribute('aria-pressed', String(cur === 'accepted'));
+        flagBtn.classList.toggle('is-active', cur === 'flagged');
+        flagBtn.setAttribute('aria-pressed', String(cur === 'flagged'));
+      };
+
+      acceptBtn.addEventListener('click', () => {
+        if (streaming) return;
+        if (decisions.get(item.id) === 'accepted') decisions.delete(item.id);
+        else decisions.set(item.id, 'accepted');
+        syncHunkState();
+        updateSummary(true);
+      });
+      flagBtn.addEventListener('click', () => {
+        if (streaming) return;
+        if (decisions.get(item.id) === 'flagged') decisions.delete(item.id);
+        else decisions.set(item.id, 'flagged');
+        syncHunkState();
+        updateSummary(true);
+      });
+
+      controls.append(acceptBtn, flagBtn);
+      hunkHead.append(titleGroup, controls);
+      hunk.appendChild(hunkHead);
+
+      const diffSegs = computeWordDiff(item.before, item.after);
+      const grid = el('div', 'cui-diff-panes');
+
+      const beforePane = el('div', 'cui-diff-pane is-before');
+      beforePane.appendChild(el('div', 'cui-diff-pane-label', beforeLabel));
+      const beforeBody = el('div', 'cui-diff-pane-body');
+      if (diffSegs.before.length) {
+        for (const seg of diffSegs.before) {
+          if (seg.op === 'del') beforeBody.appendChild(el('del', 'cui-diff-del', seg.text));
+          else beforeBody.appendChild(document.createTextNode(seg.text));
+        }
+      } else {
+        beforeBody.appendChild(el('span', 'cui-diff-empty', '—'));
+      }
+      beforePane.appendChild(beforeBody);
+
+      const afterPane = el('div', 'cui-diff-pane is-after');
+      afterPane.appendChild(el('div', 'cui-diff-pane-label', afterLabel));
+      const afterBody = el('div', 'cui-diff-pane-body');
+      if (diffSegs.after.length) {
+        for (const seg of diffSegs.after) {
+          if (seg.op === 'ins') afterBody.appendChild(el('ins', 'cui-diff-ins', seg.text));
+          else afterBody.appendChild(document.createTextNode(seg.text));
+        }
+      } else {
+        afterBody.appendChild(el('span', 'cui-diff-empty', '—'));
+      }
+      afterPane.appendChild(afterBody);
+
+      grid.append(beforePane, afterPane);
+      hunk.appendChild(grid);
+      if (item.note) hunk.appendChild(el('div', 'cui-diff-note', item.note));
+      list.appendChild(hunk);
+    }
+
+    wrap.appendChild(list);
+    updateSummary(false);
+    return wrap;
+  }
+
+  const CHECK_SEV_LABELS: Record<string, string> = {
+    blocker: 'Blocker',
+    warn: 'Warn',
+    info: 'Info',
+  };
+
+  function renderChecklist(spec, { streaming = false, emitState = null } = {}) {
+    const { items } = spec;
+    const wrap = el('div', 'cui-checklist');
+
+    const progressHead = el('div', 'cui-check-progress');
+    const progressText = el('span', 'cui-check-progress-text');
+    progressText.setAttribute('aria-live', 'polite');
+    const blockerText = el('span', 'cui-check-blocker-text');
+    progressHead.append(progressText, blockerText);
+
+    const barTrack = el('div', 'cui-check-bar-track');
+    const barFill = el('div', 'cui-check-bar-fill');
+    barTrack.appendChild(barFill);
+
+    const state = items.map((it) => Boolean(it.checked));
+
+    const updateProgress = (notify = false) => {
+      const checked: string[] = [];
+      const unchecked: string[] = [];
+      let openBlockers = 0;
+      items.forEach((it, idx) => {
+        if (state[idx]) {
+          checked.push(it.label);
+        } else {
+          unchecked.push(it.label);
+          if (it.severity === 'blocker') openBlockers += 1;
+        }
+      });
+      const done = checked.length;
+      const total = items.length;
+      const remaining = total - done;
+      const pct = total > 0 ? (done / total) * 100 : 0;
+
+      progressText.textContent = `${done} / ${total} done`;
+      blockerText.textContent = openBlockers > 0
+        ? `${openBlockers} ${openBlockers === 1 ? 'blocker' : 'blockers'} open`
+        : (remaining === 0 ? 'All clear' : '');
+      blockerText.className = `cui-check-blocker-text${openBlockers > 0 ? ' is-blocker' : remaining === 0 ? ' is-clear' : ''}`;
+      barFill.style.width = `${pct.toFixed(1)}%`;
+      barFill.classList.toggle('is-complete', remaining === 0);
+
+      if (notify && emitState) {
+        const suffix = openBlockers > 0
+          ? `, ${openBlockers} ${openBlockers === 1 ? 'blocker' : 'blockers'} open`
+          : (remaining === 0 ? ', all clear' : '');
+        emitState(`${done}/${total} checked${suffix}`, {
+          checked,
+          unchecked,
+          done,
+          total,
+          remaining,
+          openBlockers,
+        });
+      }
+    };
+
+    const list = el('div', 'cui-check-list');
+    items.forEach((item, idx) => {
+      const row = el('label', `cui-check-row${state[idx] ? ' is-checked' : ''}${item.severity ? ` is-sev-${item.severity}` : ''}`);
+      row.dataset.checkId = item.id;
+
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.className = 'cui-check-input';
+      input.checked = state[idx];
+      if (streaming) input.disabled = true;
+
+      const body = el('span', 'cui-check-body');
+      body.appendChild(el('span', 'cui-check-label', item.label));
+      if (item.detail) body.appendChild(el('span', 'cui-check-detail', item.detail));
+
+      const tags = el('span', 'cui-check-tags');
+      if (item.severity && CHECK_SEV_LABELS[item.severity]) {
+        tags.appendChild(el('span', `cui-check-sev is-${item.severity}`, CHECK_SEV_LABELS[item.severity]));
+      }
+      if (item.badge) {
+        tags.appendChild(el('span', 'cui-check-badge', item.badge));
+      }
+
+      input.addEventListener('change', () => {
+        if (streaming) return;
+        state[idx] = input.checked;
+        row.classList.toggle('is-checked', input.checked);
+        updateProgress(true);
+      });
+
+      row.append(input, body);
+      if (tags.childNodes.length) row.appendChild(tags);
+      list.appendChild(row);
+    });
+
+    wrap.append(progressHead, barTrack, list);
+    updateProgress(false);
+    return wrap;
+  }
+
+  function renderLeafBody(spec: any, { openExternal, onPrefillPrompt, onSecureSave, getSecureRecipients, fetchMapTile, streaming = false, store = null, emitState = null }: { openExternal?: any; onPrefillPrompt?: any; onSecureSave?: any; getSecureRecipients?: any; fetchMapTile?: any; streaming?: boolean; store?: any; emitState?: any } = {}) {
     if (spec.type === 'secure') return renderSecure(spec, { onSecureSave, getSecureRecipients, streaming });
     if (spec.type === 'chart') return renderChart(spec);
-    if (spec.type === 'plot') return renderPlot(spec, { streaming, store });
-    if (spec.type === 'calc') return renderCalc(spec, { streaming, store });
+    if (spec.type === 'plot') return renderPlot(spec, { streaming, store, emitState });
+    if (spec.type === 'calc') return renderCalc(spec, { streaming, store, emitState });
     if (spec.type === 'metric') return renderMetric(spec, { store });
     if (spec.type === 'compare') return renderCompare(spec, { streaming });
     if (spec.type === 'map') return renderMap(spec, { openExternal, fetchMapTile, streaming });
+    if (spec.type === 'timeline') return renderTimeline(spec, { streaming, emitState });
+    if (spec.type === 'diff') return renderDiff(spec, { streaming, emitState });
+    if (spec.type === 'checklist') return renderChecklist(spec, { streaming, emitState });
     return null;
   }
 
-  function renderGroup(spec: any, { openExternal, onPrefillPrompt, fetchMapTile, streaming = false, store = null }: { openExternal?: any; onPrefillPrompt?: any; fetchMapTile?: any; streaming?: boolean; store?: any } = {}) {
+  function renderGroup(spec: any, { openExternal, onPrefillPrompt, fetchMapTile, streaming = false, store = null, onStateChange = null, blockId = '' }: { openExternal?: any; onPrefillPrompt?: any; fetchMapTile?: any; streaming?: boolean; store?: any; onStateChange?: any; blockId?: string } = {}) {
     const groupStore = store || createNumericStore(spec.state);
     // Pre-seed state from all child params/inputs so sibling expressions see every variable on first paint.
     for (const child of spec.items) {
@@ -3212,7 +4050,7 @@
 
     const wrap = el('div', `cui-group cui-group-${spec.layout}`);
 
-    const buildSubcard = (child, { showTitle = true } = {}) => {
+    const buildSubcard = (child, { showTitle = true, childIndex = 0 } = {}) => {
       const sub = el('div', `cui-subcard cui-type-${child.type}${child.variant ? ` cui-variant-${child.variant}` : ''}`);
       sub.dataset.cuiType = child.type;
       if (showTitle && (child.title || child.subtitle || child.headline || child.delta || child.badge)) {
@@ -3241,7 +4079,23 @@
         if (child.badge) subHead.appendChild(el('span', 'cui-head-badge', String(child.badge)));
         sub.appendChild(subHead);
       }
-      const childBody = renderLeafBody(child, { openExternal, onPrefillPrompt, fetchMapTile, streaming, store: groupStore });
+      const childEmitState = typeof onStateChange === 'function'
+        ? (summary: string, values: Record<string, unknown>) => {
+          if (streaming) return;
+          const fallbackTitle = child.type ? child.type[0].toUpperCase() + child.type.slice(1) : 'Widget';
+          const title = String(child.title || child.tabLabel || spec.title || fallbackTitle).trim().slice(0, 64);
+          try {
+            onStateChange({
+              blockId: `${blockId || 'cui-grp'}:${childIndex}`,
+              title,
+              type: child.type,
+              summary: String(summary || '').trim(),
+              values: values && typeof values === 'object' ? values : {},
+            });
+          } catch { /* ignore listener errors */ }
+        }
+        : null;
+      const childBody = renderLeafBody(child, { openExternal, onPrefillPrompt, fetchMapTile, streaming, store: groupStore, emitState: childEmitState });
       if (childBody) sub.appendChild(childBody);
       if (child.type === 'chart' && child.note) sub.appendChild(el('div', 'cui-card-note', String(child.note)));
       const childActions = renderActions(child.actions, groupStore, { onPrefillPrompt, streaming });
@@ -3298,7 +4152,7 @@
         panel.setAttribute('role', 'tabpanel');
         panel.setAttribute('aria-labelledby', tabId);
         panel.hidden = idx !== 0;
-        panel.appendChild(buildSubcard(child, { showTitle: Boolean(child.subtitle) }));
+        panel.appendChild(buildSubcard(child, { showTitle: Boolean(child.subtitle), childIndex: idx }));
         panels.push(panel);
       });
 
@@ -3306,9 +4160,9 @@
       return wrap;
     }
 
-    for (const child of spec.items) {
-      wrap.appendChild(buildSubcard(child, { showTitle: true }));
-    }
+    spec.items.forEach((child, idx) => {
+      wrap.appendChild(buildSubcard(child, { showTitle: true, childIndex: idx }));
+    });
     return wrap;
   }
 
@@ -3318,7 +4172,7 @@
    * items arrive, falling back to an informative `.cui-pending` pill until enough data is present.
    * Returns a DOM node (or `null` when callers should fall back to a plain code block).
    */
-  function render(rawCode, { complete = true, openExternal = null, onPrefillPrompt = null, onSecureSave = null, getSecureRecipients = null, fetchMapTile = null, buildFallback = null } = {}) {
+  function render(rawCode, { complete = true, openExternal = null, onPrefillPrompt = null, onSecureSave = null, getSecureRecipients = null, fetchMapTile = null, buildFallback = null, onStateChange = null, blockId = null } = {}) {
     const streaming = !complete;
     const parsed = streaming ? parsePartialSpec(rawCode) : parseSpec(rawCode);
     if (!parsed.ok) {
@@ -3345,11 +4199,29 @@
     }
 
     const spec = prepared.normalized;
+    const resolvedBlockId = typeof blockId === 'string' && blockId.trim() ? blockId.trim() : nextUid('blk');
     const blockStore = createNumericStore(spec.type === 'group' ? spec.state : null);
+    const emitState = typeof onStateChange === 'function'
+      ? (summary: string, values: Record<string, unknown>) => {
+        if (streaming) return;
+        const fallbackTitle = spec.type ? spec.type[0].toUpperCase() + spec.type.slice(1) : 'Widget';
+        const title = String(spec.title || fallbackTitle).trim().slice(0, 64);
+        try {
+          onStateChange({
+            blockId: resolvedBlockId,
+            title,
+            type: spec.type,
+            summary: String(summary || '').trim(),
+            values: values && typeof values === 'object' ? values : {},
+          });
+        } catch { /* ignore listener errors */ }
+      }
+      : null;
+
     let body;
     try {
-      if (spec.type === 'group') body = renderGroup(spec, { openExternal, onPrefillPrompt, fetchMapTile, streaming, store: blockStore });
-      else body = renderLeafBody(spec, { openExternal, onPrefillPrompt, onSecureSave, getSecureRecipients, fetchMapTile, streaming, store: blockStore });
+      if (spec.type === 'group') body = renderGroup(spec, { openExternal, onPrefillPrompt, fetchMapTile, streaming, store: blockStore, onStateChange, blockId: resolvedBlockId });
+      else body = renderLeafBody(spec, { openExternal, onPrefillPrompt, onSecureSave, getSecureRecipients, fetchMapTile, streaming, store: blockStore, emitState });
       if (!body) return typeof buildFallback === 'function' ? buildFallback() : null;
     } catch {
       if (streaming) {
@@ -3362,6 +4234,7 @@
 
     const card = el('section', `cui-card cui-type-${spec.type}${spec.type === 'chart' && spec.variant ? ` cui-variant-${spec.variant}` : ''}${spec.type === 'group' ? ` cui-layout-${spec.layout}` : ''}${streaming ? ' is-streaming' : ''}`);
     card.dataset.cuiType = spec.type;
+    card.dataset.cuiBlockId = resolvedBlockId;
     if (streaming) card.dataset.cuiStreaming = '1';
     const head = el('header', 'cui-head');
     const titles = el('div', 'cui-titles');
@@ -3447,6 +4320,7 @@
     prepareSpec,
     interpolateTemplate,
     parseCompareSortKey,
+    computeWordDiff,
     createNumericStore,
     render,
   };

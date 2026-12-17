@@ -778,6 +778,513 @@ async function runVisualPostPass({
   );
 }
 
+const RE_HAS_URL = /\b(?:https?:\/\/|file:\/\/\/)/i;
+const RE_GEO_CONTEXT = /\b(?:map|route|stops?|coordinates?|wgs84|gps|lat(?:itude)?|lng|lon(?:gitude)?|km|miles|distance|location|city|cities|campus|airport|hotel|station|karte|strecke|koordinaten|standort|entfernung)\b/i;
+const RE_ROUTE_CONTEXT = /\b(?:route|itinerary|trip|stops?|driving|walking|cycling|flight|strecke|etappe|zwischenstopp)\b/i;
+const RE_BAD_CELL_VALUE = /^(?:nan|[+-]?infinity|undefined|null)$/i;
+const RE_HTML_TAG = /<\/?(?:script|iframe|object|embed|style|svg)\b/i;
+const RE_CODE_LINE_PREFIX = /^(?:const|let|var|function|class|import|export|return|if|for|while|switch|def|fn|pub|struct|enum)\s+/i;
+
+interface DeterministicLiftToolSignals {
+  hasBenchmarkDelta?: boolean;
+  hasNumericTable?: boolean;
+  hasCoords?: boolean;
+}
+
+interface DeterministicLiftOptions {
+  toolSignals?: DeterministicLiftToolSignals;
+  interrupted?: boolean;
+  error?: boolean;
+  compact?: boolean;
+}
+
+interface DeterministicLiftResult {
+  applied: boolean;
+  text: string;
+  reason: string;
+  blockTypes: string[];
+  tier: 'deterministic';
+  latencyMs: number;
+}
+
+function stripInlineMd(raw: string): string {
+  return String(raw || '')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Computes a per-line boolean mask indicating which lines are outside fenced code blocks. */
+function computeOutsideFenceMask(lines: string[]): boolean[] {
+  const mask = new Array<boolean>(lines.length).fill(true);
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (!inFence) {
+      const open = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+      if (open) {
+        inFence = true;
+        fenceChar = open[1][0];
+        fenceLen = open[1].length;
+        mask[i] = false;
+      }
+    } else {
+      mask[i] = false;
+      const close = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line);
+      if (close && close[1][0] === fenceChar && close[1].length >= fenceLen) {
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+      }
+    }
+  }
+  return mask;
+}
+
+function inferLiftTitle(lines: string[], beforeLine: number, fallback: string): string {
+  let checked = 0;
+  for (let i = beforeLine - 1; i >= 0 && checked < 3; i--) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    checked += 1;
+    const heading = /^#{1,4}\s+(.+)$/.exec(line);
+    if (heading) {
+      const clean = stripInlineMd(heading[1]).replace(/:\s*$/, '').trim();
+      if (clean && clean.length <= 64 && !RE_HAS_URL.test(clean)) return clean;
+    }
+    if (line.endsWith(':') && line.length <= 68 && !RE_HAS_URL.test(line)) {
+      const clean = stripInlineMd(line.slice(0, -1)).trim();
+      if (clean && clean.length >= 4 && clean.length <= 64) return clean;
+    }
+    break;
+  }
+  return fallback.slice(0, 64);
+}
+
+function splitMarkdownTableRow(line: string): string[] | null {
+  const trimmed = line.trim();
+  if (!trimmed.includes('|')) return null;
+  let body = trimmed;
+  if (body.startsWith('|')) body = body.slice(1);
+  if (body.endsWith('|') && !body.endsWith('\\|')) body = body.slice(0, -1);
+  const rawCells = body.split(/(?<!\\)\|/);
+  if (rawCells.length < 2) return null;
+  return rawCells.map((c) => c.replace(/\\\|/g, '|').trim());
+}
+
+function isMarkdownTableSeparator(cells: string[]): boolean {
+  return cells.length >= 2 && cells.every((c) => /^:?-{2,}:?$/.test(c.trim()));
+}
+
+function parsePureNumericCell(raw: string): { value: number; prefix: string; unit: string } | null {
+  const cleaned = stripInlineMd(raw);
+  if (!cleaned || RE_BAD_CELL_VALUE.test(cleaned)) return null;
+  const m = /^([$€£¥])?\s*([+-−]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)\s*(%|ms|s|k|K|M|B|KB|MB|GB|TB|req\/s|ops\/s|tok\/s|MB\/s|USD|EUR|€|\$|x|×|km|m|px|pts|pp)?$/.exec(cleaned);
+  if (!m) return null;
+  const numStr = m[2].replace(/−/g, '-').replace(/,/g, '');
+  const value = Number(numStr);
+  if (!Number.isFinite(value)) return null;
+  let prefix = m[1] || '';
+  let unit = m[3] || '';
+  if (!prefix && (unit === '$' || unit === '€')) {
+    prefix = unit;
+    unit = '';
+  }
+  return { value, prefix, unit };
+}
+
+function normalizeCompareCell(raw: string): string | boolean {
+  const cleaned = stripInlineMd(raw);
+  if (!cleaned) return '—';
+  const low = cleaned.toLowerCase();
+  if (low === 'yes' || low === 'true' || cleaned === '✓' || cleaned === '✅') return true;
+  if (low === 'no' || low === 'false' || cleaned === '✗' || cleaned === '❌') return false;
+  return cleaned;
+}
+
+function hasUnsafeCellContent(raw: string): boolean {
+  const cleaned = stripInlineMd(raw);
+  if (RE_BAD_CELL_VALUE.test(cleaned)) return true;
+  if (RE_HTML_TAG.test(raw)) return true;
+  if (FORBIDDEN_JSON_KEYS.has(cleaned)) return true;
+  return false;
+}
+
+/**
+ * Extractor (a): Lifts a clean Markdown table outside code fences to:
+ * - `chart` (`bar`/`hbar`) when strictly 2 columns and column 2 is purely numeric (consistent unit), or
+ * - `compare` when >= 3 columns and >= 2 data rows.
+ */
+function extractMarkdownTableCandidate(
+  lines: string[],
+  outsideFence: boolean[],
+): { spec: Record<string, any>; startLine: number; endLine: number; kind: 'compare' | 'chart'; rawTable: string } | null {
+  for (let i = 0; i < lines.length - 2; i++) {
+    if (!outsideFence[i] || !outsideFence[i + 1]) continue;
+    const header = splitMarkdownTableRow(lines[i]);
+    if (!header || header.length < 2 || header.length > 9) continue;
+    const sep = splitMarkdownTableRow(lines[i + 1]);
+    if (!sep || sep.length !== header.length || !isMarkdownTableSeparator(sep)) continue;
+
+    // Collect contiguous table rows until blank line, non-table line, or code fence.
+    let endLine = i + 1;
+    const rawRows: string[][] = [];
+    let malformed = false;
+
+    for (let j = i + 2; j < lines.length; j++) {
+      if (!outsideFence[j]) break;
+      const line = lines[j].trim();
+      if (!line || !line.includes('|')) break;
+      const row = splitMarkdownTableRow(lines[j]);
+      if (!row || row.length !== header.length) {
+        malformed = true;
+        break;
+      }
+      rawRows.push(row);
+      endLine = j;
+    }
+
+    if (malformed) {
+      i = endLine;
+      continue;
+    }
+    if (rawRows.length < 2 || rawRows.length > 25) {
+      i = endLine;
+      continue;
+    }
+
+    const cleanHeaders = header.map(stripInlineMd);
+    if (cleanHeaders.some((h) => !h || hasUnsafeCellContent(h))) {
+      i = endLine;
+      continue;
+    }
+    if (rawRows.some((r) => !stripInlineMd(r[0]) || r.some((cell) => hasUnsafeCellContent(cell)))) {
+      i = endLine;
+      continue;
+    }
+
+    const rawTable = lines.slice(i, endLine + 1).join('\n');
+
+    // Case a1: Strictly 2 columns where column 2 is purely numeric -> chart (bar/hbar).
+    if (header.length === 2) {
+      if (rawRows.length > 20) {
+        i = endLine;
+        continue;
+      }
+      const parsedNums: Array<{ label: string; value: number; prefix: string; unit: string }> = [];
+      let allNumeric = true;
+      for (const row of rawRows) {
+        const parsed = parsePureNumericCell(row[1]);
+        if (!parsed) {
+          allNumeric = false;
+          break;
+        }
+        parsedNums.push({
+          label: stripInlineMd(row[0]).slice(0, 48),
+          value: parsed.value,
+          prefix: parsed.prefix,
+          unit: parsed.unit,
+        });
+      }
+      if (!allNumeric) {
+        i = endLine;
+        continue;
+      }
+      const nonEmptyPrefixes = new Set(parsedNums.map((r) => r.prefix).filter(Boolean));
+      const nonEmptyUnits = new Set(parsedNums.map((r) => r.unit).filter(Boolean));
+      if (nonEmptyPrefixes.size > 1 || nonEmptyUnits.size > 1) {
+        i = endLine;
+        continue;
+      }
+      const prefix = [...nonEmptyPrefixes][0] || '';
+      const unit = [...nonEmptyUnits][0] || '';
+      const maxLabelLen = parsedNums.reduce((m, r) => Math.max(m, r.label.length), 0);
+      const variant = parsedNums.length > 5 || maxLabelLen > 14 ? 'hbar' : 'bar';
+      const title = inferLiftTitle(lines, i, `${cleanHeaders[0]} — ${cleanHeaders[1]}`);
+      return {
+        spec: {
+          type: 'chart',
+          variant,
+          title,
+          ...(prefix ? { prefix } : {}),
+          ...(unit ? { unit } : {}),
+          data: parsedNums.map((r) => ({ label: r.label, value: r.value })),
+        },
+        startLine: i,
+        endLine,
+        kind: 'chart',
+        rawTable,
+      };
+    }
+
+    // Case a2: >= 3 columns -> compare block.
+    const columns = cleanHeaders.slice(1).map((label) => ({ label: label.slice(0, 48) }));
+    const rows = rawRows.map((row) => ({
+      feature: stripInlineMd(row[0]).slice(0, 80),
+      values: row.slice(1).map(normalizeCompareCell),
+    }));
+    const title = inferLiftTitle(lines, i, `${cleanHeaders[0]} Comparison`);
+    return {
+      spec: {
+        type: 'compare',
+        title,
+        columns,
+        rows,
+      },
+      startLine: i,
+      endLine,
+      kind: 'compare',
+      rawTable,
+    };
+  }
+  return null;
+}
+
+/**
+ * Extractor (b): Lifts >= 3 structured KPI delta lines (label + value + +/-% delta)
+ * outside code fences into a `metric` block.
+ */
+function extractKpiDeltaCandidate(
+  lines: string[],
+  outsideFence: boolean[],
+): { spec: Record<string, any>; firstLine: number } | null {
+  const reKpiLine = /^\s*(?:(?:[-*•]|\d+[.)])\s+)?([^:\r\n–—|]{2,56}?)\s*(?::|\s+[–—-]\s+)\s*([$€£¥~≈+-]?\d[\d.,]*(?:\s*(?:%|ms|s|k|K|M|B|KB|MB|GB|TB|req\/s|ops\/s|tok\/s|MB\/s|USD|EUR|€|\$|x|×|pts|pp))?)\s*(?:\(\s*([+-−]\d+(?:\.\d+)?%(?:\s+[A-Za-z]{2,10})?)\s*\)|,\s*([+-−]\d+(?:\.\d+)?%(?:\s+[A-Za-z]{2,10})?))\s*\.?\s*$/;
+
+  const items: Array<{ label: string; value: string; delta: string; trend: 'up' | 'down' | 'flat' }> = [];
+  let firstLine = -1;
+
+  for (let i = 0; i < lines.length; i++) {
+    if (!outsideFence[i]) continue;
+    const rawLine = lines[i];
+    if (RE_HAS_URL.test(rawLine)) continue;
+    const m = reKpiLine.exec(rawLine);
+    if (!m) continue;
+
+    const label = stripInlineMd(m[1]);
+    const value = stripInlineMd(m[2]);
+    const rawDelta = (m[3] || m[4] || '').replace(/−/g, '-').trim();
+    if (!label || label.length < 2 || RE_CODE_LINE_PREFIX.test(label) || FORBIDDEN_JSON_KEYS.has(label)) continue;
+    if (!value || !rawDelta) continue;
+
+    const deltaNum = Number(rawDelta.replace(/%.*$/, ''));
+    if (!Number.isFinite(deltaNum)) continue;
+    const trend: 'up' | 'down' | 'flat' = deltaNum > 0 ? 'up' : deltaNum < 0 ? 'down' : 'flat';
+
+    if (firstLine === -1) firstLine = i;
+    items.push({ label: label.slice(0, 48), value: value.slice(0, 32), delta: rawDelta.slice(0, 24), trend });
+    if (items.length >= 12) break;
+  }
+
+  if (items.length < 3) return null;
+  const title = inferLiftTitle(lines, firstLine, 'Key Metrics');
+  return {
+    spec: {
+      type: 'metric',
+      title,
+      items,
+    },
+    firstLine,
+  };
+}
+
+function cleanPinLabel(raw: string): string {
+  let label = stripInlineMd(raw);
+  const dotIdx = label.lastIndexOf('. ');
+  if (dotIdx !== -1) label = label.slice(dotIdx + 2);
+  label = label
+    .replace(/^(?:[-*•]|\d+[.)])\s+/, '')
+    .replace(/^(?:and|or|und|oder|to|from|at|near|via|then)\s+/i, '')
+    .replace(/[:–—-]+\s*$/, '')
+    .trim();
+  if (label.length < 2 || label.length > 60) return '';
+  if (!/[A-Za-zÀ-ÖØ-öø-ÿ]{2}/.test(label)) return '';
+  if (RE_HAS_URL.test(label) || FORBIDDEN_JSON_KEYS.has(label)) return '';
+  if (/^(?:coordinates?|lat(?:itude)?|lng|lon(?:gitude)?|point|pin)$/i.test(label)) return '';
+  return label;
+}
+
+/**
+ * Extractor (c): Lifts >= 2 explicit labeled geographic coordinates outside code fences
+ * into a `map` block.
+ */
+function extractGeoCoordsCandidate(
+  prompt: string,
+  lines: string[],
+  outsideFence: boolean[],
+  hasCoordsSignal: boolean,
+): { spec: Record<string, any> } | null {
+  const outsideText = lines.filter((_, idx) => outsideFence[idx]).join('\n');
+  const pins: Array<{ label: string; lat: number; lng: number }> = [];
+  const seen = new Set<string>();
+
+  const addPin = (rawLabel: string, lat: number, lng: number) => {
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return;
+    if (Math.abs(lat) < 1e-6 && Math.abs(lng) < 1e-6) return;
+    const label = cleanPinLabel(rawLabel);
+    if (!label) return;
+    const key = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    pins.push({ label, lat, lng });
+  };
+
+  // Pattern 1: Explicit lat/lng or lat/lon labeled lines.
+  const reLatLng = /^[ \t]*(?:[-*•]|\d+[.)])?[ \t]*([^:\n(]{2,56}?)[ \t]*(?::|[–—-]|\()[ \t]*lat(?:itude)?[ \t]*[:=]?[ \t]*(-?\d{1,2}\.\d+)[ \t]*[,; \t]+(?:lng|lon(?:gitude)?)[ \t]*[:=]?[ \t]*(-?\d{1,3}\.\d+)[ \t]*\)?/gim;
+  let m: RegExpExecArray | null;
+  while ((m = reLatLng.exec(outsideText)) !== null && pins.length < 40) {
+    addPin(m[1], Number(m[2]), Number(m[3]));
+  }
+
+  // Pattern 2: Hemisphere degree notation (e.g. "Munich: 48.1371° N, 11.5754° E").
+  const reHemi = /(?:^|[\n,;])[ \t]*(?:[-*•]|\d+[.)])?[ \t]*([^:\n(,;]{2,56}?)[ \t]*(?::|[–—-]|\()[ \t]*(\d{1,2}\.\d+)[ \t]*°?[ \t]*([NS])[ \t]*[,; \t]+(\d{1,3}\.\d+)[ \t]*°?[ \t]*([EW])[ \t]*\)?/gim;
+  while ((m = reHemi.exec(outsideText)) !== null && pins.length < 40) {
+    const lat = Number(m[2]) * (m[3].toUpperCase() === 'S' ? -1 : 1);
+    const lng = Number(m[4]) * (m[5].toUpperCase() === 'W' ? -1 : 1);
+    addPin(m[1], lat, lng);
+  }
+
+  // Pattern 3: Labeled decimal pairs (requires geo context or toolSignals.hasCoords to avoid non-geo pairs).
+  const hasGeoCtx = hasCoordsSignal || RE_GEO_CONTEXT.test(outsideText) || RE_GEO_CONTEXT.test(prompt);
+  if (hasGeoCtx && pins.length < 2) {
+    const reParenPair = /([^:\n,;()]{2,56}?)[ \t]*\([ \t]*(-?\d{1,2}\.\d{3,})[ \t]*,[ \t]*(-?\d{1,3}\.\d{3,})[ \t]*\)/g;
+    while ((m = reParenPair.exec(outsideText)) !== null && pins.length < 40) {
+      addPin(m[1], Number(m[2]), Number(m[3]));
+    }
+    const reBulletPair = /^[ \t]*(?:[-*•]|\d+[.)])[ \t]*([^:\n(]{2,56}?)[ \t]*(?::|[–—-])[ \t]*(-?\d{1,2}\.\d{2,})[ \t]*,[ \t]*(-?\d{1,3}\.\d{2,})(?=\s|$|[^0-9.])/gm;
+    while ((m = reBulletPair.exec(outsideText)) !== null && pins.length < 40) {
+      addPin(m[1], Number(m[2]), Number(m[3]));
+    }
+  }
+
+  if (pins.length < 2) return null;
+  const route = RE_ROUTE_CONTEXT.test(outsideText) || RE_ROUTE_CONTEXT.test(prompt);
+  return {
+    spec: {
+      type: 'map',
+      title: route ? 'Route Map' : 'Locations Map',
+      route,
+      pins,
+    },
+  };
+}
+
+/**
+ * Tier-0 deterministic, zero-LLM visual lifter (<2ms locally, 0 tokens, offline-safe).
+ *
+ * Deterministically lifts unmistakable high-signal structures from `reply` without
+ * dropping prose, URLs, numbers, or caveats, and strictly validates every output
+ * through `validateUiBlockSpec` + `validatePostPassOutput` before returning.
+ */
+function liftDeterministicVisual(
+  prompt: string,
+  reply: string,
+  opts: DeterministicLiftOptions = {},
+): DeterministicLiftResult {
+  const startedAt = performance.now();
+  const originalReply = typeof reply === 'string' ? reply : '';
+  const done = (applied: boolean, text: string, reason: string, blockTypes: string[] = []): DeterministicLiftResult => ({
+    applied,
+    text,
+    reason,
+    blockTypes,
+    tier: 'deterministic',
+    latencyMs: Math.max(0, Math.round(performance.now() - startedAt)),
+  });
+
+  if (opts?.interrupted || opts?.error || opts?.compact) {
+    return done(false, originalReply, 'interrupted_or_error');
+  }
+  const trimmedReply = originalReply.trim();
+  if (trimmedReply.length < 50) {
+    return done(false, originalReply, 'too_short');
+  }
+  if (originalReply.length > MAX_REPLY_CHARS) {
+    return done(false, originalReply, 'too_long');
+  }
+  if (RE_PROVIDER_ERROR.test(trimmedReply)) {
+    return done(false, originalReply, 'provider_error');
+  }
+  if (RE_CLANKER_UI_FENCE.test(trimmedReply)) {
+    return done(false, originalReply, 'already_visual');
+  }
+
+  const code = analyzeCodeDensity(trimmedReply);
+  if (code.isDiff || code.fencedRatio >= 0.45) {
+    return done(false, originalReply, 'code_or_diff_heavy');
+  }
+
+  const promptText = typeof prompt === 'string' ? prompt : '';
+  const uiIntent = promptText.trim()
+    ? detectUiIntent(promptText)
+    : { matched: false, ambiguous: false, blockType: null, reason: 'empty' };
+  if (CODE_GUARDRAIL_REASONS.has(uiIntent.reason) && code.hasCodeFence) {
+    return done(false, originalReply, 'code_task');
+  }
+
+  const lines = originalReply.split(/\r?\n/);
+  const outsideFence = computeOutsideFenceMask(lines);
+
+  const finalizeAppend = (spec: Record<string, any>, liftReason: string): DeterministicLiftResult | null => {
+    const specCheck = validateUiBlockSpec(spec, { allowGroup: false });
+    if (!specCheck.ok) return null;
+    const fenced = `\`\`\`clanker-ui\n${JSON.stringify(spec, null, 2)}\n\`\`\``;
+    const candidate = `${originalReply}\n\n${fenced}`;
+    const validation = validatePostPassOutput(originalReply, candidate);
+    if (!validation.ok) return null;
+    return done(true, candidate, liftReason, (validation.blocks || []).map((b) => b.type));
+  };
+
+  // (a) Clean Markdown table -> compare (>=3 cols) or chart (2 cols, purely numeric col 2).
+  const tableHit = extractMarkdownTableCandidate(lines, outsideFence);
+  if (tableHit) {
+    const specCheck = validateUiBlockSpec(tableHit.spec, { allowGroup: false });
+    if (specCheck.ok) {
+      const fenced = `\`\`\`clanker-ui\n${JSON.stringify(tableHit.spec, null, 2)}\n\`\`\``;
+      const before = lines.slice(0, tableHit.startLine).join('\n');
+      const after = lines.slice(tableHit.endLine + 1).join('\n');
+      const surroundingProse = `${before}\n${after}`.trim();
+      const tableHasProtectedProse = extractUrls(tableHit.rawTable).length > 0
+        || extractCaveatMarkers(tableHit.rawTable).size > 0;
+
+      // Replace only a clean table when surrounding prose is substantial and no URLs/caveats live inside the table.
+      if (!tableHasProtectedProse && surroundingProse.length >= 30) {
+        const replaced = [before.trimEnd(), fenced, after.trimStart()].filter(Boolean).join('\n\n');
+        const checkReplaced = validatePostPassOutput(originalReply, replaced);
+        if (checkReplaced.ok) {
+          return done(true, replaced, `lifted_table_${tableHit.kind}`, (checkReplaced.blocks || []).map((b) => b.type));
+        }
+      }
+
+      // Safe fallback: append visual block while keeping the original reply 100% verbatim.
+      const appended = finalizeAppend(tableHit.spec, `lifted_table_${tableHit.kind}`);
+      if (appended) return appended;
+    }
+  }
+
+  // (b) Structured KPI delta list (>=3 lines with label + value + +/-% delta) -> metric block.
+  const kpiHit = extractKpiDeltaCandidate(lines, outsideFence);
+  if (kpiHit) {
+    const lifted = finalizeAppend(kpiHit.spec, 'lifted_kpi_metric');
+    if (lifted) return lifted;
+  }
+
+  // (c) Structured geo coordinates (>=2 explicit labeled lat/lng points) -> map block.
+  const geoHit = extractGeoCoordsCandidate(promptText, lines, outsideFence, Boolean(opts?.toolSignals?.hasCoords));
+  if (geoHit) {
+    const lifted = finalizeAppend(geoHit.spec, 'lifted_geo_map');
+    if (lifted) return lifted;
+  }
+
+  return done(false, originalReply, 'no_deterministic_structure');
+}
+
 module.exports = {
   DEFAULT_POSTPASS_MODEL,
   DEFAULT_TIMEOUT_MS,
@@ -791,5 +1298,6 @@ module.exports = {
   validateUiBlockSpec,
   extractClankerUiBlocks,
   validatePostPassOutput,
+  liftDeterministicVisual,
   runVisualPostPass,
 };

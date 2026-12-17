@@ -26,6 +26,15 @@ interface PathsModule {
 const { isLoopbackHttpUrl, redactPreviewUrl, renderLivePreviewHtml } = require('./live-preview.ts') as LivePreviewModule;
 const { fetchGithubImageDataUrl } = require('./github-refs.ts') as GithubRefsModule;
 const { extensionRoot } = require('./paths.ts') as PathsModule;
+// Webview scripts live in media/ only in a packaged VSIX; a dev/linked checkout builds them to ~/dev/clanker-build.
+const { resolveMediaScriptPath, externalWebviewOutDir } = require('./webview-assets.ts') as {
+  resolveMediaScriptPath: (name: string) => { file: string; packaged: boolean } | null;
+  externalWebviewOutDir: () => string;
+};
+function devScriptRoot(): string | null {
+  const dir = externalWebviewOutDir();
+  return fs.existsSync(dir) ? dir : null;
+}
 
 interface GithubViewAssets {
   css: string;
@@ -48,6 +57,8 @@ interface RenderCadStageHtmlOptions {
   cadViewerUri?: string;
   occtJsUri?: string;
   occtWasmUri?: string;
+  /** media/ root (trailing slash) the viewer resolves vendor/occt and meshoptimizer against. */
+  mediaRootUri?: string;
   model?: CadStageModel;
   upAxis?: string;
   autoOrient?: boolean;
@@ -154,10 +165,16 @@ interface VendorAssetCacheLike {
   handleWebviewMessage?: (msg: Record<string, unknown>, ctx: { webview: VscodeWebviewLike; vscodeApi: VscodeApiLike }) => boolean;
 }
 
+interface CadSceneCacheLike {
+  dir?: string;
+  handleWebviewMessage?: (msg: Record<string, unknown>, ctx: { webview: VscodeWebviewLike; vscodeApi: VscodeApiLike }) => boolean;
+}
+
 interface StageManagerOptions {
   maxSlots?: number;
   extensionUri?: VscodeUriLike;
   vendorAssetCache?: VendorAssetCacheLike;
+  cadSceneCache?: CadSceneCacheLike;
   resolveCadFile?: (filePath: string) => Promise<ResolvedCadFile | null>;
   getCadSettings?: () => CadSettings | null | undefined;
   getGithubRefs?: () => GithubRefsServiceLike | null | undefined;
@@ -290,7 +307,7 @@ function readInlineGithubViewAssets(): GithubViewAssets {
   try {
     cachedGithubViewAssets = {
       css: fs.readFileSync(path.join(MEDIA_DIR, 'github-view.css'), 'utf8'),
-      js: fs.readFileSync(path.join(MEDIA_DIR, 'github-view.js'), 'utf8'),
+      js: fs.readFileSync(resolveMediaScriptPath('github-view.js')?.file || path.join(MEDIA_DIR, 'github-view.js'), 'utf8'),
     };
   } catch {
     cachedGithubViewAssets = { css: '', js: '' };
@@ -335,6 +352,7 @@ function renderCadStageHtml({
   cadViewerUri = '',
   occtJsUri = '',
   occtWasmUri = '',
+  mediaRootUri = '',
   model = {},
   upAxis = 'z',
   autoOrient = true,
@@ -424,7 +442,7 @@ ${styleUri ? `<link rel="stylesheet" href="${escapeHtml(styleUri)}">` : ''}
       <div class="cad-stage-empty" id="cadStageEmpty">Loading interactive 3D/2D Stage…</div>
     </main>
   </div>
-  <script nonce="${nonce}">{ if (typeof acquireVsCodeApi === 'function') { const api = acquireVsCodeApi(); window.acquireVsCodeApi = () => api; } }</script>
+  <script nonce="${nonce}">{ if (typeof acquireVsCodeApi === 'function') { const api = acquireVsCodeApi(); window.acquireVsCodeApi = () => api; } }${mediaRootUri ? ` window.CLANKER_LAZY_ASSETS = Object.assign(window.CLANKER_LAZY_ASSETS || {}, { mediaRoot: ${escapeScriptJson(mediaRootUri)} });` : ''}</script>
   ${cadParsersUri ? `<script nonce="${nonce}" src="${escapeHtml(cadParsersUri)}"></script>` : ''}
   ${cadViewerUri ? `<script nonce="${nonce}" src="${escapeHtml(cadViewerUri)}"></script>` : ''}
   <script nonce="${nonce}">
@@ -976,7 +994,10 @@ function createStageManager(vscodeApi: VscodeApiLike | null | undefined, opts: S
     const vendorCacheUri = opts.vendorAssetCache?.cacheRootDir && vscodeApi.Uri?.file
       ? vscodeApi.Uri.file(opts.vendorAssetCache.cacheRootDir)
       : null;
-    const localResourceRoots = [mediaUri, vendorCacheUri].filter((u): u is VscodeUriLike => Boolean(u));
+    const sceneCacheUri = opts.cadSceneCache?.dir && vscodeApi.Uri?.file ? vscodeApi.Uri.file(opts.cadSceneCache.dir) : null;
+    const devRoot = devScriptRoot();
+    const devRootUri = devRoot && vscodeApi.Uri?.file ? vscodeApi.Uri.file(devRoot) : null;
+    const localResourceRoots = [mediaUri, vendorCacheUri, sceneCacheUri, devRootUri].filter((u): u is VscodeUriLike => Boolean(u));
     const panel = vscodeApi.window.createWebviewPanel(
       'aiChatPanel.cadStage',
       `${modelName} · CAD Stage`,
@@ -991,12 +1012,17 @@ function createStageManager(vscodeApi: VscodeApiLike | null | undefined, opts: S
     const assetUri = (...segs: string[]): string => (mediaUri && webview.asWebviewUri && vscodeApi.Uri?.joinPath
       ? String(webview.asWebviewUri(vscodeApi.Uri.joinPath(mediaUri, ...segs)))
       : '');
+    const scriptUri = (name: string): string => {
+      const dev = resolveMediaScriptPath(name);
+      return dev && !dev.packaged && webview.asWebviewUri && vscodeApi.Uri?.file ? String(webview.asWebviewUri(vscodeApi.Uri.file(dev.file))) : assetUri(name);
+    };
     const cadSettings = opts.getCadSettings?.() || {};
     webview.html = renderCadStageHtml({
       cspSource: webview.cspSource || '',
       styleUri: assetUri('style.css'),
-      cadParsersUri: assetUri('cad-parsers.js'),
-      cadViewerUri: assetUri('cad-viewer.js'),
+      cadParsersUri: scriptUri('cad-parsers.js'),
+      cadViewerUri: scriptUri('cad-viewer.js'),
+      mediaRootUri: mediaUri ? `${assetUri().replace(/\/+$/, '')}/` : '',
       occtJsUri: assetUri('vendor', 'occt', 'occt-import-js.js'),
       occtWasmUri: assetUri('vendor', 'occt', 'occt-import-js.wasm'),
       model,
@@ -1010,6 +1036,7 @@ function createStageManager(vscodeApi: VscodeApiLike | null | undefined, opts: S
     webview.onDidReceiveMessage(async (msg) => {
       if (!msg || typeof msg !== 'object') return;
       if (opts.vendorAssetCache?.handleWebviewMessage?.(msg, { webview, vscodeApi })) return;
+      if (opts.cadSceneCache?.handleWebviewMessage?.(msg, { webview, vscodeApi })) return;
       if (msg.type === 'openFile' && typeof msg.path === 'string' && msg.path) {
         opts.onOpenFile?.(msg.path);
       } else if (msg.type === 'reloadCad' && typeof msg.path === 'string' && msg.path) {
@@ -1144,19 +1171,24 @@ function createStageManager(vscodeApi: VscodeApiLike | null | undefined, opts: S
     const mediaUri = opts.extensionUri && vscodeApi.Uri?.joinPath
       ? vscodeApi.Uri.joinPath(opts.extensionUri, 'media')
       : null;
+    const ghDevRoot = devScriptRoot();
     const panel = vscodeApi.window.createWebviewPanel(
       'aiChatPanel.githubStage',
       `${displayRepo} · GitHub`,
       { viewColumn: targetColumn, preserveFocus },
-      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [mediaUri].filter(Boolean) },
+      { enableScripts: true, retainContextWhenHidden: true, localResourceRoots: [mediaUri, ghDevRoot && vscodeApi.Uri?.file ? vscodeApi.Uri.file(ghDevRoot) : null].filter(Boolean) },
     );
     const assetUri = (...segs: string[]): string => (mediaUri && panel.webview.asWebviewUri && vscodeApi.Uri?.joinPath
       ? String(panel.webview.asWebviewUri(vscodeApi.Uri.joinPath(mediaUri, ...segs)))
       : '');
+    const scriptUri = (name: string): string => {
+      const dev = resolveMediaScriptPath(name);
+      return dev && !dev.packaged && panel.webview.asWebviewUri && vscodeApi.Uri?.file ? String(panel.webview.asWebviewUri(vscodeApi.Uri.file(dev.file))) : assetUri(name);
+    };
     panel.webview.html = renderGithubStageHtml({
       cspSource: panel.webview.cspSource || '',
       githubViewCssUri: assetUri('github-view.css'),
-      githubViewJsUri: assetUri('github-view.js'),
+      githubViewJsUri: scriptUri('github-view.js'),
       repoName: displayRepo,
       ...bundle,
     });

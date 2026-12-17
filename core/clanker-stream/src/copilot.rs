@@ -45,6 +45,14 @@ struct ParsedCopilotEvent {
     checklist: Option<String>,
 }
 
+#[derive(Debug, Default, Clone)]
+struct CopilotSelectedSubagent {
+    display_name: String,
+    agent_name: String,
+    model: String,
+    description: String,
+}
+
 #[derive(Debug, Default)]
 struct CopilotState {
     cwd: String,
@@ -62,6 +70,9 @@ struct CopilotState {
     checklists: HashMap<String, String>,
     subagent_ids: HashSet<String>,
     copilot_subagents: HashMap<String, String>,
+    selected_subagents: HashMap<String, CopilotSelectedSubagent>,
+    last_selected_subagent: Option<CopilotSelectedSubagent>,
+    subagent_models: HashMap<String, String>,
 }
 
 /// GitHub Copilot CLI `ProviderDriver`.
@@ -238,6 +249,9 @@ impl ProviderDriver for CopilotDriver {
         state.active = false;
         state.subagent_ids.clear();
         state.copilot_subagents.clear();
+        state.selected_subagents.clear();
+        state.last_selected_subagent = None;
+        state.subagent_models.clear();
 
         let mut actions = vec![DriverAction::KillChild];
         if interrupt && was_active {
@@ -268,6 +282,9 @@ impl ProviderDriver for CopilotDriver {
             }));
         }
         state.copilot_subagents.clear();
+        state.selected_subagents.clear();
+        state.last_selected_subagent = None;
+        state.subagent_models.clear();
 
         if !state.turn_completed && !state.saw_output {
             if state.turn_attempt > 0 {
@@ -349,6 +366,9 @@ impl CopilotState {
         self.checklists.clear();
         self.subagent_ids.clear();
         self.copilot_subagents.clear();
+        self.selected_subagents.clear();
+        self.last_selected_subagent = None;
+        self.subagent_models.clear();
     }
 
     fn remember_diagnostic(&mut self, line: &str) {
@@ -439,6 +459,32 @@ impl CopilotState {
         let kind = field_str(Some(raw), "type");
         let id = field_str(data, "toolCallId");
 
+        if kind == "subagent.selected" {
+            let selected = CopilotSelectedSubagent {
+                display_name: field_str(data, "agentDisplayName").to_owned(),
+                agent_name: field_str(data, "agentName").to_owned(),
+                model: field_str(data, "model").to_owned(),
+                description: [
+                    field_str(data, "agentDescription"),
+                    field_str(data, "description"),
+                ]
+                .into_iter()
+                .find(|s| !s.is_empty())
+                .unwrap_or("")
+                .to_owned(),
+            };
+            if !id.is_empty() {
+                self.selected_subagents
+                    .insert(id.to_owned(), selected.clone());
+            }
+            if !selected.agent_name.is_empty() {
+                self.selected_subagents
+                    .insert(selected.agent_name.clone(), selected.clone());
+            }
+            self.last_selected_subagent = Some(selected);
+            return true;
+        }
+
         if kind == "subagent.started" && !id.is_empty() {
             self.subagent_ids.insert(id.to_owned());
             let agent_id = field_str(Some(raw), "agentId");
@@ -448,23 +494,70 @@ impl CopilotState {
             }
             let display = field_str(data, "agentDisplayName");
             let agent_name = field_str(data, "agentName");
-            let description = if !display.is_empty() {
-                display
-            } else {
-                agent_name
-            };
-            let subagent_type = if !agent_name.is_empty() {
-                agent_name
-            } else {
-                "agent"
-            };
+            let selected = self
+                .selected_subagents
+                .remove(id)
+                .or_else(|| {
+                    (!agent_name.is_empty())
+                        .then(|| self.selected_subagents.remove(agent_name))
+                        .flatten()
+                })
+                .or_else(|| self.last_selected_subagent.take());
+            let sel_display = selected
+                .as_ref()
+                .map(|s| s.display_name.as_str())
+                .unwrap_or("");
+            let sel_name = selected
+                .as_ref()
+                .map(|s| s.agent_name.as_str())
+                .unwrap_or("");
+            let sel_model = selected.as_ref().map(|s| s.model.as_str()).unwrap_or("");
+            let sel_desc = selected
+                .as_ref()
+                .map(|s| s.description.as_str())
+                .unwrap_or("");
+
+            let description = [
+                display,
+                field_str(data, "description"),
+                sel_display,
+                agent_name,
+                sel_name,
+                sel_desc,
+            ]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .unwrap_or("")
+            .to_owned();
+            let subagent_type = [agent_name, sel_name, "agent"]
+                .into_iter()
+                .find(|s| !s.is_empty())
+                .unwrap_or("agent")
+                .to_owned();
+            let model = [field_str(data, "model"), sel_model]
+                .into_iter()
+                .find(|s| !s.is_empty())
+                .unwrap_or("")
+                .to_owned();
+            let prompt = [
+                field_str(data, "prompt"),
+                field_str(data, "agentDescription"),
+                field_str(data, "task"),
+                sel_desc,
+            ]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+            if !model.is_empty() {
+                self.subagent_models.insert(id.to_owned(), model.clone());
+            }
             actions.push(DriverAction::Emit(StreamEvent::SubagentStart {
                 id: id.to_owned(),
-                description: Some(description.to_owned()),
-                subagent_type: Some(subagent_type.to_owned()),
-                prompt: None,
+                description: Some(description),
+                subagent_type: Some(subagent_type),
+                prompt,
                 background: None,
-                model: Some(field_str(data, "model").to_owned()),
+                model: Some(model),
                 agent: Some(AGENT_ID.to_owned()),
                 extra: BTreeMap::new(),
             }));
@@ -473,7 +566,18 @@ impl CopilotState {
 
         if (kind == "subagent.completed" || kind == "subagent.failed") && !id.is_empty() {
             if self.subagent_ids.remove(id) {
-                let err_text = field_str(data, "error");
+                let err_text = if kind == "subagent.failed" {
+                    [
+                        field_str(data, "error"),
+                        field_str(data, "errorMessage"),
+                        field_str(data, "message"),
+                    ]
+                    .into_iter()
+                    .find(|s| !s.is_empty())
+                    .unwrap_or("")
+                } else {
+                    field_str(data, "error")
+                };
                 if !err_text.is_empty() {
                     actions.push(DriverAction::Emit(StreamEvent::SubagentEvent {
                         id: id.to_owned(),
@@ -483,12 +587,35 @@ impl CopilotState {
                         extra: BTreeMap::new(),
                     }));
                 }
+                let output = [
+                    field_str(data, "summary"),
+                    field_str(data, "output"),
+                    field_str(data, "result"),
+                    field_str(data, "content"),
+                    if kind == "subagent.failed" {
+                        err_text
+                    } else {
+                        ""
+                    },
+                ]
+                .into_iter()
+                .find(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+                let stored_model = self.subagent_models.remove(id).unwrap_or_default();
+                let model = {
+                    let m = field_str(data, "model");
+                    if !m.is_empty() {
+                        m.to_owned()
+                    } else {
+                        stored_model
+                    }
+                };
                 actions.push(DriverAction::Emit(StreamEvent::SubagentEnd {
                     id: id.to_owned(),
-                    output: None,
+                    output,
                     error: Some(kind == "subagent.failed"),
                     launched: None,
-                    model: Some(field_str(data, "model").to_owned()),
+                    model: Some(model),
                     agent: Some(AGENT_ID.to_owned()),
                     extra: BTreeMap::new(),
                 }));
@@ -1777,5 +1904,68 @@ mod tests {
         assert_eq!(fail_evs[0]["event"]["text"], "timed out");
         assert_eq!(fail_evs[1]["type"], "subagent_end");
         assert_eq!(fail_evs[1]["error"], true);
+        assert_eq!(fail_evs[1]["output"], "timed out");
+    }
+
+    #[test]
+    fn subagent_selected_propagates_display_name_model_prompt_and_summary() {
+        let mut driver = CopilotDriver::new();
+
+        // subagent.selected is consumed silently and remembered for subagent.started
+        let sel = emit_events(
+            driver.feed_stdout(
+                &json!({
+                    "type": "subagent.selected",
+                    "data": {
+                        "agentName": "code-reviewer",
+                        "agentDisplayName": "Code Reviewer",
+                        "agentDescription": "Review diff for regressions",
+                        "model": "claude-sonnet-4.5"
+                    }
+                })
+                .to_string(),
+            ),
+        );
+        assert!(sel.is_empty());
+
+        let start = emit_events(
+            driver.feed_stdout(
+                &json!({
+                    "type": "subagent.started",
+                    "agentId": "ag-rev-1",
+                    "data": {
+                        "toolCallId": "call-rev-1",
+                        "agentName": "code-reviewer",
+                        "prompt": "Check PR #42"
+                    }
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(start.len(), 1);
+        assert_eq!(start[0]["type"], "subagent_start");
+        assert_eq!(start[0]["id"], "call-rev-1");
+        assert_eq!(start[0]["description"], "Code Reviewer");
+        assert_eq!(start[0]["subagentType"], "code-reviewer");
+        assert_eq!(start[0]["model"], "claude-sonnet-4.5");
+        assert_eq!(start[0]["prompt"], "Check PR #42");
+
+        let end = emit_events(
+            driver.feed_stdout(
+                &json!({
+                    "type": "subagent.completed",
+                    "data": {
+                        "toolCallId": "call-rev-1",
+                        "summary": "No blocking issues found."
+                    }
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(end.len(), 1);
+        assert_eq!(end[0]["type"], "subagent_end");
+        assert_eq!(end[0]["output"], "No blocking issues found.");
+        assert_eq!(end[0]["model"], "claude-sonnet-4.5");
+        assert_eq!(end[0]["error"], false);
     }
 }

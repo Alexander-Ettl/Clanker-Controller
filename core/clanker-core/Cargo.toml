@@ -10,6 +10,7 @@ clanker-protocol = { path = "../clanker-protocol" }
 clanker-stream = { path = "../clanker-stream" }
 serde.workspace = true
 serde_json.workspace = true
+regex-lite.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(unix)'.dependencies]

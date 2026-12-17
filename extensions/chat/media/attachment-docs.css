@@ -993,7 +993,10 @@ body .markup-editor .markup-stage.is-live-extending { box-shadow: none; }
 .cad-assembly-menu { position: absolute; left: 10px; top: 44px; z-index: 4; width: min(296px, calc(100% - 20px)); max-height: min(340px, calc(100% - 58px)); display: flex; flex-direction: column; overflow: hidden; border: 1px solid rgb(var(--ink) / 0.16); border-radius: 13px; background: rgb(var(--popup-rgb) / 0.96); -webkit-backdrop-filter: blur(18px) saturate(175%); backdrop-filter: blur(18px) saturate(175%); box-shadow: 0 12px 30px rgb(0 0 0 / calc(0.36 * var(--shadow-k))), inset 0 1px 0 rgb(255 255 255 / 0.09); }
 .cad-viewport.is-compact .cad-assembly-menu { width: min(256px, calc(100% - 20px)); max-height: calc(100% - 54px); }
 .cad-assembly-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 7px 10px 6px; border-bottom: 1px solid rgb(var(--ink) / 0.09); }
-.cad-assembly-head-right { display: inline-flex; align-items: center; gap: 6px; }
+.cad-assembly-head-right { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; }
+.cad-assembly-head .cad-assembly-title { flex: none; white-space: nowrap; }
+/* With "Show all" present the header has no room for the count, which the Assembly button already shows ("1/38"). */
+.cad-assembly-head-right:has(.cad-layers-showall:not([hidden])) .cad-assembly-sub { display: none; }
 .cad-layers-showall, .cad-tree-expand-all { height: 18px; padding: 0 6px; font-size: 9.5px; }
 .cad-assembly-title { font: 600 11px/1 var(--vscode-font-family, var(--font-text)); color: var(--text-primary); letter-spacing: 0.01em; }
 .cad-assembly-sub { font: 500 10px/1 var(--font-mono); color: var(--text-secondary); }

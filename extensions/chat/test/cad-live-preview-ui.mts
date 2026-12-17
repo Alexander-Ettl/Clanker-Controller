@@ -58,10 +58,38 @@ const renderDataUri = fs.existsSync(sampleRenderPath)
   ? `data:image/png;base64,${fs.readFileSync(sampleRenderPath).toString('base64')}`
   : `data:image/svg+xml;base64,${Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="420"><rect width="100%" height="100%" fill="#181c24"/><circle cx="320" cy="210" r="110" fill="#38bdf8" opacity="0.7"/></svg>').toString('base64')}`;
 
+// Set CLANKER_BENCH_CAD=1 for real-clock smoke samples, not a performance threshold.
+const realTime = process.env.CLANKER_BENCH_CAD === '1';
 const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
 try {
-  const { page, problems } = await openChat(browser, { width: 640, height: 820 });
-  const send = (data) => page.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
+  const { page, problems } = await openChat(browser, { width: 640, height: 820, realTime });
+  const send = (data) => page.evaluate((msg) => {
+    if (msg.type === 'liveCadUpdate' && msg.kind === '3d') window._cadUpdateAt = performance.now();
+    window.dispatchEvent(new MessageEvent('message', { data: msg }));
+  }, data);
+  await page.evaluate(() => {
+    window.CLANKER_CAD_FRAME_TIMING = true;
+    window._cadFrameSamples = [];
+    document.addEventListener('clanker:cad-first-frame-submitted', (event) => {
+      if (!(event.target instanceof Element) || !event.target.closest('.live-cad-viewport-wrap')) return;
+      window._cadFrameSamples.push({ ...event.detail, updateToSubmitMs: performance.now() - window._cadUpdateAt });
+    });
+  });
+  const waitForFrame = async (count: number) => {
+    await page.waitForFunction((wanted) => window._cadFrameSamples.length >= wanted, count);
+    const samples = await page.evaluate(() => window._cadFrameSamples);
+    assert.equal(samples.length, count, 'a visible viewport reports its first submission exactly once');
+    const sample = samples.at(-1);
+    assert.match(sample.renderer, /WebGL|WebGPU/);
+    assert.ok(sample.widthCssPx > 0 && sample.heightCssPx > 0 && sample.triangles > 0);
+    assert.ok(sample.sceneAvailableMs >= 0);
+    assert.ok(sample.viewportReadyMs >= sample.sceneAvailableMs);
+    assert.ok(sample.frameStartMs >= sample.viewportReadyMs);
+    assert.ok(sample.firstSubmissionMs >= sample.frameStartMs);
+    assert.ok(Math.abs(sample.frameWorkMs - (sample.firstSubmissionMs - sample.frameStartMs)) < 0.01);
+    assert.ok(sample.updateToSubmitMs >= sample.firstSubmissionMs);
+    return sample;
+  };
 
   // Intercept previewFile messages pushed to window.sent so revision 1 serves stlV1 and revision 2 serves stlV2.
   await page.evaluate(({ v1Uri, v2Uri, v1Size, v2Size }) => {
@@ -125,6 +153,8 @@ try {
     stepLabel: 'SolidCraft export',
   });
   await page.locator('.live-cad-viewport-wrap .cad-canvas').waitFor({ state: 'visible' });
+  const firstFrame = await waitForFrame(1);
+  assert.equal(firstFrame.scenePromiseReused, false);
   await page.waitForTimeout(350);
   assert.equal(await card.locator('.live-cad-rev').textContent(), 'v1');
 
@@ -169,6 +199,10 @@ try {
     revision: 2,
     stepLabel: 'SolidCraft export',
   });
+  const revisionFrame = await waitForFrame(2);
+  assert.ok(revisionFrame.triangles > firstFrame.triangles, 'submission is for the new model, not the stale canvas');
+  assert.equal(revisionFrame.scenePromiseReused, false);
+  if (realTime) console.log('cad first submission (ms, live fixture):', JSON.stringify({ firstFrame, revisionFrame }));
   await page.waitForTimeout(380);
   assert.equal(await card.locator('.live-cad-rev').textContent(), 'v2');
   const camAfter = await page.evaluate(() => document.querySelector('.live-cad-viewport-wrap .cad-viewport')?._cadViewport?.getCamera?.());
@@ -247,7 +281,8 @@ try {
   assert.equal(overflow, false, 'narrow 360px layout must not overflow');
 
   assert.deepEqual(problems, []);
-  console.log('cad-live-preview-ui: shimmer, live v1->v2 3D hot-swap with camera preservation, 3D|Render toggle, and dark/light passed.');
+  assert.equal(await page.evaluate(() => window._cadFrameSamples.length), 2, 'orbit, redraw and Render mode toggles do not emit extra first frames');
+  console.log('cad-live-preview-ui: shimmer, live v1->v2 first submissions with camera preservation, 3D|Render toggle, and dark/light passed.');
 } finally {
   await browser.close();
 }

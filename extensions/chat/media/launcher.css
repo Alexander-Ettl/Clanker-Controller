@@ -205,7 +205,41 @@ body.vscode-light:not(.vscode-high-contrast-light) .rail-top::before {
 body.vscode-light:not(.vscode-high-contrast-light) .rail-bottom::after {
   background: linear-gradient(to top, rgb(15 23 42 / 0.085), rgb(15 23 42 / 0.02) 48%, transparent);
 }
-.rail-bottom:has(> .rail-usage-section > .model-cards:empty) { display: none; }
+.rail-usage-section:has(> .model-cards:empty) { display: none; }
+/* People row (main.ts renderPeopleDock): small avatars of co-workers and 24/7 agents above the usage rings, then a +. */
+.rail-people-section { width: 100%; }
+.rail-people-section:has(+ .rail-usage-section > .model-cards:not(:empty)) { margin-bottom: 9px; }
+.people-dock { display: flex; flex-flow: column nowrap; align-items: center; gap: 6px; }
+.people-av {
+  --pp-accent: var(--accent);
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: linear-gradient(155deg, color-mix(in srgb, var(--pp-accent) 86%, white), var(--pp-accent) 60%, color-mix(in srgb, var(--pp-accent) 80%, black));
+  color: #fff;
+  font: 700 10px/1 var(--font-text);
+  text-shadow: 0 1px 1px rgb(0 0 0 / 0.25);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.28), 0 1px 3px rgb(0 0 0 / 0.18);
+  cursor: pointer;
+  transition: transform 0.18s var(--eo-ease);
+}
+.people-av[data-kind='agent'] { border-radius: 8px; }
+.people-av.is-dots-icon { background: transparent; border-radius: 50%; box-shadow: none; }
+.people-av.is-dots-icon svg { filter: drop-shadow(0 1px 2px rgb(30 25 60 / 0.3)); }
+.people-av.is-dots-icon svg { width: 26px; height: 26px; display: block; }
+.people-av.is-agent-icon svg { width: 15px; height: 15px; display: block; }
+.people-av:hover { transform: scale(1.08); }
+.people-av:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.people-unread { position: absolute; top: -2px; right: -2px; width: 9px; height: 9px; border-radius: 50%; background: #ff453a; box-shadow: 0 0 0 2px var(--eo-surface, #1c1c1e); }
+.people-av.people-add { border: 1px dashed rgb(var(--ink) / 0.28); background: transparent; color: var(--text-secondary); box-shadow: none; text-shadow: none; }
+.people-av.people-add:hover { border-style: solid; color: var(--text-primary); background: rgb(var(--ink) / 0.06); }
+.people-av.people-add svg { width: 13px; height: 13px; }
+@media (prefers-reduced-motion: reduce) { .people-av { transition: none; } }
 /* Only the middle projects dock scrolls. Because a scroll container clips horizontally too, it extends 340px leftward over the chat
    with pointer-events: none (children re-enable pointer-events) so hovered project/chat peeks expand freely over the chat.
    Its child .project-toolbar.is-rail uses margin-block: auto so the dock sits centered with balanced top/bottom gaps when it fits,

@@ -2455,8 +2455,13 @@
       const rawName = (card?._preview?.name || card?.dataset.label || baseName(localPath) || img.getAttribute('alt') || img.src.split('/').pop()?.split('?')[0] || 'image.png').trim();
       const name = /\.[a-z0-9]{2,5}$/i.test(rawName) ? rawName : (baseName(localPath) || 'image.png');
       const bubble = img.closest('.msg');
-      openImageContextMenu(event.clientX, event.clientY, { uri: img.src, name, ...(localPath ? { path: localPath } : {}) }, img, null, null,
-        () => { if (!isMain) closeModal(agentsModal); answerPreview({ path: localPath, name, mediaKind: 'image', bubble }); });
+      // Chat image cards have no header strip, so their Mark up / Open actions and file name live here.
+      const cardMarkup = card && localPath && canMarkupChatImage(card.dataset.ext)
+        ? () => openChatImageMarkup(localPath, card.dataset.label, card._preview || null) : null;
+      const cardOpen = card && localPath ? () => vscode.postMessage({ type: 'openFile', path: localPath }) : null;
+      openImageContextMenu(event.clientX, event.clientY, { uri: img.src, name, ...(localPath ? { path: localPath } : {}) }, img, null, cardMarkup,
+        () => { if (!isMain) closeModal(agentsModal); answerPreview({ path: localPath, name, mediaKind: 'image', bubble }); },
+        { onOpen: cardOpen, heading: card ? shownName(name) : '' });
     });
   }
   bindTranscriptInteractions(transcriptEl, { isMain: true });
@@ -2613,6 +2618,15 @@
   let replyQuotes = [];
   let selectedSkills = [];
   const REPLY_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 4.25 2.75 8l3.75 3.75"/><path d="M3 8h6.25a4 4 0 0 1 4 4v.75"/></svg>';
+  const REACT_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.75"/><circle cx="6.1" cy="7.1" r="0.65" fill="currentColor" stroke="none"/><circle cx="9.9" cy="7.1" r="0.65" fill="currentColor" stroke="none"/><path d="M5.8 9.65a2.6 2.6 0 0 0 4.4 0"/></svg>';
+  const USER_REPLY_REACTIONS = [
+    { emoji: '❤️', label: 'Love', hint: 'Liked this reply' },
+    { emoji: '👍', label: 'Got it', hint: 'That worked / got it' },
+    { emoji: '👎', label: "Didn't land", hint: "Something didn't land — agent sees this on your next message" },
+    { emoji: '‼️', label: 'Important', hint: 'Flagged as important' },
+    { emoji: '😂', label: 'Funny', hint: 'Found this funny' },
+    { emoji: '✅', label: 'Done', hint: 'Confirmed / verified as done' },
+  ];
   const QUOTE_KIND_META = {
     code: { label: 'Code', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5.5 4.5-3 3.5 3 3.5M10.5 4.5l3 3.5-3 3.5"/></svg>' },
     diagnostic: { label: 'Quick Fix', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5.2v3.3M8 10.8h.01"/></svg>' },
@@ -3101,7 +3115,7 @@
     const others = [...document.querySelectorAll<HTMLElement>('.fs-modal:not([hidden])')].filter((el) => el !== modal.el);
     if (!others.length) lastFocus = document.activeElement; // the first popup remembers where focus was; a switch keeps that
     others.forEach((el) => {
-      if (['historyModal', 'projectsModal', 'agentsModal', 'logsModal', 'treeModal', 'queueCompressModal'].includes(el.id)) closeModal(el);
+      if (['historyModal', 'projectsModal', 'agentsModal', 'logsModal', 'treeModal', 'queueCompressModal', 'peopleModal'].includes(el.id)) closeModal(el);
       else el.hidden = true;
     });
     document.getElementById('loopsBtn')?.setAttribute('aria-expanded', String(modal.el.id === 'loopsModal'));
@@ -3135,6 +3149,7 @@
     el.querySelector('.history-card input, .history-folder-card input.title-edit, .project-gallery input')?.blur();
     el.hidden = true;
     if (el === settingsModal.el) { setSidebarPreview(false); chatSettings.stopMicTest?.(); chatSettings.clearSecureDialogs?.(); }
+    if (el.id === 'peopleModal') peopleApi?.hide();
     if (el.id === 'historyModal') {
       closeFolderMenu();
       closeFolderCreator();
@@ -4162,6 +4177,268 @@
         .catch(() => { logViewerPromise = null; return null; });
     }
     return logViewerPromise;
+  }
+  // Apps & MCP: connect Gmail, GitHub, Figma… to every agent from one popup. Its page is apps-hub.js.
+  const appsModal = createModal('appsModal', 'Apps & MCP');
+  let appsHub: ClankerAppsHubApi | null = null;
+  function openAppsHub(tab?: string) {
+    openModal(appsModal);
+    if (appsHub) { appsHub.show(tab); return; }
+    void Promise.all([lazyFallback.loadStylesheetOnce('settingsCss'), lazyFallback.loadStylesheetOnce('appsHubCss'), lazyFallback.loadScriptOnce('appsHub')])
+      .then(() => {
+        if (!appsHub && window.initAppsHub) appsHub = window.initAppsHub({ vscode, modal: appsModal });
+        if (appsHub && !appsModal.el.hidden) appsHub.show(tab);
+      })
+      .catch(() => showToast('Could not open Apps & MCP.'));
+  }
+  // People & Agents: co-workers and 24/7 agents (OpenAI Dots) in the rail's bottom row. Its page is people.js.
+  const peopleModal = createModal('peopleModal', 'People & Agents');
+  let peopleApi: ClankerPeopleApi | null = null;
+  function openPeople(contactId?: string, add = false) {
+    openModal(peopleModal);
+    if (peopleApi) { peopleApi.show(contactId, { add }); return; }
+    void Promise.all([lazyFallback.loadStylesheetOnce('settingsCss'), lazyFallback.loadStylesheetOnce('peopleCss'), lazyFallback.loadScriptOnce('people')])
+      .then(() => {
+        if (!peopleApi && window.initPeople) peopleApi = window.initPeople({ vscode, modal: peopleModal });
+        if (peopleApi && !peopleModal.el.hidden) peopleApi.show(contactId, { add });
+      })
+      .catch(() => showToast('Could not open People & Agents.'));
+  }
+  const peopleDock = document.getElementById('peopleDock');
+  const PEOPLE_DOCK_MAX = 5;
+  let peopleAgentContacts: Array<Record<string, any>> = [];
+  let queueDotsPopEl: HTMLElement | null = null;
+  let queueDotsSeq = 0;
+  let queueDotsDispatchReq = 0; // the dispatch whose result may close the popover
+  let queueDotsState: {
+    open: boolean;
+    contactId: string;
+    selected: Set<string>;
+    previewReq: number;
+    previewChatId: string | null;
+    preview: Record<string, any> | null;
+    previewError: string;
+    sending: boolean;
+  } = { open: false, contactId: '', selected: new Set(), previewReq: 0, previewChatId: null, preview: null, previewError: '', sending: false };
+  function closeQueueDotsPopover() {
+    queueDotsState.open = false;
+    queueDotsState.sending = false;
+    if (queueDotsPopEl) { queueDotsPopEl.remove(); queueDotsPopEl = null; }
+    queueStrip?.querySelector('.queue-dots-btn')?.classList.remove('is-active');
+  }
+  function queueDotsCandidates() {
+    const out: Array<{ key: string; kind: 'turn' | 'scheduled'; title: string; text: string; attCount: number; planMode?: boolean }> = [];
+    for (const t of turnQueue) {
+      if (!t || t.editing || !t.id) continue;
+      out.push({
+        key: `turn:${t.id}`,
+        kind: 'turn',
+        title: String(t.promptTitle || t.text || 'Queued prompt').trim().slice(0, 72),
+        text: String(t.text || ''),
+        attCount: Array.isArray(t.attachments) ? t.attachments.length : 0,
+        planMode: Boolean(t.planMode),
+      });
+    }
+    for (const s of scheduledHere()) {
+      if (!s || !s.id || s.editing || s.recurring || s.recurrence || s.quotaResume) continue;
+      if (s.status && s.status !== 'pending' && s.status !== 'queued') continue;
+      out.push({
+        key: `scheduled:${s.id}`,
+        kind: 'scheduled',
+        title: String(s.promptTitle || s.label || s.prompt || s.text || 'Scheduled prompt').trim().slice(0, 72),
+        text: String(s.prompt || s.text || ''),
+        attCount: Array.isArray(s.attachments) ? s.attachments.length : 0,
+      });
+    }
+    return out;
+  }
+  function requestQueueDotsPreview() {
+    if (!queueDotsState.contactId) return;
+    queueDotsState.preview = null;
+    queueDotsState.previewError = '';
+    const reqId = ++queueDotsSeq;
+    queueDotsState.previewReq = reqId;
+    queueDotsState.previewChatId = currentChatId;
+    vscode.postMessage({ type: 'dotsQueuePreview', requestId: reqId, chatId: currentChatId, contactId: queueDotsState.contactId });
+  }
+  function renderQueueDotsPopover(anchor?: HTMLElement | null) {
+    if (!queueDotsState.open) return;
+    const candidates = queueDotsCandidates();
+    if (!candidates.length || !peopleAgentContacts.length) { closeQueueDotsPopover(); return; }
+    if (!queueDotsPopEl) {
+      queueDotsPopEl = document.createElement('div');
+      queueDotsPopEl.id = 'queueDotsPopover';
+      queueDotsPopEl.className = 'queue-dots-pop';
+      queueDotsPopEl.setAttribute('role', 'dialog');
+      queueDotsPopEl.setAttribute('aria-label', 'Send queued prompts to Dot');
+      document.body.appendChild(queueDotsPopEl);
+    }
+    // The previewed Dot and chat are what Send ships to; if either went away, close instead of retargeting.
+    const target = peopleAgentContacts.find((c) => c.id === queueDotsState.contactId);
+    if (!target || queueDotsState.previewChatId !== currentChatId) { closeQueueDotsPopover(); return; }
+    const selectedCount = candidates.filter((c) => queueDotsState.selected.has(c.key)).length;
+    const pv = queueDotsState.preview;
+    // Same rule as the host: plan-mode prompts always come back for review.
+    const autoApplies = pv?.autoApply === true && !candidates.some((c) => queueDotsState.selected.has(c.key) && c.planMode);
+    const canSend = selectedCount > 0 && !queueDotsState.sending && pv?.ok !== false && Boolean(pv)
+      && typeof pv.snapshotKey === 'string' && pv.snapshotKey.length === 64 && !queueDotsState.previewError;
+    let syncBadge = `<span class="qdp-sync is-loading">Checking repository state…</span>`;
+    if (queueDotsState.previewError) {
+      syncBadge = `<span class="qdp-sync is-err">${escapeHtml(queueDotsState.previewError)}</span>`;
+    } else if (pv) {
+      const sha = String(pv.baseSha || '').slice(0, 7);
+      const mode = String(pv.syncMode || 'mcp-only');
+      const kb = Math.max(1, Math.round((Number(pv.deltaBytes) || 0) / 1024));
+      const files = Number(pv.changedFiles) || 0;
+      const excl = Number(pv.excludedCount) || 0;
+      const text = mode === 'base-patch'
+        ? `Base ${sha} + local diff (${kb} KB · ${files} file${files === 1 ? '' : 's'})`
+        : mode === 'clean'
+          ? `Clean base ${sha}`
+          : `MCP-only mode · returns patch via bridge`;
+      syncBadge = `<span class="qdp-sync is-${escapeHtml(mode)}" title="${escapeHtml([pv.omittedReason, ...(pv.excludedSample || [])].filter(Boolean).join('\n'))}">${escapeHtml(text)}${excl ? ` · ${excl} excluded` : ''}</span>`;
+    }
+    const dotPicker = peopleAgentContacts.length > 1
+      ? `<select class="qdp-select" aria-label="Target Dot">${peopleAgentContacts.map((c) => `<option value="${escapeHtml(c.id)}"${c.id === queueDotsState.contactId ? ' selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}</select>`
+      : `<span class="qdp-dot-name">${escapeHtml(target.name)}</span>`;
+    queueDotsPopEl.innerHTML = `
+      <div class="qdp-head">
+        <span class="qdp-icon">${AGENT_ICONS.dots || ''}</span>
+        <div class="qdp-title"><strong>Send queue to</strong> ${dotPicker}</div>
+        <button type="button" class="qdp-close" data-qdp-close aria-label="Close">×</button>
+      </div>
+      <div class="qdp-meta">${syncBadge}<span class="qdp-hint">Includes recent chat context. ${autoApplies ? 'Clean changes apply automatically. Conflicts stay in review.' : 'Review each result before applying changes.'}</span></div>
+      <div class="qdp-list">
+        ${candidates.map((item) => `
+          <label class="qdp-item">
+            <input type="checkbox" data-qdp-key="${escapeHtml(item.key)}"${queueDotsState.selected.has(item.key) ? ' checked' : ''}>
+            <span class="qdp-item-body">
+              <span class="qdp-item-title">${escapeHtml(item.title)}</span>
+              <span class="qdp-item-tags">${item.kind === 'scheduled' ? '<span class="qdp-tag">Scheduled</span>' : ''}${item.attCount ? `<span class="qdp-tag">${item.attCount} attachment${item.attCount === 1 ? '' : 's'}</span>` : ''}</span>
+            </span>
+          </label>
+        `).join('')}
+      </div>
+      <div class="qdp-foot">
+        <button type="button" class="qdp-btn" data-qdp-close>Cancel</button>
+        <button type="button" class="qdp-btn is-primary" data-qdp-send${!canSend ? ' disabled' : ''}>${queueDotsState.sending ? 'Sending…' : `Send ${selectedCount} task${selectedCount === 1 ? '' : 's'} to ${escapeHtml(target.name)}`}</button>
+      </div>`;
+    if (anchor) {
+      const r = anchor.getBoundingClientRect();
+      const popW = Math.min(370, window.innerWidth - 20);
+      const left = Math.max(10, Math.min(window.innerWidth - popW - 10, r.right - popW));
+      const bottom = Math.max(12, window.innerHeight - r.top + 8);
+      queueDotsPopEl.style.width = `${popW}px`;
+      queueDotsPopEl.style.left = `${left}px`;
+      queueDotsPopEl.style.bottom = `${bottom}px`;
+    }
+    queueDotsPopEl.querySelectorAll('[data-qdp-close]').forEach((b) => b.addEventListener('click', () => closeQueueDotsPopover()));
+    queueDotsPopEl.querySelector<HTMLSelectElement>('.qdp-select')?.addEventListener('change', (ev) => {
+      queueDotsState.contactId = (ev.target as HTMLSelectElement).value;
+      requestQueueDotsPreview();
+      renderQueueDotsPopover();
+    });
+    queueDotsPopEl.querySelectorAll<HTMLInputElement>('[data-qdp-key]').forEach((cb) => {
+      cb.addEventListener('change', () => {
+        const key = cb.dataset.qdpKey || '';
+        if (cb.checked) queueDotsState.selected.add(key);
+        else queueDotsState.selected.delete(key);
+        renderQueueDotsPopover();
+      });
+    });
+    queueDotsPopEl.querySelector('[data-qdp-send]')?.addEventListener('click', () => {
+      const keys = candidates.filter((c) => queueDotsState.selected.has(c.key)).map((c) => c.key);
+      if (!keys.length || !canSend || queueDotsState.previewChatId !== currentChatId) return;
+      queueDotsState.sending = true;
+      renderQueueDotsPopover();
+      vscode.postMessage({
+        type: 'dotsQueueDispatch',
+        requestId: (queueDotsDispatchReq = ++queueDotsSeq),
+        chatId: currentChatId,
+        contactId: queueDotsState.contactId,
+        expectedSnapshot: pv?.snapshotKey,
+        autoApply: autoApplies,
+        keys,
+      });
+    });
+  }
+  function openQueueDotsPopover(anchor: HTMLElement) {
+    if (queueDotsState.open) { closeQueueDotsPopover(); return; }
+    if (!peopleAgentContacts.length) { showToast('Connect an OpenAI Dot in People first.'); return; }
+    const candidates = queueDotsCandidates();
+    if (!candidates.length) { showToast('No queued prompts to send.'); return; }
+    const preSelected = new Set([...selectedQueueKeys]);
+    const hasPre = candidates.some((c) => preSelected.has(c.key));
+    const hasImmediate = candidates.some((c) => c.kind === 'turn');
+    queueDotsState = {
+      open: true,
+      contactId: String(peopleAgentContacts[0].id),
+      selected: new Set(candidates.filter((c) => (hasPre ? preSelected.has(c.key) : (hasImmediate ? c.kind === 'turn' : true))).map((c) => c.key)),
+      previewReq: 0,
+      previewChatId: null,
+      preview: null,
+      previewError: '',
+      sending: false,
+    };
+    anchor.classList.add('is-active');
+    requestQueueDotsPreview();
+    renderQueueDotsPopover(anchor);
+  }
+  function renderPeopleDock(summary: { contacts?: Array<Record<string, any>> } | null) {
+    // Batch targets: configured OpenAI Dots only. An unconfigured agent contact stays in People.
+    peopleAgentContacts = (summary?.contacts || []).filter((c) =>
+      c?.kind === 'agent' && (!c.vendor || c.vendor === 'openai-dots') && c.agent?.connected === true);
+    if (queueDotsState.open && !peopleAgentContacts.some((c) => c.id === queueDotsState.contactId)) closeQueueDotsPopover();
+    if (summary && typeof renderTurnQueue === 'function') renderTurnQueue();
+    if (!peopleDock) return;
+    const hueOf = (name: string) => [...String(name)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
+    const initialsOf = (name: string) => {
+      const words = String(name || '?').replace(/[^\p{L}\p{N} ]+/gu, ' ').split(/\s+/).filter(Boolean);
+      return (words.length > 1 ? words[0][0] + words[1][0] : (words[0] || '?').slice(0, 2)).toUpperCase();
+    };
+    const contacts = [...(summary?.contacts || [])].sort((a, b) => (b.unread || 0) - (a.unread || 0)).slice(0, PEOPLE_DOCK_MAX);
+    const nodes = contacts.map((c) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'people-av';
+      btn.dataset.kind = c.kind === 'agent' ? 'agent' : 'person';
+      btn.dataset.contact = String(c.id);
+      const color = /^#[0-9a-f]{3,8}$/i.test(String(c.color || '')) ? c.color : `hsl(${hueOf(c.name || c.id)} 52% 50%)`;
+      btn.style.setProperty('--pp-accent', color);
+      const isDot = c.kind === 'agent' && (c.vendor === 'openai-dots' || !c.vendor);
+      if (isDot && AGENT_ICONS.dots) {
+        btn.classList.add('is-dots-icon');
+        btn.innerHTML = AGENT_ICONS.dots;
+      } else if (c.kind === 'agent') {
+        btn.classList.add('is-agent-icon');
+        btn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="10" height="8" rx="2.5"/><path d="M8 2v2.5M6.2 8.5h.01M9.8 8.5h.01M6.3 10.6c.5.4 1.1.6 1.7.6s1.2-.2 1.7-.6"/></svg>';
+      } else {
+        btn.textContent = initialsOf(c.name);
+      }
+      const label = `${c.name}${c.kind === 'agent' ? ' (24/7 agent)' : ''}${c.unread ? `, ${c.unread} unread` : ''}`;
+      btn.setAttribute('aria-label', label);
+      btn.title = label;
+      if (c.unread) { const dot = document.createElement('span'); dot.className = 'people-unread'; dot.setAttribute('aria-hidden', 'true'); btn.append(dot); }
+      return btn;
+    });
+    const add = document.createElement('button');
+    add.type = 'button';
+    add.className = 'people-av people-add';
+    add.dataset.peopleAdd = '1';
+    add.setAttribute('aria-label', 'Add a co-worker or 24/7 agent');
+    add.title = 'Add a co-worker or 24/7 agent';
+    add.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>';
+    peopleDock.replaceChildren(...nodes, add);
+  }
+  if (peopleDock) {
+    renderPeopleDock(null);
+    peopleDock.addEventListener('click', (event) => {
+      const btn = (event.target as HTMLElement).closest<HTMLButtonElement>('.people-av');
+      if (!btn) return;
+      if (btn.dataset.peopleAdd) openPeople(undefined, true);
+      else openPeople(btn.dataset.contact);
+    });
+    vscode.postMessage({ type: 'people', action: 'load', requestId: 'dock' });
   }
   function openLogs(level?: string) {
     openModal(logsModal);
@@ -5276,19 +5553,20 @@
 
   let closeImageMenu = null;
   let queueMenuRow = null;
-  function openImageContextMenu(x, y, attachment, imageEl, onRename, onMarkup = null, onAnswer = null) {
+  function openImageContextMenu(x, y, attachment, imageEl, onRename, onMarkup = null, onAnswer = null, { onOpen = null, heading = '' } = {}) {
     const entries = [];
     if (onAnswer) entries.push({ icon: REPLY_ICON, text: 'Answer', action: 'answer', run: onAnswer });
     entries.push(
       { icon: COPY_ICON, text: 'Copy', action: 'copy', run: () => { void copyImageToClipboard(attachment, imageEl); } },
       { icon: DOWNLOAD_ICON, text: 'Download', action: 'download', run: () => downloadAttachment(attachment) },
     );
+    if (onOpen) entries.push({ icon: OPEN_ICON, text: 'Open in VS Code', action: 'open', run: onOpen });
     if (attachment?.path) {
       entries.push({ icon: FOLDER_ICON, text: window.FILE_MANAGER_LABEL || 'Reveal in File Manager', action: 'reveal', run: () => vscode.postMessage({ type: 'revealFile', path: attachment.path }) });
     }
     if (onRename) entries.push({ icon: PENCIL_SVG, text: 'Rename', action: 'rename', run: () => onRename() });
     if (onMarkup) entries.push({ icon: MARKUP_ICON, text: 'Mark up', action: 'markup', run: onMarkup });
-    showContextMenu(x, y, `Actions for ${shownName(attachment?.name) || 'image'}`, entries);
+    showContextMenu(x, y, `Actions for ${shownName(attachment?.name) || 'image'}`, entries, null, heading ? { heading } : {});
   }
 
   // One small glass menu for every right-click: entries are { icon, text, action, hint?, run }, { divider: true }, or { pair: [a, b] }.
@@ -6476,6 +6754,7 @@
   let contactsAsked = false;
   let voiceMentionCandidates = [];
   let dismissedShareIntent = '';
+  let shareAutoSendOverride: boolean | null = null;
 
   const mentionStrip = document.createElement('div');
   mentionStrip.className = 'mention-strip';
@@ -6484,7 +6763,92 @@
   voiceMentionStrip.setAttribute('aria-label', 'Voice mention suggestions');
   const suggestedFileStrip = document.createElement('div');
   suggestedFileStrip.className = 'suggested-file-strip';
-  contextStrip.append(voiceMentionStrip, mentionStrip, suggestedFileStrip);
+  const uiDeltaStrip = document.createElement('div');
+  uiDeltaStrip.className = 'ui-delta-strip';
+  contextStrip.append(voiceMentionStrip, mentionStrip, suggestedFileStrip, uiDeltaStrip);
+
+  type UiStateDelta = {
+    blockId: string;
+    title: string;
+    type: string;
+    summary: string;
+    values: Record<string, unknown>;
+  };
+  const pendingUiDeltas = new Map<string, UiStateDelta>();
+  const UI_DELTA_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M3 8h10M3 11.5h10"/><circle cx="6" cy="4.5" r="1.4" fill="currentColor" stroke="none"/><circle cx="10.5" cy="8" r="1.4" fill="currentColor" stroke="none"/><circle cx="7.5" cy="11.5" r="1.4" fill="currentColor" stroke="none"/></svg>';
+
+  function formatUiDeltaTooltip(entries: UiStateDelta[]): string {
+    return entries.map((entry) => {
+      const pairs = Object.entries(entry.values || {})
+        .filter(([, v]) => v !== undefined && v !== null && v !== '')
+        .map(([k, v]) => `${k}=${Array.isArray(v) ? v.join(', ') : (typeof v === 'object' ? JSON.stringify(v) : String(v))}`);
+      const detail = pairs.length ? ` (${pairs.join('; ')})` : '';
+      return `${entry.title}: ${entry.summary}${detail}`;
+    }).join('\n');
+  }
+
+  function formatUiDeltaContextLines(): string {
+    if (!pendingUiDeltas.size) return '';
+    const lines: string[] = [];
+    for (const entry of pendingUiDeltas.values()) {
+      if (!entry.summary) continue;
+      lines.push(`[UI state delta — ${entry.title}: ${entry.summary}]`);
+    }
+    return lines.join('\n');
+  }
+
+  function renderUiDeltaChip() {
+    const entries = [...pendingUiDeltas.values()].filter((e) => Boolean(e.summary));
+    if (!entries.length) {
+      uiDeltaStrip.replaceChildren();
+      return;
+    }
+    const chip = document.createElement('div');
+    chip.className = 'ui-delta-chip';
+    chip.setAttribute('role', 'status');
+    chip.title = formatUiDeltaTooltip(entries);
+    chip.dataset.deltaCount = String(entries.length);
+
+    const icon = document.createElement('span');
+    icon.className = 'ui-delta-chip-icon';
+    icon.appendChild(cloneHtmlFragment(UI_DELTA_ICON));
+
+    const kicker = document.createElement('span');
+    kicker.className = 'ui-delta-chip-kicker';
+    kicker.textContent = 'UI delta';
+
+    const sep = document.createElement('span');
+    sep.className = 'ui-delta-chip-sep';
+    sep.setAttribute('aria-hidden', 'true');
+    sep.textContent = '·';
+
+    const textEl = document.createElement('span');
+    textEl.className = 'ui-delta-chip-text';
+    textEl.textContent = entries.map((e) => e.summary).join(' · ');
+
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'ui-delta-chip-clear';
+    clearBtn.setAttribute('aria-label', 'Clear UI state delta');
+    clearBtn.title = 'Clear UI state delta';
+    clearBtn.textContent = '×';
+    clearBtn.addEventListener('click', () => {
+      pendingUiDeltas.clear();
+      renderUiDeltaChip();
+      renderComposerState();
+    });
+
+    chip.append(icon, kicker, sep, textEl, clearBtn);
+    uiDeltaStrip.replaceChildren(chip);
+  }
+
+  function handleUiBlockStateChange(delta: UiStateDelta) {
+    if (!delta || !delta.blockId) return;
+    if (!delta.summary) pendingUiDeltas.delete(delta.blockId);
+    else pendingUiDeltas.set(delta.blockId, delta);
+    renderUiDeltaChip();
+    renderComposerState();
+  }
 
   // Liquid Glass popover="manual" hover card for #PR / #Issue chips
   const ghHoverCard = document.createElement('div');
@@ -7512,7 +7876,7 @@
     }
     const shareIntent = CM?.detectShareDirective?.(promptInput.value, contactsCache) || null;
     const activeShare = shareIntent && shareIntent.handle !== dismissedShareIntent ? shareIntent : null;
-    if (!shareIntent) dismissedShareIntent = '';
+    if (!shareIntent) { dismissedShareIntent = ''; shareAutoSendOverride = null; }
 
     typingAssist?.updateDecorations?.();
 
@@ -7552,14 +7916,31 @@
     if (activeShare) {
       const shareChip = document.createElement('span');
       shareChip.className = 'mention-chip';
+      const isAgent = activeShare.kind === 'agent';
+      const autoOn = isAgent && Boolean(activeShare.contact) ? (shareAutoSendOverride ?? activeShare.autoSend !== false) : false;
+      const label = isAgent
+        ? `After reply → ${activeShare.mode === 'ask' ? 'Ask' : 'Send to'} ${activeShare.name || activeShare.handle}`
+        : `After reply → Share with ${activeShare.name || `@${activeShare.handle}`}`;
       const badge = document.createElement('span');
-      badge.className = 'mention-entity-badge is-share-intent';
-      badge.innerHTML = `${MENTION_KIND_ICONS.share}<span>Share after reply → @${escapeHtml(activeShare.handle)}</span>`;
-      badge.title = 'Host-owned redacted confirmation bar will appear after the reply finishes (nothing sends automatically)';
+      badge.className = `mention-entity-badge is-share-intent${isAgent ? ' is-agent-handoff' : ''}`;
+      badge.innerHTML = `${MENTION_KIND_ICONS.share}<span>${escapeHtml(label)}</span>`;
+      badge.title = autoOn
+        ? 'Will send the redacted reply straight to this Dot when the turn finishes (private projects always block)'
+        : 'Host-owned redacted confirmation bar will appear after the reply finishes (nothing sends automatically)';
+      shareChip.append(badge);
+      if (isAgent && activeShare.contact) {
+        const modeBtn = document.createElement('button');
+        modeBtn.type = 'button';
+        modeBtn.className = `share-auto-pill${autoOn ? ' is-on' : ''}`;
+        modeBtn.textContent = autoOn ? 'Auto' : 'Confirm';
+        modeBtn.title = autoOn ? 'Click to require confirmation before sending' : 'Click to auto-send redacted reply when done';
+        modeBtn.addEventListener('click', () => { shareAutoSendOverride = !autoOn; renderMentions(); });
+        shareChip.append(modeBtn);
+      }
       const dismiss = document.createElement('button');
-      dismiss.type = 'button'; dismiss.textContent = '×'; dismiss.title = 'Do not offer post-turn share';
-      dismiss.addEventListener('click', () => { dismissedShareIntent = activeShare.handle; renderMentions(); });
-      shareChip.append(badge, dismiss);
+      dismiss.type = 'button'; dismiss.textContent = '×'; dismiss.title = 'Do not hand off after reply';
+      dismiss.addEventListener('click', () => { dismissedShareIntent = activeShare.handle; shareAutoSendOverride = null; renderMentions(); });
+      shareChip.append(dismiss);
       chips.push(shareChip);
     }
 
@@ -8000,8 +8381,8 @@
   const PLUS_ACTIONS = [
     { id: 'files', label: 'Attach files…', icon: PLUS_ICONS.file, run: () => vscode.postMessage({ type: 'pickAttachments', chatId: currentChatId }) },
     { id: 'sketch', label: 'Sketch', sub: () => 'Draw a sketch', icon: PLUS_ICONS.sketch, run: openSketch },
-    { id: 'addMcp', label: 'Add MCP server…', icon: PLUS_ICONS.mcp, run: () => vscode.postMessage({ type: 'addMcpServerFlow' }) },
-    { id: 'extensions', label: 'Plugins & MCPs…', icon: PLUS_ICONS.plugin, run: () => vscode.postMessage({ type: 'manageCliExtensions' }),
+    { id: 'addMcp', label: 'Add MCP server…', icon: PLUS_ICONS.mcp, run: () => openAppsHub('custom') },
+    { id: 'extensions', label: 'Apps & MCP…', icon: PLUS_ICONS.plugin, run: () => openAppsHub(),
       sub: () => { const ext: { mcps?: any[]; plugins?: any[] } = plusCatalog.extensions || {}; return (ext.mcps?.length || ext.plugins?.length) ? `${ext.mcps?.length || 0} MCP · ${ext.plugins?.length || 0} plugins` : ''; } },
     { id: 'worktree', label: 'Git worktree…', icon: PLUS_ICONS.branch, run: () => vscode.postMessage({ type: 'worktreeMenu' }) },
     { id: 'parallelSplit', label: 'Parallel split / Routine…', icon: PLUS_ICONS.branch, run: () => routineUI?.openSplitPopover(attachBtn, promptInput.value.trim() ? [promptInput.value.trim()] : []) },
@@ -8967,11 +9348,14 @@
       sendBtn.classList.toggle('is-queue', queueing);
       sendBtn.innerHTML = mode === 'edit' ? SAVE_EDIT_SVG : queueing ? QUEUE_SVG : SEND_SVG;
     }
+    const ctrlLabel = ctrlEnterBehavior === 'interrupt'
+      ? 'Ctrl+Enter interrupts · Ctrl+Shift+Enter keeps running'
+      : 'Ctrl+Enter sends without interrupting · Ctrl+Shift+Enter interrupts';
     const nextTitle = dictating ? 'Finish dictating first: click the microphone to stop, or press Esc to cancel'
       : unscheduling
-      ? (queueing ? 'Remove schedule and queue behind pending prompts (Enter). Ctrl+Enter sends now.' : 'Remove schedule and send now (Enter)')
-      : queueing ? (queuePaused ? 'Add to the paused queue (Enter). Ctrl+Enter sends now.' : (!busy && !turnQueue.length && otherScheduled ? 'Queue behind scheduled prompts (Enter). Ctrl+Enter sends now.' : 'Queue for after this turn (Enter). Ctrl+Enter sends now.'))
-      : editingQueue ? (promptInput.value.trim() || attachments.length || replyQuotes.length || selectedSkills.length ? 'Save queue edits (Enter). Ctrl+Enter sends now.' : 'Nothing left: delete this queued prompt (Enter)') : 'Send';
+      ? (queueing ? `Remove schedule and queue behind pending prompts (Enter). ${ctrlLabel}.` : 'Remove schedule and send now (Enter)')
+      : queueing ? (queuePaused ? `Add to the paused queue (Enter). ${ctrlLabel}.` : (!busy && !turnQueue.length && otherScheduled ? `Queue behind scheduled prompts (Enter). ${ctrlLabel}.` : `Queue for after this turn (Enter). ${ctrlLabel}. Right-click for options.`))
+      : editingQueue ? (promptInput.value.trim() || attachments.length || replyQuotes.length || selectedSkills.length ? `Save queue edits (Enter). ${ctrlLabel}.` : 'Nothing left: delete this queued prompt (Enter)') : 'Send';
     if (sendBtn.title !== nextTitle) sendBtn.title = nextTitle;
     const polishDisabled = micWrap.classList.contains('is-polishing') || !promptInput.value.trim();
     if (polishBtn.disabled !== polishDisabled) polishBtn.disabled = polishDisabled;
@@ -8987,27 +9371,39 @@
       turnLastDeltaAt = 0;
       turnLastToolEndAt = 0;
       turnHadTools = false;
+      activeTurnEmote = '';
     }
     renderComposerState(); syncPending(); renderProjectList();
     if (changed) renderTurnQueue();
     if (!next) schedulePendingCodeHighlights();
   }
 
-  const normalizeStatusWording = (mode) => (window.ClankerStatusWords?.normalizeMode ? window.ClankerStatusWords.normalizeMode(mode) : (['plain', 'expressive', 'silly', 'unhinged'].includes(mode) ? mode : 'expressive'));
+  const isMac = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '');
+  const normalizeStatusWording = (mode) => (window.ClankerStatusWords?.normalizeMode ? window.ClankerStatusWords.normalizeMode(mode) : (['plain', 'emote', 'expressive', 'silly', 'unhinged'].includes(mode) ? mode : 'expressive'));
   let statusWordingMode = normalizeStatusWording(window.STATUS_WORDING);
+  let ctrlEnterBehavior = window.CTRL_ENTER_BEHAVIOR === 'interrupt' ? 'interrupt' : 'steer';
+  window.addEventListener('clanker-ctrl-enter-changed', (ev: Event) => {
+    const mode = (ev as CustomEvent)?.detail?.mode;
+    ctrlEnterBehavior = mode === 'interrupt' ? 'interrupt' : 'steer';
+    renderComposerState();
+    renderTurnQueue();
+  });
+  let activeTurnEmote = '';
   let turnLastDeltaAt = 0;
   let turnLastToolEndAt = 0;
   let turnHadTools = false;
   let pendingSwapTimer = 0;
+  let pendingEmoteSwapTimer = 0;
 
   // One status follows the active turn, including work hidden inside folded steps.
   function createPendingIndicator() {
     const el = document.createElement('div');
     el.className = 'msg-pending';
-    el.innerHTML = '<span class="pending-orb" aria-hidden="true"></span><span class="pending-tool-icon" aria-hidden="true" hidden></span><span class="pending-head"><span class="pending-label" aria-hidden="true">Thinking</span><span class="pending-time" aria-hidden="true"></span><span class="pending-total-time" aria-hidden="true"></span></span><span class="pending-detail"></span><span class="pending-tokens"></span><span class="pending-progress" role="progressbar" aria-label="Getting ready" hidden><i></i></span><span class="pending-live" role="status" aria-live="polite" aria-atomic="true"></span>';
+    el.innerHTML = '<span class="pending-orb" aria-hidden="true"></span><span class="pending-emote" aria-hidden="true" hidden></span><span class="pending-tool-icon" aria-hidden="true" hidden></span><span class="pending-head"><span class="pending-label" aria-hidden="true">Thinking</span><span class="pending-time" aria-hidden="true"></span><span class="pending-total-time" aria-hidden="true"></span></span><span class="pending-detail"></span><span class="pending-tokens"></span><span class="pending-progress" role="progressbar" aria-label="Getting ready" hidden><i></i></span><span class="pending-live" role="status" aria-live="polite" aria-atomic="true"></span>';
     return el;
   }
   const pendingEl = createPendingIndicator();
+  const pendingEmote = pendingEl.querySelector<HTMLElement>('.pending-emote');
   const pendingToolIcon = pendingEl.querySelector<HTMLElement>('.pending-tool-icon');
   const pendingLabel = pendingEl.querySelector<HTMLElement>('.pending-label');
   const pendingLive = pendingEl.querySelector<HTMLElement>('.pending-live');
@@ -9027,7 +9423,7 @@
     let hasPending = false;
     for (const anim of pendingEl.getAnimations({ subtree: true })) {
       const cssAnim = anim as CSSAnimation;
-      if (cssAnim.animationName?.startsWith('pending-') && cssAnim.animationName !== 'pending-in' && cssAnim.animationName !== 'pending-label-swap') {
+      if (cssAnim.animationName?.startsWith('pending-') && cssAnim.animationName !== 'pending-in' && cssAnim.animationName !== 'pending-label-swap' && cssAnim.animationName !== 'pending-emote-pop') {
         if (anim.startTime !== 0) anim.startTime = 0;
         if (anim.pending) hasPending = true;
       }
@@ -9125,12 +9521,35 @@
       state: streamState,
       elapsedMs: ms,
       seed: `${currentChatId || ''}:${turnStartedAt || 0}:${turnStatusNonce || freshStatusNonce()}`,
+      liveEmote: activeTurnEmote,
+      detailLevel: effectiveDetailLevel(),
     }) || {
       label: preparing ? 'Getting ready' : wait ? 'Timer'
         : kind === 'shell' ? 'Running command' : toolDisplay ? `Running tool · ${toolDisplay}` : 'Thinking',
       announced: preparing ? 'Getting ready' : wait ? 'Timer'
         : kind === 'shell' ? 'Running command' : toolDisplay ? `Running tool: ${toolDisplay}` : 'Thinking',
     };
+    const nextEmoji = typeof picked.emoji === 'string' ? picked.emoji : '';
+    const isEmote = Boolean(nextEmoji);
+    const isEmoteOnly = Boolean(isEmote && picked.emoteOnly);
+    pendingEl.classList.toggle('is-emote', isEmote);
+    pendingEl.classList.toggle('is-emote-only', isEmoteOnly);
+    if (pendingEmote) {
+      pendingEmote.hidden = !isEmote;
+      if (isEmote && pendingEmote.textContent !== nextEmoji) {
+        pendingEmote.textContent = nextEmoji;
+        if (pendingEl.isConnected && !REDUCED_MOTION.matches && !window.ClankerEffects?.enabled()) {
+          pendingEmote.classList.remove('is-popping');
+          void pendingEmote.offsetWidth;
+          pendingEmote.classList.add('is-popping');
+          clearTimeout(pendingEmoteSwapTimer);
+          pendingEmoteSwapTimer = setTimeout(() => { pendingEmote.classList.remove('is-popping'); }, 280);
+        }
+      } else if (!isEmote && pendingEmote.textContent) {
+        pendingEmote.textContent = '';
+        pendingEmote.classList.remove('is-popping');
+      }
+    }
     if (pendingLabel.textContent !== picked.label) {
       pendingLabel.textContent = picked.label;
       if (pendingEl.isConnected && !REDUCED_MOTION.matches && !window.ClankerEffects?.enabled()) {
@@ -9190,6 +9609,9 @@
   document.addEventListener('clanker-webview-visibility', () => {
     if (!document.hidden && !document.documentElement.hasAttribute('data-webview-hidden') && (busy || startWait() || liveThought || pendingEl.isConnected)) renderPendingClock();
     syncPendingClockTick();
+  });
+  window.addEventListener('clanker-detail-changed', () => {
+    if (pendingEl.isConnected) renderPendingClock();
   });
 
   // Live reasoning. It stays open while the model thinks and while its tools run, so you can read what it is working out
@@ -9483,6 +9905,7 @@
     }
     appendUserMessage(turn.text, undefined, turn.files, { clientTurnId: turn.id });
     dropUndo(); // the last turn's undo is only for the last turn
+    clearReplyRedoChips();
     if (connectionRetryTick) { clearInterval(connectionRetryTick); connectionRetryTick = 0; }
     activeConnectionRetry = null;
     if (navigator.onLine === false) {
@@ -9534,6 +9957,99 @@
     dispatchTurn(turn);
   }
 
+  const sideExchanges = new Map<string, HTMLElement>();
+  function ensureSideExchangeCard(id: string, { prompt = '', mode = 'side_question', modelLabel = '' } = {}) {
+    let card = sideExchanges.get(id);
+    if (card && card.isConnected) return card;
+    card = document.createElement('section');
+    card.className = 'side-exchange';
+    card.dataset.exchangeId = id;
+    card.dataset.mode = mode;
+    card.setAttribute('aria-label', 'Non-interrupting mid-turn exchange');
+
+    const head = document.createElement('div');
+    head.className = 'side-exchange-head';
+    const icon = document.createElement('span');
+    icon.className = 'side-exchange-icon';
+    icon.appendChild(cloneHtmlFragment(QUEUE_ICONS.steer));
+    const q = document.createElement('span');
+    q.className = 'side-exchange-prompt';
+    q.textContent = prompt;
+    const pill = document.createElement('span');
+    pill.className = 'side-exchange-pill';
+    pill.textContent = mode === 'steer' ? 'Sending mid-turn…' : 'Live · turn keeps running';
+    head.append(icon, q, pill);
+
+    const body = document.createElement('div');
+    body.className = 'side-exchange-body';
+    body.hidden = true;
+    card.dataset.raw = '';
+    card.dataset.modelLabel = modelLabel;
+
+    card.append(head, body);
+    const host = turnHost();
+    appendBeforePending(host, card);
+    sideExchanges.set(id, card);
+    return card;
+  }
+
+  function updateSideExchangeCard(id: string, msg: Record<string, any>) {
+    const card = sideExchanges.get(id);
+    if (!card) return;
+    const pill = card.querySelector<HTMLElement>('.side-exchange-pill');
+    const body = card.querySelector<HTMLElement>('.side-exchange-body');
+    const status = String(msg.status || '');
+    card.dataset.status = status;
+    if (msg.modelLabel) card.dataset.modelLabel = String(msg.modelLabel);
+    if (status === 'injected') {
+      card.classList.add('is-injected');
+      if (pill) pill.textContent = msg.note ? String(msg.note) : 'Delivered · turn keeps running';
+      return;
+    }
+    if (status === 'streaming') {
+      const nextRaw = `${card.dataset.raw || ''}${String(msg.delta || '')}`;
+      card.dataset.raw = nextRaw;
+      if (pill) pill.textContent = 'Answering · turn keeps running';
+      if (body && nextRaw.trim()) {
+        body.hidden = false;
+        body.replaceChildren(buildMessageBody(nextRaw, { final: false }));
+      }
+      return;
+    }
+    if (status === 'done') {
+      card.classList.add('is-done');
+      const finalAnswer = String(msg.answer || card.dataset.raw || '').trim();
+      card.dataset.raw = finalAnswer;
+      if (pill) pill.textContent = card.dataset.modelLabel ? `Side reply · ${card.dataset.modelLabel}` : 'Side reply';
+      if (body && finalAnswer) {
+        body.hidden = false;
+        body.replaceChildren(buildMessageBody(finalAnswer, { final: true }));
+      }
+      return;
+    }
+    if (status === 'error') {
+      card.classList.add('is-error');
+      if (pill) pill.textContent = 'Side reply failed';
+      if (body) {
+        body.hidden = false;
+        body.textContent = String(msg.error || 'Could not answer while the main turn kept running.');
+      }
+    }
+  }
+
+  function steerTurnWithoutInterrupt(turn) {
+    if (!busy) { dispatchTurn(turn); return; }
+    vscode.postMessage({
+      type: 'steerWithoutInterrupt',
+      chatId: currentChatId,
+      exchangeId: turn.id,
+      modelId: turn.modelId,
+      text: turn.text,
+      attachments: turn.attachments,
+      mentions: turn.mentions || [],
+    });
+  }
+
   const queueStrip = document.createElement('div');
   queueStrip.className = 'turn-queue-strip island-bud';
   queueStrip.hidden = true;
@@ -9576,8 +10092,11 @@
 
   // P17-L: hairline icons, no emoji.
   const queueSvg = (d) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+  const BACKGROUND_ICON = queueSvg('<rect x="2.25" y="2.25" width="7.25" height="7.25" rx="1.6"/><path d="M9.5 6.5h2.65a1.6 1.6 0 0 1 1.6 1.6v4.05a1.6 1.6 0 0 1-1.6 1.6H8.1a1.6 1.6 0 0 1-1.6-1.6V9.5"/>');
   const QUEUE_ICONS = {
     send: queueSvg('<path d="M2.75 8h10.5"/><path d="m8.75 3.75 4.5 4.25-4.5 4.25"/>'),
+    steer: queueSvg('<path d="M3 11.5v-1a3.5 3.5 0 0 1 3.5-3.5H13"/><path d="m9.5 3.75 3.5 3.25-3.5 3.25"/>'),
+    interrupt: queueSvg('<path d="M9 2.25 4.25 8.75H8l-.75 5L12 7.25H8.25z"/>'),
     up: queueSvg('<path d="M8 12.25V3.75"/><path d="m4.25 7.5 3.75-3.75 3.75 3.75"/>'),
     down: queueSvg('<path d="M8 3.75v8.5"/><path d="m4.25 8.5 3.75 3.75 3.75-3.75"/>'),
     edit: PENCIL_SVG,
@@ -11403,9 +11922,15 @@
         const turns = queuedTurnsFor(row);
         openQueueModelPicker(turns, at?.x ?? rect.left, at?.y ?? rect.bottom + 4, rect);
       };
-      const sendNow = () => {
-        if (scheduled) vscode.postMessage({ type: 'dispatchNowWithAutoRoute', taskId: row.queueEntry.id });
-        else queueAction('steerQueuedTurn', { id: row.queueEntry.id });
+      const sendNow = (mode = null, event = null) => {
+        if (scheduled) {
+          vscode.postMessage({ type: 'dispatchNowWithAutoRoute', taskId: row.queueEntry.id });
+          return;
+        }
+        const effectiveMode = mode === 'steer' || mode === 'interrupt'
+          ? mode
+          : (busy ? (event?.shiftKey ? (ctrlEnterBehavior === 'interrupt' ? 'steer' : 'interrupt') : ctrlEnterBehavior) : 'interrupt');
+        queueAction('steerQueuedTurn', { id: row.queueEntry.id, mode: effectiveMode });
       };
       pill.addEventListener('click', (event) => { event.stopPropagation(); changeModel(); });
       pill.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); changeModel(); } });
@@ -11451,7 +11976,14 @@
       row.append(mark, pill, text);
       const controls = document.createElement('span'); controls.className = 'turn-queue-controls';
       const actions = document.createElement('span'); actions.className = 'turn-queue-actions';
-      const sendBtn = button(QUEUE_ICONS.send, '', scheduled ? 'Send this now instead of waiting' : 'Send this now', 'is-primary is-icon', sendNow);
+      const sendNowTitle = scheduled
+        ? 'Send this now instead of waiting'
+        : busy
+          ? (ctrlEnterBehavior === 'interrupt'
+            ? 'Send & interrupt current turn (Shift+click to keep running)'
+            : 'Send without interrupting current turn (Shift+click to interrupt)')
+          : 'Send this now';
+      const sendBtn = button(QUEUE_ICONS.send, '', sendNowTitle, 'is-primary is-icon', (ev) => sendNow(null, ev));
       const more = button('<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><circle cx="3" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="13" cy="8" r="1.25"/></svg>', '', 'Prompt actions', 'is-more is-icon', () => contextAtControl(more));
       more.setAttribute('aria-haspopup', 'menu');
       actions.append(more, sendBtn);
@@ -11507,7 +12039,12 @@
             ],
           },
           { divider: true },
-          { icon: QUEUE_ICONS.send, text: 'Send now', action: 'send', run: sendNow },
+          ...(busy && !scheduled
+            ? [
+                { icon: QUEUE_ICONS.steer, text: 'Send without interrupting', action: 'sendSteer', title: 'Keep the current turn and commands running while sending this prompt', run: () => sendNow('steer') },
+                { icon: QUEUE_ICONS.interrupt, text: 'Send & interrupt', action: 'sendInterrupt', title: 'Stop the current turn and start this prompt immediately', run: () => sendNow('interrupt') },
+              ]
+            : [{ icon: QUEUE_ICONS.send, text: 'Send now', action: 'send', run: () => sendNow() }]),
           {
             icon: QUEUE_ICONS.pauseBefore,
             text: pausedBefore ? 'Remove pause' : 'Pause before',
@@ -11949,16 +12486,30 @@
           : turnQueue.slice(0, 3).map((t) => t.text);
         routineUI?.openSplitPopover(splitBtn, seeds);
       });
+      const dotsBtn = document.createElement('button');
+      dotsBtn.type = 'button';
+      dotsBtn.className = 'turn-queue-btn is-icon queue-dots-btn';
+      dotsBtn.innerHTML = AGENT_ICONS.dots || '●';
+      dotsBtn.title = 'Hand queued prompts to Dot / Astra (parallel tasks, no git push)';
+      dotsBtn.setAttribute('aria-label', 'Send queued prompts to Dot');
+      dotsBtn.hidden = !peopleAgentContacts.length;
+      dotsBtn.addEventListener('click', () => openQueueDotsPopover(dotsBtn));
       // The pill sits where the search button was: opening swaps one for the other, in the header's free space.
-      head.append(title, selectBar, undoGrouping, splitBtn, compactBtn, searchBar, searchBtn, transport);
+      head.append(title, selectBar, undoGrouping, dotsBtn, splitBtn, compactBtn, searchBar, searchBtn, transport);
       queueStrip.append(head);
     }
     const title = head.querySelector(':scope > span'), label = turnQueueTitle();
     if (title.textContent !== label) title.textContent = label;
     const compactBtn = head.querySelector<HTMLElement>('.queue-compact-btn');
+    const dotsBtn = head.querySelector<HTMLElement>('.queue-dots-btn');
     const searchBtn = head.querySelector<HTMLElement>('.queue-search-btn');
     const transport = head.querySelector<HTMLElement>('.queue-transport');
     const showTransport = queued.length > 0 || scheduled.length > 0;
+    if (dotsBtn) {
+      const showDots = peopleAgentContacts.length > 0 && showTransport;
+      if (dotsBtn.hidden !== !showDots) dotsBtn.hidden = !showDots;
+      if (!showDots && queueDotsState.open) closeQueueDotsPopover();
+    }
     const lastGrouping = deletedQueueStack.findLast(item => item.kind === 'combineBatch' && item.chatId === currentChatId);
     const undoVisible = queuePaused && lastGrouping?.afterIds.length > 0 && lastGrouping.afterIds.every(id => queued.some(turn => turn.id === id));
     const undoGroupingBtn = head.querySelector<HTMLElement>('.queue-group-undo');
@@ -12009,7 +12560,7 @@
     updateQueueMaxHeight();
   }
 
-  async function sendPrompt({ steer = false } = {}) {
+  async function sendPrompt({ steer = false, steerMode = null } = {}) {
     if (waitingToSend) return;
     const pending = attachments.filter(file => file.pending).map(file => pendingAttachments.get(file.requestId)?.done).filter(Boolean);
     for (const drop of pendingUriDrops.values()) if (drop.chatId === currentChatId) pending.push(drop.done);
@@ -12029,7 +12580,7 @@
         if (!canceled) { waitingToSend = null; promptInput.readOnly = false; }
       }
       if (canceled || !ok || intent.chatId !== currentChatId || intent.editingQueue !== editingQueue || intent.text !== promptInput.value) return;
-      return sendPrompt({ steer });
+      return sendPrompt({ steer, steerMode });
     }
     if (polishing) return; // the draft is being rewritten; sending now would send the old text
     if (composerEl.classList.contains('is-voice')) return; // dictating: finish or cancel it first
@@ -12140,6 +12691,12 @@
       closeSlashMenu(); autoGrow(); renderComposerState();
       return;
     }
+    const uiDeltaLines = formatUiDeltaContextLines();
+    if (uiDeltaLines) {
+      text = text ? `${text}\n\n${uiDeltaLines}` : uiDeltaLines;
+      pendingUiDeltas.clear();
+      renderUiDeltaChip();
+    }
     text = withSkillLines(text, selectedSkills);
     const promptTitle = draftQueueTitle(text);
     selectedSkills = [];
@@ -12147,7 +12704,19 @@
     mentionStore.syncWithText(promptInput.value);
     const turnMentions = mentionStore.serialize();
     const detectedShare = CM?.detectShareDirective?.(promptInput.value, contactsCache) || null;
-    const turnShareIntent = detectedShare && detectedShare.handle !== dismissedShareIntent ? { handle: detectedShare.handle, name: detectedShare.name } : null;
+    const shareAuto = detectedShare?.kind === 'agent' && Boolean(detectedShare.contact)
+      ? (shareAutoSendOverride ?? detectedShare.autoSend !== false)
+      : false;
+    const turnShareIntent = detectedShare && detectedShare.handle !== dismissedShareIntent
+      ? {
+          handle: detectedShare.handle,
+          name: detectedShare.name,
+          contactId: detectedShare.contact?.id || '',
+          kind: detectedShare.kind || 'person',
+          mode: detectedShare.mode || 'send',
+          autoSend: shareAuto,
+        }
+      : null;
     const turn = { id: crypto.randomUUID(), text, promptTitle, modelId: pendingModelId || activeModelId, attachments: attachments.map((attachment) => attachment.path), files: attachments.slice(), mentions: turnMentions, shareIntent: turnShareIntent, verify: autoVerify, pipeline, planMode };
     if (editingQueue) {
       dropQueueEdit();
@@ -12165,6 +12734,9 @@
       turnQueue.push(turn);
       queueAction('queueTurn', { turn });
       renderTurnQueue();
+    } else if (busy && (steerMode === 'steer' || (steerMode == null && ctrlEnterBehavior === 'steer'))) {
+      pendingRevertSendFirst = false;
+      steerTurnWithoutInterrupt(turn);
     } else {
       pendingRevertSendFirst = false;
       steerTurn(turn);
@@ -12176,6 +12748,7 @@
     mentionStore.clear();
     voiceMentionCandidates = [];
     dismissedShareIntent = '';
+    shareAutoSendOverride = null;
     renderVoiceMentionSuggestions();
     renderMentions();
     const typedHeight = promptScrollHost.offsetHeight;
@@ -12198,6 +12771,22 @@
   }
 
   sendBtn.addEventListener('click', () => sendPrompt());
+  sendBtn.addEventListener('contextmenu', (event) => {
+    if (!busy || sendBtn.disabled || editingQueue || scheduleArmed) return;
+    const hasReviewQuotes = replyQuotes.some((q) => q.kind === 'diff-review' || q.kind === 'comment');
+    if (!promptInput.value.trim() && !selectedSkills.length && !hasReviewQuotes) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const mod = isMac ? '⌘' : 'Ctrl+';
+    const steerHint = ctrlEnterBehavior === 'steer' ? `${mod}↵` : `${mod}⇧↵`;
+    const interruptHint = ctrlEnterBehavior === 'interrupt' ? `${mod}↵` : `${mod}⇧↵`;
+    showContextMenu(event.clientX, event.clientY, 'Send options', [
+      { icon: QUEUE_ICONS.steer, text: 'Send without interrupting', hint: steerHint, action: 'sendSteer', run: () => { void sendPrompt({ steer: true, steerMode: 'steer' }); } },
+      { icon: QUEUE_ICONS.interrupt, text: 'Send & interrupt', hint: interruptHint, action: 'sendInterrupt', run: () => { void sendPrompt({ steer: true, steerMode: 'interrupt' }); } },
+      { divider: true },
+      { icon: QUEUE_ICONS.send, text: 'Add to queue', hint: '↵', action: 'queue', run: () => { void sendPrompt({ steer: false }); } },
+    ], sendBtn, { className: 'is-queue-menu' });
+  });
   stopBtn.addEventListener('click', () => { stopTurn(); promptInput.focus(); });
   scheduleBtn.addEventListener('click', renderComposerState);
   promptInput.addEventListener('input', renderComposerState);
@@ -12213,13 +12802,27 @@
     vscode.postMessage({ type: 'revertToMessage', index });
     return true;
   }
-  function backgroundActiveShell() {
-    const running = [...transcriptEl.querySelectorAll<HTMLElement>('.tool-card.tool-shell.is-running')].pop();
-    if (!running) return false;
+  function backgroundToolCard(card?: HTMLElement | null) {
+    const running = card
+      || [...transcriptEl.querySelectorAll<HTMLElement>('.tool-card.tool-shell.is-running:not(.is-backgrounded)')].pop()
+      || [...transcriptEl.querySelectorAll<HTMLElement>('.tool-card.is-running:not(.tool-todo):not(.is-backgrounded)')].pop();
+    if (!running) {
+      if (!busy) return false;
+      vscode.postMessage({ type: 'backgroundShellTool', command: '', toolId: '', name: '' });
+      return true;
+    }
     const info = toolInfo.get(running);
-    if (!info?.command) return false;
-    vscode.postMessage({ type: 'backgroundShellTool', command: info.command, toolId: running.dataset.toolId || '' });
+    vscode.postMessage({
+      type: 'backgroundShellTool',
+      command: info?.command || '',
+      toolId: running.dataset.toolId || '',
+      name: info?.name || '',
+      kind: info?.kind || '',
+    });
     return true;
+  }
+  function backgroundActiveShell() {
+    return backgroundToolCard(null);
   }
 
   promptInput.addEventListener('keydown', (event) => {
@@ -12239,9 +12842,15 @@
       renderReplyQuotes();
       return;
     }
+    if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      const opposite = ctrlEnterBehavior === 'interrupt' ? 'steer' : 'interrupt';
+      sendPrompt({ steer: true, steerMode: event.shiftKey ? opposite : ctrlEnterBehavior });
+      return;
+    }
     if (event.key === 'Enter' && !event.shiftKey) {
       event.preventDefault();
-      sendPrompt({ steer: event.ctrlKey || event.metaKey });
+      sendPrompt({ steer: false });
     }
   });
   window.addEventListener('keydown', (event) => {
@@ -13290,7 +13899,7 @@
     const markBtn = canMarkupChatImage(ext)
       ? `<button type="button" class="chat-image-markup" title="Mark up &amp; answer" aria-label="Mark up ${escapeHtml(shown)}">${MARKUP_ICON}</button>`
       : '';
-    return `<figure class="chat-image-card is-loading${ext === 'svg' ? ' is-svg' : ''}" data-path="${escapeHtml(file)}" data-label="${escapeHtml(shown)}" data-ext="${escapeHtml(ext)}" data-explicit="${explicit ? '1' : '0'}" aria-busy="true"><div class="chat-image-head"><figcaption class="chat-image-caption" title="${escapeHtml(shown)}">${escapeHtml(shown)}</figcaption><div class="chat-image-actions">${markBtn}<button type="button" class="chat-image-download" title="Download" aria-label="Download ${escapeHtml(shown)}">${DOWNLOAD_ICON}</button><button type="button" class="chat-image-popout" title="Open in VS Code" aria-label="Open ${escapeHtml(shown)} in VS Code">${OPEN_ICON}</button></div></div><button type="button" class="chat-image-stage" aria-label="Preview ${escapeHtml(shown)}"><span class="chat-image-skeleton" aria-hidden="true">${IMAGE_SKEL_ICON}</span></button></figure>`;
+    return `<figure class="chat-image-card is-loading${ext === 'svg' ? ' is-svg' : ''}" data-path="${escapeHtml(file)}" data-label="${escapeHtml(shown)}" data-ext="${escapeHtml(ext)}" data-explicit="${explicit ? '1' : '0'}" aria-busy="true"><div class="chat-image-head"><figcaption class="chat-image-caption" title="${escapeHtml(shown)}">${escapeHtml(shown)}</figcaption><div class="chat-image-actions">${markBtn}<button type="button" class="chat-image-download" title="Download" aria-label="Download ${escapeHtml(shown)}">${DOWNLOAD_ICON}</button><button type="button" class="chat-image-popout" title="Open in VS Code" aria-label="Open ${escapeHtml(shown)} in VS Code">${OPEN_ICON}</button></div></div><button type="button" class="chat-image-stage" aria-label="Preview ${escapeHtml(shown)}" title="${escapeHtml(shown)}"><span class="chat-image-skeleton" aria-hidden="true">${IMAGE_SKEL_ICON}</span></button></figure>`;
   }
   function fileBadge(ref: string, label?: string, { explicit = false, bare = false } = {}) {
     if (!ref || /^(https?|mailto|javascript|data):|^#/i.test(String(ref).trim())) return null;
@@ -14176,14 +14785,53 @@
     return promise;
   }
 
+  const CUI_REACT_EMOJI_RE = /\p{Extended_Pictographic}/u;
+  function tryApplyInlineReactionBlock(code, complete) {
+    const raw = String(code || '').trim();
+    if (!complete) {
+      if (/^\{\s*"type"\s*:\s*"react"\b/.test(raw)) {
+        const placeholder = document.createElement('span');
+        placeholder.className = 'cui-react-applied';
+        placeholder.hidden = true;
+        return placeholder;
+      }
+      return null;
+    }
+    if (!raw.startsWith('{') || !raw.includes('"react"')) return null;
+    try {
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || parsed.type !== 'react') return null;
+      const emoji = typeof parsed.emoji === 'string' ? parsed.emoji.trim() : '';
+      if (!emoji || emoji.length > 16 || !CUI_REACT_EMOJI_RE.test(emoji)) return null;
+      const userGroups = transcriptEl.querySelectorAll('.msg-group-user');
+      const latestGroup = userGroups[userGroups.length - 1];
+      if (latestGroup) {
+        const existingEmoji = latestGroup.querySelector(':scope > .msg-user > .msg-reaction')?.textContent || '';
+        setPromptReaction(latestGroup, { emoji, agent: turnRoutedAgent || undefined }, { animate: existingEmoji !== emoji });
+      }
+      const applied = document.createElement('span');
+      applied.className = 'cui-react-applied';
+      applied.hidden = true;
+      return applied;
+    } catch {
+      return null;
+    }
+  }
+
+  let cuiBlockSeq = 0;
   function renderClankerUiBlock(code, complete) {
+    const inlineReact = tryApplyInlineReactionBlock(code, complete);
+    if (inlineReact) return inlineReact;
     if (!window.ClankerUiBlocks || typeof window.ClankerUiBlocks.render !== 'function') return null;
+    const blockId = `cui-${++cuiBlockSeq}`;
     return window.ClankerUiBlocks.render(code, {
       complete,
+      blockId,
       openExternal: (url) => vscode.postMessage({ type: 'openUrl', url }),
       onSecureSave: requestSecureSave,
       getSecureRecipients: () => secureRecipients,
       fetchMapTile: requestMapTile,
+      onStateChange: handleUiBlockStateChange,
       onPrefillPrompt: (text) => {
         if (!text || composerEl.classList.contains('is-voice')) return;
         promptInput.value = text;
@@ -14576,7 +15224,7 @@
         else if (file) resolveImageGen(key, { file });
       }
     } else if (message.type === 'subagent_status') {
-      const settled = { background: 'background', completed: 'done', failed: 'failed', stopped: 'stopped', killed: 'stopped', ended: 'ended' }[message.status];
+      const settled = { background: 'background', completed: 'done', done: 'done', failed: 'failed', stopped: 'stopped', killed: 'stopped', ended: 'ended' }[message.status];
       if (settled) {
         agent.status = settled;
         if (settled !== 'background') agent.reconnecting = '';
@@ -14706,7 +15354,11 @@
 
   function inferLaneProvider(modelId) {
     const m = String(modelId || '').toLowerCase();
-    if (m.startsWith('gemini:') || m.includes('gemini')) return 'gemini';
+    const prefix = /^([a-z0-9-]+):/.exec(m)?.[1];
+    if (prefix && (IA_PROVIDER_LABEL[prefix] || (window.PROVIDERS || []).some((p) => String(p?.id || '').toLowerCase() === prefix))) return prefix;
+    if (m.includes('gemini')) return 'gemini';
+    if (m.includes('copilot')) return 'copilot';
+    if (m.includes('grok')) return 'grok';
     if (m.includes('gpt') || m.includes('codex') || m.includes('o3') || m.includes('o4')) return 'codex';
     if (m.includes('claude') || m.includes('opus') || m.includes('sonnet') || m.includes('haiku') || m.includes('fable')) return 'claude';
     return 'claude';
@@ -14836,9 +15488,39 @@
   // ---------- Inline spawned-agent & Council book-spline cards in the chat transcript ----------
   const IA_OPEN_SVG = '<svg class="ia-open-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 11 11 5M6.5 5H11v4.5"/></svg>';
   const IA_COUNCIL_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="3.2" r="1.75"/><circle cx="3.3" cy="11.8" r="1.75"/><circle cx="12.7" cy="11.8" r="1.75"/><path d="M6.8 4.7 4.4 10.2M9.2 4.7l2.4 5.5M5.2 12h5.6" stroke-dasharray="1.8 1.8"/></svg>';
-  const IA_GROUP_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="4.5" width="5" height="7" rx="1.6"/><rect x="8.8" y="4.5" width="5" height="7" rx="1.6"/><path d="M4.7 4.5V2.6M11.3 4.5V2.6"/></svg>';
-  const IA_PROVIDER_LABEL = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', copilot: 'Copilot' };
-  const IA_ACRONYMS = new Set(['ai', 'ui', 'ux', 'api', 'mcp', 'cli', 'pr', 'css', 'html', 'otio', 'cad', 'pcb', 'gpt', 'sql', 'url', 'ipc', 'svg', 'pdf', 'dxf', 'vfr', 'nle', 'llm', 'sdk', 'ci', 'cd', 'git', 'os', 'io']);
+  // One agent face with a second agent behind it: reads as "several agents" even at 13.5px.
+  const IA_GROUP_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.3 11.2V6.4a2 2 0 0 1 2-2h.9"/><rect x="5" y="6.2" width="9.2" height="7.3" rx="2.2"/><path d="M9.6 6.2V4.1"/><g fill="currentColor" stroke="none"><circle cx="9.6" cy="3.2" r="1"/><circle cx="7.9" cy="9.8" r=".95"/><circle cx="11.3" cy="9.8" r=".95"/></g></svg>';
+  const IA_PROVIDER_LABEL: Record<string, string> = {
+    claude: 'Claude',
+    codex: 'Codex',
+    gemini: 'Gemini',
+    copilot: 'Copilot',
+    grok: 'Grok',
+    opencode: 'OpenCode',
+    goose: 'Goose',
+    cline: 'Cline',
+    kimi: 'Kimi',
+  };
+  function providerDisplayName(providerId: unknown): string {
+    const id = String(providerId || '').trim().toLowerCase();
+    if (!id) return '';
+    if (IA_PROVIDER_LABEL[id]) return IA_PROVIDER_LABEL[id];
+    const registered = (window.PROVIDERS || []).find((p) => String(p?.id || '').toLowerCase() === id);
+    if (registered?.name) return registered.name;
+    const acpAgents = (window as any).ACP_AGENTS;
+    if (Array.isArray(acpAgents)) {
+      const acp = acpAgents.find((a) => String(a?.id || '').toLowerCase() === id);
+      if (acp?.label || acp?.name) return acp.label || acp.name;
+    }
+    const acpPresets = (window as any).ACP_PRESETS;
+    if (Array.isArray(acpPresets)) {
+      const preset = acpPresets.find((p) => String(p?.id || '').toLowerCase() === id);
+      if (preset?.label || preset?.name) return preset.label || preset.name;
+    }
+    if (window.AGENT_NAMES?.[id]) return window.AGENT_NAMES[id];
+    return id.split(/[-_]+/).filter(Boolean).map((w) => (/^(?:ai|acp|cli|llm)$/i.test(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1))).join(' ');
+  }
+  const IA_ACRONYMS = new Set(['ai', 'ui', 'ux', 'api', 'mcp', 'cli', 'pr', 'css', 'html', 'otio', 'cad', 'pcb', 'gpt', 'sql', 'url', 'ipc', 'svg', 'pdf', 'dxf', 'vfr', 'nle', 'llm', 'sdk', 'ci', 'cd', 'git', 'os', 'io', 'acp']);
   const inlineAgentGroups = [];
   const inlineAgentById = new Map();
   let inlineAgentResizeObserver = null;
@@ -14861,7 +15543,7 @@
   function inlineAgentTopic(agent, council) {
     if (!council) return '';
     return agentName(agent)
-      .replace(/[-_ ](?:claude|codex|gemini|neon|copilot|grok|opus|sonnet|haiku|gpt(?:-[\d.]+)?)(?:-\d+)?$/i, '')
+      .replace(/[-_ ](?:claude|codex|gemini|neon|copilot|grok|opencode|goose|cline|kimi|opus|sonnet|haiku|gpt(?:-[\d.]+)?)(?:-\d+)?$/i, '')
       .toLowerCase();
   }
   function isMachineSlug(text) {
@@ -14905,7 +15587,7 @@
     let base = String(slug || '').trim();
     if (!base) return '';
     base = base
-      .replace(/[-_](?:claude|codex|gemini|neon|copilot|grok|opus|sonnet|haiku|gpt(?:-[\d.]+)?)(?:[-_]\d+)?$/i, '')
+      .replace(/[-_](?:claude|codex|gemini|neon|copilot|grok|opencode|goose|cline|kimi|opus|sonnet|haiku|gpt(?:-[\d.]+)?)(?:[-_]\d+)?$/i, '')
       .replace(/[-_]\d+$/, '');
     const rawTokens = base.split(/[-_]+/).filter(Boolean);
     const tokens = stripCouncil
@@ -14938,7 +15620,7 @@
     if (fromPrompt) return clampTitle(fromPrompt, 56);
     const humanized = clean(humanizeAgentSlug(desc || agentName(agent), { stripCouncil: council }));
     if (humanized) return humanized;
-    return IA_PROVIDER_LABEL[agent.provider] || agent.subagentType || 'Agent';
+    return providerDisplayName(agent.provider) || agent.subagentType || 'Agent';
   }
   function activeInlineTool(agent) {
     const ended = new Set();
@@ -15139,12 +15821,15 @@
     }
 
     // 3. Live spawn during an active turn lands right at the current chronological spot before pendingEl —
-    //    never hijack historical agents whose launch predates the active turn.
-    if (live && currentTurnEl?.isConnected) {
-      const curStart = Number(currentTurnEl.dataset.startedAt) || 0;
-      if (!curStart || !agentAt || agentAt >= curStart - 10_000) {
+    //    never hijack historical agents whose launch predates the active turn, and never return null for live spawns.
+    if (live) {
+      if (currentTurnEl?.isConnected) {
         return insertPointInsideTurn(currentTurnEl, agentAt, null, { live: true });
       }
+      if (idx.turns.length) {
+        return insertPointInsideTurn(idx.turns[idx.turns.length - 1], agentAt, null, { live: true });
+      }
+      return { host: transcriptEl, beforeEl: null };
     }
 
     // 4. Replayed / restored agent: match against rendered turns by timestamp.
@@ -15152,19 +15837,30 @@
       return historyStart > 0 ? null : { host: transcriptEl, beforeEl: null };
     }
     if (idx.timestampedTurns.length && agentAt > 0) {
-      if (agentAt < idx.earliestStart - 5_000) {
+      // Exact window match: agent launched between a turn's [startedAt - 10s, endedAt + 10s] (without stealing the next turn).
+      for (let i = 0; i < idx.timestampedTurns.length; i++) {
+        const t = idx.timestampedTurns[i];
+        const nextStart = idx.timestampedTurns[i + 1]?.start || Infinity;
+        if (t.end > 0) {
+          const upper = Math.min(t.end + 10_000, nextStart > t.start ? nextStart - 1 : Infinity);
+          if (agentAt >= t.start - 10_000 && agentAt <= upper) {
+            return insertPointInsideTurn(t.el, agentAt, null, { live: false });
+          }
+        }
+      }
+      if (agentAt < idx.earliestStart - 10_000) {
         // Belongs to an earlier unloaded turn (or predates this chat): keep in #agentsBtn until that history page loads.
         if (historyStart > 0 || agentAt < idx.earliestStart - 300_000) return null;
       }
       let matched = idx.timestampedTurns[0];
       for (const t of idx.timestampedTurns) {
-        if (t.start <= agentAt + 5_000) matched = t;
+        if (t.start <= agentAt + 10_000) matched = t;
         else break;
       }
       return insertPointInsideTurn(matched.el, agentAt, null, { live: false });
     }
 
-    // 5. Fallback when turns carry no timestamps (e.g. synthetic test threads): place before the last assistant reply.
+    // 5. Fallback when turns carry no timestamps (e.g. synthetic test threads) or agent lacks timestamps: anchor to the latest turn.
     if (historyStart > 0) return null;
     return insertPointInsideTurn(idx.turns[idx.turns.length - 1], agentAt, null, { live: false });
   }
@@ -15295,10 +15991,20 @@
     // G3 bus-and-elbow manifold: top/bottom handle smoothly transitions across provider brand colors
     // (Claude Code coral, Antigravity sky blue, Codex purple) with phase-locked G3 bends into each lane.
     let manifoldGradSeq = 0;
-    const IA_BUS_COLOR = {
+    const IA_BUS_COLOR: Record<string, string> = {
       claude: 'var(--claude-color)',
       gemini: 'var(--gemini-color)',
       codex: 'var(--ia-codex-bus)',
+      copilot: 'var(--copilot-color, #10b981)',
+      grok: 'var(--grok-color, #788496)',
+    };
+    const iaBusColorFor = (provider: string) => {
+      const id = String(provider || '').trim().toLowerCase();
+      if (!id) return 'var(--accent)';
+      if (IA_BUS_COLOR[id]) return IA_BUS_COLOR[id];
+      const registered = (window.PROVIDERS || []).find((p) => String(p?.id || '').toLowerCase() === id);
+      if (registered?.color) return `var(--${id}-color, ${registered.color})`;
+      return 'var(--accent)';
     };
     const renderManifold = (svgEl, cols, reverse) => {
       const svgW = Math.max(Math.round(width), 40);
@@ -15344,13 +16050,13 @@
         grad.setAttribute('x2', maxCx.toFixed(1));
         grad.setAttribute('y2', '0');
         const ordered = [...targets].sort((a, b) => a.cx - b.cx);
-        const distinct = new Set(ordered.map((t) => IA_BUS_COLOR[t.provider] || IA_BUS_COLOR.gemini));
+        const distinct = new Set(ordered.map((t) => iaBusColorFor(t.provider)));
         const pct = (x) => Math.max(0, Math.min(100, ((x - parentX) / span) * 100));
         const rawStops = [];
         if (distinct.size >= 2) {
           for (let idx = 0; idx < ordered.length; idx++) {
             const t = ordered[idx];
-            const color = IA_BUS_COLOR[t.provider] || IA_BUS_COLOR.gemini;
+            const color = iaBusColorFor(t.provider);
             const prov = t.provider || 'gemini';
             if (idx === 0) {
               rawStops.push({ offset: 0, provider: prov, color });
@@ -15370,6 +16076,12 @@
               if (hi > lo) rawStops.push({ offset: hi, provider: prov, color });
             }
           }
+        } else if (ordered[0]?.provider) {
+          const singleColor = iaBusColorFor(ordered[0].provider);
+          rawStops.push(
+            { offset: 0, provider: ordered[0].provider, color: singleColor },
+            { offset: 100, provider: ordered[0].provider, color: singleColor },
+          );
         } else {
           rawStops.push(
             { offset: 0, provider: 'claude', color: IA_BUS_COLOR.claude },
@@ -15537,7 +16249,7 @@
       const { refs } = group;
       const tone = inlineAgentTone(agent);
       const name = inlineAgentTitle(agent, false);
-      const sub = agentModelLabel(agent) || IA_PROVIDER_LABEL[agent.provider] || (agent.subagentType && agent.subagentType !== name ? agent.subagentType : '');
+      const sub = agentModelLabel(agent) || providerDisplayName(agent.provider) || (agent.subagentType && agent.subagentType !== name ? agent.subagentType : '');
       const activity = inlineAgentActivity(agent);
       refs.btn.dataset.agentId = agent.id;
       refs.btn.dataset.agent = agent.provider || 'claude';
@@ -15674,7 +16386,7 @@
         colEl.dataset.agentId = agent.id;
         colEl.innerHTML = `<span class="ia-col-spine" aria-hidden="true"></span><button type="button" class="ia-col-btn"><span class="ia-col-top"><span class="ia-col-swarm-mark" aria-hidden="true"></span><span class="ia-col-name"></span><span class="ia-col-dur"></span><span class="pending-orb ia-spinner ia-top-spinner" aria-hidden="true" hidden></span><span class="ia-dot ia-top-dot" aria-hidden="true"></span>${IA_OPEN_SVG}</span><span class="ia-col-model"><span class="ia-mark" aria-hidden="true"></span><span class="ia-col-model-text"></span><span class="ia-col-model-open" aria-hidden="true">${IA_OPEN_SVG}</span></span><span class="ia-col-swarm-sub"></span><span class="ia-col-meta"><span class="pending-orb ia-spinner" aria-hidden="true" hidden></span><span class="ia-dot" aria-hidden="true"></span><span class="ia-col-status-label pending-label" hidden></span><span class="ia-col-meta-text"></span></span><span class="ia-col-telemetry"><span class="ia-col-stats"></span><span class="ia-col-time"></span></span></button>`;
         const btn = colEl.querySelector('.ia-col-btn');
-        btn.addEventListener('click', () => openAgentById(agent.id));
+        btn.addEventListener('click', () => openAgentById(colEl.dataset.agentId || agent.id));
         col = {
           el: colEl,
           spine: colEl.querySelector('.ia-col-spine'),
@@ -15706,7 +16418,7 @@
 
       const tone = inlineAgentTone(agent);
       const seatName = titlesByAgent.get(agent.id) || inlineAgentTitle(agent, group.council);
-      const modelLabel = agentModelLabel(agent) || IA_PROVIDER_LABEL[agent.provider] || '';
+      const modelLabel = agentModelLabel(agent) || providerDisplayName(agent.provider) || '';
       const compactModelLead = Boolean(!isSwarm && sharedTopic && modelLabel);
       const activity = inlineAgentActivity(agent);
       col.el.dataset.agent = agent.provider || 'claude';
@@ -15847,14 +16559,16 @@
     '<rect x="3.5" y="4" width="9" height="9" rx="1.5"/><rect x="5" y="6" width="6" height="2.4" rx="1.2"/><path d="M8 4V2M6 10.5v1.75M8 10.5v1.75M10 10.5v1.75"/>',
     '<circle cx="8" cy="8.75" r="5.25"/><path d="M8 3.5V1.75M6 7.5v2M10 7.5v2M6.6 11.5q1.4 0.9 2.8 0"/>',
   ];
-  const BOT_HUES = { claude: 24, gemini: 212, codex: 268 };
+  const BOT_HUES: Record<string, number> = { claude: 24, gemini: 212, codex: 268, copilot: 158, grok: 216, opencode: 174, goose: 192, cline: 286, kimi: 224 };
   const BOT_SHADES = [[0, 90, 60], [-8, 85, 72], [8, 95, 50], [-14, 80, 80], [14, 100, 66]]; // hue shift, saturation, lightness
   function paintBot(el, agent, stateCls) {
     const all = [...subagents.values()];
     const seed = [...String(all[0].id)].reduce((sum, ch) => sum + ch.charCodeAt(0), 0);
     const index = (all.indexOf(agent) * 3 + seed) % BOTS.length;
     const [shift, sat, light] = BOT_SHADES[all.filter((a) => a.provider === agent.provider).indexOf(agent) % BOT_SHADES.length];
-    const color = `hsl(${(BOT_HUES[agent.provider] ?? BOT_HUES.claude) + shift} ${sat}% ${light}%)`;
+    const providerKey = String(agent.provider || '').toLowerCase();
+    const baseHue = BOT_HUES[providerKey] ?? (providerKey ? (160 + ([...providerKey].reduce((s, c) => s + c.charCodeAt(0), 0) % 140)) : BOT_HUES.claude);
+    const color = `hsl(${baseHue + shift} ${sat}% ${light}%)`;
     // Swapped only when it changes, so the running bob isn't restarted by the once-a-second refresh.
     if (el.dataset.bot !== String(index)) { el.dataset.bot = index; el.innerHTML = `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${BOTS[index]}</svg>`; }
     if (el.className !== `agents-bot ${stateCls}`) el.className = `agents-bot ${stateCls}`;
@@ -15863,6 +16577,7 @@
   }
 
   function paintAgentMark(el, agent, stateCls) {
+    if (!el) return;
     const provider = agent.provider || 'claude';
     const logo = window.AGENT_ICONS?.[provider];
     if (logo) {
@@ -15872,6 +16587,7 @@
       return;
     }
     paintBot(el, agent, stateCls);
+    if (!el.classList.contains('agents-mark')) el.classList.add('agents-mark');
   }
 
   // Open on the most recent work (ties: newest agent first).
@@ -15896,7 +16612,7 @@
       }
       const name = agentName(agent);
       const council = /(?:^|[-_ ])council(?:$|[-_ ])/i.test(name);
-      const topic = council ? name.replace(/[-_ ](?:claude|codex|gemini|neon|copilot|grok)(?:-\d+)?$/i, '').toLowerCase() : '';
+      const topic = council ? name.replace(/[-_ ](?:claude|codex|gemini|neon|copilot|grok|opencode|goose|cline|kimi)(?:-\d+)?$/i, '').toLowerCase() : '';
       const key = JSON.stringify([Boolean(agent.external), topic]);
       const match = latestByTopic.get(key);
       if (agent.launchedAt && match?.at && agent.launchedAt - match.at <= 30_000) {
@@ -16395,6 +17111,69 @@
     const empty = transcriptEl.querySelector('.empty-state');
     if (empty) empty.remove();
   }
+  let welcomePresetDone = window.WELCOME_PRESET_DONE !== false;
+  const WELCOME_PRESET_CONFIG = {
+    simple: { level: 1, mode: 'emote' },
+    balanced: { level: 3, mode: 'expressive' },
+    dev: { level: 4, mode: 'expressive' },
+  };
+  function buildWelcomePresets() {
+    const wrap = document.createElement('section');
+    wrap.className = 'welcome-presets';
+    wrap.setAttribute('aria-label', 'Choose how Clanker feels');
+    wrap.innerHTML = `<div class="welcome-presets-head">
+        <div class="welcome-presets-copy">
+          <h3 class="welcome-presets-title">Choose how Clanker feels</h3>
+          <p class="welcome-presets-sub">Change anytime with the right-side slider</p>
+        </div>
+        <button type="button" class="welcome-presets-skip">Skip</button>
+      </div>
+      <div class="welcome-preset-grid">
+        <button type="button" class="welcome-preset-card" data-preset="simple">
+          <span class="welcome-preset-preview wp-preview-simple" aria-hidden="true">
+            <span class="wp-dots-pill">💡</span>
+            <svg class="wp-mini-bars" viewBox="0 0 28 18" fill="none"><rect x="2" y="9" width="6" height="7" rx="2" fill="currentColor" opacity="0.45"/><rect x="11" y="5" width="6" height="11" rx="2" fill="currentColor" opacity="0.72"/><rect x="20" y="2" width="6" height="14" rx="2" fill="currentColor"/></svg>
+          </span>
+          <span class="welcome-preset-head"><span class="welcome-preset-name">Simple &amp; Visual</span></span>
+          <span class="welcome-preset-desc">Emoji progress, reactions &amp; inline charts</span>
+        </button>
+        <button type="button" class="welcome-preset-card" data-preset="balanced">
+          <span class="welcome-preset-preview wp-preview-balanced" aria-hidden="true">
+            <span class="wp-step-pill"><span class="wp-step-dot"></span>3 steps<span class="wp-step-caret">▾</span></span>
+          </span>
+          <span class="welcome-preset-head"><span class="welcome-preset-name">Balanced</span><span class="welcome-preset-badge">Default</span></span>
+          <span class="welcome-preset-desc">Clean answers with steps tucked away</span>
+        </button>
+        <button type="button" class="welcome-preset-card" data-preset="dev">
+          <span class="welcome-preset-preview wp-preview-dev" aria-hidden="true">
+            <span class="wp-dev-line"><span class="wp-dev-cmd">$ npm test</span><span class="wp-dev-meta">48k tok · $0.18</span></span>
+          </span>
+          <span class="welcome-preset-head"><span class="welcome-preset-name">Full Dev Control</span></span>
+          <span class="welcome-preset-desc">All tool calls, diffs, tokens &amp; cost</span>
+        </button>
+      </div>`;
+    wrap.querySelector('.welcome-presets-skip')?.addEventListener('click', () => {
+      welcomePresetDone = true;
+      wrap.remove();
+      vscode.postMessage({ type: 'applyExperiencePreset', preset: 'dismiss' });
+    });
+    for (const card of wrap.querySelectorAll<HTMLButtonElement>('.welcome-preset-card')) {
+      card.addEventListener('click', () => {
+        const preset = card.dataset.preset as 'simple' | 'balanced' | 'dev';
+        const cfg = WELCOME_PRESET_CONFIG[preset];
+        if (!cfg) return;
+        applyDetailLevel(cfg.level, { persist: false });
+        statusWordingMode = normalizeStatusWording(cfg.mode);
+        window.STATUS_WORDING = statusWordingMode;
+        if (pendingEl.isConnected) renderPendingClock();
+        welcomePresetDone = true;
+        wrap.remove();
+        vscode.postMessage({ type: 'applyExperiencePreset', preset });
+      });
+    }
+    return wrap;
+  }
+
   // Clanker's interactive rig lives only in the empty state; launching never delays the chat stream.
   function emptyState() {
     emptyMascot?.dispose();
@@ -16404,6 +17183,7 @@
       <h2 class="empty-title">What are we working on?</h2>
       <p class="empty-lead">Claude, Codex and Gemini share this chat. Pick a model below, or leave it on Auto.</p>
       <ul class="empty-tips"><li><button type="button" data-mascot-action="mention"><kbd>@</kbd>mention a file</button></li><li><button type="button" data-mascot-action="action"><kbd>/</kbd>run an action</button></li><li><button type="button" data-mascot-action="image"><kbd>+</kbd>attach an image</button></li></ul>`;
+    if (!welcomePresetDone) el.append(buildWelcomePresets());
     emptyMascot = window.createClankerMascot({ root: el, input: promptInput, modelPicker: modelPickerBtn, attach: attachBtn, mic: micBtn, schedule: scheduleBtn, transcript: transcriptEl });
     return el;
   }
@@ -16750,8 +17530,21 @@
     if (quoteCard?.matches('.is-previewable')) {
       entries.unshift({ icon: QUOTE_KIND_META[quoteCard.dataset.mediaKind].icon, text: 'Preview', action: 'preview-quote', run: () => quoteCard.click() });
     }
+    const runningToolCard = evTarget?.closest<HTMLElement>('.tool-card.is-running:not(.tool-todo):not(.is-backgrounded)');
+    const pendingTaskPill = !runningToolCard && busy ? evTarget?.closest<HTMLElement>('#transcript .msg-pending') : null;
+    if (runningToolCard || pendingTaskPill) {
+      const bgEntry = {
+        icon: BACKGROUND_ICON,
+        text: 'Move to background',
+        hint: isMac ? '⌘B' : 'Ctrl+B',
+        action: 'background-task',
+        run: () => { backgroundToolCard(runningToolCard || null); },
+      };
+      if (entries.length) entries.unshift(bgEntry, { divider: true });
+      else entries.unshift(bgEntry);
+    }
     if (!entries.length) { closeImageMenu?.(); return; }
-    showContextMenu(event.clientX, event.clientY, quoteCard ? 'Quote actions' : 'Copy actions', entries);
+    showContextMenu(event.clientX, event.clientY, (runningToolCard || pendingTaskPill) ? 'Task actions' : quoteCard ? 'Quote actions' : 'Copy actions', entries);
   });
 
   function formatTime(at) {
@@ -17617,7 +18410,17 @@
   }
 
   // An agent's emoji reaction to a prompt, pinned to the bubble's top-left corner like a tapback.
-  const REACTION_AGENT_NAMES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini', copilot: 'Copilot', grok: 'Grok' };
+  const REACTION_AGENT_NAMES: Record<string, string> = {
+    claude: 'Claude',
+    codex: 'Codex',
+    gemini: 'Gemini',
+    copilot: 'Copilot',
+    grok: 'Grok',
+    opencode: 'OpenCode',
+    goose: 'Goose',
+    cline: 'Cline',
+    kimi: 'Kimi',
+  };
   function setPromptReaction(group, reaction, { animate = false } = {}) {
     const bubble = group?.querySelector(':scope > .msg-user');
     if (!bubble) return;
@@ -17630,7 +18433,7 @@
       badge.setAttribute('role', 'img');
       bubble.append(badge);
     }
-    const who = REACTION_AGENT_NAMES[reaction.agent] || 'The agent';
+    const who = REACTION_AGENT_NAMES[reaction.agent] || providerDisplayName(reaction.agent) || 'The agent';
     badge.textContent = emoji;
     badge.title = `${who} reacted ${emoji}`;
     badge.setAttribute('aria-label', `${who} reacted ${emoji}`);
@@ -17640,6 +18443,177 @@
       void badge.offsetWidth; // restart the pop when a second reaction replaces the first
       badge.classList.add('is-new');
     }
+  }
+
+  // User emoji reactions on AI replies (DOTS-inspired): 6 human reactions, persisted locally
+  // and injected as lightweight context on the next turn (zero blind auto-redo, zero training telemetry).
+  let activeReplyReactPicker = null;
+  function closeReplyReactionPicker() {
+    if (!activeReplyReactPicker) return;
+    activeReplyReactPicker.cleanup?.();
+    activeReplyReactPicker.el.remove();
+    activeReplyReactPicker = null;
+  }
+  function clearReplyRedoChips() {
+    for (const chip of transcriptEl.querySelectorAll('.reply-redo-chip')) chip.remove();
+  }
+  function isLatestCompletedReplyBubble(bubble) {
+    if (!bubble || !bubble.isConnected) return false;
+    const all = [...transcriptEl.querySelectorAll('.msg-assistant[data-reply-reactable="1"]')];
+    return all.length > 0 && all[all.length - 1] === bubble;
+  }
+  function replyBubbleIdentity(bubble) {
+    const rawMsg = Number(bubble?.dataset?.messageIndex);
+    const rawAsst = Number(bubble?.dataset?.assistantIndex);
+    const all = [...transcriptEl.querySelectorAll('.msg-assistant[data-reply-reactable="1"]')];
+    const pos = all.lastIndexOf(bubble);
+    const fromEnd = pos >= 0 ? all.length - 1 - pos : undefined;
+    return {
+      ...(Number.isInteger(rawMsg) && rawMsg >= 0 ? { messageIndex: rawMsg } : {}),
+      ...(Number.isInteger(rawAsst) && rawAsst >= 0 ? { assistantIndex: rawAsst } : {}),
+      ...(Number.isInteger(fromEnd) && fromEnd >= 0 ? { fromEnd } : {}),
+    };
+  }
+  function submitReplyReaction(bubble, emoji) {
+    if (!bubble) return;
+    const current = bubble.dataset.userReaction || '';
+    const nextEmoji = emoji && emoji !== current ? emoji : '';
+    setReplyUserReaction(bubble, nextEmoji ? { emoji: nextEmoji, at: new Date().toISOString() } : null, { animate: Boolean(nextEmoji) });
+    vscode.postMessage({
+      type: 'setReplyReaction',
+      chatId: currentChatId,
+      emoji: nextEmoji,
+      ...replyBubbleIdentity(bubble),
+    });
+  }
+  function setReplyUserReaction(bubble, reaction, { animate = false } = {}) {
+    if (!bubble) return;
+    const emoji = String(reaction?.emoji || '').trim();
+    const existingRow = bubble.querySelector(':scope > .reply-reaction-row');
+    if (!emoji) {
+      delete bubble.dataset.userReaction;
+      existingRow?.remove();
+      bubble.classList.remove('has-user-reaction');
+      return;
+    }
+    bubble.dataset.userReaction = emoji;
+    bubble.classList.add('has-user-reaction');
+    let row = existingRow;
+    if (!row) {
+      row = document.createElement('div');
+      row.className = 'reply-reaction-row';
+      const actions = bubble.querySelector(':scope > .msg-actions');
+      if (actions) bubble.insertBefore(row, actions);
+      else bubble.append(row);
+    }
+    let badge = row.querySelector(':scope > .reply-user-reaction');
+    if (!badge) {
+      badge = document.createElement('button');
+      badge.type = 'button';
+      badge.className = 'reply-user-reaction';
+      badge.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        openReplyReactionPicker(bubble, badge);
+      });
+      row.prepend(badge);
+    }
+    const meta = USER_REPLY_REACTIONS.find((item) => item.emoji === emoji);
+    const label = meta ? `${meta.label} (${emoji})` : emoji;
+    badge.textContent = emoji;
+    badge.title = `You reacted ${label} · Click to change or remove`;
+    badge.setAttribute('aria-label', `You reacted ${label}. Click to change or remove.`);
+    if (animate) {
+      badge.classList.remove('is-new');
+      void badge.offsetWidth;
+      badge.classList.add('is-new');
+    }
+    const existingRedo = row.querySelector(':scope > .reply-redo-chip');
+    const shouldOfferRedo = emoji === '👎' && !busy && !restoringHistory && isLatestCompletedReplyBubble(bubble);
+    if (shouldOfferRedo) {
+      if (!existingRedo) {
+        const redoBtn = document.createElement('button');
+        redoBtn.type = 'button';
+        redoBtn.className = 'reply-redo-chip';
+        redoBtn.textContent = 'Ask to redo';
+        redoBtn.title = 'Ask the agent to redo this reply — or just type what was off in the composer';
+        redoBtn.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          redoBtn.remove();
+          if (busy) return;
+          dispatchTurn({
+            id: crypto.randomUUID(),
+            text: "Please redo your previous reply — something didn't land.",
+            modelId: activeModelId,
+            attachments: [],
+            files: [],
+            retry: true,
+          });
+        });
+        row.append(redoBtn);
+      }
+    } else {
+      existingRedo?.remove();
+    }
+  }
+  function openReplyReactionPicker(bubble, anchorEl) {
+    if (!bubble || !anchorEl) return;
+    if (activeReplyReactPicker && activeReplyReactPicker.anchor === anchorEl) {
+      closeReplyReactionPicker();
+      return;
+    }
+    closeReplyReactionPicker();
+    const picker = document.createElement('div');
+    picker.className = 'reply-react-picker';
+    picker.setAttribute('role', 'toolbar');
+    picker.setAttribute('aria-label', 'React to reply');
+    const activeEmoji = bubble.dataset.userReaction || '';
+    for (const item of USER_REPLY_REACTIONS) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'reply-react-opt';
+      if (activeEmoji === item.emoji) {
+        btn.classList.add('is-active');
+        btn.setAttribute('aria-pressed', 'true');
+      }
+      btn.dataset.emoji = item.emoji;
+      btn.textContent = item.emoji;
+      btn.title = activeEmoji === item.emoji ? `Remove ${item.label} reaction` : `${item.label} — ${item.hint}`;
+      btn.setAttribute('aria-label', btn.title);
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        closeReplyReactionPicker();
+        submitReplyReaction(bubble, item.emoji);
+      });
+      picker.append(btn);
+    }
+    document.body.append(picker);
+    const rect = anchorEl.getBoundingClientRect();
+    const pickerRect = picker.getBoundingClientRect();
+    const pad = 10;
+    const left = Math.max(pad, Math.min(window.innerWidth - pickerRect.width - pad, rect.left + rect.width / 2 - pickerRect.width / 2));
+    const aboveTop = rect.top - pickerRect.height - 8;
+    const top = aboveTop >= pad ? aboveTop : Math.min(window.innerHeight - pickerRect.height - pad, rect.bottom + 8);
+    picker.style.left = `${Math.round(left)}px`;
+    picker.style.top = `${Math.round(top)}px`;
+    const onOutside = (ev) => {
+      if (!picker.contains(ev.target) && !anchorEl.contains(ev.target)) closeReplyReactionPicker();
+    };
+    const onKey = (ev) => { if (ev.key === 'Escape') closeReplyReactionPicker(); };
+    const onScroll = () => closeReplyReactionPicker();
+    setTimeout(() => {
+      document.addEventListener('pointerdown', onOutside, true);
+      document.addEventListener('keydown', onKey, true);
+      transcriptEl.addEventListener('scroll', onScroll, { passive: true });
+    }, 0);
+    activeReplyReactPicker = {
+      el: picker,
+      anchor: anchorEl,
+      cleanup: () => {
+        document.removeEventListener('pointerdown', onOutside, true);
+        document.removeEventListener('keydown', onKey, true);
+        transcriptEl.removeEventListener('scroll', onScroll);
+      },
+    };
   }
   function applyAutoSkillChip(group, autoSkill) {
     const name = typeof autoSkill === 'string' ? autoSkill.trim() : String(autoSkill?.name || '').trim();
@@ -17839,6 +18813,7 @@
     turnAnchor = marker;
     turnStartedAt = Date.now();
     freshStatusNonce();
+    activeTurnEmote = '';
     turnLastDeltaAt = 0;
     turnLastToolEndAt = 0;
     turnHadTools = false;
@@ -17903,6 +18878,7 @@
       turnAnchor = group;
       turnStartedAt = Date.now();
       freshStatusNonce();
+      activeTurnEmote = '';
       turnLastDeltaAt = 0;
       turnLastToolEndAt = 0;
       turnHadTools = false;
@@ -17926,6 +18902,7 @@
     turnAnchor = group;
     turnStartedAt = Date.now();
     freshStatusNonce();
+    activeTurnEmote = '';
     turnLastDeltaAt = 0;
     turnLastToolEndAt = 0;
     turnHadTools = false;
@@ -18575,6 +19552,7 @@
     const stage = card.querySelector('.chat-image-stage');
     if (stage) {
       stage.setAttribute('aria-label', `Preview ${shown}`);
+      stage.setAttribute('title', shown);
       stage.removeAttribute('aria-busy');
       stage.classList.add('is-revealing');
       const canvas = stage.querySelector('.chat-image-gen-canvas');
@@ -19690,6 +20668,7 @@
   let limitHitThisTurn = false; // an upstream_error card already said so
   let restoringHistory = false; // old limit replies in a restored transcript get no button; only the last may
   let nextUserIndex = 0;
+  let nextAssistantIndex = 0;
   let historyStart = 0;
   let historyUserStart = 0;
   let historyRequest = 0;
@@ -19754,11 +20733,19 @@
     const endMs = parseTimeMs(at);
     if (endTurn && endMs) endTurn.dataset.endedAt = String(endMs);
     if (last && !last.querySelector('.msg-actions')) {
+      last.dataset.replyReactable = '1';
+      if (last.dataset.assistantIndex === undefined && !restoringHistory) {
+        last.dataset.assistantIndex = String(nextAssistantIndex++);
+      }
       const answerBtn = iconAction(REPLY_ICON, 'Answer this message', () => {
         const source = last.closest('.turn')?.querySelector('.msg-agent-label, .turn-agent, .msg-role')?.textContent?.trim()?.split(/\s*[·•]\s*/)[0] || 'AI';
         addReplyQuote(bubbleRaw(last).trim(), source, { bubble: last });
       });
-      last.append(messageActions(at, () => bubbleRaw(last).trim(), [answerBtn]));
+      const reactBtn = iconAction(REACT_ICON, 'React to this reply', (btn) => {
+        openReplyReactionPicker(last, btn);
+      });
+      reactBtn.classList.add('msg-react-btn');
+      last.append(messageActions(at, () => bubbleRaw(last).trim(), [answerBtn, reactBtn]));
     }
     const lastRaw = bubbleRaw(last);
     const limitHit = limitHitThisTurn || isLimitNotice(lastRaw);
@@ -19789,8 +20776,7 @@
 
   let lastEndedAssistantBubble = null;
 
-  /** QUOTA-02 · Quiet flat per-run telemetry strip on completed turn footers. */
-  const RUN_TELEMETRY_LONG_MS = 15000;
+  /** QUOTA-02 · Compact inline run stats on the message action row (full details on hover + right-click Copy stats). */
   const RUN_STOP_LABELS = {
     completed: 'Completed',
     interrupted: 'Stopped by user',
@@ -19798,13 +20784,6 @@
     timeout: 'Timed out',
     max_turns: 'Max turns reached',
     error: 'Failed',
-  };
-  const RUN_STOP_TONES = {
-    quota_limit: 'is-quota',
-    interrupted: 'is-interrupted',
-    timeout: 'is-timeout',
-    max_turns: 'is-max-turns',
-    error: 'is-error',
   };
   function rtFormatElapsed(ms) {
     if (typeof ms !== 'number' || !Number.isFinite(ms) || ms < 0) return '';
@@ -19863,11 +20842,6 @@
       });
       return `resets ${fmt.format(new Date(atMs))}`;
     } catch { return ''; }
-  }
-  function rtShouldShowInline(telemetry) {
-    if (!telemetry || typeof telemetry !== 'object') return false;
-    if (telemetry.stopReason && telemetry.stopReason !== 'completed') return true;
-    return typeof telemetry.elapsedMs === 'number' && Number.isFinite(telemetry.elapsedMs) && telemetry.elapsedMs >= RUN_TELEMETRY_LONG_MS;
   }
   function rtBuildDetails(telemetry, nowMs = Date.now()) {
     const lines = [];
@@ -19928,160 +20902,67 @@
   function appendRunTelemetryBar(hostEl, telemetry) {
     if (!hostEl || !telemetry || typeof telemetry !== 'object') return null;
     hostEl.querySelector(':scope > .run-telemetry')?.remove();
-    hostEl.querySelector(':scope > .msg-actions .run-telemetry-toggle')?.remove();
+
+    let actionsRow = hostEl.querySelector(':scope > .msg-actions')
+      || [...hostEl.querySelectorAll('.msg-assistant .msg-actions')].pop();
+    if (!actionsRow) {
+      actionsRow = document.createElement('div');
+      actionsRow.className = 'msg-actions';
+      hostEl.append(actionsRow);
+    }
+
     const nowMs = Date.now();
-    const inlineVisible = rtShouldShowInline(telemetry);
     const detailsText = rtBuildDetails(telemetry, nowMs);
 
-    const strip = document.createElement('div');
-    strip.className = 'run-telemetry';
-    strip.dataset.stopReason = telemetry.stopReason || 'completed';
-    strip.dataset.inline = inlineVisible ? 'true' : 'false';
-    if (!inlineVisible) strip.hidden = true;
+    let meta = actionsRow.querySelector(':scope > .msg-meta-stats');
+    let timeEl = (meta || actionsRow).querySelector(':scope > .msg-time');
+    if (!timeEl) {
+      timeEl = document.createElement('time');
+      timeEl.className = 'msg-time';
+      const fallbackAt = telemetry.endedAt || telemetry.startedAt;
+      if (fallbackAt) {
+        timeEl.textContent = formatTime(fallbackAt);
+        timeEl.dateTime = new Date(fallbackAt).toISOString();
+      }
+    }
+    if (!meta) {
+      meta = document.createElement('span');
+      meta.className = 'msg-meta-stats';
+      if (timeEl.parentElement === actionsRow) actionsRow.replaceChild(meta, timeEl);
+      else actionsRow.prepend(meta);
+    } else {
+      meta.textContent = '';
+    }
 
-    const row = document.createElement('div');
-    row.className = 'run-telemetry-row';
-    let hasPrev = false;
-    const addSep = () => {
-      if (!hasPrev) return;
-      const sep = document.createElement('span');
-      sep.className = 'rt-sep';
-      sep.setAttribute('aria-hidden', 'true');
-      sep.textContent = '·';
-      row.append(sep);
+    meta.append(timeEl);
+    let hasPrev = Boolean(timeEl.textContent?.trim());
+    const appendPart = (className, text) => {
+      if (!text) return;
+      if (hasPrev) {
+        const sep = document.createElement('span');
+        sep.className = 'rt-sep';
+        sep.setAttribute('aria-hidden', 'true');
+        sep.textContent = '·';
+        meta.append(sep);
+      }
+      const span = document.createElement('span');
+      span.className = className;
+      span.textContent = text;
+      meta.append(span);
+      hasPrev = true;
     };
 
-    if (telemetry.stopReason && telemetry.stopReason !== 'completed') {
-      const badge = document.createElement('span');
-      badge.className = `rt-stop ${RUN_STOP_TONES[telemetry.stopReason] || 'is-interrupted'}`;
-      badge.textContent = telemetry.stopLabel || RUN_STOP_LABELS[telemetry.stopReason] || telemetry.stopReason;
-      if (telemetry.stopDetail) badge.title = telemetry.stopDetail;
-      row.append(badge);
-      hasPrev = true;
-    }
-
-    const elapsed = rtFormatElapsed(telemetry.elapsedMs);
-    if (elapsed) {
-      if (hasPrev && !row.lastElementChild?.classList.contains('rt-stop')) addSep();
-      const el = document.createElement('span');
-      el.className = 'rt-elapsed';
-      el.textContent = elapsed;
-      row.append(el);
-      hasPrev = true;
-    }
-
-    const modelName = telemetry.modelLabel || telemetry.model || telemetry.agent || '';
-    if (modelName) {
-      addSep();
-      const el = document.createElement('span');
-      el.className = 'rt-model';
-      el.textContent = modelName;
-      row.append(el);
-      hasPrev = true;
-    }
-
-    if (telemetry.accountLabel) {
-      addSep();
-      const el = document.createElement('span');
-      el.className = 'rt-account';
-      el.textContent = telemetry.accountLabel;
-      row.append(el);
-      hasPrev = true;
-    }
-
     if (telemetry.perRun?.attributable) {
-      const tokStr = rtFormatTokens(telemetry.perRun.tokens?.total);
-      const usdStr = rtFormatUsd(telemetry.perRun.costUsd);
-      const val = [tokStr, usdStr].filter(Boolean).join(' · ');
-      if (val) {
-        addSep();
-        const el = document.createElement('span');
-        el.className = 'rt-per-run';
-        const lbl = document.createElement('span');
-        lbl.className = 'rt-label';
-        lbl.textContent = 'This run: ';
-        el.append(lbl, document.createTextNode(val));
-        row.append(el);
-        hasPrev = true;
-      }
+      appendPart('rt-tokens', rtFormatTokens(telemetry.perRun.tokens?.total));
+      appendPart('rt-cost', rtFormatUsd(telemetry.perRun.costUsd));
     }
 
-    const aq = telemetry.accountQuota;
-    if (aq) {
-      const chip = document.createElement('span');
-      chip.className = `rt-account-quota${aq.exhausted ? ' is-exhausted' : ''}${aq.sharedWithConcurrent ? ' is-concurrent' : ''}${aq.unavailable ? ' is-unavailable' : ''}`;
-      chip.dataset.scope = 'account-wide';
-      chip.title = aq.sharedWithConcurrent
-        ? `Account-wide quota shared across ${aq.concurrentRuns} concurrent runs on this account — not solely this run.`
-        : 'Account-wide quota reflects total account usage — not solely this run.';
-      const scopeEl = document.createElement('span');
-      scopeEl.className = 'rt-quota-scope';
-      scopeEl.textContent = 'Account-wide';
-      chip.append(scopeEl);
-      if (aq.sharedWithConcurrent) {
-        const concEl = document.createElement('span');
-        concEl.className = 'rt-quota-concurrent';
-        concEl.textContent = ` (${aq.concurrentRuns} concurrent)`;
-        chip.append(concEl);
-      }
-      const valEl = document.createElement('span');
-      valEl.className = 'rt-quota-val';
-      if (aq.unlimited) {
-        valEl.textContent = ': Unlimited';
-      } else if (aq.unavailable) {
-        valEl.textContent = ': Quota unavailable';
-      } else {
-        const qParts = [];
-        if (typeof aq.remainingPercent === 'number') qParts.push(`${aq.remainingPercent}% left`);
-        const resetStr = rtFormatReset(aq.resetsAt, nowMs);
-        if (resetStr) qParts.push(resetStr);
-        valEl.textContent = qParts.length ? `: ${qParts.join(' · ')}` : ': Reported';
-      }
-      chip.append(valEl);
-      row.append(chip);
-      hasPrev = true;
-    }
-
-    const details = document.createElement('div');
-    details.className = 'run-telemetry-details';
-    details.hidden = true;
-    details.textContent = detailsText;
-
-    const moreBtn = document.createElement('button');
-    moreBtn.type = 'button';
-    moreBtn.className = 'rt-more';
-    moreBtn.setAttribute('aria-expanded', 'false');
-    moreBtn.title = detailsText;
-    moreBtn.textContent = 'Details';
-    moreBtn.addEventListener('click', () => {
-      const nextOpen = details.hidden;
-      details.hidden = !nextOpen;
-      moreBtn.setAttribute('aria-expanded', String(nextOpen));
-      moreBtn.textContent = nextOpen ? 'Hide' : 'Details';
-    });
-    row.append(moreBtn);
-    strip.append(row, details);
-
-    if (!inlineVisible) {
-      const actionsRow = hostEl.querySelector(':scope > .msg-actions');
-      if (actionsRow) {
-        const toggle = document.createElement('button');
-        toggle.type = 'button';
-        toggle.className = 'run-telemetry-toggle';
-        toggle.setAttribute('aria-expanded', 'false');
-        toggle.title = detailsText;
-        toggle.textContent = elapsed || 'Run info';
-        toggle.addEventListener('click', () => {
-          const nextShow = strip.hidden;
-          strip.hidden = !nextShow;
-          toggle.setAttribute('aria-expanded', String(nextShow));
-        });
-        actionsRow.append(toggle);
-      }
-    }
-
-    hostEl.append(strip);
-    return strip;
+    actionsRow.classList.add('has-run-telemetry');
+    actionsRow.dataset.runStats = detailsText;
+    actionsRow.dataset.stopReason = telemetry.stopReason || 'completed';
+    actionsRow.title = detailsText;
+    meta.title = detailsText;
+    return actionsRow;
   }
 
   /** Phase 3 Follow-through bar: shows per-item status from a combined turn and 1-click Re-queue for partial/blocked items. */
@@ -20090,6 +20971,32 @@
     partial: ['Partly done', '<circle cx="8" cy="8" r="6"/><path d="M8 2a6 6 0 0 0 0 12z" fill="currentColor" stroke="none"/>'],
     blocked: ['Blocked', '<circle cx="8" cy="8" r="6"/><path d="m5.9 5.9 4.2 4.2m0-4.2-4.2 4.2"/>'],
   };
+  function appendDotsResult(targetBubble, message) {
+    targetBubble.querySelector('.dots-worktree-bar')?.remove();
+    const bar = document.createElement('div');
+    bar.className = 'post-turn-share-bar dots-worktree-bar';
+    const head = document.createElement('div');
+    head.className = 'post-turn-share-head';
+    head.innerHTML = `${MENTION_KIND_ICONS.branch}<span>${message.applied ? 'Applied locally' : 'Ready to review'}${message.branch ? ` · ${escapeHtml(message.branch)}` : ''}</span><span class="post-turn-share-badge">${message.applied ? 'Uncommitted' : 'Review worktree'}</span>`;
+    const controls = document.createElement('div');
+    controls.className = 'post-turn-share-controls';
+    const mkBtn = (label, cls, onClick) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = `post-turn-share-btn${cls ? ` ${cls}` : ''}`; b.textContent = label;
+      b.addEventListener('click', onClick);
+      return b;
+    };
+    const wtPath = String(message.worktree);
+    const branch = String(message.branch || '');
+    controls.append(
+      mkBtn('Inspect diff', 'is-primary', () => vscode.postMessage({ type: 'gitTreeAction', action: 'diffWorktree', worktreePath: wtPath, diffBase: message.diffBase })),
+      ...(!message.applied && branch ? [mkBtn(message.diffBase ? 'Apply' : 'Merge', '', () => vscode.postMessage({ type: 'gitTreeAction', action: message.diffBase ? 'applyDot' : 'merge', branch, contactId: message.contactId, taskId: message.taskId }))] : []),
+      mkBtn('Open chat', '', () => vscode.postMessage({ type: 'gitTreeAction', action: 'openWorktreeChat', worktreePath: wtPath, branch })),
+    );
+    bar.append(head, controls);
+    targetBubble.appendChild(bar);
+  }
+
   function appendCombinedOutcomeBar(hostBubble, outcome) {
     if (!hostBubble || !outcome || !Array.isArray(outcome.items) || !outcome.items.length) return;
     hostBubble.querySelector('.combined-outcome-bar')?.remove();
@@ -21665,6 +22572,23 @@
     state.className = 'tool-state';
     const trail = document.createElement('span');
     trail.className = 'tool-trail';
+    if (!done && !host && !previewOnly && kind !== 'todo') {
+      const bgBtn = document.createElement('button');
+      bgBtn.type = 'button';
+      bgBtn.className = 'tool-bg-btn';
+      bgBtn.title = `Move to background (${isMac ? '⌘B' : 'Ctrl+B'})`;
+      bgBtn.setAttribute('aria-label', 'Move to background');
+      bgBtn.appendChild(cloneHtmlFragment(BACKGROUND_ICON));
+      const bgLabel = document.createElement('span');
+      bgLabel.textContent = 'Background';
+      bgBtn.appendChild(bgLabel);
+      bgBtn.addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        backgroundToolCard(details);
+      });
+      trail.append(bgBtn);
+    }
     trail.append(meta, time, state);
 
     if (output && (typeof output.added === 'number' || typeof output.removed === 'number')) {
@@ -23139,6 +24063,7 @@
         lastScrollTop = transcriptEl.scrollTop;
       }
       invalidateTranscriptMetrics();
+      if (subagents.size) scheduleInlineAgentCards();
       for (const bubble of bubblesToHydrate) if (bubble.isConnected) finalizeHydratedBubble(bubble);
       if (state.remainingUsers > 0) {
         if (sync) drainChunk();
@@ -23286,6 +24211,7 @@
       const nextStartedAt = running.startedAt || Date.now();
       if (nextStartedAt !== turnStartedAt || !turnStatusNonce) freshStatusNonce();
       turnStartedAt = nextStartedAt;
+      activeTurnEmote = typeof running.emote === 'string' ? running.emote.trim().slice(0, 16) : '';
       turnModelLabel = running.modelLabel || null;
       turnRoleName = running.roleName || null;
       pendingEl.dataset.agent = running.agentId || '';
@@ -23301,6 +24227,7 @@
       }
     }
     if (!transcriptEl.childElementCount) transcriptEl.append(emptyState());
+    if (subagents.size) scheduleInlineAgentCards();
     if (Number.isSafeInteger(chat.historyEnd)) scheduleHistoryMeasure(chat.id);
     if (!synced || follow) { stickToEnd = true; scrollTranscriptToEnd(false); }
     else {
@@ -23312,6 +24239,7 @@
 
   function renderStoredMessages(messages, running = null, userStart = 0, firstIndex = 0, targetFragment = null) {
     nextUserIndex = userStart;
+    if (firstIndex === 0) nextAssistantIndex = 0;
     const live = running ? messages.findLastIndex((message) => message.role === 'assistant') : -1;
     // Each stored turn collapses the same way a live one does; its duration is
     // the gap between the user message's and the reply's timestamps.
@@ -23431,6 +24359,12 @@
           }
           if (message.interrupted) appendInterruptedPill(message.interruptionReason);
           endAssistantTurn(message.at || null);
+          if (lastEndedAssistantBubble) {
+            lastEndedAssistantBubble.dataset.messageIndex = String(firstIndex + index);
+            if (firstIndex === 0) lastEndedAssistantBubble.dataset.assistantIndex = String(nextAssistantIndex++);
+            if (message.userReaction?.emoji) setReplyUserReaction(lastEndedAssistantBubble, message.userReaction, { animate: false });
+          }
+          if (message.dotsResult?.worktree && lastEndedAssistantBubble) appendDotsResult(lastEndedAssistantBubble, message.dotsResult);
           if (message.combinedOutcome?.items?.length && lastEndedAssistantBubble) appendCombinedOutcomeBar(lastEndedAssistantBubble, message.combinedOutcome);
           if (message.runTelemetry) appendRunTelemetryBar(lastEndedAssistantBubble || currentTurnEl, message.runTelemetry);
           endedAt = message.at;
@@ -25093,6 +26027,10 @@
       document.querySelectorAll('.fs-modal:not([hidden])').forEach(closeModal);
     }
     if (logViewer?.handle(message)) return;
+    if (appsHub?.handle(message)) return;
+    if (message.type === 'peopleResult' && message.requestId === 'dock') { if (!message.error) renderPeopleDock(message); return; }
+    if (message.type === 'peopleChanged') { renderPeopleDock(message.summary); peopleApi?.setSummary(message.summary || {}); return; }
+    if (peopleApi?.handle(message)) return;
     switch (message.type) {
       case 'openLogs': if (logsModal.el.hidden) openLogs(message.level); break;
       case 'webviewVisibility': panelVisible = message.visible !== false; syncWebviewVisibility(); break;
@@ -25322,6 +26260,8 @@
         cancelPendingRestorePrefix();
         deferCodeHighlighting();
         closeWorktreePopover();
+        closeReplyReactionPicker();
+        nextAssistantIndex = 0;
         historyStart = 0; historyUserStart = 0; loadingHistory = false; historyRequest++;
         settleFindLoad(false);
         isChatSwitching = true;
@@ -25372,6 +26312,7 @@
           mentionStore.restore(draft?.mentions || []);
           voiceMentionCandidates = [];
           dismissedShareIntent = '';
+    shareAutoSendOverride = null;
           renderVoiceMentionSuggestions();
           setWorkspaceFiles(null); workspaceRoot = '';
           githubRefsLoaded = false; worktreeMentionsAsked = false;
@@ -25402,13 +26343,21 @@
         queuePaused = message.chat?.turnQueue?.paused === true;
         const pendingScheduled = message.chat?.scheduledPending;
         chatLoadingQueueCount = !schedulerQueueLoaded && (pendingScheduled === null || (typeof pendingScheduled === 'number' && pendingScheduled > 0)) ? pendingScheduled : 0;
+        const isSameChatSync = message.type === 'chatSynced' && message.chat?.id === currentChatId;
         busy = false;
         resetThought();
-        resetAgents(); // the new chat's own agents follow in a subagentReplay
+        if (isSameChatSync) {
+          // Preserve live `subagents` across same-chat `chatSynced` until `subagentReplay` replaces them cleanly;
+          // only detach inline DOM nodes since `restoreChat` rebuilds `#transcript`.
+          clearInlineAgents();
+        } else {
+          resetAgents(); // the new chat's own agents follow in a subagentReplay
+        }
         restoreChat(message.chat, message.running, message.type === 'chatSynced');
         chatFind?.reset(); // matches belong to the chat on screen
         renderTurnQueue();
-        restoreAgents();
+        if (isSameChatSync && subagents.size) refreshAgents();
+        else restoreAgents();
         setBusy(Boolean(message.running));
         break;
       }
@@ -25643,6 +26592,8 @@
       case 'prefillPrompt': {
         if (message.routingConfig || message.closeSettings) closeModal(settingsModal.el);
         if (message.closeLogs) closeModal(logsModal.el);
+        if (message.closePeople) closeModal(peopleModal.el);
+        if (message.closeOnly) break;
         if (editingQueue) finishQueueEdit();
         const rawPrefill = (message.insertByAgent && message.insertByAgent[activeAgent]) || message.text || '';
         const prefillParts = extractLeadingQuotes(rawPrefill);
@@ -25685,15 +26636,35 @@
       case 'subagent_status': applySubagent(message); break;
       case 'subagentDetails': applyAgentDetails(message); break;
       case 'subagentReplay': { // the host's log is the complete one; it replaces the restored copy
+        const wasModalOpen = !agentsModal.el.hidden;
+        const prevShownId = shownAgentId;
         replayingSubagents = true;
         try {
-          if (message.events?.length) resetAgents();
+          if (message.events?.length) {
+            subagents.clear();
+            clearInlineAgents();
+            if (!wasModalOpen) {
+              shownAgentId = null;
+              delete agentTabs.dataset.shown;
+              agentLog = null;
+              agentPane.textContent = '';
+            }
+          }
           for (const event of message.events || []) applySubagent(event);
           for (const run of routineUI?.getRunsForChat?.(currentChatId) || []) syncRoutineToAgents(run);
         } finally {
           replayingSubagents = false;
         }
+        if (wasModalOpen) {
+          const all = agentsByRecent();
+          const targetId = prevShownId && subagents.has(prevShownId)
+            ? prevShownId
+            : (all.find(agentWorking) || all[0])?.id || null;
+          if (targetId) showAgent(targetId, { preserveScroll: true });
+          else closeModal(agentsModal.el);
+        }
         refreshAgents();
+        scheduleInlineAgentCards();
         saveAgents();
         break;
       }
@@ -25972,12 +26943,34 @@
         targetBubble.querySelector('.post-turn-share-bar')?.remove();
         const bar = document.createElement('div');
         bar.className = 'post-turn-share-bar';
+        const barReqId = crypto.randomUUID();
+        bar.dataset.shareBarId = barReqId;
         bar.dataset.recipient = message.recipient || '';
         const redCount = Number(message.redactedCount) || 0;
         const badgeText = redCount > 0 ? `Redacted · ${redCount} ${redCount === 1 ? 'item' : 'items'} scrubbed` : 'Redacted · clean';
+        const isAgent = message.contactKind === 'agent' || message.contact?.kind === 'agent';
+        const recipientLabel = message.recipient || message.recipientHandle || 'contact';
         const head = document.createElement('div');
         head.className = 'post-turn-share-head';
-        head.innerHTML = `${MENTION_KIND_ICONS.share}<span>Share reply with @${escapeHtml(message.recipient || 'contact')}</span><span class="post-turn-share-badge">${escapeHtml(badgeText)}</span>`;
+        if (message.blockedReason) {
+          head.innerHTML = `${MENTION_KIND_ICONS.share}<span>Handoff to ${escapeHtml(recipientLabel)} blocked</span><span class="post-turn-share-badge is-warn">${escapeHtml(message.blockedReason)}</span>`;
+          const controls = document.createElement('div');
+          controls.className = 'post-turn-share-controls';
+          const dismissBtn = document.createElement('button');
+          dismissBtn.type = 'button'; dismissBtn.className = 'post-turn-share-btn'; dismissBtn.textContent = 'Dismiss';
+          dismissBtn.addEventListener('click', () => bar.remove());
+          controls.append(dismissBtn);
+          bar.append(head, controls);
+          targetBubble.appendChild(bar);
+          scrollTranscriptToEnd();
+          break;
+        }
+        const headingText = message.sent
+          ? `Sent to ${recipientLabel} ✓`
+          : isAgent
+            ? `${message.mode === 'ask' ? 'Ask' : 'Send reply to'} ${recipientLabel}`
+            : `Share reply with ${message.contactId ? recipientLabel : `@${recipientLabel}`}`;
+        head.innerHTML = `${MENTION_KIND_ICONS.share}<span>${escapeHtml(headingText)}</span><span class="post-turn-share-badge">${escapeHtml(badgeText)}</span>`;
         const controls = document.createElement('div');
         controls.className = 'post-turn-share-controls';
         const replyOnlyLabel = document.createElement('label');
@@ -25986,30 +26979,66 @@
         replyOnlyCb.type = 'checkbox';
         replyOnlyCb.checked = message.replyOnly !== false;
         replyOnlyLabel.append(replyOnlyCb, document.createTextNode('Reply only'));
-        const saveBtn = document.createElement('button');
-        saveBtn.type = 'button'; saveBtn.className = 'post-turn-share-btn is-primary'; saveBtn.textContent = 'Save .clanker-share';
-        const copyBtn = document.createElement('button');
-        copyBtn.type = 'button'; copyBtn.className = 'post-turn-share-btn'; copyBtn.textContent = 'Copy Markdown';
-        const inboxBtn = document.createElement('button');
-        inboxBtn.type = 'button'; inboxBtn.className = 'post-turn-share-btn'; inboxBtn.textContent = 'Send to Inbox';
-        inboxBtn.disabled = true; inboxBtn.title = 'Direct inbox delivery arrives when Clanker Inbox lands (TODO.md)';
-        const dismissBtn = document.createElement('button');
-        dismissBtn.type = 'button'; dismissBtn.className = 'post-turn-share-btn'; dismissBtn.textContent = 'Dismiss';
         const runShare = (action) => {
           vscode.postMessage({
             type: 'postTurnShareAction',
-            requestId: crypto.randomUUID(),
+            requestId: barReqId,
             chatId: currentChatId,
             turnIndex: message.turnIndex,
-            recipient: message.recipient,
+            recipient: message.recipientHandle || message.recipient,
+            contactId: message.contactId || '',
+            mode: message.mode || 'send',
             replyOnly: replyOnlyCb.checked,
             action,
           });
         };
-        saveBtn.addEventListener('click', () => runShare('save'));
-        copyBtn.addEventListener('click', () => runShare('copy'));
+        const dismissBtn = document.createElement('button');
+        dismissBtn.type = 'button'; dismissBtn.className = 'post-turn-share-btn'; dismissBtn.textContent = 'Dismiss';
         dismissBtn.addEventListener('click', () => bar.remove());
-        controls.append(replyOnlyLabel, saveBtn, copyBtn, inboxBtn, dismissBtn);
+        if (message.sent) {
+          const openBtn = document.createElement('button');
+          openBtn.type = 'button'; openBtn.className = 'post-turn-share-btn is-primary'; openBtn.textContent = 'Open thread';
+          openBtn.addEventListener('click', () => openPeople(message.contactId || undefined));
+          controls.append(openBtn, dismissBtn);
+        } else if (isAgent) {
+          if (message.contactConnected && message.contactId) {
+            const sendDotBtn = document.createElement('button');
+            sendDotBtn.type = 'button'; sendDotBtn.className = 'post-turn-share-btn is-primary'; sendDotBtn.textContent = `Send to ${recipientLabel}`;
+            sendDotBtn.addEventListener('click', () => runShare('sendDot'));
+            controls.append(replyOnlyLabel, sendDotBtn);
+          } else {
+            const connectBtn = document.createElement('button');
+            connectBtn.type = 'button'; connectBtn.className = 'post-turn-share-btn is-primary'; connectBtn.textContent = message.contactId ? 'Connect in People' : 'Add Dot in People';
+            connectBtn.addEventListener('click', () => openPeople(message.contactId || undefined, !message.contactId));
+            controls.append(connectBtn);
+          }
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button'; copyBtn.className = 'post-turn-share-btn'; copyBtn.textContent = 'Copy Markdown';
+          copyBtn.addEventListener('click', () => runShare('copy'));
+          controls.append(copyBtn, dismissBtn);
+        } else {
+          const copyBtn = document.createElement('button');
+          copyBtn.type = 'button'; copyBtn.className = 'post-turn-share-btn'; copyBtn.textContent = 'Copy Markdown';
+          copyBtn.addEventListener('click', () => runShare('copy'));
+          const saveBtn = document.createElement('button');
+          saveBtn.type = 'button'; saveBtn.className = `post-turn-share-btn${message.contactId ? '' : ' is-primary'}`; saveBtn.textContent = 'Save .clanker-share';
+          saveBtn.addEventListener('click', () => runShare('save'));
+          if (message.contactId) {
+            const sendPeopleBtn = document.createElement('button');
+            sendPeopleBtn.type = 'button'; sendPeopleBtn.className = 'post-turn-share-btn is-primary'; sendPeopleBtn.textContent = 'Send via Clanker';
+            sendPeopleBtn.title = 'Create an end-to-end encrypted share link, save it to their People thread, and copy it';
+            sendPeopleBtn.addEventListener('click', () => runShare('sendPeople'));
+            const openBtn = document.createElement('button');
+            openBtn.type = 'button'; openBtn.className = 'post-turn-share-btn'; openBtn.textContent = 'Open in People';
+            openBtn.addEventListener('click', () => openPeople(message.contactId));
+            controls.append(replyOnlyLabel, sendPeopleBtn, copyBtn, saveBtn, openBtn, dismissBtn);
+          } else {
+            const addBtn = document.createElement('button');
+            addBtn.type = 'button'; addBtn.className = 'post-turn-share-btn'; addBtn.textContent = 'Add to People';
+            addBtn.addEventListener('click', () => openPeople(undefined, true));
+            controls.append(replyOnlyLabel, saveBtn, copyBtn, addBtn, dismissBtn);
+          }
+        }
         const previewDetails = document.createElement('details');
         previewDetails.className = 'post-turn-share-preview';
         const sum = document.createElement('summary');
@@ -26023,9 +27052,85 @@
         break;
       }
       case 'postTurnShareResult': {
+        const bar = message.requestId ? transcriptEl.querySelector(`.post-turn-share-bar[data-share-bar-id="${CSS.escape(String(message.requestId))}"]`) : null;
         if (message.error) showToast(message.error, { error: true });
-        else if (message.state === 'copied') showToast(`Copied redacted Markdown for @${message.recipient || 'share'}`);
+        else if (message.state === 'sentDot') {
+          showToast(`Sent redacted reply to ${message.recipient || 'Dot'}`);
+          if (bar) {
+            const headSpan = bar.querySelector('.post-turn-share-head > span');
+            if (headSpan) headSpan.textContent = `Sent to ${message.recipient || 'Dot'} ✓`;
+            const controls = bar.querySelector('.post-turn-share-controls');
+            if (controls) {
+              const openBtn = document.createElement('button');
+              openBtn.type = 'button'; openBtn.className = 'post-turn-share-btn is-primary'; openBtn.textContent = 'Open thread';
+              openBtn.addEventListener('click', () => openPeople(message.contactId || undefined));
+              const dismissBtn = document.createElement('button');
+              dismissBtn.type = 'button'; dismissBtn.className = 'post-turn-share-btn'; dismissBtn.textContent = 'Dismiss';
+              dismissBtn.addEventListener('click', () => bar.remove());
+              controls.replaceChildren(openBtn, dismissBtn);
+            }
+          }
+        } else if (message.state === 'sentPeople') {
+          showToast(`Encrypted link copied & saved to ${message.recipient || 'People'}'s thread`);
+          if (bar) {
+            const headSpan = bar.querySelector('.post-turn-share-head > span');
+            if (headSpan) headSpan.textContent = `Shared with ${message.recipient || 'contact'} · link copied ✓`;
+            const controls = bar.querySelector('.post-turn-share-controls');
+            if (controls) {
+              const nextBtns = [];
+              const openBtn = document.createElement('button');
+              openBtn.type = 'button'; openBtn.className = 'post-turn-share-btn is-primary'; openBtn.textContent = 'Open thread';
+              openBtn.addEventListener('click', () => openPeople(message.contactId || undefined));
+              nextBtns.push(openBtn);
+              if (message.email && message.url) {
+                const mailBtn = document.createElement('button');
+                mailBtn.type = 'button'; mailBtn.className = 'post-turn-share-btn'; mailBtn.textContent = `Email ${message.recipient || 'contact'}`;
+                mailBtn.addEventListener('click', () => {
+                  const mailto = `mailto:${encodeURIComponent(message.email)}?subject=${encodeURIComponent('Shared from Clanker Controller')}&body=${encodeURIComponent(message.url)}`;
+                  vscode.postMessage({ type: 'people', action: 'openUrl', requestId: Date.now(), url: mailto });
+                });
+                nextBtns.push(mailBtn);
+              }
+              const dismissBtn = document.createElement('button');
+              dismissBtn.type = 'button'; dismissBtn.className = 'post-turn-share-btn'; dismissBtn.textContent = 'Dismiss';
+              dismissBtn.addEventListener('click', () => bar.remove());
+              nextBtns.push(dismissBtn);
+              controls.replaceChildren(...nextBtns);
+            }
+          }
+        } else if (message.state === 'copied') showToast(`Copied redacted Markdown for @${message.recipient || 'share'}`);
         else if (message.state === 'saved') showToast(`Saved redacted .clanker-share for @${message.recipient || 'share'}`);
+        break;
+      }
+      case 'dotsWorktreeReady': {
+        if (message.chatId && message.chatId !== currentChatId) break;
+        const bubble = currentAssistantBubble || lastEndedAssistantBubble || [...transcriptEl.querySelectorAll('.msg-assistant')].pop();
+        if (bubble && message.worktree) {
+          appendDotsResult(bubble, message);
+          scrollTranscriptToEnd();
+        }
+        break;
+      }
+      case 'dotsQueuePreviewResult': {
+        if (!queueDotsState.open || message.requestId !== queueDotsState.previewReq || queueDotsState.previewChatId !== currentChatId) break;
+        if (message.error) { queueDotsState.preview = null; queueDotsState.previewError = String(message.error); }
+        else { queueDotsState.preview = message; queueDotsState.previewError = ''; }
+        renderQueueDotsPopover();
+        break;
+      }
+      case 'dotsQueueDispatchResult': {
+        // A late result for an earlier dispatch still toasts, but must not close or relabel a newer popover.
+        const current = message.requestId === queueDotsDispatchReq;
+        const targetId = current ? queueDotsState.contactId : '';
+        if (current) { queueDotsDispatchReq = 0; closeQueueDotsPopover(); }
+        if (message.error) { showToast(String(message.error), { error: true }); break; }
+        const tasks = Array.isArray(message.tasks) ? message.tasks : [];
+        const sent = tasks.filter((t) => !t.duplicate).length;
+        const dups = tasks.length - sent;
+        const targetName = peopleAgentContacts.find((c) => c.id === targetId)?.name || 'Dot';
+        showToast(sent > 0
+          ? `Sent ${sent} task${sent === 1 ? '' : 's'} to ${targetName}${dups ? ` (${dups} already sent)` : ''}. ${message.autoApply ? 'Clean changes apply automatically.' : 'Review results in People.'}`
+          : `All selected prompts were already sent to ${targetName}.`);
         break;
       }
       case 'atlasComposer': useAtlasFeature(message.feature); break;
@@ -26088,11 +27193,13 @@
           collapseTurn(turnAnchor, Date.now() - turnStartedAt);
         } else resetThought();
         turnAnchor = null;
+        activeTurnEmote = '';
         setBusy(false);
         break;
       }
       case 'routing': {
         awaitingInterruptAck = false; // the new turn has started; nothing older can still arrive
+        activeTurnEmote = '';
         turnRoutedAgent = message.agentId || null;
         pendingEl.dataset.agent = message.agentId || '';
         if (currentTurnEl) currentTurnEl.dataset.agent = message.agentId || '';
@@ -26165,11 +27272,77 @@
       case 'secureDecryptResult': chatSettings.secureDecryptResult?.(message); break;
       case 'secretDropState': chatSettings.secretDropState?.(message); break;
       case 'secretDropError': chatSettings.secretDropError?.(message); break;
+      case 'policyHook': chatSettings.policyHook?.(message); break;
       case 'detailLevel': applyDetailLevel(message.level, { persist: false }); break;
       case 'statusWording':
         statusWordingMode = normalizeStatusWording(message.mode);
+        window.STATUS_WORDING = statusWordingMode;
         if (pendingEl.isConnected) renderPendingClock();
         break;
+      case 'ctrlEnterBehavior':
+        ctrlEnterBehavior = message.mode === 'interrupt' ? 'interrupt' : 'steer';
+        window.CTRL_ENTER_BEHAVIOR = ctrlEnterBehavior;
+        window.dispatchEvent(new CustomEvent('clanker-ctrl-enter-changed', { detail: { mode: ctrlEnterBehavior } }));
+        renderComposerState();
+        renderTurnQueue();
+        break;
+      case 'taskBackgrounded': {
+        const card = (message.toolId ? toolCards.get(String(message.toolId)) : null)
+          || [...transcriptEl.querySelectorAll<HTMLElement>('.tool-card.is-running:not(.tool-todo):not(.is-backgrounded)')].pop();
+        if (card) {
+          card.classList.add('is-backgrounded');
+          if (message.native === false) card.classList.remove('is-running');
+          const trail = card.querySelector('.tool-trail');
+          if (trail && !trail.querySelector('.tool-bg-badge')) {
+            const badge = document.createElement('span');
+            badge.className = 'tool-bg-badge';
+            badge.textContent = 'Backgrounded';
+            trail.insertBefore(badge, trail.querySelector('.tool-state'));
+          }
+        }
+        if (message.ok !== false && message.native === true) {
+          showToast('Moved running command to background.');
+        }
+        break;
+      }
+      case 'sideExchangeStart': {
+        const id = String(message.id || '');
+        if (!id) break;
+        const card = ensureSideExchangeCard(id, {
+          prompt: String(message.prompt || ''),
+          mode: message.mode === 'steer' ? 'steer' : 'side_question',
+          modelLabel: String(message.modelLabel || ''),
+        });
+        card.dataset.status = 'running';
+        scrollTranscriptToEnd();
+        break;
+      }
+      case 'sideExchangeUpdate': {
+        const id = String(message.id || '');
+        if (!id) break;
+        updateSideExchangeCard(id, message);
+        scrollTranscriptToEnd();
+        break;
+      }
+      case 'turn_emote': {
+        if (message.chatId && message.chatId !== currentChatId) break;
+        const nextEmote = typeof message.emoji === 'string' ? message.emoji.trim().slice(0, 16) : '';
+        if (activeTurnEmote !== nextEmote) {
+          activeTurnEmote = nextEmote;
+          if (pendingEl.isConnected) renderPendingClock();
+        }
+        break;
+      }
+      case 'welcomePresetState': {
+        welcomePresetDone = message.done !== false;
+        window.WELCOME_PRESET_DONE = welcomePresetDone;
+        const existingEmpty = transcriptEl.querySelector('.empty-state');
+        if (existingEmpty) {
+          if (welcomePresetDone) existingEmpty.querySelector('.welcome-presets')?.remove();
+          else if (!existingEmpty.querySelector('.welcome-presets')) existingEmpty.append(buildWelcomePresets());
+        }
+        break;
+      }
       case 'mediaVolume': applyMediaVolume(message.volume, { persist: false }); break;
       case 'resets': chatSettings.resets(message); break;
       case 'micDevices': chatSettings.micDevices(message.devices, message.automatic); break;
@@ -26395,6 +27568,17 @@
       case 'promptReaction': {
         const group = transcriptEl.querySelector(`.msg-group-user[data-user-index="${Number(message.userIndex)}"]`);
         setPromptReaction(group, message.reaction, { animate: true });
+        break;
+      }
+      case 'replyReaction': {
+        if (message.chatId && message.chatId !== currentChatId) break;
+        let bubble = Number.isInteger(Number(message.messageIndex))
+          ? transcriptEl.querySelector(`.msg-assistant[data-message-index="${Number(message.messageIndex)}"]`)
+          : null;
+        if (!bubble && Number.isInteger(Number(message.assistantIndex))) {
+          bubble = transcriptEl.querySelector(`.msg-assistant[data-assistant-index="${Number(message.assistantIndex)}"]`);
+        }
+        if (bubble) setReplyUserReaction(bubble, message.reaction, { animate: Boolean(message.reaction?.emoji) });
         break;
       }
       case 'userMessage': {

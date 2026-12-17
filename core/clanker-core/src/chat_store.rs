@@ -441,7 +441,29 @@ impl DaemonChatStore {
                 "session_dir must be absolute",
             ));
         }
-        let path = dir.join(format!("{chat_id}.json"));
+        // The extension names snapshots `<createdMs>_<chatId>.json`; `save` here writes `<chatId>.json`. Accept both.
+        let direct = dir.join(format!("{chat_id}.json"));
+        let suffix = format!("_{chat_id}.json");
+        let path = if direct.is_file() {
+            direct
+        } else {
+            self.cache
+                .iter()
+                .find(|(p, c)| p.parent() == Some(dir) && c.summary.id == chat_id)
+                .map(|(p, _)| p.clone())
+                .or_else(|| {
+                    fs::read_dir(dir)
+                        .ok()?
+                        .flatten()
+                        .map(|e| e.path())
+                        .find(|p| {
+                            p.file_name()
+                                .and_then(|n| n.to_str())
+                                .is_some_and(|n| n.ends_with(&suffix))
+                        })
+                })
+                .unwrap_or(direct)
+        };
         let raw = match fs::read(&path) {
             Ok(r) => r,
             Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -518,6 +540,48 @@ mod tests {
         assert!(!is_valid_chat_id("a\\b"));
         assert!(!is_valid_chat_id(".hidden"));
         assert!(!is_valid_chat_id(" c-alpha "));
+    }
+
+    #[test]
+    fn loads_extension_snapshots_named_with_created_prefix() {
+        let dir = std::env::temp_dir().join(format!(
+            "clanker-chat-store-prefixed-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        let dir_str = dir.to_string_lossy().into_owned();
+        let chat = json!({ "id": "00000000-0000-4000-8000-00000000c1a7", "projectId": "p1", "messages": [] });
+        fs::write(
+            dir.join("1797000000000_00000000-0000-4000-8000-00000000c1a7.json"),
+            chat.to_string(),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("1797000000000_00000000-0000-4000-8000-00000000c1a7.json.bak"),
+            "{}",
+        )
+        .unwrap();
+        let mut store = DaemonChatStore::new();
+        // Before and after list() has cached the summary.
+        let cold = store
+            .load(&dir_str, "00000000-0000-4000-8000-00000000c1a7")
+            .unwrap()
+            .unwrap();
+        assert_eq!(cold["projectId"], "p1");
+        store.list(&ChatsListParams {
+            session_dir: dir_str.clone(),
+            project_id: None,
+            exclude_project_ids: vec![],
+            limit: None,
+        });
+        let warm = store
+            .load(&dir_str, "00000000-0000-4000-8000-00000000c1a7")
+            .unwrap()
+            .unwrap();
+        assert_eq!(warm["projectId"], "p1");
+        assert!(store.load(&dir_str, "8000-00000000c1a7").unwrap().is_none());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

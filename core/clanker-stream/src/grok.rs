@@ -4,7 +4,7 @@
 //! - `extensions/chat/lib/providers/grok.js`
 //! - Grok turn lifecycle, token/cost accounting, and error/retry handling in `stream-engine.js`
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::OnceLock;
 
 use clanker_protocol::events::{
@@ -12,7 +12,7 @@ use clanker_protocol::events::{
 };
 use clanker_protocol::{ContextResetKind, InlineImage, PermissionMode, StreamEvent, UsageDetail};
 use regex_lite::Regex;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::common::diff::{edit_diff_strings, relative_to_cwd};
 use crate::common::driver::{
@@ -55,6 +55,7 @@ struct GrokState {
     text_state: ProviderTextState,
     tokens: TokenAccumulator,
     checklists: HashMap<String, String>,
+    subagent_ids: HashSet<String>,
 }
 
 /// Grok Build CLI (`@xai-official/grok`) `ProviderDriver`.
@@ -187,6 +188,9 @@ impl ProviderDriver for GrokDriver {
 
         let raw: Option<Value> = serde_json::from_str(line).ok();
         if let Some(ref raw_val) = raw {
+            if state.consume_grok_subagent_line(raw_val, &mut actions) {
+                return actions;
+            }
             if let Some(counts) = grok_usage(raw_val) {
                 if let Some((input, output, total)) = state.tokens.apply(counts) {
                     actions.push(DriverAction::Emit(events::token_usage(
@@ -242,6 +246,7 @@ impl ProviderDriver for GrokDriver {
         let state = self.state_mut();
         let was_active = state.active && !state.turn_completed;
         state.active = false;
+        state.subagent_ids.clear();
 
         let mut actions = vec![DriverAction::KillChild];
         if interrupt && was_active {
@@ -259,6 +264,18 @@ impl ProviderDriver for GrokDriver {
 
         let mut actions = Vec::new();
         let non_zero = status.exit_code.unwrap_or(0) != 0 || status.signal.is_some();
+
+        let mut remaining_subagents: Vec<String> = state.subagent_ids.drain().collect();
+        remaining_subagents.sort();
+        for id in remaining_subagents {
+            actions.push(DriverAction::Emit(StreamEvent::SubagentStatus {
+                id,
+                status: if non_zero { "failed" } else { "ended" }.to_owned(),
+                summary: None,
+                agent: Some(AGENT_ID.to_owned()),
+                extra: BTreeMap::new(),
+            }));
+        }
 
         if !state.turn_completed && !state.saw_output {
             if state.turn_attempt > 0 {
@@ -350,6 +367,7 @@ impl GrokState {
         self.text_state.reset();
         self.tokens.reset();
         self.checklists.clear();
+        self.subagent_ids.clear();
     }
 
     fn remember_diagnostic(&mut self, line: &str) {
@@ -429,6 +447,188 @@ impl GrokState {
         )));
         actions.push(DriverAction::Emit(events::turn_complete(AGENT_ID)));
         actions
+    }
+
+    fn consume_grok_subagent_line(&mut self, raw: &Value, actions: &mut Vec<DriverAction>) -> bool {
+        let kind = field_str(Some(raw), "type");
+        if kind == "tool_call" {
+            let input = raw.get("rawInput").filter(|v| v.is_object());
+            let title = field_str(Some(raw), "title");
+            let raw_name = {
+                let tn = field_str(Some(raw), "toolName");
+                if !tn.is_empty() {
+                    tn
+                } else {
+                    title
+                }
+            };
+            let key = raw_name.to_ascii_lowercase();
+            let mapped = map_tool_name(&key);
+
+            if mapped == Some("invoke_subagent") {
+                let tool_id = field_str(Some(raw), "toolCallId");
+                if tool_id.is_empty() {
+                    return false;
+                }
+                let prompt = first_non_empty(&[
+                    field_str(input, "prompt"),
+                    field_str(input, "task"),
+                    field_str(input, "instructions"),
+                ]);
+                let first_line: String = prompt
+                    .split('\n')
+                    .next()
+                    .unwrap_or("")
+                    .trim()
+                    .chars()
+                    .take(72)
+                    .collect();
+                let description = first_non_empty(&[
+                    field_str(input, "description"),
+                    field_str(input, "role"),
+                    title,
+                    &first_line,
+                ]);
+                let subagent_type = first_non_empty(&[
+                    field_str(input, "subagent_type"),
+                    field_str(input, "subagentType"),
+                    field_str(input, "type"),
+                    field_str(input, "agent"),
+                    AGENT_ID,
+                ]);
+                let model = field_str(input, "model");
+                let background = input.and_then(|i| {
+                    i.get("background")
+                        .or_else(|| i.get("run_in_background"))
+                        .and_then(Value::as_bool)
+                });
+                self.saw_output = true;
+                self.subagent_ids.insert(tool_id.to_owned());
+                actions.push(DriverAction::Emit(StreamEvent::SubagentStart {
+                    id: tool_id.to_owned(),
+                    description: Some(description),
+                    subagent_type: Some(subagent_type),
+                    prompt: (!prompt.is_empty()).then_some(prompt),
+                    background,
+                    model: (!model.is_empty()).then(|| model.to_owned()),
+                    agent: Some(AGENT_ID.to_owned()),
+                    extra: BTreeMap::new(),
+                }));
+                return true;
+            }
+
+            if mapped == Some("killshell") {
+                let target = first_non_empty(&[
+                    field_str(input, "id"),
+                    field_str(input, "task_id"),
+                    field_str(input, "taskId"),
+                    field_str(input, "subagent_id"),
+                    field_str(input, "subagentId"),
+                    field_str(input, "tool_call_id"),
+                    field_str(input, "toolCallId"),
+                    field_str(input, "target"),
+                    field_str(input, "shell_id"),
+                ]);
+                if !target.is_empty() && self.subagent_ids.remove(&target) {
+                    actions.push(DriverAction::Emit(StreamEvent::SubagentStatus {
+                        id: target,
+                        status: "stopped".to_owned(),
+                        summary: None,
+                        agent: Some(AGENT_ID.to_owned()),
+                        extra: BTreeMap::new(),
+                    }));
+                }
+                return false;
+            }
+            return false;
+        }
+
+        if kind == "tool_call_update" {
+            let tool_id = field_str(Some(raw), "toolCallId");
+            if tool_id.is_empty() || !self.subagent_ids.contains(tool_id) {
+                return false;
+            }
+            let status = field_str(Some(raw), "status").to_ascii_lowercase();
+            let (output, _) = extract_tool_output(raw.get("content"), raw.get("rawOutput"));
+            if matches!(
+                status.as_str(),
+                "completed" | "failed" | "cancelled" | "error"
+            ) {
+                let exit_code = raw
+                    .pointer("/rawOutput/exit_code")
+                    .and_then(|v| v.as_i64().or_else(|| v.as_f64().map(|f| f as i64)))
+                    .unwrap_or(0);
+                let timed_out = raw
+                    .pointer("/rawOutput/timed_out")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let is_error = raw
+                    .pointer("/rawOutput/is_error")
+                    .and_then(Value::as_bool)
+                    .unwrap_or(false);
+                let failed = status != "completed" || exit_code != 0 || timed_out || is_error;
+                let launched = raw
+                    .pointer("/rawOutput/launched")
+                    .and_then(Value::as_bool)
+                    .unwrap_or_else(|| is_grok_async_launched(&output));
+                if !launched {
+                    self.subagent_ids.remove(tool_id);
+                }
+                actions.push(DriverAction::Emit(StreamEvent::SubagentEnd {
+                    id: tool_id.to_owned(),
+                    output: Some(output.clone()),
+                    error: Some(failed),
+                    launched: Some(launched),
+                    model: None,
+                    agent: Some(AGENT_ID.to_owned()),
+                    extra: BTreeMap::new(),
+                }));
+                if !launched {
+                    let settled = if status == "cancelled" {
+                        "stopped"
+                    } else if failed {
+                        "failed"
+                    } else {
+                        "completed"
+                    };
+                    actions.push(DriverAction::Emit(StreamEvent::SubagentStatus {
+                        id: tool_id.to_owned(),
+                        status: settled.to_owned(),
+                        summary: (!output.is_empty()).then(|| take_last_chars(&output, 200)),
+                        agent: Some(AGENT_ID.to_owned()),
+                        extra: BTreeMap::new(),
+                    }));
+                }
+                return true;
+            }
+
+            if !output.is_empty() {
+                actions.push(DriverAction::Emit(StreamEvent::SubagentEvent {
+                    id: tool_id.to_owned(),
+                    event: json!({
+                        "type": "delta",
+                        "text": take_last_chars(&output, MAX_PROGRESS_CHARS),
+                    }),
+                    model: None,
+                    agent: Some(AGENT_ID.to_owned()),
+                    extra: BTreeMap::new(),
+                }));
+            } else {
+                let title = field_str(Some(raw), "title");
+                if !title.is_empty() {
+                    actions.push(DriverAction::Emit(StreamEvent::SubagentEvent {
+                        id: tool_id.to_owned(),
+                        event: json!({ "type": "notice", "text": title }),
+                        model: None,
+                        agent: Some(AGENT_ID.to_owned()),
+                        extra: BTreeMap::new(),
+                    }));
+                }
+            }
+            return true;
+        }
+
+        false
     }
 
     fn dispatch_event(&mut self, mut item: ParsedGrokEvent, actions: &mut Vec<DriverAction>) {
@@ -1094,6 +1294,14 @@ fn relativize_tool_start(payload: &mut ToolStartPayload, cwd: &str) {
     }
 }
 
+fn is_grok_async_launched(output: &str) -> bool {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(r"(?i)async agent launched|running in the background|running in background|subagent launched").unwrap()
+    })
+    .is_match(output)
+}
+
 fn is_grok_signed_out(line: &str) -> bool {
     if is_signed_out_stderr(line) {
         return true;
@@ -1595,5 +1803,106 @@ mod tests {
         assert_eq!(failed_tool[0]["type"], "tool_end");
         assert_eq!(failed_tool[0]["error"], true);
         assert_eq!(failed_tool[0]["output"], "boom");
+    }
+
+    #[test]
+    fn spawn_subagent_and_kill_emit_first_class_subagent_events() {
+        let mut driver = GrokDriver::new();
+        let _ = driver.start_turn(&base_req()).unwrap();
+
+        // spawn_subagent emits subagent_start and suppresses duplicate tool_start
+        let start = emit_events(
+            driver.feed_stdout(
+                &json!({
+                    "type": "tool_call",
+                    "toolCallId": "sub-1",
+                    "toolName": "spawn_subagent",
+                    "rawInput": {
+                        "description": "Explore auth flow",
+                        "subagent_type": "researcher",
+                        "prompt": "Find every JWT verifier"
+                    }
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(start.len(), 1);
+        assert_eq!(start[0]["type"], "subagent_start");
+        assert_eq!(start[0]["id"], "sub-1");
+        assert_eq!(start[0]["description"], "Explore auth flow");
+        assert_eq!(start[0]["subagentType"], "researcher");
+        assert_eq!(start[0]["prompt"], "Find every JWT verifier");
+        assert_eq!(start[0]["agent"], "grok");
+
+        // tool_call_update in_progress emits subagent_event and suppresses tool_progress
+        let prog = emit_events(
+            driver.feed_stdout(
+                &json!({
+                    "type": "tool_call_update",
+                    "toolCallId": "sub-1",
+                    "status": "in_progress",
+                    "rawOutput": { "output": "Scanned 4 files" }
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(prog.len(), 1);
+        assert_eq!(prog[0]["type"], "subagent_event");
+        assert_eq!(prog[0]["id"], "sub-1");
+        assert_eq!(prog[0]["event"]["type"], "delta");
+        assert_eq!(prog[0]["event"]["text"], "Scanned 4 files");
+
+        // tool_call_update completed emits subagent_end + subagent_status and suppresses tool_end
+        let end = emit_events(
+            driver.feed_stdout(
+                &json!({
+                    "type": "tool_call_update",
+                    "toolCallId": "sub-1",
+                    "status": "completed",
+                    "content": [{ "type": "text", "text": "Found 2 JWT verifiers" }]
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(end.len(), 2);
+        assert_eq!(end[0]["type"], "subagent_end");
+        assert_eq!(end[0]["id"], "sub-1");
+        assert_eq!(end[0]["output"], "Found 2 JWT verifiers");
+        assert_eq!(end[0]["error"], false);
+        assert_eq!(end[0]["launched"], false);
+        assert_eq!(end[1]["type"], "subagent_status");
+        assert_eq!(end[1]["id"], "sub-1");
+        assert_eq!(end[1]["status"], "completed");
+
+        // task + kill_command_or_subagent emits subagent_status("stopped")
+        let task_start = emit_events(
+            driver.feed_stdout(
+                &json!({
+                    "type": "tool_call",
+                    "toolCallId": "sub-2",
+                    "toolName": "task",
+                    "rawInput": { "prompt": "Long running scan\nwith details" }
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(task_start[0]["type"], "subagent_start");
+        assert_eq!(task_start[0]["description"], "Long running scan");
+        assert_eq!(task_start[0]["subagentType"], "grok");
+
+        let kill_evs = emit_events(
+            driver.feed_stdout(
+                &json!({
+                    "type": "tool_call",
+                    "toolCallId": "kill-1",
+                    "toolName": "kill_command_or_subagent",
+                    "rawInput": { "subagent_id": "sub-2" }
+                })
+                .to_string(),
+            ),
+        );
+        assert!(kill_evs.iter().any(|e| e["type"] == "subagent_status"
+            && e["id"] == "sub-2"
+            && e["status"] == "stopped"));
     }
 }

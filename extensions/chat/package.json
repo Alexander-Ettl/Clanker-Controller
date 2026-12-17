@@ -381,7 +381,7 @@
                 "aiChatPanel.promptReactions": {
                     "type": "boolean",
                     "default": true,
-                    "markdownDescription": "Let Claude react to your prompt with an emoji (👍, 👀…), shown on your message like a tapback, as in the Claude desktop app. Clanker gives Claude a small built-in `react` tool for this; it never replaces the reply."
+                    "markdownDescription": "Let agents react to your prompt with an emoji (👍, 👀…), shown on your message like a tapback. Clanker exposes a built-in `react` tool on Claude, ACP, and Copilot, supports inline reaction blocks on Gemini/Codex/Grok, and can surface subtle early-thought tapbacks; reactions never replace the reply."
                 },
                 "aiChatPanel.chatNames": {
                     "type": "string",
@@ -486,10 +486,17 @@
                 },
                 "aiChatPanel.statusWording": {
                     "type": "string",
-                    "enum": ["plain", "expressive", "silly", "unhinged"],
+                    "enum": ["plain", "emote", "expressive", "silly", "unhinged"],
                     "default": "expressive",
                     "scope": "application",
-                    "markdownDescription": "Wording shown in the status pill while an agent works. **Plain** keeps literal `Thinking`. **Expressive** (default) shows truthful live turn states and calm workshop phrases. **Silly** adds modern playful phrases (`Aura farming`, `Pondering the orb`). **Unhinged** goes full absurd chaos (`Skibidi rizzing`, `Mining Bitcoin`). Real tool and command labels always take priority. Applies immediately."
+                    "markdownDescription": "Wording shown in the status pill while an agent works. **Plain** keeps literal `Thinking`. **Emote** shows a living emoji status bubble (pure emoji at Detail Level 1, emoji + verb at Level 2, emoji + label at Level 3+). **Expressive** (default) shows truthful live turn states and calm workshop phrases. **Silly** adds modern playful phrases (`Aura farming`, `Pondering the orb`). **Unhinged** goes full absurd chaos (`Skibidi rizzing`, `Mining Bitcoin`). Real tool and command labels always take priority. Applies immediately."
+                },
+                "aiChatPanel.ctrlEnterBehavior": {
+                    "type": "string",
+                    "enum": ["steer", "interrupt"],
+                    "default": "steer",
+                    "scope": "application",
+                    "markdownDescription": "What `Ctrl+Enter` (and **Send Now** on queued prompts) does while a turn is already running. **steer** (default) sends your follow-up or side question without interrupting the active turn or its running commands. **interrupt** stops the running turn first and starts your new prompt immediately. `Ctrl+Shift+Enter` always runs the opposite mode."
                 },
                 "aiChatPanel.glassRendering": {
                     "type": "string",
@@ -534,6 +541,18 @@
                     "type": "string",
                     "default": "",
                     "markdownDescription": "What `/verify` (Auto-Verify) tells the agent to run after it changes files, for example `npm test`. Empty: the agent finds the project's own test or verify command."
+                },
+                "aiChatPanel.policyHookEnabled": {
+                    "type": "boolean",
+                    "default": false,
+                    "scope": "application",
+                    "markdownDescription": "Run `aiChatPanel.policyHookCommand` before every prompt is sent to any AI CLI. Receives JSON on stdin (`{ event, prompt, agent, project, workspace, knowledgeDirs }`). Exit `0` allows (optional stdout JSON `{ \"context\": \"...\" }` injects policy context); non-zero blocks the prompt with `stderr` as the reason. User-only setting."
+                },
+                "aiChatPanel.policyHookCommand": {
+                    "type": "string",
+                    "default": "",
+                    "scope": "application",
+                    "markdownDescription": "Shell command or script executed before every prompt when `aiChatPanel.policyHookEnabled` is enabled (for example `./scripts/check-policy.sh` or `python3 /etc/clanker/policy.py`). User-only setting."
                 },
                 "aiChatPanel.autoCompactThresholdPercent": {
                     "type": "integer",
@@ -728,6 +747,11 @@
                     "default": true,
                     "scope": "application",
                     "markdownDescription": "Tell every new agent session, in about 100 words, what Clanker Controller can do beyond text (visual `clanker-ui` blocks, 3D/2D and cartoon renders, file previews, Secure Text Transfer, worktrees, cross-vendor agents) and point it at the `clanker-controller` skill for details."
+                },
+                "aiChatPanel.visualUiDeterministicLift": {
+                    "type": "boolean",
+                    "default": true,
+                    "markdownDescription": "Zero-latency offline deterministic visual lift: automatically upgrades clean Markdown comparison tables, KPI delta lists, and coordinate sets in completed replies into interactive `clanker-ui` blocks without any LLM call or external network access."
                 },
                 "aiChatPanel.visualUiPostPass": {
                     "type": "boolean",

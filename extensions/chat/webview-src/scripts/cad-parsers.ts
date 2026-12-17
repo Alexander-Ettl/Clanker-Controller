@@ -5064,12 +5064,248 @@
     throw new Error(`Unsupported CAD format: .${ext || 'unknown'}`);
   }
 
+  // Same grouping as the viewer's explodeGroups (shell ids when present, else part ids).
+  function meshExplodeGroups(scene) {
+    const triCount = scene.triParts.length;
+    const byShell = !!(scene.triGroups && scene.triGroups.length === triCount);
+    const ids = byShell ? scene.triGroups : scene.triParts;
+    let count = byShell ? 0 : scene.parts.length;
+    for (let i = 0; i < triCount; i++) if (ids[i] + 1 > count) count = ids[i] + 1;
+    return { ids, count: Math.max(1, count), byShell };
+  }
+
+  // Smoothed vertex normals, AO, per-vertex part/group ids and feature edges for the GPU.
+  // Pure on scene data, so the import worker runs it off the main thread and the scene cache stores it.
+  function buildMeshData(scene) {
+    const triCount = scene.triParts.length;
+    const pos = scene.positions;
+    const fNorm = scene.normals;
+    const tParts = scene.triParts;
+    const R = Math.max(1e-4, scene.bounds.radius);
+    const quant = 2000 / R;
+    const keyOf = (x, y, z) => `${Math.round(x * quant)},${Math.round(y * quant)},${Math.round(z * quant)}`;
+
+    const vertMap = new Map();
+    const triAreas = new Float32Array(triCount);
+    const triKeys = new Array(triCount * 3);
+    const edgeMap = new Map();
+
+    for (let i = 0; i < triCount; i++) {
+      const p9 = i * 9;
+      const ax = pos[p9], ay = pos[p9 + 1], az = pos[p9 + 2];
+      const bx = pos[p9 + 3], by = pos[p9 + 4], bz = pos[p9 + 5];
+      const cx = pos[p9 + 6], cy = pos[p9 + 7], cz = pos[p9 + 8];
+      const ux = bx - ax, uy = by - ay, uz = bz - az;
+      const vx = cx - ax, vy = cy - ay, vz = cz - az;
+      triAreas[i] = Math.max(1e-9, Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) * 0.5);
+      const part = tParts[i];
+      const ka = keyOf(ax, ay, az), kb = keyOf(bx, by, bz), kc = keyOf(cx, cy, cz);
+      triKeys[i * 3] = ka; triKeys[i * 3 + 1] = kb; triKeys[i * 3 + 2] = kc;
+      for (const k of [ka, kb, kc]) {
+        const vk = `${part}:${k}`;
+        let list = vertMap.get(vk);
+        if (!list) { list = []; vertMap.set(vk, list); }
+        list.push(i);
+      }
+      const pairs = [[ka, kb, ax, ay, az, bx, by, bz], [kb, kc, bx, by, bz, cx, cy, cz], [kc, ka, cx, cy, cz, ax, ay, az]];
+      for (const [k1, k2, x1, y1, z1, x2, y2, z2] of pairs) {
+        if (k1 === k2) continue;
+        const ek = k1 < k2 ? `${part}:${k1}|${k2}` : `${part}:${k2}|${k1}`;
+        let rec = edgeMap.get(ek);
+        if (!rec) {
+          rec = { part, x1, y1, z1, x2, y2, z2, n0: i, count: 1, crease: false };
+          edgeMap.set(ek, rec);
+        } else {
+          rec.count += 1;
+          if (!rec.crease) {
+            const o0 = rec.n0 * 3, o1 = i * 3;
+            const d = fNorm[o0] * fNorm[o1] + fNorm[o0 + 1] * fNorm[o1 + 1] + fNorm[o0 + 2] * fNorm[o1 + 2];
+            if (d < 0.895) rec.crease = true;
+          }
+        }
+      }
+    }
+
+    const vNormals = new Float32Array(triCount * 9);
+    const vAo = new Float32Array(triCount * 3);
+    const vPart = new Float32Array(triCount * 3);
+    const groups = meshExplodeGroups(scene);
+    const groupIds = groups.ids;
+    const vGroup = new Float32Array(triCount * 3);
+    const SMOOTH_COS = 0.82;
+
+    for (let i = 0; i < triCount; i++) {
+      const n3 = i * 3;
+      const fnx = fNorm[n3], fny = fNorm[n3 + 1], fnz = fNorm[n3 + 2];
+      const part = tParts[i];
+      for (let c = 0; c < 3; c++) {
+        const k = triKeys[i * 3 + c];
+        const list = vertMap.get(`${part}:${k}`);
+        let sx = 0, sy = 0, sz = 0, dotSum = 0, dotCnt = 0;
+        if (list) {
+          for (let m = 0; m < list.length; m++) {
+            const j = list[m];
+            const jn = j * 3;
+            const nx = fNorm[jn], ny = fNorm[jn + 1], nz = fNorm[jn + 2];
+            const d = fnx * nx + fny * ny + fnz * nz;
+            dotSum += d; dotCnt += 1;
+            if (d >= SMOOTH_COS) {
+              const w = triAreas[j];
+              sx += nx * w; sy += ny * w; sz += nz * w;
+            }
+          }
+        }
+        const len = Math.hypot(sx, sy, sz);
+        const outN = (i * 3 + c) * 3;
+        if (len > 1e-9) { vNormals[outN] = sx / len; vNormals[outN + 1] = sy / len; vNormals[outN + 2] = sz / len; }
+        else { vNormals[outN] = fnx; vNormals[outN + 1] = fny; vNormals[outN + 2] = fnz; }
+
+        const avgDot = dotCnt > 0 ? dotSum / dotCnt : 1;
+        vAo[i * 3 + c] = 0.84 + 0.16 * Math.max(0, Math.min(1, avgDot));
+        vPart[i * 3 + c] = part;
+        vGroup[i * 3 + c] = groupIds[i];
+      }
+    }
+
+    const edgeVerts = [];
+    const edgeParts = [];
+    const edgeGroups = [];
+    const isBrep = (scene.format === 'STEP' || scene.format === 'IGES') && (scene.cadFeatures?.faces?.length > 0);
+    if (!isBrep || !(scene.edges && scene.edges.length)) {
+      for (const rec of edgeMap.values()) {
+        if ((!isBrep && rec.count === 1) || rec.crease) {
+          edgeVerts.push(rec.x1, rec.y1, rec.z1, rec.x2, rec.y2, rec.z2);
+          edgeParts.push(rec.part, rec.part);
+          edgeGroups.push(groupIds[rec.n0], groupIds[rec.n0]);
+        }
+      }
+    }
+    for (const edge of scene.edges || []) {
+      const pts = edge.points;
+      for (let k = 0; k + 1 < pts.length; k++) {
+        const ax = pts[k][0], ay = pts[k][1], az = pts[k][2] || 0;
+        const bx = pts[k + 1][0], by = pts[k + 1][1], bz = pts[k + 1][2] || 0;
+        if (!isBrep && triCount > 0) {
+          const k1 = keyOf(ax, ay, az), k2 = keyOf(bx, by, bz);
+          if (k1 === k2) continue;
+          const ek = k1 < k2 ? `${edge.part}:${k1}|${k2}` : `${edge.part}:${k2}|${k1}`;
+          if (edgeMap.has(ek)) continue;
+        }
+        edgeVerts.push(ax, ay, az, bx, by, bz);
+        edgeParts.push(edge.part, edge.part);
+        const eg = groups.byShell ? -1 : edge.part;
+        edgeGroups.push(eg, eg);
+      }
+    }
+
+    return {
+      triCount,
+      vNormals,
+      vAo,
+      vPart,
+      triAreas,
+      edgePositions: new Float32Array(edgeVerts),
+      edgeParts: new Float32Array(edgeParts),
+      vGroup,
+      edgeGroups: new Float32Array(edgeGroups),
+      groupCount: groups.count,
+      edgeVertCount: edgeParts.length,
+    };
+  }
+
+  // Binary scene cache codec ('CCS1'): JSON metadata plus 8-byte aligned typed-array payloads.
+  // Layout: magic(4) · u32 jsonBytes · json (space-padded so data starts 8-aligned) · data.
+  // Lossless for everything a structured clone of a scene carries that JSON would not:
+  // typed arrays, Map, Set, NaN/±Infinity and undefined array slots.
+  const SCENE_CODEC_TYPES = {
+    Float32Array, Float64Array, Int8Array, Int16Array, Int32Array, Uint8Array, Uint16Array, Uint32Array, Uint8ClampedArray,
+  };
+  function encodeScene(scene) {
+    const arrays = [];
+    let dataBytes = 0;
+    const walk = (value) => {
+      if (typeof value === 'number') {
+        if (Number.isFinite(value)) return value;
+        return { __ccs: 'n', v: Number.isNaN(value) ? 'NaN' : value > 0 ? 'Inf' : '-Inf' };
+      }
+      if (value === undefined) return { __ccs: 'u' };
+      if (value === null || typeof value !== 'object') return typeof value === 'function' || typeof value === 'symbol' ? { __ccs: 'u' } : value;
+      if (ArrayBuffer.isView(value)) {
+        const type = value.constructor?.name;
+        if (!SCENE_CODEC_TYPES[type]) throw new Error(`Scene codec: unsupported ${type}`);
+        dataBytes = (dataBytes + 7) & ~7;
+        arrays.push({ value, offset: dataBytes });
+        const ref = { __ccs: 'ta', t: type, o: dataBytes, n: (value as unknown as ArrayLike<number>).length };
+        dataBytes += value.byteLength;
+        return ref;
+      }
+      if (value instanceof Map) return { __ccs: 'map', v: [...value].map(([k, v]) => [walk(k), walk(v)]) };
+      if (value instanceof Set) return { __ccs: 'set', v: [...value].map(walk) };
+      if (Array.isArray(value)) {
+        const out = new Array(value.length);
+        for (let i = 0; i < value.length; i++) out[i] = walk(value[i]);
+        return out;
+      }
+      const out = {};
+      for (const key of Object.keys(value)) {
+        const item = value[key];
+        if (item === undefined || typeof item === 'function' || key === '__proto__') continue;
+        out[key] = walk(item);
+      }
+      return out;
+    };
+    const meta = new TextEncoder().encode(JSON.stringify(walk(scene)));
+    const head = 8 + meta.length;
+    const dataStart = (head + 7) & ~7;
+    const out = new Uint8Array(dataStart + dataBytes);
+    out.set([0x43, 0x43, 0x53, 0x31]);
+    new DataView(out.buffer).setUint32(4, dataStart - 8, true);
+    out.set(meta, 8);
+    out.fill(0x20, head, dataStart);
+    for (const { value, offset } of arrays) out.set(new Uint8Array(value.buffer, value.byteOffset, value.byteLength), dataStart + offset);
+    return out;
+  }
+  function decodeScene(input) {
+    const bytes = input instanceof Uint8Array ? input : new Uint8Array(input);
+    if (bytes.length < 8 || bytes[0] !== 0x43 || bytes[1] !== 0x43 || bytes[2] !== 0x53 || bytes[3] !== 0x31) throw new Error('Scene codec: bad magic');
+    const metaBytes = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(4, true);
+    const dataStart = 8 + metaBytes;
+    if (dataStart > bytes.length) throw new Error('Scene codec: truncated');
+    // Zero-copy views when the payload is 8-aligned in its buffer (a fresh fetch() buffer is); copy otherwise.
+    const aligned = (bytes.byteOffset + dataStart) % 8 === 0;
+    const data = aligned ? bytes.buffer : bytes.buffer.slice(bytes.byteOffset + dataStart, bytes.byteOffset + bytes.length);
+    const base = aligned ? bytes.byteOffset + dataStart : 0;
+    const limit = aligned ? bytes.byteOffset + bytes.length : data.byteLength;
+    const revive = (value) => {
+      if (value === null || typeof value !== 'object') return value;
+      if (Array.isArray(value)) {
+        for (let i = 0; i < value.length; i++) value[i] = revive(value[i]);
+        return value;
+      }
+      switch (value.__ccs) {
+        case 'n': return value.v === 'NaN' ? NaN : value.v === 'Inf' ? Infinity : -Infinity;
+        case 'u': return undefined;
+        case 'ta': {
+          const Ctor = SCENE_CODEC_TYPES[value.t];
+          if (!Ctor || base + value.o + value.n * Ctor.BYTES_PER_ELEMENT > limit) throw new Error('Scene codec: bad array');
+          return new Ctor(data, base + value.o, value.n);
+        }
+        case 'map': return new Map(value.v.map(([k, v]) => [revive(k), revive(v)]));
+        case 'set': return new Set(value.v.map(revive));
+        default:
+          for (const key of Object.keys(value)) value[key] = revive(value[key]);
+          return value;
+      }
+    };
+    return revive(JSON.parse(new TextDecoder().decode(bytes.subarray(8, dataStart))));
+  }
+
   const api = {
     CAD_3D_EXTS, CAD_2D_EXTS, CAD_EXTS, GERBER_EXTS, EXCELLON_EXTS, CPL_EXTS,
     SOURCE_PROGRAM_RULES, listCadProgramDefaults, detectSourceProgram, extractStepProgramHints, extractIgesProgramHints,
     detectAutoOrientation, resolveSceneOrientation,
     isCadExt, formatLabel, inflateRaw,
-    parseSTL, parseOBJ, parseOBJStream, parseSTEP, parseIGES, parse3MF, parsePLY, parseGLTF, parseOFF, parseAMF, parseDXF, parseDWG, parseGerber, parseExcellon, parsePickAndPlace, parseCad, finalizeScene, partColor,
+    parseSTL, parseOBJ, parseOBJStream, parseSTEP, parseIGES, parse3MF, parsePLY, parseGLTF, parseOFF, parseAMF, parseDXF, parseDWG, parseGerber, parseExcellon, parsePickAndPlace, parseCad, finalizeScene, partColor, encodeScene, decodeScene, buildMeshData,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else globalThis.cadParsers = api;

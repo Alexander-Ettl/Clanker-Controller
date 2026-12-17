@@ -583,6 +583,521 @@ pub fn is_reaction_tool(name: &str) -> bool {
     name.ends_with("__react") || name.ends_with("__add_reaction")
 }
 
+/// Matches Clanker's visual presentation MCP tool names (`__*__clanker_present` / `__*__present`).
+pub fn is_present_tool(name: &str) -> bool {
+    name.ends_with("__clanker_present") || name.ends_with("__present")
+}
+
+const MAX_PRESENT_JSON_BYTES: usize = 64 * 1024;
+const MAX_PRESENT_DEPTH: usize = 32;
+
+fn has_forbidden_present_spec(value: &Value, depth: usize) -> bool {
+    if depth > MAX_PRESENT_DEPTH {
+        return true;
+    }
+    match value {
+        Value::Array(arr) => arr
+            .iter()
+            .any(|item| has_forbidden_present_spec(item, depth + 1)),
+        Value::Object(map) => {
+            for (k, v) in map {
+                if matches!(k.as_str(), "__proto__" | "constructor" | "prototype") {
+                    return true;
+                }
+                if k == "type"
+                    && v.as_str()
+                        .is_some_and(|s| s.trim().eq_ignore_ascii_case("secure"))
+                {
+                    return true;
+                }
+                if has_forbidden_present_spec(v, depth + 1) {
+                    return true;
+                }
+            }
+            false
+        }
+        _ => false,
+    }
+}
+
+fn has_non_empty_array(map: &serde_json::Map<String, Value>, key: &str) -> bool {
+    map.get(key)
+        .and_then(Value::as_array)
+        .is_some_and(|a| !a.is_empty())
+}
+
+/// Validates a `clanker_present` tool input, merges `kind` into `spec.type` and optional `title`
+/// into `spec.title` (if absent), rejects `secure` or prototype-pollution keys, and formats a
+/// clean fenced ```` ```clanker-ui\n{...}\n``` ```` Markdown block.
+pub fn extract_present_markdown(input: &Value) -> Option<String> {
+    let obj = input.as_object()?;
+    for key in obj.keys() {
+        if matches!(key.as_str(), "__proto__" | "constructor" | "prototype") {
+            return None;
+        }
+    }
+    let kind_raw = obj.get("kind")?.as_str()?.trim();
+    let kind = kind_raw.to_ascii_lowercase();
+    if !matches!(
+        kind.as_str(),
+        "chart"
+            | "plot"
+            | "calc"
+            | "metric"
+            | "compare"
+            | "map"
+            | "timeline"
+            | "diff"
+            | "checklist"
+            | "group"
+    ) {
+        return None;
+    }
+    let spec_val = obj.get("spec")?;
+    let spec_map = spec_val.as_object()?;
+    if has_forbidden_present_spec(spec_val, 0) {
+        return None;
+    }
+
+    let valid_fields = match kind.as_str() {
+        "chart" => {
+            has_non_empty_array(spec_map, "data")
+                || (has_non_empty_array(spec_map, "labels")
+                    && has_non_empty_array(spec_map, "series"))
+        }
+        "compare" => {
+            has_non_empty_array(spec_map, "columns") && has_non_empty_array(spec_map, "rows")
+        }
+        "metric" | "checklist" | "group" => has_non_empty_array(spec_map, "items"),
+        "plot" => has_non_empty_array(spec_map, "curves"),
+        "calc" => {
+            has_non_empty_array(spec_map, "inputs") && has_non_empty_array(spec_map, "outputs")
+        }
+        "map" => has_non_empty_array(spec_map, "pins"),
+        "timeline" => {
+            has_non_empty_array(spec_map, "tracks") || has_non_empty_array(spec_map, "events")
+        }
+        "diff" => {
+            (spec_map.get("before").and_then(Value::as_str).is_some()
+                && spec_map.get("after").and_then(Value::as_str).is_some())
+                || has_non_empty_array(spec_map, "hunks")
+        }
+        _ => false,
+    };
+    if !valid_fields {
+        return None;
+    }
+
+    let mut merged = spec_map.clone();
+    merged.insert("type".to_owned(), Value::String(kind));
+    if let Some(title) = obj
+        .get("title")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
+        let existing_title = merged
+            .get("title")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .unwrap_or("");
+        if existing_title.is_empty() {
+            merged.insert("title".to_owned(), Value::String(title.to_owned()));
+        }
+    }
+
+    let json = serde_json::to_string(&Value::Object(merged)).ok()?;
+    if json.len() > MAX_PRESENT_JSON_BYTES {
+        return None;
+    }
+    Some(format!("```clanker-ui\n{json}\n```"))
+}
+
+const MAX_SNIFF_BYTES: usize = 16 * 1024;
+const MAX_SNIFF_LINES: usize = 256;
+
+/// Summary of visual-worthy structured signals observed across tool outputs in a turn.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolSignalSummary {
+    pub has_benchmark_delta: bool,
+    pub has_numeric_table: bool,
+    pub has_coords: bool,
+    pub has_diff_redline: bool,
+    pub suggested_block: Option<&'static str>,
+}
+
+/// Zero-copy, O(1)-state scanner that observes tool stdout/results in `<0.5ms` without storing
+/// raw output, flagging visual-worthy structured signals (`chart`, `metric`, `compare`, `map`, `diff`).
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct ToolSignalSniffer {
+    observations: u32,
+    benchmark_hits: u16,
+    saw_before_metric: bool,
+    saw_after_metric: bool,
+    pipe_numeric_rows: u16,
+    pipe_compare_rows: u16,
+    csv_numeric_rows: u16,
+    tsv_numeric_rows: u16,
+    coord_pairs: u16,
+    diff_header_hits: u16,
+    diff_hunk_hits: u16,
+    diff_plus_lines: u16,
+    diff_minus_lines: u16,
+    clause_old_hits: u16,
+    clause_new_hits: u16,
+    word_diff_hits: u16,
+}
+
+impl ToolSignalSniffer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    pub fn observations(&self) -> u32 {
+        self.observations
+    }
+
+    pub fn observe_tool_output(&mut self, output: &str) {
+        if output.is_empty() {
+            return;
+        }
+        self.observations = self.observations.saturating_add(1);
+
+        let mut end = output.len().min(MAX_SNIFF_BYTES);
+        while end > 0 && !output.is_char_boundary(end) {
+            end -= 1;
+        }
+        let slice = &output[..end];
+
+        self.scan_coords(slice);
+
+        for line in slice.lines().take(MAX_SNIFF_LINES) {
+            let trimmed = line.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            self.scan_diff_line(line, trimmed);
+            self.scan_benchmark_line(trimmed);
+            self.scan_table_line(trimmed);
+        }
+    }
+
+    pub fn summary(&self) -> ToolSignalSummary {
+        let has_benchmark_delta =
+            self.benchmark_hits > 0 || (self.saw_before_metric && self.saw_after_metric);
+        let has_numeric_table =
+            self.pipe_numeric_rows >= 3 || self.csv_numeric_rows >= 3 || self.tsv_numeric_rows >= 3;
+        let has_coords = self.coord_pairs >= 2;
+        let has_diff_redline = self.word_diff_hits > 0
+            || (self.clause_old_hits > 0 && self.clause_new_hits > 0)
+            || ((self.diff_hunk_hits > 0 || self.diff_header_hits >= 2)
+                && (self.diff_plus_lines > 0 || self.diff_minus_lines > 0));
+        let has_compare_table = self.pipe_compare_rows >= 3;
+
+        let suggested_block = if has_coords {
+            Some("map")
+        } else if has_diff_redline {
+            Some("diff")
+        } else if has_numeric_table {
+            Some("chart")
+        } else if has_compare_table {
+            Some("compare")
+        } else if has_benchmark_delta {
+            Some("metric")
+        } else {
+            None
+        };
+
+        ToolSignalSummary {
+            has_benchmark_delta,
+            has_numeric_table,
+            has_coords,
+            has_diff_redline,
+            suggested_block,
+        }
+    }
+
+    fn scan_diff_line(&mut self, raw_line: &str, trimmed: &str) {
+        if raw_line.starts_with("diff --git ")
+            || raw_line.starts_with("--- ")
+            || raw_line.starts_with("+++ ")
+        {
+            self.diff_header_hits = self.diff_header_hits.saturating_add(1);
+            return;
+        }
+        if raw_line.starts_with("@@ -") && raw_line.contains(" @@") {
+            self.diff_hunk_hits = self.diff_hunk_hits.saturating_add(1);
+            return;
+        }
+        if raw_line.starts_with('+') && !raw_line.starts_with("+++") {
+            self.diff_plus_lines = self.diff_plus_lines.saturating_add(1);
+        } else if raw_line.starts_with('-') && !raw_line.starts_with("---") {
+            self.diff_minus_lines = self.diff_minus_lines.saturating_add(1);
+        }
+
+        if trimmed.contains("[-")
+            && trimmed.contains("-]")
+            && trimmed.contains("{+")
+            && trimmed.contains("+}")
+        {
+            self.word_diff_hits = self.word_diff_hits.saturating_add(1);
+        }
+
+        if let Some((prefix, rest)) = trimmed.split_once(':') {
+            let p = prefix.trim();
+            let r = rest.trim();
+            if r.len() >= 12 {
+                if p.eq_ignore_ascii_case("old clause")
+                    || p.eq_ignore_ascii_case("original clause")
+                    || p.eq_ignore_ascii_case("current clause")
+                    || p.eq_ignore_ascii_case("original")
+                {
+                    self.clause_old_hits = self.clause_old_hits.saturating_add(1);
+                } else if p.eq_ignore_ascii_case("new clause")
+                    || p.eq_ignore_ascii_case("revised clause")
+                    || p.eq_ignore_ascii_case("proposed clause")
+                    || p.eq_ignore_ascii_case("revised")
+                {
+                    self.clause_new_hits = self.clause_new_hits.saturating_add(1);
+                }
+            }
+        }
+    }
+
+    fn scan_benchmark_line(&mut self, trimmed: &str) {
+        static BENCH_DELTA_RE: OnceLock<Regex> = OnceLock::new();
+        static METRIC_UNIT_RE: OnceLock<Regex> = OnceLock::new();
+
+        // Fast byte prefilter to skip ordinary prose/code lines in nanoseconds.
+        let has_digit = trimmed.bytes().any(|b| b.is_ascii_digit());
+        if !has_digit {
+            return;
+        }
+        let maybe_delta = trimmed.contains('%')
+            || trimmed.contains("->")
+            || trimmed.contains("=>")
+            || trimmed.contains('→')
+            || trimmed.contains('±')
+            || trimmed.contains('x')
+            || trimmed.contains('X');
+
+        if maybe_delta {
+            let re = BENCH_DELTA_RE.get_or_init(|| {
+                Regex::new(r"(?i)(?:^|[\s(\[|,:])(?:[+-]|±)\d+(?:\.\d+)?%|\b\d+(?:\.\d+)?x\s*(?:faster|slower|speedup|smaller|larger|reduction|gain)\b|\b\d+(?:\.\d+)?\s*(?:ns|us|µs|μs|ms|s|b|kb|kib|mb|mib|gb|gib|ops/s|req/s|tok/s|%)\s*(?:->|→|=>)\s*\d+(?:\.\d+)?|\b\d+(?:\.\d+)?\s*(?:->|→|=>)\s*\d+(?:\.\d+)?\s*(?:ns|us|µs|μs|ms|s|b|kb|kib|mb|mib|gb|gib|ops/s|req/s|tok/s|%)|±\s*\d+(?:\.\d+)?\s*(?:ns|us|µs|μs|ms|s|kb|mb|gb|%)").unwrap()
+            });
+            if re.is_match(trimmed) {
+                self.benchmark_hits = self.benchmark_hits.saturating_add(1);
+                return;
+            }
+        }
+
+        if !(self.saw_before_metric && self.saw_after_metric) {
+            let lower = trimmed.to_ascii_lowercase();
+            let is_before = lower.contains("before") || lower.contains("baseline");
+            let is_after = lower.contains("after")
+                || lower.contains("optimized")
+                || lower.contains("candidate")
+                || lower.contains("current");
+            if is_before || is_after {
+                let unit_re = METRIC_UNIT_RE.get_or_init(|| {
+                    Regex::new(r"(?i)\b\d+(?:\.\d+)?\s*(?:ns|us|µs|μs|ms|s|kb|kib|mb|mib|gb|gib|%|ops/s|req/s|tok/s)\b").unwrap()
+                });
+                if unit_re.is_match(trimmed) {
+                    if is_before {
+                        self.saw_before_metric = true;
+                    }
+                    if is_after {
+                        self.saw_after_metric = true;
+                    }
+                }
+            }
+        }
+    }
+
+    fn scan_table_line(&mut self, trimmed: &str) {
+        // 1. Pipe table row (`| a | 12 | 34 |` or `a | 12 | 34`)
+        let pipe_count = trimmed.bytes().filter(|&b| b == b'|').count();
+        if pipe_count >= 2 {
+            if trimmed
+                .bytes()
+                .all(|b| matches!(b, b'|' | b'-' | b':' | b' ' | b'\t'))
+            {
+                return;
+            }
+            let inner = trimmed.trim_matches('|');
+            let mut cells = 0usize;
+            let mut numeric = 0usize;
+            let mut compare = 0usize;
+            for part in inner.split('|') {
+                let c = part.trim();
+                if c.is_empty() {
+                    continue;
+                }
+                if cells > 0 {
+                    if is_numeric_cell(c) {
+                        numeric += 1;
+                    } else if is_compare_cell(c) {
+                        compare += 1;
+                    }
+                }
+                cells += 1;
+            }
+            if cells >= 2 {
+                if numeric >= 1 {
+                    self.pipe_numeric_rows = self.pipe_numeric_rows.saturating_add(1);
+                } else if cells >= 3 && compare >= 1 {
+                    self.pipe_compare_rows = self.pipe_compare_rows.saturating_add(1);
+                }
+            }
+            return;
+        }
+
+        // 2. TSV row
+        if trimmed.contains('\t') {
+            let mut cells = 0usize;
+            let mut numeric = 0usize;
+            for part in trimmed.split('\t') {
+                let c = part.trim();
+                if c.is_empty() || c.len() > 48 {
+                    return;
+                }
+                if cells > 0 && is_numeric_cell(c) {
+                    numeric += 1;
+                }
+                cells += 1;
+            }
+            if cells >= 2 && numeric >= 1 {
+                self.tsv_numeric_rows = self.tsv_numeric_rows.saturating_add(1);
+            }
+            return;
+        }
+
+        // 3. CSV row (skip JSON / code brackets)
+        if trimmed.contains(',')
+            && !trimmed.starts_with('{')
+            && !trimmed.starts_with('[')
+            && !trimmed.starts_with('"')
+        {
+            let mut cells = 0usize;
+            let mut numeric = 0usize;
+            let mut first_is_numeric = false;
+            for part in trimmed.split(',') {
+                let c = part.trim();
+                if c.is_empty() || c.len() > 40 {
+                    return;
+                }
+                if cells == 0 {
+                    first_is_numeric = is_numeric_cell(c);
+                } else if is_numeric_cell(c) {
+                    numeric += 1;
+                }
+                cells += 1;
+            }
+            // For 2-column CSV, require a non-numeric label column so bare `lat, lng` lines don't trip it.
+            if numeric >= 1 && (cells >= 3 || (cells == 2 && !first_is_numeric)) {
+                self.csv_numeric_rows = self.csv_numeric_rows.saturating_add(1);
+            }
+        }
+    }
+
+    fn scan_coords(&mut self, slice: &str) {
+        if !slice.contains('.') {
+            return;
+        }
+        static LABELED_COORD_RE: OnceLock<Regex> = OnceLock::new();
+        static BARE_COORD_RE: OnceLock<Regex> = OnceLock::new();
+
+        let has_lat_hint = slice.contains("lat") || slice.contains("Lat") || slice.contains("LAT");
+        let mut found_labeled = 0u16;
+        if has_lat_hint {
+            let re = LABELED_COORD_RE.get_or_init(|| {
+                Regex::new(r#"(?i)"?(?:lat|latitude)"?\s*[:=]\s*(-?\d{1,2}\.\d{2,})[^0-9.\-]{1,40}"?(?:lng|lon|longitude)"?\s*[:=]\s*(-?\d{1,3}\.\d{2,})"#).unwrap()
+            });
+            for cap in re.captures_iter(slice) {
+                if let (Some(lat_m), Some(lng_m)) = (cap.get(1), cap.get(2)) {
+                    if valid_lat_lng(lat_m.as_str(), lng_m.as_str(), true) {
+                        found_labeled = found_labeled.saturating_add(1);
+                    }
+                }
+            }
+        }
+        if found_labeled > 0 {
+            self.coord_pairs = self.coord_pairs.saturating_add(found_labeled);
+            return;
+        }
+
+        if slice.contains(',') {
+            let re = BARE_COORD_RE.get_or_init(|| {
+                Regex::new(r"(?:^|[\s(\[=:,])(-?\d{1,2}\.\d{2,})(?:\s*°?\s*[NSns])?\s*,\s*(-?\d{1,3}\.\d{2,})(?:\s*°?\s*[EWew])?").unwrap()
+            });
+            let bytes = slice.as_bytes();
+            let mut found_bare = 0u16;
+            for cap in re.captures_iter(slice) {
+                let Some(full) = cap.get(0) else { continue };
+                if let Some(&next) = bytes.get(full.end()) {
+                    if next == b'.' || next.is_ascii_alphanumeric() {
+                        continue;
+                    }
+                }
+                if let (Some(lat_m), Some(lng_m)) = (cap.get(1), cap.get(2)) {
+                    if valid_lat_lng(lat_m.as_str(), lng_m.as_str(), false) {
+                        found_bare = found_bare.saturating_add(1);
+                    }
+                }
+            }
+            self.coord_pairs = self.coord_pairs.saturating_add(found_bare);
+        }
+    }
+}
+
+fn valid_lat_lng(lat_s: &str, lng_s: &str, allow_zero: bool) -> bool {
+    let Ok(lat) = lat_s.parse::<f64>() else {
+        return false;
+    };
+    let Ok(lng) = lng_s.parse::<f64>() else {
+        return false;
+    };
+    if !lat.is_finite() || !lng.is_finite() {
+        return false;
+    }
+    if !(-90.0..=90.0).contains(&lat) || !(-180.0..=180.0).contains(&lng) {
+        return false;
+    }
+    if !allow_zero && lat == 0.0 && lng == 0.0 {
+        return false;
+    }
+    true
+}
+
+fn is_numeric_cell(raw: &str) -> bool {
+    let s = raw.trim();
+    if s.is_empty() || s.len() > 24 {
+        return false;
+    }
+    static NUM_CELL_RE: OnceLock<Regex> = OnceLock::new();
+    let re = NUM_CELL_RE.get_or_init(|| {
+        Regex::new(r"(?i)^[~≈+-]?[$€£¥]?\d+(?:[.,]\d+)*(?:\s*(?:%|x|k|m|b|ns|us|µs|μs|ms|s|kb|kib|mb|mib|gb|gib|usd|eur|€|\$))?$").unwrap()
+    });
+    re.is_match(s)
+}
+
+fn is_compare_cell(raw: &str) -> bool {
+    let s = raw.trim();
+    if s.is_empty() || s.len() > 16 {
+        return false;
+    }
+    matches!(s, "✓" | "✔" | "✗" | "✘" | "—" | "–" | "-" | "✅" | "❌")
+        || matches!(
+            s.to_ascii_lowercase().as_str(),
+            "yes" | "no" | "true" | "false" | "n/a" | "supported" | "partial" | "none" | "built-in"
+        )
+}
+
 /// Validates a single visible emoji reaction (rejecting plain words, mixed text, or multiple emojis).
 pub fn clean_emoji(value: Option<&Value>) -> String {
     let raw = at(value).trim();
@@ -735,4 +1250,181 @@ pub fn agy_questions(raw: Option<&Value>) -> Vec<QuestionItem> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn is_present_tool_matches_qualified_and_suffix_names() {
+        assert!(is_present_tool("mcp__clanker__clanker_present"));
+        assert!(is_present_tool("mcp__custom__clanker_present"));
+        assert!(is_present_tool("mcp__clanker__present"));
+        assert!(!is_present_tool("clanker_present"));
+        assert!(!is_present_tool("represent"));
+        assert!(!is_present_tool("mcp__clanker__react"));
+    }
+
+    #[test]
+    fn extract_present_markdown_merges_kind_and_title_and_rejects_unsafe() {
+        let valid = json!({
+            "kind": "chart",
+            "title": "Latency",
+            "spec": {
+                "variant": "bar",
+                "data": [{ "label": "v1", "value": 120 }, { "label": "v2", "value": 42 }]
+            }
+        });
+        let md = extract_present_markdown(&valid).expect("valid chart markdown");
+        assert!(md.starts_with("```clanker-ui\n"));
+        assert!(md.ends_with("\n```"));
+        let inner = md
+            .trim_start_matches("```clanker-ui\n")
+            .trim_end_matches("\n```");
+        let parsed: Value = serde_json::from_str(inner).unwrap();
+        assert_eq!(parsed["type"], "chart");
+        assert_eq!(parsed["title"], "Latency");
+
+        // Does not overwrite an existing non-empty spec.title
+        let keeps_spec_title = json!({
+            "kind": "metric",
+            "title": "Outer",
+            "spec": {
+                "title": "Inner",
+                "items": [{ "label": "p95", "value": "42 ms" }]
+            }
+        });
+        let md2 = extract_present_markdown(&keeps_spec_title).unwrap();
+        let parsed2: Value = serde_json::from_str(
+            md2.trim_start_matches("```clanker-ui\n")
+                .trim_end_matches("\n```"),
+        )
+        .unwrap();
+        assert_eq!(parsed2["title"], "Inner");
+
+        // Rejects `secure` top-level and nested inside group
+        assert!(extract_present_markdown(&json!({ "kind": "secure", "spec": {} })).is_none());
+        assert!(extract_present_markdown(&json!({
+            "kind": "group",
+            "spec": { "items": [{ "type": "secure" }] }
+        }))
+        .is_none());
+
+        // Rejects prototype pollution keys
+        assert!(extract_present_markdown(&json!({
+            "kind": "metric",
+            "spec": { "__proto__": { "polluted": true }, "items": [{ "label": "a", "value": "1" }] }
+        }))
+        .is_none());
+        assert!(extract_present_markdown(&json!({
+            "kind": "metric",
+            "spec": { "items": [{ "constructor": "bad", "label": "a", "value": "1" }] }
+        }))
+        .is_none());
+
+        // Rejects missing required fields per kind
+        assert!(extract_present_markdown(&json!({ "kind": "chart", "spec": {} })).is_none());
+        assert!(extract_present_markdown(
+            &json!({ "kind": "compare", "spec": { "columns": [{"label":"A"}] } })
+        )
+        .is_none());
+        assert!(
+            extract_present_markdown(&json!({ "kind": "map", "spec": { "pins": [] } })).is_none()
+        );
+        assert!(
+            extract_present_markdown(&json!({ "kind": "timeline", "spec": { "events": [{"label":"Kickoff","start":"2026-01-01"}] } }))
+                .is_some()
+        );
+        assert!(extract_present_markdown(
+            &json!({ "kind": "diff", "spec": { "before": "a", "after": "b" } })
+        )
+        .is_some());
+        assert!(extract_present_markdown(
+            &json!({ "kind": "checklist", "spec": { "items": [{"label":"Ship","done":true}] } })
+        )
+        .is_some());
+    }
+
+    #[test]
+    fn tool_signal_sniffer_detects_all_signals_and_ignores_plain_output() {
+        // Plain compiler/test output -> null
+        let mut plain = ToolSignalSniffer::new();
+        plain.observe_tool_output("Compiling clanker-stream v0.6.2\ntest result: ok. 42 passed; 0 failed; finished in 0.04s\n");
+        let s = plain.summary();
+        assert!(!s.has_benchmark_delta);
+        assert!(!s.has_numeric_table);
+        assert!(!s.has_coords);
+        assert!(!s.has_diff_redline);
+        assert_eq!(s.suggested_block, None);
+
+        // Benchmark delta -> metric
+        let mut bench = ToolSignalSniffer::new();
+        bench.observe_tool_output("p95 latency: 410ms -> 82ms (-80%)\nThroughput: 3.4x faster\n");
+        let s = bench.summary();
+        assert!(s.has_benchmark_delta);
+        assert_eq!(s.suggested_block, Some("metric"));
+
+        // Before/after across lines -> metric
+        let mut ba = ToolSignalSniffer::new();
+        ba.observe_tool_output("Before: 1.4 MB\nAfter: 620 KB\n");
+        assert!(ba.summary().has_benchmark_delta);
+        assert_eq!(ba.summary().suggested_block, Some("metric"));
+
+        // Numeric markdown table -> chart
+        let mut table = ToolSignalSniffer::new();
+        table.observe_tool_output(
+            "| Release | p95 ms |\n|---|---|\n| v1.0 | 182 |\n| v2.0 | 84 |\n| v2.6 | 42 |\n",
+        );
+        let s = table.summary();
+        assert!(s.has_numeric_table);
+        assert_eq!(s.suggested_block, Some("chart"));
+
+        // CSV numeric table -> chart
+        let mut csv = ToolSignalSniffer::new();
+        csv.observe_tool_output(
+            "model,latency,cost\nsonnet,420,3.0\nopus,890,15.0\nhaiku,140,0.8\n",
+        );
+        assert!(csv.summary().has_numeric_table);
+        assert_eq!(csv.summary().suggested_block, Some("chart"));
+
+        // Compare matrix table -> compare
+        let mut cmp = ToolSignalSniffer::new();
+        cmp.observe_tool_output(
+            "| Feature | Vanilla SVG | Iframe |\n|---|---|---|\n| Strict CSP | yes | yes |\n| Zero CDN | ✓ | — |\n| Offline | true | false |\n",
+        );
+        assert!(!cmp.summary().has_numeric_table);
+        assert_eq!(cmp.summary().suggested_block, Some("compare"));
+
+        // Coordinates (JSON and bare) -> map
+        let mut coords = ToolSignalSniffer::new();
+        coords.observe_tool_output(
+            "{\n  \"lat\": 48.1371,\n  \"lng\": 11.5754\n}\n{\n  \"lat\": 48.1497,\n  \"lng\": 11.5679\n}\n",
+        );
+        assert!(coords.summary().has_coords);
+        assert_eq!(coords.summary().suggested_block, Some("map"));
+
+        let mut bare_coords = ToolSignalSniffer::new();
+        bare_coords.observe_tool_output("48.1371, 11.5754\n48.1642, 11.6056\n");
+        assert!(bare_coords.summary().has_coords);
+        assert!(!bare_coords.summary().has_numeric_table);
+        assert_eq!(bare_coords.summary().suggested_block, Some("map"));
+
+        // Unified diff -> diff
+        let mut diff = ToolSignalSniffer::new();
+        diff.observe_tool_output(
+            "diff --git a/src/lib.rs b/src/lib.rs\n--- a/src/lib.rs\n+++ b/src/lib.rs\n@@ -1,2 +1,2 @@\n-old\n+new\n",
+        );
+        assert!(diff.summary().has_diff_redline);
+        assert_eq!(diff.summary().suggested_block, Some("diff"));
+
+        // Clause redline -> diff
+        let mut clause = ToolSignalSniffer::new();
+        clause.observe_tool_output(
+            "Original clause: Liability shall not exceed fees paid in the last 3 months.\nRevised clause: Liability shall not exceed fees paid in the last 12 months.\n",
+        );
+        assert!(clause.summary().has_diff_redline);
+        assert_eq!(clause.summary().suggested_block, Some("diff"));
+    }
 }

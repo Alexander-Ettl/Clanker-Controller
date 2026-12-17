@@ -1,0 +1,18 @@
+{
+  "id": "general",
+  "label": "General",
+  "benchmarkFocus": "general",
+  "defaultVisuals": [
+    "compare",
+    "metric",
+    "chart"
+  ],
+  "suppressCapabilities": [
+    "cad-preview-cue"
+  ],
+  "preferredSkills": [
+    "anti-ai-slop-writing"
+  ],
+  "maxSkills": 2,
+  "lensNote": "General workspace: keep replies concise and direct; use visual clanker-ui blocks only when numbers, trade-offs, or formulas read better visually."
+}

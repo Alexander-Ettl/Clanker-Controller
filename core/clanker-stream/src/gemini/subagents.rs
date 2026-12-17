@@ -18,6 +18,16 @@ use super::step_output::default_home_dir;
 const ROOT_DIRS: &[&str] = &["antigravity-cli", "antigravity-ide"];
 pub const DEFAULT_FIND_TIMEOUT: Duration = Duration::from_secs(90);
 pub const DEFAULT_IDLE_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+pub const DEFAULT_SEND_MESSAGE_SETTLE: Duration = Duration::from_secs(3);
+
+fn is_send_message_tool(name: &str) -> bool {
+    let norm: String = name
+        .chars()
+        .filter(|&c| c != '-' && c != '_')
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    norm == "sendmessage"
+}
 
 /// Unwraps tool arguments that `agy` double-JSON-encodes (e.g. `"\"C:\\\\x\""` -> `"C:\\x"`).
 pub fn plain_args(args: Option<&Value>) -> Value {
@@ -53,6 +63,9 @@ pub fn step_output(content: &str) -> String {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TranscriptState {
     pub pending: VecDeque<String>,
+    pub parent_id: String,
+    pub pending_send_messages: BTreeSet<String>,
+    pub send_message_done: bool,
 }
 
 /// Result of converting one `transcript.jsonl` entry into viewer subagent events.
@@ -108,6 +121,9 @@ pub fn transcript_events(entry: &Value, state: &mut TranscriptState) -> Transcri
             .and_then(Value::as_array)
             .map(Vec::as_slice)
             .unwrap_or(&[]);
+        if !calls.is_empty() {
+            state.send_message_done = false;
+        }
         let content = field_str(Some(entry), "content").trim();
         if !content.is_empty() {
             events.push(json!({ "type": "delta", "text": content }));
@@ -124,6 +140,55 @@ pub fn transcript_events(entry: &Value, state: &mut TranscriptState) -> Transcri
                 }
             };
             let params = plain_args(call.get("args"));
+            if is_send_message_tool(raw_name) {
+                let msg = {
+                    let m = field_str(Some(&params), "Message").trim();
+                    if !m.is_empty() {
+                        m
+                    } else {
+                        field_str(Some(&params), "message").trim()
+                    }
+                };
+                let recipient = {
+                    let r = field_str(Some(&params), "Recipient").trim();
+                    if !r.is_empty() {
+                        r
+                    } else {
+                        field_str(Some(&params), "recipient").trim()
+                    }
+                };
+                let is_to_parent = state.parent_id.is_empty()
+                    || recipient.is_empty()
+                    || recipient.eq_ignore_ascii_case(&state.parent_id)
+                    || recipient.eq_ignore_ascii_case("parent");
+                if is_to_parent {
+                    state.pending_send_messages.insert(tool_id.clone());
+                    events.push(json!({
+                        "type": "tool_start",
+                        "toolId": tool_id,
+                        "name": raw_name,
+                        "command": "Reported to parent",
+                        "file": "",
+                    }));
+                    if !msg.is_empty() && msg != content {
+                        events.push(json!({ "type": "delta", "text": msg }));
+                    }
+                } else {
+                    let target: String = gemini_tool_target(raw_name, Some(&params))
+                        .chars()
+                        .take(240)
+                        .collect();
+                    events.push(json!({
+                        "type": "tool_start",
+                        "toolId": tool_id,
+                        "name": raw_name,
+                        "command": target,
+                        "file": "",
+                    }));
+                }
+                state.pending.push_back(tool_id);
+                continue;
+            }
             let name = if raw_name == "run_command" {
                 "bash"
             } else if is_agy_edit_tool(raw_name) {
@@ -151,7 +216,7 @@ pub fn transcript_events(entry: &Value, state: &mut TranscriptState) -> Transcri
         }
         finished = calls.is_empty()
             && entry.get("status").and_then(Value::as_str) == Some("DONE")
-            && !content.is_empty();
+            && (!content.is_empty() || state.send_message_done || thinking.is_empty());
     } else if entry_type == "GENERIC" {
         if let Some(tool_id) = state.pending.pop_front() {
             let failed = entry.get("status").and_then(Value::as_str) == Some("ERROR");
@@ -180,6 +245,9 @@ pub fn transcript_events(entry: &Value, state: &mut TranscriptState) -> Transcri
                 "output": output,
                 "error": failed,
             }));
+            if state.pending_send_messages.remove(&tool_id) && !failed && state.pending.is_empty() {
+                state.send_message_done = true;
+            }
         }
     }
     TranscriptStepResult { events, finished }
@@ -236,7 +304,11 @@ pub struct SubagentWatcher {
     pub parent_id: String,
     pub conversation_id: Option<String>,
     pub log_path: Option<PathBuf>,
+    pub role: String,
+    pub type_name: String,
+    pub model: Option<String>,
     pub prompt: String,
+    pub launched_emitted: bool,
     pub file: Option<PathBuf>,
     pub offset: u64,
     pub partial: String,
@@ -251,6 +323,7 @@ pub struct AgySubagentTracker {
     home: Option<PathBuf>,
     find_timeout: Duration,
     idle_timeout: Duration,
+    send_message_settle: Duration,
     watchers: BTreeMap<String, SubagentWatcher>,
     claimed: BTreeSet<PathBuf>,
 }
@@ -271,6 +344,7 @@ pub struct SubagentLaunch {
     pub role: String,
     pub type_name: String,
     pub prompt: String,
+    pub model: Option<String>,
 }
 
 impl AgySubagentTracker {
@@ -279,6 +353,7 @@ impl AgySubagentTracker {
             home: None,
             find_timeout: DEFAULT_FIND_TIMEOUT,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
+            send_message_settle: DEFAULT_SEND_MESSAGE_SETTLE,
             watchers: BTreeMap::new(),
             claimed: BTreeSet::new(),
         }
@@ -293,12 +368,32 @@ impl AgySubagentTracker {
         self.idle_timeout = idle_timeout;
     }
 
+    pub fn set_send_message_settle(&mut self, settle: Duration) {
+        self.send_message_settle = settle;
+    }
+
     pub fn active_count(&self) -> usize {
         self.watchers.len()
     }
 
     pub fn watcher(&self, id: &str) -> Option<&SubagentWatcher> {
         self.watchers.get(id)
+    }
+
+    /// Finds an active watcher's viewer id by child `conversation_id` (case-insensitive).
+    pub fn find_id_by_conversation_id(&self, conversation_id: &str) -> Option<String> {
+        let target = conversation_id.trim();
+        if target.is_empty() {
+            return None;
+        }
+        self.watchers
+            .iter()
+            .find(|(_, w)| {
+                w.conversation_id
+                    .as_deref()
+                    .is_some_and(|cid| cid.eq_ignore_ascii_case(target))
+            })
+            .map(|(id, _)| id.clone())
     }
 
     fn roots(&self) -> Vec<PathBuf> {
@@ -321,39 +416,169 @@ impl AgySubagentTracker {
 
     /// Registers a newly launched subagent and returns the initial `subagent_start` + any immediately available events.
     pub fn launch(&mut self, launch: SubagentLaunch, now: SystemTime) -> Vec<StreamEvent> {
+        self.launch_inner(launch, false, now)
+    }
+
+    /// Registers a subagent whose launch call has already completed (`DONE`), emitting `subagent_start`
+    /// and `subagent_end(launched: true)` before polling its transcript so event order stays chronological
+    /// even if the subagent already finished.
+    pub fn launch_already_started(
+        &mut self,
+        launch: SubagentLaunch,
+        now: SystemTime,
+    ) -> Vec<StreamEvent> {
+        self.launch_inner(launch, true, now)
+    }
+
+    fn launch_inner(
+        &mut self,
+        launch: SubagentLaunch,
+        emit_launched: bool,
+        now: SystemTime,
+    ) -> Vec<StreamEvent> {
         if self.watchers.contains_key(&launch.id) {
             return Vec::new();
         }
         let id = launch.id.clone();
+        let display_role = if launch.role.is_empty() {
+            launch.type_name.clone()
+        } else {
+            launch.role.clone()
+        };
+        let display_type = if launch.type_name.is_empty() {
+            "self".to_owned()
+        } else {
+            launch.type_name.clone()
+        };
+        let state = TranscriptState {
+            parent_id: launch.parent_id.clone(),
+            ..Default::default()
+        };
         let watcher = SubagentWatcher {
             id: launch.id,
             parent_id: launch.parent_id,
             conversation_id: launch.conversation_id,
             log_path: launch.log_path,
+            role: launch.role,
+            type_name: launch.type_name,
+            model: launch.model.clone(),
             prompt: launch.prompt.clone(),
+            launched_emitted: emit_launched,
             file: None,
             offset: 0,
             partial: String::new(),
-            state: TranscriptState::default(),
+            state,
             started_at: now,
             last_growth: now,
         };
         self.watchers.insert(id.clone(), watcher);
         let mut out = vec![StreamEvent::SubagentStart {
             id: id.clone(),
-            description: Some(launch.role),
-            subagent_type: Some(if launch.type_name.is_empty() {
-                "self".to_owned()
-            } else {
-                launch.type_name
-            }),
+            description: Some(display_role),
+            subagent_type: Some(display_type),
             prompt: Some(launch.prompt),
             background: Some(true),
-            model: None,
+            model: launch.model,
             agent: Some("gemini".to_owned()),
             extra: BTreeMap::new(),
         }];
+        if emit_launched {
+            out.push(StreamEvent::SubagentEnd {
+                id: id.clone(),
+                output: Some(String::new()),
+                error: Some(false),
+                launched: Some(true),
+                model: None,
+                agent: Some("gemini".to_owned()),
+                extra: BTreeMap::new(),
+            });
+        }
         out.extend(self.poll_one(&id, now));
+        out
+    }
+
+    /// Updates missing metadata (`role`, `type_name`, `prompt`, `model`, `conversation_id`, `log_path`)
+    /// on an active watcher (e.g. when `ACTIVE` lacked `role`/`prompt` and `DONE` supplied them).
+    #[allow(clippy::too_many_arguments)]
+    pub fn update_metadata(
+        &mut self,
+        id: &str,
+        role: Option<&str>,
+        type_name: Option<&str>,
+        prompt: Option<&str>,
+        model: Option<&str>,
+        conversation_id: Option<String>,
+        log_path: Option<PathBuf>,
+        now: SystemTime,
+    ) -> Vec<StreamEvent> {
+        let Some(watcher) = self.watchers.get_mut(id) else {
+            return Vec::new();
+        };
+        let mut metadata_changed = false;
+        let mut locator_added = false;
+        if watcher.conversation_id.is_none() {
+            if let Some(cid) = conversation_id.filter(|s| !s.is_empty()) {
+                watcher.conversation_id = Some(cid);
+                locator_added = true;
+            }
+        }
+        if watcher.log_path.is_none() {
+            if let Some(lp) = log_path {
+                watcher.log_path = Some(lp);
+                locator_added = true;
+            }
+        }
+        if watcher.role.is_empty() {
+            if let Some(r) = role.map(str::trim).filter(|s| !s.is_empty()) {
+                watcher.role = r.to_owned();
+                metadata_changed = true;
+            }
+        }
+        if watcher.type_name.is_empty() {
+            if let Some(t) = type_name.map(str::trim).filter(|s| !s.is_empty()) {
+                watcher.type_name = t.to_owned();
+                metadata_changed = true;
+            }
+        }
+        if watcher.prompt.is_empty() {
+            if let Some(p) = prompt.map(str::trim).filter(|s| !s.is_empty()) {
+                watcher.prompt = p.to_owned();
+                metadata_changed = true;
+            }
+        }
+        if watcher.model.is_none() {
+            if let Some(m) = model.map(str::trim).filter(|s| !s.is_empty()) {
+                watcher.model = Some(m.to_owned());
+                metadata_changed = true;
+            }
+        }
+
+        let mut out = Vec::new();
+        if metadata_changed {
+            let display_role = if watcher.role.is_empty() {
+                watcher.type_name.clone()
+            } else {
+                watcher.role.clone()
+            };
+            let display_type = if watcher.type_name.is_empty() {
+                "self".to_owned()
+            } else {
+                watcher.type_name.clone()
+            };
+            out.push(StreamEvent::SubagentStart {
+                id: id.to_owned(),
+                description: Some(display_role),
+                subagent_type: Some(display_type),
+                prompt: Some(watcher.prompt.clone()),
+                background: Some(true),
+                model: watcher.model.clone(),
+                agent: Some("gemini".to_owned()),
+                extra: BTreeMap::new(),
+            });
+        }
+        if locator_added {
+            out.extend(self.poll_one(id, now));
+        }
         out
     }
 
@@ -377,15 +602,19 @@ impl AgySubagentTracker {
                 watcher.log_path = Some(lp);
             }
         }
-        let mut out = vec![StreamEvent::SubagentEnd {
-            id: id.to_owned(),
-            output: Some(String::new()),
-            error: Some(false),
-            launched: Some(true),
-            model: None,
-            agent: Some("gemini".to_owned()),
-            extra: BTreeMap::new(),
-        }];
+        let mut out = Vec::new();
+        if !watcher.launched_emitted {
+            watcher.launched_emitted = true;
+            out.push(StreamEvent::SubagentEnd {
+                id: id.to_owned(),
+                output: Some(String::new()),
+                error: Some(false),
+                launched: Some(true),
+                model: None,
+                agent: Some("gemini".to_owned()),
+                extra: BTreeMap::new(),
+            });
+        }
         out.extend(self.poll_one(id, SystemTime::now()));
         out
     }
@@ -575,6 +804,10 @@ impl AgySubagentTracker {
             let idle = now
                 .duration_since(watcher.last_growth)
                 .unwrap_or(Duration::ZERO);
+            if watcher.state.send_message_done && idle >= self.send_message_settle {
+                self.watchers.remove(id);
+                return vec![subagent_status_event(id, "completed")];
+            }
             if idle > self.idle_timeout {
                 self.watchers.remove(id);
                 return vec![subagent_status_event(id, "ended")];
@@ -623,12 +856,22 @@ impl AgySubagentTracker {
             let Ok(entry) = serde_json::from_str::<Value>(line) else {
                 continue;
             };
+            if watcher.model.is_none() {
+                if let Some(m) = entry
+                    .get("model")
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    watcher.model = Some(m.to_owned());
+                }
+            }
             let res = transcript_events(&entry, &mut watcher.state);
             for event in res.events {
                 out.push(StreamEvent::SubagentEvent {
                     id: id.to_owned(),
                     event,
-                    model: None,
+                    model: watcher.model.clone(),
                     agent: Some("gemini".to_owned()),
                     extra: BTreeMap::new(),
                 });
@@ -661,8 +904,13 @@ impl AgySubagentTracker {
             if status != "stopped" {
                 out.extend(self.poll_one(&id, now));
             }
-            if self.watchers.remove(&id).is_some() {
-                out.push(subagent_status_event(&id, status));
+            if let Some(watcher) = self.watchers.remove(&id) {
+                let final_status = if status == "ended" && watcher.state.send_message_done {
+                    "completed"
+                } else {
+                    status
+                };
+                out.push(subagent_status_event(&id, final_status));
             }
         }
         out

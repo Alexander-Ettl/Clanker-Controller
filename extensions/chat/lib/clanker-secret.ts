@@ -273,7 +273,7 @@ function main() {
   });
 }
 
-if (require.main === module) main();
+if (require.main === module || require.main?.filename === __filename) main();
 
 module.exports = {
   parseSecretArgs,

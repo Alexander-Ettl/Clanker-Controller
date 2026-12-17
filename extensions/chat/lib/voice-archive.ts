@@ -159,7 +159,9 @@ function trimSilence(wav, { ffmpeg = 'ffmpeg', spawnImpl = spawn, minBytes = TRI
     let child;
     try {
       const trimArgs = Number.isFinite(speechEnd)
-        ? ['-t', (speechEnd + SPEECH_TAIL_PAD_SECONDS).toFixed(3)]
+        ? (tailOnly
+            ? ['-t', (speechEnd + SPEECH_TAIL_PAD_SECONDS).toFixed(3)]
+            : ['-t', (speechEnd + SPEECH_TAIL_PAD_SECONDS).toFixed(3), '-af', SILENCE_FILTER])
         : ['-af', tailOnly ? TAIL_FILTER : SILENCE_FILTER];
       child = spawnImpl(ffmpeg, ['-y', '-loglevel', 'error', '-stats', '-i', wav, ...trimArgs, '-ar', '16000', '-ac', '1', ...codecArgs, out], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, signal });
     } catch { return fail(); }

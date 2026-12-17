@@ -154,6 +154,7 @@ async function runCli(argv, { env = process.env, stdout = process.stdout, stderr
         'clanker-ctl lane steer <laneId> --prompt "<instruction>" [--run <runId>] [--interrupt]',
         'clanker-ctl lane handoff --from <srcLane> --to <dstLane> [--note "<text>"] [--run <runId>]',
         'clanker-ctl supervisor start|stop|tick|status [runId] [--model <id>] [--interval 45] [--max-ticks 12]',
+        'clanker-ctl people list | read <contact> [--limit 20] [--no-mark-read] | react <contact> <emoji> [--message <id>] [--remove] | send <dot> "<text>"',
       ],
     });
     return 0;
@@ -341,6 +342,34 @@ async function runCli(argv, { env = process.env, stdout = process.stdout, stderr
       stderr.write(`Unknown vscode verb "${sub}". Use "vscode commands" or "vscode run <id>".\n`);
       return 2;
     }
+  } else if (group === 'people' || group === 'dots') {
+    if (sub === 'list' || !sub) {
+      op = 'people.list';
+    } else if (sub === 'read' || sub === 'thread') {
+      op = 'people.read';
+      params = {
+        contact: String(arg1 || flags.contact || flags.name || ''),
+        ...(flags.limit ? { limit: Number(flags.limit) } : {}),
+        ...(flags['no-mark-read'] ? { markRead: false } : {}),
+      };
+    } else if (sub === 'react') {
+      op = 'people.react';
+      params = {
+        contact: String(arg1 || flags.contact || flags.name || ''),
+        emoji: String(pos[3] || flags.emoji || ''),
+        ...(flags.message || flags.ref ? { messageId: String(flags.message || flags.ref) } : {}),
+        ...(flags.remove ? { remove: true } : {}),
+      };
+    } else if (sub === 'send') {
+      op = 'people.send';
+      params = {
+        contact: String(arg1 || flags.contact || flags.name || ''),
+        text: String(pos.slice(3).join(' ') || flags.text || ''),
+      };
+    } else {
+      stderr.write(`Unknown people verb "${sub}". Use "people list", "people read <contact>", "people react <contact> <emoji>", or "people send <dot> <text>".\n`);
+      return 2;
+    }
   } else {
     stderr.write(`Unknown command "${group}". Run "clanker-ctl help".\n`);
     return 2;
@@ -453,7 +482,7 @@ function main() {
   });
 }
 
-if (require.main === module) main();
+if (require.main === module || require.main?.filename === __filename) main();
 
 module.exports = {
   ctlRequest,

@@ -362,6 +362,7 @@ function withRefills(usage, nowMs) {
 let inFlightQuotas = null;
 
 async function readAllQuotas({ readAntigravity = readAntigravityUsage, readGemini, readCopilot = readGemini ? async () => null : readCopilotUsage, readCodexLive = readGemini ? async () => null : readCodexLiveUsage, readGrok = readGemini ? async () => null : readGrokUsage, readAcp = null }: Record<string, any> = {}) {
+  const codexAccount = require('./provider-accounts.ts').accountId('codex');
   const [antigravity, claudeState, codexLogged, codexLive, copilotUsage, grokUsage] = await Promise.all([
     readGemini ? readGemini().then(gemini => ({ gemini })) : readAntigravity(), readClaudeState(), readCodexUsage(), readCodexLive().catch(() => null), readCopilot().catch(() => null), readGrok().catch(() => null),
   ]);
@@ -392,6 +393,7 @@ async function readAllQuotas({ readAntigravity = readAntigravityUsage, readGemin
     claudeWeekly: weekly('seven_day'),
     claudeOpus: weekly('seven_day_opus'),
     codex: withRefills(codexUsage, now),
+    codexForecastAccount: require('./provider-accounts.ts').accountId('codex') === codexAccount ? codexAccount : null,
     copilot: copilotLive,
     grok: grokLive,
     acp: acpQuotas,

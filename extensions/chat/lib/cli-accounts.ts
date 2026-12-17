@@ -60,6 +60,7 @@ interface ProviderDef {
   accountName: string;
   optional?: boolean;
   isAcp?: boolean;
+  autoEnabled?: boolean;
   login: string[];
   install: string;
   installPosix?: string;
@@ -493,11 +494,12 @@ class CliAccounts {
   connectedAgents(): string[] { return providers.ids().filter((agent) => !providers.get(agent)?.isAcp && this.enabled.has(agent)); }
   enabledAgents(): string[] {
     const builtin = this.connectedAgents().filter((agent) => !this.unavailable[agent]);
-    const acp = providers.ids().filter((agent) => providers.get(agent)?.isAcp && !this.unavailable[agent]);
+    // ACP agents and self-enabling providers (Dots: enabled while People has a connected agent) need no sign-in here.
+    const acp = providers.ids().filter((agent) => (providers.get(agent)?.isAcp || providers.get(agent)?.autoEnabled) && !this.unavailable[agent]);
     return [...builtin, ...acp];
   }
   isEnabled(agent: string): boolean {
-    if (providers.get(agent)?.isAcp) return !this.unavailable[agent];
+    if (providers.get(agent)?.isAcp || providers.get(agent)?.autoEnabled) return !this.unavailable[agent];
     return this.enabled.has(agent) && !this.unavailable[agent];
   }
   isUnavailable(agent: string): boolean { return Boolean(this.unavailable[agent]); }

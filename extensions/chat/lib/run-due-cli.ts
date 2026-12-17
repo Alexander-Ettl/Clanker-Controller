@@ -88,7 +88,7 @@ async function main(argv = [], { out = (text) => console.log(text), err = (text)
   return result.ran.some((item) => item.status === 'failed') ? 1 : 0;
 }
 
-if (require.main === module) {
+if (require.main === module || require.main?.filename === __filename) {
   main(process.argv.slice(2)).then((code) => { process.exitCode = code; }, (err) => { console.error(err?.message || String(err)); process.exitCode = 1; });
 }
 

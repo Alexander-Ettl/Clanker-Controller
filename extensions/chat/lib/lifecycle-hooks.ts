@@ -3,7 +3,7 @@
 const fs = require('node:fs') as typeof import('node:fs');
 const os = require('node:os') as typeof import('node:os');
 const path = require('node:path') as typeof import('node:path');
-const { execFileSync } = require('node:child_process') as typeof import('node:child_process');
+const { execFile, execFileSync } = require('node:child_process') as typeof import('node:child_process');
 
 interface LifecycleHook {
   id: string;
@@ -180,4 +180,96 @@ function evaluateHooks(hooks: LifecycleHook[] | null | undefined, { event, subje
   return { blocked: false, reason: '', outputs };
 }
 
-module.exports = { EVENTS, PRESETS, hooksFilePath, loadHooks, saveHooks, addPresetHook, toggleHook, evaluateHooks };
+interface PolicyHookInput {
+  command: string;
+  prompt: string;
+  agent?: string;
+  project?: string;
+  workspaceDir?: string;
+  knowledgeDirs?: string[];
+  timeoutMs?: number;
+}
+
+interface PolicyHookResult {
+  blocked: boolean;
+  reason: string;
+  injectedContext: string;
+}
+
+/**
+ * Runs a user-configured PrePrompt policy verification script asynchronously.
+ * Sends a JSON payload on stdin (`{ event, prompt, agent, project, workspace, knowledgeDirs }`).
+ * - Exit 0: allowed; optional JSON stdout `{ "context" | "additionalContext": "..." }` injects
+ *   policy context for the turn, or `{ "block": true, "reason": "..." }` blocks cleanly.
+ * - Non-zero exit or timeout: blocks the prompt with stderr/stdout first line as the reason.
+ */
+function runPolicyHook({
+  command,
+  prompt,
+  agent = '',
+  project = '',
+  workspaceDir = '',
+  knowledgeDirs = [],
+  timeoutMs = 10_000,
+}: PolicyHookInput): Promise<PolicyHookResult> {
+  const cmd = String(command || '').trim();
+  if (!cmd) return Promise.resolve({ blocked: false, reason: '', injectedContext: '' });
+  const cwd = workspaceDir && fs.existsSync(workspaceDir) ? workspaceDir : os.homedir();
+  const shell = process.platform === 'win32' ? (process.env.COMSPEC || 'cmd.exe') : '/bin/sh';
+  const args = process.platform === 'win32' ? ['/d', '/s', '/c', cmd] : ['-c', cmd];
+  const payload = `${JSON.stringify({
+    event: 'PrePrompt',
+    prompt: String(prompt || ''),
+    agent: String(agent || ''),
+    project: String(project || ''),
+    workspace: String(workspaceDir || ''),
+    knowledgeDirs: Array.isArray(knowledgeDirs) ? knowledgeDirs : [],
+  })}\n`;
+
+  return new Promise((resolve) => {
+    const child = execFile(
+      shell,
+      args,
+      { cwd, encoding: 'utf8', timeout: Math.max(1000, Math.min(30_000, Number(timeoutMs) || 10_000)), maxBuffer: 512 * 1024, windowsHide: true },
+      (error, stdout, stderr) => {
+        const outStr = String(stdout || '').trim();
+        const errStr = String(stderr || '').trim();
+        if (error) {
+          const killedByTimeout = Boolean((error as any)?.killed && (error as any)?.signal);
+          const raw = errStr || outStr || String((error as any)?.message || error);
+          const firstLine = raw.split(/\r?\n/).find((l) => l.trim())?.trim() || 'Policy verification script rejected this prompt.';
+          const reason = killedByTimeout
+            ? `Policy script timed out after ${Math.round((Number(timeoutMs) || 10_000) / 1000)}s.`
+            : `Blocked by policy script: ${firstLine.slice(0, 320)}`;
+          resolve({ blocked: true, reason, injectedContext: '' });
+          return;
+        }
+        if (outStr.startsWith('{')) {
+          try {
+            const parsed = JSON.parse(outStr);
+            if (parsed && typeof parsed === 'object') {
+              if (parsed.block === true || parsed.allow === false || parsed.decision === 'block') {
+                const reason = String(parsed.reason || parsed.message || 'Blocked by policy verification script.').trim();
+                resolve({ blocked: true, reason, injectedContext: '' });
+                return;
+              }
+              const ctx = String(parsed.context ?? parsed.additionalContext ?? '').trim().slice(0, 8000);
+              resolve({ blocked: false, reason: '', injectedContext: ctx });
+              return;
+            }
+          } catch {
+            // Non-JSON stdout on exit 0 is treated as harmless informational output.
+          }
+        }
+        resolve({ blocked: false, reason: '', injectedContext: '' });
+      },
+    );
+    try {
+      child.stdin?.end(payload);
+    } catch {
+      // Child may exit before reading stdin.
+    }
+  });
+}
+
+module.exports = { EVENTS, PRESETS, hooksFilePath, loadHooks, saveHooks, addPresetHook, toggleHook, evaluateHooks, runPolicyHook };

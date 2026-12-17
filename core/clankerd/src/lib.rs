@@ -15,10 +15,17 @@
 //!   reaps every child CLI tree before the process exits.
 
 pub mod acp_host;
+pub mod agent_bridge;
+pub mod agent_bridge_events;
+pub mod agent_bridge_files;
+pub mod agent_bridge_oauth;
+pub mod agent_bridge_work;
 pub mod auth;
 pub mod config;
 pub mod ctl_server;
 pub mod daemon;
+pub mod dots_batch;
+pub mod dots_cli;
 pub mod frames;
 pub mod hub;
 pub mod hub_core;

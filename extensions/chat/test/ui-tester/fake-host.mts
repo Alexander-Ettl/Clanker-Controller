@@ -138,7 +138,16 @@ export function installFakeHost() {
       } }));
     }
   };
-  window.acquireVsCodeApi = () => ({ postMessage(message) { window.sent.push(message); if (message.type === 'investigations') setTimeout(() => answer(message), 0); else if (message.type === 'ensureVendorAsset') setTimeout(() => answerVendorAsset(message), 0); }, getState: () => ({}), setState() {} });
+  // In-page stand-in for the host's persistent CAD scene cache (lib/cad-scene-cache.ts): same messages, blob URLs.
+  const sceneCache = new Map();
+  const answerSceneCache = (message) => {
+    if (message.type === 'cadSceneCachePut') {
+      if (!sceneCache.has(message.key)) sceneCache.set(message.key, URL.createObjectURL(new Blob([message.bytes])));
+      return;
+    }
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'cadSceneCacheResult', requestId: message.requestId, key: message.key, uri: sceneCache.get(message.key) || null } }));
+  };
+  window.acquireVsCodeApi = () => ({ postMessage(message) { window.sent.push(message); if (message.type === 'investigations') setTimeout(() => answer(message), 0); else if (message.type === 'ensureVendorAsset') setTimeout(() => answerVendorAsset(message), 0); else if ((message.type === 'cadSceneCacheGet' || message.type === 'cadSceneCachePut') && window.CLANKER_FAKE_SCENE_CACHE !== false) setTimeout(() => answerSceneCache(message), 0); }, getState: () => ({}), setState() {} });
   window.setFakeState = (name) => { window.fake.state = window.fake.states[name]; };
   window.pushState = () => window.dispatchEvent(new MessageEvent('message', { data: { type: 'investigationsState', available: true, state: window.fake.state } }));
 }

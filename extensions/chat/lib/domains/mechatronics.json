@@ -1,0 +1,19 @@
+{
+  "id": "mechatronics",
+  "label": "Mechatronics & Hardware",
+  "benchmarkFocus": "cad",
+  "defaultVisuals": [
+    "clanker-preview",
+    "calc",
+    "plot",
+    "compare"
+  ],
+  "suppressCapabilities": [],
+  "preferredSkills": [
+    "cad-design",
+    "electrical-engineering",
+    "solidcraft-modeling"
+  ],
+  "maxSkills": 3,
+  "lensNote": "Mechatronics workspace: verify tolerances, units, and BOM trade-offs; render CAD/PCB artifacts with clanker-preview and use calc/plot blocks for sizing."
+}

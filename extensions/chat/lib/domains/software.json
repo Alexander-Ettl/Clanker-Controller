@@ -1,0 +1,20 @@
+{
+  "id": "software",
+  "label": "Software Engineering",
+  "benchmarkFocus": "build",
+  "defaultVisuals": [
+    "compare",
+    "chart",
+    "metric"
+  ],
+  "suppressCapabilities": [
+    "cad-preview-cue"
+  ],
+  "preferredSkills": [
+    "ponytail",
+    "improve-software",
+    "ship-check"
+  ],
+  "maxSkills": 3,
+  "lensNote": "Software workspace: prioritize small verified diffs, tests, and code-first answers; reserve clanker-ui blocks for benchmarks, architecture comparisons, or metrics."
+}

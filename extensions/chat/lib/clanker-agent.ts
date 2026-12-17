@@ -643,4 +643,4 @@ async function main(argv, io: Record<string, any> = {}) {
 
 module.exports = { AGENTS, publishedFault, resolveWorkerAccountEnv, indexedJobs, readJobMetadata, main, start, runJob, readStatus, cancel, resolveTarget, readCatalog, publish, wrapPrompt, parseArgs, jobDir, describe };
 
-if (require.main === module) main(process.argv.slice(2)).then((code) => { process.exitCode = code; });
+if (require.main === module || require.main?.filename === __filename) main(process.argv.slice(2)).then((code) => { process.exitCode = code; });

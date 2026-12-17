@@ -1,0 +1,18 @@
+{
+  "id": "legal",
+  "label": "Legal & Compliance",
+  "benchmarkFocus": "legal",
+  "defaultVisuals": [
+    "compare",
+    "pdf-review"
+  ],
+  "suppressCapabilities": [
+    "cad-preview-cue",
+    "visual-screenshot-cue"
+  ],
+  "preferredSkills": [
+    "anti-ai-slop-writing"
+  ],
+  "maxSkills": 2,
+  "lensNote": "Legal workspace: cite exact clause numbers and defined terms, highlight redline risk deltas in structured compare tables, and never invent statutory citations."
+}

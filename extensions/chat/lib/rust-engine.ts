@@ -182,6 +182,8 @@ interface StreamEngineLike extends EventEmitterType {
   start(opts: StartTurnOptions): unknown;
   respondToApproval(actionId: string, approved: boolean, opts?: { always?: boolean }): boolean;
   respondToQuestion(actionId: string, answers: Record<string, unknown> | null | undefined): boolean;
+  backgroundTask?(toolUseId?: string): Promise<{ ok: boolean; unsupported?: boolean; error?: string }>;
+  steerTurn?(prompt: string, opts?: { attachments?: string[]; mode?: 'steer' | 'side_question' }): Promise<{ ok: boolean; unsupported?: boolean; answer?: string; error?: string }>;
   interrupt(): boolean;
   cancel(): void;
   hasIdleWarm?(): boolean;
@@ -273,7 +275,17 @@ const readThoughts = (conversationId: string | undefined, after: number, before:
 const readContext = (conversationId: string | undefined): { tokens?: unknown; limit?: unknown } | null | undefined => getAgyQuestion().readContext(conversationId);
 const readCallUsage = (conversationId: string | undefined, afterIdx: number): unknown => getAgyQuestion().readCallUsage(conversationId, afterIdx);
 const readLatestCallIdx = (conversationId: string | undefined): number => getAgyQuestion().readLatestCallIdx(conversationId);
+interface InlineReactionScannerLike {
+  reset(): void;
+  push(chunk: string): { emoji: string; text: string };
+  flush(): { emoji: string; text: string };
+}
+
 const reactionMcpConfigFile = (...args: unknown[]): string => (require('./reaction-mcp.ts') as { reactionMcpConfigFile: (...a: unknown[]) => string }).reactionMcpConfigFile(...args);
+const createInlineReactionScanner = (): InlineReactionScannerLike => {
+  const { InlineReactionScanner } = require('./reaction-mcp.ts') as { InlineReactionScanner: new () => InlineReactionScannerLike };
+  return new InlineReactionScanner();
+};
 
 const { locate, resolveShim } = require('./binary-locator.ts') as {
   locate: (agent: string) => LocateResult;
@@ -1086,6 +1098,9 @@ class RustStreamEngine extends EventEmitter {
   _attachingLiveBuffer: Array<{ event: Record<string, any>; turnId: string | null }> | null;
   _crashedFallbackToNode: boolean;
   _disposed: boolean;
+  _inlineReactionScanner: InlineReactionScannerLike;
+  _stripLeadingNewlinesAfterReact: boolean;
+  _streamHadText: boolean;
 
   constructor(options: RustStreamEngineOptions = {}) {
     super();
@@ -1191,6 +1206,9 @@ class RustStreamEngine extends EventEmitter {
     this._attachingLiveBuffer = null;
     this._crashedFallbackToNode = false;
     this._disposed = false;
+    this._inlineReactionScanner = createInlineReactionScanner();
+    this._stripLeadingNewlinesAfterReact = false;
+    this._streamHadText = false;
 
     if (this._daemonConfig.requireDaemon && !this._daemonConfig.enabled) {
       throw new Error('clankerd endpoint not configured. Refusing silent fallback to stdio.');
@@ -1503,12 +1521,14 @@ class RustStreamEngine extends EventEmitter {
         agent,
         cwd: this.cwd,
         spawnImpl: this.spawn,
+        promptReactions: Boolean(this.promptReactions()),
         ...cfgObj,
         env: mergedEnv,
       });
     }
-    client.on('event', (event: { type?: string; actionId?: string }) => {
+    client.on('event', (rawEvent: Record<string, any>) => {
       if (this._disposed) return;
+      const event = rawEvent && typeof rawEvent === 'object' ? { ...rawEvent } : rawEvent;
       if (event?.type === 'approval_required' && event.actionId) {
         const effPerm = this._acpPermissionMode || this.effectivePermissionMode(agent);
         if (effPerm === 'fullAccess' || effPerm === 'bypassPermissions') {
@@ -1525,7 +1545,7 @@ class RustStreamEngine extends EventEmitter {
         this._acpPermissionMode = null;
         if (this._activeAcpClient === client) this._activeAcpClient = null;
       }
-      this.emit('event', event);
+      this._emitWithInlineReactionFilter(event, agent);
     });
     client.on('diagnostic', (diag: unknown) => {
       if (!this._disposed) this.emit('diagnostic', diag);
@@ -1569,6 +1589,7 @@ class RustStreamEngine extends EventEmitter {
     const client = this._getAcpClient(agent)!;
     this._pendingApprovals.clear();
     this._pendingQuestions.clear();
+    this._resetInlineReactionState();
     this._activeBackend = 'acp';
     this._transport = 'acp';
     this._activeAcpClient = client;
@@ -1581,6 +1602,7 @@ class RustStreamEngine extends EventEmitter {
       resume,
       attachments,
       cwd: this.cwd,
+      promptReactions: Boolean(this.promptReactions()),
       ...(effModel ? { model: effModel } : {}),
       ...(effMode ? { mode: effMode } : {}),
       planMode: Boolean(planMode),
@@ -1746,7 +1768,7 @@ class RustStreamEngine extends EventEmitter {
     const effModel = model || this.models[agent] || defaultModel(agent)?.model || null;
     const effPermission = this.effectivePermissionMode(agent, permissionMode);
     const isCompacting = Boolean(compact || autoCompact);
-    const useReactions = agent === 'claude' && Boolean(this.promptReactions());
+    const useReactions = (agent === 'claude' || agent === 'copilot' || rustAcpTurn) && Boolean(this.promptReactions());
     const activeAccountId = agent === 'codex' && codexProfile?.id
       ? codexProfile.id
       : accountId(agent);
@@ -1820,6 +1842,7 @@ class RustStreamEngine extends EventEmitter {
 
     this._pendingApprovals.clear();
     this._pendingQuestions.clear();
+    this._resetInlineReactionState();
     this._hasIdleWarm = false;
     this._activeBackend = 'rust';
     this._transport = client.transport || 'stdio';
@@ -1874,6 +1897,52 @@ class RustStreamEngine extends EventEmitter {
       { expectReply: false },
     );
     return true;
+  }
+
+  async backgroundTask(toolUseId?: string): Promise<{ ok: boolean; unsupported?: boolean; provider?: string; error?: string }> {
+    if (this._activeBackend === 'node' && this._nodeEngine?.backgroundTask) {
+      return this._nodeEngine.backgroundTask(toolUseId);
+    }
+    if (this._activeBackend === 'acp' || !this._activeTurn || !this._client || this._client.dead) {
+      return { ok: false, unsupported: true };
+    }
+    try {
+      const cmd: Record<string, unknown> = { type: 'background_task' };
+      if (toolUseId && String(toolUseId).trim()) cmd.toolUseId = String(toolUseId).trim();
+      const res = await this._client.sendCommand(this.chatId, null, cmd, { expectReply: true }) as { ok?: boolean; provider?: string } | undefined;
+      return { ok: res?.ok !== false, provider: res?.provider };
+    } catch (err) {
+      const msg = (err as Error)?.message || '';
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'UNSUPPORTED' || /unsupported/i.test(msg)) return { ok: false, unsupported: true, error: msg };
+      return { ok: false, error: msg || 'Could not move task to background.' };
+    }
+  }
+
+  async steerTurn(
+    prompt: string,
+    { attachments = [], mode = 'steer' }: { attachments?: string[]; mode?: 'steer' | 'side_question' } = {},
+  ): Promise<{ ok: boolean; unsupported?: boolean; provider?: string; answer?: string; error?: string }> {
+    if (this._activeBackend === 'node' && this._nodeEngine?.steerTurn) {
+      return this._nodeEngine.steerTurn(prompt, { attachments, mode });
+    }
+    if (this._activeBackend === 'acp' || !this._activeTurn || !this._client || this._client.dead) {
+      return { ok: false, unsupported: true };
+    }
+    try {
+      const res = await this._client.sendCommand(
+        this.chatId,
+        null,
+        { type: 'steer_turn', prompt, attachments, mode },
+        { expectReply: true },
+      ) as { ok?: boolean; provider?: string } | undefined;
+      return { ok: res?.ok !== false, provider: res?.provider };
+    } catch (err) {
+      const msg = (err as Error)?.message || '';
+      const code = (err as { code?: string })?.code || '';
+      if (code === 'UNSUPPORTED' || /unsupported/i.test(msg)) return { ok: false, unsupported: true, error: msg };
+      return { ok: false, error: msg || 'Could not steer active turn.' };
+    }
   }
 
   interrupt(): boolean {
@@ -1938,6 +2007,7 @@ class RustStreamEngine extends EventEmitter {
 
   cancel(): void {
     this._pendingDaemonStart = null;
+    this._resetInlineReactionState();
     this._cancelRust();
     if (this._activeAcpClient) {
       this._activeAcpClient.cancel();
@@ -2360,6 +2430,50 @@ class RustStreamEngine extends EventEmitter {
       }
     }
 
+    this._emitWithInlineReactionFilter(event, event.agent || this._activeAgent || undefined);
+  }
+
+  _resetInlineReactionState(): void {
+    this._inlineReactionScanner.reset();
+    this._stripLeadingNewlinesAfterReact = false;
+    this._streamHadText = false;
+  }
+
+  _emitWithInlineReactionFilter(event: Record<string, any>, fallbackAgent?: string): void {
+    const agent = (typeof event?.agent === 'string' && event.agent) || fallbackAgent;
+    if (event?.type === 'delta' && typeof event.text === 'string' && event.text && !event.reattached) {
+      const scanned = this._inlineReactionScanner.push(event.text);
+      if (scanned.emoji) {
+        this.emit('event', { type: 'reaction', emoji: scanned.emoji, ...(agent ? { agent } : {}) });
+        if (!this._streamHadText && !scanned.text) this._stripLeadingNewlinesAfterReact = true;
+      }
+      let outText = scanned.text;
+      if (outText && this._stripLeadingNewlinesAfterReact && !this._streamHadText) {
+        outText = outText.replace(/^(?:\r?\n)+/, '');
+        if (outText) this._stripLeadingNewlinesAfterReact = false;
+      }
+      event.text = outText;
+      if (!event.text && !event.images?.length && !event.resourceLink) return;
+      if (event.text) this._streamHadText = true;
+      this.emit('event', event);
+      return;
+    }
+    if (event?.type === 'turn_complete') {
+      const flushed = this._inlineReactionScanner.flush();
+      let outText = flushed.text;
+      if (outText && this._stripLeadingNewlinesAfterReact && !this._streamHadText) {
+        outText = outText.replace(/^(?:\r?\n)+/, '');
+      }
+      this._resetInlineReactionState();
+      if (flushed.emoji) {
+        this.emit('event', { type: 'reaction', emoji: flushed.emoji, ...(agent ? { agent } : {}) });
+      }
+      if (outText) {
+        this.emit('event', { type: 'delta', text: outText, ...(agent ? { model: agent, agent } : {}) });
+      }
+      this.emit('event', event);
+      return;
+    }
     this.emit('event', event);
   }
 

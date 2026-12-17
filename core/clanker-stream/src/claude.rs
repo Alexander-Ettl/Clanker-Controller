@@ -18,7 +18,7 @@ use clanker_protocol::events::{
 use clanker_protocol::{
     AnswerValue, ClaudeExtensionEntry, ClaudeExtensions, ContextResetKind, PermissionMode,
     QuestionItem, QuestionOption, RateLimitWindow, RateLimitWindows, ResolvedApproval,
-    RespondApprovalCommand, StreamEvent,
+    RespondApprovalCommand, SteerMode, StreamEvent,
 };
 use regex_lite::Regex;
 use serde_json::{json, Map, Value};
@@ -33,8 +33,9 @@ use crate::common::text::{
     ProviderTextState,
 };
 use crate::common::tools::{
-    at, clean_emoji, external_result_url, extract_inline_images, extract_result_text, field_str,
-    is_reaction_tool, steps_checklist, tool_target,
+    at, clean_emoji, external_result_url, extract_inline_images, extract_present_markdown,
+    extract_result_text, field_str, is_present_tool, is_reaction_tool, steps_checklist,
+    tool_target,
 };
 use crate::common::usage::{
     context_tokens_of, context_window_of, token_counts_of, TokenAccumulator,
@@ -46,6 +47,7 @@ const FALLBACK_MODEL: &str = "claude-sonnet-5-5";
 const FALLBACK_EFFORT: &str = "high";
 const FALLBACK_LABEL: &str = "Claude Sonnet 5.5 High";
 const QUALIFIED_REACTION_TOOL: &str = "mcp__clanker__react";
+const QUALIFIED_PRESENT_TOOL: &str = "mcp__clanker__clanker_present";
 const REACTION_MCP_CONFIG_ENV: &str = "CLANKER_REACTION_MCP_CONFIG";
 const PER_FILE_PREVIEW_BYTES: usize = 8 * 1024;
 const TOTAL_PREVIEW_BYTES: usize = 24 * 1024;
@@ -63,6 +65,8 @@ struct ParsedClaudeEvent {
     delta_group: DeltaGroup,
     checklist: Option<String>,
     pending_control: Option<PendingControl>,
+    suppressed_tool_id: Option<String>,
+    drop_event: bool,
 }
 
 #[derive(Debug, Default)]
@@ -88,10 +92,16 @@ struct ClaudeState {
     tokens: TokenAccumulator,
     pending_approvals: HashMap<String, PendingControl>,
     reaction_tool_ids: HashSet<String>,
+    present_tool_ids: HashSet<String>,
     started_tool_ids: HashSet<String>,
     checklists: HashMap<String, String>,
     subagent_ids: HashSet<String>,
+    subagent_task_ids: HashMap<String, String>,
     background_commands: HashMap<String, String>,
+    user_backgrounded_tasks: HashSet<String>,
+    pending_bg_requests: HashMap<String, Option<String>>,
+    pending_side_questions: HashMap<String, String>,
+    next_control_seq: u64,
     tool_targets_by_id: HashMap<String, String>,
     task_labels: HashMap<String, String>,
 }
@@ -141,6 +151,7 @@ impl ClaudeDriver {
                 model_args.push(cfg_path.clone());
                 model_args.push("--allowedTools".to_owned());
                 model_args.push(QUALIFIED_REACTION_TOOL.to_owned());
+                model_args.push(QUALIFIED_PRESENT_TOOL.to_owned());
             }
         }
         if !cmd.knowledge_dirs.is_empty() {
@@ -185,7 +196,7 @@ impl ClaudeDriver {
                             "--dangerously-skip-permissions".to_owned(),
                         ],
                         user_stream_input(&full_prompt),
-                        false,
+                        true,
                     )
                 } else {
                     (
@@ -243,6 +254,8 @@ impl ClaudeDriver {
         args.extend(model_args);
 
         let mut env = cmd.env.clone();
+        env.entry("CLAUDE_CODE_FORWARD_SUBAGENT_TEXT".to_owned())
+            .or_insert_with(|| "1".to_owned());
         if !req.chat_id.is_empty() {
             env.entry("CLANKER_CHAT_ID".to_owned())
                 .or_insert_with(|| req.chat_id.clone());
@@ -316,6 +329,7 @@ impl ProviderDriver for ClaudeDriver {
         let raw: Option<Value> = serde_json::from_str(line).ok();
         if let Some(ref raw_val) = raw {
             if raw_val.get("type").and_then(Value::as_str) == Some("control_response") {
+                state.handle_control_response(raw_val, &mut actions);
                 return actions;
             }
             if state.consume_subagent_line(raw_val, &mut actions) {
@@ -330,6 +344,8 @@ impl ProviderDriver for ClaudeDriver {
                 delta_group: DeltaGroup::Stream,
                 checklist: None,
                 pending_control: None,
+                suppressed_tool_id: None,
+                drop_event: false,
             }],
             Some(raw_val) => normalize_claude_events(raw_val),
         };
@@ -444,13 +460,102 @@ impl ProviderDriver for ClaudeDriver {
         ))])
     }
 
+    fn background_task(
+        &mut self,
+        tool_use_id: Option<&str>,
+    ) -> Result<Vec<DriverAction>, DriverError> {
+        let state = self.state_mut();
+        if !state.active || state.turn_completed {
+            return Err(DriverError::InvalidState(
+                "no active Claude turn to background".to_owned(),
+            ));
+        }
+        if !state.keep_stdin_open {
+            return Err(DriverError::UnsupportedOperation(
+                "Claude stdin is closed; background_tasks requires interactive stream-json mode",
+            ));
+        }
+        state.next_control_seq = state.next_control_seq.wrapping_add(1);
+        let req_id = format!("clanker-bg-{}", state.next_control_seq);
+        let cleaned_id = tool_use_id
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+        let mut req = Map::new();
+        req.insert(
+            "subtype".to_owned(),
+            Value::String("background_tasks".to_owned()),
+        );
+        if let Some(ref tid) = cleaned_id {
+            req.insert("tool_use_id".to_owned(), Value::String(tid.clone()));
+            state.user_backgrounded_tasks.insert(tid.clone());
+        } else {
+            state.user_backgrounded_tasks.insert(req_id.clone());
+        }
+        state.pending_bg_requests.insert(req_id.clone(), cleaned_id);
+        Ok(vec![DriverAction::WriteStdin(control_request_line(
+            &req_id,
+            Value::Object(req),
+        ))])
+    }
+
+    fn steer_turn(
+        &mut self,
+        prompt: &str,
+        attachments: &[String],
+        mode: SteerMode,
+    ) -> Result<Vec<DriverAction>, DriverError> {
+        let trimmed = prompt.trim();
+        if trimmed.is_empty() && attachments.is_empty() {
+            return Err(DriverError::InvalidState("empty steer prompt".to_owned()));
+        }
+        let state = self.state_mut();
+        if !state.active || state.turn_completed {
+            return Err(DriverError::InvalidState(
+                "no active Claude turn to steer".to_owned(),
+            ));
+        }
+        if !state.keep_stdin_open {
+            return Err(DriverError::UnsupportedOperation(
+                "Claude stdin is closed; mid-turn steer requires interactive stream-json mode",
+            ));
+        }
+        match mode {
+            SteerMode::SideQuestion => {
+                state.next_control_seq = state.next_control_seq.wrapping_add(1);
+                let req_id = format!("clanker-sq-{}", state.next_control_seq);
+                let question = format_attachment_prompt(trimmed, attachments);
+                state
+                    .pending_side_questions
+                    .insert(req_id.clone(), trimmed.to_owned());
+                Ok(vec![DriverAction::WriteStdin(control_request_line(
+                    &req_id,
+                    json!({
+                        "subtype": "side_question",
+                        "question": question,
+                    }),
+                ))])
+            }
+            SteerMode::Steer => {
+                let full_prompt = format_attachment_prompt(trimmed, attachments);
+                Ok(vec![DriverAction::WriteStdin(user_stream_input(
+                    &full_prompt,
+                ))])
+            }
+        }
+    }
+
     fn cancel(&mut self, interrupt: bool) -> Vec<DriverAction> {
         let state = self.state_mut();
         let was_active = state.active && !state.turn_completed;
         state.active = false;
         state.lingering = false;
         state.keep_stdin_open = false;
+        state.subagent_task_ids.clear();
         state.background_commands.clear();
+        state.user_backgrounded_tasks.clear();
+        state.pending_bg_requests.clear();
+        state.pending_side_questions.clear();
         state.pending_approvals.clear();
         state.subagent_ids.clear();
 
@@ -484,7 +589,11 @@ impl ProviderDriver for ClaudeDriver {
                 extra: BTreeMap::new(),
             }));
         }
+        state.subagent_task_ids.clear();
         state.background_commands.clear();
+        state.user_backgrounded_tasks.clear();
+        state.pending_bg_requests.clear();
+        state.pending_side_questions.clear();
         state.pending_approvals.clear();
 
         if !state.turn_completed && !state.saw_output {
@@ -578,10 +687,15 @@ impl ClaudeState {
         self.tokens.reset();
         self.pending_approvals.clear();
         self.reaction_tool_ids.clear();
+        self.present_tool_ids.clear();
         self.started_tool_ids.clear();
         self.checklists.clear();
         self.subagent_ids.clear();
+        self.subagent_task_ids.clear();
         self.background_commands.clear();
+        self.user_backgrounded_tasks.clear();
+        self.pending_bg_requests.clear();
+        self.pending_side_questions.clear();
         self.tool_targets_by_id.clear();
         self.task_labels.clear();
     }
@@ -596,6 +710,100 @@ impl ClaudeState {
         self.fallback = None;
         self.started_tool_ids.clear();
         self.turn_completed = false;
+    }
+
+    fn handle_control_response(&mut self, raw: &Value, actions: &mut Vec<DriverAction>) {
+        let Some(resp) = raw.get("response").and_then(Value::as_object) else {
+            return;
+        };
+        let req_id = resp.get("request_id").and_then(Value::as_str).unwrap_or("");
+        if req_id.is_empty() {
+            return;
+        }
+        let subtype = resp.get("subtype").and_then(Value::as_str).unwrap_or("");
+        let ok = subtype != "error";
+        let err_msg = resp
+            .get("error")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToOwned::to_owned);
+
+        if let Some(question) = self.pending_side_questions.remove(req_id) {
+            let payload = resp.get("response");
+            let answer = payload
+                .and_then(|v| {
+                    v.as_str()
+                        .or_else(|| v.get("answer").and_then(Value::as_str))
+                        .or_else(|| v.get("response").and_then(Value::as_str))
+                        .or_else(|| v.get("text").and_then(Value::as_str))
+                        .or_else(|| v.get("message").and_then(Value::as_str))
+                })
+                .map(str::trim)
+                .unwrap_or("")
+                .to_owned();
+            let mut extra = BTreeMap::new();
+            extra.insert("requestId".to_owned(), Value::String(req_id.to_owned()));
+            extra.insert("question".to_owned(), Value::String(question));
+            extra.insert("ok".to_owned(), Value::Bool(ok && !answer.is_empty()));
+            if !answer.is_empty() {
+                extra.insert("answer".to_owned(), Value::String(answer.clone()));
+            }
+            if let Some(ref e) = err_msg {
+                extra.insert("error".to_owned(), Value::String(e.clone()));
+            }
+            let text = if ok && !answer.is_empty() {
+                answer
+            } else {
+                err_msg.unwrap_or_else(|| "Side question unavailable".to_owned())
+            };
+            actions.push(DriverAction::Emit(StreamEvent::Notice {
+                text,
+                kind: Some("side_answer".to_owned()),
+                detail: None,
+                agent: Some(AGENT_ID.to_owned()),
+                extra,
+            }));
+            return;
+        }
+
+        if let Some(tool_use_id) = self.pending_bg_requests.remove(req_id) {
+            if !ok {
+                if let Some(ref tid) = tool_use_id {
+                    self.user_backgrounded_tasks.remove(tid);
+                } else {
+                    self.user_backgrounded_tasks.remove(req_id);
+                }
+            }
+            let mut extra = BTreeMap::new();
+            extra.insert("requestId".to_owned(), Value::String(req_id.to_owned()));
+            extra.insert("ok".to_owned(), Value::Bool(ok));
+            if let Some(ref tid) = tool_use_id {
+                extra.insert("toolUseId".to_owned(), Value::String(tid.clone()));
+            }
+            if let Some(bg) = resp
+                .get("response")
+                .and_then(|v| v.get("backgrounded"))
+                .and_then(Value::as_bool)
+            {
+                extra.insert("backgrounded".to_owned(), Value::Bool(bg));
+            }
+            if let Some(ref e) = err_msg {
+                extra.insert("error".to_owned(), Value::String(e.clone()));
+            }
+            let text = if ok {
+                "Moved running command to background.".to_owned()
+            } else {
+                err_msg.unwrap_or_else(|| "Could not move task to background.".to_owned())
+            };
+            actions.push(DriverAction::Emit(StreamEvent::Notice {
+                text,
+                kind: Some("task_backgrounded".to_owned()),
+                detail: None,
+                agent: Some(AGENT_ID.to_owned()),
+                extra,
+            }));
+        }
     }
 
     fn remember_diagnostic(&mut self, line: &str) {
@@ -743,6 +951,9 @@ impl ClaudeState {
                     ""
                 };
                 for mut item in normalize_claude_events(raw) {
+                    if item.drop_event {
+                        continue;
+                    }
                     match item.event {
                         StreamEvent::UserMessage { text, .. } => {
                             actions.push(DriverAction::Emit(StreamEvent::SubagentEvent {
@@ -861,15 +1072,28 @@ impl ClaudeState {
             let tool_use_id = field_str(Some(raw), "tool_use_id");
             let task_id = field_str(Some(raw), "task_id");
             if subtype.starts_with("task_") && (!tool_use_id.is_empty() || !task_id.is_empty()) {
+                if !tool_use_id.is_empty()
+                    && !task_id.is_empty()
+                    && self.subagent_ids.contains(tool_use_id)
+                {
+                    self.subagent_task_ids
+                        .insert(task_id.to_owned(), tool_use_id.to_owned());
+                }
                 let id = if !tool_use_id.is_empty() {
                     tool_use_id.to_owned()
+                } else if let Some(mapped) = self.subagent_task_ids.get(task_id) {
+                    mapped.clone()
                 } else {
                     task_id.to_owned()
                 };
+                let patch = raw.get("patch").filter(|v| v.is_object());
                 let status = {
                     let s = field_str(Some(raw), "status");
+                    let ps = field_str(patch, "status");
                     if !s.is_empty() {
                         s.to_owned()
+                    } else if !ps.is_empty() {
+                        ps.to_owned()
                     } else if subtype == "task_started" {
                         "running".to_owned()
                     } else {
@@ -879,7 +1103,9 @@ impl ClaudeState {
                 let task_label = [
                     field_str(Some(raw), "command"),
                     field_str(Some(raw), "description"),
+                    field_str(patch, "description"),
                     field_str(Some(raw), "summary"),
+                    field_str(patch, "summary"),
                     self.tool_targets_by_id
                         .get(tool_use_id)
                         .map(String::as_str)
@@ -916,14 +1142,62 @@ impl ClaudeState {
                     return true;
                 }
 
-                let summary = {
-                    let s = field_str(Some(raw), "summary");
-                    if !s.is_empty() {
-                        s.to_owned()
-                    } else {
-                        field_str(Some(raw), "description").to_owned()
+                let summary = [
+                    field_str(Some(raw), "summary"),
+                    field_str(patch, "summary"),
+                    field_str(Some(raw), "description"),
+                    field_str(patch, "description"),
+                ]
+                .into_iter()
+                .find(|s| !s.is_empty())
+                .unwrap_or("")
+                .to_owned();
+
+                if matches!(subtype, "task_progress" | "task_updated") {
+                    if is_settled_task(&status) {
+                        actions.push(DriverAction::Emit(StreamEvent::SubagentStatus {
+                            id: id.clone(),
+                            status: status.clone(),
+                            summary: Some(summary),
+                            agent: Some(AGENT_ID.to_owned()),
+                            extra: BTreeMap::new(),
+                        }));
+                        self.subagent_ids.remove(&id);
+                        self.subagent_task_ids.retain(|_, v| v != &id);
+                        if self.lingering && self.subagent_ids.is_empty() && self.turn_completed {
+                            self.lingering = false;
+                            if self.keep_stdin_open {
+                                self.keep_stdin_open = false;
+                                actions.push(DriverAction::CloseStdin);
+                            }
+                        }
+                        return true;
                     }
-                };
+                    if self.subagent_ids.contains(&id) {
+                        let progress = format_claude_task_progress(raw, patch);
+                        if !progress.is_empty() {
+                            actions.push(DriverAction::Emit(StreamEvent::SubagentEvent {
+                                id: id.clone(),
+                                event: json!({ "type": "notice", "text": progress }),
+                                model: None,
+                                agent: Some(AGENT_ID.to_owned()),
+                                extra: BTreeMap::new(),
+                            }));
+                            return true;
+                        }
+                    }
+                    if !status.is_empty() || !summary.is_empty() {
+                        actions.push(DriverAction::Emit(StreamEvent::SubagentStatus {
+                            id,
+                            status,
+                            summary: Some(summary),
+                            agent: Some(AGENT_ID.to_owned()),
+                            extra: BTreeMap::new(),
+                        }));
+                    }
+                    return true;
+                }
+
                 actions.push(DriverAction::Emit(StreamEvent::SubagentStatus {
                     id: id.clone(),
                     status: status.clone(),
@@ -933,6 +1207,7 @@ impl ClaudeState {
                 }));
                 if is_settled_task(&status) {
                     self.subagent_ids.remove(&id);
+                    self.subagent_task_ids.retain(|_, v| v != &id);
                     if self.lingering && self.subagent_ids.is_empty() && self.turn_completed {
                         self.lingering = false;
                         if self.keep_stdin_open {
@@ -954,6 +1229,13 @@ impl ClaudeState {
         raw: Option<&Value>,
         actions: &mut Vec<DriverAction>,
     ) {
+        if let Some(tid) = item.suppressed_tool_id.take().filter(|s| !s.is_empty()) {
+            self.present_tool_ids.insert(tid);
+        }
+        if item.drop_event {
+            return;
+        }
+
         if let StreamEvent::Reaction {
             ref tool_id,
             ref emoji,
@@ -971,7 +1253,7 @@ impl ClaudeState {
 
         if let StreamEvent::ToolEnd(ref payload) = item.event {
             if let Some(tid) = payload.tool_id.as_deref().filter(|s| !s.is_empty()) {
-                if self.reaction_tool_ids.remove(tid) {
+                if self.reaction_tool_ids.remove(tid) || self.present_tool_ids.remove(tid) {
                     return;
                 }
             }
@@ -1046,7 +1328,7 @@ impl ClaudeState {
             self.turn_completed = true;
             self.pending_approvals.clear();
             if self.keep_stdin_open {
-                if !self.subagent_ids.is_empty() {
+                if !self.subagent_ids.is_empty() || !self.user_backgrounded_tasks.is_empty() {
                     self.lingering = true;
                 } else {
                     self.lingering = false;
@@ -1108,7 +1390,17 @@ impl ClaudeState {
             if is_limit_notice(text) {
                 self.limit_shown = true;
             }
-            *text = self.text_state.format_delta(text, item.delta_group);
+            if text.starts_with("\n\n") {
+                let trimmed = text.trim_start_matches('\n');
+                let formatted = self.text_state.format_delta(trimmed, item.delta_group);
+                *text = if formatted.starts_with("\n\n") {
+                    formatted
+                } else {
+                    format!("\n\n{formatted}")
+                };
+            } else {
+                *text = self.text_state.format_delta(text, item.delta_group);
+            }
         }
 
         actions.push(DriverAction::Emit(item.event));
@@ -1128,12 +1420,10 @@ fn normalize_claude_events(raw: &Value) -> Vec<ParsedClaudeEvent> {
     match kind {
         "system" => normalize_system(raw),
         "control_request" => normalize_control_request(raw),
-        "control_cancel_request" => vec![ParsedClaudeEvent {
-            event: events::approval_cancelled(AGENT_ID, value_to_id(raw.get("request_id"))),
-            delta_group: DeltaGroup::Stream,
-            checklist: None,
-            pending_control: None,
-        }],
+        "control_cancel_request" => vec![wrap_simple(events::approval_cancelled(
+            AGENT_ID,
+            value_to_id(raw.get("request_id")),
+        ))],
         "assistant" => normalize_assistant(raw),
         "user" => normalize_user(raw),
         "result" if obj.contains_key("session_id") => {
@@ -1141,29 +1431,21 @@ fn normalize_claude_events(raw: &Value) -> Vec<ParsedClaudeEvent> {
                 .get("total_cost_usd")
                 .and_then(Value::as_f64)
                 .filter(|&c| c.is_finite() && c > 0.0);
-            vec![ParsedClaudeEvent {
-                event: StreamEvent::TurnComplete(Box::new(TurnCompletePayload {
+            vec![wrap_simple(StreamEvent::TurnComplete(Box::new(
+                TurnCompletePayload {
                     agent: Some(AGENT_ID.to_owned()),
                     cost_usd,
                     ..Default::default()
-                })),
-                delta_group: DeltaGroup::Stream,
-                checklist: None,
-                pending_control: None,
-            }]
+                },
+            )))]
         }
         "rate_limit_event" => from_rate_limit_event(raw)
             .map(|windows| {
-                vec![ParsedClaudeEvent {
-                    event: StreamEvent::RateLimits {
-                        agent: Some(AGENT_ID.to_owned()),
-                        windows,
-                        extra: BTreeMap::new(),
-                    },
-                    delta_group: DeltaGroup::Stream,
-                    checklist: None,
-                    pending_control: None,
-                }]
+                vec![wrap_simple(StreamEvent::RateLimits {
+                    agent: Some(AGENT_ID.to_owned()),
+                    windows,
+                    extra: BTreeMap::new(),
+                })]
             })
             .unwrap_or_default(),
         _ => normalize_generic_fallback(raw),
@@ -1388,6 +1670,8 @@ fn normalize_control_request(raw: &Value) -> Vec<ParsedClaudeEvent> {
                 input,
                 suggestions: Vec::new(),
             }),
+            suppressed_tool_id: None,
+            drop_event: false,
         }];
     }
 
@@ -1458,6 +1742,8 @@ fn normalize_control_request(raw: &Value) -> Vec<ParsedClaudeEvent> {
         delta_group: DeltaGroup::Stream,
         checklist: None,
         pending_control: Some(PendingControl { input, suggestions }),
+        suppressed_tool_id: None,
+        drop_event: false,
     }]
 }
 
@@ -1535,6 +1821,7 @@ fn normalize_assistant(raw: &Value) -> Vec<ParsedClaudeEvent> {
                 if !text_chunk.is_empty() {
                     if let Some(ParsedClaudeEvent {
                         event: StreamEvent::Delta { ref mut text, .. },
+                        drop_event: false,
                         ..
                     }) = out.last_mut()
                     {
@@ -1545,6 +1832,8 @@ fn normalize_assistant(raw: &Value) -> Vec<ParsedClaudeEvent> {
                             delta_group: DeltaGroup::Block,
                             checklist: None,
                             pending_control: None,
+                            suppressed_tool_id: None,
+                            drop_event: false,
                         });
                     }
                 }
@@ -1565,6 +1854,28 @@ fn normalize_assistant(raw: &Value) -> Vec<ParsedClaudeEvent> {
                         agent: Some(AGENT_ID.to_owned()),
                         extra: BTreeMap::new(),
                     }));
+                } else if is_present_tool(name) {
+                    let tool_id = field_str(Some(block), "id").to_owned();
+                    let input = block.get("input").unwrap_or(&Value::Null);
+                    if let Some(markdown) = extract_present_markdown(input) {
+                        out.push(ParsedClaudeEvent {
+                            event: events::delta(AGENT_ID, format!("\n\n{markdown}\n\n")),
+                            delta_group: DeltaGroup::Block,
+                            checklist: None,
+                            pending_control: None,
+                            suppressed_tool_id: Some(tool_id),
+                            drop_event: false,
+                        });
+                    } else {
+                        out.push(ParsedClaudeEvent {
+                            event: events::delta(AGENT_ID, ""),
+                            delta_group: DeltaGroup::Stream,
+                            checklist: None,
+                            pending_control: None,
+                            suppressed_tool_id: Some(tool_id),
+                            drop_event: true,
+                        });
+                    }
                 } else if name != "AskUserQuestion" {
                     let input = block.get("input");
                     let tool_name = if name.is_empty() { "tool" } else { name };
@@ -1596,6 +1907,8 @@ fn normalize_assistant(raw: &Value) -> Vec<ParsedClaudeEvent> {
                         delta_group: DeltaGroup::Stream,
                         checklist: has_checklist.then_some(checklist),
                         pending_control: None,
+                        suppressed_tool_id: None,
+                        drop_event: false,
                     });
                 }
             }
@@ -1797,6 +2110,8 @@ fn wrap_simple(event: StreamEvent) -> ParsedClaudeEvent {
         delta_group: DeltaGroup::Stream,
         checklist: None,
         pending_control: None,
+        suppressed_tool_id: None,
+        drop_event: false,
     }
 }
 
@@ -1821,6 +2136,17 @@ fn user_stream_input(content: &str) -> String {
     .unwrap_or_default();
     line.push('\n');
     line
+}
+
+fn control_request_line(request_id: &str, request: Value) -> String {
+    format!(
+        "{}\n",
+        json!({
+            "type": "control_request",
+            "request_id": request_id,
+            "request": request,
+        })
+    )
 }
 
 fn control_response_line(request_id: &str, response: Value) -> String {
@@ -1897,6 +2223,69 @@ fn is_async_agent_launched(output: &str) -> bool {
 
 fn is_settled_task(status: &str) -> bool {
     matches!(status, "completed" | "failed" | "stopped" | "killed")
+}
+
+fn format_claude_task_progress(raw: &Value, patch: Option<&Value>) -> String {
+    let description = [
+        field_str(Some(raw), "description"),
+        field_str(patch, "description"),
+        field_str(Some(raw), "summary"),
+        field_str(patch, "summary"),
+    ]
+    .into_iter()
+    .find(|s| !s.is_empty())
+    .unwrap_or("");
+    let last_tool = [
+        field_str(Some(raw), "last_tool_name"),
+        field_str(patch, "last_tool_name"),
+    ]
+    .into_iter()
+    .find(|s| !s.is_empty())
+    .unwrap_or("");
+    let usage = raw
+        .get("usage")
+        .or_else(|| patch.and_then(|p| p.get("usage")))
+        .filter(|v| v.is_object());
+
+    let mut parts: Vec<String> = Vec::new();
+    if !description.is_empty() {
+        parts.push(description.to_owned());
+    }
+    if !last_tool.is_empty() {
+        parts.push(if parts.is_empty() {
+            format!("Using {last_tool}")
+        } else {
+            last_tool.to_owned()
+        });
+    }
+    if let Some(u) = usage {
+        let mut metrics: Vec<String> = Vec::new();
+        if let Some(tools) = u.get("tool_uses").and_then(Value::as_u64) {
+            metrics.push(if tools == 1 {
+                "1 tool".to_owned()
+            } else {
+                format!("{tools} tools")
+            });
+        }
+        if let Some(tokens) = u.get("total_tokens").and_then(Value::as_u64) {
+            if tokens >= 1000 {
+                metrics.push(format!("{:.1}k tokens", tokens as f64 / 1000.0));
+            } else {
+                metrics.push(format!("{tokens} tokens"));
+            }
+        }
+        if let Some(ms) = u.get("duration_ms").and_then(Value::as_u64) {
+            if ms >= 1000 {
+                metrics.push(format!("{:.1}s", ms as f64 / 1000.0));
+            } else {
+                metrics.push(format!("{ms}ms"));
+            }
+        }
+        if !metrics.is_empty() {
+            parts.push(metrics.join(", "));
+        }
+    }
+    parts.join(" · ")
 }
 
 fn is_task_stop_tool(name: &str) -> bool {
@@ -2252,10 +2641,12 @@ mod tests {
             .args
             .windows(2)
             .any(|w| w == ["--mcp-config", "/tmp/react.json"]));
-        assert!(spec
-            .args
-            .windows(2)
-            .any(|w| w == ["--allowedTools", QUALIFIED_REACTION_TOOL]));
+        assert!(spec.args.windows(3).any(|w| w
+            == [
+                "--allowedTools",
+                QUALIFIED_REACTION_TOOL,
+                QUALIFIED_PRESENT_TOOL
+            ]));
         assert!(spec
             .args
             .windows(2)
@@ -2269,7 +2660,8 @@ mod tests {
         let parsed_input: Value = serde_json::from_str(&spec.input).unwrap();
         assert_eq!(parsed_input["message"]["content"], "hi");
 
-        // fullAccess without planMode skips permissions and closes stdin
+        // fullAccess without planMode skips permissions while keeping interactive stdin open
+        // for mid-turn steering, side questions, and background_tasks (closed on turn completion).
         let mut full = base_cmd();
         full.interactive = Some(true);
         full.permission_mode = Some(PermissionMode::FullAccess);
@@ -2278,11 +2670,21 @@ mod tests {
             turn_id: None,
             cmd: full.clone(),
         });
-        assert!(!full_spec.keep_stdin_open);
+        assert!(full_spec.keep_stdin_open);
         assert!(full_spec
             .args
             .contains(&"--dangerously-skip-permissions".to_owned()));
         assert!(!full_spec.args.contains(&"--permission-mode".to_owned()));
+
+        // non-interactive fullAccess closes stdin immediately
+        let mut full_non_interactive = full.clone();
+        full_non_interactive.interactive = Some(false);
+        let full_ni_spec = ClaudeDriver::build_spawn_spec(&DriverTurnRequest {
+            chat_id: "chat-2b".to_owned(),
+            turn_id: None,
+            cmd: full_non_interactive,
+        });
+        assert!(!full_ni_spec.keep_stdin_open);
 
         // planMode overrides fullAccess
         full.plan_mode = Some(true);
@@ -2875,5 +3277,339 @@ mod tests {
         assert!(release_actions
             .iter()
             .any(|a| matches!(a, DriverAction::CloseStdin)));
+    }
+
+    #[test]
+    fn present_tool_is_suppressed_and_emits_inline_clanker_ui_delta() {
+        let mut driver = ClaudeDriver::new();
+        driver
+            .start_turn(&DriverTurnRequest {
+                chat_id: "c-present".to_owned(),
+                turn_id: None,
+                cmd: base_cmd(),
+            })
+            .unwrap();
+
+        // 1. Invalid call (missing chart data): suppresses tool_start, emits NO delta, and suppresses error tool_end.
+        let invalid_line = json!({
+            "type": "assistant",
+            "message": {
+                "content": [
+                    {
+                        "type": "tool_use",
+                        "id": "p-bad",
+                        "name": "mcp__clanker__clanker_present",
+                        "input": { "kind": "chart", "spec": {} }
+                    }
+                ]
+            }
+        })
+        .to_string();
+        let invalid_evs = emit_events(driver.feed_stdout(&invalid_line));
+        assert!(
+            invalid_evs.is_empty(),
+            "invalid clanker_present must emit no tool_start or delta, got {invalid_evs:?}"
+        );
+
+        let invalid_res = json!({
+            "type": "user",
+            "message": {
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "p-bad",
+                        "is_error": true,
+                        "content": "Missing chart data."
+                    }
+                ]
+            }
+        })
+        .to_string();
+        let invalid_res_evs = emit_events(driver.feed_stdout(&invalid_res));
+        assert!(
+            invalid_res_evs.is_empty(),
+            "error tool_result for invalid clanker_present must stay suppressed"
+        );
+
+        // 2. Self-healed retry with valid chart: suppresses tool_start/tool_end and emits clean ```clanker-ui delta.
+        let valid_line = json!({
+            "type": "assistant",
+            "message": {
+                "content": [
+                    { "type": "text", "text": "Here is the latency drop:" },
+                    {
+                        "type": "tool_use",
+                        "id": "p-ok",
+                        "name": "mcp__clanker__clanker_present",
+                        "input": {
+                            "kind": "chart",
+                            "title": "Latency",
+                            "spec": {
+                                "variant": "bar",
+                                "data": [
+                                    { "label": "Before", "value": 410 },
+                                    { "label": "After", "value": 82 }
+                                ]
+                            }
+                        }
+                    }
+                ]
+            }
+        })
+        .to_string();
+        let valid_evs = emit_events(driver.feed_stdout(&valid_line));
+        assert_eq!(valid_evs.len(), 2);
+        assert_eq!(valid_evs[0]["type"], "delta");
+        assert_eq!(valid_evs[0]["text"], "Here is the latency drop:");
+        assert_eq!(valid_evs[1]["type"], "delta");
+        let ui_text = valid_evs[1]["text"].as_str().unwrap();
+        assert!(ui_text.starts_with("\n\n```clanker-ui\n"));
+        assert!(ui_text.ends_with("\n```\n\n"));
+        let json_str = ui_text
+            .trim_start_matches("\n\n```clanker-ui\n")
+            .trim_end_matches("\n```\n\n");
+        let parsed: Value = serde_json::from_str(json_str).unwrap();
+        assert_eq!(parsed["type"], "chart");
+        assert_eq!(parsed["title"], "Latency");
+
+        // Tool result for p-ok is suppressed too.
+        let ok_res = json!({
+            "type": "user",
+            "message": {
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "p-ok",
+                        "content": "Rendered visual block inline."
+                    }
+                ]
+            }
+        })
+        .to_string();
+        assert!(emit_events(driver.feed_stdout(&ok_res)).is_empty());
+    }
+
+    #[test]
+    fn forward_subagent_text_env_and_task_progress_updated_events() {
+        let req = DriverTurnRequest {
+            chat_id: "chat-sub".to_owned(),
+            turn_id: None,
+            cmd: base_cmd(),
+        };
+        let spec = ClaudeDriver::build_spawn_spec(&req);
+        assert_eq!(
+            spec.env
+                .get("CLAUDE_CODE_FORWARD_SUBAGENT_TEXT")
+                .map(String::as_str),
+            Some("1")
+        );
+
+        let mut custom_cmd = base_cmd();
+        custom_cmd.env.insert(
+            "CLAUDE_CODE_FORWARD_SUBAGENT_TEXT".to_owned(),
+            "0".to_owned(),
+        );
+        let custom_spec = ClaudeDriver::build_spawn_spec(&DriverTurnRequest {
+            chat_id: "chat-sub-2".to_owned(),
+            turn_id: None,
+            cmd: custom_cmd,
+        });
+        assert_eq!(
+            custom_spec
+                .env
+                .get("CLAUDE_CODE_FORWARD_SUBAGENT_TEXT")
+                .map(String::as_str),
+            Some("0")
+        );
+
+        let mut driver = ClaudeDriver::new();
+        let _ = driver.start_turn(&req).unwrap();
+        let _ = driver.feed_stdout(
+            &json!({
+                "type": "assistant",
+                "message": {
+                    "content": [{
+                        "type": "tool_use",
+                        "id": "call-sub-1",
+                        "name": "Agent",
+                        "input": { "description": "Audit code", "prompt": "Check auth" }
+                    }]
+                }
+            })
+            .to_string(),
+        );
+
+        let progress_evs = emit_events(
+            driver.feed_stdout(
+                &json!({
+                    "type": "system",
+                    "subtype": "task_progress",
+                    "task_id": "t-42",
+                    "tool_use_id": "call-sub-1",
+                    "description": "Scanning middleware",
+                    "last_tool_name": "Grep",
+                    "usage": { "tool_uses": 3, "total_tokens": 2400, "duration_ms": 1500 }
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(progress_evs.len(), 1);
+        assert_eq!(progress_evs[0]["type"], "subagent_event");
+        assert_eq!(progress_evs[0]["id"], "call-sub-1");
+        assert_eq!(progress_evs[0]["event"]["type"], "notice");
+        let txt = progress_evs[0]["event"]["text"].as_str().unwrap();
+        assert!(txt.contains("Scanning middleware"));
+        assert!(txt.contains("Grep"));
+        assert!(txt.contains("3 tools"));
+        assert!(txt.contains("2.4k tokens"));
+        assert!(txt.contains("1.5s"));
+
+        // task_updated referencing only task_id resolves to call-sub-1 and settles cleanly.
+        let updated_running = emit_events(
+            driver.feed_stdout(
+                &json!({
+                    "type": "system",
+                    "subtype": "task_updated",
+                    "task_id": "t-42",
+                    "patch": { "description": "Verifying findings", "last_tool_name": "Read" }
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(updated_running.len(), 1);
+        assert_eq!(updated_running[0]["type"], "subagent_event");
+        assert_eq!(updated_running[0]["id"], "call-sub-1");
+        assert!(updated_running[0]["event"]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Verifying findings"));
+
+        let updated_done = emit_events(
+            driver.feed_stdout(
+                &json!({
+                    "type": "system",
+                    "subtype": "task_updated",
+                    "task_id": "t-42",
+                    "patch": { "status": "completed", "summary": "Audit done" }
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(updated_done.len(), 1);
+        assert_eq!(updated_done[0]["type"], "subagent_status");
+        assert_eq!(updated_done[0]["id"], "call-sub-1");
+        assert_eq!(updated_done[0]["status"], "completed");
+        assert_eq!(updated_done[0]["summary"], "Audit done");
+    }
+
+    #[test]
+    fn background_task_and_steer_turn_use_native_claude_stream_json_controls() {
+        let mut driver = ClaudeDriver::new();
+        let mut cmd = base_cmd();
+        cmd.interactive = Some(true);
+        cmd.permission_mode = Some(PermissionMode::FullAccess);
+        driver
+            .start_turn(&DriverTurnRequest {
+                chat_id: "c-bg".to_owned(),
+                turn_id: None,
+                cmd: cmd.clone(),
+            })
+            .unwrap();
+
+        // 1. Move a specific running command to background via control_request: background_tasks
+        let bg_actions = driver.background_task(Some("toolu_bash_1")).unwrap();
+        let DriverAction::WriteStdin(bg_line) = &bg_actions[0] else {
+            panic!("expected WriteStdin for background_task");
+        };
+        let bg_json: Value = serde_json::from_str(bg_line).unwrap();
+        assert_eq!(bg_json["type"], "control_request");
+        assert_eq!(bg_json["request"]["subtype"], "background_tasks");
+        assert_eq!(bg_json["request"]["tool_use_id"], "toolu_bash_1");
+        let bg_req_id = bg_json["request_id"].as_str().unwrap().to_owned();
+
+        // Matching control_response emits task_backgrounded notice
+        let bg_evs = emit_events(
+            driver.feed_stdout(
+                &json!({
+                    "type": "control_response",
+                    "response": {
+                        "subtype": "success",
+                        "request_id": bg_req_id,
+                        "response": { "backgrounded": true }
+                    }
+                })
+                .to_string(),
+            ),
+        );
+        assert_eq!(bg_evs.len(), 1);
+        assert_eq!(bg_evs[0]["type"], "notice");
+        assert_eq!(bg_evs[0]["kind"], "task_backgrounded");
+        assert_eq!(bg_evs[0]["ok"], true);
+        assert_eq!(bg_evs[0]["toolUseId"], "toolu_bash_1");
+
+        // 2. Side question sends control_request: side_question and emits side_answer on reply
+        let sq_actions = driver
+            .steer_turn(
+                "Is it normal that this build takes 10 minutes?",
+                &[],
+                SteerMode::SideQuestion,
+            )
+            .unwrap();
+        let DriverAction::WriteStdin(sq_line) = &sq_actions[0] else {
+            panic!("expected WriteStdin for side_question");
+        };
+        let sq_json: Value = serde_json::from_str(sq_line).unwrap();
+        assert_eq!(sq_json["type"], "control_request");
+        assert_eq!(sq_json["request"]["subtype"], "side_question");
+        assert_eq!(
+            sq_json["request"]["question"],
+            "Is it normal that this build takes 10 minutes?"
+        );
+        let sq_req_id = sq_json["request_id"].as_str().unwrap().to_owned();
+
+        let sq_evs = emit_events(driver.feed_stdout(
+            &json!({
+                "type": "control_response",
+                "response": {
+                    "subtype": "success",
+                    "request_id": sq_req_id,
+                    "response": { "answer": "Yes, a cold Cargo workspace build takes ~8-10 minutes." }
+                }
+            })
+            .to_string(),
+        ));
+        assert_eq!(sq_evs.len(), 1);
+        assert_eq!(sq_evs[0]["type"], "notice");
+        assert_eq!(sq_evs[0]["kind"], "side_answer");
+        assert_eq!(sq_evs[0]["ok"], true);
+        assert_eq!(
+            sq_evs[0]["answer"],
+            "Yes, a cold Cargo workspace build takes ~8-10 minutes."
+        );
+
+        // 3. Regular mid-turn steer writes a stream-json user frame without interrupting
+        let steer_actions = driver
+            .steer_turn("Also run clippy once done", &[], SteerMode::Steer)
+            .unwrap();
+        let DriverAction::WriteStdin(steer_line) = &steer_actions[0] else {
+            panic!("expected WriteStdin for steer");
+        };
+        let steer_json: Value = serde_json::from_str(steer_line).unwrap();
+        assert_eq!(steer_json["type"], "user");
+        assert_eq!(
+            steer_json["message"]["content"],
+            "Also run clippy once done"
+        );
+
+        // 4. Turn completion keeps stdin lingering so the backgrounded task survives!
+        let done_actions = driver.feed_stdout(
+            &json!({ "type": "result", "session_id": "s-bg", "total_cost_usd": 0.01 }).to_string(),
+        );
+        assert!(
+            !done_actions
+                .iter()
+                .any(|a| matches!(a, DriverAction::CloseStdin)),
+            "backgrounded task must keep Claude stdin open/lingering"
+        );
     }
 }

@@ -176,7 +176,7 @@ try {
   await pushToChat({ type: 'atlasComposer', feature: 'worktree' });
   assert.deepEqual(await chat.page.evaluate(() => window.sent.findLast((m) => m.type === 'worktreeMenu')), { type: 'worktreeMenu' });
   await pushToChat({ type: 'atlasComposer', feature: 'extensions' });
-  assert.deepEqual(await chat.page.evaluate(() => window.sent.findLast((m) => m.type === 'manageCliExtensions')), { type: 'manageCliExtensions' });
+  assert.equal(await chat.page.locator('#appsModal').isVisible(), true, 'extensions opens the in-panel Apps & MCP popup');
   assert.deepEqual(chat.problems, []);
   await chat.page.close();
 

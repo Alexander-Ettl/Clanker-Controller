@@ -366,6 +366,15 @@ class KnowledgeStore {
       const when = s.lastSync ? s.lastSync.slice(0, 16).replace('T', ' ') : 'unknown';
       const state = s.status === 'offline' ? ', offline copy' : s.status === 'local-changes' ? ', has local changes' : '';
       let line = `- ${s.host === 'github.com' ? '' : `${s.host}/`}${s.owner}/${s.repo} (${s.resolvedBranch || s.branch || 'default branch'}, commit ${String(s.commit || '').slice(0, 7)}, synced ${when} UTC${state}): ${dir}`;
+      const okf = detectOkfBundle(dir);
+      if (okf.isOkf) {
+        const parts = [`OKF${okf.version ? ` v${okf.version}` : ''}`];
+        if (okf.hasIndex) parts.push('start at index.md');
+        if (okf.policyCount) parts.push(`${okf.policyCount} policy doc${okf.policyCount === 1 ? '' : 's'}`);
+        if (okf.verifiedCount) parts.push(`${okf.verifiedCount} verified`);
+        parts.push('check frontmatter verified/sources');
+        line += `\n  Format: ${parts.join(' · ')}`;
+      }
       if (fresh) {
         try {
           const top = fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.name !== '.git').sort((a, b) => a.name.localeCompare(b.name))
@@ -383,4 +392,68 @@ class KnowledgeStore {
   }
 }
 
-module.exports = { KnowledgeStore, parseRepo, classify, runGit, defaultRoot, dirSize, SYNC_CHOICES };
+/**
+ * Lightweight detection for Open Knowledge Format (OKF) repos:
+ * checks for `index.md` with `okf_version:` or Markdown files with OKF YAML frontmatter (`type:`).
+ * Bounded to a quick top-level + 1-level scan so prompt building stays fast (<10ms).
+ */
+function detectOkfBundle(dir: string): { isOkf: boolean; version: string; hasIndex: boolean; verifiedCount: number; policyCount: number } {
+  const empty = { isOkf: false, version: '', hasIndex: false, verifiedCount: 0, policyCount: 0 };
+  if (!dir || !fs.existsSync(dir)) return empty;
+  let version = '';
+  let hasIndex = false;
+  let typedPages = 0;
+  let verifiedCount = 0;
+  let policyCount = 0;
+
+  const inspectMd = (filePath: string) => {
+    let head = '';
+    try {
+      const fd = fs.openSync(filePath, 'r');
+      const buf = Buffer.alloc(1024);
+      const n = fs.readSync(fd, buf, 0, buf.length, 0);
+      fs.closeSync(fd);
+      head = buf.slice(0, n).toString('utf8');
+    } catch { return; }
+    const fm = /^---\r?\n([\s\S]*?)\r?\n---/.exec(head);
+    if (!fm) return;
+    const block = fm[1];
+    const ver = /^\s*okf_version\s*:\s*["']?([^"'\r\n]+)["']?/m.exec(block);
+    if (ver) version = ver[1].trim();
+    const typeMatch = /^\s*type\s*:\s*["']?([^"'\r\n]+)["']?/m.exec(block);
+    if (typeMatch) {
+      typedPages++;
+      if (/^policy$/i.test(typeMatch[1].trim())) policyCount++;
+    }
+    if (/^\s*(?:verified|status\s*:\s*verified)\b/mi.test(block)) verifiedCount++;
+  };
+
+  try {
+    const entries = fs.readdirSync(dir, { withFileTypes: true }).filter((d) => d.name !== '.git');
+    let scanned = 0;
+    for (const entry of entries) {
+      if (scanned >= 40) break;
+      const full = path.join(dir, entry.name);
+      if (entry.isFile() && /\.md$/i.test(entry.name)) {
+        if (entry.name.toLowerCase() === 'index.md') hasIndex = true;
+        inspectMd(full);
+        scanned++;
+      } else if (entry.isDirectory() && !entry.name.startsWith('.')) {
+        try {
+          for (const sub of fs.readdirSync(full, { withFileTypes: true })) {
+            if (scanned >= 40) break;
+            if (sub.isFile() && /\.md$/i.test(sub.name)) {
+              inspectMd(path.join(full, sub.name));
+              scanned++;
+            }
+          }
+        } catch { /* skip unreadable subdir */ }
+      }
+    }
+  } catch { return empty; }
+
+  const isOkf = Boolean(version || (hasIndex && typedPages > 0) || typedPages >= 2);
+  return { isOkf, version, hasIndex, verifiedCount, policyCount };
+}
+
+module.exports = { KnowledgeStore, parseRepo, classify, runGit, defaultRoot, dirSize, SYNC_CHOICES, detectOkfBundle };
