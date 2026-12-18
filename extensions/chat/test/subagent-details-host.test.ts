@@ -6,6 +6,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const Module = require('node:module');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
 require('./model-fixture.ts').seedModels();
 
 const load = Module._load;
@@ -19,7 +22,19 @@ try {
   Module._load = load;
 }
 
-test('requestSubagentDetails answers from the saved chat through the real host', async () => {
+test('requestSubagentDetails answers from the saved chat through the real host', async (t) => {
+  // The host looks up the subagent's model under ~/.claude/projects; an empty home keeps the lookup off the
+  // developer's real transcripts, whose size made this test time out under load.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-subagent-home-'));
+  const previous = { HOME: process.env.HOME, USERPROFILE: process.env.USERPROFILE };
+  Object.assign(process.env, { HOME: home, USERPROFILE: home });
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    fs.rmSync(home, { recursive: true, force: true });
+  });
   const posted = [];
   const output = 'The answer.\nagentId: zz99zz99 (use SendMessage to continue)';
   const chat = { id: 'c1', messages: [{ role: 'tool', event: { name: 'Agent', toolId: 'toolu_1', output } }] };
