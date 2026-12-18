@@ -11995,10 +11995,14 @@
       const bounds = anchor.getBoundingClientRect();
       queuePreview.style.left = `${Math.max(8, Math.min(bounds.left, innerWidth - Math.min(440, innerWidth - 16) - 8))}px`;
       queuePreview.hidden = false;
-      const above = bounds.top - 8, below = innerHeight - bounds.bottom - 8;
+      // Clear the whole queue, not just the hovered row: a card over the neighbouring rows kept itself open under the
+      // pointer and swallowed the click or drag meant for the row beneath it.
+      const list = queueStrip.getBoundingClientRect();
+      const top = Math.min(bounds.top, list.top), bottom = Math.max(bounds.bottom, list.bottom);
+      const above = top - 8, below = innerHeight - bottom - 8;
       const placeAbove = above >= below;
       queuePreview.style.maxHeight = `${Math.min(280, Math.max(0, (placeAbove ? above : below) - 8))}px`;
-      queuePreview.style.top = `${placeAbove ? above - queuePreview.offsetHeight : bounds.bottom + 8}px`;
+      queuePreview.style.top = `${placeAbove ? above - queuePreview.offsetHeight : bottom + 8}px`;
       queuePreviewAnchor = anchor;
       anchor.setAttribute('aria-describedby', queuePreview.id);
     }, document.activeElement === anchor ? 0 : 320);
