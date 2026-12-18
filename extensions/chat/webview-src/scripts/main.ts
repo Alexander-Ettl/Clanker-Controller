@@ -19961,7 +19961,7 @@
     const badgeText = activeTab === 'render' && !entry.model
       ? (entry.engine === 'blender' ? 'CYCLES' : 'RENDER')
       : liveCadBadgeLabel(current?.ext || entry.model?.ext || '', entry.engine);
-    entry.badgeEl.textContent = badgeText;
+    entry.badgeEl.textContent = entry.staticImage ? (current?.ext || 'image').toUpperCase() : badgeText;
     const title = current?.name
       || (entry.error && activeTab === 'none'
         ? (entry.errorTitle || (entry.engine === 'blender' ? '3D scene preview failed' : '3D model preview failed'))
@@ -19994,7 +19994,7 @@
       entry.statusEl.textContent = entry.stepLabel || 'Modeling…';
     }
     entry.stageEl.setAttribute('aria-busy', String(Boolean(entry.busy && !entry.settled)));
-    entry.canvasEl.hidden = activeTab !== 'none' || showError;
+    entry.canvasEl.hidden = entry.staticImage || activeTab !== 'none' || showError;
     if (entry.errorEl) {
       entry.errorEl.hidden = !showError;
       if (showError) {
@@ -20011,14 +20011,14 @@
     void entry.revEl.offsetWidth;
     entry.revEl.classList.add('is-updated');
   }
-  function ensureLiveCadCard(host, { engine = 'cad', stepLabel = 'Building CAD model' } = {}) {
+  function ensureLiveCadCard(host, { engine = 'cad', stepLabel = 'Building CAD model', staticImage = false } = {}) {
     if (!host) return null;
-    const existing = liveCadSessions.get(host);
+    const existing = staticImage ? null : liveCadSessions.get(host);
     if (existing && existing.card.isConnected) return existing;
     clearEmptyState();
     const card = document.createElement('section');
     card.className = 'live-cad-card is-busy';
-    card.setAttribute('aria-label', 'Live 3D and CAD preview');
+    card.setAttribute('aria-label', staticImage ? 'Rendered image' : 'Live 3D and CAD preview');
     card.dataset.engine = engine;
     card.innerHTML = `
       <header class="live-cad-head">
@@ -20079,8 +20079,9 @@
       card,
       engine,
       stepLabel,
-      busy: true,
-      settled: false,
+      staticImage,
+      busy: !staticImage,
+      settled: staticImage,
       error: false,
       errorTitle: '',
       errorText: '',
@@ -20178,9 +20179,9 @@
       if (uri) openLightbox(uri, entry.render?.name || 'Live render');
     });
 
-    liveCadSessions.set(host, entry);
+    if (!staticImage) liveCadSessions.set(host, entry);
     syncLiveCadHeader(entry);
-    ensureLiveCadTimer();
+    if (!staticImage) ensureLiveCadTimer();
     scrollTranscriptToEnd();
     return entry;
   }
@@ -20320,14 +20321,31 @@
     entry.render = { filePath: update.filePath || '', name: update.name || 'Render', ext: update.ext || 'png', uri, reply };
     if (!entry.userLockedMode || !entry.model) entry.viewMode = 'render';
     syncLiveCadHeader(entry);
-    pulseLiveCadRevision(entry);
+    if (!entry.staticImage) pulseLiveCadRevision(entry);
     scrollTranscriptToEnd();
+  }
+  async function showStaticCadRender(host, update) {
+    // Don't insert an empty CAD card while reading a finished image.
+    let uri = update.imageDataUri;
+    if (!uri && update.filePath) {
+      const reply = await loadPreview(update.filePath, { fresh: true }).catch(() => null);
+      if (!reply || reply.error) return;
+      uri = reply.uri;
+    }
+    if (!uri || !host.isConnected) return;
+    const entry = ensureLiveCadCard(host, { engine: update.engine || 'cad', stepLabel: update.stepLabel, staticImage: true });
+    if (!entry) return;
+    await mountLiveCadRender(entry, { ...update, imageDataUri: uri });
   }
   function handleLiveCadUpdate(update) {
     if (restoringHistory || isCompacting) return;
     if (update.chatId && currentChatId && update.chatId !== currentChatId) return;
     const host = turnHost();
     if (!host) return;
+    if (update.kind === 'image' && update.staticImage) {
+      void showStaticCadRender(host, update);
+      return;
+    }
     const entry = ensureLiveCadCard(host, { engine: update.engine || 'cad', stepLabel: update.stepLabel || 'Updated model' });
     if (!entry) return;
     if (update.engine) { entry.engine = update.engine; entry.card.dataset.engine = update.engine; }
