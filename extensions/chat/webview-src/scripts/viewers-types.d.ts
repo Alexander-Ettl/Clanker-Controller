@@ -306,7 +306,13 @@ declare const GPUBufferUsage: {
   readonly QUERY_RESOLVE: number;
 };
 
+interface ClankerFastOcctManifest {
+  jsSha256: string;
+  wasmSha256: string;
+}
+
 interface Window {
+  CLANKER_FAST_OCCT?: ClankerFastOcctManifest | null;
   CLANKER_LAZY_ASSETS?: ClankerLazyAssets;
   ClankerEffects?: ClankerEffectsApi;
   toolTargets?: ClankerToolTargetsApi;

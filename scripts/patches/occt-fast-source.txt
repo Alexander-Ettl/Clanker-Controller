@@ -1,0 +1,18 @@
+Optional Clanker STEP kernel: occt-import-js 0.0.23 + OCCT 7.6.1.
+This opt-in package does not replace the original STEP/IGES kernel.
+The optional STEP importer meshes independent topology groups at
+unchanged free-root deflection/angle. Shared topology stays in one group.
+For eligible larger STEP inputs, four isolated web workers tessellate independent groups at
+the original free-root tolerance. No shared WASM memory or editor-host file reader is used.
+The display worker transfers all OCCT coordinates, normals and indices in owned numeric arrays
+without per-scalar JS calls; the raw importer API keeps its ordinary array shape.
+Smaller STEP and IGES reads keep the existing serial behavior.
+Upstream source and LGPL notices:
+  https://github.com/kovacsv/occt-import-js/tree/c2148e54b456b571238d35cac037d304053d64b2
+  https://github.com/Open-Cascade-SAS/OCCT/tree/d2abb6d844231cb8f29be6894440874a4700e4a5
+Changes to upstream: see the accompanying occt-fast-step.patch, occt-step-mesh-groups.patch, and
+scripts/build-fast-occt.mts in Clanker Controller for pinned build inputs and options.
+The build uses Emscripten 3.1.69, CMake 3.31.6, -O3 compile/link,
+standard wasm-exceptions, the original growth and 10 MB stack settings,
+no Emscripten dynamic JS execution, and a canonical C++ file-source prefix.
+No source file or untrusted executable is fetched at CAD import time by this path.

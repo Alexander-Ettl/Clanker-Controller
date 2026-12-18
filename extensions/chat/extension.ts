@@ -1563,6 +1563,7 @@ class TunnelManager {
   dispose() { return this.stop(); }
 }
 const getPathsMod = lazyMod(() => require('./lib/paths.ts'));
+const getCadFastOcctMod = lazyMod(() => require('./lib/cad-fast-occt.ts'));
 const voiceRouterDir = lazyFn(getPathsMod, 'voiceRouterDir');
 const repoRoot = lazyFn(getPathsMod, 'repoRoot');
 let _voiceRouterDir = null;
@@ -11193,6 +11194,7 @@ class ChatWindowHost {
     const cadViewerUri = mediaScript('cad-viewer.js');
     const cadImportWorkerUri = mediaScript('cad-import-worker.js');
     const mediaRootUri = webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media'));
+    const fastOcct = getCadFastOcctMod().readFastOcctManifest(getPathsMod().extensionRoot());
     const attachmentMarkupUri = mediaScript('attachment-markup.js');
     const inlineMediaUri = mediaScript('inline-media.js');
     const mascotUri = mediaScript('clanker-mascot.js');
@@ -11364,7 +11366,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   <script nonce="${nonce}">window.PROVIDERS = ${JSON.stringify(providers.displayList()).replace(/</g, '\\u003c')}; window.ACP_AGENTS = ${JSON.stringify(listAcpAgentsForUi(readAcpAgentsSetting())).replace(/</g, '\\u003c')}; window.ACP_PRESETS = ${JSON.stringify(getAcpPresetsMod().ACP_STARTER_PRESETS).replace(/</g, '\\u003c')};</script>
   <script nonce="${nonce}">window.CLANKER_GLASS_RENDERING = ${JSON.stringify(vscode.workspace.getConfiguration('aiChatPanel').get('glassRendering') || 'auto').replace(/</g, '\\u003c')}; window.STATUS_WORDING = ${JSON.stringify(statusWording())}; window.CTRL_ENTER_BEHAVIOR = ${JSON.stringify(ctrlEnterBehavior())}; window.WELCOME_PRESET_DONE = ${JSON.stringify(this.deps.getWelcomePresetDone ? this.deps.getWelcomePresetDone() !== false : true)};</script>
   <script nonce="${nonce}">{ if (typeof acquireVsCodeApi === 'function') { const api = acquireVsCodeApi(); window.acquireVsCodeApi = () => api; } } /* a webview may acquire the API once; TS foundation, chat and rail share it */</script>
-  <script nonce="${nonce}">window.ATTACHMENT_UPLOAD_LIMIT = ${getAttachmentsMod().MAX_ATTACHMENT_BYTES}; window.OBJ_PREVIEW_LIMIT = ${LARGE_OBJ_LIMIT_MIB * 1048576}; window.CLANKER_LAZY_ASSETS = ${JSON.stringify(lazyAssets).replace(/</g, '\\u003c')};</script>
+  <script nonce="${nonce}">window.ATTACHMENT_UPLOAD_LIMIT = ${getAttachmentsMod().MAX_ATTACHMENT_BYTES}; window.OBJ_PREVIEW_LIMIT = ${LARGE_OBJ_LIMIT_MIB * 1048576}; window.CLANKER_FAST_OCCT = ${JSON.stringify(fastOcct)}; window.CLANKER_LAZY_ASSETS = ${JSON.stringify(lazyAssets).replace(/</g, '\\u003c')};</script>
   ${rail ? `<script nonce="${nonce}">window.CONTEXT_ASSETS = ${(contextAssetsJson ||= JSON.stringify(contextAssets(path.join(__dirname, 'media')))).replace(/</g, '\\u003c')};</script>` : ''}
   <script nonce="${nonce}">window.SHIKI_URI = ${JSON.stringify(shikiUri.toString())};</script>
   ${startupBundleUri ? '' : `

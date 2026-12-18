@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 306" role="img" aria-labelledby="title" font-family="system-ui,sans-serif">
+<title id="title">Cold STEP time to first full visible frame</title>
+<rect width="760" height="306" rx="8" fill="#14202a"/>
+<text x="25" y="32" fill="#eff5fb" font-size="21">Cold STEP: time to first full visible frame</text>
+<text x="25" y="55" fill="#c3d2e0" font-size="13">Final staged webview · seconds, shorter is better</text>
+<text x="25" y="91" fill="#eff5fb" font-size="13">SO101 / Stage (6 pairs)</text>
+<rect x="185" y="80" height="11" width="429.96" rx="2" fill="#8395ab"/>
+<text x="621.96" y="90" fill="#eff5fb" font-size="12">37.72 s</text>
+<rect x="185" y="96" height="11" width="198.7" rx="2" fill="#59e2bc"/>
+<text x="390.7" y="106" fill="#eff5fb" font-size="12">17.43 s</text>
+<text x="25" y="139" fill="#eff5fb" font-size="13">SO101 / Chat (3 pairs)</text>
+<rect x="185" y="128" height="11" width="445.45" rx="2" fill="#8395ab"/>
+<text x="637.45" y="138" fill="#eff5fb" font-size="12">39.08 s</text>
+<rect x="185" y="144" height="11" width="216.94" rx="2" fill="#59e2bc"/>
+<text x="408.94" y="154" fill="#eff5fb" font-size="12">19.03 s</text>
+<text x="25" y="187" fill="#eff5fb" font-size="13">Voron / Stage (3 pairs)</text>
+<rect x="185" y="176" height="11" width="227.29" rx="2" fill="#8395ab"/>
+<text x="419.28999999999996" y="186" fill="#eff5fb" font-size="12">19.94 s</text>
+<rect x="185" y="192" height="11" width="160.62" rx="2" fill="#59e2bc"/>
+<text x="352.62" y="202" fill="#eff5fb" font-size="12">14.09 s</text>
+<text x="25" y="235" fill="#eff5fb" font-size="13">as1 / Stage (3 pairs)</text>
+<rect x="185" y="224" height="11" width="14.18" rx="2" fill="#8395ab"/>
+<text x="206.18" y="234" fill="#eff5fb" font-size="12">1.24 s</text>
+<rect x="185" y="240" height="11" width="13.96" rx="2" fill="#59e2bc"/>
+<text x="205.96" y="250" fill="#eff5fb" font-size="12">1.22 s</text>
+<circle cx="28" cy="282" r="5" fill="#8395ab"/><text x="39" y="286" fill="#eff5fb" font-size="13">Stock</text>
+<circle cx="110" cy="282" r="5" fill="#59e2bc"/><text x="121" y="286" fill="#eff5fb" font-size="13">Opt-in balanced worker lanes where eligible</text>
+</svg>

@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="820" height="367" viewBox="0 0 820 367" role="img" aria-labelledby="t d">
+<title id="t">Cold STEP time to the first full visible frame</title><desc id="d">Median seconds across fresh Chromium processes per arm and surface (sample sizes in the table). Lower is better. The adjacent benchmark table contains the exact values.</desc>
+<rect width="820" height="367" rx="8" fill="#ffffff"/>
+<g font-family="system-ui,sans-serif" fill="#172337"><text x="20" y="28" font-size="17" font-weight="600">Cold STEP preview: seconds to the first full visible frame</text><rect x="22" y="44" width="10" height="10" fill="#78859b"/><text x="39" y="54" font-size="12">Stock</text><rect x="109" y="44" width="10" height="10" fill="#007f74"/><text x="126" y="54" font-size="12">Opt-in</text>
+<text x="22" y="92" font-size="13">SO101 / Stage</text>
+<rect x="150" y="75" width="496.53" height="9" rx="2" fill="#78859b"/><text x="653.53" y="83" font-size="11">39.01 s</text>
+<rect x="150" y="88" width="245.99" height="9" rx="2" fill="#007f74"/><text x="402.99" y="96" font-size="11">19.32 s</text>
+<text x="22" y="137" font-size="13">SO101 / Chat</text>
+<rect x="150" y="120" width="520.00" height="9" rx="2" fill="#78859b"/><text x="677.00" y="128" font-size="11">40.85 s</text>
+<rect x="150" y="133" width="242.91" height="9" rx="2" fill="#007f74"/><text x="399.91" y="141" font-size="11">19.08 s</text>
+<text x="22" y="182" font-size="13">Voron / Stage</text>
+<rect x="150" y="165" width="275.39" height="9" rx="2" fill="#78859b"/><text x="432.39" y="173" font-size="11">21.63 s</text>
+<rect x="150" y="178" width="190.55" height="9" rx="2" fill="#007f74"/><text x="347.55" y="186" font-size="11">14.97 s</text>
+<text x="22" y="227" font-size="13">Voron / Chat</text>
+<rect x="150" y="210" width="302.77" height="9" rx="2" fill="#78859b"/><text x="459.77" y="218" font-size="11">23.79 s</text>
+<rect x="150" y="223" width="219.44" height="9" rx="2" fill="#007f74"/><text x="376.44" y="231" font-size="11">17.24 s</text>
+<text x="22" y="272" font-size="13">as1 / Stage</text>
+<rect x="150" y="255" width="20.18" height="9" rx="2" fill="#78859b"/><text x="177.18" y="263" font-size="11">1.59 s</text>
+<rect x="150" y="268" width="18.90" height="9" rx="2" fill="#007f74"/><text x="175.90" y="276" font-size="11">1.49 s</text>
+<text x="22" y="317" font-size="13">as1 / Chat</text>
+<rect x="150" y="300" width="47.49" height="9" rx="2" fill="#78859b"/><text x="204.49" y="308" font-size="11">3.73 s</text>
+<rect x="150" y="313" width="45.60" height="9" rx="2" fill="#007f74"/><text x="202.60" y="321" font-size="11">3.58 s</text>
+<text x="22" y="352" font-size="11" fill="#44546b">Marketplace release webview code · Linux software WebGL · 3–8 matched cold opens per arm · not an installed-editor test</text></g></svg>
