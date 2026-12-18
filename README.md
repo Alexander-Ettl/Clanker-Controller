@@ -32,9 +32,15 @@ Optional companion: **Clanker Paper & Ink** (matching light and dark editor them
 | **Safe by default** | Ask, Auto or Full Access per chat. One-click **Undo turn** restores only what that turn changed. Per-project Post-Turn Checks, redacted sharing, and encrypted Secure Text Transfer. |
 | **More than text** | PDF, Office, audio, video and tables open inline. 3D and CAD models open in a live viewer that follows each revision. Mark up documents, images and models and send the markup back. |
 | **Talk and type** | Local or Groq dictation with a personal dictionary and recoverable recordings. English and German spell-check offline. |
+| **People & Agents** | Message your OpenAI Dot, send it selected prompts or whole queues, and review its work. Create encrypted chat and skill links for co-workers. |
+| **Apps & MCP** | Choose which agents can use GitHub, Gmail, Notion and other integrations. Manage plugins and custom MCP servers in the same place. |
 | **Reach it from anywhere** | Pair a phone over LAN or Tailscale with a QR code, or use Telegram. Share a chat as a file or an end-to-end encrypted link. |
 
-The complete list, with status and links, is in the **[feature list](docs/features.md)**.
+**Before connecting a Dot**
+
+The bridge is off by default. **People → Setup → Connect** uses Tailscale Funnel to publish an authenticated MCP endpoint over public HTTPS. A paired Dot can read chats, Git history and live files in selected projects, including uncommitted changes and new files Git doesn’t ignore. **Full Access** can apply clean edits without a second approval. Local job requests require approval in People.
+
+**Disconnect** revokes the Dot’s access. Manage Funnel separately in Tailscale. See [v0.6.3 access, sharing and local measurements](docs/release-notes/v0.6.3.md) and the [full feature list](docs/features.md).
 
 <table>
   <tr>
@@ -107,7 +113,7 @@ Read it with care. API value carries a ±20% band, and models without a publishe
 
 V1 is this extension, polished. A design and feature freeze is in place while the open items are finished and a pilot group tries it. The standalone desktop app in [`apps/desktop/`](apps/desktop/README.md) is a technical demo of the shared Rust core, not a release target.
 
-- **Just released (0.5.7):** the fix for the chat not loading on a fresh Windows install, a launcher fallback, a clearer out-of-usage message and a real-editor smoke test in CI.
+- [**Version 0.6.3**](docs/release-notes/v0.6.3.md) added People, the opt-in Dot bridge, Apps & MCP, side replies and faster STEP imports.
 - **Toward V1:** overnight scheduler and voice verification on real hardware, the backend moving into Rust, a frontend rewrite, Secret Drop, and a shorter first run.
 - **After V1:** lid-closed agents, multi-machine setups, more forges, macOS and JetBrains.
 
