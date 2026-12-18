@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
-const { nodeModulesDirs } = require('./paths.ts');
+const { extensionRoot, nodeModulesDirs } = require('./paths.ts');
 
 declare const document: any;
 declare const window: any;
@@ -14,7 +14,8 @@ declare const Image: any;
 
 const LAUNCHER = 'clanker-preview.js';
 const WRAPPER = process.platform === 'win32' ? 'clanker-preview.cmd' : 'clanker-preview';
-const MEDIA_DIR = path.resolve(__dirname, '..', 'media');
+// Compiled dev builds run from out/lib, where ../media does not exist; packaged builds run from lib.
+const MEDIA_DIR = path.join(extensionRoot(), 'media');
 const CAD_3D_EXTS = new Set(['stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf']);
 const GERBER_EXTS = new Set(['gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr']);
 const EXCELLON_EXTS = new Set(['drl', 'xln']);
