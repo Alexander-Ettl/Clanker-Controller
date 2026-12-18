@@ -11,6 +11,34 @@ export const origin = 'http://127.0.0.1';
 const { resolveWebviewBundle, externalWebviewOutDir, resolveMediaScriptPath } = require(path.join(here, '..', '..', 'lib', 'webview-assets.ts'));
 const TYPES = { '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.svg': 'image/svg+xml', '.png': 'image/png' };
 
+// The webview bundle is built outside the checkout (see lib/webview-assets.ts), so a page that only serves media/ boots
+// without its script. Every harness maps and serves assets through these two helpers.
+export function webviewUri(value) {
+  const resolved = path.resolve(value.fsPath);
+  const bundle = resolveWebviewBundle();
+  if (resolved.startsWith(path.resolve(externalWebviewOutDir()) + path.sep) || (bundle && !bundle.packaged && resolved.startsWith(path.resolve(bundle.dir) + path.sep))) {
+    return `${origin}/__webview_dist/${path.basename(resolved)}`;
+  }
+  return origin + '/' + path.relative('/panel/media', value.fsPath).replaceAll('\\', '/');
+}
+
+/** Fulfills a webview asset request, or returns null so the caller can 404 or serve its own fixture. */
+export function serveAsset(route, pathname) {
+  const send = (file, type = TYPES[path.extname(file)] || 'application/octet-stream') => route.fulfill({ contentType: type, body: fs.readFileSync(file) });
+  if (pathname.startsWith('/__webview_dist/')) {
+    const name = path.basename(pathname);
+    const devFile = path.join(externalWebviewOutDir(), name);
+    if (fs.existsSync(devFile)) return send(devFile, 'text/javascript');
+    const bundle = resolveWebviewBundle();
+    const bundledSibling = bundle && path.join(bundle.dir, name);
+    return bundledSibling && fs.existsSync(bundledSibling) ? send(bundledSibling, 'text/javascript') : null;
+  }
+  const file = path.resolve(media, '.' + pathname);
+  if (file.startsWith(media + path.sep) && fs.existsSync(file)) return send(file);
+  const compiled = pathname.endsWith('.js') && resolveMediaScriptPath(path.basename(pathname));
+  return compiled && fs.existsSync(compiled.file) ? send(compiled.file, 'text/javascript') : null;
+}
+
 const cachedHtml = new Map();
 function chatHtml(sidebar, glassRendering, reducedEffects) {
   const key = `${sidebar}:${glassRendering}:${reducedEffects}`;
@@ -25,21 +53,7 @@ function chatHtml(sidebar, glassRendering, reducedEffects) {
   try {
     const { ChatWindowHost } = require(path.join(here, '..', '..', 'extension.ts'));
     const host = Object.assign(Object.create(ChatWindowHost.prototype), { extensionUri: '/panel', panel: { sidebar }, deps: { getModels: () => ({}) }, run: null, activeModelId: 'auto', activeAgent: 'auto', lastRoutedAgent: 'codex' });
-    const webviewBundle = resolveWebviewBundle();
-    const devOutDir = path.resolve(externalWebviewOutDir());
-    cachedHtml.set(key, host.renderHtml({
-      cspSource: origin,
-      asWebviewUri(value) {
-        const resolved = path.resolve(value.fsPath);
-        if (resolved.startsWith(devOutDir + path.sep)) {
-          return `${origin}/__webview_dist/${path.basename(resolved)}`;
-        }
-        if (webviewBundle && !webviewBundle.packaged && resolved.startsWith(path.resolve(webviewBundle.dir) + path.sep)) {
-          return `${origin}/__webview_dist/${path.basename(resolved)}`;
-        }
-        return origin + '/' + path.relative('/panel/media', value.fsPath).replaceAll('\\', '/');
-      },
-    }));
+    cachedHtml.set(key, host.renderHtml({ cspSource: origin, asWebviewUri: webviewUri }));
   } finally { Module._load = originalLoad; }
   return cachedHtml.get(key);
 }
@@ -55,32 +69,8 @@ export async function openChat(browser, { width, height, sidebar = false, scale 
       const html = chatHtml(sidebar, glassRendering, reducedEffects);
       return route.fulfill({ contentType: 'text/html', body: queueLoading === undefined ? html : html.replace(/window\.INITIAL_QUEUE_LOADING = [^;]*;/, `window.INITIAL_QUEUE_LOADING = ${JSON.stringify(queueLoading)};`) });
     }
-    if (pathname.startsWith('/__webview_dist/')) {
-      const name = path.basename(pathname);
-      const devFile = path.join(externalWebviewOutDir(), name);
-      if (fs.existsSync(devFile)) {
-        return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(devFile) });
-      }
-      const bundle = resolveWebviewBundle();
-      if (bundle) {
-        const bundledSibling = path.join(bundle.dir, name);
-        if (fs.existsSync(bundledSibling)) {
-          return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(bundledSibling) });
-        }
-      }
-      problems.push({ kind: 'request-failed', detail: `404 ${pathname}` });
-      return route.fulfill({ status: 404 });
-    }
-    const file = path.resolve(media, '.' + pathname);
-    if (file.startsWith(media + path.sep) && fs.existsSync(file)) {
-      return route.fulfill({ contentType: TYPES[path.extname(file)] || 'application/octet-stream', body: fs.readFileSync(file) });
-    }
-    if (pathname.endsWith('.js')) {
-      const compiled = resolveMediaScriptPath(path.basename(pathname));
-      if (compiled && fs.existsSync(compiled.file)) {
-        return route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(compiled.file) });
-      }
-    }
+    const served = serveAsset(route, pathname);
+    if (served) return served;
     problems.push({ kind: 'request-failed', detail: `404 ${pathname}` });
     return route.fulfill({ status: 404 });
   });

@@ -11,6 +11,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { serveAsset, webviewUri } from './ui-tester/boot.mts';
 
 const require = createRequire(import.meta.url);
 require('./model-fixture.ts').seedModels();
@@ -39,7 +40,7 @@ if (!hasBlender) {
 }
 
 const root = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
-const media = path.join(root, 'media');
+const _media = path.join(root, 'media');
 const kitDir = path.join(root, 'lib');
 const outDir = path.resolve(root, '..', '..', 'out', 'ui-review', 'blender-preview');
 fs.mkdirSync(outDir, { recursive: true });
@@ -90,7 +91,7 @@ const host = Object.assign(Object.create(ChatWindowHost.prototype), {
 });
 const html = host.renderHtml({
   cspSource: origin,
-  asWebviewUri: (value) => `${origin}/${path.relative('/panel/media', value.fsPath).replaceAll('\\', '/')}`,
+  asWebviewUri: webviewUri,
 });
 
 const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
@@ -110,10 +111,7 @@ try {
       if (pathname === '/preview/studio-dial.glb') {
         return route.fulfill({ contentType: 'model/gltf-binary', body: glbBytes });
       }
-      const file = path.resolve(media, '.' + pathname);
-      if (!file.startsWith(media + path.sep) || !fs.existsSync(file)) return route.fulfill({ status: 404 });
-      const ct = file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : file.endsWith('.svg') ? 'image/svg+xml' : 'application/octet-stream';
-      return route.fulfill({ contentType: ct, body: fs.readFileSync(file) });
+      return serveAsset(route, pathname) ?? route.fulfill({ status: 404 });
     });
 
     await page.exposeFunction('hostPost', async (message) => {

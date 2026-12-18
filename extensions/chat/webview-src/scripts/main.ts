@@ -10490,16 +10490,29 @@
     }
     queueAction('setQueueOrder', { order });
   }
-  // One list: queued turns and scheduled prompts are dragged among each other. Rows can differ in height (a wrapped prompt,
+  // A double-tap is two taps in a row on the same queue row; a tap on another row or outside the queue starts over.
+  let lastQueueTap: { row: HTMLElement; at: number; x: number; y: number } | null = null;
+  function isQueueDoubleTap(row: HTMLElement, e: PointerEvent) {
+    const now = performance.now();
+    const prev = lastQueueTap;
+    if (prev?.row === row && now - prev.at <= 380 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= 18) {
+      lastQueueTap = null;
+      return true;
+    }
+    lastQueueTap = { row, at: now, x: e.clientX, y: e.clientY };
+    return false;
+  }
+
   function editQueueRow(row) {
     if (!row?.queueEntry) return;
     const now = performance.now();
     if (now - (row._editedAt || 0) < 400) return;
     row._editedAt = now;
-    row._lastTap = null;
+    lastQueueTap = null;
     if (row.classList.contains('is-scheduled')) vscode.postMessage({ type: 'unscheduleToComposer', taskId: row.queueEntry.id });
     else editQueuePrompt(row.queueEntry);
   }
+  // One list: queued turns and scheduled prompts are dragged among each other. Rows can differ in height (a wrapped prompt,
   // a time label), so the slots come from each row's own measured box, not one shared pitch.
   // The whole row is the handle: anything that is not a control (the prompt text, empty space, the file badge) drags it.
   function startQueueDrag(event, row) {
@@ -10518,12 +10531,9 @@
             lastSelectedQueueKey = key;
             syncQueueSelectionUi();
           }
-          const now = performance.now();
-          const prev = row._lastTap;
-          if (prev && now - prev.at <= 380 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= 18) editQueueRow(row);
-          else row._lastTap = { at: now, x: e.clientX, y: e.clientY };
+          if (isQueueDoubleTap(row, e)) editQueueRow(row);
         } else {
-          row._lastTap = null;
+          lastQueueTap = null;
         }
       };
       window.addEventListener('pointerup', onEnd);
@@ -10649,7 +10659,7 @@
 
     const engage = () => {
       engaged = true;
-      row._lastTap = null;
+      lastQueueTap = null;
       queueStrip.classList.add('is-sorting');
       for (const sibling of rows) sibling.classList.remove('is-entering');
       if (group.length > 1) {
@@ -10707,12 +10717,9 @@
             lastSelectedQueueKey = key;
             syncQueueSelectionUi();
           }
-          const now = performance.now();
-          const prev = row._lastTap;
-          if (prev && now - prev.at <= 380 && Math.hypot(e.clientX - prev.x, e.clientY - prev.y) <= 18) editQueueRow(row);
-          else row._lastTap = { at: now, x: e.clientX, y: e.clientY };
+          if (isQueueDoubleTap(row, e)) editQueueRow(row);
         } else {
-          row._lastTap = null;
+          lastQueueTap = null;
         }
         return;
       }
@@ -11431,10 +11438,10 @@
   // Clicking anywhere outside the prompt queue clears the selection (like clicking outside a file list),
   // while keeping selection alive for context menus, the queue model picker, and the combine modal.
   document.addEventListener('pointerdown', (event) => {
-    if (!selectedQueueKeys.size) return;
     const target = event.target instanceof Element ? event.target : (event.target as Node | null)?.parentElement;
-    if (!target) return;
-    if (queueStrip.contains(target)) return;
+    if (!target || queueStrip.contains(target)) return;
+    lastQueueTap = null;
+    if (!selectedQueueKeys.size) return;
     if (target.closest('.image-context-menu, .qc-modal')) return;
     clearQueueSelection();
   }, true);
@@ -12637,7 +12644,10 @@
     const compactBtn = head.querySelector<HTMLElement>('.queue-compact-btn');
     const dotsBtn = head.querySelector<HTMLElement>('.queue-dots-btn');
     const githubBtn = head.querySelector<HTMLElement>('.queue-github-plan-btn');
-    if (githubBtn) githubBtn.hidden = !peopleAgentContacts.length || (!queued.length && !scheduled.length);
+    if (githubBtn) {
+      const hideGithub = !peopleAgentContacts.length || (!queued.length && !scheduled.length);
+      if (githubBtn.hidden !== hideGithub) githubBtn.hidden = hideGithub;
+    }
     const searchBtn = head.querySelector<HTMLElement>('.queue-search-btn');
     const transport = head.querySelector<HTMLElement>('.queue-transport');
     const showTransport = queued.length > 0 || scheduled.length > 0;

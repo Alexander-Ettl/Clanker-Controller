@@ -284,7 +284,14 @@
       };
 
       if (!window.attachmentMarkup) {
-        if (!sketch && src) attachDataUrl(src, null, src);
+        const attachUnmarked = () => { if (!sketch && src) attachDataUrl(src, null, src); };
+        // The markup editor ships in the lazily loaded rich-media bundle; without loading it here, Sketch did nothing
+        // and Capture view skipped the editor until some other preview had loaded it.
+        if (!window.clankerLazy?.ensureRichMedia) { attachUnmarked(); return; }
+        void window.clankerLazy.ensureRichMedia().then(() => {
+          if (window.attachmentMarkup) openMarkupForImage({ src, name, items, sketch, existingIndex, onAttached });
+          else attachUnmarked();
+        }, attachUnmarked);
         return;
       }
       void window.attachmentMarkup.open({

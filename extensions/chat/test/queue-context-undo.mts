@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { serveAsset, webviewUri } from './ui-tester/boot.mts';
 
 const require = createRequire(import.meta.url);
 require('./model-fixture.ts').seedModels();
@@ -35,12 +36,11 @@ Module._load = function (request, parent, isMain) {
 const { ChatWindowHost } = require('../extension.ts');
 Module._load = originalLoad;
 
-const media = path.resolve(fileURLToPath(new URL('../media/', import.meta.url)));
 const outDir = fileURLToPath(new URL('../../../out/ui-review/queue-actions/', import.meta.url));
 fs.mkdirSync(outDir, { recursive: true });
 const origin = 'http://127.0.0.1';
 const host = Object.assign(Object.create(ChatWindowHost.prototype), { extensionUri: '/panel', panel: { sidebar: true }, deps: { getModels: () => ({}) }, run: null, activeModelId: 'auto', activeAgent: 'auto', lastRoutedAgent: 'codex' });
-const html = host.renderHtml({ cspSource: origin, asWebviewUri: value => origin + '/' + path.relative('/panel/media', value.fsPath).replaceAll('\\', '/') });
+const html = host.renderHtml({ cspSource: origin, asWebviewUri: webviewUri });
 
 const browser = await chromium.launch({ headless: true });
 try {
@@ -49,10 +49,8 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await page.route(`${origin}/**`, route => {
     const pathname = new URL(route.request().url()).pathname;
-    const file = path.resolve(media, '.' + pathname);
     if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: html });
-    if (!file.startsWith(media + path.sep) || !fs.existsSync(file)) return route.fulfill({ status: 404 });
-    return route.fulfill({ contentType: file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : file.endsWith('.svg') ? 'image/svg+xml' : 'application/octet-stream', body: fs.readFileSync(file) });
+    return serveAsset(route, pathname) ?? route.fulfill({ status: 404 });
   });
   await page.addInitScript(() => {
     window.sent = [];

@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import Module, { createRequire } from 'node:module';
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { serveAsset, webviewUri } from './ui-tester/boot.mts';
 
 const require = createRequire(import.meta.url);
 require('./model-fixture.ts').seedModels();
@@ -15,12 +15,11 @@ Module._load = function (request, parent, isMain) {
 };
 const { ChatWindowHost } = require('../extension.ts');
 Module._load = originalLoad;
-const media = path.resolve(fileURLToPath(new URL('../media/', import.meta.url)));
 const origin = 'http://127.0.0.1';
 const shots = process.env.VOICE_START_SHOTS;
 if (shots) fs.mkdirSync(shots, { recursive: true });
 const host = Object.assign(Object.create(ChatWindowHost.prototype), { extensionUri: '/panel', panel: { sidebar: true }, deps: { getModels: () => ({}) }, run: null, activeModelId: 'auto', activeAgent: 'auto', lastRoutedAgent: 'codex' });
-const html = host.renderHtml({ cspSource: origin, asWebviewUri: value => origin + '/' + path.relative('/panel/media', value.fsPath).replaceAll('\\', '/') });
+const html = host.renderHtml({ cspSource: origin, asWebviewUri: webviewUri });
 const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
 try {
   const page = await browser.newPage({ viewport: { width: 560, height: 700 }, deviceScaleFactor: 2 });
@@ -28,10 +27,8 @@ try {
   page.on('pageerror', error => errors.push(error.message));
   await page.route(`${origin}/**`, route => {
     const pathname = new URL(route.request().url()).pathname;
-    const file = path.resolve(media, '.' + pathname);
     if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: html });
-    if (!file.startsWith(media + path.sep) || !fs.existsSync(file)) return route.fulfill({ status: 404 });
-    return route.fulfill({ contentType: file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : file.endsWith('.svg') ? 'image/svg+xml' : 'application/octet-stream', body: fs.readFileSync(file) });
+    return serveAsset(route, pathname) ?? route.fulfill({ status: 404 });
   });
   await page.addInitScript(() => {
     window.sent = [];
