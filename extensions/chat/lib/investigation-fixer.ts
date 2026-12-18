@@ -91,7 +91,7 @@ function researchSpec(agent, { model, effort, cwd, prompt, env }: Record<string,
   } else if (agent === 'gemini') {
     args = ['--model', model, '--mode', 'plan', '--sandbox', '--disable-slash-commands', '--add-dir', cwd, '--input-format', 'stream-json', '--output-format', 'stream-json'];
     // agy ends a noninteractive turn on a denied command, sometimes reporting SUCCESS with an empty response.
-    const readOnly = 'This is a read-only research run. Terminal commands are unavailable: do not call run_command, command_status or send_command_input (including curl, PowerShell, Python or shell commands). Use the available file-reading tools for files, search_web for searches, and a read-only URL/browser tool for original pages if one is declared in your toolset. Do not assume a URL-reading tool is available. If a source cannot be opened with the available read tools, mark it [BLOCKED] and continue. Never attempt a denied action again or work around its denial. Always return your findings in a final text reply; do not write a result file yourself.';
+    const readOnly = 'This is a read-only research run. Only files inside the project folder can be read; reading anything outside it is denied. Terminal commands are unavailable: do not call run_command, command_status or send_command_input (including curl, PowerShell, Python or shell commands). Use the available file-reading tools for files, search_web for searches, and a read-only URL/browser tool for original pages if one is declared in your toolset. Do not assume a URL-reading tool is available. If a source cannot be opened with the available read tools, mark it [BLOCKED] and continue. Never attempt a denied action again or work around its denial. Always return your findings in a final text reply; do not write a result file yourself.';
     input = `${JSON.stringify({ event: 'user', message: { content: `${readOnly}\n\n${prompt}` } })}\n`;
   } else throw new Error(`No research recipe for ${agent}.`);
   return withShim(agent, found, args, input, env);
@@ -150,8 +150,41 @@ function parseLine(line, state, agent) {
   }
 }
 
+// agy 1.6 ends a noninteractive turn as soon as one tool call is denied (a read outside --add-dir, a terminal command in
+// plan mode) and reports SUCCESS with an empty response. The conversation itself is intact, so resume it and ask for the
+// answer instead of failing the whole task. Two resumes cover a model that tries one more denied path before answering.
+const MAX_DENIAL_RESUMES = 2;
+
+function denialResumeSpec(spec, providerResult, cwd) {
+  const id = providerResult?.conversationId;
+  const denied = (providerResult?.deniedActions || []).map(action => action.display_name || action.action).filter(Boolean);
+  if (!id || !denied.length) return null;
+  const args = [...spec.args];
+  const at = args.indexOf('--conversation');
+  if (at >= 0) args.splice(at, 2);
+  const note = `Your last turn stopped because these actions were denied: ${denied.join(', ')}. Denials are final in this run: do not call them again or work around them. Only files inside ${cwd || 'the project folder'} can be read, and terminal commands are unavailable. Continue with the tools that work and finish with your complete final answer as text; mark anything you could not open as [BLOCKED].`;
+  return { ...spec, args: [...args, '--conversation', id], input: `${JSON.stringify({ event: 'user', message: { content: note } })}\n` };
+}
+
 /** Rejections carry `state` (what the CLI had said so far) and `stderr`, so a caller can still save the partial answer. */
-async function runSpec(spec, agent, { cwd, signal, timeoutMs, idleMs, logFile, onActivity, onStatus, onSpawn, onProgress }: Record<string, any>) {
+async function runSpec(spec, agent, options: Record<string, any>) {
+  let state = await runSpecOnce(spec, agent, options);
+  for (let resumes = 0; agent === 'gemini' && !state.reply.trim() && resumes < MAX_DENIAL_RESUMES; resumes++) {
+    const resume = denialResumeSpec(spec, state.providerResult, options.cwd);
+    if (!resume) break;
+    const tokens = state.tokens;
+    state = await runSpecOnce(resume, agent, options);
+    if (tokens != null) state.tokens = (state.tokens ?? 0) + tokens;
+  }
+  if (agent === 'gemini' && !state.reply.trim()) {
+    const info = state.providerResult;
+    const denied = info?.deniedActions.map(action => action.display_name || action.action).join(', ');
+    throw Object.assign(new Error(`gemini returned no final answer (provider status: ${info?.status || 'no result event'}${denied ? `; denied actions: ${denied}` : ''}). See log.jsonl${info?.conversationId ? `; conversation ${info.conversationId}` : ''}.`), { state, stderr: state.stderr });
+  }
+  return state;
+}
+
+async function runSpecOnce(spec, agent, { cwd, signal, timeoutMs, idleMs, logFile, onActivity, onStatus, onSpawn, onProgress }: Record<string, any>) {
   const state: Record<string, any> = { reply: '', partial: '', tokens: null, errored: false };
   let result;
   try {
@@ -167,11 +200,7 @@ async function runSpec(spec, agent, { cwd, signal, timeoutMs, idleMs, logFile, o
     const detail = state.providerError || result.stderr?.trim().split(/\r?\n/).pop();
     throw Object.assign(new Error(`${agent} did not finish${detail ? `: ${detail.slice(0, 200)}` : '.'}`), { state, stderr: result.stderr });
   }
-  if (agent === 'gemini' && !state.reply.trim()) {
-    const info = state.providerResult;
-    const denied = info?.deniedActions.map(action => action.display_name || action.action).join(', ');
-    throw Object.assign(new Error(`gemini returned no final answer (provider status: ${info?.status || 'no result event'}${denied ? `; denied actions: ${denied}` : ''}). See log.jsonl${info?.conversationId ? `; conversation ${info.conversationId}` : ''}.`), { state, stderr: result.stderr });
-  }
+  Object.defineProperty(state, 'stderr', { value: result.stderr, enumerable: false }); // for the no-answer error, kept out of saved progress
   return state;
 }
 
@@ -188,4 +217,4 @@ async function runReader({ agent, model, cwd, prompt, signal, timeoutMs, idleMs 
   return { report: extractJson(state.reply), tokens: state.tokens };
 }
 
-module.exports = { runFixer, runReader, runSpec, fixerSpec, readerSpec, researchSpec, parseLine };
+module.exports = { runFixer, runReader, runSpec, fixerSpec, readerSpec, researchSpec, parseLine, denialResumeSpec };

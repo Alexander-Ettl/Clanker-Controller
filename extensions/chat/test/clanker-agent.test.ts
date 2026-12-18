@@ -134,18 +134,45 @@ test('Copilot API errors keep their diagnostic and partial reply in the failed j
   assert.match(fs.readFileSync(path.join(dir, 'result.md'), 'utf8'), /^> INCOMPLETE:.*401 authentication expired\n\nI found the file\./);
 });
 
-test('Gemini empty SUCCESS after a denied command fails with provider diagnostics, not a fabricated answer', async () => {
+// A stand-in agy: each run appends its argv and stdin to `calls`, then denies (empty SUCCESS) until `answerOnRun`.
+const fakeAgy = (calls, answerOnRun) => () => ({ command: process.execPath, env: {}, input: `${JSON.stringify({ event: 'user', message: { content: 'p' } })}\n`, args: ['-e', `
+  const fs = require('node:fs');
+  const stdin = fs.readFileSync(0, 'utf8');
+  fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ argv: process.argv.slice(1), stdin }) + '\\n');
+  const run = fs.readFileSync(${JSON.stringify(calls)}, 'utf8').trim().split('\\n').length;
+  const result = run >= ${answerOnRun}
+    ? { status: 'SUCCESS', response: 'Answer after resume.', conversation_id: 'conv-1', usage: { input_tokens: 5, output_tokens: 5 } }
+    : { status: 'SUCCESS', response: '', conversation_id: 'conv-1', denied_actions: [{ action: 'read_file', display_name: 'ReadFile' }], usage: { input_tokens: 10, output_tokens: 0 } };
+  console.log(JSON.stringify({ event: 'result', result }));
+`, '--'] });
+
+test('Gemini resumes its conversation after a denied action and saves the answer instead of failing', async () => {
   const cwd = tmp();
-  const raw = { event: 'result', result: { status: 'SUCCESS', response: '', conversation_id: 'denied-conversation', denied_actions: [{ action: 'command', display_name: 'RunCommand' }] } };
-  const spec = () => ({ command: process.execPath, args: ['-e', `console.log(${JSON.stringify(JSON.stringify(raw))})`], env: {}, input: '' });
-  const result = await run(['run', '--to', 'Gemini 4 Argon Medium', '--task', 'denied', '--prompt', 'p', '--cwd', cwd], { inline: true, spec });
+  const calls = path.join(tmp(), 'calls.jsonl');
+  const result = await run(['run', '--to', 'Gemini 4 Argon Medium', '--task', 'resumed', '--prompt', 'p', '--cwd', cwd], { inline: true, spec: fakeAgy(calls, 2) });
+  assert.equal(result.code, 0, result.text);
+  const runs = fs.readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line));
+  assert.equal(runs.length, 2);
+  assert.ok(!runs[0].argv.includes('--conversation'));
+  assert.deepEqual(runs[1].argv.slice(-2), ['--conversation', 'conv-1'], 'the resume continues the same conversation');
+  assert.match(JSON.parse(runs[1].stdin).message.content, /denied: ReadFile[\s\S]*do not call them again[\s\S]*final answer/);
+  const dir = path.join(cwd, '_work', 'clanker', 'resumed');
+  assert.equal(fs.readFileSync(path.join(dir, 'result.md'), 'utf8').trim(), 'Answer after resume.');
+  assert.equal(agent.readStatus(dir).tokens, 20, 'tokens of the denied turn are kept');
+});
+
+test('Gemini that keeps hitting denials fails after two resumes with provider diagnostics, not a fabricated answer', async () => {
+  const cwd = tmp();
+  const calls = path.join(tmp(), 'calls.jsonl');
+  const result = await run(['run', '--to', 'Gemini 4 Argon Medium', '--task', 'denied', '--prompt', 'p', '--cwd', cwd], { inline: true, spec: fakeAgy(calls, 99) });
   assert.equal(result.code, 1);
+  assert.equal(fs.readFileSync(calls, 'utf8').trim().split('\n').length, 3, 'one run plus two resumes, then stop');
   const dir = path.join(cwd, '_work', 'clanker', 'denied');
   const status = JSON.parse(fs.readFileSync(path.join(dir, 'status.json'), 'utf8'));
   assert.equal(status.partialChars, 0);
-  assert.match(status.error, /no final answer.*SUCCESS.*denied actions: RunCommand.*denied-conversation/);
-  assert.deepEqual(status.providerResult.deniedActions, raw.result.denied_actions);
-  assert.match(fs.readFileSync(path.join(dir, 'result.md'), 'utf8'), /^> INCOMPLETE:.*denied actions: RunCommand/);
+  assert.match(status.error, /no final answer.*SUCCESS.*denied actions: ReadFile.*conv-1/);
+  assert.deepEqual(status.providerResult.deniedActions, [{ action: 'read_file', display_name: 'ReadFile' }]);
+  assert.match(fs.readFileSync(path.join(dir, 'result.md'), 'utf8'), /^> INCOMPLETE:.*denied actions: ReadFile/);
 });
 
 test('Gemini completed responses are saved, while an empty response without denial still fails', async () => {
