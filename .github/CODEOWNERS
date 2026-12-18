@@ -1,0 +1,23 @@
+# Owner lane (docs/agent-rules.md R6). Everything not listed here auto-merges on a green, up-to-date CI Gate.
+# Keep this list narrow: every line is a place where agent PRs wait for a human.
+
+# CI, release automation and this file
+/.github/                              @Alexander-Ettl
+
+# Packaging, build and staging scripts, pinned binaries and their patches
+/scripts/package-*.mts                 @Alexander-Ettl
+/scripts/build-*.mts                   @Alexander-Ettl
+/scripts/stage-*.mts                   @Alexander-Ettl
+/scripts/patches/                      @Alexander-Ettl
+/extensions/chat/media/vendor/         @Alexander-Ettl
+/extensions/chat/lib/vendor/           @Alexander-Ettl
+
+# Published identity and wire protocol
+/extensions/chat/package.json          @Alexander-Ettl
+/core/clanker-protocol/                @Alexander-Ettl
+/core/protocol/                        @Alexander-Ettl
+
+# The rules agents work under
+/AGENTS.md                             @Alexander-Ettl
+/docs/agent-rules.md                   @Alexander-Ettl
+/docs/github-first-agent-workflow.md   @Alexander-Ettl
