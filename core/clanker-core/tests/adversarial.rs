@@ -602,7 +602,8 @@ fs.writeSync(1, JSON.stringify({ type: "result", session_id: "sess-big" }) + "\r
             ))),
         ));
 
-        let frames = mux.recv_until(Duration::from_secs(15), |env| {
+        // Debug builds need ~14s to pipe 32 MiB through the framer; returns early on TurnComplete.
+        let frames = mux.recv_until(Duration::from_secs(60), |env| {
             matches!(
                 env,
                 Envelope::Event {
