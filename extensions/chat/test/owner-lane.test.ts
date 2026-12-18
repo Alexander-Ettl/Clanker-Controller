@@ -4,9 +4,11 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
 const root = path.resolve(__dirname, '../../..');
-const load = () => import(path.join(root, 'scripts/owner-lane.mts'));
+// import() needs a file:// URL; a bare absolute path fails on Windows (D:\...).
+const load = () => import(pathToFileURL(path.join(root, 'scripts/owner-lane.mts')).href);
 const CODEOWNERS = fs.readFileSync(path.join(root, '.github/CODEOWNERS'), 'utf8');
 
 test('owner paths from the real CODEOWNERS route a PR to the owner lane; ordinary code stays in the auto lane', async () => {
