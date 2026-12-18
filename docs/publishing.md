@@ -50,7 +50,7 @@ Clanker stores session data in `User/globalStorage/clanker-controller-data/sessi
 - The extension activates on `*` (startup). The packager passes `--allow-star-activation`; narrowing the activation events is a separate performance task.
 - Personal paths were removed from tests and docs, but **git history still contains them**. Rewriting history means force-pushing and breaking everyone's clones, so it needs a deliberate decision before the repo goes public.
 
-### Accelerated STEP kernel
+## Accelerated STEP kernel
 
 Every package ships the accelerated STEP kernel next to the stock OCCT runtime.
 It is ordinary single-threaded WASM, not a native sidecar, and the stock
