@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Builds the Marketplace / Open VSX packages for the extensions. See docs/publishing.md.
-//   node scripts/package-marketplace.mts --publisher <id> [--target linux-x64|win32-x64|universal] [--stage <dir>] [--bin-dir <dir> | --no-bin] [--only chat|theme] [--no-vendor-diet] [--fast-occt-dir <dir>]
+//   node scripts/package-marketplace.mts --publisher <id> [--target linux-x64|win32-x64|universal] [--stage <dir>] [--bin-dir <dir> | --no-bin] [--only chat|theme] [--no-vendor-diet] [--fast-occt-dir <dir> | --no-fast-occt]
 //
 // Why a staging copy: the repo keeps `publisher: "local"` so the installed dev junctions keep their extension ID
 // and chat storage. The published build needs a real publisher, the shared voice-router/lib bundled in, optional
@@ -19,6 +19,7 @@ import { generateManifest, verifyManifestDir } from './build-rust-core.mts';
 import { readPdfjsPackageInfo, syncPdfjs } from './sync-pdfjs.mts';
 import { bundleStagedChatExtension } from './bundle-extension.mts';
 import { stageFastOcct } from './stage-fast-occt.mts';
+import { fetchFastOcct } from './fetch-fast-occt.mts';
 
 const require = createRequire(import.meta.url);
 const { buildVendorManifest } = require('../extensions/chat/lib/vendor-asset-cache.ts');
@@ -43,6 +44,7 @@ const only = opt('only');
 const noBin = args.includes('--no-bin');
 const noVendorDiet = args.includes('--no-vendor-diet');
 const fastOcctArg = opt('fast-occt-dir');
+const noFastOcct = args.includes('--no-fast-occt');
 if (args.includes('--fast-occt-dir') && (!fastOcctArg || fastOcctArg.startsWith('--'))) throw Error('Pass --fast-occt-dir <pinned artifact directory>.');
 const binDirArg = opt('bin-dir');
 const binDir = !noBin && binDirArg ? path.resolve(binDirArg) : null;
@@ -282,7 +284,8 @@ const EXTENSIONS = [
       }
       // A linked/development checkout cannot silently add an unverified runtime to a release.
       fs.rmSync(path.join(dest, 'media', 'vendor', 'occt-fast'), { recursive: true, force: true });
-      if (fastOcctArg) stageFastOcct(path.resolve(fastOcctArg), dest);
+      // By default every package (CI, release, laptop) stages the same CI-built, hash-pinned kernel; a mismatch fails.
+      if (!noFastOcct) stageFastOcct(fastOcctArg ? path.resolve(fastOcctArg) : await fetchFastOcct(), dest);
       applyVendorDiet(dest);
       const webviewOut = path.join(dest, 'media', 'webview-bundle.js');
       const webviewBuild = spawnSync(process.execPath, [path.join(root, 'scripts', 'build-webview.mts'), '--release', `--outfile=${webviewOut}`], { cwd: root, stdio: 'inherit' });

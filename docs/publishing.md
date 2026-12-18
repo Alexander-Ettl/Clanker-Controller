@@ -51,30 +51,39 @@ Clanker stores session data in `User/globalStorage/clanker-controller-data/sessi
 - The extension activates on `*` (startup). The packager passes `--allow-star-activation`; narrowing the activation events is a separate performance task.
 - Personal paths were removed from tests and docs, but **git history still contains them**. Rewriting history means force-pushing and breaking everyone's clones, so it needs a deliberate decision before the repo goes public.
 
-### Optional accelerated STEP kernel (review build only)
+### Accelerated STEP kernel
 
-The normal package and installed stock OCCT path do not change. To stage the
-optional accelerator, build the pinned pair on Linux x64 in a new directory
-outside the checkout. The result is ordinary single-threaded WASM, not a Linux
-sidecar; keep the stock runtime available on every target.
+Every package ships the accelerated STEP kernel next to the stock OCCT runtime.
+It is ordinary single-threaded WASM, not a native sidecar, and the stock
+runtime stays available on every target.
+
+The kernel is built only by the `occt-fast-kernel.yml` workflow, which attests
+build provenance and publishes it as a `occt-fast-<wasm sha8>` prerelease.
+`scripts/patches/occt-fast-artifacts.json` pins that release and both SHA-256s.
+The packager downloads the pinned files with `scripts/fetch-fast-occt.mts` into
+`~/dev/tools/clanker-cache/occt-fast` (`C:\Dev\tools\clanker-cache\occt-fast`,
+or `$CLANKER_FAST_OCCT_CACHE`), verifies the hashes and fails closed on any
+mismatch. A local `build-fast-occt.mts` build is not byte-reproducible (clang's
+wasm exception-handling codegen varies between runs), so never pin one.
 
 ```sh
-node scripts/build-fast-occt.mts --work "$HOME/dev/clanker-fast-occt" --jobs 8
-node scripts/package-marketplace.mts --publisher <id> --only chat --no-bin \
-  --fast-occt-dir "$HOME/dev/clanker-fast-occt/artifact"
+# check the release before re-pinning
+gh attestation verify occt-import-js.wasm --repo Alexander-Ettl/Clanker-Controller
+# stage the pinned kernel into a linked dev install
+node scripts/fetch-fast-occt.mts --dev-stage
+# package without the kernel
+node scripts/package-marketplace.mts --publisher <id> --only chat --no-bin --no-fast-occt
 ```
 
-The packager rejects hashes that do not match the reviewed pair. Nothing
-downloads the added kernel at runtime. It is included only with this flag,
-and only STEP files of at least 1 MiB try it. From 16 through 64 MiB on
-a browser with at least four logical CPUs, the optional reader can mesh
-independent topology groups in four short-lived workers. The other STEP inputs
-use the serial path. IGES and sub-1-MiB STEP keep the stock importer. Worker
-failure discards the partial import and retries the stock kernel; closing
-the preview cancels rather than retrying. No editor-host file reader,
-cross-origin isolation or shared WASM memory is required.
+Only STEP files of at least 1 MiB try the kernel. From 16 through 64 MiB on
+a browser with at least four logical CPUs, the reader can mesh independent
+topology groups in four short-lived workers. The other STEP inputs use the
+serial path. IGES and sub-1-MiB STEP keep the stock importer. A hash mismatch
+in the webview or a worker failure discards the partial import and retries the
+stock kernel; closing the preview cancels rather than retrying. No editor-host
+file reader, cross-origin isolation or shared WASM memory is required.
 
 See the [cold benchmark, limits and reproduction steps](benchmarks/step-group-workers.md).
-Share the corresponding upstream source, both patches, build recipe and notices when distributing it. Do not commit the
-built WASM. Run the cold Chat and Stage benchmark before considering rollout;
-cache reopens do not measure importer performance.
+The release carries `OCCT_LGPL_EXCEPTION.txt`; share the upstream source, both
+patches and the build recipe with any distribution. Run the cold Chat and Stage
+benchmark after re-pinning; cache reopens do not measure importer performance.
