@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { serveAsset, webviewUri } from './ui-tester/boot.mts';
 
 const require = createRequire(import.meta.url);
 require('./model-fixture.ts').seedModels();
@@ -27,17 +28,11 @@ const heroFile = path.join(tmpDir, 'hero-card.png');
 const tinyPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 fs.writeFileSync(heroFile, tinyPng);
 
-const media = path.resolve(fileURLToPath(new URL('../media/', import.meta.url)));
+const _media = path.resolve(fileURLToPath(new URL('../media/', import.meta.url)));
 const origin = 'http://127.0.0.1';
 const host = Object.assign(Object.create(ChatWindowHost.prototype), { extensionUri: uri('/panel'), panel: {}, deps: { getModels: () => ({}), workspaceDir: tmpDir, sessionDir: tmpDir }, run: null, activeModelId: 'auto', activeAgent: 'auto', lastRoutedAgent: 'gemini' });
 // Built webview scripts live outside the repo (see lib/webview-assets.ts); serve them like ui-tester/boot.mts does.
-const { resolveWebviewBundle, externalWebviewOutDir } = require(path.join(fileURLToPath(new URL('..', import.meta.url)), 'lib', 'webview-assets.ts'));
-const webviewDirs = [path.resolve(externalWebviewOutDir()), resolveWebviewBundle()?.dir && path.resolve(resolveWebviewBundle().dir)].filter(Boolean);
-const html = host.renderHtml({ cspSource: origin, asWebviewUri: (value) => {
-  const resolved = path.resolve(value.fsPath);
-  if (webviewDirs.some((dir) => resolved.startsWith(dir + path.sep))) return `${origin}/__webview_dist/${path.basename(resolved)}`;
-  return origin + '/' + path.relative('/panel/media', value.fsPath).replaceAll('\\', '/');
-} });
+const html = host.renderHtml({ cspSource: origin, asWebviewUri: webviewUri });
 
 // 2. Browser flow in both dark and light modes.
 const outDir = path.resolve(fileURLToPath(new URL('../../../out/ui-review', import.meta.url)));
@@ -52,14 +47,8 @@ try {
     page.on('pageerror', (error) => errors.push(error.message));
     await page.route(`${origin}/**`, (route) => {
       const pathname = new URL(route.request().url()).pathname;
-      const file = path.resolve(media, '.' + pathname);
       if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: html });
-      if (pathname.startsWith('/__webview_dist/')) {
-        const built = webviewDirs.map((dir) => path.join(dir, path.basename(pathname))).find((f) => fs.existsSync(f));
-        return built ? route.fulfill({ contentType: 'text/javascript', body: fs.readFileSync(built) }) : route.fulfill({ status: 404 });
-      }
-      if (!file.startsWith(media + path.sep) || !fs.existsSync(file)) return route.fulfill({ status: 404 });
-      return route.fulfill({ contentType: file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : file.endsWith('.svg') ? 'image/svg+xml' : 'application/octet-stream', body: fs.readFileSync(file) });
+      return serveAsset(route, pathname) ?? route.fulfill({ status: 404 });
     });
 
     await page.addInitScript(({ light }) => {

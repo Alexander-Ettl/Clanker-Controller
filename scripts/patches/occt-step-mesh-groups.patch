@@ -1,0 +1,480 @@
+--- a/occt-import-js/src/importer-utils.cpp
++++ b/occt-import-js/src/importer-utils.cpp
+@@ -1,3 +1,14 @@
++#include <emscripten.h>
++#include <BinTools.hxx>
++#include <BinTools_ShapeSet.hxx>
++#include <Poly_Triangulation.hxx>
++#include <Poly_Triangle.hxx>
++#include <TopoDS_Face.hxx>
++#include <TopoDS.hxx>
++#include <sstream>
++#include <cmath>
++#include <cstdint>
++#include <cstdlib>
+ #include <BRep_Builder.hxx>
+ #include <TopoDS_Compound.hxx>
+ #include <TopoDS_Iterator.hxx>
+@@ -122,6 +133,88 @@
+     }
+ }
+ 
++static std::vector<TopoDS_Face> ShardFaces(const TopoDS_Shape& root)
++{
++    std::vector<TopoDS_Face> faces;
++    std::unordered_set<const TopoDS_TShape*> seen;
++    std::vector<TopoDS_Shape> q{root};
++    for(size_t n=0;n<q.size();++n){
++        TopoDS_Shape s=q[n];if(!seen.insert(s.TShape().get()).second)continue;
++        if(s.ShapeType()==TopAbs_FACE)faces.push_back(TopoDS::Face(s));
++        for(TopoDS_Iterator it(s,false,false);it.More();it.Next())q.push_back(it.Value());
++        if(q.size()>1600000)throw Standard_Failure("bounded topology exceeded");
++    }
++    return faces;
++}
++static void MeshWriteI(std::ostream& out,int v){BinTools::PutInteger(out,v);}
++static int MeshReadI(std::istream& in,int max){int x=-1;BinTools::GetInteger(in,x);if(!in||x<0||x>max)throw Standard_Failure("invalid triangle packet count");return x;}
++static void MeshWriteD(std::ostream& out,double v){if(!std::isfinite(v))throw Standard_Failure("invalid coordinate");BinTools::PutReal(out,v);}
++static double MeshReadD(std::istream& in){double v=0;BinTools::GetReal(in,v);if(!in||!std::isfinite(v))throw Standard_Failure("invalid packet coordinate");return v;}
++extern "C" EMSCRIPTEN_KEEPALIVE void* StepGroupAlloc(int n) {if(n<1||n>33554432)return nullptr;return std::malloc(n);}
++extern "C" EMSCRIPTEN_KEEPALIVE void StepGroupFree(void* p){std::free(p);}
++extern "C" EMSCRIPTEN_KEEPALIVE void StepGroupSolve(const char* bytes,int n,double deflection,double angle)
++{
++    if(n<1||n>33554432||!std::isfinite(deflection)||!std::isfinite(angle)||deflection<0||angle<=0)throw Standard_Failure("mesh input envelope");
++    std::istringstream wire(std::string(bytes,n),std::ios::binary);
++    BinTools_ShapeSet geo;geo.SetWithTriangles(true);geo.Read(wire);TopoDS_Shape shape;geo.ReadSubs(shape,wire,geo.NbShapes());
++    if(!wire||shape.IsNull()||wire.peek()!=std::char_traits<char>::eof())throw Standard_Failure("incomplete detached mesh group");
++    const double t=emscripten_get_now();
++    BRepMesh_IncrementalMesh mesh(shape,deflection,false,angle);
++    const double m=emscripten_get_now()-t;
++    auto faces=ShardFaces(shape);
++    std::ostringstream result(std::ios::binary); MeshWriteI(result,faces.size());
++    for(auto& f:faces){
++        TopLoc_Location l; const auto& tri=BRep_Tool::Triangulation(f,l);
++        MeshWriteI(result,tri.IsNull()?0:1); if(tri.IsNull())continue;
++        const int nv=tri->NbNodes(),nt=tri->NbTriangles();
++        MeshWriteI(result,nv);MeshWriteI(result,nt);MeshWriteI(result,tri->HasUVNodes());MeshWriteI(result,tri->HasNormals());MeshWriteD(result,tri->Deflection());
++        for(int i=1;i<=nv;i++){auto p=tri->Node(i);MeshWriteD(result,p.X());MeshWriteD(result,p.Y());MeshWriteD(result,p.Z());}
++        if(tri->HasUVNodes())for(int i=1;i<=nv;i++){auto uv=tri->UVNode(i);MeshWriteD(result,uv.X());MeshWriteD(result,uv.Y());}
++        if(tri->HasNormals())for(int i=1;i<=nv;i++){gp_Vec3f v;tri->Normal(i,v);MeshWriteD(result,v.x());MeshWriteD(result,v.y());MeshWriteD(result,v.z());}
++        for(int i=1;i<=nt;i++){auto a=tri->Triangle(i);for(int j=1;j<=3;j++)MeshWriteI(result,a(j));}
++    }
++    std::string blob=result.str();if(blob.empty()||blob.size()>33554432)throw Standard_Failure("triangle output envelope");
++    EM_ASM({Module['deliver'](HEAPU8.subarray($0,$0+$1),$2);},blob.data(),static_cast<int>(blob.size()),m);
++}
++static std::string ShardInput(const TopoDS_Shape& shape)
++{
++    BinTools_ShapeSet geo;geo.SetWithTriangles(true);geo.SetWithNormals(true);geo.Add(shape);
++    std::ostringstream out(std::ios::binary);geo.Write(out);geo.Write(shape,out);
++    std::string s=out.str();if(!out||s.empty()||s.size()>33554432)throw Standard_Failure("shape shard envelope");return s;
++}
++static void ShardAttach(const std::string& blob,const TopoDS_Shape& root)
++{
++    auto faces=ShardFaces(root); BRep_Builder bb; std::istringstream in(blob,std::ios::binary);
++    int nf=MeshReadI(in,1600000);if(nf!=static_cast<int>(faces.size()))throw Standard_Failure("face identity mismatch");
++    std::vector<Handle(Poly_Triangulation)> checks(nf);
++    for(auto& tri:checks){
++        if(!MeshReadI(in,1))continue;
++        const int nv=MeshReadI(in,2000000), nt=MeshReadI(in,4000000), uv=MeshReadI(in,1), normal=MeshReadI(in,1);
++        // Reject inconsistent allocation demand before reserving native buffers.
++        const int64_t minimum=(24ll+16ll*uv+24ll*normal)*nv+12ll*nt;
++        const auto cursor=in.tellg();if(cursor<0||minimum>static_cast<int64_t>(blob.size())-cursor)throw Standard_Failure("truncated geometry");
++        tri=new Poly_Triangulation(nv,nt,uv,normal);tri->Deflection(MeshReadD(in));
++        for(int i=1;i<=nv;i++){double x=MeshReadD(in),y=MeshReadD(in),z=MeshReadD(in);tri->SetNode(i,gp_Pnt(x,y,z));}
++        if(uv)for(int i=1;i<=nv;i++){double u=MeshReadD(in),v=MeshReadD(in);tri->SetUVNode(i,gp_Pnt2d(u,v));}
++        if(normal)for(int i=1;i<=nv;i++){double x=MeshReadD(in),y=MeshReadD(in),z=MeshReadD(in);tri->SetNormal(i,gp_Vec3f(x,y,z));}
++        for(int i=1;i<=nt;i++){int a=MeshReadI(in,nv),b=MeshReadI(in,nv),c=MeshReadI(in,nv);if(!a||!b||!c)throw Standard_Failure("invalid vertex index");tri->SetTriangle(i,Poly_Triangle(a,b,c));}
++    }
++    if(in.peek()!=std::char_traits<char>::eof())throw Standard_Failure("mesh wire length mismatch");
++    for(size_t i=0;i<faces.size();i++)bb.UpdateFace(faces[i],checks[i]);
++}
++
++// A single import worker owns exactly one in-flight conversion.
++static std::vector<TopoDS_Shape> outstandingGroups;
++static size_t attachedGroups = 0;
++static bool collectingGroups = false;
++void BeginStepGroups(){outstandingGroups.clear(); attachedGroups=0; collectingGroups=true;}
++int EndStepGroups(){collectingGroups=false; return static_cast<int>(outstandingGroups.size());}
++void ExpectStepGroups(){if(collectingGroups||attachedGroups!=outstandingGroups.size())throw Standard_Failure("STEP groups incomplete");}
++void ClearStepGroups(){outstandingGroups.clear();attachedGroups=0;collectingGroups=false;}
++extern "C" EMSCRIPTEN_KEEPALIVE int AttachStepGroup(int id,const char* data,int n){
++ if(collectingGroups || id<0 || static_cast<size_t>(id)!=attachedGroups || attachedGroups>=outstandingGroups.size() || n<=0||n>33554432) return 0;
++ ShardAttach(std::string(data,n),outstandingGroups[attachedGroups]); ++attachedGroups; return 1;
++}
+ namespace {
+ class MeshComponentSets
+ {
+@@ -227,7 +320,11 @@
+             for (std::size_t i : group) builder.Add (ordered, candidates[i]);
+             input = ordered;
+         }
+-        BRepMesh_IncrementalMesh mesh (input, deflection, Standard_False, angle);
++        if (!collectingGroups) { BRepMesh_IncrementalMesh mesh(input,deflection,false,angle);continue; }
++        if(outstandingGroups.size()>=4096)throw Standard_Failure("STEP group limit");
++        auto data=ShardInput(input);
++        int id=static_cast<int>(outstandingGroups.size()); outstandingGroups.push_back(input);
++        EM_ASM({Module['sendStepGroup']($0,HEAPU8.subarray($1,$1+$2),$3,$4)},id,data.data(),static_cast<int>(data.size()),deflection,angle);
+     }
+     return true;
+ }
+--- a/occt-import-js/src/js-interface.cpp
++++ b/occt-import-js/src/js-interface.cpp
+@@ -8,11 +8,19 @@
+ void ClankerBeginColorIndex(bool enabled);
+ void ClankerEndColorIndex();
+ 
++template <typename T>
++static emscripten::val ExportVector (const std::vector<T>& values, bool typed)
++{
++    if (!typed) return emscripten::val::array(values);
++    // Detached copy: a later WASM memory growth must not invalidate previously exported mesh arrays.
++    return emscripten::val(emscripten::typed_memory_view(values.size(), values.data())).call<emscripten::val>("slice");
++}
++
+ class HierarchyWriter
+ {
+ public:
+-    HierarchyWriter (emscripten::val& meshesArr) :
+-        mMeshesArr (meshesArr),
++    HierarchyWriter (emscripten::val& meshesArr, bool typed = false) :
++        mMeshesArr (meshesArr), mTyped(typed),
+         mMeshCount (0)
+     {
+     }
+@@ -53,30 +61,30 @@
+             int triangleCount = 0;
+             int brepFaceCount = 0;
+ 
+-            emscripten::val positionArr (emscripten::val::array ());
+-            emscripten::val normalArr (emscripten::val::array ());
+-            emscripten::val indexArr (emscripten::val::array ());
++            std::vector<double> positionArray;
++            std::vector<double> normalArray;
++            std::vector<std::int32_t> indexArray;
+             emscripten::val brepFaceArr (emscripten::val::array ());
+ 
+             mesh.EnumerateFaces ([&](const Face& face) {
+                 int triangleOffset = triangleCount;
+                 int vertexOffset = vertexCount;
+                 face.EnumerateVertices ([&](double x, double y, double z) {
+-                    positionArr.set (vertexCount * 3, x);
+-                    positionArr.set (vertexCount * 3 + 1, y);
+-                    positionArr.set (vertexCount * 3 + 2, z);
++                    positionArray.push_back (x);
++                    positionArray.push_back (y);
++                    positionArray.push_back (z);
+                     vertexCount += 1;
+                 });
+                 face.EnumerateNormals ([&](double x, double y, double z) {
+-                    normalArr.set (normalCount * 3, x);
+-                    normalArr.set (normalCount * 3 + 1, y);
+-                    normalArr.set (normalCount * 3 + 2, z);
++                    normalArray.push_back (x);
++                    normalArray.push_back (y);
++                    normalArray.push_back (z);
+                     normalCount += 1;
+                 });
+                 face.EnumerateTriangles ([&](int v0, int v1, int v2) {
+-                    indexArr.set (triangleCount * 3, vertexOffset + v0);
+-                    indexArr.set (triangleCount * 3 + 1, vertexOffset + v1);
+-                    indexArr.set (triangleCount * 3 + 2, vertexOffset + v2);
++                    indexArray.push_back (vertexOffset + v0);
++                    indexArray.push_back (vertexOffset + v1);
++                    indexArray.push_back (vertexOffset + v2);
+                     triangleCount += 1;
+                 });
+                 emscripten::val brepFaceObj (emscripten::val::object ());
+@@ -99,17 +107,17 @@
+             emscripten::val attributesObj (emscripten::val::object ());
+ 
+             emscripten::val positionObj (emscripten::val::object ());
+-            positionObj.set ("array", positionArr);
++            positionObj.set ("array", ExportVector (positionArray, mTyped));
+             attributesObj.set ("position", positionObj);
+ 
+             if (vertexCount == normalCount) {
+                 emscripten::val normalObj (emscripten::val::object ());
+-                normalObj.set ("array", normalArr);
++                normalObj.set ("array", ExportVector (normalArray, mTyped));
+                 attributesObj.set ("normal", normalObj);
+             }
+ 
+             emscripten::val indexObj (emscripten::val::object ());
+-            indexObj.set ("array", indexArr);
++            indexObj.set ("array", ExportVector (indexArray, mTyped));
+ 
+             meshObj.set ("attributes", attributesObj);
+             meshObj.set ("index", indexObj);
+@@ -133,6 +141,7 @@
+     }
+ 
+     emscripten::val& mMeshesArr;
++    bool mTyped;
+     int mMeshCount;
+ };
+ 
+@@ -224,6 +233,39 @@
+     return params;
+ }
+ 
++void BeginStepGroups();int EndStepGroups();void ExpectStepGroups();void ClearStepGroups();
++namespace {
++ImporterPtr activeStep;
++ImportParams activeStepParams;
++class PreparedRoot final : public Node {
++public:
++ explicit PreparedRoot(NodePtr n) : original(n), children(n->GetChildren()) {}
++ std::string GetName()const override{return original->GetName();}
++ std::vector<NodePtr> GetChildren()const override{return children;}
++ bool IsMeshNode() const override{return original->IsMeshNode();}
++ void EnumerateMeshes(const std::function<void(const Mesh&)>& visit) const override{original->EnumerateMeshes(visit);}
++private: NodePtr original;std::vector<NodePtr> children;
++};
++NodePtr preparedRoot;
++void DiscardPreparedStep(){preparedRoot.reset();activeStep.reset();ClearStepGroups();}
++int PrepareStepGroups(const emscripten::val& buffer,const emscripten::val& params){
++ if(activeStep)return -1;
++ activeStep=std::make_shared<ImporterStep>();
++ auto bytes=emscripten::convertJSArrayToNumberVector<std::uint8_t>(buffer);
++ activeStepParams=GetImportParams(params);
++ if(activeStep->LoadFile(bytes,activeStepParams)!=Importer::Result::Success){DiscardPreparedStep();return -1;}
++ BeginStepGroups(); preparedRoot=std::make_shared<PreparedRoot>(activeStep->GetRootNode());int count=EndStepGroups(); if(preparedRoot->GetChildren().size()!=1){DiscardPreparedStep();return -1;}return count;
++}
++emscripten::val FinishStepGroupsImpl(bool typed){
++ if(!preparedRoot)throw std::runtime_error("No STEP import to finish");
++ ExpectStepGroups();
++ struct IndexScope{IndexScope(){ClankerBeginColorIndex(true);}~IndexScope(){ClankerEndColorIndex();}} scope;
++ auto result=emscripten::val::object(),tree=emscripten::val::object(),meshes=emscripten::val::array();
++ HierarchyWriter writer(meshes,typed);writer.WriteNode(preparedRoot,tree);result.set("success",true);result.set("root",tree);result.set("meshes",meshes);DiscardPreparedStep();return result;
++}
++emscripten::val FinishStepGroups(){return FinishStepGroupsImpl(false);}
++emscripten::val FinishDisplayStepGroups(){return FinishStepGroupsImpl(true);}
++}
+ emscripten::val ReadStepFile (const emscripten::val& buffer, const emscripten::val& params)
+ {
+     ImporterPtr importer = std::make_shared<ImporterStep> ();
+@@ -262,6 +304,10 @@
+ 
+ EMSCRIPTEN_BINDINGS (occtimportjs)
+ {
++    emscripten::function("PrepareStepGroups",&PrepareStepGroups);
++    emscripten::function("FinishStepGroups",&FinishStepGroups);
++    emscripten::function("FinishDisplayStepGroups",&FinishDisplayStepGroups);
++    emscripten::function("DiscardPreparedStep",&DiscardPreparedStep);
+     emscripten::function<emscripten::val, const std::string&, const emscripten::val&, const emscripten::val&> ("ReadFile", &ReadFile);
+ 
+     emscripten::function<emscripten::val, const emscripten::val&, const emscripten::val&> ("ReadStepFile", &ReadStepFile);
+--- a/occt/src/BinTools/BinTools_LocationSet.cxx
++++ b/occt/src/BinTools/BinTools_LocationSet.cxx
+@@ -1,3 +1,4 @@
++#include <cmath>
+ // Created on: 2004-06-15
+ // Created by: Sergey ZARITCHNY
+ // Copyright (c) 2004-2014 OPEN CASCADE SAS
+@@ -29,27 +30,22 @@
+ //=======================================================================
+ static Standard_IStream& operator >>(Standard_IStream& IS, gp_Trsf& T)
+ {
+-  Standard_Real V1[3],V2[3],V3[3];
+-  Standard_Real V[3];
+-  
+-  BinTools::GetReal(IS, V1[0]);
+-  BinTools::GetReal(IS, V1[1]);
+-  BinTools::GetReal(IS, V1[2]);
+-  BinTools::GetReal(IS,  V[0]);
+-
+-  BinTools::GetReal(IS, V2[0]);
+-  BinTools::GetReal(IS, V2[1]);
+-  BinTools::GetReal(IS, V2[2]);
+-  BinTools::GetReal(IS,  V[1]);
+-
+-  BinTools::GetReal(IS, V3[0]);
+-  BinTools::GetReal(IS, V3[1]);
+-  BinTools::GetReal(IS, V3[2]);
+-  BinTools::GetReal(IS,  V[2]);
+-
+-  T.SetValues(V1[0],V1[1],V1[2],V[0],
+-	      V2[0],V2[1],V2[2],V[1],
+-	      V3[0],V3[1],V3[2],V[2]);
++  // PRIVATE same-version self-produced scratch wire; never accepted from files.
++  Standard_Integer shape=0; Standard_Real scale=0.0, m[9], v[3];
++  BinTools::GetInteger(IS,shape);
++  BinTools::GetReal(IS,scale);
++  for(int j=0;j<9;++j)BinTools::GetReal(IS,m[j]);
++  for(int j=0;j<3;++j)BinTools::GetReal(IS,v[j]);
++  if(!IS || shape < gp_Identity || shape > gp_Other || !std::isfinite(scale) || std::abs(scale)<=gp::Resolution())
++    throw Standard_Failure("invalid private exact location");
++  for(int j=0;j<9;++j)if(!std::isfinite(m[j]))throw Standard_Failure("invalid private rotation");
++  for(int j=0;j<3;++j)if(!std::isfinite(v[j]))throw Standard_Failure("invalid private translation");
++  T.SetScaleFactor(scale);
++  // T is non-const, and both accessors return references to its own mutable fields.
++  gp_Mat& mat=const_cast<gp_Mat&>(T.HVectorialPart());
++  for(int j=0;j<9;++j)mat.SetValue(j/3+1,j%3+1,m[j]);
++  T.SetTranslationPart(gp_Vec(v[0],v[1],v[2]));
++  T.SetForm(static_cast<gp_TrsfForm>(shape));
+   return IS;
+ }
+ 
+@@ -59,24 +55,12 @@
+ //=======================================================================
+ Standard_OStream& operator <<(Standard_OStream& OS,const gp_Trsf& T)
+ {
+-  gp_XYZ V = T.TranslationPart();
+-  gp_Mat M = T.VectorialPart();
+-
+-  BinTools::PutReal(OS, M(1,1));
+-  BinTools::PutReal(OS, M(1,2));
+-  BinTools::PutReal(OS, M(1,3));
+-  BinTools::PutReal(OS,V.Coord(1)); 
+-
+-  BinTools::PutReal(OS, M(2,1));
+-  BinTools::PutReal(OS, M(2,2));
+-  BinTools::PutReal(OS, M(2,3));
+-  BinTools::PutReal(OS,V.Coord(2));  
+-
+-  BinTools::PutReal(OS, M(3,1));
+-  BinTools::PutReal(OS, M(3,2));
+-  BinTools::PutReal(OS, M(3,3));
+-  BinTools::PutReal(OS,V.Coord(3));  
+-
++  BinTools::PutInteger(OS,static_cast<Standard_Integer>(T.Form()));
++  BinTools::PutReal(OS,T.ScaleFactor());
++  const gp_Mat& mat=T.HVectorialPart();
++  for(int j=0;j<9;++j)BinTools::PutReal(OS,mat.Value(j/3+1,j%3+1));
++  const gp_XYZ& v=T.TranslationPart();
++  for(int j=0;j<3;++j)BinTools::PutReal(OS,v.Coord(j+1));
+   return OS;
+ }
+ 
+--- a/occt/src/BinTools/BinTools_CurveSet.cxx
++++ b/occt/src/BinTools/BinTools_CurveSet.cxx
+@@ -1,3 +1,4 @@
++#include <cmath>
+ // Created on: 2004-05-20
+ // Created by: Sergey ZARITCHNY
+ // Copyright (c) 2004-2014 OPEN CASCADE SAS
+@@ -371,7 +372,7 @@
+   BinTools::GetReal(IS, X);
+   BinTools::GetReal(IS, Y);
+   BinTools::GetReal(IS, Z);
+-  D.SetCoord(X,Y,Z);
++  if(!IS || !(std::abs(X*X+Y*Y+Z*Z-1)<1e-8)) throw Standard_Failure("invalid internal unit vector"); const_cast<gp_XYZ&>(D.XYZ()).SetCoord(X,Y,Z);
+   return IS;
+ }
+ 
+@@ -404,7 +405,7 @@
+   Standard_Real R=0.;
+   IS >> P >> A >> AX >> AY;
+   BinTools::GetReal(IS, R);
+-  C = new Geom_Circle(gp_Ax2(P,A,AX),R);
++  C = new Geom_Circle(([](const gp_Pnt& p,const gp_Dir& a,const gp_Dir& x,const gp_Dir& y){gp_Ax2 f; f.SetLocation(p); const_cast<gp_Dir&>(f.Direction())=a; const_cast<gp_Dir&>(f.XDirection())=x; const_cast<gp_Dir&>(f.YDirection())=y; return f;})(P,A,AX,AY),R);
+   return IS;
+ }
+ 
+@@ -422,7 +423,7 @@
+   IS >> P >> A >> AX >> AY;
+   BinTools::GetReal(IS, R1);
+   BinTools::GetReal(IS, R2);
+-  E = new Geom_Ellipse(gp_Ax2(P,A,AX),R1,R2);
++  E = new Geom_Ellipse(([](const gp_Pnt& p,const gp_Dir& a,const gp_Dir& x,const gp_Dir& y){gp_Ax2 f; f.SetLocation(p); const_cast<gp_Dir&>(f.Direction())=a; const_cast<gp_Dir&>(f.XDirection())=x; const_cast<gp_Dir&>(f.YDirection())=y; return f;})(P,A,AX,AY),R1,R2);
+   return IS;
+ }
+ 
+@@ -439,7 +440,7 @@
+   Standard_Real R1=0.;
+   IS >> P >> A >> AX >> AY;
+   BinTools::GetReal(IS, R1);
+-  C = new Geom_Parabola(gp_Ax2(P,A,AX),R1);
++  C = new Geom_Parabola(([](const gp_Pnt& p,const gp_Dir& a,const gp_Dir& x,const gp_Dir& y){gp_Ax2 f; f.SetLocation(p); const_cast<gp_Dir&>(f.Direction())=a; const_cast<gp_Dir&>(f.XDirection())=x; const_cast<gp_Dir&>(f.YDirection())=y; return f;})(P,A,AX,AY),R1);
+   return IS;
+ }
+ 
+@@ -457,7 +458,7 @@
+   IS >> P >> A >> AX >> AY;
+   BinTools::GetReal(IS, R1);
+   BinTools::GetReal(IS, R2);
+-  H = new Geom_Hyperbola(gp_Ax2(P,A,AX),R1,R2);
++  H = new Geom_Hyperbola(([](const gp_Pnt& p,const gp_Dir& a,const gp_Dir& x,const gp_Dir& y){gp_Ax2 f; f.SetLocation(p); const_cast<gp_Dir&>(f.Direction())=a; const_cast<gp_Dir&>(f.XDirection())=x; const_cast<gp_Dir&>(f.YDirection())=y; return f;})(P,A,AX,AY),R1,R2);
+   return IS;
+ }
+ 
+--- a/occt/src/BinTools/BinTools_SurfaceSet.cxx
++++ b/occt/src/BinTools/BinTools_SurfaceSet.cxx
+@@ -1,3 +1,4 @@
++#include <cmath>
+ // Created on: 2004-05-20
+ // Created by: Sergey ZARITCHNY
+ // Copyright (c) 2004-2014 OPEN CASCADE SAS
+@@ -446,7 +447,7 @@
+   BinTools::GetReal(IS, X);
+   BinTools::GetReal(IS, Y);
+   BinTools::GetReal(IS, Z);
+-  D.SetCoord(X,Y,Z);
++  if(!IS || !(std::abs(X*X+Y*Y+Z*Z-1)<1e-8)) throw Standard_Failure("invalid internal unit vector"); const_cast<gp_XYZ&>(D.XYZ()).SetCoord(X,Y,Z);
+   return IS;
+ }
+ 
+@@ -460,10 +461,7 @@
+   gp_Pnt P(0.,0.,0.);
+   gp_Dir A(1.,0.,0.),AX(1.,0.,0.),AY(1.,0.,0.);
+   IS >> P >> A >> AX >> AY;
+-  gp_Ax3 ax3(P,A,AX);
+-  if (AY.DotCross(A,AX) < 0)
+-    ax3.YReverse();
+-  A3 = ax3;
++  A3.SetLocation(P); const_cast<gp_Dir&>(A3.Direction())=A; const_cast<gp_Dir&>(A3.XDirection())=AX; const_cast<gp_Dir&>(A3.YDirection())=AY;
+   return IS;
+ }
+ 
+--- a/occt/src/BinTools/BinTools_Curve2dSet.cxx
++++ b/occt/src/BinTools/BinTools_Curve2dSet.cxx
+@@ -1,3 +1,4 @@
++#include <cmath>
+ // Created on: 2004-05-18
+ // Created by: Sergey ZARITCHNY
+ // Copyright (c) 2004-2014 OPEN CASCADE SAS
+@@ -360,7 +361,7 @@
+   Standard_Real X=0.,Y=0.;
+   BinTools::GetReal(IS, X);
+   BinTools::GetReal(IS, Y);
+-  D.SetCoord(X,Y);
++  if(!IS || !(std::abs(X*X+Y*Y-1)<1e-8)) throw Standard_Failure("invalid internal unit vector"); const_cast<gp_XY&>(D.XY()).SetCoord(X,Y);
+   return IS;
+ }
+ 
+@@ -392,7 +393,7 @@
+   Standard_Real R=0.;
+   IS >> P >> AX >> AY;
+   BinTools::GetReal(IS, R);
+-  C = new Geom2d_Circle(gp_Ax22d(P,AX,AY),R);
++  C = new Geom2d_Circle(([](const gp_Pnt2d& p,const gp_Dir2d& x,const gp_Dir2d& y){gp_Ax22d f; f.SetLocation(p); const_cast<gp_Dir2d&>(f.XDirection())=x; const_cast<gp_Dir2d&>(f.YDirection())=y; return f;})(P,AX,AY),R);
+   return IS;
+ }
+ 
+@@ -410,7 +411,7 @@
+   IS >> P >> AX >> AY;
+   BinTools::GetReal(IS, R1);
+   BinTools::GetReal(IS, R2);
+-  E = new Geom2d_Ellipse(gp_Ax22d(P,AX,AY),R1,R2);
++  E = new Geom2d_Ellipse(([](const gp_Pnt2d& p,const gp_Dir2d& x,const gp_Dir2d& y){gp_Ax22d f; f.SetLocation(p); const_cast<gp_Dir2d&>(f.XDirection())=x; const_cast<gp_Dir2d&>(f.YDirection())=y; return f;})(P,AX,AY),R1,R2);
+   return IS;
+ }
+ 
+@@ -427,7 +428,7 @@
+   Standard_Real R1=0.;
+   IS >> P >> AX >> AY;
+   BinTools::GetReal(IS, R1);
+-  C = new Geom2d_Parabola(gp_Ax22d(P,AX,AY),R1);
++  C = new Geom2d_Parabola(([](const gp_Pnt2d& p,const gp_Dir2d& x,const gp_Dir2d& y){gp_Ax22d f; f.SetLocation(p); const_cast<gp_Dir2d&>(f.XDirection())=x; const_cast<gp_Dir2d&>(f.YDirection())=y; return f;})(P,AX,AY),R1);
+   return IS;
+ }
+ 
+@@ -445,7 +446,7 @@
+   IS >> P >> AX >> AY;
+   BinTools::GetReal(IS, R1);
+   BinTools::GetReal(IS, R2);
+-  H = new Geom2d_Hyperbola(gp_Ax22d(P,AX,AY),R1,R2);
++  H = new Geom2d_Hyperbola(([](const gp_Pnt2d& p,const gp_Dir2d& x,const gp_Dir2d& y){gp_Ax22d f; f.SetLocation(p); const_cast<gp_Dir2d&>(f.XDirection())=x; const_cast<gp_Dir2d&>(f.YDirection())=y; return f;})(P,AX,AY),R1,R2);
+   return IS;
+ }
+ 

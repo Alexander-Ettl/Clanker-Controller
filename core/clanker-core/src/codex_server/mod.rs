@@ -258,7 +258,7 @@ impl CodexAppServerDriver {
 
     /// Disposes the persistent server connection (e.g., on chat close or idle timeout).
     pub fn dispose(&mut self) -> Vec<DriverAction> {
-        let mut actions = self.cancel(false);
+        let mut actions = self.cancel_internal(false, false);
         if self.server_state != ServerState::Disconnected {
             actions.push(DriverAction::CloseStdin);
             actions.push(DriverAction::KillChild);
@@ -980,6 +980,14 @@ impl CodexAppServerDriver {
         let Some(meta) = self.in_flight.remove(&key) else {
             return;
         };
+        if let InFlightRequest::TurnStart { generation } = &meta {
+            if *generation == self.generation && self.codex_active && is_writer_lock_error(message)
+            {
+                if let Some(turn) = &mut self.current_turn {
+                    turn.cmd.resume.clone_from(&self.codex_thread_id);
+                }
+            }
+        }
         match meta {
             InFlightRequest::TurnInterrupt => {
                 // Interrupt barrier resolves even if turn/interrupt failed.
@@ -1699,7 +1707,15 @@ impl ProviderDriver for CodexAppServerDriver {
     }
 
     fn cancel(&mut self, interrupt: bool) -> Vec<DriverAction> {
-        self.cancel_internal(interrupt, false)
+        let arm_idle = self.is_active() && self.server_state != ServerState::Disconnected;
+        let mut actions = self.cancel_internal(interrupt, false);
+        if arm_idle {
+            let idle_ms = self.effective_idle_ms(self.current_turn.as_ref());
+            if idle_ms > 0 {
+                actions.push(DriverAction::ArmIdleWarm { idle_ms });
+            }
+        }
+        actions
     }
 
     fn finish(&mut self, status: DriverFinish) -> Vec<DriverAction> {

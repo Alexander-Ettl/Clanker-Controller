@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { serveAsset, webviewUri } from './ui-tester/boot.mts';
 
 const require = createRequire(import.meta.url);
 require('./model-fixture.ts').seedModels();
@@ -39,7 +40,7 @@ const host = Object.assign(Object.create(ChatWindowHost.prototype), {
 });
 const html = host.renderHtml({
   cspSource: origin,
-  asWebviewUri: (value) => origin + '/' + path.relative('/panel/media', value.fsPath).replaceAll('\\', '/'),
+  asWebviewUri: webviewUri,
 });
 
 const models = ['claude-sonnet-5-5:high', 'claude-sonnet-5-5:high', 'claude-sonnet-5-5:high', 'claude-sonnet-5-5:high', 'claude-sonnet-5-5:high', 'claude-sonnet-5-5:high', 'claude-sonnet-5-5:high', 'claude-sonnet-5-5:high'];
@@ -54,13 +55,8 @@ try {
     page.on('pageerror', (error) => errors.push(error.message));
     await page.route(`${origin}/**`, (route) => {
       const pathname = new URL(route.request().url()).pathname;
-      const file = path.resolve(media, '.' + pathname);
       if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: html });
-      if (!file.startsWith(media + path.sep) || !fs.existsSync(file)) return route.fulfill({ status: 404 });
-      return route.fulfill({
-        contentType: file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : file.endsWith('.svg') ? 'image/svg+xml' : 'application/octet-stream',
-        body: fs.readFileSync(file),
-      });
+      return serveAsset(route, pathname) ?? route.fulfill({ status: 404 });
     });
     await page.addInitScript(({ light }) => {
       window.sent = [];

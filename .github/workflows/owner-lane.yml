@@ -1,0 +1,39 @@
+# Labels each pull request as auto lane or owner lane and switches auto-merge off on owner-lane PRs
+# (docs/agent-rules.md R5–R7). Runs on `pull_request`: GitHub blocks `pull_request_target` on public repositories by
+# default, and this is a safety net for one shared account, not a security boundary. The lane rules (CODEOWNERS and
+# scripts/owner-lane.mts) are read from the base commit. On fork PRs the token is read-only, so labelling is skipped.
+name: Owner lane
+
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review, edited, labeled, unlabeled, auto_merge_enabled]
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+
+concurrency:
+  group: owner-lane-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  lane:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          sparse-checkout: |
+            .github/CODEOWNERS
+            scripts/owner-lane.mts
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Classify and apply the lane
+        if: github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/owner-lane.mts

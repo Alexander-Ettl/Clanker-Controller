@@ -224,7 +224,9 @@ mod tests {
         let child_pid = child.pid();
         assert!(is_pid_alive(child_pid), "child should be alive before kill");
 
-        let deadline = Instant::now() + Duration::from_secs(5);
+        // Two cold PowerShell starts routinely exceed 5s on shared Windows CI runners.
+        let wait = if cfg!(windows) { 30 } else { 5 };
+        let deadline = Instant::now() + Duration::from_secs(wait);
         let grandchild_pid: u32 = loop {
             if let Ok(text) = fs::read_to_string(&pid_file) {
                 if let Ok(pid) = text.trim().parse::<u32>() {

@@ -52,3 +52,5 @@ apps/site/public/datenschutz/
 .vscode-test/
 # Private strategy notes (business track); kept local on purpose.
 /docs/v1-strategy.md
+# Accelerated STEP kernel staged for a linked install (node scripts/fetch-fast-occt.mts --dev-stage); never committed.
+extensions/chat/media/vendor/occt-fast/

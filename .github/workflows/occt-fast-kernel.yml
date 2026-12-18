@@ -1,0 +1,88 @@
+# Builds the optional accelerated STEP kernel (occt-import-js JS + WASM) once, in CI, from a chosen ref, attests its
+# provenance and publishes it as a prerelease asset that packaging downloads and verifies by SHA-256.
+# Why CI and not a pinned local build: clang's wasm exception-handling codegen is not deterministic (identical compiles
+# produce different objects), so no two machines can reproduce the same bytes. Trust comes from the attestation of
+# where and how these bytes were built, not from rebuilding them. The tag is `occt-fast-*`, never `v*`, so release.yml
+# does not run.
+name: OCCT fast kernel
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or SHA that contains scripts/build-fast-occt.mts
+        required: true
+        default: main
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: occt-fast-kernel
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Build the kernel from pinned public inputs
+        shell: bash
+        env:
+          REF: ${{ inputs.ref }}
+        run: |
+          set -euo pipefail
+          test -f scripts/build-fast-occt.mts || { echo "::error::$REF has no scripts/build-fast-occt.mts"; exit 1; }
+          node scripts/build-fast-occt.mts --work "$RUNNER_TEMP/occt" --jobs "$(nproc)" | tee "$RUNNER_TEMP/build.json"
+      - name: Describe the artifact
+        id: meta
+        shell: bash
+        run: |
+          set -euo pipefail
+          A="$RUNNER_TEMP/occt/artifact"
+          WASM=$(sha256sum "$A/occt-import-js.wasm" | cut -d' ' -f1)
+          JS=$(sha256sum "$A/occt-import-js.js" | cut -d' ' -f1)
+          echo "dir=$A" >> "$GITHUB_OUTPUT"
+          echo "tag=occt-fast-${WASM:0:8}" >> "$GITHUB_OUTPUT"
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          {
+            echo "### OCCT fast kernel"
+            echo "| file | sha256 |"
+            echo "| --- | --- |"
+            echo "| occt-import-js.js | \`$JS\` |"
+            echo "| occt-import-js.wasm | \`$WASM\` |"
+            echo
+            echo "Pin these in \`scripts/patches/occt-fast-artifacts.json\`."
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            ${{ steps.meta.outputs.dir }}/occt-import-js.js
+            ${{ steps.meta.outputs.dir }}/occt-import-js.wasm
+      - name: Publish the prerelease asset
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          SHA: ${{ steps.meta.outputs.sha }}
+          DIR: ${{ steps.meta.outputs.dir }}
+          REF: ${{ inputs.ref }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "$TAG already exists; leaving it untouched."
+            exit 0
+          fi
+          gh release create "$TAG" --prerelease --target "$SHA" --title "OCCT fast kernel ${TAG#occt-fast-}" \
+            --notes "Built by $RUN_URL from \`$SHA\` ($REF). Verify with \`gh attestation verify <file> -R $REPO\`." \
+            "$DIR/occt-import-js.js" "$DIR/occt-import-js.wasm" "$DIR/manifest.json" "$DIR/OCCT_LGPL_EXCEPTION.txt"

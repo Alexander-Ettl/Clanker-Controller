@@ -103,9 +103,9 @@ export async function queueStability(page) {
   const ids = await order();
   assert.deepEqual(await numbers(), ids.map((_, i) => `#${i + 1}`), 'rows show their place in the send order');
   const rows = page.locator('.turn-queue-item');
-  assert.deepEqual(await rows.first().locator('.turn-queue-actions button').evaluateAll(b => b.map(x => x.getAttribute('aria-label'))), ['Send Now'], 'Send is the only control on the row; move, delete and the rest live in the right-click menu');
+  assert.deepEqual(await rows.first().locator('.turn-queue-actions button').evaluateAll(b => b.map(x => x.getAttribute('aria-label'))), ['Prompt actions', 'Send Now'], 'a row shows only Send and the ⋯ menu; move, delete and the rest live in that menu');
   const sendRight = await rows.first().evaluate(row => {
-    const send = row.querySelector('.turn-queue-actions button').getBoundingClientRect(), model = row.querySelector('.model-pill').getBoundingClientRect();
+    const send = row.querySelector('.turn-queue-actions button[aria-label="Send Now"]').getBoundingClientRect(), model = row.querySelector('.model-pill').getBoundingClientRect();
     return { visible: getComputedStyle(row.querySelector('.turn-queue-actions')).opacity === '1', afterModel: send.left >= model.right - 1 };
   });
   assert.deepEqual(sendRight, { visible: true, afterModel: true }, 'Send is always visible, right of the model');

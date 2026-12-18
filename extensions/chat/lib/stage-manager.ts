@@ -26,6 +26,10 @@ interface PathsModule {
 const { isLoopbackHttpUrl, redactPreviewUrl, renderLivePreviewHtml } = require('./live-preview.ts') as LivePreviewModule;
 const { fetchGithubImageDataUrl } = require('./github-refs.ts') as GithubRefsModule;
 const { extensionRoot } = require('./paths.ts') as PathsModule;
+type FastOcctManifest = { jsSha256: string; wasmSha256: string };
+const { readFastOcctManifest } = require('./cad-fast-occt.ts') as {
+  readFastOcctManifest: (extRoot: string) => FastOcctManifest | null;
+};
 // Webview scripts live in media/ only in a packaged VSIX; a dev/linked checkout builds them to ~/dev/clanker-build.
 const { resolveMediaScriptPath, externalWebviewOutDir } = require('./webview-assets.ts') as {
   resolveMediaScriptPath: (name: string) => { file: string; packaged: boolean } | null;
@@ -59,6 +63,7 @@ interface RenderCadStageHtmlOptions {
   occtWasmUri?: string;
   /** media/ root (trailing slash) the viewer resolves vendor/occt and meshoptimizer against. */
   mediaRootUri?: string;
+  fastOcct?: FastOcctManifest | null;
   model?: CadStageModel;
   upAxis?: string;
   autoOrient?: boolean;
@@ -353,6 +358,7 @@ function renderCadStageHtml({
   occtJsUri = '',
   occtWasmUri = '',
   mediaRootUri = '',
+  fastOcct = null,
   model = {},
   upAxis = 'z',
   autoOrient = true,
@@ -372,6 +378,7 @@ function renderCadStageHtml({
     revision,
     occtJsUri,
     occtWasmUri,
+    fastOcct,
   });
 
   return `<!DOCTYPE html>
@@ -450,6 +457,7 @@ ${styleUri ? `<link rel="stylesheet" href="${escapeHtml(styleUri)}">` : ''}
     const INIT = ${initPayload};
     if (INIT.occtJsUri) window.__CLANKER_OCCT_JS__ = INIT.occtJsUri;
     if (INIT.occtWasmUri) window.__CLANKER_OCCT_WASM__ = INIT.occtWasmUri;
+    window.CLANKER_FAST_OCCT = INIT.fastOcct;
     const canvasEl = document.getElementById('cadStageCanvas');
     const titleEl = document.getElementById('cadStageTitle');
     const revEl = document.getElementById('cadStageRev');
@@ -1023,6 +1031,7 @@ function createStageManager(vscodeApi: VscodeApiLike | null | undefined, opts: S
       cadParsersUri: scriptUri('cad-parsers.js'),
       cadViewerUri: scriptUri('cad-viewer.js'),
       mediaRootUri: mediaUri ? `${assetUri().replace(/\/+$/, '')}/` : '',
+      fastOcct: readFastOcctManifest(extensionRoot()),
       occtJsUri: assetUri('vendor', 'occt', 'occt-import-js.js'),
       occtWasmUri: assetUri('vendor', 'occt', 'occt-import-js.wasm'),
       model,

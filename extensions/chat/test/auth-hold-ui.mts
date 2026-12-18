@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { serveAsset, webviewUri } from './ui-tester/boot.mts';
 
 const require = createRequire(import.meta.url);
 require('./model-fixture.ts').seedModels();
@@ -15,12 +16,11 @@ Module._load = function (request, parent, isMain) {
 };
 const { ChatWindowHost } = require('../extension.ts');
 Module._load = originalLoad;
-const media = path.resolve(fileURLToPath(new URL('../media/', import.meta.url)));
 const out = path.resolve(fileURLToPath(new URL('../../../out/auth-hold-review/', import.meta.url)));
 fs.mkdirSync(out, { recursive: true });
 const origin = 'http://127.0.0.1';
 const host = Object.assign(Object.create(ChatWindowHost.prototype), { extensionUri: '/panel', panel: {}, deps: { getModels: () => ({}) }, run: null, activeModelId: 'auto', activeAgent: 'auto', lastRoutedAgent: 'codex' });
-const html = host.renderHtml({ cspSource: origin, asWebviewUri: value => origin + '/' + path.relative('/panel/media', value.fsPath).replaceAll('\\', '/') });
+const html = host.renderHtml({ cspSource: origin, asWebviewUri: webviewUri });
 const { AuthGate } = require('../lib/auth-gate.ts');
 const { fakeAccounts } = require('./auth-fixture.ts');
 const gateFor = (options) => { const { accounts } = fakeAccounts(options); return new AuthGate({ accounts, pending: () => 3, pollMs: 60000 }); };
@@ -41,10 +41,8 @@ try {
     page.on('console', message => { if (['error', 'warning'].includes(message.type())) errors.push(`${width}: ${message.text()}`); });
     await page.route(`${origin}/**`, route => {
       const pathname = new URL(route.request().url()).pathname;
-      const file = path.resolve(media, '.' + pathname);
       if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: html });
-      if (!file.startsWith(media + path.sep) || !fs.existsSync(file)) return route.fulfill({ status: 404 });
-      return route.fulfill({ contentType: file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : file.endsWith('.svg') ? 'image/svg+xml' : 'application/octet-stream', body: fs.readFileSync(file) });
+      return serveAsset(route, pathname) ?? route.fulfill({ status: 404 });
     });
     await page.addInitScript(() => {
       window.sent = [];

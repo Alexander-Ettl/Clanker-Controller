@@ -812,8 +812,8 @@
     }
   }
 
-  function finalizeScene({ mode, format, unit = 'mm', parts, triList, triFacesList, triGroupsList, edges, texts, fills, points, previewImage, note, version, cadFeatures, assemblyTree, sourceProgram }: Record<string, any>) {
-    const triCount = Math.floor((triList?.length || 0) / 10);
+  function finalizeScene({ mode, format, unit = 'mm', parts, triList, indexedMeshes, triFacesList, triGroupsList, edges, texts, fills, points, previewImage, note, version, cadFeatures, assemblyTree, sourceProgram }: Record<string, any>) {
+    const triCount = indexedMeshes ? indexedMeshes.reduce((n, mesh: ClankerOcctMesh) => n + Math.floor(mesh.index.array.length / 3), 0) : Math.floor((triList?.length || 0) / 10);
     const positions = new Float32Array(triCount * 9);
     const normals = new Float32Array(triCount * 3);
     const triParts = new Int32Array(triCount);
@@ -822,6 +822,49 @@
     const partBounds = parts.map(() => emptyBounds());
     for (const p of parts) { p.triCount = 0; p.edgeCount = 0; p.textCount = 0; p.fillCount = 0; p.pointCount = 0; }
 
+    if (indexedMeshes) {
+      let i = 0, faceBase = 0;
+      for (let pIdx = 0; pIdx < indexedMeshes.length; pIdx++) {
+        const mesh = indexedMeshes[pIdx], ps = mesh.attributes.position.array, ix = mesh.index.array, tc = Math.floor(ix.length / 3);
+        if (Array.isArray(mesh.brep_faces) && mesh.brep_faces.length) {
+          for (let fi = 0; fi < mesh.brep_faces.length; fi++) {
+            const bf = mesh.brep_faces[fi], first = Math.max(0, bf.first | 0), last = Math.min(tc - 1, bf.last | 0);
+            if (last >= first)
+              triFaces.fill(faceBase + fi, i + first, i + last + 1);
+          }
+          faceBase += mesh.brep_faces.length;
+        }
+        const pb = partBounds[pIdx];
+        for (let j = 0; j < tc; j++, i++) {
+          const k = j * 3, a = ix[k] * 3, b = ix[k + 1] * 3, c = ix[k + 2] * 3;
+          const ax = ps[a], ay = ps[a + 1], az = ps[a + 2], bx = ps[b], by = ps[b + 1], bz = ps[b + 2], cx = ps[c], cy = ps[c + 1], cz = ps[c + 2];
+          const p9 = i * 9;
+          positions[p9] = ax;
+          positions[p9 + 1] = ay;
+          positions[p9 + 2] = az;
+          positions[p9 + 3] = bx;
+          positions[p9 + 4] = by;
+          positions[p9 + 5] = bz;
+          positions[p9 + 6] = cx;
+          positions[p9 + 7] = cy;
+          positions[p9 + 8] = cz;
+          const [nx, ny, nz] = faceNormal(ax, ay, az, bx, by, bz, cx, cy, cz);
+          const n3 = i * 3;
+          normals[n3] = nx;
+          normals[n3 + 1] = ny;
+          normals[n3 + 2] = nz;
+          triParts[i] = pIdx;
+          parts[pIdx].triCount += 1;
+          expandBounds(pb, ax, ay, az);
+          expandBounds(pb, bx, by, bz);
+          expandBounds(pb, cx, cy, cz);
+        }
+        if (Number.isFinite(pb.min[0])) {
+          expandBounds(sceneBounds, pb.min[0], pb.min[1], pb.min[2]);
+          expandBounds(sceneBounds, pb.max[0], pb.max[1], pb.max[2]);
+        }
+      }
+    } else {
     for (let i = 0; i < triCount; i++) {
       const o = i * 10;
       const ax = triList[o], ay = triList[o + 1], az = triList[o + 2];
@@ -846,6 +889,7 @@
       expandBounds(partBounds[pIdx], cx, cy, cz);
     }
 
+    }
     const cleanEdges = [];
     let hasClear = false;
     for (const edge of edges || []) {
@@ -5214,12 +5258,171 @@
     return revive(JSON.parse(new TextDecoder().decode(bytes.subarray(8, dataStart))));
   }
 
+  // The numeric key must be collision-free on the reference quantization grid; otherwise use the stock map.
+  function buildMeshDataPackedStep(scene: ClankerCadScene) {
+    const triCount = scene.triParts.length, pos = scene.positions, fNorm = scene.normals, tParts = scene.triParts;
+    if (scene.format !== 'STEP' || scene.triFaces?.length !== triCount || !triCount)
+      return buildMeshData(scene);
+    const quant = 2000 / Math.max(1e-4, scene.bounds.radius);
+    const low = scene.bounds.min.map(x => Math.round(x * quant)), high = scene.bounds.max.map(x => Math.round(x * quant));
+    const dx = 1 + high[0] - low[0], dy = 1 + high[1] - low[1], dz = 1 + high[2] - low[2];
+    const capacity = triCount * 3 + 1;
+    if (low.some(x => !Number.isSafeInteger(x)) || high.some(x => !Number.isSafeInteger(x))
+      || dx <= 0 || dy <= 0 || dz <= 0 || !Number.isSafeInteger(dx * dy * dz) || !Number.isSafeInteger(capacity * capacity)
+      || capacity > 0xffffffff)
+      return buildMeshData(scene);
+    const keyOf = (x: number, y: number, z: number) => {
+      const a = Math.round(x * quant) - low[0], b = Math.round(y * quant) - low[1], c = Math.round(z * quant) - low[2];
+      if (!(a >= 0 && a < dx && b >= 0 && b < dy && c >= 0 && c < dz))
+        return -1;
+      return (a * dy + b) * dz + c;
+    };
+    const byPart = new Map<number, Map<number, number>>();
+    const first = new Int32Array(capacity), last = new Int32Array(capacity), next = new Int32Array(capacity);
+    let vertCount = 0, occ = 0;
+    function vertex(part: number, key: number, i: number) {
+      let map = byPart.get(part);
+      if (!map) {
+        map = new Map();
+        byPart.set(part, map);
+      }
+      let id = map.get(key);
+      const n = ++occ;
+      if (id === undefined) {
+        id = vertCount++;
+        map.set(key, id);
+        first[id] = n;
+      }
+      else
+        next[last[id]] = n;
+      last[id] = n;
+      return id;
+    }
+    const triAreas = new Float32Array(triCount), triIds = new Uint32Array(3 * triCount);
+    type Edge = {
+      part: number;
+      x1: number;
+      y1: number;
+      z1: number;
+      x2: number;
+      y2: number;
+      z2: number;
+      n0: number;
+      count: number;
+      crease: boolean;
+    };
+    const edgeMap = new Map<number, Edge>();
+    const hasEdges = Boolean(scene.edges?.length), isBrep = Boolean(scene.cadFeatures?.faces?.length);
+    const edgeKey = (id1: number, id2: number) => id1 < id2 ? id1 * capacity + id2 : id2 * capacity + id1;
+    function edge(part: number, id1: number, id2: number, x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, i: number) {
+      if (id1 === id2)
+        return;
+      const k = edgeKey(id1, id2);
+      const rec = edgeMap.get(k);
+      if (!rec) {
+        edgeMap.set(k, { part, x1, y1, z1, x2, y2, z2, n0: i, count: 1, crease: false });
+        return;
+      }
+      rec.count++;
+      if (rec.crease)
+        return;
+      const a = rec.n0 * 3, b = i * 3;
+      rec.crease = fNorm[a] * fNorm[b] + fNorm[a + 1] * fNorm[b + 1] + fNorm[a + 2] * fNorm[b + 2] < .895;
+    }
+    for (let i = 0; i < triCount; i++) {
+      const n = i * 9, j = i * 3, p = tParts[i];
+      const ax = pos[n], ay = pos[n + 1], az = pos[n + 2], bx = pos[n + 3], by = pos[n + 4], bz = pos[n + 5], cx = pos[n + 6], cy = pos[n + 7], cz = pos[n + 8];
+      const a = keyOf(ax, ay, az), b = keyOf(bx, by, bz), c = keyOf(cx, cy, cz);
+      if (a < 0 || b < 0 || c < 0)
+        return buildMeshData(scene);
+      const u1 = bx - ax, u2 = by - ay, u3 = bz - az, v1 = cx - ax, v2 = cy - ay, v3 = cz - az;
+      triAreas[i] = Math.max(1e-9, Math.hypot(u2 * v3 - u3 * v2, u3 * v1 - u1 * v3, u1 * v2 - u2 * v1) * .5);
+      const ia = vertex(p, a, i), ib = vertex(p, b, i), ic = vertex(p, c, i);
+      triIds[j] = ia;
+      triIds[j + 1] = ib;
+      triIds[j + 2] = ic;
+      if (!isBrep || !hasEdges) {
+        edge(p, ia, ib, ax, ay, az, bx, by, bz, i);
+        edge(p, ib, ic, bx, by, bz, cx, cy, cz, i);
+        edge(p, ic, ia, cx, cy, cz, ax, ay, az, i);
+      }
+    }
+    const vNormals = new Float32Array(triCount * 9), vAo = new Float32Array(triCount * 3), vPart = new Float32Array(triCount * 3);
+    const groups = meshExplodeGroups(scene), groupIds = groups.ids, vGroup = new Float32Array(triCount * 3);
+    for (let i = 0; i < triCount; i++) {
+      const n3 = i * 3, fnx = fNorm[n3], fny = fNorm[n3 + 1], fnz = fNorm[n3 + 2], part = tParts[i];
+      for (let c = 0; c < 3; c++) {
+        const j = n3 + c, head = first[triIds[j]];
+        let sx = 0, sy = 0, sz = 0, dotSum = 0, dotCnt = 0;
+        for (let m = head; m !== 0; m = next[m]) {
+          const k = ((m - 1) / 3) | 0, kn = k * 3, nx = fNorm[kn], ny = fNorm[kn + 1], nz = fNorm[kn + 2];
+          const d = fnx * nx + fny * ny + fnz * nz;
+          dotSum += d;
+          dotCnt += 1;
+          if (d >= .82) {
+            const w = triAreas[k];
+            sx += nx * w;
+            sy += ny * w;
+            sz += nz * w;
+          }
+        }
+        const len = Math.hypot(sx, sy, sz), out = j * 3;
+        if (len > 1e-9) {
+          vNormals[out] = sx / len;
+          vNormals[out + 1] = sy / len;
+          vNormals[out + 2] = sz / len;
+        }
+        else {
+          vNormals[out] = fnx;
+          vNormals[out + 1] = fny;
+          vNormals[out + 2] = fnz;
+        }
+        const avg = dotCnt > 0 ? dotSum / dotCnt : 1;
+        vAo[j] = .84 + .16 * Math.max(0, Math.min(1, avg));
+        vPart[j] = part;
+        vGroup[j] = groupIds[i];
+      }
+    }
+    const edgeVerts: number[] = [], edgeParts: number[] = [], edgeGroups: number[] = [];
+    for (const rec of edgeMap.values()) {
+      if (!rec.crease && (isBrep || rec.count !== 1))
+        continue;
+      edgeVerts.push(rec.x1, rec.y1, rec.z1, rec.x2, rec.y2, rec.z2);
+      edgeParts.push(rec.part, rec.part);
+      edgeGroups.push(groupIds[rec.n0], groupIds[rec.n0]);
+    }
+    for (const e of scene.edges || []) {
+      const pts = e.points;
+      for (let k = 0; k + 1 < pts.length; k++) {
+        const ax = pts[k][0], ay = pts[k][1], az = pts[k][2] || 0;
+        const bx = pts[k + 1][0], by = pts[k + 1][1], bz = pts[k + 1][2] || 0;
+        if (!isBrep) {
+          const ka = keyOf(ax, ay, az), kb = keyOf(bx, by, bz);
+          if (ka < 0 || kb < 0)
+            return buildMeshData(scene);
+          if (ka === kb)
+            continue;
+          const map = byPart.get(e.part), a = map?.get(ka), b = map?.get(kb);
+          if (a !== undefined && b !== undefined && edgeMap.has(edgeKey(a, b)))
+            continue;
+        }
+        edgeVerts.push(ax, ay, az, bx, by, bz);
+        edgeParts.push(e.part, e.part);
+        const g = groups.byShell ? -1 : e.part;
+        edgeGroups.push(g, g);
+      }
+    }
+    return { triCount, vNormals, vAo, vPart, triAreas, edgePositions: new Float32Array(edgeVerts),
+      edgeParts: new Float32Array(edgeParts), vGroup, edgeGroups: new Float32Array(edgeGroups),
+      groupCount: groups.count, edgeVertCount: edgeParts.length };
+  }
+
   const api = {
     CAD_3D_EXTS, CAD_2D_EXTS, CAD_EXTS, GERBER_EXTS, EXCELLON_EXTS, CPL_EXTS,
     SOURCE_PROGRAM_RULES, listCadProgramDefaults, detectSourceProgram, extractStepProgramHints, extractIgesProgramHints,
     detectAutoOrientation, resolveSceneOrientation,
     isCadExt, formatLabel, inflateRaw,
-    parseSTL, parseOBJ, parseOBJStream, parseSTEP, parseIGES, parse3MF, parsePLY, parseGLTF, parseOFF, parseAMF, parseDXF, parseDWG, parseGerber, parseExcellon, parsePickAndPlace, parseCad, finalizeScene, partColor, encodeScene, decodeScene, buildMeshData,
+    parseSTL, parseOBJ, parseOBJStream, parseSTEP, parseIGES, parse3MF, parsePLY, parseGLTF, parseOFF, parseAMF, parseDXF, parseDWG, parseGerber, parseExcellon, parsePickAndPlace, parseCad, finalizeScene, partColor, encodeScene, decodeScene, buildMeshData, buildMeshDataPackedStep,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else globalThis.cadParsers = api;
