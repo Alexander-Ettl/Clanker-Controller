@@ -324,45 +324,22 @@ function scanSkillDir(dir) {
   return found;
 }
 
+// Every skill is called as `/name`, Codex included: a typed `/name` becomes a skill chip that reaches every
+// agent as a plain `use skill name` line. Codex's own `$name` is not offered because `$1M` reads like a skill.
 function buildSkillCalls(skill) {
   const hint = skill.argumentHint ? ` ${skill.argumentHint}` : '';
-  const mention = `use the ${skill.name} skill`;
   if (skill.disableSlashCommand) {
     return {
-      calls: [{ command: mention, note: 'Mention in prompt' }],
+      calls: [{ command: `use the ${skill.name} skill`, note: 'Mention in prompt' }],
       insert: `Use the ${skill.name} skill: `,
-      insertByAgent: {},
     };
   }
-  if (skill.scope === 'global') {
-    return {
-      calls: [
-        { command: `/${skill.name}${hint}`, note: 'Claude · Antigravity · Copilot' },
-        { command: `$${skill.name}`, note: 'Codex' },
-      ],
-      insert: `/${skill.name} `,
-      insertByAgent: { codex: `$${skill.name} ` },
-    };
-  }
-  const slashProviders = skill.providers.filter((id) => id !== 'codex');
-  const hasCodex = skill.providers.includes('codex');
-  const calls = [];
-  if (slashProviders.length) {
-    calls.push({
-      command: `/${skill.name}${hint}`,
-      note: slashProviders.map((id) => PROVIDER_LABELS[id] || id).join(' · '),
-    });
-  }
-  if (hasCodex) {
-    calls.push({ command: `$${skill.name}`, note: PROVIDER_LABELS.codex });
-  }
-  if (!calls.length) {
-    calls.push({ command: mention, note: 'Mention in prompt' });
-  }
+  const note = skill.scope === 'global'
+    ? 'Every agent'
+    : skill.providers.map((id) => PROVIDER_LABELS[id] || id).join(' · ') || 'Every agent';
   return {
-    calls,
-    insert: slashProviders.length ? `/${skill.name} ` : hasCodex ? `$${skill.name} ` : `Use the ${skill.name} skill: `,
-    insertByAgent: hasCodex ? { codex: `$${skill.name} ` } : {},
+    calls: [{ command: `/${skill.name}${hint}`, note }],
+    insert: `/${skill.name} `,
   };
 }
 

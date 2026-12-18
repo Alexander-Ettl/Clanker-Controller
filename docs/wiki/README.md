@@ -1,10 +1,10 @@
-# Clanker Controller 0.5.9 field guide
+# Clanker Controller field guide
 
-This guide describes what Clanker Controller 0.5.10 does, workflow by workflow, including the single multi-call Rust `clankerd` binary (daemon IPC + `clankerd core` sidecar + native Rust `GrokDriver` + `AcpDriver` `fs/*`/`terminal/*` host callbacks + Tier 3 `ChatStore`/`Scheduler`/`RemoteGateway`/`routine.reduce` RPCs), on-demand SHA-256 cached heavy vendor assets and per-platform lean VSIX targets, 14 lazy-loaded webview bundles (~1.8 MB deferred from startup), **KEY-01** in-app age key management & in-memory decryption, **SECRET-01** Secret Drop keychain vault (`clanker-secret`), **ACP-02..04** unified provider setup / individual model discovery (`via OpenCode`) / ACP usage rings, editor-native VS Code file icons (`ICON-01`), per-style Isometric/Perspective 3D projection (`LIVE3D-02`), allowlisted `vscode.command` bridge (`VSCMD-01`), live Antigravity subagent cards with human-readable `send_message` role labels and inline subagent error notices, multi-slot StageManager, per-project Post-Turn Checks, Intelligent UI blocks, Local Remote Gateway QR pairing, multi-lane Routines, Usage History across 30+ projects, and daily-driver polish. Start with a workflow or search by command, setting or code identifier.
+This guide describes Clanker Controller workflow by workflow, including the single multi-call Rust `clankerd` binary (daemon IPC + `clankerd core` sidecar + native Rust `GrokDriver` + `AcpDriver` `fs/*`/`terminal/*` host callbacks + Tier 3 `ChatStore`/`Scheduler`/`RemoteGateway`/`routine.reduce` RPCs), on-demand SHA-256 cached heavy vendor assets and per-platform lean VSIX targets, 14 lazy-loaded webview bundles (~1.8 MB deferred from startup), **KEY-01** in-app age key management & in-memory decryption, **SECRET-01** Secret Drop keychain vault (`clanker-secret`), **ACP-02..04** unified provider setup / individual model discovery (`via OpenCode`) / ACP usage rings, editor-native VS Code file icons (`ICON-01`), per-style Isometric/Perspective 3D projection (`LIVE3D-02`), allowlisted `vscode.command` bridge (`VSCMD-01`), live Antigravity subagent cards with human-readable `send_message` role labels and inline subagent error notices, multi-slot StageManager, per-project Post-Turn Checks, Intelligent UI blocks, Local Remote Gateway QR pairing, multi-lane Routines, Usage History across 30+ projects, and daily-driver polish. Start with a workflow or search by command, setting or code identifier.
 
 ## Version and coverage
 
-This edition describes Clanker Controller **0.5.10** (prepared on 2026-12-14). [Product inventory](../capabilities.md#L7-L48) · [Command and settings index](operations/entry-point-index.md) · [Rust core facade](../../extensions/chat/lib/rust-engine.ts#L209-L227) · [clankerd IPC client](../../extensions/chat/lib/clankerd-client.ts#L197-L240) · [Extension esbuild bundler](../../scripts/bundle-extension.mts#L1-L40) · [Webview lazy loader](../../extensions/chat/webview-src/platform/lazy-loader.ts#L1-L91)
+The chapter excerpts are taken from the same source tree that built this Atlas. [Product inventory](../capabilities.md#L7-L48) · [Command and settings index](operations/entry-point-index.md) · [Rust core facade](../../extensions/chat/lib/rust-engine.ts#L209-L227) · [clankerd IPC client](../../extensions/chat/lib/clankerd-client.ts#L197-L240) · [Extension esbuild bundler](../../scripts/bundle-extension.mts#L1-L40) · [Webview lazy loader](../../extensions/chat/webview-src/platform/lazy-loader.ts#L1-L91)
 
 ### Highlights
 
@@ -50,7 +50,7 @@ Closing the editor and closing the laptop lid are separate operations. The optio
 
 | Area | Behaviors to preserve |
 | --- | --- |
-| [Atlas](atlas/screens-and-walkthroughs.md) | Browse every chat screen and the radio and consultant walkthroughs, and read the style guide and provider comparison. |
+| [Atlas](atlas/screens-and-walkthroughs.md) | Browse chat screens and walkthroughs, inspect the [component map](/atlas/#style), or [compare quota, retry and sign-in states](atlas/visual-baseline.md#quota-network-or-sign-in). |
 | [Chat](chat/history-and-recovery.md) | Project and worktree identity, composer input, transcript rendering, restore and search. |
 | [Scheduling](scheduling/queued-and-repeating-prompts.md) | In-chat order, clock and reset gates, durable queue, recurrence and editor handoff. |
 | [Providers](providers/turns-and-handoffs.md) | Discovery and identity, session resume, handoffs, output translation, authentication and quota. |

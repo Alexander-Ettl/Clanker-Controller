@@ -710,6 +710,13 @@ test('Slice 1: MentionStore tracks typed spans across edits and atomic Backspace
   assert.equal(bs.start, 6);
 });
 
+test('A dollar amount is never a skill: `$` opens no picker and draws no pill', () => {
+  const text = 'Raise $1M at a $12m cap';
+  assert.equal(CM.triggerAtCaret(text, 'Raise $1M'.length), null);
+  assert.equal(CM.triggerAtCaret('$ponytail', 9), null);
+  assert.deepEqual(CM.createMentionStore().syncWithText(text).spans, []);
+});
+
 test('Slice 1: buildMentionDirectives compiles single @model, multi-model fan-out, and @council', () => {
   const single = CM.buildMentionDirectives({
     text: 'Ask @Claude-Opus-5.5-High about the architecture',

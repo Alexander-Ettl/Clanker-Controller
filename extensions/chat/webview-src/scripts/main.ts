@@ -7391,7 +7391,12 @@
     if (slashCommands === null) slashCommands = [];
     if (!match[1] && !islandMenuOpen(slashMenu)) vscode.postMessage({ type: 'querySlashCommands' });
     // The picked provider's CLI only; Auto shows every CLI's commands.
-    const pool = activeAgent === 'auto' ? slashCommands : slashCommands.filter((command) => command.panel || (command.agent || 'codex') === activeAgent);
+    const cliPool = activeAgent === 'auto' ? slashCommands : slashCommands.filter((command) => command.panel || (command.agent || 'codex') === activeAgent);
+    // Skills are agent-neutral (a picked `/name` becomes a skill chip), so Codex, whose CLI lists none, still offers them here.
+    if (!plusCatalogLoaded) vscode.postMessage({ type: 'requestSkills' });
+    const listed = new Set(cliPool.map((command) => command.name));
+    const pool = [...cliPool, ...(plusCatalog?.skills || []).filter((skill) => !skill.disableSlashCommand && !listed.has(skill.name))
+      .map((skill) => ({ name: skill.name, description: skill.description || '', skill: true }))];
     slashHits = pool.map((command) => [command, slashScore(command, match[1])]).filter(([, score]) => score > 0)
       .sort((a, b) => b[1] - a[1]).slice(0, 50).map(([command]) => command);
     slashIndex = Math.min(slashIndex, Math.max(0, slashHits.length - 1));
@@ -7400,7 +7405,7 @@
       item.className = 'mention-item' + (i === slashIndex ? ' is-active' : '');
       item.setAttribute('role', 'option');
       const name = document.createElement('span'); name.className = 'mention-name'; name.textContent = `/${command.name}`;
-      const description = document.createElement('span'); description.className = 'model-option-hint'; description.textContent = `${command.panel ? 'Clanker' : AGENT_LABELS[command.agent] || 'Codex'}${command.description ? ` · ${command.description}` : ''}`;
+      const description = document.createElement('span'); description.className = 'model-option-hint'; description.textContent = `${command.panel ? 'Clanker' : command.skill ? 'Skill' : AGENT_LABELS[command.agent] || 'Codex'}${command.description ? ` · ${command.description}` : ''}`;
       if (command.description) item.title = command.description; // the hint shows two lines; the rest on hover
       const copy = document.createElement('span'); copy.className = 'model-option-text'; copy.append(name, description);
       item.append(copy);
@@ -7465,35 +7470,6 @@
     const q = String(trigger.query || '').trim();
     const low = q.toLowerCase();
     const sections = [];
-
-    if (trigger.sigil === '$') {
-      if (!plusCatalogLoaded) vscode.postMessage({ type: 'requestSkills' });
-      const skills = (plusCatalog?.skills || [])
-        .map((skill) => [skill, fuzzyScore(skill.name, q)])
-        .filter(([, score]) => score > 0)
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 12)
-        .map(([skill]) => ({
-          kind: 'skill',
-          token: `$${skill.name}`,
-          label: skill.name,
-          sub: skill.description || '',
-          icon: MENTION_KIND_ICONS.skill,
-          meta: { name: skill.name },
-          onPick: () => {
-            attachSkill(skill.name);
-            // Replace the typed `$query` cleanly without leaving stray text
-            const val = promptInput.value;
-            promptInput.value = val.slice(0, trigger.start) + val.slice(trigger.end);
-            promptInput.selectionStart = promptInput.selectionEnd = trigger.start;
-            closeMentionMenu();
-            promptInput.dispatchEvent(new Event('input'));
-            promptInput.focus();
-          },
-        }));
-      if (skills.length) sections.push({ title: 'Skills', items: skills });
-      return sections;
-    }
 
     if (trigger.sigil === '#') {
       const reqId = ++githubRefsReqId;
@@ -8403,9 +8379,9 @@
   }
   function consumeSkillShortcut(submitting = false) {
     let match;
-    while ((match = /^[$/]([^\s/]+)(\s+|$)/.exec(promptInput.value))) {
+    while ((match = /^\/([^\s/]+)(\s+|$)/.exec(promptInput.value))) {
       if (!match[2] && !submitting) break;
-      if (!plusCatalog.skills.some(skill => skill.name === match[1])) break;
+      if (!plusCatalog.skills.some(skill => !skill.disableSlashCommand && skill.name === match[1])) break;
       const start = promptInput.selectionStart, end = promptInput.selectionEnd;
       promptInput.value = promptInput.value.slice(match[0].length);
       promptInput.setSelectionRange(Math.max(0, start - match[0].length), Math.max(0, end - match[0].length));
@@ -14488,7 +14464,7 @@
       })
       .replace(BARE_IMAGE_REF, (_, pre, file) => pre + hold(fileBadge(file, undefined, { bare: true })))
       .replace(new RegExp(`${LINK_LEAD}([\\w.-]+\\.ics)(?=$|[\\s),;!?*_~]|\\.(?=\\s|$|[*_~])|&(?:quot|#39|gt);)`, 'gi'), (_, pre, file) => pre + hold(fileBadge(file)))
-      .replace(/(^|[\s(])(@(?:selection|problems|diff|terminal|view|council)\b|@(?:wt|lane|project|chat):[^\s<)\u0000.,;!?]+|#[1-9]\d{0,5}\b|\$[a-z0-9][a-z0-9_-]{1,40}\b|@[A-Za-z][A-Za-z0-9._-]{2,44}\b)/gi, (whole, pre, tok) => {
+      .replace(/(^|[\s(])(@(?:selection|problems|diff|terminal|view|council)\b|@(?:wt|lane|project|chat):[^\s<)\u0000.,;!?]+|#[1-9]\d{0,5}\b|@[A-Za-z][A-Za-z0-9._-]{2,44}\b)/gi, (whole, pre, tok) => {
         const low = tok.toLowerCase();
         if (tok.startsWith('#')) {
           const num = Number(tok.slice(1));
@@ -14499,9 +14475,6 @@
           const icon = kind === 'issue' ? MENTION_KIND_ICONS.issue : MENTION_KIND_ICONS.pr;
           const tip = ref?.title ? `${kind === 'issue' ? 'Issue' : 'PR'} #${num} · ${ref.title}` : `Inspect #${num}`;
           return pre + hold(`<button type="button" class="sent-mention is-${kind} is-clickable" data-ref-num="${num}"${stateAttr} title="${escapeHtml(tip)}">${icon}<span>${escapeHtml(tok)}</span></button>`);
-        }
-        if (tok.startsWith('$')) {
-          return pre + hold(`<span class="sent-mention is-skill">${MENTION_KIND_ICONS.skill}<span>${escapeHtml(tok)}</span></span>`);
         }
         if (low === '@council') {
           return pre + hold(`<span class="sent-mention is-council">${MENTION_KIND_ICONS.council}<span>${escapeHtml(tok)}</span></span>`);
@@ -26956,7 +26929,7 @@
         if (message.closePeople) closeModal(peopleModal.el);
         if (message.closeOnly) break;
         if (editingQueue) finishQueueEdit();
-        const rawPrefill = (message.insertByAgent && message.insertByAgent[activeAgent]) || message.text || '';
+        const rawPrefill = message.text || '';
         const prefillParts = extractLeadingQuotes(rawPrefill);
         promptInput.value = prefillParts.body;
         selectedSkills = prefillParts.skills;
@@ -27710,7 +27683,9 @@
       }
       case 'turn_emote': {
         if (message.chatId && message.chatId !== currentChatId) break;
-        const nextEmote = typeof message.emoji === 'string' ? message.emoji.trim().slice(0, 16) : '';
+        // Only the model's thought emoji is kept: the host's tool emoji (a shell call was always ⚡) would outlive its tool
+        // and sit beside "Checking" or "Writing"; the pill already draws a tool emoji that matches its own label.
+        const nextEmote = message.source !== 'deterministic' && typeof message.emoji === 'string' ? message.emoji.trim().slice(0, 16) : '';
         if (activeTurnEmote !== nextEmote) {
           activeTurnEmote = nextEmote;
           if (pendingEl.isConnected) renderPendingClock();
@@ -27785,6 +27760,7 @@
         }
         publishAtlasCatalog();
         consumeSkillShortcut();
+        if (document.activeElement === promptInput && slashAtCaret()) updateSlashMenu();
         applyComposerLayout(); // pinned skills take their icons and deleted skills disappear
         if (plusMenuOpen()) { renderPlusMenu(); placePlusMenu(); }
         chatSettings.skills(message);

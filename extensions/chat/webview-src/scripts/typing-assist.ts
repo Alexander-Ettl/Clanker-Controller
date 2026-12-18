@@ -191,7 +191,7 @@
       const value = input.value;
       const decorations = typeof getDecorations === 'function' ? (getDecorations(value) || []) : [];
       const rawDraw = draft === value ? issues() : [];
-      // Mention pills win over spell/grammar underlines so @model, @file, #123 and $skill never squiggle as typos.
+      // Mention pills win over spell/grammar underlines so @model, @file and #123 never squiggle as typos.
       const draw = decorations.length
         ? rawDraw.filter((issue) => !decorations.some((dec) => !(issue.end <= dec.start || issue.start >= dec.end)))
         : rawDraw;

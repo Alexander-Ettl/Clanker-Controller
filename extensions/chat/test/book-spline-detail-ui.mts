@@ -113,7 +113,10 @@ try {
         const path = root.querySelector(selector);
         return path?.getBoundingClientRect().width > 0;
       };
-      return getComputedStyle(root.querySelector('.turn'), '::before').display === 'none'
+      // The BookSpline itself (turn rail, routine spine nodes) is back from detail 3 up, not only the fork paths.
+      const shown = (el, pseudo = null) => Boolean(el) && getComputedStyle(el, pseudo).display !== 'none';
+      return shown(root.querySelector('.turn'), '::before')
+        && shown(root.querySelector('.rtn-head-node'))
         && visiblePath('.ia-manifold.is-fork svg path')
         && visiblePath('.rtn-manifold.is-fork svg path');
     });

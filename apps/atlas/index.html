@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Clanker Atlas</title>
   <link rel="icon" href="/favicon.svg" />
-  <script src="/real-ui/agent-icons.js"></script>
+  <link rel="stylesheet" href="/component-map.css" />
   <script src="/atlas-data.js"></script>
   <script defer src="/media/composer-features.js"></script>
   <script defer src="/compare-composer.js"></script>
@@ -115,15 +115,6 @@
     .cmp-col-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 14px; border-bottom: 1px solid var(--hairline); background: var(--surface-sunk); font-size: var(--text-s); }
     .cmp-col-head b { color: var(--ink); font-weight: 600; }
     .cmp-col-head span { color: var(--mute); font-family: var(--mono); font-size: 11.5px; }
-    .spec-grid { display: flex; flex-direction: column; gap: 16px; }
-    .spec-card { border: 1px solid var(--hairline); border-radius: 14px; background: var(--surface); overflow: hidden; }
-    .spec-card-head { padding: 12px 16px; border-bottom: 1px solid var(--hairline); display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-    .spec-card-head b { font-size: var(--text-l); font-weight: 600; color: var(--ink); }
-    .spec-card-head span { font-size: var(--text-s); color: var(--ink-soft); }
-    .spec-side { padding: 18px; display: flex; flex-direction: column; gap: 12px; min-width: 0; background: #111216; color: #f5f5f7; }
-    html.paper .spec-side { background: #eef0f3; color: #1d1d1f; }
-    .spec-tag { font: 600 11px var(--mono); letter-spacing: 0.04em; text-transform: uppercase; color: var(--mute); display: flex; justify-content: space-between; gap: 8px; }
-    .spec-frame { width: 100%; height: 150px; border: 0; border-radius: 10px; display: block; background: transparent; overflow: hidden; }
     table { width: 100%; border-collapse: collapse; }
     th { text-align: left; font-size: var(--text-s); font-weight: 600; color: var(--mute); padding: 8px 10px; border-bottom: 1px solid var(--hairline-strong); }
     td { padding: 9px 10px; border-bottom: 1px solid var(--hairline); vertical-align: middle; }
@@ -132,15 +123,6 @@
     .sw { display: inline-flex; align-items: center; gap: 9px; font: 400 12px var(--mono); color: var(--ink-soft); white-space: nowrap; }
     .sw i { width: 20px; height: 20px; border-radius: 6px; box-shadow: inset 0 0 0 1px var(--hairline-strong); display: block; flex: none; }
     .sample { color: var(--ink); }
-    .icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 4px; }
-    .icon { border: 0; background: transparent; border-radius: 10px; padding: 14px 8px 10px; display: flex; flex-direction: column; align-items: center; gap: 9px; cursor: copy; color: var(--ink); transition: background-color 160ms var(--ease); }
-    .icon:hover { background: var(--surface); }
-    .icon svg { width: 22px; height: 22px; }
-    .icon img { width: 30px; height: 30px; }
-    .icon span { font-size: var(--text-s); color: var(--ink-soft); }
-    .agents { display: flex; flex-wrap: wrap; gap: 18px 28px; }
-    .agent { display: flex; align-items: center; gap: 10px; font-weight: 500; }
-    .agent svg { width: 26px; height: 26px; }
     /* Competitor matrix. */
     .cmp-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; max-width: 1180px; margin: 0 0 18px; }
     .cmp-kpi { text-align: left; border: 1px solid var(--hairline); border-radius: 12px; background: var(--surface); padding: 12px 14px; cursor: pointer; transition: background-color 160ms var(--ease), border-color 160ms var(--ease); }
@@ -271,8 +253,8 @@
         </div>
         <div class="panes">
           <div class="pane">
-            <div class="pane-label"><b>Clanker Controller</b>0.5.9<a id="chatOpen" target="_blank" rel="noopener">Open alone</a></div>
-            <div class="frame"><iframe id="chatFrame" title="Clanker Controller 0.5.9"></iframe></div>
+            <div class="pane-label"><b>Clanker Controller</b><span data-atlas-version>0.6.4</span><a id="chatOpen" target="_blank" rel="noopener">Open alone</a></div>
+            <div class="frame"><iframe id="chatFrame" title="Clanker Controller 0.6.4"></iframe></div>
           </div>
         </div>
       </section>
@@ -302,25 +284,21 @@
 
     <main class="page" id="page-style" hidden>
       <nav class="list" aria-label="Style guide sections">
-        <button class="item" data-jump="components"><b>Components</b><span>Live specimens from the real CSS</span></button>
-        <button class="item" data-jump="colors"><b>Colors</b><span>Dark and light tokens</span></button>
+        <button class="item" data-jump="principles"><b>Foundations</b><span>Palette and principles</span></button>
+        <button class="item" data-jump="components"><b>Component map</b><span>Navigate the native specimens</span></button>
+        <button class="item" data-jump="colors"><b>Color tokens</b><span>Dark and light references</span></button>
         <button class="item" data-jump="type"><b>Type</b><span>System font stack</span></button>
         <button class="item" data-jump="system"><b>Radii &amp; motion</b><span>Surfaces, corners, easing</span></button>
-        <button class="item" data-jump="icons"><b>Icons</b><span>One stroke set, 16px grid</span></button>
-        <button class="item" data-jump="marks"><b>Agent &amp; project marks</b><span>Provider accents</span></button>
       </nav>
       <div class="doc" id="styleDoc">
-        <div class="doc-head">
-          <div>
-            <h1>Style guide</h1>
-            <p>The Liquid Glass system of Clanker Controller 0.5.9: tokens and components from <code>extensions/chat/media/style.css</code>, shown in the active theme.</p>
-          </div>
-        </div>
-
-        <section id="components">
-          <h2>Components</h2>
-          <p>Live specimens rendered from the real stylesheet in the active theme (toggle <strong>Dark</strong> / <strong>Light</strong> above). Click interactive toggles to feel the surfaces, radii and accents.</p>
-          <div class="spec-grid" id="componentSpecs"></div>
+        <header class="style-intro" id="principles">
+          <h1>Style guide</h1>
+          <p>Let the work lead. Keep the transcript quiet, reserve color for meaning, and use depth to show which controls belong together.</p>
+          <div class="core-palette" id="corePalette" aria-label="Core product colors"></div>
+        </header>
+        <section id="components" aria-labelledby="mapHeading">
+          <div class="map-heading"><div><h2 id="mapHeading">Component map</h2><p>Explore today's interface, grouped by the moment each element appears.</p></div><a href="/atlas/wiki/atlas/visual-baseline/">Coverage guide</a></div>
+          <div id="componentMap"></div>
         </section>
 
         <section id="colors">
@@ -349,21 +327,6 @@
           </div>
         </section>
 
-        <section id="icons">
-          <h2>Icons</h2>
-          <p>Drawn on a 16px grid with a 1.45 stroke so they sit next to VS Code's codicons. Click one to copy its SVG.</p>
-          <div class="icons" id="iconGrid"></div>
-        </section>
-
-        <section id="marks">
-          <h2>Agent and project marks</h2>
-          <p>Each provider keeps one accent color across the rail, model menu and transcript.</p>
-          <div class="cmp-col" style="padding:16px;margin-bottom:20px">
-            <div class="spec-tag" style="margin-bottom:12px"><span>Provider accents</span><span>#ffa66b · #8b5cf6 · #0ea5e9</span></div>
-            <div class="agents" id="agentMarks"></div>
-          </div>
-          <div class="icons" id="projectGrid"></div>
-        </section>
       </div>
     </main>
 
@@ -432,6 +395,8 @@
   <div class="toast" id="toast" role="status"></div>
 
   <script type="module">
+    import { createComponentMap } from "/component-map.js";
+    let componentMap;
     import { ATLAS_EXTRA_SCREENS } from "/baseline-manifest.js";
     const SCREENS = [
       { id: 'empty', guide: 'chat/composer-and-editor-input/', group: 'Start', title: 'Start a chat', sub: 'Project, starters and composer', state: 'empty',
@@ -617,7 +582,11 @@
       document.querySelector('.top .hint').style.visibility = ['style', 'compare', 'auto'].includes(state.page) ? 'hidden' : 'visible';
       if (state.page === 'screens') showScreen(state.screen);
       if (state.page === 'hosts') showHost(state.host);
-      if (state.page === 'style') history.replaceState(null, '', '#style');
+      if (state.page === 'style') {
+        history.replaceState(null, '', '#style');
+        componentMap ??= createComponentMap($('componentMap'), theme);
+      }
+      componentMap?.setActive(state.page === 'style');
       if (state.page === 'compare') renderCompare(true);
       if (state.page === 'auto') {
         if (!$('autoFrame').src) $('autoFrame').src = '/model-selector-flow.html?theme=' + theme();
@@ -630,8 +599,9 @@
       document.documentElement.classList.toggle('paper', paper);
       select('theme', 'data-theme', paper ? 'paper' : 'ink');
       if ($('radioStages')) $('radioStages').href = '/alarm-clock.html?theme=' + theme();
+      componentMap?.themeChanged();
       const msg = { deckTheme: theme() };
-      for (const f of [$('chatFrame'), $('autoFrame'), ...document.querySelectorAll('.spec-frame')]) {
+      for (const f of [$('chatFrame'), $('autoFrame')]) {
         try { f.contentWindow?.postMessage(msg, location.origin); } catch {}
       }
     }
@@ -649,29 +619,20 @@
       $('systemRows').innerHTML = STYLE_SYSTEM.map(([dim, rule]) => `
         <tr><td><b>${dim}</b></td><td style="color:var(--ink-body)">${rule}</td></tr>`).join('');
 
-      const specs = [
-        { part: 'composer', height: 138, title: 'Composer & Dynamic Island', note: '.composer.glass in style.css' },
-        { part: 'messages', height: 185, title: 'Messages & reply hierarchy', note: '.msg-user and .msg-assistant in style.css' },
-        { part: 'tools', height: 175, title: 'Tool steps & command cards', note: '.tool-card: passed, edit and failed' },
-        { part: 'controls', height: 196, title: 'Buttons, switches & detail slider', note: '.cs-btn, .cs-switch and .detail-slider (settings.css, style.css)' },
-        { part: 'notices', height: 136, title: 'Transient notices & context handoff', note: '.chat-notice.is-schedule and .model-handoff-divider' },
-      ];
-
-      $('componentSpecs').innerHTML = specs.map((s) => `
-        <article class="spec-card">
-          <div class="spec-card-head"><b>${s.title}</b><span>${s.note}</span></div>
-          <div class="spec-side"><div class="spec-tag"><span>Real CSS</span><span>extensions/chat/media</span></div><iframe class="spec-frame" data-part="${s.part}" style="height:${s.height}px" src="/components.html?part=${s.part}&theme=${theme()}" title="${s.title}"></iframe></div>
-        </article>`).join('');
-
-      $('iconGrid').innerHTML = UI_ICONS.map(([name, svg]) => `<button class="icon" data-icon="${name}">${svg}<span>${name}</span></button>`).join('');
-      $('projectGrid').innerHTML = PROJECT_ICONS.map(([name, src]) => `<button class="icon" data-copy="${src}"><img src="${src}" alt=""><span>${name}</span></button>`).join('');
-      const marks = [['claude', 'Claude', '#ffa66b'], ['codex', 'Codex', '#8b5cf6'], ['gemini', 'Antigravity', '#0ea5e9']];
-      const renderMarks = (list) => list.map(([id, label, color]) => `<span class="agent" style="color:${color}">${(window.AGENT_ICONS && window.AGENT_ICONS[id]) || ''}<span style="color:var(--ink)">${label}</span></span>`).join('');
-      $('agentMarks').innerHTML = renderMarks(marks);
-      const icons = Object.fromEntries(UI_ICONS);
+      const core = new Set(['--chat-bg', '--eo-surface-solid', '--text-primary', '--accent', '--fg-amber']);
+      for (const [token, role, dark, light] of COLOR_TOKENS.filter(([token]) => core.has(token))) {
+        const sample = document.createElement('div');
+        sample.style.setProperty('--swatch-dark', dark);
+        sample.style.setProperty('--swatch-light', light);
+        const swatch = document.createElement('i');
+        swatch.setAttribute('aria-hidden', 'true');
+        const name = document.createElement('span');
+        name.textContent = role;
+        sample.title = token;
+        sample.append(swatch, name);
+        $('corePalette').append(sample);
+      }
       $('styleDoc').addEventListener('click', (e) => {
-        const icon = e.target.closest('[data-icon]');
-        if (icon) return copy(icons[icon.dataset.icon], `${icon.dataset.icon} icon`);
         const row = e.target.closest('[data-copy]');
         if (row) copy(row.dataset.copy, row.dataset.copy);
       });
@@ -826,11 +787,6 @@
     // Arrow keys pressed inside an embedded screen come back as deckKey messages.
     window.addEventListener('message', (e) => {
       if (e.origin !== location.origin) return;
-      if (e.data?.componentHeight && e.data?.part) {
-        const frame = document.querySelector(`.spec-frame[data-part="${e.data.part}"]`);
-        if (frame) frame.style.height = `${Math.max(88, Math.ceil(e.data.componentHeight))}px`;
-        return;
-      }
       if (e.data?.deckKey === 'ArrowDown' || e.data?.deckKey === 'ArrowRight') step(1);
       if (e.data?.deckKey === 'ArrowUp' || e.data?.deckKey === 'ArrowLeft') step(-1);
     });

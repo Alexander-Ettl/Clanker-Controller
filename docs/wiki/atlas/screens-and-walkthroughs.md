@@ -22,7 +22,7 @@ Select **Consultant brief** to follow a six-turn office workflow with pricing re
 
 **In other apps** shows Clanker beside Blender, Onshape and Ableton Live. **Highlight Clanker additions** outlines what Clanker adds, and holding Space shows the original screenshot. **Compare** lists provider capabilities and how Clanker covers each workflow. **Auto routing** is the flowchart for how Auto picks a model. For a control that operates a paired editor chat, use [Live Composer in Compare](../providers/composer-capabilities.md#use-live-compare).
 
-Use **Style guide** to inspect the Liquid Glass tokens, type scale, radii, icons and provider marks. Components are rendered from the real stylesheet in the active theme, and a click on a token or icon copies it. [Style guide controls](../../../apps/atlas/index.html#L306-L370)
+Open the [Style guide](/atlas/#style) for the palette and a view-only map of component states. Use the map to compare appearances, then use **Screens** to follow a workflow. [How to compare components, including quota and retry cards](visual-baseline.md#review-a-component)
 
 ## Feature coverage
 

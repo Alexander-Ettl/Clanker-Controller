@@ -8140,12 +8140,15 @@ body.vscode-light .live-preview-card.is-stopped {
   box-shadow: 0 8px 32px rgb(0 0 0 / calc(0.35 * var(--shadow-k))), inset 0 1px 0 rgb(var(--sheen) / 0.06), 0 0 0 1px rgba(255, 69, 58, 0.4);
 }
 /* ---------- 5-Level Real-Time Content Detail Cutoff (1 Minimal .. 5 Everything) ---------- */
-/* No decorative BookSpline in the compact transcript; the Agents inspector still floors at detail 3. */
+/* The BookSpline (turn rail, ring and agent connectors) shows at detail 3-5 and is dropped at 1-2. */
 .ia-head-count { display: none; }
-#transcript .turn::before, #transcript .turn::after,
-#transcript :is(.ia-node-diamond, .ia-single)::before,
-#transcript .ia-single .ia-node-diamond { display: none; }
-#transcript .turn:has(> .msg-group-user) { background-image: none; }
+body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .turn::before,
+body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .turn::after {
+  display: none;
+}
+body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .turn:has(> .msg-group-user) {
+  background-image: none;
+}
 body:is([data-detail-level='1'], [data-detail-level='2']) #transcript :is(.ia-node-diamond, .ia-manifold, .ia-col-spine),
 body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .ia-single::before {
   display: none;
@@ -12760,25 +12763,10 @@ body.lg-island.vscode-light:not(.vscode-high-contrast-light) .ig-seam {
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .island-glass-upper { z-index: 3; }
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .island-glass-upper .ig-frost { -webkit-backdrop-filter: var(--ig-upper-blur); backdrop-filter: var(--ig-upper-blur); }
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .island-glass-upper .ig-tint { background: var(--ig-upper-tint); }
-body.lg-island:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light) .island-glass-upper.has-menu:not(.is-css-menu) .ig-tint {
+body.lg-island:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light) .island-glass-upper.has-menu .ig-tint {
   background:
     linear-gradient(to bottom, rgb(var(--popup-rgb) / 0.96) calc(var(--ig-menu-seam, 0px) - 6px), transparent calc(var(--ig-menu-seam, 0px) + 4px)),
     var(--ig-upper-tint);
-}
-body.lg-island:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light) .island-glass-upper.is-css-menu {
-  box-shadow: 0 -6px 24px -4px rgb(0 0 0 / 0.34), 0 2px 10px rgb(0 0 0 / 0.18);
-}
-body.lg-island:not(.vscode-light, .vscode-high-contrast, .vscode-high-contrast-light) .island-glass-upper.is-css-menu .ig-tint {
-  background: linear-gradient(165deg, rgb(var(--sheen) / 0.065), rgb(var(--sheen) / 0.01) 42%, transparent), rgb(var(--popup-rgb) / 0.94);
-}
-body.lg-island.vscode-light:not(.vscode-high-contrast-light) .island-glass-upper.is-css-menu {
-  box-shadow: 0 -4px 18px -2px rgb(0 0 0 / 0.09), 0 1px 4px rgb(0 0 0 / 0.04);
-}
-body.lg-island.vscode-light:not(.vscode-high-contrast-light) .island-glass-upper.is-css-menu .ig-tint {
-  background: linear-gradient(160deg, rgb(255 255 255 / 0.72), rgb(255 255 255 / 0.38) 48%, rgb(255 255 255 / 0.54)), rgb(var(--panel) / 0.78);
-}
-body.lg-island.lg-lightweight:not(.vscode-high-contrast, .vscode-high-contrast-light) .model-menu {
-  border-radius: var(--radius-lg);
 }
 body.lg-island:not(.vscode-high-contrast, .vscode-high-contrast-light) .compose-row {
   position: relative;

@@ -109,22 +109,27 @@ test('emote mode at detailLevel 3, 4, 5, and omitted pairs emoji with truthful f
   }
 });
 
-test('liveEmote overrides deterministic emoji across all detail levels and idle emote deck rotates cleanly', () => {
-  const liveL1 = pickStatusWord({ mode: 'emote', detailLevel: 1, liveEmote: '🧪', toolKind: 'shell', elapsedMs: 5000 });
-  assert.equal(liveL1.emoteOnly, true);
-  assert.equal(liveL1.emoji, '🧪');
-  assert.equal(liveL1.label, '🧪');
-  assert.equal(liveL1.announced, 'Running command');
+test('liveEmote only fills thinking; tool and state labels keep the emoji that matches their words', () => {
+  const shellL1 = pickStatusWord({ mode: 'emote', detailLevel: 1, liveEmote: '⚡', toolKind: 'shell', elapsedMs: 5000 });
+  assert.equal(shellL1.emoteOnly, true);
+  assert.equal(shellL1.emoji, EMOTE_TOOL_MAP.shell);
+  assert.equal(shellL1.announced, 'Running command');
 
-  const liveL2 = pickStatusWord({ mode: 'emote', detailLevel: 2, liveEmote: '🔥', state: 'reasoning', elapsedMs: 5000 });
-  assert.equal(liveL2.emoteOnly, false);
-  assert.equal(liveL2.emoji, '🔥');
-  assert.equal(liveL2.label, 'Thinking');
+  const checking = pickStatusWord({ mode: 'emote', detailLevel: 2, liveEmote: '⚡', state: 'reading_results', elapsedMs: 5000 });
+  assert.equal(checking.label, 'Checking');
+  assert.equal(checking.emoji, '👀');
 
-  const liveL4 = pickStatusWord({ mode: 'emote', detailLevel: 4, liveEmote: '🚀', toolKind: 'edit', toolDisplay: 'Patch', elapsedMs: 5000 });
-  assert.equal(liveL4.emoteOnly, false);
-  assert.equal(liveL4.emoji, '🚀');
-  assert.equal(liveL4.label, 'Running tool · Patch');
+  const writing = pickStatusWord({ mode: 'emote', detailLevel: 2, liveEmote: '⚡', state: 'writing', elapsedMs: 5000 });
+  assert.equal(writing.label, 'Writing');
+  assert.equal(writing.emoji, '✍️');
+
+  const edit = pickStatusWord({ mode: 'emote', detailLevel: 4, liveEmote: '🚀', toolKind: 'edit', toolDisplay: 'Patch', elapsedMs: 5000 });
+  assert.equal(edit.emoji, EMOTE_TOOL_MAP.edit);
+  assert.equal(edit.label, 'Running tool · Patch');
+
+  const thinkingL2 = pickStatusWord({ mode: 'emote', detailLevel: 2, liveEmote: '🔥', state: 'reasoning', elapsedMs: 5000 });
+  assert.equal(thinkingL2.emoji, '🔥', 'the model-picked emoji still shows while it is thinking');
+  assert.equal(thinkingL2.label, 'Thinking');
 
   const seen = new Set();
   for (let step = 0; step < EMOTE_THINK_DECK.length; step++) {

@@ -5733,7 +5733,7 @@ class ChatRun {
         },
         onEmote: (ev) => {
           if (this.disposed || !ev?.emoji) return;
-          this.post({ type: 'turn_emote', chatId: this.chat.id, emoji: ev.emoji, ...(ev.label ? { label: ev.label } : {}) });
+          this.post({ type: 'turn_emote', chatId: this.chat.id, emoji: ev.emoji, source: ev.source, ...(ev.label ? { label: ev.label } : {}) });
         },
         onTapback: (ev) => {
           if (this.disposed || !ev?.emoji) return;

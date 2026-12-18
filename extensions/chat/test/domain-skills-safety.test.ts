@@ -929,12 +929,9 @@ description: Delegate to another model.
     const ponytail = byName.get('ponytail');
     assert.equal(ponytail.scope, 'global');
     assert.equal(ponytail.description, 'Lazy senior dev mode. Smallest change that solves the task.');
-    assert.deepEqual(ponytail.calls, [
-      { command: '/ponytail [lite|full|ultra]', note: 'Claude · Antigravity · Copilot' },
-      { command: '$ponytail', note: 'Codex' },
-    ]);
+    assert.deepEqual(ponytail.calls, [{ command: '/ponytail [lite|full|ultra]', note: 'Every agent' }]);
     assert.equal(ponytail.insert, '/ponytail ');
-    assert.equal(ponytail.insertByAgent.codex, '$ponytail ');
+    assert.equal(ponytail.insertByAgent, undefined, 'no `$name` form for Codex: `$1M` must never read as a skill');
 
     const clankerUi = byName.get('clanker-ui');
     assert.equal(clankerUi.scope, 'global');
@@ -944,8 +941,8 @@ description: Delegate to another model.
     assert.equal(codexSkill.scope, 'provider');
     assert.deepEqual(codexSkill.providers, ['codex']);
     assert.equal(codexSkill.origin, 'builtin');
-    assert.deepEqual(codexSkill.calls, [{ command: '$openai-docs', note: 'Codex' }]);
-    assert.equal(codexSkill.insert, '$openai-docs ');
+    assert.deepEqual(codexSkill.calls, [{ command: '/openai-docs', note: 'Codex' }]);
+    assert.equal(codexSkill.insert, '/openai-docs ');
 
     const claudeSkill = byName.get('claude-only');
     assert.equal(claudeSkill.scope, 'provider');

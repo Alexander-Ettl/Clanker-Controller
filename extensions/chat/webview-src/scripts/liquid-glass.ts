@@ -729,8 +729,8 @@
        (zero SVG <mask>, zero 6-blur islandLight <filter>, zero PAD=40 transparent padding) with lightweight CSS seam
        hairlines when buds are stacked above the composer.
      - The upper slab (upper) stays completely hidden (display:none, zero SVG filters, zero rAF/reads) whenever no
-       .model-menu is open. When a menu opens: lightweight mode renders it as a pure CSS rounded glass surface (zero
-       SVG blurs); refractive mode lazily creates its goo-fused SVG mask/light and tears them down on close. */
+       .model-menu is open. When a menu opens, both modes lazily create its goo-fused SVG mask/light (the liquid neck
+       into the composer) and tear them down on close; only refractive mode adds the rim refraction. */
   function island(doc, gl, upper = false) {
     const row = doc.querySelector('.compose-row');
     const hc = doc.body.classList.contains('vscode-high-contrast') || doc.body.classList.contains('vscode-high-contrast-light');
@@ -745,7 +745,7 @@
     const frost = layer('ig-frost'), tint = layer('ig-tint'), lighting = layer('ig-light');
     let seamsLayer: HTMLDivElement | null = null;
 
-    // Lazily created SVG mask & 6-blur lighting — ONLY used for fused multi-shape menus in refractive mode (upper && !lightweight).
+    // Lazily created SVG mask & 6-blur lighting — ONLY used for the fused composer + open menu (upper slab).
     let maskFilter: Element | null = null;
     let mask: Element | null = null;
     let maskGroup: Element | null = null;
@@ -937,39 +937,8 @@
         }
         wasMenuOpen = true;
 
-        // Lightweight upper menu: pure GPU-composited CSS glass covering the menu rect (0 SVG blurs!).
-        if (gl.lightweight) {
-          let left = menuEntries[0].b.left, top = menuEntries[0].b.top;
-          let right = menuEntries[0].b.right, bottom = menuEntries[0].b.bottom;
-          let r = menuEntries[0].rShown;
-          let maxO = menuEntries[0].o;
-          for (let i = 1; i < menuEntries.length; i++) {
-            const m = menuEntries[i];
-            left = Math.min(left, m.b.left); top = Math.min(top, m.b.top);
-            right = Math.max(right, m.b.right); bottom = Math.max(bottom, m.b.bottom);
-            r = Math.max(r, m.rShown);
-            maxO = Math.max(maxO, m.o);
-          }
-          const ox = left, oy = top, w = right - left, h = bottom - top;
-          const sig = ['css-menu', ox, oy, w, h, r, maxO, light].map((v) => typeof v === 'number' ? Math.round(v * 4) / 4 : v).join('|');
-          // Phase 2 (writes):
-          if (glass.hidden) glass.hidden = false;
-          glass.classList.add('has-menu', 'is-css-slab', 'is-css-menu');
-          if (!doc.body.classList.contains('lg-menu-open')) doc.body.classList.add('lg-menu-open');
-          if (sig === last) return;
-          last = sig;
-          clearSvg();
-          clearLayerMasks();
-          const st = glass.style;
-          st.transform = `translate3d(${num(ox)}px, ${num(oy)}px, 0)`;
-          st.width = `${num(w)}px`;
-          st.height = `${num(h)}px`;
-          st.borderRadius = `${num(r)}px`;
-          st.opacity = maxO < 0.995 ? num(maxO) : '';
-          return;
-        }
-
-        // Refractive upper menu: goo-fused composer + open menu with lazy SVG mask & lighting.
+        // Both modes fuse the open menu into the composer through the goo mask, so the menu keeps its liquid neck;
+        // lightweight only skips the rim refraction. The SVG exists while a menu is open and is torn down on close.
         if (!composerEl || composerEl.hidden) { hideUpper(); return; }
         const cow = composerEl.offsetWidth, coh = composerEl.offsetHeight;
         if (!(cow > 0 && coh > 0)) { hideUpper(); return; }
@@ -989,7 +958,7 @@
         const sig = [ox, oy, w, h, light, ...shapes.map((s) => [s.x, s.y, s.w, s.h, s.rx, s.ry, s.o].map((n) => Math.round(n * 4) / 4).join(','))].join('|');
         // Phase 2 (writes):
         if (glass.hidden) glass.hidden = false;
-        glass.classList.remove('is-css-slab', 'is-css-menu');
+        glass.classList.remove('is-css-slab');
         glass.classList.add('has-menu');
         if (!doc.body.classList.contains('lg-menu-open')) doc.body.classList.add('lg-menu-open');
         if (sig === last) return;
@@ -1019,7 +988,7 @@
         const lightFilter = lightSvg.querySelector('filter');
         lightFilter.setAttribute('width', num(w)); lightFilter.setAttribute('height', num(h));
         lightSvg.querySelector('g').innerHTML = shapeRects(shapes);
-        onDrawn(shapes, w, h, sig, false);
+        if (!gl.lightweight) onDrawn(shapes, w, h, sig, false);
         return;
       }
 

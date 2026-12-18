@@ -18,6 +18,11 @@ require('./deck-catalog.cts').seed();
 const uri = file => ({ fsPath: file, toString: () => file });
 const originalLoad = Module._load;
 Module._load = function (request, parent, isMain) {
+  // Both Atlas and the standalone presentation use this synthetic host. Never discover
+  // the builder's installed programs or embed their absolute paths in demo HTML.
+  if (request === './lib/cad-programs.ts') {
+    return { ...originalLoad.call(this, request, parent, isMain), detectInstalledCadPrograms: () => [] };
+  }
   if (request === 'vscode') return { env: { language: 'en' }, Uri: { file: uri, joinPath: (base, ...parts) => uri(path.join(String(base), ...parts)) }, workspace: { getConfiguration: () => ({ get: (key, fallback) => fallback }) } };
   return originalLoad.call(this, request, parent, isMain);
 };
@@ -36,6 +41,7 @@ let html = host.renderHtml({
 });
 Module._load = originalLoad;
 
+if (!html.includes('window.CAD_DETECTED_PROGRAMS = [];')) throw new Error('Expected an empty CAD program list in the demo');
 html = html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '');
 html = html.replace('<head>', '<head>\n<script src="/real-ui/deck-host.js"></script>');
 
