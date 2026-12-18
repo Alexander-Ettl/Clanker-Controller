@@ -1,0 +1,13 @@
+build,fixture,surface,arm,run,first_full_submit_ms,first_visible_ms,browser_peak_through_frame_KiB,browser_peak_through_cache_capture_KiB,browser_cpu_through_frame_s,browser_cpu_through_cache_capture_s,four_mesh_lanes,triangles,ccs_bytes,ccs_sha256
+marketplace-final-staged-assets,SO101,stage,stock,final-stage-stock-0,36117.4,36131.9,1794680,1854764,43.22,49.97,false,396672,57325912,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+marketplace-final-staged-assets,SO101,stage,opt-in,final-stage-B-1,15761.9,15773.9,966532,1854204,26.91,35.55,true,396672,57325912,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+marketplace-final-staged-assets,SO101,stage,opt-in,final-stage-B-2,17242,17253.4,921948,1767256,28.97,35.68,true,396672,57325912,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+marketplace-final-staged-assets,SO101,stage,stock,final-stage-stock-3,34579.8,34594.8,1831512,1860692,41.8,49.4,false,396672,57325912,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+marketplace-final-staged-assets,SO101,stage,stock,final-stage-stock-4,45190.6,45204.6,1860432,1860432,52.9,62.42,false,396672,57325912,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+marketplace-final-staged-assets,SO101,stage,opt-in,final-stage-B-5,21950.7,21959.3,1005240,1873304,32.25,42.28,true,396672,57325912,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+marketplace-final-staged-assets,SO101,chat,opt-in,final-chat-B-6,23893.1,23912.2,1094064,1962256,37.13,44.63,true,396672,57325912,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+marketplace-final-staged-assets,SO101,chat,stock,final-chat-stock-7,50094.9,50101.3,1872192,1872192,68.7,68.7,false,396672,57325912,f0f72a38fb9d8ad0c7f48d2c24aaf2b14d9e24764e709aa77fb9cfa7cc0216cd
+marketplace-final-staged-assets,Voron,stage,stock,final-stage-stock-8,27128.6,27137.5,1054424,1054424,36.75,40.78,false,113452,16406848,eaacc1fa104fabedf164fb988f6c090a7e6ba4124184f58c9e8e48112b8750a4
+marketplace-final-staged-assets,Voron,stage,opt-in,final-stage-B-9,19539.3,19548.4,778108,972580,26.78,30.05,false,113452,16406848,eaacc1fa104fabedf164fb988f6c090a7e6ba4124184f58c9e8e48112b8750a4
+marketplace-final-staged-assets,as1,stage,opt-in,final-stage-B-10,2007.9,2024.4,538004,568808,4.08,4.92,false,5040,775032,d2d81cb3fef4aa83ed7c6ae382cf52d6a641d330156d259257aaaa9bf8f0aeb6
+marketplace-final-staged-assets,as1,stage,stock,final-stage-stock-11,2003.4,2007.6,537972,565412,4.01,4.92,false,5040,775032,d2d81cb3fef4aa83ed7c6ae382cf52d6a641d330156d259257aaaa9bf8f0aeb6

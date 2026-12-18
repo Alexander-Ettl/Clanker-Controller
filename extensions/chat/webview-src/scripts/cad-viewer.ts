@@ -164,12 +164,13 @@
   const activeViewports = new Set<CadViewportApi>();
   let activeKeyboardViewport: HTMLElement | null = null;
   const assetRoot = new URL('.', (document.currentScript as HTMLScriptElement | null)?.src || document.baseURI);
-  let importWorkerUrl: Promise<string> | null;
-  let importerSources: Promise<string[]> | null;
+  const importWorkerUrls = new Map<string, Promise<string>>();
+  const importerSources = new Map<string, Promise<string[]>>();
   let importerFingerprint: Promise<string> | null;
   let sceneCacheReqSeq = 0;
-  let occtWasmAsset: Promise<{ wasmUrl: string; wasmBinary: Uint8Array; wasmModule: WebAssembly.Module | null }> | null;
+  const occtWasmAssets = new Map<string, Promise<{ wasmUrl: string; wasmBinary: Uint8Array; wasmModule: WebAssembly.Module | null }>>();
   let vendorAssetReqSeq = 0;
+  let optimizedKernelFailed = false;
 
   function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string | null): HTMLElementTagNameMap[K] {
     const node = document.createElement(tag);
@@ -254,11 +255,22 @@
 
   // Fetch the OCCT WASM binary on the main webview thread so VS Code's webview
   // resource loader intercepts it (blob: workers bypass the webview service worker).
-  function loadOcctWasm() {
-    occtWasmAsset ||= ensureOcctWasmUri().then(async (wasmUrl) => {
-      const response = await fetch(wasmUrl);
+  function loadOcctWasm(fast: ClankerFastOcctManifest | null) {
+    const key = fast?.wasmSha256 || 'stock';
+    const current = occtWasmAssets.get(key);
+    if (current) return current;
+    const mediaBase = window.CLANKER_LAZY_ASSETS?.mediaRoot || assetRoot;
+    const uri = fast
+      ? Promise.resolve(new URL('vendor/occt-fast/occt-import-js.wasm', mediaBase).href)
+      : ensureOcctWasmUri();
+    const load = uri.then(async (wasmUrl) => {
+      const response = await fetch(wasmUrl, fast ? { signal: AbortSignal.timeout(10000) } : undefined);
       if (!response.ok) throw new Error(`CAD kernel unavailable (${response.status})`);
-      const bytes = new Uint8Array(await response.arrayBuffer());
+      const buffer = await response.arrayBuffer();
+      if (fast && toHex(await crypto.subtle.digest('SHA-256', buffer)) !== fast.wasmSha256) {
+        throw new Error('Optimized STEP kernel failed integrity validation.');
+      }
+      const bytes = new Uint8Array(buffer);
       if (bytes.length < 4 || bytes[0] !== 0x00 || bytes[1] !== 0x61 || bytes[2] !== 0x73 || bytes[3] !== 0x6d) {
         throw new Error('CAD kernel returned invalid WebAssembly data.');
       }
@@ -267,54 +279,81 @@
       const wasmModule = await WebAssembly.compile(bytes).catch(() => null);
       return { wasmUrl, wasmBinary: bytes, wasmModule };
     }).catch((error) => {
-      occtWasmAsset = null;
+      occtWasmAssets.delete(key);
       throw error;
     });
-    return occtWasmAsset;
+    occtWasmAssets.set(key, load);
+    return load;
   }
 
-  function loadImporterSources(): Promise<string[]> {
+  function loadImporterSources(fast: ClankerFastOcctManifest | null = null): Promise<string[]> {
+    const key = fast?.jsSha256 || 'stock';
+    const current = importerSources.get(key);
+    if (current) return current;
     const mediaBase = window.CLANKER_LAZY_ASSETS?.mediaRoot || assetRoot;
-    importerSources ||= Promise.all([
+    const occtDir = fast ? 'occt-fast' : 'occt';
+    const load = Promise.all([
       { label: 'cad-parsers.js', url: window.CLANKER_LAZY_ASSETS?.cadParsers || new URL('cad-parsers.js', assetRoot).href },
       { label: 'vendor/meshoptimizer/meshopt_simplifier.js', url: new URL('vendor/meshoptimizer/meshopt_simplifier.js', mediaBase).href },
-      { label: 'vendor/occt/occt-import-js.js', url: new URL('vendor/occt/occt-import-js.js', mediaBase).href },
+      { label: 'occt-import-js.js', url: new URL(`vendor/${occtDir}/occt-import-js.js`, mediaBase).href, sha256: fast?.jsSha256 },
       { label: 'cad-import-worker.js', url: window.CLANKER_LAZY_ASSETS?.cadImportWorker || new URL('cad-import-worker.js', assetRoot).href },
-    ].map(async ({ label, url }) => {
-      const response = await fetch(url);
+    ].map(async ({ label, url, sha256 }) => {
+      const response = await fetch(url, sha256 ? { signal: AbortSignal.timeout(10000) } : undefined);
       if (!response.ok) throw new Error(`CAD import component unavailable: ${label}`);
-      return response.text();
+      if (!sha256) return response.text();
+      const bytes = await response.arrayBuffer();
+      if (toHex(await crypto.subtle.digest('SHA-256', bytes)) !== sha256) throw new Error('Optimized STEP loader failed integrity validation.');
+      return new TextDecoder().decode(bytes);
     })).catch(error => {
-      importerSources = null;
+      importerSources.delete(key);
       throw error;
     });
-    return importerSources;
+    importerSources.set(key, load);
+    return load;
   }
 
-  async function importScene(body: ReadableStream<Uint8Array>, name: string, formatOverride?: string, wantCacheBytes = false): Promise<{ scene: ClankerCadScene; cacheBytes: Uint8Array | null }> {
+  async function importScene(body: ReadableStream<Uint8Array>, name: string, formatOverride?: string, wantCacheBytes = false, fast: ClankerFastOcctManifest | null = null): Promise<{ scene: ClankerCadScene; cacheBytes: Uint8Array | null }> {
     const mediaBase = window.CLANKER_LAZY_ASSETS?.mediaRoot || assetRoot;
-    importWorkerUrl ||= loadImporterSources().then(sources => URL.createObjectURL(new Blob([sources.join('\n')], { type: 'text/javascript' }))).catch(error => {
-      importWorkerUrl = null;
-      throw error;
-    });
+    const workerKey = fast?.jsSha256 || 'stock';
+    let workerUri = importWorkerUrls.get(workerKey);
+    if (!workerUri) {
+      workerUri = loadImporterSources(fast).then(sources => URL.createObjectURL(new Blob([sources.join('\n')], { type: 'text/javascript' }))).catch(error => {
+        importWorkerUrls.delete(workerKey);
+        throw error;
+      });
+      importWorkerUrls.set(workerKey, workerUri);
+    }
     const ext = (formatOverride || name.split('.').at(-1) || '').replace(/^\./, '').toLowerCase();
     const needsOcct = /^(stp|step|igs|iges)$/.test(ext);
-    const [workerUrl, occtAsset] = await Promise.all([importWorkerUrl, needsOcct ? loadOcctWasm() : null]);
+    const [workerUrl, occtAsset] = await Promise.all([workerUri, needsOcct ? loadOcctWasm(fast) : null]);
     const worker = new Worker(workerUrl, { type: 'module' });
+    let watchdog: ReturnType<typeof setTimeout>;
+    let onHide: (()=>void)|undefined;
     try {
       return await new Promise((resolve, reject) => {
+        if(fast){
+          watchdog=setTimeout(()=>reject(new Error('Optimized STEP import timed out.')),90000);
+          onHide=()=>reject(new DOMException('CAD preview closed.','AbortError'));
+          window.addEventListener('pagehide',onHide,{once:true});
+        }
         worker.onmessage = ({ data }) => {
           if (data.needWasmBytes) worker.postMessage({ wasmBytes: occtAsset?.wasmBinary || null });
           else if (data.error) reject(new Error(data.error));
-          else resolve({ scene: data.scene, cacheBytes: data.cacheBytes || null });
+          // The unchanged worker emits a CCS blob only after a full OCCT import.
+          // A fast-kernel parse failure must retry stock, not silently take a partial JS preview.
+          else if (fast && !data.cacheBytes) reject(new Error('Optimized STEP import did not produce a complete scene.'));
+          else {
+            if(data.stepMeshRoute==='isolated')document.dispatchEvent(new CustomEvent('clanker:cad-step-lanes'));
+            resolve({ scene:data.scene,cacheBytes:data.cacheBytes||null });
+          }
         };
         worker.onerror = event => reject(new Error(event.message || 'Could not start CAD import'));
         const wasmUrl = occtAsset?.wasmUrl || new URL('vendor/occt/occt-import-js.wasm', mediaBase).href;
         const wasmModule = occtAsset?.wasmModule || null;
         const wasmBinary = wasmModule ? null : occtAsset?.wasmBinary || null;
-        worker.postMessage({ body, name, formatOverride, wasmUrl, wasmBinary, wasmModule, wantCacheBytes }, [body as unknown as Transferable]);
+        worker.postMessage({ body, name, formatOverride, useStepLanes: Boolean(fast), wasmUrl, wasmBinary, wasmModule, wantCacheBytes: wantCacheBytes || Boolean(fast) }, [body as unknown as Transferable]);
       });
-    } finally { worker.terminate(); }
+    } finally { if(watchdog)clearTimeout(watchdog);if(onHide)window.removeEventListener('pagehide',onHide);worker.terminate(); }
   }
 
   // ---------- Persistent scene cache (STEP/IGES) ----------
@@ -378,13 +417,28 @@
     document.dispatchEvent(new CustomEvent('clanker:cad-scene-cache', { detail: { outcome, reason } }));
   }
 
+  function optimizedStepKernel(ext: string, byteLength: number): ClankerFastOcctManifest | null {
+    const fast = window.CLANKER_FAST_OCCT;
+    // Keep tiny reads and IGES on the original kernel (no second fetch, compile, or cache namespace).
+    if (optimizedKernelFailed || !fast || !/^(?:stp|step)$/.test(ext) || byteLength < 1048576 || !globalThis.crypto?.subtle) return null;
+    const sha = /^[0-9a-f]{64}$/;
+    return sha.test(fast.jsSha256) && sha.test(fast.wasmSha256) ? fast : null;
+  }
+
   async function importCachedScene(bytes: ArrayBuffer, name: string, formatOverride: string, ext: string): Promise<ClankerCadScene> {
     const api = sceneCacheHost();
-    const key = api ? await sceneCacheKey(bytes, ext).catch(() => '') : '';
+    const fast = optimizedStepKernel(ext, bytes.byteLength);
+    const stockKey = api ? await sceneCacheKey(bytes, ext).catch(() => '') : '';
+    // Version with both kernel artifact hashes. Keep existing stock hits usable after upgrading.
+    const fastKey = fast && stockKey ? toHex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(
+      `ccs1-fast-step\0${stockKey}\0${fast.jsSha256}\0${fast.wasmSha256}`
+    ))) : '';
+    let key = fastKey || stockKey;
     let reason = api ? (key ? 'not-found' : 'no-key') : 'no-host';
-    if (key) {
-      const hit = await sceneCacheLookup(api, key);
-      if (hit) {
+    if (api && key) {
+      const hits = await Promise.all((fastKey ? [fastKey, stockKey] : [stockKey]).map(k => sceneCacheLookup(api, k)));
+      for (const hit of new Set(hits)) {
+        if (!hit) continue;
         try {
           const res = await fetch(hit);
           if (!res.ok) throw new Error(`fetch ${res.status}`);
@@ -404,8 +458,18 @@
       }
     }
     reportSceneCache(key ? 'miss' : 'off', reason);
-    const { scene, cacheBytes } = await importScene(new Response(bytes).body, name, formatOverride, Boolean(key));
-    if (key && cacheBytes) {
+    const load = (kernel: ClankerFastOcctManifest | null) => importScene(new Response(bytes).body, name, formatOverride, Boolean(key), kernel);
+    let imported: Awaited<ReturnType<typeof load>>;
+    try {
+      imported = await load(fast);
+    } catch (error) {
+      if (!fast || error?.name==='AbortError') throw error;
+      optimizedKernelFailed = true; // Avoid paying a repeated failed startup on this webview.
+      key = stockKey; // Never store stock recovery under a fast engine's cache key.
+      imported = await load(null);
+    }
+    const { scene, cacheBytes } = imported;
+    if (api && key && cacheBytes) {
       // Posting tens of MB copies on the main thread: wait until the first frame is out and the page is idle.
       const put = () => api.postMessage({ type: 'cadSceneCachePut', key, bytes: cacheBytes });
       setTimeout(() => (typeof requestIdleCallback === 'function' ? requestIdleCallback(put, { timeout: 4000 }) : put()), 1000);
