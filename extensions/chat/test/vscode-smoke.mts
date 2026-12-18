@@ -189,7 +189,9 @@ try {
   log('chat webview ready');
   await page.screenshot({ path: path.join(outDir, 'ready.png') });
 
-  const errors = readLogs().flatMap(({ file, text }) => text.split(/\r?\n/)
+  // VS Code's own tunnel service logs its binary path, which matches /clanker/ via the CI checkout dir.
+  const errors = readLogs().filter(({ file }) => path.basename(file) !== 'remoteTunnelService.log')
+    .flatMap(({ file, text }) => text.split(/\r?\n/)
     .filter((line) => /\[error\]/i.test(line) && /ai-chat-panel|clanker/i.test(line)
       && !/ENOENT.*(?:\.claude|\.codex|\.gemini|\.copilot)/i.test(line))
     .map((line) => `${path.basename(file)}: ${line}`));
