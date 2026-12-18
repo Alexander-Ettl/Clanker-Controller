@@ -1183,6 +1183,12 @@ body.vscode-light .ia-col-btn {
 .ia-col-meta.is-warn { color: var(--fg-orange); }
 .ia-col-meta.is-err { color: var(--fg-red-strong); }
 .ia-col-status-label.pending-label {
+  /* .pending-label is flex: none; a long tool activity (MCP · server · tool) must shrink and end in an ellipsis instead. */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font: 520 11px/1.25 var(--font-text);
   letter-spacing: -0.005em;
   --pending-loop: 2.4s;
