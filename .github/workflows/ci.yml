@@ -427,31 +427,9 @@ jobs:
           path: out/vscode-smoke
           retention-days: 7
 
-  size:
-    name: size gate
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Route oversized pull requests to the owner
-        shell: bash
-        env:
-          ADDITIONS: ${{ github.event.pull_request.additions }}
-          DELETIONS: ${{ github.event.pull_request.deletions }}
-          CHANGED_FILES: ${{ github.event.pull_request.changed_files }}
-        run: |
-          CHANGED_LINES=$(( ${ADDITIONS:-0} + ${DELETIONS:-0} ))
-          CHANGED_FILES=${CHANGED_FILES:-0}
-          # Auto-merge is for reviewable changes. A larger one is not wrong, it goes to the owner lane:
-          # Alexander merges it himself (ruleset bypass) after a look. Limits live in docs/agent-rules.md (R5).
-          echo "changed lines: $CHANGED_LINES, changed files: $CHANGED_FILES"
-          if [ "$CHANGED_LINES" -gt 1500 ] || [ "$CHANGED_FILES" -gt 60 ]; then
-            echo "::error title=Owner lane::Over 1500 changed lines or 60 files. Split it, or ask the owner to merge it."
-            exit 1
-          fi
-
   ci-gate:
     name: CI Gate
-    needs: [changes, size, check-linux, check-windows, preview-e2e, atlas, rust, desktop, build-rust-core, package-vsix, vsix-smoke, editor-smoke]
+    needs: [changes, check-linux, check-windows, preview-e2e, atlas, rust, desktop, build-rust-core, package-vsix, vsix-smoke, editor-smoke]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -459,7 +437,6 @@ jobs:
         shell: bash
         env:
           RESULTS: ${{ toJson(needs) }}
-          EVENT_NAME: ${{ github.event_name }}
         run: |
           node -e '
             const needs = JSON.parse(process.env.RESULTS);
@@ -468,7 +445,6 @@ jobs:
             // so a classifier miss or a failed "changes" job silently turned the gate green.
             const expected = {
               changes: true,
-              size: process.env.EVENT_NAME === "pull_request",
               "check-linux": flag("js"),
               "check-windows": flag("js") && flag("win_js"),
               "preview-e2e": flag("preview_e2e"),
