@@ -10490,7 +10490,6 @@
     }
     queueAction('setQueueOrder', { order });
   }
-  // One list: queued turns and scheduled prompts are dragged among each other. Rows can differ in height (a wrapped prompt,
   // A double-tap is two taps in a row on the same queue row; a tap on another row or outside the queue starts over.
   let lastQueueTap: { row: HTMLElement; at: number; x: number; y: number } | null = null;
   function isQueueDoubleTap(row: HTMLElement, e: PointerEvent) {
@@ -10513,6 +10512,7 @@
     if (row.classList.contains('is-scheduled')) vscode.postMessage({ type: 'unscheduleToComposer', taskId: row.queueEntry.id });
     else editQueuePrompt(row.queueEntry);
   }
+  // One list: queued turns and scheduled prompts are dragged among each other. Rows can differ in height (a wrapped prompt,
   // a time label), so the slots come from each row's own measured box, not one shared pitch.
   // The whole row is the handle: anything that is not a control (the prompt text, empty space, the file badge) drags it.
   function startQueueDrag(event, row) {
@@ -12644,7 +12644,10 @@
     const compactBtn = head.querySelector<HTMLElement>('.queue-compact-btn');
     const dotsBtn = head.querySelector<HTMLElement>('.queue-dots-btn');
     const githubBtn = head.querySelector<HTMLElement>('.queue-github-plan-btn');
-    if (githubBtn) githubBtn.hidden = !peopleAgentContacts.length || (!queued.length && !scheduled.length);
+    if (githubBtn) {
+      const hideGithub = !peopleAgentContacts.length || (!queued.length && !scheduled.length);
+      if (githubBtn.hidden !== hideGithub) githubBtn.hidden = hideGithub;
+    }
     const searchBtn = head.querySelector<HTMLElement>('.queue-search-btn');
     const transport = head.querySelector<HTMLElement>('.queue-transport');
     const showTransport = queued.length > 0 || scheduled.length > 0;
