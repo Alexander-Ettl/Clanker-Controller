@@ -1,6 +1,6 @@
 // Decides whether a pull request is in the auto lane or the owner lane (docs/agent-rules.md R5–R7).
-// Everything acts through one GitHub account, so this is a safety net against honest mistakes, not a security boundary:
-// it labels the PR and switches auto-merge off for owner-lane PRs; Alexander merges those himself once CI Gate is green.
+// The workflow prevents accidental auto-merges on the shared GitHub account.
+// Direct release instructions under R6–R7 authorize a checked merge and leave the auto-merge policy unchanged.
 // Run by .github/workflows/owner-lane.yml from the base branch; it never executes code from the pull request.
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
@@ -57,13 +57,13 @@ function main() {
     if (on) gh(['label', 'create', name, '--repo', repo, '--color', color, '--description', description, '--force']);
     gh(['pr', 'edit', number, '--repo', repo, on ? '--add-label' : '--remove-label', name]);
   };
-  setLabel('owner-lane', lane.ownerLane, 'D93F0B', 'Alexander merges this one (docs/agent-rules.md)');
+  setLabel('owner-lane', lane.ownerLane, 'D93F0B', 'Owner approval or explicit release instruction required (docs/agent-rules.md R6–R7)');
   setLabel('ai-authored', isAiAuthored(pr.body), '8250DF', 'Written by an AI agent on behalf of @Alexander-Ettl');
   console.log(lane.ownerLane ? `Owner lane: ${lane.reasons.join('; ')}` : 'Auto lane.');
 
   if (!lane.ownerLane || !pr.auto_merge || labels.includes(OWNER_APPROVED)) return;
   gh(['pr', 'merge', number, '--repo', repo, '--disable-auto']);
-  const text = `${MARKER}\nAuto-merge was switched off: this pull request ${lane.reasons.join(' and ')}. That puts it in the owner lane (docs/agent-rules.md R5–R6). Alexander merges it once CI Gate is green, or adds the \`${OWNER_APPROVED}\` label to allow auto-merge.`;
+  const text = `${MARKER}\nAuto-merge was switched off because this pull request ${lane.reasons.join(' and ')}. Alexander can merge after CI Gate passes or add \`${OWNER_APPROVED}\` for auto-merge. An agent may merge a green, up-to-date release PR when Alexander explicitly requests that release (docs/agent-rules.md R5–R7).`;
   const existing = gh(['api', `repos/${repo}/issues/${number}/comments`, '--jq', `[.[] | select(.body | startswith("${MARKER}")) | .id][0] // empty`]).trim();
   if (existing) gh(['api', '-X', 'PATCH', `repos/${repo}/issues/comments/${existing}`, '-f', `body=${text}`]);
   else gh(['pr', 'comment', number, '--repo', repo, '--body-file', '-'], text);

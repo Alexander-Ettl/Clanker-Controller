@@ -1,6 +1,6 @@
 # Owner lane (docs/agent-rules.md R6), read by scripts/owner-lane.mts: PRs touching these paths get the `owner-lane`
-# label and no auto-merge; Alexander merges them. Everything else auto-merges on a green, up-to-date CI Gate.
-# Keep this list narrow: every line is a place where agent PRs wait for a human.
+# label. See R6–R7 for owner approval and explicitly requested releases.
+# Keep this list narrow so routine changes can still auto-merge.
 
 # CI, release automation and this file
 /.github/                              @Alexander-Ettl
