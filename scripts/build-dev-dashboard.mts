@@ -157,6 +157,17 @@ if (fs.existsSync(realUiIndex)) {
   fs.writeFileSync(realUiIndex, html.includes('/atlas-bridge.js') ? html : html.replace('</head>', '<script src="/atlas-bridge.js"></script>\n</head>'), 'utf8');
   writeText(path.join(realUi, 'specimen.html'), atlasSpecimenPage(fs.readFileSync(realUiIndex, 'utf8')));
 }
+writeText(path.join(publicDir, '_headers'), `/real-ui/*.js
+  Cache-Control: public, max-age=300, stale-while-revalidate=86400
+/real-ui/*.css
+  Cache-Control: public, max-age=300, stale-while-revalidate=86400
+/real-ui/vendor/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+/scenario.json
+  Cache-Control: public, max-age=300, stale-while-revalidate=86400
+/img/*
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+`);
 
 for (const [name, content] of wikiFiles) writeText(path.join(publicDir, 'atlas/wiki', name), content);
 

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { chromium } from 'playwright';
 import { startAtlasServer } from './atlas-test-server.mts';
+import { resolveCallSigns } from '../../../scripts/atlas-callsigns.mts';
 
 const server = process.argv[2] ? null : await startAtlasServer();
 const origin = process.argv[2] || server!.origin;
@@ -22,6 +23,13 @@ try {
   const ids = await chooser.locator('option[value^="specimen:"]').evaluateAll(es=>es.map(e=>(e as HTMLOptionElement).value.slice(9)));
   assert.ok(ids.length >= 117, 'the component catalog must be populated');
   assert.equal(new Set(ids).size,ids.length);
+  const signs = await map.locator('.map-call-sign').allTextContents();
+  assert.equal(signs.length,ids.length);
+  assert.equal(signs[ids.indexOf('offline')],'Alpha 7');
+  assert.ok(await map.locator('.map-card').evaluateAll(cards=>cards.every(c=>
+    c.querySelector('p')!.getBoundingClientRect().bottom <= c.querySelector('.map-sample')!.getBoundingClientRect().top
+  )), 'descriptions must clear the previews');
+  assert.deepEqual(await chooser.locator('option[value^="specimen:"]').evaluateAll(es=>es.map(e=>e.textContent?.split(' · ')[0])), signs);
   const missing:string[]=[];
   // Every entry must resolve on the actual selected webview, not just match the manifest.
   for (const id of ids) {
@@ -62,6 +70,17 @@ try {
     const root=document.querySelector('[data-cluster="icons"]')?.shadowRoot;
     return root?.querySelectorAll('li').length===count;
   },icons.length);
+  const iconSigns = await map.locator('[data-cluster="icons"] .call-sign').allTextContents();
+  assert.deepEqual(iconSigns, icons.map((icon:{callSign:string})=>icon.callSign));
+  const allSigns = [...signs,...iconSigns];
+  assert.equal(new Set(allSigns).size, allSigns.length, 'every spoken reference has just one target');
+  for (const sign of allSigns) assert.match(sign,/^[A-Z][a-z]+ [1-9]$/);
+  const targets = new Map(allSigns.map(sign=>[sign,sign]));
+  const digits = 'zero one two three four five six seven eight nine'.split(' ');
+  const transcript = allSigns.map(sign=>sign.replace(/\d$/,n=>digits[Number(n)])+', make it bigger.').join(' ');
+  assert.deepEqual(resolveCallSigns(transcript,targets).map(m=>m.target),allSigns);
+  assert.deepEqual(resolveCallSigns('Alfa7, Echo-1, Acorn four, alpha 17, ALPHA seven',targets).map(m=>m.target),
+    ['Alpha 7','Echo 1','Acorn 4',undefined,'Alpha 7']);
   assert.equal(await chooser.locator('option[value^="icons:"]').count(),new Set(icons.map((i:{group:string})=>i.group)).size);
   await viewport.scrollIntoViewIfNeeded();
   const box=await viewport.boundingBox(); assert.ok(box);

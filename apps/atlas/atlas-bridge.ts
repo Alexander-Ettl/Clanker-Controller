@@ -956,8 +956,8 @@
         const btn = document.getElementById('agentsBtn');
         if (btn) { btn.hidden = false; btn.click(); }
       };
-      setTimeout(openAgents, 120);
-      setTimeout(openAgents, 320);
+      requestAnimationFrame(openAgents);
+      setTimeout(openAgents, 80);
       return;
     }
 
@@ -1088,12 +1088,23 @@
   }
 
   window.addEventListener('message', (event) => {
+    if (event.origin !== location.origin) return;
     if (event.data && typeof event.data.atlasState === 'string') {
       if (event.data.atlasState === 'active') {
         location.search = `?state=active&theme=${document.body.classList.contains('vscode-light') ? 'light' : 'dark'}&embed=1`;
       } else {
         applyState(event.data.atlasState);
       }
+    }
+    if (event.source === window.parent && event.data && typeof event.data.atlasMoving === 'boolean') {
+      let style = document.getElementById('atlas-moving-style');
+      if (!style) {
+        style = document.createElement('style');
+        style.id = 'atlas-moving-style';
+        style.textContent = 'html.atlas-moving *,html.atlas-moving *::before,html.atlas-moving *::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}';
+        document.head.append(style);
+      }
+      document.documentElement.classList.toggle('atlas-moving', event.data.atlasMoving);
     }
   });
 
@@ -1111,6 +1122,9 @@
       }
       applyState(activeState);
       document.body.dataset.atlasReady = activeState;
+      if (params.get('embed') === '1' && window.parent !== window) {
+        try { window.parent.postMessage({ atlasSpecimenReady: activeState }, location.origin); } catch {}
+      }
     });
   }
   window.addEventListener('message', afterDeckChat);

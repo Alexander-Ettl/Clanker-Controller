@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-export interface AtlasIcon { name: string; group: string; file: string; line: number; svg: string }
+export interface AtlasIcon { callSign: string; name: string; group: string; file: string; line: number; svg: string }
 export interface AtlasIconCatalog { entries: AtlasIcon[]; dynamicLocations: number }
 const pretty = (key: string) => key.replace(/([a-z0-9])([A-Z])/g, '$1 $2').replace(/[-_]+/g, ' ').replace(/\b(?:svg|icons?)\b/gi, '').trim().toLowerCase().replace(/^./, c => c.toUpperCase());
 const files = (dir: string): string[] => fs.readdirSync(dir, {withFileTypes:true}).flatMap(d => {
@@ -26,7 +26,7 @@ function safeShape(svg: string): boolean {
 
 export function buildAtlasIconCatalog(root: string): AtlasIconCatalog {
   const chat = path.join(root,'extensions/chat'), media = path.join(chat,'media');
-  const entries: AtlasIcon[] = [], seen = new Set<string>(); let dynamicLocations = 0;
+  const entries: Omit<AtlasIcon, 'callSign'>[] = [], seen = new Set<string>(); let dynamicLocations = 0;
   function add(name: string, group: string, file: string, line: number, drawing: string) {
     const svg = drawing.replace(/\\(["'])/g, '$1').replace(/<!--[\s\S]*?-->/g,'').trim();
     if (!safeShape(svg)) { dynamicLocations++; return; }
@@ -113,5 +113,22 @@ export function buildAtlasIconCatalog(root: string): AtlasIconCatalog {
     }
   }
   entries.sort((a,b)=>a.group.localeCompare(b.group,'en')||a.name.localeCompare(b.name,'en')||a.file.localeCompare(b.file,'en')||a.line-b.line);
-  return { entries, dynamicLocations };
+  // Each row pins a family and up to nine icon names. Append only. Repeated names
+  // are variants in source order. Unnamed glyphs must survive line-number changes.
+  const rows: Record<string,string[]> = JSON.parse(fs.readFileSync(path.join(root,'apps/atlas/icon-callsigns.json'),'utf8'));
+  const signs = new Map<string,string[]>();
+  for (const [word,[family,...names]] of Object.entries(rows)) {
+    names.forEach((name,index) => {
+      const key = family + '\0' + name;
+      if (!signs.has(key)) signs.set(key,[]);
+      signs.get(key)!.push(word + ' ' + (index + 1));
+    });
+  }
+  const labelled = entries.map(entry => {
+    const key = entry.group + '\0' + entry.name.replace(/^Glyph · L\d+$/, 'Glyph');
+    const callSign = signs.get(key)?.shift();
+    if (!callSign) throw new Error(`Add ${entry.group} / ${entry.name} to apps/atlas/icon-callsigns.json`);
+    return {...entry, callSign};
+  });
+  return { entries: labelled, dynamicLocations };
 }

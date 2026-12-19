@@ -4,6 +4,10 @@ The local Atlas shows the public checkout’s chat renderer using invented examp
 
 ## Review a component
 
+Say the highlighted word and number before each change. For example, “Alpha seven, make Retry wider. Echo one, give the empty composer more space.” Each card and icon has a unique call sign. The jump list shows the signs beside the component names.
+
+To find all the targets in a transcript, run `node scripts/atlas-callsigns.mts "Alpha seven, Echo 1, Acorn four"` from the repository root. The results follow speaking order. Keep card references in `apps/atlas/component-specimens.ts` when reorganizing the map. In `apps/atlas/icon-callsigns.json`, each row starts with the icon family followed by slots 1 through 9. Append new names or start a new word. Leave an empty string in a retired slot.
+
 Open the [Style guide](/atlas/#style). Start with the palette and design principles, then move around the component map. The map is a review surface, not an editor: moving the view does not move components. The specimens show what the current interface does, including the awkward states; they are not proposed redesigns.
 
 Use the jump list to go straight to a component or icon family. Scroll or pinch to zoom around the pointer, or use the plus and minus controls. Drag to pan in any direction. Shift+scroll or a sideways trackpad swipe pans horizontally. With the map focused, arrow keys pan and Home resets. The percentage button also resets the view. Zoom out for the group labels and back in to inspect the live specimens. The map keeps up to 24 previews active at once. Expand opens a full-screen view where supported.

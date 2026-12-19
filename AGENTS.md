@@ -5,6 +5,7 @@ Git repo (`main`), V1 monorepo. Skip `README.md` for coding tasks—go straight 
 - `core/` — Rust workspace (`clanker-core`, `clanker-stream`, `clanker-protocol`, `clanker-client`, `clankerd`, `protocol/`).
 - `extensions/theme/` (`clanker-theme`), `packages/voice-router/`.
 - `apps/{desktop,atlas,site,proposal}/`, `docs/` (`docs/README.md`, `docs/wiki/`), `scripts/`, root `TODO.md` (single backlog; update when completing/deferring work).
+- For dictated Atlas changes, resolve all references together with `node scripts/atlas-callsigns.mts "Alpha seven, Echo 1, Acorn four"`. Keep existing call signs attached to their targets.
 
 ## Environment & Git
 - Kubuntu + VS Code (primary): bash with explicit `cd`, quoted paths, `npm`/`npx`. Windows supported: PowerShell `-LiteralPath`, `npm.cmd`/`npx.cmd`. No WSL or project Codex config. New `.sh` files need `chmod +x`.

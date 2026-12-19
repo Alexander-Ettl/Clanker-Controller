@@ -1,7 +1,6 @@
-import { COMPONENT_GROUPS } from './component-specimens.js';
+import { COMPONENT_GROUPS, type ComponentSpecimen as Specimen } from './component-specimens.js';
 import { mountIconCatalog } from './icon-catalog.js';
 
-type Specimen = { id: string; title: string; when: string; state: string; selector: string; click?: string; width?: number; height?: number; viewportHeight?: number };
 type Point = { x: number; y: number };
 type Card = Point & { specimen: Specimen; slot: HTMLElement; detach?: () => void; loading?: boolean; seen: number };
 const W = 450, H = 310, GAP = 14, COLUMNS = 2;
@@ -12,7 +11,7 @@ const make = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = ''
 
 // Crop the live renderer in place. Moving the element to an Atlas DOM would change inherited
 // theme, container queries, portals and ancestor-dependent styles.
-function showSpecimen(slot: HTMLElement, spec: Specimen, theme: () => string, settled: () => void): () => void {
+function showSpecimen(slot: HTMLElement, spec: Specimen, theme: () => string, settled: () => void, isMoving: () => boolean): () => void {
   const msg = make('span', 'map-message', 'Loading native preview…');
   const crop = make('div', 'map-crop');
   crop.style.visibility = 'hidden';
@@ -29,16 +28,36 @@ function showSpecimen(slot: HTMLElement, spec: Specimen, theme: () => string, se
   // Start the deadline before navigation. Two stalled frame loads must not block the whole queue.
   const deadline = window.setTimeout(() => {
     clearTimeout(timer);
+    window.removeEventListener('message', onReadyMessage);
     frame.removeEventListener('load', resolve);
     msg.textContent = 'Native preview unavailable for this state.';
     slot.dataset.preview = 'unavailable';
     settle();
   }, 10000);
+  const onReadyMessage = (event: MessageEvent) => {
+    if (event.origin === location.origin && event.source === frame.contentWindow && event.data?.atlasSpecimenReady === spec.state) {
+      clearTimeout(timer);
+      timer = 0;
+      resolve();
+    }
+  };
+  let scrollParents: HTMLElement[] | null = null;
   function fit() {
     if (!alive || !target || !target.isConnected) return;
     // Scroll only within this webview; scrollIntoView would also move the owner's Atlas page.
-    for (let parent = target.parentElement; parent; parent = parent.parentElement) {
-      if (parent.scrollHeight > parent.clientHeight && /auto|scroll/.test(frame.contentWindow!.getComputedStyle(parent).overflowY)) {
+    if (!scrollParents) {
+      scrollParents = [];
+      const win = frame.contentWindow;
+      if (win) {
+        for (let parent = target.parentElement; parent; parent = parent.parentElement) {
+          if (parent.scrollHeight > parent.clientHeight && /auto|scroll/.test(win.getComputedStyle(parent).overflowY)) {
+            scrollParents.push(parent);
+          }
+        }
+      }
+    }
+    for (const parent of scrollParents) {
+      if (parent.scrollHeight > parent.clientHeight) {
         const dy = target.getBoundingClientRect().top - parent.getBoundingClientRect().top;
         if (dy < 0 || dy + target.offsetHeight > parent.clientHeight) parent.scrollTop += dy;
       }
@@ -56,7 +75,9 @@ function showSpecimen(slot: HTMLElement, spec: Specimen, theme: () => string, se
     crop.style.left = (slot.clientWidth - r.width * scale) / 2 + 'px';
     crop.style.top = (slot.clientHeight - height * scale) / 2 + 'px';
     frame.style.transform = 'scale(' + scale + ') translate(' + (-r.x) + 'px,' + (-r.y) + 'px)';
-    crop.style.visibility = 'visible'; msg.hidden = true; slot.dataset.preview = 'ready'; settle();
+    crop.style.visibility = 'visible'; msg.hidden = true; slot.dataset.preview = 'ready';
+    if (isMoving()) frame.contentWindow?.postMessage({ atlasMoving: true }, location.origin);
+    settle();
   }
   function resolve() {
     if (!alive) return;
@@ -70,33 +91,36 @@ function showSpecimen(slot: HTMLElement, spec: Specimen, theme: () => string, se
         const r = node.getBoundingClientRect(); return r.width > 0 && r.height > 0 && !node.closest('[hidden]');
       });
       if (el && (!spec.click || clicked) && el.getBoundingClientRect().width && el.getBoundingClientRect().height) {
+        window.removeEventListener('message', onReadyMessage);
         target = el; fit();
         observer = new ResizeObserver(queueFit); observer.observe(el); observer.observe(slot);
         changes = new MutationObserver(queueFit);
-        changes.observe(doc.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','open'],characterData:true});
+        changes.observe(doc.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','open']});
         doc.addEventListener('scroll',queueFit,true);
         doc.fonts.ready.then(queueFit);
         return;
       }
     }
-    timer = window.setTimeout(resolve, 75);
+    timer = window.setTimeout(resolve, 20);
   }
+  window.addEventListener('message', onReadyMessage);
   frame.addEventListener('load', resolve, { once: true });
   frame.src = '/real-ui/specimen.html?' + new URLSearchParams({ state: spec.state, theme: theme(), embed: '1' });
   crop.append(frame); slot.replaceChildren(msg, crop); slot.dataset.preview = 'loading';
-  return () => { alive = false; clearTimeout(timer); clearTimeout(fitTimer); settle(); observer?.disconnect(); changes?.disconnect();
+  return () => { alive = false; clearTimeout(timer); clearTimeout(fitTimer); window.removeEventListener('message', onReadyMessage); settle(); observer?.disconnect(); changes?.disconnect();
     frame.contentDocument?.removeEventListener('scroll',queueFit,true); slot.replaceChildren(); delete slot.dataset.preview; };
 }
 
 export function createComponentMap(host: HTMLElement, theme: () => string) {
   const tools = make('div', 'map-tools'), label = make('label'), select = make('select');
-  select.setAttribute('aria-label','Jump to a component or icon group');
+  select.setAttribute('aria-label','Jump to a call sign, component or icon group');
   label.append(select); tools.append(label);
-  const viewport = make('div','map-viewport'), world = make('div','map-world');
+  const viewport = make('div','map-viewport'), grid = make('div','map-grid'), world = make('div','map-world');
+  grid.setAttribute('aria-hidden','true');
   viewport.tabIndex = 0; viewport.setAttribute('role','region'); viewport.setAttribute('aria-label','Read-only component map');
   const help = make('div','map-caption','View only · Scroll or pinch to zoom, drag to pan (Shift + scroll pans sideways). Arrow keys move the map; Home resets.');
   help.id = 'mapHelp'; viewport.setAttribute('aria-describedby', help.id);
-  viewport.append(world); host.replaceChildren(tools,viewport,help);
+  viewport.append(grid, world); host.replaceChildren(tools,viewport,help);
   const cards: Card[] = [], targets = new Map<string, Point>();
   const option = (parent: HTMLElement, id: string, title: string, point: Point) => {
     const o = make('option','',title); o.value = id; parent.append(o); targets.set(id, point);
@@ -113,11 +137,14 @@ export function createComponentMap(host: HTMLElement, theme: () => string) {
     g.items.forEach((s, i) => {
       const x = (i % COLUMNS) * (W + GAP), y = 44 + Math.floor(i / COLUMNS) * (H + GAP);
       const article = make('article','map-card'); article.dataset.specimen = s.id;
+      article.dataset.callSign = s.callSign;
       Object.assign(article.style,{left:x+'px', top:y+'px', width:W+'px', height:H+'px'});
       const slot = make('div','map-sample');
-      article.append(make('h4','',s.title),make('p','',s.when),slot); cluster.append(article);
+      const heading = make('h4');
+      heading.append(make('span','map-call-sign',s.callSign), ' ', s.title);
+      article.append(heading,make('p','',s.when),slot); cluster.append(article);
       const point = {x:clusterX+x,y};
-      option(group,'specimen:'+s.id,s.title,point);
+      option(group,'specimen:'+s.id,s.callSign+' · '+s.title,point);
       cards.push({...point,slot,specimen:s,seen:0});
     });
     clusterX += clusterWidth + 64;
@@ -125,10 +152,20 @@ export function createComponentMap(host: HTMLElement, theme: () => string) {
   const iconHost = make('div','map-cluster');
   iconHost.dataset.cluster = 'icons'; iconHost.style.left = clusterX+'px'; iconHost.style.width = '900px';
   option(select,'cluster:icons','Icon inventory',{x:clusterX,y:0}); world.append(iconHost);
-  let iconsStarted = false, active = true, jumpPending = false;
-  let x = 20, y = 16, z = 1, raf = 0;
+  let iconsStarted = false, active = true, jumpPending = false, immediateMount = true, moving = false, liteSent = false;
+  let x = 20, y = 16, z = 1, raf = 0, lastGridStep = 0;
   let zGoal = 1, ax = 0, ay = 0, glide = 0, mountTimer = 0, loading = 0, tick = 0;
   const MAX_LOADING = 2, MAX_ALIVE = 24, MIN_LOAD_ZOOM = .3;
+  // Drop per-frame backdrop blur only while the map moves. At rest every zoom level, including the
+  // 50% phone jump scale, shows the real Liquid Glass.
+  const isLite = () => moving;
+  const syncLite = () => {
+    const next = isLite();
+    if (liteSent === next) return;
+    liteSent = next;
+    host.querySelectorAll('iframe').forEach(f => f.contentWindow?.postMessage({ atlasMoving: next }, location.origin));
+  };
+  const setMoving = (next: boolean) => { moving = next; syncLite(); };
   const pointers = new Map<number,Point>();
   const button = (text: string, name: string, cb: () => void) => {
     const b = make('button','',text); b.type='button'; b.title=name; b.setAttribute('aria-label',name);
@@ -158,10 +195,16 @@ export function createComponentMap(host: HTMLElement, theme: () => string) {
   function update() {
     raf=0;
     const width=viewport.clientWidth,height=viewport.clientHeight;
-    world.style.transform='translate('+x+'px,'+y+'px) scale('+z+')'; pct.textContent=Math.round(z*100)+'%';
-    viewport.style.backgroundPosition=x+'px '+y+'px'; viewport.style.backgroundSize=20*z+'px '+20*z+'px';
-    // Specimen work waits until the map rests, so panning and zooming only move one composited layer.
-    clearTimeout(mountTimer); mountTimer = window.setTimeout(mount, 140);
+    world.style.transform='translate3d('+x+'px,'+y+'px,0) scale('+z+')'; pct.textContent=Math.round(z*100)+'%';
+    // Translate a composited dot layer modulo the grid step so panning never repaints the viewport background.
+    const step=20*z;
+    if(Math.abs(step-lastGridStep)>0.01) { lastGridStep=step; grid.style.backgroundSize=step+'px '+step+'px'; }
+    const gx=((x%step)+step)%step, gy=((y%step)+step)%step;
+    grid.style.transform='translate3d('+gx+'px,'+gy+'px,0)';
+    // Wait until panning/zooming settles so mounting iframes never causes mid-drag frame drops.
+    clearTimeout(mountTimer);
+    if(immediateMount) { immediateMount=false; setMoving(false); mount(); }
+    else { setMoving(true); mountTimer = window.setTimeout(()=>{ setMoving(false); mount(); }, 160); }
     if(!iconsStarted && active && clusterX*z+x<width+100 && (clusterX+900)*z+x>-100) {
       iconsStarted=true;
       Promise.resolve(mountIconCatalog(iconHost)).then(()=>{
@@ -212,12 +255,15 @@ export function createComponentMap(host: HTMLElement, theme: () => string) {
         victim.detach!(); victim.detach=undefined;
       } else free--;
       loading++; c.loading=true; c.seen=onScreen(c) ? tick : 0;
-      c.detach=showSpecimen(c.slot,c.specimen,theme,()=>{ if(c.loading){ c.loading=false; loading--; } if(!mountTimer) mountTimer=window.setTimeout(mount,0); });
+      c.detach=showSpecimen(c.slot,c.specimen,theme,()=>{
+        if(c.loading){ c.loading=false; loading--; }
+        if(!mountTimer) mountTimer=window.setTimeout(mount, picked && c===picked ? 120 : 0);
+      },isLite);
     }
   }
   function jump(id:string) {
     const p=targets.get(id); if(!p) return;
-    jumpPending=true;
+    jumpPending=true; immediateMount=true;
     cancelAnimationFrame(glide); glide=0; z=zGoal=Math.min(1,Math.max(.5,(viewport.clientWidth-32)/W)); x=16-p.x*z; y=16-p.y*z; draw();
   }
   select.addEventListener('change',()=>jump(select.value));
