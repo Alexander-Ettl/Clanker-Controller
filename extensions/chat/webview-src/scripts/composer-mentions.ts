@@ -1,7 +1,7 @@
 'use strict';
 
 // Shared typed composer mention & directive engine (UMD: webview window.ComposerMentions + Node require).
-// Owns span-tracked entities (@file, @model, @council, @project, @chat, @context, @wt, @lane, @person, #pr/#issue/#branch/#commit, $skill),
+// Owns span-tracked entities (@file, @model, @council, @project, @chat, @context, @wt, @lane, @person, #pr/#issue/#branch/#commit),
 // slash path-word guards, >= 32 KiB paste threshold, voice "add ..." mention resolution, and host prompt directive compilation.
 (function (root, factory) {
   const api = factory();
@@ -98,7 +98,7 @@
   function triggerAtCaret(text, caret) {
     const pos = Math.max(0, Math.min(Number.isFinite(caret) ? caret : String(text || '').length, String(text || '').length));
     const before = String(text || '').slice(0, pos);
-    const m = /(^|[\s([{"'])([@#$])([^\s@#$]*)$/.exec(before);
+    const m = /(^|[\s([{"'])([@#])([^\s@#]*)$/.exec(before);
     if (!m) return null;
     const sigil = m[2];
     const query = m[3] || '';
@@ -216,7 +216,7 @@
       }
       entries = kept;
       const contactHandles = new Set((Array.isArray(contacts) ? contacts : []).map((c) => String(c?.handle || '').toLowerCase()).filter(Boolean));
-      const autoRe = /(^|[\s([{"'])(@(?:selection|problems|diff|terminal|view|council)\b|#[1-9]\d{0,6}\b|\$[a-z0-9][a-z0-9_-]{1,40}\b|@[A-Za-z][A-Za-z0-9._-]{1,39}\b)/gi;
+      const autoRe = /(^|[\s([{"'])(@(?:selection|problems|diff|terminal|view|council)\b|#[1-9]\d{0,6}\b|@[A-Za-z][A-Za-z0-9._-]{1,39}\b)/gi;
       let m;
       while ((m = autoRe.exec(value))) {
         const tok = m[2];
@@ -227,7 +227,6 @@
         if (tok.toLowerCase() === '@council') kind = 'council';
         else if (/^@(?:selection|problems|diff|terminal|view)$/i.test(tok)) kind = 'context';
         else if (tok.startsWith('#')) kind = 'pr';
-        else if (tok.startsWith('$')) kind = 'skill';
         else if (tok.startsWith('@') && contactHandles.has(tok.slice(1).toLowerCase())) kind = 'person';
         if (!kind) continue;
         spans.push({ start, end, kind, token: tok, label: tok.slice(1), entity: null });

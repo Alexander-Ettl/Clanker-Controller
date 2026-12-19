@@ -92,12 +92,20 @@
     plugins: [{ id: 'design-fixture', displayName: 'Design review', provider: 'claude', description: 'Synthetic installed plugin', version: '1.0', enabled: true, toggleable: false }],
   };
   function answerReviewSurface(m) {
-    if (m.type === 'people' && activeState === 'people') {
+    if (m.type === 'people' && (activeState === 'people' || activeState === 'catalog-people')) {
       const now = Date.now();
       const common = { type: 'peopleResult', action: m.action, requestId: m.requestId };
       if (m.action === 'load') post({ ...common, contacts: reviewContacts(now), unread: 2, projects: [{ id: 'atlas-fixture', name: 'Atlas demo' }], bridge: { available: true, running: true } });
       else if (m.action === 'thread') post({ ...common, thread: {
         unread: 2, items: m.contactId === REVIEW_PEOPLE ? [
+          ...(activeState === 'catalog-people' ? ['queued', 'working', 'blocked', 'ready', 'applied', 'failed', 'cancelled'].map((status, i) => ({
+            id: 'atlas-task-' + status, taskId: 'example-' + status, type: 'task', from: 'me', ts: now - (20 - i) * 60_000,
+            title: 'Review drawing revisions', prompt: 'Check the title block and record open issues.',
+            taskStatus: ['ready', 'applied'].includes(status) ? 'done' : status, intent: 'edit', repo: { workBranch: 'fixture/review', syncMode: 'base-patch' },
+            taskResult: status === 'blocked' ? { blockers: 'The source drawing is missing.' } : status === 'ready' ? { summary: 'Updated the revision note.', tests: 'Title block verified.' } : undefined,
+            landed: ['ready', 'applied'].includes(status) ? { branch: 'fixture/review', applied: status === 'applied', changedPaths: ['sample/title.md'] } : undefined,
+            ...(status === 'ready' ? { attachments: [{ id: 'fixture-preview', kind: 'image', name: 'revision-preview.png', size: 2048 }] } : {}),
+          })) : []),
           { id: 'atlas-people-out', ts: now - 420_000, type: 'message', from: 'me', text: 'Check the review checklist and flag anything still open.', delivered: true, read: true, readBy: ['Review Dot'], via: 'local' },
           { id: 'atlas-people-in', ts: now - 120_000, type: 'message', from: 'agent', text: 'The build is ready for review. The visual pass is still open.', delivered: true, read: false, via: 'bridge' },
           { id: 'atlas-people-job', ts: now - 60_000, type: 'job-request', jobId: 'atlas-review-job', requestId: 'atlas-review-request', from: 'agent', projectId: 'atlas-fixture', summary: 'Inspect the synthetic layout checklist', prompt: 'List the screenshots ready for visual review.', provider: 'claude', model: 'claude-opus-5-5-high', maxRuntimeSec: 120, maxBudgetUsd: 0.25, toolScope: 'readonly', worktree: false, jobStatus: 'pending_approval', delivered: true, read: false, via: 'bridge' },
@@ -165,6 +173,129 @@
       lanes: Object.fromEntries(lanes.map(lane => [lane.id, { ...lane, worktree: { branch: 'fixture/' + lane.id } }])),
     } });
     post({ type: 'detailLevel', level: 2 });
+  }
+
+  // Component-map inputs are host protocol records, not parallel renderers.
+  // Leave production handlers, labels, layout and limits in charge of every specimen.
+  function showCatalogState(state: string): boolean {
+    const begin = () => loadSample(state, [{ role: 'user', text: 'Review the sample drawing.' }], '');
+    const upstream = (kind: string, detail: string, extra = {}) => post({ type: 'upstream_error', agent: 'gemini', kind, detail, ...extra });
+    const retry = (extra = {}) => post({ type: 'connectionRetryState', active: true, agent: 'gemini', kind: 'upstream', detail: 'Connection timed out.', phase: 'immediate', nextAt: Date.now() + 30_000, attempt: 2, ...extra });
+    if (state === 'quota-antigravity') {
+      begin();
+      upstream('upstream', 'Individual quota reached. Resets in 4h48m.');
+      return true;
+    }
+    if (state.startsWith('catalog-recovery-')) {
+      begin();
+      switch (state.slice('catalog-recovery-'.length)) {
+        case 'offline': upstream('offline', 'The device is offline.'); break;
+        case 'restored':
+          upstream('offline', 'The device is offline.');
+          window.dispatchEvent(new Event('online'));
+          break;
+        case 'verify': upstream('verify', 'Account verification required.', { account: 'Example account' }); break;
+        case 'capacity': upstream('upstream', 'Selected model is at capacity.'); break;
+        case 'service': upstream('upstream', 'Temporary service failure.'); break;
+        case 'poll': retry({ phase: 'poll', nextAt: Date.now() + 298_000, pollCount: 2 }); break;
+        case 'paused': retry(); post({ type: 'connectionRetryState', active: false, reason: 'cancelled' }); break;
+        case 'retrying': retry(); post({ type: 'connectionRetryState', active: false, reason: 'retrying' }); break;
+        case 'missing':
+        case 'located':
+          post({ type: 'binary_missing', agent: 'codex', checked: ['fixture/bin/codex', 'fixture/tools/codex'] });
+          if (state.endsWith('-located')) post({ type: 'binariesLocated', results: [{ agent: 'codex', path: 'fixture/tools/codex' }] });
+          break;
+        case 'budget': post({ type: 'apiCapHold', label: 'Review key', reason: 'midTurn', capUsd: 2, turnUsd: 2, nextKey: { label: 'Backup key', left: 3 } }); break;
+        case 'provider-budget': post({ type: 'apiCapHold', capSource: 'google', label: 'Review key', capUsd: 5, turnUsd: 1 }); break;
+        case 'keys-exhausted': post({ type: 'apiCapHold', label: 'Review key', capUsd: 2 }); break;
+        default: return false;
+      }
+      return true;
+    }
+    if (state === 'catalog-decisions') {
+      begin();
+      for (const [id, status] of [['pending', ''], ['allowed', 'Allowed'], ['denied', 'Denied']]) {
+        const actionId = 'atlas-approval-' + id;
+        post({ type: 'approval_required', agent: 'codex', actionId, tool: 'Read', file: 'example/notes.md', description: 'Read the release notes.', canAlwaysAllow: true });
+        if (status) post({ type: 'cardSettled', actionId, text: status, tone: id });
+      }
+      for (const [id, multiSelect] of [['one', false], ['many', true]] as const) {
+        post({ type: 'question_required', agent: 'claude', actionId: 'atlas-question-' + id, questions: [{ header: 'Output', question: multiSelect ? 'Which exports do you need?' : 'Which view should lead?', multiSelect, options: [{ label: 'Drawing' }, { label: 'Assembly' }] }] });
+      }
+      post({ type: 'question_required', agent: 'claude', actionId: 'atlas-question-done', questions: [{ header: 'View', question: 'Which view?', options: [{ label: 'Front' }] }] });
+      post({ type: 'cardSettled', actionId: 'atlas-question-done', text: 'Answered', tone: 'allowed', answers: { 'Which view?': ['Front'] } });
+      return true;
+    }
+    if (state === 'catalog-notices') {
+      begin();
+      post({ type: 'detailLevel', level: 5 });
+      post({ type: 'notice', kind: 'memory', text: 'Older entries remain in the conversation.' });
+      post({ type: 'notice', text: 'Continue is scheduled for when usage resets.' });
+      post({ type: 'provider_notice', kind: 'interrupted', text: 'Response interrupted.' });
+      post({ type: 'provider_notice', kind: 'reconnecting', text: 'Reconnecting 2/5.' });
+      post({ type: 'provider_notice', warning: true, text: 'The provider changed the requested model.' });
+      post({ type: 'queueUsageWarning', id: 'atlas-queued-turn', agent: 'gemini', text: 'Usage is exhausted for this queued turn.' });
+      post({ type: 'daemonStalled', pid: 1234, elapsedMs: 12000 });
+      post({ type: 'contextReset', kind: 'fixture', title: 'Context reset', detail: 'This turn starts with a fresh context.' });
+      post({ type: 'unrendered', agent: 'codex', kind: 'unmapped_event', signature: 'sample_event' });
+      return true;
+    }
+    if (state === 'catalog-handoff') {
+      loadSample(state, [
+        { role: 'user', text: 'Inspect the part.' },
+        { role: 'assistant', agent: 'claude', text: 'The first review is complete.' },
+        { role: 'user', text: 'Continue the review.', contextHandoff: { from: { agent: 'claude', label: 'Claude' }, to: { agent: 'codex', label: 'Codex' } }, billingSwitch: { from: { mode: 'subscription', label: 'Subscription' }, to: { mode: 'api', label: 'Review key' } } },
+        { role: 'assistant', agent: 'codex', text: 'Continuing with the existing checklist.' },
+      ], '');
+      post({ type: 'detailLevel', level: 5 });
+      return true;
+    }
+    if (state === 'catalog-execution') {
+      begin();
+      post({ type: 'detailLevel', level: 5 });
+      for (const [id, name, args, output, error] of [
+        ['read', 'Read', { file: 'example/notes.md' }, 'One line of notes.', false],
+        ['edit', 'Edit', { file: 'example/notes.md' }, 'Updated one line.', false],
+        ['search', 'Grep', { command: 'Search for notes' }, 'notes.md:1', false],
+        ['web', 'web_search', { command: 'Example documentation' }, 'One sample reference.', false],
+        ['message', 'SendMessage', { command: 'Sample handoff' }, 'Delivered in the fixture.', false],
+        ['worktree', 'EnterWorktree', { command: 'fixture/review' }, 'Review tree selected.', false],
+        ['schedule', 'CronCreate', { command: 'Record checkpoint' }, 'Entry staged.', false],
+        ['monitor', 'TaskOutput', { command: 'Review task' }, 'Sample status.', false],
+        ['stop', 'TaskStop', { command: 'Review task' }, 'Stopped.', false],
+        ['plan', 'EnterPlanMode', { command: 'Prepare review' }, 'Plan started.', false],
+        ['other', 'CustomExample', { command: 'Sample action' }, 'Complete.', false],
+        ['success', 'shell', { command: 'Check example document' }, 'All three checks passed.', false],
+        ['failure', 'shell', { command: 'Check missing example' }, 'Example document not found.', true],
+      ] as const) {
+        const toolId = 'atlas-tool-' + id;
+        post({ type: 'tool_start', name, toolId, ...args });
+        post({ type: 'tool_end', toolId, output, error, durationMs: 650 });
+      }
+      return true;
+    }
+    if (state === 'catalog-prose') {
+      loadSample(state, [
+        { role: 'user', text: Array.from({ length: 28 }, (_, i) => (i + 1) + '. Inspect the drawing notes and record any open checks.').join('\n') },
+        { role: 'assistant', agent: 'claude', text: '### Inspection notes\n\n- Retain the **reference** drawing.\n- Record the `revision` before export.\n\n| Part | Review |\n| --- | --- |\n| Cover | Open |\n| Chassis | Complete |\n\n```ts\nconst revision = 2;\n```' },
+      ], '');
+      return true;
+    }
+    if (state === 'catalog-blocks') {
+      const blocks = [
+        { type: 'secure', title: 'Secure transfer', note: 'Synthetic empty input; no recipient configured.' },
+        { type: 'flowchart', title: 'Review route', nodes: [{ id: 'a', label: 'Inspect' }, { id: 'b', label: 'Record' }], edges: [['a', 'b']] },
+        { type: 'timeline', title: 'Review sequence', unit: 'h', tracks: [{ label: 'Design', items: [{ label: 'Review', start: 1, end: 3, status: 'done' }, { label: 'Record', start: 3, end: 4, status: 'active' }] }] },
+        { type: 'diff', title: 'Revision notes', items: [{ label: 'Status', before: 'Draft', after: 'Reviewed' }] },
+        { type: 'checklist', title: 'Export checks', items: [{ label: 'Inspect dimensions', checked: true }, { label: 'Record result' }] },
+        ...['hbar', 'line', 'area', 'donut', 'stacked'].map(variant => ({ type: 'chart', variant, title: 'Review totals', labels: ['Drawing', 'Assembly', 'Notes'], series: [{ name: 'First pass', values: [4, 3, 5] }, { name: 'Follow-up', values: [2, 1, 3] }] })),
+        { type: 'chart', variant: 'waterfall', title: 'Open reviews', data: [{ label: 'Start', value: 8, kind: 'total' }, { label: 'Closed', value: -3 }, { label: 'New', value: 1 }] },
+        { type: 'chart', variant: 'dumbbell', title: 'Review duration', data: [{ label: 'Drawing', before: 12, after: 8 }, { label: 'Notes', before: 6, after: 5 }] },
+      ];
+      loadSample(state, [{ role: 'user', text: 'Show the example review blocks.' }, { role: 'assistant', agent: 'claude', text: blocks.map(block => '```clanker-ui\n' + JSON.stringify(block) + '\n```').join('\n\n') }], '');
+      return true;
+    }
+    return false;
   }
 
   let bridgeHooked = false;
@@ -493,6 +624,8 @@
     activeState = stateName || 'active';
     closeOverlays();
 
+    if (showCatalogState(activeState)) return;
+
     const detail = /^detail-([1-5])$/.exec(activeState);
     if (detail) {
       showLatestSteps();
@@ -519,7 +652,7 @@
     if (activeState === 'genui') { showIntelligentUiSample(); return; }
     if (activeState === 'routine') { showRoutineSample(); return; }
     if (activeState === 'apps') { post({ type: 'atlasComposer', feature: 'extensions' }); return; }
-    if (activeState === 'people') {
+    if ((activeState === 'people' || activeState === 'catalog-people')) {
       const contacts = reviewContacts(Date.now());
       post({ type: 'peopleChanged', summary: { contacts, unread: 2 } });
       requestAnimationFrame(() => document.querySelector('#peopleDock [data-contact="' + REVIEW_PEOPLE + '"]')?.click());
@@ -609,8 +742,10 @@
       return;
     }
 
-    if (activeState === 'media') {
+    if (['media', 'catalog-image', 'catalog-video'].includes(activeState)) {
       // Synthesize a valid tiny WAV tone + CSV table + PDF stub + SVG preview so inline media players hydrate live in Atlas!
+      // A 2 s, 8 fps synthetic WebM so the native video card shows its real player and timeline.
+      const videoBytes = 'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAV2EU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHGTbuMU6uEElTDZ1OsggETTbuMU6uEHFO7a1OsggVg7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBNgIRMYXZmV0GETGF2ZkSJiECfQAAAAAAAFlSua8iuAQAAAAAAAD/XgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCGhVZfVlA4g4EBI+ODhAdzWUDgkLCBoLqBWpqBAlWwhFW5gQESVMNn0HNzzWPAi2PFiAAAAAAAAAABZ8iYRaOHRU5DT0RFUkSHi0xhdmMgbGlidnB4Z8ihRaOIRFVSQVRJT05Eh5MwMDowMDowMi4wMDAwMDAwMDAAH0O2dUPy54EAo0IlgQAAgPAUAJ0BKqAAWgAARwiFhYiFhIgCAhvfjviiu7RQabZ/gDXZr6b+iP8l/ECeB/m/4u/irpM8Yz/IDxAfxA5Wb8gNcD/bvyA9lb8g/JL+gegD6DX9+/NrjAf1mu4qIBZXqYGLPnAVdgGtst3vkGcyUCNShz0qJQk9wAwTp6XuHhhkswR0mNTuv2xph+5FZXUd5+YJigVZJoFsD76uY2xWAPbOQUcXwcyyx23gGvpzUyZgAP7/S62s7F4D13A9tG813ejN/4c/J372Sv39pbNgvJANoNBhGv8NGaNQPCmYcqoc/wfBWcKslzENbf/KtaFX/Kv/rJf//cFAf34fCH/0sP+EG//RAZbIMy99o/9vx54P+cx98kqt/DHYGTYBOzcPucc8/7q+cpf4C6YkaUo/Z4ICIc//85gCdT5p2B+cjxhidBPhT4ObLz0V/06zLKhuFI/1f/LivhCpWx3j4rJTIu6uRg9bHzTwullCD9mNbcE7/VMVoy+rCA4benypN/zxiaCuiw6fQe9fcKH0qH/3vYpKPcyVob0csiEVbhWcbylizhFt5VMibgH0goUe8/RmLcDLwf9jpr79uCEaJv1wUNbv7D5+PXsnJ/4ZrtRimUPS8K37E10gKorCnvL+Y5nJiq5we7zD97mD/G+Y+M++R4yD3k3ivgihafq29OImgYTVGyKAWmnGg7IG9KJYmsPJTDhq9y87rLPJnJS1khOj0gYAo5iBAH0AEQIABhDEABgAGFgv9AAIgIEAAACjmIEA+gARAgAGEMQAGAAYWC/0AAiAgQAAAKOYgQF3ABECAAYQxAAYABhYL/QACICBAAAAo5iBAfQAEQIABhDEABgAGFgv9AAIgIEAAACjmIECcQARAgAGEMQAGAAYWC/0AAiAgQAAAKOYgQLuABECAAYQxAAYABhYL/QACICBAAAAo9mBA2sAEQQABhAQFGCDAyP4Dv5BeqCFssgMaiHsbH3DlArYLmQ6WKBd8dmar4UrT1MtFD4qvCx27KNLhIq1mXkSsWchxeDL4CjCtTVRsOqCOG/ocZox2frwAKOYgQPoABECAAYQxAAYABhYL/QACICBAAAAo5iBBGUAEQIABhDEABgAGFgv9AAIgIEAAACjmIEE4gARAgAGEMQAGAAYWC/0AAiAgQAAAKOYgQVfABECAAYQxAAYABhYL/QACICBAAAAo5iBBdwAEQIABhDEABgAGFgv9AAIgIEAAACjmIEGWQARAgAGEMQAGAAYWC/0AAiAgQAAAKOYgQbWABECAAYQxAAYABhYL/QACICBAAAAo5iBB1MAEQIABhDEABgAGFgv9AAIgIEAAAAcU7trkbuPs4EAt4r3gQHxggFo8IED';
       const makeWav = () => {
         const sr = 8000, n = 16000, ds = n * 2, b = new Uint8Array(44 + ds), v = new DataView(b.buffer);
         const w = (o, s) => [...s].forEach((c, i) => { b[o + i] = c.charCodeAt(0); });
@@ -632,6 +767,7 @@
             const p = String(m.path || '');
             setTimeout(() => {
               if (/\.wav$/i.test(p)) post({ type: 'filePreview', requestId: m.requestId, path: p, uri: makeWav(), mime: 'audio/wav', kind: 'audio', name: 'voiceover-intro.wav', size: 32044 });
+              else if (/\.webm$/i.test(p)) post({ type: 'filePreview', requestId: m.requestId, path: p, uri: 'data:video/webm;base64,' + videoBytes, mime: 'video/webm', kind: 'video', name: 'interface-demo.webm', size: 1446, fps: 8 });
               else if (/\.csv$/i.test(p)) post({ type: 'filePreview', requestId: m.requestId, path: p, uri: 'data:text/csv;base64,' + btoa(csvText), mime: 'text/csv', kind: 'table', name: 'benchmarks.csv', size: csvText.length, text: csvText, truncated: false });
               else if (/\.pdf$/i.test(p)) {
                 const uri = reviewPdf();
@@ -649,6 +785,20 @@
           return origPost(m);
         };
       }
+      // The catalog states isolate one card each, so the specimen crops a single native image or video card.
+      if (activeState !== 'media') {
+        const image = activeState === 'catalog-image';
+        post({ type: 'chatLoaded', running: null, chat: {
+          id: 'atlas-' + activeState,
+          modelId: 'gemini-3.8-flash-high',
+          messages: [
+            { role: 'user', text: image ? 'Show the mockup in the chat.' : 'Show the interface demo in the chat.' },
+            { role: 'assistant', agent: 'gemini', text: image ? 'Here is the mockup.\n\n![After Preview](out/after-preview.png)' : 'Here is the clip.\n\n[Interface demo](out/interface-demo.webm)' },
+          ],
+          turnQueue: { paused: false, turns: [] },
+        } });
+        return;
+      }
       post({
         type: 'chatLoaded',
         running: null,
@@ -656,15 +806,16 @@
           id: 'atlas-media',
           modelId: 'gemini-3.8-flash-high',
           messages: [
-            { role: 'user', text: '> Use a floating Liquid Glass pill with translucent backdrop blur\n\nExport the voiceover, benchmark table, brief PDF, and updated mockup. Notes are in the attached file.', files: [{ name: 'release-notes.md', path: 'release-notes.md', size: mdText.length, uri: 'data:text/markdown;base64,' + btoa(mdText) }] },
+            { role: 'user', text: '> Use a floating Liquid Glass pill with translucent backdrop blur\n\nExport the mockup, a short video, the voiceover, the benchmark table, and the brief PDF. Notes are in the attached file.', files: [{ name: 'release-notes.md', path: 'release-notes.md', size: mdText.length, uri: 'data:text/markdown;base64,' + btoa(mdText) }] },
             {
               role: 'assistant',
               agent: 'gemini',
               text: [
-                'All four outputs are ready — play audio, inspect data, mark up the mockup, or right-click any file to reveal in Dolphin:',
+                'The mockup, video, audio, data, and brief are ready:',
                 '',
                 '![After Preview](out/after-preview.png)',
                 '',
+                '- Video: [interface-demo.webm](out/interface-demo.webm)',
                 '- Voiceover: [voiceover-intro.wav](out/voiceover-intro.wav)',
                 '- Summary PDF: [release-brief.pdf](out/release-brief.pdf)',
                 '- Benchmark data: [benchmarks.csv](out/benchmarks.csv)',

@@ -23,5 +23,6 @@ Git repo (`main`), V1 monorepo. Skip `README.md` for coding tasks—go straight 
 - Fast scoped checks from root: `npm run check`, `npm run typecheck`, `node --test <file>` (avoid full `npm test` for single-file edits), `npm run verify:models`, `cargo test -p <crate> --manifest-path core/Cargo.toml`. Full checks: `npm test`, `cargo test --workspace --manifest-path core/Cargo.toml`, `npm run verify:bridge` (needs `../Visor` or `VISOR_DIR`). PDF.js assets (`extensions/chat/media/vendor/pdfjs/`) are gitignored (`npm run sync:pdfjs`). Never send test prompts to real CLIs.
 
 ## CI & Releases (mandatory wait)
-- Before cutting/tagging a release: push `main` and wait for `CI` (`ci.yml`) green (~1–2m).
+- Alexander's explicit instruction to publish or release authorizes merging that version's ready release PR, including in the owner lane, without another confirmation or label. Follow [release authorization](docs/github-first-agent-workflow.md#release-authorization) and R2, R6–R7.
+- Before tagging, merge through the PR and wait for green `CI` (`ci.yml`) on the merged `main` commit.
 - After pushing any `v*` tag: watch `Release` (`release.yml`, ~2–4m) via `gh run watch <id>` and confirm Open VSX, VS Code Marketplace, and GitHub Release all succeeded before finishing.

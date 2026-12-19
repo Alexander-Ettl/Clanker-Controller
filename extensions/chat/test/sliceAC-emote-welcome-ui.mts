@@ -107,7 +107,7 @@ try {
       },
     });
 
-    // 3. Active turn at Level 2 + Emote: emoji + short human verb (🔨 Running tool)
+    // 3. Active turn at Level 2 + Emote: emoji + short human verb (⚙️ Running tool)
     await send({ type: 'detailLevel', level: 2 });
     await send({ type: 'turn_emote', emoji: '🔨' });
     await send({
@@ -120,8 +120,13 @@ try {
     await page.clock.runFor(1100);
     assert.equal(await pill.evaluate((el) => el.classList.contains('is-emote')), true);
     assert.equal(await pill.evaluate((el) => el.classList.contains('is-emote-only')), false, 'Level 2 shows emoji + short verb');
-    assert.equal(await pill.locator('.pending-emote').textContent(), '🔨');
+    // A tool's emoji follows its label: a leftover live emoji (🔨) must not sit beside "Running tool".
+    assert.equal(await pill.locator('.pending-emote').textContent(), '⚙️');
     assert.equal(await pill.locator('.pending-label').textContent(), 'Running tool');
+    // The host's tool emoji (source: deterministic) never reaches the pill; the shell's ⚡ stuck to every later phase.
+    await send({ type: 'turn_emote', emoji: '⚡', source: 'deterministic' });
+    await page.clock.runFor(100);
+    assert.equal(await pill.locator('.pending-emote').textContent(), '⚙️');
 
     // 4. Inline clanker-ui react block pins to latest user bubble without rendering a broken box
     await send({ type: 'delta', text: '```clanker-ui\n{"type":"react","emoji":"🔥"}\n```\nAll tests passed.', model: 'gemini' });

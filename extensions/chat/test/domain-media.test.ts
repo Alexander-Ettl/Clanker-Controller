@@ -102,13 +102,97 @@ test('detectCadActivityStart ignores non-CAD shell commands and test suites that
     'Rendering in Blender'
   );
   assert.equal(
-    detectCadActivityStart({ name: 'bash', command: 'node "/home/user/.clanker/clanker-preview.js" render part.stl --out shot.png', toolId: 'r4' }, createCadLiveTracker())?.stepLabel,
-    'Rendering CAD preview'
-  );
-  assert.equal(
     detectCadActivityStart({ name: 'bash', command: 'uv run build_case.py --out case.step', toolId: 'r5' }, createCadLiveTracker())?.stepLabel,
     'Generating 3D model'
   );
+});
+
+test('static screenshot, sheet and collage commands keep only ordinary shell status', () => {
+  const commands = [
+    { name: 'bash', command: 'cd project; R=/tmp/shots; "$HOME/.clanker/clanker-preview" render /fixtures/so101.step --mode studio --crop-to-content --out "$R/step.png" >/dev/null 2>&1; echo render=$?; node build-collage.mjs --out docs/collage.png --item "Faster STEP imports|sample|$R/step.png"' },
+    { name: 'command_execution', command: 'node --no-warnings "/project/clanker-preview.js" render part.stl --out "shot space.png"' },
+    { name: 'shell', command: 'node --import tsx ./clanker-preview.ts sheet part.stl --out shot.png' },
+    { name: 'powershell', command: String.raw`& "C:\Users\Test User\.clanker\clanker-preview.cmd" sheet part.stl --out image.png` },
+    { name: 'bash', command: 'clanker-preview part.step' },
+    { name: 'bash', command: 'clanker-preview validate part.step --screenshot picture.png' },
+    { name: 'bash', command: 'node build-collage.mjs --out banner.png --item "Title|notes|part.png"' },
+    { name: 'bash', command: 'cad render original.step --out hero.png' },
+  ];
+  for (const [i, command] of commands.entries()) {
+    const tracker = createCadLiveTracker();
+    assert.equal(detectCadActivityStart({ ...command, toolId: String(i) }, tracker), null, command.command);
+    assert.equal(tracker.activeTools.size, 0);
+    assert.equal(tracker.hasSession, false);
+  }
+  for (const command of [
+    'clanker-preview render input.step --out part.png && blender -b --python make_dial.py',
+    'cad viewer interactive.step; node build-collage.mjs --out final.png',
+    'cad viewer interactive.step',
+    'cad export generated.step',
+  ]) assert.equal(detectCadActivityStart({ name: 'bash', command }, createCadLiveTracker())?.active, true, command);
+});
+
+test('static shell completion only surfaces the final output, never its preexisting input or a pending tool', (t) => {
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-static-images-'));
+  t.after(() => fs.rmSync(workspace, { recursive: true, force: true }));
+  const project = path.join(workspace, 'project');
+  fs.mkdirSync(project);
+  for (const name of ['input.step', 'intermediate.png', 'wrong.png', 'final collage.png', 'default.png']) {
+    fs.writeFileSync(path.join(project, name), 'fixture');
+  }
+  const tracker = createCadLiveTracker();
+  const cmd = {
+    name: 'bash',
+    toolId: 'collage',
+    command: 'cd project; R=. ; "$HOME/.clanker/clanker-preview" render input.step --out "$R/intermediate.png" >/dev/null 2>&1; echo render=$?; node build-collage.mjs --item "Faster STEP imports|notes|wrong.png" --out "final collage.png"',
+    output: 'image: wrong.png (640×480, cropped)',
+  };
+  assert.equal(detectCadActivityStart(cmd, tracker), null);
+  const completed = detectCadArtifact(cmd, tracker, workspace);
+  assert.equal(completed?.filePath, path.join(project, 'final collage.png'));
+  assert.equal(completed?.staticImage, true);
+  assert.equal(tracker.lastModelPath, '');
+  assert.equal(tracker.hasSession, false);
+  assert.equal(tracker.activeTools.size, 0);
+  assert.equal(detectCadArtifact(cmd, tracker, workspace), null, 'duplicate output should not add another card');
+  assert.equal(detectCadArtifact({ ...cmd, command: cmd.command.replace('final collage', 'missing') }, tracker, workspace), null);
+  assert.equal(detectCadArtifact({ ...cmd, error: 'render failed' }, createCadLiveTracker(), workspace), null);
+  assert.equal(detectCadArtifact({ ...cmd, startedAt: Date.now() + 5000 }, createCadLiveTracker(), workspace), null);
+
+  for (const command of ['clanker-preview inspect input.step', 'node clanker-preview.js validate input.step --json']) {
+    const read = { name: 'shell', command, output: 'input.step' };
+    const state = createCadLiveTracker();
+    assert.equal(detectCadActivityStart(read, state), null);
+    assert.equal(detectCadArtifact(read, state, project), null, 'the existing STEP file is only an input');
+    assert.equal(state.hasSession, false);
+  }
+
+  const basic = { name: 'shell', command: 'cd project; node clanker-preview.js render input.step --json' };
+  const stdout = [
+    'image: default.png (640×480, cropped)\nSTEP (3D)',
+    JSON.stringify({ ok: true, file: 'input.step', output: 'default.png' }),
+  ];
+  for (const output of stdout) assert.equal(detectCadArtifact({ ...basic, output }, createCadLiveTracker(), workspace)?.name, 'default.png');
+  assert.equal(detectCadArtifact({ ...basic, output: 'only references input.step and wrong.png' }, createCadLiveTracker(), workspace), null);
+
+  const actual = { name: 'bash', toolId: 'live', command: 'cd project; clanker-preview render input.step --out intermediate.png; blender -b --python build_model.py' };
+  const old = new Date(Date.now() - 10_000);
+  fs.utimesSync(path.join(project, 'input.step'), old, old);
+  const mixed = createCadLiveTracker();
+  detectCadActivityStart(actual, mixed);
+  const mixedImage = detectCadArtifact({ ...actual, output: 'image: intermediate.png (640×480)' }, mixed, workspace);
+  assert.equal(mixedImage?.staticImage, true, 'the static output cannot become the live model card image');
+  assert.equal(mixedImage?.name, 'intermediate.png');
+  assert.equal(mixed.activeTools.size, 0);
+  assert.equal(detectCadActivityStart(actual, tracker)?.engine, 'blender');
+  const unrelated = { name: 'shell', toolId: 'bad-image', command: 'cd project; node build-collage.mjs --out missing.png', error: true };
+  assert.equal(detectCadArtifact(unrelated, tracker, workspace), null);
+  assert.equal(tracker.activeTools.has('live'), true);
+  fs.writeFileSync(path.join(project, 'model.blend'), 'actual model');
+  const live = detectCadArtifact({ ...actual, output: 'Saved model.blend' }, tracker, workspace);
+  assert.equal(live?.kind, '3d');
+  assert.equal(live?.name, 'model.blend');
+  assert.equal(tracker.activeTools.size, 0);
 });
 
 test('detectCadArtifact emits live revisions when the same 3D file is overwritten on disk', (t) => {
@@ -160,7 +244,8 @@ test('detectCadArtifact captures inline MCP screenshots and CAD render images', 
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
   const tracker = createCadLiveTracker();
-  detectCadActivityStart({ name: 'mcp__solidcraft__screenshot', toolId: 'sc1' }, tracker);
+  assert.equal(detectCadActivityStart({ name: 'mcp__solidcraft__screenshot', toolId: 'sc1' }, tracker), null);
+  fs.writeFileSync(path.join(dir, 'unrelated.step'), 'written by another tool');
   const shot = detectCadArtifact({
     toolId: 'sc1',
     name: 'mcp__solidcraft__screenshot',
@@ -168,6 +253,10 @@ test('detectCadArtifact captures inline MCP screenshots and CAD render images', 
   }, tracker, dir);
   assert.equal(shot.kind, 'image');
   assert.equal(shot.engine, 'solidcraft');
+  assert.equal(shot.staticImage, true);
+  assert.equal(tracker.hasSession, false);
+  assert.equal(tracker.revision, 0);
+  fs.unlinkSync(path.join(dir, 'unrelated.step'));
   assert.equal(shot.revision, 1);
   assert.match(shot.imageDataUri, /^data:image\/png;base64,/);
 
@@ -183,7 +272,7 @@ test('detectCadArtifact captures inline MCP screenshots and CAD render images', 
   assert.equal(blShot.kind, 'image');
   assert.equal(blShot.engine, 'blender');
   assert.equal(blShot.filePath, heroPng);
-  assert.equal(blShot.revision, 2);
+  assert.equal(blShot.revision, 1);
 });
 
 })();

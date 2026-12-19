@@ -18,10 +18,18 @@ Every commit an agent writes ends with `Co-authored-by: <Exact Model Name> <nore
 1. Branch from current `origin/main` (`dots/issue-<N>-<slug>`). Link the issue (`Closes #<N>` or `Refs #<N>`).
 2. Keep work in progress as a draft. When it is done and proven, mark it ready.
 3. **Auto lane (default):** enable auto-merge with `gh pr merge <N> --auto --squash`. It merges by itself once `CI Gate` is green on an up-to-date branch.
-4. **Owner lane:** the `Owner lane` workflow labels PRs that touch `.github/CODEOWNERS` paths or exceed 1,500 lines / 60 files, and switches their auto-merge off. Alexander merges those. Say so in the description.
+4. **Owner lane** applies to PRs touching `.github/CODEOWNERS` paths or exceeding 1,500 changed lines or 60 files. The workflow disables auto-merge unless Alexander adds `owner-approved`. Alexander merges these PRs himself unless the [release authorization](#release-authorization) below applies.
 5. If the branch falls behind `main`, rebase or update it; do not merge `main` into it by hand repeatedly.
 6. If Alexander pushes back on a ready PR, convert it to draft and turn auto-merge off (`gh pr merge <N> --disable-auto`) before changing anything.
-7. Never push to `main`, never enable auto-merge on a draft, never merge an owner-lane PR yourself, never add the `owner-approved` label.
+7. Never push directly to `main` or add the `owner-approved` label. Leave drafts and WIP PRs open.
+
+### Release authorization
+
+When Alexander explicitly tells you to release or publish a version, that instruction covers merging its release PR and publishing that version, including in the owner lane. A direct “release it” applies to the release under discussion. Preparing a release, pushing a branch or seeing a version in a PR title grants no such permission.
+
+1. Record the authorization in the PR description. Check the title, labels, draft status, version, current head and base. Confirm the PR is ready, up to date with `main` and green on `CI Gate`.
+2. Merge that PR with the verified head SHA as a precondition. If the head changes, recheck it. No second confirmation or label is needed.
+3. Follow [Publishing](publishing.md#every-release). Wait for successful CI on the merged `main` commit, tag that commit, and verify the Release workflow and all publication destinations.
 
 ## 3. PR layout
 

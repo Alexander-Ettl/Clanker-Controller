@@ -1,49 +1,3 @@
-const svgWrap = (paths) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
-const UI_ICONS = [
-  ['new-chat', svgWrap('<path d="M8 3.2v9.6M3.2 8h9.6"/>')],
-  ['manage-chats', svgWrap('<path d="M2.5 4h11M2.5 8h7.5M2.5 12h11"/><circle cx="12.2" cy="8" r="1.4"/>')],
-  ['find', svgWrap('<circle cx="7.2" cy="7.2" r="4.1"/><path d="M10.3 10.3L13.5 13.5"/>')],
-  ['settings', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg>'],
-  ['pop-out', svgWrap('<path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5M12 9v3.2a1.3 1.3 0 0 1-1.3 1.3H3.8a1.3 1.3 0 0 1-1.3-1.3V5.3A1.3 1.3 0 0 1 3.8 4H7"/>')],
-  ['refresh', svgWrap('<path d="M13.5 8a5.5 5.5 0 1 1-1.5-3.8M13.5 2.5v2.7h-2.7"/>')],
-  ['folder', svgWrap('<path d="M2 5.2A1.6 1.6 0 0 1 3.6 3.6h2.2l1.3 1.5h5.3A1.6 1.6 0 0 1 14 6.7v4.7a1.6 1.6 0 0 1-1.6 1.6H3.6A1.6 1.6 0 0 1 2 11.4z"/>')],
-  ['agents', svgWrap('<rect x="3" y="4.5" width="10" height="7.5" rx="2.2"/><path d="M8 2.2v2.3M6 8h.01M10 8h.01"/>')],
-  ['mic', svgWrap('<rect x="6" y="2.5" width="4" height="6.8" rx="2"/><path d="M3.8 7.8a4.2 4.2 0 0 0 8.4 0M8 12v2"/>')],
-  ['chevron-up', '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 7.5L6 4.5L9 7.5"/></svg>'],
-  ['chevron-right', '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M4.5 2.5L8 6L4.5 9.5"/></svg>'],
-  ['copy', svgWrap('<rect x="5.5" y="5.5" width="7" height="7" rx="1.4"/><path d="M3.5 10.5V4a1 1 0 0 1 1-1h6.5"/>')],
-  ['trash', svgWrap('<path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.5 8.5h6l.5-8.5"/>')],
-  ['pencil', svgWrap('<path d="m10.5 3 2.5 2.5L6 12.5 3 13l.5-3z"/>')],
-  ['send-now', svgWrap('<path d="M3 8h9.5M8.75 4.25 12.5 8l-3.75 3.75"/>')],
-  ['loop', svgWrap('<path d="M3 7.5V7a2.5 2.5 0 0 1 2.5-2.5H13M10.5 2l2.5 2.5-2.5 2.5M13 8.5V9a2.5 2.5 0 0 1-2.5 2.5H3M5.5 9 3 11.5 5.5 14"/>')],
-  ['terminal', svgWrap('<path d="M3 4.5 6.5 8 3 11.5M8 11.5h5"/>')],
-  ['shield', svgWrap('<path d="M8 2.2 3 4.2v4.3c0 3.3 2.1 6.3 5 7.3 2.9-1 5-4 5-7.3V4.2z"/>')],
-  ['clock', svgWrap('<circle cx="8" cy="8" r="5.5"/><path d="M8 5v3.2l2.1 1.3"/>')],
-  ['globe', svgWrap('<circle cx="8" cy="8" r="5.5"/><path d="M2.5 8h11M8 2.5c1.7 1.6 2.5 3.4 2.5 5.5S9.7 11.9 8 13.5M8 2.5C6.3 4.1 5.5 5.9 5.5 8s.8 3.9 2.5 5.5"/>')],
-  ['tunnel', svgWrap('<path d="M4.5 12.5a3 3 0 0 1-.3-6 4 4 0 0 1 7.6 1 2.6 2.6 0 0 1-.3 5z"/>')],
-  ['server', svgWrap('<rect x="2.5" y="3" width="11" height="4" rx="1.2"/><rect x="2.5" y="9" width="11" height="4" rx="1.2"/><path d="M5 5h.01M5 11h.01"/>')],
-  ['sliders', svgWrap('<path d="M3 5h6M12 5h1M3 11h1M7 11h6"/><circle cx="10.5" cy="5" r="1.5"/><circle cx="5.5" cy="11" r="1.5"/>')],
-  ['plug', svgWrap('<path d="M6 2.5v3M10 2.5v3M4.5 5.5h7v2.2a3.5 3.5 0 0 1-7 0zM8 11.2v2.3"/>')],
-  ['route', svgWrap('<circle cx="4" cy="4" r="1.6"/><circle cx="12" cy="12" r="1.6"/><path d="M5.6 4h3.4a2.5 2.5 0 0 1 0 5H7a2.5 2.5 0 0 0 0 5h3.4"/>')],
-  ['bolt', svgWrap('<path d="M9 1.8 3.5 9H8l-1 5.2L12.5 7H8z"/>')],
-  ['lock', svgWrap('<rect x="3.5" y="7" width="9" height="6.5" rx="1.6"/><path d="M5.5 7V5.2a2.5 2.5 0 0 1 5 0V7"/>')],
-  ['image', svgWrap('<rect x="2.5" y="3" width="11" height="10" rx="2"/><circle cx="6" cy="6.5" r="1.1"/><path d="m3 12 3.5-3.2 2.5 2.2 1.5-1.4 3 2.4"/>')],
-  ['layers', svgWrap('<path d="m8 2.5 5.5 3L8 8.5l-5.5-3zM2.5 8.2 8 11.2l5.5-3M2.5 10.8 8 13.8l5.5-3"/>')],
-  ['gauge', svgWrap('<path d="M2.5 11.5a5.5 5.5 0 1 1 11 0M8 11 10.5 6.5"/>')],
-  ['sun', svgWrap('<circle cx="8" cy="8" r="3"/><path d="M8 1.8v1.4M8 12.8v1.4M1.8 8h1.4M12.8 8h1.4M3.6 3.6l1 1M11.4 11.4l1 1M12.4 3.6l-1 1M4.6 11.4l-1 1"/>')],
-  ['moon', svgWrap('<path d="M12.8 9.8A5.2 5.2 0 0 1 6.2 3.2a5.2 5.2 0 1 0 6.6 6.6z"/>')],
-];
-
-const PROJECT_ICONS = [
-  ['clanker.svg', '/img/projects/clanker.svg'],
-  ['clanker-dark.svg', '/media/clanker-dark.svg'],
-  ['visor.svg', '/img/projects/visor.svg'],
-  ['visor-dark.svg', '/img/projects/visor-dark.svg'],
-  ['portfolio.svg', '/img/projects/portfolio.svg'],
-  ['eb-tech.svg', '/img/projects/eb-tech.svg'],
-];
-
-
 const COLOR_TOKENS = [
   ['--chat-bg', 'Panel background', '#111216', '#eef0f3'],
   ['--eo-surface', 'Frosted glass surface', 'rgba(20, 21, 26, 0.88)', 'rgba(255, 255, 255, 0.86)'],
@@ -351,5 +305,5 @@ const COMPETITOR_MATRIX = [
 
 Object.assign(window, {
   COLOR_TOKENS, TYPE_SCALE, STYLE_SYSTEM,
-  UI_ICONS, PROJECT_ICONS, COMPETITOR_STATUSES, COMPETITOR_PROVIDERS, COMPETITOR_MATRIX,
+  COMPETITOR_STATUSES, COMPETITOR_PROVIDERS, COMPETITOR_MATRIX,
 });

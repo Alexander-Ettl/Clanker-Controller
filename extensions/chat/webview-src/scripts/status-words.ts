@@ -584,7 +584,10 @@
       const truthfulLabel = factLabel || stateLabel || 'Thinking';
       const announced = factAnnounced || stateLabel || 'Thinking';
       const phase = factLabel ? 'fact' : stateLabel ? 'state' : (ms < EARLY_DELAY_MS ? 'initial' : 'emote');
-      const emoji = cleanLiveEmote || pickDeterministicEmote({ preparing, wait, toolKind, toolDisplay, state, ms, seed });
+      // The emoji has to say what the label says. A live (model-picked) emoji only describes the model's thought, so it
+      // shows while the label is about thinking; a command, edit, read or "Checking"/"Writing" phase keeps its own emoji.
+      const thinking = !factLabel && (!stateLabel || state === 'reasoning');
+      const emoji = (thinking && cleanLiveEmote) || pickDeterministicEmote({ preparing, wait, toolKind, toolDisplay, state, ms, seed });
 
       if (hasDetailLevel && lvl === 1) {
         return { label: emoji, announced, decorative: !factLabel, phase, emoji, emoteOnly: true };

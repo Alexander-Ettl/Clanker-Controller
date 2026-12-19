@@ -45,9 +45,10 @@ interface CadToolEvent {
   [key: string]: unknown;
 }
 
-interface ShellStepMatch {
+interface CadStepMatch {
   engine: string;
   stepLabel: string;
+  imageOutputs?: string[];
 }
 
 interface CadActivityStart {
@@ -88,6 +89,7 @@ interface CadArtifactDescriptor {
   revision: number;
   stepLabel: string;
   imageDataUri: string;
+  staticImage?: true;
 }
 
 const LIVE_CAD_MODEL_EXTS = new Set<string>([
@@ -309,7 +311,43 @@ function isHelpOrVersionOnly(args: readonly string[]): boolean {
   return args.length > 0 && args.every((a) => SHELL_HELP_ONLY_RE.test(a));
 }
 
-function classifyShellSegment(segment: string): ShellStepMatch | null {
+const SHELL_TOOL_RE = /^(?:bash|shell|run_command|execute_command|terminal|command|exec|powershell|command_execution)$/i;
+const CLI_PREVIEW_RE = /^clanker-preview(?:\.(?:cmd|exe|js|mjs|cjs|ts|mts))?$/i;
+const COLLAGE_RE = /^build-collage\.(?:js|mjs|ts|mts)$/i;
+const literalImagePath = (file: string): boolean =>
+  !/[$`*?]/.test(file) && LIVE_CAD_IMAGE_EXTS.has(path.extname(file).toLowerCase());
+
+function imageOutputArgs(args: readonly string[], flags: readonly string[]): string[] {
+  return args.flatMap((arg, i) => {
+    const eq = arg.indexOf('=');
+    const flag = eq < 0 ? arg : arg.slice(0, eq);
+    const value = eq < 0 ? args[i + 1] : arg.slice(eq + 1);
+    return flags.includes(flag) && value && literalImagePath(value) ? [value] : [];
+  });
+}
+
+function staticShellStep(args: readonly string[], stepLabel: string, flags = ['--out', '-o']): CadStepMatch {
+  return { engine: 'cad', stepLabel, imageOutputs: imageOutputArgs(args, flags) };
+}
+
+function classifyPreviewCli(args: readonly string[]): CadStepMatch {
+  // clanker-preview reads its model. Even an inspect/validate command with no
+  // image must keep that input out of the generic model discovery at tool_end.
+  const label = args[0] === 'sheet' ? 'CAD contact sheet' : 'CAD render';
+  return staticShellStep(args, label, ['--out', '-o', '--screenshot', '--sheet']);
+}
+
+function nodeScriptIndex(args: readonly string[]): number {
+  let i = 0;
+  while (args[i]?.startsWith('-')) {
+    if (args[i] === '--') return i + 1;
+    if (/^(?:--test|--eval|--print|-e|-p)(?:=|$)/.test(args[i])) return -1;
+    i += /^(?:-r|--require|--import|--loader|--experimental-loader|--env-file|--env-file-if-exists)$/.test(args[i]) ? 2 : 1;
+  }
+  return i;
+}
+
+function classifyShellSegment(segment: string): CadStepMatch | null {
   const tokens = unwrapCommandTokens(tokenizeShellSegment(segment));
   if (!tokens.length) return null;
   const execRaw = tokens[0];
@@ -334,34 +372,27 @@ function classifyShellSegment(segment: string): ShellStepMatch | null {
   if (execBase === 'freecad' || execBase === 'freecad.exe' || execBase === 'freecadcmd' || execBase === 'freecadcmd.exe') {
     return isHelpOrVersionOnly(args) ? null : { engine: 'cad', stepLabel: 'Building FreeCAD model' };
   }
-  if (execBase === 'review-shots.sh') {
-    return { engine: 'cad', stepLabel: 'Rendering CAD preview' };
-  }
-  if (execBase === 'clanker-preview' || execBase === 'clanker-preview.cmd' || execBase === 'clanker-preview.js') {
-    const sub = String(args[0] || '').toLowerCase();
-    if (!sub || sub === 'inspect' || sub === 'validate' || SHELL_HELP_ONLY_RE.test(sub)) return null;
-    return { engine: 'cad', stepLabel: 'Rendering CAD preview' };
-  }
+  if (execBase === 'review-shots.sh') return staticShellStep(args, 'CAD render');
+  if (COLLAGE_RE.test(execBase)) return staticShellStep(args, 'Image collage');
+  if (CLI_PREVIEW_RE.test(execBase)) return classifyPreviewCli(args);
   if (execBase === 'cad' || execBase === 'cad.exe') {
     const sub = String(args[0] || '').toLowerCase();
     if (/^(?:run|build|export|render|snapshot|viewer)$/.test(sub)) {
+      if (/^(?:render|snapshot)$/.test(sub) && imageOutputArgs(args, ['--out', '-o']).length) {
+        return staticShellStep(args, 'CAD render');
+      }
       return { engine: 'cad', stepLabel: 'Building CAD model' };
     }
     return null;
   }
 
-  // Node invocations: only clanker-preview.js (never test suites like `node test/blender-preview-ui.mjs`).
   if (execBase === 'node' || execBase === 'node.exe') {
-    if (args.includes('--test') || args.includes('-e') || args.includes('--eval')) return null;
-    const script = args.find((a) => !a.startsWith('-'));
+    const i = nodeScriptIndex(args);
+    const script = i >= 0 ? args[i] : '';
     if (!script) return null;
     const scriptBase = path.basename(script.replace(/\\/g, '/')).toLowerCase();
-    if (scriptBase === 'clanker-preview.js') {
-      const idx = args.indexOf(script);
-      const sub = String(args[idx + 1] || '').toLowerCase();
-      if (!sub || sub === 'inspect' || sub === 'validate' || SHELL_HELP_ONLY_RE.test(sub)) return null;
-      return { engine: 'cad', stepLabel: 'Rendering CAD preview' };
-    }
+    if (CLI_PREVIEW_RE.test(scriptBase)) return classifyPreviewCli(args.slice(i + 1));
+    if (COLLAGE_RE.test(scriptBase)) return staticShellStep(args.slice(i + 1), 'Image collage');
     return null;
   }
 
@@ -409,11 +440,29 @@ function classifyShellSegment(segment: string): ShellStepMatch | null {
   return null;
 }
 
-function classifyShellStep(command: string): ShellStepMatch | null {
-  for (const segment of splitShellSegments(command)) {
-    const hit = classifyShellSegment(segment);
-    if (hit) return hit;
+function classifyShellSteps(command: string) {
+  const segments = splitShellSegments(command).map((text) => ({ text, match: classifyShellSegment(text) }));
+  return {
+    live: segments.find(({ match }) => match && !match.imageOutputs)?.match,
+    static: segments.findLast(({ match }) => match?.imageOutputs)?.match,
+    commandWithoutStatic: segments.filter(({ match }) => !match?.imageOutputs).map(({ text }) => text).join('; '),
+  };
+}
+
+function classifyCadTool(name: string): CadStepMatch | null {
+  const mcp = CAD_MCP_RE.exec(name);
+  if (mcp && CAD_MCP_SERVERS_RE.test(mcp[1])) {
+    const srv = mcp[1].toLowerCase();
+    const engine = srv.includes('solidcraft') ? 'solidcraft'
+      : srv.includes('blender') ? 'blender'
+      : srv.includes('build123d') ? 'build123d'
+      : 'cad';
+    const stepLabel = humanizeMcpStep(mcp[1], mcp[2]);
+    if (/(?:^|_)(?:screenshot|snapshot|render)$/i.test(mcp[2])) return { engine, stepLabel, imageOutputs: [] };
+    return { engine, stepLabel };
   }
+  if (/^cad_(?:snapshot|render)$/i.test(name)) return { engine: 'cad', stepLabel: 'CAD render', imageOutputs: [] };
+  if (/^cad_(?:run|build|export|open|show)$/i.test(name)) return { engine: 'cad', stepLabel: 'Building CAD model' };
   return null;
 }
 
@@ -427,20 +476,12 @@ function detectCadActivityStart(event: CadToolEvent | null | undefined, tracker:
 
   let match: CadActivityStart | null = null;
 
-  const mcp = CAD_MCP_RE.exec(name);
-  if (mcp && CAD_MCP_SERVERS_RE.test(mcp[1])) {
-    const srv = mcp[1].toLowerCase();
-    const engine = srv.includes('solidcraft') ? 'solidcraft'
-      : srv.includes('blender') ? 'blender'
-      : srv.includes('build123d') ? 'build123d'
-      : 'cad';
-    match = { active: true, engine, stepLabel: humanizeMcpStep(mcp[1], mcp[2]), targetFile: file };
-  } else if (/^(?:cad_run|cad_build|cad_export|cad_snapshot|cad_render|cad_open|cad_show)$/i.test(lowName)) {
-    match = { active: true, engine: 'cad', stepLabel: 'Building CAD model', targetFile: file };
-  }
+  const tool = classifyCadTool(name);
+  if (tool?.imageOutputs) return null;
+  if (tool) match = { active: true, ...tool, targetFile: file };
 
-  if (!match && /^(?:bash|shell|run_command|execute_command|terminal|command|exec)$/i.test(lowName)) {
-    const shell = classifyShellStep(command);
+  if (!match && SHELL_TOOL_RE.test(lowName)) {
+    const shell = classifyShellSteps(command).live;
     if (shell) match = { active: true, ...shell, targetFile: '' };
   }
 
@@ -590,6 +631,54 @@ function hasFileChanged(resolved: string, stat: import('node:fs').Stats, tracker
   return prev.mtimeMs !== stat.mtimeMs || prev.size !== stat.size;
 }
 
+function staticOutputCandidates(event: CadToolEvent, step: CadStepMatch): string[] {
+  if (step.imageOutputs?.length || step.stepLabel === 'Image collage') return step.imageOutputs || [];
+  const output = String(event.output || '');
+  if (output.trimStart().startsWith('{')) {
+    try {
+      const file = JSON.parse(output).output;
+      if (typeof file === 'string') return [file];
+    } catch { /* a command may print text alongside its result */ }
+  }
+  return [...output.matchAll(/^image:[ \t]+([^\r\n]+?)(?: +\(\d+[×x]\d+[^\r\n]*\))?[ \t]*$/gim)].map((m) => m[1].trim());
+}
+
+function detectStaticImage(event: CadToolEvent, tracker: CadLiveTracker | null, baseDirs: readonly string[], step: CadStepMatch): CadArtifactDescriptor | null {
+  // Prefer the final renderer's declared output; do not scrape PNG inputs from a collage.
+  const paths = staticOutputCandidates(event, step);
+  for (const raw of [...paths].reverse()) {
+    if (!literalImagePath(raw)) continue;
+    const resolved = resolveCandidatePath(raw, baseDirs);
+    if (!resolved) continue;
+    let stat: import('node:fs').Stats;
+    try { stat = fs.statSync(resolved); } catch { continue; }
+    if (!stat.isFile() || !hasFileChanged(resolved, stat, tracker)
+        || (typeof event.startedAt === 'number' && stat.mtimeMs + 1500 < event.startedAt)) continue;
+    if (tracker) {
+      tracker.seenFiles.set(resolved, { mtimeMs: stat.mtimeMs, size: stat.size });
+      if (!tracker.hasSession) tracker.lastRenderPath = resolved;
+    }
+    return {
+      kind: 'image', staticImage: true, engine: step.engine, filePath: resolved, name: path.basename(resolved),
+      ext: path.extname(resolved).slice(1).toLowerCase(), size: stat.size, mtimeMs: stat.mtimeMs,
+      revision: 1, stepLabel: step.stepLabel, imageDataUri: '',
+    };
+  }
+  return null;
+}
+
+function inlineCadImage(event: CadToolEvent, engine: string, stepLabel: string, revision: number): CadArtifactDescriptor | null {
+  const img = Array.isArray(event.images) && event.images.find(entry => typeof entry?.data === 'string' && entry.data);
+  if (!img || !img.data) return null;
+  const mime = img.mediaType || 'image/png';
+  const ext = mime.includes('jpeg') ? 'jpg' : mime.includes('webp') ? 'webp' : 'png';
+  return {
+    kind: 'image', engine, filePath: '', name: `${stepLabel}.${ext}`, ext, size: img.data.length,
+    mtimeMs: Date.now(), revision, stepLabel,
+    imageDataUri: img.data.startsWith('data:') ? img.data : `data:${mime};base64,${img.data}`,
+  };
+}
+
 function detectCadArtifact(event: CadToolEvent | null | undefined, tracker: CadLiveTracker | null = null, workspaceDir: string = ''): CadArtifactDescriptor | null {
   if (!event || isImageGenEvent(event)) return null;
   const toolId = String(event.toolId || '');
@@ -598,18 +687,32 @@ function detectCadArtifact(event: CadToolEvent | null | undefined, tracker: CadL
 
   if (event.error) return null;
 
-  const startFallback = started || detectCadActivityStart(event, null);
+  const name = String(event.name || '').trim();
+  const shell = SHELL_TOOL_RE.test(name) ? classifyShellSteps(String(event.command || '')) : null;
+  const baseDirs = inferCommandBaseDirs(event.command, workspaceDir);
+  if (shell?.static && !shell.live) return detectStaticImage(event, tracker, baseDirs, shell.static);
+  const tool = shell ? null : classifyCadTool(name);
+  if (tool?.imageOutputs) {
+    // A screenshot can arrive while a different tool is writing a model.
+    // Never scan that tool's workspace or advance its model revision.
+    const inline = inlineCadImage(event, tool.engine, tool.stepLabel, 1);
+    if (inline) return { ...inline, staticImage: true };
+    const outputs = [event.file || '', ...extractCandidatePaths(event.output)].filter(literalImagePath);
+    return detectStaticImage(event, tracker, baseDirs, { ...tool, imageOutputs: outputs });
+  }
+  const startFallback = started || tool || (shell ? shell.live : detectCadActivityStart(event, null));
   const isCadTool = Boolean(startFallback);
   const engine = startFallback?.engine || tracker?.engine || 'cad';
   const stepLabel = startFallback?.stepLabel || 'Updated 3D model';
 
-  const baseDirs = inferCommandBaseDirs(event.command, workspaceDir);
   const rawCandidates = [
     ...(event.file ? [String(event.file)] : []),
     ...extractCandidatePaths(event.output),
-    ...extractCandidatePaths(event.command),
+    ...extractCandidatePaths(shell?.commandWithoutStatic ?? event.command),
   ];
 
+  const staticPaths = new Set(shell?.static ? staticOutputCandidates(event, shell.static)
+    .filter(literalImagePath).map((file) => resolveCandidatePath(file, baseDirs)) : []);
   const seenResolved = new Set<string>();
   const models: ResolvedCadCandidate[] = [];
   const images: ResolvedCadCandidate[] = [];
@@ -619,7 +722,7 @@ function detectCadArtifact(event: CadToolEvent | null | undefined, tracker: CadL
     seenResolved.add(resolved);
     if (LIVE_CAD_MODEL_EXTS.has(ext)) {
       models.push({ resolved, ext, stat, changed: hasFileChanged(resolved, stat, tracker) });
-    } else if (isCadTool && LIVE_CAD_IMAGE_EXTS.has(ext)) {
+    } else if (isCadTool && LIVE_CAD_IMAGE_EXTS.has(ext) && !staticPaths.has(resolved)) {
       images.push({ resolved, ext, stat, changed: hasFileChanged(resolved, stat, tracker) });
     }
   };
@@ -682,28 +785,15 @@ function detectCadArtifact(event: CadToolEvent | null | undefined, tracker: CadL
     };
   }
 
-  if (isCadTool && Array.isArray(event.images) && event.images.length) {
-    const img = event.images.find((entry): entry is ToolInlineImage & { data: string } => Boolean(entry?.data && typeof entry.data === 'string'));
-    if (img) {
-      const mime = img.mediaType || 'image/png';
-      const dataUri = img.data.startsWith('data:') ? img.data : `data:${mime};base64,${img.data}`;
+  if (isCadTool) {
+    const inline = inlineCadImage(event, engine, stepLabel, (tracker?.revision || 0) + 1);
+    if (inline) {
       if (tracker) {
         tracker.hasSession = true;
         tracker.engine = engine;
-        tracker.revision += 1;
+        tracker.revision = inline.revision;
       }
-      return {
-        kind: 'image',
-        engine,
-        filePath: '',
-        name: `${stepLabel}.png`,
-        ext: mime.includes('jpeg') ? 'jpg' : mime.includes('webp') ? 'webp' : 'png',
-        size: img.data.length,
-        mtimeMs: Date.now(),
-        revision: tracker ? tracker.revision : 1,
-        stepLabel,
-        imageDataUri: dataUri,
-      };
+      return inline;
     }
   }
 
@@ -732,7 +822,7 @@ function detectCadArtifact(event: CadToolEvent | null | undefined, tracker: CadL
     };
   }
 
-  return null;
+  return shell?.static ? detectStaticImage(event, tracker, baseDirs, shell.static) : null;
 }
 
 module.exports = {

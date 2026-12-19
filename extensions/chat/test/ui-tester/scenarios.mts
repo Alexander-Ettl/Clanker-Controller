@@ -481,7 +481,11 @@ export const scenarios = [
     await post({ type: 'project', projects: [project], project });
     await post({ type: 'history', sessions: ['running', 'waiting'].map(state => ({ id: state, projectId: project.id, state, title: state, updatedAt: new Date().toISOString() })) });
     await post({ type: 'chatLoaded', chat });
-    const perpetual = () => page.evaluate(() => document.getAnimations().filter(a => a.playState === 'running' && a.effect.getTiming().iterations === Infinity).map(a => a.animationName));
+    // The rail has its own running chat and usage indicators. Check the chat independently
+    // while visible, but require every animation (including the rail) to pause when hidden.
+    const perpetual = (includeRail = false) => page.evaluate(all => document.getAnimations()
+      .filter(a => a.playState === 'running' && a.effect.getTiming().iterations === Infinity && (all || !a.effect.target.closest('.rail')))
+      .map(a => a.animationName), includeRail);
     assert.deepEqual(await perpetual(), []);
     assert.equal(await page.locator('.ig-rim, defs filter[id^="lg-"]').count(), 0);
     const frost = page.locator('.island-glass:not(.island-glass-upper) .ig-frost');
@@ -492,7 +496,7 @@ export const scenarios = [
     assert.deepEqual(await perpetual(), ['pending-spin']);
     assert.equal(await frost.evaluate(el => getComputedStyle(el).backdropFilter), 'none');
     await post({ type: 'webviewVisibility', visible: false });
-    assert.deepEqual(await perpetual(), []);
+    assert.deepEqual(await perpetual(true), []);
     assert.equal(await page.locator('.msg-pending .pending-orb').evaluate(el => getComputedStyle(el, '::before').animationPlayState), 'paused');
     await post({ type: 'webviewVisibility', visible: true });
     assert.deepEqual(await perpetual(), ['pending-spin']);
@@ -500,6 +504,7 @@ export const scenarios = [
     assert.deepEqual(await perpetual(), []);
     await page.locator('#modelPill').click();
     await page.locator('.island-glass-upper.has-menu').waitFor();
+    await page.locator('.island-glass-upper .ig-light svg').waitFor({ state: 'attached', timeout: 3000 });
     assert.equal(await page.locator('.island-glass-upper .ig-frost').evaluate(el => getComputedStyle(el).backdropFilter), 'blur(5px)');
     await page.keyboard.press('Escape');
     await page.locator('.island-glass-upper.has-menu').waitFor({ state: 'detached' });

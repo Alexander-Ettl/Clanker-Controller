@@ -1,5 +1,9 @@
 #!/usr/bin/env node
 import { buildWiki } from './atlas-wiki.mts';
+import { buildAtlasIconCatalog } from './atlas-icons.mts';
+import { atlasSpecimenPage } from './atlas-specimen-page.mts';
+import { createRequire } from 'node:module';
+import os from 'node:os';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -128,27 +132,43 @@ for (const file of ['favicon.svg', 'scenario.json', 'v1-ui.html', 'v1-visuals.ht
   if (fs.existsSync(src)) fs.copyFileSync(src, path.join(publicDir, file));
 }
 copyDir(path.join(deckPublic, 'img'), path.join(publicDir, 'img'));
-execFileSync(process.execPath, [path.join(root, 'scripts', 'build-deck-ui.mts'), `--out=${path.join(publicDir, 'real-ui')}`], { stdio: 'inherit' });
+// Build from source rather than relying on an installed extension or stale developer bundle.
+const webviewBuild = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-dashboard-view-'));
+const realUi = path.join(publicDir, 'real-ui');
+try {
+  execFileSync(process.execPath, [path.join(root,'scripts','build-webview.mts'), '--release', '--out='+webviewBuild], { stdio:'inherit' });
+  execFileSync(process.execPath, [path.join(root,'scripts','build-deck-ui.mts'), '--out='+realUi], {
+    stdio:'inherit', env:{...process.env, CLANKER_WEBVIEW_OUT:webviewBuild},
+  });
+  for (const name of fs.readdirSync(webviewBuild).filter(name=>name.endsWith('.js'))) {
+    fs.copyFileSync(path.join(webviewBuild,name),path.join(realUi,name));
+  }
+} finally { fs.rmSync(webviewBuild, {recursive:true,force:true}); }
+const pdfPackage = path.dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
+const pdfRuntime = path.join(realUi,'vendor','pdfjs');
+fs.mkdirSync(pdfRuntime,{recursive:true});
+for (const name of ['pdf.min.mjs','pdf.worker.min.mjs']) fs.copyFileSync(path.join(pdfPackage,'build',name),path.join(pdfRuntime,name));
+for (const name of ['standard_fonts','cmaps']) fs.cpSync(path.join(pdfPackage,name),path.join(pdfRuntime,name),{recursive:true});
 
 // Inject the Atlas bridge into /real-ui/index.html (no-ops unless ?state= is present)
 const realUiIndex = path.join(publicDir, 'real-ui', 'index.html');
 if (fs.existsSync(realUiIndex)) {
   const html = fs.readFileSync(realUiIndex, 'utf8');
-  if (!html.includes('/atlas-bridge.js')) {
-    fs.writeFileSync(realUiIndex, html.replace('</head>', '<script src="/atlas-bridge.js"></script>\n</head>'), 'utf8');
-  }
+  fs.writeFileSync(realUiIndex, html.includes('/atlas-bridge.js') ? html : html.replace('</head>', '<script src="/atlas-bridge.js"></script>\n</head>'), 'utf8');
+  writeText(path.join(realUi, 'specimen.html'), atlasSpecimenPage(fs.readFileSync(realUiIndex, 'utf8')));
 }
 
 for (const [name, content] of wikiFiles) writeText(path.join(publicDir, 'atlas/wiki', name), content);
 
 fs.mkdirSync(path.join(publicDir, 'atlas'), { recursive: true });
 fs.copyFileSync(path.join(atlasDir, 'index.html'), path.join(publicDir, 'atlas', 'index.html'));
-for (const tsName of ['atlas-data', 'atlas-bridge', 'compare-composer']) {
+writeText(path.join(publicDir, 'atlas', 'icon-catalog.json'), JSON.stringify(buildAtlasIconCatalog(root)));
+for (const tsName of ['atlas-data', 'atlas-bridge', 'baseline-manifest', 'compare-composer', 'component-map', 'component-specimens', 'icon-catalog']) {
   const src = fs.readFileSync(path.join(atlasDir, `${tsName}.ts`), 'utf8');
   const js = esbuild.transformSync(src, { loader: 'ts', target: 'es2022', sourcefile: `${tsName}.ts` }).code;
   fs.writeFileSync(path.join(publicDir, `${tsName}.js`), js, 'utf8');
 }
-for (const file of ['components.html', 'alarm-clock.html']) {
+for (const file of ['components.html', 'component-map.css', 'alarm-clock.html']) {
   fs.copyFileSync(path.join(atlasDir, file), path.join(publicDir, file));
 }
 fs.copyFileSync(path.join(root, 'docs', 'model-selector-flow.html'), path.join(publicDir, 'model-selector-flow.html'));
@@ -161,7 +181,7 @@ if (fs.existsSync(path.join(atlasDir, 'assets'))) {
 
 fs.mkdirSync(path.join(publicDir, 'media'), { recursive: true });
 for (const file of ['clanker-dark.svg', 'clanker.svg', 'style.css', 'settings.css', 'attachment-docs.css', 'glass-ui.css', 'launcher.css', 'routine-card.css', 'schedule-timer.css', 'git-tree.css', 'agent-icons.js', 'cad-parsers.js', 'cad-viewer.js', 'cad-import-worker.js', 'attachment-markup.js', 'composer-features.js']) {
-  const src = path.join(panelMedia, file);
+  const src = fs.existsSync(path.join(panelMedia, file)) ? path.join(panelMedia, file) : path.join(realUi, file);
   if (fs.existsSync(src)) fs.copyFileSync(src, path.join(publicDir, 'media', file));
 }
 for (const library of ['meshoptimizer', 'occt']) copyDir(path.join(panelMedia, 'vendor', library), path.join(publicDir, 'media', 'vendor', library));
@@ -257,10 +277,10 @@ writeText(path.join(publicDir, 'index.html'), `<!DOCTYPE html>
       <div class="card">
         <div class="card-kicker"><span>/atlas/</span><span>UI &amp; Design System</span></div>
         <h2><a href="/atlas/">Clanker Atlas</a></h2>
-        <p>Browse every Clanker Controller 0.5.2 screen, inspect host integrations, walk through Takt 01, compare providers, read the style guide and search the field-guide wiki.</p>
+        <p>Explore the Clanker Controller ${pkgVersion} renderer, host integrations, the style guide and the field-guide wiki.</p>
         <div class="links">
           <a class="chip" href="/atlas/">Screens</a>
-          <a class="chip" href="/atlas/wiki/">Wiki (0.5.2)</a>
+          <a class="chip" href="/atlas/wiki/">Wiki</a>
           <a class="chip" href="/atlas/#compare">Competitor Compare</a>
           <a class="chip" href="/atlas/#auto">How Auto picks a model</a>
           <a class="chip" href="/real-ui/?state=auth-hold">Try the sign-in warning fix</a>
@@ -561,6 +581,23 @@ export default {
   },
 };
 `);
+
+// Everything under public/ is published. Refuse to build if this machine's home directory leaked into it.
+const home = os.homedir();
+const homePaths = [home, home.replaceAll('\\', '/'), JSON.stringify(home).slice(1, -1), encodeURIComponent(home)];
+const leaks: string[] = [];
+const scan = (dir: string) => {
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const file = path.join(dir, entry.name);
+    if (entry.isDirectory()) scan(file);
+    else if (/\.(?:html|js|mjs|css|json|md|txt|svg)$/i.test(entry.name)) {
+      const content = fs.readFileSync(file, 'utf8');
+      if (homePaths.some(value => content.includes(value))) leaks.push(path.relative(publicDir, file));
+    }
+  }
+};
+if (home.length > 3) scan(publicDir);
+if (leaks.length) throw new Error(`Local home path found in published files: ${leaks.slice(0, 8).join(', ')}`);
 
 writeText(path.join(targetDir, 'wrangler.jsonc'), `{
   "name": "clanker-dev-dashboard",

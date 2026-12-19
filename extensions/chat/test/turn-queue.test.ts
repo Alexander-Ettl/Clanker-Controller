@@ -2516,6 +2516,31 @@ test('tool_start and tool_end record startedAt and durationMs on saved tool step
   assert.equal(step.event.durationMs, step.durationMs);
 });
 
+test('static shell renders send normal status and a finished image without starting live CAD', t => {
+  const f = fixture(t), run = f.chat(), host = f.host(run);
+  const event = (type, toolId, fields = {}) => run.handleStreamEvent({ type, toolId, ...fields });
+  const cadMessages = () => host.messages.filter(m => m.type === 'liveCadProgress' || m.type === 'liveCadUpdate');
+  event('tool_start', 'collage', {
+    name: 'bash',
+    command: 'clanker-preview render source.step --out still.png >/dev/null; node build-collage.mjs --out collage.png --item "Demo|Detail|still.png"',
+  });
+  assert.equal(host.messages.at(-1)?.type, 'tool_start');
+  assert.equal(cadMessages().length, 0);
+  fs.writeFileSync(path.join(f.deps.workspaceDir, 'collage.png'), 'synthetic image');
+  event('tool_end', 'collage', { output: 'finished' });
+  assert.equal(host.messages.at(-1)?.type, 'tool_end');
+  assert.deepEqual(cadMessages().map(m => [m.type, m.staticImage, m.name]), [['liveCadUpdate', true, 'collage.png']]);
+
+  event('tool_start', 'blender', { name: 'bash', command: 'blender -b --python make_dial.py' });
+  event('tool_end', 'blender', { output: 'no artifact' });
+  const liveCount = cadMessages().length;
+  assert.equal(cadMessages().at(-1).active, false);
+  event('tool_start', 'collage-failed', { name: 'bash', command: 'node build-collage.mjs --out absent.png' });
+  event('tool_end', 'collage-failed', { error: 'failed to render' });
+  assert.equal(cadMessages().length, liveCount, 'a static failure must not become a 3D build failure');
+  assert.equal(run.cadLiveTracker.activeTools.size, 0);
+});
+
 test('chatLoading and chatLoaded report pending scheduled/queued counts while scheduler loads or switches', async t => {
   const f = fixture(t), first = f.chat(), second = f.chat();
   const scheduler = f.deps.schedulerQueue = f.manager.deps.schedulerQueue = new SchedulerQueue({ workspaceDir: f.deps.workspaceDir, sessionDir: f.deps.sessionDir });

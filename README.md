@@ -113,6 +113,7 @@ Read it with care. API value carries a ±20% band, and models without a publishe
 
 V1 is this extension, polished. A design and feature freeze is in place while the open items are finished and a pilot group tries it. The standalone desktop app in [`apps/desktop/`](apps/desktop/README.md) is a technical demo of the shared Rust core, not a release target.
 
+- [**Version 0.6.4**](docs/release-notes/v0.6.4.md) adds scroll-to-zoom in the Atlas, unifies skill shortcuts and keeps rendered images separate from live 3D models.
 - [**Version 0.6.3**](docs/release-notes/v0.6.3.md) added People, the opt-in Dot bridge, Apps & MCP, side replies and faster STEP imports.
 - **Toward V1:** overnight scheduler and voice verification on real hardware, the backend moving into Rust, a frontend rewrite, Secret Drop, and a shorter first run.
 - **After V1:** lid-closed agents, multi-machine setups, more forges, macOS and JetBrains.
@@ -139,7 +140,7 @@ Reload the editor window. On Windows you can also run `extensions/chat/install-i
 | [Feature list](docs/features.md) | Everything Clanker does today |
 | [Roadmap](docs/roadmap.md) | What is planned and what to expect |
 | [Field-guide wiki](docs/wiki/README.md) | Workflow-by-workflow behavior (also rendered in the Atlas) |
-| [Release notes](docs/release-notes/v0.5.7.md) | What changed, per version |
+| [Release notes](docs/release-notes/v0.6.4.md) | What changed, per version |
 | [Documentation index](docs/README.md) | Architecture, publishing, legal and development guides |
 | [Development guide](docs/development.md) and [AGENTS.md](AGENTS.md) | Working on the code |
 

@@ -3,6 +3,8 @@
 // Binds strictly to 127.0.0.1 so it is NEVER exposed to the network or deployed publicly.
 // Usage: npm run ui:atlas   (or: node scripts/ui-atlas.mts [--port=4173])
 import { buildWiki } from './atlas-wiki.mts';
+import { buildAtlasIconCatalog } from './atlas-icons.mts';
+import { atlasSpecimenPage } from './atlas-specimen-page.mts';
 import { createRequire } from 'node:module';
 import { compareStream } from './atlas-compare-stream.mts';
 import http from 'node:http';
@@ -87,10 +89,16 @@ function serveFile(res, filePath, transform, contentTypeOverride) {
 }
 
 let wikiFiles;
+let iconCatalogJson: string | undefined;
 const server = http.createServer((req, res) => {
   const url = new URL(req.url || '/', 'http://127.0.0.1');
   if (compareStream(req, res, url)) return;
   const p = decodeURIComponent(url.pathname);
+  if (p === '/atlas/icon-catalog.json') {
+    iconCatalogJson ??= JSON.stringify(buildAtlasIconCatalog(root));
+    res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+    res.end(iconCatalogJson); return;
+  }
 
   // 1. Atlas UI files
   if (p === '/atlas/wiki' || p.startsWith('/atlas/wiki/')) {
@@ -118,11 +126,12 @@ const server = http.createServer((req, res) => {
   }
 
   // 2. The real chat UI (built above, with the local bridge injected in memory)
-  if (p === '/real-ui/' || p === '/real-ui/index.html') {
+  if (p === '/real-ui/' || p === '/real-ui/index.html' || p === '/real-ui/specimen.html') {
     const htmlPath = path.join(realUi, 'index.html');
-    return serveFile(res, htmlPath, (html) =>
-      html.replace('</head>', '<script src="/atlas-bridge.js"></script>\n</head>')
-    );
+    return serveFile(res, htmlPath, (html) => {
+      const bridged = html.replace('</head>', '<script src="/atlas-bridge.js"></script>\n</head>');
+      return p === '/real-ui/specimen.html' ? atlasSpecimenPage(bridged) : bridged;
+    });
   }
   if (p.startsWith('/real-ui/')) {
     return serveFile(res, safeJoin(realUi, p.slice('/real-ui/'.length)));

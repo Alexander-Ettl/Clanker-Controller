@@ -95,6 +95,7 @@ try {
       const res = origPush(...items);
       for (const msg of items) {
         if (msg?.type === 'previewFile') {
+          if (msg.path.endsWith('.png')) continue; // Static image requests are released explicitly below.
           const rev = window._cadRev;
           queueMicrotask(() => {
             window.dispatchEvent(new MessageEvent('message', {
@@ -267,9 +268,44 @@ try {
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   assert.equal(overflow, false, 'narrow 360px layout must not overflow');
 
+  // The current model remains visible while an unrelated finished PNG loads.
+  const staticFile = '/workspace/release-collage.png';
+  const shell = { toolId: 'render-fixture', name: 'bash', command: 'clanker-preview render a.step --out release-collage.png' };
+  await send({ type: 'tool_start', ...shell });
+  assert.equal(await page.locator('.tool-shell.is-running').count(), 1);
+  assert.equal(await page.locator('.live-cad-card').count(), 1);
+  await send({ type: 'tool_end', ...shell, output: 'image: release-collage.png' });
+  assert.equal(await page.locator('.tool-shell.is-running').count(), 0);
+  await send({ type: 'liveCadUpdate', kind: 'image', staticImage: true, filePath: staticFile, name: 'release-collage.png', ext: 'png', revision: 1 });
+  await page.waitForFunction((file) => window.sent.some((msg) => msg.type === 'previewFile' && msg.path === file), staticFile);
+  assert.equal(await page.getByLabel('Rendered image', { exact: true }).count(), 0, 'no static placeholder while reading finished PNG');
+  assert.equal(await card.locator('.cad-canvas').isVisible(), true);
+  await page.evaluate(({ file, uri }) => {
+    const { requestId } = window.sent.findLast((msg) => msg.type === 'previewFile' && msg.path === file);
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'filePreview', requestId, path: file, uri } }));
+  }, { file: staticFile, uri: renderDataUri });
+  const imageCard = page.getByLabel('Rendered image', { exact: true });
+  await imageCard.locator('.live-cad-render-img').waitFor({ state: 'visible' });
+  assert.equal(await imageCard.locator('.live-cad-title').textContent(), 'release-collage.png');
+  assert.equal(await imageCard.locator('.live-cad-badge').textContent(), 'PNG');
+  assert.equal(await imageCard.locator('.live-cad-rev').isVisible(), false);
+  assert.equal(await imageCard.locator('.live-cad-canvas').isVisible(), false);
+  assert.equal(await imageCard.locator('.live-cad-pill').isVisible(), false);
+  assert.equal(await page.getByLabel('Live 3D and CAD preview', { exact: true }).locator('.cad-canvas').isVisible(), true);
+  const unreadable = '/workspace/unreadable.png';
+  await send({ type: 'liveCadUpdate', kind: 'image', staticImage: true, filePath: unreadable, name: 'unreadable.png', ext: 'png' });
+  await page.waitForFunction((file) => window.sent.some((msg) => msg.type === 'previewFile' && msg.path === file), unreadable);
+  await page.evaluate((file) => {
+    const { requestId } = window.sent.findLast((msg) => msg.type === 'previewFile' && msg.path === file);
+    window.dispatchEvent(new MessageEvent('message', { data: { type: 'filePreview', requestId, path: file, error: 'Test failure' } }));
+  }, unreadable);
+  await send({ type: 'turn_complete' });
+  assert.equal(await page.getByLabel('Rendered image', { exact: true }).count(), 1, 'failed lookup never leaves a card');
+  assert.equal(await page.locator('.live-cad-card.is-busy').count(), 0);
+
   assert.deepEqual(problems, []);
   assert.equal(await page.evaluate(() => window._cadFrameSamples.length), 2, 'orbit, redraw and Render mode toggles do not emit extra first frames');
-  console.log('cad-live-preview-ui: shimmer, live v1->v2 first submissions with camera preservation, 3D|Render toggle, and dark/light passed.');
+  console.log('cad-live-preview-ui: shimmer, live v1->v2 first submissions with camera preservation, 3D|Render toggle, static output isolation, and dark/light passed.');
 } finally {
   await browser.close();
 }

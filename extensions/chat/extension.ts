@@ -5082,18 +5082,20 @@ class ChatRun {
         }).catch(() => {});
       }
       const cwd = this.streamEngine?.cwd || this.deps.projects?.get(this.chat.projectId)?.root || this.deps.workspaceDir;
+      const wasLiveCad = event.toolId ? this.cadLiveTracker.activeTools.has(event.toolId) : Boolean(detectCadActivityStart(mergedTool));
       const cadArtifact = detectCadArtifact(mergedTool, this.cadLiveTracker, cwd);
       if (cadArtifact) {
         this.post({ type: 'liveCadUpdate', chatId: this.chat.id, ...cadArtifact });
         if (cadArtifact.kind === '3d') void this.deps.stageManager?.updateCadIfOpen?.(cadArtifact);
-      } else if (this.cadLiveTracker?.hasSession && this.cadLiveTracker.activeTools.size === 0) {
+      }
+      if (wasLiveCad && (!cadArtifact || cadArtifact.staticImage) && this.cadLiveTracker.activeTools.size === 0) {
         const rawErr = event.error
           ? (typeof event.error === 'string' && event.error.trim()
             ? event.error.trim()
             : String(mergedTool.output || '').trim().split(/\r?\n/).filter(Boolean).slice(-2).join(' '))
           : '';
         const errorText = rawErr ? rawErr.slice(0, 220) : '';
-        this.post({ type: 'liveCadProgress', chatId: this.chat.id, active: false, error: Boolean(event.error), ...(errorText ? { errorText } : {}) });
+        this.post({ type: 'liveCadProgress', chatId: this.chat.id, active: false, ...(cadArtifact?.staticImage ? { settled: true } : {}), error: Boolean(event.error), ...(errorText ? { errorText } : {}) });
       }
     }
     if (event.type === 'turn_complete') {
@@ -5731,7 +5733,7 @@ class ChatRun {
         },
         onEmote: (ev) => {
           if (this.disposed || !ev?.emoji) return;
-          this.post({ type: 'turn_emote', chatId: this.chat.id, emoji: ev.emoji, ...(ev.label ? { label: ev.label } : {}) });
+          this.post({ type: 'turn_emote', chatId: this.chat.id, emoji: ev.emoji, source: ev.source, ...(ev.label ? { label: ev.label } : {}) });
         },
         onTapback: (ev) => {
           if (this.disposed || !ev?.emoji) return;

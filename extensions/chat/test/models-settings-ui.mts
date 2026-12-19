@@ -22,11 +22,9 @@ const SAMPLE_SKILLS = {
       providers: ['claude', 'codex', 'gemini', 'copilot'],
       models: [],
       calls: [
-        { command: '/clanker-ui', note: 'Claude · Antigravity · Copilot' },
-        { command: '$clanker-ui', note: 'Codex' },
+        { command: '/clanker-ui', note: 'Every agent' },
       ],
       insert: '/clanker-ui ',
-      insertByAgent: { codex: '$clanker-ui ' },
     },
     {
       name: 'council',
@@ -41,11 +39,9 @@ const SAMPLE_SKILLS = {
       providers: ['claude', 'codex', 'gemini', 'copilot'],
       models: [],
       calls: [
-        { command: '/council', note: 'Claude · Antigravity · Copilot' },
-        { command: '$council', note: 'Codex' },
+        { command: '/council', note: 'Every agent' },
       ],
       insert: '/council ',
-      insertByAgent: { codex: '$council ' },
     },
     {
       name: 'web-frontend-design',
@@ -60,11 +56,9 @@ const SAMPLE_SKILLS = {
       providers: ['claude', 'codex', 'gemini', 'copilot'],
       models: [],
       calls: [
-        { command: '/web-frontend-design', note: 'Claude · Antigravity · Copilot' },
-        { command: '$web-frontend-design', note: 'Codex' },
+        { command: '/web-frontend-design', note: 'Every agent' },
       ],
       insert: '/web-frontend-design ',
-      insertByAgent: { codex: '$web-frontend-design ' },
     },
     {
       name: 'ponytail',
@@ -79,11 +73,9 @@ const SAMPLE_SKILLS = {
       providers: ['claude', 'codex', 'gemini', 'copilot'],
       models: [],
       calls: [
-        { command: '/ponytail [lite|full|ultra|off]', note: 'Claude · Antigravity · Copilot' },
-        { command: '$ponytail', note: 'Codex' },
+        { command: '/ponytail [lite|full|ultra|off]', note: 'Every agent' },
       ],
       insert: '/ponytail ',
-      insertByAgent: { codex: '$ponytail ' },
     },
     {
       name: 'tesler',
@@ -98,7 +90,6 @@ const SAMPLE_SKILLS = {
       models: ['gemini-3.8-flash-high'],
       calls: [{ command: '/tesler [spec|plan|audit]', note: 'Antigravity' }],
       insert: '/tesler ',
-      insertByAgent: {},
     },
     {
       name: 'openai-docs',
@@ -111,9 +102,8 @@ const SAMPLE_SKILLS = {
       scope: 'provider',
       providers: ['codex'],
       models: [],
-      calls: [{ command: '$openai-docs', note: 'Codex' }],
-      insert: '$openai-docs ',
-      insertByAgent: { codex: '$openai-docs ' },
+      calls: [{ command: '/openai-docs', note: 'Codex' }],
+      insert: '/openai-docs ',
     },
     {
       name: 'imagegen',
@@ -126,9 +116,8 @@ const SAMPLE_SKILLS = {
       scope: 'provider',
       providers: ['codex'],
       models: [],
-      calls: [{ command: '$imagegen', note: 'Codex' }],
-      insert: '$imagegen ',
-      insertByAgent: { codex: '$imagegen ' },
+      calls: [{ command: '/imagegen', note: 'Codex' }],
+      insert: '/imagegen ',
     },
     {
       name: 'agy-customizations',
@@ -143,7 +132,6 @@ const SAMPLE_SKILLS = {
       models: [],
       calls: [{ command: '/agy-customizations', note: 'Antigravity' }],
       insert: '/agy-customizations ',
-      insertByAgent: {},
     },
     {
       name: 'conversations',
@@ -158,7 +146,6 @@ const SAMPLE_SKILLS = {
       models: [],
       calls: [{ command: 'use the conversations skill', note: 'Mention in prompt' }],
       insert: 'Use the conversations skill: ',
-      insertByAgent: {},
     },
   ],
   summary: { total: 9, global: 4, model: 1, provider: 4, workspace: 1, byProvider: { claude: 0, codex: 2, gemini: 2, copilot: 0 } },
@@ -173,6 +160,17 @@ try {
   ]) {
     const { page, problems } = await openChat(browser, { ...viewport, colorScheme });
     const send = (data) => page.evaluate((msg) => window.dispatchEvent(new MessageEvent('message', { data: msg })), data);
+    if (label === 'desktop-dark') {
+      const input = page.locator('#promptInput');
+      await input.fill('/imageg');
+      await send(SAMPLE_SKILLS); // The catalog can arrive after the user starts typing.
+      await page.locator('.slash-list .mention-name').getByText('/imagegen', { exact: true }).waitFor({ timeout: 3000 });
+      await input.fill('/conversations');
+      assert.equal(await page.locator('.slash-list .mention-name').getByText('/conversations', { exact: true }).count(), 0);
+      await input.fill('/conversations ');
+      assert.equal(await input.inputValue(), '/conversations ', 'mention-only skills cannot consume slash commands');
+      await input.fill('');
+    }
     await send({ type: 'openSettings', tab: 'models' });
     await send({ type: 'fleet', models: [], clis: {}, services: { systemPrompt: { enabled: true, text: '' } } });
     await send(SAMPLE_SKILLS);
