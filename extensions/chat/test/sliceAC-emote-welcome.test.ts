@@ -13,13 +13,13 @@ const {
   pickStatusWord,
 } = require('../webview-src/scripts/status-words.ts');
 
-test('VALID_MODES includes emote at index 1 and normalizeMode keeps expressive as default fallback', () => {
+test('VALID_MODES includes emote at index 1 and normalizeMode defaults to emote on fresh installs', () => {
   assert.deepEqual(VALID_MODES, ['plain', 'emote', 'expressive', 'silly', 'unhinged']);
   assert.equal(normalizeMode('emote'), 'emote');
-  assert.equal(normalizeMode('unknown'), 'expressive');
-  assert.equal(normalizeMode(undefined), 'expressive');
+  assert.equal(normalizeMode('unknown'), 'emote');
+  assert.equal(normalizeMode(undefined), 'emote');
   assert.deepEqual(EMOTE_THINK_DECK, ['💡', '🤔', '🧠', '✨']);
-  assert.equal(EMOTE_TOOL_MAP.shell, '🔨');
+  assert.equal(EMOTE_TOOL_MAP.shell, '🚀');
   assert.equal(EMOTE_TOOL_MAP.edit, '✏️');
   assert.equal(EMOTE_TOOL_MAP.search, '🔍');
   assert.equal(EMOTE_TOOL_MAP.read, '📖');
@@ -36,8 +36,8 @@ test('emote mode at detailLevel 1 produces pure DOTS-style emoji bubble with tru
 
   const shell = pickStatusWord({ mode: 'emote', detailLevel: 1, toolKind: 'shell', toolDisplay: 'Shell', elapsedMs: 4000 });
   assert.equal(shell.emoteOnly, true);
-  assert.equal(shell.emoji, '🔨');
-  assert.equal(shell.label, '🔨');
+  assert.equal(shell.emoji, '🚀');
+  assert.equal(shell.label, '🚀');
   assert.equal(shell.announced, 'Running command');
   assert.equal(shell.phase, 'fact');
 
@@ -74,7 +74,7 @@ test('emote mode at detailLevel 2 pairs deterministic emoji with short human ver
 
   const shell = pickStatusWord({ mode: 'emote', detailLevel: 2, toolKind: 'shell', toolDisplay: 'Shell', elapsedMs: 3000 });
   assert.equal(shell.emoteOnly, false);
-  assert.equal(shell.emoji, '🔨');
+  assert.equal(shell.emoji, '🚀');
   assert.equal(shell.label, 'Running command');
 
   const genericTool = pickStatusWord({ mode: 'emote', detailLevel: 2, toolKind: 'other', toolDisplay: 'Custom MCP', elapsedMs: 3000 });
@@ -104,7 +104,7 @@ test('emote mode at detailLevel 3, 4, 5, and omitted pairs emoji with truthful f
 
     const planning = pickStatusWord({ mode: 'emote', detailLevel, state: 'planning', elapsedMs: 5000 });
     assert.equal(planning.emoteOnly, false);
-    assert.equal(planning.emoji, '🧭');
+    assert.equal(planning.emoji, '📊');
     assert.equal(planning.label, 'Planning next step');
   }
 });

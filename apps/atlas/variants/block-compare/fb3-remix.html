@@ -1,0 +1,59 @@
+<!-- fb3 remix · idea: Highlight the featured column only once and line up comparable values. · Tabler Icons Outline, MIT -->
+<style>
+:root {
+  --ink:light-dark(#191a1f,#f4f4f5); --sub:light-dark(#53565e,#b9bbc2);
+  --line:light-dark(#d5d6da,#3c3e44); --edge:light-dark(#bec1c8,#505259);
+  --surface:light-dark(#fff,#27282d); --soft:light-dark(#eceef1,#323439);
+  --blue:light-dark(#2563eb,#3b82f6); --green:light-dark(#1b8a6b,#69a98e);
+  --amber:light-dark(#c67c22,#e2a052); --red:light-dark(#c94545,#e86868);
+}
+article { color:var(--ink); font:13px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+article * { min-width:0; }
+.icon { width:17px; height:17px; flex:none; }
+h2,p { margin:0; }
+h2,.title { font-size:17px; line-height:1.28; font-weight:650; letter-spacing:-.02em; text-wrap:balance; }
+.row { display:flex; align-items:center; gap:8px; }
+.sub { color:var(--sub); }
+:is(button,summary,input):focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+button,summary { cursor:pointer; }
+button:disabled { cursor:default; color:var(--sub); }
+button:not(:disabled):hover { filter:brightness(1.12); border-color:currentColor; }
+article { --accent:var(--blue); }
+.heading { margin-bottom:13px; }
+.heading > .icon { color:var(--accent); width:20px; height:20px; }
+table { border-collapse:collapse; width:100%; font-size:13px; table-layout:fixed; }
+th,td { padding:9px 3px; text-align:center; }
+th:first-child { width:42%; text-align:start; }
+th { font-weight:600; }
+tbody th { font-weight:450; }
+tbody tr { border-top:1px solid var(--line); }
+td .icon { vertical-align:middle; color:var(--green); width:19px; height:19px; }
+td.no .icon { color:var(--sub); }
+thead th:nth-child(2) { box-shadow:inset 0 -2px var(--accent); color:var(--accent); }</style>
+<article>
+<div class="row heading"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M3 4a1 1 0 0 1 1 -1h16a1 1 0 0 1 1 1v16a1 1 0 0 1 -1 1h-16a1 1 0 0 1 -1 -1v-16" /><path d="M12 3v18" /></svg><h2>Review modes</h2></div>
+<table aria-label="Review modes"><thead><tr><th class="sub">Feature</th><th>Fixture</th><th>Live editor</th></tr></thead>
+<tbody><tr><th>Real styling</th><td aria-label="Yes"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M5 12l5 5l10 -10" /></svg></td><td aria-label="Yes"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M5 12l5 5l10 -10" /></svg></td></tr>
+<tr><th>No network needed</th><td aria-label="Yes"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M5 12l5 5l10 -10" /></svg></td><td class="no" aria-label="No"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M18 6l-12 12" /><path d="M6 6l12 12" /></svg></td></tr></tbody></table>
+</article>
+<!-- MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE. -->

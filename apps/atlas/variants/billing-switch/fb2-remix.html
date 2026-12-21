@@ -1,0 +1,53 @@
+<!-- fb2 remix · idea: Show the old and new values in reading order without divider wings. · Tabler Icons Outline, MIT -->
+<style>
+:root {
+  --ink:light-dark(#191a1f,#f4f4f5); --sub:light-dark(#53565e,#b9bbc2);
+  --line:light-dark(#d5d6da,#3c3e44); --edge:light-dark(#bec1c8,#505259);
+  --surface:light-dark(#fff,#27282d); --soft:light-dark(#eceef1,#323439);
+  --blue:light-dark(#135bbc,#80baff); --green:light-dark(#087052,#69dbad);
+  --amber:light-dark(#a94805,#ffab59); --red:light-dark(#b3292a,#ff8177);
+}
+article { color:var(--ink); font:13px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+article * { min-width:0; }
+.icon { width:17px; height:17px; flex:none; }
+h2,p { margin:0; }
+h2,.title { font-size:17px; line-height:1.28; font-weight:650; letter-spacing:-.02em; text-wrap:balance; }
+.row { display:flex; align-items:center; gap:8px; }
+.sub { color:var(--sub); }
+:is(button,summary,input):focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+button,summary { cursor:pointer; }
+button:disabled { cursor:default; color:var(--sub); }
+button:not(:disabled):hover { filter:brightness(1.12); border-color:currentColor; }
+article { --accent:var(--blue); }
+.notice { min-height:30px; gap:9px; }
+.notice > .icon { width:20px; height:20px; color:var(--accent); }
+strong { font-size:14px; font-weight:620; text-wrap:balance; }
+.notice { flex-wrap:wrap; gap:6px; }
+.route { flex-wrap:wrap; gap:6px; }
+.route .icon { color:var(--accent); }
+</style>
+<article>
+<div class="row notice" role="status"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M3 8a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3l0 -8" /><path d="M3 10l18 0" /><path d="M7 15l.01 0" /><path d="M11 15l2 0" /></svg><span class="sub">Billing</span>
+<span class="row route"><span>Subscription</span><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M5 12l14 0" /><path d="M15 16l4 -4" /><path d="M15 8l4 4" /></svg><strong>Review key</strong></span></div>
+</article>
+<!-- MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE. -->

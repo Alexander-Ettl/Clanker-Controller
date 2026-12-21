@@ -1,0 +1,61 @@
+<!-- v1guide · idea: An illustrated field guide pairs each familiar word with a next step. · icons: Phosphor Duotone, MIT -->
+<style>
+body[data-mock]{padding:10px;font:14px/1.4 system-ui,sans-serif}
+*,*:before,*:after{box-sizing:border-box} .s,.s *{min-width:0} .s{color:var(--ink);font:inherit;overflow-wrap:anywhere}
+h2,h3,p,pre,ol,blockquote{margin:0}h2{font-size:15px;line-height:1.13}h3{font-size:12px}
+.i{display:inline-block;width:17px;height:17px;flex:none;vertical-align:middle}button,input,textarea,summary{font:inherit;color:inherit}
+button,summary{cursor:pointer}button:disabled{opacity:.48;cursor:default}
+.btn,.byline,.thumb,.rename,.fold summary{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;color:inherit;margin:0;padding:5px 7px;text-align:left}
+.btn:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+.acts{display:flex;align-items:center;flex-wrap:wrap;gap:5px}.copy{display:grid;gap:9px}
+small{display:block;color:var(--muted);font-size:11px;font-weight:450;line-height:1.35}
+.quotegrid{display:flex;flex-flow:row wrap;gap:7px;align-items:stretch}.quotegrid>*{flex:1 1 max-content;max-width:100%}blockquote{padding:9px 10px;border-inline-start:3px solid var(--accent)}
+.byline{font-size:12px;padding:0;gap:6px;color:var(--accent);font-weight:650}blockquote p{margin-top:5px}
+.excerpt,.fold ol{padding-left:23px}.fold summary{font-weight:600;list-style:none;padding-inline:0;color:var(--accent)}summary::-webkit-details-marker{display:none}
+table{width:100%;border-collapse:collapse;font:inherit}td,th{padding:6px 7px;text-align:left;border-bottom:1px solid var(--edge)}th{font-size:.87em;color:var(--muted)}td .i{width:12px;height:12px;margin-right:4px}.complete{color:var(--accent)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;background:var(--sub);font:13px/1.5 ui-monospace,monospace}code em{font-style:normal;color:var(--accent)}code b{color:var(--accent)}
+.msgfield,.query{display:flex;align-items:center;gap:6px}input,textarea{width:100%;min-width:0;resize:none;font:inherit;line-height:1.4;border:0;background:transparent;color:inherit;padding:5px 2px}
+textarea::placeholder,input::placeholder{color:var(--muted);opacity:1}.asset,.draftchip{display:flex;align-items:center;gap:10px}.thumb{padding:0}.thumb img,.draftchip img{display:block;width:75px;height:44px;object-fit:cover;border-radius:4px}.draftchip img{width:43px;height:28px}.rename{padding:0;font:inherit;font-weight:650}.assetname small{margin-top:3px}
+.listen{display:flex;align-items:center;gap:8px}.listen>.i{width:38px;height:28px}.badge{display:grid;place-items:center;flex:none}
+.menus{display:grid;gap:9px}.menugroup>h3{display:flex;align-items:baseline;gap:8px;margin-bottom:4px}.menugroup h3 small{font-size:10px}
+.menurows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}.mrow{display:flex;align-items:stretch;min-width:0}
+.btn.leaf{flex:1;align-items:center;padding:4px 5px;font:inherit;line-height:1.16;gap:4px}.btn.leaf span{flex:1;min-width:0}.btn.leaf .i{width:14px;height:14px}
+.leaf small{font-size:10px}.btn.pin-key{align-self:center;flex:none;padding:4px;border:0}.pin-key .i{width:12px;height:12px}.pin-key[aria-pressed=true]{color:var(--accent)}
+
+:root{--ink:#263240;--muted:#46515f;--accent:#324c68;--edge:#78909a62;--sub:#ffffff77;--paper:var(--pastel)}
+html[data-theme=light]{--ink:#233041;--muted:#425264;--accent:#29465e;--sub:#fff9}
+.s{border-radius:16px;background:var(--paper);display:grid;grid-template-columns:68px 1fr;gap:13px;padding:16px;font:15px/1.45 system-ui,sans-serif}
+.illustration{align-self:start;border-radius:50% 46% 52% 38%;background:#fff8;display:grid;place-items:center;aspect-ratio:1/1}
+.illustration .i{width:45px;height:45px;color:var(--colour)}.guidecopy{display:grid;gap:8px}.guidecopy h2{font:680 22px/1.15 system-ui;letter-spacing:-.65px}.guidehelp{font-size:14px;color:var(--muted);line-height:1.4}
+.learn{display:inline-flex;gap:5px;align-items:center;justify-self:start;color:var(--accent);font-size:13px;font-weight:650;text-underline-offset:2px}.learn .i{width:13px;height:13px}.btn,.fold summary{background:#fff8;border:1px solid var(--edge);border-radius:9px;font-size:13px;padding:5px 7px}
+blockquote,.msgfield,.query,.asset,.draftchip{border:0;background:#fffc;border-radius:10px;padding:8px}.menugroup h3{font-size:14px}.menurows{gap:5px}.mrow{background:#ffffff80;border-radius:7px}.mrow .btn{background:transparent;border:0}.mrow .leaf{font-size:12px}
+.menu-shell{grid-template-columns:53px 1fr;gap:8px;padding:11px}.menu-shell .illustration{grid-row:1}.menu-shell .guidecopy{display:contents}.menu-shell .guideintro{align-self:center}
+.menu-shell .copy,.menu-shell .learn{grid-column:1/-1}.menu-shell .illustration .i{width:35px;height:35px}
+
+.s{--paper:var(--pastel);background:var(--pastel)}
+html[data-theme=dark] .s{background:color-mix(in srgb,var(--pastel) 93%,#0d191b)}
+.tip{display:none}.tip:target{display:block;color:var(--ink);font-size:14px;grid-column:1/-1}.guidehelp{font-size:15px}</style>
+<section class="s " style="--colour:#823789;--pastel:#f4c1ff"><aside aria-hidden="true" class="illustration"><svg aria-hidden="true" focusable="false" class="i " viewBox="0 0 256 256" fill="currentColor"><path d="M108,72v72H40a8,8,0,0,1-8-8V72a8,8,0,0,1,8-8h60A8,8,0,0,1,108,72Zm108-8H156a8,8,0,0,0-8,8v64a8,8,0,0,0,8,8h68V72A8,8,0,0,0,216,64Z" opacity="0.2"/><path d="M100,56H40A16,16,0,0,0,24,72v64a16,16,0,0,0,16,16h60v8a32,32,0,0,1-32,32,8,8,0,0,0,0,16,48.05,48.05,0,0,0,48-48V72A16,16,0,0,0,100,56Zm0,80H40V72h60ZM216,56H156a16,16,0,0,0-16,16v64a16,16,0,0,0,16,16h60v8a32,32,0,0,1-32,32,8,8,0,0,0,0,16,48.05,48.05,0,0,0,48-48V72A16,16,0,0,0,216,56Zm0,80H156V72h60Z"/></svg></aside><div class="guidecopy"><div class="guideintro"><h2>Reply with a quote</h2><p class="guidehelp" id="guide-help">The quoted words show which answer your new question refers to.</p></div><div class="copy"><div class="quotegrid"><blockquote><button class="byline" aria-label="Jump to quoted message from Claude Sonnet 5.5"><svg aria-hidden="true" focusable="false" class="i " viewBox="0 0 256 256" fill="currentColor"><path d="M108,72v72H40a8,8,0,0,1-8-8V72a8,8,0,0,1,8-8h60A8,8,0,0,1,108,72Zm108-8H156a8,8,0,0,0-8,8v64a8,8,0,0,0,8,8h68V72A8,8,0,0,0,216,64Z" opacity="0.2"/><path d="M100,56H40A16,16,0,0,0,24,72v64a16,16,0,0,0,16,16h60v8a32,32,0,0,1-32,32,8,8,0,0,0,0,16,48.05,48.05,0,0,0,48-48V72A16,16,0,0,0,100,56Zm0,80H40V72h60ZM216,56H156a16,16,0,0,0-16,16v64a16,16,0,0,0,16,16h60v8a32,32,0,0,1-32,32,8,8,0,0,0,0,16,48.05,48.05,0,0,0,48-48V72A16,16,0,0,0,216,56Zm0,80H156V72h60Z"/></svg>Claude Sonnet 5.5</button><p>Keep the retry cap at 30 seconds.</p></blockquote></div><p class="utterance">Does the worker need a test for the 45-second case?</p></div><a class="learn" href="#topic-help">Learn more <svg aria-hidden="true" focusable="false" class="i " viewBox="0 0 256 256" fill="currentColor"><path d="M216,128l-72,72V56Z" opacity="0.2"/><path d="M221.66,122.34l-72-72A8,8,0,0,0,136,56v64H40a8,8,0,0,0,0,16h96v64a8,8,0,0,0,13.66,5.66l72-72A8,8,0,0,0,221.66,122.34ZM152,180.69V75.31L204.69,128Z"/></svg></a><aside id="topic-help" class="tip">The name above the quote takes you back to the original message.</aside></div></section>
+<!-- Icon provenance: phosphor-icons/core @ 2b75f3ad12b420c9504ef05df8d2564a28f8500e -->
+<template data-icon-license><pre>MIT License
+
+Copyright (c) 2023 Phosphor Icons
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the &quot;Software&quot;), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions&#58;
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+</pre></template>

@@ -1,0 +1,209 @@
+<style>
+  .tt-wrap {
+    --card: rgba(255,255,255,0.04);
+    --card-bd: rgba(255,255,255,0.095);
+    --well: rgba(255,255,255,0.055);
+    --well-bd: rgba(255,255,255,0.11);
+    --ink: #eff1f6;
+    --muted: rgba(239,241,246,0.58);
+    --glyph: #d8dee9;
+    --acc: #f97316;
+    --acc-soft: rgba(249,115,22,0.22);
+    --acc-blue: #60a5fa;
+    --acc-ok: #34d399;
+    color: var(--ink);
+    font: 12px/1.3 system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+  html[data-theme="light"] .tt-wrap {
+    --card: rgba(15,23,42,0.032);
+    --card-bd: rgba(15,23,42,0.11);
+    --well: rgba(15,23,42,0.045);
+    --well-bd: rgba(15,23,42,0.12);
+    --ink: #151821;
+    --muted: rgba(21,24,33,0.58);
+    --glyph: #262e3d;
+    --acc: #ea580c;
+    --acc-soft: rgba(234,88,12,0.16);
+    --acc-blue: #2563eb;
+    --acc-ok: #059669;
+  }
+  .tt-head {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+    margin: 0 0 7px; padding-bottom: 5px; border-bottom: 1px solid var(--card-bd);
+  }
+  .tt-head strong { font-size: 11.5px; font-weight: 650; }
+  .tt-head span { font-size: 10px; color: var(--acc); font-weight: 560; }
+  .tt-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+  .tt-cell {
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+    border-radius: 9px; corner-shape: squircle;
+    background: var(--card); border: 1px solid var(--card-bd); min-width: 0;
+  }
+  .tt-ico {
+    flex: none; width: 25px; height: 25px; border-radius: 7.5px; corner-shape: squircle;
+    background: var(--well); border: 1px solid var(--well-bd);
+    display: grid; place-items: center; color: var(--glyph);
+  }
+  .tt-ico svg { width: 16px; height: 16px; display: block; overflow: visible; }
+  .tt-meta { display: grid; min-width: 0; line-height: 1.2; }
+  .tt-label { font-size: 11.5px; font-weight: 560; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tt-key { font-size: 9.8px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+  @keyframes tt-bob1 { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-1.3px); } }
+  @keyframes tt-bob2 { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(1.1px); } }
+  @keyframes tt-sweep { 0%, 100% { transform: scaleX(0.28); } 55%, 80% { transform: scaleX(1); } }
+  @keyframes tt-fan { 0%, 100% { transform: translate(0, 0) rotate(0deg); } 50% { transform: translate(1.8px, -1px) rotate(6deg); } }
+  @keyframes tt-loupe { 0%, 100% { transform: translate(-1px, -0.8px); } 50% { transform: translate(1.2px, 1px); } }
+  @keyframes tt-snap { 0%, 100% { transform: translateX(-1.5px); } 45%, 75% { transform: translateX(0.4px); } }
+  @keyframes tt-blink { 0%, 48%, 100% { opacity: 1; } 52%, 94% { opacity: 0.14; } }
+  @keyframes tt-pop { 0%, 100% { transform: scale(0.7); opacity: 0.3; } 40%, 75% { transform: scale(1); opacity: 1; } }
+  @keyframes tt-lat { 0%, 100% { transform: translateY(-2.4px); } 50% { transform: translateY(2.4px); } }
+  @keyframes tt-pair1 { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(1.6px); } }
+  @keyframes tt-pair2 { 0%, 100% { transform: translateX(0); } 50% { transform: translateX(-1.6px); } }
+  @keyframes tt-spark { 0%, 100% { transform: translateX(-2.5px); } 50% { transform: translateX(2.5px); } }
+  @keyframes tt-fill { 0%, 100% { transform: scaleY(0.25); } 50% { transform: scaleY(1); } }
+  @keyframes tt-lock1 { 0%, 100% { transform: translate(-1.2px, -1.2px); } 50% { transform: translate(0, 0); } }
+  @keyframes tt-lock2 { 0%, 100% { transform: translate(1.2px, -1.2px); } 50% { transform: translate(0, 0); } }
+  @keyframes tt-lock3 { 0%, 100% { transform: translate(-1.2px, 1.2px); } 50% { transform: translate(0, 0); } }
+  @keyframes tt-lock4 { 0%, 100% { transform: translate(1.2px, 1.2px); } 50% { transform: translate(0, 0); } }
+
+  .tt-bob1 { animation: tt-bob1 1.6s ease-in-out infinite; }
+  .tt-bob2 { animation: tt-bob2 1.6s ease-in-out infinite; }
+  .tt-sweep { transform-origin: 4.5px 9.6px; animation: tt-sweep 1.5s ease-in-out infinite; }
+  .tt-fan { transform-origin: 7px 11px; animation: tt-fan 1.7s ease-in-out infinite; }
+  .tt-loupe { animation: tt-loupe 1.9s ease-in-out infinite; }
+  .tt-snap { animation: tt-snap 1.5s ease-in-out infinite; }
+  .tt-blink { animation: tt-blink 1s steps(2, end) infinite; }
+  .tt-pop1 { transform-origin: 5.5px 6.5px; animation: tt-pop 1.6s ease-in-out 0s infinite; }
+  .tt-pop2 { transform-origin: 5.5px 10.5px; animation: tt-pop 1.6s ease-in-out 0.55s infinite; }
+  .tt-lat { animation: tt-lat 1.9s ease-in-out infinite; }
+  .tt-p1 { animation: tt-pair1 1.6s ease-in-out infinite; }
+  .tt-p2 { animation: tt-pair2 1.6s ease-in-out infinite; }
+  .tt-spark { animation: tt-spark 1.3s ease-in-out infinite; }
+  .tt-fill { transform-origin: 8px 13px; animation: tt-fill 1.9s ease-in-out infinite; }
+  .tt-l1 { animation: tt-lock1 1.5s ease-in-out infinite; }
+  .tt-l2 { animation: tt-lock2 1.5s ease-in-out infinite; }
+  .tt-l3 { animation: tt-lock3 1.5s ease-in-out infinite; }
+  .tt-l4 { animation: tt-lock4 1.5s ease-in-out infinite; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .tt-wrap * { animation: none !important; transition: none !important; transform: none !important; opacity: 1 !important; }
+    .tt-dim { opacity: 0.35 !important; }
+  }
+</style>
+<div class="tt-wrap">
+  <div class="tt-head"><strong>Expressive · Tactile Tiles</strong><span>12 states · micro-badge tokens</span></div>
+  <div class="tt-grid">
+    <div class="tt-cell">
+      <span class="tt-ico"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <path class="tt-bob2 tt-dim" d="M8 10.2l5 2.4-5 2.2-5-2.2z" fill="currentColor" opacity="0.34"/>
+        <path d="M8 6.4l5 2.4-5 2.2-5-2.2z" fill="var(--acc-soft)" stroke="var(--acc)" stroke-width="1"/>
+        <path class="tt-bob1" d="M8 2.2l5 2.4-5 2.2-5-2.2z" fill="var(--acc)"/>
+      </svg></span>
+      <span class="tt-meta"><span class="tt-label">Thinking</span><span class="tt-key">working</span></span>
+    </div>
+
+    <div class="tt-cell">
+      <span class="tt-ico"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect x="2.8" y="2.2" width="10.4" height="11.6" rx="2.2" fill="var(--acc-soft)" stroke="currentColor" stroke-width="1.2"/>
+        <rect x="4.5" y="5.2" width="6.8" height="1.5" rx="0.7" fill="currentColor" opacity="0.65"/>
+        <rect class="tt-sweep" x="4.5" y="8.8" width="7" height="1.8" rx="0.8" fill="var(--acc)"/>
+      </svg></span>
+      <span class="tt-meta"><span class="tt-label">Writing reply</span><span class="tt-key">writing</span></span>
+    </div>
+
+    <div class="tt-cell">
+      <span class="tt-ico"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect class="tt-dim" x="2.5" y="3.4" width="7.2" height="9.4" rx="1.6" fill="currentColor" opacity="0.35"/>
+        <rect class="tt-fan" x="5.4" y="2.8" width="7.4" height="9.8" rx="1.6" fill="var(--acc-soft)" stroke="var(--acc)" stroke-width="1.25"/>
+        <line x1="7.3" y1="6.2" x2="10.8" y2="6.2" stroke="var(--acc)" stroke-width="1.3" stroke-linecap="round"/>
+        <line x1="7.3" y1="8.8" x2="10" y2="8.8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" opacity="0.6"/>
+      </svg></span>
+      <span class="tt-meta"><span class="tt-label">Reading files</span><span class="tt-key">read</span></span>
+    </div>
+
+    <div class="tt-cell">
+      <span class="tt-ico"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect class="tt-dim" x="2.6" y="2.6" width="4.4" height="4.4" rx="1.1" fill="currentColor" opacity="0.3"/>
+        <rect class="tt-dim" x="9" y="2.6" width="4.4" height="4.4" rx="1.1" fill="currentColor" opacity="0.3"/>
+        <rect class="tt-dim" x="2.6" y="9" width="4.4" height="4.4" rx="1.1" fill="currentColor" opacity="0.3"/>
+        <rect x="9" y="9" width="4.4" height="4.4" rx="1.1" fill="var(--acc)"/>
+        <rect class="tt-loupe" x="4.5" y="4.5" width="7" height="7" rx="2.2" stroke="currentColor" stroke-width="1.45"/>
+      </svg></span>
+      <span class="tt-meta"><span class="tt-label">Searching</span><span class="tt-key">search</span></span>
+    </div>
+
+    <div class="tt-cell">
+      <span class="tt-ico"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect class="tt-dim" x="2.4" y="3" width="11.2" height="4.2" rx="1.4" fill="currentColor" opacity="0.32"/>
+        <rect class="tt-snap" x="2.4" y="8.8" width="11.2" height="4.2" rx="1.4" fill="var(--acc-soft)" stroke="var(--acc)" stroke-width="1.25"/>
+        <line x1="4.6" y1="10.9" x2="8.4" y2="10.9" stroke="var(--acc)" stroke-width="1.4" stroke-linecap="round"/>
+      </svg></span>
+      <span class="tt-meta"><span class="tt-label">Editing files</span><span class="tt-key">edit</span></span>
+    </div>
+
+    <div class="tt-cell">
+      <span class="tt-ico"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect x="2" y="2.8" width="12" height="10.4" rx="2.6" fill="var(--acc-soft)" stroke="currentColor" stroke-width="1.2"/>
+        <path d="M4.5 5.8L7.2 8l-2.7 2.2" stroke="var(--acc)" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>
+        <rect class="tt-blink" x="8.5" y="8.9" width="3.5" height="1.8" rx="0.6" fill="currentColor"/>
+      </svg></span>
+      <span class="tt-meta"><span class="tt-label">Running command</span><span class="tt-key">shell</span></span>
+    </div>
+
+    <div class="tt-cell">
+      <span class="tt-ico"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect x="2.4" y="2.4" width="11.2" height="11.2" rx="2.8" fill="rgba(52,211,153,0.14)" stroke="currentColor" stroke-width="1.15" opacity="0.9"/>
+        <path class="tt-pop1" d="M4.5 6.4l1.1 1.1 2.1-2.2" stroke="var(--acc-ok)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <line x1="9.2" y1="6.4" x2="11.6" y2="6.4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" opacity="0.6"/>
+        <path class="tt-pop2" d="M4.5 10.4l1.1 1.1 2.1-2.2" stroke="var(--acc-ok)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+        <line x1="9.2" y1="10.4" x2="11.6" y2="10.4" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" opacity="0.6"/>
+      </svg></span>
+      <span class="tt-meta"><span class="tt-label">Running tests</span><span class="tt-key">test</span></span>
+    </div>
+
+    <div class="tt-cell">
+      <span class="tt-ico"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect x="2.6" y="2.6" width="10.8" height="10.8" rx="5.4" fill="rgba(96,165,250,0.14)" stroke="currentColor" stroke-width="1.2"/>
+        <ellipse cx="8" cy="8" rx="2.5" ry="5.2" stroke="currentColor" stroke-width="1.1" opacity="0.5"/>
+        <rect class="tt-lat" x="3.2" y="7" width="9.6" height="2" rx="1" fill="var(--acc-blue)"/>
+      </svg></span>
+      <span class="tt-meta"><span class="tt-label">Web</span><span class="tt-key">web</span></span>
+    </div>
+
+    <div class="tt-cell">
+      <span class="tt-ico"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect class="tt-p1" x="2.2" y="3.2" width="7.2" height="5" rx="2.2" fill="var(--acc)"/>
+        <rect class="tt-p2" x="6.6" y="7.8" width="7.2" height="5" rx="2.2" fill="var(--acc-blue)" opacity="0.88"/>
+      </svg></span>
+      <span class="tt-meta"><span class="tt-label">Coordinating agents</span><span class="tt-key">agent</span></span>
+    </div>
+
+    <div class="tt-cell">
+      <span class="tt-ico"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect x="2" y="3.6" width="3.4" height="8.8" rx="1.4" fill="currentColor" opacity="0.72"/>
+        <rect x="10.6" y="3.6" width="3.4" height="8.8" rx="1.4" fill="currentColor" opacity="0.72"/>
+        <rect class="tt-spark" x="6.2" y="6.2" width="3.6" height="3.6" rx="1.2" fill="var(--acc)"/>
+      </svg></span>
+      <span class="tt-meta"><span class="tt-label">Contacting Clanker</span><span class="tt-key">bridge</span></span>
+    </div>
+
+    <div class="tt-cell">
+      <span class="tt-ico"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect x="4.4" y="2.2" width="7.2" height="11.6" rx="3.4" fill="var(--acc-soft)" stroke="currentColor" stroke-width="1.25"/>
+        <rect class="tt-fill" x="5.8" y="6.8" width="4.4" height="5.6" rx="1.8" fill="var(--acc)"/>
+      </svg></span>
+      <span class="tt-meta"><span class="tt-label">Waiting on timer</span><span class="tt-key">waiting</span></span>
+    </div>
+
+    <div class="tt-cell">
+      <span class="tt-ico"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true">
+        <rect class="tt-l1" x="3.5" y="3.5" width="4" height="4" rx="1.1" fill="var(--acc)"/>
+        <rect class="tt-l2" x="8.5" y="3.5" width="4" height="4" rx="1.1" fill="currentColor" opacity="0.65"/>
+        <rect class="tt-l3" x="3.5" y="8.5" width="4" height="4" rx="1.1" fill="currentColor" opacity="0.65"/>
+        <rect class="tt-l4" x="8.5" y="8.5" width="4" height="4" rx="1.1" fill="var(--acc-blue)"/>
+      </svg></span>
+      <span class="tt-meta"><span class="tt-label">Getting ready</span><span class="tt-key">preparing</span></span>
+    </div>
+  </div>
+</div>

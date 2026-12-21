@@ -1557,17 +1557,6 @@
     return `cui-${prefix}-${cuiUidSeq}`;
   }
 
-  function barTopRoundedPath(x, y, w, h, r, positive = true) {
-    const rad = Math.max(0, Math.min(r, w / 2, h));
-    if (rad <= 0.2) return `M ${x.toFixed(1)} ${y.toFixed(1)} h ${w.toFixed(1)} v ${h.toFixed(1)} h ${(-w).toFixed(1)} Z`;
-    const x2 = x + w;
-    const y2 = y + h;
-    if (positive) {
-      return `M ${x.toFixed(1)} ${y2.toFixed(1)} V ${(y + rad).toFixed(1)} Q ${x.toFixed(1)} ${y.toFixed(1)} ${(x + rad).toFixed(1)} ${y.toFixed(1)} H ${(x2 - rad).toFixed(1)} Q ${x2.toFixed(1)} ${y.toFixed(1)} ${x2.toFixed(1)} ${(y + rad).toFixed(1)} V ${y2.toFixed(1)} Z`;
-    }
-    return `M ${x.toFixed(1)} ${y.toFixed(1)} H ${x2.toFixed(1)} V ${(y2 - rad).toFixed(1)} Q ${x2.toFixed(1)} ${y2.toFixed(1)} ${(x2 - rad).toFixed(1)} ${y2.toFixed(1)} H ${(x + rad).toFixed(1)} Q ${x.toFixed(1)} ${y2.toFixed(1)} ${x.toFixed(1)} ${(y2 - rad).toFixed(1)} Z`;
-  }
-
   function setRangeFill(input, val, min, max) {
     const span = max - min;
     const pct = span > 0 ? Math.max(0, Math.min(100, ((val - min) / span) * 100)) : 0;
@@ -1687,18 +1676,19 @@
       vals.forEach((v, i) => {
         const frac = v / total;
         const rawDash = frac * circ;
-        const dash = Math.max(0.5, rawDash - gap);
         const color = series[0].itemColors?.[i] || sanitizeColor(null, i);
-        const seg = svgEl('circle', {
-          cx, cy, r,
-          fill: 'none',
-          stroke: color,
-          'stroke-width': strokeW,
-          'stroke-dasharray': `${dash.toFixed(2)} ${(circ - dash).toFixed(2)}`,
-          'stroke-dashoffset': (-(offset + gap / 2)).toFixed(2),
-          transform: `rotate(-90 ${cx} ${cy})`,
-          class: 'cui-donut-seg',
-          tabindex: '0',
+        // Office importers can ignore dash offsets on circles and overlap all the
+        // slices. Use two arcs per slice so even a full 360° ring is unambiguous.
+        const inset = Math.min(gap / 2, rawDash / 4);
+        const point = (length: number) => {
+          const angle = length / r - Math.PI / 2;
+          return `${cx + Math.cos(angle) * r} ${cy + Math.sin(angle) * r}`;
+        };
+        const arc = `A ${r} ${r} 0 0 1`;
+        const seg = svgEl('path', {
+          d: `M ${point(offset + inset)} ${arc} ${point(offset + rawDash / 2)} ${arc} ${point(offset + rawDash - inset)}`,
+          fill: 'none', stroke: color, 'stroke-width': strokeW,
+          class: 'cui-donut-seg', tabindex: '0',
         });
         const pct = `${(frac * 100).toFixed(0)}%`;
         seg.addEventListener('pointerenter', () => setActive(i));
@@ -1730,27 +1720,63 @@
     }
 
     if (variant === 'hbar') {
-      const vals = series[0].values;
-      const maxVal = Math.max(1e-9, ...vals.map((v) => Math.abs(v)));
+      const multi = series.length > 1;
+      const allVals = series.flatMap((s) => s.values);
+      const maxVal = Math.max(1e-9, ...allVals.map((v) => Math.abs(v)));
       let peakIdx = spec.highlightIndex;
-      if (peakIdx === null || peakIdx < 0 || peakIdx >= vals.length) {
-        peakIdx = vals.reduce((best, v, idx) => (Math.abs(v) > Math.abs(vals[best]) ? idx : best), 0);
+      if (peakIdx === null || peakIdx < 0 || peakIdx >= labels.length) {
+        peakIdx = labels.reduce((best, _, idx) => {
+          const sum = series.reduce((a, s) => a + Math.abs(s.values[idx] ?? 0), 0);
+          const bestSum = series.reduce((a, s) => a + Math.abs(s.values[best] ?? 0), 0);
+          return sum > bestSum ? idx : best;
+        }, 0);
       }
-      const list = el('div', 'cui-hbar-list');
-      vals.forEach((v, i) => {
+      const list = el('div', `cui-hbar-list${multi ? ' is-multi' : ''}`);
+      labels.forEach((lbl, i) => {
         const isSpot = i === peakIdx;
-        const row = el('div', `cui-hbar-row${isSpot ? ' is-spotlight' : ''}`);
-        const head = el('div', 'cui-hbar-head');
-        head.append(el('span', 'cui-hbar-label', labels[i]), el('span', 'cui-hbar-val', fmt(v)));
-        const track = el('div', 'cui-hbar-track');
-        const fill = el('div', 'cui-hbar-fill');
-        fill.style.width = `${Math.max(2, (Math.abs(v) / maxVal) * 100).toFixed(1)}%`;
-        fill.style.background = series[0].itemColors?.[i] || (isSpot ? series[0].color : 'var(--cui-bar-muted, #6a7280)');
-        track.appendChild(fill);
-        row.append(head, track);
-        list.appendChild(row);
+        if (multi) {
+          const row = el('div', `cui-hbar-pair${isSpot ? ' is-spotlight' : ''}`);
+          row.appendChild(el('span', 'cui-hbar-label', lbl));
+          const bars = el('div', 'cui-hbar-pair-bars');
+          series.forEach((s) => {
+            const v = s.values[i] ?? 0;
+            const barRow = el('div', 'cui-hbar-bar-row');
+            const track = el('div', 'cui-hbar-track');
+            const fill = el('div', 'cui-hbar-fill');
+            fill.style.width = `${Math.max(2, (Math.abs(v) / maxVal) * 100).toFixed(1)}%`;
+            fill.style.background = s.itemColors?.[i] || s.color;
+            track.appendChild(fill);
+            barRow.append(track, el('span', 'cui-hbar-val', fmt(v)));
+            bars.appendChild(barRow);
+          });
+          row.appendChild(bars);
+          list.appendChild(row);
+        } else {
+          const v = series[0].values[i] ?? 0;
+          const row = el('div', `cui-hbar-row${isSpot ? ' is-spotlight' : ''}`);
+          const head = el('div', 'cui-hbar-head');
+          head.append(el('span', 'cui-hbar-label', lbl), el('span', 'cui-hbar-val', fmt(v)));
+          const track = el('div', 'cui-hbar-track');
+          const fill = el('div', 'cui-hbar-fill');
+          fill.style.width = `${Math.max(2, (Math.abs(v) / maxVal) * 100).toFixed(1)}%`;
+          fill.style.background = series[0].itemColors?.[i] || (isSpot ? series[0].color : 'var(--cui-bar-muted, #6a7280)');
+          track.appendChild(fill);
+          row.append(head, track);
+          list.appendChild(row);
+        }
       });
       wrap.appendChild(list);
+      if (multi) {
+        const legend = el('div', 'cui-legend-inline cui-legend-centered');
+        for (const s of series) {
+          const item = el('span', 'cui-legend-chip');
+          const sw = el('span', 'cui-swatch');
+          sw.style.background = s.color;
+          item.append(sw, el('span', 'cui-legend-series-name', s.name));
+          legend.appendChild(item);
+        }
+        wrap.appendChild(legend);
+      }
       return wrap;
     }
 
@@ -1762,7 +1788,6 @@
       const afterItem = el('span', 'cui-dumbbell-leg-item');
       afterItem.append(el('span', 'cui-dumbbell-dot is-after'), document.createTextNode(spec.afterLegend || 'After'));
       legend.append(beforeItem, afterItem);
-      wrap.appendChild(legend);
 
       const allNums = rows.flatMap((r) => [r.before, r.after]);
       const globalMax = Math.max(1e-9, ...allNums.map((v) => Math.abs(v)));
@@ -1829,7 +1854,7 @@
         rowEl.appendChild(pill);
         list.appendChild(rowEl);
       });
-      wrap.appendChild(list);
+      wrap.append(list, legend);
       return wrap;
     }
 
@@ -1905,13 +1930,10 @@
           }));
         }
 
-        const isFullBase = c.kind === 'baseline' || c.kind === 'total';
-        const d = isFullBase
-          ? barTopRoundedPath(x, yTop, barW, h, Math.min(5, barW * 0.2), c.end >= 0)
-          : null;
-        const bar = d
-          ? svgEl('path', { d, fill, class: 'cui-bar', tabindex: '0' })
-          : svgEl('rect', { x: x.toFixed(1), y: yTop.toFixed(1), width: barW.toFixed(1), height: h.toFixed(1), rx: 4, fill, class: 'cui-bar', tabindex: '0' });
+        const bar = svgEl('rect', {
+          x: x.toFixed(1), y: yTop.toFixed(1), width: barW.toFixed(1), height: h.toFixed(1),
+          rx: Math.min(barW, h) / 2, fill, class: 'cui-bar', tabindex: '0',
+        });
 
         const valStr = c.kind === 'delta'
           ? `${c.displayVal >= 0 ? '+' : '−'}${formatNumber(Math.abs(c.displayVal), { decimals: decimals ?? 1, prefix })}`
@@ -1964,7 +1986,7 @@
 
       const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'cui-svg', role: 'img', 'aria-label': spec.title || 'Stacked chart' });
       const stepX = plotW / Math.max(1, n);
-      const barW = Math.max(16, Math.min(44, stepX * 0.54));
+      const barW = Math.min(32, stepX * 0.54);
 
       if (hasForecast) {
         const hatchId = nextUid('hatch');
@@ -1985,29 +2007,32 @@
 
       const barGroup = svgEl('g', { class: 'cui-bar-group' });
       const colEls = [];
-      const segGap = 2.6;
+      const clips = svgEl('defs');
+      svg.appendChild(clips);
       const lastIdx = n - 1;
 
       for (let i = 0; i < n; i += 1) {
         const cx = pad.left + (i + 0.5) * stepX;
         const x = cx - barW / 2;
-        const colG = svgEl('g', { class: 'cui-bar', tabindex: '0' });
+        // A single silhouette preserves the relative heights even for very small segments.
+        const topY = mapY(totals[i]);
+        const height = mapY(0) - topY;
+        const id = nextUid('stack');
+        const clip = svgEl('clipPath', { id });
+        clip.appendChild(svgEl('rect', { x, y: topY, width: barW, height, rx: Math.min(barW, height) / 2 }));
+        clips.appendChild(clip);
+        const colG = svgEl('g', { class: 'cui-bar', tabindex: '0', 'clip-path': `url(#${id})` });
         let acc = 0;
         const parts = [];
         series.forEach((s) => {
           const v = Math.max(0, s.values[i] ?? 0);
           if (v <= 0) return;
-          const yBot = mapY(acc);
-          const yTop = mapY(acc + v);
-          const rawH = yBot - yTop;
-          const h = Math.max(2, rawH - (acc > 0 ? segGap : 0));
-          const y = yBot - h - (acc > 0 ? segGap : 0);
-          colG.appendChild(svgEl('rect', { x: x.toFixed(1), y: y.toFixed(1), width: barW.toFixed(1), height: h.toFixed(1), rx: Math.min(4.2, h / 2), fill: s.color }));
+          const y = mapY(acc + v);
+          colG.appendChild(svgEl('rect', { x, y, width: barW, height: mapY(acc) - y, fill: s.color }));
           parts.push(`${s.name} ${fmt(v)}`);
           acc += v;
         });
 
-        const topY = mapY(totals[i]);
         const totLbl = svgEl('text', {
           x: cx.toFixed(1),
           y: Math.max(12, topY - 7).toFixed(1),
@@ -2099,7 +2124,7 @@
           y2: y.toFixed(1),
           class: t === 0 ? 'cui-axis-zero' : 'cui-grid-line cui-grid-dotted',
         }));
-        const lbl = svgEl('text', { x: W - pad.right + 8, y: (y + 3.5).toFixed(1), 'text-anchor': 'start', class: 'cui-axis-label' });
+        const lbl = svgEl('text', { x: W - pad.right + 13, y: (y + 3.5).toFixed(1), 'text-anchor': 'start', class: 'cui-axis-label' });
         lbl.textContent = formatNumber(t, { decimals: yTickDec, prefix });
         svg.appendChild(lbl);
       }
@@ -2116,7 +2141,8 @@
     for (let i = 0; i < n; i += labelStride) {
       const x = variant === 'bar' ? pad.left + (i + 0.5) * stepX : pad.left + (n === 1 ? plotW / 2 : i * stepX);
       const isEmph = isSingleSpotlightBar && i === spotlightIdx;
-      const lbl = svgEl('text', { x: x.toFixed(1), y: H - 6, 'text-anchor': 'middle', class: isEmph ? 'cui-axis-label is-emphasis' : 'cui-axis-label' });
+      const anchor = variant === 'bar' || n === 1 ? 'middle' : i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle';
+      const lbl = svgEl('text', { x: x.toFixed(1), y: H - 6, 'text-anchor': anchor, class: isEmph ? 'cui-axis-label is-emphasis' : 'cui-axis-label' });
       lbl.textContent = labels[i].length > 12 ? `${labels[i].slice(0, 11)}…` : labels[i];
       svg.appendChild(lbl);
     }
@@ -2196,9 +2222,8 @@
             const x = pad.left + (i + 0.5) * stepX - groupW / 2 + si * (barW + barGap);
             const y = mapY(Math.max(0, v));
             const h = Math.max(2, Math.abs(mapY(v) - zeroY));
-            const d = barTopRoundedPath(x, v >= 0 ? y : zeroY, barW, h, Math.min(4.5, barW * 0.35), v >= 0);
-            const bar = svgEl('path', {
-              d,
+            const bar = svgEl('rect', {
+              x, y: v >= 0 ? y : zeroY, width: barW, height: h, rx: Math.min(barW, h) / 2,
               fill: s.itemColors?.[i] || s.color,
               class: 'cui-bar',
               tabindex: '0',
@@ -2336,9 +2361,9 @@
       });
     }
 
-    if (series.length > 1) {
+      if (series.length > 1) {
       const metaRow = el('div', 'cui-chart-meta');
-      const legend = el('div', 'cui-legend-inline');
+      const legend = el('div', 'cui-legend-inline cui-legend-centered');
       for (const s of series) {
         const item = el('span', 'cui-legend-chip');
         const sw = el('span', 'cui-swatch');
@@ -2351,7 +2376,7 @@
         legend.appendChild(item);
       }
       metaRow.append(legend, readout);
-      wrap.append(metaRow, svg);
+      wrap.append(svg, metaRow);
     } else {
       wrap.append(svg);
       if (spec.breakdown && spec.breakdown.length) {
@@ -2427,7 +2452,7 @@
         const y = mapY(yt);
         if (y < pad.top - 2 || y > pad.top + plotH + 2) continue;
         svg.appendChild(svgEl('line', { x1: pad.left, y1: y.toFixed(1), x2: W - pad.right, y2: y.toFixed(1), class: yt === 0 ? 'cui-axis-zero' : 'cui-grid-line cui-grid-dotted' }));
-        const lbl = svgEl('text', { x: W - pad.right + 8, y: (y + 3.5).toFixed(1), 'text-anchor': 'start', class: 'cui-axis-label' });
+        const lbl = svgEl('text', { x: W - pad.right + 13, y: (y + 3.5).toFixed(1), 'text-anchor': 'start', class: 'cui-axis-label' });
         lbl.textContent = formatNumber(yt, { decimals: yDec });
         svg.appendChild(lbl);
       }
@@ -2940,9 +2965,17 @@
         cols.forEach((c, idx) => {
           const td = el('td', c.highlight ? 'is-highlight' : '');
           const v = r.values[idx];
-          if (v === true) td.appendChild(el('span', 'cui-bool is-yes', '✓'));
-          else if (v === false) td.appendChild(el('span', 'cui-bool is-no', '—'));
-          else td.textContent = String(v ?? '—');
+          if (v === true) {
+            const checkYes = el('span', 'cui-bool is-yes');
+            checkYes.setAttribute('aria-label', 'Yes');
+            checkYes.appendChild(svgIcon(['M3 8.5l3.2 3.2L13 4.8']));
+            td.appendChild(checkYes);
+          } else if (v === false) {
+            const checkNo = el('span', 'cui-bool is-no');
+            checkNo.setAttribute('aria-label', 'No');
+            checkNo.appendChild(svgIcon(['M4.5 4.5l7 7', 'M11.5 4.5l-7 7']));
+            td.appendChild(checkNo);
+          } else td.textContent = String(v ?? '—');
           tr.appendChild(td);
         });
         tbody.appendChild(tr);
@@ -3869,6 +3902,18 @@
             const widthPct = Math.max(3.5, Math.min(100 - leftPct, rawWidthPct));
             btn.style.left = `${leftPct.toFixed(2)}%`;
             btn.style.width = `${widthPct.toFixed(2)}%`;
+            const iconPath = it.status === 'done'
+              ? ['M3.5 8.5l3 3L12.5 5']
+              : it.status === 'active'
+                ? ['M8 3.5a4.5 4.5 0 1 0 0 9a4.5 4.5 0 1 0 0 -9', 'M8 5.5v2.6l1.8 1.2']
+                : it.status === 'risk'
+                  ? ['M8 4.2v4.2', 'M8 11.4v.4']
+                  : null;
+            if (iconPath) {
+              const ico = svgIcon(iconPath);
+              ico.classList.add('cui-tl-bar-ico');
+              btn.appendChild(ico);
+            }
             btn.appendChild(el('span', 'cui-tl-bar-label', it.label));
           }
 
@@ -4041,36 +4086,48 @@
       hunk.appendChild(hunkHead);
 
       const diffSegs = computeWordDiff(item.before, item.after);
-      const grid = el('div', 'cui-diff-panes');
-
-      const beforePane = el('div', 'cui-diff-pane is-before');
-      beforePane.appendChild(el('div', 'cui-diff-pane-label', beforeLabel));
-      const beforeBody = el('div', 'cui-diff-pane-body');
-      if (diffSegs.before.length) {
-        for (const seg of diffSegs.before) {
-          if (seg.op === 'del') beforeBody.appendChild(el('del', 'cui-diff-del', seg.text));
-          else beforeBody.appendChild(document.createTextNode(seg.text));
-        }
+      const isCompactInline = item.before.length <= 48 && item.after.length <= 48 && !item.before.includes('\n') && !item.after.includes('\n');
+      if (isCompactInline) {
+        hunk.classList.add('is-inline');
+        const inlineRow = el('div', 'cui-diff-inline');
+        const delSpan = el('del', 'cui-diff-del', item.before || '—');
+        const arrow = el('span', 'cui-diff-arrow', '→');
+        arrow.setAttribute('aria-hidden', 'true');
+        const insSpan = el('ins', 'cui-diff-ins', item.after || '—');
+        inlineRow.append(delSpan, arrow, insSpan);
+        hunk.appendChild(inlineRow);
       } else {
-        beforeBody.appendChild(el('span', 'cui-diff-empty', '—'));
-      }
-      beforePane.appendChild(beforeBody);
+        const grid = el('div', 'cui-diff-panes');
 
-      const afterPane = el('div', 'cui-diff-pane is-after');
-      afterPane.appendChild(el('div', 'cui-diff-pane-label', afterLabel));
-      const afterBody = el('div', 'cui-diff-pane-body');
-      if (diffSegs.after.length) {
-        for (const seg of diffSegs.after) {
-          if (seg.op === 'ins') afterBody.appendChild(el('ins', 'cui-diff-ins', seg.text));
-          else afterBody.appendChild(document.createTextNode(seg.text));
+        const beforePane = el('div', 'cui-diff-pane is-before');
+        beforePane.appendChild(el('div', 'cui-diff-pane-label', beforeLabel));
+        const beforeBody = el('div', 'cui-diff-pane-body');
+        if (diffSegs.before.length) {
+          for (const seg of diffSegs.before) {
+            if (seg.op === 'del') beforeBody.appendChild(el('del', 'cui-diff-del', seg.text));
+            else beforeBody.appendChild(document.createTextNode(seg.text));
+          }
+        } else {
+          beforeBody.appendChild(el('span', 'cui-diff-empty', '—'));
         }
-      } else {
-        afterBody.appendChild(el('span', 'cui-diff-empty', '—'));
-      }
-      afterPane.appendChild(afterBody);
+        beforePane.appendChild(beforeBody);
 
-      grid.append(beforePane, afterPane);
-      hunk.appendChild(grid);
+        const afterPane = el('div', 'cui-diff-pane is-after');
+        afterPane.appendChild(el('div', 'cui-diff-pane-label', afterLabel));
+        const afterBody = el('div', 'cui-diff-pane-body');
+        if (diffSegs.after.length) {
+          for (const seg of diffSegs.after) {
+            if (seg.op === 'ins') afterBody.appendChild(el('ins', 'cui-diff-ins', seg.text));
+            else afterBody.appendChild(document.createTextNode(seg.text));
+          }
+        } else {
+          afterBody.appendChild(el('span', 'cui-diff-empty', '—'));
+        }
+        afterPane.appendChild(afterBody);
+
+        grid.append(beforePane, afterPane);
+        hunk.appendChild(grid);
+      }
       if (item.note) hunk.appendChild(el('div', 'cui-diff-note', item.note));
       list.appendChild(hunk);
     }
@@ -4212,6 +4269,7 @@
     const buildSubcard = (child, { showTitle = true, childIndex = 0 } = {}) => {
       const sub = el('div', `cui-subcard cui-type-${child.type}${child.variant ? ` cui-variant-${child.variant}` : ''}`);
       sub.dataset.cuiType = child.type;
+      if (!streaming && ['chart', 'plot', 'flowchart', 'timeline'].includes(child.type)) sub.tabIndex = 0;
       if (showTitle && (child.title || child.subtitle || child.headline || child.delta || child.badge)) {
         const subHead = el('div', 'cui-subhead');
         const subTitles = el('div', 'cui-titles');
@@ -4331,6 +4389,136 @@
    * items arrive, falling back to an informative `.cui-pending` pill until enough data is present.
    * Returns a DOM node (or `null` when callers should fall back to a plain code block).
    */
+  // Keep the original fence out of transcript selection and copy operations.
+  const blockSources = new WeakMap<HTMLElement, string>();
+
+  // PowerPoint has no webview stylesheet or HTML layout engine. Keep paths and
+  // gradients as vectors, and turn HTML labels, keys and tracks into SVG too.
+  function chartSvg(card: HTMLElement) {
+    const bounds = card.getBoundingClientRect();
+    const pad = 16;
+    const width = Math.ceil(bounds.width) + 2 * pad;
+    const height = Math.ceil(bounds.height) + 2 * pad;
+    const out = svgEl('svg', { width, height, viewBox: `0 0 ${width} ${height}`, 'font-family': 'Arial, sans-serif' });
+    const theme = getComputedStyle(card);
+    const background = theme.getPropertyValue('--cui-surface').trim() || '#111216';
+    // Normalize color-mix(), alpha and wide-gamut theme colors to SVG 1.1 paints.
+    const pixel = document.createElement('canvas');
+    pixel.width = pixel.height = 1;
+    const ctx = pixel.getContext('2d', { willReadFrequently: true });
+    const colors = new Map<string, Uint8ClampedArray>();
+    function paint(node: Element, key: string, value: string, opacity = 1) {
+      if (!value || value === 'none') return node.setAttribute(key, 'none');
+      if (value.startsWith('url(')) {
+        const id = /#([\w-]+)/.exec(value)?.[1];
+        if (id) node.setAttribute(key, `url(#${id})`);
+        return;
+      }
+      if (!colors.has(value)) {
+        ctx.clearRect(0, 0, 1, 1);
+        ctx.fillStyle = value;
+        ctx.fillRect(0, 0, 1, 1);
+        colors.set(value, ctx.getImageData(0, 0, 1, 1).data);
+      }
+      const [r, g, b, a] = colors.get(value);
+      node.setAttribute(key, `rgb(${r},${g},${b})`);
+      if (a !== 255 || opacity !== 1) node.setAttribute(key === 'stop-color' ? 'stop-opacity' : key + '-opacity', String(a / 255 * opacity));
+    }
+    const paper = svgEl('rect', { width, height });
+    paint(paper, 'fill', background);
+    out.append(paper);
+    function font(node: Element, style: CSSStyleDeclaration) {
+      node.setAttribute('font-size', String(parseFloat(style.fontSize)));
+      node.setAttribute('font-weight', Number(style.fontWeight) >= 550 ? 'bold' : 'normal');
+    }
+    function vector(src: Element): Element | null {
+      if (src.matches('.cui-pt-hit,.cui-pt-hover,.cui-crosshair,.cui-plot-dot')) return null;
+      const style = getComputedStyle(src);
+      if (style.visibility === 'hidden' || style.display === 'none') return null;
+      const node = svgEl(src.localName);
+      for (const attr of Array.from(src.attributes)) {
+        if (/^(id|d|viewBox|preserveAspectRatio|x[12]?|y[12]?|c[xy]|r[xy]?|width|height|points|transform|offset|gradientUnits|patternUnits|patternTransform|text-anchor|dominant-baseline|fill-rule)$/.test(attr.name)
+          || (attr.name === 'clip-path' && /^url\(#[\w-]+\)$/.test(attr.value))) node.setAttribute(attr.name, attr.value);
+      }
+      if (src.localName === 'stop') paint(node, 'stop-color', style.stopColor, Number(style.stopOpacity));
+      if (src.matches('path,rect,line,circle,ellipse,polyline,polygon,text')) {
+        paint(node, 'fill', style.fill, Number(style.fillOpacity));
+        paint(node, 'stroke', style.stroke, Number(style.strokeOpacity));
+        if (style.stroke !== 'none') {
+          for (const key of ['stroke-width','stroke-dasharray','stroke-dashoffset','stroke-linejoin','stroke-linecap','paint-order']) {
+            node.setAttribute(key, style.getPropertyValue(key).replaceAll('px', ''));
+          }
+        }
+      }
+      if (style.opacity !== '1' && !src.matches('.cui-bar,.cui-donut-seg')) node.setAttribute('opacity', style.opacity);
+      if (src.localName === 'text') {
+        font(node, style);
+        node.textContent = src.textContent;
+      }
+      for (const child of Array.from(src.children)) {
+        const copy = vector(child);
+        if (copy) node.appendChild(copy);
+      }
+      return node;
+    }
+    const left = (rect: DOMRect) => rect.left - bounds.left + pad;
+    const top = (rect: DOMRect) => rect.top - bounds.top + pad;
+    function label(text: Text, style: CSSStyleDeclaration) {
+      // Preserve wrapping without relying on SVG text layout support in Office.
+      const range = document.createRange();
+      range.selectNodeContents(text);
+      const lines = range.getClientRects();
+      let start = 0;
+      for (let i = 0; i < lines.length; i++) {
+        const rect = lines[i];
+        let end = text.length;
+        if (i + 1 < lines.length) {
+          let lo = start;
+          while (lo < end) {
+            const mid = Math.ceil((lo + end) / 2);
+            range.setEnd(text, mid);
+            if (range.getClientRects().length > i + 1) end = mid - 1;
+            else lo = mid;
+          }
+        }
+        const t = svgEl('text', { x: left(rect), y: top(rect) + rect.height / 2 + parseFloat(style.fontSize) * 0.34 });
+        font(t, style);
+        paint(t, 'fill', style.color);
+        t.textContent = text.data.slice(start, end).trim();
+        start = end;
+        out.append(t);
+      }
+    }
+    function visit(src: Element) {
+      if (src.matches('.cui-actions,.cui-head-tools,.cui-readout,.cui-controls,.cui-tl-detail,[hidden]')) return;
+      const box = src.getBoundingClientRect();
+      if (!box.width || !box.height) return;
+      const pos = { x: left(box), y: top(box), width: box.width, height: box.height };
+      if (src instanceof SVGSVGElement) {
+        const copy = vector(src);
+        if (copy) {
+          for (const [k,v] of Object.entries(pos)) copy.setAttribute(k, String(v));
+          out.append(copy);
+        }
+        return;
+      }
+      const style = getComputedStyle(src);
+      if (style.backgroundColor !== 'rgba(0, 0, 0, 0)' || src.matches('.cui-flow-node')) {
+        const rect = svgEl('rect', { ...pos, rx: Math.min(box.height / 2, box.width / 2, parseFloat(style.borderRadius) || 0) });
+        paint(rect, 'fill', style.backgroundColor);
+        if (src.matches('.cui-flow-node,.cui-dumbbell-dot.is-before')) paint(rect, 'stroke', style.borderTopColor);
+        out.append(rect);
+      }
+      for (const child of Array.from(src.childNodes)) {
+        if (child instanceof Text && child.data.trim()) label(child, style);
+        else if (child instanceof Element) visit(child);
+      }
+    }
+    visit(card);
+    return new XMLSerializer().serializeToString(out).replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, '');
+  }
+
+
   function render(rawCode, { complete = true, openExternal = null, onPrefillPrompt = null, onSecureSave = null, getSecureRecipients = null, fetchMapTile = null, buildFallback = null, onStateChange = null, blockId = null } = {}) {
     const streaming = !complete;
     const parsed = streaming ? parsePartialSpec(rawCode) : parseSpec(rawCode);
@@ -4399,7 +4587,38 @@
     const titles = el('div', 'cui-titles');
     if (spec.title || spec.delta) {
       const titleRow = el('div', 'cui-title-row');
-      if (spec.title) titleRow.appendChild(el('div', 'cui-title', String(spec.title)));
+      if (spec.title) {
+        const iconKey = spec.type === 'chart' ? (spec.variant || 'bar') : spec.type;
+        const headIconPaths: Record<string, string[]> = {
+          metric: ['M8 2.2a5.8 5.8 0 1 0 5.8 5.8', 'M6 8.2l1.6 1.6L11.5 6'],
+          bar: ['M2.8 8.8h2.6v4.4H2.8z', 'M6.7 3.8h2.6v9.4H6.7z', 'M10.6 6.2h2.6v7H10.6z', 'M2.2 13.2h11.6'],
+          hbar: ['M2.8 3.2h8.2v2.4H2.8z', 'M2.8 6.8h10.4v2.4H2.8z', 'M2.8 10.4h5.6v2.4H2.8z'],
+          line: ['M2.5 11.2l3.4-3.6 3.1 2.2 4.5-5.2'],
+          area: ['M2.5 12.6V9.2l3.5-3.2 3.2 2.4 4.3-4.6v8.8z'],
+          donut: ['M8 2.4a5.6 5.6 0 1 0 5.6 5.6H10a2 2 0 1 1-2-2V2.4z', 'M10 2.8a5.4 5.4 0 0 1 3.2 3.2H10V2.8z'],
+          stacked: ['M5.5 4.2h6.8v6.8H5.5z', 'M3.6 7.4v4.4h4.4'],
+          waterfall: ['M2.6 13.2h10.8', 'M4.2 13.2V5', 'M8 13.2V7.8', 'M11.8 13.2V3.6'],
+          dumbbell: ['M8 2.4a5.6 5.6 0 1 0 0 11.2a5.6 5.6 0 1 0 0-11.2', 'M8 5v3.2l2.1 1.4'],
+          calc: ['M3.5 2.4h9a1.2 1.2 0 0 1 1.2 1.2v8.8a1.2 1.2 0 0 1-1.2 1.2h-9a1.2 1.2 0 0 1-1.2-1.2V3.6a1.2 1.2 0 0 1 1.2-1.2z', 'M5.2 5.4h5.6', 'M5.5 8.6h.8', 'M8 8.6h.8', 'M10.5 8.6h.8', 'M5.5 11h.8', 'M8 11h2.8'],
+          plot: ['M3.5 11.8c1.4 0 2-1.4 2.4-3.8l.6-3.2c.3-1.4 1-2 2.1-2', 'M4.2 6.8h3.8', 'M9.6 7.4l3.2 3.8', 'M12.8 7.4l-3.2 3.8'],
+          compare: ['M2.8 3.2h10.4v9.6H2.8z', 'M8 3.2v9.6'],
+          map: ['M2.6 4.4l3.6-1.4 3.6 1.4 3.6-1.4v8.6l-3.6 1.4-3.6-1.4-3.6 1.4z', 'M6.2 3v8.6', 'M9.8 4.4V13'],
+          group: ['M3 4.2h10v3H3z', 'M3 8.8h10v3H3z'],
+          flowchart: ['M6 2.6h4v3H6z', 'M2.4 10.4h4v3h-4z', 'M9.6 10.4h4v3h-4z', 'M8 5.6v2.2', 'M4.4 10.4V8.8a1 1 0 0 1 1-1h5.2a1 1 0 0 1 1 1v1.6'],
+          timeline: ['M2.6 10.8l3.5-4.4 3.2 3 4.1-4.6'],
+          diff: ['M4.2 4.2a1.3 1.3 0 1 0 0 2.6a1.3 1.3 0 1 0 0-2.6', 'M11.8 9.2a1.3 1.3 0 1 0 0 2.6a1.3 1.3 0 1 0 0-2.6', 'M7.5 5.5h3.2a1.1 1.1 0 0 1 1.1 1.1v2.6', 'M8.5 10.5H5.3a1.1 1.1 0 0 1-1.1-1.1V6.8'],
+          checklist: ['M3.2 3.2h9.6v9.6H3.2z', 'M5.6 8.2l1.6 1.6 3.2-3.4'],
+          secure: ['M4.4 7.4h7.2v5.4H4.4z', 'M5.8 7.4V5.6a2.2 2.2 0 1 1 4.4 0v1.8'],
+        };
+        const paths = headIconPaths[iconKey];
+        if (paths) {
+          const icoWrap = el('span', 'cui-title-icon');
+          icoWrap.setAttribute('aria-hidden', 'true');
+          icoWrap.appendChild(svgIcon(paths));
+          titleRow.appendChild(icoWrap);
+        }
+        titleRow.appendChild(el('div', 'cui-title', String(spec.title)));
+      }
       if (spec.delta) {
         const rawDelta = String(spec.delta);
         const inferred = rawDelta.startsWith('+') ? 'up' : (rawDelta.startsWith('-') || rawDelta.startsWith('−') ? 'down' : 'neutral');
@@ -4433,35 +4652,18 @@
     const noteEl = spec.type === 'chart' && spec.note ? el('div', 'cui-card-note', String(spec.note)) : null;
 
     if (!streaming) {
-      const toggleBtn = el('button', 'cui-json-btn');
-      toggleBtn.type = 'button';
-      toggleBtn.title = 'Inspect source JSON';
-      toggleBtn.setAttribute('aria-label', 'Inspect source JSON');
-      toggleBtn.setAttribute('aria-expanded', 'false');
-      toggleBtn.appendChild(svgIcon(['M5.8 3.5c-1.1 0-1.5.6-1.5 1.5v1.6c0 .7-.4 1.2-1.1 1.4.7.2 1.1.7 1.1 1.4V11c0 .9.4 1.5 1.5 1.5', 'M10.2 3.5c1.1 0 1.5.6 1.5 1.5v1.6c0 .7.4 1.2 1.1 1.4-.7.2-1.1.7-1.1 1.4V11c0 .9-.4 1.5-1.5 1.5']));
-      tools.appendChild(toggleBtn);
-      if (spec.badge) tools.appendChild(el('span', 'cui-head-badge', String(spec.badge)));
-      head.append(titles, tools);
-
-      const rawPre = el('pre', 'cui-raw');
-      rawPre.hidden = true;
-      rawPre.textContent = String(rawCode || '').trim();
-      toggleBtn.addEventListener('click', () => {
-        const open = rawPre.hidden;
-        rawPre.hidden = !open;
-        toggleBtn.setAttribute('aria-expanded', String(open));
-      });
-      card.append(head, body);
-      if (noteEl) card.appendChild(noteEl);
-      if (actionsBar) card.appendChild(actionsBar);
-      card.appendChild(rawPre);
-    } else {
-      if (spec.badge) tools.appendChild(el('span', 'cui-head-badge', String(spec.badge)));
-      head.append(titles, tools);
-      card.append(head, body);
-      if (noteEl) card.appendChild(noteEl);
-      if (actionsBar) card.appendChild(actionsBar);
+      blockSources.set(card, String(rawCode || '').trim());
+      card.tabIndex = 0;
+      card.setAttribute('aria-haspopup', 'menu');
     }
+    if (spec.badge) tools.appendChild(el('span', 'cui-head-badge', String(spec.badge)));
+    if (titles.childElementCount || tools.childElementCount) {
+      head.append(titles, tools);
+      card.appendChild(head);
+    }
+    card.appendChild(body);
+    if (noteEl) card.appendChild(noteEl);
+    if (actionsBar) card.appendChild(actionsBar);
     return card;
   }
 
@@ -4481,6 +4683,8 @@
     parseCompareSortKey,
     computeWordDiff,
     createNumericStore,
+    sourceFor: (card: HTMLElement) => blockSources.get(card),
+    chartSvg,
     render,
   };
 });

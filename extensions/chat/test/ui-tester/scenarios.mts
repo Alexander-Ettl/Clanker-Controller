@@ -159,9 +159,11 @@ export const scenarios = [
     await send({ type: 'notice', text: 'Reconnecting... 3/5' });
     const memory = page.locator('.chat-notice.is-memory');
     const retry = page.locator('.chat-notice.is-reconnecting');
-    assert.match(await memory.innerText(), /^Memory limit reached\. Clanker stopped code/);
+    assert.match(await memory.innerText(), /^Waiting for computer resources\s+Clanker stopped code/);
     assert.equal(await memory.locator('svg').count(), 1);
     assert.equal(await retry.count(), 1);
+    assert.equal(await retry.locator('.notice-attempts i').count(), 5);
+    assert.equal(await retry.locator('.notice-attempts i.is-used').count(), 3);
     assert.equal(await retry.innerText(), 'Reconnecting · Attempt 3 of 5');
     assert.equal(await retry.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
   } },

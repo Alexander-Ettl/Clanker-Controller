@@ -1127,13 +1127,16 @@ function setMediaVolumeEverywhere(hosts, volume) {
 const reducedEffects = () => vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('reducedEffects', false) === true;
 const STATUS_WORDING_MODES = new Set(['plain', 'emote', 'expressive', 'silly', 'unhinged']);
 const statusWording = () => {
-  const raw = vscode.workspace.getConfiguration('aiChatPanel').get('statusWording', 'expressive');
-  return STATUS_WORDING_MODES.has(raw) ? raw : 'expressive';
+  const raw = vscode.workspace.getConfiguration('aiChatPanel').get('statusWording', 'emote');
+  return STATUS_WORDING_MODES.has(raw) ? raw : 'emote';
 };
 const sideReplyMod = () => require('./lib/side-reply.ts') as {
   classifyMidTurnMode: (input: { agent?: string | null; prompt: string; hasRunningTool?: boolean }) => 'side_question' | 'steer';
   buildSideQuestionPrompt: (input: { question: string; recentMessages?: Array<{ role: string; text?: string }>; runningTools?: Array<{ toolId?: string; name?: string; command?: string; startedAt?: number; outputTail?: string }>; activePrompt?: string; now?: number }) => string;
   normalizeCtrlEnterBehavior: (value: unknown) => 'steer' | 'interrupt';
+  shouldBranch: (running: { agent?: string | null; model?: string | null } | null, requested: { agent?: string | null; model?: string | null } | null) => boolean;
+  buildBranchPrefix: (parentLabel: string) => string;
+  branchExcerpt: (text: string, maxChars?: number) => string;
 };
 const ctrlEnterBehavior = () => sideReplyMod().normalizeCtrlEnterBehavior(vscode.workspace.getConfiguration('aiChatPanel').get('ctrlEnterBehavior', 'steer'));
 const policyHookConfig = () => {
@@ -4027,6 +4030,8 @@ class ChatRun {
     if (!this.turn) {
       return this.startTurn({ ...message, text, steer: true });
     }
+    const branchTarget = this.branchTargetFor(message);
+    if (branchTarget) return this.branchTurn(message, text, branchTarget);
     // Enforce PrePrompt hooks and user-configured Policy Verification on mid-turn sends too
     // so Ctrl+Enter cannot bypass company DLP or secret guards.
     if (this.deps.workspaceDir) {
@@ -4127,6 +4132,82 @@ class ChatRun {
 
     await runFallback();
     return true;
+  }
+
+  /** The model a non-interrupting send should branch to, or null when it should steer the running turn. */
+  branchTargetFor(message: AnyRecord) {
+    const requestedId = String(message?.modelId || '');
+    if (!requestedId || requestedId === 'auto' || !this.deps.chatWindowManager || !this.deps.chatStore) return null;
+    const requested = modelOption(requestedId);
+    const running = (this.turnModelId && this.turnModelId !== 'auto' ? modelOption(this.turnModelId) : null)
+      || (this.turnAgent ? { agent: this.turnAgent, model: typeof this.turnModel === 'string' ? this.turnModel : null } : null);
+    return requested && sideReplyMod().shouldBranch(running, requested) ? requested : null;
+  }
+
+  /**
+   * Forks this chat into a linked child chat and starts the prompt there with `target`, while this
+   * chat's turn keeps running. The child is a normal chat (history family, own session, full
+   * rendering); its first turn is read-only because the running agent owns the working tree.
+   */
+  async branchTurn(message: AnyRecord, text: string, target: AnyRecord) {
+    const store = this.deps.chatStore;
+    const mgr = this.deps.chatWindowManager;
+    const at = new Date().toISOString();
+    const parentLabel = this.activeAssistantMessage?.modelLabel || providers.get(this.turnAgent)?.name || 'The running agent';
+    const userIndex = Math.max(0, this.chat.messages.filter((m) => m.role === 'user').length - 1);
+    // A snapshot of the running turn: steps still in flight are closed so the branch does not show them spinning.
+    const messages = (this.chat.messages || []).map((entry) => {
+      const copy = { ...entry };
+      if (copy.role === 'tool' && copy.done === false) copy.done = true;
+      delete copy.inProgress;
+      return copy;
+    });
+    const fork = store.save({
+      ...store.create(), projectId: this.chat.projectId, forkedFrom: this.chat.id,
+      ...(this.chat.worktree ? { worktree: this.chat.worktree } : {}),
+      branchOf: { chatId: this.chat.id, userIndex, agent: this.turnAgent || '', modelLabel: parentLabel, at },
+      messages,
+    });
+    const entry: AnyRecord = {
+      chatId: fork.id, prompt: text.slice(0, 600), modelId: target.id, agent: target.agent, modelLabel: target.label,
+      parentAgent: this.turnAgent || '', parentLabel, userIndex, at, status: 'running',
+    };
+    this.chat.branches = [...(Array.isArray(this.chat.branches) ? this.chat.branches : []), entry];
+    this.saveSoon();
+    this.post({ type: 'chatBranch', branch: entry });
+    const run = mgr.runFor(fork.id);
+    const fail = (why: string) => {
+      entry.status = 'failed';
+      entry.excerpt = why;
+      this.saveSoon();
+      this.post({ type: 'chatBranch', branch: entry });
+    };
+    if (!run) { fail('The branch chat could not start.'); return true; }
+    for (const host of mgr.hosts || []) host.postHistory?.();
+    const { type: _type, chatId: _chatId, exchangeId: _exchangeId, mode: _mode, ...turn } = message;
+    void Promise.resolve(run.startTurn({
+      ...turn, text, modelId: target.id, planMode: true, branch: { parentLabel }, steer: false,
+    })).then((started) => {
+      if (started === false && entry.status === 'running') fail(`${target.label} did not start. Open the branch to retry.`);
+    }).catch((err) => fail(String((err as Error)?.message || err).split('\n')[0]));
+    return true;
+  }
+
+  /** The branch chat's first turn finished: update the card in the parent chat, live or on disk. */
+  reportBranchToParent(status: string) {
+    const parentId = this.chat.branchOf?.chatId;
+    if (!parentId) return;
+    const parentRun = this.deps.chatWindowManager?.runs?.get(parentId) || null;
+    const parentChat = parentRun?.chat || this.deps.chatStore?.load(parentId);
+    const entry = parentChat?.branches?.find((b) => b.chatId === this.chat.id);
+    if (!entry || entry.status !== 'running') return;
+    entry.status = status;
+    entry.endedAt = new Date().toISOString();
+    const reply = [...(this.chat.messages || [])].reverse().find((m) => m.role === 'assistant');
+    entry.excerpt = sideReplyMod().branchExcerpt(String(reply?.text || ''));
+    if (reply?.modelLabel) entry.modelLabel = reply.modelLabel;
+    if (parentRun) { parentRun.saveSoon(); parentRun.post({ type: 'chatBranch', branch: entry }); }
+    else this.deps.chatStore.save(parentChat);
   }
 
   async runSideQuestionFallback(exchangeId: string, question: string, requestedModelId?: string) {
@@ -4327,7 +4408,7 @@ class ChatRun {
       policyHookContext = verdict.injectedContext || '';
     }
     if (!queued && !message.fromConnectionRetry) this.clearConnectionRetry({ reason: 'new_turn' });
-    if (!queued) this.suggestWorktree();
+    if (!queued && !message.branch) this.suggestWorktree(); // a branch turn is read-only, so it cannot overwrite the other chat
     if (!queued) noteVoiceUse(text, this.chat.projectId);
     if (this.turn?.compact) { this.afterCompact = message; return; }
     if (message.steer === false && (this.turn || this.starting || this.queuePaused || this.queue.length || this.hasPendingScheduled())) { this.enqueue({ ...message, text, queued: true }); return; }
@@ -4367,7 +4448,8 @@ class ChatRun {
         message = { ...message, attachments: [...new Set([...existingAtts, ...mentionContext.extraAttachments])] };
       }
       this.pendingShareIntent = mentionContext.shareIntent || null;
-      const planPrefix = message.planMode ? PLAN_MODE_PREFIX : '';
+      const planPrefix = message.branch ? sideReplyMod().buildBranchPrefix(String(message.branch.parentLabel || ''))
+        : message.planMode ? PLAN_MODE_PREFIX : '';
       const basePrefix = message.pipelineBuild ? message.promptPrefix : message.pipeline ? getTurnExtrasMod().ARCHITECT_PREFIX : '';
       const combinedPrefix = [profilePrefix, policyHookContext, planPrefix, basePrefix, mentionContext.directivePrefix].filter(Boolean).join('\n\n') || undefined;
       const postTurnActive = Boolean(this.deps.postTurnStore && this.deps.postTurnStore.resolveForProject(this.chat.projectId || 'default', { legacyVerifyCommand: verifyCommand }).mode !== 'off');
@@ -4382,7 +4464,7 @@ class ChatRun {
         return false;
       }
       startup.agent = plan.agent;
-      this.turnPlanMode = Boolean(message.planMode && !message.pipeline && !message.pipelineBuild);
+      this.turnPlanMode = Boolean(message.planMode && !message.branch && !message.pipeline && !message.pipelineBuild);
       this.turnCombinedSources = Array.isArray(message.combined?.sources) && message.combined.sources.length ? message.combined.sources : null;
       this.turnRepoTrusted = repoTrusted;
       this.turnPostTurnMeta = message.postTurnMeta && typeof message.postTurnMeta === 'object' ? message.postTurnMeta : null;
@@ -4446,7 +4528,8 @@ class ChatRun {
       for (const host of this.hosts) { host.lastRoutedAgent = plan.agent; host.selectModel(selected); }
       this.post({ type: 'setActive', modelId: selected });
       this.pipeline = message.pipeline ? { task: text, editorModel: pipelineModel('editorModel', 'codex'), verify: Boolean(message.verify), verifyCommand } : null;
-      if (message.planMode) plan.begin.user.planMode = true;
+      if (message.branch) plan.begin.user.branch = true;
+      else if (message.planMode) plan.begin.user.planMode = true;
       if (message.verify) plan.begin.user.verify = true;
       const billingSource = message.scheduled ? 'scheduled' : (queued && !queued.priority) ? 'queued' : plan.auto ? 'auto' : 'manual';
       const cliAcc = this.deps.cliAccounts;
@@ -5419,6 +5502,7 @@ class ChatRun {
       const finishedPlanMode = Boolean(this.turnPlanMode && !event.interrupted && this.activeAssistantMessage?.text?.trim());
       const finishedRepoTrusted = Boolean(this.turnRepoTrusted);
       this.turnPlanMode = false;
+      this.reportBranchToParent(event.interrupted ? 'stopped' : 'done');
       if (this.turnCombinedSources && this.activeAssistantMessage && !event.interrupted) {
         const outcome = queueCompress.parseCombinedOutcome(this.activeAssistantMessage.text, this.turnCombinedSources);
         if (outcome.items.some((item) => item.status !== 'unknown')) {
@@ -6889,19 +6973,23 @@ class ChatWindowHost {
           if (!projectId || run.chat.private || run.chat.isPrivate || run.chat.worktree?.path) {
             throw Error('Open the original, non-private project chat to plan GitHub delivery.');
           }
-          const key = String(message.key || '');
-          const selected = () => {
+          const keys = Array.isArray(message.keys) ? [...new Set<string>(message.keys.map(String))] : [String(message.key || '')];
+          if (!keys.length) throw Error('Select at least one queued task.');
+          const selected = (key: string) => {
             if (key.startsWith('turn:')) return (run.queue || []).find((item) => item?.queued && !item.editing && `turn:${item.id}` === key);
             const scheduler = this.deps.schedulerQueue;
             return scheduler?.loaded && (scheduler.tasks || []).find((item) =>
               item?.chatId === chatId && !item.editing && !item.recurring && !item.recurrence && !item.quotaResume
               && ['pending', 'queued'].includes(item.status) && `scheduled:${item.id}` === key);
           };
-          const item = selected();
-          if (!item || (item.projectId && item.projectId !== projectId)) throw Error('Choose one queued task in this project.');
-          if (item.planMode || item.attachments?.length) throw Error('Keep plan-mode and attachment-bearing tasks in the local Dot lane.');
-          // The queued prompt is only compared locally for staleness. It is never copied into the GitHub plan.
-          const version = JSON.stringify([item.prompt || item.text || '', item.planMode, item.attachments]);
+          // Keep the entire selection local. Each prompt needs its own public brief and approval.
+          const versionOf = (item) => JSON.stringify([item.prompt || item.text || '', item.planMode, item.attachments]);
+          const sources = keys.map(key => {
+            const item = selected(key);
+            if (!item || (item.projectId && item.projectId !== projectId)) throw Error('Choose queued tasks in this project.');
+            if (item.planMode || item.attachments?.length) throw Error('Keep plan-mode and attachment-bearing tasks in the local Dot lane.');
+            return { key, version: versionOf(item) };
+          });
           const sessionDir = peopleSessionDir(this.deps);
           const agents = require('./lib/providers/dots.ts').connectedAgents(sessionDir);
           if (!agents.length) throw Error('Connect a Dot first.');
@@ -6916,53 +7004,61 @@ class ChatWindowHost {
             title, prompt, ignoreFocusOut: true,
             validateInput: (text) => text.length > limit ? `Use at most ${limit} characters.` : !optional && !text.trim() ? 'Enter a value.' : undefined,
           });
-          const title = await input('GitHub plan: public title', 'Enter a title intended for a public issue and draft pull request.', 120);
-          if (title === undefined) { post({ cancelled: true }); break; }
-          const summary = await input('GitHub plan: public summary', 'Describe the work for Dot and GitHub. The queued prompt and history stay local.', 1200);
-          if (summary === undefined) { post({ cancelled: true }); break; }
-          const scope = await input('GitHub plan: allowed paths', 'Comma-separated repository-relative files or directories.', 2400);
-          if (scope === undefined) { post({ cancelled: true }); break; }
-          const todo = await input('GitHub plan: delegated TODO IDs', 'Optional IDs in TODO.md. Sync only these entries when GitHub status changes.', 384, true);
-          if (todo === undefined) { post({ cancelled: true }); break; }
-          const list = (text: string) => text.split(',').map((value) => value.trim()).filter(Boolean);
-          const params = { sessionDir, contactId: target.contactId, projectId, sourceQueueId: key, title, summary, paths: list(scope), todoIds: list(todo) };
-          const preview: AnyRecord = await client.dotsGithubPreview(params);
-          if (preview.status !== 'preview' || typeof preview.previewKey !== 'string' || preview.plan?.publishingEnabled !== false || preview.plan?.sendEnabled !== false) {
-            throw Error('The public GitHub destination could not be verified.');
-          }
-          const plan = preview.plan;
-          const detail = [
-            `Public repo: ${plan.repository}`, `Published main: ${plan.baseSha}`, `Planned branch: ${plan.headRef}`,
-            `Title: ${plan.title}`, `Summary: ${plan.summary}`, `Paths: ${plan.paths.join(', ')}`,
-            plan.todos?.length ? `TODO IDs: ${plan.todos.map((entry) => entry.id).join(', ')}` : '',
-            preview.overlaps?.length ? 'Warning: selected paths overlap another staged GitHub plan.' : '',
-            'Private briefs, chat context, uncommitted changes, and attachments stay local. Send to Dot authorizes this public brief, one issue, a branch and a draft PR. Dot may publish code and visual evidence. No merge or local apply. Stage plan saves a local preview only. Nothing is published when staging.',
-          ].filter(Boolean).join('\n');
-          const answer = await vscode.window.showWarningMessage('Delegate to ' + target.label + ' on GitHub?', { modal: true, detail }, 'Send to Dot', 'Stage plan');
-          if (answer !== 'Stage plan' && answer !== 'Send to Dot') { post({ cancelled: true }); break; }
-          const current = selected();
-          if (!current || run.chat.projectId !== projectId || run.chat.private || run.chat.isPrivate || run.chat.worktree?.path
-            || JSON.stringify([current.prompt || current.text || '', current.planMode, current.attachments]) !== version) {
-            throw Error('The queued task or project changed. Prepare it again.');
-          }
+          // Hold local execution until all public briefs have been reviewed or the user cancels.
           if (run.dotsDispatching) throw Error('This queue is already being sent.');
           reserved = run;
           run.dotsDispatching = true;
-          const confirmed = { ...params, expectedPreviewKey: preview.previewKey };
-          const staged: AnyRecord = await client.dotsGithubStage(confirmed);
-          if (staged.status !== 'staged' || staged.plan?.publishingEnabled !== false || staged.plan?.sendEnabled !== false) throw Error('No local GitHub plan was staged.');
-          this.settingsPane?.broadcastPeople?.(true);
-          if (answer === 'Stage plan') { post({ staged: true, duplicate: staged.duplicate === true }); break; }
-          const receipt = await require('./lib/dots-github-host.ts').githubCommand('send', confirmed);
-          if (!receipt.taskId || receipt.planId !== plan.id) throw Error('Check People before retrying this task.');
-          const remaining = selected();
-          if (remaining && JSON.stringify([remaining.prompt || remaining.text || '', remaining.planMode, remaining.attachments]) === version) {
-            if (key.startsWith('turn:')) run.removeQueuedTurn(key.slice(5));
-            else { await this.deps.schedulerQueue.dequeue(key.slice(10)); this.deps.notifySchedulerQueue?.(); }
+          for (const [index, { key, version }] of sources.entries()) {
+            const item = selected(key);
+            if (!item || versionOf(item) !== version) throw Error('The queue changed. Select the remaining prompts again.');
+            const label = sources.length > 1
+              ? ` (${index + 1}/${sources.length}) · ${String(item.promptTitle || item.label || item.prompt || item.text || 'Queued prompt').replace(/\s+/g, ' ').slice(0, 72)}`
+              : '';
+            const title = await input('GitHub plan: public title' + label, 'Enter a title intended for a public issue and draft pull request.', 120);
+            if (title === undefined) { post({ cancelled: true }); break; }
+            const summary = await input('GitHub plan: public summary', 'Describe the work for Dot and GitHub. The queued prompt and history stay local.', 1200);
+            if (summary === undefined) { post({ cancelled: true }); break; }
+            const scope = await input('GitHub plan: allowed paths', 'Comma-separated repository-relative files or directories.', 2400);
+            if (scope === undefined) { post({ cancelled: true }); break; }
+            const todo = await input('GitHub plan: delegated TODO IDs', 'Optional IDs in TODO.md. Sync only these entries when GitHub status changes.', 384, true);
+            if (todo === undefined) { post({ cancelled: true }); break; }
+            const list = (text: string) => text.split(',').map((value) => value.trim()).filter(Boolean);
+            const params = { sessionDir, contactId: target.contactId, projectId, sourceQueueId: key, title, summary, paths: list(scope), todoIds: list(todo) };
+            const preview: AnyRecord = await client.dotsGithubPreview(params);
+            if (preview.status !== 'preview' || typeof preview.previewKey !== 'string' || preview.plan?.publishingEnabled !== false || preview.plan?.sendEnabled !== false) {
+              throw Error('The public GitHub destination could not be verified.');
+            }
+            const plan = preview.plan;
+            const detail = [
+              `Public repo: ${plan.repository}`, `Published main: ${plan.baseSha}`, `Planned branch: ${plan.headRef}`,
+              `Title: ${plan.title}`, `Summary: ${plan.summary}`, `Paths: ${plan.paths.join(', ')}`,
+              plan.todos?.length ? `TODO IDs: ${plan.todos.map((entry) => entry.id).join(', ')}` : '',
+              preview.overlaps?.length ? 'Warning: selected paths overlap another staged GitHub plan.' : '',
+              'Private briefs, chat context, uncommitted changes, and attachments stay local. Send to Dot authorizes this public brief, one issue, a branch and a draft PR. Dot may publish code and visual evidence. No merge or local apply. Stage plan saves a local preview only. Nothing is published when staging.',
+            ].filter(Boolean).join('\n');
+            const answer = await vscode.window.showWarningMessage('Delegate to ' + target.label + ' on GitHub?', { modal: true, detail }, 'Send to Dot', 'Stage plan');
+            if (answer !== 'Stage plan' && answer !== 'Send to Dot') { post({ cancelled: true }); break; }
+            const current = selected(key);
+            if (!current || (current.projectId && current.projectId !== projectId) || run.chat.projectId !== projectId || run.chat.private || run.chat.isPrivate || run.chat.worktree?.path
+              || versionOf(current) !== version) {
+              throw Error('The queued task or project changed. Prepare it again.');
+            }
+            const confirmed = { ...params, expectedPreviewKey: preview.previewKey };
+            const staged: AnyRecord = await client.dotsGithubStage(confirmed);
+            if (staged.status !== 'staged' || staged.plan?.publishingEnabled !== false || staged.plan?.sendEnabled !== false) throw Error('No local GitHub plan was staged.');
+            this.settingsPane?.broadcastPeople?.(true);
+            if (answer === 'Stage plan') { post({ staged: true, duplicate: staged.duplicate === true }); continue; }
+            const receipt = await require('./lib/dots-github-host.ts').githubCommand('send', confirmed);
+            if (!receipt.taskId || receipt.planId !== plan.id) throw Error('Check People before retrying this task.');
+            const remaining = selected(key);
+            if (remaining && versionOf(remaining) === version) {
+              if (key.startsWith('turn:')) run.removeQueuedTurn(key.slice(5));
+              else { await this.deps.schedulerQueue.dequeue(key.slice(10)); this.deps.notifySchedulerQueue?.(); }
+            }
+            this.settingsPane?.broadcastPeople?.(true);
+            await require('./lib/dots-github-host.ts').track({ sessionDir, contactId: target.contactId, projectId, planId: receipt.planId });
+            post({ sent: true, duplicate: receipt.duplicate });
           }
-          this.settingsPane?.broadcastPeople?.(true);
-          await require('./lib/dots-github-host.ts').track({ sessionDir, contactId: target.contactId, projectId, planId: receipt.planId });
-          post({ sent: true, duplicate: receipt.duplicate });
         } catch (error) {
           post({ error: error?.message || 'Could not send this GitHub task.' });
         } finally {
@@ -16175,12 +16271,12 @@ const CHAT_BUTTONS = {
         <span class="round-btn-tip" aria-hidden="true">Feedback</span>
       </button>`,
   tree: `<button class="round-btn round-btn-tree" id="treeBtn" type="button" aria-label="Versions and branch tree" aria-haspopup="dialog" aria-controls="treeModal" aria-expanded="false">
-        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <circle cx="4.5" cy="3.5" r="1.75"/>
-          <circle cx="4.5" cy="12.5" r="1.75"/>
-          <circle cx="11.5" cy="6.5" r="1.75"/>
-          <path d="M4.5 5.25v5.5"/>
-          <path d="M4.5 10.75c0-2.4 7-1.1 7-2.5"/>
+        <svg
+          viewBox="0 0 16 16"
+          fill="currentColor"
+          aria-hidden="true"
+        >
+          <path d="M14 5.5C14 4.121 12.879 3 11.5 3C10.121 3 9 4.121 9 5.5C9 6.682 9.826 7.669 10.93 7.928C10.744 8.546 10.177 9 9.5 9H6.5C5.935 9 5.419 9.195 5 9.512V4.949C6.14 4.717 7 3.707 7 2.5C7 1.121 5.879 0 4.5 0C3.121 0 2 1.121 2 2.5C2 3.708 2.86 4.717 4 4.949V11.05C2.86 11.282 2 12.292 2 13.499C2 14.878 3.121 15.999 4.5 15.999C5.879 15.999 7 14.878 7 13.499C7 12.317 6.174 11.33 5.07 11.071C5.256 10.453 5.823 9.999 6.5 9.999H9.5C10.723 9.999 11.74 9.115 11.954 7.953C13.116 7.738 14 6.723 14 5.5ZM3 2.5C3 1.673 3.673 1 4.5 1C5.327 1 6 1.673 6 2.5C6 3.327 5.327 4 4.5 4C3.673 4 3 3.327 3 2.5ZM6 13.5C6 14.327 5.327 15 4.5 15C3.673 15 3 14.327 3 13.5C3 12.673 3.673 12 4.5 12C5.327 12 6 12.673 6 13.5ZM11.5 7C10.673 7 10 6.327 10 5.5C10 4.673 10.673 4 11.5 4C12.327 4 13 4.673 13 5.5C13 6.327 12.327 7 11.5 7Z"/>
         </svg>
         <span class="tree-badge" id="treeBadge" hidden></span>
         <span class="round-btn-tip" aria-hidden="true">Tree</span>

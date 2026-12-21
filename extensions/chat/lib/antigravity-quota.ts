@@ -1,7 +1,8 @@
 'use strict';
 
 
-const { execFile, spawn } = require('node:child_process');
+const { execFile, spawn, spawnSync } = require('node:child_process');
+const { EventEmitter } = require('node:events');
 const crypto = require('node:crypto');
 const net = require('node:net');
 const http = require('node:http');
@@ -185,9 +186,31 @@ function freePort() {
 }
 
 const shellQuote = (text) => `'${String(text).replace(/'/g, `'\\''`)}'`;
+const psQuote = (text) => `'${String(text).replace(/'/g, "''")}'`;
+// The agy CLI keeps its CSRF token to itself, so with only the CLI installed (no Antigravity IDE running) Clanker
+// starts its own `agy --hub` on a port and token it chooses. Platforms where that hub can run:
+const HUB_PLATFORMS = new Set(['linux', 'win32']);
 
-function hubCommand(agyPath, port, csrfToken) {
+/**
+ * agy --hub insists on a terminal. Linux: `script` supplies a pty. Windows: Start-Process gives it a hidden console of
+ * its own (a piped or NUL stdio is no terminal) and prints the hub's PID, since PowerShell itself exits at once.
+ */
+function hubCommand(agyPath, port, csrfToken, platform = process.platform) {
+  if (platform === 'win32') {
+    const args = ['--hub', '--hub-port', String(port), '--csrf_token', csrfToken].map(psQuote).join(',');
+    return { file: 'powershell.exe', args: ['-NoProfile', '-NonInteractive', '-Command', `(Start-Process -FilePath ${psQuote(agyPath)} -ArgumentList ${args} -WindowStyle Hidden -PassThru).Id`] };
+  }
   return { file: 'script', args: ['-qfc', `${shellQuote(agyPath)} --hub --hub-port ${port} --csrf_token ${csrfToken}`, '/dev/null'] };
+}
+
+/** A child-process stand-in for a hub Start-Process detached: it emits `exit` once the PID is gone. */
+function watchPid(pid, { intervalMs = 5000, alive = (id) => { try { process.kill(id, 0); return true; } catch { return false; } } } = {}) {
+  const child = new EventEmitter();
+  child.pid = pid;
+  const timer = setInterval(() => { if (!alive(pid)) { clearInterval(timer); child.emit('exit', null); } }, intervalMs);
+  timer.unref?.();
+  child.stopWatching = () => clearInterval(timer);
+  return child;
 }
 
 function locateAgy() {
@@ -214,20 +237,35 @@ function resetConnection(account = accountId('gemini'), { force = false } = {}) 
 }
 
 /** A hub for one profile (`env` is its HOME etc.), on a port and token of our own; null when it cannot start. */
-async function spawnHub({ agyPath, spawnFn = spawn, env: profileEnv = {} }) {
+async function spawnHub({ agyPath, spawnFn = spawn, execFileFn = execFile, env: profileEnv = {}, platform = process.platform }) {
   const port = await freePort();
   const csrfToken = crypto.randomUUID();
-  const { file, args } = hubCommand(agyPath, port, csrfToken);
+  const { file, args } = hubCommand(agyPath, port, csrfToken, platform);
   const env: Record<string, any> = { ...process.env, ...profileEnv, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' };
   delete env.ANTIGRAVITY_LS_ADDRESS;
   delete env.ANTIGRAVITY_CSRF_TOKEN;
+  if (platform === 'win32') {
+    // Start-Process inherits this environment, so the profile's USERPROFILE reaches agy.
+    const pid = await new Promise<number>((resolve) => {
+      execFileFn(file, args, { encoding: 'utf8', windowsHide: true, timeout: 15000, env }, (err, out) => resolve(err ? 0 : Number(String(out).trim().split(/\s+/).pop())));
+    });
+    return Number.isInteger(pid) && pid > 0 ? { child: watchPid(pid), port, csrfToken } : null;
+  }
   try { return { child: spawnFn(file, args, { stdio: 'ignore', detached: true, env }), port, csrfToken }; } catch { return null; }
 }
 
-const killHub = (child) => { try { process.kill(-child.pid, 'SIGTERM'); } catch { try { child.kill('SIGTERM'); } catch {   } } };
+const killHub = (child) => {
+  if (process.platform === 'win32') {
+    // Synchronous so it also runs from the process 'exit' handler; /T takes agy's language server with it.
+    child.stopWatching?.();
+    try { spawnSync('taskkill', ['/PID', String(child.pid), '/T', '/F'], { windowsHide: true, timeout: 5000 }); } catch {   }
+    return;
+  }
+  try { process.kill(-child.pid, 'SIGTERM'); } catch { try { child.kill('SIGTERM'); } catch {   } }
+};
 
 async function startOwnHub({ agyPath = locateAgy(), spawnFn = spawn, account = accountId('gemini') } = {}) {
-  if (process.platform !== 'linux' || !agyPath || account !== accountId('gemini')) return null;
+  if (!HUB_PLATFORMS.has(process.platform) || !agyPath || account !== accountId('gemini')) return null;
   if (ownHub && ownHub.account === account) return ownHub;
   if (ownHub) stopOwnHub();
   const spawned = await spawnHub({ agyPath, spawnFn, env: accountEnv('gemini') });
@@ -305,7 +343,7 @@ async function readQuotaOnce({ account, env = {}, agyPath = locateAgy(), spawnFn
     const found = await probeAndConnect(await discoverLanguageServers().catch(() => null));
     if (found?.initialData) return found.initialData;
   }
-  if (process.platform !== 'linux') throw new Error('Reading another account without switching needs Linux for now.');
+  if (!HUB_PLATFORMS.has(process.platform)) throw new Error('Reading another account without switching needs Linux or Windows for now.');
   if (!agyPath) throw new Error('The agy CLI was not found.');
   const hub = await spawnHub({ agyPath, spawnFn, env });
   if (!hub) throw new Error('The agy hub could not start.');
@@ -326,4 +364,4 @@ async function readQuotaOnce({ account, env = {}, agyPath = locateAgy(), spawnFn
   }
 }
 
-module.exports = { readQuotaOnce, fetchQuotaSummary, callLanguageServer, pickLanguageServer, rankLanguageServers, stopOwnHub, resetConnection, hubCommand, userStatusGroups, isBlocked, VERIFY };
+module.exports = { spawnHub, watchPid, readQuotaOnce, fetchQuotaSummary, callLanguageServer, pickLanguageServer, rankLanguageServers, stopOwnHub, resetConnection, hubCommand, userStatusGroups, isBlocked, VERIFY };

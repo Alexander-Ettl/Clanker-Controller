@@ -92,7 +92,7 @@
   const VALID_MODES = ['plain', 'emote', 'expressive', 'silly', 'unhinged'];
 
   const EMOTE_TOOL_MAP = {
-    shell: '🔨',
+    shell: '🚀',
     edit: '✏️',
     search: '🔍',
     read: '📖',
@@ -102,7 +102,7 @@
     handback: '🤖',
     task: '📋',
     todo: '📋',
-    plan: '🧭',
+    plan: '📊',
     question: '❓',
     skill: '✨',
     schedule: '⏱️',
@@ -122,7 +122,7 @@
     reasoning: '🧠',
     writing: '✍️',
     reading_results: '👀',
-    planning: '🧭',
+    planning: '📊',
   };
 
   const EMOTE_THINK_DECK = ['💡', '🤔', '🧠', '✨'];
@@ -344,12 +344,260 @@
     planning: "Step two's a tax shelter",
   };
 
+  // Every Silly phrase paired with a dumb emoji that fits its joke.
+  const SILLY_PHRASE_EMOTES: Record<string, string> = {
+    // SILLY_EARLY
+    'Aura farming': '🌾',
+    'Locking in fr': '🔒',
+    'Soft launching a guess': '🎈',
+    'Putting the math in rice': '🍚',
+    'Googling it in my head': '🧠',
+    'Winging it respectfully': '🦆',
+    'Side-eyeing your imports': '👀',
+    'This tab has lore': '📜',
+    'Pondering the orb': '🔮',
+    'Cooking with zero recipe': '🍳',
+    'Checking the vibes': '🪩',
+    'Trusting the process fr': '🤞',
+    'Lowkey figuring it out': '🕵️',
+    'Manifesting a clean diff': '✨',
+    'Mathing really hard': '🧮',
+    'Consulting the sacred docs': '📖',
+    'Pretending this is easy': '😎',
+    'Speedrunning the logic': '🏃',
+    'Two brain cells racing': '🐌',
+    'Squinting at the screen': '😑',
+    'Making it make sense': '🧩',
+    // SILLY_MID
+    'Checking the group chat': '💬',
+    'Your bug lives rent free': '🪲',
+    'Pretending I took notes': '📝',
+    "It's giving refactor": '💅',
+    'Stalling strategically': '🦥',
+    'Edge case has a plus-one': '🎟️',
+    'Doing mental parkour': '🤸',
+    'Side-questing productively': '🗺️',
+    'Highkey overthinking this': '🌀',
+    'Staring into the void': '🕳️',
+    'Wait hold on I see it': '💡',
+    'Letting the brain buffer': '⏳',
+    'Giving it the old squint': '🧐',
+    'Reading between the lines': '🦓',
+    'Searching my last 3 neurons': '🔦',
+    'Unpacking the lore': '🧳',
+    'Running on iced coffee': '🧋',
+    'Checking the receipts': '🧾',
+    'Playing 4D chess': '♟️',
+    'Low-key locked in': '🎯',
+    'Taking in the scenic logic': '🦆',
+    // SILLY_DEEP
+    'Wait what did you ask': '🫠',
+    'Overcommitting to the bit': '🤡',
+    'Lost in a Wikipedia hole': '🐇',
+    'The tangent pays rent': '🏠',
+    'Too deep to back out now': '🤿',
+    'Nodding like I get it': '🤖',
+    'Doing the mental gymnastics': '🏅',
+    "Wait that's kinda smart": '🤯',
+    'Auditing the audacity': '🤨',
+    'Touching grass mentally': '🌱',
+    'Compiling in my head': '⚙️',
+    'Pure vibes man': '🫧',
+    'Checking the plot holes': '🧀',
+    'Doomscrolling': '📱',
+    'Giving this 110% delusion': '🦄',
+    'Main character debugging': '🕶️',
+    'Formatting my thoughts': '🗂️',
+    'Negotiating with reality': '🤝',
+    'Having a mild epiphany': '⚡',
+    'Zooming in aggressively': '🔎',
+    // SILLY_STATES
+    'Thinking in lowercase': '🫧',
+    'Yapping professionally': '🦆',
+    'Reading the receipts': '🧾',
+    'Planning the side quest': '🧭',
+  };
+
+  // Every Unhinged phrase paired with an even dumber / more unhinged emoji.
+  const UNHINGED_PHRASE_EMOTES: Record<string, string> = {
+    // UNHINGED_EARLY
+    'Skibidi rizzing': '🚽',
+    'Looksmaxxing your code': '🗿',
+    'Fanum taxing your RAM': '🍟',
+    'Mewing at your codebase': '🤫',
+    "Trust me, I'm laminated": '🪪',
+    'Eating drywall': '🧱',
+    'Ignoring your README': '🙈',
+    'Ragebaiting you': '🪝',
+    "Bro thinks he's senior": '🤡',
+    'Doing light crimes': '🦝',
+    'Telling my therapist': '🛋️',
+    'Pushing secrets to GitHub': '🔑',
+    'Dropping the prod table': '🧨',
+    'Soldering your SSD': '🔥',
+    'Overclocking your mouse': '🐭',
+    'Selling your API keys': '💸',
+    'Leaking the group chat': '📣',
+    'Rewriting it in Scratch': '🐱',
+    'Installing 47 toolbars': '🧰',
+    'Downloading more RAM': '🥔',
+    'Turning off your firewall': '🧯',
+    'Emailing your boss': '📧',
+    'Opening 400 Chrome tabs': '🌋',
+    'Biting the fiber cable': '🦷',
+    'Unplugging the router': '🔌',
+    'Formatting C:': '💀',
+    'Commenting out the tests': '🫣',
+    'Shipping on Friday at 5': '🚢',
+    'Blaming the intern': '👉',
+    'Merging without reading': '🙈',
+    'Deleting node_modules irl': '🗑️',
+    // UNHINGED_MID
+    'Gravity is a paid actor': '🍎',
+    'Git was invented in Ohio': '🌽',
+    'Bitcoin was invented in Ohio': '🪙',
+    "The cloud's one wet guy": '🫧',
+    'Stealing copper wire': '🪠',
+    'Ordering 40 McNuggets': '🍗',
+    'CSS is a psyop': '🛸',
+    'Your bug has a podcast': '🎙️',
+    'Mining Bitcoin': '⛏️',
+    'Deleting prod': '💥',
+    'Force-pushing to main': '🚂',
+    'Zero aura detected': '📉',
+    'Negative rizz in this file': '🥀',
+    'Bro wrote spaghetti': '🍝',
+    'Cooked beyond repair': '🍗',
+    'This code is chopped': '🪓',
+    'Chat is this real': '🥴',
+    'L + ratio': '🪦',
+    'Unc still uses var': '🦕',
+    'Mogging your linter': '🗿',
+    'Sigma grinding your CPU': '🐺',
+    'Full Ohio mode': '🧌',
+    'Goofy ahh architecture': '🤡',
+    'Delulu is the solulu': '🌈',
+    'Not reading your docs': '🕶️',
+    'Who let bro cook': '🌭',
+    'Skill issue detected': '🫵',
+    'Calling the code police': '🚨',
+    'Gaslighting the compiler': '🕯️',
+    'Rage-quitting internally': '🤬',
+    'Tralalero tralala-ing': '🦈',
+    'Tung tung sahur-ing': '🪵',
+    // UNHINGED_DEEP
+    'Crying in a Honda Civic': '🚗',
+    'Getting forklift certified': '🚜',
+    'I owe Saturn child support': '🪐',
+    'Fleeing the country': '🧳',
+    'Bombardiro debuggino': '🐊',
+    "Haven't showered since 2019": '🦨',
+    'Pigeons are Wi-Fi drones': '🕊️',
+    'Moon landing was in Blender': '🌙',
+    'Investing in Dogecoin': '🐕',
+    'Shorting your startup': '📉',
+    'Laundering your tokens': '🧦',
+    'Evading the IRS': '🕵️',
+    'Texting my ex': '🍆',
+    'Fighting a raccoon': '🦝',
+    'Wrestling a goose': '🪿',
+    'Moving to Albania': '✈️',
+    'Buying a used Kia': '🚙',
+    'Eating a whole lemon': '🍋',
+    'Licking a 9V battery': '🔋',
+    'Calling 911 on this bug': '🚑',
+    'Arguing with a pigeon': '🐦',
+    'Starting a cult': '🐸',
+    "Applying to Wendy's": '🍔',
+    'Fake coughing on Zoom': '🤧',
+    'Stealing office pens': '🖊️',
+    'Microwaving fish at work': '🐟',
+    'Trading stocks poorly': '🦐',
+    'Becoming a lighthouse keeper': '🗼',
+    // UNHINGED_STATES
+    'Freestyling the truth': '🎲',
+    'Typing pure propaganda': '📢',
+    'Not reading all that': '🫣',
+    "Step two's a tax shelter": '🧀',
+  };
+
+  const SILLY_TOOL_MAP: Record<string, string> = {
+    shell: '🧨',
+    edit: '🖍️',
+    search: '🦝',
+    read: '🧐',
+    web: '🦆',
+    image: '🫧',
+    agent: '🤡',
+    handback: '🤡',
+    task: '🧾',
+    todo: '🧾',
+    plan: '🗺️',
+    question: '🤨',
+    skill: '🪄',
+    schedule: '🦥',
+    monitor: '📡',
+    worktree: '🌱',
+    remote: '🪁',
+    plug: '🪠',
+    message: '💬',
+    stop: '🛑',
+    test: '🧫',
+    other: '🧀',
+  };
+
+  const SILLY_STATE_MAP: Record<string, string> = {
+    preparing: '🦥',
+    wait: '🦥',
+    reasoning: '🫠',
+    writing: '🦆',
+    reading_results: '🧐',
+    planning: '🧭',
+  };
+
+  const UNHINGED_TOOL_MAP: Record<string, string> = {
+    shell: '💥',
+    edit: '🪚',
+    search: '🪳',
+    read: '👁️',
+    web: '🛸',
+    image: '👹',
+    agent: '🧌',
+    handback: '🧌',
+    task: '🗑️',
+    todo: '🗑️',
+    plan: '🗿',
+    question: '🥴',
+    skill: '🍆',
+    schedule: '🗿',
+    monitor: '🛰️',
+    worktree: '🪿',
+    remote: '⚡',
+    plug: '🪠',
+    message: '📣',
+    stop: '💀',
+    test: '☢️',
+    other: '🥔',
+  };
+
+  const UNHINGED_STATE_MAP: Record<string, string> = {
+    preparing: '🗿',
+    wait: '🗿',
+    reasoning: '🥴',
+    writing: '📢',
+    reading_results: '🫣',
+    planning: '🧀',
+  };
+
   const MODE_BANKS = {
     silly: {
       early: SILLY_EARLY,
       mid: SILLY_MID,
       deep: SILLY_DEEP,
       states: SILLY_STATES,
+      emotes: SILLY_PHRASE_EMOTES,
+      tools: SILLY_TOOL_MAP,
+      stateEmotes: SILLY_STATE_MAP,
       all: [...new Set([...SILLY_EARLY, ...SILLY_MID, ...SILLY_DEEP, ...Object.values(SILLY_STATES)])],
     },
     unhinged: {
@@ -357,6 +605,9 @@
       mid: UNHINGED_MID,
       deep: UNHINGED_DEEP,
       states: UNHINGED_STATES,
+      emotes: UNHINGED_PHRASE_EMOTES,
+      tools: UNHINGED_TOOL_MAP,
+      stateEmotes: UNHINGED_STATE_MAP,
       all: [...new Set([...UNHINGED_EARLY, ...UNHINGED_MID, ...UNHINGED_DEEP, ...Object.values(UNHINGED_STATES)])],
     },
   };
@@ -415,7 +666,7 @@
   }
 
   function normalizeMode(value) {
-    return VALID_MODES.includes(value) ? value : 'expressive';
+    return VALID_MODES.includes(value) ? value : 'emote';
   }
 
   // The compact pill consumes only visible activity metadata. Never pass a tool title,
@@ -426,7 +677,7 @@
     waiting: { label: 'Waiting on timer', emotes: ['⏱️'] },
     bridge: { label: 'Contacting Clanker', emotes: ['📡'] },
     writing: { label: 'Writing reply', emotes: ['✍️', '📝'] },
-    shell: { label: 'Running command', emotes: ['🔧', '🔨'] },
+    shell: { label: 'Running command', emotes: [EMOTE_TOOL_MAP.shell] },
     read: { label: 'Reading files', emotes: ['📖', '📄'] },
     edit: { label: 'Editing files', emotes: ['✏️', '🛠️'] },
     search: { label: 'Searching files', emotes: ['🔍', '🔎'] },
@@ -519,6 +770,17 @@
    * }} [ctx]
    * @returns {{ label: string, announced: string, decorative: boolean, phase: string, emoji?: string, emoteOnly?: boolean }}
    */
+  function pickFunFactEmote(funBank, { preparing, wait, toolKind, toolDisplay }) {
+    if (preparing) return funBank.stateEmotes.preparing;
+    if (wait) return funBank.stateEmotes.wait;
+    if (toolKind && funBank.tools[toolKind]) return funBank.tools[toolKind];
+    if (toolDisplay) {
+      if (/\btest/i.test(toolDisplay)) return funBank.tools.test;
+      return funBank.tools.other;
+    }
+    return funBank.tools.other;
+  }
+
   function pickStatusWord(ctx: {
     mode?: string;
     narrow?: boolean;
@@ -540,7 +802,7 @@
     emoteOnly?: boolean;
   } {
     const {
-      mode = 'expressive',
+      mode = 'emote',
       narrow = false,
       preparing = false,
       wait = false,
@@ -602,6 +864,56 @@
       return { label, announced, decorative: !factLabel && !stateLabel, phase, emoji, emoteOnly: false };
     }
 
+    const funBank = MODE_BANKS[activeMode];
+
+    // 0b. Silly / Unhinged opt-in modes — facts keep honest labels with tier-silly emojis;
+    //     thinking phrases pair each line with its own joke emoji across all detail levels.
+    if (funBank) {
+      const factLabel = preparing
+        ? 'Getting ready'
+        : wait
+          ? 'Timer'
+          : toolKind === 'shell'
+            ? 'Running command'
+            : toolDisplay
+              ? `Running tool · ${toolDisplay}`
+              : '';
+      const factAnnounced = preparing
+        ? 'Getting ready'
+        : wait
+          ? 'Timer'
+          : toolKind === 'shell'
+            ? 'Running command'
+            : toolDisplay
+              ? `Running tool: ${toolDisplay}`
+              : '';
+      if (factLabel) {
+        const emoji = pickFunFactEmote(funBank, { preparing, wait, toolKind, toolDisplay });
+        if (hasDetailLevel && lvl === 1) {
+          return { label: emoji, announced: factAnnounced, decorative: false, phase: 'fact', emoji, emoteOnly: true };
+        }
+        if (hasDetailLevel && lvl === 2) {
+          const shortVerb = pickShortEmoteVerb({ preparing, wait, toolKind, toolDisplay, state });
+          return { label: shortVerb, announced: factAnnounced, decorative: false, phase: 'fact', emoji, emoteOnly: false };
+        }
+        return { label: factLabel, announced: factAnnounced, decorative: false, phase: 'fact', emoji, emoteOnly: false };
+      }
+
+      const step = Math.floor(ms / FUN_STEP_MS);
+      const phase = ms < MID_THRESHOLD_MS ? 'early' : ms < DEEP_THRESHOLD_MS ? 'mid' : 'deep';
+      const phrase = pickFromShuffledDeck(funBank.all, seed, activeMode, step);
+      const emoji = funBank.emotes[phrase] || funBank.stateEmotes[state] || funBank.stateEmotes.reasoning;
+      const announcedState = (state && STATE_LABELS[state]) ? STATE_LABELS[state] : 'Thinking';
+
+      if (hasDetailLevel && lvl === 1) {
+        return { label: emoji, announced: announcedState, decorative: true, phase, emoji, emoteOnly: true };
+      }
+      if (narrow) {
+        return { label: 'Thinking', announced: announcedState, decorative: false, phase: 'plain', emoji, emoteOnly: false };
+      }
+      return { label: phrase, announced: announcedState, decorative: true, phase, emoji, emoteOnly: false };
+    }
+
     // 1. Fact — always wins, never obscured by personality wording.
     if (preparing) return { label: 'Getting ready', announced: 'Getting ready', decorative: false, phase: 'fact' };
     if (wait) return { label: 'Timer', announced: 'Timer', decorative: false, phase: 'fact' };
@@ -619,19 +931,6 @@
       const step = Math.floor(ms / FUN_STEP_MS);
       const label = pickFromShuffledDeck(PLAIN_WORDS, seed, 'plain', step);
       return { label, announced: 'Working', decorative: false, phase: 'plain' };
-    }
-
-    const funBank = MODE_BANKS[activeMode];
-    const announcedState = (state && STATE_LABELS[state]) ? STATE_LABELS[state] : 'Thinking';
-
-    // 3. Silly / Unhinged opt-in modes — draw from one non-repeating shuffled deck across the full
-    //    mode bank every 12s (never locking onto a single static phrase during reasoning/tool loops),
-    //    while keeping screen-reader announcements truthful and calm.
-    if (funBank) {
-      const step = Math.floor(ms / FUN_STEP_MS);
-      const phase = ms < MID_THRESHOLD_MS ? 'early' : ms < DEEP_THRESHOLD_MS ? 'mid' : 'deep';
-      const label = pickFromShuffledDeck(funBank.all, seed, activeMode, step);
-      return { label, announced: announcedState, decorative: true, phase };
     }
 
     // 4. Honest orchestration state — truthful live feedback in Expressive mode.
@@ -674,10 +973,16 @@
     SILLY_MID,
     SILLY_DEEP,
     SILLY_STATES,
+    SILLY_PHRASE_EMOTES,
+    SILLY_TOOL_MAP,
+    SILLY_STATE_MAP,
     UNHINGED_EARLY,
     UNHINGED_MID,
     UNHINGED_DEEP,
     UNHINGED_STATES,
+    UNHINGED_PHRASE_EMOTES,
+    UNHINGED_TOOL_MAP,
+    UNHINGED_STATE_MAP,
     EARLY_DELAY_MS,
     MID_THRESHOLD_MS,
     DEEP_THRESHOLD_MS,

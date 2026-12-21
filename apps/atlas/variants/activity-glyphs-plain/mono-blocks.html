@@ -1,0 +1,220 @@
+<style>
+  .mb-wrap {
+    --card: rgba(255,255,255,0.036);
+    --card-bd: rgba(255,255,255,0.085);
+    --well: rgba(255,255,255,0.05);
+    --ink: #e7e9ee;
+    --muted: rgba(231,233,238,0.58);
+    --glyph: #d8dce4;
+    color: var(--ink);
+    font: 12px/1.3 system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+  html[data-theme="light"] .mb-wrap {
+    --card: rgba(15,23,42,0.032);
+    --card-bd: rgba(15,23,42,0.105);
+    --well: rgba(15,23,42,0.055);
+    --ink: #17191f;
+    --muted: rgba(23,25,31,0.58);
+    --glyph: #20242c;
+  }
+  .mb-head {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+    margin: 0 0 7px; padding-bottom: 5px; border-bottom: 1px solid var(--card-bd);
+  }
+  .mb-head strong { font-size: 11.5px; font-weight: 650; }
+  .mb-head span { font-size: 10px; color: var(--muted); }
+  .mb-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+  .mb-cell {
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+    border-radius: 9px; corner-shape: squircle;
+    background: var(--card); border: 1px solid var(--card-bd); min-width: 0;
+  }
+  .mb-ico {
+    flex: none; width: 24px; height: 24px; border-radius: 7px; corner-shape: squircle;
+    background: var(--well); display: grid; place-items: center; color: var(--glyph);
+  }
+  .mb-ico svg { width: 16px; height: 16px; display: block; }
+  .mb-meta { display: grid; min-width: 0; line-height: 1.2; }
+  .mb-label { font-size: 11.5px; font-weight: 560; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mb-key { font-size: 9.8px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+  /* 1. working: 3 Swiss vertical bars breathing */
+  @keyframes mb-bar { 0%, 100% { transform: scaleY(0.45); opacity: 0.45; } 50% { transform: scaleY(1); opacity: 1; } }
+  .mb-b1 { transform-origin: 4px 8px; animation: mb-bar 1.5s ease-in-out 0s infinite; }
+  .mb-b2 { transform-origin: 8px 8px; animation: mb-bar 1.5s ease-in-out 0.25s infinite; }
+  .mb-b3 { transform-origin: 12px 8px; animation: mb-bar 1.5s ease-in-out 0.5s infinite; }
+
+  /* 2. writing: 3 prose bars extending left to right */
+  @keyframes mb-line { 0%, 100% { transform: scaleX(0.32); opacity: 0.4; } 50%, 80% { transform: scaleX(1); opacity: 1; } }
+  .mb-l1 { transform-origin: 2.5px 4.5px; animation: mb-line 1.8s ease-in-out 0s infinite; }
+  .mb-l2 { transform-origin: 2.5px 8px; animation: mb-line 1.8s ease-in-out 0.3s infinite; }
+  .mb-l3 { transform-origin: 2.5px 11.5px; animation: mb-line 1.8s ease-in-out 0.6s infinite; }
+
+  /* 3. read: bookmark sliding smoothly down split page blocks */
+  @keyframes mb-read { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(5.6px); } }
+  .mb-read-bar { animation: mb-read 1.8s ease-in-out infinite; }
+
+  /* 4. search: viewfinder frame translating over fixed target */
+  @keyframes mb-find { 0%, 100% { transform: translate(0, 0); } 33% { transform: translate(1.8px, -1.2px); } 66% { transform: translate(-1.2px, 1.4px); } }
+  .mb-find-box { animation: mb-find 2.1s ease-in-out infinite; }
+
+  /* 5. edit: middle sliver snapping into split block */
+  @keyframes mb-edit { 0%, 100% { transform: translateX(-2px); opacity: 0.35; } 45%, 75% { transform: translateX(0); opacity: 1; } }
+  .mb-edit-ins { animation: mb-edit 1.5s ease-in-out infinite; }
+
+  /* 6. shell: block caret blink */
+  @keyframes mb-cur { 0%, 48%, 100% { opacity: 1; } 52%, 94% { opacity: 0.14; } }
+  .mb-cur { animation: mb-cur 1.05s steps(2, end) infinite; }
+
+  /* 7. test: 3 progress capsules stepping */
+  @keyframes mb-step { 0%, 100% { opacity: 0.25; } 35%, 75% { opacity: 1; } }
+  .mb-t1 { animation: mb-step 1.6s ease-in-out 0s infinite; }
+  .mb-t2 { animation: mb-step 1.6s ease-in-out 0.35s infinite; }
+  .mb-t3 { animation: mb-step 1.6s ease-in-out 0.7s infinite; }
+
+  /* 8. web: sliding meridian band inside rounded frame */
+  @keyframes mb-web { 0%, 100% { transform: translateX(-2.2px); } 50% { transform: translateX(2.2px); } }
+  .mb-web-band { animation: mb-web 2s ease-in-out infinite; }
+
+  /* 9. agent: two coupled tiles shifting in tandem */
+  @keyframes mb-ag1 { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(1.5px, 1.5px); } }
+  @keyframes mb-ag2 { 0%, 100% { transform: translate(0, 0); } 50% { transform: translate(-1.5px, -1.5px); } }
+  .mb-ag1 { animation: mb-ag1 1.7s ease-in-out infinite; }
+  .mb-ag2 { animation: mb-ag2 1.7s ease-in-out infinite; }
+
+  /* 10. bridge: link bar bridging two piers */
+  @keyframes mb-link { 0%, 100% { transform: scaleX(0.35); opacity: 0.4; } 50% { transform: scaleX(1); opacity: 1; } }
+  .mb-link { transform-origin: 8px 8px; animation: mb-link 1.5s ease-in-out infinite; }
+
+  /* 11. waiting: top chamber draining to bottom */
+  @keyframes mb-top { 0%, 100% { transform: scaleY(1); } 50% { transform: scaleY(0.25); } }
+  @keyframes mb-bot { 0%, 100% { transform: scaleY(0.25); } 50% { transform: scaleY(1); } }
+  .mb-wtop { transform-origin: 8px 7px; animation: mb-top 2s ease-in-out infinite; }
+  .mb-wbot { transform-origin: 8px 13px; animation: mb-bot 2s ease-in-out infinite; }
+
+  /* 12. preparing: 4 quadrant tiles assembling */
+  @keyframes mb-q1 { 0%, 100% { transform: translate(-1px, -1px); } 50% { transform: translate(0, 0); } }
+  @keyframes mb-q2 { 0%, 100% { transform: translate(1px, -1px); } 50% { transform: translate(0, 0); } }
+  @keyframes mb-q3 { 0%, 100% { transform: translate(-1px, 1px); } 50% { transform: translate(0, 0); } }
+  @keyframes mb-q4 { 0%, 100% { transform: translate(1px, 1px); } 50% { transform: translate(0, 0); } }
+  .mb-q1 { animation: mb-q1 1.7s ease-in-out infinite; }
+  .mb-q2 { animation: mb-q2 1.7s ease-in-out infinite; }
+  .mb-q3 { animation: mb-q3 1.7s ease-in-out infinite; }
+  .mb-q4 { animation: mb-q4 1.7s ease-in-out infinite; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .mb-wrap * { animation: none !important; transition: none !important; transform: none !important; opacity: 1 !important; }
+    .mb-soft { opacity: 0.35 !important; }
+  }
+</style>
+<div class="mb-wrap">
+  <div class="mb-head"><strong>Plain · Mono Blocks</strong><span>12 states · Swiss geometric</span></div>
+  <div class="mb-grid">
+    <div class="mb-cell">
+      <span class="mb-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <rect class="mb-b1" x="2.8" y="3.2" width="2.4" height="9.6" rx="1"/>
+        <rect class="mb-b2" x="6.8" y="3.2" width="2.4" height="9.6" rx="1"/>
+        <rect class="mb-b3" x="10.8" y="3.2" width="2.4" height="9.6" rx="1"/>
+      </svg></span>
+      <span class="mb-meta"><span class="mb-label">Thinking</span><span class="mb-key">working</span></span>
+    </div>
+
+    <div class="mb-cell">
+      <span class="mb-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <rect class="mb-l1" x="2.5" y="3.4" width="11" height="2.2" rx="1"/>
+        <rect class="mb-l2" x="2.5" y="6.9" width="9.2" height="2.2" rx="1"/>
+        <rect class="mb-l3" x="2.5" y="10.4" width="6.8" height="2.2" rx="1"/>
+      </svg></span>
+      <span class="mb-meta"><span class="mb-label">Writing reply</span><span class="mb-key">writing</span></span>
+    </div>
+
+    <div class="mb-cell">
+      <span class="mb-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <rect class="mb-soft" x="2.6" y="2.6" width="4.6" height="10.8" rx="1.1" opacity="0.38"/>
+        <rect class="mb-soft" x="8.8" y="2.6" width="4.6" height="10.8" rx="1.1" opacity="0.38"/>
+        <rect class="mb-read-bar" x="2.6" y="4.2" width="10.8" height="2" rx="0.9"/>
+      </svg></span>
+      <span class="mb-meta"><span class="mb-label">Reading files</span><span class="mb-key">read</span></span>
+    </div>
+
+    <div class="mb-cell">
+      <span class="mb-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+        <rect x="6.5" y="6.5" width="3" height="3" rx="0.8" fill="currentColor" stroke="none"/>
+        <rect class="mb-find-box" x="3.2" y="3.2" width="9.6" height="9.6" rx="2.4"/>
+      </svg></span>
+      <span class="mb-meta"><span class="mb-label">Searching</span><span class="mb-key">search</span></span>
+    </div>
+
+    <div class="mb-cell">
+      <span class="mb-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <rect class="mb-soft" x="2.5" y="3" width="11" height="2.4" rx="1" opacity="0.45"/>
+        <rect class="mb-edit-ins" x="2.5" y="6.8" width="8.5" height="2.4" rx="1"/>
+        <rect class="mb-soft" x="2.5" y="10.6" width="11" height="2.4" rx="1" opacity="0.45"/>
+      </svg></span>
+      <span class="mb-meta"><span class="mb-label">Editing files</span><span class="mb-key">edit</span></span>
+    </div>
+
+    <div class="mb-cell">
+      <span class="mb-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <path d="M3 4.3l4.2 3.7L3 11.7V9.4L5 8 3 6.6z"/>
+        <rect class="mb-cur" x="8.6" y="9.8" width="4.4" height="2.2" rx="0.7"/>
+      </svg></span>
+      <span class="mb-meta"><span class="mb-label">Running command</span><span class="mb-key">shell</span></span>
+    </div>
+
+    <div class="mb-cell">
+      <span class="mb-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <rect class="mb-t1" x="2.4" y="9.2" width="3" height="4.2" rx="1"/>
+        <rect class="mb-t2" x="6.5" y="6.2" width="3" height="7.2" rx="1"/>
+        <rect class="mb-t3" x="10.6" y="2.8" width="3" height="10.6" rx="1"/>
+      </svg></span>
+      <span class="mb-meta"><span class="mb-label">Running tests</span><span class="mb-key">test</span></span>
+    </div>
+
+    <div class="mb-cell">
+      <span class="mb-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" aria-hidden="true">
+        <rect x="2.6" y="2.6" width="10.8" height="10.8" rx="5.4"/>
+        <line x1="2.8" y1="8" x2="13.2" y2="8" opacity="0.5"/>
+        <rect class="mb-web-band" x="6.8" y="3.2" width="2.4" height="9.6" rx="1.2" fill="currentColor" stroke="none" opacity="0.85"/>
+      </svg></span>
+      <span class="mb-meta"><span class="mb-label">Web</span><span class="mb-key">web</span></span>
+    </div>
+
+    <div class="mb-cell">
+      <span class="mb-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <rect class="mb-ag1" x="2.6" y="2.6" width="5.8" height="5.8" rx="1.6"/>
+        <rect class="mb-ag2" x="7.6" y="7.6" width="5.8" height="5.8" rx="1.6" opacity="0.55"/>
+      </svg></span>
+      <span class="mb-meta"><span class="mb-label">Coordinating agents</span><span class="mb-key">agent</span></span>
+    </div>
+
+    <div class="mb-cell">
+      <span class="mb-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <rect x="2.3" y="4.2" width="2.6" height="7.6" rx="1"/>
+        <rect x="11.1" y="4.2" width="2.6" height="7.6" rx="1"/>
+        <rect class="mb-link" x="5.4" y="6.8" width="5.2" height="2.4" rx="1"/>
+      </svg></span>
+      <span class="mb-meta"><span class="mb-label">Contacting Clanker</span><span class="mb-key">bridge</span></span>
+    </div>
+
+    <div class="mb-cell">
+      <span class="mb-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <rect class="mb-soft" x="4.4" y="2.5" width="7.2" height="4.8" rx="1.2" opacity="0.24"/>
+        <rect class="mb-wtop" x="4.4" y="2.5" width="7.2" height="4.8" rx="1.2"/>
+        <rect class="mb-soft" x="4.4" y="8.7" width="7.2" height="4.8" rx="1.2" opacity="0.24"/>
+        <rect class="mb-wbot" x="4.4" y="8.7" width="7.2" height="4.8" rx="1.2"/>
+      </svg></span>
+      <span class="mb-meta"><span class="mb-label">Waiting on timer</span><span class="mb-key">waiting</span></span>
+    </div>
+
+    <div class="mb-cell">
+      <span class="mb-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <rect class="mb-q1" x="3.5" y="3.5" width="4" height="4" rx="1"/>
+        <rect class="mb-q2" x="8.5" y="3.5" width="4" height="4" rx="1"/>
+        <rect class="mb-q3" x="3.5" y="8.5" width="4" height="4" rx="1"/>
+        <rect class="mb-q4" x="8.5" y="8.5" width="4" height="4" rx="1"/>
+      </svg></span>
+      <span class="mb-meta"><span class="mb-label">Getting ready</span><span class="mb-key">preparing</span></span>
+    </div>
+  </div>
+</div>

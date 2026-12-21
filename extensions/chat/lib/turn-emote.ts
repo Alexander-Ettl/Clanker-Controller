@@ -132,7 +132,7 @@ function matchToolEmote(toolKind: string, toolName: string): DeterministicEmoteR
     if (kind === 'image' || kind === 'render') return { emoji: '🎨', label: 'Rendering' };
     if (kind === 'test') return { emoji: '🧪', label: 'Testing' };
     if (kind === 'shell' || kind === 'bash' || kind === 'exec' || kind === 'terminal') {
-      return RE_TOOL_TEST.test(name) ? { emoji: '🧪', label: 'Testing' } : { emoji: '🔨', label: 'Running' };
+      return RE_TOOL_TEST.test(name) ? { emoji: '🧪', label: 'Testing' } : { emoji: '🚀', label: 'Running' };
     }
     if (kind === 'web' || kind === 'browser' || kind === 'fetch') return { emoji: '🌐', label: 'Browsing' };
     if (kind === 'search' || kind === 'grep' || kind === 'glob' || kind === 'find') {
@@ -142,7 +142,7 @@ function matchToolEmote(toolKind: string, toolName: string): DeterministicEmoteR
     if (kind === 'read' || kind === 'view') {
       return RE_TOOL_WEB.test(name) ? { emoji: '🌐', label: 'Browsing' } : { emoji: '📖', label: 'Reading' };
     }
-    if (kind === 'todo' || kind === 'plan' || kind === 'steps' || kind === 'task') return { emoji: '🗺️', label: 'Planning' };
+    if (kind === 'todo' || kind === 'plan' || kind === 'steps' || kind === 'task') return { emoji: '📊', label: 'Planning' };
   }
 
   // 2. Fallback to toolName when toolKind is omitted or generic (e.g. MCP tool names).
@@ -150,12 +150,12 @@ function matchToolEmote(toolKind: string, toolName: string): DeterministicEmoteR
   if (RE_TOOL_CAD.test(name)) return { emoji: '📐', label: 'Designing' };
   if (RE_TOOL_VISUAL.test(name)) return { emoji: '🎨', label: 'Rendering' };
   if (RE_TOOL_TEST.test(name)) return { emoji: '🧪', label: 'Testing' };
-  if (RE_TOOL_SHELL.test(name)) return { emoji: '🔨', label: 'Running' };
+  if (RE_TOOL_SHELL.test(name)) return { emoji: '🚀', label: 'Running' };
   if (RE_TOOL_WEB.test(name)) return { emoji: '🌐', label: 'Browsing' };
   if (RE_TOOL_SEARCH.test(name)) return { emoji: '🔍', label: 'Searching' };
   if (RE_TOOL_EDIT.test(name)) return { emoji: '🔨', label: 'Editing' };
   if (RE_TOOL_READ.test(name)) return { emoji: '📖', label: 'Reading' };
-  if (RE_TOOL_PLAN.test(name)) return { emoji: '🗺️', label: 'Planning' };
+  if (RE_TOOL_PLAN.test(name)) return { emoji: '📊', label: 'Planning' };
 
   return null;
 }

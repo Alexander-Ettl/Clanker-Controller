@@ -36,7 +36,7 @@
     code { font: 400 var(--text-s) var(--mono); }
     :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
 
-    .app { height: 100vh; display: grid; grid-template-rows: 56px 1fr; }
+    .app { height: 100vh; height: 100dvh; display: grid; grid-template-rows: 56px minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); }
 
     /* Top line: wordmark, page switch, theme switch. */
     .top { display: flex; align-items: center; gap: 28px; padding: 0 20px; border-bottom: 1px solid var(--hairline); }
@@ -74,14 +74,45 @@
     .next button { border: 0; background: none; padding: 0; color: var(--ink-soft); text-decoration: underline; text-decoration-color: var(--hairline-strong); text-underline-offset: 3px; cursor: pointer; }
     .next button:hover { color: var(--ink); text-decoration-color: currentColor; }
 
-    /* Screens: one panel-sized frame showing the real chat UI. */
-    .panes { display: flex; padding: 0 28px 24px; min-height: 0; justify-content: center; }
-    .pane { flex: 1 1 0; max-width: 720px; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
-    .pane-label { display: flex; align-items: baseline; gap: 8px; font-size: var(--text-s); color: var(--ink-soft); }
+    /* Screens and walkthroughs share one live preview. Only the guide scrolls when copy grows. */
+    #page-screens { grid-template-columns: clamp(310px, 28vw, 410px) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+    #screenGuide { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--hairline); }
+    .screen-summary { padding: 22px 22px 18px; max-height: 46%; overflow-y: auto; border-bottom: 1px solid var(--hairline); }
+    #screenTitle { font-size: 25px; }
+    #screenLede { font-size: 14px; color: var(--ink-soft); }
+    #screenNext { display: flex; flex-wrap: wrap; gap: 5px 14px; margin-top: 12px; }
+    #screenNext :is(button,a) { text-align: left; color: var(--ink-body); text-decoration: none; }
+    #screenNext a { color: var(--accent); }
+    #screenNext :is(button,a):hover { text-decoration: underline; text-underline-offset: 3px; }
+    #screenNext button { flex-basis: 100%; }
+    #screenNext button::before { content: '→ '; color: var(--mute); }
+    #screenList { min-height: 0; flex: 1; border: 0; scrollbar-width: thin; }
+    .pane-label { display: flex; align-items: baseline; gap: 6px; padding: 14px 20px; border-top: 1px solid var(--hairline); font-size: var(--text-s); color: var(--ink-soft); }
     .pane-label b { color: var(--ink); font-weight: 600; }
-    .pane-label a { margin-left: auto; color: var(--mute); text-decoration: none; }
+    .pane-label a { margin-left: auto; text-decoration: none; }
     .pane-label a:hover { color: var(--ink); }
-    .frame { flex: 1; min-height: 0; border-radius: 14px; overflow: hidden; border: 1px solid var(--hairline-strong); background: var(--bg); box-shadow: 0 18px 40px rgba(0, 0, 0, 0.22); }
+    .panes {
+      display: grid;
+      position: relative;
+      min-width: 0;
+      padding-block: 16px;
+      grid-template-columns: 1fr min(calc(100% - 48px), var(--chat-width, clamp(360px, 78%, 720px))) 1fr;
+      grid-template-rows: minmax(0, 1fr);
+    }
+    .frame { min-width: 0; border-radius: 14px; overflow: hidden; box-shadow: 0 0 0 1px var(--hairline-strong); background: var(--bg); }
+    .chat-edge { display: grid; place-items: center; position: relative; z-index: 1; width: 24px; cursor: ew-resize; touch-action: none; user-select: none; outline: none; }
+    .chat-edge[data-side="left"] { justify-self: end; transform: translateX(3px); }
+    .chat-edge[data-side="right"] { transform: translateX(-3px); }
+    .chat-edge::before { content: ''; width: 4px; height: 36px; border-radius: 4px; background: var(--hairline-strong); }
+    .chat-edge::after { content: ''; position: absolute; inset-block: 14px; width: 2px; border-radius: 2px; }
+    .chat-edge[data-side="left"]::after { right: 3px; }
+    .chat-edge[data-side="right"]::after { left: 3px; }
+    .chat-edge:is(:hover, :focus-visible)::before, .panes.resizing .chat-edge::before { background: var(--accent); }
+    .chat-edge:is(:hover, :focus-visible)::after, .panes.resizing .chat-edge::after { background: var(--accent); }
+    .panes.resizing { cursor: ew-resize; user-select: none; }
+    .panes.resizing iframe { pointer-events: none; }
+    .chat-width { display: none; position: absolute; top: 5px; left: 50%; transform: translateX(-50%); pointer-events: none; padding: 2px 9px; border-radius: 12px; font: 600 12px/18px var(--mono); background: var(--accent); color: var(--accent-ink); }
+    .panes.resizing .chat-width, .chat-edge:is(:hover, :focus-visible) ~ .chat-width { display: block; }
     .frame iframe { width: 100%; height: 100%; border: 0; display: block; background: var(--bg); }
 
     /* In other apps: both screenshots share the same frame and coordinates. */
@@ -175,15 +206,19 @@
     .toast { position: fixed; left: 50%; bottom: 22px; transform: translate(-50%, 8px); padding: 8px 14px; border-radius: 999px; background: var(--ink); color: var(--bg); font-size: var(--text-s); font-weight: 500; opacity: 0; pointer-events: none; transition: opacity 160ms var(--ease), transform 160ms var(--ease); }
     .toast.is-show { opacity: 1; transform: translate(-50%, 0); }
 
-    @media (max-width: 980px) {
-      .page { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
-      .list { border-right: 0; border-bottom: 1px solid var(--hairline); display: flex; gap: 4px; overflow-x: auto; padding: 10px; min-width: 0; }
-      .list h2, .item span { display: none; }
-      .item { white-space: nowrap; width: auto; }
-      .cmp-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    @media (max-width: 1240px) {
       .top .hint { display: none; }
-      #page-screens .stage-head { align-items: flex-start; flex-wrap: wrap; gap: 10px; }
-      #page-screens .stage-head .text { flex: 1 1 440px; }
+      .top { gap: 14px; padding: 0 14px; }
+      .top nav.seg button { padding-inline: 8px; white-space: nowrap; }
+      .top nav.seg { overflow-x: auto; min-width: 0; }
+      .top .brand { white-space: nowrap; }
+    }
+    @media (max-width: 980px) {
+      .page:not(#page-screens) { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+      .list:not(#screenList) { border-right: 0; border-bottom: 1px solid var(--hairline); display: flex; gap: 4px; overflow-x: auto; padding: 10px; min-width: 0; }
+      .list:not(#screenList) :is(h2, .item span) { display: none; }
+      .list:not(#screenList) .item { white-space: nowrap; width: auto; }
+      .cmp-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); }
     }
     @media (max-width: 640px) {
       .app { grid-template-rows: auto 1fr; }
@@ -196,13 +231,37 @@
       .top [role="radiogroup"] { margin-left: auto; }
       .stage-head { padding: 16px 16px 12px; }
       h1 { font-size: 26px; }
-      .panes, .shot { padding: 0 12px 16px; }
+      .shot { padding: 0 12px 16px; }
       .doc { padding: 16px 14px 48px; }
       .cmp-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .cmp-toolbar .seg { width: 100%; min-width: 0; overflow-x: auto; scrollbar-width: none; }
       .cmp-toolbar .seg button { flex: 1 0 auto; white-space: nowrap; padding: 6px 10px; }
-      .pane { min-height: 320px; }
       .shot-image { width: 100%; }
+    }
+    .app.compact-chat { grid-template-rows: 44px minmax(0, 1fr); }
+    .compact-chat #page-screens { grid-template-columns: minmax(0, 1fr); }
+    .compact-chat .panes { padding: 0; grid-template-columns: minmax(0, 1fr); }
+    .compact-chat .frame { box-shadow: none; border-radius: 0; }
+    .compact-chat .panes :is(.chat-edge, .chat-width) { display: none; }
+    #screenToggle:not([hidden]) { display: flex; align-items: center; gap: 10px; padding: 0 14px; border: 0; border-bottom: 1px solid var(--hairline); background: var(--surface); cursor: pointer; font-weight: 600; }
+    #screenToggle span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    #screenToggle svg, #screenClose svg { width: 20px; height: 20px; flex: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; }
+    #screenMenu { width: min(100%, 440px); max-width: 100%; height: 100%; max-height: 100%; margin: 0; padding: 0; background: var(--bg); color: var(--ink); border: 0; overscroll-behavior: contain; }
+    #screenMenu[open] { display: flex; flex-direction: column; }
+    #screenMenu::backdrop { background: #0008; }
+    #screenClose { position: absolute; top: 6px; right: 4px; display: grid; place-items: center; width: 44px; height: 44px; background: none; border: 0; cursor: pointer; }
+    #screenMenu .top { display: grid; grid-template-columns: 1fr auto auto 36px; gap: 8px; padding: 10px 12px; }
+    #screenMenu .brand { width: fit-content; font-size: 0; gap: 0; }
+    #screenMenu .spacer, #screenMenu .hint { display: none; }
+    #screenMenu .top > a:not(.brand) { order: 1; margin-left: auto; padding: 6px 10px; }
+    #screenMenu .top [role="radiogroup"] { order: 2; margin: 0; }
+    #screenMenu .top nav.seg { grid-column: 1 / -1; order: 3; width: 100%; display: grid; grid-template-columns: repeat(3, 1fr); }
+    #screenMenu .top nav.seg button { font-size: 13px; padding: 9px 2px; }
+    #screenMenu #screenGuide { flex: 1; border: 0; }
+    #screenMenu .screen-summary { padding: 16px 20px; }
+    @media (max-height: 560px) {
+      #screenMenu[open], #screenMenu #screenGuide { display: block; }
+      #screenMenu .screen-summary { max-height: none; }
     }
     @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
     #composerCompare { margin: 16px 0; padding: 15px 18px; border: 1px solid var(--hairline-strong); border-radius: 14px; background: var(--surface); }
@@ -234,31 +293,39 @@
       </nav>
       <a href="/atlas/wiki/" style="color:var(--ink);font-weight:600;text-underline-offset:4px">Wiki</a>
       <span class="spacer"></span>
-      <span class="hint"><kbd>↑</kbd> <kbd>↓</kbd> to move, <kbd>T</kbd> for theme</span>
+      <span class="hint"><kbd>Ctrl</kbd>+<kbd>F</kbd> search, <kbd>↑</kbd> <kbd>↓</kbd> to move, <kbd>T</kbd> for theme</span>
       <div class="seg" role="radiogroup" aria-label="Theme">
         <button role="radio" data-theme="ink" aria-selected="true">Dark</button>
         <button role="radio" data-theme="paper" aria-selected="false">Light</button>
       </div>
     </header>
 
+    <button id="screenToggle" type="button" aria-label="Open Atlas menu" aria-haspopup="dialog" aria-controls="screenMenu" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 12h18M3 18h18"/></svg>
+      <span id="currentScreen"></span>
+    </button>
     <main class="page" id="page-screens">
-      <nav class="list" id="screenList" aria-label="Screens"></nav>
-      <section class="stage">
-        <div class="stage-head">
-          <div class="text">
-            <h1 id="screenTitle"></h1>
-            <p class="lede" id="screenLede"></p>
-            <p class="next" id="screenNext"></p>
-          </div>
+      <aside id="screenGuide">
+        <div class="screen-summary">
+          <h1 id="screenTitle"></h1>
+          <p class="lede" id="screenLede"></p>
+          <div class="next" id="screenNext"></div>
         </div>
-        <div class="panes">
-          <div class="pane">
-            <div class="pane-label"><b>Clanker Controller</b><span data-atlas-version>0.6.4</span><a id="chatOpen" target="_blank" rel="noopener">Open alone</a></div>
-            <div class="frame"><iframe id="chatFrame" title="Clanker Controller 0.6.4"></iframe></div>
-          </div>
-        </div>
+        <nav class="list" id="screenList" aria-label="Screens"></nav>
+        <div class="pane-label"><b>Clanker Controller</b><span data-atlas-version>0.6.4</span><a id="chatOpen" target="_blank" rel="noopener">Open alone ↗</a></div>
+      </aside>
+      <section class="panes">
+        <div class="chat-edge" data-side="left" role="separator" aria-label="Left chat edge" aria-orientation="vertical" aria-controls="chatFrame" tabindex="0"></div>
+        <div class="frame"><iframe id="chatFrame" title="Clanker Controller 0.6.4"></iframe></div>
+        <div class="chat-edge" data-side="right" role="separator" aria-label="Right chat edge" aria-orientation="vertical" aria-controls="chatFrame" tabindex="0"></div>
+        <span class="chat-width" aria-hidden="true"></span>
       </section>
     </main>
+    <dialog id="screenMenu" aria-label="Atlas menu">
+      <button id="screenClose" type="button" aria-label="Close Atlas menu" autofocus>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg>
+      </button>
+    </dialog>
 
     <main class="page" id="page-hosts" hidden>
       <nav class="list" id="hostList" aria-label="Host apps"></nav>
@@ -297,7 +364,12 @@
           <div class="core-palette" id="corePalette" aria-label="Core product colors"></div>
         </header>
         <section id="components" aria-labelledby="mapHeading">
-          <div class="map-heading"><div><h2 id="mapHeading">Component map</h2><p>Use the call sign when dictating changes. Try “Alpha seven, make the box bigger.”</p></div><a href="/atlas/wiki/atlas/visual-baseline/">Coverage guide</a></div>
+          <div class="map-heading">
+            <div><h2 id="mapHeading">Component map</h2><p>Use the call sign when dictating changes. Try “Alpha seven, make the box bigger.”</p></div>
+            <a href="/atlas/wiki/atlas/visual-baseline/">Coverage guide</a>
+            <a href="/redesign/icons/index.html">Compare icons</a>
+            <a href="/atlas/icon-sources.txt">Icon sources &amp; licences</a>
+          </div>
           <div id="componentMap"></div>
         </section>
 
@@ -395,6 +467,7 @@
   <div class="toast" id="toast" role="status"></div>
 
   <script type="module">
+    import { setupChatResize } from "/screen-resize.js";
     import { createComponentMap } from "/component-map.js";
     let componentMap;
     import { ATLAS_EXTRA_SCREENS } from "/baseline-manifest.js";
@@ -489,27 +562,59 @@
       }
     }
 
+    // Only the controls move. Reparenting the iframe would reload the conversation.
+    const compact = matchMedia('(max-width: 760px), (max-width: 980px) and (max-height: 500px)');
+    const menu = $('screenMenu'), toggle = $('screenToggle'), topBar = document.querySelector('.top');
+    function layoutScreens() {
+      const narrow = state.page === 'screens' && compact.matches;
+      if (narrow === menu.contains(topBar)) return;
+      menu.close();
+      toggle.hidden = !narrow;
+      document.querySelector('.app').classList.toggle('compact-chat', narrow);
+      $('chatFrame').contentWindow?.postMessage({ atlasCompact: narrow }, location.origin);
+      if (narrow) menu.append(topBar, $('screenGuide'));
+      else {
+        toggle.before(topBar);
+        $('page-screens').prepend($('screenGuide'));
+      }
+    }
+    setupChatResize(document.querySelector('#page-screens .panes'));
+    compact.addEventListener('change', layoutScreens);
+    toggle.addEventListener('click', () => {
+      menu.showModal();
+      menu.scrollTop = 0;
+      const list = $('screenList');
+      if (list.scrollHeight > list.clientHeight) list.querySelector('[aria-current=true]')?.scrollIntoView({block:'nearest'});
+    });
+    $('screenClose').addEventListener('click', () => menu.close());
+    menu.addEventListener('click', e => {
+      if (e.target === menu && e.clientX >= menu.getBoundingClientRect().right) menu.close();
+    });
+
     function showScreen(id) {
+      menu.close();
       const s = SCREENS.find((x) => x.id === id) || SCREENS[1];
       state.screen = s.id;
       renderList($('screenList'), SCREENS, s.id, showScreen, true);
-      $('screenTitle').textContent = s.title;
+      $('currentScreen').textContent = $('screenTitle').textContent = s.title;
+      $('screenList').querySelector('[aria-current=true]')?.scrollIntoView({block:'nearest'});
+      document.querySelector('.screen-summary').scrollTop = 0;
       $('screenLede').textContent = s.lede;
       const nexts = s.next.map((n) => SCREENS.find((x) => x.id === n)).filter(Boolean);
-      $('screenNext').innerHTML = nexts.length ? 'Leads to ' + nexts.map((n) => `<button data-go="${n.id}">${n.title.toLowerCase()}</button>`).join(', ') : '';
+      $('screenNext').innerHTML = nexts.map((n) => `<button data-go="${n.id}">${n.title}</button>`).join('');
       const guide = document.createElement('a');
       guide.href = '/atlas/wiki/' + s.guide;
       guide.textContent = 'Workflow guide';
-      $('screenNext').append(nexts.length ? ' · ' : '', guide);
+      $('screenNext').append(guide);
       if (s.id === 'radio') {
         const stages = document.createElement('a');
         stages.id = 'radioStages';
         stages.href = '/alarm-clock.html?theme=' + theme();
         stages.textContent = 'Explore design stages';
-        $('screenNext').append(' · ', stages);
+        $('screenNext').append(stages);
       }
       $('screenNext').querySelectorAll('[data-go]').forEach((b) => b.addEventListener('click', () => showScreen(b.dataset.go)));
-      const url = `/real-ui/?state=${encodeURIComponent(s.state)}&theme=${theme()}&embed=1`;
+      const url = `/real-ui/?state=${encodeURIComponent(s.state)}&theme=${theme()}&embed=1&atlasScreen=1`;
       $('chatFrame').src = url; $('chatOpen').href = url;
       select('page', 'data-page', STORY_IDS.has(s.id) ? 'walkthrough' : 'screens');
       history.replaceState(null, '', `#screens/${s.id}`);
@@ -577,6 +682,7 @@
         state.page = page;
         if (page === 'screens' && STORY_IDS.has(state.screen) && location.hash === '#screens') state.screen = 'active';
       }
+      layoutScreens();
       for (const p of ['screens', 'hosts', 'style', 'compare', 'auto']) $(`page-${p}`).hidden = p !== state.page;
       select('page', 'data-page', page === 'walkthrough' || (state.page === 'screens' && STORY_IDS.has(state.screen)) ? 'walkthrough' : state.page);
       document.querySelector('.top .hint').style.visibility = ['style', 'compare', 'auto'].includes(state.page) ? 'hidden' : 'visible';
@@ -598,6 +704,11 @@
       state.paper = paper;
       document.documentElement.classList.toggle('paper', paper);
       select('theme', 'data-theme', paper ? 'paper' : 'ink');
+      if ($('chatOpen').href) {
+        const standalone = new URL($('chatOpen').href);
+        standalone.searchParams.set('theme', theme());
+        $('chatOpen').href = standalone.href;
+      }
       if ($('radioStages')) $('radioStages').href = '/alarm-clock.html?theme=' + theme();
       componentMap?.themeChanged();
       const msg = { deckTheme: theme() };
@@ -735,9 +846,12 @@
       renderCompare(false);
     });
 
-    document.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => showPage(b.dataset.page)));
+    document.querySelectorAll('[data-page]').forEach((b) => b.addEventListener('click', () => {
+      if (b.dataset.page === 'screens' && STORY_IDS.has(state.screen)) state.screen = 'active';
+      showPage(b.dataset.page);
+    }));
     document.querySelectorAll('[data-theme]').forEach((b) => b.addEventListener('click', () => setTheme(b.dataset.theme === 'paper')));
-        $('hostHighlight').addEventListener('click', () => {
+    $('hostHighlight').addEventListener('click', () => {
       state.highlight = state.original || !state.highlight;
       state.original = false;
       updateHostView();
@@ -769,6 +883,13 @@
       document.querySelector(`.page:not([hidden]) .item[data-id="${next}"]`)?.focus({ preventScroll: false });
     }
     document.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'f') {
+        e.preventDefault();
+        if (state.page !== 'style') showPage('style');
+        $('componentMap')?.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+        componentMap?.focusSearch();
+        return;
+      }
       if (e.target.closest('input, textarea, select, [contenteditable]') || e.metaKey || e.ctrlKey || e.altKey) return;
       if (state.page === 'hosts' && e.code === 'Space' && !$('hostOriginal').disabled && e.target !== keyboardButton) {
         e.preventDefault();

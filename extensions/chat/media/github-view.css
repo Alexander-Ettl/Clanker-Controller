@@ -179,6 +179,7 @@ body.vscode-high-contrast-light {
   gap: 4px;
   padding: 2px 8px;
   border-radius: 6px;
+  corner-shape: squircle;
   background: color-mix(in srgb, var(--ghv-accent) 10%, transparent);
   color: var(--ghv-accent);
   font: 500 11.5px/1.35 var(--ghv-mono);
@@ -240,6 +241,7 @@ body.vscode-high-contrast-light .ghv-label,
   margin-top: 10px;
   padding: 7px 11px;
   border-radius: 9px;
+  corner-shape: squircle;
   border: 1px solid color-mix(in srgb, #f59e0b 32%, var(--ghv-border));
   background: color-mix(in srgb, #f59e0b 9%, transparent);
   color: var(--ghv-fg-2);
@@ -265,6 +267,7 @@ body.vscode-high-contrast-light .ghv-label,
   width: 2px;
   background: var(--ghv-border);
   border-radius: 2px;
+  corner-shape: squircle;
   pointer-events: none;
 }
 
@@ -305,6 +308,7 @@ body.vscode-high-contrast-light .ghv-label,
 .ghv-card {
   min-width: 0;
   border-radius: var(--ghv-radius);
+  corner-shape: squircle;
   border: 1px solid var(--ghv-border);
   background: var(--ghv-surface);
   overflow: hidden;
@@ -501,6 +505,7 @@ body.vscode-high-contrast-light .ghv-label,
   font: 500 0.87em/1.35 var(--ghv-mono);
   padding: 0.14em 0.42em;
   border-radius: 5px;
+  corner-shape: squircle;
   background: var(--ghv-code-bg);
   color: var(--ghv-fg);
   -webkit-box-decoration-break: clone;
@@ -516,6 +521,7 @@ body.vscode-high-contrast-light .ghv-label,
   border: 1px solid var(--ghv-border);
   border-bottom-width: 2px;
   border-radius: 5px;
+  corner-shape: squircle;
 }
 
 .ghv-md ul, .ghv-md ol {
@@ -538,6 +544,7 @@ body.vscode-high-contrast-light .ghv-label,
   height: 15px;
   margin-top: 3px;
   border-radius: 4px;
+  corner-shape: squircle;
   border: 1.5px solid var(--ghv-border);
   background: var(--ghv-bg);
   color: transparent;
@@ -571,6 +578,7 @@ body.vscode-high-contrast-light .ghv-label,
   padding: 8px 12px;
   border-left: 3px solid var(--alert-c);
   border-radius: 0 8px 8px 0;
+  corner-shape: squircle;
   background: color-mix(in srgb, var(--alert-c) 8%, transparent);
   color: var(--ghv-fg);
 }
@@ -591,6 +599,7 @@ body.vscode-high-contrast-light .ghv-label,
 .ghv-code-block {
   margin: 0 0 10px;
   border-radius: 9px;
+  corner-shape: squircle;
   border: 1px solid var(--ghv-border-subtle);
   background: var(--ghv-code-bg);
   overflow: hidden;
@@ -612,6 +621,7 @@ body.vscode-high-contrast-light .ghv-label,
   font: 500 11px/1 var(--ghv-font);
   padding: 2px 6px;
   border-radius: 5px;
+  corner-shape: squircle;
   cursor: pointer;
 }
 .ghv-code-copy:hover { background: color-mix(in srgb, var(--ghv-fg) 9%, transparent); color: var(--ghv-fg); }
@@ -633,6 +643,7 @@ body.vscode-high-contrast-light .ghv-label,
   margin: 0 0 10px;
   overflow-x: auto;
   border-radius: 9px;
+  corner-shape: squircle;
   border: 1px solid var(--ghv-border);
 }
 .ghv-md table {
@@ -657,6 +668,7 @@ body.vscode-high-contrast-light .ghv-label,
   margin: 0 0 10px;
   padding: 7px 11px;
   border-radius: 9px;
+  corner-shape: squircle;
   border: 1px solid var(--ghv-border-subtle);
   background: color-mix(in srgb, var(--ghv-fg) 2.5%, transparent);
 }
@@ -673,6 +685,7 @@ body.vscode-high-contrast-light .ghv-label,
   max-width: 100%;
   margin: 4px 0 6px;
   border-radius: 9px;
+  corner-shape: squircle;
   overflow: hidden;
   border: 1px solid var(--ghv-border-subtle);
   background: color-mix(in srgb, var(--ghv-fg) 3%, transparent);
@@ -701,6 +714,7 @@ body.vscode-high-contrast-light .ghv-label,
   gap: 7px;
   padding: 6px 10px;
   border-radius: 8px;
+  corner-shape: squircle;
   border: 1px dashed var(--ghv-border);
   background: var(--ghv-surface-2);
   color: var(--ghv-fg-2);
@@ -748,6 +762,7 @@ body.vscode-high-contrast-light .ghv-label,
 
 .ghv-files-card {
   border-radius: var(--ghv-radius);
+  corner-shape: squircle;
   border: 1px solid var(--ghv-border);
   background: var(--ghv-surface);
   overflow: hidden;
@@ -785,6 +800,7 @@ body.vscode-high-contrast-light .ghv-label,
   width: 6px;
   height: 6px;
   border-radius: 1.5px;
+  corner-shape: squircle;
   background: color-mix(in srgb, var(--ghv-fg) 14%, transparent);
 }
 .ghv-diff-blocks i.is-add { background: var(--ghv-open-fg); }
@@ -793,6 +809,7 @@ body.vscode-high-contrast-light .ghv-label,
 .ghv-diff-disclosure {
   margin-top: 14px;
   border-radius: var(--ghv-radius);
+  corner-shape: squircle;
   border: 1px solid var(--ghv-border);
   background: var(--ghv-surface);
   overflow: hidden;
@@ -975,6 +992,7 @@ body.vscode-high-contrast-light .ghv-quote-bar,
   max-width: min(92vw, 1180px);
   max-height: calc(100vh - 110px);
   border-radius: 12px;
+  corner-shape: squircle;
   box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
   background: #ffffff;
   object-fit: contain;

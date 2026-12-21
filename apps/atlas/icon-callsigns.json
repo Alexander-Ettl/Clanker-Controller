@@ -21,7 +21,7 @@
   "Cabin": ["Chat & conversation","Revert","Review","Role","Routine split","Routine worktree","Save edit","Sc ico","Sc ico","Sc ico"],
   "Cactus": ["Chat & conversation","Schedule btn","Search","Share","Step","Stop","Suggested plus","Terminal","Thought","Thought"],
   "Camel": ["Chat & conversation","Todo active","Todo check","Todo pending","Ui delta","Unassigned","Undo","Verify","Video","Warn"],
-  "Candle": ["Chat & conversation","Wifi off","Worktree branch","Worktree chip","Wp mini bars"],
+  "Candle": ["Chat & conversation","Wifi off","Worktree branch","Worktree chip","Wp mini bars","Branch","Open","Expand"],
   "Canyon": ["Chat & conversation / Chat","Branches","Category","Fork","Popout","Stop"],
   "Captain": ["Chat & conversation / File","Archive","Audio","Cad","Code","Doc","Image","Pdf","Video"],
   "Carbon": ["Chat & conversation / Mention kind","Branch","Chat","Commit","Context","Council","Issue","Person","Pr","Project"],
@@ -49,7 +49,7 @@
   "Flame": ["Git tree","Branch toggle btn","Commit toggle btn","Refresh btn","Search wrap"],
   "Forest": ["GitHub","Alert info","Alert warn","Check","Comment","Copy","Issue closed","Issue open","Pr closed","Pr draft"],
   "Garden": ["GitHub","Pr merged","Pr open","Reply","Spark","Tag"],
-  "Ginger": ["Inline component controls","Eye","Fit btn","Toggle btn","Zoom in btn","Zoom out btn"],
+  "Ginger": ["Inline component controls","Eye","Fit btn","Toggle btn","Zoom in btn","Zoom out btn","Check yes","Check no"],
   "Glacier": ["Investigations","Check","Chevron","Copy","File","Loop","Pause","Play","Plus","Send"],
   "Granite": ["Investigations","Stop","Trash"],
   "Harbor": ["Launcher & sidebar","Branches","Category","Close","Delete","Folder","Folder open","Fork","icon","Ok"],
@@ -58,7 +58,7 @@
   "Hunter": ["Markup tools","Arrow","Clear","Dashed","Dotted","Download","Ellipse","Erase","Glyph","Highlight"],
   "Island": ["Markup tools","Line","Pen","Rect","Redo","Solid","Text","Undo"],
   "Ivy": ["Media player","Cad","Camera","Close","Download","Expand","Loop","Markup","Muted","Pause"],
-  "Jaguar": ["Media player","Pip","Play","Popout","Reply","Video","Volume"],
+  "Jaguar": ["Media player","Pip","Play","Popout","Reply","Video","Volume","Music","Table"],
   "Jasper": ["Navigation & drag","Blocked","Chat","Group","Into","None","Out"],
   "Jelly": ["People & agents","Back","Bolt","Bot","Chat","Chat plus","Chat send","Check1","Check2","Copy"],
   "Jungle": ["People & agents","File","Gear","Job","Link","Mail","Mic","Photo","Play","Plus"],
@@ -88,5 +88,9 @@
   "Polar": ["Settings model prompts","Cs prompt chevron"],
   "Pony": ["Stage manager","Glyph"],
   "Penguin": ["Typing assist","Global","Ignore","Project"],
-  "Rabbit": ["Worktree popover","Glyph"]
+  "Rabbit": ["Worktree popover","Glyph"],
+  "Raven": ["Chat & conversation / Recovery","Auth hold","Btn arrow","Btn cancel","Btn close","Btn copy","Btn key","Btn locate","Btn retry","Btn settings"],
+  "River": ["Chat & conversation / Recovery","Btn verify","Budget","Capacity","Keys exhausted","Located","Mini","Missing","Offline","Paused"],
+  "Rocket": ["Chat & conversation / Recovery","Poll","Provider budget","Quota antigravity","Restored","Retry countdown","Retrying","Service","Twist","Verify"],
+  "Robin": ["Chat & conversation / Recovery","Btn calendar","Daemon","Handoff","Interrupted","Logs","Reset","Unsupported","Warning"]
 }

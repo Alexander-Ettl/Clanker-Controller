@@ -8,6 +8,75 @@
   let activeState = params.get('state') || 'active';
   let dictationSampleTimer;
 
+  // A viewport media query flipping forces Chromium to restyle the entire chat.
+  // The root spans the iframe. A named container of the same width keeps the
+  // thresholds and cascade order while limiting invalidation to the affected rules.
+  function prepareResizableScreen() {
+    if (!CSS.supports('container-type: inline-size')) return;
+    document.documentElement.style.container = 'atlas-screen / inline-size';
+    const prepare = (sheet: CSSStyleSheet) => {
+      if (!sheet.href?.startsWith(location.origin + '/real-ui/')) return;
+      const rules = sheet.cssRules;
+      for (let i = 0; i < rules.length; i++) {
+        const rule = rules[i];
+        if (!(rule instanceof CSSMediaRule) || !/^\(max-width: \d+px\)$/.test(rule.conditionText)) continue;
+        sheet.insertRule(rule.cssText.replace('@media', '@container atlas-screen'), i);
+        sheet.deleteRule(i + 1);
+      }
+    };
+    for (const sheet of document.styleSheets) prepare(sheet);
+    // Sheets for overlays such as Settings load on demand.
+    document.addEventListener('load', event => {
+      const link = event.target;
+      if (link instanceof HTMLLinkElement && link.sheet) prepare(link.sheet);
+    }, true);
+  }
+
+  // Only Screens and Walkthrough opt into phone typography. Keep the component map
+  // and reference captures at their exact webview metrics, even in narrow frames.
+  if (params.has('atlasScreen')) {
+    const viewport = document.createElement('meta');
+    viewport.name = 'viewport';
+    viewport.content = 'width=device-width, initial-scale=1';
+    const mobile = document.createElement('style');
+    mobile.textContent = `@media (max-width: 600px) {
+      .transcript :is(.msg-user, .msg-assistant) { font-size: 16px; line-height: 1.5; }
+      .transcript :is(.todo-steps, .thought-body, .thought-preview) { font-size: 15px; }
+      .transcript :is(.msg-role, .todo-head-title, .todo-head-count, .work-steps > summary),
+      .turn-queue-item .turn-queue-text { font-size: 14px; }
+      .composer-input-stage > :is(#promptInput, .typing-mirror) { font-size: 16px; }
+      #transcript .ia-single-name { min-width: 0; }
+      #promptInput::placeholder { white-space: normal; text-wrap: balance; }
+      .composer-input-stage > #promptInput:placeholder-shown { min-height: calc(2lh + 4px); }
+      .composer.fit-tight .model-picker { flex-shrink: 1; min-width: 30px; }
+      .composer.fit-tight:has(.composer-skill) .model-picker-label { display: none; }
+      .turn-queue-strip .turn-queue-head > span:first-child { flex: 1 1 0; min-width: 0; text-wrap: balance; }
+      .turn-queue-strip:not(.has-user-height) { max-height: 36vh; }
+      @container queue-strip (max-width: 310px) {
+        .turn-queue-item .model-pill-label { display: none; }
+      }
+      body:is([data-detail-level="1"], [data-detail-level="2"]) #transcript .turn { padding-left: 4px; }
+    }`;
+    // A desktop sidebar resized to phone width still needs the editor's native type scale.
+    if (window.frameElement) {
+      let prepared = false;
+      const compactMode = (compact: boolean) => {
+        mobile.media = compact ? 'all' : 'not all';
+        if (!compact && !prepared) {
+          prepareResizableScreen();
+          prepared = true;
+        }
+      };
+      compactMode(Boolean(window.frameElement.closest('.compact-chat')));
+      window.addEventListener('message', event => {
+        if (event.origin === location.origin && event.source === window.parent && typeof event.data?.atlasCompact === 'boolean') {
+          compactMode(event.data.atlasCompact);
+        }
+      });
+    }
+    document.head.append(viewport, mobile);
+  }
+
   const post = (data) => window.dispatchEvent(new MessageEvent('message', { data }));
   const connected = { enabled: true, unavailable: null, installed: true, auth: 'connected', settingUp: false, note: '', fault: null };
   const demoCode = 'example';
@@ -293,6 +362,240 @@
         { type: 'chart', variant: 'dumbbell', title: 'Review duration', data: [{ label: 'Drawing', before: 12, after: 8 }, { label: 'Notes', before: 6, after: 5 }] },
       ];
       loadSample(state, [{ role: 'user', text: 'Show the example review blocks.' }, { role: 'assistant', agent: 'claude', text: blocks.map(block => '```clanker-ui\n' + JSON.stringify(block) + '\n```').join('\n\n') }], '');
+      return true;
+    }
+    if (state === 'catalog-expression') {
+      begin();
+      const sw = (window as any).ClankerStatusWords || {};
+      const host = document.getElementById('transcript');
+      if (host) {
+        let style = document.getElementById('atlas-expression-style');
+        if (!style) {
+          style = document.createElement('style');
+          style.id = 'atlas-expression-style';
+          style.textContent = `
+            .atlas-exp-panel {
+              width: 416px;
+              height: 194px !important;
+              max-height: 194px !important;
+              min-height: 0 !important;
+              flex: 0 0 194px !important;
+              box-sizing: border-box;
+              overflow-y: auto !important;
+              overflow-x: hidden;
+              padding: 10px 11px;
+              border-radius: 10px;
+              corner-shape: squircle;
+              background: var(--bg-elevated, rgba(255,255,255,0.035));
+              border: 1px solid var(--border, rgba(255,255,255,0.1));
+              color: var(--fg, #e6e7eb);
+              font: 12px/1.35 var(--font, system-ui, -apple-system, sans-serif);
+              scrollbar-width: thin;
+            }
+            body.vscode-light .atlas-exp-panel {
+              background: rgba(255,255,255,0.88);
+              border-color: rgba(15,23,42,0.12);
+              color: #16181d;
+            }
+            .atlas-exp-head {
+              display: flex;
+              align-items: baseline;
+              justify-content: space-between;
+              gap: 8px;
+              margin: 0 0 8px;
+              padding-bottom: 6px;
+              border-bottom: 1px solid var(--border, rgba(255,255,255,0.09));
+            }
+            body.vscode-light .atlas-exp-head { border-bottom-color: rgba(15,23,42,0.1); }
+            .atlas-exp-head strong { font-size: 12px; font-weight: 650; }
+            .atlas-exp-head span { font-size: 10.5px; opacity: 0.68; font-variant-numeric: tabular-nums; }
+            .atlas-exp-sec {
+              margin: 10px 0 5px;
+              font-size: 10px;
+              font-weight: 700;
+              letter-spacing: 0.06em;
+              text-transform: uppercase;
+              opacity: 0.62;
+            }
+            .atlas-exp-sec:first-of-type { margin-top: 2px; }
+            .atlas-exp-chips {
+              display: flex;
+              flex-wrap: wrap;
+              gap: 4px;
+              margin-bottom: 6px;
+            }
+            .atlas-exp-chip {
+              display: inline-flex;
+              align-items: center;
+              gap: 4px;
+              padding: 2px 6px;
+              border-radius: 999px;
+              background: rgba(255,255,255,0.055);
+              border: 1px solid rgba(255,255,255,0.08);
+              font-size: 11px;
+              line-height: 1.25;
+            }
+            body.vscode-light .atlas-exp-chip {
+              background: rgba(15,23,42,0.045);
+              border-color: rgba(15,23,42,0.09);
+            }
+            .atlas-exp-list {
+              display: grid;
+              grid-template-columns: repeat(2, minmax(0, 1fr));
+              gap: 4px;
+            }
+            .atlas-exp-row {
+              display: flex;
+              align-items: center;
+              gap: 6px;
+              padding: 4px 7px;
+              border-radius: 7px;
+              corner-shape: squircle;
+              background: rgba(255,255,255,0.035);
+              border: 1px solid rgba(255,255,255,0.06);
+              min-width: 0;
+            }
+            body.vscode-light .atlas-exp-row {
+              background: rgba(15,23,42,0.03);
+              border-color: rgba(15,23,42,0.07);
+            }
+            .atlas-exp-emoji {
+              flex: none;
+              font-size: 13.5px;
+              line-height: 1;
+              display: inline-flex;
+              align-items: center;
+              justify-content: center;
+              width: 18px;
+            }
+            .atlas-exp-phrase {
+              min-width: 0;
+              overflow: hidden;
+              text-overflow: ellipsis;
+              white-space: nowrap;
+              font-size: 11.2px;
+            }
+            .atlas-glyph-grid {
+              display: grid;
+              grid-template-columns: repeat(2, minmax(0, 1fr));
+              gap: 5px;
+            }
+            .atlas-glyph-cell {
+              display: flex;
+              align-items: center;
+              gap: 8px;
+              padding: 6px 8px;
+              border-radius: 8px;
+              corner-shape: squircle;
+              background: rgba(255,255,255,0.035);
+              border: 1px solid rgba(255,255,255,0.07);
+              min-width: 0;
+            }
+            body.vscode-light .atlas-glyph-cell {
+              background: rgba(15,23,42,0.035);
+              border-color: rgba(15,23,42,0.08);
+            }
+            .atlas-glyph-cell .pending-orb {
+              flex: none;
+              width: 14px;
+              height: 14px;
+              margin: 0;
+            }
+            .atlas-glyph-meta { display: grid; min-width: 0; line-height: 1.2; }
+            .atlas-glyph-name { font-size: 11.5px; font-weight: 560; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            .atlas-glyph-key { font-size: 10px; opacity: 0.56; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+          `;
+          document.head.append(style);
+        }
+
+        const el = (tag: string, cls = '', text = '') => {
+          const node = document.createElement(tag);
+          if (cls) node.className = cls;
+          if (text) node.textContent = text;
+          return node;
+        };
+
+        // 1. Hotel 7 — Complete Silly & Unhinged phrase-emoji review deck
+        const deck = el('section', 'atlas-exp-panel');
+        deck.dataset.atlasPanel = 'emote-phrase-deck';
+        const sillyEntries = Object.entries((sw.SILLY_PHRASE_EMOTES || {}) as Record<string, string>);
+        const unhingedEntries = Object.entries((sw.UNHINGED_PHRASE_EMOTES || {}) as Record<string, string>);
+        const deckHead = el('div', 'atlas-exp-head');
+        deckHead.append(
+          el('strong', '', 'Expression emoji deck'),
+          el('span', '', `${sillyEntries.length} Silly · ${unhingedEntries.length} Unhinged`),
+        );
+        deck.append(deckHead);
+
+        const appendChips = (title: string, maps: Array<[string, Record<string, string>]>) => {
+          deck.append(el('div', 'atlas-exp-sec', title));
+          const wrap = el('div', 'atlas-exp-chips');
+          for (const [prefix, rec] of maps) {
+            for (const [k, emoji] of Object.entries(rec || {})) {
+              const chip = el('span', 'atlas-exp-chip');
+              chip.append(el('span', 'atlas-exp-emoji', emoji), el('span', '', prefix ? `${prefix}:${k}` : k));
+              wrap.append(chip);
+            }
+          }
+          deck.append(wrap);
+        };
+        const appendPhrases = (title: string, entries: Array<[string, string]>) => {
+          deck.append(el('div', 'atlas-exp-sec', title));
+          const list = el('div', 'atlas-exp-list');
+          for (const [phrase, emoji] of entries) {
+            const row = el('div', 'atlas-exp-row');
+            row.title = `${emoji} ${phrase}`;
+            row.append(el('span', 'atlas-exp-emoji', emoji), el('span', 'atlas-exp-phrase', phrase));
+            list.append(row);
+          }
+          deck.append(list);
+        };
+
+        appendChips('Silly · tools & states', [['', sw.SILLY_STATE_MAP || {}], ['', sw.SILLY_TOOL_MAP || {}]]);
+        appendPhrases(`Silly · phrases (${sillyEntries.length})`, sillyEntries);
+        appendChips('Unhinged · tools & states', [['', sw.UNHINGED_STATE_MAP || {}], ['', sw.UNHINGED_TOOL_MAP || {}]]);
+        appendPhrases(`Unhinged · phrases (${unhingedEntries.length})`, unhingedEntries);
+
+        // 2. Hotel 8 & Hotel 9 — Baseline 12-state grids using the current uniform .pending-orb spinner
+        const ACTIVITY_STATES: Array<[string, string]> = [
+          ['working', 'Thinking'],
+          ['writing', 'Writing reply'],
+          ['read', 'Reading files'],
+          ['search', 'Searching'],
+          ['edit', 'Editing files'],
+          ['shell', 'Running command'],
+          ['test', 'Running tests'],
+          ['web', 'Web'],
+          ['agent', 'Coordinating agents'],
+          ['bridge', 'Contacting Clanker'],
+          ['waiting', 'Waiting on timer'],
+          ['preparing', 'Getting ready'],
+        ];
+        const buildGlyphBaseline = (panelId: string, tierLabel: string) => {
+          const panel = el('section', 'atlas-exp-panel');
+          panel.dataset.atlasPanel = panelId;
+          const head = el('div', 'atlas-exp-head');
+          head.append(el('strong', '', `${tierLabel} · Original spinner`), el('span', '', '12 states'));
+          const grid = el('div', 'atlas-glyph-grid');
+          for (const [key, label] of ACTIVITY_STATES) {
+            const cell = el('div', 'atlas-glyph-cell');
+            const orb = el('span', 'pending-orb');
+            orb.setAttribute('aria-hidden', 'true');
+            const meta = el('div', 'atlas-glyph-meta');
+            meta.append(el('span', 'atlas-glyph-name', label), el('span', 'atlas-glyph-key', key));
+            cell.append(orb, meta);
+            grid.append(cell);
+          }
+          panel.append(head, grid);
+          return panel;
+        };
+
+        host.append(
+          deck,
+          buildGlyphBaseline('activity-glyphs-plain', 'Plain'),
+          buildGlyphBaseline('activity-glyphs-expressive', 'Expressive'),
+        );
+      }
       return true;
     }
     return false;

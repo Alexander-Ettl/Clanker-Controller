@@ -1,28 +1,81 @@
-import { COMPONENT_GROUPS, type ComponentSpecimen as Specimen } from './component-specimens.js';
+import { COMPONENT_GROUPS } from './component-specimens.js';
+import { createAtlasSearchIndex, entriesFromGroups, type SearchEntry, type SearchResult } from './component-search.js';
 import { mountIconCatalog } from './icon-catalog.js';
+import { setupVariants, type ReviewCard, type Variant } from './component-variants.js';
 
 type Point = { x: number; y: number };
-type Card = Point & { specimen: Specimen; slot: HTMLElement; detach?: () => void; loading?: boolean; seen: number };
+type Card = Point & ReviewCard & { refresh?: () => void; detach?: () => void; loading?: boolean; seen: number };
 const W = 450, H = 310, GAP = 14, COLUMNS = 2;
 const clusterWidth = COLUMNS * W + (COLUMNS - 1) * GAP;
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => {
   const el = document.createElement(tag); el.className = cls; el.textContent = text; return el;
 };
 
-// Crop the live renderer in place. Moving the element to an Atlas DOM would change inherited
-// theme, container queries, portals and ancestor-dependent styles.
-function showSpecimen(slot: HTMLElement, spec: Specimen, theme: () => string, settled: () => void, isMoving: () => boolean): () => void {
-  const msg = make('span', 'map-message', 'Loading native preview…');
+// Keep the live specimen mounted beneath static drafts so comparison never reloads a
+// webview. Only the live layer uses the renderer queue. Both leave with the card.
+function showSpecimen(card: Card, theme: () => string, settled: () => void, isMoving: () => boolean): () => void {
+  const live = showLayer(card, theme, isMoving, undefined, settled);
+  let draft: ReturnType<typeof showLayer> | undefined;
+  card.refresh = () => {
+    const mock = card.variant?.file.endsWith('.html') ? card.variant : undefined;
+    if (draft?.mock !== mock) {
+      draft?.dispose();
+      draft = mock ? showLayer(card, theme, isMoving, mock) : undefined;
+    }
+    const showDraft = !!draft && !card.comparing;
+    draft?.show(showDraft);
+    live.show(!showDraft);
+    live.restyle();
+  };
+  card.refresh();
+  return () => {
+    card.refresh = undefined;
+    draft?.dispose();
+    live.dispose();
+    delete card.slot.dataset.preview;
+  };
+}
+
+// Crop the renderer in place to preserve inherited theme, container queries and portals.
+function showLayer(card: Card, theme: () => string, isMoving: () => boolean, mock?: Variant, settled?: () => void) {
+  const { specimen: spec } = card;
+  const slot = make('div', 'map-layer');
+  let state = 'loading';
+  const show = (visible: boolean) => {
+    slot.style.visibility = visible ? '' : 'hidden';
+    if (visible) card.slot.dataset.preview = state;
+  };
+  const setState = (next: string) => {
+    state = next;
+    if (!slot.style.visibility) card.slot.dataset.preview = state;
+  };
+  const msg = make('span', 'map-message', 'Loading preview…');
   const crop = make('div', 'map-crop');
   crop.style.visibility = 'hidden';
   const frame = make('iframe');
-  frame.title = spec.title; frame.tabIndex = -1; frame.inert = true;
+  frame.title = spec.title; frame.tabIndex = -1;
+  if (!spec.scrollable) frame.inert = true;
   frame.setAttribute('aria-hidden', 'true');
   frame.style.width = (spec.width || 480) + 'px';
   frame.style.height = (spec.viewportHeight || 960) + 'px';
   let alive = true, timer = 0, target: HTMLElement | null = null, clicked = false;
   let observer: ResizeObserver | undefined, changes: MutationObserver | undefined, fitTimer = 0, done = false, applied = '';
-  const settle = () => { if (!done) { done = true; clearTimeout(deadline); settled(); } };
+  // CSS alternatives share one live preview. The override stays inside this card's iframe.
+  let override: HTMLStyleElement | undefined;
+  function restyle() {
+    if (!target) return;
+    const source = !card.comparing && card.variant?.file.endsWith('.css') ? card.variant.source : '';
+    // Holding over an HTML draft only flips visibility, even for an entire family.
+    if (applied && (override?.textContent ?? '') === source) return;
+    if (source && !override) {
+      override = target.ownerDocument.createElement('style');
+      target.ownerDocument.head.append(override);
+      target.dataset.atlasTarget = '';
+    }
+    if (override) override.textContent = source;
+    fit();
+  }
+  const settle = () => { if (!done) { done = true; clearTimeout(deadline); settled?.(); } };
   // The live renderer animates (spinners, timers, glass), so every frame can mutate it. Refit at most every 150ms.
   const queueFit = () => { if (!fitTimer && alive) fitTimer = window.setTimeout(() => { fitTimer = 0; fit(); }, 150); };
   // Start the deadline before navigation. Two stalled frame loads must not block the whole queue.
@@ -30,8 +83,8 @@ function showSpecimen(slot: HTMLElement, spec: Specimen, theme: () => string, se
     clearTimeout(timer);
     window.removeEventListener('message', onReadyMessage);
     frame.removeEventListener('load', resolve);
-    msg.textContent = 'Native preview unavailable for this state.';
-    slot.dataset.preview = 'unavailable';
+    msg.textContent = 'Preview unavailable for this state.';
+    setState('unavailable');
     settle();
   }, 10000);
   const onReadyMessage = (event: MessageEvent) => {
@@ -44,6 +97,23 @@ function showSpecimen(slot: HTMLElement, spec: Specimen, theme: () => string, se
   let scrollParents: HTMLElement[] | null = null;
   function fit() {
     if (!alive || !target || !target.isConnected) return;
+    if (spec.scrollable && mock) {
+      const w = slot.clientWidth, h = slot.clientHeight;
+      if (!w || !h) return;
+      const key = ['scroll-mock', w, h].join();
+      if (key === applied) return;
+      applied = key;
+      frame.style.width = w + 'px';
+      frame.style.height = h + 'px';
+      crop.style.width = w + 'px';
+      crop.style.height = h + 'px';
+      crop.style.left = '0px';
+      crop.style.top = '0px';
+      frame.style.transform = '';
+      crop.style.visibility = ''; msg.hidden = true; setState('ready');
+      settle();
+      return;
+    }
     // Scroll only within this webview; scrollIntoView would also move the owner's Atlas page.
     if (!scrollParents) {
       scrollParents = [];
@@ -64,8 +134,10 @@ function showSpecimen(slot: HTMLElement, spec: Specimen, theme: () => string, se
     }
     const r = target.getBoundingClientRect();
     if (!r.width || !r.height) return;
-    const height = Math.min(r.height, spec.height || 960);
-    const scale = Math.min(1, (slot.clientWidth - 12) / r.width, (slot.clientHeight - 12) / height);
+    const height = spec.scrollable ? Math.min(r.height, slot.clientHeight - 4) : Math.min(r.height, spec.height || 960);
+    const scale = spec.scrollable
+      ? Math.min(1, (slot.clientWidth - 6) / r.width)
+      : Math.min(1, (slot.clientWidth - 12) / r.width, (slot.clientHeight - 12) / height);
     if (scale <= 0) return;
     const key = [r.width, height, r.x, r.y, scale, slot.clientWidth, slot.clientHeight].map(n => Math.round(n * 2)).join();
     if (key === applied) return; // writing unchanged geometry would still relayout the Atlas page
@@ -75,13 +147,20 @@ function showSpecimen(slot: HTMLElement, spec: Specimen, theme: () => string, se
     crop.style.left = (slot.clientWidth - r.width * scale) / 2 + 'px';
     crop.style.top = (slot.clientHeight - height * scale) / 2 + 'px';
     frame.style.transform = 'scale(' + scale + ') translate(' + (-r.x) + 'px,' + (-r.y) + 'px)';
-    crop.style.visibility = 'visible'; msg.hidden = true; slot.dataset.preview = 'ready';
+    crop.style.visibility = ''; msg.hidden = true; setState('ready');
     if (isMoving()) frame.contentWindow?.postMessage({ atlasMoving: true }, location.origin);
     settle();
   }
   function resolve() {
     if (!alive) return;
     const doc = frame.contentDocument;
+    if (mock && doc?.body?.hasAttribute('data-mock')) {
+      doc.documentElement.dataset.theme = theme();
+      target = doc.body;
+      fit();
+      observer = new ResizeObserver(queueFit); observer.observe(target); observer.observe(slot);
+      return;
+    }
     if (doc?.body?.dataset.atlasReady === spec.state) {
       if (spec.click && !clicked) {
         const control = doc.querySelector<HTMLElement>(spec.click);
@@ -92,7 +171,8 @@ function showSpecimen(slot: HTMLElement, spec: Specimen, theme: () => string, se
       });
       if (el && (!spec.click || clicked) && el.getBoundingClientRect().width && el.getBoundingClientRect().height) {
         window.removeEventListener('message', onReadyMessage);
-        target = el; fit();
+        target = el;
+        restyle();
         observer = new ResizeObserver(queueFit); observer.observe(el); observer.observe(slot);
         changes = new MutationObserver(queueFit);
         changes.observe(doc.body,{subtree:true,childList:true,attributes:true,attributeFilter:['class','style','hidden','open']});
@@ -103,12 +183,27 @@ function showSpecimen(slot: HTMLElement, spec: Specimen, theme: () => string, se
     }
     timer = window.setTimeout(resolve, 20);
   }
-  window.addEventListener('message', onReadyMessage);
+  if (!mock) window.addEventListener('message', onReadyMessage);
   frame.addEventListener('load', resolve, { once: true });
-  frame.src = '/real-ui/specimen.html?' + new URLSearchParams({ state: spec.state, theme: theme(), embed: '1' });
-  crop.append(frame); slot.replaceChildren(msg, crop); slot.dataset.preview = 'loading';
-  return () => { alive = false; clearTimeout(timer); clearTimeout(fitTimer); window.removeEventListener('message', onReadyMessage); settle(); observer?.disconnect(); changes?.disconnect();
-    frame.contentDocument?.removeEventListener('scroll',queueFit,true); slot.replaceChildren(); delete slot.dataset.preview; };
+  if (mock) {
+    // Parent needs layout access for cropping, but the draft has no scripts or network.
+    frame.setAttribute('sandbox','allow-same-origin');
+    frame.dataset.mock = '';
+    frame.srcdoc = `<!doctype html><html data-theme="${theme()}"><head>
+      <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+      <style>html{color-scheme:dark;overflow:${spec.scrollable ? 'hidden auto' : 'hidden'};scrollbar-width:thin}html[data-theme=light]{color-scheme:light}
+        *{box-sizing:border-box}body{margin:0;padding:${spec.scrollable ? '8px' : '12px'};display:flow-root;font:14px/1.45 system-ui;color:CanvasText}
+        button,input{font:inherit;color:inherit}</style></head><body data-mock>${mock.source}</body></html>`;
+  } else frame.src = '/real-ui/specimen.html?' + new URLSearchParams({ state: spec.state, theme: theme(), embed: '1' });
+  crop.append(frame); slot.append(msg, crop); card.slot.append(slot);
+  function dispose() {
+    alive = false; clearTimeout(timer); clearTimeout(fitTimer);
+    window.removeEventListener('message', onReadyMessage);
+    settle(); observer?.disconnect(); changes?.disconnect();
+    frame.contentDocument?.removeEventListener('scroll',queueFit,true);
+    slot.remove();
+  }
+  return { mock, show, restyle, dispose };
 }
 
 export function createComponentMap(host: HTMLElement, theme: () => string) {
@@ -122,6 +217,7 @@ export function createComponentMap(host: HTMLElement, theme: () => string) {
   help.id = 'mapHelp'; viewport.setAttribute('aria-describedby', help.id);
   viewport.append(grid, world); host.replaceChildren(tools,viewport,help);
   const cards: Card[] = [], targets = new Map<string, Point>();
+  const cardById = new Map<string, HTMLElement>();
   const option = (parent: HTMLElement, id: string, title: string, point: Point) => {
     const o = make('option','',title); o.value = id; parent.append(o); targets.set(id, point);
   };
@@ -138,6 +234,7 @@ export function createComponentMap(host: HTMLElement, theme: () => string) {
       const x = (i % COLUMNS) * (W + GAP), y = 44 + Math.floor(i / COLUMNS) * (H + GAP);
       const article = make('article','map-card'); article.dataset.specimen = s.id;
       article.dataset.callSign = s.callSign;
+      if (s.scrollable) article.dataset.scrollable = '';
       Object.assign(article.style,{left:x+'px', top:y+'px', width:W+'px', height:H+'px'});
       const slot = make('div','map-sample');
       const heading = make('h4');
@@ -145,6 +242,8 @@ export function createComponentMap(host: HTMLElement, theme: () => string) {
       article.append(heading,make('p','',s.when),slot); cluster.append(article);
       const point = {x:clusterX+x,y};
       option(group,'specimen:'+s.id,s.callSign+' · '+s.title,point);
+      targets.set('variants:'+s.id,point);
+      cardById.set('specimen:'+s.id, article);
       cards.push({...point,slot,specimen:s,seen:0});
     });
     clusterX += clusterWidth + 64;
@@ -184,7 +283,7 @@ export function createComponentMap(host: HTMLElement, theme: () => string) {
     if (!smooth || matchMedia('(prefers-reduced-motion: reduce)').matches) { cancelAnimationFrame(glide); glide = 0; zoomAt(zGoal); }
     else if (!glide) glide = requestAnimationFrame(step);
   };
-  const home = () => { cancelAnimationFrame(glide); glide=0; z=zGoal=Math.min(1,Math.max(.5,(viewport.clientWidth-32)/W)); x=16; y=16; select.selectedIndex=0; draw(); };
+  const home = () => { cancelAnimationFrame(glide); glide=0; z=zGoal=Math.min(1,Math.max(.5,(viewport.clientWidth-32)/W)); x=16; y=16; select.value='cluster:'+COMPONENT_GROUPS[0].id; draw(); };
   button('−','Zoom out',()=>zoom(zGoal/1.25));
   const pct=button('100%','Reset view',home); pct.dataset.zoom='';
   button('+','Zoom in',()=>zoom(zGoal*1.25));
@@ -223,6 +322,7 @@ export function createComponentMap(host: HTMLElement, theme: () => string) {
   // Keep visible frames stable. At overview scales even the visible cards can exceed the
   // budget, so reserve a slot before mounting and never evict a frame just to prefetch.
   function mount() {
+    clearTimeout(mountTimer);
     mountTimer = 0;
     const width=viewport.clientWidth,height=viewport.clientHeight;
     if(!active || !width || !height) return;
@@ -231,14 +331,20 @@ export function createComponentMap(host: HTMLElement, theme: () => string) {
     const onScreen=(c:Card)=>c.x*z+x<width && (c.x+W)*z+x>0 && c.y*z+y<height && (c.y+H)*z+y>0;
     const distance=(c:Card)=>Math.hypot((c.x+W/2)*z+x-width/2,(c.y+H/2)*z+y-height/2);
     tick++;
-    for(const c of cards) if(onScreen(c)) c.seen=tick;
+    for(const c of cards) {
+      const visible = onScreen(c);
+      if (visible) c.seen=tick;
+      const article = c.slot.parentElement!;
+      if (article.inert !== !visible) article.inert = !visible;
+    }
     // A jump can cross the entire catalog. Retire distant webviews only on explicit
     // jumps, and let the requested preview finish before loading its neighbours.
     if(jumpPending) {
       jumpPending=false;
       for(const c of cards) if(c.detach && !near(c)) { c.detach(); c.detach=undefined; }
     }
-    const picked=cards.find(c=>select.value==='specimen:'+c.specimen.id && onScreen(c));
+    const selectedId = select.value.split(':')[1];
+    const picked=cards.find(c=>selectedId===c.specimen.id && onScreen(c));
     if(picked?.loading) return;
     const candidates=picked && !picked.detach ? [picked] : cards;
     const queue=candidates.filter(c=>!c.detach && z>=MIN_LOAD_ZOOM && near(c)).sort((a,b)=>
@@ -255,18 +361,219 @@ export function createComponentMap(host: HTMLElement, theme: () => string) {
         victim.detach!(); victim.detach=undefined;
       } else free--;
       loading++; c.loading=true; c.seen=onScreen(c) ? tick : 0;
-      c.detach=showSpecimen(c.slot,c.specimen,theme,()=>{
+      c.detach=showSpecimen(c,theme,()=>{
         if(c.loading){ c.loading=false; loading--; }
         if(!mountTimer) mountTimer=window.setTimeout(mount, picked && c===picked ? 120 : 0);
       },isLite);
     }
   }
-  function jump(id:string) {
+  void setupVariants(cards, tools, select, card => card.refresh?.());
+  let hitTimer = 0;
+  let lastHitCard: HTMLElement | null = null;
+  function pulseCard(id: string) {
+    if (lastHitCard) { lastHitCard.classList.remove('is-search-hit'); lastHitCard = null; }
+    clearTimeout(hitTimer);
+    const el = cardById.get(id);
+    if (!el) return;
+    void el.offsetWidth;
+    el.classList.add('is-search-hit');
+    lastHitCard = el;
+    hitTimer = window.setTimeout(() => { el.classList.remove('is-search-hit'); if (lastHitCard === el) lastHitCard = null; }, 1900);
+  }
+  function jump(id:string, highlight = false) {
     const p=targets.get(id); if(!p) return;
+    if (select.querySelector(`option[value="${CSS.escape(id)}"]`)) select.value = id;
     jumpPending=true; immediateMount=true;
-    cancelAnimationFrame(glide); glide=0; z=zGoal=Math.min(1,Math.max(.5,(viewport.clientWidth-32)/W)); x=16-p.x*z; y=16-p.y*z; draw();
+    cancelAnimationFrame(glide); glide=0; z=zGoal=Math.min(1,Math.max(.5,(viewport.clientWidth-32)/W));
+    const isCard = id.startsWith('specimen:');
+    const vw = viewport.clientWidth, vh = viewport.clientHeight;
+    x = isCard && vw > W * z + 40 ? Math.round((vw - W * z) / 2 - p.x * z) : 16 - p.x * z;
+    y = isCard && vh > H * z + 40 ? Math.round((vh - H * z) / 2 - p.y * z) : 16 - p.y * z;
+    draw();
+    if (highlight) pulseCard(id);
   }
   select.addEventListener('change',()=>jump(select.value));
+
+  // Ranked semantic search in the top-right of the component map header.
+  const searchIndex = createAtlasSearchIndex(entriesFromGroups(COMPONENT_GROUPS));
+  let iconEntriesLoaded = false;
+  const loadIconEntries = () => {
+    if (iconEntriesLoaded) return;
+    iconEntriesLoaded = true;
+    fetch('/atlas/icon-catalog.json').then(r => r.ok ? r.json() : null).then((data: { entries?: Array<{ callSign: string; name: string; group: string }> } | null) => {
+      if (!data?.entries?.length) return;
+      const iconItems: SearchEntry[] = data.entries.map(e => ({
+        targetId: 'cluster:icons',
+        kind: 'icon',
+        callSign: e.callSign,
+        id: 'icon-' + e.callSign.toLowerCase().replace(/\s+/g, '-'),
+        title: e.name,
+        group: 'Icon · ' + e.group,
+        when: `Icon in ${e.group} (${e.callSign}).`,
+        tags: ['icon', 'glyph', 'svg', e.group.toLowerCase(), e.name.toLowerCase()],
+      }));
+      searchIndex.addEntries(iconItems);
+      if (searchInput.value.trim()) renderResults();
+    }).catch(() => {});
+  };
+
+  const searchWrap = make('div', 'map-search');
+  const searchIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  searchIcon.setAttribute('class', 'map-search-ico');
+  searchIcon.setAttribute('viewBox', '0 0 24 24');
+  searchIcon.setAttribute('aria-hidden', 'true');
+  searchIcon.innerHTML = '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>';
+  const searchInput = make('input', 'map-search-input');
+  searchInput.type = 'search';
+  searchInput.placeholder = 'Search components, tags, call signs…';
+  searchInput.setAttribute('aria-label', 'Search component map');
+  searchInput.setAttribute('role', 'combobox');
+  searchInput.setAttribute('aria-autocomplete', 'list');
+  searchInput.setAttribute('aria-expanded', 'false');
+  searchInput.setAttribute('aria-controls', 'mapSearchList');
+  searchInput.autocomplete = 'off';
+  searchInput.spellcheck = false;
+  const isMac = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent);
+  const kbdHint = make('kbd', 'map-search-kbd', isMac ? '⌘F' : 'Ctrl F');
+  kbdHint.setAttribute('aria-hidden', 'true');
+  const clearBtn = make('button', 'map-search-clear', '×');
+  clearBtn.type = 'button';
+  clearBtn.title = 'Clear search';
+  clearBtn.setAttribute('aria-label', 'Clear search');
+  clearBtn.hidden = true;
+  const menu = make('div', 'map-search-menu');
+  menu.hidden = true;
+  const list = make('div', 'map-search-list');
+  list.id = 'mapSearchList';
+  list.setAttribute('role', 'listbox');
+  list.setAttribute('aria-label', 'Matching components');
+  const foot = make('div', 'map-search-foot');
+  menu.append(list, foot);
+  searchWrap.append(searchIcon, searchInput, kbdHint, clearBtn, menu);
+  tools.append(searchWrap);
+
+  let currentResults: SearchResult[] = [];
+  let activeIdx = 0;
+
+  const setMenuOpen = (open: boolean) => {
+    menu.hidden = !open;
+    searchInput.setAttribute('aria-expanded', String(open));
+    if (!open) searchInput.removeAttribute('aria-activedescendant');
+  };
+
+  const syncActiveOption = () => {
+    const items = list.querySelectorAll<HTMLElement>('.map-search-opt');
+    items.forEach((node, idx) => {
+      const selected = idx === activeIdx;
+      node.setAttribute('aria-selected', String(selected));
+      if (selected) {
+        searchInput.setAttribute('aria-activedescendant', node.id);
+        node.scrollIntoView({ block: 'nearest' });
+      }
+    });
+  };
+
+  const pickResult = (res: SearchResult | undefined) => {
+    if (!res) return;
+    jump(res.entry.targetId, true);
+    setMenuOpen(false);
+  };
+
+  const renderResults = () => {
+    const q = searchInput.value.trim();
+    clearBtn.hidden = !q;
+    kbdHint.hidden = Boolean(q);
+    if (!q) {
+      currentResults = [];
+      activeIdx = 0;
+      list.replaceChildren();
+      setMenuOpen(false);
+      return;
+    }
+    const { results, totalMatched, elapsedMs } = searchIndex.search(q, 8);
+    currentResults = results;
+    activeIdx = 0;
+    list.replaceChildren();
+    if (!results.length) {
+      const empty = make('div', 'map-search-empty');
+      empty.append(
+        make('strong', '', 'No matching components'),
+        make('span', '', 'Try a call sign (Foxtrot 1, Mike 7), visual element (audio pill, viewcube), or behavior (without interrupting).'),
+      );
+      list.append(empty);
+      foot.textContent = `0 matches · ${elapsedMs < 1 ? '<1' : Math.round(elapsedMs)} ms`;
+      setMenuOpen(true);
+      return;
+    }
+    results.forEach((res, idx) => {
+      const btn = make('button', 'map-search-opt');
+      btn.type = 'button';
+      btn.id = 'map-search-opt-' + idx;
+      btn.setAttribute('role', 'option');
+      btn.setAttribute('aria-selected', String(idx === 0));
+      const topRow = make('div', 'map-search-top');
+      if (res.entry.callSign) topRow.append(make('span', 'map-search-cs', res.entry.callSign));
+      topRow.append(make('span', 'map-search-title', res.entry.title));
+      topRow.append(make('span', 'map-search-group', res.entry.group));
+      const desc = make('div', 'map-search-when', res.entry.when);
+      btn.append(topRow, desc);
+      if (res.matchedTags.length) {
+        const tagLine = make('div', 'map-search-tags');
+        for (const t of res.matchedTags) tagLine.append(make('span', 'map-search-tag', t));
+        btn.append(tagLine);
+      }
+      btn.addEventListener('pointerenter', () => { activeIdx = idx; syncActiveOption(); });
+      btn.addEventListener('mousedown', e => e.preventDefault());
+      btn.addEventListener('click', () => pickResult(res));
+      list.append(btn);
+    });
+    const shownNote = totalMatched > results.length ? `${results.length} of ${totalMatched} best matches` : `${results.length} ${results.length === 1 ? 'match' : 'matches'}`;
+    foot.textContent = `${shownNote} · ${elapsedMs < 1 ? '<1' : Math.round(elapsedMs)} ms · ↑↓ ↵ jump`;
+    setMenuOpen(true);
+    syncActiveOption();
+  };
+
+  searchInput.addEventListener('focus', () => {
+    loadIconEntries();
+    if (searchInput.value.trim()) renderResults();
+  });
+  searchInput.addEventListener('input', renderResults);
+  searchInput.addEventListener('keydown', e => {
+    if (e.key === 'ArrowDown' && currentResults.length) {
+      e.preventDefault();
+      activeIdx = (activeIdx + 1) % currentResults.length;
+      syncActiveOption();
+    } else if (e.key === 'ArrowUp' && currentResults.length) {
+      e.preventDefault();
+      activeIdx = (activeIdx - 1 + currentResults.length) % currentResults.length;
+      syncActiveOption();
+    } else if (e.key === 'Enter') {
+      if (currentResults.length) {
+        e.preventDefault();
+        pickResult(currentResults[activeIdx] || currentResults[0]);
+      }
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!menu.hidden) setMenuOpen(false);
+      else if (searchInput.value) { searchInput.value = ''; renderResults(); }
+      else viewport.focus({ preventScroll: true });
+    }
+  });
+  clearBtn.addEventListener('click', () => {
+    searchInput.value = '';
+    renderResults();
+    searchInput.focus();
+  });
+  document.addEventListener('pointerdown', e => {
+    if (!menu.hidden && !searchWrap.contains(e.target as Node)) setMenuOpen(false);
+  });
+  const focusSearch = () => {
+    loadIconEntries();
+    searchInput.focus({ preventScroll: true });
+    searchInput.select();
+    if (searchInput.value.trim()) renderResults();
+  };
   // Whiteboard wheel: scrolling zooms around the cursor. A pinch (ctrl+wheel) follows the fingers 1:1; Shift+wheel and
   // sideways trackpad swipes pan.
   viewport.addEventListener('wheel',e=>{
@@ -279,7 +586,7 @@ export function createComponentMap(host: HTMLElement, theme: () => string) {
     else zoom(zGoal*Math.exp(-e.deltaY*f*.0015),px,py);
   },{passive:false});
   viewport.addEventListener('pointerdown',e=>{
-    if(e.button!==0) return; viewport.focus({preventScroll:true});
+    if(e.button!==0 || (e.target as Element).closest('.variant-bar')) return; viewport.focus({preventScroll:true});
     viewport.setPointerCapture(e.pointerId); pointers.set(e.pointerId,{x:e.clientX,y:e.clientY});
   });
   viewport.addEventListener('pointermove',e=>{
@@ -306,7 +613,14 @@ export function createComponentMap(host: HTMLElement, theme: () => string) {
   });
   new ResizeObserver(draw).observe(viewport);
   home();
-  return {setActive(on:boolean){active=on;draw();},themeChanged(){
-    host.querySelectorAll('iframe').forEach(f=>f.contentWindow?.postMessage({deckTheme:theme()},location.origin));
-  }};
+  return {
+    setActive(on:boolean){active=on;draw();},
+    focusSearch,
+    themeChanged(){
+      host.querySelectorAll('iframe').forEach(f=>{
+        if (f.hasAttribute('data-mock') && f.contentDocument) f.contentDocument.documentElement.dataset.theme = theme();
+        else f.contentWindow?.postMessage({deckTheme:theme()},location.origin);
+      });
+    },
+  };
 }

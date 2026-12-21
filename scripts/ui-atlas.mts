@@ -2,6 +2,7 @@
 // Local-only Clanker Controller UI Atlas & Style Guide server.
 // Binds strictly to 127.0.0.1 so it is NEVER exposed to the network or deployed publicly.
 // Usage: npm run ui:atlas   (or: node scripts/ui-atlas.mts [--port=4173])
+import { readVariants } from './atlas-variants.mts';
 import { buildWiki } from './atlas-wiki.mts';
 import { buildAtlasIconCatalog } from './atlas-icons.mts';
 import { atlasSpecimenPage } from './atlas-specimen-page.mts';
@@ -103,6 +104,18 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url || '/', 'http://127.0.0.1');
   if (compareStream(req, res, url)) return;
   const p = decodeURIComponent(url.pathname);
+  if (p === '/atlas/variants.json') {
+    res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+    return res.end(JSON.stringify(readVariants()));
+  }
+  if (p === '/atlas/icon-sources.txt') {
+    const file = path.join(root, 'apps/atlas/redesign/icons/SOURCES.md');
+    if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(fs.readFileSync(file));
+  }
+  // Serve static drafts only through the sandboxed viewer, never as same-origin pages.
+  if (p.startsWith('/variants/')) { res.writeHead(404); return res.end(); }
   if (p === '/atlas/icon-catalog.json') {
     iconCatalogJson ??= JSON.stringify(buildAtlasIconCatalog(root));
     res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });

@@ -1,0 +1,78 @@
+<!-- fb2 remix · idea: Lead with the question and distinguish single and multiple choices by shape. · Tabler Icons Outline, MIT -->
+<style>
+:root {
+  --ink:light-dark(#191a1f,#f4f4f5); --sub:light-dark(#53565e,#b9bbc2);
+  --line:light-dark(#d5d6da,#3c3e44); --edge:light-dark(#bec1c8,#505259);
+  --surface:light-dark(#fff,#27282d); --soft:light-dark(#eceef1,#323439);
+  --blue:light-dark(#135bbc,#80baff); --green:light-dark(#087052,#69dbad);
+  --amber:light-dark(#a94805,#ffab59); --red:light-dark(#b3292a,#ff8177);
+}
+article { color:var(--ink); font:13px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+article * { min-width:0; }
+.icon { width:17px; height:17px; flex:none; }
+h2,p { margin:0; }
+h2,.title { font-size:17px; line-height:1.28; font-weight:650; letter-spacing:-.02em; text-wrap:balance; }
+.row { display:flex; align-items:center; gap:8px; }
+.sub { color:var(--sub); }
+:is(button,summary,input):focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+button,summary { cursor:pointer; }
+button:disabled { cursor:default; color:var(--sub); }
+button:not(:disabled):hover { filter:brightness(1.12); border-color:currentColor; }
+article { --accent:var(--blue); }
+summary { list-style:none; }
+summary::-webkit-details-marker { display:none; }
+.mark { display:grid; place-items:center; flex:none; width:24px; height:24px; border-radius:7px; color:light-dark(white,#161616); background:var(--accent); }
+.head { border-bottom:1px solid color-mix(in srgb,var(--accent) 38%,transparent); padding-bottom:8px; }
+summary > .icon:last-child { margin-inline-start:auto; color:var(--accent); }
+details[open] > summary > .icon:last-child { transform:rotate(180deg); }
+.actions { display:flex; flex-wrap:wrap; gap:7px; }
+button { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:37px; border:1px solid var(--edge); border-radius:9px; background:var(--surface); padding:7px 12px; font:600 13px/1.25 system-ui,sans-serif; text-wrap:balance; overflow-wrap:anywhere; }
+.primary { color:var(--surface); background:var(--ink); border-color:transparent; font-weight:700; }
+@media(max-width:360px) { button { min-height:40px; padding-inline:8px; } }
+.hint { justify-content:space-between; margin:9px 0 6px; font-size:12px; }
+.choices { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; }
+label { min-height:38px; border:1px solid var(--edge); padding:7px 10px; border-radius:9px; font-weight:550; cursor:pointer; }
+input { accent-color:var(--accent); margin:0; }
+label:has(:checked),label:hover { border-color:var(--accent); }
+.write { grid-column:1/-1; color:var(--sub); cursor:text; }
+.write input { font-weight:400; border:0; background:none; color:var(--ink); width:100%; }
+input::placeholder { color:var(--sub); }
+.actions { margin-top:10px; }
+.actions button:not(:last-child) { flex:1; }
+article:has(input:checked,input[type=text]:not(:placeholder-shown)) button:disabled,
+article:not(:has(input:checked,input[type=text]:not(:placeholder-shown))) .primary { display:none; }
+@media(max-width:300px) { .choices { grid-template-columns:1fr; } }
+</style>
+<article>
+<details open>
+<summary class="row head"><span class="mark"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M8 9h8" /><path d="M8 13h6" /><path d="M14 18h-1l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v4.5" /><path d="M19 22v.01" /><path d="M19 19a2.003 2.003 0 0 0 .914 -3.782a1.98 1.98 0 0 0 -2.414 .483" /></svg></span><span class="title">Which view should lead?</span><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M6 9l6 6l6 -6" /></svg></summary>
+<div class="row hint sub"><span>Claude · Output</span><span>Choose one</span></div>
+<div class="choices" role="group" aria-label="Which view should lead?">
+<label class="row"><input type="radio" name="output">Drawing</label>
+<label class="row"><input type="radio" name="output">Assembly</label>
+<label class="row write"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" /><path d="M13.5 6.5l4 4" /></svg><input type="text" aria-label="Other answer" placeholder="Other answer…"></label>
+</div>
+<div class="actions"><button type="button" disabled><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M10 14l11 -11" /><path d="M21 3l-6.5 18a.55 .55 0 0 1 -1 0l-3.5 -7l-7 -3.5a.55 .55 0 0 1 0 -1l18 -6.5" /></svg>Send answer</button><button type="button" class="primary"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M10 14l11 -11" /><path d="M21 3l-6.5 18a.55 .55 0 0 1 -1 0l-3.5 -7l-7 -3.5a.55 .55 0 0 1 0 -1l18 -6.5" /></svg>Send answer</button><button type="button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M14 12l-10 0" /><path d="M14 12l-4 4" /><path d="M14 12l-4 -4" /><path d="M20 4l0 16" /></svg>Skip</button></div>
+</details>
+</article>
+<!-- MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE. -->

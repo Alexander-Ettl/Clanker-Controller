@@ -5,6 +5,8 @@ const assert = require('node:assert/strict');
 const {
   VALID_MODES,
   PLAIN_WORDS,
+  EMOTE_TOOL_MAP,
+  EMOTE_STATE_MAP,
   PHASE_EARLY,
   PHASE_MID,
   PHASE_DEEP,
@@ -13,14 +15,21 @@ const {
   SILLY_MID,
   SILLY_DEEP,
   SILLY_STATES,
+  SILLY_PHRASE_EMOTES,
+  SILLY_TOOL_MAP,
+  SILLY_STATE_MAP,
   UNHINGED_EARLY,
   UNHINGED_MID,
   UNHINGED_DEEP,
   UNHINGED_STATES,
+  UNHINGED_PHRASE_EMOTES,
+  UNHINGED_TOOL_MAP,
+  UNHINGED_STATE_MAP,
   EARLY_DELAY_MS,
   MID_THRESHOLD_MS,
   DEEP_THRESHOLD_MS,
   FUN_STEP_MS,
+  normalizeMode,
   pickFromShuffledDeck,
   pickStatusWord,
 } = require('../webview-src/scripts/status-words.ts');
@@ -50,37 +59,37 @@ test('plain mode uses neutral non-promising labels and ultra-narrow panels keep 
 });
 
 test('honest orchestration states beat workshop seasoning in expressive mode without promising an answer', () => {
-  assert.deepEqual(pickStatusWord({ state: 'reasoning', elapsedMs: 45000, seed: 't1' }), { label: 'Reasoning', announced: 'Reasoning', decorative: false, phase: 'state' });
-  assert.deepEqual(pickStatusWord({ state: 'writing', elapsedMs: 45000, seed: 't1' }), { label: 'Working', announced: 'Working', decorative: false, phase: 'state' });
-  assert.deepEqual(pickStatusWord({ state: 'reading_results', elapsedMs: 45000, seed: 't1' }), { label: 'Reading results', announced: 'Reading results', decorative: false, phase: 'state' });
-  assert.deepEqual(pickStatusWord({ state: 'planning', elapsedMs: 45000, seed: 't1' }), { label: 'Planning next step', announced: 'Planning next step', decorative: false, phase: 'state' });
+  assert.deepEqual(pickStatusWord({ mode: 'expressive', state: 'reasoning', elapsedMs: 45000, seed: 't1' }), { label: 'Reasoning', announced: 'Reasoning', decorative: false, phase: 'state' });
+  assert.deepEqual(pickStatusWord({ mode: 'expressive', state: 'writing', elapsedMs: 45000, seed: 't1' }), { label: 'Working', announced: 'Working', decorative: false, phase: 'state' });
+  assert.deepEqual(pickStatusWord({ mode: 'expressive', state: 'reading_results', elapsedMs: 45000, seed: 't1' }), { label: 'Reading results', announced: 'Reading results', decorative: false, phase: 'state' });
+  assert.deepEqual(pickStatusWord({ mode: 'expressive', state: 'planning', elapsedMs: 45000, seed: 't1' }), { label: 'Planning next step', announced: 'Planning next step', decorative: false, phase: 'state' });
 });
 
 test('workshop seasoning respects 3s/20s/60s thresholds, deterministic seeding, and non-spammy announcements', () => {
   for (let i = 0; i < 20; i++) {
-    const res = pickStatusWord({ elapsedMs: EARLY_DELAY_MS - 1, seed: `turn-${i}` });
+    const res = pickStatusWord({ mode: 'expressive', elapsedMs: EARLY_DELAY_MS - 1, seed: `turn-${i}` });
     assert.equal(res.label, 'Thinking');
     assert.equal(res.announced, 'Thinking');
   }
 
-  const earlyA = pickStatusWord({ elapsedMs: EARLY_DELAY_MS + 1000, seed: 'chat:12345' });
-  const earlyB = pickStatusWord({ elapsedMs: EARLY_DELAY_MS + 5000, seed: 'chat:12345' });
+  const earlyA = pickStatusWord({ mode: 'expressive', elapsedMs: EARLY_DELAY_MS + 1000, seed: 'chat:12345' });
+  const earlyB = pickStatusWord({ mode: 'expressive', elapsedMs: EARLY_DELAY_MS + 5000, seed: 'chat:12345' });
   assert.equal(earlyA.label, earlyB.label, 'same turn seed stays steady within a phase');
   assert.ok(['Thinking', ...PHASE_EARLY].includes(earlyA.label));
   assert.equal(earlyA.announced, 'Thinking', 'cosmetic early wording keeps screen-reader announcement stable');
 
-  const mid = pickStatusWord({ elapsedMs: MID_THRESHOLD_MS + 1000, seed: 'chat:12345' });
+  const mid = pickStatusWord({ mode: 'expressive', elapsedMs: MID_THRESHOLD_MS + 1000, seed: 'chat:12345' });
   assert.ok(PHASE_MID.includes(mid.label));
   assert.equal(mid.announced, 'Thinking', 'cosmetic mid wording does not spam screen readers');
 
-  const deep = pickStatusWord({ elapsedMs: DEEP_THRESHOLD_MS + 1000, seed: 'chat:12345' });
+  const deep = pickStatusWord({ mode: 'expressive', elapsedMs: DEEP_THRESHOLD_MS + 1000, seed: 'chat:12345' });
   assert.ok(PHASE_DEEP.includes(deep.label));
   assert.equal(deep.announced, 'Thinking', 'cosmetic deep wording does not spam screen readers');
 
   let thinkingCount = 0;
   const earlySeen = new Set();
   for (let i = 0; i < 100; i++) {
-    const pick = pickStatusWord({ elapsedMs: 5000, seed: `seed-${i}` }).label;
+    const pick = pickStatusWord({ mode: 'expressive', elapsedMs: 5000, seed: `seed-${i}` }).label;
     if (pick === 'Thinking') thinkingCount += 1;
     else earlySeen.add(pick);
   }
@@ -147,5 +156,70 @@ test('silly and unhinged opt-in modes walk a non-repeating shuffled deck across 
     const a = pickFromShuffledDeck(tiny, `seed-${s}`, 'tiny', 1);
     const b = pickFromShuffledDeck(tiny, `seed-${s}`, 'tiny', 2);
     assert.notEqual(a, b);
+  }
+});
+
+test('fresh install defaults to emote and every Silly & Unhinged phrase/tool/state has exactly one safe emoji', () => {
+  assert.equal(normalizeMode(undefined), 'emote');
+  assert.equal(normalizeMode('not-a-mode'), 'emote');
+  const def = pickStatusWord({ elapsedMs: 500, seed: 'fresh' });
+  assert.equal(def.emoji, '💡');
+  assert.equal(def.announced, 'Thinking');
+
+  const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' });
+  const isFlagOrReligious = (emoji) => /[\u{1F1E6}-\u{1F1FF}]/u.test(emoji) || /[✝☪✡☸🕉☦🛐⛪🕌🕍⛩🛕🙏]/u.test(emoji);
+  const assertSingleEmoji = (emoji, label) => {
+    assert.equal(typeof emoji, 'string', `${label} missing emoji`);
+    const graphemes = Array.from(segmenter.segment(emoji), (s) => s.segment);
+    assert.equal(graphemes.length, 1, `${label} must have exactly 1 emoji grapheme, got "${emoji}" (${graphemes.length})`);
+    assert.match(emoji, /\p{Extended_Pictographic}/u, `${label} must be a pictographic emoji, got "${emoji}"`);
+    assert.equal(isFlagOrReligious(emoji), false, `${label} must not use a flag or religious symbol ("${emoji}")`);
+  };
+
+  for (const [mode, early, mid, deep, states, phraseMap, toolMap, stateMap] of [
+    ['silly', SILLY_EARLY, SILLY_MID, SILLY_DEEP, SILLY_STATES, SILLY_PHRASE_EMOTES, SILLY_TOOL_MAP, SILLY_STATE_MAP],
+    ['unhinged', UNHINGED_EARLY, UNHINGED_MID, UNHINGED_DEEP, UNHINGED_STATES, UNHINGED_PHRASE_EMOTES, UNHINGED_TOOL_MAP, UNHINGED_STATE_MAP],
+  ]) {
+    const pool = [...new Set([...early, ...mid, ...deep, ...Object.values(states)])];
+    for (const phrase of pool) {
+      assertSingleEmoji(phraseMap[phrase], `${mode} phrase "${phrase}"`);
+    }
+    assert.equal(Object.keys(phraseMap).length, pool.length, `${mode} phrase map has no orphan keys`);
+    for (const key of Object.keys(EMOTE_TOOL_MAP)) {
+      assertSingleEmoji(toolMap[key], `${mode} tool "${key}"`);
+    }
+    for (const key of Object.keys(EMOTE_STATE_MAP)) {
+      assertSingleEmoji(stateMap[key], `${mode} state "${key}"`);
+    }
+
+    // Detail level 1 -> emoji-only bubble with truthful announcement.
+    const l1Think = pickStatusWord({ mode, detailLevel: 1, elapsedMs: 0, seed: 'pair-test' });
+    assert.equal(l1Think.emoteOnly, true);
+    assertSingleEmoji(l1Think.emoji, `${mode} L1 idle`);
+    assert.equal(l1Think.label, l1Think.emoji);
+    assert.equal(l1Think.announced, 'Thinking');
+
+    const l1Shell = pickStatusWord({ mode, detailLevel: 1, toolKind: 'shell', toolDisplay: 'Shell', elapsedMs: 4000 });
+    assert.equal(l1Shell.emoteOnly, true);
+    assert.equal(l1Shell.emoji, toolMap.shell);
+    assert.equal(l1Shell.announced, 'Running command');
+
+    // Detail level 2 -> short honest verb on facts with silly/unhinged tool emoji.
+    const l2Test = pickStatusWord({ mode, detailLevel: 2, toolKind: 'test', toolDisplay: 'Tests', elapsedMs: 4000 });
+    assert.equal(l2Test.emoteOnly, false);
+    assert.equal(l2Test.emoji, toolMap.test);
+    assert.equal(l2Test.label, 'Testing');
+    assert.equal(l2Test.announced, 'Running tool: Tests');
+
+    // Detail level 3+ -> full truthful fact label with silly/unhinged tool emoji, and phrase + paired emoji on idle.
+    const l3Wait = pickStatusWord({ mode, detailLevel: 3, wait: true, elapsedMs: 4000 });
+    assert.equal(l3Wait.emoji, stateMap.wait);
+    assert.equal(l3Wait.label, 'Timer');
+    assert.equal(l3Wait.announced, 'Timer');
+
+    const l3Think = pickStatusWord({ mode, detailLevel: 3, elapsedMs: 0, seed: 'pair-test' });
+    assert.equal(l3Think.emoteOnly, false);
+    assert.equal(l3Think.emoji, phraseMap[l3Think.label]);
+    assert.equal(l3Think.announced, 'Thinking');
   }
 });

@@ -153,7 +153,7 @@
     return richMediaPromise;
   }
 
-  const ROUTINE_WORKTREE_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="6" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.6c0 2.6-3 2.2-7 3.6"/></svg>';
+  const ROUTINE_WORKTREE_SVG = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M12.854 14.8542L14.854 12.8542C15.049 12.6592 15.049 12.3422 14.854 12.1472L12.854 10.1472C12.659 9.95223 12.342 9.95223 12.147 10.1472C11.952 10.3422 11.952 10.6592 12.147 10.8542L13.293 12.0002H8.5C8.225 12.0002 8 11.7752 8 11.5002V5.50023C8 5.22523 8.225 5.00023 8.5 5.00023H13.293L12.147 6.14623C12.049 6.24423 12.001 6.37223 12.001 6.50023C12.001 6.62823 12.05 6.75623 12.147 6.85423C12.342 7.04923 12.659 7.04923 12.854 6.85423L14.854 4.85423C15.049 4.65923 15.049 4.34223 14.854 4.14723L12.854 2.14723C12.659 1.95223 12.342 1.95223 12.147 2.14723C11.952 2.34223 11.952 2.65923 12.147 2.85423L13.293 4.00023H8.5C7.673 4.00023 7 4.67323 7 5.50023V8.00023H1.5C1.224 8.00023 1 8.22423 1 8.50023C1 8.77623 1.224 9.00023 1.5 9.00023H7V11.5002C7 12.3272 7.673 13.0002 8.5 13.0002H13.293L12.147 14.1462C12.049 14.2442 12.001 14.3722 12.001 14.5002C12.001 14.6282 12.05 14.7562 12.147 14.8542C12.342 15.0492 12.659 15.0492 12.854 14.8542Z"/></svg>';
   const ROUTINE_SPLIT_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 13V8.5M8 8.5 4 4.5M8 8.5l4-4M4 7V4.5h2.5M12 7V4.5H9.5"/></svg>';
   const routineUI = (() => {
     let instance = null;
@@ -269,7 +269,7 @@
   // This chat's git worktree (/worktree new): its branch and how many files it has changed. Hidden for a chat in the project folder.
   const worktreeChip = document.createElement('button');
   worktreeChip.type = 'button'; worktreeChip.className = 'worktree-chip'; worktreeChip.hidden = true;
-  worktreeChip.innerHTML = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="6" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.6c0 2.6-3 2.2-7 3.6"/></svg><span></span>';
+  worktreeChip.innerHTML = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M12.854 14.8542L14.854 12.8542C15.049 12.6592 15.049 12.3422 14.854 12.1472L12.854 10.1472C12.659 9.95223 12.342 9.95223 12.147 10.1472C11.952 10.3422 11.952 10.6592 12.147 10.8542L13.293 12.0002H8.5C8.225 12.0002 8 11.7752 8 11.5002V5.50023C8 5.22523 8.225 5.00023 8.5 5.00023H13.293L12.147 6.14623C12.049 6.24423 12.001 6.37223 12.001 6.50023C12.001 6.62823 12.05 6.75623 12.147 6.85423C12.342 7.04923 12.659 7.04923 12.854 6.85423L14.854 4.85423C15.049 4.65923 15.049 4.34223 14.854 4.14723L12.854 2.14723C12.659 1.95223 12.342 1.95223 12.147 2.14723C11.952 2.34223 11.952 2.65923 12.147 2.85423L13.293 4.00023H8.5C7.673 4.00023 7 4.67323 7 5.50023V8.00023H1.5C1.224 8.00023 1 8.22423 1 8.50023C1 8.77623 1.224 9.00023 1.5 9.00023H7V11.5002C7 12.3272 7.673 13.0002 8.5 13.0002H13.293L12.147 14.1462C12.049 14.2442 12.001 14.3722 12.001 14.5002C12.001 14.6282 12.05 14.7562 12.147 14.8542C12.342 15.0492 12.659 15.0492 12.854 14.8542Z"/></svg><span></span>';
   worktreeChip.addEventListener('click', (e) => {
     e.stopPropagation();
     if (isWorktreePopoverOpen() && worktreePopoverAnchor === worktreeChip) { closeWorktreePopover({ returnFocus: false }); return; }
@@ -552,7 +552,7 @@
 
   // ---------- Top-left floating project anchor + Liquid Glass switcher (rail mode) ----------
   const ANCHOR_CHECK_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8.5 3 3 6-6.5"/></svg>';
-  const WORKTREE_BRANCH_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="6" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.6c0 2.6-3 2.2-7 3.6"/></svg>';
+  const WORKTREE_BRANCH_SVG = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M14 5.5C14 4.121 12.879 3 11.5 3C10.121 3 9 4.121 9 5.5C9 6.682 9.826 7.669 10.93 7.928C10.744 8.546 10.177 9 9.5 9H6.5C5.935 9 5.419 9.195 5 9.512V4.949C6.14 4.717 7 3.707 7 2.5C7 1.121 5.879 0 4.5 0C3.121 0 2 1.121 2 2.5C2 3.708 2.86 4.717 4 4.949V11.05C2.86 11.282 2 12.292 2 13.499C2 14.878 3.121 15.999 4.5 15.999C5.879 15.999 7 14.878 7 13.499C7 12.317 6.174 11.33 5.07 11.071C5.256 10.453 5.823 9.999 6.5 9.999H9.5C10.723 9.999 11.74 9.115 11.954 7.953C13.116 7.738 14 6.723 14 5.5ZM3 2.5C3 1.673 3.673 1 4.5 1C5.327 1 6 1.673 6 2.5C6 3.327 5.327 4 4.5 4C3.673 4 3 3.327 3 2.5ZM6 13.5C6 14.327 5.327 15 4.5 15C3.673 15 3 14.327 3 13.5C3 12.673 3.673 12 4.5 12C5.327 12 6 12.673 6 13.5ZM11.5 7C10.673 7 10 6.327 10 5.5C10 4.673 10.673 4 11.5 4C12.327 4 13 4.673 13 5.5C13 6.327 12.327 7 11.5 7Z"/></svg>';
   const projectAnchor = document.createElement('div');
   projectAnchor.id = 'projectAnchor';
   projectAnchor.className = 'project-anchor';
@@ -2397,6 +2397,13 @@
         if (card) vscode.postMessage({ type: 'openFile', path: card._preview?.path || card.dataset.path });
         return;
       }
+      const expandBtn = event.target.closest?.('.chat-image-expand');
+      if (expandBtn) {
+        event.stopPropagation();
+        const card = expandBtn.closest('.chat-image-card');
+        if (card && !card.classList.contains('is-generating')) openChatAttachmentGallery(card);
+        return;
+      }
       const stage = event.target.closest?.('.chat-image-stage');
       if (stage) {
         const card = stage.closest('.chat-image-card');
@@ -2632,7 +2639,7 @@
     code: { label: 'Code', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5.5 4.5-3 3.5 3 3.5M10.5 4.5l3 3.5-3 3.5"/></svg>' },
     diagnostic: { label: 'Quick Fix', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><path d="M8 5.2v3.3M8 10.8h.01"/></svg>' },
     terminal: { label: 'Terminal', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 5 3 3-3 3M8 11h4.5"/></svg>' },
-    diff: { label: 'Git Diff', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 3.5v9M3 5.5h4M11 6v6M9 9h4"/></svg>' },
+    diff: { label: 'Git Diff', icon: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M5.5 2H2.5C1.673 2 1 2.673 1 3.5V12.5C1 13.327 1.673 14 2.5 14H5.5C6.327 14 7 13.327 7 12.5V3.5C7 2.673 6.327 2 5.5 2ZM2.5 3H5.5C5.775 3 6 3.224 6 3.5V5H2V3.5C2 3.224 2.225 3 2.5 3ZM5.5 13H2.5C2.225 13 2 12.776 2 12.5V6H6V12.5C6 12.776 5.775 13 5.5 13ZM13.5 2H10.5C9.673 2 9 2.673 9 3.5V12.5C9 13.327 9.673 14 10.5 14H13.5C14.327 14 15 13.327 15 12.5V3.5C15 2.673 14.327 2 13.5 2ZM10.5 3H13.5C13.775 3 14 3.224 14 3.5V8H10V3.5C10 3.224 10.225 3 10.5 3ZM13.5 13H10.5C10.225 13 10 12.776 10 12.5V10H14V12.5C14 12.776 13.775 13 13.5 13Z"/></svg>' },
     audio: { label: 'Audio', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" aria-hidden="true"><path d="M3 6.5v3M6 4v8M9 5.5v5M12 3.5v9"/></svg>' },
     cad: { label: 'CAD', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.1 13.4 5.2v5.6L8 13.9 2.6 10.8V5.2z"/><path d="M2.6 5.2 8 8.3l5.4-3.1M8 8.3v5.6"/></svg>' },
     image: { label: 'Image', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.25" y="3" width="11.5" height="10" rx="2"/><circle cx="6" cy="6.4" r="1.05" fill="currentColor" stroke="none"/><path d="m2.8 11.4 3.1-3.1 2.2 2.2 1.8-1.8 3.3 3.3"/></svg>' },
@@ -2646,7 +2653,7 @@
     pr: { label: 'Pull Request', icon: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z"/></svg>' },
     issue: { label: 'Issue', icon: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z"/><path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Z"/></svg>' },
     release: { label: 'Release', icon: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1 7.775V2.75C1 1.784 1.784 1 2.75 1h5.025c.464 0 .91.184 1.238.513l6.25 6.25a1.75 1.75 0 0 1 0 2.474l-5.026 5.026a1.75 1.75 0 0 1-2.474 0l-6.25-6.25A1.752 1.752 0 0 1 1 7.775Zm1.5 0c0 .066.026.13.073.177l6.25 6.25a.25.25 0 0 0 .354 0l5.025-5.025a.25.25 0 0 0 0-.354l-6.25-6.25a.25.25 0 0 0-.177-.073H2.75a.25.25 0 0 0-.25.25ZM6 5a1 1 0 1 1 0 2 1 1 0 0 1 0-2Z"/></svg>' },
-    github: { label: 'GitHub', icon: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"/></svg>' },
+    github: { label: 'GitHub', icon: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg>' },
   };
   function answerPreview({ path: filePath = '', name = '', mediaKind = '', ext = '', bubble = null, line = null } = {}) {
     const shown = shownName(name) || baseName(filePath) || 'preview';
@@ -3550,7 +3557,7 @@
     }
     if (target?.closest?.('input, textarea, select, [contenteditable]')) return;
     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
-      if (target?.matches?.('.project-tile, .history-item, .turn-queue-text, .file-badge, .chat-image-stage') ||
+      if (target?.matches?.('.project-tile, .history-item, .turn-queue-text, .file-badge, .chat-image-stage, .cui-card, .cui-subcard') ||
           target?.closest?.('.history-card, .history-folder-card, .project-gallery-card')) {
         event.preventDefault();
         const image = target.matches('.chat-image-stage') ? target.querySelector('img') : null;
@@ -4208,29 +4215,26 @@
   const peopleDock = document.getElementById('peopleDock');
   const PEOPLE_DOCK_MAX = 5;
   let peopleAgentContacts: Array<Record<string, any>> = [];
-  let queueDotsPopEl: HTMLElement | null = null;
   let queueDotsSeq = 0;
-  let queueDotsDispatchReq = 0; // the dispatch whose result may close the popover
+  let queueDotsDispatchReq = 0; // the dispatch whose result may reset the send
   let queueDotsState: {
     open: boolean;
     contactId: string;
     selected: Set<string>;
+    quickSelection?: string;
     previewReq: number;
     previewChatId: string | null;
     preview: Record<string, any> | null;
     previewError: string;
     sending: boolean;
-    contextCard: Record<'goal' | 'constraints' | 'decisions', string>;
-    shareHandoff: boolean;
-  } = { open: false, contactId: '', selected: new Set(), previewReq: 0, previewChatId: null, preview: null, previewError: '', sending: false, shareHandoff: false, contextCard: { goal: '', constraints: '', decisions: '' } };
-  function closeQueueDotsPopover() {
+  } = { open: false, contactId: '', selected: new Set(), previewReq: 0, previewChatId: null, preview: null, previewError: '', sending: false };
+  function resetQueueDotsSend() {
     queueDotsState.open = false;
     queueDotsState.sending = false;
-    if (queueDotsPopEl) { queueDotsPopEl.remove(); queueDotsPopEl = null; }
-    queueStrip?.querySelector('.queue-dots-btn')?.classList.remove('is-active');
+    queueDotsState.quickSelection = undefined;
   }
   function queueDotsCandidates() {
-    const out: Array<{ key: string; kind: 'turn' | 'scheduled'; title: string; text: string; attCount: number; planMode?: boolean }> = [];
+    const out: Array<{ key: string; kind: 'turn' | 'scheduled'; title: string; text: string; attCount: number; attachments: unknown[]; planMode?: boolean }> = [];
     for (const t of turnQueue) {
       if (!t || t.editing || !t.id) continue;
       out.push({
@@ -4239,6 +4243,7 @@
         title: String(t.promptTitle || t.text || 'Queued prompt').trim().slice(0, 72),
         text: String(t.text || ''),
         attCount: Array.isArray(t.attachments) ? t.attachments.length : 0,
+        attachments: t.attachments || [],
         planMode: Boolean(t.planMode),
       });
     }
@@ -4251,6 +4256,7 @@
         title: String(s.promptTitle || s.label || s.prompt || s.text || 'Scheduled prompt').trim().slice(0, 72),
         text: String(s.prompt || s.text || ''),
         attCount: Array.isArray(s.attachments) ? s.attachments.length : 0,
+        attachments: s.attachments || [],
         planMode: Boolean(s.planMode),
       });
     }
@@ -4265,155 +4271,61 @@
     queueDotsState.previewChatId = currentChatId;
     vscode.postMessage({ type: 'dotsQueuePreview', requestId: reqId, chatId: currentChatId, contactId: queueDotsState.contactId });
   }
-  function renderQueueDotsPopover(anchor?: HTMLElement | null) {
-    if (!queueDotsState.open) return;
-    const candidates = queueDotsCandidates();
-    if (!candidates.length || !peopleAgentContacts.length) { closeQueueDotsPopover(); return; }
-    if (!queueDotsPopEl) {
-      queueDotsPopEl = document.createElement('div');
-      queueDotsPopEl.id = 'queueDotsPopover';
-      queueDotsPopEl.className = 'queue-dots-pop';
-      queueDotsPopEl.setAttribute('role', 'dialog');
-      queueDotsPopEl.setAttribute('aria-label', 'Send queued prompts to Dot');
-      document.body.appendChild(queueDotsPopEl);
-    }
-    // The previewed Dot and chat are what Send ships to; if either went away, close instead of retargeting.
-    const target = peopleAgentContacts.find((c) => c.id === queueDotsState.contactId);
-    if (!target || queueDotsState.previewChatId !== currentChatId) { closeQueueDotsPopover(); return; }
-    const selectedCount = candidates.filter((c) => queueDotsState.selected.has(c.key)).length;
+  function queueDotsSelection(candidates = queueDotsCandidates()) {
+    const picked = candidates.filter((c) => queueDotsState.selected.has(c.key));
+    const selectedCount = picked.length;
     const pv = queueDotsState.preview;
     // Same rule as the host: plan-mode prompts always come back for review.
-    const autoApplies = pv?.autoApply === true && !candidates.some((c) => queueDotsState.selected.has(c.key) && c.planMode);
+    const autoApplies = pv?.autoApply === true && !picked.some((c) => c.planMode);
     const canSend = selectedCount > 0 && !queueDotsState.sending && pv?.ok !== false && Boolean(pv)
       && typeof pv.snapshotKey === 'string' && pv.snapshotKey.length === 64 && !queueDotsState.previewError;
-    let syncBadge = `<span class="qdp-sync is-loading">Checking repository state…</span>`;
-    if (queueDotsState.previewError) {
-      syncBadge = `<span class="qdp-sync is-err">${escapeHtml(queueDotsState.previewError)}</span>`;
-    } else if (pv) {
-      const sha = String(pv.baseSha || '').slice(0, 7);
-      const mode = String(pv.syncMode || 'mcp-only');
-      const kb = Math.max(1, Math.round((Number(pv.deltaBytes) || 0) / 1024));
-      const files = Number(pv.changedFiles) || 0;
-      const excl = Number(pv.excludedCount) || 0;
-      const text = mode === 'base-patch'
-        ? `Base ${sha} + local diff (${kb} KB · ${files} file${files === 1 ? '' : 's'})`
-        : mode === 'clean'
-          ? `Clean base ${sha}`
-          : `MCP-only mode · returns patch via bridge`;
-      syncBadge = `<span class="qdp-sync is-${escapeHtml(mode)}" title="${escapeHtml([pv.omittedReason, ...(pv.excludedSample || [])].filter(Boolean).join('\n'))}">${escapeHtml(text)}${excl ? ` · ${excl} excluded` : ''}</span>`;
+    return { picked, autoApplies, canSend };
+  }
+  function dispatchQueueDots() {
+    const { picked, autoApplies, canSend } = queueDotsSelection();
+    // Never silently send a changed subset while waiting for the repository check.
+    if (queueDotsState.quickSelection && (!canSend || queueDotsState.quickSelection !== JSON.stringify(picked))) {
+      showToast(queueDotsState.previewError || (canSend ? 'The queue changed. Select the prompts again.' : 'Could not verify the repository snapshot.'), { error: true });
+      resetQueueDotsSend();
+      return;
     }
-    const dotPicker = peopleAgentContacts.length > 1
-      ? `<select class="qdp-select" aria-label="Target Dot">${peopleAgentContacts.map((c) => `<option value="${escapeHtml(c.id)}"${c.id === queueDotsState.contactId ? ' selected' : ''}>${escapeHtml(c.name)}</option>`).join('')}</select>`
-      : `<span class="qdp-dot-name">${escapeHtml(target.name)}</span>`;
-    queueDotsPopEl.innerHTML = `
-      <div class="qdp-head">
-        <span class="qdp-icon">${AGENT_ICONS.dots || ''}</span>
-        <div class="qdp-title"><strong>Send queue to</strong> ${dotPicker}</div>
-        <button type="button" class="qdp-close" data-qdp-close aria-label="Close">×</button>
-      </div>
-      <div class="qdp-meta">${syncBadge}<span class="qdp-hint">Prior chat excerpts are not shared by default. ${autoApplies ? 'Clean changes apply automatically. Conflicts stay in review.' : 'Review each result before applying changes.'}</span></div>
-      <div class="qdp-list">
-        ${candidates.map((item) => `
-          <label class="qdp-item">
-            <input type="checkbox" data-qdp-key="${escapeHtml(item.key)}"${queueDotsState.selected.has(item.key) ? ' checked' : ''}>
-            <span class="qdp-item-body">
-              <span class="qdp-item-title">${escapeHtml(item.title)}</span>
-              <span class="qdp-item-tags">${item.kind === 'scheduled' ? '<span class="qdp-tag">Scheduled</span>' : ''}${item.attCount ? `<span class="qdp-tag">${item.attCount} attachment${item.attCount === 1 ? '' : 's'}</span>` : ''}</span>
-            </span>
-          </label>
-        `).join('')}
-      </div>
-      <label class="qdp-item"><input type="checkbox" data-qdp-handoff ${queueDotsState.shareHandoff ? 'checked' : ''}> Share a redacted brief of selected earlier chat excerpts with this Dot</label>
-      <details class="qdp-meta"${
-        Object.values(queueDotsState.contextCard).some(Boolean) ? ' open' : ''
-      }>
-        <summary>Optional shared brief</summary>
-        <div><label>Goal <input data-qdp-context="goal" maxlength="240" value="${escapeHtml(queueDotsState.contextCard.goal)}"></label></div>
-        <div><label>Constraints <input data-qdp-context="constraints" maxlength="300" value="${escapeHtml(queueDotsState.contextCard.constraints)}"></label></div>
-        <div><label>Decisions <input data-qdp-context="decisions" maxlength="360" value="${escapeHtml(queueDotsState.contextCard.decisions)}"></label></div>
-      </details>
-      <div class="qdp-foot">
-        <button type="button" class="qdp-btn" data-qdp-close>Cancel</button>
-        <button type="button" class="qdp-btn is-primary" data-qdp-send${!canSend ? ' disabled' : ''}>${queueDotsState.sending ? 'Sending…' : `Send ${selectedCount} task${selectedCount === 1 ? '' : 's'} to ${escapeHtml(target.name)}`}</button>
-      </div>`;
-    if (anchor) {
-      const r = anchor.getBoundingClientRect();
-      const popW = Math.min(370, window.innerWidth - 20);
-      const left = Math.max(10, Math.min(window.innerWidth - popW - 10, r.right - popW));
-      const bottom = Math.max(12, window.innerHeight - r.top + 8);
-      queueDotsPopEl.style.width = `${popW}px`;
-      queueDotsPopEl.style.left = `${left}px`;
-      queueDotsPopEl.style.bottom = `${bottom}px`;
-    }
-    queueDotsPopEl.querySelectorAll('[data-qdp-close]').forEach((b) => b.addEventListener('click', () => closeQueueDotsPopover()));
-    queueDotsPopEl.querySelector<HTMLSelectElement>('.qdp-select')?.addEventListener('change', (ev) => {
-      queueDotsState.contactId = (ev.target as HTMLSelectElement).value;
-      queueDotsState.shareHandoff = false;
-      requestQueueDotsPreview();
-      renderQueueDotsPopover();
-    });
-    queueDotsPopEl.querySelectorAll<HTMLInputElement>('[data-qdp-key]').forEach((cb) => {
-      cb.addEventListener('change', () => {
-        const key = cb.dataset.qdpKey || '';
-        if (cb.checked) queueDotsState.selected.add(key);
-        else queueDotsState.selected.delete(key);
-        renderQueueDotsPopover();
-      });
-    });
-    queueDotsPopEl.querySelector<HTMLInputElement>('[data-qdp-handoff]')?.addEventListener('change', (event) => {
-      queueDotsState.shareHandoff = (event.target as HTMLInputElement).checked;
-    });
-    for (const key of ['goal', 'constraints', 'decisions'] as const) {
-      const field = queueDotsPopEl.querySelector<HTMLInputElement>(`[data-qdp-context="${key}"]`);
-      field?.addEventListener('input', () => { queueDotsState.contextCard[key] = field.value; });
-    }
-    queueDotsPopEl.querySelector('[data-qdp-send]')?.addEventListener('click', () => {
-      const keys = candidates.filter((c) => queueDotsState.selected.has(c.key)).map((c) => c.key);
-      if (!keys.length || !canSend || queueDotsState.previewChatId !== currentChatId) return;
-      queueDotsState.sending = true;
-      renderQueueDotsPopover();
-      vscode.postMessage({
-        type: 'dotsQueueDispatch',
-        requestId: (queueDotsDispatchReq = ++queueDotsSeq),
-        chatId: currentChatId,
-        contactId: queueDotsState.contactId,
-        expectedSnapshot: pv?.snapshotKey,
-        autoApply: autoApplies,
-        ...(queueDotsState.shareHandoff ? { shareHandoff: true } : {}),
-        ...(Object.values(queueDotsState.contextCard).some((text) => text.trim()) ? { contextCard: queueDotsState.contextCard } : {}),
-        keys,
-      });
+    if (!canSend || queueDotsState.previewChatId !== currentChatId || queueDotsDispatchReq) return;
+    queueDotsState.sending = true;
+    queueDotsState.quickSelection = undefined;
+    vscode.postMessage({
+      type: 'dotsQueueDispatch',
+      requestId: (queueDotsDispatchReq = ++queueDotsSeq),
+      chatId: currentChatId,
+      contactId: queueDotsState.contactId,
+      expectedSnapshot: queueDotsState.preview.snapshotKey,
+      autoApply: autoApplies,
+      keys: picked.map(item => item.key),
     });
   }
-  function openQueueDotsPopover(anchor: HTMLElement) {
-    if (queueDotsState.open) { closeQueueDotsPopover(); return; }
-    if (!peopleAgentContacts.length) { showToast('Connect an OpenAI Dot in People first.'); return; }
-    const candidates = queueDotsCandidates();
-    if (!candidates.length) { showToast('No queued prompts to send.'); return; }
-    const preSelected = new Set([...selectedQueueKeys]);
-    const hasPre = candidates.some((c) => preSelected.has(c.key));
-    const hasImmediate = candidates.some((c) => c.kind === 'turn');
+  function sendQueueToDot(keys: string[], contactId: string) {
+    if (queueDotsDispatchReq || queueDotsState.quickSelection) { showToast('Already sending to Dot.'); return; }
+    if (!peopleAgentContacts.some((c) => c.id === contactId)) { showToast('Connect an OpenAI Dot in People first.'); return; }
+    const selected = new Set(keys);
+    const picked = queueDotsCandidates().filter(item => selected.has(item.key));
+    if (!picked.length || picked.length !== selected.size) { showToast('The queue changed. Select the prompts again.'); return; }
     queueDotsState = {
       open: true,
-      contactId: String(peopleAgentContacts[0].id),
-      selected: new Set(candidates.filter((c) => (hasPre ? preSelected.has(c.key) : (hasImmediate ? c.kind === 'turn' : true))).map((c) => c.key)),
+      contactId,
+      selected,
+      quickSelection: JSON.stringify(picked),
       previewReq: 0,
       previewChatId: null,
       preview: null,
       previewError: '',
       sending: false,
-      shareHandoff: false,
-      contextCard: { goal: '', constraints: '', decisions: '' },
     };
-    anchor.classList.add('is-active');
     requestQueueDotsPreview();
-    renderQueueDotsPopover(anchor);
   }
   function renderPeopleDock(summary: { contacts?: Array<Record<string, any>> } | null) {
     // Batch targets: configured OpenAI Dots only. An unconfigured agent contact stays in People.
     peopleAgentContacts = (summary?.contacts || []).filter((c) =>
       c?.kind === 'agent' && (!c.vendor || c.vendor === 'openai-dots') && c.agent?.connected === true);
-    if (queueDotsState.open && !peopleAgentContacts.some((c) => c.id === queueDotsState.contactId)) closeQueueDotsPopover();
+    if (queueDotsState.open && !peopleAgentContacts.some((c) => c.id === queueDotsState.contactId)) resetQueueDotsSend();
     if (summary && typeof renderTurnQueue === 'function') renderTurnQueue();
     if (!peopleDock) return;
     const hueOf = (name: string) => [...String(name)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7);
@@ -6004,6 +5916,10 @@
     box.setAttribute('aria-modal', 'true');
     const frame = document.createElement('div');
     frame.className = 'image-lightbox-frame';
+    const topBar = document.createElement('div');
+    topBar.className = 'image-lightbox-top';
+    const topNavSlot = document.createElement('div');
+    topNavSlot.className = 'image-lightbox-top-slot';
     const toolbar = document.createElement('div');
     toolbar.className = 'image-lightbox-toolbar';
     const label = document.createElement('div');
@@ -6013,6 +5929,7 @@
     closeBtn.className = 'image-lightbox-close';
     closeBtn.setAttribute('aria-label', 'Close preview');
     closeBtn.innerHTML = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
+    topBar.append(topNavSlot, label, closeBtn);
     let viewer = null, navigation = null, closed = false, clearPointComment = null, svgView = null, colorBar = null;
     const colors = { fill: null, background: null };
     const refreshSvg: EventListener = (ev) => {
@@ -6086,7 +6003,10 @@
         openBtn.addEventListener('click', (event) => { event.stopPropagation(); if (targetAttachment.path) vscode.postMessage({ type: 'openFile', path: targetAttachment.path }); });
         const downloadBtn = lightboxButton('image-lightbox-download', `Download ${caption}`, DOWNLOAD_ICON);
         downloadBtn.addEventListener('click', (event) => { event.stopPropagation(); downloadAttachment(targetAttachment); });
-        toolbar.append(...(targetAttachment.path ? [openBtn] : []), ...(extra.noDownload ? [] : [downloadBtn]), closeBtn);
+        const rightGroup = document.createElement('div');
+        rightGroup.className = 'image-lightbox-pill-group is-right';
+        rightGroup.append(...(extra.noDownload ? [] : [downloadBtn]), ...(targetAttachment.path ? [openBtn] : []));
+        if (rightGroup.childElementCount) toolbar.append(rightGroup);
       } else if (!pdf) {
         const downloadBtn = document.createElement('button');
         downloadBtn.type = 'button';
@@ -6125,12 +6045,15 @@
           markBtn.addEventListener('click', (event) => { event.stopPropagation(); const view = navigation?.snapshot(); close(); extra.markup(view); });
           toolbar.append(markBtn);
         }
+        const rightGroup = document.createElement('div');
+        rightGroup.className = 'image-lightbox-pill-group is-right';
+        rightGroup.append(downloadBtn);
         if (extra.openPath) {
           const openBtn = lightboxButton('image-lightbox-open', `Open ${caption} in editor`, OPEN_ICON);
           openBtn.addEventListener('click', (event) => { event.stopPropagation(); vscode.postMessage({ type: 'openFile', path: extra.openPath }); });
-          toolbar.append(openBtn);
+          rightGroup.append(openBtn);
         }
-        toolbar.append(downloadBtn, closeBtn);
+        toolbar.append(rightGroup);
       } else {
         box.classList.add('is-pdf');
         box.setAttribute('aria-label', caption || 'Attachment preview');
@@ -6154,17 +6077,19 @@
           });
           toolbar.append(markBtn);
         }
-        if (openPath) {
-          const openBtn = lightboxButton('image-lightbox-open', `Open ${caption} in editor`, OPEN_ICON);
-          openBtn.addEventListener('click', (event) => { event.stopPropagation(); vscode.postMessage({ type: 'openFile', path: openPath }); });
-          toolbar.append(openBtn);
-        }
+        const rightGroup = document.createElement('div');
+        rightGroup.className = 'image-lightbox-pill-group is-right';
         if (targetAttachment.uri || targetAttachment.path) {
           const downloadBtn = lightboxButton('image-lightbox-download', `Download ${caption}`, DOWNLOAD_ICON);
           downloadBtn.addEventListener('click', (event) => { event.stopPropagation(); downloadAttachment(targetAttachment); });
-          toolbar.append(downloadBtn);
+          rightGroup.append(downloadBtn);
         }
-        toolbar.append(closeBtn);
+        if (openPath) {
+          const openBtn = lightboxButton('image-lightbox-open', `Open ${caption} in editor`, OPEN_ICON);
+          openBtn.addEventListener('click', (event) => { event.stopPropagation(); vscode.postMessage({ type: 'openFile', path: openPath }); });
+          rightGroup.append(openBtn);
+        }
+        if (rightGroup.childElementCount) toolbar.append(rightGroup);
       }
       if (viewer || pdf) {
         const previewPath = extra.openPath || targetAttachment.path || '';
@@ -6196,9 +6121,9 @@
         viewport.className = 'image-zoom-viewport';
         image.draggable = false;
         viewport.append(image);
-        frame.replaceChildren(toolbar, viewport, ...(colorBar ? [colorBar.element] : []));
+        frame.replaceChildren(topBar, viewport, ...(colorBar ? [colorBar.element] : []), toolbar);
         navigation = window.attachmentMarkup.imageNavigation(viewport, image);
-      } else frame.replaceChildren(toolbar, image);
+      } else frame.replaceChildren(topBar, image, toolbar);
       if (sourcePath && !pdf && window.previewReview && (!viewer || viewer.captureView || image.querySelector('.doc-preview-body'))) {
         const COMMENT_BUBBLE_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5A1.5 1.5 0 0 1 4 2h8a1.5 1.5 0 0 1 1.5 1.5v6A1.5 1.5 0 0 1 12 11H6.6L3.4 13.7c-.4.3-.9 0-.9-.5V3.5z"/><path d="M5.5 5.6h5M5.5 8h3.4"/></svg>';
         const annotate = lightboxButton('preview-point-tool', 'Comment on a spot', COMMENT_BUBBLE_ICON, 'Comment');
@@ -6275,7 +6200,7 @@
       if (restoreFocus) closeBtn.focus({ preventScroll: true });
     }
 
-    box.append(frame, label);
+    box.append(frame);
     const navigable = gallery?.items.length > 1;
     let index = gallery?.index ?? 0;
     if (gallery) {
@@ -6299,12 +6224,12 @@
       updateNavigation = () => {
         prev.setAttribute('aria-disabled', String(index === 0));
         next.setAttribute('aria-disabled', String(index === gallery.items.length - 1));
-        count.textContent = `${index + 1} of ${gallery.items.length}`;
+        count.textContent = `${index + 1} / ${gallery.items.length}`;
       };
       prev.addEventListener('click', () => move(-1));
       next.addEventListener('click', () => move(1));
-      nav.append(prev, count, next);
-      box.append(nav);
+      nav.append(prev, next, count);
+      topNavSlot.append(nav);
     }
     let visit = 0;
     function visitItem() {
@@ -7453,10 +7378,10 @@
   }
   const MENTION_KIND_ICONS = {
     council: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="3.2" r="1.7"/><circle cx="3.3" cy="11.8" r="1.7"/><circle cx="12.7" cy="11.8" r="1.7"/><path d="M6.8 4.7 4.4 10.2M9.2 4.7l2.4 5.5M5.2 12h5.6" stroke-dasharray="1.8 1.8"/></svg>',
-    pr: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="12.5" r="1.6"/><path d="M4.5 5.1v5.8M11.5 10.9V6a2 2 0 0 0-2-2H8m1.5-1.5L8 4l1.5 1.5"/></svg>',
-    issue: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="5.6"/><circle cx="8" cy="8" r="1.2" fill="currentColor" stroke="none"/></svg>',
-    branch: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.6"/><circle cx="4.5" cy="12.5" r="1.6"/><circle cx="11.5" cy="6" r="1.6"/><path d="M4.5 5.1v5.8M11.5 7.6c0 2.6-3 2.2-7 3.6"/></svg>',
-    commit: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="2.2"/><path d="M2 8h3.8M10.2 8H14"/></svg>',
+    pr: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1.5 3.25a2.25 2.25 0 1 1 3 2.122v5.256a2.251 2.251 0 1 1-1.5 0V5.372A2.25 2.25 0 0 1 1.5 3.25Zm5.677-.177L9.573.677A.25.25 0 0 1 10 .854V2.5h1A2.5 2.5 0 0 1 13.5 5v5.628a2.251 2.251 0 1 1-1.5 0V5a1 1 0 0 0-1-1h-1v1.646a.25.25 0 0 1-.427.177L7.177 3.427a.25.25 0 0 1 0-.354ZM3.75 2.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm0 9.5a.75.75 0 1 0 0 1.5.75.75 0 0 0 0-1.5Zm8.25.75a.75.75 0 1 0 1.5 0 .75.75 0 0 0-1.5 0Z"/></svg>',
+    issue: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z"/><path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Z"/></svg>',
+    branch: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M14 5.5C14 4.121 12.879 3 11.5 3C10.121 3 9 4.121 9 5.5C9 6.682 9.826 7.669 10.93 7.928C10.744 8.546 10.177 9 9.5 9H6.5C5.935 9 5.419 9.195 5 9.512V4.949C6.14 4.717 7 3.707 7 2.5C7 1.121 5.879 0 4.5 0C3.121 0 2 1.121 2 2.5C2 3.708 2.86 4.717 4 4.949V11.05C2.86 11.282 2 12.292 2 13.499C2 14.878 3.121 15.999 4.5 15.999C5.879 15.999 7 14.878 7 13.499C7 12.317 6.174 11.33 5.07 11.071C5.256 10.453 5.823 9.999 6.5 9.999H9.5C10.723 9.999 11.74 9.115 11.954 7.953C13.116 7.738 14 6.723 14 5.5ZM3 2.5C3 1.673 3.673 1 4.5 1C5.327 1 6 1.673 6 2.5C6 3.327 5.327 4 4.5 4C3.673 4 3 3.327 3 2.5ZM6 13.5C6 14.327 5.327 15 4.5 15C3.673 15 3 14.327 3 13.5C3 12.673 3.673 12 4.5 12C5.327 12 6 12.673 6 13.5ZM11.5 7C10.673 7 10 6.327 10 5.5C10 4.673 10.673 4 11.5 4C12.327 4 13 4.673 13 5.5C13 6.327 12.327 7 11.5 7Z"/></svg>',
+    commit: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M11.5 8C11.5 6.24 10.194 4.779 8.5 4.536V1.5C8.5 1.224 8.276 1 8 1C7.724 1 7.5 1.224 7.5 1.5V4.536C5.806 4.779 4.5 6.24 4.5 8C4.5 9.76 5.806 11.221 7.5 11.464V14.5C7.5 14.776 7.724 15 8 15C8.276 15 8.5 14.776 8.5 14.5V11.464C10.194 11.221 11.5 9.76 11.5 8ZM8 10.5C6.621 10.5 5.5 9.378 5.5 8C5.5 6.622 6.621 5.5 8 5.5C9.379 5.5 10.5 6.622 10.5 8C10.5 9.378 9.379 10.5 8 10.5Z"/></svg>',
     context: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M5.5 6.5h5M5.5 9.5h3.5"/></svg>',
     project: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 4.5a1.5 1.5 0 0 1 1.5-1.5h2.6l1.3 1.5h4.7a1.5 1.5 0 0 1 1.5 1.5v5.5a1.5 1.5 0 0 1-1.5 1.5H3.7a1.5 1.5 0 0 1-1.5-1.5z"/></svg>',
     chat: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.2A1.7 1.7 0 0 1 4.7 2.5h6.6A1.7 1.7 0 0 1 13 4.2v5.1A1.7 1.7 0 0 1 11.3 11H6.6L3.8 13.5V11H4.7A1.7 1.7 0 0 1 3 9.3z"/></svg>',
@@ -8251,7 +8176,7 @@
     folder: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.2 4.5A1.3 1.3 0 0 1 3.5 3.2h2.7l1.3 1.5h5a1.3 1.3 0 0 1 1.3 1.3v5.5a1.3 1.3 0 0 1-1.3 1.3h-9a1.3 1.3 0 0 1-1.3-1.3z"/></svg>',
     mcp: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 2.5v3M10 2.5v3M4.5 5.5h7v2.2a3.5 3.5 0 0 1-7 0zM8 11.2v2.3"/></svg>',
     plugin: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1"/><path d="M11.25 9v4.5M9 11.25h4.5"/></svg>',
-    branch: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="3.5" r="1.5"/><circle cx="5" cy="12.5" r="1.5"/><circle cx="11.5" cy="6.5" r="1.5"/><path d="M5 5v6M5 10.5c0-2 6.5-1.2 6.5-2.5"/></svg>',
+    branch: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M14 5.5C14 4.121 12.879 3 11.5 3C10.121 3 9 4.121 9 5.5C9 6.682 9.826 7.669 10.93 7.928C10.744 8.546 10.177 9 9.5 9H6.5C5.935 9 5.419 9.195 5 9.512V4.949C6.14 4.717 7 3.707 7 2.5C7 1.121 5.879 0 4.5 0C3.121 0 2 1.121 2 2.5C2 3.708 2.86 4.717 4 4.949V11.05C2.86 11.282 2 12.292 2 13.499C2 14.878 3.121 15.999 4.5 15.999C5.879 15.999 7 14.878 7 13.499C7 12.317 6.174 11.33 5.07 11.071C5.256 10.453 5.823 9.999 6.5 9.999H9.5C10.723 9.999 11.74 9.115 11.954 7.953C13.116 7.738 14 6.723 14 5.5ZM3 2.5C3 1.673 3.673 1 4.5 1C5.327 1 6 1.673 6 2.5C6 3.327 5.327 4 4.5 4C3.673 4 3 3.327 3 2.5ZM6 13.5C6 14.327 5.327 15 4.5 15C3.673 15 3 14.327 3 13.5C3 12.673 3.673 12 4.5 12C5.327 12 6 12.673 6 13.5ZM11.5 7C10.673 7 10 6.327 10 5.5C10 4.673 10.673 4 11.5 4C12.327 4 13 4.673 13 5.5C13 6.327 12.327 7 11.5 7Z"/></svg>',
     sliders: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><path d="M3 5h6M12 5h1M3 11h1M7 11h6"/><circle cx="10.5" cy="5" r="1.5"/><circle cx="5.5" cy="11" r="1.5"/></svg>',
   };
   let plusCatalog = { favorites: [], skills: [], extensions: { mcps: [], plugins: [] } };
@@ -9407,7 +9332,7 @@
   }
 
   const isMac = /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || '');
-  const normalizeStatusWording = (mode) => (window.ClankerStatusWords?.normalizeMode ? window.ClankerStatusWords.normalizeMode(mode) : (['plain', 'emote', 'expressive', 'silly', 'unhinged'].includes(mode) ? mode : 'expressive'));
+  const normalizeStatusWording = (mode) => (window.ClankerStatusWords?.normalizeMode ? window.ClankerStatusWords.normalizeMode(mode) : (['plain', 'emote', 'expressive', 'silly', 'unhinged'].includes(mode) ? mode : 'emote'));
   let statusWordingMode = normalizeStatusWording(window.STATUS_WORDING);
   let ctrlEnterBehavior = window.CTRL_ENTER_BEHAVIOR === 'interrupt' ? 'interrupt' : 'steer';
   window.addEventListener('clanker-ctrl-enter-changed', (ev: Event) => {
@@ -10131,6 +10056,122 @@
         body.textContent = String(msg.error || 'Could not answer while the main turn kept running.');
       }
     }
+  }
+
+  // ---------- Parallel branches ----------
+  // A non-interrupting send to a different model forks a linked chat (host: ChatRun.branchTurn). The parent
+  // turn shows where it split off and what the branch found; the branch chat shows where it came from.
+  let chatBranches: Array<Record<string, any>> = [];
+  let chatBranchOf: Record<string, any> | null = null;
+  const BRANCH_SVG = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M14 5.5C14 4.121 12.879 3 11.5 3C10.121 3 9 4.121 9 5.5C9 6.682 9.826 7.669 10.93 7.928C10.744 8.546 10.177 9 9.5 9H6.5C5.935 9 5.419 9.195 5 9.512V4.949C6.14 4.717 7 3.707 7 2.5C7 1.121 5.879 0 4.5 0C3.121 0 2 1.121 2 2.5C2 3.708 2.86 4.717 4 4.949V11.05C2.86 11.282 2 12.292 2 13.499C2 14.878 3.121 15.999 4.5 15.999C5.879 15.999 7 14.878 7 13.499C7 12.317 6.174 11.33 5.07 11.071C5.256 10.453 5.823 9.999 6.5 9.999H9.5C10.723 9.999 11.74 9.115 11.954 7.953C13.116 7.738 14 6.723 14 5.5ZM3 2.5C3 1.673 3.673 1 4.5 1C5.327 1 6 1.673 6 2.5C6 3.327 5.327 4 4.5 4C3.673 4 3 3.327 3 2.5ZM6 13.5C6 14.327 5.327 15 4.5 15C3.673 15 3 14.327 3 13.5C3 12.673 3.673 12 4.5 12C5.327 12 6 12.673 6 13.5ZM11.5 7C10.673 7 10 6.327 10 5.5C10 4.673 10.673 4 11.5 4C12.327 4 13 4.673 13 5.5C13 6.327 12.327 7 11.5 7Z"/></svg>';
+  const OPEN_SVG = '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M13.854 8.14576L8.854 3.14576C8.659 2.95076 8.342 2.95076 8.147 3.14576C7.952 3.34076 7.952 3.65776 8.147 3.85276L12.293 7.99876H2.5C2.224 7.99876 2 8.22276 2 8.49876C2 8.77476 2.224 8.99876 2.5 8.99876H12.293L8.147 13.1448C7.952 13.3398 7.952 13.6568 8.147 13.8518C8.245 13.9498 8.373 13.9978 8.501 13.9978C8.629 13.9978 8.757 13.9488 8.855 13.8518L13.855 8.85176C14.05 8.65676 14.05 8.33976 13.855 8.14476L13.854 8.14576Z"/></svg>';
+  const BRANCH_STATUS: Record<string, string> = { running: 'Working', done: 'Answered', stopped: 'Stopped', failed: 'Did not start' };
+  function branchModelChip(agent: string, label: string) {
+    const chip = document.createElement('span');
+    chip.className = 'chat-branch-model';
+    chip.dataset.agent = agent || '';
+    const svg = (window.AGENT_ICONS && window.AGENT_ICONS[agent]) || '';
+    if (svg) {
+      const icon = document.createElement('span');
+      icon.className = 'chat-branch-logo';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.innerHTML = svg;
+      chip.append(icon);
+    }
+    const name = document.createElement('span');
+    name.className = 'chat-branch-model-name';
+    name.textContent = label || agent || 'Model';
+    chip.append(name);
+    return chip;
+  }
+  function fillChatBranch(card: HTMLElement, b: Record<string, any>) {
+    const status = BRANCH_STATUS[b.status] ? String(b.status) : 'running';
+    card.dataset.status = status;
+    card.dataset.agent = String(b.agent || '');
+    const head = document.createElement('span');
+    head.className = 'chat-branch-head';
+    const icon = document.createElement('span');
+    icon.className = 'chat-branch-icon';
+    icon.innerHTML = BRANCH_SVG;
+    const kind = document.createElement('span');
+    kind.className = 'chat-branch-kind';
+    kind.textContent = 'Branch';
+    const pill = document.createElement('span');
+    pill.className = 'chat-branch-status';
+    pill.textContent = BRANCH_STATUS[status];
+    head.append(icon, kind, branchModelChip(String(b.agent || ''), String(b.modelLabel || '')), pill);
+    const prompt = document.createElement('span');
+    prompt.className = 'chat-branch-prompt';
+    prompt.textContent = String(b.prompt || '');
+    const foot = document.createElement('span');
+    foot.className = 'chat-branch-foot';
+    const note = document.createElement('span');
+    note.className = 'chat-branch-note';
+    const excerpt = String(b.excerpt || '').trim();
+    note.textContent = status === 'running'
+      ? `Read-only · ${b.parentLabel || 'the main agent'} keeps working`
+      : excerpt || (status === 'done' ? 'Open the branch to read the reply.' : '');
+    const open = document.createElement('span');
+    open.className = 'chat-branch-open';
+    open.append('Open branch');
+    const arrow = document.createElement('span');
+    arrow.className = 'chat-branch-arrow';
+    arrow.innerHTML = OPEN_SVG;
+    open.append(arrow);
+    foot.append(note, open);
+    card.replaceChildren(head, prompt, foot);
+    card.setAttribute('aria-label', `Branch to ${b.modelLabel || b.agent || 'another model'}: ${b.prompt || ''}. ${BRANCH_STATUS[status]}. Open branch chat.`);
+  }
+  function placeChatBranch(b: Record<string, any>) {
+    if (!b?.chatId) return;
+    let card = transcriptEl.querySelector<HTMLElement>(`.chat-branch[data-branch-chat="${CSS.escape(String(b.chatId))}"]`);
+    if (!card) {
+      const turn = transcriptEl.querySelector(`.msg-group-user[data-user-index="${Number(b.userIndex)}"]`)?.closest<HTMLElement>('.turn');
+      if (!turn) return; // older history not loaded yet; placed when that page arrives
+      const button = document.createElement('button');
+      button.type = 'button';
+      card = button;
+      card.className = 'chat-branch';
+      card.dataset.branchChat = String(b.chatId);
+      card.addEventListener('click', () => vscode.postMessage({ type: 'restoreChat', id: card!.dataset.branchChat }));
+      if (turn === currentTurnEl) appendBeforePending(turn, card);
+      else turn.appendChild(card);
+    }
+    fillChatBranch(card, b);
+  }
+  function placeBranchOrigin() {
+    const origin = chatBranchOf;
+    if (!origin?.chatId || transcriptEl.querySelector('.chat-branch-origin')) return;
+    const turn = transcriptEl.querySelector(`.msg-group-user[data-user-index="${Number(origin.userIndex) + 1}"]`)?.closest<HTMLElement>('.turn');
+    if (!turn) return;
+    const banner = document.createElement('button');
+    banner.type = 'button';
+    banner.className = 'chat-branch-origin';
+    banner.dataset.agent = String(origin.agent || '');
+    const icon = document.createElement('span');
+    icon.className = 'chat-branch-icon';
+    icon.innerHTML = BRANCH_SVG;
+    const text = document.createElement('span');
+    text.className = 'chat-branch-origin-text';
+    text.append('Branched off while ', branchModelChip(String(origin.agent || ''), String(origin.modelLabel || 'the main agent')), ' kept working');
+    const back = document.createElement('span');
+    back.className = 'chat-branch-open';
+    back.textContent = 'Back to main chat';
+    banner.append(icon, text, back);
+    banner.setAttribute('aria-label', `Branched off while ${origin.modelLabel || 'the main agent'} kept working. Back to main chat.`);
+    banner.addEventListener('click', () => vscode.postMessage({ type: 'restoreChat', id: origin.chatId }));
+    const before = turn.previousElementSibling?.classList.contains('model-handoff-divider') ? turn.previousElementSibling : turn;
+    before.before(banner);
+  }
+  function placeChatBranches() {
+    for (const b of chatBranches) placeChatBranch(b);
+    placeBranchOrigin();
+  }
+  function upsertChatBranch(b: Record<string, any>) {
+    if (!b?.chatId) return;
+    const at = chatBranches.findIndex((entry) => entry.chatId === b.chatId);
+    if (at >= 0) chatBranches[at] = b; else chatBranches.push(b);
+    placeChatBranch(b);
   }
 
   function steerTurnWithoutInterrupt(turn) {
@@ -10945,6 +10986,15 @@
     if (!selectedQueueKeys.size && !lastSelectedQueueKey) return;
     selectedQueueKeys.clear();
     lastSelectedQueueKey = null;
+    syncQueueSelectionUi();
+  }
+
+  function selectAllQueuePrompts() {
+    selectedQueueKeys.clear();
+    for (const row of queueStrip.querySelectorAll<ClankerQueueRowElement>('.turn-queue-item:not(.turn-queue-skeleton)')) {
+      if (!row.queueEntry?.editing && row.dataset.queueKey) selectedQueueKeys.add(row.dataset.queueKey);
+    }
+    lastSelectedQueueKey = [...selectedQueueKeys].at(-1) || null;
     syncQueueSelectionUi();
   }
 
@@ -12054,7 +12104,10 @@
       text.addEventListener('focus', () => showQueuePreview(text, row, scheduled));
       text.addEventListener('blur', closeQueuePreview);
       text.addEventListener('keydown', event => {
-        if (event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
+        if ((event.ctrlKey || event.metaKey) && !event.altKey && event.key.toLowerCase() === 'a') {
+          event.preventDefault();
+          selectAllQueuePrompts();
+        } else if (event.altKey && !event.ctrlKey && !event.metaKey && ['ArrowDown', 'ArrowUp'].includes(event.key)) {
           event.preventDefault();
           moveQueueRow(row, event.key === 'ArrowDown' ? 1 : -1);
         } else if (event.key === ' ' && !event.altKey) {
@@ -12138,6 +12191,31 @@
           });
         }
         if (menuItems.length) menuItems.push({ divider: true });
+        if (peopleAgentContacts.length) {
+          const keys = selectedQueueKeys.has(row.dataset.queueKey) ? selectedQueueKeys : new Set([row.dataset.queueKey]);
+          const picked = queueDotsCandidates().filter(item => keys.has(item.key));
+          const sources = picked.map(item => item.key);
+          const unavailable = !picked.length || picked.length !== keys.size;
+          const localOnly = picked.some(item => item.planMode || item.attCount);
+          const multiple = keys.size > 1;
+          // One item per connected Dot: the click is the whole confirmation, no picker in between.
+          const dotTitle = unavailable ? 'Select queued prompts or one-time schedules.' : 'Send prompts, attachments and local changes to Dot without sharing chat history';
+          menuItems.push(
+            ...peopleAgentContacts.map((contact, i) => ({
+              icon: AGENT_ICONS.dots, action: i ? `sendToDot-${i}` : 'sendToDot',
+              text: `Send ${multiple ? `${keys.size} prompts ` : ''}to ${peopleAgentContacts.length > 1 ? String(contact.name || 'Dot') : 'Dot'}`,
+              title: dotTitle, disabled: unavailable, run: () => sendQueueToDot(sources, String(contact.id)),
+            })),
+            {
+              icon: QUOTE_KIND_META.github.icon, action: 'githubPlan',
+              text: multiple ? `Create ${keys.size} GitHub PRs…` : 'Create GitHub PR…',
+              disabled: unavailable || localOnly,
+              title: localOnly ? 'Use Dot for plan mode and attachments.' : 'Review each public brief before creating a draft PR from published main',
+              run: () => vscode.postMessage({ type: 'dotsGithubPlan', chatId: currentChatId, keys: sources }),
+            },
+            { divider: true },
+          );
+        }
         menuItems.push(
           {
             pair: [
@@ -12176,6 +12254,9 @@
             action: 'selectPrompt',
             run: () => handleQueueModifierClick({ ctrlKey: true }, row),
           },
+          ...(rows.length > 1 && rows.some(item => !item.queueEntry?.editing && !selectedQueueKeys.has(item.dataset.queueKey)) ? [{
+            icon: QUEUE_ICONS.select, text: 'Select all prompts', action: 'selectAllPrompts', run: selectAllQueuePrompts,
+          }] : []),
           { divider: true },
           { icon: QUEUE_ICONS.remove, text: 'Delete', action: 'delete', danger: true, run: () => deleteQueueRow(row, scheduled) },
         );
@@ -12471,6 +12552,7 @@
     if (queueGrip.hidden !== hidden) queueGrip.hidden = hidden;
     if (queueStrip.dataset.chatId !== (currentChatId || '') || hidden) {
       if (queueMenuRow) closeImageMenu?.();
+      if (queueDotsState.open) resetQueueDotsSend();
       queueStrip.classList.remove('is-sorting', 'is-searching');
       queueSearchOpen = false;
       queueSearchQuery = '';
@@ -12593,49 +12675,16 @@
           : turnQueue.slice(0, 3).map((t) => t.text);
         routineUI?.openSplitPopover(splitBtn, seeds);
       });
-      const dotsBtn = document.createElement('button');
-      dotsBtn.type = 'button';
-      dotsBtn.className = 'turn-queue-btn is-icon queue-dots-btn';
-      dotsBtn.innerHTML = AGENT_ICONS.dots || '●';
-      dotsBtn.title = 'Hand queued prompts to Dot / Astra (parallel tasks, no git push)';
-      dotsBtn.setAttribute('aria-label', 'Send queued prompts to Dot');
-      dotsBtn.hidden = !peopleAgentContacts.length;
-      dotsBtn.addEventListener('click', () => openQueueDotsPopover(dotsBtn));
-      const githubBtn = document.createElement('button');
-      githubBtn.type = 'button';
-      githubBtn.className = 'turn-queue-btn queue-github-plan-btn';
-      githubBtn.textContent = 'GitHub';
-      githubBtn.title = 'Plan from published GitHub main; private briefs, local changes, chat context, and attachments stay local';
-      githubBtn.hidden = !peopleAgentContacts.length;
-      githubBtn.addEventListener('click', () => {
-        const candidates = queueDotsCandidates();
-        const picked = candidates.filter((item) => selectedQueueKeys.has(item.key));
-        const item = picked.length === 1 ? picked[0] : !picked.length && candidates.length === 1 ? candidates[0] : null;
-        if (!item) { showToast('Select one queued task for a GitHub plan.'); return; }
-        if (item.planMode || item.attCount) { showToast('Use local Dot delivery for plan-mode or attachment-bearing tasks.'); return; }
-        vscode.postMessage({ type: 'dotsGithubPlan', chatId: currentChatId, key: item.key });
-      });
       // The pill sits where the search button was: opening swaps one for the other, in the header's free space.
-      head.append(title, selectBar, undoGrouping, dotsBtn, githubBtn, splitBtn, compactBtn, searchBar, searchBtn, transport);
+      head.append(title, selectBar, undoGrouping, splitBtn, compactBtn, searchBar, searchBtn, transport);
       queueStrip.append(head);
     }
     const title = head.querySelector(':scope > span'), label = turnQueueTitle();
     if (title.textContent !== label) title.textContent = label;
     const compactBtn = head.querySelector<HTMLElement>('.queue-compact-btn');
-    const dotsBtn = head.querySelector<HTMLElement>('.queue-dots-btn');
-    const githubBtn = head.querySelector<HTMLElement>('.queue-github-plan-btn');
-    if (githubBtn) {
-      const hideGithub = !peopleAgentContacts.length || (!queued.length && !scheduled.length);
-      if (githubBtn.hidden !== hideGithub) githubBtn.hidden = hideGithub;
-    }
     const searchBtn = head.querySelector<HTMLElement>('.queue-search-btn');
     const transport = head.querySelector<HTMLElement>('.queue-transport');
     const showTransport = queued.length > 0 || scheduled.length > 0;
-    if (dotsBtn) {
-      const showDots = peopleAgentContacts.length > 0 && showTransport;
-      if (dotsBtn.hidden !== !showDots) dotsBtn.hidden = !showDots;
-      if (!showDots && queueDotsState.open) closeQueueDotsPopover();
-    }
     const lastGrouping = deletedQueueStack.findLast(item => item.kind === 'combineBatch' && item.chatId === currentChatId);
     const undoVisible = queuePaused && lastGrouping?.afterIds.length > 0 && lastGrouping.afterIds.every(id => queued.some(turn => turn.id === id));
     const undoGroupingBtn = head.querySelector<HTMLElement>('.queue-group-undo');
@@ -14049,12 +14098,13 @@
   const normImageKey = (file) => String(file || '').replaceAll('\\', '/').replace(/\/+/g, '/').trim();
   const canMarkupChatImage = (ext) => /^(?:png|jpe?g|webp|avif|bmp)$/i.test(String(ext || ''));
   const IMAGE_SKEL_ICON = '<svg class="chat-image-skel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><circle cx="9" cy="9.5" r="1.5"/><path d="M21 15.5 16.5 11 9.5 18"/><path d="M12.5 15 10 12.5 4.5 18"/></svg>';
+  const EXPAND_ICON = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.75 2.75h3.5v3.5M6.25 13.25h-3.5v-3.5M13.25 2.75 9 7M2.75 13.25 7 9"/></svg>';
   function chatImageCardHtml({ file, ext, label, explicit }) {
     const shown = label || file.split(/[\\/]/).pop() || file;
     const markBtn = canMarkupChatImage(ext)
       ? `<button type="button" class="chat-image-markup" title="Mark up &amp; answer" aria-label="Mark up ${escapeHtml(shown)}">${MARKUP_ICON}</button>`
       : '';
-    return `<figure class="chat-image-card is-loading${ext === 'svg' ? ' is-svg' : ''}" data-path="${escapeHtml(file)}" data-label="${escapeHtml(shown)}" data-ext="${escapeHtml(ext)}" data-explicit="${explicit ? '1' : '0'}" aria-busy="true"><div class="chat-image-head"><figcaption class="chat-image-caption" title="${escapeHtml(shown)}">${escapeHtml(shown)}</figcaption><div class="chat-image-actions">${markBtn}<button type="button" class="chat-image-download" title="Download" aria-label="Download ${escapeHtml(shown)}">${DOWNLOAD_ICON}</button><button type="button" class="chat-image-popout" title="Open in VS Code" aria-label="Open ${escapeHtml(shown)} in VS Code">${OPEN_ICON}</button></div></div><button type="button" class="chat-image-stage" aria-label="Preview ${escapeHtml(shown)}" title="${escapeHtml(shown)}"><span class="chat-image-skeleton" aria-hidden="true">${IMAGE_SKEL_ICON}</span></button></figure>`;
+    return `<figure class="chat-image-card is-loading${ext === 'svg' ? ' is-svg' : ''}" data-path="${escapeHtml(file)}" data-label="${escapeHtml(shown)}" data-ext="${escapeHtml(ext)}" data-explicit="${explicit ? '1' : '0'}" aria-busy="true"><div class="chat-image-head"><figcaption class="chat-image-caption" title="${escapeHtml(shown)}">${escapeHtml(shown)}</figcaption><div class="chat-image-actions">${markBtn}<button type="button" class="chat-image-download" title="Download" aria-label="Download ${escapeHtml(shown)}">${DOWNLOAD_ICON}</button><button type="button" class="chat-image-popout" title="Open in VS Code" aria-label="Open ${escapeHtml(shown)} in VS Code">${OPEN_ICON}</button></div></div><button type="button" class="chat-image-stage" aria-label="Preview ${escapeHtml(shown)}" title="${escapeHtml(shown)}"><span class="chat-image-skeleton" aria-hidden="true">${IMAGE_SKEL_ICON}</span></button><div class="chat-image-folio-bar"><div class="chat-image-folio-pill">${markBtn}<button type="button" class="chat-image-download" title="Download" aria-label="Download ${escapeHtml(shown)}">${DOWNLOAD_ICON}</button><button type="button" class="chat-image-popout" title="Open in VS Code" aria-label="Open ${escapeHtml(shown)} in VS Code">${OPEN_ICON}</button></div><button type="button" class="chat-image-expand chat-image-folio-pill is-single" title="Expand preview" aria-label="Expand ${escapeHtml(shown)}">${EXPAND_ICON}</button></div></figure>`;
   }
   function fileBadge(ref: string, label?: string, { explicit = false, bare = false } = {}) {
     if (!ref || /^(https?|mailto|javascript|data):|^#/i.test(String(ref).trim())) return null;
@@ -15190,7 +15240,7 @@
   function parseReconnectNotice(text, explicitKind = '') {
     const raw = String(text || '').trim();
     if (!raw) return null;
-    const attempt = /^Reconnecting\s*(?:\.{3}|…)?\s*(\d+)\s*\/\s*(\d+)(?:\s*\((.+)\))?\s*$/i.exec(raw);
+    const attempt = /^Reconnecting\s*(?:\.{3}|…)?\s*(\d+)\s*\/\s*(\d+)(?:\s*\((.+)\))?\.?\s*$/i.exec(raw);
     if (attempt) {
       const reason = attempt[3]?.trim() || '';
       const short = reason && reason.length <= 40 ? ` (${reason})` : '';
@@ -17682,12 +17732,36 @@
     } catch {
       const area = document.createElement('textarea');
       area.value = text; area.style.cssText = 'position:fixed;opacity:0;pointer-events:none';
-      document.body.appendChild(area); area.select();
+      (document.querySelector('dialog.cui-inspector[open]') || document.body).appendChild(area); area.select();
       const ok = document.execCommand('copy');
       area.remove();
       if (!ok) { showToast('Could not copy to the clipboard.', { error: true }); return; }
     }
     showToast(`Copied ${noun || 'text'}.`);
+  }
+  function inspectBlockSource(source: string) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'cui-inspector';
+    dialog.setAttribute('aria-label', 'Inspect JSON');
+    dialog.innerHTML = '<header><strong>Source JSON</strong><button type="button">Copy JSON</button><button type="button">Close</button></header><pre class="cui-raw"></pre>';
+    const [copy, close] = dialog.querySelectorAll('button');
+    const pre = dialog.querySelector('pre');
+    try { pre.textContent = JSON.stringify(JSON.parse(source), null, 2); }
+    catch { pre.textContent = source; }
+    copy.onclick = () => { void copyToClipboard(source, 'JSON'); };
+    close.onclick = () => dialog.close();
+    dialog.addEventListener('close', () => dialog.remove(), { once: true });
+    document.body.append(dialog);
+    dialog.showModal();
+  }
+  function downloadChartSvg(chart: HTMLElement) {
+    const title = chart.querySelector('.cui-title, .cui-subtitle-head')?.textContent || chart.dataset.cuiType || 'chart';
+    const name = title.trim().replace(/[^\p{L}\p{N} _.-]+/gu, '_').slice(0, 100) + '.svg';
+    const svg = window.ClankerUiBlocks.chartSvg(chart);
+    const reader = new FileReader();
+    reader.onload = () => vscode.postMessage({ type: 'downloadAttachment', name, dataUrl: reader.result });
+    reader.onerror = () => showToast('Could not export this chart.', { error: true });
+    reader.readAsDataURL(new Blob([svg], { type: 'image/svg+xml' }));
   }
   function selectionUnderPointer(event) {
     const selection = window.getSelection?.();
@@ -17697,7 +17771,7 @@
     return hit ? selection.toString() : '';
   }
   document.addEventListener('contextmenu', (event) => {
-    if (event.defaultPrevented || event.shiftKey || event.pointerType === 'touch' || !window.copyTargets) return;
+    if (event.defaultPrevented || event.shiftKey || event.pointerType === 'touch' || !window.copyTargets || (event.target as Element)?.closest?.('.cui-inspector')) return;
     const evTarget = event.target as Element | null;
     if (evTarget?.closest?.('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
     const targets = window.copyTargets.targetsAt(evTarget, { selection: selectionUnderPointer(event) });
@@ -17722,6 +17796,16 @@
         default: return { icon: COPY_ICON, text: target.label, action: 'copy', hint: target.hint, run: () => { void copyToClipboard(target.text, target.noun); } };
       }
     });
+    const block = evTarget?.closest<HTMLElement>('.cui-card:not(.is-streaming)');
+    const source = block && window.ClankerUiBlocks?.sourceFor?.(block);
+    if (source) {
+      const chart = evTarget.closest<HTMLElement>('.cui-subcard, .cui-card');
+      if (entries.length) entries.unshift({ divider: true });
+      entries.unshift({ icon: OPEN_ICON, text: 'Inspect JSON', action: 'inspect-json', run: () => inspectBlockSource(source) });
+      if (chart?.matches('.cui-type-chart, .cui-type-plot, .cui-type-flowchart, .cui-type-timeline')) {
+        entries.unshift({ icon: DOWNLOAD_ICON, text: 'Download SVG', action: 'download-svg', run: () => downloadChartSvg(chart) });
+      }
+    }
     if (badge && !badge.dataset.line && (badge.dataset.ext === 'pdf'
       || ['text', 'doc', 'docx'].includes(attachmentDocKind({ name: badge.dataset.path }, { requireUri: false })))) {
       entries.unshift({ icon: MARKUP_ICON, text: 'Review in preview', action: 'review-preview', run: () => openChatAttachmentGallery(badge) });
@@ -17746,7 +17830,7 @@
       else entries.unshift(bgEntry);
     }
     if (!entries.length) { closeImageMenu?.(); return; }
-    showContextMenu(event.clientX, event.clientY, (runningToolCard || pendingTaskPill) ? 'Task actions' : quoteCard ? 'Quote actions' : 'Copy actions', entries);
+    showContextMenu(event.clientX, event.clientY, (runningToolCard || pendingTaskPill) ? 'Task actions' : quoteCard ? 'Quote actions' : block ? 'Visual actions' : 'Copy actions', entries);
   });
 
   function formatTime(at) {
@@ -18448,6 +18532,7 @@
     divider.setAttribute('aria-label', `Context handoff from ${handoff.from.label} to ${handoff.to.label}`);
     const capsule = document.createElement('div');
     capsule.className = 'model-handoff-status';
+    capsule.innerHTML = RECOVERY_ICONS.handoff + '<span>Model</span>';
     const route = document.createElement('span');
     route.className = 'model-handoff-route';
     const model = ({ agent, label }, side) => {
@@ -18455,16 +18540,6 @@
       node.className = `model-handoff-model is-${side}`;
       node.dataset.agent = agent;
       node.title = label;
-      const svg = (window.AGENT_ICONS && window.AGENT_ICONS[agent]) || '';
-      if (svg) {
-        const icon = document.createElement('span');
-        icon.className = 'model-handoff-icon';
-        icon.setAttribute('aria-hidden', 'true');
-        icon.innerHTML = svg;
-        node.append(icon);
-      } else {
-        node.classList.add('is-fallback');
-      }
       const name = document.createElement('span');
       name.className = 'model-handoff-label';
       name.textContent = label;
@@ -18482,7 +18557,7 @@
     else turn.before(divider);
   }
 
-  const BILLING_KEY_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5.5" cy="8" r="3"/><path d="M8.5 8H14M12 8v2.2M14 8v1.6"/></svg>';
+  const BILLING_KEY_SVG = '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3l0 -8" /><path d="M3 10l18 0" /><path d="M7 15l.01 0" /><path d="M11 15l2 0" /></svg>';
 
   /** Quiet between-turns divider shown once when Gemini switches between Antigravity CLI and an API key. Always visible across all detail levels. */
   function insertBillingSwitch(turn, sw, afterEl = null) {
@@ -18505,22 +18580,17 @@
 
     const capsule = document.createElement('div');
     capsule.className = 'model-handoff-status billing-switch-status';
+    capsule.innerHTML = BILLING_KEY_SVG + '<span>Billing</span>';
     const route = document.createElement('span');
     route.className = 'model-handoff-route';
 
     const endpoint = (side, spec) => {
       const node = document.createElement('span');
       node.className = `model-handoff-model billing-switch-end is-${side} is-${spec.mode || 'subscription'}`;
-      const icon = document.createElement('span');
-      icon.className = 'model-handoff-icon billing-switch-icon';
-      icon.setAttribute('aria-hidden', 'true');
-      icon.innerHTML = spec.mode === 'api'
-        ? BILLING_KEY_SVG
-        : ((window.AGENT_ICONS && window.AGENT_ICONS.gemini) || BILLING_KEY_SVG);
       const label = document.createElement('span');
       label.className = 'model-handoff-label';
       label.textContent = spec.hint ? `${spec.label} · …${spec.hint}` : spec.label;
-      node.append(icon, label);
+      node.append(label);
       return node;
     };
 
@@ -18944,7 +19014,7 @@
   }
 
   const CONTINUE_PROMPT_RE = /^\s*continue\s*[.!]?\s*$/i;
-  const CONTINUE_ARROW_ICON = '<svg class="turn-continue-ico" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.2 2.5v4.2a2.5 2.5 0 0 0 2.5 2.5h5.2"/><path d="m8.6 6.8 2.4 2.4-2.4 2.4"/></svg>';
+  const CONTINUE_ARROW_ICON = '<svg class="turn-continue-ico" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.25 0.5v4a2.5 2.5 0 0 0 2.5 2.5h5.25"/><path d="m8.6 4.6 2.4 2.4-2.4 2.4"/></svg>';
 
   function isStandaloneContinuePrompt(text: string, files: any[] = [], { background = false, importedShare = false } = {}) {
     if (background || importedShare || (Array.isArray(files) && files.length > 0)) return false;
@@ -18984,18 +19054,11 @@
       if (restoreClientTurns) restoreClientTurns.set(clientTurnId, marker);
     }
 
-    const dot = document.createElement('span');
-    dot.className = 'turn-continue-dot';
-    dot.setAttribute('aria-hidden', 'true');
-
     const label = document.createElement('span');
     label.className = 'turn-continue-label';
-    label.appendChild(cloneHtmlFragment(CONTINUE_ARROW_ICON));
-    const textEl = document.createElement('span');
-    textEl.textContent = 'Continued';
-    label.append(textEl);
+    label.textContent = 'Continued';
 
-    marker.append(dot, label);
+    marker.append(cloneHtmlFragment(CONTINUE_ARROW_ICON), label);
 
     if (scheduled || at) {
       const meta = document.createElement('span');
@@ -21717,7 +21780,7 @@
     monitor: lineIcon('<path d="M1.75 8h3l1.5-4 3 8 1.5-4h3.5"/>'),
     stop: lineIcon('<circle cx="8" cy="8" r="5.5"/><rect x="6" y="6" width="4" height="4" rx="0.8" fill="currentColor"/>'),
     plug: lineIcon('<path d="M6 2.5v3M10 2.5v3M4.5 5.5h7V8a3.5 3.5 0 0 1-7 0zM8 11.5V14"/>'),
-    worktree: lineIcon('<circle cx="4.5" cy="4" r="1.5"/><circle cx="4.5" cy="12" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.5v5M11.5 7.5c0 2.5-3 2-7 3.5"/>'),
+    worktree: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M12.854 14.8542L14.854 12.8542C15.049 12.6592 15.049 12.3422 14.854 12.1472L12.854 10.1472C12.659 9.95223 12.342 9.95223 12.147 10.1472C11.952 10.3422 11.952 10.6592 12.147 10.8542L13.293 12.0002H8.5C8.225 12.0002 8 11.7752 8 11.5002V5.50023C8 5.22523 8.225 5.00023 8.5 5.00023H13.293L12.147 6.14623C12.049 6.24423 12.001 6.37223 12.001 6.50023C12.001 6.62823 12.05 6.75623 12.147 6.85423C12.342 7.04923 12.659 7.04923 12.854 6.85423L14.854 4.85423C15.049 4.65923 15.049 4.34223 14.854 4.14723L12.854 2.14723C12.659 1.95223 12.342 1.95223 12.147 2.14723C11.952 2.34223 11.952 2.65923 12.147 2.85423L13.293 4.00023H8.5C7.673 4.00023 7 4.67323 7 5.50023V8.00023H1.5C1.224 8.00023 1 8.22423 1 8.50023C1 8.77623 1.224 9.00023 1.5 9.00023H7V11.5002C7 12.3272 7.673 13.0002 8.5 13.0002H13.293L12.147 14.1462C12.049 14.2442 12.001 14.3722 12.001 14.5002C12.001 14.6282 12.05 14.7562 12.147 14.8542C12.342 15.0492 12.659 15.0492 12.854 14.8542Z"/></svg>',
     remote: lineIcon('<path d="M9 2 3.5 9H7.5L7 14l5.5-7h-4z"/>'),
     delete: lineIcon('<path d="M3 4.5h10M6 4.5V3.25A1.25 1.25 0 0 1 7.25 2h1.5A1.25 1.25 0 0 1 10 3.25V4.5M4.5 4.5l.7 8.5a1.25 1.25 0 0 0 1.25 1.15h3.1a1.25 1.25 0 0 0 1.25-1.15l.7-8.5"/>'),
     move: lineIcon('<path d="M3 8h9.5M9 4.5 12.5 8 9 11.5"/>'),
@@ -21725,7 +21788,7 @@
     mode: lineIcon('<path d="M2.5 5h11M2.5 11h11"/><circle cx="6" cy="5" r="1.5" fill="currentColor"/><circle cx="10.5" cy="11" r="1.5" fill="currentColor"/>'),
     memory: lineIcon('<path d="M4 2.5h8a1 1 0 0 1 1 1v10.5l-5-3-5 3V3.5a1 1 0 0 1 1-1Z"/>'),
     lsp: lineIcon('<path d="M5.5 3.5C4 3.5 4 5 4 6.25S2.5 8 2.5 8s1.5.5 1.5 1.75S4 12.5 5.5 12.5M10.5 3.5c1.5 0 1.5 1.5 1.5 2.75S13.5 8 13.5 8s-1.5.5-1.5 1.75 0 2.75-1.5 2.75"/>'),
-    git: lineIcon('<circle cx="4.5" cy="4" r="1.5"/><circle cx="4.5" cy="12" r="1.5"/><circle cx="11.5" cy="6" r="1.5"/><path d="M4.5 5.5v5M11.5 7.5c0 2.5-3 2-7 3.5"/>'),
+    git: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M21 8.25C21 6.1815 19.3185 4.5 17.25 4.5C15.1815 4.5 13.5 6.1815 13.5 8.25C13.5 10.023 14.739 11.5035 16.395 11.892C16.116 12.819 15.2655 13.5 14.25 13.5H9.75C8.9025 13.5 8.1285 13.7925 7.5 14.268V7.4235C9.21 7.0755 10.5 5.5605 10.5 3.75C10.5 1.6815 8.8185 0 6.75 0C4.6815 0 3 1.6815 3 3.75C3 5.562 4.29 7.0755 6 7.4235V16.575C4.29 16.923 3 18.438 3 20.2485C3 22.317 4.6815 23.9985 6.75 23.9985C8.8185 23.9985 10.5 22.317 10.5 20.2485C10.5 18.4755 9.261 16.995 7.605 16.6065C7.884 15.6795 8.7345 14.9985 9.75 14.9985H14.25C16.0845 14.9985 17.61 13.6725 17.931 11.9295C19.674 11.607 21 10.0845 21 8.25ZM4.5 3.75C4.5 2.5095 5.5095 1.5 6.75 1.5C7.9905 1.5 9 2.5095 9 3.75C9 4.9905 7.9905 6 6.75 6C5.5095 6 4.5 4.9905 4.5 3.75ZM9 20.25C9 21.4905 7.9905 22.5 6.75 22.5C5.5095 22.5 4.5 21.4905 4.5 20.25C4.5 19.0095 5.5095 18 6.75 18C7.9905 18 9 19.0095 9 20.25ZM17.25 10.5C16.0095 10.5 15 9.4905 15 8.25C15 7.0095 16.0095 6 17.25 6C18.4905 6 19.5 7.0095 19.5 8.25C19.5 9.4905 18.4905 10.5 17.25 10.5Z"/></svg>',
   };
   // A tool that only waits: a Monitor/TaskOutput poll, or a shell that is just a sleep. Returns the seconds a leading
   // `sleep N` promises (0 when unknown), or null when the tool does real work.
@@ -23340,53 +23403,134 @@
     claude: 'npm install -g @anthropic-ai/claude-code',
     codex: 'npm install -g @openai/codex',
   };
-  const WARN_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.75 15 14.25H1z"/><path d="M8 6.25v3.5"/><path d="M8 11.9v.1"/></svg>';
+  // FB2 Remix (approved from Atlas): Tabler Icons Outline (MIT) + inline collapsible recovery layout.
+  const RECOVERY_ICONS: Record<string, string> = {
+    'handoff': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3l4 4l-4 4" /><path d="M10 7l10 0" /><path d="M8 13l-4 4l4 4" /><path d="M4 17l9 0" /></svg>',
+    'reset': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 20.777a8.942 8.942 0 0 1 -2.48 -.969" /><path d="M14 3.223a9.003 9.003 0 0 1 0 17.554" /><path d="M4.579 17.093a8.961 8.961 0 0 1 -1.227 -2.592" /><path d="M3.124 10.5c.16 -.95 .468 -1.85 .9 -2.675l.169 -.305" /><path d="M6.907 4.579a8.954 8.954 0 0 1 3.093 -1.356" /><path d="M12 8v4l3 3" /></svg>',
+    'interrupted': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v12a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -12" /><path d="M14 6a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v12a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -12" /></svg>',
+    'warning': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4" /><path d="M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0" /><path d="M12 16h.01" /></svg>',
+    'unsupported': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4" /><path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2" /><path d="M12 17v.01" /><path d="M12 14a1.5 1.5 0 1 0 -1.14 -2.474" /></svg>',
+    'logs': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 3v4a1 1 0 0 0 1 1h4" /><path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2" /><path d="M9 17h6" /><path d="M9 13h6" /></svg>',
+    'daemon': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 16l-4 4" /><path d="M7 12l5 5l-1.5 1.5a3.536 3.536 0 1 1 -5 -5l1.5 -1.5" /><path d="M17 12l-5 -5l1.5 -1.5a3.536 3.536 0 1 1 5 5l-1.5 1.5" /><path d="M3 21l2.5 -2.5" /><path d="M18.5 5.5l2.5 -2.5" /><path d="M10 11l-2 2" /><path d="M13 14l-2 2" /><path d="M16 16l4 4" /></svg>',
+    'btn-calendar': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 21h-4.5a2 2 0 0 1 -2 -2v-12a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v3" /><path d="M16 3v4" /><path d="M8 3v4" /><path d="M4 11h10" /><path d="M14 18a4 4 0 1 0 8 0a4 4 0 1 0 -8 0" /><path d="M18 16.5v1.5l.5 .5" /></svg>',
+    'auth-hold': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16.555 3.843l3.602 3.602a2.877 2.877 0 0 1 0 4.069l-2.643 2.643a2.877 2.877 0 0 1 -4.069 0l-.301 -.301l-6.558 6.558a2 2 0 0 1 -1.239 .578l-.175 .008h-1.172a1 1 0 0 1 -.993 -.883l-.007 -.117v-1.172a2 2 0 0 1 .467 -1.284l.119 -.13l.414 -.414h2v-2h2v-2l2.144 -2.144l-.301 -.301a2.877 2.877 0 0 1 0 -4.069l2.643 -2.643a2.877 2.877 0 0 1 4.069 0" /><path d="M15 9h.01" /></svg>',
+    'budget': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 8v-3a1 1 0 0 0 -1 -1h-10a2 2 0 0 0 0 4h12a1 1 0 0 1 1 1v3m0 4v3a1 1 0 0 1 -1 1h-12a2 2 0 0 1 -2 -2v-12" /><path d="M20 12v4h-4a2 2 0 0 1 0 -4h4" /></svg>',
+    'capacity': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l-8 4l8 4l8 -4l-8 -4" /><path d="M4 12l8 4l8 -4" /><path d="M4 16l8 4l8 -4" /></svg>',
+    'keys-exhausted': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.17 6.159l2.316 -2.316a2.877 2.877 0 0 1 4.069 0l3.602 3.602a2.877 2.877 0 0 1 0 4.069l-2.33 2.33" /><path d="M14.931 14.948a2.863 2.863 0 0 1 -1.486 -.79l-.301 -.302l-6.558 6.558a2 2 0 0 1 -1.239 .578l-.175 .008h-1.172a1 1 0 0 1 -.993 -.883l-.007 -.117v-1.172a2 2 0 0 1 .467 -1.284l.119 -.13l.414 -.414h2v-2h2v-2l2.144 -2.144l-.301 -.301a2.863 2.863 0 0 1 -.794 -1.504" /><path d="M15 9h.01" /><path d="M3 3l18 18" /></svg>',
+    'located': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 19h-6a2 2 0 0 1 -2 -2v-11a2 2 0 0 1 2 -2h4l3 3h7a2 2 0 0 1 2 2v4" /><path d="M15 19l2 2l4 -4" /></svg>',
+    'missing': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9l3 3l-3 3" /><path d="M13 15l3 0" /><path d="M3 6a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2l0 -12" /></svg>',
+    'offline': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 18l.01 0" /><path d="M9.172 15.172a4 4 0 0 1 5.656 0" /><path d="M6.343 12.343a7.963 7.963 0 0 1 3.864 -2.14m4.163 .155a7.965 7.965 0 0 1 3.287 2" /><path d="M3.515 9.515a12 12 0 0 1 3.544 -2.455m3.101 -.92a12 12 0 0 1 10.325 3.374" /><path d="M3 3l18 18" /></svg>',
+    'paused': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 6a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v12a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -12" /><path d="M14 6a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v12a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1l0 -12" /></svg>',
+    'poll': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12h-8a1 1 0 1 0 -1 1v8a9 9 0 0 0 9 -9" /><path d="M16 9a5 5 0 1 0 -7 7" /><path d="M20.486 9a9 9 0 1 0 -11.482 11.495" /></svg>',
+    'provider-budget': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21l18 0" /><path d="M3 10l18 0" /><path d="M5 6l7 -3l7 3" /><path d="M4 10l0 11" /><path d="M20 10l0 11" /><path d="M8 14l0 3" /><path d="M12 14l0 3" /><path d="M16 14l0 3" /></svg>',
+    'quota-antigravity': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 17h11" /><path d="M6 20v-2a6 6 0 1 1 12 0v2a1 1 0 0 1 -1 1h-10a1 1 0 0 1 -1 -1" /><path d="M6 4v2a6 6 0 1 0 12 0v-2a1 1 0 0 0 -1 -1h-10a1 1 0 0 0 -1 1" /></svg>',
+    'restored': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 18l.01 0" /><path d="M9.172 15.172a4 4 0 0 1 5.656 0" /><path d="M6.343 12.343a8 8 0 0 1 11.314 0" /><path d="M3.515 9.515c4.686 -4.687 12.284 -4.687 17 0" /></svg>',
+    'retry-countdown': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0" /><path d="M12 12h3.5" /><path d="M12 7v5" /></svg>',
+    'retrying': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4" /><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4" /></svg>',
+    'service': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 12h-6a3 3 0 0 1 -3 -3v-2c0 -1.083 .574 -2.033 1.435 -2.56m3.565 -.44h10a3 3 0 0 1 3 3v2a3 3 0 0 1 -3 3h-2" /><path d="M16 12h2a3 3 0 0 1 3 3v2m-1.448 2.568a2.986 2.986 0 0 1 -1.552 .432h-12a3 3 0 0 1 -3 -3v-2a3 3 0 0 1 3 -3h6" /><path d="M7 8v.01" /><path d="M7 16v.01" /><path d="M3 3l18 18" /></svg>',
+    'verify': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a12 12 0 0 0 8.5 3a12 12 0 0 1 -8.5 15a12 12 0 0 1 -8.5 -15a12 12 0 0 0 8.5 -3" /><path d="M12 8v4" /><path d="M12 16v.01" /></svg>',
+    twist: '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6 -6l6 6" /></svg>',
+    mini: '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6l6 -6" /></svg>',
+    'btn-retry': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4" /><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4" /></svg>',
+    'btn-cancel': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 7a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v10a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2l0 -10" /></svg>',
+    'btn-verify': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6" /><path d="M11 13l9 -9" /><path d="M15 4h5v5" /></svg>',
+    'btn-locate': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0" /><path d="M21 21l-6 -6" /></svg>',
+    'btn-copy': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 9.667a2.667 2.667 0 0 1 2.667 -2.667h8.666a2.667 2.667 0 0 1 2.667 2.667v8.666a2.667 2.667 0 0 1 -2.667 2.667h-8.666a2.667 2.667 0 0 1 -2.667 -2.667l0 -8.666" /><path d="M4.012 16.737a2.005 2.005 0 0 1 -1.012 -1.737v-10c0 -1.1 .9 -2 2 -2h10c.75 0 1.158 .385 1.5 1" /></svg>',
+    'btn-key': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16.555 3.843l3.602 3.602a2.877 2.877 0 0 1 0 4.069l-2.643 2.643a2.877 2.877 0 0 1 -4.069 0l-.301 -.301l-6.558 6.558a2 2 0 0 1 -1.239 .578l-.175 .008h-1.172a1 1 0 0 1 -.993 -.883l-.007 -.117v-1.172a2 2 0 0 1 .467 -1.284l.119 -.13l.414 -.414h2v-2h2v-2l2.144 -2.144l-.301 -.301a2.877 2.877 0 0 1 0 -4.069l2.643 -2.643a2.877 2.877 0 0 1 4.069 0" /><path d="M15 9h.01" /></svg>',
+    'btn-arrow': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12l14 0" /><path d="M13 18l6 -6" /><path d="M13 6l6 6" /></svg>',
+    'btn-settings': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.325 4.317c.426 -1.756 2.924 -1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543 -.94 3.31 .826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756 .426 1.756 2.924 0 3.35a1.724 1.724 0 0 0 -1.066 2.573c.94 1.543 -.826 3.31 -2.37 2.37a1.724 1.724 0 0 0 -2.572 1.065c-.426 1.756 -2.924 1.756 -3.35 0a1.724 1.724 0 0 0 -2.573 -1.066c-1.543 .94 -3.31 -.826 -2.37 -2.37a1.724 1.724 0 0 0 -1.065 -2.572c-1.756 -.426 -1.756 -2.924 0 -3.35a1.724 1.724 0 0 0 1.066 -2.573c-.94 -1.543 .826 -3.31 2.37 -2.37c1 .608 2.296 .07 2.572 -1.065" /><path d="M9 12a3 3 0 1 0 6 0a3 3 0 0 0 -6 0" /></svg>',
+    'btn-close': '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6l-12 12" /><path d="M6 6l12 12" /></svg>',
+  };
+  function setRecoveryMark(card: Element | null, tint: 'warn' | 'danger' | 'ok', iconKey: string) {
+    if (!card) return;
+    (card as HTMLElement).dataset.tint = tint;
+    const mark = card.querySelector('.recovery-mark');
+    if (mark) mark.innerHTML = RECOVERY_ICONS[iconKey] || '';
+  }
+  function makeRecoveryIcon(key: string, cls = ''): HTMLElement {
+    const el = document.createElement('i');
+    if (cls) el.className = cls;
+    el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = RECOVERY_ICONS[key] || '';
+    return el;
+  }
+  function makeRecoveryBtn(label: string, className: string, iconKey: string, primary = false): HTMLButtonElement {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = className;
+    if (primary) btn.classList.add(className.includes('context-compact') ? 'auth-hold-primary' : 'recovery-primary');
+    const txt = document.createElement('span');
+    txt.textContent = label;
+    btn.append(makeRecoveryIcon(`btn-${iconKey}`), txt);
+    return btn;
+  }
+  function wrapRecoveryCard(card: HTMLElement, { tint, iconKey, title, summaryClass, copyNodes, actionNodes, actionsClass, wide = false, open = true }: {
+    tint: 'warn' | 'danger' | 'ok';
+    iconKey: string;
+    title: string;
+    summaryClass: string;
+    copyNodes: Node[];
+    actionNodes: Node[];
+    actionsClass: string;
+    wide?: boolean;
+    open?: boolean;
+  }) {
+    card.dataset.tint = tint;
+    const details = document.createElement('details');
+    details.className = 'recovery-disclosure';
+    details.open = open;
+    const summary = document.createElement('summary');
+    summary.className = summaryClass;
+    const titleSpan = document.createElement('span');
+    titleSpan.textContent = title;
+    // Use <i> for mark/chevron so `.setup-head span` keeps matching the title text cleanly.
+    summary.append(makeRecoveryIcon(iconKey, 'recovery-mark'), titleSpan, makeRecoveryIcon('twist', 'recovery-twist'));
+    const spread = document.createElement('div');
+    spread.className = `recovery-spread${wide ? ' is-wide' : ''}${actionNodes.length ? '' : ' is-noops'}`;
+    const copy = document.createElement('div');
+    copy.className = 'recovery-copy';
+    copy.append(...copyNodes);
+    spread.append(copy);
+    if (actionNodes.length) {
+      const actions = document.createElement('aside');
+      actions.className = actionsClass;
+      actions.append(...actionNodes);
+      spread.append(actions);
+    }
+    details.append(summary, spread);
+    card.replaceChildren(details);
+  }
+  function makeRecoveryDetails(summaryText: string, content: Node, copyText?: string): HTMLDetailsElement {
+    const raw = document.createElement('details');
+    raw.className = 'setup-paths';
+    const summary = document.createElement('summary');
+    const label = document.createElement('span');
+    label.textContent = summaryText;
+    summary.append(makeRecoveryIcon('mini', 'recovery-mini-twist'), label);
+    const body = document.createElement('div');
+    body.className = 'setup-paths-body';
+    body.append(content);
+    if (copyText) {
+      const copyBtn = makeRecoveryBtn('Copy details', 'approval-btn setup-copy-details', 'copy');
+      copyBtn.addEventListener('click', () => {
+        navigator.clipboard.writeText(copyText).then(() => showToast('Copied error details'), () => showToast('Could not copy details', { error: true }));
+      });
+      body.append(copyBtn);
+    }
+    raw.append(summary, body);
+    return raw;
+  }
   function appendBinaryMissingCard({ agent, checked }) {
     clearEmptyState();
     const card = document.createElement('div');
     card.className = 'setup-card';
     card.dataset.agent = agent;
-    const head = document.createElement('div');
-    head.className = 'setup-head';
-    head.innerHTML = WARN_SVG;
-    const title = document.createElement('span');
-    title.textContent = `Agent Binary Not Found: "${agent}"`;
-    head.append(title);
-
-    const paths = document.createElement('details');
-    paths.className = 'setup-paths';
-    const summary = document.createElement('summary');
-    summary.textContent = `Checked ${checked.length} location${checked.length === 1 ? '' : 's'}`;
     const list = document.createElement('ul');
     for (const file of checked) { const li = document.createElement('li'); li.textContent = file; list.append(li); }
-    paths.append(summary, list);
-
-    const actions = document.createElement('div');
-    actions.className = 'approval-actions';
-    const locateBtn = document.createElement('button');
-    locateBtn.type = 'button';
-    locateBtn.className = 'approval-btn setup-locate';
-    locateBtn.textContent = 'Auto-Locate';
-    locateBtn.addEventListener('click', () => {
-      locateBtn.disabled = true;
-      locateBtn.textContent = 'Searching\u2026';
-      vscode.postMessage({ type: 'locateBinaries', agent });
-    });
-    actions.append(locateBtn);
-    const hint = INSTALL_HINTS[agent];
-    if (hint) {
-      const copyBtn = document.createElement('button');
-      copyBtn.type = 'button';
-      copyBtn.className = 'approval-btn setup-copy';
-      copyBtn.textContent = 'Copy install command';
-      copyBtn.title = hint;
-      copyBtn.addEventListener('click', () => {
-        navigator.clipboard.writeText(hint).then(() => showToast(`Copied: ${hint}`), () => showToast(hint));
-      });
-      actions.append(copyBtn);
-    }
+    const paths = makeRecoveryDetails(`Checked ${checked.length} location${checked.length === 1 ? '' : 's'}`, list);
     const note = document.createElement('div');
     note.className = 'setup-note';
+    const hint = INSTALL_HINTS[agent];
     if (hint) {
       const code = document.createElement('code');
       code.textContent = hint;
@@ -23394,11 +23538,38 @@
     } else {
       note.textContent = 'Install the Antigravity CLI (agy) or put it on PATH, then Auto-Locate.';
     }
-    card.append(head, paths, note, actions);
+    const actionNodes: Node[] = [];
+    const locateBtn = makeRecoveryBtn('Auto-Locate', 'approval-btn setup-locate', 'locate', true);
+    locateBtn.addEventListener('click', () => {
+      locateBtn.disabled = true;
+      const lbl = locateBtn.querySelector('span');
+      if (lbl) lbl.textContent = 'Searching\u2026';
+      vscode.postMessage({ type: 'locateBinaries', agent });
+    });
+    actionNodes.push(locateBtn);
+    if (hint) {
+      const copyBtn = makeRecoveryBtn('Copy install command', 'approval-btn setup-copy', 'copy');
+      copyBtn.title = hint;
+      copyBtn.addEventListener('click', () => {
+        navigator.clipboard.writeText(hint).then(() => showToast(`Copied: ${hint}`), () => showToast(hint));
+      });
+      actionNodes.push(copyBtn);
+    }
+    wrapRecoveryCard(card, {
+      tint: 'danger',
+      iconKey: 'missing',
+      title: `Agent Binary Not Found: "${agent}"`,
+      summaryClass: 'setup-head',
+      copyNodes: [note, paths],
+      actionNodes,
+      actionsClass: 'approval-actions',
+      wide: true,
+    });
     appendBeforePending(turnHost(), card);
     scrollTranscriptToEnd();
   }
 
+  const WARN_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.75 15 14.25H1z"/><path d="M8 6.25v3.5"/><path d="M8 11.9v.1"/></svg>';
   const RETRY_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13.25 8a5.25 5.25 0 1 1-1.54-3.71"/><path d="M13.25 2.25v3.5h-3.5"/></svg>';
   const WIFI_OFF_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2l12 12"/><path d="M5.7 5.7A7.2 7.2 0 0 0 1.8 7.5"/><path d="M14.2 7.5a7.2 7.2 0 0 0-5.4-2.1"/><path d="M4.2 9.9a4.4 4.4 0 0 1 4.2-1.1"/><path d="M11.8 9.9a4.4 4.4 0 0 0-.6-.5"/><circle cx="8" cy="12.6" r="0.85" fill="currentColor" stroke="none"/></svg>';
 
@@ -23449,8 +23620,10 @@
         const txt = document.createElement('span');
         txt.className = 'setup-autoretry-text';
         strip.append(dot, txt);
-        const actions = card.querySelector('.approval-actions');
-        if (actions) card.insertBefore(strip, actions);
+        const copy = card.querySelector('.recovery-copy');
+        const paths = copy?.querySelector('.setup-paths');
+        if (copy && paths) copy.insertBefore(strip, paths);
+        else if (copy) copy.append(strip);
         else card.append(strip);
       }
       strip.hidden = false;
@@ -23464,10 +23637,7 @@
       }
       const actions = card.querySelector('.approval-actions');
       if (actions && !actions.querySelector('.setup-cancel-retry')) {
-        const cancelBtn = document.createElement('button');
-        cancelBtn.type = 'button';
-        cancelBtn.className = 'approval-btn setup-cancel-retry';
-        cancelBtn.textContent = 'Cancel auto-retry';
+        const cancelBtn = makeRecoveryBtn('Cancel auto-retry', 'approval-btn setup-cancel-retry', 'cancel');
         cancelBtn.addEventListener('click', () => vscode.postMessage({ type: 'cancelConnectionRetry' }));
         actions.append(cancelBtn);
       }
@@ -23481,8 +23651,10 @@
         const remaining = Math.max(0, (activeConnectionRetry.nextAt || 0) - Date.now());
         const countdown = formatAutoRetryCountdown(remaining);
         if (activeConnectionRetry.phase === 'immediate') {
+          setRecoveryMark(card, 'warn', 'retry-countdown');
           txt.textContent = `Auto-retrying in ${countdown} (attempt ${activeConnectionRetry.attempt} of ${activeConnectionRetry.immediateMax || 5}, then every 5 min)…`;
         } else {
+          setRecoveryMark(card, 'warn', 'poll');
           const checks = activeConnectionRetry.pollCount > 1 ? ` · check #${activeConnectionRetry.pollCount}` : '';
           txt.textContent = `Auto-retrying in ${countdown} (every 5 min until back online${checks})…`;
         }
@@ -23508,11 +23680,13 @@
     if (state?.reason === 'retrying') {
       strip.hidden = false;
       strip.classList.remove('is-stopped');
+      setRecoveryMark(card, 'warn', 'retrying');
       const txt = strip.querySelector('.setup-autoretry-text');
       if (txt) txt.textContent = 'Retrying connection now…';
     } else if (state?.reason === 'cancelled' || state?.reason === 'stopped') {
       strip.hidden = false;
       strip.classList.add('is-stopped');
+      setRecoveryMark(card, 'warn', 'paused');
       const txt = strip.querySelector('.setup-autoretry-text');
       if (txt) txt.textContent = 'Auto-retry paused — click Retry whenever you’re ready.';
     } else {
@@ -23536,11 +23710,10 @@
     if (!target) clearEmptyState();
     const card = document.createElement('div');
     card.className = `setup-card is-upstream${offline ? ' is-offline' : ''}${verify ? ' is-verify' : ''}`;
-    const head = document.createElement('div');
-    head.className = 'setup-head';
-    head.innerHTML = offline ? WIFI_OFF_SVG : WARN_SVG;
-    const title = document.createElement('span');
-    title.textContent = verify
+    const isCapacity = /selected model is at capacity/i.test(detail || '');
+    const tint: 'warn' | 'danger' | 'ok' = (verify || offline || (!network && !outOfUsage && !isCapacity)) ? 'danger' : 'warn';
+    const iconKey = verify ? 'verify' : offline ? 'offline' : network ? 'retry-countdown' : outOfUsage ? 'quota-antigravity' : isCapacity ? 'capacity' : 'service';
+    const titleText = verify
       ? `${account || 'This Antigravity account'} needs verifying at Google`
       : offline
       ? 'No Wi-Fi or internet connection'
@@ -23549,7 +23722,6 @@
       : outOfUsage
       ? `${providerName} is out of usage`
       : `${providerName} is unavailable right now`;
-    head.append(title);
     const note = document.createElement('div');
     note.className = 'setup-note';
     note.textContent = verify
@@ -23560,18 +23732,15 @@
       ? `Network connection failed after ${retryNote(retries)} automatic retries. Clanker will keep retrying automatically until the connection returns.`
       : outOfUsage
       ? `${/Claude and GPT/i.test(detail) ? 'The Claude and GPT usage' : 'The usage'} is used up${resetNote(detail)}. Clanker sends your prompt again when it comes back, or choose another model.`
-      : /selected model is at capacity/i.test(detail)
+      : isCapacity
       ? `The selected model is still at capacity after ${retryNote(retries)} automatic retries. Clanker will keep retrying automatically, or choose another model.`
       : `The upstream service is unavailable after ${retryNote(retries)} automatic retries. Clanker will keep retrying automatically until it recovers.`;
-    const raw = document.createElement('details');
-    raw.className = 'setup-paths';
-    const summary = document.createElement('summary');
-    summary.textContent = 'Error details';
-    const pre = document.createElement('pre');
-    pre.textContent = detail;
-    raw.append(summary, pre);
-    const actions = document.createElement('div');
-    actions.className = 'approval-actions';
+    const copyNodes: Node[] = [note];
+    if (detail) {
+      const pre = document.createElement('pre');
+      pre.textContent = detail;
+      copyNodes.push(makeRecoveryDetails('Error details', pre, detail));
+    }
     const host = target || turnHost();
     const resolveRetryTurn = () => {
       if (retryTurn && String(retryTurn.text || '').trim()) {
@@ -23585,15 +23754,10 @@
       }
       return lastTurn || fallbackRetryTurn(host);
     };
-    const retryBtn = document.createElement('button');
-    retryBtn.type = 'button';
-    retryBtn.className = 'approval-btn setup-locate';
+    const retryBtn = makeRecoveryBtn('Retry', 'approval-btn setup-locate', 'retry', !verify);
     retryBtn.dataset.role = 'retry';
-    retryBtn.innerHTML = RETRY_SVG;
-    const retryLabel = document.createElement('span');
-    retryLabel.className = 'setup-retry-label';
-    retryLabel.textContent = 'Retry';
-    retryBtn.append(retryLabel);
+    const retryLabel = retryBtn.querySelector('span');
+    if (retryLabel) retryLabel.className = 'setup-retry-label';
     retryBtn.disabled = !resolveRetryTurn() && !autoRetry?.active;
     retryBtn.addEventListener('click', () => {
       if (retryBtn.dataset.hostRetry === '1') {
@@ -23605,16 +23769,22 @@
       card.remove();
       dispatchTurn({ ...turn, id: crypto.randomUUID(), modelId: turn.modelId || activeModelId, retry: true });
     });
+    const actionNodes: Node[] = [];
     if (verify) {
-      const verifyBtn = document.createElement('button');
-      verifyBtn.type = 'button';
-      verifyBtn.className = 'approval-btn setup-locate';
-      verifyBtn.textContent = 'Verify account';
+      const verifyBtn = makeRecoveryBtn('Verify account', 'approval-btn setup-locate', 'verify', true);
       verifyBtn.addEventListener('click', () => vscode.postMessage({ type: 'openUrl', url: url || 'https://support.google.com/accounts?p=al_alert' }));
-      actions.append(verifyBtn);
+      actionNodes.push(verifyBtn);
     }
-    if (!target) actions.append(retryBtn);
-    card.append(head, note, ...(detail ? [raw] : []), ...(actions.childElementCount ? [actions] : []));
+    if (!target) actionNodes.push(retryBtn);
+    wrapRecoveryCard(card, {
+      tint,
+      iconKey,
+      title: titleText,
+      summaryClass: 'setup-head',
+      copyNodes,
+      actionNodes,
+      actionsClass: 'approval-actions',
+    });
     const replaced = !target && replaceReply && (host.querySelector(':scope > .msg-assistant:last-of-type') || transcriptEl.querySelector('.turn:last-of-type > .msg-assistant:last-of-type'));
     if (replaced) replaced.replaceWith(card);
     else {
@@ -23629,6 +23799,7 @@
   window.addEventListener('online', () => {
     for (const card of transcriptEl.querySelectorAll('.setup-card.is-offline:not(.is-back-online)')) {
       card.classList.add('is-back-online');
+      setRecoveryMark(card, 'ok', 'restored');
       const title = card.querySelector('.setup-head span');
       if (title) title.textContent = 'Back online';
       const note = card.querySelector('.setup-note');
@@ -23643,13 +23814,21 @@
         const btn = card.querySelector<HTMLButtonElement>('.setup-locate');
         if (result.path) {
           card.classList.add('resolved');
+          setRecoveryMark(card, 'ok', 'located');
           const status = document.createElement('div');
           status.className = 'approval-status';
           status.textContent = `Found: ${result.path}. Send your message again.`;
-          card.querySelector('.approval-actions').replaceWith(status);
+          card.querySelector('.approval-actions')?.remove();
+          const spread = card.querySelector('.recovery-spread');
+          if (spread) { spread.classList.add('is-noops'); spread.classList.remove('is-wide'); }
+          const copy = card.querySelector('.recovery-copy');
+          if (copy) copy.prepend(status);
+          else card.append(status);
         } else if (btn) {
           btn.disabled = false;
-          btn.textContent = 'Auto-Locate';
+          const lbl = btn.querySelector('span');
+          if (lbl) lbl.textContent = 'Auto-Locate';
+          else btn.textContent = 'Auto-Locate';
           showToast(`Still no "${result.agent}" binary on this machine.`, { error: true });
         }
       }
@@ -23925,12 +24104,21 @@
       text.textContent = q.question;
       block.appendChild(text);
       const list = document.createElement('div');
-      list.className = q.multiSelect ? 'question-options' : 'question-options pill-track'; // a single choice gets the gliding pill
+      list.className = 'question-options';
+      if (q.options?.length) {
+        const hint = document.createElement('span');
+        hint.className = 'question-hint';
+        hint.textContent = q.multiSelect ? 'Select all that apply' : 'Choose one';
+        block.append(hint);
+      }
       list.setAttribute('role', q.multiSelect ? 'group' : 'radiogroup');
       list.setAttribute('aria-label', q.question);
       const pick = (label, on) => {
         const current = new Set(answers.get(q.question) || []);
-        if (!q.multiSelect) current.clear();
+        if (!q.multiSelect) {
+          current.clear();
+          other.value = '';
+        }
         if (on) current.add(label); else current.delete(label);
         answers.set(q.question, [...current]);
         list.querySelectorAll<HTMLElement>('.question-option').forEach((b) => b.setAttribute('aria-checked', String(current.has(b.dataset.label))));
@@ -23945,7 +24133,7 @@
         btn.setAttribute('aria-checked', 'false');
         const radio = document.createElement('span');
         radio.className = 'question-radio';
-        if (q.multiSelect) radio.innerHTML = '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="m2.5 6.2 2.3 2.3 4.7-5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        radio.innerHTML = '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="m2.5 6.2 2.3 2.3 4.7-5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
         btn.appendChild(radio);
         // Leading or trailing "(Recommended)" becomes a subtle inline tag; the answer sent back still carries the full label.
         const recRe = /^(?:\s*\(Recommended\)\s*)|(?:\s*\(Recommended\)\s*)$/i;
@@ -24036,40 +24224,60 @@
   }
 
   function renderAuthHold(hold) {
-    let card = transcriptEl.querySelector('.auth-hold');
+    let card = transcriptEl.querySelector<HTMLElement>('.auth-hold:not(.cap-hold)');
     if (hold.cleared) { card?.remove(); return; }
+    const wasOpen = card?.querySelector('.recovery-disclosure')?.hasAttribute('open') ?? true;
     if (!card) {
       card = document.createElement('div');
       card.className = 'auth-hold';
       card.setAttribute('role', 'alert');
       transcriptEl.append(card);
     }
-    const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] => { const el = document.createElement(tag); if (className) el.className = className; if (text) el.textContent = text; return el; };
-    const icon = make('span', 'auth-hold-icon');
-    icon.innerHTML = WARN_SVG;
-    const body = make('div', 'auth-hold-body');
-    body.append(make('strong', '', hold.title), make('span', '', hold.message));
-    for (const step of hold.steps || []) body.append(make('span', 'auth-hold-step', step));
-    if (hold.error) body.append(make('span', 'auth-hold-error', hold.error));
-    const actions = make('div', 'auth-hold-actions');
+    const body = document.createElement('div');
+    body.className = 'auth-hold-body';
+    const msg = document.createElement('span');
+    msg.textContent = hold.message;
+    body.append(msg);
+    for (const step of hold.steps || []) {
+      const s = document.createElement('span');
+      s.className = 'auth-hold-step';
+      s.textContent = step;
+      body.append(s);
+    }
+    if (hold.error) {
+      const e = document.createElement('span');
+      e.className = 'auth-hold-error';
+      e.textContent = hold.error;
+      body.append(e);
+    }
+    const actionNodes: Node[] = [];
     if (hold.button) {
-      const primary = make('button', 'context-compact auth-hold-primary', hold.busy ? 'Waiting…' : hold.button);
-      primary.type = 'button';
+      const primary = makeRecoveryBtn(hold.busy ? 'Waiting…' : hold.button, 'context-compact', 'key', true);
       primary.disabled = Boolean(hold.busy);
       primary.addEventListener('click', () => vscode.postMessage({ type: 'authAction', agent: hold.agent }));
-      actions.append(primary);
+      actionNodes.push(primary);
     }
-    const recheck = make('button', 'context-compact', 'Check again');
-    recheck.type = 'button';
+    const recheck = makeRecoveryBtn('Check again', 'context-compact', 'retry');
     recheck.addEventListener('click', () => vscode.postMessage({ type: 'authRecheck', agent: hold.agent }));
-    actions.append(recheck);
-    card.replaceChildren(icon, body, actions);
+    actionNodes.push(recheck);
+    wrapRecoveryCard(card, {
+      tint: 'danger',
+      iconKey: 'auth-hold',
+      title: hold.title || 'Sign-in expired',
+      summaryClass: 'auth-hold-head',
+      copyNodes: [body],
+      actionNodes,
+      actionsClass: 'auth-hold-actions',
+      wide: true,
+      open: wasOpen,
+    });
     scrollTranscriptToEnd();
   }
 
   function renderApiCapHold(hold) {
-    let card = transcriptEl.querySelector('.auth-hold.cap-hold');
+    let card = transcriptEl.querySelector<HTMLElement>('.auth-hold.cap-hold');
     if (hold.cleared) { card?.remove(); return; }
+    const wasOpen = card?.querySelector('.recovery-disclosure')?.hasAttribute('open') ?? true;
     if (!card) {
       card = document.createElement('div');
       card.className = 'auth-hold cap-hold';
@@ -24077,10 +24285,6 @@
       transcriptEl.append(card);
     }
     const fmt = (n) => `$${(Math.round((Number(n) || 0) * 100) / 100).toFixed(2).replace(/\.00$/, '')}`;
-    const make = <K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] => { const el = document.createElement(tag); if (className) el.className = className; if (text) el.textContent = text; return el; };
-    const icon = make('span', 'auth-hold-icon');
-    icon.innerHTML = WARN_SVG;
-    const body = make('div', 'auth-hold-body');
     const isGoogleCap = hold.capSource === 'google';
     const title = isGoogleCap
       ? `Google AI Studio budget/quota reached on ${hold.label || 'API key'}${hold.turnUsd > 0 ? ` · this turn ${fmt(hold.turnUsd)}` : ''}`
@@ -24088,35 +24292,59 @@
         ? `Stopped at ${hold.label || 'API key'}’s ${fmt(hold.capUsd)} cap · this turn ${fmt(hold.turnUsd)}`
         : 'Gemini API keys reached their cap';
     const resets = hold.resetsAt ? new Date(hold.resetsAt).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) : '';
-    const detail = isGoogleCap
+    const detailText = isGoogleCap
       ? `${hold.text ? `${hold.text} ` : ''}Your Clanker cap (${fmt(hold.capUsd)}) was not reached, but Google AI Studio rejected requests on this key. Raise the spend cap in AI Studio, switch keys, or continue on your subscription.`
       : hold.nextKey
         ? `${hold.nextKey.label} still has ${fmt(hold.nextKey.left)} left. Continuing on your subscription uses it for this turn only.`
         : `${resets ? `Caps reset ${resets}. ` : ''}Your subscription is used for this turn only; the API key switch stays on.`;
-    body.append(make('strong', '', title), make('span', '', detail));
-    const actions = make('div', 'auth-hold-actions');
+    const body = document.createElement('div');
+    body.className = 'auth-hold-body';
+    const detailEl = document.createElement('span');
+    detailEl.textContent = detailText;
+    body.append(detailEl);
+    const actionNodes: Node[] = [];
     if (hold.nextKey) {
-      const nextBtn = make('button', 'context-compact auth-hold-primary', `Continue on ${hold.nextKey.label} · ${fmt(hold.nextKey.left)} left`);
-      nextBtn.type = 'button';
+      const nextBtn = makeRecoveryBtn(`Continue on ${hold.nextKey.label} · ${fmt(hold.nextKey.left)} left`, 'context-compact', 'key', true);
       nextBtn.addEventListener('click', () => vscode.postMessage({ type: 'apiCapChoice', choice: 'key' }));
-      actions.append(nextBtn);
+      actionNodes.push(nextBtn);
     }
-    const subBtn = make('button', `context-compact${hold.nextKey ? '' : ' auth-hold-primary'}`, 'Continue on subscription');
-    subBtn.type = 'button';
+    const subBtn = makeRecoveryBtn('Continue on subscription', 'context-compact', 'arrow', !hold.nextKey);
     subBtn.addEventListener('click', () => vscode.postMessage({ type: 'apiCapChoice', choice: 'subscription' }));
-    const manageBtn = make('button', 'context-compact', 'Manage keys');
-    manageBtn.type = 'button';
+    const manageBtn = makeRecoveryBtn('Manage keys', 'context-compact', 'settings');
     manageBtn.addEventListener('click', () => vscode.postMessage({ type: 'apiCapChoice', choice: 'settings' }));
-    const dismissBtn = make('button', 'context-compact', 'Dismiss');
-    dismissBtn.type = 'button';
+    const dismissBtn = makeRecoveryBtn('Dismiss', 'context-compact', 'close');
     dismissBtn.addEventListener('click', () => vscode.postMessage({ type: 'apiCapChoice', choice: 'dismiss' }));
-    actions.append(subBtn, manageBtn, dismissBtn);
-    card.replaceChildren(icon, body, actions);
+    actionNodes.push(subBtn, manageBtn, dismissBtn);
+    wrapRecoveryCard(card, {
+      tint: (isGoogleCap || hold.nextKey) ? 'warn' : 'danger',
+      iconKey: isGoogleCap ? 'provider-budget' : hold.nextKey ? 'budget' : 'keys-exhausted',
+      title,
+      summaryClass: 'auth-hold-head',
+      copyNodes: [body],
+      actionNodes,
+      actionsClass: 'auth-hold-actions',
+      wide: true,
+      open: wasOpen,
+    });
     scrollTranscriptToEnd();
   }
 
   const NOTICE_INFO_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="5.75"/><path d="M8 7.3v3.3m0-5.3v.1"/></svg>';
-  const NOTICE_MEMORY_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true"><rect x="2" y="4.25" width="12" height="7.5" rx="1.5"/><path d="M5 7v2m3-2v2m3-2v2M5 12v1.5M8 12v1.5M11 12v1.5"/></svg>';
+  const NOTICE_MEMORY_SVG = '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 20v-2a6 6 0 1 1 12 0v2a1 1 0 0 1 -1 1h-10a1 1 0 0 1 -1 -1" /><path d="M6 4v2a6 6 0 1 0 12 0v-2a1 1 0 0 0 -1 -1h-10a1 1 0 0 0 -1 1" /></svg>';
+  function setReconnectText(label: HTMLElement, text: string) {
+    label.textContent = text;
+    const attempt = /^Reconnecting · Attempt (\d+) of (\d+)/.exec(text);
+    if (!attempt || Number(attempt[2]) > 12) return;
+    const track = document.createElement('span');
+    track.className = 'notice-attempts';
+    track.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < Number(attempt[2]); i++) {
+      const segment = document.createElement('i');
+      segment.classList.toggle('is-used', i < Number(attempt[1]));
+      track.append(segment);
+    }
+    label.append(track);
+  }
   function appendNotice(text: string, provider: any = null, { kind, detail, target }: { kind?: string; detail?: string; target?: HTMLElement | null } = {}) {
     const retry = parseReconnectNotice(text, kind || provider?.kind || '');
     if (retry) {
@@ -24129,7 +24357,7 @@
     const pending = host.lastElementChild?.classList.contains('msg-pending') ? host.lastElementChild : null;
     const previous = pending ? pending.previousElementSibling : host.lastElementChild;
     if (kind === 'reconnecting' && previous?.matches('.chat-notice.is-reconnecting')) {
-      previous.querySelector('.chat-notice-text').textContent = text;
+      setReconnectText(previous.querySelector('.chat-notice-text'), text);
       if (detail) previous.title = detail;
       else previous.removeAttribute('title');
       if (provider?.detail) previous.dataset.providerDetail = String(provider.detail);
@@ -24139,8 +24367,9 @@
     if (!kind && provider?.kind) kind = provider.kind;
     const note = document.createElement('div');
     const isSchedule = !provider && /when usage resets|scheduled/i.test(text);
-    const icon = kind === 'memory' ? NOTICE_MEMORY_SVG : kind === 'reconnecting' ? RETRY_SVG
-      : kind === 'interrupted' ? STOP_SVG : isSchedule ? CLOCK_SVG : (provider?.warning || kind === 'subagent_error') ? WARN_SVG : NOTICE_INFO_SVG;
+    const icon = kind === 'memory' ? NOTICE_MEMORY_SVG : kind === 'reconnecting' ? RECOVERY_ICONS['btn-retry']
+      : kind === 'interrupted' ? RECOVERY_ICONS.interrupted : isSchedule ? RECOVERY_ICONS['btn-calendar']
+      : (provider?.warning || kind === 'subagent_error') ? RECOVERY_ICONS.warning : NOTICE_INFO_SVG;
     note.className = 'chat-notice';
     if (kind) note.classList.add(`is-${kind.replace(/_/g, '-')}`);
     if (isSchedule) note.classList.add('is-schedule');
@@ -24152,8 +24381,10 @@
     label.textContent = text;
     if (kind === 'memory') {
       const heading = document.createElement('strong');
-      heading.textContent = 'Memory limit reached.';
+      heading.textContent = 'Waiting for computer resources';
       label.prepend(heading, ' ');
+    } else if (kind === 'reconnecting') {
+      setReconnectText(label, text);
     }
     note.append(label);
     if (provider) {
@@ -24183,29 +24414,25 @@
     let note = host.querySelector('.chat-notice.is-daemon-stalled');
     const pidText = pid ? ` (pid ${pid})` : '';
     const detailText = reason ? ` (${reason})` : '';
-    const bodyText = `Background daemon${pidText} isn’t responding${detailText} — agent hasn’t started.`;
+    const bodyText = `The background daemon${pidText} isn’t responding${detailText}.`;
     if (!note) {
       note = document.createElement('div');
       note.className = 'chat-notice is-daemon-stalled';
       note.setAttribute('role', 'alert');
-      note.innerHTML = WARN_SVG;
-      const body = document.createElement('span');
-      body.className = 'daemon-stall-body';
       const label = document.createElement('span');
       label.className = 'chat-notice-text';
       label.textContent = bodyText;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'daemon-restart-btn';
-      btn.textContent = 'Kill & Restart Daemon';
+      const btn = makeRecoveryBtn('Stop and restart daemon', 'daemon-restart-btn context-compact', 'retry');
       btn.title = 'Kill only the stuck background daemon and start a fresh one; older draining runs stay untouched';
       btn.addEventListener('click', () => {
         btn.disabled = true;
-        btn.textContent = 'Restarting…';
+        btn.querySelector('span').textContent = 'Restarting…';
         vscode.postMessage({ type: 'restartStuckDaemon', chatId: currentChatId });
       });
-      body.append(label, btn);
-      note.append(body);
+      wrapRecoveryCard(note, {
+        tint: 'danger', iconKey: 'daemon', title: 'Agent couldn’t start', summaryClass: 'notice-head',
+        copyNodes: [label], actionNodes: [btn], actionsClass: 'auth-hold-actions', wide: true,
+      });
       host.insertBefore(note, pending);
       scrollTranscriptToEnd();
     } else {
@@ -24224,7 +24451,8 @@
         note.classList.remove('is-daemon-stalled');
         note.classList.add('is-daemon-restarted');
         note.setAttribute('role', 'status');
-        note.innerHTML = NOTICE_INFO_SVG;
+        delete note.dataset.tint;
+        note.innerHTML = RECOVERY_ICONS.restored;
         const label = document.createElement('span');
         label.className = 'chat-notice-text';
         label.textContent = text;
@@ -24238,7 +24466,7 @@
       const btn = note.querySelector<HTMLButtonElement>('.daemon-restart-btn');
       if (btn) {
         btn.disabled = false;
-        btn.textContent = 'Kill & Restart Daemon';
+        btn.querySelector('span').textContent = 'Stop and restart daemon';
       }
       const label = note.querySelector('.chat-notice-text');
       if (label && error) label.textContent = `Could not restart background daemon: ${error}`;
@@ -24254,7 +24482,8 @@
     const label = { unmapped_event: 'Unrendered event', dropped_block: 'Partially rendered', empty_tool_target: 'Missing tool target' }[kind] || 'Unrendered';
     const keyHint = Array.isArray(keys) && keys.length ? ` · keys: ${keys.join(', ')}` : '';
     flag.title = `${label} (${agent || 'provider'}: ${signature || 'unknown'}${keyHint}). Click to open Logs and inspect the schema.`;
-    flag.innerHTML = `<span class="unrendered-dot" aria-hidden="true"></span><span>${escapeHtml(label)}: <b>${escapeHtml(agent || 'cli')}</b> · ${escapeHtml(signature || 'unknown')}</span>`;
+    const title = kind === 'unmapped_event' ? `Couldn’t display a ${AGENT_NAMES[agent] || agent || 'provider'} event` : `${label} · ${agent || 'cli'}`;
+    flag.innerHTML = `${RECOVERY_ICONS.unsupported}<span><strong>${escapeHtml(title)}</strong><code>${escapeHtml(signature || 'unknown')}</code></span><span class="notice-logs">${RECOVERY_ICONS.logs}Open logs</span>`;
     flag.addEventListener('click', () => openLogs('warn'));
     appendBeforePending(turnHost(), flag);
     scrollTranscriptToEnd();
@@ -24314,7 +24543,7 @@
     divider.className = 'compact-divider is-auto is-settled';
     divider.dataset.kind = record.kind || '';
     divider.setAttribute('role', 'status');
-    divider.innerHTML = `<span class="compact-status">${COMPACT_SVG}<span class="compact-label"></span></span><small></small>`;
+    divider.innerHTML = `<span class="compact-status">${RECOVERY_ICONS.reset}<span class="compact-label"></span></span><small></small>`;
     divider.querySelector('.compact-label').textContent = record.title || 'Context reset';
     divider.querySelector('small').textContent = record.detail || '';
     const host = target || turnHost();
@@ -24555,6 +24784,9 @@
         offerContinueAtReset([...transcriptEl.querySelectorAll('.msg-assistant')].pop());
       }
     }
+    chatBranches = Array.isArray(chat.branches) ? chat.branches.slice() : [];
+    chatBranchOf = chat.branchOf && typeof chat.branchOf === 'object' ? chat.branchOf : null;
+    placeChatBranches();
     if (!transcriptEl.childElementCount) transcriptEl.append(emptyState());
     if (subagents.size) scheduleInlineAgentCards();
     if (Number.isSafeInteger(chat.historyEnd)) scheduleHistoryMeasure(chat.id);
@@ -25710,8 +25942,8 @@
     rename: PENCIL_SVG,
     category: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.6 8.3V3.8A1.2 1.2 0 0 1 3.8 2.6h4.5l5.1 5.1a1.4 1.4 0 0 1 0 2l-3.7 3.7a1.4 1.4 0 0 1-2 0z"/><circle cx="5.9" cy="5.9" r="1" fill="currentColor" stroke="none"/></svg>',
     // The Source Control mark: one trunk, one branch splitting off, a node on each end.
-    fork: '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.6" stroke="currentColor" stroke-width="1.3"/><circle cx="4.5" cy="12.5" r="1.6" stroke="currentColor" stroke-width="1.3"/><circle cx="11.5" cy="4.5" r="1.6" stroke="currentColor" stroke-width="1.3"/><path d="M4.5 5.1v5.8M11.5 6.1c0 2.6-2 3.4-4.3 3.9-1.5.3-2.7.7-2.7 1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
-    branches: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="4.5" cy="3.5" r="1.4"/><circle cx="4.5" cy="12.5" r="1.4"/><circle cx="11.5" cy="8" r="1.4"/><path d="M4.5 4.9v6.2M4.5 8h5.6"/></svg>',
+    fork: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" clip-rule="evenodd" d="M7 3.5C7 4.70948 6.14112 5.71836 5 5.94999V6.5C5 6.89782 5.15804 7.27936 5.43934 7.56066C5.72064 7.84196 6.10218 8 6.5 8H9.5C9.89782 8 10.2794 7.84196 10.5607 7.56066C10.842 7.27936 11 6.89782 11 6.5V5.94999C9.85888 5.71836 9 4.70948 9 3.5C9 2.11929 10.1193 1 11.5 1C12.8807 1 14 2.11929 14 3.5C14 4.70948 13.1411 5.71836 12 5.94999V6.5C12 7.16304 11.7366 7.79893 11.2678 8.26777C10.7989 8.73661 10.163 9 9.5 9H8.5V10.05C9.64112 10.2816 10.5 11.2905 10.5 12.5C10.5 13.8807 9.38071 15 8 15C6.61929 15 5.5 13.8807 5.5 12.5C5.5 11.2905 6.35888 10.2816 7.5 10.05V9H6.5C5.83696 9 5.20107 8.73661 4.73223 8.26777C4.26339 7.79893 4 7.16304 4 6.5V5.94999C2.85888 5.71836 2 4.70948 2 3.5C2 2.11929 3.11929 1 4.5 1C5.88071 1 7 2.11929 7 3.5ZM4.5 2C3.67157 2 3 2.67157 3 3.5C3 4.32843 3.67157 5 4.5 5C5.32843 5 6 4.32843 6 3.5C6 2.67157 5.32843 2 4.5 2ZM8 11C7.17157 11 6.5 11.6716 6.5 12.5C6.5 13.3284 7.17157 14 8 14C8.82843 14 9.5 13.3284 9.5 12.5C9.5 11.6716 8.82843 11 8 11ZM13 3.5C13 4.32843 12.3284 5 11.5 5C10.6716 5 10 4.32843 10 3.5C10 2.67157 10.6716 2 11.5 2C12.3284 2 13 2.67157 13 3.5Z"/></svg>',
+    branches: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M14 5.5C14 4.121 12.879 3 11.5 3C10.121 3 9 4.121 9 5.5C9 6.682 9.826 7.669 10.93 7.928C10.744 8.546 10.177 9 9.5 9H6.5C5.935 9 5.419 9.195 5 9.512V4.949C6.14 4.717 7 3.707 7 2.5C7 1.121 5.879 0 4.5 0C3.121 0 2 1.121 2 2.5C2 3.708 2.86 4.717 4 4.949V11.05C2.86 11.282 2 12.292 2 13.499C2 14.878 3.121 15.999 4.5 15.999C5.879 15.999 7 14.878 7 13.499C7 12.317 6.174 11.33 5.07 11.071C5.256 10.453 5.823 9.999 6.5 9.999H9.5C10.723 9.999 11.74 9.115 11.954 7.953C13.116 7.738 14 6.723 14 5.5ZM3 2.5C3 1.673 3.673 1 4.5 1C5.327 1 6 1.673 6 2.5C6 3.327 5.327 4 4.5 4C3.673 4 3 3.327 3 2.5ZM6 13.5C6 14.327 5.327 15 4.5 15C3.673 15 3 14.327 3 13.5C3 12.673 3.673 12 4.5 12C5.327 12 6 12.673 6 13.5ZM11.5 7C10.673 7 10 6.327 10 5.5C10 4.673 10.673 4 11.5 4C12.327 4 13 4.673 13 5.5C13 6.327 12.327 7 11.5 7Z"/></svg>',
     delete: TRASH_SVG,
   };
 
@@ -26691,7 +26923,7 @@
         setBusy(Boolean(message.running));
         break;
       }
-      case 'chatHistory': prependHistory(message); break;
+      case 'chatHistory': prependHistory(message); placeChatBranches(); break;
       case 'findResults':
         if (message.chatId !== currentChatId) break;
         if (pendingQuoteSearch && pendingQuoteSearch.requestId === message.requestId) pendingQuoteSearch.finish(message.turns || []);
@@ -27138,11 +27370,17 @@
           warning.className = 'queue-usage-warning';
           warning.dataset.queueId = message.id;
           warning.setAttribute('role', 'alert');
-          warning.innerHTML = `${WARN_SVG}<span></span><button type="button" class="context-compact">Schedule at reset</button>`;
-          warning.querySelector('button').addEventListener('click', () => queueAction('scheduleQueuedTurn', { id: message.id, agent: message.agent }));
+          const label = document.createElement('span');
+          label.className = 'chat-notice-text';
+          const schedule = makeRecoveryBtn('Schedule at reset', 'context-compact', 'calendar');
+          wrapRecoveryCard(warning, {
+            tint: 'warn', iconKey: 'quota-antigravity', title: 'Usage limit reached', summaryClass: 'notice-head',
+            copyNodes: [label], actionNodes: [schedule], actionsClass: 'auth-hold-actions', wide: true,
+          });
+          schedule.addEventListener('click', () => queueAction('scheduleQueuedTurn', { id: message.id, agent: message.agent }));
           transcriptEl.append(warning);
         }
-        warning.querySelector('span').textContent = message.text;
+        warning.querySelector('.chat-notice-text').textContent = message.text;
         const last = [...transcriptEl.querySelectorAll('.msg-assistant')].pop();
         if (last && isLimitNotice(bubbleRaw(last))) {
           turnRoutedAgent = message.agent || lastReplyAgent();
@@ -27467,7 +27705,7 @@
         if (!queueDotsState.open || message.requestId !== queueDotsState.previewReq || queueDotsState.previewChatId !== currentChatId) break;
         if (message.error) { queueDotsState.preview = null; queueDotsState.previewError = String(message.error); }
         else { queueDotsState.preview = message; queueDotsState.previewError = ''; }
-        renderQueueDotsPopover();
+        if (queueDotsState.quickSelection) dispatchQueueDots();
         break;
       }
       case 'dotsGithubPlanResult':
@@ -27479,7 +27717,7 @@
         // A late result for an earlier dispatch still toasts, but must not close or relabel a newer popover.
         const current = message.requestId === queueDotsDispatchReq;
         const targetId = current ? queueDotsState.contactId : '';
-        if (current) { queueDotsDispatchReq = 0; closeQueueDotsPopover(); }
+        if (current) { queueDotsDispatchReq = 0; resetQueueDotsSend(); }
         if (message.error) { showToast(String(message.error), { error: true }); break; }
         const tasks = Array.isArray(message.tasks) ? message.tasks : [];
         const sent = tasks.filter((t) => !t.duplicate).length;
@@ -27660,6 +27898,10 @@
         if (message.ok !== false && message.native === true) {
           showToast('Moved running command to background.');
         }
+        break;
+      }
+      case 'chatBranch': {
+        if (message.branch) upsertChatBranch(message.branch);
         break;
       }
       case 'sideExchangeStart': {

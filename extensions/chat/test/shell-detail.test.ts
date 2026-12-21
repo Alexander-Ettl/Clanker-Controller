@@ -10,7 +10,7 @@ test('shell status remains a factual, command-free announcement at every detail 
     for (const mode of ['plain', 'expressive', 'silly', 'unhinged', 'emote']) {
       const status = pickStatusWord({ mode, detailLevel, toolKind: 'shell', toolDisplay: 'node demo-check.mjs --preview' });
       assert.equal(status.announced, 'Running command');
-      if (mode === 'emote' && detailLevel === 1) assert.equal(status.emoteOnly, true);
+      if ((mode === 'emote' || mode === 'silly' || mode === 'unhinged') && detailLevel === 1) assert.equal(status.emoteOnly, true);
       else assert.equal(status.label, 'Running command');
     }
   }

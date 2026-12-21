@@ -84,8 +84,9 @@ try {
     // Bridge words in shell arguments/output do not count as bridge contacts.
     await send({ type: 'tool_start', toolId: 'shell-1', name: 'Bash', command: 'echo clanker_read_file', output: 'clanker_send_message', startedAt: (await now()) - 3000 });
     await page.clock.runFor(3400);
-    assert.ok(['🔧', '🔨'].includes((await emote.textContent())!));
+    assert.equal(await emote.textContent(), '🚀');
     assert.equal(await live.textContent(), 'Running command');
+    await shot('command');
     assert.equal(await pill.locator('.pending-detail').textContent(), '');
     await send({ type: 'tool_end', toolId: 'shell-1', name: 'Bash', output: '' });
     await send({ type: 'tool_start', toolId: 'bridge-1', name: 'mcp__clanker__clanker_check_messages', startedAt: (await now()) - 3000 });

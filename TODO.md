@@ -4,6 +4,8 @@ Single source of truth for open work after [**v0.6.4**](docs/release-notes/v0.6.
 
 **Direction (2026-12-10):** the VS Code extension is the MVP and the product; design/feature freeze, no standalone-app baseline. Customers and the business model come before more building.
 
+Atlas tooling · [Screens and walkthroughs](docs/wiki/atlas/screens-and-walkthroughs.md) support a centered, resizable desktop chat and a single mobile menu. [Component design review](apps/atlas/variants/README.md) is available locally and on the development dashboard. Compare drafts and collect picks independently of product changes. The [second redesign round](apps/atlas/redesign/README.md) provides eight directions per component across nine families. Errors and recovery also has a ninth option, FB2 remix, with a single collapsible title, colour-coded status and larger buttons. Transcript notices use FB2 in the chat. The FB3 remix covers permissions and questions plus inline data and diagrams. Atlas switches a whole family in one click. Hold the comparison button on a card or family to see its original, then release to restore each selection. Product ideas raised in the review (not scheduled, freeze applies): rename the detail level to a **proficiency level** (level 1 explains with plain words, icons and help links; level 5 shows bare icons); horizontal (left-to-right) flowcharts; a real basemap behind the map block (needs a network/CSP decision); official third-party logos and VS Code/GitHub git icons everywhere (in progress in the icon lane). _Created 2026-12-21 13:36 CET · Last edited 2026-12-21 20:53 CET_
+
 ## Priority — Ready for V1
 
 - **BIZ-01 · Customers, business model & funding** — Define the buyer, talk to people in the field, test willingness to pay, run a ~20-person tester pilot with structured feedback, and look into funding and grants.
@@ -43,11 +45,99 @@ Single source of truth for open work after [**v0.6.4**](docs/release-notes/v0.6.
 - **DESKTOP-01 & DESKTOP-02 · Desktop apps vs CLIs & updates** — Track Codex/Claude desktop app handoffs and optional desktop update notifications.
 - **STORE-01 · Storefront polish** — Root `README.md`, [feature list](docs/features.md), [roadmap](docs/roadmap.md), the Atlas-rendered screenshots in `docs/images/` and `extensions/chat/package.json` metadata refreshed for v0.5.7 (2026-12-10); `extensions/chat/README.md` now describes the extension for contributors and the old design notes moved to [docs/design-notes/chat-extension.md](docs/design-notes/chat-extension.md). Remaining: capture final branded V1 store screenshots after `BRAND-01` lock.
 
+## Device lab & release verification
+
+Council of 2026-12-21: Claude Opus 5.5 High, GPT 6.3 Astra High and Gemini 4 Neon High, all read-only. They used web sources from 2026-11-21 to 2026-12-21 only. Results are in `_work/clanker/devmatrix-*-r1/result.md` (gitignored).
+
+**Agreed target: three computers.**
+- The existing Kubuntu laptop: development, Linux and the orchestrator.
+- An x64 Windows mini PC.
+- An Apple-silicon Mac mini, not a MacBook. A test node has to stay on unattended, and a MacBook only pays off if it also becomes your travel or daily laptop.
+
+**Phones:** none for now. A phone becomes necessary once a native mobile app exists.
+
+**Drop:** the Windows VM on the 15 GB laptop. The memory guard killed it at 95% RAM, and it can't test a real GPU, Defender or sleep/wake.
+
+**Keep:** SSH over a private network as the way to reach the lab, independent of Clanker, so a broken release can't lock you out of the machines that test it.
+
+**Hosted CI** covers Windows on ARM and Intel macOS. Don't buy hardware for either.
+
+Buying hardware is your decision (budget). FREEZE-01 still applies to product scope, and LAB-10 to LAB-13 stay parked until their surface exists. LAB-01 to LAB-03 need no hardware and close the largest gaps.
+
+- **LAB-01 · Each runner installs its own VSIX** — `editor-smoke.yml:65` installs whichever `ai-chat-panel-*.vsix` happens to come first (`head -n 1`), on every runner.
+  - Pick the platform-specific VSIX by name.
+  - Fail on a platform mismatch.
+  - Assert in the smoke run that the Rust engine was the one used, not the JavaScript fallback.
+  - _Created 2026-12-21 17:24 CET · Last edited 2026-12-21 17:24 CET_
+- **LAB-02 · macOS in CI and native release binaries** — `release.yml` builds `clanker-core` only for `linux-x64` and `win32-x64`. macOS and Windows-ARM users get the universal no-binary VSIX, and nothing checks it.
+  - Add `darwin-arm64`, `darwin-x64` and `win32-arm64`. `build-rust-core.mts` already maps those targets.
+  - Add `macos-26` and `macos-15-intel` jobs to `ci.yml` and `editor-smoke.yml`.
+  - Disable the GitHub Authentication extension in the macOS test profile: a Keychain dialog blocks VS Code on `macos-26` (KingOfKalk/vscode-ext-opencode#433, 2026-12-16).
+  - Make the new jobs required only after 3 green runs in a row.
+  - GitHub retires `macos-15` on 2027-11-29 (runner-images#15456, 2026-12-03).
+  - _Created 2026-12-21 17:24 CET · Last edited 2026-12-21 17:24 CET_
+- **LAB-03 · Support matrix** — List every supported OS, architecture, editor and feature, each with a test ID and the expected engine.
+  - Decide on the minimum VS Code version: `package.json` declares `^1.85.0`, but the oldest smoke run is 1.100.0. Either test 1.85 or raise the minimum.
+  - Mark untested combinations as untested, never as supported.
+  - _Created 2026-12-21 17:24 CET · Last edited 2026-12-21 17:24 CET_
+- **LAB-04 · Laptop RAM, then retire the laptop VM** — Check whether the laptop takes 32 GB. If so, it's the cheapest improvement for daily work, but it doesn't replace a real Windows machine.
+  - Stop using `~/dev/winvm` for release testing. Use it only for quick debugging, with other apps closed.
+  - Keep the memory guard on.
+  - _Created 2026-12-21 17:24 CET · Last edited 2026-12-21 17:24 CET_
+- **LAB-05 · Windows x64 mini PC** — Intel N150 or Ryzen, 16 GB / 512 GB, Windows 11 Pro, plus an HDMI dummy plug. About €300–450: CHIP listed a GMKtec M5S at €332 on 2026-12-21. A Windows 365 cloud PC (€52.40 a month) is a temporary option only.
+  - Set up a dedicated non-admin QA user with VS Code stable and Insiders, Node 24, `gh`, signed-in CLIs, Tailscale and OpenSSH.
+  - Done when the laptop runs the smoke over SSH against a CI-built VSIX, with the GPU on.
+  - _Created 2026-12-21 17:24 CET · Last edited 2026-12-21 17:24 CET_
+- **LAB-06 · Mac mini** — Apple silicon, at least 24 GB (better 32 GB) and 512 GB: Xcode, simulators, the Android SDK and a VM don't fit in 256 GB. Wired Ethernet, an HDMI dummy plug, no sleep on AC power.
+  - German offers in December: M6 16/256 for €829 and 16/512 for €1,068. Check the exact configuration and price before buying.
+  - It covers:
+    - macOS arm64 testing
+    - the iOS Simulator (Xcode 27.3 needs Tahoe 26.6)
+    - Android Studio and IntelliJ spot checks
+    - an optional Windows 11 ARM VM (check the licence first)
+    - clean macOS VMs with `tart`
+  - macOS VMs are allowed only on Apple hardware. Recheck the licence before you provision.
+  - _Created 2026-12-21 17:24 CET · Last edited 2026-12-21 17:24 CET_
+- **LAB-07 · Private lab network** — A tagged Tailscale network: the orchestrator can reach lab machines, but lab machines can't reach the laptop. Tailscale SSH for a dedicated QA user on each machine; screen sharing and VNC only inside the tailnet.
+  - Don't use SSH `check` mode for unattended runs: its interactive prompt hangs.
+  - Keep GitHub runners on these machines off public-repo PRs, which would run untrusted code next to your logins.
+  - Use only ephemeral, tagged keys for cloud agents.
+  - _Created 2026-12-21 17:24 CET · Last edited 2026-12-21 17:24 CET_
+- **LAB-08 · Release-lab script** — One command, for example `scripts/verify-release-nodes.mts`:
+  - downloads one CI run's VSIXs and checks their SHA-256 (R8);
+  - installs them in a clean profile and an upgrade profile on the laptop, the mini PC and the Mac mini;
+  - runs the smoke with the GPU and sandbox on;
+  - runs a feature checklist: voice and mic, notifications, Keychain/SecretStorage, shortcuts, the scheduler, CAD/PDF, upgrade and uninstall;
+  - writes an R10 evidence block in under 10 minutes.
+
+  Live provider prompts run only as a separately authorised, budget-capped canary, never in repo tests. Your part stays under 10 minutes: first OAuth sign-ins, new macOS permission prompts, real mic quality.
+  - _Created 2026-12-21 17:24 CET · Last edited 2026-12-21 17:24 CET_
+- **LAB-09 · Release gate** — Add to `docs/publishing.md` and `docs/agent-rules.md`: no `v*` tag without the evidence from LAB-08 for the tested SHA. A skipped required check counts as a failure.
+  - After publishing, install from the Marketplace and Open VSX on each machine and check that the right platform package arrived.
+  - _Created 2026-12-21 17:24 CET · Last edited 2026-12-21 17:24 CET_
+- **LAB-10 · Cross-device tests** (after SERVER-01) — Use `clankerd` as the system under test, never as the only way into the lab.
+  - The laptop starts a job on the Mac or Windows machine.
+  - Test disconnect, sleep, reconnect with replay and no duplicate runs, revoking a device, a daemon restart mid-job, and a link over a phone hotspot.
+  - T3 Code bugs to add as regression tests:
+    - 13–40 s reconnect from Android over Tailscale (t3code#57814, 2026-12-16)
+    - Tailscale left stopped after a macOS startup (t3code#49442, 2026-12-05)
+  - _Created 2026-12-21 17:24 CET · Last edited 2026-12-21 17:24 CET_
+- **LAB-11 · JetBrains / Android Studio** (after IDE-01 starts) — Use IntelliJ Starter + Driver and its explicit `testUi` task (Gradle plugin 2.20.0 or later), under Xvfb on Linux CI. Test the JCEF webview through the DevTools port. Do real Android Studio spot checks on the Mac mini.
+  - _Created 2026-12-21 17:24 CET · Last edited 2026-12-21 17:24 CET_
+- **LAB-12 · Desktop app** (after HOST-01 starts) — Add a launch self-test to `desktop-release.yml`. On each of the 3 machines, check GPU rendering, the installer, signing, SmartScreen and Gatekeeper.
+  - _Created 2026-12-21 17:24 CET · Last edited 2026-12-21 17:24 CET_
+- **LAB-13 · Mobile** (after a native app exists) — Use the Android Emulator in CI on `ubuntu-latest` with KVM (ARM runners have no `/dev/kvm`) and the iOS Simulator on `macos-26`.
+  - Use your own phone first. Buy one used phone of the other OS (about €150–400) before that app's beta.
+  - Maestro doesn't drive physical iPhones (maestro.dev, 2026-12-14; Maestro#3855), so use XCUITest for the real-iPhone check.
+  - Firebase Test Lab is an option for broader device coverage.
+  - Check [store review risks and mixed-version tests](docs/plans/cloud-and-mobile.md#mobile-release-and-review-risks) before a native beta.
+  - _Created 2026-12-21 17:24 CET · Last edited 2026-12-21 20:39 CET_
+
 ## V1 Feature Targets & Deferred
 
 - **PERF-3D-01 · 3D preview: ≥80% faster first frame and no lag** — First-submission timing ships opt-in (`window.CLANKER_CAD_FRAME_TIMING`, `CLANKER_BENCH_CAD=1 node extensions/chat/test/cad-live-preview-ui.mts`). Fixed live CAD cards rendering without `attachment-docs.css`, which left the canvas at its 300×150 default. Astra's ranked plan against `cad-viewer.ts`: (1) move `prepareMeshData` to the import worker with one transfer; (2) keep the part table persistent and upload only on dirty (WebGL `texSubImage2D`, WebGPU buffer reuse); (3) reuse a warm OCCT worker across live revisions with latest-wins cancel; (4) coalesce non-drag hover picks per frame; (5) split overlay and scene redraws. Target ≤20% of the recorded baseline on the same fixtures. _Done 2026-12-16:_ persistent STEP/IGES scene cache (`lib/cad-scene-cache.ts`, content-addressed SHA-256 of importer sources + format + file bytes, CCS1 binary codec in `cad-parsers.ts`, LRU 768 MiB beside the session dir; only full OCCT imports are cached). (1) is shipped too: `buildMeshData` runs in the import worker and is stored in the cache. Measured on a real GPU (`node extensions/chat/test/cad-perf-bench.mts <files> [--profile] [--shots dir]`): STEP reopen 6.1 s→0.51 s and 17.5 s→1.15 s first frame; main-thread block on reopen 250→59 ms and 522→103 ms; STL block 585–768→89–218 ms. Cold vs cached render is pixel-identical. Also fixed: CAD/GitHub Stage in a linked install loaded `media/*.js` that only exists in the VSIX. (2) is done as well: part textures upload only when dirty (`texSubImage2D`), WebGPU skips identical buffer writes, and orbit no longer shows `texImage2D`. (3) is done differently: the page compiles the OCCT wasm once and posts the `WebAssembly.Module` to each fresh import worker. Workers fed raw bytes recompiled at the baseline tier every time; a shared module reuses V8's optimized code without keeping a warm worker and its OCCT heap alive. In-page live revisions (`cad-perf-bench.mts --revisions N`, byte-edited copies so every import is a cache miss) went from 394–457 to 142–160 ms on a 110 KB STEP (−63%) and from 4.45–4.56 to 3.42–3.44 s on a 6.8 MB STEP (−24%). First open is unchanged. If the shared module fails to instantiate, including a throw inside Emscripten's `done`, the worker asks the page for its cached wasm bytes and retries. This was checked by forcing a broken module, and the import still completed through OCCT. Remaining: (4)–(5), and cold STEP import (OCCT `ReadStepFile` dominates at 5–17 s). Dot traced this to a per-byte `vecFromJSArray` copy at `js-interface.cpp:140` in occt-import-js 0.0.23 (task 79bae931). The A/B against a fork using a bulk `convertJSArrayToNumberVector<uint8_t>` (task bec7c097) gave identical output but only −6 to −7% on `ReadStepFile` (13.5 MB and 20.5 MB public STEP files), so it isn't adopted on its own. XCAF transfer (10–13 s) is the next cost. Task b36bb9ab is testing one `STEPCAFControl_Reader` metadata mode at a time (layers, props, GD&T, materials, SHUO, views) with colors, names and hierarchy kept. Result: all metadata switches are within noise (the optional passes take 35–50 ms against 8.8–11.5 s of geometry transfer), so the defaults stay. Our own post-processing after `ReadStepFile` is about 4% (25.7 MB file: read 15.5–17 s; triangle loop, finalize and `buildMeshData` about 0.65 s). Next is task 25d82cc6: a matched `-O3` vs `-Oz` compile A/B, the triangulation share and deflection sensitivity, and a `TransferOneRoot` profile. Ship a fork build only if the combined change reaches 10% or more with matching output. _2026-12-17 night:_ an `-O3` compile (only `-Oz`→`-O3`, same pins) passed: Dot measured −12.8% and −24.2% on `ReadStepFile` across 22 matching full-output hashes. I rebuilt it locally (emsdk 3.1.69 and CMake 3.31.6 in `~/dev/tools`). The glue matches Dot's SHA, the wasm differs by build layout, and the output hashes are identical on four local STEP assemblies (0.1–25.7 MB) (Node −12 to −17%). The real viewer gains less because of fixed costs: 9.5 MB first open −5% and re-import −8%, 25.7 MB first open 18.8→17.4 s and re-import 15.6→14.3 s, 110 KB first open unchanged (the larger module compiles off-thread). The cost is the wasm growing from 7.6 to 12.2 MB in the VSIX (+4.5 MB). **Maintainer decision:** adopt or not. If adopted, the ready artifacts are in `~/dev/tools/occt-import-js/dist-o3/`: the loader is our CSP-patched one with only the `wasmImports` map swapped (the minified import names differ per build, so the old loader can't drive the new wasm), wasm SHA-256 `fd335774…`. Then update `media/vendor/occt/README.md`. Coarser meshing is ruled out: 0.004 cuts triangles about 12% but time by under 1.3%. Compressed size is what the VSIX pays: wasm gzip-9 is 3.09 MB stock vs 3.95 MB `-O3` (+0.86 MB). Dot suggested `-Os` (tied with `-O3` on SO101, 10.58 MB raw / 3.47 MB gzip). Locally it gives identical output but only half the gain on the local assemblies: 9.5 MB median `ReadStepFile` (3 runs) stock 4746 / `-Os` 4477 (−5.7%) / `-O3` 4209 ms (−11.3%). If adopting, take `-O3`. The `-Os` artifacts are kept in `~/dev/tools/occt-import-js/dist-os/`.
 - **GOV-01 · Trustworthy CI, auto lane and owner lane (one GitHub account)** — From the 2026-12-18 council (Claude Opus 5.5, GPT 6.3 Astra, Gemini 4 Neon). PR #46: `CI Gate` fails when an expected job was skipped; `main` CI diffs against the last green commit; `lib/`, skills and packages trigger VSIX tests; `merge_group` trigger; `owner-lane.yml` + `scripts/owner-lane.mts` label owner-lane PRs (CODEOWNERS paths, >1,500 lines / 60 files) and switch their auto-merge off; `ai-authored` label from the compact callout; `occt-fast-kernel.yml` (CI-built, attested WASM); `docs/agent-rules.md` (dated rules R1–R13). Repo settings: auto-merge allowed; ruleset requires up-to-date `CI Gate`, admin bypass only via PRs, no code-owner review (one account cannot approve its own PRs). Decided: no separate bot account. _Open:_ behind-`main` auto-merge PRs must be rebased by their agent (GITHUB_TOKEN updates don't trigger CI); flake auto-issue (R9); review dates 2027-01-31 / 2027-03-18.
-- **DOT-GITHUB-01 · Queue to GitHub** — Public-base dispatch, People status, scoped TODO sync and isolated patch review implemented. Pilots [#19](https://github.com/Alexander-Ettl/Clanker-Controller/pull/19) and [#23](https://github.com/Alexander-Ettl/Clanker-Controller/pull/23) used host publication. Track independent Dot write authorization and STEP [#20](https://github.com/Alexander-Ettl/Clanker-Controller/issues/20).
+- **DOT-GITHUB-01 · Queue to GitHub** — Public-base dispatch, People status, scoped TODO sync and isolated patch review implemented. Right-click one or more prompts to send to Dot or review one GitHub draft PR per prompt. Pilots [#19](https://github.com/Alexander-Ettl/Clanker-Controller/pull/19) and [#23](https://github.com/Alexander-Ettl/Clanker-Controller/pull/23) used host publication. Track independent Dot write authorization and STEP [#20](https://github.com/Alexander-Ettl/Clanker-Controller/issues/20). _Created 2026-12-17 10:16 CET · Last edited 2026-12-21 19:11 CET_
 - **PERSONAL-AGENT-01 · Clanker's own personal agent (future)** — A vendor-neutral agent like Dots that can talk to every vendor's agents and models, so users benefit from the competition between providers. Off by default. It has a stable Clanker identity and the same task/receipt interface as Dots. Each job explicitly picks provider, model, file/tool scope, runtime and an enforced budget. Provider sign-in and billing stay separate from participant identity. No automatic fallback, hidden background spend or shared credentials. Reserve the budget before parallel work starts. Show provider, model, spend (or "unknown"), cancel and outputs. Start with a fake adapter and one read-only route that costs nothing. Tests: deny by default, wrong provider, missing budget cap, duplicate/racing cancel, revoked scope (Dot report, task 5c9f32e4).
 - **SHARE-01 · Share anything by link + Clanker chat (prototype, may be scrapped)** — Links for skills, files, chats and results. A small messaging layer with people, group chats and agents in chats, built on the People timeline, preview/redaction and task receipts. Rules: share explicitly selected, versioned artifacts only. Label link shares "anyone with the full link". Private rooms check recipient, membership and per-item rights on every fetch. New members don't see old items automatically. Revoke and expiry block future access but can't recall downloaded copies. A named grant is bound to the exact artifact hash, room, the recipient's membership epoch and expiry, so leaving and rejoining does not bring access back. Keep encrypted bearer exports visibly separate from named-recipient shares; the owner previews exact contents, recipients and expiry before sending. Skills are shared as inert descriptors, never executable. `@agent` drafts a task and never runs or spends by itself. Hosting path: local fixture first (offline), then a separate self-hosted relay with outbound-only clients for a multi-device pilot (never the laptop's owner gateway); managed hosting only after a tenancy, privacy and abuse review.
 - **WASM-01 · Rust in the webview (decision: no UI rewrite)** — Rewriting the TypeScript/DOM frontend in Rust doesn't fit VS Code webviews: DOM, theming, accessibility and `postMessage` stay in TypeScript. Keep Rust for `core/`. Only consider one Rust/WASM kernel (for example CAD mesh prep) after PERF-3D-01 shows a measured TypeScript-worker limit. Measure in order: TS on main, the same TS in the existing worker (done for mesh prep: main-thread block −75–85%), optimized TS worker, then one WASM kernel, comparing startup, copies, first usable frame and input p95 with a TS fallback. It would ship as a bundled worker with packaged WASM.
@@ -55,6 +145,8 @@ Single source of truth for open work after [**v0.6.4**](docs/release-notes/v0.6.
 - **GENUI-02 · Make visual UI appear when it helps readers** — _shipped:_ fixed 5 root causes blocking autonomous `clanker-ui` blocks (short visual prompts bypassing `isSubstantive()`, ultra-compact ~50-token per-block-type inline hint via `resolveUiBlockHint` in `extensions/chat/lib/ui-intent.js` & `extension.js` with 0 tokens on code/prose prompts and follow-up turn support across all 5 providers), plus opt-in post-processing visual pass `extensions/chat/lib/genui-postpass.js` (`aiChatPanel.visualUiPostPass`, default `false`, `aiChatPanel.visualUiPostPassModel` default `openai/gpt-oss-120b`) with strict `clanker-ui-blocks.js` schema + URL/number/caveat factual preservation checks and verbatim fallback (`test/genui-postpass.test.js`, `test/ui-intent.test.js`).
 - **LID-01 · Lid-closed headless agent mode** — Closing the editor and closing the laptop lid are separate operations today (Linux `systemd-inhibit` blanks/locks the display while awake; the optional closed-editor timer runs due scheduled tasks while awake). A full lid-closed agent mode that keeps active runs alive safely without thermal/sleep hazards is planned for a later release.
 - **SERVER-01 · Multi-machine Environments & personal cloud** — Run-on switcher, personal server sync, lid-closed continuity, and cross-machine agent orchestration.
+  - [Planning notes](docs/plans/cloud-and-mobile.md) cover durable history, temporary workers, provider credentials and phone reconnects.
+  - _Created 2026-12-08 18:24 CET · Last edited 2026-12-21 20:39 CET_
 - **VCS-01 · Multi-VCS, forges & issue trackers** — Support non-Git VCS (jj/Perforce/Mercurial), GitLab/Forgejo/Bitbucket, and Linear/Jira trackers beyond Git + GitHub.
 - **A11Y-01 · Full accessibility compliance** — Core keyboard/focus-trap/high-contrast pass shipped (modal background `inert` + hardened Tab trap in `main.js`, Settings `tablist` `aria-controls`/`aria-labelledby` + WAI-ARIA `radiogroup` arrow-key/roving-tabindex nav in `settings.js`, `forced-colors` + VS Code high-contrast borders in `style.css`, Playwright `a11y-keyboard-focus` check); remaining: live NVDA/VoiceOver/Orca screen-reader walkthrough and Stage modal audit.
 - **ONBOARD-01..03 · First-run setup & role presets** — Streamlined first-install onboarding, optional walkthrough, and profession/role-based presets.
@@ -92,3 +184,7 @@ Single source of truth for open work after [**v0.6.4**](docs/release-notes/v0.6.
 
 - Keep this backlog concise and scannable; move shipped items out rather than accumulating historical changelogs (Git tags and [docs/wiki/](docs/wiki/README.md) hold shipped history).
 - Keep task IDs stable across edits so external docs and issues remain traceable.
+- **Date every to-do.** End each new or edited item with `_Created YYYY-MM-DD HH:MM TZ · Last edited YYYY-MM-DD HH:MM TZ_`. Any real edit updates *Last edited*.
+- **Recheck stale to-dos before building them.** Tools and platforms change within weeks, so a plan written months ago is likely outdated.
+  - If *Last edited* is more than 30 days old, recheck the item against current sources first. Rewrite it if needed, then update the date.
+  - Items without dates predate this rule (2026-12-21): use `git log -L` or blame to find their age, and date them when you next touch them.

@@ -34,5 +34,6 @@ Standalone unit tests (e.g. `typing-assist.test.ts`, `turn-queue.test.ts`, `auth
 | `clanker-agent.test.ts` | Background agents. |
 | `policy-hook-okf.test.ts`, `policy-hook-ui.mts` | Policy hook behavior and UI. |
 | `reply-reactions.test.ts`, `reply-reactions-ui.mts`, `side-reply.test.ts` | Reply reactions and side replies. |
+| `chat-branch.test.ts`, `chat-branch-ui.mts` | Parallel branches: a mid-turn send to another model forks a linked read-only chat. |
 | `apps-hub.test.ts`, `apps-hub-ui.mts` | Apps Hub behavior and UI. |
 | `whisper-filter.test.ts` | Voice: Whisper transcript filtering in `packages/voice-router`. |

@@ -16,6 +16,12 @@ Any model (Claude Code, Codex, Gemini, GitHub Copilot, or local models) emits a 
 
 Clanker Controller validates the payload strictly, renders native Vanilla JS/SVG inside the chat transcript with zero `eval` / `new Function` / `innerHTML` untrusted injection, and degrades gracefully to a normal code block if malformed or incomplete.
 
+### Inspect and export in the chat webview
+
+Right-click a finished visual or focus it and press **Shift+F10**. **Inspect JSON** shows the original block and lets you copy its source. For a group, inspection covers the full group so shared parameters stay intact.
+
+**Download SVG** opens the editor’s Save dialog for a chart, plot, flowchart or timeline. In a group, right-click the specific chart you want. The file captures the current theme and plotted values, including slider changes. Labels, legends and bars remain vectors. Sliders and action buttons stay in the chat.
+
 ## Phase 1 (Shipped) — Strict-CSP Renderer + Universal Skill
 
 - **Renderer:** `extensions/chat/media/clanker-ui-blocks.js` + `extensions/chat/media/clanker-ui-blocks.css` (loaded directly inside the webview with strict CSP, dark/light theme tokens, compact Clanker styling, and zero third-party runtime dependencies).

@@ -1,0 +1,68 @@
+<!-- fb2 remix · idea: Show paired values above and below each connector to avoid label collisions. · Tabler Icons Outline, MIT -->
+<style>
+:root {
+  --ink:light-dark(#191a1f,#f4f4f5); --sub:light-dark(#53565e,#b9bbc2);
+  --line:light-dark(#d5d6da,#3c3e44); --edge:light-dark(#bec1c8,#505259);
+  --surface:light-dark(#fff,#27282d); --soft:light-dark(#eceef1,#323439);
+  --blue:light-dark(#135bbc,#80baff); --green:light-dark(#087052,#69dbad);
+  --amber:light-dark(#a94805,#ffab59); --red:light-dark(#b3292a,#ff8177);
+}
+article { color:var(--ink); font:13px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+article * { min-width:0; }
+.icon { width:17px; height:17px; flex:none; }
+h2,p { margin:0; }
+h2,.title { font-size:17px; line-height:1.28; font-weight:650; letter-spacing:-.02em; text-wrap:balance; }
+.row { display:flex; align-items:center; gap:8px; }
+.sub { color:var(--sub); }
+:is(button,summary,input):focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+button,summary { cursor:pointer; }
+button:disabled { cursor:default; color:var(--sub); }
+button:not(:disabled):hover { filter:brightness(1.12); border-color:currentColor; }
+article { --accent:var(--green); }
+.heading { margin-bottom:13px; }
+.heading > .icon { color:var(--accent); width:20px; height:20px; }
+.key { font-size:12px; gap:18px; margin-top:12px; justify-content:center; flex-wrap:wrap; }
+.key span { gap:6px; }
+.key span::before { content:""; box-sizing:border-box; width:9px; height:9px; border-radius:3px; background:var(--ink); }
+.key span+span::before { background:var(--accent); }
+.key span::before,.key span+span::before { border-radius:50%; }
+.key span:first-child::before { background:none; border:2px solid var(--ink); }
+.measure { display:grid; grid-template-columns:62px 1fr 45px; gap:14px; align-items:center; height:56px; }
+.axis { background:var(--line); height:1px; }
+.pair { position:relative; height:3px; background:var(--sub); }
+.pair span { position:absolute; width:11px; height:11px; top:-4px; border-radius:50%; }
+.before { right:-5px; background:var(--surface); border:2px solid var(--ink); }
+.after { left:-5px; background:var(--accent); color:var(--accent); }
+.pair b { white-space:nowrap; position:absolute; left:50%; translate:-50%; bottom:9px; font-size:12px; }
+.after b { top:11px; }
+strong { text-align:right; }
+button.source { margin-inline-start:auto; display:grid; place-items:center; flex:none; width:30px; height:30px; min-height:0; border:0; border-radius:7px; color:var(--sub); background:none; padding:0; }
+button.source:hover { background:var(--soft); }
+</style>
+<article>
+<div class="row heading"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0" /><path d="M12 7v5l3 3" /></svg><h2>Review duration</h2><button type="button" class="source" aria-label="Inspect source JSON" title="Inspect source JSON"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M7 4a2 2 0 0 0 -2 2v3a2 3 0 0 1 -2 3a2 3 0 0 1 2 3v3a2 2 0 0 0 2 2" /><path d="M17 4a2 2 0 0 1 2 2v3a2 3 0 0 0 2 3a2 3 0 0 0 -2 3v3a2 2 0 0 1 -2 2" /></svg></button></div>
+<div class="measure">Drawing<div class="axis"><div class="pair" style="margin-left:66.66666666666667%;width:33.333333333333336%"><span class="before"><b>12</b></span><span class="after"><b>8</b></span></div></div><strong>−33%</strong></div>
+<div class="measure">Notes<div class="axis"><div class="pair" style="margin-left:41.666666666666664%;width:8.333333333333334%"><span class="before"><b>6</b></span><span class="after"><b>5</b></span></div></div><strong>−17%</strong></div>
+<div class="row key sub"><span class="row">Before</span><span class="row">After</span></div>
+</article>
+<!-- MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE. -->

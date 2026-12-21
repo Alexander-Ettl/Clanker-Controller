@@ -68,8 +68,8 @@
     signIn: svg('<path d="M9.5 3.5h2a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5h-2M6.8 5.2 9.6 8l-2.8 2.8M2.8 8h6.7"/>'),
     swap: svg('<path d="M3 5.5h9.5M10 3l2.5 2.5L10 8M13 10.5H3.5M6 8l-2.5 2.5L6 13"/>'),
     copy: svg('<rect x="5.5" y="5.5" width="8" height="8" rx="2"/><path d="M10.5 5.5v-1a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v4a2 2 0 0 0 2 2h1"/>'),
-    groq: '<svg class="agent-logo" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3.25a8.75 8.75 0 1 0 8.75 8.75v-.5h-7.25v3h4.02A5.75 5.75 0 1 1 12 6.25c1.66 0 3.16.7 4.21 1.83l2.18-2.06A8.72 8.72 0 0 0 12 3.25Z" fill="#f55036"/><circle cx="12" cy="12" r="2.1" fill="#f55036"/></svg>',
-    cloudflare: '<svg class="agent-logo" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M18.1 18.2H5.8a4.2 4.2 0 0 1-.5-8.37A6.15 6.15 0 0 1 16.9 8.3a4.05 4.05 0 0 1 1.2 9.9Z" fill="#f38020"/><path d="M18.9 10.9a3.7 3.7 0 0 1 3.5 3.65c0 2-1.6 3.65-3.6 3.65h-1.9a4.05 4.05 0 0 0 2-7.3Z" fill="#faae40"/></svg>',
+    groq: '<svg viewBox="0 0 33 33" fill="none" class="agent-logo" focusable="false" aria-hidden="true"><path fill="#F43E01" d="M.54.39h32v32h-32z"/><path fill="#fff" d="m18.445 4.406-9.468 13.74 7.341.665-1.69 9.578 9.469-13.74-7.342-.664 1.69-9.579Z"/></svg>',
+    cloudflare: '<svg viewBox="0 0 66 30" fill="none" class="agent-logo" focusable="false" aria-hidden="true"><path fill="#ff9910" d="M53.12 13.125c6.997 0 12.668 5.708 12.668 12.75 0 1.255-.18 2.468-.516 3.614a.72.72 0 0 1-.694.511H46.953a.375.375 0 0 1-.348-.51l.337-.882c1.076-2.833 4.146-5.154 6.987-5.29l5.384-.277a.543.543 0 0 0 .514-.544.543.543 0 0 0-.51-.544l-5.056-.299c-2.718-.14-4.046-2.56-3.315-5.081l.842-2.902a.72.72 0 0 1 .646-.527q.34-.02.686-.019"/><path fill="#ff5f08" d="M35.609 0c7.295 0 13.424 5.025 15.157 11.824.073.285.05.586-.054.862l-1.388 3.677c-1.076 2.833-3.842 5.29-6.97 5.29l-24.105.278a.533.533 0 0 0-.525.535c0 .293.234.531.524.535l23.765.316c2.724 0 4.046 2.56 3.316 5.081l-.307 1.061a.75.75 0 0 1-.716.541H.964a.71.71 0 0 1-.718-.646 11 11 0 0 1-.034-.854c0-5.476 4.166-9.973 9.482-10.456a7.2 7.2 0 0 1-.167-1.544c0-3.935 3.17-7.125 7.08-7.125 1.555 0 2.994.506 4.162 1.362C22.849 4.497 28.707 0 35.609 0"/></svg>',
   };
 
   // A provider's logo (agent-icons.js) for headings and labels; '' for one without.
@@ -618,18 +618,18 @@
               <span class="cs-title">Running status wording</span>
               <span class="cs-desc" data-role="statusWordingDesc">Calm, grounded status wording while an agent works.</span>
             </div>
-            <div class="status-wording-slider" data-role="statusWordingPills" data-level="2">
+            <div class="status-wording-slider" data-role="statusWordingPills" data-level="1">
               <div class="status-wording-track-wrap">
                 <div class="status-wording-track" aria-hidden="true">
                   <span class="status-wording-fill"></span>
                   <span class="status-wording-ticks"><i></i><i></i><i></i><i></i><i></i></span>
                 </div>
-                <input type="range" class="status-wording-range" data-role="statusWordingRange" min="0" max="4" step="1" value="2" aria-label="Running status wording">
+                <input type="range" class="status-wording-range" data-role="statusWordingRange" min="0" max="4" step="1" value="1" aria-label="Running status wording">
               </div>
               <div class="status-wording-stops" role="radiogroup" aria-label="Running status wording presets">
                 <button type="button" class="status-wording-stop" data-status-wording="plain" data-idx="0" role="radio" aria-checked="false">Plain</button>
-                <button type="button" class="status-wording-stop" data-status-wording="emote" data-idx="1" role="radio" aria-checked="false">Emote</button>
-                <button type="button" class="status-wording-stop active" data-status-wording="expressive" data-idx="2" role="radio" aria-checked="true">Expressive</button>
+                <button type="button" class="status-wording-stop active" data-status-wording="emote" data-idx="1" role="radio" aria-checked="true">Emote</button>
+                <button type="button" class="status-wording-stop" data-status-wording="expressive" data-idx="2" role="radio" aria-checked="false">Expressive</button>
                 <button type="button" class="status-wording-stop" data-status-wording="silly" data-idx="3" role="radio" aria-checked="false">Silly</button>
                 <button type="button" class="status-wording-stop" data-status-wording="unhinged" data-idx="4" role="radio" aria-checked="false">Unhinged</button>
               </div>
@@ -2681,7 +2681,7 @@
       unhinged: { desc: 'Skibidi rizzing, Mining Bitcoin, and shameless lies. Real tool labels still stay honest.' },
     };
     const renderStatusWordingUi = (mode) => {
-      const clean = STATUS_WORDING_MODES.includes(mode) ? mode : 'expressive';
+      const clean = STATUS_WORDING_MODES.includes(mode) ? mode : 'emote';
       const idx = STATUS_WORDING_MODES.indexOf(clean);
       const level = String(idx);
       statusWordingRow.dataset.level = level;
@@ -5448,7 +5448,7 @@
       renderPolicyHook(services.policyHook);
       const currentFormat = services.timeFormat || '24h';
       for (const pill of formatPills) pill.classList.toggle('active', pill.dataset.format === currentFormat);
-      renderStatusWordingUi(services.statusWording || 'expressive');
+      renderStatusWordingUi(services.statusWording || 'emote');
       syncCtrlEnterSetting(services.ctrlEnterBehavior || window.CTRL_ENTER_BEHAVIOR || 'steer');
       for (const pill of namesPills) {
         const selected = pill.dataset.names === (services.chatNames || 'groq');
@@ -5490,15 +5490,15 @@
     effectsSwitch.addEventListener('click', () => {
       vscode.postMessage({ type: 'setReducedEffects', enabled: !(window.ClankerEffects?.enabled() ?? false) });
     });
-    const initialWording = STATUS_WORDING_MODES.includes(window.STATUS_WORDING) ? window.STATUS_WORDING : 'expressive';
+    const initialWording = STATUS_WORDING_MODES.includes(window.STATUS_WORDING) ? window.STATUS_WORDING : 'emote';
     renderStatusWordingUi(initialWording);
     const commitStatusWording = (mode) => {
-      const clean = STATUS_WORDING_MODES.includes(mode) ? mode : 'expressive';
+      const clean = STATUS_WORDING_MODES.includes(mode) ? mode : 'emote';
       renderStatusWordingUi(clean);
       vscode.postMessage({ type: 'setStatusWording', mode: clean });
     };
     statusWordingRange.addEventListener('input', () => {
-      commitStatusWording(STATUS_WORDING_MODES[Number(statusWordingRange.value)] || 'expressive');
+      commitStatusWording(STATUS_WORDING_MODES[Number(statusWordingRange.value)] || 'emote');
     });
     for (const stopBtn of statusWordingStops) {
       stopBtn.addEventListener('click', () => commitStatusWording(stopBtn.dataset.statusWording));

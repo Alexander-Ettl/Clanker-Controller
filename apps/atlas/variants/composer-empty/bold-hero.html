@@ -1,0 +1,56 @@
+<!-- bold · idea: A single full-bleed state colour and oversized hero announce the turn. · icons: Phosphor Fill, MIT -->
+<style>
+body[data-mock]{padding:10px;font:14px/1.4 system-ui,sans-serif}
+*,*:before,*:after{box-sizing:border-box} .s,.s *{min-width:0} .s{color:var(--ink);font:inherit;overflow-wrap:anywhere}
+h2,h3,p,pre,ol,blockquote{margin:0}h2{font-size:15px;line-height:1.13}h3{font-size:12px}
+.i{display:inline-block;width:17px;height:17px;flex:none;vertical-align:middle}button,input,textarea,summary{font:inherit;color:inherit}
+button,summary{cursor:pointer}button:disabled{opacity:.48;cursor:default}
+.btn,.byline,.thumb,.rename,.fold summary{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;color:inherit;margin:0;padding:5px 7px;text-align:left}
+.btn:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+.acts{display:flex;align-items:center;flex-wrap:wrap;gap:5px}.copy{display:grid;gap:9px}
+small{display:block;color:var(--muted);font-size:11px;font-weight:450;line-height:1.35}
+.quotegrid{display:flex;flex-flow:row wrap;gap:7px;align-items:stretch}.quotegrid>*{flex:1 1 max-content;max-width:100%}blockquote{padding:9px 10px;border-inline-start:3px solid var(--accent)}
+.byline{font-size:12px;padding:0;gap:6px;color:var(--accent);font-weight:650}blockquote p{margin-top:5px}
+.excerpt,.fold ol{padding-left:23px}.fold summary{font-weight:600;list-style:none;padding-inline:0;color:var(--accent)}summary::-webkit-details-marker{display:none}
+table{width:100%;border-collapse:collapse;font:inherit}td,th{padding:6px 7px;text-align:left;border-bottom:1px solid var(--edge)}th{font-size:.87em;color:var(--muted)}td .i{width:12px;height:12px;margin-right:4px}.complete{color:var(--accent)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;background:var(--sub);font:13px/1.5 ui-monospace,monospace}code em{font-style:normal;color:var(--accent)}code b{color:var(--accent)}
+.msgfield,.query{display:flex;align-items:center;gap:6px}input,textarea{width:100%;min-width:0;resize:none;font:inherit;line-height:1.4;border:0;background:transparent;color:inherit;padding:5px 2px}
+textarea::placeholder,input::placeholder{color:var(--muted);opacity:1}.asset,.draftchip{display:flex;align-items:center;gap:10px}.thumb{padding:0}.thumb img,.draftchip img{display:block;width:75px;height:44px;object-fit:cover;border-radius:4px}.draftchip img{width:43px;height:28px}.rename{padding:0;font:inherit;font-weight:650}.assetname small{margin-top:3px}
+.listen{display:flex;align-items:center;gap:8px}.listen>.i{width:38px;height:28px}.badge{display:grid;place-items:center;flex:none}
+.menus{display:grid;gap:9px}.menugroup>h3{display:flex;align-items:baseline;gap:8px;margin-bottom:4px}.menugroup h3 small{font-size:10px}
+.menurows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}.mrow{display:flex;align-items:stretch;min-width:0}
+.btn.leaf{flex:1;align-items:center;padding:4px 5px;font:inherit;line-height:1.16;gap:4px}.btn.leaf span{flex:1;min-width:0}.btn.leaf .i{width:14px;height:14px}
+.leaf small{font-size:10px}.btn.pin-key{align-self:center;flex:none;padding:4px;border:0}.pin-key .i{width:12px;height:12px}.pin-key[aria-pressed=true]{color:var(--accent)}
+
+:root{--ink:#fff;--muted:#fff;--accent:#fff;--edge:#ffffff6b;--sub:#0002}
+body[data-mock]{padding:0}.s{background:var(--colour);color:white;border-radius:24px;padding:20px;overflow:hidden;font:500 15px/1.4 system-ui,sans-serif}
+.herohead{display:grid;grid-template-columns:1fr;gap:8px;margin-bottom:15px}.herohead .badge{width:35px;height:35px;display:block}.badge>.i{width:35px;height:35px}.herohead h2{font:800 clamp(32px,8vw,48px)/.99 system-ui,sans-serif;letter-spacing:-2px}
+.copy{gap:10px}.utterance{font-size:16px;font-weight:570;max-width:38ch}.acts{margin-top:16px;gap:6px}.btn,.fold summary{border:1px solid #fff9;border-radius:24px;padding:6px 10px;font-size:12px;font-weight:650}.btn.primary,.fold summary{color:var(--colour);background:white}
+blockquote,.asset,.draftchip,.msgfield,.query{background:#0002;border:0;border-radius:20px;padding:12px}.open,.complete{display:inline-flex;border:1px solid #fffa;border-radius:25px;padding:1px 8px;align-items:center}table{font-size:15px}pre{border-radius:18px}
+.menu-shell{padding:16px}.menu-shell .herohead{display:flex;align-items:center;gap:10px;margin-bottom:10px}.menu-shell .herohead h2{font-size:28px;letter-spacing:-1px}
+.mrow{border-radius:16px;background:#0002}.btn.leaf,.btn.pin-key{border:0}.btn.pin-key{padding-right:7px}.menugroup h3{font-size:13px}.menurows{gap:4px}.mrow .leaf{font-size:12px;padding:5px 7px}
+</style>
+<section class="s " style="--colour:#176344;--pastel:#b0e8c2"><header class="herohead"><span class="badge"><svg aria-hidden="true" focusable="false" class="i " viewBox="0 0 256 256" fill="currentColor"><path d="M227.31,73.37,182.63,28.68a16,16,0,0,0-22.63,0L36.69,152A15.86,15.86,0,0,0,32,163.31V208a16,16,0,0,0,16,16H92.69A15.86,15.86,0,0,0,104,219.31L227.31,96a16,16,0,0,0,0-22.63ZM192,108.68,147.31,64l24-24L216,84.68Z"/></svg></span><h2>New message</h2></header><div class="copy"><label class="msgfield"><textarea rows="2" aria-label="Ask anything in Clanker Controller, @ to mention, / for actions" placeholder="Ask anything in Clanker Controller, @ to mention, / for actions"></textarea></label></div><div class="acts"><button type="button" class="btn " aria-label="Open the + menu: tools, skills and files" title="Open the + menu: tools, skills and files"><svg aria-hidden="true" focusable="false" class="i " viewBox="0 0 256 256" fill="currentColor"><path d="M208,32H48A16,16,0,0,0,32,48V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V48A16,16,0,0,0,208,32ZM184,136H136v48a8,8,0,0,1-16,0V136H72a8,8,0,0,1,0-16h48V72a8,8,0,0,1,16,0v48h48a8,8,0,0,1,0,16Z"/></svg></button><button type="button" class="btn " aria-label="Model: Claude Sonnet High" title="Model: Claude Sonnet High"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="i agent-logo" aria-hidden="true" focusable="false"><path clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" fill="#D97757" fill-rule="evenodd" /></svg><span>Sonnet High</span></button><button type="button" class="btn " aria-label="Permissions: Full Access. Change" title="Permissions: Full Access. Change"><svg aria-hidden="true" focusable="false" class="i " viewBox="0 0 256 256" fill="currentColor"><path d="M208,80H176V56a48,48,0,0,0-96,0V80H48A16,16,0,0,0,32,96V208a16,16,0,0,0,16,16H208a16,16,0,0,0,16-16V96A16,16,0,0,0,208,80ZM96,56a32,32,0,0,1,64,0V80H96Z"/></svg></button><button type="button" class="btn " aria-label="Schedule the next message: click to choose when (usage reset, timer or calendar)" title="Schedule the next message: click to choose when (usage reset, timer or calendar)" aria-pressed="false"><svg aria-hidden="true" focusable="false" class="i " viewBox="0 0 256 256" fill="currentColor"><path d="M128,24A104,104,0,1,0,232,128,104.11,104.11,0,0,0,128,24Zm56,112H128a8,8,0,0,1-8-8V72a8,8,0,0,1,16,0v48h48a8,8,0,0,1,0,16Z"/></svg></button><button type="button" class="btn " aria-label="Polish prompt" title="Polish prompt" disabled><svg aria-hidden="true" focusable="false" class="i " viewBox="0 0 256 256" fill="currentColor"><path d="M208,144a15.78,15.78,0,0,1-10.42,14.94L146,178l-19,51.62a15.92,15.92,0,0,1-29.88,0L78,178l-51.62-19a15.92,15.92,0,0,1,0-29.88L78,110l19-51.62a15.92,15.92,0,0,1,29.88,0L146,110l51.62,19A15.78,15.78,0,0,1,208,144ZM152,48h16V64a8,8,0,0,0,16,0V48h16a8,8,0,0,0,0-16H184V16a8,8,0,0,0-16,0V32H152a8,8,0,0,0,0,16Zm88,32h-8V72a8,8,0,0,0-16,0v8h-8a8,8,0,0,0,0,16h8v8a8,8,0,0,0,16,0V96h8a8,8,0,0,0,0-16Z"/></svg></button><button type="button" class="btn " aria-label="Voice input (click to record)" title="Voice input (click to record)"><svg aria-hidden="true" focusable="false" class="i " viewBox="0 0 256 256" fill="currentColor"><path d="M80,128V64a48,48,0,0,1,96,0v64a48,48,0,0,1-96,0Zm128,0a8,8,0,0,0-16,0,64,64,0,0,1-128,0,8,8,0,0,0-16,0,80.11,80.11,0,0,0,72,79.6V240a8,8,0,0,0,16,0V207.6A80.11,80.11,0,0,0,208,128Z"/></svg></button><button type="button" class="btn primary" aria-label="Send" title="Send"><svg aria-hidden="true" focusable="false" class="i " viewBox="0 0 256 256" fill="currentColor"><path d="M231.4,44.34s0,.1,0,.15l-58.2,191.94a15.88,15.88,0,0,1-14,11.51q-.69.06-1.38.06a15.86,15.86,0,0,1-14.42-9.15L107,164.15a4,4,0,0,1,.77-4.58l57.92-57.92a8,8,0,0,0-11.31-11.31L96.43,148.26a4,4,0,0,1-4.58.77L17.08,112.64a16,16,0,0,1,2.49-29.8l191.94-58.2.15,0A16,16,0,0,1,231.4,44.34Z"/></svg></button></div></section>
+<!-- Icon provenance: phosphor-icons/core @ 2b75f3ad12b420c9504ef05df8d2564a28f8500e -->
+<template data-icon-license><pre>MIT License
+
+Copyright (c) 2023 Phosphor Icons
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the &quot;Software&quot;), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions&#58;
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+</pre></template>

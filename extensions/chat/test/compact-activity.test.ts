@@ -39,9 +39,10 @@ test('maps existing public action kinds; arbitrary payload text has no influence
 
 test('contextual variation is stable per turn and changes across turn seeds', () => {
   const seeds = Array.from({ length: 32 }, (_, i) => `turn-${i}`);
-  const result = seeds.map(seed => word('shell', seed).emoji);
-  assert.deepEqual(result, seeds.map(seed => word('shell', seed).emoji));
-  assert.deepEqual(new Set(result), new Set(['🔧', '🔨']));
+  assert.ok(seeds.every(seed => word('shell', seed).emoji === '🚀'));
+  const result = seeds.map(seed => word('read', seed).emoji);
+  assert.deepEqual(result, seeds.map(seed => word('read', seed).emoji));
+  assert.deepEqual(new Set(result), new Set(['📖', '📄']));
   assert.equal(word('working', 'a', '💬').emoji, '💬'); // Existing explicit presentation still works.
 });
 

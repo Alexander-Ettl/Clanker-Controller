@@ -130,6 +130,47 @@ function buildSideQuestionPrompt({
   return sections.join('\n\n');
 }
 
+interface BranchModel {
+  agent?: string | null;
+  model?: string | null;
+}
+
+const BAKED_EFFORT_RE = /-(?:none|minimal|low|medium|high|xhigh|max|ultra)$/i;
+const baseModel = (model?: string | null) => String(model || '').toLowerCase().replace(BAKED_EFFORT_RE, '');
+
+/**
+ * A non-interrupting send branches into its own chat when the composer's model is a different
+ * model than the running turn's. The running agent cannot answer as another model, and steering
+ * the text into it would silently ignore the user's pick. Effort-only changes still steer.
+ */
+function shouldBranch(running: BranchModel | null, requested: BranchModel | null): boolean {
+  if (!running?.agent || !requested?.agent) return false;
+  if (running.agent !== requested.agent) return true;
+  const a = baseModel(running.model), b = baseModel(requested.model);
+  return Boolean(a && b && a !== b);
+}
+
+/** Replaces the plan-mode template for a branch's first turn. Plan permission still enforces read-only. */
+function buildBranchPrefix(parentLabel: string): string {
+  const other = String(parentLabel || '').trim() || 'Another agent';
+  return [
+    `PARALLEL BRANCH (read-only): ${other} is still working on the task above in this same folder and has not been interrupted.`,
+    'You run alongside it in a separate branch of this chat. Answer the user\'s message below directly.',
+    'You may read files, search and inspect git state (status, diff, log) to check its progress or work. Do NOT edit files or run commands that change anything: the other agent owns the working tree.',
+  ].join('\n');
+}
+
+/** One-paragraph preview of a branch reply for the card in the parent chat. */
+function branchExcerpt(text: string, maxChars = 240): string {
+  const plain = String(text || '')
+    .replace(/```[\s\S]*?(?:```|$)/g, ' ')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/[*_`#>|]+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return clipText(plain, maxChars);
+}
+
 type CtrlEnterBehavior = 'steer' | 'interrupt';
 
 function normalizeCtrlEnterBehavior(value: unknown): CtrlEnterBehavior {
@@ -141,4 +182,7 @@ module.exports = {
   classifyMidTurnMode,
   buildSideQuestionPrompt,
   normalizeCtrlEnterBehavior,
+  shouldBranch,
+  buildBranchPrefix,
+  branchExcerpt,
 };

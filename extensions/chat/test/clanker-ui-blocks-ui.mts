@@ -201,11 +201,43 @@ try {
     assert.ok(opened, 'clicking Google Maps handoff should post openUrl');
     assert.match(opened.url, /^https:\/\/www\.google\.com\/maps\/dir\/\?api=1&origin=48\.137100%2C11\.575400&destination=48\.164200%2C11\.605600/);
 
-    const jsonBtn = plotCard.locator('.cui-json-btn');
-    await jsonBtn.click();
-    assert.equal(await plotCard.locator('.cui-raw').isVisible(), true);
-    await jsonBtn.click();
-    assert.equal(await plotCard.locator('.cui-raw').isVisible(), false);
+    assert.equal(await page.locator('.cui-json-btn').count(), 0);
+    await plotCard.focus();
+    await page.keyboard.press('Shift+F10');
+    await page.getByRole('menuitem', { name: 'Inspect JSON' }).click();
+    const inspector = page.getByRole('dialog', { name: 'Inspect JSON' });
+    assert.equal(JSON.parse(await inspector.locator('pre').textContent()).title, 'Damped Oscillation');
+    await page.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: {
+        writeText: async text => { window.copiedJson = text; },
+      } });
+    });
+    await inspector.getByText('Copy JSON').click();
+    assert.equal(await page.evaluate(() => JSON.parse(window.copiedJson).type), 'plot');
+    await page.evaluate(() => { delete navigator.clipboard; });
+    await inspector.getByText('Close').click();
+    await plotCard.locator('.cui-plot-svg').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Download SVG' }).click();
+    await page.waitForFunction(() => window.sent.some(m => m.type === 'downloadAttachment'));
+    const saved = await page.evaluate(() => window.sent.findLast(m => m.type === 'downloadAttachment'));
+    assert.equal(saved.name, 'Damped Oscillation.svg');
+    assert.match(saved.dataUrl, /^data:image\/svg\+xml;base64,/);
+    const xml = Buffer.from(saved.dataUrl.split(',')[1], 'base64').toString('utf8');
+    assert.ok(xml.includes(pathAfter), 'SVG uses the curve after slider edits');
+    assert.match(xml, /Damped Oscillation/);
+    assert.doesNotMatch(xml, /var\(|<script|foreignObject|tabindex|<image/);
+
+    const donut = page.locator('.cui-variant-donut').first();
+    await donut.click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Download SVG' }).click();
+    await page.waitForFunction(() => window.sent.some(m => m.name === 'Token Budget Split.svg'));
+    const ring = await page.evaluate(() => {
+      const url = window.sent.findLast(m => m.type === 'downloadAttachment').dataUrl;
+      const doc = new DOMParser().parseFromString(atob(url.split(',')[1]), 'image/svg+xml');
+      return { slices: doc.querySelectorAll('path[d*="A "]').length, text: doc.documentElement.textContent };
+    });
+    assert.equal(ring.slices, 3);
+    assert.match(ring.text, /Context.*Output.*Tools/);
 
     const overflows = await page.evaluate(() => [...document.querySelectorAll('.cui-card')].some((c) => c.scrollWidth > c.clientWidth + 2));
     assert.equal(overflows, false, `no card overflow in ${theme} (${width}px)`);

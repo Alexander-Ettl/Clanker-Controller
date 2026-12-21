@@ -32,10 +32,16 @@ try {
     const markers = [...document.querySelectorAll('.turn-continue-marker')];
     const roles = [...document.querySelectorAll('.msg-role')];
     const modelChips = [...document.querySelectorAll('.turn-continue-model:not([hidden])')].map((el) => el.textContent.trim());
-    const dotCenters = markers.map((m) => {
+    const hasDots = markers.some((m) => Boolean(m.querySelector('.turn-continue-dot')));
+    const arrowStems = markers.map((m) => {
       const tRect = m.closest('.turn').getBoundingClientRect();
-      const dRect = m.querySelector('.turn-continue-dot').getBoundingClientRect();
-      return Number(((dRect.left + dRect.width / 2) - tRect.left).toFixed(2));
+      const aRect = m.querySelector('.turn-continue-ico').getBoundingClientRect();
+      return Number(((aRect.left + 3.25) - tRect.left).toFixed(2));
+    });
+    const labelLefts = markers.map((m) => {
+      const aRect = m.querySelector('.turn-continue-ico').getBoundingClientRect();
+      const lRect = m.querySelector('.turn-continue-label').getBoundingClientRect();
+      return Number((lRect.left - aRect.left).toFixed(2));
     });
     return {
       turnCount: turns.length,
@@ -44,7 +50,9 @@ try {
       roleCount: roles.length,
       topRole: roles[0]?.textContent?.trim(),
       modelChips,
-      dotCenters,
+      hasDots,
+      arrowStems,
+      labelLefts,
       turnDone: turns[0]?.classList.contains('is-done'),
       userIndices: [userBubbles[0]?.dataset.userIndex, ...markers.map((m) => m.dataset.userIndex)],
     };
@@ -55,7 +63,9 @@ try {
   assert.equal(restored.markerCount, 2, 'two continuation seams rendered');
   assert.equal(restored.roleCount, 1, 'same-model continuation does not duplicate top role header');
   assert.deepEqual(restored.modelChips, ['Claude Sonnet 4.6'], 'model switch chip shown only where model changed');
-  assert.deepEqual(restored.dotCenters, [7.75, 7.75], 'waypoint knots align dead-center on the 7.75px spine');
+  assert.equal(restored.hasDots, false, 'waypoint dot is removed');
+  assert.deepEqual(restored.arrowStems, [7.75, 7.75], 'breakout arrow stems align dead-center on the 7.75px spine');
+  assert.ok(restored.labelLefts.every((d) => d > 12), 'Continued label sits to the right of the breakout arrow');
   assert.deepEqual(restored.userIndices, ['0', '1', '2'], 'user indices stay aligned for revert/fork');
   assert.equal(restored.turnDone, true);
 

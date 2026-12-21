@@ -33,6 +33,13 @@ try {
     const pill = page.locator('.msg-pending');
     await pill.waitFor({ state: 'visible' });
 
+    // Fresh default is Emote (emoji + label at default detail level).
+    assert.equal(await pill.evaluate((el) => el.classList.contains('is-emote')), true, 'fresh install defaults to emote pill');
+    assert.ok((await pill.locator('.pending-emote').textContent())?.trim(), 'default emote pill displays an emoji');
+
+    await send({ type: 'statusWording', mode: 'expressive' });
+    await page.clock.runFor(100);
+
     const a11y = await pill.evaluate((el) => ({
       outerRole: el.getAttribute('role'),
       nestedStatusCount: el.querySelectorAll('[role="status"]').length,
@@ -77,12 +84,16 @@ try {
 
     await send({ type: 'statusWording', mode: 'silly' });
     const sillyLabel = await pill.locator('.pending-label').textContent();
+    const sillyEmote = await pill.locator('.pending-emote').textContent();
     assert.ok(sillyLabel && sillyLabel !== 'Planning next step', `silly mode shows fun phrase, got "${sillyLabel}"`);
+    assert.ok(sillyEmote && sillyEmote.trim().length > 0, `silly mode pairs an emoji with "${sillyLabel}"`);
     assert.equal(await pill.locator('.pending-live').textContent(), 'Planning next step');
 
     await send({ type: 'statusWording', mode: 'unhinged' });
     const unhingedLabel = await pill.locator('.pending-label').textContent();
+    const unhingedEmote = await pill.locator('.pending-emote').textContent();
     assert.ok(unhingedLabel && unhingedLabel !== 'Planning next step', `unhinged mode shows fun phrase, got "${unhingedLabel}"`);
+    assert.ok(unhingedEmote && unhingedEmote.trim().length > 0, `unhinged mode pairs an emoji with "${unhingedLabel}"`);
     assert.equal(await pill.locator('.pending-live').textContent(), 'Planning next step');
     if (theme === 'dark') {
       const unhingedBox = await pill.boundingBox();
@@ -170,11 +181,33 @@ try {
       await page.clock.runFor(220);
       assert.equal(await row.getAttribute('data-level'), String(idx));
       assert.equal(await row.locator('[data-role="statusWordingRange"]').inputValue(), String(idx));
+      if (mode === 'emote') {
+        for (const width of [960, 390, 320, 720]) {
+          await page.setViewportSize({ width, height: 640 });
+          const labels = await row.evaluate(el => {
+            const ticks = el.querySelectorAll('.status-wording-ticks i');
+            return Array.from(el.querySelectorAll('.status-wording-stop'), (stop, i) => {
+              // Measure the text itself so asymmetric button padding can't hide a misplaced label.
+              const range = document.createRange();
+              range.selectNodeContents(stop);
+              const text = range.getBoundingClientRect();
+              const tick = ticks[i].getBoundingClientRect();
+              return { ...text.toJSON(), offset: (text.left + text.right - tick.left - tick.right) / 2 };
+            });
+          });
+          for (const label of labels.slice(1, 4)) assert.ok(Math.abs(label.offset) < 1, `Label missed its tick at ${width}px`);
+          for (const [i, label] of labels.entries()) {
+            for (const next of labels.slice(i + 1)) {
+              assert.ok(label.right <= next.left || label.bottom <= next.top || next.bottom <= label.top, `Labels overlap at ${width}px`);
+            }
+          }
+        }
+      }
       assert.deepEqual(
         await page.evaluate(() => window.sent.findLast((m) => m.type === 'setStatusWording')),
         { type: 'setStatusWording', mode },
       );
-      if (theme === 'dark' || mode === 'unhinged') {
+      if (theme === 'dark' || mode === 'unhinged' || mode === 'emote') {
         await row.screenshot({ path: path.join(outDir, `slider-${mode}-${theme}.png`), animations: 'disabled' });
       }
     }

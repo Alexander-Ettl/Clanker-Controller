@@ -1,0 +1,58 @@
+<!-- v1glass · idea: The compact pill opens onto an expanded frosted lower slab. · icons: Heroicons Outline, MIT -->
+<style>
+body[data-mock]{padding:10px;font:14px/1.4 system-ui,sans-serif}
+*,*:before,*:after{box-sizing:border-box} .s,.s *{min-width:0} .s{color:var(--ink);font:inherit;overflow-wrap:anywhere}
+h2,h3,p,pre,ol,blockquote{margin:0}h2{font-size:15px;line-height:1.13}h3{font-size:12px}
+.i{display:inline-block;width:17px;height:17px;flex:none;vertical-align:middle}button,input,textarea,summary{font:inherit;color:inherit}
+button,summary{cursor:pointer}button:disabled{opacity:.48;cursor:default}
+.btn,.byline,.thumb,.rename,.fold summary{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;color:inherit;margin:0;padding:5px 7px;text-align:left}
+.btn:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+.acts{display:flex;align-items:center;flex-wrap:wrap;gap:5px}.copy{display:grid;gap:9px}
+small{display:block;color:var(--muted);font-size:11px;font-weight:450;line-height:1.35}
+.quotegrid{display:flex;flex-flow:row wrap;gap:7px;align-items:stretch}.quotegrid>*{flex:1 1 max-content;max-width:100%}blockquote{padding:9px 10px;border-inline-start:3px solid var(--accent)}
+.byline{font-size:12px;padding:0;gap:6px;color:var(--accent);font-weight:650}blockquote p{margin-top:5px}
+.excerpt,.fold ol{padding-left:23px}.fold summary{font-weight:600;list-style:none;padding-inline:0;color:var(--accent)}summary::-webkit-details-marker{display:none}
+table{width:100%;border-collapse:collapse;font:inherit}td,th{padding:6px 7px;text-align:left;border-bottom:1px solid var(--edge)}th{font-size:.87em;color:var(--muted)}td .i{width:12px;height:12px;margin-right:4px}.complete{color:var(--accent)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;background:var(--sub);font:13px/1.5 ui-monospace,monospace}code em{font-style:normal;color:var(--accent)}code b{color:var(--accent)}
+.msgfield,.query{display:flex;align-items:center;gap:6px}input,textarea{width:100%;min-width:0;resize:none;font:inherit;line-height:1.4;border:0;background:transparent;color:inherit;padding:5px 2px}
+textarea::placeholder,input::placeholder{color:var(--muted);opacity:1}.asset,.draftchip{display:flex;align-items:center;gap:10px}.thumb{padding:0}.thumb img,.draftchip img{display:block;width:75px;height:44px;object-fit:cover;border-radius:4px}.draftchip img{width:43px;height:28px}.rename{padding:0;font:inherit;font-weight:650}.assetname small{margin-top:3px}
+.listen{display:flex;align-items:center;gap:8px}.listen>.i{width:38px;height:28px}.badge{display:grid;place-items:center;flex:none}
+.menus{display:grid;gap:9px}.menugroup>h3{display:flex;align-items:baseline;gap:8px;margin-bottom:4px}.menugroup h3 small{font-size:10px}
+.menurows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}.mrow{display:flex;align-items:stretch;min-width:0}
+.btn.leaf{flex:1;align-items:center;padding:4px 5px;font:inherit;line-height:1.16;gap:4px}.btn.leaf span{flex:1;min-width:0}.btn.leaf .i{width:14px;height:14px}
+.leaf small{font-size:10px}.btn.pin-key{align-self:center;flex:none;padding:4px;border:0}.pin-key .i{width:12px;height:12px}.pin-key[aria-pressed=true]{color:var(--accent)}
+
+:root{--ink:#f5fbff;--muted:#c0d8e5;--accent:#b0f3ff;--edge:#b4edff53;--sub:#25465c99;--tint:#1e5166b3;--pill:#102b3cf0;--back1:#103747;--back2:#28737f}
+html[data-theme=light]{--ink:#183647;--muted:#406277;--accent:#0f526a;--edge:#ffffffcf;--sub:#d2eef2aa;--tint:#e7fcfba8;--pill:#ddf0f3ed;--back1:#a4c7d7;--back2:#a9dfd4}
+body[data-mock]{padding:6px}.s{position:relative;isolation:isolate;padding:15px 20px 20px;background:linear-gradient(131deg,var(--back1) 3%,var(--back2) 53%,var(--back1) 80%);border-radius:26px;font:14px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;letter-spacing:-.28px}
+.compact{display:flex;align-items:center;gap:7px;width:max-content;max-width:100%;margin:auto;padding:5px 13px 6px;border-radius:22px;background:var(--pill);color:var(--ink);box-shadow:inset 0 1px 0 var(--edge);font-size:11px;font-weight:620}.compact .i{width:12px;height:12px}
+.slab{margin:7px auto 0;border-radius:25px;overflow:hidden;background:var(--tint);backdrop-filter:blur(13px);border:1px solid var(--edge);box-shadow:inset 0 2px 1px #fff3,0 5px 10px #001c2920}.slab .copy{padding:16px}
+.acts{justify-content:center;padding:8px 10px;background:var(--sub);border-top:1px solid var(--edge)}
+.btn,.fold summary{border-radius:22px;background:var(--pill);padding:5px 9px;font-size:12px}.btn.primary{background:var(--accent);color:var(--pill)}blockquote,.asset,.query,.msgfield,.draftchip{background:var(--sub);border:0;border-radius:14px;padding:8px}pre{border-radius:14px}
+.menu-shell{padding:7px 10px 13px}.menu-shell .slab .copy{padding:10px 11px}.menugroup>h3{font-size:12px}.mrow{border-bottom:1px solid var(--edge)}.mrow .btn{background:transparent;padding-inline:3px}.mrow .leaf{font-size:12px}
+@media(prefers-reduced-transparency:reduce){.slab{background:var(--pill);backdrop-filter:none}}
+</style>
+<section class="s " style="--colour:#005b88;--pastel:#b6deff"><header class="compact"><svg aria-hidden="true" focusable="false" class="i " fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" data-slot="icon"> <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z"/> </svg><span>Find in conversation</span></header><div class="slab"><div class="copy"><label class="query"><svg aria-hidden="true" focusable="false" class="i " fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" data-slot="icon"> <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-5.197-5.197m0 0A7.5 7.5 0 1 0 5.196 5.196a7.5 7.5 0 0 0 10.607 10.607Z"/> </svg><input aria-label="Find in chat" placeholder="Find in chat" value=""></label></div><div class="acts"><button type="button" class="btn " aria-label="Search final reply text only (exclude tools, thoughts &amp; prompts)" title="Search final reply text only (exclude tools, thoughts &amp; prompts)" aria-pressed="false"><svg aria-hidden="true" focusable="false" class="i " fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" data-slot="icon"> <path stroke-linecap="round" stroke-linejoin="round" d="M9 15 3 9m0 0 6-6M3 9h12a6 6 0 0 1 0 12h-3"/> </svg><span>Replies</span></button><button type="button" class="btn " aria-label="Previous match" title="Previous match"><svg aria-hidden="true" focusable="false" class="i " fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" data-slot="icon"> <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 15.75 7.5-7.5 7.5 7.5"/> </svg></button><button type="button" class="btn " aria-label="Next match" title="Next match"><svg aria-hidden="true" focusable="false" class="i " fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" data-slot="icon"> <path stroke-linecap="round" stroke-linejoin="round" d="m19.5 8.25-7.5 7.5-7.5-7.5"/> </svg></button><button type="button" class="btn " aria-label="Close find" title="Close find"><svg aria-hidden="true" focusable="false" class="i " fill="none" viewBox="0 0 24 24" stroke-width="1.5" stroke="currentColor" data-slot="icon"> <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12"/> </svg></button></div></div></section>
+<!-- Icon provenance: tailwindlabs/heroicons @ 616b7a4dbbf3d011760af8066262cd5c6b3868f3 -->
+<template data-icon-license><pre>MIT License
+
+Copyright (c) Tailwind Labs, Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the &quot;Software&quot;), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions&#58;
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+</pre></template>

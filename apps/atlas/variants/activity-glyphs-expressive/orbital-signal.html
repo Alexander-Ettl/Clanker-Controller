@@ -1,0 +1,209 @@
+<style>
+  .os-wrap {
+    --card: rgba(255,255,255,0.036);
+    --card-bd: rgba(255,255,255,0.09);
+    --well: rgba(56,189,248,0.09);
+    --well-bd: rgba(56,189,248,0.22);
+    --ink: #edf1f7;
+    --muted: rgba(237,241,247,0.58);
+    --glyph: #cbd5e1;
+    --acc: #38bdf8;
+    --acc-alt: #a78bfa;
+    --acc-ok: #34d399;
+    color: var(--ink);
+    font: 12px/1.3 system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+  html[data-theme="light"] .os-wrap {
+    --card: rgba(15,23,42,0.03);
+    --card-bd: rgba(15,23,42,0.11);
+    --well: rgba(2,132,199,0.08);
+    --well-bd: rgba(2,132,199,0.20);
+    --ink: #141821;
+    --muted: rgba(20,24,33,0.58);
+    --glyph: #334155;
+    --acc: #0284c7;
+    --acc-alt: #7c3aed;
+    --acc-ok: #059669;
+  }
+  .os-head {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+    margin: 0 0 7px; padding-bottom: 5px; border-bottom: 1px solid var(--card-bd);
+  }
+  .os-head strong { font-size: 11.5px; font-weight: 650; }
+  .os-head span { font-size: 10px; color: var(--acc); font-weight: 550; }
+  .os-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+  .os-cell {
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+    border-radius: 9px; corner-shape: squircle;
+    background: var(--card); border: 1px solid var(--card-bd); min-width: 0;
+  }
+  .os-ico {
+    flex: none; width: 25px; height: 25px; border-radius: 999px;
+    background: var(--well); border: 1px solid var(--well-bd);
+    display: grid; place-items: center; color: var(--glyph);
+  }
+  .os-ico svg { width: 16px; height: 16px; display: block; overflow: visible; }
+  .os-meta { display: grid; min-width: 0; line-height: 1.2; }
+  .os-label { font-size: 11.5px; font-weight: 560; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .os-key { font-size: 9.8px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+  @keyframes os-cw { to { transform: rotate(360deg); } }
+  @keyframes os-ccw { to { transform: rotate(-360deg); } }
+  @keyframes os-pulse { 0%, 100% { transform: scale(0.75); opacity: 0.5; } 50% { transform: scale(1.2); opacity: 1; } }
+  @keyframes os-draw { 0% { stroke-dashoffset: 16; } 60%, 85% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: 16; } }
+  @keyframes os-beam { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(6.4px); } }
+  @keyframes os-blip { 0%, 40%, 100% { opacity: 0.15; transform: scale(0.6); } 65% { opacity: 1; transform: scale(1.25); } }
+  @keyframes os-pkt { 0% { transform: translateX(-1px); opacity: 0; } 25% { opacity: 1; } 85% { transform: translateX(4.8px); opacity: 1; } 100% { transform: translateX(5.4px); opacity: 0; } }
+  @keyframes os-ecg { 0% { stroke-dashoffset: 22; } 70%, 90% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: 22; } }
+  @keyframes os-ring { 0% { transform: scale(0.65); opacity: 0.9; } 100% { transform: scale(1.22); opacity: 0; } }
+  @keyframes os-hub { 0%, 100% { transform: scale(0.9); } 50% { transform: scale(1.08); } }
+  @keyframes os-tx1 { 0%, 100% { transform: translateX(-2.2px); opacity: 0.35; } 50% { transform: translateX(2.4px); opacity: 1; } }
+  @keyframes os-tx2 { 0%, 100% { transform: translateX(2.2px); opacity: 1; } 50% { transform: translateX(-2.4px); opacity: 0.35; } }
+  @keyframes os-slice { 0%, 100% { transform: translateY(-1.3px); } 50% { transform: translateY(1.3px); } }
+
+  .os-cw { transform-origin: 8px 8px; animation: os-cw 2s linear infinite; }
+  .os-ccw { transform-origin: 8px 8px; animation: os-ccw 2.4s linear infinite; }
+  .os-core { transform-origin: 8px 8px; animation: os-pulse 1.6s ease-in-out infinite; }
+  .os-wave { stroke-dasharray: 16; animation: os-draw 1.6s ease-in-out infinite; }
+  .os-beam { animation: os-beam 1.7s ease-in-out infinite; }
+  .os-radar { transform-origin: 8px 8px; animation: os-cw 1.8s linear infinite; }
+  .os-blip { transform-origin: 10.6px 5.6px; animation: os-blip 1.8s ease-out infinite; }
+  .os-slice { animation: os-slice 1.2s ease-in-out infinite; }
+  .os-pkt { animation: os-pkt 1.15s ease-out infinite; }
+  .os-ecg { stroke-dasharray: 22; animation: os-ecg 1.6s ease-in-out infinite; }
+  .os-web1 { transform-origin: 8px 8px; animation: os-cw 2.2s linear infinite; }
+  .os-web2 { transform-origin: 8px 8px; animation: os-ccw 1.8s linear infinite; }
+  .os-hub { transform-origin: 8px 8px; animation: os-hub 1.6s ease-in-out infinite; }
+  .os-tx1 { animation: os-tx1 1.4s ease-in-out infinite; }
+  .os-tx2 { animation: os-tx2 1.4s ease-in-out infinite; }
+  .os-hand { transform-origin: 8px 8px; animation: os-cw 2.2s linear infinite; }
+  .os-cal { transform-origin: 8px 8px; animation: os-ring 1.6s ease-out infinite; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .os-wrap * { animation: none !important; transition: none !important; }
+    .os-wave, .os-ecg { stroke-dashoffset: 0; }
+    .os-blip, .os-pkt, .os-cal, .os-core, .os-tx1, .os-tx2 { opacity: 1 !important; transform: none !important; }
+  }
+</style>
+<div class="os-wrap">
+  <div class="os-head"><strong>Expressive · Orbital Signal</strong><span>12 states · telemetry arcs</span></div>
+  <div class="os-grid">
+    <div class="os-cell">
+      <span class="os-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" aria-hidden="true">
+        <path class="os-cw" d="M8 2.4a5.6 5.6 0 0 1 5.6 5.6" stroke="var(--acc)"/>
+        <path class="os-ccw" d="M8 13.6A5.6 5.6 0 0 1 2.4 8" opacity="0.55"/>
+        <circle class="os-core" cx="8" cy="8" r="1.9" fill="var(--acc)" stroke="none"/>
+      </svg></span>
+      <span class="os-meta"><span class="os-label">Thinking</span><span class="os-key">working</span></span>
+    </div>
+
+    <div class="os-cell">
+      <span class="os-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2.4 9.2c1.5-2.6 2.8-2.6 4.1 0s2.6 2.6 4.1 0 2.1-2.2 3 0" opacity="0.28"/>
+        <path class="os-wave" d="M2.4 9.2c1.5-2.6 2.8-2.6 4.1 0s2.6 2.6 4.1 0 2.1-2.2 3 0" stroke="var(--acc)"/>
+      </svg></span>
+      <span class="os-meta"><span class="os-label">Writing reply</span><span class="os-key">writing</span></span>
+    </div>
+
+    <div class="os-cell">
+      <span class="os-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true">
+        <path d="M4.2 4.6h7.6M4.2 8h7.6M4.2 11.4h5.4" opacity="0.45"/>
+        <line class="os-beam" x1="2.8" y1="4.6" x2="13.2" y2="4.6" stroke="var(--acc)" stroke-width="1.8"/>
+      </svg></span>
+      <span class="os-meta"><span class="os-label">Reading files</span><span class="os-key">read</span></span>
+    </div>
+
+    <div class="os-cell">
+      <span class="os-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" aria-hidden="true">
+        <circle cx="8" cy="8" r="5.5" opacity="0.45"/>
+        <circle cx="8" cy="8" r="2.7" opacity="0.3"/>
+        <g class="os-radar">
+          <path d="M8 8L8 2.6A5.4 5.4 0 0 1 12.6 5.2Z" fill="var(--acc)" opacity="0.32" stroke="none"/>
+          <line x1="8" y1="8" x2="8" y2="2.6" stroke="var(--acc)" stroke-width="1.45"/>
+        </g>
+        <circle class="os-blip" cx="10.6" cy="5.6" r="1.25" fill="var(--acc)" stroke="none"/>
+      </svg></span>
+      <span class="os-meta"><span class="os-label">Searching</span><span class="os-key">search</span></span>
+    </div>
+
+    <div class="os-cell">
+      <span class="os-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
+        <path d="M5.2 3.8L2.6 8l2.6 4.2M10.8 3.8L13.4 8l-2.6 4.2" opacity="0.72"/>
+        <line class="os-slice" x1="8" y1="4.4" x2="8" y2="11.6" stroke="var(--acc)" stroke-width="1.8"/>
+      </svg></span>
+      <span class="os-meta"><span class="os-label">Editing files</span><span class="os-key">edit</span></span>
+    </div>
+
+    <div class="os-cell">
+      <span class="os-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M3 4.6L6.4 8 3 11.4"/>
+        <line x1="7.2" y1="8" x2="13.2" y2="8" opacity="0.28"/>
+        <rect class="os-pkt" x="7" y="6.8" width="3.1" height="2.4" rx="1.1" fill="var(--acc)" stroke="none"/>
+      </svg></span>
+      <span class="os-meta"><span class="os-label">Running command</span><span class="os-key">shell</span></span>
+    </div>
+
+    <div class="os-cell">
+      <span class="os-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2 8.5h2.5l1.5-3.6 2.1 6.2 1.8-4.1 1.2 1.5H14" opacity="0.24"/>
+        <path class="os-ecg" d="M2 8.5h2.5l1.5-3.6 2.1 6.2 1.8-4.1 1.2 1.5H14" stroke="var(--acc-ok)"/>
+      </svg></span>
+      <span class="os-meta"><span class="os-label">Running tests</span><span class="ks-key os-key">test</span></span>
+    </div>
+
+    <div class="os-cell">
+      <span class="os-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.15" aria-hidden="true">
+        <ellipse cx="8" cy="8" rx="5.8" ry="2.5" transform="rotate(-28 8 8)" opacity="0.45"/>
+        <ellipse cx="8" cy="8" rx="5.8" ry="2.5" transform="rotate(28 8 8)" opacity="0.45"/>
+        <circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none"/>
+        <g class="os-web1"><circle cx="13.2" cy="8" r="1.25" fill="var(--acc)" stroke="none"/></g>
+        <g class="os-web2"><circle cx="2.8" cy="8" r="1.1" fill="var(--acc-alt)" stroke="none"/></g>
+      </svg></span>
+      <span class="os-meta"><span class="os-label">Web</span><span class="os-key">web</span></span>
+    </div>
+
+    <div class="os-cell">
+      <span class="os-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" aria-hidden="true">
+        <g class="os-hub">
+          <line x1="8" y1="8" x2="8" y2="3.2" opacity="0.45"/>
+          <line x1="8" y1="8" x2="3.8" y2="11.2" opacity="0.45"/>
+          <line x1="8" y1="8" x2="12.2" y2="11.2" opacity="0.45"/>
+          <circle cx="8" cy="3.2" r="1.4" fill="var(--acc)" stroke="none"/>
+          <circle cx="3.8" cy="11.2" r="1.4" fill="var(--acc-alt)" stroke="none"/>
+          <circle cx="12.2" cy="11.2" r="1.4" fill="var(--acc-ok)" stroke="none"/>
+        </g>
+        <circle cx="8" cy="8" r="1.75" fill="currentColor" stroke="none"/>
+      </svg></span>
+      <span class="os-meta"><span class="os-label">Coordinating agents</span><span class="os-key">agent</span></span>
+    </div>
+
+    <div class="os-cell">
+      <span class="os-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" aria-hidden="true">
+        <rect x="2.2" y="4.2" width="2.4" height="7.6" rx="1" fill="currentColor" stroke="none" opacity="0.72"/>
+        <rect x="11.4" y="4.2" width="2.4" height="7.6" rx="1" fill="currentColor" stroke="none" opacity="0.72"/>
+        <circle class="os-tx1" cx="8" cy="6.2" r="1.2" fill="var(--acc)" stroke="none"/>
+        <circle class="os-tx2" cx="8" cy="9.8" r="1.2" fill="var(--acc-alt)" stroke="none"/>
+      </svg></span>
+      <span class="os-meta"><span class="os-label">Contacting Clanker</span><span class="os-key">bridge</span></span>
+    </div>
+
+    <div class="os-cell">
+      <span class="os-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" aria-hidden="true">
+        <circle cx="8" cy="8" r="5.4" opacity="0.35"/>
+        <path d="M8 2.6A5.4 5.4 0 0 1 13.4 8" stroke="var(--acc)" stroke-width="1.6"/>
+        <line class="os-hand" x1="8" y1="8" x2="8" y2="4.4" stroke="var(--acc)" stroke-width="1.5"/>
+        <circle cx="8" cy="8" r="1.15" fill="currentColor" stroke="none"/>
+      </svg></span>
+      <span class="os-meta"><span class="os-label">Waiting on timer</span><span class="os-key">waiting</span></span>
+    </div>
+
+    <div class="os-cell">
+      <span class="os-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" aria-hidden="true">
+        <circle class="os-cal" cx="8" cy="8" r="5.1" stroke="var(--acc)"/>
+        <circle cx="8" cy="8" r="3.4" opacity="0.45"/>
+        <circle cx="8" cy="8" r="1.6" fill="var(--acc)" stroke="none"/>
+      </svg></span>
+      <span class="os-meta"><span class="os-label">Getting ready</span><span class="os-key">preparing</span></span>
+    </div>
+  </div>
+</div>

@@ -1,0 +1,63 @@
+<!-- fb2 remix · idea: Keep the inline message, flag its severity and group recovery buttons beside it. · icons: Tabler Icons Outline, MIT -->
+<style>
+:root {
+  --ink:#f4f4f5; --muted:#c0c2c9; --button:#28292f; --edge:#494b55; --on:#18130e;
+  --warn:#ffab59; --danger:#ff8177; --ok:#69dbad;
+}
+html[data-theme=light] {
+  --ink:#191a1f; --muted:#4e515c; --button:#fff; --edge:#bec2cb; --on:#fff;
+  --warn:#a94805; --danger:#bb332e; --ok:#087052;
+}
+.recovery { --signal:var(--warn); color:var(--ink); font:13px/1.43 system-ui,sans-serif; overflow-wrap:anywhere; }
+[data-tint=danger] { --signal:var(--danger); }
+[data-tint=ok] { --signal:var(--ok); }
+.recovery * { box-sizing:border-box; min-width:0; }
+svg { flex:none; width:17px; height:17px; }
+summary { cursor:pointer; list-style:none; }
+summary::-webkit-details-marker { display:none; }
+:is(button,summary):focus-visible { outline:2px solid var(--signal); outline-offset:3px; }
+.linehead,.mini,.op { display:flex; align-items:center; gap:7px; }
+.linehead { color:var(--signal); padding-bottom:8px; border-bottom:1px solid color-mix(in srgb,var(--signal) 42%,transparent); }
+.mark,.twist { display:grid; place-items:center; flex:none; }
+.mark { background:var(--signal); color:var(--on); width:24px; height:24px; border-radius:7px; }
+.title { color:var(--ink); font-size:18px; line-height:1.22; letter-spacing:-.02em; font-weight:650; text-wrap:balance; }
+.twist { margin-inline-start:auto; width:22px; }
+details:not([open]) > summary .twist, .diagnostic[open] .mini svg { transform:rotate(180deg); }
+.spread { display:grid; grid-template-columns:minmax(0,1fr) 132px; gap:16px; padding-top:11px; }
+.spread:has(.commands .op + .op):not(.wide) { grid-template-columns:minmax(0,1fr) 162px; }
+.spread.wide { grid-template-columns:minmax(0,1fr) 190px; }
+.spread.noops { grid-template-columns:1fr; }
+p,pre { margin:0; }
+.body { color:var(--muted); text-wrap:pretty; }
+.diagnostic { margin-top:5px; }
+.mini { font-size:12px; font-weight:520; min-height:24px; color:var(--muted); gap:4px; }
+.mini svg { width:14px; }
+.dtxt { margin-top:3px; padding-inline-start:9px; border-inline-start:2px solid var(--edge); }
+pre { white-space:pre-wrap; font:11.5px/1.4 ui-monospace,monospace; }
+.commands { display:grid; align-self:start; gap:7px; }
+.op {
+  justify-content:center; min-height:37px; padding:8px 10px; border-radius:9px; cursor:pointer;
+  border:1px solid var(--edge); background:var(--button); color:var(--ink);
+  font:600 13px/1.25 system-ui,sans-serif; text-align:center; text-wrap:balance; overflow-wrap:anywhere;
+}
+.op.primary { background:var(--signal); color:var(--on); border-color:transparent; min-height:39px; font-weight:700; font-size:14px; }
+.op.primary svg { width:18px; height:18px; }
+.dtxt .op { margin-top:7px; min-height:33px; padding:6px 10px; }
+@media (max-width:435px) {
+  .spread,.spread.wide,.spread:has(.commands .op + .op):not(.wide) { grid-template-columns:1fr; gap:10px; }
+  .commands { display:flex; flex-wrap:wrap; }
+  .commands .op { flex:1 1 max-content; min-height:42px; }
+  .commands .op:nth-last-child(n+3) { flex-basis:100%; }
+}
+</style>
+<article class="recovery" data-tint="ok">
+<details open>
+<summary class="linehead"><span class="mark"><svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none" /><path d="M11 19h-6a2 2 0 0 1 -2 -2v-11a2 2 0 0 1 2 -2h4l3 3h7a2 2 0 0 1 2 2v4" /><path d="M15 19l2 2l4 -4" /></svg></span><span class="title">Codex is available</span><span class="twist"><svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none" /><path d="M6 15l6 -6l6 6" /></svg></span></summary>
+<div class="spread noops">
+<div>
+<p class="body">Found: fixture/tools/codex. Send your message again.</p>
+
+<details class="diagnostic">
+<summary class="mini"><svg aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path stroke="none" d="M0 0h24v24H0z" fill="none" /><path d="M6 9l6 6l6 -6" /></svg><span>Checked 2 locations</span></summary>
+<div class="dtxt">
+<pre>fixture/bin/codex · fixture/tools/codex</pre></div></details></div></div></details></article>
