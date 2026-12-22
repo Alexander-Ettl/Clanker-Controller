@@ -134,6 +134,29 @@ function showLayer(card: Card, theme: () => string, isMoving: () => boolean, moc
     }
     const r = target.getBoundingClientRect();
     if (!r.width || !r.height) return;
+    const focusEl = spec.contextFocus
+      ? (mock ? frame.contentDocument?.querySelector<HTMLElement>('[data-focus-target]') : target)
+      : null;
+    if (focusEl) {
+      const fr = focusEl.getBoundingClientRect();
+      const cw = slot.clientWidth, ch = slot.clientHeight;
+      if (!fr.width || !fr.height || !cw || !ch) return;
+      const scale = Math.min(1, (cw - 24) / fr.width, (ch - 24) / fr.height);
+      const tx = fr.x + fr.width / 2;
+      const ty = fr.y + fr.height / 2;
+      const key = ['focus', fr.x, fr.y, fr.width, fr.height, cw, ch, scale].map(n => Math.round(Number(n) * 2)).join();
+      if (key === applied) return;
+      applied = key;
+      crop.style.width = cw + 'px';
+      crop.style.height = ch + 'px';
+      crop.style.left = '0px';
+      crop.style.top = '0px';
+      frame.style.transform = `translate(${(cw / 2 - tx * scale).toFixed(2)}px,${(ch / 2 - ty * scale).toFixed(2)}px) scale(${scale})`;
+      crop.style.visibility = ''; msg.hidden = true; setState('ready');
+      if (isMoving()) frame.contentWindow?.postMessage({ atlasMoving: true }, location.origin);
+      settle();
+      return;
+    }
     const height = spec.scrollable ? Math.min(r.height, slot.clientHeight - 4) : Math.min(r.height, spec.height || 960);
     const scale = spec.scrollable
       ? Math.min(1, (slot.clientWidth - 6) / r.width)
@@ -235,6 +258,7 @@ export function createComponentMap(host: HTMLElement, theme: () => string) {
       const article = make('article','map-card'); article.dataset.specimen = s.id;
       article.dataset.callSign = s.callSign;
       if (s.scrollable) article.dataset.scrollable = '';
+      if (s.contextFocus) article.dataset.contextFocus = '';
       Object.assign(article.style,{left:x+'px', top:y+'px', width:W+'px', height:H+'px'});
       const slot = make('div','map-sample');
       const heading = make('h4');

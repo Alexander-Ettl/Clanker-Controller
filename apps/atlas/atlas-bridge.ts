@@ -298,7 +298,7 @@
     if (state === 'catalog-notices') {
       begin();
       post({ type: 'detailLevel', level: 5 });
-      post({ type: 'notice', kind: 'memory', text: 'Older entries remain in the conversation.' });
+      post({ type: 'notice', kind: 'memory', sticky: true, text: 'Older entries remain in the conversation.' });
       post({ type: 'notice', text: 'Continue is scheduled for when usage resets.' });
       post({ type: 'provider_notice', kind: 'interrupted', text: 'Response interrupted.' });
       post({ type: 'provider_notice', kind: 'reconnecting', text: 'Reconnecting 2/5.' });
@@ -556,7 +556,7 @@
         appendChips('Unhinged · tools & states', [['', sw.UNHINGED_STATE_MAP || {}], ['', sw.UNHINGED_TOOL_MAP || {}]]);
         appendPhrases(`Unhinged · phrases (${unhingedEntries.length})`, unhingedEntries);
 
-        // 2. Hotel 8 & Hotel 9 — Baseline 12-state grids using the current uniform .pending-orb spinner
+        // 2. Hotel 8 & Hotel 9 — Baseline 12-state grids: the live dot-matrix glyphs (Plain) and the uniform .pending-orb spinner (Expressive)
         const ACTIVITY_STATES: Array<[string, string]> = [
           ['working', 'Thinking'],
           ['writing', 'Writing reply'],
@@ -571,16 +571,17 @@
           ['waiting', 'Waiting on timer'],
           ['preparing', 'Getting ready'],
         ];
-        const buildGlyphBaseline = (panelId: string, tierLabel: string) => {
+        const buildGlyphBaseline = (panelId: string, title: string, live = false) => {
           const panel = el('section', 'atlas-exp-panel');
           panel.dataset.atlasPanel = panelId;
           const head = el('div', 'atlas-exp-head');
-          head.append(el('strong', '', `${tierLabel} · Original spinner`), el('span', '', '12 states'));
+          head.append(el('strong', '', title), el('span', '', '12 states'));
           const grid = el('div', 'atlas-glyph-grid');
           for (const [key, label] of ACTIVITY_STATES) {
             const cell = el('div', 'atlas-glyph-cell');
-            const orb = el('span', 'pending-orb');
+            const orb = el('span', live ? 'dot-glyph' : 'pending-orb');
             orb.setAttribute('aria-hidden', 'true');
+            if (live) orb.innerHTML = sw.dotGlyph(key);
             const meta = el('div', 'atlas-glyph-meta');
             meta.append(el('span', 'atlas-glyph-name', label), el('span', 'atlas-glyph-key', key));
             cell.append(orb, meta);
@@ -592,8 +593,8 @@
 
         host.append(
           deck,
-          buildGlyphBaseline('activity-glyphs-plain', 'Plain'),
-          buildGlyphBaseline('activity-glyphs-expressive', 'Expressive'),
+          buildGlyphBaseline('activity-glyphs-plain', 'Plain · Dot Matrix (live)', true),
+          buildGlyphBaseline('activity-glyphs-expressive', 'Expressive · Original spinner'),
         );
       }
       return true;

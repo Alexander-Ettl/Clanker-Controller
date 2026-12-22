@@ -4970,6 +4970,39 @@ html:not(.is-window-blurred) .msg-group-user:is(.is-dock-hovered, .is-touch-dock
   .pending-time:not(:empty) + .pending-total-time::before { margin-right: 5px; }
 }
 
+/* Dot-matrix activity glyphs: ClankerStatusWords.dotGlyph() draws the dots, these classes move them. Keyframes keep the
+   pending- prefix so main.ts pins them to the pill's shared clock. */
+.dot-glyph {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: color-mix(in srgb, var(--text-primary) 92%, transparent);
+}
+.dot-glyph[hidden] { display: none; }
+.dot-glyph svg { display: block; width: 100%; height: 100%; }
+.dg-on { animation: pending-dot-on 1.6s ease-in-out infinite; }
+.dg-scan { animation: pending-dot-scan 1.8s ease-in-out infinite; }
+.dg-blink { animation: pending-dot-blink 1.1s steps(2, end) infinite; }
+.dg-orbit { animation: pending-dot-orbit 1.8s ease-in-out infinite; }
+.dg-in { transform-origin: 8px 8px; animation: pending-dot-in 1.7s ease-in-out infinite; }
+@keyframes pending-dot-on { 0%, 100% { opacity: 0.22; } 35%, 55% { opacity: 1; } }
+@keyframes pending-dot-scan { 0%, 100% { opacity: 0.2; } 40% { opacity: 1; } 75% { opacity: 0.25; } }
+@keyframes pending-dot-blink { 0%, 48%, 100% { opacity: 1; } 52%, 96% { opacity: 0.16; } }
+@keyframes pending-dot-orbit { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(1.4px, 0); } 50% { transform: translate(1.4px, 1.4px); } 75% { transform: translate(0, 1.4px); } }
+@keyframes pending-dot-in { 0%, 100% { transform: scale(1.1); opacity: 0.45; } 50% { transform: scale(0.82); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .dot-glyph [class^='dg-'] { animation: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  /* The dots rest here, so the whole glyph breathes: one composited layer. */
+  :root[data-reduced-effects] .msg-pending .dot-glyph svg { animation: pending-breathe var(--pending-loop) ease-in-out infinite; }
+}
+.msg-pending.is-glyph :is(.pending-orb, .pending-tool-icon) { display: none; }
+.msg-pending.is-glyph.is-tool .pending-glyph { grid-column: 1; grid-row: 1; }
+.msg-pending.is-glyph.is-tool:has(.pending-detail:not(:empty)) .pending-glyph { grid-row: 1 / span 2; }
+
 /* DOTS-style live emoji thinking bubble & emote-paired status pill */
 .pending-emote {
   position: relative;
@@ -14750,6 +14783,7 @@ button.turn-queue-combined-badge:focus-visible { outline: 1px solid var(--accent
     /* Keep one compositor rotation/pulse as feedback while the active chat or parallel split lanes are working. */
     :root[data-reduced-effects] .msg-pending:not(.is-waiting) .pending-orb::before,
     :root[data-reduced-effects] .msg-pending.is-tool .pending-tool-icon svg,
+    :root[data-reduced-effects] .msg-pending:not(.is-waiting) .dot-glyph svg,
     :root[data-reduced-effects] .ia-spinner::before,
     :root[data-reduced-effects] .rtn-spinner::before,
     :root[data-reduced-effects] .history-spinner::before,

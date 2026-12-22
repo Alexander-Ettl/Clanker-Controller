@@ -1022,7 +1022,9 @@ body.vscode-light .cui-range::-webkit-slider-thumb {
 }
 .cui-compare-table {
   width: 100%;
-  border-collapse: collapse;
+  /* Collapsed borders ignore border-radius, which the highlighted column needs. */
+  border-collapse: separate;
+  border-spacing: 0;
   font: 430 12.5px/1.5 var(--font-text);
   font-variant-numeric: tabular-nums;
 }
@@ -1063,18 +1065,30 @@ body.vscode-light .cui-range::-webkit-slider-thumb {
   color: color-mix(in srgb, var(--text-primary) 84%, var(--text-secondary));
   font-weight: 450;
 }
-.cui-compare-table th.is-highlight,
-.cui-compare-table td.is-highlight {
-  padding-left: 10px;
-  padding-right: 10px;
-  background: transparent;
+.cui-compare-table thead:has(.is-highlight) th {
+  padding-top: 9px;
+}
+/* The highlighted column's cells join into one squircle container. */
+.cui-compare-table :is(th, td).is-highlight {
+  --cui-col-edge: color-mix(in srgb, var(--cui-blue) 38%, transparent);
+  padding-inline: 12px;
+  background: color-mix(in srgb, var(--cui-blue) 9%, transparent);
+  border-inline: 1px solid var(--cui-col-edge);
   color: var(--text-primary);
 }
-.cui-compare-table th.is-highlight {
+/* 8px + the 1px edge keeps text on the same line as the neighbouring cells. */
+.cui-compare-table thead th.is-highlight {
+  padding-top: 8px;
   font-weight: 620;
-  color: var(--cui-blue);
-  box-shadow: inset 0 -2px var(--cui-blue);
-  border-bottom-color: transparent;
+  border-top: 1px solid var(--cui-col-edge);
+  border-radius: 14px 14px 0 0;
+  corner-shape: squircle;
+}
+.cui-compare-table tbody tr:last-child td.is-highlight {
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--cui-col-edge);
+  border-radius: 0 0 14px 14px;
+  corner-shape: squircle;
 }
 .cui-col-badge {
   display: inline-block;

@@ -1,7 +1,7 @@
 export type ComponentSpecimen = {
   callSign: string; id: string; title: string; when: string; state: string; selector: string;
   tags: string[];
-  click?: string; width?: number; height?: number; viewportHeight?: number; scrollable?: boolean;
+  click?: string; width?: number; height?: number; viewportHeight?: number; scrollable?: boolean; contextFocus?: boolean;
 };
 export type ComponentGroup = { id: string; title: string; items: ComponentSpecimen[] };
 
@@ -9,7 +9,7 @@ export type ComponentGroup = { id: string; title: string; items: ComponentSpecim
 // A fixture owns the example data; its selector identifies the surface being reviewed.
 const item = (callSign: string, id: string, title: string, when: string, state: string, selector: string,
   tags: string[],
-  options: Pick<ComponentSpecimen, 'click' | 'width' | 'height' | 'viewportHeight' | 'scrollable'> = {}): ComponentSpecimen =>
+  options: Pick<ComponentSpecimen, 'click' | 'width' | 'height' | 'viewportHeight' | 'scrollable' | 'contextFocus'> = {}): ComponentSpecimen =>
   ({ callSign, id, title, when, state, selector, tags, ...options });
 const recovery = (callSign: string, id: string, title: string, when: string, tags: string[], selector = '.setup-card.is-upstream') =>
   item(callSign, id, title, when, 'catalog-recovery-' + id, selector, tags);
@@ -151,7 +151,7 @@ export const COMPONENT_GROUPS: ComponentGroup[] = [
       ['subagents modal', 'agents modal', 'child agents', 'background agents', 'swarm monitor', 'running agents', 'kill agent', 'inspect subagent'], { width: 740 }),
     item('Hotel 7', 'emote-phrase-deck', 'Silly & Unhinged phrase emojis', 'Every Silly and Unhinged status phrase paired with its emoji, plus tool and state maps.', 'catalog-expression', '[data-atlas-panel="emote-phrase-deck"]',
       ['status wording', 'expression level', 'silly', 'unhinged', 'emote', 'phrase deck', 'emoji map', 'thinking phrases', 'dumb emojis', 'pill emojis'], { width: 560, scrollable: true }),
-    item('Hotel 8', 'activity-glyphs-plain', 'Activity glyphs · Plain', '12 animated monochrome glyphs for Plain mode; hold Original to compare with the current spinner.', 'catalog-expression', '[data-atlas-panel="activity-glyphs-plain"]',
+    item('Hotel 8', 'activity-glyphs-plain', 'Activity glyphs · Plain', '12 animated monochrome glyphs for Plain mode. Original is the live Dot Matrix set.', 'catalog-expression', '[data-atlas-panel="activity-glyphs-plain"]',
       ['activity glyphs', 'plain mode', 'animated spinner', 'status icon', 'monochrome svg', 'thinking glyph', 'loading states', 'reduced motion', '12 states'], { width: 560, scrollable: true }),
     item('Hotel 9', 'activity-glyphs-expressive', 'Activity glyphs · Expressive', '12 animated accent glyphs for Expressive mode; hold Original to compare with the current spinner.', 'catalog-expression', '[data-atlas-panel="activity-glyphs-expressive"]',
       ['activity glyphs', 'expressive mode', 'animated spinner', 'accent svg', 'status icon', 'thinking glyph', 'loading states', 'reduced motion', '12 states'], { width: 560, scrollable: true }),
@@ -182,27 +182,27 @@ export const COMPONENT_GROUPS: ComponentGroup[] = [
   ] },
   { id: 'controls', title: 'Controls and settings', items: [
     item('Kilo 1', 'button-primary', 'Primary action', 'An account row offers sign-in as its next action.', 'settings', '[data-role="providers"] .cs-btn.is-primary',
-      ['primary button', 'cta', 'sign in button', 'accent button', 'filled button', 'settings button']),
+      ['primary button', 'cta', 'sign in button', 'accent button', 'filled button', 'settings button'], { width: 640, contextFocus: true }),
     item('Kilo 2', 'button-secondary', 'Secondary action', 'Account setup is available without overriding the main action.', 'settings', '[data-role="connectAllClis"]',
-      ['secondary button', 'outline button', 'connect cli', 'default button', 'settings action']),
+      ['secondary button', 'outline button', 'connect cli', 'default button', 'settings action'], { width: 640, contextFocus: true }),
     item('Kilo 3', 'button-quiet', 'Quiet action', 'The user can recheck provider connections.', 'settings', '[data-role="checkCliConnections"]',
-      ['ghost button', 'subtle button', 'quiet button', 'recheck', 'refresh button', 'tertiary action']),
+      ['ghost button', 'subtle button', 'quiet button', 'recheck', 'refresh button', 'tertiary action'], { width: 640, contextFocus: true }),
     item('Kilo 4', 'button-danger', 'Destructive action', 'Reset is distinguished from Repair in developer settings.', 'settings-developer', '[data-role="resetClanker"]',
-      ['danger button', 'red button', 'delete', 'reset clanker', 'wipe', 'destructive control']),
+      ['danger button', 'red button', 'delete', 'reset clanker', 'wipe', 'destructive control'], { width: 640, contextFocus: true }),
     item('Kilo 5', 'switch', 'Preference switch', 'An optional developer diagnostic can be toggled.', 'settings-developer', '[data-role="flagUnrenderedEvents"]',
-      ['toggle switch', 'boolean toggle', 'on off', 'checkbox switch', 'setting toggle', 'ios switch']),
+      ['toggle switch', 'boolean toggle', 'on off', 'checkbox switch', 'setting toggle', 'ios switch'], { width: 640, contextFocus: true }),
     item('Kilo 6', 'model-picker', 'Model picker', 'The composer names the currently selected model.', 'composer', '#modelPill',
-      ['model selector', 'model pill', 'switch model', 'provider dropdown', 'claude codex gemini', 'effort level', 'thinking effort']),
+      ['model selector', 'model pill', 'switch model', 'provider dropdown', 'claude codex gemini', 'effort level', 'thinking effort'], { width: 480, contextFocus: true }),
     item('Lima 1', 'skill-pin', 'Pinned skill', 'A frequently used skill is pinned in the composer.', 'composer', '.composer-skill',
-      ['skill chip', 'violet tile', 'taskbar pin', 'composer pin', 'slash skill', 'shortcut tile']),
+      ['skill chip', 'violet tile', 'taskbar pin', 'composer pin', 'slash skill', 'shortcut tile'], { width: 480, contextFocus: true }),
     item('Lima 2', 'schedule-toggle', 'Schedule', 'A prompt may be sent later instead of immediately.', 'composer', '#scheduleBtn',
-      ['clock button', 'send later', 'delay prompt', 'schedule turn', 'timer button', 'composer icon']),
+      ['clock button', 'send later', 'delay prompt', 'schedule turn', 'timer button', 'composer icon'], { width: 480, contextFocus: true }),
     item('Lima 3', 'detail-control', 'Detail level', 'The view exposes the current transcript information density.', 'detail-5', '#detailSlider',
-      ['verbosity slider', 'density slider', 'detail 1 to 5', 'collapse level', 'show tool output', 'range slider']),
+      ['verbosity slider', 'density slider', 'detail 1 to 5', 'collapse level', 'show tool output', 'range slider'], { width: 480, contextFocus: true }),
     item('Lima 4', 'send-control', 'Send prompt', 'A draft is ready to send.', 'composer', '#sendBtn',
-      ['submit button', 'send arrow', 'stop button', 'blue circle', 'primary send']),
+      ['submit button', 'send arrow', 'stop button', 'blue circle', 'primary send'], { width: 480, contextFocus: true }),
     item('Lima 5', 'voice-control', 'Microphone', 'Voice input can be started from the composer.', 'composer', '#micBtn',
-      ['dictate button', 'mic icon', 'speech button', 'record voice', 'hotkey voice']),
+      ['dictate button', 'mic icon', 'speech button', 'record voice', 'hotkey voice'], { width: 480, contextFocus: true }),
     item('Lima 6', 'apps-connected-row', 'Connected integration', 'A configured connector appears in the available apps.', 'apps', '.ah-card[data-open="github"]',
       ['apps hub', 'github integration', 'mcp connector', 'connected app', 'integration card', 'green dot']),
     item('Lima 7', 'apps-discovery-row', 'Available integration', 'A catalog connector has not yet been connected.', 'apps', '.ah-card[data-open="linear"]',
