@@ -103,17 +103,28 @@ const BLENDER_STYLES = new Set<string>([
   'scene', 'daylight_editorial', 'keyshot_clean', 'obsidian_macro', 'warm_tabletop',
 ]);
 
+/** Formats Blender opens for the viewer. `.blend` loads directly, the rest are imported into an empty scene. */
+const BLENDER_CONVERT_EXTS = new Set<string>(['.blend', '.fbx', '.usd', '.usda', '.usdc', '.usdz', '.obj']);
+
+interface PendingRenderEntry {
+  promise: Promise<RenderBlenderPreviewResult>;
+  controller: AbortController;
+  waiters: number;
+}
 const pendingGlb = new Map<string, Promise<BlendToGlbResult>>();
-const pendingRender = new Map<string, Promise<RenderBlenderPreviewResult>>();
+const pendingRender = new Map<string, PendingRenderEntry>();
 
 function isEnoent(err: unknown): boolean {
   return Boolean(err && typeof err === 'object' && 'code' in err && (err as NodeJS.ErrnoException).code === 'ENOENT');
 }
 
+let cachedCacheRoot: string | null = null;
 function cacheRoot(): string {
+  if (cachedCacheRoot) return cachedCacheRoot;
   const uid = typeof process.getuid === 'function' ? `-${process.getuid()}` : '';
   const dir = path.join(os.tmpdir(), `clanker-blender-preview${uid}`);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  cachedCacheRoot = dir;
   return dir;
 }
 
@@ -167,7 +178,7 @@ function runBlender(args: readonly string[], { timeoutMs = 120000, signal = null
     let idx = 0;
     const tryNext = (): void => {
       if (idx >= bins.length) {
-        reject(new Error('Blender is not installed on this machine. Install Blender 4.2+ or set BLENDER_BIN to enable Blender 3D rendering preview.'));
+        reject(new Error('Blender is not installed on this machine. Install Blender 4.2+ or set BLENDER_BIN to preview Blender, FBX and USD files.'));
         return;
       }
       const bin = bins[idx++];
@@ -231,6 +242,8 @@ function runBlender(args: readonly string[], { timeoutMs = 120000, signal = null
       child.once('close', (code) => {
         if (code === 0) succeed({ stdout, stderr, bin });
         else {
+          const plain = /^CLANKER: (.+)$/m.exec(stderr);
+          if (plain) { fail(new Error(plain[1])); return; }
           const detail = (stderr || stdout).trim().split('\n').slice(-4).join(' ').slice(0, 260);
           fail(new Error(`Blender exited with code ${code}${detail ? `: ${detail}` : ''}`));
         }
@@ -261,12 +274,13 @@ async function pruneGlbCache(keepPath: string): Promise<void> {
 
 async function blendToGlb(blendPath: string, { limit = 64 * 1048576, signal = null }: BlendToGlbOptions = {}): Promise<BlendToGlbResult> {
   const resolved = path.resolve(blendPath);
-  if (path.extname(resolved).toLowerCase() !== '.blend') throw new Error('Expected a .blend file.');
+  const ext = path.extname(resolved).toLowerCase();
+  if (!BLENDER_CONVERT_EXTS.has(ext)) throw new Error(`Blender cannot convert ${ext || 'this file'} for the 3D preview.`);
   const stat = await fsp.stat(resolved);
-  if (!stat.isFile()) throw new Error('Blend file not found.');
-  if (stat.size > limit) throw new Error('Blend file exceeds the preview size limit.');
+  if (!stat.isFile()) throw new Error('3D file not found.');
+  if (stat.size > limit) throw new Error(`${path.basename(resolved)} exceeds the preview size limit.`);
 
-  const tag = crypto.createHash('sha1').update(`glb-v3:${resolved}:${stat.size}:${stat.mtimeMs}`).digest('hex').slice(0, 16);
+  const tag = crypto.createHash('sha1').update(`glb-v5:${resolved}:${stat.size}:${stat.mtimeMs}`).digest('hex').slice(0, 16);
   const outPath = path.join(cacheRoot(), `${tag}.glb`);
   try {
     const cached = await fsp.stat(outPath);
@@ -277,32 +291,68 @@ async function blendToGlb(blendPath: string, { limit = 64 * 1048576, signal = nu
   if (existing) return existing;
   const tmpOut = `${outPath}.${process.pid}.${Date.now()}.tmp.glb`;
   const exportScript = `
-import array, json, struct, sys
+import array, itertools, json, math, os, struct, sys, tempfile, time
 import bpy
 from mathutils import Matrix
 
-# Lean GLB for Clanker's 3D viewer: it reads only POSITION, indices, and the material base color
-# (normals are rebuilt from triangles), so the whole export stays in Blender's C API:
-# Mesh.transform() bakes the world + Z-up -> Y-up matrix and foreach_get() copies vertices and
-# triangle indices straight into byte buffers. No numpy needed, no per-vertex Python loop.
-out = sys.argv[-1]
+# Self-contained GLB for Clanker's 3D viewer (Blender's own exporter needs numpy, which distro builds lack).
+# Keeps split normals, UVs, image textures, authored polygon edges, cameras, object motion and skeletons. All bulk
+# data moves through foreach_get and C-level map/slice copies; past RICH_LOOPS corners a mesh is exported lean
+# (positions only, normals rebuilt by the viewer) so huge scenes still open quickly.
+source, out = sys.argv[-2:]
+kind_in = os.path.splitext(source)[1].lower()
+if kind_in != ".blend":
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    if kind_in == ".fbx":
+        bpy.ops.wm.fbx_import(filepath=source)
+    elif kind_in == ".obj":
+        bpy.ops.wm.obj_import(filepath=source)
+    else:
+        if not bpy.app.build_options.usd:
+            print("CLANKER: This Blender build cannot read USD files. Install Blender from blender.org, or point BLENDER_BIN at it.", file=sys.stderr)
+            sys.exit(3)
+        bpy.ops.wm.usd_import(filepath=source)
+    if bpy.data.actions and not kind_in.startswith(".usd"):
+        spans = [a.frame_range for a in bpy.data.actions]
+        bpy.context.scene.frame_start = int(min(f[0] for f in spans))
+        bpy.context.scene.frame_end = max(bpy.context.scene.frame_start + 1, int(math.ceil(max(f[1] for f in spans))))
+        bpy.context.scene.frame_set(bpy.context.scene.frame_start)
+RICH_LOOPS = 900000
+IMAGE_BYTES = 28 * 1048576
 TO_Y_UP = Matrix(((1, 0, 0, 0), (0, 0, 1, 0), (0, -1, 0, 0), (0, 0, 0, 1)))
+scene = bpy.context.scene
 dg = bpy.context.evaluated_depsgraph_get()
 bin_chunks = bytearray()
-buffer_views = []
-accessors = []
-meshes_json = []
-nodes_json = []
-materials_json = []
-mat_index_map = {}
+buffer_views, accessors, meshes_json, nodes_json, materials_json = [], [], [], [], []
+images_json, textures_json, cameras_json = [], [], []
+mat_index_map, texture_map = {}, {}
+rich_left = RICH_LOOPS
+wire_left = 1200000
+image_left = IMAGE_BYTES
 
-def add_view(raw, target):
+def add_view(raw, target=None):
     pad = (4 - (len(bin_chunks) % 4)) % 4
     if pad:
         bin_chunks.extend(b"\\x00" * pad)
-    buffer_views.append({"buffer": 0, "byteOffset": len(bin_chunks), "byteLength": len(raw), "target": target})
+    view = {"buffer": 0, "byteOffset": len(bin_chunks), "byteLength": len(raw)}
+    if target:
+        view["target"] = target
+    buffer_views.append(view)
     bin_chunks.extend(raw)
     return len(buffer_views) - 1
+
+def add_floats(data, kind, bounds=False, target=34962):
+    size = {"SCALAR": 1, "VEC2": 2, "VEC3": 3, "VEC4": 4}[kind]
+    acc = {"bufferView": add_view(data.tobytes(), target), "componentType": 5126, "count": len(data) // size, "type": kind}
+    if bounds:
+        acc["min"] = [min(data[c::size]) for c in range(size)]
+        acc["max"] = [max(data[c::size]) for c in range(size)]
+    accessors.append(acc)
+    return len(accessors) - 1
+
+def add_joints(data):
+    accessors.append({"bufferView": add_view(data.tobytes(), 34962), "componentType": 5123, "count": len(data) // 4, "type": "VEC4"})
+    return len(accessors) - 1
 
 def add_indices(idx, vcount):
     if vcount <= 65535:
@@ -313,30 +363,208 @@ def add_indices(idx, vcount):
     accessors.append({"bufferView": add_view(idx.tobytes(), 34963), "componentType": ctype, "count": len(idx), "type": "SCALAR"})
     return len(accessors) - 1
 
-def get_mat_index(mat):
-    key = mat.name if mat else "__default__"
+# ---------- materials ----------
+CHANNELS = {"Red": 0, "R": 0, "X": 0, "Green": 1, "G": 1, "Y": 1, "Blue": 2, "B": 2, "Z": 2, "Alpha": 3}
+MAX_SIDE = 2048 if len(bpy.data.images) <= 10 else 1024
+
+def find_image(socket, channel=0, depth=0):
+    """First image texture feeding a socket, looking through colour, mix, separate and reroute nodes."""
+    if not socket or not socket.is_linked or depth > 8:
+        return None
+    link = socket.links[0]
+    node = link.from_node
+    if node.type == "TEX_IMAGE":
+        if not node.image:
+            return None
+        return node.image, 3 if link.from_socket.name == "Alpha" else channel
+    if node.type in ("SEPARATE_COLOR", "SEPRGB", "SEPXYZ"):
+        channel = CHANNELS.get(link.from_socket.name, 0)
+    for inp in node.inputs:
+        found = find_image(inp, channel, depth + 1)
+        if found:
+            return found
+    return None
+
+def image_bytes(img):
+    global image_left
+    w, h = img.size
+    raw = None
+    if img.source == "FILE" and max(w, h) <= MAX_SIDE:
+        if img.packed_file:
+            raw = bytes(img.packed_file.data)
+        else:
+            src = bpy.path.abspath(img.filepath, library=img.library)
+            if os.path.isfile(src) and os.path.getsize(src) < 6 * 1048576:
+                with open(src, "rb") as fh:
+                    raw = fh.read()
+    if raw and not (raw[:8] == b"\\x89PNG\\r\\n\\x1a\\n" or raw[:3] == b"\\xff\\xd8\\xff"):
+        raw = None
+    if raw is None or len(raw) > 6 * 1048576:
+        copy = img.copy()
+        try:
+            if max(w, h) > MAX_SIDE:
+                k = MAX_SIDE / max(w, h)
+                copy.scale(max(1, int(w * k)), max(1, int(h * k)))
+            keep_alpha = img.depth in (32, 64, 128) and img.alpha_mode != "NONE"
+            copy.file_format = "PNG" if keep_alpha else "JPEG"
+            fd, tmp = tempfile.mkstemp(suffix=".png" if keep_alpha else ".jpg")
+            os.close(fd)
+            try:
+                copy.filepath_raw = tmp
+                copy.save()
+                with open(tmp, "rb") as fh:
+                    raw = fh.read()
+            finally:
+                os.unlink(tmp)
+        finally:
+            bpy.data.images.remove(copy)
+    if not raw or len(raw) > image_left:
+        return None
+    image_left -= len(raw)
+    return raw
+
+def texture_index(img):
+    if img.name in texture_map:
+        return texture_map[img.name]
+    index = None
+    try:
+        raw = image_bytes(img) if img.size[0] and img.size[1] else None
+        if raw:
+            images_json.append({"name": img.name, "bufferView": add_view(raw), "mimeType": "image/png" if raw[:4] == b"\\x89PNG" else "image/jpeg"})
+            textures_json.append({"source": len(images_json) - 1})
+            index = len(textures_json) - 1
+    except Exception as err:
+        print("texture skipped:", img.name, err)
+    texture_map[img.name] = index
+    return index
+
+def get_mat_index(mat, textured):
+    key = (mat.name if mat else "__default__", textured)
     if key in mat_index_map:
         return mat_index_map[key]
     pbr = {"baseColorFactor": [0.72, 0.74, 0.76, 1.0], "metallicFactor": 0.1, "roughnessFactor": 0.45}
-    emissive = None
-    if mat and mat.use_nodes and mat.node_tree:
+    m_def = {"name": key[0], "pbrMetallicRoughness": pbr, "doubleSided": True}
+    if mat and mat.node_tree and getattr(mat, "use_nodes", True):
         bsdf = next((n for n in mat.node_tree.nodes if n.type == "BSDF_PRINCIPLED"), None)
         if bsdf:
+            def linked(name):
+                found = find_image(bsdf.inputs.get(name)) if textured else None
+                index = texture_index(found[0]) if found else None
+                return (index, found[1]) if index is not None else None
             c = bsdf.inputs["Base Color"].default_value
-            pbr["baseColorFactor"] = [float(c[0]), float(c[1]), float(c[2]), float(c[3])]
+            alpha = float(bsdf.inputs["Alpha"].default_value) if "Alpha" in bsdf.inputs else 1.0
+            pbr["baseColorFactor"] = [float(c[0]), float(c[1]), float(c[2]), alpha]
             pbr["metallicFactor"] = float(bsdf.inputs["Metallic"].default_value)
             pbr["roughnessFactor"] = float(bsdf.inputs["Roughness"].default_value)
-            if "Emission Strength" in bsdf.inputs and float(bsdf.inputs["Emission Strength"].default_value) > 0.1:
+            base = linked("Base Color")
+            if base:
+                pbr["baseColorFactor"] = [1.0, 1.0, 1.0, alpha]
+                pbr["baseColorTexture"] = {"index": base[0]}
+            split = {}
+            for name, slot in (("Roughness", "roughness"), ("Metallic", "metallic")):
+                tex = linked(name)
+                if tex:
+                    split[slot] = {"index": tex[0], "channel": min(2, tex[1])}
+                    pbr[slot + "Factor"] = 1.0
+            if split:
+                m_def["extras"] = {"clankerTextures": split}
+            normal = bsdf.inputs.get("Normal")
+            if textured and normal and normal.is_linked and normal.links[0].from_node.type == "NORMAL_MAP":
+                node = normal.links[0].from_node
+                found = find_image(node.inputs["Color"])
+                index = texture_index(found[0]) if found else None
+                if index is not None:
+                    m_def["normalTexture"] = {"index": index, "scale": float(node.inputs["Strength"].default_value)}
+            if alpha < 0.999 or (base and bsdf.inputs["Alpha"].is_linked):
+                m_def["alphaMode"] = "BLEND" if alpha < 0.999 else "MASK"
+            strength = float(bsdf.inputs["Emission Strength"].default_value) if "Emission Strength" in bsdf.inputs else 0.0
+            if strength > 0.1:
                 ec = bsdf.inputs["Emission Color"].default_value if "Emission Color" in bsdf.inputs else c
-                emissive = [min(1.0, float(ec[0])), min(1.0, float(ec[1])), min(1.0, float(ec[2]))]
-    m_def = {"name": key, "pbrMetallicRoughness": pbr, "doubleSided": True}
-    if emissive:
-        m_def["emissiveFactor"] = emissive
+                m_def["emissiveFactor"] = [min(1.0, float(ec[k])) for k in range(3)]
+                glow = linked("Emission Color")
+                if glow:
+                    m_def["emissiveFactor"] = [1.0, 1.0, 1.0]
+                    m_def["emissiveTexture"] = {"index": glow[0]}
     materials_json.append(m_def)
     mat_index_map[key] = len(materials_json) - 1
     return mat_index_map[key]
 
-for obj in bpy.context.scene.objects:
+# ---------- meshes ----------
+def gather(data, idx, size):
+    """Per-corner copy of per-vertex data without a Python loop."""
+    res = array.array("f", bytes(len(idx) * size * 4))
+    for c in range(size):
+        res[c::size] = array.array("f", map(data[c::size].__getitem__, idx))
+    return res
+
+def corner_normals(me, count):
+    res = array.array("f", bytes(count * 12))
+    if hasattr(me, "corner_normals"):
+        me.corner_normals.foreach_get("vector", res)
+    else:
+        me.calc_normals_split()
+        me.loops.foreach_get("normal", res)
+    return res
+
+# ---------- skeletons ----------
+# Skinned meshes are exported in rest pose with weights, and the bones as a flat list of joints whose world
+# matrices are sampled per clip. Without actions the mesh is simply exported in its current pose.
+SKIN_VERTS = 200000
+rigs = {}
+def rig_for(obj):
+    arm = obj.find_armature() if len(bpy.data.actions) else None
+    if not arm or arm.name not in scene.objects or len(arm.data.bones) > 512 or len(obj.data.vertices) > SKIN_VERTS:
+        return None
+    if arm not in rigs:
+        rigs[arm] = {"bones": [b.name for b in arm.data.bones], "nodes": [], "skin": None, "pose": arm.data.pose_position}
+    return arm
+
+skinned = {o: rig_for(o) for o in scene.objects if o.type == "MESH"}
+def bone_worlds(arm):
+    base = TO_Y_UP @ arm.matrix_world
+    pose = arm.pose.bones
+    return [base @ pose[name].matrix for name in rigs[arm]["bones"]]
+
+skins_json = []
+def node_trs(m):
+    loc, rot, scl = m.decompose()
+    return {"translation": list(loc), "rotation": [rot.x, rot.y, rot.z, rot.w], "scale": list(scl)}
+
+for arm, rig in rigs.items():
+    rig["rest"] = bone_worlds(arm)
+    for name, m in zip(rig["bones"], rig["rest"]):
+        rig["nodes"].append(len(nodes_json))
+        nodes_json.append({"name": name, **node_trs(m)})
+    inverse = array.array("f")
+    base = TO_Y_UP @ arm.matrix_world
+    for name in rig["bones"]:
+        inv = (base @ arm.data.bones[name].matrix_local).inverted_safe()
+        inverse.extend(inv[r][c] for c in range(4) for r in range(4))
+    accessors.append({"bufferView": add_view(inverse.tobytes()), "componentType": 5126, "count": len(rig["bones"]), "type": "MAT4"})
+    skins_json.append({"joints": rig["nodes"], "inverseBindMatrices": len(accessors) - 1})
+    rig["skin"] = len(skins_json) - 1
+for arm in rigs:
+    arm.data.pose_position = "REST"
+if rigs:
+    bpy.context.view_layer.update()
+    dg = bpy.context.evaluated_depsgraph_get()
+
+def skin_weights(obj, me, arm):
+    """Four strongest bones per vertex, as flat joint and weight arrays."""
+    bone_index = {name: i for i, name in enumerate(rigs[arm]["bones"])}
+    groups = {g.index: bone_index[g.name] for g in obj.vertex_groups if g.name in bone_index}
+    joints = array.array("H", bytes(len(me.vertices) * 8))
+    weights = array.array("f", bytes(len(me.vertices) * 16))
+    for v in me.vertices:
+        best = sorted(((g.weight, groups[g.group]) for g in v.groups if g.group in groups and g.weight > 0), reverse=True)[:4]
+        total = sum(w for w, _ in best)
+        for k, (w, j) in enumerate(best):
+            joints[v.index * 4 + k] = j
+            weights[v.index * 4 + k] = w / total
+    return joints, weights
+
+exported = []
+for obj in scene.objects:
     if obj.type != "MESH" or obj.hide_render or obj.hide_viewport:
         continue
     if hasattr(obj, "visible_camera") and not obj.visible_camera:
@@ -360,23 +588,49 @@ for obj in bpy.context.scene.objects:
         nt = len(me.loop_triangles)
         if not nt:
             continue
+        nl = len(me.loops)
+        rich = nl <= rich_left
+        if rich:
+            rich_left -= nl
         tri = array.array("i", bytes(nt * 12))
-        me.loop_triangles.foreach_get("vertices", tri)
+        me.loop_triangles.foreach_get("loops" if rich else "vertices", tri)
         mats = array.array("i", bytes(nt * 4))
         me.loop_triangles.foreach_get("material_index", mats)
         xf = TO_Y_UP @ eval_obj.matrix_world
+        mirrored = xf.determinant() < 0
         me.transform(xf)
         co = array.array("f", bytes(nv * 12))
         me.vertices.foreach_get("co", co)
-        if xf.determinant() < 0:
+        if mirrored:
             # Mirrored objects: keep counter-clockwise winding so face normals still point outward.
             tri[1::3], tri[2::3] = tri[2::3], tri[1::3]
-        xs, ys, zs = co[0::3], co[1::3], co[2::3]
-        accessors.append({
-            "bufferView": add_view(co.tobytes(), 34962), "componentType": 5126, "count": nv, "type": "VEC3",
-            "min": [min(xs), min(ys), min(zs)], "max": [max(xs), max(ys), max(zs)],
-        })
-        p_acc = len(accessors) - 1
+        attributes = {}
+        count = nv
+        uv_layer = None
+        if rich:
+            corners = array.array("i", bytes(nl * 4))
+            me.loops.foreach_get("vertex_index", corners)
+            attributes["POSITION"] = add_floats(gather(co, corners, 3), "VEC3", bounds=True)
+            normals = corner_normals(me, nl)
+            if mirrored:
+                normals = array.array("f", map(float.__neg__, normals))
+            attributes["NORMAL"] = add_floats(normals, "VEC3")
+            uv_layer = next((l for l in me.uv_layers if l.active_render), None) or me.uv_layers.active
+            if uv_layer:
+                uv = array.array("f", bytes(nl * 8))
+                uv_layer.data.foreach_get("uv", uv)
+                uv[1::2] = array.array("f", map((1.0).__sub__, uv[1::2]))
+                attributes["TEXCOORD_0"] = add_floats(uv, "VEC2")
+            count = nl
+            if skinned.get(obj):
+                joints, weights = skin_weights(obj, me, skinned[obj])
+                spread = array.array("H", bytes(nl * 8))
+                for c in range(4):
+                    spread[c::4] = array.array("H", map(joints[c::4].__getitem__, corners))
+                attributes["JOINTS_0"] = add_joints(spread)
+                attributes["WEIGHTS_0"] = add_floats(gather(weights, corners, 4), "VEC4")
+        else:
+            attributes["POSITION"] = add_floats(co, "VEC3", bounds=True)
         slots = obj.material_slots
         if min(mats) == max(mats):
             groups = {mats[0]: tri}
@@ -390,13 +644,139 @@ for obj in bpy.context.scene.objects:
         primitives = []
         for slot, idx in sorted(groups.items()):
             mat = slots[slot].material if 0 <= slot < len(slots) else None
-            primitives.append({"attributes": {"POSITION": p_acc}, "indices": add_indices(idx, nv), "material": get_mat_index(mat)})
+            primitives.append({"attributes": attributes, "indices": add_indices(idx, count), "material": get_mat_index(mat, bool(uv_layer))})
+        # Quads and n-gons: keep the modelled edges so the wire view shows topology, not triangulation.
+        ne = len(me.edges)
+        if rich and len(me.polygons) < nt and ne <= wire_left:
+            wire_left -= ne
+            edges = array.array("i", bytes(ne * 8))
+            me.edges.foreach_get("vertices", edges)
+            primitives.append({"mode": 1, "attributes": {"POSITION": add_floats(co, "VEC3", bounds=True)}, "indices": add_indices(edges, nv), "extras": {"clankerWire": True}})
         meshes_json.append({"name": obj.name, "primitives": primitives})
-        nodes_json.append({"name": obj.name, "mesh": len(meshes_json) - 1})
+        node = {"name": obj.name, "mesh": len(meshes_json) - 1}
+        # Geometry is baked in world space; engine scenes need the matrix it was baked with.
+        node["extras"] = {"clankerWorld": [float(xf[r][c]) for c in range(4) for r in range(4)], "clankerChild": bool(obj.parent)}
+        nodes_json.append(node)
+        if "JOINTS_0" in attributes:
+            node["skin"] = rigs[skinned[obj]]["skin"]
+        else:
+            exported.append((obj, len(nodes_json) - 1, xf.copy()))
     finally:
         eval_obj.to_mesh_clear()
 
-if not nodes_json:
+# ---------- cameras ----------
+def flat(m):
+    return [float(m[r][c]) for c in range(4) for r in range(4)]
+
+for arm, rig in rigs.items():
+    arm.data.pose_position = rig["pose"]
+if rigs:
+    bpy.context.view_layer.update()
+
+if meshes_json:
+    cams = sorted((o for o in scene.objects if o.type == "CAMERA"), key=lambda o: o != scene.camera)
+    res_x = scene.render.resolution_x * scene.render.pixel_aspect_x
+    res_y = scene.render.resolution_y * scene.render.pixel_aspect_y
+    for obj in cams[:12]:
+        cam = obj.data
+        # Blender's angle and ortho scale describe the longer render side; glTF wants the vertical one.
+        fit = cam.sensor_fit if cam.sensor_fit != "AUTO" else ("HORIZONTAL" if res_x >= res_y else "VERTICAL")
+        ratio = res_y / res_x if fit == "HORIZONTAL" else 1.0
+        if cam.type == "ORTHO":
+            half = cam.ortho_scale * 0.5 * ratio
+            cameras_json.append({"type": "orthographic", "orthographic": {"xmag": half * res_x / res_y, "ymag": half, "znear": cam.clip_start, "zfar": cam.clip_end}})
+        else:
+            angle = cam.angle_y if cam.sensor_fit == "VERTICAL" else cam.angle
+            cameras_json.append({"type": "perspective", "perspective": {"yfov": 2 * math.atan(math.tan(angle / 2) * ratio), "znear": cam.clip_start, "zfar": cam.clip_end}})
+        nodes_json.append({"name": obj.name, "camera": len(cameras_json) - 1, "matrix": flat(TO_Y_UP @ obj.matrix_world.normalized())})
+
+# ---------- motion ----------
+# One clip for the scene as saved, plus one per extra action of a single skeleton (idle, walk, run ...).
+animations_json = []
+deadline = time.monotonic() + 14
+
+def pose_clips():
+    clips = [("Scene", None, scene.frame_start, scene.frame_end)]
+    if len(rigs) != 1:
+        return clips
+    arm = next(iter(rigs))
+    data = arm.animation_data
+    current = data.action if data else None
+    actions = [a for a in bpy.data.actions if a.frame_range[1] > a.frame_range[0] and poses_bones(a)]
+    if current in actions:
+        clips = [(current.name, None, *current.frame_range)] if kind_in != ".blend" else [(current.name, None, scene.frame_start, scene.frame_end)]
+    if len(actions) > 1:
+        clips += [(a.name, a, *a.frame_range) for a in actions if a != current][:15]
+    return clips
+
+def poses_bones(action):
+    curves = getattr(action, "fcurves", None)
+    if curves is None:
+        curves = [c for layer in action.layers for strip in layer.strips for bag in strip.channelbags for c in bag.fcurves]
+    return any(c.data_path.startswith("pose.bones") for c in itertools.islice(curves, 40))
+
+def play(action):
+    arm = next(iter(rigs))
+    data = arm.animation_data or arm.animation_data_create()
+    data.action = action
+    slots = getattr(action, "slots", None)
+    if slots and data.action_slot is None:
+        data.action_slot = next((s for s in slots if s.target_id_type in ("OBJECT", "UNSPECIFIED")), slots[0])
+
+def bake_clip(name, action, first, last):
+    if action:
+        play(action)
+    fps = scene.render.fps / scene.render.fps_base
+    steps = max(1, min(48 if exported else 120, int(math.ceil(last - first))))
+    tracks = [(node, Matrix.Identity(4), []) for _, node, _ in exported] if len(exported) <= 400 else []
+    movers = [(t, obj, rest.inverted()) for t, (obj, _, rest) in zip(tracks, exported)]
+    bones = {arm: [(node, rest, []) for node, rest in zip(rig["nodes"], rig["rest"])] for arm, rig in rigs.items()}
+    times = array.array("f")
+    for i in range(steps + 1):
+        if time.monotonic() > deadline:
+            break
+        frame = first + (last - first) * i / steps
+        scene.frame_set(int(math.floor(frame)), subframe=frame - math.floor(frame))
+        times.append((frame - first) / fps)
+        for (_, _, mats), obj, rest_inv in movers:
+            try:
+                mats.append((TO_Y_UP @ obj.matrix_world) @ rest_inv)
+            except ValueError:
+                mats.append(Matrix.Identity(4))
+        for arm, joints in bones.items():
+            for (_, _, mats), m in zip(joints, bone_worlds(arm)):
+                mats.append(m)
+    if len(times) < 2:
+        return
+    samplers, channels = [], []
+    t_acc = None
+    for node, rest, mats in tracks + [j for joints in bones.values() for j in joints]:
+        if all(abs(m[r][c] - rest[r][c]) < 1e-5 for m in mats for r in range(3) for c in range(4)):
+            continue
+        if t_acc is None:
+            t_acc = add_floats(times, "SCALAR", bounds=True, target=None)
+        move, turn, size = array.array("f"), array.array("f"), array.array("f")
+        prev = None
+        for m in mats:
+            loc, rot, scl = m.decompose()
+            if prev and prev.dot(rot) < 0:
+                rot.negate()
+            prev = rot
+            move.extend(loc)
+            turn.extend((rot.x, rot.y, rot.z, rot.w))
+            size.extend(scl)
+        for path, data, kind in (("translation", move, "VEC3"), ("rotation", turn, "VEC4"), ("scale", size, "VEC3")):
+            samplers.append({"input": t_acc, "output": add_floats(data, kind, target=None)})
+            channels.append({"sampler": len(samplers) - 1, "target": {"node": node, "path": path}})
+    if channels:
+        animations_json.append({"name": name.split("|")[-1] or name, "samplers": samplers, "channels": channels})
+
+if meshes_json and len(bpy.data.actions):
+    for clip in pose_clips():
+        bake_clip(*clip)
+
+if not meshes_json:
+    print("CLANKER: " + os.path.basename(source) + " contains no visible 3D meshes.", file=sys.stderr)
     sys.exit(2)
 
 pad_bin = (4 - (len(bin_chunks) % 4)) % 4
@@ -414,6 +794,9 @@ gltf = {
     "bufferViews": buffer_views,
     "buffers": [{"byteLength": len(bin_chunks)}],
 }
+for key, value in (("images", images_json), ("textures", textures_json), ("cameras", cameras_json), ("skins", skins_json), ("animations", animations_json)):
+    if value:
+        gltf[key] = value
 json_bytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
 pad_json = (4 - (len(json_bytes) % 4)) % 4
 if pad_json:
@@ -431,9 +814,10 @@ with open(out, "wb") as fh:
 
   const job: Promise<BlendToGlbResult> = (async () => {
     try {
-      await runBlender(['--background', '--factory-startup', '-noaudio', '--disable-autoexec', resolved, '--python', scriptPath, '--', tmpOut], { timeoutMs: 60000, signal });
+      // Command-line files other than .blend would need Blender's import handlers; the driver imports them itself.
+      await runBlender(['--background', '--factory-startup', '-noaudio', '--disable-autoexec', ...(ext === '.blend' ? [resolved] : []), '--python-exit-code', '4', '--python', scriptPath, '--', resolved, tmpOut], { timeoutMs: 60000, signal });
       const outStat = await fsp.stat(tmpOut).catch(() => null);
-      if (!outStat?.size || outStat.size < 64) throw new Error('Blender exported an empty GLB for this .blend file.');
+      if (!outStat?.size || outStat.size < 64) throw new Error(`${path.basename(resolved)} contains no visible 3D meshes.`);
       if (outStat.size > limit) {
         await fsp.rm(tmpOut, { force: true });
         throw new Error('Exported GLB exceeds the preview size limit.');
@@ -696,8 +1080,34 @@ async function renderBlenderPreview(filePath: string, opts: RenderOptions = {}):
     }
   } catch {   }
 
-  const existingRender = !opts.signal ? pendingRender.get(key) : undefined;
-  if (existingRender) return existingRender;
+  const attachWaiter = (entry: PendingRenderEntry): Promise<RenderBlenderPreviewResult> => {
+    entry.waiters += 1;
+    const sig = opts.signal;
+    if (!sig) return entry.promise;
+    if (sig.aborted) {
+      entry.waiters -= 1;
+      if (entry.waiters <= 0) entry.controller.abort();
+      return Promise.reject(Object.assign(new Error('Blender render cancelled.'), { name: 'AbortError' }));
+    }
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        entry.waiters -= 1;
+        if (entry.waiters <= 0) entry.controller.abort();
+        reject(Object.assign(new Error('Blender render cancelled.'), { name: 'AbortError' }));
+      };
+      sig.addEventListener('abort', onAbort, { once: true });
+      entry.promise.then(
+        (res) => { if (!settled) { settled = true; sig.removeEventListener('abort', onAbort); resolve(res); } },
+        (err) => { if (!settled) { settled = true; sig.removeEventListener('abort', onAbort); reject(err); } },
+      );
+    });
+  };
+
+  const existingRender = pendingRender.get(key);
+  if (existingRender) return attachWaiter(existingRender);
 
   const tmpPng = `${outPng}.${process.pid}.${Date.now()}.tmp.png`;
   const scriptPath = await ensureDriverScript('render_preview_driver', buildRenderScript());
@@ -722,9 +1132,10 @@ async function renderBlenderPreview(filePath: string, opts: RenderOptions = {}):
     ? ['--background', '--disable-autoexec', resolved, '--python', scriptPath, '--', JSON.stringify(cfg)]
     : ['--background', '--disable-autoexec', '--python', scriptPath, '--', JSON.stringify(cfg)];
 
+  const controller = new AbortController();
   const job: Promise<RenderBlenderPreviewResult> = (async () => {
     try {
-      const { stdout } = await runBlender(args, { timeoutMs: norm.quality === 'editorial' ? 180000 : 90000, signal: opts.signal || null });
+      const { stdout } = await runBlender(args, { timeoutMs: norm.quality === 'editorial' ? 180000 : 90000, signal: controller.signal });
       const pngStat = await fsp.stat(tmpPng).catch(() => null);
       if (!pngStat?.size || pngStat.size < 128) throw new Error('Blender finished without writing a preview image.');
       await fsp.rename(tmpPng, outPng);
@@ -747,15 +1158,19 @@ async function renderBlenderPreview(filePath: string, opts: RenderOptions = {}):
     }
   })();
 
-  pendingRender.set(key, job);
-  return job;
+  const entry: PendingRenderEntry = { promise: job, controller, waiters: 0 };
+  pendingRender.set(key, entry);
+  return attachWaiter(entry);
 }
 
 module.exports = {
+  BLENDER_CONVERT_EXTS,
   BLENDER_RENDER_EXTS,
   BLENDER_STYLES,
   candidateBlenderBinaries,
   normalizeRenderOptions,
   blendToGlb,
+  cacheRoot,
+  pruneGlbCache,
   renderBlenderPreview,
 };

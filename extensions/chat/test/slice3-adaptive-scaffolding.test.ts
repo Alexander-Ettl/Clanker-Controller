@@ -236,8 +236,8 @@ test('composeTurnSteering enforces fresh/resumed budgets, band fallbacks, lens s
   assert.equal(freshT3.band, 'T3');
   const uiEval = freshT3.evaluated.find((r) => r.rule_id === 'ui-block-inline-schema');
   assert.ok(uiEval);
-  assert.equal(uiEval.mode, 'pointer_only');
-  assert.ok(uiEval.token_cost < 30);
+  assert.equal(uiEval.mode, 'full', 'strong models skip visuals as often as small ones, so they get the full cue');
+  assert.ok(uiEval.token_cost <= RESUMED_SESSION_MAX_TOKENS, 'the cue must fit a resumed turn');
   assert.ok(!freshT3.hintedRuleIds.includes('cad-preview-cue'));
   assert.ok(!freshT3.hintedRuleIds.includes('visual-screenshot-cue'));
 

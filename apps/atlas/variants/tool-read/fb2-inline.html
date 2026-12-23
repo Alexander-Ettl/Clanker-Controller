@@ -1,0 +1,73 @@
+<!-- fb2 · idea: Read file reads in one open line with details following its baseline. · icons: Tabler Icons outline, MIT -->
+<!-- Publisher assets: arrow-right.svg eye.svg pencil.svg · tabler/tabler-icons @ 6fb72a4b8e5a3d88b3451520459c97d5e1649379
+MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+-->
+<style>
+.r{box-sizing:border-box;min-width:0;width:100%;font-family:system-ui,-apple-system,sans-serif;overflow-wrap:anywhere;line-height:1.42}.r *{box-sizing:border-box;min-width:0}.r svg{display:inline-block;width:17px;height:17px;flex-shrink:0;vertical-align:-.2em}.r h2,.r h3,.r p,.r dl,.r dd,.r ol,.r ul{margin:0}.r h2,.r h3{line-height:1.17;text-wrap:pretty}.r button,.r input,.r summary{font-family:inherit;font-size:inherit;color:inherit}.r button,.r summary{cursor:pointer}.r button{display:inline-flex;align-items:center;justify-content:center;gap:6px;max-width:100%;line-height:1.25;text-align:left;overflow-wrap:anywhere}.r button:disabled{cursor:default}.r input{max-width:100%;min-width:5rem}.r button:focus-visible,.r input:focus-visible,.r summary:focus-visible{outline:2px solid currentColor;outline-offset:2px}.r summary{list-style:none}.r summary::-webkit-details-marker{display:none}.r .line,.r .actions,.r .tools,.r .meta,.r .choices,.r .marks{display:flex;align-items:center;flex-wrap:wrap;gap:7px}.r .actions:empty,.r .meta:empty,.r .body:empty,.r .label:empty,.r .extras:empty{display:none}.r .data,.r code,.r .time{font-variant-numeric:tabular-nums}.r code,.r .path,.r .time{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}.r .grow{flex:1 1 80px}.r .icononly{padding:5px;flex:0 0 auto}.r .foldsvg svg{width:12px;height:12px;transform:rotate(0deg)}.r details[open]>.disclose>.foldsvg svg{transform:rotate(90deg)}.r .disclose{display:flex;align-items:center;gap:7px}.r .foldsvg{margin-left:auto}.r .stack{display:grid;gap:7px}.r .key{font-weight:650}.r .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}.r .brand{display:inline-flex}.r .brand svg{width:15px;height:15px}.r .btntext{min-width:0}.r .pbody{margin-top:7px}.r .choice::before{content:'';border:1.5px solid currentColor;width:.7em;height:.7em;flex:none}.r [role=radio]::before{border-radius:100%}.r .rowset{display:grid}.r .rows{display:grid;gap:6px}.r .entry{display:flex;align-items:center;gap:7px;flex-wrap:wrap}.r .col{display:grid;gap:3px}.r .states{display:flex;align-items:center;gap:6px}.r .bar{display:flex;gap:3px}.r .bar i{height:3px;width:24px;background:currentColor;opacity:.24}.r .bar i:first-child{opacity:1}.r .icononly svg{width:15px;height:15px}.r .rad{display:inline-flex;align-items:center;gap:5px}.r .agentbtn{justify-content:flex-start}.r .tabset{display:grid;gap:5px}.r .paperline{display:flex;justify-content:space-between;align-items:center;gap:5px}.r details:not([open])>:not(summary){display:none}.r .top{display:flex;align-items:center;gap:9px}.r .top+.body{margin-top:7px}.r .top>.heroicon,.r .top>.badge{flex:none}.r .duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px}.r .duo .agentbtn{width:100%}.r .readout{display:grid;gap:3px}.r .actions,.r .tools{row-gap:5px}.r .hidden{display:none}.r .split{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:5px;align-items:center}
+
+.r summary.disclose{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center}.r .sumcontent{display:flex;align-items:center;gap:7px;min-width:0;flex-wrap:wrap;overflow-wrap:anywhere;white-space:normal}.r .sumcontent>*{max-width:100%}.r .sumcontent .path,.r .sumcontent code{white-space:normal;word-break:break-word}.r .sumcontent .foldsvg{justify-self:end}.r .foldsvg{line-height:1}.r .sumcontent>.col.grow{flex:1 1 98px}
+
+.fb2{--ink:#f1eee9;--quiet:#b4b1ac;--rule:#565452;--primary:#9bc1ff;color:var(--ink);font-size:13px;line-height:1.38;background:transparent;padding:4px 1px}.fb2 h2,.fb2 .lead{font-weight:590;font-size:18px;letter-spacing:-.036em}.fb2 h3{font-size:15px;font-weight:580}.fb2 .inlinebar{display:flex;align-items:baseline;gap:6px 12px;flex-wrap:wrap}.fb2 .inlinebar .claim{flex:1 1 140px}.fb2 .sub,.fb2 .label,.fb2 .time,.fb2 .path,.fb2 .meta,.fb2 .hint,.fb2 .foldsvg{color:var(--quiet);font-weight:400}.fb2 .inlinebar+.body,.fb2 .actions{margin-top:5px}.fb2 .line{gap:4px 10px}.fb2 .data{font-size:12px}.fb2 .actions,.fb2 .tools,.fb2 .choices{gap:4px 7px}.fb2 .label{font-size:11px}.fb2 .key{font-weight:590}.fb2 button,.fb2 input{background:transparent;border:0;border-radius:4px;padding:3px 4px;min-height:23px}.fb2 button:not(.icononly) .btntext{text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--rule)}.fb2 .primary,.fb2 .primary .btntext{color:var(--primary);font-weight:680;text-decoration-color:currentColor}.fb2 button:disabled{color:var(--quiet);opacity:.7}.fb2 .icononly{padding:4px}.fb2 input{border-radius:0;border-bottom:1px solid var(--rule);width:100%}.fb2 .choice{padding:2px 4px}.fb2 .choices{margin:6px 0}.fb2 .entry,.fb2 .paperline{padding:4px 0}.fb2 .entry+.entry,.fb2 .paperline+.paperline,.fb2 .tabset{border-top:1px solid var(--rule)}.fb2 .thin{margin:5px 0;border:0;border-top:1px solid var(--rule)}.fb2 .settled{font-size:12px;display:inline-flex;align-items:center;gap:4px}.fb2 .agentpane{display:grid;grid-template-columns:minmax(130px,.7fr) minmax(0,1.5fr);gap:15px}.fb2 .agentbtn{text-align:left}.fb2 .tabset{padding-top:5px}.fb2 .alert-rail{border-left:2px solid #d15e65;padding-left:9px}.fb2 .icohead svg{width:16px;height:16px}.fb2 .time{font-size:11px}.fb2 .badge,.fb2 .heroicon{color:var(--quiet)}.fb2 .pbody{margin-top:4px}
+html[data-theme=light] .fb2{--ink:#242323;--quiet:#5f5c59;--rule:#b6b2ac;--primary:#174eae}
+ .fb2 .primary:disabled .btntext{color:var(--quiet);text-decoration:none}.fb2 button:not(:disabled):hover .btntext{text-decoration-color:currentColor} @media(max-width:430px){.r .agentpane{display:grid;grid-template-columns:1fr}.r .duo{grid-template-columns:1fr}.fb1 .body{padding-left:0}.mono .field{grid-template-columns:68px minmax(0,1fr)}.bold{padding:17px 18px}.bold h2,.bold .hero{font-size:31px}}</style>
+<div class="r fb2"><div class="split"><details class=""><summary class="disclose" aria-label="View notes.md example 1 line"><span class="sumcontent"><span class="icohead"><svg aria-hidden="true" focusable="false"
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+  <path d="M21 12c-2.4 4 -5.4 6 -9 6c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6" />
+</svg></span><span class="label">View</span><span class="lead">notes.md</span><span class="meta">example</span><span class="time">1 line</span></span><span class="foldsvg"><svg aria-hidden="true" focusable="false"
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M5 12l14 0" />
+  <path d="M13 18l6 -6" />
+  <path d="M13 6l6 6" />
+</svg></span></summary><p class="sub">One line of notes.</p></details><button type="button" class=" icononly" aria-label="Open in editor: example/notes.md" title="Open in editor: example/notes.md" ><svg aria-hidden="true" focusable="false"
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+  <path d="M13.5 6.5l4 4" />
+</svg></button></div></div>

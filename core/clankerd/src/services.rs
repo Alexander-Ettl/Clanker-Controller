@@ -13,6 +13,9 @@ use std::time::UNIX_EPOCH;
 
 use clanker_core::chat_store::DaemonChatStore;
 use clanker_core::cost::{parse_usage_input, turn_cost};
+use clanker_core::external_sessions::{
+    import_external_session, scan_external_sessions, ExternalImportRequest, ExternalScanRequest,
+};
 use clanker_core::projects::{load_projects, save_projects};
 use clanker_core::routine_reducer::{reduce_routine, RoutineEvent, RoutineRun};
 use clanker_core::scaffolding::{
@@ -34,8 +37,9 @@ use clanker_protocol::{
     METHOD_AGENT_BRIDGE_STOP, METHOD_CHATS_DELETE, METHOD_CHATS_LIST, METHOD_CHATS_LOAD,
     METHOD_CHATS_SAVE, METHOD_COST_BATCH, METHOD_DOTS_DISPATCH_BATCH, METHOD_DOTS_GITHUB_PREVIEW,
     METHOD_DOTS_GITHUB_REVIEW, METHOD_DOTS_GITHUB_STAGE, METHOD_DOTS_LAND_TASK,
-    METHOD_DOTS_PREVIEW_BATCH, METHOD_GATEWAY_START, METHOD_GATEWAY_STATUS, METHOD_GATEWAY_STOP,
-    METHOD_PROJECTS_LIST, METHOD_PROJECTS_SAVE, METHOD_ROUTINE_REDUCE, METHOD_SCAFFOLDING_AUDIT,
+    METHOD_DOTS_PREVIEW_BATCH, METHOD_EXTERNAL_SESSIONS_IMPORT, METHOD_EXTERNAL_SESSIONS_SCAN,
+    METHOD_GATEWAY_START, METHOD_GATEWAY_STATUS, METHOD_GATEWAY_STOP, METHOD_PROJECTS_LIST,
+    METHOD_PROJECTS_SAVE, METHOD_ROUTINE_REDUCE, METHOD_SCAFFOLDING_AUDIT,
     METHOD_SCHEDULER_EVALUATE, METHOD_SCHEDULER_LIST, METHOD_SCHEDULER_REMOVE,
     METHOD_SCHEDULER_UPSERT, METHOD_SEARCH_MESSAGES, METHOD_SERVICE_PING, METHOD_USAGE_SUMMARIZE,
     METHOD_WORKSPACE_FINGERPRINT,
@@ -737,6 +741,40 @@ fn execute_service_job(state: &SharedServices, id: &str, method: &str, params: V
             let report = audit_scaffolding(&rules, &events, &now_ym);
             ok_json(id, &report)
         }
+        METHOD_EXTERNAL_SESSIONS_SCAN => {
+            let parsed: ExternalScanRequest = match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(
+                            ERR_INVALID_PARAMS,
+                            format!("invalid external_sessions.scan params: {err}"),
+                        ),
+                    );
+                }
+            };
+            let result = scan_external_sessions(&parsed);
+            ok_json(id, &result)
+        }
+        METHOD_EXTERNAL_SESSIONS_IMPORT => {
+            let parsed: ExternalImportRequest = match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(err) => {
+                    return Envelope::err_res(
+                        id,
+                        RpcError::new(
+                            ERR_INVALID_PARAMS,
+                            format!("invalid external_sessions.import params: {err}"),
+                        ),
+                    );
+                }
+            };
+            match import_external_session(&parsed) {
+                Ok(res) => ok_json(id, &res),
+                Err(err) => Envelope::err_res(id, RpcError::new(ERR_SERVICE_IO, err)),
+            }
+        }
         _ => Envelope::err_res(id, RpcError::method_not_implemented(method)),
     }
 }
@@ -812,5 +850,81 @@ mod tests {
         };
         assert_eq!(result["total_rules"], 1);
         assert_eq!(result["rows"][0]["verdict"], "EXPIRED_UNMEASURED");
+    }
+
+    #[test]
+    fn external_sessions_scan_and_import_rpcs_work() {
+        let dir = std::env::temp_dir().join(format!("clankerd-svc-ext-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let claude_dir = dir.join(".claude").join("projects").join("-tmp-demo");
+        fs::create_dir_all(&claude_dir).unwrap();
+        let file = claude_dir.join("sess-1.jsonl");
+        let lines = [
+            json!({
+                "type": "user",
+                "sessionId": "sess-1",
+                "cwd": "/tmp/demo",
+                "gitBranch": "main",
+                "timestamp": "2026-04-01T10:00:00Z",
+                "message": { "role": "user", "content": "Inspect build" }
+            })
+            .to_string(),
+            json!({
+                "type": "assistant",
+                "sessionId": "sess-1",
+                "timestamp": "2026-04-01T10:00:02Z",
+                "message": {
+                    "role": "assistant",
+                    "model": "claude-opus-4-6",
+                    "content": [{ "type": "text", "text": "Build looks clean." }]
+                }
+            })
+            .to_string(),
+        ]
+        .join("\n")
+            + "\n";
+        fs::write(&file, lines).unwrap();
+
+        let state = SharedServices::default();
+        let scan_env = execute_service_job(
+            &state,
+            "req-ext-scan",
+            METHOD_EXTERNAL_SESSIONS_SCAN,
+            json!({
+                "homeDir": dir.to_string_lossy(),
+                "cwd": "/tmp/demo",
+                "includeAllFolders": false
+            }),
+        );
+        let scan_res = match scan_env {
+            Envelope::Res { ok, result, .. } => {
+                assert!(ok);
+                result.expect("scan result")
+            }
+            other => panic!("unexpected envelope: {other:?}"),
+        };
+        assert_eq!(scan_res["sessions"].as_array().unwrap().len(), 1);
+        assert_eq!(scan_res["sessions"][0]["sessionId"], "sess-1");
+
+        let import_env = execute_service_job(
+            &state,
+            "req-ext-import",
+            METHOD_EXTERNAL_SESSIONS_IMPORT,
+            json!({
+                "agent": "claude",
+                "sessionId": "sess-1",
+                "path": file.to_string_lossy()
+            }),
+        );
+        let import_res = match import_env {
+            Envelope::Res { ok, result, .. } => {
+                assert!(ok);
+                result.expect("import result")
+            }
+            other => panic!("unexpected envelope: {other:?}"),
+        };
+        assert_eq!(import_res["messages"].as_array().unwrap().len(), 2);
+        assert_eq!(import_res["messages"][1]["text"], "Build looks clean.");
+        let _ = fs::remove_dir_all(&dir);
     }
 }

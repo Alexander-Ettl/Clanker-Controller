@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { linkBundledSkills } = require('../lib/skills-link.ts');
-const { capabilitiesHint } = require('../lib/capabilities-hint.ts');
+const { BLOCK_SHAPES, SHAPES_EVERY_TURNS, capabilitiesHint, visualShapesHint } = require('../lib/capabilities-hint.ts');
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-skills-link-'));
@@ -88,6 +88,17 @@ test('the capability index names each feature, protects secrets and points at th
   assert.match(hint, /clanker-ctl/);
   assert.ok(hint.includes('/ext/skills/clanker-controller/SKILL.md'));
   assert.ok(hint.split(/\s+/).length < 130, 'about 100 words: it is paid on every new session');
+});
+
+test('every block format in the shapes hint is valid, and it returns every few turns', () => {
+  const { prepareSpec } = require('../webview-src/scripts/clanker-ui-blocks.ts');
+  for (const raw of BLOCK_SHAPES) {
+    const res = prepareSpec(JSON.parse(raw));
+    assert.ok(res.ok && !res.skipped, `${raw}: ${res.error || res.warnings}`);
+  }
+  assert.match(visualShapesHint({ freshSession: true, turnIndex: 3 }), /"type":"timeline"/);
+  assert.equal(visualShapesHint({ turnIndex: 3 }), '');
+  assert.ok(visualShapesHint({ turnIndex: SHAPES_EVERY_TURNS }));
 });
 
 test('the bundled clanker-controller skill is a short router that names every capability', () => {

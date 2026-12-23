@@ -140,8 +140,9 @@ try {
     assert.equal(await page.locator('#peopleModal [data-msg-id="m2"] [data-receipt="read"]').count(), 1, 'read incoming message shows double check');
     assert.equal(await page.locator('#peopleModal [data-msg-id="m3"] [data-receipt="delivered"]').count(), 1, 'unread incoming message shows single check');
     assert.match(await page.locator('#peopleModal [data-msg-id="m2"] .pp-reactions').innerText(), /👍[\s\S]*Claude/);
-    // Open the 6-emoji reaction picker on m3, capture a tight crop, and react 👍.
-    await page.locator('#peopleModal [data-react-open="m3"]').click();
+    assert.equal(await page.locator('#peopleModal [data-react-open]').count(), 0, 'no inline emoji reaction button on messages');
+    // Right-click m3 to open the 6-emoji reaction picker (same as regular chat), capture a tight crop, and react 👍.
+    await page.locator('#peopleModal [data-msg-id="m3"] .pp-bubble').click({ button: 'right' });
     await page.locator('#peopleModal .pp-react-picker').waitFor({ state: 'visible' });
     const msgsBox = await page.locator('#peopleModal .pp-scroll').boundingBox();
     if (msgsBox) await page.screenshot({ path: path.join(outDir, `reactions-receipts-${theme}.png`), clip: { x: msgsBox.x, y: msgsBox.y, width: msgsBox.width, height: msgsBox.height } });
@@ -358,7 +359,7 @@ try {
     }
 
     // Queue-to-Dot batch handoff popover (Hybrid Option B pre-flight badge + selectable queue items).
-    await send({
+    const queueFixture = {
       type: 'turnQueue',
       chatId: `people-handoff-${theme}`,
       paused: false,
@@ -366,56 +367,122 @@ try {
         { id: 'qt-1', promptTitle: 'Improve parallel agents icon', text: 'Redesign the left-side parallel agents icon.', modelId: 'claude-opus-5-5-high', attachments: ['/tmp/shot1.png'], queued: true },
         { id: 'qt-2', promptTitle: 'Hide preview header', text: 'Remove the persistent header on most inline previews.', modelId: 'gemini-4-neon-high', attachments: ['/tmp/shot2.png'], queued: true },
       ],
-    });
+    };
+    await send(queueFixture);
     await settle();
     // An unconfigured Dot is still a People contact, never a batch target.
     await send({ type: 'peopleChanged', summary: { unread: 2, contacts: [
       { id: 'ops-0000-dddd-4444', name: 'Unconfigured Dot', kind: 'agent', vendor: 'openai-dots', agent: { connected: false } },
       ...contacts(),
     ] } });
-    const queueDotsBtn = page.locator('.turn-queue-head .queue-dots-btn');
-    await queueDotsBtn.waitFor({ state: 'visible' });
+    const rows = page.locator('.turn-queue-item');
+    const menu = page.locator('.image-context-menu.is-queue-menu');
+    const action = (name: string) => menu.locator(`[data-action="${name}"]`);
+    const sentFor = (type: string) => page.evaluate(t => (window as any).sent.filter((m: any) => m.type === t), type);
+    const openMenu = async (index: number) => {
+      await rows.nth(index).click({ button: 'right' });
+      await menu.waitFor();
+    };
+    assert.equal(await page.locator('.queue-dots-btn, .queue-github-plan-btn').count(), 0);
     await page.locator('.turn-queue-head').screenshot({path:path.join(outDir,'lane-'+theme+'.png')});
-    await queueDotsBtn.click();
-    await page.locator('#queueDotsPopover').waitFor({ state: 'visible' });
-    const prevReq = await page.evaluate(() => (window as any).sent.filter((m: any) => m.type === 'dotsQueuePreview').at(-1));
-    assert.ok(prevReq && prevReq.contactId === DOT, 'clicking queue Dots button triggers dotsQueuePreview only for the configured Dot');
-    const sendBatch = page.locator('#queueDotsPopover [data-qdp-send]');
+    await openMenu(1);
+    assert.ok(await action('githubPlan').isDisabled(), 'attachments stay local');
+    await action('sendToDot').click();
+    const direct = (await sentFor('dotsQueuePreview')).at(-1);
+    assert.equal(direct.contactId, DOT);
+    assert.equal(await page.locator('#queueDotsPopover').count(), 0);
+    assert.equal((await sentFor('dotsQueueDispatch')).length, 0);
+    await send({ type: 'dotsQueuePreviewResult', requestId: direct.requestId, ok: true, snapshotKey: '2'.repeat(64), autoApply: true });
+    const dispatch = (await sentFor('dotsQueueDispatch')).at(-1);
+    assert.deepEqual(dispatch.keys, ['turn:qt-2']);
+    assert.equal(dispatch.expectedSnapshot, '2'.repeat(64));
+    assert.equal(dispatch.shareHandoff, undefined);
+    assert.equal(dispatch.contextCard, undefined);
+    await send({ type: 'dotsQueueDispatchResult', requestId: dispatch.requestId, tasks: [{ taskId: 'd1' }] });
+    await openMenu(0);
+    await action('selectAllPrompts').click();
+    assert.equal(await page.locator('.turn-queue-item.is-selected').count(), 2);
+    await openMenu(1);
+    assert.equal(await action('dotOptions').count(), 0, 'no picker behind the menu');
+    assert.equal(await action('sendToDot').innerText(), 'Send 2 prompts to Dot');
+    await action('sendToDot').click();
     const snapshotKey = '1'.repeat(64);
-    assert.equal(await sendBatch.isDisabled(), true, 'do not dispatch while the preview is pending');
-    await send({ type: 'dotsQueuePreviewResult', requestId: prevReq.requestId, ok: true, syncMode: 'clean', baseSha: '318ccf7fb27d195f' });
-    assert.equal(await sendBatch.isDisabled(), true, 'a preview without a snapshot key cannot be dispatched');
-    await send({
-      type: 'dotsQueuePreviewResult',
-      requestId: prevReq.requestId,
-      ok: true,
-      snapshotKey,
-      autoApply: true,
-      syncMode: 'base-patch',
-      baseSha: '318ccf7fb27d195f',
-      deltaBytes: 42800,
-      changedFiles: 5,
-      excludedCount: 2,
-    });
-    await settle();
-    assert.match(await page.locator('#queueDotsPopover').innerText(), /Base 318ccf7 \+ local diff \(42 KB · 5 files\) · 2 excluded/);
-    assert.match(await page.locator('#queueDotsPopover [data-qdp-send]').innerText(), /Send 2 tasks to Research Dot/);
-    assert.match(await page.locator('#queueDotsPopover').innerText(), /Clean changes apply automatically/);
-    await page.locator('#queueDotsPopover').screenshot({ path: path.join(outDir, `dot-auto-${theme}.png`) });
-    const qdpBox = await page.locator('#queueDotsPopover').boundingBox();
-    const qHeadBox = await page.locator('.turn-queue-head').boundingBox();
-    if (qdpBox && qHeadBox) {
-      const top = Math.max(0, Math.min(qdpBox.y, qHeadBox.y) - 8);
-      const bottom = Math.min(760, Math.max(qdpBox.y + qdpBox.height, qHeadBox.y + qHeadBox.height) + 12);
-      const left = Math.max(0, Math.min(qdpBox.x, qHeadBox.x) - 10);
-      const right = Math.min(1000, Math.max(qdpBox.x + qdpBox.width, qHeadBox.x + qHeadBox.width) + 10);
-      await page.screenshot({ path: path.join(outDir, `queue-dots-${theme}.png`), clip: { x: left, y: top, width: right - left, height: bottom - top } });
-    }
-    await page.locator('#queueDotsPopover [data-qdp-send]').click();
-    const dispReq = await page.evaluate(() => (window as any).sent.filter((m: any) => m.type === 'dotsQueueDispatch').at(-1));
+    const unverified = (await sentFor('dotsQueuePreview')).at(-1);
+    await send({ type: 'dotsQueuePreviewResult', requestId: unverified.requestId, ok: true, syncMode: 'clean', baseSha: '318ccf7fb27d195f' });
+    assert.equal((await sentFor('dotsQueueDispatch')).length, 1, 'a preview without a snapshot key cannot be dispatched');
+    await openMenu(1);
+    await action('sendToDot').click();
+    const prevReq = (await sentFor('dotsQueuePreview')).at(-1);
+    assert.equal(prevReq.contactId, DOT, 'only the configured Dot is a target');
+    await send({ type: 'dotsQueuePreviewResult', requestId: prevReq.requestId, ok: true, snapshotKey, autoApply: true });
+    const dispReq = (await sentFor('dotsQueueDispatch')).at(-1);
     assert.deepEqual(dispReq.keys, ['turn:qt-1', 'turn:qt-2']);
-    assert.equal(dispReq.expectedSnapshot, snapshotKey, 'dispatch is bound to the reviewed snapshot');
+    assert.equal(dispReq.expectedSnapshot, snapshotKey, 'dispatch is bound to the checked snapshot');
     await send({ type: 'dotsQueueDispatchResult', requestId: dispReq.requestId, ok: true, tasks: [{ sourceQueueId: 'turn:qt-1', taskId: 't1', duplicate: false }, { sourceQueueId: 'turn:qt-2', taskId: 't2', duplicate: false }] });
+    await settle();
+
+    const plainQueue = { ...queueFixture, turns: queueFixture.turns.map(turn => ({ ...turn, attachments: [] })) };
+    await send(plainQueue);
+    await settle();
+    const prompt = rows.first().locator('.turn-queue-text');
+    await prompt.focus();
+    await prompt.press('Control+a');
+    await openMenu(0);
+    assert.equal(await action('githubPlan').innerText(), 'Create 2 GitHub PRs…');
+    await action('sendToDot').hover();
+    await menu.screenshot({path:path.join(outDir,`queue-menu-${theme}.png`)});
+    await action('githubPlan').click();
+    assert.deepEqual((await sentFor('dotsGithubPlan')).at(-1).keys, ['turn:qt-1', 'turn:qt-2']);
+    await openMenu(1);
+    await action('sendToDot').click();
+    const multi = (await sentFor('dotsQueuePreview')).at(-1);
+    await send({ type: 'dotsQueuePreviewResult', requestId: multi.requestId, ok: true, snapshotKey });
+    const batch = (await sentFor('dotsQueueDispatch')).at(-1);
+    assert.deepEqual(batch.keys, ['turn:qt-1', 'turn:qt-2']);
+    await send({ type: 'dotsQueueDispatchResult', requestId: batch.requestId, tasks: [{ taskId: 'd2' }, { taskId: 'd3' }] });
+    await openMenu(0);
+    await action('selectPrompt').click();
+    await openMenu(0);
+    await action('githubPlan').click();
+    assert.deepEqual((await sentFor('dotsGithubPlan')).at(-1).keys, ['turn:qt-1'], 'right-click outside selection targets that row alone');
+    await openMenu(0);
+    await action('sendToDot').click();
+    const stale = (await sentFor('dotsQueuePreview')).at(-1);
+    await send({ ...plainQueue, turns: plainQueue.turns.slice(1) });
+    await settle();
+    await send({ type: 'dotsQueuePreviewResult', requestId: stale.requestId, ok: true, snapshotKey });
+    assert.equal((await sentFor('dotsQueueDispatch')).length, 3, 'a stale preview cannot retarget another prompt');
+
+    await page.setViewportSize({ width: 380, height: 610 });
+    await send(plainQueue);
+    await settle();
+    await openMenu(0);
+    await action('sendToDot').hover();
+    await menu.screenshot({path:path.join(outDir,`queue-single-${theme}.png`)});
+    await page.keyboard.press('Escape');
+    const other = { ...contacts()[0], id: 'dot-other', name: 'Other Dot' };
+    await send({ type: 'peopleChanged', summary: { contacts: [...contacts(), other] } });
+    await openMenu(0);
+    assert.equal(await action('sendToDot').innerText(), 'Send to Research Dot');
+    assert.equal(await action('sendToDot-1').innerText(), 'Send to Other Dot');
+    await action('sendToDot-1').hover();
+    await menu.screenshot({ path: path.join(outDir, `queue-multi-dot-${theme}.png`) });
+    await action('sendToDot-1').click();
+    const otherPreview = (await sentFor('dotsQueuePreview')).at(-1);
+    assert.equal(otherPreview.contactId, other.id);
+    await send({ type: 'dotsQueuePreviewResult', requestId: otherPreview.requestId, ok: true, snapshotKey });
+    const otherDispatch = (await sentFor('dotsQueueDispatch')).at(-1);
+    assert.equal(otherDispatch.contactId, other.id, 'the clicked Dot receives the prompt');
+    await send({ type: 'dotsQueueDispatchResult', requestId: otherDispatch.requestId, tasks: [{ taskId: 'd4' }] });
+    await send(plainQueue);
+    await settle();
+    await openMenu(0);
+    await action('sendToDot-1').click();
+    const dropped = (await sentFor('dotsQueuePreview')).at(-1);
+    await send({ type: 'peopleChanged', summary: { contacts: contacts() } });
+    await send({ type: 'dotsQueuePreviewResult', requestId: dropped.requestId, ok: true, snapshotKey });
+    assert.equal((await sentFor('dotsQueueDispatch')).length, 4, 'a Dot that disconnects during the check is never retargeted');
+    await page.setViewportSize({ width: 1000, height: 760 });
     await settle();
 
     await send({ type: 'dotsWorktreeReady', worktree: '/tmp/dots-12345678', branch: 'dots/12345678', diffBase: 'a'.repeat(40), applied: true });

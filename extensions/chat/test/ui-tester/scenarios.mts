@@ -147,7 +147,7 @@ export const scenarios = [
     assert.match(await status.locator('.pending-time').innerText(), /^27m/);
     assert.match(await status.locator('.pending-total-time').innerText(), /^27m.* total$/);
     assert.equal(await status.locator('.pending-tool-icon svg').count(), 1);
-    assert.notEqual(await status.evaluate(el => getComputedStyle(el).boxShadow), 'none');
+    assert.equal(await status.evaluate(el => getComputedStyle(el).boxShadow), 'none', 'the status stands bare, without a capsule');
   } },
   { id: 'transcript-notices', focus: '.turn:has(.chat-notice.is-memory)', setup: async page => {
     const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);
@@ -159,9 +159,11 @@ export const scenarios = [
     await send({ type: 'notice', text: 'Reconnecting... 3/5' });
     const memory = page.locator('.chat-notice.is-memory');
     const retry = page.locator('.chat-notice.is-reconnecting');
-    assert.match(await memory.innerText(), /^Memory limit reached\. Clanker stopped code/);
+    assert.match(await memory.innerText(), /^Waiting for computer resources\s+Clanker stopped code/);
     assert.equal(await memory.locator('svg').count(), 1);
     assert.equal(await retry.count(), 1);
+    assert.equal(await retry.locator('.notice-attempts i').count(), 5);
+    assert.equal(await retry.locator('.notice-attempts i.is-used').count(), 3);
     assert.equal(await retry.innerText(), 'Reconnecting · Attempt 3 of 5');
     assert.equal(await retry.evaluate(node => getComputedStyle(node).backgroundColor), 'rgba(0, 0, 0, 0)');
   } },

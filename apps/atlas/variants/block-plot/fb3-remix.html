@@ -1,0 +1,80 @@
+<!-- fb3 remix · idea: Keep FB2 labeled axes and formula footer with original smooth blue curve and soft vertical gradient fill. · Tabler Icons Outline, MIT -->
+<style>
+:root {
+  --ink:light-dark(#191a1f,#f4f4f5); --sub:light-dark(#53565e,#a7aab4);
+  --line:light-dark(#d8dae0,#2e313a); --edge:light-dark(#c5c8d1,#3e424e);
+  --surface:light-dark(#ffffff,#1e2026); --soft:light-dark(#eff1f5,#282b33);
+  --track:light-dark(#e6e9f0,#252831);
+  --blue:light-dark(#2563eb,#3b82f6); --green:light-dark(#1b8a6b,#69a98e);
+  --amber:light-dark(#c67c22,#e2a052); --red:light-dark(#c94545,#e86868);
+  --blue-soft:light-dark(rgb(37 99 235 / .12),rgb(59 130 246 / .18));
+  --green-soft:light-dark(rgb(27 138 107 / .13),rgb(105 169 142 / .18));
+  --red-soft:light-dark(rgb(201 69 69 / .12),rgb(232 104 104 / .18));
+}
+article { color:var(--ink); font:13px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+article * { min-width:0; box-sizing:border-box; }
+.icon { width:17px; height:17px; flex:none; }
+h2,p { margin:0; }
+h2,.title { font-size:17px; line-height:1.28; font-weight:650; letter-spacing:-.02em; text-wrap:balance; }
+.row { display:flex; align-items:center; gap:8px; }
+.sub { color:var(--sub); }
+:is(button,summary,input,textarea):focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+button,summary { cursor:pointer; }
+button:disabled { cursor:default; color:var(--sub); }
+button:not(:disabled):hover { filter:brightness(1.08); border-color:color-mix(in srgb,currentColor 38%,var(--edge)); }
+.heading { margin-bottom:14px; }
+.heading > .icon { color:var(--accent); width:20px; height:20px; }
+article { --accent:var(--blue); }
+.plot { position:relative; margin:20px 14px 28px 36px; height:132px; font-size:12px; border-left:1px solid var(--edge); }
+.tick { position:absolute; inset-inline:0; border-top:1px dashed var(--line); }
+.tick:first-child { border-top:1px solid var(--edge); }
+.tick span { white-space:nowrap; position:absolute; right:calc(100% + 9px); top:-.78em; color:var(--sub); }
+.category { position:absolute; top:calc(100% + 8px); translate:-50%; color:var(--sub); white-space:nowrap; }
+.plot > svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
+.plot path { vector-effect:non-scaling-stroke; }
+.formula { justify-content:center; font-size:12px; color:var(--sub); }
+code { color:var(--blue); font-weight:600; }
+</style>
+<article>
+<div class="row heading"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M3 19a2 2 0 0 0 2 2c2 0 2 -4 3 -9s1 -9 3 -9a2 2 0 0 1 2 2" /><path d="M5 12h6" /><path d="M15 12l6 6" /><path d="M15 18l6 -6" /></svg><h2>Response delay</h2></div>
+<div class="plot" role="img" aria-label="Exponential decay from 1 at x = 0 to 0.05 at x = 10">
+<div class="tick" style="bottom:0%"><span>0</span></div>
+<div class="tick" style="bottom:25%"><span>0.25</span></div>
+<div class="tick" style="bottom:50%"><span>0.5</span></div>
+<div class="tick" style="bottom:75%"><span>0.75</span></div>
+<div class="tick" style="bottom:100%"><span>1</span></div>
+<span class="category" style="left:0%">0</span>
+<span class="category" style="left:20%">2</span>
+<span class="category" style="left:40%">4</span>
+<span class="category" style="left:60%">6</span>
+<span class="category" style="left:80%">8</span>
+<span class="category" style="left:100%">10</span>
+<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+<defs><linearGradient id="fb3plot" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="var(--blue)" stop-opacity=".26"/><stop offset="100%" stop-color="var(--blue)" stop-opacity="0"/></linearGradient></defs>
+<path d="M0 0.00L1 2.96L2 5.82L3 8.61L4 11.31L5 13.93L6 16.47L7 18.94L8 21.34L9 23.66L10 25.92L11 28.11L12 30.23L13 32.29L14 34.30L15 36.24L16 38.12L17 39.95L18 41.73L19 43.45L20 45.12L21 46.74L22 48.31L23 49.84L24 51.32L25 52.76L26 54.16L27 55.51L28 56.83L29 58.10L30 59.34L31 60.54L32 61.71L33 62.84L34 63.94L35 65.01L36 66.04L37 67.04L38 68.02L39 68.96L40 69.88L41 70.77L42 71.63L43 72.47L44 73.29L45 74.08L46 74.84L47 75.59L48 76.31L49 77.01L50 77.69L51 78.35L52 78.99L53 79.61L54 80.21L55 80.80L56 81.36L57 81.91L58 82.45L59 82.97L60 83.47L61 83.96L62 84.43L63 84.89L64 85.34L65 85.77L66 86.19L67 86.60L68 87.00L69 87.38L70 87.75L71 88.12L72 88.47L73 88.81L74 89.14L75 89.46L76 89.77L77 90.07L78 90.37L79 90.65L80 90.93L81 91.20L82 91.46L83 91.71L84 91.95L85 92.19L86 92.42L87 92.65L88 92.86L89 93.07L90 93.28L91 93.48L92 93.67L93 93.86L94 94.04L95 94.22L96 94.39L97 94.55L98 94.71L99 94.87L100 95.02L100 100L0 100Z" fill="url(#fb3plot)"/>
+<path fill="none" stroke="var(--blue)" stroke-width="2.4" stroke-linecap="round" d="M0 0.00L1 2.96L2 5.82L3 8.61L4 11.31L5 13.93L6 16.47L7 18.94L8 21.34L9 23.66L10 25.92L11 28.11L12 30.23L13 32.29L14 34.30L15 36.24L16 38.12L17 39.95L18 41.73L19 43.45L20 45.12L21 46.74L22 48.31L23 49.84L24 51.32L25 52.76L26 54.16L27 55.51L28 56.83L29 58.10L30 59.34L31 60.54L32 61.71L33 62.84L34 63.94L35 65.01L36 66.04L37 67.04L38 68.02L39 68.96L40 69.88L41 70.77L42 71.63L43 72.47L44 73.29L45 74.08L46 74.84L47 75.59L48 76.31L49 77.01L50 77.69L51 78.35L52 78.99L53 79.61L54 80.21L55 80.80L56 81.36L57 81.91L58 82.45L59 82.97L60 83.47L61 83.96L62 84.43L63 84.89L64 85.34L65 85.77L66 86.19L67 86.60L68 87.00L69 87.38L70 87.75L71 88.12L72 88.47L73 88.81L74 89.14L75 89.46L76 89.77L77 90.07L78 90.37L79 90.65L80 90.93L81 91.20L82 91.46L83 91.71L84 91.95L85 92.19L86 92.42L87 92.65L88 92.86L89 93.07L90 93.28L91 93.48L92 93.67L93 93.86L94 94.04L95 94.22L96 94.39L97 94.55L98 94.71L99 94.87L100 95.02"/>
+</svg>
+</div>
+<div class="row formula">Decay <code>exp(−0.3 × x)</code></div>
+</article>
+<!-- MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE. -->

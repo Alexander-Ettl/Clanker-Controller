@@ -1,0 +1,83 @@
+<!-- fb2 remix · idea: Pair compact rounded columns with direct values on a shared linear scale. · Tabler Icons Outline, MIT -->
+<style>
+:root {
+  --ink:light-dark(#191a1f,#f4f4f5); --sub:light-dark(#53565e,#b9bbc2);
+  --line:light-dark(#d5d6da,#3c3e44); --edge:light-dark(#bec1c8,#505259);
+  --surface:light-dark(#fff,#27282d); --soft:light-dark(#eceef1,#323439);
+  --blue:light-dark(#135bbc,#80baff); --green:light-dark(#087052,#69dbad);
+  --amber:light-dark(#a94805,#ffab59); --red:light-dark(#b3292a,#ff8177);
+}
+article { color:var(--ink); font:13px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+article * { min-width:0; }
+.icon { width:17px; height:17px; flex:none; }
+h2,p { margin:0; }
+h2,.title { font-size:17px; line-height:1.28; font-weight:650; letter-spacing:-.02em; text-wrap:balance; }
+.row { display:flex; align-items:center; gap:8px; }
+.sub { color:var(--sub); }
+:is(button,summary,input):focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+button,summary { cursor:pointer; }
+button:disabled { cursor:default; color:var(--sub); }
+button:not(:disabled):hover { filter:brightness(1.12); border-color:currentColor; }
+article { --accent:var(--blue); }
+.heading { margin-bottom:13px; }
+.heading > .icon { color:var(--accent); width:20px; height:20px; }
+.plot { position:relative; margin:23px 10px 31px 30px; height:130px; font-size:12px; }
+.tick { position:absolute; inset-inline:0; border-top:1px dashed var(--line); }
+.tick:first-child { border-top:1px solid var(--edge); }
+.tick span { white-space:nowrap; position:absolute; right:calc(100% + 9px); top:-.78em; color:var(--sub); }
+.category { position:absolute; top:calc(100% + 7px); translate:-50%; color:var(--sub); white-space:nowrap; }
+.plot { max-width:345px; margin-inline:auto; width:calc(100% - 48px); left:8px; }
+.bar { position:absolute; translate:-50%; width:15%; border-radius:5px; background:var(--sub); }
+.bar b { position:absolute; bottom:calc(100% + 2px); width:100%; text-align:center; font-size:13px; }
+.highlight { background:var(--ink); box-shadow:inset 0 4px var(--accent); }
+.highlight b { color:var(--accent); }
+.bridge { position:absolute; width:25%; border-top:1px dashed var(--sub); }
+.change { background:var(--soft); border:1px solid var(--sub); }
+.change b { color:var(--green); }
+.change.up b { color:var(--amber); }
+@media(max-width:340px) { .plot { margin-inline:24px 0; left:0; width:auto; font-size:11px; } }
+button.source { margin-inline-start:auto; display:grid; place-items:center; flex:none; width:30px; height:30px; min-height:0; border:0; border-radius:7px; color:var(--sub); background:none; padding:0; }
+button.source:hover { background:var(--soft); }
+</style>
+<article>
+<div class="row heading"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M18 21v-14" /><path d="M9 15l3 -3l3 3" /><path d="M15 10l3 -3l3 3" /><path d="M3 21l18 0" /><path d="M12 21l0 -9" /><path d="M3 6l3 -3l3 3" /><path d="M6 21v-18" /></svg><h2>Open reviews</h2><button type="button" class="source" aria-label="Inspect source JSON" title="Inspect source JSON"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M7 4a2 2 0 0 0 -2 2v3a2 3 0 0 1 -2 3a2 3 0 0 1 2 3v3a2 2 0 0 0 2 2" /><path d="M17 4a2 2 0 0 1 2 2v3a2 3 0 0 0 2 3a2 3 0 0 0 -2 3v3a2 2 0 0 1 -2 2" /></svg></button></div>
+<div class="plot" role="img" aria-label="Start 8, Closed -3, New 1, Open 6">
+<div class="tick" style="bottom:0%"><span>0</span></div>
+<div class="tick" style="bottom:25%"><span>2</span></div>
+<div class="tick" style="bottom:50%"><span>4</span></div>
+<div class="tick" style="bottom:75%"><span>6</span></div>
+<div class="tick" style="bottom:100%"><span>8</span></div>
+<span class="category" style="left:12.500%">Start</span>
+<span class="category" style="left:37.500%">Closed</span>
+<span class="category" style="left:62.500%">New</span>
+<span class="category" style="left:87.500%">Open</span>
+<i class="bridge" style="left:12.500%;bottom:100%"></i>
+<i class="bridge" style="left:37.500%;bottom:62.5%"></i>
+<i class="bridge" style="left:62.500%;bottom:75%"></i>
+<div class="bar" style="left:12.500%;bottom:0%;height:100%"><b>8</b></div>
+<div class="bar change" style="left:37.500%;bottom:62.5%;height:37.5%"><b>−3</b></div>
+<div class="bar change up" style="left:62.500%;bottom:62.5%;height:12.5%"><b>+1</b></div>
+<div class="bar highlight" style="left:87.500%;bottom:0%;height:75%"><b>6</b></div>
+</div>
+</article>
+<!-- MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE. -->

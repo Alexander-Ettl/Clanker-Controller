@@ -667,6 +667,37 @@ test('GitHub planning is explicit, does not send local context, and leaves the q
   assert.equal(removed, 'q1');
   assert.equal(replies.at(-1).sent, true);
 
+  const second = { id: 'q2', queued: true, text: 'another private prompt' };
+  run.queue.push(second);
+  const batch = { type: 'dotsGithubPlan', chatId: chat.id, keys: ['turn:q1', 'turn:q2', 'turn:q1'] };
+  calls.length = 0;
+  values = [...inputs(), 'Second public title', ...inputs().slice(1)];
+  confirm.mock.mockImplementation(async () => {
+    assert.equal(run.dotsDispatching, true, 'the remaining selection cannot start locally between plans');
+    return 'Stage plan';
+  });
+  await host.handleMessage(batch);
+  assert.deepEqual(calls.map(([name, p]) => [name, p.sourceQueueId, p.title]), [
+    ['preview', 'turn:q1', 'Public title'], ['stage', 'turn:q1', 'Public title'],
+    ['preview', 'turn:q2', 'Second public title'], ['stage', 'turn:q2', 'Second public title'],
+  ]);
+  assert.doesNotMatch(JSON.stringify(calls), /private queued prompt|another private prompt/);
+  assert.equal(run.dotsDispatching, false);
+  calls.length = 0;
+  values = [...inputs(), ...inputs()];
+  confirm.mock.mockImplementation(async () => undefined);
+  await host.handleMessage(batch);
+  assert.deepEqual(calls.map(([method]) => method), ['preview']);
+  assert.equal(replies.at(-1).cancelled, true);
+  assert.equal(run.dotsDispatching, false);
+  calls.length = 0;
+  values = [...inputs(), ...inputs()];
+  confirm.mock.mockImplementation(async () => { second.text = 'changed'; return 'Stage plan'; });
+  await host.handleMessage(batch);
+  assert.match(replies.at(-1).error, /queue changed/);
+  assert.deepEqual(calls.map(([method]) => method), ['preview', 'stage']);
+  assert.equal(run.dotsDispatching, false);
+
   const state = people.reduceThread([{ id: 'plan-1', type: 'github-plan', plan }]);
   assert.equal(state.unread, 0);
   assert.equal(state.items[0].plan.publishingEnabled, false);

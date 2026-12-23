@@ -1,0 +1,101 @@
+<!-- fb3 remix · Dot task/job card with G3 squircle container and unmistakable semantic status. -->
+<style>
+:root {
+  --bg: light-dark(#eef0f3, #111216);
+  --surface: light-dark(#ffffff, #1b1d23);
+  --surface-2: light-dark(#f4f5f8, #23262e);
+  --glass: light-dark(rgb(255 255 255 / .9), rgb(28 30 37 / .9));
+  --ink: light-dark(#18191f, #f3f4f6);
+  --sub: light-dark(#565a66, #9fa4b2);
+  --muted: light-dark(#767b89, #777d8c);
+  --line: light-dark(rgb(18 22 33 / .10), rgb(255 255 255 / .095));
+  --edge: light-dark(rgb(18 22 33 / .16), rgb(255 255 255 / .15));
+  --bot-eye: light-dark(#ffffff, #181a1f);
+  --blue: light-dark(#2563eb, #3b82f6);
+  --blue-soft: light-dark(rgb(37 99 235 / .11), rgb(59 130 246 / .17));
+  --green: light-dark(#15805d, #5ec498);
+  --green-soft: light-dark(rgb(21 128 93 / .12), rgb(94 196 152 / .16));
+  --amber: light-dark(#b46914, #e5a956);
+  --amber-soft: light-dark(rgb(180 105 20 / .12), rgb(229 169 86 / .16));
+  --red: light-dark(#c53939, #ea6f6f);
+  --red-soft: light-dark(rgb(197 57 57 / .11), rgb(234 111 111 / .16));
+  --violet: light-dark(#6d4aff, #a78bfa);
+  --violet-soft: light-dark(rgb(109 74 255 / .12), rgb(167 139 250 / .16));
+}
+* { box-sizing: border-box; min-width: 0; }
+body { background: var(--bg); color: var(--ink); font: 13px/1.4 system-ui, -apple-system, sans-serif; font-variant-numeric: tabular-nums; }
+.ico { width: 15px; height: 15px; flex: none; display: block; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+body { width: fit-content; }
+.job {
+  width: 396px;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 14px; corner-shape: squircle;
+  padding: 12px 14px; display: flex; flex-direction: column; gap: 8px;
+}
+.job.is-muted { opacity: .78; }
+.job-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.job-kicker { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--sub); letter-spacing: .01em; }
+.job-kicker .ico { width: 14px; height: 14px; color: var(--tone, var(--sub)); }
+.status-pill {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2.5px 8.5px; border-radius: 999px;
+  font-size: 10.8px; font-weight: 640; white-space: nowrap;
+  background: var(--tone-soft, var(--surface-2)); color: var(--tone, var(--sub));
+  border: 1px solid color-mix(in srgb, var(--tone, var(--edge)) 26%, transparent);
+}
+.status-pill i { width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.status-pill .ico { width: 12px; height: 12px; }
+.job h3 { margin: 0; font-size: 13.8px; font-weight: 650; letter-spacing: -.018em; color: var(--ink); line-height: 1.28; }
+.job p { margin: 0; font-size: 12.1px; color: var(--sub); line-height: 1.4; }
+.chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.chip {
+  display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px; border-radius: 6px; corner-shape: squircle;
+  background: var(--surface-2); border: 1px solid var(--line); color: var(--sub);
+  font: 500 10.6px/1.35 ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.chip .ico { width: 11.5px; height: 11.5px; }
+.callout {
+  padding: 7px 9px; border-radius: 10px; corner-shape: squircle; font-size: 11.8px; line-height: 1.38;
+  background: var(--tone-soft); border: 1px solid color-mix(in srgb, var(--tone) 26%, transparent);
+  color: var(--ink); display: flex; align-items: flex-start; gap: 7px;
+}
+.callout .ico { width: 14px; height: 14px; color: var(--tone); margin-top: 1px; }
+.ready-meta { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.checks { display: flex; align-items: center; gap: 5px; font-size: 11.6px; color: var(--green); font-weight: 580; }
+.checks .ico { width: 13.5px; height: 13.5px; }
+.att {
+  display: inline-flex; align-items: center; gap: 6px; width: fit-content; padding: 4px 9px;
+  border-radius: 999px; background: var(--surface-2); border: 1px solid var(--line);
+  font-size: 11.2px; color: var(--ink);
+}
+.att .ico { width: 13px; height: 13px; color: var(--blue); }
+.att span { color: var(--muted); }
+.job-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding-top: 1px; flex-wrap: wrap; }
+.job-actions { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+.jbtn {
+  appearance: none; height: 28px; padding: 0 11px; border-radius: 8.5px; corner-shape: squircle;
+  border: 1px solid var(--edge); background: var(--surface-2); color: var(--ink);
+  display: inline-flex; align-items: center; gap: 5px; font: 600 11.8px/1 system-ui, sans-serif;
+}
+.jbtn.is-primary { background: var(--ink); color: var(--surface); border-color: transparent; font-weight: 650; }
+.jbtn.is-quiet { background: transparent; border-color: transparent; color: var(--sub); padding-inline: 8px; }
+.t-blue { --tone: var(--blue); --tone-soft: var(--blue-soft); }
+.t-green { --tone: var(--green); --tone-soft: var(--green-soft); }
+.t-amber { --tone: var(--amber); --tone-soft: var(--amber-soft); }
+.t-red { --tone: var(--red); --tone-soft: var(--red-soft); }
+.t-muted { --tone: var(--sub); --tone-soft: var(--surface-2); }
+</style>
+<article class="job t-blue" aria-label="Active Dot task">
+  <div class="job-head">
+    <span class="job-kicker"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3v7h6l-8 11v-7h-6z"/></svg><span>Task · example-working</span></span>
+    <span class="status-pill"><i></i>Working</span>
+  </div>
+  <h3>Review drawing revisions</h3>
+  <p>Check the title block and record open issues.</p>
+  <div class="job-foot">
+    <div class="chips"><span class="chip"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M7 6m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M17 6m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M7 8v8"/><path d="M9 18h6a2 2 0 0 0 2 -2v-5"/></svg>fixture/review</span><span class="chip">Base + local diff</span></div>
+    <div class="job-actions"><button type="button" class="jbtn is-quiet">Stop</button></div>
+  </div>
+</article>
+<!-- MIT License · Tabler Icons Outline, Copyright (c) 2020-2026 Paweł Kuna -->

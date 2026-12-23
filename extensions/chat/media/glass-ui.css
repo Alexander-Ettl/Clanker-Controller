@@ -95,6 +95,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     background: linear-gradient(180deg, rgb(var(--sheen) / 0.07), rgb(var(--sheen) / 0));
     box-shadow: 0 1px 0 rgb(var(--ink) / 0.07), 0 2px 0 rgb(var(--sheen) / 0.04);
     border-radius: 20px 20px 0 0;
+    corner-shape: squircle;
   }
   & .fs-modal-head::after {
     content: '';
@@ -130,6 +131,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   & :is(.history-tools .history-search, .history-filter-btn, .history-folder-add-btn, .project-gallery-search, .project-gallery-quota, .inv-bar, .cs-route-status) {
     border-color: transparent;
     border-radius: 20px;
+    corner-shape: squircle;
     background-color: var(--gc-pill-fill);
     -webkit-backdrop-filter: var(--lg-bd, blur(14px) saturate(165%));
     backdrop-filter: var(--lg-bd, blur(14px) saturate(165%));
@@ -183,12 +185,12 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   }
   & .pill-track > :is([aria-selected='true'], [aria-checked='true'], .active) { color: var(--text-primary); }
 
-  & :is(.cs-card, .queue-card, .msg-pending:where(:not(.is-waiting, .is-tool)), .setup-card, .inv-run-card, .inv-loop-item, .project-gallery-open) {
+  & :is(.cs-card, .queue-card, .inv-run-card, .inv-loop-item, .project-gallery-open) {
     border-color: transparent;
     background: var(--gc-sheen-soft), rgb(var(--panel) / 0.34);
     box-shadow: var(--gc-hair), var(--gc-lit-soft), 0 8px 20px -12px rgb(0 0 0 / calc(0.38 * var(--shadow-k)));
   }
-  &.vscode-light :is(.queue-card, .msg-pending:where(:not(.is-waiting, .is-tool))) {
+  &.vscode-light .queue-card {
     background: var(--gc-sheen-soft), rgb(255 255 255 / 0.62);
     box-shadow: var(--gc-hair), var(--gc-lit-soft), 0 3px 10px -4px rgb(0 0 0 / 0.08);
   }
@@ -205,9 +207,6 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   }
   & #settingsModal .cs-providers > .cs-provider + .cs-provider { border-top-color: rgb(var(--ink) / 0.075); }
   & #settingsModal .cs-icon { background: rgb(var(--ink) / 0.055); box-shadow: var(--gc-hair); }
-  & .setup-card { border-color: rgba(255, 159, 10, 0.4); background: linear-gradient(180deg, rgba(255, 159, 10, 0.12), rgba(255, 159, 10, 0) 55%), var(--gc-sheen-soft), rgb(var(--panel) / 0.4); }
-  & .setup-card.is-offline { border-color: rgba(255, 105, 97, 0.44); background: linear-gradient(180deg, rgba(255, 69, 58, 0.14), rgba(255, 69, 58, 0) 55%), var(--gc-sheen-soft), rgb(var(--panel) / 0.4); }
-  & .setup-card.is-offline.is-back-online { border-color: rgba(52, 211, 153, 0.45); background: linear-gradient(180deg, rgba(52, 211, 153, 0.14), rgba(52, 211, 153, 0) 55%), var(--gc-sheen-soft), rgb(var(--panel) / 0.4); }
   & .code-block {
     border-color: transparent;
     background: rgb(var(--panel-deep) / 0.7);
@@ -307,7 +306,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     background: var(--popup-surface);
     box-shadow: 0 18px 40px rgb(0 0 0 / calc(0.4 * var(--shadow-k))), var(--gc-hair), var(--gc-lit);
   }
-  & .toast:not(.toast-error), & .glass:is(.approval-card, .question-card) {
+  & .toast:not(.toast-error) {
     border-color: transparent;
     box-shadow: var(--shadow-panel), var(--gc-hair), var(--gc-lit), var(--gc-glow);
   }
@@ -360,11 +359,6 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     box-shadow: var(--gc-hair), var(--gc-lit-soft);
   }
   & :is(.markup-bar button, .markup-pill button, .markup-wheel-pop button, .timer-card button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  & :is(.approval-card, .question-card):not(.resolved) {
-    border-color: transparent;
-    background: var(--gc-sheen-soft), rgb(var(--panel) / 0.88);
-    box-shadow: var(--shadow-panel), var(--gc-hair), var(--gc-lit);
-  }
   & .doc-preview { box-shadow: var(--shadow-modal), var(--gc-hair), var(--gc-lit-soft); }
   & .markup-hint { color: var(--text-secondary); }
   & :is(.doc-preview-head, .doc-preview-note) { background: var(--gc-sheen-soft), rgb(var(--ink) / 0.025); }
@@ -375,7 +369,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
 body.lg-on:not(.vscode-light):not(.vscode-high-contrast, .vscode-high-contrast-light) { --user-bubble-sheen: 0.035; }
 
 body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) #settingsModal {
-  & :is(.cs-card, .cs-providers):not(.cs-providers > .cs-provider) { border-radius: 12px; }
+  & :is(.cs-card, .cs-providers):not(.cs-providers > .cs-provider) { border-radius: 12px; corner-shape: squircle; }
   & .cs-providers > .cs-provider { border-radius: 0; }
   & :is(.cs-btn, .cs-icon-btn, .fs-modal-close, .cs-switch):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   & .cs-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }

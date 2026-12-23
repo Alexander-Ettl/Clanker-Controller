@@ -1,0 +1,66 @@
+<!-- fb2 remix · idea: Explain the recipient requirement before showing inactive fields in this preview. · Tabler Icons Outline, MIT -->
+<style>
+:root {
+  --ink:light-dark(#191a1f,#f4f4f5); --sub:light-dark(#53565e,#b9bbc2);
+  --line:light-dark(#d5d6da,#3c3e44); --edge:light-dark(#bec1c8,#505259);
+  --surface:light-dark(#fff,#27282d); --soft:light-dark(#eceef1,#323439);
+  --blue:light-dark(#135bbc,#80baff); --green:light-dark(#087052,#69dbad);
+  --amber:light-dark(#a94805,#ffab59); --red:light-dark(#b3292a,#ff8177);
+}
+article { color:var(--ink); font:13px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+article * { min-width:0; }
+.icon { width:17px; height:17px; flex:none; }
+h2,p { margin:0; }
+h2,.title { font-size:17px; line-height:1.28; font-weight:650; letter-spacing:-.02em; text-wrap:balance; }
+.row { display:flex; align-items:center; gap:8px; }
+.sub { color:var(--sub); }
+:is(button,summary,input):focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+button,summary { cursor:pointer; }
+button:disabled { cursor:default; color:var(--sub); }
+button:not(:disabled):hover { filter:brightness(1.12); border-color:currentColor; }
+article { --accent:var(--green); }
+.heading { margin-bottom:13px; }
+.heading > .icon { color:var(--accent); width:20px; height:20px; }
+.actions { display:flex; flex-wrap:wrap; gap:7px; }
+button { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:37px; border:1px solid var(--edge); border-radius:9px; background:var(--surface); padding:7px 12px; font:600 13px/1.25 system-ui,sans-serif; text-wrap:balance; overflow-wrap:anywhere; }
+.primary { color:var(--surface); background:var(--ink); border-color:transparent; font-weight:700; }
+@media(max-width:360px) { button { min-height:40px; padding-inline:8px; } }
+summary { color:var(--accent); font-weight:550; }
+p { text-wrap:pretty; margin:5px 0; }
+label { margin-top:12px; display:block; font-weight:550; }
+input,textarea { display:block; width:100%; border-radius:8px; background:var(--surface); border:1px solid var(--edge); font:400 13px/1.4 system-ui; margin-top:5px; padding:9px; resize:none; }
+::placeholder { color:var(--sub); }
+.actions { margin-top:10px; }
+.actions button:last-child { flex:1; }
+button.source { margin-inline-start:auto; display:grid; place-items:center; flex:none; width:30px; height:30px; min-height:0; border:0; border-radius:7px; color:var(--sub); background:none; padding:0; }
+button.source:hover { background:var(--soft); }
+</style>
+<article>
+<div class="row heading"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M11.5 21h-4.5a2 2 0 0 1 -2 -2v-6a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v.5" /><path d="M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0" /><path d="M8 11v-4a4 4 0 1 1 8 0v4" /><path d="M15 19l2 2l4 -4" /></svg><h2>Secure transfer</h2><button type="button" class="source" aria-label="Inspect source JSON" title="Inspect source JSON"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M7 4a2 2 0 0 0 -2 2v3a2 3 0 0 1 -2 3a2 3 0 0 1 2 3v3a2 2 0 0 0 2 2" /><path d="M17 4a2 2 0 0 1 2 2v3a2 3 0 0 0 2 3a2 3 0 0 0 -2 3v3a2 2 0 0 1 -2 2" /></svg></button></div>
+<p class="sub">Preview only. No recipient is configured.</p>
+<details><summary>How it works</summary><p class="sub">Use the recipient’s public key to encrypt your text. They’ll need their matching private key to open the saved file.</p></details>
+<label>Recipient’s public key<input disabled placeholder="age1…"></label>
+<label>Private text<textarea disabled rows="2" placeholder="Text to encrypt"></textarea></label>
+<div class="actions"><button type="button" disabled><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" /><path d="M21 12c-2.4 4 -5.4 6 -9 6c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6" /></svg>Show</button><button type="button" disabled><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M5 13a2 2 0 0 1 2 -2h10a2 2 0 0 1 2 2v6a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-6" /><path d="M11 16a1 1 0 1 0 2 0a1 1 0 0 0 -2 0" /><path d="M8 11v-4a4 4 0 1 1 8 0v4" /></svg>Encrypt and save</button></div>
+</article>
+<!-- MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE. -->

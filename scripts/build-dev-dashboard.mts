@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { readVariants } from './atlas-variants.mts';
 import { buildWiki } from './atlas-wiki.mts';
 import { buildAtlasIconCatalog } from './atlas-icons.mts';
 import { atlasSpecimenPage } from './atlas-specimen-page.mts';
@@ -115,6 +116,8 @@ const todoBacklog = parseTodoBacklog();
 const v1Milestones = parseV1Milestones();
 const commits = recentCommits(12);
 
+const drafts = readVariants();
+if (drafts.errors.length) throw Error('Atlas variants:\n' + drafts.errors.join('\n'));
 const wikiFiles = buildWiki();
 const publicDir = path.join(targetDir, 'public');
 fs.rmSync(publicDir, { recursive: true, force: true });
@@ -157,13 +160,32 @@ if (fs.existsSync(realUiIndex)) {
   fs.writeFileSync(realUiIndex, html.includes('/atlas-bridge.js') ? html : html.replace('</head>', '<script src="/atlas-bridge.js"></script>\n</head>'), 'utf8');
   writeText(path.join(realUi, 'specimen.html'), atlasSpecimenPage(fs.readFileSync(realUiIndex, 'utf8')));
 }
+writeText(path.join(publicDir, '_headers'), `/real-ui/*.js
+  Cache-Control: public, max-age=300, stale-while-revalidate=86400
+/real-ui/*.css
+  Cache-Control: public, max-age=300, stale-while-revalidate=86400
+/real-ui/vendor/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
+/scenario.json
+  Cache-Control: public, max-age=300, stale-while-revalidate=86400
+/img/*
+  Cache-Control: public, max-age=3600, stale-while-revalidate=86400
+`);
 
 for (const [name, content] of wikiFiles) writeText(path.join(publicDir, 'atlas/wiki', name), content);
 
 fs.mkdirSync(path.join(publicDir, 'atlas'), { recursive: true });
 fs.copyFileSync(path.join(atlasDir, 'index.html'), path.join(publicDir, 'atlas', 'index.html'));
 writeText(path.join(publicDir, 'atlas', 'icon-catalog.json'), JSON.stringify(buildAtlasIconCatalog(root)));
-for (const tsName of ['atlas-data', 'atlas-bridge', 'baseline-manifest', 'compare-composer', 'component-map', 'component-specimens', 'icon-catalog']) {
+writeText(path.join(publicDir, 'atlas', 'variants.json'), JSON.stringify(drafts));
+// Third-party icon artwork (brand marks, Octicons, Codicons CC BY 4.0) must ship with its attribution.
+const iconStudies = path.join(atlasDir, 'redesign', 'icons');
+copyDir(iconStudies, path.join(publicDir, 'redesign', 'icons'));
+const iconSources = fs.readFileSync(path.join(iconStudies, 'SOURCES.md'), 'utf8');
+writeText(path.join(publicDir, 'atlas', 'icon-sources.txt'), iconSources
+  .replaceAll('](licenses/', '](/redesign/icons/licenses/')
+  .replace('](index.html)', '](/redesign/icons/index.html)'));
+for (const tsName of ['atlas-app', 'alarm-clock', 'component-variants', 'atlas-data', 'atlas-bridge', 'baseline-manifest', 'compare-composer', 'component-map', 'component-search', 'component-specimens', 'screen-resize', 'icon-catalog']) {
   const src = fs.readFileSync(path.join(atlasDir, `${tsName}.ts`), 'utf8');
   const js = esbuild.transformSync(src, { loader: 'ts', target: 'es2022', sourcefile: `${tsName}.ts` }).code;
   fs.writeFileSync(path.join(publicDir, `${tsName}.js`), js, 'utf8');

@@ -1,10 +1,11 @@
 (() => {
   'use strict';
 
-  const CAD_3D_EXTS = new Set(['stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'blend']);
+  const CAD_3D_EXTS = new Set(['stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'fbx', 'usd', 'usda', 'usdc', 'usdz', 'vrm', 'tscn', 'escn', 'unity', 'prefab', 'off', 'amf', 'blend', 'splat', 'spz', 'gcode', 'gco', 'nc', 'ngc', 'cnc', 'tap']);
   const GERBER_EXTS = new Set(['gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr']);
   const EXCELLON_EXTS = new Set(['drl', 'xln']);
   const CPL_EXTS = new Set(['pos']);
+  const GCODE_EXTS = new Set(['gcode', 'gco', 'nc', 'ngc', 'cnc', 'tap']);
   const CAD_2D_EXTS = new Set(['dxf', 'dwg', ...GERBER_EXTS, ...EXCELLON_EXTS, ...CPL_EXTS]);
   const CAD_EXTS = new Set([...CAD_3D_EXTS, ...CAD_2D_EXTS]);
 
@@ -68,6 +69,8 @@
     if (e === 'igs' || e === 'iges') return 'IGES';
     if (e === 'gltf' || e === 'glb') return e.toUpperCase();
     if (e === 'blend') return 'BLEND';
+    if (e === 'splat' || e === 'spz') return 'SPLAT';
+    if (GCODE_EXTS.has(e)) return 'GCODE';
     if (e === 'gtp' || e === 'gbp') return 'PASTE';
     if (e === 'gko' || e === 'gm1' || e === 'gm2') return 'OUTLINE';
     if (e === 'gto' || e === 'gbo') return 'SILK';
@@ -192,8 +195,8 @@
     { id: 'spline', label: 'Spline', category: '3D & Sculpting', defaultUpAxis: 'y', note: 'Y-up (WebGL / Three.js)', re: /\bspline\s*3d\b|\bspline\.design\b/i },
 
     { id: 'unreal', label: 'Unreal Engine', category: 'Game & Rendering', defaultUpAxis: 'z', note: 'Z-up (left-handed, +X forward)', re: /\b(?:unreal\s+engine|epic\s+games\s+unreal|\bue[45]\b)\b/i },
-    { id: 'unity', label: 'Unity', category: 'Game & Rendering', defaultUpAxis: 'y', note: 'Y-up (left-handed, +Z forward)', re: /\b(?:unity\s*3d|unity\s+technologies|\bunity\b)\b/i },
-    { id: 'godot', label: 'Godot', category: 'Game & Rendering', defaultUpAxis: 'y', note: 'Y-up (right-handed, -Z forward)', re: /\bgodot(?:\s+engine)?\b/i },
+    { id: 'unity', label: 'Unity', category: 'Game & Rendering', defaultUpAxis: 'y', exts: ['unity', 'prefab'], note: 'Y-up (left-handed, +Z forward)', re: /\b(?:unity\s*3d|unity\s+technologies|\bunity\b)\b/i },
+    { id: 'godot', label: 'Godot', category: 'Game & Rendering', defaultUpAxis: 'y', exts: ['tscn', 'escn'], note: 'Y-up (right-handed, -Z forward)', re: /\bgodot(?:\s+engine)?\b/i },
     { id: 'keyshot', label: 'KeyShot', category: 'Game & Rendering', defaultUpAxis: 'y', exts: ['bip', 'ksp'], note: 'Y-up', re: /\b(?:luxion\s+keyshot|keyshot)\b/i },
     { id: 'marmoset', label: 'Marmoset Toolbag', category: 'Game & Rendering', defaultUpAxis: 'y', note: 'Y-up', re: /\bmarmoset(?:\s+toolbag)?\b/i },
     { id: 'twinmotion', label: 'Twinmotion', category: 'Game & Rendering', defaultUpAxis: 'z', note: 'Z-up', re: /\btwinmotion\b/i },
@@ -507,6 +510,11 @@
   }
 
   function resolveSceneOrientation(scene, { programOrientations = null, defaultUpAxis = 'z', autoOrient = true, sourceHint = '', name = '' } = {}) {
+    // Machine axes are fixed: Z is up, and a lathe is read from the front like its drawing.
+    if (scene?.toolpath) {
+      const [yaw, pitch] = { lathe: [0.35, 0.32], laser: [0.3, 0.95] }[scene.toolpath.machine as string] || [0.58, 0.5];
+      return { upAxis: 'z', yaw, pitch, source: 'gcode', program: null, confidence: 1, reason: 'Machine axes' };
+    }
     const fallbackGlobal = normUpAxisName(defaultUpAxis);
     const program = scene?.sourceProgram || (sourceHint || name ? detectSourceProgram(sourceHint, { name, format: scene?.format || '' }) : null);
     const store = programOrientations && typeof programOrientations === 'object' ? programOrientations : null;
@@ -812,17 +820,59 @@
     }
   }
 
-  function finalizeScene({ mode, format, unit = 'mm', parts, triList, indexedMeshes, triFacesList, triGroupsList, edges, texts, fills, points, previewImage, note, version, cadFeatures, assemblyTree, sourceProgram }: Record<string, any>) {
-    const triCount = indexedMeshes ? indexedMeshes.reduce((n, mesh: ClankerOcctMesh) => n + Math.floor(mesh.index.array.length / 3), 0) : Math.floor((triList?.length || 0) / 10);
-    const positions = new Float32Array(triCount * 9);
-    const normals = new Float32Array(triCount * 3);
-    const triParts = new Int32Array(triCount);
-    const triFaces = new Int32Array(triCount).fill(-1);
+  function finalizeScene({ mode, format, unit = 'mm', parts, triList, indexedMeshes, positions: prePos, normals: preNorm, triParts: preParts, triFaces: preFaces, triFacesList, triGroupsList, edges, texts, fills, points, previewImage, note, version, cadFeatures, assemblyTree, sourceProgram, surface }: Record<string, any>) {
+    const triCount = prePos
+      ? Math.floor(prePos.length / 9)
+      : indexedMeshes
+        ? indexedMeshes.reduce((n, mesh: ClankerOcctMesh) => n + Math.floor(mesh.index.array.length / 3), 0)
+        : Math.floor((triList?.length || 0) / 10);
+    const positions = prePos || new Float32Array(triCount * 9);
+    const normals = preNorm || new Float32Array(triCount * 3);
+    const triParts = preParts || new Int32Array(triCount);
+    const triFaces = preFaces || new Int32Array(triCount).fill(-1);
     const sceneBounds = emptyBounds();
     const partBounds = parts.map(() => emptyBounds());
     for (const p of parts) { p.triCount = 0; p.edgeCount = 0; p.textCount = 0; p.fillCount = 0; p.pointCount = 0; }
+    const maxPart = Math.max(0, parts.length - 1);
 
-    if (indexedMeshes) {
+    if (prePos) {
+      const needNorm = !preNorm;
+      for (let i = 0; i < triCount; i++) {
+        const p9 = i * 9;
+        const ax = positions[p9], ay = positions[p9 + 1], az = positions[p9 + 2];
+        const bx = positions[p9 + 3], by = positions[p9 + 4], bz = positions[p9 + 5];
+        const cx = positions[p9 + 6], cy = positions[p9 + 7], cz = positions[p9 + 8];
+        let pIdx = triParts[i] | 0;
+        if (pIdx < 0) pIdx = 0;
+        else if (pIdx > maxPart) pIdx = maxPart;
+        triParts[i] = pIdx;
+        if (needNorm) {
+          const ux = bx - ax, uy = by - ay, uz = bz - az;
+          const vx = cx - ax, vy = cy - ay, vz = cz - az;
+          const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+          const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+          const n3 = i * 3;
+          if (len > 1e-12) { const inv = 1 / len; normals[n3] = nx * inv; normals[n3 + 1] = ny * inv; normals[n3 + 2] = nz * inv; }
+          else { normals[n3] = 0; normals[n3 + 1] = 0; normals[n3 + 2] = 1; }
+        }
+        if (triFacesList && !preFaces && i < triFacesList.length) triFaces[i] = triFacesList[i];
+        parts[pIdx].triCount += 1;
+        const pb = partBounds[pIdx], mn = pb.min, mx = pb.max;
+        if (ax < mn[0]) mn[0] = ax; if (ay < mn[1]) mn[1] = ay; if (az < mn[2]) mn[2] = az;
+        if (ax > mx[0]) mx[0] = ax; if (ay > mx[1]) mx[1] = ay; if (az > mx[2]) mx[2] = az;
+        if (bx < mn[0]) mn[0] = bx; if (by < mn[1]) mn[1] = by; if (bz < mn[2]) mn[2] = bz;
+        if (bx > mx[0]) mx[0] = bx; if (by > mx[1]) mx[1] = by; if (bz > mx[2]) mx[2] = bz;
+        if (cx < mn[0]) mn[0] = cx; if (cy < mn[1]) mn[1] = cy; if (cz < mn[2]) mn[2] = cz;
+        if (cx > mx[0]) mx[0] = cx; if (cy > mx[1]) mx[1] = cy; if (cz > mx[2]) mx[2] = cz;
+      }
+      for (let pIdx = 0; pIdx < partBounds.length; pIdx++) {
+        const pb = partBounds[pIdx];
+        if (Number.isFinite(pb.min[0])) {
+          expandBounds(sceneBounds, pb.min[0], pb.min[1], pb.min[2]);
+          expandBounds(sceneBounds, pb.max[0], pb.max[1], pb.max[2]);
+        }
+      }
+    } else if (indexedMeshes) {
       let i = 0, faceBase = 0;
       for (let pIdx = 0; pIdx < indexedMeshes.length; pIdx++) {
         const mesh = indexedMeshes[pIdx], ps = mesh.attributes.position.array, ix = mesh.index.array, tc = Math.floor(ix.length / 3);
@@ -834,61 +884,73 @@
           }
           faceBase += mesh.brep_faces.length;
         }
-        const pb = partBounds[pIdx];
+        const pb = partBounds[pIdx], mn = pb.min, mx = pb.max;
         for (let j = 0; j < tc; j++, i++) {
           const k = j * 3, a = ix[k] * 3, b = ix[k + 1] * 3, c = ix[k + 2] * 3;
           const ax = ps[a], ay = ps[a + 1], az = ps[a + 2], bx = ps[b], by = ps[b + 1], bz = ps[b + 2], cx = ps[c], cy = ps[c + 1], cz = ps[c + 2];
           const p9 = i * 9;
-          positions[p9] = ax;
-          positions[p9 + 1] = ay;
-          positions[p9 + 2] = az;
-          positions[p9 + 3] = bx;
-          positions[p9 + 4] = by;
-          positions[p9 + 5] = bz;
-          positions[p9 + 6] = cx;
-          positions[p9 + 7] = cy;
-          positions[p9 + 8] = cz;
-          const [nx, ny, nz] = faceNormal(ax, ay, az, bx, by, bz, cx, cy, cz);
+          positions[p9] = ax; positions[p9 + 1] = ay; positions[p9 + 2] = az;
+          positions[p9 + 3] = bx; positions[p9 + 4] = by; positions[p9 + 5] = bz;
+          positions[p9 + 6] = cx; positions[p9 + 7] = cy; positions[p9 + 8] = cz;
+          const ux = bx - ax, uy = by - ay, uz = bz - az;
+          const vx = cx - ax, vy = cy - ay, vz = cz - az;
+          const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+          const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
           const n3 = i * 3;
-          normals[n3] = nx;
-          normals[n3 + 1] = ny;
-          normals[n3 + 2] = nz;
+          if (len > 1e-12) { const inv = 1 / len; normals[n3] = nx * inv; normals[n3 + 1] = ny * inv; normals[n3 + 2] = nz * inv; }
+          else { normals[n3] = 0; normals[n3 + 1] = 0; normals[n3 + 2] = 1; }
           triParts[i] = pIdx;
-          parts[pIdx].triCount += 1;
-          expandBounds(pb, ax, ay, az);
-          expandBounds(pb, bx, by, bz);
-          expandBounds(pb, cx, cy, cz);
+          if (ax < mn[0]) mn[0] = ax; if (ay < mn[1]) mn[1] = ay; if (az < mn[2]) mn[2] = az;
+          if (ax > mx[0]) mx[0] = ax; if (ay > mx[1]) mx[1] = ay; if (az > mx[2]) mx[2] = az;
+          if (bx < mn[0]) mn[0] = bx; if (by < mn[1]) mn[1] = by; if (bz < mn[2]) mn[2] = bz;
+          if (bx > mx[0]) mx[0] = bx; if (by > mx[1]) mx[1] = by; if (bz > mx[2]) mx[2] = bz;
+          if (cx < mn[0]) mn[0] = cx; if (cy < mn[1]) mn[1] = cy; if (cz < mn[2]) mn[2] = cz;
+          if (cx > mx[0]) mx[0] = cx; if (cy > mx[1]) mx[1] = cy; if (cz > mx[2]) mx[2] = cz;
         }
+        parts[pIdx].triCount += tc;
+        if (Number.isFinite(mn[0])) {
+          expandBounds(sceneBounds, mn[0], mn[1], mn[2]);
+          expandBounds(sceneBounds, mx[0], mx[1], mx[2]);
+        }
+      }
+    } else {
+      for (let i = 0; i < triCount; i++) {
+        const o = i * 10;
+        const ax = triList[o], ay = triList[o + 1], az = triList[o + 2];
+        const bx = triList[o + 3], by = triList[o + 4], bz = triList[o + 5];
+        const cx = triList[o + 6], cy = triList[o + 7], cz = triList[o + 8];
+        let pIdx = triList[o + 9] | 0;
+        if (pIdx < 0) pIdx = 0;
+        else if (pIdx > maxPart) pIdx = maxPart;
+        const p9 = i * 9;
+        positions[p9] = ax; positions[p9 + 1] = ay; positions[p9 + 2] = az;
+        positions[p9 + 3] = bx; positions[p9 + 4] = by; positions[p9 + 5] = bz;
+        positions[p9 + 6] = cx; positions[p9 + 7] = cy; positions[p9 + 8] = cz;
+        const ux = bx - ax, uy = by - ay, uz = bz - az;
+        const vx = cx - ax, vy = cy - ay, vz = cz - az;
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+        const n3 = i * 3;
+        if (len > 1e-12) { const inv = 1 / len; normals[n3] = nx * inv; normals[n3 + 1] = ny * inv; normals[n3 + 2] = nz * inv; }
+        else { normals[n3] = 0; normals[n3 + 1] = 0; normals[n3 + 2] = 1; }
+        triParts[i] = pIdx;
+        if (triFacesList && i < triFacesList.length) triFaces[i] = triFacesList[i];
+        parts[pIdx].triCount += 1;
+        const pb = partBounds[pIdx], mn = pb.min, mx = pb.max;
+        if (ax < mn[0]) mn[0] = ax; if (ay < mn[1]) mn[1] = ay; if (az < mn[2]) mn[2] = az;
+        if (ax > mx[0]) mx[0] = ax; if (ay > mx[1]) mx[1] = ay; if (az > mx[2]) mx[2] = az;
+        if (bx < mn[0]) mn[0] = bx; if (by < mn[1]) mn[1] = by; if (bz < mn[2]) mn[2] = bz;
+        if (bx > mx[0]) mx[0] = bx; if (by > mx[1]) mx[1] = by; if (bz > mx[2]) mx[2] = bz;
+        if (cx < mn[0]) mn[0] = cx; if (cy < mn[1]) mn[1] = cy; if (cz < mn[2]) mn[2] = cz;
+        if (cx > mx[0]) mx[0] = cx; if (cy > mx[1]) mx[1] = cy; if (cz > mx[2]) mx[2] = cz;
+      }
+      for (let pIdx = 0; pIdx < partBounds.length; pIdx++) {
+        const pb = partBounds[pIdx];
         if (Number.isFinite(pb.min[0])) {
           expandBounds(sceneBounds, pb.min[0], pb.min[1], pb.min[2]);
           expandBounds(sceneBounds, pb.max[0], pb.max[1], pb.max[2]);
         }
       }
-    } else {
-    for (let i = 0; i < triCount; i++) {
-      const o = i * 10;
-      const ax = triList[o], ay = triList[o + 1], az = triList[o + 2];
-      const bx = triList[o + 3], by = triList[o + 4], bz = triList[o + 5];
-      const cx = triList[o + 6], cy = triList[o + 7], cz = triList[o + 8];
-      const pIdx = Math.max(0, Math.min(parts.length - 1, triList[o + 9] | 0));
-      const p9 = i * 9;
-      positions[p9] = ax; positions[p9 + 1] = ay; positions[p9 + 2] = az;
-      positions[p9 + 3] = bx; positions[p9 + 4] = by; positions[p9 + 5] = bz;
-      positions[p9 + 6] = cx; positions[p9 + 7] = cy; positions[p9 + 8] = cz;
-      const [nx, ny, nz] = faceNormal(ax, ay, az, bx, by, bz, cx, cy, cz);
-      const n3 = i * 3;
-      normals[n3] = nx; normals[n3 + 1] = ny; normals[n3 + 2] = nz;
-      triParts[i] = pIdx;
-      if (triFacesList && i < triFacesList.length) triFaces[i] = triFacesList[i];
-      parts[pIdx].triCount += 1;
-      expandBounds(sceneBounds, ax, ay, az);
-      expandBounds(sceneBounds, bx, by, bz);
-      expandBounds(sceneBounds, cx, cy, cz);
-      expandBounds(partBounds[pIdx], ax, ay, az);
-      expandBounds(partBounds[pIdx], bx, by, bz);
-      expandBounds(partBounds[pIdx], cx, cy, cz);
-    }
-
     }
     const cleanEdges = [];
     let hasClear = false;
@@ -975,10 +1037,20 @@
           fillCount: p.fillCount,
           count: entityCount,
           ...(p.hidden ? { hidden: true } : {}),
+          ...(p.role ? { role: p.role } : {}),
+          ...(p.plate ? { plate: p.plate } : {}),
+          ...(p.filament ? { filament: p.filament } : {}),
           bounds: finalizeBounds(partBounds[idx]),
         });
       }
     });
+    const cloud = surface?.cloud?.count ? surface.cloud : null;
+    if (cloud) {
+      const box = cloudBounds(cloud);
+      expandBounds(sceneBounds, box.min[0], box.min[1], box.min[2]);
+      expandBounds(sceneBounds, box.max[0], box.max[1], box.max[2]);
+      if (!triCount && nonEmptyParts[0]) nonEmptyParts[0].bounds = finalizeBounds(sceneBounds);
+    }
     if (!nonEmptyParts.length) {
       protoKeys.push('');
       nonEmptyParts.push({ id: 'part-1', name: 'Model', color: partColor(0), triCount: 0, edgeCount: 0, textCount: 0, fillCount: 0, count: 0, bounds: finalizeBounds(sceneBounds) });
@@ -1032,7 +1104,9 @@
     const finalTree = remappedTree?.some((n) => n.kind === 'assembly') ? remappedTree : inferPathTree(nonEmptyParts);
     let triGroups = null;
     if (triGroupsList && triGroupsList.length >= triCount && triCount > 0) {
-      triGroups = Int32Array.from(triGroupsList.subarray ? triGroupsList.subarray(0, triCount) : triGroupsList.slice(0, triCount));
+      triGroups = triGroupsList instanceof Int32Array
+        ? (triGroupsList.length === triCount ? triGroupsList : triGroupsList.slice(0, triCount))
+        : Int32Array.from(triGroupsList.slice(0, triCount));
     }
 
     return {
@@ -1062,40 +1136,117 @@
         parts: nonEmptyParts.length,
         version: version || '',
         note: note || '',
+        ...(cloud ? { points: cloud.count } : {}),
       },
+      ...surfaceFields(surface, triCount),
     };
   }
 
-  function stlShellGroups(triList) {
-    const triCount = Math.floor(triList.length / 10);
+  /** Optional authored data (normals, UVs, colours, materials, cloud, print metadata); per-triangle arrays must match. */
+  function surfaceFields(surface, triCount) {
+    const out: Record<string, any> = {};
+    if (!surface) return out;
+    const perTri = { vertexNormals: 9, uvs: 6, vertexColors: 12, triMaterials: 1 };
+    for (const [key, size] of Object.entries(perTri)) {
+      if (triCount && surface[key]?.length === triCount * size) out[key] = surface[key];
+    }
+    if (out.uvs || out.triMaterials) {
+      out.materials = surface.materials || [];
+      out.images = surface.images || [];
+    }
+    if (surface.wireEdges?.length) out.wireEdges = surface.wireEdges;
+    if (surface.cameras?.length) out.cameras = surface.cameras;
+    if (surface.rig?.clips?.length) out.rig = surface.rig;
+    if (surface.cloud?.count) out.cloud = surface.cloud;
+    if (surface.fea) out.fea = surface.fea;
+    if (surface.print) out.print = surface.print;
+    // One mesh split into Top/Front/... for picking: these "parts" are faces of one body, not bodies.
+    if (surface.faceRegions) out.faceRegions = true;
+    return out;
+  }
+
+  // Splat captures carry far-away floaters: frame the central 98 % so they do not shrink the subject.
+  function cloudBounds(cloud) {
+    const { positions, count, kind } = cloud;
+    const lo = [0, 0, 0], hi = [0, 0, 0];
+    const step = Math.max(1, Math.floor(count / 60000));
+    for (let c = 0; c < 3; c++) {
+      if (kind !== 'splat') {
+        let min = Infinity, max = -Infinity;
+        for (let i = 0; i < count; i++) { const v = positions[i * 3 + c]; if (v < min) min = v; if (v > max) max = v; }
+        lo[c] = min; hi[c] = max;
+        continue;
+      }
+      const sample = new Float32Array(Math.ceil(count / step));
+      for (let i = 0, n = 0; i < count; i += step) sample[n++] = positions[i * 3 + c];
+      sample.sort();
+      lo[c] = sample[Math.floor((sample.length - 1) * 0.01)];
+      hi[c] = sample[Math.ceil((sample.length - 1) * 0.99)];
+    }
+    return { min: lo, max: hi };
+  }
+
+  const STL_REGION_DEFS = [
+    { id: 'top', name: 'Top (+Z)', color: '#7aa2f7' },
+    { id: 'bottom', name: 'Bottom (-Z)', color: '#73daca' },
+    { id: 'front', name: 'Front (+Y)', color: '#9ece6a' },
+    { id: 'back', name: 'Back (-Y)', color: '#e0af68' },
+    { id: 'right', name: 'Right (+X)', color: '#bb9af7' },
+    { id: 'left', name: 'Left (-X)', color: '#7dcfff' },
+  ];
+
+  function stlShellGroupsPositions(positions: Float32Array, triCount: number) {
     if (triCount < 2) return null;
     const parent = new Int32Array(triCount);
     for (let i = 0; i < triCount; i++) parent[i] = i;
-    const find = (x) => {
-      while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; }
-      return x;
+    const u32 = new Uint32Array(positions.buffer, positions.byteOffset, triCount * 9);
+    let cap = 16;
+    while (cap < triCount * 2) cap <<= 1;
+    let mask = cap - 1;
+    let keys = new Uint32Array(cap * 3);
+    let owner = new Int32Array(cap).fill(-1);
+    let used = 0;
+    const rehash = () => {
+      const oldCap = cap, oldKeys = keys, oldOwner = owner;
+      cap <<= 1; mask = cap - 1;
+      keys = new Uint32Array(cap * 3);
+      owner = new Int32Array(cap).fill(-1);
+      for (let s = 0; s < oldCap; s++) {
+        const own = oldOwner[s];
+        if (own < 0) continue;
+        const s3 = s * 3;
+        const bx = oldKeys[s3], by = oldKeys[s3 + 1], bz = oldKeys[s3 + 2];
+        let h = (Math.imul(bx, 73856093) ^ Math.imul(by, 19349663) ^ Math.imul(bz, 83492791)) & mask;
+        while (owner[h] >= 0) h = (h + 1) & mask;
+        owner[h] = own;
+        const h3 = h * 3;
+        keys[h3] = bx; keys[h3 + 1] = by; keys[h3 + 2] = bz;
+      }
     };
-    let cap = 1;
-    while (cap < triCount * 6) cap <<= 1;
-    const mask = cap - 1;
-    const keys = new Uint32Array(cap * 3);
-    const owner = new Int32Array(cap).fill(-1);
-    const f32 = new Float32Array(3);
-    const bits = new Uint32Array(f32.buffer);
     for (let i = 0; i < triCount; i++) {
+      const base = i * 9;
       for (let v = 0; v < 3; v++) {
-        const o = i * 10 + v * 3;
-        f32[0] = triList[o] || 0; f32[1] = triList[o + 1] || 0; f32[2] = triList[o + 2] || 0;
-        const bx = bits[0], by = bits[1], bz = bits[2];
+        const o = base + v * 3;
+        let bx = u32[o], by = u32[o + 1], bz = u32[o + 2];
+        if (bx === 0x80000000) bx = 0;
+        if (by === 0x80000000) by = 0;
+        if (bz === 0x80000000) bz = 0;
+        if (used * 10 >= cap * 7) rehash();
         let h = (Math.imul(bx, 73856093) ^ Math.imul(by, 19349663) ^ Math.imul(bz, 83492791)) & mask;
         for (;;) {
           const other = owner[h];
           if (other < 0) {
-            owner[h] = i; keys[h * 3] = bx; keys[h * 3 + 1] = by; keys[h * 3 + 2] = bz;
+            owner[h] = i;
+            const h3 = h * 3;
+            keys[h3] = bx; keys[h3 + 1] = by; keys[h3 + 2] = bz;
+            used++;
             break;
           }
-          if (keys[h * 3] === bx && keys[h * 3 + 1] === by && keys[h * 3 + 2] === bz) {
-            const a = find(other), b = find(i);
+          const h3 = h * 3;
+          if (keys[h3] === bx && keys[h3 + 1] === by && keys[h3 + 2] === bz) {
+            let a = other, b = i;
+            while (parent[a] !== a) { parent[a] = parent[parent[a]]; a = parent[a]; }
+            while (parent[b] !== b) { parent[b] = parent[parent[b]]; b = parent[b]; }
             if (a !== b) parent[a] = b;
             break;
           }
@@ -1107,39 +1258,70 @@
     const groups = new Int32Array(triCount);
     let next = 0;
     for (let i = 0; i < triCount; i++) {
-      const r = find(i);
+      let r = i;
+      while (parent[r] !== r) { parent[r] = parent[parent[r]]; r = parent[r]; }
       if (ids[r] < 0) ids[r] = next++;
       groups[i] = ids[r];
     }
     return groups;
   }
 
+  function segmentSingleStlPositions(positions: Float32Array, normals: Float32Array, triParts: Int32Array, triCount: number) {
+    const useRegions = triCount >= 6;
+    for (let i = 0; i < triCount; i++) {
+      const o = i * 9;
+      const ax = positions[o], ay = positions[o + 1], az = positions[o + 2];
+      const ux = positions[o + 3] - ax, uy = positions[o + 4] - ay, uz = positions[o + 5] - az;
+      const vx = positions[o + 6] - ax, vy = positions[o + 7] - ay, vz = positions[o + 8] - az;
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+      if (len > 1e-12) { const inv = 1 / len; nx *= inv; ny *= inv; nz *= inv; }
+      else { nx = 0; ny = 0; nz = 1; }
+      const n3 = i * 3;
+      normals[n3] = nx; normals[n3 + 1] = ny; normals[n3 + 2] = nz;
+      if (useRegions) {
+        const abx = nx < 0 ? -nx : nx, aby = ny < 0 ? -ny : ny, abz = nz < 0 ? -nz : nz;
+        if (abz >= abx && abz >= aby) triParts[i] = nz >= 0 ? 0 : 1;
+        else if (aby >= abx) triParts[i] = ny >= 0 ? 2 : 3;
+        else triParts[i] = nx >= 0 ? 4 : 5;
+      } else {
+        triParts[i] = 0;
+      }
+    }
+    return useRegions ? STL_REGION_DEFS.map((d) => ({ ...d })) : [{ id: 'stl-solid', name: 'Solid', color: partColor(0) }];
+  }
+
+  function stlShellGroups(triList) {
+    const triCount = Math.floor(triList.length / 10);
+    if (triCount < 2) return null;
+    const pos = new Float32Array(triCount * 9);
+    for (let i = 0; i < triCount; i++) {
+      const o = i * 10, p = i * 9;
+      pos[p] = triList[o] || 0; pos[p + 1] = triList[o + 1] || 0; pos[p + 2] = triList[o + 2] || 0;
+      pos[p + 3] = triList[o + 3] || 0; pos[p + 4] = triList[o + 4] || 0; pos[p + 5] = triList[o + 5] || 0;
+      pos[p + 6] = triList[o + 6] || 0; pos[p + 7] = triList[o + 7] || 0; pos[p + 8] = triList[o + 8] || 0;
+    }
+    return stlShellGroupsPositions(pos, triCount);
+  }
+
   function segmentSingleStlMesh(triList) {
     const triCount = Math.floor(triList.length / 10);
     if (triCount < 6) return [{ id: 'stl-solid', name: 'Solid', color: partColor(0) }];
-    const regionDefs = [
-      { id: 'top', name: 'Top (+Z)', color: '#7aa2f7' },
-      { id: 'bottom', name: 'Bottom (-Z)', color: '#73daca' },
-      { id: 'front', name: 'Front (+Y)', color: '#9ece6a' },
-      { id: 'back', name: 'Back (-Y)', color: '#e0af68' },
-      { id: 'right', name: 'Right (+X)', color: '#bb9af7' },
-      { id: 'left', name: 'Left (-X)', color: '#7dcfff' },
-    ];
     for (let i = 0; i < triCount; i++) {
       const o = i * 10;
-      const [nx, ny, nz] = faceNormal(
-        triList[o], triList[o + 1], triList[o + 2],
-        triList[o + 3], triList[o + 4], triList[o + 5],
-        triList[o + 6], triList[o + 7], triList[o + 8],
-      );
-      const ax = Math.abs(nx), ay = Math.abs(ny), az = Math.abs(nz);
-      let idx = 0;
-      if (az >= ax && az >= ay) idx = nz >= 0 ? 0 : 1;
-      else if (ay >= ax) idx = ny >= 0 ? 2 : 3;
-      else idx = nx >= 0 ? 4 : 5;
-      triList[o + 9] = idx;
+      const ax = triList[o], ay = triList[o + 1], az = triList[o + 2];
+      const ux = triList[o + 3] - ax, uy = triList[o + 4] - ay, uz = triList[o + 5] - az;
+      const vx = triList[o + 6] - ax, vy = triList[o + 7] - ay, vz = triList[o + 8] - az;
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+      let fnx = 0, fny = 0, fnz = 1;
+      if (len > 1e-12) { const inv = 1 / len; fnx = nx * inv; fny = ny * inv; fnz = nz * inv; }
+      const abx = fnx < 0 ? -fnx : fnx, aby = fny < 0 ? -fny : fny, abz = fnz < 0 ? -fnz : fnz;
+      if (abz >= abx && abz >= aby) triList[o + 9] = fnz >= 0 ? 0 : 1;
+      else if (aby >= abx) triList[o + 9] = fny >= 0 ? 2 : 3;
+      else triList[o + 9] = fnx >= 0 ? 4 : 5;
     }
-    return regionDefs;
+    return STL_REGION_DEFS.map((d) => ({ ...d }));
   }
 
   function buildHuff(lengths) {
@@ -1183,12 +1365,20 @@
   const FIXED_DIST = buildHuff(new Uint8Array(32).fill(5));
 
   function inflateRaw(src, expectedSize = 0) {
+    const srcLen = src.length;
     let pos = 0, bitBuf = 0, bitCnt = 0;
-    const need = (n) => { while (bitCnt < n && pos < src.length) { bitBuf |= src[pos++] << bitCnt; bitCnt += 8; } };
-    const bits = (n) => { if (!n) return 0; need(n); const v = bitBuf & ((1 << n) - 1); bitBuf >>>= n; bitCnt -= n; return v; };
+    const bits = (n) => {
+      if (!n) return 0;
+      while (bitCnt < n && pos < srcLen) { bitBuf |= src[pos++] << bitCnt; bitCnt += 8; }
+      const v = bitBuf & ((1 << n) - 1);
+      bitBuf >>>= n;
+      bitCnt -= n;
+      return v;
+    };
     const decode = (h) => {
-      need(h.maxBits);
-      const e = h.table[bitBuf & ((1 << h.maxBits) - 1)];
+      const mb = h.maxBits;
+      while (bitCnt < mb && pos < srcLen) { bitBuf |= src[pos++] << bitCnt; bitCnt += 8; }
+      const e = h.table[bitBuf & ((1 << mb) - 1)];
       if (e < 0) throw new Error('Invalid deflate stream');
       const len = e & 31;
       bitBuf >>>= len;
@@ -1196,10 +1386,9 @@
       return e >>> 5;
     };
 
-    let out = new Uint8Array(Math.max(256, expectedSize || src.length * 3));
+    let out = new Uint8Array(Math.max(256, expectedSize || srcLen * 3));
     let outLen = 0;
     const grow = (extra) => {
-      if (outLen + extra <= out.length) return;
       let cap = out.length;
       while (cap < outLen + extra) cap *= 2;
       const next = new Uint8Array(cap);
@@ -1212,11 +1401,12 @@
       final = bits(1);
       const type = bits(2);
       if (type === 0) {
+        pos -= bitCnt >> 3;
         bitBuf = 0; bitCnt = 0;
-        if (pos + 4 > src.length) throw new Error('Truncated stored block');
+        if (pos + 4 > srcLen) throw new Error('Truncated stored block');
         const len = src[pos] | (src[pos + 1] << 8);
         pos += 4;
-        grow(len);
+        if (outLen + len > out.length) grow(len);
         out.set(src.subarray(pos, pos + len), outLen);
         outLen += len;
         pos += len;
@@ -1246,22 +1436,58 @@
           litH = buildHuff(lens.subarray(0, hlit));
           distH = buildHuff(lens.subarray(hlit));
         }
-        while (true) {
-          const sym = decode(litH);
+        const litTable = litH.table, litMax = litH.maxBits, litMask = (1 << litMax) - 1;
+        const distTable = distH.table, distMax = distH.maxBits, distMask = (1 << distMax) - 1;
+        for (;;) {
+          while (bitCnt < litMax && pos < srcLen) { bitBuf |= src[pos++] << bitCnt; bitCnt += 8; }
+          const le = litTable[bitBuf & litMask];
+          if (le < 0) throw new Error('Invalid deflate stream');
+          const llen = le & 31;
+          bitBuf >>>= llen;
+          bitCnt -= llen;
+          const sym = le >>> 5;
           if (sym < 256) {
-            grow(1);
+            if (outLen >= out.length) grow(1);
             out[outLen++] = sym;
           } else if (sym === 256) {
             break;
           } else {
             const li = sym - 257;
-            const len = LEN_BASE[li] + bits(LEN_EXT[li]);
-            const di = decode(distH);
-            const dist = DIST_BASE[di] + bits(DIST_EXT[di]);
-            grow(len);
-            for (let k = 0; k < len; k++) {
-              out[outLen] = out[outLen - dist];
-              outLen += 1;
+            const lext = LEN_EXT[li];
+            let len = LEN_BASE[li];
+            if (lext) {
+              while (bitCnt < lext && pos < srcLen) { bitBuf |= src[pos++] << bitCnt; bitCnt += 8; }
+              len += bitBuf & ((1 << lext) - 1);
+              bitBuf >>>= lext;
+              bitCnt -= lext;
+            }
+            while (bitCnt < distMax && pos < srcLen) { bitBuf |= src[pos++] << bitCnt; bitCnt += 8; }
+            const de = distTable[bitBuf & distMask];
+            if (de < 0) throw new Error('Invalid deflate stream');
+            const dlen = de & 31;
+            bitBuf >>>= dlen;
+            bitCnt -= dlen;
+            const di = de >>> 5;
+            const dext = DIST_EXT[di];
+            let dist = DIST_BASE[di];
+            if (dext) {
+              while (bitCnt < dext && pos < srcLen) { bitBuf |= src[pos++] << bitCnt; bitCnt += 8; }
+              dist += bitBuf & ((1 << dext) - 1);
+              bitBuf >>>= dext;
+              bitCnt -= dext;
+            }
+            if (outLen + len > out.length) grow(len);
+            if (dist >= len) {
+              out.copyWithin(outLen, outLen - dist, outLen - dist + len);
+              outLen += len;
+            } else if (dist === 1) {
+              out.fill(out[outLen - 1], outLen, outLen + len);
+              outLen += len;
+            } else {
+              for (let k = 0; k < len; k++) {
+                out[outLen] = out[outLen - dist];
+                outLen += 1;
+              }
             }
           }
         }
@@ -1272,7 +1498,7 @@
     return out.subarray(0, outLen);
   }
 
-  function unzipEntries(bytes) {
+  function unzipEntries(bytes, filter?: (name: string) => boolean) {
     const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
     const files = new Map();
     let eocd = -1;
@@ -1301,6 +1527,11 @@
         const commLen = dv.getUint16(off + 32, true);
         let localOff = dv.getUint32(off + 42, true);
         const entryName = dec.decode(bytes.subarray(off + 46, off + 46 + nameLen)).replace(/^\/+/, '');
+        const lowerName = entryName.toLowerCase();
+        if (filter && !filter(lowerName)) {
+          off += 46 + nameLen + extraLen + commLen;
+          continue;
+        }
         if (compSize === 0xffffffff || uncompSize === 0xffffffff || localOff === 0xffffffff) {
           let e = off + 46 + nameLen;
           const eEnd = Math.min(bytes.length, e + extraLen);
@@ -1323,8 +1554,8 @@
         const lExtra = dv.getUint16(localOff + 28, true);
         const dataStart = localOff + 30 + lName + lExtra;
         const raw = bytes.subarray(dataStart, Math.min(bytes.length, dataStart + compSize));
-        if (method === 0) files.set(entryName.toLowerCase(), raw);
-        else if (method === 8) files.set(entryName.toLowerCase(), inflateRaw(raw, uncompSize));
+        if (method === 0) files.set(lowerName, raw);
+        else if (method === 8) files.set(lowerName, inflateRaw(raw, uncompSize));
       }
     }
     return files;
@@ -1642,9 +1873,9 @@
       return !/^\s*solid\b/i.test(head) || !/\bfacet\s+normal\b/i.test(head);
     })();
 
-    const triList = [];
     let parts = [];
     let triGroupsList = null;
+    let faceRegions = false;
     const stlHints = [];
 
     if (isBinary) {
@@ -1652,167 +1883,599 @@
       if (headerText) stlHints.push(headerText);
       const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
       const count = Math.min(dv.getUint32(80, true), Math.floor((bytes.byteLength - 84) / 50));
+      const positions = new Float32Array(count * 9);
+      const normals = new Float32Array(count * 3);
+      const triParts = new Int32Array(count);
+      const useRegions = count >= 6;
       for (let i = 0; i < count; i++) {
         const off = 84 + i * 50;
+        const p9 = i * 9;
         const ax = dv.getFloat32(off + 12, true), ay = dv.getFloat32(off + 16, true), az = dv.getFloat32(off + 20, true);
         const bx = dv.getFloat32(off + 24, true), by = dv.getFloat32(off + 28, true), bz = dv.getFloat32(off + 32, true);
         const cx = dv.getFloat32(off + 36, true), cy = dv.getFloat32(off + 40, true), cz = dv.getFloat32(off + 44, true);
-        triList.push(ax, ay, az, bx, by, bz, cx, cy, cz, 0);
-      }
-      parts = segmentSingleStlMesh(triList);
-      triGroupsList = stlShellGroups(triList);
-    } else {
-      const text = new TextDecoder().decode(bytes);
-      const lines = text.split(/\r?\n/);
-      let currentPart = -1;
-      let verts = [];
-      for (const raw of lines) {
-        const line = raw.trim();
-        if (!line) continue;
-        if (/^solid\b/i.test(line)) {
-          const rawHeader = line.slice(5).trim();
-          if (rawHeader && stlHints.length < 4) stlHints.push(rawHeader);
-          const solidName = rawHeader || `Solid ${parts.length + 1}`;
-          currentPart = parts.length;
-          parts.push({ id: `solid-${currentPart + 1}`, name: solidName, color: '' });
-        } else if (/^vertex\s+/i.test(line)) {
-          const vals = line.split(/\s+/);
-          if (vals.length >= 4) {
-            verts.push([Number(vals[1]), Number(vals[2]), Number(vals[3])]);
-            if (verts.length === 3) {
-              if (currentPart < 0) {
-                currentPart = 0;
-                parts.push({ id: 'solid-1', name: name.replace(/\.[^.]+$/, '') || 'Solid', color: partColor(0) });
-              }
-              triList.push(
-                verts[0][0], verts[0][1], verts[0][2],
-                verts[1][0], verts[1][1], verts[1][2],
-                verts[2][0], verts[2][1], verts[2][2],
-                currentPart,
-              );
-              verts = [];
-            }
-          }
-        } else if (/^endfacet\b/i.test(line)) {
-          verts = [];
+        positions[p9] = ax; positions[p9 + 1] = ay; positions[p9 + 2] = az;
+        positions[p9 + 3] = bx; positions[p9 + 4] = by; positions[p9 + 5] = bz;
+        positions[p9 + 6] = cx; positions[p9 + 7] = cy; positions[p9 + 8] = cz;
+        const ux = bx - ax, uy = by - ay, uz = bz - az;
+        const vx = cx - ax, vy = cy - ay, vz = cz - az;
+        let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        const len = Math.sqrt(nx * nx + ny * ny + nz * nz);
+        if (len > 1e-12) { const inv = 1 / len; nx *= inv; ny *= inv; nz *= inv; }
+        else { nx = 0; ny = 0; nz = 1; }
+        const n3 = i * 3;
+        normals[n3] = nx; normals[n3 + 1] = ny; normals[n3 + 2] = nz;
+        if (useRegions) {
+          const abx = nx < 0 ? -nx : nx, aby = ny < 0 ? -ny : ny, abz = nz < 0 ? -nz : nz;
+          if (abz >= abx && abz >= aby) triParts[i] = nz >= 0 ? 0 : 1;
+          else if (aby >= abx) triParts[i] = ny >= 0 ? 2 : 3;
+          else triParts[i] = nx >= 0 ? 4 : 5;
         }
       }
-      if (parts.length <= 1) {
-        parts = segmentSingleStlMesh(triList);
-        triGroupsList = stlShellGroups(triList);
+      parts = useRegions ? STL_REGION_DEFS.map((d) => ({ ...d })) : [{ id: 'stl-solid', name: 'Solid', color: partColor(0) }];
+      faceRegions = parts.length > 1;
+      triGroupsList = stlShellGroupsPositions(positions, count);
+      const sourceProgram = detectSourceProgram(stlHints, { name, format: 'STL' });
+      return finalizeScene({ mode: '3d', format: 'STL', parts, positions, normals, triParts, triGroupsList, sourceProgram, surface: { faceRegions } });
+    }
+
+    // Fast byte-level ASCII STL scanner (avoids full-file UTF-16 decode, .split(), regexes, and JS object arrays).
+    const len = bytes.length;
+    let posCap = Math.max(1024, Math.min(1 << 20, ((len / 180) | 0) * 9));
+    let posBuf = new Float32Array(posCap);
+    let partCap = Math.max(128, (posCap / 9) | 0);
+    let partBuf = new Int32Array(partCap);
+    let triCount = 0;
+    let currentPart = -1;
+    let vCount = 0;
+    let v0x = 0, v0y = 0, v0z = 0, v1x = 0, v1y = 0, v1z = 0;
+    const dec = new TextDecoder();
+    let fp = 0;
+    const parseAsciiFloat = (end: number): number => {
+      let i = fp;
+      while (i < end && bytes[i] <= 32) i++;
+      if (i >= end) { fp = i; return NaN; }
+      const tokStart = i;
+      let sign = 1;
+      if (bytes[i] === 45) { sign = -1; i++; }
+      else if (bytes[i] === 43) i++;
+      let val = 0, digits = 0;
+      while (i < end) {
+        const d = bytes[i] - 48;
+        if (d < 0 || d > 9) break;
+        val = val * 10 + d; digits++; i++;
       }
+      if (i < end && bytes[i] === 46) {
+        i++;
+        let scale = 0.1;
+        while (i < end) {
+          const d = bytes[i] - 48;
+          if (d < 0 || d > 9) break;
+          val += d * scale; scale *= 0.1; digits++; i++;
+        }
+      }
+      if (!digits) {
+        while (i < end && bytes[i] > 32) i++;
+        fp = i;
+        return Number(dec.decode(bytes.subarray(tokStart, i)));
+      }
+      if (i < end && (bytes[i] === 101 || bytes[i] === 69)) {
+        i++;
+        let esign = 1;
+        if (i < end && bytes[i] === 45) { esign = -1; i++; }
+        else if (i < end && bytes[i] === 43) i++;
+        let exp = 0;
+        while (i < end) {
+          const d = bytes[i] - 48;
+          if (d < 0 || d > 9) break;
+          exp = exp * 10 + d; i++;
+        }
+        val *= Math.pow(10, esign * exp);
+      }
+      while (i < end && bytes[i] > 32) i++;
+      fp = i;
+      return sign * val;
+    };
+    let cursor = 0;
+    while (cursor < len) {
+      let nl = cursor;
+      while (nl < len && bytes[nl] !== 10) nl++;
+      let s = cursor, e = nl;
+      cursor = nl + 1;
+      if (e > s && bytes[e - 1] === 13) e--;
+      while (s < e && bytes[s] <= 32) s++;
+      if (s >= e) continue;
+      const b0 = bytes[s] | 32;
+      if (b0 === 118 /* v */ && s + 6 < e
+        && (bytes[s + 1] | 32) === 101 && (bytes[s + 2] | 32) === 114
+        && (bytes[s + 3] | 32) === 116 && (bytes[s + 4] | 32) === 101
+        && (bytes[s + 5] | 32) === 120 && bytes[s + 6] <= 32) {
+        fp = s + 6;
+        const x = parseAsciiFloat(e), y = parseAsciiFloat(e), z = parseAsciiFloat(e);
+        if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+          if (vCount === 0) { v0x = x; v0y = y; v0z = z; vCount = 1; }
+          else if (vCount === 1) { v1x = x; v1y = y; v1z = z; vCount = 2; }
+          else {
+            if (currentPart < 0) {
+              currentPart = 0;
+              parts.push({ id: 'solid-1', name: name.replace(/\.[^.]+$/, '') || 'Solid', color: partColor(0) });
+            }
+            const o = triCount * 9;
+            if (o + 9 > posCap) {
+              posCap *= 2;
+              const next = new Float32Array(posCap);
+              next.set(posBuf.subarray(0, o));
+              posBuf = next;
+            }
+            if (triCount >= partCap) {
+              partCap *= 2;
+              const next = new Int32Array(partCap);
+              next.set(partBuf.subarray(0, triCount));
+              partBuf = next;
+            }
+            posBuf[o] = v0x; posBuf[o + 1] = v0y; posBuf[o + 2] = v0z;
+            posBuf[o + 3] = v1x; posBuf[o + 4] = v1y; posBuf[o + 5] = v1z;
+            posBuf[o + 6] = x; posBuf[o + 7] = y; posBuf[o + 8] = z;
+            partBuf[triCount++] = currentPart;
+            vCount = 0;
+          }
+        }
+      } else if (b0 === 115 /* s */ && s + 5 <= e
+        && (bytes[s + 1] | 32) === 111 && (bytes[s + 2] | 32) === 108
+        && (bytes[s + 3] | 32) === 105 && (bytes[s + 4] | 32) === 100
+        && (s + 5 === e || bytes[s + 5] <= 32)) {
+        const rawHeader = dec.decode(bytes.subarray(s + 5, e)).trim();
+        if (rawHeader && stlHints.length < 4) stlHints.push(rawHeader);
+        const solidName = rawHeader || `Solid ${parts.length + 1}`;
+        currentPart = parts.length;
+        parts.push({ id: `solid-${currentPart + 1}`, name: solidName, color: '' });
+      } else if (b0 === 101 /* e */ && s + 8 <= e
+        && (bytes[s + 1] | 32) === 110 && (bytes[s + 2] | 32) === 100
+        && (bytes[s + 3] | 32) === 102 && (bytes[s + 4] | 32) === 97
+        && (bytes[s + 5] | 32) === 99 && (bytes[s + 6] | 32) === 101
+        && (bytes[s + 7] | 32) === 116 && (s + 8 === e || bytes[s + 8] <= 32)) {
+        vCount = 0;
+      }
+    }
+    const positions = posBuf.subarray(0, triCount * 9).slice();
+    const triParts = partBuf.subarray(0, triCount).slice();
+    let normals = null;
+    if (parts.length <= 1) {
+      normals = new Float32Array(triCount * 3);
+      parts = segmentSingleStlPositions(positions, normals, triParts, triCount);
+      faceRegions = parts.length > 1;
+      triGroupsList = stlShellGroupsPositions(positions, triCount);
     }
 
     const sourceProgram = detectSourceProgram(stlHints, { name, format: 'STL' });
-    return finalizeScene({ mode: '3d', format: 'STL', parts, triList, triGroupsList, sourceProgram });
+    return finalizeScene({ mode: '3d', format: 'STL', parts, positions, normals, triParts, triGroupsList, sourceProgram, surface: { faceRegions } });
   }
 
   function objReader(name) {
-    const verts = [];
-    const triList = [];
+    let vertCap = 3072, vertLen = 0, verts = new Float32Array(vertCap);
+    let uvCap = 2048, uvLen = 0, uvTable = new Float32Array(uvCap);
+    let nrmCap = 3072, nrmLen = 0, normalTable = new Float32Array(nrmCap);
+    let colCap = 3072, colLen = 0, colorTable = new Uint8Array(colCap);
+
+    let triCap = 1024, triCount = 0;
+    let posBuf = new Float32Array(triCap * 9);
+    let triPartsBuf = new Int32Array(triCap);
+    let triUvCap = 0, triUvLen = 0, triUvs = new Float32Array(0);
+    let triNrmCap = 0, triNrmLen = 0, triNormals = new Float32Array(0);
+    let triColCap = 0, triColLen = 0, triColors = new Uint8Array(0);
+    let wireCap = 0, wireLen = 0, wireEdges = new Float32Array(0);
+
     const edges = [];
     const parts = [];
     const partByName = new Map();
     const keyshotGroups = new Map();
     const objHints = [];
+    let hasUv = false, hasNormal = false, hasQuad = false;
     let keyshot = false;
+    let currentPart = -1;
+
+    const growF32 = (arr: Float32Array, used: number, need: number) => {
+      let cap = arr.length || 1024;
+      while (cap < used + need) cap *= 2;
+      const next = new Float32Array(cap);
+      if (used) next.set(arr.subarray(0, used));
+      return next;
+    };
+    const growU8 = (arr: Uint8Array, used: number, need: number) => {
+      let cap = arr.length || 1024;
+      while (cap < used + need) cap *= 2;
+      const next = new Uint8Array(cap);
+      if (used) next.set(arr.subarray(0, used));
+      return next;
+    };
+
     const ensurePart = (label) => {
       const clean = (label || '').trim() || 'Default';
-      if (partByName.has(clean)) return partByName.get(clean);
+      const hit = partByName.get(clean);
+      if (hit !== undefined) return hit;
       const idx = parts.length;
       parts.push({ id: `obj-${idx + 1}`, name: clean, color: '' });
       partByName.set(clean, idx);
       return idx;
     };
-    let currentPart = -1;
-    const point = (token) => {
-      const index = parseInt(token, 10);
-      if (!Number.isFinite(index) || !index) return null;
-      const offset = index < 0 ? verts.length + index * 3 : (index - 1) * 3;
-      return offset >= 0 && offset < verts.length ? [verts[offset], verts[offset + 1], verts[offset + 2]] : null;
+
+    const resolveOff = (index: number, tableLen: number, size: number) => {
+      if (!index) return -1;
+      const offset = index < 0 ? tableLen + index * size : (index - 1) * size;
+      return offset >= 0 && offset < tableLen ? offset : -1;
     };
-    const read = (raw) => {
-      if (/^# OBJ Export by Luxion KeyShot\b/.test(raw)) keyshot = true;
-      if (objHints.length < 24 && raw.trimStart().startsWith('#')) {
-        const comment = raw.trimStart().replace(/^#+\s*/, '').trim();
-        if (comment) objHints.push(comment);
+
+    let polyCap = 16;
+    let polyV = new Int32Array(polyCap);
+    let polyVt = new Int32Array(polyCap);
+    let polyVn = new Int32Array(polyCap);
+    let polyVc = new Int32Array(polyCap);
+
+    const pushTriIdx = (va: number, vta: number, vna: number, vca: number, vb: number, vtb: number, vnb: number, vcb: number, vc: number, vtc: number, vnc: number, vcc: number, part: number) => {
+      if (triCount >= triCap) {
+        triCap *= 2;
+        const nextPos = new Float32Array(triCap * 9);
+        nextPos.set(posBuf.subarray(0, triCount * 9));
+        posBuf = nextPos;
+        const nextParts = new Int32Array(triCap);
+        nextParts.set(triPartsBuf.subarray(0, triCount));
+        triPartsBuf = nextParts;
       }
-      const line = raw.replace(/#.*$/, '').trim();
-      if (!/^(?:v|o|g|usemtl|f|l)\s/.test(line)) return;
-      const tokens = line.split(/\s+/);
-      const head = tokens[0];
-      if (head === 'v' && tokens.length >= 4) {
-        verts.push(Number(tokens[1]), Number(tokens[2]), Number(tokens[3]));
-      } else if (head === 'o' || head === 'g' || head === 'usemtl') {
-        if (head === 'usemtl' && currentPart >= 0) {
-          const keyshotColor = /^color:(\d+):(\d+):(\d+)$/.exec(tokens[1]);
-          if (keyshotColor) { parts[currentPart].color = rgbHex(Number(keyshotColor[1]), Number(keyshotColor[2]), Number(keyshotColor[3])); return; }
-          if (parts.length > 1) return;
+      const p9 = triCount * 9;
+      posBuf[p9] = verts[va]; posBuf[p9 + 1] = verts[va + 1]; posBuf[p9 + 2] = verts[va + 2];
+      posBuf[p9 + 3] = verts[vb]; posBuf[p9 + 4] = verts[vb + 1]; posBuf[p9 + 5] = verts[vb + 2];
+      posBuf[p9 + 6] = verts[vc]; posBuf[p9 + 7] = verts[vc + 1]; posBuf[p9 + 8] = verts[vc + 2];
+      triPartsBuf[triCount] = part;
+      if (uvLen || hasUv) {
+        if (!hasUv) {
+          hasUv = true;
+          triUvLen = triCount * 6;
+          triUvCap = Math.max(2048, (triCount + 64) * 6);
+          triUvs = new Float32Array(triUvCap);
         }
-        let label = tokens.slice(1).join(' ') || `Part ${parts.length + 1}`;
-        if (keyshot && head === 'g') {
+        if (triUvLen + 6 > triUvCap) { triUvs = growF32(triUvs, triUvLen, 6); triUvCap = triUvs.length; }
+        triUvs[triUvLen] = vta >= 0 ? uvTable[vta] : 0; triUvs[triUvLen + 1] = vta >= 0 ? 1 - uvTable[vta + 1] : 0;
+        triUvs[triUvLen + 2] = vtb >= 0 ? uvTable[vtb] : 0; triUvs[triUvLen + 3] = vtb >= 0 ? 1 - uvTable[vtb + 1] : 0;
+        triUvs[triUvLen + 4] = vtc >= 0 ? uvTable[vtc] : 0; triUvs[triUvLen + 5] = vtc >= 0 ? 1 - uvTable[vtc + 1] : 0;
+        triUvLen += 6;
+      }
+      if (nrmLen || hasNormal) {
+        if (!hasNormal) {
+          hasNormal = true;
+          triNrmLen = triCount * 9;
+          triNrmCap = Math.max(3072, (triCount + 64) * 9);
+          triNormals = new Float32Array(triNrmCap);
+        }
+        if (triNrmLen + 9 > triNrmCap) { triNormals = growF32(triNormals, triNrmLen, 9); triNrmCap = triNormals.length; }
+        triNormals[triNrmLen] = vna >= 0 ? normalTable[vna] : 0; triNormals[triNrmLen + 1] = vna >= 0 ? normalTable[vna + 1] : 0; triNormals[triNrmLen + 2] = vna >= 0 ? normalTable[vna + 2] : 0;
+        triNormals[triNrmLen + 3] = vnb >= 0 ? normalTable[vnb] : 0; triNormals[triNrmLen + 4] = vnb >= 0 ? normalTable[vnb + 1] : 0; triNormals[triNrmLen + 5] = vnb >= 0 ? normalTable[vnb + 2] : 0;
+        triNormals[triNrmLen + 6] = vnc >= 0 ? normalTable[vnc] : 0; triNormals[triNrmLen + 7] = vnc >= 0 ? normalTable[vnc + 1] : 0; triNormals[triNrmLen + 8] = vnc >= 0 ? normalTable[vnc + 2] : 0;
+        triNrmLen += 9;
+      }
+      if (colLen) {
+        if (triColLen + 12 > triColCap) { triColors = growU8(triColors, triColLen, 12); triColCap = triColors.length; }
+        triColors[triColLen] = vca >= 0 ? colorTable[vca] : 255; triColors[triColLen + 1] = vca >= 0 ? colorTable[vca + 1] : 255; triColors[triColLen + 2] = vca >= 0 ? colorTable[vca + 2] : 255; triColors[triColLen + 3] = 255;
+        triColors[triColLen + 4] = vcb >= 0 ? colorTable[vcb] : 255; triColors[triColLen + 5] = vcb >= 0 ? colorTable[vcb + 1] : 255; triColors[triColLen + 6] = vcb >= 0 ? colorTable[vcb + 2] : 255; triColors[triColLen + 7] = 255;
+        triColors[triColLen + 8] = vcc >= 0 ? colorTable[vcc] : 255; triColors[triColLen + 9] = vcc >= 0 ? colorTable[vcc + 1] : 255; triColors[triColLen + 10] = vcc >= 0 ? colorTable[vcc + 2] : 255; triColors[triColLen + 11] = 255;
+        triColLen += 12;
+      }
+      triCount += 1;
+    };
+
+    let cp = 0;
+    const parseStrFloat = (s: string, end: number): number => {
+      let i = cp;
+      while (i < end && s.charCodeAt(i) <= 32) i++;
+      if (i >= end) { cp = i; return NaN; }
+      const tokStart = i;
+      let sign = 1;
+      const c0 = s.charCodeAt(i);
+      if (c0 === 45) { sign = -1; i++; }
+      else if (c0 === 43) i++;
+      let val = 0, digits = 0;
+      while (i < end) {
+        const d = s.charCodeAt(i) - 48;
+        if (d < 0 || d > 9) break;
+        val = val * 10 + d; digits++; i++;
+      }
+      if (i < end && s.charCodeAt(i) === 46) {
+        i++;
+        let scale = 0.1;
+        while (i < end) {
+          const d = s.charCodeAt(i) - 48;
+          if (d < 0 || d > 9) break;
+          val += d * scale; scale *= 0.1; digits++; i++;
+        }
+      }
+      if (!digits) {
+        while (i < end && s.charCodeAt(i) > 32) i++;
+        cp = i;
+        return Number(s.slice(tokStart, i));
+      }
+      if (i < end) {
+        const ec = s.charCodeAt(i);
+        if (ec === 101 || ec === 69) {
+          i++;
+          let esign = 1;
+          if (i < end && s.charCodeAt(i) === 45) { esign = -1; i++; }
+          else if (i < end && s.charCodeAt(i) === 43) i++;
+          let exp = 0;
+          while (i < end) {
+            const d = s.charCodeAt(i) - 48;
+            if (d < 0 || d > 9) break;
+            exp = exp * 10 + d; i++;
+          }
+          val *= Math.pow(10, esign * exp);
+        }
+      }
+      while (i < end && s.charCodeAt(i) > 32) i++;
+      cp = i;
+      return sign * val;
+    };
+
+    const parseStrInt = (s: string, end: number): number => {
+      let i = cp;
+      let sign = 1;
+      if (i < end && s.charCodeAt(i) === 45) { sign = -1; i++; }
+      else if (i < end && s.charCodeAt(i) === 43) i++;
+      let val = 0, digits = 0;
+      while (i < end) {
+        const d = s.charCodeAt(i) - 48;
+        if (d < 0 || d > 9) break;
+        val = val * 10 + d; digits++; i++;
+      }
+      cp = i;
+      return digits ? sign * val : 0;
+    };
+
+    const readSlice = (src: string, lineStart: number, lineEnd: number) => {
+      let s = lineStart, e = lineEnd;
+      if (e > s && src.charCodeAt(e - 1) === 13) e--;
+      while (s < e && src.charCodeAt(s) <= 32) s++;
+      if (s >= e) return;
+      const c0 = src.charCodeAt(s);
+      if (c0 === 35 /* # */) {
+        if (!keyshot && s === lineStart && src.startsWith('# OBJ Export by Luxion KeyShot', s)) {
+          const nextCh = s + 30 < e ? src.charCodeAt(s + 30) : 32;
+          if (nextCh <= 32 || (nextCh < 48 || (nextCh > 57 && nextCh < 65) || (nextCh > 90 && nextCh < 97 && nextCh !== 95) || nextCh > 122)) keyshot = true;
+        }
+        if (objHints.length < 24) {
+          let p = s;
+          while (p < e && src.charCodeAt(p) === 35) p++;
+          while (p < e && src.charCodeAt(p) <= 32) p++;
+          let pe = e;
+          while (pe > p && src.charCodeAt(pe - 1) <= 32) pe--;
+          if (pe > p) objHints.push(src.slice(p, pe));
+        }
+        return;
+      }
+      // Bounded scan within [s, e) only — never scan past lineEnd!
+      for (let k = s + 1; k < e; k++) {
+        if (src.charCodeAt(k) === 35) { e = k; break; }
+      }
+      while (e > s && src.charCodeAt(e - 1) <= 32) e--;
+      if (s >= e) return;
+
+      const c1 = s + 1 < e ? src.charCodeAt(s + 1) : 0;
+      if (c0 === 118 /* v */) {
+        if (c1 <= 32) {
+          cp = s + 1;
+          const x = parseStrFloat(src, e), y = parseStrFloat(src, e), z = parseStrFloat(src, e);
+          if (!Number.isNaN(z)) {
+            if (vertLen + 3 > vertCap) { verts = growF32(verts, vertLen, 3); vertCap = verts.length; }
+            verts[vertLen] = x; verts[vertLen + 1] = y; verts[vertLen + 2] = z;
+            vertLen += 3;
+            while (cp < e && src.charCodeAt(cp) <= 32) cp++;
+            if (cp < e && (colLen || vertLen === 3)) {
+              const r = parseStrFloat(src, e), g = parseStrFloat(src, e), b = parseStrFloat(src, e);
+              if (!Number.isNaN(b)) {
+                if (colLen + 3 > colCap) { colorTable = growU8(colorTable, colLen, 3); colCap = colorTable.length; }
+                colorTable[colLen] = Math.max(0, Math.min(255, Math.round(r * 255)));
+                colorTable[colLen + 1] = Math.max(0, Math.min(255, Math.round(g * 255)));
+                colorTable[colLen + 2] = Math.max(0, Math.min(255, Math.round(b * 255)));
+                colLen += 3;
+              }
+            }
+          }
+          return;
+        }
+        if (c1 === 116 /* vt */ && s + 2 < e && src.charCodeAt(s + 2) <= 32) {
+          cp = s + 2;
+          const u = parseStrFloat(src, e), v = parseStrFloat(src, e);
+          if (uvLen + 2 > uvCap) { uvTable = growF32(uvTable, uvLen, 2); uvCap = uvTable.length; }
+          uvTable[uvLen] = u || 0; uvTable[uvLen + 1] = v || 0;
+          uvLen += 2;
+          return;
+        }
+        if (c1 === 110 /* vn */ && s + 2 < e && src.charCodeAt(s + 2) <= 32) {
+          cp = s + 2;
+          const nx = parseStrFloat(src, e), ny = parseStrFloat(src, e), nz = parseStrFloat(src, e);
+          if (nrmLen + 3 > nrmCap) { normalTable = growF32(normalTable, nrmLen, 3); nrmCap = normalTable.length; }
+          normalTable[nrmLen] = nx || 0; normalTable[nrmLen + 1] = ny || 0; normalTable[nrmLen + 2] = nz || 0;
+          nrmLen += 3;
+          return;
+        }
+        return;
+      }
+      if (c0 === 102 /* f */ && c1 <= 32) {
+        if (currentPart < 0) currentPart = ensurePart(name.replace(/\.[^.]+$/, '') || 'Mesh');
+        let p = s + 1, pn = 0;
+        while (p < e) {
+          while (p < e && src.charCodeAt(p) <= 32) p++;
+          if (p >= e) break;
+          let tokEnd = p;
+          while (tokEnd < e && src.charCodeAt(tokEnd) > 32) tokEnd++;
+          cp = p;
+          const vi = parseStrInt(src, tokEnd);
+          const vo = resolveOff(vi, vertLen, 3);
+          if (vo >= 0) {
+            let vti = 0, vni = 0;
+            if (cp < tokEnd && src.charCodeAt(cp) === 47 /* / */) {
+              cp++;
+              vti = parseStrInt(src, tokEnd);
+              if (cp < tokEnd && src.charCodeAt(cp) === 47) {
+                cp++;
+                vni = parseStrInt(src, tokEnd);
+              }
+            }
+            if (pn >= polyCap) {
+              polyCap *= 2;
+              const growI32 = (a: Int32Array) => { const n = new Int32Array(polyCap); n.set(a); return n; };
+              polyV = growI32(polyV); polyVt = growI32(polyVt); polyVn = growI32(polyVn); polyVc = growI32(polyVc);
+            }
+            polyV[pn] = vo;
+            polyVt[pn] = vti ? resolveOff(vti, uvLen, 2) : -1;
+            polyVn[pn] = vni ? resolveOff(vni, nrmLen, 3) : -1;
+            polyVc[pn] = colLen ? resolveOff(vi, colLen, 3) : -1;
+            pn++;
+          }
+          p = tokEnd;
+        }
+        if (pn === 3) {
+          pushTriIdx(polyV[0], polyVt[0], polyVn[0], polyVc[0], polyV[1], polyVt[1], polyVn[1], polyVc[1], polyV[2], polyVt[2], polyVn[2], polyVc[2], currentPart);
+        } else if (pn === 4) {
+          pushTriIdx(polyV[0], polyVt[0], polyVn[0], polyVc[0], polyV[1], polyVt[1], polyVn[1], polyVc[1], polyV[2], polyVt[2], polyVn[2], polyVc[2], currentPart);
+          pushTriIdx(polyV[0], polyVt[0], polyVn[0], polyVc[0], polyV[2], polyVt[2], polyVn[2], polyVc[2], polyV[3], polyVt[3], polyVn[3], polyVc[3], currentPart);
+        } else if (pn > 4) {
+          const polyPts = new Array(pn);
+          for (let i = 0; i < pn; i++) {
+            const vo = polyV[i];
+            const pt: any = [verts[vo], verts[vo + 1], verts[vo + 2]];
+            pt._i = i;
+            polyPts[i] = pt;
+          }
+          for (const [a, b, c] of triangulatePolygon3D(polyPts)) {
+            const ia = a._i, ib = b._i, ic = c._i;
+            pushTriIdx(polyV[ia], polyVt[ia], polyVn[ia], polyVc[ia], polyV[ib], polyVt[ib], polyVn[ib], polyVc[ib], polyV[ic], polyVt[ic], polyVn[ic], polyVc[ic], currentPart);
+          }
+        }
+        if (pn > 3) hasQuad = true;
+        if (pn >= 3 && wireLen < 9000000) {
+          for (let i = 0; i < pn; i++) {
+            const oa = polyV[i], ob = polyV[(i + 1) % pn];
+            const ax = verts[oa], ay = verts[oa + 1], az = verts[oa + 2];
+            const bx = verts[ob], by = verts[ob + 1], bz = verts[ob + 2];
+            if (ax < bx || (ax === bx && (ay < by || (ay === by && az < bz)))) {
+              if (wireLen + 6 > wireCap) { wireEdges = growF32(wireEdges, wireLen, 6); wireCap = wireEdges.length; }
+              wireEdges[wireLen] = ax; wireEdges[wireLen + 1] = ay; wireEdges[wireLen + 2] = az;
+              wireEdges[wireLen + 3] = bx; wireEdges[wireLen + 4] = by; wireEdges[wireLen + 5] = bz;
+              wireLen += 6;
+            }
+          }
+        }
+        return;
+      }
+      if ((c0 === 111 /* o */ || c0 === 103 /* g */) && c1 <= 32) {
+        let p = s + 1;
+        while (p < e && src.charCodeAt(p) <= 32) p++;
+        let label = p < e ? src.slice(p, e).replace(/\s+/g, ' ') : `Part ${parts.length + 1}`;
+        if (keyshot && c0 === 103) {
           const count = (keyshotGroups.get(label) || 0) + 1;
           keyshotGroups.set(label, count);
           if (count > 1) label += ` ${count}`;
         }
         currentPart = ensurePart(label);
-      } else if (head === 'f' && tokens.length >= 4) {
-        if (currentPart < 0) currentPart = ensurePart(name.replace(/\.[^.]+$/, '') || 'Mesh');
-        const poly = [];
-        for (let i = 1; i < tokens.length; i++) {
-          const v = point(tokens[i]);
-          if (v) poly.push(v);
+        return;
+      }
+      if (c0 === 117 /* u */ && s + 6 < e && src.startsWith('usemtl', s) && src.charCodeAt(s + 6) <= 32) {
+        let p = s + 6;
+        while (p < e && src.charCodeAt(p) <= 32) p++;
+        let tokEnd = p;
+        while (tokEnd < e && src.charCodeAt(tokEnd) > 32) tokEnd++;
+        if (currentPart >= 0) {
+          const keyshotColor = /^color:(\d+):(\d+):(\d+)$/.exec(src.slice(p, tokEnd));
+          if (keyshotColor) { parts[currentPart].color = rgbHex(Number(keyshotColor[1]), Number(keyshotColor[2]), Number(keyshotColor[3])); return; }
+          if (parts.length > 1) return;
         }
-        if (poly.length === 3) {
-          triList.push(poly[0][0], poly[0][1], poly[0][2], poly[1][0], poly[1][1], poly[1][2], poly[2][0], poly[2][1], poly[2][2], currentPart);
-        } else if (poly.length === 4) {
-          triList.push(poly[0][0], poly[0][1], poly[0][2], poly[1][0], poly[1][1], poly[1][2], poly[2][0], poly[2][1], poly[2][2], currentPart);
-          triList.push(poly[0][0], poly[0][1], poly[0][2], poly[2][0], poly[2][1], poly[2][2], poly[3][0], poly[3][1], poly[3][2], currentPart);
-        } else if (poly.length > 4) {
-          for (const [a, b, c] of triangulatePolygon3D(poly)) {
-            triList.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], currentPart);
-          }
-        }
-      } else if (head === 'l' && tokens.length >= 3) {
+        const label = p < e ? src.slice(p, e).replace(/\s+/g, ' ') : `Part ${parts.length + 1}`;
+        currentPart = ensurePart(label);
+        return;
+      }
+      if (c0 === 108 /* l */ && c1 <= 32) {
         if (currentPart < 0) currentPart = ensurePart('Wireframe');
         const pts = [];
-        for (let i = 1; i < tokens.length; i++) {
-          const v = point(tokens[i]);
-          if (v) pts.push(v);
+        let p = s + 1;
+        while (p < e) {
+          while (p < e && src.charCodeAt(p) <= 32) p++;
+          if (p >= e) break;
+          let tokEnd = p;
+          while (tokEnd < e && src.charCodeAt(tokEnd) > 32) tokEnd++;
+          cp = p;
+          const vi = parseStrInt(src, tokEnd);
+          const vo = resolveOff(vi, vertLen, 3);
+          if (vo >= 0) pts.push([verts[vo], verts[vo + 1], verts[vo + 2]]);
+          p = tokEnd;
         }
         if (pts.length >= 2) edges.push({ part: currentPart, points: pts });
       }
     };
-    return { read, finish() {
-      verts.length = 0;
-      if (parts.length <= 1 && triList.length >= 60) parts.splice(0, parts.length, ...segmentSingleStlMesh(triList));
+
+    const read = (raw: string) => readSlice(raw, 0, raw.length);
+    const readText = (src: string) => {
+      let at = 0;
+      const n = src.length;
+      while (at < n) {
+        let nl = src.indexOf('\n', at);
+        if (nl < 0) nl = n;
+        readSlice(src, at, nl);
+        at = nl + 1;
+      }
+    };
+
+    return { read, readText, finish() {
+      verts = new Float32Array(0);
+      const positions = posBuf.subarray(0, triCount * 9).slice();
+      const triParts = triPartsBuf.subarray(0, triCount).slice();
+      let normals = null;
+      const faceRegions = parts.length <= 1 && triCount >= 6;
+      if (faceRegions) {
+        normals = new Float32Array(triCount * 3);
+        parts.splice(0, parts.length, ...segmentSingleStlPositions(positions, normals, triParts, triCount));
+      }
       const sourceProgram = detectSourceProgram(objHints, { name, format: 'OBJ' });
-      return finalizeScene({ mode: '3d', format: 'OBJ', parts, triList, edges, sourceProgram });
+      return finalizeScene({ mode: '3d', format: 'OBJ', parts, positions, normals, triParts, edges, sourceProgram, surface: {
+        faceRegions,
+        ...(hasUv ? { uvs: triUvs.subarray(0, triUvLen).slice() } : {}),
+        ...(hasNormal ? { vertexNormals: triNormals.subarray(0, triNrmLen).slice() } : {}),
+        ...(triColLen ? { vertexColors: triColors.subarray(0, triColLen).slice() } : {}),
+        ...(hasQuad ? { wireEdges: wireEdges.subarray(0, wireLen).slice() } : {}),
+      } });
     } };
   }
 
   function parseOBJ(text, name = 'model.obj') {
     const obj = objReader(name);
-    for (const line of String(text || '').split(/\r?\n/)) obj.read(line);
+    obj.readText(String(text || ''));
     return obj.finish();
   }
 
   async function parseOBJStream(stream, name) {
     const obj = objReader(name);
     let tail = '';
-    for await (const chunk of stream.pipeThrough(new TextDecoderStream())) {
-      const lines = (tail + chunk).split('\n');
-      tail = lines.pop();
-      for (const line of lines) obj.read(line);
+    const reader = stream.pipeThrough(new TextDecoderStream()).getReader();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const text = tail ? tail + value : value;
+        const lastNl = text.lastIndexOf('\n');
+        if (lastNl < 0) { tail = text; continue; }
+        obj.readText(text.slice(0, lastNl));
+        tail = text.slice(lastNl + 1);
+      }
+    } finally {
+      reader.releaseLock();
     }
-    obj.read(tail);
+    if (tail) obj.read(tail);
     return obj.finish();
   }
+
+  const MF_WANTED_ZIP = (k: string) => k.endsWith('.model') || (k.startsWith('metadata/') && (k.endsWith('.json') || k.endsWith('.config')));
+  const MF_PAINT_SHARE = new Float64Array(24);
 
   function parse3MF(input, name = 'model.3mf') {
     const bytes = input instanceof Uint8Array ? input : new TextEncoder().encode(String(input || ''));
     const dec = new TextDecoder();
-    const files = bytes[0] === 0x50 && bytes[1] === 0x4b ? unzipEntries(bytes) : new Map([['3d/3dmodel.model', bytes]]);
+    const files = bytes[0] === 0x50 && bytes[1] === 0x4b ? unzipEntries(bytes, MF_WANTED_ZIP) : new Map([['3d/3dmodel.model', bytes]]);
     const modelTexts = [];
     for (const [k, v] of files) {
       if (!k.endsWith('.model')) continue;
@@ -1837,8 +2500,17 @@
       }
     }
 
+    const print = readPrintSettings((key) => (files.has(key) ? dec.decode(files.get(key)) : ''));
+    const filamentColor = (slot) => print?.filaments?.[slot - 1]?.color || '';
+    let paintedTris = 0;
+    const attrCache = new Map<string, RegExp>();
     const attr = (tag, key) => {
-      const m = new RegExp(`(?:^|\\s)${key}\\s*=\\s*["']([^"']*)["']`, 'i').exec(tag);
+      let re = attrCache.get(key);
+      if (!re) {
+        re = new RegExp(`(?:^|\\s)${key}\\s*=\\s*["']([^"']*)["']`, 'i');
+        attrCache.set(key, re);
+      }
+      const m = re.exec(tag);
       return m ? m[1] : '';
     };
     const parseColor = (raw) => {
@@ -1850,9 +2522,6 @@
       if (v.length !== 12 || v.some((n) => !Number.isFinite(n))) return null;
       return v;
     };
-    const applyMat34 = (p, m) => m
-      ? [p[0] * m[0] + p[1] * m[3] + p[2] * m[6] + m[9], p[0] * m[1] + p[1] * m[4] + p[2] * m[7] + m[10], p[0] * m[2] + p[1] * m[5] + p[2] * m[8] + m[11]]
-      : p;
 
     for (const { path: mPath, xml } of modelTexts) {
       const uMatch = /<model\b[^>]*\bunit\s*=\s*["']([^"']+)["']/i.exec(xml);
@@ -1881,69 +2550,268 @@
         colorGroups.set(gid, cols);
       }
 
-      const objRe = /<object\b([^>]*)>([\s\S]*?)<\/object>/gi;
-      let om;
-      while ((om = objRe.exec(xml))) {
-        const attrs = om[1], body = om[2];
+      // Scan <object ...>...</object> without regex backtracking over huge mesh bodies.
+      let objPos = 0;
+      const xmlLen = xml.length;
+      while (objPos < xmlLen) {
+        const open = xml.indexOf('<object', objPos);
+        if (open < 0) break;
+        const afterTag = xml.charCodeAt(open + 7);
+        if (afterTag > 32 && afterTag !== 62 && afterTag !== 47) { objPos = open + 7; continue; }
+        const openEnd = xml.indexOf('>', open + 7);
+        if (openEnd < 0) break;
+        const close = xml.indexOf('</object>', openEnd + 1);
+        if (close < 0) break;
+        objPos = close + 9;
+        const attrs = xml.slice(open + 7, openEnd);
         const id = attr(attrs, 'id');
         if (!id) continue;
         const objName = attr(attrs, 'name') || `Object ${id}`;
         const pid = attr(attrs, 'pid');
         const pindex = Number(attr(attrs, 'pindex') || 0);
-        const verts = [];
-        const vRe = /<vertex\b([^>]*)\/?>/gi;
-        let vm;
-        while ((vm = vRe.exec(body))) {
-          verts.push([Number(attr(vm[1], 'x')), Number(attr(vm[1], 'y')), Number(attr(vm[1], 'z'))]);
+
+        let vCap = 1024, vCount = 0, verts = new Float64Array(vCap * 3);
+        const vStart = xml.indexOf('<vertices', openEnd + 1);
+        if (vStart >= 0 && vStart < close) {
+          const vEnd = xml.indexOf('</vertices>', vStart);
+          const vLim = vEnd >= 0 && vEnd < close ? vEnd : close;
+          let p = vStart;
+          while (p < vLim) {
+            const tagAt = xml.indexOf('<vertex', p);
+            if (tagAt < 0 || tagAt >= vLim) break;
+            const gt = xml.indexOf('>', tagAt + 7);
+            if (gt < 0 || gt > vLim) break;
+            let vx = NaN, vy = NaN, vz = NaN;
+            let i = tagAt + 7;
+            while (i < gt) {
+              while (i < gt && xml.charCodeAt(i) <= 32) i++;
+              if (i >= gt || xml.charCodeAt(i) === 47) break;
+              const ks = i;
+              while (i < gt && xml.charCodeAt(i) > 32 && xml.charCodeAt(i) !== 61) i++;
+              const ke = i;
+              while (i < gt && xml.charCodeAt(i) <= 32) i++;
+              if (i >= gt || xml.charCodeAt(i) !== 61) break;
+              i++;
+              while (i < gt && xml.charCodeAt(i) <= 32) i++;
+              const q = xml.charCodeAt(i);
+              if (q !== 34 && q !== 39) break;
+              i++;
+              const vs = i;
+              while (i < gt && xml.charCodeAt(i) !== q) i++;
+              const ve = i;
+              if (i < gt) i++;
+              if (ke - ks === 1) {
+                const kch = xml.charCodeAt(ks) | 32;
+                if (kch === 120 || kch === 121 || kch === 122) {
+                  let fi = vs, fsign = 1;
+                  while (fi < ve && xml.charCodeAt(fi) <= 32) fi++;
+                  if (fi < ve && xml.charCodeAt(fi) === 45) { fsign = -1; fi++; }
+                  else if (fi < ve && xml.charCodeAt(fi) === 43) fi++;
+                  let fval = 0, fdig = 0;
+                  while (fi < ve) { const d = xml.charCodeAt(fi) - 48; if (d < 0 || d > 9) break; fval = fval * 10 + d; fdig++; fi++; }
+                  if (fi < ve && xml.charCodeAt(fi) === 46) {
+                    fi++;
+                    let sc = 0.1;
+                    while (fi < ve) { const d = xml.charCodeAt(fi) - 48; if (d < 0 || d > 9) break; fval += d * sc; sc *= 0.1; fdig++; fi++; }
+                  }
+                  if (fi < ve && (xml.charCodeAt(fi) === 101 || xml.charCodeAt(fi) === 69)) {
+                    fval = Number(xml.slice(vs, ve)); fsign = 1;
+                  } else if (!fdig) {
+                    fval = Number(xml.slice(vs, ve)); fsign = 1;
+                  }
+                  const num = fsign * fval;
+                  if (kch === 120) vx = num;
+                  else if (kch === 121) vy = num;
+                  else vz = num;
+                }
+              }
+            }
+            if (vCount >= vCap) {
+              vCap *= 2;
+              const next = new Float64Array(vCap * 3);
+              next.set(verts.subarray(0, vCount * 3));
+              verts = next;
+            }
+            const o = vCount * 3;
+            verts[o] = vx; verts[o + 1] = vy; verts[o + 2] = vz;
+            vCount++;
+            p = gt + 1;
+          }
         }
-        const tris = [];
-        const tRe = /<triangle\b([^>]*)\/?>/gi;
-        let tm;
-        while ((tm = tRe.exec(body))) {
-          const v1 = parseInt(attr(tm[1], 'v1'), 10);
-          const v2 = parseInt(attr(tm[1], 'v2'), 10);
-          const v3 = parseInt(attr(tm[1], 'v3'), 10);
-          if (Number.isFinite(v1) && Number.isFinite(v2) && Number.isFinite(v3)) tris.push([v1, v2, v3]);
+
+        let tCap = 1024, tCount = 0, tris = new Int32Array(tCap * 3);
+        let triPaints: string[] | null = null;
+        const tStart = xml.indexOf('<triangles', openEnd + 1);
+        if (tStart >= 0 && tStart < close) {
+          const tEnd = xml.indexOf('</triangles>', tStart);
+          const tLim = tEnd >= 0 && tEnd < close ? tEnd : close;
+          let p = tStart;
+          const defaultColList = pid ? colorGroups.get(`${mPath}:${pid}`) : null;
+          while (p < tLim) {
+            const tagAt = xml.indexOf('<triangle', p);
+            if (tagAt < 0 || tagAt >= tLim) break;
+            const gt = xml.indexOf('>', tagAt + 9);
+            if (gt < 0 || gt > tLim) break;
+            let v1 = -1, v2 = -1, v3 = -1;
+            let paintStr = '', mmuStr = '', p1Str = '', tPid = '';
+            let i = tagAt + 9;
+            while (i < gt) {
+              while (i < gt && xml.charCodeAt(i) <= 32) i++;
+              if (i >= gt || xml.charCodeAt(i) === 47) break;
+              const ks = i;
+              while (i < gt && xml.charCodeAt(i) > 32 && xml.charCodeAt(i) !== 61) i++;
+              const ke = i;
+              while (i < gt && xml.charCodeAt(i) <= 32) i++;
+              if (i >= gt || xml.charCodeAt(i) !== 61) break;
+              i++;
+              while (i < gt && xml.charCodeAt(i) <= 32) i++;
+              const q = xml.charCodeAt(i);
+              if (q !== 34 && q !== 39) break;
+              i++;
+              const vs = i;
+              while (i < gt && xml.charCodeAt(i) !== q) i++;
+              const ve = i;
+              if (i < gt) i++;
+              const klen = ke - ks;
+              if (klen === 2) {
+                const c0 = xml.charCodeAt(ks) | 32, c1 = xml.charCodeAt(ks + 1);
+                if (c0 === 118) {
+                  let val = 0;
+                  for (let d = vs; d < ve; d++) val = val * 10 + (xml.charCodeAt(d) - 48);
+                  if (c1 === 49) v1 = val;
+                  else if (c1 === 50) v2 = val;
+                  else if (c1 === 51) v3 = val;
+                } else if (c0 === 112 && c1 === 49) {
+                  p1Str = xml.slice(vs, ve);
+                }
+              } else if (klen === 3 && (xml.charCodeAt(ks) | 32) === 112 && (xml.charCodeAt(ks + 1) | 32) === 105 && (xml.charCodeAt(ks + 2) | 32) === 100) {
+                tPid = xml.slice(vs, ve);
+              } else if (klen === 11 && xml.startsWith('paint_color', ks)) {
+                paintStr = xml.slice(vs, ve);
+              } else if (klen > 15 && xml.slice(ks, ke).toLowerCase().endsWith('mmu_segmentation')) {
+                mmuStr = xml.slice(vs, ve);
+              }
+            }
+            if (v1 >= 0 && v2 >= 0 && v3 >= 0) {
+              let hex = '';
+              if (paintStr || mmuStr) {
+                const slot = paintedSlot(paintStr || mmuStr);
+                hex = slot ? filamentColor(slot) : '';
+              }
+              if (!hex && p1Str) {
+                const list = tPid ? colorGroups.get(`${mPath}:${tPid}`) : defaultColList;
+                hex = list?.[Number(p1Str)] || '';
+              }
+              if (tCount >= tCap) {
+                tCap *= 2;
+                const next = new Int32Array(tCap * 3);
+                next.set(tris.subarray(0, tCount * 3));
+                tris = next;
+              }
+              const o = tCount * 3;
+              tris[o] = v1; tris[o + 1] = v2; tris[o + 2] = v3;
+              if (hex) {
+                paintedTris += 1;
+                if (!triPaints) triPaints = new Array(tCount).fill('');
+                triPaints.push(hex);
+              } else if (triPaints) {
+                triPaints.push('');
+              }
+              tCount++;
+            }
+            p = gt + 1;
+          }
         }
+
         const comps = [];
-        const cRe = /<component\b([^>]*)\/?>/gi;
-        let cm;
-        while ((cm = cRe.exec(body))) {
-          const cid = attr(cm[1], 'objectid');
-          const cpath = (attr(cm[1], 'p:path') || attr(cm[1], 'path') || mPath).replace(/^\/+/, '').toLowerCase();
-          comps.push({ key: `${cpath}:${cid}`, transform: parseMat34(attr(cm[1], 'transform')) });
+        const cStart = xml.indexOf('<components', openEnd + 1);
+        if (cStart >= 0 && cStart < close) {
+          const cEnd = xml.indexOf('</components>', cStart);
+          const cBody = xml.slice(cStart, cEnd >= 0 && cEnd < close ? cEnd : close);
+          const cRe = /<component\b([^>]*)\/?>/gi;
+          let cm;
+          while ((cm = cRe.exec(cBody))) {
+            const cid = attr(cm[1], 'objectid');
+            const cpath = (attr(cm[1], 'p:path') || attr(cm[1], 'path') || mPath).replace(/^\/+/, '').toLowerCase();
+            comps.push({ id: cid, key: `${cpath}:${cid}`, transform: parseMat34(attr(cm[1], 'transform')) });
+          }
         }
         const colList = pid ? colorGroups.get(`${mPath}:${pid}`) : null;
-        objects.set(`${mPath}:${id}`, { id, name: objName, color: colList?.[pindex] || '', verts, tris, comps });
+        objects.set(`${mPath}:${id}`, { id, name: objName, color: colList?.[pindex] || '', verts: verts.subarray(0, vCount * 3), vCount, tris: tris.subarray(0, tCount * 3), tCount, triPaints, comps });
       }
 
-      const bMatch = /<build\b[^>]*>([\s\S]*?)<\/build>/i.exec(xml);
-      if (bMatch) {
-        const iRe = /<item\b([^>]*)\/?>/gi;
-        let im;
-        while ((im = iRe.exec(bMatch[1]))) {
-          const oid = attr(im[1], 'objectid');
-          if (oid) buildItems.push({ key: `${mPath}:${oid}`, transform: parseMat34(attr(im[1], 'transform')) });
+      const bStart = xml.lastIndexOf('<build');
+      if (bStart >= 0) {
+        const bMatch = /<build\b[^>]*>([\s\S]*?)<\/build>/i.exec(xml.slice(bStart));
+        if (bMatch) {
+          const iRe = /<item\b([^>]*)\/?>/gi;
+          let im;
+          while ((im = iRe.exec(bMatch[1]))) {
+            const oid = attr(im[1], 'objectid');
+            if (oid) buildItems.push({ key: `${mPath}:${oid}`, transform: parseMat34(attr(im[1], 'transform')) });
+          }
         }
       }
     }
 
     const parts = [];
-    const triList = [];
     const assemblyTree = [];
-    const emitObject = (key, xform, fallbackName, depth = 0) => {
+    let outCap = 1024, outTris = 0;
+    let outPos = new Float32Array(outCap * 9);
+    let outParts = new Int32Array(outCap);
+    const triHex: string[] = [];
+
+    const emitObject = (key, xform, fallbackName, depth = 0, owner = '', partId = '') => {
       if (depth > 8) return [];
       const obj = objects.get(key);
       if (!obj) return [];
       const localNodes = [];
-      if (obj.tris.length && obj.verts.length) {
+      if (obj.tCount && obj.vCount) {
         const pIdx = parts.length;
-        parts.push({ id: `3mf-${pIdx + 1}`, name: obj.name || fallbackName || `Part ${pIdx + 1}`, color: obj.color || '', protoKey: `3mf:${key}` });
-        for (const [i0, i1, i2] of obj.tris) {
-          const a = obj.verts[i0], b = obj.verts[i1], c = obj.verts[i2];
-          if (!a || !b || !c) continue;
-          const pa = applyMat34(a, xform), pb = applyMat34(b, xform), pc = applyMat34(c, xform);
-          triList.push(pa[0], pa[1], pa[2], pb[0], pb[1], pb[2], pc[0], pc[1], pc[2], pIdx);
+        const objMeta = print?.objects?.[owner || obj.id];
+        const meta = objMeta?.parts?.[partId || obj.id];
+        const slot = meta?.extruder || objMeta?.extruder || 0;
+        const color = obj.color || (slot ? filamentColor(slot) : '');
+        const role = meta?.role || '';
+        parts.push({ id: `3mf-${pIdx + 1}`, name: meta?.name || (/^Object \d+$/.test(obj.name) && objMeta?.name) || obj.name || fallbackName || `Part ${pIdx + 1}`, color, protoKey: `3mf:${key}`,
+          ...(role ? { role, hidden: true } : {}), ...(slot ? { filament: slot } : {}), ...(objMeta?.plate ? { plate: objMeta.plate } : {}) });
+        const need = outTris + obj.tCount;
+        if (need > outCap) {
+          while (outCap < need) outCap *= 2;
+          const nextPos = new Float32Array(outCap * 9);
+          nextPos.set(outPos.subarray(0, outTris * 9));
+          outPos = nextPos;
+          const nextParts = new Int32Array(outCap);
+          nextParts.set(outParts.subarray(0, outTris));
+          outParts = nextParts;
+        }
+        const vs = obj.verts, ts = obj.tris, vc = obj.vCount, tc = obj.tCount, tp = obj.triPaints;
+        if (xform) {
+          const m0 = xform[0], m1 = xform[1], m2 = xform[2], m3 = xform[3], m4 = xform[4], m5 = xform[5], m6 = xform[6], m7 = xform[7], m8 = xform[8], m9 = xform[9], m10 = xform[10], m11 = xform[11];
+          for (let t = 0; t < tc; t++) {
+            const i0 = ts[t * 3], i1 = ts[t * 3 + 1], i2 = ts[t * 3 + 2];
+            if (i0 >= vc || i1 >= vc || i2 >= vc) continue;
+            const a = i0 * 3, b = i1 * 3, c = i2 * 3, o = outTris * 9;
+            const ax = vs[a], ay = vs[a + 1], az = vs[a + 2];
+            const bx = vs[b], by = vs[b + 1], bz = vs[b + 2];
+            const cx = vs[c], cy = vs[c + 1], cz = vs[c + 2];
+            outPos[o] = ax * m0 + ay * m3 + az * m6 + m9; outPos[o + 1] = ax * m1 + ay * m4 + az * m7 + m10; outPos[o + 2] = ax * m2 + ay * m5 + az * m8 + m11;
+            outPos[o + 3] = bx * m0 + by * m3 + bz * m6 + m9; outPos[o + 4] = bx * m1 + by * m4 + bz * m7 + m10; outPos[o + 5] = bx * m2 + by * m5 + bz * m8 + m11;
+            outPos[o + 6] = cx * m0 + cy * m3 + cz * m6 + m9; outPos[o + 7] = cx * m1 + cy * m4 + cz * m7 + m10; outPos[o + 8] = cx * m2 + cy * m5 + cz * m8 + m11;
+            outParts[outTris++] = pIdx;
+            if (paintedTris) triHex.push((tp && tp[t]) || color);
+          }
+        } else {
+          for (let t = 0; t < tc; t++) {
+            const i0 = ts[t * 3], i1 = ts[t * 3 + 1], i2 = ts[t * 3 + 2];
+            if (i0 >= vc || i1 >= vc || i2 >= vc) continue;
+            const a = i0 * 3, b = i1 * 3, c = i2 * 3, o = outTris * 9;
+            outPos[o] = vs[a]; outPos[o + 1] = vs[a + 1]; outPos[o + 2] = vs[a + 2];
+            outPos[o + 3] = vs[b]; outPos[o + 4] = vs[b + 1]; outPos[o + 5] = vs[b + 2];
+            outPos[o + 6] = vs[c]; outPos[o + 7] = vs[c + 1]; outPos[o + 8] = vs[c + 2];
+            outParts[outTris++] = pIdx;
+            if (paintedTris) triHex.push((tp && tp[t]) || color);
+          }
         }
         localNodes.push({ kind: 'part', part: pIdx });
       }
@@ -1960,7 +2828,7 @@
             ];
           })()
           : (comp.transform || xform);
-        childNodes.push(...emitObject(comp.key, combined, obj.name, depth + 1));
+        childNodes.push(...emitObject(comp.key, combined, obj.name, depth + 1, owner || obj.id, comp.id));
       }
       if (childNodes.length) {
         const all = [...localNodes, ...childNodes];
@@ -1977,7 +2845,104 @@
     }
 
     const sourceProgram = detectSourceProgram(mfHints, { name, format: '3MF' });
-    return finalizeScene({ mode: '3d', format: '3MF', unit, parts, triList, assemblyTree, sourceProgram });
+    let vertexColors = null;
+    if (paintedTris) {
+      vertexColors = new Uint8Array(triHex.length * 12).fill(255);
+      for (let t = 0; t < triHex.length; t++) {
+        const v = parseInt((triHex[t] || '#cfd5de').slice(1), 16);
+        const r = v >> 16, g = (v >> 8) & 255, b = v & 255, o = t * 12;
+        vertexColors[o] = r; vertexColors[o + 1] = g; vertexColors[o + 2] = b;
+        vertexColors[o + 4] = r; vertexColors[o + 5] = g; vertexColors[o + 6] = b;
+        vertexColors[o + 8] = r; vertexColors[o + 9] = g; vertexColors[o + 10] = b;
+      }
+    }
+    if (print) print.paintedTriangles = paintedTris;
+    const positions = outPos.subarray(0, outTris * 9).slice();
+    const triParts = outParts.subarray(0, outTris).slice();
+    return finalizeScene({ mode: '3d', format: '3MF', unit, parts, positions, triParts, assemblyTree, sourceProgram, surface: { vertexColors, print } });
+  }
+
+  // Slicer painting stores a triangle as a quadtree of nibbles, written back to front. Low two bits: split
+  // sides; high two bits: filament, with 3 meaning "read 3 + next nibble". Returns the slot covering most area.
+  function paintedSlot(code) {
+    const s = String(code || '');
+    let at = s.length - 1;
+    if (at < 0) return 0;
+    MF_PAINT_SHARE.fill(0);
+    let maxSlot = 0;
+    const nibble = () => {
+      if (at < 0) return 0;
+      const c = s.charCodeAt(at--);
+      if (c >= 48 && c <= 57) return c - 48;
+      if (c >= 97 && c <= 102) return c - 87;
+      if (c >= 65 && c <= 70) return c - 55;
+      return 0;
+    };
+    const walk = (area: number, depth: number) => {
+      const n = nibble(), split = n & 3;
+      if (split && depth < 12) { const sub = area / (split + 1); for (let i = 0; i <= split; i++) walk(sub, depth + 1); return; }
+      let slot = n >> 2;
+      if (slot === 3) slot = 3 + nibble();
+      if (slot < 24) {
+        MF_PAINT_SHARE[slot] += area;
+        if (slot > maxSlot) maxSlot = slot;
+      }
+    };
+    walk(1, 0);
+    let best = 0, bestArea = -1;
+    for (let i = 0; i <= maxSlot; i++) {
+      if (MF_PAINT_SHARE[i] > bestArea) { bestArea = MF_PAINT_SHARE[i]; best = i; }
+    }
+    return best;
+  }
+
+  /** Plates, filaments, bed and per-part roles from Bambu/Orca (JSON + XML) or PrusaSlicer (INI + XML) metadata. */
+  function readPrintSettings(readFile) {
+    const orca = readFile('metadata/project_settings.config'), model = readFile('metadata/model_settings.config');
+    const prusa = readFile('metadata/slic3r_pe.config'), prusaModel = readFile('metadata/slic3r_pe_model.config');
+    if (!orca && !model && !prusa && !prusaModel) return null;
+    const out: Record<string, any> = { filaments: [], plates: [], objects: {} };
+    const list = (v) => (Array.isArray(v) ? v : v == null ? [] : String(v).split(';')).map((x) => String(x).trim());
+    const bedSize = (points) => {
+      const xy = points.map((p) => p.split('x').map(Number)).filter((p) => p.length === 2 && p.every(Number.isFinite));
+      if (xy.length < 3) return null;
+      const xs = xy.map((p) => p[0]), ys = xy.map((p) => p[1]);
+      return [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+    };
+    let cfg: Record<string, any> = {};
+    try { if (orca) cfg = JSON.parse(orca); } catch { /* a broken settings file only loses the metadata */ }
+    if (prusa) for (const line of prusa.split(/\r?\n/)) { const m = /^;?\s*([a-z0-9_]+)\s*=\s*(.*)$/i.exec(line); if (m) cfg[m[1]] = m[2]; }
+    const colors = list(cfg.filament_colour || cfg.extruder_colour), types = list(cfg.filament_type);
+    out.filaments = colors.map((c, i) => ({ color: /^#[0-9a-f]{6}/i.test(c) ? c.slice(0, 7).toLowerCase() : '', type: types[i] || types[0] || '' }));
+    const num = (v) => { const n = parseFloat(Array.isArray(v) ? v[0] : v); return Number.isFinite(n) ? n : 0; };
+    out.layerHeight = num(cfg.layer_height);
+    out.nozzle = num(cfg.nozzle_diameter);
+    out.infill = String(cfg.sparse_infill_density || cfg.fill_density || '');
+    out.supports = ['1', 'true'].includes(String(cfg.enable_support ?? cfg.support_material ?? ''));
+    out.printer = String(cfg.printer_model || cfg.printer_settings_id || '');
+    out.bed = bedSize(Array.isArray(cfg.printable_area) ? cfg.printable_area.map(String) : String(cfg.bed_shape || cfg.printable_area || '').split(','));
+    const tagValue = (src, key) => {
+      const m = new RegExp(`<metadata\\b[^>]*\\bkey\\s*=\\s*"${key}"[^>]*\\bvalue\\s*=\\s*"([^"]*)"`, 'i').exec(src);
+      return m ? m[1] : '';
+    };
+    const roles = { modifier_part: 'modifier', parametermodifier: 'modifier', negative_part: 'negative volume', negativevolume: 'negative volume', support_blocker: 'support blocker', supportblocker: 'support blocker', support_enforcer: 'support enforcer', supportenforcer: 'support enforcer' };
+    for (const m of (model || prusaModel).matchAll(/<object\b[^>]*\bid\s*=\s*"([^"]+)"[^>]*>([\s\S]*?)<\/object>/gi)) {
+      const own = m[2].replace(/<part\b[\s\S]*?<\/part>|<volume\b[\s\S]*?<\/volume>/gi, '');
+      const entry = { name: tagValue(own, 'name'), extruder: Number(tagValue(own, 'extruder')) || 0, parts: {}, plate: 0 };
+      for (const p of m[2].matchAll(/<part\b([^>]*)>([\s\S]*?)<\/part>/gi)) {
+        const id = /\bid\s*=\s*"([^"]+)"/i.exec(p[1])?.[1];
+        const subtype = /\bsubtype\s*=\s*"([^"]+)"/i.exec(p[1])?.[1] || '';
+        if (id) entry.parts[id] = { name: tagValue(p[2], 'name'), extruder: Number(tagValue(p[2], 'extruder')) || 0, role: roles[subtype.toLowerCase()] || '' };
+      }
+      out.objects[m[1]] = entry;
+    }
+    for (const m of model.matchAll(/<plate>([\s\S]*?)<\/plate>/gi)) {
+      const id = Number(tagValue(m[1], 'plater_id')) || out.plates.length + 1;
+      const objects = [...m[1].matchAll(/<metadata\b[^>]*\bkey\s*=\s*"object_id"[^>]*\bvalue\s*=\s*"([^"]+)"/gi)].map((o) => o[1]);
+      out.plates.push({ id, name: tagValue(m[1], 'plater_name'), objects: objects.length });
+      for (const o of objects) if (out.objects[o]) out.objects[o].plate = id;
+    }
+    return out;
   }
 
   function parsePLY(input, name = 'model.ply') {
@@ -2010,81 +2975,392 @@
       }
     }
 
-    const verts = [];
     const triList = [];
     const parts = [{ id: 'ply-1', name: name.replace(/\.[^.]+$/, '') || 'Mesh', color: partColor(0) }];
-
+    const sourceProgram = detectSourceProgram(plyHints, { name, format: 'PLY' });
+    const vertexEl = elements.find((el) => el.name === 'vertex');
+    const props = new Map<string, number>((vertexEl?.props || []).map((p, i) => [p.name, i] as [string, number]));
+    const packed = elements.find((el) => el.name === 'chunk') && props.has('packed_position');
+    // Float64 so packed 32-bit integers survive; only the columns the viewer reads are kept.
+    const wanted = ['x', 'y', 'z', 'nx', 'ny', 'nz', 'red', 'green', 'blue', 'alpha', 'diffuse_red', 'diffuse_green', 'diffuse_blue',
+      'r', 'g', 'b', 'intensity', 'scalar_Intensity', 'scalar_intensity', 's', 't', 'u', 'v', 'texture_u', 'texture_v', 'opacity', 'f_dc_0', 'f_dc_1', 'f_dc_2',
+      'scale_0', 'scale_1', 'scale_2', 'rot_0', 'rot_1', 'rot_2', 'rot_3',
+      'packed_position', 'packed_rotation', 'packed_scale', 'packed_color'].filter((key) => props.has(key));
+    const columns: Record<string, Float32Array | Float64Array> = {};
+    const chunkRows = [];
+    const available = vertexEl?.count || 0;
+    if (available > bytes.length) throw new Error('Invalid PLY vertex count');
+    for (const key of wanted) columns[key] = key.startsWith('packed_') ? new Float64Array(available) : new Float32Array(available);
+    const faces = [];
     if (format === 'ascii') {
-      const lines = dec.decode(bytes.subarray(bodyByteOffset)).split(/\r?\n/).filter((l) => l.trim());
-      let li = 0;
+      const text = dec.decode(bytes.subarray(bodyByteOffset));
+      let at = 0;
+      const nextLine = () => {
+        while (at < text.length) {
+          let end = text.indexOf('\n', at);
+          if (end < 0) end = text.length;
+          const line = text.slice(at, end).trim();
+          at = end + 1;
+          if (line) return line;
+        }
+        return null;
+      };
       for (const el of elements) {
-        if (el.name === 'vertex') {
-          const xi = el.props.findIndex((p) => p.name === 'x');
-          const yi = el.props.findIndex((p) => p.name === 'y');
-          const zi = el.props.findIndex((p) => p.name === 'z');
-          for (let i = 0; i < el.count && li < lines.length; i++, li++) {
-            const vals = lines[li].trim().split(/\s+/).map(Number);
-            verts.push([vals[xi >= 0 ? xi : 0] || 0, vals[yi >= 0 ? yi : 1] || 0, vals[zi >= 0 ? zi : 2] || 0]);
+        for (let i = 0; i < el.count; i++) {
+          const line = nextLine();
+          if (line == null) break;
+          if (el.name === 'vertex') {
+            const vals = line.split(/\s+/);
+            for (const key of wanted) columns[key][i] = Number(vals[props.get(key)]) || 0;
+          } else if (el.name === 'face') {
+            const vals = line.split(/\s+/).map(Number);
+            faces.push(vals.slice(1, 1 + (vals[0] | 0)));
           }
-        } else if (el.name === 'face') {
-          for (let i = 0; i < el.count && li < lines.length; i++, li++) {
-            const vals = lines[li].trim().split(/\s+/).map(Number);
-            const n = vals[0] | 0;
-            for (let k = 1; k + 1 < n; k++) {
-              const a = verts[vals[1]], b = verts[vals[1 + k]], c = verts[vals[2 + k]];
-              if (a && b && c) triList.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], 0);
-            }
-          }
-        } else {
-          li += el.count;
         }
       }
     } else {
       const le = format !== 'binary_big_endian';
       const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const sizes = { char: 1, int8: 1, uchar: 1, uint8: 1, short: 2, int16: 2, ushort: 2, uint16: 2, int: 4, int32: 4, uint: 4, uint32: 4, float: 4, float32: 4, double: 8, float64: 8 };
       let off = bodyByteOffset;
-      const readVal = (type) => {
-        if (type === 'char' || type === 'int8') return dv.getInt8(off++);
-        if (type === 'uchar' || type === 'uint8') return dv.getUint8(off++);
-        if (type === 'short' || type === 'int16') { const v = dv.getInt16(off, le); off += 2; return v; }
-        if (type === 'ushort' || type === 'uint16') { const v = dv.getUint16(off, le); off += 2; return v; }
-        if (type === 'int' || type === 'int32') { const v = dv.getInt32(off, le); off += 4; return v; }
-        if (type === 'uint' || type === 'uint32') { const v = dv.getUint32(off, le); off += 4; return v; }
-        if (type === 'double' || type === 'float64') { const v = dv.getFloat64(off, le); off += 8; return v; }
-        const v = dv.getFloat32(off, le); off += 4; return v;
+      const readAt = (type, at) => {
+        if (type === 'float' || type === 'float32') return dv.getFloat32(at, le);
+        if (type === 'uchar' || type === 'uint8') return dv.getUint8(at);
+        if (type === 'int' || type === 'int32') return dv.getInt32(at, le);
+        if (type === 'uint' || type === 'uint32') return dv.getUint32(at, le);
+        if (type === 'double' || type === 'float64') return dv.getFloat64(at, le);
+        if (type === 'char' || type === 'int8') return dv.getInt8(at);
+        if (type === 'short' || type === 'int16') return dv.getInt16(at, le);
+        if (type === 'ushort' || type === 'uint16') return dv.getUint16(at, le);
+        return dv.getFloat32(at, le);
       };
+      const readVal = (type) => { const v = readAt(type, off); off += sizes[type] || 4; return v; };
       for (const el of elements) {
-        for (let i = 0; i < el.count && off < bytes.length; i++) {
-          let x = 0, y = 0, z = 0;
-          let indices = null;
-          for (const p of el.props) {
-            if (p.list) {
-              const cnt = readVal(p.countType);
-              const list = [];
-              for (let k = 0; k < cnt; k++) list.push(readVal(p.itemType));
-              if (el.name === 'face' && (p.name === 'vertex_indices' || p.name === 'vertex_index' || !indices)) indices = list;
-            } else {
-              const v = readVal(p.type);
-              if (el.name === 'vertex') {
-                if (p.name === 'x') x = v;
-                else if (p.name === 'y') y = v;
-                else if (p.name === 'z') z = v;
+        const fixed = !el.props.some((p) => p.list);
+        if (fixed) {
+          const offsets = [];
+          let stride = 0;
+          for (const p of el.props) { offsets.push(stride); stride += sizes[p.type] || 4; }
+          const rows = stride ? Math.min(el.count, Math.floor((bytes.length - off) / stride)) : 0;
+          if (el.name === 'vertex') {
+            for (const key of wanted) {
+              const idx = props.get(key), type = el.props[idx].type, out = columns[key], colOff = offsets[idx];
+              if (type === 'float' || type === 'float32') {
+                for (let i = 0, at = off + colOff; i < rows; i++, at += stride) out[i] = dv.getFloat32(at, le);
+              } else if (type === 'uchar' || type === 'uint8') {
+                for (let i = 0, at = off + colOff; i < rows; i++, at += stride) out[i] = bytes[at];
+              } else if (type === 'int' || type === 'int32') {
+                for (let i = 0, at = off + colOff; i < rows; i++, at += stride) out[i] = dv.getInt32(at, le);
+              } else if (type === 'uint' || type === 'uint32') {
+                for (let i = 0, at = off + colOff; i < rows; i++, at += stride) out[i] = dv.getUint32(at, le);
+              } else if (type === 'double' || type === 'float64') {
+                for (let i = 0, at = off + colOff; i < rows; i++, at += stride) out[i] = dv.getFloat64(at, le);
+              } else if (type === 'short' || type === 'int16') {
+                for (let i = 0, at = off + colOff; i < rows; i++, at += stride) out[i] = dv.getInt16(at, le);
+              } else if (type === 'ushort' || type === 'uint16') {
+                for (let i = 0, at = off + colOff; i < rows; i++, at += stride) out[i] = dv.getUint16(at, le);
+              } else if (type === 'char' || type === 'int8') {
+                for (let i = 0, at = off + colOff; i < rows; i++, at += stride) out[i] = dv.getInt8(at);
+              } else {
+                for (let i = 0, at = off + colOff; i < rows; i++, at += stride) out[i] = dv.getFloat32(at, le);
               }
             }
-          }
-          if (el.name === 'vertex') verts.push([x, y, z]);
-          else if (el.name === 'face' && indices && indices.length >= 3) {
-            for (let k = 1; k + 1 < indices.length; k++) {
-              const a = verts[indices[0]], b = verts[indices[k]], c = verts[indices[k + 1]];
-              if (a && b && c) triList.push(a[0], a[1], a[2], b[0], b[1], b[2], c[0], c[1], c[2], 0);
+          } else if (el.name === 'chunk') {
+            for (let i = 0; i < rows; i++) {
+              const row = {};
+              el.props.forEach((p, k) => { row[p.name] = readAt(p.type, off + i * stride + offsets[k]); });
+              chunkRows.push(row);
             }
           }
+          off += rows * stride;
+          continue;
+        }
+        for (let i = 0; i < el.count && off < bytes.length; i++) {
+          let indices = null;
+          el.props.forEach((p) => {
+            if (!p.list) {
+              const v = readVal(p.type);
+              if (el.name === 'vertex' && columns[p.name]) columns[p.name][i] = v;
+              return;
+            }
+            const cnt = readVal(p.countType);
+            if (el.name === 'face' && (p.name === 'vertex_indices' || p.name === 'vertex_index' || !indices)) {
+              indices = [];
+              for (let k = 0; k < cnt; k++) indices.push(readVal(p.itemType));
+            } else off += cnt * (sizes[p.itemType] || 4);
+          });
+          if (el.name === 'face' && indices?.length >= 3) faces.push(indices);
         }
       }
     }
 
-    const sourceProgram = detectSourceProgram(plyHints, { name, format: 'PLY' });
-    return finalizeScene({ mode: '3d', format: 'PLY', parts, triList, sourceProgram });
+    const cloudName = parts[0].name;
+    if (packed) return cloudScene('PLY', cloudName, unpackCompressedSplats(columns, chunkRows, available), sourceProgram);
+    if (columns.f_dc_0 && columns.scale_0 && columns.rot_0) return cloudScene('PLY', cloudName, splatsFromPlyColumns(columns, available), sourceProgram);
+
+    const { x, y, z } = columns;
+    if (!x || !y || !z) throw new Error('PLY has no vertex positions');
+    const red = columns.red || columns.diffuse_red || columns.r, green = columns.green || columns.diffuse_green || columns.g, blue = columns.blue || columns.diffuse_blue || columns.b;
+    const colorType = red ? vertexEl.props[props.get(columns.red ? 'red' : columns.diffuse_red ? 'diffuse_red' : 'r')].type : '';
+    const colorGain = /^(?:float|double)/.test(colorType) ? 255 : /16|^ushort$|^short$/.test(colorType) ? 1 / 257 : 1;
+    if (!faces.length) {
+      const colors = new Uint8Array(available * 4).fill(255);
+      const intensity = columns.intensity || columns.scalar_Intensity || columns.scalar_intensity;
+      if (red && green && blue) {
+        for (let i = 0; i < available; i++) { colors[i * 4] = red[i] * colorGain; colors[i * 4 + 1] = green[i] * colorGain; colors[i * 4 + 2] = blue[i] * colorGain; }
+      } else if (intensity) {
+        let lo = Infinity, hi = -Infinity;
+        for (let i = 0; i < available; i++) { if (intensity[i] < lo) lo = intensity[i]; if (intensity[i] > hi) hi = intensity[i]; }
+        for (let i = 0; i < available; i++) colors.fill(Math.round(30 + 225 * ((intensity[i] - lo) / Math.max(1e-9, hi - lo))), i * 4, i * 4 + 3);
+      } else for (let i = 0; i < available; i++) { colors[i * 4] = 150; colors[i * 4 + 1] = 178; colors[i * 4 + 2] = 205; }
+      const positions = new Float32Array(available * 3);
+      for (let i = 0; i < available; i++) { positions[i * 3] = x[i]; positions[i * 3 + 1] = y[i]; positions[i * 3 + 2] = z[i]; }
+      return cloudScene('PLY', cloudName, { kind: 'points', count: available, positions, colors }, sourceProgram);
+    }
+
+    const { nx, ny, nz } = columns;
+    const us = columns.s || columns.u || columns.texture_u, vs = columns.t || columns.v || columns.texture_v;
+    const vertexNormals = nx && ny && nz ? [] : null, vertexColors = red && green && blue ? [] : null, uvs = us && vs ? [] : null;
+    let hasQuad = false;
+    const wireEdges = [];
+    for (const face of faces) {
+      const valid = face.every((i) => i >= 0 && i < available);
+      if (!valid) continue;
+      for (let k = 1; k + 1 < face.length; k++) {
+        for (const i of [face[0], face[k], face[k + 1]]) {
+          triList.push(x[i], y[i], z[i]);
+          vertexNormals?.push(nx[i], ny[i], nz[i]);
+          vertexColors?.push(red[i] * colorGain, green[i] * colorGain, blue[i] * colorGain, 255);
+          uvs?.push(us[i], 1 - vs[i]);
+        }
+        triList.push(0);
+      }
+      if (face.length > 3) hasQuad = true;
+      for (let k = 0; k < face.length; k++) {
+        const i = face[k], j = face[(k + 1) % face.length];
+        if (i < j) wireEdges.push(x[i], y[i], z[i], x[j], y[j], z[j]);
+      }
+    }
+    return finalizeScene({ mode: '3d', format: 'PLY', parts, triList, sourceProgram, surface: {
+      ...(vertexNormals ? { vertexNormals: Float32Array.from(vertexNormals) } : {}),
+      ...(vertexColors ? { vertexColors: Uint8Array.from(vertexColors) } : {}),
+      ...(uvs ? { uvs: Float32Array.from(uvs) } : {}),
+      ...(hasQuad ? { wireEdges: Float32Array.from(wireEdges) } : {}),
+    } });
+  }
+
+  // ---------- Point clouds + Gaussian splats ----------
+  const SH_C0 = 0.28209479177387814;
+  const byte = (v) => Math.max(0, Math.min(255, Math.round(v)));
+
+  /** Same cloud, shuffled, so drawing the first N points is an even subsample (the viewer's point budget). */
+  function shuffleCloud(cloud) {
+    const { count, positions, colors } = cloud;
+    let seed = 0x2f6e2b1;
+    for (let i = count - 1; i > 0; i--) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const j = Math.floor((seed / 4294967296) * (i + 1));
+      for (let c = 0; c < 3; c++) { const t = positions[i * 3 + c]; positions[i * 3 + c] = positions[j * 3 + c]; positions[j * 3 + c] = t; }
+      for (let c = 0; c < 4; c++) { const t = colors[i * 4 + c]; colors[i * 4 + c] = colors[j * 4 + c]; colors[j * 4 + c] = t; }
+    }
+    return cloud;
+  }
+
+  function cloudScene(format, name, cloud, sourceProgram = null) {
+    if (!cloud.count) throw new Error('No points in this file.');
+    if (cloud.kind === 'points') shuffleCloud(cloud);
+    return finalizeScene({ mode: '3d', format, unit: 'units', parts: [{ id: 'cloud-1', name, color: partColor(0) }], triList: [], sourceProgram, surface: { cloud } });
+  }
+
+  // Splat frames are Y-down (training cameras) or Y-up (SPZ, glTF); both become the viewer's Z-up.
+  // Rotations are stored w,x,y,z.
+  function turnSplats(cloud, yDown) {
+    const { positions, rotations, count } = cloud;
+    const h = Math.SQRT1_2 * (yDown ? -1 : 1);
+    for (let i = 0; i < count; i++) {
+      const y = positions[i * 3 + 1], z = positions[i * 3 + 2];
+      positions[i * 3 + 1] = yDown ? z : -z;
+      positions[i * 3 + 2] = yDown ? -y : y;
+      const o = i * 4;
+      const qw = rotations[o], qx = rotations[o + 1], qy = rotations[o + 2], qz = rotations[o + 3];
+      rotations[o] = Math.SQRT1_2 * qw - h * qx;
+      rotations[o + 1] = Math.SQRT1_2 * qx + h * qw;
+      rotations[o + 2] = Math.SQRT1_2 * qy - h * qz;
+      rotations[o + 3] = Math.SQRT1_2 * qz + h * qy;
+    }
+    return cloud;
+  }
+
+  function emptySplats(count) {
+    return { kind: 'splat', count, positions: new Float32Array(count * 3), colors: new Uint8Array(count * 4), scales: new Float32Array(count * 3), rotations: new Float32Array(count * 4) };
+  }
+
+  function splatsFromPlyColumns(col, count) {
+    const out = emptySplats(count);
+    const px = col.x, py = col.y, pz = col.z;
+    const s0 = col.scale_0, s1 = col.scale_1, s2 = col.scale_2;
+    const r0 = col.rot_0, r1 = col.rot_1, r2 = col.rot_2, r3 = col.rot_3;
+    const f0 = col.f_dc_0, f1 = col.f_dc_1, f2 = col.f_dc_2, op = col.opacity;
+    const outPos = out.positions, outSc = out.scales, outRot = out.rotations, outCol = out.colors;
+    for (let i = 0; i < count; i++) {
+      const i3 = i * 3, i4 = i * 4;
+      outPos[i3] = px[i]; outPos[i3 + 1] = py[i]; outPos[i3 + 2] = pz[i];
+      outSc[i3] = Math.exp(s0[i]); outSc[i3 + 1] = Math.exp(s1[i]); outSc[i3 + 2] = Math.exp(s2[i]);
+      const q0 = r0[i], q1 = r1[i], q2 = r2[i], q3 = r3[i];
+      const invLen = 1 / (Math.sqrt(q0 * q0 + q1 * q1 + q2 * q2 + q3 * q3) || 1);
+      outRot[i4] = q0 * invLen; outRot[i4 + 1] = q1 * invLen; outRot[i4 + 2] = q2 * invLen; outRot[i4 + 3] = q3 * invLen;
+      const alpha = op ? 1 / (1 + Math.exp(-op[i])) : 1;
+      outCol[i4] = byte((0.5 + SH_C0 * f0[i]) * 255);
+      outCol[i4 + 1] = byte((0.5 + SH_C0 * f1[i]) * 255);
+      outCol[i4 + 2] = byte((0.5 + SH_C0 * f2[i]) * 255);
+      outCol[i4 + 3] = byte(alpha * 255);
+    }
+    return turnSplats(out, true);
+  }
+
+  /** SuperSplat / PlayCanvas "compressed.ply": 256-splat chunks with quantised 32-bit fields. */
+  function unpackCompressedSplats(col, chunks, count) {
+    const out = emptySplats(count);
+    const outPos = out.positions, outSc = out.scales, outRot = out.rotations, outCol = out.colors;
+    const pArr = col.packed_position, sArr = col.packed_scale, rArr = col.packed_rotation, kArr = col.packed_color;
+    const inv11 = 1 / 2047, inv10 = 1 / 1023, inv8 = 1 / 255, norm = Math.SQRT2;
+    let lastChunk = -1;
+    let minX = 0, spanX = 0, minY = 0, spanY = 0, minZ = 0, spanZ = 0;
+    let minSX = 0, spanSX = 0, minSY = 0, spanSY = 0, minSZ = 0, spanSZ = 0;
+    let hasR = false, minR = 0, spanR = 0, hasG = false, minG = 0, spanG = 0, hasB = false, minB = 0, spanB = 0;
+    for (let i = 0; i < count; i++) {
+      const ci = i >> 8;
+      if (ci !== lastChunk) {
+        const c = chunks[ci];
+        if (!c) throw new Error('Compressed PLY is missing chunk data');
+        lastChunk = ci;
+        minX = c.min_x; spanX = c.max_x - minX;
+        minY = c.min_y; spanY = c.max_y - minY;
+        minZ = c.min_z; spanZ = c.max_z - minZ;
+        minSX = c.min_scale_x; spanSX = c.max_scale_x - minSX;
+        minSY = c.min_scale_y; spanSY = c.max_scale_y - minSY;
+        minSZ = c.min_scale_z; spanSZ = c.max_scale_z - minSZ;
+        hasR = Number.isFinite(c.min_r) && Number.isFinite(c.max_r); minR = c.min_r; spanR = c.max_r - minR;
+        hasG = Number.isFinite(c.min_g) && Number.isFinite(c.max_g); minG = c.min_g; spanG = c.max_g - minG;
+        hasB = Number.isFinite(c.min_b) && Number.isFinite(c.max_b); minB = c.min_b; spanB = c.max_b - minB;
+      }
+      const p = pArr[i], s = sArr[i], r = rArr[i], k = kArr[i];
+      const i3 = i * 3, i4 = i * 4;
+      outPos[i3] = minX + spanX * (((p >>> 21) & 2047) * inv11);
+      outPos[i3 + 1] = minY + spanY * (((p >>> 11) & 1023) * inv10);
+      outPos[i3 + 2] = minZ + spanZ * ((p & 2047) * inv11);
+      outSc[i3] = Math.exp(minSX + spanSX * (((s >>> 21) & 2047) * inv11));
+      outSc[i3 + 1] = Math.exp(minSY + spanSY * (((s >>> 11) & 1023) * inv10));
+      outSc[i3 + 2] = Math.exp(minSZ + spanSZ * ((s & 2047) * inv11));
+      const v0 = (((r >>> 20) & 1023) * inv10 - 0.5) * norm;
+      const v1 = (((r >>> 10) & 1023) * inv10 - 0.5) * norm;
+      const v2 = ((r & 1023) * inv10 - 0.5) * norm;
+      const largest = (r >>> 30) & 3;
+      const v3 = Math.sqrt(Math.max(0, 1 - (v0 * v0 + v1 * v1 + v2 * v2)));
+      if (largest === 0) { outRot[i4] = v3; outRot[i4 + 1] = v0; outRot[i4 + 2] = v1; outRot[i4 + 3] = v2; }
+      else if (largest === 1) { outRot[i4] = v0; outRot[i4 + 1] = v3; outRot[i4 + 2] = v1; outRot[i4 + 3] = v2; }
+      else if (largest === 2) { outRot[i4] = v0; outRot[i4 + 1] = v1; outRot[i4 + 2] = v3; outRot[i4 + 3] = v2; }
+      else { outRot[i4] = v0; outRot[i4 + 1] = v1; outRot[i4 + 2] = v2; outRot[i4 + 3] = v3; }
+      const cr = ((k >>> 24) & 255) * inv8, cg = ((k >>> 16) & 255) * inv8, cb = ((k >>> 8) & 255) * inv8;
+      outCol[i4] = byte((hasR ? minR + spanR * cr : cr) * 255);
+      outCol[i4 + 1] = byte((hasG ? minG + spanG * cg : cg) * 255);
+      outCol[i4 + 2] = byte((hasB ? minB + spanB * cb : cb) * 255);
+      outCol[i4 + 3] = k & 255;
+    }
+    return turnSplats(out, true);
+  }
+
+  /** antimatter15 .splat: 32 bytes each = position f32x3, linear scale f32x3, RGBA u8x4, rotation u8x4 (w,x,y,z). */
+  function parseSplat(input, name = 'scene.splat') {
+    const bytes = input instanceof Uint8Array ? input : new TextEncoder().encode(String(input || ''));
+    if (!bytes.length || bytes.length % 32) throw new Error('Invalid .splat file');
+    const count = bytes.length / 32;
+    const out = emptySplats(count);
+    const outPos = out.positions, outSc = out.scales, outRot = out.rotations, outCol = out.colors;
+    const aligned = (bytes.byteOffset & 3) === 0;
+    const f32 = aligned ? new Float32Array(bytes.buffer, bytes.byteOffset, count * 8) : null;
+    const dv = aligned ? null : new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    for (let i = 0; i < count; i++) {
+      const i3 = i * 3, i4 = i * 4, o = i * 32;
+      if (f32) {
+        const f8 = i * 8;
+        outPos[i3] = f32[f8]; outPos[i3 + 1] = f32[f8 + 1]; outPos[i3 + 2] = f32[f8 + 2];
+        outSc[i3] = f32[f8 + 3]; outSc[i3 + 1] = f32[f8 + 4]; outSc[i3 + 2] = f32[f8 + 5];
+      } else {
+        outPos[i3] = dv.getFloat32(o, true); outPos[i3 + 1] = dv.getFloat32(o + 4, true); outPos[i3 + 2] = dv.getFloat32(o + 8, true);
+        outSc[i3] = dv.getFloat32(o + 12, true); outSc[i3 + 1] = dv.getFloat32(o + 16, true); outSc[i3 + 2] = dv.getFloat32(o + 20, true);
+      }
+      outCol[i4] = bytes[o + 24]; outCol[i4 + 1] = bytes[o + 25]; outCol[i4 + 2] = bytes[o + 26]; outCol[i4 + 3] = bytes[o + 27];
+      const q0 = (bytes[o + 28] - 128) * (1 / 128), q1 = (bytes[o + 29] - 128) * (1 / 128);
+      const q2 = (bytes[o + 30] - 128) * (1 / 128), q3 = (bytes[o + 31] - 128) * (1 / 128);
+      const invLen = 1 / (Math.sqrt(q0 * q0 + q1 * q1 + q2 * q2 + q3 * q3) || 1);
+      outRot[i4] = q0 * invLen; outRot[i4 + 1] = q1 * invLen; outRot[i4 + 2] = q2 * invLen; outRot[i4 + 3] = q3 * invLen;
+    }
+    return cloudScene('SPLAT', name.replace(/\.[^.]+$/, '') || 'Splat', turnSplats(out, true));
+  }
+
+  /** Niantic SPZ versions 1-3 (gzip). Version 4 uses ZSTD, which the webview cannot decode. */
+  function parseSPZ(input, name = 'scene.spz') {
+    let bytes = input instanceof Uint8Array ? input : new TextEncoder().encode(String(input || ''));
+    if (bytes[0] === 0x1f && bytes[1] === 0x8b) bytes = gunzip(bytes);
+    const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (bytes.length < 16 || dv.getUint32(0, true) !== 0x5053474e) throw new Error('Invalid SPZ file');
+    const version = dv.getUint32(4, true), count = dv.getUint32(8, true), fraction = 1 / (1 << bytes[13]);
+    if (version > 3) throw new Error(`SPZ version ${version} is not supported yet. Export it as SPZ 3 or PLY.`);
+    if (version < 2) throw new Error('SPZ version 1 is not supported. Export it as SPZ 3 or PLY.');
+    const rotSize = version >= 3 ? 4 : 3;
+    if (bytes.length < 16 + count * (9 + 1 + 3 + 3 + rotSize)) throw new Error('SPZ file is truncated');
+    const out = emptySplats(count);
+    const outPos = out.positions, outSc = out.scales, outRot = out.rotations, outCol = out.colors;
+    const alphaAt = 16 + count * 9, colorAt = alphaAt + count, scaleAt = colorAt + count * 3, rotAt = scaleAt + count * 3;
+    const inv511 = Math.SQRT1_2 / 511;
+    const colorMul = SH_C0 / 0.15;
+    const colorBias = (0.5 - SH_C0 * (0.5 / 0.15)) * 255;
+    for (let i = 0; i < count; i++) {
+      const i3 = i * 3, i4 = i * 4, p0 = 16 + i * 9;
+      outPos[i3] = (((bytes[p0] | (bytes[p0 + 1] << 8) | (bytes[p0 + 2] << 16)) << 8) >> 8) * fraction;
+      outPos[i3 + 1] = (((bytes[p0 + 3] | (bytes[p0 + 4] << 8) | (bytes[p0 + 5] << 16)) << 8) >> 8) * fraction;
+      outPos[i3 + 2] = (((bytes[p0 + 6] | (bytes[p0 + 7] << 8) | (bytes[p0 + 8] << 16)) << 8) >> 8) * fraction;
+      const ca = colorAt + i3, sa = scaleAt + i3;
+      outCol[i4] = byte(colorBias + bytes[ca] * colorMul);
+      outCol[i4 + 1] = byte(colorBias + bytes[ca + 1] * colorMul);
+      outCol[i4 + 2] = byte(colorBias + bytes[ca + 2] * colorMul);
+      outCol[i4 + 3] = bytes[alphaAt + i];
+      outSc[i3] = Math.exp(bytes[sa] * 0.0625 - 10);
+      outSc[i3 + 1] = Math.exp(bytes[sa + 1] * 0.0625 - 10);
+      outSc[i3 + 2] = Math.exp(bytes[sa + 2] * 0.0625 - 10);
+      const r = rotAt + i * rotSize;
+      if (version >= 3) {
+        const packedQuat = dv.getUint32(r, true);
+        const largest = packedQuat >>> 30;
+        const f2 = packedQuat & 1023, f1 = (packedQuat >>> 10) & 1023, f0 = (packedQuat >>> 20) & 1023;
+        const v0 = (f0 & 512 ? -1 : 1) * (f0 & 511) * inv511;
+        const v1 = (f1 & 512 ? -1 : 1) * (f1 & 511) * inv511;
+        const v2 = (f2 & 512 ? -1 : 1) * (f2 & 511) * inv511;
+        const v3 = Math.sqrt(Math.max(0, 1 - (v0 * v0 + v1 * v1 + v2 * v2)));
+        // q is x,y,z,w -> store w,x,y,z
+        if (largest === 0) { outRot[i4] = v2; outRot[i4 + 1] = v3; outRot[i4 + 2] = v0; outRot[i4 + 3] = v1; }
+        else if (largest === 1) { outRot[i4] = v2; outRot[i4 + 1] = v0; outRot[i4 + 2] = v3; outRot[i4 + 3] = v1; }
+        else if (largest === 2) { outRot[i4] = v2; outRot[i4 + 1] = v0; outRot[i4 + 2] = v1; outRot[i4 + 3] = v3; }
+        else { outRot[i4] = v3; outRot[i4 + 1] = v0; outRot[i4 + 2] = v1; outRot[i4 + 3] = v2; }
+      } else {
+        const q0 = bytes[r] / 127.5 - 1, q1 = bytes[r + 1] / 127.5 - 1, q2 = bytes[r + 2] / 127.5 - 1;
+        outRot[i4] = Math.sqrt(Math.max(0, 1 - q0 * q0 - q1 * q1 - q2 * q2));
+        outRot[i4 + 1] = q0; outRot[i4 + 2] = q1; outRot[i4 + 3] = q2;
+      }
+    }
+    return cloudScene('SPZ', name.replace(/\.[^.]+$/, '') || 'Splat', turnSplats(out, false));
+  }
+
+  function gunzip(bytes) {
+    const flags = bytes[3];
+    let at = 10;
+    if (flags & 4) at += 2 + (bytes[at] | (bytes[at + 1] << 8));
+    for (const bit of [8, 16]) if (flags & bit) { while (at < bytes.length && bytes[at++]); }
+    if (flags & 2) at += 2;
+    const size = new DataView(bytes.buffer, bytes.byteOffset + bytes.length - 4, 4).getUint32(0, true);
+    if (size > 1073741824) throw new Error('Compressed file is too large to preview');
+    return inflateRaw(bytes.subarray(at, bytes.length - 8), size);
   }
 
   function decodeDataUriBytes(uri) {
@@ -2123,6 +3399,255 @@
     ]);
   }
 
+  function mat4Invert(m) {
+    const o = new Float64Array(16);
+    const a = m[0], b = m[4], c = m[8], d = m[1], e = m[5], f = m[9], g = m[2], h = m[6], i = m[10];
+    const A = e * i - f * h, B = f * g - d * i, C = d * h - e * g;
+    const det = a * A + b * B + c * C;
+    const k = Math.abs(det) > 1e-30 ? 1 / det : 0;
+    o[0] = A * k; o[4] = (c * h - b * i) * k; o[8] = (b * f - c * e) * k;
+    o[1] = B * k; o[5] = (a * i - c * g) * k; o[9] = (c * d - a * f) * k;
+    o[2] = C * k; o[6] = (b * g - a * h) * k; o[10] = (a * e - b * d) * k;
+    o[12] = -(o[0] * m[12] + o[4] * m[13] + o[8] * m[14]);
+    o[13] = -(o[1] * m[12] + o[5] * m[13] + o[9] * m[14]);
+    o[14] = -(o[2] * m[12] + o[6] * m[13] + o[10] * m[14]);
+    o[15] = 1;
+    return o;
+  }
+
+  const mat4Det3 = (m) => m[0] * (m[5] * m[10] - m[9] * m[6]) - m[4] * (m[1] * m[10] - m[9] * m[2]) + m[8] * (m[1] * m[6] - m[5] * m[2]);
+  // glTF is Y-up; the viewer works Z-up: (x, y, z) -> (x, -z, y).
+  const putPoint = (out, o, m, x, y, z) => {
+    out[o] = m[0] * x + m[4] * y + m[8] * z + m[12];
+    out[o + 1] = -(m[2] * x + m[6] * y + m[10] * z + m[14]);
+    out[o + 2] = m[1] * x + m[5] * y + m[9] * z + m[13];
+  };
+  // Normals use the cofactor matrix so non-uniform scale and mirroring stay correct.
+  const mat3NormalFromMat4 = (m, out) => {
+    const c00 = m[5] * m[10] - m[9] * m[6], c01 = m[9] * m[2] - m[1] * m[10], c02 = m[1] * m[6] - m[5] * m[2];
+    const det = m[0] * c00 + m[4] * c01 + m[8] * c02;
+    const s = det < 0 ? -1 : 1;
+    out[0] = c00 * s; out[1] = c01 * s; out[2] = c02 * s;
+    out[3] = (m[8] * m[6] - m[4] * m[10]) * s; out[4] = (m[0] * m[10] - m[8] * m[2]) * s; out[5] = (m[4] * m[2] - m[0] * m[6]) * s;
+    out[6] = (m[4] * m[9] - m[8] * m[5]) * s; out[7] = (m[8] * m[1] - m[0] * m[9]) * s; out[8] = (m[0] * m[5] - m[4] * m[1]) * s;
+    return out;
+  };
+  const putNormalMat3 = (out, o, nMat, x, y, z) => {
+    const nx = nMat[0] * x + nMat[1] * y + nMat[2] * z;
+    const ny = nMat[3] * x + nMat[4] * y + nMat[5] * z;
+    const nz = nMat[6] * x + nMat[7] * y + nMat[8] * z;
+    const k = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);
+    out[o] = nx * k; out[o + 1] = -nz * k; out[o + 2] = ny * k;
+  };
+  const putNormal = (out, o, m, x, y, z) => {
+    const c00 = m[5] * m[10] - m[9] * m[6], c01 = m[9] * m[2] - m[1] * m[10], c02 = m[1] * m[6] - m[5] * m[2];
+    const nx = c00 * x + c01 * y + c02 * z;
+    const ny = (m[8] * m[6] - m[4] * m[10]) * x + (m[0] * m[10] - m[8] * m[2]) * y + (m[4] * m[2] - m[0] * m[6]) * z;
+    const nz = (m[4] * m[9] - m[8] * m[5]) * x + (m[8] * m[1] - m[0] * m[9]) * y + (m[0] * m[5] - m[4] * m[1]) * z;
+    const det = m[0] * c00 + m[4] * c01 + m[8] * c02;
+    const k = (det < 0 ? -1 : 1) / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);
+    out[o] = nx * k; out[o + 1] = -nz * k; out[o + 2] = ny * k;
+  };
+
+  function rigGlobals(nodes) {
+    const out = new Array(nodes.length);
+    const solve = (i, depth) => {
+      if (out[i]) return out[i];
+      const n = nodes[i], local = mat4FromNode(n);
+      out[i] = n.parent >= 0 && depth < 256 ? mat4Mul(solve(n.parent, depth + 1), local) : local;
+      return out[i];
+    };
+    for (let i = 0; i < nodes.length; i++) solve(i, 0);
+    return out;
+  }
+
+  function skinMatrix(joints, weights, v, palette, out) {
+    const v4 = v * 4;
+    const w0 = weights[v4], w1 = weights[v4 + 1], w2 = weights[v4 + 2], w3 = weights[v4 + 3];
+    const m0 = w0 ? palette[joints[v4]] : null;
+    const m1 = w1 ? palette[joints[v4 + 1]] : null;
+    const m2 = w2 ? palette[joints[v4 + 2]] : null;
+    const m3 = w3 ? palette[joints[v4 + 3]] : null;
+    const sum = (m0 ? w0 : 0) + (m1 ? w1 : 0) + (m2 ? w2 : 0) + (m3 ? w3 : 0);
+    if (!(sum > 0)) return false;
+    if (m0 && !m1 && !m2 && !m3) {
+      for (let c = 0; c < 16; c++) out[c] = m0[c];
+      return true;
+    }
+    const inv = Math.abs(sum - 1) > 1e-4 ? 1 / sum : 1;
+    const s0 = m0 ? w0 * inv : 0, s1 = m1 ? w1 * inv : 0, s2 = m2 ? w2 * inv : 0, s3 = m3 ? w3 * inv : 0;
+    for (let c = 0; c < 16; c++) {
+      out[c] = (m0 ? m0[c] * s0 : 0) + (m1 ? m1[c] * s1 : 0) + (m2 ? m2[c] * s2 : 0) + (m3 ? m3[c] * s3 : 0);
+    }
+    return true;
+  }
+
+  function sampleChannel(ch, time) {
+    const { times, values, size, interp } = ch;
+    const last = times.length - 1;
+    const cubic = interp === 'CUBICSPLINE';
+    const out = new Array(size);
+    if (time <= times[0]) {
+      const o = (cubic ? 1 : 0) * size;
+      for (let c = 0; c < size; c++) out[c] = values[o + c];
+      return out;
+    }
+    if (time >= times[last]) {
+      const o = (cubic ? last * 3 + 1 : last) * size;
+      for (let c = 0; c < size; c++) out[c] = values[o + c];
+      return out;
+    }
+    let lo = 0, hi = last;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (times[mid] <= time) lo = mid; else hi = mid; }
+    const oa = (cubic ? lo * 3 + 1 : lo) * size;
+    if (interp === 'STEP') {
+      for (let c = 0; c < size; c++) out[c] = values[oa + c];
+      return out;
+    }
+    const ob = (cubic ? hi * 3 + 1 : hi) * size;
+    const dt = times[hi] - times[lo] || 1, t = (time - times[lo]) / dt;
+    if (cubic) {
+      const t2 = t * t, t3 = t2 * t;
+      const h00 = 2 * t3 - 3 * t2 + 1, h10 = (t3 - 2 * t2 + t) * dt, h01 = 3 * t2 - 2 * t3, h11 = (t3 - t2) * dt;
+      const ot0 = (lo * 3 + 2) * size, ot1 = (hi * 3) * size;
+      for (let c = 0; c < size; c++) out[c] = h00 * values[oa + c] + h10 * values[ot0 + c] + h01 * values[ob + c] + h11 * values[ot1 + c];
+    } else {
+      const flip = size === 4 && (values[oa] * values[ob] + values[oa + 1] * values[ob + 1] + values[oa + 2] * values[ob + 2] + values[oa + 3] * values[ob + 3]) < 0 ? -1 : 1;
+      for (let c = 0; c < size; c++) out[c] = values[oa + c] + (values[ob + c] * flip - values[oa + c]) * t;
+    }
+    if (size === 4) {
+      const inv = 1 / (Math.sqrt(out[0] * out[0] + out[1] * out[1] + out[2] * out[2] + out[3] * out[3]) || 1);
+      out[0] *= inv; out[1] *= inv; out[2] *= inv; out[3] *= inv;
+    }
+    return out;
+  }
+
+  const POSE_MAT_SCRATCH = new Float64Array(16);
+  const POSE_NMAT_SCRATCH = new Float64Array(9);
+
+  /** Evaluates one animation clip at `time`: new triangle positions and vertex normals for the whole scene. */
+  function poseRig(scene, clipIndex, time, reuse?: { positions?: Float32Array; normals?: Float32Array | null }) {
+    const rig = scene.rig, clip = rig?.clips?.[clipIndex];
+    if (!clip) return null;
+    const nodes = rig.nodes.map((n) => ({ ...n }));
+    for (const ch of clip.channels) {
+      const n = nodes[ch.node];
+      if (n) { delete n.matrix; n[ch.path] = sampleChannel(ch, time); }
+    }
+    const globals = rigGlobals(nodes);
+    const positions = reuse?.positions && reuse.positions.length === scene.positions.length
+      ? (reuse.positions.set(scene.positions), reuse.positions)
+      : new Float32Array(scene.positions);
+    const normals = scene.vertexNormals
+      ? (reuse?.normals && reuse.normals.length === scene.vertexNormals.length
+        ? (reuse.normals.set(scene.vertexNormals), reuse.normals)
+        : new Float32Array(scene.vertexNormals))
+      : null;
+    const m = POSE_MAT_SCRATCH;
+    const nMat = POSE_NMAT_SCRATCH;
+    for (const bind of rig.binds) {
+      const p0 = bind.start * 9;
+      if (bind.skin >= 0) {
+        const skin = rig.skins[bind.skin];
+        const palette = skin.joints.map((j, k) => mat4Mul(globals[j], skin.inverse[k]));
+        if (bind.corners) {
+          // Indexed unique-vertex skinning: skin each unique vertex once, then scatter to triangle corners.
+          const uCount = (bind.local.length / 3) | 0;
+          let uPos: Float32Array = bind._uPos;
+          if (!uPos || uPos.length !== uCount * 3) uPos = bind._uPos = new Float32Array(uCount * 3);
+          const wantN = Boolean(normals && bind.localNormals);
+          let uNrm: Float32Array | null = wantN ? bind._uNrm : null;
+          if (wantN && (!uNrm || uNrm.length !== uCount * 3)) uNrm = bind._uNrm = new Float32Array(uCount * 3);
+          let uHit: Uint8Array = bind._uHit;
+          if (!uHit || uHit.length !== uCount) uHit = bind._uHit = new Uint8Array(uCount);
+          const loc = bind.local, locN = bind.localNormals, jArr = bind.joints, wArr = bind.weights;
+          for (let v = 0; v < uCount; v++) {
+            if (!skinMatrix(jArr, wArr, v, palette, m)) { uHit[v] = 0; continue; }
+            uHit[v] = 1;
+            const l = v * 3;
+            const x = loc[l], y = loc[l + 1], z = loc[l + 2];
+            uPos[l] = m[0] * x + m[4] * y + m[8] * z + m[12];
+            uPos[l + 1] = -(m[2] * x + m[6] * y + m[10] * z + m[14]);
+            uPos[l + 2] = m[1] * x + m[5] * y + m[9] * z + m[13];
+            if (uNrm) putNormal(uNrm, l, m, locN[l], locN[l + 1], locN[l + 2]);
+          }
+          const corners = bind.corners, totalC = corners.length;
+          for (let c = 0; c < totalC; c++) {
+            const v = corners[c];
+            if (!uHit[v]) continue;
+            const src3 = v * 3, dst3 = p0 + c * 3;
+            positions[dst3] = uPos[src3]; positions[dst3 + 1] = uPos[src3 + 1]; positions[dst3 + 2] = uPos[src3 + 2];
+            if (uNrm) { normals[dst3] = uNrm[src3]; normals[dst3 + 1] = uNrm[src3 + 1]; normals[dst3 + 2] = uNrm[src3 + 2]; }
+          }
+        } else {
+          const totalC = bind.count * 3;
+          const loc = bind.local, locN = bind.localNormals, jArr = bind.joints, wArr = bind.weights;
+          for (let v = 0; v < totalC; v++) {
+            if (!skinMatrix(jArr, wArr, v, palette, m)) continue;
+            const l = v * 3;
+            putPoint(positions, p0 + l, m, loc[l], loc[l + 1], loc[l + 2]);
+            if (normals && locN) putNormal(normals, p0 + l, m, locN[l], locN[l + 1], locN[l + 2]);
+          }
+        }
+        continue;
+      }
+      const delta = mat4Mul(globals[bind.node], bind.inverse);
+      let isIdent = true;
+      for (let k = 0; k < 16; k++) {
+        if (Math.abs(delta[k] - (k % 5 ? 0 : 1)) >= 1e-9) { isIdent = false; break; }
+      }
+      if (isIdent) continue;
+      const src = scene.positions, srcN = scene.vertexNormals;
+      const totalC = bind.count * 3;
+      if (normals) mat3NormalFromMat4(delta, nMat);
+      for (let v = 0; v < totalC; v++) {
+        const o = p0 + v * 3;
+        putPoint(positions, o, delta, src[o], src[o + 2], -src[o + 1]);
+        if (normals) putNormalMat3(normals, o, nMat, srcN[o], srcN[o + 2], -srcN[o + 1]);
+      }
+    }
+    return { positions, normals };
+  }
+
+  const imageMime = (bytes, fallback = '') => fallback || (bytes[0] === 0x89 ? 'image/png' : bytes[0] === 0xff ? 'image/jpeg' : bytes[0] === 0x52 ? 'image/webp' : 'application/octet-stream');
+
+  function gltfMaterials(json) {
+    const texture = (info) => {
+      if (!info || info.index == null) return -1;
+      const t = json.textures?.[info.index];
+      return t ? (t.extensions?.EXT_texture_webp?.source ?? t.source ?? -1) : -1;
+    };
+    const list = (json.materials || []).map((m, i) => {
+      const pbr = m.pbrMetallicRoughness || {};
+      const split = m.extras?.clankerTextures || {};
+      const mr = texture(pbr.metallicRoughnessTexture);
+      const strength = m.extensions?.KHR_materials_emissive_strength?.emissiveStrength ?? 1;
+      const wrap = json.samplers?.[json.textures?.[pbr.baseColorTexture?.index]?.sampler]?.wrapS;
+      return {
+        name: m.name || `Material ${i + 1}`,
+        baseColor: pbr.baseColorFactor || [1, 1, 1, 1],
+        metallic: pbr.metallicFactor ?? 1,
+        roughness: pbr.roughnessFactor ?? 1,
+        emissive: (m.emissiveFactor || [0, 0, 0]).map((v) => v * Math.min(8, strength)),
+        normalScale: m.normalTexture?.scale ?? 1,
+        occlusionStrength: m.occlusionTexture?.strength ?? 1,
+        alphaMode: m.alphaMode || 'OPAQUE',
+        alphaCutoff: m.alphaCutoff ?? 0.5,
+        unlit: Boolean(m.extensions?.KHR_materials_unlit),
+        clamp: wrap === 33071,
+        baseColorTex: texture(pbr.baseColorTexture),
+        // Roughness and metalness each name an image and a channel: glTF packs them in G and B of one image.
+        roughnessTex: split.roughness ? texture(split.roughness) : mr, roughnessChannel: split.roughness ? split.roughness.channel | 0 : 1,
+        metallicTex: split.metallic ? texture(split.metallic) : mr, metallicChannel: split.metallic ? split.metallic.channel | 0 : 2,
+        normalTex: texture(m.normalTexture),
+        emissiveTex: texture(m.emissiveTexture),
+        occlusionTex: texture(m.occlusionTexture),
+      };
+    });
+    list.push({ name: 'Default', baseColor: [0.8, 0.8, 0.8, 1], metallic: 0, roughness: 0.6, emissive: [0, 0, 0], normalScale: 1, occlusionStrength: 1, alphaMode: 'OPAQUE', alphaCutoff: 0.5, unlit: false, clamp: false, baseColorTex: -1, roughnessTex: -1, roughnessChannel: 1, metallicTex: -1, metallicChannel: 2, normalTex: -1, emissiveTex: -1, occlusionTex: -1 });
+    return list;
+  }
+
   function parseGLTF(input, name = 'model.glb') {
     const bytes = input instanceof Uint8Array ? input : new TextEncoder().encode(String(input || ''));
     let json = null;
@@ -2158,7 +3683,7 @@
       const bv = json.bufferViews?.[acc.bufferView];
       const buf = bv ? buffers[bv.buffer || 0] : null;
       if (!buf) return null;
-      const compCounts = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 };
+      const compCounts = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT2: 4, MAT3: 9, MAT4: 16 };
       const comps = compCounts[acc.type] || 1;
       const compBytes = COMP_BYTES[acc.componentType] || 1;
       const stride = bv.byteStride || comps * compBytes;
@@ -2193,8 +3718,38 @@
       return res;
     };
 
+    // Attribute read as floats: normalised integer accessors become 0..1 / -1..1.
+    const readFloats = (accIdx) => {
+      if (accIdx == null) return null;
+      const acc = json.accessors?.[accIdx], raw = readAccessor(accIdx);
+      if (!raw) return null;
+      const scale = acc.normalized ? { 5120: 1 / 127, 5121: 1 / 255, 5122: 1 / 32767, 5123: 1 / 65535 }[acc.componentType] || 1 : 1;
+      if (scale === 1) return raw;
+      const src = raw.data, n = src.length, out = new Float32Array(n);
+      for (let i = 0; i < n; i++) out[i] = src[i] * scale;
+      return { data: out, count: raw.count, comps: raw.comps };
+    };
+    const materials = gltfMaterials(json);
+    const surfaceParts = [];
+    const wireParts = [];
+    const clouds = [];
+    const cameras = [];
+    const rigNodes = (json.nodes || []).map((n) => ({
+      parent: -1, ...(n.name ? { name: n.name } : {}), ...(n.matrix ? { matrix: n.matrix } : { translation: n.translation || [0, 0, 0], rotation: n.rotation || [0, 0, 0, 1], scale: n.scale || [1, 1, 1] }),
+    }));
+    (json.nodes || []).forEach((n, i) => { for (const c of n.children || []) if (rigNodes[c] && c !== i) rigNodes[c].parent = i; });
+    const restGlobals = rigNodes.length ? rigGlobals(rigNodes) : [];
+    const identity = Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
+    const skins = (json.skins || []).map((sk) => {
+      const ibm = readFloats(sk.inverseBindMatrices);
+      return { joints: sk.joints || [], inverse: (sk.joints || []).map((_, k) => (ibm ? Float64Array.from(ibm.data.subarray(k * 16, k * 16 + 16) as ArrayLike<number>) : identity)) };
+    });
+    const binds = [];
+    const animated = Boolean(json.animations?.length);
+
     const parts = [];
     const triChunks = [];
+    let triTotal = 0;
     const worldCache = new Map();
     const worldPositions = (posIdx, pos, m) => {
       const key = `${posIdx}:${Array.prototype.join.call(m, ',')}`;
@@ -2212,12 +3767,60 @@
       return w;
     };
 
-    const emitMesh = (meshIdx, worldMat, label) => {
+    const emitCloud = (prim, m) => {
+      const pos = readFloats(prim.attributes?.POSITION);
+      if (!pos?.count) return;
+      const ext = 'KHR_gaussian_splatting';
+      const read = (key) => readFloats(prim.attributes[`${ext}:${key}`]);
+      const rotation = prim.extensions?.[ext] ? read('ROTATION') : null, scale = rotation ? read('SCALE') : null, sh = rotation ? read('SH_DEGREE_0_COEF_0') : null;
+      const color = readFloats(prim.attributes.COLOR_0);
+      const n = pos.count;
+      const splat = Boolean(rotation && scale);
+      const cloud: any = splat ? emptySplats(n) : { kind: 'points', count: n, positions: new Float32Array(n * 3), colors: new Uint8Array(n * 4).fill(255) };
+      const opacity = splat ? read('OPACITY') : null;
+      const size = Math.cbrt(Math.abs(mat4Det3(m))) || 1;
+      for (let i = 0; i < n; i++) {
+        const x = pos.data[i * 3], y = pos.data[i * 3 + 1], z = pos.data[i * 3 + 2];
+        cloud.positions[i * 3] = m[0] * x + m[4] * y + m[8] * z + m[12];
+        cloud.positions[i * 3 + 1] = m[1] * x + m[5] * y + m[9] * z + m[13];
+        cloud.positions[i * 3 + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+        for (let c = 0; c < 3; c++) {
+          if (sh) cloud.colors[i * 4 + c] = byte((0.5 + SH_C0 * sh.data[i * 3 + c]) * 255);
+          // COLOR_0 is linear; the cloud buffers hold display colours.
+          else if (color) cloud.colors[i * 4 + c] = byte(Math.pow(Math.max(0, color.data[i * color.comps + c]), 1 / 2.2) * 255);
+          if (splat) cloud.scales[i * 3 + c] = scale.data[i * 3 + c] * size;
+        }
+        if (splat) {
+          cloud.colors[i * 4 + 3] = opacity ? byte(opacity.data[i] * 255) : 255;
+          const r4 = i * 4;
+          cloud.rotations[r4] = rotation.data[r4 + 3];
+          cloud.rotations[r4 + 1] = rotation.data[r4];
+          cloud.rotations[r4 + 2] = rotation.data[r4 + 1];
+          cloud.rotations[r4 + 3] = rotation.data[r4 + 2];
+        }
+      }
+      if (splat) turnSplats(cloud, false);
+      else for (let i = 0; i < n; i++) { const y = cloud.positions[i * 3 + 1]; cloud.positions[i * 3 + 1] = -cloud.positions[i * 3 + 2]; cloud.positions[i * 3 + 2] = y; }
+      clouds.push(cloud);
+    };
+
+    const emitMesh = (meshIdx, worldMat, label, nodeIdx = -1) => {
       const mesh = json.meshes?.[meshIdx];
       if (!mesh) return;
+      const skinIdx = json.nodes?.[nodeIdx]?.skin ?? -1;
       for (let pi = 0; pi < (mesh.primitives || []).length; pi++) {
         const prim = mesh.primitives[pi];
-        if (prim.mode != null && prim.mode !== 4) continue;
+        if (prim.mode === 0) { emitCloud(prim, worldMat); continue; }
+        if (prim.mode === 1 && prim.extras?.clankerWire) {
+          const pos = readAccessor(prim.attributes?.POSITION), idx = readAccessor(prim.indices);
+          if (!pos || !idx) continue;
+          const w = worldPositions(prim.attributes.POSITION, pos, worldMat), wire = new Float32Array(idx.count * 3);
+          for (let i = 0; i < idx.count; i++) { const o = idx.data[i] * 3; wire[i * 3] = w[o]; wire[i * 3 + 1] = w[o + 1]; wire[i * 3 + 2] = w[o + 2]; }
+          wireParts.push(wire);
+          continue;
+        }
+        const strip = prim.mode === 5, fan = prim.mode === 6;
+        if (prim.mode != null && prim.mode !== 4 && !strip && !fan) continue;
         const pos = readAccessor(prim.attributes?.POSITION);
         if (!pos) continue;
         const idx = prim.indices != null ? readAccessor(prim.indices) : null;
@@ -2226,22 +3829,177 @@
         const col = Array.isArray(cf) && cf.length >= 3 ? rgbHex(cf[0] * 255, cf[1] * 255, cf[2] * 255) : '';
         const pIdx = parts.length;
         parts.push({ id: `gltf-${pIdx + 1}`, name: mesh.name || label || `Mesh ${pIdx + 1}`, color: col, protoKey: `gltf:${meshIdx}:${pi}` });
-        const w = worldPositions(prim.attributes.POSITION, pos, worldMat);
         const id = idx?.data;
-        const nTris = Math.floor((idx ? idx.count : pos.count) / 3);
-        const chunk = new Float64Array(nTris * 10);
+        const nRefs = idx ? idx.count : pos.count;
+        const nTris = strip || fan ? Math.max(0, nRefs - 2) : Math.floor(nRefs / 3);
+        const at = (k) => (id ? id[k] : k);
+        const joints = skinIdx >= 0 ? readAccessor(prim.attributes.JOINTS_0) : null;
+        const weights = joints ? readFloats(prim.attributes.WEIGHTS_0) : null;
+        const skin = weights ? skins[skinIdx] : null;
+        const srcNormals = readFloats(prim.attributes.NORMAL);
+        // A skinned mesh ignores its node transform; the joints place it.
+        let w;
+        const palette = skin ? skin.joints.map((j, k) => mat4Mul(restGlobals[j] || identity, skin.inverse[k])) : null;
+        const m = new Float64Array(16);
+        const skinnedNormals = skin && srcNormals ? new Float32Array(pos.count * 3) : null;
+        if (skin) {
+          w = new Float64Array(pos.count * 3);
+          for (let v = 0; v < pos.count; v++) {
+            const use = skinMatrix(joints.data, weights.data, v, palette, m) ? m : worldMat;
+            putPoint(w, v * 3, use, pos.data[v * 3], pos.data[v * 3 + 1], pos.data[v * 3 + 2]);
+            if (skinnedNormals) putNormal(skinnedNormals, v * 3, use, srcNormals.data[v * 3], srcNormals.data[v * 3 + 1], srcNormals.data[v * 3 + 2]);
+          }
+        } else w = worldPositions(prim.attributes.POSITION, pos, worldMat);
+        const mirrored = !skin && mat4Det3(worldMat) < 0;
+        const corners = new Uint32Array(nTris * 3);
         for (let t = 0; t < nTris; t++) {
-          const a = (id ? id[t * 3] : t * 3) * 3;
-          const b = (id ? id[t * 3 + 1] : t * 3 + 1) * 3;
-          const c = (id ? id[t * 3 + 2] : t * 3 + 2) * 3;
-          const o = t * 10;
-          chunk[o] = w[a]; chunk[o + 1] = w[a + 1]; chunk[o + 2] = w[a + 2];
-          chunk[o + 3] = w[b]; chunk[o + 4] = w[b + 1]; chunk[o + 5] = w[b + 2];
-          chunk[o + 6] = w[c]; chunk[o + 7] = w[c + 1]; chunk[o + 8] = w[c + 2];
-          chunk[o + 9] = pIdx;
+          let a = strip ? t : fan ? 0 : t * 3, b = strip || fan ? t + 1 : t * 3 + 1, c = strip || fan ? t + 2 : t * 3 + 2;
+          if ((strip && t % 2 === 1) !== mirrored) { const swap = b; b = c; c = swap; }
+          corners[t * 3] = at(a); corners[t * 3 + 1] = at(b); corners[t * 3 + 2] = at(c);
         }
-        triChunks.push(chunk);
+        const posChunk = new Float32Array(nTris * 9);
+        for (let t = 0; t < nTris; t++) {
+          const a = corners[t * 3] * 3, b = corners[t * 3 + 1] * 3, c = corners[t * 3 + 2] * 3;
+          const o = t * 9;
+          posChunk[o] = w[a]; posChunk[o + 1] = w[a + 1]; posChunk[o + 2] = w[a + 2];
+          posChunk[o + 3] = w[b]; posChunk[o + 4] = w[b + 1]; posChunk[o + 5] = w[b + 2];
+          posChunk[o + 6] = w[c]; posChunk[o + 7] = w[c + 1]; posChunk[o + 8] = w[c + 2];
+        }
+        triChunks.push({ posChunk, nTris, pIdx });
+        // cad solve stores raw SI displacement vectors alongside exaggerated positions.
+        const fields = mesh.extras?.generator === 'cad solve' ? {
+          meta: mesh.extras, stress: readFloats(prim.attributes._VON_MISES), displacement: readFloats(prim.attributes._DISPLACEMENT), face: readFloats(prim.attributes._FACE),
+        } : null;
+        surfaceParts.push({ fields, start: triTotal, count: nTris, corners, worldMat, normals: skinnedNormals ? null : srcNormals, skinnedNormals,
+          uv: readFloats(prim.attributes.TEXCOORD_0), color: readFloats(prim.attributes.COLOR_0), material: prim.material ?? -1 });
+        if (animated && nodeIdx >= 0) {
+          if (skin) {
+            // Store unique-vertex bind attributes + corner index table so poseRig skins each vertex once.
+            const vc = pos.count;
+            const local = new Float32Array(vc * 3);
+            const localNormals = srcNormals ? new Float32Array(vc * 3) : null;
+            const j4 = new Uint16Array(vc * 4), w4 = new Float32Array(vc * 4);
+            for (let v = 0; v < vc * 3; v++) {
+              local[v] = pos.data[v];
+              if (localNormals) localNormals[v] = srcNormals.data[v];
+            }
+            for (let v = 0; v < vc * 4; v++) {
+              j4[v] = joints.data[v];
+              w4[v] = weights.data[v];
+            }
+            binds.push({ start: triTotal, count: nTris, node: nodeIdx, skin: skinIdx, local, localNormals, joints: j4, weights: w4, corners });
+          } else binds.push({ start: triTotal, count: nTris, node: nodeIdx, skin: -1, inverse: mat4Invert(worldMat) });
+        }
+        triTotal += nTris;
       }
+    };
+
+    /** Expands the authored vertex attributes to one record per triangle corner, aligned with the triangle list. */
+    const buildSurface = () => {
+      const out: Record<string, any> = { materials, images: [], cameras };
+      if (wireParts.length) {
+        out.wireEdges = new Float32Array(wireParts.reduce((n, w) => n + w.length, 0));
+        let o = 0;
+        for (const w of wireParts) { out.wireEdges.set(w, o); o += w.length; }
+      }
+      if (clouds.length) {
+        const same = clouds.filter((c) => c.kind === clouds[0].kind);
+        const join = (key, size) => {
+          const all = new same[0][key].constructor(same.reduce((n, c) => n + c.count, 0) * size);
+          let o = 0;
+          for (const c of same) { all.set(c[key], o); o += c[key].length; }
+          return all;
+        };
+        out.cloud = { kind: same[0].kind, count: same.reduce((n, c) => n + c.count, 0), positions: join('positions', 3), colors: join('colors', 4),
+          ...(same[0].kind === 'splat' ? { scales: join('scales', 3), rotations: join('rotations', 4) } : {}) };
+        if (out.cloud.kind === 'points') shuffleCloud(out.cloud);
+      }
+      if (!triTotal) return out;
+      const fields = surfaceParts.length === 1 && surfaceParts[0].fields;
+      if (fields && fields.stress?.comps === 1 && fields.displacement?.comps === 3 && fields.stress.count === fields.displacement.count) {
+        const stress = new Float32Array(triTotal * 3), displacement = new Float32Array(stress.length);
+        const { corners, worldMat: wm } = surfaceParts[0], d = fields.displacement.data, sd = fields.stress.data;
+        // Direction as well as size: the timeline plays the deformation back from the unloaded shape.
+        const vectors = new Float32Array(triTotal * 9), faces = fields.face?.count === fields.stress.count ? new Int32Array(triTotal) : null;
+        let ok = true;
+        for (let i = 0; i < stress.length; i++) {
+          const ci = corners[i], j = ci * 3;
+          const sv = sd[ci];
+          const dx = d[j], dy = d[j + 1], dz = d[j + 2];
+          const dv = 1000 * Math.sqrt(dx * dx + dy * dy + dz * dz);
+          if (!(Number.isFinite(sv) && sv >= 0 && Number.isFinite(dv))) { ok = false; break; }
+          stress[i] = sv;
+          displacement[i] = dv;
+          vectors[i * 3] = wm[0] * dx + wm[4] * dy + wm[8] * dz;
+          vectors[i * 3 + 1] = -(wm[2] * dx + wm[6] * dy + wm[10] * dz);
+          vectors[i * 3 + 2] = wm[1] * dx + wm[5] * dy + wm[9] * dz;
+          if (faces && i % 3 === 0) faces[i / 3] = fields.face.data[ci];
+        }
+        if (ok) out.fea = { stress, displacement, vectors, ...(faces ? { faces } : {}), meta: fields.meta };
+      }
+      out.triMaterials = new Int16Array(triTotal);
+      const hasNormals = surfaceParts.some((p) => p.normals || p.skinnedNormals), hasUv = surfaceParts.some((p) => p.uv), hasColor = surfaceParts.some((p) => p.color);
+      if (hasNormals) out.vertexNormals = new Float32Array(triTotal * 9);
+      if (hasUv) out.uvs = new Float32Array(triTotal * 6);
+      if (hasColor) out.vertexColors = new Uint8Array(triTotal * 12).fill(255);
+      const nMat = new Float64Array(9);
+      for (const p of surfaceParts) {
+        const matIdx = p.material >= 0 && p.material < materials.length - 1 ? p.material : materials.length - 1;
+        out.triMaterials.fill(matIdx, p.start, p.start + p.count);
+        const xf = json.materials?.[p.material]?.pbrMetallicRoughness?.baseColorTexture?.extensions?.KHR_texture_transform;
+        const cos = xf ? Math.cos(xf.rotation || 0) : 1, sin = xf ? Math.sin(xf.rotation || 0) : 0;
+        const scX = xf?.scale?.[0] ?? 1, scY = xf?.scale?.[1] ?? 1, offX = xf?.offset?.[0] || 0, offY = xf?.offset?.[1] || 0;
+        if (p.normals) mat3NormalFromMat4(p.worldMat, nMat);
+        const pNormals = p.normals?.data, pSkinned = p.skinnedNormals, pUv = p.uv?.data, pCol = p.color?.data, pColComps = p.color?.comps || 0;
+        const corners = p.corners, totalV = p.count * 3, dstBase = p.start * 3;
+        for (let v = 0; v < totalV; v++) {
+          const src = corners[v], dst = dstBase + v;
+          if (pNormals) putNormalMat3(out.vertexNormals, dst * 3, nMat, pNormals[src * 3], pNormals[src * 3 + 1], pNormals[src * 3 + 2]);
+          else if (pSkinned) {
+            const s3 = src * 3, d3 = dst * 3;
+            out.vertexNormals[d3] = pSkinned[s3]; out.vertexNormals[d3 + 1] = pSkinned[s3 + 1]; out.vertexNormals[d3 + 2] = pSkinned[s3 + 2];
+          }
+          if (pUv) {
+            let u = pUv[src * 2], t = pUv[src * 2 + 1];
+            if (xf) {
+              const su = u * scX, sv = t * scY;
+              u = cos * su + sin * sv + offX; t = -sin * su + cos * sv + offY;
+            }
+            out.uvs[dst * 2] = u; out.uvs[dst * 2 + 1] = t;
+          }
+          if (pCol) {
+            const sc = src * pColComps, dc = dst * 4;
+            for (let c = 0; c < pColComps; c++) out.vertexColors[dc + c] = byte(pCol[sc + c] * 255);
+          }
+        }
+      }
+      const used = new Set(materials.flatMap((m) => [m.baseColorTex, m.roughnessTex, m.metallicTex, m.normalTex, m.emissiveTex, m.occlusionTex]));
+      let missing = 0;
+      out.images = (json.images || []).map((img, i) => {
+        if (!used.has(i)) return null;
+        const bv = json.bufferViews?.[img.bufferView];
+        const src = img.uri ? decodeDataUriBytes(img.uri) : bv && buffers[bv.buffer || 0]?.subarray(bv.byteOffset || 0, (bv.byteOffset || 0) + bv.byteLength);
+        if (!src?.length) { missing += 1; return null; }
+        // slice(): a view would drag the whole file buffer through postMessage.
+        return { mime: imageMime(src, img.mimeType), bytes: src.slice() };
+      });
+      if (missing) out.missingImages = missing;
+      if (animated && binds.length) {
+        const clips = json.animations.map((an, i) => {
+          let duration = 0;
+          const channels = (an.channels || []).flatMap((ch) => {
+            const sampler = an.samplers?.[ch.sampler], path = ch.target?.path;
+            if (!sampler || ch.target.node == null || !['translation', 'rotation', 'scale'].includes(path)) return [];
+            const times = readFloats(sampler.input), values = readFloats(sampler.output);
+            if (!times?.count || !values) return [];
+            duration = Math.max(duration, times.data[times.count - 1]);
+            return [{ node: ch.target.node, path, times: Float32Array.from(times.data as ArrayLike<number>), values: Float32Array.from(values.data as ArrayLike<number>), size: path === 'rotation' ? 4 : 3, interp: sampler.interpolation || 'LINEAR' }];
+          });
+          return { name: an.name || `Clip ${i + 1}`, duration, channels };
+        }).filter((c) => c.channels.length && c.duration > 0);
+        out.rig = { nodes: rigNodes, clips, skins, binds };
+      }
+      return out;
     };
 
     const ident = Float64Array.from([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
@@ -2251,7 +4009,16 @@
       if (!node) return [];
       const world = mat4Mul(parentMat, mat4FromNode(node));
       const before = parts.length;
-      if (node.mesh != null) emitMesh(node.mesh, world, node.name || '');
+      if (node.mesh != null) emitMesh(node.mesh, world, node.name || '', nodeIdx);
+      const cam = node.camera != null ? json.cameras?.[node.camera] : null;
+      if (cam) {
+        const eye = [0, 0, 0], forward = [0, 0, 0], up = [0, 0, 0];
+        putPoint(eye, 0, world, 0, 0, 0);
+        const rot = Float64Array.from(world); rot[12] = rot[13] = rot[14] = 0;
+        putPoint(forward, 0, rot, 0, 0, -1);
+        putPoint(up, 0, rot, 0, 1, 0);
+        cameras.push({ name: node.name || cam.name || `Camera ${cameras.length + 1}`, eye, forward, up, ...(cam.type === 'orthographic' ? { ymag: cam.orthographic?.ymag || 1 } : { yfov: cam.perspective?.yfov || 0.7 }) });
+      }
       const ownParts = [];
       for (let idx = before; idx < parts.length; idx++) ownParts.push({ kind: 'part', part: idx });
       const childNodes = [];
@@ -2271,12 +4038,20 @@
       for (let i = 0; i < json.meshes.length; i++) emitMesh(i, ident, name.replace(/\.[^.]+$/, ''));
     }
 
-    const triList = new Float64Array(triChunks.reduce((n, c) => n + c.length, 0));
+    const positions = new Float32Array(triTotal * 9);
+    const triParts = new Int32Array(triTotal);
     let triOff = 0;
-    for (const c of triChunks) { triList.set(c, triOff); triOff += c.length; }
+    for (const c of triChunks) {
+      positions.set(c.posChunk, triOff * 9);
+      triParts.fill(c.pIdx, triOff, triOff + c.nTris);
+      triOff += c.nTris;
+    }
     const fmt = isGlb ? 'GLB' : 'GLTF';
     const sourceProgram = detectSourceProgram([json.asset?.generator, json.asset?.copyright], { name, format: fmt });
-    return finalizeScene({ mode: '3d', format: fmt, unit: 'm', parts, triList, assemblyTree, sourceProgram });
+    const surface = buildSurface();
+    if (clouds.length && !parts.length) parts.push({ id: 'cloud-1', name: name.replace(/\.[^.]+$/, '') || 'Cloud', color: partColor(0) });
+    return finalizeScene({ mode: '3d', format: fmt, unit: 'm', parts, positions, triParts, assemblyTree, sourceProgram, surface,
+      note: json.asset?.extras?.clankerNote || (surface.missingImages ? `${surface.missingImages} external texture${surface.missingImages === 1 ? '' : 's'} not loaded` : '') });
   }
 
   function parseOFF(text, name = 'model.off') {
@@ -5009,6 +6784,8 @@
     });
   }
 
+  // cad-gcode.ts ships inside the same file (see build-webview.mts); tests load it as a module.
+  const cadGcode = () => (globalThis as any).cadGcode || require('./cad-gcode.ts');
   function parseCad(input, name = '', formatOverride = '') {
     const ext = (formatOverride || extOf(name)).replace(/^\./, '').toLowerCase();
     const asText = () => (input instanceof Uint8Array ? new TextDecoder().decode(input) : String(input || ''));
@@ -5016,9 +6793,16 @@
     if (ext === 'obj') return parseOBJ(asText(), name);
     if (ext === 'step' || ext === 'stp') return parseSTEP(asText(), name);
     if (ext === 'igs' || ext === 'iges') return parseIGES(asText(), name);
-    if (ext === '3mf') return parse3MF(input, name);
+    if (GCODE_EXTS.has(ext)) return cadGcode().parseGcode(input, name);
+    if (ext === '3mf') {
+      // Bambu Studio and OrcaSlicer pack a sliced plate as .gcode.3mf.
+      const plate = /\.gcode\.3mf$/i.test(name) && input instanceof Uint8Array ? [...unzipEntries(input, (entry) => /^metadata\/plate_\d+\.gcode$/i.test(entry))].sort(([a], [b]) => a.localeCompare(b, 'en', { numeric: true }))[0] : null;
+      return plate ? cadGcode().parseGcode(plate[1], name) : parse3MF(input, name);
+    }
     if (ext === 'ply') return parsePLY(input, name);
-    if (ext === 'glb' || ext === 'gltf') return parseGLTF(input, name);
+    if (ext === 'splat') return parseSplat(input, name);
+    if (ext === 'spz') return parseSPZ(input, name);
+    if (ext === 'glb' || ext === 'gltf' || ext === 'vrm') return parseGLTF(input, name);
     if (ext === 'off') return parseOFF(asText(), name);
     if (ext === 'amf') return parseAMF(asText(), name);
     if (ext === 'dxf') return parseDXF(asText(), name);
@@ -5045,54 +6829,198 @@
     const tParts = scene.triParts;
     const R = Math.max(1e-4, scene.bounds.radius);
     const quant = 2000 / R;
-    const keyOf = (x, y, z) => `${Math.round(x * quant)},${Math.round(y * quant)},${Math.round(z * quant)}`;
+    const groups = meshExplodeGroups(scene);
+    const groupIds = groups.ids;
+    const isBrep = (scene.format === 'STEP' || scene.format === 'IGES') && (scene.cadFeatures?.faces?.length > 0);
+    const hasSceneEdges = Boolean(scene.edges && scene.edges.length);
 
-    const vertMap = new Map();
+    if (!triCount) {
+      const edgeVerts: number[] = [], edgeParts: number[] = [], edgeGroups: number[] = [];
+      for (const edge of scene.edges || []) {
+        const pts = edge.points;
+        const eg = groups.byShell ? -1 : edge.part;
+        for (let k = 0; k + 1 < pts.length; k++) {
+          edgeVerts.push(pts[k][0], pts[k][1], pts[k][2] || 0, pts[k + 1][0], pts[k + 1][1], pts[k + 1][2] || 0);
+          edgeParts.push(edge.part, edge.part);
+          edgeGroups.push(eg, eg);
+        }
+      }
+      return {
+        triCount: 0,
+        vNormals: new Float32Array(0),
+        vAo: new Float32Array(0),
+        vPart: new Float32Array(0),
+        triAreas: new Float32Array(0),
+        edgePositions: new Float32Array(edgeVerts),
+        edgeParts: new Float32Array(edgeParts),
+        vGroup: new Float32Array(0),
+        edgeGroups: new Float32Array(edgeGroups),
+        groupCount: groups.count,
+        edgeVertCount: edgeParts.length,
+      };
+    }
+
+    // Flat TypedArray open-addressed vertex & edge tables (zero string keys, zero Edge JS objects).
+    const bMin = scene.bounds.min, bMax = scene.bounds.max;
+    const maxAbsQ = Math.max(
+      Math.abs(bMin[0]), Math.abs(bMin[1]), Math.abs(bMin[2]),
+      Math.abs(bMax[0]), Math.abs(bMax[1]), Math.abs(bMax[2]),
+    ) * quant;
+    const useInt32Q = Number.isFinite(maxAbsQ) && maxAbsQ < 2000000000;
+    const qOffX = useInt32Q ? 0 : Math.round((bMin[0] + bMax[0]) * 0.5 * quant);
+    const qOffY = useInt32Q ? 0 : Math.round((bMin[1] + bMax[1]) * 0.5 * quant);
+    const qOffZ = useInt32Q ? 0 : Math.round((bMin[2] + bMax[2]) * 0.5 * quant);
+
+    let vHashCap = 16;
+    while (vHashCap < triCount * 2) vHashCap <<= 1;
+    let vHashMask = vHashCap - 1;
+    let vTable = new Int32Array(vHashCap).fill(-1);
+    let vDataCap = Math.max(16, (vHashCap * 3) >> 2);
+    let vPartKey = new Int32Array(vDataCap);
+    let vQx = new Int32Array(vDataCap), vQy = new Int32Array(vDataCap), vQz = new Int32Array(vDataCap);
+    let vFirst = new Int32Array(vDataCap), vLast = new Int32Array(vDataCap);
+    let vertCount = 0;
+
+    const vNext = new Int32Array(triCount * 3 + 1);
+    const triVertIds = new Int32Array(triCount * 3);
     const triAreas = new Float32Array(triCount);
-    const triKeys = new Array(triCount * 3);
-    const edgeMap = new Map();
+
+    const growVData = () => {
+      vDataCap *= 2;
+      const g = (a: Int32Array) => { const n = new Int32Array(vDataCap); n.set(a); return n; };
+      vPartKey = g(vPartKey); vQx = g(vQx); vQy = g(vQy); vQz = g(vQz);
+      vFirst = g(vFirst); vLast = g(vLast);
+    };
+    const rehashV = () => {
+      vHashCap <<= 1; vHashMask = vHashCap - 1;
+      vTable = new Int32Array(vHashCap).fill(-1);
+      for (let id = 0; id < vertCount; id++) {
+        let h = (Math.imul(vPartKey[id], 16777619) ^ Math.imul(vQx[id], 73856093) ^ Math.imul(vQy[id], 19349663) ^ Math.imul(vQz[id], 83492791)) & vHashMask;
+        while (vTable[h] >= 0) h = (h + 1) & vHashMask;
+        vTable[h] = id;
+      }
+    };
+    const findVert = (part: number, qx: number, qy: number, qz: number): number => {
+      let h = (Math.imul(part, 16777619) ^ Math.imul(qx, 73856093) ^ Math.imul(qy, 19349663) ^ Math.imul(qz, 83492791)) & vHashMask;
+      for (;;) {
+        const id = vTable[h];
+        if (id < 0) return -1;
+        if (vPartKey[id] === part && vQx[id] === qx && vQy[id] === qy && vQz[id] === qz) return id;
+        h = (h + 1) & vHashMask;
+      }
+    };
+    const internVert = (part: number, qx: number, qy: number, qz: number, occ: number): number => {
+      if (vertCount * 10 >= vHashCap * 7) rehashV();
+      let h = (Math.imul(part, 16777619) ^ Math.imul(qx, 73856093) ^ Math.imul(qy, 19349663) ^ Math.imul(qz, 83492791)) & vHashMask;
+      for (;;) {
+        const id = vTable[h];
+        if (id < 0) {
+          if (vertCount >= vDataCap) growVData();
+          const nid = vertCount++;
+          vTable[h] = nid;
+          vPartKey[nid] = part; vQx[nid] = qx; vQy[nid] = qy; vQz[nid] = qz;
+          vFirst[nid] = occ; vLast[nid] = occ;
+          return nid;
+        }
+        if (vPartKey[id] === part && vQx[id] === qx && vQy[id] === qy && vQz[id] === qz) {
+          vNext[vLast[id]] = occ;
+          vLast[id] = occ;
+          return id;
+        }
+        h = (h + 1) & vHashMask;
+      }
+    };
+
+    const needEdgeTable = !isBrep || !hasSceneEdges;
+    const emitMeshEdges = !isBrep || !hasSceneEdges;
+    let eHashCap = 16;
+    if (needEdgeTable) while (eHashCap < triCount * 3) eHashCap <<= 1;
+    let eHashMask = eHashCap - 1;
+    let eTable = needEdgeTable ? new Int32Array(eHashCap).fill(-1) : new Int32Array(0);
+    let eDataCap = needEdgeTable ? Math.max(16, (eHashCap * 3) >> 2) : 0;
+    let eU = new Int32Array(eDataCap), eV = new Int32Array(eDataCap), eCorner = new Int32Array(eDataCap);
+    let eFlags = new Uint8Array(eDataCap); // bit 0: count === 1, bit 1: crease
+    let edgeCount = 0;
+
+    const growEData = () => {
+      eDataCap *= 2;
+      const g32 = (a: Int32Array) => { const n = new Int32Array(eDataCap); n.set(a); return n; };
+      eU = g32(eU); eV = g32(eV); eCorner = g32(eCorner);
+      const nf = new Uint8Array(eDataCap); nf.set(eFlags); eFlags = nf;
+    };
+    const rehashE = () => {
+      eHashCap <<= 1; eHashMask = eHashCap - 1;
+      eTable = new Int32Array(eHashCap).fill(-1);
+      for (let id = 0; id < edgeCount; id++) {
+        let h = (Math.imul(eU[id], 73856093) ^ Math.imul(eV[id], 83492791)) & eHashMask;
+        while (eTable[h] >= 0) h = (h + 1) & eHashMask;
+        eTable[h] = id;
+      }
+    };
+    const addEdge = (a: number, b: number, corner: number, tri: number) => {
+      if (a === b) return;
+      const u = a < b ? a : b, v = a < b ? b : a;
+      if (edgeCount * 10 >= eHashCap * 7) rehashE();
+      let h = (Math.imul(u, 73856093) ^ Math.imul(v, 83492791)) & eHashMask;
+      for (;;) {
+        const id = eTable[h];
+        if (id < 0) {
+          if (edgeCount >= eDataCap) growEData();
+          const nid = edgeCount++;
+          eTable[h] = nid;
+          eU[nid] = u; eV[nid] = v; eCorner[nid] = corner; eFlags[nid] = 1;
+          return;
+        }
+        if (eU[id] === u && eV[id] === v) {
+          const fl = eFlags[id] & ~1;
+          if (!(fl & 2)) {
+            const o0 = ((eCorner[id] / 3) | 0) * 3, o1 = tri * 3;
+            const d = fNorm[o0] * fNorm[o1] + fNorm[o0 + 1] * fNorm[o1 + 1] + fNorm[o0 + 2] * fNorm[o1 + 2];
+            eFlags[id] = d < 0.895 ? (fl | 2) : fl;
+          } else {
+            eFlags[id] = fl;
+          }
+          return;
+        }
+        h = (h + 1) & eHashMask;
+      }
+    };
+    const hasEdge = (a: number, b: number): boolean => {
+      const u = a < b ? a : b, v = a < b ? b : a;
+      let h = (Math.imul(u, 73856093) ^ Math.imul(v, 83492791)) & eHashMask;
+      for (;;) {
+        const id = eTable[h];
+        if (id < 0) return false;
+        if (eU[id] === u && eV[id] === v) return true;
+        h = (h + 1) & eHashMask;
+      }
+    };
 
     for (let i = 0; i < triCount; i++) {
-      const p9 = i * 9;
+      const p9 = i * 9, t3 = i * 3;
       const ax = pos[p9], ay = pos[p9 + 1], az = pos[p9 + 2];
       const bx = pos[p9 + 3], by = pos[p9 + 4], bz = pos[p9 + 5];
       const cx = pos[p9 + 6], cy = pos[p9 + 7], cz = pos[p9 + 8];
       const ux = bx - ax, uy = by - ay, uz = bz - az;
       const vx = cx - ax, vy = cy - ay, vz = cz - az;
-      triAreas[i] = Math.max(1e-9, Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) * 0.5);
+      const crx = uy * vz - uz * vy, cry = uz * vx - ux * vz, crz = ux * vy - uy * vx;
+      const area = Math.sqrt(crx * crx + cry * cry + crz * crz) * 0.5;
+      triAreas[i] = area > 1e-9 ? area : 1e-9;
       const part = tParts[i];
-      const ka = keyOf(ax, ay, az), kb = keyOf(bx, by, bz), kc = keyOf(cx, cy, cz);
-      triKeys[i * 3] = ka; triKeys[i * 3 + 1] = kb; triKeys[i * 3 + 2] = kc;
-      for (const k of [ka, kb, kc]) {
-        const vk = `${part}:${k}`;
-        let list = vertMap.get(vk);
-        if (!list) { list = []; vertMap.set(vk, list); }
-        list.push(i);
-      }
-      const pairs = [[ka, kb, ax, ay, az, bx, by, bz], [kb, kc, bx, by, bz, cx, cy, cz], [kc, ka, cx, cy, cz, ax, ay, az]];
-      for (const [k1, k2, x1, y1, z1, x2, y2, z2] of pairs) {
-        if (k1 === k2) continue;
-        const ek = k1 < k2 ? `${part}:${k1}|${k2}` : `${part}:${k2}|${k1}`;
-        let rec = edgeMap.get(ek);
-        if (!rec) {
-          rec = { part, x1, y1, z1, x2, y2, z2, n0: i, count: 1, crease: false };
-          edgeMap.set(ek, rec);
-        } else {
-          rec.count += 1;
-          if (!rec.crease) {
-            const o0 = rec.n0 * 3, o1 = i * 3;
-            const d = fNorm[o0] * fNorm[o1] + fNorm[o0 + 1] * fNorm[o1 + 1] + fNorm[o0 + 2] * fNorm[o1 + 2];
-            if (d < 0.895) rec.crease = true;
-          }
-        }
+      const ia = internVert(part, (Math.round(ax * quant) - qOffX) | 0, (Math.round(ay * quant) - qOffY) | 0, (Math.round(az * quant) - qOffZ) | 0, t3 + 1);
+      const ib = internVert(part, (Math.round(bx * quant) - qOffX) | 0, (Math.round(by * quant) - qOffY) | 0, (Math.round(bz * quant) - qOffZ) | 0, t3 + 2);
+      const ic = internVert(part, (Math.round(cx * quant) - qOffX) | 0, (Math.round(cy * quant) - qOffY) | 0, (Math.round(cz * quant) - qOffZ) | 0, t3 + 3);
+      triVertIds[t3] = ia; triVertIds[t3 + 1] = ib; triVertIds[t3 + 2] = ic;
+      if (needEdgeTable) {
+        addEdge(ia, ib, t3, i);
+        addEdge(ib, ic, t3 + 1, i);
+        addEdge(ic, ia, t3 + 2, i);
       }
     }
 
     const vNormals = new Float32Array(triCount * 9);
     const vAo = new Float32Array(triCount * 3);
     const vPart = new Float32Array(triCount * 3);
-    const groups = meshExplodeGroups(scene);
-    const groupIds = groups.ids;
     const vGroup = new Float32Array(triCount * 3);
     const SMOOTH_COS = 0.82;
 
@@ -5100,64 +7028,89 @@
       const n3 = i * 3;
       const fnx = fNorm[n3], fny = fNorm[n3 + 1], fnz = fNorm[n3 + 2];
       const part = tParts[i];
+      const grp = groupIds[i];
       for (let c = 0; c < 3; c++) {
-        const k = triKeys[i * 3 + c];
-        const list = vertMap.get(`${part}:${k}`);
+        const j = n3 + c;
         let sx = 0, sy = 0, sz = 0, dotSum = 0, dotCnt = 0;
-        if (list) {
-          for (let m = 0; m < list.length; m++) {
-            const j = list[m];
-            const jn = j * 3;
-            const nx = fNorm[jn], ny = fNorm[jn + 1], nz = fNorm[jn + 2];
-            const d = fnx * nx + fny * ny + fnz * nz;
-            dotSum += d; dotCnt += 1;
-            if (d >= SMOOTH_COS) {
-              const w = triAreas[j];
-              sx += nx * w; sy += ny * w; sz += nz * w;
-            }
+        for (let m = vFirst[triVertIds[j]]; m !== 0; m = vNext[m]) {
+          const k = ((m - 1) / 3) | 0;
+          const kn = k * 3;
+          const nx = fNorm[kn], ny = fNorm[kn + 1], nz = fNorm[kn + 2];
+          const d = fnx * nx + fny * ny + fnz * nz;
+          dotSum += d; dotCnt += 1;
+          if (d >= SMOOTH_COS) {
+            const w = triAreas[k];
+            sx += nx * w; sy += ny * w; sz += nz * w;
           }
         }
-        const len = Math.hypot(sx, sy, sz);
-        const outN = (i * 3 + c) * 3;
-        if (len > 1e-9) { vNormals[outN] = sx / len; vNormals[outN + 1] = sy / len; vNormals[outN + 2] = sz / len; }
+        const len = Math.sqrt(sx * sx + sy * sy + sz * sz);
+        const outN = j * 3;
+        if (len > 1e-9) { const inv = 1 / len; vNormals[outN] = sx * inv; vNormals[outN + 1] = sy * inv; vNormals[outN + 2] = sz * inv; }
         else { vNormals[outN] = fnx; vNormals[outN + 1] = fny; vNormals[outN + 2] = fnz; }
-
         const avgDot = dotCnt > 0 ? dotSum / dotCnt : 1;
-        vAo[i * 3 + c] = 0.84 + 0.16 * Math.max(0, Math.min(1, avgDot));
-        vPart[i * 3 + c] = part;
-        vGroup[i * 3 + c] = groupIds[i];
+        vAo[j] = 0.84 + 0.16 * (avgDot <= 0 ? 0 : avgDot >= 1 ? 1 : avgDot);
+        vPart[j] = part;
+        vGroup[j] = grp;
       }
     }
 
-    const edgeVerts = [];
-    const edgeParts = [];
-    const edgeGroups = [];
-    const isBrep = (scene.format === 'STEP' || scene.format === 'IGES') && (scene.cadFeatures?.faces?.length > 0);
-    if (!isBrep || !(scene.edges && scene.edges.length)) {
-      for (const rec of edgeMap.values()) {
-        if ((!isBrep && rec.count === 1) || rec.crease) {
-          edgeVerts.push(rec.x1, rec.y1, rec.z1, rec.x2, rec.y2, rec.z2);
-          edgeParts.push(rec.part, rec.part);
-          edgeGroups.push(groupIds[rec.n0], groupIds[rec.n0]);
+    // Two-pass exact-sized TypedArray edge output (no JS edgeVerts.push()).
+    const flagMask = isBrep ? 2 : 3;
+    let meshEdgeSegs = 0;
+    if (emitMeshEdges) {
+      for (let e = 0; e < edgeCount; e++) if (eFlags[e] & flagMask) meshEdgeSegs++;
+    }
+    const extraVerts: number[] = [], extraParts: number[] = [], extraGroups: number[] = [];
+    if (hasSceneEdges) {
+      for (const edge of scene.edges) {
+        const pts = edge.points;
+        const eg = groups.byShell ? -1 : edge.part;
+        for (let k = 0; k + 1 < pts.length; k++) {
+          const ax = pts[k][0], ay = pts[k][1], az = pts[k][2] || 0;
+          const bx = pts[k + 1][0], by = pts[k + 1][1], bz = pts[k + 1][2] || 0;
+          if (!isBrep) {
+            const qax = (Math.round(ax * quant) - qOffX) | 0, qay = (Math.round(ay * quant) - qOffY) | 0, qaz = (Math.round(az * quant) - qOffZ) | 0;
+            const qbx = (Math.round(bx * quant) - qOffX) | 0, qby = (Math.round(by * quant) - qOffY) | 0, qbz = (Math.round(bz * quant) - qOffZ) | 0;
+            if (qax === qbx && qay === qby && qaz === qbz) continue;
+            const va = findVert(edge.part, qax, qay, qaz);
+            if (va >= 0) {
+              const vb = findVert(edge.part, qbx, qby, qbz);
+              if (vb >= 0 && hasEdge(va, vb)) continue;
+            }
+          }
+          extraVerts.push(ax, ay, az, bx, by, bz);
+          extraParts.push(edge.part, edge.part);
+          extraGroups.push(eg, eg);
         }
       }
     }
-    for (const edge of scene.edges || []) {
-      const pts = edge.points;
-      for (let k = 0; k + 1 < pts.length; k++) {
-        const ax = pts[k][0], ay = pts[k][1], az = pts[k][2] || 0;
-        const bx = pts[k + 1][0], by = pts[k + 1][1], bz = pts[k + 1][2] || 0;
-        if (!isBrep && triCount > 0) {
-          const k1 = keyOf(ax, ay, az), k2 = keyOf(bx, by, bz);
-          if (k1 === k2) continue;
-          const ek = k1 < k2 ? `${edge.part}:${k1}|${k2}` : `${edge.part}:${k2}|${k1}`;
-          if (edgeMap.has(ek)) continue;
-        }
-        edgeVerts.push(ax, ay, az, bx, by, bz);
-        edgeParts.push(edge.part, edge.part);
-        const eg = groups.byShell ? -1 : edge.part;
-        edgeGroups.push(eg, eg);
+    const totalEdgeVerts = meshEdgeSegs * 2 + extraParts.length;
+    const edgePositions = new Float32Array(totalEdgeVerts * 3);
+    const edgeParts = new Float32Array(totalEdgeVerts);
+    const edgeGroups = new Float32Array(totalEdgeVerts);
+    let ep = 0, ev = 0;
+    if (emitMeshEdges) {
+      for (let e = 0; e < edgeCount; e++) {
+        if (!(eFlags[e] & flagMask)) continue;
+        const corner = eCorner[e];
+        const tri = (corner / 3) | 0;
+        const loc = corner - tri * 3;
+        const base = tri * 9;
+        const o1 = base + loc * 3;
+        const o2 = base + (loc === 2 ? 0 : (loc + 1) * 3);
+        edgePositions[ep] = pos[o1]; edgePositions[ep + 1] = pos[o1 + 1]; edgePositions[ep + 2] = pos[o1 + 2];
+        edgePositions[ep + 3] = pos[o2]; edgePositions[ep + 4] = pos[o2 + 1]; edgePositions[ep + 5] = pos[o2 + 2];
+        ep += 6;
+        const pt = tParts[tri], gr = groupIds[tri];
+        edgeParts[ev] = pt; edgeParts[ev + 1] = pt;
+        edgeGroups[ev] = gr; edgeGroups[ev + 1] = gr;
+        ev += 2;
       }
+    }
+    if (extraParts.length) {
+      edgePositions.set(extraVerts, ep);
+      edgeParts.set(extraParts, ev);
+      edgeGroups.set(extraGroups, ev);
     }
 
     return {
@@ -5166,12 +7119,12 @@
       vAo,
       vPart,
       triAreas,
-      edgePositions: new Float32Array(edgeVerts),
-      edgeParts: new Float32Array(edgeParts),
+      edgePositions,
+      edgeParts,
       vGroup,
-      edgeGroups: new Float32Array(edgeGroups),
+      edgeGroups,
       groupCount: groups.count,
-      edgeVertCount: edgeParts.length,
+      edgeVertCount: totalEdgeVerts,
     };
   }
 
@@ -5258,163 +7211,9 @@
     return revive(JSON.parse(new TextDecoder().decode(bytes.subarray(8, dataStart))));
   }
 
-  // The numeric key must be collision-free on the reference quantization grid; otherwise use the stock map.
+  // Unified flat TypedArray buildMeshData handles STEP and all other formats at full packed speed.
   function buildMeshDataPackedStep(scene: ClankerCadScene) {
-    const triCount = scene.triParts.length, pos = scene.positions, fNorm = scene.normals, tParts = scene.triParts;
-    if (scene.format !== 'STEP' || scene.triFaces?.length !== triCount || !triCount)
-      return buildMeshData(scene);
-    const quant = 2000 / Math.max(1e-4, scene.bounds.radius);
-    const low = scene.bounds.min.map(x => Math.round(x * quant)), high = scene.bounds.max.map(x => Math.round(x * quant));
-    const dx = 1 + high[0] - low[0], dy = 1 + high[1] - low[1], dz = 1 + high[2] - low[2];
-    const capacity = triCount * 3 + 1;
-    if (low.some(x => !Number.isSafeInteger(x)) || high.some(x => !Number.isSafeInteger(x))
-      || dx <= 0 || dy <= 0 || dz <= 0 || !Number.isSafeInteger(dx * dy * dz) || !Number.isSafeInteger(capacity * capacity)
-      || capacity > 0xffffffff)
-      return buildMeshData(scene);
-    const keyOf = (x: number, y: number, z: number) => {
-      const a = Math.round(x * quant) - low[0], b = Math.round(y * quant) - low[1], c = Math.round(z * quant) - low[2];
-      if (!(a >= 0 && a < dx && b >= 0 && b < dy && c >= 0 && c < dz))
-        return -1;
-      return (a * dy + b) * dz + c;
-    };
-    const byPart = new Map<number, Map<number, number>>();
-    const first = new Int32Array(capacity), last = new Int32Array(capacity), next = new Int32Array(capacity);
-    let vertCount = 0, occ = 0;
-    function vertex(part: number, key: number, i: number) {
-      let map = byPart.get(part);
-      if (!map) {
-        map = new Map();
-        byPart.set(part, map);
-      }
-      let id = map.get(key);
-      const n = ++occ;
-      if (id === undefined) {
-        id = vertCount++;
-        map.set(key, id);
-        first[id] = n;
-      }
-      else
-        next[last[id]] = n;
-      last[id] = n;
-      return id;
-    }
-    const triAreas = new Float32Array(triCount), triIds = new Uint32Array(3 * triCount);
-    type Edge = {
-      part: number;
-      x1: number;
-      y1: number;
-      z1: number;
-      x2: number;
-      y2: number;
-      z2: number;
-      n0: number;
-      count: number;
-      crease: boolean;
-    };
-    const edgeMap = new Map<number, Edge>();
-    const hasEdges = Boolean(scene.edges?.length), isBrep = Boolean(scene.cadFeatures?.faces?.length);
-    const edgeKey = (id1: number, id2: number) => id1 < id2 ? id1 * capacity + id2 : id2 * capacity + id1;
-    function edge(part: number, id1: number, id2: number, x1: number, y1: number, z1: number, x2: number, y2: number, z2: number, i: number) {
-      if (id1 === id2)
-        return;
-      const k = edgeKey(id1, id2);
-      const rec = edgeMap.get(k);
-      if (!rec) {
-        edgeMap.set(k, { part, x1, y1, z1, x2, y2, z2, n0: i, count: 1, crease: false });
-        return;
-      }
-      rec.count++;
-      if (rec.crease)
-        return;
-      const a = rec.n0 * 3, b = i * 3;
-      rec.crease = fNorm[a] * fNorm[b] + fNorm[a + 1] * fNorm[b + 1] + fNorm[a + 2] * fNorm[b + 2] < .895;
-    }
-    for (let i = 0; i < triCount; i++) {
-      const n = i * 9, j = i * 3, p = tParts[i];
-      const ax = pos[n], ay = pos[n + 1], az = pos[n + 2], bx = pos[n + 3], by = pos[n + 4], bz = pos[n + 5], cx = pos[n + 6], cy = pos[n + 7], cz = pos[n + 8];
-      const a = keyOf(ax, ay, az), b = keyOf(bx, by, bz), c = keyOf(cx, cy, cz);
-      if (a < 0 || b < 0 || c < 0)
-        return buildMeshData(scene);
-      const u1 = bx - ax, u2 = by - ay, u3 = bz - az, v1 = cx - ax, v2 = cy - ay, v3 = cz - az;
-      triAreas[i] = Math.max(1e-9, Math.hypot(u2 * v3 - u3 * v2, u3 * v1 - u1 * v3, u1 * v2 - u2 * v1) * .5);
-      const ia = vertex(p, a, i), ib = vertex(p, b, i), ic = vertex(p, c, i);
-      triIds[j] = ia;
-      triIds[j + 1] = ib;
-      triIds[j + 2] = ic;
-      if (!isBrep || !hasEdges) {
-        edge(p, ia, ib, ax, ay, az, bx, by, bz, i);
-        edge(p, ib, ic, bx, by, bz, cx, cy, cz, i);
-        edge(p, ic, ia, cx, cy, cz, ax, ay, az, i);
-      }
-    }
-    const vNormals = new Float32Array(triCount * 9), vAo = new Float32Array(triCount * 3), vPart = new Float32Array(triCount * 3);
-    const groups = meshExplodeGroups(scene), groupIds = groups.ids, vGroup = new Float32Array(triCount * 3);
-    for (let i = 0; i < triCount; i++) {
-      const n3 = i * 3, fnx = fNorm[n3], fny = fNorm[n3 + 1], fnz = fNorm[n3 + 2], part = tParts[i];
-      for (let c = 0; c < 3; c++) {
-        const j = n3 + c, head = first[triIds[j]];
-        let sx = 0, sy = 0, sz = 0, dotSum = 0, dotCnt = 0;
-        for (let m = head; m !== 0; m = next[m]) {
-          const k = ((m - 1) / 3) | 0, kn = k * 3, nx = fNorm[kn], ny = fNorm[kn + 1], nz = fNorm[kn + 2];
-          const d = fnx * nx + fny * ny + fnz * nz;
-          dotSum += d;
-          dotCnt += 1;
-          if (d >= .82) {
-            const w = triAreas[k];
-            sx += nx * w;
-            sy += ny * w;
-            sz += nz * w;
-          }
-        }
-        const len = Math.hypot(sx, sy, sz), out = j * 3;
-        if (len > 1e-9) {
-          vNormals[out] = sx / len;
-          vNormals[out + 1] = sy / len;
-          vNormals[out + 2] = sz / len;
-        }
-        else {
-          vNormals[out] = fnx;
-          vNormals[out + 1] = fny;
-          vNormals[out + 2] = fnz;
-        }
-        const avg = dotCnt > 0 ? dotSum / dotCnt : 1;
-        vAo[j] = .84 + .16 * Math.max(0, Math.min(1, avg));
-        vPart[j] = part;
-        vGroup[j] = groupIds[i];
-      }
-    }
-    const edgeVerts: number[] = [], edgeParts: number[] = [], edgeGroups: number[] = [];
-    for (const rec of edgeMap.values()) {
-      if (!rec.crease && (isBrep || rec.count !== 1))
-        continue;
-      edgeVerts.push(rec.x1, rec.y1, rec.z1, rec.x2, rec.y2, rec.z2);
-      edgeParts.push(rec.part, rec.part);
-      edgeGroups.push(groupIds[rec.n0], groupIds[rec.n0]);
-    }
-    for (const e of scene.edges || []) {
-      const pts = e.points;
-      for (let k = 0; k + 1 < pts.length; k++) {
-        const ax = pts[k][0], ay = pts[k][1], az = pts[k][2] || 0;
-        const bx = pts[k + 1][0], by = pts[k + 1][1], bz = pts[k + 1][2] || 0;
-        if (!isBrep) {
-          const ka = keyOf(ax, ay, az), kb = keyOf(bx, by, bz);
-          if (ka < 0 || kb < 0)
-            return buildMeshData(scene);
-          if (ka === kb)
-            continue;
-          const map = byPart.get(e.part), a = map?.get(ka), b = map?.get(kb);
-          if (a !== undefined && b !== undefined && edgeMap.has(edgeKey(a, b)))
-            continue;
-        }
-        edgeVerts.push(ax, ay, az, bx, by, bz);
-        edgeParts.push(e.part, e.part);
-        const g = groups.byShell ? -1 : e.part;
-        edgeGroups.push(g, g);
-      }
-    }
-    return { triCount, vNormals, vAo, vPart, triAreas, edgePositions: new Float32Array(edgeVerts),
-      edgeParts: new Float32Array(edgeParts), vGroup, edgeGroups: new Float32Array(edgeGroups),
-      groupCount: groups.count, edgeVertCount: edgeParts.length };
+    return buildMeshData(scene);
   }
 
   const api = {
@@ -5422,7 +7221,7 @@
     SOURCE_PROGRAM_RULES, listCadProgramDefaults, detectSourceProgram, extractStepProgramHints, extractIgesProgramHints,
     detectAutoOrientation, resolveSceneOrientation,
     isCadExt, formatLabel, inflateRaw,
-    parseSTL, parseOBJ, parseOBJStream, parseSTEP, parseIGES, parse3MF, parsePLY, parseGLTF, parseOFF, parseAMF, parseDXF, parseDWG, parseGerber, parseExcellon, parsePickAndPlace, parseCad, finalizeScene, partColor, encodeScene, decodeScene, buildMeshData, buildMeshDataPackedStep,
+    parseSTL, parseOBJ, parseOBJStream, parseSTEP, parseIGES, parse3MF, parsePLY, parseSplat, parseSPZ, parseGLTF, poseRig, parseOFF, parseAMF, parseDXF, parseDWG, parseGerber, parseExcellon, parsePickAndPlace, parseCad, finalizeScene, partColor, encodeScene, decodeScene, buildMeshData, buildMeshDataPackedStep,
   };
   if (typeof module === 'object' && module.exports) module.exports = api;
   else globalThis.cadParsers = api;

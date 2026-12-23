@@ -278,7 +278,7 @@ test('a new session gets the Clanker capability index once; a resumed one and a 
   const resumed = f.chat();
   resumed.chat.sessions = { codex: { id: 'existing-thread', seen: 0 } };
   await resumed.startTurn({ text: 'And a third', modelId: 'gpt-6.1-sol-high' });
-  assert.doesNotMatch(resumed.streamEngine.runs[0].prompt, /clanker-ui/);
+  assert.doesNotMatch(resumed.streamEngine.runs[0].prompt, /You run inside Clanker Controller|clanker-controller[\\/]SKILL\.md/, 'only the short visual cue may repeat');
 
   const was = vscodeStub.workspace.getConfiguration;
   t.after(() => { vscodeStub.workspace.getConfiguration = was; });
@@ -3774,7 +3774,7 @@ test('StreamEngine retries 5 times immediately before emitting upstream_error, a
 
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-sched-conn-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const queue = new SchedulerQueue(root);
+  const queue = new SchedulerQueue({ workspaceDir: root, sessionDir: root });
   const task = await queue.enqueue({ prompt: 'Nightly build', model: 'gemini', dispatchTrigger: 'fixed-time', dispatchTime: new Date().toISOString() });
   for (let i = 0; i < 6; i++) {
     await queue.markFailed(task.id, 'Upstream unavailable (gemini): 503', { connectionError: true });

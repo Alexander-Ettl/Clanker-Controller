@@ -28,6 +28,7 @@
   height: 18px;
   width: 1.5px;
   border-radius: 1px;
+  corner-shape: squircle;
   background: linear-gradient(180deg, transparent, var(--rtn-spine-rest));
   pointer-events: none;
 }
@@ -143,6 +144,7 @@ body.lg-lightweight .rtn-dot.is-run { animation: none !important; }
   gap: 4px;
   padding: 1px 6px;
   border-radius: 5px;
+  corner-shape: squircle;
   border: 0;
   background: rgb(var(--ink) / 0.055);
   color: var(--text-secondary);
@@ -170,6 +172,7 @@ body.lg-lightweight .rtn-dot.is-run { animation: none !important; }
   height: 24px;
   padding: 0 7px;
   border-radius: 6px;
+  corner-shape: squircle;
   border: 0;
   background: transparent;
   color: var(--text-secondary);
@@ -200,6 +203,7 @@ body.lg-lightweight .rtn-dot.is-run { animation: none !important; }
   height: 26px;
   padding: 0 11px;
   border-radius: 7px;
+  corner-shape: squircle;
   border: 0;
   background: rgb(var(--ink) / 0.075);
   color: var(--text-primary);
@@ -231,6 +235,7 @@ body.lg-lightweight .rtn-dot.is-run { animation: none !important; }
   height: 20px;
   padding: 0 6px;
   border-radius: 5px;
+  corner-shape: squircle;
   border: 0;
   background: rgb(var(--ink) / 0.06);
   color: var(--text-secondary);
@@ -305,6 +310,7 @@ body.lg-lightweight .rtn-dot.is-run { animation: none !important; }
   display: flex;
   flex-direction: column;
   border-radius: 9px;
+  corner-shape: squircle;
   background: rgb(var(--ink) / 0.035);
   overflow: hidden;
 }
@@ -333,6 +339,7 @@ body.vscode-light:not(.vscode-high-contrast-light) .rtn-trust-cmds {
   flex: none;
   padding: 0 5px;
   border-radius: 4px;
+  corner-shape: squircle;
   background: rgb(var(--ink) / 0.07);
   color: var(--text-tertiary);
   font: 500 10px/1.55 var(--font-mono);
@@ -474,6 +481,7 @@ body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-paral
   padding: 7px 8px 8px;
   border: 1px solid rgb(var(--ink) / 0.12);
   border-radius: 9px;
+  corner-shape: squircle;
 }
 body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-stage-label {
   display: block;
@@ -519,6 +527,7 @@ body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-lane-
   position: absolute;
   inset: 0;
   border-radius: 1px;
+  corner-shape: squircle;
   background: var(--rtn-spine-rest);
   transition: background 0.3s var(--eo-ease);
 }
@@ -584,6 +593,7 @@ body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-lane-
   margin: -2px 0 0 -6px;
   border: 0;
   border-radius: 7px;
+  corner-shape: squircle;
   background: transparent;
   color: inherit;
   text-align: left;
@@ -749,6 +759,7 @@ body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-lane-
   margin: 2px 0 8px 22px;
   padding: 6px 8px;
   border-radius: 9px;
+  corner-shape: squircle;
   background: rgb(var(--ink) / 0.032);
   display: flex;
   flex-direction: column;
@@ -765,6 +776,7 @@ body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-lane-
   padding: 4px 6px;
   border: 0;
   border-radius: 6px;
+  corner-shape: squircle;
   background: transparent;
   color: var(--text-primary);
   font: 460 11.5px/1.25 var(--font-text);
@@ -928,6 +940,7 @@ body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-lane-
   margin: 2px 0 0;
   padding: 7px 9px;
   border-radius: 7px;
+  corner-shape: squircle;
   background: rgb(var(--ink) / 0.045);
   font: 400 10.5px/1.4 var(--font-mono);
   color: var(--text-secondary);
@@ -955,6 +968,7 @@ body:is([data-detail-level='1'], [data-detail-level='2']) #transcript .rtn-lane-
   gap: 6px;
   padding: 10px 12px;
   border-radius: 13px;
+  corner-shape: squircle;
   border: 1px solid rgb(255 255 255 / 0.11);
   background: rgb(var(--popup-rgb) / 0.94);
   backdrop-filter: blur(22px) saturate(180%);
@@ -1011,6 +1025,7 @@ body.lg-lightweight .rtn-hover-card {
   gap: 1px;
   padding: 5px 7px;
   border-radius: 7px;
+  corner-shape: squircle;
   background: rgb(var(--ink) / 0.04);
   font: 430 10.5px/1.35 var(--font-mono);
   color: var(--text-secondary);
@@ -1033,6 +1048,7 @@ body.lg-lightweight .rtn-hover-card {
   padding: 6px 10px;
   margin-bottom: 8px;
   border-radius: 9px;
+  corner-shape: squircle;
   background: rgb(var(--ink) / 0.04);
 }
 .routine-breadcrumb[hidden] { display: none; }
@@ -1061,6 +1077,7 @@ body.lg-lightweight .rtn-hover-card {
   min-width: 0;
   padding: 4px 8px;
   border-radius: 7px;
+  corner-shape: squircle;
   background: rgb(var(--ink) / 0.05);
   font: 460 11px/1.25 var(--font-text);
   color: var(--text-secondary);
@@ -1082,6 +1099,7 @@ body.lg-lightweight .rtn-hover-card {
   gap: 8px;
   padding: 10px 12px;
   border-radius: 15px;
+  corner-shape: squircle;
   border: 1px solid rgb(255 255 255 / 0.11);
   background: rgb(var(--popup-rgb) / 0.94);
   backdrop-filter: blur(26px) saturate(185%);
@@ -1128,6 +1146,7 @@ body.lg-lightweight .split-popover {
   gap: 4px;
   padding: 7px 8px;
   border-radius: 9px;
+  corner-shape: squircle;
   background: rgb(var(--ink) / 0.035);
 }
 .split-pop-lane-head {
@@ -1139,6 +1158,7 @@ body.lg-lightweight .split-popover {
   flex: none;
   padding: 1px 6px;
   border-radius: 4px;
+  corner-shape: squircle;
   background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
   font: 600 10px/1.3 var(--font-mono);
@@ -1150,6 +1170,7 @@ body.lg-lightweight .split-popover {
   height: 24px;
   padding: 0 7px;
   border-radius: 6px;
+  corner-shape: squircle;
   border: 1px solid rgb(var(--ink) / 0.1);
   background: rgb(var(--panel) / 0.65);
   color: var(--text-primary);
@@ -1162,6 +1183,7 @@ body.lg-lightweight .split-popover {
   resize: vertical;
   padding: 6px 8px;
   border-radius: 7px;
+  corner-shape: squircle;
   border: 1px solid rgb(var(--ink) / 0.1);
   background: rgb(var(--panel) / 0.65);
   color: var(--text-primary);
@@ -1243,6 +1265,7 @@ body.lg-lightweight .split-popover {
   margin-top: 4px;
   padding: 0;
   border-radius: 7px;
+  corner-shape: squircle;
   border: 1px solid rgb(var(--ink) / 0.11);
   background: rgb(var(--ink) / 0.035);
   color: var(--text-primary);
@@ -1300,6 +1323,7 @@ body.lg-lightweight .split-popover {
   flex: none;
   padding: 1px 5px;
   border-radius: 4px;
+  corner-shape: squircle;
   font: 650 9.5px/1.35 var(--font-mono);
   letter-spacing: 0.03em;
   background: rgb(var(--ink) / 0.14);
@@ -1339,6 +1363,7 @@ body.lg-lightweight .split-popover {
   margin-top: 2px;
   padding: 1px 6px;
   border-radius: 4px;
+  corner-shape: squircle;
   background: color-mix(in srgb, var(--lane-color, var(--accent)) 12%, transparent);
   color: var(--text-secondary);
   font: 500 10px/1.35 var(--font-text);
@@ -1367,6 +1392,7 @@ body.lg-lightweight .split-popover {
   height: 20px;
   padding: 0 6px;
   border-radius: 5px;
+  corner-shape: squircle;
   border: 1px solid rgb(var(--ink) / 0.1);
   background: rgb(var(--ink) / 0.035);
   color: var(--text-secondary);
@@ -1392,6 +1418,7 @@ body.lg-lightweight .split-popover {
   gap: 8px;
   padding: 10px 11px;
   border-radius: 12px;
+  corner-shape: squircle;
   border: 1px solid var(--lg-border, rgb(var(--ink) / 0.14));
   background: var(--lg-surface, rgb(var(--panel) / 0.88));
   backdrop-filter: blur(18px) saturate(150%);
@@ -1414,6 +1441,7 @@ body.lg-lightweight .split-popover {
   box-sizing: border-box;
   padding: 6px 8px;
   border-radius: 7px;
+  corner-shape: squircle;
   border: 1px solid rgb(var(--ink) / 0.12);
   background: rgb(var(--panel) / 0.72);
   color: var(--text-primary);

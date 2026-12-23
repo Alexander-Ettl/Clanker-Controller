@@ -1,0 +1,99 @@
+<!-- Folio Frame · idea: Align the four benchmark rows on tabular figures and tuck file actions into the unused corner. · Tabler Icons, MIT -->
+<style>
+.folio {
+  --ink:light-dark(#19191b,#f5f5f6);
+  --dim:light-dark(#57585e,#b4b5bc);
+  --edge:light-dark(#d5d5d8,#414147);
+  --face:light-dark(#fafaf9,#202124);
+  --chip:light-dark(#eaeaec,#343539);
+  --accent:light-dark(#aa3b0d,#ff9462);
+  --tap:36px;
+  --pad:clamp(9px,2.7vw,15px);
+  position:relative; isolation:isolate; box-sizing:border-box;
+  color:var(--ink); font:500 13px/1.35 system-ui,sans-serif;
+  font-variant-numeric:tabular-nums; min-width:0;
+}
+.folio * { box-sizing:border-box; min-width:0; }
+.frame { background:var(--face); overflow:hidden; border-radius:clamp(20px,5.6vw,28px); corner-shape:squircle; }
+.frame::after {
+  content:""; position:absolute; inset:0; border-radius:inherit; corner-shape:inherit; pointer-events:none;
+  border:1px solid light-dark(#0002,#fff3); z-index:5;
+}
+.folio img { display:block; width:100%; }
+.folio button {
+  appearance:none; background:none; color:inherit; border:none; font:inherit;
+  display:inline-flex; align-items:center; justify-content:center; gap:6px; flex:none;
+  min-width:var(--tap); height:var(--tap); padding:0; border-radius:50%; cursor:pointer;
+}
+.folio button:has(span) { padding-inline:10px; border-radius:999px; corner-shape:round; white-space:nowrap; }
+.folio button svg { width:18px; height:18px; stroke-width:1.75; flex:none; }
+.folio button:hover { background:color-mix(in srgb,currentColor 12%,transparent); }
+.folio button:active { background:color-mix(in srgb,currentColor 20%,transparent); }
+.folio :focus-visible { outline:2px solid #559aff; outline-offset:1px; }
+.tools { display:flex; align-items:center; width:fit-content; border-radius:999px; corner-shape:round; padding:2px; }
+.overlay {
+  position:absolute; z-index:2; color:white; background:rgb(24 24 26 / 92%);
+  box-shadow:inset 0 0 0 1px #ffffff24;
+}
+.left { left:var(--pad); }
+.right { right:var(--pad); }
+.top { top:var(--pad); }
+.bottom { bottom:var(--pad); }
+@media(max-width:355px) { .folio { --tap:32px; } .folio button svg { width:17px; height:17px; } }
+.sheet { padding:clamp(15px,4.2vw,24px); }
+.sheet h2 { font-size:clamp(14px,3.8vw,18px); font-weight:620; letter-spacing:-.025em; margin:0; }
+.sheet .overlay { top:calc(clamp(15px,4.2vw,24px) + 13px - var(--tap) / 2); }
+.sheet .title { margin:0 115px 0 0; min-height:30px; display:flex; align-items:center; gap:7px; overflow-wrap:anywhere; }
+.sheet .title svg { flex:none; width:20px; height:20px; color:var(--accent); stroke-width:1.75; }
+@media(max-width:355px) { .sheet .title { margin-right:96px; } }
+.data { padding-bottom:11px; }
+table { margin-top:13px; width:100%; border-collapse:collapse; text-align:left; font-size:13px; }
+th,td { padding:9px 0; }
+thead { color:var(--dim); font-size:12px; }
+th { font-weight:550; }
+th:nth-child(n+3),td:nth-child(n+3) { text-align:right; }
+tr+tr,tbody { border-top:1px solid var(--edge); }
+@media(max-width:400px) {
+  table { font-size:12px; }
+  thead { font-size:11px; }
+  th,td { padding-block:8px; }
+  .unit { display:block; }
+}
+@media(max-width:330px) { .data { padding-inline:10px; } .data .title svg { display:none; } table { font-size:11px; } }
+</style>
+<article class="folio frame sheet data" aria-label="benchmarks.csv">
+<h2 class="title"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >  <path d="M3 5a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2v-14" /><path d="M3 10h18" /><path d="M10 3v18" /></svg>benchmarks.csv</h2>
+<div class="tools overlay top right">
+<button type="button" data-action="save" aria-label="Download" title="Download" ><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >  <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2" /><path d="M7 11l5 5l5 -5" /><path d="M12 4l0 12" /></svg></button><button type="button" data-action="external" aria-label="Open in editor" title="Open in editor" ><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >  <path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6" /><path d="M11 13l9 -9" /><path d="M15 4h5v5" /></svg></button><button type="button" data-action="expand" aria-label="Inspect table" title="Inspect table" ><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >  <path d="M16 4l4 0l0 4" /><path d="M14 10l6 -6" /><path d="M8 20l-4 0l0 -4" /><path d="M4 20l6 -6" /></svg></button>
+</div>
+<table aria-label="Model benchmarks">
+<thead><tr><th>Provider</th><th>Model</th><th>Latency <span class="unit">(ms)</span></th><th>Tokens/s</th></tr></thead>
+<tbody>
+<tr><th scope="row">Claude</th><td>Sonnet 4.6</td><td>340</td><td>78.4</td></tr>
+<tr><th scope="row">Codex</th><td>GPT-5.4</td><td>290</td><td>92.1</td></tr>
+<tr><th scope="row">Gemini</th><td>3.8 Flash</td><td>185</td><td>148.0</td></tr>
+<tr><th scope="row">Copilot</th><td>GPT-5.2</td><td>410</td><td>64.2</td></tr>
+</tbody>
+</table>
+</article>
+<!-- MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE. -->

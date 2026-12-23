@@ -1,0 +1,73 @@
+<!-- fb3 remix · idea: Merge FB2 aligned split table layout with original three-color segmented donut arcs. · Tabler Icons Outline, MIT -->
+<style>
+:root {
+  --ink:light-dark(#191a1f,#f4f4f5); --sub:light-dark(#53565e,#a7aab4);
+  --line:light-dark(#d8dae0,#2e313a); --edge:light-dark(#c5c8d1,#3e424e);
+  --surface:light-dark(#ffffff,#1e2026); --soft:light-dark(#eff1f5,#282b33);
+  --track:light-dark(#e6e9f0,#252831);
+  --blue:light-dark(#2563eb,#3b82f6); --green:light-dark(#1b8a6b,#69a98e);
+  --amber:light-dark(#c67c22,#e2a052); --red:light-dark(#c94545,#e86868);
+  --blue-soft:light-dark(rgb(37 99 235 / .12),rgb(59 130 246 / .18));
+  --green-soft:light-dark(rgb(27 138 107 / .13),rgb(105 169 142 / .18));
+  --red-soft:light-dark(rgb(201 69 69 / .12),rgb(232 104 104 / .18));
+}
+article { color:var(--ink); font:13px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+article * { min-width:0; box-sizing:border-box; }
+.icon { width:17px; height:17px; flex:none; }
+h2,p { margin:0; }
+h2,.title { font-size:17px; line-height:1.28; font-weight:650; letter-spacing:-.02em; text-wrap:balance; }
+.row { display:flex; align-items:center; gap:8px; }
+.sub { color:var(--sub); }
+:is(button,summary,input,textarea):focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+button,summary { cursor:pointer; }
+button:disabled { cursor:default; color:var(--sub); }
+button:not(:disabled):hover { filter:brightness(1.08); border-color:color-mix(in srgb,currentColor 38%,var(--edge)); }
+.heading { margin-bottom:14px; }
+.heading > .icon { color:var(--accent); width:20px; height:20px; }
+article { --accent:var(--blue); }
+.split { display:grid; grid-template-columns:min(38%,142px) 1fr; align-items:center; gap:clamp(12px,5vw,24px); }
+.ring { display:grid; place-items:center; }
+.ring > * { grid-area:1/1; }
+.ring svg { width:100%; rotate:-90deg; }
+.total { text-align:center; font-size:11px; letter-spacing:.04em; text-transform:uppercase; }
+.total b { display:block; font-size:clamp(21px,6.8vw,28px); line-height:1.12; letter-spacing:-.03em; text-transform:none; }
+.entry { display:grid; grid-template-columns:9px 1fr 18px 38px; gap:7px; align-items:center; padding:9px 0; }
+.entry + .entry { border-top:1px solid var(--line); }
+.entry i { width:9px; height:9px; border-radius:50%; background:var(--swatch); }
+.entry b,.entry .sub { text-align:right; }
+@media(max-width:335px) { .split { grid-template-columns:34% 1fr; gap:10px; } .entry { font-size:12px; gap:5px; } }
+</style>
+<article>
+<div class="row heading"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M10 3.2a9 9 0 1 0 10.8 10.8a1 1 0 0 0 -1 -1h-3.8a4.1 4.1 0 1 1 -5 -5v-4a.9 .9 0 0 0 -1 -.8" /><path d="M15 3.5a9 9 0 0 1 5.5 5.5h-4.5a9 9 0 0 0 -1 -1v-4.5" /></svg><h2>Review totals</h2></div>
+<div class="split">
+<div class="ring"><svg aria-hidden="true" viewBox="0 0 120 120" stroke-width="12" fill="none">
+<circle cx="60" cy="60" r="50" stroke="var(--blue)" pathLength="120" stroke-dasharray="38.2 120" stroke-dashoffset="-0.9"/>
+<circle cx="60" cy="60" r="50" stroke="var(--green)" pathLength="120" stroke-dasharray="28.2 120" stroke-dashoffset="-40.9"/>
+<circle cx="60" cy="60" r="50" stroke="var(--amber)" pathLength="120" stroke-dasharray="48.2 120" stroke-dashoffset="-70.9"/>
+</svg><div class="total"><b>12</b><span class="sub">Total</span></div></div>
+<div><div class="entry"><i style="--swatch:var(--blue)"></i><span>Drawing</span><b>4</b><span class="sub">33%</span></div>
+<div class="entry"><i style="--swatch:var(--green)"></i><span>Assembly</span><b>3</b><span class="sub">25%</span></div>
+<div class="entry"><i style="--swatch:var(--amber)"></i><span>Notes</span><b>5</b><span class="sub">42%</span></div></div>
+</div>
+</article>
+<!-- MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE. -->

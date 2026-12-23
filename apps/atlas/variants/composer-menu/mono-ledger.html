@@ -1,0 +1,242 @@
+<!-- mono · idea: A ruled reference record separates field names, values and commands. · icons: Material Symbols Outlined wght300, Apache-2.0 -->
+<style>
+body[data-mock]{padding:10px;font:14px/1.4 system-ui,sans-serif}
+*,*:before,*:after{box-sizing:border-box} .s,.s *{min-width:0} .s{color:var(--ink);font:inherit;overflow-wrap:anywhere}
+h2,h3,p,pre,ol,blockquote{margin:0}h2{font-size:15px;line-height:1.13}h3{font-size:12px}
+.i{display:inline-block;width:17px;height:17px;flex:none;vertical-align:middle}button,input,textarea,summary{font:inherit;color:inherit}
+button,summary{cursor:pointer}button:disabled{opacity:.48;cursor:default}
+.btn,.byline,.thumb,.rename,.fold summary{display:inline-flex;align-items:center;gap:6px;border:0;background:transparent;color:inherit;margin:0;padding:5px 7px;text-align:left}
+.btn:focus-visible,summary:focus-visible,a:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid currentColor;outline-offset:1px}
+.acts{display:flex;align-items:center;flex-wrap:wrap;gap:5px}.copy{display:grid;gap:9px}
+small{display:block;color:var(--muted);font-size:11px;font-weight:450;line-height:1.35}
+.quotegrid{display:flex;flex-flow:row wrap;gap:7px;align-items:stretch}.quotegrid>*{flex:1 1 max-content;max-width:100%}blockquote{padding:9px 10px;border-inline-start:3px solid var(--accent)}
+.byline{font-size:12px;padding:0;gap:6px;color:var(--accent);font-weight:650}blockquote p{margin-top:5px}
+.excerpt,.fold ol{padding-left:23px}.fold summary{font-weight:600;list-style:none;padding-inline:0;color:var(--accent)}summary::-webkit-details-marker{display:none}
+table{width:100%;border-collapse:collapse;font:inherit}td,th{padding:6px 7px;text-align:left;border-bottom:1px solid var(--edge)}th{font-size:.87em;color:var(--muted)}td .i{width:12px;height:12px;margin-right:4px}.complete{color:var(--accent)}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:10px;background:var(--sub);font:13px/1.5 ui-monospace,monospace}code em{font-style:normal;color:var(--accent)}code b{color:var(--accent)}
+.msgfield,.query{display:flex;align-items:center;gap:6px}input,textarea{width:100%;min-width:0;resize:none;font:inherit;line-height:1.4;border:0;background:transparent;color:inherit;padding:5px 2px}
+textarea::placeholder,input::placeholder{color:var(--muted);opacity:1}.asset,.draftchip{display:flex;align-items:center;gap:10px}.thumb{padding:0}.thumb img,.draftchip img{display:block;width:75px;height:44px;object-fit:cover;border-radius:4px}.draftchip img{width:43px;height:28px}.rename{padding:0;font:inherit;font-weight:650}.assetname small{margin-top:3px}
+.listen{display:flex;align-items:center;gap:8px}.listen>.i{width:38px;height:28px}.badge{display:grid;place-items:center;flex:none}
+.menus{display:grid;gap:9px}.menugroup>h3{display:flex;align-items:baseline;gap:8px;margin-bottom:4px}.menugroup h3 small{font-size:10px}
+.menurows{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}.mrow{display:flex;align-items:stretch;min-width:0}
+.btn.leaf{flex:1;align-items:center;padding:4px 5px;font:inherit;line-height:1.16;gap:4px}.btn.leaf span{flex:1;min-width:0}.btn.leaf .i{width:14px;height:14px}
+.leaf small{font-size:10px}.btn.pin-key{align-self:center;flex:none;padding:4px;border:0}.pin-key .i{width:12px;height:12px}.pin-key[aria-pressed=true]{color:var(--accent)}
+
+:root{--ink:#f1f1f1;--muted:#bcbcbc;--accent:#f6f6f6;--edge:#747474;--sub:#242424;--paper:#171717}
+html[data-theme=light]{--ink:#111;--muted:#4d4d4d;--accent:#090909;--edge:#9c9c9c;--sub:#f0f0f0;--paper:#fff}
+.s{border:1px solid var(--edge);border-radius:2px;background:var(--paper);font:13px/1.35 Arial,Helvetica,sans-serif}
+.ledgerhead,.record,.cmd{display:grid;grid-template-columns:79px 1fr}.ledgerhead{border-bottom:2px solid var(--ink);align-items:stretch}
+.ledgerhead .id,.rlabel{font:9px/1.3 ui-monospace,monospace;letter-spacing:.07em;padding:8px 7px;color:var(--muted);border-right:1px solid var(--edge)}
+.ledgerhead .id{color:var(--paper);background:var(--ink);font-weight:700;display:flex;align-items:center;gap:4px}.ledgerhead h2{padding:8px;font:650 16px/1.1 Arial}
+.ledgerhead .i{width:15px;height:15px}.copy,.cmd .acts{padding:8px}.cmd{border-top:1px solid var(--edge)}.cmd .acts{gap:2px}
+.btn,.byline,.fold summary,.draftchip,.rename{border-radius:2px;font:11px/1.3 ui-monospace,monospace}.btn{border:1px solid var(--edge);padding:3px 5px}.btn .i{width:14px;height:14px}
+td,pre,.query,textarea,.listen,.byline,.menurows,.assetname{font-family:ui-monospace,monospace}
+td,th{padding:4px 6px}.btn.primary{background:var(--ink);color:var(--paper)}blockquote{border:1px solid var(--edge);padding:6px}
+.menu-shell .rlabel{width:100%;padding:2px 5px;border-right:0;border-bottom:1px solid var(--edge)}
+.menu-shell .record{display:block}.menus{gap:5px}.menugroup>h3{font:700 10px ui-monospace,monospace;text-transform:uppercase;letter-spacing:.05em}
+.menurows{gap:0}.mrow{border:1px solid var(--edge);margin:0 -1px -1px 0}.mrow .btn{border:none}.mrow .leaf{font-size:11px}.leaf small{font-size:9px}
+</style>
+<section class="s menu-shell" style="--colour:#4b3baf;--pastel:#d8caff"><header class="ledgerhead"><span class="id"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M450-130v-220h60v80h320v60H510v80h-60Zm-320-80v-60h220v60H130Zm160-160v-80H130v-60h160v-80h60v220h-60Zm160-80v-60h380v60H450Zm160-160v-220h60v80h160v60H670v80h-60Zm-480-80v-60h380v60H130Z"/></svg> TOOLS</span><h2>Tools and attachments</h2></header><div class="record"><span class="rlabel">INDEX</span><div class="copy"><div class="menus"><section class="menugroup g0"><h3><span>Composer</span><small>3 pinned</small></h3><div class="menurows"><div class="mrow"><button type="button" class="btn leaf" aria-label="ModelClaude Sonnet High" title="ModelClaude Sonnet High"><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="i agent-logo" aria-hidden="true" focusable="false"><path clip-rule="evenodd" d="M20.998 10.949H24v3.102h-3v3.028h-1.487V20H18v-2.921h-1.487V20H15v-2.921H9V20H7.488v-2.921H6V20H4.487v-2.921H3V14.05H0V10.95h3V5h17.998v5.949zM6 10.949h1.488V8.102H6v2.847zm10.51 0H18V8.102h-1.49v2.847z" fill="#D97757" fill-rule="evenodd" /></svg><span>Model<small>Claude Sonnet High</small></span></button><button type="button" class="btn pin-key" aria-label="Unpin Model from the composer" title="Unpin Model from the composer" aria-pressed="true"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M660-820v60h-40v307l-60-60v-247H400v87l-64.31-64.31-20.3-43H300V-820h360ZM480-90l-30-30v-220H268.46v-60L340-471.54v-62.92l-254.77-256 42.16-42.15 689.84 689.84-43.39 42.15L534.46-340H510v220l-30 30ZM354-400h121.23l-74-73.23L400-446l-46 46Zm126-193Zm-78.77 119.77Z"/></svg></button></div><div class="mrow"><button type="button" class="btn leaf" aria-label="PermissionsFull Access" title="PermissionsFull Access"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M252.31-100q-29.92 0-51.12-21.19Q180-142.39 180-172.31v-375.38q0-29.92 21.19-51.12Q222.39-620 252.31-620H300v-80q0-74.92 52.54-127.46Q405.08-880 480-880q74.92 0 127.46 52.54Q660-774.92 660-700v80h47.69q29.92 0 51.12 21.19Q780-577.61 780-547.69v375.38q0 29.92-21.19 51.12Q737.61-100 707.69-100H252.31Zm0-60h455.38q5.39 0 8.85-3.46t3.46-8.85v-375.38q0-5.39-3.46-8.85t-8.85-3.46H252.31q-5.39 0-8.85 3.46t-3.46 8.85v375.38q0 5.39 3.46 8.85t8.85 3.46ZM480-290q29.15 0 49.58-20.42Q550-330.85 550-360t-20.42-49.58Q509.15-430 480-430t-49.58 20.42Q410-389.15 410-360t20.42 49.58Q450.85-290 480-290ZM360-620h240v-80q0-50-35-85t-85-35q-50 0-85 35t-35 85v80ZM240-160v-400 400Z"/></svg><span>Permissions<small>Full Access</small></span></button><button type="button" class="btn pin-key" aria-label="Pin Permissions to the composer" title="Pin Permissions to the composer" aria-pressed="false"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M620-471.54 691.54-400v60H510v220l-30 30-30-30v-220H268.46v-60L340-471.54V-760h-40v-60h360v60h-40v288.46ZM354-400h252l-46-46v-314H400v314l-46 46Zm126 0Z"/></svg></button></div><div class="mrow"><button type="button" class="btn leaf" aria-label="Plan modeAlt+Shift+P" title="Plan modeAlt+Shift+P"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M293.08-597.69v-60H820v60H293.08Zm0 147.69v-60H820v60H293.08Zm0 147.69v-60H820v60H293.08ZM172.31-595.38q-13.73 0-23.02-9.4t-9.29-23.3q0-13.56 9.29-22.74 9.29-9.18 23.02-9.18t23.02 9.18q9.29 9.18 9.29 22.74 0 13.9-9.29 23.3t-23.02 9.4Zm0 147.3q-13.73 0-23.02-9.18Q140-466.43 140-480q0-14.31 9.29-23.5t23.02-9.19q13.73 0 23.02 9.19t9.29 23.5q0 13.57-9.29 22.74-9.29 9.18-23.02 9.18Zm0 148.08q-13.73 0-23.02-9.4T140-332.69q0-13.57 9.29-22.75t23.02-9.18q13.73 0 23.02 9.18t9.29 22.75q0 13.89-9.29 23.29-9.29 9.4-23.02 9.4Z"/></svg><span>Plan mode<small>Alt+Shift+P</small></span></button><button type="button" class="btn pin-key" aria-label="Pin Plan mode to the composer" title="Pin Plan mode to the composer" aria-pressed="false"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M620-471.54 691.54-400v60H510v220l-30 30-30-30v-220H268.46v-60L340-471.54V-760h-40v-60h360v60h-40v288.46ZM354-400h252l-46-46v-314H400v314l-46 46Zm126 0Z"/></svg></button></div><div class="mrow"><button type="button" class="btn leaf" aria-label="Schedule the next message: click to choose when (usage reset, timer or calendar)" title="Schedule the next message: click to choose when (usage reset, timer or calendar)"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="m618.92-298.92 42.16-42.16L510-492.16V-680h-60v212.15l168.92 168.93ZM480.07-100q-78.84 0-148.21-29.92t-120.68-81.21q-51.31-51.29-81.25-120.63Q100-401.1 100-479.93q0-78.84 29.92-148.21t81.21-120.68q51.29-51.31 120.63-81.25Q401.1-860 479.93-860q78.84 0 148.21 29.92t120.68 81.21q51.31 51.29 81.25 120.63Q860-558.9 860-480.07q0 78.84-29.92 148.21t-81.21 120.68q-51.29 51.31-120.63 81.25Q558.9-100 480.07-100ZM480-480Zm0 320q133 0 226.5-93.5T800-480q0-133-93.5-226.5T480-800q-133 0-226.5 93.5T160-480q0 133 93.5 226.5T480-160Z"/></svg><span>Schedule send</span></button><button type="button" class="btn pin-key" aria-label="Unpin Schedule send from the composer" title="Unpin Schedule send from the composer" aria-pressed="true"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M660-820v60h-40v307l-60-60v-247H400v87l-64.31-64.31-20.3-43H300V-820h360ZM480-90l-30-30v-220H268.46v-60L340-471.54v-62.92l-254.77-256 42.16-42.15 689.84 689.84-43.39 42.15L534.46-340H510v220l-30 30ZM354-400h121.23l-74-73.23L400-446l-46 46Zm126-193Zm-78.77 119.77Z"/></svg></button></div><div class="mrow"><button type="button" class="btn leaf" aria-label="Polish prompt: restructure what you typed (Ctrl+Z undoes it)" title="Polish prompt: restructure what you typed (Ctrl+Z undoes it)"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i "><path d="m18.5 8.6-1.05-2.35L15.1 5.2l2.35-1.075L18.5 1.8l1.05 2.325L21.9 5.2l-2.35 1.05Zm0 13.6-1.05-2.325L15.1 18.8l2.35-1.05 1.05-2.35 1.05 2.35 2.35 1.05-2.35 1.075Zm-9.625-3.4-2.1-4.675L2.1 12l4.675-2.125 2.1-4.675L11 9.875 15.675 12 11 14.125Zm0-3.65 1-2.15 2.15-1-2.15-1-1-2.15-1 2.15-2.15 1 2.15 1Zm0-3.15Z"/></svg><span>Format with LLM</span></button><button type="button" class="btn pin-key" aria-label="Pin Format with LLM to the composer" title="Pin Format with LLM to the composer" aria-pressed="false"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M620-471.54 691.54-400v60H510v220l-30 30-30-30v-220H268.46v-60L340-471.54V-760h-40v-60h360v60h-40v288.46ZM354-400h252l-46-46v-314H400v314l-46 46Zm126 0Z"/></svg></button></div><div class="mrow"><button type="button" class="btn leaf" aria-label="Dictate" title="Dictate"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M480-420q-41.92 0-70.96-29.04Q380-478.08 380-520v-240q0-41.92 29.04-70.96Q438.08-860 480-860q41.92 0 70.96 29.04Q580-801.92 580-760v240q0 41.92-29.04 70.96Q521.92-420 480-420Zm0-220Zm-30 510v-131.85q-99-11.31-164.5-84.92Q220-420.39 220-520h60q0 83 58.5 141.5T480-320q83 0 141.5-58.5T680-520h60q0 99.61-65.5 173.23Q609-273.16 510-261.85V-130h-60Zm30-350q17 0 28.5-11.5T520-520v-240q0-17-11.5-28.5T480-800q-17 0-28.5 11.5T440-760v240q0 17 11.5 28.5T480-480Z"/></svg><span>Dictate</span></button><button type="button" class="btn pin-key" aria-label="Unpin Dictate from the composer" title="Unpin Dictate from the composer" aria-pressed="true"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M660-820v60h-40v307l-60-60v-247H400v87l-64.31-64.31-20.3-43H300V-820h360ZM480-90l-30-30v-220H268.46v-60L340-471.54v-62.92l-254.77-256 42.16-42.15 689.84 689.84-43.39 42.15L534.46-340H510v220l-30 30ZM354-400h121.23l-74-73.23L400-446l-46 46Zm126-193Zm-78.77 119.77Z"/></svg></button></div></div></section><section class="menugroup g1"><h3><span>Attach &amp; CLI tools</span></h3><div class="menurows"><div class="mrow"><button type="button" class="btn leaf" aria-label="Attach files…" title="Attach files…"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M706.92-334.23q0 97.44-67.81 165.83-67.8 68.4-165.07 68.4t-165.27-68.4q-68-68.39-68-165.83v-359.62q0-69.23 48.08-117.69Q336.92-860 406.15-860q69.23 0 117.31 48.46t48.08 117.69v340.39q0 40.61-28.29 69.34-28.3 28.73-68.96 28.73-40.67 0-69.4-28.53-28.73-28.53-28.73-69.54v-351.15h59.99v351.15q0 16.08 10.81 27.08t26.89 11q16.07 0 26.88-11 10.81-11 10.81-27.08v-340.77q-.62-44.31-30.78-75.04Q450.6-800 406.15-800q-44.26 0-74.82 30.92-30.56 30.93-30.56 75.23v359.62q-.62 72.54 50.15 123.38Q401.69-160 474.18-160q71.46 0 121.49-50.85 50.02-50.84 51.25-123.38v-370.38h60v370.38Z"/></svg><span>Attach files…</span></button><button type="button" class="btn pin-key" aria-label="Pin Attach files… to the composer" title="Pin Attach files… to the composer" aria-pressed="false"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M620-471.54 691.54-400v60H510v220l-30 30-30-30v-220H268.46v-60L340-471.54V-760h-40v-60h360v60h-40v288.46ZM354-400h252l-46-46v-314H400v314l-46 46Zm126 0Z"/></svg></button></div><div class="mrow"><button type="button" class="btn leaf" aria-label="Secure Text Transfer…Encrypt to a file" title="Secure Text Transfer…Encrypt to a file"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M252.31-100q-29.92 0-51.12-21.19Q180-142.39 180-172.31v-375.38q0-29.92 21.19-51.12Q222.39-620 252.31-620H300v-80q0-74.92 52.54-127.46Q405.08-880 480-880q74.92 0 127.46 52.54Q660-774.92 660-700v80h47.69q29.92 0 51.12 21.19Q780-577.61 780-547.69v375.38q0 29.92-21.19 51.12Q737.61-100 707.69-100H252.31Zm0-60h455.38q5.39 0 8.85-3.46t3.46-8.85v-375.38q0-5.39-3.46-8.85t-8.85-3.46H252.31q-5.39 0-8.85 3.46t-3.46 8.85v375.38q0 5.39 3.46 8.85t8.85 3.46ZM480-290q29.15 0 49.58-20.42Q550-330.85 550-360t-20.42-49.58Q509.15-430 480-430t-49.58 20.42Q410-389.15 410-360t20.42 49.58Q450.85-290 480-290ZM360-620h240v-80q0-50-35-85t-85-35q-50 0-85 35t-35 85v80ZM240-160v-400 400Z"/></svg><span>Secure Text Transfer…<small>Encrypt to a file</small></span></button></div><div class="mrow"><button type="button" class="btn leaf" aria-label="Secret Drop…Keychain secret" title="Secret Drop…Keychain secret"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M252.31-100q-29.92 0-51.12-21.19Q180-142.39 180-172.31v-375.38q0-29.92 21.19-51.12Q222.39-620 252.31-620H300v-80q0-74.92 52.54-127.46Q405.08-880 480-880q74.92 0 127.46 52.54Q660-774.92 660-700v80h47.69q29.92 0 51.12 21.19Q780-577.61 780-547.69v375.38q0 29.92-21.19 51.12Q737.61-100 707.69-100H252.31Zm0-60h455.38q5.39 0 8.85-3.46t3.46-8.85v-375.38q0-5.39-3.46-8.85t-8.85-3.46H252.31q-5.39 0-8.85 3.46t-3.46 8.85v375.38q0 5.39 3.46 8.85t8.85 3.46ZM480-290q29.15 0 49.58-20.42Q550-330.85 550-360t-20.42-49.58Q509.15-430 480-430t-49.58 20.42Q410-389.15 410-360t20.42 49.58Q450.85-290 480-290ZM360-620h240v-80q0-50-35-85t-85-35q-50 0-85 35t-35 85v80ZM240-160v-400 400Z"/></svg><span>Secret Drop…<small>Keychain secret</small></span></button></div><div class="mrow"><button type="button" class="btn leaf" aria-label="SketchDraw a sketch" title="SketchDraw a sketch"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M200-200h50.46l409.46-409.46-50.46-50.46L200-250.46V-200Zm-60 60v-135.38l527.62-527.39q9.07-8.24 20.03-12.73 10.97-4.5 23-4.5t23.3 4.27q11.28 4.27 19.97 13.58l48.85 49.46q9.31 8.69 13.27 20 3.96 11.31 3.96 22.62 0 12.07-4.12 23.03-4.12 10.97-13.11 20.04L275.38-140H140Zm620.38-570.15-50.23-50.23 50.23 50.23Zm-126.13 75.9-24.79-25.67 50.46 50.46-25.67-24.79Z"/></svg><span>Sketch<small>Draw a sketch</small></span></button><button type="button" class="btn pin-key" aria-label="Pin Sketch to the composer" title="Pin Sketch to the composer" aria-pressed="false"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M620-471.54 691.54-400v60H510v220l-30 30-30-30v-220H268.46v-60L340-471.54V-760h-40v-60h360v60h-40v288.46ZM354-400h252l-46-46v-314H400v314l-46 46Zm126 0Z"/></svg></button></div><div class="mrow"><button type="button" class="btn leaf" aria-label="Add MCP server…" title="Add MCP server…"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M450-450H220v-60h230v-230h60v230h230v60H510v230h-60v-230Z"/></svg><span>Add MCP server…</span></button><button type="button" class="btn pin-key" aria-label="Pin Add MCP server… to the composer" title="Pin Add MCP server… to the composer" aria-pressed="false"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M620-471.54 691.54-400v60H510v220l-30 30-30-30v-220H268.46v-60L340-471.54V-760h-40v-60h360v60h-40v288.46ZM354-400h252l-46-46v-314H400v314l-46 46Zm126 0Z"/></svg></button></div><div class="mrow"><button type="button" class="btn leaf" aria-label="Apps &amp; MCP…2 MCP · 1 plugins" title="Apps &amp; MCP…2 MCP · 1 plugins"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M450-130v-220h60v80h320v60H510v80h-60Zm-320-80v-60h220v60H130Zm160-160v-80H130v-60h160v-80h60v220h-60Zm160-80v-60h380v60H450Zm160-160v-220h60v80h160v60H670v80h-60Zm-480-80v-60h380v60H130Z"/></svg><span>Apps &amp; MCP…<small>2 MCP · 1 plugins</small></span></button><button type="button" class="btn pin-key" aria-label="Pin Apps &amp; MCP… to the composer" title="Pin Apps &amp; MCP… to the composer" aria-pressed="false"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M620-471.54 691.54-400v60H510v220l-30 30-30-30v-220H268.46v-60L340-471.54V-760h-40v-60h360v60h-40v288.46ZM354-400h252l-46-46v-314H400v314l-46 46Zm126 0Z"/></svg></button></div><div class="mrow"><button type="button" class="btn leaf" aria-label="Git worktree…" title="Git worktree…"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M172.31-180Q142-180 121-201q-21-21-21-51.31v-455.38Q100-738 121-759q21-21 51.31-21h219.61l80 80h315.77Q818-700 839-679q21 21 21 51.31v375.38Q860-222 839-201q-21 21-51.31 21H172.31Zm0-60h615.38q5.39 0 8.85-3.46t3.46-8.85v-375.38q0-5.39-3.46-8.85t-8.85-3.46H447.38l-80-80H172.31q-5.39 0-8.85 3.46t-3.46 8.85v455.38q0 5.39 3.46 8.85t8.85 3.46ZM160-240v-480 480Z"/></svg><span>Git worktree…</span></button><button type="button" class="btn pin-key" aria-label="Pin Git worktree… to the composer" title="Pin Git worktree… to the composer" aria-pressed="false"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M620-471.54 691.54-400v60H510v220l-30 30-30-30v-220H268.46v-60L340-471.54V-760h-40v-60h360v60h-40v288.46ZM354-400h252l-46-46v-314H400v314l-46 46Zm126 0Z"/></svg></button></div><div class="mrow"><button type="button" class="btn leaf" aria-label="Parallel split / Routine…" title="Parallel split / Routine…"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M71.93-187.69v-88.93q0-30.92 15.96-55.19 15.96-24.27 42.63-37.76 57.02-27.89 114.67-43.01 57.66-15.11 126.73-15.11 69.08 0 126.73 15.11 57.66 15.12 114.68 43.01 26.67 13.49 42.63 37.76 15.96 24.27 15.96 55.19v88.93H71.93Zm679.99 0v-93.85q0-39.38-19.28-75.07-19.29-35.68-54.72-61.23 40.23 6 76.39 18.57 36.15 12.58 69 29.73 31 16.54 47.88 38.99 16.88 22.44 16.88 49.01v93.85H751.92Zm-380-304.62q-57.75 0-98.87-41.12-41.12-41.13-41.12-98.88 0-57.75 41.12-98.87 41.12-41.13 98.87-41.13 57.75 0 98.88 41.13 41.12 41.12 41.12 98.87 0 57.75-41.12 98.88-41.13 41.12-98.88 41.12Zm345.38-140q0 57.75-41.12 98.88-41.12 41.12-98.87 41.12-6.77 0-17.23-1.54-10.47-1.54-17.23-3.38 23.66-28.45 36.37-63.12 12.7-34.67 12.7-72 0-37.34-12.96-71.73-12.96-34.38-36.11-63.3 8.61-3.08 17.23-4 8.61-.93 17.23-.93 57.75 0 98.87 41.13 41.12 41.12 41.12 98.87ZM131.92-247.69h480v-28.93q0-12.53-6.27-22.3-6.26-9.77-19.88-17.08-49.38-25.46-101.69-38.58-52.31-13.11-112.16-13.11-59.84 0-112.15 13.11-52.31 13.12-101.69 38.58-13.62 7.31-19.89 17.08-6.27 9.77-6.27 22.3v28.93Zm240-304.62q33 0 56.5-23.5t23.5-56.5q0-33-23.5-56.5t-56.5-23.5q-33 0-56.5 23.5t-23.5 56.5q0 33 23.5 56.5t56.5 23.5Zm0 304.62Zm0-384.62Z"/></svg><span>Parallel split / Routine…</span></button><button type="button" class="btn pin-key" aria-label="Pin Parallel split / Routine… to the composer" title="Pin Parallel split / Routine… to the composer" aria-pressed="false"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M620-471.54 691.54-400v60H510v220l-30 30-30-30v-220H268.46v-60L340-471.54V-760h-40v-60h360v60h-40v288.46ZM354-400h252l-46-46v-314H400v314l-46 46Zm126 0Z"/></svg></button></div><div class="mrow"><button type="button" class="btn leaf" aria-label="Manage skills &amp; icons…3" title="Manage skills &amp; icons…3"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="m387.69-100-15.23-121.85q-16.07-5.38-32.96-15.07-16.88-9.7-30.19-20.77L196.46-210l-92.3-160 97.61-73.77q-1.38-8.92-1.96-17.92-.58-9-.58-17.93 0-8.53.58-17.34t1.96-19.27L104.16-590l92.3-159.23 112.46 47.31q14.47-11.46 30.89-20.96t32.27-15.27L387.69-860h184.62l15.23 122.23q18 6.54 32.57 15.27 14.58 8.73 29.43 20.58l114-47.31L855.84-590l-99.15 74.92q2.15 9.69 2.35 18.12.19 8.42.19 16.96 0 8.15-.39 16.58-.38 8.42-2.76 19.27L854.46-370l-92.31 160-112.61-48.08q-14.85 11.85-30.31 20.96-15.46 9.12-31.69 14.89L572.31-100H387.69ZM440-160h78.62L533-267.15q30.62-8 55.96-22.73 25.35-14.74 48.89-37.89L737.23-286l39.39-68-86.77-65.38q5-15.54 6.8-30.47 1.81-14.92 1.81-30.15 0-15.62-1.81-30.15-1.8-14.54-6.8-29.7L777.38-606 738-674l-100.54 42.38q-20.08-21.46-48.11-37.92-28.04-16.46-56.73-23.31L520-800h-79.38l-13.24 106.77q-30.61 7.23-56.53 22.15-25.93 14.93-49.47 38.46L222-674l-39.38 68L269-541.62q-5 14.24-7 29.62t-2 32.38q0 15.62 2 30.62 2 15 6.62 29.62l-86 65.38L222-286l99-42q22.77 23.38 48.69 38.31 25.93 14.92 57.31 22.92L440-160Zm40.46-200q49.92 0 84.96-35.04 35.04-35.04 35.04-84.96 0-49.92-35.04-84.96Q530.38-600 480.46-600q-50.54 0-85.27 35.04T360.46-480q0 49.92 34.73 84.96Q429.92-360 480.46-360ZM480-480Z"/></svg><span>Manage skills &amp; icons…<small>3</small></span></button><button type="button" class="btn pin-key" aria-label="Pin Manage skills &amp; icons… to the composer" title="Pin Manage skills &amp; icons… to the composer" aria-pressed="false"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M620-471.54 691.54-400v60H510v220l-30 30-30-30v-220H268.46v-60L340-471.54V-760h-40v-60h360v60h-40v288.46ZM354-400h252l-46-46v-314H400v314l-46 46Zm126 0Z"/></svg></button></div></div></section><section class="menugroup g2"><h3><span>Skills</span><small>1 pinned</small></h3><div class="menurows"><div class="mrow"><button type="button" class="btn leaf" aria-label="Verify consequential issues before committing or releasing" title="Verify consequential issues before committing or releasing"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M382-253.85 168.62-467.23 211.38-510 382-339.38 748.62-706l42.76 42.77L382-253.85Z"/></svg><span>ship-check<small>SC</small></span></button><button type="button" class="btn pin-key" aria-label="Unpin ship-check from the composer" title="Unpin ship-check from the composer" aria-pressed="true"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M660-820v60h-40v307l-60-60v-247H400v87l-64.31-64.31-20.3-43H300V-820h360ZM480-90l-30-30v-220H268.46v-60L340-471.54v-62.92l-254.77-256 42.16-42.15 689.84 689.84-43.39 42.15L534.46-340H510v220l-30 30ZM354-400h121.23l-74-73.23L400-446l-46 46Zm126-193Zm-78.77 119.77Z"/></svg></button></div><div class="mrow"><button type="button" class="btn leaf" aria-label="Polished UI layout, visual direction, and responsive verification" title="Polished UI layout, visual direction, and responsive verification"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M340-140v-60h80v-80H172.31Q142-280 121-301q-21-21-21-51.31v-395.38Q100-778 121-799q21-21 51.31-21h615.38Q818-820 839-799q21 21 21 51.31v395.38Q860-322 839-301q-21 21-51.31 21H540v80h80v60H340ZM172.31-340h615.38q4.62 0 8.46-3.84 3.85-3.85 3.85-8.47v-395.38q0-4.62-3.85-8.46-3.84-3.85-8.46-3.85H172.31q-4.62 0-8.46 3.85-3.85 3.84-3.85 8.46v395.38q0 4.62 3.85 8.47 3.84 3.84 8.46 3.84ZM160-340v-420 420Z"/></svg><span>web-frontend-design<small>WF</small></span></button><button type="button" class="btn pin-key" aria-label="Pin web-frontend-design to the composer" title="Pin web-frontend-design to the composer" aria-pressed="false"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M620-471.54 691.54-400v60H510v220l-30 30-30-30v-220H268.46v-60L340-471.54V-760h-40v-60h360v60h-40v288.46ZM354-400h252l-46-46v-314H400v314l-46 46Zm126 0Z"/></svg></button></div><div class="mrow"><button type="button" class="btn leaf" aria-label="Inspect STEP/OBJ/STL tolerances, wall thickness, and printability" title="Inspect STEP/OBJ/STL tolerances, wall thickness, and printability"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M450-177.23v-285.54L200-607.54v278.62q0 3.07 1.54 5.77 1.54 2.69 4.61 4.61L450-177.23Zm60 0 243.85-141.31q3.07-1.92 4.61-4.61 1.54-2.7 1.54-5.77v-278.62L510-462.77v285.54Zm-30-337.23 247-142.77-240.85-139.31q-3.07-1.92-6.15-1.92-3.08 0-6.15 1.92L233-657.23l247 142.77ZM176.16-265.85q-17.08-9.84-26.62-26.3-9.54-16.47-9.54-36.16v-303.38q0-19.69 9.54-36.16 9.54-16.46 26.62-26.3l267.69-154.08q17.07-9.85 36.15-9.85t36.15 9.85l267.69 154.08q17.08 9.84 26.62 26.3 9.54 16.47 9.54 36.16v303.38q0 19.69-9.54 36.16-9.54 16.46-26.62 26.3L516.15-111.77q-17.07 9.85-36.15 9.85t-36.15-9.85L176.16-265.85ZM480-480Z"/></svg><span>cad-review<small>CR</small></span></button><button type="button" class="btn pin-key" aria-label="Pin cad-review to the composer" title="Pin cad-review to the composer" aria-pressed="false"><svg fill="currentColor" aria-hidden="true" focusable="false" class="i " viewBox="0 -960 960 960"><path d="M620-471.54 691.54-400v60H510v220l-30 30-30-30v-220H268.46v-60L340-471.54V-760h-40v-60h360v60h-40v288.46ZM354-400h252l-46-46v-314H400v314l-46 46Zm126 0Z"/></svg></button></div></div></section></div></div></div></section>
+<!-- Icon provenance: google/material-design-icons @ 10ecc14790612ca8fd164e3f4ffe9c16fc50d5b7 -->
+<template data-icon-license><pre>
+                                 Apache License
+                           Version 2.0, January 2004
+                        http&#58;//www.apache.org/licenses/
+
+   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
+
+   1. Definitions.
+
+      &quot;License&quot; shall mean the terms and conditions for use, reproduction,
+      and distribution as defined by Sections 1 through 9 of this document.
+
+      &quot;Licensor&quot; shall mean the copyright owner or entity authorized by
+      the copyright owner that is granting the License.
+
+      &quot;Legal Entity&quot; shall mean the union of the acting entity and all
+      other entities that control, are controlled by, or are under common
+      control with that entity. For the purposes of this definition,
+      &quot;control&quot; means (i) the power, direct or indirect, to cause the
+      direction or management of such entity, whether by contract or
+      otherwise, or (ii) ownership of fifty percent (50%) or more of the
+      outstanding shares, or (iii) beneficial ownership of such entity.
+
+      &quot;You&quot; (or &quot;Your&quot;) shall mean an individual or Legal Entity
+      exercising permissions granted by this License.
+
+      &quot;Source&quot; form shall mean the preferred form for making modifications,
+      including but not limited to software source code, documentation
+      source, and configuration files.
+
+      &quot;Object&quot; form shall mean any form resulting from mechanical
+      transformation or translation of a Source form, including but
+      not limited to compiled object code, generated documentation,
+      and conversions to other media types.
+
+      &quot;Work&quot; shall mean the work of authorship, whether in Source or
+      Object form, made available under the License, as indicated by a
+      copyright notice that is included in or attached to the work
+      (an example is provided in the Appendix below).
+
+      &quot;Derivative Works&quot; shall mean any work, whether in Source or Object
+      form, that is based on (or derived from) the Work and for which the
+      editorial revisions, annotations, elaborations, or other modifications
+      represent, as a whole, an original work of authorship. For the purposes
+      of this License, Derivative Works shall not include works that remain
+      separable from, or merely link (or bind by name) to the interfaces of,
+      the Work and Derivative Works thereof.
+
+      &quot;Contribution&quot; shall mean any work of authorship, including
+      the original version of the Work and any modifications or additions
+      to that Work or Derivative Works thereof, that is intentionally
+      submitted to Licensor for inclusion in the Work by the copyright owner
+      or by an individual or Legal Entity authorized to submit on behalf of
+      the copyright owner. For the purposes of this definition, &quot;submitted&quot;
+      means any form of electronic, verbal, or written communication sent
+      to the Licensor or its representatives, including but not limited to
+      communication on electronic mailing lists, source code control systems,
+      and issue tracking systems that are managed by, or on behalf of, the
+      Licensor for the purpose of discussing and improving the Work, but
+      excluding communication that is conspicuously marked or otherwise
+      designated in writing by the copyright owner as &quot;Not a Contribution.&quot;
+
+      &quot;Contributor&quot; shall mean Licensor and any individual or Legal Entity
+      on behalf of whom a Contribution has been received by Licensor and
+      subsequently incorporated within the Work.
+
+   2. Grant of Copyright License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      copyright license to reproduce, prepare Derivative Works of,
+      publicly display, publicly perform, sublicense, and distribute the
+      Work and such Derivative Works in Source or Object form.
+
+   3. Grant of Patent License. Subject to the terms and conditions of
+      this License, each Contributor hereby grants to You a perpetual,
+      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
+      (except as stated in this section) patent license to make, have made,
+      use, offer to sell, sell, import, and otherwise transfer the Work,
+      where such license applies only to those patent claims licensable
+      by such Contributor that are necessarily infringed by their
+      Contribution(s) alone or by combination of their Contribution(s)
+      with the Work to which such Contribution(s) was submitted. If You
+      institute patent litigation against any entity (including a
+      cross-claim or counterclaim in a lawsuit) alleging that the Work
+      or a Contribution incorporated within the Work constitutes direct
+      or contributory patent infringement, then any patent licenses
+      granted to You under this License for that Work shall terminate
+      as of the date such litigation is filed.
+
+   4. Redistribution. You may reproduce and distribute copies of the
+      Work or Derivative Works thereof in any medium, with or without
+      modifications, and in Source or Object form, provided that You
+      meet the following conditions&#58;
+
+      (a) You must give any other recipients of the Work or
+          Derivative Works a copy of this License; and
+
+      (b) You must cause any modified files to carry prominent notices
+          stating that You changed the files; and
+
+      (c) You must retain, in the Source form of any Derivative Works
+          that You distribute, all copyright, patent, trademark, and
+          attribution notices from the Source form of the Work,
+          excluding those notices that do not pertain to any part of
+          the Derivative Works; and
+
+      (d) If the Work includes a &quot;NOTICE&quot; text file as part of its
+          distribution, then any Derivative Works that You distribute must
+          include a readable copy of the attribution notices contained
+          within such NOTICE file, excluding those notices that do not
+          pertain to any part of the Derivative Works, in at least one
+          of the following places&#58; within a NOTICE text file distributed
+          as part of the Derivative Works; within the Source form or
+          documentation, if provided along with the Derivative Works; or,
+          within a display generated by the Derivative Works, if and
+          wherever such third-party notices normally appear. The contents
+          of the NOTICE file are for informational purposes only and
+          do not modify the License. You may add Your own attribution
+          notices within Derivative Works that You distribute, alongside
+          or as an addendum to the NOTICE text from the Work, provided
+          that such additional attribution notices cannot be construed
+          as modifying the License.
+
+      You may add Your own copyright statement to Your modifications and
+      may provide additional or different license terms and conditions
+      for use, reproduction, or distribution of Your modifications, or
+      for any such Derivative Works as a whole, provided Your use,
+      reproduction, and distribution of the Work otherwise complies with
+      the conditions stated in this License.
+
+   5. Submission of Contributions. Unless You explicitly state otherwise,
+      any Contribution intentionally submitted for inclusion in the Work
+      by You to the Licensor shall be under the terms and conditions of
+      this License, without any additional terms or conditions.
+      Notwithstanding the above, nothing herein shall supersede or modify
+      the terms of any separate license agreement you may have executed
+      with Licensor regarding such Contributions.
+
+   6. Trademarks. This License does not grant permission to use the trade
+      names, trademarks, service marks, or product names of the Licensor,
+      except as required for reasonable and customary use in describing the
+      origin of the Work and reproducing the content of the NOTICE file.
+
+   7. Disclaimer of Warranty. Unless required by applicable law or
+      agreed to in writing, Licensor provides the Work (and each
+      Contributor provides its Contributions) on an &quot;AS IS&quot; BASIS,
+      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
+      implied, including, without limitation, any warranties or conditions
+      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
+      PARTICULAR PURPOSE. You are solely responsible for determining the
+      appropriateness of using or redistributing the Work and assume any
+      risks associated with Your exercise of permissions under this License.
+
+   8. Limitation of Liability. In no event and under no legal theory,
+      whether in tort (including negligence), contract, or otherwise,
+      unless required by applicable law (such as deliberate and grossly
+      negligent acts) or agreed to in writing, shall any Contributor be
+      liable to You for damages, including any direct, indirect, special,
+      incidental, or consequential damages of any character arising as a
+      result of this License or out of the use or inability to use the
+      Work (including but not limited to damages for loss of goodwill,
+      work stoppage, computer failure or malfunction, or any and all
+      other commercial damages or losses), even if such Contributor
+      has been advised of the possibility of such damages.
+
+   9. Accepting Warranty or Additional Liability. While redistributing
+      the Work or Derivative Works thereof, You may choose to offer,
+      and charge a fee for, acceptance of support, warranty, indemnity,
+      or other liability obligations and/or rights consistent with this
+      License. However, in accepting such obligations, You may act only
+      on Your own behalf and on Your sole responsibility, not on behalf
+      of any other Contributor, and only if You agree to indemnify,
+      defend, and hold each Contributor harmless for any liability
+      incurred by, or claims asserted against, such Contributor by reason
+      of your accepting any such warranty or additional liability.
+
+   END OF TERMS AND CONDITIONS
+
+   APPENDIX&#58; How to apply the Apache License to your work.
+
+      To apply the Apache License to your work, attach the following
+      boilerplate notice, with the fields enclosed by brackets &quot;[]&quot;
+      replaced with your own identifying information. (Don&#x27;t include
+      the brackets!)  The text should be enclosed in the appropriate
+      comment syntax for the file format. We also recommend that a
+      file or class name and description of purpose be included on the
+      same &quot;printed page&quot; as the copyright notice for easier
+      identification within third-party archives.
+
+   Copyright [yyyy] [name of copyright owner]
+
+   Licensed under the Apache License, Version 2.0 (the &quot;License&quot;);
+   you may not use this file except in compliance with the License.
+   You may obtain a copy of the License at
+
+       http&#58;//www.apache.org/licenses/LICENSE-2.0
+
+   Unless required by applicable law or agreed to in writing, software
+   distributed under the License is distributed on an &quot;AS IS&quot; BASIS,
+   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+   See the License for the specific language governing permissions and
+   limitations under the License.</pre></template>

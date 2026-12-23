@@ -72,6 +72,7 @@
   padding: 0;
   border: 0;
   border-radius: 12px;
+  corner-shape: squircle;
   background: rgb(var(--ink) / 0.05);
   color: var(--text-secondary);
   font: 500 12px var(--font-text);
@@ -99,6 +100,7 @@
   padding: 0 10px;
   border: 0;
   border-radius: 12px;
+  corner-shape: squircle;
   background: rgb(var(--ink) / 0.05);
   color: var(--text-secondary);
   font: 500 11.5px var(--font-text);
@@ -112,7 +114,7 @@
 .timer-window-dot { width: 8px; height: 8px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px rgb(var(--ink) / 0.3); }
 .timer-window.is-sel .timer-window-dot { background: #64d2ff; box-shadow: none; }
 .timer-window .timer-bar { height: 5px; border-radius: 999px; background: rgb(var(--ink) / 0.09); overflow: hidden; }
-.timer-window .timer-bar b { display: block; width: calc(var(--pct, 0) * 1%); height: 100%; border-radius: inherit; background: #8e8e93; }
+.timer-window .timer-bar b { display: block; width: calc(var(--pct, 0) * 1%); height: 100%; border-radius: inherit; corner-shape: inherit; background: #8e8e93; }
 .timer-window.is-sel .timer-bar b { background: #64d2ff; }
 .timer-window.is-low .timer-bar b { background: #ff9f0a; }
 .timer-window-pct { text-align: right; font-weight: 600; color: var(--text-primary); }

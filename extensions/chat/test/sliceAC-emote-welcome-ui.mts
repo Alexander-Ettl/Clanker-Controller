@@ -61,7 +61,7 @@ try {
       { type: 'applyExperiencePreset', preset: 'simple' },
     );
 
-    // 2. Active turn at Level 1 + Emote: rounded activity pill (💡 -> 🔨 -> 🧪) + user tapback reaction (👍)
+    // 2. Active turn at Level 1 + Emote: rounded activity pill (💡 -> 🚀 -> 🧪) + user tapback reaction (👍)
     const now = await page.evaluate(() => Date.now());
     await send({
       type: 'chatLoaded',
@@ -86,10 +86,10 @@ try {
     await page.clock.runFor(100);
     assert.equal(await page.locator('.msg-group-user .msg-reaction').textContent(), '👍');
 
-    // Live turn_emote swaps emoji cleanly: 💡 -> 🔨 -> 🧪
-    await send({ type: 'turn_emote', emoji: '🔨' });
+    // Live turn_emote swaps emoji cleanly: 💡 -> 🚀 -> 🧪
+    await send({ type: 'turn_emote', emoji: '🚀' });
     await page.clock.runFor(100);
-    assert.equal(await pill.locator('.pending-emote').textContent(), '🔨');
+    assert.equal(await pill.locator('.pending-emote').textContent(), '🚀');
 
     await send({ type: 'turn_emote', emoji: '🧪' });
     await page.clock.runFor(100);
@@ -109,7 +109,7 @@ try {
 
     // 3. Active turn at Level 2 + Emote: emoji + short human verb (⚙️ Running tool)
     await send({ type: 'detailLevel', level: 2 });
-    await send({ type: 'turn_emote', emoji: '🔨' });
+    await send({ type: 'turn_emote', emoji: '🚀' });
     await send({
       type: 'tool_start',
       toolId: 't-mcp',
@@ -120,7 +120,7 @@ try {
     await page.clock.runFor(1100);
     assert.equal(await pill.evaluate((el) => el.classList.contains('is-emote')), true);
     assert.equal(await pill.evaluate((el) => el.classList.contains('is-emote-only')), false, 'Level 2 shows emoji + short verb');
-    // A tool's emoji follows its label: a leftover live emoji (🔨) must not sit beside "Running tool".
+    // A tool's emoji follows its label: a leftover live emoji (🚀) must not sit beside "Running tool".
     assert.equal(await pill.locator('.pending-emote').textContent(), '⚙️');
     assert.equal(await pill.locator('.pending-label').textContent(), 'Running tool');
     // The host's tool emoji (source: deterministic) never reaches the pill; the shell's ⚡ stuck to every later phase.

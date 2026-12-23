@@ -1,0 +1,140 @@
+<!-- Folio Frame · idea: Fit the audio clip player into a concentric pill capsule with play on the left, live waveform in the center, and compact controls on the right. · Tabler Icons, MIT -->
+<style>
+.folio {
+  --ink:light-dark(#19191b,#f5f5f6);
+  --dim:light-dark(#57585e,#a7a9b2);
+  --edge:light-dark(#d5d5d8,#3b3d45);
+  --face:light-dark(#fafaf9,#1e2025);
+  --chip:light-dark(#ececef,#2d2f36);
+  --accent:light-dark(#c2410c,#ff8c57);
+  position:relative; isolation:isolate; box-sizing:border-box;
+  color:var(--ink); font:500 13px/1.3 system-ui,sans-serif;
+  font-variant-numeric:tabular-nums; min-width:0;
+}
+.folio * { box-sizing:border-box; min-width:0; }
+.pill-player {
+  display:flex; align-items:center; gap:12px;
+  min-height:66px; padding:9px 11px 9px 9px;
+  background:var(--face); border-radius:999px; corner-shape:round;
+  box-shadow:inset 0 0 0 1px light-dark(rgb(0 0 0 / .11),rgb(255 255 255 / .13));
+}
+.folio button {
+  appearance:none; background:none; color:inherit; border:none; font:inherit;
+  display:inline-flex; align-items:center; justify-content:center; gap:4px; flex:none;
+  width:32px; height:32px; padding:0; border-radius:50%; corner-shape:round; cursor:pointer;
+}
+.folio button svg { width:16px; height:16px; stroke-width:1.8; flex:none; }
+.folio button:hover { background:color-mix(in srgb,currentColor 11%,transparent); }
+.folio button:active { background:color-mix(in srgb,currentColor 18%,transparent); }
+.folio :focus-visible { outline:2px solid #559aff; outline-offset:1px; }
+.play-btn {
+  width:48px !important; height:48px !important;
+  background:var(--ink) !important; color:var(--face) !important;
+  box-shadow:0 1px 4px rgb(0 0 0 / .22);
+}
+.play-btn svg { width:20px !important; height:20px !important; translate:1px 0; }
+.center { flex:1; display:grid; gap:5px; padding-block:1px; }
+.meta { display:flex; align-items:center; gap:6px; min-height:16px; }
+.meta .note { width:14px; height:14px; color:var(--accent); flex:none; }
+.title {
+  font-size:12.5px; font-weight:620; letter-spacing:-.015em; margin:0;
+  white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+}
+.meta time {
+  margin-left:auto; font-size:11.5px; color:var(--ink); white-space:nowrap; flex:none;
+}
+.meta time span { color:var(--dim); }
+.speed {
+  width:auto !important; height:20px !important; padding:0 6px !important;
+  border-radius:999px !important; background:var(--chip) !important;
+  color:var(--ink); font-size:11px; font-weight:620;
+}
+.waveform { display:block; width:100%; height:24px; cursor:pointer; }
+.waveform rect { fill:var(--dim); opacity:.42; }
+.waveform rect:nth-child(-n+29) { fill:var(--accent); opacity:1; }
+.right-tools {
+  display:flex; align-items:center; gap:2px; padding:3px;
+  border-radius:999px; corner-shape:round;
+  background:light-dark(rgb(0 0 0 / .05),rgb(255 255 255 / .06));
+  box-shadow:inset 0 0 0 1px light-dark(rgb(0 0 0 / .06),rgb(255 255 255 / .08));
+}
+.right-tools button { width:30px; height:30px; color:var(--dim); }
+.right-tools button:hover { color:var(--ink); }
+.more-btn { display:none !important; }
+@media(max-width:440px) {
+  .pill-player { gap:9px; min-height:60px; padding:8px 9px 8px 8px; }
+  .play-btn { width:44px !important; height:44px !important; }
+  .opt-mid { display:none !important; }
+  .more-btn { display:inline-flex !important; }
+}
+@media(max-width:340px) {
+  .pill-player { gap:8px; min-height:56px; padding:7px 8px 7px 7px; }
+  .play-btn { width:40px !important; height:40px !important; }
+  .more-btn { width:34px !important; height:34px !important; }
+  .meta .note, .speed, .opt-sm { display:none !important; }
+  .meta time { font-size:11px; }
+}
+</style>
+<article class="folio pill-player" aria-label="voiceover-intro.wav">
+  <button type="button" class="play-btn" data-action="play" aria-label="Play" title="Play">
+    <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M6 4v16a1 1 0 0 0 1.524 .852l13 -8a1 1 0 0 0 0 -1.704l-13 -8a1 1 0 0 0 -1.524 .852z" /></svg>
+  </button>
+  <div class="center">
+    <div class="meta">
+      <svg class="note" xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17a3 3 0 1 0 6 0a3 3 0 0 0 -6 0" /><path d="M13 17a3 3 0 1 0 6 0a3 3 0 0 0 -6 0" /><path d="M9 17v-13h10v13" /><path d="M9 8h10" /></svg>
+      <h2 class="title">Voiceover intro</h2>
+      <time>0:00.8 <span>/ 0:02</span></time>
+      <button type="button" class="speed" data-action="speed" aria-label="Playback speed" title="Playback speed">1×</button>
+    </div>
+    <svg class="waveform" viewBox="0 0 288 26" preserveAspectRatio="none" role="slider" tabindex="0" aria-label="Seek audio" aria-valuenow="0.8" aria-valuemin="0" aria-valuemax="2">
+      <rect x="0" y="10.5" width="2.4" height="5" rx="1.2"/><rect x="4" y="9" width="2.4" height="8" rx="1.2"/><rect x="8" y="8" width="2.4" height="10" rx="1.2"/><rect x="12" y="7" width="2.4" height="12" rx="1.2"/>
+      <rect x="16" y="6.5" width="2.4" height="13" rx="1.2"/><rect x="20" y="7" width="2.4" height="12" rx="1.2"/><rect x="24" y="7.5" width="2.4" height="11" rx="1.2"/><rect x="28" y="8.5" width="2.4" height="9" rx="1.2"/>
+      <rect x="32" y="9" width="2.4" height="8" rx="1.2"/><rect x="36" y="7.5" width="2.4" height="11" rx="1.2"/><rect x="40" y="6" width="2.4" height="14" rx="1.2"/><rect x="44" y="6.5" width="2.4" height="13" rx="1.2"/>
+      <rect x="48" y="8.5" width="2.4" height="9" rx="1.2"/><rect x="52" y="10.5" width="2.4" height="5" rx="1.2"/><rect x="56" y="11.5" width="2.4" height="3" rx="1.2"/><rect x="60" y="11.5" width="2.4" height="3" rx="1.2"/>
+      <rect x="64" y="11" width="2.4" height="4" rx="1.2"/><rect x="68" y="10.5" width="2.4" height="5" rx="1.2"/><rect x="72" y="10" width="2.4" height="6" rx="1.2"/><rect x="76" y="9.5" width="2.4" height="7" rx="1.2"/>
+      <rect x="80" y="8.5" width="2.4" height="9" rx="1.2"/><rect x="84" y="7" width="2.4" height="12" rx="1.2"/><rect x="88" y="6" width="2.4" height="14" rx="1.2"/><rect x="92" y="5" width="2.4" height="16" rx="1.2"/>
+      <rect x="96" y="5.5" width="2.4" height="15" rx="1.2"/><rect x="100" y="6.5" width="2.4" height="13" rx="1.2"/><rect x="104" y="7.5" width="2.4" height="11" rx="1.2"/><rect x="108" y="6.5" width="2.4" height="13" rx="1.2"/>
+      <rect x="112" y="5" width="2.4" height="16" rx="1.2"/><rect x="116" y="4" width="2.4" height="18" rx="1.2"/><rect x="120" y="3.5" width="2.4" height="19" rx="1.2"/><rect x="124" y="4" width="2.4" height="18" rx="1.2"/>
+      <rect x="128" y="5.5" width="2.4" height="15" rx="1.2"/><rect x="132" y="7.5" width="2.4" height="11" rx="1.2"/><rect x="136" y="9.5" width="2.4" height="7" rx="1.2"/><rect x="140" y="11" width="2.4" height="4" rx="1.2"/>
+      <rect x="144" y="11" width="2.4" height="4" rx="1.2"/><rect x="148" y="10.5" width="2.4" height="5" rx="1.2"/><rect x="152" y="10" width="2.4" height="6" rx="1.2"/><rect x="156" y="9" width="2.4" height="8" rx="1.2"/>
+      <rect x="160" y="8" width="2.4" height="10" rx="1.2"/><rect x="164" y="6.5" width="2.4" height="13" rx="1.2"/><rect x="168" y="6" width="2.4" height="14" rx="1.2"/><rect x="172" y="7" width="2.4" height="12" rx="1.2"/>
+      <rect x="176" y="8.5" width="2.4" height="9" rx="1.2"/><rect x="180" y="10.5" width="2.4" height="5" rx="1.2"/><rect x="184" y="11.5" width="2.4" height="3" rx="1.2"/><rect x="188" y="11.5" width="2.4" height="3" rx="1.2"/>
+      <rect x="192" y="11" width="2.4" height="4" rx="1.2"/><rect x="196" y="10" width="2.4" height="6" rx="1.2"/><rect x="200" y="8.5" width="2.4" height="9" rx="1.2"/><rect x="204" y="7" width="2.4" height="12" rx="1.2"/>
+      <rect x="208" y="6.5" width="2.4" height="13" rx="1.2"/><rect x="212" y="7.5" width="2.4" height="11" rx="1.2"/><rect x="216" y="9.5" width="2.4" height="7" rx="1.2"/><rect x="220" y="11" width="2.4" height="4" rx="1.2"/>
+      <rect x="224" y="11" width="2.4" height="4" rx="1.2"/><rect x="228" y="10.5" width="2.4" height="5" rx="1.2"/><rect x="232" y="9.5" width="2.4" height="7" rx="1.2"/><rect x="236" y="8" width="2.4" height="10" rx="1.2"/>
+      <rect x="240" y="5.5" width="2.4" height="15" rx="1.2"/><rect x="244" y="3" width="2.4" height="20" rx="1.2"/><rect x="248" y="1.5" width="2.4" height="23" rx="1.2"/><rect x="252" y="1.5" width="2.4" height="23" rx="1.2"/>
+      <rect x="256" y="3" width="2.4" height="20" rx="1.2"/><rect x="260" y="5.5" width="2.4" height="15" rx="1.2"/><rect x="264" y="7.5" width="2.4" height="11" rx="1.2"/><rect x="268" y="9" width="2.4" height="8" rx="1.2"/>
+      <rect x="272" y="9.5" width="2.4" height="7" rx="1.2"/><rect x="276" y="9.5" width="2.4" height="7" rx="1.2"/><rect x="280" y="10" width="2.4" height="6" rx="1.2"/><rect x="284" y="10.5" width="2.4" height="5" rx="1.2"/>
+      <path d="M115.2 1V25" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round"/>
+    </svg>
+  </div>
+  <div class="right-tools">
+    <button type="button" class="opt-sm" data-action="volume" aria-label="Mute" title="Mute"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 8a5 5 0 0 1 0 8" /><path d="M17.7 5a9 9 0 0 1 0 14" /><path d="M6 15h-2a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1h2l3.5 -4.5a.8 .8 0 0 1 1.5 .5v14a.8 .8 0 0 1 -1.5 .5l-3.5 -4.5" /></svg></button>
+    <button type="button" class="opt-mid" data-action="repeat" aria-label="Loop playback" title="Loop playback"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12v-3a3 3 0 0 1 3 -3h13m-3 -3l3 3l-3 3" /><path d="M20 12v3a3 3 0 0 1 -3 3h-13m3 3l-3 -3l3 -3" /></svg></button>
+    <button type="button" class="opt-mid" data-action="save" aria-label="Download" title="Download"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2" /><path d="M7 11l5 5l5 -5" /><path d="M12 4l0 12" /></svg></button>
+    <button type="button" class="opt-mid" data-action="external" aria-label="Open in editor" title="Open in editor"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6" /><path d="M11 13l9 -9" /><path d="M15 4h5v5" /></svg></button>
+    <button type="button" class="opt-mid" data-action="expand" aria-label="Expand preview" title="Expand preview"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 4l4 0l0 4" /><path d="M14 10l6 -6" /><path d="M8 20l-4 0l0 -4" /><path d="M4 20l6 -6" /></svg></button>
+    <button type="button" class="more-btn" data-action="more" aria-label="More audio actions (loop, download, open, expand)" title="More audio actions"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /><path d="M12 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /><path d="M19 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0" /></svg></button>
+  </div>
+</article>
+<!-- MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE. -->

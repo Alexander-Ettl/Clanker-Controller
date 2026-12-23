@@ -37,9 +37,23 @@
     const rows = turn.table.map(([file, change, tests]) => `| \`${file}\` | ${change} | ${tests} |`).join('\n');
     return `${turn.text}\n\n| File | Change | Tests |\n| --- | --- | --- |\n${rows}`;
   }
+  async function loadScenario() {
+    const cacheKey = '__deckScenarioData';
+    const promiseKey = '__deckScenarioPromise';
+    try {
+      const host = window.parent && window.parent !== window && window.parent.location.origin === location.origin ? window.parent : window;
+      if (host[cacheKey]) return host[cacheKey];
+      if (!host[promiseKey]) host[promiseKey] = fetch('/scenario.json').then((r) => r.json()).then((data) => (host[cacheKey] = data));
+      return await host[promiseKey];
+    } catch {
+      return await (await fetch('/scenario.json')).json();
+    }
+  }
+  const specimenState = new URLSearchParams(location.search).get('state');
+  const needsDeckChat = !specimenState || specimenState === 'active' || specimenState === 'rail' || /^detail-[1-5]$/.test(specimenState);
   async function feed() {
     applyTheme();
-    const scene = await (await fetch('/scenario.json')).json();
+    const scene = await loadScenario();
     const now = Date.now();
     const ago = (minutes) => new Date(now - minutes * 60000).toISOString();
     const nowSec = now / 1000;
@@ -51,6 +65,11 @@
     post({ type: 'project', projects, project: projects.find((_, i) => scene.projects[i].current) || projects[0], chatId: 'live' });
     const sessions = scene.recent.map((r, i) => ({ id: i ? `r${i}` : 'live', title: r.title, models: [r.agent], latestAgent: r.agent, projectId: r.project, projectName: projects.find((p) => p.id === r.project)?.name, updatedAt: ago(i ? 30 * i : 2), running: Boolean(r.running), lastMessage: { role: 'assistant', agent: r.agent, text: r.text } }));
     post({ type: 'history', sessions });
+    if (!needsDeckChat) {
+      // Most Atlas specimens immediately replace the transcript; skip rendering the unused deck chat.
+      post({ type: 'chatLoaded', running: null, chat: { id: 'live', modelId: scene.live.modelId, messages: [], turnQueue: { paused: false, turns: [] } } });
+      return;
+    }
     const messages = [];
     scene.turns.forEach((t, ti) => {
       messages.push({ role: 'user', text: t.user, at: ago(t.userAt) });
@@ -67,6 +86,14 @@
       post({ type: 'subagent_start', id: sub.id, description: sub.title, subagentType: 'general-purpose', agent: sub.agent || scene.live.agent, model: sub.model || scene.live.model, at: now - (sub.startedAgoSec || 60) * 1000 });
     }
   }
-  const start = () => setTimeout(() => feed().catch((error) => console.error(error)), 600);
-  if (document.readyState === 'complete') start(); else window.addEventListener('load', start);
+  const isSpecimen = new URLSearchParams(location.search).has('state');
+  const runFeed = () => feed().catch((error) => console.error(error));
+  if (isSpecimen) {
+    // Wait for load so stylesheets are attached before extension.ts checks link.sheet; skip the 600ms deck delay.
+    if (document.readyState === 'complete') runFeed();
+    else window.addEventListener('load', runFeed, { once: true });
+  } else {
+    const start = () => setTimeout(runFeed, 600);
+    if (document.readyState === 'complete') start(); else window.addEventListener('load', start);
+  }
 })();

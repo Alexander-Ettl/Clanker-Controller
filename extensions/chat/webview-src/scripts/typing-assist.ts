@@ -34,11 +34,13 @@
     getDecorations?: (value: string) => TypingAssistDecoration[];
     onMentionHover?: (span: TypingAssistDecoration | null, rect: DOMRect | null) => void;
     onMentionClick?: (span: TypingAssistDecoration, rect: DOMRect) => void;
+    onLinkClick?: (url: string) => void;
   }
 
   type TypingAssistMarkEl = HTMLSpanElement & {
     issue?: TypingAssistIssue;
     mentionSpan?: TypingAssistDecoration;
+    linkUrl?: string;
   };
 
   function element<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, label = ''): HTMLElementTagNameMap[K] {
@@ -54,13 +56,15 @@
     ignore: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.4 4.1A5.7 5.7 0 0 1 8 3.85c3.25 0 5.35 2.7 5.85 4.15-.22.63-.72 1.5-1.45 2.25"/><path d="M9.6 11.9A5.7 5.7 0 0 1 8 12.15c-3.25 0-5.35-2.7-5.85-4.15.3-.87 1.08-2.08 2.25-2.95"/><path d="M6.75 6.75a1.8 1.8 0 0 0 2.5 2.5"/><path d="m2.5 2.5 11 11"/></svg>',
   };
 
-  window.mountTypingAssist = ({ input, composer, post, chat, project, menusOpen, toast, getDecorations, onMentionHover, onMentionClick }: TypingAssistOptions) => {
+  window.mountTypingAssist = ({ input, composer, post, chat, project, menusOpen, toast, getDecorations, onMentionHover, onMentionClick, onLinkClick }: TypingAssistOptions) => {
     const scrollHost = input.closest('.composer-input-scroll') as HTMLElement | null;
+    const stageHost = input.closest('.composer-input-stage') as HTMLElement | null;
     const mirror = element('div', 'typing-mirror');
     mirror.setAttribute('aria-hidden', 'true');
     const ink = element('div', 'typing-mirror-ink');
     mirror.append(ink);
     input.before(mirror);
+    if (stageHost) stageHost.classList.add('has-rich-mirror');
     const pills = element('div', 'typing-pills');
     pills.setAttribute('aria-label', 'Typing suggestions');
     pills.hidden = true;
@@ -73,6 +77,7 @@
     let prefs: TypingAssistPrefs = {}, timer: ReturnType<typeof setTimeout> | null = null, id = 0, draft = '', spelling: TypingAssistIssue[] = [], grammar: TypingAssistIssue[] = [], options: string[] = [], target: { start: number; prefix: string } | null = null, selected: TypingAssistIssue | null = null, suggestionsId = 0, composing = false;
     let skip = new Set<string>(), held = false, dismissed = false, visible = false, menuKeyboardActive = false, owner: string | null | undefined, lastWidth = -1, measureCtx: CanvasRenderingContext2D | null = null;
     let lastCheckSentAt = 0, lastSpellId = 0, lastGrammarId = 0;
+    let lastRichSignature = '';
     const requestSnapshots = new Map<number, { text: string }>();
     const loggedErrors = new Set<string>();
     const issueKey = (issue, value) => `${issue.start}:${issue.end}:${value.slice(issue.start, issue.end)}`;
@@ -135,7 +140,7 @@
       const walker = document.createTreeWalker(ink, NodeFilter.SHOW_TEXT);
       let node, lastText = null;
       while ((node = walker.nextNode())) {
-        if (node.parentElement?.classList.contains('typing-ghost')) continue;
+        if (node.parentElement?.closest('.typing-ghost, .cm-gh-badge')) continue;
         lastText = node;
         const len = node.nodeValue.length;
         if (remaining <= len) {
@@ -187,17 +192,102 @@
         && options.length && target && draft === input.value && input.selectionStart === draft.length && input.selectionEnd === draft.length;
     }
     const canAccept = () => visible && hasCompletion();
-    function paint() {
+    function appendItalicWords(target: HTMLElement | DocumentFragment, chunk: string) {
+      // Per-word inline-block skewX keeps exact normal glyph advance widths (0.0px caret drift)
+      // while leaving whitespace outside so line wrapping matches the native textarea identically.
+      const parts = chunk.split(/(\s+)/);
+      for (const part of parts) {
+        if (!part) continue;
+        if (/^\s+$/.test(part) || part.length > 20) target.append(document.createTextNode(part));
+        else target.append(element('span', 'cm-em-w', part));
+      }
+    }
+    function appendTextWithIssues(
+      target: HTMLElement | DocumentFragment,
+      value: string,
+      from: number,
+      to: number,
+      issueList: TypingAssistIssue[],
+      italicWords = false,
+    ) {
+      if (to <= from) return;
+      const emitPlain = (text: string) => {
+        if (!text) return;
+        if (italicWords) appendItalicWords(target, text);
+        else target.append(document.createTextNode(text));
+      };
+      let at = from;
+      for (const issue of issueList) {
+        if (issue.end <= at) continue;
+        if (issue.start >= to) break;
+        const s = Math.max(at, issue.start);
+        const e = Math.min(to, issue.end);
+        if (s > at) emitPlain(value.slice(at, s));
+        const mark = element('span', issue.word ? 'typing-spell' : 'typing-grammar') as TypingAssistMarkEl;
+        mark.issue = issue;
+        if (italicWords) appendItalicWords(mark, value.slice(s, e));
+        else mark.textContent = value.slice(s, e);
+        target.append(mark);
+        at = e;
+      }
+      if (at < to) emitPlain(value.slice(at, to));
+    }
+    function buildGithubOriginNode(rawOrigin: string, label: string, compact: boolean) {
+      const wrap = element('span', `cm-gh-origin${compact ? ' is-compact' : ''}`);
+      wrap.append(element('span', 'cm-gh-raw', rawOrigin));
+      const badge = element('span', 'cm-gh-badge');
+      badge.setAttribute('aria-hidden', 'true');
+      badge.innerHTML = (window.ComposerMarkdown?.GITHUB_ICON_SVG || '') + `<span>${label}</span>`;
+      wrap.append(badge);
+      return wrap;
+    }
+    function computeCaretSignature(value: string, decorations: TypingAssistDecoration[], md: { lines: any[]; inline: any[] } | null) {
+      const focused = document.activeElement === input;
+      const selStart = focused ? (input.selectionStart ?? -1) : -1;
+      const selEnd = focused ? (input.selectionEnd ?? selStart) : -1;
+      if (!focused || !md) return `${focused ? 1 : 0}`;
+      const hits: string[] = [];
+      for (let i = 0; i < md.lines.length; i++) {
+        const l = md.lines[i];
+        if (selEnd >= l.start && selStart <= l.end) hits.push(`L${i}`);
+      }
+      for (let i = 0; i < md.inline.length; i++) {
+        const t = md.inline[i];
+        if (selEnd >= t.start && selStart <= t.end) hits.push(`I${i}`);
+      }
+      return `${focused ? 1 : 0}:${hits.join(',')}:${decorations.length}`;
+    }
+    function paint(force = true) {
       const value = input.value;
       const decorations = typeof getDecorations === 'function' ? (getDecorations(value) || []) : [];
-      const rawDraw = draft === value ? issues() : [];
-      // Mention pills win over spell/grammar underlines so @model, @file and #123 never squiggle as typos.
-      const draw = decorations.length
-        ? rawDraw.filter((issue) => !decorations.some((dec) => !(issue.end <= dec.start || issue.start >= dec.end)))
-        : rawDraw;
+      const md = window.ComposerMarkdown?.parseComposerMarkdown ? window.ComposerMarkdown.parseComposerMarkdown(value, decorations) : null;
+      const hasMd = Boolean(md && (md.lines.length || md.inline.length));
+      const focused = document.activeElement === input;
+      const selStart = focused ? (input.selectionStart ?? -1) : -1;
+      const selEnd = focused ? (input.selectionEnd ?? selStart) : -1;
+      const caretIn = (s: number, e: number) => focused && selEnd >= s && selStart <= e;
       const active = hasCompletion();
+      const rawDraw = draft === value ? issues() : [];
+      // Mentions, code spans/blocks, and URLs suppress spell/grammar squiggles so identifiers & links stay clean.
+      const suppressed: Array<{ start: number; end: number }> = decorations.map((d) => ({ start: d.start, end: d.end }));
+      if (md) {
+        for (const l of md.lines) {
+          if (l.kind === 'fence' || l.kind === 'code-block') suppressed.push({ start: l.start, end: l.end });
+        }
+        for (const t of md.inline) {
+          if (t.kind === 'code' || t.kind === 'link') suppressed.push({ start: t.start, end: t.end });
+          else if (t.kind === 'md-link' && typeof t.labelEnd === 'number') suppressed.push({ start: t.labelEnd, end: t.end });
+        }
+      }
+      const draw = suppressed.length
+        ? rawDraw.filter((issue) => !suppressed.some((r) => !(issue.end <= r.start || issue.start >= r.end)))
+        : rawDraw;
+      const sig = `${value}\0${computeCaretSignature(value, decorations, md)}\0${draw.length}\0${active ? options[0] : ''}`;
+      if (!force && sig === lastRichSignature) return;
+      lastRichSignature = sig;
+
       let ghostFits = false;
-      if (!draw.length && !decorations.length && !active) {
+      if (!draw.length && !decorations.length && !hasMd && !active) {
         const text = !value || value.endsWith('\n') ? `${value}\u200b` : value;
         if (ink.childNodes.length === 1 && ink.firstChild.nodeType === 3) {
           if (ink.firstChild.nodeValue !== text) ink.firstChild.nodeValue = text;
@@ -205,31 +295,128 @@
           ink.replaceChildren(document.createTextNode(text));
         }
       } else {
-        const segments: Array<
-          | { start: number; end: number; type: 'mention'; dec: TypingAssistDecoration }
-          | { start: number; end: number; type: 'issue'; issue: TypingAssistIssue }
-        > = [
-          ...decorations.map((dec) => ({ start: dec.start, end: dec.end, type: 'mention' as const, dec })),
-          ...draw.map((issue) => ({ start: issue.start, end: issue.end, type: 'issue' as const, issue })),
-        ].sort((a, b) => a.start - b.start);
-        let at = 0;
-        const nodes = [];
-        for (const seg of segments) {
-          if (seg.start < at || seg.end > value.length || seg.end <= seg.start) continue;
-          if (seg.start > at) nodes.push(document.createTextNode(value.slice(at, seg.start)));
-          if (seg.type === 'mention') {
-            const mark = element('span', `typing-mention is-${seg.dec.kind || 'file'}`, value.slice(seg.start, seg.end)) as TypingAssistMarkEl;
-            mark.dataset.kind = seg.dec.kind || 'file';
-            mark.mentionSpan = seg.dec;
-            nodes.push(mark);
-          } else {
-            const mark = element('span', seg.issue.word ? 'typing-spell' : 'typing-grammar', value.slice(seg.start, seg.end)) as TypingAssistMarkEl;
-            mark.issue = seg.issue;
-            nodes.push(mark);
-          }
-          at = seg.end;
+        const frag = document.createDocumentFragment();
+        const lineByStart = new Map<number, any>();
+        if (md) {
+          for (const l of md.lines) lineByStart.set(l.start, l);
         }
-        if (at < value.length) nodes.push(document.createTextNode(value.slice(at)));
+        type InlineSeg =
+          | { start: number; end: number; type: 'mention'; dec: TypingAssistDecoration }
+          | { start: number; end: number; type: 'md'; tok: any };
+        const allInline: InlineSeg[] = [
+          ...decorations.map((dec) => ({ start: dec.start, end: dec.end, type: 'mention' as const, dec })),
+          ...(md ? md.inline.map((tok: any) => ({ start: tok.start, end: tok.end, type: 'md' as const, tok })) : []),
+        ].sort((a, b) => a.start - b.start);
+
+        let inlineIdx = 0;
+        let pos = 0;
+        while (pos <= value.length) {
+          const nl = value.indexOf('\n', pos);
+          const lineEnd = nl >= 0 ? nl : value.length;
+          const lineMeta = lineByStart.get(pos);
+
+          if (lineMeta && lineMeta.kind === 'fence') {
+            const sp = element('span', `cm-fence-delim${caretIn(lineMeta.start, lineMeta.end) ? ' is-active' : ''}`, value.slice(pos, lineEnd));
+            frag.append(sp);
+          } else if (lineMeta && lineMeta.kind === 'code-block') {
+            frag.append(element('span', 'cm-code-block', value.slice(pos, lineEnd)));
+          } else {
+            let contentStart = pos;
+            let container: HTMLElement | DocumentFragment = frag;
+            if (lineMeta) {
+              const lineActive = caretIn(lineMeta.start, lineMeta.end);
+              if (lineMeta.markerStart > pos) {
+                frag.append(document.createTextNode(value.slice(pos, lineMeta.markerStart)));
+              }
+              if (lineMeta.kind === 'heading') {
+                frag.append(element('span', `cm-delim cm-h-mark${lineActive ? ' is-active' : ''}`, value.slice(lineMeta.markerStart, lineMeta.markerEnd)));
+                const headingWrap = element('span', `cm-heading cm-h${lineMeta.level || 1}`);
+                frag.append(headingWrap);
+                container = headingWrap;
+                contentStart = lineMeta.markerEnd;
+              } else if (lineMeta.kind === 'quote') {
+                frag.append(element('span', `cm-quote-mark${lineActive ? ' is-active' : ''}`, value.slice(lineMeta.markerStart, lineMeta.markerEnd)));
+                const quoteWrap = element('span', 'cm-quote');
+                frag.append(quoteWrap);
+                container = quoteWrap;
+                contentStart = lineMeta.markerEnd;
+              } else if (lineMeta.kind === 'list') {
+                frag.append(element('span', 'cm-list-mark', value.slice(lineMeta.markerStart, lineMeta.markerEnd)));
+                contentStart = lineMeta.markerEnd;
+              }
+            }
+
+            while (inlineIdx < allInline.length && allInline[inlineIdx].end <= contentStart) inlineIdx++;
+            let at = contentStart;
+            while (inlineIdx < allInline.length && allInline[inlineIdx].start < lineEnd) {
+              const seg = allInline[inlineIdx];
+              if (seg.start < at) { inlineIdx++; continue; }
+              if (seg.end > lineEnd) break;
+              if (seg.start > at) appendTextWithIssues(container, value, at, seg.start, draw);
+
+              if (seg.type === 'mention') {
+                const mark = element('span', `typing-mention is-${seg.dec.kind || 'file'}`, value.slice(seg.start, seg.end)) as TypingAssistMarkEl;
+                mark.dataset.kind = seg.dec.kind || 'file';
+                mark.mentionSpan = seg.dec;
+                container.append(mark);
+              } else {
+                const tok = seg.tok;
+                const tokActive = caretIn(tok.start, tok.end);
+                if (tok.kind === 'link') {
+                  const linkEl = element('span', `cm-link${tok.isGithub ? ' is-github' : ''}${tokActive ? ' is-active' : ''}`) as TypingAssistMarkEl;
+                  linkEl.linkUrl = tok.url;
+                  if (tok.isGithub && typeof tok.originStart === 'number' && typeof tok.originEnd === 'number') {
+                    linkEl.append(buildGithubOriginNode(value.slice(tok.originStart, tok.originEnd), tok.originLabel || 'github.com', Boolean(tok.compactOrigin)));
+                    if (tok.originEnd < tok.end) linkEl.append(element('span', 'cm-link-path', value.slice(tok.originEnd, tok.end)));
+                  } else {
+                    if (tok.openEnd > tok.start) linkEl.append(element('span', 'cm-link-scheme', value.slice(tok.start, tok.openEnd)));
+                    linkEl.append(element('span', 'cm-link-path', value.slice(tok.openEnd, tok.end)));
+                  }
+                  container.append(linkEl);
+                } else if (tok.kind === 'md-link') {
+                  const linkEl = element('span', `cm-md-link${tok.isGithub ? ' is-github' : ''}${tokActive ? ' is-active' : ''}`) as TypingAssistMarkEl;
+                  linkEl.linkUrl = tok.url;
+                  linkEl.append(element('span', 'cm-delim', value.slice(tok.start, tok.labelStart)));
+                  const labelEl = element('span', 'cm-md-link-label');
+                  appendTextWithIssues(labelEl, value, tok.labelStart, tok.labelEnd, draw);
+                  linkEl.append(labelEl);
+                  linkEl.append(element('span', 'cm-delim', value.slice(tok.labelEnd, tok.labelEnd + 2)));
+                  const urlStart = tok.labelEnd + 2;
+                  const urlEnd = tok.end - 1;
+                  if (tok.isGithub && typeof tok.originStart === 'number' && typeof tok.originEnd === 'number') {
+                    linkEl.append(buildGithubOriginNode(value.slice(tok.originStart, tok.originEnd), tok.originLabel || 'github.com', Boolean(tok.compactOrigin)));
+                    if (tok.originEnd < urlEnd) linkEl.append(element('span', 'cm-md-link-url', value.slice(tok.originEnd, urlEnd)));
+                  } else {
+                    linkEl.append(element('span', 'cm-md-link-url', value.slice(urlStart, urlEnd)));
+                  }
+                  linkEl.append(element('span', 'cm-delim', value.slice(urlEnd, tok.end)));
+                  container.append(linkEl);
+                } else {
+                  const tokEl = element('span', `cm-tok cm-${tok.kind}${tokActive ? ' is-active' : ''}`);
+                  tokEl.append(element('span', 'cm-delim', value.slice(tok.start, tok.openEnd)));
+                  const bodyEl = element('span', 'cm-body');
+                  if (tok.kind === 'code') {
+                    bodyEl.textContent = value.slice(tok.openEnd, tok.closeStart);
+                  } else {
+                    const useItalic = tok.kind === 'italic' || tok.kind === 'bold-italic';
+                    appendTextWithIssues(bodyEl, value, tok.openEnd, tok.closeStart, draw, useItalic);
+                  }
+                  tokEl.append(bodyEl);
+                  tokEl.append(element('span', 'cm-delim', value.slice(tok.closeStart, tok.end)));
+                  container.append(tokEl);
+                }
+              }
+              at = seg.end;
+              inlineIdx++;
+            }
+            if (at < lineEnd) appendTextWithIssues(container, value, at, lineEnd, draw);
+          }
+
+          if (nl < 0) break;
+          frag.append(document.createTextNode('\n'));
+          pos = nl + 1;
+        }
+
         const suggestionsActive = (typeof prefs?.suggestions === 'boolean' ? prefs.suggestions : true) && Boolean(prefs?.prediction && prefs.prediction !== 'off');
         if (active && suggestionsActive && ['ghost', 'both'].includes(prefs.prediction)) {
           const ghost = options[0].slice(target.prefix.length);
@@ -241,13 +428,13 @@
             const typedWidth = measureCtx.measureText(line).width;
             measureCtx.font = `italic ${measureCtx.font}`;
             if (typedWidth + measureCtx.measureText(ghost).width < input.clientWidth - 14) {
-              nodes.push(element('span', 'typing-ghost', ghost));
+              frag.append(element('span', 'typing-ghost', ghost));
               ghostFits = true;
             }
           }
         }
-        if (!nodes.length || value.endsWith('\n')) nodes.push(document.createTextNode('\u200b'));
-        ink.replaceChildren(...nodes);
+        if (!frag.childNodes.length || value.endsWith('\n')) frag.append(document.createTextNode('\u200b'));
+        ink.replaceChildren(frag);
       }
       const suggestionsActive = (typeof prefs?.suggestions === 'boolean' ? prefs.suggestions : true) && Boolean(prefs?.prediction && prefs.prediction !== 'off');
       const hidePills = !active || !suggestionsActive || !['pills', 'both'].includes(prefs.prediction);
@@ -384,6 +571,15 @@
       return ([...ink.querySelectorAll('span.typing-mention')] as TypingAssistMarkEl[]).find(mark => mark.mentionSpan && [...mark.getClientRects()]
         .some(rect => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom));
     }
+    function linkAt(event: MouseEvent): TypingAssistMarkEl | undefined {
+      if (!onLinkClick) return null;
+      if (scrollHost) {
+        const view = scrollHost.getBoundingClientRect();
+        if (event.clientX < view.left || event.clientX > view.right || event.clientY < view.top || event.clientY > view.bottom) return null;
+      }
+      return ([...ink.querySelectorAll('span.cm-link, span.cm-md-link')] as TypingAssistMarkEl[]).find(mark => mark.linkUrl && [...mark.getClientRects()]
+        .some(rect => event.clientX >= rect.left && event.clientX <= rect.right && event.clientY >= rect.top && event.clientY <= rect.bottom));
+    }
     function dispatchCheck(request, chatId, text, cursor) {
       lastCheckSentAt = Date.now();
       rememberRequest(request, text);
@@ -447,8 +643,10 @@
     input.addEventListener('focus', () => { held = false; paint(); });
     input.addEventListener('blur', () => { held = true; paint(); });
     if (!scrollHost) input.addEventListener('scroll', syncScroll);
-    input.addEventListener('select', () => { if (options.length || visible) paint(); syncMenuWithCaret(); scheduleEnsureCaretVisible(); });
-    input.addEventListener('keyup', () => { if (options.length || visible) paint(); syncMenuWithCaret(); scheduleEnsureCaretVisible(); });
+    input.addEventListener('select', () => { paint(false); syncMenuWithCaret(); scheduleEnsureCaretVisible(); });
+    input.addEventListener('keyup', () => { paint(false); syncMenuWithCaret(); scheduleEnsureCaretVisible(); });
+    input.addEventListener('mouseup', () => { paint(false); });
+    document.addEventListener('selectionchange', () => { if (document.activeElement === input) paint(false); });
     input.addEventListener('contextmenu', event => {
       const mark = markAt(event);
       if (mark) {
@@ -477,10 +675,15 @@
       if (mark) open(mark.issue, mark.getBoundingClientRect(), { focusMenu: false });
       else {
         if (selected) close();
-        if (onMentionClick && (event.ctrlKey || event.metaKey || event.altKey)) {
-          const hit = mentionAt(event);
+        if (event.ctrlKey || event.metaKey || event.altKey) {
+          const hit = onMentionClick ? mentionAt(event) : null;
           if (hit?.mentionSpan) onMentionClick(hit.mentionSpan, hit.getBoundingClientRect());
+          else if (onLinkClick && (event.ctrlKey || event.metaKey)) {
+            const linkHit = linkAt(event);
+            if (linkHit?.linkUrl) onLinkClick(linkHit.linkUrl);
+          }
         }
+        paint(false);
       }
     });
     input.addEventListener('keydown', event => {

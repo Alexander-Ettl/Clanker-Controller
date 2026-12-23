@@ -18,7 +18,7 @@ import { openChat } from './ui-tester/boot.mts';
 
 const require = createRequire(import.meta.url);
 const { PDFDocument } = require('../lib/vendor/pdf-lib/pdf-lib.min.js');
-const { blendToGlb } = require('../lib/blender-preview.ts');
+const { createCadLiveTracker, detectCadActivityStart, detectCadArtifact } = require('../lib/cad-live-preview.ts');
 
 const outDir = path.resolve('out/ui-review/v1-bugfixes');
 await fs.mkdir(outDir, { recursive: true });
@@ -206,20 +206,15 @@ try {
     const blendFile = path.join(root, 'scene_cube.blend');
     const pyFile = path.join(root, 'make_cube.py');
     await fs.writeFile(pyFile, `import bpy\nbpy.ops.wm.save_as_mainfile(filepath=${JSON.stringify(blendFile)})\n`);
-    execFileSync('blender', ['--background', '--factory-startup', '-noaudio', '--python', pyFile], { stdio: 'ignore' });
-    const glb = await blendToGlb(blendFile);
-    assert.ok(glb.size > 64);
-
-    await emit({
-      type: 'liveCadUpdate',
-      kind: '3d',
-      engine: 'blender',
-      filePath: blendFile,
-      name: 'scene_cube.blend',
-      ext: 'blend',
-      revision: 2,
-      stepLabel: 'Running Blender',
-    });
+    // The whole path: a real command, the detector, the host's conversion, and a turn that ends right after.
+    const step = { name: 'Bash', toolId: 'blend', command: `cd ${JSON.stringify(root)} && blender --background --factory-startup -noaudio --python make_cube.py`, startedAt: Date.now() };
+    const tracker = createCadLiveTracker();
+    assert.equal(detectCadActivityStart(step, tracker)?.engine, 'blender');
+    const output = execFileSync('blender', ['--background', '--factory-startup', '-noaudio', '--python', pyFile], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const artifact = detectCadArtifact({ ...step, output }, tracker, os.homedir());
+    assert.equal(artifact?.filePath, blendFile);
+    await emit({ type: 'liveCadUpdate', ...artifact });
+    await emit({ type: 'liveCadProgress', active: false, settled: true });
     await page.locator('.live-cad-viewport-wrap .cad-canvas').waitFor({ state: 'visible', timeout: 15000 });
     await page.waitForTimeout(400);
     assert.equal(await errorBox.isVisible(), false);

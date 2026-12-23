@@ -1,0 +1,253 @@
+<style>
+  .ks-wrap {
+    --card: rgba(255,255,255,0.038);
+    --card-bd: rgba(255,255,255,0.09);
+    --well: rgba(96,165,250,0.10);
+    --well-bd: rgba(96,165,250,0.22);
+    --ink: #eef0f5;
+    --muted: rgba(238,240,245,0.58);
+    --glyph: #d8dee9;
+    --acc: #60a5fa;
+    --acc2: #34d399;
+    --acc-warm: #fbbf24;
+    color: var(--ink);
+    font: 12px/1.3 system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+  html[data-theme="light"] .ks-wrap {
+    --card: rgba(15,23,42,0.032);
+    --card-bd: rgba(15,23,42,0.11);
+    --well: rgba(37,99,235,0.085);
+    --well-bd: rgba(37,99,235,0.20);
+    --ink: #151821;
+    --muted: rgba(21,24,33,0.58);
+    --glyph: #27303f;
+    --acc: #2563eb;
+    --acc2: #059669;
+    --acc-warm: #d97706;
+  }
+  .ks-head {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+    margin: 0 0 7px; padding-bottom: 5px; border-bottom: 1px solid var(--card-bd);
+  }
+  .ks-head strong { font-size: 11.5px; font-weight: 650; }
+  .ks-head span { font-size: 10px; color: var(--acc); font-weight: 550; }
+  .ks-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+  .ks-cell {
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+    border-radius: 9px; corner-shape: squircle;
+    background: var(--card); border: 1px solid var(--card-bd); min-width: 0;
+  }
+  .ks-ico {
+    flex: none; width: 25px; height: 25px; border-radius: 7.5px; corner-shape: squircle;
+    background: var(--well); border: 1px solid var(--well-bd);
+    display: grid; place-items: center; color: var(--glyph);
+  }
+  .ks-ico svg { width: 16px; height: 16px; display: block; overflow: visible; }
+  .ks-meta { display: grid; min-width: 0; line-height: 1.2; }
+  .ks-label { font-size: 11.5px; font-weight: 560; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ks-key { font-size: 9.8px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+  /* 1. working: comet arc + pulsing spark core */
+  @keyframes ks-orbit { to { transform: rotate(360deg); } }
+  @keyframes ks-spark { 0%, 100% { transform: scale(0.8); opacity: 0.65; } 50% { transform: scale(1.25); opacity: 1; } }
+  .ks-w-arc { transform-origin: 8px 8px; animation: ks-orbit 1.5s linear infinite; }
+  .ks-w-core { transform-origin: 8px 8px; animation: ks-spark 1.5s ease-in-out infinite; }
+
+  /* 2. writing: tilted nib gliding + flowing accent ink */
+  @keyframes ks-pen { 0%, 100% { transform: translate(0, 0) rotate(0deg); } 50% { transform: translate(3.8px, -0.5px) rotate(-6deg); } 75% { transform: translate(4.4px, 0.3px) rotate(3deg); } }
+  @keyframes ks-ink { 0% { stroke-dashoffset: 10; } 65%, 86% { stroke-dashoffset: 0; } 100% { stroke-dashoffset: 10; } }
+  .ks-pen { transform-origin: 5px 10px; animation: ks-pen 1.5s ease-in-out infinite; }
+  .ks-ink { stroke-dasharray: 10; animation: ks-ink 1.5s ease-in-out infinite; }
+
+  /* 3. read: open book + sweeping accent highlight + page flutter */
+  @keyframes ks-page { 0%, 100% { transform: scaleX(1); } 50% { transform: scaleX(0.84); } }
+  @keyframes ks-hl { 0%, 100% { transform: translateY(0); opacity: 0.45; } 50% { transform: translateY(4.4px); opacity: 1; } }
+  .ks-page { transform-origin: 8px 8px; animation: ks-page 1.8s ease-in-out infinite; }
+  .ks-hl { animation: ks-hl 1.8s ease-in-out infinite; }
+
+  /* 4. search: sweeping loupe + accent focus ping */
+  @keyframes ks-loupe { 0%, 100% { transform: translate(-0.8px, -0.5px); } 50% { transform: translate(1.2px, 0.9px); } }
+  @keyframes ks-ping { 0%, 100% { transform: scale(0.5); opacity: 0.25; } 50% { transform: scale(1.25); opacity: 1; } }
+  .ks-loupe { animation: ks-loupe 1.7s ease-in-out infinite; }
+  .ks-ping { transform-origin: 6.8px 6.8px; animation: ks-ping 1.7s ease-in-out infinite; }
+
+  /* 5. edit: pencil tilt + accent diff highlight bar */
+  @keyframes ks-ed-pen { 0%, 100% { transform: rotate(0deg); } 35% { transform: rotate(-14deg) translate(-0.8px, 0.6px); } 65% { transform: rotate(4deg); } }
+  @keyframes ks-ed-bar { 0%, 100% { transform: scaleX(0.35); opacity: 0.45; } 50%, 80% { transform: scaleX(1); opacity: 1; } }
+  .ks-ed-pen { transform-origin: 11px 4.5px; animation: ks-ed-pen 1.4s ease-in-out infinite; }
+  .ks-ed-bar { transform-origin: 2.8px 13px; animation: ks-ed-bar 1.4s ease-in-out infinite; }
+
+  /* 6. shell: pulsing accent chevron + blinking block cursor */
+  @keyframes ks-chev { 0%, 100% { transform: translateX(0); } 45% { transform: translateX(0.9px); } }
+  @keyframes ks-blk { 0%, 48%, 100% { opacity: 1; } 52%, 94% { opacity: 0.14; } }
+  .ks-chev { animation: ks-chev 1.2s ease-in-out infinite; }
+  .ks-blk { animation: ks-blk 0.95s steps(2, end) infinite; }
+
+  /* 7. test: flask + bobbing liquid + dual rising accent bubbles */
+  @keyframes ks-liq { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-0.6px); } }
+  @keyframes ks-bub1 { 0% { transform: translateY(2px); opacity: 0; } 35% { opacity: 1; } 100% { transform: translateY(-3.2px); opacity: 0; } }
+  @keyframes ks-bub2 { 0%, 30% { transform: translateY(1.8px); opacity: 0; } 60% { opacity: 1; } 100% { transform: translateY(-3px); opacity: 0; } }
+  .ks-liq { animation: ks-liq 1.4s ease-in-out infinite; }
+  .ks-bub1 { animation: ks-bub1 1.4s ease-out infinite; }
+  .ks-bub2 { animation: ks-bub2 1.4s ease-out infinite; }
+
+  /* 8. web: meridian sweep + orbiting accent satellite */
+  @keyframes ks-sat { to { transform: rotate(360deg); } }
+  .ks-sat { transform-origin: 8px 8px; animation: ks-sat 2.1s linear infinite; }
+
+  /* 9. agent: 3 nodes pulsing in sequence + hub breath */
+  @keyframes ks-n { 0%, 100% { transform: scale(0.88); opacity: 0.45; } 32% { transform: scale(1.28); opacity: 1; } 65% { transform: scale(0.92); opacity: 0.55; } }
+  .ks-n1 { transform-origin: 8px 3.2px; animation: ks-n 1.6s ease-in-out 0s infinite; }
+  .ks-n2 { transform-origin: 3.3px 12px; animation: ks-n 1.6s ease-in-out 0.53s infinite; }
+  .ks-n3 { transform-origin: 12.7px 12px; animation: ks-n 1.6s ease-in-out 1.06s infinite; }
+
+  /* 10. bridge: transceiver arcs pulsing + shuttle spark */
+  @keyframes ks-wav { 0%, 100% { opacity: 0.25; transform: scale(0.88); } 50% { opacity: 1; transform: scale(1.06); } }
+  @keyframes ks-spk { 0%, 100% { transform: translateX(-2.4px); } 50% { transform: translateX(2.4px); } }
+  .ks-wav { transform-origin: 8px 8px; animation: ks-wav 1.4s ease-in-out infinite; }
+  .ks-spk { animation: ks-spk 1.4s ease-in-out infinite; }
+
+  /* 11. waiting: subtle hourglass rock + falling accent sand */
+  @keyframes ks-hg { 0%, 100% { transform: rotate(-4deg); } 50% { transform: rotate(4deg); } }
+  @keyframes ks-sand { 0% { transform: translateY(-1.4px); opacity: 0; } 25% { opacity: 1; } 85% { transform: translateY(3.4px); opacity: 1; } 100% { transform: translateY(4px); opacity: 0; } }
+  .ks-hg { transform-origin: 8px 8px; animation: ks-hg 2.2s ease-in-out infinite; }
+  .ks-sand { animation: ks-sand 1.3s linear infinite; }
+
+  /* 12. preparing: 4 converging accent chevrons + ready diamond */
+  @keyframes ks-chv { 0%, 100% { transform: scale(1.1); opacity: 0.5; } 50% { transform: scale(0.84); opacity: 1; } }
+  @keyframes ks-dia { 0%, 100% { transform: scale(0.85) rotate(45deg); } 50% { transform: scale(1.12) rotate(45deg); } }
+  .ks-chv { transform-origin: 8px 8px; animation: ks-chv 1.5s ease-in-out infinite; }
+  .ks-dia { transform-origin: 8px 8px; animation: ks-dia 1.5s ease-in-out infinite; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ks-wrap * { animation: none !important; transition: none !important; }
+    .ks-ink { stroke-dashoffset: 0; }
+    .ks-bub1, .ks-bub2, .ks-sand, .ks-hl, .ks-ping, .ks-n1, .ks-n2, .ks-n3, .ks-wav, .ks-chv { opacity: 1 !important; transform: none !important; }
+    .ks-dia { transform: rotate(45deg) !important; opacity: 1 !important; }
+  }
+</style>
+<div class="ks-wrap">
+  <div class="ks-head"><strong>Expressive · Kinetic Stroke</strong><span>12 states · two-tone accent</span></div>
+  <div class="ks-grid">
+    <div class="ks-cell">
+      <span class="ks-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
+        <circle cx="8" cy="8" r="5.3" opacity="0.24"/>
+        <g class="ks-w-arc">
+          <path d="M8 2.7a5.3 5.3 0 0 1 5.04 3.66" stroke="var(--acc)" stroke-width="1.6"/>
+          <circle cx="13.04" cy="6.36" r="1.25" fill="var(--acc)" stroke="none"/>
+        </g>
+        <path class="ks-w-core" d="M8 5.6l.65 1.75L10.4 8l-1.75.65L8 10.4l-.65-1.75L5.6 8l1.75-.65z" fill="var(--acc)" stroke="none"/>
+      </svg></span>
+      <span class="ks-meta"><span class="ks-label">Thinking</span><span class="ks-key">working</span></span>
+    </div>
+
+    <div class="ks-cell">
+      <span class="ks-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path class="ks-pen" d="M3.8 10.3L7.2 3.3l2.1 2.1-3.4 4.9-2.1.7z"/>
+        <path class="ks-ink" d="M2.8 13.2h10.2" stroke="var(--acc)" stroke-width="1.75"/>
+      </svg></span>
+      <span class="ks-meta"><span class="ks-label">Writing reply</span><span class="ks-key">writing</span></span>
+    </div>
+
+    <div class="ks-cell">
+      <span class="ks-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M2.5 3.6c1.8-.6 3.7-.4 5.5.7V13c-1.8-1-3.7-1.1-5.5-.6z"/>
+        <path class="ks-page" d="M13.5 3.6c-1.8-.6-3.7-.4-5.5.7V13c1.8-1 3.7-1.1 5.5-.6z"/>
+        <line class="ks-hl" x1="9.4" y1="6.2" x2="12.2" y2="5.9" stroke="var(--acc)" stroke-width="1.75"/>
+      </svg></span>
+      <span class="ks-meta"><span class="ks-label">Reading files</span><span class="ks-key">read</span></span>
+    </div>
+
+    <div class="ks-cell">
+      <span class="ks-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true">
+        <g class="ks-loupe">
+          <circle cx="6.8" cy="6.8" r="3.9"/>
+          <circle class="ks-ping" cx="6.8" cy="6.8" r="1.5" fill="var(--acc)" stroke="none"/>
+          <path d="M9.8 9.8l3.1 3.1" stroke="var(--acc)" stroke-width="1.65"/>
+        </g>
+      </svg></span>
+      <span class="ks-meta"><span class="ks-label">Searching</span><span class="ks-key">search</span></span>
+    </div>
+
+    <div class="ks-cell">
+      <span class="ks-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path class="ks-ed-pen" d="M11.3 2.5l2 2-6.1 6.1-2.4.7.7-2.4z"/>
+        <path class="ks-ed-bar" d="M2.8 13.1h10.4" stroke="var(--acc)" stroke-width="1.85"/>
+      </svg></span>
+      <span class="ks-meta"><span class="ks-label">Editing files</span><span class="ks-key">edit</span></span>
+    </div>
+
+    <div class="ks-cell">
+      <span class="ks-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <rect x="2" y="2.8" width="12" height="10.4" rx="2.4" opacity="0.4"/>
+        <path class="ks-chev" d="M4.5 5.6L7.3 8l-2.8 2.4" stroke="var(--acc)" stroke-width="1.65"/>
+        <rect class="ks-blk" x="8.6" y="9.1" width="3.4" height="1.7" rx="0.5" fill="currentColor" stroke="none"/>
+      </svg></span>
+      <span class="ks-meta"><span class="ks-label">Running command</span><span class="ks-key">shell</span></span>
+    </div>
+
+    <div class="ks-cell">
+      <span class="ks-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path class="ks-liq" d="M4.8 10.1h6.4l.9 1.6a1.1 1.1 0 0 1-.95 1.65H4.85a1.1 1.1 0 0 1-.95-1.65z" fill="var(--acc2)" opacity="0.38" stroke="none"/>
+        <path d="M6.2 2.4h3.6M6.8 2.4v3.4l-3.1 5.4a1.35 1.35 0 0 0 1.18 2.02h6.24a1.35 1.35 0 0 0 1.18-2.02L9.2 5.8V2.4"/>
+        <circle class="ks-bub1" cx="7.1" cy="10.2" r="0.95" fill="var(--acc2)" stroke="none"/>
+        <circle class="ks-bub2" cx="9.2" cy="10.7" r="0.78" fill="var(--acc)" stroke="none"/>
+      </svg></span>
+      <span class="ks-meta"><span class="ks-label">Running tests</span><span class="ks-key">test</span></span>
+    </div>
+
+    <div class="ks-cell">
+      <span class="ks-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" aria-hidden="true">
+        <circle cx="8" cy="8" r="4.9"/>
+        <ellipse cx="8" cy="8" rx="2.3" ry="4.9" opacity="0.55"/>
+        <line x1="3.2" y1="8" x2="12.8" y2="8" opacity="0.55"/>
+        <g class="ks-sat">
+          <circle cx="8" cy="2.1" r="1.45" fill="var(--acc)" stroke="none"/>
+        </g>
+      </svg></span>
+      <span class="ks-meta"><span class="ks-label">Web</span><span class="ks-key">web</span></span>
+    </div>
+
+    <div class="ks-cell">
+      <span class="ks-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" aria-hidden="true">
+        <path d="M8 4.2L4 11.4M8 4.2l4 7.2M4.8 11.8h6.4" opacity="0.38"/>
+        <circle class="ks-n1" cx="8" cy="3.2" r="1.65" fill="var(--acc)" stroke="none"/>
+        <circle class="ks-n2" cx="3.3" cy="12" r="1.55" fill="currentColor" stroke="none"/>
+        <circle class="ks-n3" cx="12.7" cy="12" r="1.55" fill="var(--acc2)" stroke="none"/>
+      </svg></span>
+      <span class="ks-meta"><span class="ks-label">Coordinating agents</span><span class="ks-key">agent</span></span>
+    </div>
+
+    <div class="ks-cell">
+      <span class="ks-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" aria-hidden="true">
+        <g class="ks-wav">
+          <path d="M4.2 4.8a4.2 4.2 0 0 0 0 6.4" stroke="var(--acc)"/>
+          <path d="M11.8 4.8a4.2 4.2 0 0 1 0 6.4" stroke="var(--acc)"/>
+        </g>
+        <line x1="5.3" y1="8" x2="10.7" y2="8" opacity="0.4"/>
+        <circle class="ks-spk" cx="8" cy="8" r="1.55" fill="var(--acc)" stroke="none"/>
+      </svg></span>
+      <span class="ks-meta"><span class="ks-label">Contacting Clanker</span><span class="ks-key">bridge</span></span>
+    </div>
+
+    <div class="ks-cell">
+      <span class="ks-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <g class="ks-hg">
+          <path d="M4.2 2.4h7.6M4.2 13.6h7.6M5 2.4c0 2.7 3 4.4 3 5.6s-3 2.9-3 5.6M11 2.4c0 2.7-3 4.4-3 5.6s3 2.9 3 5.6"/>
+          <circle class="ks-sand" cx="8" cy="8.2" r="1.05" fill="var(--acc-warm)" stroke="none"/>
+        </g>
+      </svg></span>
+      <span class="ks-meta"><span class="ks-label">Waiting on timer</span><span class="ks-key">waiting</span></span>
+    </div>
+
+    <div class="ks-cell">
+      <span class="ks-ico"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <g class="ks-chv">
+          <path d="M3 5.7V3h2.7M10.3 3H13v2.7M13 10.3V13h-2.7M5.7 13H3v-2.7"/>
+        </g>
+        <rect class="ks-dia" x="6.5" y="6.5" width="3" height="3" rx="0.6" fill="var(--acc)" stroke="none"/>
+      </svg></span>
+      <span class="ks-meta"><span class="ks-label">Getting ready</span><span class="ks-key">preparing</span></span>
+    </div>
+  </div>
+</div>

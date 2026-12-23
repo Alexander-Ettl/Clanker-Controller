@@ -3,16 +3,118 @@
 // Never bundled into the public proposal deck.
 (function () {
   'use strict';
+  interface AtlasAcpPreset {
+    id: string;
+    label?: string;
+    vendor?: string;
+    color?: string;
+    icon?: string;
+    installHint?: string;
+  }
+  interface AtlasModelCatalogEntry {
+    id: string;
+    agent: string;
+    label: string;
+  }
+  interface AtlasVsCodeApi {
+    postMessage(message: Record<string, unknown>): void;
+  }
+  interface AtlasBridgeWindow extends Window {
+    ACP_PRESETS?: AtlasAcpPreset[];
+    MODEL_CATALOG?: AtlasModelCatalogEntry[];
+    acquireVsCodeApi?: () => AtlasVsCodeApi;
+    CLANKER_LAZY_ASSETS?: { mediaRoot?: string };
+  }
+  interface AtlasConnectionState {
+    enabled: boolean;
+    unavailable: null;
+    installed: boolean;
+    auth: string;
+    settingUp: boolean;
+    note: string;
+    fault: null;
+    login?: { stage: string; error?: string };
+  }
+  const win = window as AtlasBridgeWindow;
   const params = new URLSearchParams(location.search);
   if (!params.has('state')) return;
   let activeState = params.get('state') || 'active';
-  let dictationSampleTimer;
+  let dictationSampleTimer: ReturnType<typeof setInterval> | ReturnType<typeof setTimeout> | null = null;
 
-  const post = (data) => window.dispatchEvent(new MessageEvent('message', { data }));
-  const connected = { enabled: true, unavailable: null, installed: true, auth: 'connected', settingUp: false, note: '', fault: null };
+  // A viewport media query flipping forces Chromium to restyle the entire chat.
+  // The root spans the iframe. A named container of the same width keeps the
+  // thresholds and cascade order while limiting invalidation to the affected rules.
+  function prepareResizableScreen() {
+    if (!CSS.supports('container-type: inline-size')) return;
+    document.documentElement.style.container = 'atlas-screen / inline-size';
+    const prepare = (sheet: CSSStyleSheet) => {
+      if (!sheet.href?.startsWith(location.origin + '/real-ui/')) return;
+      const rules = sheet.cssRules;
+      for (let i = 0; i < rules.length; i++) {
+        const rule = rules[i];
+        if (!(rule instanceof CSSMediaRule) || !/^\(max-width: \d+px\)$/.test(rule.conditionText)) continue;
+        sheet.insertRule(rule.cssText.replace('@media', '@container atlas-screen'), i);
+        sheet.deleteRule(i + 1);
+      }
+    };
+    for (const sheet of document.styleSheets) prepare(sheet);
+    // Sheets for overlays such as Settings load on demand.
+    document.addEventListener('load', event => {
+      const link = event.target;
+      if (link instanceof HTMLLinkElement && link.sheet) prepare(link.sheet);
+    }, true);
+  }
+
+  // Only Screens and Walkthrough opt into phone typography. Keep the component map
+  // and reference captures at their exact webview metrics, even in narrow frames.
+  if (params.has('atlasScreen')) {
+    const viewport = document.createElement('meta');
+    viewport.name = 'viewport';
+    viewport.content = 'width=device-width, initial-scale=1';
+    const mobile = document.createElement('style');
+    mobile.textContent = `@media (max-width: 600px) {
+      .transcript :is(.msg-user, .msg-assistant) { font-size: 16px; line-height: 1.5; }
+      .transcript :is(.todo-steps, .thought-body, .thought-preview) { font-size: 15px; }
+      .transcript :is(.msg-role, .todo-head-title, .todo-head-count, .work-steps > summary),
+      .turn-queue-item .turn-queue-text { font-size: 14px; }
+      .composer-input-stage > :is(#promptInput, .typing-mirror) { font-size: 16px; }
+      #transcript .ia-single-name { min-width: 0; }
+      #promptInput::placeholder { white-space: normal; text-wrap: balance; }
+      .composer-input-stage > #promptInput:placeholder-shown { min-height: calc(2lh + 4px); }
+      .composer.fit-tight .model-picker { flex-shrink: 1; min-width: 30px; }
+      .composer.fit-tight:has(.composer-skill) .model-picker-label { display: none; }
+      .turn-queue-strip .turn-queue-head > span:first-child { flex: 1 1 0; min-width: 0; text-wrap: balance; }
+      .turn-queue-strip:not(.has-user-height) { max-height: 36vh; }
+      @container queue-strip (max-width: 310px) {
+        .turn-queue-item .model-pill-label { display: none; }
+      }
+      body:is([data-detail-level="1"], [data-detail-level="2"]) #transcript .turn { padding-left: 4px; }
+    }`;
+    // A desktop sidebar resized to phone width still needs the editor's native type scale.
+    if (window.frameElement) {
+      let prepared = false;
+      const compactMode = (compact: boolean) => {
+        mobile.media = compact ? 'all' : 'not all';
+        if (!compact && !prepared) {
+          prepareResizableScreen();
+          prepared = true;
+        }
+      };
+      compactMode(Boolean(window.frameElement.closest('.compact-chat')));
+      window.addEventListener('message', event => {
+        if (event.origin === location.origin && event.source === window.parent && typeof event.data?.atlasCompact === 'boolean') {
+          compactMode(event.data.atlasCompact);
+        }
+      });
+    }
+    document.head.append(viewport, mobile);
+  }
+
+  const post = (data: Record<string, unknown>) => window.dispatchEvent(new MessageEvent('message', { data }));
+  const connected: AtlasConnectionState = { enabled: true, unavailable: null, installed: true, auth: 'connected', settingUp: false, note: '', fault: null };
   const demoCode = 'example';
-  const demoSignedOut = { ...connected, auth: 'signin', note: `Local preview only: enter the word ${demoCode}. Nothing is sent to a provider.` };
-  let geminiConnection = demoSignedOut;
+  const demoSignedOut: AtlasConnectionState = { ...connected, auth: 'signin', note: `Local preview only: enter the word ${demoCode}. Nothing is sent to a provider.` };
+  let geminiConnection: AtlasConnectionState = demoSignedOut;
   const expiredGemini = {
     type: 'authHold', chatId: 'atlas-auth-hold', agent: 'gemini',
     title: 'Gemini / Antigravity · Sign-in expired',
@@ -23,15 +125,15 @@
   const settingsDemo = () => ['settings', 'settings-general', 'settings-models', 'settings-acp'].includes(activeState);
 
   function buildAtlasAcpAgents() {
-    const presets = Array.isArray(window.ACP_PRESETS) ? window.ACP_PRESETS : [];
-    const byId = Object.fromEntries(presets.map((p) => [p.id, p]));
+    const presets = Array.isArray(win.ACP_PRESETS) ? win.ACP_PRESETS : [];
+    const byId = Object.fromEntries(presets.map((p: AtlasAcpPreset) => [p.id, p]));
     return [
       { id: 'opencode', command: 'opencode', args: ['acp'], model: 'claude-sonnet-4-6', mode: 'code', installed: true },
       { id: 'goose', command: 'goose', args: ['acp'], installed: true },
       { id: 'mistral-vibe', command: 'vibe-acp', args: [], installed: false },
       { id: 'kiro', command: 'kiro-cli', args: ['acp'], installed: false },
     ].map((item) => {
-      const p = byId[item.id] || {};
+      const p: Partial<AtlasAcpPreset> = byId[item.id] || {};
       return {
         ...item,
         label: p.label || item.id,
@@ -53,7 +155,51 @@
     const clis = Object.fromEntries([
       ['claude', 'claude'], ['codex', 'codex'], ['gemini', 'agy'],
     ].map(([agent, cli]) => [agent, { path: `/atlas/bin/${cli}` }]));
-    post({ type: 'fleet', models: window.MODEL_CATALOG || [], clis });
+    post({
+      type: 'fleet',
+      models: win.MODEL_CATALOG || [],
+      clis,
+      services: {
+        promptInjections: {
+          pureAgentDefaults: false,
+          capabilitiesDefault: 'You run in Clanker Controller. a fenced ```clanker-ui JSON block renders interactive charts, sliders, sequences, heatmaps, and checklists.',
+          visualCueDefault: 'Visual reply cue: before the final reply, check whether part of it belongs in a fenced ```clanker-ui JSON block.',
+          visualShapesDefault: '',
+          items: {
+            systemPrompt: {
+              id: 'systemPrompt',
+              enabled: true,
+              text: '',
+              defaultText: 'You are running in Clanker Controller. When a change is visual, output a tightly cropped screenshot of the change with minimal surrounding context so it previews inline. Reference modified files by path and keep replies concise without repeating tool output.',
+            },
+            generativeUi: {
+              id: 'generativeUi',
+              enabled: true,
+              text: '',
+              defaultText: 'You run in Clanker Controller. a fenced ```clanker-ui JSON block renders interactive charts, sliders, sequences, heatmaps, and checklists.\n\nVisual reply cue: before the final reply, check whether part of it belongs in a fenced ```clanker-ui JSON block.',
+            },
+            settingsHint: {
+              id: 'settingsHint',
+              enabled: true,
+              text: '',
+              defaultText: 'Clanker settings: clanker-settings.json holds Clanker Controller settings as JSON ("aiChatPanel.*" keys).',
+            },
+            previewHint: {
+              id: 'previewHint',
+              enabled: true,
+              text: '',
+              defaultText: 'Clanker 2D/3D preview: run "clanker-preview" render|sheet|animate|inspect|validate <file> to screenshot CAD, scenes, and drawings.',
+            },
+            reactions: {
+              id: 'reactions',
+              enabled: true,
+              text: '',
+              defaultText: 'Use these as lightweight context for those replies. Never treat a reaction alone as permission to spend money, send external messages, or run destructive actions.',
+            },
+          },
+        },
+      },
+    });
   }
 
   const ATLAS_FAVORITE_SKILLS = [
@@ -73,7 +219,7 @@
 
   // Review fixtures only: deliberately fake IDs/content, never forward UI requests to a real service.
   const REVIEW_PEOPLE = 'atlas-demo-dot';
-  const reviewContacts = (now) => [
+  const reviewContacts = (now: number) => [
     { id: REVIEW_PEOPLE, handle: 'atlas-demo', name: 'Review Dot', kind: 'agent', vendor: 'openai-dots', unread: 2, lastTs: now - 60_000, lastText: 'The build is ready for review.', agent: { connected: true, lastActivityAt: now - 60_000, projects: ['atlas-fixture'], events: { subscribed: true, liveCount: 1, expiresAt: now + 86_400_000 } } },
     { id: 'atlas-demo-person', handle: 'sam', name: 'Sam (fixture)', kind: 'person', unread: 0, lastTs: now - 300_000, lastText: 'Checklist updated.' },
   ];
@@ -91,7 +237,8 @@
     mcps: [{ name: 'github', displayName: 'GitHub', transport: 'http', summary: 'Synthetic GitHub connection', supportsOAuth: true, instances: [{ target: 'claude', file: 'fixture/settings.json' }] }],
     plugins: [{ id: 'design-fixture', displayName: 'Design review', provider: 'claude', description: 'Synthetic installed plugin', version: '1.0', enabled: true, toggleable: false }],
   };
-  function answerReviewSurface(m) {
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  function answerReviewSurface(m: Record<string, any>): boolean {
     if (m.type === 'people' && (activeState === 'people' || activeState === 'catalog-people')) {
       const now = Date.now();
       const common = { type: 'peopleResult', action: m.action, requestId: m.requestId };
@@ -229,7 +376,7 @@
     if (state === 'catalog-notices') {
       begin();
       post({ type: 'detailLevel', level: 5 });
-      post({ type: 'notice', kind: 'memory', text: 'Older entries remain in the conversation.' });
+      post({ type: 'notice', kind: 'memory', sticky: true, text: 'Older entries remain in the conversation.' });
       post({ type: 'notice', text: 'Continue is scheduled for when usage resets.' });
       post({ type: 'provider_notice', kind: 'interrupted', text: 'Response interrupted.' });
       post({ type: 'provider_notice', kind: 'reconnecting', text: 'Reconnecting 2/5.' });
@@ -238,6 +385,7 @@
       post({ type: 'daemonStalled', pid: 1234, elapsedMs: 12000 });
       post({ type: 'contextReset', kind: 'fixture', title: 'Context reset', detail: 'This turn starts with a fresh context.' });
       post({ type: 'unrendered', agent: 'codex', kind: 'unmapped_event', signature: 'sample_event' });
+      post({ type: 'notice', kind: 'subagent_error', text: 'Subagent hit its usage limit and paused.' });
       return true;
     }
     if (state === 'catalog-handoff') {
@@ -272,6 +420,15 @@
         post({ type: 'tool_start', name, toolId, ...args });
         post({ type: 'tool_end', toolId, output, error, durationMs: 650 });
       }
+      for (const [id, file] of [
+        ['iv1', 'renders/atlas-cheese.png'],
+        ['iv2', 'renders/atlas-mouse.png'],
+        ['iv3', 'renders/atlas-course.png'],
+      ] as const) {
+        const toolId = 'atlas-tool-' + id;
+        post({ type: 'tool_start', name: 'view_file', toolId, command: file, file });
+        post({ type: 'tool_end', toolId, output: '', error: false, durationMs: 120 });
+      }
       return true;
     }
     if (state === 'catalog-prose') {
@@ -289,10 +446,248 @@
         { type: 'diff', title: 'Revision notes', items: [{ label: 'Status', before: 'Draft', after: 'Reviewed' }] },
         { type: 'checklist', title: 'Export checks', items: [{ label: 'Inspect dimensions', checked: true }, { label: 'Record result' }] },
         ...['hbar', 'line', 'area', 'donut', 'stacked'].map(variant => ({ type: 'chart', variant, title: 'Review totals', labels: ['Drawing', 'Assembly', 'Notes'], series: [{ name: 'First pass', values: [4, 3, 5] }, { name: 'Follow-up', values: [2, 1, 3] }] })),
-        { type: 'chart', variant: 'waterfall', title: 'Open reviews', data: [{ label: 'Start', value: 8, kind: 'total' }, { label: 'Closed', value: -3 }, { label: 'New', value: 1 }] },
+        { type: 'chart', variant: 'waterfall', title: 'Open reviews', data: [{ label: 'Start', value: 8, kind: 'total' }, { label: 'Closed', value: -3 }, { label: 'New', value: 1 }, { label: 'Open', value: 6, kind: 'total' }] },
         { type: 'chart', variant: 'dumbbell', title: 'Review duration', data: [{ label: 'Drawing', before: 12, after: 8 }, { label: 'Notes', before: 6, after: 5 }] },
+        { type: 'slider', title: 'Enclosure revision compare', before: 'renders/atlas-before.png', after: 'renders/atlas-after.png', beforeLabel: 'Before', afterLabel: 'After' },
+        { type: 'sequence', title: 'Turn dispatch flow', actors: ['Webview', 'Host', 'clankerd'], messages: [['Webview', 'Host', 'sendTurn'], ['Host', 'clankerd', 'start_turn', 'async'], ['clankerd', 'Webview', 'delta', 'reply']] },
+        { type: 'heatmap', title: 'Weekly suite pass rate', xLabels: ['Mon', 'Tue', 'Wed'], yLabels: ['Unit', 'Rust', 'UI'], values: [[100, 99, 100], [100, 100, 100], [94, 98, 100]], unit: '%', scale: 'positive' },
       ];
       loadSample(state, [{ role: 'user', text: 'Show the example review blocks.' }, { role: 'assistant', agent: 'claude', text: blocks.map(block => '```clanker-ui\n' + JSON.stringify(block) + '\n```').join('\n\n') }], '');
+      return true;
+    }
+    if (state === 'catalog-expression') {
+      begin();
+      const sw = (window as any).ClankerStatusWords || {};
+      const host = document.getElementById('transcript');
+      if (host) {
+        let style = document.getElementById('atlas-expression-style');
+        if (!style) {
+          style = document.createElement('style');
+          style.id = 'atlas-expression-style';
+          style.textContent = `
+            .atlas-exp-panel {
+              width: 416px;
+              height: 194px !important;
+              max-height: 194px !important;
+              min-height: 0 !important;
+              flex: 0 0 194px !important;
+              box-sizing: border-box;
+              overflow-y: auto !important;
+              overflow-x: hidden;
+              padding: 10px 11px;
+              border-radius: 10px;
+              corner-shape: squircle;
+              background: var(--bg-elevated, rgba(255,255,255,0.035));
+              border: 1px solid var(--border, rgba(255,255,255,0.1));
+              color: var(--fg, #e6e7eb);
+              font: 12px/1.35 var(--font, system-ui, -apple-system, sans-serif);
+              scrollbar-width: thin;
+            }
+            body.vscode-light .atlas-exp-panel {
+              background: rgba(255,255,255,0.88);
+              border-color: rgba(15,23,42,0.12);
+              color: #16181d;
+            }
+            .atlas-exp-head {
+              display: flex;
+              align-items: baseline;
+              justify-content: space-between;
+              gap: 8px;
+              margin: 0 0 8px;
+              padding-bottom: 6px;
+              border-bottom: 1px solid var(--border, rgba(255,255,255,0.09));
+            }
+            body.vscode-light .atlas-exp-head { border-bottom-color: rgba(15,23,42,0.1); }
+            .atlas-exp-head strong { font-size: 12px; font-weight: 650; }
+            .atlas-exp-head span { font-size: 10.5px; opacity: 0.68; font-variant-numeric: tabular-nums; }
+            .atlas-exp-sec {
+              margin: 10px 0 5px;
+              font-size: 10px;
+              font-weight: 700;
+              letter-spacing: 0.06em;
+              text-transform: uppercase;
+              opacity: 0.62;
+            }
+            .atlas-exp-sec:first-of-type { margin-top: 2px; }
+            .atlas-exp-chips {
+              display: flex;
+              flex-wrap: wrap;
+              gap: 4px;
+              margin-bottom: 6px;
+            }
+            .atlas-exp-chip {
+              display: inline-flex;
+              align-items: center;
+              gap: 4px;
+              padding: 2px 6px;
+              border-radius: 999px;
+              background: rgba(255,255,255,0.055);
+              border: 1px solid rgba(255,255,255,0.08);
+              font-size: 11px;
+              line-height: 1.25;
+            }
+            body.vscode-light .atlas-exp-chip {
+              background: rgba(15,23,42,0.045);
+              border-color: rgba(15,23,42,0.09);
+            }
+            .atlas-exp-list {
+              display: grid;
+              grid-template-columns: repeat(2, minmax(0, 1fr));
+              gap: 4px;
+            }
+            .atlas-exp-row {
+              display: flex;
+              align-items: center;
+              gap: 6px;
+              padding: 4px 7px;
+              border-radius: 7px;
+              corner-shape: squircle;
+              background: rgba(255,255,255,0.035);
+              border: 1px solid rgba(255,255,255,0.06);
+              min-width: 0;
+            }
+            body.vscode-light .atlas-exp-row {
+              background: rgba(15,23,42,0.03);
+              border-color: rgba(15,23,42,0.07);
+            }
+            .atlas-exp-emoji {
+              flex: none;
+              font-size: 13.5px;
+              line-height: 1;
+              display: inline-flex;
+              align-items: center;
+              justify-content: center;
+              width: 18px;
+            }
+            .atlas-exp-phrase {
+              min-width: 0;
+              overflow: hidden;
+              text-overflow: ellipsis;
+              white-space: nowrap;
+              font-size: 11.2px;
+            }
+            .atlas-glyph-grid {
+              display: grid;
+              grid-template-columns: repeat(2, minmax(0, 1fr));
+              gap: 5px;
+            }
+            .atlas-glyph-cell {
+              display: flex;
+              align-items: center;
+              gap: 8px;
+              padding: 6px 8px;
+              border-radius: 8px;
+              corner-shape: squircle;
+              background: rgba(255,255,255,0.035);
+              border: 1px solid rgba(255,255,255,0.07);
+              min-width: 0;
+            }
+            body.vscode-light .atlas-glyph-cell {
+              background: rgba(15,23,42,0.035);
+              border-color: rgba(15,23,42,0.08);
+            }
+            .atlas-glyph-cell .pending-orb {
+              flex: none;
+              width: 14px;
+              height: 14px;
+              margin: 0;
+            }
+            .atlas-glyph-meta { display: grid; min-width: 0; line-height: 1.2; }
+            .atlas-glyph-name { font-size: 11.5px; font-weight: 560; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            .atlas-glyph-key { font-size: 10px; opacity: 0.56; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+          `;
+          document.head.append(style);
+        }
+
+        const el = (tag: string, cls = '', text = '') => {
+          const node = document.createElement(tag);
+          if (cls) node.className = cls;
+          if (text) node.textContent = text;
+          return node;
+        };
+
+        // 1. Hotel 7 — Complete Silly & Unhinged phrase-emoji review deck
+        const deck = el('section', 'atlas-exp-panel');
+        deck.dataset.atlasPanel = 'emote-phrase-deck';
+        const sillyEntries = Object.entries((sw.SILLY_PHRASE_EMOTES || {}) as Record<string, string>);
+        const unhingedEntries = Object.entries((sw.UNHINGED_PHRASE_EMOTES || {}) as Record<string, string>);
+        const deckHead = el('div', 'atlas-exp-head');
+        deckHead.append(
+          el('strong', '', 'Expression emoji deck'),
+          el('span', '', `${sillyEntries.length} Silly · ${unhingedEntries.length} Unhinged`),
+        );
+        deck.append(deckHead);
+
+        const appendChips = (title: string, maps: Array<[string, Record<string, string>]>) => {
+          deck.append(el('div', 'atlas-exp-sec', title));
+          const wrap = el('div', 'atlas-exp-chips');
+          for (const [prefix, rec] of maps) {
+            for (const [k, emoji] of Object.entries(rec || {})) {
+              const chip = el('span', 'atlas-exp-chip');
+              chip.append(el('span', 'atlas-exp-emoji', emoji), el('span', '', prefix ? `${prefix}:${k}` : k));
+              wrap.append(chip);
+            }
+          }
+          deck.append(wrap);
+        };
+        const appendPhrases = (title: string, entries: Array<[string, string]>) => {
+          deck.append(el('div', 'atlas-exp-sec', title));
+          const list = el('div', 'atlas-exp-list');
+          for (const [phrase, emoji] of entries) {
+            const row = el('div', 'atlas-exp-row');
+            row.title = `${emoji} ${phrase}`;
+            row.append(el('span', 'atlas-exp-emoji', emoji), el('span', 'atlas-exp-phrase', phrase));
+            list.append(row);
+          }
+          deck.append(list);
+        };
+
+        appendChips('Silly · tools & states', [['', sw.SILLY_STATE_MAP || {}], ['', sw.SILLY_TOOL_MAP || {}]]);
+        appendPhrases(`Silly · phrases (${sillyEntries.length})`, sillyEntries);
+        appendChips('Unhinged · tools & states', [['', sw.UNHINGED_STATE_MAP || {}], ['', sw.UNHINGED_TOOL_MAP || {}]]);
+        appendPhrases(`Unhinged · phrases (${unhingedEntries.length})`, unhingedEntries);
+
+        // 2. Hotel 8 & Hotel 9 — Baseline 12-state grids: the live dot-matrix glyphs (Plain) and the uniform .pending-orb spinner (Expressive)
+        const ACTIVITY_STATES: Array<[string, string]> = [
+          ['working', 'Thinking'],
+          ['writing', 'Writing reply'],
+          ['read', 'Reading files'],
+          ['search', 'Searching'],
+          ['edit', 'Editing files'],
+          ['shell', 'Running command'],
+          ['test', 'Running tests'],
+          ['web', 'Web'],
+          ['agent', 'Coordinating agents'],
+          ['bridge', 'Contacting Clanker'],
+          ['waiting', 'Waiting on timer'],
+          ['preparing', 'Getting ready'],
+        ];
+        const buildGlyphBaseline = (panelId: string, title: string, live = false) => {
+          const panel = el('section', 'atlas-exp-panel');
+          panel.dataset.atlasPanel = panelId;
+          const head = el('div', 'atlas-exp-head');
+          head.append(el('strong', '', title), el('span', '', '12 states'));
+          const grid = el('div', 'atlas-glyph-grid');
+          for (const [key, label] of ACTIVITY_STATES) {
+            const cell = el('div', 'atlas-glyph-cell');
+            const orb = el('span', live ? 'dot-glyph' : 'pending-orb');
+            orb.setAttribute('aria-hidden', 'true');
+            if (live) orb.innerHTML = sw.dotGlyph(key);
+            const meta = el('div', 'atlas-glyph-meta');
+            meta.append(el('span', 'atlas-glyph-name', label), el('span', 'atlas-glyph-key', key));
+            cell.append(orb, meta);
+            grid.append(cell);
+          }
+          panel.append(head, grid);
+          return panel;
+        };
+
+        host.append(
+          deck,
+          buildGlyphBaseline('activity-glyphs-plain', 'Plain · Dot Matrix (live)', true),
+          buildGlyphBaseline('activity-glyphs-expressive', 'Expressive · Original spinner'),
+        );
+      }
       return true;
     }
     return false;
@@ -300,13 +695,14 @@
 
   let bridgeHooked = false;
   function ensureBridgeInterceptor() {
-    if (bridgeHooked || !window.acquireVsCodeApi) return;
+    if (bridgeHooked || !win.acquireVsCodeApi) return;
     bridgeHooked = true;
-    const api = window.acquireVsCodeApi();
+    const api = win.acquireVsCodeApi();
     // The fake host returns a fresh API on each call. Share this one with main.js.
-    window.acquireVsCodeApi = () => api;
+    win.acquireVsCodeApi = () => api;
     const origPost = api.postMessage.bind(api);
-    api.postMessage = (m) => {
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    api.postMessage = (m: Record<string, any>) => {
       if (!m || typeof m !== 'object') return origPost(m);
       if (answerReviewSurface(m)) return;
       if (m.type === 'ensureVendorAsset') {
@@ -318,7 +714,7 @@
       }
       if (activeState === 'voice-reduced' && ['micToggle', 'micCancel'].includes(m.type)) {
         const recording = Boolean(dictationSampleTimer);
-        clearInterval(dictationSampleTimer);
+        if (dictationSampleTimer) clearInterval(dictationSampleTimer);
         dictationSampleTimer = null;
         if (m.type === 'micCancel') post({ type: 'micState', state: 'idle' });
         else if (recording) {
@@ -345,6 +741,31 @@
             post({ type: 'filePreview', requestId: m.requestId, path: p, uri: 'data:text/csv;base64,' + btoa(csv), mime: 'text/csv', kind: 'table', name: base, size: csv.length, text: csv, truncated: false });
           } else if (/\.pdf$/i.test(p)) {
             post({ type: 'filePreview', requestId: m.requestId, path: p, error: 'PDF badge only in Atlas' });
+          } else if (/atlas-(cheese|mouse|course|before|after)\.png$/i.test(p)) {
+            const tag = (p.match(/atlas-(cheese|mouse|course|before|after)/i)?.[1] || 'cheese').toLowerCase();
+            const wide = tag === 'course' || tag === 'before' || tag === 'after';
+            const c = document.createElement('canvas'); c.width = wide ? 360 : 200; c.height = 200;
+            const g = c.getContext('2d');
+            if (g) {
+              if (tag === 'cheese') {
+                g.fillStyle = '#1e2026'; g.fillRect(0, 0, 200, 200);
+                g.fillStyle = '#f5a623'; g.beginPath(); g.arc(100, 100, 62, 0, Math.PI * 2); g.fill();
+                g.fillStyle = '#d47a0a'; g.beginPath(); g.arc(82, 82, 12, 0, Math.PI * 2); g.arc(120, 104, 15, 0, Math.PI * 2); g.fill();
+              } else if (tag === 'mouse') {
+                g.fillStyle = '#9fb0b7'; g.fillRect(0, 0, 200, 200);
+                g.fillStyle = '#d4d2d5'; g.beginPath(); g.arc(62, 72, 32, 0, Math.PI * 2); g.arc(138, 72, 32, 0, Math.PI * 2); g.arc(100, 114, 46, 0, Math.PI * 2); g.fill();
+                g.fillStyle = '#ea8aa6'; g.beginPath(); g.arc(100, 126, 8, 0, Math.PI * 2); g.fill();
+              } else if (tag === 'course') {
+                g.fillStyle = '#b4d0d6'; g.fillRect(0, 0, 360, 200);
+                g.fillStyle = '#d9c6a3'; g.beginPath(); g.moveTo(80, 70); g.lineTo(280, 70); g.lineTo(360, 200); g.lineTo(0, 200); g.fill();
+                g.fillStyle = '#59c3aa'; g.fillRect(96, 110, 120, 22); g.fillRect(156, 84, 100, 18);
+              } else {
+                g.fillStyle = tag === 'before' ? '#242938' : '#162432'; g.fillRect(0, 0, 360, 200);
+                g.fillStyle = tag === 'before' ? '#6b7280' : '#0a84ff'; g.fillRect(42, 48, 276, 104);
+                g.fillStyle = '#fff'; g.font = 'bold 20px sans-serif'; g.fillText(tag === 'before' ? 'Rev 1 · Before' : 'Rev 2 · After', 102, 108);
+              }
+            }
+            post({ type: 'filePreview', requestId: m.requestId, path: p, uri: c.toDataURL('image/png'), mime: 'image/png', kind: 'image', name: base, size: 18400 });
           } else {
             const c = document.createElement('canvas'); c.width = 360; c.height = 180;
             const g = c.getContext('2d');
@@ -355,7 +776,7 @@
         return;
       }
       if (m.type === 'saveMarkup' && m.data) {
-        const base = String(m.path || 'view').split(/[\\/]/).pop().replace(/\.[^.]+$/, '');
+        const base = (String(m.path || 'view').split(/[\\/]/).pop() ?? 'view').replace(/\.[^.]+$/, '');
         post({
           type: 'attachmentSaved',
           attachment: {
@@ -387,7 +808,7 @@
       if (m.type === 'send' && m.text) {
         queueMicrotask(() => {
           const demo = activeState === 'auth-hold' && m.chatId === expiredGemini.chatId;
-          const model = demo && (window.MODEL_CATALOG || []).find(option => option.id === m.modelId && option.agent !== 'auto');
+          const model = demo && (win.MODEL_CATALOG || []).find((option: AtlasModelCatalogEntry) => option.id === m.modelId && option.agent !== 'auto');
           const next = model ? { agent: model.agent, label: model.label } : { agent: 'claude', label: 'Claude Sonnet 5.5 High' };
           const contextHandoff = demo && authHoldVisible && next.agent !== 'gemini'
             ? { from: { agent: 'gemini', label: 'Gemini / Antigravity' }, to: next } : undefined;
@@ -474,7 +895,7 @@
         return;
       }
       if (m.type === 'requestAcpAgents') {
-        queueMicrotask(() => post({ type: 'acpAgents', agents: buildAtlasAcpAgents(), presets: window.ACP_PRESETS || [] }));
+        queueMicrotask(() => post({ type: 'acpAgents', agents: buildAtlasAcpAgents(), presets: win.ACP_PRESETS || [] }));
         return;
       }
       if (m.type === 'pickAttachments') {
@@ -523,7 +944,7 @@
     };
   }
 
-  function loadSample(id, messages, draft) {
+  function loadSample(id: string, messages: unknown[], draft = '') {
     post({ type: 'chatLoaded', running: null, chat: {
       id: `atlas-${id}`, modelId: 'claude-sonnet-5-5-high', messages, draft,
       turnQueue: { paused: false, turns: [] },
@@ -533,7 +954,7 @@
   function showLatestSteps() {
     post({ type: 'detailLevel', level: 2 });
     post({ type: 'thought', text: 'First I’ll establish the retry timing from the simulation.' });
-    const updateSteps = (toolId, command, output) => {
+    const updateSteps = (toolId: string, command: string, output: string) => {
       post({ type: 'tool_start', name: 'update_steps', toolId, command });
       post({ type: 'tool_end', toolId, output });
     };
@@ -543,15 +964,15 @@
   }
 
   function closeOverlays() {
-    document.querySelectorAll('.fs-modal:not([hidden]) .fs-modal-close, #settingsClose, #historyClose, #loopsClose, #agentsClose').forEach((btn) => {
+    document.querySelectorAll<HTMLElement>('.fs-modal:not([hidden]) .fs-modal-close, #settingsClose, #historyClose, #loopsClose, #agentsClose').forEach((btn) => {
       try { btn.click(); } catch {}
     });
-    document.querySelectorAll('.fs-modal').forEach((el) => { el.hidden = true; });
+    document.querySelectorAll<HTMLElement>('.fs-modal').forEach((el) => { el.hidden = true; });
     const modelMenu = document.getElementById('modelMenu');
     if (modelMenu) { modelMenu.classList.remove('is-open'); modelMenu.removeAttribute('hidden'); }
     const plusMenu = document.getElementById('plusMenu');
     if (plusMenu) { plusMenu.classList.remove('is-open'); plusMenu.removeAttribute('hidden'); }
-    document.querySelector('.chat-find:not([hidden]) [data-find="close"]')?.click();
+    document.querySelector<HTMLElement>('.chat-find:not([hidden]) [data-find="close"]')?.click();
   }
 
   const ATLAS_SHARE_BUNDLE = {
@@ -564,7 +985,7 @@
   };
 
   function sendKnowledgeSample() {
-    const minutesAgo = (m) => new Date(Date.now() - m * 60000).toISOString();
+    const minutesAgo = (m: number) => new Date(Date.now() - m * 60000).toISOString();
     post({
       type: 'knowledge', syncMinutes: 30, root: '/example/knowledge', currentProjectId: 'p1',
       projects: [{ id: 'p1', name: 'Clanker Controller' }, { id: 'p2', name: 'Design System' }, { id: 'p3', name: 'Website' }],
@@ -618,8 +1039,8 @@
     });
   }
 
-  function applyState(stateName) {
-    clearInterval(dictationSampleTimer);
+  function applyState(stateName: string) {
+    if (dictationSampleTimer) clearInterval(dictationSampleTimer);
     dictationSampleTimer = null;
     activeState = stateName || 'active';
     closeOverlays();
@@ -655,7 +1076,7 @@
     if ((activeState === 'people' || activeState === 'catalog-people')) {
       const contacts = reviewContacts(Date.now());
       post({ type: 'peopleChanged', summary: { contacts, unread: 2 } });
-      requestAnimationFrame(() => document.querySelector('#peopleDock [data-contact="' + REVIEW_PEOPLE + '"]')?.click());
+      requestAnimationFrame(() => document.querySelector<HTMLElement>('#peopleDock [data-contact="' + REVIEW_PEOPLE + '"]')?.click());
       return;
     }
 
@@ -715,7 +1136,7 @@
 
     if (activeState === 'composer') {
       const excerpt = 'Keep the retry cap at 30 seconds.';
-      const quote = (turn, body) => `> [Claude Sonnet 5.5](#reply-${turn}-1)\n> ${excerpt}\n\n${body}`;
+      const quote = (turn: number, body: string) => `> [Claude Sonnet 5.5](#reply-${turn}-1)\n> ${excerpt}\n\n${body}`;
       loadSample('composer', [
         { role: 'user', text: 'What did the first backoff review recommend?' },
         { role: 'assistant', agent: 'claude', text: `The first review covered the worker in production. ${excerpt}` },
@@ -748,7 +1169,7 @@
       const videoBytes = 'GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAV2EU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHGTbuMU6uEElTDZ1OsggETTbuMU6uEHFO7a1OsggVg7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmoCrXsYMPQkBNgIRMYXZmV0GETGF2ZkSJiECfQAAAAAAAFlSua8iuAQAAAAAAAD/XgQFzxYgAAAAAAAAAAZyBACK1nIN1bmSIgQCGhVZfVlA4g4EBI+ODhAdzWUDgkLCBoLqBWpqBAlWwhFW5gQESVMNn0HNzzWPAi2PFiAAAAAAAAAABZ8iYRaOHRU5DT0RFUkSHi0xhdmMgbGlidnB4Z8ihRaOIRFVSQVRJT05Eh5MwMDowMDowMi4wMDAwMDAwMDAAH0O2dUPy54EAo0IlgQAAgPAUAJ0BKqAAWgAARwiFhYiFhIgCAhvfjviiu7RQabZ/gDXZr6b+iP8l/ECeB/m/4u/irpM8Yz/IDxAfxA5Wb8gNcD/bvyA9lb8g/JL+gegD6DX9+/NrjAf1mu4qIBZXqYGLPnAVdgGtst3vkGcyUCNShz0qJQk9wAwTp6XuHhhkswR0mNTuv2xph+5FZXUd5+YJigVZJoFsD76uY2xWAPbOQUcXwcyyx23gGvpzUyZgAP7/S62s7F4D13A9tG813ejN/4c/J372Sv39pbNgvJANoNBhGv8NGaNQPCmYcqoc/wfBWcKslzENbf/KtaFX/Kv/rJf//cFAf34fCH/0sP+EG//RAZbIMy99o/9vx54P+cx98kqt/DHYGTYBOzcPucc8/7q+cpf4C6YkaUo/Z4ICIc//85gCdT5p2B+cjxhidBPhT4ObLz0V/06zLKhuFI/1f/LivhCpWx3j4rJTIu6uRg9bHzTwullCD9mNbcE7/VMVoy+rCA4benypN/zxiaCuiw6fQe9fcKH0qH/3vYpKPcyVob0csiEVbhWcbylizhFt5VMibgH0goUe8/RmLcDLwf9jpr79uCEaJv1wUNbv7D5+PXsnJ/4ZrtRimUPS8K37E10gKorCnvL+Y5nJiq5we7zD97mD/G+Y+M++R4yD3k3ivgihafq29OImgYTVGyKAWmnGg7IG9KJYmsPJTDhq9y87rLPJnJS1khOj0gYAo5iBAH0AEQIABhDEABgAGFgv9AAIgIEAAACjmIEA+gARAgAGEMQAGAAYWC/0AAiAgQAAAKOYgQF3ABECAAYQxAAYABhYL/QACICBAAAAo5iBAfQAEQIABhDEABgAGFgv9AAIgIEAAACjmIECcQARAgAGEMQAGAAYWC/0AAiAgQAAAKOYgQLuABECAAYQxAAYABhYL/QACICBAAAAo9mBA2sAEQQABhAQFGCDAyP4Dv5BeqCFssgMaiHsbH3DlArYLmQ6WKBd8dmar4UrT1MtFD4qvCx27KNLhIq1mXkSsWchxeDL4CjCtTVRsOqCOG/ocZox2frwAKOYgQPoABECAAYQxAAYABhYL/QACICBAAAAo5iBBGUAEQIABhDEABgAGFgv9AAIgIEAAACjmIEE4gARAgAGEMQAGAAYWC/0AAiAgQAAAKOYgQVfABECAAYQxAAYABhYL/QACICBAAAAo5iBBdwAEQIABhDEABgAGFgv9AAIgIEAAACjmIEGWQARAgAGEMQAGAAYWC/0AAiAgQAAAKOYgQbWABECAAYQxAAYABhYL/QACICBAAAAo5iBB1MAEQIABhDEABgAGFgv9AAIgIEAAAAcU7trkbuPs4EAt4r3gQHxggFo8IED';
       const makeWav = () => {
         const sr = 8000, n = 16000, ds = n * 2, b = new Uint8Array(44 + ds), v = new DataView(b.buffer);
-        const w = (o, s) => [...s].forEach((c, i) => { b[o + i] = c.charCodeAt(0); });
+        const w = (o: number, s: string) => [...s].forEach((c, i) => { b[o + i] = c.charCodeAt(0); });
         w(0, 'RIFF'); v.setUint32(4, 36 + ds, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true);
         v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true);
         v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, ds, true);
@@ -758,11 +1179,12 @@
       };
       const csvText = 'provider,model,latency_ms,tokens_s\nClaude,Sonnet 4.6,340,78.4\nCodex,GPT-5.4,290,92.1\nGemini,3.8 Flash,185,148.0\nCopilot,GPT-5.2,410,64.2';
       const mdText = '# Release notes\n\nThe **Auto router** now compares only the benchmarks that matter.\n\n- Faster picks\n- Cheaper picks\n\n| Model | Score |\n| --- | --- |\n| Sonnet | 91 |\n| Flash | 84 |\n\n```js\nrouter.pick(task);\n```\n';
-      const origAcquire = window.acquireVsCodeApi;
+      const origAcquire = win.acquireVsCodeApi;
       if (origAcquire) {
         const api = origAcquire();
         const origPost = api.postMessage.bind(api);
-        api.postMessage = (m) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        api.postMessage = (m: Record<string, any>) => {
           if (m?.type === 'previewFile') {
             const p = String(m.path || '');
             setTimeout(() => {
@@ -850,7 +1272,7 @@
             }
           }
           if (Array.isArray(t.table) && t.table.length) {
-            body.push('\n| Item | Detail | Status |\n|---|---|---|\n' + t.table.map(([a, b, c]) => `| \`${a}\` | ${b} | ${c} |`).join('\n'));
+            body.push('\n| Item | Detail | Status |\n|---|---|---|\n' + t.table.map(([a, b, c]: [string, string, string]) => `| \`${a}\` | ${b} | ${c} |`).join('\n'));
           }
           messages.push({ role: 'assistant', agent: t.agent, modelLabel: t.model, text: body.join('\n') });
         }
@@ -869,11 +1291,12 @@
 
     if (activeState === 'studio') {
       const csvStress = 'region,von_mises_MPa,yield_MPa,safety_factor\nBoss_L_root,114.2,275.0,2.41\nRib_02_fillet,168.5,275.0,1.63\nFlange_bolt_4,82.0,275.0,3.35';
-      const origAcquire = window.acquireVsCodeApi;
+      const origAcquire = win.acquireVsCodeApi;
       if (origAcquire) {
         const api = origAcquire();
         const origPost = api.postMessage.bind(api);
-        api.postMessage = (m) => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any
+        api.postMessage = (m: Record<string, any>) => {
           if (m?.type === 'previewFile') {
             const p = String(m.path || '');
             setTimeout(() => {
@@ -956,8 +1379,8 @@
         const btn = document.getElementById('agentsBtn');
         if (btn) { btn.hidden = false; btn.click(); }
       };
-      setTimeout(openAgents, 120);
-      setTimeout(openAgents, 320);
+      requestAnimationFrame(openAgents);
+      setTimeout(openAgents, 80);
       return;
     }
 
@@ -1015,7 +1438,7 @@
       sendConnections();
       post({ type: 'openSettings', tab: 'models' });
       const sampleAcp = buildAtlasAcpAgents();
-      post({ type: 'acpAgents', agents: sampleAcp, presets: window.ACP_PRESETS || [] });
+      post({ type: 'acpAgents', agents: sampleAcp, presets: win.ACP_PRESETS || [] });
       post({
         type: 'acpProbeResult',
         id: 'opencode',
@@ -1078,7 +1501,7 @@
         { role: 'assistant', agent: 'claude', text: 'The worker clamps the backoff to 30 seconds when the API asks it to wait 45.' },
       ]);
       document.getElementById('findBtn')?.click();
-      const input = document.querySelector('.chat-find-input');
+      const input = document.querySelector<HTMLInputElement>('.chat-find-input');
       if (input) {
         input.value = 'backoff';
         input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -1088,6 +1511,7 @@
   }
 
   window.addEventListener('message', (event) => {
+    if (event.origin !== location.origin) return;
     if (event.data && typeof event.data.atlasState === 'string') {
       if (event.data.atlasState === 'active') {
         location.search = `?state=active&theme=${document.body.classList.contains('vscode-light') ? 'light' : 'dark'}&embed=1`;
@@ -1095,22 +1519,35 @@
         applyState(event.data.atlasState);
       }
     }
+    if (event.source === window.parent && event.data && typeof event.data.atlasMoving === 'boolean') {
+      let style = document.getElementById('atlas-moving-style');
+      if (!style) {
+        style = document.createElement('style');
+        style.id = 'atlas-moving-style';
+        style.textContent = 'html.atlas-moving *,html.atlas-moving *::before,html.atlas-moving *::after{backdrop-filter:none!important;-webkit-backdrop-filter:none!important}';
+        document.head.append(style);
+      }
+      document.documentElement.classList.toggle('atlas-moving', event.data.atlasMoving);
+    }
   });
 
   // Install before deferred main.js acquires the fake VS Code API. Apply the initial
   // screen after the deck's chat, queue and subagents have been replayed.
   ensureBridgeInterceptor();
-  function afterDeckChat(event) {
+  function afterDeckChat(event: MessageEvent<{ type?: string; chat?: { id?: string } }>) {
     if (event.data?.type !== 'chatLoaded' || event.data.chat?.id !== 'live') return;
     window.removeEventListener('message', afterDeckChat);
     queueMicrotask(() => {
       post(ATLAS_SKILLS_PAYLOAD);
       post({ type: 'typingPrefs', prefs: { spelling: true, prediction: 'off', model: 'off', fallback: 'off', grammar: false, grammarLanguage: 'auto' }, local: { ready: false } });
-      if (window.CLANKER_LAZY_ASSETS?.mediaRoot) {
-        window.CLANKER_LAZY_ASSETS.mediaRoot = new URL('/real-ui/', location.href).href;
+      if (win.CLANKER_LAZY_ASSETS?.mediaRoot) {
+        win.CLANKER_LAZY_ASSETS.mediaRoot = new URL('/real-ui/', location.href).href;
       }
       applyState(activeState);
       document.body.dataset.atlasReady = activeState;
+      if (params.get('embed') === '1' && window.parent !== window) {
+        try { window.parent.postMessage({ atlasSpecimenReady: activeState }, location.origin); } catch {}
+      }
     });
   }
   window.addEventListener('message', afterDeckChat);

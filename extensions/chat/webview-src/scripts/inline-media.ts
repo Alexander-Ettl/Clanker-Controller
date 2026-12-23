@@ -7,7 +7,7 @@
   const PDF_EXTS = new Set(['pdf']);
   const TABLE_EXTS = new Set(['csv', 'tsv']);
   const CAD_EXTS = new Set([
-    'stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'blend', 'dxf', 'dwg',
+    'stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'gcode', 'gco', 'nc', 'ngc', 'cnc', 'tap', 'ply', 'splat', 'spz', 'glb', 'gltf', 'fbx', 'usd', 'usda', 'usdc', 'usdz', 'vrm', 'tscn', 'escn', 'unity', 'prefab', 'off', 'amf', 'blend', 'dxf', 'dwg',
     'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr',
     'drl', 'xln', 'pos',
   ]);
@@ -31,6 +31,8 @@
     camera: svg('<path d="M2.2 5.4A1.5 1.5 0 0 1 3.7 3.9h1.4l.9-1.4h4l.9 1.4h1.4a1.5 1.5 0 0 1 1.5 1.5v6.4a1.5 1.5 0 0 1-1.5 1.5H3.7a1.5 1.5 0 0 1-1.5-1.5z"/><circle cx="8" cy="8.6" r="2.4"/>'),
     reply: svg('<path d="M6.5 4.25 2.75 8l3.75 3.75"/><path d="M3 8h6.25a4 4 0 0 1 4 4v.75"/>'),
     close: svg('<path d="M4.5 4.5l7 7M11.5 4.5l-7 7"/>'),
+    music: svg('<circle cx="4.5" cy="11.5" r="2"/><circle cx="11.5" cy="11.5" r="2"/><path d="M6.5 11.5V3.2h7v8.3M6.5 6.2h7"/>'),
+    table: svg('<rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1.6"/><path d="M2.2 6.8h11.6M6.8 2.2v11.6"/>'),
   };
 
   function kindForExt(ext) {
@@ -195,6 +197,7 @@
     onAttachCad?: (payload: any) => void;
     onAnswerCad?: (payload: any) => void;
     onBlenderRender?: (payload: any) => void;
+    onOpenSlicer?: (payload: any) => Promise<any>;
   }
 
   const activePlayers = new Set<HTMLMediaElement>();
@@ -590,26 +593,29 @@
     const playBtn = iconBtn('media-play', 'Play', ICONS.play);
     const main = el('div', 'media-audio-main');
     const top = el('div', 'media-audio-top');
+    const noteIco = el('span', 'media-audio-note');
+    noteIco.innerHTML = ICONS.music;
     const title = el('span', 'chat-media-name', name);
     title.title = name;
-    const meta = el('span', 'chat-media-meta', formatBytes(reply.size));
-    const actions = el('div', 'media-actions');
+    const timeEl = el('span', 'media-time', '0:00');
     const speedBtn = el('button', 'media-pill media-speed', '1×');
     speedBtn.type = 'button'; speedBtn.title = 'Playback speed'; speedBtn.setAttribute('aria-label', 'Playback speed');
+    top.append(noteIco, title, timeEl, speedBtn);
+
+    const actions = el('div', 'media-actions');
     const loopBtn = iconBtn('media-icon-btn media-loop', 'Loop', ICONS.loop);
     loopBtn.setAttribute('aria-pressed', 'false');
     const muteBtn = iconBtn('media-icon-btn media-mute', 'Mute', ICONS.volume);
     muteBtn.setAttribute('aria-pressed', 'false');
     const volControl = buildVolumeControl(audio, muteBtn);
     const popout = iconBtn('chat-media-popout', `Open ${name} in VS Code`, ICONS.popout, () => openFile(filePath));
-    actions.append(speedBtn, loopBtn, volControl);
+    actions.append(volControl, loopBtn);
     if (onDownload) actions.append(iconBtn('chat-media-popout chat-media-download', `Download ${name}`, ICONS.download, () => onDownload({ path: filePath, name, uri: reply.uri })));
+    actions.append(popout);
     if (onExpand) actions.append(iconBtn('chat-media-popout chat-media-expand', `Expand ${name}`, ICONS.expand, () => {
       audio.pause();
       onExpand();
     }));
-    actions.append(popout);
-    top.append(title, meta, actions);
 
     const row = el('div', 'media-scrub-row is-waveform');
     const waveWrap = el('div', 'media-wave-wrap');
@@ -621,8 +627,7 @@
     seek.type = 'range'; seek.className = 'media-seek media-seek-sr'; seek.min = '0'; seek.max = '1000'; seek.value = '0'; seek.step = '1';
     seek.setAttribute('aria-label', `Seek ${name}. Use Shift+Left or Right to select a range.`);
     waveWrap.append(waveCanvas, seek);
-    const timeEl = el('span', 'media-time', '0:00');
-    row.append(waveWrap, timeEl);
+    row.append(waveWrap);
 
     const rangeBar = el('div', 'media-range-bar');
     rangeBar.hidden = true;
@@ -636,7 +641,7 @@
     rangeBar.append(rangeLabel, rangePlayBtn, rangeAnswerBtn, rangeClearBtn);
 
     main.append(top, row, rangeBar);
-    card.replaceChildren(audio, playBtn, main);
+    card.replaceChildren(audio, playBtn, main, actions);
 
     let peaks = fallbackPeaks(name, WAVE_BARS);
     let selA = null, selB = null;
@@ -1390,6 +1395,8 @@
     const openViewer = onExpand || (() => openFile(filePath));
 
     const head = el('div', 'chat-media-head');
+    const tableIco = el('span', 'media-table-ico');
+    tableIco.innerHTML = ICONS.table;
     const title = el('span', 'chat-media-name', name);
     title.title = name;
     const rowLabel = `${parsed.totalRows}${reply.truncated ? '+' : ''} ${parsed.totalRows === 1 && !reply.truncated ? 'row' : 'rows'}`;
@@ -1397,10 +1404,10 @@
     const meta = el('span', 'chat-media-meta', `${colLabel} · ${rowLabel}`);
     const actions = el('div', 'media-actions');
     if (onDownload) actions.append(iconBtn('chat-media-popout chat-media-download', `Download ${name}`, ICONS.download, () => onDownload({ path: filePath, name, uri: reply.uri })));
-    const expand = iconBtn('chat-media-popout chat-media-expand', `Inspect ${name}`, ICONS.expand, openViewer);
     const popout = iconBtn('chat-media-popout', `Open ${name} in VS Code`, ICONS.popout, () => openFile(filePath));
-    actions.append(expand, popout);
-    head.append(title, meta, actions);
+    const expand = iconBtn('chat-media-popout chat-media-expand', `Inspect ${name}`, ICONS.expand, openViewer);
+    actions.append(popout, expand);
+    head.append(tableIco, title, meta, actions);
 
     const wrap = el('button', 'chat-table-peek');
     wrap.type = 'button';
@@ -1430,7 +1437,7 @@
     return true;
   }
 
-  function renderCad(card, reply, { openFile, onDownload, onExpand, onMarkupCad, onAttachCad, onAnswerCad, onBlenderRender }: InlineMediaHooks) {
+  function renderCad(card, reply, { openFile, onDownload, onExpand, onMarkupCad, onAttachCad, onAnswerCad, onBlenderRender, onOpenSlicer }: InlineMediaHooks) {
     if (!window.cadViewer?.createViewport) return false;
     const ext = card.dataset.ext || '';
     const format = window.cadParsers?.formatLabel ? window.cadParsers.formatLabel(ext) : ext.toUpperCase();
@@ -1456,6 +1463,7 @@
       onAttachView: onAttachCad ? (snap) => onAttachCad({ path: filePath, name, snap }) : null,
       onAnswerSelection: onAnswerCad ? (cad) => onAnswerCad({ path: filePath, name, cad }) : null,
       onBlenderRender: onBlenderRender ? (opts) => onBlenderRender({ ...opts, path: filePath, name }) : null,
+      onOpenSlicer: onOpenSlicer || null,
     });
 
     if (onDownload) {

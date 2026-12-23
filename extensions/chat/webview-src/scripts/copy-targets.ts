@@ -19,6 +19,7 @@
     ['p', 'Copy paragraph'],
   ];
   const MARKUP_IMAGE_EXT = /^(?:png|jpe?g|webp|avif|bmp)$/i;
+  const SLICER_EXT = /\.(?:stl|3mf|obj|amf|step|stp)$/i;
   const mediaKindFor = (ext) => (typeof window !== 'undefined' && window.inlineMedia?.kindForExt?.(ext)) || 'file';
 
   function turnSource(el) {
@@ -36,19 +37,29 @@
     return turnSource(el) || 'AI';
   }
 
-  function targetsAt(el: any, { selection = '', revealLabel }: { selection?: string; revealLabel?: string } = {}) {
+  function targetsAt(el: any, { selection = '', revealLabel, slicers }: { selection?: string; revealLabel?: string; slicers?: Array<{ id: string; label: string; icon?: string }> } = {}) {
     if (!el?.closest) return [];
     if (el.closest('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return [];
     const revealText = revealLabel || (typeof window !== 'undefined' && window.FILE_MANAGER_LABEL) || 'Reveal in File Manager';
+    const installedSlicers = Array.isArray(slicers)
+      ? slicers
+      : (typeof window !== 'undefined' && Array.isArray(window.INSTALLED_SLICERS) ? window.INSTALLED_SLICERS : []);
     const out = [];
     const add = (entry) => {
       if (!entry || (entry.text !== undefined && !String(entry.text).trim())) return;
-      if (!out.some((other) => other.kind === entry.kind && other.label === entry.label && other.text === entry.text)) out.push(entry);
+      if (!out.some((other) => other.kind === entry.kind && other.label === entry.label && other.text === entry.text && other.slicer === entry.slicer)) out.push(entry);
     };
     const copy = (label, text, noun) => add({ kind: 'copy', label, text: clean(text), noun: noun || label.replace(/^Copy /, '') });
+    const addSlicerEntries = (file, cleanName) => {
+      if (!SLICER_EXT.test(cleanName)) return;
+      for (const s of installedSlicers) {
+        if (s?.id && s?.label) add({ kind: 'openInSlicer', label: `Open in ${s.label}`, path: file, slicer: s.id, icon: s.icon || '' });
+      }
+    };
     const addFileEntries = (file, { line = null, isDir = false } = {}) => {
       const cleanName = String(file).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || file;
       add({ kind: 'openFile', label: isDir ? 'Open folder' : 'Open', path: file, line });
+      if (!isDir) addSlicerEntries(file, cleanName);
       if (!isDir && /\.html?$/i.test(cleanName)) add({ kind: 'editFile', label: 'Edit', path: file, line });
       add({ kind: 'revealFile', label: revealText, path: file });
       add({ kind: 'copyPath', label: 'Copy path', path: file });
@@ -113,6 +124,7 @@
         add({ kind: 'answerPreview', label: 'Answer', path: chip._attachment.path, name, mediaKind: mediaKindFor(ext), ext });
       }
       if (chip._attachment.path) {
+        addSlicerEntries(chip._attachment.path, name || chip._attachment.path);
         add({ kind: 'revealFile', label: revealText, path: chip._attachment.path });
         add({ kind: 'copyPath', label: 'Copy path', path: chip._attachment.path });
       }

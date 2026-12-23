@@ -1,0 +1,58 @@
+<!-- fb2 remix · idea: Align the inputs and show the calculation next to the result. · Tabler Icons Outline, MIT -->
+<style>
+:root {
+  --ink:light-dark(#191a1f,#f4f4f5); --sub:light-dark(#53565e,#b9bbc2);
+  --line:light-dark(#d5d6da,#3c3e44); --edge:light-dark(#bec1c8,#505259);
+  --surface:light-dark(#fff,#27282d); --soft:light-dark(#eceef1,#323439);
+  --blue:light-dark(#135bbc,#80baff); --green:light-dark(#087052,#69dbad);
+  --amber:light-dark(#a94805,#ffab59); --red:light-dark(#b3292a,#ff8177);
+}
+article { color:var(--ink); font:13px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+article * { min-width:0; }
+.icon { width:17px; height:17px; flex:none; }
+h2,p { margin:0; }
+h2,.title { font-size:17px; line-height:1.28; font-weight:650; letter-spacing:-.02em; text-wrap:balance; }
+.row { display:flex; align-items:center; gap:8px; }
+.sub { color:var(--sub); }
+:is(button,summary,input):focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+button,summary { cursor:pointer; }
+button:disabled { cursor:default; color:var(--sub); }
+button:not(:disabled):hover { filter:brightness(1.12); border-color:currentColor; }
+article { --accent:var(--blue); }
+.heading { margin-bottom:13px; }
+.heading > .icon { color:var(--accent); width:20px; height:20px; }
+label { display:grid; grid-template-columns:94px 1fr 30px; gap:9px; align-items:center; min-height:38px; }
+input { accent-color:var(--accent); margin:0; width:100%; }
+b { text-align:right; }
+.result { margin-top:10px; padding-top:10px; border-top:1px solid var(--line); }
+strong { margin-left:auto; font-size:21px; letter-spacing:-.03em; }
+button.source { margin-inline-start:auto; display:grid; place-items:center; flex:none; width:30px; height:30px; min-height:0; border:0; border-radius:7px; color:var(--sub); background:none; padding:0; }
+button.source:hover { background:var(--soft); }
+</style>
+<article>
+<div class="row heading"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M4 5a2 2 0 0 1 2 -2h12a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-12a2 2 0 0 1 -2 -2l0 -14" /><path d="M8 8a1 1 0 0 1 1 -1h6a1 1 0 0 1 1 1v1a1 1 0 0 1 -1 1h-6a1 1 0 0 1 -1 -1l0 -1" /><path d="M8 14l0 .01" /><path d="M12 14l0 .01" /><path d="M16 14l0 .01" /><path d="M8 17l0 .01" /><path d="M12 17l0 .01" /><path d="M16 17l0 .01" /></svg><h2>Review time</h2><button type="button" class="source" aria-label="Inspect source JSON" title="Inspect source JSON"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M7 4a2 2 0 0 0 -2 2v3a2 3 0 0 1 -2 3a2 3 0 0 1 2 3v3a2 2 0 0 0 2 2" /><path d="M17 4a2 2 0 0 1 2 2v3a2 3 0 0 0 2 3a2 3 0 0 0 -2 3v3a2 2 0 0 1 -2 2" /></svg></button></div>
+<label>Screens<input type="range" min="1" max="30" value="20"><b>20</b></label>
+<label>Minutes each<input type="range" min="1" max="15" value="4"><b>4</b></label>
+<div class="row result">Total <span class="sub">20 × 4 min</span><strong>80 min</strong></div>
+</article>
+<!-- MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE. -->

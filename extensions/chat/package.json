@@ -2,7 +2,7 @@
     "name": "ai-chat-panel",
     "displayName": "Clanker Controller",
     "description": "One chat for Claude Code, Codex, Gemini, GitHub Copilot, Grok and any ACP agent in VS Code and Antigravity IDE. Usage-aware scheduling, parallel worktrees, Routines, undo, CAD and GitHub Stage, and voice.",
-    "version": "0.6.4",
+    "version": "0.6.5",
     "publisher": "local",
     "license": "MPL-2.0",
     "repository": {
@@ -344,7 +344,7 @@
                 "aiChatPanel.cadStyleProjections": {
                     "type": "object",
                     "default": {},
-                    "markdownDescription": "Remembered 3D camera projection (`isometric` or `perspective`) per rendering style (for example `studio`, `hairline`, `cartoon`, `clay`, `xray`, `wireframe`, or `blender:<style>`). Updated automatically when toggling projection in the 3D viewer."
+                    "markdownDescription": "Remembered 3D camera projection (`isometric` or `perspective`) per rendering style (for example `studio`, `hairline`, `cartoon`, `clay`, `xray`, `wireframe`, `pbr`, `matcap`, or `blender:<style>`). Updated automatically when toggling projection in the 3D viewer."
                 },
                 "aiChatPanel.allowedVscodeCommands": {
                     "type": "array",
@@ -487,7 +487,7 @@
                 "aiChatPanel.statusWording": {
                     "type": "string",
                     "enum": ["plain", "emote", "expressive", "silly", "unhinged"],
-                    "default": "expressive",
+                    "default": "emote",
                     "scope": "application",
                     "markdownDescription": "Wording shown in the status pill while an agent works. **Plain** keeps literal `Thinking`. **Emote** shows a living emoji status bubble (pure emoji at Detail Level 1, emoji + verb at Level 2, emoji + label at Level 3+). **Expressive** (default) shows truthful live turn states and calm workshop phrases. **Silly** adds modern playful phrases (`Aura farming`, `Pondering the orb`). **Unhinged** goes full absurd chaos (`Skibidi rizzing`, `Mining Bitcoin`). Real tool and command labels always take priority. Applies immediately."
                 },
@@ -760,7 +760,7 @@
                     "type": "boolean",
                     "default": true,
                     "scope": "application",
-                    "markdownDescription": "Tell every new agent session, in about 100 words, what Clanker Controller can do beyond text (visual `clanker-ui` blocks, 3D/2D and cartoon renders, file previews, Secure Text Transfer, worktrees, cross-vendor agents) and point it at the `clanker-controller` skill for details."
+                    "markdownDescription": "Tell every new agent session, in about 100 words, what Clanker Controller can do beyond text (visual `clanker-ui` blocks, 3D/2D and cartoon renders, file previews, Secure Text Transfer, worktrees, cross-vendor agents) and point it at the `clanker-controller` skill for details. Also adds a short reminder to each ordinary turn to use a visual block where the reply has material for one."
                 },
                 "aiChatPanel.visualUiDeterministicLift": {
                     "type": "boolean",
@@ -813,11 +813,23 @@
                     "scope": "application",
                     "markdownDescription": "Try generating a queue title in the same Groq request as cleanup for short dictations and Polish. If structured cleanup fails, Clanker falls back to regular cleanup."
                 },
+                "aiChatPanel.voiceTranscriptionMode": {
+                    "type": "string",
+                    "enum": ["formatted", "live"],
+                    "default": "formatted",
+                    "markdownDescription": "How voice dictation delivers text into the composer. `formatted` records full speech, transcribes, then runs the second LLM cleanup layer; `live` streams words incrementally into the composer as you speak with punctuation settling on short pauses and no post-LLM wait."
+                },
                 "aiChatPanel.voiceGroqModel": {
                     "type": "string",
                     "enum": ["whisper-large-v3-turbo", "whisper-large-v3"],
                     "default": "whisper-large-v3-turbo",
                     "markdownDescription": "Whisper model used when dictation runs on Groq. `whisper-large-v3-turbo` is fastest and cheapest; `whisper-large-v3` offers slightly higher accuracy."
+                },
+                "aiChatPanel.voiceCloudflareModel": {
+                    "type": "string",
+                    "enum": ["@cf/openai/whisper-large-v3-turbo", "@cf/deepgram/nova-3"],
+                    "default": "@cf/openai/whisper-large-v3-turbo",
+                    "markdownDescription": "Speech-to-text model used when `aiChatPanel.voiceProvider` is `cloudflare`. `@cf/deepgram/nova-3` supports native WebSocket live streaming and punctuation."
                 },
                 "aiChatPanel.voiceLocalModel": {
                     "type": "string",
@@ -859,6 +871,27 @@
                     "type": "string",
                     "default": "",
                     "markdownDescription": "Optional override for Clanker Controller's shared system prompt. Empty uses the built-in default."
+                },
+                "aiChatPanel.pureAgentDefaults": {
+                    "type": "boolean",
+                    "default": false,
+                    "scope": "application",
+                    "markdownDescription": "Use pure agent defaults: disable all Clanker Controller prompt injections, visual reply cues, settings/preview hints, and reaction/present MCP tools so agents receive only what you type (explicit cross-vendor handoff still applies when switching models mid-chat)."
+                },
+                "aiChatPanel.promptInjections": {
+                    "type": "object",
+                    "default": {},
+                    "scope": "application",
+                    "markdownDescription": "Per-injection visibility toggles and optional text overrides for Clanker Controller prompt injections (Generative UI & Visual Reply Cue, Clanker Settings self-edit hint, 2D/3D Preview CLI hint, and Reply Reaction guidance). Empty text fields use the built-in defaults.",
+                    "properties": {
+                        "generativeUiText": { "type": "string" },
+                        "settingsHintEnabled": { "type": "boolean" },
+                        "settingsHintText": { "type": "string" },
+                        "previewHintEnabled": { "type": "boolean" },
+                        "previewHintText": { "type": "string" },
+                        "reactionsContextText": { "type": "string" }
+                    },
+                    "additionalProperties": false
                 },
                 "aiChatPanel.experimentalRustCore": {
                     "type": "boolean",

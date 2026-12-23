@@ -142,7 +142,7 @@ try {
       items = [{...artifact, landed: {...artifact.landed, applied: true}}, ...items.slice(1)];
       await send({type:'peopleChanged',summary:{contacts:[contact],threadsChanged:true}});
       for (let i=0; i<5; i++) { await replyHost(); await page.clock.runFor(100); }
-      await ready.getByText('Applied locally', {exact:true}).waitFor();
+      await ready.getByText('Applied', {exact:true}).waitFor();
       const next = await review.boundingBox();
       assert.ok(bounds && next && Math.abs(next.x - bounds.x) <= 1 && Math.abs(next.y - bounds.y) <= 1, 'primary action keeps position on state update');
       assert.ok(Math.abs((await thread.evaluate(el => el.scrollTop)) - scrollTop) <= 1, 'scroll remains stable when an existing handoff updates');

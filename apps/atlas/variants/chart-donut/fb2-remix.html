@@ -1,0 +1,71 @@
+<!-- fb2 remix · idea: Separate the arcs with precise gaps and align shares with their counts. · Tabler Icons Outline, MIT -->
+<style>
+:root {
+  --ink:light-dark(#191a1f,#f4f4f5); --sub:light-dark(#53565e,#b9bbc2);
+  --line:light-dark(#d5d6da,#3c3e44); --edge:light-dark(#bec1c8,#505259);
+  --surface:light-dark(#fff,#27282d); --soft:light-dark(#eceef1,#323439);
+  --blue:light-dark(#135bbc,#80baff); --green:light-dark(#087052,#69dbad);
+  --amber:light-dark(#a94805,#ffab59); --red:light-dark(#b3292a,#ff8177);
+}
+article { color:var(--ink); font:13px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+article * { min-width:0; }
+.icon { width:17px; height:17px; flex:none; }
+h2,p { margin:0; }
+h2,.title { font-size:17px; line-height:1.28; font-weight:650; letter-spacing:-.02em; text-wrap:balance; }
+.row { display:flex; align-items:center; gap:8px; }
+.sub { color:var(--sub); }
+:is(button,summary,input):focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+button,summary { cursor:pointer; }
+button:disabled { cursor:default; color:var(--sub); }
+button:not(:disabled):hover { filter:brightness(1.12); border-color:currentColor; }
+article { --accent:var(--blue); }
+.heading { margin-bottom:13px; }
+.heading > .icon { color:var(--accent); width:20px; height:20px; }
+.split { display:grid; grid-template-columns:min(38%,148px) 1fr; align-items:center; gap:clamp(12px,5vw,25px); }
+.ring { display:grid; place-items:center; }
+.ring > * { grid-area:1/1; }
+.ring svg { width:100%; rotate:-90deg; }
+.total { text-align:center; font-size:12px; }
+.total b { display:block; font-size:clamp(20px,7vw,29px); line-height:1.15; }
+.entry { display:grid; grid-template-columns:9px 1fr 16px 38px; gap:6px; align-items:center; padding:9px 0; }
+.entry + .entry { border-top:1px solid var(--line); }
+.entry i { height:9px; border-radius:3px; background:var(--swatch); }
+.entry b,.entry .sub { text-align:right; }
+@media(max-width:335px) { .split { grid-template-columns:34% 1fr; gap:9px; } .entry { font-size:12px; gap:4px; } }
+button.source { margin-inline-start:auto; display:grid; place-items:center; flex:none; width:30px; height:30px; min-height:0; border:0; border-radius:7px; color:var(--sub); background:none; padding:0; }
+button.source:hover { background:var(--soft); }
+</style>
+<article>
+<div class="row heading"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M10 3.2a9 9 0 1 0 10.8 10.8a1 1 0 0 0 -1 -1h-3.8a4.1 4.1 0 1 1 -5 -5v-4a.9 .9 0 0 0 -1 -.8" /><path d="M15 3.5a9 9 0 0 1 5.5 5.5h-4.5a9 9 0 0 0 -1 -1v-4.5" /></svg><h2>Review totals</h2><button type="button" class="source" aria-label="Inspect source JSON" title="Inspect source JSON"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M7 4a2 2 0 0 0 -2 2v3a2 3 0 0 1 -2 3a2 3 0 0 1 2 3v3a2 2 0 0 0 2 2" /><path d="M17 4a2 2 0 0 1 2 2v3a2 3 0 0 0 2 3a2 3 0 0 0 -2 3v3a2 2 0 0 1 -2 2" /></svg></button></div>
+<div class="split">
+<div class="ring"><svg aria-hidden="true" viewBox="0 0 120 120" stroke-width="11" fill="none">
+<circle cx="60" cy="60" r="52" stroke="var(--ink)" pathLength="120" stroke-dasharray="38.4 120" stroke-dashoffset="-0.8"/>
+<circle cx="60" cy="60" r="52" stroke="var(--sub)" pathLength="120" stroke-dasharray="28.4 120" stroke-dashoffset="-40.8"/>
+<circle cx="60" cy="60" r="52" stroke="var(--accent)" pathLength="120" stroke-dasharray="48.4 120" stroke-dashoffset="-70.8"/>
+</svg><div class="total"><b>12</b><span class="sub">Total</span></div></div>
+<div><div class="entry"><i style="--swatch:var(--ink)"></i><span>Drawing</span><b>4</b><span class="sub">33%</span></div>
+<div class="entry"><i style="--swatch:var(--sub)"></i><span>Assembly</span><b>3</b><span class="sub">25%</span></div>
+<div class="entry"><i style="--swatch:var(--accent)"></i><span>Notes</span><b>5</b><span class="sub">42%</span></div></div>
+</div>
+</article>
+<!-- MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE. -->

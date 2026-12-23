@@ -8,7 +8,13 @@ const {
   classifyMidTurnMode,
   buildSideQuestionPrompt,
   normalizeCtrlEnterBehavior,
+  shouldBranch,
+  buildBranchPrefix,
+  branchExcerpt,
 } = require('../lib/side-reply.ts') as {
+  shouldBranch: (running: { agent?: string | null; model?: string | null } | null, requested: { agent?: string | null; model?: string | null } | null) => boolean;
+  buildBranchPrefix: (parentLabel: string) => string;
+  branchExcerpt: (text: string, maxChars?: number) => string;
   looksLikeSideQuestion: (prompt: string) => boolean;
   classifyMidTurnMode: (input: { agent?: string | null; prompt: string; hasRunningTool?: boolean }) => 'side_question' | 'steer';
   buildSideQuestionPrompt: (input: {
@@ -84,4 +90,27 @@ test('normalizeCtrlEnterBehavior defaults to steer and accepts interrupt', () =>
   assert.equal(normalizeCtrlEnterBehavior('steer'), 'steer');
   assert.equal(normalizeCtrlEnterBehavior('interrupt'), 'interrupt');
   assert.equal(normalizeCtrlEnterBehavior('bogus'), 'steer');
+});
+
+test('shouldBranch splits off only for a different model, not a different effort', () => {
+  const gemini = { agent: 'gemini', model: 'gemini-helium-high' };
+  assert.equal(shouldBranch(gemini, { agent: 'codex', model: 'gpt-6.3-astra' }), true, 'another provider branches');
+  assert.equal(shouldBranch({ agent: 'claude', model: 'claude-opus-5-5' }, { agent: 'claude', model: 'claude-sonnet-5-5' }), true, 'another model of the same provider branches');
+  assert.equal(shouldBranch(gemini, { agent: 'gemini', model: 'gemini-helium-low' }), false, 'an effort-only change steers the running turn');
+  assert.equal(shouldBranch(gemini, gemini), false);
+  assert.equal(shouldBranch(null, gemini), false, 'no running model: nothing to branch from');
+  assert.equal(shouldBranch(gemini, null), false, 'auto or unknown pick steers');
+});
+
+test('buildBranchPrefix names the running agent and keeps the branch read-only', () => {
+  const prefix = buildBranchPrefix('Gemini Helium High');
+  assert.match(prefix, /Gemini Helium High is still working/);
+  assert.match(prefix, /Do NOT edit files/);
+  assert.doesNotMatch(prefix, /implementation plan/, 'not the plan-mode template');
+  assert.match(buildBranchPrefix(''), /^PARALLEL BRANCH \(read-only\): Another agent/);
+});
+
+test('branchExcerpt flattens markdown into a short preview', () => {
+  assert.equal(branchExcerpt('## Status\n\n**Tests pass.** See [the log](out/log.txt).\n```\nnpm test\n```\nDone.'), 'Status Tests pass. See the log. Done.');
+  assert.equal(branchExcerpt('x'.repeat(300), 20).length, 20);
 });

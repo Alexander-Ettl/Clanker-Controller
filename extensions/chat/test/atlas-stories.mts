@@ -133,6 +133,7 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   assert.equal(await page.locator('#chatFrame').isVisible(), true, 'the chat frame stays visible on a narrow screen');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await page.getByRole('button', { name: 'Open Atlas menu' }).click();
   await page.getByRole('link', { name: 'Workflow guide' }).click();
   await page.getByRole('heading', { name: 'Consultant brief', exact: true }).waitFor();
 

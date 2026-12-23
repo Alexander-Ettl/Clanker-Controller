@@ -143,10 +143,10 @@ try {
     assert.match(await diffCard.locator('.cui-diff-summary').textContent() || '', /1 flagged · 1 accepted/);
     assert.match(await deltaChip.textContent() || '', /1 flagged/);
 
-    assert.equal(await checklistCard.locator('.cui-check-progress-text').textContent(), '1 / 3 done');
+    assert.equal(await checklistCard.locator('.cui-check-progress-text').textContent(), '1 of 3 done');
     const wallRow = checklistCard.locator('.cui-check-row[data-check-id="wall"]');
     await wallRow.locator('input[type="checkbox"]').click();
-    assert.equal(await checklistCard.locator('.cui-check-progress-text').textContent(), '2 / 3 done');
+    assert.equal(await checklistCard.locator('.cui-check-progress-text').textContent(), '2 of 3 done');
     assert.match(await deltaChip.textContent() || '', /2\/3 checked/);
 
     const tooltip = await deltaChip.getAttribute('title');

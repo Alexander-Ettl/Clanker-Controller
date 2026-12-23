@@ -136,6 +136,9 @@ pub struct Multiplexer<W: Write> {
     sessions: HashMap<String, ChatSession>,
     cap_owners: HashMap<String, InFlightCap>,
     next_cap_seq: u64,
+    /// Never reset or reused: a chat's session is replaced on a provider switch, and late output or
+    /// EOF from its killed child must not match the replacement child.
+    last_child_gen: u64,
     writer: NdjsonWriter<W>,
     tx: Sender<CoreMsg>,
     rx: Receiver<CoreMsg>,
@@ -161,6 +164,7 @@ impl<W: Write> Multiplexer<W> {
             sessions: HashMap::new(),
             cap_owners: HashMap::new(),
             next_cap_seq: 0,
+            last_child_gen: 0,
             writer: NdjsonWriter::new(writer),
             tx,
             rx,
@@ -235,6 +239,11 @@ impl<W: Write> Multiplexer<W> {
         }
 
         self.processes.kill_all();
+    }
+
+    fn next_child_gen(&mut self) -> u64 {
+        self.last_child_gen += 1;
+        self.last_child_gen
     }
 
     fn write_envelope(&mut self, env: &Envelope) {
@@ -736,6 +745,7 @@ impl<W: Write> Multiplexer<W> {
     }
 
     fn reap_idle_warm_chat(&mut self, chat_id: &str) -> bool {
+        let child_gen = self.next_child_gen();
         let Some(session) = self.sessions.get_mut(chat_id) else {
             return false;
         };
@@ -743,7 +753,7 @@ impl<W: Write> Multiplexer<W> {
             return false;
         }
         session.warm_state = None;
-        session.child_gen = session.child_gen.wrapping_add(1);
+        session.child_gen = child_gen;
         session.has_child = false;
         if let Some(tx) = session.stdin_tx.take() {
             let _ = tx.send(StdinMsg::Close);
@@ -1139,8 +1149,9 @@ impl<W: Write> Multiplexer<W> {
                     paused_on_cap = true;
                 }
                 DriverAction::KillChild => {
+                    let child_gen = self.next_child_gen();
                     if let Some(session) = self.sessions.get_mut(chat_id) {
-                        session.child_gen = session.child_gen.wrapping_add(1);
+                        session.child_gen = child_gen;
                         session.has_child = false;
                         session.warm_state = None;
                         session.paused_actions.clear();
@@ -1190,19 +1201,19 @@ impl<W: Write> Multiplexer<W> {
         opts.stdout_piped = true;
         opts.stderr_piped = true;
 
-        let child_gen = {
+        let child_gen = self.next_child_gen();
+        {
             let Some(session) = self.sessions.get_mut(chat_id) else {
                 return;
             };
-            session.child_gen = session.child_gen.wrapping_add(1);
+            session.child_gen = child_gen;
             session.stdout_eof = false;
             session.stderr_eof = false;
             session.warm_state = None;
             if let Some(tx) = session.stdin_tx.take() {
                 let _ = tx.send(StdinMsg::Close);
             }
-            session.child_gen
-        };
+        }
 
         let mut managed = match spawn_managed(&opts) {
             Ok(child) => child,

@@ -1,4 +1,4 @@
-interface IconEntry { name: string; group: string; file: string; line: number; svg: string }
+interface IconEntry { callSign: string; name: string; group: string; file: string; line: number; svg: string }
 interface Catalog { entries: IconEntry[]; dynamicLocations: number }
 
 const liveCatalog = new Map<string, Promise<Catalog>>();
@@ -23,6 +23,7 @@ h4{font-size:13px;font-weight:600;line-height:1.4;margin-bottom:8px}h4 small{fon
 ul{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(min(88px,100%),1fr));gap:5px}
 li{min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:8px 4px;min-height:44px;background:var(--surface,transparent);border-radius:4px}
 .glyph{width:24px;height:24px;flex-shrink:0;display:grid;place-items:center}
+.call-sign{font:700 12px/1.2 var(--sans,system-ui);color:var(--accent);white-space:nowrap}
 img{display:block;width:24px;height:24px;object-fit:contain}
 .name{font:400 10px/1.2 var(--sans,system-ui);color:var(--ink-body,CanvasText);text-align:center;overflow-wrap:anywhere}
 `;
@@ -47,7 +48,9 @@ export async function mountIconCatalog(host: HTMLElement): Promise<void> {
       const list = make('ul'); list.setAttribute('aria-label', group);
       for (const entry of entries) {
         const tile = make('li'), mark = make('span', 'glyph'), label = make('span','name'), img = make('img');
-        tile.title = `${entry.name} · ${entry.file}:${entry.line}`;
+        const sign = make('span','call-sign'); sign.textContent = entry.callSign;
+        tile.dataset.callSign = entry.callSign;
+        tile.title = `${entry.callSign} · ${entry.name} · ${entry.file}:${entry.line}`;
         // Images isolate gradients, mask IDs and provider markup from the dashboard document.
         img.alt = ''; img.draggable = false; img.loading = 'lazy'; img.decoding = 'async';
         // Let the theme choose the document color inherited by monochrome SVG strokes.
@@ -56,7 +59,7 @@ export async function mountIconCatalog(host: HTMLElement): Promise<void> {
         if (brand) { mark.style.backgroundColor = brand; mark.style.padding = '4px'; mark.style.borderRadius = '5px'; }
         const colored = drawing.replace(/^(<svg\b[^>]*>)/, '$1<style>:root{color:#ebeae5}@media(prefers-color-scheme:light){:root{color:#222326}}</style>');
         img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(colored);
-        mark.append(img); label.textContent = entry.name; tile.append(mark, label); list.append(tile);
+        mark.append(img); label.textContent = entry.name; tile.append(mark, sign, label); list.append(tile);
       }
       section.append(heading,list); root.append(section);
     }

@@ -1,12 +1,18 @@
 # Atlas screens and walkthroughs
 
-Run `npm run ui:atlas` and open the local address it prints. The Atlas shows Clanker Controller 0.5.10 in one frame: the chat renderer the extension ships, fed with fixture data and no model calls. Pick a screen in the list, press the arrow keys to step through them, or press **T** to switch between the dark and light theme. **Open alone** loads the same screen in its own tab. [Screen definitions](../../../apps/atlas/index.html#L438-L478) · [Screen selection](../../../apps/atlas/index.html#L526-L554)
+Run `npm run ui:atlas` and open the local address it prints. Atlas loads the extension’s chat renderer with sample conversations and makes no model calls. Pick a screen in the list, press the arrow keys to step through them, or press **T** to switch between the dark and light theme. **Open alone** loads the same screen in its own tab. [Screen definitions](../../../apps/atlas/atlas-app.ts#L65-L105) · [Screen selection](../../../apps/atlas/atlas-app.ts#L235-L272)
 
 Each screen has a **Workflow guide** link to the matching chapter of this guide. The pages along the top are **Screens**, **In other apps**, **Walkthrough**, **Style guide**, **Compare** and **Auto routing**.
 
 ## Screens
 
-**Screens** lists one interaction per entry: starting a chat, an active chat, the running command pill with pulsating tool icon and dual timers, the composer, media and files, Find in chat, agents, **Unified ACP v1 providers**, **Safety, keys & Secret Drop**, loops, voice, chats and folders, chat share and redaction review, knowledge bases and team skills, Settings, and Reset and repair. The frame is panel-sized, so it shows the layout the editor sidebar and a popped-out chat use. Narrow the window to see the compact layout.
+**Screens** lists one interaction per entry: starting a chat, an active chat, the running command pill with pulsating tool icon and dual timers, the composer, media and files, Find in chat, agents, **Unified ACP v1 providers**, **Safety, keys & Secret Drop**, loops, voice, chats and folders, chat share and redaction review, knowledge bases and team skills, Settings, and Reset and repair.
+
+On desktop, the guide and screen list share the left column. Drag either edge of the chat to resize it. The opposite edge moves by the same amount, keeping the chat centered in the remaining space. The width in pixels appears at the top. Your width carries over when you switch screens. Double-click an edge to reset it.
+
+With an edge focused, use Left or Right to adjust the width by 10 pixels, or hold Shift for one pixel. Home selects the minimum width, End the maximum and Enter the default.
+
+On phones, tap the screen name at the top to open navigation, theme controls and the workflow guide. The preview fills the width and uses larger chat text. Opening and closing the menu keeps the current chat in place.
 
 Choose **Dictation with reduced effects** to see how dictation signals microphone input when **Reduce visual effects** is on. The screen shows a steady **Listening…** label and an input-level indicator with simulated input. Press the microphone button to see **Transcribing…**, then press it again after processing finishes to restart the demo. [Recording feedback](../voice/dictation-and-recovery.md#recording-feedback)
 
@@ -16,7 +22,7 @@ Follow the ten-turn radio chat from an industrial design sketch to a board layou
 
 ## Consultant brief
 
-Select **Consultant brief** to follow a six-turn office workflow with pricing research, a financial workbook, a document redline and a presentation. The scenario supplies the conversation and example deliverables. [Scenario descriptions](../../../apps/atlas/index.html#L451-L454) · [Consultant fixture](../../../apps/atlas/scenarios/consultant.json#L1-L38)
+Select **Consultant brief** to follow a six-turn office workflow with pricing research, a financial workbook, a document redline and a presentation. The scenario supplies the conversation and example deliverables. [Scenario descriptions](../../../apps/atlas/atlas-app.ts#L78-L81) · [Consultant fixture](../../../apps/atlas/scenarios/consultant.json#L1-L38)
 
 ## Compare and inspect
 

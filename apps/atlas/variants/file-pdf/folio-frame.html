@@ -1,0 +1,81 @@
+<!-- Folio Frame · idea: Let the page fill the attachment and keep markup within reach of the paper. · Tabler Icons, MIT -->
+<style>
+.folio {
+  --ink:light-dark(#19191b,#f5f5f6);
+  --dim:light-dark(#57585e,#b4b5bc);
+  --edge:light-dark(#d5d5d8,#414147);
+  --face:light-dark(#fafaf9,#202124);
+  --chip:light-dark(#eaeaec,#343539);
+  --accent:light-dark(#aa3b0d,#ff9462);
+  --tap:36px;
+  --pad:clamp(9px,2.7vw,15px);
+  position:relative; isolation:isolate; box-sizing:border-box;
+  color:var(--ink); font:500 13px/1.35 system-ui,sans-serif;
+  font-variant-numeric:tabular-nums; min-width:0;
+}
+.folio * { box-sizing:border-box; min-width:0; }
+.frame { background:var(--face); overflow:hidden; border-radius:clamp(20px,5.6vw,28px); corner-shape:squircle; }
+.frame::after {
+  content:""; position:absolute; inset:0; border-radius:inherit; corner-shape:inherit; pointer-events:none;
+  border:1px solid light-dark(#0002,#fff3); z-index:5;
+}
+.folio img { display:block; width:100%; }
+.folio button {
+  appearance:none; background:none; color:inherit; border:none; font:inherit;
+  display:inline-flex; align-items:center; justify-content:center; gap:6px; flex:none;
+  min-width:var(--tap); height:var(--tap); padding:0; border-radius:50%; cursor:pointer;
+}
+.folio button:has(span) { padding-inline:10px; border-radius:999px; corner-shape:round; white-space:nowrap; }
+.folio button svg { width:18px; height:18px; stroke-width:1.75; flex:none; }
+.folio button:hover { background:color-mix(in srgb,currentColor 12%,transparent); }
+.folio button:active { background:color-mix(in srgb,currentColor 20%,transparent); }
+.folio :focus-visible { outline:2px solid #559aff; outline-offset:1px; }
+.tools { display:flex; align-items:center; width:fit-content; border-radius:999px; corner-shape:round; padding:2px; }
+.overlay {
+  position:absolute; z-index:2; color:white; background:rgb(24 24 26 / 92%);
+  box-shadow:inset 0 0 0 1px #ffffff24;
+}
+.left { left:var(--pad); }
+.right { right:var(--pad); }
+.top { top:var(--pad); }
+.bottom { bottom:var(--pad); }
+@media(max-width:355px) { .folio { --tap:32px; } .folio button svg { width:17px; height:17px; } }
+.paper { background:#f7f5ef; color:#1e2022; padding:clamp(19px,5vw,32px); }
+.paper p { margin:0; }
+.paper .edition { font-size:12px; letter-spacing:.02em; }
+.paper h2 { font:650 clamp(32px,9vw,52px)/1.07 system-ui; margin:22px 0 15px; letter-spacing:-.055em; }
+.paper .checks { border-top:1px solid #353533; padding-top:9px; display:flex; gap:16px; }
+.paper .checks span { margin-right:auto; }
+.paper .page { display:flex; align-items:center; gap:6px; margin-top:38px; color:#555550; font-size:12px; min-height:20px; }
+.page svg { width:18px; height:18px; stroke-width:1.75; color:#b63821; }
+</style>
+<article class="folio frame paper" aria-label="release-brief.pdf">
+<p class="edition">Synthetic Atlas example</p>
+<h2>Release brief</h2>
+<p class="checks"><b>Checks</b><span>Dark, light and keyboard.</span></p>
+<p class="page"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >  <path d="M14 3v4a1 1 0 0 0 1 1h4" /><path d="M5 12v-7a2 2 0 0 1 2 -2h7l5 5v4" /><path d="M5 18h1.5a1.5 1.5 0 0 0 0 -3h-1.5v6" /><path d="M17 18h2" /><path d="M20 15h-3v6" /><path d="M11 15v6h1a2 2 0 0 0 2 -2v-2a2 2 0 0 0 -2 -2h-1" /></svg>1 / 1</p>
+<div class="tools overlay bottom right">
+<button type="button" data-action="draw" aria-label="Mark up" title="Mark up" ><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >  <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" /><path d="M13.5 6.5l4 4" /></svg></button><button type="button" data-action="save" aria-label="Download" title="Download" ><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >  <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2" /><path d="M7 11l5 5l5 -5" /><path d="M12 4l0 12" /></svg></button><button type="button" data-action="external" aria-label="Open in editor" title="Open in editor" ><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >  <path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6" /><path d="M11 13l9 -9" /><path d="M15 4h5v5" /></svg></button><button type="button" data-action="expand" aria-label="Expand preview" title="Expand preview" ><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" >  <path d="M16 4l4 0l0 4" /><path d="M14 10l6 -6" /><path d="M8 20l-4 0l0 -4" /><path d="M4 20l6 -6" /></svg></button>
+</div>
+</article>
+<!-- MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE. -->

@@ -1,0 +1,237 @@
+<style>
+  .dm-wrap {
+    --card: rgba(255,255,255,0.036);
+    --card-bd: rgba(255,255,255,0.085);
+    --well: rgba(255,255,255,0.05);
+    --ink: #e7e9ee;
+    --muted: rgba(231,233,238,0.58);
+    --glyph: #dde1e9;
+    color: var(--ink);
+    font: 12px/1.3 system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+  html[data-theme="light"] .dm-wrap {
+    --card: rgba(15,23,42,0.032);
+    --card-bd: rgba(15,23,42,0.105);
+    --well: rgba(15,23,42,0.055);
+    --ink: #17191f;
+    --muted: rgba(23,25,31,0.58);
+    --glyph: #1f242d;
+  }
+  .dm-head {
+    display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+    margin: 0 0 7px; padding-bottom: 5px; border-bottom: 1px solid var(--card-bd);
+  }
+  .dm-head strong { font-size: 11.5px; font-weight: 650; }
+  .dm-head span { font-size: 10px; color: var(--muted); }
+  .dm-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+  .dm-cell {
+    display: flex; align-items: center; gap: 8px; padding: 6px 8px;
+    border-radius: 9px; corner-shape: squircle;
+    background: var(--card); border: 1px solid var(--card-bd); min-width: 0;
+  }
+  .dm-ico {
+    flex: none; width: 24px; height: 24px; border-radius: 7px; corner-shape: squircle;
+    background: var(--well); display: grid; place-items: center; color: var(--glyph);
+  }
+  .dm-ico svg { width: 16px; height: 16px; display: block; }
+  .dm-meta { display: grid; min-width: 0; line-height: 1.2; }
+  .dm-label { font-size: 11.5px; font-weight: 560; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dm-key { font-size: 9.8px; color: var(--muted); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+
+  @keyframes dm-on { 0%, 100% { opacity: 0.22; } 35%, 55% { opacity: 1; } }
+  @keyframes dm-blink { 0%, 48%, 100% { opacity: 1; } 52%, 96% { opacity: 0.16; } }
+  @keyframes dm-scan { 0%, 100% { opacity: 0.2; } 40% { opacity: 1; } 75% { opacity: 0.25; } }
+  @keyframes dm-orbit { 0%, 100% { transform: translate(0, 0); } 25% { transform: translate(1.4px, 0); } 50% { transform: translate(1.4px, 1.4px); } 75% { transform: translate(0, 1.4px); } }
+  @keyframes dm-in { 0%, 100% { transform: scale(1.1); opacity: 0.45; } 50% { transform: scale(0.82); opacity: 1; } }
+
+  /* working: diamond wave */
+  .dm-w1 { animation: dm-on 1.6s ease-in-out 0s infinite; }
+  .dm-w2 { animation: dm-on 1.6s ease-in-out 0.4s infinite; }
+  .dm-w3 { animation: dm-on 1.6s ease-in-out 0.8s infinite; }
+  .dm-w4 { animation: dm-on 1.6s ease-in-out 1.2s infinite; }
+
+  /* writing: left-to-right staggered text dots */
+  .dm-wr1 { animation: dm-on 1.5s ease-in-out 0s infinite; }
+  .dm-wr2 { animation: dm-on 1.5s ease-in-out 0.22s infinite; }
+  .dm-wr3 { animation: dm-on 1.5s ease-in-out 0.44s infinite; }
+  .dm-wr4 { animation: dm-on 1.5s ease-in-out 0.7s infinite; }
+  .dm-wr5 { animation: dm-on 1.5s ease-in-out 0.92s infinite; }
+
+  /* read: top-to-bottom row sweep */
+  .dm-r1 { animation: dm-scan 1.8s ease-in-out 0s infinite; }
+  .dm-r2 { animation: dm-scan 1.8s ease-in-out 0.5s infinite; }
+  .dm-r3 { animation: dm-scan 1.8s ease-in-out 1.0s infinite; }
+
+  /* search: center lens dot moving */
+  .dm-srch { animation: dm-orbit 1.8s ease-in-out infinite; }
+
+  /* edit: active caret dot blinking on diagonal */
+  .dm-ed { animation: dm-blink 1.1s steps(2, end) infinite; }
+
+  /* shell: underscore dot pair blinking */
+  .dm-sh { animation: dm-blink 1s steps(2, end) infinite; }
+
+  /* test: check pattern filling */
+  .dm-t1 { animation: dm-on 1.6s ease-in-out 0s infinite; }
+  .dm-t2 { animation: dm-on 1.6s ease-in-out 0.35s infinite; }
+  .dm-t3 { animation: dm-on 1.6s ease-in-out 0.7s infinite; }
+
+  /* web: antipodal ring pairs */
+  .dm-wb1 { animation: dm-on 2s ease-in-out 0s infinite; }
+  .dm-wb2 { animation: dm-on 2s ease-in-out 0.5s infinite; }
+  .dm-wb3 { animation: dm-on 2s ease-in-out 1s infinite; }
+  .dm-wb4 { animation: dm-on 2s ease-in-out 1.5s infinite; }
+
+  /* agent: 3 corner pods */
+  .dm-a1 { animation: dm-on 1.8s ease-in-out 0s infinite; }
+  .dm-a2 { animation: dm-on 1.8s ease-in-out 0.6s infinite; }
+  .dm-a3 { animation: dm-on 1.8s ease-in-out 1.2s infinite; }
+
+  /* bridge: relay dots */
+  .dm-b1 { animation: dm-on 1.2s ease-in-out 0s infinite; }
+  .dm-b2 { animation: dm-on 1.2s ease-in-out 0.4s infinite; }
+
+  /* waiting: hourglass center grain */
+  .dm-wt { animation: dm-blink 1.3s ease-in-out infinite; }
+
+  /* preparing: corner dots pulling inward */
+  .dm-pr { transform-origin: 8px 8px; animation: dm-in 1.7s ease-in-out infinite; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .dm-wrap * { animation: none !important; transition: none !important; opacity: 1 !important; transform: none !important; }
+    .dm-dim { opacity: 0.28 !important; }
+  }
+</style>
+<div class="dm-wrap">
+  <div class="dm-head"><strong>Plain · Dot Matrix</strong><span>12 states · 3×3 micro-grid</span></div>
+  <div class="dm-grid">
+    <div class="dm-cell">
+      <span class="dm-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <circle class="dm-w1" cx="8" cy="3.5" r="1.45"/>
+        <circle class="dm-w2" cx="12.5" cy="8" r="1.45"/>
+        <circle class="dm-w3" cx="8" cy="12.5" r="1.45"/>
+        <circle class="dm-w4" cx="3.5" cy="8" r="1.45"/>
+        <circle class="dm-dim" cx="8" cy="8" r="1.05" opacity="0.3"/>
+      </svg></span>
+      <span class="dm-meta"><span class="g-label dm-label">Thinking</span><span class="dm-key">working</span></span>
+    </div>
+
+    <div class="dm-cell">
+      <span class="dm-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <circle class="dm-wr1" cx="3.5" cy="4.2" r="1.25"/>
+        <circle class="dm-wr2" cx="7.4" cy="4.2" r="1.25"/>
+        <circle class="dm-wr3" cx="11.3" cy="4.2" r="1.25"/>
+        <circle class="dm-wr4" cx="3.5" cy="8" r="1.25"/>
+        <circle class="dm-wr5" cx="7.4" cy="8" r="1.25"/>
+        <circle class="dm-dim" cx="3.5" cy="11.8" r="1.25" opacity="0.45"/>
+      </svg></span>
+      <span class="dm-meta"><span class="dm-label">Writing reply</span><span class="dm-key">writing</span></span>
+    </div>
+
+    <div class="dm-cell">
+      <span class="dm-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <g class="dm-r1"><circle cx="4.4" cy="4" r="1.25"/><circle cx="8" cy="4" r="1.25"/><circle cx="11.6" cy="4" r="1.25"/></g>
+        <g class="dm-r2"><circle cx="4.4" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="11.6" cy="8" r="1.25"/></g>
+        <g class="dm-r3"><circle cx="4.4" cy="12" r="1.25"/><circle cx="8" cy="12" r="1.25"/><circle cx="11.6" cy="12" r="1.25"/></g>
+      </svg></span>
+      <span class="dm-meta"><span class="dm-label">Reading files</span><span class="dm-key">read</span></span>
+    </div>
+
+    <div class="dm-cell">
+      <span class="dm-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <circle class="dm-dim" cx="3.5" cy="3.5" r="1.1" opacity="0.35"/>
+        <circle class="dm-dim" cx="11" cy="3.5" r="1.1" opacity="0.35"/>
+        <circle class="dm-dim" cx="3.5" cy="11" r="1.1" opacity="0.35"/>
+        <circle cx="12.4" cy="12.4" r="1.35"/>
+        <g class="dm-srch">
+          <circle cx="6.6" cy="6.6" r="1.75"/>
+          <circle cx="9.6" cy="9.6" r="1.15" opacity="0.7"/>
+        </g>
+      </svg></span>
+      <span class="dm-meta"><span class="dm-label">Searching</span><span class="dm-key">search</span></span>
+    </div>
+
+    <div class="dm-cell">
+      <span class="dm-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <circle cx="11.8" cy="4.2" r="1.35"/>
+        <circle cx="8.2" cy="7.8" r="1.35"/>
+        <circle cx="4.6" cy="11.4" r="1.35"/>
+        <circle class="dm-ed" cx="11.8" cy="11.8" r="1.35"/>
+      </svg></span>
+      <span class="dm-meta"><span class="dm-label">Editing files</span><span class="dm-key">edit</span></span>
+    </div>
+
+    <div class="dm-cell">
+      <span class="dm-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <circle cx="3.8" cy="4.8" r="1.2"/>
+        <circle cx="6.4" cy="7.6" r="1.2"/>
+        <circle cx="3.8" cy="10.4" r="1.2"/>
+        <g class="dm-sh"><circle cx="9.4" cy="11" r="1.2"/><circle cx="12.4" cy="11" r="1.2"/></g>
+      </svg></span>
+      <span class="dm-meta"><span class="dm-label">Running command</span><span class="dm-key">shell</span></span>
+    </div>
+
+    <div class="dm-cell">
+      <span class="dm-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <circle class="dm-t1" cx="3.8" cy="8.4" r="1.35"/>
+        <circle class="dm-t2" cx="6.6" cy="11.2" r="1.35"/>
+        <circle class="dm-t2" cx="9.4" cy="8.4" r="1.35"/>
+        <circle class="dm-t3" cx="12.2" cy="5.6" r="1.35"/>
+      </svg></span>
+      <span class="dm-meta"><span class="dm-label">Running tests</span><span class="dm-key">test</span></span>
+    </div>
+
+    <div class="dm-cell">
+      <span class="dm-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <g class="dm-wb1"><circle cx="8" cy="3" r="1.15"/><circle cx="8" cy="13" r="1.15"/></g>
+        <g class="dm-wb2"><circle cx="11.5" cy="4.5" r="1.15"/><circle cx="4.5" cy="11.5" r="1.15"/></g>
+        <g class="dm-wb3"><circle cx="13" cy="8" r="1.15"/><circle cx="3" cy="8" r="1.15"/></g>
+        <g class="dm-wb4"><circle cx="11.5" cy="11.5" r="1.15"/><circle cx="4.5" cy="4.5" r="1.15"/></g>
+        <circle cx="8" cy="8" r="1.1" opacity="0.45"/>
+      </svg></span>
+      <span class="dm-meta"><span class="dm-label">Web</span><span class="dm-key">web</span></span>
+    </div>
+
+    <div class="dm-cell">
+      <span class="dm-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <g class="dm-a1"><circle cx="8" cy="3.5" r="1.55"/></g>
+        <g class="dm-a2"><circle cx="3.8" cy="11.6" r="1.55"/></g>
+        <g class="dm-a3"><circle cx="12.2" cy="11.6" r="1.55"/></g>
+        <circle class="dm-dim" cx="8" cy="8.4" r="0.95" opacity="0.32"/>
+      </svg></span>
+      <span class="dm-meta"><span class="dm-label">Coordinating agents</span><span class="dm-key">agent</span></span>
+    </div>
+
+    <div class="dm-cell">
+      <span class="dm-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <circle cx="3.2" cy="8" r="1.65"/>
+        <circle class="dm-b1" cx="6.6" cy="8" r="1.1"/>
+        <circle class="dm-b2" cx="9.4" cy="8" r="1.1"/>
+        <circle cx="12.8" cy="8" r="1.65"/>
+      </svg></span>
+      <span class="dm-meta"><span class="dm-label">Contacting Clanker</span><span class="dm-key">bridge</span></span>
+    </div>
+
+    <div class="dm-cell">
+      <span class="dm-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <circle cx="4.8" cy="3.6" r="1.15"/><circle cx="8" cy="3.6" r="1.15"/><circle cx="11.2" cy="3.6" r="1.15"/>
+        <circle class="dm-wt" cx="8" cy="8" r="1.35"/>
+        <circle cx="4.8" cy="12.4" r="1.15" opacity="0.5"/><circle cx="8" cy="12.4" r="1.15"/><circle cx="11.2" cy="12.4" r="1.15" opacity="0.5"/>
+      </svg></span>
+      <span class="dm-meta"><span class="dm-label">Waiting on timer</span><span class="dm-key">waiting</span></span>
+    </div>
+
+    <div class="dm-cell">
+      <span class="dm-ico"><svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+        <g class="dm-pr">
+          <circle cx="4.2" cy="4.2" r="1.35"/>
+          <circle cx="11.8" cy="4.2" r="1.35"/>
+          <circle cx="4.2" cy="11.8" r="1.35"/>
+          <circle cx="11.8" cy="11.8" r="1.35"/>
+        </g>
+        <circle cx="8" cy="8" r="1.1" opacity="0.5"/>
+      </svg></span>
+      <span class="dm-meta"><span class="dm-label">Getting ready</span><span class="dm-key">preparing</span></span>
+    </div>
+  </div>
+</div>

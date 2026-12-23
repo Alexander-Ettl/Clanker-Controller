@@ -1,0 +1,101 @@
+<!-- fb2 · idea: A spare inline reading strip puts the artifact first without enclosing it. · icons: Tabler, MIT -->
+<!-- MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE. -->
+<style>
+*{box-sizing:border-box}.s{width:100%;min-width:0;color:var(--ink);font:13px/1.35 system-ui,sans-serif;overflow-wrap:anywhere;--ink:#eeeff4;--dim:#b3b5c3;--line:#464750;--stage:#1f2027;--mark:#9aabff;--second:#7ad5c6;--fill:#2b2d36;--paper:#25262d;--r:3px;--h:132px}html[data-theme=light] .s{--ink:#22232b;--dim:#515665;--line:#c8cbd3;--stage:#f5f6fa;--mark:#4155ad;--second:#1a776d;--fill:#e3e5ee;--paper:white}.s h2,.s h3,.s p{margin:0}.s h2{line-height:1.12;text-wrap:pretty}.s button{color:inherit;display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:25px;min-height:25px;border:1px solid var(--line);border-radius:var(--r);background:var(--fill);padding:3px 6px;font:inherit;line-height:1.2}.s button:disabled{opacity:.55}.ico{display:inline-flex;align-items:center;justify-content:center;flex:none;width:16px;height:16px}.ico svg{width:100%;height:100%}.mono .ico svg{fill:currentColor}header,.act,.legend,.keys,.data,.pairs,.tabs,.mediafoot,.tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.chart,.media{width:100%;min-width:0}.art{width:100%;display:block;max-height:300px;object-fit:contain}.legend,.data,.caption,small{font-size:12px;color:var(--dim)}.legend{column-gap:13px;row-gap:2px}.legend i{display:inline-block;width:11px;height:4px;background:var(--mark);vertical-align:middle}.legend i.d2{background:var(--second)}.data{font-variant-numeric:tabular-nums}.data b{color:var(--ink)}.axis{fill:var(--dim);font:11.5px system-ui}.val{fill:var(--ink);font:bold 12px system-ui}.grid{stroke:var(--line);stroke-width:1}.a{fill:var(--mark)}.b{fill:var(--second)}.chartsvg{width:100%;height:auto;max-height:235px;display:block;overflow:visible}.work{min-width:0}.pairs>div{flex:1;min-width:65px}.pairs b,.pairs strong{display:block;font-variant-numeric:tabular-nums}.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.stat b{display:block;font-size:26px;font-variant-numeric:tabular-nums}.stat small{display:block}.stat em{font-size:12px;color:var(--second);font-style:normal}.sheet{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}.sheet td,.sheet th{padding:5px 4px;border-bottom:1px solid var(--line);text-align:left;overflow-wrap:anywhere}.sheet th{font-size:11px;color:var(--dim);font-weight:550}.sheet td:not(:first-child),.sheet th:not(:first-child){text-align:right}.flow{display:flex;align-items:center;gap:8px}.flow b{padding:6px;border:1px solid var(--line);border-radius:var(--r)}.steps{margin:0;padding:0;list-style:none}.steps li,.range,.row{border-bottom:1px solid var(--line);padding:5px 0;display:flex;align-items:center;gap:8px}.range input{min-width:42px;width:42%;accent-color:var(--mark)}.steps input{accent-color:var(--mark)}.compactkey{font-size:11px;color:var(--dim);font-weight:650;letter-spacing:.04em}.rule{height:1px;background:var(--line);margin:7px 0}.s input[type=text],.s input[type=password],.s textarea{border:1px solid var(--line);background:var(--stage);color:var(--ink);min-width:0;max-width:100%;border-radius:var(--r);padding:5px 6px}.s textarea{width:100%;font:inherit}.big,.herofig{font-weight:760;letter-spacing:-.04em;font-variant-numeric:tabular-nums}.s button .ico{width:15px;height:15px}.tablewrap{width:100%;min-width:0}.s .artifactButton{padding:0;display:block;min-width:0;width:100%;overflow:hidden}.screen{position:relative;min-width:0}.screen .over{position:absolute;right:5px;bottom:5px;display:flex;gap:3px}.paperpic{max-height:205px;margin:auto}.tinyseries{display:flex;align-items:center;gap:10px}.plotkey{font-family:ui-monospace,monospace}.s .tabs button[aria-selected=true]{font-weight:700;border-bottom:2px solid currentColor}.track{display:flex;gap:2px;margin:6px 0}.track span{padding:8px;text-align:center;flex:2;background:var(--fill);border-left:3px solid var(--mark)}.track span+span{flex:1;border-color:var(--second)}.s sup{font-size:.53em}.s label{display:inline-flex;align-items:center;gap:6px} .fb2{--ink:#f3eef5;--dim:#bcb9c2;--mark:#eeedf1;--second:#9c99a3;--stage:transparent;--paper:transparent;--r:4px;--fill:transparent;--line:#56545c;display:grid;grid-template-columns:minmax(78px, .7fr) minmax(0,2fr);gap:12px;align-items:start;padding:5px 0}.fb2 header{display:grid;justify-items:start;gap:7px;border-top:1px solid var(--line);padding-top:8px}.fb2 h2{font-size:18px;font-weight:550;letter-spacing:-.035em}.fb2 .work{padding-top:7px;border-top:1px solid var(--line);display:grid;gap:6px}.fb2 .ico{width:16px;height:16px}.fb2 .legend,.fb2 .data{font-size:11px}.fb2 .chartsvg{max-height:145px}.fb2 .stats{gap:4px}.fb2 button{border:0;border-bottom:1px solid var(--line);border-radius:4px}.fb2 .primary{color:#92afff}.fb2 .screen{border-radius:4px}.fb2 .act,.fb2 .tools{gap:2px}.fb2 img.art{max-height:190px}.fb2 .stat b{font-size:23px}.fb2 .caption{font-size:11px}html[data-theme=light] .fb2{--ink:#28262b;--dim:#54505b;--fill:transparent;--paper:transparent;--stage:transparent;--mark:#29282d;--second:#77747d;--line:#c4c0c8}html[data-theme=light] .fb2 .primary{color:#264caa}@media(max-width:420px){.fb2{grid-template-columns:minmax(72px,.57fr) minmax(0,2fr);gap:8px}}</style><section class="s fb2" style="--hue:#364b9e" aria-label="Review route"><header><i aria-hidden="true" class="ico"><!--
+tags: [direction, east, next, forward, continue, proceed, go, pointer, arrow, right]
+category: Arrows
+version: "1.0"
+unicode: "ea1f"
+-->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M5 12l14 0" />
+  <path d="M13 18l6 -6" />
+  <path d="M13 6l6 6" />
+</svg></i><h2>Review route</h2></header><div class="work"><div class="flow"><button type="button" aria-label="Inspect. Next: Record" title="Inspect. Next: Record" aria-pressed="false"><i aria-hidden="true" class="ico"><!--
+tags: [eye, view, visibility, show, see, preview, visible, watch, vision, password-show]
+category: System
+version: "1.0"
+unicode: "ea9a"
+-->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M10 12a2 2 0 1 0 4 0a2 2 0 0 0 -4 0" />
+  <path d="M21 12c-2.4 4 -5.4 6 -9 6c-3.6 0 -6.6 -2 -9 -6c2.4 -4 5.4 -6 9 -6c3.6 0 6.6 2 9 6" />
+</svg></i>Inspect</button><span aria-hidden="true">→</span><button type="button" aria-label="Record" title="Record" aria-pressed="false"><i aria-hidden="true" class="ico"><!--
+tags: [edit, write, draw, modify, pen, compose, update, change, rename, sketch, annotate, pencil]
+category: Design
+version: "1.1"
+unicode: "eb04"
+-->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+  <path d="M13.5 6.5l4 4" />
+</svg></i>Record</button></div><div class="act" style="justify-content:flex-end"><button type="button" aria-label="Inspect source JSON" title="Inspect source JSON" aria-expanded="false" class="primary"><i aria-hidden="true" class="ico"><!--
+tags: [curly-braces, curly-brackets, code, json, object, programming, syntax, braces]
+category: Math
+version: "1.6"
+unicode: "ebcc"
+-->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M7 4a2 2 0 0 0 -2 2v3a2 3 0 0 1 -2 3a2 3 0 0 1 2 3v3a2 2 0 0 0 2 2" />
+  <path d="M17 4a2 2 0 0 1 2 2v3a2 3 0 0 0 2 3a2 3 0 0 0 -2 3v3a2 2 0 0 1 -2 2" />
+</svg></i></button></div></div></section>

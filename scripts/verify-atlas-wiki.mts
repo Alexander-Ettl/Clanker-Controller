@@ -12,3 +12,8 @@ assert.ok(files.has('index.html'), 'wiki home page generated');
 assert.ok(files.has('catalog.md'), 'wiki catalog generated');
 assert.ok(files.has('search.json'), 'wiki search index generated');
 console.log(`Atlas wiki verified (${files.size} generated files).`);
+
+const { readVariants } = await import('./atlas-variants.mts');
+const { variants, errors } = readVariants();
+assert.deepEqual(errors, [], 'Fix invalid Atlas variant files');
+console.log('Atlas variants verified (' + variants.length + ' designs).');

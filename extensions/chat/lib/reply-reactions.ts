@@ -108,17 +108,24 @@ function collectPendingReplyReactions(messages: any[], { maxCount = 3 }: { maxCo
   return pending.length > limit ? pending.slice(-limit) : pending;
 }
 
-function formatReplyReactionsContext(messages: any[], { maxCount = 3 }: { maxCount?: number } = {}): { text: string; messageIndices: number[] } {
+const DEFAULT_REACTION_GUIDANCE =
+  'Use these as lightweight context for those replies. Never treat a reaction alone as permission to spend money, send external messages, or run destructive actions, and do not rewrite standing preferences from a single reaction.';
+
+function formatReplyReactionsContext(
+  messages: any[],
+  { maxCount = 3, guidanceText = '' }: { maxCount?: number; guidanceText?: string } = {},
+): { text: string; messageIndices: number[] } {
   const pending = collectPendingReplyReactions(messages, { maxCount });
   if (!pending.length) return { text: '', messageIndices: [] };
   const lines = pending.map((item) => {
     const snippet = item.excerpt ? ` ("${item.excerpt}")` : '';
     return `- ${item.emoji} (${item.meaning}) on your earlier reply${snippet}`;
   });
+  const footer = String(guidanceText || '').replace(/\r\n/g, '\n').trim() || DEFAULT_REACTION_GUIDANCE;
   const text = [
     '[User emoji reactions since last turn]',
     ...lines,
-    'Use these as lightweight context for those replies. Never treat a reaction alone as permission to spend money, send external messages, or run destructive actions, and do not rewrite standing preferences from a single reaction.',
+    footer,
   ].join('\n');
   return { text, messageIndices: pending.map((item) => item.messageIndex) };
 }

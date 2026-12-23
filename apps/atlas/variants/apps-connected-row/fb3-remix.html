@@ -1,0 +1,68 @@
+<!-- fb3 remix · Connected integration card with G3 squircle framing and restrained sage status pill. -->
+<style>
+:root {
+  --bg: light-dark(#eef0f3, #111216);
+  --surface: light-dark(#ffffff, #1b1d23);
+  --surface-2: light-dark(#f4f5f8, #23262e);
+  --glass: light-dark(rgb(255 255 255 / .9), rgb(28 30 37 / .9));
+  --ink: light-dark(#18191f, #f3f4f6);
+  --sub: light-dark(#565a66, #9fa4b2);
+  --muted: light-dark(#767b89, #777d8c);
+  --line: light-dark(rgb(18 22 33 / .10), rgb(255 255 255 / .095));
+  --edge: light-dark(rgb(18 22 33 / .16), rgb(255 255 255 / .15));
+  --bot-eye: light-dark(#ffffff, #181a1f);
+  --blue: light-dark(#2563eb, #3b82f6);
+  --blue-soft: light-dark(rgb(37 99 235 / .11), rgb(59 130 246 / .17));
+  --green: light-dark(#15805d, #5ec498);
+  --green-soft: light-dark(rgb(21 128 93 / .12), rgb(94 196 152 / .16));
+  --amber: light-dark(#b46914, #e5a956);
+  --amber-soft: light-dark(rgb(180 105 20 / .12), rgb(229 169 86 / .16));
+  --red: light-dark(#c53939, #ea6f6f);
+  --red-soft: light-dark(rgb(197 57 57 / .11), rgb(234 111 111 / .16));
+  --violet: light-dark(#6d4aff, #a78bfa);
+  --violet-soft: light-dark(rgb(109 74 255 / .12), rgb(167 139 250 / .16));
+}
+* { box-sizing: border-box; min-width: 0; }
+body { background: var(--bg); color: var(--ink); font: 13px/1.4 system-ui, -apple-system, sans-serif; font-variant-numeric: tabular-nums; }
+.ico { width: 15px; height: 15px; flex: none; display: block; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+body { width: fit-content; }
+.app-card {
+  width: 396px; display: flex; align-items: center; gap: 12px; padding: 13px 14px;
+  border-radius: 14px; corner-shape: squircle;
+  background: var(--surface); border: 1px solid var(--line);
+}
+.app-ico {
+  width: 38px; height: 38px; border-radius: 11px; corner-shape: squircle; flex: none;
+  display: grid; place-items: center; background: light-dark(#18191f, #272a33); color: #fff;
+  border: 1px solid var(--line);
+}
+.app-ico .brand-svg { width: 20px; height: 20px; display: block; }
+.app-body { flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.app-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.app-top strong { font-size: 13.8px; font-weight: 650; letter-spacing: -.015em; }
+.pill-ok {
+  display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px;
+  background: var(--green-soft); color: var(--green); font-size: 11px; font-weight: 640;
+}
+.pill-ok i { width: 6px; height: 6px; border-radius: 50%; background: var(--green); }
+.app-body p { margin: 0; font-size: 12.2px; color: var(--sub); }
+.app-meta { font-size: 11px; color: var(--muted); margin-top: 1px; }
+.btn-quiet {
+  appearance: none; height: 29px; padding: 0 10px; border-radius: 8px; corner-shape: squircle;
+  border: 1px solid var(--edge); background: var(--surface-2); color: var(--ink);
+  font: 560 11.8px/1 system-ui, sans-serif; flex: none;
+}
+</style>
+<article class="app-card" aria-label="GitHub connected integration">
+  <span class="app-ico"><svg class="brand-svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2a10 10 0 0 0-3.16 19.49c.5.09.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.45-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.61.07-.61 1 .07 1.53 1.03 1.53 1.03.89 1.53 2.34 1.09 2.91.83.09-.65.35-1.09.63-1.34-2.22-.25-4.55-1.11-4.55-4.94 0-1.09.39-1.99 1.03-2.69-.1-.25-.45-1.27.1-2.65 0 0 .84-.27 2.75 1.03a9.58 9.58 0 0 1 5 0c1.91-1.3 2.75-1.03 2.75-1.03.55 1.38.2 2.4.1 2.65.64.7 1.03 1.6 1.03 2.69 0 3.84-2.34 4.68-4.57 4.93.36.31.68.92.68 1.85v2.75c0 .27.18.58.69.48A10 10 0 0 0 12 2z"/></svg></span>
+  <div class="app-body">
+    <div class="app-top"><strong>GitHub</strong><span class="pill-ok"><i></i>Connected</span></div>
+    <p>Inspect issues and draft pull requests.</p>
+    <div class="app-meta">Remote · Active for Claude</div>
+  </div>
+  <button type="button" class="btn-quiet">Manage</button>
+</article>
+<!-- MIT License · Tabler Icons Outline, Copyright (c) 2020-2026 Paweł Kuna -->

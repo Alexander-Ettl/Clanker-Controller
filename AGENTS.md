@@ -4,7 +4,8 @@ Git repo (`main`), V1 monorepo. Skip `README.md` for coding tasks—go straight 
 - `extensions/chat/` — Main VS Code/Antigravity extension (`ai-chat-panel`): `extension.ts` (host, compiled to gitignored `out/extension.js` via `npm run build:host`), `lib/*.ts` (providers, stream/rust engines, billing, queue, projects, typing-assist), `webview-src/` + `media/style.css` (webview), `test/` (`*.test.ts` unit via `node --test <file>`, `*-ui.mts`/`*.mts` Playwright via `node <file>`; see `extensions/chat/test/INDEX.md` for consolidated `domain-*.test.ts` suites).
 - `core/` — Rust workspace (`clanker-core`, `clanker-stream`, `clanker-protocol`, `clanker-client`, `clankerd`, `protocol/`).
 - `extensions/theme/` (`clanker-theme`), `packages/voice-router/`.
-- `apps/{desktop,atlas,site,proposal}/`, `docs/` (`docs/README.md`, `docs/wiki/`), `scripts/`, root `TODO.md` (single backlog; update when completing/deferring work).
+- `apps/{desktop,atlas,site,proposal}/`, `docs/` (`docs/README.md`, `docs/wiki/`), `scripts/`, root `TODO.md` (single backlog; update when completing/deferring work; every to-do carries *Created* / *Last edited* timestamps, and one last edited over 30 days ago must be re-validated before implementation — see "Maintaining This File").
+- For dictated Atlas changes, resolve all references together with `node scripts/atlas-callsigns.mts "Alpha seven, Echo 1, Acorn four"`. Keep existing call signs attached to their targets. For Atlas design variants, read `apps/atlas/variants/README.md` and add one uniquely named CSS or HTML file per design. Leave deployment to the coordinator. A multi-agent redesign round (feedback ledger → ≤10 Astra lanes) follows `apps/atlas/redesign/README.md`.
 
 ## Environment & Git
 - Kubuntu + VS Code (primary): bash with explicit `cd`, quoted paths, `npm`/`npx`. Windows supported: PowerShell `-LiteralPath`, `npm.cmd`/`npx.cmd`. No WSL or project Codex config. New `.sh` files need `chmod +x`.

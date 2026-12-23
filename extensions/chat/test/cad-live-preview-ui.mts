@@ -97,7 +97,7 @@ try {
         if (msg?.type === 'previewFile') {
           if (msg.path.endsWith('.png')) continue; // Static image requests are released explicitly below.
           const rev = window._cadRev;
-          queueMicrotask(() => {
+          const answer = () => {
             window.dispatchEvent(new MessageEvent('message', {
               data: {
                 type: 'filePreview',
@@ -109,7 +109,8 @@ try {
                 uri: rev === 1 ? v1Uri : v2Uri,
               },
             }));
-          });
+          };
+          if (window._cadHold) window._cadHold.push(answer); else queueMicrotask(answer);
         }
       }
       return res;
@@ -121,18 +122,14 @@ try {
 
   await send({ type: 'liveCadProgress', active: true, engine: 'solidcraft', stepLabel: 'SolidCraft batch' });
   const card = page.locator('.live-cad-card');
-  await card.waitFor({ state: 'visible' });
-  await page.evaluate(() => {
-    const t = document.querySelector('.live-cad-time');
-    if (t) t.textContent = '12s';
-  });
-  await page.waitForTimeout(120);
-  await card.screenshot({ path: path.join(outDir, 'live-cad-building-dark.png') });
-
-  await page.evaluate(() => document.body.classList.add('vscode-light'));
-  await page.waitForTimeout(80);
-  await card.screenshot({ path: path.join(outDir, 'live-cad-building-light.png') });
-  await page.evaluate(() => document.body.classList.remove('vscode-light'));
+  const release = () => page.evaluate(() => { const held = window._cadHold; window._cadHold = null; for (const answer of held) answer(); });
+  // A command alone shows no card: running, finishing without a model, or failing.
+  assert.equal(await card.count(), 0, 'no loading screen before a model exists');
+  await send({ type: 'liveCadProgress', active: false });
+  await send({ type: 'liveCadProgress', active: true, engine: 'blender', stepLabel: 'Running Blender' });
+  await send({ type: 'liveCadProgress', active: false, error: true, errorText: 'exit 1' });
+  assert.equal(await card.count(), 0, 'nothing is left behind by steps without a model');
+  await page.evaluate(() => { window._cadHold = []; });
 
   await send({
     type: 'liveCadUpdate',
@@ -146,6 +143,16 @@ try {
     revision: 1,
     stepLabel: 'SolidCraft export',
   });
+  // The file is still being read when the turn ends and a render arrives. Neither may cost the model.
+  await card.locator('.live-cad-canvas').waitFor({ state: 'visible' });
+  assert.equal(await card.locator('.live-cad-pill').isVisible(), true);
+  await card.screenshot({ path: path.join(outDir, 'live-cad-loading-dark.png') });
+  await send({ type: 'liveCadUpdate', kind: 'image', engine: 'solidcraft', filePath: '/workspace/early.stl', name: 'early.png', ext: 'png', revision: 1 });
+  await send({ type: 'liveCadProgress', active: false, settled: true });
+  assert.equal(await card.count(), 1, 'a model still loading outlives the end of the turn');
+  assert.equal(await card.locator('.live-cad-pill').isVisible(), true);
+  await release();
+  await card.locator('[data-mode="3d"]').click();
   await page.locator('.live-cad-viewport-wrap .cad-canvas').waitFor({ state: 'visible' });
   const firstFrame = await waitForFrame(1);
   assert.equal(firstFrame.scenePromiseReused, false);

@@ -1,0 +1,79 @@
+<!-- fb2 remix · idea: Keep the expression beside the scale of a sampled exponential curve. · Tabler Icons Outline, MIT -->
+<style>
+:root {
+  --ink:light-dark(#191a1f,#f4f4f5); --sub:light-dark(#53565e,#b9bbc2);
+  --line:light-dark(#d5d6da,#3c3e44); --edge:light-dark(#bec1c8,#505259);
+  --surface:light-dark(#fff,#27282d); --soft:light-dark(#eceef1,#323439);
+  --blue:light-dark(#135bbc,#80baff); --green:light-dark(#087052,#69dbad);
+  --amber:light-dark(#a94805,#ffab59); --red:light-dark(#b3292a,#ff8177);
+}
+article { color:var(--ink); font:13px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+article * { min-width:0; }
+.icon { width:17px; height:17px; flex:none; }
+h2,p { margin:0; }
+h2,.title { font-size:17px; line-height:1.28; font-weight:650; letter-spacing:-.02em; text-wrap:balance; }
+.row { display:flex; align-items:center; gap:8px; }
+.sub { color:var(--sub); }
+:is(button,summary,input):focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+button,summary { cursor:pointer; }
+button:disabled { cursor:default; color:var(--sub); }
+button:not(:disabled):hover { filter:brightness(1.12); border-color:currentColor; }
+article { --accent:var(--blue); }
+.heading { margin-bottom:13px; }
+.heading > .icon { color:var(--accent); width:20px; height:20px; }
+.plot { position:relative; margin:23px 10px 31px 30px; height:130px; font-size:12px; }
+.tick { position:absolute; inset-inline:0; border-top:1px dashed var(--line); }
+.tick:first-child { border-top:1px solid var(--edge); }
+.tick span { white-space:nowrap; position:absolute; right:calc(100% + 9px); top:-.78em; color:var(--sub); }
+.category { position:absolute; top:calc(100% + 7px); translate:-50%; color:var(--sub); white-space:nowrap; }
+.plot { border-left:1px solid var(--edge); }
+.plot > svg { position:absolute; inset:0; width:100%; height:100%; overflow:visible; }
+.plot path { vector-effect:non-scaling-stroke; }
+
+.plot { margin-inline:34px 14px; }
+.formula { justify-content:center; font-size:12px; }
+code { color:var(--accent); }
+button.source { margin-inline-start:auto; display:grid; place-items:center; flex:none; width:30px; height:30px; min-height:0; border:0; border-radius:7px; color:var(--sub); background:none; padding:0; }
+button.source:hover { background:var(--soft); }
+</style>
+<article>
+<div class="row heading"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M3 19a2 2 0 0 0 2 2c2 0 2 -4 3 -9s1 -9 3 -9a2 2 0 0 1 2 2" /><path d="M5 12h6" /><path d="M15 12l6 6" /><path d="M15 18l6 -6" /></svg><h2>Response delay</h2><button type="button" class="source" aria-label="Inspect source JSON" title="Inspect source JSON"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M7 4a2 2 0 0 0 -2 2v3a2 3 0 0 1 -2 3a2 3 0 0 1 2 3v3a2 2 0 0 0 2 2" /><path d="M17 4a2 2 0 0 1 2 2v3a2 3 0 0 0 2 3a2 3 0 0 0 -2 3v3a2 2 0 0 1 -2 2" /></svg></button></div>
+<div class="plot" role="img" aria-label="Exponential decay from 1 at x = 0 to 0.05 at x = 10">
+<div class="tick" style="bottom:0%"><span>0</span></div>
+<div class="tick" style="bottom:25%"><span>0.25</span></div>
+<div class="tick" style="bottom:50%"><span>0.5</span></div>
+<div class="tick" style="bottom:75%"><span>0.75</span></div>
+<div class="tick" style="bottom:100%"><span>1</span></div>
+<span class="category" style="left:0%">0</span>
+<span class="category" style="left:20%">2</span>
+<span class="category" style="left:40%">4</span>
+<span class="category" style="left:60%">6</span>
+<span class="category" style="left:80%">8</span>
+<span class="category" style="left:100%">10</span>
+<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">
+<path fill="none" stroke="var(--accent)" stroke-width="2.5" d="M0 0.00L1 2.96L2 5.82L3 8.61L4 11.31L5 13.93L6 16.47L7 18.94L8 21.34L9 23.66L10 25.92L11 28.11L12 30.23L13 32.29L14 34.30L15 36.24L16 38.12L17 39.95L18 41.73L19 43.45L20 45.12L21 46.74L22 48.31L23 49.84L24 51.32L25 52.76L26 54.16L27 55.51L28 56.83L29 58.10L30 59.34L31 60.54L32 61.71L33 62.84L34 63.94L35 65.01L36 66.04L37 67.04L38 68.02L39 68.96L40 69.88L41 70.77L42 71.63L43 72.47L44 73.29L45 74.08L46 74.84L47 75.59L48 76.31L49 77.01L50 77.69L51 78.35L52 78.99L53 79.61L54 80.21L55 80.80L56 81.36L57 81.91L58 82.45L59 82.97L60 83.47L61 83.96L62 84.43L63 84.89L64 85.34L65 85.77L66 86.19L67 86.60L68 87.00L69 87.38L70 87.75L71 88.12L72 88.47L73 88.81L74 89.14L75 89.46L76 89.77L77 90.07L78 90.37L79 90.65L80 90.93L81 91.20L82 91.46L83 91.71L84 91.95L85 92.19L86 92.42L87 92.65L88 92.86L89 93.07L90 93.28L91 93.48L92 93.67L93 93.86L94 94.04L95 94.22L96 94.39L97 94.55L98 94.71L99 94.87L100 95.02"/>
+</svg>
+</div>
+<div class="row formula">Decay <code>exp(−0.3 × x)</code></div>
+</article>
+<!-- MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE. -->

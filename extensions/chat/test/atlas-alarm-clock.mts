@@ -24,6 +24,7 @@ try {
 
   async function openStages(theme) {
     await page.goto(`${origin}/#screens/radio`, { waitUntil: 'networkidle' });
+    if (await page.locator('#screenToggle').isVisible()) await page.locator('#screenToggle').click();
     await page.locator(`button[data-theme="${theme}"]`).click();
     await page.getByRole('link', { name: 'Explore design stages' }).click();
     await page.locator('#wsTitle').waitFor();

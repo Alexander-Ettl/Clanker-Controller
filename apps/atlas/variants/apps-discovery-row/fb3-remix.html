@@ -1,0 +1,64 @@
+<!-- fb3 remix · Available integration card matching connected row density with calm Connect action. -->
+<style>
+:root {
+  --bg: light-dark(#eef0f3, #111216);
+  --surface: light-dark(#ffffff, #1b1d23);
+  --surface-2: light-dark(#f4f5f8, #23262e);
+  --glass: light-dark(rgb(255 255 255 / .9), rgb(28 30 37 / .9));
+  --ink: light-dark(#18191f, #f3f4f6);
+  --sub: light-dark(#565a66, #9fa4b2);
+  --muted: light-dark(#767b89, #777d8c);
+  --line: light-dark(rgb(18 22 33 / .10), rgb(255 255 255 / .095));
+  --edge: light-dark(rgb(18 22 33 / .16), rgb(255 255 255 / .15));
+  --bot-eye: light-dark(#ffffff, #181a1f);
+  --blue: light-dark(#2563eb, #3b82f6);
+  --blue-soft: light-dark(rgb(37 99 235 / .11), rgb(59 130 246 / .17));
+  --green: light-dark(#15805d, #5ec498);
+  --green-soft: light-dark(rgb(21 128 93 / .12), rgb(94 196 152 / .16));
+  --amber: light-dark(#b46914, #e5a956);
+  --amber-soft: light-dark(rgb(180 105 20 / .12), rgb(229 169 86 / .16));
+  --red: light-dark(#c53939, #ea6f6f);
+  --red-soft: light-dark(rgb(197 57 57 / .11), rgb(234 111 111 / .16));
+  --violet: light-dark(#6d4aff, #a78bfa);
+  --violet-soft: light-dark(rgb(109 74 255 / .12), rgb(167 139 250 / .16));
+}
+* { box-sizing: border-box; min-width: 0; }
+body { background: var(--bg); color: var(--ink); font: 13px/1.4 system-ui, -apple-system, sans-serif; font-variant-numeric: tabular-nums; }
+.ico { width: 15px; height: 15px; flex: none; display: block; }
+button { font: inherit; color: inherit; cursor: pointer; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
+
+body { width: fit-content; }
+.app-card {
+  width: 396px; display: flex; align-items: center; gap: 12px; padding: 13px 14px;
+  border-radius: 14px; corner-shape: squircle;
+  background: var(--surface); border: 1px solid var(--line);
+}
+.app-ico {
+  width: 38px; height: 38px; border-radius: 11px; corner-shape: squircle; flex: none;
+  display: grid; place-items: center; background: #5e6ad2; color: #fff;
+}
+.app-ico .brand-svg { width: 20px; height: 20px; display: block; }
+.app-body { flex: 1; display: flex; flex-direction: column; gap: 3px; }
+.app-top { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.app-top strong { font-size: 13.8px; font-weight: 650; letter-spacing: -.015em; }
+.pill-tag {
+  padding: 2px 7px; border-radius: 999px; background: var(--surface-2);
+  border: 1px solid var(--line); color: var(--sub); font-size: 10.8px; font-weight: 560;
+}
+.app-body p { margin: 0; font-size: 12.2px; color: var(--sub); }
+.btn-connect {
+  appearance: none; height: 30px; padding: 0 12px; border-radius: 9px; corner-shape: squircle;
+  border: 1px solid var(--edge); background: var(--surface-2); color: var(--ink);
+  font: 600 12px/1 system-ui, sans-serif; flex: none;
+}
+</style>
+<article class="app-card" aria-label="Linear available integration">
+  <span class="app-ico"><svg class="brand-svg" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M3.1 13.7l7.2 7.2a9.6 9.6 0 0 1-7.2-7.2zm-.2-3.4l10.8 10.8c-.6.2-1.3.3-2 .35L2.55 12.3c.05-.7.15-1.4.35-2zm1-2.6l12.4 12.4c-.5.3-1 .5-1.5.7L3.2 9.2c.2-.5.4-1 .7-1.5zm1.7-2.2L18.5 18.4c-.4.4-.8.7-1.2 1L4.6 6.7c.3-.4.6-.8 1-1.2zM12 2.4a9.6 9.6 0 0 1 9.6 9.6c0 1.8-.5 3.5-1.4 5L7 3.8A9.5 9.5 0 0 1 12 2.4z"/></svg></span>
+  <div class="app-body">
+    <div class="app-top"><strong>Linear</strong><span class="pill-tag">Remote</span></div>
+    <p>Browse issue status and project work.</p>
+  </div>
+  <button type="button" class="btn-connect">Connect</button>
+</article>
+<!-- MIT License · Tabler Icons Outline, Copyright (c) 2020-2026 Paweł Kuna -->

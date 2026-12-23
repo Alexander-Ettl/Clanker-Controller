@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { classifyCompactActivity: classify, settleCompactActivity: settle, compactActivityWord: word } =
+const { classifyCompactActivity: classify, settleCompactActivity: settle, compactActivityWord: word, dotGlyph, isTestCommand } =
   require('../webview-src/scripts/status-words.ts');
 
 test('only known Clanker action identifiers get the dish', () => {
@@ -39,9 +39,10 @@ test('maps existing public action kinds; arbitrary payload text has no influence
 
 test('contextual variation is stable per turn and changes across turn seeds', () => {
   const seeds = Array.from({ length: 32 }, (_, i) => `turn-${i}`);
-  const result = seeds.map(seed => word('shell', seed).emoji);
-  assert.deepEqual(result, seeds.map(seed => word('shell', seed).emoji));
-  assert.deepEqual(new Set(result), new Set(['🔧', '🔨']));
+  assert.ok(seeds.every(seed => word('shell', seed).emoji === '🚀'));
+  const result = seeds.map(seed => word('read', seed).emoji);
+  assert.deepEqual(result, seeds.map(seed => word('read', seed).emoji));
+  assert.deepEqual(new Set(result), new Set(['📖', '📄']));
   assert.equal(word('working', 'a', '💬').emoji, '💬'); // Existing explicit presentation still works.
 });
 
@@ -56,4 +57,17 @@ test('rate limits automatic transitions; real waits and fresh turns do not inher
   assert.equal(waiting.activity, 'waiting');
   assert.equal(settle(waiting, 'working', 3402).activity, 'working');
   assert.equal(settle(undefined, 'working', 1100).activity, 'working');
+});
+
+test('every activity has its own dot-matrix glyph and unknown ones fall back', () => {
+  const activities = ['working', 'preparing', 'waiting', 'bridge', 'writing', 'shell', 'read', 'edit', 'search', 'web', 'test', 'agent', 'other'];
+  const glyphs = activities.map(dotGlyph);
+  assert.equal(new Set(glyphs).size, activities.length);
+  for (const svg of glyphs) assert.match(svg, /^<svg [^>]*aria-hidden="true">.*class="dg-(?:on|scan|blink|orbit|in)".*<\/svg>$/);
+  assert.equal(dotGlyph('nope'), dotGlyph('other'));
+});
+
+test('only a test runner in command position is a test', () => {
+  for (const command of ['npm test', 'cd app && npm run test -- --watch', 'npx vitest', 'uv run pytest -q', 'cargo test -p core', 'node --test a.test.ts']) assert.equal(isTestCommand(command), true, command);
+  for (const command of ['cat test.txt', 'npm run build', 'echo "npm test"', 'ls test', 'git commit -m "fix jest"', '']) assert.equal(isTestCommand(command), false, command);
 });

@@ -206,3 +206,27 @@ test('StageManager avoids stale closures on CAD/GitHub slot reuse and escapes CA
   assert.equal(lastPost.repoName, 'RepoB');
   assert.equal(lastPost.items[0].title, 'PR in /tmp/repo-b');
 });
+
+test('CAD Stage embeds installed slicers and handles openInSlicer messages', async () => {
+  const vscode = createMockVscode();
+  const opened: Array<{ path: string; slicer: string }> = [];
+  const stage = createStageManager(vscode, {
+    resolveCadFile: async (filePath) => ({ uri: 'data:model/3mf;base64,AAAA', name: filePath.split('/').pop(), path: filePath, size: 128, convertedFormat: '3mf' }),
+    getCadSettings: () => ({ slicers: [{ id: 'bambu-studio', label: 'Bambu Studio' }] }),
+    onOpenSlicer: async (req) => {
+      opened.push(req);
+      return { id: req.slicer || 'bambu-studio', message: 'Opened in Bambu Studio' };
+    },
+  });
+
+  await stage.openCad({ filePath: '/tmp/bracket.3mf', chatId: 'c1', owner: 'c1' });
+  assert.match(vscode.panels[0].webview.html, /"bambu-studio"/);
+  await vscode.panels[0].emitMessage({ type: 'openInSlicer', requestId: 'stage-sl-1', path: '/tmp/bracket.3mf', slicer: 'bambu-studio' });
+  assert.deepEqual(opened, [{ path: '/tmp/bracket.3mf', slicer: 'bambu-studio' }]);
+  assert.deepEqual(vscode.panels[0].posted.at(-1), {
+    type: 'openInSlicerResult',
+    requestId: 'stage-sl-1',
+    id: 'bambu-studio',
+    message: 'Opened in Bambu Studio',
+  });
+});

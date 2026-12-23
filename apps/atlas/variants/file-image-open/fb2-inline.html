@@ -1,0 +1,197 @@
+<!-- fb2 · idea: A spare inline reading strip puts the artifact first without enclosing it. · icons: Tabler, MIT -->
+<!-- MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE. -->
+<style>
+*{box-sizing:border-box}.s{width:100%;min-width:0;color:var(--ink);font:13px/1.35 system-ui,sans-serif;overflow-wrap:anywhere;--ink:#eeeff4;--dim:#b3b5c3;--line:#464750;--stage:#1f2027;--mark:#9aabff;--second:#7ad5c6;--fill:#2b2d36;--paper:#25262d;--r:3px;--h:132px}html[data-theme=light] .s{--ink:#22232b;--dim:#515665;--line:#c8cbd3;--stage:#f5f6fa;--mark:#4155ad;--second:#1a776d;--fill:#e3e5ee;--paper:white}.s h2,.s h3,.s p{margin:0}.s h2{line-height:1.12;text-wrap:pretty}.s button{color:inherit;display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:25px;min-height:25px;border:1px solid var(--line);border-radius:var(--r);background:var(--fill);padding:3px 6px;font:inherit;line-height:1.2}.s button:disabled{opacity:.55}.ico{display:inline-flex;align-items:center;justify-content:center;flex:none;width:16px;height:16px}.ico svg{width:100%;height:100%}.mono .ico svg{fill:currentColor}header,.act,.legend,.keys,.data,.pairs,.tabs,.mediafoot,.tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.chart,.media{width:100%;min-width:0}.art{width:100%;display:block;max-height:300px;object-fit:contain}.legend,.data,.caption,small{font-size:12px;color:var(--dim)}.legend{column-gap:13px;row-gap:2px}.legend i{display:inline-block;width:11px;height:4px;background:var(--mark);vertical-align:middle}.legend i.d2{background:var(--second)}.data{font-variant-numeric:tabular-nums}.data b{color:var(--ink)}.axis{fill:var(--dim);font:11.5px system-ui}.val{fill:var(--ink);font:bold 12px system-ui}.grid{stroke:var(--line);stroke-width:1}.a{fill:var(--mark)}.b{fill:var(--second)}.chartsvg{width:100%;height:auto;max-height:235px;display:block;overflow:visible}.work{min-width:0}.pairs>div{flex:1;min-width:65px}.pairs b,.pairs strong{display:block;font-variant-numeric:tabular-nums}.stats{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.stat b{display:block;font-size:26px;font-variant-numeric:tabular-nums}.stat small{display:block}.stat em{font-size:12px;color:var(--second);font-style:normal}.sheet{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}.sheet td,.sheet th{padding:5px 4px;border-bottom:1px solid var(--line);text-align:left;overflow-wrap:anywhere}.sheet th{font-size:11px;color:var(--dim);font-weight:550}.sheet td:not(:first-child),.sheet th:not(:first-child){text-align:right}.flow{display:flex;align-items:center;gap:8px}.flow b{padding:6px;border:1px solid var(--line);border-radius:var(--r)}.steps{margin:0;padding:0;list-style:none}.steps li,.range,.row{border-bottom:1px solid var(--line);padding:5px 0;display:flex;align-items:center;gap:8px}.range input{min-width:42px;width:42%;accent-color:var(--mark)}.steps input{accent-color:var(--mark)}.compactkey{font-size:11px;color:var(--dim);font-weight:650;letter-spacing:.04em}.rule{height:1px;background:var(--line);margin:7px 0}.s input[type=text],.s input[type=password],.s textarea{border:1px solid var(--line);background:var(--stage);color:var(--ink);min-width:0;max-width:100%;border-radius:var(--r);padding:5px 6px}.s textarea{width:100%;font:inherit}.big,.herofig{font-weight:760;letter-spacing:-.04em;font-variant-numeric:tabular-nums}.s button .ico{width:15px;height:15px}.tablewrap{width:100%;min-width:0}.s .artifactButton{padding:0;display:block;min-width:0;width:100%;overflow:hidden}.screen{position:relative;min-width:0}.screen .over{position:absolute;right:5px;bottom:5px;display:flex;gap:3px}.paperpic{max-height:205px;margin:auto}.tinyseries{display:flex;align-items:center;gap:10px}.plotkey{font-family:ui-monospace,monospace}.s .tabs button[aria-selected=true]{font-weight:700;border-bottom:2px solid currentColor}.track{display:flex;gap:2px;margin:6px 0}.track span{padding:8px;text-align:center;flex:2;background:var(--fill);border-left:3px solid var(--mark)}.track span+span{flex:1;border-color:var(--second)}.s sup{font-size:.53em}.s label{display:inline-flex;align-items:center;gap:6px} .fb2{--ink:#f3eef5;--dim:#bcb9c2;--mark:#eeedf1;--second:#9c99a3;--stage:transparent;--paper:transparent;--r:4px;--fill:transparent;--line:#56545c;display:grid;grid-template-columns:minmax(78px, .7fr) minmax(0,2fr);gap:12px;align-items:start;padding:5px 0}.fb2 header{display:grid;justify-items:start;gap:7px;border-top:1px solid var(--line);padding-top:8px}.fb2 h2{font-size:18px;font-weight:550;letter-spacing:-.035em}.fb2 .work{padding-top:7px;border-top:1px solid var(--line);display:grid;gap:6px}.fb2 .ico{width:16px;height:16px}.fb2 .legend,.fb2 .data{font-size:11px}.fb2 .chartsvg{max-height:145px}.fb2 .stats{gap:4px}.fb2 button{border:0;border-bottom:1px solid var(--line);border-radius:4px}.fb2 .primary{color:#92afff}.fb2 .screen{border-radius:4px}.fb2 .act,.fb2 .tools{gap:2px}.fb2 img.art{max-height:190px}.fb2 .stat b{font-size:23px}.fb2 .caption{font-size:11px}html[data-theme=light] .fb2{--ink:#28262b;--dim:#54505b;--fill:transparent;--paper:transparent;--stage:transparent;--mark:#29282d;--second:#77747d;--line:#c4c0c8}html[data-theme=light] .fb2 .primary{color:#264caa}@media(max-width:420px){.fb2{grid-template-columns:minmax(72px,.57fr) minmax(0,2fr);gap:8px}}.fb2{display:flex;flex-direction:column;gap:4px}.fb2 header{order:2;display:flex;align-items:center;width:100%;padding-top:5px}.fb2 h2{font-size:15px}.fb2 .work{width:100%;border:0;padding:0}.fb2 .art{max-height:160px}.fb2 .mediafoot{justify-content:space-between}.s .art{max-height:133px}.bold .art{max-height:120px}.s .mediafoot,.s .tools{padding-top:2px}.s .screen .over button{background:var(--paper);color:var(--ink)}.bold .screen .over button{background:#462274}</style><section class="s fb2" style="--hue:#78369e" aria-label="after-preview.png"><header><i aria-hidden="true" class="ico"><!--
+tags: [image, picture, gallery, img, photography, media, thumbnail, landscape, jpg, png, wallpaper, photo]
+category: Media
+version: "1.0"
+unicode: "eb0a"
+-->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M15 8h.01" />
+  <path d="M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-12" />
+  <path d="M3 16l5 -5c.928 -.893 2.072 -.893 3 0l5 5" />
+  <path d="M14 14l1 -1c.928 -.893 2.072 -.893 3 0l3 3" />
+</svg></i><h2>after-preview.png</h2></header><div class="work"><div class="screen"><img class="art" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAUAAAACqCAYAAADcOJb6AAAPb0lEQVR4AezbB5QdVQHG8Y+AoBQB6YgQSAjSQglFCEVUpCgQQD0oJx4PYomAoQqioHJAih46B9Cj0gVE0UMRpAoCUqVLQugtECCU0Eu8394d97HsZt9m38zcmfnnZN6bd9/MnXt/N/tx78wybMnha85kw4B/A/wbaOK/gWHiDwIIINBQAQKwoQNPtxFAQGp0APIPAAEEmi1AADZ7/Ok9Ao0WIAAbPfx0HoFmCxCATR1/+o0AAtwD5N8AAgg0V4AZYHPHnp4j0HgBArDx/wSaCECfEYgCBGB04BUBBBooQAA2cNDpMgIIRAECMDrwikBTBOhniwAB2ILBLgIINEuAAGzWeNNbBBBoESAAWzDYRQCBegv07h0B2FuEzwgg0BgBArAxQ01HEUCgtwAB2FuEzwgg0BiBRgVgY0aVjiKAQFsCBGBbTByEAAJ1FCAA6ziq9AkBBNoSyC0An9lwutgSMihpPNr6V8hBCJQkkFsAltQfLosAAgi0LUAAtk3FgQggUDcBArBuI0p/+hCgCIG+BQjAvl0oRQCBBggQgA0YZLqIAAJ9CxCAfbtQikBdBOjHLAQIwFng8BUCCNRbgACs9/jSOwQQmIUAATgLHL5CAIFqCwzUegJwICG+RwCB2goQgLUdWjqGAAIDCRCAAwnxPQII1Fag1gFY21GjYwgg0BEBArAjjFSCAAJVFCAAqzhqtBkBBDoiQAB2hDHBSmgSAggMKEAADkjEAQggUFeBdAPwFxdKZz8at4137Nt/w22lQy+STpskHXhO38d0unTUmNimrG3Z+8l3hDacLa24dqev2H99W+4S2/Krq/o/hm8QQKBfgTQDcOElpRFr9jR6nS169lv3djpAWn516ZlHpAduid98cqR0Vvi8457xc56vj/9Xeuguye8LLCStOlY66HxphdF5XrWn7pen9Vy/p5Q9QYBAewJpBuDG20tzzCFNDUGm8Ge1ECzzzBt2ev1daPFYcM5h0l+Ojfsbbqeuc1XAn5NCyB4crvfjraSJG0nTn5XmnEvaZkIBFw+XuCnMfn39E3YPH/iLAAKDFUgzAMd0z/j+GWZT056UPjqftO6WPX0bvYm6lscOG5cecKZ0/I3SkZdL4/ZwibRDCKezwxJ6/oXj57U3lw6/LC6XTwnL1X1+K2Xf+YhT71RXnWt8VvrpedIZU1za/vbC09J9N8Tjl14hvm+3W6zzR6dLm4+XTv2P9I0D43fu04RjpBNvlk5/UDrqSmmjHeJ3622trrac+ZA034KxzK9LDI/l7tdyq0j9LYG3/6F0zHXSaZODy03S+IN9tpQt348PZbFE2mynnjrX2yorDW3t9lhiuZ4y9hComUB6Abj4stLI7uXvDX+T7v1XJF93i/ju1+efki77vTRzpj9JngldG0Lr+nDf8MVnYtmksCT2Me+8Ja2+sbTXKZKXx3deI704VXIg7hnK4tHSu2/HvXFhNjV8VXXN5mJJ+6+vvRyPnXPu+O5re2+hxULw/UR6dbr0Tvd19v6NtNH20luvS7eGYF50aWnC0ZLD/Y4rpNdflYbNKbWG0thxrk16KoTzY/fH/d6vO+4lfWVvad4FpH+HGeKwOdQVlF/bT5p8e6j3FWmRpaRs9rzSusHx/ViL97239Ahp/rCkd6g/+5hL2KojQEsHIZBeAG6wTWz+lDAD8Q/gzZfEz6uFJWa2DH46zIzOPKTnB/eac8MS+Djp4hBoz4eZmM+4L8wIfYwDZoeJ6gqTv54gHft96cAww3oyPDhZeX113UP08VmYLrCItGe41sSxLm1/W2aUtP6X4vGP3Rff3+8OFs/W/ni4tO/npD/9WvIs0/cLZ4RA9PL5xD2k33XPDD1TfPcd6c6rYx0OxLinrnD0/m1hpuv33ptntFvvGkuP/q50yj7SQWGJ/t67caY310ekh++O33s26D0/tLHnS89Jo9ZxSc/7lDBjjSW8IlBLgfQCcMwXI/Rd18b3e64PM6cX4zK4dTYUv23vdeRa8bjWWdMj98ay1oBxiWdNM17y3sDbbuG+4yFhlnrYxWF5/fc4q3rlBem8oz547puvSVe3PKVeZYP4/dQwu3r7zbifPcQZFWZkLrkl1Od3B+UcYZg+vog0Yg2XSDeEmW7c++DryDBz9tLaYe7Znr/1fclpT0g+f/hq0uTbXCotF2a5i4RZ55LLx1C0h2e+H5tf/3+IM6n72HgGrwjUTiD8ZCXUJy9/sx/yz3xZcrh481LQzVynOxy93+7mOrPz9w73/Xz/zFv2qzXZUjCrz8vrbH+g92VXVlcoOVh8jYfvkg4N99See/yDZ04PsyvP6rLShZeIew4st8Wb72G6dP6FJM90b/tHWK6GZbDvAfohkMPf13g0zC69BPaxvTcvbV3mB0hnPdxzb88h53IHXha0y4W2rxnud7p80q0hGMPm+h3O7o/LPYv2OxsCFREYbDPTCkA/wc164Pt1DkNvDgGX+16ew8H77W6eAb3/Xjzay89jwtKwdbvugvhd9podm32e1fv+4b7kzsOlbPNy86nwQKP3OTO7l8JZ+athRuv9Jx6QWtuS7fs7n3N7CEHvj9403MfcxHvxfmHc+/Dry8/HMvchq6v13QHtsHv7DWmZlaQVx8TjPcu+v/vBiANw2U9LXhL7NkE8glcEaimQVgCO+UJEvuKMnlBxuOyySnxY4PDzTCge1c9r94ORj8wTv/eDiKnhabA/eWnomZU3z4YWXUZ6Y4a/KXbLluKefd4dnta6Pc+FZapnlJ6F+b6lW3TzpX6VHEq+Z+dg62/56yMfD4Hq+32u46Vpkuu9JzxE8nJ3wUWlGWFp75noQ+E+4GKh7yPXlp4NNp71+p6rH+KssZlkuwfDk3LXyYZAjQWGJdM3L1WXHx2bk93/ip9i+HmW4s/9/VK0v/PmH3y/ezb5nSOlpcI9rnOPkBwM2/5A+ubPw8OI8ATZ71t8K4aCjy9y86zTM7EFPiHt9wdpl19K+4Y2+QmuQzlri59Ye7boe3O+h+eQ8q8FZd/3fvfS+5LwdNnlE8ITZffx4PMlPwRysGVhP6U73GzzYMuDDv9St8t8fnav0PtsCNRUIJ0AHDtOXb/A7CVrthxTyx/PZvxx9fCE1jNB7/fauj5eHgLFP+ie4WVPZW+/QjpoW+mOK6Wx4anop8Lyz/X5F4j9JLbrxIJfDvu6dG4IaD+0cJvc7wuPly4N9ymzpngZ7BDMPvf39Df73u9+AHPcBMlBuelXpbnmlhy4p+7rb+OW3Qf0p8nh3p/fvbXO+rj/ZxG2mgsMS6Z//uHfOdxP2339vpt0/Z/jsjhbDvuo8SNiWfYLyC7zD/eu4Wmn6/K7/zc5l3vZedJE6XtrSf4VF98by34lxN/7uj7HYeHP/W1+uurjvA10j8y/h+jj9vv8h2vzjPSik2Mwfzs8kf1Z+A/ABWHW1vtI/yqL6/CWze6yY/qr3zPoI8ZLrnf/8ODI4eflbXaeQ9X1ebuq5em0/28al3mzV3Y87wjUVCCdAKwpMN1CAIF0BQjAdMdmcC3jaAQQGLQAAThoMk5AAIG6CBCAdRlJ+oEAAoMWIAAHTcYJ6QnQIgRmT4AAnD03zkIAgRoIEIA1GES6gAACsydAAM6eG2chkIoA7RiCAAE4BDxORQCBagsQgNUeP1qPAAJDECAAh4DHqQggUK7AUK9OAA5VkPMRQKCyAgRgZYeOhiOAwFAFCMChCnI+AghUVqDSAVhZdRqOAAJJCBCASQwDjUAAgTIECMAy1LkmAggkIUAAJjEMs9EITkEAgSELEIBDJqQCBBCoqkBuAbjUjQuLDYOq/mDQ7mYI5BaAzeCjl+UIcFUEOiNAAHbGkVoQQKCCAgRgBQeNJiOAQGcECMDOOFILAkUJcJ0OChCAHcSkKgQQqJYAAVit8aK1CCDQQQECsIOYVIUAAvkKdLp2ArDTotSHAAKVESAAKzNUNBQBBDotQAB2WpT6EECgMgKVCsDKqNJQBBCohAABWIlhopEIIJCHAAGYhyp1IoBAJQQIwEoMkyTaiQACHRcgADtOSoUIIFAVAQKwKiNFOxFAoOMCBGDHSamw8wLUiEA+AgRgPq7UigACFRAgACswSDQRAQTyESAA83GlVgQ6JUA9OQoQgDniUjUCCKQtQACmPT60DgEEchQgAHPEpWoEEBiaQN5nE4B5C1M/AggkK0AAJjs0NAwBBPIWIADzFqZ+BBBIViDpAExWjYYhgEAtBAjAWgwjnUAAgdkRIABnR41zEECgFgIEYKrDSLsQQCB3AQIwd2IugAACqQoQgKmODO1CAIHcBQjA3Im5wOAFOAOBYgQIwGKcuQoCCCQoQAAmOCg0CQEEihEgAItx5ioItCvAcQUKEIAFYnMpBBBIS4AATGs8aA0CCBQoQAAWiM2lEEBg1gJFf0sAFi3O9RBAIBkBAjCZoaAhCCBQtAABWLQ410MAgWQEkgrAZFRoCAIINEKAAGzEMNNJBBDoS4AA7EuFMgQQaIQAAZjKMNMOBBAoXIAALJycCyKAQCoCBGAqI0E7EECgcAECsHByLvhhAUoQKEeAACzHnasigEACAgRgAoNAExBAoBwBArAcd66KQCbAe4kCBGCJ+FwaAQTKFSAAy/Xn6gggUKIAAVgiPpdGoOkCZfefACx7BLg+AgiUJkAAlkbPhRFAoGwBArDsEeD6CCBQmkCpAVhar7kwAgggEAQIwIDAXwQQaKYAAdjMcafXCCAQBAjAgFDKXy6KAAKlCxCApQ8BDUAAgbIECMCy5LkuAgiULkAAlj4ETWwAfUYgDQECMI1xoBUIIFCCAAFYAjqXRACBNAQIwDTGgVY0R4CeJiRAACY0GDQFAQSKFSAAi/XmagggkJAAAZjQYNAUBOoukFr/CMDURoT2IIBAYQIEYGHUXAgBBFITIABTGxHagwAChQkUGoCF9YoLIYAAAm0IEIBtIHEIAgjUU4AArOe40isEEGhDgABsA6kjh1AJAggkJ0AAJjckNAgBBIoSIACLkuY6CCCQnAABmNyQ1LFB9AmBNAUIwDTHhVYhgEABAgRgAchcAgEE0hQgANMcF1pVHwF6krAAAZjw4NA0BBDIV4AAzNeX2hFAIGEBAjDhwaFpCFRdIPX2E4CpjxDtQwCB3AQIwNxoqRgBBFIXIABTHyHahwACuQnkGoC5tZqKEUAAgQ4IEIAdQKQKBBCopgABWM1xo9UIINABAQKwA4h9VkEhAggkL0AAJj9ENBABBPISIADzkqVeBBBIXoAATH6IqthA2oxANQT+BwAA///6kKbVAAAABklEQVQDAN6LuWDlPCUMAAAAAElFTkSuQmCC" alt="after-preview.png"><div class="over"><button type="button" aria-label="Zoom in" title="Zoom in" ><i aria-hidden="true" class="ico"><!--
+category: System
+tags: [find, magnifier, magnifying-glass, lookup, zoom, explore, query, browse, search]
+version: "1.0"
+unicode: "eb1c"
+-->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0" />
+  <path d="M21 21l-6 -6" />
+</svg></i></button></div></div><div class="tools"><button type="button" aria-label="Comment on a spot" title="Comment on a spot" ><i aria-hidden="true" class="ico"><!--
+tags: [chat, comment, speech-bubble, round, conversation, sms, reply, communication, dm, messaging, bubble, whatsapp, message, circle]
+category: Communication
+version: "1.0"
+unicode: "eaed"
+-->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M3 20l1.3 -3.9c-2.324 -3.437 -1.426 -7.872 2.1 -10.374c3.526 -2.501 8.59 -2.296 11.845 .48c3.255 2.777 3.695 7.266 1.029 10.501c-2.666 3.235 -7.615 4.215 -11.574 2.293l-4.7 1" />
+</svg></i>Comment</button><button type="button" aria-label="Mark up image" title="Mark up image" ><i aria-hidden="true" class="ico"><!--
+tags: [edit, write, draw, modify, pen, compose, update, change, rename, sketch, annotate, pencil]
+category: Design
+version: "1.1"
+unicode: "eb04"
+-->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" />
+  <path d="M13.5 6.5l4 4" />
+</svg></i>Mark up</button><button type="button" aria-label="Open After Preview in editor" title="Open After Preview in editor" ><i aria-hidden="true" class="ico"><!--
+tags: [external-link, open-in-new, new-tab, new-window, link, launch, redirect, outbound, arrow, url, external]
+category: System
+version: "1.0"
+unicode: "ea99"
+-->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6" />
+  <path d="M11 13l9 -9" />
+  <path d="M15 4h5v5" />
+</svg></i></button><button type="button" aria-label="Download after-preview.png" title="Download after-preview.png" ><i aria-hidden="true" class="ico"><!--
+tags: [download, save, arrow-down, import, get, receive, transfer, fetch, tray]
+category: Arrows
+version: "1.0"
+unicode: "ea96"
+-->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2" />
+  <path d="M7 11l5 5l5 -5" />
+  <path d="M12 4l0 12" />
+</svg></i></button><button type="button" aria-label="Close preview" title="Close preview" ><i aria-hidden="true" class="ico"><!--
+category: System
+tags: [close, cancel, remove, delete, dismiss, exit, clear, cross, times, multiply, x]
+version: "1.0"
+unicode: "eb55"
+-->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M18 6l-12 12" />
+  <path d="M6 6l12 12" />
+</svg></i></button></div><div class="act"><label>Background <button type="button" aria-label="Background color wheel" title="Background color wheel" aria-expanded="false"><i aria-hidden="true" class="ico"><!--
+tags: [cog, gear, preferences, configuration, options, config, setup, control, settings]
+category: System
+version: "1.0"
+unicode: "eb20"
+-->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M10.325 4.317c.426 -1.756 2.924 -1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543 -.94 3.31 .826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756 .426 1.756 2.924 0 3.35a1.724 1.724 0 0 0 -1.066 2.573c.94 1.543 -.826 3.31 -2.37 2.37a1.724 1.724 0 0 0 -2.572 1.065c-.426 1.756 -2.924 1.756 -3.35 0a1.724 1.724 0 0 0 -2.573 -1.066c-1.543 .94 -3.31 -.826 -2.37 -2.37a1.724 1.724 0 0 0 -1.065 -2.572c-1.756 -.426 -1.756 -2.924 0 -3.35a1.724 1.724 0 0 0 1.066 -2.573c-.94 -1.543 .826 -3.31 2.37 -2.37c1 .608 2.296 .07 2.572 -1.065" />
+  <path d="M9 12a3 3 0 1 0 6 0a3 3 0 0 0 -6 0" />
+</svg></i></button><input type="text" aria-label="Background hex color" value="#000000" style="width:72px"></label><button type="button" aria-label="Reset preview colors" title="Reset preview colors" disabled><i aria-hidden="true" class="ico"><!--
+tags: [return, undo, previous, left, go-back, navigation, pointer, direction, arrow, back]
+category: Arrows
+version: "1.1"
+unicode: "ea0c"
+-->
+<svg
+  xmlns="http://www.w3.org/2000/svg"
+  width="24"
+  height="24"
+  viewBox="0 0 24 24"
+  fill="none"
+  stroke="currentColor"
+  stroke-width="2"
+  stroke-linecap="round"
+  stroke-linejoin="round"
+>
+  <path d="M9 11l-4 4l4 4m-4 -4h11a4 4 0 0 0 0 -8h-1" />
+</svg></i>Reset</button></div></div></section>

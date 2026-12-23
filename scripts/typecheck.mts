@@ -22,6 +22,7 @@ const configs = [
   { label: 'extension', file: path.join(root, 'tsconfig.extension.json'), extraArgs: ['--typeRoots', path.join(tools, 'node_modules', '@types')] },
   { label: 'webview', file: path.join(root, 'extensions', 'chat', 'webview-src', 'tsconfig.json'), extraArgs: [] },
   { label: 'webview-scripts', file: path.join(root, 'extensions', 'chat', 'webview-src', 'tsconfig.scripts.json'), extraArgs: [] },
+  { label: 'atlas', file: path.join(root, 'apps', 'atlas', 'tsconfig.json'), extraArgs: [] },
 ];
 for (const cfg of configs) {
   if (!fs.existsSync(cfg.file)) {

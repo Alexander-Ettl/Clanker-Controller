@@ -138,6 +138,7 @@ test('locked noninterrupting follow-up queues once with its draft and attachment
     const fake = {
       chat: { id: 'fixture-chat' }, turn: { agentId: 'codex' }, queue, deps: { attachmentsDir: dir },
       codexWriterWait: { since: 20, retryAt: 25 },
+      branchTargetFor: () => null,
       enqueue: draft => queue.push(draft),
       startTurn: () => { throw new Error('must not launch any turn'); },
       runSideQuestionFallback: () => { throw new Error('must not start a side model'); },

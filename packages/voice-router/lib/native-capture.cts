@@ -242,6 +242,7 @@ class VoiceCapture {
     this.config = config || loadVoiceRouterConfig();
     this.spawn = spawnImpl || spawn;
     this.onVolume = onVolume || null; // ({ rms, peak }) about every 16ms while recording
+    this.onPcm = null; // optional (pcmBuffer, levels) callback for live transcription streaming
     this.process = null;
     this.dir = null; // folder of the current recording
     this.ownsDir = false; // true when start() made a temp folder itself, so dispose() may delete it
@@ -391,12 +392,31 @@ class VoiceCapture {
     proc.stderr?.on('data', (chunk) => { stderr = (stderr + chunk.toString('utf8')).slice(-2000); });
     // Always drained (a full pipe would stall ffmpeg); levels go out at up to 60 Hz.
     let pending = Buffer.alloc(0);
+    let pcmCarry = Buffer.alloc(0);
     let lastEmit = 0;
     let onFirstAudio = null;
     const meter = createMicMeter();
     proc.stdout?.on('data', (chunk) => {
       if (chunk && chunk.length > 0) onFirstAudio?.();
-      if (!this.onVolume) return;
+      if (!this.onVolume && !this.onPcm) return;
+      if (this.onPcm) {
+        const combined = pcmCarry.length ? Buffer.concat([pcmCarry, chunk]) : chunk;
+        const evenLen = combined.length - (combined.length % 2);
+        if (evenLen > 0) {
+          const frame = combined.subarray(0, evenLen);
+          const levels = meter(frame);
+          this.onPcm(frame, levels);
+          if (this.onVolume) {
+            const now = Date.now();
+            if (now - lastEmit >= VOLUME_INTERVAL_MS) {
+              lastEmit = now;
+              this.onVolume(levels);
+            }
+          }
+        }
+        pcmCarry = combined.subarray(evenLen);
+        return;
+      }
       pending = pending.length ? Buffer.concat([pending, chunk]) : chunk;
       const now = Date.now();
       if (now - lastEmit < VOLUME_INTERVAL_MS) return;

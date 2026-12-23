@@ -1,0 +1,101 @@
+<!-- fb2 remix · idea: Trace the direct distance across a schematic street grid with labeled endpoints. · Tabler Icons Outline, MIT -->
+<style>
+:root {
+  --ink:light-dark(#191a1f,#f4f4f5); --sub:light-dark(#53565e,#b9bbc2);
+  --line:light-dark(#d5d6da,#3c3e44); --edge:light-dark(#bec1c8,#505259);
+  --surface:light-dark(#fff,#27282d); --soft:light-dark(#eceef1,#323439);
+  --blue:light-dark(#135bbc,#80baff); --green:light-dark(#087052,#69dbad);
+  --amber:light-dark(#a94805,#ffab59); --red:light-dark(#b3292a,#ff8177);
+}
+article { color:var(--ink); font:13px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+article * { min-width:0; }
+.icon { width:17px; height:17px; flex:none; }
+h2,p { margin:0; }
+h2,.title { font-size:17px; line-height:1.28; font-weight:650; letter-spacing:-.02em; text-wrap:balance; }
+.row { display:flex; align-items:center; gap:8px; }
+.sub { color:var(--sub); }
+:is(button,summary,input):focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
+button,summary { cursor:pointer; }
+button:disabled { cursor:default; color:var(--sub); }
+button:not(:disabled):hover { filter:brightness(1.12); border-color:currentColor; }
+article { --accent:var(--blue); }
+.heading { margin-bottom:13px; }
+.heading > .icon { color:var(--accent); width:20px; height:20px; }
+.actions { display:flex; flex-wrap:wrap; gap:7px; }
+button { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:37px; border:1px solid var(--edge); border-radius:9px; background:var(--surface); padding:7px 12px; font:600 13px/1.25 system-ui,sans-serif; text-wrap:balance; overflow-wrap:anywhere; }
+.primary { color:var(--surface); background:var(--ink); border-color:transparent; font-weight:700; }
+@media(max-width:360px) { button { min-height:40px; padding-inline:8px; } }
+.map { position:relative; border-radius:10px; overflow:hidden; background:light-dark(#e4e5e7,#25262a); }
+.map > svg { width:100%; display:block; }
+.minor { stroke:light-dark(white,#393a3f); }
+.major { stroke:light-dark(white,#515157); }
+.park { fill:light-dark(#c9ceca,#343836); }
+.tools { position:absolute; right:6px; top:6px; display:grid; border-radius:7px; overflow:hidden; background:var(--surface); }
+.tools button { min-height:30px; width:30px; padding:0; border:0; border-radius:0; }
+.tools button+button { border-top:1px solid var(--line); }
+.tools button:hover { background:var(--soft); }
+.meta { flex-wrap:wrap; justify-content:space-between; margin-block:8px; font-size:12px; }
+.pins,.links { display:flex; flex-wrap:wrap; gap:5px; }
+.pins button { flex:auto; padding:6px 5px; font-size:12px; min-height:32px; }
+.pins [aria-pressed=true] { border-color:var(--accent); }
+.pins b { color:var(--accent); }
+.links { justify-content:space-between; }
+.links button { font:550 12px system-ui; padding:3px 0; gap:4px; background:none; border:none; min-height:30px; }
+.links .icon { width:14px; color:var(--sub); }
+.coords { margin-top:7px; font-size:12px; }
+@media(max-width:360px) { .links { display:grid; grid-template-columns:repeat(2,1fr); } .links button { justify-content:start; } }
+button.source { margin-inline-start:auto; display:grid; place-items:center; flex:none; width:30px; height:30px; min-height:0; border:0; border-radius:7px; color:var(--sub); background:none; padding:0; }
+button.source:hover { background:var(--soft); }
+</style>
+<article>
+<div class="row heading"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M12 18.5l-3 -1.5l-6 3v-13l6 -3l6 3l6 -3v7.5" /><path d="M9 4v13" /><path d="M15 7v5.5" /><path d="M21.121 20.121a3 3 0 1 0 -4.242 0c.418 .419 1.125 1.045 2.121 1.879c1.051 -.89 1.759 -1.516 2.121 -1.879" /><path d="M19 18v.01" /></svg><h2>Sample field checks</h2><button type="button" class="source" aria-label="Inspect source JSON" title="Inspect source JSON"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M7 4a2 2 0 0 0 -2 2v3a2 3 0 0 1 -2 3a2 3 0 0 1 2 3v3a2 2 0 0 0 2 2" /><path d="M17 4a2 2 0 0 1 2 2v3a2 3 0 0 0 2 3a2 3 0 0 0 -2 3v3a2 2 0 0 1 -2 2" /></svg></button></div>
+<div class="map">
+<svg viewBox="0 0 440 204" role="img" aria-label="Schematic route from A, Start, to B, Review point, 1.9 km northeast">
+<defs>
+<pattern id="district" width="70" height="48" patternUnits="userSpaceOnUse" patternTransform="rotate(-16)">
+<path class="minor" fill="none" stroke-width="4" d="M0 0H70V48H0Z M36 0V48 M0 26H70"/>
+<path class="minor" fill="none" d="M12 0V26 M50 26V48 M0 38H36 M36 14H70"/>
+</pattern>
+</defs>
+<rect width="440" height="204" fill="url(#district)"/>
+<path class="park" d="M0 54L85 30L101 87L0 117Z M250 92L294 79L314 149L270 162Z M326 0H440V91Q383 109 349 72Z"/>
+<path d="M375 -8C356 65 357 79 401 124S450 193 420 224" stroke="var(--edge)" fill="none" stroke-width="14"/>
+<g fill="none" class="major" stroke-linecap="round">
+<path stroke-width="6" d="M-5 138L110 105L148 120L270 85L349 62L445 79 M85 -5L146 212 M225 -5L286 211 M5 206L63 142L197 104L226 36L347 0"/>
+<path stroke-width="4" d="M14 0L45 108L84 208 M0 32L140 36L161 102L194 131L218 209 M20 205L129 172L195 132L305 101L357 114L440 23 M308 0L324 60L322 136L387 211 M125 0L142 41L219 18 M239 204L440 147"/>
+</g>
+<path d="M112 175L288 43" stroke="var(--surface)" stroke-width="8" stroke-linecap="round"/>
+<path d="M112 175L288 43" stroke="var(--accent)" stroke-width="4" stroke-linecap="round" stroke-dasharray="7 7"/>
+<g transform="translate(112 175)"><path d="M0 0Q-16 -14 -16 -22a16 16 0 1 1 32 0Q16 -14 0 0Z" fill="var(--accent)" stroke="var(--surface)" stroke-width="2"/><text y="-16" font-family="system-ui" text-anchor="middle" font-size="17" font-weight="700" fill="var(--surface)">A</text></g>
+<g transform="translate(288 43)"><path d="M0 0Q-16 -14 -16 -22a16 16 0 1 1 32 0Q16 -14 0 0Z" fill="var(--accent)" stroke="var(--surface)" stroke-width="2"/><text y="-16" font-family="system-ui" text-anchor="middle" font-size="17" font-weight="700" fill="var(--surface)">B</text></g>
+<path d="M15 184v5h59v-5" stroke="var(--ink)" stroke-width="2" fill="none"/>
+<text x="44" y="179" fill="var(--ink)" font-size="15" font-weight="600" text-anchor="middle">500 m</text>
+</svg>
+<div class="tools"><button type="button" title="Fit all pins" aria-label="Fit all pins"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M4 8v-2a2 2 0 0 1 2 -2h2" /><path d="M4 16v2a2 2 0 0 0 2 2h2" /><path d="M16 4h2a2 2 0 0 1 2 2v2" /><path d="M16 20h2a2 2 0 0 0 2 -2v-2" /></svg></button><button type="button" title="Zoom in" aria-label="Zoom in"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M12 5l0 14" /><path d="M5 12l14 0" /></svg></button><button type="button" title="Zoom out" aria-label="Zoom out"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M5 12l14 0" /></svg></button></div>
+</div>
+<div class="row meta"><b>1.9 km direct</b><span class="sub">Schematic map</span></div>
+<div class="pins"><button type="button" aria-pressed="true"><b>A</b>Start</button><button type="button" aria-pressed="false"><b>B</b>Review point</button></div>
+<p class="coords sub">Start · 48.1400, 11.5700</p>
+<div class="links"><button type="button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6" /><path d="M11 13l9 -9" /><path d="M15 4h5v5" /></svg>Google Maps</button><button type="button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6" /><path d="M11 13l9 -9" /><path d="M15 4h5v5" /></svg>Apple Maps</button><button type="button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6" /><path d="M11 13l9 -9" /><path d="M15 4h5v5" /></svg>OpenStreetMap</button></div>
+</article>
+<!-- MIT License
+
+Copyright (c) 2020-2026 Paweł Kuna
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE. -->

@@ -106,8 +106,8 @@ test('Antigravity Claude/GPT pool keeps its own 5h and weekly quota through the 
   assert.equal(shapeQuotas({ antigravityClaudeGpt: weeklyOnly }).antigravityClaudeGpt.windowLabel, '7d');
 });
 
-test('with only the agy CLI running, the quota comes from a hub Clanker starts under a pty', () => {
-  const { file, args } = hubCommand("/home/me/it's/agy", 45871, 'abc-123');
+test('on Linux with only the agy CLI running, the quota comes from a hub Clanker starts under a pty', () => {
+  const { file, args } = hubCommand("/home/me/it's/agy", 45871, 'abc-123', 'linux');
   assert.equal(file, 'script');
   assert.deepEqual([args[0], args[2]], ['-qfc', '/dev/null']);
   assert.equal(args[1], `'/home/me/it'\\''s/agy' --hub --hub-port 45871 --csrf_token abc-123`);
@@ -115,6 +115,28 @@ test('with only the agy CLI running, the quota comes from a hub Clanker starts u
   const found = pickLanguageServer([{ ProcessId: 7, CommandLine: '/home/me/.local/bin/agy --hub --hub-port 45871 --csrf_token abc-123' }]);
   assert.equal(found.hubPort, 45871);
   assert.equal(found.csrfToken, 'abc-123');
+});
+
+test('on Windows the hub gets a hidden console from Start-Process, and Clanker follows it by PID', async () => {
+  const { spawnHub, watchPid } = require('../lib/antigravity-quota.ts');
+  const { file, args } = hubCommand("C:\\Users\\O'Neil\\AppData\\Local\\agy\\bin\\agy.exe", 45871, 'abc-123', 'win32');
+  assert.equal(file, 'powershell.exe');
+  assert.equal(args.at(-1), "(Start-Process -FilePath 'C:\\Users\\O''Neil\\AppData\\Local\\agy\\bin\\agy.exe' -ArgumentList '--hub','--hub-port','45871','--csrf_token','abc-123' -WindowStyle Hidden -PassThru).Id");
+  let seen;
+  const execFileFn = (cmd, argv, opts, done) => { seen = { cmd, opts }; done(null, '\r\n4242\r\n'); };
+  const hub = await spawnHub({ agyPath: 'C:\\agy.exe', execFileFn, env: { USERPROFILE: 'C:\\profiles\\a2' }, platform: 'win32' });
+  hub.child.stopWatching();
+  assert.equal(hub.child.pid, 4242);
+  assert.equal(seen.cmd, 'powershell.exe');
+  assert.equal(seen.opts.windowsHide, true);
+  assert.equal(seen.opts.env.USERPROFILE, 'C:\\profiles\\a2');
+  assert.equal(seen.opts.env.AGY_CLI_DISABLE_AUTO_UPDATE, 'true');
+  assert.equal(await spawnHub({ agyPath: 'C:\\agy.exe', execFileFn: (c, a, o, done) => done(new Error('blocked')), platform: 'win32' }), null);
+  let alive = true;
+  const watched = watchPid(77, { intervalMs: 5, alive: () => alive });
+  const exited = new Promise((resolve) => watched.once('exit', resolve));
+  alive = false;
+  await exited;
 });
 
 test('Claude/GPT pool parses proto3 zero-omitted 0%, untouched buckets without resetTime, and renamed 3p groups', () => {

@@ -2,6 +2,7 @@
 // Local-only Clanker Controller UI Atlas & Style Guide server.
 // Binds strictly to 127.0.0.1 so it is NEVER exposed to the network or deployed publicly.
 // Usage: npm run ui:atlas   (or: node scripts/ui-atlas.mts [--port=4173])
+import { readVariants } from './atlas-variants.mts';
 import { buildWiki } from './atlas-wiki.mts';
 import { buildAtlasIconCatalog } from './atlas-icons.mts';
 import { atlasSpecimenPage } from './atlas-specimen-page.mts';
@@ -70,17 +71,26 @@ function safeJoin(base, rel) {
   return full;
 }
 
-function serveFile(res, filePath, transform, contentTypeOverride) {
+// Pass `req` to let the browser reuse a file until it changes on disk. Every Atlas preview frame
+// loads the same webview bundle, so revalidating with a 304 beats re-sending it, and unlike a max-age
+// it never shows a stale build after `npm run build:webview`.
+function serveFile(res, filePath, transform, contentTypeOverride, req?: http.IncomingMessage) {
   if (!filePath || !fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Not found');
     return;
   }
   const ext = path.extname(filePath).toLowerCase();
-  res.writeHead(200, {
+  const headers: Record<string, string> = {
     'Content-Type': contentTypeOverride || MIME[ext] || 'application/octet-stream',
-    'Cache-Control': 'no-store',
-  });
+    'Cache-Control': req ? 'no-cache' : 'no-store',
+  };
+  if (req) {
+    const stat = fs.statSync(filePath);
+    headers.ETag = `W/"${stat.size.toString(36)}-${Math.trunc(stat.mtimeMs).toString(36)}"`;
+    if (req.headers['if-none-match'] === headers.ETag) { res.writeHead(304, headers); res.end(); return; }
+  }
+  res.writeHead(200, headers);
   if (transform) {
     res.end(transform(fs.readFileSync(filePath, 'utf8')));
   } else {
@@ -94,10 +104,28 @@ const server = http.createServer((req, res) => {
   const url = new URL(req.url || '/', 'http://127.0.0.1');
   if (compareStream(req, res, url)) return;
   const p = decodeURIComponent(url.pathname);
-  if (p === '/atlas/icon-catalog.json') {
-    iconCatalogJson ??= JSON.stringify(buildAtlasIconCatalog(root));
+  if (p === '/atlas/variants.json') {
     res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
-    res.end(iconCatalogJson); return;
+    return res.end(JSON.stringify(readVariants()));
+  }
+  if (p === '/atlas/icon-sources.txt') {
+    const file = path.join(root, 'apps/atlas/redesign/icons/SOURCES.md');
+    if (!fs.existsSync(file)) { res.writeHead(404); return res.end(); }
+    res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+    return res.end(fs.readFileSync(file));
+  }
+  // Serve static drafts only through the sandboxed viewer, never as same-origin pages.
+  if (p.startsWith('/variants/')) { res.writeHead(404); return res.end(); }
+  if (p === '/atlas/icon-catalog.json') {
+    try {
+      iconCatalogJson ??= JSON.stringify(buildAtlasIconCatalog(root));
+      res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+      res.end(iconCatalogJson);
+    } catch (error) {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(error instanceof Error ? error.message : String(error));
+    }
+    return;
   }
 
   // 1. Atlas UI files
@@ -122,7 +150,7 @@ const server = http.createServer((req, res) => {
   }
   if (p === '/atlas-bridge.js') {
     const tsFile = safeJoin(atlasDir, 'atlas-bridge.ts');
-    return serveFile(res, tsFile, (src) => esbuild.transformSync(src, { loader: 'ts', target: 'es2022', sourcefile: 'atlas-bridge.ts' }).code, 'application/javascript; charset=utf-8');
+    return serveFile(res, tsFile, (src) => esbuild.transformSync(src, { loader: 'ts', target: 'es2022', sourcefile: 'atlas-bridge.ts' }).code, 'application/javascript; charset=utf-8', req);
   }
 
   // 2. The real chat UI (built above, with the local bridge injected in memory)
@@ -134,20 +162,20 @@ const server = http.createServer((req, res) => {
     });
   }
   if (p.startsWith('/real-ui/')) {
-    return serveFile(res, safeJoin(realUi, p.slice('/real-ui/'.length)));
+    return serveFile(res, safeJoin(realUi, p.slice('/real-ui/'.length)), undefined, undefined, req);
   }
 
   // 3. Shared scenario data & project icons
   if (p === '/scenario.json' || p === '/favicon.svg' || p.startsWith('/img/')) {
-    return serveFile(res, safeJoin(deckPublic, p.slice(1)));
+    return serveFile(res, safeJoin(deckPublic, p.slice(1)), undefined, undefined, req);
   }
 
   // 4. Published media and generated webview scripts used by the Style Guide and Compare.
   if (p.startsWith('/media/')) {
     const name = p.slice('/media/'.length);
     const mediaFile = safeJoin(panelMedia, name);
-    if (mediaFile && fs.existsSync(mediaFile)) return serveFile(res, mediaFile);
-    return serveFile(res, safeJoin(webviewBuild, name));
+    if (mediaFile && fs.existsSync(mediaFile)) return serveFile(res, mediaFile, undefined, undefined, req);
+    return serveFile(res, safeJoin(webviewBuild, name), undefined, undefined, req);
   }
 
   // 5. Atlas route source (transpile .ts when a .js asset is requested)
