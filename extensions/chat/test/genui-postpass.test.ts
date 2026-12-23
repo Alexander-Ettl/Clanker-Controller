@@ -421,7 +421,7 @@ test('end-to-end ChatRun: deterministic targeted UI hint (no cloud LLM), 0-token
   }
 
   let visualPostPassFlag = false;
-  let capabilitiesHintFlag = false;
+  let capabilitiesHintFlag = true;
   const load = Module._load;
   const vscodeStub = {
     env: { language: 'en' },
@@ -547,6 +547,30 @@ test('end-to-end ChatRun: deterministic targeted UI hint (no cloud LLM), 0-token
   assert.equal(outcome.rule_id, rule.rule_id);
   assert.equal(outcome.adopted, true);
   assert.equal(outcome.schema_valid, false);
+
+  // Ordinary work gets the cue as well: the material for a visual shows up in the reply, not in the prompt.
+  // The control group is picked by chat id and turn, so take turns until one is hinted.
+  const runPlain = newChat();
+  let hinted = null;
+  for (let i = 0; i < 12 && !hinted; i += 1) {
+    await runPlain.startTurn({ text: i ? 'do this' : 'fix the login bug in auth.ts', modelId: 'gpt-6.1-sol-high' });
+    const prompt = runPlain.streamEngine.runs[i].prompt;
+    const [cue] = runPlain.lastTurnSteering.evaluated;
+    assert.equal(prompt.includes('Visual reply cue'), cue.included);
+    if (cue.included) hinted = prompt;
+    runPlain.streamEngine.complete(false);
+  }
+  assert.ok(hinted);
+  const runFormat = newChat();
+  await runFormat.startTurn({ text: 'Explain the review workflow, plain text only', modelId: 'gpt-6.1-sol-high' });
+  assert.doesNotMatch(runFormat.streamEngine.runs[0].prompt, /Visual reply cue/);
+  runFormat.streamEngine.complete(false);
+  skillPrefs = { favorites: [], icons: {}, autoMatch: { 'clanker-ui-blocks': false } };
+  const runCueOff = newChat();
+  await runCueOff.startTurn({ text: 'fix the login bug in auth.ts', modelId: 'gpt-6.1-sol-high' });
+  assert.doesNotMatch(runCueOff.streamEngine.runs[0].prompt, /Visual reply cue/);
+  runCueOff.streamEngine.complete(false);
+  skillPrefs = { favorites: [], icons: {}, autoMatch: {} };
   capabilitiesHintFlag = false;
 
   const runCode = newChat();

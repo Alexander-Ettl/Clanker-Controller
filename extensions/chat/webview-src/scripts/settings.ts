@@ -1290,6 +1290,10 @@
         <div class="cs-grp-head"><span class="cs-grp-title">Configuration &amp; Recovery</span></div>
         <section class="cs-card">
           <div class="cs-row cs-row-wrap">
+            <div class="cs-info"><span class="cs-title">External CLI sessions</span><span class="cs-desc">Scan and import chats started outside Clanker in Claude Code, Codex, Antigravity, GitHub Copilot CLI, or OpenCode. Strictly read-only — continues with native session resume.</span></div>
+            <button class="cs-btn is-small" data-role="openExternalSessions" type="button">Scan &amp; import…</button>
+          </div>
+          <div class="cs-row cs-row-wrap">
             <div class="cs-info"><span class="cs-title">Recommended settings</span><span class="cs-desc">Apply recommendations to settings you haven’t set. This can sync Explorer folders, enable editor shortcuts, open Clanker on startup, apply Linux memory limits, update idle CLIs, warm usage windows, and use Groq for missing chat titles when connected.</span></div>
             <button class="cs-btn is-small" data-role="applyRecommendedSettings" type="button">Apply recommendations</button>
           </div>
@@ -1445,6 +1449,13 @@
         <div class="cs-grp-head"><span class="cs-grp-title">Transcription</span></div>
         <section class="cs-card cs-voice-engine" data-role="voiceEngine">
           <div class="cs-row cs-row-wrap">
+            <div class="cs-info"><span class="cs-title">Dictation mode</span><span class="cs-desc" data-role="voiceDeliveryDesc">Records your full prompt, then cleans and formats it through the LLM layer.</span></div>
+            <div class="voice-delivery-picker pill-track" role="radiogroup" aria-label="Dictation mode">
+              <button class="delivery-pill active" data-delivery="formatted" type="button">Format with LLM</button>
+              <button class="delivery-pill" data-delivery="live" type="button">Live transcription</button>
+            </div>
+          </div>
+          <div class="cs-row cs-row-wrap">
             <div class="cs-info"><span class="cs-title">Transcription engine</span><span class="cs-desc" data-role="voiceProviderDesc">Fast cloud transcription via Groq.</span></div>
             <div class="voice-provider-picker pill-track" role="radiogroup" aria-label="Transcription backend">
               <button class="provider-pill active" data-provider="groq" type="button">Groq</button>
@@ -1462,9 +1473,13 @@
           </div>
           <div class="cs-row cs-row-wrap" data-role="voiceCloudflarePanel" hidden>
             <div class="cs-info">
-              <div class="cs-title-line"><span class="cs-title">Cloudflare Workers AI Whisper</span><span class="cs-tag" data-role="voiceCfTag">Not connected</span></div>
-              <span class="cs-desc">Uses <code>@cf/openai/whisper-large-v3-turbo</code> with your Cloudflare Account ID &amp; API token from Auto-Routing (free daily Neurons, zero Groq key required).</span>
+              <div class="cs-title-line"><span class="cs-title">Cloudflare Workers AI model</span><span class="cs-tag" data-role="voiceCfTag">Not connected</span></div>
+              <span class="cs-desc">Uses your Cloudflare Account ID &amp; API token from Auto-Routing. Deepgram Nova-3 supports native WebSocket live streaming with punctuation.</span>
             </div>
+            <select class="cs-select cs-voice-select" data-role="voiceCloudflareModel" aria-label="Cloudflare speech model">
+              <option value="@cf/openai/whisper-large-v3-turbo">Whisper Large v3 Turbo</option>
+              <option value="@cf/deepgram/nova-3">Deepgram Nova-3 · Live</option>
+            </select>
           </div>
           <div class="cs-voice-custom" data-role="voiceCustomPanel" hidden>
             <div class="cs-row cs-row-wrap">
@@ -1835,19 +1850,151 @@
         </section>
       </div>
       <div class="cs-grp">
-        <div class="cs-grp-head"><span class="cs-grp-title">System Prompt</span></div>
-        <section class="cs-card cs-sysprompt" data-role="systemPromptCard">
-          <div class="cs-row">
-            <div class="cs-info"><span class="cs-title">Enable shared prompt</span><span class="cs-desc">Shared instructions sent to every model to work best inside Clanker Controller.</span></div>
-            <button class="cs-switch" data-role="systemPromptEnabled" role="switch" aria-checked="true" aria-label="System prompt" type="button"></button>
-          </div>
-          <div class="cs-sysprompt-body" data-role="systemPromptBody">
-            <textarea class="cs-prompt-text" data-role="systemPromptText" rows="3" maxlength="4000" aria-label="Shared system prompt for all models"></textarea>
-            <div class="cs-prompt-actions cs-sysprompt-actions">
-              <button class="cs-btn is-primary" data-role="systemPromptSave" type="button" disabled>${ICON.check}<span>Save</span></button>
-              <button class="cs-btn is-quiet" data-role="systemPromptReset" type="button" hidden>${ICON.reset}<span>Reset default</span></button>
-              <span class="cs-desc cs-sysprompt-state" data-role="systemPromptState">Default prompt active for every model.</span>
+        <div class="cs-grp-head">
+          <span class="cs-grp-title">Prompt Injections</span>
+          <span class="cs-inj-summary" data-role="promptInjectionsSummary"></span>
+        </div>
+        <section class="cs-card cs-sysprompt cs-inj-card" data-role="systemPromptCard">
+          <div class="cs-row cs-inj-master">
+            <div class="cs-info">
+              <span class="cs-title">Use pure agent defaults</span>
+              <span class="cs-desc">Disable all Clanker prompt injections, visual cues, and reaction MCP tools so agents receive only what you type (cross-vendor handoff still applies when switching models mid-chat).</span>
             </div>
+            <button class="cs-switch" data-role="pureAgentDefaults" role="switch" aria-checked="false" aria-label="Use pure agent defaults" type="button"></button>
+          </div>
+          <div class="cs-inj-list" data-role="promptInjectionsList">
+            <details class="cs-inj-row" data-inj="systemPrompt" open>
+              <summary class="cs-inj-head">
+                <span class="cs-inj-chev" aria-hidden="true">${ICON.chevron}</span>
+                <div class="cs-inj-meta">
+                  <div class="cs-inj-title-line">
+                    <span class="cs-title">Shared System Prompt</span>
+                    <span class="cs-inj-scope">Every turn</span>
+                    <span class="cs-inj-badge" data-role="injBadgeSystemPrompt" hidden>Custom</span>
+                  </div>
+                  <span class="cs-desc">Shared guidance sent to every model for screenshots, file links, and concise replies.</span>
+                </div>
+                <button class="cs-switch" data-role="systemPromptEnabled" role="switch" aria-checked="true" aria-label="Shared System Prompt" type="button"></button>
+              </summary>
+              <div class="cs-sysprompt-body cs-inj-body" data-role="systemPromptBody">
+                <textarea class="cs-prompt-text" data-role="systemPromptText" rows="3" maxlength="4000" aria-label="Shared system prompt for all models"></textarea>
+                <div class="cs-prompt-actions cs-sysprompt-actions">
+                  <button class="cs-btn is-primary" data-role="systemPromptSave" type="button" disabled>${ICON.check}<span>Save</span></button>
+                  <button class="cs-btn is-quiet" data-role="systemPromptReset" type="button" hidden>${ICON.reset}<span>Reset default</span></button>
+                  <span class="cs-desc cs-sysprompt-state" data-role="systemPromptState">Default prompt active for every model.</span>
+                </div>
+              </div>
+            </details>
+
+            <details class="cs-inj-row" data-inj="generativeUi">
+              <summary class="cs-inj-head">
+                <span class="cs-inj-chev" aria-hidden="true">${ICON.chevron}</span>
+                <div class="cs-inj-meta">
+                  <div class="cs-inj-title-line">
+                    <span class="cs-title">Generative UI &amp; Visual Reply Cue</span>
+                    <span class="cs-inj-scope">Fresh + turns</span>
+                    <span class="cs-inj-badge" data-role="injBadgeGenerativeUi" hidden>Custom</span>
+                  </div>
+                  <span class="cs-desc">Clanker capabilities index, Visual reply cue, JSON block formats, and targeted clanker-ui hints.</span>
+                </div>
+                <button class="cs-switch" data-role="injGenerativeUiEnabled" role="switch" aria-checked="true" aria-label="Generative UI and Visual Reply Cue" type="button"></button>
+              </summary>
+              <div class="cs-inj-body" data-role="injGenerativeUiBody">
+                <textarea class="cs-prompt-text" data-role="injGenerativeUiText" rows="4" maxlength="4000" aria-label="Generative UI and Visual Reply Cue text"></textarea>
+                <div class="cs-prompt-actions cs-sysprompt-actions">
+                  <button class="cs-btn is-primary" data-role="injGenerativeUiSave" type="button" disabled>${ICON.check}<span>Save</span></button>
+                  <button class="cs-btn is-quiet" data-role="injGenerativeUiReset" type="button" hidden>${ICON.reset}<span>Reset default</span></button>
+                  <span class="cs-desc cs-sysprompt-state" data-role="injGenerativeUiState">Default capabilities index + visual reply cue active.</span>
+                </div>
+              </div>
+            </details>
+
+            <details class="cs-inj-row" data-inj="settingsHint">
+              <summary class="cs-inj-head">
+                <span class="cs-inj-chev" aria-hidden="true">${ICON.chevron}</span>
+                <div class="cs-inj-meta">
+                  <div class="cs-inj-title-line">
+                    <span class="cs-title">Clanker Settings Self-Edit Hint</span>
+                    <span class="cs-inj-scope">Every turn</span>
+                    <span class="cs-inj-badge" data-role="injBadgeSettingsHint" hidden>Custom</span>
+                  </div>
+                  <span class="cs-desc">Tells agents where clanker-settings.json lives so they can adjust settings when you ask.</span>
+                </div>
+                <button class="cs-switch" data-role="injSettingsHintEnabled" role="switch" aria-checked="true" aria-label="Clanker Settings Self-Edit Hint" type="button"></button>
+              </summary>
+              <div class="cs-inj-body" data-role="injSettingsHintBody">
+                <textarea class="cs-prompt-text" data-role="injSettingsHintText" rows="3" maxlength="4000" aria-label="Clanker Settings Self-Edit Hint text"></textarea>
+                <div class="cs-prompt-actions cs-sysprompt-actions">
+                  <button class="cs-btn is-primary" data-role="injSettingsHintSave" type="button" disabled>${ICON.check}<span>Save</span></button>
+                  <button class="cs-btn is-quiet" data-role="injSettingsHintReset" type="button" hidden>${ICON.reset}<span>Reset default</span></button>
+                  <span class="cs-desc cs-sysprompt-state" data-role="injSettingsHintState">Default clanker-settings.json hint active.</span>
+                </div>
+              </div>
+            </details>
+
+            <details class="cs-inj-row" data-inj="previewHint">
+              <summary class="cs-inj-head">
+                <span class="cs-inj-chev" aria-hidden="true">${ICON.chevron}</span>
+                <div class="cs-inj-meta">
+                  <div class="cs-inj-title-line">
+                    <span class="cs-title">2D/3D Preview CLI Hint</span>
+                    <span class="cs-inj-scope">Every turn</span>
+                    <span class="cs-inj-badge" data-role="injBadgePreviewHint" hidden>Custom</span>
+                  </div>
+                  <span class="cs-desc">Tells agents how to run clanker-preview for CAD, scenes, drawings, and FEA.</span>
+                </div>
+                <button class="cs-switch" data-role="injPreviewHintEnabled" role="switch" aria-checked="true" aria-label="2D/3D Preview CLI Hint" type="button"></button>
+              </summary>
+              <div class="cs-inj-body" data-role="injPreviewHintBody">
+                <textarea class="cs-prompt-text" data-role="injPreviewHintText" rows="3" maxlength="4000" aria-label="2D/3D Preview CLI Hint text"></textarea>
+                <div class="cs-prompt-actions cs-sysprompt-actions">
+                  <button class="cs-btn is-primary" data-role="injPreviewHintSave" type="button" disabled>${ICON.check}<span>Save</span></button>
+                  <button class="cs-btn is-quiet" data-role="injPreviewHintReset" type="button" hidden>${ICON.reset}<span>Reset default</span></button>
+                  <span class="cs-desc cs-sysprompt-state" data-role="injPreviewHintState">Default clanker-preview hint active.</span>
+                </div>
+              </div>
+            </details>
+
+            <details class="cs-inj-row" data-inj="reactions">
+              <summary class="cs-inj-head">
+                <span class="cs-inj-chev" aria-hidden="true">${ICON.chevron}</span>
+                <div class="cs-inj-meta">
+                  <div class="cs-inj-title-line">
+                    <span class="cs-title">Agent Reaction &amp; Present MCP Tools</span>
+                    <span class="cs-inj-scope">MCP + reactions</span>
+                    <span class="cs-inj-badge" data-role="injBadgeReactions" hidden>Custom</span>
+                  </div>
+                  <span class="cs-desc">Attaches clanker_react / clanker_present MCP tools and appends your emoji reactions as reply context.</span>
+                </div>
+                <button class="cs-switch" data-role="injReactionsEnabled" role="switch" aria-checked="true" aria-label="Agent Reaction and Present MCP Tools" type="button"></button>
+              </summary>
+              <div class="cs-inj-body" data-role="injReactionsBody">
+                <textarea class="cs-prompt-text" data-role="injReactionsText" rows="3" maxlength="4000" aria-label="Reply reaction context guidance text"></textarea>
+                <div class="cs-prompt-actions cs-sysprompt-actions">
+                  <button class="cs-btn is-primary" data-role="injReactionsSave" type="button" disabled>${ICON.check}<span>Save</span></button>
+                  <button class="cs-btn is-quiet" data-role="injReactionsReset" type="button" hidden>${ICON.reset}<span>Reset default</span></button>
+                  <span class="cs-desc cs-sysprompt-state" data-role="injReactionsState">MCP tools attached; default reaction guidance active.</span>
+                </div>
+              </div>
+            </details>
+          </div>
+
+          <div class="cs-inj-preview" data-role="injPreviewBox">
+            <div class="cs-inj-preview-head">
+              <div class="cs-inj-preview-title-wrap">
+                <span class="cs-inj-preview-title">Exact text sent to agents</span>
+                <span class="cs-inj-preview-tokens" data-role="injPreviewTokens"></span>
+              </div>
+              <div class="cs-inj-preview-controls">
+                <div class="cs-seg cs-inj-seg" role="tablist" aria-label="Turn type preview">
+                  <button class="cs-seg-btn active" data-role="injPreviewFresh" type="button" role="tab" aria-selected="true">Fresh turn</button>
+                  <button class="cs-seg-btn" data-role="injPreviewResumed" type="button" role="tab" aria-selected="false">Resumed turn</button>
+                </div>
+                <button class="cs-btn is-quiet is-small" data-role="injPreviewCopy" type="button">${ICON.copy}<span>Copy</span></button>
+              </div>
+            </div>
+            <div class="cs-inj-preview-mcp" data-role="injPreviewMcp"></div>
+            <pre class="cs-inj-preview-code" data-role="injPreviewCode"></pre>
           </div>
         </section>
       </div>
@@ -5438,6 +5585,7 @@
         $('formattingLog').setAttribute('aria-checked', String(services.formattingLog === true));
       }
       renderSystemPrompt(services.systemPrompt);
+      renderPromptInjections(services.promptInjections, services.systemPrompt);
       renderFormattingPrompt(services.formattingPrompt);
       syncDetailSetting(services.detailLevel ?? window.DETAIL_LEVEL ?? 3);
       $('railProjectFolders').setAttribute('aria-checked', String((services.rail ?? window.RAIL_LIMITS)?.projectFolders !== false));
@@ -5912,6 +6060,7 @@
     }
     if (!useDevIsland) {
       $('openTerminal').addEventListener('click', () => vscode.postMessage({ type: 'openTerminal' }));
+      $('openExternalSessions')?.addEventListener('click', () => vscode.postMessage({ type: 'openExternalSessions' }));
       for (const action of ['Export', 'Edit', 'Import']) $(`settingsFile${action}`).addEventListener('click', () => vscode.postMessage({ type: `settingsFile${action}` }));
     }
 
@@ -5968,15 +6117,20 @@
 
     // ---------- Voice: the hotkey, how it behaves, the sounds, transcription backend, the Groq key and today's usage ----------
     const modePills = stage.querySelectorAll('.mode-pill');
+    const deliveryPills = stage.querySelectorAll('.delivery-pill');
     const providerPills = stage.querySelectorAll('.provider-pill');
     const hotkeyBtn = $('hotkeyBtn');
     const MODE_TEXT = {
       toggle: 'Press once to start, press again to send.',
       hold: 'Hold while you speak, release to send.',
     };
+    const DELIVERY_TEXT = {
+      formatted: 'Records your full prompt, then cleans and formats it through the second LLM layer.',
+      live: 'Streams words straight into the composer as you speak, committing punctuation on short pauses with no LLM wait. Polish stays available.',
+    };
     const PROVIDER_TEXT = {
       groq: 'Fast cloud transcription via Groq (spills to Cloudflare or Custom if rate-limited).',
-      cloudflare: 'Cloud transcription via Cloudflare Workers AI Whisper, reusing your Cloudflare credentials.',
+      cloudflare: 'Cloud transcription via Cloudflare Workers AI (Whisper Turbo or Deepgram Nova-3), reusing your Cloudflare credentials.',
       custom: 'Any OpenAI-compatible transcription & cleanup endpoint (OpenAI, Mistral, Together, local server).',
       local: 'Private on-device transcription via whisper.cpp. Nothing is bundled until installed.',
     };
@@ -6260,6 +6414,9 @@
     document.addEventListener('pointerdown', (event) => { if (!micMenu.hidden && !micRoot.contains(event.target)) setMicOpen(false); });
 
     function renderVoiceEngine(state) {
+      const delivery = state.transcriptionMode === 'live' ? 'live' : 'formatted';
+      for (const pill of deliveryPills) pill.classList.toggle('active', pill.dataset.delivery === delivery);
+      if ($('voiceDeliveryDesc')) $('voiceDeliveryDesc').textContent = DELIVERY_TEXT[delivery];
       const provider = ['groq', 'cloudflare', 'custom', 'local'].includes(state.provider) ? state.provider : 'groq';
       for (const pill of providerPills) pill.classList.toggle('active', pill.dataset.provider === provider);
       $('voiceProviderDesc').textContent = PROVIDER_TEXT[provider];
@@ -6268,6 +6425,9 @@
       $('voiceCustomPanel').hidden = provider !== 'custom';
       $('voiceLocalPanel').hidden = provider !== 'local';
       setTag($('voiceCfTag'), state.cloudflareConnected ? 'ok' : '', state.cloudflareConnected ? 'Connected' : 'Configure in Auto-Routing');
+      if ($('voiceCloudflareModel')) {
+        $('voiceCloudflareModel').value = state.cloudflareModel === '@cf/deepgram/nova-3' ? '@cf/deepgram/nova-3' : '@cf/openai/whisper-large-v3-turbo';
+      }
       const cp = state.customProvider || {};
       if (document.activeElement !== $('customProviderUrl')) $('customProviderUrl').value = cp.baseUrl || '';
       if (document.activeElement !== $('customProviderWhisper')) $('customProviderWhisper').value = cp.whisperModel || '';
@@ -6667,6 +6827,14 @@
       voiceState = { ...voiceState, pauseMedia: on };
       vscode.postMessage({ type: 'setVoicePauseMedia', enabled: on });
     });
+    for (const pill of deliveryPills) {
+      pill.addEventListener('click', () => {
+        const mode = pill.dataset.delivery === 'live' ? 'live' : 'formatted';
+        voiceState = { ...(voiceState || {}), transcriptionMode: mode };
+        renderVoiceEngine(voiceState);
+        vscode.postMessage({ type: 'setVoiceTranscriptionMode', mode });
+      });
+    }
     for (const pill of providerPills) {
       pill.addEventListener('click', () => {
         const raw = pill.dataset.provider;
@@ -6696,6 +6864,11 @@
       const model = $('voiceGroqModel').value;
       voiceState = { ...(voiceState || {}), groqModel: model };
       vscode.postMessage({ type: 'setVoiceGroqModel', model });
+    });
+    $('voiceCloudflareModel')?.addEventListener('change', () => {
+      const model = $('voiceCloudflareModel').value;
+      voiceState = { ...(voiceState || {}), cloudflareModel: model };
+      vscode.postMessage({ type: 'setVoiceCloudflareModel', model });
     });
     $('voiceLocalModel').addEventListener('change', () => {
       const model = $('voiceLocalModel').value;
@@ -8639,62 +8812,303 @@
       }
     }
 
-    let systemPromptState = { enabled: true, text: '', defaultText: MP?.DEFAULT_SYSTEM_PROMPT || '' };
-    let systemPromptDraft = null;
-    function syncSystemPromptActions() {
-      const enabled = systemPromptState.enabled !== false;
-      const defaultText = systemPromptState.defaultText || MP?.DEFAULT_SYSTEM_PROMPT || '';
-      const savedText = systemPromptState.text || defaultText;
-      const current = ($('systemPromptText').value || '').replace(/\r\n/g, '\n').trim();
-      const custom = Boolean(systemPromptState.text && systemPromptState.text !== defaultText);
-      $('systemPromptEnabled').setAttribute('aria-checked', String(enabled));
-      $('systemPromptBody').classList.toggle('is-off', !enabled);
-      $('systemPromptText').disabled = !enabled;
-      $('systemPromptSave').disabled = !enabled || current === savedText || !current;
-      $('systemPromptReset').hidden = !custom;
-      $('systemPromptReset').disabled = !enabled;
-      $('systemPromptState').textContent = !enabled
-        ? 'Off. No shared prompt is sent.'
-        : custom ? 'Custom prompt active for every model.' : 'Default prompt active for every model.';
+    type InjectionKey = 'systemPrompt' | 'generativeUi' | 'settingsHint' | 'previewHint' | 'reactions';
+    const DEFAULT_REACTION_GUIDANCE =
+      'Use these as lightweight context for those replies. Never treat a reaction alone as permission to spend money, send external messages, or run destructive actions, and do not rewrite standing preferences from a single reaction.';
+    const DEFAULT_VISUAL_CUE_FALLBACK =
+      'Visual reply cue: before the final reply, check whether part of it is a comparison, options to pick from, before/after numbers, 3+ related figures, a process with branches or 3+ stages, a schedule, old vs new wording, or items to tick off. If so, show that part as one fenced ```clanker-ui JSON block instead of a table, arrows or a list, plus a short takeaway. Never invent data. Skip it for code, quick facts, text to copy, or another requested format. Formats: skill clanker-ui-blocks.';
+
+    const INJ_REFS: Record<InjectionKey, {
+      sw: string; body: string; text: string; save: string; reset: string; state: string; badge: string;
+      offLabel: string; defaultLabel: string; customLabel: string;
+    }> = {
+      systemPrompt: {
+        sw: 'systemPromptEnabled', body: 'systemPromptBody', text: 'systemPromptText',
+        save: 'systemPromptSave', reset: 'systemPromptReset', state: 'systemPromptState', badge: 'injBadgeSystemPrompt',
+        offLabel: 'Off. No shared prompt is sent.',
+        defaultLabel: 'Default prompt active for every model.',
+        customLabel: 'Custom prompt active for every model.',
+      },
+      generativeUi: {
+        sw: 'injGenerativeUiEnabled', body: 'injGenerativeUiBody', text: 'injGenerativeUiText',
+        save: 'injGenerativeUiSave', reset: 'injGenerativeUiReset', state: 'injGenerativeUiState', badge: 'injBadgeGenerativeUi',
+        offLabel: 'Off. No capabilities index, visual cue, or UI block hints sent.',
+        defaultLabel: 'Default capabilities index (fresh turns) + visual reply cue active.',
+        customLabel: 'Custom Generative UI prompt active (replaces built-in cues).',
+      },
+      settingsHint: {
+        sw: 'injSettingsHintEnabled', body: 'injSettingsHintBody', text: 'injSettingsHintText',
+        save: 'injSettingsHintSave', reset: 'injSettingsHintReset', state: 'injSettingsHintState', badge: 'injBadgeSettingsHint',
+        offLabel: 'Off. Agents are not told about clanker-settings.json.',
+        defaultLabel: 'Default clanker-settings.json hint active.',
+        customLabel: 'Custom settings self-edit hint active.',
+      },
+      previewHint: {
+        sw: 'injPreviewHintEnabled', body: 'injPreviewHintBody', text: 'injPreviewHintText',
+        save: 'injPreviewHintSave', reset: 'injPreviewHintReset', state: 'injPreviewHintState', badge: 'injBadgePreviewHint',
+        offLabel: 'Off. Agents are not told about clanker-preview.',
+        defaultLabel: 'Default clanker-preview CLI hint active.',
+        customLabel: 'Custom 2D/3D preview CLI hint active.',
+      },
+      reactions: {
+        sw: 'injReactionsEnabled', body: 'injReactionsBody', text: 'injReactionsText',
+        save: 'injReactionsSave', reset: 'injReactionsReset', state: 'injReactionsState', badge: 'injBadgeReactions',
+        offLabel: 'Off. Reaction/Present MCP tools detached and emoji reaction context disabled.',
+        defaultLabel: 'MCP tools attached; default reply-reaction guidance active.',
+        customLabel: 'MCP tools attached; custom reply-reaction guidance active.',
+      },
+    };
+
+    const cleanInj = (v: unknown) => String(v || '').replace(/\r\n/g, '\n').trim().slice(0, 4000);
+    let promptInjState: {
+      pureAgentDefaults: boolean;
+      capabilitiesDefault: string;
+      visualCueDefault: string;
+      visualShapesDefault: string;
+      items: Record<InjectionKey, { enabled: boolean; text: string; defaultText: string }>;
+    } = {
+      pureAgentDefaults: false,
+      capabilitiesDefault: '',
+      visualCueDefault: DEFAULT_VISUAL_CUE_FALLBACK,
+      visualShapesDefault: '',
+      items: {
+        systemPrompt: { enabled: true, text: '', defaultText: MP?.DEFAULT_SYSTEM_PROMPT || '' },
+        generativeUi: { enabled: true, text: '', defaultText: DEFAULT_VISUAL_CUE_FALLBACK },
+        settingsHint: { enabled: true, text: '', defaultText: '' },
+        previewHint: { enabled: true, text: '', defaultText: '' },
+        reactions: { enabled: true, text: '', defaultText: DEFAULT_REACTION_GUIDANCE },
+      },
+    };
+    const promptInjDrafts: Partial<Record<InjectionKey, string | null>> = {};
+    let injPreviewMode: 'fresh' | 'resumed' = 'fresh';
+
+    function effectiveInjText(key: InjectionKey): string {
+      const item = promptInjState.items[key];
+      const draft = promptInjDrafts[key];
+      if (typeof draft === 'string') return cleanInj(draft);
+      return item.text || item.defaultText || '';
     }
+
+    function computeLiveInjectionPreview() {
+      const pure = promptInjState.pureAgentDefaults === true;
+      const items = promptInjState.items;
+      const activeCount = pure ? 0 : (Object.keys(items) as InjectionKey[]).filter((k) => items[k].enabled).length;
+
+      let freshPrefix = '';
+      let resumedPrefix = '';
+      if (!pure && items.generativeUi.enabled) {
+        const curGen = effectiveInjText('generativeUi');
+        const isCustom = Boolean(curGen && curGen !== items.generativeUi.defaultText);
+        if (isCustom) {
+          freshPrefix = curGen;
+          resumedPrefix = curGen;
+        } else {
+          const freshCue = [promptInjState.visualCueDefault, promptInjState.visualShapesDefault].filter(Boolean).join('\n');
+          freshPrefix = [promptInjState.capabilitiesDefault, freshCue].filter(Boolean).join('\n\n');
+          resumedPrefix = promptInjState.visualCueDefault || '';
+        }
+      }
+
+      const sysParts: string[] = [];
+      if (!pure) {
+        if (items.systemPrompt.enabled) {
+          const sp = effectiveInjText('systemPrompt') || items.systemPrompt.defaultText;
+          if (sp) sysParts.push(sp);
+        }
+        if (items.settingsHint.enabled) {
+          const st = effectiveInjText('settingsHint') || items.settingsHint.defaultText;
+          if (st) sysParts.push(st);
+        }
+        if (items.previewHint.enabled) {
+          const pv = effectiveInjText('previewHint') || items.previewHint.defaultText;
+          if (pv) sysParts.push(pv);
+        }
+      }
+      const sysCombined = sysParts.join('\n\n');
+      const fresh = [freshPrefix, '[Your message]', sysCombined].filter(Boolean).join('\n\n');
+      const resumed = [resumedPrefix, '[Your message]', sysCombined].filter(Boolean).join('\n\n');
+      const injFresh = [freshPrefix, sysCombined].filter(Boolean).join('\n\n');
+      const injResumed = [resumedPrefix, sysCombined].filter(Boolean).join('\n\n');
+      const estTokens = (s: string) => (s.trim() ? Math.max(1, Math.ceil(s.trim().length / 4)) : 0);
+      const mcpToolsAttached = !pure && items.reactions.enabled;
+
+      return {
+        pure,
+        activeCount,
+        totalCount: 5,
+        fresh,
+        resumed,
+        freshTokens: estTokens(injFresh),
+        resumedTokens: estTokens(injResumed),
+        mcpToolsAttached,
+      };
+    }
+
+    function syncPromptInjectionsUi() {
+      const pure = promptInjState.pureAgentDefaults === true;
+      $('pureAgentDefaults').setAttribute('aria-checked', String(pure));
+      $('promptInjectionsList').classList.toggle('is-muted', pure);
+
+      for (const key of Object.keys(INJ_REFS) as InjectionKey[]) {
+        const ref = INJ_REFS[key];
+        const item = promptInjState.items[key];
+        const enabled = !pure && item.enabled !== false;
+        const defaultText = item.defaultText || '';
+        const savedText = item.text || defaultText;
+        const area = $(ref.text) as HTMLTextAreaElement;
+        const current = cleanInj(area.value);
+        const custom = Boolean(item.text && item.text !== defaultText);
+        const sw = $(ref.sw) as HTMLButtonElement;
+        sw.setAttribute('aria-checked', String(item.enabled !== false));
+        sw.disabled = pure;
+        $(ref.body).classList.toggle('is-off', !enabled);
+        area.disabled = !enabled;
+        ($(ref.save) as HTMLButtonElement).disabled = !enabled || current === savedText || !current;
+        const resetBtn = $(ref.reset) as HTMLButtonElement;
+        resetBtn.hidden = !custom;
+        resetBtn.disabled = !enabled;
+        $(ref.badge).hidden = !custom;
+        $(ref.state).textContent = pure
+          ? 'Disabled by pure agent defaults.'
+          : !item.enabled
+            ? ref.offLabel
+            : custom ? ref.customLabel : ref.defaultLabel;
+      }
+
+      const pv = computeLiveInjectionPreview();
+      $('promptInjectionsSummary').textContent = pv.pure
+        ? 'Pure defaults · 0 injected'
+        : `${pv.activeCount}/${pv.totalCount} active · ~${pv.freshTokens} tok fresh / ~${pv.resumedTokens} tok resumed`;
+      const isFresh = injPreviewMode === 'fresh';
+      $('injPreviewFresh').classList.toggle('active', isFresh);
+      $('injPreviewFresh').setAttribute('aria-selected', String(isFresh));
+      $('injPreviewResumed').classList.toggle('active', !isFresh);
+      $('injPreviewResumed').setAttribute('aria-selected', String(!isFresh));
+      const activeTokens = isFresh ? pv.freshTokens : pv.resumedTokens;
+      $('injPreviewTokens').textContent = pv.pure || activeTokens === 0
+        ? '0 injected · Pure'
+        : `~${activeTokens} injected tokens`;
+      $('injPreviewTokens').classList.toggle('is-pure', pv.pure || activeTokens === 0);
+      $('injPreviewMcp').textContent = pv.mcpToolsAttached
+        ? 'MCP tools attached: clanker_react, clanker_present · Reply reaction context appended only after you react to a reply.'
+        : 'MCP tools: none · Zero reaction or present tool injections.';
+      $('injPreviewCode').textContent = isFresh ? pv.fresh : pv.resumed;
+    }
+
     function renderSystemPrompt(next?: any) {
       if (next && typeof next === 'object') {
-        systemPromptState = {
+        const defaultText = next.defaultText || MP?.DEFAULT_SYSTEM_PROMPT || '';
+        const text = MP ? MP.cleanPrompt(next.text || '') : cleanInj(next.text || '');
+        promptInjState.items.systemPrompt = {
           enabled: next.enabled !== false,
-          text: MP ? MP.cleanPrompt(next.text || '') : String(next.text || '').trim(),
-          defaultText: next.defaultText || MP?.DEFAULT_SYSTEM_PROMPT || '',
+          text: text === defaultText ? '' : text,
+          defaultText,
         };
       }
-      if (systemPromptDraft === null) {
-        $('systemPromptText').value = systemPromptState.text || systemPromptState.defaultText;
+      if (promptInjDrafts.systemPrompt == null) {
+        const sp = promptInjState.items.systemPrompt;
+        ($('systemPromptText') as HTMLTextAreaElement).value = sp.text || sp.defaultText;
       }
-      syncSystemPromptActions();
+      syncPromptInjectionsUi();
     }
-    renderSystemPrompt();
-    $('systemPromptEnabled').addEventListener('click', () => {
-      const enabled = $('systemPromptEnabled').getAttribute('aria-checked') !== 'true';
-      systemPromptState = { ...systemPromptState, enabled };
-      syncSystemPromptActions();
-      vscode.postMessage({ type: 'setSystemPromptEnabled', enabled });
+
+    function renderPromptInjections(next?: any, legacySystemPrompt?: any) {
+      if (next && typeof next === 'object') {
+        promptInjState.pureAgentDefaults = next.pureAgentDefaults === true;
+        if (typeof next.capabilitiesDefault === 'string') promptInjState.capabilitiesDefault = next.capabilitiesDefault;
+        if (typeof next.visualCueDefault === 'string') promptInjState.visualCueDefault = next.visualCueDefault;
+        if (typeof next.visualShapesDefault === 'string') promptInjState.visualShapesDefault = next.visualShapesDefault;
+        if (next.items && typeof next.items === 'object') {
+          for (const key of Object.keys(INJ_REFS) as InjectionKey[]) {
+            const incoming = next.items[key];
+            if (!incoming || typeof incoming !== 'object') continue;
+            const defaultText = typeof incoming.defaultText === 'string' ? incoming.defaultText : promptInjState.items[key].defaultText;
+            const cleaned = cleanInj(incoming.text || '');
+            promptInjState.items[key] = {
+              enabled: incoming.enabled !== false,
+              text: cleaned === defaultText ? '' : cleaned,
+              defaultText,
+            };
+            if (promptInjDrafts[key] == null) {
+              ($(INJ_REFS[key].text) as HTMLTextAreaElement).value = promptInjState.items[key].text || defaultText;
+            }
+          }
+        }
+      } else if (legacySystemPrompt) {
+        renderSystemPrompt(legacySystemPrompt);
+        return;
+      }
+      syncPromptInjectionsUi();
+    }
+
+    // Seed default text values before first fleet snapshot arrives.
+    for (const key of Object.keys(INJ_REFS) as InjectionKey[]) {
+      const item = promptInjState.items[key];
+      ($(INJ_REFS[key].text) as HTMLTextAreaElement).value = item.text || item.defaultText;
+    }
+    syncPromptInjectionsUi();
+
+    $('pureAgentDefaults').addEventListener('click', () => {
+      const enabled = $('pureAgentDefaults').getAttribute('aria-checked') !== 'true';
+      promptInjState.pureAgentDefaults = enabled;
+      syncPromptInjectionsUi();
+      vscode.postMessage({ type: 'setPureAgentDefaults', enabled });
     });
-    $('systemPromptText').addEventListener('input', () => {
-      systemPromptDraft = $('systemPromptText').value;
-      syncSystemPromptActions();
+
+    for (const key of Object.keys(INJ_REFS) as InjectionKey[]) {
+      const ref = INJ_REFS[key];
+      $(ref.sw).addEventListener('click', (event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (promptInjState.pureAgentDefaults) return;
+        const enabled = $(ref.sw).getAttribute('aria-checked') !== 'true';
+        promptInjState.items[key] = { ...promptInjState.items[key], enabled };
+        syncPromptInjectionsUi();
+        if (key === 'systemPrompt') vscode.postMessage({ type: 'setSystemPromptEnabled', enabled });
+        else vscode.postMessage({ type: 'setPromptInjection', id: key, enabled });
+      });
+      $(ref.text).addEventListener('input', () => {
+        promptInjDrafts[key] = ($(ref.text) as HTMLTextAreaElement).value;
+        syncPromptInjectionsUi();
+      });
+      $(ref.save).addEventListener('click', () => {
+        const raw = ($(ref.text) as HTMLTextAreaElement).value;
+        const cleaned = key === 'systemPrompt' && MP ? MP.cleanPrompt(raw) : cleanInj(raw);
+        promptInjDrafts[key] = null;
+        promptInjState.items[key] = {
+          ...promptInjState.items[key],
+          text: cleaned === promptInjState.items[key].defaultText ? '' : cleaned,
+        };
+        syncPromptInjectionsUi();
+        if (key === 'systemPrompt') vscode.postMessage({ type: 'setSystemPrompt', text: cleaned });
+        else vscode.postMessage({ type: 'setPromptInjection', id: key, text: cleaned });
+      });
+      $(ref.reset).addEventListener('click', () => {
+        promptInjDrafts[key] = null;
+        promptInjState.items[key] = { ...promptInjState.items[key], text: '' };
+        ($(ref.text) as HTMLTextAreaElement).value = promptInjState.items[key].defaultText;
+        syncPromptInjectionsUi();
+        if (key === 'systemPrompt') vscode.postMessage({ type: 'setSystemPrompt', text: '' });
+        else vscode.postMessage({ type: 'setPromptInjection', id: key, text: '' });
+      });
+    }
+
+    $('injPreviewFresh').addEventListener('click', () => {
+      injPreviewMode = 'fresh';
+      syncPromptInjectionsUi();
     });
-    $('systemPromptSave').addEventListener('click', () => {
-      const text = $('systemPromptText').value;
-      const cleaned = MP ? MP.cleanPrompt(text) : text.trim();
-      systemPromptDraft = null;
-      systemPromptState = { ...systemPromptState, text: cleaned === systemPromptState.defaultText ? '' : cleaned };
-      syncSystemPromptActions();
-      vscode.postMessage({ type: 'setSystemPrompt', text: cleaned });
+    $('injPreviewResumed').addEventListener('click', () => {
+      injPreviewMode = 'resumed';
+      syncPromptInjectionsUi();
     });
-    $('systemPromptReset').addEventListener('click', () => {
-      systemPromptDraft = null;
-      systemPromptState = { ...systemPromptState, text: '' };
-      $('systemPromptText').value = systemPromptState.defaultText;
-      syncSystemPromptActions();
-      vscode.postMessage({ type: 'setSystemPrompt', text: '' });
+    $('injPreviewCopy').addEventListener('click', () => {
+      const text = $('injPreviewCode').textContent || '';
+      const label = $('injPreviewCopy').querySelector('span');
+      copyText(text, () => {
+        if (!label) return;
+        label.textContent = 'Copied';
+        setTimeout(() => { label.textContent = 'Copy'; }, 1400);
+      });
     });
 
     let formattingPromptState = { text: '', defaultText: '' };

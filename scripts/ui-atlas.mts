@@ -117,9 +117,15 @@ const server = http.createServer((req, res) => {
   // Serve static drafts only through the sandboxed viewer, never as same-origin pages.
   if (p.startsWith('/variants/')) { res.writeHead(404); return res.end(); }
   if (p === '/atlas/icon-catalog.json') {
-    iconCatalogJson ??= JSON.stringify(buildAtlasIconCatalog(root));
-    res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
-    res.end(iconCatalogJson); return;
+    try {
+      iconCatalogJson ??= JSON.stringify(buildAtlasIconCatalog(root));
+      res.writeHead(200, { 'Content-Type': MIME['.json'], 'Cache-Control': 'no-store' });
+      res.end(iconCatalogJson);
+    } catch (error) {
+      res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(error instanceof Error ? error.message : String(error));
+    }
+    return;
   }
 
   // 1. Atlas UI files

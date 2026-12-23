@@ -7,7 +7,7 @@
   const PDF_EXTS = new Set(['pdf']);
   const TABLE_EXTS = new Set(['csv', 'tsv']);
   const CAD_EXTS = new Set([
-    'stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'blend', 'dxf', 'dwg',
+    'stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'gcode', 'gco', 'nc', 'ngc', 'cnc', 'tap', 'ply', 'splat', 'spz', 'glb', 'gltf', 'fbx', 'usd', 'usda', 'usdc', 'usdz', 'vrm', 'tscn', 'escn', 'unity', 'prefab', 'off', 'amf', 'blend', 'dxf', 'dwg',
     'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr',
     'drl', 'xln', 'pos',
   ]);
@@ -197,6 +197,7 @@
     onAttachCad?: (payload: any) => void;
     onAnswerCad?: (payload: any) => void;
     onBlenderRender?: (payload: any) => void;
+    onOpenSlicer?: (payload: any) => Promise<any>;
   }
 
   const activePlayers = new Set<HTMLMediaElement>();
@@ -1436,7 +1437,7 @@
     return true;
   }
 
-  function renderCad(card, reply, { openFile, onDownload, onExpand, onMarkupCad, onAttachCad, onAnswerCad, onBlenderRender }: InlineMediaHooks) {
+  function renderCad(card, reply, { openFile, onDownload, onExpand, onMarkupCad, onAttachCad, onAnswerCad, onBlenderRender, onOpenSlicer }: InlineMediaHooks) {
     if (!window.cadViewer?.createViewport) return false;
     const ext = card.dataset.ext || '';
     const format = window.cadParsers?.formatLabel ? window.cadParsers.formatLabel(ext) : ext.toUpperCase();
@@ -1462,6 +1463,7 @@
       onAttachView: onAttachCad ? (snap) => onAttachCad({ path: filePath, name, snap }) : null,
       onAnswerSelection: onAnswerCad ? (cad) => onAnswerCad({ path: filePath, name, cad }) : null,
       onBlenderRender: onBlenderRender ? (opts) => onBlenderRender({ ...opts, path: filePath, name }) : null,
+      onOpenSlicer: onOpenSlicer || null,
     });
 
     if (onDownload) {

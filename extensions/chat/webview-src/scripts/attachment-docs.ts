@@ -4,7 +4,7 @@
   const MARKDOWN_EXT = /\.(md|markdown|mdx)$/i;
   const MAX_LINES = 3000, MAX_ROWS = 200, MAX_COLS = 40, MAX_BLOCKS = 600;
 
-  const CAD_EXT = /\.(stl|obj|step|stp|igs|iges|3mf|ply|glb|gltf|off|amf|blend|dxf|dwg|gtl|gbl|gts|gbs|gto|gbo|gko|gtp|gbp|gm1|gm2|g1|g2|g3|g4|gbr|drl|xln|pos)$/i;
+  const CAD_EXT = /\.(stl|gcode|gco|nc|ngc|cnc|tap|obj|step|stp|igs|iges|3mf|ply|splat|spz|glb|gltf|fbx|usd|usda|usdc|usdz|vrm|tscn|escn|unity|prefab|off|amf|blend|dxf|dwg|gtl|gbl|gts|gbs|gto|gbo|gko|gtp|gbp|gm1|gm2|g1|g2|g3|g4|gbr|drl|xln|pos)$/i;
   const LARGE_CAD_THUMBNAIL = 16 * 1024 * 1024;
 
   function kind(attachment) {
@@ -34,6 +34,7 @@
     onAttachView?: any;
     onAnswerSelection?: any;
     onBlenderRender?: any;
+    onOpenSlicer?: any;
     onSaveReview?: any;
     onQuoteLayer?: (payload: any) => void;
     [key: string]: any;
@@ -1820,6 +1821,7 @@
         onAttachView: hooks.onAttachView || null,
         onAnswerSelection: hooks.onAnswerSelection || null,
         onBlenderRender: hooks.onBlenderRender || null,
+        onOpenSlicer: hooks.onOpenSlicer || null,
       });
       view.body.classList.add('is-cad-body');
       view.body.replaceChildren(vp.element);

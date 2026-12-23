@@ -11,7 +11,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { TERMINAL_RUN_STATUSES } = require('./routine-reducer.ts');
 
-const CAD_EXT_RE = /\.(?:stl|step|stp|igs|iges|3mf|obj|glb|gltf|ply|off|blend|scad)$/i;
+const CAD_EXT_RE = /\.(?:stl|step|stp|igs|iges|3mf|obj|glb|gltf|fbx|usd[acz]?|tscn|unity|prefab|ply|off|blend|scad)$/i;
 const PCB_EXT_RE = /\.(?:gbr|gtl|gbl|gts|gbs|gto|gbo|gko|drl|xln|pos|kicad_pcb|kicad_sch|dxf|dwg)$/i;
 const VIDEO_EXT_RE = /\.(?:mp4|mov|webm|mkv|otio)$/i;
 const IMAGE_EXT_RE = /\.(?:png|jpe?g|webp|svg)$/i;

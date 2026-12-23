@@ -140,8 +140,9 @@ try {
     assert.equal(await page.locator('#peopleModal [data-msg-id="m2"] [data-receipt="read"]').count(), 1, 'read incoming message shows double check');
     assert.equal(await page.locator('#peopleModal [data-msg-id="m3"] [data-receipt="delivered"]').count(), 1, 'unread incoming message shows single check');
     assert.match(await page.locator('#peopleModal [data-msg-id="m2"] .pp-reactions').innerText(), /👍[\s\S]*Claude/);
-    // Open the 6-emoji reaction picker on m3, capture a tight crop, and react 👍.
-    await page.locator('#peopleModal [data-react-open="m3"]').click();
+    assert.equal(await page.locator('#peopleModal [data-react-open]').count(), 0, 'no inline emoji reaction button on messages');
+    // Right-click m3 to open the 6-emoji reaction picker (same as regular chat), capture a tight crop, and react 👍.
+    await page.locator('#peopleModal [data-msg-id="m3"] .pp-bubble').click({ button: 'right' });
     await page.locator('#peopleModal .pp-react-picker').waitFor({ state: 'visible' });
     const msgsBox = await page.locator('#peopleModal .pp-scroll').boundingBox();
     if (msgsBox) await page.screenshot({ path: path.join(outDir, `reactions-receipts-${theme}.png`), clip: { x: msgsBox.x, y: msgsBox.y, width: msgsBox.width, height: msgsBox.height } });

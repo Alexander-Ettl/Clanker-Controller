@@ -47,7 +47,7 @@ const MAX_REPLY_CHARS = 16000;
 const MAX_POSTPASS_BLOCKS = 4;
 
 /** Allowed visual block types for post-pass (`secure` is explicitly forbidden). */
-const ALLOWED_POSTPASS_TYPES = Object.freeze(['chart', 'plot', 'calc', 'metric', 'compare', 'map', 'flowchart', 'group']);
+const ALLOWED_POSTPASS_TYPES = Object.freeze(['chart', 'plot', 'calc', 'metric', 'compare', 'map', 'flowchart', 'timeline', 'diff', 'checklist', 'group']);
 const ALLOWED_POSTPASS_TYPE_SET = new Set<string>(ALLOWED_POSTPASS_TYPES);
 
 const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);

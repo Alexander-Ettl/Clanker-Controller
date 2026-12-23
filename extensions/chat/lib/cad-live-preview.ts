@@ -2,6 +2,7 @@
 
 
 const fs = require('node:fs') as typeof import('node:fs');
+const os = require('node:os') as typeof import('node:os');
 const path = require('node:path') as typeof import('node:path');
 
 interface ActiveCadTool {
@@ -22,6 +23,8 @@ interface CadLiveTracker {
   engine: string;
   revision: number;
   sessionStartedAt: number;
+  /** Start of the oldest CAD step whose model has not turned up yet, e.g. a build moved to the background. */
+  awaitingSince: number;
   activeTools: Map<string, ActiveCadTool>;
   seenFiles: Map<string, SeenFileRecord>;
   lastModelPath: string;
@@ -93,11 +96,11 @@ interface CadArtifactDescriptor {
 }
 
 const LIVE_CAD_MODEL_EXTS = new Set<string>([
-  '.glb', '.gltf', '.blend', '.3mf', '.step', '.stp', '.stl', '.obj', '.ply', '.iges', '.igs', '.dxf',
+  '.glb', '.gltf', '.blend', '.fbx', '.usd', '.usda', '.usdc', '.usdz', '.vrm', '.tscn', '.escn', '.unity', '.prefab', '.gcode', '.gco', '.nc', '.ngc', '.cnc', '.tap', '.3mf', '.step', '.stp', '.stl', '.obj', '.ply', '.splat', '.spz', '.iges', '.igs', '.dxf',
 ]);
 
 const FORMAT_PRIORITY: readonly string[] = [
-  '.glb', '.gltf', '.blend', '.3mf', '.step', '.stp', '.stl', '.obj', '.ply', '.iges', '.igs', '.dxf',
+  '.glb', '.gltf', '.blend', '.fbx', '.usd', '.usda', '.usdc', '.usdz', '.vrm', '.tscn', '.escn', '.unity', '.prefab', '.gcode', '.gco', '.nc', '.ngc', '.cnc', '.tap', '.3mf', '.step', '.stp', '.stl', '.obj', '.ply', '.splat', '.spz', '.iges', '.igs', '.dxf',
 ];
 
 const LIVE_CAD_IMAGE_EXTS = new Set<string>(['.png', '.jpg', '.jpeg', '.webp']);
@@ -109,16 +112,16 @@ const IMAGE_GEN_CMD_RE = /(?:scripts[\\/])?image_gen\.py\b|\bgflow(?:-cli)?\b.*\
 
 const CAD_MCP_RE = /^mcp__([^_]+(?:-[^_]+)*)__(.+)$/i;
 const CAD_MCP_SERVERS_RE = /solidcraft|build123d|cad|blender|onshape|freecad|openscad|text[-_]?to[-_]?cad|3d/i;
-const CAD_MODEL_EXT_RE = /\.(?:glb|gltf|blend|3mf|step|stp|stl|obj|ply|iges|igs|dxf)\b/i;
+const CAD_MODEL_EXT_RE = /\.(?:glb|gltf|blend|fbx|usd|usda|usdc|usdz|vrm|tscn|escn|unity|prefab|gcode|gco|nc|ngc|cnc|tap|3mf|step|stp|stl|obj|ply|splat|spz|iges|igs|dxf)\b/i;
 const CAD_SCRIPT_EXT_RE = /\.(?:sc|scad|fcstd|py)$/i;
 const CAD_SCRIPT_NAME_RE = /(?:^|[_-])(?:cad|blender|mesh|enclosure|chassis|housing|bracket|build123d|cadquery|solidcraft|openscad|freecad)(?:[_.-]|$)/i;
 const TEST_FILE_RE = /(?:^|[_.-])(?:test|spec)(?:[_.-]|$)/i;
 const SHELL_HELP_ONLY_RE = /^(?:--version|-v|--help|-h|-V|version|help)$/;
 const PYTHON_CAD_SNIPPET_RE = /\b(?:bpy|build123d|cadquery|trimesh|open3d|pymesh|export_stl|export_step|export_gltf|save_as_mainfile)\b/i;
 
-const PATH_TOKEN_RE = /(?:file:\/\/)?((?:[A-Za-z]:[\\/]|\/|\.{1,2}[\\/]|[A-Za-z0-9_.-]+[\\/])[^\s"'`<>()[\],;]+\.(?:glb|gltf|blend|3mf|step|stp|stl|obj|ply|iges|igs|dxf|png|jpe?g|webp))\b/gi;
-const BARE_FILE_RE = /(?:^|[\s"'`(=:])([A-Za-z0-9_.-]+\.(?:glb|gltf|blend|3mf|step|stp|stl|obj|ply|iges|igs|dxf|png|jpe?g|webp))\b/gi;
-const CD_DIR_RE = /\bcd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/;
+const PATH_TOKEN_RE = /(?:file:\/\/)?((?:[A-Za-z]:[\\/]|\/|\.{1,2}[\\/]|[A-Za-z0-9_.-]+[\\/])[^\s"'`<>()[\],;]+\.(?:glb|gltf|blend|fbx|usd|usda|usdc|usdz|vrm|tscn|escn|unity|prefab|gcode|gco|nc|ngc|cnc|tap|3mf|step|stp|stl|obj|ply|splat|spz|iges|igs|dxf|png|jpe?g|webp))\b/gi;
+const BARE_FILE_RE = /(?:^|[\s"'`(=:])([A-Za-z0-9_.-]+\.(?:glb|gltf|blend|fbx|usd|usda|usdc|usdz|vrm|tscn|escn|unity|prefab|gcode|gco|nc|ngc|cnc|tap|3mf|step|stp|stl|obj|ply|splat|spz|iges|igs|dxf|png|jpe?g|webp))\b/gi;
+const CD_DIR_RE = /\bcd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|)]+))/g;
 
 function createCadLiveTracker(): CadLiveTracker {
   return {
@@ -126,6 +129,7 @@ function createCadLiveTracker(): CadLiveTracker {
     engine: '',
     revision: 0,
     sessionStartedAt: 0,
+    awaitingSince: 0,
     activeTools: new Map<string, ActiveCadTool>(),
     seenFiles: new Map<string, SeenFileRecord>(),
     lastModelPath: '',
@@ -258,6 +262,48 @@ function tokenizeShellSegment(segment: string): string[] {
   return tokens;
 }
 
+const HEREDOC_RE = /(?<!<)<<(?!<)(-?)\s*\\?(['"]?)([A-Za-z_][\w.-]*)\2/g;
+
+/** Heredoc bodies are data, not commands: a source file that mentions FreeCAD does not run FreeCAD. */
+function splitHeredocs(command: string): { shell: string; bodies: Array<{ head: string; body: string }> } {
+  const lines = String(command || '').split('\n');
+  const shell: string[] = [];
+  const bodies: Array<{ head: string; body: string }> = [];
+  for (let i = 0; i < lines.length; i++) {
+    const head = lines[i];
+    shell.push(head);
+    for (const [, dash, , word] of head.matchAll(HEREDOC_RE)) {
+      const end = lines.findIndex((line, at) => at > i && (dash ? line.replace(/^\t+/, '') : line) === word);
+      if (end < 0) break;
+      bodies.push({ head, body: lines.slice(i + 1, end).join('\n') });
+      i = end;
+    }
+  }
+  return { shell: shell.join('\n'), bodies };
+}
+
+/** Fills in `~`, `$HOME` and literal `NAME=value` assignments so paths in a command can be looked up. */
+function expandShellPaths(command: string): string {
+  const vars = new Map<string, string>([['HOME', os.homedir()]]);
+  const fill = (text: string): string => text
+    .replace(/\$(?:\{(\w+)\}|(\w+))/g, (all, a, b) => vars.get(a || b) ?? all)
+    .replace(/(^|[\s"'=:(])~(?=\/)/g, (_all, before) => before + os.homedir());
+  return String(command || '').split('\n').map((line) => {
+    for (const [, name, quoted, single, bare] of line.matchAll(/(?:^|[;&\s])([A-Za-z_]\w*)=(?:"([^"`]*)"|'([^']*)'|([^\s;&|"'`()]+))/g)) {
+      const value = single ?? fill(quoted ?? bare ?? '');
+      if (!/[$`]/.test(value)) vars.set(name, value);
+    }
+    return fill(line);
+  }).join('\n');
+}
+
+/** Codex runs every command as `/bin/bash -lc "<script>"`; the script is what matters. */
+function unwrapShellCommand(command: unknown): string {
+  const text = String(command || '');
+  if (!/^\s*(?:\S*\/)?(?:ba|z|da)?sh\s+-l?c\s+["']/.test(text)) return text;
+  return tokenizeShellSegment(text.trim())[2] || text;
+}
+
 const SHELL_KEYWORDS = new Set(['if', 'then', 'elif', 'else', 'fi', 'do', 'done', '!', '{', '}', '&']);
 const SHELL_ENV_ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*=/;
 
@@ -333,6 +379,7 @@ function staticShellStep(args: readonly string[], stepLabel: string, flags = ['-
 function classifyPreviewCli(args: readonly string[]): CadStepMatch {
   // clanker-preview reads its model. Even an inspect/validate command with no
   // image must keep that input out of the generic model discovery at tool_end.
+  if (args[0] === 'fea') return { engine: 'cad', stepLabel: args.includes('--study') ? 'Solving static loads' : 'Listing load faces' };
   const label = args[0] === 'sheet' ? 'CAD contact sheet' : 'CAD render';
   return staticShellStep(args, label, ['--out', '-o', '--screenshot', '--sheet']);
 }
@@ -441,11 +488,14 @@ function classifyShellSegment(segment: string): CadStepMatch | null {
 }
 
 function classifyShellSteps(command: string) {
-  const segments = splitShellSegments(command).map((text) => ({ text, match: classifyShellSegment(text) }));
+  const { shell, bodies } = splitHeredocs(command);
+  const segments = splitShellSegments(shell).map((text) => ({ text, match: classifyShellSegment(text) }));
+  const script = bodies.find(({ head, body }) => /\b(?:python[\d.]*|uv\s+run)\b/.test(head) && PYTHON_CAD_SNIPPET_RE.test(body) && CAD_MODEL_EXT_RE.test(body));
   return {
-    live: segments.find(({ match }) => match && !match.imageOutputs)?.match,
+    live: segments.find(({ match }) => match && !match.imageOutputs)?.match
+      || (script ? { engine: /\bbuild123d\b/i.test(script.body) ? 'build123d' : 'cad', stepLabel: 'Generating 3D model' } : undefined),
     static: segments.findLast(({ match }) => match?.imageOutputs)?.match,
-    commandWithoutStatic: segments.filter(({ match }) => !match?.imageOutputs).map(({ text }) => text).join('; '),
+    commandWithoutStatic: [...segments.filter(({ match }) => !match?.imageOutputs).map(({ text }) => text), ...bodies.map(({ body }) => body)].join('\n'),
   };
 }
 
@@ -470,7 +520,7 @@ function detectCadActivityStart(event: CadToolEvent | null | undefined, tracker:
   if (!event || isImageGenEvent(event)) return null;
   const name = String(event.name || '').trim();
   const lowName = name.toLowerCase();
-  const command = String(event.command || '');
+  const command = unwrapShellCommand(event.command);
   const file = String(event.file || '');
   const toolId = String(event.toolId || '');
 
@@ -505,11 +555,13 @@ function detectCadActivityStart(event: CadToolEvent | null | undefined, tracker:
     if (!tracker.sessionStartedAt) tracker.sessionStartedAt = now;
     tracker.engine = match.engine || tracker.engine || 'cad';
     if (toolId) {
+      // Streaming updates repeat the start event; keep the first time so files written since still count.
+      const startedAt = tracker.activeTools.get(toolId)?.startedAt ?? (typeof event.startedAt === 'number' ? event.startedAt : now);
       tracker.activeTools.set(toolId, {
         engine: match.engine,
         stepLabel: match.stepLabel,
         isCadTool: true,
-        startedAt: now,
+        startedAt,
         targetFile: match.targetFile || '',
       });
     }
@@ -517,9 +569,9 @@ function detectCadActivityStart(event: CadToolEvent | null | undefined, tracker:
   return match;
 }
 
-const RECENT_SCAN_SKIP = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', 'target', 'dist', '_work']);
+const RECENT_SCAN_SKIP = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', 'target']);
 const RECENT_SCAN_MAX_DEPTH = 4;
-const RECENT_SCAN_MAX_ENTRIES = 600;
+const RECENT_SCAN_MAX_ENTRIES = 4000;
 
 /**
  * Blender 5.x often logs only the basename (`Info: Saved as "scene.blend"`) even when saving into a
@@ -539,8 +591,9 @@ function scanRecentCadFiles(baseDirs: readonly string[], { wantedNames = null, s
     if (!rawDir || visited >= RECENT_SCAN_MAX_ENTRIES) continue;
     const root = path.resolve(rawDir);
     const queue: Array<{ dir: string; depth: number }> = [{ dir: root, depth: 0 }];
-    while (queue.length && visited < RECENT_SCAN_MAX_ENTRIES) {
-      const current = queue.shift()!;
+    let qHead = 0;
+    while (qHead < queue.length && visited < RECENT_SCAN_MAX_ENTRIES) {
+      const current = queue[qHead++];
       const { dir, depth } = current;
       let entries: import('node:fs').Dirent[];
       try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
@@ -565,7 +618,7 @@ function scanRecentCadFiles(baseDirs: readonly string[], { wantedNames = null, s
         let stat: import('node:fs').Stats;
         try { stat = fs.statSync(full); } catch { continue; }
         if (!stat.isFile() || stat.size <= 0) continue;
-        if (!wantedLower && sinceMs > 0 && stat.mtimeMs + 1500 < sinceMs) continue;
+        if (sinceMs > 0 && stat.mtimeMs + 1500 < sinceMs) continue;
         seen.add(full);
         hits.push({ resolved: full, ext, stat, isModel });
       }
@@ -574,26 +627,45 @@ function scanRecentCadFiles(baseDirs: readonly string[], { wantedNames = null, s
   return hits;
 }
 
-function resolveCandidatePath(raw: string | null | undefined, baseDirs: readonly string[]): string {
-  if (!raw || typeof raw !== 'string') return '';
+// For files the step names. ctime also moves when a file is renamed or copied into place with its old mtime.
+const writtenSince = (stat: import('node:fs').Stats, sinceMs: number): boolean => Math.max(stat.mtimeMs, stat.ctimeMs) + 1500 >= sinceMs;
+
+/** `python build.py` names no model; look inside the script for a CAD library. */
+function runsCadScript(command: string, baseDirs: readonly string[]): boolean {
+  for (const [, quoted, bare] of command.matchAll(/\b(?:python[\d.]*|uv\s+run)\b[^\n;|&]*?\s(?:["']([^"'\n]+\.py)["']|([^\s"';|&]+\.py))/g)) {
+    const script = resolveCandidatePath(quoted || bare, baseDirs);
+    if (!script || TEST_FILE_RE.test(path.basename(script))) continue;
+    try {
+      if (fs.statSync(script).size < 1e6 && PYTHON_CAD_SNIPPET_RE.test(fs.readFileSync(script, 'utf8'))) return true;
+    } catch { /* unreadable script: nothing to learn from it */ }
+  }
+  return false;
+}
+
+function resolveCandidateWithStat(raw: string | null | undefined, baseDirs: readonly string[]): { resolved: string; stat: import('node:fs').Stats } | null {
+  if (!raw || typeof raw !== 'string') return null;
   const clean = raw.trim().replace(/^file:\/\//i, '').replace(/[.,;:)\]]+$/, '');
-  if (!clean || /^https?:\/\//i.test(clean)) return '';
+  if (!clean || /^https?:\/\//i.test(clean)) return null;
   if (path.isAbsolute(clean)) {
     try {
       const st = fs.statSync(clean);
-      if (st.isFile() && st.size > 0) return path.resolve(clean);
-    } catch { return ''; }
-    return '';
+      if (st.isFile() && st.size > 0) return { resolved: path.resolve(clean), stat: st };
+    } catch { return null; }
+    return null;
   }
   for (const dir of baseDirs) {
     if (!dir) continue;
     const full = path.resolve(dir, clean);
     try {
       const st = fs.statSync(full);
-      if (st.isFile() && st.size > 0) return full;
+      if (st.isFile() && st.size > 0) return { resolved: full, stat: st };
     } catch {   }
   }
-  return '';
+  return null;
+}
+
+function resolveCandidatePath(raw: string | null | undefined, baseDirs: readonly string[]): string {
+  return resolveCandidateWithStat(raw, baseDirs)?.resolved || '';
 }
 
 function extractCandidatePaths(text: string | null | undefined): string[] {
@@ -615,10 +687,12 @@ function extractCandidatePaths(text: string | null | undefined): string[] {
 
 function inferCommandBaseDirs(command: string | null | undefined, workspaceDir: string): string[] {
   const dirs: string[] = [];
-  const cd = CD_DIR_RE.exec(String(command || ''));
-  const cdTarget = cd ? (cd[1] || cd[2] || cd[3] || '').trim() : '';
-  if (cdTarget) {
-    dirs.push(path.isAbsolute(cdTarget) ? cdTarget : (workspaceDir ? path.resolve(workspaceDir, cdTarget) : cdTarget));
+  let cwd = workspaceDir;
+  for (const cd of splitHeredocs(String(command || '')).shell.matchAll(CD_DIR_RE)) {
+    const target = (cd[1] || cd[2] || cd[3] || '').trim();
+    if (!target || (!cwd && !path.isAbsolute(target))) continue;
+    cwd = path.resolve(cwd || '/', target);
+    dirs.unshift(cwd);
   }
   if (workspaceDir) dirs.push(workspaceDir);
   return dirs;
@@ -648,11 +722,10 @@ function detectStaticImage(event: CadToolEvent, tracker: CadLiveTracker | null, 
   const paths = staticOutputCandidates(event, step);
   for (const raw of [...paths].reverse()) {
     if (!literalImagePath(raw)) continue;
-    const resolved = resolveCandidatePath(raw, baseDirs);
-    if (!resolved) continue;
-    let stat: import('node:fs').Stats;
-    try { stat = fs.statSync(resolved); } catch { continue; }
-    if (!stat.isFile() || !hasFileChanged(resolved, stat, tracker)
+    const found = resolveCandidateWithStat(raw, baseDirs);
+    if (!found) continue;
+    const { resolved, stat } = found;
+    if (!hasFileChanged(resolved, stat, tracker)
         || (typeof event.startedAt === 'number' && stat.mtimeMs + 1500 < event.startedAt)) continue;
     if (tracker) {
       tracker.seenFiles.set(resolved, { mtimeMs: stat.mtimeMs, size: stat.size });
@@ -688,8 +761,9 @@ function detectCadArtifact(event: CadToolEvent | null | undefined, tracker: CadL
   if (event.error) return null;
 
   const name = String(event.name || '').trim();
-  const shell = SHELL_TOOL_RE.test(name) ? classifyShellSteps(String(event.command || '')) : null;
-  const baseDirs = inferCommandBaseDirs(event.command, workspaceDir);
+  const command = expandShellPaths(unwrapShellCommand(event.command));
+  const shell = SHELL_TOOL_RE.test(name) ? classifyShellSteps(command) : null;
+  const baseDirs = inferCommandBaseDirs(command, workspaceDir);
   if (shell?.static && !shell.live) return detectStaticImage(event, tracker, baseDirs, shell.static);
   const tool = shell ? null : classifyCadTool(name);
   if (tool?.imageOutputs) {
@@ -701,14 +775,21 @@ function detectCadArtifact(event: CadToolEvent | null | undefined, tracker: CadL
     return detectStaticImage(event, tracker, baseDirs, { ...tool, imageOutputs: outputs });
   }
   const startFallback = started || tool || (shell ? shell.live : detectCadActivityStart(event, null));
-  const isCadTool = Boolean(startFallback);
+  const isCadTool = Boolean(startFallback) || Boolean(shell && runsCadScript(splitHeredocs(command).shell, baseDirs));
+  const startedAt = Number(started?.startedAt) || (typeof event.startedAt === 'number' ? event.startedAt : 0);
+  const sinceMs = Math.min(startedAt || Infinity, tracker?.awaitingSince || Infinity);
+  // Only a file written by this work counts. Listing, reading or searching for a model does not.
+  const isShowTool = /(?:^|_)cad_(?:show|open)$/i.test(name);
+  const isFresh = (stat: import('node:fs').Stats): boolean => isShowTool || !Number.isFinite(sinceMs) || writtenSince(stat, sinceMs);
   const engine = startFallback?.engine || tracker?.engine || 'cad';
   const stepLabel = startFallback?.stepLabel || 'Updated 3D model';
 
   const rawCandidates = [
     ...(event.file ? [String(event.file)] : []),
     ...extractCandidatePaths(event.output),
-    ...extractCandidatePaths(shell?.commandWithoutStatic ?? event.command),
+    ...extractCandidatePaths(shell?.commandWithoutStatic ?? command),
+    // Quoted arguments may contain spaces, which the text patterns above cannot follow.
+    ...(shell ? splitShellSegments(shell.commandWithoutStatic).flatMap(tokenizeShellSegment).filter((token) => token.includes(' ') && token.length < 400 && LIVE_CAD_MODEL_EXTS.has(path.extname(token).toLowerCase())) : []),
   ];
 
   const staticPaths = new Set(shell?.static ? staticOutputCandidates(event, shell.static)
@@ -727,36 +808,39 @@ function detectCadArtifact(event: CadToolEvent | null | undefined, tracker: CadL
     }
   };
   for (const raw of rawCandidates) {
-    const resolved = resolveCandidatePath(raw, baseDirs);
-    if (!resolved) {
+    const found = resolveCandidateWithStat(raw, baseDirs);
+    if (!found) {
       const cleanRaw = String(raw || '').trim().replace(/[.,;:)\]]+$/, '');
       if (cleanRaw && !/[\\/]/.test(cleanRaw) && (LIVE_CAD_MODEL_EXTS.has(path.extname(cleanRaw).toLowerCase()) || (isCadTool && LIVE_CAD_IMAGE_EXTS.has(path.extname(cleanRaw).toLowerCase())))) {
         unresolvedBareNames.add(cleanRaw);
       }
       continue;
     }
+    const { resolved, stat } = found;
     const ext = path.extname(resolved).toLowerCase();
-    let stat: import('node:fs').Stats;
-    try { stat = fs.statSync(resolved); } catch { continue; }
-    if (!stat.isFile() || stat.size <= 0) continue;
+    if (!isFresh(stat)) continue;
     pushResolved(resolved, ext, stat);
   }
 
   // Fallback 1: resolve bare filenames logged by Blender 5.x (`Info: Saved as "scene.blend"`) inside project subfolders.
   if (isCadTool && unresolvedBareNames.size && !models.some((m) => m.changed)) {
-    for (const hit of scanRecentCadFiles(baseDirs, { wantedNames: unresolvedBareNames, includeImages: true })) {
+    for (const hit of scanRecentCadFiles(baseDirs, { wantedNames: unresolvedBareNames, sinceMs: Number.isFinite(sinceMs) ? sinceMs : 0, includeImages: true })) {
       pushResolved(hit.resolved, hit.ext, hit.stat);
     }
   }
   // Fallback 2: if a CAD/Blender tool ran without printing the saved file path, pick up newly written 3D files from this step.
-  const sinceMs = Number(started?.startedAt) || Number(tracker?.sessionStartedAt) || 0;
-  if (isCadTool && sinceMs > 0 && !models.some((m) => m.changed) && !images.some((m) => m.changed)) {
-    for (const hit of scanRecentCadFiles(baseDirs, { sinceMs, includeImages: false })) {
+  const scanSince = Number.isFinite(sinceMs) ? sinceMs : Number(tracker?.sessionStartedAt) || 0;
+  if (isCadTool && scanSince > 0 && !models.some((m) => m.changed) && !images.some((m) => m.changed)) {
+    for (const hit of scanRecentCadFiles(baseDirs, { sinceMs: scanSince, includeImages: false })) {
       pushResolved(hit.resolved, hit.ext, hit.stat);
     }
   }
 
   const changedModels = models.filter((m) => m.changed);
+  if (tracker) {
+    if (changedModels.length) tracker.awaitingSince = 0;
+    else if (isCadTool && startedAt) tracker.awaitingSince ||= startedAt;
+  }
   if (changedModels.length) {
     changedModels.sort((a, b) => {
       // Newer mtime wins first if clearly written later (>2s); otherwise prefer richer 3D format.

@@ -106,7 +106,44 @@ try {
     await send({ type: 'statusWording', mode: 'plain' });
     const plainLabel = await pill.locator('.pending-label').textContent();
     assert.ok(['Working', 'Thinking', 'Busy', 'Active', 'Running', 'Processing', 'In progress', 'On it', 'Still working', 'Handling it'].includes(plainLabel), `plain mode shows neutral word, got "${plainLabel}"`);
+
+    // Plain: one dot-matrix glyph per activity replaces the orb and the tool icon; other modes keep theirs.
+    const glyph = pill.locator('.pending-glyph');
+    const glyphState = () => pill.evaluate((el) => ({
+      activity: (el.querySelector('.pending-glyph') as HTMLElement).dataset.activity,
+      others: ['.pending-orb', '.pending-tool-icon', '.pending-emote'].filter((s) => getComputedStyle(el.querySelector(s)!).display !== 'none' && !(el.querySelector(s) as HTMLElement).hidden),
+    }));
+    assert.equal(await glyph.isVisible(), true);
+    assert.deepEqual(await glyphState(), { activity: 'working', others: [] });
+    // Linux always runs the lightweight renderer; the dots must move there too.
+    const moving = (lightweight: boolean) => glyph.evaluate((el, on) => {
+      const was = document.body.classList.contains('lg-lightweight');
+      document.body.classList.toggle('lg-lightweight', on);
+      const count = el.getAnimations({ subtree: true }).filter((a) => a instanceof CSSAnimation && a.playState === 'running').length;
+      document.body.classList.toggle('lg-lightweight', was);
+      return count;
+    }, lightweight);
+    for (const [name, command, activity] of [['read_file', 'src/a.ts', 'read'], ['grep', 'needle', 'search'], ['edit_file', 'src/a.ts', 'edit'], ['run_command', 'git status', 'shell'], ['run_command', 'npm test', 'test'], ['web_search', 'dots', 'web'], ['generate_image', 'a cat', 'other']]) {
+      const toolId = `glyph-${activity}`;
+      await send({ type: 'tool_start', toolId, name, command, startedAt: (await page.evaluate(() => Date.now())) - 3000 });
+      await page.clock.runFor(1100);
+      assert.deepEqual(await glyphState(), { activity, others: [] }, `${theme}: ${name} ${command}`);
+      assert.ok(await moving(true) > 0 && await moving(false) > 0, `${activity} glyph moves in both renderers`);
+      if (activity === 'search') {
+        const box = await pill.boundingBox();
+        await page.screenshot({ path: path.join(outDir, `pill-plain-${theme}.png`), clip: { x: Math.max(0, box.x - 12), y: Math.max(0, box.y - 10), width: box.width + 24, height: box.height + 20 } });
+      }
+      await send({ type: 'tool_end', toolId, output: 'ok' });
+      await page.clock.runFor(1100);
+    }
+    // Let the dots land: their flight to a new shape is a one-off, separate from the glyph's own loop.
+    await page.waitForFunction(() => document.querySelector('.pending-glyph').getAnimations({ subtree: true }).every((a) => a instanceof CSSAnimation), null, { polling: 20 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal(await glyph.evaluate((el) => el.getAnimations({ subtree: true }).length), 0, 'reduced motion rests the dots');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     await send({ type: 'statusWording', mode: 'expressive' });
+    assert.equal(await glyph.isVisible(), false);
+    assert.equal(await pill.locator('.pending-orb').isVisible(), true);
 
     // Continuity regression: adding new steps must never detach/re-insert .msg-pending,
     // replay .is-entering, or reset the orb spinner clock.
@@ -139,7 +176,7 @@ try {
       const pillEl = document.querySelector('.msg-pending');
       const anims = pillEl
         ? pillEl.getAnimations({ subtree: true })
-          .filter((a) => a.animationName?.startsWith('pending-') && a.animationName !== 'pending-in' && a.animationName !== 'pending-label-swap')
+          .filter((a) => a.animationName?.startsWith('pending-') && a.animationName !== 'pending-in')
           .map((a) => ({ name: a.animationName, startTime: a.startTime, currentTime: a.currentTime }))
         : [];
       return {

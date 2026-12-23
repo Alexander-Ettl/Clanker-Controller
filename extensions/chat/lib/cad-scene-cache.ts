@@ -45,23 +45,32 @@ function createCadSceneCache({ dir, maxTotalBytes = DEFAULT_MAX_TOTAL_BYTES, max
 
   async function prune(): Promise<void> {
     const names = await fs.promises.readdir(dir).catch(() => [] as string[]);
-    const entries = [];
-    for (const name of names) {
-      const full = path.join(dir, name);
-      const stat = await fs.promises.stat(full).catch(() => null);
-      if (!stat?.isFile()) continue;
-      if (TEMP_RE.test(name)) {
-        if (Date.now() - stat.mtimeMs > 3600_000) await fs.promises.rm(full, { force: true }).catch(() => {});
-        continue;
-      }
-      if (!ENTRY_RE.test(name)) continue;
-      entries.push({ full, size: stat.size, mtimeMs: stat.mtimeMs });
+    const entries: Array<{ full: string; size: number; mtimeMs: number }> = [];
+    const now = Date.now();
+    for (let i = 0; i < names.length; i += 64) {
+      const batch = names.slice(i, i + 64);
+      await Promise.all(batch.map(async (name) => {
+        const isTemp = TEMP_RE.test(name);
+        if (!isTemp && !ENTRY_RE.test(name)) return;
+        const full = path.join(dir, name);
+        const stat = await fs.promises.stat(full).catch(() => null);
+        if (!stat?.isFile()) return;
+        if (isTemp) {
+          if (now - stat.mtimeMs > 3600_000) await fs.promises.rm(full, { force: true }).catch(() => {});
+          return;
+        }
+        entries.push({ full, size: stat.size, mtimeMs: stat.mtimeMs });
+      }));
     }
     entries.sort((a, b) => b.mtimeMs - a.mtimeMs);
     let total = 0;
+    const toRemove: string[] = [];
     for (const entry of entries) {
       total += entry.size;
-      if (total > maxTotalBytes) await fs.promises.rm(entry.full, { force: true }).catch(() => {});
+      if (total > maxTotalBytes) toRemove.push(entry.full);
+    }
+    if (toRemove.length) {
+      await Promise.all(toRemove.map((full) => fs.promises.rm(full, { force: true }).catch(() => {})));
     }
   }
 

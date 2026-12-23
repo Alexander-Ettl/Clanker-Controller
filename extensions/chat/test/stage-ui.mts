@@ -8,6 +8,7 @@ import { chromium } from 'playwright';
 
 const require = createRequire(import.meta.url);
 const { renderGithubStageHtml, renderCadStageHtml } = require('../lib/stage-manager.ts');
+const { SLICER_ICONS } = require('../lib/slicer.ts');
 
 const outDir = path.resolve(process.env.CLANKER_STAGE_SCREENSHOTS || 'out/ui-review/stage');
 fs.mkdirSync(outDir, { recursive: true });
@@ -102,15 +103,30 @@ try {
     await page.locator('.gh-tab[data-tab="releases"]').click();
     assert.match(await page.locator('#ghList').innerText(), /v0\.5\.2/);
 
-    // Also render CAD Stage shell check (no script errors, crisp header + action buttons).
+    // Also render CAD Stage shell check (no script errors, crisp header + action buttons + slicer handoff).
     const cadHtml = renderCadStageHtml({
-      model: { name: 'enclosure_v4.step', filePath: '/tmp/enclosure_v4.step', ext: 'step', uri: 'data:text/plain;base64,QUFB' },
+      model: { name: 'enclosure_v4.3mf', filePath: '/tmp/enclosure_v4.3mf', ext: '3mf', uri: 'data:text/plain;base64,QUFB' },
+      slicers: [
+        { id: 'bambu-studio', label: 'Bambu Studio', icon: SLICER_ICONS['bambu-studio'] },
+        { id: 'orcaslicer', label: 'OrcaSlicer', icon: SLICER_ICONS.orcaslicer },
+      ],
       revision: 3,
     });
+    await page.goto('about:blank');
     await page.setContent(cadHtml, { waitUntil: 'load' });
     if (theme === 'light') await page.evaluate(() => document.body.classList.add('vscode-light'));
-    assert.equal(await page.locator('#cadStageTitle').textContent(), 'enclosure_v4.step');
+    assert.equal(await page.locator('#cadStageTitle').textContent(), 'enclosure_v4.3mf');
     assert.equal(await page.locator('#cadStageRev').textContent(), 'rev 3');
+    assert.deepEqual(await page.locator('#cadStageSlicers button').allTextContents(), ['Open in Bambu Studio', 'Open in OrcaSlicer']);
+    assert.equal(await page.locator('#cadStageSlicers button svg').count(), 2, 'each slicer button renders its official SVG');
+    await page.locator('#cadStageSlicers button[data-slicer="bambu-studio"]').click();
+    assert.ok(postedMessages.some((m) => m?.type === 'openInSlicer' && m.path === '/tmp/enclosure_v4.3mf' && m.slicer === 'bambu-studio'), 'Stage slicer button posts openInSlicer');
+    await page.evaluate(() => {
+      const btn = document.querySelector('#cadStageSlicers button[data-slicer="bambu-studio"]') as HTMLButtonElement | null;
+      const lbl = btn?.querySelector('span:last-child');
+      if (btn) btn.disabled = false;
+      if (lbl) lbl.textContent = 'Open in Bambu Studio';
+    });
     await page.screenshot({ path: path.join(outDir, `cad-stage-${theme}.png`) });
 
     await page.close();

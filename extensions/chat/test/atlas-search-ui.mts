@@ -21,17 +21,35 @@ try {
   await searchInput.waitFor({ state: 'visible' });
   assert.equal(await searchInput.evaluate(el => document.activeElement === el), true, 'Ctrl+F must focus map search input');
 
-  // Verify search bar sits in the top-right of the Component Map header.
+  // Verify search sits on the right side and the expand/collapse icon is pinned in the top-right corner.
   const layout = await page.evaluate(() => {
     const tools = document.querySelector('#componentMap .map-tools')!.getBoundingClientRect();
     const search = document.querySelector('#componentMap .map-search')!.getBoundingClientRect();
+    const expand = document.querySelector('#componentMap .map-expand-btn')!.getBoundingClientRect();
     return {
-      rightGap: Math.abs(tools.right - search.right),
-      topDelta: Math.abs(tools.top - search.top),
-      onRightHalf: search.left > tools.left + tools.width * 0.45,
+      expandRightGap: Math.abs(tools.right - expand.right),
+      expandTopDelta: Math.abs(tools.top - expand.top),
+      searchBeforeExpand: search.right <= expand.left,
+      onRightHalf: search.left > tools.left + tools.width * 0.4,
     };
   });
-  assert.ok(layout.onRightHalf && layout.rightGap <= 20, `search bar should be top-right in header (${JSON.stringify(layout)})`);
+  assert.ok(
+    layout.onRightHalf && layout.searchBeforeExpand && layout.expandRightGap <= 20 && layout.expandTopDelta <= 20,
+    `expand icon should sit in top-right corner next to search (${JSON.stringify(layout)})`,
+  );
+
+  // Verify top-right expand/collapse icon toggles expanded view on and off.
+  const expandBtn = page.locator('#componentMap .map-expand-btn');
+  assert.equal(await expandBtn.getAttribute('aria-pressed'), 'false');
+  assert.equal(await expandBtn.getAttribute('aria-label'), 'Expand component map');
+  await expandBtn.click();
+  assert.equal(await page.locator('#componentMap').evaluate(el => el.classList.contains('is-expanded')), true, 'clicking expand icon expands the map');
+  assert.equal(await expandBtn.getAttribute('aria-pressed'), 'true');
+  assert.equal(await expandBtn.getAttribute('aria-label'), 'Collapse component map');
+  await expandBtn.click();
+  assert.equal(await page.locator('#componentMap').evaluate(el => el.classList.contains('is-expanded')), false, 'clicking again collapses the map');
+  assert.equal(await expandBtn.getAttribute('aria-pressed'), 'false');
+  await searchInput.focus();
 
   // Type natural-language query using invisible tags.
   const query = 'inline prompts that I sent without interrupting the agent';

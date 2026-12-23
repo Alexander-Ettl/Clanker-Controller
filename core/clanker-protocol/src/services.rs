@@ -47,6 +47,8 @@ pub const METHOD_ROUTINE_EVENT: &str = "clanker/routine.event";
 pub const METHOD_ROUTINE_UPDATE: &str = "clanker/routine.update";
 pub const METHOD_WORKSPACE_FINGERPRINT: &str = "clanker/workspace.fingerprint";
 pub const METHOD_SCAFFOLDING_AUDIT: &str = "clanker/scaffolding.audit";
+pub const METHOD_EXTERNAL_SESSIONS_SCAN: &str = "clanker/external_sessions.scan";
+pub const METHOD_EXTERNAL_SESSIONS_IMPORT: &str = "clanker/external_sessions.import";
 
 pub const SERVICE_PREFIX: &str = "clanker/";
 
@@ -88,6 +90,8 @@ pub struct ServiceCapabilities {
     pub workspace: u32,
     #[serde(default)]
     pub scaffolding: u32,
+    #[serde(default)]
+    pub external_sessions: u32,
 }
 
 impl ServiceCapabilities {
@@ -108,6 +112,7 @@ impl ServiceCapabilities {
             routine_orchestrator: 1,
             workspace: 1,
             scaffolding: 1,
+            external_sessions: 1,
         }
     }
 }
@@ -777,6 +782,8 @@ mod tests {
         assert!(is_service_rpc_method(METHOD_ROUTINE_UPDATE));
         assert!(is_service_rpc_method(METHOD_WORKSPACE_FINGERPRINT));
         assert!(is_service_rpc_method(METHOD_SCAFFOLDING_AUDIT));
+        assert!(is_service_rpc_method(METHOD_EXTERNAL_SESSIONS_SCAN));
+        assert!(is_service_rpc_method(METHOD_EXTERNAL_SESSIONS_IMPORT));
         assert!(!is_service_rpc_method("clankerd/list_sessions"));
 
         let caps = ServiceCapabilities::current();
@@ -787,6 +794,7 @@ mod tests {
         assert_eq!(caps.routine_orchestrator, 1);
         assert_eq!(caps.workspace, 1);
         assert_eq!(caps.scaffolding, 1);
+        assert_eq!(caps.external_sessions, 1);
         let json = serde_json::to_string(&caps).unwrap();
         let back: ServiceCapabilities = serde_json::from_str(&json).unwrap();
         assert_eq!(back, caps);

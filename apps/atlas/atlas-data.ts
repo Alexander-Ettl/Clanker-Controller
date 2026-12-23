@@ -1,4 +1,49 @@
-const COLOR_TOKENS = [
+export type ColorToken = readonly [token: string, role: string, dark: string, light: string];
+export interface TypeScaleItem {
+  readonly name: string;
+  readonly role: string;
+  readonly css: string;
+  readonly style: string;
+  readonly sample: string;
+}
+export type StyleSystemRow = readonly [dimension: string, rule: string];
+export type CompetitorStatusId = 'all' | 'gap' | 'partial' | 'have' | 'edge' | 'cut';
+export interface CompetitorStatus {
+  readonly id: CompetitorStatusId;
+  readonly label: string;
+  readonly short: string;
+  readonly sub: string;
+}
+export type CompetitorProviderId = 'claude' | 'codex' | 'gemini' | 'copilot';
+export interface CompetitorProvider {
+  readonly id: CompetitorProviderId;
+  readonly label: string;
+  readonly color: string;
+}
+export type ProviderSupportState = 'yes' | 'part' | 'no' | 'unknown';
+export type ProviderCell = readonly [state: ProviderSupportState, note: string];
+export interface CompetitorMatrixSeedRow {
+  readonly id: string;
+  readonly name: string;
+  readonly category: string;
+  readonly status: Exclude<CompetitorStatusId, 'all'>;
+  readonly priority: string;
+  readonly clanker: string;
+  readonly providers?: Partial<Record<CompetitorProviderId, ProviderCell>>;
+  readonly verdict: string;
+}
+export interface CompetitorMatrixRow {
+  readonly id: string;
+  readonly name: string;
+  readonly category: string;
+  readonly status: Exclude<CompetitorStatusId, 'all'>;
+  readonly priority: string;
+  readonly clanker: string;
+  readonly providers: Record<CompetitorProviderId, ProviderCell>;
+  readonly verdict: string;
+}
+
+export const COLOR_TOKENS: readonly ColorToken[] = [
   ['--chat-bg', 'Panel background', '#111216', '#eef0f3'],
   ['--eo-surface', 'Frosted glass surface', 'rgba(20, 21, 26, 0.88)', 'rgba(255, 255, 255, 0.86)'],
   ['--eo-surface-solid', 'Opaque modal / sheet base', '#1c1e24', '#ffffff'],
@@ -25,7 +70,7 @@ const COLOR_TOKENS = [
   ['--kind-plugin', 'Plugin action pin and menu key', '#f2b955', '#b06d0d'],
 ];
 
-const TYPE_SCALE = [
+export const TYPE_SCALE: readonly TypeScaleItem[] = [
   { name: 'Modal title', role: 'Settings & manager headings', css: '600 15px SF Pro / Inter', style: 'font:600 15px -apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif;letter-spacing:-0.01em', sample: 'Settings' },
   { name: 'Composer', role: 'Dynamic Island prompt box', css: '400 13.5px/1.45 SF Pro / Inter', style: 'font:400 13.5px/1.45 -apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif', sample: 'Ask anything, @ to mention, / for actions' },
   { name: 'Reply body', role: 'Assistant markdown prose', css: '400 13.5px/1.62 SF Pro / Inter', style: 'font:400 13.5px/1.62 -apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif', sample: 'Failed jobs retry with capped exponential backoff and land in the dead-letter queue.' },
@@ -35,7 +80,7 @@ const TYPE_SCALE = [
   { name: 'Rail figure', role: 'Usage rings & detail level', css: '700 10px/1 SF Mono / Inter', style: 'font:700 10px/1 ui-monospace,"SF Mono",Consolas,monospace;letter-spacing:0.03em', sample: '79% · 100%  |  L3  |  4h 12m' },
 ];
 
-const STYLE_SYSTEM = [
+export const STYLE_SYSTEM: readonly StyleSystemRow[] = [
   ['Surface language', 'Layered Liquid Glass: backdrop blur, specular sheen, charcoal rims and soft shadows. Reduce visual effects swaps in solid surfaces.'],
   ['Primary accent', 'System blue (#0a84ff dark, #0a7aff light) for focus and sliders, plus one color per provider.'],
   ['Corner radius', '8px, 12px and 16px base tokens, a 100px pill token and 20px modal sheets.'],
@@ -45,7 +90,7 @@ const STYLE_SYSTEM = [
   ['Information density', 'Flat step rows with active editor file icons, inline click-to-collapse thoughts, calm breathing checklist rings, a one-line strip for folded steps at detail 3, and a hover card that previews closed steps.'],
 ];
 
-const COMPETITOR_STATUSES = [
+export const COMPETITOR_STATUSES: readonly CompetitorStatus[] = [
   { id: 'all', label: 'All capabilities', short: 'All', sub: 'Working-tree coverage and provider integrations' },
   { id: 'gap', label: 'Gaps to add', short: 'Gap', sub: 'Missing daily workflows' },
   { id: 'partial', label: 'Partial coverage', short: 'Partial', sub: 'Foundation exists, room to deepen' },
@@ -54,16 +99,16 @@ const COMPETITOR_STATUSES = [
   { id: 'cut', label: 'Intentional cuts', short: 'Cut', sub: 'Deliberately out of scope' },
 ];
 
-const COMPETITOR_PROVIDERS = [
+export const COMPETITOR_PROVIDERS: readonly CompetitorProvider[] = [
   { id: 'claude', label: 'Claude Code', color: '#ffa66b' },
   { id: 'codex', label: 'Codex', color: '#8f84ff' },
   { id: 'gemini', label: 'Antigravity', color: '#3ea8ec' },
   { id: 'copilot', label: 'Copilot', color: '#3fcf8e' },
 ];
 
-const UNVERIFIED = ['unknown', 'Unverified'];
+const UNVERIFIED: ProviderCell = ['unknown', 'Unverified'];
 
-const COMPETITOR_MATRIX = [
+const COMPETITOR_MATRIX_SEED: readonly CompetitorMatrixSeedRow[] = [
   {
     id: 'plan-mode', name: 'Plan Mode & plan review', category: 'Planning & Review', status: 'have', priority: '',
     clanker: 'Shift+Tab, /plan & Plan review',
@@ -274,14 +319,14 @@ const COMPETITOR_MATRIX = [
     verdict: 'Browse built-in CLIs, OpenCode and 32 ACP v1 presets in one searchable Accounts & onboarding flow with individual model discovery (explicit via OpenCode harness attribution), context/cost/quota rings, workspace-confined fs/* & terminal/* host callbacks in Rust and Node, 28-kind tool rendering and live plan checklists.',
   },
   {
-    id: 'intelligent-ui', name: 'Intelligent UI blocks (charts, calcs, maps)', category: 'Editor & Chat', status: 'edge', priority: '',
-    clanker: 'clanker-ui blocks · local ui-intent routing',
-    verdict: 'Automatically detects chart, plot, calculator, metric, comparison and map intent (EN/DE) and renders interactive sandboxed clanker-ui blocks inline in replies.',
+    id: 'intelligent-ui', name: 'Intelligent UI blocks (charts, calcs, sliders, sequences, heatmaps, maps)', category: 'Editor & Chat', status: 'edge', priority: '',
+    clanker: 'clanker-ui blocks · local ui-intent routing · offline lift',
+    verdict: 'Automatically detects chart, plot, calculator, metric, comparison, before/after slider, sequence diagram, heatmap, and map intent (EN/DE) and renders interactive sandboxed clanker-ui blocks inline in replies.',
   },
   {
-    id: 'status-wording', name: 'Continuous Thinking Pill & wording modes', category: 'Editor & Chat', status: 'edge', priority: '',
-    clanker: 'Plain / Expressive / Silly / Unhinged · continuous orb clock',
-    verdict: 'Choose from four status wording tiers while real active tool labels always take precedence; the frosted Thinking Pill stays mounted across new steps with a continuous, flicker-free spinner clock.',
+    id: 'status-wording', name: 'Bare status line, dot-matrix transitions & wording modes', category: 'Editor & Chat', status: 'edge', priority: '',
+    clanker: 'Plain / Expressive / Silly / Unhinged · bare single-line transitions',
+    verdict: 'Choose from four status wording tiers while real active tool labels always take precedence; the bare single-line status row morphs dot-matrix glyphs and swaps only changed words with a steady, non-distracting clock.',
   },
   {
     id: 'queue-pause-barrier', name: 'Queue Pause-before barriers, account-switch release & scheduling', category: 'Workflow & Safety', status: 'edge', priority: '',
@@ -298,10 +343,55 @@ const COMPETITOR_MATRIX = [
     clanker: 'allowedVscodeCommands · immutable hard-deny · audit log',
     verdict: 'Lets agents inspect and run explicitly allowlisted editor commands (such as arduino.closeSerialMonitor) via clanker_apply or clanker-ctl while hard-denying shell, file delete, settings write, task and debug commands and blocking Restricted Mode.',
   },
-].map(row => ({
+  {
+    id: 'prompt-injections', name: 'Transparent Prompt Injections & Pure Agent Defaults', category: 'Workflow & Safety', status: 'edge', priority: '',
+    clanker: 'Settings → Models · pureAgentDefaults · live verbatim preview',
+    verdict: 'Discloses every Clanker prompt injection (Shared System Prompt, Generative UI & Visual Reply Cue, clanker-settings.json hint, clanker-preview hint, and Reaction/Present MCP tools) with per-injection switches, custom editors, a live Fresh vs. Resumed verbatim preview, and a one-click Pure Agent Defaults toggle.',
+  },
+  {
+    id: 'external-sessions', name: 'Import external CLI sessions with native resume', category: 'Providers & Routing', status: 'edge', priority: '',
+    clanker: 'Rust read-only scanner · Claude, Codex, Antigravity, Copilot, OpenCode',
+    verdict: 'Discovers sessions started in external terminal CLIs read-only via Rust/SQLite, imports full transcripts in one click, resumes natively via each CLI\'s session ID, and supports cross-vendor handoff and tail-sync.',
+  },
+  {
+    id: 'viewed-images-strip', name: 'Coalesced "Viewed N images" thumbnail strip', category: 'Editor & Chat', status: 'edge', priority: '',
+    clanker: 'Uniform-height natural-ratio strip · lightbox preview',
+    verdict: 'Merges consecutive image reads across Claude, Codex, Antigravity, Copilot, and ACP into a single collapsible "Viewed N images" row with a left guide rail and natural-aspect-ratio thumbnails that open the full lightbox.',
+  },
+  {
+    id: 'composer-markdown', name: 'Hybrid inline Markdown & link rendering in composer', category: 'Editor & Chat', status: 'edge', priority: '',
+    clanker: 'Caret-aware symbols · borderless GitHub icon links',
+    verdict: 'Renders inline Markdown formatting and clickable links (with a borderless GitHub icon for GitHub URLs) live inside the editable composer while revealing syntax markers whenever the caret enters a formatted span.',
+  },
+  {
+    id: 'cam-gcode-motion', name: '3D CAM / G-code simulation, CAD motion timelines & engine scenes', category: 'Editor & Chat', status: 'edge', priority: '',
+    clanker: 'Mill/lathe/laser/3D-print stock sim · motion timeline · Godot/Unity',
+    verdict: 'Simulates mill, lathe, laser, and FDM 3D-print G-code toolpaths and stock removal with real cutters, soft shadows, and collision checks alongside animated CAD motion timelines and Godot/Unity scene inspection.',
+  },
+  {
+    id: 'live-voice-dictation', name: 'Live streaming voice dictation & queued replies', category: 'Editor & Chat', status: 'edge', priority: '',
+    clanker: 'Deepgram Nova-3 WebSocket live mode · mid-turn queued replies',
+    verdict: 'Streams interim dictation straight into the composer with pause-settled punctuation (no post-LLM wait) alongside non-interrupting mid-turn reply queues.',
+  },
+];
+
+export const COMPETITOR_MATRIX: readonly CompetitorMatrixRow[] = COMPETITOR_MATRIX_SEED.map(row => ({
   ...row,
-  providers: Object.fromEntries(COMPETITOR_PROVIDERS.map(({ id }) => [id, row.providers?.[id] ?? UNVERIFIED])),
+  providers: Object.fromEntries(
+    COMPETITOR_PROVIDERS.map(({ id }) => [id, row.providers?.[id] ?? UNVERIFIED]),
+  ) as Record<CompetitorProviderId, ProviderCell>,
 }));
+
+declare global {
+  interface Window {
+    COLOR_TOKENS?: readonly ColorToken[];
+    TYPE_SCALE?: readonly TypeScaleItem[];
+    STYLE_SYSTEM?: readonly StyleSystemRow[];
+    COMPETITOR_STATUSES?: readonly CompetitorStatus[];
+    COMPETITOR_PROVIDERS?: readonly CompetitorProvider[];
+    COMPETITOR_MATRIX?: readonly CompetitorMatrixRow[];
+  }
+}
 
 Object.assign(window, {
   COLOR_TOKENS, TYPE_SCALE, STYLE_SYSTEM,

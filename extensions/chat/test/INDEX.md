@@ -27,10 +27,17 @@ Standalone unit tests (e.g. `typing-assist.test.ts`, `turn-queue.test.ts`, `auth
 
 | File | Covers |
 |---|---|
+| `pending-line-ui.mts`, `status-words-ui.mts`, `compact-activity-ui.mts` | Status line of a running turn: no capsule, one row, moving dots, words and emoji, wording modes, emoji only at level 1. |
+| `clanker-ui-chart-stress-ui.mts` | Inline charts with dense, long, negative and all-zero data: no colliding labels, clipped text or hidden values |
+| `decision-cards-ui.mts` | Permission and question cards: exact command always shown, Enter and Escape, several questions, one-row settled state, 340 px layout |
 | `flowchart-ui.mts` | Flowchart routing, branch highlighting, narrow themes and live visual conversion after tools |
 | `people.test.ts`, `people-ui.mts`, `dots-connect.test.ts`, `dots-provider.test.ts`, `cargo test -p clankerd --test dots_flow --test agent_bridge` (from `core/`) | People & Dot bridge: contact UI, pairing, provider handoff, and daemon integration. |
 | `clankerd-reload-survival.test.ts` | Daemon lifecycle: reload, reattach, drain, and restart. |
 | `cad-scene-cache.test.ts`, `occt-loader-csp.test.ts`, `cad-perf-bench.mts` | CAD scene caching and OCCT under CSP. The opt-in real-GPU benchmark supports `--revisions N`, `--profile`, and `--shots DIR`. |
+| `cad-profiles.test.ts`, `cad-profiles-ui.mts`, `slicer.test.ts` | 3D viewer profiles: detection, parsers for clouds, splats and materials, mesh controls, assembly steps, static FEA fields, A4 sheets, print checks, version compare, CLI flags, slicer launch. Set `CLANKER_FEA_GLB` to a cad solve result for the optional stress and displacement screenshots. |
+| `engine-scenes.test.ts`, `engine-scenes-ui.mts` | Godot and Unity scenes, Godot binary and baked meshes, glTF side files, skinned characters, `clanker-preview animate` flags. |
+| `cad-motion.test.ts`, `cad-motion-ui.mts` | 3D viewer timeline: motion files, joints, load films, assembly, collision check, camera paths, fly and walk, view for the AI, video and GLB export, narrow layouts. Pass suite names (`timeline camera load export compact`) to run only those. |
+| `cad-gcode.test.ts`, `cad-gcode-ui.mts` | G-code viewer: parser, arcs and cycles, times, stock removal and wall accuracy, machine part meshes, checks, colours, picking, `clanker-preview` flags, playback, panel and narrow layouts. Sample programs: `cad-gcode-samples.ts`. Pass suite names (`mill lathe laser print narrow errors`) to run only those. |
 | `clanker-agent.test.ts` | Background agents. |
 | `policy-hook-okf.test.ts`, `policy-hook-ui.mts` | Policy hook behavior and UI. |
 | `reply-reactions.test.ts`, `reply-reactions-ui.mts`, `side-reply.test.ts` | Reply reactions and side replies. |

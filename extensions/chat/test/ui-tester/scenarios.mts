@@ -147,7 +147,7 @@ export const scenarios = [
     assert.match(await status.locator('.pending-time').innerText(), /^27m/);
     assert.match(await status.locator('.pending-total-time').innerText(), /^27m.* total$/);
     assert.equal(await status.locator('.pending-tool-icon svg').count(), 1);
-    assert.notEqual(await status.evaluate(el => getComputedStyle(el).boxShadow), 'none');
+    assert.equal(await status.evaluate(el => getComputedStyle(el).boxShadow), 'none', 'the status stands bare, without a capsule');
   } },
   { id: 'transcript-notices', focus: '.turn:has(.chat-notice.is-memory)', setup: async page => {
     const send = data => page.evaluate(data => window.dispatchEvent(new MessageEvent('message', { data })), data);

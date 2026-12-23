@@ -61,13 +61,17 @@ function compareButton(label: string, showOriginal: (held: boolean) => void) {
 }
 
 export async function setupVariants<T extends ReviewCard>(
-  cards: T[], tools: HTMLElement, select: HTMLSelectElement, refresh: (card: T) => void,
+  cards: T[],
+  actions: HTMLElement,
+  select: HTMLSelectElement,
+  refresh: (card: T) => void,
+  warningHost: HTMLElement = actions,
 ) {
   const warn = (message: string) => {
     const status = document.createElement('span');
     status.className = 'variant-warning';
     status.textContent = message;
-    tools.append(status);
+    warningHost.append(status);
   };
   let catalog: { variants: Variant[]; errors: string[] };
   try {
@@ -84,8 +88,25 @@ export async function setupVariants<T extends ReviewCard>(
   const picks = new Map<string,string>();
   const favorites = document.createElement('button');
   favorites.type = 'button';
-  favorites.title = 'Review and copy favorites saved in this browser';
-  const count = () => { favorites.textContent = 'Favorites (' + picks.size + ')'; };
+  favorites.className = 'map-icon-btn map-favorites-btn';
+  favorites.innerHTML =
+    '<svg class="map-ico map-star-ico" aria-hidden="true" viewBox="0 0 24 24"><path d="' + iconPaths.favorite + '"/></svg>' +
+    '<span class="map-fav-count" aria-hidden="true" hidden></span>';
+  const favCount = favorites.querySelector<HTMLElement>('.map-fav-count')!;
+  let storageBroken = false;
+  const count = () => {
+    const n = picks.size;
+    favorites.dataset.count = String(n);
+    favorites.classList.toggle('has-picks', n > 0);
+    favCount.textContent = String(n);
+    favCount.hidden = n === 0;
+    favorites.setAttribute('aria-label', 'Favorites (' + n + ')');
+    favorites.title = storageBroken
+      ? 'Favorites (' + n + ') · Storage unavailable, picks last until reload'
+      : n > 0
+        ? 'Favorites (' + n + ') · Review and copy saved picks'
+        : 'Favorites · Star designs to collect picks in this browser';
+  };
   const dialog = document.createElement('dialog');
   dialog.className = 'variant-picks';
   dialog.setAttribute('aria-label','Atlas favorites');
@@ -105,7 +126,8 @@ export async function setupVariants<T extends ReviewCard>(
     copy.textContent = 'Copy picks';
     dialog.showModal();
   };
-  tools.append(favorites, dialog);
+  actions.prepend(favorites);
+  warningHost.append(dialog);
   const group = document.createElement('optgroup');
   group.label = 'Components with variants';
   // Family switching: a design name shared by several members of one map group is one family-wide direction.
@@ -176,7 +198,7 @@ export async function setupVariants<T extends ReviewCard>(
       try {
         if (favorite) localStorage.setItem(key, favorite);
         else localStorage.removeItem(key);
-      } catch { favorites.title = 'Storage unavailable. Picks last until reload.'; }
+      } catch { storageBroken = true; }
       display();
     };
     showDesign.set(id, design => { index = designs.findIndex(d => designName(d.file) === design) + 1; display(); });

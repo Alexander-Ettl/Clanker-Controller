@@ -619,6 +619,7 @@ const CodexThreadTitles = lazyCtor(getCodexThreadTitlesMod, 'CodexThreadTitles')
 const codexThreadTitle = lazyFn(getCodexThreadTitlesMod, 'codexThreadTitle');
 const { readAgentTitle, hasAgentTitles } = require('./lib/agent-titles.ts');
 const getCodexChatSyncMod = lazyMod(() => require('./lib/codex-chat-sync.ts'));
+const getExternalSessionsMod = lazyMod(() => require('./lib/external-sessions.ts'));
 const CodexChatSync = lazyCtor(getCodexChatSyncMod, 'CodexChatSync');
 const inputHash = lazyFn(getCodexChatSyncMod, 'inputHash');
 const repairImportedPrompts = lazyFn(getCodexChatSyncMod, 'repairImportedPrompts');
@@ -756,6 +757,8 @@ const getToolSignalSnifferMod = lazyMod(() => require('./lib/tool-signal-sniffer
 const getTurnEmoteMod = lazyMod(() => require('./lib/turn-emote.ts'));
 const getReactionMcpMod = lazyMod(() => require('./lib/reaction-mcp.ts'));
 const getReplyReactionsMod = lazyMod(() => require('./lib/reply-reactions.ts'));
+const getQueuedReplyMod = lazyMod(() => require('./lib/queued-reply.ts'));
+const getVoiceLiveMod = lazyMod(() => require('./lib/voice-live.ts'));
 const getDomainsMod = lazyMod(() => require('./lib/domains/index.ts'));
 const getScaffoldingMod = lazyMod(() => require('./lib/scaffolding.ts'));
 const workspaceDomainCache = new Map<string, { domain: string; at: number }>();
@@ -795,7 +798,9 @@ const getLimitNoticeMod = lazyMod(() => require('./webview-src/scripts/limit-not
 const isLimitNotice = lazyFn(getLimitNoticeMod, 'isLimitNotice');
 const resetsInMs = lazyFn(getLimitNoticeMod, 'resetsInMs');
 const getCapabilitiesHintMod = lazyMod(() => require('./lib/capabilities-hint.ts'));
+const getPromptInjectionsMod = lazyMod(() => require('./lib/prompt-injections.ts'));
 const capabilitiesHint = lazyFn(getCapabilitiesHintMod, 'capabilitiesHint');
+const visualShapesHint = lazyFn(getCapabilitiesHintMod, 'visualShapesHint');
 const getSkillsLinkMod = lazyMod(() => require('./lib/skills-link.ts'));
 const linkBundledSkills = lazyFn(getSkillsLinkMod, 'linkBundledSkills');
 /** "RESOURCE_EXHAUSTED: <pool> quota reached. Resets in 3h21m." when this Antigravity model's pool is empty by the usage gauge; else null. */
@@ -1101,11 +1106,18 @@ const systemPromptConfig = () => {
 // Agents are told where the settings file and 2D/3D preview CLI live, so they can fix settings or inspect/screenshot CAD & drawings on the spot.
 let settingsFileHint = '';
 let previewToolHint = '';
-const activeSystemPrompt = () => {
-  const base = resolveSystemPrompt(systemPromptConfig());
-  if (!base) return base;
-  return [base, settingsFileHint, previewToolHint].filter(Boolean).join('\n\n');
+const promptInjectionsSnapshot = () => {
+  const cfg = vscode.workspace.getConfiguration('aiChatPanel');
+  const skillPath = path.join(getPathsMod().extensionRoot(), 'skills', 'clanker-controller', 'SKILL.md');
+  return getPromptInjectionsMod().readPromptInjectionsSnapshot({
+    get: (key, fallback) => cfg.get(key, fallback),
+    skillPath,
+    defaultSettingsHint: settingsFileHint,
+    defaultPreviewHint: previewToolHint,
+  });
 };
+const activeSystemPrompt = () => getPromptInjectionsMod().resolveSystemPromptBundle(promptInjectionsSnapshot()).combined;
+const promptReactionsActive = () => getPromptInjectionsMod().resolveReactionsBundle(promptInjectionsSnapshot()).enabled;
 /** One Detail level for every window: saved once, and pushed to all open chats (sidebar, editor tabs, pop-outs) at once. */
 function setDetailLevelEverywhere(hosts, level) {
   const next = Math.min(5, Math.max(1, Math.round(Number(level) || 3)));
@@ -1753,8 +1765,9 @@ const resolveWebviewBundle = lazyFn(getWebviewAssetsMod, 'resolveWebviewBundle')
 const resolveMediaScriptPath = lazyFn(getWebviewAssetsMod, 'resolveMediaScriptPath');
 const resolveMediaScriptUri = lazyFn(getWebviewAssetsMod, 'resolveMediaScriptUri');
 const externalWebviewOutDir = lazyFn(getWebviewAssetsMod, 'externalWebviewOutDir');
+const getSlicerMod = lazyMod(() => require('./lib/slicer.ts'));
 const getBlenderPreviewMod = lazyMod(() => require('./lib/blender-preview.ts'));
-const blendToGlb = lazyFn(getBlenderPreviewMod, 'blendToGlb');
+const toPreviewGlb = lazyFn(lazyMod(() => require('./lib/scene-convert.ts')), 'toPreviewGlb');
 const renderBlenderPreview = lazyFn(getBlenderPreviewMod, 'renderBlenderPreview');
 const ATTACHMENT_TYPES = {
   '.svg': 'image/svg+xml', '.pdf': 'application/pdf', '.png': 'image/png', '.apng': 'image/apng', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.bmp': 'image/bmp', '.avif': 'image/avif', '.ico': 'image/x-icon',
@@ -1765,7 +1778,8 @@ const ATTACHMENT_TYPES = {
   '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   '.pages': 'application/vnd.apple.pages', '.numbers': 'application/vnd.apple.numbers', '.key': 'application/vnd.apple.keynote',
   '.stl': 'model/stl', '.obj': 'model/obj', '.step': 'model/step', '.stp': 'model/step', '.igs': 'model/iges', '.iges': 'model/iges',
-  '.3mf': 'model/3mf', '.ply': 'model/ply', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.off': 'model/off', '.amf': 'application/x-amf', '.blend': 'model/x-blender',
+  '.3mf': 'model/3mf', '.gcode': 'text/x-gcode', '.gco': 'text/x-gcode', '.nc': 'text/x-gcode', '.ngc': 'text/x-gcode', '.cnc': 'text/x-gcode', '.tap': 'text/x-gcode', '.ply': 'model/ply', '.splat': 'application/octet-stream', '.spz': 'application/octet-stream', '.glb': 'model/gltf-binary', '.gltf': 'model/gltf+json', '.off': 'model/off', '.amf': 'application/x-amf', '.blend': 'model/x-blender',
+  '.fbx': 'model/x-fbx', '.usd': 'model/vnd.usd', '.usda': 'model/vnd.usda', '.usdc': 'model/vnd.usdc', '.usdz': 'model/vnd.usdz+zip', '.vrm': 'model/gltf-binary', '.tscn': 'model/x-godot-scene', '.escn': 'model/x-godot-scene', '.unity': 'model/x-unity-scene', '.prefab': 'model/x-unity-prefab',
   '.dxf': 'image/vnd.dxf', '.dwg': 'image/vnd.dwg',
   '.gtl': 'application/vnd.gerber', '.gbl': 'application/vnd.gerber', '.gts': 'application/vnd.gerber', '.gbs': 'application/vnd.gerber',
   '.gto': 'application/vnd.gerber', '.gbo': 'application/vnd.gerber', '.gko': 'application/vnd.gerber', '.gtp': 'application/vnd.gerber',
@@ -1774,7 +1788,7 @@ const ATTACHMENT_TYPES = {
   '.drl': 'application/x-excellon', '.xln': 'application/x-excellon', '.pos': 'application/x-pick-and-place',
 };
 const CAD_PREVIEW_EXTS = new Set([
-  '.stl', '.obj', '.step', '.stp', '.igs', '.iges', '.3mf', '.ply', '.glb', '.gltf', '.off', '.amf', '.blend', '.dxf', '.dwg',
+  '.stl', '.obj', '.step', '.stp', '.igs', '.iges', '.3mf', '.gcode', '.gco', '.nc', '.ngc', '.cnc', '.tap', '.ply', '.splat', '.spz', '.glb', '.gltf', '.fbx', '.usd', '.usda', '.usdc', '.usdz', '.vrm', '.tscn', '.escn', '.unity', '.prefab', '.off', '.amf', '.blend', '.dxf', '.dwg',
   '.gtl', '.gbl', '.gts', '.gbs', '.gto', '.gbo', '.gko', '.gtp', '.gbp', '.gm1', '.gm2', '.g1', '.g2', '.g3', '.g4', '.gbr',
   '.drl', '.xln', '.pos',
 ]);
@@ -2002,15 +2016,16 @@ async function planTurn(run, message, deps) {
   const skillNotes = !slashAgent ? resolveAttachedSkillNotes(promptText, dispatch.agent, { workspaceDir: deps.workspaceDir, teamSkillRoots: deps.knowledge?.skillRootsFor?.(run.chat.projectId) }) : '';
   // Knowledge bases linked to this project (lib/knowledge.js): their paths each turn, their top level when the session is new.
   const knowledgeNote = !slashAgent ? deps.knowledge?.promptNote(run.chat.projectId, { fresh: routingDecision?.action === 'new' || !run.chat.sessions?.[dispatch.agent]?.id }) || '' : '';
-  // A new session gets a ~100-word capability index (visual blocks, renders, Secure Text Transfer, ...) and resumes with that memory afterwards; turned off by aiChatPanel.capabilitiesHint.
+  // All optional Clanker prompt injections flow through prompt-injections.ts so every enabled/customized line
+  // matches Settings > Models > Prompt Injections verbatim, and pureAgentDefaults suppresses all of them at once.
+  const piSnapshot = promptInjectionsSnapshot();
+  const piMod = getPromptInjectionsMod();
   const freshSession = routingDecision?.action === 'new' || !run.chat.sessions?.[dispatch.agent]?.id;
-  const capHintOn = Boolean(vscode.workspace.getConfiguration('aiChatPanel').get('capabilitiesHint', true));
-  const uiBlocksNote = !slashAgent && capHintOn && freshSession
-    ? capabilitiesHint(path.join(getPathsMod().extensionRoot(), 'skills', 'clanker-controller', 'SKILL.md')) : '';
+  const genUiAllowed = !slashAgent && !piSnapshot.pureAgentDefaults && piSnapshot.items.generativeUi.enabled;
+  const hasCustomGenUi = genUiAllowed && Boolean(piSnapshot.items.generativeUi.text && piSnapshot.items.generativeUi.text !== piSnapshot.items.generativeUi.defaultText);
   // GENUI-02: Ultra-compact (~45-55 token) inline schema hint when deterministic UI intent or clanker-ui-blocks matched.
-  // Zero tokens on ordinary code/debugging/prose prompts; strictly respects autoMatch['clanker-ui-blocks'] === false.
-  const uiBlocksOptedOut = activeSkillPrefs?.autoMatch?.['clanker-ui-blocks'] === false;
-  const targetedUiHint = !slashAgent && !codexCommand && !message.restartRecovery && !message.questionAnswer && discoveredSkillList?.length
+  // Zero tokens on ordinary code/debugging/prose prompts; strictly respects autoMatch['clanker-ui-blocks'] === false, capabilitiesHint, and pureAgentDefaults.
+  const rawTargetedUiHint = genUiAllowed && !hasCustomGenUi && !codexCommand && !message.restartRecovery && !message.questionAnswer && discoveredSkillList?.length
     ? resolveUiBlockHint({
         prompt: text,
         autoSkill,
@@ -2018,17 +2033,18 @@ async function planTurn(run, message, deps) {
         autoMatch: activeSkillPrefs?.autoMatch || {},
       })
     : '';
-  // Borderline visual requests can get a short, optional reminder. Explicit matches already
-  // have a schema above. Never add a second cue or count those turns as unhinted controls.
-  let adaptiveSteeringNote = '';
+  // What is worth drawing shows in the reply, not in the prompt, so every ordinary turn gets a short cue (a 15% holdout measures
+  // whether it helps). Explicit matches already have a schema above: never add a second cue or count those turns as controls.
+  let visualCueText = '';
+  const turnIndex = (run.chat.messages || []).filter((m) => m.role === 'user').length;
   run.lastTurnSteering = null;
-  if (capHintOn && !targetedUiHint && !autoSkill && !uiBlocksOptedOut &&
-      discoveredSkillList?.some(skill => skill.name === 'clanker-ui-blocks' && !skill.disableModelInvocation) &&
-      detectUiIntent(text).ambiguous) {
+  const visualCueAllowed = genUiAllowed && !hasCustomGenUi && !rawTargetedUiHint && !codexCommand && !message.restartRecovery && !message.questionAnswer &&
+    (activeSkillPrefs || deps.getSkillPrefs?.())?.autoMatch?.['clanker-ui-blocks'] !== false &&
+    !discoveredSkillList?.some(skill => skill.name === 'clanker-ui-blocks' && skill.disableModelInvocation);
+  if (visualCueAllowed && !['requested_format', 'slash_command', 'empty'].includes(detectUiIntent(text).reason)) {
     try {
       const scaffolding = getScaffoldingMod();
       const domainId = cachedWorkspaceDomain(deps.workspaceDir);
-      const turnIndex = (run.chat.messages || []).filter((m) => m.role === 'user').length;
       const composed = scaffolding.composeTurnSteering({
         domainId,
         model: used,
@@ -2046,12 +2062,25 @@ async function planTurn(run, message, deps) {
           band: composed.band,
           evaluated,
         };
-        adaptiveSteeringNote = evaluated.filter(r => r.included).map(r => r.text).join('\n');
+        const cue = evaluated.filter(r => r.included).map(r => r.text);
+        if (cue.length) visualCueText = cue.join('\n');
       }
     } catch { /* adaptive steering is strictly fail-open */ }
   }
-  const pendingReplyReactions = !slashAgent && !codexCommand
-    ? getReplyReactionsMod().formatReplyReactionsContext(run.chat.messages)
+  const genUiBundle = !slashAgent
+    ? piMod.resolveGenerativeUiBundle(piSnapshot, {
+        freshSession,
+        turnIndex,
+        visualCueText,
+        targetedUiHint: rawTargetedUiHint,
+      })
+    : { capabilitiesNote: '', adaptiveSteeringNote: '', targetedUiHint: '' };
+  const uiBlocksNote = genUiBundle.capabilitiesNote;
+  const adaptiveSteeringNote = genUiBundle.adaptiveSteeringNote;
+  const targetedUiHint = genUiBundle.targetedUiHint;
+  const reactionsBundle = piMod.resolveReactionsBundle(piSnapshot);
+  const pendingReplyReactions = !slashAgent && !codexCommand && reactionsBundle.enabled
+    ? getReplyReactionsMod().formatReplyReactionsContext(run.chat.messages, { guidanceText: reactionsBundle.guidanceText })
     : { text: '', messageIndices: [] };
   const combinedPrefix = [message.promptPrefix, pendingReplyReactions.text, skillNotes, knowledgeNote, uiBlocksNote, adaptiveSteeringNote, targetedUiHint].filter(Boolean).join('\n\n');
   if (!slashAgent && (combinedPrefix || message.promptSuffix || systemPrompt || modelPrompt)) promptText = [combinedPrefix, appendInstructions(promptText, { systemPrompt, modelPrompt, verify: message.promptSuffix })].filter(Boolean).join('\n\n');
@@ -2088,7 +2117,7 @@ async function planTurn(run, message, deps) {
       contextReset: droppedContext,
       agent: dispatch.agent,
       ...(pendingReplyReactions.messageIndices.length ? { deliveredReactionIndices: pendingReplyReactions.messageIndices } : {}),
-      user: { role: 'user', text, at: new Date().toISOString(), agent: dispatch.agent, modelId: message.modelId, attachments: Array.isArray(message.attachments) ? message.attachments : [], ...(autoSkill ? { autoSkill } : {}), ...(message.clientTurnId ? { clientTurnId: message.clientTurnId } : {}), ...(message.scheduled ? { scheduled: true } : {}), ...(message.queued ? { queued: true } : {}), ...(message.pipelineBuild ? { pipelineBuild: true } : {}), ...(message.questionAnswer ? { questionAnswer: message.questionAnswer } : {}) },
+      user: { role: 'user', text, at: new Date().toISOString(), agent: dispatch.agent, modelId: message.modelId, attachments: Array.isArray(message.attachments) ? message.attachments : [], ...(autoSkill ? { autoSkill } : {}), ...(message.clientTurnId ? { clientTurnId: message.clientTurnId } : {}), ...(message.queuedSourceKey ? { queuedSourceKey: message.queuedSourceKey } : {}), ...(message.scheduled ? { scheduled: true } : {}), ...(message.queued ? { queued: true } : {}), ...(message.pipelineBuild ? { pipelineBuild: true } : {}), ...(message.questionAnswer ? { questionAnswer: message.questionAnswer } : {}) },
       reply: { role: 'assistant', text: '', agent: dispatch.agent, modelId: used?.id, modelLabel: used?.label, ...(used?.harness ? { harness: used.harness } : {}), roleName: session?.id ? undefined : dispatch.roleName, routing: routingDecision || (dispatch.split ? 'contract-lock' : undefined) },
       routing: { agentId: dispatch.agent, modelLabel: used?.label, ...(used?.harness ? { harness: used.harness } : {}), roleName: session?.id ? null : dispatch.roleName, auto, split: dispatch.split },
       run: { agent: dispatch.agent, prompt, freshPrompt, resume: session?.id || null, groqRouter: deps.routing?.router, contextWindow: used ? windowOf({ ...used, ...deps.routing?.getConfig().models[used.id] }, 0) || undefined : undefined, codexCommand: codexCommand?.name || null, codexCommandArgs: codexCommand?.args || [], attachments: safeAttachmentPaths(deps, message.attachments), model: used?.model, effort: used?.effort, permissionMode: permissionFor(deps.getModelSettings?.(), used, deps.getPermissionMode?.() || 'fullAccess'), planMode: Boolean(message.planMode), ...(message.singleAttempt ? { singleAttempt: true } : {}) },
@@ -2273,7 +2302,7 @@ class ChatRun {
       const meter = deps.getCostMeter?.();
       return meter ? meter.turnCost(turn) : turnCost(turn);
     };
-    this.streamEngine = makeStreamEngine({ cwd: deps.workspaceDir, attachmentsDir: deps.attachmentsDir || null, sessionDir: deps.sessionDir || null, chatId: chat.id, models: deps.getModels(), permissionMode: deps.getPermissionMode?.() || 'fullAccess', interactive: true, promptReactions: () => vscode.workspace.getConfiguration('aiChatPanel').get('promptReactions', true), wrapSpawn: deps.wrapSpawn || null, stopScope: deps.stopScope || null, costPricer: liveCostPricer });
+    this.streamEngine = makeStreamEngine({ cwd: deps.workspaceDir, attachmentsDir: deps.attachmentsDir || null, sessionDir: deps.sessionDir || null, chatId: chat.id, models: deps.getModels(), permissionMode: deps.getPermissionMode?.() || 'fullAccess', interactive: true, promptReactions: () => promptReactionsActive(), wrapSpawn: deps.wrapSpawn || null, stopScope: deps.stopScope || null, costPricer: liveCostPricer });
     this.streamEngine.on('event', (event) => this.handleStreamEvent(event));
     this.streamEngine.on('turn_bases', ({ bases, startedAt }: AnyRecord = {}) => {
       if (bases?.size && this.activeAssistantMessage && !this.activeAssistantMessage.compact) {
@@ -4305,8 +4334,14 @@ class ChatRun {
 
   async startTurn(message, { origin = null, queued = null } = {}) {
     if (message.promptTitle) message = { ...message, promptTitle: cleanPromptTitle(message.promptTitle) };
-    const text = String(message.text || '').trim();
-    if (!text) return;
+    const rawText = String(message.text || '').trim();
+    if (!rawText) return;
+    const queuedReplyMod = getQueuedReplyMod();
+    const queuedSourceKey = queuedReplyMod.buildQueuedSourceKey(queued || message);
+    if (queuedSourceKey && !message.queuedSourceKey) message = { ...message, queuedSourceKey };
+    const resolvedQueuedReplies = queuedReplyMod.resolveQueuedReplyReferences(rawText, this.chat.messages);
+    const text = resolvedQueuedReplies.text;
+    const queuedReplyPrefix = resolvedQueuedReplies.promptPrefix;
     // Local /audit-scaffolding command: evaluates local holdout telemetry and prints a PRUNE/KEEP verdict report.
     if (/^\/audit-scaffolding(?:\s|$)/i.test(text)) {
       const nowIso = new Date().toISOString();
@@ -4343,6 +4378,18 @@ class ChatRun {
       const readVersion = ++this.startVersion;
       await this.gate('sync', 'Syncing Codex chat…', this.deps.codexChatSync.sync(this));
       if (readVersion !== this.startVersion) return false;
+    } else if (this.chat.externalSource?.sessionId) {
+      try {
+        const externalSessions = getExternalSessionsMod();
+        const client = getClankerdClientMod().getActiveServiceClient('externalSessions', 1);
+        const synced = await externalSessions.tailSyncExternalSession({ chat: this.chat, clankerdClient: client });
+        if (synced?.changed) {
+          this.save();
+          for (const host of this.hosts) host.replay();
+        }
+      } catch (err) {
+        log.warn('external sessions', 'tail-sync failed:', err?.message || err);
+      }
     }
     if (this.externalCodexTurn) { if (!queued) this.enqueue({ ...message, text }); return false; }
     if (this.waitingQuestion) { this.enqueue({ ...message, text }); return; }
@@ -4451,7 +4498,7 @@ class ChatRun {
       const planPrefix = message.branch ? sideReplyMod().buildBranchPrefix(String(message.branch.parentLabel || ''))
         : message.planMode ? PLAN_MODE_PREFIX : '';
       const basePrefix = message.pipelineBuild ? message.promptPrefix : message.pipeline ? getTurnExtrasMod().ARCHITECT_PREFIX : '';
-      const combinedPrefix = [profilePrefix, policyHookContext, planPrefix, basePrefix, mentionContext.directivePrefix].filter(Boolean).join('\n\n') || undefined;
+      const combinedPrefix = [profilePrefix, policyHookContext, planPrefix, basePrefix, queuedReplyPrefix, mentionContext.directivePrefix].filter(Boolean).join('\n\n') || undefined;
       const postTurnActive = Boolean(this.deps.postTurnStore && this.deps.postTurnStore.resolveForProject(this.chat.projectId || 'default', { legacyVerifyCommand: verifyCommand }).mode !== 'off');
       const extras = message.pipelineBuild ? { promptPrefix: combinedPrefix, promptSuffix: message.promptSuffix }
         : message.pipeline ? { promptPrefix: combinedPrefix, promptSuffix: undefined }
@@ -5801,7 +5848,7 @@ class ChatRun {
         allowCloud: () => {
           if (!router) return false;
           const wantsEmote = statusWording() === 'emote';
-          const wantsReaction = vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('promptReactions', true) !== false;
+          const wantsReaction = promptReactionsActive();
           if (!wantsEmote && !wantsReaction) return false;
           if (router.getLocalModel?.()) return true;
           try {
@@ -5821,7 +5868,7 @@ class ChatRun {
         },
         onTapback: (ev) => {
           if (this.disposed || !ev?.emoji) return;
-          if (vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('promptReactions', true) === false) return;
+          if (!promptReactionsActive()) return;
           const replyAt = this.activeAssistantMessage ? this.chat.messages.lastIndexOf(this.activeAssistantMessage) : this.chat.messages.length;
           const userAt = this.chat.messages.slice(0, replyAt).findLastIndex((entry) => entry.role === 'user');
           const user = this.chat.messages[userAt];
@@ -6090,7 +6137,7 @@ function handleSharedHistoryAndSettingsMessage(message, ctx) {
 }
 
 const LAUNCHER_STRICT_BOOL_SETTINGS = Object.freeze({
-  setSystemPromptEnabled: 'systemPromptEnabled', setSessionWarmup: 'sessionWarmup', setAutoContinueOnLimit: 'autoContinueOnLimit',
+  setSystemPromptEnabled: 'systemPromptEnabled', setPureAgentDefaults: 'pureAgentDefaults', setSessionWarmup: 'sessionWarmup', setAutoContinueOnLimit: 'autoContinueOnLimit',
   setWorkspaceSync: 'syncWorkspaceFolders', setEditorShortcuts: 'enableEditorShortcuts', setOpenChatOnStartup: 'openChatOnStartup',
   setOomGuard: 'oomGuard', setAutoUpdateClis: 'autoUpdateClis', setAutoUpdateApps: 'autoUpdateApps',
   setResetNotifications: 'resetNotifications', setCompletionSound: 'completionSound', setReducedEffects: 'reducedEffects',
@@ -6112,6 +6159,7 @@ class ChatWindowHost {
   lastQuotasJson: string;
   investigationBridge: any;
   settingsPane?: LauncherViewProvider;
+  motionExport?: { handleWebviewMessage: (message: unknown) => boolean; dispose: () => void };
   _baseResourceRoots: import('vscode').Uri[];
   _blenderRenders?: Map<string, any>;
   _lastActiveFileKey?: string;
@@ -6179,9 +6227,11 @@ class ChatWindowHost {
     panel.iconPath = { light: vscode.Uri.joinPath(extensionUri, 'media', 'clanker.svg'), dark: vscode.Uri.joinPath(extensionUri, 'media', 'clanker-dark.svg') };
     const webviewBundle = resolveWebviewBundle();
     const devWebviewDir = webviewBundle && !webviewBundle.packaged ? webviewBundle.dir : externalWebviewOutDir();
+    const blenderCacheDir = (() => { try { return getBlenderPreviewMod().cacheRoot(); } catch { return ''; } })();
     this._baseResourceRoots = [
       vscode.Uri.joinPath(extensionUri, 'media'),
       vscode.Uri.file(deps.sessionDir),
+      ...(blenderCacheDir ? [vscode.Uri.file(blenderCacheDir)] : []),
       ...(deps.vendorAssetCache?.cacheRootDir ? [vscode.Uri.file(deps.vendorAssetCache.cacheRootDir)] : []),
       ...(deps.cadSceneCache?.dir ? [vscode.Uri.file(deps.cadSceneCache.dir)] : []),
       ...(devWebviewDir && fs.existsSync(devWebviewDir) ? [vscode.Uri.file(devWebviewDir)] : []),
@@ -6217,6 +6267,7 @@ class ChatWindowHost {
   closePanel() {
     this.typingRequest?.abort();
     this.cancelBlenderRender?.();
+    this.motionExport?.dispose();
     this.atlas?.close();
     if (this.secureDecryptCache) secureTransferHost.clearDecryptCache(this.secureDecryptCache);
     void this.deps.chatWindowManager?.launcherDeps?.stopMicTest?.({ view: this.settingsPane?.view, reason: 'closed' });
@@ -6258,6 +6309,10 @@ class ChatWindowHost {
     if (this.handleLogMessage(message) || this.handleFeedbackMessage(message)) return;
     if (this.deps.vendorAssetCache?.handleWebviewMessage?.(message, { webview: this.panel.webview, vscodeApi: vscode })) return;
     if (this.deps.cadSceneCache?.handleWebviewMessage?.(message, { webview: this.panel.webview, vscodeApi: vscode })) return;
+    if (type === 'motionExport') {
+      this.motionExport ||= require('./lib/motion-export.ts').createMotionExporter({ vscode, post: (reply) => this.panel?.webview.postMessage(reply) });
+      if (this.motionExport.handleWebviewMessage(message)) return;
+    }
     if (!QUIET_MESSAGES.has(type)) log.debug('message', `← ${type}${message?.chatId ? ` (chat ${String(message.chatId).slice(0, 8)})` : ''}`);
     let pending;
     try { pending = this.handleMessage(message); }
@@ -6708,6 +6763,133 @@ class ChatWindowHost {
         break;
       }
       case 'newChat': this.resetToFreshChat(message.projectId); break;
+      case 'scanExternalSessions': {
+        const requestId = typeof message.requestId === 'string' ? message.requestId : null;
+        try {
+          const externalSessions = getExternalSessionsMod();
+          const project = this.deps.projects?.get(this.chat.projectId);
+          const cwd = project?.root || this.deps.workspaceDir || null;
+          const liveChats = [...(this.deps.chatWindowManager?.runs?.values() || [])].map((r) => r.chat).filter(Boolean);
+          const existingChats = externalSessions.collectKnownSessionsFromChatDir(this.deps.chatStore?.dir, liveChats);
+          const client = getClankerdClientMod().getActiveServiceClient('externalSessions', 1);
+          const agents = Array.isArray(message.agents) ? message.agents.filter((a) => typeof a === 'string') : null;
+          const result = await externalSessions.scanExternalSessions({
+            clankerdClient: client,
+            cwd,
+            includeAllFolders: Boolean(message.includeAllFolders),
+            agents: agents && agents.length ? agents : null,
+            existingChats,
+            limit: Number(message.limit) > 0 ? Number(message.limit) : 150,
+          });
+          this.panel?.webview.postMessage({
+            type: 'externalSessionsResult',
+            requestId,
+            cwd,
+            includeAllFolders: Boolean(message.includeAllFolders),
+            ...result,
+          });
+        } catch (err) {
+          this.panel?.webview.postMessage({
+            type: 'externalSessionsResult',
+            requestId,
+            sessions: [],
+            scannedFiles: 0,
+            durationMs: 0,
+            error: err?.message || String(err),
+          });
+        }
+        break;
+      }
+      case 'importExternalSession': {
+        const requestId = typeof message.requestId === 'string' ? message.requestId : null;
+        try {
+          const externalSessions = getExternalSessionsMod();
+          const agent = String(message.agent || '').trim();
+          const sessionId = String(message.sessionId || '').trim();
+          const sourcePath = String(message.path || '').trim();
+          if (!agent || !sessionId || !sourcePath) {
+            throw new Error('Missing external session details.');
+          }
+          const manager = this.deps.chatWindowManager;
+          const liveChats = [...(manager?.runs?.values() || [])].map((r) => r.chat).filter(Boolean);
+          const existingChats = externalSessions.collectKnownSessionsFromChatDir(this.deps.chatStore?.dir, liveChats);
+          let existingId = typeof message.existingChatId === 'string' && message.existingChatId ? message.existingChatId : null;
+          if (!existingId) {
+            for (const c of existingChats) {
+              if (c?.sessions?.[agent]?.id === sessionId || (c?.externalSource?.agent === agent && c?.externalSource?.sessionId === sessionId)) {
+                existingId = c.id || null;
+                break;
+              }
+            }
+          }
+          if (existingId) {
+            const loaded = manager?.runs?.get(existingId)?.chat || this.deps.chatStore.load(existingId);
+            if (loaded) {
+              this.attach(manager.runFor(loaded.id, loaded.projectId));
+              this.postHistory();
+              this.panel?.webview.postMessage({
+                type: 'externalSessionImported',
+                requestId,
+                chatId: loaded.id,
+                title: loaded.title || 'Imported session',
+                agent,
+                messageCount: Array.isArray(loaded.messages) ? loaded.messages.length : 0,
+                alreadyImported: true,
+              });
+              break;
+            }
+          }
+          const client = getClankerdClientMod().getActiveServiceClient('externalSessions', 1);
+          const imported = await externalSessions.importExternalSession({
+            clankerdClient: client,
+            agent,
+            sessionId,
+            path: sourcePath,
+          });
+          const projectId = externalSessions.matchProjectIdForCwd(
+            this.deps.projects?.list?.(),
+            imported.cwd || (typeof message.cwd === 'string' ? message.cwd : null),
+            this.chat.projectId ?? this.deps.defaultProjectId ?? null,
+          );
+          const title = imported.title || (typeof message.title === 'string' && message.title.trim()) || 'External session';
+          const created = this.deps.chatStore.save({
+            ...this.deps.chatStore.create(),
+            projectId,
+            title,
+            ...(imported.gitBranch || message.gitBranch ? { gitBranch: imported.gitBranch || String(message.gitBranch) } : {}),
+            messages: imported.messages,
+            sessions: { [agent]: { id: sessionId, seen: imported.messages.length } },
+            externalSource: {
+              agent,
+              sessionId,
+              path: imported.path,
+              byteOffset: imported.byteOffset,
+              mtimeMs: imported.mtimeMs,
+              ...(typeof imported.turnCount === 'number' ? { turnCount: imported.turnCount } : {}),
+              importedAt: new Date().toISOString(),
+            },
+          });
+          this.deps.notifyHistory?.();
+          this.attach(manager.runFor(created.id, created.projectId));
+          this.postHistory();
+          this.panel?.webview.postMessage({
+            type: 'externalSessionImported',
+            requestId,
+            chatId: created.id,
+            title: created.title || title,
+            agent,
+            messageCount: created.messages.length,
+            alreadyImported: false,
+          });
+        } catch (err) {
+          this.panel?.webview.postMessage({
+            type: 'externalSessionImported',
+            requestId,
+            error: err?.message || String(err),
+          });
+        }
+        break;
+      }
       case 'requestTypingPrefs': this.postTypingPrefs(); break;
       case 'typingCancel': this.typingRequest?.abort(); break;
       case 'typingCheck': await this.checkTyping(message); break;
@@ -7269,6 +7451,7 @@ class ChatWindowHost {
       case 'revealFile': await this.revealFile(message.path, message.fallbackPaths); break;
       case 'previewFile': await this.previewFile(message.path, message.requestId, message.officeLayout === true, message.transcodeAudio === true, message.fallbackPaths, message.imageSize === true, message.bare === true); break;
       case 'blenderRender': await this.handleBlenderRender(message); break;
+      case 'openInSlicer': await this.handleOpenInSlicer(message); break;
       case 'cancelBlenderRender': this.cancelBlenderRender(message.requestId); break;
       case 'copyFilePath': await this.copyFileRef(message.path, message.mode, message.fallbackPaths); break;
       case 'openUrl': {
@@ -7557,6 +7740,16 @@ class ChatWindowHost {
       case 'windowActive': this.deps.chatWindowManager.setActive(this); break;
       case 'micToggle': await this.handleMicToggle(); break;
       case 'micCancel': await this.handleMicCancel(); break;
+      case 'setVoiceTranscriptionMode': {
+        const mode = message.mode === 'live' ? 'live' : 'formatted';
+        void vscode.workspace.getConfiguration('aiChatPanel').update('voiceTranscriptionMode', mode, vscode.ConfigurationTarget.Global);
+        break;
+      }
+      case 'setVoiceCloudflareModel': {
+        const model = message.model === '@cf/deepgram/nova-3' ? '@cf/deepgram/nova-3' : '@cf/openai/whisper-large-v3-turbo';
+        void vscode.workspace.getConfiguration('aiChatPanel').update('voiceCloudflareModel', model, vscode.ConfigurationTarget.Global);
+        break;
+      }
       case 'voiceHotkeyEdge': {
         const phase = message.phase === 'up' ? 'up' : 'down';
         this.deps.onWebviewHotkeyEdge?.(phase);
@@ -9996,7 +10189,7 @@ class ChatWindowHost {
       : (typeof this.deps.chatWindowManager.runForAsync === 'function' ? await this.deps.chatWindowManager.runForAsync(chatId) : this.deps.chatWindowManager.runFor(chatId));
     if (!run || !Array.isArray(uris) || !uris.length) return false;
     const { fileURLToPath } = require('node:url');
-    const ATTACH_EXTS = new Set(['png', 'apng', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'svg', 'bmp', 'ico', 'pdf', 'stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos', 'wav', 'mp3', 'm4a', 'm4b', 'm4r', 'aac', 'ogg', 'oga', 'opus', 'flac', 'aiff', 'aif', 'wma', 'weba', 'mka', 'amr', 'caf', 'alac', 'mp2', 'ac3', 'mp4', 'webm', 'mov', 'doc', 'docx', 'xls', 'xlsx', 'pptx', 'pages', 'numbers', 'key']);
+    const ATTACH_EXTS = new Set(['png', 'apng', 'jpg', 'jpeg', 'webp', 'avif', 'gif', 'svg', 'bmp', 'ico', 'pdf', 'stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'gcode', 'gco', 'nc', 'ngc', 'cnc', 'tap', 'ply', 'splat', 'fbx', 'usd', 'usda', 'usdc', 'usdz', 'vrm', 'tscn', 'escn', 'unity', 'prefab', 'spz', 'glb', 'gltf', 'off', 'amf', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos', 'wav', 'mp3', 'm4a', 'm4b', 'm4r', 'aac', 'ogg', 'oga', 'opus', 'flac', 'aiff', 'aif', 'wma', 'weba', 'mka', 'amr', 'caf', 'alac', 'mp2', 'ac3', 'mp4', 'webm', 'mov', 'doc', 'docx', 'xls', 'xlsx', 'pptx', 'pages', 'numbers', 'key']);
     const attach = [];
     const mention = [];
     for (const raw of uris) {
@@ -10084,8 +10277,13 @@ class ChatWindowHost {
     if (this.panelDisposed || typeof webview?.asWebviewUri !== 'function') return null;
     const realFile = await fs.promises.realpath(file);
     const sessionDir = this.deps.sessionDir;
-    const relative = path.relative(sessionDir, realFile);
-    if (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
+    const isUnder = (rootDir: string) => {
+      if (!rootDir) return false;
+      const rel = path.relative(rootDir, realFile);
+      return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+    };
+    const blenderCacheDir = (() => { try { return getBlenderPreviewMod().cacheRoot(); } catch { return ''; } })();
+    if (isUnder(sessionDir) || isUnder(blenderCacheDir)) {
       const uri = vscode.Uri.file(realFile);
       const version = `preview=${stat.ino}-${stat.mtimeMs}-${stat.ctimeMs}-${stat.size}`;
       return webview.asWebviewUri(versioned ? uri.with({ query: version }) : uri).toString();
@@ -10154,6 +10352,20 @@ class ChatWindowHost {
     });
     watched.pending = read.catch(() => {});
     return read;
+  }
+
+  /** Opens a printable model in the slicer installed on this computer, after a click in the viewer or context menu. */
+  async handleOpenInSlicer(message) {
+    const requestId = message?.requestId;
+    const reply = (data) => this.panel?.webview.postMessage({ type: 'openInSlicerResult', requestId, ...data });
+    if (!requestId || typeof message?.path !== 'string' || !message.path) return reply({ error: 'No file to open' });
+    try {
+      const resolved = await resolveFileRef(message.path, this.deps.workspaceDir, { fallbackRefs: message.fallbackPaths });
+      if (!resolved) return reply({ error: 'File not found' });
+      return reply(await getSlicerMod().openInSlicer(resolved, String(message.slicer || '')));
+    } catch (err) {
+      return reply({ error: err?.message || 'The slicer did not start' });
+    }
   }
 
   /** Renders a photorealistic Blender Cycles preview of a 3D model or `.blend` scene for the active 3D viewport. */
@@ -10342,14 +10554,16 @@ class ChatWindowHost {
           ...(transcript ? { transcript } : {}),
         };
       }
-      if (ext === '.blend') {
+      if (kind === 'cad') {
         try {
-          const glb = await blendToGlb(resolved, { limit: previewLimit });
-          servePath = glb.path;
-          serveMime = 'model/gltf-binary';
-          convertedFormat = 'glb';
+          const glb = await toPreviewGlb(resolved, { limit: previewLimit });
+          if (glb) {
+            servePath = glb.path;
+            serveMime = 'model/gltf-binary';
+            convertedFormat = 'glb';
+          }
         } catch (err) {
-          return reply({ error: err?.message || 'Could not convert .blend for 3D preview.', path: resolved });
+          return reply({ error: err?.message || `Could not convert ${ext} for 3D preview.`, path: resolved });
         }
       }
       if (ext === '.dwg') {
@@ -10373,7 +10587,7 @@ class ChatWindowHost {
         } catch {}
       }
       let hash = '';
-      if (stat.size <= PREVIEW_MAX_BYTES) {
+      if (kind !== 'cad' && stat.size <= PREVIEW_MAX_BYTES) {
         try {
           const h = crypto.createHash('sha256');
           await new Promise<void>((resolve) => {
@@ -10653,7 +10867,7 @@ class ChatWindowHost {
     }
     const previous = isChatImage ? null : readMarkup(safe);
     const original = previous && fs.existsSync(previous.original) ? previous.original : safe;
-    const clean = cleanMarkup({ ...(markup || {}), ...(previous?.sketch ? { sketch: true } : {}), ...(pageNum ? { page: pageNum } : {}), ...(cad ? { cad } : {}), ...(video ? { video } : {}) });
+    const clean = cleanMarkup({ ...(markup || {}), ...(previous?.sketch ? { sketch: true } : {}), ...(pageNum ? { page: pageNum } : {}), ...(cad ? { cad: { ...cad, revision: fs.statSync(original).mtime.toISOString() } } : {}), ...(video ? { video } : {}) });
     if (!clean) return;
     const post = (attachment) => this.panel.webview.postMessage(
       isChatImage || Boolean(cad) || Boolean(video)
@@ -10830,6 +11044,13 @@ class ChatWindowHost {
     const capture = this.deps.voiceCapture;
     if (!capture.isRecording()) return;
     capture.onVolume = null;
+    capture.onPcm = null;
+    const liveSession = capture.liveSession;
+    capture.liveSession = null;
+    if (liveSession) {
+      liveSession.cancel();
+      (capture.owner || this).panel.webview.postMessage({ type: 'voiceLiveCancel' });
+    }
     this.postMic({ state: 'idle' });
     const dir = capture.dir;
     capture.pipeline?.cancel();
@@ -10841,28 +11062,46 @@ class ChatWindowHost {
   /** `hold`: started by the hold-to-talk hotkey, so it ends when the keys are released, not on a pause in speech. */
   async handleMicToggle({ hold = false } = {}) {
     const capture = this.deps.voiceCapture;
-    const cue = vscode.workspace.getConfiguration('aiChatPanel').get('voiceSounds', true); // the window plays a short tone when recording starts and when it ends
+    const cfg = vscode.workspace.getConfiguration('aiChatPanel');
+    const cue = cfg.get('voiceSounds', true); // the window plays a short tone when recording starts and when it ends
+    const liveMode = cfg.get<string>('voiceTranscriptionMode', 'formatted') === 'live';
     if (capture.starting) return; // double click while ffmpeg is still opening the device
     if (!capture.isRecording()) {
       await this.deps.chatWindowManager?.launcherDeps?.stopMicTest?.({ reason: 'dictation' });
-      this.postMic({ state: 'starting' });
+      this.postMic({ state: 'starting', live: liveMode });
       // Live levels go to the window that owns the recording only (ChatWindowManager.broadcastMicVolume).
       const manager = this.deps.chatWindowManager;
       capture.onVolume = (volume) => manager.broadcastMicVolume(volume);
+      capture.onPcm = null;
       let dir = null;
       capture.pipeline?.cancel();
       capture.pipeline = null;
+      capture.liveSession?.cancel();
+      capture.liveSession = null;
       try {
         capture.owner = this; // the window the hotkey ends this recording in; ChatWindowManager.setActive moves it
         dir = voiceArchive.newRecordingDir(this.deps.voiceDir); // audio goes straight to disk here, in parts, and stays 7 days
-        await capture.start({ pauseMedia: vscode.workspace.getConfiguration('aiChatPanel').get('voicePauseMedia', true), dir });
+        await capture.start({ pauseMedia: cfg.get('voicePauseMedia', true), dir });
       } catch (error) {
         if (dir) fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {});
         capture.onVolume = null;
+        capture.onPcm = null;
         this.voiceError(error);
         return;
       }
-      manager.broadcastMic(capture.owner, { state: 'recording', device: capture.device, hold, cue }); // the target may have changed while the microphone opened
+      manager.broadcastMic(capture.owner, { state: 'recording', device: capture.device, hold, cue, live: liveMode }); // the target may have changed while the microphone opened
+      if (liveMode) {
+        this.createLiveDictationSession(dir, capture).then((session) => {
+          if (capture.dir !== dir || !capture.isRecording()) { session.cancel(); return; }
+          capture.liveSession = session;
+          capture.onPcm = (pcm, levels) => session.push(pcm, levels);
+        }).catch((error) => {
+          if (capture.dir === dir && capture.isRecording()) {
+            (capture.owner || this).panel.webview.postMessage({ type: 'voiceError', message: `Live transcription could not start: ${error?.message || error}` });
+          }
+        });
+        return;
+      }
       // From here on every finished 5-minute part is transcribed and cleaned while you keep talking. A short prompt never gets that far.
       // Loading the speech modules and the dictionary takes the extension host's thread for a moment, which stalled the first
       // meter frames. Nothing needs the pipeline for minutes (a part is 5 minutes long), so it waits until the start has settled;
@@ -10877,7 +11116,10 @@ class ChatWindowHost {
     }
 
     capture.onVolume = null;
-    this.postMic({ state: 'processing', cue });
+    capture.onPcm = null;
+    const liveSession = capture.liveSession;
+    capture.liveSession = null;
+    this.postMic({ state: 'processing', cue, live: Boolean(liveSession) });
     const dir = capture.dir;
     const pipeline = capture.pipeline;
     capture.pipeline = null;
@@ -10885,11 +11127,127 @@ class ChatWindowHost {
       await capture.stop();
     } catch (error) {
       pipeline?.cancel();
+      liveSession?.cancel();
+      if (liveSession) this.panel.webview.postMessage({ type: 'voiceLiveCancel' });
       fs.promises.rm(dir, { recursive: true, force: true }).catch(() => {}); // nothing was recorded, so there is nothing to keep
       this.voiceError(error);
       return;
     }
+    if (liveSession) {
+      await this.finishLiveDictation(dir, liveSession);
+      return;
+    }
     await this.dictateFromFolder(dir, pipeline);
+  }
+
+  /** Creates a direct live transcription session that streams words into the composer as the user speaks. */
+  async createLiveDictationSession(dir: string, capture: AnyRecord) {
+    const [, { transcribeBuffer }] = await loadVoiceRouterModules();
+    const { LiveDictationSession } = getVoiceLiveMod();
+    const cfg = vscode.workspace.getConfiguration('aiChatPanel');
+    const rawProvider = String(cfg.get('voiceProvider', 'groq') || 'groq').toLowerCase();
+    const provider = ['groq', 'cloudflare', 'custom', 'local'].includes(rawProvider) ? rawProvider : 'groq';
+    const groqModel = cfg.get<string>('voiceGroqModel', 'whisper-large-v3-turbo') === 'whisper-large-v3'
+      ? 'whisper-large-v3'
+      : 'whisper-large-v3-turbo';
+    const cloudflareModel = cfg.get<string>('voiceCloudflareModel', '@cf/openai/whisper-large-v3-turbo') === '@cf/deepgram/nova-3'
+      ? '@cf/deepgram/nova-3'
+      : '@cf/openai/whisper-large-v3-turbo';
+    const localModel = cfg.get('voiceLocalModel', getLocalSttMod().DEFAULT_LOCAL_MODEL);
+    const ffmpeg = this.deps.voiceCapture.ffmpeg();
+    const projectName = this.deps.projects?.get(this.chat.projectId)?.name || voiceProjectName(this.chat.projectId);
+    const baseTerms = await voiceVocabulary(this.chat.projectId, projectName);
+    const vocabularyPrompt = voiceDictionary.whisperPrompt(baseTerms, { projectName });
+
+    let localSeq = 0;
+    const transcribeWav = async (wav: Buffer, { prompt, signal }: { interim: boolean; prompt: string; signal: AbortSignal }) => {
+      if (provider === 'local') {
+        const tmpFile = path.join(dir, `live-${++localSeq}.wav`);
+        await fs.promises.writeFile(tmpFile, wav);
+        try {
+          return await this.deps.localStt.transcribe(tmpFile, { signal, modelId: localModel, vocabularyPrompt: prompt, ffmpeg });
+        } finally {
+          fs.promises.rm(tmpFile, { force: true }).catch(() => {});
+        }
+      }
+      return transcribeBuffer(wav, {
+        signal,
+        vocabularyPrompt: prompt,
+        provider,
+        model: groqModel,
+        cloudflareModel,
+        filename: 'live-chunk.wav',
+      });
+    };
+
+    const useCloudflareWs = provider === 'cloudflare'
+      && cloudflareModel === '@cf/deepgram/nova-3'
+      && Boolean(process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN);
+
+    return new LiveDictationSession({
+      transcribeWav,
+      vocabularyPrompt,
+      isLocal: provider === 'local',
+      cloudflareWs: useCloudflareWs ? {
+        accountId: process.env.CLOUDFLARE_ACCOUNT_ID,
+        apiToken: process.env.CLOUDFLARE_API_TOKEN,
+        model: cloudflareModel,
+      } : null,
+      onUpdate: ({ committed, interim, state }) => {
+        const target = capture.owner || this;
+        target.panel.webview.postMessage({ type: 'voiceLiveDelta', committed, interim, state });
+      },
+      onError: (err) => {
+        const target = capture.owner || this;
+        target.panel.webview.postMessage({ type: 'voiceError', message: `Live transcription error: ${err.message}` });
+      },
+    });
+  }
+
+  /** Flushes any trailing speech in a live dictation session and finalizes the composer draft without a Stage 2 LLM pass. */
+  async finishLiveDictation(dir: string, liveSession: AnyRecord) {
+    try {
+      const { text, rawTranscript } = await liveSession.finish();
+      const finalText = String(text || '').trim();
+      if (!finalText) {
+        // Fallback: if speech happened right before stop before VAD triggered, transcribe the saved audio once directly without LLM cleanup.
+        const segs = voiceArchive.segmentFiles(dir);
+        if (segs.length) {
+          const [, { transcribeAudio }] = await loadVoiceRouterModules();
+          const cfg = vscode.workspace.getConfiguration('aiChatPanel');
+          const rawProvider = String(cfg.get('voiceProvider', 'groq') || 'groq').toLowerCase();
+          const provider = ['groq', 'cloudflare', 'custom', 'local'].includes(rawProvider) ? rawProvider : 'groq';
+          const groqModel = cfg.get<string>('voiceGroqModel', 'whisper-large-v3-turbo') === 'whisper-large-v3'
+            ? 'whisper-large-v3'
+            : 'whisper-large-v3-turbo';
+          const cloudflareModel = cfg.get<string>('voiceCloudflareModel', '@cf/openai/whisper-large-v3-turbo') === '@cf/deepgram/nova-3'
+            ? '@cf/deepgram/nova-3'
+            : '@cf/openai/whisper-large-v3-turbo';
+          const localModel = cfg.get('voiceLocalModel', getLocalSttMod().DEFAULT_LOCAL_MODEL);
+          const ffmpeg = this.deps.voiceCapture.ffmpeg();
+          const fallbackText = String(provider === 'local'
+            ? await this.deps.localStt.transcribe(segs[0], { modelId: localModel, ffmpeg })
+            : await transcribeAudio(segs[0], { provider, model: groqModel, cloudflareModel }) || '').trim();
+          if (fallbackText) {
+            voiceArchive.finishRecording(dir, { cleaned: fallbackText, raw: fallbackText, partial: false, cleanupFailed: false });
+            this.postMic({ state: 'idle' });
+            this.panel.webview.postMessage({ type: 'voiceLiveComplete', text: fallbackText, rawTranscript: fallbackText });
+            return;
+          }
+        }
+        voiceArchive.updateMeta(dir, { status: 'empty' });
+        this.postMic({ state: 'idle' });
+        this.panel.webview.postMessage({ type: 'voiceLiveCancel' });
+        this.panel.webview.postMessage({ type: 'voiceError', message: 'No speech detected. Try recording again.' });
+        return;
+      }
+      voiceArchive.finishRecording(dir, { cleaned: finalText, raw: rawTranscript || finalText, partial: false, cleanupFailed: false });
+      this.postMic({ state: 'idle' });
+      this.panel.webview.postMessage({ type: 'voiceLiveComplete', text: finalText, rawTranscript: rawTranscript || finalText });
+    } catch (error) {
+      this.panel.webview.postMessage({ type: 'voiceLiveCancel' });
+      this.voiceError(new Error(`${error.message} Your recording is kept in ${dir} for 7 days ("Clanker Controller: Recover Voice Recording" retries).`));
+    }
   }
 
   /** Speech to text and cleanup for one recording folder, as a job that can run during the recording (lib/voice-archive.js). */
@@ -10901,6 +11259,9 @@ class ChatWindowHost {
     const groqModel = cfg.get<string>('voiceGroqModel', 'whisper-large-v3-turbo') === 'whisper-large-v3'
       ? 'whisper-large-v3'
       : 'whisper-large-v3-turbo';
+    const cloudflareModel = cfg.get<string>('voiceCloudflareModel', '@cf/openai/whisper-large-v3-turbo') === '@cf/deepgram/nova-3'
+      ? '@cf/deepgram/nova-3'
+      : '@cf/openai/whisper-large-v3-turbo';
     const localModel = cfg.get('voiceLocalModel', getLocalSttMod().DEFAULT_LOCAL_MODEL);
     const ffmpeg = this.deps.voiceCapture.ffmpeg();
     const projectName = this.deps.projects?.get(this.chat.projectId)?.name || voiceProjectName(this.chat.projectId);
@@ -10920,7 +11281,7 @@ class ChatWindowHost {
     const canClean = textProviders?.local || textProviders?.groq || textProviders?.cloudflare || customReady || groqAccount?.snapshot?.().source;
     const rawTranscribe = provider === 'local'
       ? (file, signal) => this.deps.localStt.transcribe(file, { signal, modelId: localModel, vocabularyPrompt, ffmpeg })
-      : (file, signal) => transcribeAudio(file, { signal, vocabularyPrompt, provider, model: groqModel });
+      : (file, signal) => transcribeAudio(file, { signal, vocabularyPrompt, provider, model: groqModel, cloudflareModel });
     const transcribe = bypassTrim ? rawTranscribe : voiceArchive.withSilenceTrim(rawTranscribe, {
       ffmpeg, format: provider === 'local' ? 'wav' : 'flac', tailOnly: false, minBytes: 12000,
       detectSpeechEnd: (file, signal) => this.deps.localStt?.speechEnd(file, signal),
@@ -11268,6 +11629,7 @@ class ChatWindowHost {
     const mediaAsset = (name) => webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', name));
     const composerFeaturesUri = mediaScript('composer-features.js');
     const composerMentionsUri = mediaScript('composer-mentions.js');
+    const composerMarkdownUri = mediaScript('composer-markdown.js');
     const typingAssistUri = mediaScript('typing-assist.js');
     const webviewBundle = resolveWebviewBundle();
     const webviewUiUri = webviewBundle
@@ -11460,7 +11822,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
     </div>
   </div>
 
-  <script nonce="${nonce}">window.CLANKER_MARK = ${JSON.stringify(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-dark.svg')).toString())}; window.MODEL_CATALOG = ${JSON.stringify(getModelCatalog())}; window.AVAILABLE_MODELS = ${JSON.stringify(getAvailableModels().filter((entry) => this.deps.cliAccounts?.isEnabled(entry.agent) !== false))}; window.TIME_PREFS = ${timePrefs()}; window.TOOL_PREFS = ${JSON.stringify({ openFailed: openFailedToolCards() })}; window.SUGGEST_ACTIVE_FILE = ${JSON.stringify(suggestActiveFileEnabled())}; window.DETAIL_LEVEL = ${detailLevel()}; window.CLANKER_VOLUME = ${mediaVolume()}; window.CHAT_FOLDERS_ENABLED = ${JSON.stringify(chatFoldersEnabled())}; window.RAIL_LIMITS = ${JSON.stringify(railLimits())}; window.SIDEBAR_CONTROLS = ${JSON.stringify(SIDEBAR_CONTROLS)}; window.SIDEBAR_ENABLED = ${JSON.stringify(sidebarControls())}; window.ANTIGRAVITY_RING = ${JSON.stringify(antigravityRing())}; window.USAGE_RING_VISIBILITY = ${JSON.stringify(usageRingVisibility()).replace(/</g, '\\u003c')}; window.CAD_UP_AXIS = ${JSON.stringify(cadUpAxis())}; window.CAD_AUTO_ORIENT = ${JSON.stringify(cadAutoOrient())}; window.CAD_PROGRAM_ORIENTATIONS = ${JSON.stringify(cadProgramOrientations()).replace(/</g, '\\u003c')}; window.CAD_STYLE_PROJECTIONS = ${JSON.stringify(cadStyleProjections()).replace(/</g, '\\u003c')}; window.CAD_DETECTED_PROGRAMS = ${JSON.stringify(detectedCadPrograms()).replace(/</g, '\\u003c')}; window.CAD_PROGRAM_LIBRARY = ${JSON.stringify(listCadProgramDefaults()).replace(/</g, '\\u003c')}; window.SCHEDULE_MODE = ${JSON.stringify(this.deps.getScheduleMode?.() || 'reset')}; window.VOICE_SILENCE_MS = ${Math.max(0, Number(vscode.workspace.getConfiguration('aiChatPanel').get('voiceAutoStopSeconds', 0)) || 0) * 1000}; window.VOICE_HOTKEY_STATE = ${JSON.stringify({ hotkey: String(vscode.workspace.getConfiguration('aiChatPanel').get('voiceHotkey', '') || '').trim() || 'F9', mode: vscode.workspace.getConfiguration('aiChatPanel').get<string>('voiceHotkeyMode', 'toggle') === 'hold' ? 'hold' : 'toggle' }).replace(/</g, '\\u003c')}; window.INITIAL_QUEUE_LOADING = ${JSON.stringify(initialQueueLoading)}; window.FILE_MANAGER_LABEL = ${JSON.stringify(fileManagerLabel())}; window.COMPOSER_LAYOUT = ${JSON.stringify(this.settingsPane?.getComposerLayout() || null).replace(/</g, '\\u003c')}; window.QUEUE_HEIGHT = ${JSON.stringify(this.settingsPane?.getQueueHeight() ?? null)};</script>
+  <script nonce="${nonce}">window.CLANKER_MARK = ${JSON.stringify(webview.asWebviewUri(vscode.Uri.joinPath(this.extensionUri, 'media', 'clanker-dark.svg')).toString())}; window.MODEL_CATALOG = ${JSON.stringify(getModelCatalog())}; window.AVAILABLE_MODELS = ${JSON.stringify(getAvailableModels().filter((entry) => this.deps.cliAccounts?.isEnabled(entry.agent) !== false))}; window.TIME_PREFS = ${timePrefs()}; window.TOOL_PREFS = ${JSON.stringify({ openFailed: openFailedToolCards() })}; window.SUGGEST_ACTIVE_FILE = ${JSON.stringify(suggestActiveFileEnabled())}; window.DETAIL_LEVEL = ${detailLevel()}; window.CLANKER_VOLUME = ${mediaVolume()}; window.CHAT_FOLDERS_ENABLED = ${JSON.stringify(chatFoldersEnabled())}; window.RAIL_LIMITS = ${JSON.stringify(railLimits())}; window.SIDEBAR_CONTROLS = ${JSON.stringify(SIDEBAR_CONTROLS)}; window.SIDEBAR_ENABLED = ${JSON.stringify(sidebarControls())}; window.ANTIGRAVITY_RING = ${JSON.stringify(antigravityRing())}; window.USAGE_RING_VISIBILITY = ${JSON.stringify(usageRingVisibility()).replace(/</g, '\\u003c')}; window.CAD_UP_AXIS = ${JSON.stringify(cadUpAxis())}; window.CAD_AUTO_ORIENT = ${JSON.stringify(cadAutoOrient())}; window.CAD_PROGRAM_ORIENTATIONS = ${JSON.stringify(cadProgramOrientations()).replace(/</g, '\\u003c')}; window.CAD_STYLE_PROJECTIONS = ${JSON.stringify(cadStyleProjections()).replace(/</g, '\\u003c')}; window.CAD_DETECTED_PROGRAMS = ${JSON.stringify(detectedCadPrograms()).replace(/</g, '\\u003c')}; window.CAD_PROGRAM_LIBRARY = ${JSON.stringify(listCadProgramDefaults()).replace(/</g, '\\u003c')}; window.INSTALLED_SLICERS = ${JSON.stringify(getSlicerMod().findSlicers().map(({ id, label, icon }) => ({ id, label, icon }))).replace(/</g, '\\u003c')}; window.SCHEDULE_MODE = ${JSON.stringify(this.deps.getScheduleMode?.() || 'reset')}; window.VOICE_SILENCE_MS = ${Math.max(0, Number(vscode.workspace.getConfiguration('aiChatPanel').get('voiceAutoStopSeconds', 0)) || 0) * 1000}; window.VOICE_HOTKEY_STATE = ${JSON.stringify({ hotkey: String(vscode.workspace.getConfiguration('aiChatPanel').get('voiceHotkey', '') || '').trim() || 'F9', mode: vscode.workspace.getConfiguration('aiChatPanel').get<string>('voiceHotkeyMode', 'toggle') === 'hold' ? 'hold' : 'toggle' }).replace(/</g, '\\u003c')}; window.INITIAL_QUEUE_LOADING = ${JSON.stringify(initialQueueLoading)}; window.FILE_MANAGER_LABEL = ${JSON.stringify(fileManagerLabel())}; window.COMPOSER_LAYOUT = ${JSON.stringify(this.settingsPane?.getComposerLayout() || null).replace(/</g, '\\u003c')}; window.QUEUE_HEIGHT = ${JSON.stringify(this.settingsPane?.getQueueHeight() ?? null)};</script>
   <script nonce="${nonce}">window.PROVIDERS = ${JSON.stringify(providers.displayList()).replace(/</g, '\\u003c')}; window.ACP_AGENTS = ${JSON.stringify(listAcpAgentsForUi(readAcpAgentsSetting())).replace(/</g, '\\u003c')}; window.ACP_PRESETS = ${JSON.stringify(getAcpPresetsMod().ACP_STARTER_PRESETS).replace(/</g, '\\u003c')};</script>
   <script nonce="${nonce}">window.CLANKER_GLASS_RENDERING = ${JSON.stringify(vscode.workspace.getConfiguration('aiChatPanel').get('glassRendering') || 'auto').replace(/</g, '\\u003c')}; window.STATUS_WORDING = ${JSON.stringify(statusWording())}; window.CTRL_ENTER_BEHAVIOR = ${JSON.stringify(ctrlEnterBehavior())}; window.WELCOME_PRESET_DONE = ${JSON.stringify(this.deps.getWelcomePresetDone ? this.deps.getWelcomePresetDone() !== false : true)};</script>
   <script nonce="${nonce}">{ if (typeof acquireVsCodeApi === 'function') { const api = acquireVsCodeApi(); window.acquireVsCodeApi = () => api; } } /* a webview may acquire the API once; TS foundation, chat and rail share it */</script>
@@ -11488,6 +11850,7 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   <script defer nonce="${nonce}" src="${statusWordsUri}"></script>
   <script defer nonce="${nonce}" src="${composerFeaturesUri}"></script>
   <script defer nonce="${nonce}" src="${composerMentionsUri}"></script>
+  <script defer nonce="${nonce}" src="${composerMarkdownUri}"></script>
   <script defer nonce="${nonce}" src="${typingAssistUri}"></script>
   ${rail ? `<script defer nonce="${nonce}" src="${railDragUri}"></script>` : ''}
   <script defer nonce="${nonce}" src="${scriptUri}"></script>
@@ -13521,11 +13884,13 @@ class ChatWindowManager {
   webviewOptions() {
     const webviewBundle = resolveWebviewBundle();
     const devWebviewDir = webviewBundle && !webviewBundle.packaged ? webviewBundle.dir : externalWebviewOutDir();
+    const blenderCacheDir = (() => { try { return getBlenderPreviewMod().cacheRoot(); } catch { return ''; } })();
     return {
       enableScripts: true,
       localResourceRoots: [
         vscode.Uri.joinPath(this.extensionUri, 'media'),
         vscode.Uri.file(this.deps.sessionDir),
+        ...(blenderCacheDir ? [vscode.Uri.file(blenderCacheDir)] : []),
         ...(this.deps.vendorAssetCache?.cacheRootDir ? [vscode.Uri.file(this.deps.vendorAssetCache.cacheRootDir)] : []),
         ...(this.deps.cadSceneCache?.dir ? [vscode.Uri.file(this.deps.cadSceneCache.dir)] : []),
         ...(devWebviewDir && fs.existsSync(devWebviewDir) ? [vscode.Uri.file(devWebviewDir)] : []),
@@ -14056,6 +14421,7 @@ class LauncherViewProvider {
       case 'newChatWindow': this.deps.chatWindowManager.open(undefined, { detached: true }); break; // the rail's button: another chat, in an editor tab
       case 'openScheduled': this.showInChat('openQueue'); break;
       case 'openHistory': this.showInChat('openHistory'); break;
+      case 'openExternalSessions': this.showInChat('openHistory', { openExternalSessions: true, closeSettings: true }); break;
       case 'openSettings': this.showInChat('openSettings'); break;
       case 'openChat': this.deps.chatWindowManager.open(message.id); break;
       case 'openBranchTree': this.showInChat('openBranchTree', { chatId: message.chatId }); break;
@@ -14176,6 +14542,63 @@ class LauncherViewProvider {
           void vscode.workspace.getConfiguration('aiChatPanel').update('systemPrompt', stored, vscode.ConfigurationTarget.Global);
         }
         break;
+      case 'setPromptInjection': {
+        const cfg = vscode.workspace.getConfiguration('aiChatPanel');
+        const piMod = getPromptInjectionsMod();
+        const snap = promptInjectionsSnapshot();
+        const id = String(message.id || '');
+        const hasEnabled = typeof message.enabled === 'boolean';
+        const hasText = typeof message.text === 'string';
+        const updateOverrides = (patch: Record<string, unknown>) => {
+          const cur = piMod.normalizePromptInjectionsOverrides(cfg.get('promptInjections', {}));
+          const merged = { ...cur, ...patch };
+          const cleaned: Record<string, unknown> = {};
+          if (merged.generativeUiText) cleaned.generativeUiText = merged.generativeUiText;
+          if (merged.settingsHintEnabled === false) cleaned.settingsHintEnabled = false;
+          if (merged.settingsHintText) cleaned.settingsHintText = merged.settingsHintText;
+          if (merged.previewHintEnabled === false) cleaned.previewHintEnabled = false;
+          if (merged.previewHintText) cleaned.previewHintText = merged.previewHintText;
+          if (merged.reactionsContextText) cleaned.reactionsContextText = merged.reactionsContextText;
+          void cfg.update('promptInjections', cleaned, vscode.ConfigurationTarget.Global);
+        };
+        if (id === 'systemPrompt') {
+          if (hasEnabled) void cfg.update('systemPromptEnabled', message.enabled, vscode.ConfigurationTarget.Global);
+          if (hasText) {
+            const cleaned = cleanPrompt(message.text);
+            const stored = cleaned === snap.items.systemPrompt.defaultText ? '' : cleaned;
+            void cfg.update('systemPrompt', stored, vscode.ConfigurationTarget.Global);
+          }
+        } else if (id === 'generativeUi') {
+          if (hasEnabled) void cfg.update('capabilitiesHint', message.enabled, vscode.ConfigurationTarget.Global);
+          if (hasText) {
+            const cleaned = piMod.cleanInjectionText(message.text);
+            updateOverrides({ generativeUiText: cleaned === snap.items.generativeUi.defaultText ? '' : cleaned });
+          }
+        } else if (id === 'settingsHint') {
+          const patch: Record<string, unknown> = {};
+          if (hasEnabled) patch.settingsHintEnabled = message.enabled;
+          if (hasText) {
+            const cleaned = piMod.cleanInjectionText(message.text);
+            patch.settingsHintText = cleaned === snap.items.settingsHint.defaultText ? '' : cleaned;
+          }
+          if (Object.keys(patch).length) updateOverrides(patch);
+        } else if (id === 'previewHint') {
+          const patch: Record<string, unknown> = {};
+          if (hasEnabled) patch.previewHintEnabled = message.enabled;
+          if (hasText) {
+            const cleaned = piMod.cleanInjectionText(message.text);
+            patch.previewHintText = cleaned === snap.items.previewHint.defaultText ? '' : cleaned;
+          }
+          if (Object.keys(patch).length) updateOverrides(patch);
+        } else if (id === 'reactions') {
+          if (hasEnabled) void cfg.update('promptReactions', message.enabled, vscode.ConfigurationTarget.Global);
+          if (hasText) {
+            const cleaned = piMod.cleanInjectionText(message.text);
+            updateOverrides({ reactionsContextText: cleaned === snap.items.reactions.defaultText ? '' : cleaned });
+          }
+        }
+        break;
+      }
       case 'setFormattingPrompt':
         if (typeof message.text === 'string') {
           const cleaned = cleanFormattingPrompt(message.text);
@@ -14692,6 +15115,16 @@ class LauncherViewProvider {
           .update('groqTextModel', message.model, vscode.ConfigurationTarget.Global);
         break;
       }
+      case 'setVoiceTranscriptionMode': {
+        const mode = message.mode === 'live' ? 'live' : 'formatted';
+        void vscode.workspace.getConfiguration('aiChatPanel').update('voiceTranscriptionMode', mode, vscode.ConfigurationTarget.Global);
+        break;
+      }
+      case 'setVoiceCloudflareModel': {
+        const model = message.model === '@cf/deepgram/nova-3' ? '@cf/deepgram/nova-3' : '@cf/openai/whisper-large-v3-turbo';
+        void vscode.workspace.getConfiguration('aiChatPanel').update('voiceCloudflareModel', model, vscode.ConfigurationTarget.Global);
+        break;
+      }
       case 'setVoiceGroqModel': {
         const model = message.model === 'whisper-large-v3' ? 'whisper-large-v3' : 'whisper-large-v3-turbo';
         void vscode.workspace.getConfiguration('aiChatPanel').update('voiceGroqModel', model, vscode.ConfigurationTarget.Global);
@@ -14887,6 +15320,7 @@ class LauncherViewProvider {
       openFailedToolCards: openFailedToolCards(),
       suggestActiveFile: suggestActiveFileEnabled(),
       systemPrompt: systemPromptConfig(),
+      promptInjections: promptInjectionsSnapshot(),
       formattingPrompt: formattingPromptConfig(),
       detailLevel: detailLevel(),
       statusWording: statusWording(),
@@ -16702,17 +17136,17 @@ function activate(context: import('vscode').ExtensionContext) {
       let servePath = filePath;
       let serveMime = ATTACHMENT_TYPES[ext] || 'application/octet-stream';
       let convertedFormat = ext.slice(1);
-      if (ext === '.blend') {
-        const glb = await blendToGlb(filePath, { limit: previewLimit });
+      const glb = await toPreviewGlb(filePath, { limit: previewLimit });
+      if (glb) {
         servePath = glb.path;
         serveMime = 'model/gltf-binary';
         convertedFormat = 'glb';
       }
       const serveStat = servePath === filePath ? stat : await fs.promises.stat(servePath);
       if (serveStat.size > previewLimit) return null;
-      const bytes = await fs.promises.readFile(servePath);
       return {
-        uri: `data:${serveMime};base64,${bytes.toString('base64')}`,
+        servePath,
+        serveMime,
         name: path.basename(filePath),
         path: filePath,
         size: stat.size,
@@ -16733,7 +17167,9 @@ function activate(context: import('vscode').ExtensionContext) {
       upAxis: cadUpAxis(),
       autoOrient: cadAutoOrient(),
       programOrientations: cadProgramOrientations(),
+      slicers: getSlicerMod().findSlicers().map(({ id, label, icon }) => ({ id, label, icon })),
     }),
+    onOpenSlicer: ({ path: filePath, slicer }) => getSlicerMod().openInSlicer(filePath, slicer),
     resolveCadFile: resolveCadForStage,
     getGithubRefs: () => getGithubRefs(SESSION_DIR),
     onOpenFile: (filePath) => {
@@ -16756,8 +17192,13 @@ function activate(context: import('vscode').ExtensionContext) {
     onAttachCadView: ({ chatId, path: filePath, name, snap }) => {
       const host = (chatId && [...(chatWindowManager?.hosts || [])].find((h) => h.run?.chat?.id === chatId)) || chatWindowManager?.activeHost?.();
       if (!host) return;
+      // A captured view goes the same way as one from the chat: picture, exact camera and moment as an attachment.
+      if (snap?.dataUrl && snap.cad && filePath && typeof host.saveMarkup === 'function') {
+        void host.saveMarkup({ chatId: host.run?.chat?.id, path: filePath, data: snap.dataUrl, markup: { width: snap.width, height: snap.height, items: [] }, cad: snap.cad, source: 'chat' });
+        return;
+      }
       const shown = name || path.basename(filePath || 'model');
-      const meta = snap?.metadata || null;
+      const meta = snap?.metadata || snap?.cad || null;
       const metaSummary = meta
         ? [
             `CAD Stage view${meta.format ? ` (${meta.format})` : ''}: ${filePath || shown}`,
@@ -17723,7 +18164,8 @@ function activate(context: import('vscode').ExtensionContext) {
   const publishRunnerSettings = () => {
     try {
       const sp = systemPromptConfig();
-      headlessRunner.publishSettings({ sessionDir: SESSION_DIR, recoveryDir: recovery.dir, workspaceDir, models: getModels(), permissionMode: getPermissionMode(), systemPromptEnabled: sp.enabled, systemPrompt: sp.text, modelPrompts: cliHub.prompts, modelSettings: cliHub.modelSettings, catalog: cliHub.fetched, favorites: getModelCatalog(),
+      const pi = promptInjectionsSnapshot();
+      headlessRunner.publishSettings({ sessionDir: SESSION_DIR, recoveryDir: recovery.dir, workspaceDir, models: getModels(), permissionMode: getPermissionMode(), systemPromptEnabled: !pi.pureAgentDefaults && sp.enabled, systemPrompt: sp.text, modelPrompts: cliHub.prompts, modelSettings: cliHub.modelSettings, catalog: cliHub.fetched, favorites: getModelCatalog(),
         boundedHandoff: vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('boundedHandoff', false),
         compactAtTokens: vscode.workspace.getConfiguration('aiChatPanel').get('compactAtTokens', 0),
         cliTelemetry: cliTelemetryEnabled(), enabledAgents: providers.ids().filter((agent) => cliAccounts.isEnabled(agent) !== false) });
@@ -17946,6 +18388,10 @@ function activate(context: import('vscode').ExtensionContext) {
     const groqModel = voiceConfig().get<string>('voiceGroqModel', 'whisper-large-v3-turbo') === 'whisper-large-v3'
       ? 'whisper-large-v3'
       : 'whisper-large-v3-turbo';
+    const cloudflareModel = voiceConfig().get<string>('voiceCloudflareModel', '@cf/openai/whisper-large-v3-turbo') === '@cf/deepgram/nova-3'
+      ? '@cf/deepgram/nova-3'
+      : '@cf/openai/whisper-large-v3-turbo';
+    const transcriptionMode = voiceConfig().get<string>('voiceTranscriptionMode', 'formatted') === 'live' ? 'live' : 'formatted';
     const localModel = voiceConfig().get('voiceLocalModel', getLocalSttMod().DEFAULT_LOCAL_MODEL);
     const savedHotkey = voiceConfig().get('voiceHotkey', '');
     const editorShortcutsEnabled = vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('enableEditorShortcuts', false) === true;
@@ -17963,7 +18409,7 @@ function activate(context: import('vscode').ExtensionContext) {
         socket: { listening: Boolean(dictateSocket.server), scriptPath: dictateScriptPath || path.join(os.homedir(), '.clanker', 'clanker-dictate') },
       },
       conflicts,
-      provider, groqModel, localModel,
+      provider, groqModel, cloudflareModel, transcriptionMode, localModel,
       cloudflareConnected: Boolean(process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN),
       customProvider: {
         baseUrl: String(voiceConfig().get('customProviderBaseUrl', '') || '').trim(),
@@ -18112,7 +18558,7 @@ function activate(context: import('vscode').ExtensionContext) {
         }
         void launcher?.pushFleet();
       }
-      if (event.affectsConfiguration('aiChatPanel.systemPromptEnabled') || event.affectsConfiguration('aiChatPanel.systemPrompt')) {
+      if (['systemPromptEnabled', 'systemPrompt', 'pureAgentDefaults', 'promptInjections', 'capabilitiesHint', 'promptReactions'].some((name) => event.affectsConfiguration(`aiChatPanel.${name}`))) {
         void launcher?.pushFleet();
         for (const host of chatWindowManager.hosts) void host.settingsPane?.pushFleet();
       }
@@ -18126,7 +18572,7 @@ function activate(context: import('vscode').ExtensionContext) {
         for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'mediaVolume', volume: vol });
         void launcher.sendFleet(false);
       }
-      if (['voiceHotkey', 'voiceHotkeyMode', 'voiceSounds', 'voicePauseMedia', 'voiceMicDevice', 'voiceProvider', 'voiceGroqModel', 'voiceLocalModel', 'customProviderBaseUrl', 'customProviderWhisperModel', 'customProviderChatModel'].some((name) => event.affectsConfiguration(`aiChatPanel.${name}`))) {
+      if (['voiceHotkey', 'voiceHotkeyMode', 'voiceSounds', 'voicePauseMedia', 'voiceMicDevice', 'voiceProvider', 'voiceTranscriptionMode', 'voiceGroqModel', 'voiceCloudflareModel', 'voiceLocalModel', 'customProviderBaseUrl', 'customProviderWhisperModel', 'customProviderChatModel'].some((name) => event.affectsConfiguration(`aiChatPanel.${name}`))) {
         void syncCustomProviderEnv().then(() => broadcastVoice());
       }
       if (event.affectsConfiguration('aiChatPanel.localTextModel') || event.affectsConfiguration('aiChatPanel.groqTextModel')) {
@@ -18168,7 +18614,7 @@ function activate(context: import('vscode').ExtensionContext) {
   try {
     const previewLauncher = clankerPreview.publish();
     const previewWrapper = path.join(path.dirname(previewLauncher), clankerPreview.WRAPPER);
-    previewToolHint = `Clanker 2D/3D preview: run \`"${previewWrapper}" render|sheet|inspect|validate <file>\` (or \`node "${previewLauncher}" ...\`) to screenshot or validate 3D CAD (STL/STEP/IGES/3MF/OBJ/GLB/PLY) and 2D drawings/PCBs (DXF/DWG/Gerber/Excellon/SVG). --mode studio|clay|xray|wireframe|hairline|cartoon, --view, --section, --explode, --crop-to-content, --out; \`--help\` lists every flag.`;
+    previewToolHint = `Clanker 2D/3D preview: run \`"${previewWrapper}" render|sheet|animate|inspect|validate <file>\` (or \`node "${previewLauncher}" ...\`) to screenshot or validate 3D CAD (STL/STEP/IGES/3MF/OBJ/GLB/PLY/SPLAT), game and film scenes (Godot .tscn, Unity .unity/.prefab, FBX, USD, .blend) and 2D drawings/PCBs (DXF/DWG/Gerber/Excellon/SVG). --mode studio|clay|xray|wireframe|hairline|cartoon|pbr|matcap, --check thickness|draft|clearance|overhang, --compare <old file>, --view, --section, --explode, --crop-to-content, --out; \`animate --out x.mp4\` films a clip or turntable; \`--help\` lists every flag.`;
   } catch { /* the preview helper is optional */ }
   let settingsFileTimer;
   context.subscriptions.push(

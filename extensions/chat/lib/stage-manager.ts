@@ -54,10 +54,20 @@ interface CadStageModel {
   sourceHint?: string;
 }
 
+interface InstalledSlicerInfo {
+  id: string;
+  label: string;
+  icon?: string;
+}
+
 interface RenderCadStageHtmlOptions {
   cspSource?: string;
   styleUri?: string;
+  attachmentDocsCssUri?: string;
   cadParsersUri?: string;
+  cadAnalysisUri?: string;
+  cadLookdevUri?: string;
+  cadPanelsUri?: string;
   cadViewerUri?: string;
   occtJsUri?: string;
   occtWasmUri?: string;
@@ -68,6 +78,7 @@ interface RenderCadStageHtmlOptions {
   upAxis?: string;
   autoOrient?: boolean;
   programOrientations?: Record<string, unknown>;
+  slicers?: InstalledSlicerInfo[];
   revision?: number;
 }
 
@@ -145,6 +156,8 @@ interface VscodeApiLike {
 
 interface ResolvedCadFile {
   uri?: string;
+  servePath?: string;
+  serveMime?: string;
   name?: string;
   path?: string;
   convertedFormat?: string;
@@ -156,6 +169,7 @@ interface CadSettings {
   upAxis?: string;
   autoOrient?: boolean;
   programOrientations?: Record<string, unknown>;
+  slicers?: InstalledSlicerInfo[];
 }
 
 interface GithubRefsServiceLike {
@@ -184,6 +198,7 @@ interface StageManagerOptions {
   getCadSettings?: () => CadSettings | null | undefined;
   getGithubRefs?: () => GithubRefsServiceLike | null | undefined;
   onOpenFile?: (filePath: string) => void;
+  onOpenSlicer?: (payload: { path: string; slicer: string }) => Promise<{ id?: string; message?: string }>;
   onAttachCadView?: (payload: { chatId: string; path: string; name: string; snap: unknown }) => void;
   onQuoteToChat?: (payload: {
     chatId: string;
@@ -353,7 +368,11 @@ function sanitizeSlotId(raw: unknown, fallback: string): string {
 function renderCadStageHtml({
   cspSource = '',
   styleUri = '',
+  attachmentDocsCssUri = '',
   cadParsersUri = '',
+  cadAnalysisUri = '',
+  cadLookdevUri = '',
+  cadPanelsUri = '',
   cadViewerUri = '',
   occtJsUri = '',
   occtWasmUri = '',
@@ -363,6 +382,7 @@ function renderCadStageHtml({
   upAxis = 'z',
   autoOrient = true,
   programOrientations = {},
+  slicers = [],
   revision = 1,
 }: RenderCadStageHtmlOptions = {}): string {
   const nonce = makeNonce();
@@ -375,6 +395,7 @@ function renderCadStageHtml({
     upAxis,
     autoOrient,
     programOrientations,
+    slicers,
     revision,
     occtJsUri,
     occtWasmUri,
@@ -389,6 +410,7 @@ function renderCadStageHtml({
 <meta http-equiv="Content-Security-Policy" content="${csp}">
 <title>${title} — Clanker Stage</title>
 ${styleUri ? `<link rel="stylesheet" href="${escapeHtml(styleUri)}">` : ''}
+${attachmentDocsCssUri ? `<link rel="stylesheet" href="${escapeHtml(attachmentDocsCssUri)}">` : ''}
 <style>
   html, body { height: 100%; margin: 0; padding: 0; overflow: hidden; background: var(--vscode-editor-background, #141519); color: var(--vscode-foreground, #e5e7eb); --stage-font: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-family: var(--stage-font); }
   .cad-stage-root { display: flex; flex-direction: column; height: 100%; width: 100%; }
@@ -412,12 +434,15 @@ ${styleUri ? `<link rel="stylesheet" href="${escapeHtml(styleUri)}">` : ''}
     padding: 2px 6px; border-radius: 6px; background: rgba(128,128,128,0.12);
   }
   .cad-stage-actions { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .cad-stage-slicers { display: inline-flex; align-items: center; gap: 6px; }
+  .cad-stage-slicers:empty { display: none; }
   .cad-stage-btn {
-    appearance: none; height: 26px; padding: 0 10px; border-radius: 7px; cursor: pointer;
+    appearance: none; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 7px; cursor: pointer;
     border: 1px solid var(--vscode-panel-border, rgba(128,128,128,0.24));
     background: transparent; color: inherit; font: 500 11.5px/1 var(--stage-font);
     transition: background 0.14s ease, border-color 0.14s ease;
   }
+  .cad-stage-btn svg { width: 14px; height: 14px; display: block; flex-shrink: 0; border-radius: 3px; }
   .cad-stage-btn:hover { background: rgba(128,128,128,0.12); }
   .cad-stage-btn.is-primary {
     border-color: var(--vscode-focusBorder, #0ea5e9);
@@ -440,6 +465,7 @@ ${styleUri ? `<link rel="stylesheet" href="${escapeHtml(styleUri)}">` : ''}
         <span class="cad-stage-rev" id="cadStageRev">rev ${Number(revision) || 1}</span>
       </div>
       <div class="cad-stage-actions">
+        <span class="cad-stage-slicers" id="cadStageSlicers"></span>
         <button type="button" class="cad-stage-btn" id="cadReloadBtn" title="Reload model from disk">Reload</button>
         <button type="button" class="cad-stage-btn" id="cadFileBtn" title="Open file in editor">Open file</button>
         <button type="button" class="cad-stage-btn is-primary" id="cadQuoteBtn" title="Send current view snapshot to Clanker chat">Send view to chat</button>
@@ -451,19 +477,75 @@ ${styleUri ? `<link rel="stylesheet" href="${escapeHtml(styleUri)}">` : ''}
   </div>
   <script nonce="${nonce}">{ if (typeof acquireVsCodeApi === 'function') { const api = acquireVsCodeApi(); window.acquireVsCodeApi = () => api; } }${mediaRootUri ? ` window.CLANKER_LAZY_ASSETS = Object.assign(window.CLANKER_LAZY_ASSETS || {}, { mediaRoot: ${escapeScriptJson(mediaRootUri)} });` : ''}</script>
   ${cadParsersUri ? `<script nonce="${nonce}" src="${escapeHtml(cadParsersUri)}"></script>` : ''}
+  ${cadAnalysisUri ? `<script nonce="${nonce}" src="${escapeHtml(cadAnalysisUri)}"></script>` : ''}
+  ${cadLookdevUri ? `<script nonce="${nonce}" src="${escapeHtml(cadLookdevUri)}"></script>` : ''}
+  ${cadPanelsUri ? `<script nonce="${nonce}" src="${escapeHtml(cadPanelsUri)}"></script>` : ''}
   ${cadViewerUri ? `<script nonce="${nonce}" src="${escapeHtml(cadViewerUri)}"></script>` : ''}
   <script nonce="${nonce}">
+    (() => {
     const vscode = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : { postMessage() {} };
     const INIT = ${initPayload};
     if (INIT.occtJsUri) window.__CLANKER_OCCT_JS__ = INIT.occtJsUri;
     if (INIT.occtWasmUri) window.__CLANKER_OCCT_WASM__ = INIT.occtWasmUri;
     window.CLANKER_FAST_OCCT = INIT.fastOcct;
+    window.INSTALLED_SLICERS = Array.isArray(INIT.slicers) ? INIT.slicers : [];
     const canvasEl = document.getElementById('cadStageCanvas');
     const titleEl = document.getElementById('cadStageTitle');
     const revEl = document.getElementById('cadStageRev');
+    const slicersEl = document.getElementById('cadStageSlicers');
+    const SLICER_EXT_RE = /\\.(?:stl|3mf|obj|amf|step|stp)$/i;
+    const slicerWaiting = new Map();
+    let slicerSeq = 0;
     let currentModel = INIT.model || {};
     let currentRev = Number(INIT.revision) || 1;
     let viewport = null;
+
+    function requestOpenSlicer(filePath, slicer = '') {
+      const requestId = 'stage-sl-' + (++slicerSeq);
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => { slicerWaiting.delete(requestId); reject(new Error('The slicer did not start')); }, 15000);
+        slicerWaiting.set(requestId, (reply) => { clearTimeout(timer); if (reply.error) reject(new Error(reply.error)); else resolve(reply); });
+        vscode.postMessage({ type: 'openInSlicer', requestId, path: filePath, slicer });
+      });
+    }
+
+    function renderSlicerButtons(model) {
+      if (!slicersEl) return;
+      slicersEl.replaceChildren();
+      const file = model?.filePath || model?.name || '';
+      if (!file || !SLICER_EXT_RE.test(file)) return;
+      const list = Array.isArray(INIT.slicers) ? INIT.slicers.filter((s) => s && s.id && s.label) : [];
+      for (const s of list) {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'cad-stage-btn';
+        btn.dataset.slicer = s.id;
+        if (typeof s.icon === 'string' && s.icon.startsWith('<svg')) {
+          const iconWrap = document.createElement('span');
+          iconWrap.innerHTML = s.icon;
+          btn.append(iconWrap);
+        }
+        const labelEl = document.createElement('span');
+        labelEl.textContent = 'Open in ' + s.label;
+        btn.append(labelEl);
+        btn.title = 'Open ' + (model.name || 'model') + ' in ' + s.label;
+        btn.addEventListener('click', async () => {
+          const base = 'Open in ' + s.label;
+          btn.disabled = true;
+          labelEl.textContent = 'Opening…';
+          try {
+            const res = await requestOpenSlicer(currentModel.filePath || '', s.id);
+            labelEl.textContent = res?.message || ('Opened in ' + s.label);
+            setTimeout(() => { if (btn.isConnected) labelEl.textContent = base; }, 2400);
+          } catch (err) {
+            labelEl.textContent = err?.message || 'Could not open slicer';
+            setTimeout(() => { if (btn.isConnected) labelEl.textContent = base; }, 3200);
+          }
+          btn.disabled = false;
+        });
+        slicersEl.append(btn);
+      }
+    }
 
     function applyCadSettings() {
       if (!window.cadViewer) return;
@@ -484,6 +566,7 @@ ${styleUri ? `<link rel="stylesheet" href="${escapeHtml(styleUri)}">` : ''}
       if (rev) currentRev = rev;
       titleEl.textContent = model.name || 'CAD Stage';
       revEl.textContent = 'rev ' + currentRev;
+      renderSlicerButtons(model);
       if (!window.cadViewer?.createViewport) {
         const empty = document.createElement('div');
         empty.className = 'cad-stage-empty';
@@ -503,6 +586,7 @@ ${styleUri ? `<link rel="stylesheet" href="${escapeHtml(styleUri)}">` : ''}
         sourceHint: model.sourceHint || '',
         onAttachView: (snap) => vscode.postMessage({ type: 'attachCadView', path: model.filePath || '', name: model.name || 'Model', snap }),
         onAnswerSelection: (cad) => vscode.postMessage({ type: 'quoteCadSelection', path: model.filePath || '', name: model.name || 'Model', cad }),
+        onOpenSlicer: ({ path: filePath, slicer }) => requestOpenSlicer(filePath || model.filePath || '', slicer || ''),
       });
       const prev = viewport;
       canvasEl.replaceChildren(next.element);
@@ -531,8 +615,13 @@ ${styleUri ? `<link rel="stylesheet" href="${escapeHtml(styleUri)}">` : ''}
       const msg = event.data;
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'updateCad' && msg.model) mountModel(msg.model, msg.revision || currentRev + 1);
+      else if (msg.type === 'openInSlicerResult' && msg.requestId) {
+        const done = slicerWaiting.get(msg.requestId);
+        if (done) { slicerWaiting.delete(msg.requestId); done(msg); }
+      }
     });
     mountModel(currentModel, currentRev);
+    })();
   </script>
 </body>
 </html>`;
@@ -686,6 +775,7 @@ ${viewCssTag}
   </div>
   ${viewJsTag}
   <script nonce="${nonce}">
+    (() => {
     const vscode = typeof acquireVsCodeApi === 'function' ? acquireVsCodeApi() : { postMessage() {} };
     const GHV = window.ClankerGithubView;
     const state = Object.assign({ repoName: 'GitHub Stage', items: [], releases: [], selectedDetail: null, activeTab: 'prs', query: '' }, ${payload});
@@ -839,6 +929,7 @@ ${viewCssTag}
     renderTabs();
     renderList();
     renderDetail();
+    })();
   </script>
 </body>
 </html>`;
@@ -964,20 +1055,56 @@ function createStageManager(vscodeApi: VscodeApiLike | null | undefined, opts: S
     const resolved: ResolvedCadFile | null = uri
       ? { uri, name: name || path.basename(filePath), ext, size, path: filePath }
       : (opts.resolveCadFile ? await opts.resolveCadFile(filePath) : null);
-    if (!resolved || !resolved.uri) return null;
+    if (!resolved || (!resolved.uri && !resolved.servePath)) return null;
+
+    const stageCacheDir = (() => {
+      try { return (require('./blender-preview.ts') as { cacheRoot: () => string }).cacheRoot(); } catch { return ''; }
+    })();
+    const isUnderDir = (rootDir: string, candidate: string): boolean => {
+      if (!rootDir) return false;
+      const rel = path.relative(rootDir, candidate);
+      return rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+    };
+    const resolveCadWebviewUri = async (webview: VscodeWebviewLike | null): Promise<string> => {
+      if (resolved.uri) return resolved.uri;
+      const servePath = resolved.servePath || '';
+      if (!servePath) return '';
+      if (webview?.asWebviewUri && vscodeApi.Uri?.file && stageCacheDir) {
+        try {
+          const realServe = await fs.promises.realpath(servePath);
+          const stat = await fs.promises.stat(realServe);
+          const version = `stage=${stat.ino}-${stat.mtimeMs}-${stat.size}`;
+          if (isUnderDir(stageCacheDir, realServe)) {
+            const rawUri = vscodeApi.Uri.file(realServe);
+            return String(webview.asWebviewUri(rawUri)) + `?${version}`;
+          }
+          const copyKey = crypto.createHash('sha1').update(JSON.stringify([realServe, stat.ino, stat.size, stat.mtimeMs])).digest('hex').slice(0, 20);
+          const target = path.join(stageCacheDir, `stage-${copyKey}${path.extname(realServe)}`);
+          if (!fs.existsSync(target)) {
+            await fs.promises.copyFile(realServe, target, fs.constants.COPYFILE_FICLONE);
+          }
+          return String(webview.asWebviewUri(vscodeApi.Uri.file(target)));
+        } catch { /* fall through to data URI */ }
+      }
+      const bytes = await fs.promises.readFile(servePath);
+      return `data:${resolved.serveMime || 'application/octet-stream'};base64,${bytes.toString('base64')}`;
+    };
 
     const modelName = resolved.name || name || path.basename(filePath);
-    const model = {
-      uri: resolved.uri,
+    const makeModel = (cadUri: string) => ({
+      uri: cadUri,
       name: modelName,
       filePath: resolved.path || filePath,
       ext: resolved.convertedFormat || resolved.ext || ext || path.extname(filePath).slice(1).toLowerCase(),
       size: resolved.size || size || 0,
       sourceHint,
-    };
+    });
 
     const existing = slots.get(slotId);
     if (existing && existing.kind === 'cad') {
+      const cadUri = await resolveCadWebviewUri(existing.panel.webview);
+      if (!cadUri) return null;
+      const model = makeModel(cadUri);
       existing.title = modelName;
       existing.target = model.filePath;
       existing.revision += 1;
@@ -1003,9 +1130,10 @@ function createStageManager(vscodeApi: VscodeApiLike | null | undefined, opts: S
       ? vscodeApi.Uri.file(opts.vendorAssetCache.cacheRootDir)
       : null;
     const sceneCacheUri = opts.cadSceneCache?.dir && vscodeApi.Uri?.file ? vscodeApi.Uri.file(opts.cadSceneCache.dir) : null;
+    const stageCacheUri = stageCacheDir && vscodeApi.Uri?.file ? vscodeApi.Uri.file(stageCacheDir) : null;
     const devRoot = devScriptRoot();
     const devRootUri = devRoot && vscodeApi.Uri?.file ? vscodeApi.Uri.file(devRoot) : null;
-    const localResourceRoots = [mediaUri, vendorCacheUri, sceneCacheUri, devRootUri].filter((u): u is VscodeUriLike => Boolean(u));
+    const localResourceRoots = [mediaUri, vendorCacheUri, sceneCacheUri, stageCacheUri, devRootUri].filter((u): u is VscodeUriLike => Boolean(u));
     const panel = vscodeApi.window.createWebviewPanel(
       'aiChatPanel.cadStage',
       `${modelName} · CAD Stage`,
@@ -1017,6 +1145,9 @@ function createStageManager(vscodeApi: VscodeApiLike | null | undefined, opts: S
       },
     );
     const webview = panel.webview;
+    const cadUri = await resolveCadWebviewUri(webview);
+    if (!cadUri) { try { panel.dispose(); } catch {} return null; }
+    const model = makeModel(cadUri);
     const assetUri = (...segs: string[]): string => (mediaUri && webview.asWebviewUri && vscodeApi.Uri?.joinPath
       ? String(webview.asWebviewUri(vscodeApi.Uri.joinPath(mediaUri, ...segs)))
       : '');
@@ -1028,7 +1159,11 @@ function createStageManager(vscodeApi: VscodeApiLike | null | undefined, opts: S
     webview.html = renderCadStageHtml({
       cspSource: webview.cspSource || '',
       styleUri: assetUri('style.css'),
+      attachmentDocsCssUri: assetUri('attachment-docs.css'),
       cadParsersUri: scriptUri('cad-parsers.js'),
+      cadAnalysisUri: scriptUri('cad-analysis.js'),
+      cadLookdevUri: scriptUri('cad-lookdev.js'),
+      cadPanelsUri: scriptUri('cad-panels.js'),
       cadViewerUri: scriptUri('cad-viewer.js'),
       mediaRootUri: mediaUri ? `${assetUri().replace(/\/+$/, '')}/` : '',
       fastOcct: readFastOcctManifest(extensionRoot()),
@@ -1038,16 +1173,30 @@ function createStageManager(vscodeApi: VscodeApiLike | null | undefined, opts: S
       upAxis: cadSettings.upAxis || 'z',
       autoOrient: cadSettings.autoOrient !== false,
       programOrientations: cadSettings.programOrientations || {},
+      slicers: Array.isArray(cadSettings.slicers) ? cadSettings.slicers : [],
       revision: 1,
     });
     const now = Date.now();
     const record: StageSlotRecord = { slot: slotId, kind: 'cad', title: modelName, target: model.filePath, port: 0, chatId, owner, revision: 1, createdAt: now, updatedAt: now, panel };
+    const motionExport = require('./motion-export.ts').createMotionExporter({ vscode: vscodeApi, post: (message: unknown) => webview.postMessage(message) });
+    panel.onDidDispose?.(() => motionExport.dispose());
     webview.onDidReceiveMessage(async (msg) => {
       if (!msg || typeof msg !== 'object') return;
+      if (motionExport.handleWebviewMessage(msg)) return;
       if (opts.vendorAssetCache?.handleWebviewMessage?.(msg, { webview, vscodeApi })) return;
       if (opts.cadSceneCache?.handleWebviewMessage?.(msg, { webview, vscodeApi })) return;
       if (msg.type === 'openFile' && typeof msg.path === 'string' && msg.path) {
         opts.onOpenFile?.(msg.path);
+      } else if (msg.type === 'openInSlicer' && typeof msg.requestId === 'string') {
+        const targetPath = typeof msg.path === 'string' && msg.path ? msg.path : record.target;
+        const slicer = typeof msg.slicer === 'string' ? msg.slicer : '';
+        try {
+          const openFn = opts.onOpenSlicer || ((p: { path: string; slicer: string }) => require('./slicer.ts').openInSlicer(p.path, p.slicer));
+          const res = await openFn({ path: targetPath, slicer });
+          webview.postMessage({ type: 'openInSlicerResult', requestId: msg.requestId, ...(res || {}) });
+        } catch (err) {
+          webview.postMessage({ type: 'openInSlicerResult', requestId: msg.requestId, error: (err as Error)?.message || 'The slicer did not start' });
+        }
       } else if (msg.type === 'reloadCad' && typeof msg.path === 'string' && msg.path) {
         await openCad({ filePath: msg.path, slot: slotId, preserveFocus: true, viewColumn: panel.viewColumn, chatId: record.chatId, owner: record.owner });
       } else if (msg.type === 'attachCadView') {

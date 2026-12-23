@@ -104,7 +104,9 @@
   // Lightweight synchronous extension detectors so main.js knows when to lazy-load the ~450 KB rich-media bundle.
   const INLINE_AUDIO_EXTS = new Set(['mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'm4b', 'm4r', 'aac', 'flac', 'aiff', 'aif', 'wma', 'weba', 'mka', 'amr', 'caf', 'alac', 'mp2', 'ac3']);
   const INLINE_VIDEO_EXTS = new Set(['mp4', 'm4v', 'webm', 'mov', 'ogv', 'mkv', 'avi', 'm2ts']);
-  const INLINE_CAD_EXTS = new Set(['stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'blend', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos']);
+  // Files the host converts for the viewer first, which can take longer than a plain read.
+  const VIA_GLB_RE = /\.(?:blend|gltf|fbx|usd[acz]?|tscn|escn|unity|prefab)$/i;
+  const INLINE_CAD_EXTS = new Set(['gcode', 'gco', 'nc', 'ngc', 'cnc', 'tap', 'splat', 'spz', 'stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'fbx', 'usd', 'usda', 'usdc', 'usdz', 'vrm', 'tscn', 'escn', 'unity', 'prefab', 'off', 'amf', 'blend', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos']);
   const DOC_TEXT_RE = /\.(jsonl?|md|markdown|txt|log|ya?ml|toml|xml|html?|css|scss|[cm]?js|jsx|tsx?|py|ps1|sh|bat|cmd|sql|ini|cfg|conf|env|rs|go|java|kt|cs|c|h|cpp|hpp|rb|php|lua|swift|vue|svelte|astro)$/i;
   function inlineMediaKindForExt(ext) {
     if (window.inlineMedia?.kindForExt) return window.inlineMedia.kindForExt(ext);
@@ -2216,7 +2218,9 @@
   // Chevron, how many steps, and a few facts (e.g. failure count).
   // The current stretch (tool cards after the last thought or checklist) gets a strip before it that folds the cards;
   // finished stretches reuse the "N steps" row. Cards stay where they are, so every other step routine is unaffected.
-  const STEP_CARD = '.tool-card:not(.tool-todo)';
+  const STEP_CARD = '.tool-card:not(.tool-todo):not(.tool-viewed-images)';
+  // Passing status that neither counts as a step nor splits a run of steps.
+  const STEP_TRANSPARENT = '.msg-pending, .chat-notice.is-memory';
   const openStepRuns = new WeakSet(); // first card of a stretch whose strip the reader opened
   const stepSync = { queued: false, all: false, turns: new Set<Element>() };
   const stepObserver = new MutationObserver((records) => {
@@ -2274,6 +2278,7 @@
     try {
       for (const turn of turns) {
         if (!turn.isConnected) continue;
+        tuckOldMemoryNotices(turn);
         if (detailLevelForRoot(turn) === 3) syncStepLines(turn);
         else dropStepStrips(turn);
       }
@@ -2290,7 +2295,7 @@
   function liveStepRun(host) {
     const run = [];
     for (let el = host.lastElementChild; el; el = el.previousElementSibling) {
-      if (el.classList.contains('msg-pending') || el.classList.contains('step-strip')) continue;
+      if (el.matches(STEP_TRANSPARENT) || el.classList.contains('step-strip')) continue;
       if (!el.matches(STEP_CARD)) break;
       run.unshift(el);
     }
@@ -2645,6 +2650,7 @@
     image: { label: 'Image', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.25" y="3" width="11.5" height="10" rx="2"/><circle cx="6" cy="6.4" r="1.05" fill="currentColor" stroke="none"/><path d="m2.8 11.4 3.1-3.1 2.2 2.2 1.8-1.8 3.3 3.3"/></svg>' },
     video: { label: 'Video', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.25" y="3.25" width="11.5" height="9.5" rx="2"/><path d="M6.75 5.8 10.5 8l-3.75 2.2z" fill="currentColor" stroke="none"/></svg>' },
     file: { label: 'File', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.25 2.25h5l3 3v8.5h-8z"/><path d="M9.25 2.25v3h3"/></svg>' },
+    queued: { label: 'Queued prompt', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 4.5h10M3 8h7.5M3 11.5h5.5"/><path d="m11.2 9.8 2 1.7-2 1.7"/></svg>' },
     comment: { label: 'Comment', icon: REPLY_ICON },
     'diff-review': { label: 'Review', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2.5 3.5h11a1 1 0 0 1 1 1v6.2a1 1 0 0 1-1 1H6.6L3.4 14v-2.3h-.9a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1Z"/><path d="M5.5 6.4h5M5.5 8.8h3.4"/></svg>' },
     thought: { label: 'Thought', icon: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.2 3.2A2.4 2.4 0 0 0 3.5 5.8a2.2 2.2 0 0 0 .5 4.2 2.2 2.2 0 0 0 2.2 2.4h1.3V3.2zM9.8 3.2a2.4 2.4 0 0 1 2.7 2.6 2.2 2.2 0 0 1-.5 4.2 2.2 2.2 0 0 1-2.2 2.4H8.5V3.2z"/></svg>' },
@@ -2670,7 +2676,7 @@
     if (kind === 'video') { addReplyQuote(`Video: ${ref}`, shown, { kind: 'video', path: filePath, bubble }); return; }
     addReplyQuote(`File: ${ref}`, shown, { kind: 'file', path: filePath, bubble });
   }
-  const QUOTE_HEADER = /^\[([^\]]+)\](?:\(#reply-(\d+)-(\d+)\))?$/;
+  const QUOTE_HEADER = /^\[([^\]]+)\](?:\(#(?:reply-(\d+)-(\d+)|queued-(turn|scheduled)-([A-Za-z0-9_-]+))\))?$/;
   function replyAddress(bubble) {
     const turn = bubble?.closest('.turn');
     const index = turn?.querySelector('.msg-group-user')?.dataset.userIndex;
@@ -2683,6 +2689,7 @@
     const cleanSource = String(source || '').trim();
     const kind = typeof meta?.kind === 'string' && QUOTE_KIND_META[meta.kind] ? meta.kind : '';
     const address = replyAddress(meta?.bubble);
+    const queueRef = typeof meta?.queueRef === 'string' && /^(?:turn|scheduled):[A-Za-z0-9_-]+$/.test(meta.queueRef) ? meta.queueRef : '';
     const filePath = typeof meta?.path === 'string' ? meta.path : '';
     const reviewMeta = meta?.reviewMeta && typeof meta.reviewMeta === 'object' ? { ...meta.reviewMeta } : null;
     if (meta?.replaceId) {
@@ -2692,18 +2699,19 @@
         target.source = cleanSource;
         target.kind = kind || target.kind;
         target.path = filePath || target.path;
+        if (queueRef) target.queueRef = queueRef;
         if (reviewMeta) target.reviewMeta = reviewMeta;
         renderReplyQuotes();
         if (meta?.focusComposer !== false) promptInput.focus();
         return target.id;
       }
     }
-    const existing = replyQuotes.find((q) => q.text === clean && q.source === cleanSource && q.address === address);
+    const existing = replyQuotes.find((q) => q.text === clean && q.source === cleanSource && q.address === address && (q.queueRef || '') === queueRef);
     if (existing) { if (meta?.focusComposer !== false) promptInput.focus(); return existing.id; }
     const maxQuotes = (kind === 'diff-review' || replyQuotes.some((q) => q.kind === 'diff-review')) ? 20 : 6;
     if (replyQuotes.length >= maxQuotes) replyQuotes.shift();
     const id = `q-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    replyQuotes.push({ id, text: clean, source: cleanSource, kind, address, path: filePath, ...(reviewMeta ? { reviewMeta } : {}) });
+    replyQuotes.push({ id, text: clean, source: cleanSource, kind, address, ...(queueRef ? { queueRef } : {}), path: filePath, ...(reviewMeta ? { reviewMeta } : {}) });
     renderReplyQuotes();
     if (meta?.focusComposer !== false) promptInput.focus();
     return id;
@@ -2806,6 +2814,8 @@
             chipSource = locMatch ? `${shortFile}${locMatch[2]}` : shortFile;
           } else if (quote.kind === 'diff-review') {
             chipSource = chipSource.replace(/^Diff review\s*[·•:-]\s*/i, '');
+          } else if (quote.kind === 'queued') {
+            chipSource = chipSource.replace(/^Queued(?:\s+prompt)?\s*[·•:-]\s*/i, '');
           }
           if (chipSource) {
             const srcSpan = document.createElement('span');
@@ -3009,7 +3019,10 @@
   function formatQuotedPrompt(quotes, replyText) {
     if (!quotes?.length) return replyText;
     const blocks = quotes.map((q) => {
-      const header = q.source ? `> [${q.source}]${q.address ? `(#reply-${q.address})` : ''}\n` : '';
+      const targetAnchor = q.address
+        ? `(#reply-${q.address})`
+        : (q.queueRef ? `(#queued-${q.queueRef.replace(':', '-')})` : '');
+      const header = q.source ? `> [${q.source}]${targetAnchor}\n` : '';
       const lines = q.text.split('\n').map((line) => `> ${line}`);
       return `${header}${lines.join('\n')}`;
     });
@@ -3044,9 +3057,11 @@
       while (i < lines.length && /^\s*>/.test(lines[i])) block.push(lines[i++].replace(/^\s*>\s?/, ''));
       const srcMatch = block.length > 1 ? block[0].trim().match(QUOTE_HEADER) : null;
       const source = srcMatch ? srcMatch[1].trim() : '';
+      const queueRef = srcMatch?.[4] && srcMatch?.[5] ? `${srcMatch[4]}:${srcMatch[5]}` : '';
       const content = (srcMatch ? block.slice(1) : block).join('\n').trim();
       if (content) {
-        const kind = /^(?:Audio clip:\s*.+\s+@\s+|Audio:\s*)/i.test(content) ? 'audio'
+        const kind = queueRef ? 'queued'
+          : /^(?:Audio clip:\s*.+\s+@\s+|Audio:\s*)/i.test(content) ? 'audio'
           : /^CAD (?:selection|model) \([^)]+\):\s*/i.test(content) ? 'cad'
           : /^Image:\s*/i.test(content) ? 'image'
           : /^Video:\s*/i.test(content) ? 'video'
@@ -3059,7 +3074,7 @@
           break;
         }
         const mediaPath = (kind === 'image' || kind === 'video' || kind === 'file') ? content.replace(/^(?:Image|Video|File):\s*/i, '').trim() : '';
-        quotes.push({ id: `q-${Date.now()}-${quotes.length}-${Math.random().toString(36).slice(2, 5)}`, text: content, source, kind, path: mediaPath, address: srcMatch?.[2] ? `${srcMatch[2]}-${srcMatch[3]}` : '' });
+        quotes.push({ id: `q-${Date.now()}-${quotes.length}-${Math.random().toString(36).slice(2, 5)}`, text: content, source, kind, path: mediaPath, address: srcMatch?.[2] ? `${srcMatch[2]}-${srcMatch[3]}` : '', ...(queueRef ? { queueRef } : {}) });
       }
       while (i < lines.length && !lines[i].trim()) i += 1;
     }
@@ -6603,20 +6618,11 @@
     }
     const plainText = event.clipboardData?.getData?.('text/plain') || '';
     if (plainText) {
-      // Slice 2: pasting a GitHub PR or Issue URL folds cleanly into a clickable #number chip.
+      // Prefetch GitHub PR/Issue metadata silently while keeping the pasted link editable & highlighted inline.
       const ghRef = window.ComposerMentions?.parseGitHubRefUrl?.(plainText.trim());
       if (ghRef) {
-        event.preventDefault();
-        insertTypedEntity({
-          kind: ghRef.kind,
-          token: ghRef.token,
-          label: `${ghRef.kind === 'pr' ? 'PR' : 'Issue'} #${ghRef.number}`,
-          meta: ghRef,
-        }, false);
         githubRefByNumber.set(ghRef.number, { ...ghRef, title: `${ghRef.owner}/${ghRef.repo} #${ghRef.number}` });
         vscode.postMessage({ type: 'inspectGithubRef', requestId: ++githubInspectReqId, kind: ghRef.kind, number: ghRef.number, url: ghRef.url, silent: true });
-        showToast(`Inserted ${ghRef.kind.toUpperCase()} ${ghRef.token} chip`);
-        return;
       }
       // Slice 1: >= 32 KiB plain-text paste folds into a .txt attachment so the composer stays responsive.
       const bytes = new TextEncoder().encode(plainText).length;
@@ -8748,6 +8754,7 @@
     getDecorations: (value) => mentionStore.syncWithText(value, { contacts: contactsCache }).spans,
     onMentionHover: handleMirrorMentionHover,
     onMentionClick: handleMirrorMentionClick,
+    onLinkClick: (url) => vscode.postMessage({ type: 'openUrl', url }),
   });
   vscode.postMessage({ type: 'requestTypingPrefs' });
   let savedDraft = null;
@@ -9345,23 +9352,151 @@
   let turnLastDeltaAt = 0;
   let turnLastToolEndAt = 0;
   let turnHadTools = false;
-  let pendingSwapTimer = 0;
-  let pendingEmoteSwapTimer = 0;
   let compactPending: { key: string; state: { activity: string; since: number } } | undefined;
 
   // One status follows the active turn, including work hidden inside folded steps.
   function createPendingIndicator() {
     const el = document.createElement('div');
     el.className = 'msg-pending';
-    el.innerHTML = '<span class="pending-orb" aria-hidden="true"></span><span class="pending-emote" aria-hidden="true" hidden></span><span class="pending-tool-icon" aria-hidden="true" hidden></span><span class="pending-head"><span class="pending-label" aria-hidden="true">Thinking</span><span class="pending-time" aria-hidden="true"></span><span class="pending-total-time" aria-hidden="true"></span></span><span class="pending-detail"></span><span class="pending-tokens"></span><span class="pending-progress" role="progressbar" aria-label="Getting ready" hidden><i></i></span><span class="pending-live" role="status" aria-live="polite" aria-atomic="true"></span>';
+    el.innerHTML = '<span class="pending-orb" aria-hidden="true"></span><span class="pending-glyph dot-glyph" aria-hidden="true" hidden></span><span class="pending-emote" aria-hidden="true" hidden></span><span class="pending-tool-icon" aria-hidden="true" hidden></span><span class="pending-head"><span class="pending-label" aria-hidden="true">Thinking</span><span class="pending-time" aria-hidden="true"></span><span class="pending-total-time" aria-hidden="true"></span></span><span class="pending-detail"></span><span class="pending-tokens"></span><span class="pending-progress" role="progressbar" aria-label="Getting ready" hidden><i></i></span><span class="pending-live" role="status" aria-live="polite" aria-atomic="true"></span>';
     return el;
+  }
+  // The line changes in place: words that stay keep still, new ones rise in as the old ones leave, the clock glides along
+  // and the dots fly to their next shape. All of it is over within 0.3s. Only a line that is already on screen moves.
+  const PENDING_EASE = 'cubic-bezier(0.22, 1, 0.36, 1)';
+  const paintedPending = new WeakSet<Element>();
+  const pendingMoves = (root: Element) => paintedPending.has(root) && root.isConnected && !root.classList.contains('is-entering')
+    && !REDUCED_MOTION.matches && !window.ClankerEffects?.enabled()
+    && !document.hidden && !document.documentElement.hasAttribute('data-webview-hidden');
+  /** What the running step works on. A file goes by its name; the hover card has the folder. */
+  const pendingToolDetail = (card: Element, command = '') =>
+    (card.querySelector('.tool-label .tool-file')?.textContent || card.querySelector('.tool-label')?.textContent || command).trim();
+  /** A countdown or percentage ticks without moving anything. */
+  const sameButForFigures = (a: string, b: string) => a.replace(/\d+(?=s\b|%)/g, '#') === b.replace(/\d+(?=s\b|%)/g, '#');
+  /** Sets the text at once. The outgoing text is drawn from an attribute, so textContent never holds both. */
+  function swapPendingText(el: HTMLElement, text: string, how: 'words' | 'whole' | 'emoji' | '') {
+    const was = el.textContent || '';
+    if (was === text) return;
+    el.classList.remove('is-swapping');
+    el.textContent = text;
+    if (!how || !text || sameButForFigures(was, text)) return;
+    const before = was.split(' ');
+    const after = text.split(' ');
+    let same = 0;
+    if (how === 'words') while (same < before.length && same < after.length && before[same] === after[same]) same += 1;
+    if (same === after.length) return;
+    const part = document.createElement('span');
+    part.className = 'pending-part';
+    const fresh = document.createElement('span');
+    fresh.textContent = after.slice(same).join(' ');
+    part.append(fresh);
+    const emoji = how === 'emoji';
+    const gone = before.slice(same).join(' ');
+    if (gone) {
+      const ghost = document.createElement('i');
+      ghost.className = 'pending-ghost';
+      ghost.dataset.text = gone;
+      ghost.setAttribute('aria-hidden', 'true');
+      part.append(ghost);
+      ghost.animate([{ opacity: 1, transform: 'none' }, { opacity: 0, transform: emoji ? 'scale(0.5) rotate(-18deg)' : 'translateY(-6px)' }],
+        { duration: emoji ? 90 : 80, easing: 'ease-out', fill: 'both' });
+    }
+    el.replaceChildren(same ? `${after.slice(0, same).join(' ')} ` : '', part);
+    el.classList.add('is-swapping');
+    fresh.animate([{ opacity: 0, transform: emoji ? 'scale(0.5) rotate(18deg)' : 'translateY(7px)' }, { opacity: 1, transform: 'none' }],
+      { duration: emoji ? 220 : 190, delay: 70, easing: emoji ? 'cubic-bezier(0.34, 1.45, 0.5, 1)' : PENDING_EASE, fill: 'backwards' }).onfinish = () => {
+      if (part.parentNode !== el) return;
+      el.textContent = text;
+      el.classList.remove('is-swapping');
+      if (pendingEl.contains(el)) pinPendingAnimations();
+    };
+  }
+  /** A line that was just inserted appears as it is: what it said last time is no step to move on from. */
+  function restPending(root: HTMLElement) {
+    paintedPending.delete(root);
+    for (const anim of root.getAnimations({ subtree: true })) if (!(anim instanceof CSSAnimation)) anim.cancel();
+    for (const el of root.querySelectorAll<HTMLElement>('.is-swapping')) {
+      el.textContent = el.textContent; // drops the outgoing text
+      el.classList.remove('is-swapping');
+    }
+  }
+  /** Label, detail and clocks of one status line (the chat's own or a subagent's). */
+  function updatePendingText(root: HTMLElement, { label, detail, clock, total }: { label: string; detail: string; clock: string; total: string }) {
+    const part = (name: string) => root.querySelector<HTMLElement>(`.pending-${name}`);
+    const labelEl = part('label');
+    const tail = [part('detail'), part('time'), part('total-time')];
+    const newDetail = !sameButForFigures(tail[0].textContent, detail);
+    const moves = (newDetail || !sameButForFigures(labelEl.textContent, label)) && pendingMoves(root) && !root.classList.contains('is-emote-only');
+    const from = moves ? tail.map((el) => el.getBoundingClientRect()) : [];
+    swapPendingText(labelEl, label, moves ? 'words' : '');
+    swapPendingText(tail[0], detail, moves ? 'whole' : '');
+    // Only a real change may mutate the observed transcript.
+    if (tail[1].textContent !== clock) tail[1].textContent = clock;
+    if (tail[2].textContent !== total) tail[2].textContent = total;
+    if (root.isConnected) paintedPending.add(root);
+    if (!moves) return;
+    for (const el of tail) for (const anim of el.getAnimations()) if (!(anim instanceof CSSAnimation)) anim.cancel();
+    const to = tail.map((el) => el.getBoundingClientRect());
+    tail.forEach((el, i) => {
+      if (!to[i].width) return;
+      const dx = from[i].x - to[i].x;
+      if (i === 0 && newDetail) {
+        // The old text leaves from where it stood, as wide as it was.
+        const ghost = el.querySelector<HTMLElement>('.pending-ghost');
+        if (ghost) { ghost.style.left = `${dx}px`; ghost.style.maxWidth = `${from[i].width}px`; }
+        return;
+      }
+      // A long way would drag the clock across the words; there it fades in at its new place instead.
+      if (!from[i].width || Math.abs(dx) > 70) {
+        el.animate([{ opacity: 0, transform: `translateX(${from[i].width ? Math.sign(dx) * 10 : -6}px)` }, { opacity: 1, transform: 'none' }],
+          { duration: 190, delay: 70, easing: PENDING_EASE, fill: 'backwards' });
+      } else if (Math.abs(dx) > 0.5) {
+        el.animate([{ transform: `translateX(${dx}px)` }, { transform: 'none' }], { duration: 240, easing: PENDING_EASE });
+      }
+    });
+  }
+  /** Each dot flies to the nearest free place in the next shape; spare dots merge into a neighbour, missing ones split off. */
+  function morphPendingGlyph(host: HTMLElement, svgHtml: string) {
+    const box = host.getBoundingClientRect();
+    const old = [...host.querySelectorAll('circle')].map((circle) => {
+      const rect = circle.getBoundingClientRect();
+      let opacity = 1;
+      for (let node: Element = circle; node !== host; node = node.parentElement) opacity *= Number(getComputedStyle(node).opacity);
+      return { x: rect.x + rect.width / 2 - box.x, y: rect.y + rect.height / 2 - box.y, r: rect.width / 2, opacity };
+    });
+    host.innerHTML = svgHtml;
+    const next = [...host.querySelectorAll('circle')].map((circle) => ({
+      circle, x: circle.cx.baseVal.value, y: circle.cy.baseVal.value, r: circle.r.baseVal.value }));
+    if (!old.length || !next.length) return;
+    type Dot = { x: number; y: number };
+    const distance = (a: Dot, b: Dot) => Math.hypot(a.x - b.x, a.y - b.y);
+    const nearest = <T extends Dot>(dot: Dot, list: T[]) => list.reduce((best, other) => (distance(dot, other) < distance(dot, best) ? other : best));
+    const pairs = old.flatMap((a) => next.map((b) => ({ a, b, d: distance(a, b) }))).sort((p, q) => p.d - q.d);
+    const source = new Map<(typeof next)[number], (typeof old)[number]>();
+    const used = new Set<(typeof old)[number]>();
+    for (const { a, b } of pairs) if (!used.has(a) && !source.has(b)) { used.add(a); source.set(b, a); }
+    next.forEach((dot, i) => {
+      const start = source.get(dot) || { ...nearest(dot, old), r: 0.4 };
+      dot.circle.animate([{ cx: `${start.x}px`, cy: `${start.y}px`, r: `${start.r}px`, opacity: Math.max(start.opacity, 0.35) }, {}],
+        { duration: 260, delay: i * 8, easing: 'cubic-bezier(0.34, 1.25, 0.5, 1)', fill: 'backwards' });
+    });
+    for (const spare of old) {
+      if (used.has(spare)) continue;
+      const target = nearest(spare, next);
+      const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+      circle.setAttribute('r', '0');
+      host.firstElementChild.append(circle);
+      circle.animate([
+        { cx: `${spare.x}px`, cy: `${spare.y}px`, r: `${spare.r}px`, opacity: spare.opacity },
+        { cx: `${target.x}px`, cy: `${target.y}px`, r: '0.3px', opacity: 0 },
+      ], { duration: 200, easing: PENDING_EASE }).onfinish = () => circle.remove();
+    }
   }
   const pendingEl = createPendingIndicator();
   const pendingEmote = pendingEl.querySelector<HTMLElement>('.pending-emote');
   const pendingToolIcon = pendingEl.querySelector<HTMLElement>('.pending-tool-icon');
-  const pendingLabel = pendingEl.querySelector<HTMLElement>('.pending-label');
+  const pendingGlyph = pendingEl.querySelector<HTMLElement>('.pending-glyph');
   const pendingLive = pendingEl.querySelector<HTMLElement>('.pending-live');
-  const pendingDetail = pendingEl.querySelector<HTMLElement>('.pending-detail');
   const pendingTime = pendingEl.querySelector<HTMLElement>('.pending-time');
   const pendingTotalTime = pendingEl.querySelector<HTMLElement>('.pending-total-time');
   const pendingTokens = pendingEl.querySelector<HTMLElement>('.pending-tokens');
@@ -9377,7 +9512,7 @@
     let hasPending = false;
     for (const anim of pendingEl.getAnimations({ subtree: true })) {
       const cssAnim = anim as CSSAnimation;
-      if (cssAnim.animationName?.startsWith('pending-') && cssAnim.animationName !== 'pending-in' && cssAnim.animationName !== 'pending-label-swap' && cssAnim.animationName !== 'pending-emote-pop') {
+      if (cssAnim.animationName?.startsWith('pending-') && cssAnim.animationName !== 'pending-in') {
         if (anim.startTime !== 0) anim.startTime = 0;
         if (anim.pending) hasPending = true;
       }
@@ -9389,8 +9524,19 @@
       });
     }
   }
+  // Plain wording shows a dot-matrix glyph for the current activity instead of the orb and tool icons; '' switches it off.
+  function setPendingGlyph(activity: string) {
+    if ((pendingGlyph.dataset.activity || '') === activity) return;
+    pendingGlyph.dataset.activity = activity;
+    const svg = activity ? window.ClankerStatusWords.dotGlyph(activity) : '';
+    if (activity && pendingMoves(pendingEl)) morphPendingGlyph(pendingGlyph, svg);
+    else pendingGlyph.innerHTML = svg;
+    pendingGlyph.hidden = !activity;
+    pendingEl.classList.toggle('is-glyph', Boolean(activity));
+    pinPendingAnimations({ scheduleFrame: true });
+  }
   // Inserts a new step directly before pendingEl when it lives in the same host so pendingEl is never
-  // detached/re-attached (which in Chromium flashes backdrop-filter and restarts CSS animations).
+  // detached/re-attached (which restarts CSS animations).
   function appendBeforePending(host, node) {
     if (!host || !node) return;
     if (pendingEl.parentNode === host && node !== pendingEl) host.insertBefore(node, pendingEl);
@@ -9410,7 +9556,6 @@
     const elapsed = Math.max(0, now - since);
     const retrySeconds = Math.ceil((retryAt - now) / 1000);
     const label = elapsed >= 60_000 ? 'Codex lock still held' : 'Waiting for Codex lock';
-    const set = (node: HTMLElement, value: string) => { if (node.textContent !== value) node.textContent = value; };
     pendingEl.classList.add('is-waiting');
     pendingEl.classList.remove('is-tool', 'is-timer', 'is-emote', 'is-emote-only', 'is-compact-active');
     if (pendingEl.dataset.stage !== 'codex-lock') pendingEl.dataset.stage = 'codex-lock';
@@ -9420,6 +9565,7 @@
     pendingToolIcon.hidden = true;
     delete pendingToolIcon.dataset.kind;
     pendingEmote.hidden = true;
+    setPendingGlyph(statusWordingMode === 'plain' && window.ClankerStatusWords ? 'waiting' : '');
     pendingProgress.hidden = true;
     pendingProgress.removeAttribute('aria-valuenow');
     if (pendingHoverTool) {
@@ -9428,11 +9574,13 @@
       pendingEl.removeAttribute('tabindex');
       if (hoverAnchor === pendingEl) closeToolHover();
     }
-    set(pendingLabel, label);
-    set(pendingLive, label);
-    set(pendingDetail, retrySeconds > 0 ? 'Retry in ' + retrySeconds + 's' : 'Checking lock…');
-    set(pendingTime, elapsed >= 1000 ? formatDuration(elapsed) : '');
-    set(pendingTotalTime, '');
+    if (pendingLive.textContent !== label) pendingLive.textContent = label;
+    updatePendingText(pendingEl, {
+      label,
+      detail: retrySeconds > 0 ? 'Retry in ' + retrySeconds + 's' : 'Checking lock…',
+      clock: elapsed >= 1000 ? formatDuration(elapsed) : '',
+      total: '',
+    });
   }
   // Monetary comparisons live in Settings, including the current chat's estimate.
   function renderChatCost(usd) {
@@ -9540,6 +9688,9 @@
           : kind === 'shell' ? 'Running command' : toolDisplay ? `Running tool: ${toolDisplay}` : 'Thinking',
       };
     }
+    setPendingGlyph(statusWordingMode !== 'plain' || !words ? ''
+      : kind === 'shell' && words.isTestCommand(tool.command || '') ? 'test'
+        : words.classifyCompactActivity({ preparing: Boolean(preparing), waiting: Boolean(wait), toolName: tool?.name || '', toolKind: kind, writing }));
     pendingEl.classList.toggle('is-compact-active', compact && busy && !preparing && !wait);
     const compactTip = compact ? picked.announced : '';
     if (!preparing && pendingEl.title !== compactTip) pendingEl.title = compactTip;
@@ -9550,36 +9701,12 @@
     pendingEl.classList.toggle('is-emote-only', isEmoteOnly);
     if (pendingEmote) {
       pendingEmote.hidden = !isEmote;
-      if (isEmote && pendingEmote.textContent !== nextEmoji) {
-        pendingEmote.textContent = nextEmoji;
-        if (!compact && pendingEl.isConnected && !REDUCED_MOTION.matches && !window.ClankerEffects?.enabled()) {
-          pendingEmote.classList.remove('is-popping');
-          void pendingEmote.offsetWidth;
-          pendingEmote.classList.add('is-popping');
-          clearTimeout(pendingEmoteSwapTimer);
-          pendingEmoteSwapTimer = setTimeout(() => { pendingEmote.classList.remove('is-popping'); }, 280);
-        }
-      } else if (!isEmote && pendingEmote.textContent) {
-        pendingEmote.textContent = '';
-        pendingEmote.classList.remove('is-popping');
-      }
-    }
-    if (pendingLabel.textContent !== picked.label) {
-      pendingLabel.textContent = picked.label;
-      if (!compact && pendingEl.isConnected && !REDUCED_MOTION.matches && !window.ClankerEffects?.enabled()) {
-        pendingLabel.classList.remove('is-swapping');
-        void pendingLabel.offsetWidth;
-        pendingLabel.classList.add('is-swapping');
-        pinPendingAnimations();
-        clearTimeout(pendingSwapTimer);
-        pendingSwapTimer = setTimeout(() => { pendingLabel.classList.remove('is-swapping'); pinPendingAnimations(); }, 200);
-      }
+      swapPendingText(pendingEmote, nextEmoji, pendingMoves(pendingEl) ? 'emoji' : '');
     }
     if (pendingLive && pendingLive.textContent !== picked.announced) pendingLive.textContent = picked.announced;
     const pct = preparing && preparing.progress !== null ? Math.round(preparing.progress * 100) : null;
     const detail = preparing ? [preparing.label, pct !== null ? `${pct}%` : ''].filter(Boolean).join(' ')
-      : !compact && tool ? (activeTool.querySelector('.tool-label')?.textContent || tool.command).trim() : '';
-    if (pendingDetail.textContent !== detail) pendingDetail.textContent = detail;
+      : !compact && tool ? pendingToolDetail(activeTool, tool.command) : '';
     const hoverTool = tool ? activeTool : null;
     if (pendingHoverTool !== hoverTool) {
       pendingHoverTool?.classList.remove('is-in-pending');
@@ -9610,11 +9737,10 @@
     if (liveThought) { const t = now - liveThought.startedAt >= 1000 ? formatDuration(now - liveThought.startedAt) : ''; if (liveThought.time.textContent !== t) liveThought.time.textContent = t; }
     const clock = (preparing || activeTool || turnStartedAt) && ms >= 1000 ? formatDuration(ms) : '';
     if (pendingTime.textContent !== clock) {
-      pendingTime.textContent = clock; // only a real change may mutate the observed transcript
       const hoverTime = hoverAnchor === pendingEl && toolHoverHead.querySelector('.th-time');
       if (hoverTime) hoverTime.textContent = clock;
     }
-    if (pendingTotalTime.textContent !== totalClock) pendingTotalTime.textContent = totalClock;
+    updatePendingText(pendingEl, { label: picked.label, detail, clock, total: totalClock });
     const timeTip = tool && clock ? (kind === 'shell' ? 'Command elapsed time' : 'Tool elapsed time') : '';
     if (pendingTime.title !== timeTip) pendingTime.title = timeTip;
     const totalTip = totalClock ? 'Total prompt elapsed time' : '';
@@ -9885,7 +10011,7 @@
     if (show && host.lastElementChild !== pendingEl) {
       if (pendingEl.parentNode === host) {
         // Move newly appended trailing siblings ahead of pendingEl instead of detaching/re-inserting
-        // pendingEl itself, so its spinner and frosted layer stay uninterrupted.
+        // pendingEl itself, so its animations stay uninterrupted.
         while (pendingEl.nextSibling) host.insertBefore(pendingEl.nextSibling, pendingEl);
       } else {
         const turnKey = currentTurnEl || turnStartedAt || 'wait';
@@ -9895,6 +10021,7 @@
         pendingEl.classList.toggle('is-entering', firstEnter);
         if (firstEnter) pendingEnterTimer = setTimeout(() => pendingEl.classList.remove('is-entering'), 500);
         host.appendChild(pendingEl);
+        restPending(pendingEl);
         pinPendingAnimations({ scheduleFrame: true });
       }
       scrollTranscriptToEnd();
@@ -12047,6 +12174,22 @@
     const start = wordStart >= 0 && wordStart < matchIndex ? wordStart + 1 : matchIndex;
     return '…' + line.slice(start);
   }
+  function answerQueuedPrompt(row, scheduled) {
+    const entry = row?.queueEntry;
+    if (!entry) return;
+    const raw = String((scheduled ? entry.prompt : entry.text) || '').trim();
+    const parsed = extractLeadingQuotes(raw);
+    const body = (parsed.body || '').trim() || raw;
+    if (!body) {
+      showToast('This queued prompt has no text to reference.');
+      return;
+    }
+    const labelBase = String(entry.promptTitle || '').trim()
+      || queuePromptExcerpt(body).slice(0, 48).trim()
+      || 'Queued prompt';
+    const queueRef = `${scheduled ? 'scheduled' : 'turn'}:${entry.id}`;
+    addReplyQuote(body, `Queued: ${labelBase}`, { kind: 'queued', queueRef });
+  }
   function queuePromptExcerpt(text) {
     return String(text).replace(/^\s*```[^\n]*$/gm, '').replace(/^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+)/gm, '')
       .replace(/[`*]/g, '').replace(/\s+/g, ' ').trim();
@@ -12217,6 +12360,14 @@
           );
         }
         menuItems.push(
+          {
+            icon: REPLY_ICON,
+            text: 'Answer',
+            action: 'answer',
+            title: 'Reference this queued prompt in your next prompt',
+            run: () => answerQueuedPrompt(row, scheduled),
+          },
+          { divider: true },
           {
             pair: [
               { icon: QUEUE_ICONS.up, text: 'Move up', action: 'moveUp', disabled: idx <= 0, run: () => moveQueueRow(row, -1) },
@@ -13068,6 +13219,35 @@
   // must not read it as "recording, so stop". It is decided on pointerdown, from what this window knew before the press.
   let micMoveOnly = false;
   micBtn.addEventListener('pointerdown', () => { micMoveOnly = micElsewhere === 'recording'; });
+  micBtn.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    const isLive = voiceTranscriptionMode === 'live';
+    showContextMenu(event.clientX, event.clientY, 'Voice dictation mode', [
+      {
+        text: 'Format with LLM',
+        action: 'voiceFormatted',
+        selected: !isLive,
+        title: 'Record full speech, transcribe, then clean with the formatting LLM',
+        run: () => {
+          voiceTranscriptionMode = 'formatted';
+          vscode.postMessage({ type: 'setVoiceTranscriptionMode', mode: 'formatted' });
+          showToast('Voice dictation: Format with LLM');
+        },
+      },
+      {
+        text: 'Live transcription',
+        action: 'voiceLive',
+        selected: isLive,
+        title: 'Stream words directly into the composer as you speak (no LLM wait)',
+        run: () => {
+          voiceTranscriptionMode = 'live';
+          vscode.postMessage({ type: 'setVoiceTranscriptionMode', mode: 'live' });
+          showToast('Voice dictation: Live transcription');
+        },
+      },
+    ], micBtn);
+  });
   micBtn.addEventListener('click', () => {
     if (micMoveOnly || micElsewhere) { micMoveOnly = false; return; } // moved here, or another chat is transcribing: nothing to start or stop
     warmMicCue(); // a click is the gesture that lets the start cue play the instant the microphone is live
@@ -13106,7 +13286,7 @@
     promptScrollHost.animate([{ height: `${from}px` }, { height: `${to}px` }], { duration: 380, easing: 'cubic-bezier(0.16, 1, 0.3, 1)' });
   }
   function openVoiceRow() {
-    if (voiceRowOpen || !promptInput.value.trim()) return;
+    if (voiceRowOpen || (!promptInput.value.trim() && !liveVoiceActive)) return;
     const from = promptScrollHost.offsetHeight;
     voiceRowOpen = true;
     composerEl.classList.add('has-voice-row');
@@ -13336,16 +13516,26 @@
   let waveShiftAcc = 0;
   let waveLevelDrawn = -1;
   let voiceSignalTimer;
+  let voiceTranscriptionMode: 'formatted' | 'live' = 'formatted';
+  let liveVoiceActive = false;
+  let liveVoiceInterimText = '';
+  let liveVoiceSession: { before: string; after: string; committed: string; interim: string; lastApplied: string } | null = null;
   function syncVoiceStatus() {
     const classes = composerEl.classList;
-    const visible = REDUCED_MOTION.matches && classes.contains('is-voice');
+    const isLive = classes.contains('is-voice-live') && classes.contains('is-voice') && !classes.contains('is-polishing');
+    const visible = (REDUCED_MOTION.matches && classes.contains('is-voice')) || isLive;
     voiceOverlay.classList.toggle('has-voice-status', visible);
+    const liveTail = liveVoiceInterimText.length > 56 ? `…${liveVoiceInterimText.slice(-55)}` : liveVoiceInterimText;
     const label = !visible ? ''
       : classes.contains('is-polishing') ? 'Polishing…'
-        : classes.contains('is-voice-processing') ? 'Transcribing…'
-          : classes.contains('is-voice-starting') ? 'Opening microphone…' : 'Listening…';
+        : isLive
+          ? (classes.contains('is-voice-processing') ? 'Live · finishing…'
+            : classes.contains('is-voice-starting') ? 'Live · opening mic…'
+              : liveTail ? `Live · ${liveTail}` : 'Live · listening…')
+          : classes.contains('is-voice-processing') ? 'Transcribing…'
+            : classes.contains('is-voice-starting') ? 'Opening microphone…' : 'Listening…';
     voiceStatus.textContent = label;
-    if (label !== 'Listening…') {
+    if (label !== 'Listening…' && label !== 'Live · listening…') {
       clearTimeout(voiceSignalTimer);
       voiceStatus.removeAttribute('data-signal');
     }
@@ -13441,7 +13631,13 @@
     const { state } = message;
     clearTimeout(micStartingTimer);
     if (state === 'starting') micStartingTimer = setTimeout(() => applyMicState({ state: 'idle' }), 8000); // the host always answers; this only unlocks a lost reply
-    if (state === 'recording') voiceHold = Boolean(message.hold);
+    if (typeof message.live === 'boolean') liveVoiceActive = message.live;
+    else if (state === 'starting') liveVoiceActive = voiceTranscriptionMode === 'live';
+    else if (state === 'idle') liveVoiceActive = false;
+    if (state === 'recording') {
+      voiceHold = Boolean(message.hold);
+      if (liveVoiceActive && !liveVoiceSession) beginLiveVoiceSession();
+    }
     micElsewhere = state === 'idle' ? message.elsewhere || '' : '';
     if (message.cue && (state === 'recording' || state === 'processing')) playMicCue(state === 'recording' ? 'start' : 'stop');
     micBtn.classList.toggle('recording', state === 'recording');
@@ -13454,13 +13650,137 @@
       : micElsewhere === 'processing'
         ? 'Another chat is transcribing'
       : state === 'recording'
-        ? `Listening${message.device ? ` on ${message.device}` : ''}\u2026 ${message.hold ? 'release the hotkey to transcribe' : window.VOICE_SILENCE_MS ? 'stops by itself after a pause. Click to stop now' : 'click or press the hotkey again to stop and transcribe'}, Esc to cancel`
+        ? `${liveVoiceActive ? 'Live transcribing' : 'Listening'}${message.device ? ` on ${message.device}` : ''}\u2026 ${message.hold ? 'release the hotkey to finish' : window.VOICE_SILENCE_MS ? 'stops by itself after a pause. Click to stop now' : 'click or press the hotkey again to stop'}, Esc to cancel`
         : state === 'processing'
-          ? 'Transcribing and cleaning up\u2026'
+          ? (liveVoiceActive ? 'Finishing live transcription\u2026' : 'Transcribing and cleaning up\u2026')
           : state === 'starting'
             ? 'Opening microphone\u2026'
-            : 'Voice input (click to record)';
+            : `Voice input (${voiceTranscriptionMode === 'live' ? 'Live transcription' : 'Format with LLM'} · right-click to switch)`;
     setVoiceState(state);
+  }
+  function beginLiveVoiceSession() {
+    const current = promptInput.value;
+    const { start, end } = resolveVoiceSelection(current);
+    liveVoiceInterimText = '';
+    liveVoiceSession = {
+      before: current.slice(0, start),
+      after: current.slice(end),
+      committed: '',
+      interim: '',
+      lastApplied: current,
+    };
+  }
+  function renderLiveVoiceDraft(committed: string, interim: string) {
+    if (!liveVoiceSession) beginLiveVoiceSession();
+    const sess = liveVoiceSession!;
+    // If the user typed manually while live dictation was running, rebase around their current text instead of clobbering it.
+    if (promptInput.value !== sess.lastApplied) {
+      const cur = promptInput.value;
+      const { start, end } = resolveVoiceSelection(cur);
+      sess.before = cur.slice(0, start);
+      sess.after = cur.slice(end);
+    }
+    sess.committed = String(committed || '').trim();
+    sess.interim = String(interim || '').trim();
+    liveVoiceInterimText = sess.interim;
+    const combined = [sess.committed, sess.interim].filter(Boolean).join(' ').trim();
+    const lead = !combined || !sess.before || /\s$/.test(sess.before) || /^[,.;:!?)\]}]/.test(combined) ? '' : (sess.before.trim() && !sess.after ? ' ' : ' ');
+    const trail = !combined || !sess.after || /^\s/.test(sess.after) || /^[,.;:!?)\]}]/.test(sess.after) ? '' : ' ';
+    const nextValue = combined ? `${sess.before}${lead}${combined}${trail}${sess.after}` : `${sess.before}${sess.after}`;
+    const cursorPos = sess.before.length + (combined ? lead.length + combined.length : 0);
+    voiceInserting = true;
+    try {
+      promptInput.value = nextValue;
+      promptInput.selectionStart = cursorPos;
+      promptInput.selectionEnd = cursorPos;
+      sess.lastApplied = nextValue;
+      rememberVoiceCursor();
+      syncComposerShape(true);
+      if (voiceRowOpen) {
+        if (promptScrollHost.scrollHeight > promptScrollHost.clientHeight + 2) {
+          promptScrollHost.scrollTop = promptScrollHost.scrollHeight;
+        } else {
+          promptScrollHost.scrollTop = 0;
+        }
+        voiceOverlay.style.setProperty('--row-top', `${Math.max(0, promptScrollHost.scrollHeight - VOICE_ROW - promptScrollHost.scrollTop)}px`);
+      }
+      saveDraft(false);
+      saveQueueEdit(false);
+      renderComposerState();
+    } finally {
+      voiceInserting = false;
+    }
+    syncVoiceStatus();
+  }
+  function cancelLiveVoiceSession() {
+    const sess = liveVoiceSession;
+    liveVoiceSession = null;
+    liveVoiceInterimText = '';
+    if (sess && promptInput.value === sess.lastApplied) {
+      const restored = `${sess.before}${sess.after}`;
+      voiceInserting = true;
+      try {
+        promptInput.value = restored;
+        promptInput.selectionStart = sess.before.length;
+        promptInput.selectionEnd = sess.before.length;
+        rememberVoiceCursor();
+        autoGrow();
+        saveDraft(false);
+        saveQueueEdit(false);
+        renderComposerState();
+      } finally {
+        voiceInserting = false;
+      }
+    }
+    syncVoiceStatus();
+  }
+  function completeLiveVoiceSession(finalText: string) {
+    const text = String(finalText || '').trim();
+    const sess = liveVoiceSession;
+    liveVoiceSession = null;
+    liveVoiceInterimText = '';
+    if (!text) {
+      syncVoiceStatus();
+      return;
+    }
+    resetVoiceCorrections();
+    dismissedVoiceTerms.clear();
+    if (sess && promptInput.value === sess.lastApplied) {
+      const lead = !sess.before || /\s$/.test(sess.before) || /^[,.;:!?)\]}]/.test(text) ? '' : ' ';
+      const trail = !sess.after || /^\s/.test(sess.after) || /^[,.;:!?)\]}]/.test(sess.after) ? '' : ' ';
+      const nextValue = `${sess.before}${lead}${text}${trail}${sess.after}`;
+      const cursorPos = sess.before.length + lead.length + text.length;
+      voiceInserting = true;
+      try {
+        promptInput.value = nextValue;
+        promptInput.selectionStart = cursorPos;
+        promptInput.selectionEnd = cursorPos;
+        rememberVoiceCursor();
+        autoGrow();
+        saveDraft(false);
+        saveQueueEdit(false);
+        renderComposerState();
+      } finally {
+        voiceInserting = false;
+      }
+      lastVoiceDraft = { original: text, prefix: `${sess.before}${lead}`, suffix: `${trail}${sess.after}` };
+    } else {
+      const { prefix, suffix } = insertVoiceDraft(text);
+      lastVoiceDraft = { original: text, prefix, suffix };
+    }
+    voiceSource = `${voiceSource}\n${text}`;
+    promptInput.focus();
+    if (CM?.extractVoiceMentionCandidates) {
+      voiceMentionCandidates = CM.extractVoiceMentionCandidates(promptInput.value, {
+        files: workspaceFiles || [],
+        models: availableModels || [],
+        contacts: contactsCache || [],
+        skills: plusCatalog?.skills || [],
+        worktrees: worktreeMentionsCache.worktrees || [],
+      });
+      renderVoiceMentionSuggestions();
+    }
+    syncVoiceStatus();
   }
   function setVoiceState(state) {
     const starting = state === 'starting';
@@ -13489,6 +13809,7 @@
     composerEl.classList.toggle('is-voice', starting || recording || processing);
     composerEl.classList.toggle('is-voice-starting', starting);
     composerEl.classList.toggle('is-voice-processing', processing);
+    composerEl.classList.toggle('is-voice-live', liveVoiceActive && (starting || recording || processing));
     syncVoiceStatus();
     if (!starting && !recording && !processing) {
       setScheduleArmed(scheduleArmed); // restores the placeholder
@@ -14060,7 +14381,7 @@
     'csv', 'tsv',
     'mp3', 'wav', 'ogg', 'oga', 'opus', 'm4a', 'aac', 'flac', 'aiff', 'aif', 'wma',
     'mp4', 'm4v', 'webm', 'mov', 'ogv', 'mkv', 'avi', 'otio',
-    'stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'blend', 'dxf', 'dwg',
+    'stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'gcode', 'gco', 'nc', 'ngc', 'cnc', 'tap', 'ply', 'splat', 'spz', 'glb', 'gltf', 'fbx', 'usd', 'usda', 'usdc', 'usdz', 'vrm', 'tscn', 'escn', 'unity', 'prefab', 'off', 'amf', 'blend', 'dxf', 'dwg',
   ];
   // Which FILE_ICONS glyph an extension gets; anything unlisted is a plain doc.
   const FILE_KIND = Object.fromEntries([
@@ -14070,7 +14391,7 @@
     ...['wav', 'mp3', 'ogg', 'flac', 'm4a', 'aac', 'opus', 'wma', 'aiff'].map((ext) => [ext, 'audio']),
     ...['mp4', 'webm', 'mov', 'mkv', 'avi', 'm4v', 'ogv', 'm2ts', 'otio'].map((ext) => [ext, 'video']),
     ...['zip', 'tar', 'gz', 'tgz', 'bz2', 'xz', '7z', 'rar', 'deb', 'rpm', 'dmg', 'apk', 'vsix', 'iso'].map((ext) => [ext, 'archive']),
-    ...['stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'blend', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos'].map((ext) => [ext, 'cad']),
+    ...['stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'gcode', 'gco', 'nc', 'ngc', 'cnc', 'tap', 'ply', 'splat', 'spz', 'glb', 'gltf', 'fbx', 'usd', 'usda', 'usdc', 'usdz', 'vrm', 'tscn', 'escn', 'unity', 'prefab', 'off', 'amf', 'blend', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos'].map((ext) => [ext, 'cad']),
     ['dir', 'folder'],
   ]);
   const KNOWN_FILE_EXTENSIONS = new Set([
@@ -14079,7 +14400,7 @@
     'pdf', 'docx', 'doc', 'xlsx', 'xls', 'pptx', 'ppt', 'pages', 'numbers', 'key', 'odt', 'ods', 'odp', 'rtf', 'epub',
     'sqlite', 'db', 'lock', 'map', 'patch', 'diff', 'wasm', 'so', 'dll', 'dylib', 'exe', 'msi',
     'ics',
-    'ttf', 'otf', 'woff', 'woff2', 'stl', 'obj', 'glb', 'gltf', '3mf', 'ply', 'off', 'amf', 'blend', 'step', 'stp', 'igs', 'iges', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos', 'plist', 'sln', 'csproj', 'pbtxt',
+    'ttf', 'otf', 'woff', 'woff2', 'stl', 'obj', 'glb', 'gltf', 'fbx', 'usd', 'usda', 'usdc', 'usdz', 'vrm', 'tscn', 'escn', 'unity', 'prefab', '3mf', 'ply', 'splat', 'spz', 'off', 'amf', 'blend', 'step', 'stp', 'igs', 'iges', 'dxf', 'dwg', 'gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr', 'drl', 'xln', 'pos', 'plist', 'sln', 'csproj', 'pbtxt',
   ]);
   const CHAT_IMAGE_CAP = 4; // sweet spot: 1 featured, 2 side-by-side before/after, or up to 2x2 grid; extra fold behind a pill
   const STANDALONE_IMAGE_RE = /^\s*!\[([^\]\r\n]*)\]\((?:<([^<>\r\n]+)>|([^\r\n)]+))\)\s*$/;
@@ -15033,6 +15354,7 @@
       onSecureSave: requestSecureSave,
       getSecureRecipients: () => secureRecipients,
       fetchMapTile: requestMapTile,
+      loadImage: (src) => loadPreview(src),
       onStateChange: handleUiBlockStateChange,
       onPrefillPrompt: (text) => {
         if (!text || composerEl.classList.contains('is-voice')) return;
@@ -17078,22 +17400,19 @@
     }
     const label = reconnecting ? 'Reconnecting'
       : kind === 'shell' ? 'Running command' : tool ? `Running tool · ${toolDisplayName(tool.name, kind)}` : 'Thinking';
-    const labelEl = pending.querySelector('.pending-label');
-    if (labelEl.textContent !== label) labelEl.textContent = label;
     const detail = reconnecting ? agent.reconnecting
-      : tool ? (activeTool.querySelector('.tool-label')?.textContent || tool.command).trim() : '';
-    const detailEl = pending.querySelector('.pending-detail');
-    if (detailEl.textContent !== detail) detailEl.textContent = detail;
+      : tool ? pendingToolDetail(activeTool, tool.command) : '';
     const started = tool ? Number(activeTool.dataset.startedAt) : (agent.launchedAt || agent.lastAt || now);
     const ms = Math.max(0, now - started);
     const clock = ms >= 1000 ? formatDuration(ms) : '';
-    const timeEl = pending.querySelector('.pending-time');
-    if (timeEl.textContent !== clock) timeEl.textContent = clock;
-    const totalEl = pending.querySelector('.pending-total-time');
     const agentTotalMs = tool ? Math.max(agent.launchedAt ? now - agent.launchedAt : 0, ms) : 0;
     const totalClock = tool && agentTotalMs >= 1000 ? `${formatDuration(agentTotalMs)} total` : '';
-    if (totalEl && totalEl.textContent !== totalClock) totalEl.textContent = totalClock;
-    if (pending.parentNode !== turn || turn.lastElementChild !== pending) turn.appendChild(pending);
+    if (pending.parentNode !== turn || turn.lastElementChild !== pending) {
+      const inserted = pending.parentNode !== turn;
+      turn.appendChild(pending);
+      if (inserted) restPending(pending);
+    }
+    updatePendingText(pending, { label, detail, clock, total: totalClock });
   }
   function paintAgentModel(el, agent) {
     const label = agentModelLabel(agent);
@@ -17787,6 +18106,16 @@
         case 'toggleThought': return { icon: OPEN_ICON, text: target.label, action: 'toggle-thought', run: () => { target.fold.open = !target.fold.open; } };
         case 'markupImage': return { icon: MARKUP_ICON, text: target.label, action: 'markup-image', run: () => openChatImageMarkup(target.path, target.labelText) };
         case 'openFile': return { icon: OPEN_ICON, text: target.label, action: 'open', run: () => vscode.postMessage({ type: 'openFile', path: target.path, line: target.line, ...fbOpt }) };
+        case 'openInSlicer': return {
+          icon: target.icon || FILE_ICONS.cad,
+          text: target.label,
+          action: 'open-in-slicer',
+          run: () => {
+            void requestOpenSlicer({ path: target.path, slicer: target.slicer || '', ...fbOpt })
+              .then((res: any) => showToast(res?.message || target.label))
+              .catch((err: any) => showToast(err?.message || 'Could not open slicer', { error: true }));
+          },
+        };
         case 'editFile': return { icon: MARKUP_ICON, text: target.label, action: 'edit', run: () => vscode.postMessage({ type: 'openFile', path: target.path, line: target.line, edit: true, ...fbOpt }) };
         case 'revealFile': return { icon: FOLDER_ICON, text: target.label, action: 'reveal', run: () => vscode.postMessage({ type: 'revealFile', path: target.path, ...fbOpt }) };
         case 'openUrl': return { icon: OPEN_ICON, text: target.label, action: 'open-link', run: () => vscode.postMessage({ type: 'openUrl', url: target.url }) };
@@ -18615,13 +18944,22 @@
   let quoteJumpId = 0;
   function canJumpToQuote(quote) {
     if (!quote) return false;
-    if (quote.address) return true;
+    if (quote.address || quote.queueRef) return true;
     const src = String(quote.source || '');
     if (!src) return false;
     return !/^(?:Dropped selection$|Terminal(?: ·|$)|Git diff ·)|(?:^L|:)\d+(?:–\d+)?$/.test(src);
   }
   async function jumpToReplyQuote(quote, { ownerIndex = Infinity, filePath = '', anchorEl = null } = {}) {
     if (!canJumpToQuote(quote)) return;
+    if (quote.queueRef && !quote.address) {
+      const queuedRow = queueStrip.querySelector<HTMLElement>(`.turn-queue-item[data-queue-key="${CSS.escape(quote.queueRef)}"]`);
+      if (queuedRow) {
+        queuedRow.scrollIntoView({ block: 'center', behavior: REDUCED_MOTION.matches ? 'auto' : 'smooth' });
+        queuedRow.classList.add('quote-jump-target');
+        setTimeout(() => queuedRow.classList.remove('quote-jump-target'), 1800);
+        return;
+      }
+    }
     const ticket = ++quoteJumpId;
     const owner = Number.isFinite(ownerIndex) ? ownerIndex : Infinity;
     const findTurn = index => transcriptEl.querySelector(`.msg-group-user[data-user-index="${index}"]`)?.closest('.turn');
@@ -19292,7 +19630,7 @@
 
   function isFloatingTurnTail(host, el) {
     if (!el) return false;
-    if (el === pendingEl) return true;
+    if (el === pendingEl || el.matches('.chat-notice.is-memory')) return true;
     const liveCad = liveCadSessions.get(host);
     if (liveCad && !liveCad.settled && liveCad.card === el) return true;
     if (el.matches?.('.chat-image-grid.is-live-imagegen') && el.querySelector('.chat-image-card.is-generating:not(.is-gen-error)')) return true;
@@ -19991,6 +20329,8 @@
     if (!entry || entry.settled || !entry.card.isConnected) return;
     appendBeforePending(host, entry.card);
   }
+  /** A finished turn stops build steps, but a preview still being read keeps loading. */
+  const isLiveCadBusy = (entry) => Boolean(entry.busy && (!entry.settled || entry.loading));
   function syncLiveCadHeader(entry) {
     const activeTab = entry.viewMode === 'render' && entry.render ? 'render' : (entry.model ? '3d' : (entry.render ? 'render' : 'none'));
     const current = activeTab === 'render' ? entry.render : entry.model;
@@ -20022,14 +20362,14 @@
     entry.expandBtn.hidden = !canExpand;
     entry.openBtn.hidden = !targetPath;
     const showError = Boolean(entry.error && activeTab === 'none');
-    entry.card.classList.toggle('is-busy', Boolean(entry.busy && !entry.settled));
+    entry.card.classList.toggle('is-busy', isLiveCadBusy(entry));
     entry.card.classList.toggle('has-content', activeTab !== 'none');
     entry.card.classList.toggle('is-error', showError);
-    entry.pillEl.hidden = !entry.busy || entry.settled;
-    if (entry.busy && !entry.settled) {
+    entry.pillEl.hidden = !isLiveCadBusy(entry);
+    if (isLiveCadBusy(entry)) {
       entry.statusEl.textContent = entry.stepLabel || 'Modeling…';
     }
-    entry.stageEl.setAttribute('aria-busy', String(Boolean(entry.busy && !entry.settled)));
+    entry.stageEl.setAttribute('aria-busy', String(isLiveCadBusy(entry)));
     entry.canvasEl.hidden = entry.staticImage || activeTab !== 'none' || showError;
     if (entry.errorEl) {
       entry.errorEl.hidden = !showError;
@@ -20123,7 +20463,9 @@
       errorText: '',
       lastFailedUpdate: null,
       revision: 0,
-      loadSeq: 0,
+      modelSeq: 0,
+      renderSeq: 0,
+      loading: 0, // previews being read right now; the card outlives its turn until they finish
       stepStartedAt: Date.now(),
       viewMode: '3d', // '3d' | 'render'
       userLockedMode: false,
@@ -20227,8 +20569,10 @@
     const host = turnHost();
     if (!host) return;
     if (message.active) {
-      const entry = ensureLiveCadCard(host, { engine: message.engine || 'cad', stepLabel: message.stepLabel || 'Modeling…' });
-      if (!entry) return;
+      // A command that may build a model is not a model yet. Its step card already shows it running;
+      // the preview card opens in handleLiveCadUpdate, once there is a file to show.
+      const entry = liveCadSessions.get(host);
+      if (!entry || (!entry.model && !entry.render)) return;
       if (message.engine) { entry.engine = message.engine; entry.card.dataset.engine = message.engine; }
       entry.stepLabel = message.stepLabel || entry.stepLabel || 'Modeling…';
       entry.busy = true;
@@ -20244,20 +20588,8 @@
     }
     const entry = liveCadSessions.get(host);
     if (!entry) return;
-    entry.busy = false;
-    if (message.settled) {
-      entry.settled = true;
-      if (!entry.model && !entry.render && (!entry.error || message.interrupted)) {
-        disposeLiveCadEntry(entry);
-        entry.card.remove();
-        return;
-      }
-    } else if (message.error && !entry.model && !entry.render) {
-      entry.error = true;
-      entry.errorTitle = entry.engine === 'blender' ? 'Blender build failed' : '3D build failed';
-      entry.errorText = message.errorText || 'The 3D build command exited with an error. Check the tool output above.';
-      entry.stepLabel = 'Build failed';
-    }
+    entry.busy = entry.loading > 0;
+    if (message.settled) entry.settled = true;
     syncLiveCadHeader(entry);
   }
   async function mountLiveCadModel(entry, update) {
@@ -20272,19 +20604,21 @@
       syncLiveCadHeader(entry);
       return;
     }
-    const seq = ++entry.loadSeq;
+    const seq = ++entry.modelSeq;
     const prevCamera = entry.viewport && entry.model?.filePath === update.filePath
       ? entry.viewport.getCamera?.()
       : null;
     entry.busy = true;
     entry.error = false;
-    entry.stepLabel = String(update.ext || '').toLowerCase() === 'blend' ? 'Converting .blend to 3D preview…' : 'Loading 3D preview…';
+    entry.stepLabel = String(update.ext || '').toLowerCase() === 'blend' || VIA_GLB_RE.test(update.filePath) ? `Converting .${String(update.ext || '').toLowerCase()} to 3D preview…` : 'Loading 3D preview…';
     syncLiveCadHeader(entry);
     ensureLiveCadTimer();
+    entry.loading += 1;
     const reply = await loadPreview(update.filePath, { fresh: true });
-    if (!entry.card.isConnected || seq !== entry.loadSeq) return;
+    entry.loading -= 1;
+    if (!entry.card.isConnected || seq !== entry.modelSeq) return;
     if (!reply || reply.error || !reply.uri) {
-      entry.busy = false;
+      entry.busy = entry.loading > 0;
       entry.error = true;
       entry.lastFailedUpdate = update;
       entry.errorTitle = update.name ? `Could not preview ${update.name}` : '3D scene preview failed';
@@ -20309,12 +20643,13 @@
       onAttachView: (snap) => attachCadView({ path: filePath, name, snap, source: 'chat' }),
       onAnswerSelection: (cad) => answerCadSelection({ path: filePath, name, cad }),
       onBlenderRender: (opts) => requestBlenderRender({ ...opts, path: filePath, name }),
+      onOpenSlicer: requestOpenSlicer,
     });
     const prevViewport = entry.viewport;
     entry.viewportWrapEl.replaceChildren(nextViewport.element);
     entry.viewport = nextViewport;
     try { prevViewport?.dispose?.(); } catch {}
-    entry.busy = false;
+    entry.busy = entry.loading > 0;
     entry.error = false;
     entry.lastFailedUpdate = null;
     entry.model = { filePath, name, ext, size: reply.size || update.size, mtimeMs: update.mtimeMs, reply };
@@ -20327,15 +20662,17 @@
     let uri = update.imageDataUri || '';
     let reply = null;
     if (!uri && update.filePath) {
-      const seq = ++entry.loadSeq;
+      const seq = ++entry.renderSeq;
       entry.busy = true;
       entry.error = false;
       entry.stepLabel = 'Loading render preview…';
       syncLiveCadHeader(entry);
+      entry.loading += 1;
       reply = await loadPreview(update.filePath, { fresh: true });
-      if (!entry.card.isConnected || seq !== entry.loadSeq) return;
+      entry.loading -= 1;
+      if (!entry.card.isConnected || seq !== entry.renderSeq) return;
       if (!reply || reply.error || !reply.uri) {
-        entry.busy = false;
+        entry.busy = entry.loading > 0;
         entry.error = true;
         entry.lastFailedUpdate = update;
         entry.errorTitle = update.name ? `Could not preview ${update.name}` : 'Render preview failed';
@@ -20346,7 +20683,7 @@
       uri = reply.uri;
     }
     if (!uri || !entry.card.isConnected) return;
-    entry.busy = false;
+    entry.busy = entry.loading > 0;
     entry.error = false;
     entry.lastFailedUpdate = null;
     entry.renderImgEl.classList.remove('is-revealing');
@@ -20395,9 +20732,9 @@
   function settleLiveCadCards(interrupted = false) {
     for (const [host, entry] of [...liveCadSessions]) {
       if (!entry.card.isConnected) { disposeLiveCadEntry(entry); continue; }
-      entry.busy = false;
+      entry.busy = entry.loading > 0;
       entry.settled = true;
-      if (!entry.model && !entry.render && (!entry.error || interrupted)) {
+      if (!entry.model && !entry.render && !entry.loading && (!entry.error || interrupted)) {
         disposeLiveCadEntry(entry);
         entry.card.remove();
         continue;
@@ -20618,6 +20955,7 @@
     return {
       ...(filePath && { onSaveReview: (review, revision) => savePreviewReview(filePath, revision, review) }),
       ...(filePath && { onBlenderRender: (opts) => requestBlenderRender({ ...opts, path: opts?.path || filePath }) }),
+      ...(filePath && { onOpenSlicer: requestOpenSlicer }),
       onAnswerSelection: (cad) => {
         close?.({ restoreFocus: false });
         answerCadSelection({ path: filePath, name, cad });
@@ -20688,6 +21026,7 @@
       onAttachCad: (opts) => attachCadView(opts),
       onAnswerCad: (opts) => answerCadSelection(opts),
       onBlenderRender: (opts) => requestBlenderRender(opts),
+      onOpenSlicer: requestOpenSlicer,
       onTranscode: (filePath) => loadPreview(filePath, { transcodeAudio: true }),
     };
   }
@@ -21426,11 +21765,12 @@
     return block;
   }
 
-  const TOOL_STEP = '.tool-card:not(.tool-todo), .approval-card';
+  const TOOL_STEP = '.tool-card:not(.tool-todo):not(.tool-viewed-images), .approval-card';
   const CHECKPOINT = '.thought-fold, .tool-todo';
   const STEP = '.tool-card, .thought-fold, .work-summary.is-thought-steps, .work-summary.is-prior-steps, .approval-card';
   function effectiveDetailLevel() { return Number(document.body.dataset.detailLevel) || currentDetailLevel; }
   function stepCountOf(el) {
+    if (el.matches(STEP_TRANSPARENT)) return 0;
     return el.matches('.work-summary.is-thought-steps, .work-summary.is-prior-steps')
       ? (Number(el.dataset.stepCount) || 1)
       : 1;
@@ -21460,7 +21800,7 @@
       unwrapPriorThoughtFolds(root);
       return;
     }
-    const PRIOR_STEP = '.tool-card:not(.tool-todo), .thought-fold, .work-summary.is-thought-steps, .work-summary.is-prior-steps, .approval-card';
+    const PRIOR_STEP = '.tool-card:not(.tool-todo):not(.tool-viewed-images), .thought-fold, .work-summary.is-thought-steps, .work-summary.is-prior-steps, .approval-card';
     const hosts = root.matches?.('.turn')
       ? [root]
       : [...root.querySelectorAll('.turn'), ...(root === transcriptEl ? [transcriptEl] : [])];
@@ -21520,7 +21860,7 @@
           };
           for (let i = 0; i < lastThoughtIdx; i++) {
             const el = span[i];
-            if (el.classList.contains('msg-pending')) continue;
+            if (el.matches(STEP_TRANSPARENT)) continue;
             if (el.matches(PRIOR_STEP) && !el.matches('.is-running, .is-live') && !waiting.has(el)) {
               run.push(el);
             } else {
@@ -21538,7 +21878,7 @@
     dropStepStrips(host);
     const steps = [];
     for (let el = host.lastElementChild; el; el = el.previousElementSibling) {
-      if (el.classList.contains('msg-pending')) continue;
+      if (el.matches(STEP_TRANSPARENT)) continue;
       if (!el.matches(TOOL_STEP) || el.matches('.is-running')) break;
       steps.unshift(el);
     }
@@ -21551,7 +21891,7 @@
     dropStepStrips(host);
     const steps = [];
     for (let el = host.lastElementChild; el; el = el.previousElementSibling) {
-      if (el.classList.contains('msg-pending')) continue;
+      if (el.matches(STEP_TRANSPARENT)) continue;
       if (!el.matches(STEP) || el.matches('.is-running, .is-live')) break;
       steps.unshift(el);
     }
@@ -21576,8 +21916,9 @@
       const lastCheckpointIndex = slice.findLastIndex((el) => el.matches(CHECKPOINT));
       if (hasThoughtGroups && lastCheckpointIndex >= 0 && lastCheckpointIndex < slice.length - 1) {
         const trailing = slice.slice(lastCheckpointIndex + 1);
-        if (trailing.every((el) => el.matches(TOOL_STEP))) {
-          const bundle = workSummary(`${trailing.length} step${trailing.length === 1 ? '' : 's'}`, trailing, { thoughtSteps: true });
+        const count = trailing.reduce((sum, el) => sum + stepCountOf(el), 0);
+        if (count && trailing.every((el) => el.matches(TOOL_STEP) || el.matches(STEP_TRANSPARENT))) {
+          const bundle = workSummary(`${count} step${count === 1 ? '' : 's'}`, trailing, { thoughtSteps: true, count });
           slice.splice(lastCheckpointIndex + 1, trailing.length, bundle);
         }
       }
@@ -21595,19 +21936,30 @@
     };
 
     const lastTodoIndex = steps.findLastIndex((el) => el.matches('.tool-todo'));
-    if (lastTodoIndex >= 0) {
-      const lastTodo = steps[lastTodoIndex];
+    const keepIndices: number[] = [];
+    for (let i = 0; i < steps.length; i++) {
+      if (i === lastTodoIndex || steps[i].matches('.tool-viewed-images')) keepIndices.push(i);
+    }
+    if (keepIndices.length) {
       const next = steps[steps.length - 1].nextElementSibling;
-      foldSlice(steps.slice(0, lastTodoIndex), lastTodo);
-      if (!lastTodo.dataset.userCollapsed) {
-        lastTodo.open = true;
-        lastTodo.classList.remove('is-closing');
-        const body = lastTodo.querySelector('.tool-body');
-        if (body) body.style.maxHeight = '';
-        ensureToolView(lastTodo);
+      let cursor = 0;
+      for (const idx of keepIndices) {
+        const kept = steps[idx];
+        foldSlice(steps.slice(cursor, idx), kept);
+        if (idx === lastTodoIndex && !kept.dataset.userCollapsed) {
+          kept.open = true;
+          kept.classList.remove('is-closing');
+          const body = kept.querySelector('.tool-body');
+          if (body) body.style.maxHeight = '';
+          ensureToolView(kept);
+        }
+        cursor = idx + 1;
       }
-      foldSlice(steps.slice(lastTodoIndex + 1), next);
-      syncPinnedScroll();
+      foldSlice(steps.slice(cursor), next);
+      if (!restoringHistory) {
+        if (stickToEnd) syncTranscriptScroll();
+        syncPinnedScroll();
+      }
       return;
     }
 
@@ -21636,6 +21988,7 @@
       if (turn === currentTurnEl) currentTurnEl = null;
     }
     foldSteps(anchor.parentElement);
+    tuckOldMemoryNotices(anchor.parentElement);
     openTodo = null;
     if (ms > 0 && turn) {
       const totalMs = anchor.classList.contains('turn-continue-marker') && turn.dataset.startedAt
@@ -21772,6 +22125,7 @@
     message: lineIcon('<path d="M14 2 2 6.8l4.6 2 2 4.6z"/><path d="M6.6 8.8 14 2"/>'),
     web: lineIcon('<circle cx="8" cy="8" r="5.5"/><ellipse cx="8" cy="8" rx="2.4" ry="5.5"/><path d="M2.5 8h11"/>'),
     image: lineIcon('<rect x="2.5" y="2.5" width="11" height="11" rx="2"/><circle cx="5.75" cy="5.75" r="1.25"/><path d="m13.5 11-3.5-3.5-5.5 5.5"/>'),
+    images: lineIcon('<rect x="4.75" y="2.25" width="9" height="9" rx="2"/><circle cx="7.75" cy="5.25" r="0.85" fill="currentColor" stroke="none"/><path d="M5.25 9.5 7.75 7.25 9.75 9.25 11.25 7.75 13.25 9.75"/><path d="M11.25 13.75H4.25a2 2 0 0 1-2-2v-7"/>'),
     question: lineIcon('<circle cx="8" cy="8" r="5.5"/><path d="M6.5 6.25a1.5 1.5 0 0 1 2.8.75c0 1-1.3 1.5-1.3 2.5M8 12.25v.1"/>'),
     todo: lineIcon('<path d="m2.5 4.5 1.2 1.2 2-2.4M2.5 10.5l1.2 1.2 2-2.4M8 5h5.5M8 11h5.5"/>'),
     plan: lineIcon('<rect x="3.5" y="3" width="9" height="10.5" rx="1.5"/><rect x="6" y="1.75" width="4" height="2.5" rx="0.8"/><path d="M6 8h4M6 10.5h2.5"/>'),
@@ -21873,7 +22227,7 @@
       const onImageSize = optObj?.onImageSize;
       // A video the editor cannot play is converted on the host first (WebM/MKV re-encode): give it time.
       const isVideo = /\.(?:webm|mkv|avi|wmv|flv|mov|mp4|m4v|ogv|3gp)$/i.test(String(file));
-      const isBlend = /\.blend$/i.test(String(file));
+      const isBlend = VIA_GLB_RE.test(String(file));
       const timer = setTimeout(() => { previewWaiting.delete(requestId); resolve({ error: 'The preview took too long' }); }, officeLayout ? 50000 : isVideo ? 300000 : isBlend ? 65000 : 15000);
       previewWaiting.set(requestId, {
         onImageSize,
@@ -21891,6 +22245,18 @@
   }
   const blenderRenderWaiting = new Map();
   let blenderRenderSeq = 0;
+  const slicerWaiting = new Map();
+  let slicerSeq = 0;
+  /** Resolves with `{ message }`, or rejects with the reason to show on the button. */
+  function requestOpenSlicer({ path: filePath, slicer = '', fallbackPaths }: { path: string; slicer?: string; fallbackPaths?: string[] }) {
+    const requestId = `sl-${++slicerSeq}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { slicerWaiting.delete(requestId); reject(new Error('The slicer did not start')); }, 15000);
+      slicerWaiting.set(requestId, (reply) => { clearTimeout(timer); if (reply.error) reject(new Error(reply.error)); else resolve(reply); });
+      vscode.postMessage({ type: 'openInSlicer', requestId, path: filePath, slicer, ...(fallbackPaths?.length ? { fallbackPaths } : {}) });
+    });
+  }
+
   function requestBlenderRender({ path: filePath, style, quality, aspect, camera, signal }: { path?: string; style?: any; quality?: any; aspect?: any; camera?: any; signal?: AbortSignal } = {}) {
     if (!filePath) return Promise.resolve({ error: 'No 3D file path available for Blender render.' });
     const requestId = `br-${++blenderRenderSeq}`;
@@ -22394,7 +22760,7 @@
   // pictures and players, so a run of steps can be read one after another without a click. Once one card has been shown,
   // moving to the next row shows it after a short beat instead of the full wait.
   const HOVER_WAIT = 1000, HOVER_WARM_WAIT = 180, HOVER_WARM_MS = 1200, HOVER_LEAVE_MS = 160;
-  const TOOL_HOVER_ANCHOR = '.tool-card > summary, #transcript .msg-pending.is-tool';
+  const TOOL_HOVER_ANCHOR = '.tool-card:not(.tool-viewed-images) > summary, #transcript .msg-pending.is-tool';
   const toolHover = document.createElement('div');
   toolHover.id = 'tool-hover-card';
   toolHover.className = 'tool-hover';
@@ -22784,8 +23150,288 @@
     return null;
   }
 
+  // ---------- Coalesced "Viewed N images" strip (Codex-style inline thumbnail gallery) ----------
+  type ViewedImageItem = {
+    path: string;
+    normPath: string;
+    name: string;
+    toolIds: Set<string>;
+    running: boolean;
+    error: boolean;
+    errorText: string;
+    tile: HTMLButtonElement;
+    loaded: boolean;
+    inlineUri: string;
+  };
+  type ViewedImagesGroupState = {
+    items: ViewedImageItem[];
+    strip: HTMLElement;
+    titleEl: HTMLElement;
+  };
+  const viewedImagesState = new WeakMap<HTMLElement, ViewedImagesGroupState>();
+  const viewedImageLazyQueue = new WeakMap<Element, () => void>();
+  const viewedImageObserver = typeof IntersectionObserver === 'function'
+    ? new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        viewedImageObserver.unobserve(entry.target);
+        const run = viewedImageLazyQueue.get(entry.target);
+        if (run) {
+          viewedImageLazyQueue.delete(entry.target);
+          run();
+        }
+      }
+    }, { rootMargin: '260px 0px' })
+    : null;
+
+  function normalizeViewedImagePath(raw: string): string {
+    return String(raw || '').trim().replace(/\\/g, '/').replace(/^["']|["']$/g, '').toLowerCase();
+  }
+
+  function previousStepInContainer(container: Element | null): HTMLElement | null {
+    if (!container) return null;
+    for (let el = container.lastElementChild as HTMLElement | null; el; el = el.previousElementSibling as HTMLElement | null) {
+      if (el.matches(STEP_TRANSPARENT) || el.classList.contains('step-strip')) continue;
+      return el;
+    }
+    return null;
+  }
+
+  function syncViewedImagesHeader(card: HTMLElement) {
+    const state = viewedImagesState.get(card);
+    if (!state) return;
+    const count = state.items.length;
+    const anyRunning = state.items.some((item) => item.running);
+    const allError = count > 0 && state.items.every((item) => item.error);
+    card.classList.toggle('is-running', anyRunning);
+    card.classList.toggle('is-error', !anyRunning && allError);
+    if (anyRunning) {
+      state.titleEl.textContent = count === 1 ? 'Viewing image' : `Viewing ${count} images`;
+    } else {
+      state.titleEl.textContent = count === 1 ? 'Viewed image' : `Viewed ${count} images`;
+    }
+    const info = toolInfo.get(card);
+    if (info) {
+      info.command = state.items.map((i) => i.path).join(', ');
+    }
+  }
+
+  function applyViewedImageSource(item: ViewedImageItem, uri: string, reply: Record<string, any> | null = null) {
+    const tile = item.tile;
+    tile.classList.remove('is-loading', 'is-missing');
+    tile.classList.add('is-loaded');
+    const existingImg = tile.querySelector('img');
+    const img = existingImg || document.createElement('img');
+    img.alt = reply?.name || item.name;
+    img.draggable = false;
+    if (reply) setPreviewImageSource(img, reply);
+    else img.src = uri;
+    if (!existingImg) tile.replaceChildren(img);
+    tile.onclick = () => {
+      if (reply || !item.inlineUri) {
+        peek({ type: 'image', value: item.path }, tile);
+      } else {
+        openLightbox(item.inlineUri, item.name, false, { uri: item.inlineUri, name: item.name, path: item.path }, null, { openPath: item.path });
+      }
+    };
+  }
+
+  function renderViewedImageFallback(item: ViewedImageItem, noteText: string) {
+    const tile = item.tile;
+    tile.classList.remove('is-loading', 'is-loaded');
+    tile.classList.add('is-missing');
+    if (item.error) tile.classList.add('is-error');
+    const ico = document.createElement('span');
+    ico.className = 'viewed-images-fallback-ico';
+    ico.appendChild(cloneHtmlFragment(TOOL_ICONS.image));
+    const nameEl = document.createElement('span');
+    nameEl.className = 'viewed-images-fallback-name';
+    nameEl.textContent = item.name;
+    const subEl = document.createElement('span');
+    subEl.className = 'viewed-images-fallback-note';
+    subEl.textContent = noteText || 'Unavailable';
+    tile.replaceChildren(ico, nameEl, subEl);
+    tile.title = `${item.path}${noteText ? ` — ${noteText}` : ''}`;
+    tile.onclick = () => peek({ type: 'image', value: item.path }, tile);
+  }
+
+  function loadViewedImageTile(item: ViewedImageItem, { eager = true } = {}) {
+    if (item.loaded) return;
+    item.loaded = true;
+    if (item.inlineUri) {
+      applyViewedImageSource(item, item.inlineUri, null);
+      return;
+    }
+    const fetchNow = () => {
+      if (!item.tile.isConnected) return;
+      void loadPreview(item.path).then((reply) => {
+        if (!item.tile.isConnected) return;
+        if (reply?.uri && !reply.error) {
+          applyViewedImageSource(item, reply.uri, reply);
+        } else if (item.inlineUri) {
+          applyViewedImageSource(item, item.inlineUri, null);
+        } else {
+          renderViewedImageFallback(item, reply?.error || item.errorText || 'Unavailable');
+        }
+      });
+    };
+    if (eager || !viewedImageObserver) {
+      fetchNow();
+    } else {
+      viewedImageLazyQueue.set(item.tile, fetchNow);
+      viewedImageObserver.observe(item.tile);
+    }
+  }
+
+  function firstInlineImageUri(images: unknown): string {
+    if (!Array.isArray(images)) return '';
+    for (const entry of images) {
+      const mime = entry?.mime || entry?.mediaType;
+      if (mime && entry?.data) return `data:${mime};base64,${entry.data}`;
+    }
+    return '';
+  }
+
+  function appendViewedImageCard({ name, command, acpKind = '', title = '', toolId, done, error, errorText = '', cancelled, startedAt, durationMs, images, host = null }: Record<string, any>) {
+    const container = host || turnHost();
+    const imgPath = String(command || '').trim().replace(/^["']|["']$/g, '');
+    const normPath = normalizeViewedImagePath(imgPath);
+    const labelName = baseName(imgPath) || imgPath;
+    const inlineUri = firstInlineImageUri(images);
+    const prev = previousStepInContainer(container);
+    let card: HTMLDetailsElement;
+    let state: ViewedImagesGroupState;
+
+    if (prev && prev.classList.contains('tool-viewed-images') && viewedImagesState.has(prev)) {
+      card = prev as HTMLDetailsElement;
+      state = viewedImagesState.get(card)!;
+    } else {
+      card = document.createElement('details');
+      card.className = `tool-card tool-viewed-images${done ? '' : ' is-running'}${error ? ' is-error' : ''}${cancelled ? ' is-cancelled' : ''}`;
+      card.open = true;
+      if (toolId) card.dataset.toolId = String(toolId);
+      const explicitStartMs = Number.isFinite(Number(startedAt)) && Number(startedAt) > 0 ? Math.round(Number(startedAt)) : 0;
+      const startMs = explicitStartMs || Date.now();
+      if (explicitStartMs || !restoringHistory) card.dataset.at = String(startMs);
+      if (!done) card.dataset.startedAt = String(startMs);
+      if (done && Number.isFinite(Number(durationMs))) card.dataset.durationMs = String(Math.round(Number(durationMs)));
+
+      const summary = document.createElement('summary');
+      const icon = document.createElement('span');
+      icon.className = 'tool-icon';
+      icon.appendChild(cloneHtmlFragment(TOOL_ICONS.images));
+      const titleEl = document.createElement('span');
+      titleEl.className = 'viewed-images-title';
+      const chevronEl = document.createElement('span');
+      chevronEl.className = 'viewed-images-chevron';
+      chevronEl.setAttribute('aria-hidden', 'true');
+      chevronEl.appendChild(cloneHtmlFragment('<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4 6 4 4 4-4"/></svg>'));
+      summary.append(icon, titleEl, chevronEl);
+
+      const body = document.createElement('div');
+      body.className = 'viewed-images-body';
+      const strip = document.createElement('div');
+      strip.className = 'viewed-images-strip';
+      strip.setAttribute('role', 'list');
+      strip.setAttribute('aria-label', 'Viewed images');
+      body.appendChild(strip);
+      card.append(summary, body);
+
+      card.addEventListener('toggle', () => {
+        if (card.open) {
+          delete card.dataset.userCollapsed;
+          for (const item of state.items) loadViewedImageTile(item, { eager: true });
+        } else {
+          card.dataset.userCollapsed = '1';
+        }
+      });
+
+      state = { items: [], strip, titleEl };
+      viewedImagesState.set(card, state);
+      toolInfo.set(card, { name, kind: 'read', acpKind, title, command: imgPath, diffLines: null, previewOnly: false, viewedImages: true });
+      appendBeforePending(container, card);
+    }
+
+    let item = state.items.find((it) => it.normPath === normPath);
+    if (item) {
+      if (toolId) item.toolIds.add(String(toolId));
+      item.running = !done;
+      item.error = Boolean(error);
+      if (errorText) item.errorText = errorText;
+      if (inlineUri && !item.inlineUri) {
+        item.inlineUri = inlineUri;
+        if (!item.tile.classList.contains('is-loaded')) applyViewedImageSource(item, inlineUri, null);
+      }
+      if (item.error && !item.tile.classList.contains('is-loaded')) {
+        renderViewedImageFallback(item, item.errorText || 'Failed to read');
+      }
+    } else {
+      const tile = document.createElement('button');
+      tile.type = 'button';
+      tile.className = 'viewed-images-tile is-loading';
+      tile.setAttribute('role', 'listitem');
+      tile.title = imgPath;
+      tile.setAttribute('aria-label', `Preview ${labelName}`);
+      item = {
+        path: imgPath,
+        normPath,
+        name: labelName,
+        toolIds: new Set(toolId ? [String(toolId)] : []),
+        running: !done,
+        error: Boolean(error),
+        errorText,
+        tile,
+        loaded: false,
+        inlineUri,
+      };
+      state.items.push(item);
+      state.strip.appendChild(tile);
+      if (item.error && !inlineUri) {
+        item.loaded = true;
+        renderViewedImageFallback(item, errorText || 'Failed to read');
+      } else {
+        loadViewedImageTile(item, { eager: !restoringHistory });
+      }
+    }
+
+    syncViewedImagesHeader(card);
+    if (!host && toolId) toolCards.set(toolId, card);
+    if (!host && !restoringHistory) scrollTranscriptToEnd();
+    return card;
+  }
+
+  function finishViewedImageCard(card: HTMLElement, { toolId, output, error, durationMs, images }: Record<string, any>) {
+    const state = viewedImagesState.get(card);
+    if (!state) return;
+    const inlineUri = firstInlineImageUri(images);
+    const idStr = toolId ? String(toolId) : '';
+    const targets = idStr ? state.items.filter((item) => item.toolIds.has(idStr)) : state.items.filter((item) => item.running);
+    const errStr = typeof error === 'string' && error.trim() ? error.trim()
+      : (error && typeof output === 'string' && output.trim() ? output.trim().split('\n')[0].slice(0, 120) : '');
+    for (const item of targets) {
+      item.running = false;
+      item.error = Boolean(error);
+      if (errStr) item.errorText = errStr;
+      if (inlineUri && !item.inlineUri) {
+        item.inlineUri = inlineUri;
+        if (!item.tile.classList.contains('is-loaded')) applyViewedImageSource(item, inlineUri, null);
+      } else if (item.error && !item.tile.classList.contains('is-loaded')) {
+        renderViewedImageFallback(item, errStr || 'Failed to read');
+      }
+    }
+    if (!state.items.some((item) => item.running)) {
+      const startedAt = Number(card.dataset.startedAt);
+      delete card.dataset.startedAt;
+      const elapsed = Number.isFinite(Number(durationMs)) ? Number(durationMs) : (startedAt > 0 ? Date.now() - startedAt : 0);
+      card.dataset.durationMs = String(Math.round(elapsed));
+      card.classList.remove('is-in-pending');
+    }
+    syncViewedImagesHeader(card);
+    if (pendingEl.isConnected) renderPendingClock();
+  }
+
   // `host`: where the card goes (the agents viewer passes its own pane); default, the running turn.
-  function appendToolCard({ name, command, intent = '', acpKind = '', title = '', output, toolId, done, error, diff, cancelled, startedAt, durationMs, host = null, previewOnly = false }: Record<string, any>) {
+  function appendToolCard({ name, command, intent = '', acpKind = '', title = '', output, toolId, done, error, diff, cancelled, startedAt, durationMs, images, host = null, previewOnly = false }: Record<string, any>) {
     if (!host) clearEmptyState();
     // Older Codex page opens saved the URL only in the output.
     if (name === 'web_search' && !command && done) {
@@ -22794,6 +23440,24 @@
     }
     const skills = loadedSkillNames(name, command || '');
     const kind = skills.length ? 'skill' : toolKind(name, acpKind, title);
+    const readImgTarget = !previewOnly && kind === 'read' ? window.toolTargets?.cardTarget(kind, command) : null;
+    if (readImgTarget?.type === 'image') {
+      return appendViewedImageCard({
+        name,
+        command: readImgTarget.value,
+        acpKind,
+        title,
+        toolId,
+        done,
+        error,
+        errorText: typeof error === 'string' ? error : (error && output?.text ? String(output.text).split('\n')[0].slice(0, 120) : ''),
+        cancelled,
+        startedAt,
+        durationMs,
+        images,
+        host,
+      });
+    }
     if (kind === 'stop') command = window.toolFormat?.stopTarget?.(output?.text, command) || command || '';
     // An edit/delete/move's own "-"/"+" lines become its body and its +N -N count.
     const diffLines = (kind === 'edit' || kind === 'delete' || kind === 'move') && diff ? diff.split('\n') : null;
@@ -23314,8 +23978,12 @@
     return call.benign;
   }
 
-  function finishToolCard(card: HTMLElement | null | undefined, { name, command, output, diff, error, durationMs, images }: Record<string, any>) {
+  function finishToolCard(card: HTMLElement | null | undefined, { toolId, name, command, output, diff, error, durationMs, images }: Record<string, any>) {
     if (!card) return;
+    if (card.classList.contains('tool-viewed-images')) {
+      finishViewedImageCard(card, { toolId, output, error, durationMs, images });
+      return;
+    }
     const startedAt = Number(card.dataset.startedAt);
     delete card.dataset.startedAt;
     const elapsed = Number.isFinite(Number(durationMs)) ? Number(durationMs) : (startedAt > 0 ? Date.now() - startedAt : 0);
@@ -23837,6 +24505,51 @@
 
   const AGENT_TITLES = { claude: 'Claude', codex: 'Codex', gemini: 'Gemini' };
   const pendingCards = new Map(); // actionId -> card, for expiry
+  // Tabler Icons Outline, MIT, Copyright (c) 2020-2026 Paweł Kuna.
+  const decisionIcon = (paths: string): string => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths}</svg>`;
+  const DECISION_ICONS = {
+    permission: decisionIcon('<path d="M12 3a12 12 0 0 0 8.5 3a12 12 0 0 1 -8.5 15a12 12 0 0 1 -8.5 -15a12 12 0 0 0 8.5 -3"/><path d="M11 11a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M12 12l0 2.5"/>'),
+    permissionAllowed: decisionIcon('<path d="M11.46 20.846a12 12 0 0 1 -7.96 -14.846a12 12 0 0 0 8.5 -3a12 12 0 0 0 8.5 3a12 12 0 0 1 -.09 7.06"/><path d="M15 19l2 2l4 -4"/>'),
+    permissionDenied: decisionIcon('<path d="M13.252 20.601c-.408 .155 -.826 .288 -1.252 .399a12 12 0 0 1 -8.5 -15a12 12 0 0 0 8.5 -3a12 12 0 0 0 8.5 3a12 12 0 0 1 -.19 7.357"/><path d="M22 22l-5 -5"/><path d="M17 22l5 -5"/>'),
+    question: decisionIcon('<path d="M8 9h8"/><path d="M8 13h6"/><path d="M14 18h-1l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v4.5"/><path d="M19 22v.01"/><path d="M19 19a2.003 2.003 0 0 0 .914 -3.782a1.98 1.98 0 0 0 -2.414 .483"/>'),
+    answered: decisionIcon('<path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/><path d="M9 12l2 2l4 -4"/>'),
+    skipped: decisionIcon('<path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/><path d="M9 12l6 0"/>'),
+    chevron: decisionIcon('<path d="M6 9l6 6l6 -6"/>'),
+    allow: decisionIcon('<path d="M5 12l5 5l10 -10"/>'),
+    allowSession: decisionIcon('<path d="M20.942 13.021a9 9 0 1 0 -9.407 7.967"/><path d="M12 7v5l3 3"/><path d="M15 19l2 2l4 -4"/>'),
+    deny: decisionIcon('<path d="M18 6l-12 12"/><path d="M6 6l12 12"/>'),
+    send: decisionIcon('<path d="M10 14l11 -11"/><path d="M21 3l-6.5 18a.55 .55 0 0 1 -1 0l-3.5 -7l-7 -3.5a.55 .55 0 0 1 0 -1l18 -6.5"/>'),
+    skip: decisionIcon('<path d="M14 12l-10 0"/><path d="M14 12l-4 4"/><path d="M14 12l-4 -4"/><path d="M20 4l0 16"/>'),
+    write: decisionIcon('<path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4"/><path d="M13.5 6.5l4 4"/>'),
+    file: decisionIcon('<path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2"/><path d="M9 9l1 0"/><path d="M9 13l6 0"/><path d="M9 17l6 0"/>'),
+    command: decisionIcon('<path d="M5 7l5 5l-5 5"/><path d="M12 19l7 0"/>'),
+  };
+  // Waiting: a tinted mark and a large title. Settled: one row with the outcome, which unfolds again.
+  function decisionHead(kind: 'permission' | 'question', titleText: string) {
+    const head = document.createElement('summary');
+    head.className = 'decision-head';
+    const mark = document.createElement('span');
+    mark.className = 'decision-mark';
+    mark.innerHTML = DECISION_ICONS[kind];
+    const title = document.createElement('span');
+    title.className = 'decision-title';
+    title.textContent = titleText;
+    const chevron = document.createElement('span');
+    chevron.className = 'decision-chevron';
+    chevron.innerHTML = DECISION_ICONS.chevron;
+    head.append(mark, title, chevron);
+    return head;
+  }
+  function decisionButton(icon: string, label: string, cls: string) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `approval-btn ${cls}`;
+    btn.innerHTML = icon;
+    btn.append(label);
+    return btn;
+  }
+  const APPROVAL_ACTIONS = { shell: 'run this command', edit: 'edit this file', read: 'read this file', delete: 'delete this file', web: 'open this page', search: 'search this project' };
+  const APPROVAL_VERB = /^(add|apply|build|change|check|clean|clone|commit|compare|compile|copy|count|create|delete|deploy|download|edit|execute|fetch|find|format|generate|get|inspect|install|kill|launch|lint|list|load|make|merge|move|open|print|push|query|read|remove|rename|render|replace|reset|restart|run|save|scan|search|send|show|start|stop|sync|test|typecheck|update|upload|validate|verify|view|write)\b/i;
   const stripRecommendedTag = (value) => String(value || '')
     .split(',')
     .map((part) => part.replace(/^\s*\(Recommended\)\s*/i, '').replace(/\s*\(Recommended\)\s*$/i, '').trim())
@@ -23868,7 +24581,7 @@
     questions.forEach((q, idx) => {
       const item = document.createElement('div');
       item.className = 'question-resolved-item';
-      if (q.header) {
+      if (q.header && questions.length > 1) {
         const chip = document.createElement('span');
         chip.className = 'question-chip';
         chip.textContent = q.header;
@@ -23882,7 +24595,7 @@
         ? answersMap[q.question]
         : (tone === 'denied' ? (text || 'Skipped') : (fallbackParts[idx] ?? (questions.length === 1 ? text : '')));
       const cleanAnswer = stripRecommendedTag(rawAnswer) || String(rawAnswer || '').trim() || (tone === 'denied' ? 'Skipped' : '');
-      if (cleanAnswer) {
+      if (cleanAnswer && (questions.length > 1 || cleanAnswer.length > 48)) {
         const aEl = document.createElement('div');
         aEl.className = 'question-resolved-a';
         const mark = document.createElement('span');
@@ -23906,20 +24619,15 @@
     if (card.matches('.question-card')) {
       // Folds to one row: the question's tag and the answer; click it to see the Q&A cleanly inside the Question tool.
       const summaryText = cleanQuestionSummaryText(text, answersMap);
-      card.querySelector('.question-title').textContent = card.dataset.label;
+      card.querySelector('.decision-mark').innerHTML = tone === 'denied' ? DECISION_ICONS.skipped : DECISION_ICONS.answered;
+      card.querySelector('.decision-title').textContent = card.dataset.label;
       card.querySelector('.question-answer').textContent = summaryText;
       renderResolvedQuestionBody(card, text, tone, answersMap);
-      card.open = false;
-      syncPending();
-      return;
+    } else {
+      card.querySelector('.decision-mark').innerHTML = tone === 'denied' ? DECISION_ICONS.permissionDenied : DECISION_ICONS.permissionAllowed;
+      card.querySelector('.decision-title').textContent = text;
     }
-    let status = card.querySelector('.approval-status');
-    if (!status) {
-      status = document.createElement('div');
-      status.className = 'approval-status';
-      card.appendChild(status);
-    }
-    status.textContent = text;
+    card.open = false;
     syncPending();
   }
   function parseLegacyQuestionAnswers(questions, userText) {
@@ -23990,45 +24698,60 @@
   // command or file shown verbatim so the decision is informed.
   function appendApprovalCard({ agent, description, actionId, tool, command, file, preview, canAlwaysAllow }) {
     clearEmptyState();
-    const card = document.createElement('div');
+    const who = AGENT_TITLES[agent] || 'The agent';
+    const kind = toolKind(tool);
+    const toolName = toolDisplayName(tool, kind) || tool || 'a tool';
+    const target = command || file;
+    const says = String(description || '').trim();
+    const named = says !== file && says !== command ? says : '';
+    // The agent writes the description, so it may only title a card that reads or searches. Anything that can change
+    // something is titled by what the tool does; the exact target always shows below.
+    const action = target && ['read', 'search'].includes(kind) && named.length <= 72 && APPROVAL_VERB.test(named) && !/[\n?!:]|\.\s/.test(named)
+      ? named.replace(/\.$/, '')
+      : '';
+    const card: ClankerToolCardElement = document.createElement('details');
     card.className = 'approval-card';
+    card.open = true;
     card.dataset.actionId = actionId;
-    card.setAttribute('role', 'group');
-
-    const head = document.createElement('div');
-    head.className = 'approval-head';
-    head.innerHTML = '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M8 1.75 13.5 4v4c0 3-2.3 5.4-5.5 6.25C4.8 13.4 2.5 11 2.5 8V4z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/><path d="M8 5.5v3M8 10.6v.1" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>';
-    const title = document.createElement('span');
-    title.className = 'approval-title';
-    title.textContent = `${AGENT_TITLES[agent] || 'The agent'} wants to use `;
-    const pill = document.createElement('span');
-    pill.className = 'approval-tool';
-    pill.textContent = toolDisplayName(tool, toolKind(tool)) || tool || 'a tool';
-    title.appendChild(pill);
-    head.appendChild(title);
+    const known = target ? APPROVAL_ACTIONS[kind] : '';
+    const does = action ? action[0].toLowerCase() + action.slice(1) : known || (tool && kind !== 'shell' ? `use ${toolName}` : '');
+    const head = decisionHead('permission', does ? `Let ${who === 'The agent' ? 'the agent' : who} ${does}?` : `${who} needs your permission`);
+    const by = document.createElement('span');
+    by.className = 'approval-by';
+    by.textContent = `${who} · ${action || [toolName, target].filter(Boolean).join(' ')}`;
+    head.querySelector('.decision-title').after(by);
     card.appendChild(head);
 
-    if (description && description !== file && description !== command) {
+    if (named && !action) {
       const desc = document.createElement('div');
       desc.className = 'approval-text';
-      desc.textContent = description;
+      desc.textContent = named;
       card.appendChild(desc);
     }
-    const target = command || file;
-    if (target || preview) {
+    const row = document.createElement('div');
+    row.className = 'approval-target';
+    row.innerHTML = file && !command ? DECISION_ICONS.file : DECISION_ICONS.command;
+    const code = document.createElement('code');
+    code.textContent = target || toolName;
+    row.append(code);
+    if (target) {
+      const pill = document.createElement('span');
+      pill.className = 'approval-tool';
+      pill.textContent = toolName;
+      row.append(pill);
+    }
+    card.appendChild(row);
+    if (preview && preview !== target) {
       const pre = document.createElement('pre');
       pre.className = 'approval-preview';
-      pre.textContent = [target, preview && preview !== target ? preview : ''].filter(Boolean).join('\n\n');
+      pre.textContent = preview;
       card.appendChild(pre);
     }
 
     const actions = document.createElement('div');
     actions.className = 'approval-actions';
-    const button = (label, cls, onClick) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `approval-btn ${cls}`;
-      btn.textContent = label;
+    const button = (icon, label, cls, onClick) => {
+      const btn = decisionButton(icon, label, cls);
       btn.addEventListener('click', onClick);
       actions.appendChild(btn);
       return btn;
@@ -24040,9 +24763,9 @@
       settleCard(card, settled.text, settled.tone);
       promptInput.focus();
     };
-    const allow = button('Allow', 'approval-approve', () => resolve(true, false));
-    if (canAlwaysAllow) button('Allow for session', 'approval-always', () => resolve(true, true));
-    button('Deny', 'approval-reject', () => resolve(false, false));
+    const allow = button(DECISION_ICONS.allow, 'Allow', 'approval-approve', () => resolve(true, false));
+    if (canAlwaysAllow) button(DECISION_ICONS.allowSession, 'Allow for session', 'approval-always', () => resolve(true, true));
+    button(DECISION_ICONS.deny, 'Deny', 'approval-reject', () => resolve(false, false));
     card.appendChild(actions);
     // Keyboard: Enter allows, Escape denies, while the card has focus.
     card.tabIndex = -1;
@@ -24069,22 +24792,20 @@
     card.dataset.label = questions[0]?.header || 'Question';
     card._questions = questions;
     const answers = new Map();
-    const submit = document.createElement('button');
-    submit.type = 'button';
-    submit.className = 'approval-btn approval-approve question-submit';
-    submit.textContent = 'Send answer';
-
-    const head = document.createElement('summary');
-    head.className = 'question-summary';
-    head.innerHTML = '<span class="question-icon"><svg class="icon-ask" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6.2 6.2a1.9 1.9 0 1 1 2.7 1.7c-.6.3-.9.7-.9 1.3M8 11.6v.1" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg><svg class="icon-done" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m4 8.4 2.7 2.6L12 5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></span><span class="question-title"></span><span class="question-progress" aria-live="polite"></span><span class="question-answer"></span><svg class="question-chevron" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m6 3.5 4.5 4.5L6 12.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-    head.querySelector('.question-title').textContent = `${AGENT_TITLES[agent] || 'The agent'} has a question`;
-    const progressEl = head.querySelector('.question-progress');
+    const submit = decisionButton(DECISION_ICONS.send, 'Send answer', 'approval-approve question-submit');
+    const lone = questions.length === 1;
+    const head = decisionHead('question', lone ? questions[0].question : `${AGENT_TITLES[agent] || 'The agent'} has ${questions.length} questions`);
+    const answerEl = document.createElement('span');
+    answerEl.className = 'question-answer';
+    const progressEl = document.createElement('span');
+    progressEl.className = 'question-progress';
+    progressEl.setAttribute('aria-live', 'polite');
+    head.querySelector('.decision-title').after(answerEl, progressEl);
     const refresh = () => {
       const answered = questions.filter((q) => (answers.get(q.question) || []).length > 0).length;
       submit.disabled = answered < questions.length;
-      if (progressEl) progressEl.textContent = questions.length > 1 ? `${answered} of ${questions.length}` : '';
+      progressEl.textContent = lone ? '' : `${answered} of ${questions.length}`;
     };
-    head.addEventListener('click', (event) => { if (!card.classList.contains('resolved')) event.preventDefault(); }); // only foldable once answered
     card.appendChild(head);
     const body = document.createElement('div');
     body.className = 'question-body';
@@ -24093,24 +24814,20 @@
     questions.forEach((q, qi) => {
       const block = document.createElement('div');
       block.className = 'question-block';
-      if (q.header) {
-        const chip = document.createElement('span');
-        chip.className = 'question-chip';
-        chip.textContent = q.header;
-        block.appendChild(chip);
+      if (!lone) {
+        if (q.header) {
+          const chip = document.createElement('span');
+          chip.className = 'question-chip';
+          chip.textContent = q.header;
+          block.appendChild(chip);
+        }
+        const text = document.createElement('div');
+        text.className = 'question-text';
+        text.textContent = q.question;
+        block.appendChild(text);
       }
-      const text = document.createElement('div');
-      text.className = 'question-text';
-      text.textContent = q.question;
-      block.appendChild(text);
       const list = document.createElement('div');
       list.className = 'question-options';
-      if (q.options?.length) {
-        const hint = document.createElement('span');
-        hint.className = 'question-hint';
-        hint.textContent = q.multiSelect ? 'Select all that apply' : 'Choose one';
-        block.append(hint);
-      }
       list.setAttribute('role', q.multiSelect ? 'group' : 'radiogroup');
       list.setAttribute('aria-label', q.question);
       const pick = (label, on) => {
@@ -24133,7 +24850,7 @@
         btn.setAttribute('aria-checked', 'false');
         const radio = document.createElement('span');
         radio.className = 'question-radio';
-        radio.innerHTML = '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="m2.5 6.2 2.3 2.3 4.7-5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+        radio.innerHTML = q.multiSelect ? DECISION_ICONS.allow : '';
         btn.appendChild(radio);
         // Leading or trailing "(Recommended)" becomes a subtle inline tag; the answer sent back still carries the full label.
         const recRe = /^(?:\s*\(Recommended\)\s*)|(?:\s*\(Recommended\)\s*)$/i;
@@ -24171,17 +24888,18 @@
         refresh();
       });
       other.addEventListener('keydown', (event) => { if (event.key === 'Enter' && !submit.disabled) submit.click(); });
-      block.appendChild(other);
+      const write = document.createElement('label');
+      write.className = 'question-write';
+      write.innerHTML = DECISION_ICONS.write;
+      write.appendChild(other);
+      block.appendChild(write);
       body.appendChild(block);
       if (qi === 0) queueMicrotask(() => list.querySelector<HTMLElement>('.question-option')?.focus({ preventScroll: true }));
     });
 
     const actions = document.createElement('div');
     actions.className = 'approval-actions';
-    const skip = document.createElement('button');
-    skip.type = 'button';
-    skip.className = 'approval-btn approval-reject';
-    skip.textContent = 'Skip';
+    const skip = decisionButton(DECISION_ICONS.skip, 'Skip', 'approval-reject');
     actions.append(submit, skip);
     body.appendChild(actions);
     submit.addEventListener('click', () => {
@@ -24331,6 +25049,7 @@
 
   const NOTICE_INFO_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" aria-hidden="true"><circle cx="8" cy="8" r="5.75"/><path d="M8 7.3v3.3m0-5.3v.1"/></svg>';
   const NOTICE_MEMORY_SVG = '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 20v-2a6 6 0 1 1 12 0v2a1 1 0 0 1 -1 1h-10a1 1 0 0 1 -1 -1" /><path d="M6 4v2a6 6 0 1 0 12 0v-2a1 1 0 0 0 -1 -1h-10a1 1 0 0 0 -1 1" /></svg>';
+  const NOTICE_SUBAGENT_QUOTA_SVG = '<svg aria-hidden="true" focusable="false" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2.5v3.5" /><rect x="4" y="6" width="16" height="14" rx="3.5" /><path d="M2 12h2M20 12h2" /><path d="M7.4 10.6l2.6 2.6m0 -2.6l-2.6 2.6" /><path d="M14 10.6l2.6 2.6m0 -2.6l-2.6 2.6" /><path d="M9.5 16.8h5" /></svg>';
   function setReconnectText(label: HTMLElement, text: string) {
     label.textContent = text;
     const attempt = /^Reconnecting · Attempt (\d+) of (\d+)/.exec(text);
@@ -24345,7 +25064,32 @@
     }
     label.append(track);
   }
-  function appendNotice(text: string, provider: any = null, { kind, detail, target }: { kind?: string; detail?: string; target?: HTMLElement | null } = {}) {
+  // A memory notice explains a passing slowdown: it shows for a moment, then moves under the turn's steps. Until the turn
+  // has a steps fold it waits hidden (style.css); runStepSync tucks it in once one appears.
+  const MEMORY_NOTICE_MS = 8000;
+  function tuckOldMemoryNotices(host: Element | null) {
+    for (const note of host?.querySelectorAll(':scope > .chat-notice.is-memory.is-settled') || []) {
+      const foldNear = (step: 'previousElementSibling' | 'nextElementSibling') => {
+        let el = note[step];
+        while (el && !el.matches('.work-summary:not(.is-empty)')) el = el[step];
+        return el?.querySelector(':scope > .work-steps');
+      };
+      const before = foldNear('previousElementSibling');
+      if (before) before.append(note);
+      else foldNear('nextElementSibling')?.prepend(note);
+    }
+  }
+  function settleMemoryNotice(note: Element) {
+    if (note.classList.contains('is-settled')) return;
+    note.classList.add('is-settled');
+    note.removeAttribute('role');
+    tuckOldMemoryNotices(note.parentElement);
+  }
+  function appendNotice(text: string, provider: any = null, { kind, detail, target, sticky = false }: { kind?: string; detail?: string; target?: HTMLElement | null; sticky?: boolean } = {}) {
+    if (kind === 'memory') {
+      if (!target && transcriptEl.querySelector('.empty-state')) return; // nothing runs here, and it would leave a blank chat
+      transcriptEl.querySelectorAll('.chat-notice.is-memory').forEach(settleMemoryNotice);
+    }
     const retry = parseReconnectNotice(text, kind || provider?.kind || '');
     if (retry) {
       kind = 'reconnecting';
@@ -24367,12 +25111,15 @@
     if (!kind && provider?.kind) kind = provider.kind;
     const note = document.createElement('div');
     const isSchedule = !provider && /when usage resets|scheduled/i.test(text);
+    const isSubagentQuota = (kind === 'subagent_error' || /\bsubagent\b/i.test(text)) && /\b(quota|rate[- ]?limit|usage limit|exhausted)\b/i.test(text);
     const icon = kind === 'memory' ? NOTICE_MEMORY_SVG : kind === 'reconnecting' ? RECOVERY_ICONS['btn-retry']
       : kind === 'interrupted' ? RECOVERY_ICONS.interrupted : isSchedule ? RECOVERY_ICONS['btn-calendar']
+      : isSubagentQuota ? NOTICE_SUBAGENT_QUOTA_SVG
       : (provider?.warning || kind === 'subagent_error') ? RECOVERY_ICONS.warning : NOTICE_INFO_SVG;
     note.className = 'chat-notice';
     if (kind) note.classList.add(`is-${kind.replace(/_/g, '-')}`);
     if (isSchedule) note.classList.add('is-schedule');
+    if (isSubagentQuota) note.classList.add('is-subagent-quota');
     note.innerHTML = icon;
     if (kind === 'memory' || kind === 'reconnecting') note.setAttribute('role', 'status');
     if (detail) note.title = detail;
@@ -24402,6 +25149,7 @@
       }
     }
     host.insertBefore(note, pending);
+    if (kind === 'memory' && !sticky) setTimeout(() => settleMemoryNotice(note), MEMORY_NOTICE_MS);
     if (!target) scrollTranscriptToEnd();
   }
   function clearDaemonStalledNotice() {
@@ -24822,7 +25570,7 @@
         ...(typeof message.event?.diffAdded === 'number' ? { added: message.event.diffAdded, removed: message.event.diffRemoved || 0 } : {}),
         ...(lazyLength ? { lazy: { index: firstIndex + at, toolId: message.event.toolId, length: lazyLength, ...(message.event?.diffTruncated ? { diff: true } : {}) } } : {}),
       };
-      const card = appendToolCard({ name: message.event?.name, command: message.event?.command || message.event?.file, intent: message.event?.summary, acpKind: message.event?.kind || '', title: message.event?.title || '', output, toolId: message.event?.toolId, done: message.done !== false || !running || message.interrupted, cancelled: message.interrupted, error: message.error, diff: message.event?.diff, startedAt: message.startedAt ?? message.event?.startedAt ?? (message.done === false && running ? (running.startedAt || Date.parse(startedAt)) : undefined), durationMs: message.durationMs ?? message.event?.durationMs });
+      const card = appendToolCard({ name: message.event?.name, command: message.event?.command || message.event?.file, intent: message.event?.summary, acpKind: message.event?.kind || '', title: message.event?.title || '', output, toolId: message.event?.toolId, done: message.done !== false || !running || message.interrupted, cancelled: message.interrupted, error: message.error, diff: message.event?.diff, images: message.event?.images, startedAt: message.startedAt ?? message.event?.startedAt ?? (message.done === false && running ? (running.startedAt || Date.parse(startedAt)) : undefined), durationMs: message.durationMs ?? message.event?.durationMs });
       if (isTodo && card) { card.open = true; ensureToolView(card); }
       if (message.event?.livePreview?.url) {
         renderLivePreviewCard(message.event.livePreview, card, { initialLive: false });
@@ -25301,6 +26049,10 @@
   const FOLDER_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.2A1.7 1.7 0 0 1 3.7 3.5h2.2l1.4 1.6h5A1.7 1.7 0 0 1 14 6.8v4.5a1.7 1.7 0 0 1-1.7 1.7H3.7A1.7 1.7 0 0 1 2 11.3z"/></svg>';
   const FOLDER_PLUS_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 5.2A1.7 1.7 0 0 1 3.7 3.5h2.2l1.4 1.6h5A1.7 1.7 0 0 1 14 6.8v4.5a1.7 1.7 0 0 1-1.7 1.7H3.7A1.7 1.7 0 0 1 2 11.3z"/><path d="M8 7.1v3.4M6.3 8.8h3.4"/></svg>';
   const IMPORT_SHARE_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v7m0 0-2.5-2.5M8 9.5l2.5-2.5M3 10.5v1.8A1.2 1.2 0 0 0 4.2 13.5h7.6a1.2 1.2 0 0 0 1.2-1.2v-1.8"/></svg>';
+  const EXTERNAL_CLI_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2.5" width="12" height="11" rx="2.2"/><path d="M4.8 6.5 7 8.4l-2.2 1.9M8.5 10.3h2.7"/></svg>';
+  const RESCAN_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 8a5 5 0 1 1-1.4-3.45M13 3.2v2.7h-2.7"/></svg>';
+  const OPENCODE_FALLBACK_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" fill="none" class="agent-logo" aria-hidden="true" focusable="false"><path fill-rule="evenodd" clip-rule="evenodd" d="M13 14H3V2H13V14ZM10.5 4.4H5.5V11.6H10.5V4.4Z" fill="currentColor"/></svg>';
+  const EXTERNAL_AGENT_LABELS: Record<string, string> = { claude: 'Claude', codex: 'Codex', gemini: 'Antigravity', copilot: 'Copilot', opencode: 'OpenCode' };
   const SHARE_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 9.5v-7m0 0L5.5 5M8 2.5 10.5 5M3 10.5v1.8A1.2 1.2 0 0 0 4.2 13.5h7.6a1.2 1.2 0 0 0 1.2-1.2v-1.8"/></svg>';
   const CHEVRON_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 4 4 4-4 4"/></svg>';
   const CHECK_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3.5 8.5 3 3 6-7"/></svg>';
@@ -25336,8 +26088,357 @@
   openShareBtn.setAttribute('aria-label', openShareBtn.title);
   openShareBtn.innerHTML = IMPORT_SHARE_SVG;
   openShareBtn.addEventListener('click', () => sendChatShare('import'));
-  historyTools.append(historySearch, filterBtn, newFolderBtn, openShareBtn, trashBtn);
-  historyModal.body.before(historyTools, filterPanel, folderCreator);
+  const externalSessionsBtn = document.createElement('button');
+  externalSessionsBtn.type = 'button';
+  externalSessionsBtn.id = 'historyExternalBtn';
+  externalSessionsBtn.className = 'history-external-btn';
+  externalSessionsBtn.title = 'Import external CLI sessions';
+  externalSessionsBtn.setAttribute('aria-label', externalSessionsBtn.title);
+  externalSessionsBtn.setAttribute('aria-expanded', 'false');
+  externalSessionsBtn.setAttribute('aria-controls', 'historyExternalPanel');
+  externalSessionsBtn.innerHTML = EXTERNAL_CLI_SVG;
+  const externalPanel = document.createElement('section');
+  externalPanel.className = 'history-external-panel';
+  externalPanel.id = 'historyExternalPanel';
+  externalPanel.setAttribute('aria-label', 'External CLI sessions');
+  externalPanel.hidden = true;
+  historyTools.append(historySearch, filterBtn, newFolderBtn, externalSessionsBtn, openShareBtn, trashBtn);
+  historyModal.body.before(historyTools, filterPanel, folderCreator, externalPanel);
+  let externalState: {
+    loading: boolean;
+    includeAllFolders: boolean;
+    agentFilter: string;
+    cwd: string | null;
+    sessions: any[];
+    error: string | null;
+    durationMs: number;
+    scannedFiles: number;
+    requestId: string | null;
+    importingKey: string | null;
+  } = {
+    loading: false,
+    includeAllFolders: false,
+    agentFilter: 'all',
+    cwd: null,
+    sessions: [],
+    error: null,
+    durationMs: 0,
+    scannedFiles: 0,
+    requestId: null,
+    importingKey: null,
+  };
+  let externalReqCounter = 0;
+
+  function externalAgentIcon(agent: string): string {
+    if (window.AGENT_ICONS && window.AGENT_ICONS[agent]) return window.AGENT_ICONS[agent];
+    if (agent === 'opencode') return OPENCODE_FALLBACK_SVG;
+    return EXTERNAL_CLI_SVG;
+  }
+
+  function externalAgentLabel(agent: string): string {
+    return MODEL_LABELS[agent] || EXTERNAL_AGENT_LABELS[agent] || agent;
+  }
+
+  function closeExternalPanel() {
+    if (externalPanel.hidden) return;
+    externalPanel.hidden = true;
+    externalSessionsBtn.setAttribute('aria-expanded', 'false');
+  }
+
+  function requestExternalScan(includeAllFolders = externalState.includeAllFolders) {
+    const reqId = `ext-${++externalReqCounter}`;
+    externalState.includeAllFolders = includeAllFolders;
+    externalState.loading = true;
+    externalState.error = null;
+    externalState.requestId = reqId;
+    renderExternalPanel();
+    vscode.postMessage({ type: 'scanExternalSessions', requestId: reqId, includeAllFolders });
+  }
+
+  function openExternalPanel({ forceScan = false } = {}) {
+    filterPanel.hidden = true;
+    filterBtn.setAttribute('aria-expanded', 'false');
+    closeFolderCreator();
+    closeFolderMenu();
+    externalPanel.hidden = false;
+    externalSessionsBtn.setAttribute('aria-expanded', 'true');
+    if (forceScan || (!externalState.loading && !externalState.sessions.length && !externalState.error)) {
+      requestExternalScan(externalState.includeAllFolders);
+    } else {
+      renderExternalPanel();
+    }
+  }
+
+  function renderExternalPanel() {
+    if (externalPanel.hidden) return;
+    const head = document.createElement('div');
+    head.className = 'history-external-head';
+
+    const titleWrap = document.createElement('div');
+    titleWrap.className = 'history-external-title-wrap';
+    const heading = document.createElement('span');
+    heading.className = 'history-external-title';
+    heading.textContent = 'External CLI sessions';
+    const sub = document.createElement('span');
+    sub.className = 'history-external-sub';
+    if (externalState.loading) {
+      sub.textContent = 'Scanning read-only…';
+    } else if (externalState.error) {
+      sub.textContent = 'Scan failed';
+    } else {
+      const n = externalState.sessions.length;
+      const scopeName = externalState.includeAllFolders
+        ? 'all folders'
+        : externalState.cwd
+          ? externalState.cwd.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || 'this folder'
+          : 'this folder';
+      sub.textContent = `${n} ${n === 1 ? 'session' : 'sessions'} · ${scopeName} · read-only`;
+    }
+    titleWrap.append(heading, sub);
+
+    const actions = document.createElement('div');
+    actions.className = 'history-external-actions';
+
+    const scopeSeg = document.createElement('div');
+    scopeSeg.className = 'history-external-scope';
+    scopeSeg.setAttribute('role', 'group');
+    scopeSeg.setAttribute('aria-label', 'Folder scope');
+    const thisFolderBtn = document.createElement('button');
+    thisFolderBtn.type = 'button';
+    thisFolderBtn.className = 'history-external-scope-btn';
+    thisFolderBtn.textContent = 'This folder';
+    thisFolderBtn.setAttribute('aria-pressed', String(!externalState.includeAllFolders));
+    thisFolderBtn.addEventListener('click', () => {
+      if (!externalState.includeAllFolders && !externalState.loading) return;
+      requestExternalScan(false);
+    });
+    const allFoldersBtn = document.createElement('button');
+    allFoldersBtn.type = 'button';
+    allFoldersBtn.className = 'history-external-scope-btn';
+    allFoldersBtn.textContent = 'All folders';
+    allFoldersBtn.setAttribute('aria-pressed', String(externalState.includeAllFolders));
+    allFoldersBtn.addEventListener('click', () => {
+      if (externalState.includeAllFolders && !externalState.loading) return;
+      requestExternalScan(true);
+    });
+    scopeSeg.append(thisFolderBtn, allFoldersBtn);
+
+    const rescanBtn = document.createElement('button');
+    rescanBtn.type = 'button';
+    rescanBtn.className = `history-external-icon-btn${externalState.loading ? ' is-spinning' : ''}`;
+    rescanBtn.title = 'Rescan external sessions';
+    rescanBtn.setAttribute('aria-label', 'Rescan external sessions');
+    rescanBtn.disabled = externalState.loading;
+    rescanBtn.innerHTML = RESCAN_SVG;
+    rescanBtn.addEventListener('click', () => requestExternalScan(externalState.includeAllFolders));
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'history-external-icon-btn';
+    closeBtn.title = 'Close external sessions';
+    closeBtn.setAttribute('aria-label', 'Close external sessions');
+    closeBtn.textContent = '×';
+    closeBtn.addEventListener('click', () => { closeExternalPanel(); externalSessionsBtn.focus(); });
+
+    actions.append(scopeSeg, rescanBtn, closeBtn);
+    head.append(titleWrap, actions);
+
+    const children: Node[] = [head];
+
+    // Provider filter chips
+    const agentCounts = new Map<string, number>();
+    for (const s of externalState.sessions) {
+      agentCounts.set(s.agent, (agentCounts.get(s.agent) || 0) + 1);
+    }
+    if (externalState.sessions.length > 0) {
+      if (externalState.agentFilter !== 'all' && !agentCounts.has(externalState.agentFilter)) {
+        externalState.agentFilter = 'all';
+      }
+      const chipsWrap = document.createElement('div');
+      chipsWrap.className = 'history-filter-chips history-external-chips';
+      const mkChip = (key: string, label: string, iconHtml?: string) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'history-chip';
+        btn.dataset.agentFilter = key;
+        btn.setAttribute('aria-pressed', String(externalState.agentFilter === key));
+        if (iconHtml) {
+          const mark = document.createElement('span');
+          mark.className = 'agent-mark';
+          if (key !== 'all') mark.dataset.agent = key;
+          mark.innerHTML = iconHtml;
+          btn.append(mark);
+        }
+        btn.append(Object.assign(document.createElement('span'), { textContent: label }));
+        btn.addEventListener('click', () => {
+          externalState.agentFilter = key;
+          renderExternalPanel();
+        });
+        return btn;
+      };
+      chipsWrap.append(mkChip('all', `All · ${externalState.sessions.length}`));
+      for (const agent of ['claude', 'codex', 'gemini', 'copilot', 'opencode']) {
+        const count = agentCounts.get(agent) || 0;
+        if (!count) continue;
+        chipsWrap.append(mkChip(agent, `${externalAgentLabel(agent)} · ${count}`, externalAgentIcon(agent)));
+      }
+      children.push(chipsWrap);
+    }
+
+    const query = historySearch.value.trim().toLowerCase();
+    const filtered = externalState.sessions.filter((s) => {
+      if (externalState.agentFilter !== 'all' && s.agent !== externalState.agentFilter) return false;
+      if (!query) return true;
+      return (
+        String(s.title || '').toLowerCase().includes(query)
+        || String(s.preview || '').toLowerCase().includes(query)
+        || String(s.cwd || '').toLowerCase().includes(query)
+        || String(s.gitBranch || '').toLowerCase().includes(query)
+        || externalAgentLabel(s.agent).toLowerCase().includes(query)
+      );
+    });
+
+    const list = document.createElement('div');
+    list.className = 'history-external-list';
+    if (externalState.loading) {
+      const loading = document.createElement('div');
+      loading.className = 'history-external-empty';
+      loading.textContent = 'Scanning Claude, Codex, Antigravity, Copilot & OpenCode sessions…';
+      list.append(loading);
+    } else if (externalState.error) {
+      const errBox = document.createElement('div');
+      errBox.className = 'history-external-empty is-error';
+      errBox.textContent = externalState.error;
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'history-filter-reset';
+      retry.textContent = 'Try again';
+      retry.addEventListener('click', () => requestExternalScan(externalState.includeAllFolders));
+      errBox.append(retry);
+      list.append(errBox);
+    } else if (!filtered.length) {
+      const empty = document.createElement('div');
+      empty.className = 'history-external-empty';
+      if (query) {
+        empty.textContent = 'No external sessions match your search.';
+      } else if (!externalState.includeAllFolders) {
+        empty.textContent = 'No external CLI sessions found in this folder.';
+        const allBtn = document.createElement('button');
+        allBtn.type = 'button';
+        allBtn.className = 'history-filter-reset';
+        allBtn.textContent = 'Scan all folders';
+        allBtn.addEventListener('click', () => requestExternalScan(true));
+        empty.append(allBtn);
+      } else {
+        empty.textContent = 'No external CLI sessions found on this computer.';
+      }
+      list.append(empty);
+    } else {
+      for (const s of filtered) {
+        const key = `${s.agent}:${s.sessionId}`;
+        const row = document.createElement('div');
+        row.className = 'history-external-row';
+        row.dataset.agent = s.agent;
+        row.dataset.sessionId = s.sessionId;
+
+        const iconWrap = document.createElement('span');
+        iconWrap.className = 'history-external-agent';
+        iconWrap.dataset.agent = s.agent;
+        iconWrap.title = externalAgentLabel(s.agent);
+        iconWrap.innerHTML = externalAgentIcon(s.agent);
+
+        const body = document.createElement('div');
+        body.className = 'history-external-body';
+
+        const top = document.createElement('div');
+        top.className = 'history-external-row-top';
+        const titleEl = document.createElement('span');
+        titleEl.className = 'history-external-row-title';
+        titleEl.textContent = s.title || s.preview || 'External session';
+        titleEl.title = s.title || s.preview || '';
+        top.append(titleEl);
+
+        if (s.activeExternal) {
+          const activePill = document.createElement('span');
+          activePill.className = 'history-external-pill is-active';
+          activePill.title = 'This session was updated seconds ago or has an active CLI process';
+          activePill.innerHTML = '<i class="history-external-live-dot" aria-hidden="true"></i>Active in terminal';
+          top.append(activePill);
+        }
+
+        const meta = document.createElement('div');
+        meta.className = 'history-external-meta';
+        const metaParts: Node[] = [];
+        metaParts.push(Object.assign(document.createElement('span'), { className: 'history-external-meta-vendor', textContent: externalAgentLabel(s.agent) }));
+        if (s.cwd) {
+          const folderName = String(s.cwd).replace(/[\\/]+$/, '').split(/[\\/]/).pop() || s.cwd;
+          const cwdSpan = document.createElement('span');
+          cwdSpan.className = 'history-external-meta-cwd';
+          cwdSpan.textContent = folderName;
+          cwdSpan.title = s.cwd;
+          metaParts.push(cwdSpan);
+        }
+        if (s.gitBranch) {
+          const br = document.createElement('span');
+          br.className = 'history-external-branch';
+          br.textContent = s.gitBranch;
+          metaParts.push(br);
+        }
+        if (s.turnCountHint > 0) {
+          metaParts.push(Object.assign(document.createElement('span'), { textContent: `${s.turnCountHint} ${s.turnCountHint === 1 ? 'turn' : 'turns'}` }));
+        }
+        if (s.updatedAtMs > 0) {
+          const when = document.createElement('span');
+          when.className = 'history-when';
+          const iso = new Date(s.updatedAtMs).toISOString();
+          when.dataset.at = iso;
+          when.textContent = chatWhen(iso);
+          metaParts.push(when);
+        }
+        metaParts.forEach((node, idx) => {
+          if (idx > 0) meta.append(Object.assign(document.createElement('span'), { className: 'history-external-sep', textContent: '·' }));
+          meta.append(node);
+        });
+
+        body.append(top, meta);
+
+        const cta = document.createElement('button');
+        cta.type = 'button';
+        const busy = externalState.importingKey === key;
+        cta.className = `history-external-cta${s.alreadyImported ? ' is-imported' : ''}`;
+        cta.disabled = Boolean(externalState.importingKey);
+        cta.textContent = busy ? 'Importing…' : s.alreadyImported ? 'Open chat' : 'Import & open';
+        cta.addEventListener('click', () => {
+          externalState.importingKey = key;
+          renderExternalPanel();
+          vscode.postMessage({
+            type: 'importExternalSession',
+            requestId: `imp-${++externalReqCounter}`,
+            agent: s.agent,
+            sessionId: s.sessionId,
+            path: s.path,
+            cwd: s.cwd,
+            gitBranch: s.gitBranch,
+            title: s.title,
+            existingChatId: s.existingChatId || null,
+          });
+        });
+
+        row.append(iconWrap, body, cta);
+        list.append(row);
+      }
+    }
+    children.push(list);
+    externalPanel.replaceChildren(...children);
+  }
+
+  externalSessionsBtn.addEventListener('click', () => {
+    if (!externalPanel.hidden) {
+      closeExternalPanel();
+    } else {
+      openExternalPanel({ forceScan: true });
+    }
+  });
   let historySessions = [];
   let historyDeletedSessions = [];
   let historyFolders = [];
@@ -25543,9 +26644,11 @@
   historySearch.addEventListener('input', () => {
     requestHistorySearch();
     renderHistory(historySessions);
+    if (!externalPanel.hidden) renderExternalPanel();
   });
   filterBtn.addEventListener('click', () => {
     closeFolderCreator();
+    closeExternalPanel();
     filterPanel.hidden = !filterPanel.hidden;
     filterBtn.setAttribute('aria-expanded', String(!filterPanel.hidden));
     if (!filterPanel.hidden) renderFilterPanel();
@@ -25743,9 +26846,12 @@
     const all = historySessions;
     const working = all.filter((session) => session.state).length;
     historyBtn.title = working ? `${working} chat${working === 1 ? '' : 's'} running` : 'Manage chats';
-    filterBtn.hidden = historyViewTrash;
+    const hasAnyChats = Boolean(all.length || deletedCount);
+    filterBtn.hidden = historyViewTrash || !hasAnyChats;
     openShareBtn.hidden = historyViewTrash;
-    newFolderBtn.hidden = !chatFoldersEnabled || historyViewTrash;
+    externalSessionsBtn.hidden = historyViewTrash;
+    newFolderBtn.hidden = !chatFoldersEnabled || historyViewTrash || !hasAnyChats;
+    trashBtn.hidden = !hasAnyChats;
     if (!chatFoldersEnabled) { closeFolderCreator(); closeFolderMenu(); editingFolderChatsId = null; }
     if (historyModal.el.hidden || document.hidden || historyModal.body.querySelector('input.title-edit')) return;
     closeFolderMenu();
@@ -25753,11 +26859,12 @@
     activeHistoryQuery = query;
     activeHistoryHostResults = Boolean(query) && historySearchMatches !== null && historySearchResolvedQuery === query;
     const matches = fields => fields.some(field => String(field || '').toLowerCase().replace(/\s+/g, ' ').includes(query));
-    historyTools.hidden = !all.length && !deletedCount;
+    historyTools.hidden = false;
 
     if (historyViewTrash) {
       filterPanel.hidden = true;
       closeFolderCreator();
+      closeExternalPanel();
       const filtered = historyDeletedSessions.filter((session) => !query || matches([session.title, session.projectName, ...(session.projectNames || []), session.preview, session.lastMessage?.text]));
       historyModal.count.textContent = query ? `${filtered.length} of ${deletedCount} deleted` : `${deletedCount} deleted`;
       historyModal.body.replaceChildren();
@@ -26946,6 +28053,12 @@
         pending?.finish(message);
         break;
       }
+      case 'openInSlicerResult': {
+        const settle = slicerWaiting.get(message.requestId);
+        slicerWaiting.delete(message.requestId);
+        settle?.(message);
+        break;
+      }
       case 'svgPreviewChanged': refreshSvgPreview(message); break;
       case 'documentPreviewChanged': void refreshDocumentPreview(message.path); break;
       case 'codexWriterWait': {
@@ -27044,6 +28157,18 @@
       }
       case 'voiceError': {
         showToast(message.message || 'Voice input failed.', { error: true });
+        break;
+      }
+      case 'voiceLiveDelta': {
+        renderLiveVoiceDraft(message.committed || '', message.interim || '');
+        break;
+      }
+      case 'voiceLiveCancel': {
+        cancelLiveVoiceSession();
+        break;
+      }
+      case 'voiceLiveComplete': {
+        completeLiveVoiceSession(message.text || '');
         break;
       }
       // Dictation never selects a model or sends: routing runs when the draft is submitted.
@@ -27253,6 +28378,10 @@
         const isTodo = toolKind(message.name) === 'todo';
         const existing = message.update && message.toolId ? toolCards.get(message.toolId) : null;
         if (existing) {
+          if (existing.classList.contains('tool-viewed-images')) {
+            if (message.done) finishViewedImageCard(existing, message);
+            break;
+          }
           const nextCommand = message.command || message.file || '';
           const info = toolInfo.get(existing);
           if (info && nextCommand) info.command = nextCommand;
@@ -27339,7 +28468,7 @@
         break;
       }
       case 'notice': {
-        if (message.text) appendNotice(message.text, null, message.kind === 'memory' ? { kind: 'memory', detail: message.detail } : undefined);
+        if (message.text) appendNotice(message.text, null, message.kind === 'memory' ? { kind: 'memory', detail: message.detail, sticky: message.sticky } : undefined);
         break;
       }
       case 'daemonStalled': {
@@ -27813,7 +28942,37 @@
         else { queuePinned = true; renderQueue(); openModal(queueModal); }
         break;
       case 'chatShare': showChatShare(message); break;
-      case 'openHistory': if (toggleModal(historyModal)) vscode.postMessage({ type: 'requestHistory' }); break;
+      case 'externalSessionsResult':
+        if (message.requestId && externalState.requestId && message.requestId !== externalState.requestId) break;
+        externalState.loading = false;
+        externalState.error = message.error || null;
+        externalState.cwd = typeof message.cwd === 'string' ? message.cwd : externalState.cwd;
+        if (typeof message.includeAllFolders === 'boolean') externalState.includeAllFolders = message.includeAllFolders;
+        externalState.sessions = Array.isArray(message.sessions) ? message.sessions : [];
+        externalState.scannedFiles = Number(message.scannedFiles) || 0;
+        externalState.durationMs = Number(message.durationMs) || 0;
+        renderExternalPanel();
+        break;
+      case 'externalSessionImported':
+        externalState.importingKey = null;
+        if (message.error) {
+          externalState.error = String(message.error);
+          renderExternalPanel();
+        } else {
+          closeExternalPanel();
+          closeModal(historyModal.el);
+        }
+        break;
+      case 'openHistory':
+        if (message.closeSettings && !settingsModal.el.hidden) closeModal(settingsModal.el);
+        if (message.openExternalSessions) {
+          if (historyModal.el.hidden) openModal(historyModal);
+          vscode.postMessage({ type: 'requestHistory' });
+          openExternalPanel({ forceScan: true });
+        } else if (toggleModal(historyModal)) {
+          vscode.postMessage({ type: 'requestHistory' });
+        }
+        break;
       case 'openBranchTree': openBranchTree(message.chatId || currentChatId); break;
       case 'openSettings':
         deferCodeHighlighting();
@@ -27842,6 +29001,10 @@
         chatSettings.voice(message.voice);
         const v = message.voice;
         if (v && typeof v === 'object') {
+          voiceTranscriptionMode = v.transcriptionMode === 'live' ? 'live' : 'formatted';
+          if (!micBtn.classList.contains('recording') && !micBtn.classList.contains('is-busy') && !micElsewhere) {
+            micBtn.title = `Voice input (${voiceTranscriptionMode === 'live' ? 'Live transcription' : 'Format with LLM'} · right-click to switch)`;
+          }
           voiceHotkeyState = {
             hotkey: String(v.hotkey || v.layers?.editor?.key || 'F9').trim() || 'F9',
             mode: v.mode === 'hold' ? 'hold' : 'toggle',

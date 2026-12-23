@@ -489,31 +489,45 @@ async function cloudflareTranscribeBuffer(buffer, options, { timeoutMs, wantVerb
   if (!cloudflareReady()) {
     throw new Error('Cloudflare Workers AI is not configured (connect Cloudflare Account ID & API token in Settings > Auto-Routing).');
   }
-  const model = process.env.CLOUDFLARE_WHISPER_MODEL || CLOUDFLARE_WHISPER_MODEL;
-  const payload = { audio: buffer.toString('base64') };
-  if (options.language) payload.language = options.language;
-  if (options.vocabularyPrompt) payload.initial_prompt = options.vocabularyPrompt;
-  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/run/${model}`, {
-    method: 'POST',
-    signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`,
-    },
-    body: JSON.stringify(payload),
-  });
+  const model = options.cloudflareModel || process.env.CLOUDFLARE_WHISPER_MODEL || CLOUDFLARE_WHISPER_MODEL;
+  const isDeepgram = String(model).includes('deepgram/');
+  const response = await fetch(`https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/run/${model}`, isDeepgram
+    ? {
+      method: 'POST',
+      signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
+      headers: {
+        'Content-Type': 'audio/wav',
+        Authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`,
+      },
+      body: buffer,
+    }
+    : {
+      method: 'POST',
+      signal: options.signal ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`,
+      },
+      body: JSON.stringify({
+        audio: buffer.toString('base64'),
+        ...(options.language ? { language: options.language } : {}),
+        ...(options.vocabularyPrompt ? { initial_prompt: options.vocabularyPrompt } : {}),
+      }),
+    });
   if (!response.ok) {
     const body = await response.text().catch(() => '');
-    const err = new Error(`Cloudflare Whisper error ${response.status}: ${body}`);
+    const err = new Error(`Cloudflare ${isDeepgram ? 'Deepgram' : 'Whisper'} error ${response.status}: ${body}`);
     err.status = response.status;
     throw err;
   }
   const data = await response.json();
   const result = data?.result || data || {};
-  const text = String(result.text || '').trim();
+  const deepgramText = result?.results?.channels?.[0]?.alternatives?.[0]?.transcript;
+  const text = String(deepgramText ?? result.text ?? '').trim();
   if (wantVerbose) {
     return { text, segments: Array.isArray(result.segments) ? result.segments : [], words: Array.isArray(result.words) ? result.words : [] };
   }
+  if (isDeepgram) return scrubWhisperText(text, { vocabularyPrompt: options.vocabularyPrompt || '' }).text;
   return filterVerboseWhisperResult(result, { vocabularyPrompt: options.vocabularyPrompt || '' }).text;
 }
 
@@ -558,15 +572,13 @@ async function customTranscribeBuffer(buffer, filePath, options, { timeoutMs, wa
 }
 
 /**
- * Stage 1: Whisper transcription of a local audio file via Groq, Cloudflare Workers AI
- * (`@cf/openai/whisper-large-v3-turbo`), or a Custom OpenAI-compatible endpoint.
- * When `provider` is `'groq'` (default), rate limits (429), payload limits (413), 5xx,
- * network errors, or a missing Groq key automatically fall back to Cloudflare or Custom if configured.
+ * Transcribes an in-memory audio Buffer (WAV/FLAC) via Groq, Cloudflare Workers AI,
+ * or Custom OpenAI-compatible provider — used for low-latency live streaming chunks without disk I/O.
  */
-export async function transcribeAudio(filePath, options = {}) {
-  const buffer = await readFile(filePath);
+export async function transcribeBuffer(buffer, options = {}) {
+  const filePath = options.filename || 'live-chunk.wav';
   const wantVerbose = Boolean(options.verbose || options.wordTimestamps);
-  const timeoutMs = options.timeoutMs ?? Math.min(90000, 20000 + Math.ceil(buffer.length / 50000) * 1000);
+  const timeoutMs = options.timeoutMs ?? Math.min(30000, 10000 + Math.ceil(buffer.length / 50000) * 1000);
   const preferred = String(options.provider || process.env.STT_PROVIDER || 'groq').toLowerCase();
 
   if (preferred === 'cloudflare') {
@@ -576,7 +588,6 @@ export async function transcribeAudio(filePath, options = {}) {
     return customTranscribeBuffer(buffer, filePath, options, { timeoutMs, wantVerbose });
   }
 
-  // Default `'groq'`: try Groq first when configured, then gracefully spill to Cloudflare / Custom on fallback errors.
   const chain = [];
   if (process.env.GROQ_API_KEY) chain.push(() => groqTranscribeBuffer(buffer, filePath, options, { timeoutMs, wantVerbose }));
   if (cloudflareReady()) chain.push(() => cloudflareTranscribeBuffer(buffer, options, { timeoutMs, wantVerbose }));
@@ -597,6 +608,18 @@ export async function transcribeAudio(filePath, options = {}) {
     }
   }
   throw lastError;
+}
+
+/**
+ * Stage 1: Whisper transcription of a local audio file via Groq, Cloudflare Workers AI
+ * (`@cf/openai/whisper-large-v3-turbo` or `@cf/deepgram/nova-3`), or a Custom OpenAI-compatible endpoint.
+ * When `provider` is `'groq'` (default), rate limits (429), payload limits (413), 5xx,
+ * network errors, or a missing Groq key automatically fall back to Cloudflare or Custom if configured.
+ */
+export async function transcribeAudio(filePath, options = {}) {
+  const buffer = await readFile(filePath);
+  const timeoutMs = options.timeoutMs ?? Math.min(90000, 20000 + Math.ceil(buffer.length / 50000) * 1000);
+  return transcribeBuffer(buffer, { ...options, filename: filePath, timeoutMs });
 }
 
 export async function classify(rawTranscript, context = {}) {

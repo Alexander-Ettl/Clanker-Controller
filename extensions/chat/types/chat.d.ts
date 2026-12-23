@@ -68,6 +68,16 @@ export interface Chat {
   telegramTopicId?: number;
   telegramChatId?: number;
   storageFormat?: string;
+  sessions?: Record<string, { id?: string; seen?: number; [key: string]: unknown }>;
+  externalSource?: {
+    agent: string;
+    sessionId: string;
+    path: string;
+    byteOffset: number;
+    mtimeMs: number;
+    turnCount?: number;
+    importedAt?: string;
+  };
   [key: string]: unknown;
 }
 

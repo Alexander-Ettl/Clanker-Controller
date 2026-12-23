@@ -107,6 +107,53 @@ test('detectCadActivityStart ignores non-CAD shell commands and test suites that
   );
 });
 
+test('text inside a heredoc is a file being written, not a 3D program being run', () => {
+  const source = "cat > cad-analysis.ts <<'EOF'\n// programs\nfreecad: 'z',\nblender -b scene.blend\nEOF\nrg -n x cad-analysis.ts";
+  assert.equal(detectCadActivityStart({ name: 'Bash', command: source, toolId: 'h' }, createCadLiveTracker()), null);
+  assert.equal(detectCadActivityStart({ name: 'Bash', command: source.replace("<<'EOF'", '<<EOF') + '\nblender -b --python make.py', toolId: 'h' }, createCadLiveTracker())?.engine, 'blender', 'a command after the heredoc still counts');
+  assert.equal(detectCadActivityStart({ name: 'Bash', command: "python3 - <<'PY'\nfrom build123d import *\nexport_step(Box(1,1,1), 'out.step')\nPY", toolId: 'h' }, createCadLiveTracker())?.engine, 'build123d');
+});
+
+test('only a model written by the step opens a live preview', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker cad fresh-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const at = Date.now(), old = new Date(at - 60_000);
+  const write = (name: string, when: Date | null = null) => {
+    const file = path.join(dir, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, 'model');
+    if (when) fs.utimesSync(file, when, when);
+    return file;
+  };
+  const run = (command: string, output = '', extra = {}, tracker = createCadLiveTracker()) => {
+    const event = { name: 'Bash', toolId: 't', command, output, startedAt: at, ...extra };
+    detectCadActivityStart(event, tracker);
+    return detectCadArtifact(event, tracker, dir)?.filePath;
+  };
+
+  const input = write('input.step');
+  assert.equal(run('ls -la input.step', 'input.step', { startedAt: at + 60_000 }), undefined, 'listing an existing model');
+  assert.equal(run('blender -b input.step --python look.py', '', { startedAt: at + 60_000 }), undefined, 'a program that only reads one');
+  fs.rmSync(input);
+
+  const inVar = write('out/case.step');
+  assert.equal(run(`D="${dir}/out"; python3 make.py $D/case.step`), inVar, 'path held in a variable');
+  fs.rmSync(inVar);
+
+  write('build.py', old);
+  fs.writeFileSync(path.join(dir, 'build.py'), 'import cadquery as cq\n');
+  const silent = write('_work/parts/lid.stl');
+  assert.equal(run('python3 build.py', 'done'), silent, 'a CAD script that never prints its output');
+  assert.equal(run(`/bin/bash -lc "cd '${dir}' && python3 build.py"`, 'done'), silent, 'the same script wrapped by Codex');
+  fs.rmSync(silent);
+
+  const tracker = createCadLiveTracker();
+  assert.equal(run('blender -b --python slow.py', 'moved to background', {}, tracker), undefined);
+  const late = write('late.blend');
+  assert.equal(run('ls late.blend', 'late.blend', { toolId: 'u', startedAt: at + 30_000 }, tracker), late, 'a background build is shown when its file turns up');
+  assert.equal(run('ls late.blend', 'late.blend', { toolId: 'v', startedAt: at + 30_000 }, tracker), undefined, 'and only once');
+});
+
 test('static screenshot, sheet and collage commands keep only ordinary shell status', () => {
   const commands = [
     { name: 'bash', command: 'cd project; R=/tmp/shots; "$HOME/.clanker/clanker-preview" render /fixtures/so101.step --mode studio --crop-to-content --out "$R/step.png" >/dev/null 2>&1; echo render=$?; node build-collage.mjs --out docs/collage.png --item "Faster STEP imports|sample|$R/step.png"' },

@@ -32,9 +32,19 @@
     mic: svg('<rect x="5.7" y="2.2" width="4.6" height="7.4" rx="2.3"/><path d="M3.6 7.5a4.4 4.4 0 0 0 8.8 0M8 11.9v2.1M5.8 14h4.4"/>'),
     polish: svg('<path d="M8 2.2 9.1 5.2 12.1 6.3 9.1 7.4 8 10.4 6.9 7.4 3.9 6.3 6.9 5.2 8 2.2Z"/><path d="M12.5 10.2 13 11.6 14.4 12.1 13 12.6 12.5 14 12 12.6 10.6 12.1 12 11.6 12.5 10.2Z"/>'),
     shareLink: svg('<path d="M6.4 9.6 9.6 6.4M7.2 4.6l1.3-1.3a2.5 2.5 0 0 1 3.5 3.5l-1.3 1.3M8.8 11.4l-1.3 1.3a2.5 2.5 0 0 1-3.5-3.5l1.3-1.3"/>'),
-    check1: '<svg class="pp-tick-svg" viewBox="0 0 14 12" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6.5 5.2 9.5 12 2.5"/></svg>',
-    check2: '<svg class="pp-tick-svg is-double" viewBox="0 0 18 12" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 6.5 4.7 9.5 11.2 2.5"/><path d="M6.3 6.5 9.5 9.5 16.5 2.5"/></svg>',
-    smile: svg('<circle cx="8" cy="8" r="5.5"/><path d="M5.8 9.6c.6.8 1.4 1.2 2.2 1.2s1.6-.4 2.2-1.2"/><circle cx="6.2" cy="6.8" r=".6" fill="currentColor" stroke="none"/><circle cx="9.8" cy="6.8" r=".6" fill="currentColor" stroke="none"/>'),
+    check1: '<svg class="pp-tick-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5l10 -10"/></svg>',
+    check2: '<svg class="pp-tick-svg is-double" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 12l5 5l10 -10"/><path d="M2 12l5 5m5 -5l5 -5"/></svg>',
+    terminal: '<svg class="pp-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7l5 5l-5 5"/><path d="M12 19h7"/></svg>',
+    clock: '<svg class="pp-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/><path d="M12 7v5l3 3"/></svg>',
+    bolt24: '<svg class="pp-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3v7h6l-8 11v-7h-6z"/></svg>',
+    alert: '<svg class="pp-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4"/><path d="M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0z"/><path d="M12 16h.01"/></svg>',
+    fileCheck: '<svg class="pp-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3v4a1 1 0 0 0 1 1h4"/><path d="M17 21h-10a2 2 0 0 1 -2 -2v-14a2 2 0 0 1 2 -2h7l5 5v11a2 2 0 0 1 -2 2"/><path d="M9 15l2 2l4 -4"/></svg>',
+    ban: '<svg class="pp-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 12m-9 0a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/><path d="M5.7 5.7l12.6 12.6"/></svg>',
+    branch: '<svg class="pp-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 18m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M7 6m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M17 6m-2 0a2 2 0 1 0 4 0a2 2 0 1 0 -4 0"/><path d="M7 8v8"/><path d="M9 18h6a2 2 0 0 0 2 -2v-5"/></svg>',
+    check24: '<svg class="pp-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5l10 -10"/></svg>',
+    x24: '<svg class="pp-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6l-12 12"/><path d="M6 6l12 12"/></svg>',
+    msg24: '<svg class="pp-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 9h8"/><path d="M8 13h6"/><path d="M18 4a3 3 0 0 1 3 3v8a3 3 0 0 1 -3 3h-5l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3z"/></svg>',
+    photo24: '<svg class="pp-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 8h.01"/><path d="M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3z"/><path d="M3 16l5 -5c.928 -.893 2.072 -.893 3 0l5 5"/><path d="M14 14l1 -1c.928 -.893 2.072 -.893 3 0l3 3"/></svg>',
   };
   const QUICK_REACTIONS: ReadonlyArray<readonly [string, string]> = [
     ['👍', 'Got it / approve'],
@@ -138,6 +148,85 @@
     let pendingProjects: Set<string> | null = null;
     let confirmRemove = false;
     let reactOpenRef = '';
+    let reactPopover: { el: HTMLElement; ref: string; cleanup: () => void } | null = null;
+    const closeReactPopover = () => {
+      if (!reactPopover) return;
+      reactPopover.cleanup();
+      reactPopover.el.remove();
+      const prev = pane.querySelector<HTMLElement>(`.pp-msg[data-msg-id="${CSS.escape(reactPopover.ref)}"]`);
+      prev?.classList.remove('is-react-open');
+      reactPopover = null;
+      reactOpenRef = '';
+    };
+    const openReactPopover = (msgEl: HTMLElement, x: number, y: number) => {
+      const c = contact();
+      const ref = msgEl.dataset.msgId || '';
+      const item = ref && thread?.items?.find((row: Rec) => row.id === ref);
+      if (!c || !item) return;
+      closeReactPopover();
+      reactOpenRef = ref;
+      msgEl.classList.add('is-react-open');
+      const mineSet = new Set<string>(
+        (Array.isArray(item.reactions) ? item.reactions : [])
+          .filter((r: Rec) => r.mine || (Array.isArray(r.by) && r.by.includes('me')))
+          .map((r: Rec) => String(r.emoji || '')),
+      );
+      const picker = document.createElement('div');
+      picker.className = 'pp-react-picker is-floating';
+      picker.setAttribute('role', 'menu');
+      picker.setAttribute('aria-label', 'Choose a reaction');
+      picker.innerHTML = QUICK_REACTIONS.map(([emoji, label]) =>
+        `<button type="button" class="pp-react-opt${mineSet.has(emoji) ? ' is-active' : ''}" role="menuitem" data-react-ref="${esc(ref)}" data-react-emoji="${esc(emoji)}" title="${esc(label)}" aria-label="${esc(label)}">${emoji}</button>`,
+      ).join('');
+      picker.addEventListener('click', (ev) => {
+        const btn = (ev.target as HTMLElement).closest<HTMLButtonElement>('[data-react-emoji]');
+        if (!btn) return;
+        ev.stopPropagation();
+        const emoji = btn.dataset.reactEmoji || '';
+        closeReactPopover();
+        if (emoji) void run(`react:${ref}`, 'react', { contactId: c.id, ref, emoji });
+      });
+      body.append(picker);
+      const bodyRect = body.getBoundingClientRect();
+      const headRect = pane.querySelector('.pp-head')?.getBoundingClientRect();
+      const pickerRect = picker.getBoundingClientRect();
+      const pad = 10;
+      const minTop = headRect ? Math.max(pad, headRect.bottom - bodyRect.top + 6) : pad;
+      const relX = x - bodyRect.left - pickerRect.width / 2;
+      const relY = y - bodyRect.top - pickerRect.height - 10;
+      const left = Math.max(pad, Math.min(bodyRect.width - pickerRect.width - pad, relX));
+      const top = relY >= minTop ? relY : Math.min(bodyRect.height - pickerRect.height - pad, Math.max(minTop, y - bodyRect.top + 10));
+      picker.style.left = `${Math.round(left)}px`;
+      picker.style.top = `${Math.round(top)}px`;
+      const scroller = pane.querySelector<HTMLElement>('.pp-scroll');
+      const startScrollTop = scroller?.scrollTop ?? 0;
+      const onOutside = (ev: Event) => {
+        if (!picker.contains(ev.target as Node)) closeReactPopover();
+      };
+      const onKey = (ev: KeyboardEvent) => {
+        if (ev.key === 'Escape') {
+          ev.stopPropagation();
+          closeReactPopover();
+        }
+      };
+      const onScroll = () => {
+        if (scroller && Math.abs(scroller.scrollTop - startScrollTop) > 4) closeReactPopover();
+      };
+      setTimeout(() => {
+        document.addEventListener('pointerdown', onOutside, true);
+        document.addEventListener('keydown', onKey, true);
+        scroller?.addEventListener('scroll', onScroll, { passive: true });
+      }, 0);
+      reactPopover = {
+        el: picker,
+        ref,
+        cleanup: () => {
+          document.removeEventListener('pointerdown', onOutside, true);
+          document.removeEventListener('keydown', onKey, true);
+          scroller?.removeEventListener('scroll', onScroll);
+        },
+      };
+    };
     const drafts = new Map<string, string>();
     const draftAttachments = new Map<string, Rec[]>();
     const draftSkills = new Map<string, string[]>();
@@ -274,6 +363,7 @@
       render();
     };
     const open = async (id: string) => {
+      closeReactPopover();
       status.textContent = '';
       selected = id; adding = false; thread = null; skills = null; confirmRemove = false; pendingProjects = null; reactOpenRef = '';
       setupOpen = Boolean(contact()?.kind === 'agent' && (!contact()?.agent?.connected || !data.bridge?.running));
@@ -388,27 +478,27 @@
       if (item.type === 'share') {
         if (item.read) {
           const readers = formatReadBy(item, c);
-          return `<span class="pp-receipt is-read" data-receipt="read" title="Read by ${esc(readers)}" aria-label="Read by ${esc(readers)}">${ICON.check2}</span>`;
+          return `<span class="pp-receipt is-read" data-receipt="read" title="Read by ${esc(readers)}" aria-label="Read by ${esc(readers)}">${ICON.check2}<span>Read</span></span>`;
         }
-        return `<span class="pp-receipt is-delivered" data-receipt="delivered" title="Sent" aria-label="Sent">${ICON.check1}</span>`;
+        return `<span class="pp-receipt is-delivered" data-receipt="delivered" title="Sent" aria-label="Sent">${ICON.check1}<span>Sent</span></span>`;
       }
       const mine = item.from === 'me';
       if (mine && c.kind === 'agent') {
         if (item.read) {
           const readers = formatReadBy(item, c);
-          return `<span class="pp-receipt is-read" data-receipt="read" title="Read by ${esc(readers)}" aria-label="Read by ${esc(readers)}">${ICON.check2}</span>`;
+          return `<span class="pp-receipt is-read" data-receipt="read" title="Read by ${esc(readers)}" aria-label="Read by ${esc(readers)}">${ICON.check2}<span>Read</span></span>`;
         }
         if (item.delivered) {
-          return `<span class="pp-receipt is-delivered" data-receipt="delivered" title="Delivered to ${esc(c.name)}" aria-label="Delivered">${ICON.check1}</span>`;
+          return `<span class="pp-receipt is-delivered" data-receipt="delivered" title="Delivered to ${esc(c.name)}" aria-label="Delivered">${ICON.check1}<span>Delivered</span></span>`;
         }
         return `<span class="pp-receipt is-waiting" data-receipt="waiting" title="Waiting for ${esc(c.name)} to pick up">Waiting</span>`;
       }
       if (mine) {
         if (item.read) {
           const readers = formatReadBy(item, c);
-          return `<span class="pp-receipt is-read" data-receipt="read" title="Read by ${esc(readers)}" aria-label="Read by ${esc(readers)}">${ICON.check2}</span>`;
+          return `<span class="pp-receipt is-read" data-receipt="read" title="Read by ${esc(readers)}" aria-label="Read by ${esc(readers)}">${ICON.check2}<span>Read</span></span>`;
         }
-        return `<span class="pp-receipt is-delivered" data-receipt="delivered" title="Sent" aria-label="Sent">${ICON.check1}</span>`;
+        return `<span class="pp-receipt is-delivered" data-receipt="delivered" title="Sent" aria-label="Sent">${ICON.check1}<span>Sent</span></span>`;
       }
       if (item.read) {
         const readers = formatReadBy(item, c);
@@ -432,17 +522,6 @@
         const tip = `${labels.join(', ') || 'Reaction'} — click to ${mine ? 'remove' : 'add'}`;
         return `<button type="button" class="pp-react-pill${mine ? ' is-mine' : ''}" data-react-ref="${esc(item.id)}" data-react-emoji="${esc(r.emoji)}" title="${esc(tip)}" aria-pressed="${mine}"><span class="pp-react-emoji">${esc(r.emoji)}</span>${suffix}</button>`;
       }).join('')}</div>`;
-    };
-    const renderReactPicker = (item: Rec): string => {
-      if (reactOpenRef !== item.id) return '';
-      const mineSet = new Set<string>(
-        (Array.isArray(item.reactions) ? item.reactions : [])
-          .filter((r: Rec) => r.mine || (Array.isArray(r.by) && r.by.includes('me')))
-          .map((r: Rec) => String(r.emoji || '')),
-      );
-      return `<div class="pp-react-picker" role="menu" aria-label="Choose a reaction">${QUICK_REACTIONS.map(([emoji, label]) =>
-        `<button type="button" class="pp-react-opt${mineSet.has(emoji) ? ' is-active' : ''}" role="menuitem" data-react-ref="${esc(item.id)}" data-react-emoji="${esc(emoji)}" title="${esc(label)}" aria-label="${esc(label)}">${emoji}</button>`,
-      ).join('')}</div>`;
     };
 
     type ReviewAction = { action: string; text: string; run: () => void; open?: boolean };
@@ -474,8 +553,6 @@
       const time = `<time>${esc(when(item.ts))}</time>`;
       const receipt = renderReceipt(c, item);
       const reactions = renderReactions(c, item);
-      const picker = renderReactPicker(item);
-      const reactBtn = `<button type="button" class="pp-react-add" data-react-open="${esc(item.id)}" aria-label="React to message" aria-expanded="${reactOpenRef === item.id}" title="React">${ICON.smile}</button>`;
       const grpCls = `${opts.groupedTop ? ' is-grp-top' : ''}${opts.groupedBottom ? ' is-grp-bot' : ''}`;
       if (item.type === 'share') {
         const mail = c.email ? `mailto:${encodeURIComponent(c.email)}?subject=${encodeURIComponent(item.title || 'Shared from Clanker')}&body=${encodeURIComponent(item.url || '')}` : '';
@@ -486,7 +563,7 @@
             <button type="button" class="pp-mini-btn" data-copy="${esc(item.url || '')}" title="Copy link" aria-label="Copy link">${ICON.copy}</button>
             <button type="button" class="pp-mini-btn" data-url="${esc(item.url || '')}" title="Open" aria-label="Open link">${ICON.link}</button>
             ${mail ? `<button type="button" class="pp-mini-btn" data-url="${esc(mail)}" title="Email ${esc(c.email)}" aria-label="Email link">${ICON.mail}</button>` : ''}
-          </span></div>${reactions}${picker}<div class="pp-meta">${reactBtn}${time}${receipt}</div></div>`;
+          </span></div>${reactions}<div class="pp-meta">${time}${receipt}</div></div>`;
       }
       if (item.type === 'github-plan') {
         const plan = item.plan || {};
@@ -495,42 +572,53 @@
         const link = /^[A-Za-z0-9_-]+\/[A-Za-z0-9_.-]+$/.test(repo) && /^[a-f0-9]{40}$/.test(sha)
           ? `https://github.com/${repo}/commit/${sha}` : '';
         const warning = Array.isArray(item.overlaps) && item.overlaps.length
-          ? '<div class="pp-task-overlap">Selected paths overlap another staged GitHub plan.</div>' : '';
+          ? `<div class="pp-callout t-amber">${ICON.alert}<div class="pp-callout-body">Selected paths overlap another staged GitHub plan.</div></div>` : '';
         return `<div class="pp-msg is-me is-job is-task" data-msg-id="${esc(item.id)}">
-          <div class="pp-job-card">
-            <div class="pp-job-head"><span class="pp-job-eyebrow">GitHub plan</span><span class="pp-job-pill">Not sent or published</span></div>
+          <div class="pp-job-card t-muted">
+            <div class="pp-job-head">
+              <span class="pp-job-kicker">${ICON.branch}<span>GitHub plan</span></span>
+              <span class="pp-status-pill"><i></i>Not sent or published</span>
+            </div>
             <div class="pp-job-title">${esc(plan.title || 'GitHub delivery')}</div>
-            <div class="pp-job-prompt">${esc(repo)} · ${esc(plan.headRef || '')}</div>
-            <div class="pp-job-prompt">${esc(plan.summary || '')}</div>
+            <p class="pp-job-prompt">${esc(plan.summary || '')}</p>
             ${warning}
-            ${link ? `<button type="button" class="pp-act" data-url="${esc(link)}">View published base</button>` : ''}
-            <button type="button" class="pp-act" data-github-review="${esc(item.id)}">Review delivery</button>
+            <div class="pp-job-foot">
+              <div class="pp-job-chips">${repo ? `<span class="pp-chip">${ICON.branch}<span>${esc(repo)}</span></span>` : ''}${plan.headRef ? `<span class="pp-chip">${esc(plan.headRef)}</span>` : ''}</div>
+              <div class="pp-job-actions">
+                ${link ? `<button type="button" class="pp-jbtn" data-url="${esc(link)}">View base</button>` : ''}
+                <button type="button" class="pp-jbtn is-primary" data-github-review="${esc(item.id)}">Review delivery</button>
+              </div>
+            </div>
           </div></div>`;
       }
       if (item.type === 'task') {
         const tStatus = item.landed?.applied ? 'applied' : item.landed ? 'ready' : String(item.taskStatus || 'queued');
-        const statusLabels: Record<string, string> = {
-          queued: 'Queued for Dot',
-          working: 'Working…',
-          blocked: 'Blocked',
-          done: item.landError ? 'Land failed' : 'Done',
-          ready: 'Ready to review',
-          applied: 'Applied locally',
-          failed: 'Failed',
-          cancelled: 'Cancelled',
+        const toneByStatus: Record<string, { tone: string; muted?: boolean; icon: string; pillIcon?: string; dot?: boolean; label: string }> = {
+          queued: { tone: 't-muted', icon: ICON.clock, dot: true, label: 'Queued' },
+          working: { tone: 't-blue', icon: ICON.bolt24, dot: true, label: 'Working' },
+          blocked: { tone: 't-amber', icon: ICON.alert, dot: true, label: 'Blocked' },
+          done: item.landError
+            ? { tone: 't-red', icon: ICON.alert, dot: true, label: 'Land failed' }
+            : { tone: 't-green', icon: ICON.fileCheck, pillIcon: ICON.check24, label: 'Done' },
+          ready: { tone: 't-green', icon: ICON.fileCheck, pillIcon: ICON.check24, label: 'Ready to review' },
+          applied: { tone: 't-green', icon: ICON.fileCheck, pillIcon: ICON.check24, label: 'Applied' },
+          failed: { tone: 't-red', icon: ICON.alert, dot: true, label: 'Failed' },
+          cancelled: { tone: 't-muted', muted: true, icon: ICON.ban, label: 'Cancelled' },
         };
+        const metaState = toneByStatus[tStatus] || toneByStatus.queued;
         const result = item.taskResult || {};
         const finished = ['done', 'failed', 'cancelled', 'blocked'].includes(item.taskStatus);
         const seen = new Set<string>();
-        const row = (value: unknown, kind: 'update' | 'checks' | 'blocker', label = '') => {
-          const content = typeof value === 'string' ? value.trim() : '';
-          if (!content || seen.has(content)) return '';
-          seen.add(content);
-          return `<p class="pp-task-${kind}">${label ? `<strong>${label}</strong> ` : ''}${esc(content)}</p>`;
+        const cleanStr = (value: unknown): string => {
+          const s = typeof value === 'string' ? value.trim() : '';
+          if (!s || seen.has(s)) return '';
+          seen.add(s);
+          return s;
         };
-        const blockers = row(result.blockers, 'blocker');
-        const outcome = finished ? row(result.summary, 'update') + row(item.taskText, 'update') : row(item.taskText, 'update') + row(result.summary, 'update');
-        const checks = row(result.tests, 'checks', 'Checks:');
+        const blockerText = cleanStr(result.blockers);
+        const primarySummary = finished ? cleanStr(result.summary) || cleanStr(item.taskText) : cleanStr(item.taskText) || cleanStr(result.summary);
+        const secondarySummary = finished ? cleanStr(item.taskText) : cleanStr(result.summary);
+        const checksText = cleanStr(result.tests);
         const shortId = String(item.taskId || item.id).slice(0, 8);
         const source = item.landed?.branch || item.repo?.workBranch;
         const facts: string[] = [];
@@ -553,10 +641,14 @@
         if (item.landed?.changedPaths?.length) facts.push(`${item.landed.changedPaths.length} changed file${item.landed.changedPaths.length === 1 ? '' : 's'}`);
         const sourceText = ghUrl ? gh.repository : source;
         const request = String(ghUrl ? gh.summary || '' : item.prompt || '').trim();
+        const bodyLead = primarySummary || (tStatus === 'cancelled' ? 'Cancelled before completion.' : request);
+        const bodySecond = secondarySummary && secondarySummary !== bodyLead ? secondarySummary : '';
+        const showRequest = Boolean(request && request !== bodyLead && request !== bodySecond && tStatus !== 'failed' && tStatus !== 'blocked' && tStatus !== 'cancelled');
         const rawAtts: Rec[] = (Array.isArray(item.attachments) ? item.attachments : []).filter((a) => a && a.kind !== 'base-patch' && a.kind !== 'context');
         const attachments = rawAtts.map((a) => {
           const name = esc(a.name || 'Attachment');
-          return `<button type="button" class="pp-task-file" data-open-att="${esc(a.id)}" title="${name}"><span>${name}</span><small>${esc(fmtBytes(a.size))}</small></button>`;
+          const isImg = /^image\//i.test(String(a.mime || '')) || /\.(png|jpe?g|webp|gif|svg)$/i.test(String(a.name || ''));
+          return `<button type="button" class="pp-task-file" data-open-att="${esc(a.id)}" title="${name}">${isImg ? ICON.photo24 : ICON.file}<strong>${name}</strong><small>${esc(fmtBytes(a.size))}</small></button>`;
         }).join('');
         const overlaps: Rec[] = Array.isArray(item.landed?.overlaps) ? item.landed.overlaps : [];
         const overlapHtml = overlaps.length ? `<div class="pp-task-overlap"><div class="pp-overlap-summary">Also changed in other worktrees</div><ul class="pp-overlap-detail">${overlaps.map(o => {
@@ -564,51 +656,74 @@
           return `<li><strong>${esc(o.branch || String(o.taskId || '').slice(0, 8) || 'Another worktree')}</strong>${files.slice(0, 3).map(file => `<code>${esc(file)}</code>`).join('')}${files.length > 3 ? `<span>and ${files.length - 3} more</span>` : ''}</li>`;
         }).join('')}</ul></div>` : '';
         const error = item.landError || item.landed?.applyError;
-        const errHtml = error ? `<p class="pp-task-error">${esc(error)}</p>` : '';
+        const calloutTone = tStatus === 'failed' || item.landError ? 't-red' : 't-amber';
+        const calloutHtml = (blockerText || error || overlapHtml)
+          ? `<div class="pp-callout ${calloutTone}">${ICON.alert}<div class="pp-callout-body">${blockerText ? `<p class="pp-task-blocker"><strong>Needs attention</strong> — <span>${esc(blockerText)}</span></p>` : ''}${error ? `<p class="pp-task-error">${esc(error)}</p>` : ''}${overlapHtml}</div></div>`
+          : (tStatus === 'failed' ? `<div class="pp-callout t-red">${ICON.alert}<div class="pp-callout-body"><p class="pp-task-error">Execution ended without a usable result.</p></div></div>` : '');
         const eyebrow = item.batchId ? 'Batch' : 'Task';
         const title = esc(item.title || 'Task for Dot');
+        const pillBody = `${metaState.pillIcon || (metaState.dot ? '<i></i>' : '')}<span>${esc(metaState.label)}</span>`;
+        const inlineBtns: string[] = [];
+        const applyAct = actions.find((a) => a.action === 'applyDot' || a.action === 'merge');
+        const diffAct = actions.find((a) => a.action === 'diffWorktree');
+        const prAct = actions.find((a) => a.action === 'openPR');
+        if (tStatus === 'ready') {
+          if (applyAct) inlineBtns.push(`<button type="button" class="pp-jbtn is-primary" data-task-action="${esc(applyAct.action)}">${esc(applyAct.action === 'applyDot' ? 'Apply patch' : 'Merge')}</button>`);
+          if (diffAct) inlineBtns.push(`<button type="button" class="pp-jbtn" data-task-action="diffWorktree">Diff</button>`);
+        } else if (prAct) {
+          inlineBtns.push(`<button type="button" class="pp-jbtn is-primary" data-task-action="openPR">${esc(prAct.text)}</button>`);
+        }
+        const chipsHtml = [
+          sourceText ? `<code class="pp-chip pp-task-source">${ICON.branch}<span>${esc(sourceText)}</span></code>` : '',
+          ...facts.map((f) => `<span class="pp-chip">${esc(f)}</span>`),
+        ].filter(Boolean).join('');
         return `<div class="pp-msg is-me is-job is-task" data-msg-id="${esc(item.id)}" data-task-status="${esc(tStatus)}">
-          <div class="pp-job-card">
-            <div class="pp-task-heading">
-              <${primary ? `button type="button" title="${esc(primary.text)}"` : 'span'} class="pp-job-title" data-review-title${actions.length ? ' aria-haspopup="menu" tabindex="0"' : ''}>
-                <span>${title}</span>${primary ? `<span class="pp-task-open-mark" aria-hidden="true">${ICON.link}</span>` : ''}
-              </${primary ? 'button' : 'span'}>
-              <div class="pp-task-state"><strong>${esc(statusLabels[tStatus] || tStatus)}</strong><span>${eyebrow} ${esc(shortId)}</span></div>
+          <div class="pp-job-card ${metaState.tone}${metaState.muted ? ' is-muted' : ''}">
+            <div class="pp-job-head">
+              <span class="pp-job-kicker">${metaState.icon}<span>${eyebrow} · ${esc(shortId)}</span></span>
+              <span class="pp-status-pill">${pillBody}</span>
             </div>
-            ${(outcome || checks || request) ? `<div class="pp-task-copy">${outcome}${checks}${request ? `<p class="pp-job-prompt pp-task-input"><strong>Request:</strong> ${esc(request)}</p>` : ''}</div>` : ''}
-            ${sourceText || facts.length ? `<div class="pp-job-chips">${sourceText ? `<code class="pp-task-source">${esc(sourceText)}</code>` : ''}${facts.length ? `<span>${esc(facts.join(' · '))}</span>` : ''}</div>` : ''}
-            ${(blockers || errHtml || overlapHtml) ? `<div class="pp-task-notice"><strong class="pp-task-section-title">Needs attention</strong>${blockers}${errHtml}${overlapHtml}</div>` : ''}
-            ${attachments ? `<div class="pp-task-atts"><strong class="pp-task-section-title">Attachments</strong>${attachments}</div>` : ''}
+            <${primary ? `button type="button" title="${esc(primary.text)}"` : 'div'} class="pp-job-title" data-review-title${actions.length ? ' aria-haspopup="menu" tabindex="0"' : ''}>
+              <span>${title}</span>${primary ? `<span class="pp-task-open-mark" aria-hidden="true">${ICON.link}</span>` : ''}
+            </${primary ? 'button' : 'div'}>
+            ${(bodyLead || bodySecond || showRequest) ? `<div class="pp-task-copy">${bodyLead ? `<p class="pp-task-update">${esc(bodyLead)}</p>` : ''}${bodySecond ? `<p>${esc(bodySecond)}</p>` : ''}${showRequest ? `<p class="pp-task-input"><strong>Request:</strong> ${esc(request)}</p>` : ''}</div>` : ''}
+            ${calloutHtml}
+            ${checksText ? `<div class="pp-task-checks">${ICON.check24}<span><strong>Checks:</strong> ${esc(checksText)}</span></div>` : ''}
+            ${attachments ? `<div class="pp-task-atts">${attachments}</div>` : ''}
+            ${(chipsHtml || inlineBtns.length) ? `<div class="pp-job-foot">${chipsHtml ? `<div class="pp-job-chips">${chipsHtml}</div>` : ''}${inlineBtns.length ? `<div class="pp-job-actions">${inlineBtns.join('')}</div>` : ''}</div>` : ''}
           </div>
-          <div class="pp-task-footer">${reactions}${picker}<div class="pp-meta">${reactBtn}${time}${receipt}</div></div>
+          <div class="pp-task-footer">${reactions}<div class="pp-meta">${time}${receipt}</div></div>
         </div>`;
       }
       if (item.type === 'job-request') {
         const jStatus = String(item.jobStatus || 'pending_approval');
-        const statusLabels: Record<string, string> = {
-          pending_approval: 'Waiting for approval',
-          accepted: 'Accepted',
-          started: 'Running…',
-          finished: 'Finished',
-          failed: 'Failed',
-          cancelled: 'Cancelled',
-          declined: 'Declined',
+        const statusMeta: Record<string, { tone: string; label: string; dot?: boolean; check?: boolean }> = {
+          pending_approval: { tone: 't-amber', label: 'Waiting for approval', dot: true },
+          accepted: { tone: 't-blue', label: 'Accepted', dot: true },
+          started: { tone: 't-blue', label: 'Running', dot: true },
+          finished: { tone: 't-green', label: 'Finished', check: true },
+          failed: { tone: 't-red', label: 'Failed', dot: true },
+          cancelled: { tone: 't-muted', label: 'Cancelled' },
+          declined: { tone: 't-muted', label: 'Declined' },
         };
+        const st = statusMeta[jStatus] || statusMeta.pending_approval;
         const projName = (data.projects || []).find((p: Rec) => p.id === item.projectId)?.name || item.projectId || 'Project';
         const chips: string[] = [projName];
         if (item.model || item.provider) chips.push(String(item.model || item.provider));
         const capParts: string[] = [];
         if (item.maxRuntimeSec) capParts.push(`${Math.round(Number(item.maxRuntimeSec) / 60)}m`);
         if (item.maxBudgetUsd) capParts.push(`$${Number(item.maxBudgetUsd).toFixed(2)}`);
-        if (capParts.length) chips.push(`Cap ${capParts.join(' · ')}`);
+        if (capParts.length) chips.push(capParts.join(' · '));
         if (item.toolScope) chips.push(item.toolScope === 'readonly' ? 'Read-only' : item.toolScope === 'edit' ? 'Edit' : 'Full');
         if (item.worktree) chips.push('Worktree');
         const jid = String(item.jobId || item.id);
-        const jobBtns = jStatus === 'pending_approval'
-          ? `<div class="pp-msg-actions">
-              <button type="button" class="pp-act is-approve" data-job-action="approve" data-job-id="${esc(jid)}"${busy ? ' disabled' : ''}>${ICON.play}<span>Approve &amp; Run</span></button>
-              <button type="button" class="pp-act" data-job-action="prefill" data-job-id="${esc(jid)}"${busy ? ' disabled' : ''}>${ICON.chatSend}<span>Open in chat</span></button>
-              <button type="button" class="pp-act is-quiet" data-job-action="decline" data-job-id="${esc(jid)}"${busy ? ' disabled' : ''}>${ICON.x}<span>Decline</span></button>
+        const jobFoot = jStatus === 'pending_approval'
+          ? `<div class="pp-job-foot">
+              <div class="pp-job-actions">
+                <button type="button" class="pp-jbtn is-primary" data-job-action="approve" data-job-id="${esc(jid)}"${busy ? ' disabled' : ''}>${ICON.check24}<span>Approve</span></button>
+                <button type="button" class="pp-jbtn" data-job-action="prefill" data-job-id="${esc(jid)}"${busy ? ' disabled' : ''}>${ICON.msg24}<span>Open in chat</span></button>
+                <button type="button" class="pp-jbtn" data-job-action="decline" data-job-id="${esc(jid)}"${busy ? ' disabled' : ''}>${ICON.x24}<span>Deny</span></button>
+              </div>
             </div>`
           : '';
         const receiptBits: string[] = [];
@@ -618,18 +733,19 @@
           ? `<div class="pp-job-receipt">${receiptBits.length ? `<div class="pp-job-receipt-meta">${esc(receiptBits.join(' · '))}</div>` : ''}${item.artifactRef ? `<div class="pp-job-artifact">${esc(item.artifactRef)}</div>` : ''}${item.jobError ? `<div class="pp-job-err">${esc(item.jobError)}</div>` : ''}</div>`
           : '';
         return `<div class="pp-msg is-them is-job${jStatus === 'declined' ? ' is-dismissed' : ''}" data-msg-id="${esc(item.id)}" data-job-status="${esc(jStatus)}">
-          <div class="pp-job-card">
+          <div class="pp-job-card ${st.tone}${jStatus === 'declined' || jStatus === 'cancelled' ? ' is-muted' : ''}">
             <div class="pp-job-head">
-              <span class="pp-job-eyebrow">${ICON.job}Local job request</span>
-              <span class="pp-job-pill is-${esc(jStatus)}">${esc(statusLabels[jStatus] || jStatus)}</span>
+              <span class="pp-job-kicker">${ICON.terminal}<span>Local job request</span></span>
+              <span class="pp-status-pill">${st.check ? ICON.check24 : st.dot ? '<i></i>' : ''}<span>${esc(st.label)}</span></span>
             </div>
             <div class="pp-job-title">${esc(item.summary || 'Requested task')}</div>
-            <div class="pp-job-prompt">${esc(item.prompt || '')}</div>
-            <div class="pp-job-chips">${chips.map((ch) => `<span>${esc(ch)}</span>`).join('')}</div>
+            <p class="pp-job-prompt">${esc(item.prompt || '')}</p>
+            <div class="pp-job-chips">${chips.map((ch) => `<span class="pp-chip">${esc(ch)}</span>`).join('')}</div>
             ${receiptRow}
+            ${jobFoot}
           </div>
-          ${reactions}${jobBtns}${picker}
-          <div class="pp-meta">${time}${receipt}${reactBtn}</div>
+          ${reactions}
+          <div class="pp-meta">${time}${receipt}</div>
         </div>`;
       }
       const mine = item.from === 'me';
@@ -656,19 +772,19 @@
       const shareNoteBtn = mine && c.kind === 'person'
         ? `<button type="button" class="pp-react-add" data-share-msg="${esc(item.id)}" title="Copy encrypted share link" aria-label="Copy encrypted share link">${ICON.shareLink}</button>`
         : '';
-      let meta = mine ? `${shareNoteBtn}${reactBtn}${time}${receipt}` : `${time}${receipt}`;
-      let actions = '';
-      if (!mine) {
-        if (item.handled) meta += `<span class="pp-handled">· ${item.handled === 'sent-to-chat' ? 'Sent to chat' : item.handled === 'new-chat' ? 'New chat' : 'Dismissed'}</span>`;
-        else actions = `<div class="pp-msg-actions">
-          <button type="button" class="pp-act is-primary" data-handle="sent-to-chat" data-ref="${esc(item.id)}">${ICON.chatSend}<span>Send to chat</span></button>
-          <button type="button" class="pp-act" data-handle="new-chat" data-ref="${esc(item.id)}">${ICON.chatPlus}<span>Start new chat</span></button>
-          <button type="button" class="pp-act is-quiet" data-handle="dismissed" data-ref="${esc(item.id)}">${ICON.x}<span>Dismiss</span></button></div>`;
-        meta += reactBtn;
-      }
+      const viaLabel = !mine && item.via === 'bridge' ? ' · Bridge' : '';
       const hasReactions = Array.isArray(item.reactions) && item.reactions.length > 0;
       const textBubble = item.text ? `<div class="pp-bubble">${esc(item.text)}</div>` : '';
-      return `<div class="pp-msg ${mine ? 'is-me' : 'is-them'}${grpCls}${item.handled === 'dismissed' ? ' is-dismissed' : ''}${hasReactions ? ' has-reactions' : ''}${reactOpenRef === item.id ? ' is-react-open' : ''}" data-msg-id="${esc(item.id)}">${authorTag}${attHtml}${textBubble}${reactions}${actions}${picker}<div class="pp-meta">${meta}</div></div>`;
+      if (mine) {
+        return `<div class="pp-msg is-me${grpCls}${hasReactions ? ' has-reactions' : ''}${reactOpenRef === item.id ? ' is-react-open' : ''}" data-msg-id="${esc(item.id)}">${authorTag}${attHtml}${textBubble}${reactions}<div class="pp-meta">${shareNoteBtn}${time}${receipt}</div></div>`;
+      }
+      const handledTag = item.handled
+        ? `<span class="pp-handled">· ${item.handled === 'sent-to-chat' ? 'Sent to chat' : item.handled === 'new-chat' ? 'New chat' : 'Dismissed'}</span>`
+        : '';
+      const inlineActions = item.handled
+        ? ''
+        : `<button type="button" class="pp-act is-primary" data-handle="sent-to-chat" data-ref="${esc(item.id)}">${ICON.msg24}<span>Send to chat</span></button><button type="button" class="pp-act" data-handle="new-chat" data-ref="${esc(item.id)}">Start new chat</button><button type="button" class="pp-act is-quiet" data-handle="dismissed" data-ref="${esc(item.id)}">${ICON.x24}<span>Dismiss</span></button>`;
+      return `<div class="pp-msg is-them${grpCls}${item.handled === 'dismissed' ? ' is-dismissed' : ''}${hasReactions ? ' has-reactions' : ''}${reactOpenRef === item.id ? ' is-react-open' : ''}" data-msg-id="${esc(item.id)}">${authorTag}${attHtml}${textBubble}${reactions}<div class="pp-foot"><span class="pp-foot-time">${time}${esc(viaLabel)}${receipt}${handledTag}</span>${inlineActions}</div></div>`;
     }
 
     function renderMessages(c: Rec, items: Rec[]): string {
@@ -858,17 +974,28 @@
       const target = event.target as HTMLElement;
       if (event instanceof KeyboardEvent && !(event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10'))) return;
       if (target.closest('button:not([data-review-title]), a, textarea, input')) return;
-      const title = target.closest('.is-task')?.querySelector<HTMLElement>('[data-review-title]');
-      if (!title) return;
-      const entries = actionsForTitle(title);
-      if (!entries.length) return;
-      event.stopPropagation(); event.preventDefault();
-      title.focus({ preventScroll: true });
-      const rect = title.getBoundingClientRect();
-      const point = event instanceof MouseEvent && (event.clientX || event.clientY) ? [event.clientX, event.clientY] : [rect.left, rect.bottom];
-      window.showClankerContextMenu(point[0], point[1], 'Handoff actions', entries.map(({ action, text }) => ({
-        action, text, run: () => { if (title.isConnected) actionsForTitle(title).find(x => x.action === action)?.run(); },
-      })));
+      const msgEl = target.closest<HTMLElement>('.pp-msg[data-msg-id]');
+      if (!msgEl) return;
+      const title = msgEl.classList.contains('is-task') ? msgEl.querySelector<HTMLElement>('[data-review-title]') : null;
+      const entries = title ? actionsForTitle(title) : [];
+      if (title && entries.length) {
+        event.stopPropagation(); event.preventDefault();
+        title.focus({ preventScroll: true });
+        const rect = title.getBoundingClientRect();
+        const point = event instanceof MouseEvent && (event.clientX || event.clientY) ? [event.clientX, event.clientY] : [rect.left, rect.bottom];
+        window.showClankerContextMenu(point[0], point[1], 'Handoff actions', entries.map(({ action, text }) => ({
+          action, text, run: () => { if (title.isConnected) actionsForTitle(title).find(x => x.action === action)?.run(); },
+        })));
+        return;
+      }
+      if (event instanceof MouseEvent) {
+        event.stopPropagation();
+        event.preventDefault();
+        const rect = msgEl.getBoundingClientRect();
+        const px = event.clientX || (rect.left + rect.width / 2);
+        const py = event.clientY || (rect.top + 16);
+        openReactPopover(msgEl, px, py);
+      }
     };
     body.addEventListener('contextmenu', openReviewMenu);
     body.addEventListener('keydown', openReviewMenu);
@@ -886,8 +1013,9 @@
       const d = el.dataset;
       const c = contact();
       if (d.reviewTitle !== undefined) { actionsForTitle(el).find(action => action.open)?.run(); return; }
+      if (d.taskAction) { actionsForTitle(el).find(action => action.action === d.taskAction)?.run(); return; }
       if (d.remove === undefined) confirmRemove = false;
-      if (d.reactOpen === undefined && d.reactRef === undefined && reactOpenRef) reactOpenRef = '';
+      if (d.reactRef === undefined && reactPopover) closeReactPopover();
       if (d.attachMenu === undefined && attachMenuOpen) attachMenuOpen = false;
       if (d.add !== undefined) { token = null; status.textContent = ''; adding = true; selected = ''; thread = null; render(); (pane.querySelector('input[name="name"]') as HTMLElement)?.focus(); return; }
       if (d.cancel !== undefined) { adding = false; render(); return; }
@@ -1113,10 +1241,9 @@
           render();
           return;
         }
-        if (reactOpenRef) {
+        if (reactPopover) {
           event.stopPropagation();
-          reactOpenRef = '';
-          render();
+          closeReactPopover();
           return;
         }
       }
@@ -1142,6 +1269,7 @@
         if (voiceState === 'recording' || voiceState === 'starting') vscode.postMessage({ type: 'micCancel' });
         voiceState = 'idle';
         polishing = false;
+        closeReactPopover();
         selected = ''; thread = null; adding = false; reactOpenRef = '';
         pane.replaceChildren();
       },

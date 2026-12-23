@@ -146,6 +146,22 @@ function DeveloperPaneView() {
         <section class="cs-card">
           <div class="cs-row cs-row-wrap">
             <div class="cs-info">
+              <span class="cs-title">External CLI sessions</span>
+              <span class="cs-desc">
+                Scan and import chats started outside Clanker in Claude Code, Codex, Antigravity, GitHub Copilot CLI, or OpenCode. Strictly read-only — continues with native session resume.
+              </span>
+            </div>
+            <button
+              class="cs-btn is-small"
+              data-role="openExternalSessions"
+              type="button"
+              onClick={() => cb?.postMessage({ type: 'openExternalSessions' })}
+            >
+              Scan &amp; import…
+            </button>
+          </div>
+          <div class="cs-row cs-row-wrap">
+            <div class="cs-info">
               <span class="cs-title">Recommended settings</span>
               <span class="cs-desc">
                 Apply recommendations to settings you haven’t set. This can sync Explorer folders, enable editor shortcuts, open Clanker on startup, apply Linux memory limits, update idle CLIs, warm usage windows, and use Groq for missing chat titles when connected.

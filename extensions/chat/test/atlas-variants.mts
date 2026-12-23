@@ -157,7 +157,9 @@ try {
   assert.match(await first.locator('.variant-bar').innerText(),/Original/);
   await second.getByLabel('Next design').click();
   await second.getByLabel('Favorite this design').click();
-  await map.getByText('Favorites (2)').click();
+  const favBtn2 = map.getByRole('button',{name:'Favorites (2)'});
+  assert.equal((await favBtn2.innerText()).trim(),'2','favorites control shows star icon + count, not text label');
+  await favBtn2.click();
   const summary=await map.locator('textarea').inputValue();
   assert.match(summary,/Alpha 1 .*quota-antigravity\/design-5.html/);
   assert.match(summary,/Alpha 2 .*quota-details\/design-1.css/);
@@ -174,7 +176,7 @@ try {
   catalog.variants.unshift({id:ids[0],file:'added.html',source:'Another choice'});
   await page.setViewportSize({width:390,height:844});
   await page.reload();
-  await map.getByText('Favorites (2)').waitFor();
+  await map.getByRole('button',{name:'Favorites (2)'}).waitFor();
   await select.selectOption('variants:quota-antigravity');
   await ready.waitFor();
   assert.match(await first.locator('.variant-bar').innerText(),/Variant 6 \/ 6/);
@@ -187,7 +189,7 @@ try {
   assert.equal(await mock.locator('button').innerText(),'quota-antigravity 4');
   await star.tap();
   await star.tap();
-  await map.getByText('Favorites (1)').waitFor();
+  await map.getByRole('button',{name:'Favorites (1)'}).waitFor();
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth <= innerWidth));
   console.log('Atlas variants passed · 4 × 5 designs, card and family comparison, CSS reset, wrap, favorites, remount, reload, theme and touch.');
 } finally { await browser?.close(); server?.close(); }

@@ -269,37 +269,15 @@ function importBrep(occt: ClankerOcctModule, bytes: Uint8Array, format: 'STEP' |
   const result = read(bytes, { linearDeflection: 0.001, angularDeflection: 0.5 });
   if (!result.success || !result.meshes.length) return null;
   const parts: ClankerCadPart[] = [];
-  const triList: number[] = [];
-  const triFacesList: number[] = [];
-  let faceBase = 0;
   for (const mesh of result.meshes) {
     const index = parts.length;
     const color = mesh.color?.map(channel => Math.round(channel * 255).toString(16).padStart(2, '0')).join('');
     parts.push({ name: mesh.name || `Part ${index + 1}`, color: color ? `#${color}` : '' });
-    const positions = mesh.attributes.position.array;
-    const indices = mesh.index.array;
-    const triCount = Math.floor(indices.length / 3);
-    const localFaces = new Int32Array(triCount).fill(-1);
-    if (Array.isArray(mesh.brep_faces) && mesh.brep_faces.length) {
-      for (let fi = 0; fi < mesh.brep_faces.length; fi++) {
-        const bf = mesh.brep_faces[fi];
-        const first = Math.max(0, bf.first | 0);
-        const last = Math.min(triCount - 1, bf.last | 0);
-        for (let t = first; t <= last; t++) localFaces[t] = faceBase + fi;
-      }
-      faceBase += mesh.brep_faces.length;
-    }
-    for (let t = 0; t < triCount; t++) {
-      const i = t * 3;
-      const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3;
-      triList.push(positions[a], positions[a + 1], positions[a + 2], positions[b], positions[b + 1], positions[b + 2], positions[c], positions[c + 1], positions[c + 2], index);
-      triFacesList.push(localFaces[t]);
-    }
   }
   const assemblyTree = buildOcctAssemblyTree(result.root, parts);
   const hints = format === 'IGES' ? cadParsers.extractIgesProgramHints(bytes) : cadParsers.extractStepProgramHints(bytes);
   const sourceProgram = cadParsers.detectSourceProgram(hints, { name, format });
-  return cadParsers.finalizeScene({ mode: '3d', format, parts, triList, triFacesList: faceBase > 0 ? triFacesList : null, assemblyTree, sourceProgram });
+  return cadParsers.finalizeScene({ mode: '3d', format, parts, indexedMeshes: result.meshes, assemblyTree, sourceProgram });
 }
 
 function weldBucketVertices(vertices: Float32Array, triCount: number): { vertices: Float32Array; indices: Uint32Array } {
@@ -324,8 +302,12 @@ function weldBucketVertices(vertices: Float32Array, triCount: number): { vertice
   return { vertices: compact.subarray(0, uniqueCount * 3), indices };
 }
 
-async function simplifyScene(scene: ClankerCadScene, budget = 500000): Promise<ClankerCadScene> {
+const SURFACE_ARRAYS = ['vertexNormals', 'uvs', 'vertexColors', 'triMaterials', 'wireEdges'] as const;
+
+async function simplifyScene(scene: ClankerCadScene, plainBudget = 500000): Promise<ClankerCadScene> {
   const count = scene.stats.triangles;
+  // Simplifying drops UVs, authored normals, painted colours and poses, so scenes that carry them get more room.
+  const budget = scene.uvs || scene.vertexColors || scene.rig ? Math.max(plainBudget, 1500000) : plainBudget;
   if (count <= budget || scene.cadFeatures.faces.length || !MeshoptSimplifier.supported) return scene;
   await MeshoptSimplifier.ready;
   // Simplifying across shell boundaries can weld vertices that must move independently.
@@ -348,14 +330,28 @@ async function simplifyScene(scene: ClankerCadScene, budget = 500000): Promise<C
     bucket.start = bucket.next = start;
     start += bucket.count;
   }
-  const positions = new Float32Array(scene.positions.length);
+  const srcPos = scene.positions;
+  const positions = new Float32Array(srcPos.length);
   for (let i = 0; i < count; i++) {
     const key = (shellIds?.[i] ?? 0) * partCount + scene.triParts[i];
     const target = buckets.get(key).next++;
-    positions.set(scene.positions.subarray(i * 9, i * 9 + 9), target * 9);
+    const s = i * 9, d = target * 9;
+    positions[d] = srcPos[s]; positions[d + 1] = srcPos[s + 1]; positions[d + 2] = srcPos[s + 2];
+    positions[d + 3] = srcPos[s + 3]; positions[d + 4] = srcPos[s + 4]; positions[d + 5] = srcPos[s + 5];
+    positions[d + 6] = srcPos[s + 6]; positions[d + 7] = srcPos[s + 7]; positions[d + 8] = srcPos[s + 8];
   }
-  const triList = [];
-  const triGroupsList = shellIds ? [] : null;
+  let outCap = Math.min(count, Math.max(1024, Math.ceil(budget * 1.25)));
+  let outPos = new Float32Array(outCap * 9);
+  let outParts = new Int32Array(outCap);
+  let outGroups = shellIds ? new Int32Array(outCap) : null;
+  let outTris = 0;
+  const ensureOut = (extra: number) => {
+    if (outTris + extra <= outCap) return;
+    while (outCap < outTris + extra) outCap *= 2;
+    const np = new Float32Array(outCap * 9); np.set(outPos.subarray(0, outTris * 9)); outPos = np;
+    const npt = new Int32Array(outCap); npt.set(outParts.subarray(0, outTris)); outParts = npt;
+    if (outGroups) { const ng = new Int32Array(outCap); ng.set(outGroups.subarray(0, outTris)); outGroups = ng; }
+  };
   const modelSize = Math.max(...scene.bounds.size);
   for (const { part, shell, count: triCount, start, next } of buckets.values()) {
     const rawVertices = positions.subarray(start * 9, next * 9);
@@ -381,27 +377,38 @@ async function simplifyScene(scene: ClankerCadScene, budget = 500000): Promise<C
       if (simplified.length) indices = simplified;
     }
     if (indices) {
+      const nAdd = (indices.length / 3) | 0;
+      ensureOut(nAdd);
       for (let i = 0; i < indices.length; i += 3) {
-        const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3;
-        triList.push(outVerts[a], outVerts[a + 1], outVerts[a + 2], outVerts[b], outVerts[b + 1], outVerts[b + 2], outVerts[c], outVerts[c + 1], outVerts[c + 2], part);
-        if (triGroupsList) triGroupsList.push(shell);
+        const a = indices[i] * 3, b = indices[i + 1] * 3, c = indices[i + 2] * 3, d = outTris * 9;
+        outPos[d] = outVerts[a]; outPos[d + 1] = outVerts[a + 1]; outPos[d + 2] = outVerts[a + 2];
+        outPos[d + 3] = outVerts[b]; outPos[d + 4] = outVerts[b + 1]; outPos[d + 5] = outVerts[b + 2];
+        outPos[d + 6] = outVerts[c]; outPos[d + 7] = outVerts[c + 1]; outPos[d + 8] = outVerts[c + 2];
+        outParts[outTris] = part;
+        if (outGroups) outGroups[outTris] = shell;
+        outTris++;
       }
     } else {
-      for (let i = 0; i < triCount; i++) {
-        const o = i * 9;
-        triList.push(rawVertices[o], rawVertices[o + 1], rawVertices[o + 2], rawVertices[o + 3], rawVertices[o + 4], rawVertices[o + 5], rawVertices[o + 6], rawVertices[o + 7], rawVertices[o + 8], part);
-        if (triGroupsList) triGroupsList.push(shell);
-      }
+      ensureOut(triCount);
+      outPos.set(rawVertices, outTris * 9);
+      outParts.fill(part, outTris, outTris + triCount);
+      if (outGroups) outGroups.fill(shell, outTris, outTris + triCount);
+      outTris += triCount;
     }
   }
-  if (triList.length / 10 >= count) return scene;
+  if (outTris >= count) return scene;
   const reduced = cadParsers.finalizeScene({
-    mode: scene.mode, format: scene.format, unit: scene.unit, parts: scene.parts, triList, triGroupsList, edges: scene.edges,
+    mode: scene.mode, format: scene.format, unit: scene.unit, parts: scene.parts,
+    positions: outPos.subarray(0, outTris * 9).slice(),
+    triParts: outParts.subarray(0, outTris).slice(),
+    triGroupsList: outGroups ? outGroups.subarray(0, outTris).slice() : null,
+    edges: scene.edges,
     assemblyTree: scene.assemblyTree,
     sourceProgram: scene.sourceProgram,
     note: 'Simplified preview · approximate measurements',
   });
   reduced.bounds = scene.bounds;
+  for (const key of ['cameras', 'cloud', 'print', 'faceRegions']) if (scene[key]) reduced[key] = scene[key];
   return reduced;
 }
 
@@ -450,9 +457,16 @@ globalThis.onmessage = async ({ data }: MessageEvent<CadImportWorkerPayload | { 
     let usePrepared = false;
     const ext = (formatOverride || name.split('.').at(-1) || '').replace(/^\./, '').toLowerCase();
     let scene: ClankerCadScene | null | undefined;
-    if (ext === 'obj') scene = await cadParsers.parseOBJStream(body, name);
-    else {
-      const bytes = new Uint8Array(await new Response(body).arrayBuffer());
+    if (ext === 'obj') {
+      if (body instanceof ArrayBuffer) scene = cadParsers.parseOBJ(new TextDecoder().decode(body), name);
+      else if (ArrayBuffer.isView(body)) scene = cadParsers.parseOBJ(new TextDecoder().decode(body as Uint8Array), name);
+      else scene = await cadParsers.parseOBJStream(body, name);
+    } else {
+      const bytes = body instanceof Uint8Array
+        ? body
+        : body instanceof ArrayBuffer
+          ? new Uint8Array(body)
+          : new Uint8Array(await new Response(body).arrayBuffer());
       const format = /^(igs|iges)$/.test(ext) ? 'IGES' : /^(stp|step)$/.test(ext) ? 'STEP' : '';
       if (format === 'IGES' || format === 'STEP') {
         try {
@@ -467,18 +481,33 @@ globalThis.onmessage = async ({ data }: MessageEvent<CadImportWorkerPayload | { 
       scene ||= cadParsers.parseCad(bytes, name, formatOverride);
     }
     scene = await simplifyScene(scene);
-    if (!scene.stats.triangles && !scene.stats.edges && !scene.previewImage && !scene.texts.length && !(scene.fills?.length) && !(scene.points?.length) && !scene.stats.note) throw new Error('No displayable geometry in this CAD file.');
+    if (!scene.stats.triangles && !scene.stats.edges && !scene.previewImage && !scene.texts.length && !(scene.fills?.length) && !(scene.points?.length) && !scene.cloud && !scene.toolpath && !scene.stats.note) throw new Error('No displayable geometry in this CAD file.');
     // GPU-ready normals/AO/edges here instead of a multi-hundred-ms task on the page's main thread.
     if (scene.mode === '3d' && scene.positions && scene.normals && scene.triParts) {
       try { scene.meshData = usePrepared ? await prepareStepDisplay(scene) : cadParsers.buildMeshData(scene); } catch (error) { if(usePrepared)throw error; delete scene.meshData; }
     }
-    const meshArrays = scene.meshData ? Object.values(scene.meshData).filter(value => ArrayBuffer.isView(value)) : [];
-    const transfer: Transferable[] = [scene.positions, scene.normals, scene.triParts, scene.triFaces, scene.triGroups, ...meshArrays].filter(Boolean).map(array => array.buffer);
     // Only a full OCCT import is worth keeping: a JS fallback after a transient kernel failure must not pin a worse scene.
     let cacheBytes: Uint8Array | null = null;
     if (wantCacheBytes && viaOcct) {
-      try { cacheBytes = cadParsers.encodeScene(scene); transfer.push(cacheBytes.buffer); } catch { cacheBytes = null; }
+      try { cacheBytes = cadParsers.encodeScene(scene); } catch { cacheBytes = null; }
     }
-    globalThis.postMessage({ scene, cacheBytes, ...(usePrepared ? {stepMeshRoute:'isolated'} : {}) }, transfer);
+    const transferSet = new Set<ArrayBuffer>();
+    const addTransfer = (v: unknown) => {
+      if (ArrayBuffer.isView(v) && v.buffer instanceof ArrayBuffer && v.buffer.byteLength > 0) transferSet.add(v.buffer);
+    };
+    addTransfer(scene.positions); addTransfer(scene.normals); addTransfer(scene.triParts); addTransfer(scene.triFaces); addTransfer(scene.triGroups);
+    if (scene.meshData) for (const v of Object.values(scene.meshData)) addTransfer(v);
+    for (const key of SURFACE_ARRAYS) addTransfer(scene[key]);
+    if (scene.cloud) { addTransfer(scene.cloud.positions); addTransfer(scene.cloud.colors); addTransfer(scene.cloud.scales); addTransfer(scene.cloud.rotations); }
+    if (scene.toolpath) for (const v of Object.values(scene.toolpath)) addTransfer(v);
+    if (scene.images) for (const img of scene.images) if (img?.bytes) addTransfer(img.bytes);
+    if (scene.fea) { addTransfer(scene.fea.stress); addTransfer(scene.fea.displacement); addTransfer(scene.fea.vectors); addTransfer(scene.fea.faces); }
+    if (scene.rig) {
+      for (const sk of scene.rig.skins || []) for (const inv of sk.inverse || []) addTransfer(inv);
+      for (const b of scene.rig.binds || []) { addTransfer(b.local); addTransfer(b.localNormals); addTransfer(b.joints); addTransfer(b.weights); addTransfer(b.corners); addTransfer(b.inverse); }
+      for (const cl of scene.rig.clips || []) for (const ch of cl.channels || []) { addTransfer(ch.times); addTransfer(ch.values); }
+    }
+    if (cacheBytes) addTransfer(cacheBytes);
+    globalThis.postMessage({ scene, cacheBytes, ...(usePrepared ? {stepMeshRoute:'isolated'} : {}) }, Array.from(transferSet));
   } catch (error) { globalThis.postMessage({ error: error.message }); }
 };

@@ -15,7 +15,7 @@ const outDir = path.resolve('out/ui-review/grok01');
 fs.mkdirSync(outDir, { recursive: true });
 process.env.AI_CHAT_PANEL_QUOTA_CACHE = path.join(os.tmpdir(), `ai-chat-panel-grok01-ui-${process.pid}.json`);
 
-const OFFICIAL_PATH_PREFIX = 'M9.27 15.29l7.978-5.897';
+const OFFICIAL_PATH_PREFIX = 'M13.2371 21.0407L24.3186 12.8506';
 const LEGACY_PATH_PREFIX = 'M18.92 3.45';
 
 const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
@@ -101,7 +101,7 @@ try {
   assert.equal(await grokCard.evaluate((el) => el.classList.contains('is-exhausted')), false);
   assert.equal(await grokCard.evaluate((el) => el.classList.contains('is-quota-unavailable')), false);
 
-  const ringPath = await grokCard.locator('.ring-logo svg path').getAttribute('d');
+  const ringPath = await grokCard.locator('.ring-logo svg path').first().getAttribute('d');
   assert.ok(ringPath?.startsWith(OFFICIAL_PATH_PREFIX), `Expected official Grok SVG path in ring, got: ${ringPath}`);
   assert.ok(!ringPath.includes(LEGACY_PATH_PREFIX), 'Legacy approximate Grok SVG must not be rendered');
 
@@ -228,7 +228,7 @@ try {
 
   const settingsGrokCard = page.locator('.cs-provider[data-agent="grok"]', { has: page.locator('.cs-accounts') });
   await settingsGrokCard.scrollIntoViewIfNeeded();
-  const settingsPath = await settingsGrokCard.locator('.cs-icon svg path').getAttribute('d');
+  const settingsPath = await settingsGrokCard.locator('.cs-icon svg path').first().getAttribute('d');
   assert.ok(settingsPath?.startsWith(OFFICIAL_PATH_PREFIX), `Expected official Grok SVG path in Settings, got: ${settingsPath}`);
 
   await settingsGrokCard.locator('.cs-accounts button', { hasText: 'Heavy' }).click({ button: 'right' });

@@ -10,9 +10,10 @@
     right: { yaw: Math.PI / 2, pitch: 0 },
     left: { yaw: -Math.PI / 2, pitch: 0 },
   };
-  const RENDER_MODES = ['studio', 'clay', 'xray', 'wireframe', 'hairline', 'cartoon'];
-  const MODE_LABELS = { studio: 'Studio', clay: 'Clay', xray: 'X-Ray', wireframe: 'Wireframe', hairline: 'Hairline', cartoon: 'Cartoon' };
-  const isLineMode = (mode) => mode === 'hairline' || mode === 'cartoon';
+  // Order is the shader mode number; pbr and matcap are drawn by cad-lookdev.ts (WebGL2).
+  const RENDER_MODES = ['studio', 'clay', 'xray', 'wireframe', 'hairline', 'cartoon', 'pbr', 'matcap', 'technical'];
+  const MODE_LABELS = { studio: 'Studio', clay: 'Clay', xray: 'X-Ray', wireframe: 'Wireframe', hairline: 'Hairline', cartoon: 'Cartoon', technical: 'Technical', pbr: 'Materials', matcap: 'MatCap' };
+  const isLineMode = (mode) => mode === 'hairline' || mode === 'cartoon' || mode === 'technical';
   const cadSvg = (d) => `<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
   const CAD_ICONS = {
     studio: cadSvg('<circle cx="8" cy="8" r="5.5"/><path d="M8 2.5a5.5 5.5 0 0 1 0 11z" fill="currentColor" stroke="none" opacity="0.28"/><path d="M5.6 5.6a3 3 0 0 1 3-1"/>'),
@@ -22,6 +23,8 @@
     hairline: cadSvg('<path d="M8 2.2 13.2 5v6L8 13.8 2.8 11V5z" fill="currentColor" fill-opacity="0.08" stroke-width="1.25"/><path d="M2.8 5 8 7.8 13.2 5M8 7.8v6" stroke-width="1.05"/>'),
     isometric: cadSvg('<path d="M8 2.2 13 5v6l-5 2.8L3 11V5z"/><path d="M3 5 8 7.8 13 5M8 7.8v6" opacity="0.7"/>'),
     perspective: cadSvg('<path d="M4.2 3.2h7.6l1.8 9.6H2.4z"/><path d="M5.6 3.2 4.6 12.8M10.4 3.2l1 9.6M3.4 7.8h9.2" opacity="0.65"/>'),
+    design: cadSvg('<path d="M2 4h3m3 0h6M2 8h7m3 0h2M2 12h2m3 0h7"/><circle cx="6.5" cy="4" r="1.5"/><circle cx="10.5" cy="8" r="1.5"/><circle cx="5.5" cy="12" r="1.5"/>'),
+    technical: cadSvg('<path d="M2 5 8 2l6 3v6l-6 3-6-3zM2 5l6 3 6-3M8 8v6"/><path d="M8 8l6-3v6l-6 3z" fill="currentColor" fill-opacity=".5"/>'),
     cartoon: cadSvg('<path d="M8 2.2 13.2 5v6L8 13.8 2.8 11V5z" fill="currentColor" fill-opacity="0.08" stroke-width="2.15"/><path d="M2.8 5 8 7.8 13.2 5M8 7.8v6" stroke-width="1.0"/>'),
     orbit: cadSvg('<ellipse cx="8" cy="8" rx="6" ry="2.6" transform="rotate(-24 8 8)"/><circle cx="8" cy="8" r="1.6" fill="currentColor" stroke="none"/><path d="M12.2 4.8 13.5 6l-1.5.7"/>'),
     brush: cadSvg('<path d="M11.8 2.4a1.5 1.5 0 0 1 2.1 2.1l-6 6-2.8.7.7-2.8z"/><path d="M5.4 10.9c-1.4.2-2.2 1-2.4 2.4 1.6.2 2.9-.3 3.4-1.5"/>'),
@@ -37,6 +40,31 @@
     chevronRight: cadSvg('<path d="m6 4.2 3.8 3.8L6 11.8"/>'),
     section: cadSvg('<rect x="2.5" y="2.5" width="11" height="11" rx="2"/><path d="M8 1.4v13.2"/><path d="M2.5 6.6 6.6 2.5M2.5 10.6 8 5.1M5 13.5l3-3" stroke-width="1.1"/>'),
     explode: cadSvg('<rect x="5.6" y="1.6" width="7.6" height="2.9" rx="0.9"/><rect x="5.6" y="6.55" width="7.6" height="2.9" rx="0.9" fill="currentColor" fill-opacity="0.22"/><rect x="5.6" y="11.5" width="7.6" height="2.9" rx="0.9"/><path d="M2.6 4.2v7.6M1.3 5.5l1.3-1.3 1.3 1.3M1.3 10.5l1.3 1.3 1.3-1.3"/>'),
+    pbr: cadSvg('<circle cx="8" cy="8" r="5.5"/><path d="M3.2 10.6a5.5 5.5 0 0 0 9.6 0C10.8 9 8.6 11.6 3.2 10.6z" fill="currentColor" stroke="none" opacity="0.34"/><circle cx="6" cy="5.7" r="1.1" fill="currentColor" stroke="none"/>'),
+    matcap: cadSvg('<circle cx="8" cy="8" r="5.5"/><path d="M4.4 6.4C5 4.9 6.4 4.1 7.9 4.1"/><path d="M12.4 9.4c-.7 1.6-2.2 2.6-4 2.7" opacity="0.5"/>'),
+    inspect: cadSvg('<path d="M3 13.2V8.6M6.4 13.2V5.2M9.8 13.2V9.8M13.2 13.2V3"/>'),
+    snapshots: cadSvg('<path d="M4.2 2.4h7.6v11.2L8 10.7l-3.8 2.9z"/>'),
+    program: cadSvg('<path d="M5.9 1.9h4.2v5L8 9.6 5.9 6.9z" fill="currentColor" fill-opacity="0.24"/><path d="M1.8 13.4h2.4c1.4 0 1.4-2.6 3.8-2.6s2.4 2.6 3.8 2.6h2.4"/>'),
+    layers: cadSvg('<path d="M2.6 12.8h10.8M2.6 9.9h10.8M4.2 7h7.6M5.8 4.1h4.4"/>'),
+    look: cadSvg('<circle cx="8" cy="8" r="2.7"/><path d="M8 1.7v1.6M8 12.7v1.6M1.7 8h1.6M12.7 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1"/>'),
+    points: cadSvg('<g fill="currentColor" stroke="none"><circle cx="4" cy="4.4" r="1.1"/><circle cx="8.6" cy="3.2" r="1.1"/><circle cx="12.4" cy="6" r="1.1"/><circle cx="6.4" cy="7.8" r="1.1"/><circle cx="10.4" cy="9.6" r="1.1"/><circle cx="3.8" cy="11.4" r="1.1"/><circle cx="8" cy="12.8" r="1.1"/></g>'),
+    compare: cadSvg('<path d="M8 1.6v12.8"/><path d="M6.2 3.8H2.6v8.4h3.6"/><path d="M9.8 3.8h3.6v8.4H9.8z" fill="currentColor" fill-opacity="0.24"/>'),
+    motion: cadSvg('<path d="M4.4 3.2v6.2l5-3.1z" fill="currentColor" fill-opacity="0.24"/><path d="M1.8 12.6h12.4M10.6 10.9v3.4"/>'),
+    'motion-restart': cadSvg('<path d="M4 3.4v9.2"/><path d="M12.4 3.6 6.2 8l6.2 4.4z" fill="currentColor"/>'),
+    'motion-prev': cadSvg('<path d="M10 3.8 5.4 8l4.6 4.2"/>'),
+    'motion-next': cadSvg('<path d="M6 3.8 10.6 8 6 12.2"/>'),
+    'motion-play': cadSvg('<path d="M5 3.1v9.8L12.8 8z" fill="currentColor"/>'),
+    'motion-pause': cadSvg('<path d="M5.4 3.6v8.8M10.6 3.6v8.8" stroke-width="2.4"/>'),
+    'motion-loop': cadSvg('<path d="M3 8.6V7a2.6 2.6 0 0 1 2.6-2.6h6.6M10.4 2.4l2 2-2 2"/><path d="M13 7.4V9a2.6 2.6 0 0 1-2.6 2.6H3.8M5.6 13.6l-2-2 2-2"/>'),
+    'motion-pingpong': cadSvg('<path d="M2.4 8h11.2M4.8 5.4 2.2 8l2.6 2.6M11.2 5.4 13.8 8l-2.6 2.6"/>'),
+    'motion-reverse': cadSvg('<path d="M13.6 8H3M6.4 4.2 2.6 8l3.8 3.8"/>'),
+    'motion-once': cadSvg('<path d="M2.4 8h8.4M7.6 4.6 11 8l-3.4 3.4M13.4 3.8v8.4"/>'),
+    'motion-fly': cadSvg('<path d="M13.8 2.4 1.9 6.9l4.6 2.2 2.2 4.6z" fill="currentColor" fill-opacity="0.2"/><path d="M6.5 9.1 13.8 2.4"/>'),
+    'motion-record': cadSvg('<circle cx="8" cy="8" r="5.6"/><circle cx="8" cy="8" r="2.7" fill="currentColor" stroke="none"/>'),
+    'motion-key': cadSvg('<path d="M6.4 3.4 11 8l-4.6 4.6L1.8 8z" fill="currentColor" fill-opacity="0.2"/><path d="M12.6 2v4.4M10.4 4.2h4.4"/>'),
+    'motion-send': cadSvg('<path d="M2.4 4.6A1.6 1.6 0 0 1 4 3h8a1.6 1.6 0 0 1 1.6 1.6v4.8A1.6 1.6 0 0 1 12 11H7.4l-3 2.6V11H4a1.6 1.6 0 0 1-1.6-1.6z"/><path d="M8 9V5.2M6.2 6.8 8 5l1.8 1.8"/>'),
+    'motion-export': cadSvg('<path d="M8 10V2.4M5.2 5 8 2.2 10.8 5"/><path d="M3 9.4v2.8a1.4 1.4 0 0 0 1.4 1.4h7.2a1.4 1.4 0 0 0 1.4-1.4V9.4"/>'),
+    'motion-close': cadSvg('<path d="m4 4 8 8M12 4l-8 8"/>'),
     eye: cadSvg('<path d="M1.6 8s2.4-4 6.4-4 6.4 4 6.4 4-2.4 4-6.4 4-6.4-4-6.4-4z"/><circle cx="8" cy="8" r="1.8"/>'),
     eyeOff: cadSvg('<path d="M2.2 2.2l11.6 11.6M6.5 4.2A6.8 6.8 0 0 1 8 4c4 0 6.4 4 6.4 4a11 11 0 0 1-2.2 2.5M4.1 5.6A11 11 0 0 0 1.6 8s2.4 4 6.4 4c1 0 2-.2 2.8-.6"/>'),
     isolate: cadSvg('<circle cx="8" cy="8" r="5.4" stroke-dasharray="2.4 2"/><circle cx="8" cy="8" r="2" fill="currentColor" stroke="none"/>'),
@@ -87,6 +115,8 @@
     offset: number;
     ready: boolean;
     plane?: CadSectionPlane | null;
+    /** Extra cuts for a quarter (1) or corner (2) section; only the shared wedge is removed. */
+    also?: { axis: string; sign: number; offset: number }[];
   }
 
   interface CadOrientationState {
@@ -105,6 +135,11 @@
     fit?: 'all' | 'selection' | string;
     margin?: number;
     zoom?: number;
+    /** Keep the WebGL context for the next capture (video frames). */
+    keepRenderer?: boolean;
+    /** Return the canvas instead of a PNG; `labels` burns the timeline's arrows, scale and caption into it. */
+    film?: boolean;
+    labels?: boolean;
   }
 
   interface CadSectionOptions {
@@ -112,6 +147,7 @@
     axis?: string;
     offset?: number;
     sign?: number;
+    cuts?: number;
   }
 
   interface CadExplodeOptions {
@@ -147,6 +183,24 @@
     syncProgramOrientations: () => void;
     syncStyleProjections: () => void;
     setRenderMode: (mode: string) => void;
+    setProfile: (id: string, opts?: { persist?: boolean }) => void;
+    setLook: (patch: Record<string, any>) => void;
+    loadDesign: (spec: unknown) => void;
+    runCheck: (kind: string, opts?: Record<string, any>) => Promise<any>;
+    setPrevious: (scene: ClankerCadScene | null) => void;
+    setCompare: (mode: string | null) => Promise<any>;
+    report: () => any;
+    setMotion: (clip: number, time: number) => void;
+    /** Opens the timeline with a checked motion document, or with a ready-made track. */
+    loadMotion: (doc: unknown) => void;
+    presetMotion: (type: string, opts?: Record<string, any>) => void;
+    seekMotion: (time: number) => void;
+    motionDoc: () => any;
+    motionGlb: () => Uint8Array | null;
+    checkMotion: (opts?: Record<string, any>) => Promise<any>;
+    closeMotion: () => void;
+    saveView: (label?: string) => any;
+    getScene: () => ClankerCadScene | null;
     setProjection: (proj: string, opts?: { persist?: boolean; styleKey?: string | null }) => void;
     setCompact: (next: boolean) => void;
     setHooks: (nextHooks: Record<string, any>) => void;
@@ -162,6 +216,18 @@
 
   const sceneCache = new Map<string, Promise<ClankerCadScene>>();
   const activeViewports = new Set<CadViewportApi>();
+  /** Current and previous geometry per file, so a model an agent just rewrote can be compared with what it replaced. */
+  const revisions = new Map<string, { current: ClankerCadScene; previous: ClankerCadScene | null }>();
+  function noteRevision(key: string, scene: ClankerCadScene): ClankerCadScene | null {
+    if (!key || scene.mode !== '3d' || !scene.triParts.length || scene.triParts.length > 1500000) return null;
+    const known = revisions.get(key), a = known?.current.positions, b = scene.positions;
+    const same = known && (known.current === scene || floatsEqual(a, b));
+    const previous = same ? known.previous : known?.current || null;
+    revisions.delete(key);
+    revisions.set(key, { current: scene, previous });
+    if (revisions.size > 4) revisions.delete(revisions.keys().next().value);
+    return previous;
+  }
   let activeKeyboardViewport: HTMLElement | null = null;
   const assetRoot = new URL('.', (document.currentScript as HTMLScriptElement | null)?.src || document.baseURI);
   const importWorkerUrls = new Map<string, Promise<string>>();
@@ -312,23 +378,63 @@
     return load;
   }
 
-  async function importScene(body: ReadableStream<Uint8Array>, name: string, formatOverride?: string, wantCacheBytes = false, fast: ClankerFastOcctManifest | null = null): Promise<{ scene: ClankerCadScene; cacheBytes: Uint8Array | null }> {
+  let lightWorkerPool: { worker: Worker; timer: ReturnType<typeof setTimeout> | null } | null = null;
+  let lightWorkerUrlPromise: Promise<string> | null = null;
+
+  function loadLightImporterUrl(): Promise<string> {
+    if (lightWorkerUrlPromise) return lightWorkerUrlPromise;
     const mediaBase = window.CLANKER_LAZY_ASSETS?.mediaRoot || assetRoot;
-    const workerKey = fast?.jsSha256 || 'stock';
-    let workerUri = importWorkerUrls.get(workerKey);
-    if (!workerUri) {
-      workerUri = loadImporterSources(fast).then(sources => URL.createObjectURL(new Blob([sources.join('\n')], { type: 'text/javascript' }))).catch(error => {
-        importWorkerUrls.delete(workerKey);
-        throw error;
-      });
-      importWorkerUrls.set(workerKey, workerUri);
-    }
+    lightWorkerUrlPromise = Promise.all([
+      { label: 'cad-parsers.js', url: window.CLANKER_LAZY_ASSETS?.cadParsers || new URL('cad-parsers.js', assetRoot).href },
+      { label: 'vendor/meshoptimizer/meshopt_simplifier.js', url: new URL('vendor/meshoptimizer/meshopt_simplifier.js', mediaBase).href },
+      { label: 'cad-import-worker.js', url: window.CLANKER_LAZY_ASSETS?.cadImportWorker || new URL('cad-import-worker.js', assetRoot).href },
+    ].map(async ({ label, url }) => {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error(`CAD import component unavailable: ${label}`);
+      return response.text();
+    })).then(sources => URL.createObjectURL(new Blob([sources.join('\n')], { type: 'text/javascript' }))).catch(error => {
+      lightWorkerUrlPromise = null;
+      throw error;
+    });
+    return lightWorkerUrlPromise;
+  }
+
+  async function importScene(body: ReadableStream<Uint8Array> | ArrayBuffer, name: string, formatOverride?: string, wantCacheBytes = false, fast: ClankerFastOcctManifest | null = null): Promise<{ scene: ClankerCadScene; cacheBytes: Uint8Array | null }> {
+    const mediaBase = window.CLANKER_LAZY_ASSETS?.mediaRoot || assetRoot;
     const ext = (formatOverride || name.split('.').at(-1) || '').replace(/^\./, '').toLowerCase();
     const needsOcct = /^(stp|step|igs|iges)$/.test(ext);
-    const [workerUrl, occtAsset] = await Promise.all([workerUri, needsOcct ? loadOcctWasm(fast) : null]);
-    const worker = new Worker(workerUrl, { type: 'module' });
+
+    let worker: Worker;
+    let occtAsset: { wasmUrl: string; wasmBinary: Uint8Array; wasmModule: WebAssembly.Module | null } | null = null;
+    let pooled = false;
+    if (!needsOcct && !fast) {
+      if (lightWorkerPool) {
+        worker = lightWorkerPool.worker;
+        if (lightWorkerPool.timer) clearTimeout(lightWorkerPool.timer);
+        lightWorkerPool = null;
+        pooled = true;
+      } else {
+        const lightUrl = await loadLightImporterUrl();
+        worker = new Worker(lightUrl, { type: 'module' });
+        pooled = true;
+      }
+    } else {
+      const workerKey = fast?.jsSha256 || 'stock';
+      let workerUri = importWorkerUrls.get(workerKey);
+      if (!workerUri) {
+        workerUri = loadImporterSources(fast).then(sources => URL.createObjectURL(new Blob([sources.join('\n')], { type: 'text/javascript' }))).catch(error => {
+          importWorkerUrls.delete(workerKey);
+          throw error;
+        });
+        importWorkerUrls.set(workerKey, workerUri);
+      }
+      const [workerUrl, loadedOcct] = await Promise.all([workerUri, loadOcctWasm(fast)]);
+      occtAsset = loadedOcct;
+      worker = new Worker(workerUrl, { type: 'module' });
+    }
     let watchdog: ReturnType<typeof setTimeout>;
     let onHide: (()=>void)|undefined;
+    let failed = false;
     try {
       return await new Promise((resolve, reject) => {
         if(fast){
@@ -347,13 +453,30 @@
             resolve({ scene:data.scene,cacheBytes:data.cacheBytes||null });
           }
         };
-        worker.onerror = event => reject(new Error(event.message || 'Could not start CAD import'));
+        worker.onerror = event => { failed = true; reject(new Error(event.message || 'Could not start CAD import')); };
         const wasmUrl = occtAsset?.wasmUrl || new URL('vendor/occt/occt-import-js.wasm', mediaBase).href;
         const wasmModule = occtAsset?.wasmModule || null;
         const wasmBinary = wasmModule ? null : occtAsset?.wasmBinary || null;
         worker.postMessage({ body, name, formatOverride, useStepLanes: Boolean(fast), wasmUrl, wasmBinary, wasmModule, wantCacheBytes: wantCacheBytes || Boolean(fast) }, [body as unknown as Transferable]);
       });
-    } finally { if(watchdog)clearTimeout(watchdog);if(onHide)window.removeEventListener('pagehide',onHide);worker.terminate(); }
+    } finally {
+      if(watchdog)clearTimeout(watchdog);
+      if(onHide)window.removeEventListener('pagehide',onHide);
+      if (pooled && !failed && !lightWorkerPool) {
+        worker.onmessage = null;
+        worker.onerror = null;
+        const entry = {
+          worker,
+          timer: setTimeout(() => {
+            if (lightWorkerPool === entry) lightWorkerPool = null;
+            worker.terminate();
+          }, 15000),
+        };
+        lightWorkerPool = entry;
+      } else {
+        worker.terminate();
+      }
+    }
   }
 
   // ---------- Persistent scene cache (STEP/IGES) ----------
@@ -458,15 +581,16 @@
       }
     }
     reportSceneCache(key ? 'miss' : 'off', reason);
-    const load = (kernel: ClankerFastOcctManifest | null) => importScene(new Response(bytes).body, name, formatOverride, Boolean(key), kernel);
+    // Transfer ArrayBuffer directly (slice only when fast kernel may need stock fallback).
+    const load = (kernel: ClankerFastOcctManifest | null, keepCopy: boolean) => importScene(keepCopy ? bytes.slice(0) : bytes, name, formatOverride, Boolean(key), kernel);
     let imported: Awaited<ReturnType<typeof load>>;
     try {
-      imported = await load(fast);
+      imported = await load(fast, Boolean(fast));
     } catch (error) {
       if (!fast || error?.name==='AbortError') throw error;
       optimizedKernelFailed = true; // Avoid paying a repeated failed startup on this webview.
       key = stockKey; // Never store stock recovery under a fast engine's cache key.
-      imported = await load(null);
+      imported = await load(null, false);
     }
     const { scene, cacheBytes } = imported;
     if (api && key && cacheBytes) {
@@ -714,7 +838,20 @@
       }
     }
   }
-  function bakeFloorShadow(scene, upAxis, hiddenParts = null, explodeOffsets = null) {
+  const SHADOW_SCRATCH_SIZE = SHADOW_RES * SHADOW_RES;
+  const SHADOW_H_CONTACT = new Float32Array(SHADOW_SCRATCH_SIZE);
+  const SHADOW_H_CAST = new Float32Array(SHADOW_SCRATCH_SIZE);
+  const SHADOW_CH_CONTACT = new Float32Array(SHADOW_SCRATCH_SIZE);
+  const SHADOW_CH_CAST = new Float32Array(SHADOW_SCRATCH_SIZE);
+  const SHADOW_CH_AMBIENT = new Float32Array(SHADOW_SCRATCH_SIZE);
+  const SHADOW_TMP = new Float32Array(SHADOW_SCRATCH_SIZE);
+
+  function bakeFloorShadow(scene, upAxis, hiddenParts = null, explodeOffsets = null, cacheKey = '') {
+    if (cacheKey) {
+      scene._floorShadows ||= new Map();
+      const cached = scene._floorShadows.get(cacheKey);
+      if (cached) return cached;
+    }
     const N = SHADOW_RES;
     const axis = normUpAxis(upAxis);
     const { u, v, w } = upFrame(axis);
@@ -725,28 +862,28 @@
     const triCount = Math.floor((scene.positions?.length || 0) / 9);
     const pos = scene.positions;
     const triParts = scene.triParts;
-    const grpInfo = explodeOffsets ? explodeGroups(scene) : null;
+    const grpInfo = explodeOffsets || hasHidden ? explodeGroups(scene) : null;
     const groupIds = grpInfo ? grpInfo.ids : null;
 
+    // Compute projected UV bounds in O(1) (default) or O(G) (hidden/exploded) instead of scanning all T triangles twice.
     let minU = Infinity, maxU = -Infinity, minV = Infinity, maxV = -Infinity;
     if (triCount > 0) {
-      for (let t = 0; t < triCount; t++) {
-        if (hasHidden && hiddenParts.has(triParts[t])) continue;
-        const o = t * 9;
-        let ox = 0, oy = 0, oz = 0;
-        if (explodeOffsets && groupIds) {
-          const g = groupIds[t] * 3;
-          if (g + 2 < explodeOffsets.length) { ox = explodeOffsets[g]; oy = explodeOffsets[g + 1]; oz = explodeOffsets[g + 2]; }
-        }
-        const offU = u === 0 ? ox : u === 1 ? oy : oz;
-        const offV = v === 0 ? ox : v === 1 ? oy : oz;
-        for (let k = 0; k < 9; k += 3) {
-          const pu = pos[o + k + u] + offU;
-          const pv = pos[o + k + v] + offV;
-          if (pu < minU) minU = pu;
-          if (pu > maxU) maxU = pu;
-          if (pv < minV) minV = pv;
-          if (pv > maxV) maxV = pv;
+      if (!hasHidden && !explodeOffsets) {
+        minU = scene.bounds.min[u]; maxU = scene.bounds.max[u];
+        minV = scene.bounds.min[v]; maxV = scene.bounds.max[v];
+      } else if (grpInfo) {
+        for (let g = 0; g < grpInfo.count; g++) {
+          if (!isGroupVisible(grpInfo, g, hiddenParts)) continue;
+          const g3 = g * 3;
+          const ox = explodeOffsets && g3 + 2 < explodeOffsets.length ? explodeOffsets[g3] : 0;
+          const oy = explodeOffsets && g3 + 2 < explodeOffsets.length ? explodeOffsets[g3 + 1] : 0;
+          const oz = explodeOffsets && g3 + 2 < explodeOffsets.length ? explodeOffsets[g3 + 2] : 0;
+          const offU = u === 0 ? ox : u === 1 ? oy : oz;
+          const offV = v === 0 ? ox : v === 1 ? oy : oz;
+          const loU = grpInfo.min[g3 + u] + offU, hiU = grpInfo.max[g3 + u] + offU;
+          const loV = grpInfo.min[g3 + v] + offV, hiV = grpInfo.max[g3 + v] + offV;
+          if (loU < minU) minU = loU; if (hiU > maxU) maxU = hiU;
+          if (loV < minV) minV = loV; if (hiV > maxV) maxV = hiV;
         }
       }
     }
@@ -762,47 +899,84 @@
     const scaleU = (N - 2) / uSpan, scaleV = (N - 2) / vSpan;
 
     const size = N * N;
-    const hContact = new Float32Array(size).fill(Infinity);
-    const hCast = new Float32Array(size).fill(Infinity);
+    const hContact = SHADOW_H_CONTACT; hContact.fill(Infinity);
+    const hCast = SHADOW_H_CAST; hCast.fill(Infinity);
     // Soft studio key-light directional offset (matches Lkey = normalize(0.46, -0.56, 0.69) in display frame).
     const castKU = -0.28, castKV = 0.34, maxCastH = R * 1.35;
+    const maxC = N - 2;
+    const hasExplode = Boolean(explodeOffsets && groupIds);
+    const expLen = hasExplode ? explodeOffsets.length : 0;
 
     for (let t = 0; t < triCount; t++) {
       if (hasHidden && hiddenParts.has(triParts[t])) continue;
       const o = t * 9;
-      let ox = 0, oy = 0, oz = 0;
-      if (explodeOffsets && groupIds) {
+      let offU = 0, offV = 0, offW = 0;
+      if (hasExplode) {
         const g = groupIds[t] * 3;
-        if (g + 2 < explodeOffsets.length) { ox = explodeOffsets[g]; oy = explodeOffsets[g + 1]; oz = explodeOffsets[g + 2]; }
+        if (g + 2 < expLen) {
+          offU = explodeOffsets[g + u];
+          offV = explodeOffsets[g + v];
+          offW = explodeOffsets[g + w];
+        }
       }
-      const offU = u === 0 ? ox : u === 1 ? oy : oz;
-      const offV = v === 0 ? ox : v === 1 ? oy : oz;
-      const offW = w === 0 ? ox : w === 1 ? oy : oz;
 
-      const au = pos[o + u] + offU, av = pos[o + v] + offV, aw = Math.max(0, pos[o + w] + offW - minW);
-      const bu = pos[o + 3 + u] + offU, bv = pos[o + 3 + v] + offV, bw = Math.max(0, pos[o + 3 + w] + offW - minW);
-      const cu = pos[o + 6 + u] + offU, cv = pos[o + 6 + v] + offV, cw = Math.max(0, pos[o + 6 + w] + offW - minW);
+      const au = pos[o + u] + offU, av = pos[o + v] + offV;
+      const aw0 = pos[o + w] + offW - minW, aw = aw0 > 0 ? aw0 : 0;
+      const bu = pos[o + 3 + u] + offU, bv = pos[o + 3 + v] + offV;
+      const bw0 = pos[o + 3 + w] + offW - minW, bw = bw0 > 0 ? bw0 : 0;
+      const cu = pos[o + 6 + u] + offU, cv = pos[o + 6 + v] + offV;
+      if (au === bu && au === cu && av === bv && av === cv) continue; // a body that is not placed yet collapses to points
+      const cw0 = pos[o + 6 + w] + offW - minW, cw = cw0 > 0 ? cw0 : 0;
       const ah = aw * invR, bh = bw * invR, ch = cw * invR;
 
-      splatShadowTri(
-        hContact, N,
-        1 + (au - uMin) * scaleU, 1 + (av - vMin) * scaleV, ah,
-        1 + (bu - uMin) * scaleU, 1 + (bv - vMin) * scaleV, bh,
-        1 + (cu - uMin) * scaleU, 1 + (cv - vMin) * scaleV, ch,
-      );
-      const saw = Math.min(aw, maxCastH), sbw = Math.min(bw, maxCastH), scw = Math.min(cw, maxCastH);
-      splatShadowTri(
-        hCast, N,
-        1 + (au + castKU * saw - uMin) * scaleU, 1 + (av + castKV * saw - vMin) * scaleV, ah,
-        1 + (bu + castKU * sbw - uMin) * scaleU, 1 + (bv + castKV * sbw - vMin) * scaleV, bh,
-        1 + (cu + castKU * scw - uMin) * scaleU, 1 + (cv + castKV * scw - vMin) * scaleV, ch,
-      );
+      // Contact shadow pass with inlined 1-pixel fast path (95%+ of triangles on dense meshes).
+      const ax0 = 1 + (au - uMin) * scaleU, ay0 = 1 + (av - vMin) * scaleV;
+      const bx0 = 1 + (bu - uMin) * scaleU, by0 = 1 + (bv - vMin) * scaleV;
+      const cx0 = 1 + (cu - uMin) * scaleU, cy0 = 1 + (cv - vMin) * scaleV;
+      const xMin0 = ax0 < bx0 ? (ax0 < cx0 ? ax0 : cx0) : (bx0 < cx0 ? bx0 : cx0);
+      const xMax0 = ax0 > bx0 ? (ax0 > cx0 ? ax0 : cx0) : (bx0 > cx0 ? bx0 : cx0);
+      const yMin0 = ay0 < by0 ? (ay0 < cy0 ? ay0 : cy0) : (by0 < cy0 ? by0 : cy0);
+      const yMax0 = ay0 > by0 ? (ay0 > cy0 ? ay0 : cy0) : (by0 > cy0 ? by0 : cy0);
+      const ixMin0 = xMin0 <= 1 ? 1 : xMin0 >= maxC ? maxC : (xMin0 | 0);
+      const ixMax0 = xMax0 <= 1 ? 1 : xMax0 >= maxC ? maxC : (xMax0 | 0);
+      const iyMin0 = yMin0 <= 1 ? 1 : yMin0 >= maxC ? maxC : (yMin0 | 0);
+      const iyMax0 = yMax0 <= 1 ? 1 : yMax0 >= maxC ? maxC : (yMax0 | 0);
+      if (ixMin0 === ixMax0 && iyMin0 === iyMax0) {
+        const idx = iyMin0 * N + ixMin0;
+        const h = ah < bh ? (ah < ch ? ah : ch) : (bh < ch ? bh : ch);
+        if (h < hContact[idx]) hContact[idx] = h;
+      } else {
+        splatShadowTri(hContact, N, ax0, ay0, ah, bx0, by0, bh, cx0, cy0, ch);
+      }
+
+      // Cast shadow pass with inlined 1-pixel fast path.
+      const saw = aw < maxCastH ? aw : maxCastH;
+      const sbw = bw < maxCastH ? bw : maxCastH;
+      const scw = cw < maxCastH ? cw : maxCastH;
+      const ax1 = 1 + (au + castKU * saw - uMin) * scaleU, ay1 = 1 + (av + castKV * saw - vMin) * scaleV;
+      const bx1 = 1 + (bu + castKU * sbw - uMin) * scaleU, by1 = 1 + (bv + castKV * sbw - vMin) * scaleV;
+      const cx1 = 1 + (cu + castKU * scw - uMin) * scaleU, cy1 = 1 + (cv + castKV * scw - vMin) * scaleV;
+      const xMin1 = ax1 < bx1 ? (ax1 < cx1 ? ax1 : cx1) : (bx1 < cx1 ? bx1 : cx1);
+      const xMax1 = ax1 > bx1 ? (ax1 > cx1 ? ax1 : cx1) : (bx1 > cx1 ? bx1 : cx1);
+      const yMin1 = ay1 < by1 ? (ay1 < cy1 ? ay1 : cy1) : (by1 < cy1 ? by1 : cy1);
+      const yMax1 = ay1 > by1 ? (ay1 > cy1 ? ay1 : cy1) : (by1 > cy1 ? by1 : cy1);
+      const ixMin1 = xMin1 <= 1 ? 1 : xMin1 >= maxC ? maxC : (xMin1 | 0);
+      const ixMax1 = xMax1 <= 1 ? 1 : xMax1 >= maxC ? maxC : (xMax1 | 0);
+      const iyMin1 = yMin1 <= 1 ? 1 : yMin1 >= maxC ? maxC : (yMin1 | 0);
+      const iyMax1 = yMax1 <= 1 ? 1 : yMax1 >= maxC ? maxC : (yMax1 | 0);
+      if (ixMin1 === ixMax1 && iyMin1 === iyMax1) {
+        const idx = iyMin1 * N + ixMin1;
+        const h = ah < bh ? (ah < ch ? ah : ch) : (bh < ch ? bh : ch);
+        if (h < hCast[idx]) hCast[idx] = h;
+      } else {
+        splatShadowTri(hCast, N, ax1, ay1, ah, bx1, by1, bh, cx1, cy1, ch);
+      }
     }
 
-    const chContact = new Float32Array(size);
-    const chCast = new Float32Array(size);
-    const chAmbient = new Float32Array(size);
-    const tmp = new Float32Array(size);
+    const chContact = SHADOW_CH_CONTACT; chContact.fill(0);
+    const chCast = SHADOW_CH_CAST; chCast.fill(0);
+    const chAmbient = SHADOW_CH_AMBIENT; chAmbient.fill(0);
+    const tmp = SHADOW_TMP;
     for (let i = 0; i < size; i++) {
       const hc = hContact[i];
       if (hc < 1e6) {
@@ -832,12 +1006,24 @@
         }
       }
     }
-    return { size: N, data, uMin, vMin, uSpan, vSpan };
+    const result = { size: N, data, uMin, vMin, uSpan, vSpan };
+    if (cacheKey) {
+      if (scene._floorShadows.size >= 4) scene._floorShadows.delete(scene._floorShadows.keys().next().value);
+      scene._floorShadows.set(cacheKey, result);
+    }
+    return result;
   }
   const shadowCacheKey = (upAxis, hiddenParts, explodeOn, explodeVersion) => {
     const h = hiddenParts && hiddenParts.size > 0 ? [...hiddenParts].sort((a, b) => a - b).join(',') : '';
     return `${normUpAxis(upAxis)}|${h}|${explodeOn ? explodeVersion : -1}`;
   };
+
+  /** The floor shadow of an animated pose. The floor stays where the resting model stands. */
+  function bakePoseShadow(scene, pose, upAxis, hiddenParts, offsets) {
+    const { u, v } = upFrame(upAxis), P: Float32Array = pose.positions, min = [...scene.bounds.min], max = [...scene.bounds.max];
+    for (let i = 0; i < P.length; i += 3) for (const a of [u, v]) { const x = P[i + a]; if (x < min[a]) min[a] = x; if (x > max[a]) max[a] = x; }
+    return bakeFloorShadow({ ...scene, positions: P, _groups: explodeGroups(scene), bounds: { ...scene.bounds, min, max } }, upAxis, hiddenParts, offsets);
+  }
 
   const partShadows = (scene, upAxis, hidden = null) => {
     const axis = normUpAxis(upAxis);
@@ -866,28 +1052,29 @@
     const upAxis = normUpAxis(state.upAxis);
     const R = Math.max(1e-4, frame?.radius || scene.bounds.radius);
     const projection = normProjection(state.projection) || savedProjectionForStyle(state.renderMode);
-    const isOrtho = projection === 'isometric';
+    const isOrtho = state.sceneCamera ? Boolean(state.sceneCamera.ymag) : projection === 'isometric';
     const zoom = Math.max(0.1, state.zoom);
     const baseFov = (34 * Math.PI) / 180;
     const fullW = tile ? tile.fullW : cssW;
     const fullH = tile ? tile.fullH : cssH;
     const aspect = Math.max(0.2, fullW / Math.max(1, fullH));
     const fitAspect = aspect < 1 ? 1 / aspect : 1;
+    const through = state.sceneCamera || null; // an authored camera stays exact until the user orbits away
     const useCustomDist = Number.isFinite(frame?.customDist) && frame.customDist > 0;
-    const fov = baseFov;
+    const fov = through?.yfov || baseFov;
     const depthPad = Math.max(R * 6, frame?.halfDepth ? frame.halfDepth * 3 : 0);
-    const orthoHalfH = isOrtho
+    const orthoHalfH = isOrtho && through ? through.ymag / zoom : isOrtho
       ? Math.max(1e-4, ((useCustomDist ? frame.customDist : R * 3.38 * fitAspect) * Math.tan(baseFov / 2)) / zoom)
       : 0;
     const orthoHalfW = orthoHalfH * aspect;
-    const dist = isOrtho
+    const baseTarget = frame?.center || scene.bounds.center;
+    const dist = through ? Math.max(R * 0.05, dot3(sub3(baseTarget, through.eye), through.forward)) : isOrtho
       ? Math.max(R * 8, depthPad * 1.5)
       : (useCustomDist ? frame.customDist / zoom : (R * 3.38 * fitAspect) / zoom);
     const cosY = Math.cos(state.yaw), sinY = Math.sin(state.yaw);
     const cosP = Math.cos(state.pitch), sinP = Math.sin(state.pitch);
     const dirD = [sinY * cosP, -cosY * cosP, sinP];
     const dir = displayToModel(dirD, upAxis);
-    const baseTarget = frame?.center || scene.bounds.center;
     const baseEye = [baseTarget[0] + dir[0] * dist, baseTarget[1] + dir[1] * dist, baseTarget[2] + dir[2] * dist];
     const worldUp = displayToModel(Math.abs(dirD[2]) > 0.995 ? [-sinY, cosY, 0] : [0, 0, 1], upAxis);
     const basis = lookAt(baseEye, baseTarget, worldUp);
@@ -899,9 +1086,9 @@
       baseTarget[1] - basis.right[1] * state.panX * worldPerPx + basis.up[1] * state.panY * worldPerPx,
       baseTarget[2] - basis.right[2] * state.panX * worldPerPx + basis.up[2] * state.panY * worldPerPx,
     ];
-    const eye = [target[0] + dir[0] * dist, target[1] + dir[1] * dist, target[2] + dir[2] * dist];
-    const view = lookAt(eye, target, worldUp);
-    const near = Math.max(R * 0.005, dist - depthPad);
+    const eye = through ? through.eye : [target[0] + dir[0] * dist, target[1] + dir[1] * dist, target[2] + dir[2] * dist];
+    const view = through ? lookAt(eye, add3(eye, through.forward), through.up) : lookAt(eye, target, worldUp);
+    const near = through?.near || Math.max(R * 0.005, dist - depthPad);
     const far = dist + Math.max(R * 12, depthPad * 2);
     const proj = isOrtho ? orthographic(orthoHalfW, orthoHalfH, near, far) : perspective(fov, aspect, near, far);
     if (tile) {
@@ -1155,13 +1342,20 @@
       const n = norm3(sec.plane.n);
       const absN = [Math.abs(n[0]), Math.abs(n[1]), Math.abs(n[2])];
       const axis = absN[0] >= absN[1] && absN[0] >= absN[2] ? 0 : absN[1] >= absN[2] ? 1 : 2;
-      return { n, d: Number(sec.plane.d) || 0, axis, custom: true };
+      return { n, d: Number(sec.plane.d) || 0, axis, custom: true, also: [] };
     }
-    const a = AXIS_INDEX[sec.axis] ?? 0;
-    const n = [0, 0, 0];
-    n[a] = sec.sign < 0 ? -1 : 1;
-    return { n, d: n[a] * sec.offset, axis: a, custom: false };
+    const cut = (c) => {
+      const a = AXIS_INDEX[c.axis] ?? 0, n = [0, 0, 0];
+      n[a] = c.sign < 0 ? -1 : 1;
+      return { n, d: n[a] * c.offset, axis: a, custom: false };
+    };
+    return { ...cut(sec), also: (sec.also || []).map(cut) };
   }
+
+  // A quarter or corner section removes only points in front of every plane.
+  const isCutAway = (clip, x, y, z, tol = 0) => clip.n[0] * x + clip.n[1] * y + clip.n[2] * z > clip.d + tol
+    && (clip.also || []).every((c) => c.n[0] * x + c.n[1] * y + c.n[2] * z > c.d + tol);
+  const keptPolygons = (a, b, c, clip) => [clip, ...(clip.also || [])].map((p) => clipTriByPlane(a, b, c, p.n, p.d));
 
   // Clips a 3D triangle against dot(n, p) <= d and returns surviving polygon vertices (0..4 points).
   function clipTriByPlane(a, b, c, n, d) {
@@ -1185,10 +1379,32 @@
   /** Computes tight 3D bounds of visible parts (respecting hiddenParts, explodeOffsets, and section clip). */
   function computeVisibleBounds(scene, { hiddenParts = null, explodeOffsets = null, clip = null } = {}) {
     if (!scene || scene.mode !== '3d') return scene?.bounds || null;
+    const hasHidden = Boolean(hiddenParts && hiddenParts.size > 0);
+    if (!hasHidden && !explodeOffsets && !clip) return scene.bounds;
     const G = explodeGroups(scene);
+    if (!clip) {
+      const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+      for (let g = 0; g < G.count; g++) {
+        if (!isGroupVisible(G, g, hiddenParts)) continue;
+        const g3 = g * 3;
+        const ox = explodeOffsets && g3 + 2 < explodeOffsets.length ? explodeOffsets[g3] : 0;
+        const oy = explodeOffsets && g3 + 2 < explodeOffsets.length ? explodeOffsets[g3 + 1] : 0;
+        const oz = explodeOffsets && g3 + 2 < explodeOffsets.length ? explodeOffsets[g3 + 2] : 0;
+        if (G.min[g3] + ox < lo[0]) lo[0] = G.min[g3] + ox;
+        if (G.min[g3 + 1] + oy < lo[1]) lo[1] = G.min[g3 + 1] + oy;
+        if (G.min[g3 + 2] + oz < lo[2]) lo[2] = G.min[g3 + 2] + oz;
+        if (G.max[g3] + ox > hi[0]) hi[0] = G.max[g3] + ox;
+        if (G.max[g3 + 1] + oy > hi[1]) hi[1] = G.max[g3 + 1] + oy;
+        if (G.max[g3 + 2] + oz > hi[2]) hi[2] = G.max[g3 + 2] + oz;
+      }
+      if (!Number.isFinite(lo[0])) return null;
+      const size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
+      const center = [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
+      const radius = Math.max(1e-4, dist3(lo, hi) / 2);
+      return { min: lo, max: hi, size, center, radius };
+    }
     const pos = scene.positions;
     const triCount = scene.triParts.length;
-    const hasHidden = Boolean(hiddenParts && hiddenParts.size > 0);
     const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
     const include = (x, y, z) => {
       if (x < lo[0]) lo[0] = x; if (x > hi[0]) hi[0] = x;
@@ -1202,19 +1418,7 @@
       const oy = explodeOffsets && g * 3 + 2 < explodeOffsets.length ? explodeOffsets[g * 3 + 1] : 0;
       const oz = explodeOffsets && g * 3 + 2 < explodeOffsets.length ? explodeOffsets[g * 3 + 2] : 0;
       const o = t * 9;
-      if (clip) {
-        const poly = clipTriByPlane(
-          [pos[o], pos[o + 1], pos[o + 2]],
-          [pos[o + 3], pos[o + 4], pos[o + 5]],
-          [pos[o + 6], pos[o + 7], pos[o + 8]],
-          clip.n, clip.d,
-        );
-        for (const p of poly) include(p[0] + ox, p[1] + oy, p[2] + oz);
-      } else {
-        include(pos[o] + ox, pos[o + 1] + oy, pos[o + 2] + oz);
-        include(pos[o + 3] + ox, pos[o + 4] + oy, pos[o + 5] + oz);
-        include(pos[o + 6] + ox, pos[o + 7] + oy, pos[o + 8] + oz);
-      }
+      for (const poly of keptPolygons([pos[o], pos[o + 1], pos[o + 2]], [pos[o + 3], pos[o + 4], pos[o + 5]], [pos[o + 6], pos[o + 7], pos[o + 8]], clip)) for (const p of poly) include(p[0] + ox, p[1] + oy, p[2] + oz);
     }
     if (!Number.isFinite(lo[0])) return null;
     const size = [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]];
@@ -1264,13 +1468,7 @@
         const oz = explodeOffsets && g * 3 + 2 < explodeOffsets.length ? explodeOffsets[g * 3 + 2] : 0;
         const o = t * 9;
         if (clip) {
-          const poly = clipTriByPlane(
-            [pos[o], pos[o + 1], pos[o + 2]],
-            [pos[o + 3], pos[o + 4], pos[o + 5]],
-            [pos[o + 6], pos[o + 7], pos[o + 8]],
-            clip.n, clip.d,
-          );
-          for (const p of poly) fn(p[0] + ox, p[1] + oy, p[2] + oz);
+          for (const poly of keptPolygons([pos[o], pos[o + 1], pos[o + 2]], [pos[o + 3], pos[o + 4], pos[o + 5]], [pos[o + 6], pos[o + 7], pos[o + 8]], clip)) for (const p of poly) fn(p[0] + ox, p[1] + oy, p[2] + oz);
         } else {
           fn(pos[o] + ox, pos[o + 1] + oy, pos[o + 2] + oz);
           fn(pos[o + 3] + ox, pos[o + 4] + oy, pos[o + 5] + oz);
@@ -1319,6 +1517,7 @@
 
   /** Picks a readable isometric camera angle for the visible geometry and current up-axis. */
   function computeAutoView(scene, state) {
+    if (scene.toolpath) { const { yaw, pitch } = globalThis.cadParsers.resolveSceneOrientation(scene); return { yaw, pitch }; }
     const upAxis = normUpAxis(state.upAxis);
     const { u, v, w } = upFrame(upAxis);
     const clip = sectionPlane(scene, state);
@@ -1350,7 +1549,7 @@
         if (hasHidden && state.hiddenParts.has(scene.triParts[t])) continue;
         const o = t * 9;
         const ax = pos[o], ay = pos[o + 1], az = pos[o + 2];
-        if (clip && (clip.n[0] * ax + clip.n[1] * ay + clip.n[2] * az) > clip.d + 1e-6) continue;
+        if (clip && isCutAway(clip, ax, ay, az, 1e-6)) continue;
         const ux = pos[o + 3] - ax, uy = pos[o + 4] - ay, uz = pos[o + 5] - az;
         const vx = pos[o + 6] - ax, vy = pos[o + 7] - ay, vz = pos[o + 8] - az;
         const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
@@ -1387,65 +1586,76 @@
   }
 
   // ---------- Mesh GPU Data + BVH + Topology + Geometric Feature Detection ----------
+  /** Uses the file's own vertex normals; corners without one keep the computed normal. */
+  function authoredNormals(scene, computed) {
+    const authored = scene.vertexNormals;
+    if (authored?.length !== computed.length) return computed;
+    // Fast zero-copy check: only clone if any authored normal is missing/zero.
+    let firstZero = -1;
+    for (let i = 0; i < authored.length; i += 3) {
+      if (Math.abs(authored[i]) + Math.abs(authored[i + 1]) + Math.abs(authored[i + 2]) <= 0.5) {
+        firstZero = i;
+        break;
+      }
+    }
+    if (firstZero < 0) return authored;
+    const out = new Float32Array(authored);
+    for (let i = firstZero; i < out.length; i += 3) {
+      if (Math.abs(out[i]) + Math.abs(out[i + 1]) + Math.abs(out[i + 2]) > 0.5) continue;
+      out[i] = computed[i]; out[i + 1] = computed[i + 1]; out[i + 2] = computed[i + 2];
+    }
+    return out;
+  }
+
   function prepareMeshData(scene) {
     if (scene._gpuData) return scene._gpuData;
     // The import worker usually precomputed this (and the scene cache stored it); compute here otherwise.
     const mesh = scene.meshData?.triCount === scene.triParts.length ? scene.meshData : globalThis.cadParsers.buildMeshData(scene);
-    scene._gpuData = { ...mesh, positions: scene.positions, shadows: partShadows(scene, 'z') };
+    scene._gpuData = { ...mesh, vNormals: authoredNormals(scene, mesh.vNormals), positions: scene.positions };
     return scene._gpuData;
   }
 
-  // ---------- Spatial BVH + Triangle Adjacency + Circle/Cylinder/Plane Feature Engine ----------
-  function buildTopology(scene) {
-    if (scene._topo) return scene._topo;
-    const gpu = prepareMeshData(scene);
-    const triCount = gpu.triCount;
-    const pos = scene.positions;
-    const fNorm = scene.normals;
-    const R = Math.max(1e-4, scene.bounds.radius);
-    const quant = 2000 / R;
-    const vKey = (x, y, z) => `${Math.round(x * quant)},${Math.round(y * quant)},${Math.round(z * quant)}`;
+  // ---------- Flat TypedArray BVH (Fast Raycasting without Building Full Topology) ----------
+  const BVH_RAY_STACK = new Int32Array(256);
 
-    const triAdj = Array.from({ length: triCount }, () => []);
-    const sharedEdges = new Map();
+  function getBVH(scene) {
+    if (scene._pickBvh) return scene._pickBvh;
+    const triCount = scene.triParts?.length || 0;
+    const pos = scene.positions;
+    if (!triCount || !pos) {
+      scene._pickBvh = { triCount: 0, nodeCount: 0, order: new Int32Array(0), boxes: new Float32Array(0), left: new Int32Array(0), right: new Int32Array(0), triBounds: new Float32Array(0), triCentroids: new Float32Array(0), ex: null, offsets: null, offsetVersion: -1 };
+      return scene._pickBvh;
+    }
     const triBounds = new Float32Array(triCount * 6);
     const triCentroids = new Float32Array(triCount * 3);
-
+    const order = new Int32Array(triCount);
     for (let i = 0; i < triCount; i++) {
-      const p9 = i * 9;
+      order[i] = i;
+      const p9 = i * 9, b6 = i * 6, c3 = i * 3;
       const ax = pos[p9], ay = pos[p9 + 1], az = pos[p9 + 2];
       const bx = pos[p9 + 3], by = pos[p9 + 4], bz = pos[p9 + 5];
       const cx = pos[p9 + 6], cy = pos[p9 + 7], cz = pos[p9 + 8];
-      const b6 = i * 6;
-      triBounds[b6] = Math.min(ax, bx, cx); triBounds[b6 + 1] = Math.min(ay, by, cy); triBounds[b6 + 2] = Math.min(az, bz, cz);
-      triBounds[b6 + 3] = Math.max(ax, bx, cx); triBounds[b6 + 4] = Math.max(ay, by, cy); triBounds[b6 + 5] = Math.max(az, bz, cz);
-      triCentroids[i * 3] = (ax + bx + cx) / 3;
-      triCentroids[i * 3 + 1] = (ay + by + cy) / 3;
-      triCentroids[i * 3 + 2] = (az + bz + cz) / 3;
-
-      const ka = vKey(ax, ay, az), kb = vKey(bx, by, bz), kc = vKey(cx, cy, cz);
-      const edges3 = [[ka, kb, [ax, ay, az], [bx, by, bz]], [kb, kc, [bx, by, bz], [cx, cy, cz]], [kc, ka, [cx, cy, cz], [ax, ay, az]]];
-      for (const [k1, k2, p1, p2] of edges3) {
-        if (k1 === k2) continue;
-        const ek = k1 < k2 ? `${k1}|${k2}` : `${k2}|${k1}`;
-        let list = sharedEdges.get(ek);
-        if (!list) { list = { tris: [i], k1, k2, p1, p2 }; sharedEdges.set(ek, list); }
-        else {
-          for (const other of list.tris) {
-            const d = fNorm[i * 3] * fNorm[other * 3] + fNorm[i * 3 + 1] * fNorm[other * 3 + 1] + fNorm[i * 3 + 2] * fNorm[other * 3 + 2];
-            triAdj[i].push({ tri: other, cos: d });
-            triAdj[other].push({ tri: i, cos: d });
-          }
-          list.tris.push(i);
-        }
-      }
+      triBounds[b6] = ax < bx ? (ax < cx ? ax : cx) : (bx < cx ? bx : cx);
+      triBounds[b6 + 1] = ay < by ? (ay < cy ? ay : cy) : (by < cy ? by : cy);
+      triBounds[b6 + 2] = az < bz ? (az < cz ? az : cz) : (bz < cz ? bz : cz);
+      triBounds[b6 + 3] = ax > bx ? (ax > cx ? ax : cx) : (bx > cx ? bx : cx);
+      triBounds[b6 + 4] = ay > by ? (ay > cy ? ay : cy) : (by > cy ? by : cy);
+      triBounds[b6 + 5] = az > bz ? (az > cz ? az : cz) : (bz > cz ? bz : cz);
+      triCentroids[c3] = (ax + bx + cx) * (1 / 3);
+      triCentroids[c3 + 1] = (ay + by + cy) * (1 / 3);
+      triCentroids[c3 + 2] = (az + bz + cz) * (1 / 3);
     }
 
-    // Build AABB BVH
-    const order = new Int32Array(triCount);
-    for (let i = 0; i < triCount; i++) order[i] = i;
+    const maxNodes = Math.max(1, triCount * 2);
+    const boxes = new Float32Array(maxNodes * 6);
+    // Internal node: left[n] >= 0 is left child, right[n] is right child.
+    // Leaf node: left[n] = -(start + 1), right[n] = end.
+    const left = new Int32Array(maxNodes);
+    const right = new Int32Array(maxNodes);
+    let nodeCount = 0;
 
-    const buildNode = (start, end) => {
+    const buildNode = (start: number, end: number): number => {
+      const idx = nodeCount++;
       let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
       for (let i = start; i < end; i++) {
         const b6 = order[i] * 6;
@@ -1456,41 +1666,237 @@
         if (triBounds[b6 + 4] > y1) y1 = triBounds[b6 + 4];
         if (triBounds[b6 + 5] > z1) z1 = triBounds[b6 + 5];
       }
-      const box = [x0, y0, z0, x1, y1, z1];
+      const o6 = idx * 6;
+      boxes[o6] = x0; boxes[o6 + 1] = y0; boxes[o6 + 2] = z0;
+      boxes[o6 + 3] = x1; boxes[o6 + 4] = y1; boxes[o6 + 5] = z1;
       const count = end - start;
-      if (count <= 8) return { box, start, end, left: null, right: null };
+      if (count <= 8) {
+        left[idx] = -(start + 1);
+        right[idx] = end;
+        return idx;
+      }
       const sx = x1 - x0, sy = y1 - y0, sz = z1 - z0;
       const axis = sx >= sy && sx >= sz ? 0 : sy >= sz ? 1 : 2;
-      const midVal = (box[axis] + box[axis + 3]) * 0.5;
+      const midVal = (boxes[o6 + axis] + boxes[o6 + axis + 3]) * 0.5;
       let l = start, r = end - 1;
       while (l <= r) {
         if (triCentroids[order[l] * 3 + axis] < midVal) l += 1;
         else { const tmp = order[l]; order[l] = order[r]; order[r] = tmp; r -= 1; }
       }
       const mid = l > start && l < end ? l : (start + end) >> 1;
-      return { box, start, end, left: buildNode(start, mid), right: buildNode(mid, end) };
+      left[idx] = buildNode(start, mid);
+      right[idx] = buildNode(mid, end);
+      return idx;
     };
-    const bvh = triCount ? buildNode(0, triCount) : null;
+    buildNode(0, triCount);
+    scene._pickBvh = {
+      triCount,
+      nodeCount,
+      order,
+      boxes: boxes.subarray(0, nodeCount * 6),
+      left: left.subarray(0, nodeCount),
+      right: right.subarray(0, nodeCount),
+      triBounds,
+      triCentroids,
+      ex: null as Float32Array | null,
+      offsets: null,
+      offsetVersion: -1,
+    };
+    return scene._pickBvh;
+  }
+
+  // O(T) bottom-up refit of flat BVH AABBs for skeletal/motion animation (no topology rebuild!).
+  function refitBVH(bvh, pos: Float32Array) {
+    if (!bvh?.nodeCount) return;
+    const { order, boxes, left, right, nodeCount } = bvh;
+    for (let idx = nodeCount - 1; idx >= 0; idx--) {
+      const o6 = idx * 6;
+      const l = left[idx];
+      if (l < 0) {
+        const start = -l - 1, end = right[idx];
+        let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+        for (let i = start; i < end; i++) {
+          const p9 = order[i] * 9;
+          for (let v = 0; v < 9; v += 3) {
+            const x = pos[p9 + v], y = pos[p9 + v + 1], z = pos[p9 + v + 2];
+            if (x < x0) x0 = x; if (x > x1) x1 = x;
+            if (y < y0) y0 = y; if (y > y1) y1 = y;
+            if (z < z0) z0 = z; if (z > z1) z1 = z;
+          }
+        }
+        boxes[o6] = x0; boxes[o6 + 1] = y0; boxes[o6 + 2] = z0;
+        boxes[o6 + 3] = x1; boxes[o6 + 4] = y1; boxes[o6 + 5] = z1;
+      } else {
+        const l6 = l * 6, r6 = right[idx] * 6;
+        boxes[o6] = boxes[l6] < boxes[r6] ? boxes[l6] : boxes[r6];
+        boxes[o6 + 1] = boxes[l6 + 1] < boxes[r6 + 1] ? boxes[l6 + 1] : boxes[r6 + 1];
+        boxes[o6 + 2] = boxes[l6 + 2] < boxes[r6 + 2] ? boxes[l6 + 2] : boxes[r6 + 2];
+        boxes[o6 + 3] = boxes[l6 + 3] > boxes[r6 + 3] ? boxes[l6 + 3] : boxes[r6 + 3];
+        boxes[o6 + 4] = boxes[l6 + 4] > boxes[r6 + 4] ? boxes[l6 + 4] : boxes[r6 + 4];
+        boxes[o6 + 5] = boxes[l6 + 5] > boxes[r6 + 5] ? boxes[l6 + 5] : boxes[r6 + 5];
+      }
+    }
+  }
+
+  // ---------- Spatial BVH + Triangle Adjacency + Circle/Cylinder/Plane Feature Engine ----------
+  function buildTopology(scene) {
+    if (scene._topo) return scene._topo;
+    const gpu = prepareMeshData(scene);
+    const bvh = getBVH(scene);
+    const triCount = gpu.triCount;
+    const pos = scene.positions;
+    const fNorm = scene.normals;
+    const R = Math.max(1e-4, scene.bounds.radius);
+    const quant = 2000 / R;
+
+    const triAdj = Array.from({ length: triCount }, () => []);
+    const bMin = scene.bounds.min, bMax = scene.bounds.max;
+    const maxAbsQ = Math.max(Math.abs(bMin[0]), Math.abs(bMin[1]), Math.abs(bMin[2]), Math.abs(bMax[0]), Math.abs(bMax[1]), Math.abs(bMax[2])) * quant;
+    const qOffX = Number.isFinite(maxAbsQ) && maxAbsQ < 2000000000 ? 0 : Math.round((bMin[0] + bMax[0]) * 0.5 * quant);
+    const qOffY = Number.isFinite(maxAbsQ) && maxAbsQ < 2000000000 ? 0 : Math.round((bMin[1] + bMax[1]) * 0.5 * quant);
+    const qOffZ = Number.isFinite(maxAbsQ) && maxAbsQ < 2000000000 ? 0 : Math.round((bMin[2] + bMax[2]) * 0.5 * quant);
+
+    // Integer-hashed open-addressed vertex table (zero string keys per triangle!).
+    let vHashCap = 16;
+    while (vHashCap < triCount * 2) vHashCap <<= 1;
+    let vHashMask = vHashCap - 1;
+    let vTable = new Int32Array(vHashCap).fill(-1);
+    let vDataCap = Math.max(16, (vHashCap * 3) >> 2);
+    let vQ = new Int32Array(vDataCap * 3);
+    let vPos = new Float32Array(vDataCap * 3);
+    let vertCount = 0;
+
+    const internV = (x: number, y: number, z: number): number => {
+      const qx = (Math.round(x * quant) - qOffX) | 0;
+      const qy = (Math.round(y * quant) - qOffY) | 0;
+      const qz = (Math.round(z * quant) - qOffZ) | 0;
+      if (vertCount * 10 >= vHashCap * 7) {
+        vHashCap <<= 1; vHashMask = vHashCap - 1;
+        vTable = new Int32Array(vHashCap).fill(-1);
+        for (let id = 0; id < vertCount; id++) {
+          const i3 = id * 3;
+          let h = (Math.imul(vQ[i3], 73856093) ^ Math.imul(vQ[i3 + 1], 19349663) ^ Math.imul(vQ[i3 + 2], 83492791)) & vHashMask;
+          while (vTable[h] >= 0) h = (h + 1) & vHashMask;
+          vTable[h] = id;
+        }
+      }
+      let h = (Math.imul(qx, 73856093) ^ Math.imul(qy, 19349663) ^ Math.imul(qz, 83492791)) & vHashMask;
+      for (;;) {
+        const id = vTable[h];
+        if (id < 0) {
+          if (vertCount >= vDataCap) {
+            vDataCap *= 2;
+            const nq = new Int32Array(vDataCap * 3); nq.set(vQ); vQ = nq;
+            const np = new Float32Array(vDataCap * 3); np.set(vPos); vPos = np;
+          }
+          const nid = vertCount++;
+          vTable[h] = nid;
+          const n3 = nid * 3;
+          vQ[n3] = qx; vQ[n3 + 1] = qy; vQ[n3 + 2] = qz;
+          vPos[n3] = x; vPos[n3 + 1] = y; vPos[n3 + 2] = z;
+          return nid;
+        }
+        const i3 = id * 3;
+        if (vQ[i3] === qx && vQ[i3 + 1] === qy && vQ[i3 + 2] === qz) return id;
+        h = (h + 1) & vHashMask;
+      }
+    };
+
+    // Integer-hashed edge table for adjacency + crease/boundary collection.
+    let eHashCap = 16;
+    while (eHashCap < triCount * 3) eHashCap <<= 1;
+    let eHashMask = eHashCap - 1;
+    let eTable = new Int32Array(eHashCap).fill(-1);
+    let eDataCap = Math.max(16, (eHashCap * 3) >> 2);
+    let eU = new Int32Array(eDataCap), eV = new Int32Array(eDataCap);
+    let eT0 = new Int32Array(eDataCap), eT1 = new Int32Array(eDataCap); // -1 if single tri
+    const eExtra = new Map<number, number[]>();
+    let edgeCount = 0;
+
+    const linkEdge = (a: number, b: number, tri: number) => {
+      if (a === b) return;
+      const u = a < b ? a : b, v = a < b ? b : a;
+      if (edgeCount * 10 >= eHashCap * 7) {
+        eHashCap <<= 1; eHashMask = eHashCap - 1;
+        eTable = new Int32Array(eHashCap).fill(-1);
+        for (let id = 0; id < edgeCount; id++) {
+          let h = (Math.imul(eU[id], 73856093) ^ Math.imul(eV[id], 83492791)) & eHashMask;
+          while (eTable[h] >= 0) h = (h + 1) & eHashMask;
+          eTable[h] = id;
+        }
+      }
+      let h = (Math.imul(u, 73856093) ^ Math.imul(v, 83492791)) & eHashMask;
+      for (;;) {
+        const id = eTable[h];
+        if (id < 0) {
+          if (edgeCount >= eDataCap) {
+            eDataCap *= 2;
+            const g32 = (arr: Int32Array) => { const n = new Int32Array(eDataCap); n.set(arr); return n; };
+            eU = g32(eU); eV = g32(eV); eT0 = g32(eT0); eT1 = g32(eT1);
+          }
+          const nid = edgeCount++;
+          eTable[h] = nid;
+          eU[nid] = u; eV[nid] = v; eT0[nid] = tri; eT1[nid] = -1;
+          return;
+        }
+        if (eU[id] === u && eV[id] === v) {
+          const t0 = eT0[id];
+          const t3 = tri * 3;
+          const fnx = fNorm[t3], fny = fNorm[t3 + 1], fnz = fNorm[t3 + 2];
+          if (eT1[id] < 0) {
+            eT1[id] = tri;
+            const o3 = t0 * 3;
+            const d = fnx * fNorm[o3] + fny * fNorm[o3 + 1] + fnz * fNorm[o3 + 2];
+            triAdj[tri].push({ tri: t0, cos: d });
+            triAdj[t0].push({ tri, cos: d });
+          } else {
+            let list = eExtra.get(id);
+            if (!list) { list = [t0, eT1[id]]; eExtra.set(id, list); }
+            for (let m = 0; m < list.length; m++) {
+              const other = list[m], o3 = other * 3;
+              const d = fnx * fNorm[o3] + fny * fNorm[o3 + 1] + fnz * fNorm[o3 + 2];
+              triAdj[tri].push({ tri: other, cos: d });
+              triAdj[other].push({ tri, cos: d });
+            }
+            list.push(tri);
+          }
+          return;
+        }
+        h = (h + 1) & eHashMask;
+      }
+    };
+
+    for (let i = 0; i < triCount; i++) {
+      const p9 = i * 9;
+      const ia = internV(pos[p9], pos[p9 + 1], pos[p9 + 2]);
+      const ib = internV(pos[p9 + 3], pos[p9 + 4], pos[p9 + 5]);
+      const ic = internV(pos[p9 + 6], pos[p9 + 7], pos[p9 + 8]);
+      linkEdge(ia, ib, i);
+      linkEdge(ib, ic, i);
+      linkEdge(ic, ia, i);
+    }
 
     // Collect crease/boundary edges and detect closed circular loops (holes/boss rims)
     const creaseAdj = new Map();
     const creaseVerts = new Map();
     const creaseList = [];
-    for (const rec of sharedEdges.values()) {
-      let isCrease = rec.tris.length === 1;
-      if (!isCrease && rec.tris.length >= 2) {
-        const t0 = rec.tris[0] * 3, t1 = rec.tris[1] * 3;
-        const d = fNorm[t0] * fNorm[t1] + fNorm[t0 + 1] * fNorm[t1 + 1] + fNorm[t0 + 2] * fNorm[t1 + 2];
+    for (let e = 0; e < edgeCount; e++) {
+      const t0 = eT0[e], t1 = eT1[e];
+      let isCrease = t1 < 0;
+      if (!isCrease) {
+        const a3 = t0 * 3, b3 = t1 * 3;
+        const d = fNorm[a3] * fNorm[b3] + fNorm[a3 + 1] * fNorm[b3 + 1] + fNorm[a3 + 2] * fNorm[b3 + 2];
         if (d < 0.895) isCrease = true;
       }
       if (!isCrease) continue;
-      creaseList.push([rec.p1, rec.p2]);
-      creaseVerts.set(rec.k1, rec.p1);
-      creaseVerts.set(rec.k2, rec.p2);
-      if (!creaseAdj.has(rec.k1)) creaseAdj.set(rec.k1, []);
-      if (!creaseAdj.has(rec.k2)) creaseAdj.set(rec.k2, []);
-      creaseAdj.get(rec.k1).push(rec.k2);
-      creaseAdj.get(rec.k2).push(rec.k1);
+      const u = eU[e], v = eV[e];
+      let p1 = creaseVerts.get(u);
+      if (!p1) { const u3 = u * 3; p1 = [vPos[u3], vPos[u3 + 1], vPos[u3 + 2]]; creaseVerts.set(u, p1); }
+      let p2 = creaseVerts.get(v);
+      if (!p2) { const v3 = v * 3; p2 = [vPos[v3], vPos[v3 + 1], vPos[v3 + 2]]; creaseVerts.set(v, p2); }
+      creaseList.push([p1, p2]);
+      let a1 = creaseAdj.get(u); if (!a1) { a1 = []; creaseAdj.set(u, a1); } a1.push(v);
+      let a2 = creaseAdj.get(v); if (!a2) { a2 = []; creaseAdj.set(v, a2); } a2.push(u);
     }
 
     // Group B-Rep face triangles if present
@@ -1509,7 +1915,7 @@
     const detectedCircles = detectCircularLoops(creaseAdj, creaseVerts, R);
     const allCircles = [...(scene.cadFeatures?.circles || []), ...detectedCircles];
 
-    scene._topo = { bvh, order, triAdj, triBounds, triCentroids, creaseList, creaseVerts, faceTris, circles: allCircles, triAreas: gpu.triAreas };
+    scene._topo = { bvh, order: bvh.order, triAdj, triBounds: bvh.triBounds, triCentroids: bvh.triCentroids, creaseList, creaseVerts, faceTris, circles: allCircles, triAreas: gpu.triAreas };
     return scene._topo;
   }
 
@@ -1594,85 +2000,100 @@
     return circles;
   }
 
-  function rayAabb(box, ox, oy, oz, ix, iy, iz, maxT) {
-    const t1 = (box[0] - ox) * ix, t2 = (box[3] - ox) * ix;
-    let tmin = Math.min(t1, t2), tmax = Math.max(t1, t2);
-    const t3 = (box[1] - oy) * iy, t4 = (box[4] - oy) * iy;
-    tmin = Math.max(tmin, Math.min(t3, t4)); tmax = Math.min(tmax, Math.max(t3, t4));
-    const t5 = (box[2] - oz) * iz, t6 = (box[5] - oz) * iz;
-    tmin = Math.max(tmin, Math.min(t5, t6)); tmax = Math.min(tmax, Math.max(t5, t6));
-    return tmax >= Math.max(0, tmin) && tmin < maxT;
+  function rayAabbDist(x0, y0, z0, x1, y1, z1, ox, oy, oz, ix, iy, iz, maxT) {
+    const t1 = (x0 - ox) * ix, t2 = (x1 - ox) * ix;
+    let tmin = t1 < t2 ? t1 : t2, tmax = t1 > t2 ? t1 : t2;
+    const t3 = (y0 - oy) * iy, t4 = (y1 - oy) * iy;
+    const ty0 = t3 < t4 ? t3 : t4, ty1 = t3 > t4 ? t3 : t4;
+    if (ty0 > tmin) tmin = ty0;
+    if (ty1 < tmax) tmax = ty1;
+    const t5 = (z0 - oz) * iz, t6 = (z1 - oz) * iz;
+    const tz0 = t5 < t6 ? t5 : t6, tz1 = t5 > t6 ? t5 : t6;
+    if (tz0 > tmin) tmin = tz0;
+    if (tz1 < tmax) tmax = tz1;
+    return tmax >= (tmin > 0 ? tmin : 0) && tmin < maxT ? (tmin > 0 ? tmin : 0) : Infinity;
   }
 
-  // Bounds of the offsets inside each BVH node, so the static tree still culls displaced (exploded) groups.
-  function nodeOffsetRange(topo, ids, offsets, version) {
-    if (topo.offsets === offsets && topo.offsetVersion === version) return;
-    const visit = (node) => {
-      const ex = node.ex || (node.ex = new Float32Array(6));
-      ex.fill(Infinity, 0, 3); ex.fill(-Infinity, 3, 6);
-      if (!node.left) {
-        for (let k = node.start; k < node.end; k++) {
-          const g3 = ids[topo.order[k]] * 3;
-          for (let c = 0; c < 3; c++) {
-            const o = offsets[g3 + c] || 0;
-            if (o < ex[c]) ex[c] = o;
-            if (o > ex[c + 3]) ex[c + 3] = o;
-          }
+  // Bounds of the offsets inside each flat BVH node, so the static tree still culls displaced (exploded) groups.
+  function nodeOffsetRange(bvh, ids, offsets, version) {
+    if (bvh.offsets === offsets && bvh.offsetVersion === version) return;
+    const { nodeCount, left, right, order } = bvh;
+    let ex: Float32Array = bvh.ex;
+    if (!ex || ex.length !== nodeCount * 6) ex = bvh.ex = new Float32Array(nodeCount * 6);
+    for (let idx = nodeCount - 1; idx >= 0; idx--) {
+      const o6 = idx * 6;
+      const l = left[idx];
+      if (l < 0) {
+        let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+        const start = -l - 1, end = right[idx];
+        for (let k = start; k < end; k++) {
+          const g3 = ids[order[k]] * 3;
+          const ox = offsets[g3] || 0, oy = offsets[g3 + 1] || 0, oz = offsets[g3 + 2] || 0;
+          if (ox < x0) x0 = ox; if (ox > x1) x1 = ox;
+          if (oy < y0) y0 = oy; if (oy > y1) y1 = oy;
+          if (oz < z0) z0 = oz; if (oz > z1) z1 = oz;
         }
+        ex[o6] = x0; ex[o6 + 1] = y0; ex[o6 + 2] = z0;
+        ex[o6 + 3] = x1; ex[o6 + 4] = y1; ex[o6 + 5] = z1;
       } else {
-        visit(node.left); visit(node.right);
-        for (let c = 0; c < 3; c++) {
-          ex[c] = Math.min(node.left.ex[c], node.right.ex[c]);
-          ex[c + 3] = Math.max(node.left.ex[c + 3], node.right.ex[c + 3]);
-        }
+        const l6 = l * 6, r6 = right[idx] * 6;
+        ex[o6] = ex[l6] < ex[r6] ? ex[l6] : ex[r6];
+        ex[o6 + 1] = ex[l6 + 1] < ex[r6 + 1] ? ex[l6 + 1] : ex[r6 + 1];
+        ex[o6 + 2] = ex[l6 + 2] < ex[r6 + 2] ? ex[l6 + 2] : ex[r6 + 2];
+        ex[o6 + 3] = ex[l6 + 3] > ex[r6 + 3] ? ex[l6 + 3] : ex[r6 + 3];
+        ex[o6 + 4] = ex[l6 + 4] > ex[r6 + 4] ? ex[l6 + 4] : ex[r6 + 4];
+        ex[o6 + 5] = ex[l6 + 5] > ex[r6 + 5] ? ex[l6 + 5] : ex[r6 + 5];
       }
-    };
-    visit(topo.bvh);
-    topo.offsets = offsets;
-    topo.offsetVersion = version;
+    }
+    bvh.offsets = offsets;
+    bvh.offsetVersion = version;
   }
 
   function raycastMesh(scene, origin, dir, { offsets = null, offsetVersion = 0, clip = null, hidden = null } = {}) {
-    const topo = buildTopology(scene);
-    if (!topo.bvh) return null;
+    const bvh = getBVH(scene);
+    if (!bvh.nodeCount) return null;
     const ids = explodeGroups(scene).ids;
-    if (offsets) nodeOffsetRange(topo, ids, offsets, offsetVersion);
-    const box = [0, 0, 0, 0, 0, 0];
+    if (offsets) nodeOffsetRange(bvh, ids, offsets, offsetVersion);
+    const { boxes, left, right, order, ex } = bvh;
     const pos = scene.positions;
     const fNorm = scene.normals;
     const tParts = scene.triParts;
     const hasHidden = Boolean(hidden && hidden.size > 0);
-    const ox = origin[0], oy = origin[1], oz = origin[2];
+    const ox0 = origin[0], oy0 = origin[1], oz0 = origin[2];
     const rdx = dir[0], rdy = dir[1], rdz = dir[2];
     const ix = Math.abs(rdx) > 1e-12 ? 1 / rdx : 1e12;
     const iy = Math.abs(rdy) > 1e-12 ? 1 / rdy : 1e12;
     const iz = Math.abs(rdz) > 1e-12 ? 1 / rdz : 1e12;
 
+    const rootHit = offsets
+      ? rayAabbDist(boxes[0] + ex[0], boxes[1] + ex[1], boxes[2] + ex[2], boxes[3] + ex[3], boxes[4] + ex[4], boxes[5] + ex[5], ox0, oy0, oz0, ix, iy, iz, Infinity)
+      : rayAabbDist(boxes[0], boxes[1], boxes[2], boxes[3], boxes[4], boxes[5], ox0, oy0, oz0, ix, iy, iz, Infinity);
+    if (rootHit === Infinity) return null;
+
     let bestT = Infinity, bestTri = -1, bestU = 0, bestV = 0;
-    const stack = [topo.bvh];
-    while (stack.length) {
-      const node = stack.pop();
-      let nodeBox = node.box;
-      if (offsets) {
-        for (let c = 0; c < 3; c++) { box[c] = node.box[c] + node.ex[c]; box[c + 3] = node.box[c + 3] + node.ex[c + 3]; }
-        nodeBox = box;
-      }
-      if (!rayAabb(nodeBox, ox, oy, oz, ix, iy, iz, bestT)) continue;
-      if (!node.left) {
-        for (let k = node.start; k < node.end; k++) {
-          const i = topo.order[k];
+    const stack = BVH_RAY_STACK;
+    let sp = 0;
+    stack[sp++] = 0;
+    while (sp > 0) {
+      const node = stack[--sp];
+      const l = left[node];
+      if (l < 0) {
+        const start = -l - 1, end = right[node];
+        for (let k = start; k < end; k++) {
+          const i = order[k];
           if (hasHidden && hidden.has(tParts[i])) continue;
           const p9 = i * 9;
-          const g3 = ids[i] * 3;
-          const ox = origin[0] - (offsets ? offsets[g3] : 0);
-          const oy = origin[1] - (offsets ? offsets[g3 + 1] : 0);
-          const oz = origin[2] - (offsets ? offsets[g3 + 2] : 0);
+          let ox = ox0, oy = oy0, oz = oz0;
+          if (offsets) {
+            const g3 = ids[i] * 3;
+            ox -= offsets[g3]; oy -= offsets[g3 + 1]; oz -= offsets[g3 + 2];
+          }
           const ax = pos[p9], ay = pos[p9 + 1], az = pos[p9 + 2];
           const e1x = pos[p9 + 3] - ax, e1y = pos[p9 + 4] - ay, e1z = pos[p9 + 5] - az;
           const e2x = pos[p9 + 6] - ax, e2y = pos[p9 + 7] - ay, e2z = pos[p9 + 8] - az;
           const hx = rdy * e2z - rdz * e2y, hy = rdz * e2x - rdx * e2z, hz = rdx * e2y - rdy * e2x;
           const det = e1x * hx + e1y * hy + e1z * hz;
-          if (Math.abs(det) < 1e-9) continue;
+          if (det > -1e-9 && det < 1e-9) continue;
           const inv = 1 / det;
           const sx = ox - ax, sy = oy - ay, sz = oz - az;
           const u = (sx * hx + sy * hy + sz * hz) * inv;
@@ -1682,24 +2103,42 @@
           if (v < -1e-6 || u + v > 1 + 1e-6) continue;
           const t = (e2x * qx + e2y * qy + e2z * qz) * inv;
           if (!(t > 1e-5 && t < bestT)) continue;
-          if (clip && clip.n[0] * (ox + rdx * t) + clip.n[1] * (oy + rdy * t) + clip.n[2] * (oz + rdz * t) > clip.d) continue;
+          if (clip && isCutAway(clip, ox + rdx * t, oy + rdy * t, oz + rdz * t)) continue;
           bestT = t; bestTri = i; bestU = u; bestV = v;
         }
       } else {
-        stack.push(node.left, node.right);
+        const r = right[node];
+        const l6 = l * 6, r6 = r * 6;
+        const dl = offsets
+          ? rayAabbDist(boxes[l6] + ex[l6], boxes[l6 + 1] + ex[l6 + 1], boxes[l6 + 2] + ex[l6 + 2], boxes[l6 + 3] + ex[l6 + 3], boxes[l6 + 4] + ex[l6 + 4], boxes[l6 + 5] + ex[l6 + 5], ox0, oy0, oz0, ix, iy, iz, bestT)
+          : rayAabbDist(boxes[l6], boxes[l6 + 1], boxes[l6 + 2], boxes[l6 + 3], boxes[l6 + 4], boxes[l6 + 5], ox0, oy0, oz0, ix, iy, iz, bestT);
+        const dr = offsets
+          ? rayAabbDist(boxes[r6] + ex[r6], boxes[r6 + 1] + ex[r6 + 1], boxes[r6 + 2] + ex[r6 + 2], boxes[r6 + 3] + ex[r6 + 3], boxes[r6 + 4] + ex[r6 + 4], boxes[r6 + 5] + ex[r6 + 5], ox0, oy0, oz0, ix, iy, iz, bestT)
+          : rayAabbDist(boxes[r6], boxes[r6 + 1], boxes[r6 + 2], boxes[r6 + 3], boxes[r6 + 4], boxes[r6 + 5], ox0, oy0, oz0, ix, iy, iz, bestT);
+        // Front-to-back traversal: push farther child first so nearer child is popped first and shrinks bestT.
+        if (dl < Infinity && dr < Infinity) {
+          if (dl <= dr) { if (sp + 2 <= stack.length) { stack[sp++] = r; stack[sp++] = l; } }
+          else { if (sp + 2 <= stack.length) { stack[sp++] = l; stack[sp++] = r; } }
+        } else if (dl < Infinity) {
+          if (sp + 1 <= stack.length) stack[sp++] = l;
+        } else if (dr < Infinity) {
+          if (sp + 1 <= stack.length) stack[sp++] = r;
+        }
       }
     }
     if (bestTri < 0) return null;
     let nx = fNorm[bestTri * 3], ny = fNorm[bestTri * 3 + 1], nz = fNorm[bestTri * 3 + 2];
     if (nx * rdx + ny * rdy + nz * rdz > 0) { nx = -nx; ny = -ny; nz = -nz; }
     const group = ids[bestTri];
-    const shift = offsets ? [offsets[group * 3], offsets[group * 3 + 1], offsets[group * 3 + 2]] : [0, 0, 0];
+    const shiftX = offsets ? offsets[group * 3] : 0;
+    const shiftY = offsets ? offsets[group * 3 + 1] : 0;
+    const shiftZ = offsets ? offsets[group * 3 + 2] : 0;
     return {
       t: bestT,
       triIdx: bestTri,
       part: tParts[bestTri],
       group,
-      point: [ox - shift[0] + rdx * bestT, oy - shift[1] + rdy * bestT, oz - shift[2] + rdz * bestT],
+      point: [ox0 - shiftX + rdx * bestT, oy0 - shiftY + rdy * bestT, oz0 - shiftZ + rdz * bestT],
       normal: [nx, ny, nz],
       u: bestU,
       v: bestV,
@@ -1719,8 +2158,9 @@
     const axisAccum = [0, 0, 0];
     let curvedPairs = 0;
 
-    while (queue.length && visited.size < 2000) {
-      const t = queue.shift();
+    let qHead = 0;
+    while (qHead < queue.length && visited.size < 2000) {
+      const t = queue[qHead++];
       const nt = [fNorm[t * 3], fNorm[t * 3 + 1], fNorm[t * 3 + 2]];
       for (const nb of topo.triAdj[t]) {
         if (nb.cos < 0.72) continue;
@@ -1804,8 +2244,9 @@
     const tol = Math.max(1e-4, scene.bounds.radius * 0.0025);
     const visited = new Set([seedTri]);
     const queue = [seedTri];
-    while (queue.length && visited.size < 4000) {
-      const t = queue.shift();
+    let qHead = 0;
+    while (qHead < queue.length && visited.size < 4000) {
+      const t = queue[qHead++];
       for (const nb of topo.triAdj[t]) {
         if (visited.has(nb.tri)) continue;
         const nn = [fNorm[nb.tri * 3], fNorm[nb.tri * 3 + 1], fNorm[nb.tri * 3 + 2]];
@@ -2133,16 +2574,17 @@
     const reached = [];
     const maxDist = radius * 1.15;
 
-    while (queue.length && visited.size < 260) {
-      const t = queue.shift();
+    let qHead = 0;
+    const minX = Math.min(pA[0], pB[0]) - maxDist, maxX = Math.max(pA[0], pB[0]) + maxDist;
+    const minY = Math.min(pA[1], pB[1]) - maxDist, maxY = Math.max(pA[1], pB[1]) + maxDist;
+    const minZ = Math.min(pA[2], pB[2]) - maxDist, maxZ = Math.max(pA[2], pB[2]) + maxDist;
+    while (qHead < queue.length && visited.size < 260) {
+      const t = queue[qHead++];
       const p9 = t * 9;
       const v0 = [pos[p9], pos[p9 + 1], pos[p9 + 2]];
       const v1 = [pos[p9 + 3], pos[p9 + 4], pos[p9 + 5]];
       const v2 = [pos[p9 + 6], pos[p9 + 7], pos[p9 + 8]];
       const b6 = t * 6;
-      const minX = Math.min(pA[0], pB[0]) - maxDist, maxX = Math.max(pA[0], pB[0]) + maxDist;
-      const minY = Math.min(pA[1], pB[1]) - maxDist, maxY = Math.max(pA[1], pB[1]) + maxDist;
-      const minZ = Math.min(pA[2], pB[2]) - maxDist, maxZ = Math.max(pA[2], pB[2]) + maxDist;
       if (topo.triBounds[b6 + 3] < minX || topo.triBounds[b6] > maxX ||
           topo.triBounds[b6 + 4] < minY || topo.triBounds[b6 + 1] > maxY ||
           topo.triBounds[b6 + 5] < minZ || topo.triBounds[b6 + 2] > maxZ) continue;
@@ -2406,6 +2848,31 @@
       return texture2D(uParts, (texel + 0.5) / uPartShape);
     }`;
 
+  // Up to three section planes; a point is cut away only in front of all of them (quarter / corner section).
+  const GL_CLIP = `
+    uniform vec4 uClips[3];
+    uniform float uClipCount;
+    float clipAt(vec3 p) {
+      float d = dot(uClips[0].xyz, p) - uClips[0].w;
+      if (uClipCount > 1.5) d = min(d, dot(uClips[1].xyz, p) - uClips[1].w);
+      if (uClipCount > 2.5) d = min(d, dot(uClips[2].xyz, p) - uClips[2].w);
+      return d;
+    }
+    // Where a ray leaves the removed region (t = 0 at the eye, 1 at the fragment): that plane holds the cap.
+    float capAt(vec3 eye, vec3 ray, out vec4 plane) {
+      float tIn = -1e9, tOut = 1e9;
+      plane = uClips[0];
+      for (int i = 0; i < 3; i++) {
+        if (float(i) + 0.5 > uClipCount) break;
+        vec4 c = uClips[i];
+        float a = dot(c.xyz, eye) - c.w, b = dot(c.xyz, ray);
+        if (abs(b) < 1e-12) { if (a <= 0.0) tOut = -1.0; }
+        else if (b > 0.0) tIn = max(tIn, -a / b);
+        else if (-a / b < tOut) { tOut = -a / b; plane = c; }
+      }
+      return tIn < tOut ? tOut : -1.0;
+    }`;
+
   const MESH_FS = `
     precision highp float;
     varying vec3 vWorldPos;
@@ -2432,9 +2899,9 @@
       return 0.68 + 0.32 * (f * f * (3.0 - 2.0 * f));
     }
     #ifdef SECTION
-    uniform vec4 uClip;
-    uniform vec4 uHatchU;
-    uniform vec4 uHatchV;
+    ${GL_CLIP}
+    uniform float uHatchStep;
+    uniform vec4 uParallel; // orthographic: view direction × distance, w = 1
     uniform float uCapByGroup;
     // Distinct pastel per shell when one mesh holds the whole assembly.
     vec3 groupTint(float g) {
@@ -2475,16 +2942,18 @@
 
       #ifdef SECTION
       // Derivatives first, while control flow is still uniform.
-      float clipDist = dot(uClip.xyz, vModelPos) - uClip.w;
+      float clipDist = clipAt(vModelPos);
       float cutWidth = fwidth(clipDist) * 1.6;
       vec3 offW = vWorldPos - vModelPos;
-      vec3 eyeM = uEye - offW;
+      vec3 eyeM = (uParallel.w > 0.5 ? vWorldPos - uParallel.xyz : uEye) - offW;
       vec3 rayM = vModelPos - eyeM;
-      float denom = dot(uClip.xyz, rayM);
-      float tCap = abs(denom) > 1e-12 ? (uClip.w - dot(uClip.xyz, eyeM)) / denom : -1.0;
+      vec4 capPlane;
+      float tCap = capAt(eyeM, rayM, capPlane);
       vec3 capM = eyeM + rayM * tCap;
+      vec3 hatchX = normalize(cross(abs(capPlane.x) < 0.85 ? vec3(1.0, 0.0, 0.0) : vec3(0.0, 1.0, 0.0), capPlane.xyz));
+      vec3 hatchY = cross(capPlane.xyz, hatchX);
       float hatchSign = mod(floor(vGroup + 0.5), 2.0) < 0.5 ? 1.0 : -1.0;
-      float hatch = (dot(capM, uHatchU.xyz) + hatchSign * dot(capM, uHatchV.xyz)) / uHatchU.w;
+      float hatch = (dot(capM, hatchX) + hatchSign * dot(capM, hatchY)) / uHatchStep;
       float hatchW = fwidth(hatch);
       if (clipDist > 0.0) discard;
       if (!gl_FrontFacing && (uMode < 1.5 || uMode > 3.5) && tCap > 0.0 && tCap < 1.0) {
@@ -2511,6 +2980,10 @@
 
       if (uMode > 3.5) {
         vec3 paper = vPaint.a > 0.5 ? vPaint.rgb : (isSel > 0.5 ? vec3(0.99, 0.90, 0.84) : vec3(1.0, 1.0, 1.0));
+        if (uMode > 7.5 && vPaint.a < 0.5 && isSel < 0.5) {
+          float d = dot(toDisplay(normalize(vNorm), uUpInfo.x), normalize(vec3(-0.45, 0.32, 0.83)));
+          paper = d > 0.65 ? vec3(0.98, 0.98, 0.96) : d > 0.08 ? vec3(0.79, 0.85, 0.88) : d > -0.5 ? vec3(0.54, 0.64, 0.72) : vec3(0.31, 0.42, 0.53);
+        }
         #ifdef SECTION
         float cutLine = 1.0 - smoothstep(cutWidth * 0.5, cutWidth, -clipDist);
         paper = mix(paper, vec3(0.08, 0.09, 0.115), cutLine * 0.92);
@@ -2621,7 +3094,7 @@
     uniform vec3 uEye;
     uniform float uLight;
     uniform float uSectionOn;
-    uniform vec4 uClip;
+    ${GL_CLIP}
     uniform vec3 uUpInfo;
     vec3 toDisplay(vec3 v, float upAxis) {
       if (upAxis < 0.5) return vec3(v.y, v.z, v.x);
@@ -2634,7 +3107,7 @@
     }
     vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
     void main() {
-      if (uSectionOn > 0.5 && dot(uClip.xyz, vModelPos) > uClip.w) discard;
+      if (uSectionOn > 0.5 && clipAt(vModelPos) > 0.0) discard;
       vec3 N = normalize(vNorm);
       if (!gl_FrontFacing) N = -N;
       N = toDisplay(N, uUpInfo.x);
@@ -2674,10 +3147,10 @@
     uniform float uMode;
     uniform float uHasSelection;
     uniform float uSectionOn;
-    uniform vec4 uClip;
+    ${GL_CLIP}
     ${GL_PART_LOOKUP}
     void main() {
-      if (uSectionOn > 0.5 && dot(uClip.xyz, vModelPos) > uClip.w) discard;
+      if (uSectionOn > 0.5 && clipAt(vModelPos) > 0.0) discard;
       vec4 pInfo = partInfo(vPart);
       if (pInfo.a > 0.25 && pInfo.a < 0.75) discard;
       vec3 pCol = pInfo.rgb;
@@ -2726,25 +3199,26 @@
     uniform float uRadius;
     uniform float uCapByGroup;
     uniform float uSectionOn;
-    uniform vec4 uClip;
+    ${GL_CLIP}
+    uniform vec4 uParallel;
     uniform vec3 uEye;
     ${GL_PART_LOOKUP}
     void main() {
       vec4 pInfo = partInfo(vPart);
       if (pInfo.a > 0.25 && pInfo.a < 0.75) discard;
-      if (uSectionOn > 0.5 && dot(uClip.xyz, vModelPos) > uClip.w) discard;
+      if (uSectionOn > 0.5 && clipAt(vModelPos) > 0.0) discard;
       vec3 N = normalize(vNorm);
       vec3 pW = vWorldPos;
       if (!gl_FrontFacing) {
         if (uSectionOn > 0.5) {
           vec3 offW = vWorldPos - vModelPos;
-          vec3 eyeM = uEye - offW;
+          vec3 eyeM = (uParallel.w > 0.5 ? vWorldPos - uParallel.xyz : uEye) - offW;
           vec3 rayM = vModelPos - eyeM;
-          float denom = dot(uClip.xyz, rayM);
-          float tCap = abs(denom) > 1e-12 ? (uClip.w - dot(uClip.xyz, eyeM)) / denom : -1.0;
+          vec4 capPlane;
+          float tCap = capAt(eyeM, rayM, capPlane);
           if (tCap <= 0.0 || tCap >= 1.0) discard;
           pW = eyeM + rayM * tCap + offW;
-          N = uClip.xyz;
+          N = capPlane.xyz;
         } else {
           N = -N;
         }
@@ -2799,16 +3273,32 @@
     void main() {
       float bestD = 24.0;
       vec3 bestCol = vec3(0.08, 0.09, 0.115);
-      for (int ix = -20; ix <= 20; ix++) {
-        float fx = abs(float(ix));
-        if (fx > uMaxR) continue;
-        vec3 c = texture2D(uInkTex, vUv + vec2(float(ix) * uTexel.x, 0.0)).rgb;
-        float cov = clamp((1.0 - min(c.r, min(c.g, c.b))) / 0.88, 0.0, 1.0);
-        if (cov > 0.08) {
-          float d = fx + (1.0 - cov) * 0.45;
+      vec3 c0 = texture2D(uInkTex, vUv).rgb;
+      float cov0 = clamp((1.0 - min(c0.r, min(c0.g, c0.b))) / 0.88, 0.0, 1.0);
+      if (cov0 > 0.08) {
+        bestD = (1.0 - cov0) * 0.45;
+        bestCol = cov0 > 0.15 ? clamp((c0 - vec3(1.0 - cov0)) / cov0, 0.0, 1.0) : vec3(0.08, 0.09, 0.115);
+      }
+      for (int ix = 1; ix <= 20; ix++) {
+        float fx = float(ix);
+        if (fx > uMaxR || fx >= bestD) break;
+        vec2 off = vec2(fx * uTexel.x, 0.0);
+        vec3 cl = texture2D(uInkTex, vUv - off).rgb;
+        float covL = clamp((1.0 - min(cl.r, min(cl.g, cl.b))) / 0.88, 0.0, 1.0);
+        if (covL > 0.08) {
+          float d = fx + (1.0 - covL) * 0.45;
           if (d < bestD) {
             bestD = d;
-            bestCol = cov > 0.15 ? clamp((c - vec3(1.0 - cov)) / cov, 0.0, 1.0) : vec3(0.08, 0.09, 0.115);
+            bestCol = covL > 0.15 ? clamp((cl - vec3(1.0 - covL)) / covL, 0.0, 1.0) : vec3(0.08, 0.09, 0.115);
+          }
+        }
+        vec3 cr = texture2D(uInkTex, vUv + off).rgb;
+        float covR = clamp((1.0 - min(cr.r, min(cr.g, cr.b))) / 0.88, 0.0, 1.0);
+        if (covR > 0.08) {
+          float d = fx + (1.0 - covR) * 0.45;
+          if (d < bestD) {
+            bestD = d;
+            bestCol = covR > 0.15 ? clamp((cr - vec3(1.0 - covR)) / covR, 0.0, 1.0) : vec3(0.08, 0.09, 0.115);
           }
         }
       }
@@ -2826,17 +3316,27 @@
       vec3 base = texture2D(uBaseTex, vUv).rgb;
       float bestD = 24.0;
       vec3 bestCol = vec3(0.08, 0.09, 0.115);
-      for (int iy = -20; iy <= 20; iy++) {
-        float fy = abs(float(iy));
-        if (fy > uMaxR) continue;
-        vec4 s = texture2D(uEdtXTex, vUv + vec2(0.0, float(iy) * uTexel.y));
-        float dx = s.a * 24.0;
-        if (dx < 23.5) {
-          float d = length(vec2(dx, fy));
-          if (d < bestD) {
-            bestD = d;
-            bestCol = s.rgb;
-          }
+      vec4 s0 = texture2D(uEdtXTex, vUv);
+      float dx0 = s0.a * 24.0;
+      if (dx0 < 23.5) {
+        bestD = dx0;
+        bestCol = s0.rgb;
+      }
+      for (int iy = 1; iy <= 20; iy++) {
+        float fy = float(iy);
+        if (fy > uMaxR || fy >= bestD) break;
+        vec2 off = vec2(0.0, fy * uTexel.y);
+        vec4 su = texture2D(uEdtXTex, vUv - off);
+        float dxu = su.a * 24.0;
+        if (dxu < 23.5) {
+          float d = length(vec2(dxu, fy));
+          if (d < bestD) { bestD = d; bestCol = su.rgb; }
+        }
+        vec4 sd = texture2D(uEdtXTex, vUv + off);
+        float dxd = sd.a * 24.0;
+        if (dxd < 23.5) {
+          float d = length(vec2(dxd, fy));
+          if (d < bestD) { bestD = d; bestCol = sd.rgb; }
         }
       }
       float alpha = 1.0 - smoothstep(max(0.0, uRadius - 0.62), uRadius + 0.62, bestD);
@@ -3186,7 +3686,11 @@
       let uMode = u.modeSel.x;
       let uHasSelection = u.modeSel.y;
       if (uMode > 3.5) {
-        let paper = select(select(vec3<f32>(1.0, 1.0, 1.0), vec3<f32>(0.99, 0.90, 0.84), isSel > 0.5), i.paint.rgb, i.paint.a > 0.5);
+        var paper = select(select(vec3<f32>(1.0, 1.0, 1.0), vec3<f32>(0.99, 0.90, 0.84), isSel > 0.5), i.paint.rgb, i.paint.a > 0.5);
+        if (uMode > 7.5 && i.paint.a < 0.5 && isSel < 0.5) {
+          let d = dot(toDisplay(normalize(i.norm), u.misc.y), normalize(vec3<f32>(-0.45, 0.32, 0.83)));
+          paper = select(select(select(vec3<f32>(0.31, 0.42, 0.53), vec3<f32>(0.54, 0.64, 0.72), d > -0.5), vec3<f32>(0.79, 0.85, 0.88), d > 0.08), vec3<f32>(0.98, 0.98, 0.96), d > 0.65);
+        }
         return vec4<f32>(paper, 1.0);
       }
       var N = normalize(i.norm);
@@ -3452,19 +3956,21 @@
       var outerAlpha = 0.0;
       if (u.isCartoon > 0.5) {
         let rMax = max(2, min(8, i32(ceil(u.outerR + 0.5))));
-        var minDist = 99.0;
+        var minDist2 = 9801.0;
         let inObj = c.a >= 0.05;
-        for (var oy = -8; oy <= 8; oy++) {
-          if (abs(oy) > rMax) { continue; }
-          for (var ox = -8; ox <= 8; ox++) {
-            if (abs(ox) > rMax) { continue; }
+        for (var oy = -rMax; oy <= rMax; oy++) {
+          let oy2 = f32(oy * oy);
+          if (oy2 >= minDist2) { continue; }
+          for (var ox = -rMax; ox <= rMax; ox++) {
+            let d2 = f32(ox * ox) + oy2;
+            if (d2 >= minDist2) { continue; }
             let n = sampleG(p + vec2<i32>(ox, oy), lim);
             if ((n.a >= 0.05) != inObj) {
-              minDist = min(minDist, length(vec2<f32>(f32(ox), f32(oy))));
+              minDist2 = d2;
             }
           }
         }
-        outerAlpha = 1.0 - smoothstep(max(0.0, u.outerR - 0.65), u.outerR + 0.65, minDist);
+        outerAlpha = 1.0 - smoothstep(max(0.0, u.outerR - 0.65), u.outerR + 0.65, sqrt(minDist2));
       }
       if (c.a < 0.05) {
         if (outerAlpha < 0.01) { discard; }
@@ -3704,27 +4210,36 @@
       return b;
     };
 
-    let msaaTex = null, depthTex = null, hairTex = null, hairDepthTex = null, texW = 0, texH = 0;
+    let msaaTex = null, msaaView = null, depthTex = null, depthView = null, hairTex = null, hairView = null, hairDepthTex = null, hairDepthView = null, texW = 0, texH = 0, hairW = 0, hairH = 0;
     let uploadedScene = null, uploadedFloorAxis = '', meshBuffers = null, floorBuf = null;
     let paintBuf = null, lastPaintVer = -1, lastFillPreview = null;
     let decalBufs = null, lastDecalVer = -1, decalVertCount = 0;
     const caps = { section: true, explode: true };
 
-    const ensureTargets = (pw, ph) => {
-      if (texW === pw && texH === ph && msaaTex && depthTex && hairTex && hairDepthTex) return;
-      msaaTex?.destroy(); depthTex?.destroy(); hairTex?.destroy(); hairDepthTex?.destroy();
-      texW = pw; texH = ph;
-      msaaTex = device.createTexture({ size: [pw, ph], sampleCount: SAMPLES, format, usage: GPUTextureUsage.RENDER_ATTACHMENT });
-      depthTex = device.createTexture({ size: [pw, ph], sampleCount: SAMPLES, format: DS_FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT });
-      hairTex = device.createTexture({ size: [pw, ph], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
-      hairDepthTex = device.createTexture({ size: [pw, ph], format: DS_FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT });
-      hairEdgeBG = device.createBindGroup({
-        layout: hairEdgePipe.getBindGroupLayout(0),
-        entries: [
-          { binding: 0, resource: { buffer: hairEdgeU } },
-          { binding: 1, resource: hairTex.createView() },
-        ],
-      });
+    const ensureTargets = (pw, ph, needHair) => {
+      if (texW !== pw || texH !== ph || !msaaTex || !depthTex) {
+        msaaTex?.destroy(); depthTex?.destroy();
+        texW = pw; texH = ph;
+        msaaTex = device.createTexture({ size: [pw, ph], sampleCount: SAMPLES, format, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+        msaaView = msaaTex.createView();
+        depthTex = device.createTexture({ size: [pw, ph], sampleCount: SAMPLES, format: DS_FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+        depthView = depthTex.createView();
+      }
+      if (needHair && (hairW !== pw || hairH !== ph || !hairTex || !hairDepthTex)) {
+        hairTex?.destroy(); hairDepthTex?.destroy();
+        hairW = pw; hairH = ph;
+        hairTex = device.createTexture({ size: [pw, ph], format: 'rgba8unorm', usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING });
+        hairView = hairTex.createView();
+        hairDepthTex = device.createTexture({ size: [pw, ph], format: DS_FORMAT, usage: GPUTextureUsage.RENDER_ATTACHMENT });
+        hairDepthView = hairDepthTex.createView();
+        hairEdgeBG = device.createBindGroup({
+          layout: hairEdgePipe.getBindGroupLayout(0),
+          entries: [
+            { binding: 0, resource: { buffer: hairEdgeU } },
+            { binding: 1, resource: hairView },
+          ],
+        });
+      }
     };
 
     const uploadScene = (scene) => {
@@ -3793,7 +4308,7 @@
       if (pVer !== lastPaintVer || previewKey !== lastFillPreview || !paintBuf) {
         lastPaintVer = pVer;
         lastFillPreview = previewKey;
-        const arr = preview || state.fillPaint || new Float32Array(Math.max(1, buf.triVertCount) * 4);
+        const arr = preview || state.displayPaint || state.fillPaint || new Float32Array(Math.max(1, buf.triVertCount) * 4);
         if (paintBuf?.size === arr.byteLength) device.queue.writeBuffer(paintBuf, 0, arr);
         else { paintBuf?.destroy(); paintBuf = makeVertexBuf(arr); }
       }
@@ -3824,7 +4339,10 @@
       const pw = Math.max(1, Math.round(cssW * dpr));
       const ph = Math.max(1, Math.round(cssH * dpr));
       if (canvas.width !== pw || canvas.height !== ph) { canvas.width = pw; canvas.height = ph; }
-      ensureTargets(pw, ph);
+      const modeIdx = Math.max(0, RENDER_MODES.indexOf(state.renderMode));
+      const isCartoon = modeIdx === 5;
+      const isHairline = modeIdx === 4 || isCartoon || modeIdx === 8;
+      ensureTargets(pw, ph, isHairline);
 
       const cam = computeCamera(scene, state, cssW, cssH);
       const buf = uploadScene(scene);
@@ -3839,9 +4357,6 @@
         device.queue.writeBuffer(offsetBuffer, 0, offsetData);
       }
       const clip = sectionPlane(scene, state);
-      const modeIdx = Math.max(0, RENDER_MODES.indexOf(state.renderMode));
-      const isCartoon = modeIdx === 5;
-      const isHairline = modeIdx === 4 || isCartoon;
       const lightVal = isHairline ? 2 : (light ? 1 : 0);
 
       bgData[0] = lightVal;
@@ -3857,11 +4372,11 @@
       const rawStep = R / 4.2;
       const pow10 = Math.pow(10, Math.floor(Math.log10(Math.max(1e-6, rawStep))));
       const step = (rawStep / pow10 >= 5 ? 5 : rawStep / pow10 >= 2 ? 2 : 1) * pow10;
-      const sKey = shadowCacheKey(upAxis, state.hiddenParts, explodeOn, state.explodeVersion || 0);
+      const sKey = shadowCacheKey(upAxis, state.hiddenParts, explodeOn, state.explodeShadowVersion ?? state.explodeVersion ?? 0);
       if (scene !== lastShadowScene || sKey !== lastShadowKey) {
         lastShadowScene = scene;
         lastShadowKey = sKey;
-        const baked = bakeFloorShadow(scene, upAxis, state.hiddenParts, explodeOn ? state.explodeOffsets : null);
+        const baked = bakeFloorShadow(scene, upAxis, state.hiddenParts, explodeOn ? state.explodeOffsets : null, sKey);
         shadowMeta = baked;
         device.queue.writeTexture({ texture: shadowTex }, baked.data, { bytesPerRow: baked.size * 4, rowsPerImage: baked.size }, [baked.size, baked.size, 1]);
       }
@@ -3919,8 +4434,8 @@
         hairEdgeData[2] = isCartoon ? Math.max(2.8, Math.min(8.0, 3.2 * dpr)) : 0;
         device.queue.writeBuffer(hairEdgeU, 0, hairEdgeData);
         const hPass = enc.beginRenderPass({
-          colorAttachments: [{ view: hairTex.createView(), clearValue: { r: 0.5, g: 0.5, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
-          depthStencilAttachment: { view: hairDepthTex.createView(), depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'discard', stencilClearValue: 0, stencilLoadOp: 'clear', stencilStoreOp: 'discard' },
+          colorAttachments: [{ view: hairView, clearValue: { r: 0.5, g: 0.5, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
+          depthStencilAttachment: { view: hairDepthView, depthClearValue: 1.0, depthLoadOp: 'clear', depthStoreOp: 'discard', stencilClearValue: 0, stencilLoadOp: 'clear', stencilStoreOp: 'discard' },
         });
         hPass.setVertexBuffer(0, buf.pos);
         hPass.setVertexBuffer(1, buf.norm);
@@ -3936,14 +4451,14 @@
       }
       const pass = enc.beginRenderPass({
         colorAttachments: [{
-          view: msaaTex.createView(),
+          view: msaaView,
           resolveTarget: ctx.getCurrentTexture().createView(),
           clearValue: isHairline ? { r: 0.992, g: 0.992, b: 0.988, a: 1 } : { r: 0.08, g: 0.09, b: 0.12, a: 1 },
           loadOp: 'clear',
           storeOp: 'discard',
         }],
         depthStencilAttachment: {
-          view: depthTex.createView(),
+          view: depthView,
           depthClearValue: 1.0,
           depthLoadOp: 'clear',
           depthStoreOp: 'discard',
@@ -4044,39 +4559,78 @@
     const api = gl2 ? 'WebGL2' : 'WebGL';
     const backend = /vulkan/i.test(rawRenderer) ? `${api} · Vulkan` : api;
 
-    let bgProg, floorProg, meshProg, decalProg, edgeProg, hairGbufProg = null, hairEdgeProg = null, inkEdtXProg = null, inkEdtYProg = null, silhouetteProg = null, fxaaProg = null;
+    // Cached uniform & attribute location lookups (eliminates 60+ GL queries per frame).
+    const uCache = new Map<WebGLProgram, Record<string, WebGLUniformLocation | null>>();
+    const aCache = new Map<WebGLProgram, Record<string, number>>();
+    const uLoc = (prog: WebGLProgram, name: string): WebGLUniformLocation | null => {
+      let map = uCache.get(prog);
+      if (!map) { map = Object.create(null); uCache.set(prog, map); }
+      if (!(name in map)) map[name] = gl.getUniformLocation(prog, name);
+      return map[name];
+    };
+    const aLoc = (prog: WebGLProgram, name: string): number => {
+      let map = aCache.get(prog);
+      if (!map) { map = Object.create(null); aCache.set(prog, map); }
+      if (!(name in map)) map[name] = gl.getAttribLocation(prog, name);
+      return map[name];
+    };
+
+    // Compile only the 4 default Studio programs up front; compile mode-specific shaders lazily on first use.
+    let bgProg, floorProg, meshProg, edgeProg;
     try {
       bgProg = compileProgram(gl, BG_VS, BG_FS);
       floorProg = compileProgram(gl, FLOOR_VS, FLOOR_FS);
       meshProg = compileProgram(gl, MESH_VS, MESH_FS);
-      decalProg = compileProgram(gl, DECAL_VS, DECAL_FS);
       edgeProg = compileProgram(gl, EDGE_VS, EDGE_FS);
     } catch {
       return null;
     }
-    try {
-      hairGbufProg = compileProgram(gl, HAIR_GBUF_VS, HAIR_GBUF_FS);
-      hairEdgeProg = compileProgram(gl, BG_VS, HAIR_EDGE_FS);
-      inkEdtXProg = compileProgram(gl, BG_VS, INK_EDT_X_FS);
-      inkEdtYProg = compileProgram(gl, BG_VS, INK_EDT_Y_FS);
-      silhouetteProg = compileProgram(gl, BG_VS, SILHOUETTE_FS);
-      fxaaProg = compileProgram(gl, BG_VS, FXAA_FS);
-    } catch (err) {
-      console.warn('CAD hairline shader unavailable:', err?.message || err);
-    }
-    let meshSectionProg = null;
-    try {
-      const src = sectionShaderSources(gl, !!gl2);
-      if (src) meshSectionProg = compileProgram(gl, src.vs, src.fs);
-    } catch (err) {
-      console.warn('CAD section shader unavailable:', err?.message || err);
-    }
+    let decalProg = null, decalTried = false;
+    let hairGbufProg = null, hairEdgeProg = null, inkEdtXProg = null, inkEdtYProg = null, silhouetteProg = null, fxaaProg = null, hairTried = false;
+    let meshSectionProg = null, sectionTried = false;
+    const getDecalProg = () => {
+      if (!decalTried) { decalTried = true; try { decalProg = compileProgram(gl, DECAL_VS, DECAL_FS); } catch {} }
+      return decalProg;
+    };
+    const ensureHairProgs = () => {
+      if (hairTried) return;
+      hairTried = true;
+      try {
+        hairGbufProg = compileProgram(gl, HAIR_GBUF_VS, HAIR_GBUF_FS);
+        hairEdgeProg = compileProgram(gl, BG_VS, HAIR_EDGE_FS);
+        inkEdtXProg = compileProgram(gl, BG_VS, INK_EDT_X_FS);
+        inkEdtYProg = compileProgram(gl, BG_VS, INK_EDT_Y_FS);
+        silhouetteProg = compileProgram(gl, BG_VS, SILHOUETTE_FS);
+        fxaaProg = compileProgram(gl, BG_VS, FXAA_FS);
+      } catch (err) {
+        console.warn('CAD hairline shader unavailable:', err?.message || err);
+      }
+    };
+    const sectionSrc = sectionShaderSources(gl, !!gl2);
+    const getMeshSectionProg = () => {
+      if (!sectionTried) {
+        sectionTried = true;
+        try { if (sectionSrc) meshSectionProg = compileProgram(gl, sectionSrc.vs, sectionSrc.fs); }
+        catch (err) { console.warn('CAD section shader unavailable:', err?.message || err); }
+      }
+      return meshSectionProg;
+    };
     const floatTextures = !!gl2 || !!gl.getExtension('OES_texture_float');
     const caps = {
-      section: !!meshSectionProg,
+      section: !!sectionSrc,
       explode: floatTextures && gl.getParameter(gl.MAX_VERTEX_TEXTURE_IMAGE_UNITS) > 0,
     };
 
+    let surface = null, surfaceTried = false;
+    const getSurface = () => {
+      if (!surfaceTried) { surfaceTried = true; surface = gl2 ? window.cadLookdev?.create(gl2) || null : null; }
+      return surface;
+    };
+    let toolpath = null, toolpathTried = false;
+    const getToolpath = () => {
+      if (!toolpathTried) { toolpathTried = true; toolpath = gl2 ? window.cadToolpath?.createRenderer(gl2) || null : null; }
+      return toolpath;
+    };
     const bgBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, bgBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -4131,6 +4685,7 @@
       gl.activeTexture(gl.TEXTURE0);
     };
     const paintBuf = gl.createBuffer();
+    let hasPaintBuf = false;
     const decalPosBuf = gl.createBuffer();
     const decalNormBuf = gl.createBuffer();
     const decalAoBuf = gl.createBuffer();
@@ -4144,8 +4699,17 @@
     let lastDecalVer = -1;
     let decalVertCount = 0;
 
+    // WebGL2 VAO cache per scene/pass (rebuilt only on scene/pose/paint change).
+    const vaos = new Map<string, WebGLVertexArrayObject>();
+    const clearVaos = () => {
+      if (!gl2) return;
+      for (const v of vaos.values()) gl2.deleteVertexArray(v);
+      vaos.clear();
+    };
+
     const uploadScene = (scene) => {
       if (uploadedScene === scene && meshBuffers) return meshBuffers;
+      clearVaos();
       if (meshBuffers) {
         for (const b of Object.values(meshBuffers)) if (b instanceof WebGLBuffer) gl.deleteBuffer(b);
       }
@@ -4171,7 +4735,6 @@
         edgeGroup: makeBuf(gpu.edgeGroups),
         triVertCount: gpu.triCount * 3,
         edgeVertCount: gpu.edgeVertCount,
-        shadows: gpu.shadows,
         groupCount: gpu.groupCount,
       };
       uploadedScene = scene;
@@ -4185,12 +4748,24 @@
       const pVer = state.paintVersion || 0;
       const preview = state.tool === 'fill' ? state.fillPreview : null;
       const previewKey = preview ? (state.fillPreviewVersion || 1) : 0;
-      if (pVer !== lastPaintVer || previewKey !== lastFillPreview) {
+      const arr = preview || state.displayPaint || state.fillPaint || null;
+      const wantPaint = Boolean(arr);
+      if (pVer !== lastPaintVer || previewKey !== lastFillPreview || wantPaint !== hasPaintBuf) {
         lastPaintVer = pVer;
         lastFillPreview = previewKey;
-        const arr = preview || state.fillPaint || new Float32Array(Math.max(1, buf.triVertCount) * 4);
-        gl.bindBuffer(gl.ARRAY_BUFFER, paintBuf);
-        gl.bufferData(gl.ARRAY_BUFFER, arr, gl.DYNAMIC_DRAW);
+        if (wantPaint !== hasPaintBuf) {
+          hasPaintBuf = wantPaint;
+          if (gl2) {
+            for (const k of ['mesh:0', 'mesh:1', 'meshSec:0', 'meshSec:1']) {
+              const v = vaos.get(k);
+              if (v) { gl2.deleteVertexArray(v); vaos.delete(k); }
+            }
+          }
+        }
+        if (arr) {
+          gl.bindBuffer(gl.ARRAY_BUFFER, paintBuf);
+          gl.bufferData(gl.ARRAY_BUFFER, arr, gl.DYNAMIC_DRAW);
+        }
       }
       const dVer = state.decalVersion || 0;
       if (dVer !== lastDecalVer) {
@@ -4221,6 +4796,30 @@
           gl.bindBuffer(gl.ARRAY_BUFFER, decalAoBuf); gl.bufferData(gl.ARRAY_BUFFER, aAll, gl.DYNAMIC_DRAW);
           gl.bindBuffer(gl.ARRAY_BUFFER, decalColBuf); gl.bufferData(gl.ARRAY_BUFFER, cAll, gl.DYNAMIC_DRAW);
         }
+      }
+    };
+
+    // Posed (animated) geometry replaces the rest positions and normals without touching the topology buffers.
+    let posePos = null, poseNorm = null, poseEdge = null, posePosBytes = 0, poseNormBytes = 0, poseEdgeBytes = 0, uploadedPose = null, shadowPose = null, poseShadowAt = 0;
+    const syncPose = (state) => {
+      if (!state.pose || uploadedPose === state.pose) return;
+      uploadedPose = state.pose;
+      posePos ||= gl.createBuffer(); poseNorm ||= gl.createBuffer();
+      const posArr = state.pose.positions, normArr = state.pose.normals;
+      gl.bindBuffer(gl.ARRAY_BUFFER, posePos);
+      if (posePosBytes === posArr.byteLength) gl.bufferSubData(gl.ARRAY_BUFFER, 0, posArr);
+      else { gl.bufferData(gl.ARRAY_BUFFER, posArr, gl.DYNAMIC_DRAW); posePosBytes = posArr.byteLength; }
+      if (normArr) {
+        gl.bindBuffer(gl.ARRAY_BUFFER, poseNorm);
+        if (poseNormBytes === normArr.byteLength) gl.bufferSubData(gl.ARRAY_BUFFER, 0, normArr);
+        else { gl.bufferData(gl.ARRAY_BUFFER, normArr, gl.DYNAMIC_DRAW); poseNormBytes = normArr.byteLength; }
+      }
+      const edgeArr = state.pose.edges;
+      if (edgeArr) {
+        poseEdge ||= gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, poseEdge);
+        if (poseEdgeBytes === edgeArr.byteLength) gl.bufferSubData(gl.ARRAY_BUFFER, 0, edgeArr);
+        else { gl.bufferData(gl.ARRAY_BUFFER, edgeArr, gl.DYNAMIC_DRAW); poseEdgeBytes = edgeArr.byteLength; }
       }
     };
 
@@ -4257,6 +4856,8 @@
     gl.activeTexture(gl.TEXTURE0);
     let lastOffsetVer = -1;
     let offsetShape = [1, 1];
+    let offsetScratch: Float32Array | null = null;
+    const clipData = new Float32Array(12);
     const syncOffsets = (buf, state) => {
       if (!caps.explode || !state.explodeOffsets) return false;
       const ver = state.explodeVersion || 0;
@@ -4265,23 +4866,30 @@
         const count = Math.max(1, buf.groupCount);
         const w = Math.min(count, maxPartWidth);
         const h = Math.ceil(count / w);
-        const data = new Float32Array(w * h * 4);
+        const len = w * h * 4;
+        if (!offsetScratch || offsetScratch.length !== len) offsetScratch = new Float32Array(len);
+        else offsetScratch.fill(0);
+        const data = offsetScratch;
         const src = state.explodeOffsets;
         for (let g = 0; g < count && g * 3 + 2 < src.length; g++) {
           data[g * 4] = src[g * 3]; data[g * 4 + 1] = src[g * 3 + 1]; data[g * 4 + 2] = src[g * 3 + 2];
         }
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, offsetTexture);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl2 ? gl.RGBA32F : gl.RGBA, w, h, 0, gl.RGBA, gl.FLOAT, data);
+        if (offsetShape[0] === w && offsetShape[1] === h) {
+          gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.FLOAT, data);
+        } else {
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl2 ? gl.RGBA32F : gl.RGBA, w, h, 0, gl.RGBA, gl.FLOAT, data);
+          offsetShape = [w, h];
+        }
         gl.activeTexture(gl.TEXTURE0);
-        offsetShape = [w, h];
       }
       return true;
     };
     const setOffsetUniforms = (prog, on) => {
-      gl.uniform1i(gl.getUniformLocation(prog, 'uOffsets'), 1);
-      gl.uniform2f(gl.getUniformLocation(prog, 'uOffsetShape'), offsetShape[0], offsetShape[1]);
-      gl.uniform1f(gl.getUniformLocation(prog, 'uExplodeOn'), on ? 1 : 0);
+      gl.uniform1i(uLoc(prog, 'uOffsets'), 1);
+      gl.uniform2f(uLoc(prog, 'uOffsetShape'), offsetShape[0], offsetShape[1]);
+      gl.uniform1f(uLoc(prog, 'uExplodeOn'), on ? 1 : 0);
     };
 
     function render(scene, state, cssW, cssH, dpr, light, tile = null) {
@@ -4291,14 +4899,38 @@
       gl.viewport(0, 0, pw, ph);
 
       const cam = computeCamera(scene, state, cssW, cssH, tile);
-      const buf = uploadScene(scene);
-      syncDynamicBuffers(buf, state);
-      const explodeOn = syncOffsets(buf, state);
+      const restBuf = uploadScene(scene);
+      syncDynamicBuffers(restBuf, state);
+      syncPose(state);
+      const activePos = state.pose ? posePos : restBuf.pos;
+      const activeNorm = state.pose && state.pose.normals ? poseNorm : restBuf.norm;
+      const explodeOn = syncOffsets(restBuf, state);
       const clip = caps.section ? sectionPlane(scene, state) : null;
-      const clipVec = clip ? [clip.n[0], clip.n[1], clip.n[2], clip.d] : [0, 0, 0, 0];
-      const modeIdx = Math.max(0, RENDER_MODES.indexOf(state.renderMode));
+      const clips = clip ? [clip, ...(clip.also || [])] : [];
+      clipData.fill(0);
+      for (let i = 0; i < clips.length && i < 3; i++) {
+        const c = clips[i];
+        clipData[i * 4] = c.n[0]; clipData[i * 4 + 1] = c.n[1]; clipData[i * 4 + 2] = c.n[2]; clipData[i * 4 + 3] = c.d;
+      }
+      const setClips = (prog) => {
+        gl.uniform4fv(uLoc(prog, 'uClips'), clipData);
+        gl.uniform1f(uLoc(prog, 'uClipCount'), clips.length);
+        gl.uniform4f(uLoc(prog, 'uParallel'), cam.forward[0] * cam.dist, cam.forward[1] * cam.dist, cam.forward[2] * cam.dist, cam.isOrtho ? 1 : 0);
+      };
+      const requestedMode = Math.max(0, RENDER_MODES.indexOf(state.renderMode));
+      const wantLookdev = requestedMode === 6 || requestedMode === 7
+        || Boolean(state.bedLines?.length)
+        || Boolean(requestedMode === 3 && scene.wireEdges && !state.pose)
+        || Boolean(state.look?.wire && !state.pose)
+        || Boolean(scene.cloud)
+        || Boolean(state.ghost?.length)
+        || Boolean(state.healthLines?.length);
+      const activeSurface = wantLookdev ? getSurface() : null;
+      const modeIdx = requestedMode > 5 && requestedMode < 8 && !activeSurface ? 0 : requestedMode;
+      const authoredSurface = modeIdx === 6 || modeIdx === 7;
       const isCartoon = modeIdx === 5;
-      const isHairline = modeIdx === 4 || isCartoon;
+      const isHairline = modeIdx === 4 || isCartoon || modeIdx === 8;
+      if (isHairline) ensureHairProgs();
       const lightVal = isHairline ? 2 : (light ? 1 : 0);
       const fullMinDim = tile ? Math.min(tile.fullW, tile.fullH) : Math.min(pw, ph);
       const resScale = Math.max(1, fullMinDim / 1000);
@@ -4312,16 +4944,30 @@
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, partTexture);
 
-      const partWidth = Math.min(scene.parts.length, maxPartWidth);
-      const partHeight = Math.ceil(scene.parts.length / partWidth);
+      const partsLen = scene.parts.length;
+      const partWidth = Math.min(partsLen, maxPartWidth);
+      const partHeight = Math.ceil(partsLen / partWidth);
       const partLen = partWidth * partHeight * 4;
       if (partScratch?.length !== partLen) partScratch = new Uint8Array(partLen);
       const partData = partScratch;
-      for (const [i, part] of scene.parts.entries()) {
-        const [r, g, b] = hexToRgb01(part.color);
-        const o = i * 4;
-        partData[o] = Math.round(r * 255); partData[o + 1] = Math.round(g * 255); partData[o + 2] = Math.round(b * 255);
-        partData[o + 3] = state.hiddenParts?.has(i) ? 128 : (state.selectedParts.has(i) ? 255 : 0);
+      let partRgb: Uint8Array = scene._partRgb;
+      if (!partRgb || partRgb.length !== partsLen * 3) {
+        partRgb = scene._partRgb = new Uint8Array(partsLen * 3);
+        for (let i = 0; i < partsLen; i++) {
+          const [r, g, b] = hexToRgb01(scene.parts[i].color);
+          partRgb[i * 3] = Math.round(r * 255);
+          partRgb[i * 3 + 1] = Math.round(g * 255);
+          partRgb[i * 3 + 2] = Math.round(b * 255);
+        }
+      }
+      const hiddenParts = state.hiddenParts;
+      const selectedParts = state.selectedParts;
+      const hasHiddenSet = Boolean(hiddenParts && hiddenParts.size > 0);
+      const hasSelSet = Boolean(selectedParts && selectedParts.size > 0);
+      for (let i = 0; i < partsLen; i++) {
+        const o = i * 4, r3 = i * 3;
+        partData[o] = partRgb[r3]; partData[o + 1] = partRgb[r3 + 1]; partData[o + 2] = partRgb[r3 + 2];
+        partData[o + 3] = hasHiddenSet && hiddenParts.has(i) ? 128 : (hasSelSet && selectedParts.has(i) ? 255 : 0);
       }
       // Orbiting changes no part state: upload only when colours/hide/select differ from the texture.
       if (partUploaded?.length !== partLen || partUploadedW !== partWidth) {
@@ -4334,16 +4980,35 @@
       }
 
       const bind = (prog, name, b, size) => {
-        const loc = gl.getAttribLocation(prog, name);
+        const loc = aLoc(prog, name);
         if (loc < 0) return -1;
         gl.bindBuffer(gl.ARRAY_BUFFER, b);
         gl.enableVertexAttribArray(loc);
         gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
         return loc;
       };
+      const withVao = (key: string, setup: () => number[], drawFn: () => void) => {
+        if (gl2) {
+          let vao = vaos.get(key);
+          if (!vao) {
+            vao = gl2.createVertexArray();
+            vaos.set(key, vao);
+            gl2.bindVertexArray(vao);
+            setup();
+          } else {
+            gl2.bindVertexArray(vao);
+          }
+          drawFn();
+          gl2.bindVertexArray(null);
+        } else {
+          const locs = setup();
+          drawFn();
+          for (const loc of locs) if (loc >= 0) gl.disableVertexAttribArray(loc);
+        }
+      };
 
       const R = Math.max(1e-4, state.frame?.radius || scene.bounds.radius);
-      const runHairline = isHairline && hairGbufProg && hairEdgeProg && buf.triVertCount > 0;
+      const runHairline = isHairline && hairGbufProg && hairEdgeProg && restBuf.triVertCount > 0;
       if (runHairline) {
         ensureHairTarget(pw, ph);
         gl.bindFramebuffer(gl.FRAMEBUFFER, hairFbo);
@@ -4356,40 +5021,40 @@
         gl.depthFunc(gl.LEQUAL);
         gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
         gl.useProgram(hairGbufProg);
-        gl.uniformMatrix4fv(gl.getUniformLocation(hairGbufProg, 'uVP'), false, cam.vp);
-        gl.uniform3f(gl.getUniformLocation(hairGbufProg, 'uCamRight'), cam.right[0], cam.right[1], cam.right[2]);
-        gl.uniform3f(gl.getUniformLocation(hairGbufProg, 'uCamUp'), cam.up[0], cam.up[1], cam.up[2]);
-        gl.uniform3f(gl.getUniformLocation(hairGbufProg, 'uCamFwd'), cam.forward[0], cam.forward[1], cam.forward[2]);
-        gl.uniform3f(gl.getUniformLocation(hairGbufProg, 'uCamTarget'), cam.target[0], cam.target[1], cam.target[2]);
-        gl.uniform1f(gl.getUniformLocation(hairGbufProg, 'uRadius'), R);
-        gl.uniform1f(gl.getUniformLocation(hairGbufProg, 'uCapByGroup'), explodeGroups(scene).byShell ? 1 : 0);
-        gl.uniform1f(gl.getUniformLocation(hairGbufProg, 'uSectionOn'), clip ? 1 : 0);
-        gl.uniform4fv(gl.getUniformLocation(hairGbufProg, 'uClip'), clipVec);
-        gl.uniform3f(gl.getUniformLocation(hairGbufProg, 'uEye'), cam.eye[0], cam.eye[1], cam.eye[2]);
-        gl.uniform1i(gl.getUniformLocation(hairGbufProg, 'uParts'), 0);
-        gl.uniform2f(gl.getUniformLocation(hairGbufProg, 'uPartShape'), partWidth, partHeight);
+        gl.uniformMatrix4fv(uLoc(hairGbufProg, 'uVP'), false, cam.vp);
+        gl.uniform3f(uLoc(hairGbufProg, 'uCamRight'), cam.right[0], cam.right[1], cam.right[2]);
+        gl.uniform3f(uLoc(hairGbufProg, 'uCamUp'), cam.up[0], cam.up[1], cam.up[2]);
+        gl.uniform3f(uLoc(hairGbufProg, 'uCamFwd'), cam.forward[0], cam.forward[1], cam.forward[2]);
+        gl.uniform3f(uLoc(hairGbufProg, 'uCamTarget'), cam.target[0], cam.target[1], cam.target[2]);
+        gl.uniform1f(uLoc(hairGbufProg, 'uRadius'), R);
+        gl.uniform1f(uLoc(hairGbufProg, 'uCapByGroup'), explodeGroups(scene).byShell ? 1 : 0);
+        gl.uniform1f(uLoc(hairGbufProg, 'uSectionOn'), clip ? 1 : 0);
+        setClips(hairGbufProg);
+        gl.uniform3f(uLoc(hairGbufProg, 'uEye'), cam.eye[0], cam.eye[1], cam.eye[2]);
+        gl.uniform1i(uLoc(hairGbufProg, 'uParts'), 0);
+        gl.uniform2f(uLoc(hairGbufProg, 'uPartShape'), partWidth, partHeight);
         setOffsetUniforms(hairGbufProg, explodeOn);
-        const hLocs = [
-          bind(hairGbufProg, 'aPos', buf.pos, 3),
-          bind(hairGbufProg, 'aNorm', buf.norm, 3),
-          bind(hairGbufProg, 'aPart', buf.part, 1),
-          bind(hairGbufProg, 'aGroup', buf.group, 1),
-        ];
-        if (clip) {
-          gl.enable(gl.CULL_FACE);
-          gl.enable(gl.POLYGON_OFFSET_FILL);
-          gl.cullFace(gl.BACK);
-          gl.polygonOffset(1.0, 1.0);
-          gl.drawArrays(gl.TRIANGLES, 0, buf.triVertCount);
-          gl.cullFace(gl.FRONT);
-          gl.polygonOffset(2.0, 6.0);
-          gl.drawArrays(gl.TRIANGLES, 0, buf.triVertCount);
-          gl.disable(gl.POLYGON_OFFSET_FILL);
-          gl.disable(gl.CULL_FACE);
-        } else {
-          gl.drawArrays(gl.TRIANGLES, 0, buf.triVertCount);
-        }
-        for (const loc of hLocs) if (loc >= 0) gl.disableVertexAttribArray(loc);
+        withVao(state.pose ? 'hair:1' : 'hair:0', () => [
+          bind(hairGbufProg, 'aPos', activePos, 3),
+          bind(hairGbufProg, 'aNorm', activeNorm, 3),
+          bind(hairGbufProg, 'aPart', restBuf.part, 1),
+          bind(hairGbufProg, 'aGroup', restBuf.group, 1),
+        ], () => {
+          if (clip) {
+            gl.enable(gl.CULL_FACE);
+            gl.enable(gl.POLYGON_OFFSET_FILL);
+            gl.cullFace(gl.BACK);
+            gl.polygonOffset(1.0, 1.0);
+            gl.drawArrays(gl.TRIANGLES, 0, restBuf.triVertCount);
+            gl.cullFace(gl.FRONT);
+            gl.polygonOffset(2.0, 6.0);
+            gl.drawArrays(gl.TRIANGLES, 0, restBuf.triVertCount);
+            gl.disable(gl.POLYGON_OFFSET_FILL);
+            gl.disable(gl.CULL_FACE);
+          } else {
+            gl.drawArrays(gl.TRIANGLES, 0, restBuf.triVertCount);
+          }
+        });
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
         gl.viewport(0, 0, pw, ph);
       }
@@ -4402,13 +5067,8 @@
       gl.disable(gl.DEPTH_TEST);
       gl.disable(gl.BLEND);
       gl.useProgram(bgProg);
-      gl.uniform1f(gl.getUniformLocation(bgProg, 'uLight'), lightVal);
-      const bgLoc = gl.getAttribLocation(bgProg, 'aPos');
-      gl.bindBuffer(gl.ARRAY_BUFFER, bgBuf);
-      gl.enableVertexAttribArray(bgLoc);
-      gl.vertexAttribPointer(bgLoc, 2, gl.FLOAT, false, 0, 0);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      gl.disableVertexAttribArray(bgLoc);
+      gl.uniform1f(uLoc(bgProg, 'uLight'), lightVal);
+      withVao('bg', () => [bind(bgProg, 'aPos', bgBuf, 2)], () => gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4));
 
       // Pass 2: Studio floor grid + soft contact shadows
       const upAxis = normUpAxis(state.upAxis);
@@ -4427,20 +5087,24 @@
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         gl.useProgram(floorProg);
-        gl.uniformMatrix4fv(gl.getUniformLocation(floorProg, 'uVP'), false, cam.vp);
-        gl.uniform2f(gl.getUniformLocation(floorProg, 'uCenter'), scene.bounds.center[u], scene.bounds.center[v]);
+        gl.uniformMatrix4fv(uLoc(floorProg, 'uVP'), false, cam.vp);
+        gl.uniform2f(uLoc(floorProg, 'uCenter'), scene.bounds.center[u], scene.bounds.center[v]);
         const rawStep = R / 4.2;
         const pow10 = Math.pow(10, Math.floor(Math.log10(Math.max(1e-6, rawStep))));
         const step = (rawStep / pow10 >= 5 ? 5 : rawStep / pow10 >= 2 ? 2 : 1) * pow10;
-        gl.uniform1f(gl.getUniformLocation(floorProg, 'uRadius'), R);
-        gl.uniform1f(gl.getUniformLocation(floorProg, 'uStep'), step);
-        gl.uniform1f(gl.getUniformLocation(floorProg, 'uLight'), lightVal);
-        gl.uniform1f(gl.getUniformLocation(floorProg, 'uUpAxis'), w);
-        const sKey = shadowCacheKey(upAxis, state.hiddenParts, explodeOn, state.explodeVersion || 0);
-        if (scene !== lastShadowScene || sKey !== lastShadowKey) {
+        gl.uniform1f(uLoc(floorProg, 'uRadius'), R);
+        gl.uniform1f(uLoc(floorProg, 'uStep'), step);
+        gl.uniform1f(uLoc(floorProg, 'uLight'), lightVal);
+        gl.uniform1f(uLoc(floorProg, 'uUpAxis'), w);
+        const sKey = shadowCacheKey(upAxis, state.hiddenParts, explodeOn, state.explodeShadowVersion ?? state.explodeVersion ?? 0);
+        // An animated pose has no reusable key: bake it for every still and film frame, a few times a second while it plays.
+        const poseDue = Boolean(state.pose && shadowPose !== state.pose && (!state.motion?.playing || (scene.triParts.length < 300000 && performance.now() - poseShadowAt > 90)));
+        if (state.pose ? poseDue || scene !== lastShadowScene : shadowPose || scene !== lastShadowScene || sKey !== lastShadowKey) {
           lastShadowScene = scene;
           lastShadowKey = sKey;
-          const baked = bakeFloorShadow(scene, upAxis, state.hiddenParts, explodeOn ? state.explodeOffsets : null);
+          shadowPose = state.pose || null; poseShadowAt = performance.now();
+          const spread = explodeOn ? state.explodeOffsets : null;
+          const baked = state.pose ? bakePoseShadow(scene, state.pose, upAxis, state.hiddenParts, spread) : bakeFloorShadow(scene, upAxis, state.hiddenParts, spread, sKey);
           shadowMeta = baked;
           gl.activeTexture(gl.TEXTURE2);
           gl.bindTexture(gl.TEXTURE_2D, shadowTexture);
@@ -4451,68 +5115,88 @@
           gl.bindTexture(gl.TEXTURE_2D, shadowTexture);
           gl.activeTexture(gl.TEXTURE0);
         }
-        gl.uniform1i(gl.getUniformLocation(floorProg, 'uShadowTex'), 2);
-        gl.uniform4f(gl.getUniformLocation(floorProg, 'uShadowBounds'), shadowMeta.uMin, shadowMeta.vMin, shadowMeta.uSpan, shadowMeta.vSpan);
-        const flLoc = gl.getAttribLocation(floorProg, 'aPos');
-        gl.bindBuffer(gl.ARRAY_BUFFER, floorBuf);
-        gl.enableVertexAttribArray(flLoc);
-        gl.vertexAttribPointer(flLoc, 3, gl.FLOAT, false, 0, 0);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        gl.disableVertexAttribArray(flLoc);
+        gl.uniform1i(uLoc(floorProg, 'uShadowTex'), 2);
+        gl.uniform4f(uLoc(floorProg, 'uShadowBounds'), shadowMeta.uMin, shadowMeta.vMin, shadowMeta.uSpan, shadowMeta.vSpan);
+        withVao('floor', () => [bind(floorProg, 'aPos', floorBuf, 3)], () => gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4));
       }
 
+      const frame = activeSurface ? {
+        cam, state, width: pw, height: ph, dpr, light: Boolean(light), upInfo: [w, upGroundMin, upGroundSpan], partShape: [partWidth, partHeight], offsetShape, explodeOn, clips,
+        buffers: { pos: activePos, norm: activeNorm, ao: restBuf.ao, part: restBuf.part, group: restBuf.group, paint: hasPaintBuf ? paintBuf : null, count: restBuf.triVertCount },
+      } : null;
+      if (activeSurface && state.bedLines?.length && !isHairline) activeSurface.drawLines('bed', state.bedLines, light ? [0.12, 0.32, 0.62, 0.6] : [0.45, 0.68, 1, 0.55], { ...frame, clips: [] });
+      if (activeSurface && authoredSurface && restBuf.triVertCount > 0) activeSurface.drawMesh(scene, frame);
+
       // Pass 3: Physically shaded / Hairline hidden-line-removed 3D mesh
-      if (buf.triVertCount > 0 && modeIdx !== 3) {
+      if (restBuf.triVertCount > 0 && modeIdx !== 3 && !authoredSurface) {
         const isXray = modeIdx === 2;
         gl.depthMask(!isXray);
         if (isXray) gl.enable(gl.BLEND);
         else gl.disable(gl.BLEND);
         gl.enable(gl.POLYGON_OFFSET_FILL);
         gl.polygonOffset(1.0, 1.0);
-        const prog = clip ? meshSectionProg : meshProg;
+        const prog = clip ? (getMeshSectionProg() || meshProg) : meshProg;
+        const isSecProg = prog === meshSectionProg && meshSectionProg !== null;
         gl.useProgram(prog);
-        gl.uniformMatrix4fv(gl.getUniformLocation(prog, 'uVP'), false, cam.vp);
-        gl.uniform3f(gl.getUniformLocation(prog, 'uEye'), cam.eye[0], cam.eye[1], cam.eye[2]);
-        gl.uniform1f(gl.getUniformLocation(prog, 'uLight'), lightVal);
-        gl.uniform1f(gl.getUniformLocation(prog, 'uMode'), modeIdx);
-        gl.uniform1f(gl.getUniformLocation(prog, 'uHasSelection'), state.selectedParts.size > 0 ? 1 : 0);
-        gl.uniform3f(gl.getUniformLocation(prog, 'uUpInfo'), w, upGroundMin, upGroundSpan);
-        gl.uniform2f(gl.getUniformLocation(prog, 'uPartShape'), partWidth, partHeight);
+        gl.uniformMatrix4fv(uLoc(prog, 'uVP'), false, cam.vp);
+        gl.uniform3f(uLoc(prog, 'uEye'), cam.eye[0], cam.eye[1], cam.eye[2]);
+        gl.uniform1f(uLoc(prog, 'uLight'), lightVal);
+        gl.uniform1f(uLoc(prog, 'uMode'), modeIdx);
+        gl.uniform1f(uLoc(prog, 'uHasSelection'), state.selectedParts.size > 0 ? 1 : 0);
+        gl.uniform3f(uLoc(prog, 'uUpInfo'), w, upGroundMin, upGroundSpan);
+        gl.uniform2f(uLoc(prog, 'uPartShape'), partWidth, partHeight);
         setOffsetUniforms(prog, explodeOn);
-        if (clip) {
-          const hb = orthoBasis(clip.n);
+        if (clip && isSecProg) {
           const step = Math.max(1e-6, cam.worldPerPx * HATCH_PX);
-          gl.uniform1f(gl.getUniformLocation(prog, 'uCapByGroup'), explodeGroups(scene).byShell ? 1 : 0);
-          gl.uniform4fv(gl.getUniformLocation(prog, 'uClip'), clipVec);
-          gl.uniform4f(gl.getUniformLocation(prog, 'uHatchU'), hb.x[0], hb.x[1], hb.x[2], step);
-          gl.uniform4f(gl.getUniformLocation(prog, 'uHatchV'), hb.y[0], hb.y[1], hb.y[2], 0);
+          gl.uniform1f(uLoc(prog, 'uCapByGroup'), explodeGroups(scene).byShell ? 1 : 0);
+          setClips(prog);
+          gl.uniform1f(uLoc(prog, 'uHatchStep'), step);
         }
-        const locs = [
-          bind(prog, 'aPos', buf.pos, 3),
-          bind(prog, 'aNorm', buf.norm, 3),
-          bind(prog, 'aAo', buf.ao, 1),
-          bind(prog, 'aPart', buf.part, 1),
-          bind(prog, 'aGroup', buf.group, 1),
-          bind(prog, 'aPaint', paintBuf, 4),
-        ];
-        if (clip && !isXray) {
-          // Fronts, then backs (= caps) slightly behind them; stencil 1 marks pixels where a cap won.
-          gl.enable(gl.STENCIL_TEST);
-          gl.enable(gl.CULL_FACE);
-          gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
-          gl.cullFace(gl.BACK);
-          gl.stencilFunc(gl.ALWAYS, 0, 0xff);
-          gl.drawArrays(gl.TRIANGLES, 0, buf.triVertCount);
-          gl.cullFace(gl.FRONT);
-          gl.stencilFunc(gl.ALWAYS, 1, 0xff);
-          gl.polygonOffset(2.0, 6.0);
-          gl.drawArrays(gl.TRIANGLES, 0, buf.triVertCount);
-          gl.disable(gl.CULL_FACE);
-          gl.disable(gl.STENCIL_TEST);
-        } else {
-          gl.drawArrays(gl.TRIANGLES, 0, buf.triVertCount);
-        }
-        for (const loc of locs) if (loc >= 0) gl.disableVertexAttribArray(loc);
+        const vaoKey = (isSecProg ? 'meshSec:' : 'mesh:') + (state.pose ? '1' : '0');
+        withVao(vaoKey, () => {
+          const locs = [
+            bind(prog, 'aPos', activePos, 3),
+            bind(prog, 'aNorm', activeNorm, 3),
+            bind(prog, 'aAo', restBuf.ao, 1),
+            bind(prog, 'aPart', restBuf.part, 1),
+            bind(prog, 'aGroup', restBuf.group, 1),
+          ];
+          const pLoc = aLoc(prog, 'aPaint');
+          if (pLoc >= 0) {
+            if (hasPaintBuf) {
+              gl.bindBuffer(gl.ARRAY_BUFFER, paintBuf);
+              gl.enableVertexAttribArray(pLoc);
+              gl.vertexAttribPointer(pLoc, 4, gl.FLOAT, false, 0, 0);
+              locs.push(pLoc);
+            } else {
+              gl.disableVertexAttribArray(pLoc);
+              gl.vertexAttrib4f(pLoc, 0, 0, 0, 0);
+            }
+          }
+          return locs;
+        }, () => {
+          if (!hasPaintBuf) {
+            const pLoc = aLoc(prog, 'aPaint');
+            if (pLoc >= 0) gl.vertexAttrib4f(pLoc, 0, 0, 0, 0);
+          }
+          if (clip && !isXray) {
+            // Fronts, then backs (= caps) slightly behind them; stencil 1 marks pixels where a cap won.
+            gl.enable(gl.STENCIL_TEST);
+            gl.enable(gl.CULL_FACE);
+            gl.stencilOp(gl.KEEP, gl.KEEP, gl.REPLACE);
+            gl.cullFace(gl.BACK);
+            gl.stencilFunc(gl.ALWAYS, 0, 0xff);
+            gl.drawArrays(gl.TRIANGLES, 0, restBuf.triVertCount);
+            gl.cullFace(gl.FRONT);
+            gl.stencilFunc(gl.ALWAYS, 1, 0xff);
+            gl.polygonOffset(2.0, 6.0);
+            gl.drawArrays(gl.TRIANGLES, 0, restBuf.triVertCount);
+            gl.disable(gl.CULL_FACE);
+            gl.disable(gl.STENCIL_TEST);
+          } else {
+            gl.drawArrays(gl.TRIANGLES, 0, restBuf.triVertCount);
+          }
+        });
         gl.disable(gl.POLYGON_OFFSET_FILL);
       }
       // Edges and decals never draw over a section cap.
@@ -4524,26 +5208,27 @@
       };
 
       // Pass 3b: 3D Surface Brush painted decals (PBR-lit, depth-tested, corner-wrapping)
-      if (decalVertCount > 0 && modeIdx !== 3) {
+      const activeDecalProg = decalVertCount > 0 && modeIdx !== 3 ? getDecalProg() : null;
+      if (activeDecalProg) {
         gl.depthMask(false);
         gl.disable(gl.BLEND);
         gl.enable(gl.POLYGON_OFFSET_FILL);
         gl.polygonOffset(-2.0, -2.5);
-        gl.useProgram(decalProg);
-        gl.uniformMatrix4fv(gl.getUniformLocation(decalProg, 'uVP'), false, cam.vp);
-        gl.uniform3f(gl.getUniformLocation(decalProg, 'uEye'), cam.eye[0], cam.eye[1], cam.eye[2]);
-        gl.uniform1f(gl.getUniformLocation(decalProg, 'uLight'), lightVal);
-        gl.uniform1f(gl.getUniformLocation(decalProg, 'uSectionOn'), clip ? 1 : 0);
-        gl.uniform3f(gl.getUniformLocation(decalProg, 'uUpInfo'), w, upGroundMin, upGroundSpan);
+        gl.useProgram(activeDecalProg);
+        gl.uniformMatrix4fv(uLoc(activeDecalProg, 'uVP'), false, cam.vp);
+        gl.uniform3f(uLoc(activeDecalProg, 'uEye'), cam.eye[0], cam.eye[1], cam.eye[2]);
+        gl.uniform1f(uLoc(activeDecalProg, 'uLight'), lightVal);
+        gl.uniform1f(uLoc(activeDecalProg, 'uSectionOn'), clip ? 1 : 0);
+        gl.uniform3f(uLoc(activeDecalProg, 'uUpInfo'), w, upGroundMin, upGroundSpan);
         maskCaps(!!clip);
-        gl.uniform4fv(gl.getUniformLocation(decalProg, 'uClip'), clipVec);
-        setOffsetUniforms(decalProg, explodeOn);
+        setClips(activeDecalProg);
+        setOffsetUniforms(activeDecalProg, explodeOn);
         const dLocs = [
-          bind(decalProg, 'aPos', decalPosBuf, 3),
-          bind(decalProg, 'aNorm', decalNormBuf, 3),
-          bind(decalProg, 'aAo', decalAoBuf, 1),
-          bind(decalProg, 'aCol', decalColBuf, 3),
-          bind(decalProg, 'aGroup', decalGroupBuf, 1),
+          bind(activeDecalProg, 'aPos', decalPosBuf, 3),
+          bind(activeDecalProg, 'aNorm', decalNormBuf, 3),
+          bind(activeDecalProg, 'aAo', decalAoBuf, 1),
+          bind(activeDecalProg, 'aCol', decalColBuf, 3),
+          bind(activeDecalProg, 'aGroup', decalGroupBuf, 1),
         ];
         gl.drawArrays(gl.TRIANGLES, 0, decalVertCount);
         maskCaps(false);
@@ -4572,43 +5257,49 @@
         gl.activeTexture(gl.TEXTURE2);
         gl.bindTexture(gl.TEXTURE_2D, hairTex);
         gl.useProgram(hairEdgeProg);
-        gl.uniform1i(gl.getUniformLocation(hairEdgeProg, 'uHairTex'), 2);
+        gl.uniform1i(uLoc(hairEdgeProg, 'uHairTex'), 2);
         const stepPx = Math.max(1, dpr * 0.65);
-        gl.uniform2f(gl.getUniformLocation(hairEdgeProg, 'uTexel'), stepPx / pw, stepPx / ph);
-        const heLoc = gl.getAttribLocation(hairEdgeProg, 'aPos');
-        gl.bindBuffer(gl.ARRAY_BUFFER, bgBuf);
-        gl.enableVertexAttribArray(heLoc);
-        gl.vertexAttribPointer(heLoc, 2, gl.FLOAT, false, 0, 0);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        gl.disableVertexAttribArray(heLoc);
+        gl.uniform2f(uLoc(hairEdgeProg, 'uTexel'), stepPx / pw, stepPx / ph);
+        withVao('hairEdge', () => [bind(hairEdgeProg, 'aPos', bgBuf, 2)], () => gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4));
         gl.activeTexture(gl.TEXTURE0);
         gl.enable(gl.DEPTH_TEST);
       }
 
+      // Topology wires (authored quads where the file has them), then point clouds, splats, and revision ghosts.
+      const authoredWire = Boolean(activeSurface && modeIdx === 3 && scene.wireEdges && !state.pose);
+      if (activeSurface) {
+        if ((authoredWire || state.look?.wire) && !state.pose && restBuf.triVertCount > 0) {
+          activeSurface.drawLines('wire', activeSurface.wireEdges(scene), light || isHairline ? [0.05, 0.08, 0.14, authoredWire ? 0.8 : 0.42] : [0.82, 0.90, 1, authoredWire ? 0.72 : 0.34], frame);
+        }
+        if (scene.cloud) activeSurface.drawCloud(scene.cloud, frame);
+        if (state.ghost?.length) activeSurface.drawGhost(state.ghost, frame, state.ghostTint);
+        if (state.healthLines?.length) activeSurface.drawLines('health', state.healthLines, [1, 0.23, 0.2, 1], frame, { xray: true });
+      }
+
+      if (scene.toolpath) getToolpath()?.draw(scene, state, { cam, light: Boolean(light), dpr, width: pw, height: ph, fullHeight: tile ? tile.fullH : ph });
+
       // Pass 4: Crisp crease-only feature edges
-      if (buf.edgeVertCount > 0) {
+      if (restBuf.edgeVertCount > 0 && !authoredSurface && !authoredWire && (!state.pose || state.pose.edges)) {
         gl.depthMask(false);
         gl.enable(gl.BLEND);
         gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
         gl.useProgram(edgeProg);
-        gl.uniformMatrix4fv(gl.getUniformLocation(edgeProg, 'uVP'), false, cam.vp);
-        gl.uniform1f(gl.getUniformLocation(edgeProg, 'uLight'), lightVal);
-        gl.uniform1f(gl.getUniformLocation(edgeProg, 'uMode'), modeIdx);
-        gl.uniform1f(gl.getUniformLocation(edgeProg, 'uHasSelection'), state.selectedParts.size > 0 ? 1 : 0);
-        gl.uniform2f(gl.getUniformLocation(edgeProg, 'uPartShape'), partWidth, partHeight);
-        gl.uniform1f(gl.getUniformLocation(edgeProg, 'uSectionOn'), clip ? 1 : 0);
-        gl.uniform4fv(gl.getUniformLocation(edgeProg, 'uClip'), clipVec);
-        gl.uniform1f(gl.getUniformLocation(edgeProg, 'uEdgeBias'), 0);
+        gl.uniformMatrix4fv(uLoc(edgeProg, 'uVP'), false, cam.vp);
+        gl.uniform1f(uLoc(edgeProg, 'uLight'), lightVal);
+        gl.uniform1f(uLoc(edgeProg, 'uMode'), modeIdx);
+        gl.uniform1f(uLoc(edgeProg, 'uHasSelection'), state.selectedParts.size > 0 ? 1 : 0);
+        gl.uniform2f(uLoc(edgeProg, 'uPartShape'), partWidth, partHeight);
+        gl.uniform1f(uLoc(edgeProg, 'uSectionOn'), clip ? 1 : 0);
+        setClips(edgeProg);
+        gl.uniform1f(uLoc(edgeProg, 'uEdgeBias'), 0);
         maskCaps(!!clip);
         setOffsetUniforms(edgeProg, explodeOn);
-        const ep = bind(edgeProg, 'aPos', buf.edgePos, 3);
-        const epart = bind(edgeProg, 'aPart', buf.edgePart, 1);
-        const egroup = bind(edgeProg, 'aGroup', buf.edgeGroup, 1);
-        gl.drawArrays(gl.LINES, 0, buf.edgeVertCount);
+        withVao(state.pose ? 'edge:1' : 'edge', () => [
+          bind(edgeProg, 'aPos', state.pose ? poseEdge : restBuf.edgePos, 3),
+          bind(edgeProg, 'aPart', restBuf.edgePart, 1),
+          bind(edgeProg, 'aGroup', restBuf.edgeGroup, 1),
+        ], () => gl.drawArrays(gl.LINES, 0, restBuf.edgeVertCount));
         maskCaps(false);
-        if (ep >= 0) gl.disableVertexAttribArray(ep);
-        if (epart >= 0) gl.disableVertexAttribArray(epart);
-        if (egroup >= 0) gl.disableVertexAttribArray(egroup);
       }
 
       const runEdtComposite = (radius) => {
@@ -4627,15 +5318,10 @@
         gl.bindFramebuffer(gl.FRAMEBUFFER, inkTmpFbo);
         gl.viewport(0, 0, pw, ph);
         gl.useProgram(inkEdtXProg);
-        gl.uniform1i(gl.getUniformLocation(inkEdtXProg, 'uInkTex'), 3);
-        gl.uniform2f(gl.getUniformLocation(inkEdtXProg, 'uTexel'), 1 / pw, 1 / ph);
-        gl.uniform1f(gl.getUniformLocation(inkEdtXProg, 'uMaxR'), maxR);
-        const ixLoc = gl.getAttribLocation(inkEdtXProg, 'aPos');
-        gl.bindBuffer(gl.ARRAY_BUFFER, bgBuf);
-        gl.enableVertexAttribArray(ixLoc);
-        gl.vertexAttribPointer(ixLoc, 2, gl.FLOAT, false, 0, 0);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        gl.disableVertexAttribArray(ixLoc);
+        gl.uniform1i(uLoc(inkEdtXProg, 'uInkTex'), 3);
+        gl.uniform2f(uLoc(inkEdtXProg, 'uTexel'), 1 / pw, 1 / ph);
+        gl.uniform1f(uLoc(inkEdtXProg, 'uMaxR'), maxR);
+        withVao('edtX', () => [bind(inkEdtXProg, 'aPos', bgBuf, 2)], () => gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4));
 
         // Vertical EDT + composite over inkBaseTex -> default framebuffer
         gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -4645,17 +5331,12 @@
         gl.activeTexture(gl.TEXTURE3);
         gl.bindTexture(gl.TEXTURE_2D, inkTmpTex);
         gl.useProgram(inkEdtYProg);
-        gl.uniform1i(gl.getUniformLocation(inkEdtYProg, 'uBaseTex'), 2);
-        gl.uniform1i(gl.getUniformLocation(inkEdtYProg, 'uEdtXTex'), 3);
-        gl.uniform2f(gl.getUniformLocation(inkEdtYProg, 'uTexel'), 1 / pw, 1 / ph);
-        gl.uniform1f(gl.getUniformLocation(inkEdtYProg, 'uMaxR'), maxR);
-        gl.uniform1f(gl.getUniformLocation(inkEdtYProg, 'uRadius'), clampedR);
-        const iyLoc = gl.getAttribLocation(inkEdtYProg, 'aPos');
-        gl.bindBuffer(gl.ARRAY_BUFFER, bgBuf);
-        gl.enableVertexAttribArray(iyLoc);
-        gl.vertexAttribPointer(iyLoc, 2, gl.FLOAT, false, 0, 0);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        gl.disableVertexAttribArray(iyLoc);
+        gl.uniform1i(uLoc(inkEdtYProg, 'uBaseTex'), 2);
+        gl.uniform1i(uLoc(inkEdtYProg, 'uEdtXTex'), 3);
+        gl.uniform2f(uLoc(inkEdtYProg, 'uTexel'), 1 / pw, 1 / ph);
+        gl.uniform1f(uLoc(inkEdtYProg, 'uMaxR'), maxR);
+        gl.uniform1f(uLoc(inkEdtYProg, 'uRadius'), clampedR);
+        withVao('edtY', () => [bind(inkEdtYProg, 'aPos', bgBuf, 2)], () => gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4));
       };
 
       // Pass 4b: Exact 2-pass Euclidean circular ink dilation for print-weight hairline lines
@@ -4681,14 +5362,9 @@
         gl.activeTexture(gl.TEXTURE2);
         gl.bindTexture(gl.TEXTURE_2D, hairTex);
         gl.useProgram(silhouetteProg);
-        gl.uniform1i(gl.getUniformLocation(silhouetteProg, 'uHairTex'), 2);
-        gl.uniform2f(gl.getUniformLocation(silhouetteProg, 'uTexel'), 1 / pw, 1 / ph);
-        const silLoc = gl.getAttribLocation(silhouetteProg, 'aPos');
-        gl.bindBuffer(gl.ARRAY_BUFFER, bgBuf);
-        gl.enableVertexAttribArray(silLoc);
-        gl.vertexAttribPointer(silLoc, 2, gl.FLOAT, false, 0, 0);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        gl.disableVertexAttribArray(silLoc);
+        gl.uniform1i(uLoc(silhouetteProg, 'uHairTex'), 2);
+        gl.uniform2f(uLoc(silhouetteProg, 'uTexel'), 1 / pw, 1 / ph);
+        withVao('sil', () => [bind(silhouetteProg, 'aPos', bgBuf, 2)], () => gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4));
 
         const outerLinePx = Math.max(effectiveLinePx * 3.6, 3.8 * resScale);
         runEdtComposite((outerLinePx - 0.5) * 0.55);
@@ -4705,14 +5381,9 @@
         gl.bindTexture(gl.TEXTURE_2D, inkAaTex);
         gl.copyTexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 0, 0, pw, ph);
         gl.useProgram(fxaaProg);
-        gl.uniform1i(gl.getUniformLocation(fxaaProg, 'uSrcTex'), 3);
-        gl.uniform2f(gl.getUniformLocation(fxaaProg, 'uTexel'), 1 / pw, 1 / ph);
-        const fxLoc = gl.getAttribLocation(fxaaProg, 'aPos');
-        gl.bindBuffer(gl.ARRAY_BUFFER, bgBuf);
-        gl.enableVertexAttribArray(fxLoc);
-        gl.vertexAttribPointer(fxLoc, 2, gl.FLOAT, false, 0, 0);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        gl.disableVertexAttribArray(fxLoc);
+        gl.uniform1i(uLoc(fxaaProg, 'uSrcTex'), 3);
+        gl.uniform2f(uLoc(fxaaProg, 'uTexel'), 1 / pw, 1 / ph);
+        withVao('fxaa', () => [bind(fxaaProg, 'aPos', bgBuf, 2)], () => gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4));
       }
 
       gl.activeTexture(gl.TEXTURE0);
@@ -4723,6 +5394,9 @@
     }
 
     function dispose() {
+      clearVaos();
+      surface?.dispose(); toolpath?.dispose();
+      for (const b of [posePos, poseNorm]) if (b) gl.deleteBuffer(b);
       if (meshBuffers) {
         for (const b of Object.values(meshBuffers)) if (b instanceof WebGLBuffer) gl.deleteBuffer(b);
       }
@@ -4815,15 +5489,37 @@
     return `${formatNum(m.value * k, 3)} ${displayUnit}`;
   }
 
-  function draw3DOverlay(overlay, scene, state, cam, cssW, cssH, dpr, { light = false, hoverAxis = '', hoverHit = null, hoverFeature = null } = {}) {
+  /** The camera path seen from outside: its line, its keys, and where the camera is now. */
+  function drawCameraPath(ctx, path, project, light) {
+    ctx.save();
+    ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+    for (const [color, width] of [[light ? 'rgba(255,255,255,0.9)' : 'rgba(10,14,22,0.7)', 5], ['#ff6a38', 2.2]] as [string, number][]) {
+      ctx.strokeStyle = color; ctx.lineWidth = width; ctx.beginPath();
+      let pen = false;
+      for (const p of path.line) { const s = project(p); if (!s) { pen = false; continue; } if (pen) ctx.lineTo(s.x, s.y); else ctx.moveTo(s.x, s.y); pen = true; }
+      ctx.stroke();
+    }
+    const dot = (p, r, fill) => { const s = project(p); if (!s) return; ctx.beginPath(); ctx.arc(s.x, s.y, r, 0, Math.PI * 2); ctx.fillStyle = fill; ctx.fill(); ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.stroke(); };
+    for (const p of path.keys) dot(p, 3.6, '#ff6a38');
+    if (path.now) {
+      const a = project(path.now.eye), b = project(path.now.eye.map((v, i) => v + (path.now.target[i] - v) * 0.22));
+      if (a && b) { ctx.strokeStyle = '#38bdf8'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(a.x, a.y); ctx.lineTo(b.x, b.y); ctx.stroke(); }
+      dot(path.now.eye, 5, '#38bdf8');
+    }
+    ctx.restore();
+  }
+
+  function draw3DOverlay(overlay, scene, state, cam, cssW, cssH, dpr, { light = false, hoverAxis = '', hoverHit = null, hoverFeature = null, readout = null } = {}) {
     const pw = Math.max(1, Math.round(cssW * dpr));
     const ph = Math.max(1, Math.round(cssH * dpr));
     if (overlay.width !== pw || overlay.height !== ph) { overlay.width = pw; overlay.height = ph; }
-    const ctx = overlay.getContext('2d', { willReadFrequently: true });
+    const ctx = overlay.getContext('2d');
     if (!ctx) return [];
     ctx.save();
     ctx.scale(dpr, dpr);
     ctx.clearRect(0, 0, cssW, cssH);
+    const motion = state.motion?.frame ? state.motion : null, loadShown = Boolean(motion && motion.frame.load !== null);
+    const floorH = cssH - (motion?.inset || 0); // what sits along the bottom moves up while the timeline is open
 
     // Highlight area boxes
     for (const box of state.regions) {
@@ -4845,11 +5541,12 @@
     const clip = state.panel === 'section' ? sectionPlane(scene, state) : null;
     if (clip) {
       const b = scene.bounds;
-      const a = clip.axis, u = (a + 1) % 3, v = (a + 2) % 3;
+      for (const cut of [{ axis: state.section.axis, offset: state.section.offset }, ...(state.section.also || [])]) {
+      const a = AXIS_INDEX[cut.axis], u = (a + 1) % 3, v = (a + 2) % 3;
       const pad = Math.max(b.size[u], b.size[v]) * 0.06;
       const corner = (su, sv) => {
         const p = [0, 0, 0];
-        p[a] = state.section.offset;
+        p[a] = cut.offset;
         p[u] = su < 0 ? b.min[u] - pad : b.max[u] + pad;
         p[v] = sv < 0 ? b.min[v] - pad : b.max[v] + pad;
         return projectToScreen(p, cam, cssW, cssH);
@@ -4870,6 +5567,32 @@
         ctx.lineWidth = 1.3;
         ctx.setLineDash([6, 4]);
         ctx.stroke();
+        ctx.restore();
+      }
+      }
+    }
+
+    // Floating starts found by the overhang check
+    for (const spot of state.spots || []) {
+      const at = projectToScreen(spot, cam, cssW, cssH);
+      if (!at) continue;
+      ctx.save();
+      ctx.lineWidth = 3.5; ctx.strokeStyle = 'rgba(255,255,255,0.85)';
+      ctx.beginPath(); ctx.arc(at.x, at.y, 6, 0, Math.PI * 2); ctx.stroke();
+      ctx.lineWidth = 1.75; ctx.strokeStyle = '#ef4444'; ctx.stroke();
+      ctx.restore();
+    }
+
+    // Centre of gravity, while the mass panel is open
+    if (state.panel === 'inspect' && state.massCenter && state.profile === 'engineering') {
+      const at = projectToScreen(state.massCenter, cam, cssW, cssH);
+      if (at) {
+        ctx.save();
+        ctx.beginPath(); ctx.arc(at.x, at.y, 7, 0, Math.PI * 2); ctx.fillStyle = '#ffffff'; ctx.fill();
+        ctx.fillStyle = '#111827';
+        for (const start of [0, Math.PI]) { ctx.beginPath(); ctx.moveTo(at.x, at.y); ctx.arc(at.x, at.y, 7, start, start + Math.PI / 2); ctx.fill(); }
+        ctx.lineWidth = 1.5; ctx.strokeStyle = '#111827';
+        ctx.beginPath(); ctx.arc(at.x, at.y, 7, 0, Math.PI * 2); ctx.stroke();
         ctx.restore();
       }
     }
@@ -4977,6 +5700,48 @@
       }
     }
 
+    // Hover readout: "Hole Ø 6.6 mm"
+    if (readout?.text) {
+      const f = readout.feature;
+      if ((f.kind === 'circle' || f.kind === 'cylinder') && f.center && f.radius && readout.full) {
+        drawCircleRing3D(ctx, toDisplay(state, f.center, f.group ?? -1), f.axisDir || f.normal, f.radius, cam, cssW, cssH, '#7dd3fc', [4, 3]);
+      }
+      drawCalloutPill(ctx, Math.max(80, Math.min(cssW - 80, readout.x)), Math.max(16, readout.y - 22), readout.text, light);
+    }
+
+    if (motion && window.cadMotion) {
+      const project = (p) => projectToScreen(p, cam, cssW, cssH);
+      if (motion.path) drawCameraPath(ctx, motion.path, project, light);
+      window.cadMotion.drawOverlay(ctx, scene, { w: cssW, h: floorH, light, project, pose: state.pose?.positions || null, frame: motion.frame, analysis: state.analysis, ...motion.marks });
+    }
+
+    // Heatmap legend, on the canvas so captures carry it (the open panel shows its own)
+    if (state.analysis && !loadShown && !['inspect', 'compare', 'design'].includes(state.panel)) {
+      const rows = state.analysis.legend, x = 12, top = floorH - 92 - rows.length * 14;
+      ctx.save();
+      ctx.font = '600 10.5px system-ui, sans-serif'; ctx.textBaseline = 'middle';
+      const wide = Math.max(...rows.map(([, label]) => ctx.measureText(label).width)) + 28;
+      ctx.fillStyle = light ? 'rgba(255,255,255,0.78)' : 'rgba(16,19,28,0.66)';
+      ctx.beginPath(); ctx.roundRect?.(x, top - 5, wide, rows.length * 14 + 8, 8) ?? ctx.rect(x, top - 5, wide, rows.length * 14 + 8); ctx.fill();
+      rows.forEach(([color, label], i) => {
+        const y = top + 6 + i * 14;
+        ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x + 11, y, 4, 0, Math.PI * 2); ctx.fill();
+        ctx.fillStyle = lineInk; ctx.fillText(label, x + 20, y + 0.5);
+      });
+      ctx.restore();
+    }
+
+    // Scale bar for scans (true at the orbit centre)
+    if (state.profile === 'spatial' && window.cadAnalysis) {
+      const length = window.cadAnalysis.niceLength(cam.worldPerPx * Math.min(140, cssW * 0.24)), px = length / cam.worldPerPx, x = 98, y = floorH - 20;
+      ctx.save();
+      ctx.strokeStyle = lineInk; ctx.fillStyle = lineInk; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.moveTo(x, y - 5); ctx.lineTo(x, y); ctx.lineTo(x + px, y); ctx.lineTo(x + px, y - 5); ctx.stroke();
+      ctx.font = '600 10.5px system-ui, sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText(`${Number(length.toPrecision(3)).toLocaleString('en-US')} ${scene.unit || 'mm'}`, x + px / 2, y - 8);
+      ctx.restore();
+    }
+
     // Live 3D surface-aligned brush/eraser cursor ring
     if ((state.tool === 'brush' || state.tool === 'eraser') && hoverHit) {
       const rWorld = scene.bounds.radius * (state.brushRatio || 0.025);
@@ -4986,7 +5751,7 @@
 
     // Integrated 3D ViewCube + XYZ triad (bottom-left)
     const upAxis = normUpAxis(state.upAxis);
-    const cx = 48, cy = cssH - 48, s = 17, camD = 6.2;
+    const cx = 48, cy = floorH - 48, s = 17, camD = 6.2;
     const projCube = (p) => {
       const px = dot3(p, cam.right);
       const py = dot3(p, cam.up);
@@ -5118,11 +5883,12 @@
     for (const leg of triadLegs) if (leg.zMid >= 0) drawTriadLeg(leg, 0.92);
     ctx.restore();
 
-    // Dimensions pill (bottom-right)
-    const dimText = `${formatBounds(scene.bounds, false)} ${scene.unit || 'mm'}`;
+    // Leave room for the compact toolbar and avoid dimensioning the exaggerated solver mesh.
+    if ((cssW <= 380 && ['design', 'inspect', 'motion'].includes(state.panel)) || (motion && cssW <= 460) || loadShown) { ctx.restore(); return gizmoHits; }
+    const dimText = scene.fea ? 'Deformation ×' + (Number.isFinite(scene.fea.meta.deformation_scale) ? scene.fea.meta.deformation_scale : '?') : `${formatBounds(scene.bounds, false)} ${scene.unit || 'mm'}`;
     ctx.font = '500 10px ui-monospace, SFMono-Regular, Menlo, monospace';
     const tw = ctx.measureText(dimText).width;
-    const bx = cssW - tw - 22, by = cssH - 28, bw = tw + 14, bh = 18;
+    const bx = cssW - tw - 22, by = floorH - 28, bw = tw + 14, bh = 18;
     ctx.fillStyle = light ? 'rgba(255, 255, 255, 0.58)' : 'rgba(18, 21, 30, 0.52)';
     ctx.strokeStyle = light ? 'rgba(15, 23, 42, 0.09)' : 'rgba(255, 255, 255, 0.09)';
     ctx.lineWidth = 1;
@@ -6615,9 +7381,18 @@
   }
 
   // ---------- Viewport Widget ----------
-  function createViewport({ uri, name, filePath = '', formatOverride = '', size, compact = false, initialCamera = null, sourceHint = '', onMarkup, onAttachView, onAnswerSelection, onBlenderRender }) {
-    const hooks = { onMarkup, onAttachView, onAnswerSelection, onBlenderRender };
+  const PROFILE_ICONS = {
+    engineering: cadSvg('<path d="M8 1.9l5.2 3v6.2L8 14.1l-5.2-3V4.9z"/><path d="M2.8 4.9L8 7.9l5.2-3M8 7.9v6.2"/>'),
+    lookdev: CAD_ICONS.pbr,
+    print: CAD_ICONS.layers,
+    spatial: CAD_ICONS.points,
+    machine: CAD_ICONS.program,
+  };
+
+  function createViewport({ uri, name, filePath = '', formatOverride = '', size, compact = false, initialCamera = null, sourceHint = '', onMarkup, onAttachView, onAnswerSelection, onBlenderRender, onOpenSlicer = null }) {
+    const hooks = { onMarkup, onAttachView, onAnswerSelection, onBlenderRender, onOpenSlicer };
     const sourcePath = filePath || '';
+    const storeKey = sourcePath || name || '';
     const isBlendFile = /\.blend$/i.test(sourcePath || name || '');
     const canBlenderRender = () => Boolean(hooks.onBlenderRender && sourcePath && BLENDER_RENDER_EXT_RE.test(sourcePath));
     const root = el('div', `cad-viewport is-loading${compact ? ' is-compact' : ''}`);
@@ -6628,6 +7403,11 @@
     const overlay = document.createElement('canvas');
     overlay.className = 'cad-overlay';
     overlay.setAttribute('aria-hidden', 'true');
+    // WebGL2 layer for passes the WebGPU backend does not have; the main canvas keeps all input.
+    const surfaceCanvas = document.createElement('canvas');
+    surfaceCanvas.className = 'cad-surface-canvas';
+    surfaceCanvas.setAttribute('aria-hidden', 'true');
+    surfaceCanvas.hidden = true;
     const status = el('div', 'cad-status is-loading', 'Loading CAD model…');
 
     const hud = el('div', 'cad-hud');
@@ -6679,10 +7459,27 @@
     const blenderBadgeRight = el('span', 'cad-blender-tag is-right', 'Cycles');
     blenderLayer.append(blenderImg, blenderDivider, blenderBadgeLeft, blenderBadgeRight);
 
+    // Split view against the previous revision of the file
+    const compareLayer = el('div', 'cad-compare-layer');
+    compareLayer.hidden = true;
+    const compareCanvas = document.createElement('canvas');
+    compareCanvas.className = 'cad-compare-canvas';
+    const compareDivider = el('div', 'cad-compare-divider');
+    compareDivider.setAttribute('role', 'slider');
+    compareDivider.setAttribute('aria-label', 'Compare the previous and current version');
+    compareDivider.setAttribute('aria-valuemin', '5');
+    compareDivider.setAttribute('aria-valuemax', '95');
+    compareDivider.tabIndex = 0;
+    compareDivider.innerHTML = '<span class="cad-blender-handle" aria-hidden="true"></span>';
+    const compareTags = [el('span', 'cad-compare-tag is-left', 'Before'), el('span', 'cad-compare-tag is-right', 'After')];
+    compareLayer.append(compareCanvas, compareDivider, ...compareTags);
+
+    const profileSlot = el('div', 'cad-profile');
+    profileSlot.hidden = true;
     const blenderBar = el('div', 'cad-blender-bar');
     blenderBar.hidden = true;
 
-    stage.append(canvas, overlay, blenderLayer, status, hud, toolDrawer, assemblyMenu, noteBadge, selActions, blenderBar);
+    stage.append(canvas, surfaceCanvas, compareLayer, overlay, blenderLayer, status, hud, toolDrawer, assemblyMenu, noteBadge, selActions, profileSlot, blenderBar);
     root.tabIndex = 0;
     root.setAttribute('role', 'group');
     root.setAttribute('aria-label', `CAD preview of ${name}. Arrow keys move the view, plus and minus zoom, Home resets.`);
@@ -6730,8 +7527,29 @@
       explode: { on: false, axis: '', amount: 1 },
       explodeOffsets: null as Float32Array | null,
       explodeVersion: 0,
+      explodeShadowVersion: 0,
       explodeShadows: null as any,
       frame: null as any,
+      profile: 'engineering',
+      profileAuto: true,
+      look: { channel: 'lit', matcap: 'clay', environment: 'studio', lightYaw: 0, exposure: 1, wire: false, ...(initialCamera?.look || {}) } as Record<string, any>,
+      points: { size: 2, budget: 1, splatScale: 1, asPoints: false },
+      cloudColors: null as Uint8Array | null,
+      analysis: null as any, // heatmap or diff result; its colours sit under the user's own paint
+      displayPaint: null as Float32Array | null,
+      spots: null as number[][] | null,
+      healthLines: null as Float32Array | null,
+      ghost: null as Float32Array | null,
+      bedLines: null as Float32Array | null,
+      massCenter: null as number[] | null,
+      material: '',
+      pose: null as any,
+      motion: null as any,
+      turntable: false,
+      sceneCamera: null as any,
+      previous: null as any,
+      compare: null as string | null, // 'diff' | 'split'
+      compareSplit: 50,
       blender: {
         style: isBlendFile ? 'scene' : 'daylight_editorial',
         quality: 'draft',
@@ -6749,6 +7567,13 @@
     let previewImg = null;
     let webGpuCtx = null;
     let glRenderer = null;
+    let surfaceRenderer = null;
+    let compareRenderer = null;
+    let panels = null;
+    let timeline = null;
+    let program = null; // playback and panel of a G-code file
+    let displayPaintFor = null, displayPaintVersion = -1, cloudPaintVersion = 0;
+    let readout = null, readoutTimer = 0;
     let lastCam = null;
     let last2DHit = { view: null };
     let last2DStaticKey = '';
@@ -6772,10 +7597,17 @@
     let viewBtns: Record<string, HTMLButtonElement> = {};
     let disposed = false;
     let raf = 0;
+    const canvasSize = { w: 0, h: 0 };
 
     const isLight = () => document.body.classList.contains('vscode-light') || document.body.classList.contains('vscode-high-contrast-light');
 
+    let ensureAssemblyMenu: (() => void) | null = null;
     const setAssemblyOpen = (open) => {
+      if (open && ensureAssemblyMenu) {
+        const build = ensureAssemblyMenu;
+        ensureAssemblyMenu = null;
+        build();
+      }
       assemblyMenu.hidden = !open;
       if (open) {
         assemblyMenu.style.top = `${Math.max(44, (hud.offsetTop || 10) + (hud.offsetHeight || 28) + 6)}px`;
@@ -6809,11 +7641,20 @@
       state.redoStack.length = 0;
     };
 
+    const ensureFillPaint = () => {
+      if (!state.fillPaint && scene?.mode === '3d') {
+        state.fillPaint = new Float32Array(Math.max(1, scene.triParts.length * 3) * 4);
+      }
+      return state.fillPaint;
+    };
+
     const applyUndoSnapshot = (snap) => {
       if (!snap) return;
-      if (state.fillPaint && snap.fillPaint) {
-        if (state.fillPaint.length === snap.fillPaint.length) state.fillPaint.set(snap.fillPaint);
+      if (snap.fillPaint) {
+        if (state.fillPaint && state.fillPaint.length === snap.fillPaint.length) state.fillPaint.set(snap.fillPaint);
         else state.fillPaint = new Float32Array(snap.fillPaint);
+      } else if (state.fillPaint) {
+        state.fillPaint.fill(0);
       }
       state.brushStrokes = snap.brushStrokes.slice();
       state.filledFaces = snap.filledFaces.slice();
@@ -6889,17 +7730,86 @@
       }
     };
 
-    const explodeChanged = () => {
+    let lastExplodeShadowAt = 0;
+    const explodeChanged = (throttleShadow = false) => {
       state.explodeVersion += 1;
+      const now = performance.now();
+      if (!throttleShadow || now - lastExplodeShadowAt >= 90) {
+        state.explodeShadowVersion = state.explodeVersion;
+        lastExplodeShadowAt = now;
+      }
       const o = state.explodeOffsets;
       state.frame = o ? explodedFrame(scene, o, state.hiddenParts) : null;
-      state.explodeShadows = o ? explodedShadows(scene, o, state.upAxis, state.hiddenParts) : null;
+    };
+
+    const profileDef = () => window.cadAnalysis?.PROFILES[state.profile] || null;
+    const projectionFor = (mode) => normProjection(styleProjectionsMap()[mode]) || (isLineMode(mode) ? 'isometric' : profileDef()?.projection || defaultProjectionForStyle(mode));
+    const needsWebGL = () => Boolean(window.cadLookdev?.needsSurface(scene, state) || state.bedLines || (state.section.on && state.projection === 'isometric'));
+
+    /** Analysis colours with the user's own paint on top. */
+    const syncDisplayPaint = () => {
+      const base = state.analysis?.paint;
+      if (!base) { state.displayPaint = null; displayPaintFor = null; return; }
+      if (displayPaintFor === base && displayPaintVersion === state.paintVersion) return;
+      displayPaintFor = base; displayPaintVersion = state.paintVersion;
+      if (!state.filledFaces.length || !state.fillPaint) { state.displayPaint = base; return; }
+      const out = new Float32Array(base), own = state.fillPaint;
+      for (let o = 0; o < own.length; o += 4) if (own[o + 3] > 0.5) { out[o] = own[o]; out[o + 1] = own[o + 1]; out[o + 2] = own[o + 2]; out[o + 3] = own[o + 3]; }
+      state.displayPaint = out;
+    };
+
+    // Clouds have no surface to put decals on: strokes tint the points themselves.
+    const tintCloud = (a, b, radius, rgb) => {
+      const { positions: P, count, colors } = scene.cloud, out = state.cloudColors || new Uint8Array(colors);
+      const ab = sub3(b, a), len2 = Math.max(1e-12, dot3(ab, ab)), r2 = radius * radius, c = rgb.map((v) => Math.round(v * 255));
+      for (let i = 0; i < count; i++) {
+        const x = P[i * 3] - a[0], y = P[i * 3 + 1] - a[1], z = P[i * 3 + 2] - a[2];
+        const t = Math.max(0, Math.min(1, (x * ab[0] + y * ab[1] + z * ab[2]) / len2)), dx = x - ab[0] * t, dy = y - ab[1] * t, dz = z - ab[2] * t;
+        if (dx * dx + dy * dy + dz * dz <= r2) { out[i * 4] = c[0]; out[i * 4 + 1] = c[1]; out[i * 4 + 2] = c[2]; }
+      }
+      state.cloudColors = out.subarray(0); // a new view tells the renderer to upload again
+    };
+    const stamp = (stroke, a, b, rgb) => {
+      if (!scene.cloud || a.triIdx < 0) { if (scene.cloud) { tintCloud(a.point, b.point, stroke.radius, rgb); cloudPaintVersion = state.decalVersion + 1; } return; }
+      stampBrushSegment(scene, a, b, stroke.radius, rgb, stroke.pos, stroke.norm, stroke.ao, stroke.col, stroke.group);
+    };
+    const syncCloudPaint = () => {
+      if (!scene.cloud || cloudPaintVersion === state.decalVersion) return;
+      cloudPaintVersion = state.decalVersion;
+      state.cloudColors = null;
+      for (const s of state.brushStrokes) if (!s.pos.length) s.points.forEach((p, i) => tintCloud(s.points[Math.max(0, i - 1)], p, s.radius, hexToRgb01(s.color)));
+    };
+
+    let lastCompareTagW = -1, lastCompareTagH = -1, compareWasOn = false;
+    /** The previous revision under the current camera, for the split view. */
+    const drawPrevious = (w, h, dpr, light) => {
+      const on = Boolean(state.compare === 'split' && state.previous);
+      compareLayer.hidden = !on;
+      if (!on) { compareWasOn = false; return; }
+      compareRenderer ||= createWebGLRenderer(compareCanvas);
+      compareRenderer?.render(state.previous, previousState(), w, h, dpr, light);
+      if (!compareWasOn || lastCompareTagW !== w || lastCompareTagH !== h) {
+        compareWasOn = true; lastCompareTagW = w; lastCompareTagH = h;
+        const tagTop = `${Math.max(44, (hud.offsetTop || 10) + (hud.offsetHeight || 28) + 8)}px`;
+        for (const tag of compareTags) tag.style.top = tagTop;
+      }
+    };
+    const previousState = () => ({
+      ...state, frame: state.frame || { center: scene.bounds.center, radius: scene.bounds.radius }, fillPaint: null, fillPreview: null, displayPaint: null, brushStrokes: [], paintVersion: 0, decalVersion: 0,
+      selectedParts: new Set(), hiddenParts: new Set(), explodeOffsets: null, explodeShadows: null, pose: null, ghost: null, healthLines: null, cloudColors: null,
+      ...timeline?.previous(state.previous),
+    });
+    const setCompareSplit = (pct) => {
+      state.compareSplit = Math.max(5, Math.min(95, Math.round(pct)));
+      compareCanvas.style.clipPath = `inset(0 ${100 - state.compareSplit}% 0 0)`;
+      compareDivider.style.left = `${state.compareSplit}%`;
+      compareDivider.setAttribute('aria-valuenow', String(state.compareSplit));
     };
 
     let firstFrameTiming: ReturnType<typeof createCadFirstFrameTiming> | undefined;
     const draw = () => {
       raf = 0;
-      if (disposed || !scene) return;
+      if (disposed || !scene || filming) return;
       let more = false;
       if (anim) {
         const t = Math.min(1, (performance.now() - anim.t0) / anim.dur);
@@ -6920,32 +7830,49 @@
         const out = state.explodeOffsets?.length === to.length ? state.explodeOffsets : new Float32Array(to.length);
         for (let i = 0; i < to.length; i++) out[i] = from[i] + (to[i] - from[i]) * e;
         state.explodeOffsets = out;
-        if (t >= 1) {
+        const finished = t >= 1;
+        if (finished) {
           if (explodeAnim.collapse) state.explodeOffsets = null;
           explodeAnim = null;
         } else more = true;
-        explodeChanged();
+        explodeChanged(!finished);
       }
-      if (more) raf = requestAnimationFrame(draw);
-      const rect = canvas.getBoundingClientRect();
+      let rw = canvasSize.w, rh = canvasSize.h;
+      if (rw <= 0 || rh <= 0) {
+        const rect = canvas.getBoundingClientRect();
+        rw = rect.width; rh = rect.height;
+      }
+      if (panels && rw > 0 && panels.tick(performance.now())) more = true;
+      if (timeline && rw > 0 && timeline.tick(performance.now())) more = true;
+      if (state.motion) state.motion.path = timeline?.path() || null;
+      if (more && !raf) raf = requestAnimationFrame(draw);
       const isCompact = root.classList.contains('is-compact');
-      const w = Math.max(160, Math.round(rect.width || (isCompact ? 420 : 780)));
-      const h = Math.max(140, Math.round(rect.height || (isCompact ? 250 : 480)));
+      const w = Math.max(160, Math.round(rw || (isCompact ? 420 : 780)));
+      const h = Math.max(140, Math.round(rh || (isCompact ? 250 : 480)));
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const light = isLight();
 
       if (scene.mode === '3d') {
         // Use the existing layout read; do not time hidden or detached frames.
-        const firstFrameStart = firstFrameTiming && root.isConnected && rect.width > 0 && rect.height > 0
+        const firstFrameStart = firstFrameTiming && root.isConnected && rw > 0 && rh > 0
           ? firstFrameTiming.beginFrame() : null;
+        const surfaceNeeded = needsWebGL();
         if (!glRenderer) {
+          if (surfaceNeeded) webGpuCtx = null; // no reason to start on WebGPU and stack a second canvas
           glRenderer = (webGpuCtx ? createWebGPURenderer(canvas, webGpuCtx) : null) || createWebGLRenderer(canvas);
           syncViewButtons();
         }
         if (glRenderer) {
-          updateFillPreview(rect, w, h);
-          lastCam = glRenderer.render(scene, state, w, h, dpr, light);
-          gizmoHits = draw3DOverlay(overlay, scene, state, lastCam, w, h, dpr, { light: light || isLineMode(state.renderMode), hoverAxis, hoverHit, hoverFeature });
+          syncDisplayPaint();
+          syncCloudPaint();
+          updateFillPreview(w, h);
+          const onSurface = surfaceNeeded && glRenderer.isWebGPU;
+          if (onSurface) surfaceRenderer ||= createWebGLRenderer(surfaceCanvas);
+          const renderer = onSurface && surfaceRenderer ? surfaceRenderer : glRenderer;
+          if (surfaceCanvas.hidden === (renderer === surfaceRenderer)) { surfaceCanvas.hidden = renderer !== surfaceRenderer; syncViewButtons(); }
+          lastCam = renderer.render(scene, state, w, h, dpr, light);
+          drawPrevious(w, h, dpr, light);
+          gizmoHits = draw3DOverlay(overlay, scene, state, lastCam, w, h, dpr, { light: light || isLineMode(state.renderMode), hoverAxis, hoverHit, hoverFeature, readout });
           overlay.hidden = false;
           if (firstFrameTiming && firstFrameStart !== null) {
             firstFrameTiming.finishFrame(firstFrameStart, {
@@ -7047,6 +7974,7 @@
     };
 
     const animateView = (targetSpec) => {
+      leaveSceneCamera();
       const target = typeof targetSpec === 'string' ? PRESET_VIEWS[targetSpec] : targetSpec;
       if (!target) return;
       const toYaw = shortestAngle(state.yaw, target.yaw);
@@ -7071,7 +7999,7 @@
       const section = state.section.on
         ? (state.section.plane
           ? `plane [${state.section.plane.n.map((v) => formatNum(v, 3)).join(', ')}] = ${formatNum(state.section.plane.d * unitScale(scene.unit || 'mm', displayUnit), 2)} ${displayUnit}`
-          : `${state.section.axis.toUpperCase()} = ${formatNum(state.section.offset * unitScale(scene.unit || 'mm', displayUnit), 2)} ${displayUnit}, ${state.section.sign > 0 ? '+' : '−'}${state.section.axis.toUpperCase()} side removed`)
+          : `${state.section.axis.toUpperCase()} = ${formatNum(state.section.offset * unitScale(scene.unit || 'mm', displayUnit), 2)} ${displayUnit}, ${state.section.sign > 0 ? '+' : '−'}${state.section.axis.toUpperCase()} side removed${(state.section.also || []).map((c) => ` and ${c.axis.toUpperCase()} = ${formatNum(c.offset * unitScale(scene.unit || 'mm', displayUnit), 2)} ${displayUnit}`).join('')}${state.section.also?.length ? ` (${state.section.also.length > 1 ? 'corner' : 'quarter'} cut)` : ''}`)
         : '';
       const exploded = state.explode.on ? `along ${state.explode.axis.toUpperCase()} at ${Math.round(state.explode.amount * 100)}%` : '';
       const view = scene.mode === '3d'
@@ -7110,7 +8038,7 @@
         format: scene.format,
         mode: scene.mode,
         unit: displayUnit,
-        view,
+        view: [view, panels?.designSummary()].filter(Boolean).join(' · '),
         selectedParts: selectedNames,
         regionCount: state.regions.length,
         bounds: `${formatBounds(scene.bounds, scene.mode === '2d')} ${scene.unit || 'mm'}`,
@@ -7118,12 +8046,22 @@
         triCount: scene.stats.triangles,
         edgeCount: scene.stats.edges,
         renderer: glRenderer?.backend || (scene.mode === '3d' ? 'WebGL' : '2D'),
+        ...(scene.mode === '3d' ? { profile: state.profile } : {}),
+        ...(state.renderMode === 'pbr' && state.look.channel !== 'lit' ? { channel: state.look.channel } : {}),
+        ...(state.analysis ? { check: { kind: state.analysis.kind, summary: state.analysis.summary, stats: state.analysis.stats } } : {}),
+        ...(scene.cloud ? { points: scene.cloud.count } : {}),
         measurements,
         paintedRegions,
         ...(section ? { section } : {}),
         ...(exploded ? { exploded } : {}),
+        ...(scene.mode === '3d' && window.cadMotion ? { camera: exactCamera() } : {}),
+        ...(state.hiddenParts.size && scene.mode === '3d' ? { hiddenParts: [...state.hiddenParts].slice(0, 40).map((i) => scene.parts[i]?.name).filter(Boolean) } : {}),
+        ...(timeline?.describe() ? { motion: timeline.describe() } : {}),
+        ...(program ? { program: program.describe() } : {}),
       };
     };
+    const viewCamera = () => computeCamera(scene, state, canvasSize.w || 780, canvasSize.h || 480);
+    const exactCamera = () => window.cadMotion.describeCamera(viewCamera(), scene, { upAxis: normUpAxis(state.upAxis), file: storeKey });
 
     const cropCanvasToContent = (srcCanvas, { padPx = 8, tolerance = 14 } = {}) => {
       const w = srcCanvas.width, h = srcCanvas.height;
@@ -7166,8 +8104,11 @@
       };
     };
 
+    let filming = false; // the screen rests while a film is rendered
+    let filmGl: { canvas: HTMLCanvasElement, renderer: any } | null = null;
     const captureView = async (reqW = 1280, reqH = 800, options: CadCaptureOptions = {}) => {
       if (!scene) return null;
+      if (!options.film) program?.finish();
       const MAX_DIM = 8192;
       const MAX_SINGLE_TILE = 4096;
       const TILE_SIZE = 2048;
@@ -7186,15 +8127,20 @@
       const ctx = out.getContext('2d');
       let frameInfo = null;
       if (scene.mode === '3d') {
-        const tmpGl = document.createElement('canvas');
-        const renderer = createWebGLRenderer(tmpGl);
+        const tmpGl = filmGl?.canvas || document.createElement('canvas');
+        const renderer = filmGl?.renderer || createWebGLRenderer(tmpGl);
+        filmGl = renderer && options.keepRenderer ? { canvas: tmpGl, renderer } : null;
         if (renderer) {
+          await window.cadLookdev?.prepareImages(scene);
+          syncDisplayPaint();
+          syncCloudPaint();
           const snapState = {
             ...state,
             dragging: false,
             tool: 'orbit',
             measurePickA: null,
             panel: null,
+            ...(state.motion ? { motion: { ...state.motion, inset: 0, path: null } } : {}),
             ...(zoomOverride != null ? { zoom: zoomOverride } : {}),
             ...(lineWidth != null ? { hairlineWidth: lineWidth } : {}),
           };
@@ -7249,19 +8195,36 @@
             ctx.imageSmoothingQuality = 'high';
             ctx.drawImage(fullCanvas, 0, 0, rw, rh, 0, 0, w, h);
           }
+          if (state.compare === 'split' && state.previous && !needsTiling) {
+            // Same split as on screen: previous revision on the left of the divider.
+            await window.cadLookdev?.prepareImages(state.previous);
+            const oldGl = document.createElement('canvas'), oldRenderer = createWebGLRenderer(oldGl);
+            if (oldRenderer) {
+              oldRenderer.render(state.previous, { ...previousState(), frame: snapState.frame || { center: scene.bounds.center, radius: scene.bounds.radius }, panel: null }, w, h, 1, isLight());
+              const x = Math.round(w * state.compareSplit / 100);
+              ctx.drawImage(oldGl, 0, 0, x, h, 0, 0, x, h);
+              ctx.fillStyle = 'rgba(255,255,255,0.88)'; ctx.fillRect(x - 1, 0, 2, h);
+              oldRenderer.dispose();
+            }
+          }
           if (!noOverlay) {
             const tmpOv = document.createElement('canvas');
             const ovCam = renderScale > 1 || needsTiling ? computeCamera(scene, snapState, w, h) : cam;
             draw3DOverlay(tmpOv, scene, snapState, ovCam, w, h, 1, { light: isLight() || isLineMode(snapState.renderMode) });
             ctx.drawImage(tmpOv, 0, 0);
           }
-          renderer.dispose();
+          if (options.film && options.labels && state.motion?.frame) {
+            const filmCam = renderScale > 1 || needsTiling ? computeCamera(scene, snapState, w, h) : cam;
+            window.cadMotion.drawOverlay(ctx, scene, { w, h, light: isLight() || isLineMode(snapState.renderMode), project: (p) => projectToScreen(p, filmCam, w, h), pose: state.pose?.positions || null, frame: state.motion.frame, analysis: state.analysis, ...state.motion.marks, film: true });
+          }
+          if (!filmGl) renderer.dispose();
         }
       } else {
         const snap2D = { ...state, dragging: false, ...(zoomOverride != null ? { zoom: zoomOverride } : {}) };
         if (noOverlay) render2DStatic(out, scene, snap2D, w, h, 1, { light: isLight(), previewImg });
         else render2DScene(out, scene, snap2D, w, h, 1, { light: isLight(), previewImg, isCapture: true });
       }
+      if (options.film) return { canvas: out };
       let cropped = false;
       let contentBounds = null;
       if (cropToContent) {
@@ -7295,9 +8258,15 @@
     // ---- Section view + exploded view + viewer settings ----
     const reducedMotion = () => !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
     const cameraDir = () => displayToModel([Math.sin(state.yaw) * Math.cos(state.pitch), -Math.cos(state.yaw) * Math.cos(state.pitch), Math.sin(state.pitch)], state.upAxis);
-    const caps = () => glRenderer?.caps || { section: true, explode: true };
+    const caps = () => (surfaceCanvas.hidden ? glRenderer : surfaceRenderer)?.caps || { section: true, explode: true };
 
+    const profileModes = () => profileDef()?.modes || RENDER_MODES;
     const syncViewButtons = () => {
+      viewBtns.motion?.setAttribute('aria-pressed', String(Boolean(state.motion)));
+      for (const kind of ['design', 'inspect', 'snapshots', 'look', 'layers', 'points', 'compare']) {
+        const b = viewBtns[kind];
+        if (b) b.setAttribute('aria-pressed', String(state.panel === kind || (kind === 'inspect' && Boolean(state.analysis) && state.analysis.kind !== 'diff') || (kind === 'compare' && Boolean(state.compare))));
+      }
       const sec = viewBtns.section, exp = viewBtns.explode, cfg = viewBtns.settings, bl = viewBtns.blender;
       if (bl) {
         const active = state.panel === 'blender' || state.blender.busy || Boolean(state.blender.uri && state.blender.view !== '3d');
@@ -7333,7 +8302,7 @@
       }
       if (viewBtns.renderMode) {
         const b = viewBtns.renderMode;
-        const tip = `Shading: ${MODE_LABELS[state.renderMode]} (click to cycle Studio / Clay / X-Ray / Wireframe / Hairline / Cartoon)`;
+        const tip = `Shading: ${MODE_LABELS[state.renderMode]} (click to cycle ${profileModes().map((m) => MODE_LABELS[m]).join(' / ')})`;
         b.innerHTML = CAD_ICONS[state.renderMode];
         b.title = tip;
         b.setAttribute('aria-label', tip);
@@ -7371,9 +8340,9 @@
     const setRenderMode = (mode) => {
       if (!RENDER_MODES.includes(mode)) return;
       state.renderMode = mode;
-      state.projection = savedProjectionForStyle(mode);
+      state.projection = projectionFor(mode);
       syncViewButtons();
-      if (state.panel === 'settings') buildToolDrawer();
+      if (state.panel === 'settings' || state.panel === 'look') buildToolDrawer();
       schedule();
     };
 
@@ -7388,6 +8357,8 @@
         return;
       }
       state.upAxis = next;
+      syncBed();
+      if (state.analysis && ['overhang', 'draft'].includes(state.analysis.kind)) void panels?.runCheck(state.analysis.kind);
       anim = null;
       if (scene && state.explode.on) {
         explodeAnim = null;
@@ -7425,12 +8396,21 @@
     };
 
     const setSectionAxis = (axis) => {
-      const a = AXIS_INDEX[axis];
+      const a = AXIS_INDEX[axis], cuts = 1 + (state.section.also?.length || 0);
       state.section.plane = null;
+      state.section.also = [];
       state.section.axis = axis;
       const visBounds = computeVisibleBounds(scene, { hiddenParts: state.hiddenParts }) || scene.bounds;
       state.section.offset = visBounds.center[a];
       state.section.sign = cameraDir()[a] >= 0 ? 1 : -1; // cut away the half facing the camera
+      if (cuts > 1) setSectionCuts(cuts);
+    };
+    /** 1 = half, 2 = quarter, 3 = corner section, all through the visible middle and opening toward the camera. */
+    const setSectionCuts = (cuts) => {
+      const dir = cameraDir(), center = (computeVisibleBounds(scene, { hiddenParts: state.hiddenParts }) || scene.bounds).center;
+      const rest = ['x', 'y', 'z'].filter((a) => a !== state.section.axis).sort((a, b) => Number(a === state.upAxis) - Number(b === state.upAxis));
+      state.section.plane = null;
+      state.section.also = rest.slice(0, Math.max(0, cuts - 1)).map((axis) => ({ axis, offset: center[AXIS_INDEX[axis]], sign: dir[AXIS_INDEX[axis]] >= 0 ? 1 : -1 }));
     };
 
     const setSection = (on: boolean, opts: CadSectionOptions = {}) => {
@@ -7447,6 +8427,7 @@
         const absN = [Math.abs(n[0]), Math.abs(n[1]), Math.abs(n[2])];
         state.section.axis = absN[0] >= absN[1] && absN[0] >= absN[2] ? 'x' : absN[1] >= absN[2] ? 'y' : 'z';
         state.section.plane = { n, d: Number(opts.plane.d) || 0 };
+        state.section.also = [];
         state.section.offset = Number(opts.plane.d) || 0;
         state.section.sign = 1;
         state.section.ready = true;
@@ -7454,6 +8435,7 @@
         if (opts.axis) setSectionAxis(opts.axis);
         if (Number.isFinite(opts.offset)) state.section.offset = opts.offset;
         if (opts.sign) state.section.sign = opts.sign < 0 ? -1 : 1;
+        if (Number.isFinite(opts.cuts)) setSectionCuts(Math.max(1, Math.min(3, opts.cuts)));
       }
       state.section.on = !!on;
       if (!on) state.section.plane = null;
@@ -7501,7 +8483,18 @@
 
     // Off → on with controls; on but hidden → show controls; on with controls → off.
     const toggleView = (kind) => {
-      if (kind === 'settings' || kind === 'blender') {
+      if (kind === 'motion') {
+        if (state.motion && state.panel === 'motion') { timeline.close(); viewBtns.motion?.focus(); return; }
+        if (state.tool !== 'orbit') setTool('orbit');
+        if (!timeline?.open()) return;
+        state.panel = 'motion';
+        syncViewButtons(); buildToolDrawer(); schedule();
+        return;
+      }
+      // Design sliders rebuild the mesh the timeline is animating.
+      if (kind === 'design') timeline?.close();
+      if (kind === 'settings' || kind === 'blender' || panels?.has(kind)) {
+        if (state.tool !== 'orbit') setTool('orbit', state.panel);
         state.panel = state.panel === kind ? null : kind;
         syncViewButtons();
         buildToolDrawer();
@@ -7794,13 +8787,13 @@
       }
     };
 
-    const onDividerPointerDown = (e) => {
+    const dragDivider = (layer, setSplit) => (e) => {
       e.preventDefault();
       e.stopPropagation();
-      const rect = blenderLayer.getBoundingClientRect();
+      const rect = layer.getBoundingClientRect();
       if (!rect.width) return;
       const move = (ev) => {
-        setBlenderSplit(((ev.clientX - rect.left) / rect.width) * 100);
+        setSplit(((ev.clientX - rect.left) / rect.width) * 100);
       };
       const up = () => {
         window.removeEventListener('pointermove', move);
@@ -7811,7 +8804,14 @@
       window.addEventListener('pointerup', up);
       window.addEventListener('pointercancel', up);
     };
-    blenderDivider.addEventListener('pointerdown', onDividerPointerDown);
+    blenderDivider.addEventListener('pointerdown', dragDivider(blenderLayer, setBlenderSplit));
+    compareDivider.addEventListener('pointerdown', dragDivider(compareLayer, setCompareSplit));
+    compareDivider.addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault(); e.stopPropagation();
+      setCompareSplit(state.compareSplit + (e.key === 'ArrowLeft' ? -5 : 5));
+    });
+    setCompareSplit(50);
     blenderDivider.addEventListener('keydown', (e) => {
       if (e.key === 'ArrowLeft') { e.preventDefault(); setBlenderSplit(state.blender.splitPct - 5); }
       else if (e.key === 'ArrowRight') { e.preventDefault(); setBlenderSplit(state.blender.splitPct + 5); }
@@ -7819,6 +8819,7 @@
 
     const buildViewPanel = () => {
       const unit = scene.unit || 'mm';
+      if (panels?.has(state.panel)) { panels.build(state.panel); return; }
       if (state.panel === 'blender') {
         toolDrawer.append(drawerHead('Blender Cycles'));
         toolDrawer.append(el('div', 'cad-drawer-label', 'Studio lighting'));
@@ -7924,11 +8925,12 @@
         };
 
         toolDrawer.append(drawerHead('Viewer settings'));
-        toolDrawer.append(el('div', 'cad-drawer-label', 'Render style'));
+        if (scene.triParts.length) toolDrawer.append(el('div', 'cad-drawer-label', 'Render style'));
         const modeGrid = el('div', 'cad-drawer-pills is-3');
         modeGrid.setAttribute('role', 'group');
         modeGrid.setAttribute('aria-label', 'Render style');
-        for (const [id, label] of [['studio', 'Studio'], ['hairline', 'Hairline'], ['cartoon', 'Cartoon'], ['clay', 'Clay'], ['xray', 'X-Ray'], ['wireframe', 'Wire']]) {
+        const styles = [['studio', 'Studio'], ['hairline', 'Hairline'], ['cartoon', 'Cartoon'], ['technical', 'Technical'], ['clay', 'Clay'], ['xray', 'X-Ray'], ['wireframe', 'Wire'], ['pbr', 'Materials'], ['matcap', 'MatCap']];
+        for (const [id, label] of scene.triParts.length ? styles : []) {
           const b = drawerPill(label, `${MODE_LABELS[id]} rendering`, () => {
             setRenderMode(id);
             (toolDrawer.querySelector(`[data-render-mode="${id}"]`) as HTMLElement | null)?.focus();
@@ -7938,6 +8940,21 @@
           modeGrid.append(b);
         }
         toolDrawer.append(modeGrid);
+
+        // Tools the profile keeps out of the toolbar stay one step away here.
+        const shown = new Set([...hudRight.querySelectorAll<HTMLElement>('[data-action], .cad-tool-btn')].filter((b) => b.offsetParent).map((b) => b.dataset.action || b.dataset.tool));
+        const extra = [['section', 'Section'], ['explode', 'Explode'], ['inspect', 'Inspect'], ['snapshots', 'Views'], ['layers', 'Layers'], ['look', 'Look'], ['blender', 'Cycles'], ['measure', 'Measure']]
+          .filter(([id]) => !shown.has(id) && (scene.triParts.length || id === 'snapshots') && (id !== 'blender' || canBlenderRender()) && (id !== 'explode' || explodeGroups(scene).active > 1));
+        if (extra.length) {
+          toolDrawer.append(el('div', 'cad-drawer-label', 'More tools'));
+          const more = el('div', 'cad-drawer-pills is-3');
+          for (const [id, label] of extra) {
+            const b = drawerPill(label, `Open ${label}`, () => (id === 'measure' ? setTool('measure') : toggleView(id)));
+            b.dataset.more = id;
+            more.append(b);
+          }
+          toolDrawer.append(more);
+        }
 
         const projHead = el('div', 'cad-drawer-row');
         projHead.append(el('div', 'cad-drawer-label', 'Projection'));
@@ -8081,6 +9098,16 @@
         const sec = state.section;
         const a = AXIS_INDEX[sec.axis];
         toolDrawer.append(drawerHead('Section view'));
+        const cutRow = el('div', 'cad-drawer-pills is-3');
+        cutRow.setAttribute('role', 'group');
+        cutRow.setAttribute('aria-label', 'Cut shape');
+        ['Half', 'Quarter', 'Corner'].forEach((label, i) => {
+          const b = drawerPill(label, `${label} section`, () => { setSection(true, { cuts: i + 1 }); (toolDrawer.querySelector(`[data-cuts="${i + 1}"]`) as HTMLElement | null)?.focus(); });
+          b.dataset.cuts = String(i + 1);
+          b.setAttribute('aria-pressed', String((sec.also?.length || 0) === i));
+          cutRow.append(b);
+        });
+        toolDrawer.append(cutRow);
         toolDrawer.append(axisPills(sec.axis, (axis) => setSection(true, { axis })));
         const lo = scene.bounds.min[a], hi = scene.bounds.max[a];
         const span = Math.max(1e-9, hi - lo);
@@ -8102,8 +9129,18 @@
         rng.addEventListener('input', () => moveCut(lo + (Number(rng.value) / 1000) * span));
         row.append(el('span', 'cad-drawer-label', sec.axis.toUpperCase()), rng, val);
         toolDrawer.append(row);
+        for (const cut of sec.also || []) {
+          const c = AXIS_INDEX[cut.axis], low = scene.bounds.min[c], range = Math.max(1e-9, scene.bounds.max[c] - low);
+          const extraRow = el('div', 'cad-drawer-slider-row'), extraVal = el('span', 'cad-drawer-val', `${formatNum(cut.offset, 1)} ${unit}`), input = document.createElement('input');
+          input.type = 'range'; input.min = '0'; input.max = '1000'; input.step = '1';
+          input.setAttribute('aria-label', `Cut position along ${cut.axis.toUpperCase()}`);
+          input.value = String(Math.round(((cut.offset - low) / range) * 1000));
+          input.addEventListener('input', () => { cut.offset = low + (Number(input.value) / 1000) * range; extraVal.textContent = `${formatNum(cut.offset, 1)} ${unit}`; schedule(); });
+          extraRow.append(el('span', 'cad-drawer-label', cut.axis.toUpperCase()), input, extraVal);
+          toolDrawer.append(extraRow);
+        }
         const acts = el('div', 'cad-drawer-pills is-3');
-        const flip = drawerPill('Flip', 'Keep the other side of the cut', () => { sec.sign = -sec.sign; schedule(); });
+        const flip = drawerPill('Flip', 'Keep the other side of the cut', () => { sec.sign = -sec.sign; for (const c of sec.also || []) c.sign = -c.sign; schedule(); });
         flip.dataset.action = 'section-flip';
         acts.append(
           flip,
@@ -8111,7 +9148,7 @@
             rng.value = '500';
             moveCut(scene.bounds.center[a]);
           }),
-          drawerPill('Off', 'Remove the section cut', () => { setSection(false); viewBtns.section.focus(); }),
+          drawerPill('Off', 'Remove the section cut', () => { setSection(false); viewBtns.section?.focus(); }),
         );
         toolDrawer.append(acts);
         toolDrawer.append(el('div', 'cad-drawer-hint', 'Hatched faces are cut material.'));
@@ -8138,7 +9175,7 @@
       const acts = el('div', 'cad-drawer-pills');
       acts.append(
         drawerPill('Replay', 'Play the explosion again', () => setExplode(true, { replay: true })),
-        drawerPill('Collapse', 'Animate back to the assembly', () => { setExplode(false); viewBtns.explode.focus(); }),
+        drawerPill('Collapse', 'Animate back to the assembly', () => { setExplode(false); viewBtns.explode?.focus(); }),
       );
       toolDrawer.append(acts);
       const G = explodeGroups(scene);
@@ -8277,7 +9314,7 @@
           buildToolDrawer();
           schedule();
         });
-        head.append(unitBtn);
+        if (scene.unit !== 'units') head.append(unitBtn); // scans rarely say what their numbers mean
         toolDrawer.append(head);
 
         if (!state.measurements.length) {
@@ -8343,9 +9380,11 @@
       }
     };
 
-    const setTool = (next) => {
+    const setTool = (next, panel = null) => {
       state.tool = next;
-      state.panel = null;
+      state.panel = panel;
+      clearReadout();
+      if (next !== 'orbit') { panels?.stopMotion(); timeline?.close(); } // paint and measurements belong to the rest pose
       state.measurePickA = null;
       hoverHit = null;
       hoverFeature = null;
@@ -8359,13 +9398,106 @@
       schedule();
     };
 
+    const clearReadout = () => { clearTimeout(readoutTimer); readoutTimer = 0; if (readout) { readout = null; schedule(); } };
+
+    // ---- Domain profile: which looks, tools and panels the viewer opens with ----
+    const syncBed = () => { state.bedLines = scene?.mode === '3d' && state.profile === 'print' && scene.triParts.length ? window.cadAnalysis.bedLines(scene, state.upAxis) : null; };
+    const buildProfilePill = () => {
+      const def = profileDef();
+      profileSlot.hidden = !def || scene?.mode !== '3d';
+      if (profileSlot.hidden) return;
+      profileSlot.replaceChildren();
+      const button = el('button', 'cad-profile-pill'), menu = el('div', 'cad-profile-menu');
+      button.type = 'button';
+      button.innerHTML = PROFILE_ICONS[state.profile];
+      button.append(el('span', '', def.label));
+      button.title = `${def.title} viewer${state.profileAuto ? ' (chosen from the file)' : ''} — click to change`;
+      button.setAttribute('aria-haspopup', 'menu'); button.setAttribute('aria-expanded', 'false');
+      button.setAttribute('aria-label', `Viewer profile: ${def.title}`);
+      menu.hidden = true; menu.setAttribute('role', 'menu');
+      const auto = window.cadAnalysis.detectProfile(scene, storeKey);
+      const items = [['', `Auto · ${window.cadAnalysis.PROFILES[auto].label}`, PROFILE_ICONS[auto]], ...window.cadAnalysis.PROFILE_IDS
+        .filter((id) => (id === 'machine' ? scene.toolpath : id === 'spatial' ? scene.cloud : scene.triParts.length)).map((id) => [id, window.cadAnalysis.PROFILES[id].title, PROFILE_ICONS[id]])];
+      for (const [id, label, icon] of items) {
+        const item = el('button', 'cad-profile-item');
+        item.type = 'button'; item.innerHTML = icon; item.append(el('span', '', label));
+        item.dataset.profile = id || 'auto';
+        item.setAttribute('role', 'menuitemradio');
+        item.setAttribute('aria-checked', String(id ? !state.profileAuto && state.profile === id : state.profileAuto));
+        item.addEventListener('click', (e) => { e.stopPropagation(); setProfile(id); (profileSlot.querySelector('.cad-profile-pill') as HTMLElement | null)?.focus(); });
+        menu.append(item);
+      }
+      button.addEventListener('click', (e) => {
+        e.stopPropagation();
+        menu.hidden = !menu.hidden;
+        button.setAttribute('aria-expanded', String(!menu.hidden));
+        if (!menu.hidden) (menu.querySelector('[aria-checked="true"]') as HTMLElement | null)?.focus();
+      });
+      profileSlot.append(menu, button);
+    };
+    const closeProfileMenu = () => {
+      const menu = profileSlot.querySelector<HTMLElement>('.cad-profile-menu');
+      if (!menu || menu.hidden) return false;
+      menu.hidden = true;
+      profileSlot.querySelector('.cad-profile-pill')?.setAttribute('aria-expanded', 'false');
+      return true;
+    };
+    /** '' or 'auto' returns to the profile detected from the file. */
+    const setProfile = (id, { persist = true, keepLook = false } = {}) => {
+      const A = window.cadAnalysis;
+      if (!A || !scene || scene.mode !== '3d') return;
+      const manual = A.PROFILE_IDS.includes(id);
+      state.profileAuto = !manual;
+      state.profile = manual ? id : A.detectProfile(scene, storeKey);
+      if (persist) window.cadPanels.saveProfile(storeKey, manual ? id : '');
+      if (!keepLook) state.renderMode = A.defaultModeFor(state.profile, scene);
+      if (!keepLook || !initialCamera?.projection) state.projection = projectionFor(state.renderMode);
+      if (!profileDef().tools.includes(state.tool)) state.tool = 'orbit';
+      state.panel = null;
+      panels?.stopMotion(); timeline?.close();
+      if (state.analysis && state.analysis.kind !== 'diff') panels?.clearAnalysis();
+      state.healthLines = null;
+      if (scene.fea && state.profile === 'engineering') {
+        state.analysis = A.simulationMap(scene, 'stress');
+        state.paintVersion++;
+        if (!keepLook) state.renderMode = 'hairline';
+      }
+      syncBed();
+      buildHud();
+      buildToolDrawer();
+      showProgram();
+      schedule();
+    };
+    /** Opens the player with the finished result on screen. */
+    const showProgram = () => {
+      if (!scene.toolpath || !timeline) return;
+      timeline.close();
+      if (timeline.open()) timeline.seek(Infinity);
+      clearBar();
+    };
+    /** The player opens by itself here, so the first view moves up into the space it leaves. */
+    let barCleared = false;
+    const clearBar = () => {
+      const inset = scene?.toolpath && !barCleared && !initialCamera ? state.motion?.inset || 0 : 0;
+      if (!inset || !canvasSize.h) return;
+      barCleared = true;
+      state.zoom *= Math.max(0.6, 1 - inset / canvasSize.h); state.panY -= inset / 2;
+    };
+    const orientProgram = () => {
+      const o = globalThis.cadParsers.resolveSceneOrientation(scene);
+      state.orientation = o; state.upAxis = o.upAxis; state.yaw = o.yaw; state.pitch = o.pitch;
+    };
+
     const buildHud = () => {
       hudLeft.replaceChildren();
       hudRight.replaceChildren();
+      viewBtns = {};
+      buildProfilePill();
       if (scene.mode === '3d') {
         hudLeft.hidden = true;
         const modeBtn = hudBtn(CAD_ICONS[state.renderMode], 'Shading', () => {
-          setRenderMode(RENDER_MODES[(RENDER_MODES.indexOf(state.renderMode) + 1) % RENDER_MODES.length]);
+          const modes = profileModes();
+          setRenderMode(modes[(modes.indexOf(state.renderMode) + 1) % modes.length]);
         });
         modeBtn.dataset.action = 'render-mode';
         viewBtns.renderMode = modeBtn;
@@ -8376,6 +9508,7 @@
         projBtn.dataset.action = 'projection';
         viewBtns.projection = projBtn;
         const styleSeg = el('div', 'cad-hud-group cad-hud-seg');
+        modeBtn.hidden = profileModes().length < 2;
         styleSeg.append(modeBtn, projBtn);
         hudRight.append(styleSeg);
 
@@ -8385,8 +9518,9 @@
           ['brush', '3D Brush — paint directly on the surface (wraps corners)'],
           ['fill', 'Smart Fill — hover to preview, click to fill'],
           ['eraser', 'Eraser — remove 3D paint strokes or filled faces'],
-          ['measure', 'Measure — distance between faces, angles, and hole diameters'],
+          ['measure', scene.cloud || scene.toolpath ? 'Measure — distance between two points' : 'Measure — distance between faces, angles, and hole diameters'],
         ]) {
+          if (profileDef() && !profileDef().tools.includes(id) && state.tool !== id) continue;
           const b = hudBtn(CAD_ICONS[id], tip, () => setTool(state.tool === id && id !== 'orbit' ? 'orbit' : id));
           b.classList.add('cad-tool-btn');
           b.dataset.tool = id;
@@ -8396,15 +9530,32 @@
         hudRight.append(toolSeg);
 
         const viewSeg = el('div', 'cad-hud-group cad-hud-seg');
-        for (const kind of ['section', 'explode']) {
-          const b = hudBtn(CAD_ICONS[kind], kind, () => toggleView(kind));
+        const views = profileDef()?.views || ['section', 'explode'];
+        // A multi-part print project can still be pulled apart.
+        const canDesign = !scene.fea && !scene.cloud && !scene.rig && scene.triParts.length && scene.parts.every(p => p.triCount);
+        const kinds = [...views, ...(canDesign && ['engineering', 'print'].includes(state.profile) ? ['design'] : []), ...(state.profile === 'print' && scene.parts.length > 1 && !scene.faceRegions ? ['explode'] : []), ...(state.previous ? ['compare'] : [])];
+        const VIEW_TIPS = {
+          design: 'Design — dimensions, joints and assembly steps',
+          inspect: scene.fea ? 'Simulation — stress, displacement and yield factor' : state.profile === 'print' ? 'Pre-flight — mesh health, overhangs, plate fit' : 'Inspect — mass, parts list, wall, draft and clearance checks',
+          snapshots: 'Saved views', look: 'Look — material channels, light, MatCaps, animation', layers: 'Layers — scrub through the print height', points: 'Points — size, budget, splats', program: 'Program — code, steps, checks and colours', compare: 'Compare with the previous version',
+        };
+        for (const kind of kinds) {
+          if (kind === 'blender') continue;
+          const b = hudBtn(CAD_ICONS[kind], VIEW_TIPS[kind] || kind, () => toggleView(kind));
           b.classList.add('cad-view-btn');
           b.dataset.action = kind;
           viewBtns[kind] = b;
           viewSeg.append(b);
         }
+        if (timeline) {
+          const b = hudBtn(CAD_ICONS.motion, 'Motion — timeline, camera paths, video and GLB export', () => toggleView('motion'));
+          b.classList.add('cad-view-btn');
+          b.dataset.action = 'motion';
+          viewBtns.motion = b;
+          viewSeg.append(b);
+        }
         hudRight.append(viewSeg);
-        if (canBlenderRender()) {
+        if (canBlenderRender() && views.includes('blender')) {
           const blBtn = hudBtn(CAD_ICONS.blender, 'Blender Cycles 3D render preview', () => toggleView('blender'));
           blBtn.classList.add('cad-view-btn', 'cad-blender-toggle');
           blBtn.dataset.action = 'blender';
@@ -8667,10 +9818,12 @@
       closePartContextMenu();
       assemblySlot.replaceChildren();
       assemblyMenu.replaceChildren();
+      ensureAssemblyMenu = null;
       assemblyBtn = null;
       assemblyCountEl = null;
       syncPartVisibilityUi = () => {};
       setAssemblyOpen(false);
+      if (scene.toolpath) { if (program) assemblySlot.append(program.badge); return; }
 
       const is2d = scene.mode === '2d';
       const titleLabel = is2d ? 'Layers' : 'Assembly';
@@ -8925,29 +10078,39 @@
         };
 
         if (tree) {
-          appendTreeNodes(list, tree, 0);
-          list._syncExpandAllLabel?.();
+          ensureAssemblyMenu = () => {
+            appendTreeNodes(list, tree, 0);
+            list._syncExpandAllLabel?.();
+            syncPartVisibilityUi();
+            syncSelectionUi();
+            assemblyMenu.append(menuHead, list);
+          };
         } else {
-          for (let i = 0; i < scene.parts.length; i++) list.append(makePartRow(i, false));
+          ensureAssemblyMenu = () => {
+            const frag = document.createDocumentFragment();
+            for (let i = 0; i < scene.parts.length; i++) frag.append(makePartRow(i, false));
+            list.append(frag);
+            syncPartVisibilityUi();
+            syncSelectionUi();
+            assemblyMenu.append(menuHead, list);
+          };
         }
-
-        syncPartVisibilityUi();
-        assemblyMenu.append(menuHead, list);
       }
       noteBadge.textContent = scene.stats.note || '';
       noteBadge.hidden = !scene.stats.note || !selActions.hidden;
     };
 
+    const sendView = async () => {
+      if (!hooks.onAttachView) return;
+      // The picture keeps the shape of the window, so the camera numbers describe exactly what it shows.
+      const { w, h } = canvasSize, k = Math.min(2, 1600 / Math.max(1, w, h));
+      const snap = w > 0 && h > 0 ? await captureView(w * k, h * k) : await captureView();
+      if (snap) hooks.onAttachView?.(snap);
+    };
     attachViewBtn.addEventListener('click', async (event) => {
       event.stopPropagation();
-      if (!hooks.onAttachView) return;
       attachViewBtn.disabled = true;
-      try {
-        const snap = await captureView();
-        if (snap) hooks.onAttachView?.(snap);
-      } finally {
-        attachViewBtn.disabled = false;
-      }
+      try { await sendView(); } finally { attachViewBtn.disabled = false; }
     });
     askBtn.addEventListener('click', (event) => {
       event.stopPropagation();
@@ -8974,12 +10137,83 @@
       schedule();
     });
 
-    const pick = (lx, ly, w, h, cam = lastCam) => pickHit3D(scene, cam, lx, ly, w, h, {
-      offsets: state.explodeOffsets,
-      offsetVersion: state.explodeVersion,
-      clip: caps().section ? sectionPlane(scene, state) : null,
-      hidden: state.hiddenParts,
-    });
+    let posed = null; // pickable stand-in for the animated pose
+    let posedBvhRef = null;
+    const pick = (lx, ly, w, h, cam = lastCam) => {
+      if (state.pose && posed?.poseRef !== state.pose) {
+        if (!posed || posed._base !== scene) {
+          const baseBvh = getBVH(scene);
+          posedBvhRef = {
+            ...baseBvh,
+            boxes: new Float32Array(baseBvh.boxes),
+            ex: null,
+            offsets: null,
+            offsetVersion: -1,
+          };
+          posed = {
+            ...scene,
+            _base: scene,
+            _pickBvh: posedBvhRef,
+            _bvh: null,
+            _topo: null,
+            _gpuData: null,
+            poseRef: state.pose,
+            positions: state.pose.positions,
+          };
+        } else {
+          posed.poseRef = state.pose;
+          posed.positions = state.pose.positions;
+          posed._topo = null;
+        }
+        refitBVH(posedBvhRef, state.pose.positions);
+      }
+      const hit = scene.triParts.length ? pickHit3D(state.pose ? posed : scene, cam, lx, ly, w, h, {
+        offsets: state.explodeOffsets,
+        offsetVersion: state.explodeVersion,
+        clip: caps().section ? sectionPlane(scene, state) : null,
+        hidden: state.hiddenParts,
+      }) : null;
+      if (scene.toolpath) return pickMove(lx, ly, w, h, cam);
+      if (hit || !scene.cloud) return hit;
+      const i = window.cadAnalysis.pickCloud(scene.cloud, cam.vp, lx, ly, w, h);
+      return i < 0 ? null : { point: [...scene.cloud.positions.subarray(i * 3, i * 3 + 3)], normal: cam.forward.map((v) => -v), part: 0, group: -1, triIdx: -1 };
+    };
+    /** Measuring snaps to the nearer end of a move: corners are what the drawing dimensions. */
+    const pickMove = (lx, ly, w, h, cam) => {
+      const i = program ? program.pick(cam.vp, lx, ly, w, h) : -1;
+      if (i < 0) return null;
+      const P = scene.toolpath.points, ends = [i * 3, i * 3 + 3].map((o) => [P[o], P[o + 1], P[o + 2]]);
+      const off = (p) => { const s = projectToScreen(p, cam, w, h); return s ? Math.hypot(s.x - lx, s.y - ly) : Infinity; };
+      return { point: off(ends[0]) < off(ends[1]) ? ends[0] : ends[1], normal: cam.forward.map((v) => -v), part: 0, group: -1, triIdx: -1 };
+    };
+    const featureAt = (hit, lx, ly, rect, cam = lastCam) => (hit.triIdx < 0 ? { kind: 'point', point: hit.point, hitPoint: hit.point, normal: hit.normal, group: -1 } : analyzeFeature(scene, hit, cam, lx, ly, rect.width, rect.height));
+
+    /** After a short rest on a face, name it: hole diameter, fillet radius or face area. */
+    const scheduleReadout = (lx, ly, rect) => {
+      clearReadout();
+      if (state.profile !== 'engineering' || state.tool !== 'orbit' || state.panel === 'settings' || scene.triParts.length > 400000 || !scene.triParts.length || !window.cadAnalysis) return;
+      readoutTimer = window.setTimeout(() => {
+        if (disposed || drag || !lastCam) return;
+        const hit = pick(lx, ly, rect.width, rect.height);
+        if (hit && 'u' in hit && scene.fea && ['stress', 'displacement'].includes(state.analysis?.kind)) {
+          // Interpolate the unscaled nodal fields on the displayed surface.
+          const i = hit.triIdx * 3, { u, v } = hit;
+          const sample = (a: Float32Array) => Number((a[i] * (1 - u - v) + a[i + 1] * u + a[i + 2] * v).toPrecision(4));
+          const level = Math.abs(state.motion?.frame?.load ?? 1), show = (a: Float32Array) => Number((sample(a) * level).toPrecision(4));
+          const text = show(scene.fea.stress) + ' MPa · ' + show(scene.fea.displacement) + ' mm';
+          readout = { x: lx, y: ly, text, feature: { kind: 'point' } };
+          schedule();
+          return;
+        }
+        const feature = hit && featureAt(hit, lx, ly, rect, { ...lastCam, worldPerPx: lastCam.worldPerPx / 3 }); // only name an edge when the pointer is right on it
+        if (!feature) return;
+        const round = feature.kind === 'cylinder' && feature.triangles?.length && feature.center;
+        const basis = round ? orthoBasis(feature.axisDir || feature.normal) : null;
+        const coverage = round ? window.cadAnalysis.arcCoverage(scene, feature.triangles, feature.center, basis.x, basis.y) : 360;
+        const text = window.cadAnalysis.describeFeature(feature, scene, coverage);
+        if (text) { readout = { x: lx, y: ly, text, feature, full: coverage >= 200 }; schedule(); }
+      }, 140);
+    };
 
     const pointInQuad = (px, py, q) => {
       let pos = 0, neg = 0;
@@ -9038,13 +10272,14 @@
       schedule();
     };
 
-    const fillTriangles = (seed) => smartFillTriangles(scene, seed, state.fillPaint, {
+    const fillTriangles = (seed) => smartFillTriangles(scene, seed, ensureFillPaint(), {
       angleDeg: state.smartFillAngle, edgeDetection: state.edgeDetection,
     });
 
-    const updateFillPreview = (rect, w, h) => {
+    const updateFillPreview = (w, h) => {
       let hit = null;
-      if (fillPointer && state.tool === 'fill' && state.fillPaint && !state.regionTool && !drag && !anim && !explodeAnim) {
+      if (fillPointer && state.tool === 'fill' && !state.regionTool && !drag && !anim && !explodeAnim) {
+        const rect = canvas.getBoundingClientRect();
         const x = fillPointer.x - rect.left, y = fillPointer.y - rect.top;
         if (x >= 0 && y >= 0 && x < rect.width && y < rect.height && !inGizmoZone(x, y) && !hitGizmo(x, y)) {
           hit = pick(x, y, w, h, computeCamera(scene, state, w, h));
@@ -9054,6 +10289,7 @@
         fillHover = state.fillPreview = null;
         return;
       }
+      const fp = ensureFillPaint();
       const { paintVersion, paintColor, smartFillAngle, edgeDetection } = state;
       if (fillHover?.paintVersion === paintVersion && fillHover.paintColor === paintColor &&
           fillHover.smartFillAngle === smartFillAngle && fillHover.edgeDetection === edgeDetection &&
@@ -9062,10 +10298,10 @@
       // When edge detection uses the angle alone, every triangle in this region produces the same fill.
       const region = edgeDetection && smartFillAngle > 0.5 ? new Set(tris) : null;
       fillHover = { seed: hit.triIdx, region, paintVersion, paintColor, smartFillAngle, edgeDetection };
-      if (!fillPreviewScratch || fillPreviewScratch.length !== state.fillPaint.length) {
-        fillPreviewScratch = new Float32Array(state.fillPaint.length);
+      if (!fillPreviewScratch || fillPreviewScratch.length !== fp.length) {
+        fillPreviewScratch = new Float32Array(fp.length);
       }
-      fillPreviewScratch.set(state.fillPaint);
+      fillPreviewScratch.set(state.displayPaint || fp);
       const tint = hexToRgb01(paintColor).map((value) => value * 0.7 + 0.3);
       paintTriangles(fillPreviewScratch, tris, tint);
       state.fillPreview = fillPreviewScratch;
@@ -9099,7 +10335,7 @@
     };
 
     const applyMeasureClick = (hit, lx, ly, rect) => {
-      const feat = analyzeFeature(scene, hit, lastCam, lx, ly, rect.width, rect.height);
+      const feat = featureAt(hit, lx, ly, rect);
       if (!feat) return;
       pushUndo();
       if (!state.measurePickA) {
@@ -9122,6 +10358,32 @@
       schedule();
     };
 
+    /** Expresses a free camera as orbit angles, zoom and pan around the model, so taking over does not jump. */
+    const adoptCamera = (cam) => {
+      const old = viewCamera(), zoom = Math.max(0.1, state.zoom), center = state.frame?.center || scene.bounds.center, radius = Math.max(1e-4, state.frame?.radius || scene.bounds.radius);
+      const d = window.cadMotion.toDisplay(cam.forward.map((v) => -v), normUpAxis(state.upAxis));
+      state.sceneCamera = null;
+      state.yaw = Math.atan2(d[0], -d[1]); state.pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, Math.asin(Math.max(-1, Math.min(1, d[2])))));
+      state.zoom = 1; state.panX = 0; state.panY = 0; state.userOrbited = true;
+      const to = sub3(center, cam.eye), depth = dot3(to, cam.forward), base = viewCamera(), half = (c) => (c.isOrtho ? c.orthoHalfH : c.dist * Math.tan(c.fov / 2));
+      // Inside or beyond the model there is no orbit view that matches; keep the direction only.
+      if (!cam.ymag && depth < radius * 0.3) return;
+      const seen = cam.ymag ? cam.ymag / zoom : depth * Math.tan(old.fov / 2);
+      state.zoom = Math.max(0.25, Math.min(12, half(base) / Math.max(1e-9, seen)));
+      const perPx = 2 * half(base) / state.zoom / Math.max(1, canvasSize.h || 480);
+      state.panX = dot3(to, base.right) / perPx; state.panY = -dot3(to, base.up) / perPx;
+    };
+    const leaveSceneCamera = () => {
+      const cam = state.sceneCamera;
+      if (!cam) return;
+      if (cam.live) {
+        adoptCamera(cam);
+        if (drag) Object.assign(drag, { yaw: state.yaw, pitch: state.pitch, panX: state.panX, panY: state.panY });
+      }
+      state.sceneCamera = null;
+      timeline?.detach();
+      if (state.panel === 'look') buildToolDrawer();
+    };
     let drag = null;
     let suppressContextMenu = false;
     const touchPoints = new Map();
@@ -9135,6 +10397,9 @@
 
     function zoomAt(factor, clientX, clientY) {
       anim = null;
+      if (timeline?.onWheel(factor)) return;
+      if (!state.sceneCamera?.ymag || state.sceneCamera.live) leaveSceneCamera();
+      clearReadout();
       if (scene.mode === '2d') {
         const rect = canvas.getBoundingClientRect();
         const width = rect.width || 420, height = rect.height || 268;
@@ -9152,12 +10417,16 @@
     }
 
     root.addEventListener('keydown', event => {
+      // While flying, the movement keys work wherever the focus is inside the viewer, except in its form fields.
+      if (timeline?.isFlying() && event.target !== root && !event.altKey && !event.ctrlKey && !event.metaKey && !/^(INPUT|SELECT|TEXTAREA)$/.test((event.target as HTMLElement).tagName) && timeline.onKey(event, true)) { event.preventDefault(); event.stopPropagation(); return; }
       if (!scene || event.target !== root || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (timeline?.onKey(event, true)) { event.preventDefault(); event.stopPropagation(); return; }
       const directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
       const direction = directions[event.key];
       if (direction) {
         const [x, y] = direction;
         anim = null;
+        leaveSceneCamera();
         if (scene.mode === '2d' || event.shiftKey) {
           state.panX += x * 24;
           state.panY += y * 24;
@@ -9176,6 +10445,9 @@
       event.preventDefault();
       schedule();
     });
+
+    root.addEventListener('keyup', (event) => { if (timeline?.onKey(event, false)) event.stopPropagation(); });
+    root.addEventListener('focusout', (event) => { if (!root.contains(event.relatedTarget as Node | null)) timeline?.releaseKeys(); });
 
     canvas.addEventListener('pointerdown', (event) => {
       if (!scene || (event.button !== 0 && event.button !== 1 && event.button !== 2)) return;
@@ -9198,6 +10470,8 @@
       activeKeyboardViewport = root;
       root.focus?.({ preventScroll: true });
       if (!assemblyMenu.hidden) setAssemblyOpen(false);
+      closeProfileMenu();
+      clearReadout();
       if (fillPointer) { fillPointer = null; schedule(); }
       event.preventDefault();
       event.stopPropagation();
@@ -9238,10 +10512,11 @@
               radius: rWorld,
               points: [hit.point],
               center: [...hit.point],
+              sumX: hit.point[0], sumY: hit.point[1], sumZ: hit.point[2],
               partNames: new Set([scene.parts[hit.part]?.name].filter(Boolean)),
               pos: [], norm: [], ao: [], col: [], group: [],
             };
-            stampBrushSegment(scene, hit, hit, rWorld, rgb, stroke.pos, stroke.norm, stroke.ao, stroke.col, stroke.group);
+            stamp(stroke, hit, hit, rgb);
             state.brushStrokes.push(stroke);
             state.decalVersion += 1;
             drag = { mode: 'brush', stroke, rgb, rWorld, lastHit: hit, lastX: lx, lastY: ly, rect, startX: event.clientX, startY: event.clientY, moved: true };
@@ -9252,10 +10527,11 @@
           }
         } else if (state.tool === 'fill') {
           const hit = pick(lx, ly, rect.width, rect.height);
-          if (hit && state.fillPaint) {
+          if (hit) {
+            const fp = ensureFillPaint();
             pushUndo();
             const tris = fillTriangles(hit.triIdx);
-            paintTriangles(state.fillPaint, tris, hexToRgb01(state.paintColor));
+            paintTriangles(fp, tris, hexToRgb01(state.paintColor));
             state.filledFaces.push({ seedTri: hit.triIdx, color: state.paintColor, triCount: tris.length, partName: scene.parts[hit.part]?.name || '' });
             state.paintVersion += 1;
             syncSelectionUi();
@@ -9284,9 +10560,10 @@
         return;
       }
 
-      const mode = forcePan ? 'pan' : 'orbit';
+      const turnLight = event.shiftKey && event.button === 0 && state.profile === 'lookdev' && state.renderMode === 'pbr';
+      const mode = turnLight ? 'light' : forcePan ? 'pan' : 'orbit';
       if (event.button === 2) suppressContextMenu = false;
-      drag = { mode, button: event.button, rect, startX: event.clientX, startY: event.clientY, lx, ly, moved: false, yaw: state.yaw, pitch: state.pitch, panX: state.panX, panY: state.panY };
+      drag = { mode, button: event.button, rect, startX: event.clientX, startY: event.clientY, lx, ly, moved: false, yaw: state.yaw, pitch: state.pitch, panX: state.panX, panY: state.panY, lightYaw: state.look.lightYaw };
       state.dragging = true;
     });
 
@@ -9323,12 +10600,14 @@
           if (!nextAxis && (state.tool === 'brush' || state.tool === 'eraser' || state.tool === 'measure')) {
             const hit = pick(lx, ly, rect.width, rect.height);
             hoverHit = hit;
-            hoverFeature = state.tool === 'measure' && hit ? analyzeFeature(scene, hit, lastCam, lx, ly, rect.width, rect.height) : null;
+            hoverFeature = state.tool === 'measure' && hit ? featureAt(hit, lx, ly, rect) : null;
             schedule();
           } else if (hoverHit || hoverFeature) {
             hoverHit = null; hoverFeature = null;
             schedule();
           }
+          if (nextAxis || event.pointerType === 'touch') clearReadout();
+          else scheduleReadout(lx, ly, rect);
         } else if (scene?.mode === '2d' && last2DHit.view) {
           const [wx, wy] = last2DHit.view.toWorld(lx, ly);
           const part = state.tool === 'measure' ? -1 : pick2DPart(lx, ly);
@@ -9355,8 +10634,9 @@
           const hit = pick(sx, sy, drag.rect.width, drag.rect.height);
           if (!hit) continue;
           if (!drag.lastHit || dist3(hit.point, drag.lastHit.point) >= drag.rWorld * 0.22) {
-            stampBrushSegment(scene, drag.lastHit || hit, hit, drag.rWorld, drag.rgb, drag.stroke.pos, drag.stroke.norm, drag.stroke.ao, drag.stroke.col, drag.stroke.group);
+            stamp(drag.stroke, drag.lastHit || hit, hit, drag.rgb);
             drag.stroke.points.push(hit.point);
+            drag.stroke.sumX += hit.point[0]; drag.stroke.sumY += hit.point[1]; drag.stroke.sumZ += hit.point[2];
             if (scene.parts[hit.part]?.name) drag.stroke.partNames.add(scene.parts[hit.part].name);
             drag.lastHit = hit;
             stamped = true;
@@ -9365,10 +10645,8 @@
         }
         drag.lastX = lx; drag.lastY = ly;
         if (stamped) {
-          const pts = drag.stroke.points;
-          let cx = 0, cy = 0, cz = 0;
-          for (const p of pts) { cx += p[0]; cy += p[1]; cz += p[2]; }
-          drag.stroke.center = [cx / pts.length, cy / pts.length, cz / pts.length];
+          const nPts = drag.stroke.points.length;
+          drag.stroke.center = [drag.stroke.sumX / nPts, drag.stroke.sumY / nPts, drag.stroke.sumZ / nPts];
           state.decalVersion += 1;
           schedule();
         }
@@ -9390,6 +10668,16 @@
       }
 
       if (!drag.moved) return;
+      if (drag.mode === 'light') {
+        const yaw = drag.lightYaw + dx * 0.0085;
+        state.look.lightYaw = Math.atan2(Math.sin(yaw), Math.cos(yaw));
+        const range = toolDrawer.querySelector('.cad-light-range') as HTMLInputElement | null;
+        if (range) { range.value = String(Math.round(state.look.lightYaw * 180 / Math.PI)); range.parentElement.lastElementChild.textContent = `${range.value}°`; }
+        schedule();
+        return;
+      }
+      if (drag.mode !== 'gizmo' && timeline?.onLook(drag, dx, dy)) return;
+      leaveSceneCamera();
       if (drag.mode === 'orbit' || drag.mode === 'measure-or-orbit' || drag.mode === 'gizmo') {
         state.yaw = drag.yaw - dx * 0.0085;
         state.pitch = Math.max(-Math.PI / 2 + 0.05, Math.min(Math.PI / 2 - 0.05, drag.pitch + dy * 0.0085));
@@ -9447,6 +10735,12 @@
         return;
       }
       if (!d.moved && d.button !== 2) {
+        if (scene.toolpath && program && lastCam) {
+          const move = program.pick(lastCam.vp, d.lx, d.ly, d.rect.width, d.rect.height);
+          if (move >= 0) program.goTo(move + 1);
+          schedule();
+          return;
+        }
         const hitPart = scene.mode === '3d' && lastCam
           ? (pick(d.lx, d.ly, d.rect.width, d.rect.height)?.part ?? -1)
           : pick2DPart(d.lx, d.ly);
@@ -9471,6 +10765,7 @@
     canvas.addEventListener('pointerup', endDrag);
     canvas.addEventListener('pointercancel', endDrag);
     canvas.addEventListener('pointerleave', () => {
+      clearReadout();
       if (hoverAxis || hoverHit || hoverFeature || hover2D || fillPointer) {
         fillPointer = null;
         hoverAxis = '';
@@ -9507,6 +10802,7 @@
     });
     const onDocPointerDown = (e) => {
       if (partCtxMenu && !partCtxMenu.contains(e.target)) closePartContextMenu();
+      if (!profileSlot.contains(e.target)) closeProfileMenu();
       if (assemblyMenu.hidden) return;
       if (assemblyMenu.contains(e.target) || assemblyBtn?.contains(e.target) || partCtxMenu?.contains(e.target)) return;
       setAssemblyOpen(false);
@@ -9533,6 +10829,7 @@
     const onDocKeyDown = (e) => {
       if (e.key === 'Escape') {
         if (partCtxMenu) { closePartContextMenu(); return; }
+        if (closeProfileMenu()) return;
         if (!assemblyMenu.hidden) setAssemblyOpen(false);
         if (state.measurePickA) { state.measurePickA = null; buildToolDrawer(); schedule(); }
         return;
@@ -9558,9 +10855,19 @@
       zoomAt(event.deltaY < 0 ? 1.14 : 1 / 1.14, event.clientX, event.clientY);
     }, { passive: false });
 
-    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver(() => schedule()) : null;
+    let lastThemeLight = isLight();
+    const ro = typeof ResizeObserver === 'function' ? new ResizeObserver((entries) => {
+      const cr = entries[0]?.contentRect;
+      if (cr) { canvasSize.w = cr.width; canvasSize.h = cr.height; }
+      timeline?.relayout();
+      clearBar();
+      schedule();
+    }) : null;
     ro?.observe(canvas);
-    const mo = typeof MutationObserver === 'function' ? new MutationObserver(() => schedule()) : null;
+    const mo = typeof MutationObserver === 'function' ? new MutationObserver(() => {
+      const nextLight = isLight();
+      if (nextLight !== lastThemeLight) { lastThemeLight = nextLight; schedule(); }
+    }) : null;
     mo?.observe(document.body, { attributes: true, attributeFilter: ['class'] });
 
     if ((window as Window & { CLANKER_CAD_FRAME_TIMING?: boolean }).CLANKER_CAD_FRAME_TIMING === true) {
@@ -9568,11 +10875,13 @@
         root.dispatchEvent(new CustomEvent('clanker:cad-first-frame-submitted', { bubbles: true, detail }));
       });
     }
+    // Kick off WebGPU adapter/device init in parallel with file fetch + worker import instead of serially after.
+    const gpuWarmPromise = getSharedWebGPU();
     const ready = loadScene(uri, name, formatOverride, size, firstFrameTiming?.sceneCacheLookup).then(async (loaded) => {
       if (disposed) return null;
       if (loaded.mode === '3d') {
         firstFrameTiming?.sceneAvailable();
-        webGpuCtx = await getSharedWebGPU();
+        webGpuCtx = await gpuWarmPromise;
         if (disposed) return null;
       }
       scene = loaded;
@@ -9581,9 +10890,74 @@
       if (scene.mode === '2d') {
         scene.parts.forEach((p, idx) => { if (p.hidden) state.hiddenParts.add(idx); });
       }
+      if (scene.mode === '3d' && window.cadAnalysis && window.cadPanels) {
+        // Print projects carry modifier volumes; they are settings, not printed parts.
+        if (scene.print) scene.parts.forEach((p, idx) => { if (p.hidden) state.hiddenParts.add(idx); });
+        panels = window.cadPanels.create({
+          state, name, storeKey, drawer: toolDrawer, el, schedule, scene: () => scene, head: drawerHead, pill: drawerPill, rebuild: buildToolDrawer, sync: syncViewButtons,
+          exactCamera: () => { const c = state.sceneCamera; return c && c.ymag ? { ...c, ymag: c.ymag / Math.max(0.1, state.zoom) } : c; }, buildMotion: () => timeline?.build(),
+          buildProgram: () => program?.build(), programReport: () => program?.report() || {},
+          setRenderMode, setSection, setExplode, setProjection: (projection) => setProjection(projection, { persist: false }),
+          previewMesh: (triList) => {
+            const base = loaded;
+            // New scene identity invalidates renderer buffers, picking trees and shadow caches together.
+            scene = triList ? globalThis.cadParsers.finalizeScene({
+              mode: '3d', format: base.format, unit: base.unit, parts: base.parts.map(p => ({ ...p })),
+              triList, triGroupsList: base.triGroups, assemblyTree: base.assemblyTree, sourceProgram: base.sourceProgram,
+              surface: { faceRegions: base.faceRegions, print: base.print, materials: base.materials, triMaterials: base.triMaterials,
+                uvs: base.uvs, vertexColors: base.vertexColors, images: base.images },
+              note: 'Design preview · source unchanged',
+            }) : base;
+            state.massCenter = null;
+            state.compare = null;
+            state.explode.on = false;
+            explodeAnim = null;
+            state.explodeOffsets = null;
+            explodeChanged();
+            if (triList) state.frame = { center: base.bounds.center, radius: base.bounds.radius };
+            hoverHit = null;
+            clearReadout();
+            syncBed(); syncViewButtons(); syncSelectionUi(); schedule();
+          },
+          selectParts: (parts) => { state.selectedParts = new Set(parts); syncSelectionUi(); schedule(); },
+          lookThrough: (camera) => { anim = null; state.sceneCamera = camera; if (camera) { state.zoom = 1; state.panX = 0; state.panY = 0; } schedule(); },
+          moveCamera: ({ yaw, pitch, zoom, panX, panY }) => {
+            state.sceneCamera = null;
+            const to = { yaw: shortestAngle(state.yaw, yaw), pitch, zoom, panX, panY };
+            if (reducedMotion()) Object.assign(state, to);
+            else anim = { t0: performance.now(), dur: 280, from: { yaw: state.yaw, pitch: state.pitch, zoom: state.zoom, panX: state.panX, panY: state.panY }, to };
+            schedule();
+          },
+          slicers: () => (hooks.onOpenSlicer && sourcePath ? (id) => hooks.onOpenSlicer({ path: sourcePath, slicer: id === 'auto' ? scene.sourceProgram?.id || '' : id }) : null),
+        });
+      }
+      if (panels && window.cadTimeline && window.cadMotion) {
+        timeline = window.cadTimeline.create({
+          state, name, filePath: sourcePath, storeKey, stage, drawer: toolDrawer, el, schedule, scene: () => scene, icon: (id) => CAD_ICONS[id] || '', head: drawerHead, pill: drawerPill, axisPills,
+          ui: panels.ui, rebuild: buildToolDrawer, sync: syncViewButtons, camera: viewCamera, adopt: adoptCamera, size: () => ({ w: canvasSize.w || 780, h: canvasSize.h || 480 }),
+          rest: (of) => { const mesh = prepareMeshData(of); return { normals: mesh.vNormals, edges: mesh.edgePositions, edgeParts: mesh.edgeParts }; },
+          explodeAxis: () => autoExplodeAxis(scene),
+          explodeAt: (axis, amount) => { const G = explodeGroups(scene); return { ids: G.ids, count: G.count, offsets: explodeOffsetsFor(scene, axis || autoExplodeAxis(scene), amount, state.upAxis) }; },
+          cast: (origin, dir) => (scene.triParts.length ? raycastMesh(scene, origin, dir, { hidden: state.hiddenParts })?.t ?? Infinity : Infinity),
+          film: async (width, height, labels) => { filming = true; return (await captureView(width, height, { film: true, keepRenderer: true, noOverlay: true, labels }))?.canvas || null; },
+          filmDone: () => { filming = false; filmGl?.renderer.dispose(); filmGl = null; schedule(); },
+          partColor: (part) => hexToRgb01(scene.parts[part]?.color || '#b8c0cc'),
+          resetDesign: () => panels.resetDesign(), designControls: () => panels.jointControls(), saveView: (label) => panels.saveView(label),
+          get sendView() { return hooks.onAttachView ? sendView : null; },
+          program: () => program,
+        });
+      }
+      if (panels && scene.toolpath && window.cadToolpath) {
+        program = window.cadToolpath.create({
+          state, scene: () => scene, name, drawer: toolDrawer, el, head: drawerHead, pill: drawerPill, ui: panels.ui, schedule, rebuild: buildToolDrawer,
+          openPanel: () => toggleView('program'),
+          sync: () => { timeline?.refresh(); syncViewButtons(); }, seekTimeline: (share) => timeline?.seekProgram(share) ?? false,
+          replace: (next) => { scene = next; orientProgram(); buildPartsBar(); showProgram(); },
+        });
+      }
       if (scene.mode === '3d') {
-        const triCount = scene.triParts.length;
-        state.fillPaint = new Float32Array(Math.max(1, triCount * 3) * 4);
+        // Leave state.fillPaint null until Fill tool is used (saves 24-48 MB RAM+VRAM on large meshes).
+        state.fillPaint = null;
         const resolved = globalThis.cadParsers?.resolveSceneOrientation?.(scene, {
           programOrientations: programOrientationsMap(),
           defaultUpAxis: defaultUpAxis(),
@@ -9610,12 +10984,17 @@
         previewImg.src = scene.previewImage;
         await previewImg.decode().catch(() => {});
       }
+      await window.cadLookdev?.prepareImages(scene);
+      state.previous = sourcePath ? noteRevision(sourcePath, scene) : null;
+      if (state.previous) await window.cadLookdev?.prepareImages(state.previous);
       if (disposed) return null;
       root.classList.remove('is-loading');
       stage.classList.remove('is-loading');
       status.classList.remove('is-loading');
       status.hidden = true;
-      buildHud();
+      const profile = initialCamera?.profile || window.cadPanels?.savedProfile(storeKey) || '';
+      if (scene.mode === '3d' && window.cadAnalysis) setProfile(profile, { persist: false, keepLook: Boolean(initialCamera?.renderMode) });
+      else buildHud();
       buildPartsBar();
       syncSelectionUi();
       if (scene.mode === '3d') firstFrameTiming?.viewportReady();
@@ -9648,7 +11027,13 @@
       if (activeKeyboardViewport === root) activeKeyboardViewport = null;
       activeViewports.delete(api);
       if (raf) cancelAnimationFrame(raf);
+      clearTimeout(readoutTimer);
+      panels?.dispose();
+      timeline?.dispose(); program?.dispose();
+      filmGl?.renderer.dispose(); filmGl = null;
       glRenderer?.dispose();
+      surfaceRenderer?.dispose();
+      compareRenderer?.dispose();
       ro?.disconnect();
       mo?.disconnect();
       document.removeEventListener('pointerdown', onDocPointerDown);
@@ -9659,6 +11044,7 @@
       setAssemblyOpen(false);
       closePartContextMenu();
       root.classList.toggle('is-compact', Boolean(flag));
+      timeline?.relayout();
       last2DStaticKey = '';
       schedule();
     };
@@ -9668,6 +11054,7 @@
       if ('onAttachView' in next) hooks.onAttachView = next.onAttachView;
       if ('onAnswerSelection' in next) hooks.onAnswerSelection = next.onAnswerSelection;
       if ('onBlenderRender' in next) hooks.onBlenderRender = next.onBlenderRender;
+      if ('onOpenSlicer' in next) hooks.onOpenSlicer = next.onOpenSlicer;
       if (scene) { buildHud(); syncBlenderUi(); }
       syncSelectionUi();
       return () => {
@@ -9717,10 +11104,12 @@
       renderMode: state.renderMode,
       projection: state.projection,
       upAxis: state.upAxis,
+      profile: state.profileAuto ? '' : state.profile,
+      look: { ...state.look },
     });
     const syncStyleProjections = () => {
       if (!scene || scene.mode !== '3d') return;
-      const next = savedProjectionForStyle(activeProjectionStyleKey());
+      const next = state.panel === 'blender' ? savedProjectionForStyle(activeProjectionStyleKey()) : projectionFor(state.renderMode);
       if (state.projection !== next) {
         state.projection = next;
         syncViewButtons();
@@ -9746,7 +11135,38 @@
       }
       if (state.panel === 'settings') buildToolDrawer();
     };
+    const setLook = (patch) => { Object.assign(state.look, patch); syncViewButtons(); buildToolDrawer(); schedule(); };
+    const setPrevious = (previous) => {
+      if (!scene || scene.mode !== '3d' || !previous || previous === scene || previous.mode !== '3d' || !previous.triParts.length || !scene.triParts.length) return;
+      state.previous = previous;
+      void window.cadLookdev?.prepareImages(previous);
+      buildHud();
+    };
     const api = {
+      setProfile, setLook, setPrevious, getScene: () => scene,
+      loadDesign: (spec) => {
+        if (!panels) throw new Error('Controls require a loaded 3D model.');
+        timeline?.close();
+        panels.loadDesign(spec);
+      },
+      runCheck: (kind, opts = {}) => panels?.runCheck(kind, opts) ?? Promise.resolve(null),
+      setCompare: (mode) => panels?.setCompare(mode) ?? Promise.resolve(null),
+      report: () => panels?.report() ?? null,
+      setMotion: (clip, time) => {
+        if (!scene?.rig?.clips?.[clip]?.duration || !timeline) return;
+        const doc = timeline.doc();
+        if (doc?.tracks.length !== 1 || doc.tracks[0].type !== 'clip' || doc.tracks[0].clip !== clip) timeline.preset('clip', { clip });
+        timeline.seek(time);
+      },
+      setProgram: (choice) => { if (!program) throw new Error('This file is not a G-code program.'); program.set(choice); },
+      loadMotion: (doc) => { if (!timeline) throw new Error('Motion needs a 3D model.'); timeline.load(doc); },
+      presetMotion: (type, opts = {}) => { if (!timeline) throw new Error('Motion needs a 3D model.'); timeline.preset(type, opts); },
+      seekMotion: (time) => timeline?.seek(time),
+      motionDoc: () => timeline?.doc() ?? null,
+      motionGlb: () => (timeline?.isOpen() ? timeline.glb() : null),
+      checkMotion: (opts = {}) => (timeline?.isOpen() ? timeline.runCheck(opts) : Promise.resolve(null)),
+      closeMotion: () => timeline?.close(),
+      saveView: (label = '') => panels?.saveView(label),
       element: root, ready, captureView, metadata, dispose, isDisposed: () => disposed,
       pickReviewPoint, clearReviewPoint,
       setTool, animateView, setSection, setExplode, setUpAxis, applyAutoOrient, syncProgramOrientations, syncStyleProjections, setRenderMode, setProjection, setCompact, setHooks, resize: schedule,
@@ -9779,6 +11199,19 @@
     window.CAD_AUTO_ORIENT = enabled !== false;
   }
 
+  // Reuse one shared offscreen WebGL context across all thumbnails (avoids 12x shader compile per attachment).
+  let sharedThumbGl: { canvas: HTMLCanvasElement; renderer: ReturnType<typeof createWebGLRenderer> } | null = null;
+  let thumbQueue: Promise<any> = Promise.resolve();
+
+  function getSharedThumbRenderer() {
+    if (sharedThumbGl?.renderer) return sharedThumbGl;
+    const canvas = document.createElement('canvas');
+    const renderer = createWebGLRenderer(canvas);
+    if (!renderer) return null;
+    sharedThumbGl = { canvas, renderer };
+    return sharedThumbGl;
+  }
+
   async function thumbnail(uri, name, formatOverride = '') {
     const scene = await loadScene(uri, name, formatOverride);
     let previewImg = null;
@@ -9787,7 +11220,6 @@
       previewImg.src = scene.previewImage;
       await previewImg.decode().catch(() => {});
     }
-    const canvas = document.createElement('canvas');
     const state = {
       yaw: PRESET_VIEWS.iso.yaw, pitch: PRESET_VIEWS.iso.pitch,
       zoom: 1, panX: 0, panY: 0, renderMode: 'studio', upAxis: defaultUpAxis(), dragging: false,
@@ -9796,6 +11228,7 @@
     if (scene.mode === '2d') {
       scene.parts.forEach((p, idx) => { if (p.hidden) state.hiddenParts.add(idx); });
     }
+    let dataUri = '';
     if (scene.mode === '3d') {
       const resolved = globalThis.cadParsers?.resolveSceneOrientation?.(scene, {
         programOrientations: programOrientationsMap(),
@@ -9812,19 +11245,35 @@
           if (av) { state.yaw = av.yaw; state.pitch = av.pitch; }
         }
       }
-      const renderer = createWebGLRenderer(canvas);
-      if (renderer) {
-        renderer.render(scene, state, 120, 90, 1, false);
-        renderer.dispose();
+      if (window.cadAnalysis) {
+        const profile = window.cadAnalysis.detectProfile(scene, name);
+        state.renderMode = window.cadAnalysis.defaultModeFor(profile, scene);
+        if (scene.print) scene.parts.forEach((p, idx) => { if (p.hidden) state.hiddenParts.add(idx); });
+        await window.cadLookdev?.prepareImages(scene);
       }
+      // Serialize WebGL draw + toDataURL on the shared offscreen context.
+      const run = thumbQueue.then(() => {
+        const shared = getSharedThumbRenderer();
+        if (!shared) return '';
+        shared.renderer.render(scene, state, 120, 90, 1, false);
+        return shared.canvas.toDataURL('image/png');
+      });
+      thumbQueue = run.catch(() => {});
+      dataUri = await run;
     } else {
+      const canvas = document.createElement('canvas');
       render2DScene(canvas, scene, state, 120, 90, 1, { light: false, previewImg, isCapture: true });
+      dataUri = canvas.toDataURL('image/png');
     }
     const entityCount = scene.stats.entities || scene.stats.edges || 0;
-    const countLabel = scene.stats.triangles
+    const countLabel = scene.toolpath
+      ? `${window.cadGcode.MACHINES[scene.toolpath.machine]} · ${window.cadGcode.clock(scene.toolpath.stats.slicerSeconds || scene.toolpath.stats.seconds)}`
+      : scene.cloud && !scene.stats.triangles
+      ? `${scene.cloud.count.toLocaleString('en-US')} ${scene.cloud.kind === 'splat' ? 'splats' : 'points'}`
+      : scene.stats.triangles
       ? `${scene.stats.triangles.toLocaleString('en-US')} tris`
       : `${entityCount.toLocaleString('en-US')} entities`;
-    return { uri: canvas.toDataURL('image/png'), meta: `${scene.format} · ${countLabel}`, scene };
+    return { uri: dataUri, meta: `${scene.format} · ${countLabel}`, scene };
   }
 
   window.cadViewer = {

@@ -27,6 +27,63 @@ function cleanCanvas(raw, width, height) {
   return { left, top, right, bottom };
 }
 
+const vector = (raw, size = 3) => (Array.isArray(raw) && raw.length === size && raw.every((v) => finite(v) && Math.abs(v) < 1e9) ? raw.map((v) => Number(v.toFixed(6))) : undefined);
+
+/** The exact camera of a 3D view, in model coordinates and in those of the program the file came from. */
+function cleanCamera(raw) {
+  const position = vector(raw?.position), target = vector(raw?.target), up = vector(raw?.up);
+  if (!position || !target || !up) return undefined;
+  const number = (key) => (finite(raw[key]) && Math.abs(raw[key]) < 1e12 ? { [key]: raw[key] } : {});
+  const e = raw.engine, place = vector(e?.position), quaternion = vector(e?.quaternion, 4);
+  const engine = ['Godot', 'Unity', 'Blender', 'glTF'].includes(e?.name) && place && quaternion
+    ? { name: e.name, position: place, quaternion, ...(/^Transform3D\([-\d., e]{10,300}\)$/.test(e.transform || '') ? { transform: e.transform } : {}) } : undefined;
+  return {
+    position, target, up, unit: String(raw.unit || 'mm').replace(/[^a-zµ]/gi, '').slice(0, 4) || 'mm', upAxis: ['x', 'y', 'z'].includes(raw.upAxis) ? raw.upAxis : 'z',
+    projection: raw.projection === 'orthographic' ? 'orthographic' : 'perspective', ...number('fovDeg'), ...number('viewHeight'), ...number('aspect'), ...number('near'), ...number('far'), ...(engine ? { engine } : {}),
+  };
+}
+
+/** The moment on the 3D viewer's timeline. */
+function cleanMotion(raw) {
+  if (!raw || typeof raw !== 'object' || !finite(raw.time) || !finite(raw.duration)) return undefined;
+  const str = (v, max = 60) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, max);
+  const joints = (Array.isArray(raw.joints) ? raw.joints : []).map((j) => str(j)).filter(Boolean).slice(0, 12);
+  return {
+    name: str(raw.name) || 'Motion', time: raw.time, duration: raw.duration, ...(str(raw.clip) ? { clip: str(raw.clip) } : {}),
+    ...(finite(raw.loadPercent) ? { loadPercent: raw.loadPercent } : {}), ...(finite(raw.deformationScale) ? { deformationScale: raw.deformationScale } : {}),
+    ...(joints.length ? { joints } : {}), ...(str(raw.step, 120) ? { step: str(raw.step, 120) } : {}),
+  };
+}
+
+/** The moment of a G-code program on screen, with what the viewer's checks found. */
+function cleanProgram(raw) {
+  const str = (v, max = 60) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, max);
+  if (!raw || typeof raw !== 'object' || !['print', 'mill', 'lathe', 'laser'].includes(raw.machine) || !Number.isInteger(raw.line)) return undefined;
+  const findings = (Array.isArray(raw.findings) ? raw.findings : []).map((f) => str(f, 160)).filter(Boolean).slice(0, 8), position = vector(raw.position);
+  return { machine: raw.machine, line: raw.line, code: str(raw.code, 120), now: str(raw.now, 160), ...(position ? { position } : {}), complete: raw.complete === true, ...(findings.length ? { findings } : {}) };
+}
+
+/** Camera, time and visibility in words, for a prompt. */
+function describeCadMoment(cad) {
+  const c = cad?.camera, m = cad?.motion, list = (v) => `[${v.join(', ')}]`, lines = [];
+  if (c) {
+    lines.push(`Exact camera (model coordinates, ${c.unit}, ${c.upAxis.toUpperCase()} up): position ${list(c.position)}, target ${list(c.target)}, up ${list(c.up)}, ${c.projection}${c.fovDeg ? `, vertical FOV ${c.fovDeg}°` : ''}${c.viewHeight ? `, view height ${c.viewHeight} ${c.unit}` : ''}${c.aspect ? `, aspect ${c.aspect}` : ''}${c.near !== undefined && c.far ? `, clipping ${c.near} to ${c.far}` : ''}.`);
+    const e = c.engine;
+    if (e) lines.push(`The same camera in ${e.name} coordinates (${e.name === 'glTF' || e.name === 'Godot' ? 'metres, Y up, looks along -Z' : e.name === 'Unity' ? 'metres, Y up, left-handed, looks along +Z' : 'metres, Z up, looks along local -Z'}): position ${list(e.position)}, quaternion xyzw ${list(e.quaternion)}${e.transform ? `, ${e.transform}` : ''}.`);
+  }
+  if (m) {
+    const details = [m.clip ? `clip "${m.clip}"` : '', m.loadPercent !== undefined ? `load at ${m.loadPercent}%, displacement drawn ×${m.deformationScale ?? 1}` : '', m.joints?.length ? `joints ${m.joints.join(', ')}` : '', m.step || ''].filter(Boolean).join('; ');
+    lines.push(`Timeline: "${m.name}" at ${m.time} s of ${m.duration} s${details ? ` (${details})` : ''}.`);
+  }
+  const p = cad?.program;
+  if (p) {
+    lines.push(p.complete ? `G-code for a ${p.machine}: the finished result is shown.` : `G-code for a ${p.machine}, stopped at line ${p.line}: "${p.code}" (${p.now})${p.position ? `, tool at ${list(p.position)} mm` : ''}.`);
+    if (p.findings) lines.push(`Checks found: ${p.findings.join('; ')}.`);
+  }
+  if (cad?.hiddenParts?.length) lines.push(`Hidden in this view: ${cad.hiddenParts.join(', ')}.`);
+  return lines;
+}
+
 function cleanCad(raw) {
   if (!raw || typeof raw !== 'object') return undefined;
   const str = (v, max = 120) => String(v || '').replace(/\s+/g, ' ').trim().slice(0, max);
@@ -51,6 +108,9 @@ function cleanCad(raw) {
     const unit = str(p.unit, 8);
     return { tool, ...(color ? { color } : {}), ...(parts.length ? { parts } : {}), ...(center ? { center } : {}), ...(unit ? { unit } : {}) };
   }).filter(Boolean);
+  const camera = mode === '2d' ? undefined : cleanCamera(raw.camera), motion = mode === '2d' ? undefined : cleanMotion(raw.motion), program = mode === '2d' ? undefined : cleanProgram(raw.program);
+  const hiddenParts = (Array.isArray(raw.hiddenParts) ? raw.hiddenParts : []).map((p) => str(p, 80)).filter(Boolean).slice(0, 24);
+  const revision = str(raw.revision, 40);
   if (!format && !view && !selectedParts.length && !bounds && !regionCount && !measurements.length && !paintedRegions.length) return undefined;
   return {
     ...(format ? { format } : {}),
@@ -61,6 +121,11 @@ function cleanCad(raw) {
     ...(regionCount ? { regionCount } : {}),
     ...(measurements.length ? { measurements } : {}),
     ...(paintedRegions.length ? { paintedRegions } : {}),
+    ...(camera ? { camera } : {}),
+    ...(motion ? { motion } : {}),
+    ...(program ? { program } : {}),
+    ...(hiddenParts.length ? { hiddenParts } : {}),
+    ...(revision ? { revision } : {}),
   };
 }
 
@@ -232,9 +297,10 @@ function markupPrompt(file) {
       c.view ? `view: ${c.view}` : '',
       c.selectedParts?.length ? `highlighted ${c.mode === '2d' ? 'layers' : 'parts'}: ${c.selectedParts.join(', ')}` : '',
       c.bounds ? `bounds: ${c.bounds}` : '',
+      c.revision ? `file saved ${c.revision}` : '',
       `${markup.width}×${markup.height}px`,
     ].filter(Boolean).join('; ');
-    const extra = [];
+    const extra = describeCadMoment(c);
     if (c.measurements?.length) {
       extra.push(`3D measurements: ${c.measurements.map((m) => (m.label ? `${m.label}: ${m.text}` : m.text)).join('; ')}.`);
     }
@@ -267,4 +333,4 @@ function markupPrompt(file) {
     ...lines].join('\n');
 }
 
-module.exports = { SUFFIX, sidecarPath, isSidecar, cleanMarkup, readMarkup, writeMarkup, describeRegions, markupPrompt };
+module.exports = { SUFFIX, sidecarPath, isSidecar, cleanMarkup, readMarkup, writeMarkup, describeRegions, markupPrompt, cleanCad, describeCadMoment };

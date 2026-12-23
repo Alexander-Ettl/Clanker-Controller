@@ -967,6 +967,76 @@ if (prompt.includes("SLOW_TURN")) {
     }
 }
 
+/// Switching a chat to another provider kills the old child, whose late pipe EOFs must not be
+/// mistaken for the replacement child's (which was then killed before it could reply).
+#[cfg(unix)]
+#[test]
+fn adversarial_4b_provider_switch_ignores_previous_child_eof() {
+    let tmp = make_temp_dir("adv-provider-switch");
+    let old_child = write_executable_script(&tmp, "old.sh", "#!/bin/sh\nexec sleep 30\n");
+    let new_child = write_executable_script(
+        &tmp,
+        "new.sh",
+        r#"#!/bin/sh
+cat >/dev/null
+sleep 1.5
+echo '{"type":"assistant","message":{"id":"m1","content":[{"type":"text","text":"SWITCHED_OK"}]}}'
+echo '{"type":"result","session_id":"sess-switch"}'
+"#,
+    );
+    let mux = InteractiveMux::start(DriverRegistry::default_v04());
+    let start = |agent: &str, turn: &str, bin: &std::path::Path| {
+        mux.send_envelope(&Envelope::cmd(
+            Some(format!("start-{turn}")),
+            Some("chat-switch".to_owned()),
+            Some(turn.to_owned()),
+            Command::StartTurn(Box::new(minimal_start_cmd(
+                agent,
+                "hi",
+                &tmp.to_string_lossy(),
+                Some(bin.to_string_lossy().into_owned()),
+            ))),
+        ));
+    };
+
+    start("copilot", "turn-old", &old_child);
+    let started = mux.recv_until(
+        Duration::from_secs(5),
+        |env| matches!(env, Envelope::Res { id, .. } if id == "start-turn-old"),
+    );
+    assert!(
+        started.iter().any(|env| matches!(
+            env,
+            Envelope::Res { id, result: Some(r), .. }
+                if id == "start-turn-old" && r["pids"].as_array().is_some_and(|p| !p.is_empty())
+        )),
+        "previous provider must have a live child; got {started:?}"
+    );
+
+    start("claude", "turn-new", &new_child);
+    let frames = mux.recv_until(Duration::from_secs(8), |env| {
+        matches!(
+            env,
+            Envelope::Event { turn_id: Some(t), event: StreamEvent::TurnComplete(_), .. }
+                if t == "turn-new"
+        )
+    });
+    let text: String = frames
+        .iter()
+        .filter_map(|env| match env {
+            Envelope::Event {
+                event: StreamEvent::Delta { text, .. },
+                ..
+            } => Some(text.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(text, "SWITCHED_OK");
+
+    mux.shutdown_and_join();
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 // ===========================================================================
 // 5. Late approval/question responses after interrupt, completion, or unknown chat
 // ===========================================================================

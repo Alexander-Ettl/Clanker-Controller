@@ -5,11 +5,33 @@ import { setupVariants, type ReviewCard, type Variant } from './component-varian
 
 type Point = { x: number; y: number };
 type Card = Point & ReviewCard & { refresh?: () => void; detach?: () => void; loading?: boolean; seen: number };
+export interface ComponentMapHandle {
+  setActive(on: boolean): void;
+  focusSearch(): void;
+  themeChanged(): void;
+}
 const W = 450, H = 310, GAP = 14, COLUMNS = 2;
 const clusterWidth = COLUMNS * W + (COLUMNS - 1) * GAP;
 const make = <K extends keyof HTMLElementTagNameMap>(tag: K, cls = '', text = '') => {
   const el = document.createElement(tag); el.className = cls; el.textContent = text; return el;
 };
+const makeSvg = (cls: string, markup: string) => {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('class', cls);
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.innerHTML = markup;
+  return svg;
+};
+const ICONS = {
+  layers: '<path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/>',
+  chevron: '<path d="m7 10 5 5 5-5"/>',
+  minus: '<path d="M5 12h14"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>',
+  expand: '<path d="M15 4h5v5"/><path d="M9 20H4v-5"/><path d="m20 4-6 6"/><path d="m4 20 6-6"/>',
+  collapse: '<path d="M4 14h6v6"/><path d="M20 10h-6V4"/><path d="m10 14-6 6"/><path d="m14 10 6-6"/>',
+} as const;
 
 // Keep the live specimen mounted beneath static drafts so comparison never reloads a
 // webview. Only the live layer uses the renderer queue. Both leave with the card.
@@ -222,17 +244,24 @@ function showLayer(card: Card, theme: () => string, isMoving: () => boolean, moc
   function dispose() {
     alive = false; clearTimeout(timer); clearTimeout(fitTimer);
     window.removeEventListener('message', onReadyMessage);
+    frame.removeEventListener('load', resolve);
     settle(); observer?.disconnect(); changes?.disconnect();
     frame.contentDocument?.removeEventListener('scroll',queueFit,true);
+    target = null; scrollParents = null; override = undefined;
+    if (mock) frame.removeAttribute('srcdoc');
+    else frame.src = 'about:blank';
     slot.remove();
   }
   return { mock, show, restyle, dispose };
 }
 
-export function createComponentMap(host: HTMLElement, theme: () => string) {
-  const tools = make('div', 'map-tools'), label = make('label'), select = make('select');
-  select.setAttribute('aria-label','Jump to a call sign, component or icon group');
-  label.append(select); tools.append(label);
+export function createComponentMap(host: HTMLElement, theme: () => string): ComponentMapHandle {
+  const tools = make('div', 'map-tools');
+  const label = make('label', 'map-jump');
+  const select = make('select', 'map-jump-select');
+  select.setAttribute('aria-label', 'Jump to a call sign, component or icon group');
+  label.append(makeSvg('map-jump-ico', ICONS.layers), select, makeSvg('map-jump-caret', ICONS.chevron));
+  tools.append(label);
   const viewport = make('div','map-viewport'), grid = make('div','map-grid'), world = make('div','map-world');
   grid.setAttribute('aria-hidden','true');
   viewport.tabIndex = 0; viewport.setAttribute('role','region'); viewport.setAttribute('aria-label','Read-only component map');
@@ -290,10 +319,6 @@ export function createComponentMap(host: HTMLElement, theme: () => string) {
   };
   const setMoving = (next: boolean) => { moving = next; syncLite(); };
   const pointers = new Map<number,Point>();
-  const button = (text: string, name: string, cb: () => void) => {
-    const b = make('button','',text); b.type='button'; b.title=name; b.setAttribute('aria-label',name);
-    b.addEventListener('click',cb); tools.append(b); return b;
-  };
   const clampZoom = (n:number) => Math.max(.22,Math.min(2.5,n));
   const zoomAt = (next:number) => { x=ax-(ax-x)*next/z; y=ay-(ay-y)*next/z; z=next; draw(); };
   // Glide toward the goal around a fixed anchor, so a wheel notch eases in instead of jumping.
@@ -308,13 +333,58 @@ export function createComponentMap(host: HTMLElement, theme: () => string) {
     else if (!glide) glide = requestAnimationFrame(step);
   };
   const home = () => { cancelAnimationFrame(glide); glide=0; z=zGoal=Math.min(1,Math.max(.5,(viewport.clientWidth-32)/W)); x=16; y=16; select.value='cluster:'+COMPONENT_GROUPS[0].id; draw(); };
-  button('−','Zoom out',()=>zoom(zGoal/1.25));
-  const pct=button('100%','Reset view',home); pct.dataset.zoom='';
-  button('+','Zoom in',()=>zoom(zGoal*1.25));
-  if(document.fullscreenEnabled) button('Expand','Toggle full screen',()=>{
-    const promise = document.fullscreenElement ? document.exitFullscreen() : host.requestFullscreen();
-    promise.catch(()=>viewport.focus());
-  });
+
+  const zoomGroup = make('div', 'map-zoom-group');
+  zoomGroup.setAttribute('role', 'group');
+  zoomGroup.setAttribute('aria-label', 'Zoom controls');
+  const zoomOutBtn = make('button', 'map-zoom-step');
+  zoomOutBtn.type = 'button';
+  zoomOutBtn.title = 'Zoom out (−)';
+  zoomOutBtn.setAttribute('aria-label', 'Zoom out');
+  zoomOutBtn.append(makeSvg('map-ico', ICONS.minus));
+  zoomOutBtn.addEventListener('click', () => zoom(zGoal / 1.25));
+
+  const pct = make('button', 'map-zoom-readout', '100%');
+  pct.type = 'button';
+  pct.dataset.zoom = '';
+  pct.title = 'Reset view (Home)';
+  pct.setAttribute('aria-label', 'Reset view');
+  pct.addEventListener('click', home);
+
+  const zoomInBtn = make('button', 'map-zoom-step');
+  zoomInBtn.type = 'button';
+  zoomInBtn.title = 'Zoom in (+)';
+  zoomInBtn.setAttribute('aria-label', 'Zoom in');
+  zoomInBtn.append(makeSvg('map-ico', ICONS.plus));
+  zoomInBtn.addEventListener('click', () => zoom(zGoal * 1.25));
+
+  zoomGroup.append(zoomOutBtn, pct, zoomInBtn);
+  tools.append(zoomGroup);
+
+  const actions = make('div', 'map-tools-actions');
+  let expanded = false;
+  const expandBtn = make('button', 'map-icon-btn map-expand-btn');
+  expandBtn.type = 'button';
+  const expandIcon = makeSvg('map-ico', ICONS.expand);
+  expandBtn.append(expandIcon);
+  const syncExpand = () => {
+    host.classList.toggle('is-expanded', expanded);
+    document.documentElement.classList.toggle('atlas-map-expanded', expanded);
+    expandBtn.setAttribute('aria-pressed', String(expanded));
+    expandBtn.setAttribute('aria-label', expanded ? 'Collapse component map' : 'Expand component map');
+    expandBtn.title = expanded ? 'Collapse view (Esc)' : 'Expand view';
+    expandIcon.innerHTML = expanded ? ICONS.collapse : ICONS.expand;
+    draw();
+  };
+  const setExpanded = (next: boolean) => {
+    if (expanded === next) return;
+    expanded = next;
+    syncExpand();
+  };
+  expandBtn.addEventListener('click', () => setExpanded(!expanded));
+  syncExpand();
+  actions.append(expandBtn);
+  tools.append(actions);
   function update() {
     raf=0;
     const width=viewport.clientWidth,height=viewport.clientHeight;
@@ -391,7 +461,7 @@ export function createComponentMap(host: HTMLElement, theme: () => string) {
       },isLite);
     }
   }
-  void setupVariants(cards, tools, select, card => card.refresh?.());
+  void setupVariants(cards, actions, select, card => card.refresh?.(), tools);
   let hitTimer = 0;
   let lastHitCard: HTMLElement | null = null;
   function pulseCard(id: string) {
@@ -442,11 +512,7 @@ export function createComponentMap(host: HTMLElement, theme: () => string) {
   };
 
   const searchWrap = make('div', 'map-search');
-  const searchIcon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  searchIcon.setAttribute('class', 'map-search-ico');
-  searchIcon.setAttribute('viewBox', '0 0 24 24');
-  searchIcon.setAttribute('aria-hidden', 'true');
-  searchIcon.innerHTML = '<circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/>';
+  const searchIcon = makeSvg('map-search-ico', ICONS.search);
   const searchInput = make('input', 'map-search-input');
   searchInput.type = 'search';
   searchInput.placeholder = 'Search components, tags, call signs…';
@@ -592,6 +658,14 @@ export function createComponentMap(host: HTMLElement, theme: () => string) {
   document.addEventListener('pointerdown', e => {
     if (!menu.hidden && !searchWrap.contains(e.target as Node)) setMenuOpen(false);
   });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !expanded) return;
+    if (host.querySelector('dialog[open]')) return;
+    if (document.activeElement === searchInput || !menu.hidden) return;
+    e.preventDefault();
+    setExpanded(false);
+    expandBtn.focus({ preventScroll: true });
+  });
   const focusSearch = () => {
     loadIconEntries();
     searchInput.focus({ preventScroll: true });
@@ -638,7 +712,11 @@ export function createComponentMap(host: HTMLElement, theme: () => string) {
   new ResizeObserver(draw).observe(viewport);
   home();
   return {
-    setActive(on:boolean){active=on;draw();},
+    setActive(on:boolean){
+      active=on;
+      if (!on && expanded) setExpanded(false);
+      draw();
+    },
     focusSearch,
     themeChanged(){
       host.querySelectorAll('iframe').forEach(f=>{

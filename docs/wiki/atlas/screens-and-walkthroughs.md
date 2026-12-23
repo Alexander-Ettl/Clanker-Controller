@@ -1,6 +1,6 @@
 # Atlas screens and walkthroughs
 
-Run `npm run ui:atlas` and open the local address it prints. Atlas loads the extension’s chat renderer with sample conversations and makes no model calls. Pick a screen in the list, press the arrow keys to step through them, or press **T** to switch between the dark and light theme. **Open alone** loads the same screen in its own tab. [Screen definitions](../../../apps/atlas/index.html#L469-L509) · [Screen selection](../../../apps/atlas/index.html#L589-L615)
+Run `npm run ui:atlas` and open the local address it prints. Atlas loads the extension’s chat renderer with sample conversations and makes no model calls. Pick a screen in the list, press the arrow keys to step through them, or press **T** to switch between the dark and light theme. **Open alone** loads the same screen in its own tab. [Screen definitions](../../../apps/atlas/atlas-app.ts#L65-L105) · [Screen selection](../../../apps/atlas/atlas-app.ts#L235-L272)
 
 Each screen has a **Workflow guide** link to the matching chapter of this guide. The pages along the top are **Screens**, **In other apps**, **Walkthrough**, **Style guide**, **Compare** and **Auto routing**.
 
@@ -22,7 +22,7 @@ Follow the ten-turn radio chat from an industrial design sketch to a board layou
 
 ## Consultant brief
 
-Select **Consultant brief** to follow a six-turn office workflow with pricing research, a financial workbook, a document redline and a presentation. The scenario supplies the conversation and example deliverables. [Scenario descriptions](../../../apps/atlas/index.html#L482-L485) · [Consultant fixture](../../../apps/atlas/scenarios/consultant.json#L1-L38)
+Select **Consultant brief** to follow a six-turn office workflow with pricing research, a financial workbook, a document redline and a presentation. The scenario supplies the conversation and example deliverables. [Scenario descriptions](../../../apps/atlas/atlas-app.ts#L78-L81) · [Consultant fixture](../../../apps/atlas/scenarios/consultant.json#L1-L38)
 
 ## Compare and inspect
 

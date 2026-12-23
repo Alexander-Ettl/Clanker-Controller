@@ -31,25 +31,28 @@ try {
     const pill = page.locator('#transcript .msg-pending');
     const emote = pill.locator('.pending-emote');
     const live = pill.locator('.pending-live');
-    const rimStyle = (property: string) => pill.evaluate((el, prop) => getComputedStyle(el, '::before').getPropertyValue(prop), property);
-    const animations = () => pill.evaluate(el => el.getAnimations({ subtree: true }).map(a => (a as CSSAnimation).animationName));
+    const breath = () => emote.evaluate(el => getComputedStyle(el).animationName);
+    // The endless motion only, not the one-off entrance and emoji swap.
+    const animations = () => pill.evaluate(el => el.getAnimations({ subtree: true }).map(a => (a as CSSAnimation).animationName).filter(name => name && name !== 'pending-in'));
 
-    async function checkRim(active: boolean) {
-      const geometry = await pill.evaluate((el) => {
+    // The emoji stands alone on the chat surface: no capsule, no rim, inside the panel.
+    async function checkBare(active: boolean) {
+      const look = await pill.evaluate((el) => {
         const box = el.getBoundingClientRect();
         const text = el.querySelector('.pending-emote')!.getBoundingClientRect();
+        const css = getComputedStyle(el);
         return {
-          x: box.x, right: box.right, w: box.width, h: box.height,
-          radius: parseFloat(getComputedStyle(el).borderTopLeftRadius),
-          textLeft: text.left, textRight: text.right, htmlWidth: document.documentElement.clientWidth,
+          x: box.x, right: box.right, h: (el as HTMLElement).offsetHeight, textLeft: text.left, textRight: text.right, htmlWidth: document.documentElement.clientWidth,
+          border: css.borderTopWidth, background: `${css.backgroundImage} ${css.backgroundColor}`, shadow: css.boxShadow, blur: css.backdropFilter,
+          rim: getComputedStyle(el, '::before').content,
         };
       });
-      assert.ok(geometry.x >= 0 && geometry.right <= geometry.htmlWidth && geometry.radius >= geometry.h / 2, JSON.stringify(geometry));
-      assert.ok(geometry.textLeft > geometry.x && geometry.textRight < geometry.right);
-      assert.equal(geometry.h, 30);
-      assert.equal(geometry.w, 62);
+      assert.ok(look.x >= 0 && look.right <= look.htmlWidth, JSON.stringify(look));
+      assert.ok(look.textLeft > look.x && look.textRight < look.right);
+      assert.equal(look.h, 22);
+      assert.deepEqual([look.border, look.background, look.shadow, look.blur, look.rim], ['0px', 'none rgba(0, 0, 0, 0)', 'none', 'none', 'none']);
       assert.equal(await pill.locator('.pending-orb').isVisible(), false);
-      assert.equal((await rimStyle('background-image')).includes('conic-gradient'), active);
+      assert.equal(await breath(), active ? 'compact-emote-breathe' : 'none');
     }
 
     async function shot(state: string) {
@@ -65,7 +68,7 @@ try {
     await send({ type: 'startWaiting', source: 'turn', stage: 'loading', label: 'Getting ready' });
     await pill.waitFor({ state: 'visible' });
     assert.equal(await live.textContent(), 'Getting ready');
-    await checkRim(false);
+    await checkBare(false);
     assert.deepEqual(await animations(), []);
     await shot('waiting');
     await send({ type: 'startWaiting', source: 'turn' });
@@ -100,39 +103,39 @@ try {
     assert.equal(await pill.evaluate(el => document.activeElement === el && el.matches(':focus-visible')), true);
     await pill.blur();
 
-    await checkRim(true);
-    assert.deepEqual(await animations(), ['compact-rim-turn']);
+    await checkBare(true);
+    assert.deepEqual(await animations(), ['compact-emote-breathe']);
     await shot('working');
     if (out && width === 390) {
       // Sample actual browser-rendered phases; publish crops, not the fixture transcript.
       for (let frame = 0; frame < 16; frame++) {
         await pill.evaluate((el, phase) => {
-          const motion = el.getAnimations({ subtree: true })[0];
+          const motion = el.getAnimations({ subtree: true }).find(a => (a as CSSAnimation).animationName)!;
           motion.pause();
-          motion.currentTime = phase * 3400 / 16;
+          motion.currentTime = phase * 1800 / 16;
         }, frame);
         await shot(`phase-${String(frame).padStart(2, '0')}`);
       }
-      await pill.evaluate(el => el.getAnimations({ subtree: true })[0].play());
+      await pill.evaluate(el => el.getAnimations({ subtree: true }).forEach(a => a.play()));
     }
     await page.emulateMedia({ reducedMotion: 'reduce' });
     assert.deepEqual(await animations(), []);
-    await checkRim(true);
+    await checkBare(false);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     for (const [hide, show] of [
       [{ type: 'reducedEffects', enabled: true }, { type: 'reducedEffects', enabled: false }],
       [{ type: 'webviewVisibility', visible: false }, { type: 'webviewVisibility', visible: true }],
     ]) {
       await send(hide);
-      assert.equal(await rimStyle('animation-name'), 'none');
+      assert.equal(await breath(), 'none');
       assert.deepEqual(await animations(), []);
       await send(show);
-      assert.equal(await rimStyle('animation-name'), 'compact-rim-turn');
+      assert.equal(await breath(), 'compact-emote-breathe');
     }
 
     for (const level of [2, 3, 4, 5]) {
       await send({ type: 'detailLevel', level });
-      assert.notEqual(await rimStyle('animation-name'), 'compact-rim-turn');
+      assert.notEqual(await breath(), 'compact-emote-breathe');
       assert.equal(await emote.textContent(), '🔌');
       const label = (await pill.locator('.pending-label').textContent())!;
       if (level === 2) assert.equal(label, 'Connecting');
@@ -141,16 +144,16 @@ try {
 
     await send({ type: 'detailLevel', level: 1 });
     await send({ type: 'statusWording', mode: 'plain' });
-    assert.notEqual(await rimStyle('animation-name'), 'compact-rim-turn');
+    assert.notEqual(await breath(), 'compact-emote-breathe');
     await send({ type: 'statusWording', mode: 'emote' });
-    assert.equal(await rimStyle('animation-name'), 'compact-rim-turn');
+    assert.equal(await breath(), 'compact-emote-breathe');
     await send({ type: 'tool_end', toolId: 'bridge-1', name: 'mcp__clanker__clanker_check_messages', output: '' });
     await send({ type: 'turn_complete' });
     await pill.waitFor({ state: 'detached' });
     assert.deepEqual(problems, []);
     await page.close();
   }
-  console.log('compact-activity-ui passed: Glass Rim at 390/250px, dark/light, working/waiting, motion, keyboard, detail 2–5');
+  console.log('compact-activity-ui passed: bare emoji at 390/250px, dark/light, working/waiting, motion, keyboard, detail 2–5');
 } finally {
   await browser.close();
 }

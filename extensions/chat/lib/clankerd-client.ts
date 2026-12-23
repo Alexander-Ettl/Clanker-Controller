@@ -1463,6 +1463,18 @@ class ClankerdClient extends EventEmitter {
     return this.sendRpc('clanker/projects.save', params || {});
   }
 
+  async scanExternalSessions(params?: Record<string, unknown>): Promise<Record<string, unknown> | null> {
+    if (!this.supportsService('externalSessions', 1)) return null;
+    const raw = await this.sendRpc('clanker/external_sessions.scan', params || {});
+    return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+  }
+
+  async importExternalSession(params: Record<string, unknown>): Promise<Record<string, unknown> | null> {
+    if (!this.supportsService('externalSessions', 1)) return null;
+    const raw = await this.sendRpc('clanker/external_sessions.import', params);
+    return raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+  }
+
   async syncQueue(params: QueueSyncParams): Promise<QueueStateResult | null> {
     if (!params || typeof params.chatId !== 'string' || !params.chatId) return null;
     if (!this.supportsService('queue', 1)) return null;

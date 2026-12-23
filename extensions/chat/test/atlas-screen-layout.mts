@@ -87,11 +87,11 @@ try {
   await page.locator('#screenList [data-id="running"]').click();
   const tool = chat.locator('.msg-pending.is-tool');
   await tool.waitFor();
-  const gap = () => tool.evaluate(e=>getComputedStyle(e).columnGap);
-  const wideGap = await gap();
+  const totalTime = () => tool.locator('.pending-total-time').evaluate(e=>getComputedStyle(e).display);
+  assert.notEqual(await totalTime(),'none');
   await left.press('Home');
   assert.equal((await frame.boundingBox())!.width,320);
-  assert.notEqual(await gap(),wideGap,'Native narrow tool layout must still apply');
+  assert.equal(await totalTime(),'none','Native narrow tool layout must still apply');
   await page.locator('#screenList [data-id="composer"]').click();
   await chat.locator('body[data-atlas-ready=composer] .msg-user').first().waitFor();
   assert.equal((await frame.boundingBox())!.width,320,'Keep chosen width across screens');

@@ -9,10 +9,32 @@ Emit a fenced ```` ```clanker-ui ```` block containing a single valid JSON objec
 
 ## When to Use (and When Not to)
 
-- **Use** when the user asks to show workflows, trace branches, compare options, visualize numbers, plot a function, explore a formula with sliders, inspect KPIs, or view coordinates/routes.
+- **Use** whenever the reply itself contains material from the table below, even if the user never asked for a visual. Check once before writing the final reply.
 - **Skip** for plain prose, code snippets, or tiny 2-number answers where a sentence is faster to read.
 - Always pair the block with a concise 1–2 sentence takeaway outside the fence; never repeat every table cell or chart number in prose.
 - Every block includes a built-in `JSON` toggle and falls back cleanly to a plain code block if malformed.
+
+### What to draw when
+
+| Your reply contains | Block |
+|---|---|
+| Options with trade-offs, "which one should I take" | `compare` with one `highlight` column; add `actions` so the user picks with one click |
+| Before/after numbers: speed, size, cost, error count | `chart` · `dumbbell` |
+| Test, build, benchmark or audit totals | `metric` |
+| Why something broke: trigger, steps, failure, fix | `flowchart` |
+| Who talks to whom across services, daemons, agents or APIs | `sequence` |
+| How parts of a system branch and merge | `flowchart` |
+| Before/after visual screenshots or renders | `slider` |
+| Test results, pass rates, latency matrices or activity over time | `heatmap` |
+| Where time, tokens, money or disk space goes | `chart` · `donut` or `hbar`; `waterfall` if parts add up to a total |
+| Plan, roadmap, release history, incident or deadline chronology | `timeline` |
+| What the user still has to do or check by hand | `checklist` |
+| Changed wording: prompt, contract, email, spec | `diff` (use a normal code diff for code) |
+| "What if" with a number the user may change | `calc`, or a `group` of `calc` + `plot` |
+| Physical behaviour: curves, tolerances, loads, filters | `plot` with `params` |
+| Two or more places | `map` |
+
+Use real values from the work only. One good block beats three; if a sentence says it faster, write the sentence.
 
 ## Supported Types
 
@@ -303,6 +325,67 @@ Prefer a flowchart over a text diagram when steps branch, rejoin or loop. For tr
     {"id":"merge","label":"Merge"}
   ],
   "edges": [["plan","local"],["plan","remote"],["local","review"],["remote","review"],["review","remote","Revise"],["review","merge","Yes"]]
+}
+```
+
+### 13. `slider` — Before / After Image Comparison Slider
+
+Compare two local screenshots or renders inline with a draggable wiper (`Split`), a 2-up view (`Side by side`), or an opacity crossfade (`Onion`). Supports local absolute paths (resolved safely through Clanker's preview bridge) or `data:image/*` URIs; external `http(s)` URLs are blocked under strict CSP. Optional `"beforeLabel"`, `"afterLabel"`, `"initial"` (0–100, default 50), `"orientation"` (`"horizontal" | "vertical"`), `"mode"` (`"split" | "side-by-side" | "onion"`), and `"note"`.
+
+```clanker-ui
+{
+  "type": "slider",
+  "title": "Status Line Redesign",
+  "before": "/abs/path/to/before.png",
+  "after": "/abs/path/to/after.png",
+  "beforeLabel": "Old pill",
+  "afterLabel": "Bare line",
+  "initial": 50
+}
+```
+
+### 14. `sequence` — Interactive Sequence Diagram
+
+Shows who talks to whom over time (e.g., Webview, Extension Host, `clankerd`, and an Agent CLI). Accepts `"actors"` (2–10 strings or `{ "id", "label", "detail" }`) and `"messages"` (1–40 objects `{ "from", "to", "label", "detail", "kind": "sync" | "async" | "reply", "status": "ok" | "warn" | "error" | "info" }`, `{ "divider": "Phase" }`, or compact tuples `["from", "to", "label", "reply"]`). Supports self-calls (`from === to`). Click an actor to filter its messages, click a step for its detail readout, or press Escape to clear.
+
+```clanker-ui
+{
+  "type": "sequence",
+  "title": "Prompt Dispatch Flow",
+  "actors": [
+    { "id": "webview", "label": "Webview", "detail": "Composer" },
+    { "id": "host", "label": "Extension", "detail": "Node host" },
+    { "id": "daemon", "label": "clankerd", "detail": "Rust daemon" },
+    { "id": "agent", "label": "Agent CLI", "detail": "Claude / Gemini" }
+  ],
+  "messages": [
+    { "from": "webview", "to": "host", "label": "sendTurn", "detail": "Prompt + attachments" },
+    { "from": "host", "to": "daemon", "label": "StartTurn RPC" },
+    { "from": "daemon", "to": "agent", "label": "Spawn stream", "kind": "async" },
+    { "from": "agent", "to": "daemon", "label": "delta chunks", "kind": "reply" },
+    { "from": "daemon", "to": "webview", "label": "Live tokens", "kind": "reply", "status": "ok" }
+  ]
+}
+```
+
+### 15. `heatmap` — Interactive 2D Matrix & Activity Heatmap
+
+Visualizes test results, pass rates, latency grids, or activity over time. Use either 2D matrix mode (`"xLabels"`, `"yLabels"`, `"values": number[][]`) or calendar activity mode (`"cells": [{ "date": "YYYY-MM-DD", "value": 12, "note": "..." }]`). Supports `"scale"`: `"blue"` (default), `"positive"` (green), `"risk"` (amber→red), or `"diverging"` (red↔green around `"midpoint"`), plus `"unit"`, `"prefix"`, `"decimals"`, `"showValues"`, and `"note"`. Hover or click any cell to inspect and pin its exact value.
+
+```clanker-ui
+{
+  "type": "heatmap",
+  "title": "Suite Pass Rate",
+  "xLabels": ["Mon", "Tue", "Wed", "Thu", "Fri"],
+  "yLabels": ["Unit", "Voice", "UI", "Bridge"],
+  "values": [
+    [100, 100, 98, 100, 100],
+    [92, 95, 100, 100, 100],
+    [88, 91, 94, 96, 100],
+    [100, 84, 90, 95, 100]
+  ],
+  "unit": "%",
+  "scale": "positive"
 }
 ```
 

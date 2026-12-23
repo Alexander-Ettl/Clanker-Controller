@@ -1,65 +1,80 @@
-<!-- fb3 remix · idea: One framed question with full-width answer rows and round selection marks. · Tabler Icons Outline, MIT -->
+<!-- fb3 remix · idea: Frameless inline question matching the Charlie permission system, with a stacked vertical list of single-choice rows and circular radio marks. · Tabler Icons Outline, MIT -->
 <style>
 :root {
   --ink:light-dark(#191a1f,#f4f4f5); --sub:light-dark(#53565e,#b9bbc2);
   --line:light-dark(#d5d6da,#3c3e44); --edge:light-dark(#bec1c8,#505259);
-  --surface:light-dark(#fff,#27282d); --soft:light-dark(#eceef1,#323439);
+  --surface:light-dark(#fff,#27282d); --soft:light-dark(#eceef1,#202126);
   --blue:light-dark(#135bbc,#80baff); --green:light-dark(#087052,#69dbad);
   --amber:light-dark(#a94805,#ffab59); --red:light-dark(#b3292a,#ff8177);
 }
-article { color:var(--ink); font:13px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; }
+article { color:var(--ink); font:13px/1.45 system-ui,sans-serif; font-variant-numeric:tabular-nums; overflow-wrap:anywhere; --accent:var(--blue); }
 article * { min-width:0; }
 .icon { width:17px; height:17px; flex:none; }
 h2,p { margin:0; }
-h2,.title { font-size:17px; line-height:1.28; font-weight:650; letter-spacing:-.02em; text-wrap:balance; }
+.title { font-size:17px; line-height:1.28; font-weight:650; letter-spacing:-.02em; text-wrap:balance; }
 .row { display:flex; align-items:center; gap:8px; }
 .sub { color:var(--sub); }
 :is(button,summary,input):focus-visible { outline:2px solid var(--blue); outline-offset:2px; }
 button,summary { cursor:pointer; }
-button:disabled { cursor:default; color:var(--sub); }
-button:not(:disabled):hover { filter:brightness(1.12); border-color:currentColor; }
-article { --accent:var(--blue); }
+button:disabled { cursor:default; opacity:.55; }
+button:not(:disabled):hover { filter:brightness(1.1); border-color:currentColor; }
 summary { list-style:none; }
 summary::-webkit-details-marker { display:none; }
-.mark { display:grid; place-items:center; flex:none; width:24px; height:24px; border-radius:7px; corner-shape: squircle; color:light-dark(white,#161616); background:var(--accent); }
+.mark { display:grid; place-items:center; flex:none; width:24px; height:24px; border-radius:7px; corner-shape:squircle; color:light-dark(white,#161616); background:var(--accent); }
 .head { border-bottom:1px solid color-mix(in srgb,var(--accent) 38%,transparent); padding-bottom:8px; }
 summary > .icon:last-child { margin-inline-start:auto; color:var(--accent); }
 details[open] > summary > .icon:last-child { transform:rotate(180deg); }
-.actions { display:flex; flex-wrap:wrap; gap:7px; }
-button { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:37px; border:1px solid var(--edge); border-radius:9px; corner-shape: squircle; background:var(--surface); padding:7px 12px; font:600 13px/1.25 system-ui,sans-serif; text-wrap:balance; overflow-wrap:anywhere; }
-.primary { color:var(--surface); background:var(--ink); border-color:transparent; font-weight:700; }
-@media(max-width:360px) { button { min-height:40px; padding-inline:8px; } }
-article { padding:16px; border:1px solid var(--edge); border-radius:17px; corner-shape: squircle; background:var(--surface); }
-.head { border:0; padding:0; }
-.hint { justify-content:space-between; margin:7px 0 10px 32px; font-size:12px; flex-wrap:wrap; gap:4px; }
-.choices { display:flex; flex-direction:column; border-block:1px solid var(--line); padding-block:4px; }
-label.row { min-height:42px; gap:12px; padding:7px 3px; font-size:14px; cursor:pointer; }
+.choices { display:flex; flex-direction:column; gap:5px; margin-top:11px; }
+.opt {
+  box-sizing:border-box; display:flex; align-items:center; gap:10px; min-height:38px; padding:7px 11px;
+  border:1px solid var(--edge); border-radius:9px; corner-shape:squircle;
+  background:var(--surface); font:550 13.5px/1.25 system-ui,sans-serif; cursor:pointer;
+  transition:border-color .14s ease, background-color .14s ease;
+}
+.opt:hover { border-color:color-mix(in srgb,var(--accent) 70%,var(--edge)); background:color-mix(in srgb,var(--accent) 6%,var(--surface)); }
+.opt:has(:checked) { border-color:var(--accent); background:color-mix(in srgb,var(--accent) 11%,var(--surface)); font-weight:650; }
 input { margin:0; }
-input:is([type=checkbox],[type=radio]) { appearance:none; flex:none; width:19px; height:19px; border-radius:50%; border:1.5px solid var(--edge); display:grid; place-items:center; cursor:pointer; }
-label:hover input, label:focus-within input { border-color:var(--accent); }
-input:checked { background:var(--accent); border-color:var(--accent); }
-input:checked::after { content:""; width:8px; height:4px; border:solid var(--surface); border-width:0 0 2px 2px; transform:translateY(-1px) rotate(-45deg); }
-label:has(:checked) { font-weight:650; }
-.write { color:var(--sub); cursor:text; }
-.write .icon { width:19px; }
-.write input { border:0; background:none; color:var(--ink); width:100%; font:inherit; }
-input::placeholder { color:var(--sub); }
-.actions { margin-top:14px; }
-.actions button:not(:last-child) { flex:1; }
+input[type=radio] {
+  appearance:none; flex:none; width:17px; height:17px; border-radius:50%;
+  border:1.5px solid var(--edge); display:grid; place-items:center; cursor:pointer;
+  transition:border-color .14s ease, background-color .14s ease;
+}
+.opt:hover input[type=radio] { border-color:var(--accent); }
+input[type=radio]:checked { border-color:var(--accent); background:var(--accent); }
+input[type=radio]:checked::after { content:""; width:6px; height:6px; border-radius:50%; background:light-dark(white,#161616); }
+.write {
+  box-sizing:border-box; display:flex; align-items:center; gap:10px; min-height:38px; padding:6px 11px;
+  border:1px solid var(--line); border-radius:9px; corner-shape:squircle;
+  background:var(--soft); color:var(--sub); cursor:text;
+  transition:border-color .14s ease, background-color .14s ease;
+}
+.write:hover { border-color:var(--edge); }
+.write:focus-within { border-color:var(--accent); background:var(--surface); color:var(--accent); }
+.write .icon { width:17px; height:17px; opacity:.85; }
+.write input { border:0; background:none; color:var(--ink); width:100%; font:400 13px/1.35 system-ui,sans-serif; outline:none; }
+.write input::placeholder { color:var(--sub); }
+.actions { display:flex; flex-wrap:wrap; gap:7px; margin-top:11px; }
+button {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px;
+  min-height:37px; border:1px solid var(--edge); border-radius:9px; corner-shape:squircle;
+  background:var(--surface); padding:7px 14px; font:600 13px/1.25 system-ui,sans-serif;
+  text-wrap:balance; overflow-wrap:anywhere;
+}
+.primary { color:var(--surface); background:var(--ink); border-color:transparent; font-weight:700; }
+.skip { color:var(--sub); }
 article:has(input:checked,input[type=text]:not(:placeholder-shown)) button:disabled,
 article:not(:has(input:checked,input[type=text]:not(:placeholder-shown))) .primary { display:none; }
-@media(max-width:340px) { article { padding:12px; } .hint { margin-left:0; } .actions button { padding-inline:6px; } }
+@media(max-width:320px) { button { flex:1 1 max-content; padding-inline:10px; } }
 </style>
 <article>
 <details open>
-<summary class="row head"><span class="mark"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M8 9h8" /><path d="M8 13h6" /><path d="M14 18h-1l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v4.5" /><path d="M19 22v.01" /><path d="M19 19a2.003 2.003 0 0 0 .914 -3.782a1.98 1.98 0 0 0 -2.414 .483" /></svg></span><span class="title">Which view should lead?</span><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M6 9l6 6l6 -6" /></svg></summary>
-<div class="row hint sub"><span>Claude · Output</span><span>Choose one</span></div>
-<div class="choices" role="group" aria-label="Which view should lead?">
-<label class="row"><input type="radio" name="output">Drawing</label>
-<label class="row"><input type="radio" name="output">Assembly</label>
-<label class="row write"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" /><path d="M13.5 6.5l4 4" /></svg><input type="text" aria-label="Other answer" placeholder="Other answer…"></label>
+<summary class="row head"><span class="mark"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true"><path d="M8 9h8" /><path d="M8 13h6" /><path d="M14 18h-1l-5 3v-3h-2a3 3 0 0 1 -3 -3v-8a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v4.5" /><path d="M19 22v.01" /><path d="M19 19a2.003 2.003 0 0 0 .914 -3.782a1.98 1.98 0 0 0 -2.414 .483" /></svg></span><span class="title">Which view should lead?</span><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true"><path d="M6 9l6 6l6 -6" /></svg></summary>
+<div class="choices" role="radiogroup" aria-label="Which view should lead?">
+<label class="opt"><input type="radio" name="output"><span>Drawing</span></label>
+<label class="opt"><input type="radio" name="output"><span>Assembly</span></label>
+<label class="write"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true"><path d="M4 20h4l10.5 -10.5a2.828 2.828 0 1 0 -4 -4l-10.5 10.5v4" /><path d="M13.5 6.5l4 4" /></svg><input type="text" aria-label="Other answer" placeholder="Other answer…"></label>
 </div>
-<div class="actions"><button type="button" disabled><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M10 14l11 -11" /><path d="M21 3l-6.5 18a.55 .55 0 0 1 -1 0l-3.5 -7l-7 -3.5a.55 .55 0 0 1 0 -1l18 -6.5" /></svg>Send answer</button><button type="button" class="primary"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M10 14l11 -11" /><path d="M21 3l-6.5 18a.55 .55 0 0 1 -1 0l-3.5 -7l-7 -3.5a.55 .55 0 0 1 0 -1l18 -6.5" /></svg>Send answer</button><button type="button"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true" >  <path d="M14 12l-10 0" /><path d="M14 12l-4 4" /><path d="M14 12l-4 -4" /><path d="M20 4l0 16" /></svg>Skip</button></div>
+<div class="actions"><button type="button" disabled><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true"><path d="M10 14l11 -11" /><path d="M21 3l-6.5 18a.55 .55 0 0 1 -1 0l-3.5 -7l-7 -3.5a.55 .55 0 0 1 0 -1l18 -6.5" /></svg>Send answer</button><button type="button" class="primary"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true"><path d="M10 14l11 -11" /><path d="M21 3l-6.5 18a.55 .55 0 0 1 -1 0l-3.5 -7l-7 -3.5a.55 .55 0 0 1 0 -1l18 -6.5" /></svg>Send answer</button><button type="button" class="skip"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="icon" aria-hidden="true"><path d="M14 12l-10 0" /><path d="M14 12l-4 4" /><path d="M14 12l-4 -4" /><path d="M20 4l0 16" /></svg>Skip</button></div>
 </details>
 </article>
 <!-- MIT License

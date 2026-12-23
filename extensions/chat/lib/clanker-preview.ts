@@ -7,6 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { extensionRoot, nodeModulesDirs } = require('./paths.ts');
+const { codecArgs } = require('./motion-export.ts');
 
 declare const document: any;
 declare const window: any;
@@ -16,14 +17,21 @@ const LAUNCHER = 'clanker-preview.js';
 const WRAPPER = process.platform === 'win32' ? 'clanker-preview.cmd' : 'clanker-preview';
 // Compiled dev builds run from out/lib, where ../media does not exist; packaged builds run from lib.
 const MEDIA_DIR = path.join(extensionRoot(), 'media');
-const CAD_3D_EXTS = new Set(['stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf']);
+const CAD_3D_EXTS = new Set(['gcode', 'gco', 'nc', 'ngc', 'cnc', 'tap', 'stl', 'obj', 'step', 'stp', 'igs', 'iges', '3mf', 'ply', 'glb', 'gltf', 'off', 'amf', 'splat', 'spz', 'blend', 'fbx', 'usd', 'usda', 'usdc', 'usdz', 'vrm', 'tscn', 'escn', 'unity', 'prefab']);
 const GERBER_EXTS = new Set(['gtl', 'gbl', 'gts', 'gbs', 'gto', 'gbo', 'gko', 'gtp', 'gbp', 'gm1', 'gm2', 'g1', 'g2', 'g3', 'g4', 'gbr']);
 const EXCELLON_EXTS = new Set(['drl', 'xln']);
 const CPL_EXTS = new Set(['pos']);
 const CAD_2D_EXTS = new Set(['dxf', 'dwg', ...GERBER_EXTS, ...EXCELLON_EXTS, ...CPL_EXTS]);
 const ALL_EXTS = new Set([...CAD_3D_EXTS, ...CAD_2D_EXTS, 'svg']);
 const PRESET_VIEWS = new Set(['auto', 'iso', 'front', 'back', 'top', 'bottom', 'right', 'left']);
-const RENDER_MODES = new Set(['studio', 'clay', 'xray', 'wireframe', 'hairline', 'cartoon']);
+const RENDER_MODES = new Set(['studio', 'clay', 'xray', 'wireframe', 'hairline', 'cartoon', 'technical', 'pbr', 'matcap']);
+const PROFILES = new Set(['engineering', 'lookdev', 'print', 'spatial']);
+const MACHINES = new Set(['print', 'mill', 'lathe', 'laser']);
+const PROGRAM_COLORS = new Set(['kind', 'speed', 'height', 'tool', 'power']);
+const MOTION_PRESETS = new Set(['load', 'explode', 'assemble', 'section', 'turntable', 'clip', 'joints', 'program']);
+const CHANNELS = new Set(['lit', 'albedo', 'roughness', 'metallic', 'normals', 'uv']);
+// Each check and the viewer option its limit sets.
+const CHECK_LIMITS = { stress: null, displacement: null, thickness: 'minWall', draft: 'minAngle', clearance: 'gap', overhang: 'limit' };
 const MIN_RENDER_W = 200;
 const MIN_RENDER_H = 150;
 const MAX_RENDER_DIM = 8192;
@@ -346,6 +354,12 @@ function parseExpectedSize(spec) {
   return nums;
 }
 
+function oneOf(allowed, value, flag) {
+  const v = String(value).toLowerCase();
+  if (!allowed.has(v)) throw new Error(`Invalid ${flag} "${value}". Use ${[...allowed].join(', ')}.`);
+  return v;
+}
+
 function parseArgs(argv) {
   const args = [...argv];
   let cmd = null;
@@ -353,10 +367,21 @@ function parseArgs(argv) {
   const opts = {
     out: null,
     view: 'iso',
+    viewSet: false,
+    program: null,
     views: null,
     yaw: null,
     pitch: null,
-    mode: 'studio',
+    mode: null,
+    profile: null,
+    channel: null,
+    check: null,
+    study: null,
+    occurrence: null,
+    controls: null,
+    limit: null,
+    cuts: 1,
+    compare: null,
     theme: 'light',
     up: null,
     section: null,
@@ -382,6 +407,10 @@ function parseArgs(argv) {
     tolerance: 0.5,
     screenshot: null,
     sheet: null,
+    clip: null,
+    motion: null,
+    seconds: null,
+    fps: 30,
   };
   const take = (i, flag) => {
     if (i + 1 >= args.length) throw new Error(`Missing value for ${flag}`);
@@ -395,11 +424,43 @@ function parseArgs(argv) {
     if (a === '--no-overlay' || a === '--clean') { opts.noOverlay = true; continue; }
     if (a === '--crop-to-content' || a === '--crop') { opts.cropToContent = true; continue; }
     if (a === '--out' || a === '-o') { opts.out = take(i++, a); continue; }
-    if (a === '--view' || a === '-v') { opts.view = take(i++, a).toLowerCase(); continue; }
+    if (a === '--view' || a === '-v') { opts.view = take(i++, a).toLowerCase(); opts.viewSet = true; continue; }
     if (a === '--views') { opts.views = take(i++, a).split(',').map((v) => v.trim().toLowerCase()).filter(Boolean); continue; }
     if (a === '--yaw') { opts.yaw = Number(take(i++, a)); continue; }
     if (a === '--pitch') { opts.pitch = Number(take(i++, a)); continue; }
     if (a === '--mode' || a === '-m') { opts.mode = take(i++, a).toLowerCase(); continue; }
+    if (a === '--profile') { opts.profile = oneOf(PROFILES, take(i++, a), a); continue; }
+    if (a === '--machine') { opts.program = { ...opts.program, machine: oneOf(MACHINES, take(i++, a), a) }; continue; }
+    if (a === '--color') { opts.program = { ...opts.program, color: oneOf(PROGRAM_COLORS, take(i++, a), a) }; continue; }
+    if (a === '--layer' || a === '--line' || a === '--progress') {
+      const n = Number(take(i++, a));
+      if (a === '--progress' ? !(n >= 0 && n <= 1) : !(Number.isInteger(n) && n > 0)) throw new Error(`Invalid ${a}. Use ${a === '--progress' ? 'a share of the machine time from 0 to 1' : 'a whole number from 1'}.`);
+      opts.program = { ...opts.program, [a.slice(2)]: n };
+      continue;
+    }
+    if (a === '--channel') { opts.channel = oneOf(CHANNELS, take(i++, a), a); continue; }
+    if (a === '--controls') { opts.controls = path.resolve(take(i++, a)); continue; }
+    if (a === '--occurrence') { opts.occurrence = take(i++, a); continue; }
+    if (a === '--study') { opts.study = path.resolve(take(i++, a)); continue; }
+    if (a === '--check') { opts.check = oneOf(new Set(Object.keys(CHECK_LIMITS)), take(i++, a), a); continue; }
+    if (a === '--limit') {
+      const limit = Number(take(i++, a));
+      if (!Number.isFinite(limit) || limit <= 0) throw new Error('Invalid --limit. Use a positive number: mm for thickness and clearance, degrees for draft and overhang.');
+      opts.limit = limit;
+      continue;
+    }
+    if (a === '--clip') { opts.clip = take(i++, a); continue; }
+    if (a === '--turntable') { opts.clip = 'none'; continue; }
+    if (a === '--motion') { opts.motion = take(i++, a); continue; }
+    if (a === '--seconds' || a === '--fps') {
+      const n = Number(take(i++, a)), max = 60;
+      if (!Number.isFinite(n) || n <= 0 || n > max) throw new Error(`Invalid ${a}. Use a number up to ${max}.`);
+      opts[a.slice(2)] = n;
+      continue;
+    }
+    if (a === '--quarter') { opts.cuts = 2; continue; }
+    if (a === '--corner') { opts.cuts = 3; continue; }
+    if (a === '--compare') { opts.compare = path.resolve(take(i++, a)); continue; }
     if (a === '--theme' || a === '-t') { opts.theme = take(i++, a).toLowerCase(); continue; }
     if (a === '--up') { opts.up = take(i++, a).toLowerCase(); continue; }
     if (a === '--section') { opts.section = parseSection(take(i++, a)); opts.sectionPlane = null; continue; }
@@ -454,7 +515,7 @@ function parseArgs(argv) {
     if (a.startsWith('-')) throw new Error(`Unknown option: ${a}. Run with --help to see options.`);
     positional.push(a);
   }
-  const commands = new Set(['render', 'sheet', 'inspect', 'validate', 'formats']);
+  const commands = new Set(['fea', 'render', 'sheet', 'animate', 'inspect', 'validate', 'formats']);
   if (positional.length && commands.has(positional[0])) {
     cmd = positional.shift();
   } else if (positional.length) {
@@ -471,6 +532,11 @@ function defaultOutPath(file, tag) {
   const dir = path.resolve(process.cwd(), '_work', 'clanker', 'previews');
   fs.mkdirSync(dir, { recursive: true });
   return path.join(dir, `${base}-${tag}.png`);
+}
+
+async function convertForViewer(file) {
+  const glb = CAD_3D_EXTS.has(extOf(file)) ? await require('./scene-convert.ts').toPreviewGlb(file) : null;
+  return glb ? { servePath: glb.path, formatOverride: 'glb', cleanup: null } : maybeConvertDwg(file);
 }
 
 function maybeConvertDwg(file) {
@@ -505,8 +571,8 @@ const STANDALONE_HTML = `<!doctype html>
   #host { position: fixed; inset: 0; }
   .cad-viewport { width: 100%; height: 100%; position: relative; }
   .cad-stage { width: 100%; height: 100%; position: relative; }
-  .cad-canvas, .cad-overlay { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-  .cad-hud, .cad-parts-bar, .cad-status { display: none; }
+  .cad-canvas, .cad-surface-canvas, .cad-overlay { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  .cad-hud, .cad-parts-bar, .cad-status, .cad-profile, .cad-tool-drawer, .cad-surface-canvas[hidden] { display: none; }
 </style>
 </head>
 <body class="vscode-light">
@@ -629,20 +695,98 @@ async function runSvgAction(cmd, file, opts) {
   }
 }
 
+/** Films a clip, a ready-made motion or a motion file frame by frame, or writes it as an animated GLB or as JSON. */
+async function recordMotion({ page, crashPromise, target, w, h, opts, writeDataUrl }) {
+  const ext = extOf(target);
+  if (!['mp4', 'webm', 'gif', 'glb', 'json'].includes(ext)) throw new Error('animate writes .mp4, .webm, .gif, .glb or .json files.');
+  const preset = MOTION_PRESETS.has(opts.motion) ? (opts.motion === 'joints' ? 'joint' : opts.motion) : null;
+  let doc = null;
+  if (opts.motion && !preset) {
+    const file = path.resolve(opts.motion);
+    if (!fs.existsSync(file)) throw new Error(`No motion "${opts.motion}". Use ${[...MOTION_PRESETS].join(', ')}, or a .clanker-motion.json file.`);
+    if (fs.statSync(file).size > 2e6) throw new Error('Motion files must fit in 2 MB.');
+    doc = JSON.parse(fs.readFileSync(file, 'utf8'));
+  }
+  const inPage = (run, arg) => Promise.race([page.evaluate(run, arg), crashPromise]);
+  const plan = await inPage(({ clip, view, preset, doc, seconds }) => {
+    const vp = window.__vp, scene = window.__scene;
+    if (scene.mode !== '3d') throw new Error('animate needs a 3D model.');
+    if (typeof view === 'string') vp.animateView(view === 'auto' ? vp.getAutoView() || 'iso' : view);
+    else if (view && typeof view === 'object') vp.animateView(view);
+    const clips = (scene.rig?.clips || []).map((c) => ({ name: c.name, seconds: c.duration }));
+    const wanted = String(clip ?? '').toLowerCase();
+    let index = clip == null ? (clips.length ? 0 : -1) : wanted === 'none' ? -1 : clips.findIndex((c, i) => String(i) === wanted || c.name.toLowerCase() === wanted);
+    if (index < 0 && clip != null && wanted !== 'none') throw new Error(`No clip "${clip}". Clips: ${clips.map((c) => c.name).join(', ') || 'none'}.`);
+    const length = seconds ? { duration: seconds } : {};
+    if (doc) {
+      const clean = window.cadMotion.cleanDoc(doc, vp.getScene());
+      if (seconds) window.cadMotion.setDuration(clean, seconds);
+      vp.loadMotion(clean);
+    } else if (preset && preset !== 'clip') { index = -1; vp.presetMotion(preset, length); }
+    else if (index >= 0) vp.presetMotion('clip', { clip: index, duration: seconds || Math.min(20, Math.max(0.2, clips[index].seconds)) });
+    else vp.presetMotion(scene.toolpath && wanted !== 'none' ? 'program' : 'turntable', length);
+    const out = vp.motionDoc();
+    return { clip: doc ? out.name : index >= 0 ? clips[index].name : out.name.toLowerCase(), clips: clips.map((c) => c.name), seconds: out.duration, tracks: out.tracks.map((t) => t.type), doc: out,
+      // A film that ends where it starts skips the doubled last frame; anything else shows its end.
+      loops: out.tracks.every((t) => ['clip', 'turntable'].includes(t.type)) };
+  }, { clip: opts.clip, preset, doc, seconds: opts.seconds, view: Number.isFinite(opts.yaw) || Number.isFinite(opts.pitch) ? { yaw: ((opts.yaw || 0) * Math.PI) / 180, pitch: ((opts.pitch || 0) * Math.PI) / 180 } : opts.view });
+  const result: any = { clip: plan.clip, clips: plan.clips, tracks: plan.tracks, seconds: plan.seconds, frames: 0, width: w - (w % 2), height: h - (h % 2) };
+  if (opts.check === 'clearance') {
+    const check = await inPage((limit) => window.__vp.checkMotion(limit ? { gap: limit } : {}), opts.limit);
+    if (!check) throw new Error('The movement could not be checked.');
+    result.check = { collisions: check.ranges, atRest: check.atRest, tightest: check.tightest, positions: check.samples };
+  }
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  if (ext === 'json') { fs.writeFileSync(target, `${JSON.stringify(plan.doc, null, 2)}\n`); return result; }
+  if (ext === 'glb') {
+    const base64 = await inPage(() => {
+      const bytes = window.__vp.motionGlb();
+      let text = '';
+      for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768));
+      return btoa(text);
+    }, null);
+    fs.writeFileSync(target, Buffer.from(base64, 'base64'));
+    return result;
+  }
+  const { width, height } = result, frames = result.frames = Math.max(2, Math.round(plan.seconds * opts.fps));
+  if (frames > 1800) throw new Error('That is more than 1800 frames. Use fewer --seconds or a lower --fps.');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'clanker-motion-'));
+  try {
+    for (let i = 0; i < frames; i++) {
+      const dataUrl = await inPage(async ({ at, width, height, capOpts }) => {
+        const vp = window.__vp;
+        vp.seekMotion(at);
+        return (await vp.captureView(width, height, capOpts)).canvas.toDataURL('image/png');
+      }, { at: plan.seconds * i / (plan.loops ? frames : frames - 1), width, height, capOpts: { film: true, labels: !opts.noOverlay, noOverlay: true, zoom: opts.zoom, keepRenderer: true } });
+      writeDataUrl(dataUrl, path.join(dir, `f${String(i).padStart(5, '0')}.png`));
+    }
+    const res = spawnSync('ffmpeg', ['-y', '-v', 'error', '-framerate', String(opts.fps), '-i', path.join(dir, 'f%05d.png'), ...codecArgs(ext), target], { encoding: 'utf8', timeout: 180000, windowsHide: true });
+    if (res.error) throw new Error('animate needs ffmpeg, which is not installed. Use --out file.glb for an animated model without it.');
+    if (res.status !== 0) throw new Error(`ffmpeg could not write the video: ${String(res.stderr).trim().split('\n').at(-1)}`);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  return result;
+}
+
 async function runCadSession(cmd, file, opts) {
-  const { servePath, formatOverride, cleanup } = maybeConvertDwg(file);
+  if (opts.controls && fs.statSync(opts.controls).size > 65536) throw new Error('Controls must fit in 64 KB.');
+  const controls = opts.controls ? JSON.parse(fs.readFileSync(opts.controls, 'utf8')) : null;
+  const { servePath, formatOverride, cleanup } = await convertForViewer(file);
   const cadSettings = readCadOrientationSettings();
   const explicitUpAxis = opts.up || null;
   const upAxis = explicitUpAxis || cadSettings.upAxis;
-  const mode = RENDER_MODES.has(opts.mode) ? opts.mode : 'studio';
+  // Without --mode the profile picks the look, as it does in the viewer.
+  const pdf = (cmd === 'sheet' || opts.sheet) && /\.pdf$/i.test(opts.out || opts.sheet || '');
+  const mode = RENDER_MODES.has(opts.mode) ? opts.mode : opts.channel ? 'pbr' : pdf ? 'technical' : '';
+  const older = opts.compare ? await convertForViewer(opts.compare) : null;
+  const compareBytes = older ? fs.readFileSync(older.servePath) : null;
   const theme = opts.theme === 'dark' ? 'dark' : 'light';
   const fileName = path.basename(file);
   const fileBytes = fs.readFileSync(servePath);
-  const sizeSpec = parseSize(opts.size, cmd === 'sheet' ? 1400 : 1280, cmd === 'sheet' ? 920 : 800);
+  const sizeSpec = parseSize(opts.size, pdf ? 2600 : cmd === 'sheet' ? 1400 : 1280, pdf ? 1600 : cmd === 'sheet' ? 920 : 800);
   const { w, h } = sizeSpec;
   const warnings = sizeSpec.warning ? [sizeSpec.warning] : [];
   if (sizeSpec.warning) console.error(`Warning: ${sizeSpec.warning}`);
-  const timeoutMs = Number.isFinite(opts.timeout) ? opts.timeout * 1000 : Number(process.env.CLANKER_PREVIEW_TIMEOUT_MS) || DEFAULT_RENDER_TIMEOUT_MS;
+  const timeoutMs = Number.isFinite(opts.timeout) ? opts.timeout * 1000 : (Number(process.env.CLANKER_PREVIEW_TIMEOUT_MS) || DEFAULT_RENDER_TIMEOUT_MS) * (cmd === 'animate' ? 4 : 1);
   const release = opts.skipLock ? () => {} : await acquireRenderLock({ timeoutMs });
   try {
     return await withBrowserWatchdog(timeoutMs, async (browser, onCrash) => {
@@ -655,6 +799,7 @@ async function runCadSession(cmd, file, opts) {
         const pathname = new URL(route.request().url()).pathname;
         if (pathname === '/') return route.fulfill({ contentType: 'text/html; charset=utf-8', body: STANDALONE_HTML });
         if (pathname === '/file') return route.fulfill({ contentType: 'application/octet-stream', body: fileBytes });
+        if (pathname === '/previous' && compareBytes) return route.fulfill({ contentType: 'application/octet-stream', body: compareBytes });
         if (pathname.startsWith('/media/')) {
           const rel = pathname.slice('/media/'.length);
           const resolved = path.resolve(MEDIA_DIR, rel);
@@ -681,21 +826,25 @@ async function runCadSession(cmd, file, opts) {
         window.CAD_PROGRAM_ORIENTATIONS = programOrientations;
       }, { theme, upAxis, autoOrient: cadSettings.autoOrient, programOrientations: cadSettings.programOrientations }), crashPromise]);
 
-      const report = await Promise.race([page.evaluate(async ({ fileName, formatOverride, size, explicitUpAxis, mode, only, hide, section, sectionPlane, explode }) => {
+      const report = await Promise.race([page.evaluate(async ({ fileName, formatOverride, size, explicitUpAxis, mode, only, hide, section, sectionPlane, explode, profile, program, channel, check, checkOpts, cuts, previous, controls }) => {
         const host = document.getElementById('host');
-        const vp = window.cadViewer.createViewport({ uri: '/file', name: fileName, format: formatOverride, size });
+        const vp = window.cadViewer.createViewport({ uri: '/file', name: fileName, formatOverride, size });
         host.appendChild(vp.element);
-        const scene = await vp.ready;
+        let scene = await vp.ready;
         if (!scene) {
           const errText = vp.element.querySelector('.cad-status')?.textContent || 'Could not load CAD file';
           throw new Error(errText);
         }
+        if (controls != null) { vp.loadDesign(controls); scene = vp.getScene(); }
+        if (program) { vp.setProgram(program); scene = vp.getScene(); }
         window.__vp = vp;
         window.__scene = scene;
         if (explicitUpAxis) vp.setUpAxis(explicitUpAxis);
         const resolvedUpAxis = vp.state.upAxis;
         if (scene.mode === '3d') {
-          vp.setRenderMode(mode);
+          if (profile) vp.setProfile(profile, { persist: false });
+          if (mode) vp.setRenderMode(mode);
+          if (channel) vp.setLook({ channel });
         }
         const matchesFilter = (part, idx, list) => list.some((token) => {
           if (/^\d+$/.test(token)) return Number(token) === idx;
@@ -723,6 +872,24 @@ async function runCadSession(cmd, file, opts) {
           n[axIdx] = section.sign < 0 ? -1 : 1;
           activeSection = { axis: section.axis, normal: n, offset, sign: section.sign };
         }
+        if (scene.mode === '3d' && cuts > 1) {
+          vp.setSection(true, { cuts });
+          activeSection = { ...activeSection, cuts, planes: [vp.state.section, ...(vp.state.section.also || [])].map((s) => ({ axis: s.axis, offset: s.offset, sign: s.sign })) };
+        }
+        let finding = null;
+        if (scene.mode === '3d' && previous) {
+          const old = window.cadViewer.createViewport({ uri: '/previous', name: previous.name, formatOverride: previous.format, size: previous.size });
+          const before = await old.ready;
+          if (!before) throw new Error(`Could not load ${previous.name} for --compare.`);
+          vp.setPrevious(before);
+          finding = await vp.setCompare('diff');
+          if (!finding) throw new Error('--compare needs two 3D models with surfaces.');
+          old.dispose();
+        } else if (scene.mode === '3d' && check) {
+          finding = await vp.runCheck(check, checkOpts);
+          if (!finding && ['stress', 'displacement'].includes(check)) throw new Error('Open the cad solve result.glb to inspect stress or displacement.');
+          if (!finding) throw new Error(`--check ${check} needs a 3D model with surfaces.`);
+        }
         if (scene.mode === '3d' && Number.isFinite(explode) && explode > 0) {
           vp.setExplode(true, { amount: explode, instant: true, recomputeAxis: true });
         }
@@ -734,8 +901,82 @@ async function runCadSession(cmd, file, opts) {
           const triCount = Math.floor(pos.length / 9);
           const span = Math.max(1e-3, ...scene.bounds.size);
           const quant = 1e4 / span;
-          const vKey = (x, y, z) => `${Math.round(x * quant)},${Math.round(y * quant)},${Math.round(z * quant)}`;
-          const edgeCounts = new Map();
+          // Flat TypedArray open-addressed vertex & edge tables (avoids ~12 string allocs/tri).
+          let vSize = 16;
+          while (vSize < triCount * 4) vSize <<= 1;
+          let vMask = vSize - 1;
+          let vTable = new Int32Array(vSize).fill(-1);
+          let vCap = Math.max(16, triCount);
+          let vxArr = new Int32Array(vCap), vyArr = new Int32Array(vCap), vzArr = new Int32Array(vCap);
+          let vCount = 0;
+          const vId = (x, y, z) => {
+            const qx = Math.round(x * quant) | 0, qy = Math.round(y * quant) | 0, qz = Math.round(z * quant) | 0;
+            if (vCount * 10 >= vSize * 7) {
+              vSize <<= 1; vMask = vSize - 1;
+              vTable = new Int32Array(vSize).fill(-1);
+              for (let i = 0; i < vCount; i++) {
+                let h = (Math.imul(vxArr[i], 73856093) ^ Math.imul(vyArr[i], 19349663) ^ Math.imul(vzArr[i], 83492791)) >>> 0;
+                h = (h ^ (h >>> 15)) & vMask;
+                while (vTable[h] >= 0) h = (h + 1) & vMask;
+                vTable[h] = i;
+              }
+            }
+            let h = (Math.imul(qx, 73856093) ^ Math.imul(qy, 19349663) ^ Math.imul(qz, 83492791)) >>> 0;
+            h = (h ^ (h >>> 15)) & vMask;
+            let slot = vTable[h];
+            while (slot >= 0) {
+              if (vxArr[slot] === qx && vyArr[slot] === qy && vzArr[slot] === qz) return slot;
+              h = (h + 1) & vMask;
+              slot = vTable[h];
+            }
+            if (vCount >= vCap) {
+              vCap <<= 1;
+              const nx = new Int32Array(vCap); nx.set(vxArr); vxArr = nx;
+              const ny = new Int32Array(vCap); ny.set(vyArr); vyArr = ny;
+              const nz = new Int32Array(vCap); nz.set(vzArr); vzArr = nz;
+            }
+            const id = vCount++;
+            vxArr[id] = qx; vyArr[id] = qy; vzArr[id] = qz;
+            vTable[h] = id;
+            return id;
+          };
+          let eSize = 16;
+          while (eSize < triCount * 4) eSize <<= 1;
+          let eMask = eSize - 1;
+          let eTable = new Int32Array(eSize).fill(-1);
+          let eCap = Math.max(16, triCount * 2);
+          let eLo = new Int32Array(eCap), eHi = new Int32Array(eCap), eCnt = new Uint32Array(eCap);
+          let eCount = 0;
+          const addEdge = (u, v) => {
+            const lo = u < v ? u : v, hi = u < v ? v : u;
+            if (eCount * 10 >= eSize * 7) {
+              eSize <<= 1; eMask = eSize - 1;
+              eTable = new Int32Array(eSize).fill(-1);
+              for (let i = 0; i < eCount; i++) {
+                let h = (Math.imul(eLo[i], 2654435761) ^ Math.imul(eHi[i], 1597334677)) >>> 0;
+                h = (h ^ (h >>> 15)) & eMask;
+                while (eTable[h] >= 0) h = (h + 1) & eMask;
+                eTable[h] = i;
+              }
+            }
+            let h = (Math.imul(lo, 2654435761) ^ Math.imul(hi, 1597334677)) >>> 0;
+            h = (h ^ (h >>> 15)) & eMask;
+            let slot = eTable[h];
+            while (slot >= 0) {
+              if (eLo[slot] === lo && eHi[slot] === hi) { eCnt[slot] += 1; return; }
+              h = (h + 1) & eMask;
+              slot = eTable[h];
+            }
+            if (eCount >= eCap) {
+              eCap <<= 1;
+              const nl = new Int32Array(eCap); nl.set(eLo); eLo = nl;
+              const nh = new Int32Array(eCap); nh.set(eHi); eHi = nh;
+              const nc = new Uint32Array(eCap); nc.set(eCnt); eCnt = nc;
+            }
+            const id = eCount++;
+            eLo[id] = lo; eHi[id] = hi; eCnt[id] = 1;
+            eTable[h] = id;
+          };
           let degenerate = 0;
           let invalidVertices = 0;
           let areaSum = 0;
@@ -749,34 +990,34 @@ async function runCadSession(cmd, file, opts) {
             const ux = bx - ax, uy = by - ay, uz = bz - az;
             const vx = cx - ax, vy = cy - ay, vz = cz - az;
             const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-            const dblArea = Math.hypot(nx, ny, nz);
+            const dblArea = Math.sqrt(nx * nx + ny * ny + nz * nz);
             if (dblArea < 1e-10) { degenerate++; continue; }
             areaSum += 0.5 * dblArea;
             signedVol6 += ax * (by * cz - bz * cy) + ay * (bz * cx - bx * cz) + az * (bx * cy - by * cx);
-            const ka = vKey(ax, ay, az), kb = vKey(bx, by, bz), kc = vKey(cx, cy, cz);
+            const ka = vId(ax, ay, az), kb = vId(bx, by, bz), kc = vId(cx, cy, cz);
             if (ka === kb || kb === kc || kc === ka) { degenerate++; continue; }
-            for (const [u, v] of [[ka, kb], [kb, kc], [kc, ka]]) {
-              const ek = u < v ? `${u}|${v}` : `${v}|${u}`;
-              edgeCounts.set(ek, (edgeCounts.get(ek) || 0) + 1);
-            }
+            addEdge(ka, kb);
+            addEdge(kb, kc);
+            addEdge(kc, ka);
           }
           let openBoundaryEdges = 0;
           let nonManifoldEdges = 0;
-          for (const count of edgeCounts.values()) {
+          for (let i = 0; i < eCount; i++) {
+            const count = eCnt[i];
             if (count === 1) openBoundaryEdges++;
             else if (count > 2) nonManifoldEdges++;
           }
           const watertight = triCount > 0 && invalidVertices === 0 && openBoundaryEdges === 0 && nonManifoldEdges === 0;
           meshHealth = {
             triangles: triCount,
-            uniqueEdges: edgeCounts.size,
+            uniqueEdges: eCount,
             openBoundaryEdges,
             nonManifoldEdges,
             degenerateTriangles: degenerate,
             invalidVertices,
             watertight,
-            surfaceArea: round(areaSum, 2),
-            volume: watertight ? round(Math.abs(signedVol6) / 6, 2) : null,
+            surfaceArea: round(areaSum, scene.unit === 'm' ? 8 : 2),
+            volume: watertight ? round(Math.abs(signedVol6) / 6, scene.unit === 'm' ? 11 : 2) : null,
           };
         }
 
@@ -805,7 +1046,7 @@ async function runCadSession(cmd, file, opts) {
           upAxis: resolvedUpAxis,
           ...(scene.sourceProgram ? { sourceProgram: { id: scene.sourceProgram.id, label: scene.sourceProgram.label } } : {}),
           ...(vp.state.orientation ? { orientation: { source: vp.state.orientation.source, reason: vp.state.orientation.reason || '' } } : {}),
-          note: scene.note || null,
+          note: scene.stats?.note || null,
           bounds: {
             min: scene.bounds.min.map((n) => round(n, 3)),
             max: scene.bounds.max.map((n) => round(n, 3)),
@@ -821,6 +1062,9 @@ async function runCadSession(cmd, file, opts) {
             },
           } : {}),
           ...(activeSection ? { section: activeSection } : {}),
+          ...(scene.mode === '3d' ? { profile: vp.state.profile, renderMode: vp.state.renderMode } : {}),
+          ...(scene.mode === '3d' && (scene.triParts.length || scene.toolpath) ? { summary: vp.report() } : {}),
+          ...(finding ? { [previous ? 'compare' : 'check']: { kind: finding.kind, ...finding.stats, legend: finding.legend.map(([, label]) => label) } } : {}),
           stats: scene.stats || {},
           meshHealth,
           parts,
@@ -836,13 +1080,23 @@ async function runCadSession(cmd, file, opts) {
         section: opts.section,
         sectionPlane: opts.sectionPlane,
         explode: opts.explode,
+        controls,
+        program: opts.program || null,
+        profile: opts.profile,
+        channel: opts.channel,
+        check: opts.check,
+        checkOpts: opts.check && opts.limit ? { [CHECK_LIMITS[opts.check]]: opts.limit } : {},
+        cuts: opts.cuts || 1,
+        previous: compareBytes ? { name: path.basename(opts.compare), format: older.formatOverride, size: compareBytes.length } : null,
       }), crashPromise]);
 
+      // Turned parts and laser sheets have a better first angle than the general one.
+      if (report.summary?.machine && !opts.viewSet) opts.view = 'auto';
       const captureOpts = {
         fit: opts.fit || 'selection',
         margin: opts.margin != null ? opts.margin : 0.08,
         zoom: opts.zoom,
-        noOverlay: Boolean(opts.noOverlay),
+        noOverlay: Boolean(opts.noOverlay || (pdf && !report.summary?.fea && !opts.check)),
         lineWidth: opts.lineWidth,
         scale: opts.scale || 1,
         cropToContent: Boolean(opts.cropToContent),
@@ -897,6 +1151,7 @@ async function runCadSession(cmd, file, opts) {
         for (const v of viewList) {
           if (v !== '2d' && !PRESET_VIEWS.has(v)) throw new Error(`Unknown view "${v}". Valid views: ${[...PRESET_VIEWS].join(', ')}.`);
         }
+        if (pdf && viewList.length > 9) throw new Error('An A4 sheet supports up to nine views.');
         const cols = viewList.length <= 1 ? 1 : viewList.length <= 4 ? 2 : 3;
         const rows = Math.ceil(viewList.length / cols);
         const headerH = 46;
@@ -904,12 +1159,49 @@ async function runCadSession(cmd, file, opts) {
         const pad = 12;
         const tileW = Math.max(320, Math.floor((w - pad * 2 - gap * (cols - 1)) / cols));
         const tileH = Math.max(220, Math.floor((h - headerH - pad * 2 - gap * (rows - 1)) / rows));
-        const tiles = [];
-        for (const v of viewList) {
-          const shot = await captureSingle(v, tileW, tileH, { cropToContent: false });
-          tiles.push({ label: v.toUpperCase(), dataUrl: shot.dataUrl });
+        if (pdf) {
+          const tiles = [];
+          for (const v of viewList) {
+            const shot = await captureSingle(v, tileW, tileH, { cropToContent: false });
+            tiles.push({ label: v.toUpperCase(), dataUrl: shot.dataUrl });
+          }
+          const sheet = await browser.newPage();
+          try {
+            await sheet.setContent(`<!doctype html><meta charset="utf-8"><style>
+              @page{size:A4 landscape;margin:0}*{box-sizing:border-box}
+              body{margin:10mm 11mm;font:10pt system-ui;color:#162636}
+              header,footer{display:flex;align-items:center;justify-content:space-between;gap:6mm}
+              header{height:16mm;border-bottom:1pt solid #192e42}strong{font-size:17pt;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+              footer{height:11mm;border-top:1pt solid #192e42;color:#405971}
+              main{height:162mm;padding:4mm 0;display:grid;gap:2mm;grid-template-columns:repeat(${cols},1fr);grid-template-rows:repeat(${rows},1fr)}
+              figure{margin:0;position:relative;min-height:0;min-width:0;border:0.25mm solid #d5dee4}
+              img{width:100%;height:100%;object-fit:contain}
+              b{position:absolute;top:2mm;left:2mm;color:#365771;font-size:8pt;letter-spacing:1px;background:white;padding:1mm}
+              span{white-space:nowrap}
+            </style><header><strong></strong><span></span></header><main></main><footer><div></div><span>A4 &nbsp; / &nbsp; Not to scale</span></footer>`);
+            await sheet.evaluate(async ({ tiles, report }) => {
+              document.querySelector('strong').textContent = report.file;
+              document.querySelector('header span').textContent = report.format + '   /   ' + report.bounds.size.slice(0, report.mode === '2d' ? 2 : 3).join(' × ') + ' ' + report.unit;
+              const fea = report.summary?.fea;
+              document.querySelector('footer div').textContent = fea
+                ? 'Linear static estimate · Shape ×' + (fea.deformationScale ?? '?') + ' · ' + fea.peak + ' ' + fea.unit + ' peak'
+                : report.parts.length + (report.mode === '2d' ? ' layer' : ' part') + (report.parts.length === 1 ? '' : 's') + '   /   ' + (report.renderMode || 'Drawing') + (report.meshHealth?.watertight ? '   /   Watertight mesh' : '');
+              await Promise.all(tiles.map(async ({ dataUrl, label }) => {
+                const f = document.createElement('figure'), img = new Image(), title = document.createElement('b');
+                img.src = dataUrl; title.textContent = label;
+                f.append(img, title); document.querySelector('main').append(f);
+                await img.decode();
+              }));
+            }, { tiles, report });
+            fs.mkdirSync(path.dirname(outFile), { recursive: true });
+            await sheet.pdf({ path: outFile, preferCSSPageSize: true, printBackground: true });
+            return { views: viewList, width: w, height: h };
+          } finally { await sheet.close(); }
         }
-        const sheetRes = await Promise.race([page.evaluate(async ({ tiles, cols, rows, tileW, tileH, headerH, gap, pad, theme, report, mode }) => {
+        // Capture and composite PNG sheet tiles entirely inside the browser page to avoid 2x base64 CDP IPC per tile.
+        const sheetRes = await Promise.race([page.evaluate(async ({ viewList, capOpts, cols, rows, tileW, tileH, headerH, gap, pad, theme, report, mode }) => {
+          const vp = window.__vp;
+          const scene = window.__scene;
           const totalW = pad * 2 + cols * tileW + (cols - 1) * gap;
           const totalH = headerH + pad * 2 + rows * tileH + (rows - 1) * gap;
           const canvas = document.createElement('canvas');
@@ -933,13 +1225,20 @@ async function runCadSession(cmd, file, opts) {
           const mw = ctx.measureText(meta).width;
           ctx.fillText(meta, Math.max(pad + 220, totalW - pad - mw), 29);
 
-          for (let i = 0; i < tiles.length; i++) {
+          for (let i = 0; i < viewList.length; i++) {
+            const viewSpec = viewList[i];
+            if (scene.mode === '3d') {
+              if (viewSpec === 'auto') vp.animateView(vp.getAutoView() || 'iso');
+              else vp.animateView(viewSpec);
+            }
+            const shot = await vp.captureView(tileW, tileH, capOpts);
+            if (!shot?.dataUrl) throw new Error('Could not capture viewport image.');
             const col = i % cols;
             const row = Math.floor(i / cols);
             const x = pad + col * (tileW + gap);
             const y = headerH + pad + row * (tileH + gap);
             const img = new Image();
-            img.src = tiles[i].dataUrl;
+            img.src = shot.dataUrl;
             await img.decode();
             ctx.save();
             ctx.beginPath();
@@ -953,17 +1252,18 @@ async function runCadSession(cmd, file, opts) {
             ctx.roundRect(x + 0.5, y + 0.5, tileW - 1, tileH - 1, 10);
             ctx.stroke();
 
+            const label = viewSpec.toUpperCase();
             ctx.font = '700 11px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif';
-            const tw = ctx.measureText(tiles[i].label).width;
+            const tw = ctx.measureText(label).width;
             ctx.fillStyle = dark ? 'rgba(17,20,25,0.78)' : 'rgba(255,255,255,0.84)';
             ctx.beginPath();
             ctx.roundRect(x + 10, y + 10, tw + 16, 22, 6);
             ctx.fill();
             ctx.fillStyle = dark ? '#e5e7eb' : '#1f2937';
-            ctx.fillText(tiles[i].label, x + 18, y + 25);
+            ctx.fillText(label, x + 18, y + 25);
           }
           return { dataUrl: canvas.toDataURL('image/png'), width: totalW, height: totalH };
-        }, { tiles, cols, rows, tileW, tileH, headerH, gap, pad, theme, report, mode }), crashPromise]);
+        }, { viewList, capOpts: { ...captureOpts, cropToContent: false }, cols, rows, tileW, tileH, headerH, gap, pad, theme, report, mode: report.renderMode }), crashPromise]);
         writeDataUrl(sheetRes.dataUrl, outFile);
         return { views: viewList, width: sheetRes.width, height: sheetRes.height };
       };
@@ -996,6 +1296,14 @@ async function runCadSession(cmd, file, opts) {
           scale: opts.scale || 1,
         };
       }
+      if (cmd === 'animate') {
+        const target = path.resolve(opts.out || defaultOutPath(file, 'motion').replace(/\.png$/, '.mp4'));
+        const film = await recordMotion({ page, crashPromise, target, w, h, opts, writeDataUrl });
+        outPath = target;
+        renderedViews = [film.clip];
+        outputSize = { width: film.width, height: film.height, requestedWidth: sizeSpec.requestedW, requestedHeight: sizeSpec.requestedH, clamped: sizeSpec.clamped, cropped: false, scale: 1 };
+        report.motion = { clip: film.clip, clips: film.clips, tracks: film.tracks, seconds: film.seconds, ...(film.frames ? { fps: opts.fps, frames: film.frames } : {}), ...(film.check ? { check: film.check } : {}) };
+      }
       if (cmd === 'sheet' || opts.sheet) {
         outPath = path.resolve(opts.out || opts.sheet || defaultOutPath(file, 'sheet'));
         const sh = await renderSheet(outPath);
@@ -1024,19 +1332,20 @@ async function runCadSession(cmd, file, opts) {
 function runValidation(report, opts) {
   const failures = [];
   const warnings = [];
-  const entityCount = (report.stats?.triangles || 0) + (report.stats?.edges || 0) + (report.stats?.fills || 0) + (report.stats?.entities || 0) + (report.stats?.points || 0);
+  const entityCount = (report.stats?.triangles || 0) + (report.stats?.edges || 0) + (report.stats?.fills || 0) + (report.stats?.entities || 0) + (report.stats?.points || 0) + (report.summary?.moves || 0);
   if (entityCount === 0) failures.push('File parsed with zero renderable geometry.');
   if (report.meshHealth) {
     if (report.meshHealth.invalidVertices > 0) failures.push(`Mesh contains ${report.meshHealth.invalidVertices} triangle(s) with NaN/Infinite coordinates.`);
     if (opts.requireWatertight && !report.meshHealth.watertight) {
       failures.push(`Mesh is not watertight (${report.meshHealth.openBoundaryEdges} open boundary edge(s), ${report.meshHealth.nonManifoldEdges} non-manifold edge(s)).`);
-    } else if (!report.meshHealth.watertight) {
+    } else if (!report.meshHealth.watertight && report.meshHealth.triangles !== 0) {
       warnings.push(`Mesh is open/non-manifold (${report.meshHealth.openBoundaryEdges} open, ${report.meshHealth.nonManifoldEdges} non-manifold).`);
     }
     if (Number.isFinite(opts.maxDegenerate) && report.meshHealth.degenerateTriangles > opts.maxDegenerate) {
       failures.push(`Degenerate triangles (${report.meshHealth.degenerateTriangles}) exceed --max-degenerate ${opts.maxDegenerate}.`);
     }
   }
+  for (const f of report.summary?.findings || []) if (f.level !== 'info') (f.level === 'error' ? failures : warnings).push(`${f.line ? `Line ${f.line}: ` : ''}${f.text}${f.count > 1 ? ` (${f.count}×)` : ''}.`);
   const partCount = report.parts?.length || 0;
   if (Number.isFinite(opts.minParts) && partCount < opts.minParts) failures.push(`Expected at least ${opts.minParts} part(s)/layer(s), found ${partCount}.`);
   if (Number.isFinite(opts.maxParts) && partCount > opts.maxParts) failures.push(`Expected at most ${opts.maxParts} part(s)/layer(s), found ${partCount}.`);
@@ -1060,8 +1369,10 @@ function printHelp() {
     'clanker-preview — Render & validate 2D/3D CAD, PCB, and SVG files using Clanker Controller\'s built-in engine.',
     '',
     'Usage:',
+    '  ~/.clanker/clanker-preview fea <part.step> [--occurrence name] [--study study.json --out folder]  List faces or run cad solve (JSON)',
     '  ~/.clanker/clanker-preview render <file> [options]     Render a single crisp PNG screenshot (self-resolves node)',
-    '  ~/.clanker/clanker-preview sheet  <file> [options]     Render a labeled 2x2 multi-angle contact sheet',
+    '  ~/.clanker/clanker-preview sheet  <file> [options]     Render a labeled 2x2 multi-angle contact sheet (use --out sheet.pdf for A4)',
+    '  ~/.clanker/clanker-preview animate <file> --out x.mp4  Film a clip, motion or turntable (mp4, webm, gif), or write .glb',
     '  ~/.clanker/clanker-preview inspect <file> [--json]     Inspect bounds, parts/layers, volume, and mesh health',
     '  ~/.clanker/clanker-preview validate <file> [checks]    Validate geometry & dimensions (exits 0/1)',
     '  ~/.clanker/clanker-preview formats                     List supported 2D & 3D extensions',
@@ -1073,7 +1384,16 @@ function printHelp() {
     '  --view auto|iso|front|back|top|bottom|right|left   Camera preset (3D; `auto` picks a readable iso angle)',
     '  --views iso,front,top,right       Comma-separated views for `sheet`',
     '  --yaw <deg> --pitch <deg>         Custom 3D camera angles in degrees',
-    '  --mode studio|clay|xray|wireframe|hairline|cartoon  3D shading mode (default: studio; cartoon = flat hairline + bold outer contour)',
+    '  --profile engineering|lookdev|print|spatial  Viewer profile (default: detected from the file; sets the look)',
+    '  --mode studio|clay|xray|wireframe|hairline|cartoon|technical|pbr|matcap  3D shading mode (default: from the profile; CAD and print files use studio)',
+    '  --controls <file.json>            Apply local dimensions and joint positions to a static mesh before checking',
+    '  --machine print|mill|lathe|laser  Read G-code for this machine (default: recognised from the file)',
+    '  --layer <n> | --line <n> | --progress <0..1>  Stop a G-code program after a layer, a source line or a share of its time',
+    '  --color kind|speed|height|tool|power  Colour of the G-code moves',
+    '  --channel lit|albedo|roughness|metallic|normals|uv  Show one material channel (implies --mode pbr)',
+    '  --check thickness|draft|clearance|overhang|stress|displacement  Colour the model by a design or print check and report the numbers',
+    '  --limit <num>                     Limit for --check (mm for thickness/clearance, degrees for draft/overhang)',
+    '  --compare <old file>              Colour what changed since an older version: new green, removed red',
     '  --line-width <num>                Hairline stroke weight; scales automatically with output resolution',
     '  --theme light|dark                Background theme (default: light)',
     '  --up x|y|z                        Model up-axis (default: cadUpAxis setting or z)',
@@ -1082,7 +1402,13 @@ function printHelp() {
     '  --zoom <factor>                   Camera zoom multiplier on top of framing (default: 1)',
     '  --crop-to-content                 Auto-crop empty background around the rendered geometry',
     '  --no-overlay / --clean            Omit orientation cube and dimension label from the PNG',
+    '  --clip <name|index> / --turntable Clip to film with `animate` (default: first clip, else a turntable)',
+    '  --motion <preset|file.json>       load, explode, assemble, section, turntable, program (G-code), joints (with --controls), or a motion file',
+    '                                    --out x.glb writes an animated model, --out x.clanker-motion.json an editable motion file',
+    '  --check clearance                 With `animate`: report collisions and the tightest gap through the movement',
+    '  --seconds <n> --fps <n>           Length and frame rate for `animate` (default: clip length or 6 s, 30 fps)',
     '  --section x|y|z[:0..1|Nmm][:flip] Model-space axis cut (e.g. y:0.5 or z:12mm:flip); re-frames remaining mesh',
+    '  --quarter / --corner              Cut two or three planes at once, alone or with --section',
     '  --section-plane nx,ny,nz:mm[:flip] Arbitrary model-space plane; keeps dot(n_hat, p) <= offset (mm)',
     '  --explode <0..1.5>                Explode visible multi-part 3D assembly (computed from visible subset)',
     '  --only <a,b> / --hide <a,b>       Filter parts or 2D layers by name substring or 0-based index',
@@ -1124,8 +1450,28 @@ async function main(argv) {
     console.log(JSON.stringify({ '3d': [...CAD_3D_EXTS], '2d': [...CAD_2D_EXTS, 'svg'] }, null, 2));
     return 0;
   }
+  if (cmd === 'animate' && file && extOf(file) === 'svg') throw new Error('animate needs a 3D model.');
   if (!file) throw new Error(`Missing <file> argument for "${cmd}". Run with --help for examples.`);
   if (!fs.existsSync(file)) throw new Error(`File not found: ${file}`);
+  if (cmd === 'fea') {
+    if (opts.controls) throw new Error('FEA uses source geometry. Rebuild the STEP model before solving.');
+    if (!/\.(?:stp|step|xbf)$/i.test(file)) throw new Error('fea needs a STEP or XBF file.');
+    if (Boolean(opts.study) !== Boolean(opts.out)) throw new Error('List faces without options or supply both --study study.json and --out folder.');
+    const args = ['step', 'solve', file, '--json'];
+    if (opts.occurrence) args.push('--occurrence', opts.occurrence);
+    if (opts.study) args.push('--study', opts.study, '--out', path.resolve(opts.out));
+    // Preserve solver findings and non-zero status even if a failed check wrote a usable result.glb.
+    const result = spawnSync('cad', args, { stdio: 'inherit', windowsHide: true });
+    if (result.error) throw new Error('Install text-to-cad and run cad server start. ' + result.error.message);
+    return result.status ?? 1;
+  }
+  if (opts.study || opts.occurrence) throw new Error('--study and --occurrence require the fea command.');
+  if (/\.pdf$/i.test(opts.out || opts.sheet || '') && (extOf(file) === 'svg' || (cmd !== 'sheet' && !opts.sheet)))
+    throw new Error('For an A4 PDF, use sheet with a CAD model or drawing.');
+  if (opts.check === 'stress' || opts.check === 'displacement') {
+    if (opts.limit || opts.compare) throw new Error('FEA fields use the original study limits. Omit --limit and --compare.');
+  }
+  if (opts.compare && !fs.existsSync(opts.compare)) throw new Error(`File not found: ${opts.compare}`);
   const ext = extOf(file);
   if (!ALL_EXTS.has(ext)) {
     throw new Error(`Unsupported file extension ".${ext}". Supported: ${[...ALL_EXTS].join(', ')}`);
@@ -1154,13 +1500,27 @@ async function main(argv) {
     const dim = report.mode === '2d'
       ? `${report.bounds.size[0]} × ${report.bounds.size[1]} ${report.unit}`
       : `${report.bounds.size[0]} × ${report.bounds.size[1]} × ${report.bounds.size[2]} ${report.unit}`;
-    if (outPath) console.log(`image: ${outPath}${outputSize ? ` (${outputSize.width}×${outputSize.height}${outputSize.cropped ? ', cropped' : ''})` : ''}`);
+    if (outPath) console.log(`${report.motion ? (/\.(glb|json)$/i.test(outPath) ? 'motion file' : 'video') : /\.pdf$/i.test(outPath) ? 'PDF' : 'image'}: ${outPath}${outputSize ? ` (${outputSize.width}×${outputSize.height}${outputSize.cropped ? ', cropped' : ''})` : ''}`);
     if (resolvedAngle) console.log(`view: auto (yaw ${resolvedAngle.yawDeg}°, pitch ${resolvedAngle.pitchDeg}°)`);
     console.log(`${report.format} (${report.mode.toUpperCase()}) · ${dim} · ${report.parts.length} ${report.mode === '2d' ? 'layer(s)' : 'part(s)'}`);
-    if (report.meshHealth) {
+    if (report.meshHealth && report.meshHealth.triangles) {
       const m = report.meshHealth;
       const status = m.watertight ? 'watertight' : `open=${m.openBoundaryEdges}, non-manifold=${m.nonManifoldEdges}`;
       console.log(`mesh: ${m.triangles} tris · ${status} · area=${m.surfaceArea}${m.volume != null ? ` · volume=${m.volume}` : ''}${m.degenerateTriangles ? ` · degenerate=${m.degenerateTriangles}` : ''}`);
+    }
+    if (report.motion) console.log(`motion: ${report.motion.clip} · ${report.motion.seconds} s${report.motion.frames ? ` · ${report.motion.frames} frames · ${report.motion.fps} fps` : ''}${report.motion.clips.length > 1 ? ` · clips: ${report.motion.clips.join(', ')}` : ''}`);
+    if (report.note) console.log(`note: ${report.note}`);
+    if (report.profile) console.log(`profile: ${report.profile} · ${report.renderMode}`);
+    if (report.summary?.machine) {
+      const s = report.summary;
+      console.log(`program: ${s.machine} · ${s.slicerTime || `≈ ${s.time}`} · ${s.moves} moves${s.layers ? ` · ${s.layers} layers · ${s.filamentM} m · ${s.grams} g` : ''}${s.stock ? ` · block ${s.stock.min.map((v, i) => Number((s.stock.max[i] - v).toFixed(2))).join(' × ')} mm${s.stock.estimated ? ' (estimated)' : ''}` : ''}`);
+      for (const o of (s.operations || []).slice(0, 20)) console.log(`  line ${o.line}: ${o.name}${o.tool ? ` · T${o.tool}` : ''} · ${o.seconds} s`);
+      if (!validation) for (const f of s.findings) console.log(`${f.level}: ${f.line ? `line ${f.line}: ` : ''}${f.text}${f.count > 1 ? ` (${f.count}×)` : ''}`);
+    }
+    for (const key of ['check', 'compare']) {
+      if (!report[key]) continue;
+      const { kind, legend, ...stats } = report[key];
+      console.log(`${key}: ${kind} · ${Object.entries(stats).filter(([, v]) => v !== undefined && typeof v !== 'object').map(([k, v]) => `${k}=${typeof v === 'number' ? Number(v.toFixed(3)) : v}`).join(' · ')}`);
     }
     if (report.parts.length > 1) {
       for (const p of report.parts.slice(0, 12)) {

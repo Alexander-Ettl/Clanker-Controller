@@ -137,6 +137,8 @@ export const COMPONENT_GROUPS: ComponentGroup[] = [
       ['generic tool', 'mcp tool', 'custom tool', 'unknown tool', 'fallback tool row', 'plugin call']),
     tool('Golf 8', 'success', 'Command completed', 'The tool returned output without an error.',
       ['bash success', 'exit 0', 'passed command', 'shell output', 'completed command', 'terminal ok']),
+    item('Golf 9', 'tool-viewed-images', 'Viewed images strip', 'Consecutive image reads coalesce into one collapsible horizontal thumbnail strip.', 'catalog-execution', '.tool-card.tool-viewed-images',
+      ['viewed images', 'image strip', 'thumbnails', 'view_file', 'image_view', 'codex images', 'read image', 'gallery row', 'tool thumbnails']),
     tool('Hotel 1', 'failure', 'Command failed', 'A command returns a failure and the renderer retains the diagnostic.',
       ['bash error', 'exit 1', 'failed command', 'stderr', 'command crash', 'red error', 'diagnostic output']),
     item('Hotel 2', 'steps-outline', 'Step checklist', 'An agent reports progress against the current plan.', 'detail-5', '.tool-card.tool-todo:has(.todo-steps)',
@@ -179,6 +181,8 @@ export const COMPONENT_GROUPS: ComponentGroup[] = [
       ['compact', 'compacted', 'fresh context', 'new window', 'context cleared', 'token limit reset', 'summary handoff']),
     note('Juliet 5', 'notice-unsupported', 'Unrendered event', 'An incoming provider event does not match a known renderer.', '.unrendered-flag',
       ['open logs', 'unknown event', 'debug flag', 'unhandled event', 'parser warning', 'developer diagnostic']),
+    note('Juliet 6', 'notice-subagent-quota', 'Subagent quota reached', 'A background subagent hit its provider quota and shows the knocked-out robot mark.', '.chat-notice.is-subagent-quota',
+      ['subagent quota', 'knocked out robot', 'x eyes', 'rate limit', 'subagent paused', 'usage limit', 'bot error']),
   ] },
   { id: 'controls', title: 'Controls and settings', items: [
     item('Kilo 1', 'button-primary', 'Primary action', 'An account row offers sign-in as its next action.', 'settings', '[data-role="providers"] .cs-btn.is-primary',
@@ -207,6 +211,8 @@ export const COMPONENT_GROUPS: ComponentGroup[] = [
       ['apps hub', 'github integration', 'mcp connector', 'connected app', 'integration card', 'green dot']),
     item('Lima 7', 'apps-discovery-row', 'Available integration', 'A catalog connector has not yet been connected.', 'apps', '.ah-card[data-open="linear"]',
       ['apps hub', 'linear integration', 'discover app', 'unconnected connector', 'install integration', 'add app']),
+    item('Lima 8', 'prompt-injections', 'Prompt injections', 'Discloses every Clanker prompt injection, pure agent defaults toggle, and live verbatim preview.', 'settings-models', '[data-role="systemPromptCard"]',
+      ['prompt injections', 'pure agent defaults', 'system prompt', 'disclosure', 'transparent prompts', 'exact text sent', 'visual reply cue', 'mcp tools'], { width: 640 }),
   ] },
   { id: 'media', title: 'Files and previews', items: [
     item('Mike 1', 'file-image', 'Image', 'A linked image is shown edge to edge in its native card.', 'catalog-image', '.chat-image-card.is-ready[data-path="out/after-preview.png"]',
@@ -289,5 +295,11 @@ export const COMPONENT_GROUPS: ComponentGroup[] = [
       ['interactive checklist', 'todo', 'triage list', 'stateful checks', 'verification list', 'progress bar', 'genui'], 'catalog-blocks'),
     block('Tango 5', 'secure', 'Secure text transfer', 'The assistant offers a private entry surface. This specimen contains no secrets.',
       ['secret box', 'encrypt', 'age encryption', 'password input', 'api key entry', 'private key', 'zero knowledge', 'secure handoff', 'genui'], 'catalog-blocks'),
+    block('Tango 6', 'slider', 'Before / after slider', 'Two images are compared with a split handle, side-by-side view, or onion skin.',
+      ['before after', 'image slider', 'visual diff', 'screenshot compare', 'split view', 'onion skin', 'genui', 'clanker-ui'], 'catalog-blocks'),
+    block('Tango 7', 'sequence', 'Sequence diagram', 'Messages and replies flow across actors over time.',
+      ['sequence diagram', 'actors', 'protocol flow', 'rpc', 'uml', 'lifelines', 'handoff', 'genui', 'clanker-ui'], 'catalog-blocks'),
+    block('Tango 8', 'heatmap', 'Heatmap', 'A matrix of values highlights density, pass rates, or activity over time.',
+      ['heatmap', 'matrix', 'grid', 'activity map', 'test results', 'pass rate', 'color scale', 'genui', 'clanker-ui'], 'catalog-blocks'),
   ] },
 ];

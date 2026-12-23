@@ -57,11 +57,12 @@ Right-click a finished visual or focus it and press **Shift+F10**. **Inspect JSO
 
 ## How agents learn about it
 
-A block only appears when the agent decides to write one, so three things tell it the feature exists:
+A block only appears when the agent decides to write one, so four things tell it the feature exists:
 
 1. **Skill links.** At every start the extension links the bundled skills (`clanker-ui-blocks`, `clanker-orchestrate`, …) into `~/.agents/skills` and the skills folder of each installed agent (Claude Code, Codex, Antigravity, Copilot, Grok) with `extensions/chat/lib/skills-link.js`. An existing skill is never replaced; a link left dangling by an older install is repaired. Turn off with `aiChatPanel.linkBundledSkills`. `node scripts/link-bundled-skills.mjs` does the same by hand.
 2. **Session hint.** The first prompt of every new agent session carries a capability index of about 100 words (`extensions/chat/lib/capabilities-hint.js`): visual `clanker-ui` blocks, preview renders, Secure Text Transfer, `clanker-ctl`, `clanker-agent`, and the path of the `clanker-controller` skill. A resumed session already knows. Turn off with `aiChatPanel.capabilitiesHint`.
 3. **Prompt matcher.** `extensions/chat/lib/ui-intent.js` still prefixes `use skill clanker-ui-blocks` when the prompt clearly asks for a visual. Besides chart, plot, map, KPI and calculator wording it now matches a two-way comparison that names what to compare (`Compare A and B on price and speed`, `Vergleiche A und B nach Preis`, `A vs B: features`) and a what-if with numbers (`How much would this cost per month at 10M tokens a day?`, `Wie viel kostet das pro Monat bei 10M Tokens am Tag?`). Code, git and file-path prompts stay excluded.
+4. **Per-turn cue.** The matcher rarely fires, because what is worth drawing shows in the reply and not in the prompt. In 2,599 local turns up to 2026-12-21 it matched 20 prompts, while about 650 replies held a table, a step chain or a list of figures; agents wrote 9 blocks themselves. So every ordinary turn without a matcher hint now carries the `ui-block-inline-schema` rule from `extensions/chat/lib/scaffolding-rules.json` (about 107 tokens). The first turn of a session and every eighth turn add the block formats (`visualShapesHint` in `extensions/chat/lib/capabilities-hint.ts`). 15% of turns go without as a control, and `scaffolding-telemetry.jsonl` in the user storage records whether the agent used a block. It is off when `aiChatPanel.capabilitiesHint` is off or `clanker-ui-blocks` is excluded from auto-matching.
 
 ## Future (V1+)
 

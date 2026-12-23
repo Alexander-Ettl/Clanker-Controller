@@ -185,7 +185,7 @@ const iconSources = fs.readFileSync(path.join(iconStudies, 'SOURCES.md'), 'utf8'
 writeText(path.join(publicDir, 'atlas', 'icon-sources.txt'), iconSources
   .replaceAll('](licenses/', '](/redesign/icons/licenses/')
   .replace('](index.html)', '](/redesign/icons/index.html)'));
-for (const tsName of ['component-variants', 'atlas-data', 'atlas-bridge', 'baseline-manifest', 'compare-composer', 'component-map', 'component-search', 'component-specimens', 'screen-resize', 'icon-catalog']) {
+for (const tsName of ['atlas-app', 'alarm-clock', 'component-variants', 'atlas-data', 'atlas-bridge', 'baseline-manifest', 'compare-composer', 'component-map', 'component-search', 'component-specimens', 'screen-resize', 'icon-catalog']) {
   const src = fs.readFileSync(path.join(atlasDir, `${tsName}.ts`), 'utf8');
   const js = esbuild.transformSync(src, { loader: 'ts', target: 'es2022', sourcefile: `${tsName}.ts` }).code;
   fs.writeFileSync(path.join(publicDir, `${tsName}.js`), js, 'utf8');

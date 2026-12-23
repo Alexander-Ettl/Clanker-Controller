@@ -179,6 +179,8 @@ interface ClankerCadAssemblyNode {
 }
 
 interface ClankerCadScene {
+  /** Moves of a G-code program; see cad-gcode.ts. */
+  toolpath?: Record<string, any>;
   mode: string;
   format: string;
   unit?: string;

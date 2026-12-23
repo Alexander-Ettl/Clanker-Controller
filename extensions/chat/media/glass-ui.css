@@ -185,12 +185,12 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
   }
   & .pill-track > :is([aria-selected='true'], [aria-checked='true'], .active) { color: var(--text-primary); }
 
-  & :is(.cs-card, .queue-card, .msg-pending:where(:not(.is-waiting, .is-tool)), .inv-run-card, .inv-loop-item, .project-gallery-open) {
+  & :is(.cs-card, .queue-card, .inv-run-card, .inv-loop-item, .project-gallery-open) {
     border-color: transparent;
     background: var(--gc-sheen-soft), rgb(var(--panel) / 0.34);
     box-shadow: var(--gc-hair), var(--gc-lit-soft), 0 8px 20px -12px rgb(0 0 0 / calc(0.38 * var(--shadow-k)));
   }
-  &.vscode-light :is(.queue-card, .msg-pending:where(:not(.is-waiting, .is-tool))) {
+  &.vscode-light .queue-card {
     background: var(--gc-sheen-soft), rgb(255 255 255 / 0.62);
     box-shadow: var(--gc-hair), var(--gc-lit-soft), 0 3px 10px -4px rgb(0 0 0 / 0.08);
   }
@@ -306,7 +306,7 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     background: var(--popup-surface);
     box-shadow: 0 18px 40px rgb(0 0 0 / calc(0.4 * var(--shadow-k))), var(--gc-hair), var(--gc-lit);
   }
-  & .toast:not(.toast-error), & .glass:is(.approval-card, .question-card) {
+  & .toast:not(.toast-error) {
     border-color: transparent;
     box-shadow: var(--shadow-panel), var(--gc-hair), var(--gc-lit), var(--gc-glow);
   }
@@ -359,11 +359,6 @@ body.lg-on:not(.vscode-high-contrast, .vscode-high-contrast-light) {
     box-shadow: var(--gc-hair), var(--gc-lit-soft);
   }
   & :is(.markup-bar button, .markup-pill button, .markup-wheel-pop button, .timer-card button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  & :is(.approval-card, .question-card):not(.resolved) {
-    border-color: transparent;
-    background: var(--gc-sheen-soft), rgb(var(--panel) / 0.88);
-    box-shadow: var(--shadow-panel), var(--gc-hair), var(--gc-lit);
-  }
   & .doc-preview { box-shadow: var(--shadow-modal), var(--gc-hair), var(--gc-lit-soft); }
   & .markup-hint { color: var(--text-secondary); }
   & :is(.doc-preview-head, .doc-preview-note) { background: var(--gc-sheen-soft), rgb(var(--ink) / 0.025); }

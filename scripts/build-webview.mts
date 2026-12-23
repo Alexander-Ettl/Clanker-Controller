@@ -64,6 +64,7 @@ const STARTUP_CHAT_SCRIPTS = [
   'status-words',
   'composer-features',
   'composer-mentions',
+  'composer-markdown',
   'typing-assist',
 ];
 
@@ -87,6 +88,7 @@ const STARTUP_RAIL_SCRIPTS = [
   'status-words',
   'composer-features',
   'composer-mentions',
+  'composer-markdown',
   'typing-assist',
   'rail-drag',
 ];
@@ -114,6 +116,29 @@ function emitStartupBundles() {
   }
 }
 
+// The 3D viewer's helper modules ship inside cad-viewer.js, so every page that loads the viewer
+// (chat, stage, CLI, proposal site) gets them without a longer script list.
+const CAD_VIEWER_PARTS = ['cad-analysis', 'cad-lookdev', 'cad-panels', 'cad-motion', 'cad-motion-glb', 'cad-stock', 'cad-tools', 'cad-toolpath-gl', 'cad-toolpath', 'cad-timeline'];
+// The import worker is a blob made from cad-parsers.js, so the G-code reader has to be inside that file.
+const CAD_PARSER_PARTS = ['cad-gcode'];
+const CAD_PARTS_MARK = '/* cad-viewer parts */';
+
+function appendCadParts(target, names) {
+  const file = path.join(outDir, `${target}.js`);
+  if (!fs.existsSync(file)) return;
+  const strip = (code) => code.replace(/\/\/# sourceMappingURL=[^\r\n]*\s*$/u, '').trim();
+  // esbuild's watch mode skips files whose output is unchanged, so cut off the previous copy first.
+  const own = strip(fs.readFileSync(file, 'utf8').split(CAD_PARTS_MARK)[0]);
+  const parts = names.map((name) => strip(fs.readFileSync(path.join(outDir, `${name}.js`), 'utf8')));
+  const map = release ? '' : `\n//# sourceMappingURL=${target}.js.map\n`;
+  fs.writeFileSync(file, `${own}\n${CAD_PARTS_MARK}\n;${parts.join(';\n')};${map}`, 'utf8');
+}
+
+function appendCadViewerParts() {
+  appendCadParts('cad-viewer', CAD_VIEWER_PARTS);
+  appendCadParts('cad-parsers', CAD_PARSER_PARTS);
+}
+
 function listClassicScripts() {
   if (!fs.existsSync(scriptsSrcDir)) return [];
   return fs.readdirSync(scriptsSrcDir)
@@ -139,7 +164,9 @@ function classicScriptsOptions(entryPoints) {
       name: 'emit-startup-bundles',
       setup(build) {
         build.onEnd((result) => {
-          if (!result.errors.length) emitStartupBundles();
+          if (result.errors.length) return;
+          emitStartupBundles();
+          appendCadViewerParts();
         });
       },
     }],
