@@ -106,8 +106,8 @@ test('Antigravity Claude/GPT pool keeps its own 5h and weekly quota through the 
   assert.equal(shapeQuotas({ antigravityClaudeGpt: weeklyOnly }).antigravityClaudeGpt.windowLabel, '7d');
 });
 
-test('with only the agy CLI running, the quota comes from a hub Clanker starts under a pty', () => {
-  const { file, args } = hubCommand("/home/me/it's/agy", 45871, 'abc-123');
+test('on Linux with only the agy CLI running, the quota comes from a hub Clanker starts under a pty', () => {
+  const { file, args } = hubCommand("/home/me/it's/agy", 45871, 'abc-123', 'linux');
   assert.equal(file, 'script');
   assert.deepEqual([args[0], args[2]], ['-qfc', '/dev/null']);
   assert.equal(args[1], `'/home/me/it'\\''s/agy' --hub --hub-port 45871 --csrf_token abc-123`);
