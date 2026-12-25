@@ -66,11 +66,15 @@ impl Listener {
                     match peer_is_same_user(&stream) {
                         Ok(true) => return Ok(Some(Conn(stream))),
                         Ok(false) => {
-                            eprintln!("clankerd: rejected connection from another user");
+                            clanker_core::log_line!(
+                                "clankerd: rejected connection from another user"
+                            );
                             let _ = stream.shutdown(Shutdown::Both);
                         }
                         Err(err) => {
-                            eprintln!("clankerd: could not verify peer credentials: {err}");
+                            clanker_core::log_line!(
+                                "clankerd: could not verify peer credentials: {err}"
+                            );
                             let _ = stream.shutdown(Shutdown::Both);
                         }
                     }

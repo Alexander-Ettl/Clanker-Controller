@@ -26,7 +26,7 @@ agent (any vendor) --shell--> clanker-agent start --to "<model>" ... --> detache
         +---- clanker-agent wait / status ----> <project>\_work\clanker\<task>\ <+  status.json, result.md
 ```
 
-- **Launcher.** The extension writes `~/.clanker/clanker-agent.js` (a three-line stub with the real path of
+- **Launcher.** The extension writes `~/.clanker/clanker-agent` (`.cmd` on Windows), which finds Node itself, and `~/.clanker/clanker-agent.js` (a three-line stub with the real path of
   `lib/clanker-agent.js`, rewritten at every start) and `~/.clanker/agent-bridge.json` (the model picker's list for enabled
   CLIs). A moved checkout fixes itself the next time the IDE starts. Without the extension the command still works from
   `node lib/clanker-agent.js`, with models read from Codex's cache and `agy models`.

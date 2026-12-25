@@ -20,7 +20,11 @@ async function applyTheme(page: any, theme: 'dark' | 'light') {
   });
 }
 
-const browser = await chromium.launch({ headless: true, channel: process.platform === 'win32' ? 'msedge' : undefined });
+const browser = await chromium.launch({
+  headless: true,
+  channel: process.platform === 'win32' ? 'msedge' : undefined,
+  args: ['--disable-dev-shm-usage', '--disable-gpu'],
+});
 try {
   for (const theme of ['dark', 'light'] as const) {
     // 1. 3-Card Welcome Experience Preset inside .empty-state
@@ -135,11 +139,11 @@ try {
     assert.equal(await page.locator('.cui-react-applied').count(), 1);
     assert.equal(await page.locator('.cui-react-applied').isVisible(), false);
 
-    // 5. Settings 5-stop Running status wording slider includes Emote at stop 1
+    // 5. Settings 4-stop Running status wording slider includes Expressive (Dot Matrix) at 0 and Emote at stop 1
     await send({ type: 'openSettings', tab: 'look' });
     const row = page.locator('[data-role="statusWordingRow"]');
     await row.waitFor({ state: 'visible' });
-    assert.equal(await row.locator('.status-wording-stop').count(), 5, '5 slider stops rendered');
+    assert.equal(await row.locator('.status-wording-stop').count(), 4, '4 slider stops rendered');
     await row.locator('[data-status-wording="emote"]').click();
     await page.clock.runFor(120);
     assert.equal(await row.getAttribute('data-level'), '1');

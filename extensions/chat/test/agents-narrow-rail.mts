@@ -150,7 +150,7 @@ try {
         const metaDisplay = getComputedStyle(tabs[0].querySelector('.agents-tab-meta')).display;
         const runState = nav.querySelector('.agents-tab[data-id="ag-running"] .agents-rail-state');
         const doneState = nav.querySelector('.agents-tab[data-id="ag-council-1"] .agents-rail-state');
-        const runAfter = getComputedStyle(runState, '::after');
+        const runSign = runState.querySelector('dot-matrix');
         const doneStyle = getComputedStyle(doneState);
         const councilLabel = nav.querySelector('.agents-launch-label.is-council');
         const wtLabel = nav.querySelector('.agents-launch-label.is-worktree');
@@ -159,7 +159,7 @@ try {
           verticalTabs: r1.top > r0.top + 10 && Math.abs(r1.left - r0.left) <= 2,
           markVisible: markRect.width >= 14 && markRect.height >= 14,
           labelsHidden: nameDisplay === 'none' && metaDisplay === 'none',
-          runHasSpinner: runState.classList.contains('is-running') && runAfter.animationName === 'agents-rail-spin' && runAfter.animationIterationCount === 'infinite',
+          runHasSpinner: runState.classList.contains('is-running') && runSign.getBoundingClientRect().width >= 9 && runSign.shadowRoot.getAnimations().length > 0,
           doneVisible: doneState.classList.contains('is-done') && doneStyle.display !== 'none' && doneState.getBoundingClientRect().width >= 7,
           councilGroupVisible: Boolean(councilLabel && councilLabel.getBoundingClientRect().height >= 14 && councilLabel.dataset.count === '2' && councilLabel.textContent === 'Council · 2'),
           wtGroupVisible: Boolean(wtLabel && wtLabel.getBoundingClientRect().height >= 14 && wtLabel.dataset.count === '2' && wtLabel.textContent === 'Worktrees · 2'),
@@ -171,7 +171,7 @@ try {
       assert.equal(layout.verticalTabs, true, `${theme} ${width}px: agent tabs stack vertically`);
       assert.equal(layout.markVisible, true, `${theme} ${width}px: agent provider icons remain visible`);
       assert.equal(layout.labelsHidden, true, `${theme} ${width}px: text labels hidden in narrow icon rail`);
-      assert.equal(layout.runHasSpinner, true, `${theme} ${width}px: running agent shows thinking spinner`);
+      assert.equal(layout.runHasSpinner, true, `${theme} ${width}px: running agent shows the moving dot matrix`);
       assert.equal(layout.doneVisible, true, `${theme} ${width}px: done agent shows green dot`);
       assert.equal(layout.councilGroupVisible, true, `${theme} ${width}px: Council parallel group header preserved`);
       assert.equal(layout.wtGroupVisible, true, `${theme} ${width}px: Worktrees parallel group header preserved`);

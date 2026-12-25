@@ -19,6 +19,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { spawn, spawnSync } = require('node:child_process');
+const { writeNodeWrappers } = require('./node-wrapper.ts');
 
 const HEARTBEAT_MS = 5000;
 const NEVER_STARTED_MS = 30000;
@@ -229,7 +230,7 @@ function readCatalog(home = homeDir()) {
 }
 
 
-function publish({ models = [], faults = {}, accountEnvs = null, defaultHome = '', home = homeDir(), script = STANDALONE_ENTRY_FILE } = {}) {
+function publish({ models = [], faults = {}, accountEnvs = null, defaultHome = '', home = homeDir(), script = STANDALONE_ENTRY_FILE, nodeBin = process.execPath } = {}) {
   fs.mkdirSync(home, { recursive: true });
   const target = fs.realpathSync(script);
   const scriptBase = path.basename(target);
@@ -268,6 +269,7 @@ function publish({ models = [], faults = {}, accountEnvs = null, defaultHome = '
   const catalog = models.filter(({ agent }) => AGENTS.includes(agent)).map(({ id, agent, model, effort, label, company, isDefault }) => ({ id, agent, model, effort: effort || null, label, company, ...(isDefault ? { isDefault: true } : {}) }));
   const write = (name, body) => { const file = path.join(home, name); try { if (fs.readFileSync(file, 'utf8') === body) return; } catch {   } fs.writeFileSync(file, body); };
   write('clanker-agent.js', launcher);
+  writeNodeWrappers(home, 'clanker-agent', nodeBin);
   const known = Object.fromEntries(Object.entries(faults).filter(([, f]) => f).map(([agent, f]: [string, any]) => [agent, { title: String(f.title || '').slice(0, 200), detail: String(f.detail || '').slice(0, 300) }]));
   const cleanAccountEnvs = sanitizeAccountEnvs(accountEnvs);
   const cleanDefaultHome = typeof defaultHome === 'string' && defaultHome.trim() ? defaultHome.trim() : '';
@@ -429,7 +431,7 @@ async function runJob(dir, deps: Record<string, any> = {}) {
   const started = now();
   patchStatus(dir, { state: 'running', pid: process.pid, startedAt: started, lastActivityAt: started });
   const heartbeat = setInterval(() => { try { patchStatus(dir, {}); } catch {   } }, HEARTBEAT_MS);
-  let written = '', lastPartialWrite = 0, lastActivityWrite = Date.now();
+  let written = '', steps = 0, lastPartialWrite = 0, lastActivityWrite = Date.now();
   const appendNotice = (text, kind = 'reconnecting') => {
     try { fs.appendFileSync(logFile, `${JSON.stringify({ type: 'clanker_notice', kind, text })}\n`); } catch {   }
     lastActivityWrite = Date.now();
@@ -442,10 +444,11 @@ async function runJob(dir, deps: Record<string, any> = {}) {
     try { patchStatus(dir, { lastActivityAt: now() }); } catch {   }
   };
   const saveProgress = (state) => {
-    if (!state.partial || state.partial === written || Date.now() - lastPartialWrite < 2000) return;
-    written = state.partial; lastPartialWrite = Date.now(); lastActivityWrite = lastPartialWrite;
-    fs.writeFileSync(path.join(dir, 'result.partial.md'), written);
-    patchStatus(dir, { lastActivityAt: now(), partialChars: written.length });
+    const wrote = Boolean(state.partial) && state.partial !== written, stepped = (state.steps || 0) !== steps;
+    if ((!wrote && !stepped) || Date.now() - lastPartialWrite < 2000) return;
+    if (wrote) { written = state.partial; fs.writeFileSync(path.join(dir, 'result.partial.md'), written); }
+    steps = state.steps || 0; lastPartialWrite = lastActivityWrite = Date.now();
+    patchStatus(dir, { lastActivityAt: now(), partialChars: written.length, ...(steps ? { steps, activity: state.activity } : {}) });
   };
   const workerAccountEnv = resolveWorkerAccountEnv(request.agent, deps.home);
   const args = { agent: request.agent, model: request.model, effort: request.effort, cwd: request.cwd, prompt, env: workerAccountEnv };
@@ -523,7 +526,10 @@ function describe(dir, status) {
     if (fs.existsSync(result)) lines.push(`  partial  ${result}  (marked INCOMPLETE; ${status.partialChars || 0} chars of answer)`);
   } else {
     const quiet = status.updatedAt ? seconds(status.updatedAt) : 0;
-    lines.push(`  folder   ${dir}`, `  progress ${status.partialChars ? `${status.partialChars} chars so far in result.partial.md` : 'no text yet'}${quiet > 60 ? `; no heartbeat for ${clock(quiet)}` : ''}`);
+    const last = status.lastActivityAt ? seconds(status.lastActivityAt) : 0;
+    const said = status.partialChars ? `${status.partialChars} chars so far in result.partial.md` : status.steps ? 'working, no text yet' : 'no text yet';
+    const did = status.steps ? ` · ${status.steps} step${status.steps === 1 ? '' : 's'}, last ${clock(last)} ago: ${status.activity}` : last > 5 ? ` · last sign of work ${clock(last)} ago` : '';
+    lines.push(`  folder   ${dir}`, `  progress ${said}${did}${quiet > 60 ? `; no heartbeat for ${clock(quiet)}` : ''}`);
   }
   for (const warning of status.warnings || []) lines.push(`  warning  ${warning}`);
   return lines.join('\n');

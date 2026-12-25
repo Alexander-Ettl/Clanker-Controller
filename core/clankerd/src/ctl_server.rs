@@ -30,14 +30,18 @@ const MAX_CTL_REQ_BYTES: usize = 512 * 1024;
 const MAILBOX_POLL_INTERVAL: Duration = Duration::from_millis(80);
 const QUEUE_INSPECT_UI_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Exact worker-forbidden operations matching `extensions/chat/lib/ctl-socket.js`.
+/// Operations a routine worker lane may not call: every `worker: false` entry of `extensions/chat/lib/clanker-ops.ts`
+/// (kept equal by `extensions/chat/test/clanker-mcp.test.ts`).
 pub const WORKER_FORBIDDEN_OPS: &[&str] = &[
     "routine.start",
+    "routine.control",
     "queue.split",
     "wt.create",
-    "wt.new",
-    "wt.remove",
     "agent.delegate",
+    "module.install",
+    "vscode.command",
+    "people.react",
+    "people.send",
     "lane.steer",
     "lane.handoff",
     "supervisor.start",
@@ -138,7 +142,7 @@ impl CtlServer {
                                 if stop.load(Ordering::SeqCst) {
                                     break;
                                 }
-                                eprintln!("clankerd: ctl accept failed: {err}");
+                                clanker_core::log_line!("clankerd: ctl accept failed: {err}");
                                 thread::sleep(Duration::from_millis(100));
                             }
                         }
@@ -174,11 +178,9 @@ impl CtlServer {
     }
 
     /// Issues a scoped per-turn token and optional ref-counted mailbox directory.
-    pub fn issue_token(&self, params: CtlIssueTokenParams) -> CtlIssueTokenResult {
-        let token = auth::random_hex(24).unwrap_or_else(|_| {
-            // Unreachable on healthy OS CSPRNG; fallback keeps length 48.
-            format!("{:016x}{:032x}", std::process::id(), 0u128)
-        });
+    /// Fails when the system has no secure randomness: a guessable token would be worse than none.
+    pub fn issue_token(&self, params: CtlIssueTokenParams) -> Result<CtlIssueTokenResult, String> {
+        let token = auth::random_hex(24).map_err(|e| format!("no secure randomness: {e}"))?;
         let workspace_dir = params
             .workspace_dir
             .as_deref()
@@ -229,13 +231,16 @@ impl CtlServer {
         if let Some(mb) = &mailbox_dir {
             env.insert("CLANKER_CTL_MAILBOX".to_owned(), mb.clone());
         }
+        if params.is_worker {
+            env.insert("CLANKER_CTL_WORKER".to_owned(), "1".to_owned());
+        }
 
-        CtlIssueTokenResult {
+        Ok(CtlIssueTokenResult {
             token,
             socket_path: self.inner.socket_path.clone(),
             mailbox_dir,
             env,
-        }
+        })
     }
 
     /// Revokes a token and decrements its mailbox directory ref-count.
@@ -520,16 +525,21 @@ fn dispatch_request(inner: &CtlInner, req: &Value) -> Value {
     }
 }
 
-fn enforce_project_isolation(ctx: &TokenContext, run: &RoutineRun) -> Result<(), String> {
-    if let (Some(ctx_pid), Some(run_pid)) = (
-        ctx.project_id.as_deref().filter(|s| !s.is_empty()),
-        run.project_id.as_deref().filter(|s| !s.is_empty()),
-    ) {
-        if ctx_pid != run_pid {
-            return Err("Cannot access routine from another project.".to_owned());
-        }
+/// Unless both name a project, only the chat that started a run may touch it.
+fn may_touch(ctx: &TokenContext, parent_chat: &str, run_project: Option<&str>) -> bool {
+    let named = |project: Option<&str>| project.filter(|s| !s.is_empty()).map(str::to_owned);
+    match (named(ctx.project_id.as_deref()), named(run_project)) {
+        (Some(mine), Some(theirs)) => mine == theirs,
+        _ => ctx.chat_id == parent_chat,
     }
-    Ok(())
+}
+
+fn enforce_project_isolation(ctx: &TokenContext, run: &RoutineRun) -> Result<(), String> {
+    if may_touch(ctx, &run.parent_chat_id, run.project_id.as_deref()) {
+        Ok(())
+    } else {
+        Err("Cannot access routine from another project.".to_owned())
+    }
 }
 
 fn handle_op(
@@ -892,10 +902,10 @@ fn handle_wt_status(ctx: &TokenContext) -> Result<Value, String> {
         true,
     )?;
     let dirty = parse_porcelain_z(&status_raw);
-    let ahead = run_git(dir, &["rev-list", "--count", "HEAD..HEAD"], true)
+    // Commits the upstream does not have; null without an upstream.
+    let ahead = run_git(dir, &["rev-list", "--count", "@{upstream}..HEAD"], true)
         .ok()
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .unwrap_or(0);
+        .and_then(|s| s.trim().parse::<u64>().ok());
     let files: Vec<Value> = dirty
         .iter()
         .take(25)
@@ -992,13 +1002,15 @@ mod tests {
     #[test]
     fn token_auth_and_worker_forbidden_ops_enforced() {
         let (server, dir) = test_server("worker");
-        let worker = server.issue_token(CtlIssueTokenParams {
-            chat_id: "chat-w1".into(),
-            project_id: Some("proj-1".into()),
-            repo_root: None,
-            workspace_dir: None,
-            is_worker: true,
-        });
+        let worker = server
+            .issue_token(CtlIssueTokenParams {
+                chat_id: "chat-w1".into(),
+                project_id: Some("proj-1".into()),
+                repo_root: None,
+                workspace_dir: None,
+                is_worker: true,
+            })
+            .unwrap();
         assert_eq!(server.info().active_tokens, 1);
 
         for &op in WORKER_FORBIDDEN_OPS {
@@ -1038,19 +1050,44 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
+    #[test]
+    fn a_run_belongs_to_its_project_or_else_to_its_chat() {
+        let ctx = |chat: &str, project: Option<&str>| TokenContext {
+            chat_id: chat.into(),
+            project_id: project.map(str::to_owned),
+            repo_root: None,
+            workspace_dir: None,
+            is_worker: false,
+            mailbox_dir: None,
+        };
+        let allowed = |c: TokenContext, project| may_touch(&c, "chat-a", project);
+        assert!(allowed(ctx("chat-b", Some("p1")), Some("p1")));
+        assert!(allowed(ctx("chat-a", None), None));
+        assert!(
+            !allowed(ctx("chat-a", Some("p2")), Some("p1")),
+            "a moved chat"
+        );
+        assert!(!allowed(ctx("chat-b", Some("p2")), Some("p1")));
+        assert!(!allowed(ctx("chat-b", None), Some("p1")));
+        assert!(!allowed(ctx("chat-b", Some("p2")), None));
+        assert!(!allowed(ctx("chat-b", None), None));
+    }
+
     #[cfg(unix)]
     #[test]
     fn socket_and_mailbox_round_trip() {
         let (server, dir) = test_server("rt");
         let ws = dir.join("ws");
         fs::create_dir_all(&ws).unwrap();
-        let issued = server.issue_token(CtlIssueTokenParams {
-            chat_id: "chat-rt".into(),
-            project_id: Some("proj-rt".into()),
-            repo_root: None,
-            workspace_dir: Some(ws.to_string_lossy().into_owned()),
-            is_worker: false,
-        });
+        let issued = server
+            .issue_token(CtlIssueTokenParams {
+                chat_id: "chat-rt".into(),
+                project_id: Some("proj-rt".into()),
+                repo_root: None,
+                workspace_dir: Some(ws.to_string_lossy().into_owned()),
+                is_worker: false,
+            })
+            .unwrap();
 
         // 1. Socket round-trip: routine.status returns { active: null }
         let sock_reply = send_socket_req(

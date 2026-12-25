@@ -586,12 +586,6 @@
               background: rgba(15,23,42,0.035);
               border-color: rgba(15,23,42,0.08);
             }
-            .atlas-glyph-cell .pending-orb {
-              flex: none;
-              width: 14px;
-              height: 14px;
-              margin: 0;
-            }
             .atlas-glyph-meta { display: grid; min-width: 0; line-height: 1.2; }
             .atlas-glyph-name { font-size: 11.5px; font-weight: 560; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
             .atlas-glyph-key { font-size: 10px; opacity: 0.56; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
@@ -647,7 +641,7 @@
         appendChips('Unhinged · tools & states', [['', sw.UNHINGED_STATE_MAP || {}], ['', sw.UNHINGED_TOOL_MAP || {}]]);
         appendPhrases(`Unhinged · phrases (${unhingedEntries.length})`, unhingedEntries);
 
-        // 2. Hotel 8 & Hotel 9 — Baseline 12-state grids: the live dot-matrix glyphs (Plain) and the uniform .pending-orb spinner (Expressive)
+        // 2. Hotel 8 & Hotel 9 — Baseline 12-state grids: the live <dot-matrix> signs, which every wording mode shares
         const ACTIVITY_STATES: Array<[string, string]> = [
           ['working', 'Thinking'],
           ['writing', 'Writing reply'],
@@ -662,7 +656,7 @@
           ['waiting', 'Waiting on timer'],
           ['preparing', 'Getting ready'],
         ];
-        const buildGlyphBaseline = (panelId: string, title: string, live = false) => {
+        const buildGlyphBaseline = (panelId: string, title: string) => {
           const panel = el('section', 'atlas-exp-panel');
           panel.dataset.atlasPanel = panelId;
           const head = el('div', 'atlas-exp-head');
@@ -670,12 +664,11 @@
           const grid = el('div', 'atlas-glyph-grid');
           for (const [key, label] of ACTIVITY_STATES) {
             const cell = el('div', 'atlas-glyph-cell');
-            const orb = el('span', live ? 'dot-glyph' : 'pending-orb');
-            orb.setAttribute('aria-hidden', 'true');
-            if (live) orb.innerHTML = sw.dotGlyph(key);
+            const sign = el('dot-matrix');
+            sign.setAttribute('activity', key);
             const meta = el('div', 'atlas-glyph-meta');
             meta.append(el('span', 'atlas-glyph-name', label), el('span', 'atlas-glyph-key', key));
-            cell.append(orb, meta);
+            cell.append(sign, meta);
             grid.append(cell);
           }
           panel.append(head, grid);
@@ -684,9 +677,184 @@
 
         host.append(
           deck,
-          buildGlyphBaseline('activity-glyphs-plain', 'Plain · Dot Matrix (live)', true),
-          buildGlyphBaseline('activity-glyphs-expressive', 'Expressive · Original spinner'),
+          buildGlyphBaseline('activity-glyphs-plain', 'Plain · Dot Matrix (live)'),
+          buildGlyphBaseline('activity-glyphs-expressive', 'Expressive · Dot Matrix (live)'),
         );
+      }
+      return true;
+    }
+    if (state === 'catalog-dot-matrix' || state.startsWith('catalog-dot-matrix-')) {
+      begin();
+      const requestedPanel = state.startsWith('catalog-dot-matrix-') ? state.slice('catalog-'.length) : '';
+      const host = document.getElementById('transcript');
+      if (host) {
+        let style = document.getElementById('atlas-dot-matrix-style');
+        if (!style) {
+          style = document.createElement('style');
+          style.id = 'atlas-dot-matrix-style';
+          style.textContent = `
+            #transcript {
+              position: fixed !important;
+              inset: 0 !important;
+              z-index: 9999 !important;
+              padding: 8px !important;
+              margin: 0 !important;
+              background: var(--chat-bg, #111216) !important;
+              overflow-y: auto !important;
+            }
+            .atlas-dm-panel {
+              padding: 12px 13px 14px;
+              margin: 0 0 12px;
+              border-radius: 12px;
+              corner-shape: squircle;
+              background: var(--eo-surface-solid, rgba(255,255,255,0.03));
+              border: 1px solid var(--border-subtle, rgba(255,255,255,0.09));
+              color: var(--text-primary, #ecebe7);
+              font-family: var(--font-sans, system-ui, -apple-system, sans-serif);
+            }
+            .atlas-dm-head {
+              display: flex;
+              align-items: baseline;
+              justify-content: space-between;
+              gap: 8px;
+              margin: 0 0 8px;
+              padding-bottom: 6px;
+              border-bottom: 1px solid var(--border-subtle, rgba(255,255,255,0.08));
+            }
+            .atlas-dm-head strong { font-size: 12.5px; font-weight: 650; }
+            .atlas-dm-head span { font-size: 10.5px; opacity: 0.65; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+            .atlas-dm-grid {
+              display: grid;
+              grid-template-columns: repeat(2, minmax(0, 1fr));
+              gap: 6px;
+            }
+            .atlas-dm-cell {
+              display: flex;
+              align-items: center;
+              gap: 8px;
+              padding: 6px 8px;
+              border-radius: 9px;
+              corner-shape: squircle;
+              background: rgba(255,255,255,0.035);
+              border: 1px solid rgba(255,255,255,0.075);
+              min-width: 0;
+            }
+            body.vscode-light .atlas-dm-cell {
+              background: rgba(15,23,42,0.035);
+              border-color: rgba(15,23,42,0.09);
+            }
+            .atlas-dm-ico {
+              flex: none;
+              width: 26px;
+              height: 26px;
+              border-radius: 7px;
+              corner-shape: squircle;
+              background: rgba(255,255,255,0.05);
+              display: grid;
+              place-items: center;
+              color: var(--text-primary, #ecebe7);
+            }
+            body.vscode-light .atlas-dm-ico { background: rgba(15,23,42,0.055); color: #181a20; }
+            .atlas-dm-ico svg { display: block; width: 18px; height: 18px; overflow: visible; }
+            .atlas-dm-ico dot-matrix { width: 18px; height: 18px; }
+            .atlas-dm-meta { display: grid; min-width: 0; line-height: 1.22; }
+            .atlas-dm-name { font-size: 11.5px; font-weight: 560; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+            .atlas-dm-key { font-size: 9.8px; opacity: 0.58; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+          `;
+          document.head.append(style);
+        }
+        const el = (tag: string, cls = '', text = '') => {
+          const node = document.createElement(tag);
+          if (cls) node.className = cls;
+          if (text) node.textContent = text;
+          return node;
+        };
+        const catalogPath = '/dot-matrix-catalog.js';
+        void import(catalogPath).then((mod: typeof import('./dot-matrix-catalog.js')) => {
+          if (!document.getElementById('atlas-dm-cur-css')) {
+            const curStyle = document.createElement('style');
+            curStyle.id = 'atlas-dm-cur-css';
+            curStyle.textContent = mod.CURRENT_FAMILY_CSS;
+            document.head.append(curStyle);
+          }
+          const core = mod.DOT_MATRIX_GLYPHS.filter((g) => g.shipped);
+          const extended = mod.DOT_MATRIX_GLYPHS.filter((g) => !g.shipped);
+          const targets: Array<{ glyph: (typeof mod.DOT_MATRIX_GLYPHS)[number]; mode: 'static' | 'kinetic'; svg: SVGSVGElement }> = [];
+          const buildPanel = (
+            panelId: string,
+            title: string,
+            badge: string,
+            glyphs: readonly (typeof mod.DOT_MATRIX_GLYPHS)[number][],
+            mode: 'current-live' | 'current-css' | 'static' | 'kinetic',
+          ) => {
+            const panel = el('section', 'atlas-dm-panel');
+            const head = el('div', 'atlas-dm-head');
+            head.append(el('strong', '', title), el('span', '', badge));
+            const grid = el('div', 'atlas-dm-grid');
+            for (const g of glyphs) {
+              const cell = el('div', 'atlas-dm-cell');
+              const ico = el('span', `atlas-dm-ico${mode === 'current-css' ? ' dm-cur' : ''}`);
+              if (mode === 'current-live') {
+                const sign = el('dot-matrix');
+                sign.setAttribute('activity', g.id);
+                ico.append(sign);
+              } else if (mode === 'current-css') {
+                ico.innerHTML = mod.currentSvgMarkup(g);
+              } else {
+                const svg = mod.createGlyphSvg();
+                ico.append(svg);
+                targets.push({ glyph: g, mode, svg });
+              }
+              const meta = el('div', 'atlas-dm-meta');
+              meta.append(
+                el('span', 'atlas-dm-name', g.name),
+                el('span', 'atlas-dm-key', mode === 'static' ? `${g.id} · ${g.grid}` : g.id),
+              );
+              cell.append(ico, meta);
+              grid.append(cell);
+            }
+            panel.append(head, grid);
+            panel.dataset.atlasPanel = panelId;
+            return panel;
+          };
+
+          const specs: Array<[string, string, string, readonly (typeof mod.DOT_MATRIX_GLYPHS)[number][], 'current-live' | 'current-css' | 'static' | 'kinetic']> = [
+            ['dot-matrix-current-core', 'Current · Core 13 (Live)', '13 shipped', core, 'current-live'],
+            ['dot-matrix-current-extended', 'Current · Extended 31', '31 proposed', extended, 'current-css'],
+            ['dot-matrix-static-core', 'Static Matrix · Core 13', 'LED grid', core, 'static'],
+            ['dot-matrix-static-extended', 'Static Matrix · Extended 31', 'LED grid', extended, 'static'],
+            ['dot-matrix-kinetic-core', 'Kinetic Fluid · Core 13', 'Free dots', core, 'kinetic'],
+            ['dot-matrix-kinetic-extended', 'Kinetic Fluid · Extended 31', 'Free dots', extended, 'kinetic'],
+          ];
+          const chosen = requestedPanel ? specs.filter(([id]) => id === requestedPanel) : specs;
+          for (const [id, title, badge, glyphs, mode] of chosen) {
+            host.append(buildPanel(id, title, badge, glyphs, mode));
+          }
+
+          if (!targets.length) return;
+          const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+          const renderAll = (t: number) => {
+            for (const item of targets) {
+              if (item.mode === 'static') mod.renderStaticInto(item.svg, item.glyph, t, true, reduced ? 0 : undefined);
+              else mod.renderKineticInto(item.svg, item.glyph, t);
+            }
+          };
+          renderAll(0.65);
+          if (!reduced) {
+            const start = performance.now();
+            const minFrameMs = targets.every((x) => x.mode === 'static') ? 95 : 42;
+            let lastPaint = 0;
+            const step = (now: number) => {
+              if (!host.isConnected) return;
+              if (!document.hidden && !document.documentElement.classList.contains('atlas-moving') && now - lastPaint >= minFrameMs) {
+                lastPaint = now;
+                renderAll((now - start) / 1000);
+              }
+              requestAnimationFrame(step);
+            };
+            requestAnimationFrame(step);
+          }
+        });
       }
       return true;
     }

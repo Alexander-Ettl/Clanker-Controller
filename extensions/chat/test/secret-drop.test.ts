@@ -344,7 +344,7 @@ test('clanker-secret CLI list & run work end-to-end over authenticated local IPC
     id: 1,
     method: 'tools/call',
     params: { name: 'clanker_inspect', arguments: { target: 'secrets' } },
-  }, env);
+  }, { env });
   assert.equal(mcpReply.isError, undefined);
   const parsed = JSON.parse(mcpReply.content[0].text);
   assert.equal(parsed.secrets.length, 1);

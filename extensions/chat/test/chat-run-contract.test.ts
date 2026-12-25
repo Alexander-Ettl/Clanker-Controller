@@ -161,6 +161,42 @@ function createHarness(t, { auth = {}, config = {} } = {}) {
   return { dir, projA, projB, chatStore, projects, schedulerQueue, authGate, authState, manager, openChat, attachHost };
 }
 
+test('one control token serves every turn of a chat, so warm Codex and ACP sessions keep their tools', async (t) => {
+  const h = createHarness(t);
+  const revoked = [];
+  let issued = 0;
+  let socketPath = '/tmp/daemon-1.sock';
+  const daemon = {
+    supportsService: (name) => name === 'ctl',
+    ctlInfo: async () => ({ socketPath }),
+    ctlIssueToken: async () => { const token = `tok-${++issued}`; return { token, socketPath, env: { CLANKER_CTL_SOCKET: socketPath, CLANKER_CTL_TOKEN: token } }; },
+    ctlRevokeToken: async (token) => { revoked.push(token); return true; },
+  };
+  h.manager.getDaemonCtlClient = () => daemon;
+  const { run, engine } = h.openChat();
+  const turn = async (text) => {
+    await run.startTurn({ text, modelId: CODEX });
+    await flush();
+    const token = engine.chatEnv.CLANKER_CTL_TOKEN;
+    engine.complete(false);
+    await flush();
+    return token;
+  };
+  assert.equal(await turn('one'), 'tok-1');
+  assert.equal(await turn('two'), 'tok-1');
+  assert.deepEqual(revoked, [], 'nothing is revoked between turns');
+
+  socketPath = '/tmp/daemon-2.sock';
+  assert.equal(await turn('three'), 'tok-2', 'a restarted daemon does not know the old token');
+
+  daemon.ctlInfo = async () => { throw new Error('slow'); };
+  assert.equal(await turn('four'), 'tok-2', 'a slow answer changes nothing');
+
+  run.revokeCtlEnv();
+  assert.deepEqual(revoked, ['tok-2'], 'the end of the chat run revokes it');
+  assert.equal(engine.chatEnv.CLANKER_CTL_TOKEN, undefined);
+});
+
 test('contract 1 · send, stream, tool lifecycle, and transcript reload', async (t) => {
   const h = createHarness(t);
   const { id, run, host, engine } = h.openChat();

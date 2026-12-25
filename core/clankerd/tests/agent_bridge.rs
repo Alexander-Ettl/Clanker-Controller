@@ -241,7 +241,7 @@ fn health_and_auth() {
         &json!({ "jsonrpc": "2.0", "id": 2, "method": "initialize", "params": { "protocolVersion": "1999-01-01" } }),
     );
     assert_eq!(status, 200);
-    assert_eq!(body["result"]["protocolVersion"], "2025-06-18");
+    assert_eq!(body["result"]["protocolVersion"], "2025-11-25");
 
     // SSE probe and other methods.
     let (status, head, _) = http(f.port, "GET", &format!("/mcp/{TOKEN}"), &[], b"");
@@ -316,6 +316,197 @@ fn notifications_batches_and_errors() {
 
     let big = vec![b' '; 330 * 1024];
     assert_eq!(http(f.port, "POST", &path, &[], &big).0, 413);
+}
+
+/// A 2026-07-28 request with its mirrored headers; `skew` replaces header values.
+fn modern(port: u16, method: &str, params: Value, skew: &[(&str, &str)]) -> (u16, Value) {
+    let mut params = params;
+    params["_meta"] = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+    let name = params["name"].as_str().unwrap_or("").to_owned();
+    let mut headers = vec![
+        ("MCP-Protocol-Version", "2026-07-28"),
+        ("Mcp-Method", method),
+    ];
+    if !name.is_empty() {
+        headers.push(("Mcp-Name", name.as_str()));
+    }
+    for (key, value) in skew {
+        headers.retain(|(k, _)| k != key);
+        headers.push((key, value));
+    }
+    let body = json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params });
+    let (status, _, text) = http(
+        port,
+        "POST",
+        &format!("/mcp/{TOKEN}"),
+        &headers,
+        &serde_json::to_vec(&body).unwrap(),
+    );
+    (status, serde_json::from_str(&text).unwrap_or(Value::Null))
+}
+
+#[test]
+fn speaks_the_stateless_revision_next_to_the_older_ones() {
+    let f = fixture("modern");
+    let (status, body) = modern(f.port, "server/discover", json!({}), &[]);
+    assert_eq!(status, 200);
+    let found = &body["result"];
+    assert_eq!(found["resultType"], "complete");
+    assert_eq!(found["supportedVersions"][0], "2026-07-28");
+    assert_eq!(found["cacheScope"], "private");
+    assert_eq!(
+        found["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+        "clanker-bridge"
+    );
+
+    let (status, body) = modern(f.port, "tools/list", json!({}), &[]);
+    assert_eq!(status, 200);
+    assert_eq!(body["result"]["tools"].as_array().unwrap().len(), 16);
+    assert!(body["result"]["ttlMs"].is_u64());
+    let overview = json!({ "name": "clanker_overview", "arguments": {} });
+    let (status, body) = modern(f.port, "tools/call", overview.clone(), &[]);
+    assert_eq!(status, 200);
+    assert!(body["result"]["structuredContent"].is_object());
+
+    // Headers must mirror the body.
+    for skew in [
+        ("Mcp-Name", "clanker_git"),
+        ("Mcp-Method", "tools/list"),
+        ("MCP-Protocol-Version", "2025-06-18"),
+    ] {
+        let (status, body) = modern(f.port, "tools/call", overview.clone(), &[skew]);
+        assert_eq!(
+            (status, &body["error"]["code"]),
+            (400, &json!(-32020)),
+            "{skew:?}"
+        );
+    }
+    for gone in ["ping", "initialize", "nope"] {
+        let (status, body) = modern(f.port, gone, json!({}), &[]);
+        assert_eq!((status, &body["error"]["code"]), (404, &json!(-32601)));
+    }
+
+    // A version nobody speaks is refused with the list, in either era.
+    let path = format!("/mcp/{TOKEN}");
+    let list = br#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#;
+    let (status, _, text) = http(
+        f.port,
+        "POST",
+        &path,
+        &[("MCP-Protocol-Version", "1999-01-01")],
+        list,
+    );
+    let body: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!((status, &body["error"]["code"]), (400, &json!(-32022)));
+    assert_eq!(body["error"]["data"]["supported"][1], "2025-11-25");
+    let (status, _, text) = http(
+        f.port,
+        "POST",
+        &path,
+        &[("MCP-Protocol-Version", "2025-06-18")],
+        list,
+    );
+    let body: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(status, 200);
+    assert!(
+        body["result"].get("resultType").is_none(),
+        "older clients see no new fields"
+    );
+}
+
+#[test]
+fn only_chatgpt_and_this_computer_may_call_from_a_browser() {
+    let f = fixture("origin");
+    let path = format!("/mcp/{TOKEN}");
+    let list = br#"{"jsonrpc":"2.0","id":3,"method":"tools/list"}"#;
+    let status = |origin: &str| http(f.port, "POST", &path, &[("Origin", origin)], list).0;
+    for ok in [
+        "https://chatgpt.com",
+        "https://platform.openai.com",
+        "http://localhost:3000",
+        "http://[::1]:80",
+    ] {
+        assert_eq!(status(ok), 200, "{ok}");
+    }
+    for bad in [
+        "https://evil.example",
+        "https://notopenai.com",
+        "http://chatgpt.com",
+        "https://chatgpt.com.evil.example",
+        "https://evil.example/.chatgpt.com",
+        "https://user@chatgpt.com",
+        "https://chatgpt.com:x",
+        "ftp://localhost",
+        "https://[chatgpt.com]",
+        "null",
+    ] {
+        assert_eq!(status(bad), 403, "{bad}");
+    }
+}
+
+#[test]
+fn a_message_can_only_name_a_shared_chat() {
+    let f = fixture("chat-ref");
+    let sent = call(
+        f.port,
+        "clanker_send_message",
+        json!({ "text": "hi", "chatId": "1790000000000_00000000-0000-4000-8000-000000000000" }),
+    );
+    assert_eq!(sent["isError"], true, "{sent}");
+    assert!(!thread_lines(&f)
+        .iter()
+        .any(|e| e["type"] == "message" && e["text"] == "hi"));
+}
+
+#[test]
+fn arguments_of_the_wrong_type_are_refused_and_unknown_ones_ignored() {
+    let f = fixture("arg-types");
+    for (args, issue) in [
+        (json!({}), "\"text\" is required."),
+        (
+            json!({ "text": "hi", "chatId": 7 }),
+            "\"chatId\" must be of type string.",
+        ),
+        (json!("hi"), "\"arguments\" must be an object."),
+    ] {
+        let sent = call(f.port, "clanker_send_message", args);
+        assert_eq!(sent["isError"], true, "{sent}");
+        assert_eq!(sent["content"][0]["text"], issue);
+    }
+    let sent = call(
+        f.port,
+        "clanker_send_message",
+        json!({ "text": "hi", "old": 1, "chatId": null }),
+    );
+    assert_eq!(sent["structuredContent"]["ok"], true, "{sent}");
+}
+
+#[test]
+fn parallel_messages_are_all_recorded_whole() {
+    let f = fixture("parallel");
+    let port = f.port;
+    let threads: Vec<_> = (0..8)
+        .map(|n| {
+            std::thread::spawn(move || {
+                call(
+                    port,
+                    "clanker_send_message",
+                    json!({ "text": format!("m{n}") }),
+                )
+            })
+        })
+        .collect();
+    for t in threads {
+        assert_eq!(t.join().unwrap()["structuredContent"]["ok"], true);
+    }
+    let sent = thread_lines(&f)
+        .iter()
+        .filter(|e| e["via"] == "bridge")
+        .count();
+    assert_eq!(sent, 8, "every line is whole and present");
 }
 
 #[test]

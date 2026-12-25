@@ -28,6 +28,7 @@ export interface SettingsDeveloperCallbacks {
   postMessage: (msg: Record<string, unknown>) => void;
   onFlagUnrenderedChange?: (enabled: boolean) => void;
   resetIconHtml: string;
+  trashIconHtml?: string;
 }
 
 type StatusState = { text: string; tone: '' | 'ok' | 'error' };
@@ -257,7 +258,8 @@ function DeveloperPaneView() {
                   }
                 }}
               >
-                Reset…
+                {cb?.trashIconHtml ? <span dangerouslySetInnerHTML={{ __html: cb.trashIconHtml }} /> : null}
+                <span>Reset…</span>
               </button>
             </div>
           </div>

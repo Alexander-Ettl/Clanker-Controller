@@ -756,6 +756,7 @@ const getGenUiPostPassMod = lazyMod(() => require('./lib/genui-postpass.ts'));
 const getToolSignalSnifferMod = lazyMod(() => require('./lib/tool-signal-sniffer.ts'));
 const getTurnEmoteMod = lazyMod(() => require('./lib/turn-emote.ts'));
 const getReactionMcpMod = lazyMod(() => require('./lib/reaction-mcp.ts'));
+const getClankerOpsMod = lazyMod(() => require('./lib/clanker-ops.ts'));
 const getReplyReactionsMod = lazyMod(() => require('./lib/reply-reactions.ts'));
 const getQueuedReplyMod = lazyMod(() => require('./lib/queued-reply.ts'));
 const getVoiceLiveMod = lazyMod(() => require('./lib/voice-live.ts'));
@@ -803,6 +804,10 @@ const capabilitiesHint = lazyFn(getCapabilitiesHintMod, 'capabilitiesHint');
 const visualShapesHint = lazyFn(getCapabilitiesHintMod, 'visualShapesHint');
 const getSkillsLinkMod = lazyMod(() => require('./lib/skills-link.ts'));
 const linkBundledSkills = lazyFn(getSkillsLinkMod, 'linkBundledSkills');
+const linkModuleSkills = lazyFn(getSkillsLinkMod, 'linkModuleSkills');
+const getModulesMod = lazyMod(() => require('./lib/modules.ts'));
+const getLinkIconsMod = lazyMod(() => require('./lib/link-icons.ts'));
+const getModuleHostMod = lazyMod(() => require('./lib/module-host.ts'));
 /** "RESOURCE_EXHAUSTED: <pool> quota reached. Resets in 3h21m." when this Antigravity model's pool is empty by the usage gauge; else null. */
 function spentPoolNotice(agent, modelId) {
   if (agent !== 'gemini') return null;
@@ -1094,6 +1099,8 @@ const sidebarControls = () => {
 };
 let sidebarControlWrites = Promise.resolve();
 const openFailedToolCards = () => vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('openFailedToolCards', false) === true;
+const linkIconsEnabled = () => vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('linkIcons', true) !== false;
+let linkIcons = null; // icons of sites linked in the composer (lib/link-icons.ts), one for all windows
 const suggestActiveFileEnabled = () => vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('suggestActiveFile', true) !== false;
 const systemPromptConfig = () => {
   const cfg = vscode.workspace.getConfiguration('aiChatPanel');
@@ -1106,6 +1113,14 @@ const systemPromptConfig = () => {
 // Agents are told where the settings file and 2D/3D preview CLI live, so they can fix settings or inspect/screenshot CAD & drawings on the spot.
 let settingsFileHint = '';
 let previewToolHint = '';
+/** Optional modules for the notes agents get. Asked several times per turn, so the answer is kept for a moment. */
+let moduleNotes = { at: 0, list: [] as AnyRecord[] };
+const modulesForAgents = () => {
+  if (moduleHost && Date.now() - moduleNotes.at > 2000) {
+    try { moduleNotes = { at: Date.now(), list: moduleHost.listForAgent() }; } catch (error) { log.warn('modules', 'Could not read the modules:', error?.message || error); }
+  }
+  return moduleNotes.list;
+};
 const promptInjectionsSnapshot = () => {
   const cfg = vscode.workspace.getConfiguration('aiChatPanel');
   const skillPath = path.join(getPathsMod().extensionRoot(), 'skills', 'clanker-controller', 'SKILL.md');
@@ -1114,10 +1129,13 @@ const promptInjectionsSnapshot = () => {
     skillPath,
     defaultSettingsHint: settingsFileHint,
     defaultPreviewHint: previewToolHint,
+    modules: modulesForAgents(),
   });
 };
 const activeSystemPrompt = () => getPromptInjectionsMod().resolveSystemPromptBundle(promptInjectionsSnapshot()).combined;
 const promptReactionsActive = () => getPromptInjectionsMod().resolveReactionsBundle(promptInjectionsSnapshot()).enabled;
+/** The local MCP server does more than emoji, so only "pure agent defaults" takes it away. */
+const clankerToolsActive = () => !promptInjectionsSnapshot().pureAgentDefaults;
 /** One Detail level for every window: saved once, and pushed to all open chats (sidebar, editor tabs, pop-outs) at once. */
 function setDetailLevelEverywhere(hosts, level) {
   const next = Math.min(5, Math.max(1, Math.round(Number(level) || 3)));
@@ -1137,10 +1155,11 @@ function setMediaVolumeEverywhere(hosts, volume) {
   void vscode.workspace.getConfiguration('aiChatPanel').update('mediaVolume', next, vscode.ConfigurationTarget.Global);
 }
 const reducedEffects = () => vscode.workspace.getConfiguration('aiChatPanel').get<boolean>('reducedEffects', false) === true;
-const STATUS_WORDING_MODES = new Set(['plain', 'emote', 'expressive', 'silly', 'unhinged']);
+const STATUS_WORDING_MODES = new Set(['expressive', 'emote', 'silly', 'unhinged']);
+const normalizeStatusWordingMode = (raw: unknown) => (raw === 'plain' ? 'expressive' : (typeof raw === 'string' && STATUS_WORDING_MODES.has(raw) ? raw : 'expressive'));
 const statusWording = () => {
-  const raw = vscode.workspace.getConfiguration('aiChatPanel').get('statusWording', 'emote');
-  return STATUS_WORDING_MODES.has(raw) ? raw : 'emote';
+  const raw = vscode.workspace.getConfiguration('aiChatPanel').get('statusWording', 'expressive');
+  return normalizeStatusWordingMode(raw);
 };
 const sideReplyMod = () => require('./lib/side-reply.ts') as {
   classifyMidTurnMode: (input: { agent?: string | null; prompt: string; hasRunningTool?: boolean }) => 'side_question' | 'steer';
@@ -1609,6 +1628,7 @@ const BRIDGE_CAPABILITIES = ['routePrompt', 'injectPrompt', 'runBatch', 'favorit
 // Clanker's own state (chats, attachments, scheduler queue, handoff, voice dictionary): its per-user storage,
 // resolved in activate() by lib/session-dir.js. Nothing here belongs to a project or to another extension.
 let SESSION_DIR;
+let moduleHost = null; // optional modules (lib/module-host.ts); created in activate()
 let feedbackService = null; // bug reports and feature requests (lib/feedback.js); created in activate()
 let stopChatStorage;
 
@@ -1733,6 +1753,14 @@ function cleanQueueOrder(order) {
 
 function cleanPromptTitle(value) {
   return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 80) || undefined : undefined;
+}
+
+function cleanUiPick(raw) {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const count = Number.isInteger(raw.count) && raw.count > 0 ? Math.min(raw.count, 99) : 1;
+  const label = typeof raw.label === 'string' && raw.label.trim() ? raw.label.replace(/\s+/g, ' ').trim().slice(0, 64) : undefined;
+  const title = typeof raw.title === 'string' && raw.title.trim() ? raw.title.replace(/\s+/g, ' ').trim().slice(0, 80) : undefined;
+  return { count, ...(label ? { label } : {}), ...(title ? { title } : {}) };
 }
 
 /** Strips leading `use skill <name>` lines before asking a model to name a prompt, so the title names the task rather than the skill. */
@@ -2082,6 +2110,16 @@ async function planTurn(run, message, deps) {
   const pendingReplyReactions = !slashAgent && !codexCommand && reactionsBundle.enabled
     ? getReplyReactionsMod().formatReplyReactionsContext(run.chat.messages, { guidanceText: reactionsBundle.guidanceText })
     : { text: '', messageIndices: [] };
+  const turnClankerOverhead = piMod.measureTurnClankerOverhead({
+    snapshot: piSnapshot,
+    agent: dispatch.agent,
+    freshSession,
+    slashAgent: Boolean(slashAgent),
+    codexCommand: Boolean(codexCommand),
+    generativeUiParts: [uiBlocksNote, adaptiveSteeringNote, targetedUiHint],
+    reactionsText: pendingReplyReactions.text,
+    reactionsEnabled: reactionsBundle.enabled,
+  });
   const combinedPrefix = [message.promptPrefix, pendingReplyReactions.text, skillNotes, knowledgeNote, uiBlocksNote, adaptiveSteeringNote, targetedUiHint].filter(Boolean).join('\n\n');
   if (!slashAgent && (combinedPrefix || message.promptSuffix || systemPrompt || modelPrompt)) promptText = [combinedPrefix, appendInstructions(promptText, { systemPrompt, modelPrompt, verify: message.promptSuffix })].filter(Boolean).join('\n\n');
   // Memory across turns and agents: the agent resumes its own session in this
@@ -2118,7 +2156,7 @@ async function planTurn(run, message, deps) {
       agent: dispatch.agent,
       ...(pendingReplyReactions.messageIndices.length ? { deliveredReactionIndices: pendingReplyReactions.messageIndices } : {}),
       user: { role: 'user', text, at: new Date().toISOString(), agent: dispatch.agent, modelId: message.modelId, attachments: Array.isArray(message.attachments) ? message.attachments : [], ...(autoSkill ? { autoSkill } : {}), ...(message.clientTurnId ? { clientTurnId: message.clientTurnId } : {}), ...(message.queuedSourceKey ? { queuedSourceKey: message.queuedSourceKey } : {}), ...(message.scheduled ? { scheduled: true } : {}), ...(message.queued ? { queued: true } : {}), ...(message.pipelineBuild ? { pipelineBuild: true } : {}), ...(message.questionAnswer ? { questionAnswer: message.questionAnswer } : {}) },
-      reply: { role: 'assistant', text: '', agent: dispatch.agent, modelId: used?.id, modelLabel: used?.label, ...(used?.harness ? { harness: used.harness } : {}), roleName: session?.id ? undefined : dispatch.roleName, routing: routingDecision || (dispatch.split ? 'contract-lock' : undefined) },
+      reply: { role: 'assistant', text: '', agent: dispatch.agent, modelId: used?.id, modelLabel: used?.label, ...(used?.harness ? { harness: used.harness } : {}), roleName: session?.id ? undefined : dispatch.roleName, routing: routingDecision || (dispatch.split ? 'contract-lock' : undefined), clankerOverhead: turnClankerOverhead },
       routing: { agentId: dispatch.agent, modelLabel: used?.label, ...(used?.harness ? { harness: used.harness } : {}), roleName: session?.id ? null : dispatch.roleName, auto, split: dispatch.split },
       run: { agent: dispatch.agent, prompt, freshPrompt, resume: session?.id || null, groqRouter: deps.routing?.router, contextWindow: used ? windowOf({ ...used, ...deps.routing?.getConfig().models[used.id] }, 0) || undefined : undefined, codexCommand: codexCommand?.name || null, codexCommandArgs: codexCommand?.args || [], attachments: safeAttachmentPaths(deps, message.attachments), model: used?.model, effort: used?.effort, permissionMode: permissionFor(deps.getModelSettings?.(), used, deps.getPermissionMode?.() || 'fullAccess'), planMode: Boolean(message.planMode), ...(message.singleAttempt ? { singleAttempt: true } : {}) },
     },
@@ -2149,6 +2187,7 @@ class ChatRun {
   activeCtlToken?: string | null;
   activeCtlTokenSource?: 'clankerd' | 'local' | null;
   activeCtlTokenClient?: AnyRecord | null;
+  earlierLocalCtlTokens?: string[];
   _ctlEnvPromise?: Promise<void> | null;
   turnAgent: string | null;
   turn: AnyRecord | null;
@@ -2302,7 +2341,7 @@ class ChatRun {
       const meter = deps.getCostMeter?.();
       return meter ? meter.turnCost(turn) : turnCost(turn);
     };
-    this.streamEngine = makeStreamEngine({ cwd: deps.workspaceDir, attachmentsDir: deps.attachmentsDir || null, sessionDir: deps.sessionDir || null, chatId: chat.id, models: deps.getModels(), permissionMode: deps.getPermissionMode?.() || 'fullAccess', interactive: true, promptReactions: () => promptReactionsActive(), wrapSpawn: deps.wrapSpawn || null, stopScope: deps.stopScope || null, costPricer: liveCostPricer });
+    this.streamEngine = makeStreamEngine({ cwd: deps.workspaceDir, attachmentsDir: deps.attachmentsDir || null, sessionDir: deps.sessionDir || null, chatId: chat.id, models: deps.getModels(), permissionMode: deps.getPermissionMode?.() || 'fullAccess', interactive: true, promptReactions: () => promptReactionsActive(), clankerTools: () => clankerToolsActive(), wrapSpawn: deps.wrapSpawn || null, stopScope: deps.stopScope || null, costPricer: liveCostPricer });
     this.streamEngine.on('event', (event) => this.handleStreamEvent(event));
     this.streamEngine.on('turn_bases', ({ bases, startedAt }: AnyRecord = {}) => {
       if (bases?.size && this.activeAssistantMessage && !this.activeAssistantMessage.compact) {
@@ -2486,7 +2525,7 @@ class ChatRun {
     else if (!this.hosts.size) this.deps.chatWindowManager?.release?.(this);
   }
 
-  // Background agents count as running after the turn ends: the orb stays on the chat while they work.
+  // Background agents count as running after the turn ends: the chat keeps its running sign while they work.
   get waitingQuestion() { return this.chat.messages.find(entry => entry.event?.deferred && entry.event.type === 'question_required' && !entry.event.settled)?.event; }
   get state() { return this.waitingQuestion ? 'waiting' : !this.turn ? (this.externalCodexTurn || this.streamEngine.hasBackgroundAgents ? 'running' : null) : this.pending.size ? 'waiting' : 'running'; }
   /** Once per chat: another chat is running in the same project folder, so say how to keep the two apart (WORKTREE-01). */
@@ -2714,7 +2753,6 @@ class ChatRun {
 
   /** Binds one scoped clanker-ctl token to this ChatRun (preferring `clankerd` `ctl >= 1` for reload survival, with local `CtlSocketServer` fallback). */
   ensureCtlEnv() {
-    if (this.activeCtlToken && this.activeCtlTokenSource === 'clankerd') return Promise.resolve();
     const daemonClient = this._resolveDaemonCtlClient();
     const issueLocal = () => {
       if (this.activeCtlToken) return;
@@ -2734,6 +2772,7 @@ class ChatRun {
     };
 
     if (!daemonClient) {
+      if (this.activeCtlTokenSource === 'clankerd') this.activeCtlToken = null; // its daemon is gone
       issueLocal();
       return Promise.resolve();
     }
@@ -2741,6 +2780,14 @@ class ChatRun {
     if (this._ctlEnvPromise) return this._ctlEnvPromise;
     const pending = Promise.resolve()
       .then(async () => {
+        // One token serves the whole ChatRun: a warm Codex or ACP session hands it to its MCP server only once.
+        // Each daemon has its own socket name, so the same name means the token is still known there.
+        if (this.activeCtlTokenSource === 'clankerd') {
+          const live = await daemonClient.ctlInfo?.();
+          if (live?.socketPath && live.socketPath === this.streamEngine.chatEnv?.CLANKER_CTL_SOCKET) return;
+          this.activeCtlToken = null;
+          this.activeCtlTokenSource = null;
+        }
         const issued = await daemonClient.ctlIssueToken({
           chatId: this.chat.id,
           projectId: this.chat.projectId || null,
@@ -2749,9 +2796,8 @@ class ChatRun {
           isWorker: Boolean(this.chat.routineRunId) && this.chat.routineRole !== 'supervisor',
         });
         if (issued?.token) {
-          if (this.activeCtlToken && this.activeCtlTokenSource === 'local') {
-            this.deps.chatWindowManager?.ctlServer?.revokeTurnToken(this.activeCtlToken);
-          }
+          // A process that is already running may still hold the local token, so it stays valid until the run ends.
+          if (this.activeCtlToken && this.activeCtlTokenSource === 'local') (this.earlierLocalCtlTokens ||= []).push(this.activeCtlToken);
           this.activeCtlToken = issued.token;
           this.activeCtlTokenSource = 'clankerd';
           this.activeCtlTokenClient = daemonClient;
@@ -2768,6 +2814,8 @@ class ChatRun {
         issueLocal();
       })
       .catch(() => {
+        // A daemon that is merely slow keeps its token; one that is gone took it along.
+        if (this.activeCtlTokenSource === 'clankerd' && (daemonClient.dead || daemonClient.state === 'closed')) this.activeCtlToken = null;
         issueLocal();
       })
       .finally(() => {
@@ -2779,6 +2827,7 @@ class ChatRun {
 
   /** Revokes this ChatRun's scoped control-plane token (preserving daemon-issued tokens when detaching on VS Code reload). */
   revokeCtlEnv({ preserveDaemon = false }: { preserveDaemon?: boolean } = {}) {
+    for (const earlier of this.earlierLocalCtlTokens?.splice(0) || []) this.deps.chatWindowManager?.ctlServer?.revokeTurnToken(earlier);
     if (!this.activeCtlToken) return;
     const token = this.activeCtlToken;
     const source = this.activeCtlTokenSource || 'local';
@@ -2792,6 +2841,7 @@ class ChatRun {
         delete this.streamEngine.chatEnv.CLANKER_CTL_TOKEN;
         delete this.streamEngine.chatEnv.CLANKER_CTL_SOCKET;
         delete this.streamEngine.chatEnv.CLANKER_CTL_MAILBOX;
+        delete this.streamEngine.chatEnv.CLANKER_CTL_WORKER;
       }
       const daemonClient = (client && !client.dead && client.state !== 'closed' ? client : null)
         || this._resolveDaemonCtlClient();
@@ -3405,6 +3455,7 @@ class ChatRun {
       pipeline: Boolean(turn.pipeline),
       planMode: Boolean(turn.planMode),
       ...(turn.pauseBefore ? { pauseBefore: true } : {}),
+      ...(cleanUiPick(turn.uiPick) ? { uiPick: cleanUiPick(turn.uiPick) } : {}),
       ...(turn.combined?.sources?.length ? { combined: turn.combined } : {}),
       queued: true,
     };
@@ -3467,8 +3518,11 @@ class ChatRun {
         verify: Boolean(m.verify),
         pipeline: Boolean(m.pipeline),
         planMode: Boolean(m.planMode),
+        ...(cleanUiPick(m.uiPick) ? { uiPick: cleanUiPick(m.uiPick) } : {}),
         ...(m.combined?.sources?.length ? { combined: m.combined } : {}),
       }));
+      const combinedPickCount = members.reduce((sum, m) => sum + (cleanUiPick(m.uiPick)?.count || 0), 0);
+      const firstPick = members.map((m) => cleanUiPick(m.uiPick)).find(Boolean);
       const combinedTurn = {
         id: newId,
         text: String(group.text || '').trim() || queueCompress.buildCombinedPrompt(members, { title: group.title }).text,
@@ -3477,6 +3531,7 @@ class ChatRun {
         verify: Boolean(first.verify),
         pipeline: Boolean(first.pipeline),
         planMode: Boolean(first.planMode),
+        ...(combinedPickCount > 0 ? { uiPick: { count: combinedPickCount, ...(combinedPickCount === 1 && firstPick?.label ? { label: firstPick.label } : {}), ...(firstPick?.title ? { title: firstPick.title } : {}) } } : {}),
         queued: true,
         combined: {
           sources,
@@ -3535,6 +3590,7 @@ class ChatRun {
       verify: Boolean(src.verify),
       pipeline: Boolean(src.pipeline),
       planMode: Boolean(src.planMode),
+      ...(cleanUiPick(src.uiPick) ? { uiPick: cleanUiPick(src.uiPick) } : {}),
       ...(src.combined?.sources?.length ? { combined: src.combined } : {}),
       queued: true,
     }));
@@ -3569,6 +3625,7 @@ class ChatRun {
         verify: Boolean(t.verify),
         pipeline: Boolean(t.pipeline),
         planMode: Boolean(t.planMode),
+        ...(cleanUiPick(t.uiPick) ? { uiPick: cleanUiPick(t.uiPick) } : {}),
         ...(t.combined?.sources?.length ? { combined: t.combined } : {}),
         queued: true,
       }));
@@ -3599,6 +3656,7 @@ class ChatRun {
         verify: Boolean(src.verify),
         pipeline: Boolean(src.pipeline),
         planMode: Boolean(src.planMode),
+        ...(cleanUiPick(src.uiPick) ? { uiPick: cleanUiPick(src.uiPick) } : {}),
         queued: true,
       };
       this.queue.push(item);
@@ -4836,7 +4894,7 @@ class ChatRun {
         this.persistSubagents();
       }
       this.post(stamped);
-      // Once the last background agent settles (after the engine has let go of its process) the orb goes and the chat can be freed.
+      // Once the last background agent settles (after the engine has let go of its process) the running sign goes and the chat can be freed.
       if (!this.turn && event.type !== 'subagent_event') setTimeout(() => { this.deps.chatWindowManager.release(this); this.deps.notifyHistory(); }, 0);
       return;
     }
@@ -5819,9 +5877,6 @@ class ChatRun {
       }
     }
     if (event.type === 'turn_complete') {
-      if (!this.disposed && this.activeCtlToken && this.activeCtlTokenSource === 'clankerd' && !this.streamEngine?.hasBackgroundAgents) {
-        this.revokeCtlEnv();
-      }
       this.deps.chatWindowManager.pruneWarmSessions?.(this);
       this.deps.chatWindowManager.release(this);
       this.deps.notifyHistory();
@@ -6141,7 +6196,7 @@ const LAUNCHER_STRICT_BOOL_SETTINGS = Object.freeze({
   setWorkspaceSync: 'syncWorkspaceFolders', setEditorShortcuts: 'enableEditorShortcuts', setOpenChatOnStartup: 'openChatOnStartup',
   setOomGuard: 'oomGuard', setAutoUpdateClis: 'autoUpdateClis', setAutoUpdateApps: 'autoUpdateApps',
   setResetNotifications: 'resetNotifications', setCompletionSound: 'completionSound', setReducedEffects: 'reducedEffects',
-  setOpenFailedToolCards: 'openFailedToolCards', setSuggestActiveFile: 'suggestActiveFile', setFormattingLog: 'formattingLog',
+  setOpenFailedToolCards: 'openFailedToolCards', setSuggestActiveFile: 'suggestActiveFile', setLinkIcons: 'linkIcons', setFormattingLog: 'formattingLog',
   setFlagUnrenderedEvents: 'flagUnrenderedEvents', setWorkContextIcons: 'workContextIcons', setChatFolders: 'chatFolders',
   setRailProjectFolders: 'railProjectFolders', setCadAutoOrient: 'cadAutoOrient',
 });
@@ -6762,6 +6817,27 @@ class ChatWindowHost {
         if (stored.event.settled.tone !== 'allowed' && !this.run.queuePaused) this.run.deps.onQueueResumed?.();
         break;
       }
+      case 'moduleAnswer': {
+        const stored = this.chat.messages.findLast((entry) => entry.event?.type === 'module_card' && entry.event.actionId === message.actionId);
+        const manager = this.deps.chatWindowManager;
+        if (stored) moduleHost?.answer(stored.event.actionId, message.install === true, { card: { ...stored.event }, chat: manager.moduleChat(this.chat.id) });
+        break;
+      }
+      case 'modulesList':
+        if (moduleHost) void this.panel.webview.postMessage({ type: 'modulesState', ...moduleHost.view() });
+        break;
+      case 'moduleAction': {
+        if (!moduleHost) break;
+        let action = String(message.action || ''), archive = '';
+        if (action === 'file') {
+          const picked = await vscode.window.showOpenDialog({ canSelectMany: false, openLabel: 'Install', filters: { 'Module files': ['tgz'] } });
+          if (!picked?.[0]) break;
+          action = 'install';
+          archive = picked[0].fsPath;
+        }
+        await moduleHost.act(String(message.id || ''), action, archive);
+        break;
+      }
       case 'newChat': this.resetToFreshChat(message.projectId); break;
       case 'scanExternalSessions': {
         const requestId = typeof message.requestId === 'string' ? message.requestId : null;
@@ -7122,6 +7198,7 @@ class ChatWindowHost {
         const run = this.deps.chatWindowManager.runFor(message.chatId);
         const turn = message.turn;
         if (run && turn?.id && typeof turn.text === 'string' && turn.text.trim()) run.enqueue({ id: String(turn.id), text: turn.text, promptTitle: cleanPromptTitle(turn.promptTitle), modelId: turn.modelId, attachments: safeAttachmentPaths(this.deps, turn.attachments), verify: Boolean(turn.verify), pipeline: Boolean(turn.pipeline), planMode: Boolean(turn.planMode),
+          ...(cleanUiPick(turn.uiPick) ? { uiPick: cleanUiPick(turn.uiPick) } : {}),
           ...(turn.combined?.sources?.length ? { combined: turn.combined } : {}), queued: true,
           clientEditId: typeof turn.clientEditId === 'string' ? turn.clientEditId : undefined });
         break;
@@ -7454,6 +7531,13 @@ class ChatWindowHost {
       case 'openInSlicer': await this.handleOpenInSlicer(message); break;
       case 'cancelBlenderRender': this.cancelBlenderRender(message.requestId); break;
       case 'copyFilePath': await this.copyFileRef(message.path, message.mode, message.fallbackPaths); break;
+      case 'linkIcon': {
+        if (!linkIconsEnabled() || typeof message.host !== 'string') break;
+        linkIcons ||= new (getLinkIconsMod().LinkIcons)({ dir: path.join(SESSION_DIR, 'link-icons') });
+        const icon = await linkIcons.icon(message.host);
+        if (icon) void this.panel?.webview.postMessage({ type: 'linkIcon', host: message.host, icon });
+        break;
+      }
       case 'openUrl': {
         if (typeof message.url !== 'string' || !/^(https?:|mailto:)/i.test(message.url)) break;
         const uri = vscode.Uri.parse(message.url);
@@ -8279,6 +8363,7 @@ class ChatWindowHost {
         });
         for (const run of runs) {
           const hosts = [...run.hosts];
+          run.revokeCtlEnv?.();
           run.streamEngine.dispose();
           run.chat.sessions = {}; // A native session may still be tied to the previous working directory.
           run.save();
@@ -11658,6 +11743,8 @@ class ChatWindowHost {
     const attachmentMarkupUri = mediaScript('attachment-markup.js');
     const inlineMediaUri = mediaScript('inline-media.js');
     const mascotUri = mediaScript('clanker-mascot.js');
+    const dotMatrixUri = mediaScript('dot-matrix.js');
+    const modulesUri = mediaScript('modules-ui.js');
     const statusWordsUri = mediaScript('status-words.js');
     const iconsUri = mediaScript('agent-icons.js');
     const styleUri = mediaAsset('style.css');
@@ -11847,6 +11934,8 @@ ${rail ? railMarkup(CHAT_BUTTONS) : `<div class="topbar"><div class="topbar-acti
   <script defer nonce="${nonce}" src="${dropZoneUri}"></script>
   <script defer nonce="${nonce}" src="${bubbleUri}"></script>
   <script defer nonce="${nonce}" src="${mascotUri}"></script>
+  <script defer nonce="${nonce}" src="${dotMatrixUri}"></script>
+  <script defer nonce="${nonce}" src="${modulesUri}"></script>
   <script defer nonce="${nonce}" src="${statusWordsUri}"></script>
   <script defer nonce="${nonce}" src="${composerFeaturesUri}"></script>
   <script defer nonce="${nonce}" src="${composerMentionsUri}"></script>
@@ -12040,6 +12129,15 @@ class ChatWindowManager {
     return this.attachDaemonClient(client);
   }
 
+  /** A chat as lib/module-host.ts sees it. Which permissions apply is decided here, from the user's settings, never by the caller. */
+  moduleChat(chatId) {
+    const run = this.runs.get(chatId);
+    if (!run) throw new Error('This chat is not open any more.');
+    const option = modelOption(run.turn?.modelId || run.chat.modelId) || null;
+    const permission = run.turnPlanMode ? 'ask' : permissionFor(run.deps.getModelSettings?.(), option, run.deps.getPermissionMode?.() || 'fullAccess');
+    return getModuleHostMod().chatOfRun(() => this.runs.get(chatId) || null, permission);
+  }
+
   /** Executes a `clanker-ctl` operation from either the local `CtlSocketServer` or `clankerd`'s `clanker/ctl.forward`. */
   async handleCtlOp(op: string, params: AnyRecord = {}, ctx: AnyRecord = {}) {
     const manager = this;
@@ -12072,6 +12170,33 @@ class ChatWindowManager {
 
     const routines = manager.ensureRoutines();
     const repoRoot = ctx.repoRoot || ctx.workspaceDir || null;
+    /** A run named by id, or this chat's own. Another project's run is refused, whichever operation asks.
+     *  Unless both name a project, only the chat that started the run may touch it. */
+    const ownRun = ({ latest = false } = {}) => {
+      const run = params.runId
+        ? routines?.get(params.runId)
+        : (routines?.activeRunForChat(ctx.chatId) || (latest ? routines?.list({ parentChatId: ctx.chatId })[0] : null));
+      const own = run && (ctx.projectId && run.projectId ? run.projectId === ctx.projectId : run.parentChatId === ctx.chatId);
+      if (run && !own) throw new Error('Cannot access routine from another project.');
+      return run || null;
+    };
+    const ownRunId = (opts = {}) => {
+      const run = ownRun(opts);
+      if (!run) throw new Error(params.runId ? `Unknown routine run "${params.runId}".` : 'No routine run found for this chat.');
+      return run.runId;
+    };
+    /** True inside one of `roots` after following links, so a symlink cannot lead out of the project. */
+    const within = (target, roots) => {
+      // A path that does not exist yet is judged by its nearest existing folder.
+      const real = (dir) => {
+        const full = path.resolve(dir);
+        try { return fs.realpathSync.native(full); } catch { /* not there */ }
+        const parent = path.dirname(full);
+        return parent === full ? full : path.join(real(parent), path.basename(full));
+      };
+      const wanted = real(target);
+      return roots.filter(Boolean).map(real).some((root) => wanted === root || wanted.startsWith(root + path.sep));
+    };
     switch (op) {
       case 'routine.start':
       case 'queue.split': {
@@ -12080,10 +12205,7 @@ class ChatWindowManager {
         if (params.sourcePath) {
           const baseRoot = path.resolve(ctx.workspaceDir || repoRoot || process.cwd());
           const filePath = path.isAbsolute(params.sourcePath) ? path.resolve(params.sourcePath) : path.resolve(baseRoot, params.sourcePath);
-          const repoResolved = repoRoot ? path.resolve(repoRoot) : baseRoot;
-          const inBase = filePath === baseRoot || filePath.startsWith(baseRoot + path.sep);
-          const inRepo = filePath === repoResolved || filePath.startsWith(repoResolved + path.sep);
-          if (!inBase && !inRepo) throw new Error('Routine file path must stay inside the current project.');
+          if (!within(filePath, [baseRoot, repoRoot])) throw new Error('Routine file path must stay inside the current project.');
           const parsed = routineParser.parseRoutineMarkdown(fs.readFileSync(filePath, 'utf8'), { sourcePath: filePath, baseDir: path.dirname(filePath) });
           if (!parsed.ok) throw new Error(parsed.errors.map((e) => `L${e.line}:${e.col} ${e.message}`).join('; '));
           ir = parsed.routine;
@@ -12110,31 +12232,20 @@ class ChatWindowManager {
         return summarizeRun(run);
       }
       case 'routine.status': {
-        if (!routines) return { active: null };
-        const target = params.runId ? routines.get(params.runId) : (routines.activeRunForChat(ctx.chatId) || routines.list({ parentChatId: ctx.chatId })[0]);
-        if (target && ctx.projectId && target.projectId && target.projectId !== ctx.projectId) {
-          throw new Error('Cannot access routine from another project.');
-        }
-        return summarizeRun(target) || { active: null };
+        return summarizeRun(ownRun({ latest: true })) || { active: null };
       }
       case 'routine.wait': {
         if (!routines) throw new Error('Routine engine unavailable.');
-        const target = params.runId ? routines.get(params.runId) : routines.activeRunForChat(ctx.chatId);
+        const target = ownRun();
         if (!target) throw new Error('No active routine to wait on.');
-        if (ctx.projectId && target.projectId && target.projectId !== ctx.projectId) {
-          throw new Error('Cannot access routine from another project.');
-        }
         const timeoutMs = Math.min(3600, Math.max(1, Number(params.timeoutSec) || 600)) * 1000;
         const settled = await routines.waitForSettled(target.runId, { timeoutMs });
         return summarizeRun(settled);
       }
       case 'routine.control': {
         if (!routines) throw new Error('Routine engine unavailable.');
-        const target = params.runId ? routines.get(params.runId) : routines.activeRunForChat(ctx.chatId);
+        const target = ownRun();
         if (!target) throw new Error('No active routine found.');
-        if (ctx.projectId && target.projectId && target.projectId !== ctx.projectId) {
-          throw new Error('Cannot access routine from another project.');
-        }
         const act = String(params.action || '');
         const runControl = async (syncRes) => {
           const pending = routines._dispatchQueues?.get?.(target.runId);
@@ -12183,7 +12294,8 @@ class ChatWindowManager {
       case 'wt.status': {
         const dir = ctx.workspaceDir || repoRoot;
         if (!dir) return { dirty: 0, ahead: 0, branch: null };
-        const st = await chatWorktree.worktreeStatusAsync({ path: dir, baseCommit: 'HEAD' });
+        // `ahead` counts commits the upstream does not have; without an upstream it is null.
+        const st = await chatWorktree.worktreeStatusAsync({ path: dir, baseCommit: '@{upstream}' });
         return { branch: st.branch, dirty: st.dirty, ahead: st.ahead, files: st.files.slice(0, 25) };
       }
       case 'wt.create': {
@@ -12217,6 +12329,11 @@ class ChatWindowManager {
         const prompt = String(params.prompt || '').trim();
         if (!to || !prompt) throw new Error('agent.delegate requires "to" (model) and "prompt".');
         const cwd = params.cwd ? path.resolve(params.cwd) : (ctx.workspaceDir || repoRoot || process.cwd());
+        if (params.cwd && !fs.statSync(cwd, { throwIfNoEntry: false })?.isDirectory()) throw new Error('agent.delegate "cwd" must be an existing folder.');
+        if (params.cwd && !within(cwd, [ctx.workspaceDir, repoRoot])) {
+          const trees = repoRoot ? await chatWorktree.listAllWorktreesAsync(repoRoot).catch(() => []) : [];
+          if (!within(cwd, trees.map((w) => w.path))) throw new Error('agent.delegate "cwd" must be inside this project or one of its worktrees.');
+        }
         const started = await clankerAgent.start({
           cwd,
           from: ctx.chatId,
@@ -12344,41 +12461,38 @@ class ChatWindowManager {
         return clip;
       }
       case 'lane.inspect': {
-        const runId = params.runId || routines?.activeRunForChat(ctx.chatId)?.runId || routines?.list({ parentChatId: ctx.chatId })[0]?.runId;
-        if (!runId) throw new Error('No routine run found for this chat.');
+        const runId = ownRunId({ latest: true });
         return await this.inspectRoutineLanes(runId, { laneId: params.laneId || null, withSnapshots: params.withSnapshots !== false });
       }
       case 'lane.steer': {
-        const runId = params.runId || routines?.activeRunForChat(ctx.chatId)?.runId || routines?.list({ parentChatId: ctx.chatId })[0]?.runId;
-        if (!runId) throw new Error('No routine run found for this chat.');
+        const runId = ownRunId({ latest: true });
         return await this.steerRoutineLane(runId, params.laneId, { prompt: params.prompt, by: params.by || 'supervisor', interrupt: Boolean(params.interrupt) });
       }
       case 'lane.handoff': {
-        const runId = params.runId || routines?.activeRunForChat(ctx.chatId)?.runId || routines?.list({ parentChatId: ctx.chatId })[0]?.runId;
-        if (!runId) throw new Error('No routine run found for this chat.');
+        const runId = ownRunId({ latest: true });
         return await this.handoffRoutineLane(runId, { fromLaneId: params.fromLaneId, toLaneId: params.toLaneId, note: params.note || '' });
       }
       case 'supervisor.start': {
         const sup = this.ensureSupervisor();
-        const runId = params.runId || routines?.activeRunForChat(ctx.chatId)?.runId;
-        if (!runId || !sup) throw new Error('No active routine run to supervise.');
+        if (!sup) throw new Error('No active routine run to supervise.');
+        const runId = ownRunId();
         return sup.start(runId, params);
       }
       case 'supervisor.stop': {
         const sup = this.ensureSupervisor();
-        const runId = params.runId || routines?.activeRunForChat(ctx.chatId)?.runId || routines?.list({ parentChatId: ctx.chatId })[0]?.runId;
-        if (!runId || !sup) throw new Error('No routine run found.');
+        if (!sup) throw new Error('No routine run found.');
+        const runId = ownRunId({ latest: true });
         return sup.stop(runId, 'Stopped via clanker-ctl');
       }
       case 'supervisor.tick': {
         const sup = this.ensureSupervisor();
-        const runId = params.runId || routines?.activeRunForChat(ctx.chatId)?.runId;
-        if (!runId || !sup) throw new Error('No active routine run to inspect.');
+        if (!sup) throw new Error('No active routine run to inspect.');
+        const runId = ownRunId();
         return await sup.tick(runId, { force: Boolean(params.force) });
       }
       case 'supervisor.status': {
         const sup = this.ensureSupervisor();
-        const runId = params.runId || routines?.activeRunForChat(ctx.chatId)?.runId || routines?.list({ parentChatId: ctx.chatId })[0]?.runId;
+        const runId = ownRun({ latest: true })?.runId;
         if (!runId || !sup) return { enabled: false, status: 'idle' };
         return sup.status(runId);
       }
@@ -12587,8 +12701,16 @@ class ChatWindowManager {
           action: res.action,
         };
       }
+      case 'module.list':
+        return { modules: moduleHost?.listForAgent() || [] };
+      case 'module.install': {
+        if (!moduleHost) throw new Error('Modules are not available yet. Try again in a moment.');
+        const id = String(params.id || '').trim(), reason = String(params.reason || '').trim();
+        if (!id || !reason) throw new Error('module.install needs "id" and "reason" (what you need it for; the user reads it).');
+        return moduleHost.request({ id, reason }, manager.moduleChat(ctx.chatId));
+      }
       default:
-        throw new Error(`Unknown operation "${op}".`);
+        throw new Error(getClankerOpsMod().unknownOp(op));
     }
   }
 
@@ -13098,7 +13220,7 @@ class ChatWindowManager {
       const context = this.deps.projects?.context(cached.chat.projectId, { allowMissing: true, worktree: cached.chat.worktree });
       if (!context || context.workspaceDir === cached.deps.workspaceDir || cached.state || cached.starting || cached.remote) return cached;
       const hosts = [...cached.hosts];
-      cached.streamEngine.dispose(); cached.chat.sessions = {}; cached.save(); this.runs.delete(chatId);
+      cached.revokeCtlEnv?.(); cached.streamEngine.dispose(); cached.chat.sessions = {}; cached.save(); this.runs.delete(chatId);
       const replacement = this.runFor(chatId);
       for (const host of hosts) host.attach(replacement);
       return replacement;
@@ -13188,7 +13310,7 @@ class ChatWindowManager {
     run.chat.projectRoot = context.workspaceDir;
     run.chat.sessions = {};
     run.chat.turnQueue = run.queueState();
-    run.save(); run.streamEngine.dispose(); this.runs.delete(run.chat.id);
+    run.save(); run.revokeCtlEnv?.(); run.streamEngine.dispose(); this.runs.delete(run.chat.id);
     return this.runFor(run.chat.id);
   }
 
@@ -13285,6 +13407,7 @@ class ChatWindowManager {
         chat.turnQueue = liveRun.queueState();
         const hosts = [...liveRun.hosts];
         liveRun.save();
+        liveRun.revokeCtlEnv?.();
         liveRun.streamEngine.dispose();
         this.runs.delete(id);
         const rebuilt = this.runFor(id);
@@ -13345,6 +13468,7 @@ class ChatWindowManager {
         chat.turnQueue = liveRun.queueState();
         const hosts = [...liveRun.hosts];
         liveRun.save();
+        liveRun.revokeCtlEnv?.();
         liveRun.streamEngine.dispose();
         this.runs.delete(snap.id);
         const rebuilt = this.runFor(snap.id);
@@ -14776,6 +14900,15 @@ class LauncherViewProvider {
             const iconUri = iconById.get(String(entry.id)) || null;
             return iconUri ? { ...entry, iconUri } : entry;
           };
+          const piSnap = promptInjectionsSnapshot();
+          const currentConfig = {
+            pure: Boolean(piSnap.pureAgentDefaults),
+            freshTokens: piSnap.preview.freshTokens,
+            resumedTokens: piSnap.preview.resumedTokens,
+            mcpTokens: piSnap.preview.mcpTokens,
+            freshTotalTokens: piSnap.preview.freshTotalTokens,
+            resumedTotalTokens: piSnap.preview.resumedTotalTokens,
+          };
           const enriched = {
             ...data,
             byProject: Array.isArray(data.byProject) ? data.byProject.map(attachIcon) : [],
@@ -14786,6 +14919,29 @@ class LauncherViewProvider {
                   least: attachIcon(data.projectStats.least),
                 }
               : data.projectStats,
+            clankerOverhead: data.clankerOverhead
+              ? { ...data.clankerOverhead, currentConfig }
+              : {
+                  trackedTurns: 0,
+                  untrackedTurns: data.totals?.turns || 0,
+                  pureTurns: 0,
+                  textTokens: 0,
+                  mcpTokens: 0,
+                  cachedMcpTokens: 0,
+                  totalTokens: 0,
+                  textChars: 0,
+                  mcpChars: 0,
+                  textUsd: 0,
+                  mcpUsd: 0,
+                  usd: 0,
+                  trackedTotalTokens: 0,
+                  trackedTotalUsd: 0,
+                  shareOfTokens: 0,
+                  shareOfUsd: 0,
+                  avgPerTurn: 0,
+                  bySource: [],
+                  currentConfig,
+                },
           };
           this.view?.webview.postMessage({ type: 'usageHistory', data: enriched });
         }, (error) => {
@@ -14796,7 +14952,11 @@ class LauncherViewProvider {
       }
       case 'addReset': this.deps.resetCredits.addManual({ provider: String(message.provider), title: message.title, expiresAt: Number(message.expiresAt) }); this.deps.broadcastResets(); break;
       case 'removeReset': if (this.deps.resetCredits.remove(String(message.id))) this.deps.broadcastResets(); break;
-      case 'setStatusWording': if (STATUS_WORDING_MODES.has(message.mode)) void vscode.workspace.getConfiguration('aiChatPanel').update('statusWording', message.mode, vscode.ConfigurationTarget.Global); break;
+      case 'setStatusWording': {
+        const nextMode = message.mode === 'plain' ? 'expressive' : message.mode;
+        if (STATUS_WORDING_MODES.has(nextMode)) void vscode.workspace.getConfiguration('aiChatPanel').update('statusWording', nextMode, vscode.ConfigurationTarget.Global);
+        break;
+      }
       case 'setCtrlEnterBehavior': {
         const next = sideReplyMod().normalizeCtrlEnterBehavior(message.mode);
         void vscode.workspace.getConfiguration('aiChatPanel').update('ctrlEnterBehavior', next, vscode.ConfigurationTarget.Global);
@@ -15319,6 +15479,7 @@ class LauncherViewProvider {
       autoCompactThresholdPercent: compactionPolicy.normalizeCompactThresholdPercent(vscode.workspace.getConfiguration('aiChatPanel').get('autoCompactThresholdPercent', 90)),
       openFailedToolCards: openFailedToolCards(),
       suggestActiveFile: suggestActiveFileEnabled(),
+      linkIcons: linkIconsEnabled(),
       systemPrompt: systemPromptConfig(),
       promptInjections: promptInjectionsSnapshot(),
       formattingPrompt: formattingPromptConfig(),
@@ -16829,6 +16990,32 @@ function activate(context: import('vscode').ExtensionContext) {
   try {
     if (vscode.workspace.getConfiguration('aiChatPanel').get('linkBundledSkills', true)) linkBundledSkills({ log: line => log.info('skills-link', line) });
   } catch (error) { log.warn('skills-link', 'Could not link bundled skills:', error?.message || error); }
+  try {
+    const { Modules, skillsDir } = getModulesMod();
+    const modules = new Modules({ rust: () => getRustEngineMod().locateCoreBinary({}) });
+    const tellSettings = () => {
+      const state = { type: 'modulesState', ...moduleHost.view() };
+      for (const host of chatWindowManager?.hosts || []) void host.panel.webview.postMessage(state);
+    };
+    const linkSkills = () => {
+      if (!vscode.workspace.getConfiguration('aiChatPanel').get('linkBundledSkills', true)) return;
+      linkModuleSkills({ root: modules.root, skillDirs: modules.list().filter((m) => m.status === 'on' && m.dir).map((m) => skillsDir(m.dir)), log: line => log.info('skills-link', line) });
+    };
+    const { ModuleHost } = getModuleHostMod();
+    moduleHost = new ModuleHost({
+      modules,
+      onProgress: tellSettings,
+      onChanged: () => {
+        moduleNotes.at = 0;
+        try { linkSkills(); } catch (error) { log.warn('modules', 'Could not link the skills of a module:', error?.message || error); }
+        tellSettings();
+        launcher?.broadcastSkills();
+      },
+    });
+    linkSkills();
+    const update = setTimeout(() => void moduleHost.updateInstalled(line => log.info('modules', line)), 5000);
+    context.subscriptions.push({ dispose: () => clearTimeout(update) });
+  } catch (error) { log.warn('modules', 'Modules are not available:', error?.message || error); }
   feedbackService.watchReplies();
   const recovery = new ChatRecovery(SESSION_DIR);
   const chatStore = new ChatStore(SESSION_DIR, recovery);
@@ -18219,7 +18406,9 @@ function activate(context: import('vscode').ExtensionContext) {
     listAgentPids: collectAgentPids,
     onEmergencyStop: (info) => {
       const text = `Clanker stopped ${info.name} to keep the editor responsive.`;
-      const detail = `RAM use reached ${info.usedPct}% (limit ${info.maxRamPercent}%). The process was using ${info.rssMb} MB.`;
+      const cmd = (info.cmdline || '').trim();
+      const cmdSuffix = cmd && cmd !== info.name ? `\nCommand: ${cmd}` : '';
+      const detail = `RAM use reached ${info.usedPct}% (limit ${info.maxRamPercent}%). Process ${info.name} (pid ${info.pid}) was using ${info.rssMb} MB.${cmdSuffix}`;
       for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'notice', kind: 'memory', text, detail });
     },
     log: line => log.info('memory', line),
@@ -18551,6 +18740,13 @@ function activate(context: import('vscode').ExtensionContext) {
         void launcher?.sendFleet(false);
       }
       if (event.affectsConfiguration('aiChatPanel.openFailedToolCards')) for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'toolPrefs', openFailed: openFailedToolCards() });
+      if (event.affectsConfiguration('aiChatPanel.linkIcons')) {
+        for (const host of chatWindowManager.hosts) {
+          void host.panel.webview.postMessage({ type: 'linkIcon' });
+          void host.settingsPane?.pushFleet();
+        }
+        void launcher?.pushFleet();
+      }
       if (event.affectsConfiguration('aiChatPanel.suggestActiveFile')) {
         for (const host of chatWindowManager.hosts) {
           host.postActiveEditorFile({ force: true });
@@ -18773,20 +18969,18 @@ function activate(context: import('vscode').ExtensionContext) {
   // Track the latest completed shell command per terminal (VS Code Shell Integration API, when available)
   // so "Send to Clanker Controller" can attach command + exit code alongside any selected output.
   const lastTerminalExecs = new WeakMap();
-  const windowApi = vscode.window as AnyRecord;
-  if (typeof windowApi.onDidEndTerminalShellExecution === 'function') {
-    context.subscriptions.push(
-      windowApi.onDidEndTerminalShellExecution((event) => {
-        if (!event?.terminal) return;
-        const commandLine = String(event.execution?.commandLine?.value || '').trim();
-        lastTerminalExecs.set(event.terminal, {
-          commandLine,
-          exitCode: typeof event.exitCode === 'number' ? event.exitCode : null,
-          at: Date.now(),
-        });
-      }),
-    );
-  }
+  // Before 1.93 this API was a proposal: it is there, but using it throws, which would end the activation and with it every command below.
+  try {
+    const onShellCommandEnd = (vscode.window as AnyRecord).onDidEndTerminalShellExecution;
+    if (onShellCommandEnd) context.subscriptions.push(onShellCommandEnd((event) => {
+      if (!event?.terminal) return;
+      lastTerminalExecs.set(event.terminal, {
+        commandLine: String(event.execution?.commandLine?.value || '').trim(),
+        exitCode: typeof event.exitCode === 'number' ? event.exitCode : null,
+        at: Date.now(),
+      });
+    }));
+  } catch { /* "Send to Clanker Controller" then goes without command and exit code */ }
 
   const switchAccountFor = async (agent) => {
     const manager = providerAccounts[agent];

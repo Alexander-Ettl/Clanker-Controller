@@ -1,5 +1,5 @@
 // Keep the TypeScript toolchain outside the synced checkout:
-//   npm.cmd install --prefix C:\Dev\tools\ts typescript@5 @types/node@22 @types/vscode@1.85   (Linux: npm install --prefix ~/dev/tools/ts ...)
+//   npm.cmd install --prefix C:\Dev\tools\ts typescript@5 @types/node@22 @types/vscode@1.90   (Linux: npm install --prefix ~/dev/tools/ts ...)
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -19,6 +19,7 @@ const configs = [
   { label: 'host', file: path.join(root, 'tsconfig.json'), extraArgs: ['--typeRoots', path.join(tools, 'node_modules', '@types')] },
   { label: 'host-lib', file: path.join(root, 'tsconfig.host-lib.json'), extraArgs: ['--typeRoots', path.join(tools, 'node_modules', '@types')] },
   { label: 'host-migrated', file: path.join(root, 'tsconfig.host-migrated.json'), extraArgs: ['--typeRoots', path.join(tools, 'node_modules', '@types')] },
+  { label: 'modules', file: path.join(root, 'tsconfig.modules.json'), extraArgs: ['--typeRoots', path.join(tools, 'node_modules', '@types')] },
   { label: 'extension', file: path.join(root, 'tsconfig.extension.json'), extraArgs: ['--typeRoots', path.join(tools, 'node_modules', '@types')] },
   { label: 'webview', file: path.join(root, 'extensions', 'chat', 'webview-src', 'tsconfig.json'), extraArgs: [] },
   { label: 'webview-scripts', file: path.join(root, 'extensions', 'chat', 'webview-src', 'tsconfig.scripts.json'), extraArgs: [] },

@@ -7,6 +7,7 @@ pub mod diff;
 pub mod driver;
 pub mod events;
 pub mod line_buffer;
+pub mod mcp;
 pub mod text;
 pub mod tools;
 pub mod usage;

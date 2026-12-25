@@ -130,6 +130,10 @@ impl CopilotDriver {
         if matches!(perm_mode, PermissionMode::FullAccess | PermissionMode::Auto) {
             args.push("--allow-all-tools".to_owned());
         }
+        if let Some(path) = crate::common::mcp::mcp_config_path(&cmd.env) {
+            args.push("--additional-mcp-config".to_owned());
+            args.push(format!("@{path}"));
+        }
         if !cmd.cwd.is_empty() {
             args.push("--add-dir".to_owned());
             args.push(cmd.cwd.clone());
@@ -1593,6 +1597,10 @@ mod tests {
 
         // ask mode omits --allow-all-tools, bare "copilot" model omits --model
         let mut ask = base_cmd();
+        ask.env.insert(
+            crate::common::mcp::MCP_CONFIG_ENV.to_owned(),
+            "/tmp/mcp.json".to_owned(),
+        );
         ask.model = Some("copilot".to_owned());
         ask.permission_mode = Some(PermissionMode::Ask);
         let ask_spec = CopilotDriver::build_spawn_spec(&DriverTurnRequest {
@@ -1602,6 +1610,10 @@ mod tests {
         });
         assert!(!ask_spec.args.contains(&"--allow-all-tools".to_owned()));
         assert!(!ask_spec.args.contains(&"--model".to_owned()));
+        assert!(ask_spec
+            .args
+            .windows(2)
+            .any(|w| w == ["--additional-mcp-config", "@/tmp/mcp.json"]));
     }
 
     #[test]

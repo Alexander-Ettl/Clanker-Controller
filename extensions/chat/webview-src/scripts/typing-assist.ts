@@ -140,7 +140,7 @@
       const walker = document.createTreeWalker(ink, NodeFilter.SHOW_TEXT);
       let node, lastText = null;
       while ((node = walker.nextNode())) {
-        if (node.parentElement?.closest('.typing-ghost, .cm-gh-badge')) continue;
+        if (node.parentElement?.closest('.typing-ghost, .cm-site-badge')) continue;
         lastText = node;
         const len = node.nodeValue.length;
         if (remaining <= len) {
@@ -232,14 +232,65 @@
       }
       if (at < to) emitPlain(value.slice(at, to));
     }
-    function buildGithubOriginNode(rawOrigin: string, label: string, compact: boolean) {
-      const wrap = element('span', `cm-gh-origin${compact ? ' is-compact' : ''}`);
-      wrap.append(element('span', 'cm-gh-raw', rawOrigin));
-      const badge = element('span', 'cm-gh-badge');
+    // Site icons (lib/link-icons.ts): asked for once per site, after the caret has left a link, so no half-typed name is ever looked up.
+    const siteIcons = new Map<string, { url: string; dark: boolean } | null>();
+    const ruler = document.createElement('canvas').getContext('2d');
+    const widths = new Map<string, number>();
+    function inkWidth(text: string): number {
+      const { fontWeight, fontSize, fontFamily } = getComputedStyle(ink), font = `${fontWeight} ${fontSize} ${fontFamily}`, key = `${font}\0${text}`;
+      let width = widths.get(key);
+      if (width === undefined) {
+        ruler.font = font;
+        width = ruler.measureText(text).width;
+        if (widths.size > 500) widths.clear();
+        widths.set(key, width);
+      }
+      return width;
+    }
+    /** Icon and name have to fit where the plain text stands, because the text field below decides where every letter goes. */
+    function buildOriginNode(rawOrigin: string, tok: any, unfinished: boolean) {
+      const compact = Boolean(tok.compactOrigin), label = tok.originLabel || '';
+      const wrap = element('span', `cm-site${compact ? ' is-compact' : ''}`);
+      wrap.append(element('span', 'cm-site-raw', rawOrigin));
+      const scale = Math.min(compact ? 1 : 0.7, (inkWidth(rawOrigin) - (compact ? 14 : 16)) / inkWidth(label));
+      if (compact && scale < 0.62) { wrap.classList.add('is-plain'); return wrap; } // "x.ai": no room for an icon
+      const badge = element('span', 'cm-site-badge');
       badge.setAttribute('aria-hidden', 'true');
-      badge.innerHTML = (window.ComposerMarkdown?.GITHUB_ICON_SVG || '') + `<span>${label}</span>`;
+      const known = siteIcons.get(tok.host);
+      if (known) {
+        const image = element('img', `cm-site-ico${known.dark ? ' is-dark' : ''}`);
+        image.alt = '';
+        image.src = known.url;
+        badge.append(image);
+      } else badge.innerHTML = (tok.isGithub ? window.ComposerMarkdown?.GITHUB_ICON_SVG : window.ComposerMarkdown?.GLOBE_ICON_SVG) || '';
+      if (known === undefined && !tok.isGithub && !unfinished) {
+        siteIcons.set(tok.host, null);
+        post({ type: 'linkIcon', host: tok.host });
+      }
+      const name = element('span', '', label);
+      name.style.fontSize = `${Math.floor(scale * 1000) / 1000}em`;
+      badge.append(name);
       wrap.append(badge);
       return wrap;
+    }
+    /** Black icons (X, Notion, Vercel) vanish on a dark composer, so they get a light plate there. */
+    async function isDarkIcon(url: string): Promise<boolean> {
+      const image = new Image();
+      image.src = url;
+      await image.decode();
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 16;
+      const pen = canvas.getContext('2d', { willReadFrequently: true });
+      pen.drawImage(image, 0, 0, 16, 16);
+      const data = pen.getImageData(0, 0, 16, 16).data;
+      let seen = 0, light = 0, solid = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const alpha = data[i + 3] / 255;
+        seen += alpha;
+        if (alpha > 0.9) solid += 1;
+        light += alpha * Math.max(data[i], data[i + 1], data[i + 2]);
+      }
+      return seen > 0 && light / seen < 90 && solid < 190; // a dark tile has its own light mark on it
     }
     function computeCaretSignature(value: string, decorations: TypingAssistDecoration[], md: { lines: any[]; inline: any[] } | null) {
       const focused = document.activeElement === input;
@@ -266,6 +317,8 @@
       const selStart = focused ? (input.selectionStart ?? -1) : -1;
       const selEnd = focused ? (input.selectionEnd ?? selStart) : -1;
       const caretIn = (s: number, e: number) => focused && selEnd >= s && selStart <= e;
+      // The dot in "docs.astro." ends the link for a moment, but the word goes on.
+      const writingOn = (end: number) => focused && selStart > end && !/\s/.test(value.slice(end, selStart));
       const active = hasCompletion();
       const rawDraw = draft === value ? issues() : [];
       // Mentions, code spans/blocks, and URLs suppress spell/grammar squiggles so identifiers & links stay clean.
@@ -365,8 +418,8 @@
                 if (tok.kind === 'link') {
                   const linkEl = element('span', `cm-link${tok.isGithub ? ' is-github' : ''}${tokActive ? ' is-active' : ''}`) as TypingAssistMarkEl;
                   linkEl.linkUrl = tok.url;
-                  if (tok.isGithub && typeof tok.originStart === 'number' && typeof tok.originEnd === 'number') {
-                    linkEl.append(buildGithubOriginNode(value.slice(tok.originStart, tok.originEnd), tok.originLabel || 'github.com', Boolean(tok.compactOrigin)));
+                  if (typeof tok.originStart === 'number' && typeof tok.originEnd === 'number') {
+                    linkEl.append(buildOriginNode(value.slice(tok.originStart, tok.originEnd), tok, tokActive || writingOn(tok.end)));
                     if (tok.originEnd < tok.end) linkEl.append(element('span', 'cm-link-path', value.slice(tok.originEnd, tok.end)));
                   } else {
                     if (tok.openEnd > tok.start) linkEl.append(element('span', 'cm-link-scheme', value.slice(tok.start, tok.openEnd)));
@@ -383,8 +436,8 @@
                   linkEl.append(element('span', 'cm-delim', value.slice(tok.labelEnd, tok.labelEnd + 2)));
                   const urlStart = tok.labelEnd + 2;
                   const urlEnd = tok.end - 1;
-                  if (tok.isGithub && typeof tok.originStart === 'number' && typeof tok.originEnd === 'number') {
-                    linkEl.append(buildGithubOriginNode(value.slice(tok.originStart, tok.originEnd), tok.originLabel || 'github.com', Boolean(tok.compactOrigin)));
+                  if (typeof tok.originStart === 'number' && typeof tok.originEnd === 'number') {
+                    linkEl.append(buildOriginNode(value.slice(tok.originStart, tok.originEnd), tok, tokActive || writingOn(tok.end)));
                     if (tok.originEnd < urlEnd) linkEl.append(element('span', 'cm-md-link-url', value.slice(tok.originEnd, urlEnd)));
                   } else {
                     linkEl.append(element('span', 'cm-md-link-url', value.slice(urlStart, urlEnd)));
@@ -763,6 +816,15 @@
         refresh({ ...(opts || {}), clearIssues: true });
       },
       updateDecorations() {
+        paint();
+      },
+      /** Without a host every icon is forgotten: the setting changed. */
+      async linkIcon(host?: string, icon?: string | null) {
+        if (!host) siteIcons.clear();
+        else {
+          if (!icon) return;
+          try { siteIcons.set(host, { url: icon, dark: await isDarkIcon(icon) }); } catch { return; } // not a picture: the globe stays
+        }
         paint();
       },
       sync() {

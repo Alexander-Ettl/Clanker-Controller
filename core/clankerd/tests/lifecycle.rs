@@ -114,6 +114,35 @@ mod unix_only {
         assert!(!std::path::Path::new(&daemon.endpoint).exists());
     }
 
+    /// The window that starts the shared daemon holds the other end of its stderr. Once that window is closed, a log line
+    /// has no reader; it used to panic, which aborts a release build and with it every chat of the other windows.
+    #[test]
+    fn logging_after_the_starting_window_closed_does_not_end_the_daemon() {
+        let dir = common::temp_dir("clankerd-closed-pipe");
+        let endpoint = common::endpoint_in(&dir);
+        let mut child = common::start_raw(&common::Spawn::default(), &endpoint);
+        let mut ready = String::new();
+        std::io::BufRead::read_line(
+            &mut std::io::BufReader::new(child.stdout.take().unwrap()),
+            &mut ready,
+        )
+        .unwrap();
+        drop(child.stderr.take());
+
+        // SAFETY: sends SIGTERM to the daemon child we spawned; it logs why it shuts down.
+        assert_eq!(
+            unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGTERM) },
+            0
+        );
+        let ended = wait_until(EXIT_TIMEOUT, || child.try_wait().unwrap().is_some());
+        if !ended {
+            let _ = child.kill();
+        }
+        let status = child.wait().unwrap();
+        assert!(ended && status.success(), "{status}");
+        assert!(!std::path::Path::new(&endpoint).exists());
+    }
+
     #[test]
     fn parent_death_reaps_running_child_cli() {
         let mut parent = spawn_dummy_parent();

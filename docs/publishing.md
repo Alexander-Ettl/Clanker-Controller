@@ -26,6 +26,7 @@ A tag build checks `OVSX_PAT` before packaging. A retry uses the workflow from t
    ```
 
    The default staging root is `clanker-publish` under the OS temp directory on Linux and `C:/Dev/clanker-publish` on Windows. Use `--stage <dir>` to choose another unsynced directory; packages land in its `out/` subdirectory.
+   The staging `out/` folder also gets one `clanker-module-<id>-<version>.tgz` per folder in `modules/`. The packages carry their hashes and the address of the GitHub release, so the workflow attaches these files to the release **before** it publishes the extension. When you upload a `.vsix` by hand, attach them first.
 4. Check the actual `.vsix` archive (ZIP) before publishing. The chat bundle and webview must be present; tests, `.env*`, `types/` and developer scripts must not be included.
 5. Push the version tag to publish through GitHub Actions. **Always wait for CI and the `Release` workflow to finish and confirm the release is live before proceeding:**
    - **`CI` (`ci.yml`)** on `main` typically reports in **~1m 10s – 1m 55s** (`ubuntu-latest` ~35–45s, `windows-latest` ~1m 20s – 1m 50s). Wait for it to go green before tagging a new release.

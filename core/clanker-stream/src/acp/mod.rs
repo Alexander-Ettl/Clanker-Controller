@@ -36,6 +36,7 @@ struct PendingTurn {
     pending_mode: Option<String>,
     pending_model: Option<String>,
     plan_mode: bool,
+    mcp_servers: Vec<Value>,
 }
 
 #[derive(Debug, Clone)]
@@ -146,7 +147,7 @@ impl AcpDriver {
                     json!({
                         "sessionId": resume_id,
                         "cwd": turn.cwd,
-                        "mcpServers": [],
+                        "mcpServers": turn.mcp_servers,
                     }),
                     PendingRpcKind::SessionLoad,
                 );
@@ -156,7 +157,7 @@ impl AcpDriver {
             "session/new",
             json!({
                 "cwd": turn.cwd,
-                "mcpServers": [],
+                "mcpServers": turn.mcp_servers,
             }),
             PendingRpcKind::SessionNew,
         )
@@ -649,6 +650,7 @@ impl ProviderDriver for AcpDriver {
             pending_mode,
             pending_model,
             plan_mode,
+            mcp_servers: crate::common::mcp::acp_mcp_servers(&req.cmd.env),
         };
         self.active = true;
         self.pending_turn = Some(turn.clone());

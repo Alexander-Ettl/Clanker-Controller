@@ -27,7 +27,8 @@ Standalone unit tests (e.g. `typing-assist.test.ts`, `turn-queue.test.ts`, `auth
 
 | File | Covers |
 |---|---|
-| `pending-line-ui.mts`, `status-words-ui.mts`, `compact-activity-ui.mts` | Status line of a running turn: no capsule, one row, moving dots, words and emoji, wording modes, emoji only at level 1. |
+| `clanker-mcp.test.ts`, `slice2-present-mcp.test.ts`, `sliceA-reactions.test.ts` | The `clanker` MCP server: tools per agent and worker, argument errors, protocol 2026-07-28 and older, and one operation list shared by the registry, `handleCtlOp`, `clanker-ctl` and Rust. |
+| `pending-line-ui.mts`, `status-words-ui.mts`, `compact-activity-ui.mts` | Status line of a running turn: no capsule, one row, moving dots, words and emoji, wording modes, emoji only at level 1. The dots live in `<dot-matrix>`; `compact-activity.test.ts` fails when another running sign gets an animation of its own. |
 | `clanker-ui-chart-stress-ui.mts` | Inline charts with dense, long, negative and all-zero data: no colliding labels, clipped text or hidden values |
 | `decision-cards-ui.mts` | Permission and question cards: exact command always shown, Enter and Escape, several questions, one-row settled state, 340 px layout |
 | `flowchart-ui.mts` | Flowchart routing, branch highlighting, narrow themes and live visual conversion after tools |
@@ -35,8 +36,14 @@ Standalone unit tests (e.g. `typing-assist.test.ts`, `turn-queue.test.ts`, `auth
 | `clankerd-reload-survival.test.ts` | Daemon lifecycle: reload, reattach, drain, and restart. |
 | `cad-scene-cache.test.ts`, `occt-loader-csp.test.ts`, `cad-perf-bench.mts` | CAD scene caching and OCCT under CSP. The opt-in real-GPU benchmark supports `--revisions N`, `--profile`, and `--shots DIR`. |
 | `cad-profiles.test.ts`, `cad-profiles-ui.mts`, `slicer.test.ts` | 3D viewer profiles: detection, parsers for clouds, splats and materials, mesh controls, assembly steps, static FEA fields, A4 sheets, print checks, version compare, CLI flags, slicer launch. Set `CLANKER_FEA_GLB` to a cad solve result for the optional stress and displacement screenshots. |
+| `cad-fluid-size-ui.mts` | CAD Stage tab and opened chat preview: the 3D view fills the space at every size, the part is centred until the user moves it, header and toolbars never collide, icon-only actions keep their names. |
+| `scrollbar-ui.mts` | One floating pill scrollbar everywhere: horizontal like vertical, no arrows or box, in the chat and the GitHub Stage; no stylesheet may ask for a native bar. |
 | `engine-scenes.test.ts`, `engine-scenes-ui.mts` | Godot and Unity scenes, Godot binary and baked meshes, glTF side files, skinned characters, `clanker-preview animate` flags. |
 | `cad-motion.test.ts`, `cad-motion-ui.mts` | 3D viewer timeline: motion files, joints, load films, assembly, collision check, camera paths, fly and walk, view for the AI, video and GLB export, narrow layouts. Pass suite names (`timeline camera load export compact`) to run only those. |
+| `link-icons.test.ts` | Icons of sites linked in the composer: only public hosts are asked, redirects stay public and on https, caching, and what counts as an image. |
+| `modules.test.ts`, `module-host.test.ts`, `module-card-ui.mts` | Optional modules: installing safely with the same cases for TypeScript and Rust, company policy, the request of an agent from card to answer, and the card and settings list in a browser. |
+| `modules/drawings/test/cad-drawing.test.ts` | Technical drawings without cad: ISO 5457 frame, title block and lettering, first-angle places, dimensions read from geometry, slot, hole and section rules, findings for missing, double and unknown dimensions, parts list, SVG and DXF. |
+| `modules/simulation/test/`: `cad-fea.test.ts`, `fea-verify.mts`, `fea-mutants.mts`, `fea-report.mts`, `fea-code-aster.mts` | Strength studies and exact collisions: offline unit tests (`cad-fea.test.ts`), closed-form, NAFEMS, MacNeal-Harder, contact and sliding benchmarks (`node modules/simulation/test/fea-verify.mts [--aster] [case …]`, two at a time, about six minutes; `--built` judges the packed module that users get), planted faults that they have to notice (`fea-mutants.mts`), the tables of `docs/verification/README.md` (`fea-report.mts`, `--check`), and independent Code_Aster cross-check (`fea-code-aster.mts`; takes a material per part, but does not converge with friction on a hinged clamp). |
 | `cad-gcode.test.ts`, `cad-gcode-ui.mts` | G-code viewer: parser, arcs and cycles, times, stock removal and wall accuracy, machine part meshes, checks, colours, picking, `clanker-preview` flags, playback, panel and narrow layouts. Sample programs: `cad-gcode-samples.ts`. Pass suite names (`mill lathe laser print narrow errors`) to run only those. |
 | `clanker-agent.test.ts` | Background agents. |
 | `policy-hook-okf.test.ts`, `policy-hook-ui.mts` | Policy hook behavior and UI. |

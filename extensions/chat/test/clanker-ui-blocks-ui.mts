@@ -326,10 +326,10 @@ try {
 
     const sentBeforeAction = await page.evaluate(() => window.sent.filter((m) => m.type === 'send').length);
     await gridGroup.locator('.cui-action-btn.is-primary').click();
-    const prefilled = await page.locator('#promptInput').inputValue();
-    assert.equal(prefilled, 'Tune filter with d=0.5 and w=2.2.');
-    const sentAfterAction = await page.evaluate(() => window.sent.filter((m) => m.type === 'send').length);
-    assert.equal(sentAfterAction, sentBeforeAction, 'action button must prefill only, never auto-send');
+    await page.waitForFunction((prev) => window.sent.filter((m) => m.type === 'send').length > prev, sentBeforeAction);
+    const lastActionSent = await page.evaluate(() => window.sent.findLast((m) => m.type === 'send'));
+    assert.ok(lastActionSent?.text?.startsWith('Tune filter with d=0.5 and w=2.2.'), 'action button sends interpolated prompt');
+    await send({ type: 'turn_complete' });
 
     const tabsGroup = page.locator('.cui-type-group').nth(1);
     assert.equal(await tabsGroup.locator('.cui-tab').nth(0).getAttribute('aria-selected'), 'true');

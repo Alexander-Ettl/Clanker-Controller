@@ -6,6 +6,8 @@
   <title>Clanker Atlas</title>
   <link rel="icon" href="/favicon.svg" />
   <link rel="stylesheet" href="/component-map.css" />
+  <link rel="stylesheet" href="/dot-matrix-page.css" />
+  <link rel="stylesheet" href="/agent-context-page.css" />
   <script defer src="/media/composer-features.js"></script>
   <script type="module" src="/atlas-app.js"></script>
   <style>
@@ -38,11 +40,11 @@
     .app { height: 100vh; height: 100dvh; display: grid; grid-template-rows: 56px minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); }
 
     /* Top line: wordmark, page switch, theme switch. */
-    .top { display: flex; align-items: center; gap: 28px; padding: 0 20px; border-bottom: 1px solid var(--hairline); }
-    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; letter-spacing: -0.02em; text-decoration: none; }
+    .top { display: flex; align-items: center; gap: 20px; padding: 0 20px; border-bottom: 1px solid var(--hairline); }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 18px; letter-spacing: -0.02em; text-decoration: none; white-space: nowrap; }
     .brand img { width: 26px; height: 26px; }
     .seg { display: inline-flex; padding: 3px; gap: 2px; border-radius: 10px; background: var(--surface-sunk); border: 1px solid var(--hairline); }
-    .seg button { border: 0; background: transparent; padding: 6px 14px; border-radius: 7px; font-size: var(--text-s); font-weight: 500; color: var(--ink-soft); cursor: pointer; transition: background-color 160ms var(--ease), color 160ms var(--ease); }
+    .seg button { border: 0; background: transparent; padding: 6px 12px; border-radius: 7px; font-size: var(--text-s); font-weight: 500; color: var(--ink-soft); cursor: pointer; white-space: nowrap; transition: background-color 160ms var(--ease), color 160ms var(--ease); }
     .seg button:hover { color: var(--ink); }
     .seg button:is([aria-selected="true"], [aria-checked="true"]) { background: var(--surface-hover); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18), inset 0 0 0 1px var(--hairline); }
     .top .spacer { flex: 1; }
@@ -287,6 +289,8 @@
         <button role="tab" data-page="hosts" aria-selected="false">In other apps</button>
         <button role="tab" data-page="walkthrough" aria-selected="false">Walkthrough</button>
         <button role="tab" data-page="style" aria-selected="false">Style guide</button>
+        <button role="tab" data-page="dot-matrix" aria-selected="false">Dot matrix</button>
+        <button role="tab" data-page="context" aria-selected="false">Context</button>
         <button role="tab" data-page="compare" aria-selected="false">Compare</button>
         <button role="tab" data-page="auto" aria-selected="false">Auto routing</button>
       </nav>
@@ -366,6 +370,8 @@
           <div class="map-heading">
             <div><h2 id="mapHeading">Component map</h2><p>Use the call sign when dictating changes. Try “Alpha seven, make the box bigger.”</p></div>
             <a href="/atlas/wiki/atlas/visual-baseline/">Coverage guide</a>
+            <a href="#dot-matrix" id="openDotMatrixPage">Dot matrix lab</a>
+            <a href="#context" id="openContextPage">Agent context</a>
             <a href="/redesign/icons/index.html">Compare icons</a>
             <a href="/atlas/icon-sources.txt">Icon sources &amp; licences</a>
           </div>
@@ -403,6 +409,88 @@
 
     <main class="page page-solo" id="page-auto" hidden>
       <iframe id="autoFrame" title="How Auto picks a model" loading="lazy"></iframe>
+    </main>
+
+    <main class="page" id="page-dot-matrix" hidden>
+      <nav class="list" id="dotMatrixList" aria-label="Dot matrix filters"></nav>
+      <div class="doc" id="dotMatrixDoc">
+        <div class="doc-head">
+          <div>
+            <h1>Dot matrix animations</h1>
+            <p>Compare Clanker’s shipped sparse <code>&lt;dot-matrix&gt;</code> signs alongside Static Matrix (discrete LED cells) and Kinetic Fluid (free-flying dots). Click any glyph below to morph the live status line.</p>
+          </div>
+          <div class="dm-head-actions">
+            <span class="cmp-count" id="dotMatrixShown"></span>
+            <button type="button" class="dm-pill-btn" id="openDotMatrixInMap">View in Component map</button>
+          </div>
+        </div>
+
+        <section class="dm-workbench" aria-label="Live status line comparison">
+          <div class="dm-wb-bar">
+            <div class="dm-wb-title">
+              <strong id="dmWbName">Grep / Search</strong>
+              <code id="dmWbKey">search</code>
+              <span class="dm-badge is-shipped" id="dmWbBadge">Shipped live</span>
+              <span class="dm-grid-tag" id="dmWbGrid">6×6</span>
+            </div>
+            <div class="dm-wb-nav">
+              <button type="button" class="dm-pill-btn" id="dmWbPrev" aria-label="Previous glyph">← Prev</button>
+              <button type="button" class="dm-pill-btn" id="dmWbNext" aria-label="Next glyph">Next →</button>
+              <button type="button" class="dm-pill-btn" id="dmWbAuto" aria-pressed="false">Auto-cycle</button>
+            </div>
+          </div>
+          <div class="dm-wb-cols" id="dmWbCols"></div>
+        </section>
+
+        <div class="dm-toolbar">
+          <input class="cmp-search" id="dmSearch" type="search" placeholder="Filter glyphs by name, activity key, or domain (e.g. fea, quota, git, lock)…" aria-label="Filter dot matrix glyphs" />
+          <div class="dm-ctrl-group">
+            <span class="dm-ctrl-lbl">Speed</span>
+            <div class="seg" role="radiogroup" aria-label="Animation speed" id="dmSpeedSeg">
+              <button role="radio" data-speed="1" aria-selected="true">1×</button>
+              <button role="radio" data-speed="0.5" aria-selected="false">0.5×</button>
+              <button role="radio" data-speed="0.35" aria-selected="false">0.35×</button>
+              <button role="radio" data-speed="0" aria-selected="false">Pause</button>
+            </div>
+          </div>
+          <div class="dm-ctrl-group">
+            <span class="dm-ctrl-lbl">1× size</span>
+            <div class="seg" role="radiogroup" aria-label="Glyph 1x preview size" id="dmSizeSeg">
+              <button role="radio" data-size="14" aria-selected="false">14px</button>
+              <button role="radio" data-size="16" aria-selected="true">16px</button>
+              <button role="radio" data-size="20" aria-selected="false">20px</button>
+            </div>
+          </div>
+          <button type="button" class="dm-pill-btn" id="dmBackplateBtn" aria-pressed="true">Grid backplate</button>
+          <button type="button" class="dm-pill-btn" id="dmReducedBtn" aria-pressed="false">Reduced motion</button>
+        </div>
+
+        <div class="dm-sections" id="dmSections"></div>
+        <div class="dm-empty" id="dmEmpty" hidden>No glyphs match the current filter.</div>
+      </div>
+    </main>
+
+    <main class="page" id="page-context" hidden>
+      <nav class="list" id="contextList" aria-label="Agent context sections"></nav>
+      <div class="doc" id="contextDoc">
+        <div class="doc-head">
+          <div>
+            <h1>Agent context &amp; skills</h1>
+            <p>Everything Clanker Controller hands over to AI agents — every-turn agent guidance notes, local MCP tool schemas, and bundled or optional module skills — measured live from this checkout as our baseline for token compaction.</p>
+          </div>
+          <div class="dm-head-actions">
+            <span class="cmp-count" id="contextShown">Loading…</span>
+            <button type="button" class="dm-pill-btn" id="openPromptInjectionsCard">Agent guidance card (Lima 8)</button>
+          </div>
+        </div>
+        <div class="ctx-kpis" id="contextKpis"></div>
+        <div class="ctx-budget-card" id="contextBudget"></div>
+        <div class="ctx-benchmark" id="contextBenchmark"></div>
+        <section class="ctx-section" id="ctxSecPrompts"></section>
+        <section class="ctx-section" id="ctxSecMcp"></section>
+        <section class="ctx-section" id="ctxSecSkills"></section>
+        <section class="ctx-section" id="ctxSecPlan"></section>
+      </div>
     </main>
 
     <main class="page" id="page-compare" hidden>

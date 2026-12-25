@@ -196,6 +196,38 @@ test('draft, wall thickness and part clearance read real distances', async () =>
   assert.equal((await parts(-1)).stats.interference.length, 1);
 });
 
+test('clearance tells contact, gap and overlap apart, however far the model reaches', async () => {
+  const box = (x: number, y = 0, z = 0) => boxFacets([x, y, z], [x + 10, y + 10, z + 10]), far = boxFacets([1400, 0, 0], [1410, 10, 10]);
+  const check = (...solids: string[]) => analysis.clearanceMap(stl(...solids), { gap: 0.3 }).then((r: any) => r.stats);
+  const touching = await check(box(0), box(10));
+  assert.deepEqual([touching.touching.length, touching.tight.length, touching.interference.length], [1, 0, 0], 'parts that touch have no gap');
+  for (const extra of [[], [far]]) {
+    const gap = await check(box(0), box(10.1), ...extra);
+    assert.equal(gap.tight.length, 1, `a 0.1 mm gap is found${extra.length ? ' with a part 1.4 m away' : ''}`);
+    assert.ok(Math.abs(gap.tight[0].gap - 0.1) < 0.002, `${gap.tight[0].gap}`);
+  }
+  const deep = await check(box(0), box(9.5));
+  assert.equal(deep.interference.length, 1); assert.ok(Math.abs(deep.interference[0].depth - 0.5) < 0.01);
+  for (const [what, min, max, depth] of [['a smaller box pushed in', [9, 2, 2], [20, 8, 8], 1], ['a box swallowed whole', [3, 3, 3], [6, 6, 6], 3], ['a corner in a corner', [9.5, 9.5, 9.5], [20, 20, 20], 0.5]] as [string, Corner, Corner, number][]) {
+    const found = (await check(box(0), boxFacets(min, max))).interference;
+    assert.equal(found.length, 1, what); assert.ok(found[0].depth > depth * 0.9, `${what}: ${found[0].depth}`);
+  }
+  // Measuring the depth of one pair searches the model again; that must not cut short the search for the next pair.
+  const crowd = (await check(boxFacets([3.5, 5, 10], [14, 12, 19]), boxFacets([5.5, 11, 10.5], [15, 14.8, 14.3]), boxFacets([5.5, 11, 9], [10, 17, 11.8]), boxFacets([9, 9.5, 3], [19.5, 12.5, 12.5]))).interference;
+  assert.deepEqual(crowd.map((o: any) => o.parts.replace(/part/g, '')).sort(), ['0 ↔ 1', '0 ↔ 2', '0 ↔ 3', '1 ↔ 2', '1 ↔ 3', '2 ↔ 3']);
+  const twins = stl(box(0), box(10.1));
+  for (const part of twins.parts) part.name = 'Cheek';
+  assert.equal((await analysis.clearanceMap(twins, { gap: 0.3 })).stats.tight[0].parts, 'Cheek #0 ↔ Cheek #1', 'two bodies of one name are told apart');
+});
+
+test('mass and its centre follow the densities given per part, and name what has none', () => {
+  const mass = analysis.massProperties(stl(boxFacets([0, 0, 0], [10, 10, 10]), boxFacets([20, 0, 0], [30, 10, 10])));
+  const weighed = analysis.weigh(mass, [['part0', 1], ['part1', 3]]);
+  assert.ok(Math.abs(weighed.grams - 4) < 1e-6); assert.ok(Math.abs(weighed.centerOfMass[0] - 20) < 1e-6, '1 g at 5 mm and 3 g at 25 mm');
+  const partly = analysis.weigh(mass, [['part0', 1], ['nothing', 1]]);
+  assert.equal(partly.unweighed.length, 1); assert.equal(partly.unused.length, 1);
+});
+
 test('revision diff marks only what changed', async () => {
   const before = stl(boxFacets([0, 0, 0], [10, 10, 10]));
   const same = await analysis.diffScenes(before, stl(boxFacets([0, 0, 0], [10, 10, 10])));

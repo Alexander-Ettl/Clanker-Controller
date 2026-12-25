@@ -787,7 +787,9 @@
   let noticeKey = '', noticeHold = null, switchedTo = '', wasSwitching = false, switchedHold = null;
   // Dismissed notices stay hidden while the same problem lasts; once it clears or changes, the next one shows again.
   const dismissed = new Set();
-  const MARKS = { error: '!', ok: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>', busy: '' };
+  /** The badge on a tile whose chat is running. */
+  const runningBadge = () => Object.assign(document.createElement('dot-matrix'), { className: 'history-spinner' });
+  const MARKS = { error: '!', ok: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5l3 3 6-7"/></svg>', busy: '<dot-matrix></dot-matrix>' };
   function noticeTitle(agent, fault) {
     const who = agent === 'gemini' && activeAccount() ? activeAccount() : names[agent] || agent;
     if (agent === 'gemini' && fault.kind === 'signin') return `${who} is not signed in to Google`;
@@ -1349,7 +1351,7 @@
         className: 'is-chat-menu',
       });
     });
-    if (agent) item.dataset.agent = agent; // the provider's colour for the orb
+    if (agent) item.dataset.agent = agent;
     item.append(row, time, wideTitle, historyPeek(session, row.className, agent, title, context, options));
     if (session.pinned) {
       // A pushpin on the tile's top-left corner (the same glyph as the project pins); pinned chats lead the list.
@@ -1360,11 +1362,7 @@
       item.append(pin);
     }
     if (session.state === 'running') {
-      // The same orb as the chat's "Thinking" pill (.pending-orb, style.css).
-      const orb = document.createElement('span');
-      orb.className = 'pending-orb history-spinner';
-      orb.setAttribute('aria-hidden', 'true');
-      item.append(orb);
+      item.append(runningBadge());
     } else if (session.state === 'waiting') {
       const attn = document.createElement('span');
       attn.className = 'history-attention-badge';
@@ -1454,10 +1452,7 @@
       item.append(pin);
     }
     if (entry.running && !expanded) {
-      const orb = document.createElement('span');
-      orb.className = 'pending-orb history-spinner';
-      orb.setAttribute('aria-hidden', 'true');
-      item.append(orb);
+      item.append(runningBadge());
     }
     return item;
   }

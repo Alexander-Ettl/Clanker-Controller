@@ -62,9 +62,30 @@ function linkBundledSkills({ bundledDir = path.join(extensionRoot(), 'skills'), 
   return result;
 }
 
+/**
+ * The skills of modules follow the module: linked while it is on, gone when it is switched off, removed or replaced by another version.
+ * Only links that lead into the modules folder are ever taken away.
+ */
+function linkModuleSkills({ root, skillDirs, home = os.homedir(), env = process.env, log = () => {} }: { root: string; skillDirs: string[]; home?: string; env?: NodeJS.ProcessEnv; log?: (line: string) => void }): void {
+  const wanted = new Set(skillDirs.flatMap((dir) => { try { return fs.readdirSync(dir).map((name: string) => path.join(dir, name)); } catch { return []; } }));
+  const inside = path.resolve(root) + path.sep;
+  for (const dir of [path.join(home, '.agents', 'skills'), ...Object.values(skillHomes(home, env)).map((agent) => path.join(agent as string, 'skills'))]) {
+    let names: string[] = [];
+    try { names = fs.readdirSync(dir); } catch { continue; }
+    for (const name of names) {
+      const link = path.join(dir, name);
+      let target = '';
+      try { target = path.resolve(dir, fs.readlinkSync(link)); } catch { continue; } // a real folder is not ours
+      if (!target.startsWith(inside) || wanted.has(target)) continue;
+      try { fs.rmSync(link, { force: true }); log(`removed ${link}`); } catch (error) { log(`could not remove ${link}: ${(error as Error).message}`); }
+    }
+  }
+  for (const bundledDir of skillDirs) linkBundledSkills({ bundledDir, home, env, log });
+}
+
 /** @param {string} link @param {string} bundled */
 function isOurLink(link, bundled) {
   try { return fs.realpathSync(link).startsWith(bundled + path.sep); } catch { return false; }
 }
 
-module.exports = { linkBundledSkills };
+module.exports = { linkBundledSkills, linkModuleSkills };

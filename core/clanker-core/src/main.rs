@@ -85,6 +85,7 @@ fn main() {
                 run_scaffolding_audit(&args[1..]);
                 return;
             }
+            "modules" => std::process::exit(clanker_core::modules::run_cli(&args[1..])),
             _ => {}
         }
     }

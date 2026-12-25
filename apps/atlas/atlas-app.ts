@@ -1,5 +1,7 @@
 import { setupChatResize } from './screen-resize.js';
 import { createComponentMap, type ComponentMapHandle } from './component-map.js';
+import { createDotMatrixPage, type DotMatrixPageHandle } from './dot-matrix-page.js';
+import { createAgentContextPage, type AgentContextPageHandle } from './agent-context-page.js';
 import { ATLAS_EXTRA_SCREENS } from './baseline-manifest.js';
 import {
   COLOR_TOKENS,
@@ -15,7 +17,7 @@ import {
 } from './atlas-data.js';
 import { setupCompareComposer } from './compare-composer.js';
 
-type AtlasPage = 'screens' | 'hosts' | 'style' | 'compare' | 'auto';
+type AtlasPage = 'screens' | 'hosts' | 'style' | 'dot-matrix' | 'context' | 'compare' | 'auto';
 type NavPage = AtlasPage | 'walkthrough';
 type ThemeMode = 'dark' | 'light';
 
@@ -123,7 +125,7 @@ const HOSTS: readonly HostEntry[] = [
 ];
 
 const STORY_IDS = new Set<string>(['radio', 'consultant']);
-const VALID_PAGES = new Set<NavPage>(['screens', 'hosts', 'walkthrough', 'style', 'compare', 'auto']);
+const VALID_PAGES = new Set<NavPage>(['screens', 'hosts', 'walkthrough', 'style', 'dot-matrix', 'context', 'compare', 'auto']);
 
 const byId = <T extends HTMLElement = HTMLElement>(id: string): T => {
   const el = document.getElementById(id);
@@ -132,6 +134,8 @@ const byId = <T extends HTMLElement = HTMLElement>(id: string): T => {
 };
 
 let componentMap: ComponentMapHandle | undefined;
+let dotMatrixPage: DotMatrixPageHandle | undefined;
+let agentContextPage: AgentContextPageHandle | undefined;
 
 const state: AtlasState = {
   page: 'screens',
@@ -342,11 +346,11 @@ function showPage(page: NavPage): void {
     if (page === 'screens' && STORY_IDS.has(state.screen) && location.hash === '#screens') state.screen = 'active';
   }
   layoutScreens();
-  const pages: readonly AtlasPage[] = ['screens', 'hosts', 'style', 'compare', 'auto'];
+  const pages: readonly AtlasPage[] = ['screens', 'hosts', 'style', 'dot-matrix', 'context', 'compare', 'auto'];
   for (const p of pages) byId(`page-${p}`).hidden = p !== state.page;
   selectAttr('data-page', page === 'walkthrough' || (state.page === 'screens' && STORY_IDS.has(state.screen)) ? 'walkthrough' : state.page);
   const hint = document.querySelector<HTMLElement>('.top .hint');
-  if (hint) hint.style.visibility = ['style', 'compare', 'auto'].includes(state.page) ? 'hidden' : 'visible';
+  if (hint) hint.style.visibility = ['style', 'dot-matrix', 'context', 'compare', 'auto'].includes(state.page) ? 'hidden' : 'visible';
   if (state.page === 'screens') showScreen(state.screen);
   if (state.page === 'hosts') showHost(state.host);
   if (state.page === 'style') {
@@ -354,6 +358,16 @@ function showPage(page: NavPage): void {
     componentMap ??= createComponentMap(byId('componentMap'), theme);
   }
   componentMap?.setActive(state.page === 'style');
+  if (state.page === 'dot-matrix') {
+    history.replaceState(null, '', '#dot-matrix');
+    dotMatrixPage ??= createDotMatrixPage();
+  }
+  dotMatrixPage?.setActive(state.page === 'dot-matrix');
+  if (state.page === 'context') {
+    history.replaceState(null, '', '#context');
+    agentContextPage ??= createAgentContextPage();
+    void agentContextPage.load();
+  }
   if (state.page === 'compare') renderCompare(true);
   if (state.page === 'auto') {
     const autoFrame = byId<HTMLIFrameElement>('autoFrame');
@@ -652,7 +666,7 @@ document.addEventListener('keydown', (e: KeyboardEvent) => {
     return;
   }
   if (e.key === 't' || e.key === 'T') setTheme(!state.paper);
-  if (['style', 'compare', 'auto'].includes(state.page)) return;
+  if (['style', 'dot-matrix', 'context', 'compare', 'auto'].includes(state.page)) return;
   if (e.key === 'ArrowDown' || e.key === 'j') {
     e.preventDefault();
     step(1);
@@ -670,6 +684,28 @@ window.addEventListener('message', (e: MessageEvent<{ deckKey?: string }>) => {
   if (e.data?.deckKey === 'ArrowUp' || e.data?.deckKey === 'ArrowLeft') step(-1);
 });
 
+document.getElementById('openDotMatrixInMap')?.addEventListener('click', () => {
+  showPage('style');
+  const mapHost = byId('componentMap');
+  mapHost.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+  const select = mapHost.querySelector<HTMLSelectElement>('select.map-jump-select');
+  if (select) {
+    select.value = 'cluster:dot-matrix';
+    select.dispatchEvent(new Event('change'));
+  }
+});
+
+document.getElementById('openPromptInjectionsCard')?.addEventListener('click', () => {
+  showPage('style');
+  const mapHost = byId('componentMap');
+  mapHost.scrollIntoView({ behavior: 'auto', block: 'nearest' });
+  const select = mapHost.querySelector<HTMLSelectElement>('select.map-jump-select');
+  if (select) {
+    select.value = 'specimen:prompt-injections';
+    select.dispatchEvent(new Event('change'));
+  }
+});
+
 setupCompareComposer();
 renderStyleGuide();
 
@@ -683,6 +719,7 @@ function applyHash(): void {
     state.cmpStatus = item as CompetitorStatusId;
   }
   showPage(page);
+  if (page === 'dot-matrix' && item) dotMatrixPage?.selectGlyph(item);
 }
 
 window.addEventListener('hashchange', applyHash);

@@ -19,6 +19,7 @@ import { generateManifest, verifyManifestDir } from './build-rust-core.mts';
 import { readPdfjsPackageInfo, syncPdfjs } from './sync-pdfjs.mts';
 import { bundleStagedChatExtension } from './bundle-extension.mts';
 import { stageFastOcct } from './stage-fast-occt.mts';
+import { buildModules } from './build-modules.mts';
 import { fetchFastOcct } from './fetch-fast-occt.mts';
 
 const require = createRequire(import.meta.url);
@@ -287,6 +288,12 @@ const EXTENSIONS = [
       // By default every package (CI, release, laptop) stages the same CI-built, hash-pinned kernel; a mismatch fails.
       if (!noFastOcct) stageFastOcct(fastOcctArg ? path.resolve(fastOcctArg) : await fetchFastOcct(), dest);
       applyVendorDiet(dest);
+      // The package names the optional modules and their hashes; the archives themselves belong to the GitHub release.
+      const { version } = JSON.parse(fs.readFileSync(path.join(dest, 'package.json'), 'utf8'));
+      const modules = await buildModules({ out: outDir, baseUrl: `https://github.com/${REPO}/releases/download/v${version}` });
+      fs.mkdirSync(path.join(dest, 'modules'), { recursive: true });
+      fs.renameSync(path.join(outDir, 'catalog.json'), path.join(dest, 'modules', 'catalog.json'));
+      console.log(`[package] Built ${modules.length} module archives (${modules.map((m) => `${m.id}: ${Math.round(m.size / 1024)} KB`).join(', ')})`);
       const webviewOut = path.join(dest, 'media', 'webview-bundle.js');
       const webviewBuild = spawnSync(process.execPath, [path.join(root, 'scripts', 'build-webview.mts'), '--release', `--outfile=${webviewOut}`], { cwd: root, stdio: 'inherit' });
       if (webviewBuild.status !== 0 || !fs.existsSync(webviewOut)) {

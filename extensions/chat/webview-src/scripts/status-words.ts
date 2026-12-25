@@ -89,7 +89,7 @@
     planning: 'Planning next step',
   };
 
-  const VALID_MODES = ['plain', 'emote', 'expressive', 'silly', 'unhinged'];
+  const VALID_MODES = ['expressive', 'emote', 'silly', 'unhinged'];
 
   const EMOTE_TOOL_MAP = {
     shell: '🚀',
@@ -666,7 +666,8 @@
   }
 
   function normalizeMode(value) {
-    return VALID_MODES.includes(value) ? value : 'emote';
+    if (value === 'plain') return 'expressive';
+    return VALID_MODES.includes(value) ? value : 'expressive';
   }
 
   // The compact pill consumes only visible activity metadata. Never pass a tool title,
@@ -722,34 +723,93 @@
     return { label: emoji, announced: label, decorative: true, phase: 'compact', emoji, emoteOnly: true };
   }
 
-  // Dot-matrix activity glyphs (Atlas Hotel 8): one shape and one motion per activity, drawn in currentColor.
-  // Motion classes and keyframes live under .dot-glyph in style.css. Wherever nothing animates, the resting dots spell the shape.
-  const dot = (x: number, y: number, r = 1.25, motion = '', delay = 0, opacity = 1) =>
-    `<circle cx="${x}" cy="${y}" r="${r}"${motion ? ` class="dg-${motion}"` : ''}${delay ? ` style="animation-delay:${delay}s"` : ''}${opacity < 1 ? ` opacity="${opacity}"` : ''}/>`;
-  const dotRow = (y: number, delay: number) => `<g class="dg-scan"${delay ? ` style="animation-delay:${delay}s"` : ''}>${dot(4.4, y)}${dot(8, y)}${dot(11.6, y)}</g>`;
-  const DOT_GLYPHS: Record<CompactActivity, string> = {
-    working: dot(8, 3.5, 1.45, 'on') + dot(12.5, 8, 1.45, 'on', 0.4) + dot(8, 12.5, 1.45, 'on', 0.8) + dot(3.5, 8, 1.45, 'on', 1.2) + dot(8, 8, 1.05, '', 0, 0.3),
-    writing: dot(4.1, 4.2, 1.25, 'on') + dot(8, 4.2, 1.25, 'on', 0.22) + dot(11.9, 4.2, 1.25, 'on', 0.44) + dot(4.1, 8, 1.25, 'on', 0.7) + dot(8, 8, 1.25, 'on', 0.92) + dot(4.1, 11.8, 1.25, '', 0, 0.45),
-    read: dotRow(4, 0) + dotRow(8, 0.5) + dotRow(12, 1),
-    search: dot(3.5, 3.5, 1.1, '', 0, 0.35) + dot(11, 3.5, 1.1, '', 0, 0.35) + dot(3.5, 11, 1.1, '', 0, 0.35) + dot(12.4, 12.4, 1.35)
-      + `<g class="dg-orbit">${dot(6.6, 6.6, 1.75)}${dot(9.6, 9.6, 1.15, '', 0, 0.7)}</g>`,
-    edit: dot(11.8, 4.2, 1.35) + dot(8.2, 7.8, 1.35) + dot(4.6, 11.4, 1.35) + dot(11.8, 11.8, 1.35, 'blink'),
-    shell: dot(3.8, 4.8, 1.2) + dot(6.4, 7.6, 1.2) + dot(3.8, 10.4, 1.2) + dot(9.4, 11, 1.2, 'blink') + dot(12.4, 11, 1.2, 'blink'),
-    test: dot(3.8, 8.4, 1.35, 'on') + dot(6.6, 11.2, 1.35, 'on', 0.35) + dot(9.4, 8.4, 1.35, 'on', 0.35) + dot(12.2, 5.6, 1.35, 'on', 0.7),
-    web: dot(8, 3, 1.15, 'on') + dot(8, 13, 1.15, 'on') + dot(11.5, 4.5, 1.15, 'on', 0.4) + dot(4.5, 11.5, 1.15, 'on', 0.4)
-      + dot(13, 8, 1.15, 'on', 0.8) + dot(3, 8, 1.15, 'on', 0.8) + dot(11.5, 11.5, 1.15, 'on', 1.2) + dot(4.5, 4.5, 1.15, 'on', 1.2) + dot(8, 8, 1.1, '', 0, 0.45),
-    agent: dot(8, 3.5, 1.55, 'on') + dot(12.2, 11.6, 1.55, 'on', 0.53) + dot(3.8, 11.6, 1.55, 'on', 1.06) + dot(8, 8.4, 0.95, '', 0, 0.32),
-    bridge: dot(3.2, 8, 1.65) + dot(6.6, 8, 1.1, 'on') + dot(9.4, 8, 1.1, 'on', 0.4) + dot(12.8, 8, 1.65),
-    waiting: dot(4.8, 3.6, 1.15) + dot(8, 3.6, 1.15) + dot(11.2, 3.6, 1.15) + dot(8, 8, 1.35, 'blink') + dot(4.8, 12.4, 1.15, '', 0, 0.5) + dot(8, 12.4, 1.15) + dot(11.2, 12.4, 1.15, '', 0, 0.5),
-    preparing: `<g class="dg-in">${dot(4.2, 4.2, 1.35)}${dot(11.8, 4.2, 1.35)}${dot(4.2, 11.8, 1.35)}${dot(11.8, 11.8, 1.35)}</g>` + dot(8, 8, 1.1, '', 0, 0.5),
-    other: dot(5.6, 5.6, 1.6, 'on') + dot(10.4, 5.6, 1.6, 'on', 0.4) + dot(10.4, 10.4, 1.6, 'on', 0.8) + dot(5.6, 10.4, 1.6, 'on', 1.2),
-  };
-  function dotGlyph(activity: CompactActivity): string {
-    return `<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">${DOT_GLYPHS[activity] || DOT_GLYPHS.other}</svg>`;
-  }
   // Only a test runner in command position counts, so `cat test.txt` stays a plain command.
   const TEST_COMMAND = /(?:^|[;&|(]\s*)(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\b|(?:npx\s+)?(?:vitest|jest|playwright\s+test)\b|(?:python3?\s+-m\s+|uv\s+run\s+)?pytest\b|cargo\s+(?:test|nextest)\b|go\s+test\b|node\s+--test\b)/;
   function isTestCommand(command: string): boolean { return TEST_COMMAND.test(command); }
+
+  const CMD_POS = /(?:^|[;&|(]\s*)/;
+  const BUILD_COMMAND = /(?:^|[;&|(]\s*)(?:(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:build|compile|bundle|typecheck)\b|cargo\s+(?:build|check)\b|(?:npx\s+)?(?:tsc|vite\s+build|esbuild)\b|make\b|cmake\b|ninja\b)/i;
+  const INSTALL_COMMAND = /(?:^|[;&|(]\s*)(?:(?:npm|pnpm|yarn|bun)\s+(?:install|ci|add)\b|pip3?\s+install\b|uv\s+(?:pip\s+install|add)\b|cargo\s+(?:install|add)\b|apt(?:-get)?\s+install\b|brew\s+install\b|curl\b|wget\b)/i;
+  const DEPLOY_COMMAND = /(?:^|[;&|(]\s*)(?:(?:npx\s+)?wrangler\s+deploy\b|(?:npm|pnpm|yarn)\s+(?:run\s+)?(?:deploy|publish)\b|gh\s+release\b)/i;
+  const GIT_DIFF_COMMAND = /(?:^|[;&|(]\s*)git\s+(?:diff|show)\b/i;
+  const GIT_PUSH_COMMAND = /(?:^|[;&|(]\s*)git\s+push\b/i;
+  const GIT_COMMAND = /(?:^|[;&|(]\s*)(?:git|gh)\b/i;
+  const DELETE_COMMAND = /(?:^|[;&|(]\s*)(?:rm\s+-[a-z]*[rf]|rimraf\b)/i;
+  const FEA_COMMAND = /\b(?:clanker-preview\b[^\n]*\bfea\b|ccx\b|calculix\b)/i;
+  const VIDEO_COMMAND = /\b(?:clanker-preview\b[^\n]*\banimate\b|ffmpeg\b)/i;
+  const CAD_COMMAND = /\bclanker-preview\b/i;
+
+  /** Maps the live agent/tool/shell state to a specific <dot-matrix> glyph activity. */
+  function classifyDotMatrixActivity({
+    preparing = false,
+    waiting = false,
+    toolName = '',
+    toolKind = '',
+    command = '',
+    state = '',
+    writing = false,
+  }: {
+    preparing?: boolean;
+    waiting?: boolean;
+    toolName?: string;
+    toolKind?: string;
+    command?: string;
+    state?: string;
+    writing?: boolean;
+  } = {}): string {
+    if (preparing) return 'preparing';
+    if (waiting) return 'waiting';
+    const name = String(toolName || '').trim();
+    if (name.length <= 96 && name === toolName && BRIDGE_TOOL.test(name)) return 'bridge';
+    if (name) {
+      if (/(?:^|__)clanker_present$/i.test(name)) return 'chart';
+      if (/(?:^|__)clanker_module_install$/i.test(name)) return 'install';
+      if (/(?:solidcraft|build123d|onshape|freecad|\bcad\b)/i.test(name)) return 'cad';
+      if (/(?:\bfea\b|calculix|stress)/i.test(name)) return 'fea';
+      if (/(?:kicad|\bpcb\b|gerber|schematic)/i.test(name)) return 'pcb';
+      if (/(?:blender|render_?image|generate_?image|image_?generate)/i.test(name)) return 'image';
+      if (/(?:drawing|pdf)/i.test(name)) return 'document';
+      if (/(?:encrypt|secure_?transfer)/i.test(name)) return 'lock';
+      if (/(?:compact|memory)/i.test(name)) return 'memory';
+    }
+    if (toolKind === 'shell') {
+      const cmd = String(command || '');
+      if (isTestCommand(cmd)) return 'test';
+      if (FEA_COMMAND.test(cmd)) return 'fea';
+      if (VIDEO_COMMAND.test(cmd)) return 'video';
+      if (CAD_COMMAND.test(cmd)) return 'cad';
+      if (GIT_DIFF_COMMAND.test(cmd)) return 'diff';
+      if (GIT_PUSH_COMMAND.test(cmd)) return 'upload';
+      if (GIT_COMMAND.test(cmd)) return 'git';
+      if (BUILD_COMMAND.test(cmd)) return 'build';
+      if (DEPLOY_COMMAND.test(cmd)) return 'deploy';
+      if (INSTALL_COMMAND.test(cmd)) return 'install';
+      if (DELETE_COMMAND.test(cmd)) return 'delete';
+      return 'shell';
+    }
+    switch (toolKind) {
+      case 'read': case 'search': case 'edit': case 'delete': case 'web': case 'test': case 'agent':
+      case 'image': case 'question': case 'skill':
+        return toolKind;
+      case 'move': return 'edit';
+      case 'todo': case 'plan': case 'task': return 'plan';
+      case 'schedule': return 'queue';
+      case 'monitor': return 'sync';
+      case 'worktree': return 'git';
+      case 'handback': case 'message': return 'people';
+      case 'remote': return 'bridge';
+      case 'stop': return 'paused';
+      case '':
+        if (name) return 'other';
+        if (state === 'planning') return 'plan';
+        if (state === 'reading_results') return 'read';
+        if (writing || state === 'writing') return 'writing';
+        return 'working';
+      default:
+        return 'other';
+    }
+  }
+  void CMD_POS;
 
   function pickDeterministicEmote({ preparing, wait, toolKind, toolDisplay, state, ms, seed }) {
     if (preparing) return EMOTE_STATE_MAP.preparing;
@@ -831,7 +891,7 @@
     emoteOnly?: boolean;
   } {
     const {
-      mode = 'emote',
+      mode = 'expressive',
       narrow = false,
       preparing = false,
       wait = false,
@@ -1021,9 +1081,9 @@
     normalizeMode,
     pickStatusWord,
     classifyCompactActivity,
+    classifyDotMatrixActivity,
     settleCompactActivity,
     compactActivityWord,
-    dotGlyph,
     isTestCommand,
   };
 });

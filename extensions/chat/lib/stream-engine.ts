@@ -162,6 +162,7 @@ interface ProviderDefinition {
     cwd: string;
     interactive: boolean;
     promptReactions?: boolean;
+    clankerTools?: boolean;
     choice: CommandChoice;
   }): CommandSpec;
   usage?(raw: unknown): TokenCounts | null;
@@ -477,6 +478,7 @@ interface StreamEngineOptions {
   permissionMode?: string | null;
   keepAgyWarm?: boolean;
   promptReactions?: boolean | (() => boolean) | null;
+  clankerTools?: boolean | (() => boolean) | null;
   agyIdleMs?: number;
   codexIdleMs?: number;
   backoffMs?: number[];
@@ -584,23 +586,29 @@ const {
   QUALIFIED_TOOL: QUALIFIED_REACTION_TOOL,
   PRESENT_TOOL_RE,
   QUALIFIED_PRESENT_TOOL,
+  QUALIFIED_INSPECT_TOOL,
+  QUALIFIED_MODULE_TOOL,
   cleanEmoji,
   extractPresentMarkdown,
   extractInlineReaction,
   stripInlineReactBlocks,
   InlineReactionScanner,
   reactionMcpConfigFile,
+  codexMcpConfig,
 } = require('./reaction-mcp.ts') as {
   REACTION_TOOL_RE: RegExp;
   QUALIFIED_TOOL: string;
   PRESENT_TOOL_RE: RegExp;
   QUALIFIED_PRESENT_TOOL: string;
+  QUALIFIED_INSPECT_TOOL: string;
+  QUALIFIED_MODULE_TOOL: string;
   cleanEmoji: (value: unknown) => string;
   extractPresentMarkdown: (args: unknown) => string | null;
   extractInlineReaction: (markdown: string) => { emoji: string; cleaned: string };
   stripInlineReactBlocks: (markdown: string) => string;
   InlineReactionScanner: new () => InlineReactionScannerLike;
-  reactionMcpConfigFile: () => string;
+  reactionMcpConfigFile: (options?: { react?: boolean; ui?: boolean }) => string;
+  codexMcpConfig: (options?: { react?: boolean; ui?: boolean }) => Record<string, unknown>;
 };
 
 // P17-D: how an older claude CLI / API rejects the Opus 5.5 model id or the
@@ -1478,6 +1486,7 @@ class StreamEngine extends EventEmitter {
   knowledgeDirs: string[];
   keepAgyWarm: boolean;
   promptReactions: () => boolean;
+  clankerTools: () => boolean;
   agyIdleMs: number;
   codexIdleMs: number;
   wrapSpawn: WrapSpawnFn | null;
@@ -1577,7 +1586,7 @@ class StreamEngine extends EventEmitter {
    * question cards to be answered. The scheduler's unattended engine keeps
    * it off (auto mode, never blocks on a click).
    */
-  constructor({ cwd, attachmentsDir = null, chatId = null, models = {}, interactive = false, permissionMode = null, keepAgyWarm = true, promptReactions = null, agyIdleMs = AGY_IDLE_MS, codexIdleMs = CODEX_IDLE_MS, backoffMs = BACKOFF_MS, wrapSpawn = null, stopScope = null, spawnImpl = spawn, locateImpl = locate, codexServerFactory = (options) => new CodexAppServer(options), agyQuestionReader = readQuestion, agyThoughtReader = readThoughts, agyContextReader = readContext, agyUsageReader = readCallUsage, agyLatestIdxReader = readLatestCallIdx, agyErrorReader = null, agyErrorHangMs = AGY_ERROR_HANG_MS, costPricer = defaultTurnCost, agyHome = undefined, pollBridgeAgents = true }: StreamEngineOptions = {}) {
+  constructor({ cwd, attachmentsDir = null, chatId = null, models = {}, interactive = false, permissionMode = null, keepAgyWarm = true, promptReactions = null, clankerTools = null, agyIdleMs = AGY_IDLE_MS, codexIdleMs = CODEX_IDLE_MS, backoffMs = BACKOFF_MS, wrapSpawn = null, stopScope = null, spawnImpl = spawn, locateImpl = locate, codexServerFactory = (options) => new CodexAppServer(options), agyQuestionReader = readQuestion, agyThoughtReader = readThoughts, agyContextReader = readContext, agyUsageReader = readCallUsage, agyLatestIdxReader = readLatestCallIdx, agyErrorReader = null, agyErrorHangMs = AGY_ERROR_HANG_MS, costPricer = defaultTurnCost, agyHome = undefined, pollBridgeAgents = true }: StreamEngineOptions = {}) {
     super();
     this.backoffMs = Array.isArray(backoffMs) ? backoffMs : BACKOFF_MS;
     this.agyLimit = null; // the quota failure this process reported on stderr
@@ -1588,6 +1597,7 @@ class StreamEngine extends EventEmitter {
     this.keepAgyWarm = keepAgyWarm !== false;
     // Gives Claude the built-in `react` tool (lib/reaction-mcp.js); a function so a settings change applies to the next turn.
     this.promptReactions = typeof promptReactions === 'function' ? promptReactions : () => promptReactions === true;
+    this.clankerTools = typeof clankerTools === 'function' ? clankerTools : () => clankerTools ?? this.promptReactions();
     this.inlineReactionScanner = new InlineReactionScanner();
     this.stripLeadingNewlinesAfterReact = false;
     this.agyIdleMs = Number.isFinite(agyIdleMs) ? agyIdleMs : AGY_IDLE_MS;
@@ -1724,6 +1734,7 @@ class StreamEngine extends EventEmitter {
         cwd: this.cwd,
         interactive: this.interactive,
         promptReactions: Boolean(this.promptReactions()),
+        clankerTools: Boolean(this.clankerTools()),
         choice,
       });
     }
@@ -1775,7 +1786,11 @@ class StreamEngine extends EventEmitter {
       // --name is what `claude --resume` shows for the session; without it a headless session is listed by its first prompt.
       const name = String(this.sessionName || '').replace(/[\r\n"%^&|<>]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120);
       // Both flags take several values: they come before --model so they never swallow another argument.
-      const reactionArgs = this.promptReactions() ? ['--mcp-config', reactionMcpConfigFile(), '--allowedTools', QUALIFIED_REACTION_TOOL, QUALIFIED_PRESENT_TOOL] : [];
+      // Only tools that change nothing run without a permission prompt, and the module one, which asks on its own card.
+      const reactions = Boolean(this.promptReactions());
+      const reactionArgs = this.clankerTools()
+        ? ['--mcp-config', reactionMcpConfigFile({ react: reactions }), '--allowedTools', ...(reactions ? [QUALIFIED_REACTION_TOOL] : []), QUALIFIED_PRESENT_TOOL, QUALIFIED_INSPECT_TOOL, QUALIFIED_MODULE_TOOL]
+        : [];
       // Knowledge bases (lib/knowledge.js) are readable without a permission prompt; --add-dir takes several values, so it
       // also comes before --model.
       const knowledgeArgs = this.knowledgeDirs?.length ? ['--add-dir', ...this.knowledgeDirs] : [];
@@ -1933,6 +1948,7 @@ class StreamEngine extends EventEmitter {
       sandbox,
       approvalPolicy,
       ...(permMode === 'auto' ? { approvalsReviewer: 'auto_review' } : (permMode === 'ask' ? { approvalsReviewer: 'user' } : {})),
+      ...(this.clankerTools() ? { config: codexMcpConfig({ react: false, ui: false }) } : {}),
     };
     if (resume && this.codexThreadId !== resume) {
       const result = await server.request('thread/resume', { threadId: resume, ...common });

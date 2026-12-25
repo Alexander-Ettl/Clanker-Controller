@@ -408,7 +408,7 @@
         kv('Mass', A.formatMass(volume / 1000 * material.density)),
         kv('Volume', `${num(volume / 1000, 2)} cm³`),
         kv('Surface', `${num(m.total.area / 100, 1)} cm²`),
-        kv('Centre', `${m.total.center.map((v) => num(v, 1)).join(', ')} ${unit}`),
+        kv(rows.length > 1 ? 'Centre (one material)' : 'Centre of mass', `${m.total.center.map((v) => num(v, 1)).join(', ')} ${unit}`),
       );
       drawer.append(list);
       if (rows.length > 1) {
@@ -669,7 +669,7 @@
       jointControls: () => (design?.custom ? design.controls.filter((c) => c.type !== 'stretch') : []),
       views: () => read(viewsKey, []),
       /** Numbers behind the panels, for the CLI and for "Ask about selection". */
-      report: () => {
+      report: (densities: [string, number | string][] | null = null) => {
         const scene = host.scene(), A = analysis(), m = massOf(), material = A.MATERIALS.find((x) => x.id === state.material);
         const round = (v, d = 2) => Number(v.toFixed(d));
         if (scene.toolpath) return { profile: state.profile, ...host.programReport() };
@@ -678,9 +678,17 @@
         return {
           ...(designSummary() ? { design: designSummary() } : {}),
           ...(scene.fea && ['stress', 'displacement'].includes(state.analysis?.kind) ? { fea: { field: state.analysis.kind, ...state.analysis.stats } } : {}),
-          profile: state.profile, volumeCm3: round(m.total.volume / 1000, 3), areaCm2: round(m.total.area / 100), centerOfGravity: m.total.center.map((v) => round(v)), unit: scene.unit || 'mm',
+          profile: state.profile, volumeCm3: round(m.total.volume / 1000, 3), areaCm2: round(m.total.area / 100), volumeCentroid: m.total.center.map((v) => round(v)), unit: scene.unit || 'mm',
           bodies: A.bodiesOf(scene).names.length, watertight: health.watertight, printable: health.printable, meshProblems: health.total,
-          ...(material ? { material: material.label, massGrams: round(m.total.volume / 1000 * material.density) } : {}),
+          // Without a density for each part there is only a volume centroid, which is not where a mixed assembly balances.
+          ...(densities ? (({ grams, centerOfMass, parts, unweighed, unused }) => ({
+            mass: {
+              grams: round(grams), centerOfMass: centerOfMass?.map((v) => round(v)) || null,
+              ...(unweighed.length ? { unweighed: [...new Set(unweighed)] } : {}), ...(unused.length ? { unusedRules: unused } : {}),
+              parts: parts.map((p) => ({ name: p.name, density: p.density, grams: round(p.grams) })),
+            },
+          }))(A.weigh(m, densities, scene.faceRegions ? null : state.hiddenParts))
+            : material ? { material: material.label, massGrams: round(m.total.volume / 1000 * material.density) } : {}),
           parts: A.billOfMaterials(m, material?.density || 1).slice(0, 60).map((r) => ({ name: r.name, count: r.count, volumeCm3: round(r.volume / 1000, 3) })),
         };
       },

@@ -102,13 +102,13 @@ jobs:
             echo "$FILES" | grep -Eq "$1" && echo "true" || echo "false"
           }
 
-          JS=$(match '^(extensions/|packages/|scripts/|package(-lock)?\.json$|tsconfig\.json$|\.github/workflows/ci\.yml$)')
-          RUST=$(match '^(core/|extensions/chat/lib/routine-reducer\.ts$|extensions/chat/test/routine-differential\.test\.ts$|\.github/workflows/ci\.yml$)')
+          JS=$(match '^(extensions/|packages/|modules/|scripts/|package(-lock)?\.json$|tsconfig\.json$|\.github/workflows/ci\.yml$)')
+          RUST=$(match '^(core/|extensions/chat/lib/(routine-reducer|modules)\.ts$|extensions/chat/test/(routine-differential|modules)\.test\.ts$|\.github/workflows/ci\.yml$)')
           DESKTOP=$(match '^(apps/desktop/|core/clanker-protocol/|core/clanker-client/|\.github/workflows/ci\.yml$)')
           # Everything the VSIX ships: the host and lib/ (bundled into out/), the webview source (built into media/),
           # skills, bundled packages, the native core and the scripts that build or stage them.
-          VSIX=$(match '^(core/|packages/|extensions/chat/(lib|media|webview-src|skills|bin)/|extensions/chat/(package\.json|extension\.(js|ts)|\.vscodeignore|test/vscode-smoke\.mts)$|scripts/(build-rust-core|build-host|build-webview|package-marketplace|bundle-extension|sync-pdfjs|stage-fast-occt|fetch-fast-occt)\.mts$|scripts/patches/|\.github/workflows/ci\.yml$)')
-          PREVIEW=$(match '^(extensions/chat/lib/(clanker-preview|cad-programs)\.(js|ts)$|extensions/chat/(media|webview-src/scripts)/cad-.*\.(js|ts)$|extensions/chat/test/clanker-preview.*|\.github/workflows/ci\.yml$)')
+          VSIX=$(match '^(core/|packages/|modules/|extensions/chat/(lib|media|webview-src|skills|bin)/|extensions/chat/(package\.json|extension\.(js|ts)|\.vscodeignore|test/vscode-smoke\.mts)$|scripts/(build-rust-core|build-host|build-modules|build-webview|package-marketplace|pick-vsix|bundle-extension|sync-pdfjs|stage-fast-occt|fetch-fast-occt)\.mts$|scripts/patches/|\.github/workflows/ci\.yml$)')
+          PREVIEW=$(match '^(modules/|extensions/chat/lib/(clanker-preview|cad-programs|modules|module-run)\.(js|ts)$|extensions/chat/(media|webview-src/scripts)/cad-.*\.(js|ts)$|extensions/chat/test/clanker-preview.*|\.github/workflows/ci\.yml$)')
           ATLAS=$(match '^(apps/atlas/|docs/wiki/|scripts/(atlas-wiki|verify-atlas-wiki)\.mts$|\.github/workflows/ci\.yml$)')
 
           # Windows JS runs on every `main` JS push and on PRs touching OS/process/shell/path/voice/packaging paths.
@@ -117,7 +117,7 @@ jobs:
             if [ "$EVENT_NAME" = "push" ]; then
               WIN_JS="true"
             else
-              WIN_JS=$(match '^(extensions/chat/extension\.(js|ts)$|extensions/chat/package\.json$|extensions/chat/lib/(acp-bridge|acp-presets|binary-locator|post-turn-checks|rust-engine|stream-engine|voice-.*|keep-awake|oom-guard|paths|clanker-preview|clanker-agent|clankerd-client|remote-gateway|pty-session|headless-runner|runner-service|scheduler-queue|chat-store|chat-recovery|git-.*|desktop-apps|media-pause)\.(js|ts)$|packages/|scripts/|\.github/workflows/ci\.yml$)')
+              WIN_JS=$(match '^(extensions/chat/extension\.(js|ts)$|extensions/chat/package\.json$|extensions/chat/lib/(acp-bridge|acp-presets|binary-locator|post-turn-checks|rust-engine|stream-engine|voice-.*|keep-awake|oom-guard|paths|clanker-preview|modules|module-host|module-run|clanker-agent|clankerd-client|remote-gateway|pty-session|headless-runner|runner-service|scheduler-queue|chat-store|chat-recovery|git-.*|desktop-apps|media-pause)\.(js|ts)$|packages/|scripts/|\.github/workflows/ci\.yml$)')
             fi
           else
             WIN_JS="false"
@@ -151,10 +151,10 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/ts-tools
-          key: ts-tools-${{ runner.os }}-node24-ts5-types22-vscode1.85
+          key: ts-tools-${{ runner.os }}-node24-ts5-types22-vscode1.90
       - name: Provision TS_TOOLS
         if: steps.ts-tools-cache.outputs.cache-hit != 'true'
-        run: npm install --no-audit --no-fund --prefix "${{ runner.temp }}/ts-tools" "typescript@5" "@types/node@22" "@types/vscode@1.85"
+        run: npm install --no-audit --no-fund --prefix "${{ runner.temp }}/ts-tools" "typescript@5" "@types/node@22" "@types/vscode@1.90"
       - run: npm run build:webview
       - run: npm run check
       - run: npm run typecheck
@@ -254,6 +254,10 @@ jobs:
         run: |
           cargo build --example routine_diff_cli --manifest-path core/Cargo.toml
           CLANKER_ROUTINE_DIFF_CLI="$PWD/core/target/debug/examples/routine_diff_cli" node --test extensions/chat/test/routine-differential.test.ts
+      - name: Module installer, TypeScript and Rust side by side
+        if: runner.os == 'Linux'
+        working-directory: .
+        run: CLANKER_CORE_BIN="$PWD/core/target/debug/clanker-core" node --test extensions/chat/test/modules.test.ts
 
   desktop:
     name: desktop (${{ matrix.os }})
@@ -354,7 +358,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ci-ai-chat-panel-vsix
-          path: ${{ runner.temp }}/clanker-stage/out/ai-chat-panel-*.vsix
+          path: |
+            ${{ runner.temp }}/clanker-stage/out/ai-chat-panel-*.vsix
+            ${{ runner.temp }}/clanker-stage/out/clanker-module-*.tgz
           retention-days: 1
 
   vsix-smoke:
@@ -392,6 +398,8 @@ jobs:
           - { os: windows-latest, vscode: stable }
           - { os: ubuntu-latest, vscode: stable }
           - { os: windows-latest, vscode: 1.100.0 }
+          # The oldest version Playwright can drive. APIs that were still proposals there throw and can end our activation.
+          - { os: ubuntu-latest, vscode: 1.90.0 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -413,7 +421,8 @@ jobs:
         env:
           VSCODE_VERSION: ${{ matrix.vscode }}
         run: |
-          VSIX=$(ls "${{ runner.temp }}"/vsix/ai-chat-panel-*.vsix | head -n 1)
+          # The script picks this runner's own package from the folder and fails when there is none.
+          VSIX="${{ runner.temp }}/vsix"
           if [ "$RUNNER_OS" = "Linux" ]; then
             xvfb-run -a node extensions/chat/test/vscode-smoke.mts --vsix "$VSIX" --out out/vscode-smoke
           else

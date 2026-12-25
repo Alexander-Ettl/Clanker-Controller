@@ -104,8 +104,8 @@
       verifying: bgLabel ? `Checking the code for ${bgLabel}…` : 'Checking the code…',
       failed: login.error || 'The sign-in did not finish.',
     }[login.stage] || '';
-    panel.innerHTML = `<p class="cs-login-text${busy ? ' is-busy' : ''}"></p>`;
-    panel.querySelector('.cs-login-text').textContent = text;
+    panel.innerHTML = `<p class="cs-login-text${busy ? ' is-busy' : ''}">${busy ? '<dot-matrix></dot-matrix>' : ''}</p>`;
+    panel.querySelector('.cs-login-text').append(text);
     const button = (label: string, className: string, onClick?: (ev: MouseEvent) => void, type: 'button' | 'submit' | 'reset' = 'button') => {
       const el = document.createElement('button');
       el.type = type; el.className = className; el.textContent = label;
@@ -613,25 +613,24 @@
             <div class="cs-info"><span class="cs-title">Reduce visual effects</span><span class="cs-desc">Use solid surfaces and less motion in all chats. Helps on slower graphics hardware.</span></div>
             <button type="button" class="cs-switch" data-role="reducedEffects" role="switch" aria-label="Reduce visual effects" aria-checked="false"></button>
           </div>
-          <div class="cs-row cs-row-wrap status-wording-row" data-role="statusWordingRow" data-level="2">
+          <div class="cs-row cs-row-wrap status-wording-row" data-role="statusWordingRow" data-level="0">
             <div class="cs-info">
               <span class="cs-title">Running status wording</span>
-              <span class="cs-desc" data-role="statusWordingDesc">Calm, grounded status wording while an agent works.</span>
+              <span class="cs-desc" data-role="statusWordingDesc">Live dot-matrix glyphs that adapt to what the agent is doing, with calm status wording.</span>
             </div>
-            <div class="status-wording-slider" data-role="statusWordingPills" data-level="1">
+            <div class="status-wording-slider" data-role="statusWordingPills" data-level="0">
               <div class="status-wording-track-wrap">
                 <div class="status-wording-track" aria-hidden="true">
                   <span class="status-wording-fill"></span>
-                  <span class="status-wording-ticks"><i></i><i></i><i></i><i></i><i></i></span>
+                  <span class="status-wording-ticks"><i></i><i></i><i></i><i></i></span>
                 </div>
-                <input type="range" class="status-wording-range" data-role="statusWordingRange" min="0" max="4" step="1" value="1" aria-label="Running status wording">
+                <input type="range" class="status-wording-range" data-role="statusWordingRange" min="0" max="3" step="1" value="0" aria-label="Running status wording">
               </div>
               <div class="status-wording-stops" role="radiogroup" aria-label="Running status wording presets">
-                <button type="button" class="status-wording-stop" data-status-wording="plain" data-idx="0" role="radio" aria-checked="false">Plain</button>
-                <button type="button" class="status-wording-stop active" data-status-wording="emote" data-idx="1" role="radio" aria-checked="true">Emote</button>
-                <button type="button" class="status-wording-stop" data-status-wording="expressive" data-idx="2" role="radio" aria-checked="false">Expressive</button>
-                <button type="button" class="status-wording-stop" data-status-wording="silly" data-idx="3" role="radio" aria-checked="false">Silly</button>
-                <button type="button" class="status-wording-stop" data-status-wording="unhinged" data-idx="4" role="radio" aria-checked="false">Unhinged</button>
+                <button type="button" class="status-wording-stop active" data-status-wording="expressive" data-idx="0" role="radio" aria-checked="true">Expressive</button>
+                <button type="button" class="status-wording-stop" data-status-wording="emote" data-idx="1" role="radio" aria-checked="false">Emote</button>
+                <button type="button" class="status-wording-stop" data-status-wording="silly" data-idx="2" role="radio" aria-checked="false">Silly</button>
+                <button type="button" class="status-wording-stop" data-status-wording="unhinged" data-idx="3" role="radio" aria-checked="false">Unhinged</button>
               </div>
             </div>
           </div>
@@ -772,6 +771,10 @@
           <div class="cs-row">
             <div class="cs-info"><span class="cs-title">Suggest open file</span><span class="cs-desc">Recommend attaching the file currently open in VS Code above the composer. Click the chip to attach it.</span></div>
             <button class="cs-switch" data-role="suggestActiveFile" role="switch" aria-checked="true" aria-label="Suggest open file" type="button"></button>
+          </div>
+          <div class="cs-row">
+            <div class="cs-info"><span class="cs-title">Website icons in links</span><span class="cs-desc">Show a site's own icon beside its link while you write. Each site is asked once, by name only. Off: links show a globe.</span></div>
+            <button class="cs-switch" data-role="linkIcons" role="switch" aria-checked="true" aria-label="Website icons in links" type="button"></button>
           </div>
           <div class="cs-row">
             <div class="cs-info"><span class="cs-title">Chat folders</span><span class="cs-desc">Group chats into folders in Manage Chats. Turn off to hide chat folder controls and list chats flat.</span></div>
@@ -990,6 +993,41 @@
           <div class="cs-uh-kpi-val is-savings" data-role="uhCacheSavings">—</div>
           <div class="cs-uh-kpi-sub" data-role="uhCacheRate">Saved vs. uncached input</div>
         </div>
+      </div>
+
+      <div class="cs-grp">
+        <section class="cs-card cs-uh-overhead-card" data-role="uhOverheadCard">
+          <div class="cs-uh-card-head">
+            <div class="cs-uh-card-title-wrap">
+              <span class="cs-uh-card-title">Clanker Controller overhead</span>
+              <span class="cs-uh-readout" data-role="uhOverheadSub">Exact tokens spent on Clanker guidance &amp; MCP tools</span>
+            </div>
+            <div class="cs-uh-card-controls">
+              <span class="cs-uh-overhead-pill" data-role="uhOverheadPill"></span>
+              <button type="button" class="cs-btn is-small is-quiet" data-role="uhOverheadConfigure">Configure Agent Guidance</button>
+            </div>
+          </div>
+          <div class="cs-uh-overhead-kpis" data-role="uhOverheadKpis">
+            <div class="cs-uh-overhead-stat">
+              <span class="cs-uh-overhead-val" data-role="uhOvTotal">—</span>
+              <span class="cs-uh-overhead-lbl" data-role="uhOvTotalSub">Total Clanker tokens</span>
+            </div>
+            <div class="cs-uh-overhead-stat">
+              <span class="cs-uh-overhead-val" data-role="uhOvText">—</span>
+              <span class="cs-uh-overhead-lbl" data-role="uhOvTextSub">Text guidance</span>
+            </div>
+            <div class="cs-uh-overhead-stat">
+              <span class="cs-uh-overhead-val" data-role="uhOvMcp">—</span>
+              <span class="cs-uh-overhead-lbl" data-role="uhOvMcpSub">MCP tool schemas</span>
+            </div>
+            <div class="cs-uh-overhead-stat">
+              <span class="cs-uh-overhead-val" data-role="uhOvUsd">—</span>
+              <span class="cs-uh-overhead-lbl" data-role="uhOvUsdSub">Equivalent API cost</span>
+            </div>
+          </div>
+          <div class="cs-uh-overhead-body" data-role="uhOverheadBody"></div>
+          <div class="cs-uh-overhead-foot" data-role="uhOverheadFoot"></div>
+        </section>
       </div>
 
       <div class="cs-grp">
@@ -1311,7 +1349,7 @@
             <div class="cs-info"><span class="cs-title">Reset &amp; repair</span><span class="cs-desc">Something broken? <b>Repair</b> clears leftovers of a crash, sets damaged files aside and looks up your CLIs again. <b>Reset</b> puts every setting back to its default and saves the old ones first. Neither touches your chats, projects or accounts.</span></div>
             <div class="cs-ractions">
               <button class="cs-btn is-small" data-role="repairClanker" type="button">${ICON.reset}<span>Repair</span></button>
-              <button class="cs-btn is-small is-danger" data-role="resetClanker" type="button">Reset…</button>
+              <button class="cs-btn is-small is-danger" data-role="resetClanker" type="button">${ICON.trash}<span>Reset…</span></button>
             </div>
           </div>
           <p class="cs-status cs-status-flush" data-role="repairStatus" role="status" aria-live="polite"></p>
@@ -1732,6 +1770,11 @@
         </div>
         <button class="cs-btn is-small is-quiet" data-role="refreshSkills" type="button">${ICON.refresh}<span>Refresh</span></button>
       </div>
+      <div class="cs-grp" data-role="modulesGroup" hidden>
+        <div class="cs-grp-head"><span class="cs-grp-title">Modules</span></div>
+        <section class="cs-card" data-role="modulesList" aria-label="Modules"></section>
+        <p class="cs-note">Extra tools for agents. An agent can ask for one in a chat; with full access it installs it by itself and tells you.</p>
+      </div>
       <div class="cs-grp">
         <div class="cs-grp-head"><span class="cs-grp-title" id="skill-import-title">Import Skill</span></div>
         <section class="cs-card cs-skill-import" aria-labelledby="skill-import-title">
@@ -1851,14 +1894,38 @@
       </div>
       <div class="cs-grp">
         <div class="cs-grp-head">
-          <span class="cs-grp-title">Prompt Injections</span>
+          <span class="cs-grp-title">Agent Guidance</span>
           <span class="cs-inj-summary" data-role="promptInjectionsSummary"></span>
         </div>
         <section class="cs-card cs-sysprompt cs-inj-card" data-role="systemPromptCard">
+          <div class="cs-inj-budget" data-role="injBudgetBanner">
+            <div class="cs-inj-budget-head">
+              <div class="cs-inj-budget-title-wrap">
+                <span class="cs-inj-budget-icon" aria-hidden="true">${ICON.gauge}</span>
+                <span class="cs-inj-budget-title" data-role="injBudgetTitle">Estimated Clanker token cost</span>
+              </div>
+              <span class="cs-inj-budget-pill" data-role="injBudgetPill"></span>
+            </div>
+            <div class="cs-inj-budget-metrics">
+              <div class="cs-inj-metric">
+                <span class="cs-inj-metric-val" data-role="injMetricFresh"></span>
+                <span class="cs-inj-metric-lbl">Turn 1</span>
+              </div>
+              <div class="cs-inj-metric">
+                <span class="cs-inj-metric-val" data-role="injMetricResumed"></span>
+                <span class="cs-inj-metric-lbl">Per resumed turn</span>
+              </div>
+              <div class="cs-inj-metric">
+                <span class="cs-inj-metric-val" data-role="injMetricSession"></span>
+                <span class="cs-inj-metric-lbl">20-turn chat est.</span>
+              </div>
+            </div>
+            <p class="cs-inj-budget-copy" data-role="injBudgetCopy"></p>
+          </div>
           <div class="cs-row cs-inj-master">
             <div class="cs-info">
               <span class="cs-title">Use pure agent defaults</span>
-              <span class="cs-desc">Disable all Clanker prompt injections, visual cues, and reaction MCP tools so agents receive only what you type (cross-vendor handoff still applies when switching models mid-chat).</span>
+              <span class="cs-desc">Disable all Clanker agent guidance, visual cues, and Clanker MCP tools so agents receive only what you type (cross-vendor handoff still applies when switching models mid-chat).</span>
             </div>
             <button class="cs-switch" data-role="pureAgentDefaults" role="switch" aria-checked="false" aria-label="Use pure agent defaults" type="button"></button>
           </div>
@@ -1869,7 +1936,7 @@
                 <div class="cs-inj-meta">
                   <div class="cs-inj-title-line">
                     <span class="cs-title">Shared System Prompt</span>
-                    <span class="cs-inj-scope">Every turn</span>
+                    <span class="cs-inj-scope" data-role="injScopeSystemPrompt">Every turn</span>
                     <span class="cs-inj-badge" data-role="injBadgeSystemPrompt" hidden>Custom</span>
                   </div>
                   <span class="cs-desc">Shared guidance sent to every model for screenshots, file links, and concise replies.</span>
@@ -1892,7 +1959,7 @@
                 <div class="cs-inj-meta">
                   <div class="cs-inj-title-line">
                     <span class="cs-title">Generative UI &amp; Visual Reply Cue</span>
-                    <span class="cs-inj-scope">Fresh + turns</span>
+                    <span class="cs-inj-scope" data-role="injScopeGenerativeUi">Fresh + turns</span>
                     <span class="cs-inj-badge" data-role="injBadgeGenerativeUi" hidden>Custom</span>
                   </div>
                   <span class="cs-desc">Clanker capabilities index, Visual reply cue, JSON block formats, and targeted clanker-ui hints.</span>
@@ -1915,7 +1982,7 @@
                 <div class="cs-inj-meta">
                   <div class="cs-inj-title-line">
                     <span class="cs-title">Clanker Settings Self-Edit Hint</span>
-                    <span class="cs-inj-scope">Every turn</span>
+                    <span class="cs-inj-scope" data-role="injScopeSettingsHint">Every turn</span>
                     <span class="cs-inj-badge" data-role="injBadgeSettingsHint" hidden>Custom</span>
                   </div>
                   <span class="cs-desc">Tells agents where clanker-settings.json lives so they can adjust settings when you ask.</span>
@@ -1938,7 +2005,7 @@
                 <div class="cs-inj-meta">
                   <div class="cs-inj-title-line">
                     <span class="cs-title">2D/3D Preview CLI Hint</span>
-                    <span class="cs-inj-scope">Every turn</span>
+                    <span class="cs-inj-scope" data-role="injScopePreviewHint">Every turn</span>
                     <span class="cs-inj-badge" data-role="injBadgePreviewHint" hidden>Custom</span>
                   </div>
                   <span class="cs-desc">Tells agents how to run clanker-preview for CAD, scenes, drawings, and FEA.</span>
@@ -1960,20 +2027,20 @@
                 <span class="cs-inj-chev" aria-hidden="true">${ICON.chevron}</span>
                 <div class="cs-inj-meta">
                   <div class="cs-inj-title-line">
-                    <span class="cs-title">Agent Reaction &amp; Present MCP Tools</span>
-                    <span class="cs-inj-scope">MCP + reactions</span>
+                    <span class="cs-title">Emoji Reactions</span>
+                    <span class="cs-inj-scope" data-role="injScopeReactions">Reactions</span>
                     <span class="cs-inj-badge" data-role="injBadgeReactions" hidden>Custom</span>
                   </div>
-                  <span class="cs-desc">Attaches clanker_react / clanker_present MCP tools and appends your emoji reactions as reply context.</span>
+                  <span class="cs-desc">Gives agents the react tool and appends your emoji reactions as reply context. The other Clanker tools stay available.</span>
                 </div>
-                <button class="cs-switch" data-role="injReactionsEnabled" role="switch" aria-checked="true" aria-label="Agent Reaction and Present MCP Tools" type="button"></button>
+                <button class="cs-switch" data-role="injReactionsEnabled" role="switch" aria-checked="true" aria-label="Emoji Reactions" type="button"></button>
               </summary>
               <div class="cs-inj-body" data-role="injReactionsBody">
                 <textarea class="cs-prompt-text" data-role="injReactionsText" rows="3" maxlength="4000" aria-label="Reply reaction context guidance text"></textarea>
                 <div class="cs-prompt-actions cs-sysprompt-actions">
                   <button class="cs-btn is-primary" data-role="injReactionsSave" type="button" disabled>${ICON.check}<span>Save</span></button>
                   <button class="cs-btn is-quiet" data-role="injReactionsReset" type="button" hidden>${ICON.reset}<span>Reset default</span></button>
-                  <span class="cs-desc cs-sysprompt-state" data-role="injReactionsState">MCP tools attached; default reaction guidance active.</span>
+                  <span class="cs-desc cs-sysprompt-state" data-role="injReactionsState">React tool on; default reaction guidance active.</span>
                 </div>
               </div>
             </details>
@@ -2819,21 +2886,21 @@
     const statusWordingRange = $('statusWordingRange');
     const statusWordingDesc = $('statusWordingDesc');
     const statusWordingStops = stage.querySelectorAll('.status-wording-stop');
-    const STATUS_WORDING_MODES = ['plain', 'emote', 'expressive', 'silly', 'unhinged'];
+    const STATUS_WORDING_MODES = ['expressive', 'emote', 'silly', 'unhinged'];
+    const normalizeWordingMode = (mode) => (mode === 'plain' ? 'expressive' : (STATUS_WORDING_MODES.includes(mode) ? mode : 'expressive'));
     const STATUS_WORDING_META = {
-      plain: { desc: 'Strictly neutral. Rotates quietly across plain labels like Working and Thinking.' },
+      expressive: { desc: 'Live dot-matrix glyphs that adapt to what the agent is doing, with calm status wording.' },
       emote: { desc: 'DOTS-style living emoji bubble that reflects what the AI is thinking and doing.' },
-      expressive: { desc: 'Calm, grounded status wording while an agent works.' },
       silly: { desc: 'Modern nonsense, zero corporate dignity. Still safe if your boss walks by.' },
       unhinged: { desc: 'Skibidi rizzing, Mining Bitcoin, and shameless lies. Real tool labels still stay honest.' },
     };
     const renderStatusWordingUi = (mode) => {
-      const clean = STATUS_WORDING_MODES.includes(mode) ? mode : 'emote';
+      const clean = normalizeWordingMode(mode);
       const idx = STATUS_WORDING_MODES.indexOf(clean);
       const level = String(idx);
       statusWordingRow.dataset.level = level;
       statusWordingSlider.dataset.level = level;
-      statusWordingSlider.style.setProperty('--sw-pct', `${(idx / 4) * 100}%`);
+      statusWordingSlider.style.setProperty('--sw-pct', `${(idx / (STATUS_WORDING_MODES.length - 1)) * 100}%`);
       statusWordingRange.value = level;
       statusWordingRange.setAttribute('aria-valuetext', `${clean[0].toUpperCase()}${clean.slice(1)}`);
       statusWordingDesc.textContent = STATUS_WORDING_META[clean].desc;
@@ -3192,6 +3259,7 @@
       if ((target === 'accounts' || target === 'models') && !modelsRequested) { modelsRequested = true; vscode.postMessage({ type: 'refreshModels' }); }
       if (target === 'models' || target === 'accounts') vscode.postMessage({ type: 'requestAcpAgents' });
       if (target === 'accounts') vscode.postMessage({ type: 'requestCliConnections' });
+      if (target === 'skills') vscode.postMessage({ type: 'modulesList' });
       if (target === 'safety') {
         vscode.postMessage({ type: 'secureRecipientsList' });
         vscode.postMessage({ type: 'secretDropList' });
@@ -3442,7 +3510,7 @@
       el.className = 'cs-acct-usage';
       el.setAttribute('role', 'dialog');
       el.setAttribute('aria-label', `Usage for ${account.label}`);
-      el.innerHTML = `<div class="cs-acct-usage-head"><div><b></b><span></span></div><button class="cs-icon-btn" type="button" aria-label="Close">${ICON.close}</button></div><div class="cs-acct-usage-body" aria-live="polite"><p class="cs-state is-busy">Reading usage…</p><p class="cs-acct-usage-hint"></p></div>`;
+      el.innerHTML = `<div class="cs-acct-usage-head"><div><b></b><span></span></div><button class="cs-icon-btn" type="button" aria-label="Close">${ICON.close}</button></div><div class="cs-acct-usage-body" aria-live="polite"><p class="cs-state is-busy"><dot-matrix></dot-matrix>Reading usage…</p><p class="cs-acct-usage-hint"></p></div>`;
       el.querySelector('b').textContent = account.label;
       const identity = account.identityVerified === false ? '' : account.signedInAs;
       el.querySelector('.cs-acct-usage-head span').textContent = [identity, isActive ? 'In use' : ''].filter(Boolean).join(' · ') || names[agent] || agent;
@@ -5499,6 +5567,7 @@
         postMessage: (msg) => vscode.postMessage(msg),
         onFlagUnrenderedChange: (enabled) => setTabMeta('tabMetaDeveloper', enabled ? 'Flagging on' : ''),
         resetIconHtml: ICON.reset,
+        trashIconHtml: ICON.trash,
       });
       if (pendingDevFlags) {
         window.ClankerUi.settingsDeveloper.setFlags(pendingDevFlags);
@@ -5573,6 +5642,7 @@
       $('chatFolders').setAttribute('aria-checked', String(services.chatFolders !== false));
       $('openFailedToolCards').setAttribute('aria-checked', String(services.openFailedToolCards === true));
       $('suggestActiveFile').setAttribute('aria-checked', String(services.suggestActiveFile !== false));
+      $('linkIcons').setAttribute('aria-checked', String(services.linkIcons !== false));
       if (useDevIsland) {
         const nextFlags = {
           flagUnrenderedEvents: services.flagUnrenderedEvents === true,
@@ -5596,7 +5666,7 @@
       renderPolicyHook(services.policyHook);
       const currentFormat = services.timeFormat || '24h';
       for (const pill of formatPills) pill.classList.toggle('active', pill.dataset.format === currentFormat);
-      renderStatusWordingUi(services.statusWording || 'emote');
+      renderStatusWordingUi(services.statusWording || 'expressive');
       syncCtrlEnterSetting(services.ctrlEnterBehavior || window.CTRL_ENTER_BEHAVIOR || 'steer');
       for (const pill of namesPills) {
         const selected = pill.dataset.names === (services.chatNames || 'groq');
@@ -5638,15 +5708,15 @@
     effectsSwitch.addEventListener('click', () => {
       vscode.postMessage({ type: 'setReducedEffects', enabled: !(window.ClankerEffects?.enabled() ?? false) });
     });
-    const initialWording = STATUS_WORDING_MODES.includes(window.STATUS_WORDING) ? window.STATUS_WORDING : 'emote';
+    const initialWording = normalizeWordingMode(window.STATUS_WORDING);
     renderStatusWordingUi(initialWording);
     const commitStatusWording = (mode) => {
-      const clean = STATUS_WORDING_MODES.includes(mode) ? mode : 'emote';
+      const clean = normalizeWordingMode(mode);
       renderStatusWordingUi(clean);
       vscode.postMessage({ type: 'setStatusWording', mode: clean });
     };
     statusWordingRange.addEventListener('input', () => {
-      commitStatusWording(STATUS_WORDING_MODES[Number(statusWordingRange.value)] || 'emote');
+      commitStatusWording(STATUS_WORDING_MODES[Number(statusWordingRange.value)] || 'expressive');
     });
     for (const stopBtn of statusWordingStops) {
       stopBtn.addEventListener('click', () => commitStatusWording(stopBtn.dataset.statusWording));
@@ -5925,6 +5995,11 @@
       const enabled = $('openFailedToolCards').getAttribute('aria-checked') !== 'true';
       $('openFailedToolCards').setAttribute('aria-checked', String(enabled));
       vscode.postMessage({ type: 'setOpenFailedToolCards', enabled });
+    });
+    $('linkIcons').addEventListener('click', () => {
+      const enabled = $('linkIcons').getAttribute('aria-checked') !== 'true';
+      $('linkIcons').setAttribute('aria-checked', String(enabled));
+      vscode.postMessage({ type: 'setLinkIcons', enabled });
     });
     $('suggestActiveFile').addEventListener('click', () => {
       const enabled = $('suggestActiveFile').getAttribute('aria-checked') !== 'true';
@@ -8494,6 +8569,7 @@
 
       setTabMeta('tabMetaUsageHistory', t.total > 0 ? `${fmtTokens(t.total)} · ${fmtCost(t.usd)}` : '');
 
+      renderUhOverhead(data);
       renderUhChart(data);
       renderUhProjectCharts(data);
       renderUhProjectsTable(data);
@@ -8546,6 +8622,14 @@
 
       $('uhCacheSavings').replaceChildren(makeSkel('cs-uh-skel-val', '42%', 3));
       $('uhCacheRate').replaceChildren(makeSkel('cs-uh-skel-sub', '64%', 4));
+
+      $('uhOvTotal').replaceChildren(makeSkel('cs-uh-skel-val', '54%', 0));
+      $('uhOvText').replaceChildren(makeSkel('cs-uh-skel-val', '48%', 1));
+      $('uhOvMcp').replaceChildren(makeSkel('cs-uh-skel-val', '52%', 2));
+      $('uhOvUsd').replaceChildren(makeSkel('cs-uh-skel-val', '44%', 3));
+      $('uhOverheadPill').textContent = '';
+      $('uhOverheadBody').replaceChildren();
+      $('uhOverheadFoot').textContent = '';
 
       // Main time-series chart card: matching 166px plot silhouette + staggered shimmer bars + legend chips.
       $('uhReadout').replaceChildren(makeSkel('cs-uh-skel-readout', undefined, 1));
@@ -8741,6 +8825,138 @@
       if (uhState.loading && skeleton) renderUhSkeleton();
     }
 
+    function renderUhOverhead(data) {
+      const ov = data?.clankerOverhead || null;
+      const card = $('uhOverheadCard');
+      const pill = $('uhOverheadPill');
+      const sub = $('uhOverheadSub');
+      const body = $('uhOverheadBody');
+      const foot = $('uhOverheadFoot');
+      const tracked = ov?.trackedTurns || 0;
+      const untracked = ov?.untrackedTurns || 0;
+      const cfg = ov?.currentConfig || null;
+      const fmtExact = (n: number) => Math.round(Number(n) || 0).toLocaleString('en-US');
+      const fmtPct = (ratio: number) => {
+        const pct = (Number(ratio) || 0) * 100;
+        if (pct === 0) return '0%';
+        if (pct < 0.01) return '<0.01%';
+        if (pct < 1) return `${pct.toFixed(2)}%`;
+        return `${pct.toFixed(1)}%`;
+      };
+
+      card.classList.toggle('is-pure', Boolean(tracked > 0 && ov.totalTokens === 0) || Boolean(tracked === 0 && cfg?.pure));
+
+      if (!ov || tracked === 0) {
+        $('uhOvTotal').textContent = '0';
+        $('uhOvTotalSub').textContent = 'Tracked Clanker tokens';
+        $('uhOvText').textContent = cfg ? (cfg.pure ? '0' : `${fmtExact(cfg.resumedTokens)} / turn`) : '—';
+        $('uhOvTextSub').textContent = cfg ? 'Current config · text guidance' : 'Text guidance';
+        $('uhOvMcp').textContent = cfg ? (cfg.pure ? '0' : `${fmtExact(cfg.mcpTokens)} / turn`) : '—';
+        $('uhOvMcpSub').textContent = cfg ? 'Current config · MCP schemas' : 'MCP tool schemas';
+        $('uhOvUsd').textContent = '$0.00';
+        $('uhOvUsdSub').textContent = 'Measured API cost';
+        pill.textContent = cfg?.pure ? 'Pure defaults · 0 tok/turn' : 'Tracking starts next turn';
+        sub.textContent = cfg
+          ? (cfg.pure
+              ? 'Pure Agent Defaults active — 0 Clanker tokens per turn.'
+              : `Active config adds ${fmtExact(cfg.freshTotalTokens)} tok on turn 1 and ${fmtExact(cfg.resumedTotalTokens)} tok on resumed turns.`)
+          : 'Exact per-turn Clanker token measurement starts on your next turn.';
+        body.replaceChildren();
+        const note = document.createElement('div');
+        note.className = 'cs-uh-overhead-empty';
+        note.textContent = untracked > 0
+          ? `Exact per-turn Clanker overhead tracking is now active. The ${untracked.toLocaleString()} earlier turn${untracked === 1 ? '' : 's'} in this range were recorded before overhead tracking existed, so they are not guessed or fabricated.`
+          : 'Send a prompt to start recording exact per-turn Clanker guidance and MCP schema token usage here.';
+        body.append(note);
+        foot.textContent = cfg && !cfg.pure
+          ? `Measured deterministically at turn dispatch (BPE pre-tokenizer, O(1) cached) · Turn 1: ${fmtExact(cfg.freshTokens)} text + ${fmtExact(cfg.mcpTokens)} MCP.`
+          : 'Measured deterministically at turn dispatch with zero extra API calls.';
+        return;
+      }
+
+      const shareTok = fmtPct(ov.shareOfTokens);
+      const shareUsd = fmtPct(ov.shareOfUsd);
+      const avgTurn = fmtExact(ov.avgPerTurn);
+      const cachedMcpPct = ov.mcpTokens > 0 ? Math.round((ov.cachedMcpTokens / ov.mcpTokens) * 100) : 0;
+
+      $('uhOvTotal').textContent = fmtExact(ov.totalTokens);
+      $('uhOvTotalSub').textContent = `${shareTok} of tracked tokens · ${avgTurn}/turn`;
+      $('uhOvText').textContent = fmtExact(ov.textTokens);
+      $('uhOvTextSub').textContent = `Text guidance · ${fmtExact(ov.textTokens / tracked)}/turn`;
+      $('uhOvMcp').textContent = fmtExact(ov.mcpTokens);
+      $('uhOvMcpSub').textContent = ov.mcpTokens > 0
+        ? `MCP schemas · ${cachedMcpPct}% cache-hit`
+        : 'MCP schemas · detached';
+      $('uhOvUsd').textContent = fmtCost(ov.usd);
+      $('uhOvUsdSub').textContent = ov.trackedTotalUsd > 0
+        ? `${shareUsd} of tracked spend · cache-aware`
+        : 'Cache-aware API equivalent';
+
+      pill.textContent = `${shareTok} of ${tracked.toLocaleString()} tracked turn${tracked === 1 ? '' : 's'}`;
+      sub.textContent = `Exact tokens injected by Clanker Controller across ${tracked.toLocaleString()} tracked turn${tracked === 1 ? '' : 's'}${ov.pureTurns > 0 ? ` (${ov.pureTurns.toLocaleString()} pure)` : ''}.`;
+
+      body.replaceChildren();
+      const rows = Array.isArray(ov.bySource) ? ov.bySource : [];
+      if (!rows.length) {
+        const pureNote = document.createElement('div');
+        pureNote.className = 'cs-uh-overhead-empty';
+        pureNote.textContent = '0 Clanker tokens recorded across tracked turns in this range (Pure Agent Defaults was active).';
+        body.append(pureNote);
+      } else {
+        const list = document.createElement('div');
+        list.className = 'cs-uh-overhead-rows';
+        const maxTok = Math.max(1, rows[0].tokens || 1);
+        for (const item of rows) {
+          const rowEl = document.createElement('div');
+          rowEl.className = 'cs-uh-overhead-row';
+          rowEl.dataset.source = item.id;
+
+          const head = document.createElement('div');
+          head.className = 'cs-uh-overhead-row-head';
+          const left = document.createElement('span');
+          left.className = 'cs-uh-overhead-row-name';
+          const kindTag = document.createElement('span');
+          kindTag.className = `cs-uh-overhead-kind is-${item.kind === 'mcp' ? 'mcp' : 'text'}`;
+          kindTag.textContent = item.kind === 'mcp' ? 'MCP' : 'Text';
+          const lbl = document.createElement('span');
+          lbl.textContent = item.label;
+          left.append(lbl, kindTag);
+
+          const right = document.createElement('span');
+          right.className = 'cs-uh-overhead-row-vals';
+          right.textContent = `${fmtExact(item.tokens)} tok (${fmtPct(item.share)}) · ${fmtExact(item.avgPerTurn)}/turn · ${fmtCost(item.usd)}`;
+          head.append(left, right);
+
+          const track = document.createElement('div');
+          track.className = 'cs-uh-overhead-track';
+          const fill = document.createElement('span');
+          fill.className = `cs-uh-overhead-fill is-${item.kind === 'mcp' ? 'mcp' : 'text'}`;
+          fill.style.width = `${Math.max(2, (item.tokens / maxTok) * 100).toFixed(1)}%`;
+          track.append(fill);
+
+          rowEl.append(head, track);
+          list.append(rowEl);
+        }
+        body.append(list);
+      }
+
+      const footParts = [
+        `Exact measured payload: ${fmtExact(ov.textChars)} guidance chars + ${fmtExact(ov.mcpChars)} MCP schema chars`,
+        `Text ${fmtCost(ov.textUsd)} (uncached rate) + MCP ${fmtCost(ov.mcpUsd)} (${cachedMcpPct}% cache-hit rate)`,
+      ];
+      if (untracked > 0) {
+        footParts.push(`${untracked.toLocaleString()} older turn${untracked === 1 ? '' : 's'} predate tracking and are excluded from overhead %`);
+      }
+      foot.textContent = footParts.join(' · ');
+    }
+
+    $('uhOverheadConfigure')?.addEventListener('click', () => {
+      showTab('models');
+      requestAnimationFrame(() => {
+        $('systemPromptCard')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    });
+
     function usageHistory(data) {
       if (!data) return;
       uhState.data = data;
@@ -8853,24 +9069,32 @@
       reactions: {
         sw: 'injReactionsEnabled', body: 'injReactionsBody', text: 'injReactionsText',
         save: 'injReactionsSave', reset: 'injReactionsReset', state: 'injReactionsState', badge: 'injBadgeReactions',
-        offLabel: 'Off. Reaction/Present MCP tools detached and emoji reaction context disabled.',
-        defaultLabel: 'MCP tools attached; default reply-reaction guidance active.',
-        customLabel: 'MCP tools attached; custom reply-reaction guidance active.',
+        offLabel: 'Off. No react tool and no emoji reaction context.',
+        defaultLabel: 'React tool on; default reply-reaction guidance active.',
+        customLabel: 'React tool on; custom reply-reaction guidance active.',
       },
     };
 
     const cleanInj = (v: unknown) => String(v || '').replace(/\r\n/g, '\n').trim().slice(0, 4000);
+    const fmtTok = (n: number) => `~${Math.max(0, Math.round(n)).toLocaleString('en-US')}`;
+    const fmtTokCompact = (n: number) => {
+      const v = Math.max(0, Math.round(n));
+      if (v >= 10000) return `~${(v / 1000).toFixed(1).replace(/\.0$/, '')}k`;
+      return `~${v.toLocaleString('en-US')}`;
+    };
     let promptInjState: {
       pureAgentDefaults: boolean;
       capabilitiesDefault: string;
       visualCueDefault: string;
       visualShapesDefault: string;
+      mcpBudget: { coreTokens: number; coreCount: number; reactTokens: number; presentTokens: number };
       items: Record<InjectionKey, { enabled: boolean; text: string; defaultText: string }>;
     } = {
       pureAgentDefaults: false,
       capabilitiesDefault: '',
       visualCueDefault: DEFAULT_VISUAL_CUE_FALLBACK,
       visualShapesDefault: '',
+      mcpBudget: { coreTokens: 0, coreCount: 0, reactTokens: 0, presentTokens: 0 },
       items: {
         systemPrompt: { enabled: true, text: '', defaultText: MP?.DEFAULT_SYSTEM_PROMPT || '' },
         generativeUi: { enabled: true, text: '', defaultText: DEFAULT_VISUAL_CUE_FALLBACK },
@@ -8881,6 +9105,7 @@
     };
     const promptInjDrafts: Partial<Record<InjectionKey, string | null>> = {};
     let injPreviewMode: 'fresh' | 'resumed' = 'fresh';
+    let pureDefaultsDialogClose: (() => void) | null = null;
 
     function effectiveInjText(key: InjectionKey): string {
       const item = promptInjState.items[key];
@@ -8892,45 +9117,68 @@
     function computeLiveInjectionPreview() {
       const pure = promptInjState.pureAgentDefaults === true;
       const items = promptInjState.items;
+      const estTokens = (s: string) => (s.trim() ? Math.max(1, Math.ceil(s.trim().length / 4)) : 0);
       const activeCount = pure ? 0 : (Object.keys(items) as InjectionKey[]).filter((k) => items[k].enabled).length;
 
-      let freshPrefix = '';
-      let resumedPrefix = '';
-      if (!pure && items.generativeUi.enabled) {
+      // Compute both configured (what features would use when Pure defaults is OFF) and live active values.
+      let cfgFreshPrefix = '';
+      let cfgResumedPrefix = '';
+      if (items.generativeUi.enabled) {
         const curGen = effectiveInjText('generativeUi');
         const isCustom = Boolean(curGen && curGen !== items.generativeUi.defaultText);
         if (isCustom) {
-          freshPrefix = curGen;
-          resumedPrefix = curGen;
+          cfgFreshPrefix = curGen;
+          cfgResumedPrefix = curGen;
         } else {
           const freshCue = [promptInjState.visualCueDefault, promptInjState.visualShapesDefault].filter(Boolean).join('\n');
-          freshPrefix = [promptInjState.capabilitiesDefault, freshCue].filter(Boolean).join('\n\n');
-          resumedPrefix = promptInjState.visualCueDefault || '';
+          cfgFreshPrefix = [promptInjState.capabilitiesDefault, freshCue].filter(Boolean).join('\n\n');
+          cfgResumedPrefix = promptInjState.visualCueDefault || '';
         }
       }
+      const spText = effectiveInjText('systemPrompt') || items.systemPrompt.defaultText;
+      const stText = effectiveInjText('settingsHint') || items.settingsHint.defaultText;
+      const pvText = effectiveInjText('previewHint') || items.previewHint.defaultText;
+      const cfgSysParts: string[] = [];
+      if (items.systemPrompt.enabled && spText) cfgSysParts.push(spText);
+      if (items.settingsHint.enabled && stText) cfgSysParts.push(stText);
+      if (items.previewHint.enabled && pvText) cfgSysParts.push(pvText);
+      const cfgSysCombined = cfgSysParts.join('\n\n');
 
-      const sysParts: string[] = [];
-      if (!pure) {
-        if (items.systemPrompt.enabled) {
-          const sp = effectiveInjText('systemPrompt') || items.systemPrompt.defaultText;
-          if (sp) sysParts.push(sp);
-        }
-        if (items.settingsHint.enabled) {
-          const st = effectiveInjText('settingsHint') || items.settingsHint.defaultText;
-          if (st) sysParts.push(st);
-        }
-        if (items.previewHint.enabled) {
-          const pv = effectiveInjText('previewHint') || items.previewHint.defaultText;
-          if (pv) sysParts.push(pv);
-        }
-      }
-      const sysCombined = sysParts.join('\n\n');
+      const freshPrefix = pure ? '' : cfgFreshPrefix;
+      const resumedPrefix = pure ? '' : cfgResumedPrefix;
+      const sysCombined = pure ? '' : cfgSysCombined;
+
       const fresh = [freshPrefix, '[Your message]', sysCombined].filter(Boolean).join('\n\n');
       const resumed = [resumedPrefix, '[Your message]', sysCombined].filter(Boolean).join('\n\n');
       const injFresh = [freshPrefix, sysCombined].filter(Boolean).join('\n\n');
       const injResumed = [resumedPrefix, sysCombined].filter(Boolean).join('\n\n');
-      const estTokens = (s: string) => (s.trim() ? Math.max(1, Math.ceil(s.trim().length / 4)) : 0);
-      const mcpToolsAttached = !pure && items.reactions.enabled;
+      const cfgInjFresh = [cfgFreshPrefix, cfgSysCombined].filter(Boolean).join('\n\n');
+      const cfgInjResumed = [cfgResumedPrefix, cfgSysCombined].filter(Boolean).join('\n\n');
+
+      const mcpBudget = promptInjState.mcpBudget;
+      const cfgMcpTokens = mcpBudget.coreTokens + (items.reactions.enabled ? mcpBudget.reactTokens : 0);
+      const mcpTokens = pure ? 0 : cfgMcpTokens;
+      const freshTokens = estTokens(injFresh);
+      const resumedTokens = estTokens(injResumed);
+      const cfgFreshTokens = estTokens(cfgInjFresh);
+      const cfgResumedTokens = estTokens(cfgInjResumed);
+      const freshTotalTokens = freshTokens + mcpTokens;
+      const resumedTotalTokens = resumedTokens + mcpTokens;
+      const cfgFreshTotalTokens = cfgFreshTokens + cfgMcpTokens;
+      const cfgResumedTotalTokens = cfgResumedTokens + cfgMcpTokens;
+      const session20Tokens = freshTotalTokens + 19 * resumedTotalTokens;
+      const cfgSession20Tokens = cfgFreshTotalTokens + 19 * cfgResumedTotalTokens;
+      const mcpToolsAttached = !pure;
+      const reactTool = !pure && items.reactions.enabled;
+
+      const rowTokens = {
+        systemPrompt: estTokens(spText),
+        generativeUiFresh: estTokens(cfgFreshPrefix || [promptInjState.capabilitiesDefault, promptInjState.visualCueDefault, promptInjState.visualShapesDefault].filter(Boolean).join('\n')),
+        generativeUiResumed: estTokens(cfgResumedPrefix || promptInjState.visualCueDefault || ''),
+        settingsHint: estTokens(stText),
+        previewHint: estTokens(pvText),
+        reactionsMcp: mcpBudget.reactTokens,
+      };
 
       return {
         pure,
@@ -8938,9 +9186,19 @@
         totalCount: 5,
         fresh,
         resumed,
-        freshTokens: estTokens(injFresh),
-        resumedTokens: estTokens(injResumed),
+        freshTokens,
+        resumedTokens,
+        mcpTokens,
+        cfgMcpTokens,
+        freshTotalTokens,
+        resumedTotalTokens,
+        cfgFreshTotalTokens,
+        cfgResumedTotalTokens,
+        session20Tokens,
+        cfgSession20Tokens,
         mcpToolsAttached,
+        reactTool,
+        rowTokens,
       };
     }
 
@@ -8976,9 +9234,42 @@
       }
 
       const pv = computeLiveInjectionPreview();
+      $('injScopeSystemPrompt').textContent = pv.rowTokens.systemPrompt
+        ? `Every turn · ${fmtTok(pv.rowTokens.systemPrompt)} tok`
+        : 'Every turn';
+      $('injScopeGenerativeUi').textContent = pv.rowTokens.generativeUiResumed
+        ? `Fresh + turns · ${fmtTok(pv.rowTokens.generativeUiResumed)} tok/turn`
+        : 'Fresh + turns';
+      $('injScopeSettingsHint').textContent = pv.rowTokens.settingsHint
+        ? `Every turn · ${fmtTok(pv.rowTokens.settingsHint)} tok`
+        : 'Every turn';
+      $('injScopePreviewHint').textContent = pv.rowTokens.previewHint
+        ? `Every turn · ${fmtTok(pv.rowTokens.previewHint)} tok`
+        : 'Every turn';
+      $('injScopeReactions').textContent = pv.rowTokens.reactionsMcp
+        ? `Reactions · ${fmtTok(pv.rowTokens.reactionsMcp)} tok MCP`
+        : 'Reactions';
+
+      const banner = $('injBudgetBanner');
+      banner.classList.toggle('is-pure', pv.pure);
+      $('injBudgetTitle').textContent = pv.pure
+        ? 'Pure agent defaults active'
+        : 'Estimated Clanker token cost';
+      $('injBudgetPill').textContent = pv.pure
+        ? '0 Clanker tokens · Pure'
+        : pv.mcpTokens > 0
+          ? `Text ${fmtTok(pv.resumedTokens)} · MCP ${fmtTok(pv.mcpTokens)}`
+          : `Text ${fmtTok(pv.resumedTokens)} tok/turn`;
+      $('injMetricFresh').textContent = pv.pure ? '0 tok' : `${fmtTok(pv.freshTotalTokens)} tok`;
+      $('injMetricResumed').textContent = pv.pure ? '0 tok' : `${fmtTok(pv.resumedTotalTokens)} tok`;
+      $('injMetricSession').textContent = pv.pure ? '0 tok' : `${fmtTokCompact(pv.session20Tokens)} tok`;
+      $('injBudgetCopy').textContent = pv.pure
+        ? `Saving up to ${fmtTok(pv.cfgResumedTotalTokens)} tokens/turn (${fmtTokCompact(pv.cfgSession20Tokens)} over a 20-turn chat, before prompt caching). Agents receive only what you type and do not know about Clanker visual blocks, inline 2D/3D previews, settings self-edit, emoji reactions, or Clanker MCP tools.`
+        : `You can potentially save up to ${fmtTok(pv.resumedTotalTokens)} tokens/turn (${fmtTokCompact(pv.session20Tokens)} over a 20-turn chat, before provider prompt caching) by turning on Pure Agent Defaults, but your agents will lose Clanker’s interactive charts & tables, inline 2D/3D previews, settings self-edit, emoji reactions, and Clanker MCP tools.`;
+
       $('promptInjectionsSummary').textContent = pv.pure
-        ? 'Pure defaults · 0 injected'
-        : `${pv.activeCount}/${pv.totalCount} active · ~${pv.freshTokens} tok fresh / ~${pv.resumedTokens} tok resumed`;
+        ? 'Pure defaults · 0 tok'
+        : `${pv.activeCount}/${pv.totalCount} active · ${fmtTok(pv.resumedTotalTokens)} tok/turn`;
       const isFresh = injPreviewMode === 'fresh';
       $('injPreviewFresh').classList.toggle('active', isFresh);
       $('injPreviewFresh').setAttribute('aria-selected', String(isFresh));
@@ -8986,13 +9277,94 @@
       $('injPreviewResumed').setAttribute('aria-selected', String(!isFresh));
       const activeTokens = isFresh ? pv.freshTokens : pv.resumedTokens;
       $('injPreviewTokens').textContent = pv.pure || activeTokens === 0
-        ? '0 injected · Pure'
-        : `~${activeTokens} injected tokens`;
+        ? '0 guidance · Pure'
+        : `~${activeTokens} guidance tokens`;
       $('injPreviewTokens').classList.toggle('is-pure', pv.pure || activeTokens === 0);
       $('injPreviewMcp').textContent = pv.mcpToolsAttached
-        ? 'MCP tools attached: clanker_react, clanker_present · Reply reaction context appended only after you react to a reply.'
-        : 'MCP tools: none · Zero reaction or present tool injections.';
+        ? `Clanker MCP tools attached (${fmtTok(pv.mcpTokens)} tok) for agents that support them${pv.reactTool ? ', with react. Your emoji reactions are added to the next prompt.' : ', without react.'}`
+        : 'Clanker MCP tools: none (0 tok).';
       $('injPreviewCode').textContent = isFresh ? pv.fresh : pv.resumed;
+    }
+
+    function openPureDefaultsConfirmDialog() {
+      pureDefaultsDialogClose?.();
+      const pv = computeLiveInjectionPreview();
+      const sw = $('pureAgentDefaults') as HTMLButtonElement;
+
+      const backdrop = document.createElement('div');
+      backdrop.className = 'cs-st-backdrop';
+      backdrop.dataset.role = 'pureDefaultsBackdrop';
+
+      const dialog = document.createElement('div');
+      dialog.className = 'cs-st-dialog cs-pure-dialog';
+      dialog.setAttribute('role', 'alertdialog');
+      dialog.setAttribute('aria-modal', 'true');
+      dialog.setAttribute('aria-labelledby', 'cs-pure-confirm-title');
+      dialog.dataset.role = 'pureDefaultsDialog';
+      dialog.innerHTML = `
+        <div class="cs-st-dialog-head">
+          <div class="cs-st-dialog-title cs-pure-dialog-title">${ICON.shield}<h4 id="cs-pure-confirm-title">Use pure agent defaults?</h4></div>
+          <button class="cs-icon-btn" type="button" data-role="pureDefaultsClose" aria-label="Close">${ICON.close}</button>
+        </div>
+        <div class="cs-st-warning" role="alert">
+          <span class="cs-st-warning-icon">${ICON.shield}</span>
+          <div class="cs-st-warning-copy">
+            <strong>Are you sure you really want to turn this on?</strong>
+            <span data-role="pureDefaultsSavings"></span>
+          </div>
+        </div>
+        <div class="cs-pure-loss-wrap">
+          <span class="cs-pure-loss-heading">Features you lose (and your agents won’t know about):</span>
+          <ul class="cs-pure-loss-list">
+            <li><span class="cs-pure-loss-dot" aria-hidden="true">${ICON.close}</span><div><b>Interactive charts, tables &amp; choice buttons</b><span>No inline <code>clanker-ui</code> visuals, calculators, or one-click pick buttons.</span></div></li>
+            <li><span class="cs-pure-loss-dot" aria-hidden="true">${ICON.close}</span><div><b>Inline 2D/3D previews &amp; CAD checks</b><span>Agents won’t know how to run <code>clanker-preview</code> or return cropped visual previews.</span></div></li>
+            <li><span class="cs-pure-loss-dot" aria-hidden="true">${ICON.close}</span><div><b>Clanker MCP tools</b><span>Detaches Stage, parallel worktrees, routines, module install prompts, and live UI tools.</span></div></li>
+            <li><span class="cs-pure-loss-dot" aria-hidden="true">${ICON.close}</span><div><b>Settings self-edit &amp; shared reply rules</b><span>Agents can’t edit <code>clanker-settings.json</code> for you or follow your shared system prompt.</span></div></li>
+            <li><span class="cs-pure-loss-dot" aria-hidden="true">${ICON.close}</span><div><b>Emoji reactions</b><span>Removes the <code>react</code> tool and stops forwarding your emoji reactions as context.</span></div></li>
+          </ul>
+          <p class="cs-st-dialog-note">Cross-vendor handoff still applies when switching models mid-chat. You can turn this off again anytime.</p>
+        </div>
+        <div class="cs-st-dialog-foot">
+          <button class="cs-btn" type="button" data-role="pureDefaultsCancel">Keep Clanker features</button>
+          <button class="cs-btn is-danger" type="button" data-role="pureDefaultsConfirm">Use pure defaults</button>
+        </div>
+      `;
+
+      const savingsEl = dialog.querySelector<HTMLElement>('[data-role="pureDefaultsSavings"]');
+      if (savingsEl) {
+        savingsEl.textContent = `You can potentially save up to ${fmtTok(pv.cfgResumedTotalTokens)} tokens/turn (${fmtTokCompact(pv.cfgSession20Tokens)} over a 20-turn chat, before prompt caching), but agents will only receive what you type.`;
+      }
+
+      const close = (restoreFocus = true) => {
+        document.removeEventListener('keydown', onKey, true);
+        backdrop.remove();
+        if (pureDefaultsDialogClose === close) pureDefaultsDialogClose = null;
+        if (restoreFocus) sw.focus({ preventScroll: true });
+      };
+      const onKey = (event: KeyboardEvent) => {
+        if (event.key === 'Escape') {
+          event.preventDefault();
+          event.stopPropagation();
+          close(true);
+        }
+      };
+      pureDefaultsDialogClose = close;
+      document.addEventListener('keydown', onKey, true);
+      backdrop.addEventListener('click', (event) => {
+        if (event.target === backdrop) close(true);
+      });
+      dialog.querySelector('[data-role="pureDefaultsClose"]')?.addEventListener('click', () => close(true));
+      dialog.querySelector('[data-role="pureDefaultsCancel"]')?.addEventListener('click', () => close(true));
+      dialog.querySelector('[data-role="pureDefaultsConfirm"]')?.addEventListener('click', () => {
+        close(true);
+        promptInjState.pureAgentDefaults = true;
+        syncPromptInjectionsUi();
+        vscode.postMessage({ type: 'setPureAgentDefaults', enabled: true });
+      });
+
+      backdrop.append(dialog);
+      (settingsModal || document.body).append(backdrop);
+      dialog.querySelector<HTMLElement>('[data-role="pureDefaultsCancel"]')?.focus({ preventScroll: true });
     }
 
     function renderSystemPrompt(next?: any) {
@@ -9018,6 +9390,14 @@
         if (typeof next.capabilitiesDefault === 'string') promptInjState.capabilitiesDefault = next.capabilitiesDefault;
         if (typeof next.visualCueDefault === 'string') promptInjState.visualCueDefault = next.visualCueDefault;
         if (typeof next.visualShapesDefault === 'string') promptInjState.visualShapesDefault = next.visualShapesDefault;
+        if (next.mcpBudget && typeof next.mcpBudget === 'object') {
+          promptInjState.mcpBudget = {
+            coreTokens: Math.max(0, Number(next.mcpBudget.coreTokens) || 0),
+            coreCount: Math.max(0, Number(next.mcpBudget.coreCount) || 0),
+            reactTokens: Math.max(0, Number(next.mcpBudget.reactTokens) || 0),
+            presentTokens: Math.max(0, Number(next.mcpBudget.presentTokens) || 0),
+          };
+        }
         if (next.items && typeof next.items === 'object') {
           for (const key of Object.keys(INJ_REFS) as InjectionKey[]) {
             const incoming = next.items[key];
@@ -9050,9 +9430,13 @@
 
     $('pureAgentDefaults').addEventListener('click', () => {
       const enabled = $('pureAgentDefaults').getAttribute('aria-checked') !== 'true';
-      promptInjState.pureAgentDefaults = enabled;
+      if (enabled) {
+        openPureDefaultsConfirmDialog();
+        return;
+      }
+      promptInjState.pureAgentDefaults = false;
       syncPromptInjectionsUi();
-      vscode.postMessage({ type: 'setPureAgentDefaults', enabled });
+      vscode.postMessage({ type: 'setPureAgentDefaults', enabled: false });
     });
 
     for (const key of Object.keys(INJ_REFS) as InjectionKey[]) {
@@ -11122,6 +11506,12 @@
       vscode.postMessage({ type: 'openSecretDrop', fromSettings: true });
     });
 
+    const modules = (msg) => {
+      const group = (body.querySelector('[data-role="modulesGroup"]') || panes.map((pane) => pane.querySelector('[data-role="modulesGroup"]')).find(Boolean)) as HTMLElement | null;
+      if (!group) return;
+      group.hidden = !msg.modules?.length;
+      (window as any).ClankerModules.settings(group.querySelector('[data-role="modulesList"]'), msg, (message) => vscode.postMessage(message));
+    };
     const secretDropState = (msg) => {
       sdSecrets = Array.isArray(msg?.secrets) ? msg.secrets : [];
       sdAudit = Array.isArray(msg?.audit) ? msg.audit : [];
@@ -11162,7 +11552,7 @@
       if (msg?.error) probeState.error = msg.error;
       renderProbeUi();
     };
-    return { typingPrefs, fleet, resets, quotas, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory, secureRecipientsList, secureRecipientsError, secureKeygenResult, secureDecryptFilePicked, secureDecryptResult, clearSecureDialogs, secretDropState, secretDropError, policyHook: renderPolicyHook,
+    return { modules, typingPrefs, fleet, resets, quotas, cliStatus, cliConnections, geminiApiKeyError, geminiApiKeyRefreshed, showTab, syncSidebarControls, voice, hotkeyConflicts, hotkeyProbeHit, hotkeyProbeEnded, micDevices, micTestState, micTestChunk, stopMicTest, projectIcons, postTurnSettings, focusPostTurn, remoteGateway, acpAgents, acpProbeResult, skills, skillEntry, openSkill, skillImportResult, prefillSharedSkill, skillIconGenerated, focusSkills, videoPresets, videoHarnessDocResult, videoRoutineInstalled, voiceDictionary, groqResult, customProviderResult, settingsFileResult, repairResult, routingResult, apiValue, usageHistory, secureRecipientsList, secureRecipientsError, secureKeygenResult, secureDecryptFilePicked, secureDecryptResult, clearSecureDialogs, secretDropState, secretDropError, policyHook: renderPolicyHook,
       localDecision(payload) {
         if (!payload) return;
         renderDecisionEngine({
