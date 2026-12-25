@@ -29557,7 +29557,7 @@
         }
         chatSettings.cliConnections(message);
         cliSetup.update(message);
-        if (message.setupNeeded && !cliSetupSeen) { cliSetupSeen = true; openModal(cliSetupModal); cliSetup.show(); vscode.postMessage({ type: 'requestFleet' }); }
+        if (message.setupNeeded && !cliSetupSeen && !document.querySelector('.fs-modal:not([hidden])')) { cliSetupSeen = true; openModal(cliSetupModal); cliSetup.show(); vscode.postMessage({ type: 'requestFleet' }); }
         break;
       case 'modelPrompts': modelPromptIds = new Set(message.models || []); break;
       // Settings and the picker share discovered names. A restored chat keeps

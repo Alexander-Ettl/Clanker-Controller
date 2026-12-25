@@ -13,7 +13,7 @@ const { CtlSocketServer } = require('../lib/ctl-socket.ts');
 const { ctlRequest, runCli } = require('../lib/clanker-ctl.ts');
 
 const root = path.join(__dirname, '..', '..', '..');
-const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
+const read = (file) => fs.readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n');
 const CTL = { CLANKER_CTL_TOKEN: 't', CLANKER_CTL_SOCKET: '/nowhere' };
 const names = (options) => mcp.listTools(options).map((tool) => tool.name);
 const HOST = ['clanker_inspect', 'clanker_open', 'clanker_message', 'clanker_routine_start', 'clanker_routine_control', 'clanker_worktree_create', 'clanker_module_install', 'clanker_vscode_command'];

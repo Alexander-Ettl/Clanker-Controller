@@ -358,7 +358,9 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: ci-ai-chat-panel-vsix
-          path: ${{ runner.temp }}/clanker-stage/out/ai-chat-panel-*.vsix
+          path: |
+            ${{ runner.temp }}/clanker-stage/out/ai-chat-panel-*.vsix
+            ${{ runner.temp }}/clanker-stage/out/clanker-module-*.tgz
           retention-days: 1
 
   vsix-smoke:
