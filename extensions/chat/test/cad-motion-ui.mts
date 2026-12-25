@@ -244,7 +244,7 @@ const suites: Record<string, () => Promise<void>> = {
     await page.waitForFunction(() => /Frame [2-9]/.test(document.querySelector('.cad-film-count')?.textContent || ''), null, { timeout: 30000 });
     await pill('Stop').click();
     await page.waitForSelector('text=Export stopped', { timeout: 20000 });
-    await page.waitForTimeout(200);
+    for (let i = 0; i < 100 && fs.readdirSync(tmp).length > 1; i++) await page.waitForTimeout(100); // the file goes once ffmpeg has ended
     assert.deepEqual(fs.readdirSync(tmp).sort(), ['case.mp4']);
     await motion('play').click(); const t = await state((s) => s.motion.time); await page.waitForFunction((was: number) => (window as any).vp.state.motion.time !== was, t, { timeout: 20000 });
     // The GLB opens in the same viewer and has its own clip.

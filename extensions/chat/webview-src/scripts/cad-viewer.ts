@@ -189,7 +189,7 @@
     runCheck: (kind: string, opts?: Record<string, any>) => Promise<any>;
     setPrevious: (scene: ClankerCadScene | null) => void;
     setCompare: (mode: string | null) => Promise<any>;
-    report: () => any;
+    report: (densities?: [string, number | string][] | null) => any;
     setMotion: (clip: number, time: number) => void;
     /** Opens the timeline with a checked motion document, or with a ready-made track. */
     loadMotion: (doc: unknown) => void;
@@ -399,7 +399,7 @@
     return lightWorkerUrlPromise;
   }
 
-  async function importScene(body: ReadableStream<Uint8Array> | ArrayBuffer, name: string, formatOverride?: string, wantCacheBytes = false, fast: ClankerFastOcctManifest | null = null): Promise<{ scene: ClankerCadScene; cacheBytes: Uint8Array | null }> {
+  async function importScene(body: ReadableStream<Uint8Array> | ArrayBuffer, name: string, formatOverride?: string, wantCacheBytes = false, fast: ClankerFastOcctManifest | null = null, meshTolerance = 0): Promise<{ scene: ClankerCadScene; cacheBytes: Uint8Array | null }> {
     const mediaBase = window.CLANKER_LAZY_ASSETS?.mediaRoot || assetRoot;
     const ext = (formatOverride || name.split('.').at(-1) || '').replace(/^\./, '').toLowerCase();
     const needsOcct = /^(stp|step|igs|iges)$/.test(ext);
@@ -457,7 +457,7 @@
         const wasmUrl = occtAsset?.wasmUrl || new URL('vendor/occt/occt-import-js.wasm', mediaBase).href;
         const wasmModule = occtAsset?.wasmModule || null;
         const wasmBinary = wasmModule ? null : occtAsset?.wasmBinary || null;
-        worker.postMessage({ body, name, formatOverride, useStepLanes: Boolean(fast), wasmUrl, wasmBinary, wasmModule, wantCacheBytes: wantCacheBytes || Boolean(fast) }, [body as unknown as Transferable]);
+        worker.postMessage({ body, name, formatOverride, useStepLanes: Boolean(fast), wasmUrl, wasmBinary, wasmModule, wantCacheBytes: wantCacheBytes || Boolean(fast), meshTolerance }, [body as unknown as Transferable]);
       });
     } finally {
       if(watchdog)clearTimeout(watchdog);
@@ -602,8 +602,8 @@
     return scene;
   }
 
-  function loadScene(uri, name, formatOverride = '', size = 0, onSceneCacheLookup?: (reused: boolean) => void) {
-    const key = `${formatOverride}:${name}:${uri}`;
+  function loadScene(uri, name, formatOverride = '', size = 0, onSceneCacheLookup?: (reused: boolean) => void, meshTolerance = 0) {
+    const key = `${formatOverride}:${name}:${uri}${meshTolerance ? `:${meshTolerance}` : ''}`;
     const reused = sceneCache.has(key);
     onSceneCacheLookup?.(reused);
     if (!reused) {
@@ -621,6 +621,8 @@
           checkSize(Number(res.headers.get('content-length')));
         }
         const brepExt = String(ext || '').replace(/^\./, '').toLowerCase();
+        // A measuring mesh is rare and large: import it directly and leave the stored display scenes alone.
+        if (meshTolerance > 0 && /^(stp|step|igs|iges)$/.test(brepExt)) return (await importScene(res.body, name, formatOverride, false, null, meshTolerance)).scene;
         if (/^(stp|step|igs|iges)$/.test(brepExt) && globalThis.cadParsers?.decodeScene) {
           const bytes = await res.arrayBuffer();
           checkSize(bytes.byteLength);
@@ -7389,7 +7391,7 @@
     machine: CAD_ICONS.program,
   };
 
-  function createViewport({ uri, name, filePath = '', formatOverride = '', size, compact = false, initialCamera = null, sourceHint = '', onMarkup, onAttachView, onAnswerSelection, onBlenderRender, onOpenSlicer = null }) {
+  function createViewport({ uri, name, filePath = '', formatOverride = '', size, compact = false, autoCenter = false, initialCamera = null, sourceHint = '', meshTolerance = 0, onMarkup, onAttachView, onAnswerSelection, onBlenderRender, onOpenSlicer = null }) {
     const hooks = { onMarkup, onAttachView, onAnswerSelection, onBlenderRender, onOpenSlicer };
     const sourcePath = filePath || '';
     const storeKey = sourcePath || name || '';
@@ -7806,6 +7808,36 @@
       compareDivider.setAttribute('aria-valuenow', String(state.compareSplit));
     };
 
+    // Perspective leans a long part towards its nearer end, which reads as off-centre in a large window. Until the user
+    // pans or zooms, hold the outline in the middle. Orbiting hands the shift back so the part turns around its own centre.
+    let home: { yaw: number | null; pitch: number; panX: number; panY: number; key: string; shift: number[] } | null =
+      autoCenter && state.zoom === 1 && !state.panX && !state.panY ? { yaw: null, pitch: 0, panX: 0, panY: 0, key: '', shift: [0, 0] } : null;
+    const centreShift = (yaw, pitch, w, h) => {
+      const view = { ...state, yaw, pitch, zoom: 1, panX: 0, panY: 0, sceneCamera: null }, pos = scene.positions, count = pos ? Math.floor(pos.length / 3) : 0;
+      if (!count) return [0, 0];
+      const step = Math.max(1, Math.floor(count / 20000));
+      for (let pass = 0; pass < 2; pass++) { // panning moves near points more than far ones, so settle it once
+        const cam = computeCamera(scene, view, w, h);
+        let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+        for (let i = 0; i < count; i += step) {
+          const p = projectToScreen([pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]], cam, w, h);
+          if (!p) return [0, 0];
+          if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y;
+        }
+        view.panX += w / 2 - (x0 + x1) / 2; view.panY += h / 2 - (y0 + y1) / 2;
+      }
+      return [view.panX, view.panY];
+    };
+    const holdCentre = (w, h, isCompact) => {
+      if (!home || anim || state.sceneCamera || scene.mode !== '3d') return;
+      if (Math.abs(state.zoom - 1) > 1e-6 || Math.hypot(state.panX - home.panX, state.panY - home.panY) > 0.01) { home = null; return; }
+      if (isCompact || home.yaw === null) { home.yaw = state.yaw; home.pitch = state.pitch; }
+      const keep = isCompact ? 0 : Math.max(0, 1 - Math.hypot(state.yaw - home.yaw, state.pitch - home.pitch) / 0.7);
+      const key = [w, h, home.yaw, home.pitch, state.projection, state.upAxis].join();
+      if (keep && key !== home.key) { home.shift = centreShift(home.yaw, home.pitch, w, h); home.key = key; }
+      state.panX = home.panX = home.shift[0] * keep; state.panY = home.panY = home.shift[1] * keep;
+    };
+
     let firstFrameTiming: ReturnType<typeof createCadFirstFrameTiming> | undefined;
     const draw = () => {
       raf = 0;
@@ -7853,6 +7885,7 @@
       const light = isLight();
 
       if (scene.mode === '3d') {
+        holdCentre(w, h, isCompact);
         // Use the existing layout read; do not time hidden or detached frames.
         const firstFrameStart = firstFrameTiming && root.isConnected && rw > 0 && rh > 0
           ? firstFrameTiming.beginFrame() : null;
@@ -7978,15 +8011,21 @@
       const target = typeof targetSpec === 'string' ? PRESET_VIEWS[targetSpec] : targetSpec;
       if (!target) return;
       const toYaw = shortestAngle(state.yaw, target.yaw);
+      let panX = 0, panY = 0;
+      if (autoCenter && scene?.mode === '3d') {
+        const { w, h } = canvasSize;
+        if (w > 0 && h > 0 && !root.classList.contains('is-compact')) [panX, panY] = centreShift(toYaw, target.pitch, w, h);
+        home = { yaw: toYaw, pitch: target.pitch, panX, panY, key: '', shift: [panX, panY] };
+      }
       if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) {
-        state.yaw = target.yaw; state.pitch = target.pitch; state.zoom = 1; state.panX = 0; state.panY = 0;
+        state.yaw = toYaw; state.pitch = target.pitch; state.zoom = 1; state.panX = panX; state.panY = panY;
         schedule();
         return;
       }
       anim = {
         t0: performance.now(), dur: 240,
         from: { yaw: state.yaw, pitch: state.pitch, zoom: state.zoom, panX: state.panX, panY: state.panY },
-        to: { yaw: toYaw, pitch: target.pitch, zoom: 1, panX: 0, panY: 0 },
+        to: { yaw: toYaw, pitch: target.pitch, zoom: 1, panX, panY },
       };
       schedule();
     };
@@ -8615,8 +8654,7 @@
       blenderBar.replaceChildren();
 
       if (b.busy) {
-        const spin = el('span', 'cad-blender-spinner');
-        spin.setAttribute('aria-hidden', 'true');
+        const spin = document.createElement('dot-matrix');
         const label = el('span', 'cad-blender-status', `Rendering in Blender Cycles · ${BLENDER_STYLE_LABELS[b.style] || b.style}…`);
         const cancel = el('button', 'cad-blender-btn', 'Cancel');
         cancel.type = 'button';
@@ -10877,7 +10915,7 @@
     }
     // Kick off WebGPU adapter/device init in parallel with file fetch + worker import instead of serially after.
     const gpuWarmPromise = getSharedWebGPU();
-    const ready = loadScene(uri, name, formatOverride, size, firstFrameTiming?.sceneCacheLookup).then(async (loaded) => {
+    const ready = loadScene(uri, name, formatOverride, size, firstFrameTiming?.sceneCacheLookup, meshTolerance).then(async (loaded) => {
       if (disposed) return null;
       if (loaded.mode === '3d') {
         firstFrameTiming?.sceneAvailable();
@@ -11099,8 +11137,8 @@
       yaw: state.yaw,
       pitch: state.pitch,
       zoom: state.zoom,
-      panX: state.panX,
-      panY: state.panY,
+      panX: state.panX - (home?.panX || 0), // the user's own pan; the centring is worked out again for the next window
+      panY: state.panY - (home?.panY || 0),
       renderMode: state.renderMode,
       projection: state.projection,
       upAxis: state.upAxis,
@@ -11151,7 +11189,7 @@
       },
       runCheck: (kind, opts = {}) => panels?.runCheck(kind, opts) ?? Promise.resolve(null),
       setCompare: (mode) => panels?.setCompare(mode) ?? Promise.resolve(null),
-      report: () => panels?.report() ?? null,
+      report: (densities = null) => panels?.report(densities) ?? null,
       setMotion: (clip, time) => {
         if (!scene?.rig?.clips?.[clip]?.duration || !timeline) return;
         const doc = timeline.doc();

@@ -19,6 +19,12 @@ fn invoked_as_core(argv0: Option<&str>) -> bool {
 }
 
 fn run_core_stdio(args: &[String]) -> ExitCode {
+    // The packaged extension ships only `clankerd`, so the one-shot module commands are reachable here too.
+    if args.first().map(String::as_str) == Some("modules") {
+        return ExitCode::from(
+            u8::try_from(clanker_core::modules::run_cli(&args[1..])).unwrap_or(1),
+        );
+    }
     if args.iter().any(|a| a == "--version" || a == "-V") {
         let hs = Handshake::v04_default(env!("CARGO_PKG_VERSION"));
         match serde_json::to_string(&hs) {
@@ -94,7 +100,7 @@ fn main() -> ExitCode {
     match clankerd::run(&config, &mut std::io::stdout()) {
         Ok(_) => ExitCode::SUCCESS,
         Err(err) => {
-            eprintln!("clankerd: {err}");
+            clanker_core::log_line!("clankerd: {err}");
             ExitCode::FAILURE
         }
     }

@@ -924,7 +924,9 @@ fn execute_journal_op(op: JournalOp) {
             snapshot,
         } => {
             if let Err(err) = write_through_chat_json(&session_dir, &chat_id, &snapshot) {
-                eprintln!("clankerd: detached write-through failed for {chat_id}: {err}");
+                clanker_core::log_line!(
+                    "clankerd: detached write-through failed for {chat_id}: {err}"
+                );
             }
         }
         JournalOp::StartDetachedTurn {
@@ -947,7 +949,9 @@ fn execute_journal_op(op: JournalOp) {
                 agent.as_deref(),
                 &remaining_turn_ids,
             ) {
-                eprintln!("clankerd: start detached turn failed for {chat_id}: {err}");
+                clanker_core::log_line!(
+                    "clankerd: start detached turn failed for {chat_id}: {err}"
+                );
             }
         }
         JournalOp::PauseDetachedQueue {
@@ -955,7 +959,9 @@ fn execute_journal_op(op: JournalOp) {
             chat_id,
         } => {
             if let Err(err) = pause_detached_queue_chat_json(&session_dir, &chat_id) {
-                eprintln!("clankerd: pause detached queue failed for {chat_id}: {err}");
+                clanker_core::log_line!(
+                    "clankerd: pause detached queue failed for {chat_id}: {err}"
+                );
             }
         }
     }

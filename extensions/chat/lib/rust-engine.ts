@@ -241,6 +241,8 @@ interface RustStreamEngineOptions {
   permissionMode?: string | null;
   keepAgyWarm?: boolean;
   promptReactions?: boolean | (() => boolean) | null;
+  /** Offer the local `clanker` MCP server; default: as `promptReactions`. */
+  clankerTools?: boolean | (() => boolean) | null;
   agyIdleMs?: number;
   codexIdleMs?: number;
   daemonStartAckTimeoutMs?: number;
@@ -1047,6 +1049,7 @@ class RustStreamEngine extends EventEmitter {
   sessionName: string;
   keepAgyWarm: boolean;
   promptReactions: () => boolean;
+  clankerTools: () => boolean;
   agyIdleMs: number;
   codexIdleMs: number;
   wrapSpawn: unknown;
@@ -1119,6 +1122,7 @@ class RustStreamEngine extends EventEmitter {
       permissionMode = null,
       keepAgyWarm = true,
       promptReactions = null,
+      clankerTools = null,
       agyIdleMs = AGY_IDLE_MS,
       codexIdleMs = CODEX_IDLE_MS,
       daemonStartAckTimeoutMs = 12000,
@@ -1154,6 +1158,7 @@ class RustStreamEngine extends EventEmitter {
     this.sessionName = '';
     this.keepAgyWarm = keepAgyWarm !== false;
     this.promptReactions = typeof promptReactions === 'function' ? promptReactions : () => promptReactions === true;
+    this.clankerTools = typeof clankerTools === 'function' ? clankerTools : () => clankerTools ?? this.promptReactions();
     this.agyIdleMs = Number.isFinite(agyIdleMs) ? agyIdleMs : AGY_IDLE_MS;
     this.codexIdleMs = Number.isFinite(codexIdleMs) ? codexIdleMs : CODEX_IDLE_MS;
     this.wrapSpawn = wrapSpawn;
@@ -1292,6 +1297,7 @@ class RustStreamEngine extends EventEmitter {
       permissionMode: this.permissionMode,
       keepAgyWarm: this.keepAgyWarm,
       promptReactions: this.promptReactions,
+      clankerTools: this.clankerTools,
       agyIdleMs: this.agyIdleMs,
       codexIdleMs: this.codexIdleMs,
       pollBridgeAgents: false,
@@ -1568,6 +1574,7 @@ class RustStreamEngine extends EventEmitter {
         cwd: this.cwd,
         spawnImpl: this.spawn,
         promptReactions: Boolean(this.promptReactions()),
+        clankerTools: Boolean(this.clankerTools()),
         ...cfgObj,
         env: mergedEnv,
       });
@@ -1649,6 +1656,7 @@ class RustStreamEngine extends EventEmitter {
       attachments,
       cwd: this.cwd,
       promptReactions: Boolean(this.promptReactions()),
+      clankerTools: Boolean(this.clankerTools()),
       ...(effModel ? { model: effModel } : {}),
       ...(effMode ? { mode: effMode } : {}),
       planMode: Boolean(planMode),
@@ -1827,7 +1835,10 @@ class RustStreamEngine extends EventEmitter {
     Object.assign(env, activeAccountEnv || {});
     Object.assign(env, this.chatEnv || {});
     if (process.env.CLAUDE_CONFIG_DIR) env.CLAUDE_CONFIG_DIR = process.env.CLAUDE_CONFIG_DIR;
-    if (useReactions) env.CLANKER_REACTION_MCP_CONFIG = reactionMcpConfigFile();
+    // Only the Claude driver draws `react` and `clanker_present` calls; the others get the host tools and use fenced blocks.
+    if ((agent === 'claude' || agent === 'copilot' || agent === 'codex' || rustAcpTurn) && this.clankerTools()) {
+      env.CLANKER_REACTION_MCP_CONFIG = reactionMcpConfigFile({ react: useReactions, ui: agent === 'claude' });
+    }
     if (isCompacting) {
       env.NO_CHIME = '1';
       env.ANTIGRAVITY_NO_CHIME = '1';

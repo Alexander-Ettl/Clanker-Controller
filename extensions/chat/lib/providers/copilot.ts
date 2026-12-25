@@ -291,9 +291,9 @@ module.exports = {
 
   // JSONL session events (`--output-format json`) instead of the text log, whose tool lines and replies are one stream.
   // Streaming off: each reply arrives once, as a whole `assistant.message`.
-  commandFor({ command, fullPrompt, model, resume, permissionMode, cwd, promptReactions = false }) {
+  commandFor({ command, fullPrompt, model, resume, permissionMode, cwd, promptReactions = false, clankerTools = promptReactions }) {
     const args = ['-p', fullPrompt, '--output-format', 'json', '--stream', 'off'];
-    if (promptReactions) args.push('--additional-mcp-config', `@${reactionMcpConfigFile()}`);
+    if (clankerTools) args.push('--additional-mcp-config', `@${reactionMcpConfigFile({ react: promptReactions })}`);
     if (model && model !== 'copilot') args.push('--model', model);
     if (resume) args.push('--resume', resume);
     if (permissionMode === 'fullAccess' || permissionMode === 'auto') args.push('--allow-all-tools');

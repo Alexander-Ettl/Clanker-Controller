@@ -344,7 +344,7 @@ fn deliver(slot: &ClientSlot, frame: Vec<u8>) -> bool {
     match slot.tx.try_send(frame) {
         Ok(()) => true,
         Err(TrySendError::Full(_)) => {
-            eprintln!("clankerd: dropping client that stopped reading");
+            clanker_core::log_line!("clankerd: dropping client that stopped reading");
             if let Some(conn) = &slot.conn {
                 conn.shutdown();
             }
@@ -1362,7 +1362,9 @@ impl Hub {
                             let mut st = lock(&self.state);
                             let chat_id = st.pending_queue_cmds.remove(&id);
                             if !ok {
-                                eprintln!("clankerd: detached queued turn {id} failed: {error:?}");
+                                clanker_core::log_line!(
+                                    "clankerd: detached queued turn {id} failed: {error:?}"
+                                );
                                 if let Some(cid) = chat_id {
                                     let session_dir = st
                                         .sessions
@@ -1607,7 +1609,9 @@ impl Hub {
                                 }
                             });
                         if let Err(err) = spawned {
-                            eprintln!("clankerd: cannot spawn ACP capability worker: {err}");
+                            clanker_core::log_line!(
+                                "clankerd: cannot spawn ACP capability worker: {err}"
+                            );
                         }
                         return;
                     }
@@ -2108,7 +2112,9 @@ fn maybe_advance_detached_queue(
     ) {
         Ok(cmd) => cmd,
         Err(err) => {
-            eprintln!("clankerd: cannot build detached queued turn for {chat_id}: {err}");
+            clanker_core::log_line!(
+                "clankerd: cannot build detached queued turn for {chat_id}: {err}"
+            );
             if let Some(queue) = st.queues.get_mut(chat_id) {
                 queue.paused = true;
             }

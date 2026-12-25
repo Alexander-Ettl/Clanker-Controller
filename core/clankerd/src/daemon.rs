@@ -210,7 +210,7 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
 
     if config.shared {
         if let Some(pid) = config.parent_pid {
-            eprintln!("clankerd: ignoring --parent-pid {pid} in --shared mode");
+            clanker_core::log_line!("clankerd: ignoring --parent-pid {pid} in --shared mode");
         }
     } else if let Some(pid) = config.parent_pid {
         let watch = ParentWatch::new(pid);
@@ -220,7 +220,7 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
             .spawn(move || {
                 while latch.get().is_none() {
                     if watch.wait_for_exit(WATCHDOG_SLICE) {
-                        eprintln!("clankerd: parent process {} exited", watch.pid());
+                        clanker_core::log_line!("clankerd: parent process {} exited", watch.pid());
                         latch.request(ShutdownReason::ParentExited);
                         break;
                     }
@@ -294,7 +294,7 @@ pub fn run(config: &Config, ready: &mut dyn Write) -> Result<ShutdownReason, Dae
         "stateFile": state_file_for_ready,
     });
     if let Err(err) = writeln!(ready, "{ready_line}").and_then(|()| ready.flush()) {
-        eprintln!("clankerd: could not write ready line: {err}");
+        clanker_core::log_line!("clankerd: could not write ready line: {err}");
     }
 
     let reason = loop {
@@ -368,7 +368,7 @@ fn teardown(
     stop_accept: &AtomicBool,
     accept_thread: JoinHandle<()>,
 ) {
-    eprintln!("clankerd: shutting down ({})", reason.as_str());
+    clanker_core::log_line!("clankerd: shutting down ({})", reason.as_str());
     stop_accept.store(true, Ordering::SeqCst);
 
     ctl.shutdown();
@@ -382,7 +382,7 @@ fn teardown(
     if mux_thread.is_finished() {
         let _ = mux_thread.join();
     } else {
-        eprintln!("clankerd: multiplexer did not stop within {MUX_EXIT_GRACE:?}");
+        clanker_core::log_line!("clankerd: multiplexer did not stop within {MUX_EXIT_GRACE:?}");
     }
 
     hub.shutdown_acp_host();
@@ -456,7 +456,9 @@ fn spawn_acceptor(
                             .name("clankerd-conn".into())
                             .spawn(move || serve_connection(conn, &ctx))
                         {
-                            eprintln!("clankerd: cannot spawn connection thread: {err}");
+                            clanker_core::log_line!(
+                                "clankerd: cannot spawn connection thread: {err}"
+                            );
                         }
                     }
                     Ok(None) => break,
@@ -464,7 +466,7 @@ fn spawn_acceptor(
                         if stop.load(Ordering::SeqCst) {
                             break;
                         }
-                        eprintln!("clankerd: accept failed: {err}");
+                        clanker_core::log_line!("clankerd: accept failed: {err}");
                         thread::sleep(Duration::from_millis(100));
                     }
                 }
@@ -536,7 +538,7 @@ fn serve_connection(conn: Conn, ctx: &ConnCtx) {
     {
         Ok(pair) => pair,
         Err(err) => {
-            eprintln!("clankerd: cannot serve connection: {err}");
+            clanker_core::log_line!("clankerd: cannot serve connection: {err}");
             conn.shutdown();
             return;
         }
@@ -857,13 +859,13 @@ fn handle_ctl_or_routine_rpc(
             Envelope::ok_res(id, serde_json::to_value(info).unwrap_or_else(|_| json!({})))
         }
         METHOD_CTL_ISSUE_TOKEN => match serde_json::from_value::<CtlIssueTokenParams>(params) {
-            Ok(parsed) if !parsed.chat_id.trim().is_empty() => {
-                let issued = ctx.ctl.issue_token(parsed);
-                Envelope::ok_res(
+            Ok(parsed) if !parsed.chat_id.trim().is_empty() => match ctx.ctl.issue_token(parsed) {
+                Ok(issued) => Envelope::ok_res(
                     id,
                     serde_json::to_value(issued).unwrap_or_else(|_| json!({})),
-                )
-            }
+                ),
+                Err(err) => Envelope::err_res(id, RpcError::new("INTERNAL", err)),
+            },
             Ok(_) => Envelope::err_res(
                 id,
                 RpcError::new(

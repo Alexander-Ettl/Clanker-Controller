@@ -28,6 +28,7 @@ use crate::common::driver::{
     DriverAction, DriverError, DriverFinish, DriverTurnRequest, ProviderDriver, SpawnSpec,
 };
 use crate::common::events;
+use crate::common::mcp::mcp_config_path;
 use crate::common::text::{
     is_limit_notice, is_resume_failed, is_signed_out_stderr, is_transient_upstream, DeltaGroup,
     ProviderTextState,
@@ -48,7 +49,9 @@ const FALLBACK_EFFORT: &str = "high";
 const FALLBACK_LABEL: &str = "Claude Sonnet 5.5 High";
 const QUALIFIED_REACTION_TOOL: &str = "mcp__clanker__react";
 const QUALIFIED_PRESENT_TOOL: &str = "mcp__clanker__clanker_present";
-const REACTION_MCP_CONFIG_ENV: &str = "CLANKER_REACTION_MCP_CONFIG";
+const QUALIFIED_INSPECT_TOOL: &str = "mcp__clanker__clanker_inspect";
+/// Asks the user itself, on the module card, so the CLI must not ask a second time.
+const QUALIFIED_MODULE_TOOL: &str = "mcp__clanker__clanker_module_install";
 const PER_FILE_PREVIEW_BYTES: usize = 8 * 1024;
 const TOTAL_PREVIEW_BYTES: usize = 24 * 1024;
 
@@ -141,18 +144,18 @@ impl ClaudeDriver {
         let interactive = cmd.interactive.unwrap_or(false);
 
         let mut model_args: Vec<String> = Vec::new();
-        if cmd.prompt_reactions == Some(true) {
-            if let Some(cfg_path) = cmd
-                .env
-                .get(REACTION_MCP_CONFIG_ENV)
-                .filter(|s| !s.trim().is_empty())
-            {
-                model_args.push("--mcp-config".to_owned());
-                model_args.push(cfg_path.clone());
-                model_args.push("--allowedTools".to_owned());
+        if let Some(cfg_path) = mcp_config_path(&cmd.env) {
+            model_args.push("--mcp-config".to_owned());
+            model_args.push(cfg_path.to_owned());
+            // Only tools that change nothing run without a permission prompt, and the module
+            // one, which asks on its own card.
+            model_args.push("--allowedTools".to_owned());
+            if cmd.prompt_reactions == Some(true) {
                 model_args.push(QUALIFIED_REACTION_TOOL.to_owned());
-                model_args.push(QUALIFIED_PRESENT_TOOL.to_owned());
             }
+            model_args.push(QUALIFIED_PRESENT_TOOL.to_owned());
+            model_args.push(QUALIFIED_INSPECT_TOOL.to_owned());
+            model_args.push(QUALIFIED_MODULE_TOOL.to_owned());
         }
         if !cmd.knowledge_dirs.is_empty() {
             model_args.push("--add-dir".to_owned());
@@ -2612,7 +2615,7 @@ mod tests {
         cmd.knowledge_dirs = vec!["/kb/one".to_owned(), "/kb/two".to_owned()];
         cmd.prompt_reactions = Some(true);
         cmd.env.insert(
-            REACTION_MCP_CONFIG_ENV.to_owned(),
+            crate::common::mcp::MCP_CONFIG_ENV.to_owned(),
             "/tmp/react.json".to_owned(),
         );
         let req = DriverTurnRequest {
@@ -2641,12 +2644,20 @@ mod tests {
             .args
             .windows(2)
             .any(|w| w == ["--mcp-config", "/tmp/react.json"]));
-        assert!(spec.args.windows(3).any(|w| w
+        assert!(spec.args.windows(5).any(|w| w
             == [
                 "--allowedTools",
                 QUALIFIED_REACTION_TOOL,
-                QUALIFIED_PRESENT_TOOL
+                QUALIFIED_PRESENT_TOOL,
+                QUALIFIED_INSPECT_TOOL,
+                QUALIFIED_MODULE_TOOL
             ]));
+        // Emoji off keeps the other tools.
+        let mut quiet = req.clone();
+        quiet.cmd.prompt_reactions = Some(false);
+        let quiet = ClaudeDriver::build_spawn_spec(&quiet).args;
+        assert!(quiet.contains(&"--mcp-config".to_owned()));
+        assert!(!quiet.contains(&QUALIFIED_REACTION_TOOL.to_owned()));
         assert!(spec
             .args
             .windows(2)

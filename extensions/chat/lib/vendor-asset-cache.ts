@@ -393,6 +393,7 @@ function downloadUrl(
     timeoutMs?: number;
     maxBytes?: number;
     redirectsLeft?: number;
+    onProgress?: (bytes: number) => void;
   } = {},
 ): Promise<{ buffer?: Buffer; bytes: number; sha256: string }> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
@@ -481,6 +482,7 @@ function downloadUrl(
             return;
           }
           hash.update(buf);
+          options.onProgress?.(bytes);
           if (outStream) outStream.write(buf);
           else chunks.push(buf);
         });
@@ -976,6 +978,7 @@ module.exports = {
   readVendorManifest,
   buildVendorManifest,
   extractTarGz,
+  downloadUrl,
   ensureWebviewResourceRoot,
   createVendorAssetCache,
 };

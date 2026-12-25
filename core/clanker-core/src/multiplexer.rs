@@ -1388,7 +1388,7 @@ fn spawn_host_reader<R: Read + Send + 'static>(reader: R, tx: Sender<CoreMsg>) {
                     break;
                 }
                 Err(err) => {
-                    eprintln!("clanker-core host framing warning: {err}");
+                    crate::log_line!("clanker-core host framing warning: {err}");
                 }
             }
         }

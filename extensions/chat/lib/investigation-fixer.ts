@@ -6,6 +6,7 @@
 // sandbox. Reading ("analyst"): no tools at all, or a read-only sandbox, so a reader cannot change anything.
 
 const fs = require('node:fs');
+const path = require('node:path');
 const { locate } = require('./binary-locator.ts');
 const { cliTelemetry } = require('./cli-telemetry.ts');
 const { accountEnv } = require('./gemini-accounts.ts');
@@ -50,7 +51,8 @@ function fixerSpec(agent, { model, effort, cwd, prompt, env }: Record<string, an
   } else if (agent === 'gemini') {
     // Antigravity edits in accept-edits mode; its sandbox restricts the terminal. Chosen only when the user picks Gemini as editor.
     args = ['--model', model, '--mode', 'accept-edits', '--sandbox', '--disable-slash-commands', '--add-dir', cwd, '--input-format', 'stream-json', '--output-format', 'stream-json'];
-    input = `${JSON.stringify({ event: 'user', message: { content: prompt } })}\n`;
+    const limits = 'Terminal commands are unavailable in this run: do not call run_command (no ls, find, grep, git or Python). Use the file-reading, searching and editing tools, with exact paths. If a task names files by a pattern such as *.png, take the matching paths from the list below.';
+    input = `${JSON.stringify({ event: 'user', message: { content: `${limits}\n\n${projectListing(cwd)}\n\n${prompt}` } })}\n`;
   } else throw new Error(`No unattended editor recipe for ${agent}.`);
   return withShim(agent, found, args, input, env);
 }
@@ -92,10 +94,40 @@ function researchSpec(agent, { model, effort, cwd, prompt, env }: Record<string,
     args = ['--model', model, '--mode', 'plan', '--sandbox', '--disable-slash-commands', '--add-dir', cwd, '--input-format', 'stream-json', '--output-format', 'stream-json'];
     // agy ends a noninteractive turn on a denied command, sometimes reporting SUCCESS with an empty response.
     const readOnly = 'This is a read-only research run. Only files inside the project folder can be read; reading anything outside it is denied. Terminal commands are unavailable: do not call run_command, command_status or send_command_input (including curl, PowerShell, Python or shell commands). Use the available file-reading tools for files, search_web for searches, and a read-only URL/browser tool for original pages if one is declared in your toolset. Do not assume a URL-reading tool is available. If a source cannot be opened with the available read tools, mark it [BLOCKED] and continue. Never attempt a denied action again or work around its denial. Always return your findings in a final text reply; do not write a result file yourself.';
-    input = `${JSON.stringify({ event: 'user', message: { content: `${readOnly}\n\n${prompt}` } })}\n`;
+    input = `${JSON.stringify({ event: 'user', message: { content: `${readOnly}\n\n${projectListing(cwd)}\n\n${prompt}` } })}\n`;
   } else throw new Error(`No research recipe for ${agent}.`);
   return withShim(agent, found, args, input, env);
 }
+
+const SKIP_DIRS = new Set(['.git', 'node_modules', '.venv', 'venv', '__pycache__', 'dist', 'target', '.gradle', '.cache', '_work']);
+/** The project's files, nearest first. Antigravity has no tool to list a folder without the terminal, so the prompt carries the list. */
+function projectListing(cwd, limit = 400) {
+  const root = path.resolve(cwd), lines: string[] = [];
+  let queue = [''], more = 0;
+  while (queue.length && lines.length < limit) {
+    const next: string[] = [];
+    for (const dir of queue) {
+      let entries; try { entries = fs.readdirSync(path.join(root, dir), { withFileTypes: true }); } catch { continue; }
+      for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+        const rel = dir ? `${dir}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) { if (!SKIP_DIRS.has(entry.name)) next.push(rel); }
+        else if (/^\.env/.test(entry.name)) continue;
+        else if (lines.length < limit) lines.push(rel);
+        else more += 1;
+      }
+    }
+    queue = next;
+  }
+  const cut = more || queue.length ? `\n(the list stops here${queue.length ? `; folders not listed: ${queue.slice(0, 40).join(', ')}` : ''})` : '';
+  return `Files in ${root} (you cannot list folders yourself):\n${lines.join('\n') || '(none)'}${cut}`;
+}
+
+/** Counts one tool call and keeps what it was, so a waiting caller sees work before there is any text. */
+function noteStep(state, name, target: unknown = '') {
+  state.steps = (state.steps || 0) + 1;
+  state.activity = `${name || 'tool'}${target ? ` ${String(target).replace(/\s+/g, ' ').slice(0, 120)}` : ''}`;
+}
+const toolTarget = (input) => input && (input.file_path || input.path || input.Path || input.TargetFile || input.AbsolutePath || input.command || input.CommandLine || input.query || input.pattern || input.url || input.Url || input.toolSummary || '');
 
 function parseLine(line, state, agent) {
   let raw; try { raw = JSON.parse(line); } catch { return; }
@@ -140,9 +172,20 @@ function parseLine(line, state, agent) {
   else if (raw.type === 'assistant' && !raw.parent_tool_use_id) { // claude, mid-run: the text so far, kept in case the run dies before its result
     const text = (raw.message?.content || []).filter((part) => part?.type === 'text').map((part) => part.text).join('');
     if (text.trim()) state.partial = text;
+    for (const part of raw.message?.content || []) if (part?.type === 'tool_use') noteStep(state, part.name, toolTarget(part.input));
   }
+  else if (raw.type === 'item.started' && raw.item?.type && !/message|reasoning/.test(raw.item.type)) noteStep(state, raw.item.type.replace(/_/g, ' '), toolTarget(raw.item)); // codex
   else if (raw.type === 'item.completed' && raw.item?.type === 'agent_message' && typeof raw.item.text === 'string') { state.reply = raw.item.text; state.partial = raw.item.text; } // codex
   else if (raw.type === 'turn.completed') state.tokens = usageTotal(raw.usage) ?? state.tokens;
+  else if (raw.event === 'step_update') { // antigravity, mid-run
+    const step = raw.step_update || {};
+    if (step.state === 'ACTIVE' && (step.step_type === 'tool' || step.step_type === 'subagent')) noteStep(state, step.tool_name, toolTarget(step.tool_info?.parameters));
+    if (typeof step.text_delta === 'string' && step.text_delta) {
+      const newStep = state.partial && state.textStep !== step.step_index;
+      state.partial = `${state.partial || ''}${newStep ? '\n\n' : ''}${step.text_delta}`;
+      state.textStep = step.step_index;
+    }
+  }
   else if (raw.event === 'result') { // antigravity
     state.providerResult = { status: raw.result?.status || 'unknown', conversationId: raw.result?.conversation_id || null, deniedActions: raw.result?.denied_actions || [] };
     if (raw.result?.status === 'ERROR') state.errored = true;
@@ -217,4 +260,4 @@ async function runReader({ agent, model, cwd, prompt, signal, timeoutMs, idleMs 
   return { report: extractJson(state.reply), tokens: state.tokens };
 }
 
-module.exports = { runFixer, runReader, runSpec, fixerSpec, readerSpec, researchSpec, parseLine, denialResumeSpec };
+module.exports = { projectListing, runFixer, runReader, runSpec, fixerSpec, readerSpec, researchSpec, parseLine, denialResumeSpec };

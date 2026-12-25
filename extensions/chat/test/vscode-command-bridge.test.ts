@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const bridge = require('../lib/vscode-command-bridge.ts');
 const settingsFile = require('../lib/settings-file.ts');
-const reactionMcp = require('../lib/reaction-mcp.ts');
+const { TOOLS } = require('../lib/clanker-ops.ts');
 
 test('VSCMD-01: allowlist matching, prefix filtering, and hard-deny overrides even wildcard allowlist', () => {
   const all = [
@@ -117,8 +117,8 @@ test('VSCMD-01: args validation, permissionMode prompts, session pattern caching
 
 test('VSCMD-01: allowedVscodeCommands is protected in settings-file, application-scoped, and hard-denies task/debug/terminal bypasses', () => {
   assert.ok(settingsFile.PROTECTED.has('aiChatPanel.allowedVscodeCommands'));
-  assert.ok(reactionMcp.INSPECT_TOOL.inputSchema.properties.target.enum.includes('vscode.commands'));
-  assert.ok(reactionMcp.APPLY_TOOL.inputSchema.properties.op.enum.includes('vscode.command'));
+  assert.ok(TOOLS.find((t) => t.name === 'clanker_inspect').inputSchema.properties.target.enum.includes('vscode.commands'));
+  assert.ok(TOOLS.some((t) => t.name === 'clanker_vscode_command'));
   const pkg = require('../package.json');
   assert.equal(pkg.contributes.configuration.properties['aiChatPanel.allowedVscodeCommands'].scope, 'application');
   for (const dangerous of [

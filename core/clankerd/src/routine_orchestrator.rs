@@ -938,7 +938,7 @@ impl RoutineOrchestrator {
                 Effect::Persist { .. } => {
                     let file_path = session_dir.join("routines").join(format!("{run_id}.json"));
                     if let Err(err) = atomic_write_json(&file_path, &next_state) {
-                        eprintln!(
+                        clanker_core::log_line!(
                             "clankerd: failed to persist routine {} to {}: {err}",
                             run_id,
                             file_path.display()
@@ -1258,7 +1258,7 @@ impl RoutineOrchestrator {
                 this.execute_effect(effect);
             });
         if let Err(err) = spawned {
-            eprintln!("clankerd: cannot spawn routine effect thread: {err}");
+            clanker_core::log_line!("clankerd: cannot spawn routine effect thread: {err}");
             let mut st = lock(&self.inner);
             st.in_flight_effects = st.in_flight_effects.saturating_sub(1);
         }
@@ -1800,18 +1800,23 @@ impl RoutineOrchestrator {
 
         // Issue a scoped worker ctl token so the lane can query status/worktrees/git
         // while being blocked from WORKER_FORBIDDEN_OPS.
-        let ctl_token = if let Some(ctl) = self.ctl_server() {
-            let issued = ctl.issue_token(CtlIssueTokenParams {
+        let issued = self.ctl_server().and_then(|ctl| {
+            ctl.issue_token(CtlIssueTokenParams {
                 chat_id: lane_chat_id.clone(),
                 project_id,
                 repo_root,
                 workspace_dir: Some(workspace_dir.clone()),
                 is_worker: true,
-            });
-            env.extend(issued.env);
-            issued.token
-        } else {
-            String::new()
+            })
+            .ok()
+        });
+        // Without a token the lane still runs; it just cannot ask Clanker anything.
+        let ctl_token = match issued {
+            Some(issued) => {
+                env.extend(issued.env);
+                issued.token
+            }
+            None => String::new(),
         };
 
         let raw_model = lane_def

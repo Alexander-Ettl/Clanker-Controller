@@ -9,21 +9,7 @@ const fs = require('node:fs');
 const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
-
-const WORKER_FORBIDDEN_OPS = new Set([
-  'routine.start',
-  'queue.split',
-  'wt.create',
-  'wt.new',
-  'wt.remove',
-  'agent.delegate',
-  'lane.steer',
-  'lane.handoff',
-  'supervisor.start',
-  'supervisor.stop',
-  'supervisor.tick',
-  'stage.close',
-]);
+const { WORKER_FORBIDDEN_OPS } = require('./clanker-ops.ts');
 
 function makeSocketPath() {
   const suffix = `${process.pid}-${crypto.randomBytes(5).toString('hex')}`;
@@ -108,6 +94,7 @@ class CtlSocketServer {
         CLANKER_CTL_SOCKET: this.socketPath,
         CLANKER_CTL_TOKEN: token,
         ...(mailboxDir ? { CLANKER_CTL_MAILBOX: mailboxDir } : {}),
+        ...(isWorker ? { CLANKER_CTL_WORKER: '1' } : {}),
       },
     };
   }

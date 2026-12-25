@@ -650,6 +650,9 @@ pub fn extract_present_markdown(input: &Value) -> Option<String> {
             | "timeline"
             | "diff"
             | "checklist"
+            | "sequence"
+            | "heatmap"
+            | "slider"
             | "group"
     ) {
         return None;
@@ -681,6 +684,21 @@ pub fn extract_present_markdown(input: &Value) -> Option<String> {
         "timeline" => {
             has_non_empty_array(spec_map, "tracks") || has_non_empty_array(spec_map, "events")
         }
+        "sequence" => {
+            has_non_empty_array(spec_map, "actors") && has_non_empty_array(spec_map, "messages")
+        }
+        "heatmap" => {
+            has_non_empty_array(spec_map, "cells")
+                || ["xLabels", "yLabels", "values"]
+                    .iter()
+                    .all(|key| has_non_empty_array(spec_map, key))
+        }
+        "slider" => ["before", "after"].iter().all(|key| {
+            spec_map
+                .get(*key)
+                .and_then(Value::as_str)
+                .is_some_and(|image| !image.trim().is_empty())
+        }),
         "diff" => {
             (spec_map.get("before").and_then(Value::as_str).is_some()
                 && spec_map.get("after").and_then(Value::as_str).is_some())

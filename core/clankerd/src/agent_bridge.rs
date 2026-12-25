@@ -8,16 +8,19 @@
 //!   connectors only offer "OAuth" or "No authentication"; `Authorization: Bearer` works too.
 //! - Tokens are never stored: `<sessionDir>/people/bridge.json` holds their SHA-256, compared
 //!   in constant time. The matching entry decides the agent identity and its visible projects.
-//! - Four tools. None of them can start a turn, run a command or read files: the agent reads
-//!   redacted excerpts of opted-in chats and leaves messages in its thread file, where a human
-//!   decides what happens next.
+//! - 16 tools (`tool_definitions`). An agent reads redacted chats, files and Git history of the projects it was
+//!   granted, exchanges messages and tasks, and hands back patches. It cannot run a command: a local job
+//!   waits for the user, and a patch lands by itself only for a task the user sent with full access.
+//! - Protocol: MCP 2026-07-28 (stateless, `server/discover`) and the older `initialize` revisions on one endpoint.
+//! - Every call runs on a blocking thread, so a slow search does not hold up other requests. Calls that write
+//!   take their contact's lock (`BridgeCtx::write_lock`), so check-then-append steps stay atomic.
 
 use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use clanker_core::chat_store::is_valid_chat_id;
@@ -46,9 +49,29 @@ const READ_EXCERPT: usize = 6000;
 const OVERVIEW_CHATS_PER_PROJECT: usize = 12;
 const OVERVIEW_MAX_CHATS: usize = 40;
 const MAX_TURNS: u64 = 20;
+/// How long a client may keep the tool list.
+const LIST_TTL_MS: u64 = 300_000;
+static TOOL_LIST: OnceLock<Value> = OnceLock::new();
 const READ_BUDGET: usize = 48 * 1024;
 const DEFAULT_TURNS: u64 = 3;
-const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
+const MODERN_VERSION: &str = "2026-07-28";
+/// Revisions that open with `initialize`, newest first.
+const LEGACY_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+const META_VERSION: &str = "/params/_meta/io.modelcontextprotocol~1protocolVersion";
+const ERR_HEADER_MISMATCH: i64 = -32020;
+const ERR_UNSUPPORTED_VERSION: i64 = -32022;
+/// Tools that only read. Everything else runs one at a time.
+const READ_TOOLS: [&str; 9] = [
+    "clanker_overview",
+    "clanker_read_chat",
+    "clanker_list_files",
+    "clanker_read_file",
+    "clanker_search",
+    "clanker_git",
+    "clanker_job_status",
+    "clanker_read_attachment",
+    "clanker_task_get",
+];
 
 const INSTRUCTIONS: &str = "Check inbox on wake (compact mode if supported). ACK confirms receipt, not acceptance. \
 Use task intent and snapshot; open only relevant evidence. For prior results use clanker_task_get or read_file \
@@ -80,6 +103,8 @@ struct BridgeCtx {
     shared: Arc<GatewayShared>,
     agents: Mutex<AgentsCache>,
     buckets: Mutex<HashMap<String, Bucket>>,
+    /// One lock per contact: a slow call from one Dot never holds up another.
+    writes: Mutex<HashMap<String, Arc<Mutex<()>>>>,
 }
 
 struct RunningBridge {
@@ -147,6 +172,7 @@ impl AgentBridgeManager {
             shared,
             agents: Mutex::new(AgentsCache::default()),
             buckets: Mutex::new(HashMap::new()),
+            writes: Mutex::new(HashMap::new()),
         });
         let (shutdown_tx, mut shutdown_rx) = oneshot::channel::<()>();
         let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel::<Result<SocketAddr, String>>(1);
@@ -272,8 +298,18 @@ struct Request {
     host: Option<String>,
     content_type: Option<String>,
     authorization: Option<String>,
+    origin: Option<String>,
+    mcp: McpHeaders,
     content_length: Option<usize>,
     chunked: bool,
+}
+
+/// Headers MCP 2026-07-28 mirrors from the request body.
+#[derive(Default)]
+struct McpHeaders {
+    version: Option<String>,
+    method: Option<String>,
+    name: Option<String>,
 }
 
 struct Response {
@@ -368,6 +404,8 @@ async fn read_head(reader: &mut BufReader<TcpStream>) -> Result<Option<Request>,
         host: None,
         content_type: None,
         authorization: None,
+        origin: None,
+        mcp: McpHeaders::default(),
         content_length: None,
         chunked: false,
     };
@@ -390,6 +428,14 @@ async fn read_head(reader: &mut BufReader<TcpStream>) -> Result<Option<Request>,
         let value = value.trim();
         if name.eq_ignore_ascii_case("authorization") {
             req.authorization = Some(value.to_owned());
+        } else if name.eq_ignore_ascii_case("origin") {
+            req.origin = Some(value.to_owned());
+        } else if name.eq_ignore_ascii_case("mcp-protocol-version") {
+            req.mcp.version = Some(value.to_owned());
+        } else if name.eq_ignore_ascii_case("mcp-method") {
+            req.mcp.method = Some(value.to_owned());
+        } else if name.eq_ignore_ascii_case("mcp-name") {
+            req.mcp.name = Some(value.to_owned());
         } else if name.eq_ignore_ascii_case("host") {
             req.host = Some(value.to_owned());
         } else if name.eq_ignore_ascii_case("content-type") {
@@ -501,7 +547,7 @@ fn percent_decode(input: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-async fn route(req: Request, reader: &mut BufReader<TcpStream>, ctx: &BridgeCtx) -> Response {
+async fn route(req: Request, reader: &mut BufReader<TcpStream>, ctx: &Arc<BridgeCtx>) -> Response {
     if req.method == "OPTIONS" {
         return Response::empty(204, "No Content");
     }
@@ -520,6 +566,9 @@ async fn route(req: Request, reader: &mut BufReader<TcpStream>, ctx: &BridgeCtx)
     };
     if req.method != "POST" {
         return method_not_allowed("Allow: POST\r\n");
+    }
+    if !req.origin.as_deref().is_none_or(origin_allowed) {
+        return Response::error(403, "Forbidden", "origin not allowed");
     }
     let bearer = req
         .authorization
@@ -565,21 +614,155 @@ async fn route(req: Request, reader: &mut BufReader<TcpStream>, ctx: &BridgeCtx)
             rpc_error(Value::Null, -32700, "Parse error"),
         );
     };
-    let reply = match parsed {
+    let ctx = Arc::clone(ctx);
+    tokio::task::spawn_blocking(move || answer(&ctx, &agent, &req.mcp, parsed))
+        .await
+        .unwrap_or_else(|_| {
+            let body = rpc_error(Value::Null, -32603, "Internal error");
+            Response::json(500, "Internal Server Error", body)
+        })
+}
+
+/// Browsers send `Origin`; other clients do not. Only ChatGPT's pages and this computer may call the endpoint, so
+/// a website that points its own name at 127.0.0.1 cannot.
+fn origin_allowed(origin: &str) -> bool {
+    let Some((scheme, rest)) = origin.split_once("://") else {
+        return false;
+    };
+    let (host, port) = match rest.strip_prefix('[').and_then(|v6| v6.split_once(']')) {
+        Some((v6, _)) if v6 != "::1" => return false,
+        Some((v6, "")) => (v6, None),
+        Some((v6, after)) => (v6, Some(after.strip_prefix(':').unwrap_or("?"))),
+        None => match rest.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (rest, None),
+        },
+    };
+    // An origin is scheme, host and port only. Paths, user names and the like never match.
+    let host_chars = |c: char| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | ':');
+    if !matches!(scheme, "http" | "https")
+        || !host.chars().all(host_chars)
+        || port.is_some_and(|p| p.parse::<u16>().is_err())
+    {
+        return false;
+    }
+    let within = |domain: &str| {
+        host.strip_suffix(domain)
+            .is_some_and(|sub| sub.is_empty() || sub.ends_with('.'))
+    };
+    matches!(host, "127.0.0.1" | "localhost" | "::1")
+        || (scheme == "https" && (within("chatgpt.com") || within("openai.com")))
+}
+
+fn unsupported_version(id: Value, requested: &str) -> Value {
+    let mut supported = vec![MODERN_VERSION];
+    supported.extend(LEGACY_VERSIONS);
+    let mut err = rpc_error(id, ERR_UNSUPPORTED_VERSION, "Unsupported protocol version");
+    err["error"]["data"] = json!({ "supported": supported, "requested": requested });
+    err
+}
+
+/// One POST body. A request that names its version in `_meta` or the header as 2026-07-28 is served by that
+/// revision's rules; everything else by the `initialize` revisions.
+fn answer(ctx: &BridgeCtx, agent: &AgentEntry, headers: &McpHeaders, body: Value) -> Response {
+    let bad = |body: Value| Response::json(400, "Bad Request", body);
+    let id = body.get("id").cloned().unwrap_or(Value::Null);
+    let in_body = body
+        .pointer(META_VERSION)
+        .and_then(Value::as_str)
+        .map(str::to_owned);
+    let in_header = headers.version.as_deref();
+    if let Some(version) = in_body.as_deref().or(in_header) {
+        // An `initialize` negotiates in its params; a header sent along with it decides nothing.
+        let negotiating = in_body.is_none() && body["method"] == "initialize";
+        if !negotiating && version != MODERN_VERSION && !LEGACY_VERSIONS.contains(&version) {
+            return bad(unsupported_version(id, version));
+        }
+    }
+    if in_body.is_some() || in_header == Some(MODERN_VERSION) {
+        return answer_modern(ctx, agent, headers, in_body.as_deref(), body);
+    }
+    let reply = match body {
         Value::Array(items) if !items.is_empty() => {
             let replies: Vec<Value> = items
                 .into_iter()
-                .filter_map(|item| handle_rpc(ctx, &agent, item))
+                .filter_map(|item| handle_rpc(ctx, agent, item))
                 .collect();
             (!replies.is_empty()).then_some(Value::Array(replies))
         }
         Value::Array(_) => Some(rpc_error(Value::Null, -32600, "Invalid Request")),
-        single => handle_rpc(ctx, &agent, single),
+        single => handle_rpc(ctx, agent, single),
     };
     match reply {
         Some(body) => Response::json(200, "OK", body),
         None => Response::empty(202, "Accepted"),
     }
+}
+
+fn answer_modern(
+    ctx: &BridgeCtx,
+    agent: &AgentEntry,
+    headers: &McpHeaders,
+    version: Option<&str>,
+    body: Value,
+) -> Response {
+    let bad = |body: Value| Response::json(400, "Bad Request", body);
+    let id = body.get("id").cloned().unwrap_or(Value::Null);
+    let Some(method) = body
+        .get("method")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    else {
+        if body.get("result").is_some() || body.get("error").is_some() {
+            return Response::empty(202, "Accepted");
+        }
+        return bad(rpc_error(id, -32600, "Invalid Request"));
+    };
+    let named = body.pointer("/params/name").and_then(Value::as_str);
+    let mismatch = if version != Some(MODERN_VERSION) || headers.version.as_deref() != version {
+        Some("MCP-Protocol-Version and _meta protocolVersion must both be 2026-07-28")
+    } else if headers.method.as_deref() != Some(method.as_str()) {
+        Some("Mcp-Method does not match the body")
+    } else if method == "tools/call" && headers.name.as_deref() != named {
+        Some("Mcp-Name does not match the body")
+    } else {
+        None
+    };
+    if let Some(what) = mismatch {
+        return bad(rpc_error(
+            id,
+            ERR_HEADER_MISMATCH,
+            &format!("Header mismatch: {what}"),
+        ));
+    }
+    // `initialize` and `ping` belong to the older revisions.
+    let reply = if matches!(method.as_str(), "initialize" | "ping") {
+        Some(rpc_error(id, -32601, "Method not found"))
+    } else {
+        handle_rpc(ctx, agent, body)
+    };
+    let Some(mut reply) = reply else {
+        return Response::empty(202, "Accepted");
+    };
+    if reply["error"]["code"] == -32601 {
+        return Response::json(404, "Not Found", reply);
+    }
+    if let Some(result) = reply.get_mut("result").and_then(Value::as_object_mut) {
+        result.insert("resultType".into(), json!("complete"));
+        result.insert(
+            "_meta".into(),
+            json!({ "io.modelcontextprotocol/serverInfo": server_info() }),
+        );
+        if method == "tools/list" {
+            result.insert("ttlMs".into(), json!(LIST_TTL_MS));
+            result.insert("cacheScope".into(), json!("private"));
+        }
+    }
+    Response::json(200, "OK", reply)
+}
+
+fn server_info() -> Value {
+    json!({ "name": "clanker-bridge", "title": "Clanker Controller", "version": env!("CARGO_PKG_VERSION") })
 }
 
 /// `https://<Host>` as the public issuer (the tunnel terminates TLS), `http://` for loopback.
@@ -664,6 +847,14 @@ fn method_not_allowed(allow: &'static str) -> Response {
 // ---------------------------------------------------------------------------------------------
 
 impl BridgeCtx {
+    fn write_lock(&self, contact_id: &str) -> Arc<Mutex<()>> {
+        let mut locks = self
+            .writes
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        Arc::clone(locks.entry(contact_id.to_owned()).or_default())
+    }
+
     fn people_dir(&self) -> PathBuf {
         self.session_dir.join("people")
     }
@@ -807,7 +998,10 @@ fn handle_rpc(ctx: &BridgeCtx, agent: &AgentEntry, msg: Value) -> Option<Value> 
     };
     let id = obj.get("id").cloned();
     let Some(method) = obj.get("method").and_then(Value::as_str) else {
-        // A response object from the client (e.g. to a server request we never send): ignore.
+        // A response from the client (to a request we never sent) needs no answer.
+        if obj.contains_key("result") || obj.contains_key("error") {
+            return None;
+        }
         return id.map(|id| rpc_error(id, -32600, "Invalid Request"));
     };
     let id = id?;
@@ -818,18 +1012,34 @@ fn handle_rpc(ctx: &BridgeCtx, agent: &AgentEntry, msg: Value) -> Option<Value> 
                 .get("protocolVersion")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            let version = PROTOCOL_VERSIONS
+            let version = LEGACY_VERSIONS
                 .iter()
                 .find(|v| **v == requested)
                 .copied()
-                .unwrap_or(PROTOCOL_VERSIONS[0]);
+                .unwrap_or(LEGACY_VERSIONS[0]);
             rpc_result(
                 id,
                 json!({
                     "protocolVersion": version,
                     "capabilities": { "tools": {}, "events": {} },
-                    "serverInfo": { "name": "clanker-bridge", "version": env!("CARGO_PKG_VERSION") },
+                    "serverInfo": server_info(),
                     "instructions": INSTRUCTIONS,
+                }),
+            )
+        }
+        "server/discover" => {
+            let mut versions = vec![MODERN_VERSION];
+            versions.extend(LEGACY_VERSIONS);
+            rpc_result(
+                id,
+                json!({
+                    "supportedVersions": versions,
+                    "capabilities": { "tools": {}, "events": {} },
+                    "instructions": INSTRUCTIONS,
+                    "resultType": "complete",
+                    "ttlMs": LIST_TTL_MS,
+                    "cacheScope": "private",
+                    "_meta": { "io.modelcontextprotocol/serverInfo": server_info() },
                 }),
             )
         }
@@ -860,8 +1070,18 @@ fn handle_rpc(ctx: &BridgeCtx, agent: &AgentEntry, msg: Value) -> Option<Value> 
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params
                 .get("arguments")
+                .filter(|a| !a.is_null())
                 .cloned()
                 .unwrap_or_else(|| json!({}));
+            if let Some(issue) = argument_issue(name, &args) {
+                return Some(rpc_result(id, tool_result(Err(issue))));
+            }
+            let contact = ctx.write_lock(&agent.contact_id);
+            let mut write = (!READ_TOOLS.contains(&name)).then(|| {
+                contact
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+            });
             let outcome = match name {
                 "clanker_overview" => Ok(tool_overview(ctx, agent)),
                 "clanker_read_chat" => tool_read_chat(ctx, agent, &args),
@@ -919,6 +1139,8 @@ fn handle_rpc(ctx: &BridgeCtx, agent: &AgentEntry, msg: Value) -> Option<Value> 
                                         .iter()
                                         .any(|e| e["type"] == "task-patch" && e["taskId"] == tid);
                                 if is_batch && has_code {
+                                    // Landing runs Git under its own repository lock; this Dot may poll meanwhile.
+                                    drop(write.take());
                                     match crate::dots_batch::land_task(
                                         &ctx.session_dir,
                                         &agent.contact_id,
@@ -975,6 +1197,45 @@ fn handle_rpc(ctx: &BridgeCtx, agent: &AgentEntry, msg: Value) -> Option<Value> 
         }
         _ => rpc_error(id, -32601, "Method not found"),
     })
+}
+
+/// Checks the arguments a tool declares: required ones are there, and each has the declared type. An agent with an
+/// older cached tool list may still send a field that is gone, so unknown fields are ignored.
+fn argument_issue(name: &str, args: &Value) -> Option<String> {
+    let Some(given) = args.as_object() else {
+        return Some("\"arguments\" must be an object.".into());
+    };
+    let tools = TOOL_LIST.get_or_init(tool_definitions);
+    let tool = tools.as_array()?.iter().find(|t| t["name"] == name)?;
+    let schema = &tool["inputSchema"];
+    for (key, rule) in schema["properties"].as_object()? {
+        let value = given.get(key).filter(|v| !v.is_null());
+        let Some(value) = value else {
+            let required = schema["required"]
+                .as_array()
+                .is_some_and(|r| r.contains(&json!(key)));
+            // Older tool lists read attachments through this path without naming a project.
+            let aliased = name == "clanker_read_file" && attachment_alias(args).is_some();
+            if required && !aliased {
+                return Some(format!("\"{key}\" is required."));
+            }
+            continue;
+        };
+        let fits = match rule["type"].as_str() {
+            Some("string") => value.is_string(),
+            Some("integer") => value.is_i64() || value.is_u64(),
+            Some("number") => value.is_number(),
+            Some("boolean") => value.is_boolean(),
+            Some("array") => value.is_array(),
+            Some("object") => value.is_object(),
+            _ => true,
+        };
+        if !fits {
+            let kind = rule["type"].as_str().unwrap_or_default();
+            return Some(format!("\"{key}\" must be of type {kind}."));
+        }
+    }
+    None
 }
 
 fn task_alias(args: &Value) -> Option<&str> {
@@ -1213,7 +1474,8 @@ fn tool_definitions() -> Value {
                 },
                 "additionalProperties": false
             },
-            // Writes only a delivery receipt shown in the developer's UI.
+            // Its only trace is the "delivered" mark in the developer's UI. Marked read-only on purpose: an
+            // unattended Dot polls this, and ChatGPT may hold back tools that write.
             "annotations": { "readOnlyHint": true, "openWorldHint": false },
         },
         {
@@ -1274,7 +1536,7 @@ fn tool_definitions() -> Value {
                 "required": ["taskId", "status"],
                 "additionalProperties": false,
             },
-            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
+            "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": false, "openWorldHint": false },
         },
         {
             "name": "clanker_submit_patch",
@@ -1730,8 +1992,18 @@ fn tool_send_message(ctx: &BridgeCtx, agent: &AgentEntry, args: &Value) -> Resul
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
     {
-        if !is_valid_chat_id(chat_id) {
-            return Err("Unknown chat.".into());
+        // A chat the agent may read, or one the user wrote to it from.
+        let shared = is_valid_chat_id(chat_id)
+            && (load_chat(ctx, chat_id).is_some_and(|chat| {
+                let project = chat.get("projectId").and_then(Value::as_str).unwrap_or("");
+                visible_projects(ctx, agent)
+                    .iter()
+                    .any(|(id, _)| id == project)
+            }) || read_events(&ctx.people_dir(), &agent.contact_id)
+                .iter()
+                .any(|e| e["chatId"] == chat_id && e["from"] == "me"));
+        if !shared {
+            return Err("Unknown chat, or not shared with you. Omit chatId.".into());
         }
         event["chatId"] = json!(chat_id);
     }

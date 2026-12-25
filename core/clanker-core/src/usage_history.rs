@@ -15,8 +15,8 @@ use serde_json::{json, Value};
 
 use crate::cost::{
     civil_from_days, compute_cache_savings, extract_tokens, normalize_model,
-    parse_iso_timestamp_ms, parse_usage_input, pos_num, price_for, turn_cost, AgyRiser,
-    CLI_FIGURE_FACTOR, PRICES_VERIFIED,
+    parse_iso_timestamp_ms, parse_usage_input, pos_num, price_for, turn_cost, AgyRiser, ModelPrice,
+    CLI_FIGURE_FACTOR, PER_MILLION, PRICES_VERIFIED,
 };
 use crate::search::is_chat_snapshot_file;
 
@@ -276,6 +276,130 @@ fn resolve_project(chat: &Value, project_map: &HashMap<String, String>) -> (Stri
     ("unassigned".into(), "Unassigned".into())
 }
 
+const OVERHEAD_SOURCES: [(&str, &str, &str); 7] = [
+    ("mcpCore", "Clanker MCP tools (core)", "mcp"),
+    ("generativeUi", "Generative UI & visual cue", "text"),
+    ("mcpReact", "Emoji reactions (MCP tool)", "mcp"),
+    ("previewHint", "2D/3D Preview CLI hint", "text"),
+    ("settingsHint", "Settings self-edit hint", "text"),
+    ("systemPrompt", "Shared system prompt", "text"),
+    ("reactions", "Emoji reactions context", "text"),
+];
+
+#[derive(Debug, Clone)]
+pub struct TurnClankerOverheadRecord {
+    pub pure: bool,
+    pub fresh: bool,
+    pub text_tokens: f64,
+    pub mcp_tokens: f64,
+    pub cached_mcp_tokens: f64,
+    pub total_tokens: f64,
+    pub text_chars: f64,
+    pub mcp_chars: f64,
+    pub text_usd: f64,
+    pub mcp_usd: f64,
+    pub usd: f64,
+    pub by_source: [f64; 7],
+    pub source_usd: [f64; 7],
+}
+
+fn extract_turn_overhead(
+    raw: Option<&Value>,
+    price: Option<&ModelPrice>,
+    cache_read: f64,
+    cache_write: f64,
+) -> Option<TurnClankerOverheadRecord> {
+    let obj = raw?.as_object()?;
+    let src = obj.get("bySource").and_then(Value::as_object);
+    let get_src = |k: &str| {
+        src.and_then(|m| m.get(k))
+            .and_then(Value::as_f64)
+            .map(pos_num)
+            .unwrap_or(0.0)
+    };
+    let by_source = [
+        get_src("mcpCore"),
+        get_src("generativeUi"),
+        get_src("mcpReact"),
+        get_src("previewHint"),
+        get_src("settingsHint"),
+        get_src("systemPrompt"),
+        get_src("reactions"),
+    ];
+    let src_text_sum = by_source[1] + by_source[3] + by_source[4] + by_source[5] + by_source[6];
+    let src_mcp_sum = by_source[0] + by_source[2];
+    let raw_text = obj
+        .get("textTokens")
+        .and_then(Value::as_f64)
+        .map(pos_num)
+        .unwrap_or(0.0);
+    let raw_mcp = obj
+        .get("mcpTokens")
+        .and_then(Value::as_f64)
+        .map(pos_num)
+        .unwrap_or(0.0);
+    let text_tokens = if raw_text > 0.0 {
+        raw_text
+    } else {
+        src_text_sum
+    };
+    let mcp_tokens = if raw_mcp > 0.0 { raw_mcp } else { src_mcp_sum };
+    let total_tokens = text_tokens + mcp_tokens;
+    let pure = obj.get("pure").and_then(Value::as_bool).unwrap_or(false);
+    let fresh = obj.get("fresh").and_then(Value::as_bool).unwrap_or(false);
+    let mcp_cached = !fresh && cache_read > 0.0 && mcp_tokens > 0.0;
+    let input_rate = price.map(|p| pos_num(p.input)).unwrap_or(0.0);
+    let cached_rate = price
+        .map(|p| p.cached_input.map(pos_num).unwrap_or(input_rate))
+        .unwrap_or(0.0);
+    let cache_write_rate = price
+        .map(|p| p.cache_write.map(pos_num).unwrap_or(input_rate))
+        .unwrap_or(0.0);
+    let mcp_rate = if mcp_cached {
+        cached_rate
+    } else if cache_write > 0.0 && cache_write_rate > 0.0 {
+        cache_write_rate
+    } else {
+        input_rate
+    };
+    let text_usd = (text_tokens * input_rate) / PER_MILLION;
+    let mcp_usd = (mcp_tokens * mcp_rate) / PER_MILLION;
+    let source_usd = [
+        (by_source[0] * mcp_rate) / PER_MILLION,
+        (by_source[1] * input_rate) / PER_MILLION,
+        (by_source[2] * mcp_rate) / PER_MILLION,
+        (by_source[3] * input_rate) / PER_MILLION,
+        (by_source[4] * input_rate) / PER_MILLION,
+        (by_source[5] * input_rate) / PER_MILLION,
+        (by_source[6] * input_rate) / PER_MILLION,
+    ];
+    let text_chars = obj
+        .get("textChars")
+        .and_then(Value::as_f64)
+        .map(pos_num)
+        .unwrap_or(0.0);
+    let mcp_chars = obj
+        .get("mcpChars")
+        .and_then(Value::as_f64)
+        .map(pos_num)
+        .unwrap_or(0.0);
+    Some(TurnClankerOverheadRecord {
+        pure,
+        fresh,
+        text_tokens,
+        mcp_tokens,
+        cached_mcp_tokens: if mcp_cached { mcp_tokens } else { 0.0 },
+        total_tokens,
+        text_chars,
+        mcp_chars,
+        text_usd,
+        mcp_usd,
+        usd: text_usd + mcp_usd,
+        by_source,
+        source_usd,
+    })
+}
+
 #[derive(Debug, Clone)]
 pub struct TurnUsageRecord {
     pub chat_id: Option<String>,
@@ -298,6 +422,7 @@ pub struct TurnUsageRecord {
     pub cache_savings_usd: f64,
     pub billing: String,
     pub estimated: bool,
+    pub clanker_overhead: Option<TurnClankerOverheadRecord>,
 }
 
 /// Extracts normalized per-turn token + cost records from one stored chat snapshot JSON.
@@ -444,6 +569,12 @@ pub fn extract_chat_records(
 
         let price = price_for(label_src, live_prices);
         let cache_savings_usd = compute_cache_savings(price.as_ref(), tok.cache_read);
+        let clanker_overhead = extract_turn_overhead(
+            entry.get("clankerOverhead"),
+            price.as_ref(),
+            tok.cache_read,
+            tok.cache_write,
+        );
         let billing = if api_cost
             .and_then(|c| c.get("billing"))
             .and_then(Value::as_str)
@@ -475,6 +606,7 @@ pub fn extract_chat_records(
             cache_savings_usd,
             billing,
             estimated: tok.estimated,
+            clanker_overhead,
         });
     }
     records
@@ -645,6 +777,22 @@ pub fn summarize_records(
     let mut tot_turns = 0usize;
     let mut tot_estimated = 0usize;
     let mut tot_unpriced = 0usize;
+    let mut ov_tracked_turns = 0usize;
+    let mut ov_untracked_turns = 0usize;
+    let mut ov_pure_turns = 0usize;
+    let mut ov_text_tokens = 0.0f64;
+    let mut ov_mcp_tokens = 0.0f64;
+    let mut ov_cached_mcp_tokens = 0.0f64;
+    let mut ov_total_tokens = 0.0f64;
+    let mut ov_text_chars = 0.0f64;
+    let mut ov_mcp_chars = 0.0f64;
+    let mut ov_text_usd = 0.0f64;
+    let mut ov_mcp_usd = 0.0f64;
+    let mut ov_usd = 0.0f64;
+    let mut ov_tracked_total_tokens = 0.0f64;
+    let mut ov_tracked_total_usd = 0.0f64;
+    let mut ov_by_src_tokens = [0.0f64; 7];
+    let mut ov_by_src_usd = [0.0f64; 7];
 
     let mut chat_set: HashSet<&str> = HashSet::new();
     let mut provider_map: HashMap<&str, ProviderAgg> = HashMap::new();
@@ -695,6 +843,29 @@ pub fn summarize_records(
         }
         if r.unpriced {
             tot_unpriced += 1;
+        }
+        if let Some(c) = r.clanker_overhead.as_ref() {
+            ov_tracked_turns += 1;
+            if c.pure {
+                ov_pure_turns += 1;
+            }
+            ov_text_tokens += c.text_tokens;
+            ov_mcp_tokens += c.mcp_tokens;
+            ov_cached_mcp_tokens += c.cached_mcp_tokens;
+            ov_total_tokens += c.total_tokens;
+            ov_text_chars += c.text_chars;
+            ov_mcp_chars += c.mcp_chars;
+            ov_text_usd += c.text_usd;
+            ov_mcp_usd += c.mcp_usd;
+            ov_usd += c.usd;
+            ov_tracked_total_tokens += r.total;
+            ov_tracked_total_usd += r.usd;
+            for i in 0..7 {
+                ov_by_src_tokens[i] += c.by_source[i];
+                ov_by_src_usd[i] += c.source_usd[i];
+            }
+        } else {
+            ov_untracked_turns += 1;
         }
 
         let prov = provider_map
@@ -1023,6 +1194,49 @@ pub fn summarize_records(
         })
         .collect();
 
+    let ov_denom = ov_total_tokens.max(1.0);
+    let mut ov_by_source: Vec<(usize, f64, f64)> = (0..7)
+        .filter(|&i| ov_by_src_tokens[i] > 0.0)
+        .map(|i| (i, ov_by_src_tokens[i], ov_by_src_usd[i]))
+        .collect();
+    ov_by_source.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| b.2.total_cmp(&a.2)));
+    let ov_by_source_json: Vec<Value> = ov_by_source
+        .into_iter()
+        .map(|(i, tokens, usd)| {
+            let (id, label, kind) = OVERHEAD_SOURCES[i];
+            json!({
+                "id": id,
+                "label": label,
+                "kind": kind,
+                "tokens": tokens,
+                "usd": usd,
+                "share": if ov_total_tokens > 0.0 { tokens / ov_denom } else { 0.0 },
+                "avgPerTurn": if ov_tracked_turns > 0 { tokens / (ov_tracked_turns as f64) } else { 0.0 },
+            })
+        })
+        .collect();
+
+    let clanker_overhead_json = json!({
+        "trackedTurns": ov_tracked_turns,
+        "untrackedTurns": ov_untracked_turns,
+        "pureTurns": ov_pure_turns,
+        "textTokens": ov_text_tokens,
+        "mcpTokens": ov_mcp_tokens,
+        "cachedMcpTokens": ov_cached_mcp_tokens,
+        "totalTokens": ov_total_tokens,
+        "textChars": ov_text_chars,
+        "mcpChars": ov_mcp_chars,
+        "textUsd": ov_text_usd,
+        "mcpUsd": ov_mcp_usd,
+        "usd": ov_usd,
+        "trackedTotalTokens": ov_tracked_total_tokens,
+        "trackedTotalUsd": ov_tracked_total_usd,
+        "shareOfTokens": if ov_tracked_total_tokens > 0.0 { ov_total_tokens / ov_tracked_total_tokens } else { 0.0 },
+        "shareOfUsd": if ov_tracked_total_usd > 0.0 { ov_usd / ov_tracked_total_usd } else { 0.0 },
+        "avgPerTurn": if ov_tracked_turns > 0 { ov_total_tokens / (ov_tracked_turns as f64) } else { 0.0 },
+        "bySource": ov_by_source_json,
+    });
+
     json!({
         "range": normalized_range,
         "bucketUnit": if use_monthly { "month" } else { "day" },
@@ -1048,6 +1262,7 @@ pub fn summarize_records(
             "estimatedTurns": tot_estimated,
             "unpricedTurns": tot_unpriced,
         },
+        "clankerOverhead": clanker_overhead_json,
         "byProvider": by_provider_json,
         "byModel": by_model_json,
         "byComponent": by_comp_json,
@@ -1105,6 +1320,7 @@ struct UsageMsgFile {
     cost_usd: Option<f64>,
     usage: Option<Value>,
     api_cost: Option<UsageApiCostFile>,
+    clanker_overhead: Option<Value>,
 }
 
 fn extract_usage_file_records(
@@ -1282,6 +1498,12 @@ fn extract_usage_file_records(
 
         let price = price_for(label_src, live_prices);
         let cache_savings_usd = compute_cache_savings(price.as_ref(), tok.cache_read);
+        let clanker_overhead = extract_turn_overhead(
+            entry.clanker_overhead.as_ref(),
+            price.as_ref(),
+            tok.cache_read,
+            tok.cache_write,
+        );
         let billing = if api_cost.and_then(|c| c.billing.as_deref()) == Some("apiKey") {
             "apiKey".to_owned()
         } else {
@@ -1309,6 +1531,7 @@ fn extract_usage_file_records(
             cache_savings_usd,
             billing,
             estimated: tok.estimated,
+            clanker_overhead,
         });
     }
     records
@@ -1481,5 +1704,104 @@ mod tests {
         assert_eq!(nice_model_label("über-4-5", "custom"), "üBer 4.5");
         assert_eq!(nice_model_label("🤖-model", "custom"), "🤖 Model");
         assert_eq!(normalize_model("claude-modèle-4.5"), "claude-modèle-4-5");
+    }
+
+    #[test]
+    fn aggregates_exact_clanker_overhead_with_cache_aware_pricing() {
+        let now = 1_760_000_000_000i64;
+        let chat = json!({
+            "id": "ov-chat",
+            "agent": "claude",
+            "modelId": "claude-sonnet-4-6",
+            "projectId": "p1",
+            "messages": [
+                {
+                    "role": "assistant",
+                    "agent": "claude",
+                    "model": "claude-sonnet-4-6",
+                    "at": format_iso_utc(now - 60_000),
+                    "usage": { "fresh": 2000, "cachedInput": 0, "cacheWrite": 0, "output": 500 },
+                    "clankerOverhead": {
+                        "v": 1,
+                        "pure": false,
+                        "fresh": true,
+                        "mcpAttached": true,
+                        "textTokens": 900,
+                        "mcpTokens": 2600,
+                        "totalTokens": 3500,
+                        "textChars": 3400,
+                        "mcpChars": 10000,
+                        "bySource": {
+                            "systemPrompt": 65,
+                            "generativeUi": 700,
+                            "settingsHint": 50,
+                            "previewHint": 85,
+                            "reactions": 0,
+                            "mcpCore": 2400,
+                            "mcpReact": 200
+                        }
+                    }
+                },
+                {
+                    "role": "assistant",
+                    "agent": "claude",
+                    "model": "claude-sonnet-4-6",
+                    "at": format_iso_utc(now - 30_000),
+                    "usage": { "fresh": 1000, "cachedInput": 20000, "cacheWrite": 0, "output": 500 },
+                    "clankerOverhead": {
+                        "v": 1,
+                        "pure": false,
+                        "fresh": false,
+                        "mcpAttached": true,
+                        "textTokens": 300,
+                        "mcpTokens": 2600,
+                        "totalTokens": 2900,
+                        "textChars": 1100,
+                        "mcpChars": 10000,
+                        "bySource": {
+                            "systemPrompt": 65,
+                            "generativeUi": 100,
+                            "settingsHint": 50,
+                            "previewHint": 85,
+                            "reactions": 0,
+                            "mcpCore": 2400,
+                            "mcpReact": 200
+                        }
+                    }
+                },
+                {
+                    "role": "assistant",
+                    "agent": "claude",
+                    "model": "claude-sonnet-4-6",
+                    "at": format_iso_utc(now - 10_000),
+                    "usage": { "fresh": 500, "cachedInput": 5000, "cacheWrite": 0, "output": 200 }
+                }
+            ]
+        });
+
+        let mut cache = DaemonUsageCache::new();
+        let summary = cache.summarize(&UsageSummarizeParams {
+            session_dir: None,
+            chats: vec![chat],
+            projects: vec![],
+            live_prices: BTreeMap::new(),
+            live_at: None,
+            range: "7d".into(),
+            now: Some(now),
+        });
+        let ov = &summary["clankerOverhead"];
+        assert_eq!(ov["trackedTurns"], 2);
+        assert_eq!(ov["untrackedTurns"], 1);
+        assert_eq!(ov["textTokens"], 1200.0);
+        assert_eq!(ov["mcpTokens"], 5200.0);
+        assert_eq!(ov["cachedMcpTokens"], 2600.0);
+        assert_eq!(ov["totalTokens"], 6400.0);
+        assert_eq!(ov["bySource"][0]["id"], "mcpCore");
+        assert_eq!(ov["bySource"][0]["tokens"], 4800.0);
+        assert!(ov["usd"].as_f64().unwrap() > 0.0);
+        assert!(
+            ov["mcpUsd"].as_f64().unwrap() < (5200.0 * 3.0 / 1_000_000.0),
+            "resumed MCP tokens priced at cached rate"
+        );
     }
 }

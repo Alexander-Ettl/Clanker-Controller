@@ -172,7 +172,24 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: vsix
-          path: ${{ runner.temp }}/clanker-publish/out/*.vsix
+          path: |
+            ${{ runner.temp }}/clanker-publish/out/*.vsix
+            ${{ runner.temp }}/clanker-publish/out/*.tgz
+
+      # The published packages download their optional modules from this release, so the release has to be there first.
+      - name: Attach to the GitHub release
+        if: github.ref_type == 'tag'
+        # A re-run of a tag (to publish what an earlier run could not) finds the release already there: add the files to it.
+        run: |
+          files=("$RUNNER_TEMP"/clanker-publish/out/*.vsix "$RUNNER_TEMP"/clanker-publish/out/clanker-module-*.tgz)
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber
+            gh release edit "$GITHUB_REF_NAME" --notes-file "docs/release-notes/${GITHUB_REF_NAME}.md"
+          else
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --title "$GITHUB_REF_NAME" --notes-file "docs/release-notes/${GITHUB_REF_NAME}.md"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
 
       - name: Publish to Open VSX
         if: github.ref_type == 'tag'
@@ -199,16 +216,3 @@ jobs:
             "$RUNNER_TEMP"/clanker-publish/out/clanker-theme-*.vsix; do
             npx --yes @vscode/vsce publish --oidc --packagePath "$f" --skip-duplicate
           done
-
-      - name: Attach to the GitHub release
-        if: github.ref_type == 'tag'
-        # A re-run of a tag (to publish what an earlier run could not) finds the release already there: add the files to it.
-        run: |
-          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP"/clanker-publish/out/*.vsix --clobber
-            gh release edit "$GITHUB_REF_NAME" --notes-file "docs/release-notes/${GITHUB_REF_NAME}.md"
-          else
-            gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP"/clanker-publish/out/*.vsix --title "$GITHUB_REF_NAME" --notes-file "docs/release-notes/${GITHUB_REF_NAME}.md"
-          fi
-        env:
-          GH_TOKEN: ${{ github.token }}
