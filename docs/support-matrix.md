@@ -28,6 +28,7 @@ The test installs the package into a clean editor, opens the chat, checks the en
 | `editor-smoke (ubuntu-latest, vscode 1.90.0)` | Linux x64 | VS Code 1.90.0 | as above | new; passes on Kubuntu, has not run on GitHub yet |
 | `Editor smoke` by hand | Windows 11 ARM64; Windows with Defender on and a path with spaces and umlauts | VS Code stable | started by hand for a release | last passed on 2026-12-10 (v0.5.7) |
 | `vscode-smoke.mts` by hand | Kubuntu x64, hidden display | VS Code 1.90.0, 1.100.0, 1.150.0 | 2026-12-25 | pass, Rust engine |
+| `vscode-smoke.mts` by hand, v0.6.6 | Windows 11 Pro x64 desktop, over SSH; Debian 13 container on Unraid, hidden display | VS Code 1.151.1 | 2026-12-25 | pass, Rust engine |
 | none | any | Antigravity IDE | in daily use, no automatic test | untested by a script |
 | none | macOS; Linux ARM64; Cursor; VSCodium; Windsurf; SideX | | | **untested** |
 

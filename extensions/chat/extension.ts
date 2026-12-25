@@ -230,6 +230,7 @@ const scanProjects = (...args) => require('./lib/voice-scan-projects.ts').scanPr
 const chatFamilies = lazyProxy(() => require('./lib/chat-families.ts'));
 const getSessionDirMod = lazyMod(() => require('./lib/session-dir.ts'));
 const resolveSessionDir = lazyFn(getSessionDirMod, 'resolveSessionDir');
+const resolveAccountsRoot = lazyFn(getSessionDirMod, 'resolveAccountsRoot');
 const openSecureTransfer = (...args) => require('./lib/secure-transfer-panel.ts').openSecureTransfer(...args);
 const secureRecipientsStore = lazyProxy(() => require('./lib/secure-recipients.ts'));
 const secureTransferHost = lazyProxy(() => require('./lib/secure-transfer-host.ts'));
@@ -10211,7 +10212,7 @@ class ChatWindowHost {
     }
   }
   /** Dropped or Explorer-sent files, folders and projects become @-mentions: trailing slash marks directories/projects. */
-  async postMentions(uris, run = this.run, uriDropId) {
+  async postMentions(uris, run = this.run, uriDropId?: string) {
     if (!run) return false;
     const { workspaceDir } = run.deps;
     const chatId = run.chat.id;
@@ -17035,7 +17036,7 @@ function activate(context: import('vscode').ExtensionContext) {
   const geminiAccounts = new GeminiAccounts({
     ...signHooks('gemini', (account) => resetQuotaConnection(account)),
     store: { get: () => context.globalState.get('geminiAccounts'), set: (value) => context.globalState.update('geminiAccounts', value) },
-    root: path.join(context.globalStorageUri.fsPath, 'gemini-accounts'),
+    root: resolveAccountsRoot({ storageDir: context.globalStorageUri.fsPath, name: 'gemini-accounts' }),
     onChange: notifyProviderAccountsChanged,
     onSwitch: async (kind, account) => {
       resetQuotaConnection(account);
@@ -17075,7 +17076,7 @@ function activate(context: import('vscode').ExtensionContext) {
   const codexAccounts = new CodexAccounts({
     ...signHooks('codex', () => disposeIdleCodexServers()),
     store: { get: () => context.globalState.get('codexAccounts'), set: (value) => context.globalState.update('codexAccounts', value) },
-    root: path.join(context.globalStorageUri.fsPath, 'codex-accounts'),
+    root: resolveAccountsRoot({ storageDir: context.globalStorageUri.fsPath, name: 'codex-accounts' }),
     onChange: notifyProviderAccountsChanged,
     onSwitch: async (kind, account) => {
       disposeIdleCodexServers();
@@ -17088,7 +17089,7 @@ function activate(context: import('vscode').ExtensionContext) {
   const copilotAccounts = new CopilotAccounts({
     ...signHooks('copilot', () => resetCopilotUsageCache()),
     store: { get: () => context.globalState.get('copilotAccounts'), set: (value) => context.globalState.update('copilotAccounts', value) },
-    root: path.join(context.globalStorageUri.fsPath, 'copilot-accounts'),
+    root: resolveAccountsRoot({ storageDir: context.globalStorageUri.fsPath, name: 'copilot-accounts' }),
     onChange: notifyProviderAccountsChanged,
     onSwitch: async (kind, account) => {
       resetCopilotUsageCache();
@@ -17101,7 +17102,7 @@ function activate(context: import('vscode').ExtensionContext) {
   const grokAccounts = new GrokAccounts({
     ...signHooks('grok'),
     store: { get: () => context.globalState.get('grokAccounts'), set: (value) => context.globalState.update('grokAccounts', value) },
-    root: path.join(context.globalStorageUri.fsPath, 'grok-accounts'),
+    root: resolveAccountsRoot({ storageDir: context.globalStorageUri.fsPath, name: 'grok-accounts' }),
     onChange: notifyProviderAccountsChanged,
     onSwitch: async (kind, account) => {
       refreshQuotas();
@@ -17242,7 +17243,7 @@ function activate(context: import('vscode').ExtensionContext) {
   context.subscriptions.push({ dispose: () => idePresence.dispose() });
   schedulerQueue.guard = () => { if (runnerActive(SESSION_DIR)) throw new Error('A scheduled prompt is running while the editor was closed. The queue opens when it finishes.'); };
   let launcher = null;
-  let chatWindowManager = null;
+  let chatWindowManager: ChatWindowManager | null = null;
   // Knowledge bases (lib/knowledge.js): GitHub repos agents read as reference, cloned locally so they work offline.
   let teamSkillRevision = '';
   const broadcastKnowledge = () => {
@@ -17360,12 +17361,12 @@ function activate(context: import('vscode').ExtensionContext) {
     resolveCadFile: resolveCadForStage,
     getGithubRefs: () => getGithubRefs(SESSION_DIR),
     onOpenFile: (filePath) => {
-      const host = chatWindowManager?.activeHost?.();
-      if (host) void host.openFile(filePath);
+      const host = chatWindowManager?.activeHost;
+      if (host) void host.openFile(filePath, undefined);
       else void vscode.window.showTextDocument(vscode.Uri.file(filePath), { viewColumn: vscode.ViewColumn.One, preserveFocus: false });
     },
     onQuoteToChat: ({ chatId, text, sourceLabel, sourceUrl, filePath, kind, focusComposer }) => {
-      const host = (chatId && [...(chatWindowManager?.hosts || [])].find((h) => h.run?.chat?.id === chatId)) || chatWindowManager?.activeHost?.();
+      const host = (chatId && [...(chatWindowManager?.hosts || [])].find((h) => h.run?.chat?.id === chatId)) || chatWindowManager?.activeHost;
       if (!host || !text) return;
       const body = sourceUrl && !String(text).includes(sourceUrl) ? `${text}\n${sourceUrl}` : text;
       host.postReplyQuote({
@@ -17377,7 +17378,7 @@ function activate(context: import('vscode').ExtensionContext) {
       });
     },
     onAttachCadView: ({ chatId, path: filePath, name, snap }) => {
-      const host = (chatId && [...(chatWindowManager?.hosts || [])].find((h) => h.run?.chat?.id === chatId)) || chatWindowManager?.activeHost?.();
+      const host = (chatId && [...(chatWindowManager?.hosts || [])].find((h) => h.run?.chat?.id === chatId)) || chatWindowManager?.activeHost;
       if (!host) return;
       // A captured view goes the same way as one from the chat: picture, exact camera and moment as an attachment.
       if (snap?.dataUrl && snap.cad && filePath && typeof host.saveMarkup === 'function') {
@@ -17649,7 +17650,7 @@ function activate(context: import('vscode').ExtensionContext) {
       }
     }),
     vscode.commands.registerCommand('aiChatPanel.openGithubStage', async () => {
-      const host = chatWindowManager?.activeHost?.();
+      const host = chatWindowManager?.activeHost;
       const repoRoot = host?.run?.deps?.workspaceDir || workspaceDir || '';
       await stageManager.openGithub({
         repoRoot,
@@ -17661,8 +17662,8 @@ function activate(context: import('vscode').ExtensionContext) {
     }),
     vscode.commands.registerCommand('aiChatPanel.jumpToWaitingAgent', async () => {
       const runs = chatWindowManager ? [...chatWindowManager.runs.values()] : [];
-      const waiting = runs.filter((r) => Boolean(r?.pendingApproval || r?.pendingQuestion || r?.state === 'waiting'));
-      const activeId = chatWindowManager?.activeHost?.()?.run?.chat?.id || '';
+      const waiting = runs.filter((r) => r.state === 'waiting');
+      const activeId = chatWindowManager?.activeHost?.run?.chat?.id || '';
       const target = waiting.find((r) => r.chat?.id && r.chat.id !== activeId) || waiting[0] || null;
       const targetId = target?.chat?.id || activityTargetChatId;
       if (targetId) {
@@ -17671,7 +17672,7 @@ function activate(context: import('vscode').ExtensionContext) {
           existingHost.panel.reveal?.();
           return;
         }
-        const host = chatWindowManager?.activeHost?.() || [...(chatWindowManager?.hosts || [])][0];
+        const host = chatWindowManager?.activeHost || [...(chatWindowManager?.hosts || [])][0];
         if (host?.restoreChat) {
           await host.restoreChat(targetId);
           host.panel.reveal?.();
@@ -17687,7 +17688,7 @@ function activate(context: import('vscode').ExtensionContext) {
           existingHost.panel.reveal?.();
           return;
         }
-        const host = chatWindowManager?.activeHost?.() || [...(chatWindowManager?.hosts || [])][0];
+        const host = chatWindowManager?.activeHost || [...(chatWindowManager?.hosts || [])][0];
         if (host?.restoreChat) {
           await host.restoreChat(activityTargetChatId);
           host.panel.reveal?.();
@@ -18164,7 +18165,7 @@ function activate(context: import('vscode').ExtensionContext) {
     const snap = localDecision ? localDecision.snapshot(getLocalDecisionModel()) : null;
     const payload = { type: 'localDecision', decisionBackend: getDecisionBackend(), localDecision: snap };
     const seen = new Set();
-    for (const pane of [launcher, ...(chatWindowManager?.hosts || []).map((host) => host.settingsPane)]) {
+    for (const pane of [launcher, ...[...(chatWindowManager?.hosts || [])].map((host) => host.settingsPane)]) {
       const webview = pane?.view?.webview;
       if (!webview || seen.has(webview)) continue;
       seen.add(webview);
@@ -18728,16 +18729,16 @@ function activate(context: import('vscode').ExtensionContext) {
       if (event.affectsConfiguration('aiChatPanel.statusWording')) {
         const mode = statusWording();
         for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'statusWording', mode });
-        void launcher?.sendFleet(false);
+        void launcher?.pushFleet(false);
       }
       if (event.affectsConfiguration('aiChatPanel.policyHookEnabled') || event.affectsConfiguration('aiChatPanel.policyHookCommand')) {
-        void launcher?.sendFleet(false);
-        for (const host of chatWindowManager.hosts) void host.settingsPane?.sendFleet?.(false);
+        void launcher?.pushFleet(false);
+        for (const host of chatWindowManager.hosts) void host.settingsPane?.pushFleet(false);
       }
       if (event.affectsConfiguration('aiChatPanel.ctrlEnterBehavior')) {
         const mode = ctrlEnterBehavior();
         for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'ctrlEnterBehavior', mode });
-        void launcher?.sendFleet(false);
+        void launcher?.pushFleet(false);
       }
       if (event.affectsConfiguration('aiChatPanel.openFailedToolCards')) for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'toolPrefs', openFailed: openFailedToolCards() });
       if (event.affectsConfiguration('aiChatPanel.linkIcons')) {
@@ -18761,12 +18762,12 @@ function activate(context: import('vscode').ExtensionContext) {
       if (event.affectsConfiguration('aiChatPanel.detailLevel')) {
         const lvl = detailLevel();
         for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'detailLevel', level: lvl });
-        void launcher.sendFleet(false);
+        void launcher.pushFleet(false);
       }
       if (event.affectsConfiguration('aiChatPanel.mediaVolume')) {
         const vol = mediaVolume();
         for (const host of chatWindowManager.hosts) void host.panel.webview.postMessage({ type: 'mediaVolume', volume: vol });
-        void launcher.sendFleet(false);
+        void launcher.pushFleet(false);
       }
       if (['voiceHotkey', 'voiceHotkeyMode', 'voiceSounds', 'voicePauseMedia', 'voiceMicDevice', 'voiceProvider', 'voiceTranscriptionMode', 'voiceGroqModel', 'voiceCloudflareModel', 'voiceLocalModel', 'customProviderBaseUrl', 'customProviderWhisperModel', 'customProviderChatModel'].some((name) => event.affectsConfiguration(`aiChatPanel.${name}`))) {
         void syncCustomProviderEnv().then(() => broadcastVoice());
@@ -18790,7 +18791,7 @@ function activate(context: import('vscode').ExtensionContext) {
   // Clanker's settings as one plain JSON file in the session folder: edits apply live, no restart.
   const broadcastSettingsFile = (result) => {
     const seen = new Set();
-    for (const pane of [launcher, ...(chatWindowManager?.hosts || []).map((host) => host.settingsPane)]) {
+    for (const pane of [launcher, ...[...(chatWindowManager?.hosts || [])].map((host) => host.settingsPane)]) {
       const webview = pane?.view?.webview;
       if (!webview || seen.has(webview)) continue;
       seen.add(webview);

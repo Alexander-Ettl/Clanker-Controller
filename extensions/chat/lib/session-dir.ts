@@ -64,4 +64,35 @@ function resolveSessionDir({ storageDir, legacyDirs = [], override = process.env
   return dir;
 }
 
-module.exports = { resolveSessionDir, OWN_ENTRIES, DATA_FOLDER };
+/**
+ * Where the added accounts of one provider keep their sign-ins (`name`, e.g. `gemini-accounts`): next to the chats, because the
+ * editor can delete the extension-ID directory they used to live in. Accounts still there are moved over; a link stays behind,
+ * so an older window or a running CLI keeps using the same sign-in instead of starting a second, signed-out one.
+ * @param {{ storageDir: string, name: string }} options
+ * @returns {string} the accounts directory
+ */
+function resolveAccountsRoot({ storageDir, name }) {
+  const parent = path.dirname(storageDir);
+  const root = path.join(parent, DATA_FOLDER, name);
+  const link = (target, at) => { try { fs.symlinkSync(target, at, process.platform === 'win32' ? 'junction' : 'dir'); } catch { /* the move itself still counts */ } };
+  const isLink = (at) => { try { return fs.lstatSync(at).isSymbolicLink(); } catch { return false; } };
+  for (const source of new Set([path.join(storageDir, name), path.join(parent, 'local.ai-chat-panel', name)])) {
+    let entries = [];
+    try { entries = fs.readdirSync(source, { withFileTypes: true }); } catch { continue; }
+    for (const entry of entries) {
+      const from = path.join(source, entry.name);
+      const to = path.join(root, entry.name);
+      if (!entry.isDirectory()) continue;
+      try {
+        if (isLink(to)) fs.unlinkSync(to); // an earlier start could not move it
+        if (fs.existsSync(to)) continue;
+        fs.mkdirSync(root, { recursive: true });
+        fs.renameSync(from, to);
+        link(to, from);
+      } catch { link(from, to); } // in use (Windows): use it where it is, a later start moves it
+    }
+  }
+  return root;
+}
+
+module.exports = { resolveSessionDir, resolveAccountsRoot, OWN_ENTRIES, DATA_FOLDER };

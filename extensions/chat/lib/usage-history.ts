@@ -656,7 +656,8 @@ class UsageHistoryAggregator {
           now,
         });
         if (isCancelled()) return null;
-        if (res && typeof res === 'object' && res.totals) return res;
+        // A daemon built before overhead tracking leaves `clankerOverhead` out, which would read as "nothing tracked": count here instead.
+        if (res && typeof res === 'object' && res.totals && res.clankerOverhead) return res;
       } catch { /* fall back to JS aggregator */ }
     }
     this._prepareCache(liveAt, livePrices);

@@ -3115,7 +3115,9 @@ function fakeCli(flags) {
   fs.writeFileSync(file, `#!/bin/sh\nif [ "$1" = "--version" ]; then echo "fakecli 9.9.9"; exit 0; fi\necho "Usage: fakecli [options]"\n${flags.map((flag) => `echo "  ${flag} <value>   something"`).join('\n')}\n`, { mode: 0o755 });
   return file;
 }
-const verify = (...argv) => spawnSync(process.execPath, [script, ...argv], { encoding: 'utf8', env: { ...process.env, PATH: '/nonexistent' } });
+// The script also looks in ~/.local/bin, so an empty PATH alone still finds a really installed CLI.
+const noHome = fs.mkdtempSync(path.join(os.tmpdir(), 'fake-cli-home-'));
+const verify = (...argv) => spawnSync(process.execPath, [script, ...argv], { encoding: 'utf8', env: { ...process.env, PATH: '/nonexistent', HOME: noHome, USERPROFILE: noHome } });
 
 test('the manifest covers claude, codex and agy and lists only real long flags', () => {
   assert.deepEqual(Object.keys(manifest).sort(), ['agy', 'claude', 'codex']);

@@ -1,0 +1,48 @@
+# Remote and cloud: worksheet
+
+Working sheet for building [the multi-machine plan](multi-machine.md) · started 2026-12-25 · branch `feat/remote-cloud` · local commits only, nothing pushed.
+
+Alexander asked for steps 3 to 6 of the plan to be built in one long unattended session, so `FREEZE-01` does not apply to this branch. Budget under R11: that one session. Stop rule: every step below is either proven on a real machine or listed under "Not done" with the reason.
+
+## Decisions
+
+| Question | Decision | Why |
+|---|---|---|
+| How does a computer reach a hub? | SSH. The hub runs `clankerd link`, which joins the SSH channel to its own daemon | No open port and no new login. Removing one device's SSH key revokes that device. The daemon's token never leaves the hub |
+| Who holds the connection? | The local `clankerd`. It offers one local endpoint per machine, and every client uses that | VS Code, the desktop app and later clients get remote machines without their own SSH code |
+| How does code travel? | Git bundles over the same link, into refs under `refs/clanker/` | Works without GitHub, includes uncommitted work, and never moves a branch or touches your files by itself |
+| Where does the agent work? | In its own worktree on the hub, one per chat | Two chats can't overwrite each other |
+| Which tools and logins? | The hub finds its own `claude`, `codex` and so on. A client can't send a program path, an environment or an account folder | A login never travels, and a paired device can't run any program it likes |
+| Who writes the chat? | The machine that runs it. Saves carry a revision, and an outdated save is refused | Two devices can't overwrite each other |
+| How does a phone connect? | The hub's own web page, over Tailscale, paired with a one-time code. Each device has its own key and role | One phone can be revoked alone. A guest can only suggest |
+| How is a provider cloud used? | Only through the vendor's own command, on a machine where you are signed in | Rule 1 of the plan |
+
+## Steps
+
+Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven on a real machine
+
+- ☐ **1. Link.** `clankerd link`, machine list, local endpoint per machine, reconnect
+- ☐ **2. Hub.** `clankerd hub` that stays up; reports system, tools and sign-in state; finds its own tools
+- ☐ **3. Code transfer.** Send a snapshot, prepare a worktree, bring the result back
+- ☐ **4. A chat turn on another machine.** From the editor; survives a closed laptop; approvals; stop
+- ☐ **5. One writer per chat.** Revisions, session id kept after a detached turn
+- ☐ **6. Editor UI.** Machines in Settings, "Run on" in the composer, result card
+- ☐ **7. Phone and browser.** Pairing, devices, roles, live chat, approvals, new prompt
+- ☐ **8. Guests.** Suggest only; the owner sends
+- ☐ **9. Provider clouds.** Codex, Claude, Copilot through their official commands
+- ☐ **10. Handoff** between places with a briefing and the code
+- ☐ **11. Slack and Teams.** Notifications out, drafted tasks in
+- ☐ **12. Release check** on both machines with one command
+- ☐ **13. Account safety.** Tests for each rule in the plan; remove what breaks them
+- ☐ **14. Review and docs.** Council on the security design, full suites on three systems
+
+## Findings
+
+- 2026-12-25 · Codex removed `codex cloud` in 0.175. The replacement is `codex exec --cloud [--env ID] --json`, and `codex exec resume <id> --cloud` continues a task. Seen in the help of 0.180.0.
+- 2026-12-25 · `claude --cloud "task"` starts a cloud session; `claude -p "message" --cloud <id> --output-format json` sends a follow-up without waiting for the reply ([docs](https://code.claude.com/docs/en/claude-code-on-the-web)).
+- 2026-12-25 · `agy` has a `--remote-agent` flag, so the plan's sentence that Antigravity's remote agents can't be scripted needs checking.
+- 2026-12-25 · Bug: after a turn finished with the editor closed, the daemon stored the provider's session id as `cliSessions`, which nothing reads. The next turn could not resume. Fixed in step 5.
+
+## Not done
+
+Filled in at the end.
