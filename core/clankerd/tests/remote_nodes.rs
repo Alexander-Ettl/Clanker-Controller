@@ -395,6 +395,87 @@ fn a_turn_survives_a_closed_laptop_and_the_queue_goes_on() {
 }
 
 #[test]
+fn a_waiting_message_can_be_held_changed_and_paused_before() {
+    let world = World::new();
+    let mut local = world.local();
+    let node = world.installed(&mut local);
+    let (mut remote, _) = world.remote(&mut local, &node);
+    let send = |id: &str, extra: Value| {
+        let mut params =
+            json!({ "chatId": "chat-q", "id": id, "text": id, "agent": "claude", "queue": true });
+        for (key, value) in extra.as_object().unwrap() {
+            params[key] = value.clone();
+        }
+        params
+    };
+    let users = |chat: &Value| -> Vec<String> {
+        chat["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|m| m["role"] == "user")
+            .map(|m| m["text"].as_str().unwrap().to_owned())
+            .collect()
+    };
+
+    // Nothing runs, but the first message is still being written.
+    ok(
+        &mut remote,
+        "clanker/hub.send",
+        send("m1", json!({ "hold": true })),
+    );
+    ok(
+        &mut remote,
+        "clanker/hub.send",
+        send("m2", json!({ "pauseBefore": true })),
+    );
+    ok(&mut remote, "clanker/hub.send", send("m3", json!({})));
+    let got = ok(
+        &mut remote,
+        "clanker/hub.chat",
+        json!({ "chatId": "chat-q" }),
+    );
+    assert!(got["running"].is_null(), "{got}");
+    assert_eq!(got["chat"]["queue"].as_array().unwrap().len(), 3);
+
+    // Done writing: it goes out in its new form. The second one stops the queue when its turn comes.
+    ok(
+        &mut remote,
+        "clanker/hub.update",
+        json!({ "chatId": "chat-q", "put": [send("m1", json!({ "text": "better" })), send("gone", json!({}))] }),
+    );
+    assert!(wait_until(Duration::from_secs(10), || {
+        let got = ok(
+            &mut remote,
+            "clanker/hub.chat",
+            json!({ "chatId": "chat-q" }),
+        );
+        got["running"].is_null() && got["chat"]["queuePaused"] == true
+    }));
+    let got = ok(
+        &mut remote,
+        "clanker/hub.chat",
+        json!({ "chatId": "chat-q" }),
+    );
+    assert_eq!(users(&got["chat"]), ["better"]);
+    assert_eq!(got["chat"]["queue"].as_array().unwrap().len(), 2);
+
+    ok(
+        &mut remote,
+        "clanker/hub.update",
+        json!({ "chatId": "chat-q", "paused": false }),
+    );
+    assert!(wait_until(Duration::from_secs(10), || {
+        let got = ok(
+            &mut remote,
+            "clanker/hub.chat",
+            json!({ "chatId": "chat-q" }),
+        );
+        got["running"].is_null() && users(&got["chat"]) == ["better", "m2", "m3"]
+    }));
+}
+
+#[test]
 fn a_guest_only_suggests() {
     let world = World::new();
     let mut client = world.local();

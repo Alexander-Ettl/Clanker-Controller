@@ -1,0 +1,683 @@
+'use strict';
+
+// A chat whose agent works on another computer. It looks like any other chat, but this side only shows it and asks: the
+// hub over there runs the turns, keeps the queue going and is the only one that writes the conversation.
+//
+// It is its own class so that nothing the local run does about sign-ins, usage limits, retries or undo ever reacts to
+// what another computer's account said.
+
+const crypto = require('node:crypto') as typeof import('node:crypto');
+const fs = require('node:fs') as typeof import('node:fs');
+const { EventEmitter } = require('node:events') as typeof import('node:events');
+const { mergeMessages, showSnapshot, messagesForHub, planQueue, queueFromHub, queueKey } = require('./remote-chat.ts');
+
+type Json = Record<string, any>;
+
+/** What the class takes from the extension, so that it can be tested without VS Code. */
+interface Helpers {
+  modelOption(id: string): Json | null;
+  defaultModel(agent: string): Json | null;
+  favoriteAgents(): string[];
+  /** The text the agent gets: the user's, plus their standing instructions. */
+  promptFor(run: any, text: string, option: Json, message: Json): string;
+  permissionFor(run: any, option: Json): string;
+  attachments(run: any, list: unknown): string[];
+  agentName(agent: string): string;
+  lastText(reply: Json, messages: Json[]): string;
+  taskState(messages: Json[]): unknown;
+  finishThought(chat: Json, thought: Json | null, options?: Json): Json | null;
+  log: { warn(...args: unknown[]): void };
+}
+
+/** The local events about this computer's own accounts, processes and folders. Another computer's do not belong there. */
+const OWN_COMPUTER_ONLY = new Set(['session', 'rate_limits', 'api_cap', 'api_key_spend', 'turn_bases', 'diagnostic', 'codexWriterWait',
+  'remote_prompt', 'remote_state', 'daemon_stalled', 'daemon_recovered', 'context_reset', 'dots_worktree', 'reattached', 'available_commands']);
+/** The connection is the problem, not the message: keep the message and send it later. */
+const LATER = new Set(['', 'NO_DAEMON', 'NODE_UNREACHABLE', 'NODE_LINK', 'DAEMON_DISCONNECTED', 'DAEMON_CLOSED', 'DAEMON_NOT_WRITABLE', 'DAEMON_NO_ENDPOINT', 'DAEMON_CONNECT_FAILED', 'DAEMON_TIMEOUT', 'SERVICE_BUSY', 'CHAT_IO']);
+
+const codeOf = (error: unknown): string => String((error as { code?: unknown } | null)?.code || '');
+const textOf = (error: unknown): string => String((error as Error)?.message || error).split('\n')[0];
+const isUnreachable = (error: unknown): boolean => LATER.has(codeOf(error)) || /^DAEMON_|^E[A-Z]+$/.test(codeOf(error));
+
+/** Stands in for the local engine: answers to cards go to the hub, and there is no process here to manage. */
+class RemoteEngine extends EventEmitter {
+  run: any;
+  cwd: string | null;
+  chatEnv: Json = {};
+  models: Json = {};
+  hasBackgroundAgents = false;
+  turnBases = null;
+  permissionMode = '';
+  constructor(run: any) { super(); this.run = run; this.cwd = run.deps.workspaceDir; }
+  start(): never { throw new Error('This chat runs on another computer.'); }
+  interrupt(): boolean { return false; }
+  cancel(): void {}
+  detach(): void { this.run.unwatch(); }
+  dispose(): void { this.run.unwatch(); }
+  hasIdleWarm(): boolean { return false; }
+  releaseIdleWarm(): boolean { return false; }
+  activeChildPids(): number[] { return []; }
+  effectivePermissionMode(): string { return this.permissionMode; }
+  respondToApproval(actionId: string, approved: boolean, { always = false, optionId = null, outcome = null }: Json = {}): boolean {
+    return this.run.answerThere(actionId, 'clanker/hub.approve', { actionId, approved, ...(always ? { always } : {}), ...(optionId ? { optionId } : {}), ...(outcome ? { outcome } : {}) });
+  }
+  respondToQuestion(actionId: string, answers: Json): boolean {
+    return this.run.answerThere(actionId, 'clanker/hub.answer', { actionId, answers: answers || {} });
+  }
+}
+
+function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
+  return class RemoteChatRun extends ChatRun {
+    link: any;
+    watching: Json | null = null;
+    online = false;
+    listening = false;
+    turnId: string | null = null;
+    endedTurnId: string | null = null;
+    rev = 0;
+    hubQueue: { order: string[]; paused: boolean } = { order: [], paused: false };
+    sent: Map<string, string> = new Map();
+    files: Map<string, string> = new Map();
+    pulling: Promise<void> | null = null;
+    pullAgain = false;
+    pushing: Promise<void> | null = null;
+    pushAgain = false;
+    fromHub = false;
+    problem = '';
+
+    constructor(chat: Json, deps: Json) {
+      super(chat, deps);
+      this.streamEngine.dispose();
+      this.streamEngine = new RemoteEngine(this);
+      for (const turn of this.queue) if (turn.hubKey) this.sent.set(turn.id, turn.hubKey);
+      this.hubQueue = { order: this.queue.filter((turn: Json) => turn.hubKey).map((turn: Json) => turn.id), paused: this.queuePaused };
+      const running = this.chat.messages.findLast((entry: Json) => entry.role === 'assistant' && entry.inProgress === true && entry.id);
+      if (running) this.openTurn(running.id, running);
+      this.link = deps.remoteNodes.link(this.place.nodeId);
+      this.watching = {
+        onOnline: () => this.connected(),
+        onOffline: (error: Error) => this.disconnected(error),
+        onEvent: (event: Json, turnId: string | null) => this.eventFromThere(event, turnId),
+        onChanged: (change: Json) => { if (change.state === 'waiting' || change.rev === undefined || change.rev !== this.rev) void this.pull(); },
+      };
+      this.link.watch(this.chat.id, this.watching);
+    }
+
+    get place(): Json { return this.chat.place || {}; }
+    get label(): string { return this.deps.remoteNodes?.get?.(this.place.nodeId)?.label || this.place.label || 'the other computer'; }
+
+    // Nothing here belongs to a process on this computer.
+    ensureCtlEnv() { return Promise.resolve(); }
+    syncQueueToDaemon() { return Promise.resolve(false); }
+    reattachDaemonSession() { return Promise.resolve({ attached: false, active: false }); }
+    usageChanged() {}
+    authResolved() {}
+    suggestWorktree() {}
+    compact() { this.post({ type: 'notice', text: `The tool on ${this.label} shortens the conversation by itself when it gets long.` }); }
+    /** The other computer keeps working when this one sleeps. */
+    syncAwake() { if (this.awake) { this.awake.release(); this.awake = null; } }
+
+    // --- The connection ------------------------------------------------------------------------
+
+    connected() {
+      this.online = true;
+      this.problem = '';
+      this.listening = false;
+      this.postPlace();
+      this.listen().catch((error) => h.log.warn('remote', `Could not follow chat ${this.chat.id}: ${textOf(error)}`));
+    }
+
+    /** From this answer on every event is new; what came before it is in the snapshot. */
+    async listen() {
+      await this.link.call('clankerd/attach_session', { chatId: this.chat.id, replay: false }, (there: Json) => {
+        this.listening = true;
+        if (!there?.active || !there.turnId || there.turnId === this.endedTurnId) return;
+        const reply = this.openTurn(there.turnId, { agent: there.agent });
+        if (there.snapshot) showSnapshot(this.chat, reply, there.snapshot);
+        this.activeThought = null;
+        this.pending.clear();
+        for (const item of there.pendingApprovals || []) {
+          const event = item?.event || item;
+          if (event?.actionId) this.pending.set(event.actionId, event);
+        }
+        this.checkpointSoon();
+        this.redraw();
+      });
+      await this.pull();
+      await this.pushQueue();
+    }
+
+    disconnected(error: Error) {
+      this.online = false;
+      this.listening = false;
+      this.problem = textOf(error);
+      this.postPlace();
+    }
+
+    unwatch() {
+      if (this.watching) this.link.unwatch(this.chat.id, this.watching);
+      this.watching = null;
+      this.disposed = true;
+    }
+
+    placeMessage() {
+      const place = this.place;
+      return { type: 'chatPlace', chatId: this.chat.id, place: { nodeId: place.nodeId, label: this.label, state: this.online ? 'online' : this.link?.state || 'offline', problem: this.online ? '' : this.link?.error ? textOf(this.link.error) : this.problem, code: place.code !== false, branch: place.branch || '', result: place.result || null, applied: place.applied || null, suggestions: this.chat.suggestions || [] } };
+    }
+    postPlace() { this.post(this.placeMessage()); }
+    redraw() { this.flushDelta(); for (const host of this.hosts) host.replay({ synced: true }); }
+    checkpointSoon() { this.deps.chatStore.checkpoint(this.chat, { settled: 0, delay: 50 }); }
+
+    // --- The running turn ----------------------------------------------------------------------
+
+    openTurn(turnId: string, { agent, modelId, modelLabel }: Json = {}) {
+      let reply = this.chat.messages.find((entry: Json) => entry.id === turnId);
+      if (!reply) {
+        reply = { role: 'assistant', id: turnId, text: '', agent, remote: true };
+        this.chat.messages.push(reply);
+      }
+      reply.agent ||= agent;
+      reply.modelId ||= modelId;
+      reply.modelLabel ||= modelLabel;
+      reply.inProgress = true;
+      reply.hostPid = process.pid;
+      this.turnId = turnId;
+      this.activeAssistantMessage = reply;
+      this.turnAgent = reply.agent || null;
+      this.turnModelId = reply.modelId || null;
+      this.turn = { agentId: reply.agent, modelLabel: reply.modelLabel, startedAt: Date.parse(reply.at) || Date.now(), remote: this.place.label };
+      this.deps.notifyHistory?.();
+      return reply;
+    }
+
+    eventFromThere(event: Json, turnId: string | null) {
+      if (this.disposed || !this.listening) return;
+      if (turnId && turnId === this.endedTurnId) return;
+      if (turnId && turnId !== this.turnId) {
+        // Started by the queue over there, or from another device.
+        if (event.type === 'turn_complete') { void this.pull(); return; }
+        this.openTurn(turnId, { agent: event.agent });
+        this.redraw();
+        void this.pull();
+      }
+      this.handleStreamEvent(event);
+    }
+
+    handleStreamEvent(event: Json) {
+      if (OWN_COMPUTER_ONLY.has(event.type)) return;
+      if (event.type === 'turn_complete') { this.turnEnded(event); return; }
+      if (event.type === 'error') {
+        const text = String(event.message || '').trim();
+        if (!text || !this.activeAssistantMessage || this.activeAssistantMessage.text.includes(text)) return;
+        const name = h.agentName(this.turnAgent || event.agent || '') || 'The agent';
+        super.handleStreamEvent({ type: 'delta', agent: this.turnAgent, text: `${this.activeAssistantMessage.text ? '\n\n' : ''}${name} error: ${text}` });
+        return;
+      }
+      if (event.type === 'upstream_error') { this.post({ ...event, autoRetry: null }); return; }
+      if (event.type === 'delta' && event.agyQuotaError) event = { ...event, agyQuotaError: undefined };
+      super.handleStreamEvent(event);
+    }
+
+    turnEnded(event: Json) {
+      const reply = this.activeAssistantMessage;
+      if (!reply) return;
+      this.flushDelta();
+      this.activeThought = h.finishThought(this.chat, this.activeThought, { interrupted: Boolean(event.interrupted) });
+      const at = this.chat.messages.indexOf(reply);
+      for (const entry of this.chat.messages.slice(at + 1)) if (entry.role === 'tool' && entry.done === false) entry.done = true;
+      delete reply.inProgress;
+      delete reply.hostPid;
+      reply.at = new Date().toISOString();
+      if (event.interrupted) reply.interrupted = true;
+      if (event.totalTokens) reply.tokens = event.totalTokens;
+      if (event.usage) reply.usage = event.usage;
+      const cost = event.costUsd || event.usage ? this.deps.getCostMeter?.()?.turnCost({ model: h.modelOption(reply.modelId)?.model, reportedUsd: event.costUsd, usage: event.usage }) : null;
+      if (cost?.usd > 0) {
+        reply.apiCost = { usd: cost.usd, source: cost.source, model: h.modelOption(reply.modelId)?.model };
+        this.chat.apiCostUsd = (this.chat.apiCostUsd || 0) + cost.usd;
+      }
+      this.settle(reply, { interrupted: Boolean(event.interrupted) });
+      this.postEvent({ ...event, chatCostUsd: this.chat.apiCostUsd });
+      for (const observer of [...(this.routineObservers || [])]) { try { observer(event, this); } catch { /* theirs to handle */ } }
+      this.deps.onTelegramEvent?.(this, event);
+      this.afterTurn(!event.interrupted);
+    }
+
+    /** Leaves the running state and saves. */
+    settle(reply: Json, { interrupted = false }: Json = {}) {
+      this.endedTurnId = this.turnId;
+      this.turnId = null;
+      this.turn = null;
+      this.turnAgent = null;
+      this.activeAssistantMessage = null;
+      this.activeThought = null;
+      this.runningTools.clear();
+      this.pending.clear();
+      this.chat.lastRunAt = new Date().toISOString();
+      this.chat.taskState = h.taskState(this.chat.messages);
+      this.save();
+      if (!interrupted && !this.queue.length && reply) this.deps.notify?.(reply.agent, h.lastText(reply, this.chat.messages), this.chat.title, { chime: true });
+    }
+
+    afterTurn(finished: boolean) {
+      void this.pull();
+      if (finished && this.place.code) void this.lookAtResult();
+      const manager = this.deps.chatWindowManager;
+      setTimeout(() => { manager?.release?.(this); this.deps.notifyHistory?.(); }, 0);
+    }
+
+    // --- What the hub has saved ----------------------------------------------------------------
+
+    /** Brings this chat up to date. Calls during a running one lead to exactly one more. */
+    pull(): Promise<void> {
+      if (this.pulling) { this.pullAgain = true; return this.pulling; }
+      this.pulling = (async () => {
+        do {
+          this.pullAgain = false;
+          await this.pullOnce();
+        } while (this.pullAgain && this.online && !this.disposed);
+      })().catch((error) => {
+        if (codeOf(error) === 'CHAT_UNKNOWN') this.rev = 0;
+        else if (this.online) h.log.warn('remote', `Could not read chat ${this.chat.id}: ${textOf(error)}`);
+      }).finally(() => { this.pulling = null; });
+      return this.pulling!;
+    }
+
+    async pullOnce() {
+      if (!this.online || this.disposed) return;
+      const there = await this.link.call('clanker/hub.chat', { chatId: this.chat.id, ...(this.rev ? { have: this.rev } : {}) });
+      if (this.disposed || there.unchanged) return;
+      const live: string | null = there.running?.turnId || null;
+      this.rev = live ? 0 : there.rev;
+      const shown = this.turnId;
+      let changed = mergeMessages(this.chat, there.chat.messages || [], live);
+      if (shown && shown !== live && this.turnId === shown) {
+        const saved = this.chat.messages.find((entry: Json) => entry.id === shown);
+        if (saved && !saved.inProgress) {
+          // It ended while the line was down.
+          this.settle(saved, { interrupted: saved.interrupted });
+          this.post({ type: 'turn_complete', agent: saved.agent, chatId: this.chat.id });
+          if (this.place.code) void this.lookAtResult();
+          changed = true;
+        }
+      }
+      if (live && live === this.turnId) {
+        const saved = (there.chat.messages || []).find((entry: Json) => entry.id === live);
+        const reply = this.activeAssistantMessage;
+        if (saved && reply && (!reply.modelLabel || !reply.modelId)) {
+          this.openTurn(live, saved);
+          reply.at = saved.at;
+          changed = true;
+        }
+      } else if (live && this.listening && live !== this.endedTurnId) {
+        // It began before this chat was listening; the snapshot has its beginning.
+        this.listening = false;
+        void this.listen().catch(() => {});
+      }
+      this.adoptWaiting(there.waiting || []);
+      if (JSON.stringify(there.chat.suggestions || []) !== JSON.stringify(this.chat.suggestions || [])) {
+        this.chat.suggestions = there.chat.suggestions || [];
+        this.postPlace();
+      }
+      if (there.chat.queueError && there.chat.queueError !== this.place.queueError) this.post({ type: 'notice', text: `A waiting message could not start on ${this.label}: ${there.chat.queueError}` });
+      this.chat.place = { ...this.place, opened: true, queueError: there.chat.queueError || undefined };
+      const queueChanged = this.adoptQueue(there.chat.queue || [], there.chat.queuePaused === true);
+      if (changed || queueChanged) this.checkpointSoon();
+      if (changed) this.redraw();
+    }
+
+    /** Cards that were asked or answered while this computer was away, or on another device. */
+    adoptWaiting(waiting: Json[]) {
+      const open = new Set(waiting.map((event) => event.actionId));
+      for (const actionId of [...this.pending.keys()]) if (!open.has(actionId)) { this.pending.delete(actionId); this.post({ type: 'approval_cancelled', actionId }); }
+      for (const event of waiting) if (event.actionId && !this.pending.has(event.actionId) && this.turn) super.handleStreamEvent(event);
+    }
+
+    adoptQueue(items: Json[], paused: boolean): boolean {
+      const before = JSON.stringify([this.queue, this.queuePaused]);
+      const own = this.queue.filter((turn: Json) => !turn.queued);
+      this.queue = [...own, ...queueFromHub(items, this.queue.filter((turn: Json) => turn.queued), this.sent)];
+      // A pause pressed here and not sent yet stays.
+      if (this.queuePaused === this.hubQueue.paused) this.queuePaused = paused;
+      this.hubQueue = { order: items.map((item) => item.id), paused };
+      if (JSON.stringify([this.queue, this.queuePaused]) === before) return false;
+      this.fromHub = true;
+      try { super.queueChanged(); } finally { this.fromHub = false; }
+      return true;
+    }
+
+    // --- Sending -------------------------------------------------------------------------------
+
+    /** A model whose tool is installed and signed in over there. */
+    async modelThere(modelId: string): Promise<Json> {
+      const info = await this.link.describe();
+      const tools = new Map((info.tools || []).map((tool: Json) => [tool.agent, tool]));
+      const usable = (agent: string) => tools.has(agent) && (tools.get(agent) as Json).signedIn !== false;
+      if (modelId && modelId !== 'auto') {
+        const option = h.modelOption(modelId);
+        if (!option) throw new Error('This model is not available any more. Choose another one.');
+        const name = h.agentName(option.agent) || option.agent;
+        if (!tools.has(option.agent)) throw new Error(`${name} is not installed on ${this.label}. Install it there, or choose another model.`);
+        if (!usable(option.agent)) throw new Error(`${name} is not signed in on ${this.label}. Sign in there once, or choose another model.`);
+        return option;
+      }
+      const agent = [this.chat.context?.agent, ...h.favoriteAgents()].find((name) => name && usable(name) && h.defaultModel(name));
+      if (!agent) throw new Error(`No tool is signed in on ${this.label}. Sign in to one there first.`);
+      return h.defaultModel(agent)!;
+    }
+
+    async uploads(list: string[]): Promise<string[]> {
+      const there: string[] = [];
+      for (const file of list) {
+        const stat = fs.statSync(file);
+        const key = `${file}:${stat.size}:${stat.mtimeMs}`;
+        if (!this.files.has(key)) this.files.set(key, (await this.deps.remoteNodes.call('clanker/nodes.sendFile', { nodeId: this.place.nodeId, chatId: this.chat.id, path: file })).path);
+        there.push(this.files.get(key)!);
+      }
+      return there;
+    }
+
+    async paramsFor(message: Json, option: Json): Promise<Json> {
+      return {
+        chatId: this.chat.id, id: message.id, text: message.text,
+        prompt: h.promptFor(this, message.text, option, message),
+        agent: option.agent, model: option.model, modelId: option.id, modelLabel: option.label, ...(option.effort ? { effort: option.effort } : {}),
+        permissionMode: h.permissionFor(this, option),
+        planMode: Boolean(message.planMode),
+        ...(this.place.cwd ? { cwd: this.place.cwd } : {}),
+        attachments: await this.uploads(h.attachments(this, message.attachments)),
+      };
+    }
+
+    /** Sends the folder as it is now, uncommitted work included. Later edits here are merged into the work over there. */
+    async sendCode() {
+      let done: Json;
+      try {
+        done = await this.deps.remoteNodes.call('clanker/nodes.sendCode', { nodeId: this.place.nodeId, dir: this.deps.workspaceDir, chatId: this.chat.id, name: this.deps.projects?.get(this.chat.projectId)?.name || '' });
+      } catch (error) {
+        if (codeOf(error) === 'CHAT_RUNNING') return; // started from another device; files do not change under a working agent
+        if (codeOf(error) !== 'NO_REPO') throw error;
+        if (this.place.code !== false) this.post({ type: 'notice', text: `${textOf(error)} The agent on ${this.label} answers without your files.` });
+        this.chat.place = { ...this.place, code: false };
+        return;
+      }
+      const skipped = (done.skipped || []).map((item: Json) => item.path || item);
+      if (done.conflicts?.length) this.post({ type: 'notice', text: `${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and on ${this.label}, so your newest edits were not sent: ${done.conflicts.slice(0, 5).join(', ')}. Bring the changes here first.` });
+      else if (skipped.length && !this.place.code) this.post({ type: 'notice', text: `Not sent to ${this.label}, because they are secret, very large or their own repository: ${skipped.slice(0, 6).join(', ')}${skipped.length > 6 ? ` and ${skipped.length - 6} more` : ''}.` });
+      this.chat.place = { ...this.place, code: true, cwd: done.cwd, branch: done.place?.branch, sentAt: Date.now() };
+    }
+
+    async openThere() {
+      const title = this.chat.title || undefined;
+      if (this.place.opened && title === this.place.title) return;
+      const messages = this.place.opened ? [] : messagesForHub(this.chat, () => crypto.randomUUID());
+      await this.link.call('clanker/hub.open', { chatId: this.chat.id, ...(title ? { title } : {}), messages, project: this.deps.projects?.get(this.chat.projectId)?.name || undefined });
+      this.chat.place = { ...this.place, opened: true, title };
+    }
+
+    async startTurn(message: Json, { origin = null }: Json = {}) {
+      const text = String(message.text || '').trim();
+      if (!text) return;
+      if (/^\/compact(?:\s|$)/i.test(text)) throw new Error('Clanker manages compaction automatically.');
+      this.requireProject();
+      const verdict = await this.promptAllowed(text, message, { allowCommands: true });
+      if (verdict.blocked) {
+        this.post({ type: 'notice', text: verdict.reason });
+        this.post({ type: 'turn_complete' });
+        return false;
+      }
+      const busy = this.turn || this.starting;
+      if (message.steer === false && (busy || this.queuePaused || this.queue.length)) { this.enqueue({ ...message, text, id: message.id || crypto.randomUUID(), queued: true }); return; }
+      const version = ++this.startVersion;
+      this.starting = true;
+      message = { ...message, text, id: message.id || crypto.randomUUID(), context: verdict.context };
+      try {
+        const reach = `Connecting to ${this.label}…`;
+        await this.gate('remote', reach, this.link.ready());
+        const paused = this.queuePaused;
+        if (this.turn) await this.gate('remote', `Stopping the running turn on ${this.label}…`, this.stopAndWait());
+        const option = await this.gate('remote', reach, this.modelThere(message.modelId || this.host?.activeModelId || this.chat.modelId || 'auto'));
+        await this.gate('remote', `Sending your files to ${this.label}…`, this.sendCode());
+        await this.openThere();
+        const params = await this.gate('remote', `Sending your files to ${this.label}…`, this.paramsFor(message, option));
+        if (version !== this.startVersion) { this.post({ type: 'turn_complete' }); return false; }
+        const sent = await this.link.call('clanker/hub.send', params);
+        this.chat.modelId = message.modelId || option.id;
+        for (const host of this.hosts) { host.lastRoutedAgent = option.agent; host.selectModel?.(this.chat.modelId); }
+        this.post({ type: 'setActive', modelId: this.chat.modelId });
+        if (sent.state === 'started') this.begun(message, option, sent.turnId, origin);
+        else { this.save(); this.redraw(); }
+        if (!paused && this.queue.length) { this.queuePaused = false; this.queueChanged(); }
+        void this.pull();
+        return true;
+      } catch (error) {
+        if (!isUnreachable(error)) throw error;
+        this.queue.unshift({ id: message.id, text, modelId: message.modelId, attachments: h.attachments(this, message.attachments), planMode: Boolean(message.planMode), queued: true });
+        this.queueChanged();
+        this.redraw();
+        this.post({ type: 'turn_complete' });
+        this.post({ type: 'notice', text: `${this.label} cannot be reached: ${textOf(error)} Your message is waiting and goes out when the connection is back.` });
+        return false;
+      } finally {
+        if (version === this.startVersion) this.starting = false;
+        if (this.queue.length) void this.pushQueue();
+      }
+    }
+
+    /** Shows the message and its reply. The first words may have arrived before the answer to our request. */
+    begun(message: Json, option: Json, turnId: string, origin: any) {
+      const user = {
+        role: 'user', id: message.id, text: message.text, at: new Date().toISOString(), agent: option.agent, modelId: message.modelId || option.id,
+        attachments: h.attachments(this, message.attachments),
+        ...(message.clientTurnId ? { clientTurnId: message.clientTurnId } : {}), ...(message.scheduled ? { scheduled: true } : {}), ...(message.planMode ? { planMode: true } : {}),
+      };
+      const messages = this.chat.messages;
+      const mine = messages.findIndex((entry: Json) => entry.id === message.id);
+      const reply = messages.findIndex((entry: Json) => entry.id === turnId);
+      if (mine >= 0) messages[mine] = { ...messages[mine], ...user };
+      else messages.splice(reply >= 0 ? reply : messages.length, 0, user);
+      const ended = turnId === this.endedTurnId || (reply >= 0 && !messages[messages.findIndex((entry: Json) => entry.id === turnId)].inProgress);
+      if (!ended) this.openTurn(turnId, { agent: option.agent, modelId: option.id, modelLabel: option.label });
+      if (user.clientTurnId || user.scheduled) for (const host of this.hosts) host.panel.webview.postMessage({ type: 'userMessage', clientTurnId: user.clientTurnId, text: user.text, at: user.at, scheduled: Boolean(user.scheduled), files: host.webviewFiles(user.attachments) });
+      if (reply >= 0) this.redraw();
+      else {
+        this.post({ type: 'routing', agentId: option.agent, modelLabel: option.label, remote: this.label });
+        this.syncWindows(origin);
+      }
+      this.save();
+      this.considerWorkContext?.();
+      this.deps.notifyHistory?.();
+    }
+
+    async stopAndWait() {
+      const turnId = this.turnId;
+      await this.link.call('clanker/hub.stop', { chatId: this.chat.id });
+      const until = Date.now() + 15_000;
+      while (this.turnId === turnId && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50));
+      if (this.turnId === turnId) throw new Error(`The running turn on ${this.label} did not stop. Try again in a moment.`);
+    }
+
+    stop() {
+      this.startVersion++;
+      this.starting = false;
+      if (this.queue.length) this.pauseQueue(true);
+      if (!this.turn) return;
+      if (!this.online) { this.post({ type: 'notice', text: `${this.label} cannot be reached, so the turn there keeps running. Stop it again when the connection is back.` }); return; }
+      this.link.call('clanker/hub.stop', { chatId: this.chat.id }).catch((error: unknown) => this.post({ type: 'notice', text: `Could not stop the turn on ${this.label}: ${textOf(error)}` }));
+    }
+
+    /** Joins the running turn. An agent that cannot take it in the middle gets it right after. */
+    async steerWithoutInterrupt(message: Json) {
+      const text = String(message?.text || '').trim();
+      if (!text) return false;
+      if (!this.turn) return this.startTurn({ ...message, text, steer: true });
+      const verdict = await this.promptAllowed(text, message, { allowCommands: true });
+      if (verdict.blocked) { this.post({ type: 'notice', text: verdict.reason }); return false; }
+      const id = String(message.exchangeId || crypto.randomUUID());
+      const attachments = h.attachments(this, message.attachments);
+      try {
+        const sent = await this.link.call('clanker/hub.send', { chatId: this.chat.id, id, text, attachments: await this.uploads(attachments), steer: true });
+        this.post({ type: 'sideExchangeStart', id, prompt: text, mode: 'steer', agent: this.turnAgent || '', modelLabel: this.activeAssistantMessage?.modelLabel || '' });
+        this.post({ type: 'sideExchangeUpdate', id, status: 'injected', note: sent.state === 'steered' ? `Delivered to ${h.agentName(this.turnAgent || '') || 'the running turn'} on ${this.label}` : `Waiting on ${this.label}` });
+      } catch (error) {
+        this.enqueue({ ...message, id, text, attachments, queued: true });
+        this.post({ type: 'notice', text: `Could not reach the running turn on ${this.label}: ${textOf(error)} The message is in the queue.` });
+      }
+      return true;
+    }
+
+    /** Answers an approval or a question over there. When that fails the card comes back. */
+    answerThere(actionId: string, method: string, params: Json): boolean {
+      const card = this.pending.get(actionId);
+      if (!card) return false;
+      if (!this.online) {
+        this.post({ type: 'notice', text: `${this.label} cannot be reached. Answer again when the connection is back.` });
+        setTimeout(() => this.redraw(), 0);
+        return false;
+      }
+      this.link.call(method, { chatId: this.chat.id, ...params }).catch((error: unknown) => {
+        this.post({ type: 'notice', text: `The answer did not reach ${this.label}: ${textOf(error)}` });
+        if (this.turn) { this.pending.set(actionId, card); this.redraw(); }
+      });
+      return true;
+    }
+
+    // --- The queue -----------------------------------------------------------------------------
+
+    drain() {
+      if (this.disposed) return;
+      const next = this.queue[0];
+      if (next && !next.queued) {
+        // A scheduled prompt that is due. The hub takes it from here, behind whatever runs.
+        this.queue.shift();
+        this.queue.push({ ...next, id: next.id || crypto.randomUUID(), queued: true });
+        this.queueChanged();
+        return;
+      }
+      void this.pushQueue();
+    }
+
+    queueChanged(options?: Json) {
+      super.queueChanged(options);
+      if (!this.fromHub) void this.pushQueue();
+    }
+
+    pushQueue(): Promise<void> {
+      if (this.pushing) { this.pushAgain = true; return this.pushing; }
+      this.pushing = (async () => {
+        do {
+          this.pushAgain = false;
+          await this.pushOnce();
+        } while (this.pushAgain && this.online && !this.disposed);
+      })().catch((error) => {
+        if (isUnreachable(error)) return; // `connected` tries again
+        this.queuePaused = true;
+        this.fromHub = true;
+        try { super.queueChanged(); } finally { this.fromHub = false; }
+        this.post({ type: 'notice', text: `A waiting message could not be sent to ${this.label}: ${textOf(error)} The queue is paused.` });
+      }).finally(() => { this.pushing = null; });
+      return this.pushing!;
+    }
+
+    async pushOnce() {
+      if (!this.online || this.disposed || this.starting) return;
+      const plan = planQueue(this.queue, this.queuePaused, this.sent, this.hubQueue);
+      if (!plan.send.length && !plan.put.length && !plan.remove.length && !plan.order && plan.paused === null) return;
+      if (plan.send.length && !this.turn) await this.sendCode();
+      if (plan.send.length) await this.openThere();
+      // Removing and pausing come first: nothing may start that was just taken back.
+      if (plan.remove.length || plan.paused === true) {
+        await this.link.call('clanker/hub.update', { chatId: this.chat.id, ...(plan.remove.length ? { remove: plan.remove } : {}), ...(plan.paused === true ? { paused: true } : {}) });
+        for (const id of plan.remove) this.sent.delete(id);
+        this.hubQueue = { order: this.hubQueue.order.filter((id: string) => !plan.remove.includes(id)), paused: plan.paused === true ? true : this.hubQueue.paused };
+      }
+      const params = async (turn: Json) => ({
+        ...await this.paramsFor(turn, await this.modelThere(turn.modelId || this.chat.modelId || 'auto')),
+        queue: true, ...(turn.editing || turn.scheduling ? { hold: true } : {}), ...(turn.pauseBefore ? { pauseBefore: true } : {}),
+      });
+      const told = (turn: Json, key: string) => { this.sent.set(turn.id, key); turn.hubKey = key; };
+      for (const turn of plan.send) {
+        if (!this.queue.includes(turn)) continue; // taken back meanwhile
+        const key = queueKey(turn);
+        await this.link.call('clanker/hub.send', await params(turn));
+        told(turn, key);
+        if (!this.hubQueue.order.includes(turn.id)) this.hubQueue.order.push(turn.id);
+      }
+      const put: Json[] = [];
+      for (const turn of plan.put) { const key = queueKey(turn); put.push(await params(turn)); told(turn, key); }
+      const update = { ...(put.length ? { put } : {}), ...(plan.order ? { order: plan.order } : {}), ...(plan.paused === false ? { paused: false } : {}) };
+      if (Object.keys(update).length) {
+        await this.link.call('clanker/hub.update', { chatId: this.chat.id, ...update });
+        if (plan.order) this.hubQueue.order = plan.order;
+        if (plan.paused === false) this.hubQueue.paused = false;
+      }
+      await this.pull();
+    }
+
+    // --- The code ------------------------------------------------------------------------------
+
+    codeParams() { return { nodeId: this.place.nodeId, dir: this.deps.workspaceDir, chatId: this.chat.id }; }
+
+    /** Fetches what changed over there. Your folder stays as it is until you bring the changes in. */
+    async lookAtResult() {
+      try {
+        const got = await this.deps.remoteNodes.call('clanker/nodes.fetchCode', this.codeParams());
+        const files = (got.changes || []).map((change: Json) => ({ path: change.path, status: change.status, added: change.added, removed: change.removed }));
+        const same = this.place.applied?.commit === got.result;
+        this.chat.place = { ...this.place, result: files.length ? { commit: got.result, count: files.length, files: files.slice(0, 200), at: Date.now(), applied: same } : null };
+        this.save();
+        this.postPlace();
+        return this.place.result;
+      } catch (error) {
+        h.log.warn('remote', `Could not fetch the changes of chat ${this.chat.id}: ${textOf(error)}`);
+        return null;
+      }
+    }
+
+    async applyResult(): Promise<Json> {
+      const result = await this.lookAtResult();
+      if (!result) return { applied: false, conflicts: [], message: `There are no changes on ${this.label} to bring here.` };
+      const done = await this.deps.remoteNodes.call('clanker/nodes.applyCode', this.codeParams());
+      if (done.applied) {
+        this.chat.place = { ...this.place, applied: { commit: result.commit, count: result.count, at: Date.now() }, result: { ...result, applied: true } };
+        this.save();
+      }
+      this.postPlace();
+      return done;
+    }
+
+    async undoApplied(): Promise<Json> {
+      const done = await this.deps.remoteNodes.call('clanker/nodes.undoCode', this.codeParams());
+      if (done.applied) {
+        this.chat.place = { ...this.place, applied: null, result: this.place.result ? { ...this.place.result, applied: false } : null };
+        this.save();
+      }
+      this.postPlace();
+      return done;
+    }
+
+    /** The chat goes somewhere else: nothing may start over there any more, and the work done there comes here. */
+    async leave({ withoutChanges = false }: Json = {}) {
+      if (withoutChanges) {
+        if (this.online) await this.link.call('clanker/hub.update', { chatId: this.chat.id, remove: this.hubQueue.order }).catch(() => {});
+        return;
+      }
+      await this.link.ready();
+      await this.pull();
+      if (this.turn) throw new Error(`A turn is running on ${this.label}. Stop it or wait for it.`);
+      if (this.hubQueue.order.length) await this.link.call('clanker/hub.update', { chatId: this.chat.id, remove: this.hubQueue.order });
+      if (!this.place.code || this.place.result?.applied) return;
+      const done = await this.applyResult();
+      if (done.conflicts?.length) throw Object.assign(new Error(`${done.conflicts.length === 1 ? 'One file was' : `${done.conflicts.length} files were`} changed both here and on ${this.label}: ${done.conflicts.slice(0, 5).join(', ')}.`), { code: 'CONFLICTS', conflicts: done.conflicts });
+    }
+
+    async decideSuggestion({ id, accept, text }: Json) {
+      await this.gate('remote', `Connecting to ${this.label}…`, this.link.ready());
+      if (accept && !this.turn) await this.sendCode();
+      await this.link.call('clanker/hub.decide', { chatId: this.chat.id, id, accept: Boolean(accept), ...(text ? { text } : {}) });
+      await this.pull();
+    }
+  };
+}
+
+module.exports = { makeRemoteChatRun, RemoteEngine, isUnreachable };

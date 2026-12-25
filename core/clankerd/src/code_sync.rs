@@ -21,6 +21,7 @@ use crate::hub_code::{
 };
 use crate::nodes::NodeLink;
 
+pub const ERR_NO_REPO: &str = "NO_REPO";
 pub const METHOD_CODE_KNOWN: &str = "clanker/code.known";
 pub const METHOD_CODE_PUT: &str = "clanker/code.put";
 pub const METHOD_CODE_PREPARE: &str = "clanker/code.prepare";
@@ -65,6 +66,17 @@ fn from_value<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, RpcErro
     serde_json::from_value(value).map_err(code_err)
 }
 
+/// The client may still talk to the agent there, only without this folder's code.
+fn no_repo(e: code::CodeError) -> RpcError {
+    let expected = e.0.starts_with("This folder is not a Git repository")
+        || e.0.starts_with("This repository has no commits yet");
+    if expected {
+        RpcError::new(ERR_NO_REPO, e.0)
+    } else {
+        code_err(e)
+    }
+}
+
 /// Uploads a file in chunks and returns its id on the hub.
 pub fn upload(link: &mut NodeLink, file: &Path) -> Result<String, RpcError> {
     let mut source = fs::File::open(file).map_err(code_err)?;
@@ -97,8 +109,8 @@ pub fn upload(link: &mut NodeLink, file: &Path) -> Result<String, RpcError> {
 
 pub fn send(link: &mut NodeLink, params: &SyncParams) -> Result<Value, RpcError> {
     let dir = params.check()?;
-    let root = code::repo_root(&dir).map_err(code_err)?;
-    let project = code::project_key(&root).map_err(code_err)?;
+    let root = code::repo_root(&dir).map_err(no_repo)?;
+    let project = code::project_key(&root).map_err(no_repo)?;
     let snap = code::snapshot(&root, "Clanker: sent from another computer").map_err(code_err)?;
     let commits = code::recent_commits(&root, &snap.commit, 400).map_err(code_err)?;
     let known: KnownResult = from_value(link.call(

@@ -1,0 +1,246 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const Module = require('node:module');
+const path = require('node:path');
+require('./model-fixture.ts').seedModels();
+const { remoteWorld, findClankerd, until } = require('./remote-world.ts');
+const { ChatStore } = require('../lib/chat-store.ts');
+const { ChatRecovery } = require('../lib/chat-recovery.ts');
+const { mergeMessages, showSnapshot, messagesForHub, planQueue, queueFromHub, queueKey } = require('../lib/remote-chat.ts');
+
+const load = Module._load;
+let ChatWindowManager;
+try {
+  Module._load = function (request, ...args) {
+    if (request !== 'vscode') return load.call(this, request, ...args);
+    return {
+      ViewColumn: { Beside: -2 }, Uri: { joinPath: (...parts) => parts.join('/'), file: (p) => p }, env: { language: 'en' },
+      workspace: { isTrusted: true, getConfiguration: () => ({ get: (_key, fallback) => fallback }) },
+      window: { showInformationMessage: () => {} },
+    };
+  };
+  ({ ChatWindowManager } = require('../extension.ts'));
+} finally { Module._load = load; }
+
+const roles = (chat) => chat.messages.map((entry) => entry.role);
+
+test('a reply that ended while nobody listened replaces the half that was shown', () => {
+  const chat = { messages: [
+    { role: 'user', id: 'u0', text: 'before' }, { role: 'assistant', id: 'a0', text: 'old' },
+    { role: 'user', id: 'u1', text: 'go', attachments: ['/here/a.png'] },
+    { role: 'assistant', id: 't1', text: 'half', agent: 'claude', inProgress: true, hostPid: 1 },
+    { role: 'tool', event: { toolId: 'x' }, offset: 4, done: false },
+  ] };
+  const hub = [
+    { role: 'user', id: 'u0', text: 'before' }, { role: 'assistant', id: 'a0', text: 'old' },
+    { role: 'user', id: 'u1', text: 'go' },
+    { role: 'assistant', id: 't1', text: 'half and whole', agent: 'claude', at: 'later', tools: [{ toolId: 'x', name: 'Bash', command: 'ls', output: 'ok', done: true, offset: 4 }], thoughts: ['hm'], thoughtOffsets: [4] },
+    { role: 'user', id: 'u2', text: 'from the phone', from: 'Phone' },
+    { role: 'assistant', id: 't2', text: '', agent: 'claude', inProgress: true },
+  ];
+  assert.equal(mergeMessages(chat, hub, 't2'), true);
+  assert.deepEqual(roles(chat), ['user', 'assistant', 'user', 'assistant', 'thought', 'tool', 'user']);
+  assert.equal(chat.messages[3].text, 'half and whole');
+  assert.equal('inProgress' in chat.messages[3] || 'hostPid' in chat.messages[3], false);
+  assert.equal(chat.messages[5].event.output, 'ok');
+  assert.deepEqual(chat.messages[2].attachments, ['/here/a.png'], 'what only this computer knows stays');
+  assert.equal(chat.messages[6].from, 'Phone');
+  assert.equal(mergeMessages(chat, hub, 't2'), false, 'the same again changes nothing');
+});
+
+test('the running reply is only ever filled from the live connection', () => {
+  const chat = { messages: [{ role: 'user', id: 'u', text: 'go' }, { role: 'assistant', id: 't', text: 'live text', inProgress: true }] };
+  assert.equal(mergeMessages(chat, [{ role: 'user', id: 'u', text: 'go' }, { role: 'assistant', id: 't', text: 'old', inProgress: true }], 't'), false);
+  assert.equal(chat.messages[1].text, 'live text');
+  showSnapshot(chat, chat.messages[1], { text: 'live text and more', tools: [{ toolId: 'x', name: 'Bash', done: false, offset: 9 }] });
+  assert.equal(chat.messages[1].text, 'live text and more');
+  assert.equal(chat.messages[2].done, false);
+});
+
+test('only finished words go to the other computer', () => {
+  let n = 0;
+  const chat = { messages: [{ role: 'user', text: 'a' }, { role: 'assistant', text: 'b', id: 'kept', agent: 'codex' }, { role: 'tool', event: {} }, { role: 'assistant', text: 'c', inProgress: true }, { role: 'user', text: ' ' }] };
+  const out = messagesForHub(chat, () => `new-${++n}`);
+  assert.deepEqual(out.map((entry) => entry.id), ['new-1', 'kept']);
+  assert.equal(chat.messages[0].id, 'new-1', 'the id stays, so the message is recognised later');
+});
+
+test('the queue is changed there only where it differs', () => {
+  const turn = (id, extra = {}) => ({ id, text: id, queued: true, modelId: 'm', ...extra });
+  const sent = new Map([['a', queueKey(turn('a'))], ['b', queueKey(turn('b'))], ['gone', 'x']]);
+  const hub = { order: ['a', 'b', 'phone'], paused: false };
+  let plan = planQueue([turn('a'), turn('b'), turn('phone')], false, sent, hub);
+  assert.deepEqual(plan, { send: [turn('phone')], put: [], remove: [], order: null, paused: null }, 'an entry nobody noted yet is offered; the hub knows its id');
+  sent.set('phone', queueKey(turn('phone')));
+  plan = planQueue([turn('c'), turn('b', { text: 'new words' }), turn('phone')], true, sent, hub);
+  assert.deepEqual([plan.send.map((t) => t.id), plan.put.map((t) => t.id), plan.remove, plan.order, plan.paused], [['c'], ['b'], ['a'], ['c', 'b', 'phone'], true]);
+  sent.delete('phone');
+  const mine = [turn('a', { promptTitle: 'Title' }), turn('b'), turn('fresh')];
+  const list = queueFromHub([{ id: 'b', text: 'b' }, { id: 'phone', text: 'hello', modelId: 'm' }], mine, sent);
+  assert.deepEqual(list.map((t) => t.id), ['b', 'phone', 'fresh'], 'started ones leave, unsent ones stay');
+  assert.deepEqual([...sent.keys()].sort(), ['b', 'phone']);
+  assert.deepEqual(queueFromHub([{ id: 'b', text: 'b' }, { id: 'phone', text: 'edited there', modelId: 'm' }], list.filter((t) => t.id !== 'b'), sent).map((t) => t.text), ['edited there', 'fresh'], 'taken back here, changed there');
+});
+
+const binary = process.platform === 'win32' ? null : findClankerd();
+// Each scene has its own two computers, so they run side by side.
+const scenes = [];
+const scene = (name, run) => scenes.push([name, run]);
+
+async function chatOnServer(t) {
+  const world = await remoteWorld(t, binary);
+  const repo = world.repo();
+  const session = path.join(world.dir, 'session');
+  const recovery = new ChatRecovery(session, path.join(world.dir, 'recovery'));
+  const store = new ChatStore(session, recovery);
+  const manager = new ChatWindowManager(null, {
+    chatStore: store, workspaceDir: repo, sessionDir: session, attachmentsDir: path.join(session, 'attachments'), remoteNodes: world.nodes,
+    getModels: () => ({}), getPermissionMode: () => 'fullAccess', notifyHistory: () => {},
+  });
+  t.after(async () => {
+    for (const run of manager.runs.values()) run.streamEngine.dispose();
+    manager.dispose();
+    store.flush();
+    await recovery.flush().catch(() => {});
+  });
+  const posts = [];
+  const host = (run) => {
+    const window = { panel: { webview: { postMessage: (message) => posts.push(message) } }, replays: 0, replay() { this.replays++; }, postTurnQueue() {}, selectModel() {}, webviewFiles: (f) => f, attach(next) { this.run = next; next.hosts.add(this); } };
+    run.hosts.add(window);
+    window.run = run;
+    return window;
+  };
+  const chat = store.save({ ...store.create(), title: 'Try it', messages: [{ role: 'user', text: 'What is this?', at: '2026-12-01T10:00:00Z' }, { role: 'assistant', text: 'A test project.', agent: 'codex', at: '2026-12-01T10:00:01Z' }] });
+  const window = host(manager.runFor(chat.id));
+  const run = await manager.setChatPlace(chat.id, world.node.id);
+  const notices = () => posts.filter((message) => message.type === 'notice').map((message) => message.text);
+  return { world, repo, store, manager, run, window, posts, notices, idle: (r = run) => until(() => !r.turn && !r.starting && !r.pulling, 'the turn to end') };
+}
+const claude = () => require('../lib/model-catalog.ts').MODEL_CATALOG.find((model) => model.agent === 'claude').id;
+
+scene('a chat moves to another computer, works there and brings its changes home', async (t) => {
+  const { world, repo, manager, run, window, posts, idle } = await chatOnServer(t);
+  assert.equal(window.run, run, 'the window shows the moved chat');
+  fs.writeFileSync(path.join(repo, 'a.txt'), 'one\nnot committed\n');
+  fs.writeFileSync(path.join(repo, '.env'), 'KEY=1\n');
+  await run.startTurn({ text: 'make the thing', modelId: claude(), clientTurnId: 'c1' }, { origin: window });
+  await idle();
+  assert.deepEqual(roles(run.chat), ['user', 'assistant', 'user', 'assistant', 'tool']);
+  const reply = run.chat.messages[3];
+  assert.equal(reply.text, 'Grüße 🚀 first. \n\nSecond.');
+  assert.equal(run.chat.messages[4].offset, 'Grüße 🚀 first. '.length);
+  assert.equal(run.chat.messages[4].event.output, 'thing made');
+  assert.equal(reply.inProgress, undefined);
+  assert.match(world.read('input.log'), /A test project\./, 'the agent there knows what was said here');
+  assert.ok(posts.some((message) => message.type === 'delta') && posts.some((message) => message.type === 'turn_complete'));
+
+  await until(() => run.chat.place.result, 'the result');
+  assert.deepEqual(run.chat.place.result.files.map((file) => file.path), ['agent.txt']);
+  assert.equal(fs.existsSync(path.join(repo, 'agent.txt')), false, 'nothing changes here by itself');
+  assert.equal((await run.applyResult()).applied, true);
+  assert.equal(fs.readFileSync(path.join(repo, 'agent.txt'), 'utf8'), 'made by the agent\n');
+  assert.equal(fs.readFileSync(path.join(repo, 'a.txt'), 'utf8'), 'one\nnot committed\n');
+  assert.equal((await run.undoApplied()).applied, true);
+  assert.equal(fs.existsSync(path.join(repo, 'agent.txt')), false);
+
+  const back = await manager.setChatPlace(run.chat.id, null);
+  assert.equal(back.chat.place, undefined);
+  assert.equal(window.run, back);
+  assert.equal(fs.existsSync(path.join(repo, 'agent.txt')), true, 'coming home brings the changes along');
+});
+
+scene('the line breaks during a turn and the queue goes on without this computer', async (t) => {
+  const { world, manager, run, store, idle, posts } = await chatOnServer(t);
+  const model = claude();
+  await run.startTurn({ text: 'please-wait', modelId: model });
+  await until(() => run.chat.messages.some((entry) => entry.role === 'tool'), 'the first step');
+  run.enqueue({ id: 'q1', text: 'and then this', modelId: model, queued: true });
+  await until(() => run.sent.has('q1') && !run.pushing, 'the queue to arrive there');
+
+  world.cut({ down: true });
+  await until(() => !run.online, 'the loss to be noticed');
+  assert.ok(run.turn, 'the turn still counts as running');
+  world.go();
+  await until(() => world.read('input.log').includes('and then this'), 'the second turn there');
+  world.up();
+  await run.link.retryNow();
+  await until(() => run.chat.messages.filter((entry) => entry.role === 'assistant').length === 3 && !run.turn, 'both replies');
+  await idle();
+  const said = run.chat.messages.filter((entry) => entry.role !== 'tool').map((entry) => entry.text);
+  assert.deepEqual(said.slice(2), ['please-wait', 'Grüße 🚀 first. \n\nSecond.', 'and then this', 'Grüße 🚀 first. \n\nSecond.']);
+  assert.equal(run.queue.length, 0);
+  assert.ok(posts.some((message) => message.type === 'turn_complete'));
+
+  // The editor restarts in the middle of a turn.
+  await run.startTurn({ text: 'please-wait again', modelId: model });
+  await until(() => run.activeAssistantMessage?.text, 'its first words');
+  run.save();
+  run.streamEngine.dispose();
+  manager.runs.delete(run.chat.id);
+  assert.ok(store.list().find((chat) => chat.id === run.chat.id).recoveryPending);
+  const again = manager.runFor(run.chat.id);
+  assert.ok(again.turn, 'it is shown as running right away');
+  assert.equal(again.queue.length, 0, 'no "continue" is sent: nothing was interrupted');
+  await until(() => again.listening, 'the connection');
+  world.go();
+  await idle(again);
+  assert.equal(again.chat.messages.filter((entry) => entry.role === 'assistant').at(-1).text, 'Grüße 🚀 first. \n\nSecond.');
+});
+
+scene('a message waits while the other computer is away, and goes out once', async (t) => {
+  const { world, run, notices, idle } = await chatOnServer(t);
+  world.cut({ down: true });
+  await until(() => run.link.state === 'offline', 'the loss');
+  assert.equal(await run.startTurn({ text: 'later please', modelId: claude() }), false);
+  assert.equal(run.queue.length, 1);
+  assert.match(notices().at(-1), /cannot be reached/);
+  world.up();
+  await run.link.retryNow();
+  await until(() => run.chat.messages.some((entry) => entry.role === 'assistant' && /Second/.test(entry.text)), 'the answer');
+  await idle();
+  assert.equal(run.queue.length, 0);
+  assert.equal(world.read('input.log').match(/later please/g).length, 1);
+});
+
+scene('the queue stops at a spent limit instead of knocking again', async (t) => {
+  const { world, run, idle } = await chatOnServer(t);
+  const model = claude();
+  await run.startTurn({ text: 'please-wait hit-limit', modelId: model });
+  run.enqueue({ id: 'q1', text: 'one more', modelId: model, queued: true });
+  run.enqueue({ id: 'q2', text: 'and one more', modelId: model, queued: true });
+  await until(() => run.sent.size === 2 && !run.pushing, 'the queue to arrive there');
+  run.editQueuedTurn({ turn: { id: 'q1', text: 'changed words', modelId: model } });
+  run.removeQueuedTurn('q2');
+  await until(() => run.hubQueue.order.join() === 'q1' && !run.pushing, 'the changes to arrive there');
+  world.go();
+  await idle();
+  await until(() => run.queuePaused, 'the pause');
+  assert.equal(run.queue.length, 1);
+  assert.doesNotMatch(world.read('input.log'), /one more|changed words/);
+  run.pauseQueue(false);
+  await until(() => world.read('input.log').includes('changed words'), 'the resumed queue');
+  await idle();
+});
+
+scene('Stop ends the turn over there and holds the queue', async (t) => {
+  const { world, run, idle, notices } = await chatOnServer(t);
+  const model = claude();
+  await run.startTurn({ text: 'please-wait', modelId: model });
+  await until(() => run.activeAssistantMessage?.text, 'its first words');
+  run.enqueue({ id: 'q1', text: 'next', modelId: model, queued: true });
+  await until(() => run.sent.has('q1') && !run.pushing, 'the queue to arrive there');
+  run.stop();
+  await idle();
+  assert.equal(run.chat.messages.findLast((entry) => entry.role === 'assistant').interrupted, true);
+  await until(() => run.hubQueue.paused && !run.pushing, 'the pause there');
+  assert.equal(run.queue.length, 1);
+  assert.doesNotMatch(world.read('input.log'), /"next"/);
+  assert.deepEqual(notices(), []);
+});
+
+test('with another computer', { skip: binary ? false : 'no clankerd with a hub is built here', concurrency: 5 }, async (t) => {
+  await Promise.all(scenes.map(([name, run]) => t.test(name, run)));
+});

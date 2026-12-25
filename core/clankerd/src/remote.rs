@@ -20,7 +20,7 @@ use crate::code_sync::{
 };
 use crate::hub::Hub;
 use crate::hub_chats::HubChats;
-use crate::hub_code::{parse, to_value, ChatParams, HubCode};
+use crate::hub_code::{parse, to_value, ChatParams, HubCode, PrepareParams};
 use crate::hub_home::HubHome;
 use crate::node_info::{hub_info, ToolCache};
 use crate::node_setup;
@@ -202,6 +202,17 @@ impl RemoteServices {
                 "This only works on a computer that runs a hub.",
             )
         })?;
+        // Files must not change under an agent that is working on them.
+        let idle = |chat_id: &str| {
+            if chats.is_running(chat_id) {
+                Err(RpcError::new(
+                    "CHAT_RUNNING",
+                    "Stop the running turn first.",
+                ))
+            } else {
+                Ok(())
+            }
+        };
         match method {
             METHOD_HUB_INFO => {
                 let refresh = parse::<InfoParams>(params).unwrap_or_default().refresh;
@@ -225,19 +236,18 @@ impl RemoteServices {
             METHOD_HUB_DECIDE => chats.decide(parse(params)?),
             METHOD_CODE_KNOWN => to_value(&code.known(parse(params)?)?),
             METHOD_CODE_PUT => code.put(parse(params)?),
-            METHOD_CODE_PREPARE => to_value(&code.prepare(parse(params)?)?),
+            METHOD_CODE_PREPARE => {
+                let p: PrepareParams = parse(params)?;
+                idle(&p.chat_id)?;
+                to_value(&code.prepare(p)?)
+            }
             METHOD_CODE_RESULT => to_value(&code.result(parse(params)?)?),
             METHOD_CODE_GET => code.get(parse(params)?),
             METHOD_CODE_DIFF => code.diff(parse(params)?),
             METHOD_CODE_ATTACH => code.attach(parse(params)?),
             METHOD_CODE_REMOVE => {
                 let p: ChatParams = parse(params)?;
-                if chats.is_running(&p.chat_id) {
-                    return Err(RpcError::new(
-                        "CHAT_RUNNING",
-                        "Stop the running turn first.",
-                    ));
-                }
+                idle(&p.chat_id)?;
                 code.remove(&p)
             }
             _ => Err(unknown(method)),

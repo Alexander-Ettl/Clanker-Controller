@@ -10,11 +10,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender, SyncSender, TrySendError};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use clanker_core::chat_store::{is_valid_chat_id, write_json_atomic};
+use clanker_core::is_limit_notice;
 use clanker_core::process::locate;
 use clanker_protocol::{
     AnswerValue, Command, PermissionMode, RespondApprovalCommand, RpcError, StartTurnCommand,
@@ -84,6 +85,15 @@ pub struct SendParams {
     /// Give it to the running turn instead of waiting for the end.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub steer: bool,
+    /// Always take a place in the queue, even when nothing runs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub queue: bool,
+    /// Someone is still working on this waiting message: it and everything behind it stay put.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hold: bool,
+    /// Pause the queue when this message's turn comes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pause_before: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -149,6 +159,9 @@ pub struct UpdateParams {
     /// New texts of waiting messages, by id.
     #[serde(default)]
     pub edit: Option<BTreeMap<String, String>>,
+    /// Replaces waiting messages with the same id. One that is no longer waiting is left alone.
+    #[serde(default)]
+    pub put: Option<Vec<SendParams>>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -376,6 +389,23 @@ fn briefing(messages: &[Value], text: &str) -> Option<String> {
         "This conversation started before you joined it. What was said so far:\n\n{}\n\nEnd of the earlier conversation. The user now writes:\n\n{text}",
         parts.join("\n\n")
     ))
+}
+
+/// Whether a reply ends in the provider's own refusal: a spent limit, a lost sign-in, a blocked account. The tools report
+/// these as an ordinary answer. Sending the next message anyway would hammer an account that was just told to stop.
+fn refused_by_provider(text: &str) -> bool {
+    if is_limit_notice(text) {
+        return true;
+    }
+    let last = text.trim().lines().last().unwrap_or("").trim();
+    let head = last.to_ascii_lowercase();
+    last.len() <= 600
+        && (head.starts_with("failed to authenticate")
+            || head.starts_with("upstream unavailable")
+            || head.starts_with("api error:")
+            || head.split_once(" error:").is_some_and(|(who, _)| {
+                matches!(who, "claude" | "codex" | "gemini" | "copilot" | "grok")
+            }))
 }
 
 fn write_snapshot(message: &mut Map<String, Value>, snapshot: &TurnSnapshot) {
@@ -741,7 +771,7 @@ impl HubChats {
         }
     }
 
-    pub fn send(&self, params: SendParams) -> Result<SendResult, RpcError> {
+    fn check_message(&self, params: &SendParams) -> Result<(), RpcError> {
         Self::check_id(&params.chat_id)?;
         Self::check_id(&params.id).map_err(|_| bad("invalid message id"))?;
         if params.text.trim().is_empty() && params.attachments.is_empty() {
@@ -769,7 +799,11 @@ impl HubChats {
         if let Some(cwd) = &params.cwd {
             self.check_cwd(cwd)?;
         }
+        Ok(())
+    }
 
+    pub fn send(&self, params: SendParams) -> Result<SendResult, RpcError> {
+        self.check_message(&params)?;
         let mut chats = lock(&self.chats);
         if self.load(&mut chats, &params.chat_id)?.is_none() {
             chats.insert(
@@ -800,15 +834,10 @@ impl HubChats {
                     turn_id: Some(turn_id),
                 });
             }
-            let chat_id = params.chat_id.clone();
-            self.enqueue(doc, params, false)?;
-            let rev = self.write(&chat_id, doc)?;
-            drop(chats);
-            self.changed(&chat_id, rev);
-            return Ok(SendResult {
-                state: SendState::Queued,
-                turn_id: None,
-            });
+            return self.wait_in_line(chats, params);
+        }
+        if params.queue {
+            return self.wait_in_line(chats, params);
         }
         let chat_id = params.chat_id.clone();
         let turn_id = self.begin(doc, params)?;
@@ -818,6 +847,25 @@ impl HubChats {
         Ok(SendResult {
             state: SendState::Started,
             turn_id: Some(turn_id),
+        })
+    }
+
+    fn wait_in_line(
+        &self,
+        mut chats: MutexGuard<'_, HashMap<String, Loaded>>,
+        params: SendParams,
+    ) -> Result<SendResult, RpcError> {
+        let chat_id = params.chat_id.clone();
+        let doc = self.need(&mut chats, &chat_id)?;
+        self.enqueue(doc, params, false)?;
+        self.write(&chat_id, doc)?;
+        self.next(&chat_id, doc);
+        let rev = rev_of(doc);
+        drop(chats);
+        self.changed(&chat_id, rev);
+        Ok(SendResult {
+            state: SendState::Queued,
+            turn_id: None,
         })
     }
 
@@ -1108,7 +1156,19 @@ impl HubChats {
                     map.insert("text".into(), json!(text));
                     map.remove("prompt");
                     map.remove("freshPrompt");
+                    map.remove("hold");
                 }
+            }
+        }
+        for new in params.put.into_iter().flatten() {
+            self.check_message(&new)?;
+            if let Some(item) = list_mut(doc, "queue")
+                .iter_mut()
+                .find(|m| id_is(m, &new.id))
+            {
+                let at = item.get("at").cloned().unwrap_or_default();
+                *item = serde_json::to_value(&new).map_err(io_err)?;
+                item["at"] = at;
             }
         }
         if let Some(order) = &params.order {
@@ -1123,9 +1183,7 @@ impl HubChats {
             doc.insert("queuePaused".into(), json!(paused));
         }
         self.write(&params.chat_id, doc)?;
-        if params.paused == Some(false) {
-            self.next(&params.chat_id, doc);
-        }
+        self.next(&params.chat_id, doc);
         let rev = rev_of(doc);
         drop(chats);
         self.changed(&params.chat_id, rev);
@@ -1451,7 +1509,8 @@ impl HubChats {
             // The other agents have not seen this turn, so their sessions are out of date.
             *sessions = json!({ turn.agent.clone(): { "id": session } });
         }
-        if !clean && !list(doc, "queue").is_empty() {
+        let refused = refused_by_provider(&snapshot.text);
+        if (!clean || refused) && !list(doc, "queue").is_empty() {
             doc.insert("queuePaused".into(), json!(true));
         }
         if let Err(e) = self.write(chat_id, doc) {
@@ -1469,6 +1528,27 @@ impl HubChats {
             || doc.get("queuePaused").and_then(Value::as_bool) == Some(true)
             || list(doc, "queue").is_empty()
         {
+            return;
+        }
+        let first = |key: &str| {
+            list(doc, "queue")
+                .first()
+                .and_then(|m| m.get(key))
+                .and_then(Value::as_bool)
+                == Some(true)
+        };
+        if first("hold") {
+            return;
+        }
+        if first("pauseBefore") {
+            if let Some(item) = list_mut(doc, "queue")
+                .first_mut()
+                .and_then(Value::as_object_mut)
+            {
+                item.remove("pauseBefore");
+            }
+            doc.insert("queuePaused".into(), json!(true));
+            let _ = self.write(chat_id, doc);
             return;
         }
         let item = list_mut(doc, "queue").remove(0);
@@ -1554,6 +1634,25 @@ fn close_interrupted(doc: &mut Map<String, Value>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_by_the_provider_is_not_mistaken_for_an_answer() {
+        for text in [
+            "Working on it.\nYou've hit your usage limit · resets 3pm",
+            "Claude error: your account does not have access",
+            "API Error: 403 forbidden",
+            "Failed to authenticate. API Error: 401",
+        ] {
+            assert!(refused_by_provider(text), "{text}");
+        }
+        for text in [
+            "Done.",
+            "I fixed the bug that printed\nerror: file not found",
+            "The build still stops here:\ncompiler error: E0308",
+        ] {
+            assert!(!refused_by_provider(text), "{text}");
+        }
+    }
 
     #[test]
     fn a_briefing_keeps_the_newest_messages() {
