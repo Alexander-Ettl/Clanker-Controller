@@ -2173,6 +2173,28 @@ function formatRetryDelay(ms) {
   return `${Math.max(1, Math.round(ms))}ms`;
 }
 
+/** The guards every prompt passes: the project's PrePrompt hooks, then the policy script from Settings > Safety & Privacy. */
+type PromptVerdict = { blocked: boolean; reason: string; context: string };
+/** Answers at once unless the user has set up a policy command: the queue relies on a turn that starts without giving way. */
+function promptAllowed(run: AnyRecord, text: string, message: AnyRecord, { allowCommands = false, modelId = null }: { allowCommands?: boolean; modelId?: string | null } = {}): PromptVerdict | Promise<PromptVerdict> {
+  const { workspaceDir, knowledge } = run.deps;
+  if (workspaceDir) {
+    const { hooks } = lifecycleHooks.loadHooks(workspaceDir);
+    const verdict = lifecycleHooks.evaluateHooks(hooks, { event: 'PrePrompt', subject: text, cwd: workspaceDir, allowCommands });
+    if (verdict.blocked) return { blocked: true, reason: verdict.reason, context: '' };
+  }
+  const policyHook = policyHookConfig();
+  if (!policyHook.enabled || !policyHook.command) return { blocked: false, reason: '', context: '' };
+  return lifecycleHooks.runPolicyHook({
+    command: policyHook.command,
+    prompt: text,
+    agent: String(message.modelId || modelId || run.chat.modelId || ''),
+    project: String(run.chat.projectId || ''),
+    workspaceDir: workspaceDir || '',
+    knowledgeDirs: typeof knowledge?.dirsForProject === 'function' ? knowledge.dirsForProject(run.chat.projectId) : [],
+  }).then((verdict: AnyRecord) => ({ blocked: Boolean(verdict.blocked), reason: verdict.reason || '', context: verdict.injectedContext || '' }));
+}
+
 class ChatRun {
   static STAGE_NOTICE_MS: number;
 
@@ -4127,7 +4149,8 @@ class ChatRun {
     const branchTarget = this.branchTargetFor(message);
     if (branchTarget) return this.branchTurn(message, text, branchTarget);
     // Mid-turn sends pass the same guards, so Ctrl+Enter cannot bypass company DLP or secret guards.
-    const verdict = await this.promptAllowed(text, message, { allowCommands: Boolean(this.turnRepoTrusted), modelId: this.turnModelId });
+    const checked = promptAllowed(this, text, message, { allowCommands: Boolean(this.turnRepoTrusted), modelId: this.turnModelId });
+    const verdict = checked instanceof Promise ? await checked : checked;
     if (verdict.blocked) {
       this.post({ type: 'notice', text: verdict.reason });
       return false;
@@ -4375,29 +4398,6 @@ class ChatRun {
     }
   }
 
-  /** The guards every prompt passes: the project's PrePrompt hooks, then the policy script from Settings > Safety & Privacy. */
-  async promptAllowed(text: string, message: AnyRecord, { allowCommands = false, modelId = null }: { allowCommands?: boolean; modelId?: string | null } = {}) {
-    if (this.deps.workspaceDir) {
-      const { hooks } = lifecycleHooks.loadHooks(this.deps.workspaceDir);
-      const verdict = lifecycleHooks.evaluateHooks(hooks, { event: 'PrePrompt', subject: text, cwd: this.deps.workspaceDir, allowCommands });
-      if (verdict.blocked) return { blocked: true, reason: verdict.reason, context: '' };
-    }
-    const policyHook = policyHookConfig();
-    if (!policyHook.enabled || !policyHook.command) return { blocked: false, reason: '', context: '' };
-    const knowledgeDirs = typeof this.deps.knowledge?.dirsForProject === 'function'
-      ? this.deps.knowledge.dirsForProject(this.chat.projectId)
-      : [];
-    const verdict = await lifecycleHooks.runPolicyHook({
-      command: policyHook.command,
-      prompt: text,
-      agent: String(message.modelId || modelId || this.chat.modelId || ''),
-      project: String(this.chat.projectId || ''),
-      workspaceDir: this.deps.workspaceDir || '',
-      knowledgeDirs,
-    });
-    return { blocked: Boolean(verdict.blocked), reason: verdict.reason || '', context: verdict.injectedContext || '' };
-  }
-
   async startTurn(message, { origin = null, queued = null } = {}) {
     if (message.promptTitle) message = { ...message, promptTitle: cleanPromptTitle(message.promptTitle) };
     const rawText = String(message.text || '').trim();
@@ -4488,7 +4488,8 @@ class ChatRun {
         }
       }
     }
-    const verdict = await this.promptAllowed(text, message, { allowCommands: repoTrusted });
+    const checked = promptAllowed(this, text, message, { allowCommands: repoTrusted });
+    const verdict = checked instanceof Promise ? await checked : checked;
     if (verdict.blocked) {
       this.post({ type: 'notice', text: verdict.reason });
       this.post({ type: 'turn_complete' });

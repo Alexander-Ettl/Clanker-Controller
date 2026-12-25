@@ -21,6 +21,7 @@ interface Helpers {
   /** The text the agent gets: the user's, plus their standing instructions. */
   promptFor(run: any, text: string, option: Json, message: Json): string;
   permissionFor(run: any, option: Json): string;
+  promptAllowed(run: any, text: string, message: Json, options: Json): any;
   attachments(run: any, list: unknown): string[];
   agentName(agent: string): string;
   lastText(reply: Json, messages: Json[]): string;
@@ -420,7 +421,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       if (!text) return;
       if (/^\/compact(?:\s|$)/i.test(text)) throw new Error('Clanker manages compaction automatically.');
       this.requireProject();
-      const verdict = await this.promptAllowed(text, message, { allowCommands: true });
+      const verdict = await h.promptAllowed(this, text, message, { allowCommands: true });
       if (verdict.blocked) {
         this.post({ type: 'notice', text: verdict.reason });
         this.post({ type: 'turn_complete' });
@@ -511,7 +512,7 @@ function makeRemoteChatRun(ChatRun: any, h: Helpers): any {
       const text = String(message?.text || '').trim();
       if (!text) return false;
       if (!this.turn) return this.startTurn({ ...message, text, steer: true });
-      const verdict = await this.promptAllowed(text, message, { allowCommands: true });
+      const verdict = await h.promptAllowed(this, text, message, { allowCommands: true });
       if (verdict.blocked) { this.post({ type: 'notice', text: verdict.reason }); return false; }
       const id = String(message.exchangeId || crypto.randomUUID());
       const attachments = h.attachments(this, message.attachments);
