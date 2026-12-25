@@ -28,14 +28,13 @@ impl HubHome {
     }
 
     pub fn default_dir() -> Self {
-        Self(
-            std::env::var_os(HOME_ENV)
-                .filter(|v| !v.is_empty())
-                .map_or_else(
-                    || locate::home().join(".clanker").join("hub"),
-                    PathBuf::from,
-                ),
-        )
+        std::env::var_os(HOME_ENV)
+            .filter(|v| !v.is_empty())
+            .map_or_else(Self::standard, |dir| Self(dir.into()))
+    }
+
+    fn standard() -> Self {
+        Self(locate::home().join(".clanker").join("hub"))
     }
 
     pub fn dir(&self) -> &Path {
@@ -111,6 +110,10 @@ impl HubHome {
     /// Starts the hub so that it outlives this process and the SSH session it may be in.
     pub fn spawn_detached(&self) -> io::Result<()> {
         self.create()?;
+        #[cfg(windows)]
+        if self.start_on_the_desktop() {
+            return Ok(());
+        }
         let log_path = self.log_file();
         if fs::metadata(&log_path).is_ok_and(|m| m.len() > LOG_LIMIT) {
             let _ = fs::rename(&log_path, self.0.join("hub.old.log"));
@@ -127,6 +130,44 @@ impl HubHome {
             .stdout(Stdio::null())
             .stderr(log);
         detach_and_spawn(&mut cmd)
+    }
+
+    /// Windows keeps sign-ins (Credential Manager) in the session of the logged-in user, where an SSH
+    /// session cannot read them. A task that runs as that user, without administrator rights, starts
+    /// the hub there. Returns `false` when nobody is logged in at the computer.
+    #[cfg(windows)]
+    fn start_on_the_desktop(&self) -> bool {
+        use windows_sys::Win32::System::RemoteDesktop::ProcessIdToSessionId;
+        let mut session = 1;
+        // SAFETY: writes one number into a valid local.
+        let known = unsafe { ProcessIdToSessionId(std::process::id(), &mut session) } != 0;
+        if !known || session != 0 || *self != Self::standard() {
+            return false;
+        }
+        let Ok(exe) = std::env::current_exe() else {
+            return false;
+        };
+        let name = format!(
+            "Clanker Hub {}",
+            std::env::var("USERNAME").unwrap_or_default()
+        );
+        let action = format!(
+            "conhost.exe --headless \"{}\" hub start",
+            exe.to_string_lossy()
+        );
+        let schtasks = |args: &[&str]| {
+            Command::new("schtasks.exe")
+                .args(args)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        };
+        schtasks(&[
+            "/Create", "/F", "/IT", "/TN", &name, "/TR", &action, "/SC", "ONCE", "/ST", "00:00",
+        ]) && schtasks(&["/Run", "/TN", &name])
+            && self.wait_ready(Duration::from_secs(6)).is_some()
     }
 
     /// Waits until a hub answers at the address in the state file.

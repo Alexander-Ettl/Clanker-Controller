@@ -382,6 +382,7 @@ fn write_snapshot(message: &mut Map<String, Value>, snapshot: &TurnSnapshot) {
     message.insert("text".into(), json!(snapshot.text));
     if !snapshot.thoughts.is_empty() {
         message.insert("thoughts".into(), json!(snapshot.thoughts));
+        message.insert("thoughtOffsets".into(), json!(snapshot.thought_offsets));
     }
     if !snapshot.tools.is_empty() {
         message.insert("tools".into(), json!(snapshot.tools));

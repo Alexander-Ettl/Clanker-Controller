@@ -33,6 +33,7 @@ Options:
 
 Commands:
   clankerd hub [run]        Run this computer as a hub other computers can work on, until stopped
+  clankerd hub start        Start the hub in the background
   clankerd hub status       Say whether the hub is running
   clankerd hub stop         Stop the hub once its running turns are finished
   clankerd link             Used by other computers over SSH; joins them to the hub

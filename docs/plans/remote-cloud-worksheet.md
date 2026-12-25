@@ -13,7 +13,7 @@ Alexander asked for steps 3 to 6 of the plan to be built in one long unattended 
 | How does code travel? | Git bundles over the same link, into refs under `refs/clanker/` | Works without GitHub, includes uncommitted work, and never moves a branch or touches your files by itself |
 | Where does the agent work? | In its own worktree on the hub, one per chat | Two chats can't overwrite each other |
 | Which tools and logins? | The hub finds its own `claude`, `codex` and so on. A client can't send a program path, an environment or an account folder | A login never travels, and a paired device can't run any program it likes |
-| Who writes the chat? | The machine that runs it. Saves carry a revision, and an outdated save is refused | Two devices can't overwrite each other |
+| Who writes the chat? | Only the hub that runs it. Devices send requests (`clanker/hub.send`, `hub.stop`, `hub.approve`), the hub writes and tells every device the new revision | There is nothing to merge, and a device can't send a program path or a login. This replaced the first idea, refusing outdated saves |
 | How does a phone connect? | The hub's own web page, over Tailscale, paired with a one-time code. Each device has its own key and role | One phone can be revoked alone. A guest can only suggest |
 | How is a provider cloud used? | Only through the vendor's own command, on a machine where you are signed in | Rule 1 of the plan |
 
@@ -21,11 +21,11 @@ Alexander asked for steps 3 to 6 of the plan to be built in one long unattended 
 
 Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven on a real machine
 
-- ☐ **1. Link.** `clankerd link`, machine list, local endpoint per machine, reconnect
-- ☐ **2. Hub.** `clankerd hub` that stays up; reports system, tools and sign-in state; finds its own tools
-- ☐ **3. Code transfer.** Send a snapshot, prepare a worktree, bring the result back
-- ☐ **4. A chat turn on another machine.** From the editor; survives a closed laptop; approvals; stop
-- ☐ **5. One writer per chat.** Revisions, session id kept after a detached turn
+- ★ **1. Link.** `clankerd link`, machine list, local endpoint per machine, reconnect
+- ★ **2. Hub.** `clankerd hub` that stays up; reports system, tools and sign-in state; finds its own tools
+- ★ **3. Code transfer.** Send a snapshot, prepare a worktree, bring the result back
+- ◐ **4. A chat turn on another machine.** From the editor; survives a closed laptop; approvals; stop
+- ☑ **5. One writer per chat.** The hub writes, devices ask; session id and text kept after a turn that ended without an editor
 - ☐ **6. Editor UI.** Machines in Settings, "Run on" in the composer, result card
 - ☐ **7. Phone and browser.** Pairing, devices, roles, live chat, approvals, new prompt
 - ☐ **8. Guests.** Suggest only; the owner sends
@@ -42,6 +42,10 @@ Status: ☐ open · ◐ in progress · ☑ built and tested · ★ also proven o
 - 2026-12-25 · `claude --cloud "task"` starts a cloud session; `claude -p "message" --cloud <id> --output-format json` sends a follow-up without waiting for the reply ([docs](https://code.claude.com/docs/en/claude-code-on-the-web)).
 - 2026-12-25 · `agy` has a `--remote-agent` flag, so the plan's sentence that Antigravity's remote agents can't be scripted needs checking.
 - 2026-12-25 · Bug: after a turn finished with the editor closed, the daemon stored the provider's session id as `cliSessions`, which nothing reads. The next turn could not resume. Fixed in step 5.
+- 2026-12-25 · Bug: the daemon looked for `<chatId>.json`, but the editor names its files `<createdMs>_<chatId>.json` and signs them. A queued prompt that ran with the editor closed was therefore never saved, and only the last reply came back. The daemon now finds the file and signs what it writes.
+- 2026-12-25 · Tool offsets in the daemon's snapshot counted bytes, the editor counts UTF-16 units. After an umlaut a restored step sat in the wrong place. Fixed.
+- 2026-12-25 · Windows: a program started over SSH can't read sign-ins stored in the Credential Manager. The hub is therefore started through a scheduled task inside your desktop session. Without a desktop session it starts detached, and tools that keep their login there report "not signed in".
+- 2026-12-25 · Real turns: Claude and Codex on the hub (approval asked and answered), Codex on Windows. Uncommitted work arrived, `.env` stayed home, and the result was applied locally.
 
 ## Not done
 

@@ -120,7 +120,14 @@ pub fn detect(node: &NodeRecord) -> Result<String, RpcError> {
         Vec::new(),
         SHORT,
     )?;
-    match second.stdout.trim().to_ascii_uppercase().as_str() {
+    // cmd.exe as the login shell adds a quote at the end.
+    match second
+        .stdout
+        .trim()
+        .trim_matches('"')
+        .to_ascii_uppercase()
+        .as_str()
+    {
         "AMD64" => Ok("win32-x64".to_owned()),
         "ARM64" => Ok("win32-arm64".to_owned()),
         _ => Err(RpcError::new(

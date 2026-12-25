@@ -45,7 +45,7 @@ fn run_core_stdio(args: &[String]) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// `clankerd link` and `clankerd hub [run|status|stop]`.
+/// `clankerd link` and `clankerd hub [run|start|status|stop]`.
 fn run_hub_command(command: &str, args: &[String]) -> ExitCode {
     // SSH and services start without the shell profile. Done before any thread exists.
     std::env::set_var("PATH", clanker_core::process::locate::full_path());
@@ -73,6 +73,14 @@ fn run_hub_command(command: &str, args: &[String]) -> ExitCode {
                 }
             }
         }
+        // Comes back at once; the hub goes on by itself.
+        Some("start") => match clankerd::link::connect_or_start(&home) {
+            Ok(_) => ExitCode::SUCCESS,
+            Err(err) => {
+                eprintln!("clankerd: {err}");
+                ExitCode::FAILURE
+            }
+        },
         Some("status") => {
             let welcome = home
                 .read_state()

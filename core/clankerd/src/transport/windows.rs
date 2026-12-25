@@ -8,9 +8,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_IO_PENDING, ERROR_NO_DATA,
-    ERROR_OPERATION_ABORTED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED,
-    GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
+    CloseHandle, GetLastError, LocalFree, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND,
+    ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_OPERATION_ABORTED, ERROR_PIPE_BUSY,
+    ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE,
+    INVALID_HANDLE_VALUE, WAIT_OBJECT_0,
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
@@ -311,7 +312,7 @@ impl Conn {
     /// wait for a frame while another sends one.
     pub fn connect(endpoint: &str) -> io::Result<Self> {
         let name = wide(endpoint);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let started = std::time::Instant::now();
         loop {
             // SAFETY: `name` is NUL-terminated; no security attributes or template are passed.
             let h = unsafe {
@@ -333,9 +334,13 @@ impl Conn {
                 })));
             }
             let err = io::Error::last_os_error();
-            if err.raw_os_error() != Some(ERROR_PIPE_BUSY as i32)
-                || std::time::Instant::now() >= deadline
-            {
+            // Between two clients the listener has no free instance for a moment.
+            let wait_ms = match err.raw_os_error().map(|c| c as u32) {
+                Some(ERROR_PIPE_BUSY) => 3000,
+                Some(ERROR_FILE_NOT_FOUND) => 300,
+                _ => 0,
+            };
+            if started.elapsed() >= std::time::Duration::from_millis(wait_ms) {
                 return Err(err);
             }
             std::thread::sleep(std::time::Duration::from_millis(20));

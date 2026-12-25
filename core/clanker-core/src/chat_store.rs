@@ -79,6 +79,74 @@ pub fn write_json_atomic(target: &Path, value: &Value) -> io::Result<()> {
     write_atomic(target, &bytes)
 }
 
+/// The file that holds `chat_id`. The editor names its files `<createdMs>_<chatId>.json`, the daemon's own are
+/// `<chatId>.json`. Without either, the daemon's name is returned.
+pub fn chat_file(dir: &Path, chat_id: &str) -> PathBuf {
+    let direct = dir.join(format!("{chat_id}.json"));
+    if direct.is_file() || !is_valid_chat_id(chat_id) {
+        return direct;
+    }
+    let suffix = format!("_{chat_id}.json");
+    fs::read_dir(dir)
+        .ok()
+        .and_then(|entries| {
+            entries.flatten().map(|e| e.path()).find(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .and_then(|n| n.strip_suffix(&suffix))
+                    .is_some_and(|created| {
+                        !created.is_empty() && created.bytes().all(|b| b.is_ascii_digit())
+                    })
+            })
+        })
+        .unwrap_or(direct)
+}
+
+const SEAL_FIELD: &str = "_clankerSeal";
+
+fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut block = [0u8; 64];
+    if key.len() > block.len() {
+        block[..32].copy_from_slice(&Sha256::digest(key));
+    } else {
+        block[..key.len()].copy_from_slice(key);
+    }
+    let inner = Sha256::new()
+        .chain_update(block.map(|b| b ^ 0x36))
+        .chain_update(message)
+        .finalize();
+    Sha256::new()
+        .chain_update(block.map(|b| b ^ 0x5c))
+        .chain_update(inner)
+        .finalize()
+        .into()
+}
+
+/// Saves a chat the editor also reads. The editor signs its chat files with the folder's `snapshot.key` and rejects a
+/// changed file without a valid signature, so a folder that has the key gets a signed file.
+pub fn write_chat_document(target: &Path, chat: &Value) -> io::Result<()> {
+    let key = target
+        .parent()
+        .and_then(|dir| fs::read(dir.join("snapshot.key")).ok())
+        .filter(|key| key.len() == 32);
+    let mut chat = chat.clone();
+    if let Some(root) = chat.as_object_mut() {
+        root.remove(SEAL_FIELD);
+    }
+    let mut bytes = serde_json::to_vec(&chat)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+    if let (Some(key), Some(b'}')) = (key, bytes.last()) {
+        bytes.pop();
+        let seal: String = hmac_sha256(&key, &bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        bytes.extend_from_slice(format!(",\"{SEAL_FIELD}\":\"{seal}\"}}").as_bytes());
+    }
+    write_atomic(target, &bytes)
+}
+
 fn file_stamp(meta: &fs::Metadata) -> String {
     let mtime_ms = meta
         .modified()
@@ -443,7 +511,6 @@ impl DaemonChatStore {
         }
         // The extension names snapshots `<createdMs>_<chatId>.json`; `save` here writes `<chatId>.json`. Accept both.
         let direct = dir.join(format!("{chat_id}.json"));
-        let suffix = format!("_{chat_id}.json");
         let path = if direct.is_file() {
             direct
         } else {
@@ -451,18 +518,7 @@ impl DaemonChatStore {
                 .iter()
                 .find(|(p, c)| p.parent() == Some(dir) && c.summary.id == chat_id)
                 .map(|(p, _)| p.clone())
-                .or_else(|| {
-                    fs::read_dir(dir)
-                        .ok()?
-                        .flatten()
-                        .map(|e| e.path())
-                        .find(|p| {
-                            p.file_name()
-                                .and_then(|n| n.to_str())
-                                .is_some_and(|n| n.ends_with(&suffix))
-                        })
-                })
-                .unwrap_or(direct)
+                .unwrap_or_else(|| chat_file(dir, chat_id))
         };
         let raw = match fs::read(&path) {
             Ok(r) => r,
@@ -540,6 +596,43 @@ mod tests {
         assert!(!is_valid_chat_id("a\\b"));
         assert!(!is_valid_chat_id(".hidden"));
         assert!(!is_valid_chat_id(" c-alpha "));
+    }
+
+    #[test]
+    fn signs_a_chat_the_editor_protects_and_finds_its_file() {
+        // RFC 4231, test case 2.
+        let mac: String = hmac_sha256(b"Jefe", b"what do ya want for nothing?")
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(
+            mac,
+            "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843"
+        );
+
+        let dir = std::env::temp_dir().join(format!("clanker-seal-{}", now_ms()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("1700000000000_abc.json");
+        fs::write(dir.join("1700000000000_x_abc.json"), "{}").unwrap();
+        fs::write(&file, "{}").unwrap();
+        assert_eq!(chat_file(&dir, "abc"), file);
+        assert_eq!(chat_file(&dir, "none"), dir.join("none.json"));
+
+        let chat = serde_json::json!({ "id": "abc", "_clankerSeal": "old", "messages": [] });
+        write_chat_document(&file, &chat).unwrap();
+        let plain = fs::read_to_string(&file).unwrap();
+        assert!(!plain.contains(SEAL_FIELD), "no key, no signature: {plain}");
+
+        fs::write(dir.join("snapshot.key"), [7u8; 32]).unwrap();
+        write_chat_document(&file, &chat).unwrap();
+        let signed = fs::read_to_string(&file).unwrap();
+        let body = &plain[..plain.len() - 1];
+        let seal: String = hmac_sha256(&[7u8; 32], body.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(signed, format!("{body},\"_clankerSeal\":\"{seal}\"}}"));
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
