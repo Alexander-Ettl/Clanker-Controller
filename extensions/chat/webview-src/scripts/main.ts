@@ -27943,11 +27943,11 @@
 
   window.addEventListener('message', (event) => {
     const message = event.data;
-    // Chat navigation reveals the thread instead of leaving a popup over it; initial startup hydration keeps an already-opened popup.
+    // Chat navigation reveals the thread instead of leaving a popup over it; initial hydration or same-chat replay keeps an already-opened popup.
     if (message.type === 'chatLoading' || message.type === 'chatLoaded') {
       waitingToSend = null;
       promptInput.readOnly = false;
-      if (message.type === 'chatLoading' || currentChatId !== null) {
+      if (message.type === 'chatLoading' || (currentChatId !== null && message.chat?.id && message.chat.id !== currentChatId)) {
         document.querySelectorAll('.fs-modal:not([hidden])').forEach(closeModal);
       }
     }
