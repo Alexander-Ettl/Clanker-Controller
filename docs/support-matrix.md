@@ -1,0 +1,55 @@
+# Support matrix
+
+What has been tested on which system, by which test, and which engine it has to run on. **Untested means untested**, not "should work". Last checked 2026-12-25 (v0.6.5 plus the changes after it).
+
+## Engine by package
+
+The release builds three packages. The editor picks its own platform's package first and the universal one otherwise.
+
+| System | Package | Expected engine |
+|---|---|---|
+| Linux x64 | `linux-x64` | Rust (`clankerd`) |
+| Windows x64 | `win32-x64` | Rust (`clankerd`) |
+| Windows ARM64 | universal | JavaScript: there is no ARM64 binary yet (LAB-02) |
+| macOS, both chips | universal | JavaScript, untested (LAB-02) |
+| Linux ARM64 | universal | JavaScript, untested |
+
+`vscode-smoke.mts` fails when a package brings the Rust engine and the chat does not run on it.
+
+## Editors
+
+The test installs the package into a clean editor, opens the chat, checks the engine and reads the logs for errors.
+
+| Test ID | System | Editor | Where | State |
+|---|---|---|---|---|
+| `editor-smoke (ubuntu-latest, vscode stable)` | Linux x64 | VS Code stable | every pull request that touches the package | passes; the engine check has not run on GitHub yet |
+| `editor-smoke (windows-latest, vscode stable)` | Windows Server x64 | VS Code stable | as above | as above |
+| `editor-smoke (windows-latest, vscode 1.100.0)` | Windows Server x64 | VS Code 1.100.0 | as above | as above |
+| `editor-smoke (ubuntu-latest, vscode 1.90.0)` | Linux x64 | VS Code 1.90.0 | as above | new; passes on Kubuntu, has not run on GitHub yet |
+| `Editor smoke` by hand | Windows 11 ARM64; Windows with Defender on and a path with spaces and umlauts | VS Code stable | started by hand for a release | last passed on 2026-12-10 (v0.5.7) |
+| `vscode-smoke.mts` by hand | Kubuntu x64, hidden display | VS Code 1.90.0, 1.100.0, 1.150.0 | 2026-12-25 | pass, Rust engine |
+| none | any | Antigravity IDE | in daily use, no automatic test | untested by a script |
+| none | macOS; Linux ARM64; Cursor; VSCodium; Windsurf; SideX | | | **untested** |
+
+`package.json` allows VS Code from 1.90, the oldest version this test can open the chat in. An editor refuses an extension that asks for more than its own VS Code version. As of 2026-12-25 the forks are above that: Antigravity IDE 1.107 (user reports of September and October; the copy on Kubuntu runs an extension that needs 1.106), [SideX](https://github.com/Sidenai/sidex) 1.110 (its source), Cursor 1.105 (user reports), VSCodium 1.143 (its last release). SideX calls its extension host unfinished, so installing there does not mean the chat works. Up to v0.6.5 the extension broke off its start on versions where the terminal API was still a proposal (seen on 1.90.0; the API became final in 1.93).
+
+## Features that depend on the system
+
+"Unit" means that the code for that system is tested with a simulated platform. Nobody has clicked it there.
+
+| Feature | Linux | Windows | macOS | Test |
+|---|---|---|---|---|
+| Notifications and chimes | used on Kubuntu and Ubuntu | unit | none | `check (…)` |
+| Taskbar badge and progress | used on Kubuntu | unit | none | `check (…)` |
+| Keep the computer awake | used on Kubuntu | unit | written, never run | `check (…)` |
+| Scheduled prompts with the editor closed | systemd timer | Task Scheduler, unit | none | `check (…)` |
+| Global dictation key | only by a desktop shortcut or the portal | yes | none | `check (…)` |
+| Copy images and files | used on Kubuntu (Wayland) | unit | images only, never run | `check (…)` |
+| End a helper when memory is nearly full | yes | none | none | `check (ubuntu-latest)` |
+| 3D and 2D preview | `preview-e2e (ubuntu-latest)` | untested in an editor | untested | `preview-e2e` |
+| Strength studies (optional module) | [benchmarks on Kubuntu](verification/README.md) | untested | untested | `npm run verify:fea` |
+| Rust engine | `rust`, `vsix-smoke (ubuntu-latest)` | `vsix-smoke (windows-latest)` | untested | |
+
+## Keep it true
+
+Change this page together with `ci.yml`, `editor-smoke.yml` or `release.yml`. A row moves to "passes" only with a run that can be opened.

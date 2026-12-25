@@ -2,6 +2,7 @@
 import { readVariants } from './atlas-variants.mts';
 import { buildWiki } from './atlas-wiki.mts';
 import { buildAtlasIconCatalog } from './atlas-icons.mts';
+import { buildAgentContextInventory } from './atlas-agent-context.mts';
 import { atlasSpecimenPage } from './atlas-specimen-page.mts';
 import { createRequire } from 'node:module';
 import os from 'node:os';
@@ -177,6 +178,7 @@ for (const [name, content] of wikiFiles) writeText(path.join(publicDir, 'atlas/w
 fs.mkdirSync(path.join(publicDir, 'atlas'), { recursive: true });
 fs.copyFileSync(path.join(atlasDir, 'index.html'), path.join(publicDir, 'atlas', 'index.html'));
 writeText(path.join(publicDir, 'atlas', 'icon-catalog.json'), JSON.stringify(buildAtlasIconCatalog(root)));
+writeText(path.join(publicDir, 'atlas', 'agent-context.json'), JSON.stringify(buildAgentContextInventory(root)));
 writeText(path.join(publicDir, 'atlas', 'variants.json'), JSON.stringify(drafts));
 // Third-party icon artwork (brand marks, Octicons, Codicons CC BY 4.0) must ship with its attribution.
 const iconStudies = path.join(atlasDir, 'redesign', 'icons');
@@ -185,12 +187,12 @@ const iconSources = fs.readFileSync(path.join(iconStudies, 'SOURCES.md'), 'utf8'
 writeText(path.join(publicDir, 'atlas', 'icon-sources.txt'), iconSources
   .replaceAll('](licenses/', '](/redesign/icons/licenses/')
   .replace('](index.html)', '](/redesign/icons/index.html)'));
-for (const tsName of ['atlas-app', 'alarm-clock', 'component-variants', 'atlas-data', 'atlas-bridge', 'baseline-manifest', 'compare-composer', 'component-map', 'component-search', 'component-specimens', 'screen-resize', 'icon-catalog']) {
+for (const tsName of ['atlas-app', 'alarm-clock', 'component-variants', 'atlas-data', 'atlas-bridge', 'baseline-manifest', 'compare-composer', 'component-map', 'component-search', 'component-specimens', 'dot-matrix-catalog', 'dot-matrix-page', 'agent-context-page', 'screen-resize', 'icon-catalog']) {
   const src = fs.readFileSync(path.join(atlasDir, `${tsName}.ts`), 'utf8');
   const js = esbuild.transformSync(src, { loader: 'ts', target: 'es2022', sourcefile: `${tsName}.ts` }).code;
   fs.writeFileSync(path.join(publicDir, `${tsName}.js`), js, 'utf8');
 }
-for (const file of ['components.html', 'component-map.css', 'alarm-clock.html']) {
+for (const file of ['components.html', 'component-map.css', 'dot-matrix-page.css', 'agent-context-page.css', 'alarm-clock.html']) {
   fs.copyFileSync(path.join(atlasDir, file), path.join(publicDir, file));
 }
 fs.copyFileSync(path.join(root, 'docs', 'model-selector-flow.html'), path.join(publicDir, 'model-selector-flow.html'));
@@ -307,6 +309,8 @@ writeText(path.join(publicDir, 'index.html'), `<!DOCTYPE html>
           <a class="chip" href="/atlas/#auto">How Auto picks a model</a>
           <a class="chip" href="/real-ui/?state=auth-hold">Try the sign-in warning fix</a>
           <a class="chip" href="/atlas/#style">Style guide</a>
+          <a class="chip" href="/atlas/#dot-matrix">Dot matrix glyphs</a>
+          <a class="chip" href="/atlas/#context">Agent context &amp; skills</a>
           <a class="chip" href="/atlas/#screens/radio">Build a radio (10 turns)</a>
           <a class="chip" href="/atlas/#screens/consultant">Consultant brief</a>
           <a class="chip" href="/atlas/#hosts/blender">In other apps</a>

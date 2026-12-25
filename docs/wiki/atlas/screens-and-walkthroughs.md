@@ -2,7 +2,7 @@
 
 Run `npm run ui:atlas` and open the local address it prints. Atlas loads the extension’s chat renderer with sample conversations and makes no model calls. Pick a screen in the list, press the arrow keys to step through them, or press **T** to switch between the dark and light theme. **Open alone** loads the same screen in its own tab. [Screen definitions](../../../apps/atlas/atlas-app.ts#L65-L105) · [Screen selection](../../../apps/atlas/atlas-app.ts#L235-L272)
 
-Each screen has a **Workflow guide** link to the matching chapter of this guide. The pages along the top are **Screens**, **In other apps**, **Walkthrough**, **Style guide**, **Compare** and **Auto routing**.
+Each screen has a **Workflow guide** link to the matching chapter of this guide. The pages along the top are **Screens**, **In other apps**, **Walkthrough**, **Style guide**, **Dot matrix**, **Context**, **Compare** and **Auto routing**.
 
 ## Screens
 
@@ -29,6 +29,10 @@ Select **Consultant brief** to follow a six-turn office workflow with pricing re
 **In other apps** shows Clanker beside Blender, Onshape and Ableton Live. **Highlight Clanker additions** outlines what Clanker adds, and holding Space shows the original screenshot. **Compare** lists provider capabilities and how Clanker covers each workflow. **Auto routing** is the flowchart for how Auto picks a model. For a control that operates a paired editor chat, use [Live Composer in Compare](../providers/composer-capabilities.md#use-live-compare).
 
 Open the [Style guide](/atlas/#style) for the palette and a view-only map of component states. Use the map to compare appearances, then use **Screens** to follow a workflow. [How to compare components, including quota and retry cards](visual-baseline.md#review-a-component)
+
+Open [Dot matrix](/atlas/#dot-matrix) to experiment with all 44 activity and UI glyphs across three animation families: the shipped sparse `<dot-matrix>` CSS set (**Current**), fixed LED pixel grids (**Static Matrix**), and free-flying dots (**Kinetic Fluid**). Click any glyph to morph the live status-line workbench, adjust playback speed or 1× preview size (14 / 16 / 20 px), toggle the LED grid backplate, or preview reduced motion. The same three families also live in the Component Map as **Dot matrix families** (`Uniform 1`–`Uniform 6`). [Dot matrix catalog](../../../apps/atlas/dot-matrix-catalog.ts#L1-L95) · [Dot matrix lab page](../../../apps/atlas/dot-matrix-page.ts#L1-L90) · [Browser check](../../../extensions/chat/test/atlas-dot-matrix.mts#L1-L95)
+
+Open [Context](/atlas/#context) to audit every agent guidance note, local MCP tool schema, and bundled or module skill Clanker hands to agents, with live character/token totals, a multi-turn session tax simulator, verbatim text disclosures, and the prioritized compaction plan. [Agent guidance and skills](../providers/agent-context-and-skills.md) · [Inventory generator](../../../scripts/atlas-agent-context.mts#L1-L110)
 
 ## Feature coverage
 

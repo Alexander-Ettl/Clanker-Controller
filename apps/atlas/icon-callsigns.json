@@ -26,7 +26,7 @@
   "Cactus": ["Chat & conversation","Schedule btn","Search","Share","Step","Stop","Suggested plus","Terminal","Thought","Thought"],
   "Camel": ["Chat & conversation","Todo active","Todo check","Todo pending","Ui delta","Unassigned","Undo","Verify","Video","Warn"],
   "Candle": ["Chat & conversation","Wifi off","Worktree branch","Worktree chip","Wp mini bars","Branch","Open","Expand","External cli","Notice subagent quota"],
-  "Cider": ["Chat & conversation","Opencode fallback","Queued prompt","Rescan","Glyph"],
+  "Cider": ["Chat & conversation","Opencode fallback","Queued prompt","Rescan","Glyph","Glyph"],
   "Canyon": ["Chat & conversation / Chat","Branches","Category","Fork","Popout","Stop"],
   "Captain": ["Chat & conversation / File","Archive","Audio","Cad","Code","Doc","Image","Pdf","Video"],
   "Carbon": ["Chat & conversation / Mention kind","Branch","Chat","Commit","Context","Council","Issue","Person","Pr","Project"],
@@ -93,7 +93,7 @@
   "Plum": ["Settings","Search","Server","Shield","Sidebar","Sign in","Sign out","Sliders","Sound","Spark"],
   "Pocket": ["Settings","Sparkle","Star","Sv up","Swap","Telegram","Terminal","Trash","Tunnel","Up"],
   "Polar": ["Settings model prompts","Cs prompt chevron"],
-  "Pony": ["Stage manager","Glyph"],
+  "Pony": ["Stage manager","Glyph","Camera","Open","Reload"],
   "Penguin": ["Typing assist","Global","Ignore","Project"],
   "Rabbit": ["Worktree popover","Glyph"],
   "Raven": ["Chat & conversation / Recovery","Auth hold","Btn arrow","Btn cancel","Btn close","Btn copy","Btn key","Btn locate","Btn retry","Btn settings"],
@@ -102,5 +102,6 @@
   "Robin": ["Chat & conversation / Recovery","Btn calendar","Daemon","Handoff","Interrupted","Logs","Reset","Unsupported","Warning"],
   "Cobalt": ["Chat & conversation / Decision","Allow","Allow session","Answered","Chevron","Command","Deny","File","Permission","Permission allowed"],
   "Condor": ["Chat & conversation / Decision","Permission denied","Question","Send","Skip","Skipped","Write"],
-  "Garnet": ["Inline component controls","Arrow","Glyph","Glyph","Glyph","Glyph","Glyph","Glyph"]
+  "Garnet": ["Inline component controls","Arrow","Glyph","Glyph","Glyph","Glyph","Glyph","Glyph"],
+  "Magnet": ["Modules ui","Chevron","Install","Module","No"]
 }

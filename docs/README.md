@@ -28,6 +28,9 @@ Start at the [root README](../README.md). For remaining work, use [TODO.md](../T
 | UI and composer | [Dynamic Island composer rules](dynamic-island-composer-spec.md), [Stage canvas, multiplexing & portrait continuity](stage-and-multiplexing.md), [Intelligent UI blocks (`GENUI-01`)](intelligent-ui.md) |
 | Provider integration | [Adding a provider](adding-a-provider.md), [provider outputs wiki & priority layers](provider-outputs-wiki.md), [routing configuration](routing-config.md), [Visor bridge](ai-bridge-interface.md), [cross-vendor agents](agent-bridge.md) |
 | Settings | [Settings file: export, edit, import, agent edits](settings-file.md) |
+| Supported systems | [What is tested on which system and editor](support-matrix.md) |
+| Optional modules | [What they are, rules for a company, how to add one](../modules/README.md) |
+| Strength studies (FEA) | [What is verified, how exactly, and what is not](verification/README.md) |
 | Loops | [Loop guide](loops.md) |
 | Remote access & compliance | [Telegram setup](telegram-setup.md), [EU compliance notes](compliance-eu.md), [Enterprise & sovereign hosting vision](enterprise-vision.md) |
 | Visual reference | [Auto model selection flowchart](model-selector-flow.html) (served in Atlas) |

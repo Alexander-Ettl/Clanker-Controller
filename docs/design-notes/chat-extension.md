@@ -162,7 +162,7 @@ Tests: `test/auth-gate.test.js`, `test/auth-hold.test.js` (both on the real `Cli
 Claude's, Codex's and Antigravity's own sub-agents only run their own vendor's models. `lib/clanker-agent.js` is a shell
 command any of them can call to start another vendor's model in the background and read its answer from
 `<project>\_work\clanker\<task>\result.md`, with a `status.json` that says running, done or failed and why. The extension writes
-the launcher `~/.clanker/clanker-agent.js` and the picker's model list (`~/.clanker/agent-bridge.json`) at every start and
+the launcher `~/.clanker/clanker-agent` (+ `.js`/`.cmd`) and the picker's model list (`~/.clanker/agent-bridge.json`) at every start and
 whenever the models change; the global skill `clanker-load-agent` (in `ClaudeConfig/skills`, seen by all three CLIs) tells the
 agents how to use it. Design, file layout, rules and what is still unverified: [docs/agent-bridge.md](../agent-bridge.md).
 Tests: `test/clanker-agent.test.js`.

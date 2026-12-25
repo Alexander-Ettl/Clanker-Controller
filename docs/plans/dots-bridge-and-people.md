@@ -21,7 +21,7 @@ Clanker unifies coding CLIs so nobody pays API prices or gets locked into one br
 
 A second, narrower listener next to the Mobile Continuity gateway, run as a daemon service (`clanker/agentBridge.start|status|stop`). It binds to loopback only. The user's own tunnel (see Transport) exposes it.
 
-`POST /mcp` speaks MCP Streamable HTTP (JSON-RPC 2.0, JSON responses, stateless): `initialize` (capabilities `tools` and `events`), `tools/list`, `tools/call`, `events/list|subscribe|unsubscribe`, `ping`. Sixteen tools:
+`POST /mcp` speaks MCP Streamable HTTP (JSON-RPC 2.0, JSON responses, stateless): `server/discover` for protocol 2026-07-28, `initialize` for 2025-11-25 and older (capabilities `tools` and `events`), `tools/list`, `tools/call`, `events/list|subscribe|unsubscribe`, `ping`. Requests from a web page are refused unless the page is ChatGPT, OpenAI or this computer. Sixteen tools:
 
 | Tool | Does | Never does |
 |---|---|---|
@@ -60,7 +60,7 @@ All under `<sessionDir>/people/`.
   - `{ "id", "ts", "type": "delivered", "ref" }`: the daemon writes this when `clanker_check_messages` hands a `from: "me"` message to the agent.
   - `{ "id", "ts", "type": "handled", "ref", "action": "sent-to-chat"|"new-chat"|"dismissed" }`
   - `{ "id", "ts", "type": "read", "upTo"?, "ref"?, "by"?: "me"|"agent"|"<AgentName>" }`: the user or an agent read the thread (double checkmarks `✓✓`).
-  - `{ "id", "ts", "type": "reaction", "ref", "emoji", "by": "me"|"agent"|"<AgentName>", "action": "add"|"remove" }`: emoji tapback from the user, remote Dot (`clanker_react_message`), or local Clanker agent (`clanker-ctl people react` / `clanker_apply` `people.react`).
+  - `{ "id", "ts", "type": "reaction", "ref", "emoji", "by": "me"|"agent"|"<AgentName>", "action": "add"|"remove" }`: emoji tapback from the user, remote Dot (`clanker_react_message`), or local Clanker agent (`clanker-ctl people react` / `clanker_message`).
 - `contacts.json` (exists): entries gain `kind: "person"|"agent"`, `vendor` (for example `"openai-dots"`) and `color`.
 
 Auth: OAuth 2.1 (`agent_bridge_oauth.rs`) or the legacy token. OAuth covers protected-resource and authorization-server metadata, DCR, PKCE S256 and refresh tokens; `/authorize` asks for a one-time **pairing code**, which People shows and stores in `pairing.json` as a SHA-256 with a 10-minute expiry. Access tokens map to a contact that must still be in `bridge.json`. When a contact leaves `bridge.json`, the daemon deletes its grants and event subscriptions. The legacy path takes `Authorization: Bearer <token>` or `/mcp/<token>`, checked against `sha256(token)` in constant time. A 401 carries `WWW-Authenticate` with `resource_metadata`.
